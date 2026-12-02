@@ -7,6 +7,7 @@ pub mod flow;
 pub mod grid;
 pub mod inventory;
 pub mod layout;
+pub mod light;
 pub mod params;
 pub mod pool;
 pub mod rng;

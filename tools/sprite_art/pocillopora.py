@@ -110,7 +110,6 @@ def draw_polyp(form, size, withdrawn):
         draw.line((center[0], center[1], x, y), fill=palette["dark"], width=3)
         draw.line((center[0], center[1], x, y), fill=palette["light"], width=1)
         glow_draw.point((x, y), fill=palette["glow"])
-        glow_draw.point((x, min(11, y + 1)), fill=palette["glow"])
     draw.ellipse((3, 4, 9, 10), fill=palette["mid"])
     draw.ellipse((5, 6, 7, 8), fill=palette["aperture"])
     return image, glow
