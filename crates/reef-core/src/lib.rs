@@ -3,6 +3,7 @@
 pub mod carbonate;
 pub mod config;
 pub mod fields;
+pub mod flow;
 pub mod grid;
 pub mod inventory;
 pub mod layout;
