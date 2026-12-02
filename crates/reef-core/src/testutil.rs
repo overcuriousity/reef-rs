@@ -79,3 +79,17 @@ pub fn uniform_state(fx: &Fixture, c: f64) -> ([f64; N_FIELDS], PoreFields) {
     }
     (pool, pore)
 }
+
+/// A fresh, empty directory for one test. The caller removes it.
+pub fn temp_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("reef-test-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// The smallest allowed tank.
+pub fn small_world(seed: u64) -> crate::world::World {
+    let cfg = WorldConfig { length_cells: 150, depth_m: 0.3, seed };
+    crate::world::World::create(cfg, Params::default_params(), 0).unwrap()
+}
