@@ -9,6 +9,7 @@ pub mod inventory;
 pub mod layout;
 pub mod net;
 pub mod light;
+pub mod metabolism;
 pub mod params;
 pub mod pool;
 pub mod reactions;

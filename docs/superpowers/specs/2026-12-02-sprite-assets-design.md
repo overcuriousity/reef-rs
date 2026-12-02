@@ -1,6 +1,6 @@
 # First-cast sprite assets: design
 
-Date: 2026-12-02. Status: approved in conversation; awaiting written-spec review.
+Date: 2026-12-02. Status: implemented as a technical first pass; visual refinement is required by `docs/art/sprite-iteration-plan.md`.
 
 ## Purpose
 
