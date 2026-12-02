@@ -11,6 +11,7 @@ pub mod net;
 pub mod light;
 pub mod params;
 pub mod pool;
+pub mod reactions;
 pub mod rng;
 pub mod strain;
 #[cfg(test)]
