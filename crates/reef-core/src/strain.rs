@@ -1,0 +1,250 @@
+//! Microbial strains: a network, a set of abilities, a pigment, and where the strain lives.
+
+use serde::{Deserialize, Serialize};
+
+use crate::light::{N_BANDS, band_centre_nm};
+use crate::net::{BLOCK, N_OUT, Net, OUT_ATTACH, OUT_DORMANT};
+use crate::params::Params;
+
+/// The ways of making a living a strain can carry. The index is also the network output
+/// that sets how strongly the ability runs.
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Ability {
+    /// Eats labile organic matter, breathing oxygen.
+    AerobicHet = 0,
+    /// Oxidises ammonia to nitrite.
+    AmmOx = 1,
+    /// Oxidises nitrite to nitrate.
+    NitOx = 2,
+    /// Eats labile organic matter, breathing nitrate where oxygen is gone.
+    Denit = 3,
+    /// Fixes carbon with light.
+    Photo = 4,
+    /// Takes nitrogen from dissolved N2.
+    NFix = 5,
+    /// Eats other strains.
+    Graze = 6,
+}
+
+pub const N_ABILITIES: usize = 7;
+
+impl Ability {
+    pub const ALL: [Ability; N_ABILITIES] = [
+        Ability::AerobicHet,
+        Ability::AmmOx,
+        Ability::NitOx,
+        Ability::Denit,
+        Ability::Photo,
+        Ability::NFix,
+        Ability::Graze,
+    ];
+
+    pub const fn bit(self) -> u8 {
+        1 << self as u8
+    }
+}
+
+/// Light-harvesting pigment; decides which colours a strain can use and how its films look.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Pigment {
+    None,
+    /// Diatom-like: absorbs blue to green.
+    Brown,
+    /// Red cyanobacteria-like: also absorbs green to yellow.
+    Red,
+    /// Green algae-like: absorbs blue and red, reflects green.
+    Green,
+}
+
+/// Light absorption per band, in m² per mol of biomass carbon.
+pub fn pigment_absorption(pigment: Pigment, p: &Params) -> [f32; N_BANDS] {
+    // (centre nm, width nm, weight) of each absorption peak
+    let peaks: &[(f64, f64, f64)] = match pigment {
+        Pigment::None => return [0.0; N_BANDS],
+        Pigment::Brown => &[(440.0, 30.0, 1.0), (500.0, 30.0, 0.6), (675.0, 12.0, 0.5)],
+        Pigment::Red => &[(440.0, 25.0, 0.8), (560.0, 25.0, 0.9), (675.0, 12.0, 0.5)],
+        Pigment::Green => &[(440.0, 20.0, 1.0), (470.0, 20.0, 0.6), (660.0, 15.0, 0.6)],
+    };
+    let shape: [f64; N_BANDS] = std::array::from_fn(|b| {
+        let nm = band_centre_nm(b);
+        peaks.iter().map(|(c, s, w)| w * (-0.5 * ((nm - c) / s).powi(2)).exp()).sum()
+    });
+    let max = shape.iter().cloned().fold(0.0, f64::max);
+    shape.map(|v| (v / max * p.light.pigment_peak) as f32)
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Strain {
+    pub id: u32,
+    pub parent: Option<u32>,
+    pub born_step: u64,
+    /// Bit set of `Ability`.
+    pub abilities: u8,
+    pub pigment: Pigment,
+    pub net: Net,
+    /// Biomass drifting in the open water, mol C.
+    pub pool_c: f64,
+    /// Biomass in each porous slot, mol C.
+    pub pore_c: Vec<f64>,
+    /// Per block of `BLOCK` slots: whether the strain is present there at all.
+    pub active: Vec<bool>,
+}
+
+impl Strain {
+    pub fn has(&self, a: Ability) -> bool {
+        self.abilities & a.bit() != 0
+    }
+
+    pub fn n_abilities(&self) -> u32 {
+        self.abilities.count_ones()
+    }
+
+    pub fn total_c(&self) -> f64 {
+        self.pool_c + self.pore_c.iter().sum::<f64>()
+    }
+}
+
+/// Who descends from whom. Kept for living strains and all their ancestors.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LineageRecord {
+    pub id: u32,
+    pub parent: Option<u32>,
+    pub born_step: u64,
+    pub abilities: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Registry {
+    pub strains: Vec<Strain>,
+    pub next_id: u32,
+    pub ancestors: Vec<LineageRecord>,
+}
+
+/// The seven seed strains, modelled on real groups, drifting in the open water.
+///
+/// They carry abilities but no regulation: each runs its abilities at a constant level, so
+/// any responsiveness found later was evolved.
+pub fn seed_registry(n_porous: usize, pool_m3: f64, p: &Params) -> Registry {
+    use Ability::*;
+    // (abilities, pigment, tendency to settle on surfaces)
+    let seeds: [(&[Ability], Pigment, f32); 7] = [
+        (&[AmmOx], Pigment::None, 0.8),              // ammonia-oxidising archaea
+        (&[NitOx], Pigment::None, 0.8),              // nitrite oxidisers
+        (&[AerobicHet], Pigment::None, 0.5),         // oxygen-using consumers
+        (&[AerobicHet, Denit], Pigment::None, 0.8),  // nitrate breathers
+        (&[Photo], Pigment::Brown, 0.8),             // diatoms
+        (&[Photo, NFix], Pigment::Red, 0.8),         // cyanobacteria
+        (&[Graze], Pigment::None, 0.5),              // single-celled grazers
+    ];
+    let strains: Vec<Strain> = seeds
+        .iter()
+        .enumerate()
+        .map(|(id, (abilities, pigment, attach))| {
+            let mut levels = [0.02f32; N_OUT];
+            let mut bits = 0u8;
+            for a in abilities.iter() {
+                levels[*a as usize] = 0.5;
+                bits |= a.bit();
+            }
+            levels[OUT_ATTACH] = *attach;
+            levels[OUT_DORMANT] = 0.02;
+            Strain {
+                id: id as u32,
+                parent: None,
+                born_step: 0,
+                abilities: bits,
+                pigment: *pigment,
+                net: Net::flat(levels),
+                pool_c: p.microbe.seed_c * pool_m3,
+                pore_c: vec![0.0; n_porous],
+                active: vec![false; n_porous.div_ceil(BLOCK)],
+            }
+        })
+        .collect();
+    let ancestors = strains
+        .iter()
+        .map(|s| LineageRecord { id: s.id, parent: None, born_step: 0, abilities: s.abilities })
+        .collect();
+    Registry { next_id: strains.len() as u32, strains, ancestors }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::light::N_BANDS;
+    use crate::net::{BLOCK, N_OUT, OUT_ATTACH, OUT_DORMANT};
+    use crate::params::Params;
+
+    #[test]
+    fn seven_seeds() {
+        let p = Params::default_params();
+        let r = seed_registry(1000, 0.3, &p);
+        assert_eq!(r.strains.len(), 7);
+        assert_eq!(r.next_id, 7);
+        for (i, s) in r.strains.iter().enumerate() {
+            assert_eq!(s.id, i as u32);
+            assert_eq!(s.parent, None);
+            assert_eq!(s.born_step, 0);
+            assert!((s.pool_c - 1.0e-6 * 0.3).abs() < 1e-18);
+            assert_eq!(s.pore_c.len(), 1000);
+            assert!(s.pore_c.iter().all(|c| *c == 0.0));
+            assert_eq!(s.active.len(), 1000usize.div_ceil(BLOCK));
+            assert!(s.net.w1.iter().flatten().all(|w| *w == 0.0), "seeds have no regulation");
+        }
+        assert!(r.strains[0].has(Ability::AmmOx) && r.strains[0].n_abilities() == 1);
+        assert!(r.strains[1].has(Ability::NitOx));
+        assert!(r.strains[2].has(Ability::AerobicHet) && !r.strains[2].has(Ability::Denit));
+        assert!(r.strains[3].has(Ability::Denit) && r.strains[3].has(Ability::AerobicHet));
+        assert!(r.strains[4].has(Ability::Photo) && r.strains[4].pigment == Pigment::Brown);
+        assert!(r.strains[5].has(Ability::Photo) && r.strains[5].has(Ability::NFix));
+        assert_eq!(r.strains[5].pigment, Pigment::Red);
+        assert!(r.strains[6].has(Ability::Graze));
+        assert_eq!(r.ancestors.len(), 7);
+    }
+
+    #[test]
+    fn seeds_run_their_abilities_at_a_constant_level() {
+        let p = Params::default_params();
+        let r = seed_registry(10, 0.3, &p);
+        let x = [3.0f32; crate::net::N_IN];
+        let out: [f32; N_OUT] = r.strains[3].net.eval(&x);
+        assert!((out[Ability::AerobicHet as usize] - 0.5).abs() < 1e-6);
+        assert!((out[Ability::Denit as usize] - 0.5).abs() < 1e-6);
+        assert!((out[OUT_ATTACH] - 0.8).abs() < 1e-6);
+        assert!((out[OUT_DORMANT] - 0.02).abs() < 1e-6);
+        let free = r.strains[2].net.eval(&x); // consumers drift more than they settle
+        assert!((free[OUT_ATTACH] - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn total_carbon_sums_pool_and_pores() {
+        let p = Params::default_params();
+        let mut r = seed_registry(4, 1.0, &p);
+        r.strains[0].pore_c = vec![1.0, 2.0, 0.0, 0.5];
+        assert!((r.strains[0].total_c() - (3.5 + 1.0e-6)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn pigments_absorb_where_they_should() {
+        let p = Params::default_params();
+        assert_eq!(pigment_absorption(Pigment::None, &p), [0.0; N_BANDS]);
+        for pig in [Pigment::Brown, Pigment::Red, Pigment::Green] {
+            let a = pigment_absorption(pig, &p);
+            let max = a.iter().cloned().fold(0.0f32, f32::max);
+            assert!((max - 5.0).abs() < 1e-5, "{pig:?} peaks at {max}");
+            assert!(a.iter().all(|v| *v >= 0.0));
+        }
+        let (brown, red, green) = (
+            pigment_absorption(Pigment::Brown, &p),
+            pigment_absorption(Pigment::Red, &p),
+            pigment_absorption(Pigment::Green, &p),
+        );
+        // band 8 is 540..560 nm: red pigment absorbs there, green pigment lets it through
+        assert!(red[8] > 2.0 * green[8]);
+        // band 5 is 480..500 nm: brown pigment still absorbs strongly
+        assert!(brown[5] > green[5]);
+        // every pigment has the chlorophyll peak near 670 nm (band 14)
+        assert!(brown[14] > brown[11] && red[14] > red[11]);
+    }
+}
