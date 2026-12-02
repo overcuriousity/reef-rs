@@ -1,5 +1,6 @@
 //! Simulation core of the reef tank: water, light, rock and microbial strains.
 
+pub mod carbonate;
 pub mod config;
 pub mod fields;
 pub mod grid;
