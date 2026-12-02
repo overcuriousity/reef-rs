@@ -4,7 +4,7 @@
 
 **Goal:** A deterministic Rust simulation of the tank's water, light, rock and microbial strains, runnable headless and fast, that passes the stage 1 gates (conservation, the ammonia → nitrite → nitrate sequence, speed, repeatability).
 
-**Architecture:** One library crate `reef-core` holds all state and the fixed-step update; one binary crate `reef-warmup` creates worlds, fast-forwards them and writes world files and measurement logs. All amounts are stored in moles as `f64`; strain networks are evaluated in `f32`. Open water is one mixed pool; rock and sand cells carry their own pore-water chemistry and strain densities.
+**Architecture:** One library crate `reef-core` holds all state and the fixed-step update; one binary crate `reef` creates worlds, fast-forwards them and writes world files and measurement logs. All amounts are stored in moles as `f64`; strain networks are evaluated in `f32`. Open water is one mixed pool; rock and sand cells carry their own pore-water chemistry and strain densities.
 
 **Tech Stack:** Rust (edition 2024), `rayon`, `serde`, `postcard`, `crc32fast`, `toml`, `serde_json`, `clap` (derive), `png`. Dev: `approx`. Python with `PyCO2SYS` once, to generate reference vectors.
 
@@ -25,6 +25,7 @@
 - No gradient-based training anywhere.
 - Every parameter lives in `crates/reef-core/params/default.toml` with a `source`. After Task 3 is committed, any change to a value is recorded in `docs/params-changelog.md` with date and reason.
 - State is `f64` amounts in mol. Concentrations (mol/m³) are derived.
+- The whole application ships as one executable, `reef` (crate `crates/reef`). This plan gives it the subcommands `layouts`, `new`, `run`, `info` and `bench`; plan 2 adds `serve` to the same binary. Parameters are embedded with `include_str!`; nothing is read from beside the binary except world files and logs.
 - Every public type that is part of a world's state derives `Clone`, `Serialize` and `Deserialize`.
 
 ## Review Focus
@@ -68,7 +69,7 @@ crates/reef-core/
   src/measure.rs                        measurement log
   tests/gates.rs                        stage 1 gates
   tests/data/carbonate_vectors.csv      reference vectors
-crates/reef-warmup/
+crates/reef/
   Cargo.toml
   src/main.rs                           CLI
   tests/cli.rs
@@ -1113,26 +1114,26 @@ Log: JSON Lines, one file per tank day named `measurements-day-NNNNNN.jsonl`. Ro
 
 ---
 
-### Task 17: `reef-warmup` command line
+### Task 17: `reef` command line
 
 **Files:**
-- Create: `crates/reef-warmup/Cargo.toml`, `crates/reef-warmup/src/main.rs`, `crates/reef-warmup/tests/cli.rs`
+- Create: `crates/reef/Cargo.toml`, `crates/reef/src/main.rs`, `crates/reef/tests/cli.rs`
 
 **Interfaces:**
 - Consumes: `reef_core::{World, WorldConfig, Params, save, load, LogWriter, generate_layout, write_layout_png, Command}`.
 - Produces the commands:
 
 ```
-reef-warmup layouts --seeds 1,2,3 [--length-cells 432] --out DIR      one PNG per seed: layout-<seed>.png
-reef-warmup new --seed N [--length-cells 432] [--depth-m 0.65] [--start-unix S] --out FILE
-reef-warmup run FILE --days D [--threads T] [--log DIR] --out FILE2   fast-forward; prints one progress line per tank day
-reef-warmup info FILE                                                 size, step, tank day, pool chemistry, strains, inventory, CRC
-reef-warmup bench FILE [--steps 200] [--threads T]                    prints mean and worst milliseconds per step
+reef layouts --seeds 1,2,3 [--length-cells 432] --out DIR      one PNG per seed: layout-<seed>.png
+reef new --seed N [--length-cells 432] [--depth-m 0.65] [--start-unix S] --out FILE
+reef run FILE --days D [--threads T] [--log DIR] --out FILE2   fast-forward; prints one progress line per tank day
+reef info FILE                                                 size, step, tank day, pool chemistry, strains, inventory, CRC
+reef bench FILE [--steps 200] [--threads T]                    prints mean and worst milliseconds per step
 ```
 
 `--days` accepts fractions. `run` opens the log and writes a first row before stepping, so an unwritable log directory fails before any work. Exit code 0 on success, 1 on any error, with the message on stderr. `run` never modifies its input file; `--out` equal to the input is an error.
 
-- [ ] **Step 1: Write the failing tests** (using `env!("CARGO_BIN_EXE_reef-warmup")` and a temp directory)
+- [ ] **Step 1: Write the failing tests** (using `env!("CARGO_BIN_EXE_reef")` and a temp directory)
 
 ```rust
 #[test] fn new_run_info() {
@@ -1150,7 +1151,7 @@ reef-warmup bench FILE [--steps 200] [--threads T]                    prints mea
 #[test] fn bad_world_file_is_an_error_not_a_crash() { /* info on a text file -> exit 1 */ }
 ```
 
-- [ ] **Step 2: Run** `cargo test -p reef-warmup` — FAIL. **Step 3: Implement.** **Step 4: Run** — PASS.
+- [ ] **Step 2: Run** `cargo test -p reef` — FAIL. **Step 3: Implement.** **Step 4: Run** — PASS.
 - [ ] **Step 5: Commit** `git add -A && git commit -m "feat(warmup): command line for creating and fast-forwarding worlds"`
 
 ---
@@ -1161,7 +1162,7 @@ reef-warmup bench FILE [--steps 200] [--threads T]                    prints mea
 - Create: `crates/reef-core/tests/gates.rs`, `docs/gates-stage1.md`
 
 **Interfaces:**
-- Consumes: the public API of `reef-core`; the `reef-warmup` binary for the speed gate.
+- Consumes: the public API of `reef-core`; the `reef` binary for the speed gate.
 
 All gate tests are `#[ignore]` and run in release: `cargo test -p reef-core --release --test gates -- --ignored --nocapture`.
 

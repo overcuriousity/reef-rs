@@ -64,6 +64,10 @@ beautiful enough to leave open on a second screen at work.
 - The simulation and server are written in Rust. The client is a browser.
 - Server assumption (pessimistic): 2 cores, 4 GiB RAM. It may have more. The
   owner asked not to over-optimise for this.
+- **The whole application is one executable file.** The owner's deployment
+  manifest requires it. The server, with the browser client's files embedded,
+  and the warm-up and hatchery tools are subcommands of one program, `reef`.
+  World files and logs are data beside it, not part of it.
 - A desktop (Ryzen 5 7600, 6 cores) is available for offline work.
 - After stocking, the tank runs in real time, also when nobody watches. Faster
   than real time is used only offline, before stocking.
@@ -243,7 +247,7 @@ and run lower in oxygen than exposed ones. Anything more waits for stage 2.
 
 ## 8. Programs
 
-One simulation core, used by three programs:
+One simulation core, used by three modes of the one `reef` program (section 3):
 
 - **Hatchery** (offline, desktop). Breeds each species in a stripped-down side
   world for many generations at high speed until its network keeps it alive.
