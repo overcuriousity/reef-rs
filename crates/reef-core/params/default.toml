@@ -1,0 +1,130 @@
+# Every tunable number of the simulation.
+#
+# Each entry is { value, unit, source }. `source` is a citation or the word "assumption".
+# These values were frozen before any simulation outcome was seen. Every later change must be
+# recorded in docs/params-changelog.md with its date and reason.
+
+[physics]
+rho_sw = { value = 1025.0, unit = "kg/m3", source = "assumption" }
+salinity = { value = 35.0, unit = "PSU", source = "assumption" }
+porosity_rock = { value = 0.40, unit = "-", source = "assumption" }
+porosity_sand = { value = 0.45, unit = "-", source = "assumption" }
+d_solute = { value = 2.0e-9, unit = "m2/s", source = "assumption (one value for all solutes)" }
+bl_delta0 = { value = 5.0e-4, unit = "m at 0.1 m/s", source = "assumption" }
+bl_min = { value = 1.0e-4, unit = "m", source = "assumption" }
+bl_max = { value = 5.0e-3, unit = "m", source = "assumption" }
+mean_flow = { value = 0.10, unit = "m/s", source = "assumption" }
+k_gas = { value = 1.0e-4, unit = "m/s", source = "assumption" }
+pco2_room = { value = 500.0e-6, unit = "atm", source = "assumption" }
+room_temp = { value = 21.0, unit = "degC", source = "assumption" }
+thermal_tau_h = { value = 12.0, unit = "h", source = "assumption" }
+evap_per_day = { value = 0.01, unit = "fraction of volume per day", source = "assumption" }
+
+[organic]
+k_hyd_pom = { value = 0.10, unit = "1/day", source = "assumption" }
+k_domr = { value = 0.002, unit = "1/day", source = "assumption" }
+lysis_pom = { value = 0.85, unit = "share of lysed biomass", source = "assumption" }
+lysis_labile = { value = 0.10, unit = "share of lysed biomass", source = "assumption" }
+lysis_refractory = { value = 0.05, unit = "share of lysed biomass", source = "assumption" }
+v_settle = { value = 5.0e-5, unit = "m/s", source = "assumption" }
+u_settle = { value = 0.05, unit = "m/s", source = "assumption" }
+
+[microbe]
+maint = { value = 4.5, unit = "kJ per C-mol biomass per h at 25 degC", source = "Tijhuis, van Loosdrecht & Heijnen 1993, Biotechnol. Bioeng. 42:509 (value recalled; paper not reachable on 2026-12-02, unverified)" }
+q10 = { value = 2.0, unit = "-", source = "assumption" }
+carry_frac = { value = 0.10, unit = "of maintenance, per carried ability", source = "assumption" }
+run_frac = { value = 0.20, unit = "of maintenance, per ability at full expression", source = "assumption" }
+dormant_maint = { value = 0.10, unit = "of maintenance", source = "assumption" }
+cost_het = { value = 432.0, unit = "kJ per C-mol biomass", source = "Heijnen & van Dijken 1992, Biotechnol. Bioeng. 39:833, dissipation correlation for a 2-carbon substrate of degree of reduction 4 (correlation recalled; paper not reachable on 2026-12-02, unverified)" }
+cost_auto = { value = 3500.0, unit = "kJ per C-mol biomass", source = "Heijnen & van Dijken 1992, autotrophs with reversed electron transport (value recalled; paper not reachable on 2026-12-02, unverified)" }
+cost_no3 = { value = 400.0, unit = "kJ per mol N", source = "assumption (349 thermodynamic + overhead)" }
+cost_nfix = { value = 720.0, unit = "kJ per mol N", source = "assumption (317 thermodynamic + 16 ATP per N2)" }
+mortality = { value = 0.05, unit = "1/day", source = "assumption" }
+b_max = { value = 500.0, unit = "mol C per m3 pore water", source = "assumption" }
+k_tan_assim = { value = 5.0e-4, unit = "mol/m3", source = "assumption" }
+k_no3_assim = { value = 1.0e-3, unit = "mol/m3", source = "assumption" }
+k_po4 = { value = 1.0e-4, unit = "mol/m3", source = "assumption" }
+k_attach = { value = 1.0, unit = "1/day", source = "assumption" }
+k_detach = { value = 0.2, unit = "1/day", source = "assumption" }
+d_bio = { value = 1.0e-12, unit = "m2/s", source = "assumption" }
+seed_c = { value = 1.0e-6, unit = "mol C per m3 of pool, per seed strain", source = "assumption" }
+mut_rate = { value = 2.0, unit = "mutants per mol C of new biomass", source = "assumption" }
+mut_sigma = { value = 0.10, unit = "standard deviation of weight change", source = "assumption" }
+mut_frac = { value = 0.20, unit = "share of weights changed", source = "assumption" }
+p_gain = { value = 0.02, unit = "per mutant", source = "assumption" }
+p_loss = { value = 0.02, unit = "per mutant", source = "assumption" }
+mutant_share = { value = 1.0e-3, unit = "of parent biomass in that cell", source = "assumption" }
+extinct_c = { value = 1.0e-12, unit = "mol C", source = "assumption" }
+max_strains = { value = 200, unit = "-", source = "design document, section 6.4" }
+graze_assimilated = { value = 0.3, unit = "share of prey carbon", source = "assumption" }
+graze_egested = { value = 0.3, unit = "share of prey carbon", source = "assumption" }
+
+# Kinetics per ability. vmax in mol substrate per C-mol biomass per day; k0, k1 are
+# half-saturation constants in mol/m3; ki_o2 is the oxygen level that halves the rate.
+
+[microbe.kin.aerobic_het]
+vmax = { value = 10.0, unit = "mol C per C-mol per day", source = "assumption" }
+k0 = { value = 0.01, unit = "mol/m3 labile C", source = "assumption" }
+k1 = { value = 0.001, unit = "mol/m3 O2", source = "assumption" }
+ki_o2 = { value = 0.0, unit = "mol/m3", source = "unused" }
+
+[microbe.kin.amm_ox]
+vmax = { value = 12.0, unit = "mol N per C-mol per day", source = "assumption" }
+k0 = { value = 1.3e-4, unit = "mol/m3 total ammonia", source = "Martens-Habbena et al. 2009, Nature 461:976 (133 nM; confirmed 2026-12-02)" }
+k1 = { value = 0.004, unit = "mol/m3 O2", source = "assumption" }
+ki_o2 = { value = 0.0, unit = "mol/m3", source = "unused" }
+
+[microbe.kin.nit_ox]
+vmax = { value = 30.0, unit = "mol N per C-mol per day", source = "assumption" }
+k0 = { value = 0.01, unit = "mol/m3 nitrite", source = "assumption" }
+k1 = { value = 0.005, unit = "mol/m3 O2", source = "assumption" }
+ki_o2 = { value = 0.0, unit = "mol/m3", source = "unused" }
+
+[microbe.kin.denit]
+vmax = { value = 8.0, unit = "mol C per C-mol per day", source = "assumption" }
+k0 = { value = 0.01, unit = "mol/m3 labile C", source = "assumption" }
+k1 = { value = 0.02, unit = "mol/m3 nitrate", source = "assumption" }
+ki_o2 = { value = 0.005, unit = "mol/m3", source = "assumption" }
+
+[microbe.kin.photo]
+vmax = { value = 3.0, unit = "mol C per C-mol per day", source = "assumption" }
+k0 = { value = 0.0, unit = "-", source = "unused" }
+k1 = { value = 0.0, unit = "-", source = "unused" }
+ki_o2 = { value = 0.0, unit = "mol/m3", source = "unused" }
+
+[microbe.kin.nfix]
+vmax = { value = 0.1, unit = "mol N per C-mol per day", source = "assumption" }
+k0 = { value = 0.0, unit = "-", source = "unused" }
+k1 = { value = 0.0, unit = "-", source = "unused" }
+ki_o2 = { value = 0.0, unit = "mol/m3", source = "unused" }
+
+[microbe.kin.graze]
+vmax = { value = 5.0, unit = "mol prey C per C-mol per day", source = "assumption" }
+k0 = { value = 1.0, unit = "mol prey C per m3 pore water", source = "assumption" }
+k1 = { value = 0.0, unit = "-", source = "unused" }
+ki_o2 = { value = 0.0, unit = "mol/m3", source = "unused" }
+
+[light]
+scatter = { value = 0.30, unit = "-", source = "assumption" }
+scatter_reach = { value = 10.0, unit = "cells", source = "assumption" }
+pigment_peak = { value = 5.0, unit = "m2 per mol C", source = "assumption" }
+cdom_a440 = { value = 0.5, unit = "1/m per mol C/m3 refractory", source = "assumption" }
+cdom_slope = { value = 0.014, unit = "1/nm", source = "Bricaud, Morel & Prieur 1981, Limnol. Oceanogr. 26:43 (value recalled, unverified)" }
+pom_atten = { value = 0.3, unit = "1/m per mol C/m3", source = "assumption" }
+# Band b covers 380 + 20 b to 400 + 20 b nm. Trapezoid means of params/pope_fry_1997.txt.
+water_abs = { value = [0.00884, 0.00498, 0.00511, 0.00862, 0.01083, 0.01566, 0.03203, 0.04377, 0.05554, 0.07184, 0.14166, 0.26074, 0.29349, 0.35055, 0.44031, 0.52694], unit = "1/m", source = "Pope & Fry 1997, Appl. Opt. 36:8710, band means of the tabulated spectrum (confirmed 2026-12-02)" }
+quantum_yield = { value = 0.10, unit = "mol C per mol photons", source = "assumption (maximum is about 0.125)" }
+photoinhib_beta = { value = 0.02, unit = "relative to the initial slope", source = "assumption, in the form of Platt, Gallegos & Harrison 1980" }
+
+[equipment]
+surface_par = { value = 300.0, unit = "umol photons per m2 per s at full power", source = "assumption" }
+skim_pom = { value = 0.5, unit = "1/day", source = "assumption" }
+skim_dom = { value = 0.05, unit = "1/day", source = "assumption" }
+skim_cells = { value = 0.2, unit = "1/day", source = "assumption" }
+alk_target = { value = 2.5, unit = "eq/m3", source = "assumption (7 dKH)" }
+ca_target = { value = 10.5, unit = "mol/m3", source = "assumption (420 ppm)" }
+temp_target = { value = 25.0, unit = "degC", source = "assumption" }
+feed_g_per_100l_day = { value = 0.5, unit = "g dry food", source = "assumption" }
+food_c = { value = 0.0375, unit = "mol per g", source = "assumption (45% carbon by mass)" }
+food_n = { value = 0.0057, unit = "mol per g", source = "assumption (8% nitrogen by mass)" }
+food_p = { value = 0.00032, unit = "mol per g", source = "assumption (1% phosphorus by mass)" }

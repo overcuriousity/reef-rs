@@ -3,4 +3,5 @@
 pub mod config;
 pub mod grid;
 pub mod layout;
+pub mod params;
 pub mod rng;

@@ -1,0 +1,40 @@
+# Parameter changelog
+
+Every value in `crates/reef-core/params/default.toml` was frozen on 2026-12-02, in the
+commit that added this file, before any simulation outcome had been seen. Any later change
+to a value is listed here with its date and reason, written down before the change is made.
+
+## 2026-12-02: initial freeze
+
+**Checked against the source**
+
+- `light.water_abs`: the full Pope & Fry 1997 table was fetched from
+  https://omlc.org/spectra/water/data/pope97.txt and is stored in
+  `crates/reef-core/params/pope_fry_1997.txt`. The 16 values are trapezoid means over each
+  20 nm band; a test recomputes them from the table.
+- `microbe.kin.amm_ox.k0` = 1.3e-4 mol/m³ (133 nM total ammonium, Martens-Habbena et al.
+  2009): confirmed.
+
+**Cited but not checked**
+
+The sources could not be opened on this date, so these values are from memory and must be
+verified in the later review:
+
+- `microbe.maint` = 4.5 kJ per C-mol per h at 25 °C (Tijhuis, van Loosdrecht & Heijnen 1993).
+- `microbe.cost_auto` = 3500 kJ per C-mol (Heijnen & van Dijken 1992, autotrophs with
+  reversed electron transport).
+- `microbe.cost_het` = 432 kJ per C-mol (Heijnen & van Dijken 1992). This is the paper's
+  dissipation correlation, as recalled, evaluated for a 2-carbon substrate of degree of
+  reduction 4. The implementation plan listed 450; 432 was chosen before the freeze because
+  it follows from the cited correlation instead of being a round number.
+- `light.cdom_slope` = 0.014 per nm (Bricaud, Morel & Prieur 1981).
+
+**Assumptions**
+
+Everything marked `assumption` in the file has no literature value behind it yet. That
+includes all maximum rates of the abilities, the cost of carrying and running an ability
+(`carry_frac`, `run_frac`), the mutation settings, and all equipment rates.
+
+## Changes after the freeze
+
+None yet.
