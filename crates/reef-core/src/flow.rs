@@ -128,29 +128,7 @@ mod tests {
     use super::*;
     use crate::grid::{CellKind, Grid};
 
-    const POCKET: (usize, usize) = (30, 26);
-
-    /// A 60 x 40 tank with a sand floor and a rock cup whose only opening is one cell wide.
-    fn pocket_grid() -> Grid {
-        let (w, h) = (60, 40);
-        let mut kinds = vec![CellKind::Water; w * h];
-        for y in 37..h {
-            for x in 0..w {
-                kinds[y * w + x] = CellKind::Sand;
-            }
-        }
-        // Walls two cells thick around an interior of x 26..=34, y 21..=29; opening at x = 30.
-        for y in 19..=31 {
-            for x in 24..=36 {
-                let interior = (26..=34).contains(&x) && (21..=29).contains(&y);
-                let opening = x == 30 && y < 21;
-                if !interior && !opening {
-                    kinds[y * w + x] = CellKind::Rock;
-                }
-            }
-        }
-        Grid::new(w, h, kinds)
-    }
+    use crate::testutil::{POCKET, pocket_grid};
 
     fn water_speeds(g: &Grid, f: &Flow) -> Vec<f64> {
         (0..g.w * g.h)
