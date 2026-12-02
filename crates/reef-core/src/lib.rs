@@ -20,3 +20,10 @@ pub mod strain;
 #[cfg(test)]
 mod testutil;
 pub mod transport;
+pub mod world;
+
+pub use config::{ConfigError, WorldConfig};
+pub use dynamics::Event;
+pub use equipment::{Command, CommandError};
+pub use params::Params;
+pub use world::World;

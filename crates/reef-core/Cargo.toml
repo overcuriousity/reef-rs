@@ -5,5 +5,7 @@ edition.workspace = true
 
 [dependencies]
 png = "0.17"
+postcard = { version = "1", features = ["use-std"] }
+rayon = "1"
 serde = { workspace = true }
 toml = "0.8"

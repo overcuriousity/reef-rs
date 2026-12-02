@@ -1,0 +1,788 @@
+//! The world: all state of one tank, and the step that advances it by ten seconds.
+//!
+//! The step is repeatable: the same world gives the same next world whatever the number of
+//! threads. Parallel work is split into fixed blocks of porous slots, each block is computed
+//! from the state at the start of the step, and the results are applied in block order.
+
+use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use crate::config::{CELL_M, ConfigError, DT_S, WorldConfig};
+use crate::dynamics::{Event, attach_detach, enforce_limits, mutate, refresh_active, spread};
+use crate::equipment::{Command, CommandError, Equipment, Feeder, feed, run_devices, validate, water_change};
+use crate::fields::{Field, N_FIELDS, PoreFields, Volumes};
+use crate::flow::{Flow, compute_flow, default_pumps};
+use crate::grid::{CellKind, Grid};
+use crate::inventory::{Elements, Ledger, amounts_elements, biomass_elements, field_elements};
+use crate::layout::generate_layout;
+use crate::light::{LightField, N_BANDS, TankClock, compute_light};
+use crate::metabolism::{Bounds, CellEnv, Rates, bound_from, budget_from, rates};
+use crate::net::{BLOCK, N_IN, N_OUT, OUT_ATTACH, inputs};
+use crate::params::Params;
+use crate::pool::{gas_exchange, initial_pool};
+use crate::strain::{Ability, Registry, Strain, pigment_absorption, seed_registry};
+use crate::transport::{diffuse_pores, exchange_surface, hydrolyse, settle_pom};
+
+/// Light is recomputed every minute of tank time.
+const LIGHT_EVERY: u64 = 6;
+/// Films creep, and the map of where each strain lives is refreshed, every ten minutes.
+const CREEP_EVERY: u64 = 60;
+/// Mutation and the limits on strains are handled every hour.
+const MUTATE_EVERY: u64 = 360;
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct World {
+    pub cfg: WorldConfig,
+    /// Steps since creation; one step is ten seconds of tank time.
+    pub step: u64,
+    pub clock: TankClock,
+    pub grid: Grid,
+    pub flow: Flow,
+    /// Amounts in the open water, mol.
+    pub pool: [f64; N_FIELDS],
+    /// Amounts in the pore water of rock and sand, mol.
+    pub pore: PoreFields,
+    pub temp_c: f64,
+    /// Water level relative to full.
+    pub volume_factor: f64,
+    pub reg: Registry,
+    pub equip: Equipment,
+    pub ledger: Ledger,
+    pub light: LightField,
+    pub params: Params,
+    /// Biomass each strain built since mutation was last handled.
+    growth_c: Vec<f64>,
+    /// Each strain's largest growth in one place since then, and where (`None` = open water).
+    best_amount: Vec<f64>,
+    best_slot: Vec<Option<usize>>,
+    events: Vec<Event>,
+    /// Values derived from the state above; rebuilt whenever missing.
+    #[serde(skip)]
+    cache: Option<Box<Cache>>,
+}
+
+#[derive(Clone)]
+struct Cache {
+    vol: Volumes,
+    full_pool_m3: f64,
+    pairs: Vec<(u32, u32)>,
+    slot_light: Vec<[f32; N_BANDS]>,
+    slot_par: Vec<f64>,
+    pool_light: [f32; N_BANDS],
+    /// True when `light` was computed with the lamp fully off.
+    dark: bool,
+    /// Per strain and slot: the wish to stay attached, NaN where not evaluated.
+    attach_slot: Vec<Vec<f32>>,
+}
+
+/// A strain present in one place.
+struct Present {
+    local: usize,
+    idx: usize,
+    bio: f64,
+    expr: [f32; N_OUT],
+}
+
+struct PlaceResult {
+    d_bio: f64,
+    new_c: f64,
+}
+
+/// What one block of slots worked out for one strain.
+struct StrainOut {
+    idx: usize,
+    d_bio: Vec<f64>,
+    attach: Vec<f32>,
+    new_c: f64,
+    best: (f64, usize),
+}
+
+struct BlockOut {
+    d_field: Vec<[f64; N_FIELDS]>,
+    d_h2o: f64,
+    per_strain: Vec<StrainOut>,
+}
+
+/// One place with every strain present in it: they compete for what is there, then each
+/// gets its budget. Returns the change of the water and of the water-molecule ledger.
+fn place(
+    strains: &[Strain],
+    absorption: &[[f32; N_BANDS]],
+    p: &Params,
+    mut env: CellEnv,
+    available: &[f64; N_FIELDS],
+    present: &[Present],
+    rates_buf: &mut Vec<(Rates, Bounds)>,
+    results: &mut Vec<PlaceResult>,
+) -> ([f64; N_FIELDS], f64) {
+    let is_grazer = |idx: usize| strains[idx].has(Ability::Graze);
+    let prey: f64 = present.iter().filter(|pr| !is_grazer(pr.idx)).map(|pr| pr.bio).sum();
+    env.prey_c = prey;
+
+    // First pass: what everyone would take at most.
+    rates_buf.clear();
+    let mut demand = [0.0; N_FIELDS];
+    let mut prey_demand = 0.0;
+    for pr in present {
+        let s = &strains[pr.idx];
+        let r = rates(s.abilities, &absorption[pr.idx], &pr.expr, pr.bio, &env, p);
+        let bound = bound_from(&r, s.abilities, &env, p);
+        for f in 0..N_FIELDS {
+            demand[f] += bound.energy[f] + bound.nutrient[f];
+        }
+        prey_demand += r.prey();
+        rates_buf.push((r, bound));
+    }
+    // No more than half of anything may be taken in one step.
+    let mut share = [1.0f64; N_FIELDS];
+    for f in 0..N_FIELDS {
+        if demand[f] > 0.0 {
+            share[f] = (0.5 * available[f].max(0.0) / demand[f]).min(1.0);
+        }
+    }
+    let prey_share = if prey_demand > 0.0 { (0.5 * prey / prey_demand).min(1.0) } else { 1.0 };
+
+    // Second pass: budgets at the share each strain gets. Scarce food or oxygen scales the
+    // whole budget; a scarce nutrient taken only for growth scales the growth alone.
+    results.clear();
+    let mut d_field = [0.0; N_FIELDS];
+    let (mut h2o, mut eaten) = (0.0, 0.0);
+    for (pr, (r, bound)) in present.iter().zip(rates_buf.iter()) {
+        let (mut scale, mut nutrient_scale) = (1.0f64, 1.0f64);
+        for f in 0..N_FIELDS {
+            if bound.energy[f] > 0.0 {
+                scale = scale.min(share[f]);
+            }
+            if bound.nutrient[f] > 0.0 {
+                nutrient_scale = nutrient_scale.min(share[f]);
+            }
+        }
+        if r.prey() > 0.0 {
+            scale = scale.min(prey_share);
+        }
+        let b = budget_from(r, strains[pr.idx].abilities, pr.bio, &env, scale, nutrient_scale, p);
+        for f in 0..N_FIELDS {
+            d_field[f] += b.d_field[f];
+        }
+        h2o += b.d_h2o;
+        eaten += b.prey_eaten_c;
+        results.push(PlaceResult { d_bio: b.d_biomass_c, new_c: b.new_c });
+    }
+    // What grazers ate comes out of the others, in proportion to their biomass.
+    if eaten > 0.0 && prey > 0.0 {
+        for (pr, res) in present.iter().zip(results.iter_mut()) {
+            if !is_grazer(pr.idx) {
+                res.d_bio -= eaten * pr.bio / prey;
+            }
+        }
+    }
+    (d_field, h2o)
+}
+
+impl World {
+    /// A new tank: generated rock and sand, clean saltwater, the seed strains drifting in it.
+    /// `start_unix_s` is the real time of step 0.
+    pub fn create(cfg: WorldConfig, params: Params, start_unix_s: i64) -> Result<World, ConfigError> {
+        cfg.validate()?;
+        let grid = generate_layout(&cfg);
+        let flow = compute_flow(&grid, &default_pumps(&grid), params.physics.mean_flow);
+        let vol = Volumes::new(&cfg, &grid, &params, 1.0);
+        let pool = initial_pool(&vol, &params);
+        // pore water starts as the same seawater
+        let mut pore = PoreFields::new(grid.n_porous());
+        for f in 0..N_FIELDS {
+            let conc = pool[f] / vol.pool_m3;
+            for (amount, water) in pore.f[f].iter_mut().zip(&vol.pore_water_m3) {
+                *amount = conc * water;
+            }
+        }
+        let reg = seed_registry(grid.n_porous(), vol.pool_m3, &params);
+        let equip = Equipment::sized_for(&cfg, &grid, &params);
+        let clock = TankClock { start_unix_s, utc_offset_min: 0 };
+        let conc = pool.map(|a| a / vol.pool_m3);
+        let light = compute_light(&grid, &equip.lamp_output(clock.second_of_day(0)), &conc, &params);
+        let n = reg.strains.len();
+        Ok(World {
+            temp_c: params.equipment.temp_target,
+            cfg,
+            step: 0,
+            clock,
+            grid,
+            flow,
+            pool,
+            pore,
+            volume_factor: 1.0,
+            reg,
+            equip,
+            ledger: Ledger::default(),
+            light,
+            params,
+            growth_c: vec![0.0; n],
+            best_amount: vec![0.0; n],
+            best_slot: vec![None; n],
+            events: Vec::new(),
+            cache: None,
+        })
+    }
+
+    /// Water volumes at the current water level.
+    pub fn volumes(&self) -> Volumes {
+        Volumes::new(&self.cfg, &self.grid, &self.params, self.volume_factor)
+    }
+
+    /// Concentrations in the open water, mol/m³.
+    pub fn conc_pool(&self) -> [f64; N_FIELDS] {
+        let v = self.grid.n_water() as f64 * self.cfg.cell_m3() * self.volume_factor;
+        self.pool.map(|a| a / v)
+    }
+
+    /// Events since the last call, oldest first.
+    pub fn drain_events(&mut self) -> Vec<Event> {
+        std::mem::take(&mut self.events)
+    }
+
+    /// The whole world as bytes. Two worlds are the same exactly when these are equal.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        postcard::to_allocvec(self).expect("a world always serialises")
+    }
+
+    /// Everything the tank holds and ever held: water, pores and biomass, plus what left,
+    /// minus what came in, plus the oxygen that went into water molecules. Constant.
+    pub fn inventory(&self) -> Elements {
+        let mut e = amounts_elements(&self.pool);
+        for f in Field::ALL {
+            e.add(field_elements(f).scaled(self.pore.f[f as usize].iter().sum()));
+        }
+        let biomass: f64 = self.reg.strains.iter().map(|s| s.total_c()).sum();
+        e.add(biomass_elements().scaled(biomass));
+        e.add(self.ledger.exported);
+        e.add(self.ledger.imported.scaled(-1.0));
+        e.o += self.ledger.water_o;
+        e
+    }
+
+    /// How far the inventory has moved since `start`, relative to all the matter that is in
+    /// the tank or has passed through it. The inventory itself can be a small difference of
+    /// large flows, so comparing against it alone would exaggerate rounding.
+    pub fn drift_since(&self, start: Elements) -> f64 {
+        let now = self.inventory();
+        let mut gross = amounts_elements(&self.pool.map(f64::abs));
+        for f in Field::ALL {
+            gross.add(field_elements(f).scaled(self.pore.f[f as usize].iter().sum::<f64>().abs()));
+        }
+        let biomass: f64 = self.reg.strains.iter().map(|s| s.total_c()).sum();
+        gross.add(biomass_elements().scaled(biomass));
+        gross.add(self.ledger.exported);
+        gross.add(self.ledger.imported);
+        gross.o += self.ledger.water_o.abs();
+        let pairs = [
+            (now.c - start.c, gross.c),
+            (now.n - start.n, gross.n),
+            (now.p - start.p, gross.p),
+            (now.o - start.o, gross.o),
+            (now.ca - start.ca, gross.ca),
+        ];
+        pairs.into_iter().map(|(d, g)| if g > 0.0 { d.abs() / g } else { 0.0 }).fold(0.0, f64::max)
+    }
+
+    /// Checks that no amount is NaN, infinite or negative, and names the first that is.
+    pub fn check_finite(&self) -> Result<(), String> {
+        let bad = |v: f64, may_be_negative: bool| !v.is_finite() || (!may_be_negative && v < -1e-12);
+        for f in Field::ALL {
+            let signed = f == Field::Alk;
+            if bad(self.pool[f as usize], signed) {
+                return Err(format!("open water {} is {}", f.name(), self.pool[f as usize]));
+            }
+            if let Some((slot, v)) = self.pore.f[f as usize].iter().enumerate().find(|(_, v)| bad(**v, signed)) {
+                return Err(format!("pore water {} in slot {slot} is {v}", f.name()));
+            }
+        }
+        for s in &self.reg.strains {
+            if bad(s.pool_c, false) {
+                return Err(format!("strain {} in open water is {}", s.id, s.pool_c));
+            }
+            if let Some((slot, v)) = s.pore_c.iter().enumerate().find(|(_, v)| bad(**v, false)) {
+                return Err(format!("strain {} in slot {slot} is {v}", s.id));
+            }
+        }
+        if !self.temp_c.is_finite() || !self.volume_factor.is_finite() {
+            return Err("temperature or water level is not a number".into());
+        }
+        Ok(())
+    }
+
+    /// Carries out a key holder's command, or rejects it and changes nothing.
+    pub fn apply(&mut self, cmd: Command) -> Result<(), CommandError> {
+        validate(&cmd, &self.cfg, self.equip.lamp.channels.len())?;
+        let text = format!("{cmd:?}");
+        match cmd {
+            Command::Feed { grams } => feed(grams, &mut self.pool, &mut self.ledger, &self.params),
+            Command::SetLampLevelCap { channel, cap } => self.equip.lamp_caps[channel] = cap,
+            Command::SetSchedule(schedule) => self.equip.schedule = schedule,
+            Command::SetAlkTarget { eq_m3 } => self.equip.doser.alk_target = eq_m3,
+            Command::SetCaTarget { mol_m3 } => self.equip.doser.ca_target = mol_m3,
+            Command::SetTempTarget { celsius } => self.equip.heater.target_c = celsius,
+            Command::SetFeeder { times_s, grams } => self.equip.feeder = Feeder { times_s, grams },
+            Command::SetSkimmer { on } => self.equip.skimmer.on = on,
+            Command::WaterChange { fraction } => {
+                let fresh = initial_pool(&self.volumes(), &self.params);
+                water_change(fraction, &mut self.pool, &fresh, &mut self.reg, &mut self.ledger);
+            }
+            Command::SetUtcOffset { minutes } => self.clock.utc_offset_min = minutes,
+        }
+        self.events.push(Event::Command { step: self.step, text });
+        Ok(())
+    }
+
+    fn build_cache(&self) -> Cache {
+        let vol = self.volumes();
+        let mut cache = Cache {
+            full_pool_m3: self.grid.n_water() as f64 * self.cfg.cell_m3(),
+            vol,
+            pairs: self.grid.porous_pairs(),
+            slot_light: Vec::new(),
+            slot_par: Vec::new(),
+            pool_light: [0.0; N_BANDS],
+            dark: false,
+            attach_slot: Vec::new(),
+        };
+        self.derive_light(&mut cache);
+        cache
+    }
+
+    /// Light at every porous slot and the mean light of the open water, from `self.light`.
+    fn derive_light(&self, cache: &mut Cache) {
+        let n = self.grid.n_porous();
+        cache.slot_light = (0..n).map(|slot| self.light.at_slot(&self.grid, slot, &self.params)).collect();
+        cache.slot_par = cache.slot_light.iter().map(LightField::par).collect();
+        let mut mean = [0.0f64; N_BANDS];
+        let n_water = self.grid.n_water().max(1) as f64;
+        for (cell, kind) in self.light.cell.iter().zip(self.grid.kinds_bytes()) {
+            if *kind == CellKind::Water as u8 {
+                for b in 0..N_BANDS {
+                    mean[b] += cell[b] as f64;
+                }
+            }
+        }
+        cache.pool_light = mean.map(|v| (v / n_water) as f32);
+    }
+
+    fn reset_accumulators(&mut self) {
+        let n = self.reg.strains.len();
+        self.growth_c = vec![0.0; n];
+        self.best_amount = vec![0.0; n];
+        self.best_slot = vec![None; n];
+    }
+
+    /// Metabolism of one block of porous slots, from the state at the start of the step.
+    fn block(&self, b: usize, cache: &Cache, absorption: &[[f32; N_BANDS]]) -> BlockOut {
+        let strains = &self.reg.strains;
+        let s0 = b * BLOCK;
+        let n = (self.grid.n_porous() - s0).min(BLOCK);
+        let locals: Vec<usize> = (0..strains.len()).filter(|&i| strains[i].active.get(b).copied().unwrap_or(false)).collect();
+        let mut out = BlockOut {
+            d_field: vec![[0.0; N_FIELDS]; n],
+            d_h2o: 0.0,
+            per_strain: locals
+                .iter()
+                .map(|&idx| StrainOut { idx, d_bio: vec![0.0; n], attach: vec![0.0; n], new_c: 0.0, best: (0.0, s0) })
+                .collect(),
+        };
+        if locals.is_empty() {
+            return out;
+        }
+        let water = &cache.vol.pore_water_m3[s0..s0 + n];
+        let conc: Vec<[f64; N_FIELDS]> =
+            (0..n).map(|c| std::array::from_fn(|f| self.pore.f[f][s0 + c] / water[c])).collect();
+        let mut total = vec![0.0f64; n];
+        for &i in &locals {
+            for c in 0..n {
+                total[c] += strains[i].pore_c[s0 + c];
+            }
+        }
+        // Networks, a whole block at a time.
+        let mut x = Box::new([[0.0f32; BLOCK]; N_IN]);
+        let mut exprs: Vec<Box<[[f32; BLOCK]; N_OUT]>> = Vec::with_capacity(locals.len());
+        for (l, &i) in locals.iter().enumerate() {
+            for c in 0..n {
+                let v = inputs(
+                    &conc[c],
+                    cache.slot_par[s0 + c],
+                    self.temp_c,
+                    strains[i].pore_c[s0 + c] / water[c],
+                    total[c] / water[c],
+                );
+                for k in 0..N_IN {
+                    x[k][c] = v[k];
+                }
+            }
+            let mut o = Box::new([[0.0f32; BLOCK]; N_OUT]);
+            strains[i].net.eval_block(&x, n, &mut o);
+            out.per_strain[l].attach.copy_from_slice(&o[OUT_ATTACH][..n]);
+            exprs.push(o);
+        }
+        // Each slot is one place.
+        let mut present: Vec<Present> = Vec::new();
+        let mut rates_buf = Vec::new();
+        let mut results = Vec::new();
+        for c in 0..n {
+            present.clear();
+            for (l, &i) in locals.iter().enumerate() {
+                let bio = strains[i].pore_c[s0 + c];
+                if bio > 0.0 {
+                    present.push(Present { local: l, idx: i, bio, expr: std::array::from_fn(|k| exprs[l][k][c]) });
+                }
+            }
+            if present.is_empty() {
+                continue;
+            }
+            let available: [f64; N_FIELDS] = std::array::from_fn(|f| self.pore.f[f][s0 + c]);
+            let env = CellEnv {
+                conc: conc[c],
+                water_m3: water[c],
+                light: cache.slot_light[s0 + c],
+                temp_c: self.temp_c,
+                total_c_m3: total[c] / water[c],
+                prey_c: 0.0,
+            };
+            let (d_field, h2o) =
+                place(strains, absorption, &self.params, env, &available, &present, &mut rates_buf, &mut results);
+            out.d_field[c] = d_field;
+            out.d_h2o += h2o;
+            for (pr, res) in present.iter().zip(&results) {
+                let so = &mut out.per_strain[pr.local];
+                so.d_bio[c] = res.d_bio;
+                so.new_c += res.new_c;
+                if res.new_c > so.best.0 {
+                    so.best = (res.new_c, s0 + c);
+                }
+            }
+        }
+        out
+    }
+
+    /// Advances the world by one step of ten seconds.
+    pub fn step(&mut self) {
+        let mut cache = match self.cache.take() {
+            Some(c) => c,
+            None => Box::new(self.build_cache()),
+        };
+        let n_strains = self.reg.strains.len();
+        if self.growth_c.len() != n_strains {
+            self.reset_accumulators();
+        }
+        if cache.attach_slot.len() != n_strains {
+            cache.attach_slot = vec![vec![f32::NAN; self.grid.n_porous()]; n_strains];
+        }
+
+        // 1. Equipment.
+        cache.vol.pool_m3 = cache.full_pool_m3 * self.volume_factor;
+        run_devices(
+            self.step,
+            &self.clock,
+            &self.equip,
+            &mut self.pool,
+            &mut self.reg,
+            &mut self.temp_c,
+            &mut self.volume_factor,
+            &cache.vol,
+            &mut self.ledger,
+            &self.params,
+        );
+        cache.vol.pool_m3 = cache.full_pool_m3 * self.volume_factor;
+        let pool_m3 = cache.vol.pool_m3;
+
+        // 2. Light. With the lamp off the field is all zero and need not be recomputed.
+        if self.step % LIGHT_EVERY == 0 {
+            let top = self.equip.lamp_output(self.clock.second_of_day(self.step));
+            let lamp_off = top.iter().all(|v| *v == 0.0);
+            if !(lamp_off && cache.dark) {
+                let conc = self.pool.map(|a| a / pool_m3);
+                self.light = compute_light(&self.grid, &top, &conc, &self.params);
+                self.derive_light(&mut cache);
+                cache.dark = lamp_off;
+            }
+        }
+
+        // 3. Metabolism in rock and sand, block by block in parallel.
+        let absorption: Vec<[f32; N_BANDS]> =
+            self.reg.strains.iter().map(|s| pigment_absorption(s.pigment, &self.params)).collect();
+        let n_blocks = self.grid.n_porous().div_ceil(BLOCK);
+        let blocks: Vec<BlockOut> = {
+            let this = &*self;
+            let cache_ref = &*cache;
+            let absorption = &absorption;
+            (0..n_blocks).into_par_iter().map(|b| this.block(b, cache_ref, absorption)).collect()
+        };
+
+        // 4. Metabolism in the open water, as one place.
+        let pool_conc = self.pool.map(|a| a / pool_m3);
+        let pool_par = LightField::par(&cache.pool_light);
+        let pool_total: f64 = self.reg.strains.iter().map(|s| s.pool_c).sum();
+        let mut attach_pool = vec![0.0f32; n_strains];
+        let mut present: Vec<Present> = Vec::new();
+        for (i, s) in self.reg.strains.iter().enumerate() {
+            let x = inputs(&pool_conc, pool_par, self.temp_c, s.pool_c / pool_m3, pool_total / pool_m3);
+            let expr = s.net.eval(&x);
+            attach_pool[i] = expr[OUT_ATTACH];
+            if s.pool_c > 0.0 {
+                present.push(Present { local: i, idx: i, bio: s.pool_c, expr });
+            }
+        }
+        let mut pool_results = Vec::new();
+        let (pool_d_field, pool_h2o) = if present.is_empty() {
+            ([0.0; N_FIELDS], 0.0)
+        } else {
+            let env = CellEnv {
+                conc: pool_conc,
+                water_m3: pool_m3,
+                light: cache.pool_light,
+                temp_c: self.temp_c,
+                total_c_m3: pool_total / pool_m3,
+                prey_c: 0.0,
+            };
+            place(&self.reg.strains, &absorption, &self.params, env, &self.pool, &present, &mut Vec::new(), &mut pool_results)
+        };
+
+        // 5. Apply everything, blocks in order.
+        for (b, out) in blocks.into_iter().enumerate() {
+            let s0 = b * BLOCK;
+            for (c, d) in out.d_field.iter().enumerate() {
+                for f in 0..N_FIELDS {
+                    self.pore.f[f][s0 + c] += d[f];
+                }
+            }
+            self.ledger.water_o += out.d_h2o;
+            for so in out.per_strain {
+                let strain = &mut self.reg.strains[so.idx];
+                let n = so.d_bio.len();
+                for (amount, d) in strain.pore_c[s0..s0 + n].iter_mut().zip(&so.d_bio) {
+                    *amount += d;
+                }
+                cache.attach_slot[so.idx][s0..s0 + n].copy_from_slice(&so.attach);
+                self.growth_c[so.idx] += so.new_c;
+                if so.best.0 > self.best_amount[so.idx] {
+                    self.best_amount[so.idx] = so.best.0;
+                    self.best_slot[so.idx] = Some(so.best.1);
+                }
+            }
+        }
+        for f in 0..N_FIELDS {
+            self.pool[f] += pool_d_field[f];
+        }
+        self.ledger.water_o += pool_h2o;
+        for (pr, res) in present.iter().zip(&pool_results) {
+            self.reg.strains[pr.idx].pool_c += res.d_bio;
+            self.growth_c[pr.idx] += res.new_c;
+            if res.new_c > self.best_amount[pr.idx] {
+                self.best_amount[pr.idx] = res.new_c;
+                self.best_slot[pr.idx] = None;
+            }
+        }
+
+        // 6. Settling, release and the slow creep of films.
+        attach_detach(&mut self.reg, &attach_pool, &cache.attach_slot, &self.grid, &cache.vol, &self.params);
+        let creep_now = self.step % CREEP_EVERY == CREEP_EVERY - 1;
+        if creep_now {
+            spread(&mut self.reg, &cache.pairs, &self.params, CREEP_EVERY as f64 * DT_S);
+        }
+
+        // 7. Water moves matter.
+        diffuse_pores(&self.grid, &cache.vol, &self.params, &mut self.pore);
+        exchange_surface(&self.grid, &self.flow, &cache.vol, &self.params, &mut self.pore, &mut self.pool);
+        settle_pom(&self.grid, &self.flow, &cache.vol, &self.params, &mut self.pore, &mut self.pool);
+        hydrolyse(self.temp_c, &self.params, &mut self.pore, &mut self.pool);
+
+        // 8. Gas exchange with the room.
+        let surface_m2 = self.cfg.length_cells as f64 * CELL_M * self.cfg.depth_m;
+        gas_exchange(&mut self.pool, self.temp_c, surface_m2, &cache.vol, &self.params, &mut self.ledger);
+
+        // 9. New strains, vanished strains, and the map of who lives where.
+        if self.step % MUTATE_EVERY == MUTATE_EVERY - 1 {
+            let born = mutate(&mut self.reg, self.cfg.seed, self.step, &self.growth_c, &self.best_slot, &self.params);
+            self.events.extend(born);
+            let gone = enforce_limits(&mut self.reg, self.step, &mut self.pore, &mut self.pool, &self.params);
+            self.events.extend(gone);
+            self.reset_accumulators();
+        }
+        if creep_now {
+            refresh_active(&mut self.reg);
+            cache.attach_slot.clear(); // rebuilt at the start of the next step
+        }
+
+        self.step += 1;
+        self.cache = Some(cache);
+        #[cfg(debug_assertions)]
+        if let Err(problem) = self.check_finite() {
+            panic!("step {}: {problem}", self.step);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::equipment::Command;
+    use crate::fields::Field;
+
+    fn small(seed: u64) -> WorldConfig {
+        WorldConfig { length_cells: 150, depth_m: 0.3, seed }
+    }
+
+    fn new_world(seed: u64) -> World {
+        World::create(small(seed), Params::default_params(), 0).unwrap()
+    }
+
+    #[test]
+    fn a_new_world_is_clean_seawater_with_seven_strains() {
+        let w = new_world(3);
+        assert_eq!(w.step, 0);
+        assert_eq!(w.reg.strains.len(), 7);
+        let c = w.conc_pool();
+        assert!((c[Field::Alk as usize] - 2.5).abs() < 1e-9);
+        assert_eq!(c[Field::Tan as usize], 0.0);
+        // pore water starts as the same seawater
+        let slot = w.grid.n_porous() / 2;
+        let pw = w.volumes().pore_water_m3[slot];
+        assert!((w.pore.f[Field::Alk as usize][slot] / pw - 2.5).abs() < 1e-9);
+        w.check_finite().unwrap();
+        assert!(World::create(WorldConfig { length_cells: 10, depth_m: 0.3, seed: 1 }, Params::default_params(), 0).is_err());
+    }
+
+    #[test]
+    fn thread_count_does_not_change_the_world() {
+        let run = |threads: usize| {
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
+            pool.install(|| {
+                let mut w = new_world(3);
+                w.apply(Command::Feed { grams: 0.5 }).unwrap();
+                for _ in 0..800 {
+                    w.step();
+                }
+                w.to_bytes()
+            })
+        };
+        let one = run(1);
+        assert!(one == run(4), "1 and 4 threads differ");
+        assert!(one == run(3), "1 and 3 threads differ");
+    }
+
+    #[test]
+    fn the_same_seed_gives_the_same_world_and_another_seed_another() {
+        let run = |seed: u64| {
+            let mut w = new_world(seed);
+            for _ in 0..50 {
+                w.step();
+            }
+            w.to_bytes()
+        };
+        assert!(run(8) == run(8));
+        assert!(run(8) != run(9));
+    }
+
+    #[test]
+    fn matter_is_conserved_over_a_thousand_steps() {
+        let mut w = new_world(5);
+        w.apply(Command::Feed { grams: 0.5 }).unwrap();
+        let start = w.inventory();
+        for _ in 0..1000 {
+            w.step();
+        }
+        let drift = w.drift_since(start);
+        assert!(drift < 1e-12, "drift {drift}: {:?} -> {:?}", start, w.inventory());
+        w.check_finite().unwrap();
+    }
+
+    #[test]
+    fn a_dead_tank_keeps_running() {
+        let mut w = new_world(5);
+        w.reg.strains.clear();
+        let start = w.inventory();
+        for _ in 0..400 {
+            w.step();
+        }
+        w.check_finite().unwrap();
+        assert_eq!(w.step, 400);
+        assert!(w.drift_since(start) < 1e-12);
+    }
+
+    #[test]
+    fn smallest_and_largest_tanks_step() {
+        for (len, depth, seed) in [(150, 0.30, 0u64), (834, 0.60, u64::MAX)] {
+            let cfg = WorldConfig { length_cells: len, depth_m: depth, seed };
+            let mut w = World::create(cfg, Params::default_params(), 0).unwrap();
+            for _ in 0..10 {
+                w.step();
+            }
+            w.check_finite().unwrap();
+        }
+    }
+
+    #[test]
+    fn rejected_command_leaves_the_world_untouched() {
+        let mut w = new_world(1);
+        let before = w.to_bytes();
+        assert!(w.apply(Command::WaterChange { fraction: 5.0 }).is_err());
+        assert!(w.apply(Command::Feed { grams: f64::NAN }).is_err());
+        assert!(before == w.to_bytes());
+    }
+
+    #[test]
+    fn commands_take_effect_and_are_logged() {
+        let mut w = new_world(1);
+        w.apply(Command::SetTempTarget { celsius: 27.0 }).unwrap();
+        w.apply(Command::SetSkimmer { on: false }).unwrap();
+        w.apply(Command::SetLampLevelCap { channel: 3, cap: 0.25 }).unwrap();
+        w.apply(Command::SetUtcOffset { minutes: 60 }).unwrap();
+        w.apply(Command::SetAlkTarget { eq_m3: 3.0 }).unwrap();
+        assert_eq!(w.equip.heater.target_c, 27.0);
+        assert!(!w.equip.skimmer.on);
+        assert_eq!(w.equip.lamp_caps[3], 0.25);
+        assert_eq!(w.clock.utc_offset_min, 60);
+        assert_eq!(w.equip.doser.alk_target, 3.0);
+        let events = w.drain_events();
+        assert_eq!(events.len(), 5);
+        assert!(matches!(&events[0], Event::Command { step: 0, text } if text.contains("SetTempTarget")));
+        assert!(w.drain_events().is_empty());
+    }
+
+    #[test]
+    fn a_water_change_keeps_the_books() {
+        let mut w = new_world(2);
+        w.apply(Command::Feed { grams: 0.5 }).unwrap();
+        for _ in 0..100 {
+            w.step();
+        }
+        let before = w.inventory();
+        w.apply(Command::WaterChange { fraction: 0.3 }).unwrap();
+        assert!(w.drift_since(before) < 1e-12);
+        assert!(w.ledger.exported.c > 0.0 && w.ledger.imported.c > 0.0);
+    }
+
+    #[test]
+    fn light_follows_the_clock() {
+        let mut w = new_world(4); // starts at midnight UTC
+        w.step();
+        let dark: f32 = w.light.cell[5 * w.grid.w + 5].iter().sum();
+        assert_eq!(dark, 0.0);
+        w.apply(Command::SetUtcOffset { minutes: 12 * 60 }).unwrap(); // now it is noon
+        for _ in 0..6 {
+            w.step();
+        }
+        let noon: f32 = w.light.cell[5 * w.grid.w + 5].iter().sum();
+        assert!(noon > 250.0, "noon light near the surface: {noon}");
+    }
+
+    #[test]
+    fn seeds_colonise_and_ammonia_appears_after_feeding() {
+        let mut w = new_world(2);
+        w.apply(Command::Feed { grams: 0.7 }).unwrap();
+        for _ in 0..(3 * 8640) {
+            w.step();
+        }
+        w.check_finite().unwrap();
+        assert!(w.reg.strains.iter().any(|s| s.pore_c.iter().sum::<f64>() > 0.0), "nothing settled");
+        assert!(w.conc_pool()[Field::Tan as usize] > 0.0, "no ammonia from the food");
+        assert!(w.reg.strains.iter().any(|s| s.active.iter().any(|a| *a)));
+    }
+}

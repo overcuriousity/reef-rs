@@ -28,7 +28,8 @@ pub enum Event {
 const DAY_S: f64 = 86400.0;
 
 /// One step of settling and release. `attach_pool[i]` is strain i's wish to settle as
-/// evaluated in the open water, `attach_slot[i][slot]` as evaluated in each porous slot.
+/// evaluated in the open water, `attach_slot[i][slot]` as evaluated in each porous slot;
+/// a NaN there means "not evaluated this step" and falls back to the open-water wish.
 /// `microbe.k_attach` acts as a settling velocity in m/day.
 pub fn attach_detach(
     reg: &mut Registry,
@@ -53,7 +54,9 @@ pub fn attach_detach(
         let mut to_pool = 0.0;
         for &(slot, faces) in &surface {
             let settling = drifting * settle_rate * wish * faces;
-            let unwilling = 1.0 - (attach_slot[i][slot] as f64).clamp(0.0, 1.0);
+            let here = attach_slot[i][slot];
+            let wish_here = if here.is_nan() { wish } else { (here as f64).clamp(0.0, 1.0) };
+            let unwilling = 1.0 - wish_here;
             let leaving = strain.pore_c[slot] * release_rate * unwilling;
             strain.pore_c[slot] += settling - leaving;
             to_pool += leaving - settling;
@@ -357,6 +360,23 @@ mod tests {
         assert!(reg.strains[0].pore_c[surface] < 1e-6, "an unwilling film lets go");
         assert!(reg.strains[0].pool_c > pool_before);
         assert_eq!(reg.strains[1].pore_c.iter().sum::<f64>(), 0.0);
+    }
+
+    #[test]
+    fn unevaluated_slots_fall_back_to_the_open_water_wish() {
+        let fx = fixture();
+        let surface = (0..fx.grid.n_porous()).find(|s| fx.grid.water_faces(*s) > 0).unwrap();
+        let run = |slot_value: f32| {
+            let mut reg = seeded(&fx);
+            reg.strains[0].pool_c = 0.0;
+            reg.strains[0].pore_c[surface] = 1e-6;
+            let attach_pool = vec![0.25f32; reg.strains.len()];
+            let attach_slot = vec![vec![slot_value; fx.grid.n_porous()]; reg.strains.len()];
+            attach_detach(&mut reg, &attach_pool, &attach_slot, &fx.grid, &fx.vol, &fx.p);
+            reg.strains[0].pore_c[surface]
+        };
+        assert_eq!(run(f32::NAN), run(0.25));
+        assert!(run(f32::NAN) < run(0.9));
     }
 
     #[test]

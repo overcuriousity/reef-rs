@@ -60,7 +60,8 @@ fn monod(c: f64, k: f64) -> f64 {
 }
 
 /// What the strain would take up and turn over at full `scale`, in mol per step.
-struct Rates {
+#[derive(Clone, Debug)]
+pub(crate) struct Rates {
     /// Organic carbon taken up with oxygen.
     u_o: f64,
     /// Organic carbon taken up with nitrate.
@@ -79,7 +80,22 @@ struct Rates {
     maintenance_kj: f64,
 }
 
-fn rates(abilities: u8, pigment: Pigment, expr: &[f32; N_OUT], biomass_c: f64, env: &CellEnv, p: &Params) -> Rates {
+impl Rates {
+    /// Prey carbon the strain would eat at full scale.
+    pub(crate) fn prey(&self) -> f64 {
+        self.u_g
+    }
+}
+
+/// `absorption` is the strain's pigment absorption per band (see `pigment_absorption`).
+pub(crate) fn rates(
+    abilities: u8,
+    absorption: &[f32; N_BANDS],
+    expr: &[f32; N_OUT],
+    biomass_c: f64,
+    env: &CellEnv,
+    p: &Params,
+) -> Rates {
     let mb = &p.microbe;
     let dt = DT_S / DAY_S;
     let warmth = mb.q10.powf((env.temp_c - 25.0) / 10.0);
@@ -110,7 +126,6 @@ fn rates(abilities: u8, pigment: Pigment, expr: &[f32; N_OUT], biomass_c: f64, e
     let r_n = base * on(Ability::NitOx) * nit.vmax * monod(c(Field::No2), nit.k0) * monod(c(Field::O2), nit.k1);
 
     let photo = if on(Ability::Photo) > 0.0 {
-        let absorption = pigment_absorption(pigment, p);
         let absorbed: f64 = (0..N_BANDS).map(|b| env.light[b] as f64 * absorption[b] as f64).sum();
         // mol C per C-mol per day that the absorbed photons could fix
         let light_limited = p.light.quantum_yield * absorbed * DAY_S * 1e-6;
@@ -162,28 +177,51 @@ pub fn demand_bound(
     env: &CellEnv,
     p: &Params,
 ) -> [f64; N_FIELDS] {
-    let mut bound = [0.0; N_FIELDS];
     if biomass_c <= 0.0 {
-        return bound;
+        return [0.0; N_FIELDS];
     }
-    let r = rates(abilities, pigment, expr, biomass_c, env, p);
+    let r = rates(abilities, &pigment_absorption(pigment, p), expr, biomass_c, env, p);
+    let b = bound_from(&r, abilities, env, p);
+    std::array::from_fn(|f| b.energy[f] + b.nutrient[f])
+}
+
+/// Upper bounds on what a strain can take at full scale, in two parts.
+pub(crate) struct Bounds {
+    /// What its abilities turn over: food, oxygen, the nitrogen compounds it oxidises or
+    /// breathes, carbon dioxide. Shrinks in proportion to the uptake scale.
+    pub energy: [f64; N_FIELDS],
+    /// What it may take from the water to build biomass, beyond what its food brings.
+    /// Shrinks in proportion to the nutrient scale.
+    pub nutrient: [f64; N_FIELDS],
+}
+
+/// The bounds of `demand_bound`, from rates that are already known.
+pub(crate) fn bound_from(r: &Rates, abilities: u8, env: &CellEnv, p: &Params) -> Bounds {
+    let mut energy = [0.0; N_FIELDS];
+    let mut nutrient = [0.0; N_FIELDS];
     let mb = &p.microbe;
     let (rn, rp) = dom_ratios(env);
     let chem_energy = AMM_OX.energy_kj * r.r_a + NIT_OX.energy_kj * r.r_n + RESP.energy_kj * r.u_g;
     let auto_growth = if can_fix_carbon_chemically(abilities) { chem_energy / mb.cost_auto } else { 0.0 };
     let max_growth = r.u_o + r.u_n + r.photo + r.u_g + auto_growth;
-    let (n_max, p_max) = (max_growth * BIOMASS_N_PER_C, max_growth * BIOMASS_P_PER_C);
-    bound[Field::DomLC as usize] = r.u_o + r.u_n;
-    bound[Field::DomLN as usize] = (r.u_o + r.u_n) * rn;
-    bound[Field::DomLP as usize] = (r.u_o + r.u_n) * rp;
-    bound[Field::O2 as usize] = r.u_o + 1.5 * r.r_a + 0.5 * r.r_n + r.u_g;
-    bound[Field::No3 as usize] = 0.8 * r.u_n + n_max;
-    bound[Field::Tan as usize] = r.r_a + n_max;
-    bound[Field::No2 as usize] = r.r_n;
-    bound[Field::Po4 as usize] = p_max;
-    bound[Field::Dic as usize] = r.photo + auto_growth;
-    bound[Field::N2 as usize] = 0.5 * n_max.min(r.nfix_cap);
-    bound
+    energy[Field::DomLC as usize] = r.u_o + r.u_n;
+    energy[Field::DomLN as usize] = (r.u_o + r.u_n) * rn;
+    energy[Field::DomLP as usize] = (r.u_o + r.u_n) * rp;
+    energy[Field::O2 as usize] = r.u_o + 1.5 * r.r_a + 0.5 * r.r_n + r.u_g;
+    energy[Field::No3 as usize] = 0.8 * r.u_n;
+    energy[Field::Tan as usize] = r.r_a;
+    energy[Field::No2 as usize] = r.r_n;
+    energy[Field::Dic as usize] = r.photo + auto_growth;
+    // Nitrogen and phosphorus that food and prey cannot cover, times how available each
+    // source in the water is.
+    let not_egested = r.u_g * (1.0 - mb.graze_egested);
+    let n_ext = (max_growth * BIOMASS_N_PER_C - (r.u_o + r.u_n) * rn - not_egested * BIOMASS_N_PER_C).max(0.0);
+    let p_ext = (max_growth * BIOMASS_P_PER_C - (r.u_o + r.u_n) * rp - not_egested * BIOMASS_P_PER_C).max(0.0);
+    nutrient[Field::Tan as usize] = n_ext * monod(env.conc[Field::Tan as usize], mb.k_tan_assim);
+    nutrient[Field::No3 as usize] = n_ext * monod(env.conc[Field::No3 as usize], mb.k_no3_assim);
+    nutrient[Field::N2 as usize] = 0.5 * n_ext.min(r.nfix_cap);
+    nutrient[Field::Po4 as usize] = p_ext * monod(env.conc[Field::Po4 as usize], mb.k_po4);
+    Bounds { energy, nutrient }
 }
 
 /// Running totals while a budget is put together.
@@ -248,8 +286,23 @@ pub fn budget(
     if biomass_c <= 0.0 {
         return Budget::default();
     }
+    let r = rates(abilities, &pigment_absorption(pigment, p), expr, biomass_c, env, p);
+    budget_from(&r, abilities, biomass_c, env, scale, scale, p)
+}
+
+/// The budget of `budget`, from rates that are already known. `scale` is the share of its
+/// uptake the strain gets, `nutrient_scale` the share of the nutrients it would take from
+/// the water to grow; a scarce nutrient slows growth without stopping the strain from feeding.
+pub(crate) fn budget_from(
+    r: &Rates,
+    abilities: u8,
+    biomass_c: f64,
+    env: &CellEnv,
+    scale: f64,
+    nutrient_scale: f64,
+    p: &Params,
+) -> Budget {
     let mb = &p.microbe;
-    let r = rates(abilities, pigment, expr, biomass_c, env, p);
     let s = scale.clamp(0.0, 1.0);
     let (u_o, u_n, r_a, r_n, photo, u_g) = (r.u_o * s, r.u_n * s, r.r_a * s, r.r_n * s, r.photo * s, r.u_g * s);
     let nfix_cap = r.nfix_cap * s;
@@ -338,7 +391,7 @@ pub fn budget(
                 can_auto,
             );
             // The tiny margin keeps rounding from asking for more nutrient than there is.
-            let limit = l_n.min(l_p) * (1.0 - 1e-12);
+            let limit = l_n.min(l_p) * nutrient_scale.clamp(0.0, 1.0) * (1.0 - 1e-12);
             g_org = ge_org * limit;
             g_auto = ge_auto * limit;
         }
@@ -722,6 +775,47 @@ mod tests {
             assert!(b.new_c >= 0.0 && b.lysed_c >= 0.0);
             assert!(b.d_field.iter().all(|v| v.is_finite()), "case {i}");
         }
+    }
+
+    #[test]
+    fn nutrients_a_strain_does_not_need_are_not_in_its_bound() {
+        // food richer in nitrogen and phosphorus than biomass: the consumer needs nothing else
+        let e = env_with(&[
+            (Field::DomLC, 0.1),
+            (Field::DomLN, 0.1 / 5.0),
+            (Field::DomLP, 0.1 / 50.0),
+            (Field::O2, 0.2),
+            (Field::Tan, 0.05),
+            (Field::No3, 0.05),
+            (Field::Po4, 0.05),
+        ]);
+        let b = demand_bound(bit(AerobicHet), Pigment::None, &expr_for(bit(AerobicHet), 1.0), 1e-6, &e, &p());
+        assert_eq!(b[Field::Tan as usize], 0.0);
+        assert_eq!(b[Field::No3 as usize], 0.0);
+        assert_eq!(b[Field::Po4 as usize], 0.0);
+        assert!(b[Field::DomLC as usize] > 0.0 && b[Field::O2 as usize] > 0.0);
+    }
+
+    #[test]
+    fn an_absent_nutrient_source_is_not_in_the_bound() {
+        // carbon only: nitrogen must come from the water, but there is no nitrate to take
+        let e = env_with(&[(Field::DomLC, 0.1), (Field::O2, 0.2), (Field::Tan, 0.05), (Field::Po4, 0.01)]);
+        let b = demand_bound(bit(AerobicHet), Pigment::None, &expr_for(bit(AerobicHet), 1.0), 1e-6, &e, &p());
+        assert!(b[Field::Tan as usize] > 0.0);
+        assert_eq!(b[Field::No3 as usize], 0.0);
+    }
+
+    #[test]
+    fn a_scarce_nutrient_slows_growth_but_not_feeding() {
+        let e = env_with(&[(Field::DomLC, 0.1), (Field::O2, 0.2), (Field::Tan, 0.05), (Field::Po4, 0.01)]);
+        let x = expr_for(bit(AerobicHet), 1.0);
+        let r = rates(bit(AerobicHet), &[0.0; N_BANDS], &x, 1e-6, &e, &p());
+        let full = budget_from(&r, bit(AerobicHet), 1e-6, &e, 1.0, 1.0, &p());
+        let short = budget_from(&r, bit(AerobicHet), 1e-6, &e, 1.0, 0.25, &p());
+        assert!((short.new_c / full.new_c - 0.25).abs() < 1e-9, "growth follows the nutrient share");
+        assert!((short.d_field[Field::Tan as usize] / full.d_field[Field::Tan as usize] - 0.25).abs() < 1e-9);
+        assert!(short.d_field[Field::O2 as usize] < 0.0, "it still breathes to stay alive");
+        assert_balanced(&short, 1e-6);
     }
 
     #[test]
