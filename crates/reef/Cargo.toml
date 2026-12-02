@@ -1,0 +1,16 @@
+[package]
+name = "reef"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "reef"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+rayon = "1"
+reef-core = { path = "../reef-core" }
+
+[dev-dependencies]
+png = "0.17"

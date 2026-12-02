@@ -52,6 +52,14 @@ impl LogWriter {
         Ok(&mut self.current.as_mut().expect("just opened").1)
     }
 
+    /// Writes a free-text note, for example that a run started. Doing this first also shows
+    /// at once whether the log can be written at all.
+    pub fn note(&mut self, step: u64, text: &str) -> std::io::Result<()> {
+        let out = self.file_for(step / STEPS_PER_DAY)?;
+        writeln!(out, "{}", json!({ "step": step, "kind": "note", "text": text }))?;
+        out.flush()
+    }
+
     /// Records the world as it stands, and the events since the last call. Call once per
     /// step, before the step is taken.
     pub fn record(&mut self, world: &World, events: &[Event]) -> std::io::Result<()> {
@@ -196,6 +204,18 @@ mod tests {
         let day1 = rows(&dir, 1);
         assert_eq!(of_kind(&day1, "chem").len(), 2);
         assert_eq!(day1[0]["step"], 8640);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn notes_are_written_at_once() {
+        let dir = temp_dir("note");
+        let mut log = LogWriter::open(&dir).unwrap();
+        log.note(8641, "run started").unwrap();
+        let rows = rows(&dir, 1); // read while the log is still open
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["kind"], "note");
+        assert_eq!(rows[0]["text"], "run started");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -1,0 +1,299 @@
+//! `reef`: one program for everything the simulated tank needs.
+//!
+//! This build has the tools for creating worlds and running them ahead of time. The server
+//! that shows a tank in the browser joins the same program later.
+
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use clap::{Parser, Subcommand};
+use reef_core::carbonate::solve;
+use reef_core::config::{CELL_M, HEIGHT_CELLS, STEPS_PER_DAY};
+use reef_core::fields::Field;
+use reef_core::strain::Ability;
+use reef_core::{LogWriter, Params, World, WorldConfig, generate_layout, load, save, write_layout_png};
+
+#[derive(Parser)]
+#[command(name = "reef", version, about = "A simulated reef tank")]
+struct Cli {
+    #[command(subcommand)]
+    command: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Draw the rock layout of several seeds, to choose one
+    Layouts {
+        /// Seeds, separated by commas
+        #[arg(long, value_delimiter = ',', required = true)]
+        seeds: Vec<u64>,
+        #[arg(long, default_value_t = 432)]
+        length_cells: usize,
+        /// Directory for the pictures
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Create a new tank
+    New {
+        #[arg(long)]
+        seed: u64,
+        /// Length in cells of 3 mm (150 to 834)
+        #[arg(long, default_value_t = 432)]
+        length_cells: usize,
+        /// Front-to-back depth in metres (0.30 to 0.70)
+        #[arg(long, default_value_t = 0.65)]
+        depth_m: f64,
+        /// Real time of the tank's first moment, as Unix seconds; now if omitted
+        #[arg(long)]
+        start_unix: Option<i64>,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Run a tank forward as fast as the machine allows
+    Run {
+        file: PathBuf,
+        /// Tank days to run; fractions are allowed
+        #[arg(long)]
+        days: f64,
+        #[arg(long)]
+        threads: Option<usize>,
+        /// Directory for the measurement log; no log if omitted
+        #[arg(long)]
+        log: Option<PathBuf>,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Show what a world file holds
+    Info { file: PathBuf },
+    /// Time the simulation step on a copy of a tank
+    Bench {
+        file: PathBuf,
+        #[arg(long, default_value_t = 200)]
+        steps: u64,
+        #[arg(long)]
+        threads: Option<usize>,
+    },
+}
+
+const MAX_RUN_DAYS: f64 = 36_500.0;
+
+fn main() {
+    if let Err(message) = run(Cli::parse()) {
+        eprintln!("reef: {message}");
+        std::process::exit(1);
+    }
+}
+
+fn open_world(path: &Path) -> Result<World, String> {
+    load(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn thread_pool(threads: Option<usize>) -> Result<rayon::ThreadPool, String> {
+    let mut builder = rayon::ThreadPoolBuilder::new();
+    if let Some(n) = threads {
+        if n == 0 {
+            return Err("--threads must be at least 1".into());
+        }
+        builder = builder.num_threads(n);
+    }
+    builder.build().map_err(|e| format!("cannot start worker threads: {e}"))
+}
+
+/// Whether two paths name the same file, even if the second does not exist yet.
+fn same_file(existing: &Path, other: &Path) -> bool {
+    let Ok(a) = existing.canonicalize() else { return false };
+    let parent = match other.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    match (parent.canonicalize(), other.file_name()) {
+        (Ok(dir), Some(name)) => dir.join(name) == a,
+        _ => false,
+    }
+}
+
+fn run(cli: Cli) -> Result<(), String> {
+    match cli.command {
+        Cmd::Layouts { seeds, length_cells, out } => {
+            std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+            for seed in seeds {
+                let cfg = WorldConfig { length_cells, depth_m: 0.5, seed };
+                cfg.validate().map_err(|e| e.to_string())?;
+                let path = out.join(format!("layout-{seed}.png"));
+                write_layout_png(&generate_layout(&cfg), &path).map_err(|e| format!("{}: {e}", path.display()))?;
+                println!("{}", path.display());
+            }
+            Ok(())
+        }
+        Cmd::New { seed, length_cells, depth_m, start_unix, out } => {
+            let start = start_unix.unwrap_or_else(|| {
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+            });
+            let cfg = WorldConfig { length_cells, depth_m, seed };
+            let world = World::create(cfg, Params::default_params(), start).map_err(|e| e.to_string())?;
+            save(&world, &out).map_err(|e| format!("{}: {e}", out.display()))?;
+            println!("created {} ({:.1} L)", out.display(), world.cfg.gross_litres());
+            Ok(())
+        }
+        Cmd::Run { file, days, threads, log, out } => run_forward(&file, days, threads, log.as_deref(), &out),
+        Cmd::Info { file } => info(&file),
+        Cmd::Bench { file, steps, threads } => bench(&file, steps, threads),
+    }
+}
+
+fn run_forward(file: &Path, days: f64, threads: Option<usize>, log_dir: Option<&Path>, out: &Path) -> Result<(), String> {
+    if !(days.is_finite() && (0.0..=MAX_RUN_DAYS).contains(&days)) {
+        return Err(format!("--days must be between 0 and {MAX_RUN_DAYS}"));
+    }
+    if same_file(file, out) {
+        return Err("--out must not be the input file; a run never changes its input".into());
+    }
+    let mut world = open_world(file)?;
+    let steps = (days * STEPS_PER_DAY as f64).floor() as u64;
+    // Open the log and write to it before any work, so a log that cannot be written stops
+    // the run at once.
+    let mut log = match log_dir {
+        Some(dir) => {
+            let fail = |e: std::io::Error| format!("cannot write the log in {}: {e}", dir.display());
+            let mut writer = LogWriter::open(dir).map_err(fail)?;
+            writer.note(world.step, &format!("run of {steps} steps started")).map_err(fail)?;
+            Some(writer)
+        }
+        None => None,
+    };
+    let pool = thread_pool(threads)?;
+    let mut day_started = Instant::now();
+    let mut steps_today = 0u64;
+    pool.install(|| -> Result<(), String> {
+        for _ in 0..steps {
+            let events = world.drain_events();
+            if let Some(writer) = log.as_mut() {
+                writer.record(&world, &events).map_err(|e| format!("writing the log failed: {e}"))?;
+            }
+            world.step();
+            steps_today += 1;
+            if world.step % STEPS_PER_DAY == 0 {
+                let ms = day_started.elapsed().as_secs_f64() * 1e3 / steps_today as f64;
+                println!("{}", day_line(&world, ms));
+                day_started = Instant::now();
+                steps_today = 0;
+            }
+        }
+        Ok(())
+    })?;
+    save(&world, out).map_err(|e| format!("{}: {e}", out.display()))?;
+    println!("saved {} at step {}", out.display(), world.step);
+    Ok(())
+}
+
+/// Concentration in µmol per litre.
+fn umol_l(world: &World, f: Field) -> f64 {
+    world.conc_pool()[f as usize] * 1000.0
+}
+
+fn ph(world: &World) -> f64 {
+    let c = world.conc_pool();
+    let p = &world.params.physics;
+    solve(c[Field::Dic as usize], c[Field::Alk as usize], c[Field::Ca as usize], world.temp_c, p.salinity, p.rho_sw).ph_total
+}
+
+fn day_line(world: &World, ms_per_step: f64) -> String {
+    format!(
+        "day {}: ammonia {:.2}, nitrite {:.2}, nitrate {:.2} µmol/L, pH {:.2}, {} strains, {:.2} ms/step",
+        world.step / STEPS_PER_DAY,
+        umol_l(world, Field::Tan),
+        umol_l(world, Field::No2),
+        umol_l(world, Field::No3),
+        ph(world),
+        world.reg.strains.len(),
+        ms_per_step
+    )
+}
+
+fn abilities_text(bits: u8) -> String {
+    let names = ["eat+O2", "NH3>NO2", "NO2>NO3", "eat+NO3", "light", "N2-fix", "graze"];
+    Ability::ALL
+        .iter()
+        .zip(names)
+        .filter(|(a, _)| bits & a.bit() != 0)
+        .map(|(_, n)| n)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn info(file: &Path) -> Result<(), String> {
+    let world = open_world(file)?;
+    let cfg = &world.cfg;
+    println!(
+        "tank      {} x {} cells: {:.1} cm long, {:.1} cm tall, {:.1} cm deep, {:.1} L",
+        cfg.length_cells,
+        HEIGHT_CELLS,
+        cfg.length_cells as f64 * CELL_M * 100.0,
+        HEIGHT_CELLS as f64 * CELL_M * 100.0,
+        cfg.depth_m * 100.0,
+        cfg.gross_litres()
+    );
+    println!("          seed {}, {} rock and sand cells", cfg.seed, world.grid.n_porous());
+    println!("time      step {}, tank day {:.2}", world.step, world.step as f64 / STEPS_PER_DAY as f64);
+    let c = world.conc_pool();
+    println!(
+        "water     {:.1} °C, pH {:.2}, alkalinity {:.2} eq/m³, calcium {:.2} mol/m³, oxygen {:.0} µmol/L",
+        world.temp_c,
+        ph(&world),
+        c[Field::Alk as usize],
+        c[Field::Ca as usize],
+        umol_l(&world, Field::O2)
+    );
+    println!(
+        "nutrients ammonia {:.2}, nitrite {:.2}, nitrate {:.2}, phosphate {:.3} µmol/L",
+        umol_l(&world, Field::Tan),
+        umol_l(&world, Field::No2),
+        umol_l(&world, Field::No3),
+        umol_l(&world, Field::Po4)
+    );
+    let total: f64 = world.reg.strains.iter().map(|s| s.total_c()).sum();
+    println!("life      {} strains, {:.3e} mol C in total", world.reg.strains.len(), total);
+    let mut strains: Vec<_> = world.reg.strains.iter().collect();
+    strains.sort_by(|a, b| b.total_c().total_cmp(&a.total_c()));
+    for s in strains.iter().take(12) {
+        let parent = s.parent.map_or("seed".to_string(), |p| format!("from {p}"));
+        println!("          #{:<5} {:<9} {:.3e} mol C  {}", s.id, parent, s.total_c(), abilities_text(s.abilities));
+    }
+    if strains.len() > 12 {
+        println!("          ... and {} smaller ones", strains.len() - 12);
+    }
+    let inv = world.inventory();
+    println!(
+        "matter    C {:.6e}, N {:.6e}, P {:.6e}, O {:.6e}, Ca {:.6e} mol (in the tank, plus exported, minus imported)",
+        inv.c, inv.n, inv.p, inv.o, inv.ca
+    );
+    let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    println!("file      {} bytes, CRC-32 of the world {:08x}", bytes.len(), u32::from_le_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]));
+    Ok(())
+}
+
+fn bench(file: &Path, steps: u64, threads: Option<usize>) -> Result<(), String> {
+    if steps == 0 {
+        return Err("--steps must be at least 1".into());
+    }
+    let mut world = open_world(file)?;
+    let pool = thread_pool(threads)?;
+    let (mut total, mut worst) = (0.0f64, 0.0f64);
+    pool.install(|| {
+        for _ in 0..steps {
+            let started = Instant::now();
+            world.step();
+            let ms = started.elapsed().as_secs_f64() * 1e3;
+            total += ms;
+            worst = worst.max(ms);
+        }
+    });
+    println!(
+        "{steps} steps on {} threads, {} strains: mean {:.2} ms, worst {:.2} ms per step",
+        pool.current_num_threads(),
+        world.reg.strains.len(),
+        total / steps as f64,
+        worst
+    );
+    Ok(())
+}
