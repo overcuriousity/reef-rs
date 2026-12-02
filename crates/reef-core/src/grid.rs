@@ -84,6 +84,22 @@ impl Grid {
         })
     }
 
+    /// Every pair of adjacent porous slots, each once: (slot, its neighbour to the right or below).
+    pub fn porous_pairs(&self) -> Vec<(u32, u32)> {
+        let mut pairs = Vec::new();
+        for a in 0..self.n_porous() {
+            let (x, y) = self.slot_xy(a);
+            for (nx, ny) in [(x + 1, y), (x, y + 1)] {
+                if nx < self.w && ny < self.h {
+                    if let Some(b) = self.slot(nx, ny) {
+                        pairs.push((a as u32, b as u32));
+                    }
+                }
+            }
+        }
+        pairs
+    }
+
     /// How many of the slot's four neighbours are water.
     pub fn water_faces(&self, slot: usize) -> u8 {
         let (x, y) = self.slot_xy(slot);

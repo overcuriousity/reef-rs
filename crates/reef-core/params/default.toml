@@ -44,7 +44,7 @@ b_max = { value = 500.0, unit = "mol C per m3 pore water", source = "assumption"
 k_tan_assim = { value = 5.0e-4, unit = "mol/m3", source = "assumption" }
 k_no3_assim = { value = 1.0e-3, unit = "mol/m3", source = "assumption" }
 k_po4 = { value = 1.0e-4, unit = "mol/m3", source = "assumption" }
-k_attach = { value = 1.0, unit = "1/day", source = "assumption" }
+k_attach = { value = 1.0, unit = "m/day (settling velocity onto surfaces)", source = "assumption" }
 k_detach = { value = 0.2, unit = "1/day", source = "assumption" }
 d_bio = { value = 1.0e-12, unit = "m2/s", source = "assumption" }
 seed_c = { value = 1.0e-6, unit = "mol C per m3 of pool, per seed strain", source = "assumption" }

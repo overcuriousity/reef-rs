@@ -2,6 +2,7 @@
 
 pub mod carbonate;
 pub mod config;
+pub mod dynamics;
 pub mod fields;
 pub mod flow;
 pub mod grid;

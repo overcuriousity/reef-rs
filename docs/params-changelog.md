@@ -37,4 +37,7 @@ includes all maximum rates of the abilities, the cost of carrying and running an
 
 ## Changes after the freeze
 
-None yet.
+- 2026-12-03: `microbe.k_attach`: unit label corrected from "1/day" to "m/day". The value
+  (1.0) is unchanged. Reason: the rule that uses it multiplies by surface area over pool
+  volume, so the number is a settling velocity; the first label was wrong. No simulation
+  outcome had been seen.
