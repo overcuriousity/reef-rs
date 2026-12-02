@@ -79,6 +79,15 @@ pub fn biomass_elements() -> Elements {
     }
 }
 
+/// Elements held in a set of field amounts (mol).
+pub fn amounts_elements(amounts: &[f64; crate::fields::N_FIELDS]) -> Elements {
+    let mut total = Elements::default();
+    for f in Field::ALL {
+        total.add(field_elements(f).scaled(amounts[f as usize]));
+    }
+    total
+}
+
 /// Everything that crossed the tank's boundary since the world was created.
 #[derive(Clone, Copy, Default, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Ledger {
@@ -125,5 +134,21 @@ mod tests {
         assert!((a.rel_diff(b) - 1.0 / 101.0).abs() < 1e-12);
         assert_eq!(a.rel_diff(a), 0.0);
         assert_eq!(Elements::default().rel_diff(Elements::default()), 0.0);
+    }
+}
+
+#[cfg(test)]
+mod amount_tests {
+    use super::*;
+    use crate::fields::{Field, N_FIELDS};
+
+    #[test]
+    fn amounts_add_up_by_element() {
+        let mut a = [0.0; N_FIELDS];
+        a[Field::No3 as usize] = 2.0;
+        a[Field::Dic as usize] = 1.0;
+        a[Field::PomP as usize] = 0.5;
+        a[Field::Alk as usize] = 9.0;
+        assert_eq!(amounts_elements(&a), Elements { c: 1.0, n: 2.0, p: 0.5, o: 6.0 + 2.0 + 2.0, ca: 0.0 });
     }
 }

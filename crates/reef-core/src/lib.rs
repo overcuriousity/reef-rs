@@ -7,4 +7,5 @@ pub mod grid;
 pub mod inventory;
 pub mod layout;
 pub mod params;
+pub mod pool;
 pub mod rng;
