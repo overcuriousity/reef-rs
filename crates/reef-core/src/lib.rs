@@ -1,7 +1,9 @@
 //! Simulation core of the reef tank: water, light, rock and microbial strains.
 
 pub mod config;
+pub mod fields;
 pub mod grid;
+pub mod inventory;
 pub mod layout;
 pub mod params;
 pub mod rng;
