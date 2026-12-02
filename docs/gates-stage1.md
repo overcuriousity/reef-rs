@@ -1,0 +1,49 @@
+# Stage 1 gates: recorded results
+
+The gates are the checks that must pass before stage 2 is built (design, section 13). They
+live in `crates/reef-core/tests/gates.rs` and are run with:
+
+```
+cargo test -p reef-core --release --test gates -- --ignored --nocapture --test-threads 1
+```
+
+## Status on 2026-12-03
+
+| Gate | Status |
+|---|---|
+| Conservation over 30 tank days | **not yet run** |
+| Ammonia, then nitrite, then nitrate over 60 tank days | **not yet run** |
+| Repeatable (same seed twice; 1 and 6 threads) over 5 tank days | **not yet run to completion** |
+| Speed, worst case (200 strains in every cell, 2 threads, at most 0.5 s per step) | **not yet run** |
+| Speed, six-month warm-up within 24 hours on 6 threads | **not yet run** |
+
+Stage 1 has therefore **not** passed its gates. Nothing here says the tank's chemistry is
+right yet; that is exactly what the 60-day run will show.
+
+## What the shorter tests already show
+
+These run in the normal test suite (148 tests, all passing):
+
+- Matter is conserved over 1,000 steps on the smallest tank, to better than 1e-12 of the
+  matter in and through the tank.
+- 800 steps give byte-identical worlds on 1, 3 and 4 threads; a world saved and reloaded
+  half-way continues identically.
+- Every one of the 15 reactions balances carbon, nitrogen, phosphorus and oxygen, and
+  3,000 random strain budgets do too.
+- The carbonate chemistry matches PyCO2SYS on 36 reference cases.
+- Three tank days after feeding, the seed strains have settled on rock and sand and
+  ammonia has appeared in the water.
+
+## Measurements so far
+
+Machine: AMD Ryzen 5 7600 (6 cores). Reference tank (432 x 180 cells, 454.9 L), 7 seed strains.
+
+| World | 1 thread | 2 threads | 6 threads |
+|---|---|---|---|
+| Step 0 (nothing settled yet) | 10.8 ms | 8.0 ms | 5.7 ms per step |
+| After 2 tank days | 35.1 ms | 22.0 ms | 10.9 ms per step |
+
+One step covers 10 s of tank time, so real time needs well under 1% of one core at this
+stage. Two tank days took 176 s on 6 threads; at that rate six months would take about
+4.5 hours, but the rate will change as strains multiply, which the warm-up gate measures.
+Creating the reference tank takes about 14 s, almost all of it the flow field.

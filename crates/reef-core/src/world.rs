@@ -8,7 +8,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{CELL_M, ConfigError, DT_S, WorldConfig};
-use crate::dynamics::{Event, attach_detach, enforce_limits, mutate, refresh_active, spread};
+use crate::dynamics::{Event, attach_detach_with, enforce_limits, mutate, refresh_active, spread, surface_slots};
 use crate::equipment::{Command, CommandError, Equipment, Feeder, feed, run_devices, validate, water_change};
 use crate::fields::{Field, N_FIELDS, PoreFields, Volumes};
 use crate::flow::{Flow, compute_flow, default_pumps};
@@ -17,11 +17,11 @@ use crate::inventory::{Elements, Ledger, amounts_elements, biomass_elements, fie
 use crate::layout::generate_layout;
 use crate::light::{LightField, N_BANDS, TankClock, compute_light};
 use crate::metabolism::{Bounds, CellEnv, Rates, bound_from, budget_from, rates};
-use crate::net::{BLOCK, N_IN, N_OUT, OUT_ATTACH, inputs};
+use crate::net::{BLOCK, IN_OWN, N_IN, N_OUT, OUT_ATTACH, inputs, own_density_input, shared_inputs};
 use crate::params::Params;
 use crate::pool::{gas_exchange, initial_pool};
 use crate::strain::{Ability, Registry, Strain, pigment_absorption, seed_registry};
-use crate::transport::{diffuse_pores, exchange_surface, hydrolyse, settle_pom};
+use crate::transport::{diffuse_with, exchange_with, hydrolyse, landing_sites, pore_pairs, settle_with, surface_contacts};
 
 /// Light is recomputed every minute of tank time.
 const LIGHT_EVERY: u64 = 6;
@@ -66,6 +66,11 @@ struct Cache {
     vol: Volumes,
     full_pool_m3: f64,
     pairs: Vec<(u32, u32)>,
+    /// Layout-only geometry of transport and settling.
+    diffusion: Vec<(u32, u32, f64)>,
+    contacts: Vec<(u32, f64)>,
+    landing: Vec<(u32, f64)>,
+    surface: Vec<(usize, f64)>,
     slot_light: Vec<[f32; N_BANDS]>,
     slot_par: Vec<f64>,
     pool_light: [f32; N_BANDS],
@@ -338,13 +343,17 @@ impl World {
         let vol = self.volumes();
         let mut cache = Cache {
             full_pool_m3: self.grid.n_water() as f64 * self.cfg.cell_m3(),
-            vol,
             pairs: self.grid.porous_pairs(),
+            diffusion: pore_pairs(&self.grid, &vol, &self.params),
+            contacts: surface_contacts(&self.grid, &self.flow, &vol, &self.params),
+            landing: landing_sites(&self.grid, &self.flow, &vol, &self.params),
+            surface: surface_slots(&self.grid),
             slot_light: Vec::new(),
             slot_par: Vec::new(),
             pool_light: [0.0; N_BANDS],
             dark: false,
             attach_slot: Vec::new(),
+            vol,
         };
         self.derive_light(&mut cache);
         cache
@@ -400,21 +409,19 @@ impl World {
                 total[c] += strains[i].pore_c[s0 + c];
             }
         }
-        // Networks, a whole block at a time.
+        // Networks, a whole block at a time. All inputs but a strain's own density are the
+        // same for every strain in a slot, so they are worked out once.
         let mut x = Box::new([[0.0f32; BLOCK]; N_IN]);
+        for c in 0..n {
+            let v = shared_inputs(&conc[c], cache.slot_par[s0 + c], self.temp_c, total[c] / water[c]);
+            for k in 0..N_IN {
+                x[k][c] = v[k];
+            }
+        }
         let mut exprs: Vec<Box<[[f32; BLOCK]; N_OUT]>> = Vec::with_capacity(locals.len());
         for (l, &i) in locals.iter().enumerate() {
             for c in 0..n {
-                let v = inputs(
-                    &conc[c],
-                    cache.slot_par[s0 + c],
-                    self.temp_c,
-                    strains[i].pore_c[s0 + c] / water[c],
-                    total[c] / water[c],
-                );
-                for k in 0..N_IN {
-                    x[k][c] = v[k];
-                }
+                x[IN_OWN][c] = own_density_input(strains[i].pore_c[s0 + c] / water[c]);
             }
             let mut o = Box::new([[0.0f32; BLOCK]; N_OUT]);
             strains[i].net.eval_block(&x, n, &mut o);
@@ -581,16 +588,16 @@ impl World {
         }
 
         // 6. Settling, release and the slow creep of films.
-        attach_detach(&mut self.reg, &attach_pool, &cache.attach_slot, &self.grid, &cache.vol, &self.params);
+        attach_detach_with(&mut self.reg, &attach_pool, &cache.attach_slot, &cache.surface, &cache.vol, &self.params);
         let creep_now = self.step % CREEP_EVERY == CREEP_EVERY - 1;
         if creep_now {
             spread(&mut self.reg, &cache.pairs, &self.params, CREEP_EVERY as f64 * DT_S);
         }
 
         // 7. Water moves matter.
-        diffuse_pores(&self.grid, &cache.vol, &self.params, &mut self.pore);
-        exchange_surface(&self.grid, &self.flow, &cache.vol, &self.params, &mut self.pore, &mut self.pool);
-        settle_pom(&self.grid, &self.flow, &cache.vol, &self.params, &mut self.pore, &mut self.pool);
+        diffuse_with(&cache.diffusion, &cache.vol.pore_water_m3, &mut self.pore);
+        exchange_with(&cache.contacts, &cache.vol, &mut self.pore, &mut self.pool);
+        settle_with(&cache.landing, cache.vol.pool_m3, &mut self.pore, &mut self.pool);
         hydrolyse(self.temp_c, &self.params, &mut self.pore, &mut self.pool);
 
         // 8. Gas exchange with the room.

@@ -13,33 +13,33 @@ use crate::params::Params;
 
 const DAY_S: f64 = 86400.0;
 
-/// Diffusion of dissolved matter between neighbouring porous cells.
-pub fn diffuse_pores(grid: &Grid, vol: &Volumes, p: &Params, pore: &mut PoreFields) {
-    let n = grid.n_porous();
-    // Each neighbouring pair once: (slot, neighbour to the right or below, conductance).
-    let mut pairs: Vec<(usize, usize, f64)> = Vec::new();
-    for a in 0..n {
-        let (x, y) = grid.slot_xy(a);
-        for (nx, ny) in [(x + 1, y), (x, y + 1)] {
-            if nx >= grid.w || ny >= grid.h {
-                continue;
-            }
-            if let Some(b) = grid.slot(nx, ny) {
-                let porosity = (vol.pore_water_m3[a].min(vol.pore_water_m3[b])) / vol.cell_m3;
-                let d_eff = p.physics.d_solute * porosity * porosity;
-                pairs.push((a, b, d_eff * vol.face_m2 / CELL_M * DT_S));
-            }
-        }
-    }
+/// Every pair of neighbouring porous cells with how much moves between them per step and
+/// per unit of concentration difference. Depends only on the layout, so compute it once.
+pub fn pore_pairs(grid: &Grid, vol: &Volumes, p: &Params) -> Vec<(u32, u32, f64)> {
+    grid.porous_pairs()
+        .into_iter()
+        .map(|(a, b)| {
+            let porosity = vol.pore_water_m3[a as usize].min(vol.pore_water_m3[b as usize]) / vol.cell_m3;
+            let d_eff = p.physics.d_solute * porosity * porosity;
+            (a, b, d_eff * vol.face_m2 / CELL_M * DT_S)
+        })
+        .collect()
+}
+
+/// Diffusion of dissolved matter between neighbouring porous cells, with `pore_pairs` in hand.
+pub fn diffuse_with(pairs: &[(u32, u32, f64)], pore_water_m3: &[f64], pore: &mut PoreFields) {
+    let n = pore_water_m3.len();
+    let mut conc = vec![0.0f64; n];
     let mut delta = vec![0.0f64; n];
     for f in 0..N_DISSOLVED {
+        for ((c, amount), water) in conc.iter_mut().zip(&pore.f[f]).zip(pore_water_m3) {
+            *c = amount / water;
+        }
         delta.fill(0.0);
-        let amounts = &pore.f[f];
-        for &(a, b, conductance) in &pairs {
-            let flux = conductance
-                * (amounts[a] / vol.pore_water_m3[a] - amounts[b] / vol.pore_water_m3[b]);
-            delta[a] -= flux;
-            delta[b] += flux;
+        for &(a, b, conductance) in pairs {
+            let flux = conductance * (conc[a as usize] - conc[b as usize]);
+            delta[a as usize] -= flux;
+            delta[b as usize] += flux;
         }
         for (amount, d) in pore.f[f].iter_mut().zip(&delta) {
             *amount += d;
@@ -47,19 +47,16 @@ pub fn diffuse_pores(grid: &Grid, vol: &Volumes, p: &Params, pore: &mut PoreFiel
     }
 }
 
-/// Exchange of dissolved matter between the open water and the porous cells that touch it,
-/// through a boundary layer that is thinner where the current is faster.
-pub fn exchange_surface(
-    grid: &Grid,
-    flow: &Flow,
-    vol: &Volumes,
-    p: &Params,
-    pore: &mut PoreFields,
-    pool: &mut [f64; N_FIELDS],
-) {
+/// Diffusion of dissolved matter between neighbouring porous cells.
+pub fn diffuse_pores(grid: &Grid, vol: &Volumes, p: &Params, pore: &mut PoreFields) {
+    diffuse_with(&pore_pairs(grid, vol, p), &vol.pore_water_m3, pore);
+}
+
+/// The porous cells that touch open water, each with how much it exchanges per step and per
+/// unit of concentration difference. The boundary layer is thinner where the current is faster.
+pub fn surface_contacts(grid: &Grid, flow: &Flow, vol: &Volumes, p: &Params) -> Vec<(u32, f64)> {
     let ph = &p.physics;
-    // (slot, mol exchanged per unit of concentration difference)
-    let mut contacts: Vec<(usize, f64)> = Vec::new();
+    let mut contacts = Vec::new();
     for slot in 0..grid.n_porous() {
         let faces = grid.water_faces(slot);
         if faces == 0 {
@@ -71,12 +68,18 @@ pub fn exchange_surface(
         } else {
             ph.bl_max
         };
-        contacts.push((slot, ph.d_solute / delta * vol.face_m2 * faces as f64 * DT_S));
+        contacts.push((slot as u32, ph.d_solute / delta * vol.face_m2 * faces as f64 * DT_S));
     }
+    contacts
+}
+
+/// Exchange between open water and the porous cells touching it, with `surface_contacts` in hand.
+pub fn exchange_with(contacts: &[(u32, f64)], vol: &Volumes, pore: &mut PoreFields, pool: &mut [f64; N_FIELDS]) {
     for f in 0..N_DISSOLVED {
         let c_pool = pool[f] / vol.pool_m3;
         let mut into_pool = 0.0;
-        for &(slot, conductance) in &contacts {
+        for &(slot, conductance) in contacts {
+            let slot = slot as usize;
             let flux = conductance * (c_pool - pore.f[f][slot] / vol.pore_water_m3[slot]);
             pore.f[f][slot] += flux;
             into_pool -= flux;
@@ -85,8 +88,47 @@ pub fn exchange_surface(
     }
 }
 
-/// Particulate matter sinks out of the open water onto upward-facing rock and sand, faster
-/// where the water is still.
+/// Exchange of dissolved matter between the open water and the porous cells that touch it.
+pub fn exchange_surface(
+    grid: &Grid,
+    flow: &Flow,
+    vol: &Volumes,
+    p: &Params,
+    pore: &mut PoreFields,
+    pool: &mut [f64; N_FIELDS],
+) {
+    exchange_with(&surface_contacts(grid, flow, vol, p), vol, pore, pool);
+}
+
+/// The upward-facing porous cells, each with the volume of water (m³) it clears of particles
+/// per step. Particles settle faster where the water is still.
+pub fn landing_sites(grid: &Grid, flow: &Flow, vol: &Volumes, p: &Params) -> Vec<(u32, f64)> {
+    let mut sites = Vec::new();
+    for slot in 0..grid.n_porous() {
+        if !grid.open_above(slot) {
+            continue;
+        }
+        let u = flow.exposure(grid, slot);
+        sites.push((slot as u32, p.organic.v_settle / (1.0 + u / p.organic.u_settle) * vol.face_m2 * DT_S));
+    }
+    sites
+}
+
+/// Settling of particulate matter, with `landing_sites` in hand.
+pub fn settle_with(sites: &[(u32, f64)], pool_m3: f64, pore: &mut PoreFields, pool: &mut [f64; N_FIELDS]) {
+    for f in [Field::PomC as usize, Field::PomN as usize, Field::PomP as usize] {
+        let per_m3 = pool[f] / pool_m3;
+        let mut settled = 0.0;
+        for &(slot, cleared_m3) in sites {
+            let amount = per_m3 * cleared_m3;
+            pore.f[f][slot as usize] += amount;
+            settled += amount;
+        }
+        pool[f] -= settled;
+    }
+}
+
+/// Particulate matter sinks out of the open water onto upward-facing rock and sand.
 pub fn settle_pom(
     grid: &Grid,
     flow: &Flow,
@@ -95,25 +137,7 @@ pub fn settle_pom(
     pore: &mut PoreFields,
     pool: &mut [f64; N_FIELDS],
 ) {
-    let mut landing: Vec<(usize, f64)> = Vec::new();
-    for slot in 0..grid.n_porous() {
-        if !grid.open_above(slot) {
-            continue;
-        }
-        let u = flow.exposure(grid, slot);
-        let share = p.organic.v_settle / (1.0 + u / p.organic.u_settle) * vol.face_m2 / vol.pool_m3 * DT_S;
-        landing.push((slot, share));
-    }
-    for f in [Field::PomC as usize, Field::PomN as usize, Field::PomP as usize] {
-        let suspended = pool[f];
-        let mut settled = 0.0;
-        for &(slot, share) in &landing {
-            let amount = suspended * share;
-            pore.f[f][slot] += amount;
-            settled += amount;
-        }
-        pool[f] -= settled;
-    }
+    settle_with(&landing_sites(grid, flow, vol, p), vol.pool_m3, pore, pool);
 }
 
 /// Particulate and refractory organic matter slowly break down into labile dissolved matter.

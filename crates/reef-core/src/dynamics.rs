@@ -39,20 +39,36 @@ pub fn attach_detach(
     vol: &Volumes,
     p: &Params,
 ) {
-    let dt = DT_S / DAY_S;
-    let surface: Vec<(usize, f64)> = (0..grid.n_porous())
+    attach_detach_with(reg, attach_pool, attach_slot, &surface_slots(grid), vol, p);
+}
+
+/// The porous slots that touch open water, each with its number of water faces.
+pub fn surface_slots(grid: &Grid) -> Vec<(usize, f64)> {
+    (0..grid.n_porous())
         .filter_map(|slot| {
             let faces = grid.water_faces(slot);
             (faces > 0).then_some((slot, faces as f64))
         })
-        .collect();
+        .collect()
+}
+
+/// `attach_detach` with `surface_slots` in hand.
+pub fn attach_detach_with(
+    reg: &mut Registry,
+    attach_pool: &[f32],
+    attach_slot: &[Vec<f32>],
+    surface: &[(usize, f64)],
+    vol: &Volumes,
+    p: &Params,
+) {
+    let dt = DT_S / DAY_S;
     let settle_rate = p.microbe.k_attach * vol.face_m2 / vol.pool_m3 * dt;
     let release_rate = p.microbe.k_detach * dt;
     for (i, strain) in reg.strains.iter_mut().enumerate() {
         let drifting = strain.pool_c;
         let wish = (attach_pool[i] as f64).clamp(0.0, 1.0);
         let mut to_pool = 0.0;
-        for &(slot, faces) in &surface {
+        for &(slot, faces) in surface {
             let settling = drifting * settle_rate * wish * faces;
             let here = attach_slot[i][slot];
             let wish_here = if here.is_nan() { wish } else { (here as f64).clamp(0.0, 1.0) };

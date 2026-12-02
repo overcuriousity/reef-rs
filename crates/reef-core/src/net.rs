@@ -108,6 +108,21 @@ impl Net {
 /// light, temperature, its own density, the density of everything, and a constant 1.
 /// Concentrations are in mol/m³, `par` in µmol photons per m² per s, densities in mol C/m³.
 pub fn inputs(conc: &[f64; N_FIELDS], par: f64, temp_c: f64, own_c_m3: f64, total_c_m3: f64) -> [f32; N_IN] {
+    let mut x = shared_inputs(conc, par, temp_c, total_c_m3);
+    x[IN_OWN] = own_density_input(own_c_m3);
+    x
+}
+
+/// Index of the input that carries a strain's own density.
+pub const IN_OWN: usize = 9;
+
+/// The one input that differs between the strains of a place.
+pub fn own_density_input(own_c_m3: f64) -> f32 {
+    (1.0 + own_c_m3.max(0.0) / 10.0).ln() as f32
+}
+
+/// The inputs that are the same for every strain in a place; the own-density input is 0.
+pub fn shared_inputs(conc: &[f64; N_FIELDS], par: f64, temp_c: f64, total_c_m3: f64) -> [f32; N_IN] {
     let log = |value: f64, reference: f64| (1.0 + value.max(0.0) / reference).ln() as f32;
     [
         log(conc[Field::O2 as usize], 0.2),
@@ -119,7 +134,7 @@ pub fn inputs(conc: &[f64; N_FIELDS], par: f64, temp_c: f64, own_c_m3: f64, tota
         log(conc[Field::PomC as usize], 0.05),
         log(par, 100.0),
         ((temp_c - 25.0) / 5.0) as f32,
-        log(own_c_m3, 10.0),
+        0.0,
         log(total_c_m3, 10.0),
         1.0,
     ]
@@ -198,6 +213,17 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn shared_inputs_plus_own_density_equal_inputs() {
+        let mut conc = [0.3; N_FIELDS];
+        conc[Field::Tan as usize] = 0.02;
+        let all = inputs(&conc, 80.0, 27.0, 3.0, 40.0);
+        let mut shared = shared_inputs(&conc, 80.0, 27.0, 40.0);
+        assert_eq!(shared[IN_OWN], 0.0);
+        shared[IN_OWN] = own_density_input(3.0);
+        assert_eq!(all, shared);
     }
 
     #[test]
