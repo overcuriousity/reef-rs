@@ -7,7 +7,7 @@ live in `crates/reef-core/tests/gates.rs` and are run with:
 cargo test -p reef-core --release --test gates -- --ignored --nocapture --test-threads 1
 ```
 
-## Status on 2026-12-03
+## Status on 2026-12-03 (after the long runs)
 
 | Gate | Status |
 |---|---|
@@ -15,10 +15,10 @@ cargo test -p reef-core --release --test gates -- --ignored --nocapture --test-t
 | Ammonia, then nitrite, then nitrate over 60 tank days | **failed** (2026-12-03): ammonia rises without limit, see below |
 | Repeatable (same seed twice; 1 and 6 threads) over 5 tank days | **passed** (2026-12-03, cloud machine: three runs gave byte-identical worlds of 3,404,582 bytes) |
 | Speed, worst case (200 strains in every cell, 2 threads, at most 0.5 s per step) | **not settled**: mean 537 ms, worst 571 ms on a 4-core 2.3 GHz Xeon cloud machine, which is over the limit there; must be re-run on the reference machine |
-| Speed, six-month warm-up within 24 hours on 6 threads | **not yet run** |
+| Speed, six-month warm-up within 24 hours on 6 threads | **passed on a slower machine** (2026-12-03, 4-core 2.3 GHz Xeon cloud machine, 6 threads requested: 15.70 ms per step on day 30 with 8 strains, so 6.8 hours for six months). The tank it timed does not cycle, so the figure will change once that is fixed |
 
-Stage 1 has therefore **not** passed its gates. Nothing here says the tank's chemistry is
-right yet; that is exactly what the 60-day run will show.
+Stage 1 has therefore **not** passed its gates: the cycle gate fails, and the worst-case
+speed gate still has to be measured on the reference machine.
 
 ## The 60-day cycle run (failed)
 
