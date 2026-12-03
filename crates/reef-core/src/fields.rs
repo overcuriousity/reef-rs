@@ -177,7 +177,7 @@ mod tests {
         assert_eq!(v.pore_water_m3.len(), g.n_porous());
         for slot in 0..g.n_porous() {
             let (x, y) = g.slot_xy(slot);
-            let porosity = if g.kind(x, y) == CellKind::Sand { 0.45 } else { 0.40 };
+            let porosity = if g.kind(x, y) == CellKind::Sand { p.physics.porosity_sand } else { p.physics.porosity_rock };
             assert!((v.pore_water_m3[slot] - porosity * 5.85e-6).abs() < 1e-15);
         }
     }

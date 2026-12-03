@@ -102,3 +102,13 @@ includes all maximum rates of the abilities, the cost of carrying and running an
   showed no rise of ammonia or nitrite at the start and the nitrifiers only shrank.
 - 2026-12-03: `microbe.mortality` from 0.05 to 0.02 per day. Reason: close to the loss
   measured for starving nitrifiers (1.7% and 2.9% a day; abstract only).
+- 2026-12-03: sand values taken from a measurement (Rasheed, Wild, Franke & Huettel 2004,
+  Estuar. Coast. Shelf Sci. 59:139, reef sand at Heron Island; paper read).
+  `physics.porosity_sand` 0.45 to 0.42 (measured 41.3 to 42.7%); `physics.surface_sand` 3
+  to 3.5 and `physics.flush_sand` 10 to 3.5 (a tracer crossed the bed surface 3 to 4 times
+  faster with water moving over the sand than without). The same paper found oxygen only 1
+  to 2 mm deep in the sand, so a thicker bed adds no nitrification. `physics.surface_rock`
+  and `physics.flush_rock` keep their values; their sources now name Yuen et al. 2009 and
+  Li et al. 2017 (both read), which support the size of the first and suggest the second
+  may be too high. The dose test on day 20 was unchanged by this: ammonia 0.6 and nitrite
+  1.8 umol/L after 24 hours, nitrite 0.7 after 30 hours.

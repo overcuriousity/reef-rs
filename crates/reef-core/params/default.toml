@@ -8,12 +8,12 @@
 rho_sw = { value = 1025.0, unit = "kg/m3", source = "assumption" }
 salinity = { value = 35.0, unit = "PSU", source = "assumption" }
 porosity_rock = { value = 0.40, unit = "-", source = "assumption" }
-porosity_sand = { value = 0.45, unit = "-", source = "assumption" }
+porosity_sand = { value = 0.42, unit = "-", source = "Rasheed, Wild, Franke & Huettel 2004, Estuar. Coast. Shelf Sci. 59:139 (Heron Island reef sand; paper read 2026-12-03): 41.3 to 42.7% in four carbonate sands" }
 d_solute = { value = 2.0e-9, unit = "m2/s", source = "assumption (one value for all solutes)" }
-surface_rock = { value = 3.0, unit = "m2 of exchanging surface per m2 of cell face", source = "assumption, fitted 2026-12-03: with 3 a tank run in on live rock clears 1 mg/L of ammonia within a day, with 1 it cannot" }
-surface_sand = { value = 3.0, unit = "m2 of exchanging surface per m2 of cell face", source = "assumption, as for rock" }
-flush_rock = { value = 3.0, unit = "multiple of molecular diffusion in pore water", source = "assumption (first guess, 2026-12-03)" }
-flush_sand = { value = 10.0, unit = "multiple of molecular diffusion in pore water", source = "assumption (first guess, 2026-12-03): sand is more open to through-flow than rock" }
+surface_rock = { value = 3.0, unit = "m2 of exchanging surface per m2 of cell face", source = "assumption, fitted 2026-12-03 to the dose test. Supported in size by Yuen et al. 2009, Aquac. Eng. 41:35, table 1: live rock pieces of 20 to 95 g have 1 to 2.4 cm2 of outline per gram, which for a tank's worth of rock gives roughly 1.5 to 4 times the outline the slice draws (own estimate)" }
+surface_sand = { value = 3.5, unit = "exchange across the bed surface as a multiple of diffusion through a flat face", source = "Rasheed, Wild, Franke & Huettel 2004, Estuar. Coast. Shelf Sci. 59:139 (Heron Island reef sand; paper read 2026-12-03): a tracer crossed the bed surface 3 to 4 times faster with water moving over the sand than without (2.6 and 2.2 against 0.7 ml per cm2 per day)" }
+flush_rock = { value = 3.0, unit = "multiple of molecular diffusion in pore water", source = "assumption. Li et al. 2017, Acta Oceanol. Sin. 36(12):87 (read 2026-12-03) found the inside of live rock short of oxygen for lack of water flow, with 5.6 times fewer bacteria and 2 to 2.6 times fewer ammonia oxidisers than the outside, so the true value may be lower" }
+flush_sand = { value = 3.5, unit = "multiple of molecular diffusion in pore water", source = "Rasheed, Wild, Franke & Huettel 2004, Estuar. Coast. Shelf Sci. 59:139 (Heron Island reef sand; paper read 2026-12-03): the same factor of 3 to 4, taken to hold inside the bed as well; oxygen still reached only 1 to 2 mm deep" }
 bl_delta0 = { value = 5.0e-4, unit = "m at 0.1 m/s", source = "assumption" }
 bl_min = { value = 1.0e-4, unit = "m", source = "assumption" }
 bl_max = { value = 5.0e-3, unit = "m", source = "assumption" }
