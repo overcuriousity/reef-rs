@@ -656,6 +656,47 @@ mod tests {
         World::create(small(seed), Params::default_params(), 0).unwrap()
     }
 
+    /// What a grazer and a prey strain lose and gain in one place holding `prey_c` of prey,
+    /// of which `sheltered_c` is out of reach: (change of the prey, change of the grazer).
+    fn grazing(prey_c: f64, sheltered_c: f64) -> (f64, f64) {
+        let p = Params::default_params();
+        let reg = seed_registry(1, 1.0, &p);
+        let absorption: Vec<[f32; N_BANDS]> = reg.strains.iter().map(|s| pigment_absorption(s.pigment, &p)).collect();
+        let x = [0.0f32; crate::net::N_IN];
+        let present = vec![
+            Present { local: 0, idx: 2, bio: prey_c, expr: reg.strains[2].net.eval(&x) },
+            Present { local: 1, idx: 6, bio: 1e-7, expr: reg.strains[6].net.eval(&x) },
+        ];
+        let water = 1e-6;
+        let mut conc = [0.0; N_FIELDS];
+        conc[Field::O2 as usize] = 0.2;
+        let env = CellEnv {
+            conc,
+            water_m3: water,
+            light: [0.0; N_BANDS],
+            temp_c: 25.0,
+            total_c_m3: 0.0,
+            prey_c: 0.0,
+            sheltered_c,
+        };
+        let available = conc.map(|c| c * water);
+        let (mut rates_buf, mut results) = (Vec::new(), Vec::new());
+        place(&reg.strains, &absorption, &p, env, &available, &present, &mut rates_buf, &mut results);
+        (results[0].d_bio, results[1].d_bio)
+    }
+
+    #[test]
+    fn grazers_reach_only_what_stands_out_of_the_shelter() {
+        // 60 mol C per m3 of prey in 1e-6 m3 of pore water
+        let (prey_open, grazer_open) = grazing(6e-5, 0.0);
+        let (prey_part, grazer_part) = grazing(6e-5, 5e-5);
+        let (prey_safe, grazer_safe) = grazing(6e-5, 6e-5);
+        assert!(grazer_open > 0.0, "with prey in reach the grazer grows");
+        assert!(prey_open < prey_part && prey_part < prey_safe, "{prey_open} {prey_part} {prey_safe}");
+        assert!(grazer_safe < 0.0, "with all prey sheltered the grazer starves");
+        assert!(grazer_part < grazer_open);
+    }
+
     #[test]
     fn a_new_world_is_clean_seawater_with_seven_strains() {
         let w = new_world(3);

@@ -60,7 +60,7 @@ mutant_share = { value = 1.0e-3, unit = "of parent biomass in that cell", source
 extinct_c = { value = 1.0e-12, unit = "mol C", source = "assumption" }
 max_strains = { value = 200, unit = "-", source = "design document, section 6.4" }
 graze_assimilated = { value = 0.3, unit = "share of prey carbon", source = "assumption" }
-graze_refuge = { value = 10.0, unit = "mol prey C per m3 pore water", source = "assumption" }
+graze_refuge = { value = 50.0, unit = "mol prey C per m3 pore water", source = "assumption" }
 graze_egested = { value = 0.3, unit = "share of prey carbon", source = "assumption" }
 
 # Kinetics per ability. vmax in mol substrate per C-mol biomass per day; k0, k1 are
