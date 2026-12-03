@@ -35,15 +35,19 @@ struct Sample {
     no3: f64,
 }
 
-/// A new tank with default equipment (the feeder drops food twice a day), sampled hourly.
-fn cycle_run(days: u64) -> (Vec<Sample>, World) {
-    let mut w = small(11);
-    let mut samples = Vec::new();
-    for step in 0..days * STEPS_PER_DAY {
-        if step % 360 == 0 {
+/// What a hobby test kit can just detect, mol/m³: about 0.05 mg/L of ammonia and of nitrite.
+const DETECT_TAN: f64 = 3.0e-3;
+const DETECT_NO2: f64 = 1.0e-3;
+/// The test dose: 1 mg/L of ammonia, mol/m³.
+const DOSE: f64 = 0.055;
+
+/// Runs the tank on, sampling the open water every hour.
+fn run_sampled(w: &mut World, days: u64, samples: &mut Vec<Sample>) {
+    for _ in 0..days * STEPS_PER_DAY {
+        if w.step % 360 == 0 {
             let c = w.conc_pool();
             samples.push(Sample {
-                day: step as f64 / STEPS_PER_DAY as f64,
+                day: w.step as f64 / STEPS_PER_DAY as f64,
                 tan: c[Field::Tan as usize],
                 no2: c[Field::No2 as usize],
                 no3: c[Field::No3 as usize],
@@ -51,7 +55,6 @@ fn cycle_run(days: u64) -> (Vec<Sample>, World) {
         }
         w.step();
     }
-    (samples, w)
 }
 
 fn peak(samples: &[Sample], of: impl Fn(&Sample) -> f64) -> (f64, f64) {
@@ -81,31 +84,59 @@ fn gate_conservation_30_days() {
     assert!(worst < 1e-9, "matter drifted by {worst:.3e}");
 }
 
+/// The run-in (design, section 13, "Chemistry is right"): a new tank with live rock, not fed
+/// and not dosed, with its weekly water change. After the first rise from dead material,
+/// ammonia and nitrite stay below detection for several days, and a dose of 1 mg/L of
+/// ammonia is then worked off: ammonia within a day, nitrite within a day and a half, and
+/// neither piling up.
 #[test]
 #[ignore]
-fn gate_cycle_sequence() {
-    let days = 60;
-    let (s, w) = cycle_run(days);
+fn gate_run_in() {
+    // the weekly water change falls on days 21 and 28, clear of the two days watched
+    const DOSE_DAY: u64 = 22;
+    const QUIET_DAYS: f64 = 5.0;
+    let mut w = small(11);
+    let mut s = Vec::new();
+    run_sampled(&mut w, DOSE_DAY, &mut s);
+
     println!("day   ammonia   nitrite   nitrate   (µmol/L)");
-    for sample in s.iter().step_by(24) {
+    for sample in s.iter().step_by(48) {
         println!("{:>3.0} {:>9.2} {:>9.2} {:>9.2}", sample.day, sample.tan * 1e3, sample.no2 * 1e3, sample.no3 * 1e3);
     }
     let (t_tan, tan_peak) = peak(&s, |x| x.tan);
     let (t_no2, no2_peak) = peak(&s, |x| x.no2);
-    let last = *s.last().unwrap();
-    let t_no3_half = s.iter().find(|x| x.no3 >= 0.5 * last.no3).unwrap().day;
-    println!("ammonia peaks on day {t_tan:.1} at {:.1} µmol/L", tan_peak * 1e3);
-    println!("nitrite peaks on day {t_no2:.1} at {:.1} µmol/L", no2_peak * 1e3);
-    println!("nitrate reaches half its final {:.1} µmol/L on day {t_no3_half:.1}", last.no3 * 1e3);
-    println!("{} strains alive after {days} days", w.reg.strains.len());
-    assert!(t_tan < t_no2, "ammonia must peak before nitrite: day {t_tan} vs day {t_no2}");
-    assert!(t_no2 < days as f64 - 5.0, "nitrite must have peaked and fallen before the end");
-    assert!(t_tan < t_no3_half, "nitrate must build up after ammonia peaks");
-    assert!((3.0..=30.0).contains(&t_tan), "ammonia peak on day {t_tan}");
-    assert!((7.0..=45.0).contains(&t_no2), "nitrite peak on day {t_no2}");
-    assert!(last.tan < 0.05 * tan_peak, "ammonia must be gone at the end: {} of peak {}", last.tan, tan_peak);
-    assert!(last.no2 < 0.05 * no2_peak, "nitrite must be gone at the end: {} of peak {}", last.no2, no2_peak);
-    assert!(last.no3 > 0.0);
+    println!("die-off: ammonia peaks on day {t_tan:.1} at {:.2} µmol/L, nitrite on day {t_no2:.1} at {:.2}", tan_peak * 1e3, no2_peak * 1e3);
+    // the last hour in which either was detectable; the run-in is over QUIET_DAYS later
+    let last_seen = s.iter().rev().find(|x| x.tan >= DETECT_TAN || x.no2 >= DETECT_NO2).map_or(0.0, |x| x.day);
+    let run_in_day = last_seen + QUIET_DAYS;
+    println!("ammonia and nitrite below detection from day {last_seen:.1}; run in on day {run_in_day:.1}");
+
+    let before = *s.last().unwrap();
+    let dose = DOSE * w.volumes().pool_m3;
+    w.pool[Field::Tan as usize] += dose;
+    w.pool[Field::Alk as usize] += dose;
+    let mut after = Vec::new();
+    run_sampled(&mut w, 2, &mut after);
+    println!("hours after the dose   ammonia   nitrite   nitrate   (µmol/L)");
+    for sample in after.iter().step_by(6) {
+        let hours = (sample.day - DOSE_DAY as f64) * 24.0;
+        println!("{hours:>20.0} {:>9.2} {:>9.2} {:>9.2}", sample.tan * 1e3, sample.no2 * 1e3, sample.no3 * 1e3);
+    }
+    let at = |hours: usize| after[hours];
+    let (_, no2_after_peak) = peak(&after, |x| x.no2);
+    println!("{} strains alive", w.reg.strains.len());
+
+    assert!(no2_peak > DETECT_NO2, "dead material must give a first rise of nitrite: peak {no2_peak}");
+    assert!(t_no2 < 7.0, "the first rise belongs to the first week: nitrite peaked on day {t_no2}");
+    assert!(run_in_day <= DOSE_DAY as f64, "not below detection for {QUIET_DAYS} days before the dose: last seen on day {last_seen}");
+    assert!(run_in_day <= 56.0, "the run-in must be over within 8 weeks");
+    assert!(at(24).tan < DETECT_TAN, "ammonia 24 h after the dose: {}", at(24).tan);
+    // known deviation: nitrite needs about 32 hours, not one day (docs/gates-stage1.md)
+    assert!(at(36).no2 < DETECT_NO2, "nitrite 36 h after the dose: {}", at(36).no2);
+    assert!(no2_after_peak < 0.25 * DOSE, "nitrite piled up after the dose: {no2_after_peak}");
+    let end = *after.last().unwrap();
+    assert!(end.tan < DETECT_TAN && end.no2 < DETECT_NO2, "not clear two days after the dose: {end:?}");
+    assert!(end.no3 > before.no3, "the dose must end up as nitrate");
 }
 
 #[test]

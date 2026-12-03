@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use crate::world::World;
 
 pub const MAGIC: [u8; 8] = *b"REEFWRLD";
-pub const VERSION: u32 = 1;
+/// Raise this whenever the serialised world changes shape, parameters included, so that an
+/// older file is refused instead of misread. 2: surface and flushing parameters (2026-12-03).
+pub const VERSION: u32 = 2;
 const HEADER_LEN: usize = 8 + 4 + 8 + 4;
 
 #[derive(Debug)]
@@ -164,8 +166,11 @@ mod tests {
         magic[0] = b'X';
         assert!(matches!(try_load(&magic), Some(SaveError::BadMagic)), "wrong magic");
         let mut newer = good.clone();
-        newer[8..12].copy_from_slice(&2u32.to_le_bytes());
-        assert!(matches!(try_load(&newer), Some(SaveError::UnsupportedVersion(2))), "newer version");
+        newer[8..12].copy_from_slice(&(VERSION + 1).to_le_bytes());
+        assert!(matches!(try_load(&newer), Some(SaveError::UnsupportedVersion(v)) if v == VERSION + 1), "newer version");
+        let mut older = good.clone();
+        older[8..12].copy_from_slice(&(VERSION - 1).to_le_bytes());
+        assert!(matches!(try_load(&older), Some(SaveError::UnsupportedVersion(v)) if v == VERSION - 1), "older version");
         assert!(matches!(try_load(&[]), Some(SaveError::Corrupt | SaveError::BadMagic)), "empty file");
         assert!(matches!(try_load(b"REEFWRLD"), Some(SaveError::Corrupt)), "header cut short");
         assert!(matches!(try_load(b"just some text, not a world"), Some(SaveError::BadMagic)), "text file");
