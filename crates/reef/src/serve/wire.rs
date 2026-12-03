@@ -1,10 +1,30 @@
 //! Frames as messages on the wire, and the protocol version.
 //!
-//! Each frame is one text message, `{"t":"frame",...}`, with the fields of `Frame` under
-//! their Rust names; `films` and `light` there are true when a binary message with that
-//! picture follows. A binary message is a tag byte (1 films, 2 light), the step as a
-//! little-endian u64, then the bytes in zlib format (what a browser's
-//! `DecompressionStream("deflate")` reads). A viewer is first sent `{"t":"hello",...}`.
+//! A viewer is first sent `{"t":"hello",...}` with the fields of `Hello`. Then each frame is
+//! one text message, `{"t":"frame",...}`, with the fields of `Frame` under their Rust names
+//! (not `light_checked` and `light_held`); `films` and `light` there are true when a binary
+//! message with that picture follows. A binary message is a tag byte (1 films, 2 light), the
+//! step as a little-endian u64, then the bytes in zlib format (what a browser's
+//! `DecompressionStream("deflate")` reads). The order of the bytes is given at
+//! `Frame::films` and `Frame::light`: 16 bands per slot or cell, slots and cells in
+//! row-major order.
+//!
+//! Shapes of the values that come from the simulation core:
+//! - `mode`: `"Live"` or `{"FastForward":{"done":2,"total":9}}` (days done of days asked).
+//! - `events`, oldest first, each one of
+//!   `{"Born":{"id":7,"parent":3,"step":100,"abilities":17}}` (a mutant strain appeared),
+//!   `{"Extinct":{"id":7,"step":100}}` (a strain dwindled to nothing),
+//!   `{"Culled":{"id":7,"step":100}}` (removed to stay within the limit on strains),
+//!   `{"Command":{"step":100,"text":"Feed { grams: 1.0 }"}}` (a key holder's command took
+//!   effect; `text` is for people to read, not to parse).
+//! - `strains[].pigment`: `"None"`, `"Brown"` (diatom-like), `"Red"` (red cyanobacteria-like)
+//!   or `"Green"` (green algae-like). `parent` is `null` for the seed strains.
+//! - `abilities` (in strains and in `Born`): a bit set; bit 0 aerobic heterotroph, 1 ammonia
+//!   oxidiser, 2 nitrite oxidiser, 3 denitrifier, 4 phototroph, 5 nitrogen fixer, 6 grazer,
+//!   7 silica shell.
+//! - `cfg` in hello: `{"length_cells":432,"depth_m":0.65,"seed":7}`; tank length in cells of
+//!   3 mm, distance front to back glass in metres, and the seed the tank was made with.
+//!   `height` is always 180 cells.
 
 use std::io::Write;
 
@@ -158,7 +178,7 @@ mod tests {
         let lamp: Vec<f64> = v["lamp"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
         assert_eq!(lamp.len(), f.lamp.len());
         assert!(lamp.iter().zip(&f.lamp).all(|(a, b)| (a - b).abs() <= 1e-12));
-        assert!(v.get("light_step").is_none() && v.get("light_lamp").is_none());
+        assert!(v.get("light_checked").is_none() && v.get("light_held").is_none());
 
         assert_eq!(inflate(e.films.as_ref().unwrap(), TAG_FILMS, 4321), **f.films.as_ref().unwrap());
         assert_eq!(inflate(e.light.as_ref().unwrap(), TAG_LIGHT, 4321), **f.light.as_ref().unwrap());

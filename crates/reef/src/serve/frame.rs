@@ -14,10 +14,10 @@ use super::wire::PROTOCOL;
 
 /// Films are sent every ten minutes of tank time.
 const FILMS_EVERY: u64 = 60;
-/// Light is sent at most once a minute of tank time.
+/// Light is compared with what viewers hold, and sent, at most once a minute of tank time.
 const LIGHT_EVERY: u64 = 6;
-/// How far a lamp channel must move before the light is sent again.
-const LAMP_MOVED: f64 = 0.01;
+/// How far one byte of the light must move before the light is sent again (about 1%).
+const LIGHT_MOVED: u8 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub enum Mode {
@@ -34,18 +34,23 @@ pub struct Frame {
     pub mode: Mode,
     pub readings: Readings,
     pub strains: Vec<StrainRow>,
-    /// Channel levels 0..1, after the caps.
+    /// Channel levels 0..1, after the caps, at `step`: the levels the next step runs with.
     pub lamp: Vec<f64>,
     /// Since the previous frame.
     pub events: Vec<Event>,
-    /// `n_porous * 16`: transmission of the film per band, 255 = clear.
+    /// Transmission of the film per band, 255 = clear. Slot-major: the 16 bands of slot 0 in
+    /// the order of `Hello::band_centres_nm`, then slot 1, and so on; slot `i` is the `i`-th
+    /// cell of `Hello::kinds` that is not water (0), counted in row-major order.
     pub films: Option<Arc<Vec<u8>>>,
-    /// `n_cells * 16`: photon flux per band, 255 = that band's value at the surface under full lamp.
+    /// Photon flux per band, 255 = that band's value at the surface under full lamp; 0 inside
+    /// rock and sand. Cell-major: the 16 bands of cell 0, then cell 1, ...; cell `y * width + x`,
+    /// with `y` from the surface (0) down.
     pub light: Option<Arc<Vec<u8>>>,
     pub storage_error: Option<String>,
-    /// Step and lamp levels of the last frame that carried light, this one included.
-    pub light_step: u64,
-    pub light_lamp: Vec<f64>,
+    /// When the light was last compared with what viewers hold, and what they hold: the light
+    /// of the last frame that carried it.
+    pub light_checked: u64,
+    pub light_held: Arc<Vec<u8>>,
 }
 
 /// Open water readings, mol/m³ except temperature, pH and salinity.
@@ -106,18 +111,29 @@ impl Frame {
             Some(_) if !step.is_multiple_of(FILMS_EVERY) => None,
             _ => Some(Arc::new(films(world))),
         };
-        let send_light = match previous {
-            None => true,
-            Some(p) => {
-                let moved = lamp.len() != p.light_lamp.len()
-                    || lamp.iter().zip(&p.light_lamp).any(|(a, b)| (a - b).abs() > LAMP_MOVED);
-                // a step before the last light means a different run: send it again
-                moved && step.checked_sub(p.light_step).is_none_or(|d| d >= LIGHT_EVERY)
+        // The world recomputes its light field only now and then, and a command may change the
+        // lamp in between, so the light is judged by what it is, not by the lamp's levels.
+        let (light, light_checked, light_held) = match previous {
+            // a step before the previous frame's means a different run, as after a rollback
+            Some(p) if step >= p.step => {
+                if step < p.light_checked + LIGHT_EVERY {
+                    (None, p.light_checked, p.light_held.clone())
+                } else {
+                    let now = light(world);
+                    let moved = now.len() != p.light_held.len()
+                        || now.iter().zip(p.light_held.iter()).any(|(a, b)| a.abs_diff(*b) >= LIGHT_MOVED);
+                    if moved {
+                        let now = Arc::new(now);
+                        (Some(now.clone()), step, now)
+                    } else {
+                        (None, step, p.light_held.clone())
+                    }
+                }
             }
-        };
-        let (light, light_step, light_lamp) = match previous {
-            Some(p) if !send_light => (None, p.light_step, p.light_lamp.clone()),
-            _ => (Some(Arc::new(light(world))), step, lamp.clone()),
+            _ => {
+                let now = Arc::new(light(world));
+                (Some(now.clone()), step, now)
+            }
         };
         Frame {
             step,
@@ -142,8 +158,8 @@ impl Frame {
             films,
             light,
             storage_error: None,
-            light_step,
-            light_lamp,
+            light_checked,
+            light_held,
         }
     }
 }
@@ -172,7 +188,7 @@ fn readings(world: &World) -> Readings {
 /// strains there, with `A` the slot's face area.
 fn films(world: &World) -> Vec<u8> {
     let n = world.grid.n_porous();
-    let area = world.volumes().face_m2;
+    let area = world.cfg.face_m2();
     let mut depth = vec![[0.0f64; N_BANDS]; n];
     for s in world.reg.strains.iter().filter(|s| s.pigment != Pigment::None) {
         let a = pigment_absorption(s.pigment, &world.params);
@@ -221,6 +237,7 @@ pub fn hello(world: &World, max_viewers: usize) -> Hello {
 mod tests {
     use super::*;
     use reef_core::Params;
+    use reef_core::light::compute_light;
 
     fn world() -> World {
         World::create(WorldConfig { length_cells: 150, depth_m: 0.3, seed: 3 }, Params::default_params(), 0).unwrap()
@@ -230,6 +247,22 @@ mod tests {
     fn chain(world: &mut World, steps: impl IntoIterator<Item = u64>) -> Vec<Frame> {
         let mut frames: Vec<Frame> = Vec::new();
         for s in steps {
+            world.step = s;
+            let f = Frame::of(world, frames.last(), Mode::Live, Vec::new());
+            frames.push(f);
+        }
+        frames
+    }
+
+    /// As `chain`, with the light field recomputed as the world's step does: every sixth step,
+    /// for the lamp at that step. Much faster than stepping.
+    fn chain_lit(world: &mut World, steps: impl IntoIterator<Item = u64>) -> Vec<Frame> {
+        let mut frames: Vec<Frame> = Vec::new();
+        for s in steps {
+            if s > 0 && (s - 1).is_multiple_of(6) {
+                let top = world.equip.lamp_output(world.clock.second_of_day(s - 1));
+                world.light = compute_light(&world.grid, &top, &world.conc_pool(), &world.params);
+            }
             world.step = s;
             let f = Frame::of(world, frames.last(), Mode::Live, Vec::new());
             frames.push(f);
@@ -284,18 +317,63 @@ mod tests {
     fn light_is_resent_only_when_the_lamp_moves() {
         let mut w = world();
         // dawn: the lamp ramps up from eight to ten
-        let dawn = chain(&mut w, 2880..=3600);
+        let dawn = chain_lit(&mut w, 2880..=3600);
         let lit: Vec<u64> = dawn.iter().filter(|f| f.light.is_some()).map(|f| f.step).collect();
         assert!(lit.len() > 10, "{lit:?}");
         assert!(lit.windows(2).all(|p| p[1] - p[0] >= LIGHT_EVERY), "{lit:?}");
         assert_eq!(dawn[0].light.as_ref().unwrap().len(), w.grid.w * w.grid.h * N_BANDS);
-        // steady noon: only the first frame
-        let noon = chain(&mut w, 4320..=4500);
+        // steady noon, once the light field has caught up with the full lamp: only the first frame
+        chain_lit(&mut w, 4300..4320);
+        let noon = chain_lit(&mut w, 4320..=4500);
         let lit: Vec<u64> = noon.iter().filter(|f| f.light.is_some()).map(|f| f.step).collect();
         assert_eq!(lit, vec![4320]);
-        // a frame from before the last light starts over
-        w.step = 100;
-        assert!(Frame::of(&w, noon.last(), Mode::Live, Vec::new()).light.is_some());
+    }
+
+    #[test]
+    fn light_is_resent_when_the_step_goes_back() {
+        let mut w = world();
+        let noon = chain_lit(&mut w, 4320..=4400);
+        // the same lamp, earlier: as after a rollback
+        let back = chain_lit(&mut w, [4390]);
+        let f = Frame::of(&w, noon.last(), Mode::Live, Vec::new());
+        assert!(f.light.is_some());
+        assert_eq!(f.light, back[0].light);
+        assert_eq!(f.light_checked, 4390);
+    }
+
+    /// The light a viewer holds after these frames: the last one sent.
+    fn held(frames: &[Frame]) -> Arc<Vec<u8>> {
+        frames.iter().rev().find_map(|f| f.light.clone()).expect("the first frame carries light")
+    }
+
+    #[test]
+    fn a_lamp_change_between_recomputes_reaches_the_viewer() {
+        // noon, lamp steady
+        let mut w = World::create(
+            WorldConfig { length_cells: 150, depth_m: 0.3, seed: 3 },
+            Params::default_params(),
+            12 * 3600,
+        )
+        .unwrap();
+        let mut frames = vec![Frame::of(&w, None, Mode::Live, Vec::new())];
+        for _ in 0..9 {
+            w.step();
+            frames.push(Frame::of(&w, frames.last(), Mode::Live, Vec::new()));
+        }
+        // mid interval: the light field is still the one computed at step 6
+        assert_eq!(w.step % 6, 3);
+        for channel in 0..4 {
+            w.apply(reef_core::Command::SetLampLevelCap { channel, cap: 0.5 }).unwrap();
+        }
+        let changed = w.step;
+        for _ in 0..12 {
+            w.step();
+            frames.push(Frame::of(&w, frames.last(), Mode::Live, Vec::new()));
+        }
+        let new_light: Vec<&Frame> = frames.iter().filter(|f| f.light.is_some() && f.step > changed + 3).collect();
+        assert!(!new_light.is_empty(), "no light sent after the next recompute");
+        // what the viewer holds is the light as it is now
+        assert_eq!(*held(&frames), light(&w));
     }
 
     #[test]
@@ -305,7 +383,7 @@ mod tests {
         let light = noon[0].light.as_ref().unwrap();
         // the light field is still that of midnight
         assert!(light.iter().all(|b| *b == 0));
-        w.light = reef_core::light::compute_light(&w.grid, &w.equip.lamp.output(&[1.0; 4]), &w.conc_pool(), &w.params);
+        w.light = compute_light(&w.grid, &w.equip.lamp.output(&[1.0; 4]), &w.conc_pool(), &w.params);
         let full = Frame::of(&w, None, Mode::Live, Vec::new());
         let light = full.light.as_ref().unwrap();
         // top row of water: one cell below the surface, nearly all of it
