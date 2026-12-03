@@ -1,1 +1,1119 @@
 //! The simulation thread: it alone owns the world.
+//!
+//! The web side reaches it only through [`SimHandle`]: requests go into one bounded queue and
+//! are carried out between steps, and the state after each step is published as a [`Frame`].
+//! Nothing here ever waits for the web side.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use reef_core::config::{DT_S, STEPS_PER_DAY};
+use reef_core::{Command, Event, LogWriter, World};
+use serde_json::{Value, json};
+use tokio::sync::{oneshot, watch};
+
+use super::frame::{Frame, Mode};
+use super::inspect::{self, InspectError, Question};
+use super::maintenance::{self, Saved};
+use super::store::Store;
+
+/// Requests waiting for the thread; more are answered `Busy` at once.
+const QUEUE: usize = 64;
+const MAX_FAST_FORWARD_DAYS: u32 = 3650;
+/// Least time between frames while catching up or fast forwarding.
+const FRAME_GAP: Duration = Duration::from_millis(500);
+/// Longest wait between looks at the clock.
+const MAX_WAIT: Duration = Duration::from_secs(1);
+const STEP_S: i64 = DT_S as i64;
+const DAY_S: i64 = 86400;
+/// The record that the equipment was set for live running, beside the live file.
+const ADOPTED: &str = "server.json";
+
+/// Where the time comes from: the real clock, or a test's.
+pub trait WallClock: Send + 'static {
+    fn now_unix_s(&self) -> i64;
+
+    /// How long to wait before looking again for the moment `due_unix_s`. A clock that does not
+    /// run by itself is looked at often.
+    fn wait_for(&self, _due_unix_s: i64) -> Duration {
+        Duration::from_millis(20)
+    }
+}
+
+pub struct SystemClock;
+
+fn since_epoch() -> Duration {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default()
+}
+
+impl WallClock for SystemClock {
+    fn now_unix_s(&self) -> i64 {
+        since_epoch().as_secs() as i64
+    }
+
+    fn wait_for(&self, due_unix_s: i64) -> Duration {
+        Duration::from_secs(due_unix_s.max(0) as u64).saturating_sub(since_epoch()).min(MAX_WAIT)
+    }
+}
+
+/// A clock that moves only when told to; clones share the time.
+#[derive(Clone, Debug, Default)]
+pub struct TestClock(Arc<AtomicI64>);
+
+impl TestClock {
+    pub fn new(unix_s: i64) -> TestClock {
+        TestClock(Arc::new(AtomicI64::new(unix_s)))
+    }
+
+    pub fn advance(&self, seconds: i64) {
+        self.0.fetch_add(seconds, Ordering::SeqCst);
+    }
+
+    pub fn set(&self, unix_s: i64) {
+        self.0.store(unix_s, Ordering::SeqCst);
+    }
+}
+
+impl WallClock for TestClock {
+    fn now_unix_s(&self) -> i64 {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Request {
+    Command(Command),
+    /// Whole tank days, 1 to 3650.
+    FastForward { days: u32 },
+    Rollback { day: u64 },
+    Inspect(Question),
+    Shutdown,
+}
+
+/// Why a request was not carried out.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ReplyError {
+    /// The queue is full.
+    Busy,
+    NotFound(String),
+    BadRequest(String),
+    /// A fast forward is running, or one was asked for while one runs.
+    Conflict(String),
+    Failed(String),
+}
+
+impl std::fmt::Display for ReplyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ReplyError::Busy => write!(f, "busy"),
+            ReplyError::NotFound(m)
+            | ReplyError::BadRequest(m)
+            | ReplyError::Conflict(m)
+            | ReplyError::Failed(m) => write!(f, "{m}"),
+        }
+    }
+}
+
+pub type Reply = Result<Value, ReplyError>;
+
+type Msg = (Request, oneshot::Sender<Reply>);
+
+#[derive(Clone, Debug)]
+pub struct SimOptions {
+    /// Worker threads for stepping; 0 for one per core.
+    pub threads: usize,
+    /// Outages up to this long are caught up step by step; longer ones move the clock.
+    pub catch_up_hours: u32,
+    /// Seconds between saves of the live file.
+    pub save_every_s: u32,
+}
+
+/// The web side's end: requests in, frames out.
+pub struct SimHandle {
+    requests: SyncSender<Msg>,
+    frames: watch::Receiver<Arc<Frame>>,
+    thread: JoinHandle<()>,
+}
+
+impl SimHandle {
+    /// Queues a request. Never waits: a full queue is answered `Busy` at once.
+    pub fn ask(&self, request: Request) -> oneshot::Receiver<Reply> {
+        let (tx, rx) = oneshot::channel();
+        match self.requests.try_send((request, tx)) {
+            Ok(()) => {}
+            Err(TrySendError::Full((_, tx))) => {
+                let _ = tx.send(Err(ReplyError::Busy));
+            }
+            Err(TrySendError::Disconnected((_, tx))) => {
+                let _ = tx.send(Err(ReplyError::Failed("the simulation has stopped".into())));
+            }
+        }
+        rx
+    }
+
+    /// The latest frame, and every one after it.
+    pub fn frames(&self) -> watch::Receiver<Arc<Frame>> {
+        self.frames.clone()
+    }
+
+    /// Waits for the thread to end. Without a `Shutdown` before, closing the queue ends it:
+    /// it saves and stops. A panic on the thread is passed on.
+    pub fn join(self) {
+        let SimHandle { requests, frames, thread } = self;
+        drop(requests);
+        drop(frames);
+        if let Err(panic) = thread.join() {
+            std::panic::resume_unwind(panic);
+        }
+    }
+}
+
+/// Starts the simulation thread on `world`, which was loaded from `store`.
+pub fn spawn(world: World, store: Store, clock: impl WallClock, opts: SimOptions) -> SimHandle {
+    let (requests, queue) = mpsc::sync_channel(QUEUE);
+    let first = Arc::new(Frame::of(&world, None, Mode::Live, Vec::new()));
+    let (frames_tx, frames) = watch::channel(first.clone());
+    let thread = std::thread::Builder::new()
+        .name("reef-sim".into())
+        .spawn(move || {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(opts.threads)
+                .thread_name(|i| format!("reef-sim-{i}"))
+                .build()
+                .expect("cannot start the simulation's worker threads");
+            pool.install(move || Sim::new(world, store, clock, opts, queue, frames_tx, first).run());
+        })
+        .expect("cannot start the simulation thread");
+    SimHandle { requests, frames, thread }
+}
+
+enum Flow {
+    Go,
+    Stop,
+}
+
+struct Sim<C: WallClock> {
+    world: World,
+    store: Store,
+    clock: C,
+    opts: SimOptions,
+    requests: Receiver<Msg>,
+    frames: watch::Sender<Arc<Frame>>,
+    last_frame: Arc<Frame>,
+    last_sent: Instant,
+    /// Events since the last frame.
+    frame_events: Vec<Event>,
+    /// Events that did not come from the world's own list, logged with the next step.
+    extra_events: Vec<Event>,
+    log: Option<LogWriter>,
+    /// The last failure to write the log since the last save.
+    log_failure: Option<String>,
+    storage_error: Option<String>,
+    last_save: Instant,
+    /// The world changed since the live file was written.
+    dirty: bool,
+    /// The tank day of the last copy, and whether its copy is still to be written.
+    copy_day: u64,
+    copy_pending: bool,
+    /// `server.json` is still to be written.
+    adoption_pending: bool,
+    /// After an outage: the step at which it is caught up, and the note to log then.
+    catch_up: Option<(u64, String)>,
+}
+
+impl<C: WallClock> Sim<C> {
+    fn new(
+        world: World,
+        store: Store,
+        clock: C,
+        opts: SimOptions,
+        requests: Receiver<Msg>,
+        frames: watch::Sender<Arc<Frame>>,
+        last_frame: Arc<Frame>,
+    ) -> Sim<C> {
+        let (log, log_failure) = match LogWriter::open(&store.log_dir()) {
+            Ok(log) => (Some(log), None),
+            Err(e) => (None, Some(format!("cannot open the log in {}: {e}", store.log_dir().display()))),
+        };
+        let copy_day = world.step / STEPS_PER_DAY;
+        Sim {
+            world,
+            store,
+            clock,
+            opts,
+            requests,
+            frames,
+            last_frame,
+            last_sent: Instant::now(),
+            frame_events: Vec::new(),
+            extra_events: Vec::new(),
+            log,
+            storage_error: log_failure.clone(),
+            log_failure,
+            last_save: Instant::now(),
+            dirty: false,
+            copy_day,
+            copy_pending: false,
+            adoption_pending: false,
+            catch_up: None,
+        }
+    }
+
+    fn run(mut self) {
+        self.adopt();
+        self.anchor();
+        self.publish(Mode::Live, true);
+        loop {
+            // The clock jumped while running, as after the machine slept: anchor again.
+            if self.needs_shift() {
+                self.anchor();
+            }
+            if self.due() {
+                // Requests first, but at most a queue's worth before each step, so that a
+                // stream of them cannot hold the tank back.
+                for _ in 0..QUEUE {
+                    let flow = match self.requests.try_recv() {
+                        Ok(msg) => self.handle(msg),
+                        Err(TryRecvError::Empty) => break,
+                        Err(TryRecvError::Disconnected) => self.closed(),
+                    };
+                    if let Flow::Stop = flow {
+                        return;
+                    }
+                }
+                // a fast forward or a rollback may have moved the tank
+                if self.due() && !self.needs_shift() {
+                    self.live_step();
+                }
+            } else {
+                self.save_if_due();
+                let wait = self.clock.wait_for(self.tank_time() + STEP_S).min(MAX_WAIT);
+                let flow = match self.requests.recv_timeout(wait) {
+                    Ok(msg) => self.handle(msg),
+                    Err(RecvTimeoutError::Timeout) => Flow::Go,
+                    Err(RecvTimeoutError::Disconnected) => self.closed(),
+                };
+                if let Flow::Stop = flow {
+                    return;
+                }
+            }
+        }
+    }
+
+    /// How far the tank is behind the clock, in seconds; negative when it is ahead.
+    fn lag(&self) -> i64 {
+        self.clock.now_unix_s() - self.tank_time()
+    }
+
+    fn within_catch_up(&self, lag: i64) -> bool {
+        (0..=self.opts.catch_up_hours as i64 * 3600).contains(&lag)
+    }
+
+    /// Whether the clock jumped while running so far that anchoring would move tank time by whole
+    /// days. A tank less than a day ahead, as after the clock was set back a little, just waits.
+    fn needs_shift(&self) -> bool {
+        let lag = self.lag();
+        (lag >= DAY_S && !self.within_catch_up(lag)) || lag < -DAY_S
+    }
+
+    /// Tank time of the current step.
+    fn tank_time(&self) -> i64 {
+        self.world.clock.start_unix_s + self.world.step as i64 * STEP_S
+    }
+
+    /// Whether the next step's ten seconds have passed.
+    fn due(&self) -> bool {
+        self.tank_time() + STEP_S <= self.clock.now_unix_s()
+    }
+
+    fn adoption_path(&self) -> PathBuf {
+        let log = self.store.log_dir();
+        log.parent().map_or_else(|| PathBuf::from(ADOPTED), |dir| dir.join(ADOPTED))
+    }
+
+    /// Sets the equipment for live running, once per data directory.
+    fn adopt(&mut self) {
+        let adopted = std::fs::read_to_string(self.adoption_path())
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .is_some_and(|v| v["adopted"] == true);
+        if adopted {
+            return;
+        }
+        // The commands land in the world's events and are logged with the next step.
+        let applied = maintenance::adopt_for_live(&mut self.world);
+        self.note(&format!("set for live running: {} equipment settings changed", applied.len()));
+        self.dirty = true;
+        self.adoption_pending = true;
+        // The record is written only after the live file holds the change.
+        self.save_now();
+    }
+
+    fn write_adoption(&self) -> Result<(), String> {
+        let path = self.adoption_path();
+        let tmp = path.with_extension("json.tmp");
+        let text = json!({ "adopted": true }).to_string();
+        std::fs::write(&tmp, text)
+            .and_then(|()| std::fs::rename(&tmp, &path))
+            .map_err(|e| format!("cannot write {}: {e}", path.display()))
+    }
+
+    /// Ties tank time to the clock after a start or a rollback. A short gap is caught up step
+    /// by step; otherwise the clock moves by whole days, so the time of day stays as close to
+    /// the real one as whole days allow, and less than a day is left to catch up.
+    fn anchor(&mut self) {
+        self.catch_up = None;
+        let lag = self.lag();
+        if self.within_catch_up(lag) {
+            let steps = lag / STEP_S;
+            if steps > 0 {
+                let note = format!("caught up {steps} steps after {lag} s down");
+                self.catch_up = Some((self.world.step + steps as u64, note));
+            }
+        } else {
+            let shift = lag.div_euclid(DAY_S) * DAY_S;
+            self.world.shift_clock(shift);
+            self.dirty = true;
+            self.note(&format!("resumed after {lag} s; clock moved by {} days", shift / DAY_S));
+        }
+    }
+
+    fn note(&mut self, text: &str) {
+        if let Some(log) = self.log.as_mut()
+            && let Err(e) = log.note(self.world.step, text)
+        {
+            self.log_failed(format!("writing the log failed: {e}"));
+        }
+    }
+
+    fn log_failed(&mut self, message: String) {
+        self.storage_error = Some(message.clone());
+        self.log_failure = Some(message);
+    }
+
+    /// One step: log the world as it stands with the events since the last step, then step.
+    fn step_once(&mut self) {
+        let mut events = std::mem::take(&mut self.extra_events);
+        events.extend(self.world.drain_events());
+        if let Some(log) = self.log.as_mut()
+            && let Err(e) = log.record(&self.world, &events)
+        {
+            self.log_failed(format!("writing the log failed: {e}"));
+        }
+        self.world.step();
+        self.frame_events.extend(events);
+        self.dirty = true;
+    }
+
+    fn live_step(&mut self) {
+        self.step_once();
+        let day = self.world.step / STEPS_PER_DAY;
+        if day != self.copy_day {
+            self.copy_day = day;
+            self.copy_pending = true;
+            if let Err(e) = self.store.save_copy(&self.world) {
+                self.storage_error = Some(e);
+            } else {
+                self.copy_pending = false;
+            }
+        }
+        if let Some((target, _)) = &self.catch_up
+            && self.world.step >= *target
+        {
+            let (_, note) = self.catch_up.take().expect("just seen");
+            self.note(&note);
+        }
+        // While catching up, frames at most twice a second.
+        if !self.due() || self.last_sent.elapsed() >= FRAME_GAP {
+            self.publish(Mode::Live, false);
+        }
+        self.save_if_due();
+    }
+
+    /// Publishes the world as it stands. `fresh` starts the frames over, as after a rollback.
+    fn publish(&mut self, mode: Mode, fresh: bool) {
+        let events = std::mem::take(&mut self.frame_events);
+        let previous = if fresh { None } else { Some(&*self.last_frame) };
+        let mut frame = Frame::of(&self.world, previous, mode, events);
+        frame.storage_error = self.storage_error.clone();
+        self.last_frame = Arc::new(frame);
+        self.frames.send_replace(self.last_frame.clone());
+        self.last_sent = Instant::now();
+    }
+
+    fn save_if_due(&mut self) {
+        let retry = self.storage_error.is_some() || self.copy_pending || self.adoption_pending || self.log.is_none();
+        let every = Duration::from_secs(self.opts.save_every_s as u64);
+        if (self.dirty || retry) && self.last_save.elapsed() >= every {
+            let before = self.storage_error.clone();
+            self.save_now();
+            if self.storage_error != before {
+                self.publish(Mode::Live, false);
+            }
+        }
+    }
+
+    /// Writes the live file and whatever else is waiting. The storage error is cleared only when
+    /// all of it succeeds and the log was written since the last save. Returns the error.
+    fn save_now(&mut self) -> Option<String> {
+        self.last_save = Instant::now();
+        let mut failure = None;
+        match self.store.save_live(&self.world) {
+            Ok(()) => self.dirty = false,
+            Err(e) => failure = Some(e),
+        }
+        if self.copy_pending {
+            match self.store.save_copy(&self.world) {
+                Ok(_) => self.copy_pending = false,
+                Err(e) => {
+                    failure.get_or_insert(e);
+                }
+            }
+        }
+        if self.adoption_pending && !self.dirty {
+            match self.write_adoption() {
+                Ok(()) => self.adoption_pending = false,
+                Err(e) => {
+                    failure.get_or_insert(e);
+                }
+            }
+        }
+        if self.log.is_none() {
+            match LogWriter::open(&self.store.log_dir()) {
+                Ok(log) => self.log = Some(log),
+                Err(e) => {
+                    failure.get_or_insert(format!("cannot open the log in {}: {e}", self.store.log_dir().display()));
+                }
+            }
+        }
+        if let Some(e) = self.log_failure.take() {
+            failure.get_or_insert(e);
+        }
+        self.storage_error = failure.clone();
+        failure
+    }
+
+    /// The queue was closed without a `Shutdown`: save and stop all the same.
+    fn closed(&mut self) -> Flow {
+        self.save_now();
+        Flow::Stop
+    }
+
+    fn handle(&mut self, (request, reply): Msg) -> Flow {
+        let answer = match request {
+            Request::Command(cmd) => self.command(cmd),
+            Request::FastForward { days } => {
+                if !(1..=MAX_FAST_FORWARD_DAYS).contains(&days) {
+                    Err(ReplyError::BadRequest(format!("days must be between 1 and {MAX_FAST_FORWARD_DAYS}")))
+                } else {
+                    // Accepted at once; frames show the progress.
+                    let _ = reply.send(Ok(json!({ "days": days })));
+                    return self.fast_forward(days);
+                }
+            }
+            Request::Rollback { day } => self.rollback(day),
+            Request::Inspect(q) => self.inspect(&q),
+            Request::Shutdown => {
+                let _ = reply.send(self.shutdown());
+                return Flow::Stop;
+            }
+        };
+        // The asker may have gone; that is no concern of the simulation.
+        let _ = reply.send(answer);
+        Flow::Go
+    }
+
+    fn shutdown(&mut self) -> Reply {
+        match self.save_now() {
+            None => Ok(json!({ "step": self.world.step })),
+            Some(e) => Err(ReplyError::Failed(e)),
+        }
+    }
+
+    fn command(&mut self, cmd: Command) -> Reply {
+        self.world.apply(cmd).map_err(|e| ReplyError::BadRequest(e.to_string()))?;
+        self.dirty = true;
+        Ok(json!({ "step": self.world.step }))
+    }
+
+    fn inspect(&self, q: &Question) -> Reply {
+        inspect::answer(&self.world, q).map_err(|e| match e {
+            InspectError::NotFound(m) => ReplyError::NotFound(m),
+            InspectError::BadRequest(m) => ReplyError::BadRequest(m),
+            #[allow(unreachable_patterns)]
+            other => ReplyError::Failed(format!("{other:?}")),
+        })
+    }
+
+    fn rollback(&mut self, day: u64) -> Reply {
+        let world = self.store.load_copy(day).map_err(ReplyError::Failed)?;
+        let mut old = std::mem::replace(&mut self.world, world);
+        let step = self.world.step;
+        // what the old world did since its last step is still logged
+        self.extra_events.extend(old.drain_events());
+        self.extra_events.push(Event::Command { step, text: format!("Rollback {{ day: {day} }}") });
+        self.note(&format!("rolled back from step {} to the copy of day {day}", old.step));
+        self.anchor();
+        self.copy_day = self.world.step / STEPS_PER_DAY;
+        self.copy_pending = false;
+        self.dirty = true;
+        // Saved at once, so that a restart does not bring the old tank back.
+        self.save_now();
+        self.publish(Mode::Live, true);
+        Ok(json!({ "step": step }))
+    }
+
+    /// Runs `days` whole tank days as fast as possible with automatic maintenance, then hands
+    /// the equipment back and moves the clock back by the days run, so the time of day stays.
+    ///
+    /// Every file written meanwhile holds the key holder's settings and a clock moved back by
+    /// the whole days run so far, as if a fast forward of that many days had just finished:
+    /// a process killed in the middle restarts from the last such day.
+    fn fast_forward(&mut self, days: u32) -> Flow {
+        // The live file first holds the tank as the key holder left it.
+        self.save_now();
+        let saved = maintenance::fast_forward_rules(&mut self.world);
+        let total = days as u64 * STEPS_PER_DAY;
+        self.note(&format!("fast forward of {days} days started"));
+        let mode = |done: u64| Mode::FastForward { done: done as u32, total: total as u32 };
+        self.publish(mode(0), false);
+        let mut done = 0;
+        // Set when the thread is to stop: the asker to answer, if any.
+        let mut stop: Option<Option<oneshot::Sender<Reply>>> = None;
+        while done < total {
+            loop {
+                match self.requests.try_recv() {
+                    Ok((Request::Inspect(q), reply)) => {
+                        let _ = reply.send(self.inspect(&q));
+                    }
+                    Ok((Request::Shutdown, reply)) => {
+                        stop = Some(Some(reply));
+                        break;
+                    }
+                    Ok((_, reply)) => {
+                        let _ = reply.send(Err(ReplyError::Conflict("fast forward in progress".into())));
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        stop = Some(None);
+                        break;
+                    }
+                }
+            }
+            if stop.is_some() {
+                break;
+            }
+            self.step_once();
+            done += 1;
+            if done % STEPS_PER_DAY == 0 {
+                self.checkpoint(&saved, done / STEPS_PER_DAY);
+            }
+            if self.last_sent.elapsed() >= FRAME_GAP {
+                self.publish(mode(done), false);
+            }
+        }
+        maintenance::restore(&mut self.world, saved);
+        let whole_days = done / STEPS_PER_DAY;
+        self.world.shift_clock(-(whole_days as i64) * DAY_S);
+        if done == total {
+            self.note(&format!("fast forward of {days} days finished"));
+        } else {
+            self.note(&format!(
+                "fast forward of {days} days stopped after {done} steps; clock moved back by {whole_days} days"
+            ));
+        }
+        self.copy_day = self.world.step / STEPS_PER_DAY;
+        self.copy_pending = true;
+        let failure = self.save_now();
+        match stop {
+            None => {
+                self.publish(Mode::Live, false);
+                Flow::Go
+            }
+            Some(reply) => {
+                if let Some(reply) = reply {
+                    let _ = reply.send(match failure {
+                        None => Ok(json!({ "step": self.world.step })),
+                        Some(e) => Err(ReplyError::Failed(e)),
+                    });
+                }
+                Flow::Stop
+            }
+        }
+    }
+
+    /// Saves the live file and a copy after `days` whole days of a fast forward, with the key
+    /// holder's settings and the clock as they will be when it ends after that many days.
+    fn checkpoint(&mut self, saved: &Saved, days: u64) {
+        let mut world = self.world.clone();
+        maintenance::restore(&mut world, saved.clone());
+        world.shift_clock(-(days as i64) * DAY_S);
+        let mut failure = self.store.save_live(&world).err();
+        if let Err(e) = self.store.save_copy(&world) {
+            failure.get_or_insert(e);
+        }
+        if let Some(e) = self.log_failure.take() {
+            failure.get_or_insert(e);
+        }
+        self.storage_error = failure;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::serve::frame::Mode;
+    use crate::serve::maintenance;
+    use reef_core::config::STEPS_PER_DAY;
+    use reef_core::{Params, WorldConfig};
+    use serde_json::{Value, json};
+    use std::path::{Path, PathBuf};
+
+    const DAY_S: i64 = 86400;
+
+    fn small_world() -> World {
+        World::create(WorldConfig { length_cells: 150, depth_m: 0.3, seed: 5 }, Params::default_params(), 0).unwrap()
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("reef-sim-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    fn opts() -> SimOptions {
+        SimOptions { threads: 2, catch_up_hours: 48, save_every_s: 600 }
+    }
+
+    /// A data directory holding `world` as its live file, and the thread started on it.
+    fn start(dir: &Path, world: World, clock: &TestClock, opts: SimOptions) -> (Store, SimHandle) {
+        let store = Store::open(dir, 10).unwrap();
+        store.save_live(&world).unwrap();
+        let handle = spawn(world, store.clone(), clock.clone(), opts);
+        (store, handle)
+    }
+
+    /// Waits until a frame satisfies `pred`, at most `secs` seconds.
+    fn wait_for(h: &SimHandle, secs: u64, pred: impl Fn(&Frame) -> bool) -> Arc<Frame> {
+        let mut rx = h.frames();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        let found = rt.block_on(async {
+            match tokio::time::timeout(Duration::from_secs(secs), rx.wait_for(|f| pred(f))).await {
+                Ok(Ok(f)) => Some(f.clone()),
+                Ok(Err(_)) => panic!("the simulation thread ended"),
+                Err(_) => None,
+            }
+        });
+        found.unwrap_or_else(|| panic!("timed out; last frame at step {}", rx.borrow().step))
+    }
+
+    fn wait_step(h: &SimHandle, step: u64) -> Arc<Frame> {
+        wait_for(h, 60, |f| f.step == step)
+    }
+
+    /// Asserts that no frame of another step than `step` comes within 200 ms.
+    fn stays_at(h: &SimHandle, step: u64) {
+        let mut rx = h.frames();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        let moved = rt.block_on(async {
+            tokio::time::timeout(Duration::from_millis(200), rx.wait_for(|f| f.step != step)).await.is_ok()
+        });
+        assert!(!moved, "the tank moved on from step {step} to {}", rx.borrow().step);
+    }
+
+    fn ask(h: &SimHandle, r: Request) -> Reply {
+        h.ask(r).blocking_recv().expect("the thread answers")
+    }
+
+    fn stop(h: SimHandle) {
+        assert!(ask(&h, Request::Shutdown).is_ok());
+        h.join();
+    }
+
+    /// Every row of the measurement log.
+    fn log_rows(store: &Store) -> Vec<Value> {
+        let mut files: Vec<PathBuf> =
+            std::fs::read_dir(store.log_dir()).unwrap().flatten().map(|e| e.path()).collect();
+        files.sort();
+        files
+            .iter()
+            .flat_map(|p| std::fs::read_to_string(p).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect::<Vec<Value>>())
+            .collect()
+    }
+
+    fn has_note(store: &Store, part: &str) -> bool {
+        log_rows(store).iter().any(|r| r["kind"] == "note" && r["text"].as_str().is_some_and(|t| t.contains(part)))
+    }
+
+    #[test]
+    fn live_keeps_pace_with_the_clock() {
+        let dir = temp_dir("pace");
+        let clock = TestClock::new(0);
+        let (_store, h) = start(&dir, small_world(), &clock, opts());
+        wait_step(&h, 0);
+        clock.advance(100);
+        wait_step(&h, 10);
+        stays_at(&h, 10);
+        clock.advance(35);
+        wait_step(&h, 13);
+        stays_at(&h, 13);
+        stop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn it_does_not_run_ahead_of_the_clock() {
+        let dir = temp_dir("ahead");
+        let clock = TestClock::new(0);
+        let (_store, h) = start(&dir, small_world(), &clock, opts());
+        wait_step(&h, 0);
+        stays_at(&h, 0);
+        // a step is taken once its ten seconds have passed
+        clock.advance(9);
+        stays_at(&h, 0);
+        clock.advance(1);
+        wait_step(&h, 1);
+        stop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_short_outage_is_caught_up() {
+        let dir = temp_dir("short");
+        let clock = TestClock::new(3600);
+        let (store, h) = start(&dir, small_world(), &clock, opts());
+        wait_step(&h, 360);
+        stays_at(&h, 360);
+        stop(h);
+        assert!(has_note(&store, "caught up 360 steps after 3600 s down"));
+        let (w, _) = store.load_live().unwrap();
+        assert_eq!((w.step, w.clock.start_unix_s), (360, 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_long_outage_moves_the_clock_by_whole_days() {
+        let dir = temp_dir("long");
+        let clock = TestClock::new(10 * DAY_S + 3 * 3600);
+        let (store, h) = start(&dir, small_world(), &clock, opts());
+        wait_step(&h, 1080);
+        stays_at(&h, 1080);
+        stop(h);
+        assert!(has_note(&store, "clock moved by 10 days"));
+        let (w, _) = store.load_live().unwrap();
+        assert_eq!((w.step, w.clock.start_unix_s), (1080, 10 * DAY_S));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_tank_ahead_of_the_clock_is_moved_back_and_caught_up() {
+        let dir = temp_dir("future");
+        let mut w = small_world();
+        w.shift_clock(DAY_S - 100);
+        let clock = TestClock::new(0);
+        let (store, h) = start(&dir, w, &clock, opts());
+        // moved back a whole day, then 100 s to catch up
+        wait_step(&h, 10);
+        stays_at(&h, 10);
+        stop(h);
+        let (w, _) = store.load_live().unwrap();
+        assert_eq!(w.clock.start_unix_s, -100);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_clock_jump_while_running_moves_the_clock_by_whole_days() {
+        let dir = temp_dir("jump");
+        let clock = TestClock::new(0);
+        let (store, h) = start(&dir, small_world(), &clock, opts());
+        wait_step(&h, 0);
+        clock.advance(10 * DAY_S + 30);
+        wait_step(&h, 3);
+        stays_at(&h, 3);
+        // set back a little: it waits rather than moving a day
+        clock.advance(-25);
+        stays_at(&h, 3);
+        stop(h);
+        let (w, _) = store.load_live().unwrap();
+        assert_eq!((w.step, w.clock.start_unix_s), (3, 10 * DAY_S));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_shutdown_during_fast_forward_hands_the_equipment_back() {
+        let dir = temp_dir("ff-stop");
+        let clock = TestClock::new(0);
+        let (store, h) = start(&dir, small_world(), &clock, opts());
+        let setting = Command::SetWaterChanger { every_days: 3.0, fraction: 0.05 };
+        assert!(ask(&h, Request::Command(setting)).is_ok());
+        assert!(ask(&h, Request::FastForward { days: 5 }).is_ok());
+        wait_for(&h, 30, |f| matches!(f.mode, Mode::FastForward { done, .. } if done > 0));
+        let reply = ask(&h, Request::Shutdown).unwrap();
+        h.join();
+        let (w, _) = store.load_live().unwrap();
+        assert_eq!(reply["step"], w.step);
+        assert!(w.step > 0 && w.step < STEPS_PER_DAY);
+        // less than a whole day run: the clock stays
+        assert_eq!(w.clock.start_unix_s, 0);
+        assert_eq!(w.equip.changer.every_days, 3.0);
+        assert!(has_note(&store, "stopped after"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn adoption_turns_automatic_maintenance_off_once() {
+        let dir = temp_dir("adopt");
+        let clock = TestClock::new(0);
+        let mut w = small_world();
+        w.equip.feeder.times_s = vec![3600];
+        assert!(w.equip.changer.every_days > 0.0);
+        let (store, h) = start(&dir, w, &clock, opts());
+        stop(h);
+        let marker: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("server.json")).unwrap()).unwrap();
+        assert_eq!(marker["adopted"], true);
+        let (w, _) = store.load_live().unwrap();
+        assert_eq!(w.equip.changer.every_days, 0.0);
+        assert!(w.equip.feeder.times_s.is_empty());
+        // the key holder turns the changer on again; a later start leaves it so
+        let h = spawn(w, store.clone(), clock.clone(), opts());
+        let cmd = Command::SetWaterChanger { every_days: 7.0, fraction: 0.1 };
+        assert_eq!(ask(&h, Request::Command(cmd)), Ok(json!({ "step": 0 })));
+        stop(h);
+        let (w, _) = store.load_live().unwrap();
+        let h = spawn(w, store.clone(), clock.clone(), opts());
+        // joining without a shutdown also saves
+        h.join();
+        let (w, _) = store.load_live().unwrap();
+        assert_eq!(w.equip.changer.every_days, 7.0);
+        // each adoption command and the key holder's are in the log once the steps run
+        let h = spawn(w, store.clone(), clock.clone(), opts());
+        clock.advance(10);
+        wait_step(&h, 1);
+        stop(h);
+        let texts: Vec<String> = log_rows(&store)
+            .iter()
+            .filter(|r| r["kind"] == "event")
+            .map(|r| r["event"]["Command"]["text"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(texts.len(), 3, "{texts:?}");
+        assert!(texts[0].starts_with("SetWaterChanger") && texts[1].starts_with("SetFeeder"), "{texts:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_command_is_logged_with_its_step() {
+        let dir = temp_dir("command");
+        let clock = TestClock::new(0);
+        let (store, h) = start(&dir, small_world(), &clock, opts());
+        clock.advance(30);
+        wait_step(&h, 3);
+        assert_eq!(ask(&h, Request::Command(Command::Feed { grams: 0.1 })), Ok(json!({ "step": 3 })));
+        clock.advance(10);
+        let f = wait_step(&h, 4);
+        // viewers get the event too
+        assert!(f.events.iter().any(|e| matches!(e, reef_core::Event::Command { step: 3, .. })), "{:?}", f.events);
+        stop(h);
+        let rows = log_rows(&store);
+        let fed = rows.iter().find(|r| {
+            r["kind"] == "event" && r["event"]["Command"]["text"].as_str().is_some_and(|t| t.starts_with("Feed"))
+        });
+        assert_eq!(fed.expect("a feed event")["step"], 3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_bad_command_changes_nothing() {
+        let dir = temp_dir("bad-command");
+        let clock = TestClock::new(0);
+        let w = small_world();
+        let mut twin = w.clone();
+        maintenance::adopt_for_live(&mut twin);
+        let (store, h) = start(&dir, w, &clock, opts());
+        match ask(&h, Request::Command(Command::Feed { grams: 1e6 })) {
+            Err(ReplyError::BadRequest(text)) => assert!(text.contains("feed grams"), "{text}"),
+            other => panic!("{other:?}"),
+        }
+        stop(h);
+        let (w, _) = store.load_live().unwrap();
+        assert!(w.to_bytes() == twin.to_bytes());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fast_forward_runs_whole_days_and_restores() {
+        let dir = temp_dir("ff");
+        let clock = TestClock::new(0);
+        let (store, h) = start(&dir, small_world(), &clock, opts());
+        let setting = Command::SetWaterChanger { every_days: 3.0, fraction: 0.05 };
+        assert!(ask(&h, Request::Command(setting)).is_ok());
+        assert!(matches!(ask(&h, Request::FastForward { days: 0 }), Err(ReplyError::BadRequest(_))));
+        assert!(matches!(ask(&h, Request::FastForward { days: 3651 }), Err(ReplyError::BadRequest(_))));
+        assert_eq!(ask(&h, Request::FastForward { days: 2 }), Ok(json!({ "days": 2 })));
+        // while it runs: no other fast forward, no commands, no rollback; questions are answered
+        assert!(matches!(ask(&h, Request::FastForward { days: 1 }), Err(ReplyError::Conflict(_))));
+        assert!(matches!(ask(&h, Request::Command(Command::Feed { grams: 0.1 })), Err(ReplyError::Conflict(_))));
+        assert!(matches!(ask(&h, Request::Rollback { day: 0 }), Err(ReplyError::Conflict(_))));
+        let id = h.frames().borrow().strains[0].id;
+        assert!(ask(&h, Request::Inspect(Question::Strain { id })).is_ok());
+        let running = wait_for(&h, 30, |f| matches!(f.mode, Mode::FastForward { .. }));
+        assert!(matches!(running.mode, Mode::FastForward { total: 17280, .. }));
+        wait_for(&h, 600, |f| f.mode == Mode::Live && f.step == 2 * STEPS_PER_DAY);
+        stays_at(&h, 2 * STEPS_PER_DAY);
+        stop(h);
+        let (w, _) = store.load_live().unwrap();
+        assert_eq!(w.step, 2 * STEPS_PER_DAY);
+        // the time of day is unchanged: the clock went back by the two days
+        assert_eq!(w.clock.start_unix_s, -2 * DAY_S);
+        assert_eq!(w.equip.changer, reef_core::equipment::WaterChanger { every_days: 3.0, fraction: 0.05 });
+        assert!(w.equip.feeder.times_s.is_empty());
+        let days: Vec<u64> = store.copies().iter().map(|c| c.day).collect();
+        assert_eq!(days, vec![1, 2]);
+        // the copies hold the key holder's settings too
+        assert_eq!(store.load_copy(1).unwrap().equip.changer.every_days, 3.0);
+        assert!(has_note(&store, "fast forward of 2 days"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fast_forward_matches_an_offline_run() {
+        let dir = temp_dir("ff-twin");
+        let clock = TestClock::new(0);
+        let w = small_world();
+        let mut twin = w.clone();
+        let (store, h) = start(&dir, w, &clock, opts());
+        assert!(ask(&h, Request::FastForward { days: 2 }).is_ok());
+        // the twin runs meanwhile
+        maintenance::adopt_for_live(&mut twin);
+        let saved = maintenance::fast_forward_rules(&mut twin);
+        for _ in 0..2 * STEPS_PER_DAY {
+            twin.drain_events();
+            twin.step();
+        }
+        maintenance::restore(&mut twin, saved);
+        twin.shift_clock(-2 * DAY_S);
+        wait_for(&h, 600, |f| f.mode == Mode::Live && f.step == 2 * STEPS_PER_DAY);
+        stop(h);
+        let (w, _) = store.load_live().unwrap();
+        assert!(w.to_bytes() == twin.to_bytes());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A tank on the first step of day 1, its copy saved, and the clock at its time.
+    fn on_day_one(dir: &Path) -> (World, TestClock) {
+        let mut w = small_world();
+        w.step = STEPS_PER_DAY;
+        Store::open(dir, 10).unwrap().save_copy(&w).unwrap();
+        (w, TestClock::new(DAY_S))
+    }
+
+    #[test]
+    fn rollback_replaces_the_tank() {
+        let dir = temp_dir("rollback");
+        let (w, clock) = on_day_one(&dir);
+        let mut twin = w.clone();
+        let (store, h) = start(&dir, w, &clock, opts());
+        clock.advance(50);
+        wait_step(&h, STEPS_PER_DAY + 5);
+        assert!(ask(&h, Request::Command(Command::Feed { grams: 0.1 })).is_ok());
+        assert_eq!(ask(&h, Request::Rollback { day: 1 }), Ok(json!({ "step": STEPS_PER_DAY })));
+        // re-anchored: the five steps since are run again, without the feeding
+        wait_step(&h, STEPS_PER_DAY + 5);
+        stays_at(&h, STEPS_PER_DAY + 5);
+        stop(h);
+        let texts: Vec<String> = log_rows(&store)
+            .iter()
+            .filter_map(|r| r["event"]["Command"]["text"].as_str().map(String::from))
+            .collect();
+        assert!(texts.iter().any(|t| t.starts_with("Rollback")), "{texts:?}");
+        for _ in 0..5 {
+            twin.drain_events();
+            twin.step();
+        }
+        let (w, _) = store.load_live().unwrap();
+        assert!(w.to_bytes() == twin.to_bytes());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_rollback_leaves_the_tank_alone() {
+        let dir = temp_dir("bad-rollback");
+        let (w, clock) = on_day_one(&dir);
+        std::fs::write(dir.join("copies").join("day-000001.reef"), b"junk").unwrap();
+        let (_store, h) = start(&dir, w, &clock, opts());
+        clock.advance(20);
+        wait_step(&h, STEPS_PER_DAY + 2);
+        assert!(matches!(ask(&h, Request::Rollback { day: 1 }), Err(ReplyError::Failed(_))));
+        assert!(matches!(ask(&h, Request::Rollback { day: 99 }), Err(ReplyError::Failed(_))));
+        clock.advance(10);
+        wait_step(&h, STEPS_PER_DAY + 3);
+        stop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_full_queue_answers_busy() {
+        // a queue that nobody drains
+        let (requests, queue) = mpsc::sync_channel(QUEUE);
+        let (_tx, frames) = watch::channel(Arc::new(Frame::of(&small_world(), None, Mode::Live, Vec::new())));
+        let h = SimHandle { requests, frames, thread: std::thread::spawn(|| {}) };
+        let mut replies: Vec<_> = (0..QUEUE + 1).map(|_| h.ask(Request::Shutdown)).collect();
+        let last = replies.pop().unwrap();
+        assert_eq!(last.blocking_recv().unwrap(), Err(ReplyError::Busy));
+        // the others wait in the queue
+        assert!(replies.iter_mut().all(|r| r.try_recv().is_err()));
+        drop(queue);
+        h.join();
+    }
+
+    #[test]
+    fn a_stopped_thread_answers_at_once() {
+        let dir = temp_dir("stopped");
+        let clock = TestClock::new(0);
+        let (_store, h) = start(&dir, small_world(), &clock, opts());
+        assert!(ask(&h, Request::Shutdown).is_ok());
+        // the thread has ended once its frame sender is gone
+        let mut rx = h.frames();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        rt.block_on(async { while rx.changed().await.is_ok() {} });
+        assert!(matches!(ask(&h, Request::Command(Command::Feed { grams: 0.1 })), Err(ReplyError::Failed(_))));
+        h.join();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_save_is_reported_and_retried() {
+        let dir = temp_dir("failed-save");
+        let clock = TestClock::new(0);
+        let (store, h) = start(&dir, small_world(), &clock, SimOptions { save_every_s: 1, ..opts() });
+        wait_step(&h, 0);
+        let live = dir.join("world.reef");
+        std::fs::remove_file(&live).unwrap();
+        std::fs::create_dir(&live).unwrap();
+        clock.advance(10);
+        let f = wait_for(&h, 10, |f| f.storage_error.is_some());
+        assert!(f.storage_error.as_ref().unwrap().contains("world.reef"));
+        // it keeps running
+        clock.advance(10);
+        wait_for(&h, 10, |f| f.step == 2 && f.storage_error.is_some());
+        std::fs::remove_dir(&live).unwrap();
+        wait_for(&h, 10, |f| f.storage_error.is_none());
+        assert_eq!(store.load_live().unwrap().0.step, 2);
+        stop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_inspector_tells_not_found_from_bad_requests() {
+        let dir = temp_dir("inspect");
+        let clock = TestClock::new(0);
+        let (_store, h) = start(&dir, small_world(), &clock, opts());
+        assert!(ask(&h, Request::Inspect(Question::Cell { x: 3, y: 3 })).is_ok());
+        assert!(matches!(ask(&h, Request::Inspect(Question::Strain { id: 99_999 })), Err(ReplyError::NotFound(_))));
+        stop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
