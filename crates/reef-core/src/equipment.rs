@@ -372,6 +372,28 @@ mod tests {
     use crate::strain::{Registry, seed_registry};
     use crate::testutil::fixture;
 
+    #[test]
+    fn command_round_trips_through_json() {
+        let all = vec![
+            Command::Feed { grams: 1.0 },
+            Command::SetLampLevelCap { channel: 2, cap: 0.5 },
+            Command::SetSchedule(Schedule { points: vec![(0, vec![0.0, 0.5]), (43200, vec![1.0, 0.25])] }),
+            Command::SetAlkTarget { eq_m3: 2.5 },
+            Command::SetCaTarget { mol_m3: 10.0 },
+            Command::SetTempTarget { celsius: 25.5 },
+            Command::SetFeeder { times_s: vec![3600, 7200], grams: 0.5 },
+            Command::SetSkimmer { on: true },
+            Command::SetWaterChanger { every_days: 7.0, fraction: 0.1 },
+            Command::WaterChange { fraction: 0.2 },
+            Command::SetUtcOffset { minutes: -90 },
+        ];
+        for c in all {
+            let text = serde_json::to_string(&c).unwrap();
+            assert_eq!(serde_json::from_str::<Command>(&text).unwrap(), c);
+        }
+        assert_eq!(serde_json::to_string(&Command::Feed { grams: 1.0 }).unwrap(), r#"{"Feed":{"grams":1.0}}"#);
+    }
+
     struct Rig {
         equip: Equipment,
         pool: [f64; N_FIELDS],

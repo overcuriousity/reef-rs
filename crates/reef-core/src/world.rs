@@ -270,6 +270,17 @@ impl World {
         postcard::to_allocvec(self).expect("a world always serialises")
     }
 
+    /// Swaps the rules the world runs by. Derived values are rebuilt on the next step.
+    pub fn replace_params(&mut self, params: Params) {
+        self.params = params;
+        self.cache = None;
+    }
+
+    /// Moves the wall clock by whole seconds without touching the state of the world.
+    pub fn shift_clock(&mut self, seconds: i64) {
+        self.clock.start_unix_s += seconds;
+    }
+
     /// Everything the tank holds and ever held: water, pores and biomass, plus what left,
     /// minus what came in, plus the oxygen that went into water molecules. Constant.
     pub fn inventory(&self) -> Elements {
@@ -667,6 +678,45 @@ mod tests {
     use super::*;
     use crate::equipment::Command;
     use crate::fields::Field;
+
+    #[test]
+    fn replacing_params_with_the_same_values_changes_nothing() {
+        let (mut a, mut b) = (crate::testutil::small_world(3), crate::testutil::small_world(3));
+        for _ in 0..50 {
+            a.step();
+            b.step();
+        }
+        b.replace_params(b.params.clone());
+        for _ in 0..50 {
+            a.step();
+            b.step();
+        }
+        assert!(a.to_bytes() == b.to_bytes());
+    }
+
+    #[test]
+    fn replaced_params_take_effect_at_once() {
+        let (mut a, mut b) = (crate::testutil::small_world(3), crate::testutil::small_world(3));
+        let mut p = b.params.clone();
+        p.physics.surface_rock *= 2.0; // lives in the cache
+        b.replace_params(p);
+        for _ in 0..50 {
+            a.step();
+            b.step();
+        }
+        assert!(a.to_bytes() != b.to_bytes());
+        b.check_finite().unwrap();
+    }
+
+    #[test]
+    fn shifting_the_clock_by_whole_days_keeps_the_time_of_day() {
+        let mut w = crate::testutil::small_world(3);
+        let before = w.clock.second_of_day(w.step);
+        w.shift_clock(-3 * 86400);
+        assert_eq!(w.clock.second_of_day(w.step), before);
+        w.shift_clock(3600);
+        assert_eq!(w.clock.second_of_day(w.step), (before + 3600) % 86400);
+    }
 
     fn small(seed: u64) -> WorldConfig {
         WorldConfig { length_cells: 150, depth_m: 0.3, seed }
