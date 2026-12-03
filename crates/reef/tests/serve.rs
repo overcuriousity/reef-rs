@@ -194,12 +194,7 @@ async fn a_viewer_that_never_reads_is_dropped_and_harms_nobody() {
     let server =
         start(TestOptions { send_timeout: Duration::from_secs(2), send_buffer: Some(4096), ..TestOptions::default() })
             .await;
-    let socket = tokio::net::TcpSocket::new_v4().unwrap();
-    socket.set_recv_buffer_size(4096).unwrap();
-    let tcp = socket.connect(server.addr).await.unwrap();
-    let (mut stalled, _) = tokio_tungstenite::client_async(format!("ws://{}/stream", server.addr), tcp)
-        .await
-        .expect("the upgrade succeeds");
+    let mut stalled = connect_stalled(&server).await;
 
     let mut ws = connect(&server).await;
     let start_step = joined(&mut ws).await;
@@ -230,6 +225,52 @@ async fn a_viewer_that_never_reads_is_dropped_and_harms_nobody() {
     server.shutdown().await;
 }
 
+/// A viewer whose socket takes nothing, with buffers so small that hello alone fills them.
+async fn connect_stalled(server: &TestServer) -> WebSocketStream<TcpStream> {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(4096).unwrap();
+    let tcp = socket.connect(server.addr).await.unwrap();
+    let (ws, _) = tokio_tungstenite::client_async(format!("ws://{}/stream", server.addr), tcp)
+        .await
+        .expect("the upgrade succeeds");
+    ws
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_send_that_does_not_finish_in_time_closes_the_viewer() {
+    // The clock does not move, so no frame is published and the channel cannot lag: only the
+    // send timeout can close this viewer, stuck in sending hello.
+    let wait = Duration::from_secs(1);
+    let server = start(TestOptions {
+        send_timeout: wait,
+        broadcast_capacity: 1000,
+        send_buffer: Some(4096),
+        ..TestOptions::default()
+    })
+    .await;
+    let began = Instant::now();
+    let _stalled = connect_stalled(&server).await;
+    let deadline = Instant::now() + WAIT;
+    while server.viewers() != 0 && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(server.viewers(), 0, "the viewer was not closed");
+    // not at once, as on an error: after the time given to a send
+    assert!(began.elapsed() >= wait / 2, "closed after {:?}", began.elapsed());
+    assert_eq!(tank_step(&server), 0);
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dropped_server_removes_its_data_directory() {
+    let server = start(TestOptions::default()).await;
+    let dir = server.data_dir.clone();
+    assert!(dir.exists());
+    // as when a test panics before `shutdown`
+    drop(server);
+    assert!(!dir.exists());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn state_is_available_without_a_socket() {
     let server = start(TestOptions::default()).await;
@@ -240,5 +281,7 @@ async fn state_is_available_without_a_socket() {
     assert_eq!(v["t"], "frame");
     assert_eq!(v["step"], 0);
     assert!(v["readings"]["ph"].is_number());
+    // no pictures come with it
+    assert_eq!((v["films"].as_bool(), v["light"].as_bool()), (Some(false), Some(false)));
     server.shutdown().await;
 }

@@ -59,6 +59,17 @@ pub struct TestServer {
     app: AppState,
     stop: oneshot::Sender<()>,
     web: JoinHandle<()>,
+    /// Last, so that it is dropped last: removes the data directory, also when a test panics.
+    _dir: RemoveOnDrop,
+}
+
+/// Removes a directory when dropped.
+struct RemoveOnDrop(PathBuf);
+
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 impl TestServer {
@@ -67,9 +78,11 @@ impl TestServer {
         self.app.stream.viewers()
     }
 
-    /// Stops the web side, then the simulation, and removes the data directory.
+    /// Stops the web side, then the simulation, and removes the data directory. A server dropped
+    /// without this (a test that panicked) still removes its data directory.
     pub async fn shutdown(self) {
-        let TestServer { data_dir, sim, app, stop, web, .. } = self;
+        // the data directory goes with `_dir`, once the simulation has stopped
+        let TestServer { sim, app, stop, web, _dir, .. } = self;
         let _ = stop.send(());
         web.await.expect("the web side ends cleanly");
         drop(app);
@@ -89,7 +102,7 @@ impl TestServer {
             }
         };
         tokio::task::spawn_blocking(move || handle.join()).await.expect("the simulation thread ends cleanly");
-        let _ = std::fs::remove_dir_all(&data_dir);
+        drop(_dir);
     }
 }
 
@@ -135,5 +148,6 @@ pub async fn start_for_test(world: World, opts: TestOptions) -> TestServer {
             .await
             .expect("the server runs");
     });
-    TestServer { addr, data_dir, clock, sim, app, stop, web }
+    let _dir = RemoveOnDrop(data_dir.clone());
+    TestServer { addr, data_dir, clock, sim, app, stop, web, _dir }
 }

@@ -247,6 +247,13 @@ mod tests {
         save(&w, &path).unwrap();
         let before = std::fs::read(&path).unwrap();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        // Root ignores permission bits: there is nothing to test then.
+        if std::fs::File::create(dir.join("probe")).is_ok() {
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::remove_dir_all(dir).unwrap();
+            eprintln!("skipped: a read-only directory is writable here (running as root)");
+            return;
+        }
         let mut later = w.clone();
         later.step();
         let result = save(&later, &path);

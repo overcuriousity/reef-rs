@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use axum::Router;
@@ -95,9 +95,9 @@ struct Inner {
 /// What a joining viewer is sent, and the channel it then follows. Changed together, under
 /// one lock, so that a viewer joins between two frames and misses none.
 struct Latest {
-    /// The newest frame, with `light` set if the message for it carried the light.
     frame: Arc<Frame>,
-    text: Utf8Bytes,
+    /// The frame's text for `/api/state`: no pictures follow it.
+    state: Utf8Bytes,
     /// The newest films and light pictures sent, as messages.
     films: Option<Bytes>,
     light: Option<Bytes>,
@@ -105,28 +105,73 @@ struct Latest {
     tx: Option<broadcast::Sender<Arc<Vec<Message>>>>,
 }
 
-impl Stream {
-    /// Starts the fan-out at the newest frame. That frame need not carry the light; its
-    /// `light_held` is the light viewers are to hold.
-    fn start(mut frames: watch::Receiver<Arc<Frame>>, opts: StreamOptions) -> Stream {
-        let mut first = frames.borrow_and_update().clone();
-        if first.light.is_none() {
-            first = Arc::new(Frame { light: Some(first.light_held.clone()), ..(*first).clone() });
+impl Inner {
+    fn latest(&self) -> MutexGuard<'_, Latest> {
+        self.latest.lock().expect("the fan-out never panics holding the lock")
+    }
+}
+
+/// The pictures viewers hold: those last sent to them.
+struct Held {
+    films: Arc<Vec<u8>>,
+    light: Arc<Vec<u8>>,
+}
+
+impl Held {
+    /// Nothing sent yet.
+    fn none() -> Held {
+        Held { films: Arc::new(Vec::new()), light: Arc::new(Vec::new()) }
+    }
+
+    /// `frame`, with the pictures it names as held (`films_held`, `light_held`) added where it
+    /// does not carry them and viewers hold something else, as when the frame that carried them
+    /// was skipped. Viewers then hold what the frame names.
+    fn complete(&mut self, frame: Arc<Frame>) -> Arc<Frame> {
+        let differs = |sent: &Arc<Vec<u8>>, held: &Arc<Vec<u8>>| !Arc::ptr_eq(sent, held) && **sent != **held;
+        let films = frame.films.is_none() && differs(&self.films, &frame.films_held);
+        let light = frame.light.is_none() && differs(&self.light, &frame.light_held);
+        self.films = frame.films_held.clone();
+        self.light = frame.light_held.clone();
+        if !films && !light {
+            return frame;
         }
-        let encoded = wire::encode(&first);
+        let mut f = (*frame).clone();
+        if films {
+            f.films = Some(f.films_held.clone());
+        }
+        if light {
+            f.light = Some(f.light_held.clone());
+        }
+        Arc::new(f)
+    }
+}
+
+/// A frame as messages to viewers, and its text for `/api/state`.
+fn encode(frame: &Frame) -> (Vec<Message>, Utf8Bytes, Option<Bytes>, Option<Bytes>) {
+    let encoded = wire::encode(frame);
+    let films = encoded.films.map(Bytes::from);
+    let light = encoded.light.map(Bytes::from);
+    let mut msgs = vec![Message::Text(encoded.text.into())];
+    msgs.extend(films.clone().map(Message::Binary));
+    msgs.extend(light.clone().map(Message::Binary));
+    let state = wire::encode_text(frame, false, false).into();
+    (msgs, state, films, light)
+}
+
+impl Stream {
+    /// Starts the fan-out at the newest frame. That frame need not carry the pictures; the
+    /// ones it names as held are what viewers are to hold.
+    fn start(mut frames: watch::Receiver<Arc<Frame>>, opts: StreamOptions) -> Stream {
+        let mut held = Held::none();
+        let first = held.complete(frames.borrow_and_update().clone());
+        let (_, state, films, light) = encode(&first);
         let (tx, _) = broadcast::channel(opts.broadcast_capacity.max(1));
         let inner = Arc::new(Inner {
-            latest: Mutex::new(Latest {
-                frame: first.clone(),
-                text: encoded.text.into(),
-                films: encoded.films.map(Bytes::from),
-                light: encoded.light.map(Bytes::from),
-                tx: Some(tx),
-            }),
+            latest: Mutex::new(Latest { frame: first, state, films, light, tx: Some(tx) }),
             viewers: AtomicUsize::new(0),
             opts,
         });
-        tokio::spawn(fan_out(frames, first.light_held.clone(), inner.clone()));
+        tokio::spawn(fan_out(frames, held, inner.clone()));
         Stream { inner }
     }
 
@@ -145,29 +190,23 @@ impl Stream {
     }
 
     /// The messages of the latest full state, and the channel that follows them; `None` once
-    /// the frames have ended.
+    /// the frames have ended. The pictures may be older than the frame (see `wire`).
     fn join(&self) -> Option<(Vec<Message>, broadcast::Receiver<Arc<Vec<Message>>>)> {
         let (frame, films, light, rx) = {
-            let latest = self.inner.latest.lock().expect("the fan-out never panics holding the lock");
+            let latest = self.inner.latest();
             let rx = latest.tx.as_ref()?.subscribe();
             (latest.frame.clone(), latest.films.clone(), latest.light.clone(), rx)
         };
-        // The frame's text again, saying that the pictures follow; small, once per viewer.
-        let marker = || Arc::new(Vec::new());
-        let text = wire::encode(&Frame {
-            films: films.as_ref().map(|_| marker()),
-            light: light.as_ref().map(|_| marker()),
-            ..(*frame).clone()
-        })
-        .text;
+        // the frame's text again, saying that the pictures follow; small, once per viewer
+        let text = wire::encode_text(&frame, films.is_some(), light.is_some());
         let mut msgs = vec![Message::Text(text.into())];
         msgs.extend(films.map(Message::Binary));
         msgs.extend(light.map(Message::Binary));
         Some((msgs, rx))
     }
 
-    fn latest_text(&self) -> Utf8Bytes {
-        self.inner.latest.lock().expect("the fan-out never panics holding the lock").text.clone()
+    fn state_text(&self) -> Utf8Bytes {
+        self.inner.latest().state.clone()
     }
 }
 
@@ -184,34 +223,22 @@ impl Drop for Seat {
 ///
 /// The simulation replaces the frame it published, so frames can pass unseen here when they
 /// come faster than they are encoded. The events of such a frame are lost to viewers; the
-/// measurement log is their record. Its light is not lost: every frame names the light
-/// viewers should hold (`light_held`, the same allocation from one light-carrying frame to
-/// the next), so whenever that is not the light last sent here, it is sent with the frame
-/// seen. This needs no comparison of steps: it holds after skipped frames, a rollback, or a
-/// fan-out started late. Lost films are sent again with the next frame that carries films;
-/// a joining viewer gets the newest films seen here.
-async fn fan_out(mut frames: watch::Receiver<Arc<Frame>>, mut light_sent: Arc<Vec<u8>>, inner: Arc<Inner>) {
+/// measurement log is their record. Its pictures are not lost: every frame names the films and
+/// the light viewers should hold (`films_held`, `light_held`, the same allocation from one
+/// frame carrying the picture to the next), so whenever that is not the picture last sent
+/// here, it is sent with the frame seen (`Held::complete`). This needs no comparison of steps:
+/// it holds after skipped frames, a rollback, or a fan-out started late.
+async fn fan_out(mut frames: watch::Receiver<Arc<Frame>>, mut held: Held, inner: Arc<Inner>) {
     while frames.changed().await.is_ok() {
-        let mut frame = frames.borrow_and_update().clone();
-        if frame.light.is_none() && !Arc::ptr_eq(&frame.light_held, &light_sent) && *frame.light_held != *light_sent {
-            frame = Arc::new(Frame { light: Some(frame.light_held.clone()), ..(*frame).clone() });
-        }
-        light_sent = frame.light_held.clone();
+        let frame = held.complete(frames.borrow_and_update().clone());
         // compressing the pictures takes a while; keep it off the runtime's thread
         let to_encode = frame.clone();
-        let Ok(encoded) = tokio::task::spawn_blocking(move || wire::encode(&to_encode)).await else {
+        let Ok((msgs, state, films, light)) = tokio::task::spawn_blocking(move || encode(&to_encode)).await else {
             break;
         };
-        let text = Utf8Bytes::from(encoded.text);
-        let films = encoded.films.map(Bytes::from);
-        let light = encoded.light.map(Bytes::from);
-        let mut msgs = vec![Message::Text(text.clone())];
-        msgs.extend(films.clone().map(Message::Binary));
-        msgs.extend(light.clone().map(Message::Binary));
-
-        let mut latest = inner.latest.lock().expect("the fan-out never panics holding the lock");
+        let mut latest = inner.latest();
         latest.frame = frame;
-        latest.text = text;
+        latest.state = state;
         if films.is_some() {
             latest.films = films;
         }
@@ -224,11 +251,11 @@ async fn fan_out(mut frames: watch::Receiver<Arc<Frame>>, mut light_sent: Arc<Ve
         }
     }
     // the simulation has stopped: close the channel, which ends every viewer
-    inner.latest.lock().expect("the fan-out never panics holding the lock").tx = None;
+    inner.latest().tx = None;
 }
 
 async fn state(State(app): State<AppState>) -> Response {
-    ([(header::CONTENT_TYPE, "application/json")], app.stream.latest_text().to_string()).into_response()
+    ([(header::CONTENT_TYPE, "application/json")], app.stream.state_text().to_string()).into_response()
 }
 
 async fn stream(State(app): State<AppState>, ws: WebSocketUpgrade) -> Response {
@@ -326,19 +353,28 @@ mod tests {
         f
     }
 
-    /// The frame after `previous`, without films, and with `light` if it carries a new one.
-    fn next(previous: &Frame, light: Option<u8>) -> Arc<Frame> {
-        let held = match light {
-            Some(v) => Arc::new(vec![v; previous.light_held.len()]),
-            None => previous.light_held.clone(),
+    /// The frame after `previous`, with new films and light where given (each byte that
+    /// value), the held ones otherwise.
+    fn next_with(previous: &Frame, films: Option<u8>, light: Option<u8>) -> Arc<Frame> {
+        let new = |v: Option<u8>, held: &Arc<Vec<u8>>| match v {
+            Some(v) => (true, Arc::new(vec![v; held.len()])),
+            None => (false, held.clone()),
         };
+        let (films_new, films_held) = new(films, &previous.films_held);
+        let (light_new, light_held) = new(light, &previous.light_held);
         Arc::new(Frame {
             step: previous.step + 1,
-            films: None,
-            light: light.map(|_| held.clone()),
-            light_held: held,
+            films: films_new.then(|| films_held.clone()),
+            light: light_new.then(|| light_held.clone()),
+            films_held,
+            light_held,
             ..previous.clone()
         })
+    }
+
+    /// The frame after `previous`, without films, and with `light` if it carries a new one.
+    fn next(previous: &Frame, light: Option<u8>) -> Arc<Frame> {
+        next_with(previous, None, light)
     }
 
     fn text(msg: &Message) -> Value {
@@ -383,6 +419,44 @@ mod tests {
         let t = text(&msgs[0]);
         assert_eq!(t["step"], 3);
         assert_eq!(t["light"], false);
+    }
+
+    #[tokio::test]
+    async fn a_skipped_frame_with_films_still_reaches_viewers() {
+        let f0 = Arc::new(first_frame());
+        let (tx, rx) = watch::channel(f0.clone());
+        let stream = Stream::start(rx, StreamOptions::default());
+        let (_, mut viewer) = stream.join().unwrap();
+        // replaced before the fan-out runs: it sees only the frame without the films
+        let f1 = next_with(&f0, Some(33), None);
+        let f2 = next(&f1, None);
+        tx.send_replace(f1);
+        tx.send_replace(f2.clone());
+        let msgs = viewer.recv().await.unwrap();
+        let t = text(&msgs[0]);
+        assert_eq!(t["step"], 2);
+        assert_eq!((t["films"].as_bool(), t["light"].as_bool()), (Some(true), Some(false)));
+        assert_eq!(msgs.len(), 2);
+        let (tag, step, films) = picture(&msgs[1]);
+        assert_eq!((tag, step), (wire::TAG_FILMS, 2));
+        assert_eq!(films, *f2.films_held);
+        // a joining viewer gets them too
+        let (msgs, _) = stream.join().unwrap();
+        assert_eq!(picture(&msgs[1]).2, *f2.films_held);
+        // and they are not sent again while they stay what viewers hold
+        tx.send_replace(next(&f2, None));
+        let msgs = viewer.recv().await.unwrap();
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(text(&msgs[0])["films"], false);
+    }
+
+    #[tokio::test]
+    async fn the_state_text_says_no_pictures_follow() {
+        let (_tx, rx) = watch::channel(Arc::new(first_frame()));
+        let stream = Stream::start(rx, StreamOptions::default());
+        let v: Value = serde_json::from_str(stream.state_text().as_str()).unwrap();
+        assert_eq!(v["t"], "frame");
+        assert_eq!((v["films"].as_bool(), v["light"].as_bool()), (Some(false), Some(false)));
     }
 
     #[tokio::test]

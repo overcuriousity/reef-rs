@@ -2,12 +2,21 @@
 //!
 //! A viewer is first sent `{"t":"hello",...}` with the fields of `Hello`. Then each frame is
 //! one text message, `{"t":"frame",...}`, with the fields of `Frame` under their Rust names
-//! (not `light_checked` and `light_held`); `films` and `light` there are true when a binary
-//! message with that picture follows. A binary message is a tag byte (1 films, 2 light), the
-//! step as a little-endian u64, then the bytes in zlib format (what a browser's
-//! `DecompressionStream("deflate")` reads). The order of the bytes is given at
-//! `Frame::films` and `Frame::light`: 16 bands per slot or cell, slots and cells in
+//! (not `light_checked`, `light_held` and `films_held`, which are not sent); `films` and
+//! `light` there are true when a binary message with that picture follows. A binary message
+//! is a tag byte (1 films, 2 light), the step as a little-endian u64, then the bytes in zlib
+//! format (what a browser's `DecompressionStream("deflate")` reads). The order of the bytes is
+//! given at `Frame::films` and `Frame::light`: 16 bands per slot or cell, slots and cells in
 //! row-major order.
+//!
+//! The step of a picture is the step it was made at. A joining viewer is sent the newest frame
+//! with the newest films and light, which may be older than that frame: their step can then be
+//! lower than the step of the frame text they follow. They are still the pictures to show; a
+//! client must not discard a picture for being older than the frame. The same holds for a
+//! picture sent again with a later frame because the frame that carried it was skipped.
+//!
+//! `GET /api/state` returns the newest frame's text with `films` and `light` false: no binary
+//! messages come with it.
 //!
 //! Shapes of the values that come from the simulation core:
 //! - `mode`: `"Live"` or `{"FastForward":{"done":2,"total":9}}` (days done of days asked).
@@ -74,6 +83,15 @@ pub fn encode_hello(h: &Hello) -> String {
 }
 
 pub fn encode(frame: &Frame) -> Encoded {
+    Encoded {
+        text: encode_text(frame, frame.films.is_some(), frame.light.is_some()),
+        films: frame.films.as_ref().map(|b| binary(TAG_FILMS, frame.step, b)),
+        light: frame.light.as_ref().map(|b| binary(TAG_LIGHT, frame.step, b)),
+    }
+}
+
+/// The text of a frame, saying whether a films and a light message follow it.
+pub fn encode_text(frame: &Frame, films: bool, light: bool) -> String {
     let text = FrameText {
         t: "frame",
         step: frame.step,
@@ -83,15 +101,11 @@ pub fn encode(frame: &Frame) -> Encoded {
         strains: &frame.strains,
         lamp: &frame.lamp,
         events: &frame.events,
-        films: frame.films.is_some(),
-        light: frame.light.is_some(),
+        films,
+        light,
         storage_error: &frame.storage_error,
     };
-    Encoded {
-        text: serde_json::to_string(&text).expect("a frame always serialises"),
-        films: frame.films.as_ref().map(|b| binary(TAG_FILMS, frame.step, b)),
-        light: frame.light.as_ref().map(|b| binary(TAG_LIGHT, frame.step, b)),
-    }
+    serde_json::to_string(&text).expect("a frame always serialises")
 }
 
 /// Tag, step, then the bytes compressed.
@@ -178,7 +192,7 @@ mod tests {
         let lamp: Vec<f64> = v["lamp"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
         assert_eq!(lamp.len(), f.lamp.len());
         assert!(lamp.iter().zip(&f.lamp).all(|(a, b)| (a - b).abs() <= 1e-12));
-        assert!(v.get("light_checked").is_none() && v.get("light_held").is_none());
+        assert!(["light_checked", "light_held", "films_held"].iter().all(|k| v.get(k).is_none()));
 
         assert_eq!(inflate(e.films.as_ref().unwrap(), TAG_FILMS, 4321), **f.films.as_ref().unwrap());
         assert_eq!(inflate(e.light.as_ref().unwrap(), TAG_LIGHT, 4321), **f.light.as_ref().unwrap());

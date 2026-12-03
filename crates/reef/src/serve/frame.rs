@@ -12,7 +12,7 @@ use serde::Serialize;
 
 use super::wire::PROTOCOL;
 
-/// Films are sent every ten minutes of tank time.
+/// Films are sent every ten minutes of tank time: when a multiple of this many steps is crossed.
 const FILMS_EVERY: u64 = 60;
 /// Light is compared with what viewers hold, and sent, at most once a minute of tank time.
 const LIGHT_EVERY: u64 = 6;
@@ -51,6 +51,9 @@ pub struct Frame {
     /// of the last frame that carried it.
     pub light_checked: u64,
     pub light_held: Arc<Vec<u8>>,
+    /// What viewers hold of the films: the films of the last frame that carried them, the
+    /// same allocation until the next one. Not sent.
+    pub films_held: Arc<Vec<u8>>,
 }
 
 /// Open water readings, mol/m³ except temperature, pH and salinity.
@@ -107,9 +110,15 @@ impl Frame {
             .zip(&equip.lamp_caps)
             .map(|(level, cap)| level * cap)
             .collect();
-        let films = match previous {
-            Some(_) if !step.is_multiple_of(FILMS_EVERY) => None,
-            _ => Some(Arc::new(films(world))),
+        // Frames may come at any step (a fast forward, a catch-up), so films come whenever a
+        // multiple of sixty was crossed since the previous frame, and again when the step went
+        // back, as after a stopped fast forward.
+        let (films, films_held) = match previous {
+            Some(p) if step >= p.step && step / FILMS_EVERY == p.step / FILMS_EVERY => (None, p.films_held.clone()),
+            _ => {
+                let now = Arc::new(films(world));
+                (Some(now.clone()), now)
+            }
         };
         // The world recomputes its light field only now and then, and a command may change the
         // lamp in between, so the light is judged by what it is, not by the lamp's levels.
@@ -160,6 +169,7 @@ impl Frame {
             storage_error: None,
             light_checked,
             light_held,
+            films_held,
         }
     }
 }
@@ -311,6 +321,34 @@ mod tests {
         let with: Vec<u64> = frames.iter().filter(|f| f.films.is_some()).map(|f| f.step).collect();
         assert_eq!(with, vec![5, 60, 120]);
         assert_eq!(frames[0].films.as_ref().unwrap().len(), w.grid.n_porous() * N_BANDS);
+    }
+
+    fn with_films(frames: &[Frame]) -> Vec<u64> {
+        frames.iter().filter(|f| f.films.is_some()).map(|f| f.step).collect()
+    }
+
+    #[test]
+    fn films_come_where_a_multiple_of_sixty_is_crossed_between_frames() {
+        // frames at arbitrary steps, as in a fast forward or a catch-up
+        let mut w = world();
+        let frames = chain(&mut w, [0, 59, 61, 100, 400, 410, 410]);
+        assert_eq!(with_films(&frames), vec![0, 61, 400]);
+        // what viewers hold is the films of the last frame that carried them
+        for f in &frames {
+            let last = frames.iter().filter(|g| g.step <= f.step && g.films.is_some()).last().unwrap();
+            assert!(Arc::ptr_eq(&f.films_held, last.films.as_ref().unwrap()), "step {}", f.step);
+        }
+    }
+
+    #[test]
+    fn films_are_resent_when_the_step_goes_back() {
+        let mut w = world();
+        let mut frames = chain(&mut w, [0, 61, 100]);
+        // within the same sixty steps, but earlier: as after a stopped fast forward
+        w.step = 70;
+        frames.push(Frame::of(&w, frames.last(), Mode::Live, Vec::new()));
+        assert_eq!(with_films(&frames), vec![0, 61, 70]);
+        assert!(Arc::ptr_eq(&frames[3].films_held, frames[3].films.as_ref().unwrap()));
     }
 
     #[test]
