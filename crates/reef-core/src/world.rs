@@ -397,6 +397,11 @@ impl World {
         let n = self.grid.n_porous();
         cache.slot_light = (0..n).map(|slot| self.light.at_slot(&self.grid, slot, &self.params)).collect();
         cache.slot_par = cache.slot_light.iter().map(LightField::par).collect();
+        cache.pool_light = self.pool_light();
+    }
+
+    /// Mean light of the open water, per band, from `self.light`.
+    pub fn pool_light(&self) -> [f32; N_BANDS] {
         let mut mean = [0.0f64; N_BANDS];
         let n_water = self.grid.n_water().max(1) as f64;
         for (cell, kind) in self.light.cell.iter().zip(self.grid.kinds_bytes()) {
@@ -406,7 +411,26 @@ impl World {
                 }
             }
         }
-        cache.pool_light = mean.map(|v| (v / n_water) as f32);
+        mean.map(|v| (v / n_water) as f32)
+    }
+
+    /// What a strain's network senses in the open water, given the pool's concentrations,
+    /// mean light, volume and total biomass.
+    fn pool_inputs_from(
+        &self,
+        strain: &Strain,
+        pool_conc: &[f64; N_FIELDS],
+        pool_light: &[f32; N_BANDS],
+        pool_m3: f64,
+        pool_total: f64,
+    ) -> [f32; N_IN] {
+        inputs(pool_conc, LightField::par(pool_light), self.temp_c, strain.pool_c / pool_m3, pool_total / pool_m3)
+    }
+
+    /// What a strain's network senses in the open water now. Reads only.
+    pub fn pool_inputs(&self, strain: &Strain) -> [f32; N_IN] {
+        let pool_total: f64 = self.reg.strains.iter().map(|s| s.pool_c).sum();
+        self.pool_inputs_from(strain, &self.conc_pool(), &self.pool_light(), self.volumes().pool_m3, pool_total)
     }
 
     fn reset_accumulators(&mut self) {
@@ -560,12 +584,11 @@ impl World {
 
         // 4. Metabolism in the open water, as one place.
         let pool_conc = self.pool.map(|a| a / pool_m3);
-        let pool_par = LightField::par(&cache.pool_light);
         let pool_total: f64 = self.reg.strains.iter().map(|s| s.pool_c).sum();
         let mut attach_pool = vec![0.0f32; n_strains];
         let mut present: Vec<Present> = Vec::new();
         for (i, s) in self.reg.strains.iter().enumerate() {
-            let x = inputs(&pool_conc, pool_par, self.temp_c, s.pool_c / pool_m3, pool_total / pool_m3);
+            let x = self.pool_inputs_from(s, &pool_conc, &cache.pool_light, pool_m3, pool_total);
             let expr = s.net.eval(&x);
             attach_pool[i] = expr[OUT_ATTACH];
             if s.pool_c > 0.0 {

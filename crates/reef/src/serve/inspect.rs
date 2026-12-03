@@ -6,7 +6,6 @@ use reef_core::World;
 use reef_core::fields::Field;
 use reef_core::grid::CellKind;
 use reef_core::light::{LightField, N_BANDS, band_centre_nm};
-use reef_core::net::inputs;
 use reef_core::strain::{Ability, Strain};
 use serde_json::{Value, json};
 
@@ -22,6 +21,8 @@ pub enum Question {
 pub enum InspectError {
     NotFound(String),
     BadRequest(String),
+    /// Something went wrong on our side, such as an unreadable log file.
+    Internal(String),
 }
 
 /// Most tank days one history request may span.
@@ -83,21 +84,8 @@ fn strain(world: &World, id: u32) -> Result<Value, InspectError> {
         descent.push(json!({ "id": rec.id, "born_step": rec.born_step, "abilities": rec.abilities }));
         next = rec.parent;
     }
-    // What the network senses and says in the open water, worked out as the world does.
-    let pool_m3 = world.volumes().pool_m3;
-    let pool_total: f64 = world.reg.strains.iter().map(|s| s.pool_c).sum();
-    let n_water = world.grid.n_water().max(1) as f64;
-    let mut mean = [0.0f64; N_BANDS];
-    for (cell, kind) in world.light.cell.iter().zip(world.grid.kinds_bytes()) {
-        if *kind == CellKind::Water as u8 {
-            for b in 0..N_BANDS {
-                mean[b] += cell[b] as f64;
-            }
-        }
-    }
-    let pool_light: [f32; N_BANDS] = mean.map(|v| (v / n_water) as f32);
-    let par = LightField::par(&pool_light);
-    let x = inputs(&world.conc_pool(), par, world.temp_c, s.pool_c / pool_m3, pool_total / pool_m3);
+    // What the network senses and says in the open water, as the world works it out.
+    let x = world.pool_inputs(s);
     let out = s.net.eval(&x);
     let total = s.total_c();
     Ok(json!({
@@ -130,7 +118,11 @@ pub fn history(log_dir: &Path, field: &str, from_day: u64, to_day: u64) -> Resul
     let mut points: Vec<(u64, f64)> = Vec::new();
     for day in from_day..=to_day {
         let path = log_dir.join(format!("measurements-day-{day:06}.jsonl"));
-        let Ok(text) = std::fs::read_to_string(path) else { continue };
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(InspectError::Internal(format!("cannot read {}: {e}", path.display()))),
+        };
         for line in text.lines() {
             // Cheap test first: most rows are not chem rows.
             if !line.contains("\"chem\"") {
@@ -272,6 +264,25 @@ mod tests {
     }
 
     #[test]
+    fn a_strain_answer_shows_what_the_world_feeds_its_network() {
+        let mut w = world(7);
+        w.shift_clock(12 * 3600); // lamp on
+        w.step();
+        assert!(LightField::par(&w.pool_light()) > 0.0, "the light is on");
+        for id in [3, 4] {
+            let v = answer(&w, &Question::Strain { id }).unwrap();
+            let s = w.reg.strains.iter().find(|s| s.id == id).unwrap();
+            let x = w.pool_inputs(s);
+            let out = s.net.eval(&x);
+            let got = |k: &str| -> Vec<f32> {
+                v[k].as_array().unwrap().iter().map(|n| n.as_f64().unwrap() as f32).collect()
+            };
+            assert_eq!(got("inputs"), x.to_vec());
+            assert_eq!(got("outputs"), out.to_vec());
+        }
+    }
+
+    #[test]
     fn an_extinct_strain_is_not_found() {
         let mut w = world(7);
         w.reg.strains.retain(|s| s.id != 3); // its record stays among the ancestors
@@ -372,5 +383,12 @@ mod tests {
         a.step();
         b.step();
         assert_eq!(a.to_bytes(), b.to_bytes());
+    }
+
+    #[test]
+    fn an_unreadable_day_file_is_an_internal_error() {
+        let dir = temp_dir("unreadable");
+        std::fs::create_dir(dir.join("measurements-day-000000.jsonl")).unwrap();
+        assert!(matches!(history(&dir, "O2", 0, 0), Err(InspectError::Internal(_))));
     }
 }
