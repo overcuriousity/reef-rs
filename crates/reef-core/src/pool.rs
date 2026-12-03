@@ -92,6 +92,7 @@ pub fn initial_pool(vol: &Volumes, p: &Params) -> [f64; N_FIELDS] {
     conc[Field::O2 as usize] = o2_saturation(temp_c, sal, rho);
     conc[Field::N2 as usize] = n2_saturation(temp_c, sal, rho);
     conc[Field::Po4 as usize] = p.start.water_po4;
+    conc[Field::Si as usize] = p.start.water_si;
     conc[Field::No3 as usize] = p.start.water_no3;
     conc.map(|c| c * vol.pool_m3)
 }

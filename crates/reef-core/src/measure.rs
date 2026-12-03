@@ -179,7 +179,7 @@ mod tests {
         assert!((chem["ph"].as_f64().unwrap() - 8.0).abs() < 0.5);
         let strains = of_kind(&rows, "strains")[0];
         let list = strains["strains"].as_array().unwrap();
-        assert_eq!(list.len(), 7);
+        assert_eq!(list.len(), 8);
         for key in ["id", "abilities", "pigment", "pool_c", "pore_c"] {
             assert!(!list[0][key].is_null(), "strain entry lacks {key}");
         }

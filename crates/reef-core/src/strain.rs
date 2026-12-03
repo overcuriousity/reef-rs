@@ -27,9 +27,11 @@ pub enum Ability {
     NFix = 5,
     /// Eats other strains.
     Graze = 6,
+    /// Builds a silica shell, as diatoms do: growth gets cheaper, but needs dissolved silicate.
+    Shell = 7,
 }
 
-pub const N_ABILITIES: usize = 7;
+pub const N_ABILITIES: usize = 8;
 
 impl Ability {
     pub const ALL: [Ability; N_ABILITIES] = [
@@ -40,6 +42,7 @@ impl Ability {
         Ability::Photo,
         Ability::NFix,
         Ability::Graze,
+        Ability::Shell,
     ];
 
     pub const fn bit(self) -> u8 {
@@ -127,21 +130,22 @@ pub struct Registry {
 /// from it that a mutation can still move the level either way.
 pub const SEED_LEVEL: f32 = 0.9;
 
-/// The seven seed strains, modelled on real groups, drifting in the open water.
+/// The eight seed strains, modelled on real groups, drifting in the open water.
 ///
 /// They carry abilities but no regulation: each runs its abilities at a constant level, so
 /// any responsiveness found later was evolved.
 pub fn seed_registry(n_porous: usize, pool_m3: f64, p: &Params) -> Registry {
     use Ability::*;
     // (abilities, pigment, tendency to settle on surfaces)
-    let seeds: [(&[Ability], Pigment, f32); 7] = [
+    let seeds: [(&[Ability], Pigment, f32); 8] = [
         (&[AmmOx], Pigment::None, 0.8),             // ammonia-oxidising archaea
         (&[NitOx], Pigment::None, 0.8),             // nitrite oxidisers
         (&[AerobicHet], Pigment::None, 0.5),        // oxygen-using consumers
         (&[AerobicHet, Denit], Pigment::None, 0.8), // nitrate breathers
-        (&[Photo], Pigment::Brown, 0.8),            // diatoms
+        (&[Photo, Shell], Pigment::Brown, 0.8),     // diatoms
         (&[Photo, NFix], Pigment::Red, 0.8),        // cyanobacteria
         (&[Graze], Pigment::None, 0.5),             // single-celled grazers
+        (&[Photo], Pigment::Green, 0.8),            // green algae
     ];
     let strains: Vec<Strain> = seeds
         .iter()
@@ -232,8 +236,8 @@ mod tests {
     fn seven_seeds() {
         let p = Params::default_params();
         let r = seed_registry(1000, 0.3, &p);
-        assert_eq!(r.strains.len(), 7);
-        assert_eq!(r.next_id, 7);
+        assert_eq!(r.strains.len(), 8);
+        assert_eq!(r.next_id, 8);
         for (i, s) in r.strains.iter().enumerate() {
             assert_eq!(s.id, i as u32);
             assert_eq!(s.parent, None);
@@ -252,7 +256,7 @@ mod tests {
         assert!(r.strains[5].has(Ability::Photo) && r.strains[5].has(Ability::NFix));
         assert_eq!(r.strains[5].pigment, Pigment::Red);
         assert!(r.strains[6].has(Ability::Graze));
-        assert_eq!(r.ancestors.len(), 7);
+        assert_eq!(r.ancestors.len(), 8);
     }
 
     #[test]
@@ -302,7 +306,7 @@ mod tests {
         let cfg = crate::config::WorldConfig { length_cells: 150, depth_m: 0.3, seed: 11 };
         let g = crate::layout::generate_layout(&cfg);
         let mut p = Params::default_params();
-        p.live_rock.c = [0.0; 7];
+        p.live_rock.c = [0.0; 8];
         let vol = Volumes::new(&cfg, &g, &p, 1.0);
         let mut r = seed_registry(g.n_porous(), vol.pool_m3, &p);
         place_live_rock(&mut r, &g, &vol, &p);

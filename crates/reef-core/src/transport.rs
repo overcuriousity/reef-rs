@@ -116,7 +116,7 @@ pub fn landing_sites(grid: &Grid, flow: &Flow, vol: &Volumes, p: &Params) -> Vec
 
 /// Settling of particulate matter, with `landing_sites` in hand.
 pub fn settle_with(sites: &[(u32, f64)], pool_m3: f64, pore: &mut PoreFields, pool: &mut [f64; N_FIELDS]) {
-    for f in [Field::PomC as usize, Field::PomN as usize, Field::PomP as usize] {
+    for f in [Field::PomC as usize, Field::PomN as usize, Field::PomP as usize, Field::Opal as usize] {
         let per_m3 = pool[f] / pool_m3;
         let mut settled = 0.0;
         for &(slot, cleared_m3) in sites {
@@ -140,16 +140,21 @@ pub fn settle_pom(
     settle_with(&landing_sites(grid, flow, vol, p), vol.pool_m3, pore, pool);
 }
 
-/// Particulate and refractory organic matter slowly break down into labile dissolved matter.
+/// Particulate and refractory organic matter slowly break down into labile dissolved matter,
+/// and silica shells dissolve back to silicate.
 pub fn hydrolyse(temp_c: f64, p: &Params, pore: &mut PoreFields, pool: &mut [f64; N_FIELDS]) {
     let warmth = p.microbe.q10.powf((temp_c - 25.0) / 10.0);
     let from_pom = p.organic.k_hyd_pom * warmth * DT_S / DAY_S;
     let from_refractory = p.organic.k_domr * warmth * DT_S / DAY_S;
+    let from_opal = p.organic.k_opal * warmth * DT_S / DAY_S;
+    let mut moves = vec![(Field::Opal as usize, Field::Si as usize, from_opal)];
     for element in 0..3 {
         let labile = Field::DomLC as usize + element;
-        for (source, rate) in
-            [(Field::PomC as usize + element, from_pom), (Field::DomRC as usize + element, from_refractory)]
-        {
+        moves.push((Field::PomC as usize + element, labile, from_pom));
+        moves.push((Field::DomRC as usize + element, labile, from_refractory));
+    }
+    {
+        for (source, labile, rate) in moves {
             let moved = pool[source] * rate;
             pool[source] -= moved;
             pool[labile] += moved;
@@ -217,9 +222,13 @@ mod tests {
         assert!(after[Field::PomC as usize] < before[Field::PomC as usize]);
         assert!(after[Field::DomRC as usize] < before[Field::DomRC as usize]);
         assert!(after[Field::DomLC as usize] > before[Field::DomLC as usize]);
-        for f in 0..Field::DomLC as usize {
+        for f in 0..Field::Si as usize {
             assert_eq!(after[f], before[f], "inorganic fields are untouched");
         }
+        // shells dissolve to silicate, and nothing of them is lost
+        assert!(after[Field::Opal as usize] < before[Field::Opal as usize]);
+        let silica = |t: &[f64; N_FIELDS]| t[Field::Si as usize] + t[Field::Opal as usize];
+        assert!((silica(&before) - silica(&after)).abs() / silica(&before) < 1e-13);
     }
 
     #[test]

@@ -10,7 +10,7 @@ use crate::inventory::{BIOMASS_N_PER_C, BIOMASS_P_PER_C};
 use crate::net::{BLOCK, N_HID, N_IN, N_OUT};
 use crate::params::Params;
 use crate::rng::{gauss, hash64, unit};
-use crate::strain::{Ability, LineageRecord, N_ABILITIES, Pigment, Registry, Strain};
+use crate::strain::{Ability, LineageRecord, Pigment, Registry, Strain};
 
 /// Things worth recording in the measurement log when they happen.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -205,7 +205,7 @@ pub fn mutate(
                 }
             }
         }
-        debug_assert!(child.abilities & ((1 << N_ABILITIES) - 1) != 0);
+        debug_assert!(child.abilities != 0);
 
         reg.next_id += 1;
         reg.ancestors.push(LineageRecord {

@@ -45,7 +45,7 @@ fn new_run_info() {
     let text = stdout(&o);
     assert!(text.contains("step 86"), "0.01 days is 86.4 steps and rounds down:\n{text}");
     assert!(text.contains("72.9 L"), "{text}");
-    assert!(text.contains("7 strains"), "{text}");
+    assert!(text.contains("8 strains"), "{text}");
     let o = reef(&dir, &["info", "a.reef"]);
     assert!(stdout(&o).contains("step 0"));
     std::fs::remove_dir_all(dir).unwrap();

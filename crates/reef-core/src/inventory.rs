@@ -16,11 +16,12 @@ pub struct Elements {
     pub p: f64,
     pub o: f64,
     pub ca: f64,
+    pub si: f64,
 }
 
 impl Elements {
     pub fn scaled(self, k: f64) -> Elements {
-        Elements { c: self.c * k, n: self.n * k, p: self.p * k, o: self.o * k, ca: self.ca * k }
+        Elements { c: self.c * k, n: self.n * k, p: self.p * k, o: self.o * k, ca: self.ca * k, si: self.si * k }
     }
 
     pub fn add(&mut self, e: Elements) {
@@ -29,11 +30,19 @@ impl Elements {
         self.p += e.p;
         self.o += e.o;
         self.ca += e.ca;
+        self.si += e.si;
     }
 
-    /// The largest relative difference over the five elements; 0 where both are zero.
+    /// The largest relative difference over the six elements; 0 where both are zero.
     pub fn rel_diff(self, other: Elements) -> f64 {
-        let pairs = [(self.c, other.c), (self.n, other.n), (self.p, other.p), (self.o, other.o), (self.ca, other.ca)];
+        let pairs = [
+            (self.c, other.c),
+            (self.n, other.n),
+            (self.p, other.p),
+            (self.o, other.o),
+            (self.ca, other.ca),
+            (self.si, other.si),
+        ];
         pairs
             .into_iter()
             .map(|(a, b)| {
@@ -57,6 +66,8 @@ pub fn field_elements(f: Field) -> Elements {
         Field::No3 => Elements { n: 1.0, o: 3.0, ..z },
         Field::Po4 => Elements { p: 1.0, o: 4.0, ..z },
         Field::N2 => Elements { n: 2.0, ..z },
+        // silicate and shells both count as SiO2
+        Field::Si | Field::Opal => Elements { si: 1.0, o: 2.0, ..z },
         Field::DomLC | Field::DomRC | Field::PomC => Elements { c: 1.0, o: 1.0, ..z },
         Field::DomLN | Field::DomRN | Field::PomN => Elements { n: 1.0, ..z },
         Field::DomLP | Field::DomRP | Field::PomP => Elements { p: 1.0, o: 4.0, ..z },
@@ -69,7 +80,7 @@ pub const BIOMASS_P_PER_C: f64 = 1.0 / 106.0;
 
 /// Elements in biomass holding one mol of carbon.
 pub fn biomass_elements() -> Elements {
-    Elements { c: 1.0, n: BIOMASS_N_PER_C, p: BIOMASS_P_PER_C, o: 1.0 + 4.0 * BIOMASS_P_PER_C, ca: 0.0 }
+    Elements { c: 1.0, n: BIOMASS_N_PER_C, p: BIOMASS_P_PER_C, o: 1.0 + 4.0 * BIOMASS_P_PER_C, ca: 0.0, si: 0.0 }
 }
 
 /// Elements held in a set of field amounts (mol).
@@ -142,6 +153,6 @@ mod amount_tests {
         a[Field::Dic as usize] = 1.0;
         a[Field::PomP as usize] = 0.5;
         a[Field::Alk as usize] = 9.0;
-        assert_eq!(amounts_elements(&a), Elements { c: 1.0, n: 2.0, p: 0.5, o: 6.0 + 2.0 + 2.0, ca: 0.0 });
+        assert_eq!(amounts_elements(&a), Elements { c: 1.0, n: 2.0, p: 0.5, o: 6.0 + 2.0 + 2.0, ca: 0.0, si: 0.0 });
     }
 }

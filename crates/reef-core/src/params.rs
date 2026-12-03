@@ -43,6 +43,7 @@ pub struct Physics {
 pub struct Organic {
     pub k_hyd_pom: f64,
     pub k_domr: f64,
+    pub k_opal: f64,
     pub lysis_pom: f64,
     pub lysis_labile: f64,
     pub lysis_refractory: f64,
@@ -95,6 +96,9 @@ pub struct Microbe {
     pub k_no3_assim: f64,
     pub k_no2_assim: f64,
     pub k_po4: f64,
+    pub k_si: f64,
+    pub si_per_c: f64,
+    pub shell_saving: f64,
     pub k_attach: f64,
     pub k_detach: f64,
     pub d_bio: f64,
@@ -124,6 +128,10 @@ pub struct Start {
     /// Phosphate in the pore water of new rock and sand, mol/m³. It leaches out over weeks.
     pub rock_po4: f64,
     pub sand_po4: f64,
+    /// Silicate in fresh saltwater and in the pore water of new rock and sand, mol/m³.
+    pub water_si: f64,
+    pub rock_si: f64,
+    pub sand_si: f64,
 }
 
 /// What live rock carries when the tank is set up.
@@ -133,7 +141,7 @@ pub struct LiveRock {
     /// How many cells deep into the rock the films reach.
     pub depth: usize,
     /// Biomass of each seed strain, in the order of `strain::seed_registry`.
-    pub c: [f64; 7],
+    pub c: [f64; 8],
 }
 
 impl Microbe {

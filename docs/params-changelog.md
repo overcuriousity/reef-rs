@@ -70,3 +70,8 @@ includes all maximum rates of the abilities, the cost of carrying and running an
   ration with no water changes, which no real tank is put through.
 - 2026-12-03: `microbe.graze_crowding` added (0.1 m3 per mol C per day). Reason: nothing
   eats grazers in stage 1; without a brake they outgrow their prey.
+- 2026-12-03: silicate (owner's decision). `microbe.k_si`, `microbe.si_per_c`,
+  `microbe.shell_saving`, `organic.k_opal`, `start.water_si`, `start.rock_si`,
+  `start.sand_si` added; `live_rock.c` has an eighth entry for green algae. Reason: the
+  diatom bloom of a new tank is fed by silicate and ends with it; without silicate the
+  model had no reason for a bloom that comes and goes.

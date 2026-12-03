@@ -24,6 +24,7 @@ evap_per_day = { value = 0.01, unit = "fraction of volume per day", source = "as
 [organic]
 k_hyd_pom = { value = 0.10, unit = "1/day", source = "assumption" }
 k_domr = { value = 0.002, unit = "1/day", source = "assumption" }
+k_opal = { value = 0.02, unit = "1/day", source = "assumption (diatom shells dissolve over weeks to months)" }
 lysis_pom = { value = 0.85, unit = "share of lysed biomass", source = "assumption" }
 lysis_labile = { value = 0.10, unit = "share of lysed biomass", source = "assumption" }
 lysis_refractory = { value = 0.05, unit = "share of lysed biomass", source = "assumption" }
@@ -46,6 +47,9 @@ b_max = { value = 500.0, unit = "mol C per m3 pore water", source = "assumption"
 k_tan_assim = { value = 5.0e-4, unit = "mol/m3", source = "assumption" }
 k_no3_assim = { value = 1.0e-3, unit = "mol/m3", source = "assumption" }
 k_no2_assim = { value = 1.0e-3, unit = "mol/m3", source = "assumption (as for nitrate)" }
+k_si = { value = 2.0e-3, unit = "mol/m3", source = "assumption (diatom half-saturation for silicate is reported at about 0.5 to 5 uM; recalled, unverified)" }
+si_per_c = { value = 0.13, unit = "mol Si per mol C of diatom biomass", source = "Brzezinski 1985, J. Phycol. 21:347 (value recalled, unverified)" }
+shell_saving = { value = 0.3, unit = "share of the cost of building biomass saved by a full silica shell", source = "assumption; a silica wall is cheaper than an organic one (Raven 1983, Biol. Rev. 58:179; recalled, unverified)" }
 k_po4 = { value = 1.0e-4, unit = "mol/m3", source = "assumption" }
 k_attach = { value = 1.0, unit = "m/day (settling velocity onto surfaces)", source = "assumption" }
 k_detach = { value = 0.2, unit = "1/day", source = "assumption" }
@@ -112,14 +116,18 @@ ki_o2 = { value = 0.0, unit = "mol/m3", source = "unused" }
 # Live rock: what the rock carries on day 0. Set every density to 0 for dry rock.
 [live_rock]
 depth = { value = 3, unit = "cells from open water", source = "assumption" }
-# ammonia oxidisers, nitrite oxidisers, consumers, nitrate breathers, diatoms, cyanobacteria, grazers
-c = { value = [0.5, 0.25, 5.0, 5.0, 0.5, 0.2, 0.2], unit = "mol C per m3 pore water", source = "assumption: nitrifiers about twice what the feeder's nitrogen needs in the smallest tank" }
+# ammonia oxidisers, nitrite oxidisers, consumers, nitrate breathers, diatoms, cyanobacteria,
+# grazers, green algae
+c = { value = [0.5, 0.25, 5.0, 5.0, 0.5, 0.2, 0.2, 0.2], unit = "mol C per m3 pore water", source = "assumption: nitrifiers about twice what the feeder's nitrogen needs in the smallest tank" }
 
 # What the tank holds on day 0 besides plain seawater.
 [start]
 water_po4 = { value = 5.0e-4, unit = "mol/m3", source = "assumption (0.05 mg/L, a typical salt mix)" }
 water_no3 = { value = 0.016, unit = "mol/m3", source = "assumption (1 mg/L, a typical salt mix)" }
 rock_po4 = { value = 0.02, unit = "mol/m3 pore water", source = "assumption: enough to bring a new tank to about 0.2 mg/L as it leaches out" }
+water_si = { value = 0.01, unit = "mol/m3", source = "assumption (0.6 mg/L SiO2, salt mix and purified water)" }
+rock_si = { value = 0.05, unit = "mol/m3 pore water", source = "assumption" }
+sand_si = { value = 0.3, unit = "mol/m3 pore water", source = "assumption: new sand brings a new tank to 1 to 2 mg/L SiO2 as it leaches out" }
 sand_po4 = { value = 0.02, unit = "mol/m3 pore water", source = "assumption, as for rock" }
 
 [light]

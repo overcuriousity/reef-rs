@@ -210,11 +210,14 @@ impl World {
                 *amount = conc * water;
             }
         }
-        // new rock and sand carry phosphate that leaches out over the first weeks
+        // new rock and sand carry phosphate and silicate that leach out over the first weeks
         for slot in 0..grid.n_porous() {
             let (x, y) = grid.slot_xy(slot);
-            let po4 = if grid.kind(x, y) == CellKind::Sand { params.start.sand_po4 } else { params.start.rock_po4 };
+            let s = &params.start;
+            let (po4, si) =
+                if grid.kind(x, y) == CellKind::Sand { (s.sand_po4, s.sand_si) } else { (s.rock_po4, s.rock_si) };
             pore.f[Field::Po4 as usize][slot] = po4 * vol.pore_water_m3[slot];
+            pore.f[Field::Si as usize][slot] = si * vol.pore_water_m3[slot];
         }
         let mut reg = seed_registry(grid.n_porous(), vol.pool_m3, &params);
         place_live_rock(&mut reg, &grid, &vol, &params);
@@ -751,10 +754,10 @@ mod tests {
     }
 
     #[test]
-    fn a_new_world_is_clean_seawater_with_seven_strains() {
+    fn a_new_world_is_clean_seawater_with_eight_strains() {
         let w = new_world(3);
         assert_eq!(w.step, 0);
-        assert_eq!(w.reg.strains.len(), 7);
+        assert_eq!(w.reg.strains.len(), 8);
         let c = w.conc_pool();
         assert!((c[Field::Alk as usize] - 2.5).abs() < 1e-9);
         assert_eq!(c[Field::Tan as usize], 0.0);

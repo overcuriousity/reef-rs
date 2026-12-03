@@ -27,6 +27,8 @@ pub enum Field {
     No3,
     Po4,
     N2,
+    /// Dissolved silicate, which diatoms build their shells from.
+    Si,
     DomLC,
     DomLN,
     DomLP,
@@ -36,11 +38,13 @@ pub enum Field {
     PomC,
     PomN,
     PomP,
+    /// Silica shells of diatoms, as particles; dissolves back to silicate slowly.
+    Opal,
 }
 
-pub const N_FIELDS: usize = 19;
+pub const N_FIELDS: usize = 21;
 /// Fields `0..N_DISSOLVED` move with water. Particulate matter does not.
-pub const N_DISSOLVED: usize = 16;
+pub const N_DISSOLVED: usize = 17;
 
 impl Field {
     pub const ALL: [Field; N_FIELDS] = [
@@ -54,6 +58,7 @@ impl Field {
         Field::No3,
         Field::Po4,
         Field::N2,
+        Field::Si,
         Field::DomLC,
         Field::DomLN,
         Field::DomLP,
@@ -63,6 +68,7 @@ impl Field {
         Field::PomC,
         Field::PomN,
         Field::PomP,
+        Field::Opal,
     ];
 
     pub fn name(self) -> &'static str {
@@ -77,6 +83,7 @@ impl Field {
             Field::No3 => "No3",
             Field::Po4 => "Po4",
             Field::N2 => "N2",
+            Field::Si => "Si",
             Field::DomLC => "DomLC",
             Field::DomLN => "DomLN",
             Field::DomLP => "DomLP",
@@ -86,6 +93,7 @@ impl Field {
             Field::PomC => "PomC",
             Field::PomN => "PomN",
             Field::PomP => "PomP",
+            Field::Opal => "Opal",
         }
     }
 }
@@ -152,7 +160,7 @@ mod tests {
         for (i, f) in Field::ALL.iter().enumerate() {
             assert_eq!(*f as usize, i);
         }
-        assert_eq!(Field::DomLC as usize, 10);
+        assert_eq!(Field::DomLC as usize, 11);
         assert_eq!(Field::PomC as usize, N_DISSOLVED);
         assert_eq!(Field::No3.name(), "No3");
     }

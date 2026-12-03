@@ -188,7 +188,10 @@ nearly still. This is a rule of thumb, not a result of three-dimensional flow.
 - **The menu of abilities** (each with real stoichiometry and energy yield):
   eating organic matter with oxygen; ammonia to nitrite; nitrite to nitrate;
   breathing nitrate where oxygen is gone; photosynthesis; nitrogen fixation;
-  consuming other strains (single-celled grazers). Sulfate reduction, sulfide
+  consuming other strains (single-celled grazers); building a silica shell,
+  as diatoms do. A shell makes growth cheaper but needs dissolved silicate:
+  where silicate runs out, a shelled strain stops growing. The shells stay
+  behind as particles and dissolve back slowly. Sulfate reduction, sulfide
   oxidation and crust-forming calcification are candidates the builder may add.
 - **The network** stands in for the cell's regulation. Inputs: local chemistry,
   light, temperature, own density. Outputs: how strongly to run each carried
@@ -221,7 +224,7 @@ nearly still. This is a rule of thumb, not a result of three-dimensional flow.
 - **Seeds.** The world starts from specialists modelled on real groups
   (ammonia-oxidising archaea, nitrite oxidisers, oxygen-using and
   nitrate-breathing consumers of organic matter, diatoms, cyanobacteria,
-  grazers). Seeds must be viable from the first step.
+  grazers, green algae). Seeds must be viable from the first step.
 - **Seeds have abilities but no regulation. (author's call)** A seed's network
   starts flat: it runs each of its abilities at a constant, hand-chosen level
   (0.9 of full strength) and responds to nothing. Any responsiveness found later was evolved, which
@@ -372,8 +375,10 @@ Stage 1 details **(author's calls)**:
     the rock at a set density. A start from dry rock stays possible (densities
     of zero).
   - New sand, bare of life.
-  - Freshly mixed saltwater with the traces of nitrate and phosphate a salt
-    mix carries. New rock and sand hold phosphate that leaches out over weeks.
+  - Freshly mixed saltwater with the traces of nitrate, phosphate and
+    silicate a salt mix carries. New rock and sand hold phosphate and
+    silicate that leach out over weeks. The silicate feeds the diatom bloom
+    of a new tank, and the bloom ends when it is used up.
   - No feeding. A tank without animals is not fed; the feeder is fitted but
     has no meal times until the key holder sets them.
   - An automatic water change, a tenth of the water every week by default.

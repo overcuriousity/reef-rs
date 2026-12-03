@@ -17,7 +17,7 @@ use crate::reactions::{
     AMM_OX, DENIT, EXUDE, FIX_C, MINERALISE_N, MINERALISE_P, N_FROM_DOM, N_FROM_N2, N_FROM_NO2, N_FROM_NO3, N_FROM_TAN,
     NIT_OX, P_FROM_DOM, P_FROM_PO4, RESP, Reaction, TAKE_C,
 };
-use crate::strain::{Ability, N_ABILITIES, Pigment, pigment_absorption};
+use crate::strain::{Ability, Pigment, pigment_absorption};
 
 /// The surroundings of a strain in one place.
 #[derive(Clone, Debug)]
@@ -82,6 +82,8 @@ pub(crate) struct Rates {
     nfix_cap: f64,
     /// Energy for staying alive, kJ. Does not shrink with `scale`.
     maintenance_kj: f64,
+    /// How much of a silica shell the strain builds, 0 to 1.
+    shell: f64,
 }
 
 impl Rates {
@@ -148,10 +150,10 @@ pub(crate) fn rates(
     let nfix_cap = base * on(Ability::NFix) * k(Ability::NFix).vmax * monod(c(Field::N2), 1e-3);
 
     let running: f64 = Ability::ALL.iter().map(|a| on(*a)).sum();
-    let carried = (abilities & ((1 << N_ABILITIES) - 1)).count_ones() as f64;
+    let carried = abilities.count_ones() as f64;
     let maintenance_kj =
         mb.maint * 24.0 * warmth * biomass_c * dt * awake * (1.0 + mb.carry_frac * carried + mb.run_frac * running);
-    Rates { u_o, u_n, r_a, r_n, photo, u_g, nfix_cap, maintenance_kj }
+    Rates { u_o, u_n, r_a, r_n, photo, u_g, nfix_cap, maintenance_kj, shell: on(Ability::Shell) }
 }
 
 fn can_fix_carbon_chemically(abilities: u8) -> bool {
@@ -203,7 +205,9 @@ pub(crate) fn bound_from(r: &Rates, abilities: u8, env: &CellEnv, p: &Params) ->
     let mb = &p.microbe;
     let (rn, rp) = dom_ratios(env);
     let chem_energy = AMM_OX.energy_kj * r.r_a + NIT_OX.energy_kj * r.r_n + RESP.energy_kj * r.u_g;
-    let auto_growth = if can_fix_carbon_chemically(abilities) { chem_energy / mb.cost_auto } else { 0.0 };
+    // a full shell makes building cheaper, so the same energy builds more
+    let cost_auto = mb.cost_auto * (1.0 - mb.shell_saving * r.shell);
+    let auto_growth = if can_fix_carbon_chemically(abilities) { chem_energy / cost_auto } else { 0.0 };
     let max_growth = r.u_o + r.u_n + r.photo + r.u_g + auto_growth;
     energy[Field::DomLC as usize] = r.u_o + r.u_n;
     energy[Field::DomLN as usize] = (r.u_o + r.u_n) * rn;
@@ -223,6 +227,7 @@ pub(crate) fn bound_from(r: &Rates, abilities: u8, env: &CellEnv, p: &Params) ->
     nutrient[Field::No3 as usize] = n_ext * monod(env.conc[Field::No3 as usize], mb.k_no3_assim);
     nutrient[Field::N2 as usize] = 0.5 * n_ext.min(r.nfix_cap);
     nutrient[Field::Po4 as usize] = p_ext * monod(env.conc[Field::Po4 as usize], mb.k_po4);
+    nutrient[Field::Si as usize] = max_growth * mb.si_per_c * r.shell * monod(env.conc[Field::Si as usize], mb.k_si);
     Bounds { energy, nutrient }
 }
 
@@ -360,6 +365,7 @@ pub(crate) fn budget_from(
     let (mut g_org, mut g_auto) = (0.0, 0.0);
     let (mut w_tan, mut w_no2, mut w_no3, mut w_n2, mut external) = (0.0, 0.0, 0.0, 0.0, 0.0);
     let mut cost_org = mb.cost_het;
+    let mut shell_per_c = 0.0;
     if deficit == 0.0 {
         let (g0_org, g0_auto) =
             energy_limited_growth(carbon_left, energy_left, kj_per_carbon, mb.cost_het, mb.cost_auto, can_auto);
@@ -383,23 +389,28 @@ pub(crate) fn budget_from(
             external = w_tan + w_no2 + w_no3 + w_n2;
             let l_n = h_n + (1.0 - h_n) * external;
             let l_p = h_p + (1.0 - h_p) * m_po4 * got(Field::Po4);
+            // A shell is built only as far as there is silicate; the rest of that growth waits.
+            let shelled = r.shell * monod(env.conc[Field::Si as usize], mb.k_si) * got(Field::Si);
+            let l_si = 1.0 - r.shell + shelled;
+            let saved = 1.0 - mb.shell_saving * shelled;
             // Nitrite, nitrate and N2 cost energy per nitrogen, which makes each carbon dearer.
             let extra = if l_n > 0.0 {
                 BIOMASS_N_PER_C * (1.0 - h_n) * (w_no2 * mb.cost_no2 + w_no3 * mb.cost_no3 + w_n2 * mb.cost_nfix) / l_n
             } else {
                 0.0
             };
-            cost_org = mb.cost_het + extra;
+            cost_org = mb.cost_het * saved + extra;
             let (ge_org, ge_auto) = energy_limited_growth(
                 carbon_left,
                 energy_left,
                 kj_per_carbon,
                 cost_org,
-                mb.cost_auto + extra,
+                mb.cost_auto * saved + extra,
                 can_auto,
             );
+            shell_per_c = mb.si_per_c * shelled / l_si.max(1e-30);
             // The tiny margin keeps rounding from asking for more nutrient than there is.
-            let limit = l_n.min(l_p) * (1.0 - 1e-12);
+            let limit = l_n.min(l_p).min(l_si) * (1.0 - 1e-12);
             g_org = ge_org * limit;
             g_auto = ge_auto * limit;
         }
@@ -460,6 +471,11 @@ pub(crate) fn budget_from(
             acc.apply(&N_FROM_TAN, n_rest);
         }
     }
+
+    // Silicate becomes shell, which stays behind as particles.
+    let si_taken = growth * shell_per_c;
+    acc.add(Field::Si, -si_taken);
+    acc.add(Field::Opal, si_taken);
 
     // Phosphorus likewise.
     let p_need = growth * BIOMASS_P_PER_C;
@@ -900,6 +916,34 @@ mod tests {
         let many = budget(bit(AerobicHet), Pigment::None, &y, 1e-6, &e, 1.0, &p());
         assert!((many.lysed_c / 1e-6 / (few.lysed_c / 1e-9) - 1.0).abs() < 1e-9);
         assert_balanced(&dense, 1e-6);
+    }
+
+    fn lit(conc: &[(Field, f64)]) -> CellEnv {
+        let mut e = env_with(conc);
+        e.light = [20.0; N_BANDS];
+        e
+    }
+
+    #[test]
+    fn a_shell_needs_silicate_and_makes_growth_cheaper() {
+        let both = bit(Photo) | bit(Shell);
+        let x = expr_for(both, 1.0);
+        let base = [(Field::Dic, 2.0), (Field::Tan, 0.05), (Field::Po4, 0.01), (Field::O2, 0.2)];
+        let with_si = lit(&[&base[..], &[(Field::Si, 0.05)]].concat());
+        let without = lit(&base);
+        let rich = budget(both, Pigment::Brown, &x, 1e-6, &with_si, 1.0, &p());
+        let poor = budget(both, Pigment::Brown, &x, 1e-6, &without, 1.0, &p());
+        let plain = budget(bit(Photo), Pigment::Brown, &expr_for(bit(Photo), 1.0), 1e-6, &with_si, 1.0, &p());
+        assert!(rich.new_c > 0.0);
+        assert!(poor.new_c < 1e-6 * rich.new_c, "no silicate, no growth with a full shell: {}", poor.new_c);
+        assert!(rich.new_c > 1.05 * plain.new_c, "the shell pays: {} against {}", rich.new_c, plain.new_c);
+        // silicate turns into shell at the set ratio, nearly, as silicate is plentiful
+        let si = -rich.d_field[Field::Si as usize];
+        assert!((rich.d_field[Field::Opal as usize] - si).abs() < 1e-18);
+        let per_c = si / rich.new_c;
+        assert!(per_c > 0.12 && per_c <= 0.13 + 1e-9, "{per_c} mol Si per mol C");
+        assert_eq!(plain.d_field[Field::Si as usize], 0.0);
+        assert_balanced(&rich, 1e-6);
     }
 
     #[test]

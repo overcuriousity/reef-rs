@@ -11,13 +11,13 @@ use crate::fields::{Field, N_FIELDS};
 pub const N_IN: usize = 12;
 pub const N_HID: usize = 8;
 /// One output per ability, then attach and dormant.
-pub const N_OUT: usize = 9;
+pub const N_OUT: usize = 10;
 /// Porous slots are processed in blocks of this many.
 pub const BLOCK: usize = 256;
 /// Output index: 1 = settle on surfaces, 0 = drift in open water.
-pub const OUT_ATTACH: usize = 7;
+pub const OUT_ATTACH: usize = 8;
 /// Output index: 1 = fully dormant.
-pub const OUT_DORMANT: usize = 8;
+pub const OUT_DORMANT: usize = 9;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Net {
@@ -161,7 +161,7 @@ mod tests {
 
     #[test]
     fn flat_net_ignores_its_inputs() {
-        let levels = [0.5, 0.02, 0.9, 0.1, 0.5, 0.5, 0.5, 0.8, 0.02];
+        let levels = [0.5, 0.02, 0.9, 0.1, 0.5, 0.5, 0.5, 0.5, 0.8, 0.02];
         let n = Net::flat(levels);
         for i in 0..200 {
             for (o, l) in n.eval(&random_input(3, i)).iter().zip(levels) {

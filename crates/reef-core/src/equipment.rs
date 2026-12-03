@@ -250,7 +250,7 @@ fn export_share(pool: &mut [f64; N_FIELDS], f: Field, share: f64, ledger: &mut L
 
 const ORGANIC_DISSOLVED: [Field; 6] =
     [Field::DomLC, Field::DomLN, Field::DomLP, Field::DomRC, Field::DomRN, Field::DomRP];
-const PARTICULATE: [Field; 3] = [Field::PomC, Field::PomN, Field::PomP];
+const PARTICULATE: [Field; 4] = [Field::PomC, Field::PomN, Field::PomP, Field::Opal];
 
 /// Drops dry food into the open water: four fifths as particles, one fifth dissolving.
 pub fn feed(grams: f64, pool: &mut [f64; N_FIELDS], ledger: &mut Ledger, p: &Params) {
