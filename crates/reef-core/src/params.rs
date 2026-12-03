@@ -115,7 +115,7 @@ pub struct Microbe {
     pub graze_egested: f64,
     pub graze_refuge: f64,
     pub graze_crowding: f64,
-    kin: Kinetics,
+    pub kin: Kinetics,
 }
 
 /// What the water, the rock and the sand hold on day 0 besides plain seawater.
