@@ -125,7 +125,9 @@ fn place(
 ) -> ([f64; N_FIELDS], f64) {
     let is_grazer = |idx: usize| strains[idx].has(Ability::Graze);
     let prey: f64 = present.iter().filter(|pr| !is_grazer(pr.idx)).map(|pr| pr.bio).sum();
-    env.prey_c = prey;
+    // Grazers reach only what stands out of the film's shelter.
+    let edible = (prey - env.sheltered_c).max(0.0);
+    env.prey_c = edible;
 
     // First pass: what everyone would take at most.
     rates_buf.clear();
@@ -148,7 +150,7 @@ fn place(
             share[f] = (0.5 * available[f].max(0.0) / demand[f]).min(1.0);
         }
     }
-    let prey_share = if prey_demand > 0.0 { (0.5 * prey / prey_demand).min(1.0) } else { 1.0 };
+    let prey_share = if prey_demand > 0.0 { (0.5 * edible / prey_demand).min(1.0) } else { 1.0 };
 
     // Second pass: budgets at the share each strain gets. Scarce food or oxygen scales the
     // whole budget; a scarce nutrient taken only for growth scales the growth alone.
@@ -454,6 +456,7 @@ impl World {
                 temp_c: self.temp_c,
                 total_c_m3: total[c] / water[c],
                 prey_c: 0.0,
+                sheltered_c: self.params.microbe.graze_refuge * water[c],
             };
             let (d_field, h2o) =
                 place(strains, absorption, &self.params, env, &available, &present, &mut rates_buf, &mut results);
@@ -550,6 +553,7 @@ impl World {
                 temp_c: self.temp_c,
                 total_c_m3: pool_total / pool_m3,
                 prey_c: 0.0,
+                sheltered_c: 0.0,
             };
             place(
                 &self.reg.strains,

@@ -33,6 +33,8 @@ pub struct CellEnv {
     pub total_c_m3: f64,
     /// Biomass here that grazers can eat, mol C.
     pub prey_c: f64,
+    /// Biomass here that a film keeps out of the grazers' reach, mol C. Zero in open water.
+    pub sheltered_c: f64,
 }
 
 /// The outcome of one step for one strain in one place. Amounts in mol.
@@ -537,7 +539,15 @@ mod tests {
         for (f, v) in conc {
             c[*f as usize] = *v;
         }
-        CellEnv { conc: c, water_m3: 1e-3, light: [0.0; N_BANDS], temp_c: 25.0, total_c_m3: 0.0, prey_c: 0.0 }
+        CellEnv {
+            conc: c,
+            water_m3: 1e-3,
+            light: [0.0; N_BANDS],
+            temp_c: 25.0,
+            total_c_m3: 0.0,
+            prey_c: 0.0,
+            sheltered_c: 0.0,
+        }
     }
 
     fn assert_balanced(b: &Budget, scale: f64) {
@@ -756,6 +766,7 @@ mod tests {
             temp_c: 15.0 + 17.0 * r(5),
             total_c_m3: r(6) * 600.0,
             prey_c: if r(7) < 0.3 { 0.0 } else { r(8) * 1e-3 },
+            sheltered_c: 0.0,
         };
         (abilities, pigment, expr, biomass, env, r(9))
     }

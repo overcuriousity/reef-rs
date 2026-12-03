@@ -58,3 +58,6 @@ includes all maximum rates of the abilities, the cost of carrying and running an
 - 2026-12-03: seed strains run their abilities at 0.9 instead of 0.5 (a constant in
   `strain.rs`, not a parameter). Reason: at 0.5 they paid full upkeep for half the
   turnover and ammonia oxidisers grew at under 0.4 per day.
+- 2026-12-03: `microbe.graze_refuge` added (10 mol prey C per m3 pore water): in rock and
+  sand, grazers reach only the prey above this density. Reason: on live rock grazers grew
+  tenfold in three days and ate about 70% of all films, nitrifiers included.

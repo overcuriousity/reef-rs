@@ -108,6 +108,7 @@ pub struct Microbe {
     pub max_strains: usize,
     pub graze_assimilated: f64,
     pub graze_egested: f64,
+    pub graze_refuge: f64,
     kin: Kinetics,
 }
 
