@@ -10,6 +10,10 @@ salinity = { value = 35.0, unit = "PSU", source = "assumption" }
 porosity_rock = { value = 0.40, unit = "-", source = "assumption" }
 porosity_sand = { value = 0.45, unit = "-", source = "assumption" }
 d_solute = { value = 2.0e-9, unit = "m2/s", source = "assumption (one value for all solutes)" }
+surface_rock = { value = 3.0, unit = "m2 of exchanging surface per m2 of cell face", source = "assumption, fitted 2026-12-03: with 3 a tank run in on live rock clears 1 mg/L of ammonia within a day, with 1 it cannot" }
+surface_sand = { value = 3.0, unit = "m2 of exchanging surface per m2 of cell face", source = "assumption, as for rock" }
+flush_rock = { value = 3.0, unit = "multiple of molecular diffusion in pore water", source = "assumption (first guess, 2026-12-03)" }
+flush_sand = { value = 10.0, unit = "multiple of molecular diffusion in pore water", source = "assumption (first guess, 2026-12-03): sand is more open to through-flow than rock" }
 bl_delta0 = { value = 5.0e-4, unit = "m at 0.1 m/s", source = "assumption" }
 bl_min = { value = 1.0e-4, unit = "m", source = "assumption" }
 bl_max = { value = 5.0e-3, unit = "m", source = "assumption" }
@@ -42,7 +46,7 @@ cost_auto = { value = 3500.0, unit = "kJ per C-mol biomass", source = "Heijnen &
 cost_no3 = { value = 400.0, unit = "kJ per mol N", source = "assumption (349 thermodynamic + overhead)" }
 cost_no2 = { value = 300.0, unit = "kJ per mol N", source = "assumption (three quarters of cost_no3: 6 of the 8 electrons)" }
 cost_nfix = { value = 720.0, unit = "kJ per mol N", source = "assumption (317 thermodynamic + 16 ATP per N2)" }
-mortality = { value = 0.05, unit = "1/day", source = "assumption" }
+mortality = { value = 0.02, unit = "1/day", source = "close to the loss measured for starving nitrifiers, about 1.7% a day for ammonia oxidisers and 2.9% for nitrite oxidisers (Prolonged starvation and subsequent recovery of nitrification process in a simulated photovoltaic aeration SBR; abstract only, read 2026-12-03)" }
 b_max = { value = 500.0, unit = "mol C per m3 pore water", source = "assumption" }
 k_tan_assim = { value = 5.0e-4, unit = "mol/m3", source = "assumption" }
 k_no3_assim = { value = 1.0e-3, unit = "mol/m3", source = "assumption" }
@@ -78,13 +82,13 @@ k1 = { value = 0.001, unit = "mol/m3 O2", source = "assumption" }
 ki_o2 = { value = 0.0, unit = "mol/m3", source = "unused" }
 
 [microbe.kin.amm_ox]
-vmax = { value = 12.0, unit = "mol N per C-mol per day", source = "assumption" }
+vmax = { value = 24.0, unit = "mol N per C-mol per day", source = "assumption, fitted 2026-12-03 to the dose test (1 mg/L of ammonia on day 20 of a live rock tank)" }
 k0 = { value = 1.3e-4, unit = "mol/m3 total ammonia", source = "Martens-Habbena et al. 2009, Nature 461:976 (133 nM; confirmed 2026-12-02)" }
 k1 = { value = 0.004, unit = "mol/m3 O2", source = "assumption" }
 ki_o2 = { value = 0.0, unit = "mol/m3", source = "unused" }
 
 [microbe.kin.nit_ox]
-vmax = { value = 30.0, unit = "mol N per C-mol per day", source = "assumption" }
+vmax = { value = 150.0, unit = "mol N per C-mol per day", source = "assumption, fitted 2026-12-03 to the dose test; probably also stands for nitrite being used up inside the film before it reaches the water, which a 3 mm cell cannot show" }
 k0 = { value = 0.01, unit = "mol/m3 nitrite", source = "close to the highest affinity measured for marine nitrite oxidisers, 8.7 uM (Nitrospinae enrichment, ISME J. 2021, doi 10.1038/s41396-020-00809-6; value from a search summary on 2026-12-03, paper not read)" }
 k1 = { value = 0.005, unit = "mol/m3 O2", source = "assumption" }
 ki_o2 = { value = 0.0, unit = "mol/m3", source = "unused" }
@@ -118,8 +122,8 @@ ki_o2 = { value = 0.0, unit = "mol/m3", source = "unused" }
 depth = { value = 3, unit = "cells from open water", source = "assumption" }
 # ammonia oxidisers, nitrite oxidisers, consumers, nitrate breathers, diatoms, cyanobacteria,
 # grazers, green algae
-c = { value = [0.5, 0.25, 5.0, 5.0, 0.5, 0.2, 0.2, 0.2], unit = "mol C per m3 pore water", source = "assumption: nitrifiers about twice what the feeder's nitrogen needs in the smallest tank" }
-dead_c = { value = 20.0, unit = "mol C per m3 pore water, with nitrogen and phosphorus as in biomass", source = "assumption: enough for ammonia to rise to roughly 0.5 to 1 mg/L as it breaks down" }
+c = { value = [0.1, 0.05, 2.0, 2.0, 0.2, 0.1, 0.1, 0.1], unit = "mol C per m3 pore water", source = "assumption: shipped rock carries weakened films" }
+dead_c = { value = 100.0, unit = "mol C per m3 pore water, with nitrogen and phosphorus as in biomass", source = "assumption: die-off that feeds the nitrifiers through the run-in" }
 
 # What the tank holds on day 0 besides plain seawater.
 [start]

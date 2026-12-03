@@ -81,3 +81,24 @@ includes all maximum rates of the abilities, the cost of carrying and running an
   costs it only `microbe.dormant_maint` of that share. Reason: starved seed strains lost
   about 30% a day and died out within weeks (grazers, nitrite oxidisers); real cells
   shut down and last for months.
+- 2026-12-03: rock and sand surfaces (owner's decision). `physics.surface_rock` and
+  `physics.surface_sand` added (3 and 3: exchanging surface per unit of cell face) and
+  `physics.flush_rock` and `physics.flush_sand` (3 and 10: mixing of pore water as a multiple
+  of molecular diffusion). Reason: water reached rock and sand only through flat 3 mm cell
+  faces, which caps ammonia removal at about 2.9 per day in any tank; a run-in tank cleared
+  1 mg/L of ammonia in 36 hours instead of 24 whatever the nitrifier rates. Real rock and
+  sand are rough far below cell size and water moves through them. The values are fitted to
+  the dose test, not taken from a source. The surface exchange now uses the exact approach
+  to the open-water value over a step, so that it cannot overshoot when it is fast.
+- 2026-12-03: `microbe.kin.amm_ox.vmax` 12 to 24 and `microbe.kin.nit_ox.vmax` 30 to 150
+  (both assumptions before and after). Reason: fitted to the dose test on day 20 of a live
+  rock tank, as agreed in docs/handoff-run-in.md. With them, and the surfaces above, the
+  smallest tank shows ammonia 0.7 and nitrite 1.8 umol/L 24 hours after 1 mg/L of ammonia,
+  and nitrite 0.7 after 30 hours. The nitrite factor is large and probably also stands for
+  nitrite being used up inside the film where it is made.
+- 2026-12-03: `live_rock.c` from [0.5, 0.25, 5, 5, 0.5, 0.2, 0.2, 0.2] to
+  [0.1, 0.05, 2, 2, 0.2, 0.1, 0.1, 0.1] and `live_rock.dead_c` from 20 to 100. Reason:
+  shipped rock carries weakened films and more dead material; with the old values the tank
+  showed no rise of ammonia or nitrite at the start and the nitrifiers only shrank.
+- 2026-12-03: `microbe.mortality` from 0.05 to 0.02 per day. Reason: close to the loss
+  measured for starving nitrifiers (1.7% and 2.9% a day; abstract only).

@@ -26,6 +26,13 @@ pub struct Physics {
     pub porosity_rock: f64,
     pub porosity_sand: f64,
     pub d_solute: f64,
+    /// Exchanging surface per unit of cell face: rock and sand are rough at scales far below a cell.
+    pub surface_rock: f64,
+    pub surface_sand: f64,
+    /// Mixing of pore water by the water that moves through the pores, as a multiple of
+    /// molecular diffusion.
+    pub flush_rock: f64,
+    pub flush_sand: f64,
     pub bl_delta0: f64,
     pub bl_min: f64,
     pub bl_max: f64,

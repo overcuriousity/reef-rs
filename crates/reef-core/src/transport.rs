@@ -8,10 +8,15 @@
 use crate::config::{CELL_M, DT_S};
 use crate::fields::{Field, N_DISSOLVED, N_FIELDS, PoreFields, Volumes};
 use crate::flow::Flow;
-use crate::grid::Grid;
+use crate::grid::{CellKind, Grid};
 use crate::params::Params;
 
 const DAY_S: f64 = 86400.0;
+
+fn is_sand(grid: &Grid, slot: usize) -> bool {
+    let (x, y) = grid.slot_xy(slot);
+    grid.kind(x, y) == CellKind::Sand
+}
 
 /// Every pair of neighbouring porous cells with how much moves between them per step and
 /// per unit of concentration difference. Depends only on the layout, so compute it once.
@@ -20,7 +25,10 @@ pub fn pore_pairs(grid: &Grid, vol: &Volumes, p: &Params) -> Vec<(u32, u32, f64)
         .into_iter()
         .map(|(a, b)| {
             let porosity = vol.pore_water_m3[a as usize].min(vol.pore_water_m3[b as usize]) / vol.cell_m3;
-            let d_eff = p.physics.d_solute * porosity * porosity;
+            // water moving through the pores mixes them faster than diffusion alone; between
+            // rock and sand the slower of the two decides
+            let flush = |slot: u32| if is_sand(grid, slot as usize) { p.physics.flush_sand } else { p.physics.flush_rock };
+            let d_eff = p.physics.d_solute * porosity * porosity * flush(a).min(flush(b));
             (a, b, d_eff * vol.face_m2 / CELL_M * DT_S)
         })
         .collect()
@@ -68,7 +76,13 @@ pub fn surface_contacts(grid: &Grid, flow: &Flow, vol: &Volumes, p: &Params) -> 
         } else {
             ph.bl_max
         };
-        contacts.push((slot as u32, ph.d_solute / delta * vol.face_m2 * faces as f64 * DT_S));
+        // the true surface of rock and sand is rougher, so larger, than the cell faces
+        let roughness = if is_sand(grid, slot) { ph.surface_sand } else { ph.surface_rock };
+        let per_step = ph.d_solute / delta * vol.face_m2 * faces as f64 * roughness * DT_S;
+        // a cell cannot hand over more than the difference to the open water: the exact
+        // approach to it over one step, which equals `per_step` while that is small
+        let water = vol.pore_water_m3[slot];
+        contacts.push((slot as u32, water * (1.0 - (-per_step / water).exp())));
     }
     contacts
 }
