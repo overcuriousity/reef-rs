@@ -287,8 +287,10 @@ One simulation core, used by three modes of the one `reef` program (section 3):
   world for many generations at high speed until its network keeps it alive.
   The survivors are the stock. For species that do not breed in the tank, the
   hatchery is the only source of new individuals.
-- **Warm-up** (offline, desktop). Creates a world and runs it fast, for example
-  six months, until it is ready for stocking. Produces a world file.
+- **Warm-up** (offline, desktop). Creates a world and runs it fast until it is
+  ready for what comes next: through the run-in (2 to 8 weeks with live rock),
+  or on through months of maturing before demanding species go in. Produces a
+  world file.
 - **Server.** Loads a world file and runs it in real time.
 
 Shared:
@@ -366,9 +368,10 @@ that is cycling.
 
 Stage 1 details **(author's calls)**:
 
-- **The public tank starts at day 0 and cycles live in real time.** In stage 1
-  the warm-up program is the tool for checking benchmarks quickly, not the
-  release path.
+- **The public tank is shown after its run-in (owner's decision).** The warm-up
+  program takes a new tank through the run-in; visitors first see a tank whose
+  ammonia and nitrite are already handled. The algae phase and the months of
+  maturing that follow happen in public, in real time.
 - **Starting recipe and run-in.** The tank starts the way a reef keeper starts
   one, and is then left alone until its values settle:
   - Live rock, placed by rule: every seed strain sits in the outer cells of
@@ -382,8 +385,25 @@ Stage 1 details **(author's calls)**:
   - No feeding. A tank without animals is not fed; the feeder is fitted but
     has no meal times until the key holder sets them.
   - An automatic water change, a tenth of the water every week by default.
-  - The run-in passes through an algae phase and ends when ammonia and
-    nitrite stay near zero. Visitors are shown a tank that has run in.
+  - Live rock brings dead material with it. As that breaks down, ammonia
+    rises in the first days, then nitrite, and both fall again as the films
+    catch up.
+  - **The run-in is over** when the measurements say so, not on a date:
+    ammonia and nitrite have stayed below what a test kit can detect for
+    several days, and a small dose of ammonia is worked off within about a
+    day without ammonia or nitrite rising again. With live rock this takes 2
+    to 8 weeks. Run in means only that; it does not mean mature.
+  - **After the run-in** comes the algae phase (months 1 to 3: diatoms, films,
+    cyanobacteria, other algae; not the same in every tank), then maturing
+    (months 3 to 12), in which films and nutrient cycles steady.
+  - **When later stages may stock** (conservative practice, counted from the
+    start of the tank, always subject to the measurements): a few grazing
+    snails, copepods and amphipods, and the first hardy fish such as the
+    ocellaris clownfish once the run-in is over (often week 3 to 6); hardy soft
+    corals from week 6 to 8, after one to two weeks of steady values; hardy
+    large-polyp stony corals from month 2 to 3; small-polyp stony corals,
+    anemones and the mandarin dragonet from month 6, the demanding ones later.
+    Animals go in a few at a time, with measurements after each addition.
 - **Deployment:** stage 1 ends with the server running as a single program on
   Linux, with written instructions for putting it behind a web server that
   handles encryption. Hosting it is the owner's step. The number of simultaneous
@@ -419,7 +439,7 @@ itself is a finding, not a requirement, with a review later.
 
 - A **gate** must pass before the next stage is built. The gates are the ones
   that are right or wrong without judgment: conservation of matter, the
-  ammonia, nitrite, nitrate sequence, speed, and repeatability. Together they
+  run-in, speed, and repeatability. Together they
   mean the tank is an accurate environment for the higher species, which is the
   owner's condition for moving on.
 - A **finding** is measured and reported whatever it turns out to be. Which
@@ -432,8 +452,10 @@ itself is a finding, not a requirement, with a review later.
 
 The list:
 
-- **Chemistry is right.** A fresh tank shows ammonia, then nitrite, then nitrate
-  over weeks. Conservation holds at every step. (Stage 1)
+- **Chemistry is right.** A new tank with live rock runs in within 8 weeks:
+  after the first rise from dead material, ammonia and nitrite stay below
+  detection for several days, and a small dose of ammonia is worked off within
+  about a day. Conservation holds at every step. (Stage 1)
 - **The microbiome organises itself.** From the open menu, specialists emerge
   and sort by depth: oxygen users on lit surfaces, nitrate breathers inside
   rock. Oxygen and pH swing between day and night. Compared qualitatively with
