@@ -111,7 +111,9 @@ beautiful enough to leave open on a second screen at work.
   skimmer).
 - **Cell kinds:** open water, rock (porous), sand (porous), glass. Coral
   skeleton and tissue are added in stage 2.
-- **Rock layout** is generated from a seed. Before the warm-up the owner picks
+- **Rock layout** is generated from a seed: massive mounds with see-through windows
+  and ledges, mixed with structures of leaning pillars joined by arches, so there is
+  open water to swim under. One structure is clearly the tallest. Before the warm-up the owner picks
   from a handful of candidates. **(author's call)**
 - **Time** advances in fixed steps. Different processes may run at different
   rates (the spike assumed microbes update every 10 s of tank time).
