@@ -35,6 +35,8 @@ pub struct CellEnv {
     pub prey_c: f64,
     /// Biomass here that a film keeps out of the grazers' reach, mol C. Zero in open water.
     pub sheltered_c: f64,
+    /// How much holding on protects from grazers: 1 in a film, 0 in open water.
+    pub grip: f64,
 }
 
 /// The outcome of one step for one strain in one place. Amounts in mol.
@@ -547,6 +549,7 @@ mod tests {
             total_c_m3: 0.0,
             prey_c: 0.0,
             sheltered_c: 0.0,
+            grip: 0.0,
         }
     }
 
@@ -767,6 +770,7 @@ mod tests {
             total_c_m3: r(6) * 600.0,
             prey_c: if r(7) < 0.3 { 0.0 } else { r(8) * 1e-3 },
             sheltered_c: 0.0,
+            grip: 0.0,
         };
         (abilities, pigment, expr, biomass, env, r(9))
     }

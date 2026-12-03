@@ -125,8 +125,12 @@ fn place(
 ) -> ([f64; N_FIELDS], f64) {
     let is_grazer = |idx: usize| strains[idx].has(Ability::Graze);
     let prey: f64 = present.iter().filter(|pr| !is_grazer(pr.idx)).map(|pr| pr.bio).sum();
-    // Grazers reach only what stands out of the film's shelter.
-    let edible = (prey - env.sheltered_c).max(0.0);
+    // In a film, the firmer a strain holds on, the less of it grazers can pick off.
+    let grip = env.grip;
+    let exposed_of = |pr: &Present| pr.bio * (1.0 - grip * (pr.expr[OUT_ATTACH] as f64).clamp(0.0, 1.0));
+    let exposed: f64 = present.iter().filter(|pr| !is_grazer(pr.idx)).map(exposed_of).sum();
+    // And grazers reach only what stands out of the film's shelter.
+    let edible = if prey > 0.0 { (prey - env.sheltered_c).max(0.0) * exposed / prey } else { 0.0 };
     env.prey_c = edible;
 
     // First pass: what everyone would take at most.
@@ -175,11 +179,11 @@ fn place(
         eaten += b.prey_eaten_c;
         results.push(PlaceResult { d_bio: b.d_biomass_c, new_c: b.new_c });
     }
-    // What grazers ate comes out of the others, in proportion to their biomass.
-    if eaten > 0.0 && prey > 0.0 {
+    // What grazers ate comes out of the others, in proportion to what each exposes.
+    if eaten > 0.0 && exposed > 0.0 {
         for (pr, res) in present.iter().zip(results.iter_mut()) {
             if !is_grazer(pr.idx) {
-                res.d_bio -= eaten * pr.bio / prey;
+                res.d_bio -= eaten * exposed_of(pr) / exposed;
             }
         }
     }
@@ -457,6 +461,7 @@ impl World {
                 total_c_m3: total[c] / water[c],
                 prey_c: 0.0,
                 sheltered_c: self.params.microbe.graze_refuge * water[c],
+                grip: 1.0,
             };
             let (d_field, h2o) =
                 place(strains, absorption, &self.params, env, &available, &present, &mut rates_buf, &mut results);
@@ -554,6 +559,7 @@ impl World {
                 total_c_m3: pool_total / pool_m3,
                 prey_c: 0.0,
                 sheltered_c: 0.0,
+                grip: 0.0,
             };
             place(
                 &self.reg.strains,
@@ -678,6 +684,7 @@ mod tests {
             total_c_m3: 0.0,
             prey_c: 0.0,
             sheltered_c,
+            grip: 1.0,
         };
         let available = conc.map(|c| c * water);
         let (mut rates_buf, mut results) = (Vec::new(), Vec::new());
@@ -695,6 +702,41 @@ mod tests {
         assert!(prey_open < prey_part && prey_part < prey_safe, "{prey_open} {prey_part} {prey_safe}");
         assert!(grazer_safe < 0.0, "with all prey sheltered the grazer starves");
         assert!(grazer_part < grazer_open);
+    }
+
+    #[test]
+    fn grazers_take_less_of_a_strain_that_holds_on() {
+        // ammonia oxidisers hold on at 0.8, consumers at 0.5; equal amounts of both
+        let losses = |grip: f64| {
+            let p = Params::default_params();
+            let reg = seed_registry(1, 1.0, &p);
+            let absorption: Vec<[f32; N_BANDS]> =
+                reg.strains.iter().map(|s| pigment_absorption(s.pigment, &p)).collect();
+            let x = [0.0f32; crate::net::N_IN];
+            let at = |idx: usize, bio: f64| Present { local: idx, idx, bio, expr: reg.strains[idx].net.eval(&x) };
+            let present = vec![at(0, 3e-5), at(2, 3e-5), at(6, 1e-6)];
+            let water = 1e-6;
+            let mut conc = [0.0; N_FIELDS];
+            conc[Field::O2 as usize] = 0.2;
+            let env = CellEnv {
+                conc,
+                water_m3: water,
+                light: [0.0; N_BANDS],
+                temp_c: 25.0,
+                total_c_m3: 0.0,
+                prey_c: 0.0,
+                sheltered_c: 0.0,
+                grip,
+            };
+            let (mut rates_buf, mut results) = (Vec::new(), Vec::new());
+            place(&reg.strains, &absorption, &p, env, &conc.map(|c| c * water), &present, &mut rates_buf, &mut results);
+            (results[0].d_bio, results[1].d_bio)
+        };
+        let (tight_open, loose_open) = losses(0.0);
+        let (tight_film, loose_film) = losses(1.0);
+        // moving into a film spares the one that holds on more than the loose one
+        assert!(tight_film - tight_open > 1.5 * (loose_film - loose_open), "{tight_film} {loose_film}");
+        assert!(tight_film > tight_open, "holding on protects");
     }
 
     #[test]

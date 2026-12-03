@@ -61,3 +61,5 @@ includes all maximum rates of the abilities, the cost of carrying and running an
 - 2026-12-03: `microbe.graze_refuge` added (50 mol prey C per m3 pore water; 10 was tried and was too little): in rock and
   sand, grazers reach only the prey above this density. Reason: on live rock grazers grew
   tenfold in three days and ate about 70% of all films, nitrifiers included.
+- 2026-12-03: `microbe.kin.nit_ox.k0`: value unchanged (0.01 mol/m3), source changed from
+  "assumption" to a measured value it is close to (8.7 uM, marine Nitrospinae).

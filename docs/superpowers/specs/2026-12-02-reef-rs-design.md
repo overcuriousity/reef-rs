@@ -203,9 +203,13 @@ nearly still. This is a rule of thumb, not a result of three-dimensional flow.
   keep ammonia near zero, and nitrite is what the nitrite oxidisers live in.
   Real ones carry the enzymes for it (Mundinger et al. 2019, Front. Microbiol.
   10:1325, on Nitrospira moscoviensis).
-- **Grazing and shelter.** Grazers eat every other strain in a place in
-  proportion to its biomass. Inside rock and sand a film shelters part of
-  itself: grazers reach only what exceeds a set density. Without that shelter
+- **Grazing and shelter.** Grazers eat the other strains in a place. In open
+  water they take each in proportion to its biomass. Inside rock and sand two
+  things protect a film. Grazers reach only what exceeds a set density. And
+  the firmer a strain holds on (its attach output), the less of it they can
+  pick off, so loose, fast-growing strains are eaten first and nitrifiers,
+  which hold on tightly, are mostly spared. Holding on has its price: such a
+  strain spreads more slowly. Without that shelter
   grazers multiplied until they had eaten the films bare, nitrifiers included.
   Cells drifting in open water have no shelter.
 - **Mutation.** When a strain grows, a small fraction becomes a new strain with

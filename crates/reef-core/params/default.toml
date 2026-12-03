@@ -80,7 +80,7 @@ ki_o2 = { value = 0.0, unit = "mol/m3", source = "unused" }
 
 [microbe.kin.nit_ox]
 vmax = { value = 30.0, unit = "mol N per C-mol per day", source = "assumption" }
-k0 = { value = 0.01, unit = "mol/m3 nitrite", source = "assumption" }
+k0 = { value = 0.01, unit = "mol/m3 nitrite", source = "close to the highest affinity measured for marine nitrite oxidisers, 8.7 uM (Nitrospinae enrichment, ISME J. 2021, doi 10.1038/s41396-020-00809-6; value from a search summary on 2026-12-03, paper not read)" }
 k1 = { value = 0.005, unit = "mol/m3 O2", source = "assumption" }
 ki_o2 = { value = 0.0, unit = "mol/m3", source = "unused" }
 
