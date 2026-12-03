@@ -28,6 +28,31 @@ One change to the step was made after these runs (the open-water inputs of a str
 network moved into one function shared with the inspector). A hash of the world after 400
 steps is the same before and after, so the results carry over.
 
+## Migration check on the reference tank
+
+Run once on 2026-12-03 with the build of commit 4657287:
+
+```
+reef migrate worlds/reference-seed7-run-in-day22.reef --out <file> --threads 3
+```
+
+Verdict: **settled** (exit code 0). The tank was read from format 2, its parameters were
+replaced by the current defaults (the same values it was made with), and it ran 14 settling
+days with the weekly 10% water change.
+
+| | Before (day 22) | After (day 36) | Limit for "settled" |
+|---|---|---|---|
+| Ammonia, µmol/L | 0.04 | 0.14 | below 3 over the last two days |
+| Nitrite, µmol/L | 0.12 | 0.43 | below 1 over the last two days |
+| Nitrate, µmol/L | 27.26 | 26.02 | |
+| pH | 8.06 | 7.99 | |
+| Living strains | 8 | 9 | at least 1 |
+
+Ammonia and nitrite both stand higher after the 14 days than before, though well inside
+the limits; why was not looked into. The run took about 54 minutes on 3 threads of a
+4-core cloud machine (Intel Xeon, 2.30 GHz) that was also compiling; that time says nothing
+about the owner's machine. The result does not depend on timing or on the thread count.
+
 ## What the run-in gate checks
 
 The gate replaced the 60-day feeding gate (`gate_cycle_sequence`), which had failed. It
