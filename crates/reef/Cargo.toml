@@ -8,9 +8,20 @@ name = "reef"
 path = "src/main.rs"
 
 [dependencies]
+axum = { version = "0.8.9", features = ["ws"] }
 clap = { version = "4", features = ["derive"] }
+flate2 = "1.1.11"
+include_dir = "0.7.4"
 rayon = "1"
 reef-core = { path = "../reef-core" }
+serde = { workspace = true, features = ["derive"] }
+serde_json = "1.0.154"
+subtle = "2.6.1"
+tokio = { version = "1.54.1", features = ["rt", "macros", "signal", "sync", "time", "net"] }
 
 [dev-dependencies]
+futures-util = "0.3.34"
 png = "0.17"
+reqwest = { version = "0.13.5", default-features = false, features = ["json"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread"] }
+tokio-tungstenite = "0.30.0"
