@@ -393,7 +393,10 @@ Stage 1 details **(author's calls)**:
   one, and is then left alone until its values settle:
   - Live rock, placed by rule: every seed strain sits in the outer cells of
     the rock at a set density. A start from dry rock stays possible (densities
-    of zero).
+    of zero). Dry rock gives off no ammonia of its own, so that start (a later
+    stage) needs ammonia dosed during the run-in, as keepers do when they
+    cycle a tank without fish. The live rock start gets no dosing: its own
+    die-off supplies the ammonia.
   - New sand, bare of life.
   - Freshly mixed saltwater with the traces of nitrate, phosphate and
     silicate a salt mix carries. New rock and sand hold phosphate and
