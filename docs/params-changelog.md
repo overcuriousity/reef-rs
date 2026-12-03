@@ -63,3 +63,10 @@ includes all maximum rates of the abilities, the cost of carrying and running an
   tenfold in three days and ate about 70% of all films, nitrifiers included.
 - 2026-12-03: `microbe.kin.nit_ox.k0`: value unchanged (0.01 mol/m3), source changed from
   "assumption" to a measured value it is close to (8.7 uM, marine Nitrospinae).
+- 2026-12-03: run-in as a reef keeper does it (owner's decision). `[start]` added
+  (`water_po4`, `water_no3`, `rock_po4`, `sand_po4`); `equipment.change_every_days` (7)
+  and `equipment.change_fraction` (0.10) added for an automatic water change; the feeder
+  starts without meal times. Reason: the earlier test scenario fed an empty tank a full
+  ration with no water changes, which no real tank is put through.
+- 2026-12-03: `microbe.graze_crowding` added (0.1 m3 per mol C per day). Reason: nothing
+  eats grazers in stage 1; without a brake they outgrow their prey.

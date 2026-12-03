@@ -91,6 +91,8 @@ pub fn initial_pool(vol: &Volumes, p: &Params) -> [f64; N_FIELDS] {
     conc[Field::Dic as usize] = 0.5 * (lo + hi);
     conc[Field::O2 as usize] = o2_saturation(temp_c, sal, rho);
     conc[Field::N2 as usize] = n2_saturation(temp_c, sal, rho);
+    conc[Field::Po4 as usize] = p.start.water_po4;
+    conc[Field::No3 as usize] = p.start.water_no3;
     conc.map(|c| c * vol.pool_m3)
 }
 
@@ -128,9 +130,12 @@ mod tests {
         assert!((conc(Field::Ca) - 10.3).abs() < 1e-12);
         assert!((conc(Field::Mg) - 53.0).abs() < 1e-12);
         assert!((1.9..2.4).contains(&conc(Field::Dic)), "DIC {}", conc(Field::Dic));
-        for f in [Field::Tan, Field::No2, Field::No3, Field::Po4, Field::DomLC, Field::PomC] {
+        for f in [Field::Tan, Field::No2, Field::DomLC, Field::PomC] {
             assert_eq!(conc(f), 0.0);
         }
+        // a fresh salt mix carries traces of nitrate and phosphate
+        assert!((conc(Field::No3) - p.start.water_no3).abs() < 1e-15);
+        assert!((conc(Field::Po4) - p.start.water_po4).abs() < 1e-15);
     }
 
     #[test]

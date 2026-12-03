@@ -13,6 +13,7 @@ pub struct Params {
     pub organic: Organic,
     pub microbe: Microbe,
     pub live_rock: LiveRock,
+    pub start: Start,
     pub light: LightParams,
     pub equipment: EquipmentParams,
 }
@@ -109,7 +110,20 @@ pub struct Microbe {
     pub graze_assimilated: f64,
     pub graze_egested: f64,
     pub graze_refuge: f64,
+    pub graze_crowding: f64,
     kin: Kinetics,
+}
+
+/// What the water, the rock and the sand hold on day 0 besides plain seawater.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Start {
+    /// Phosphate and nitrate in freshly mixed saltwater, mol/m³.
+    pub water_po4: f64,
+    pub water_no3: f64,
+    /// Phosphate in the pore water of new rock and sand, mol/m³. It leaches out over weeks.
+    pub rock_po4: f64,
+    pub sand_po4: f64,
 }
 
 /// What live rock carries when the tank is set up.
@@ -156,6 +170,8 @@ pub struct LightParams {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EquipmentParams {
+    pub change_every_days: f64,
+    pub change_fraction: f64,
     pub surface_par: f64,
     pub skim_pom: f64,
     pub skim_dom: f64,

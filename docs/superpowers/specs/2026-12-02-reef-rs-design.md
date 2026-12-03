@@ -209,7 +209,9 @@ nearly still. This is a rule of thumb, not a result of three-dimensional flow.
   the firmer a strain holds on (its attach output), the less of it they can
   pick off, so loose, fast-growing strains are eaten first and nitrifiers,
   which hold on tightly, are mostly spared. Holding on has its price: such a
-  strain spreads more slowly. Without that shelter
+  strain spreads more slowly. Grazers also die faster the denser they are.
+  That stands for their own predators, which stage 1 does not have; from
+  stage 3 on, copepods take that role and are part of the run-in. Without that shelter
   grazers multiplied until they had eaten the films bare, nitrifiers included.
   Cells drifting in open water have no shelter.
 - **Mutation.** When a strain grows, a small fraction becomes a new strain with
@@ -364,12 +366,19 @@ Stage 1 details **(author's calls)**:
 - **The public tank starts at day 0 and cycles live in real time.** In stage 1
   the warm-up program is the tool for checking benchmarks quickly, not the
   release path.
-- **Starting recipe:** live rock, dry sand, clean saltwater, the seed strains
-  added on day 0, and the timed feeder dropping food into the empty tank as the
-  source of ammonia. Live rock is how most reef keepers start: rock from a
-  running tank with its films in place. Here it is placed by rule: every seed
-  strain sits in the outer cells of the rock at a set density. A start from dry
-  rock stays possible (densities of zero) and takes far longer to cycle.
+- **Starting recipe and run-in.** The tank starts the way a reef keeper starts
+  one, and is then left alone until its values settle:
+  - Live rock, placed by rule: every seed strain sits in the outer cells of
+    the rock at a set density. A start from dry rock stays possible (densities
+    of zero).
+  - New sand, bare of life.
+  - Freshly mixed saltwater with the traces of nitrate and phosphate a salt
+    mix carries. New rock and sand hold phosphate that leaches out over weeks.
+  - No feeding. A tank without animals is not fed; the feeder is fitted but
+    has no meal times until the key holder sets them.
+  - An automatic water change, a tenth of the water every week by default.
+  - The run-in passes through an algae phase and ends when ammonia and
+    nitrite stay near zero. Visitors are shown a tank that has run in.
 - **Deployment:** stage 1 ends with the server running as a single program on
   Linux, with written instructions for putting it behind a web server that
   handles encryption. Hosting it is the owner's step. The number of simultaneous

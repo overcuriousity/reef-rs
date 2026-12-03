@@ -12,7 +12,7 @@ use crate::grid::Grid;
 use crate::inventory::{Ledger, biomass_elements, field_elements};
 use crate::light::{Lamp, N_BANDS, Schedule, TankClock, default_schedule};
 use crate::params::Params;
-use crate::pool::evaporate;
+use crate::pool::{evaporate, initial_pool};
 use crate::strain::Registry;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -45,6 +45,15 @@ pub struct Feeder {
     pub grams: f64,
 }
 
+/// Replaces part of the open water with fresh saltwater at regular intervals.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WaterChanger {
+    /// Days between changes; 0 switches it off.
+    pub every_days: f64,
+    /// Share of the open water replaced each time.
+    pub fraction: f64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Equipment {
     pub lamp: Lamp,
@@ -55,6 +64,7 @@ pub struct Equipment {
     pub skimmer: Skimmer,
     pub doser: Doser,
     pub feeder: Feeder,
+    pub changer: WaterChanger,
     pub pumps: Vec<Pump>,
 }
 
@@ -84,10 +94,9 @@ impl Equipment {
                 ca_target: p.equipment.ca_target,
                 max_eq_per_day: 0.5 * pool_m3,
             },
-            feeder: Feeder {
-                times_s: vec![9 * 3600, 17 * 3600],
-                grams: p.equipment.feed_g_per_100l_day * litres / 200.0,
-            },
+            // A tank without animals is not fed: the feeder is sized but has no meal times.
+            feeder: Feeder { times_s: Vec::new(), grams: p.equipment.feed_g_per_100l_day * litres / 200.0 },
+            changer: WaterChanger { every_days: p.equipment.change_every_days, fraction: p.equipment.change_fraction },
             pumps: default_pumps(grid),
         }
     }
@@ -127,6 +136,11 @@ pub enum Command {
     },
     SetSkimmer {
         on: bool,
+    },
+    /// Automatic water changes: every so many days (0 for none), this share of the water.
+    SetWaterChanger {
+        every_days: f64,
+        fraction: f64,
     },
     /// Replace this share of the open water with clean saltwater.
     WaterChange {
@@ -212,6 +226,10 @@ pub fn validate(cmd: &Command, cfg: &WorldConfig, n_channels: usize) -> Result<(
             Ok(())
         }
         Command::SetSkimmer { .. } => Ok(()),
+        Command::SetWaterChanger { every_days, fraction } => {
+            check("days between water changes", *every_days, 0.0, 365.0, false)?;
+            check("water change fraction", *fraction, 0.0, 1.0, false)
+        }
         Command::WaterChange { fraction } => check("water change fraction", *fraction, 0.0, 1.0, true),
         Command::SetUtcOffset { minutes } => check("UTC offset minutes", *minutes as f64, -720.0, 840.0, false),
     }
@@ -266,7 +284,8 @@ pub fn water_change(
     }
 }
 
-/// One step of everything that runs by itself: feeder, heater, top-up, skimmer and doser.
+/// One step of everything that runs by itself: feeder, water changer, heater, top-up,
+/// skimmer and doser.
 #[allow(clippy::too_many_arguments)]
 pub fn run_devices(
     step: u64,
@@ -289,6 +308,13 @@ pub fn run_devices(
         if since < DT_S && equip.feeder.grams > 0.0 {
             feed(equip.feeder.grams, pool, ledger, p);
         }
+    }
+
+    // Automatic water change, at the end of every interval.
+    let every = (equip.changer.every_days * DAY_S / DT_S).round() as u64;
+    if every > 0 && step > 0 && step.is_multiple_of(every) && equip.changer.fraction > 0.0 {
+        let fresh = initial_pool(vol, p);
+        water_change(equip.changer.fraction, pool, &fresh, reg, ledger);
     }
 
     // Heat: the tank drifts towards room temperature; the heater works against that.
@@ -492,7 +518,8 @@ mod tests {
         let fresh = initial_pool(&r.vol, &r.p);
         let drifting = r.reg.strains[0].pool_c;
         water_change(0.5, &mut r.pool, &fresh, &mut r.reg, &mut r.ledger);
-        assert!((r.pool[Field::No3 as usize] - 1.0).abs() < 1e-12);
+        let half = 1.0 + 0.5 * fresh[Field::No3 as usize];
+        assert!((r.pool[Field::No3 as usize] - half).abs() < 1e-12);
         assert!((r.pool[Field::Alk as usize] - fresh[Field::Alk as usize]).abs() < 1e-12, "same water in as out");
         assert!((r.reg.strains[0].pool_c - 0.5 * drifting).abs() < 1e-20, "drifting microbes leave with the water");
         assert!(r.ledger.exported.n > 0.0 && r.ledger.imported.c > 0.0);
@@ -582,10 +609,32 @@ mod tests {
     }
 
     #[test]
+    fn the_water_changer_swaps_a_tenth_every_week() {
+        let mut r = rig();
+        r.equip.skimmer.on = false;
+        assert_eq!(r.equip.changer, WaterChanger { every_days: 7.0, fraction: 0.1 });
+        let fresh_no3 = initial_pool(&r.vol, &r.p)[Field::No3 as usize];
+        r.pool[Field::No3 as usize] = fresh_no3 + 1.0;
+        let extra = |r: &Rig| r.pool[Field::No3 as usize] - fresh_no3;
+        for step in 0..7 * 8640 {
+            run(&mut r, step);
+        }
+        assert!((extra(&r) - 1.0).abs() < 1e-9, "nothing before the week is over");
+        run(&mut r, 7 * 8640);
+        assert!((extra(&r) - 0.9).abs() < 1e-9, "a tenth replaced, got {}", extra(&r));
+        r.equip.changer.every_days = 0.0;
+        for step in 7 * 8640 + 1..=14 * 8640 {
+            run(&mut r, step);
+        }
+        assert!((extra(&r) - 0.9).abs() < 1e-9, "switched off");
+    }
+
+    #[test]
     fn feeder_fires_once_at_each_of_its_times() {
         let mut r = rig();
         r.equip.skimmer.on = false;
-        assert_eq!(r.equip.feeder.times_s, vec![9 * 3600, 17 * 3600]);
+        assert!(r.equip.feeder.times_s.is_empty(), "a tank without animals is not fed");
+        r.equip.feeder.times_s = vec![9 * 3600, 17 * 3600];
         let grams = r.equip.feeder.grams;
         for step in 0..8640 {
             run(&mut r, step);

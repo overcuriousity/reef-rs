@@ -61,6 +61,7 @@ extinct_c = { value = 1.0e-12, unit = "mol C", source = "assumption" }
 max_strains = { value = 200, unit = "-", source = "design document, section 6.4" }
 graze_assimilated = { value = 0.3, unit = "share of prey carbon", source = "assumption" }
 graze_refuge = { value = 50.0, unit = "mol prey C per m3 pore water", source = "assumption" }
+graze_crowding = { value = 0.1, unit = "m3 per mol C per day: extra death rate of grazers per unit of their own density", source = "assumption; stands for the predators of grazers, which stage 1 does not have" }
 graze_egested = { value = 0.3, unit = "share of prey carbon", source = "assumption" }
 
 # Kinetics per ability. vmax in mol substrate per C-mol biomass per day; k0, k1 are
@@ -114,6 +115,13 @@ depth = { value = 3, unit = "cells from open water", source = "assumption" }
 # ammonia oxidisers, nitrite oxidisers, consumers, nitrate breathers, diatoms, cyanobacteria, grazers
 c = { value = [0.5, 0.25, 5.0, 5.0, 0.5, 0.2, 0.2], unit = "mol C per m3 pore water", source = "assumption: nitrifiers about twice what the feeder's nitrogen needs in the smallest tank" }
 
+# What the tank holds on day 0 besides plain seawater.
+[start]
+water_po4 = { value = 5.0e-4, unit = "mol/m3", source = "assumption (0.05 mg/L, a typical salt mix)" }
+water_no3 = { value = 0.016, unit = "mol/m3", source = "assumption (1 mg/L, a typical salt mix)" }
+rock_po4 = { value = 0.02, unit = "mol/m3 pore water", source = "assumption: enough to bring a new tank to about 0.2 mg/L as it leaches out" }
+sand_po4 = { value = 0.02, unit = "mol/m3 pore water", source = "assumption, as for rock" }
+
 [light]
 scatter = { value = 0.30, unit = "-", source = "assumption" }
 scatter_reach = { value = 10.0, unit = "cells", source = "assumption" }
@@ -127,6 +135,8 @@ quantum_yield = { value = 0.10, unit = "mol C per mol photons", source = "assump
 photoinhib_beta = { value = 0.02, unit = "relative to the initial slope", source = "assumption, in the form of Platt, Gallegos & Harrison 1980" }
 
 [equipment]
+change_every_days = { value = 7.0, unit = "days between automatic water changes; 0 for none", source = "assumption (common practice)" }
+change_fraction = { value = 0.10, unit = "share of the open water replaced", source = "assumption (common practice)" }
 surface_par = { value = 300.0, unit = "umol photons per m2 per s at full power", source = "assumption" }
 skim_pom = { value = 0.5, unit = "1/day", source = "assumption" }
 skim_dom = { value = 0.05, unit = "1/day", source = "assumption" }

@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{CELL_M, ConfigError, DT_S, WorldConfig};
 use crate::dynamics::{Event, attach_detach_with, enforce_limits, mutate, refresh_active, spread, surface_slots};
-use crate::equipment::{Command, CommandError, Equipment, Feeder, feed, run_devices, validate, water_change};
+use crate::equipment::{
+    Command, CommandError, Equipment, Feeder, WaterChanger, feed, run_devices, validate, water_change,
+};
 use crate::fields::{Field, N_FIELDS, PoreFields, Volumes};
 use crate::flow::{Flow, compute_flow, default_pumps};
 use crate::grid::{CellKind, Grid};
@@ -208,6 +210,12 @@ impl World {
                 *amount = conc * water;
             }
         }
+        // new rock and sand carry phosphate that leaches out over the first weeks
+        for slot in 0..grid.n_porous() {
+            let (x, y) = grid.slot_xy(slot);
+            let po4 = if grid.kind(x, y) == CellKind::Sand { params.start.sand_po4 } else { params.start.rock_po4 };
+            pore.f[Field::Po4 as usize][slot] = po4 * vol.pore_water_m3[slot];
+        }
         let mut reg = seed_registry(grid.n_porous(), vol.pool_m3, &params);
         place_live_rock(&mut reg, &grid, &vol, &params);
         let equip = Equipment::sized_for(&cfg, &grid, &params);
@@ -337,6 +345,9 @@ impl World {
             Command::SetTempTarget { celsius } => self.equip.heater.target_c = celsius,
             Command::SetFeeder { times_s, grams } => self.equip.feeder = Feeder { times_s, grams },
             Command::SetSkimmer { on } => self.equip.skimmer.on = on,
+            Command::SetWaterChanger { every_days, fraction } => {
+                self.equip.changer = WaterChanger { every_days, fraction }
+            }
             Command::WaterChange { fraction } => {
                 let fresh = initial_pool(&self.volumes(), &self.params);
                 water_change(fraction, &mut self.pool, &fresh, &mut self.reg, &mut self.ledger);

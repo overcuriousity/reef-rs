@@ -473,7 +473,13 @@ pub(crate) fn budget_from(
     acc.apply(&P_FROM_PO4, (p_need - p_from_prey - p_from_dom).max(0.0));
 
     // Starvation and baseline mortality return biomass to the water.
-    let lysed = (deficit / RESP.energy_kj + mb.mortality * DT_S / DAY_S * biomass_c).min(biomass_c);
+    // Grazers also die faster the denser they are: their own predators are not modelled.
+    let crowding = if abilities & Ability::Graze.bit() != 0 && env.water_m3 > 0.0 {
+        mb.graze_crowding * biomass_c / env.water_m3
+    } else {
+        0.0
+    };
+    let lysed = (deficit / RESP.energy_kj + (mb.mortality + crowding) * DT_S / DAY_S * biomass_c).min(biomass_c);
     let o = &p.organic;
     for (share, c, n, ph) in [
         (o.lysis_pom, Field::PomC, Field::PomN, Field::PomP),
@@ -877,6 +883,23 @@ mod tests {
         // it takes no more ammonia than its share
         assert!(short.d_field[Field::Tan as usize] >= 0.011 * full.d_field[Field::Tan as usize]);
         assert_balanced(&short, 1e-6);
+    }
+
+    #[test]
+    fn crowded_grazers_die_faster() {
+        let mut e = env_with(&[(Field::O2, 0.2)]);
+        e.water_m3 = 1e-6;
+        let x = expr_for(bit(Graze), 1.0);
+        // the same water, a thousand times the grazers: 0.001 and 1 mol C per m3
+        let sparse = budget(bit(Graze), Pigment::None, &x, 1e-9, &e, 1.0, &p());
+        let dense = budget(bit(Graze), Pigment::None, &x, 1e-6, &e, 1.0, &p());
+        assert!(dense.lysed_c / 1e-6 > 1.2 * sparse.lysed_c / 1e-9);
+        // other strains do not
+        let y = expr_for(bit(AerobicHet), 1.0);
+        let few = budget(bit(AerobicHet), Pigment::None, &y, 1e-9, &e, 1.0, &p());
+        let many = budget(bit(AerobicHet), Pigment::None, &y, 1e-6, &e, 1.0, &p());
+        assert!((many.lysed_c / 1e-6 / (few.lysed_c / 1e-9) - 1.0).abs() < 1e-9);
+        assert_balanced(&dense, 1e-6);
     }
 
     #[test]
