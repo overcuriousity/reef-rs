@@ -187,3 +187,24 @@ fn zero_threads_is_refused_before_the_file_is_read() {
     assert!(stderr(&o).contains("--threads must be at least 1"), "{}", stderr(&o));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn an_event_pending_in_the_input_survives() {
+    let dir = temp_dir("pending");
+    let mut w = calm();
+    w.apply(reef_core::Command::Feed { grams: 0.1 }).unwrap();
+    save(&w, &dir.join("a.reef")).unwrap();
+    reef(&dir, &["migrate", "a.reef", "--settle-days", "1", "--out", "b.reef"]);
+    let mut b = load(&dir.join("b.reef")).unwrap();
+    let texts: Vec<String> = b
+        .drain_events()
+        .into_iter()
+        .filter_map(|e| match e {
+            reef_core::dynamics::Event::Command { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts.len(), 1, "{texts:?}");
+    assert!(texts[0].contains("Feed"), "{texts:?}");
+    std::fs::remove_dir_all(dir).unwrap();
+}

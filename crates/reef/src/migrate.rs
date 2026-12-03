@@ -6,7 +6,8 @@ use reef_core::carbonate::solve;
 use reef_core::config::STEPS_PER_DAY;
 use reef_core::fields::Field;
 use reef_core::save::{self, SaveError};
-use reef_core::{Command, Params, World};
+use reef_core::equipment::WaterChanger;
+use reef_core::{Params, World};
 
 /// Total ammonia over the last two settle days must stay below this, mol/m³.
 const TAN_LIMIT: f64 = 3.0e-3;
@@ -105,13 +106,12 @@ pub fn migrate(input: &Path, out: &Path, opts: MigrateOptions) -> Result<Verdict
 
     // Settle under the fast-forward rules; the key holder's own water changer comes back after.
     let own_changer = world.equip.changer.clone();
-    world.apply(Command::SetWaterChanger { every_days: 7.0, fraction: 0.10 }).map_err(|e| e.to_string())?;
+    // Set directly, not through a command, so no action the key holder never took is recorded.
+    world.equip.changer = WaterChanger { every_days: 7.0, fraction: 0.10 };
     let start = world.inventory();
     let steps = opts.settle_days as u64 * STEPS_PER_DAY;
     let window_from = world.step + steps.saturating_sub(2 * STEPS_PER_DAY);
     let (mut max_tan, mut max_no2) = (0.0f64, 0.0f64);
-    // The settling command is not an action the key holder took; keep it out of the saved events.
-    world.drain_events();
     pool.install(|| {
         for _ in 0..steps {
             world.step();
