@@ -54,7 +54,7 @@ fn a_current_file_migrates_and_settles() {
     save(&w, &dir.join("a.reef")).unwrap();
     let o = reef(&dir, &["migrate", "a.reef", "--settle-days", "3", "--out", "b.reef"]);
     assert_eq!(code(&o), 0, "{}\n{}", stdout(&o), stderr(&o));
-    assert!(stdout(&o).contains("settled"), "{}", stdout(&o));
+    assert!(stdout(&o).contains("settled: the tank recovered under the current rules"), "{}", stdout(&o));
     let b = load(&dir.join("b.reef")).unwrap();
     assert_eq!(b.step, start + 3 * STEPS_PER_DAY);
     std::fs::remove_dir_all(dir).unwrap();
@@ -145,7 +145,45 @@ fn a_tank_that_cannot_settle_says_so() {
     save(&w, &dir.join("a.reef")).unwrap();
     let o = reef(&dir, &["migrate", "a.reef", "--settle-days", "1", "--out", "b.reef"]);
     assert_eq!(code(&o), 2, "{}\n{}", stdout(&o), stderr(&o));
-    assert!(stdout(&o).contains("NOT SETTLED"), "{}", stdout(&o));
+    let text = stdout(&o);
+    assert!(text.contains("NOT SETTLED"), "{text}");
+    assert!(text.contains("note: no strain is alive"), "{text}");
+    assert!(text.contains("note: ammonia reached"), "{text}");
     assert!(dir.join("b.reef").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_ammonia_excess_alone_is_named() {
+    let dir = temp_dir("ammonia");
+    let mut w = calm();
+    let volume = w.grid.n_water() as f64 * w.cfg.cell_m3() * w.volume_factor;
+    w.pool[Field::Tan as usize] += 1.0 * volume;
+    save(&w, &dir.join("a.reef")).unwrap();
+    let o = reef(&dir, &["migrate", "a.reef", "--settle-days", "1", "--out", "b.reef"]);
+    let text = stdout(&o);
+    assert_eq!(code(&o), 2, "{text}\n{}", stderr(&o));
+    assert!(text.contains("note: ammonia reached"), "{text}");
+    assert!(!text.contains("no strain"), "{text}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_output_carries_no_command_the_key_holder_did_not_give() {
+    let dir = temp_dir("events");
+    save(&calm(), &dir.join("a.reef")).unwrap();
+    reef(&dir, &["migrate", "a.reef", "--settle-days", "1", "--out", "b.reef"]);
+    let mut b = load(&dir.join("b.reef")).unwrap();
+    let commands = b.drain_events().into_iter().filter(|e| matches!(e, reef_core::dynamics::Event::Command { .. }));
+    assert_eq!(commands.count(), 0);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn zero_threads_is_refused_before_the_file_is_read() {
+    let dir = temp_dir("threads");
+    let o = reef(&dir, &["migrate", "missing.reef", "--threads", "0", "--out", "b.reef"]);
+    assert_eq!(code(&o), 1);
+    assert!(stderr(&o).contains("--threads must be at least 1"), "{}", stderr(&o));
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -75,6 +75,14 @@ fn load_error(path: &Path, e: SaveError) -> String {
 /// Carries the tank in `input` to the current format and rules, lets it settle, and writes the
 /// result to `out` whether or not it settled. The input file is never changed.
 pub fn migrate(input: &Path, out: &Path, opts: MigrateOptions) -> Result<Verdict, String> {
+    let mut pool = rayon::ThreadPoolBuilder::new();
+    if let Some(n) = opts.threads {
+        if n == 0 {
+            return Err("--threads must be at least 1".into());
+        }
+        pool = pool.num_threads(n);
+    }
+    let pool = pool.build().map_err(|e| format!("cannot start worker threads: {e}"))?;
     if let (Ok(a), Some(name)) = (input.canonicalize(), out.file_name()) {
         let dir = match out.parent() {
             Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
@@ -102,14 +110,8 @@ pub fn migrate(input: &Path, out: &Path, opts: MigrateOptions) -> Result<Verdict
     let steps = opts.settle_days as u64 * STEPS_PER_DAY;
     let window_from = world.step + steps.saturating_sub(2 * STEPS_PER_DAY);
     let (mut max_tan, mut max_no2) = (0.0f64, 0.0f64);
-    let mut pool = rayon::ThreadPoolBuilder::new();
-    if let Some(n) = opts.threads {
-        if n == 0 {
-            return Err("--threads must be at least 1".into());
-        }
-        pool = pool.num_threads(n);
-    }
-    let pool = pool.build().map_err(|e| format!("cannot start worker threads: {e}"))?;
+    // The settling command is not an action the key holder took; keep it out of the saved events.
+    world.drain_events();
     pool.install(|| {
         for _ in 0..steps {
             world.step();
@@ -125,34 +127,42 @@ pub fn migrate(input: &Path, out: &Path, opts: MigrateOptions) -> Result<Verdict
     let finite = world.check_finite();
     let drift = world.drift_since(start);
     let after = readings(&world);
-    let mut settled = true;
-    if let Err(problem) = finite {
-        settled = false;
-        notes.push(format!("not finite: {problem}"));
-    }
-    if !(drift < DRIFT_LIMIT) {
-        settled = false;
-        notes.push(format!("matter drifted by {drift:.3e}"));
-    }
-    if after.strains == 0 {
-        settled = false;
-        notes.push("no strain is alive".into());
-    }
-    if steps == 0 {
-        settled = false;
-        notes.push("no settle days were run".into());
-    }
-    if !(max_tan < TAN_LIMIT) {
-        settled = false;
-        notes.push(format!("ammonia reached {:.2} µmol/L in the last two days", max_tan * 1000.0));
-    }
-    if !(max_no2 < NO2_LIMIT) {
-        settled = false;
-        notes.push(format!("nitrite reached {:.2} µmol/L in the last two days", max_no2 * 1000.0));
-    }
+    let (settled, judged) = judge(finite, drift, after.strains, steps, max_tan, max_no2);
+    notes.extend(judged);
 
     save::save(&world, out).map_err(|e| format!("{}: {e}", out.display()))?;
     Ok(Verdict { from_version, settled, before, after, drift, notes })
+}
+
+/// Whether the tank settled, and the reasons it did not, from what the settling run measured.
+fn judge(
+    finite: Result<(), String>,
+    drift: f64,
+    strains: usize,
+    steps: u64,
+    max_tan: f64,
+    max_no2: f64,
+) -> (bool, Vec<String>) {
+    let mut notes = Vec::new();
+    if let Err(problem) = finite {
+        notes.push(format!("not finite: {problem}"));
+    }
+    if !(drift < DRIFT_LIMIT) {
+        notes.push(format!("matter drifted by {drift:.3e}"));
+    }
+    if strains == 0 {
+        notes.push("no strain is alive".into());
+    }
+    if steps == 0 {
+        notes.push("no settle days were run".into());
+    }
+    if !(max_tan < TAN_LIMIT) {
+        notes.push(format!("ammonia reached {:.2} µmol/L in the last two days", max_tan * 1000.0));
+    }
+    if !(max_no2 < NO2_LIMIT) {
+        notes.push(format!("nitrite reached {:.2} µmol/L in the last two days", max_no2 * 1000.0));
+    }
+    (notes.is_empty(), notes)
 }
 
 /// The verdict as a before/after table, ending with the plain answer.
@@ -174,4 +184,57 @@ pub fn table(v: &Verdict) -> String {
         "NOT SETTLED: the tank is lost or still unsettled\n"
     };
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ok() -> (bool, Vec<String>) {
+        judge(Ok(()), 0.0, 3, 10, 1.0e-3, 1.0e-4)
+    }
+
+    #[test]
+    fn a_quiet_tank_settles() {
+        assert_eq!(ok(), (true, vec![]));
+    }
+
+    #[test]
+    fn drift_over_the_limit_fails() {
+        let (settled, notes) = judge(Ok(()), 1e-6, 3, 10, 1.0e-3, 1.0e-4);
+        assert!(!settled && notes.len() == 1 && notes[0].contains("drifted"), "{notes:?}");
+    }
+
+    #[test]
+    fn nan_readings_fail() {
+        for (drift, tan, no2) in [(f64::NAN, 0.0, 0.0), (0.0, f64::NAN, 0.0), (0.0, 0.0, f64::NAN)] {
+            assert!(!judge(Ok(()), drift, 3, 10, tan, no2).0);
+        }
+        let (settled, notes) = judge(Err("pool".into()), 0.0, 3, 10, 0.0, 0.0);
+        assert!(!settled && notes[0].contains("not finite"), "{notes:?}");
+    }
+
+    #[test]
+    fn nitrite_over_the_limit_names_nitrite_only() {
+        let (settled, notes) = judge(Ok(()), 0.0, 3, 10, 1.0e-3, 2.0e-3);
+        assert!(!settled && notes.len() == 1 && notes[0].contains("nitrite"), "{notes:?}");
+    }
+
+    #[test]
+    fn ammonia_over_the_limit_names_ammonia_only() {
+        let (settled, notes) = judge(Ok(()), 0.0, 3, 10, 5.0e-3, 0.0);
+        assert!(!settled && notes.len() == 1 && notes[0].contains("ammonia"), "{notes:?}");
+    }
+
+    #[test]
+    fn zero_steps_fail() {
+        let (settled, notes) = judge(Ok(()), 0.0, 3, 0, 0.0, 0.0);
+        assert!(!settled && notes.iter().any(|n| n.contains("no settle days")), "{notes:?}");
+    }
+
+    #[test]
+    fn no_strain_fails() {
+        let (settled, notes) = judge(Ok(()), 0.0, 0, 10, 0.0, 0.0);
+        assert!(!settled && notes.iter().any(|n| n.contains("no strain")), "{notes:?}");
+    }
 }
