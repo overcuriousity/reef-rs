@@ -23,7 +23,7 @@ use super::store::Store;
 
 /// Requests waiting for the thread; more are answered `Busy` at once.
 const QUEUE: usize = 64;
-const MAX_FAST_FORWARD_DAYS: u32 = 3650;
+pub const MAX_FAST_FORWARD_DAYS: u32 = 3650;
 /// Least time between frames while catching up or fast forwarding.
 const FRAME_GAP: Duration = Duration::from_millis(500);
 /// Longest wait between looks at the clock.

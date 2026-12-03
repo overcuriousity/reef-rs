@@ -35,6 +35,10 @@ pub struct TestOptions {
     /// The kernel's send buffer for each connection, in bytes; `None` leaves it to the kernel.
     /// Small, it makes a viewer that never reads stall at once.
     pub send_buffer: Option<u32>,
+    /// The access key; `None` leaves the controls off, as a server without a key file.
+    pub key: Option<auth::Key>,
+    /// Seconds between saves of the live file, which also write out the log.
+    pub save_every_s: u32,
 }
 
 impl Default for TestOptions {
@@ -45,6 +49,8 @@ impl Default for TestOptions {
             send_timeout: stream.send_timeout,
             broadcast_capacity: stream.broadcast_capacity,
             send_buffer: None,
+            key: None,
+            save_every_s: 600,
         }
     }
 }
@@ -68,7 +74,15 @@ struct RemoveOnDrop(PathBuf);
 
 impl Drop for RemoveOnDrop {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        // A server dropped without `shutdown` leaves the simulation to save as it stops, which
+        // can put a file into the directory while it is being removed; removing again then
+        // succeeds, and nothing makes the directory itself again.
+        for _ in 0..50 {
+            if std::fs::remove_dir_all(&self.0).is_ok() || !self.0.exists() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 }
 
@@ -81,7 +95,20 @@ impl TestServer {
     /// Stops the web side, then the simulation, and removes the data directory. A server dropped
     /// without this (a test that panicked) still removes its data directory.
     pub async fn shutdown(self) {
-        // the data directory goes with `_dir`, once the simulation has stopped
+        // the data directory goes with the guard, once the simulation has stopped
+        drop(self.stop().await);
+    }
+
+    /// Stops the server as `shutdown` does and returns the tank it saved.
+    pub async fn shutdown_and_load(self) -> World {
+        let data_dir = self.data_dir.clone();
+        let _dir = self.stop().await;
+        let store = Store::open(&data_dir, 10).expect("the data directory is there");
+        store.load_live().expect("the live file loads").0
+    }
+
+    /// Stops the web side, then the simulation; returns the guard of the data directory.
+    async fn stop(self) -> RemoveOnDrop {
         let TestServer { sim, app, stop, web, _dir, .. } = self;
         let _ = stop.send(());
         web.await.expect("the web side ends cleanly");
@@ -102,7 +129,7 @@ impl TestServer {
             }
         };
         tokio::task::spawn_blocking(move || handle.join()).await.expect("the simulation thread ends cleanly");
-        drop(_dir);
+        _dir
     }
 }
 
@@ -121,14 +148,22 @@ pub async fn start_for_test(world: World, opts: TestOptions) -> TestServer {
     // the clock stands at the world's step: nothing is due until it is moved
     let clock = TestClock::new(world.clock.start_unix_s + world.step as i64 * DT_S as i64);
     let hello = Arc::new(wire::encode_hello(&frame::hello(&world, opts.max_viewers)));
-    let sim_opts = SimOptions { threads: 2, catch_up_hours: 48, save_every_s: 600 };
+    let sim_opts = SimOptions { threads: 2, catch_up_hours: 48, save_every_s: opts.save_every_s };
     let sim = Arc::new(sim::spawn(world, store.clone(), clock.clone(), sim_opts));
     // The thread publishes the world again when it starts, before it answers anything: once it
     // has answered, the fan-out begins at that frame and viewers see no step twice.
     let answered = sim.ask(Request::Inspect(Question::Cell { x: 0, y: 0 })).await;
     assert!(matches!(answered, Ok(Ok(_))), "the simulation answers: {answered:?}");
     let stream = StreamOptions { broadcast_capacity: opts.broadcast_capacity, send_timeout: opts.send_timeout };
-    let app = AppState::new(sim.clone(), hello, opts.max_viewers, store.log_dir(), stream);
+    let app = AppState::new(
+        sim.clone(),
+        hello,
+        opts.max_viewers,
+        store.clone(),
+        opts.key.clone(),
+        Arc::new(clock.clone()),
+        stream,
+    );
 
     let socket = tokio::net::TcpSocket::new_v4().expect("a socket can be made");
     if let Some(bytes) = opts.send_buffer {

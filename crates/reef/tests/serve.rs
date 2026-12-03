@@ -1,11 +1,17 @@
-//! The server as viewers see it: the page, the state and the stream.
+//! The server as viewers and the key holder see it: the page, the state, the stream and the
+//! controls.
 
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
+use reef::serve::auth::{self, Key};
+use reef::serve::store::Store;
 use reef::serve::{TestOptions, TestServer, start_for_test};
+use reef_core::config::STEPS_PER_DAY;
 use reef_core::{Params, World, WorldConfig};
-use serde_json::Value;
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;
@@ -283,5 +289,320 @@ async fn state_is_available_without_a_socket() {
     assert!(v["readings"]["ph"].is_number());
     // no pictures come with it
     assert_eq!((v["films"].as_bool(), v["light"].as_bool()), (Some(false), Some(false)));
+    server.shutdown().await;
+}
+
+// ---- the access key and the controls ----
+
+const KEY: &str = "reef-test-key-0123456789abcdef";
+
+fn keyed() -> TestOptions {
+    TestOptions { key: Some(Key::parse(KEY).unwrap()), ..TestOptions::default() }
+}
+
+/// A control request; `key` is sent as a bearer token when given. Returns the status and the
+/// body as JSON (`Null` when it is not JSON).
+async fn control(
+    server: &TestServer,
+    method: &str,
+    path: &str,
+    key: Option<&str>,
+    body: Option<String>,
+) -> (u16, Value) {
+    let client = reqwest::Client::new();
+    let url = format!("http://{}{path}", server.addr);
+    let mut req = match method {
+        "GET" => client.get(url),
+        _ => client.post(url),
+    };
+    if let Some(key) = key {
+        req = req.header("authorization", format!("Bearer {key}"));
+    }
+    if let Some(body) = body {
+        req = req.header("content-type", "application/json").body(body);
+    }
+    let r = req.send().await.expect("the server answers");
+    let status = r.status().as_u16();
+    let text = r.text().await.unwrap();
+    assert!(!text.contains(KEY), "the key is in a response: {text}");
+    (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+}
+
+async fn post(server: &TestServer, path: &str, key: Option<&str>, body: Value) -> (u16, Value) {
+    control(server, "POST", path, key, Some(body.to_string())).await
+}
+
+/// The rows of the measurement log, all days.
+fn log_rows(dir: &Path) -> Vec<Value> {
+    let mut names: Vec<_> = std::fs::read_dir(dir.join("log")).unwrap().flatten().map(|e| e.path()).collect();
+    names.sort();
+    names
+        .iter()
+        .flat_map(|p| std::fs::read_to_string(p).unwrap_or_default().lines().map(String::from).collect::<Vec<_>>())
+        .filter_map(|l| serde_json::from_str(&l).ok())
+        .collect()
+}
+
+/// Waits until `pred` holds for some row of the log.
+async fn wait_for_log(server: &TestServer, pred: impl Fn(&Value) -> bool) -> Value {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        if let Some(row) = log_rows(&server.data_dir).into_iter().find(|r| pred(r)) {
+            return row;
+        }
+        assert!(Instant::now() < deadline, "no such row in the log within {WAIT:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+async fn state(server: &TestServer) -> Value {
+    reqwest::get(format!("http://{}/api/state", server.addr)).await.unwrap().json().await.unwrap()
+}
+
+/// Waits until the tank is at `step`.
+async fn wait_for_step(server: &TestServer, step: u64) {
+    let deadline = Instant::now() + WAIT;
+    while tank_step(server) != step {
+        assert!(Instant::now() < deadline, "the tank stayed at step {}", tank_step(server));
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn controls_need_the_key() {
+    let server = start(keyed()).await;
+    let twin = start(keyed()).await;
+    let feed = json!({ "Feed": { "grams": 0.1 } });
+    let wrong = "reef-test-key-0123456789abcdeX";
+    let refused = [
+        post(&server, "/api/command", None, feed.clone()).await,
+        post(&server, "/api/command", Some(wrong), feed).await,
+        post(&server, "/api/fast-forward", None, json!({ "days": 1 })).await,
+        post(&server, "/api/rollback", Some(""), json!({ "day": 0 })).await,
+        control(&server, "GET", "/api/copies", Some(wrong), None).await,
+    ];
+    for (status, body) in refused {
+        assert_eq!(status, 401, "{body}");
+        assert_eq!(body["error"], "the right access key is needed", "{body}");
+    }
+    // a scheme other than Bearer is no key either; the controls are closed by now
+    let r = reqwest::Client::new()
+        .get(format!("http://{}/api/copies", server.addr))
+        .header("authorization", format!("Basic {KEY}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 429);
+    // nothing reached the tank: it is byte for byte the untouched twin
+    let (a, b) = (server.shutdown_and_load().await, twin.shutdown_and_load().await);
+    assert_eq!(a.step, 0);
+    assert!(a.to_bytes() == b.to_bytes(), "the tank changed");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn without_a_key_file_controls_are_off_but_viewing_works() {
+    let server = start(TestOptions::default()).await;
+    let answers = [
+        post(&server, "/api/command", Some(KEY), json!({ "Feed": { "grams": 0.1 } })).await,
+        post(&server, "/api/fast-forward", Some(KEY), json!({ "days": 1 })).await,
+        post(&server, "/api/rollback", Some(KEY), json!({ "day": 0 })).await,
+        control(&server, "GET", "/api/copies", Some(KEY), None).await,
+        control(&server, "GET", "/api/copies", None, None).await,
+    ];
+    for (status, body) in answers {
+        assert_eq!(status, 401, "{body}");
+        assert_eq!(body["error"], "controls are disabled: no access key is set");
+    }
+    assert_eq!(state(&server).await["t"], "frame");
+    let mut ws = connect(&server).await;
+    assert_eq!(joined(&mut ws).await, 0);
+    server.shutdown().await;
+}
+
+#[test]
+fn a_short_key_is_refused_at_start() {
+    let dir = std::env::temp_dir().join(format!("reef-serve-keys-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // no key file: controls are off, and that is no error
+    assert!(auth::load(None).unwrap().is_none());
+    let short = "a-short-key-0123456789x";
+    std::fs::write(dir.join("short"), format!("{short}\n")).unwrap();
+    let e = auth::load(Some(&dir.join("short"))).unwrap_err();
+    assert!(e.contains("at least 24 characters"), "{e}");
+    assert!(!e.contains(short), "the key is in the error: {e}");
+    // a key file that is named but missing is an error too, not controls off
+    let e = auth::load(Some(&dir.join("missing"))).unwrap_err();
+    assert!(e.contains("cannot read the key file"), "{e}");
+    std::fs::write(dir.join("good"), format!("  {KEY}\n")).unwrap();
+    assert!(auth::load(Some(&dir.join("good"))).unwrap().unwrap().matches(KEY));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn feeding_through_the_api_is_logged() {
+    // saved, and the log written out, every second
+    let server = start(TestOptions { save_every_s: 1, ..keyed() }).await;
+    let (status, body) = post(&server, "/api/command", Some(KEY), json!({ "Feed": { "grams": 0.1 } })).await;
+    assert_eq!(status, 200, "{body}");
+    let step = body["step"].as_u64().expect("the step of the command");
+    assert_eq!(step, 0);
+    // the event is logged with the next step
+    server.clock.advance(10);
+    let row = wait_for_log(&server, |r| {
+        r["kind"] == "event" && r["event"]["Command"]["text"].as_str().is_some_and(|t| t.starts_with("Feed"))
+    })
+    .await;
+    assert_eq!(row["step"], step);
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_absurd_command_is_422_and_changes_nothing() {
+    let server = start(keyed()).await;
+    let twin = start(keyed()).await;
+    let (status, body) = post(&server, "/api/command", Some(KEY), json!({ "Feed": { "grams": 1e9 } })).await;
+    assert_eq!(status, 422, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("must be between"), "{body}");
+    // not a command at all
+    let (status, body) = post(&server, "/api/command", Some(KEY), json!({ "Flood": {} })).await;
+    assert_eq!(status, 400, "{body}");
+    let (status, _) = control(&server, "POST", "/api/command", Some(KEY), Some("{".into())).await;
+    assert_eq!(status, 400);
+    let (a, b) = (server.shutdown_and_load().await, twin.shutdown_and_load().await);
+    assert!(a.to_bytes() == b.to_bytes(), "the tank changed");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wrong_keys_are_throttled() {
+    let server = start(keyed()).await;
+    for i in 0..auth::MAX_WRONG {
+        let (status, _) = control(&server, "GET", "/api/copies", Some(&format!("wrong-key-{i}")), None).await;
+        assert_eq!(status, 401);
+    }
+    // closed for everyone, the right key too
+    let (status, body) = control(&server, "GET", "/api/copies", Some(KEY), None).await;
+    assert_eq!(status, 429, "{body}");
+    let (status, _) = post(&server, "/api/command", Some(KEY), json!({ "Feed": { "grams": 0.1 } })).await;
+    assert_eq!(status, 429);
+    // viewing is not throttled
+    assert_eq!(state(&server).await["t"], "frame");
+    server.clock.advance(61);
+    let (status, body) = control(&server, "GET", "/api/copies", Some(KEY), None).await;
+    assert_eq!(status, 200, "{body}");
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fast_forward_through_the_api() {
+    let server = start(keyed()).await;
+    for days in [0u64, 3651, 1 << 40] {
+        let (status, body) = post(&server, "/api/fast-forward", Some(KEY), json!({ "days": days })).await;
+        assert_eq!(status, 422, "{days}: {body}");
+        assert_eq!(body["error"], "days must be between 1 and 3650");
+    }
+    let start_step = tank_step(&server);
+    let asked = Instant::now();
+    let (status, body) = post(&server, "/api/fast-forward", Some(KEY), json!({ "days": 1 })).await;
+    assert_eq!(status, 202, "{body}");
+    assert_eq!(body, json!({ "days": 1 }));
+    // answered at once, long before a day of steps is done
+    assert!(asked.elapsed() < Duration::from_secs(2), "answered after {:?}", asked.elapsed());
+    let deadline = Instant::now() + Duration::from_secs(300);
+    let mut seen_fast_forward = false;
+    let end = loop {
+        let s = state(&server).await;
+        if s["mode"].get("FastForward").is_some() {
+            seen_fast_forward = true;
+        } else if s["mode"] == "Live" && s["step"].as_u64().unwrap() > start_step {
+            break s;
+        }
+        assert!(Instant::now() < deadline, "the fast forward did not end");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    assert!(seen_fast_forward, "the state never showed the fast forward");
+    assert_eq!(end["step"].as_u64().unwrap(), start_step + STEPS_PER_DAY);
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_fast_forward_is_409() {
+    let server = start(keyed()).await;
+    let (status, _) = post(&server, "/api/fast-forward", Some(KEY), json!({ "days": 30 })).await;
+    assert_eq!(status, 202);
+    let (status, body) = post(&server, "/api/fast-forward", Some(KEY), json!({ "days": 1 })).await;
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(body["error"], "fast forward in progress");
+    // and the other controls wait for it too
+    let (status, _) = post(&server, "/api/command", Some(KEY), json!({ "Feed": { "grams": 0.1 } })).await;
+    assert_eq!(status, 409);
+    let (status, _) = post(&server, "/api/rollback", Some(KEY), json!({ "day": 0 })).await;
+    assert_eq!(status, 409);
+    // the copies are listed meanwhile
+    let (status, _) = control(&server, "GET", "/api/copies", Some(KEY), None).await;
+    assert_eq!(status, 200);
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rollback_through_the_api() {
+    let server = start(keyed()).await;
+    let (status, body) = control(&server, "GET", "/api/copies", Some(KEY), None).await;
+    assert_eq!((status, body), (200, json!([])));
+    // a copy of day 0, as the server makes at midnight
+    Store::open(&server.data_dir, 10).unwrap().save_copy(&small_world()).unwrap();
+    let (status, body) = control(&server, "GET", "/api/copies", Some(KEY), None).await;
+    assert_eq!(status, 200);
+    let copies = body.as_array().unwrap();
+    assert_eq!(copies.len(), 1);
+    assert_eq!(copies[0]["day"], 0);
+    assert!(copies[0]["bytes"].as_u64().unwrap() > 0);
+
+    server.clock.advance(30);
+    wait_for_step(&server, 3).await;
+    let (status, body) = post(&server, "/api/rollback", Some(KEY), json!({ "day": 0 })).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body, json!({ "step": 0 }));
+    wait_for_log(&server, |r| {
+        r["kind"] == "note"
+            && r["text"].as_str().is_some_and(|t| t.starts_with("Rollback { day: 0 }: from step 3 to step 0"))
+    })
+    .await;
+    // a day without a copy
+    let (status, body) = post(&server, "/api/rollback", Some(KEY), json!({ "day": 5 })).await;
+    assert_eq!(status, 422, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("day-000005"), "{body}");
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oversized_bodies_are_413() {
+    let server = start(keyed()).await;
+    // the most a body may be: 16 KiB, here a command padded with spaces
+    let command = json!({ "Feed": { "grams": 0.1 } }).to_string();
+    let fits = format!("{command}{}", " ".repeat(16 * 1024 - command.len()));
+    let (status, body) = control(&server, "POST", "/api/command", Some(KEY), Some(fits.clone())).await;
+    assert_eq!(status, 200, "{body}");
+    let over = format!("{fits} ");
+    let (status, _) = control(&server, "POST", "/api/command", Some(KEY), Some(over.clone())).await;
+    assert_eq!(status, 413);
+    // the limit comes before the key: a stranger cannot make the server read a large body
+    let (status, _) = control(&server, "POST", "/api/command", None, Some(over.clone())).await;
+    assert_eq!(status, 413);
+    // a body of no stated length is cut off at the limit too
+    let mut tcp = TcpStream::connect(server.addr).await.unwrap();
+    let head = format!(
+        "POST /api/command HTTP/1.1\r\nhost: {}\r\nauthorization: Bearer {KEY}\r\ncontent-type: application/json\r\n\
+         transfer-encoding: chunked\r\nconnection: close\r\n\r\n{:x}\r\n",
+        server.addr,
+        over.len()
+    );
+    tcp.write_all(head.as_bytes()).await.unwrap();
+    tcp.write_all(over.as_bytes()).await.unwrap();
+    let _ = tcp.write_all(b"\r\n0\r\n\r\n").await;
+    let mut answer = Vec::new();
+    let _ = timeout(WAIT, tcp.read_to_end(&mut answer)).await.expect("the server answers");
+    let answer = String::from_utf8_lossy(&answer);
+    assert!(answer.starts_with("HTTP/1.1 413"), "{answer}");
     server.shutdown().await;
 }

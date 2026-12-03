@@ -123,15 +123,19 @@ fn keep_params_keeps_them() {
 }
 
 #[test]
-fn the_key_holders_water_changer_is_put_back() {
+fn the_key_holders_water_changer_and_feeder_are_put_back() {
     let dir = temp_dir("changer");
     let mut w = calm();
     w.equip.changer.every_days = 3.0;
     w.equip.changer.fraction = 0.25;
+    w.equip.feeder.times_s = vec![3600];
     let own = w.equip.changer.clone();
+    let own_feeder = w.equip.feeder.clone();
     save(&w, &dir.join("a.reef")).unwrap();
     reef(&dir, &["migrate", "a.reef", "--settle-days", "1", "--out", "b.reef"]);
-    assert_eq!(load(&dir.join("b.reef")).unwrap().equip.changer, own);
+    let b = load(&dir.join("b.reef")).unwrap();
+    assert_eq!(b.equip.changer, own);
+    assert_eq!(b.equip.feeder, own_feeder);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

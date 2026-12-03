@@ -6,8 +6,9 @@ use reef_core::carbonate::solve;
 use reef_core::config::STEPS_PER_DAY;
 use reef_core::fields::Field;
 use reef_core::save::{self, SaveError};
-use reef_core::equipment::WaterChanger;
 use reef_core::{Params, World};
+
+use crate::serve::maintenance;
 
 /// Total ammonia over the last two settle days must stay below this, mol/m³.
 const TAN_LIMIT: f64 = 3.0e-3;
@@ -104,10 +105,10 @@ pub fn migrate(input: &Path, out: &Path, opts: MigrateOptions) -> Result<Verdict
         notes.push("parameters replaced by the current defaults".into());
     }
 
-    // Settle under the fast-forward rules; the key holder's own water changer comes back after.
-    let own_changer = world.equip.changer.clone();
-    // Set directly, not through a command, so no action the key holder never took is recorded.
-    world.equip.changer = WaterChanger { every_days: 7.0, fraction: 0.10 };
+    // Settle under the fast-forward rules; the key holder's own settings come back after.
+    // They are set directly, not through commands, so no action the key holder never took is
+    // recorded.
+    let own = maintenance::fast_forward_rules(&mut world);
     let start = world.inventory();
     let steps = opts.settle_days as u64 * STEPS_PER_DAY;
     let window_from = world.step + steps.saturating_sub(2 * STEPS_PER_DAY);
@@ -122,7 +123,7 @@ pub fn migrate(input: &Path, out: &Path, opts: MigrateOptions) -> Result<Verdict
             }
         }
     });
-    world.equip.changer = own_changer;
+    maintenance::restore(&mut world, own);
 
     let finite = world.check_finite();
     let drift = world.drift_since(start);

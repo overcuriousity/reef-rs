@@ -1,9 +1,14 @@
-//! Routes, the websocket fan-out and the cap on viewers.
+//! Routes, the websocket fan-out, the cap on viewers and the key holder's controls.
 //!
 //! One task watches the simulation's frames, encodes each frame once and hands the messages
 //! to every viewer through a bounded broadcast channel. A viewer that falls behind the
 //! channel, or whose socket does not take a message in time, is closed; nobody else waits
 //! for it, and the simulation never waits for any of this.
+//!
+//! The controls (`/api/command`, `/api/fast-forward`, `/api/rollback`, `/api/copies`) are
+//! checked in this order before a byte of the body is read: a stated body length over
+//! `MAX_BODY` (413), the throttle (429), a configured key (401), the key (401). A body of no
+//! stated length is cut off at `MAX_BODY` while it is read (413).
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -12,16 +17,22 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, Bytes};
-use axum::extract::State;
 use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
-use axum::http::{StatusCode, Uri, header};
+use axum::extract::{DefaultBodyLimit, Request as HttpRequest, State};
+use axum::http::{HeaderMap, StatusCode, Uri, header};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use include_dir::{Dir, include_dir};
+use reef_core::Command;
+use serde::Deserialize;
+use serde_json::{Value, json};
 use tokio::sync::{broadcast, watch};
 
+use super::auth::{Key, Throttle};
 use super::frame::Frame;
-use super::sim::SimHandle;
+use super::sim::{MAX_FAST_FORWARD_DAYS, ReplyError, Request, SimHandle, WallClock};
+use super::store::Store;
 use super::wire;
 
 /// Frames a viewer may fall behind before it is closed.
@@ -32,6 +43,12 @@ pub const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 const RETRY_AFTER_S: &str = "30";
 /// Viewers have nothing to say; what they send is read, limited to this, and ignored.
 const MAX_VIEWER_MESSAGE: usize = 1024;
+/// The largest body a control request may have.
+pub const MAX_BODY: usize = 16 * 1024;
+/// Told to a key holder whose request found the simulation's queue full.
+const BUSY_RETRY_AFTER_S: &str = "1";
+const CONTROLS_OFF: &str = "controls are disabled: no access key is set";
+const WRONG_KEY: &str = "the right access key is needed";
 
 static CLIENT: Dir = include_dir!("$CARGO_MANIFEST_DIR/client");
 
@@ -53,26 +70,51 @@ pub struct AppState {
     /// The hello message, encoded.
     pub hello: Arc<String>,
     pub max_viewers: usize,
+    pub store: Store,
     pub store_log_dir: PathBuf,
     pub stream: Stream,
+    /// The access key; without one the controls are off.
+    pub key: Option<Key>,
+    pub throttle: Arc<Throttle>,
 }
 
 impl AppState {
-    /// Starts the fan-out on the simulation's frames; needs a tokio runtime.
+    /// Starts the fan-out on the simulation's frames; needs a tokio runtime. `clock` is the
+    /// simulation's, for the throttle on wrong keys.
     pub fn new(
         sim: Arc<SimHandle>,
         hello: Arc<String>,
         max_viewers: usize,
-        store_log_dir: PathBuf,
+        store: Store,
+        key: Option<Key>,
+        clock: Arc<dyn WallClock + Sync>,
         opts: StreamOptions,
     ) -> AppState {
         let stream = Stream::start(sim.frames(), opts);
-        AppState { sim, hello, max_viewers, store_log_dir, stream }
+        let store_log_dir = store.log_dir();
+        AppState {
+            sim,
+            hello,
+            max_viewers,
+            store,
+            store_log_dir,
+            stream,
+            key,
+            throttle: Arc::new(Throttle::new(clock)),
+        }
     }
 }
 
 pub fn router(app: AppState) -> Router {
+    let controls = Router::new()
+        .route("/api/command", post(command))
+        .route("/api/fast-forward", post(fast_forward))
+        .route("/api/rollback", post(rollback))
+        .route("/api/copies", get(copies))
+        .route_layer(middleware::from_fn_with_state(app.clone(), authorize))
+        .layer(DefaultBodyLimit::max(MAX_BODY));
     Router::new()
+        .merge(controls)
         .route("/api/state", get(state))
         .route("/stream", get(stream))
         .route("/", get(file))
@@ -313,6 +355,128 @@ async fn send(socket: &mut WebSocket, msg: Message, wait: Duration) -> bool {
     matches!(tokio::time::timeout(wait, socket.send(msg)).await, Ok(Ok(())))
 }
 
+/// A JSON error.
+fn error(status: StatusCode, message: &str) -> Response {
+    (status, axum::Json(json!({ "error": message }))).into_response()
+}
+
+/// The checks every control request passes before its body is read; see the module's notes.
+async fn authorize(State(app): State<AppState>, req: HttpRequest, next: Next) -> Response {
+    let stated = req.headers().get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
+    if stated.is_some_and(|n| n > MAX_BODY as u64) {
+        return error(StatusCode::PAYLOAD_TOO_LARGE, &format!("the body may be at most {MAX_BODY} bytes"));
+    }
+    if let Some(left) = app.throttle.closed_for() {
+        let mut r = error(StatusCode::TOO_MANY_REQUESTS, "too many wrong keys; try again later");
+        r.headers_mut().insert(header::RETRY_AFTER, left.into());
+        return r;
+    }
+    let Some(key) = &app.key else {
+        return error(StatusCode::UNAUTHORIZED, CONTROLS_OFF);
+    };
+    if !presented(req.headers()).is_some_and(|p| key.matches(p)) {
+        app.throttle.wrong_key();
+        return error(StatusCode::UNAUTHORIZED, WRONG_KEY);
+    }
+    next.run(req).await
+}
+
+/// The bearer token of a request, if it has one.
+fn presented(headers: &HeaderMap) -> Option<&str> {
+    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let (scheme, token) = value.split_once(' ')?;
+    scheme.eq_ignore_ascii_case("bearer").then_some(token)
+}
+
+/// The body as `T`; 400 when it is not.
+fn parse<T: for<'de> Deserialize<'de>>(body: &Bytes) -> Result<T, Response> {
+    serde_json::from_slice(body).map_err(|e| error(StatusCode::BAD_REQUEST, &format!("bad request body: {e}")))
+}
+
+/// Asks the simulation and answers with `ok` and its reply, or with the status for the error.
+/// `failed` is the status for `ReplyError::Failed`.
+async fn ask(app: &AppState, request: Request, ok: StatusCode, failed: StatusCode) -> Response {
+    let Ok(reply) = app.sim.ask(request).await else {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "the simulation has stopped");
+    };
+    match reply {
+        Ok(value) => (ok, axum::Json(value)).into_response(),
+        Err(e) => reply_error(&e, failed),
+    }
+}
+
+fn reply_error(e: &ReplyError, failed: StatusCode) -> Response {
+    let status = match e {
+        ReplyError::Busy => {
+            let mut r = error(StatusCode::SERVICE_UNAVAILABLE, "the simulation is busy; try again");
+            r.headers_mut().insert(header::RETRY_AFTER, header::HeaderValue::from_static(BUSY_RETRY_AFTER_S));
+            return r;
+        }
+        ReplyError::NotFound(_) => StatusCode::NOT_FOUND,
+        ReplyError::BadRequest(_) => StatusCode::UNPROCESSABLE_ENTITY,
+        ReplyError::Conflict(_) => StatusCode::CONFLICT,
+        ReplyError::Failed(_) => failed,
+    };
+    error(status, &e.to_string())
+}
+
+/// `POST /api/command`: a `Command`; `{"step": n}`, or 422 with why it was refused.
+async fn command(State(app): State<AppState>, body: Bytes) -> Response {
+    let cmd: Command = match parse(&body) {
+        Ok(cmd) => cmd,
+        Err(r) => return r,
+    };
+    ask(&app, Request::Command(cmd), StatusCode::OK, StatusCode::INTERNAL_SERVER_ERROR).await
+}
+
+#[derive(Deserialize)]
+struct FastForwardBody {
+    days: u64,
+}
+
+/// `POST /api/fast-forward`: `{"days": n}`; 202 `{"days": n}` as soon as it starts. The
+/// simulation answers when it starts, not when it ends; frames show the progress.
+async fn fast_forward(State(app): State<AppState>, body: Bytes) -> Response {
+    let FastForwardBody { days } = match parse(&body) {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    let Some(days) = u32::try_from(days).ok().filter(|d| (1..=MAX_FAST_FORWARD_DAYS).contains(d)) else {
+        let why = format!("days must be between 1 and {MAX_FAST_FORWARD_DAYS}");
+        return error(StatusCode::UNPROCESSABLE_ENTITY, &why);
+    };
+    ask(&app, Request::FastForward { days }, StatusCode::ACCEPTED, StatusCode::INTERNAL_SERVER_ERROR).await
+}
+
+#[derive(Deserialize)]
+struct RollbackBody {
+    day: u64,
+}
+
+/// `POST /api/rollback`: `{"day": n}`; `{"step": n}`, or 422 with the reason, as when there is
+/// no copy of that day.
+async fn rollback(State(app): State<AppState>, body: Bytes) -> Response {
+    let RollbackBody { day } = match parse(&body) {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    // The simulation reports a copy it cannot load as `Failed`; to the key holder that is a
+    // reason not to roll back, not a fault of the server.
+    ask(&app, Request::Rollback { day }, StatusCode::OK, StatusCode::UNPROCESSABLE_ENTITY).await
+}
+
+/// `GET /api/copies`: `[{"day": n, "bytes": n}]`, oldest first, read off the runtime's threads.
+async fn copies(State(app): State<AppState>) -> Response {
+    let store = app.store.clone();
+    match tokio::task::spawn_blocking(move || store.copies()).await {
+        Ok(list) => {
+            let list: Vec<Value> = list.iter().map(|c| json!({ "day": c.day, "bytes": c.bytes })).collect();
+            axum::Json(list).into_response()
+        }
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "listing the copies failed"),
+    }
+}
+
 /// The embedded files of the page.
 async fn file(uri: Uri) -> Response {
     let mut path = uri.path().trim_start_matches('/').to_string();
@@ -513,6 +677,39 @@ mod tests {
         drop(tx);
         assert!(matches!(viewer.recv().await, Err(broadcast::error::RecvError::Closed)));
         assert!(stream.join().is_none());
+    }
+
+    #[test]
+    fn replies_map_to_statuses() {
+        let busy = reply_error(&ReplyError::Busy, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(busy.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(busy.headers()[header::RETRY_AFTER], BUSY_RETRY_AFTER_S);
+        let m = || "why".to_string();
+        let cases = [
+            (ReplyError::NotFound(m()), StatusCode::NOT_FOUND),
+            (ReplyError::BadRequest(m()), StatusCode::UNPROCESSABLE_ENTITY),
+            (ReplyError::Conflict(m()), StatusCode::CONFLICT),
+            (ReplyError::Failed(m()), StatusCode::INTERNAL_SERVER_ERROR),
+        ];
+        for (e, status) in cases {
+            assert_eq!(reply_error(&e, StatusCode::INTERNAL_SERVER_ERROR).status(), status, "{e:?}");
+        }
+        let failed = reply_error(&ReplyError::Failed(m()), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(failed.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[test]
+    fn only_a_bearer_token_is_a_key() {
+        let with = |v: &str| {
+            let mut h = HeaderMap::new();
+            h.insert(header::AUTHORIZATION, v.parse().unwrap());
+            h
+        };
+        assert_eq!(presented(&with("Bearer abc")), Some("abc"));
+        assert_eq!(presented(&with("bearer abc")), Some("abc"));
+        assert_eq!(presented(&with("Basic abc")), None);
+        assert_eq!(presented(&with("abc")), None);
+        assert_eq!(presented(&HeaderMap::new()), None);
     }
 
     #[tokio::test]
