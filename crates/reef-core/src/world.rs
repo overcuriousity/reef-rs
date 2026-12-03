@@ -20,7 +20,7 @@ use crate::metabolism::{Bounds, CellEnv, Rates, bound_from, budget_from, rates};
 use crate::net::{BLOCK, IN_OWN, N_IN, N_OUT, OUT_ATTACH, inputs, own_density_input, shared_inputs};
 use crate::params::Params;
 use crate::pool::{gas_exchange, initial_pool};
-use crate::strain::{Ability, Registry, Strain, pigment_absorption, seed_registry};
+use crate::strain::{Ability, Registry, Strain, pigment_absorption, place_live_rock, seed_registry};
 use crate::transport::{
     diffuse_with, exchange_with, hydrolyse, landing_sites, pore_pairs, settle_with, surface_contacts,
 };
@@ -156,19 +156,16 @@ fn place(
     let mut d_field = [0.0; N_FIELDS];
     let (mut h2o, mut eaten) = (0.0, 0.0);
     for (pr, (r, bound)) in present.iter().zip(rates_buf.iter()) {
-        let (mut scale, mut nutrient_scale) = (1.0f64, 1.0f64);
+        let mut scale = 1.0f64;
         for f in 0..N_FIELDS {
             if bound.energy[f] > 0.0 {
                 scale = scale.min(share[f]);
-            }
-            if bound.nutrient[f] > 0.0 {
-                nutrient_scale = nutrient_scale.min(share[f]);
             }
         }
         if r.prey() > 0.0 {
             scale = scale.min(prey_share);
         }
-        let b = budget_from(r, strains[pr.idx].abilities, pr.bio, &env, scale, nutrient_scale, p);
+        let b = budget_from(r, strains[pr.idx].abilities, pr.bio, &env, scale, &share, p);
         for f in 0..N_FIELDS {
             d_field[f] += b.d_field[f];
         }
@@ -188,7 +185,8 @@ fn place(
 }
 
 impl World {
-    /// A new tank: generated rock and sand, clean saltwater, the seed strains drifting in it.
+    /// A new tank: generated live rock and bare sand, clean saltwater, the seed strains
+    /// drifting in it.
     /// `start_unix_s` is the real time of step 0.
     pub fn create(cfg: WorldConfig, params: Params, start_unix_s: i64) -> Result<World, ConfigError> {
         cfg.validate()?;
@@ -204,7 +202,8 @@ impl World {
                 *amount = conc * water;
             }
         }
-        let reg = seed_registry(grid.n_porous(), vol.pool_m3, &params);
+        let mut reg = seed_registry(grid.n_porous(), vol.pool_m3, &params);
+        place_live_rock(&mut reg, &grid, &vol, &params);
         let equip = Equipment::sized_for(&cfg, &grid, &params);
         let clock = TankClock { start_unix_s, utc_offset_min: 0 };
         let conc = pool.map(|a| a / vol.pool_m3);

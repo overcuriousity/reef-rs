@@ -196,6 +196,13 @@ nearly still. This is a rule of thumb, not a result of three-dimensional flow.
 - **Costs.** Every carried ability costs upkeep whether used or not; running it
   costs more. Growth comes from net energy. These costs are what decide between
   specialists and generalists and need careful grounding.
+- **Nitrogen for growth.** Any strain builds biomass from the nitrogen in its
+  food first, then from ammonia, nitrite, nitrate, and, if it can fix it, N2.
+  Nitrite, nitrate and N2 cost energy. Where one source is short, the others
+  make up for it. Nitrite matters for the nitrite oxidisers: ammonia oxidisers
+  keep ammonia near zero, and nitrite is what the nitrite oxidisers live in.
+  Real ones carry the enzymes for it (Mundinger et al. 2019, Front. Microbiol.
+  10:1325, on Nitrospira moscoviensis).
 - **Mutation.** When a strain grows, a small fraction becomes a new strain with
   perturbed weights; rarely an ability is gained or lost.
 - **Limits.** A cap on living strains (the spike used 200), extinct strains are
@@ -206,7 +213,7 @@ nearly still. This is a rule of thumb, not a result of three-dimensional flow.
   grazers). Seeds must be viable from the first step.
 - **Seeds have abilities but no regulation. (author's call)** A seed's network
   starts flat: it runs each of its abilities at a constant, hand-chosen level
-  and responds to nothing. Any responsiveness found later was evolved, which
+  (0.9 of full strength) and responds to nothing. Any responsiveness found later was evolved, which
   keeps scripted behaviour out. Microbes breed in hours, so the warm-up is
   their hatchery; there is no separate microbe hatchery.
 
@@ -348,9 +355,12 @@ Stage 1 details **(author's calls)**:
 - **The public tank starts at day 0 and cycles live in real time.** In stage 1
   the warm-up program is the tool for checking benchmarks quickly, not the
   release path.
-- **Starting recipe:** dry rock and sand, clean saltwater, the seed strains
+- **Starting recipe:** live rock, dry sand, clean saltwater, the seed strains
   added on day 0, and the timed feeder dropping food into the empty tank as the
-  source of ammonia. This is how a tank is cycled without fish.
+  source of ammonia. Live rock is how most reef keepers start: rock from a
+  running tank with its films in place. Here it is placed by rule: every seed
+  strain sits in the outer cells of the rock at a set density. A start from dry
+  rock stays possible (densities of zero) and takes far longer to cycle.
 - **Deployment:** stage 1 ends with the server running as a single program on
   Linux, with written instructions for putting it behind a web server that
   handles encryption. Hosting it is the owner's step. The number of simultaneous

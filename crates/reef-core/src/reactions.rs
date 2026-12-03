@@ -6,7 +6,7 @@
 //! reaction to run, never what it does.
 //!
 //! Building biomass is written formally with oxygen released (`FIX_C`, `N_FROM_NO3`,
-//! `N_FROM_N2`). The organism pays for that with energy from its own respiration, which
+//! `N_FROM_NO2`, `N_FROM_N2`). The organism pays for that with energy from its own respiration, which
 //! consumes oxygen, so the net of the two is the real overall chemistry.
 
 use crate::fields::Field;
@@ -70,6 +70,10 @@ pub const N_FROM_TAN: Reaction =
 pub const N_FROM_NO3: Reaction =
     Reaction { biomass_n: 1.0, ..reaction("n_from_no3", &[(No3, -1.0), (O2, 2.0), (Alk, 1.0)], -1.0, -400.0) };
 
+/// Nitrite reduced and built into biomass: HNO2 + H2O -> NH3 + 1.5 O2.
+pub const N_FROM_NO2: Reaction =
+    Reaction { biomass_n: 1.0, ..reaction("n_from_no2", &[(No2, -1.0), (O2, 1.5), (Alk, 1.0)], -1.0, -300.0) };
+
 /// Dissolved nitrogen gas fixed into biomass: 0.5 N2 + 1.5 H2O -> NH3 + 0.75 O2.
 pub const N_FROM_N2: Reaction =
     Reaction { biomass_n: 1.0, ..reaction("n_from_n2", &[(N2, -0.5), (O2, 0.75)], -1.5, -720.0) };
@@ -100,6 +104,7 @@ pub const ALL: &[&Reaction] = &[
     &EXUDE,
     &N_FROM_TAN,
     &N_FROM_NO3,
+    &N_FROM_NO2,
     &N_FROM_N2,
     &N_FROM_DOM,
     &P_FROM_PO4,
@@ -141,14 +146,15 @@ mod tests {
 
     #[test]
     fn table_has_fifteen_reactions_and_matches_params() {
-        assert_eq!(ALL.len(), 15);
+        assert_eq!(ALL.len(), 16);
         let p = Params::default_params();
         assert_eq!(N_FROM_NO3.energy_kj, -p.microbe.cost_no3);
+        assert_eq!(N_FROM_NO2.energy_kj, -p.microbe.cost_no2);
         assert_eq!(N_FROM_N2.energy_kj, -p.microbe.cost_nfix);
         let mut names: Vec<&str> = ALL.iter().map(|r| r.name).collect();
         names.sort();
         names.dedup();
-        assert_eq!(names.len(), 15, "reaction names are unique");
+        assert_eq!(names.len(), 16, "reaction names are unique");
     }
 
     #[test]

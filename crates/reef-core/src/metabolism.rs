@@ -14,8 +14,8 @@ use crate::light::N_BANDS;
 use crate::net::{N_OUT, OUT_DORMANT};
 use crate::params::Params;
 use crate::reactions::{
-    AMM_OX, DENIT, EXUDE, FIX_C, MINERALISE_N, MINERALISE_P, N_FROM_DOM, N_FROM_N2, N_FROM_NO3, N_FROM_TAN, NIT_OX,
-    P_FROM_DOM, P_FROM_PO4, RESP, Reaction, TAKE_C,
+    AMM_OX, DENIT, EXUDE, FIX_C, MINERALISE_N, MINERALISE_P, N_FROM_DOM, N_FROM_N2, N_FROM_NO2, N_FROM_NO3, N_FROM_TAN,
+    NIT_OX, P_FROM_DOM, P_FROM_PO4, RESP, Reaction, TAKE_C,
 };
 use crate::strain::{Ability, N_ABILITIES, Pigment, pigment_absorption};
 
@@ -215,6 +215,7 @@ pub(crate) fn bound_from(r: &Rates, abilities: u8, env: &CellEnv, p: &Params) ->
     let n_ext = (max_growth * BIOMASS_N_PER_C - (r.u_o + r.u_n) * rn - not_egested * BIOMASS_N_PER_C).max(0.0);
     let p_ext = (max_growth * BIOMASS_P_PER_C - (r.u_o + r.u_n) * rp - not_egested * BIOMASS_P_PER_C).max(0.0);
     nutrient[Field::Tan as usize] = n_ext * monod(env.conc[Field::Tan as usize], mb.k_tan_assim);
+    nutrient[Field::No2 as usize] = n_ext * monod(env.conc[Field::No2 as usize], mb.k_no2_assim);
     nutrient[Field::No3 as usize] = n_ext * monod(env.conc[Field::No3 as usize], mb.k_no3_assim);
     nutrient[Field::N2 as usize] = 0.5 * n_ext.min(r.nfix_cap);
     nutrient[Field::Po4 as usize] = p_ext * monod(env.conc[Field::Po4 as usize], mb.k_po4);
@@ -284,19 +285,20 @@ pub fn budget(
         return Budget::default();
     }
     let r = rates(abilities, &pigment_absorption(pigment, p), expr, biomass_c, env, p);
-    budget_from(&r, abilities, biomass_c, env, scale, scale, p)
+    budget_from(&r, abilities, biomass_c, env, scale, &[scale; N_FIELDS], p)
 }
 
 /// The budget of `budget`, from rates that are already known. `scale` is the share of its
-/// uptake the strain gets, `nutrient_scale` the share of the nutrients it would take from
-/// the water to grow; a scarce nutrient slows growth without stopping the strain from feeding.
+/// uptake the strain gets. `nutrient_share` is, per field, the share it gets of what it
+/// would take from the water to grow; a scarce nutrient slows growth without stopping the
+/// strain from feeding, and a scarce source of nitrogen is made up from the others.
 pub(crate) fn budget_from(
     r: &Rates,
     abilities: u8,
     biomass_c: f64,
     env: &CellEnv,
     scale: f64,
-    nutrient_scale: f64,
+    nutrient_share: &[f64; N_FIELDS],
     p: &Params,
 ) -> Budget {
     let mb = &p.microbe;
@@ -346,11 +348,13 @@ pub(crate) fn budget_from(
     let p_prey = (u_g - prey_egested) * BIOMASS_P_PER_C;
 
     // How the rest of the nitrogen would be sourced, and how limiting the nutrients are.
+    let got = |f: Field| nutrient_share[f as usize].clamp(0.0, 1.0);
     let m_tan = monod(env.conc[Field::Tan as usize], mb.k_tan_assim);
+    let m_no2 = monod(env.conc[Field::No2 as usize], mb.k_no2_assim);
     let m_no3 = monod(env.conc[Field::No3 as usize], mb.k_no3_assim);
     let m_po4 = monod(env.conc[Field::Po4 as usize], mb.k_po4);
     let (mut g_org, mut g_auto) = (0.0, 0.0);
-    let (mut w_tan, mut w_no3, mut w_n2, mut external) = (0.0, 0.0, 0.0, 0.0);
+    let (mut w_tan, mut w_no2, mut w_no3, mut w_n2, mut external) = (0.0, 0.0, 0.0, 0.0, 0.0);
     let mut cost_org = mb.cost_het;
     if deficit == 0.0 {
         let (g0_org, g0_auto) =
@@ -360,21 +364,24 @@ pub(crate) fn budget_from(
             let (n_need, p_need) = (g0 * BIOMASS_N_PER_C, g0 * BIOMASS_P_PER_C);
             let h_n = ((n_dom_cap + n_prey) / n_need).min(1.0);
             let h_p = ((p_dom_cap + p_prey) / p_need).min(1.0);
-            let still_missing = n_need * (1.0 - h_n) * (1.0 - m_tan) * (1.0 - m_no3);
+            let still_missing = n_need * (1.0 - h_n) * (1.0 - m_tan) * (1.0 - m_no2) * (1.0 - m_no3);
             let z = if abilities & Ability::NFix.bit() != 0 && still_missing > 0.0 {
                 (nfix_cap / still_missing).min(1.0)
             } else {
                 0.0
             };
-            w_tan = m_tan;
-            w_no3 = (1.0 - m_tan) * m_no3;
-            w_n2 = (1.0 - m_tan) * (1.0 - m_no3) * z;
-            external = w_tan + w_no3 + w_n2;
+            // Ammonia first, then nitrite, then nitrate, then N2; each as far as the strain
+            // gets its share of it.
+            w_tan = m_tan * got(Field::Tan);
+            w_no2 = (1.0 - m_tan) * m_no2 * got(Field::No2);
+            w_no3 = (1.0 - m_tan) * (1.0 - m_no2) * m_no3 * got(Field::No3);
+            w_n2 = (1.0 - m_tan) * (1.0 - m_no2) * (1.0 - m_no3) * z * got(Field::N2);
+            external = w_tan + w_no2 + w_no3 + w_n2;
             let l_n = h_n + (1.0 - h_n) * external;
-            let l_p = h_p + (1.0 - h_p) * m_po4;
-            // Nitrate and N2 cost energy per nitrogen, which makes each carbon dearer.
+            let l_p = h_p + (1.0 - h_p) * m_po4 * got(Field::Po4);
+            // Nitrite, nitrate and N2 cost energy per nitrogen, which makes each carbon dearer.
             let extra = if l_n > 0.0 {
-                BIOMASS_N_PER_C * (1.0 - h_n) * (w_no3 * mb.cost_no3 + w_n2 * mb.cost_nfix) / l_n
+                BIOMASS_N_PER_C * (1.0 - h_n) * (w_no2 * mb.cost_no2 + w_no3 * mb.cost_no3 + w_n2 * mb.cost_nfix) / l_n
             } else {
                 0.0
             };
@@ -388,7 +395,7 @@ pub(crate) fn budget_from(
                 can_auto,
             );
             // The tiny margin keeps rounding from asking for more nutrient than there is.
-            let limit = l_n.min(l_p) * nutrient_scale.clamp(0.0, 1.0) * (1.0 - 1e-12);
+            let limit = l_n.min(l_p) * (1.0 - 1e-12);
             g_org = ge_org * limit;
             g_auto = ge_auto * limit;
         }
@@ -442,6 +449,7 @@ pub(crate) fn budget_from(
     if n_rest > 0.0 {
         if external > 0.0 {
             acc.apply(&N_FROM_TAN, n_rest * w_tan / external);
+            acc.apply(&N_FROM_NO2, n_rest * w_no2 / external);
             acc.apply(&N_FROM_NO3, n_rest * w_no3 / external);
             acc.apply(&N_FROM_N2, n_rest * w_n2 / external);
         } else {
@@ -814,11 +822,45 @@ mod tests {
         let e = env_with(&[(Field::DomLC, 0.1), (Field::O2, 0.2), (Field::Tan, 0.05), (Field::Po4, 0.01)]);
         let x = expr_for(bit(AerobicHet), 1.0);
         let r = rates(bit(AerobicHet), &[0.0; N_BANDS], &x, 1e-6, &e, &p());
-        let full = budget_from(&r, bit(AerobicHet), 1e-6, &e, 1.0, 1.0, &p());
-        let short = budget_from(&r, bit(AerobicHet), 1e-6, &e, 1.0, 0.25, &p());
+        let full = budget_from(&r, bit(AerobicHet), 1e-6, &e, 1.0, &[1.0; N_FIELDS], &p());
+        let short = budget_from(&r, bit(AerobicHet), 1e-6, &e, 1.0, &[0.25; N_FIELDS], &p());
         assert!((short.new_c / full.new_c - 0.25).abs() < 1e-9, "growth follows the nutrient share");
         assert!((short.d_field[Field::Tan as usize] / full.d_field[Field::Tan as usize] - 0.25).abs() < 1e-9);
         assert!(short.d_field[Field::O2 as usize] < 0.0, "it still breathes to stay alive");
+        assert_balanced(&short, 1e-6);
+    }
+
+    #[test]
+    fn nitrite_oxidiser_builds_from_nitrite_when_there_is_no_ammonia() {
+        let e = env_with(&[(Field::No2, 0.05), (Field::O2, 0.2), (Field::Dic, 2.0), (Field::Po4, 0.01)]);
+        let b = budget(bit(NitOx), Pigment::None, &expr_for(bit(NitOx), 1.0), 1e-6, &e, 1.0, &p());
+        assert!(b.new_c > 0.0, "it grows");
+        assert_eq!(b.d_field[Field::Tan as usize], 0.0);
+        // more nitrite goes than comes out as nitrate: the difference is in the biomass
+        let built_in = -b.d_field[Field::No2 as usize] - b.d_field[Field::No3 as usize];
+        assert!((built_in / (b.new_c * BIOMASS_N_PER_C) - 1.0).abs() < 1e-6);
+        assert_balanced(&b, 1e-6);
+    }
+
+    #[test]
+    fn a_scarce_nitrogen_source_is_made_up_from_another() {
+        let e = env_with(&[
+            (Field::DomLC, 0.1),
+            (Field::O2, 0.2),
+            (Field::Tan, 0.0005),
+            (Field::No3, 0.05),
+            (Field::Po4, 0.01),
+        ]);
+        let x = expr_for(bit(AerobicHet), 1.0);
+        let r = rates(bit(AerobicHet), &[0.0; N_BANDS], &x, 1e-6, &e, &p());
+        let full = budget_from(&r, bit(AerobicHet), 1e-6, &e, 1.0, &[1.0; N_FIELDS], &p());
+        let mut share = [1.0; N_FIELDS];
+        share[Field::Tan as usize] = 0.01;
+        let short = budget_from(&r, bit(AerobicHet), 1e-6, &e, 1.0, &share, &p());
+        assert!(short.new_c > 0.45 * full.new_c, "nitrate carries most of the growth");
+        assert!(short.new_c < full.new_c);
+        // it takes no more ammonia than its share
+        assert!(short.d_field[Field::Tan as usize] >= 0.011 * full.d_field[Field::Tan as usize]);
         assert_balanced(&short, 1e-6);
     }
 

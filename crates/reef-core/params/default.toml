@@ -39,11 +39,13 @@ dormant_maint = { value = 0.10, unit = "of maintenance", source = "assumption" }
 cost_het = { value = 432.0, unit = "kJ per C-mol biomass", source = "Heijnen & van Dijken 1992, Biotechnol. Bioeng. 39:833, dissipation correlation for a 2-carbon substrate of degree of reduction 4 (correlation recalled; paper not reachable on 2026-12-02, unverified)" }
 cost_auto = { value = 3500.0, unit = "kJ per C-mol biomass", source = "Heijnen & van Dijken 1992, autotrophs with reversed electron transport (value recalled; paper not reachable on 2026-12-02, unverified)" }
 cost_no3 = { value = 400.0, unit = "kJ per mol N", source = "assumption (349 thermodynamic + overhead)" }
+cost_no2 = { value = 300.0, unit = "kJ per mol N", source = "assumption (three quarters of cost_no3: 6 of the 8 electrons)" }
 cost_nfix = { value = 720.0, unit = "kJ per mol N", source = "assumption (317 thermodynamic + 16 ATP per N2)" }
 mortality = { value = 0.05, unit = "1/day", source = "assumption" }
 b_max = { value = 500.0, unit = "mol C per m3 pore water", source = "assumption" }
 k_tan_assim = { value = 5.0e-4, unit = "mol/m3", source = "assumption" }
 k_no3_assim = { value = 1.0e-3, unit = "mol/m3", source = "assumption" }
+k_no2_assim = { value = 1.0e-3, unit = "mol/m3", source = "assumption (as for nitrate)" }
 k_po4 = { value = 1.0e-4, unit = "mol/m3", source = "assumption" }
 k_attach = { value = 1.0, unit = "m/day (settling velocity onto surfaces)", source = "assumption" }
 k_detach = { value = 0.2, unit = "1/day", source = "assumption" }
@@ -104,6 +106,12 @@ vmax = { value = 5.0, unit = "mol prey C per C-mol per day", source = "assumptio
 k0 = { value = 1.0, unit = "mol prey C per m3 pore water", source = "assumption" }
 k1 = { value = 0.0, unit = "-", source = "unused" }
 ki_o2 = { value = 0.0, unit = "mol/m3", source = "unused" }
+
+# Live rock: what the rock carries on day 0. Set every density to 0 for dry rock.
+[live_rock]
+depth = { value = 3, unit = "cells from open water", source = "assumption" }
+# ammonia oxidisers, nitrite oxidisers, consumers, nitrate breathers, diatoms, cyanobacteria, grazers
+c = { value = [0.5, 0.25, 5.0, 5.0, 0.5, 0.2, 0.2], unit = "mol C per m3 pore water", source = "assumption: nitrifiers about twice what the feeder's nitrogen needs in the smallest tank" }
 
 [light]
 scatter = { value = 0.30, unit = "-", source = "assumption" }

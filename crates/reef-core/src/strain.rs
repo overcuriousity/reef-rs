@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::fields::Volumes;
+use crate::grid::{CellKind, Grid};
 use crate::light::{N_BANDS, band_centre_nm};
 use crate::net::{BLOCK, N_OUT, Net, OUT_ATTACH, OUT_DORMANT};
 use crate::params::Params;
@@ -121,6 +123,10 @@ pub struct Registry {
     pub ancestors: Vec<LineageRecord>,
 }
 
+/// How strongly a seed runs each of its abilities. Close to full strength, but far enough
+/// from it that a mutation can still move the level either way.
+pub const SEED_LEVEL: f32 = 0.9;
+
 /// The seven seed strains, modelled on real groups, drifting in the open water.
 ///
 /// They carry abilities but no regulation: each runs its abilities at a constant level, so
@@ -144,7 +150,7 @@ pub fn seed_registry(n_porous: usize, pool_m3: f64, p: &Params) -> Registry {
             let mut levels = [0.02f32; N_OUT];
             let mut bits = 0u8;
             for a in abilities.iter() {
-                levels[*a as usize] = 0.5;
+                levels[*a as usize] = SEED_LEVEL;
                 bits |= a.bit();
             }
             levels[OUT_ATTACH] = *attach;
@@ -167,6 +173,52 @@ pub fn seed_registry(n_porous: usize, pool_m3: f64, p: &Params) -> Registry {
         .map(|s| LineageRecord { id: s.id, parent: None, born_step: 0, abilities: s.abilities })
         .collect();
     Registry { next_id: strains.len() as u32, strains, ancestors }
+}
+
+/// Live rock: rock that comes out of a running tank with its films in place. Every seed
+/// strain is put into the rock within `live_rock.depth` cells of open water, at the density
+/// the parameters give for it. Sand starts bare. Densities of zero give dry rock.
+pub fn place_live_rock(reg: &mut Registry, grid: &Grid, vol: &Volumes, p: &Params) {
+    let lr = &p.live_rock;
+    // steps from open water, through rock only
+    let mut depth = vec![usize::MAX; grid.n_porous()];
+    let mut queue = std::collections::VecDeque::new();
+    let is_rock = |slot: usize| {
+        let (x, y) = grid.slot_xy(slot);
+        grid.kind(x, y) == CellKind::Rock
+    };
+    for slot in 0..grid.n_porous() {
+        if is_rock(slot) && grid.water_faces(slot) > 0 {
+            depth[slot] = 1;
+            queue.push_back(slot);
+        }
+    }
+    while let Some(slot) = queue.pop_front() {
+        if depth[slot] >= lr.depth {
+            continue;
+        }
+        let (x, y) = grid.slot_xy(slot);
+        for (nx, ny) in grid.neighbours(x, y) {
+            if let Some(n) = grid.slot(nx, ny)
+                && is_rock(n)
+                && depth[n] == usize::MAX
+            {
+                depth[n] = depth[slot] + 1;
+                queue.push_back(n);
+            }
+        }
+    }
+    for (strain, density) in reg.strains.iter_mut().zip(&lr.c) {
+        if *density <= 0.0 {
+            continue;
+        }
+        for slot in 0..grid.n_porous() {
+            if depth[slot] != usize::MAX {
+                strain.pore_c[slot] = density * vol.pore_water_m3[slot];
+                strain.active[slot / BLOCK] = true;
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -209,12 +261,52 @@ mod tests {
         let r = seed_registry(10, 0.3, &p);
         let x = [3.0f32; crate::net::N_IN];
         let out: [f32; N_OUT] = r.strains[3].net.eval(&x);
-        assert!((out[Ability::AerobicHet as usize] - 0.5).abs() < 1e-6);
-        assert!((out[Ability::Denit as usize] - 0.5).abs() < 1e-6);
+        assert!((out[Ability::AerobicHet as usize] - SEED_LEVEL).abs() < 1e-6);
+        assert!((out[Ability::Denit as usize] - SEED_LEVEL).abs() < 1e-6);
         assert!((out[OUT_ATTACH] - 0.8).abs() < 1e-6);
         assert!((out[OUT_DORMANT] - 0.02).abs() < 1e-6);
         let free = r.strains[2].net.eval(&x); // consumers drift more than they settle
         assert!((free[OUT_ATTACH] - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn live_rock_carries_every_seed_near_its_surface_only() {
+        let cfg = crate::config::WorldConfig { length_cells: 150, depth_m: 0.3, seed: 11 };
+        let g = crate::layout::generate_layout(&cfg);
+        let p = Params::default_params();
+        let vol = Volumes::new(&cfg, &g, &p, 1.0);
+        let mut r = seed_registry(g.n_porous(), vol.pool_m3, &p);
+        place_live_rock(&mut r, &g, &vol, &p);
+        for (s, density) in r.strains.iter().zip(&p.live_rock.c) {
+            let mut filled = 0;
+            for slot in 0..g.n_porous() {
+                let (x, y) = g.slot_xy(slot);
+                let here = s.pore_c[slot];
+                if g.kind(x, y) == CellKind::Sand {
+                    assert_eq!(here, 0.0, "sand starts bare");
+                } else if g.water_faces(slot) > 0 {
+                    assert!((here - density * vol.pore_water_m3[slot]).abs() < 1e-18);
+                }
+                if here > 0.0 {
+                    filled += 1;
+                    assert!(s.active[slot / BLOCK]);
+                }
+            }
+            let rock = (0..g.n_porous()).filter(|s| g.kind(g.slot_xy(*s).0, g.slot_xy(*s).1) == CellKind::Rock).count();
+            assert!(filled > 0 && filled < rock, "{filled} of {rock} rock cells filled");
+        }
+    }
+
+    #[test]
+    fn dry_rock_when_the_densities_are_zero() {
+        let cfg = crate::config::WorldConfig { length_cells: 150, depth_m: 0.3, seed: 11 };
+        let g = crate::layout::generate_layout(&cfg);
+        let mut p = Params::default_params();
+        p.live_rock.c = [0.0; 7];
+        let vol = Volumes::new(&cfg, &g, &p, 1.0);
+        let mut r = seed_registry(g.n_porous(), vol.pool_m3, &p);
+        place_live_rock(&mut r, &g, &vol, &p);
+        assert!(r.strains.iter().all(|s| s.pore_c.iter().all(|c| *c == 0.0)));
     }
 
     #[test]

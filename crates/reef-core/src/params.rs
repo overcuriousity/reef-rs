@@ -12,6 +12,7 @@ pub struct Params {
     pub physics: Physics,
     pub organic: Organic,
     pub microbe: Microbe,
+    pub live_rock: LiveRock,
     pub light: LightParams,
     pub equipment: EquipmentParams,
 }
@@ -85,11 +86,13 @@ pub struct Microbe {
     pub cost_het: f64,
     pub cost_auto: f64,
     pub cost_no3: f64,
+    pub cost_no2: f64,
     pub cost_nfix: f64,
     pub mortality: f64,
     pub b_max: f64,
     pub k_tan_assim: f64,
     pub k_no3_assim: f64,
+    pub k_no2_assim: f64,
     pub k_po4: f64,
     pub k_attach: f64,
     pub k_detach: f64,
@@ -106,6 +109,16 @@ pub struct Microbe {
     pub graze_assimilated: f64,
     pub graze_egested: f64,
     kin: Kinetics,
+}
+
+/// What live rock carries when the tank is set up.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LiveRock {
+    /// How many cells deep into the rock the films reach.
+    pub depth: usize,
+    /// Biomass of each seed strain, in the order of `strain::seed_registry`.
+    pub c: [f64; 7],
 }
 
 impl Microbe {

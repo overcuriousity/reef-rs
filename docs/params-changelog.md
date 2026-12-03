@@ -46,3 +46,15 @@ includes all maximum rates of the abilities, the cost of carrying and running an
   pump-to-drain current. Reason: with only a pump and a drain the water stood still at
   more than half of the rock and sand surface, oxygen could not reach the films, and the
   60-day cycle gate failed (docs/gates-stage1.md).
+- 2026-12-03: `microbe.cost_no2` (300 kJ per mol N) and `microbe.k_no2_assim`
+  (1e-3 mol/m3) added: any strain can build biomass from nitrite. Reason: nitrite
+  oxidisers could only build from ammonia or nitrate. Ammonia is held near zero by the
+  ammonia oxidisers and nitrate does not exist until nitrite oxidisers make it, so they
+  could not grow and the cycle gate failed.
+- 2026-12-03: `[live_rock]` added (`depth` 3 cells, `c` per seed strain). The tank starts
+  with films already in the rock. Reason: owner's decision; seeds of 1e-6 mol C per m3
+  drifting in the water needed weeks to reach a working population, and nitrite oxidisers
+  died out before nitrite appeared.
+- 2026-12-03: seed strains run their abilities at 0.9 instead of 0.5 (a constant in
+  `strain.rs`, not a parameter). Reason: at 0.5 they paid full upkeep for half the
+  turnover and ammonia oxidisers grew at under 0.4 per day.
