@@ -1,0 +1,151 @@
+//! `reef migrate`, driven the way a person would drive it.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use reef_core::config::STEPS_PER_DAY;
+use reef_core::fields::Field;
+use reef_core::{Params, World, WorldConfig, load, save};
+
+fn reef(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_reef")).current_dir(dir).args(args).output().expect("the program starts")
+}
+
+fn stdout(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+fn stderr(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+fn temp_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("reef-migrate-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn fresh() -> World {
+    World::create(WorldConfig { length_cells: 150, depth_m: 0.3, seed: 7 }, Params::default_params(), 0).unwrap()
+}
+
+/// A tank that is run in: a fresh tank is not, so the ammonia, nitrite and dead material it
+/// starts with are removed, in the water and in the pores.
+fn calm() -> World {
+    let mut w = fresh();
+    use Field::*;
+    for f in [Tan, No2, DomLC, DomLN, DomLP, DomRC, DomRN, DomRP, PomC, PomN, PomP] {
+        w.pool[f as usize] = 0.0;
+        w.pore.f[f as usize].fill(0.0);
+    }
+    w
+}
+
+fn code(o: &Output) -> i32 {
+    o.status.code().expect("exit code")
+}
+
+#[test]
+fn a_current_file_migrates_and_settles() {
+    let dir = temp_dir("settles");
+    let w = calm();
+    let start = w.step;
+    save(&w, &dir.join("a.reef")).unwrap();
+    let o = reef(&dir, &["migrate", "a.reef", "--settle-days", "3", "--out", "b.reef"]);
+    assert_eq!(code(&o), 0, "{}\n{}", stdout(&o), stderr(&o));
+    assert!(stdout(&o).contains("settled"), "{}", stdout(&o));
+    let b = load(&dir.join("b.reef")).unwrap();
+    assert_eq!(b.step, start + 3 * STEPS_PER_DAY);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_input_file_is_never_changed() {
+    let dir = temp_dir("input");
+    save(&calm(), &dir.join("a.reef")).unwrap();
+    let before = std::fs::read(dir.join("a.reef")).unwrap();
+    reef(&dir, &["migrate", "a.reef", "--settle-days", "1", "--out", "b.reef"]);
+    assert_eq!(std::fs::read(dir.join("a.reef")).unwrap(), before);
+    let o = reef(&dir, &["migrate", "a.reef", "--settle-days", "1", "--out", "a.reef"]);
+    assert_eq!(code(&o), 1);
+    assert_eq!(std::fs::read(dir.join("a.reef")).unwrap(), before);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn with_version(dir: &Path, version: u32) {
+    save(&fresh(), &dir.join("a.reef")).unwrap();
+    let mut bytes = std::fs::read(dir.join("a.reef")).unwrap();
+    bytes[8..12].copy_from_slice(&version.to_le_bytes());
+    std::fs::write(dir.join("v.reef"), bytes).unwrap();
+}
+
+#[test]
+fn a_newer_format_is_refused() {
+    let dir = temp_dir("newer");
+    let newer = save::VERSION + 1;
+    with_version(&dir, newer);
+    let o = reef(&dir, &["migrate", "v.reef", "--settle-days", "1", "--out", "b.reef"]);
+    assert_eq!(code(&o), 1);
+    let message = stderr(&o);
+    assert!(message.contains(&newer.to_string()) && message.contains(&save::VERSION.to_string()), "{message}");
+    assert!(!dir.join("b.reef").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_older_format_without_a_step_is_refused() {
+    let dir = temp_dir("older");
+    with_version(&dir, 1);
+    let o = reef(&dir, &["migrate", "v.reef", "--settle-days", "1", "--out", "b.reef"]);
+    assert_eq!(code(&o), 1);
+    assert!(stderr(&o).contains("no upgrade from format 1"), "{}", stderr(&o));
+    assert!(!dir.join("b.reef").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn keep_params_keeps_them() {
+    let dir = temp_dir("params");
+    let mut w = calm();
+    let mut p = Params::default_params();
+    p.physics.surface_rock = 7.0;
+    w.replace_params(p);
+    save(&w, &dir.join("a.reef")).unwrap();
+    let o = reef(&dir, &["migrate", "a.reef", "--settle-days", "1", "--keep-params", "--out", "kept.reef"]);
+    assert!(o.status.code().is_some_and(|c| c == 0 || c == 2), "{}", stderr(&o));
+    assert_eq!(load(&dir.join("kept.reef")).unwrap().params.physics.surface_rock, 7.0);
+    let o = reef(&dir, &["migrate", "a.reef", "--settle-days", "1", "--out", "reset.reef"]);
+    assert!(o.status.code().is_some_and(|c| c == 0 || c == 2), "{}", stderr(&o));
+    let reset = load(&dir.join("reset.reef")).unwrap();
+    assert_eq!(reset.params.physics.surface_rock, Params::default_params().physics.surface_rock);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_key_holders_water_changer_is_put_back() {
+    let dir = temp_dir("changer");
+    let mut w = calm();
+    w.equip.changer.every_days = 3.0;
+    w.equip.changer.fraction = 0.25;
+    let own = w.equip.changer.clone();
+    save(&w, &dir.join("a.reef")).unwrap();
+    reef(&dir, &["migrate", "a.reef", "--settle-days", "1", "--out", "b.reef"]);
+    assert_eq!(load(&dir.join("b.reef")).unwrap().equip.changer, own);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_tank_that_cannot_settle_says_so() {
+    let dir = temp_dir("lost");
+    let mut w = calm();
+    w.reg.strains.clear();
+    let volume = w.grid.n_water() as f64 * w.cfg.cell_m3() * w.volume_factor;
+    w.pool[Field::Tan as usize] += 1.0 * volume;
+    save(&w, &dir.join("a.reef")).unwrap();
+    let o = reef(&dir, &["migrate", "a.reef", "--settle-days", "1", "--out", "b.reef"]);
+    assert_eq!(code(&o), 2, "{}\n{}", stdout(&o), stderr(&o));
+    assert!(stdout(&o).contains("NOT SETTLED"), "{}", stdout(&o));
+    assert!(dir.join("b.reef").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -73,8 +73,24 @@ pub fn save(world: &World, path: &Path) -> Result<(), SaveError> {
     })
 }
 
+/// One step of the upgrade chain: rewrites the payload of the given format into the next one.
+pub type Upgrade = fn(&[u8]) -> Result<Vec<u8>, SaveError>;
+
+/// Upgrades from older formats: the format each applies to, and the function. Empty: there is
+/// no way to carry a format 1 file over.
+pub const UPGRADES: &[(u32, Upgrade)] = &[];
+
 /// Reads a world from `path`, or says why it cannot be trusted.
 pub fn load(path: &Path) -> Result<World, SaveError> {
+    load_any(path).map(|(w, _)| w)
+}
+
+/// Reads a world of the current or an older format; returns it with the format it was read from.
+pub fn load_any(path: &Path) -> Result<(World, u32), SaveError> {
+    load_with(path, UPGRADES)
+}
+
+fn load_with(path: &Path, upgrades: &[(u32, Upgrade)]) -> Result<(World, u32), SaveError> {
     let bytes = std::fs::read(path)?;
     if bytes.len() < MAGIC.len() {
         return Err(if MAGIC.starts_with(&bytes) { SaveError::Corrupt } else { SaveError::BadMagic });
@@ -85,9 +101,9 @@ pub fn load(path: &Path) -> Result<World, SaveError> {
     if bytes.len() < HEADER_LEN {
         return Err(SaveError::Corrupt);
     }
-    let version = u32::from_le_bytes(bytes[8..12].try_into().expect("four bytes"));
-    if version != VERSION {
-        return Err(SaveError::UnsupportedVersion(version));
+    let from = u32::from_le_bytes(bytes[8..12].try_into().expect("four bytes"));
+    if from > VERSION {
+        return Err(SaveError::UnsupportedVersion(from));
     }
     let length = u64::from_le_bytes(bytes[12..20].try_into().expect("eight bytes"));
     let checksum = u32::from_le_bytes(bytes[20..24].try_into().expect("four bytes"));
@@ -95,7 +111,13 @@ pub fn load(path: &Path) -> Result<World, SaveError> {
     if payload.len() as u64 != length || crc32fast::hash(payload) != checksum {
         return Err(SaveError::Corrupt);
     }
-    postcard::from_bytes(payload).map_err(|_| SaveError::Corrupt)
+    let mut payload = payload.to_vec();
+    for version in from..VERSION {
+        let (_, step) = upgrades.iter().find(|(v, _)| *v == version).ok_or(SaveError::UnsupportedVersion(from))?;
+        payload = step(&payload)?;
+    }
+    let world = postcard::from_bytes(&payload).map_err(|_| SaveError::Corrupt)?;
+    Ok((world, from))
 }
 
 #[cfg(test)]
@@ -178,6 +200,40 @@ mod tests {
         longer.extend_from_slice(b"extra");
         assert!(matches!(try_load(&longer), Some(SaveError::Corrupt)), "trailing bytes");
         assert!(matches!(load(&dir.join("missing.reef")), Err(SaveError::Io(_))), "missing file");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn upgrade_chain_is_applied_in_order() {
+        let dir = temp_dir("upgrade");
+        let path = dir.join("w.reef");
+        let w = small_world(2);
+        save(&w, &path).unwrap();
+        // Make the file look like format VERSION - 2 whose payload is the real one with a
+        // marker byte appended per step, which each step must strip in turn.
+        let good = std::fs::read(&path).unwrap();
+        let mut payload = good[HEADER_LEN..].to_vec();
+        payload.extend_from_slice(&[2, 1]);
+        let mut bytes = good[..HEADER_LEN].to_vec();
+        bytes[8..12].copy_from_slice(&(VERSION - 2).to_le_bytes());
+        bytes[12..20].copy_from_slice(&(payload.len() as u64).to_le_bytes());
+        bytes[20..24].copy_from_slice(&crc32fast::hash(&payload).to_le_bytes());
+        bytes.extend_from_slice(&payload);
+        std::fs::write(&path, &bytes).unwrap();
+        fn first(p: &[u8]) -> Result<Vec<u8>, SaveError> {
+            assert_eq!(p.last(), Some(&1), "the later step must not have run yet");
+            Ok(p[..p.len() - 1].to_vec())
+        }
+        fn second(p: &[u8]) -> Result<Vec<u8>, SaveError> {
+            assert_eq!(p.last(), Some(&2));
+            Ok(p[..p.len() - 1].to_vec())
+        }
+        let chain: &[(u32, Upgrade)] = &[(VERSION - 2, first), (VERSION - 1, second)];
+        let (back, from) = load_with(&path, chain).unwrap();
+        assert_eq!(from, VERSION - 2);
+        assert!(back.to_bytes() == w.to_bytes());
+        let missing: &[(u32, Upgrade)] = &[(VERSION - 2, first)];
+        assert!(matches!(load_with(&path, missing), Err(SaveError::UnsupportedVersion(v)) if v == VERSION - 2));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

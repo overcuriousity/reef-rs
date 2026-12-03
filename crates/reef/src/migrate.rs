@@ -1,1 +1,177 @@
 //! Carrying a tank to the current rules and judging whether it settles.
+
+use std::path::Path;
+
+use reef_core::carbonate::solve;
+use reef_core::config::STEPS_PER_DAY;
+use reef_core::fields::Field;
+use reef_core::save::{self, SaveError};
+use reef_core::{Command, Params, World};
+
+/// Total ammonia over the last two settle days must stay below this, mol/m³.
+const TAN_LIMIT: f64 = 3.0e-3;
+/// Nitrite likewise.
+const NO2_LIMIT: f64 = 1.0e-3;
+const DRIFT_LIMIT: f64 = 1e-9;
+
+pub struct MigrateOptions {
+    pub settle_days: u32,
+    pub keep_params: bool,
+    pub threads: Option<usize>,
+}
+
+/// Water readings of a tank; concentrations in mol/m³.
+#[derive(Clone, Debug)]
+pub struct Readings {
+    pub tan: f64,
+    pub no2: f64,
+    pub no3: f64,
+    pub ph: f64,
+    pub strains: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct Verdict {
+    pub from_version: u32,
+    pub settled: bool,
+    pub before: Readings,
+    pub after: Readings,
+    pub drift: f64,
+    pub notes: Vec<String>,
+}
+
+/// pH on the total scale of the open water.
+pub fn ph(world: &World) -> f64 {
+    let c = world.conc_pool();
+    let p = &world.params.physics;
+    solve(c[Field::Dic as usize], c[Field::Alk as usize], c[Field::Ca as usize], world.temp_c, p.salinity, p.rho_sw)
+        .ph_total
+}
+
+pub fn readings(world: &World) -> Readings {
+    let c = world.conc_pool();
+    Readings {
+        tan: c[Field::Tan as usize],
+        no2: c[Field::No2 as usize],
+        no3: c[Field::No3 as usize],
+        ph: ph(world),
+        strains: world.reg.strains.len(),
+    }
+}
+
+fn load_error(path: &Path, e: SaveError) -> String {
+    let name = path.display();
+    match e {
+        SaveError::UnsupportedVersion(v) if v > save::VERSION => {
+            format!("{name}: format {v} is newer than this program's format {}; use a newer reef", save::VERSION)
+        }
+        SaveError::UnsupportedVersion(v) => {
+            format!("{name}: no upgrade from format {v} to format {}", save::VERSION)
+        }
+        e => format!("{name}: {e}"),
+    }
+}
+
+/// Carries the tank in `input` to the current format and rules, lets it settle, and writes the
+/// result to `out` whether or not it settled. The input file is never changed.
+pub fn migrate(input: &Path, out: &Path, opts: MigrateOptions) -> Result<Verdict, String> {
+    if let (Ok(a), Some(name)) = (input.canonicalize(), out.file_name()) {
+        let dir = match out.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+            _ => ".".into(),
+        };
+        if dir.canonicalize().is_ok_and(|d| d.join(name) == a) {
+            return Err("--out must not be the input file; a migration never changes its input".into());
+        }
+    }
+    let (mut world, from_version) = save::load_any(input).map_err(|e| load_error(input, e))?;
+    let mut notes = Vec::new();
+    if from_version != save::VERSION {
+        notes.push(format!("file format {from_version} upgraded to {}", save::VERSION));
+    }
+    let before = readings(&world);
+    if !opts.keep_params {
+        world.replace_params(Params::default_params());
+        notes.push("parameters replaced by the current defaults".into());
+    }
+
+    // Settle under the fast-forward rules; the key holder's own water changer comes back after.
+    let own_changer = world.equip.changer.clone();
+    world.apply(Command::SetWaterChanger { every_days: 7.0, fraction: 0.10 }).map_err(|e| e.to_string())?;
+    let start = world.inventory();
+    let steps = opts.settle_days as u64 * STEPS_PER_DAY;
+    let window_from = world.step + steps.saturating_sub(2 * STEPS_PER_DAY);
+    let (mut max_tan, mut max_no2) = (0.0f64, 0.0f64);
+    let mut pool = rayon::ThreadPoolBuilder::new();
+    if let Some(n) = opts.threads {
+        if n == 0 {
+            return Err("--threads must be at least 1".into());
+        }
+        pool = pool.num_threads(n);
+    }
+    let pool = pool.build().map_err(|e| format!("cannot start worker threads: {e}"))?;
+    pool.install(|| {
+        for _ in 0..steps {
+            world.step();
+            if world.step > window_from {
+                let c = world.conc_pool();
+                max_tan = max_tan.max(c[Field::Tan as usize]);
+                max_no2 = max_no2.max(c[Field::No2 as usize]);
+            }
+        }
+    });
+    world.equip.changer = own_changer;
+
+    let finite = world.check_finite();
+    let drift = world.drift_since(start);
+    let after = readings(&world);
+    let mut settled = true;
+    if let Err(problem) = finite {
+        settled = false;
+        notes.push(format!("not finite: {problem}"));
+    }
+    if !(drift < DRIFT_LIMIT) {
+        settled = false;
+        notes.push(format!("matter drifted by {drift:.3e}"));
+    }
+    if after.strains == 0 {
+        settled = false;
+        notes.push("no strain is alive".into());
+    }
+    if steps == 0 {
+        settled = false;
+        notes.push("no settle days were run".into());
+    }
+    if !(max_tan < TAN_LIMIT) {
+        settled = false;
+        notes.push(format!("ammonia reached {:.2} µmol/L in the last two days", max_tan * 1000.0));
+    }
+    if !(max_no2 < NO2_LIMIT) {
+        settled = false;
+        notes.push(format!("nitrite reached {:.2} µmol/L in the last two days", max_no2 * 1000.0));
+    }
+
+    save::save(&world, out).map_err(|e| format!("{}: {e}", out.display()))?;
+    Ok(Verdict { from_version, settled, before, after, drift, notes })
+}
+
+/// The verdict as a before/after table, ending with the plain answer.
+pub fn table(v: &Verdict) -> String {
+    let row = |name: &str, b: f64, a: f64| format!("{name:<10}{b:>12.2}{a:>12.2}\n");
+    let mut s = format!("{:<10}{:>12}{:>12}\n", "", "before", "after");
+    s += &row("ammonia", v.before.tan * 1000.0, v.after.tan * 1000.0);
+    s += &row("nitrite", v.before.no2 * 1000.0, v.after.no2 * 1000.0);
+    s += &row("nitrate", v.before.no3 * 1000.0, v.after.no3 * 1000.0);
+    s += &row("pH", v.before.ph, v.after.ph);
+    s += &format!("{:<10}{:>12}{:>12}\n", "strains", v.before.strains, v.after.strains);
+    s += "(ammonia, nitrite, nitrate in µmol/L)\n";
+    for n in &v.notes {
+        s += &format!("note: {n}\n");
+    }
+    s += if v.settled {
+        "settled: the tank recovered under the current rules\n"
+    } else {
+        "NOT SETTLED: the tank is lost or still unsettled\n"
+    };
+    s
+}

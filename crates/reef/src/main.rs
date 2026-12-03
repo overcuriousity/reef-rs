@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use clap::{Parser, Subcommand};
-use reef_core::carbonate::solve;
 use reef_core::config::{CELL_M, HEIGHT_CELLS, STEPS_PER_DAY};
 use reef_core::fields::Field;
 use reef_core::strain::Ability;
@@ -62,6 +61,20 @@ enum Cmd {
         log: Option<PathBuf>,
         #[arg(long)]
         out: PathBuf,
+    },
+    /// Carry a tank to the current rules, let it settle, and say whether it recovered
+    Migrate {
+        file: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        /// Tank days to settle under the current rules
+        #[arg(long, default_value_t = 14)]
+        settle_days: u32,
+        /// Keep the file's own parameters instead of the current defaults
+        #[arg(long)]
+        keep_params: bool,
+        #[arg(long)]
+        threads: Option<usize>,
     },
     /// Show what a world file holds
     Info { file: PathBuf },
@@ -136,6 +149,16 @@ fn run(cli: Cli) -> Result<(), String> {
             Ok(())
         }
         Cmd::Run { file, days, threads, log, out } => run_forward(&file, days, threads, log.as_deref(), &out),
+        Cmd::Migrate { file, out, settle_days, keep_params, threads } => {
+            let opts = reef::migrate::MigrateOptions { settle_days, keep_params, threads };
+            let verdict = reef::migrate::migrate(&file, &out, opts)?;
+            print!("{}", reef::migrate::table(&verdict));
+            println!("saved {}", out.display());
+            if !verdict.settled {
+                std::process::exit(2);
+            }
+            Ok(())
+        }
         Cmd::Info { file } => info(&file),
         Cmd::Bench { file, steps, threads } => bench(&file, steps, threads),
     }
@@ -198,10 +221,7 @@ fn umol_l(world: &World, f: Field) -> f64 {
 }
 
 fn ph(world: &World) -> f64 {
-    let c = world.conc_pool();
-    let p = &world.params.physics;
-    solve(c[Field::Dic as usize], c[Field::Alk as usize], c[Field::Ca as usize], world.temp_c, p.salinity, p.rho_sw)
-        .ph_total
+    reef::migrate::ph(world)
 }
 
 fn day_line(world: &World, ms_per_step: f64) -> String {
