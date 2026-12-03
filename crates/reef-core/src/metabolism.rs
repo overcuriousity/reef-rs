@@ -338,9 +338,11 @@ pub(crate) fn budget_from(
     };
 
     // Maintenance comes first: from free energy, then by burning carbon, then by starving.
+    // A cell that cannot cover its upkeep shuts down what it cannot pay for, as real cells
+    // do: the uncovered share costs it only what dormancy costs.
     let need = r.maintenance_kj;
     let (deficit, burnt_for_upkeep, energy_left) = if energy + carbon_total * kj_per_carbon < need {
-        (need - energy - carbon_total * kj_per_carbon, carbon_total, 0.0)
+        ((need - energy - carbon_total * kj_per_carbon) * mb.dormant_maint, carbon_total, 0.0)
     } else if energy >= need {
         (0.0, 0.0, energy - need)
     } else {

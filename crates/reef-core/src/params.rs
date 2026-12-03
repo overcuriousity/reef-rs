@@ -142,6 +142,8 @@ pub struct LiveRock {
     pub depth: usize,
     /// Biomass of each seed strain, in the order of `strain::seed_registry`.
     pub c: [f64; 8],
+    /// Dead material the rock brings along, as particles, mol C per m³ of pore water.
+    pub dead_c: f64,
 }
 
 impl Microbe {

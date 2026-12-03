@@ -75,3 +75,9 @@ includes all maximum rates of the abilities, the cost of carrying and running an
   `start.sand_si` added; `live_rock.c` has an eighth entry for green algae. Reason: the
   diatom bloom of a new tank is fed by silicate and ends with it; without silicate the
   model had no reason for a bloom that comes and goes.
+- 2026-12-03: `live_rock.dead_c` added (20 mol C per m3 pore water). Reason: real live
+  rock brings dead material; its breakdown gives the first rise of ammonia and nitrite.
+- 2026-12-03: rule change, no new parameter: the share of its upkeep a cell cannot pay
+  costs it only `microbe.dormant_maint` of that share. Reason: starved seed strains lost
+  about 30% a day and died out within weeks (grazers, nitrite oxidisers); real cells
+  shut down and last for months.

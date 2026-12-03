@@ -220,7 +220,7 @@ impl World {
             pore.f[Field::Si as usize][slot] = si * vol.pore_water_m3[slot];
         }
         let mut reg = seed_registry(grid.n_porous(), vol.pool_m3, &params);
-        place_live_rock(&mut reg, &grid, &vol, &params);
+        place_live_rock(&mut reg, &mut pore, &grid, &vol, &params);
         let equip = Equipment::sized_for(&cfg, &grid, &params);
         let clock = TankClock { start_unix_s, utc_offset_min: 0 };
         let conc = pool.map(|a| a / vol.pool_m3);

@@ -197,7 +197,10 @@ nearly still. This is a rule of thumb, not a result of three-dimensional flow.
   light, temperature, own density. Outputs: how strongly to run each carried
   ability, attach or drift, go dormant.
 - **Costs.** Every carried ability costs upkeep whether used or not; running it
-  costs more. Growth comes from net energy. These costs are what decide between
+  costs more. A cell that cannot pay its upkeep shuts down what it
+  cannot pay for and loses biomass only slowly, as starving cells do. This is
+  built in, not left to the network: without it, starved seed strains died out
+  within weeks. Growth comes from net energy. These costs are what decide between
   specialists and generalists and need careful grounding.
 - **Nitrogen for growth.** Any strain builds biomass from the nitrogen in its
   food first, then from ammonia, nitrite, nitrate, and, if it can fix it, N2.
@@ -264,6 +267,19 @@ nearly still. This is a rule of thumb, not a result of three-dimensional flow.
 - **Everyone:** watch, pan, use the lens, read measurements, open the inspector
   and species sheets.
 - Instruments read true values, not noisy test-kit values. **(author's call)**
+- **Two ways of running (owner's decision).**
+  - **Live.** The tank runs in real time, always. Feeding and maintenance are
+    the key holder's job: nothing is fed and no water is changed unless they do
+    it or set the equipment to.
+  - **Fast forward.** The key holder can at any time send the tank forward by a
+    chosen number of days, as fast as the machine allows. While it runs, all
+    maintenance is automatic: water changes, and feeding matched to whatever
+    lives in the tank and how much it needs. The run-in is always done this
+    way.
+- **Minerals are always ideal (owner's decision).** The mineral make-up of the
+  water (salinity, calcium, magnesium, alkalinity) is taken to be at its best
+  at all times, and any water that enters the tank is ideal seawater. Mineral
+  shortages are not something the key holder has to manage.
 
 ## 7. Rules for all brains
 
@@ -291,7 +307,8 @@ One simulation core, used by three modes of the one `reef` program (section 3):
   ready for what comes next: through the run-in (2 to 8 weeks with live rock),
   or on through months of maturing before demanding species go in. Produces a
   world file.
-- **Server.** Loads a world file and runs it in real time.
+- **Server.** Loads a world file and runs it in real time (live), and fast
+  forwards it when the key holder asks (section 6.7).
 
 Shared:
 

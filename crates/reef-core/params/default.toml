@@ -119,6 +119,7 @@ depth = { value = 3, unit = "cells from open water", source = "assumption" }
 # ammonia oxidisers, nitrite oxidisers, consumers, nitrate breathers, diatoms, cyanobacteria,
 # grazers, green algae
 c = { value = [0.5, 0.25, 5.0, 5.0, 0.5, 0.2, 0.2, 0.2], unit = "mol C per m3 pore water", source = "assumption: nitrifiers about twice what the feeder's nitrogen needs in the smallest tank" }
+dead_c = { value = 20.0, unit = "mol C per m3 pore water, with nitrogen and phosphorus as in biomass", source = "assumption: enough for ammonia to rise to roughly 0.5 to 1 mg/L as it breaks down" }
 
 # What the tank holds on day 0 besides plain seawater.
 [start]
