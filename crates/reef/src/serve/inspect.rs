@@ -1,1 +1,376 @@
 //! The lens, the strain inspector and the history of readings.
+
+use std::path::Path;
+
+use reef_core::World;
+use reef_core::fields::Field;
+use reef_core::grid::CellKind;
+use reef_core::light::{LightField, N_BANDS, band_centre_nm};
+use reef_core::net::inputs;
+use reef_core::strain::{Ability, Strain};
+use serde_json::{Value, json};
+
+/// What a viewer can ask about.
+#[derive(Clone, Debug)]
+pub enum Question {
+    Cell { x: usize, y: usize },
+    Strain { id: u32 },
+}
+
+/// Why a question could not be answered; the HTTP layer maps these to 404 and 400.
+#[derive(Clone, Debug, PartialEq)]
+pub enum InspectError {
+    NotFound(String),
+    BadRequest(String),
+}
+
+/// Most tank days one history request may span.
+const MAX_DAYS: u64 = 60;
+/// Most points one history answer holds.
+const MAX_POINTS: usize = 2000;
+
+/// Fields of a `chem` row besides the dissolved ones.
+const DERIVED_FIELDS: [&str; 4] = ["ph", "omega_arag", "temp_c", "par_surface"];
+
+/// Answers a question from the world as it stands. Reads only.
+pub fn answer(world: &World, q: &Question) -> Result<Value, InspectError> {
+    match *q {
+        Question::Cell { x, y } => cell(world, x, y),
+        Question::Strain { id } => strain(world, id),
+    }
+}
+
+fn cell(world: &World, x: usize, y: usize) -> Result<Value, InspectError> {
+    let g = &world.grid;
+    if x >= g.w || y >= g.h {
+        return Err(InspectError::NotFound(format!("no cell at ({x}, {y})")));
+    }
+    let Some(slot) = g.slot(x, y) else {
+        let light = &world.light.cell[y * g.w + x];
+        return Ok(json!({
+            "x": x, "y": y, "kind": "water",
+            "light": light.iter().map(|v| *v as f64).collect::<Vec<_>>(),
+            "band_nm": (0..N_BANDS).map(band_centre_nm).collect::<Vec<_>>(),
+            "par": LightField::par(light),
+        }));
+    };
+    let water_m3 = world.volumes().pore_water_m3[slot];
+    let mut pore = serde_json::Map::new();
+    for f in Field::ALL {
+        pore.insert(f.name().into(), json!(world.pore.f[f as usize][slot] / water_m3));
+    }
+    let mut strains: Vec<(u32, f64)> =
+        world.reg.strains.iter().map(|s| (s.id, s.pore_c[slot])).filter(|(_, c)| *c > 0.0).collect();
+    strains.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    let strains: Vec<Value> = strains.iter().map(|(id, c)| json!({ "id": id, "mol_c": c })).collect();
+    let kind = if g.kind(x, y) == CellKind::Rock { "rock" } else { "sand" };
+    Ok(json!({ "x": x, "y": y, "kind": kind, "pore": pore, "strains": strains }))
+}
+
+fn strain(world: &World, id: u32) -> Result<Value, InspectError> {
+    let s: &Strain = world
+        .reg
+        .strains
+        .iter()
+        .find(|s| s.id == id)
+        .ok_or_else(|| InspectError::NotFound(format!("no living strain {id}")))?;
+    let abilities: Vec<String> = Ability::ALL.iter().filter(|a| s.has(**a)).map(|a| format!("{a:?}")).collect();
+    // Ancestors, nearest first, up to the seed.
+    let mut descent = Vec::new();
+    let mut next = s.parent;
+    while let Some(pid) = next {
+        let Some(rec) = world.reg.ancestors.iter().find(|r| r.id == pid) else { break };
+        descent.push(json!({ "id": rec.id, "born_step": rec.born_step, "abilities": rec.abilities }));
+        next = rec.parent;
+    }
+    // What the network senses and says in the open water, worked out as the world does.
+    let pool_m3 = world.volumes().pool_m3;
+    let pool_total: f64 = world.reg.strains.iter().map(|s| s.pool_c).sum();
+    let n_water = world.grid.n_water().max(1) as f64;
+    let mut mean = [0.0f64; N_BANDS];
+    for (cell, kind) in world.light.cell.iter().zip(world.grid.kinds_bytes()) {
+        if *kind == CellKind::Water as u8 {
+            for b in 0..N_BANDS {
+                mean[b] += cell[b] as f64;
+            }
+        }
+    }
+    let pool_light: [f32; N_BANDS] = mean.map(|v| (v / n_water) as f32);
+    let par = LightField::par(&pool_light);
+    let x = inputs(&world.conc_pool(), par, world.temp_c, s.pool_c / pool_m3, pool_total / pool_m3);
+    let out = s.net.eval(&x);
+    let total = s.total_c();
+    Ok(json!({
+        "id": s.id,
+        "parent": s.parent,
+        "born_step": s.born_step,
+        "abilities": abilities,
+        "pigment": format!("{:?}", s.pigment),
+        "descent": descent,
+        "total_c": total,
+        "pool_c": s.pool_c,
+        "open_water_share": if total > 0.0 { s.pool_c / total } else { 0.0 },
+        "inputs": x.to_vec(),
+        "outputs": out.to_vec(),
+        "weights": { "w1": s.net.w1, "b1": s.net.b1, "w2": s.net.w2, "b2": s.net.b2 },
+    }))
+}
+
+/// The named field of the `chem` rows for tank days `from_day..=to_day`, thinned evenly.
+pub fn history(log_dir: &Path, field: &str, from_day: u64, to_day: u64) -> Result<Value, InspectError> {
+    if !Field::ALL.iter().any(|f| f.name() == field) && !DERIVED_FIELDS.contains(&field) {
+        return Err(InspectError::BadRequest(format!("unknown field {field}")));
+    }
+    if from_day > to_day {
+        return Err(InspectError::BadRequest("from_day is after to_day".into()));
+    }
+    if to_day - from_day >= MAX_DAYS {
+        return Err(InspectError::BadRequest(format!("at most {MAX_DAYS} days")));
+    }
+    let mut points: Vec<(u64, f64)> = Vec::new();
+    for day in from_day..=to_day {
+        let path = log_dir.join(format!("measurements-day-{day:06}.jsonl"));
+        let Ok(text) = std::fs::read_to_string(path) else { continue };
+        for line in text.lines() {
+            // Cheap test first: most rows are not chem rows.
+            if !line.contains("\"chem\"") {
+                continue;
+            }
+            let Ok(row) = serde_json::from_str::<Value>(line) else { continue };
+            if row["kind"] != "chem" {
+                continue;
+            }
+            if let (Some(step), Some(v)) = (row["step"].as_u64(), row[field].as_f64()) {
+                points.push((step, v));
+            }
+        }
+    }
+    let n = points.len();
+    let thinned: Vec<Value> = if n <= MAX_POINTS {
+        points.iter().map(|(s, v)| json!([s, v])).collect()
+    } else {
+        (0..MAX_POINTS)
+            .map(|i| {
+                let (s, v) = points[i * (n - 1) / (MAX_POINTS - 1)];
+                json!([s, v])
+            })
+            .collect()
+    };
+    Ok(json!({ "field": field, "points": thinned }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reef_core::strain::LineageRecord;
+    use reef_core::{Params, WorldConfig};
+
+    fn world(seed: u64) -> World {
+        let cfg = WorldConfig { length_cells: 150, depth_m: 0.3, seed };
+        World::create(cfg, Params::default_params(), 0).unwrap()
+    }
+
+    fn first_cell(w: &World, kind: CellKind, with_strains: usize) -> (usize, usize) {
+        for slot in 0..w.grid.n_porous() {
+            let (x, y) = w.grid.slot_xy(slot);
+            let n = w.reg.strains.iter().filter(|s| s.pore_c[slot] > 0.0).count();
+            if w.grid.kind(x, y) == kind && n >= with_strains {
+                return (x, y);
+            }
+        }
+        panic!("no such cell");
+    }
+
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("reef-inspect-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_question_can_cross_threads() {
+        fn is_send<T: Send + Clone + std::fmt::Debug>() {}
+        is_send::<Question>();
+    }
+
+    #[test]
+    fn a_rock_cell_lists_its_strains_densest_first() {
+        let w = world(7);
+        let (x, y) = first_cell(&w, CellKind::Rock, 2);
+        let v = answer(&w, &Question::Cell { x, y }).unwrap();
+        assert_eq!(v["kind"], "rock");
+        for f in Field::ALL {
+            assert!(v["pore"][f.name()].is_number(), "pore lacks {}", f.name());
+        }
+        let list = v["strains"].as_array().unwrap();
+        assert!(list.len() >= 2);
+        let carbon: Vec<f64> = list.iter().map(|s| s["mol_c"].as_f64().unwrap()).collect();
+        assert!(carbon.windows(2).all(|p| p[0] >= p[1]), "not densest first: {carbon:?}");
+        assert!(carbon.iter().all(|c| *c > 0.0));
+        assert!(list[0]["id"].is_u64());
+    }
+
+    #[test]
+    fn a_water_cell_reports_light() {
+        let w = world(7);
+        let v = answer(&w, &Question::Cell { x: 5, y: 0 }).unwrap();
+        assert_eq!(v["kind"], "water");
+        assert_eq!(v["light"].as_array().unwrap().len(), N_BANDS);
+        assert_eq!(v["band_nm"].as_array().unwrap().len(), N_BANDS);
+        assert!(v["par"].as_f64().unwrap() >= 0.0);
+    }
+
+    #[test]
+    fn a_cell_outside_the_tank_is_not_found() {
+        let w = world(7);
+        for (x, y) in [(w.grid.w, 0), (0, w.grid.h), (usize::MAX, usize::MAX)] {
+            assert!(matches!(answer(&w, &Question::Cell { x, y }), Err(InspectError::NotFound(_))));
+        }
+    }
+
+    #[test]
+    fn a_strain_reports_its_line_of_descent() {
+        let mut w = world(7);
+        let mut child = w.reg.strains[4].clone();
+        child.id = w.reg.next_id;
+        child.parent = Some(4);
+        child.born_step = 100;
+        let mut grand = child.clone();
+        grand.id = child.id + 1;
+        grand.parent = Some(child.id);
+        grand.born_step = 200;
+        for s in [&child, &grand] {
+            w.reg.ancestors.push(LineageRecord {
+                id: s.id,
+                parent: s.parent,
+                born_step: s.born_step,
+                abilities: s.abilities,
+            });
+        }
+        let (gid, cid) = (grand.id, child.id);
+        w.reg.next_id += 2;
+        w.reg.strains.push(child);
+        w.reg.strains.push(grand);
+
+        let v = answer(&w, &Question::Strain { id: gid }).unwrap();
+        let chain: Vec<u64> = v["descent"].as_array().unwrap().iter().map(|r| r["id"].as_u64().unwrap()).collect();
+        assert_eq!(chain, vec![cid as u64, 4], "ends at the seed");
+        assert_eq!(v["parent"], cid);
+        assert_eq!(v["born_step"], 200);
+        assert!(v["abilities"].as_array().unwrap().iter().any(|a| a == "Photo"));
+        assert_eq!(v["pigment"], "Brown");
+        assert_eq!(v["inputs"].as_array().unwrap().len(), reef_core::net::N_IN);
+        assert_eq!(v["outputs"].as_array().unwrap().len(), reef_core::net::N_OUT);
+        assert_eq!(v["weights"]["w1"].as_array().unwrap().len(), reef_core::net::N_HID);
+        assert!(v["total_c"].as_f64().unwrap() > 0.0);
+        let share = v["open_water_share"].as_f64().unwrap();
+        assert!((0.0..=1.0).contains(&share));
+
+        let seed = answer(&w, &Question::Strain { id: 4 }).unwrap();
+        assert!(seed["descent"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_extinct_strain_is_not_found() {
+        let mut w = world(7);
+        w.reg.strains.retain(|s| s.id != 3); // its record stays among the ancestors
+        assert!(matches!(answer(&w, &Question::Strain { id: 3 }), Err(InspectError::NotFound(_))));
+        assert!(matches!(answer(&w, &Question::Strain { id: 999 }), Err(InspectError::NotFound(_))));
+    }
+
+    fn write_day(dir: &Path, day: u64, steps: std::ops::Range<u64>) {
+        let mut text = String::new();
+        for step in steps {
+            text.push_str(&json!({ "step": step, "kind": "chem", "O2": step as f64 * 0.5, "ph": 8.1 }).to_string());
+            text.push('\n');
+            text.push_str(&json!({ "step": step, "kind": "strains", "strains": [] }).to_string());
+            text.push('\n');
+        }
+        std::fs::write(dir.join(format!("measurements-day-{day:06}.jsonl")), text).unwrap();
+    }
+
+    #[test]
+    fn history_returns_at_most_two_thousand_points_in_step_order() {
+        let dir = temp_dir("history");
+        write_day(&dir, 0, 0..1440);
+        write_day(&dir, 1, 8640..10080);
+        // day 2 is missing and skipped
+        write_day(&dir, 3, 25920..27360);
+        let v = history(&dir, "O2", 0, 3).unwrap();
+        assert_eq!(v["field"], "O2");
+        let pts = v["points"].as_array().unwrap();
+        assert_eq!(pts.len(), MAX_POINTS);
+        let steps: Vec<u64> = pts.iter().map(|p| p[0].as_u64().unwrap()).collect();
+        assert!(steps.windows(2).all(|p| p[0] < p[1]));
+        assert_eq!(steps[0], 0);
+        assert_eq!(*steps.last().unwrap(), 27359);
+        assert_eq!(pts[10][1].as_f64().unwrap(), steps[10] as f64 * 0.5);
+        // few points are passed through whole
+        let small = history(&dir, "ph", 1, 1).unwrap();
+        assert_eq!(small["points"].as_array().unwrap().len(), 1440);
+        // a range with no files is empty, not an error
+        assert!(history(&dir, "O2", 10, 12).unwrap()["points"].as_array().unwrap().is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn history_of_an_unknown_field_is_bad_request() {
+        let dir = temp_dir("field");
+        for f in ["nope", "step", "kind", ""] {
+            assert!(matches!(history(&dir, f, 0, 0), Err(InspectError::BadRequest(_))), "{f}");
+        }
+        for f in ["O2", "DomLC", "ph", "omega_arag", "temp_c", "par_surface"] {
+            assert!(history(&dir, f, 0, 0).is_ok(), "{f}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_range_over_sixty_days_or_reversed_is_bad_request() {
+        let dir = temp_dir("range");
+        assert!(history(&dir, "O2", 0, 59).is_ok());
+        assert!(matches!(history(&dir, "O2", 0, 60), Err(InspectError::BadRequest(_))));
+        assert!(matches!(history(&dir, "O2", 5, 4), Err(InspectError::BadRequest(_))));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn history_reads_what_the_log_writer_wrote() {
+        let dir = temp_dir("writer");
+        let mut w = world(3);
+        let mut log = reef_core::LogWriter::open(&dir).unwrap();
+        for _ in 0..60 {
+            let events = w.drain_events();
+            log.record(&w, &events).unwrap();
+            w.step();
+        }
+        drop(log);
+        let v = history(&dir, "Tan", 0, 0).unwrap();
+        assert_eq!(v["points"].as_array().unwrap().len(), 10);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn inspecting_does_not_change_the_tank() {
+        let mut a = world(7);
+        let b = world(7);
+        for _ in 0..5 {
+            a.step();
+        }
+        let mut b = b;
+        for _ in 0..5 {
+            b.step();
+        }
+        let (rx, ry) = first_cell(&a, CellKind::Rock, 1);
+        for i in 0..20usize {
+            let _ = answer(&a, &Question::Cell { x: rx, y: ry });
+            let _ = answer(&a, &Question::Cell { x: i * 3, y: i });
+            let _ = answer(&a, &Question::Strain { id: (i % 8) as u32 });
+        }
+        assert_eq!(a.to_bytes(), b.to_bytes());
+        a.step();
+        b.step();
+        assert_eq!(a.to_bytes(), b.to_bytes());
+    }
+}
