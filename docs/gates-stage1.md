@@ -13,8 +13,8 @@ cargo test -p reef-core --release --test gates -- --ignored --nocapture --test-t
 |---|---|
 | Conservation over 30 tank days | **not yet run** |
 | Ammonia, then nitrite, then nitrate over 60 tank days | **not yet run** |
-| Repeatable (same seed twice; 1 and 6 threads) over 5 tank days | **not yet run to completion** |
-| Speed, worst case (200 strains in every cell, 2 threads, at most 0.5 s per step) | **not yet run** |
+| Repeatable (same seed twice; 1 and 6 threads) over 5 tank days | **passed** (2026-12-03, cloud machine: three runs gave byte-identical worlds of 3,404,582 bytes) |
+| Speed, worst case (200 strains in every cell, 2 threads, at most 0.5 s per step) | **not settled**: mean 537 ms, worst 571 ms on a 4-core 2.3 GHz Xeon cloud machine, which is over the limit there; must be re-run on the reference machine |
 | Speed, six-month warm-up within 24 hours on 6 threads | **not yet run** |
 
 Stage 1 has therefore **not** passed its gates. Nothing here says the tank's chemistry is
