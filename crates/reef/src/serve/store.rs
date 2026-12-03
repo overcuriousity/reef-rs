@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use reef_core::config::STEPS_PER_DAY;
-use reef_core::World;
+use reef_core::{SaveError, World};
 
 const LIVE: &str = "world.reef";
 
@@ -61,13 +61,24 @@ impl Store {
     pub fn load_live(&self) -> Result<(World, Option<String>), String> {
         let live_err = match reef_core::load(&self.live_path()) {
             Ok(world) => return Ok((world, None)),
-            Err(e) => format!("{}: {e}", self.live_path().display()),
+            // Only a missing or damaged file falls back. A file of another format is refused,
+            // so that the next save does not replace it with older state.
+            Err(e @ (SaveError::BadMagic | SaveError::Corrupt)) => format!("{}: {e}", self.live_path().display()),
+            Err(SaveError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                format!("{}: {e}", self.live_path().display())
+            }
+            Err(e) => return Err(format!("cannot load {}: {e}", self.live_path().display())),
         };
+        let mut skipped = Vec::new();
         for info in self.copies().iter().rev() {
             if let Ok(world) = reef_core::load(&self.copy_path(info.day)) {
-                let note = format!("live file unusable ({live_err}); loaded the copy of day {}", info.day);
+                let mut note = format!("live file unusable ({live_err}); loaded the copy of day {}", info.day);
+                if !skipped.is_empty() {
+                    note.push_str(&format!("; skipped damaged copies of days {}", skipped.join(", ")));
+                }
                 return Ok((world, Some(note)));
             }
+            skipped.push(info.day.to_string());
         }
         Err(format!("cannot load the world: {live_err}, and no copy can be loaded"))
     }
@@ -193,6 +204,35 @@ mod tests {
         let (w, note) = store.load_live().unwrap();
         assert_eq!(w.step, STEPS_PER_DAY);
         assert!(note.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_live_file_of_a_newer_format_is_refused_not_replaced_by_a_copy() {
+        let dir = temp_dir("newer");
+        let store = Store::open(&dir, 3).unwrap();
+        store.save_copy(&world_on_day(1)).unwrap();
+        store.save_live(&world_on_day(2)).unwrap();
+        let live = dir.join("world.reef");
+        let mut bytes = std::fs::read(&live).unwrap();
+        bytes[8..12].copy_from_slice(&(reef_core::save::VERSION + 1).to_le_bytes());
+        std::fs::write(&live, &bytes).unwrap();
+        let err = store.load_live().err().expect("must be refused");
+        assert!(err.contains("not supported"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_fallback_note_names_the_damaged_copies_it_skipped() {
+        let dir = temp_dir("skipped");
+        let store = Store::open(&dir, 3).unwrap();
+        store.save_copy(&world_on_day(1)).unwrap();
+        store.save_copy(&world_on_day(2)).unwrap();
+        store.save_copy(&world_on_day(3)).unwrap();
+        std::fs::write(dir.join("copies").join("day-000003.reef"), b"junk").unwrap();
+        std::fs::write(dir.join("copies").join("day-000002.reef"), b"junk").unwrap();
+        let note = store.load_live().unwrap().1.unwrap();
+        assert!(note.contains("day 1") && note.contains('3') && note.contains('2'), "{note}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
