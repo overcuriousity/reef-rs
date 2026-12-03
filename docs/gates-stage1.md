@@ -12,13 +12,32 @@ cargo test -p reef-core --release --test gates -- --ignored --nocapture --test-t
 | Gate | Status |
 |---|---|
 | Conservation over 30 tank days | **passed** (2026-12-03, cloud machine: largest drift 2.992e-13 against a limit of 1e-9, including a 20% water change on day 10; 7 strains alive at the end) |
-| Ammonia, then nitrite, then nitrate over 60 tank days | **not yet run** |
+| Ammonia, then nitrite, then nitrate over 60 tank days | **failed** (2026-12-03): ammonia rises without limit, see below |
 | Repeatable (same seed twice; 1 and 6 threads) over 5 tank days | **passed** (2026-12-03, cloud machine: three runs gave byte-identical worlds of 3,404,582 bytes) |
 | Speed, worst case (200 strains in every cell, 2 threads, at most 0.5 s per step) | **not settled**: mean 537 ms, worst 571 ms on a 4-core 2.3 GHz Xeon cloud machine, which is over the limit there; must be re-run on the reference machine |
 | Speed, six-month warm-up within 24 hours on 6 threads | **not yet run** |
 
 Stage 1 has therefore **not** passed its gates. Nothing here says the tank's chemistry is
 right yet; that is exactly what the 60-day run will show.
+
+## The 60-day cycle run (failed)
+
+Smallest tank, seed 11, default equipment. Concentrations in µmol/L:
+
+| Day | Ammonia | Nitrite | Nitrate |
+|---|---|---|---|
+| 5 | 4.96 | 0.01 | 0.00 |
+| 10 | 89.15 | 0.04 | 0.00 |
+| 20 | 296.90 | 0.38 | 0.00 |
+| 30 | 549.18 | 1.12 | 0.00 |
+| 40 | 813.46 | 1.24 | 0.00 |
+| 50 | 1080.06 | 1.23 | 0.00 |
+| 59 | 1323.38 | 1.23 | 0.00 |
+
+Ammonia climbs by about 27 µmol/L per day for the whole run and never peaks. Nitrite
+levels off at 1.2 µmol/L around day 35. Nitrate stays at zero. Six of the seven seed
+strains are alive at the end. So ammonia oxidation is far too weak to keep up with the
+feed, and nitrite oxidation does not happen at all. The cause has not been investigated.
 
 ## What the shorter tests already show
 
