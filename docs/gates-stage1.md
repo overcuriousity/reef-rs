@@ -11,7 +11,7 @@ cargo test -p reef-core --release --test gates -- --ignored --nocapture --test-t
 
 | Gate | Status |
 |---|---|
-| Conservation over 30 tank days | **not yet run** |
+| Conservation over 30 tank days | **passed** (2026-12-03, cloud machine: largest drift 2.992e-13 against a limit of 1e-9, including a 20% water change on day 10; 7 strains alive at the end) |
 | Ammonia, then nitrite, then nitrate over 60 tank days | **not yet run** |
 | Repeatable (same seed twice; 1 and 6 threads) over 5 tank days | **passed** (2026-12-03, cloud machine: three runs gave byte-identical worlds of 3,404,582 bytes) |
 | Speed, worst case (200 strains in every cell, 2 threads, at most 0.5 s per step) | **not settled**: mean 537 ms, worst 571 ms on a 4-core 2.3 GHz Xeon cloud machine, which is over the limit there; must be re-run on the reference machine |
