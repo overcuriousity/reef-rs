@@ -696,15 +696,23 @@ mod tests {
 
     #[test]
     fn replaced_params_take_effect_at_once() {
-        let (mut a, mut b) = (crate::testutil::small_world(3), crate::testutil::small_world(3));
+        let mut b = crate::testutil::small_world(3);
+        let mut c = crate::testutil::small_world(3);
+        for _ in 0..5 {
+            b.step(); // b now holds a cache built from the old values
+            c.step();
+        }
         let mut p = b.params.clone();
         p.physics.surface_rock *= 2.0; // lives in the cache
-        b.replace_params(p);
+        b.replace_params(p.clone());
+        // A reloaded world has no cache, so it must pick up the new value on its own.
+        let mut c: World = postcard::from_bytes(&c.to_bytes()).unwrap();
+        c.params = p;
         for _ in 0..50 {
-            a.step();
             b.step();
+            c.step();
         }
-        assert!(a.to_bytes() != b.to_bytes());
+        assert!(b.to_bytes() == c.to_bytes());
         b.check_finite().unwrap();
     }
 
