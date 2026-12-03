@@ -41,3 +41,8 @@ includes all maximum rates of the abilities, the cost of carrying and running an
   (1.0) is unchanged. Reason: the rule that uses it multiplies by surface area over pool
   volume, so the number is a settling velocity; the first label was wrong. No simulation
   outcome had been seen.
+- 2026-12-03: `physics.return_flow` added (0.01 m/s) and `physics.mean_flow` (0.10 m/s)
+  now means the mean speed of the roll a wavemaker drives, no longer the mean of the
+  pump-to-drain current. Reason: with only a pump and a drain the water stood still at
+  more than half of the rock and sand surface, oxygen could not reach the films, and the
+  60-day cycle gate failed (docs/gates-stage1.md).

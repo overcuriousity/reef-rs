@@ -10,8 +10,9 @@ use crate::rng::{hash64, unit};
 /// A water cell deep inside the rock cup of `pocket_grid`.
 pub const POCKET: (usize, usize) = (30, 26);
 
-/// A 60 x 40 tank with a sand floor and a rock cup whose only opening is one cell wide.
-/// The cup's walls are two cells thick around an interior of x 26..=34, y 21..=29.
+/// A 60 x 40 tank with a sand floor and a block of rock holding a narrow crack whose only
+/// opening is one cell wide. The crack is x 28..=32, y 21..=29: too narrow for the
+/// wavemaker to stir.
 pub fn pocket_grid() -> Grid {
     let (w, h) = (60, 40);
     let mut kinds = vec![CellKind::Water; w * h];
@@ -22,7 +23,7 @@ pub fn pocket_grid() -> Grid {
     }
     for y in 19..=31 {
         for x in 24..=36 {
-            let interior = (26..=34).contains(&x) && (21..=29).contains(&y);
+            let interior = (28..=32).contains(&x) && (21..=29).contains(&y);
             let opening = x == 30 && y < 21;
             if !interior && !opening {
                 kinds[y * w + x] = CellKind::Rock;
@@ -44,7 +45,7 @@ pub fn fixture() -> Fixture {
     let grid = pocket_grid();
     let p = Params::default_params();
     let cfg = WorldConfig { length_cells: 150, depth_m: 0.3, seed: 1 };
-    let flow = compute_flow(&grid, &default_pumps(&grid), p.physics.mean_flow);
+    let flow = compute_flow(&grid, &default_pumps(&grid), p.physics.return_flow, p.physics.mean_flow);
     let vol = Volumes::new(&cfg, &grid, &p, 1.0);
     Fixture { grid, flow, vol, p }
 }

@@ -13,7 +13,8 @@ d_solute = { value = 2.0e-9, unit = "m2/s", source = "assumption (one value for 
 bl_delta0 = { value = 5.0e-4, unit = "m at 0.1 m/s", source = "assumption" }
 bl_min = { value = 1.0e-4, unit = "m", source = "assumption" }
 bl_max = { value = 5.0e-3, unit = "m", source = "assumption" }
-mean_flow = { value = 0.10, unit = "m/s", source = "assumption" }
+return_flow = { value = 0.01, unit = "m/s, mean speed of the return pump's through-flow", source = "assumption" }
+mean_flow = { value = 0.10, unit = "m/s, mean speed of the roll the wavemaker drives", source = "assumption (reef tanks are run at roughly 0.05 to 0.3 m/s)" }
 k_gas = { value = 1.0e-4, unit = "m/s", source = "assumption" }
 pco2_room = { value = 500.0e-6, unit = "atm", source = "assumption" }
 room_temp = { value = 21.0, unit = "degC", source = "assumption" }

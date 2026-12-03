@@ -318,7 +318,7 @@ mod tests {
         let p = Params::default_params();
         let l = compute_light(&g, &[100.0; N_BANDS], &CLEAN, &p);
         let under_opening = l.cell[g.w * 25 + 30][3];
-        let beside = l.cell[g.w * 25 + 27][3];
+        let beside = l.cell[g.w * 25 + 28][3];
         assert!(under_opening > 90.0);
         assert!(beside > 0.0 && beside < 0.3 * under_opening);
     }

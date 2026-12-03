@@ -169,6 +169,17 @@ water exchanges with rock and sand surfaces, and where particulate matter
 settles. It is right enough when sheltered spots behind rock collect detritus
 and run lower in oxygen than exposed ones. Anything more waits for stage 2.
 
+The field is the sum of two parts, as in a real reef tank:
+
+- **Return pump.** A slow through-flow from the return outlet to the overflow.
+- **Wavemaker.** A roll that turns the whole body of water over, with a current
+  along every exposed surface. It carries most of the speed. Without it most
+  rock and sand sat in nearly still water and the rock ran short of oxygen.
+
+The slice has no depth, so a hole seen in a rock is taken to go through it front
+to back: water moves in it, faster the wider it is. Only narrow cracks stay
+nearly still. This is a rule of thumb, not a result of three-dimensional flow.
+
 ### 6.4 Microbes
 
 - A **strain** is: one small network, a set of abilities, a pigment, and a
@@ -345,7 +356,10 @@ Stage 1 details **(author's calls)**:
   handles encryption. Hosting it is the owner's step. The number of simultaneous
   viewers is capped by a setting; a few hundred is the working assumption.
 
-**Stage 2: corals.** Pocillopora and pulsing xenia. Coral hatchery.
+**Stage 2: corals.** Pocillopora and pulsing xenia. Coral hatchery. The design
+round for this stage decides whether the tank stays a flat slice or gets a few
+coarse layers of depth (about 8). Stage 1 does not need depth; corals shading
+each other and animals moving around rock might.
 
 **Stage 3: copepods and the trochus snail.** Animal framework and hatchery.
 
@@ -362,7 +376,8 @@ Stage 1 details **(author's calls)**:
   flame hawkfish.
 
 **Roadmap after that:** conditions under which more species breed, other tank
-sizes validated, zoom with level of detail (last).
+sizes validated, live rock matured in one simulated tank and reused to start
+another, zoom with level of detail (last).
 
 ## 13. What counts as proof
 

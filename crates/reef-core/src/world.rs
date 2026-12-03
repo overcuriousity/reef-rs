@@ -193,7 +193,7 @@ impl World {
     pub fn create(cfg: WorldConfig, params: Params, start_unix_s: i64) -> Result<World, ConfigError> {
         cfg.validate()?;
         let grid = generate_layout(&cfg);
-        let flow = compute_flow(&grid, &default_pumps(&grid), params.physics.mean_flow);
+        let flow = compute_flow(&grid, &default_pumps(&grid), params.physics.return_flow, params.physics.mean_flow);
         let vol = Volumes::new(&cfg, &grid, &params, 1.0);
         let pool = initial_pool(&vol, &params);
         // pore water starts as the same seawater

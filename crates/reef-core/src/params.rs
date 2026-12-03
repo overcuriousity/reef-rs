@@ -27,6 +27,7 @@ pub struct Physics {
     pub bl_delta0: f64,
     pub bl_min: f64,
     pub bl_max: f64,
+    pub return_flow: f64,
     pub mean_flow: f64,
     pub k_gas: f64,
     pub pco2_room: f64,
