@@ -110,6 +110,7 @@ struct BlockOut {
 
 /// One place with every strain present in it: they compete for what is there, then each
 /// gets its budget. Returns the change of the water and of the water-molecule ledger.
+#[allow(clippy::too_many_arguments)]
 fn place(
     strains: &[Strain],
     absorption: &[[f32; N_BANDS]],
@@ -500,7 +501,7 @@ impl World {
         let pool_m3 = cache.vol.pool_m3;
 
         // 2. Light. With the lamp off the field is all zero and need not be recomputed.
-        if self.step % LIGHT_EVERY == 0 {
+        if self.step.is_multiple_of(LIGHT_EVERY) {
             let top = self.equip.lamp_output(self.clock.second_of_day(self.step));
             let lamp_off = top.iter().all(|v| *v == 0.0);
             if !(lamp_off && cache.dark) {

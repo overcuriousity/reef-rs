@@ -90,10 +90,8 @@ impl Grid {
         for a in 0..self.n_porous() {
             let (x, y) = self.slot_xy(a);
             for (nx, ny) in [(x + 1, y), (x, y + 1)] {
-                if nx < self.w && ny < self.h {
-                    if let Some(b) = self.slot(nx, ny) {
-                        pairs.push((a as u32, b as u32));
-                    }
+                if nx < self.w && ny < self.h && let Some(b) = self.slot(nx, ny) {
+                    pairs.push((a as u32, b as u32));
                 }
             }
         }

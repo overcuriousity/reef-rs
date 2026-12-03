@@ -64,7 +64,7 @@ impl LogWriter {
     /// step, before the step is taken.
     pub fn record(&mut self, world: &World, events: &[Event]) -> std::io::Result<()> {
         let step = world.step;
-        let chem = step % CHEM_EVERY == 0;
+        let chem = step.is_multiple_of(CHEM_EVERY);
         if !chem && events.is_empty() {
             return Ok(());
         }
@@ -96,7 +96,7 @@ impl LogWriter {
             row.insert("par_surface".into(), json!(lamp[1..].iter().sum::<f64>()));
             writeln!(out, "{}", serde_json::Value::Object(row))?;
         }
-        if step % STRAINS_EVERY == 0 {
+        if step.is_multiple_of(STRAINS_EVERY) {
             let strains: Vec<_> = world
                 .reg
                 .strains
@@ -114,7 +114,7 @@ impl LogWriter {
                 .collect();
             writeln!(out, "{}", json!({ "step": step, "kind": "strains", "strains": strains }))?;
         }
-        if step % INVENTORY_EVERY == 0 {
+        if step.is_multiple_of(INVENTORY_EVERY) {
             let inv = world.inventory();
             writeln!(
                 out,

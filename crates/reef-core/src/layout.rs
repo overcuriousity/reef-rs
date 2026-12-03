@@ -194,13 +194,13 @@ fn plan(cfg: &WorldConfig, sand: &[i64]) -> Plan {
         let height = room * if s == tallest_structure { 0.8 + 0.2 * r(0, 2) } else { 0.4 + 0.3 * r(0, 2) };
         // Massive mounds and arch structures take turns along the tank.
         let phase = hash64(cfg.seed, TAG_PLAN, u64::MAX, 1) as usize;
-        if (s + phase) % 2 == 0 {
+        if (s + phase).is_multiple_of(2) {
             let fits = (cx - SIDE_MARGIN as f64).min((w - SIDE_MARGIN) as f64 - cx) - 3.0;
             let mut m = Mound { centre: cx, half_width: (half * 1.15).min(fits), height: height * 0.95, ledges: Vec::new() };
             let ledges = 1 + (r(40, 0) * 2.0) as u64;
             for i in 0..ledges {
                 let q = 41 + i;
-                let side = if (i + (r(40, 1) * 2.0) as u64) % 2 == 0 { -1.0 } else { 1.0 };
+                let side = if (i + (r(40, 1) * 2.0) as u64).is_multiple_of(2) { -1.0 } else { 1.0 };
                 m.ledges.push(Ledge {
                     x: cx + side * m.half_width * (0.4 + 0.3 * r(q, 0)),
                     side,
