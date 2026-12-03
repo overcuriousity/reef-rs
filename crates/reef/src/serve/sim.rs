@@ -264,6 +264,8 @@ impl<C: WallClock> Sim<C> {
     }
 
     fn run(mut self) {
+        // Steps after the last save are run again, and logged again: mark where that starts.
+        self.note(&format!("resumed at step {}", self.world.step));
         self.adopt();
         self.anchor();
         self.publish(Mode::Live, true);
@@ -313,11 +315,17 @@ impl<C: WallClock> Sim<C> {
         (0..=self.opts.catch_up_hours as i64 * 3600).contains(&lag)
     }
 
-    /// Whether the clock jumped while running so far that anchoring would move tank time by whole
-    /// days. A tank less than a day ahead, as after the clock was set back a little, just waits.
+    /// How far anchoring moves the clock for `lag`: nothing within the catch-up time, otherwise
+    /// whole days toward zero. What is left is caught up if the tank is behind, or waited out if
+    /// it is ahead; either way less than a day.
+    fn shift_for(&self, lag: i64) -> i64 {
+        if self.within_catch_up(lag) { 0 } else { lag / DAY_S * DAY_S }
+    }
+
+    /// Whether the clock jumped while running so far that anchoring would move it, as after the
+    /// machine slept or the clock was set back by days.
     fn needs_shift(&self) -> bool {
-        let lag = self.lag();
-        (lag >= DAY_S && !self.within_catch_up(lag)) || lag < -DAY_S
+        self.shift_for(self.lag()) != 0
     }
 
     /// Tank time of the current step.
@@ -362,23 +370,21 @@ impl<C: WallClock> Sim<C> {
             .map_err(|e| format!("cannot write {}: {e}", path.display()))
     }
 
-    /// Ties tank time to the clock after a start or a rollback. A short gap is caught up step
-    /// by step; otherwise the clock moves by whole days, so the time of day stays as close to
-    /// the real one as whole days allow, and less than a day is left to catch up.
+    /// Ties tank time to the clock after a start, a rollback or a jump of the clock. A short gap
+    /// is caught up step by step; otherwise the clock moves by whole days, so the time of day
+    /// stays as close to the real one as whole days allow. A tank ahead waits.
     fn anchor(&mut self) {
         self.catch_up = None;
         let lag = self.lag();
-        if self.within_catch_up(lag) {
-            let steps = lag / STEP_S;
-            if steps > 0 {
-                let note = format!("caught up {steps} steps after {lag} s down");
-                self.catch_up = Some((self.world.step + steps as u64, note));
-            }
-        } else {
-            let shift = lag.div_euclid(DAY_S) * DAY_S;
+        let shift = self.shift_for(lag);
+        if shift != 0 {
             self.world.shift_clock(shift);
             self.dirty = true;
             self.note(&format!("resumed after {lag} s; clock moved by {} days", shift / DAY_S));
+        } else if lag >= STEP_S {
+            let steps = lag / STEP_S;
+            let note = format!("caught up {steps} steps after {lag} s down");
+            self.catch_up = Some((self.world.step + steps as u64, note));
         }
     }
 
@@ -457,24 +463,32 @@ impl<C: WallClock> Sim<C> {
         }
     }
 
-    /// Writes the live file and whatever else is waiting. The storage error is cleared only when
-    /// all of it succeeds and the log was written since the last save. Returns the error.
+    /// Writes the live file and whatever else is waiting, and flushes the log. Returns the
+    /// error, if any.
     fn save_now(&mut self) -> Option<String> {
+        let live = self.store.save_live(&self.world).err();
+        if live.is_none() {
+            self.dirty = false;
+        }
+        let copy = self.copy_pending.then(|| self.store.save_copy(&self.world).map(|_| ()));
+        self.finish_save(live, copy)
+    }
+
+    /// The end of every save: takes note of how the live file and the copy went, retries what
+    /// is still waiting, and flushes the log. The storage error is cleared only when all of it
+    /// succeeds and the log was written without fault since the last save.
+    fn finish_save(&mut self, live: Option<String>, copy: Option<Result<(), String>>) -> Option<String> {
         self.last_save = Instant::now();
-        let mut failure = None;
-        match self.store.save_live(&self.world) {
-            Ok(()) => self.dirty = false,
-            Err(e) => failure = Some(e),
-        }
-        if self.copy_pending {
-            match self.store.save_copy(&self.world) {
-                Ok(_) => self.copy_pending = false,
-                Err(e) => {
-                    failure.get_or_insert(e);
-                }
+        let mut failure = live.clone();
+        match copy {
+            Some(Ok(())) => self.copy_pending = false,
+            Some(Err(e)) => {
+                failure.get_or_insert(e);
             }
+            None => {}
         }
-        if self.adoption_pending && !self.dirty {
+        // The record is written only once a live file holds the change.
+        if self.adoption_pending && live.is_none() {
             match self.write_adoption() {
                 Ok(()) => self.adoption_pending = false,
                 Err(e) => {
@@ -489,6 +503,11 @@ impl<C: WallClock> Sim<C> {
                     failure.get_or_insert(format!("cannot open the log in {}: {e}", self.store.log_dir().display()));
                 }
             }
+        }
+        if let Some(log) = self.log.as_mut()
+            && let Err(e) = log.flush()
+        {
+            failure.get_or_insert(format!("writing the log failed: {e}"));
         }
         if let Some(e) = self.log_failure.take() {
             failure.get_or_insert(e);
@@ -544,8 +563,7 @@ impl<C: WallClock> Sim<C> {
         inspect::answer(&self.world, q).map_err(|e| match e {
             InspectError::NotFound(m) => ReplyError::NotFound(m),
             InspectError::BadRequest(m) => ReplyError::BadRequest(m),
-            #[allow(unreachable_patterns)]
-            other => ReplyError::Failed(format!("{other:?}")),
+            InspectError::Internal(m) => ReplyError::Failed(m),
         })
     }
 
@@ -555,8 +573,11 @@ impl<C: WallClock> Sim<C> {
         let step = self.world.step;
         // what the old world did since its last step is still logged
         self.extra_events.extend(old.drain_events());
-        self.extra_events.push(Event::Command { step, text: format!("Rollback {{ day: {day} }}") });
-        self.note(&format!("rolled back from step {} to the copy of day {day}", old.step));
+        let text = format!("Rollback {{ day: {day} }}");
+        // The note is written now, so that the log keeps the rollback even if the process ends
+        // before the next step logs the event.
+        self.note(&format!("{text}: from step {} to step {step}", old.step));
+        self.extra_events.push(Event::Command { step, text });
         self.anchor();
         self.copy_day = self.world.step / STEPS_PER_DAY;
         self.copy_pending = false;
@@ -576,6 +597,8 @@ impl<C: WallClock> Sim<C> {
     fn fast_forward(&mut self, days: u32) -> Flow {
         // The live file first holds the tank as the key holder left it.
         self.save_now();
+        // The tank after the last whole day run; a fast forward that is stopped goes back to it.
+        let mut whole = self.world.clone();
         let saved = maintenance::fast_forward_rules(&mut self.world);
         let total = days as u64 * STEPS_PER_DAY;
         self.note(&format!("fast forward of {days} days started"));
@@ -585,7 +608,8 @@ impl<C: WallClock> Sim<C> {
         // Set when the thread is to stop: the asker to answer, if any.
         let mut stop: Option<Option<oneshot::Sender<Reply>>> = None;
         while done < total {
-            loop {
+            // At most a queue's worth of requests before each step, as live.
+            for _ in 0..QUEUE {
                 match self.requests.try_recv() {
                     Ok((Request::Inspect(q), reply)) => {
                         let _ = reply.send(self.inspect(&q));
@@ -610,20 +634,26 @@ impl<C: WallClock> Sim<C> {
             self.step_once();
             done += 1;
             if done % STEPS_PER_DAY == 0 {
-                self.checkpoint(&saved, done / STEPS_PER_DAY);
+                whole = self.checkpoint(&saved, done / STEPS_PER_DAY);
             }
             if self.last_sent.elapsed() >= FRAME_GAP {
                 self.publish(mode(done), false);
             }
         }
-        maintenance::restore(&mut self.world, saved);
         let whole_days = done / STEPS_PER_DAY;
-        self.world.shift_clock(-(whole_days as i64) * DAY_S);
         if done == total {
+            maintenance::restore(&mut self.world, saved);
+            self.world.shift_clock(-(whole_days as i64) * DAY_S);
             self.note(&format!("fast forward of {days} days finished"));
         } else {
+            // Only whole days are kept. The events of the last whole day's state were logged
+            // with the steps after it, unless none was taken.
+            if done > whole_days * STEPS_PER_DAY {
+                whole.drain_events();
+            }
+            self.world = whole;
             self.note(&format!(
-                "fast forward of {days} days stopped after {done} steps; clock moved back by {whole_days} days"
+                "fast forward of {days} days stopped after {done} steps; kept {whole_days} whole days"
             ));
         }
         self.copy_day = self.world.step / STEPS_PER_DAY;
@@ -648,18 +678,16 @@ impl<C: WallClock> Sim<C> {
 
     /// Saves the live file and a copy after `days` whole days of a fast forward, with the key
     /// holder's settings and the clock as they will be when it ends after that many days.
-    fn checkpoint(&mut self, saved: &Saved, days: u64) {
+    /// Returns that tank.
+    fn checkpoint(&mut self, saved: &Saved, days: u64) -> World {
         let mut world = self.world.clone();
         maintenance::restore(&mut world, saved.clone());
         world.shift_clock(-(days as i64) * DAY_S);
-        let mut failure = self.store.save_live(&world).err();
-        if let Err(e) = self.store.save_copy(&world) {
-            failure.get_or_insert(e);
-        }
-        if let Some(e) = self.log_failure.take() {
-            failure.get_or_insert(e);
-        }
-        self.storage_error = failure;
+        let live = self.store.save_live(&world).err();
+        // a copy waiting from before is of an earlier day; this one takes its place
+        let copy = self.store.save_copy(&world).map(|_| ());
+        self.finish_save(live, Some(copy));
+        world
     }
 }
 
@@ -729,6 +757,14 @@ mod tests {
         h.ask(r).blocking_recv().expect("the thread answers")
     }
 
+    /// Returns once the thread has started its loop and looked at the clock since the call:
+    /// requests are answered only from the loop, and between two answers it checks the clock.
+    fn settled(h: &SimHandle) {
+        for _ in 0..2 {
+            assert!(ask(h, Request::Inspect(Question::Cell { x: 0, y: 0 })).is_ok());
+        }
+    }
+
     fn stop(h: SimHandle) {
         assert!(ask(&h, Request::Shutdown).is_ok());
         h.join();
@@ -754,7 +790,7 @@ mod tests {
         let dir = temp_dir("pace");
         let clock = TestClock::new(0);
         let (_store, h) = start(&dir, small_world(), &clock, opts());
-        wait_step(&h, 0);
+        settled(&h);
         clock.advance(100);
         wait_step(&h, 10);
         stays_at(&h, 10);
@@ -770,13 +806,16 @@ mod tests {
         let dir = temp_dir("ahead");
         let clock = TestClock::new(0);
         let (_store, h) = start(&dir, small_world(), &clock, opts());
-        wait_step(&h, 0);
-        stays_at(&h, 0);
+        settled(&h);
+        assert_eq!(h.frames().borrow().step, 0);
         // a step is taken once its ten seconds have passed
         clock.advance(9);
-        stays_at(&h, 0);
+        settled(&h);
+        assert_eq!(h.frames().borrow().step, 0);
         clock.advance(1);
         wait_step(&h, 1);
+        settled(&h);
+        assert_eq!(h.frames().borrow().step, 1);
         stop(h);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -810,18 +849,39 @@ mod tests {
     }
 
     #[test]
-    fn a_tank_ahead_of_the_clock_is_moved_back_and_caught_up() {
+    fn a_tank_less_than_a_day_ahead_of_the_clock_waits() {
         let dir = temp_dir("future");
         let mut w = small_world();
         w.shift_clock(DAY_S - 100);
         let clock = TestClock::new(0);
         let (store, h) = start(&dir, w, &clock, opts());
-        // moved back a whole day, then 100 s to catch up
-        wait_step(&h, 10);
-        stays_at(&h, 10);
+        settled(&h);
+        assert_eq!(h.frames().borrow().step, 0);
+        clock.set(DAY_S - 90);
+        wait_step(&h, 1);
+        stays_at(&h, 1);
         stop(h);
         let (w, _) = store.load_live().unwrap();
-        assert_eq!(w.clock.start_unix_s, -100);
+        assert_eq!((w.step, w.clock.start_unix_s), (1, DAY_S - 100));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_tank_days_ahead_is_moved_back_by_whole_days_and_waits() {
+        let dir = temp_dir("far-future");
+        let mut w = small_world();
+        w.shift_clock(3 * DAY_S + 100);
+        let clock = TestClock::new(0);
+        let (store, h) = start(&dir, w, &clock, opts());
+        settled(&h);
+        assert_eq!(h.frames().borrow().step, 0);
+        clock.set(110);
+        wait_step(&h, 1);
+        stays_at(&h, 1);
+        stop(h);
+        assert!(has_note(&store, "clock moved by -3 days"));
+        let (w, _) = store.load_live().unwrap();
+        assert_eq!((w.step, w.clock.start_unix_s), (1, 100));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -830,21 +890,28 @@ mod tests {
         let dir = temp_dir("jump");
         let clock = TestClock::new(0);
         let (store, h) = start(&dir, small_world(), &clock, opts());
-        wait_step(&h, 0);
+        settled(&h);
         clock.advance(10 * DAY_S + 30);
         wait_step(&h, 3);
         stays_at(&h, 3);
         // set back a little: it waits rather than moving a day
         clock.advance(-25);
-        stays_at(&h, 3);
+        settled(&h);
+        assert_eq!(h.frames().borrow().step, 3);
+        // set back two days: the clock moves back two days, and it waits the 25 s out
+        clock.advance(-2 * DAY_S);
+        settled(&h);
+        assert_eq!(h.frames().borrow().step, 3);
+        clock.advance(35);
+        wait_step(&h, 4);
         stop(h);
         let (w, _) = store.load_live().unwrap();
-        assert_eq!((w.step, w.clock.start_unix_s), (3, 10 * DAY_S));
+        assert_eq!((w.step, w.clock.start_unix_s), (4, 8 * DAY_S));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn a_shutdown_during_fast_forward_hands_the_equipment_back() {
+    fn a_shutdown_during_fast_forward_keeps_only_whole_days() {
         let dir = temp_dir("ff-stop");
         let clock = TestClock::new(0);
         let (store, h) = start(&dir, small_world(), &clock, opts());
@@ -855,12 +922,29 @@ mod tests {
         let reply = ask(&h, Request::Shutdown).unwrap();
         h.join();
         let (w, _) = store.load_live().unwrap();
-        assert_eq!(reply["step"], w.step);
-        assert!(w.step > 0 && w.step < STEPS_PER_DAY);
-        // less than a whole day run: the clock stays
-        assert_eq!(w.clock.start_unix_s, 0);
+        // less than a whole day run: the tank is as it was before
+        assert_eq!(reply["step"], 0);
+        assert_eq!((w.step, w.clock.start_unix_s), (0, 0));
         assert_eq!(w.equip.changer.every_days, 3.0);
         assert!(has_note(&store, "stopped after"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_log_is_on_disk_when_shutdown_is_answered() {
+        let dir = temp_dir("log-flush");
+        let clock = TestClock::new(0);
+        let (store, h) = start(&dir, small_world(), &clock, opts());
+        settled(&h);
+        clock.advance(70);
+        wait_step(&h, 7);
+        assert!(ask(&h, Request::Shutdown).is_ok());
+        // before the thread is joined
+        let rows = log_rows(&store);
+        let chem: Vec<&Value> = rows.iter().filter(|r| r["kind"] == "chem").map(|r| &r["step"]).collect();
+        assert_eq!(chem, vec![&json!(0), &json!(6)]);
+        assert!(has_note(&store, "resumed at step 0"));
+        h.join();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1089,7 +1173,7 @@ mod tests {
         let dir = temp_dir("failed-save");
         let clock = TestClock::new(0);
         let (store, h) = start(&dir, small_world(), &clock, SimOptions { save_every_s: 1, ..opts() });
-        wait_step(&h, 0);
+        settled(&h);
         let live = dir.join("world.reef");
         std::fs::remove_file(&live).unwrap();
         std::fs::create_dir(&live).unwrap();

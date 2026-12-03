@@ -63,6 +63,15 @@ impl LogWriter {
         out.flush()
     }
 
+    /// Writes out anything still buffered. Every row is written out when it is logged, so this
+    /// only matters to a caller that wants the log on disk before it goes on.
+    pub fn flush(&mut self) -> std::io::Result<()> {
+        match self.current.as_mut() {
+            Some((_, out)) => out.flush(),
+            None => Ok(()),
+        }
+    }
+
     /// Records the world as it stands, and the events since the last call. Call once per
     /// step, before the step is taken.
     pub fn record(&mut self, world: &World, events: &[Event]) -> std::io::Result<()> {
@@ -151,6 +160,18 @@ mod tests {
 
     fn of_kind<'a>(rows: &'a [serde_json::Value], kind: &str) -> Vec<&'a serde_json::Value> {
         rows.iter().filter(|r| r["kind"] == kind).collect()
+    }
+
+    #[test]
+    fn flush_works_before_and_after_rows() {
+        let dir = temp_dir("log-flush");
+        let mut log = LogWriter::open(&dir).unwrap();
+        log.flush().unwrap();
+        let w = small_world(1);
+        log.record(&w, &[]).unwrap();
+        log.flush().unwrap();
+        assert_eq!(of_kind(&rows(&dir, 0), "chem").len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
