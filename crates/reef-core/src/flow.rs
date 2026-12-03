@@ -30,10 +30,7 @@ pub fn default_pumps(grid: &Grid) -> Vec<Pump> {
     while y > 0 && grid.kind(1, y) != CellKind::Water {
         y -= 1;
     }
-    vec![
-        Pump { x: 1, y, strength: 1.0 },
-        Pump { x: grid.w - 2, y: 2.min(grid.h - 1), strength: -1.0 },
-    ]
+    vec![Pump { x: 1, y, strength: 1.0 }, Pump { x: grid.w - 2, y: 2.min(grid.h - 1), strength: -1.0 }]
 }
 
 const MAX_SWEEPS: usize = 20_000;
@@ -52,12 +49,7 @@ pub fn compute_flow(grid: &Grid, pumps: &[Pump], mean_flow: f64) -> Flow {
     // Water neighbours of every cell, in a fixed order.
     let neighbours = |i: usize| {
         let (x, y) = (i % w, i / w);
-        [
-            (x > 0).then(|| i - 1),
-            (x + 1 < w).then(|| i + 1),
-            (y > 0).then(|| i - w),
-            (y + 1 < h).then(|| i + w),
-        ]
+        [(x > 0).then(|| i - 1), (x + 1 < w).then(|| i + 1), (y > 0).then(|| i - w), (y + 1 < h).then(|| i + w)]
     };
     // Laplace's equation for the potential, with no flow through anything solid.
     let mut phi = vec![0.0f64; w * h];
@@ -131,10 +123,7 @@ mod tests {
     use crate::testutil::{POCKET, pocket_grid};
 
     fn water_speeds(g: &Grid, f: &Flow) -> Vec<f64> {
-        (0..g.w * g.h)
-            .filter(|i| g.kind(i % g.w, i / g.w) == CellKind::Water)
-            .map(|i| f.speed[i] as f64)
-            .collect()
+        (0..g.w * g.h).filter(|i| g.kind(i % g.w, i / g.w) == CellKind::Water).map(|i| f.speed[i] as f64).collect()
     }
 
     #[test]

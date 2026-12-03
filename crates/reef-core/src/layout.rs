@@ -41,7 +41,8 @@ fn noise2(seed: u64, octave: u64, x: f64, y: f64) -> f64 {
     let (ix, iy) = (x.floor(), y.floor());
     let (fx, fy) = (x - ix, y - iy);
     let (fx, fy) = (fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy));
-    let at = |dx: f64, dy: f64| unit(hash64(seed, TAG_NOISE_2D + octave, (ix + dx) as i64 as u64, (iy + dy) as i64 as u64));
+    let at =
+        |dx: f64, dy: f64| unit(hash64(seed, TAG_NOISE_2D + octave, (ix + dx) as i64 as u64, (iy + dy) as i64 as u64));
     let (a, b, c, d) = (at(0.0, 0.0), at(1.0, 0.0), at(0.0, 1.0), at(1.0, 1.0));
     a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy
 }
@@ -95,7 +96,8 @@ impl Limb {
 
     /// Left, top, right and bottom of the limb, widened by `pad`.
     fn bounds(&self, pad: f64) -> (f64, f64, f64, f64) {
-        let fold = |f: fn(f64, f64) -> f64, pick: fn(&Point) -> f64, start: f64| self.points.iter().map(pick).fold(start, f);
+        let fold =
+            |f: fn(f64, f64) -> f64, pick: fn(&Point) -> f64, start: f64| self.points.iter().map(pick).fold(start, f);
         (
             fold(f64::min, |p| p.0, f64::INFINITY) - pad,
             fold(f64::min, |p| p.1, f64::INFINITY) - pad,
@@ -196,7 +198,8 @@ fn plan(cfg: &WorldConfig, sand: &[i64]) -> Plan {
         let phase = hash64(cfg.seed, TAG_PLAN, u64::MAX, 1) as usize;
         if (s + phase).is_multiple_of(2) {
             let fits = (cx - SIDE_MARGIN as f64).min((w - SIDE_MARGIN) as f64 - cx) - 3.0;
-            let mut m = Mound { centre: cx, half_width: (half * 1.15).min(fits), height: height * 0.95, ledges: Vec::new() };
+            let mut m =
+                Mound { centre: cx, half_width: (half * 1.15).min(fits), height: height * 0.95, ledges: Vec::new() };
             let ledges = 1 + (r(40, 0) * 2.0) as u64;
             for i in 0..ledges {
                 let q = 41 + i;
@@ -311,9 +314,10 @@ fn draw(cfg: &WorldConfig, sand: &[i64], plan: &Plan, thickness: f64) -> Vec<Cel
             // shapes round off below the open rows instead of being cut flat
             let ceiling = (OPEN_ROWS as f64 + 6.0 - yf).max(0.0) * 1.5;
             let rough = (noise2(cfg.seed, 1, xf / 4.0, yf / 4.0) - 0.5) * 2.6 - ceiling;
-            let in_limb = limbs.iter().zip(&boxes).any(|(l, b)| {
-                xf >= b.0 && yf >= b.1 && xf <= b.2 && yf <= b.3 && l.signed(xf, yf, swell) < rough
-            });
+            let in_limb = limbs
+                .iter()
+                .zip(&boxes)
+                .any(|(l, b)| xf >= b.0 && yf >= b.1 && xf <= b.2 && yf <= b.3 && l.signed(xf, yf, swell) < rough);
             // a mound's outline is roughened column by column, as a real heap is
             let above_sand = (sand_top - y) as f64;
             let in_mound = plan.mounds.iter().any(|m| {
@@ -337,14 +341,9 @@ fn rock_fraction(kinds: &[CellKind]) -> f64 {
 fn rock_on_sand(w: usize, h: usize, kinds: &[CellKind]) -> Vec<bool> {
     let neighbours = |i: usize| {
         let (x, y) = (i % w, i / w);
-        [
-            (x > 0).then(|| i - 1),
-            (x + 1 < w).then(|| i + 1),
-            (y > 0).then(|| i - w),
-            (y + 1 < h).then(|| i + w),
-        ]
-        .into_iter()
-        .flatten()
+        [(x > 0).then(|| i - 1), (x + 1 < w).then(|| i + 1), (y > 0).then(|| i - w), (y + 1 < h).then(|| i + w)]
+            .into_iter()
+            .flatten()
     };
     let mut seen = vec![false; kinds.len()];
     let mut stack: Vec<usize> = (0..kinds.len())
@@ -445,8 +444,7 @@ mod tests {
         let mut stack = Vec::new();
         for y in 0..g.h {
             for x in 0..g.w {
-                if g.kind(x, y) == CellKind::Rock
-                    && g.neighbours(x, y).any(|(nx, ny)| g.kind(nx, ny) == CellKind::Sand)
+                if g.kind(x, y) == CellKind::Rock && g.neighbours(x, y).any(|(nx, ny)| g.kind(nx, ny) == CellKind::Sand)
                 {
                     seen[y * g.w + x] = true;
                     stack.push((x, y));
@@ -486,8 +484,7 @@ mod tests {
                         assert_eq!(g.kind(x, y), CellKind::Water);
                     }
                 }
-                let rock =
-                    (0..len * 180).filter(|i| g.kind(i % len, i / len) == CellKind::Rock).count() as f64;
+                let rock = (0..len * 180).filter(|i| g.kind(i % len, i / len) == CellKind::Rock).count() as f64;
                 let frac = rock / (len * 180) as f64;
                 assert!((0.08..=0.25).contains(&frac), "seed {seed} len {len}: rock fraction {frac}");
                 assert!(all_rock_reaches_sand(&g), "seed {seed} len {len}: floating rock");
@@ -500,10 +497,7 @@ mod tests {
     fn layout_is_deterministic() {
         let c = WorldConfig::reference(7);
         assert_eq!(generate_layout(&c).kinds_bytes(), generate_layout(&c).kinds_bytes());
-        assert_ne!(
-            generate_layout(&c).kinds_bytes(),
-            generate_layout(&WorldConfig::reference(8)).kinds_bytes()
-        );
+        assert_ne!(generate_layout(&c).kinds_bytes(), generate_layout(&WorldConfig::reference(8)).kinds_bytes());
     }
 
     #[test]
@@ -553,7 +547,10 @@ mod tests {
                         })
                     })
                     .count();
-                assert!(columns * 100 >= g.w * 3, "seed {seed} len {len}: only {columns} columns with open water under rock");
+                assert!(
+                    columns * 100 >= g.w * 3,
+                    "seed {seed} len {len}: only {columns} columns with open water under rock"
+                );
             }
         }
     }

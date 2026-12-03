@@ -21,7 +21,9 @@ use crate::net::{BLOCK, IN_OWN, N_IN, N_OUT, OUT_ATTACH, inputs, own_density_inp
 use crate::params::Params;
 use crate::pool::{gas_exchange, initial_pool};
 use crate::strain::{Ability, Registry, Strain, pigment_absorption, seed_registry};
-use crate::transport::{diffuse_with, exchange_with, hydrolyse, landing_sites, pore_pairs, settle_with, surface_contacts};
+use crate::transport::{
+    diffuse_with, exchange_with, hydrolyse, landing_sites, pore_pairs, settle_with, surface_contacts,
+};
 
 /// Light is recomputed every minute of tank time.
 const LIGHT_EVERY: u64 = 6;
@@ -389,7 +391,8 @@ impl World {
         let strains = &self.reg.strains;
         let s0 = b * BLOCK;
         let n = (self.grid.n_porous() - s0).min(BLOCK);
-        let locals: Vec<usize> = (0..strains.len()).filter(|&i| strains[i].active.get(b).copied().unwrap_or(false)).collect();
+        let locals: Vec<usize> =
+            (0..strains.len()).filter(|&i| strains[i].active.get(b).copied().unwrap_or(false)).collect();
         let mut out = BlockOut {
             d_field: vec![[0.0; N_FIELDS]; n],
             d_h2o: 0.0,
@@ -549,7 +552,16 @@ impl World {
                 total_c_m3: pool_total / pool_m3,
                 prey_c: 0.0,
             };
-            place(&self.reg.strains, &absorption, &self.params, env, &self.pool, &present, &mut Vec::new(), &mut pool_results)
+            place(
+                &self.reg.strains,
+                &absorption,
+                &self.params,
+                env,
+                &self.pool,
+                &present,
+                &mut Vec::new(),
+                &mut pool_results,
+            )
         };
 
         // 5. Apply everything, blocks in order.
@@ -654,7 +666,10 @@ mod tests {
         let pw = w.volumes().pore_water_m3[slot];
         assert!((w.pore.f[Field::Alk as usize][slot] / pw - 2.5).abs() < 1e-9);
         w.check_finite().unwrap();
-        assert!(World::create(WorldConfig { length_cells: 10, depth_m: 0.3, seed: 1 }, Params::default_params(), 0).is_err());
+        assert!(
+            World::create(WorldConfig { length_cells: 10, depth_m: 0.3, seed: 1 }, Params::default_params(), 0)
+                .is_err()
+        );
     }
 
     #[test]

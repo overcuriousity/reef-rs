@@ -24,7 +24,10 @@ fn temp_dir(name: &str) -> PathBuf {
 
 /// Creates the smallest tank as `a.reef` in `dir`.
 fn small_world(dir: &Path) {
-    let o = reef(dir, &["new", "--seed", "7", "--length-cells", "150", "--depth-m", "0.3", "--start-unix", "0", "--out", "a.reef"]);
+    let o = reef(
+        dir,
+        &["new", "--seed", "7", "--length-cells", "150", "--depth-m", "0.3", "--start-unix", "0", "--out", "a.reef"],
+    );
     assert!(o.status.success(), "{}", stderr(&o));
 }
 

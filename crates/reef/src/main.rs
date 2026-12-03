@@ -141,7 +141,13 @@ fn run(cli: Cli) -> Result<(), String> {
     }
 }
 
-fn run_forward(file: &Path, days: f64, threads: Option<usize>, log_dir: Option<&Path>, out: &Path) -> Result<(), String> {
+fn run_forward(
+    file: &Path,
+    days: f64,
+    threads: Option<usize>,
+    log_dir: Option<&Path>,
+    out: &Path,
+) -> Result<(), String> {
     if !(days.is_finite() && (0.0..=MAX_RUN_DAYS).contains(&days)) {
         return Err(format!("--days must be between 0 and {MAX_RUN_DAYS}"));
     }
@@ -194,7 +200,8 @@ fn umol_l(world: &World, f: Field) -> f64 {
 fn ph(world: &World) -> f64 {
     let c = world.conc_pool();
     let p = &world.params.physics;
-    solve(c[Field::Dic as usize], c[Field::Alk as usize], c[Field::Ca as usize], world.temp_c, p.salinity, p.rho_sw).ph_total
+    solve(c[Field::Dic as usize], c[Field::Alk as usize], c[Field::Ca as usize], world.temp_c, p.salinity, p.rho_sw)
+        .ph_total
 }
 
 fn day_line(world: &World, ms_per_step: f64) -> String {
@@ -212,13 +219,7 @@ fn day_line(world: &World, ms_per_step: f64) -> String {
 
 fn abilities_text(bits: u8) -> String {
     let names = ["eat+O2", "NH3>NO2", "NO2>NO3", "eat+NO3", "light", "N2-fix", "graze"];
-    Ability::ALL
-        .iter()
-        .zip(names)
-        .filter(|(a, _)| bits & a.bit() != 0)
-        .map(|(_, n)| n)
-        .collect::<Vec<_>>()
-        .join(", ")
+    Ability::ALL.iter().zip(names).filter(|(a, _)| bits & a.bit() != 0).map(|(_, n)| n).collect::<Vec<_>>().join(", ")
 }
 
 fn info(file: &Path) -> Result<(), String> {
@@ -268,7 +269,11 @@ fn info(file: &Path) -> Result<(), String> {
         inv.c, inv.n, inv.p, inv.o, inv.ca
     );
     let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    println!("file      {} bytes, CRC-32 of the world {:08x}", bytes.len(), u32::from_le_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]));
+    println!(
+        "file      {} bytes, CRC-32 of the world {:08x}",
+        bytes.len(),
+        u32::from_le_bytes([bytes[20], bytes[21], bytes[22], bytes[23]])
+    );
     Ok(())
 }
 

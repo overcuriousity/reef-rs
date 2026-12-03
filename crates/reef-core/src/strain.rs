@@ -129,13 +129,13 @@ pub fn seed_registry(n_porous: usize, pool_m3: f64, p: &Params) -> Registry {
     use Ability::*;
     // (abilities, pigment, tendency to settle on surfaces)
     let seeds: [(&[Ability], Pigment, f32); 7] = [
-        (&[AmmOx], Pigment::None, 0.8),              // ammonia-oxidising archaea
-        (&[NitOx], Pigment::None, 0.8),              // nitrite oxidisers
-        (&[AerobicHet], Pigment::None, 0.5),         // oxygen-using consumers
-        (&[AerobicHet, Denit], Pigment::None, 0.8),  // nitrate breathers
-        (&[Photo], Pigment::Brown, 0.8),             // diatoms
-        (&[Photo, NFix], Pigment::Red, 0.8),         // cyanobacteria
-        (&[Graze], Pigment::None, 0.5),              // single-celled grazers
+        (&[AmmOx], Pigment::None, 0.8),             // ammonia-oxidising archaea
+        (&[NitOx], Pigment::None, 0.8),             // nitrite oxidisers
+        (&[AerobicHet], Pigment::None, 0.5),        // oxygen-using consumers
+        (&[AerobicHet, Denit], Pigment::None, 0.8), // nitrate breathers
+        (&[Photo], Pigment::Brown, 0.8),            // diatoms
+        (&[Photo, NFix], Pigment::Red, 0.8),        // cyanobacteria
+        (&[Graze], Pigment::None, 0.5),             // single-celled grazers
     ];
     let strains: Vec<Strain> = seeds
         .iter()

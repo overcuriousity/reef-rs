@@ -29,7 +29,10 @@ pub struct LogWriter {
 
 fn event_step(e: &Event) -> u64 {
     match e {
-        Event::Born { step, .. } | Event::Extinct { step, .. } | Event::Culled { step, .. } | Event::Command { step, .. } => *step,
+        Event::Born { step, .. }
+        | Event::Extinct { step, .. }
+        | Event::Culled { step, .. }
+        | Event::Command { step, .. } => *step,
     }
 }
 
@@ -168,7 +171,9 @@ mod tests {
         assert_eq!(of_kind(&rows, "inventory").len(), 1);
         let chem = of_kind(&rows, "chem")[1];
         assert_eq!(chem["step"], 6);
-        for key in ["O2", "Tan", "No2", "No3", "Po4", "Alk", "DomLC", "PomC", "ph", "omega_arag", "temp_c", "par_surface"] {
+        for key in
+            ["O2", "Tan", "No2", "No3", "Po4", "Alk", "DomLC", "PomC", "ph", "omega_arag", "temp_c", "par_surface"]
+        {
             assert!(chem[key].is_number(), "chem row lacks {key}: {chem}");
         }
         assert!((chem["ph"].as_f64().unwrap() - 8.0).abs() < 0.5);

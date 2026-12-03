@@ -33,8 +33,7 @@ impl Elements {
 
     /// The largest relative difference over the five elements; 0 where both are zero.
     pub fn rel_diff(self, other: Elements) -> f64 {
-        let pairs =
-            [(self.c, other.c), (self.n, other.n), (self.p, other.p), (self.o, other.o), (self.ca, other.ca)];
+        let pairs = [(self.c, other.c), (self.n, other.n), (self.p, other.p), (self.o, other.o), (self.ca, other.ca)];
         pairs
             .into_iter()
             .map(|(a, b)| {
@@ -70,13 +69,7 @@ pub const BIOMASS_P_PER_C: f64 = 1.0 / 106.0;
 
 /// Elements in biomass holding one mol of carbon.
 pub fn biomass_elements() -> Elements {
-    Elements {
-        c: 1.0,
-        n: BIOMASS_N_PER_C,
-        p: BIOMASS_P_PER_C,
-        o: 1.0 + 4.0 * BIOMASS_P_PER_C,
-        ca: 0.0,
-    }
+    Elements { c: 1.0, n: BIOMASS_N_PER_C, p: BIOMASS_P_PER_C, o: 1.0 + 4.0 * BIOMASS_P_PER_C, ca: 0.0 }
 }
 
 /// Elements held in a set of field amounts (mol).

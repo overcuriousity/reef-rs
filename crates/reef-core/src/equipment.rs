@@ -94,13 +94,8 @@ impl Equipment {
 
     /// Photon flux per band at the water surface at a time of day.
     pub fn lamp_output(&self, second_of_day: u32) -> [f64; N_BANDS] {
-        let levels: Vec<f64> = self
-            .schedule
-            .levels(second_of_day)
-            .iter()
-            .zip(&self.lamp_caps)
-            .map(|(level, cap)| level * cap)
-            .collect();
+        let levels: Vec<f64> =
+            self.schedule.levels(second_of_day).iter().zip(&self.lamp_caps).map(|(level, cap)| level * cap).collect();
         self.lamp.output(&levels)
     }
 }
@@ -109,17 +104,37 @@ impl Equipment {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Command {
     /// Drop food in now.
-    Feed { grams: f64 },
-    SetLampLevelCap { channel: usize, cap: f64 },
+    Feed {
+        grams: f64,
+    },
+    SetLampLevelCap {
+        channel: usize,
+        cap: f64,
+    },
     SetSchedule(Schedule),
-    SetAlkTarget { eq_m3: f64 },
-    SetCaTarget { mol_m3: f64 },
-    SetTempTarget { celsius: f64 },
-    SetFeeder { times_s: Vec<u32>, grams: f64 },
-    SetSkimmer { on: bool },
+    SetAlkTarget {
+        eq_m3: f64,
+    },
+    SetCaTarget {
+        mol_m3: f64,
+    },
+    SetTempTarget {
+        celsius: f64,
+    },
+    SetFeeder {
+        times_s: Vec<u32>,
+        grams: f64,
+    },
+    SetSkimmer {
+        on: bool,
+    },
     /// Replace this share of the open water with clean saltwater.
-    WaterChange { fraction: f64 },
-    SetUtcOffset { minutes: i32 },
+    WaterChange {
+        fraction: f64,
+    },
+    SetUtcOffset {
+        minutes: i32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -363,7 +378,18 @@ mod tests {
     }
 
     fn run(r: &mut Rig, step: u64) {
-        run_devices(step, &r.clock, &r.equip, &mut r.pool, &mut r.reg, &mut r.temp_c, &mut r.level, &r.vol, &mut r.ledger, &r.p);
+        run_devices(
+            step,
+            &r.clock,
+            &r.equip,
+            &mut r.pool,
+            &mut r.reg,
+            &mut r.temp_c,
+            &mut r.level,
+            &r.vol,
+            &mut r.ledger,
+            &r.p,
+        );
     }
 
     /// Elements in the pool water plus the strains drifting in it.

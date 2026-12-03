@@ -40,12 +40,7 @@ impl Net {
             let s = 2.0 * level.clamp(1e-4, 1.0 - 1e-4) - 1.0;
             s / (1.0 - s.abs())
         };
-        Net {
-            w1: [[0.0; N_IN]; N_HID],
-            b1: [0.0; N_HID],
-            w2: [[0.0; N_HID]; N_OUT],
-            b2: levels.map(bias),
-        }
+        Net { w1: [[0.0; N_IN]; N_HID], b1: [0.0; N_HID], w2: [[0.0; N_HID]; N_OUT], b2: levels.map(bias) }
     }
 
     /// Outputs in `[0, 1]` for one set of inputs.

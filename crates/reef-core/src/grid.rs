@@ -79,8 +79,7 @@ impl Grid {
         let (w, h) = (self.w, self.h);
         [(-1i64, 0i64), (1, 0), (0, -1), (0, 1)].into_iter().filter_map(move |(dx, dy)| {
             let (nx, ny) = (x as i64 + dx, y as i64 + dy);
-            (nx >= 0 && ny >= 0 && (nx as usize) < w && (ny as usize) < h)
-                .then_some((nx as usize, ny as usize))
+            (nx >= 0 && ny >= 0 && (nx as usize) < w && (ny as usize) < h).then_some((nx as usize, ny as usize))
         })
     }
 
@@ -90,7 +89,10 @@ impl Grid {
         for a in 0..self.n_porous() {
             let (x, y) = self.slot_xy(a);
             for (nx, ny) in [(x + 1, y), (x, y + 1)] {
-                if nx < self.w && ny < self.h && let Some(b) = self.slot(nx, ny) {
+                if nx < self.w
+                    && ny < self.h
+                    && let Some(b) = self.slot(nx, ny)
+                {
                     pairs.push((a as u32, b as u32));
                 }
             }

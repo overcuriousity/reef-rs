@@ -158,7 +158,11 @@ fn gate_speed_worst_case() {
         }
         (times.iter().sum::<f64>() / times.len() as f64, times.iter().cloned().fold(0.0, f64::max))
     });
-    println!("worst case: reference tank, 200 strains in every slot, 2 threads: mean {:.0} ms, worst {:.0} ms per step", mean * 1e3, worst * 1e3);
+    println!(
+        "worst case: reference tank, 200 strains in every slot, 2 threads: mean {:.0} ms, worst {:.0} ms per step",
+        mean * 1e3,
+        worst * 1e3
+    );
     println!("  a step covers 10 s of tank time, so real time needs {:.1}% of the two threads", mean / 10.0 * 100.0);
     assert!(mean <= 0.5, "mean step time {mean:.3} s exceeds 0.5 s");
 }

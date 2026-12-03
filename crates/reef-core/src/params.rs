@@ -182,8 +182,7 @@ fn strip_annotations(v: &toml::Value, path: &str) -> Result<toml::Value, String>
 impl Params {
     /// The parameters built into the program.
     pub fn default_params() -> Params {
-        Params::from_toml(include_str!("../params/default.toml"))
-            .expect("the built-in parameter file is valid")
+        Params::from_toml(include_str!("../params/default.toml")).expect("the built-in parameter file is valid")
     }
 
     pub fn from_toml(s: &str) -> Result<Params, String> {
@@ -260,11 +259,7 @@ mod tests {
 
     #[test]
     fn unknown_key_is_an_error() {
-        let s = DEFAULTS.replacen(
-            "[physics]",
-            "[physics]\nbogus = { value = 1.0, unit = \"-\", source = \"x\" }",
-            1,
-        );
+        let s = DEFAULTS.replacen("[physics]", "[physics]\nbogus = { value = 1.0, unit = \"-\", source = \"x\" }", 1);
         let err = Params::from_toml(&s).unwrap_err();
         assert!(err.contains("bogus"), "{err}");
     }

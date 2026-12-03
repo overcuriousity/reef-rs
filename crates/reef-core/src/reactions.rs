@@ -44,23 +44,17 @@ use Field::*;
 pub const RESP: Reaction = reaction("resp", &[(DomLC, -1.0), (O2, -1.0), (Dic, 1.0)], 1.0, 479.0);
 
 /// Organic carbon burnt with nitrate: CH2O + 0.8 HNO3 -> CO2 + 0.4 N2 + 1.4 H2O.
-pub const DENIT: Reaction = reaction(
-    "denit",
-    &[(DomLC, -1.0), (No3, -0.8), (Dic, 1.0), (N2, 0.4), (Alk, 0.8)],
-    1.4,
-    453.0,
-);
+pub const DENIT: Reaction =
+    reaction("denit", &[(DomLC, -1.0), (No3, -0.8), (Dic, 1.0), (N2, 0.4), (Alk, 0.8)], 1.4, 453.0);
 
 /// Ammonia to nitrite: NH3 + 1.5 O2 -> HNO2 + H2O.
-pub const AMM_OX: Reaction =
-    reaction("amm_ox", &[(Tan, -1.0), (O2, -1.5), (No2, 1.0), (Alk, -2.0)], 1.0, 275.0);
+pub const AMM_OX: Reaction = reaction("amm_ox", &[(Tan, -1.0), (O2, -1.5), (No2, 1.0), (Alk, -2.0)], 1.0, 275.0);
 
 /// Nitrite to nitrate: HNO2 + 0.5 O2 -> HNO3.
 pub const NIT_OX: Reaction = reaction("nit_ox", &[(No2, -1.0), (O2, -0.5), (No3, 1.0)], 0.0, 74.0);
 
 /// Carbon dioxide built into biomass: CO2 + H2O -> CH2O + O2.
-pub const FIX_C: Reaction =
-    Reaction { biomass_c: 1.0, ..reaction("fix_c", &[(Dic, -1.0), (O2, 1.0)], -1.0, 0.0) };
+pub const FIX_C: Reaction = Reaction { biomass_c: 1.0, ..reaction("fix_c", &[(Dic, -1.0), (O2, 1.0)], -1.0, 0.0) };
 
 /// Dissolved organic carbon built into biomass.
 pub const TAKE_C: Reaction = Reaction { biomass_c: 1.0, ..reaction("take_c", &[(DomLC, -1.0)], 0.0, 0.0) };
@@ -73,10 +67,8 @@ pub const N_FROM_TAN: Reaction =
     Reaction { biomass_n: 1.0, ..reaction("n_from_tan", &[(Tan, -1.0), (Alk, -1.0)], 0.0, 0.0) };
 
 /// Nitrate reduced and built into biomass: HNO3 + H2O -> NH3 + 2 O2.
-pub const N_FROM_NO3: Reaction = Reaction {
-    biomass_n: 1.0,
-    ..reaction("n_from_no3", &[(No3, -1.0), (O2, 2.0), (Alk, 1.0)], -1.0, -400.0)
-};
+pub const N_FROM_NO3: Reaction =
+    Reaction { biomass_n: 1.0, ..reaction("n_from_no3", &[(No3, -1.0), (O2, 2.0), (Alk, 1.0)], -1.0, -400.0) };
 
 /// Dissolved nitrogen gas fixed into biomass: 0.5 N2 + 1.5 H2O -> NH3 + 0.75 O2.
 pub const N_FROM_N2: Reaction =
@@ -93,12 +85,10 @@ pub const P_FROM_PO4: Reaction =
 pub const P_FROM_DOM: Reaction = Reaction { biomass_p: 1.0, ..reaction("p_from_dom", &[(DomLP, -1.0)], 0.0, 0.0) };
 
 /// Organic nitrogen released as ammonia.
-pub const MINERALISE_N: Reaction =
-    reaction("mineralise_n", &[(DomLN, -1.0), (Tan, 1.0), (Alk, 1.0)], 0.0, 0.0);
+pub const MINERALISE_N: Reaction = reaction("mineralise_n", &[(DomLN, -1.0), (Tan, 1.0), (Alk, 1.0)], 0.0, 0.0);
 
 /// Organic phosphorus released as phosphate.
-pub const MINERALISE_P: Reaction =
-    reaction("mineralise_p", &[(DomLP, -1.0), (Po4, 1.0), (Alk, -1.0)], 0.0, 0.0);
+pub const MINERALISE_P: Reaction = reaction("mineralise_p", &[(DomLP, -1.0), (Po4, 1.0), (Alk, -1.0)], 0.0, 0.0);
 
 pub const ALL: &[&Reaction] = &[
     &RESP,

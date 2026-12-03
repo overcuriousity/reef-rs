@@ -14,8 +14,8 @@ use crate::light::N_BANDS;
 use crate::net::{N_OUT, OUT_DORMANT};
 use crate::params::Params;
 use crate::reactions::{
-    AMM_OX, DENIT, EXUDE, FIX_C, MINERALISE_N, MINERALISE_P, NIT_OX, N_FROM_DOM, N_FROM_N2, N_FROM_NO3,
-    N_FROM_TAN, P_FROM_DOM, P_FROM_PO4, RESP, Reaction, TAKE_C,
+    AMM_OX, DENIT, EXUDE, FIX_C, MINERALISE_N, MINERALISE_P, N_FROM_DOM, N_FROM_N2, N_FROM_NO3, N_FROM_TAN, NIT_OX,
+    P_FROM_DOM, P_FROM_PO4, RESP, Reaction, TAKE_C,
 };
 use crate::strain::{Ability, N_ABILITIES, Pigment, pigment_absorption};
 
@@ -158,10 +158,7 @@ fn can_fix_carbon_chemically(abilities: u8) -> bool {
 fn dom_ratios(env: &CellEnv) -> (f64, f64) {
     let c = env.conc[Field::DomLC as usize];
     if c > 0.0 {
-        (
-            env.conc[Field::DomLN as usize].max(0.0) / c,
-            env.conc[Field::DomLP as usize].max(0.0) / c,
-        )
+        (env.conc[Field::DomLN as usize].max(0.0) / c, env.conc[Field::DomLP as usize].max(0.0) / c)
     } else {
         (0.0, 0.0)
     }
@@ -557,7 +554,13 @@ mod tests {
 
     #[test]
     fn nitrite_oxidiser_grows_slower_per_nitrogen() {
-        let e = env_with(&[(Field::No2, 0.05), (Field::O2, 0.2), (Field::Dic, 2.0), (Field::Tan, 0.01), (Field::Po4, 0.01)]);
+        let e = env_with(&[
+            (Field::No2, 0.05),
+            (Field::O2, 0.2),
+            (Field::Dic, 2.0),
+            (Field::Tan, 0.01),
+            (Field::Po4, 0.01),
+        ]);
         let b = budget(bit(NitOx), Pigment::None, &expr_for(bit(NitOx), 1.0), 1e-6, &e, 1.0, &p());
         let n_ox = b.d_field[Field::No3 as usize];
         assert!(n_ox > 0.0 && b.d_field[Field::No2 as usize] < 0.0);
@@ -583,7 +586,8 @@ mod tests {
 
     #[test]
     fn nitrogen_rich_food_releases_ammonia() {
-        let rich = env_with(&[(Field::DomLC, 0.1), (Field::DomLN, 0.1 / 5.0), (Field::DomLP, 0.1 / 106.0), (Field::O2, 0.2)]);
+        let rich =
+            env_with(&[(Field::DomLC, 0.1), (Field::DomLN, 0.1 / 5.0), (Field::DomLP, 0.1 / 106.0), (Field::O2, 0.2)]);
         let b = budget(bit(AerobicHet), Pigment::None, &expr_for(bit(AerobicHet), 1.0), 1e-6, &rich, 1.0, &p());
         assert!(b.d_field[Field::Tan as usize] > 0.0);
         assert_balanced(&b, 1e-6);

@@ -147,10 +147,9 @@ pub fn hydrolyse(temp_c: f64, p: &Params, pore: &mut PoreFields, pool: &mut [f64
     let from_refractory = p.organic.k_domr * warmth * DT_S / DAY_S;
     for element in 0..3 {
         let labile = Field::DomLC as usize + element;
-        for (source, rate) in [
-            (Field::PomC as usize + element, from_pom),
-            (Field::DomRC as usize + element, from_refractory),
-        ] {
+        for (source, rate) in
+            [(Field::PomC as usize + element, from_pom), (Field::DomRC as usize + element, from_refractory)]
+        {
             let moved = pool[source] * rate;
             pool[source] -= moved;
             pool[labile] += moved;
@@ -209,7 +208,9 @@ mod tests {
         for element in 0..3 {
             // C, N, P of labile, refractory and particulate matter
             let sum = |t: &[f64; N_FIELDS]| {
-                t[Field::DomLC as usize + element] + t[Field::DomRC as usize + element] + t[Field::PomC as usize + element]
+                t[Field::DomLC as usize + element]
+                    + t[Field::DomRC as usize + element]
+                    + t[Field::PomC as usize + element]
             };
             assert!((sum(&before) - sum(&after)).abs() / sum(&before) < 1e-13);
         }

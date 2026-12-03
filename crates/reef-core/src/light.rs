@@ -168,19 +168,13 @@ pub struct LightField {
 /// Direct light goes straight down, weakened by the water and by what is dissolved and
 /// suspended in it, and stops at the first rock or sand. Water in shadow receives a share of
 /// the light of its row that fades with distance from the nearest lit water.
-pub fn compute_light(
-    grid: &Grid,
-    top: &[f64; N_BANDS],
-    pool_conc: &[f64; N_FIELDS],
-    p: &Params,
-) -> LightField {
+pub fn compute_light(grid: &Grid, top: &[f64; N_BANDS], pool_conc: &[f64; N_FIELDS], p: &Params) -> LightField {
     let (w, h) = (grid.w, grid.h);
     let lp = &p.light;
     // Share of each band that survives one cell of water.
     let through: [f64; N_BANDS] = std::array::from_fn(|b| {
-        let yellow = lp.cdom_a440
-            * pool_conc[Field::DomRC as usize]
-            * (-lp.cdom_slope * (band_centre_nm(b) - 440.0)).exp();
+        let yellow =
+            lp.cdom_a440 * pool_conc[Field::DomRC as usize] * (-lp.cdom_slope * (band_centre_nm(b) - 440.0)).exp();
         let cloud = lp.pom_atten * pool_conc[Field::PomC as usize];
         (-(lp.water_abs[b] + yellow + cloud) * CELL_M).exp()
     });

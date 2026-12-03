@@ -190,8 +190,8 @@ pub fn mutate(
                 child.net.w2[gained as usize] = [0.0; N_HID];
                 child.net.b2[gained as usize] = NEW_ABILITY_BIAS;
                 if gained == Ability::Photo && child.pigment == Pigment::None {
-                    child.pigment = [Pigment::Brown, Pigment::Red, Pigment::Green]
-                        [((pick(SALT_GAIN, 2) * 3.0) as usize).min(2)];
+                    child.pigment =
+                        [Pigment::Brown, Pigment::Red, Pigment::Green][((pick(SALT_GAIN, 2) * 3.0) as usize).min(2)];
                 }
             }
         }
@@ -325,7 +325,15 @@ mod tests {
 
     fn differing_params(a: &Strain, b: &Strain) -> usize {
         let flat = |s: &Strain| -> Vec<f32> {
-            s.net.w1.iter().flatten().chain(&s.net.b1).chain(s.net.w2.iter().flatten()).chain(&s.net.b2).cloned().collect()
+            s.net
+                .w1
+                .iter()
+                .flatten()
+                .chain(&s.net.b1)
+                .chain(s.net.w2.iter().flatten())
+                .chain(&s.net.b2)
+                .cloned()
+                .collect()
         };
         flat(a).iter().zip(flat(b)).filter(|(x, y)| **x != *y).count()
     }
@@ -517,7 +525,12 @@ mod tests {
             s.id = i as u32;
             s.pool_c = 1e-6 * (i + 1) as f64;
             s.pore_c[5] = 2e-6 * (i + 1) as f64;
-            reg.ancestors.push(crate::strain::LineageRecord { id: s.id, parent: None, born_step: 0, abilities: s.abilities });
+            reg.ancestors.push(crate::strain::LineageRecord {
+                id: s.id,
+                parent: None,
+                born_step: 0,
+                abilities: s.abilities,
+            });
             reg.strains.push(s);
         }
         reg.next_id = n as u32;
