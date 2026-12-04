@@ -136,22 +136,31 @@ enum ExperimentCmd {
     },
     /// Day and night swing of oxygen and pH, read from measurement logs
     Swing {
-        /// Log directories; read as one log, a later directory winning for a day both hold
+        /// Log directories, read in this order and merged by step: a later row replaces an earlier one
+        /// of the same step, and rows of an abandoned timeline at steps the newer run never reached
+        /// stay in the log
         #[arg(required = true)]
         logs: Vec<PathBuf>,
+        /// A day is a 24 h block of steps from step 0, not midnight to midnight
         #[arg(long)]
         from_day: u64,
         #[arg(long)]
         to_day: u64,
-        /// Hours to add to the hour of the tank day counted from the step (0 for a clock that starts at midnight)
-        #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
-        clock_offset_hours: f64,
+        /// Hours to add to the step hour to get the tank hour (the hour as the lamp sees it); without
+        /// this and `--world` the hours are step hours, not the lamp's hour
+        #[arg(long, allow_negative_numbers = true, conflicts_with = "world")]
+        clock_offset_hours: Option<f64>,
+        /// A world file whose tank clock gives that offset (its time of day at step 0)
+        #[arg(long)]
+        world: Option<PathBuf>,
         #[arg(long)]
         out: PathBuf,
     },
     /// Groups and pigments over time, read from measurement logs
     Succession {
-        /// Log directories; read as one log, a later directory winning for a day both hold
+        /// Log directories, read in this order and merged by step: a later row replaces an earlier one
+        /// of the same step, and rows of an abandoned timeline at steps the newer run never reached
+        /// stay in the log
         #[arg(required = true)]
         logs: Vec<PathBuf>,
         /// Length of a period in tank days
@@ -263,8 +272,14 @@ fn run(cli: Cli) -> Result<(), String> {
             println!("saved {}", out.display());
             Ok(())
         }
-        Cmd::Experiment { which: ExperimentCmd::Swing { logs, from_day, to_day, clock_offset_hours, out } } => {
-            let swing = reef::experiment::swing::measure(&logs, from_day, to_day, clock_offset_hours)?;
+        Cmd::Experiment { which: ExperimentCmd::Swing { logs, from_day, to_day, clock_offset_hours, world, out } } => {
+            use reef::experiment::swing::HourBasis;
+            let basis = match (clock_offset_hours, world) {
+                (Some(h), _) => HourBasis::Given(h),
+                (None, Some(path)) => HourBasis::from_clock(&open_world(&path)?.clock, &path.display().to_string()),
+                (None, None) => HourBasis::Step,
+            };
+            let swing = reef::experiment::swing::measure(&logs, from_day, to_day, &basis)?;
             reef::experiment::write_result(&swing, &out)?;
             print!("{}", reef::experiment::swing::table(&swing));
             println!("saved {}", out.display());

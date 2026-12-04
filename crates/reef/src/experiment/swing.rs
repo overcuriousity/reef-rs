@@ -1,13 +1,19 @@
 //! Day and night swing of oxygen and pH, read from the measurement log.
 //!
 //! Units: O2 is the open-water (pool) concentration in mol/m3; pH is on the total scale;
-//! `par_surface` is the photon flux at the water surface summed over the lamp's bands (the
-//! simulation's own unit). Hours are hours of the tank day as the lamp sees it, 0 up to 24:
-//! the log holds the step, not the clock, so the hour is `(step mod 8640) * 10 s / 3600 s`
-//! plus the `clock_offset_hours` given on the command line (0 if the tank's clock starts at
-//! midnight, as `reef new --start-unix 0` makes it; read the world's start otherwise). Whether a
-//! minimum or maximum falls in the light does not depend on that offset: it is read from
-//! `par_surface` of the very row (above 1 is light).
+//! `par_surface` is the photon flux at the water surface as the log writes it: the sum of the
+//! lamp's bands 1 and up (400 to 700 nm), in the simulation's own unit.
+//!
+//! A "day" here is a block of 8,640 steps (24 h of tank time) counted from step 0, the start of
+//! the world; it is not midnight to midnight unless the world's clock starts at midnight.
+//!
+//! Hours: the log holds the step, not the clock. Without further information the hour is the
+//! step hour, `(step mod 8640) * 10 s / 3600 s`: hours since the start of the 24 h block, not
+//! the lamp's hour. Given an offset (`--clock-offset-hours`) or a world file (`--world`, from
+//! which the offset is derived with the simulation's own `TankClock`), it is the tank hour: the
+//! hour of the tank's day as the lamp sees it. Whether a minimum or maximum falls in the light
+//! does not depend on the hours at all: it is read from `par_surface` of the very row (above 1
+//! is light).
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -21,8 +27,62 @@ use super::log::{self, Chem, Want, day_of};
 pub const MIN_ROWS: usize = 1000;
 /// Light is "on" in a row when the surface flux is above this.
 pub const LIGHT_ABOVE: f64 = 1.0;
-/// `chem` rows are a minute of tank time apart.
+/// `chem` rows are a minute of tank time apart (reef-core writes one every 6 steps of 10 s; the
+/// constant there is private, so it is repeated here).
 const ROW_MINUTES: f64 = 1.0;
+
+/// What the hours of the table mean.
+#[derive(Clone, Debug, PartialEq)]
+pub enum HourBasis {
+    /// No clock known: step hours, not the lamp's hour.
+    Step,
+    /// An offset in hours given by hand: tank hours.
+    Given(f64),
+    /// An offset derived from the clock of this world file: tank hours.
+    World { offset_hours: f64, file: String },
+}
+
+impl HourBasis {
+    /// The offset in hours added to the step hour; 0 for step hours.
+    pub fn offset(&self) -> f64 {
+        match self {
+            HourBasis::Step => 0.0,
+            HourBasis::Given(h) => *h,
+            HourBasis::World { offset_hours, .. } => *offset_hours,
+        }
+    }
+
+    /// The offset a world's clock gives: the second of the tank day at step 0, in hours.
+    pub fn from_clock(clock: &reef_core::light::TankClock, file: &str) -> HourBasis {
+        HourBasis::World { offset_hours: clock.second_of_day(0) as f64 / 3600.0, file: file.to_string() }
+    }
+
+    /// In words, for the table header and the JSON.
+    pub fn text(&self) -> String {
+        match self {
+            HourBasis::Step => {
+                "step hour: hours since the start of each 24 h block of the log; not the lamp's hour".into()
+            }
+            HourBasis::Given(h) => format!(
+                "tank hour: hour of the tank's day as the lamp sees it, from the step hour plus a given offset of {h} h"
+            ),
+            HourBasis::World { offset_hours, file } => format!(
+                "tank hour: hour of the tank's day as the lamp sees it, from the step hour plus {offset_hours} h, the clock of world file {file}"
+            ),
+        }
+    }
+
+    fn source(&self) -> &'static str {
+        match self {
+            HourBasis::Step => "none",
+            HourBasis::Given(_) => "given",
+            HourBasis::World { .. } => "world file",
+        }
+    }
+}
+
+const DAY_DEFINITION: &str =
+    "a day is a 24 h block of 8640 steps counted from step 0 (the world's start), not midnight to midnight";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DayRow {
@@ -41,6 +101,7 @@ pub struct DayRow {
     pub ph_max: f64,
     pub ph_max_hour: f64,
     pub ph_swing: f64,
+    /// Largest `par_surface` of the day: the log's sum of the lamp's bands 1 and up (400 to 700 nm).
     pub par_max: f64,
     /// Hours of tank time in which the surface flux is above 1 (rows above 1, times a minute).
     pub light_hours: f64,
@@ -56,9 +117,14 @@ pub struct Extreme {
 pub struct Swing {
     pub from_day: u64,
     pub to_day: u64,
-    pub clock_offset_hours: f64,
+    /// The offset added to the step hour; `None` if no clock was given (hours are step hours).
+    pub clock_offset_hours: Option<f64>,
+    /// Where the offset came from: "none", "given" or "world file".
+    pub offset_source: String,
     /// How the hours were counted, in words.
     pub hour_basis: String,
+    /// What a "day" is.
+    pub day_definition: String,
     pub days: Vec<DayRow>,
     /// Days in the range with no `chem` row at all.
     pub missing_days: Vec<u64>,
@@ -98,7 +164,8 @@ fn extremes(rows: &[(u64, Chem)], value: impl Fn(&Chem) -> f64) -> ((f64, u64), 
 }
 
 /// The analysis on rows already read: `chem` rows by step, for days `from..=to`.
-pub fn analyse(chem: &BTreeMap<u64, Chem>, from: u64, to: u64, offset: f64) -> Swing {
+pub fn analyse(chem: &BTreeMap<u64, Chem>, from: u64, to: u64, basis: &HourBasis) -> Swing {
+    let offset = basis.offset();
     let mut by_day: BTreeMap<u64, Vec<(u64, Chem)>> = BTreeMap::new();
     for (step, c) in chem {
         let d = day_of(*step);
@@ -154,8 +221,10 @@ pub fn analyse(chem: &BTreeMap<u64, Chem>, from: u64, to: u64, offset: f64) -> S
     Swing {
         from_day: from,
         to_day: to,
-        clock_offset_hours: offset,
-        hour_basis: "(step mod 8640) * 10 s / 3600 s, plus clock_offset_hours, modulo 24".into(),
+        clock_offset_hours: (*basis != HourBasis::Step).then_some(offset),
+        offset_source: basis.source().into(),
+        hour_basis: basis.text(),
+        day_definition: DAY_DEFINITION.into(),
         peaks_in_light: (!complete.is_empty()).then(|| {
             complete.iter().filter(|d| d.o2_max_in_light && !d.o2_min_in_light).count() as f64 / complete.len() as f64
         }),
@@ -173,12 +242,12 @@ pub fn analyse(chem: &BTreeMap<u64, Chem>, from: u64, to: u64, offset: f64) -> S
 }
 
 /// Reads the logs and analyses days `from..=to`.
-pub fn measure(dirs: &[PathBuf], from: u64, to: u64, offset: f64) -> Result<Swing, String> {
+pub fn measure(dirs: &[PathBuf], from: u64, to: u64, basis: &HourBasis) -> Result<Swing, String> {
     if from > to {
         return Err(format!("--from-day {from} is after --to-day {to}"));
     }
     let log = log::read(dirs, Some((from, to)), Want { chem: true, ..Want::default() })?;
-    Ok(analyse(&log.chem, from, to, offset))
+    Ok(analyse(&log.chem, from, to, basis))
 }
 
 fn num(v: Option<f64>, digits: usize) -> String {
@@ -191,12 +260,10 @@ fn extreme(e: &Option<Extreme>, digits: usize) -> String {
 
 /// The terminal table: one row per day, then the means over the complete days.
 pub fn table(s: &Swing) -> String {
-    let mut out = format!(
-        "days {} to {}; hours are tank hours as the lamp sees them (log step hour + {} h)\n",
-        s.from_day, s.to_day, s.clock_offset_hours
-    );
-    out += "O2 is open-water mol/m3 and pH is total scale, min and max of one tank day with the tank hour of each;\n";
-    out += "par max is the surface photon flux; light h = hours with the surface flux above 1; lit = max in light and min in dark\n\n";
+    let mut out = format!("days {} to {}; {}\n", s.from_day, s.to_day, s.day_definition);
+    out += &format!("hours are the {}\n", s.hour_basis);
+    out += "O2 is open-water mol/m3 and pH is total scale: min and max of one day with the hour of each;\n";
+    out += "par max is the surface photon flux (bands 1 and up, 400-700 nm); light h = hours with the surface flux above 1; lit = O2 max in light and min in dark\n\n";
     out += "day  rows   O2 min  hour   O2 max  hour   O2 swing  pH min  hour  pH max  hour  pH swing    par max  light h  lit\n";
     for d in &s.days {
         out += &format!(
@@ -275,7 +342,7 @@ mod tests {
     fn a_day_with_a_noon_peak_reports_it() {
         let d = dir("peak");
         write_day(&d, 3, &day_lines(3, 1440, peak));
-        let s = measure(&[d.clone()], 3, 3, 0.0).unwrap();
+        let s = measure(&[d.clone()], 3, 3, &HourBasis::Step).unwrap();
         let day = &s.days[0];
         assert_eq!(day.o2_max_hour, 13.0);
         assert_eq!(day.o2_min_hour, 5.0);
@@ -289,7 +356,7 @@ mod tests {
         assert_eq!(s.mean_o2_swing, Some(day.o2_swing));
         assert_eq!(s.largest_o2_swing.as_ref().unwrap().day, 3);
         // the hour shifts with the clock offset; the light test does not
-        let shifted = measure(&[d.clone()], 3, 3, 2.0).unwrap();
+        let shifted = measure(&[d.clone()], 3, 3, &HourBasis::Given(2.0)).unwrap();
         assert_eq!(shifted.days[0].o2_max_hour, 15.0);
         assert!(shifted.days[0].o2_max_in_light);
         std::fs::remove_dir_all(d).unwrap();
@@ -299,7 +366,7 @@ mod tests {
     fn a_flat_day_has_no_swing() {
         let d = dir("flat");
         write_day(&d, 0, &day_lines(0, 1440, |_| 0.2));
-        let s = measure(&[d.clone()], 0, 0, 0.0).unwrap();
+        let s = measure(&[d.clone()], 0, 0, &HourBasis::Step).unwrap();
         assert_eq!(s.days[0].o2_swing, 0.0);
         assert_eq!(s.days[0].ph_swing, 0.0);
         assert_eq!(s.mean_o2_swing, Some(0.0));
@@ -313,7 +380,7 @@ mod tests {
         let d = dir("incomplete");
         write_day(&d, 0, &day_lines(0, 1440, peak));
         write_day(&d, 1, &day_lines(1, 600, |h| 0.2 + 0.5 * (h / 10.0)));
-        let s = measure(&[d.clone()], 0, 1, 0.0).unwrap();
+        let s = measure(&[d.clone()], 0, 1, &HourBasis::Step).unwrap();
         assert_eq!(s.days.len(), 2);
         assert_eq!(s.incomplete_days, vec![1]);
         assert_eq!(s.complete_days, 1);
@@ -329,7 +396,7 @@ mod tests {
         write_day(&a, 1, &day_lines(1, 1440, |_| 0.2));
         write_day(&b, 1, &day_lines(1, 1440, peak));
         write_day(&b, 2, &day_lines(2, 1440, peak));
-        let s = measure(&[a.clone(), b.clone()], 0, 2, 0.0).unwrap();
+        let s = measure(&[a.clone(), b.clone()], 0, 2, &HourBasis::Step).unwrap();
         assert!(s.missing_days.is_empty());
         assert_eq!(s.days.len(), 3);
         // day 1 is in both: the later directory's file wins
@@ -343,7 +410,7 @@ mod tests {
         let d = dir("missing");
         write_day(&d, 0, &day_lines(0, 1440, peak));
         write_day(&d, 2, &day_lines(2, 1440, peak));
-        let s = measure(&[d.clone()], 0, 3, 0.0).unwrap();
+        let s = measure(&[d.clone()], 0, 3, &HourBasis::Step).unwrap();
         assert_eq!(s.missing_days, vec![1, 3]);
         assert_eq!(s.days.len(), 2);
         assert_eq!(s.complete_days, 2);
@@ -355,7 +422,7 @@ mod tests {
     fn a_range_without_rows_finishes_with_no_data() {
         let d = dir("nodata");
         write_day(&d, 0, &day_lines(0, 1440, peak));
-        let s = measure(&[d.clone()], 5, 6, 0.0).unwrap();
+        let s = measure(&[d.clone()], 5, 6, &HourBasis::Step).unwrap();
         assert!(s.days.is_empty() && s.mean_o2_swing.is_none() && s.peaks_in_light.is_none());
         assert!(table(&s).contains("no data"));
         std::fs::remove_dir_all(d).unwrap();
@@ -366,7 +433,7 @@ mod tests {
         let d = dir("dark");
         let lines: Vec<String> = (0..1440u64).map(|i| chem(i * 6, peak(i as f64 / 60.0), 8.0, 0.0)).collect();
         write_day(&d, 0, &lines);
-        let s = measure(&[d.clone()], 0, 0, 0.0).unwrap();
+        let s = measure(&[d.clone()], 0, 0, &HourBasis::Step).unwrap();
         assert_eq!(s.days[0].light_hours, 0.0);
         assert_eq!(s.peaks_in_light, Some(0.0));
         std::fs::remove_dir_all(d).unwrap();
@@ -379,7 +446,7 @@ mod tests {
         let last = lines.pop().unwrap();
         lines.push(last[..last.len() / 2].to_string());
         write_day(&d, 0, &lines);
-        let s = measure(&[d.clone()], 0, 0, 0.0).unwrap();
+        let s = measure(&[d.clone()], 0, 0, &HourBasis::Step).unwrap();
         assert_eq!(s.days[0].chem_rows, 1439);
         std::fs::remove_dir_all(d).unwrap();
     }
@@ -391,7 +458,7 @@ mod tests {
         // the same minute logged again, later in the file, with another value
         lines.push(chem(6 * 100, 0.9, 8.0, 100.0));
         write_day(&d, 0, &lines);
-        let s = measure(&[d.clone()], 0, 0, 0.0).unwrap();
+        let s = measure(&[d.clone()], 0, 0, &HourBasis::Step).unwrap();
         assert_eq!(s.days[0].chem_rows, 1440);
         assert_eq!(s.days[0].o2_max, 0.9);
         assert!((s.days[0].o2_max_hour - 100.0 / 60.0).abs() < 1e-12);
@@ -400,12 +467,77 @@ mod tests {
 
     #[test]
     fn a_missing_directory_is_an_error_naming_it() {
-        let e = measure(&[PathBuf::from("/nonexistent-reef-log")], 0, 1, 0.0).unwrap_err();
+        let e = measure(&[PathBuf::from("/nonexistent-reef-log")], 0, 1, &HourBasis::Step).unwrap_err();
         assert!(e.contains("/nonexistent-reef-log"), "{e}");
         let empty = dir("empty");
-        let e = measure(&[empty.clone()], 0, 1, 0.0).unwrap_err();
+        let e = measure(&[empty.clone()], 0, 1, &HourBasis::Step).unwrap_err();
         assert!(e.contains("no measurement day files"), "{e}");
-        assert!(measure(&[empty.clone()], 3, 1, 0.0).is_err());
+        assert!(measure(&[empty.clone()], 3, 1, &HourBasis::Step).is_err());
         std::fs::remove_dir_all(empty).unwrap();
+    }
+
+    #[test]
+    fn the_header_states_the_hour_basis_in_each_of_the_three_cases() {
+        let d = dir("basis");
+        write_day(&d, 0, &day_lines(0, 1440, peak));
+        let clock = reef_core::light::TankClock { start_unix_s: 5 * 3600, utc_offset_min: 60 };
+        let cases = [
+            (HourBasis::Step, true, "none", None),
+            (HourBasis::Given(2.0), false, "given", Some(2.0)),
+            (HourBasis::from_clock(&clock, "w.reef"), false, "world file", Some(6.0)),
+        ];
+        for (basis, is_step, source, offset) in cases {
+            let s = measure(&[d.clone()], 0, 0, &basis).unwrap();
+            let t = table(&s);
+            assert!(t.contains("24 h block of 8640 steps"), "{t}");
+            assert!(t.contains("not midnight to midnight"), "{t}");
+            assert_eq!(s.offset_source, source);
+            assert_eq!(s.clock_offset_hours, offset);
+            assert!(s.day_definition.contains("not midnight to midnight"));
+            if is_step {
+                assert!(
+                    t.contains("step hour: hours since the start of each 24 h block of the log; not the lamp's hour"),
+                    "{t}"
+                );
+                assert!(!t.contains("tank hour") && !t.contains("lamp hour"), "{t}");
+                assert!(!s.hour_basis.contains("tank hour") && !s.hour_basis.contains("lamp hour"));
+            } else {
+                assert!(t.contains("tank hour") && !t.contains("step hour:"), "{t}");
+            }
+        }
+        // the world's clock: step 0 is 05:00 UTC at UTC+1, so 06:00 on the tank's wall clock
+        assert_eq!(HourBasis::from_clock(&clock, "w.reef").offset(), 6.0);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_partial_later_directory_replaces_only_its_steps() {
+        let (a, b) = (dir("part-a"), dir("part-b"));
+        write_day(&a, 0, &day_lines(0, 1440, |_| 0.2));
+        // the later directory holds only the first half of the day, with a higher value
+        write_day(&b, 0, &day_lines(0, 720, |_| 0.9));
+        let s = measure(&[a.clone(), b.clone()], 0, 0, &HourBasis::Step).unwrap();
+        assert_eq!(s.days[0].chem_rows, 1440, "the second half of the earlier day stays");
+        assert_eq!(s.days[0].o2_max, 0.9);
+        assert_eq!(s.days[0].o2_min, 0.2);
+        assert_eq!(s.days[0].o2_min_hour, 12.0, "the first row of the earlier half that was not replaced");
+        std::fs::remove_dir_all(a).unwrap();
+        std::fs::remove_dir_all(b).unwrap();
+    }
+
+    #[test]
+    fn the_order_of_the_directories_decides_the_later_row() {
+        let (a, b) = (dir("order-a"), dir("order-b"));
+        for (d, v) in [(&a, 0.3), (&b, 0.4)] {
+            let mut lines = day_lines(0, 1440, |_| 0.2);
+            lines[100] = chem(600, v, 8.0, 100.0);
+            write_day(d, 0, &lines);
+        }
+        let ab = measure(&[a.clone(), b.clone()], 0, 0, &HourBasis::Step).unwrap();
+        let ba = measure(&[b.clone(), a.clone()], 0, 0, &HourBasis::Step).unwrap();
+        assert_eq!(ab.days[0].o2_max, 0.4);
+        assert_eq!(ba.days[0].o2_max, 0.3);
+        std::fs::remove_dir_all(a).unwrap();
+        std::fs::remove_dir_all(b).unwrap();
     }
 }

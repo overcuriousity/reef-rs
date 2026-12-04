@@ -170,3 +170,62 @@ fn succession_on_a_missing_log_is_an_error() {
     assert!(!o.status.success());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn swing_hours_follow_the_world_clock_or_the_given_offset() {
+    let dir = logged_run();
+    // a world whose clock starts at 05:00 (UTC offset 0): the hours move by 5
+    let o = reef(
+        dir,
+        &[
+            "new",
+            "--seed",
+            "7",
+            "--length-cells",
+            "150",
+            "--depth-m",
+            "0.3",
+            "--start-unix",
+            "18000",
+            "--out",
+            "w5.reef",
+        ],
+    );
+    assert!(o.status.success(), "{}", stderr(&o));
+    let swing = |extra: &[&str], out: &str| {
+        let mut args = vec!["experiment", "swing", "log", "--from-day", "0", "--to-day", "0", "--out", out];
+        args.extend_from_slice(extra);
+        reef(dir, &args)
+    };
+    let o = swing(&[], "sw-step.json");
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert!(stdout(&o).contains("not the lamp's hour") && !stdout(&o).contains("tank hour"), "{}", stdout(&o));
+    let step = read_json(&dir.join("sw-step.json"));
+    assert_eq!(step["offset_source"], "none");
+    assert!(step["clock_offset_hours"].is_null());
+
+    let o = swing(&["--world", "w5.reef"], "sw-world.json");
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert!(stdout(&o).contains("w5.reef"), "{}", stdout(&o));
+    let world = read_json(&dir.join("sw-world.json"));
+    assert_eq!(world["offset_source"], "world file");
+    assert_eq!(world["clock_offset_hours"], 5.0);
+    let h0 = step["days"][0]["o2_max_hour"].as_f64().unwrap();
+    let h1 = world["days"][0]["o2_max_hour"].as_f64().unwrap();
+    assert!((h1 - (h0 + 5.0).rem_euclid(24.0)).abs() < 1e-9, "{h0} {h1}");
+
+    let o = swing(&["--clock-offset-hours", "5"], "sw-given.json");
+    assert!(o.status.success(), "{}", stderr(&o));
+    let given = read_json(&dir.join("sw-given.json"));
+    assert_eq!(given["offset_source"], "given");
+    assert_eq!(given["days"], world["days"]);
+
+    // both together is an error and writes nothing
+    let o = swing(&["--world", "w5.reef", "--clock-offset-hours", "5"], "sw-both.json");
+    assert!(!o.status.success());
+    assert!(!dir.join("sw-both.json").exists());
+    // a missing world file is an error naming it
+    let o = swing(&["--world", "nowhere.reef"], "sw-nowhere.json");
+    assert!(!o.status.success());
+    assert!(stderr(&o).contains("nowhere.reef"), "{}", stderr(&o));
+}

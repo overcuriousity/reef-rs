@@ -3,9 +3,11 @@
 //! The readers are forgiving on purpose. A line that does not parse (a torn last line after a
 //! crash, say) is skipped. A log may have been written more than once for the same steps (after
 //! a restart or a rollback); then for a step that appears more than once the row written
-//! latest wins. "Latest" means: later in the file, in a later day file, and in a later
-//! directory; where a day has a file in more than one directory, the file of the last directory
-//! is the only one read for that day. Rows are otherwise taken in step order.
+//! latest wins. Every directory's file for a day is read, in directory order and then day order,
+//! and the rows are merged by step: a later row replaces an earlier one of the same step, and
+//! earlier rows at other steps stay. So a later directory that holds only half of a day leaves
+//! the other half of an earlier directory's day in place, and rows of an abandoned timeline at
+//! steps the newer run never reached stay in the log. Rows are otherwise taken in step order.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -62,6 +64,9 @@ pub struct Log {
     pub chem: BTreeMap<u64, Chem>,
     pub strains: BTreeMap<u64, Vec<StrainRow>>,
     pub events: BTreeSet<LogEvent>,
+    /// How many `event` rows were read (every kind, commands included, repeats counted). If this
+    /// is 0 the log holds no events, and counts of births and departures are not known.
+    pub event_rows: u64,
 }
 
 #[derive(Deserialize)]
@@ -119,8 +124,9 @@ pub fn read(dirs: &[PathBuf], days: Option<(u64, u64)>, want: Want) -> Result<Lo
     if dirs.is_empty() {
         return Err("no log directory given".into());
     }
-    let mut files: BTreeMap<u64, PathBuf> = BTreeMap::new();
+    let mut files: Vec<PathBuf> = Vec::new();
     for dir in dirs {
+        let mut in_dir: BTreeMap<u64, PathBuf> = BTreeMap::new();
         let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let mut found = 0;
         for entry in entries {
@@ -128,16 +134,17 @@ pub fn read(dirs: &[PathBuf], days: Option<(u64, u64)>, want: Want) -> Result<Lo
             if let Some(day) = entry.file_name().to_str().and_then(day_of_file) {
                 found += 1;
                 if days.is_none_or(|(a, b)| (a..=b).contains(&day)) {
-                    files.insert(day, entry.path());
+                    in_dir.insert(day, entry.path());
                 }
             }
         }
+        files.extend(in_dir.into_values());
         if found == 0 {
             return Err(format!("{}: no measurement day files (measurements-day-NNNNNN.jsonl)", dir.display()));
         }
     }
     let mut log = Log::default();
-    for path in files.values() {
+    for path in &files {
         read_file(path, want, &mut log)?;
     }
     Ok(log)
@@ -173,6 +180,7 @@ fn read_file(path: &Path, want: Want, log: &mut Log) -> Result<(), String> {
             }
             "event" if want.events => {
                 if let Ok(r) = serde_json::from_str::<EventRow>(line) {
+                    log.event_rows += 1;
                     let (kind, id, step) = match r.event {
                         EventBody::Born { id, step } => (EventKind::Born, id, step),
                         EventBody::Extinct { id, step } => (EventKind::Extinct, id, step),

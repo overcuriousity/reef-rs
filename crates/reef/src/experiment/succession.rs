@@ -8,8 +8,16 @@
 //! Births and departures are counted from the `event` rows with a step in the period: `born` are
 //! `Born` events (mutants), `extinct` are strains that dwindled to nothing, `culled` are strains
 //! removed to stay within the limit, `gone` is the sum of the last two. The log holds an event
-//! row only when it happens: a log with no such rows reports zeros, and so does a log that
-//! never recorded them, which this reader cannot tell apart.
+//! row only when it happens, and this reader cannot tell "none happened" from "never recorded";
+//! so when the log holds no event row at all (`event_rows` is 0) these figures are `null` (not
+//! known), not 0.
+//!
+//! As a second, separate figure, `ids_appeared` and `ids_vanished` are derived from the `strains`
+//! rows alone: the strain ids in a period's snapshot that were not in the previous snapshot
+//! (the snapshot of the nearest earlier period that has one), and the reverse. Limits: a strain
+//! born and gone between two snapshots is missed; the figure cannot tell extinct from culled;
+//! the first period with a snapshot has nothing to compare with and gets `null`. Read it as
+//! the change in the set of living strains between snapshots, not as a count of events.
 //! A seed strain has no parent; "non-seed" means a strain with a parent.
 
 use std::collections::BTreeMap;
@@ -40,10 +48,16 @@ pub struct Period {
     pub carbon_by_group: BTreeMap<String, f64>,
     /// Carbon per pigment (mol C); all four keys are present once there is a snapshot.
     pub carbon_by_pigment: BTreeMap<String, f64>,
-    pub born: u64,
-    pub extinct: u64,
-    pub culled: u64,
-    pub gone: u64,
+    /// Counted from event rows; `null` when the log holds no event row at all.
+    pub born: Option<u64>,
+    pub extinct: Option<u64>,
+    pub culled: Option<u64>,
+    /// `extinct` plus `culled`.
+    pub gone: Option<u64>,
+    /// From the `strains` rows: ids in this snapshot that the previous snapshot lacks.
+    pub ids_appeared: Option<usize>,
+    /// From the `strains` rows: ids in the previous snapshot that this one lacks.
+    pub ids_vanished: Option<usize>,
     /// Carbon held by strains with a parent, as a share of all carbon at the snapshot (0 to 1).
     pub non_seed_share: Option<f64>,
 }
@@ -51,6 +65,8 @@ pub struct Period {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Succession {
     pub every_days: u64,
+    /// How many event rows were read in the whole range; if 0, `born` and `gone` are not known.
+    pub event_rows: u64,
     pub periods: Vec<Period>,
     /// Per pigment other than None: the tank day (whole days, from day 0) of the first `strains`
     /// row in which it held more carbon than each of the other pigments (the pigmented ones);
@@ -71,6 +87,8 @@ pub fn analyse(log: &Log, every_days: u64) -> Succession {
     let every = every_days.max(1);
     let last_day = log.strains.keys().chain(log.events.iter().map(|e| &e.step)).map(|s| day_of(*s)).max();
     let mut periods = Vec::new();
+    let known = log.event_rows > 0;
+    let mut previous: Option<std::collections::BTreeSet<u32>> = None;
     if let Some(last_day) = last_day {
         for index in 0..=last_day / every {
             let (lo, hi) = (index * every * STEPS_PER_DAY, (index + 1) * every * STEPS_PER_DAY);
@@ -86,14 +104,22 @@ pub fn analyse(log: &Log, every_days: u64) -> Succession {
                 living: None,
                 carbon_by_group: BTreeMap::new(),
                 carbon_by_pigment: BTreeMap::new(),
-                born,
-                extinct,
-                culled,
-                gone: extinct + culled,
+                born: known.then_some(born),
+                extinct: known.then_some(extinct),
+                culled: known.then_some(culled),
+                gone: known.then_some(extinct + culled),
+                ids_appeared: None,
+                ids_vanished: None,
                 non_seed_share: None,
             };
             if let Some((_, rows)) = snapshot {
                 p.living = Some(rows.len());
+                let ids: std::collections::BTreeSet<u32> = rows.iter().map(|r| r.id).collect();
+                if let Some(prev) = &previous {
+                    p.ids_appeared = Some(ids.difference(prev).count());
+                    p.ids_vanished = Some(prev.difference(&ids).count());
+                }
+                previous = Some(ids);
                 for r in rows {
                     *p.carbon_by_group.entry(group_name(r.abilities)).or_insert(0.0) += r.carbon;
                 }
@@ -121,7 +147,7 @@ pub fn analyse(log: &Log, every_days: u64) -> Succession {
             }
         }
     }
-    Succession { every_days: every, periods, first_day_dominant }
+    Succession { every_days: every, event_rows: log.event_rows, periods, first_day_dominant }
 }
 
 pub fn measure(dirs: &[PathBuf], every_days: u64) -> Result<Succession, String> {
@@ -130,6 +156,10 @@ pub fn measure(dirs: &[PathBuf], every_days: u64) -> Result<Succession, String> 
     }
     let log = log::read(dirs, None, Want { strains: true, events: true, ..Want::default() })?;
     Ok(analyse(&log, every_days))
+}
+
+fn count<T: std::fmt::Display>(v: Option<T>) -> String {
+    v.map_or("-".to_string(), |v| v.to_string())
 }
 
 fn pct(v: Option<f64>) -> String {
@@ -142,8 +172,14 @@ pub fn table(s: &Succession) -> String {
         "every {} tank days; figures from the last strains row of each period; carbon in mol C (open water plus attached)\n",
         s.every_days
     );
-    out += "born = mutants born in the period; gone = strains extinct or culled in the period; non-seed = share of carbon held by strains with a parent\n\n";
-    out += "end day  living    born  gone  non-seed";
+    out +=
+        "born = mutants born in the period; gone = strains extinct or culled in the period (both from event rows);\n";
+    out += "appeared, vanished = strain ids that this period's snapshot has and the previous snapshot lacks, and the reverse (from the strains rows; misses a strain born and gone between snapshots; cannot tell extinct from culled);\n";
+    out += "non-seed = share of carbon held by strains with a parent\n";
+    if s.event_rows == 0 {
+        out += "no event rows in this log: born and gone not known\n";
+    }
+    out += "\nend day  living    born  gone  appeared  vanished  non-seed";
     for (_, name) in PIGMENTS {
         out += &format!(" {name:>10}");
     }
@@ -154,11 +190,13 @@ pub fn table(s: &Succession) -> String {
             continue;
         }
         out += &format!(
-            "{:>7}  {:>6}  {:>6}  {:>4}  {:>8}",
+            "{:>7}  {:>6}  {:>6}  {:>4}  {:>8}  {:>8}  {:>8}",
             p.end_day,
             p.living.unwrap_or(0),
-            p.born,
-            p.gone,
+            count(p.born),
+            count(p.gone),
+            count(p.ids_appeared),
+            count(p.ids_vanished),
             pct(p.non_seed_share)
         );
         for (_, name) in PIGMENTS {
@@ -293,14 +331,15 @@ mod tests {
         let s = measure(&[d.clone()], 7).unwrap();
         assert_eq!(s.periods.len(), 2);
         let (a, b) = (&s.periods[0], &s.periods[1]);
-        assert_eq!((a.born, a.extinct, a.culled, a.gone), (2, 1, 1, 2));
-        assert_eq!((b.born, b.extinct, b.culled, b.gone), (1, 1, 0, 1));
+        assert_eq!((a.born, a.extinct, a.culled, a.gone), (Some(2), Some(1), Some(1), Some(2)));
+        assert_eq!(s.event_rows, 7);
+        assert_eq!((b.born, b.extinct, b.culled, b.gone), (Some(1), Some(1), Some(0), Some(1)));
         assert_eq!((a.end_day, b.end_day), (7, 14));
         assert!(a.covers_whole_period);
         assert!(!b.covers_whole_period);
         // the same event written twice counts once
         write_day(&d, 8, &[born(day_step(8, 1)), born(day_step(8, 1)), st(8)]);
-        assert_eq!(measure(&[d.clone()], 7).unwrap().periods[1].born, 1);
+        assert_eq!(measure(&[d.clone()], 7).unwrap().periods[1].born, Some(1));
         std::fs::remove_dir_all(d).unwrap();
     }
 
@@ -373,6 +412,37 @@ mod tests {
         let d = dir("zero");
         write_day(&d, 0, &[strains_row(5, &[])]);
         assert!(measure(&[d.clone()], 0).is_err());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_log_without_event_rows_says_the_counts_are_not_known() {
+        let d = dir("no-events");
+        write_day(&d, 0, &[strains_row(day_step(0, 5), &[(0, None, 1, "None", 1.0)])]);
+        let s = measure(&[d.clone()], 7).unwrap();
+        assert_eq!(s.event_rows, 0);
+        let p = &s.periods[0];
+        assert!(p.born.is_none() && p.extinct.is_none() && p.culled.is_none() && p.gone.is_none());
+        assert!(table(&s).contains("no event rows in this log: born and gone not known"));
+        let json = serde_json::to_value(&s).unwrap();
+        assert!(json["periods"][0]["born"].is_null() && json["periods"][0]["gone"].is_null());
+        assert_eq!(json["event_rows"], 0);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn ids_appeared_and_vanished_come_from_the_strains_rows() {
+        let d = dir("ids");
+        let one = |id| (id, None, 1u8, "None", 1.0);
+        write_day(&d, 0, &[strains_row(day_step(0, 5), &[one(0), one(1), one(2)])]);
+        write_day(&d, 8, &[strains_row(day_step(8, 5), &[one(1), one(2), one(3), one(4)])]);
+        write_day(&d, 15, &[strains_row(day_step(15, 5), &[one(4)])]);
+        let s = measure(&[d.clone()], 7).unwrap();
+        let p = &s.periods;
+        assert_eq!((p[0].ids_appeared, p[0].ids_vanished), (None, None), "nothing to compare with");
+        assert_eq!((p[1].ids_appeared, p[1].ids_vanished), (Some(2), Some(1)));
+        assert_eq!((p[2].ids_appeared, p[2].ids_vanished), (Some(0), Some(3)));
+        assert!(table(&s).contains("appeared"));
         std::fs::remove_dir_all(d).unwrap();
     }
 }
