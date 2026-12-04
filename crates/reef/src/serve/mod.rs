@@ -207,7 +207,10 @@ async fn build_app<C: sim::WallClock + Clone + Sync>(
     // has answered, the fan-out begins at that frame and viewers see no step twice.
     let answered = sim.ask(Request::Inspect(Question::Cell { x: 0, y: 0 })).await;
     if !matches!(answered, Ok(Ok(_))) {
-        return Err(format!("the simulation stopped while the server started: {}", why_it_ended(&sim.finished()).await));
+        return Err(format!(
+            "the simulation stopped while the server started: {}",
+            why_it_ended(&sim.finished()).await
+        ));
     }
     let app = AppState::new(
         sim.clone(),

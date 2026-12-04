@@ -946,17 +946,27 @@ mod tests {
     }
 
     /// Waits until a frame satisfies `pred`, at most `secs` seconds.
+    /// The first frame that satisfies `pred`. Gives up when no new frame came for `secs`: a
+    /// stalled tank, not a slow machine, ends the wait.
     fn wait_for(h: &SimHandle, secs: u64, pred: impl Fn(&Frame) -> bool) -> Arc<Frame> {
         let mut rx = h.frames();
         let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
         let found = rt.block_on(async {
-            match tokio::time::timeout(Duration::from_secs(secs), rx.wait_for(|f| pred(f))).await {
-                Ok(Ok(f)) => Some(f.clone()),
-                Ok(Err(_)) => panic!("the simulation thread ended"),
-                Err(_) => None,
+            loop {
+                {
+                    let f = rx.borrow_and_update();
+                    if pred(&f) {
+                        return Some(f.clone());
+                    }
+                }
+                match tokio::time::timeout(Duration::from_secs(secs), rx.changed()).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(_)) => panic!("the simulation thread ended"),
+                    Err(_) => return None,
+                }
             }
         });
-        found.unwrap_or_else(|| panic!("timed out; last frame at step {}", rx.borrow().step))
+        found.unwrap_or_else(|| panic!("no new frame for {secs} s; last frame at step {}", rx.borrow().step))
     }
 
     fn wait_step(h: &SimHandle, step: u64) -> Arc<Frame> {

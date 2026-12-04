@@ -374,7 +374,8 @@ mod tests {
         assert!(dir.join("copies/abandoned/day-000003.reef").exists());
         // a later rollback keeps only its own abandoned timeline
         assert_eq!(store.abandon_after(1).unwrap(), 1);
-        let aside: Vec<_> = std::fs::read_dir(dir.join("copies/abandoned")).unwrap().flatten().map(|e| e.file_name()).collect();
+        let aside: Vec<_> =
+            std::fs::read_dir(dir.join("copies/abandoned")).unwrap().flatten().map(|e| e.file_name()).collect();
         assert_eq!(aside, vec![std::ffi::OsString::from("day-000002.reef")]);
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -529,7 +529,19 @@ fn serve_moves_a_tank_run_ahead_offline_back_by_whole_days() {
     let start = now + 2 * 86400 - 1800;
     let o = reef(
         &dir,
-        &["new", "--seed", "7", "--length-cells", "150", "--depth-m", "0.3", "--start-unix", &start.to_string(), "--out", "a.reef"],
+        &[
+            "new",
+            "--seed",
+            "7",
+            "--length-cells",
+            "150",
+            "--depth-m",
+            "0.3",
+            "--start-unix",
+            &start.to_string(),
+            "--out",
+            "a.reef",
+        ],
     );
     assert!(o.status.success(), "{}", stderr(&o));
     let mut server = Server::start(&dir, &["--data", "data", "--world", "a.reef", "--listen", "127.0.0.1:0"]);
