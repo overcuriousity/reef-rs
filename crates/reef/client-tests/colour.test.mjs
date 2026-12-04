@@ -3,6 +3,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { CMF, XYZ_TO_SRGB, REFLECTANCE, EXPOSURE, GRAIN, BRADFORD, ADAPTATION } from "../client/js/palette.js";
+
+// The tests of the conversion itself make their converters with an exposure of 1 (a perfect
+// white under the full lamp just reaches full scale); `the_exposure_is_set_for_lit_sand` is
+// about the palette's exposure.
 import { makeConverter, srgbByte } from "../client/js/colour.js";
 
 const BAND_NM = Array.from({ length: 16 }, (_, b) => 390 + 20 * b);
@@ -53,7 +57,7 @@ function linear(byte) {
 }
 
 test("darkness_is_black", () => {
-  const conv = makeConverter(BAND_NM, FLAT);
+  const conv = makeConverter(BAND_NM, FLAT, ADAPTATION, 1);
   assert.deepEqual(rgb(conv, new Array(16).fill(0), WHITE), [0, 0, 0]);
 });
 
@@ -63,14 +67,14 @@ test("full_lamp_on_white_is_as_bright_as_it_gets", () => {
   const full = new Array(16).fill(255);
   const lin = new Float64Array(4);
   for (const lamp of [FLAT, REEF_LAMP, BLUE_LAMP]) {
-    const conv = makeConverter(BAND_NM, lamp);
+    const conv = makeConverter(BAND_NM, lamp, ADAPTATION, 1);
     conv.linear(full, WHITE, lin, 0);
     assert.ok(Math.abs(Math.max(lin[0], lin[1], lin[2]) - 1) < 1e-12, `${lin}`);
   }
   // On screen, for lamps whose own colour is inside the sRGB gamut (the reef lamp just is:
   // its green is +0.04).
   for (const lamp of [FLAT, REEF_LAMP]) {
-    const conv = makeConverter(BAND_NM, lamp);
+    const conv = makeConverter(BAND_NM, lamp, ADAPTATION, 1);
     conv.linear(full, WHITE, lin, 0);
     assert.ok(Math.min(lin[0], lin[1], lin[2]) >= 0, `${lin}`);
     const bytes = rgb(conv, full, WHITE);
@@ -80,12 +84,12 @@ test("full_lamp_on_white_is_as_bright_as_it_gets", () => {
   // A lamp of only the bands below 500 nm is itself outside the gamut (green below 0) when
   // the eye does not adapt: its full light on white is moved toward grey (step 7) and so stays
   // below 255. (Adapted, its white is pulled inside the gamut and reaches 255.)
-  const blue = rgb(makeConverter(BAND_NM, BLUE_LAMP, 0), full, WHITE);
+  const blue = rgb(makeConverter(BAND_NM, BLUE_LAMP, 0, 1), full, WHITE);
   assert.ok(Math.max(...blue) < 255 && blue[2] > blue[0] && blue[2] > blue[1], `${blue}`);
 });
 
 test("rock_sand_and_white_differ_under_the_full_lamp", () => {
-  const conv = makeConverter(BAND_NM, REEF_LAMP);
+  const conv = makeConverter(BAND_NM, REEF_LAMP, ADAPTATION, 1);
   const full = new Array(16).fill(255);
   const white = rgb(conv, full, WHITE);
   const sand = rgb(conv, full, REFLECTANCE.sand);
@@ -102,7 +106,7 @@ test("nothing_at_or_below_full_lamp_clips", () => {
   const lin = new Float64Array(4);
   const top = () => Math.max(lin[0], lin[1], lin[2]);
   for (const lamp of [FLAT, REEF_LAMP, BLUE_LAMP]) {
-    const conv = makeConverter(BAND_NM, lamp);
+    const conv = makeConverter(BAND_NM, lamp, ADAPTATION, 1);
     // Light of the lamp's own colour, dimmed, on any grey: never above 1.
     for (let i = 0; i < 200; i++) {
       conv.linear(new Array(16).fill(255 * rand()), new Array(16).fill(rand()), lin, 0);
@@ -115,7 +119,7 @@ test("nothing_at_or_below_full_lamp_clips", () => {
   // The equal-photon lamp is left out here because there a surface reflecting only red light
   // reaches 1.32 in red, its own colour being far from its brightest channel.
   for (const lamp of [REEF_LAMP, BLUE_LAMP]) {
-    const conv = makeConverter(BAND_NM, lamp);
+    const conv = makeConverter(BAND_NM, lamp, ADAPTATION, 1);
     for (let i = 0; i < 1000; i++) {
       const spectrum = Array.from({ length: 16 }, () => 255 * rand());
       const reflectance = Array.from({ length: 16 }, () => rand());
@@ -132,14 +136,14 @@ test("light_more_saturated_than_the_lamp_can_pass_full_scale_a_little", () => {
   // positive blue weight at full, the others at 0). Such light is also below 0 in green, so
   // step 7 moves it toward grey (which lowers blue) and step 8 takes any rest; the bytes are
   // valid either way. Without adaptation; adapted to the lamp (default degree) the most is
-  // about 4.1%.
-  const conv = makeConverter(BAND_NM, REEF_LAMP, 0);
+  // about 2.6% (4.1% at 0.7).
+  const conv = makeConverter(BAND_NM, REEF_LAMP, 0, 1);
   const lin = new Float64Array(4);
   const blueOnly = BAND_NM.map((nm) => (nm < 500 ? 1 : 0));
   conv.linear(new Array(16).fill(255), blueOnly, lin, 0);
   assert.ok(lin[2] > 1 && lin[2] < 1.02, `${lin}`);
-  makeConverter(BAND_NM, REEF_LAMP).linear(new Array(16).fill(255), blueOnly, lin, 0);
-  assert.ok(lin[2] > 1 && lin[2] < 1.05, `${lin}`);
+  makeConverter(BAND_NM, REEF_LAMP, ADAPTATION, 1).linear(new Array(16).fill(255), blueOnly, lin, 0);
+  assert.ok(lin[2] > 1 && lin[2] < 1.03, `${lin}`);
   const out = new Float64Array(3);
   conv.toRgb(new Array(16).fill(255), blueOnly, out, 0);
   for (const v of out) assert.ok(Number.isInteger(v) && v >= 0 && v <= 255, `${out}`);
@@ -150,7 +154,7 @@ test("light_above_full_is_divided_down_keeping_its_hue", () => {
   // The safety path: twice the full lamp on white is above full scale (2 in blue) and is
   // divided by its largest channel, which gives exactly the full lamp's colour.
   for (const lamp of [FLAT, REEF_LAMP]) {
-    const conv = makeConverter(BAND_NM, lamp);
+    const conv = makeConverter(BAND_NM, lamp, ADAPTATION, 1);
     const lin = new Float64Array(4);
     conv.linear(new Array(16).fill(510), WHITE, lin, 0);
     assert.ok(Math.abs(Math.max(lin[0], lin[1], lin[2]) - 2) < 1e-12, `${lin}`);
@@ -159,7 +163,7 @@ test("light_above_full_is_divided_down_keeping_its_hue", () => {
 });
 
 test("a_blue_lamp_gives_a_blue_pixel", () => {
-  const conv = makeConverter(BAND_NM, FLAT);
+  const conv = makeConverter(BAND_NM, FLAT, ADAPTATION, 1);
   const [r, g, b] = rgb(conv, only(BAND_NM.indexOf(450)), WHITE);
   assert.ok(b > 2 * g && b > 2 * r, `450 nm gives ${[r, g, b]}`);
   // Red is not the smallest at 450 nm: 450 nm lies on the violet side of the sRGB blue
@@ -170,13 +174,13 @@ test("a_blue_lamp_gives_a_blue_pixel", () => {
 });
 
 test("red_light_gives_a_red_pixel", () => {
-  const conv = makeConverter(BAND_NM, FLAT);
+  const conv = makeConverter(BAND_NM, FLAT, ADAPTATION, 1);
   const [r, g, b] = rgb(conv, only(BAND_NM.indexOf(650)), WHITE);
   assert.ok(r > g && r > b, `650 nm gives ${[r, g, b]}`);
 });
 
 test("half_the_light_is_darker_but_the_same_hue", () => {
-  const conv = makeConverter(BAND_NM, FLAT);
+  const conv = makeConverter(BAND_NM, FLAT, ADAPTATION, 1);
   const full = rgb(conv, new Array(16).fill(255), WHITE).map(linear);
   const half = rgb(conv, new Array(16).fill(127.5), WHITE).map(linear);
   assert.ok(Math.max(...half) < Math.max(...full));
@@ -189,7 +193,7 @@ test("half_the_light_is_darker_but_the_same_hue", () => {
   // green, so it goes through step 7 (without adaptation, which would pull it toward grey).
   // Compared as the linear values the screen shows.
   const lamp450 = BAND_NM.map((nm) => (nm === 450 ? 100 : 0));
-  const conv450 = makeConverter(BAND_NM, lamp450, 0);
+  const conv450 = makeConverter(BAND_NM, lamp450, 0, 1);
   const lin = new Float64Array(4);
   const at = (v) => {
     const spectrum = lamp450.map((x) => (x > 0 ? v : 0));
@@ -217,7 +221,7 @@ test("shown_is_what_to_rgb_encodes", () => {
   // One code path: the bytes are the transfer curve of the values `shown` gives.
   let seed = 99;
   const rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
-  const conv = makeConverter(BAND_NM, REEF_LAMP);
+  const conv = makeConverter(BAND_NM, REEF_LAMP, ADAPTATION, 1);
   const shown = new Float64Array(4);
   for (let i = 0; i < 200; i++) {
     const spectrum = Array.from({ length: 16 }, () => 300 * rand());
@@ -229,7 +233,7 @@ test("shown_is_what_to_rgb_encodes", () => {
 });
 
 test("a_dark_surface_is_darker", () => {
-  const conv = makeConverter(BAND_NM, FLAT);
+  const conv = makeConverter(BAND_NM, FLAT, ADAPTATION, 1);
   const spectrum = new Array(16).fill(200);
   const bright = rgb(conv, spectrum, WHITE);
   const dark = rgb(conv, spectrum, new Array(16).fill(0.1));
@@ -324,7 +328,8 @@ test("reflectances_are_fractions_per_band", () => {
     for (const v of r) assert.ok(v > 0 && v < 1, `${name}: ${v}`);
   }
   assert.ok(REFLECTANCE.backWall.every((v) => v === 0.06));
-  assert.equal(EXPOSURE, 1.0);
+  assert.equal(EXPOSURE, 2.2);
+  assert.equal(ADAPTATION, 0.5);
   assert.equal(GRAIN, 0.12);
 });
 
@@ -346,14 +351,14 @@ const surface = (name) => (name === "white" ? WHITE : REFLECTANCE[name]);
 
 test("with_no_adaptation_nothing_changes", () => {
   for (const [lamp, name, bytes] of UNADAPTED) {
-    const conv = makeConverter(BAND_NM, LAMPS[lamp], 0);
+    const conv = makeConverter(BAND_NM, LAMPS[lamp], 0, 1);
     assert.deepEqual(rgb(conv, new Array(16).fill(255), surface(name)), bytes, `${lamp} ${name}`);
   }
 });
 
 test("with_full_adaptation_the_full_lamp_on_white_is_neutral", () => {
   for (const lamp of [FLAT, REEF_LAMP]) {
-    const [r, g, b] = rgb(makeConverter(BAND_NM, lamp, 1), new Array(16).fill(255), WHITE);
+    const [r, g, b] = rgb(makeConverter(BAND_NM, lamp, 1, 1), new Array(16).fill(255), WHITE);
     assert.ok(Math.max(r, g, b) - Math.min(r, g, b) <= 1, `${[r, g, b]}`);
     assert.equal(Math.max(r, g, b), 255);
   }
@@ -362,7 +367,7 @@ test("with_full_adaptation_the_full_lamp_on_white_is_neutral", () => {
 test("partial_adaptation_lies_between", () => {
   // the reef lamp's white: blue over red falls as the degree rises
   const ratio = (d) => {
-    const [r, , b] = rgb(makeConverter(BAND_NM, REEF_LAMP, d), new Array(16).fill(255), WHITE);
+    const [r, , b] = rgb(makeConverter(BAND_NM, REEF_LAMP, d, 1), new Array(16).fill(255), WHITE);
     return b / r;
   };
   assert.ok(ratio(0) > ratio(ADAPTATION) && ratio(ADAPTATION) > ratio(1), `${ratio(0)} ${ratio(ADAPTATION)} ${ratio(1)}`);
@@ -372,7 +377,7 @@ test("partial_adaptation_lies_between", () => {
 test("adaptation_keeps_darkness_black", () => {
   for (const d of [0, 0.5, ADAPTATION, 1]) {
     for (const lamp of [FLAT, REEF_LAMP, BLUE_LAMP]) {
-      assert.deepEqual(rgb(makeConverter(BAND_NM, lamp, d), new Array(16).fill(0), WHITE), [0, 0, 0]);
+      assert.deepEqual(rgb(makeConverter(BAND_NM, lamp, d, 1), new Array(16).fill(0), WHITE), [0, 0, 0]);
     }
   }
 });
@@ -386,7 +391,7 @@ test("a_lamp_with_one_channel_does_not_blow_up", () => {
   for (const nm of [390, 450, 530, 650, 690]) {
     const lamp = BAND_NM.map((v) => (v === nm ? 100 : 0));
     for (const d of [ADAPTATION, 1]) {
-      const conv = makeConverter(BAND_NM, lamp, d);
+      const conv = makeConverter(BAND_NM, lamp, d, 1);
       conv.linear(new Array(16).fill(255), WHITE, lin, 0);
       assert.ok(Math.abs(Math.max(lin[0], lin[1], lin[2]) - 1) < 1e-9, `${nm} nm, D ${d}: ${lin}`);
       conv.toRgb(new Array(16).fill(255), REFLECTANCE.rock, out, 0);
@@ -400,4 +405,22 @@ test("a_lamp_with_one_channel_does_not_blow_up", () => {
 test("the_bradford_matrix_maps_white_to_equal_cones", () => {
   // Bradford's cone matrix gives the equal-energy white (X = Y = Z = 1) equal responses.
   for (const row of BRADFORD) assert.ok(Math.abs(row[0] + row[1] + row[2] - 1) < 1e-3, `${row}`);
+});
+
+test("the_exposure_is_set_for_lit_sand", () => {
+  // With the palette's exposure, sand under the full reef lamp (as lit sand at the bed's
+  // surface in the open is at noon) is at about 0.85 of full scale in its largest channel and
+  // does not clip; a perfect white under the same light clips, keeping its hue.
+  const conv = makeConverter(BAND_NM, REEF_LAMP);
+  const full = new Array(16).fill(255);
+  const lin = new Float64Array(4);
+  conv.linear(full, REFLECTANCE.sand, lin, 0);
+  const top = Math.max(lin[0], lin[1], lin[2]);
+  assert.ok(top > 0.8 && top < 0.9, `${lin}`);
+  const sand = rgb(conv, full, REFLECTANCE.sand);
+  assert.deepEqual(sand, [srgbByte(lin[0]), srgbByte(lin[1]), srgbByte(lin[2])]);
+  assert.ok(Math.max(...sand) < 255, `${sand}`);
+  conv.linear(full, WHITE, lin, 0);
+  assert.ok(Math.abs(Math.max(lin[0], lin[1], lin[2]) - EXPOSURE) < 1e-9, `${lin}`);
+  assert.deepEqual(rgb(conv, full, WHITE), rgb(makeConverter(BAND_NM, REEF_LAMP, ADAPTATION, 1), full, WHITE));
 });

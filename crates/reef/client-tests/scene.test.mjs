@@ -141,50 +141,92 @@ test("a_rock_cell_is_drawn_with_the_light_the_picture_gives_it", () => {
 });
 
 test("sand_below_the_bed_fades_with_depth", () => {
+  // the bed's top row lit alike in every column, the sand below it dark in the picture
   const s = new Scene(hello());
   const light = lightOf(0);
-  // column 0: the bed's top cell lit, the sand below it dark in the picture
-  setCell(light, 0, 170, 200);
-  // column 1: nothing lit in the column at all
-  // column 2: lit sand two cells down, dark sand above and below it, nothing lit above
-  setCell(light, 2, 172, 120);
+  for (let x = 0; x < W; x++) setCell(light, x, 170, 200);
   s.update(light, clearFilms());
   assertGrainOf(s, 0, 170, 200, REFLECTANCE.sand);
-  for (const d of [1, 2, 5, 9]) assertGrainOf(s, 0, 170 + d, 200 * Math.exp(-d / REACH), REFLECTANCE.sand);
+  for (const d of [1, 2, 5, 9]) {
+    for (let x = 0; x < W; x++) assertGrainOf(s, x, 170 + d, 200 * Math.exp(-d / REACH), REFLECTANCE.sand);
+  }
   const mean = (x, y) => cellPixels(s, x, y).map(sum).reduce((a, v) => a + v) / 4;
   assert.ok(mean(0, 171) > mean(0, 173) && mean(0, 173) > mean(0, 176) && mean(0, 176) > 0);
-  const black = [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]];
-  for (let y = 170; y < H; y++) assert.deepEqual(cellPixels(s, 1, y), black, `column 1 row ${y}`);
-  assert.deepEqual(cellPixels(s, 2, 170), black);
-  assert.deepEqual(cellPixels(s, 2, 171), black);
-  assertGrainOf(s, 2, 174, 120 * Math.exp(-2 / REACH), REFLECTANCE.sand);
 });
 
 test("sand_under_rock_takes_the_rocks_light", () => {
-  // Column 0: rock in rows 160 to 169, straight on the sand. Column 1: lit water at row 150,
-  // dark water below it, a dark rock cell at row 169, then the sand. Column 2: lit rock at row
-  // 165 above dark water.
+  // rock in rows 160 to 169 straight on the sand, its bottom row lit alike in every column
   const k = kinds();
-  for (let y = 160; y < 170; y++) k[y * W] = 1;
-  k[169 * W + 1] = 1;
-  k[165 * W + 2] = 1;
-  const h = hello({ kinds: k });
+  for (let y = 160; y < 170; y++) for (let x = 0; x < W; x++) k[y * W + x] = 1;
   const slots = k.filter((v) => v !== 0).length;
-  const s = new Scene(h);
+  const s = new Scene(hello({ kinds: k }));
   const light = lightOf(0);
-  setCell(light, 0, 169, 150);
-  setCell(light, 1, 150, 200);
-  setCell(light, 2, 165, 90);
+  for (let x = 0; x < W; x++) setCell(light, x, 169, 150);
   s.update(light, new Uint8Array(slots * B).fill(255));
-  for (const d of [1, 2, 4]) assertGrainOf(s, 0, 169 + d, 150 * Math.exp(-d / REACH), REFLECTANCE.sand);
-  // cells between need not be lit, nor sand
-  assertGrainOf(s, 1, 170, 200 * Math.exp(-20 / REACH), REFLECTANCE.sand);
-  assertGrainOf(s, 2, 171, 90 * Math.exp(-6 / REACH), REFLECTANCE.sand);
-  // rock is never filled in, and dark water stays dark
-  const black = [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]];
-  assert.deepEqual(cellPixels(s, 1, 169), black);
-  assert.deepEqual(cellPixels(s, 1, 160), black);
-  assert.deepEqual(cellPixels(s, 0, 160), black);
+  for (const d of [1, 2, 4]) {
+    for (let x = 0; x < W; x++) assertGrainOf(s, x, 169 + d, 150 * Math.exp(-d / REACH), REFLECTANCE.sand);
+  }
+  // rock is never filled in
+  assert.deepEqual(cellPixels(s, 0, 160), [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]]);
+});
+
+// A tank 40 cells wide and 12 tall for the bed's fill: rock in rows 0 to 5 (row 5 is what
+// lights the bed; `water` lists columns where row 5 is water instead), dark sand in rows 6
+// to 11. `row5` gives row 5's light per column. No grain, so light levels can be compared.
+const WIDE = 40;
+function wideBed(row5, water = []) {
+  const k = new Array(WIDE * 12).fill(1);
+  for (let x = 0; x < WIDE; x++) for (let y = 6; y < 12; y++) k[y * WIDE + x] = 2;
+  for (const x of water) k[5 * WIDE + x] = 0;
+  const h = hello({ width: WIDE, height: 12, kinds: k, cfg: { length_cells: WIDE, depth_m: 0.3, seed: 7 } });
+  const s = new Scene(h, { grain: 0 });
+  const light = new Uint8Array(WIDE * 12 * B);
+  for (let x = 0; x < WIDE; x++) light.fill(row5(x), (5 * WIDE + x) * B, (5 * WIDE + x + 1) * B);
+  s.update(light, new Uint8Array(k.filter((v) => v !== 0).length * B).fill(255));
+  return s;
+}
+// The linear blue of cell (x, y) of a scene without grain (decoded from its byte).
+function blueAt(s, x, y) {
+  const v = s.pixels[((2 * y) * s.width + 2 * x) * 4 + 2] / 255;
+  return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+}
+function sandBlue(level) {
+  const lin = new Float64Array(4);
+  makeConverter(BAND_NM, FULL).shown(new Array(B).fill(level), REFLECTANCE.sand, lin, 0);
+  return lin[2];
+}
+
+test("the_bed_under_a_step_in_the_light_has_no_jump_above_an_eighth_of_the_step", () => {
+  const s = wideBed((x) => (x < WIDE / 2 ? 120 : 60));
+  const y = 8; // three cells below the lit rock
+  const f = Math.exp(-3 / REACH);
+  const step = sandBlue(120 * f) - sandBlue(60 * f);
+  // one byte of the transfer curve, at these levels, in linear terms
+  const byte = 0.004;
+  for (let x = 1; x < WIDE; x++) {
+    const jump = Math.abs(blueAt(s, x, y) - blueAt(s, x - 1, y));
+    assert.ok(jump <= step / 8 + byte, `columns ${x - 1} and ${x}: ${jump} against a step of ${step}`);
+  }
+  // far from the step, the bed has the light of the rock above it
+  assert.ok(Math.abs(blueAt(s, 0, y) - sandBlue(120 * f)) <= byte);
+  assert.ok(Math.abs(blueAt(s, WIDE - 1, y) - sandBlue(60 * f)) <= byte);
+});
+
+test("a_bed_under_a_dark_cave_is_dimmer_than_its_lit_neighbours_but_not_black", () => {
+  const cave = [16, 17, 18, 19, 20, 21, 22, 23];
+  const s = wideBed((x) => (cave.includes(x) ? 0 : 150), cave);
+  const y = 7;
+  assert.ok(blueAt(s, 20, y) > 0);
+  assert.ok(blueAt(s, 20, y) < blueAt(s, 14, y), `${blueAt(s, 20, y)} against ${blueAt(s, 14, y)}`);
+  assert.ok(blueAt(s, 14, y) < blueAt(s, 4, y));
+});
+
+test("an_all_dark_neighbourhood_stays_black", () => {
+  const s = wideBed((x) => (x === 0 ? 150 : 0));
+  for (let y = 6; y < 12; y++) {
+    assert.ok(blueAt(s, 3, y) > 0, `row ${y}`);
+    for (let x = 9; x < WIDE; x++) assert.equal(blueAt(s, x, y), 0, `column ${x} row ${y}`);
+  }
 });
 
 test("a_brown_film_darkens_blue_more_than_red", () => {

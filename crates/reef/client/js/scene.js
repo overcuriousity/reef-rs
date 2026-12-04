@@ -4,11 +4,17 @@
 // sand alike: the simulation lights rock surfaces and sand films itself, so the view computes
 // no light of its own. One exception, for the picture only (the simulation's films do not
 // grow by it): a sand cell the light picture leaves dark (all 16 bytes 0; the simulation does
-// not light sand with no water beside or above it) is drawn with the light of the nearest lit
-// cell above it in its column, of any kind (water, rock or sand), times
-// exp(-d / scatter_reach), d in cells, so the bed seen through the glass is not a black band.
-// The cells in between need not be lit, nor sand. A dark sand cell with no lit cell above it
-// stays dark; rock and water are never filled in.
+// not light sand with no water beside or above it) is filled in, so the bed seen through the
+// glass is not a black band:
+// - Each column has a source for its dark sand: going up from the cell through dark sand, the
+//   first cell that is lit (of any kind) or not sand. If that cell is lit it is the source,
+//   at a distance d (cells) above; if it is dark rock or water, the column has no source.
+// - The dark sand cell takes the mean, over the columns within BED_FILL_HALF_WIDTH either side
+//   (those inside the tank), of each column's source light times exp(-d / scatter_reach), d
+//   that column's distance from its source. A column with no source counts as dark in the
+//   mean, so a bed under a dark cave is dimmer than its lit neighbours but not black, and
+//   where no column nearby has a source the sand stays dark.
+// Sand that is lit in the light picture, rock and water are never filled in.
 //
 // A pixel: water shows the back pane (REFLECTANCE.backWall) under the cell's light times
 // `scatter`: the pane is a face lit from the side, like a rock's front face, and gets the
@@ -24,7 +30,7 @@
 // `update` allocates nothing.
 
 import { makeConverter, srgbByte } from "./colour.js";
-import { REFLECTANCE, GRAIN } from "./palette.js";
+import { REFLECTANCE, GRAIN, BED_FILL_HALF_WIDTH } from "./palette.js";
 
 const WATER = 0;
 const ROCK = 1;
@@ -57,7 +63,8 @@ function hash01(seed, x, y) {
 
 export class Scene {
   // `options.adaptation`: the degree of the eye's adaptation to the lamp (colour.js); the
-  // palette's ADAPTATION when not given.
+  // palette's ADAPTATION when not given. `options.grain`: the grain, GRAIN when not given (0
+  // in tests that compare light levels).
   constructor(hello, options = {}) {
     this.cellsWide = hello.width;
     this.cellsHigh = hello.height;
@@ -76,18 +83,25 @@ export class Scene {
     for (let i = 0; i < this.kinds.length; i++) this.slotOfCell[i] = this.kinds[i] !== WATER ? next++ : -1;
     // per art pixel, the grain factor
     const seed = Number(hello.cfg.seed);
+    const grain = options.grain ?? GRAIN;
     this.grain = new Float32Array(this.width * this.height);
     for (let py = 0; py < this.height; py++) {
       for (let px = 0; px < this.width; px++) {
-        this.grain[py * this.width + px] = 1 + GRAIN * (hash01(seed, px, py) - 0.5) * 2;
+        this.grain[py * this.width + px] = 1 + grain * (hash01(seed, px, py) - 0.5) * 2;
       }
     }
     // reused by update
     this.spectrum = new Float64Array(this.bands);
     this.reflectance = new Float64Array(this.bands);
     this.linear = new Float64Array(4);
-    this.litCell = new Int32Array(this.cellsWide);
-    this.litRow = new Int32Array(this.cellsWide);
+    // per column, while a row is drawn: the source cell of its dark sand (-1 none) and its row,
+    // and whether the column's cell in this row is lit
+    this.srcCell = new Int32Array(this.cellsWide);
+    this.srcRow = new Int32Array(this.cellsWide);
+    this.lit = new Uint8Array(this.cellsWide);
+    // exp(-d / scatter_reach) for d = 0 .. height
+    this.fade = new Float64Array(this.cellsHigh + 1);
+    for (let d = 0; d <= this.cellsHigh; d++) this.fade[d] = this.reach > 0 ? Math.exp(-d / this.reach) : 0;
     this.seenLight = null;
     this.seenFilms = null;
   }
@@ -103,31 +117,49 @@ export class Scene {
     const spectrum = this.spectrum;
     const refl = this.reflectance;
     const lin = this.linear;
-    const litCell = this.litCell;
-    const litRow = this.litRow;
-    litCell.fill(-1);
+    const srcCell = this.srcCell;
+    const srcRow = this.srcRow;
+    const lit = this.lit;
+    const fade = this.fade;
+    srcCell.fill(-1);
     for (let y = 0; y < this.cellsHigh; y++) {
+      // the sources of this row's dark sand, column by column
       for (let x = 0; x < cw; x++) {
         const c = y * cw + x;
-        const kind = this.kinds[c];
-        // where this cell's light comes from, and how much of it
-        let from = c;
-        let share = 1;
-        let lit = false;
+        let on = 0;
         for (let b = 0; b < nb; b++) {
           if (light[c * nb + b] !== 0) {
-            lit = true;
+            on = 1;
             break;
           }
         }
-        if (lit) {
-          litCell[x] = c;
-          litRow[x] = y;
-        } else if (kind === SAND && litCell[x] >= 0 && this.reach > 0) {
-          from = litCell[x];
-          share = Math.exp(-(y - litRow[x]) / this.reach);
+        lit[x] = on;
+        if (on) {
+          srcCell[x] = c;
+          srcRow[x] = y;
+        } else if (this.kinds[c] !== SAND) {
+          srcCell[x] = -1;
         }
-        for (let b = 0; b < nb; b++) spectrum[b] = light[from * nb + b] * share;
+      }
+      for (let x = 0; x < cw; x++) {
+        const c = y * cw + x;
+        const kind = this.kinds[c];
+        if (kind === SAND && !lit[x]) {
+          // the mean over the window; columns without a source add nothing
+          spectrum.fill(0);
+          const from = x - BED_FILL_HALF_WIDTH > 0 ? x - BED_FILL_HALF_WIDTH : 0;
+          const to = x + BED_FILL_HALF_WIDTH < cw - 1 ? x + BED_FILL_HALF_WIDTH : cw - 1;
+          for (let j = from; j <= to; j++) {
+            if (srcCell[j] < 0) continue;
+            const f = fade[y - srcRow[j]];
+            const at = srcCell[j] * nb;
+            for (let b = 0; b < nb; b++) spectrum[b] += light[at + b] * f;
+          }
+          const n = to - from + 1;
+          for (let b = 0; b < nb; b++) spectrum[b] /= n;
+        } else {
+          for (let b = 0; b < nb; b++) spectrum[b] = light[c * nb + b];
+        }
         if (kind === WATER) {
           this.converter.shown(spectrum, this.backPane, lin, 0);
           this.paint(x, y, lin, false);

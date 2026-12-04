@@ -214,3 +214,24 @@ They are not simulation parameters; changes to them are listed here all the same
     38,33,69. The back pane is now also drawn at the light's `scatter` share (0.30), which
     gives 18,15,36 for open water under the full lamp (8,2,36 without adaptation).
   - No simulation outcome is involved.
+- 2026-12-04: exposed for the sand, a stronger blue cast, the bed's fill smoothed. Set
+  against the owner's photograph of a real reef tank under blue-heavy lamps (strong blue cast,
+  pale blue-white sand the brightest thing, back nearly black); the picture was too neutral
+  and too dim.
+  - `ADAPTATION` 0.7 → 0.5 (share). Source: display choice, set against a photograph of a
+    real tank under blue-heavy lamps, which keeps a strong blue cast.
+  - `EXPOSURE` 1.0 → 2.2 (dimensionless): still the largest linear channel of a perfect white
+    under the full lamp, after the adaptation, but now chosen so that lit sand at the bed's
+    surface in the open under the full lamp at noon is at 0.85 of full scale in its largest
+    channel. That sand's light in the reference tank (seed 7) is 254 in the blue bands down
+    to 196 at 690 nm; at exposure 1 and D 0.5 its largest channel (blue) is 0.3887, and
+    0.85 / 0.3887 = 2.19, rounded to 2.2. Source: display choice: exposed for lit sand, the
+    brightest surface in the tank; a perfect white under the full lamp would clip (it is
+    divided down keeping its hue). Fixed: no exposure follows the light, so night is black.
+  - New `BED_FILL_HALF_WIDTH` = 8 (cells): the bed's picture-only fill under rock is averaged
+    over the columns within 8 either side. Source: display choice: softens the
+    column-by-column fill.
+  - Under the full lamp (every band 255, the reference tank's lamp) rock, sand and the back
+    pane (at the scatter share 0.30) are now 115,102,206 / 132,117,238 / 24,17,56; a perfect
+    white is clipped to 131,107,255 (its hue, divided down to full scale).
+  - No simulation outcome is involved.

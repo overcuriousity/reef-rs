@@ -21,18 +21,19 @@
 // 6. Exposure, one fixed scale for the lamp, after the adaptation. It is chosen when the
 //    converter is made so that a perfect white surface under the full lamp at the water
 //    surface (every band at 255, reflectance 1) has its largest linear sRGB channel equal to
-//    EXPOSURE. There is no white balance beyond step 4a: the picture keeps what is left of the
-//    lamp's colour. The scale does not follow the light, so
-//    dim light gives a dark pixel. Light that is the lamp's own colour, at or below full, does
-//    not go above 1. A surface, film or water that makes the light MORE saturated than the
-//    lamp can still: some matching-function weights are negative (blue gets a negative share
-//    from green and yellow light, for example), so taking the green and yellow out of the
-//    full lamp raises blue. With the default reef lamp this is at most 1.2% in blue without
-//    adaptation and 4.1% at the default degree (more at higher degrees: fully adapted, red
-//    light alone can reach 2.3 times full scale, the lamp having little red); steps 7 and 8
-//    handle it. A lamp whose own colour is outside the gamut after step 4a (a channel below 0
-//    under the full lamp, e.g. one of only blue LEDs, unadapted) has its full light on white moved toward grey
-//    by step 7, so its brightest channel ends below full scale.
+//    the exposure (palette.js: EXPOSURE, 2.2, set for lit sand, so such a white clips in step
+//    8). There is no white balance beyond step 4a: the picture keeps what is left of the
+//    lamp's colour. The scale does not follow the light, so dim light gives a dark pixel.
+//    At an exposure of 1, light that is the lamp's own colour, at or below full, does not go
+//    above 1, but a surface, film or water that makes the light MORE saturated than the lamp
+//    can: some matching-function weights are negative (blue gets a negative share from green
+//    and yellow light, for example), so taking the green and yellow out of the full lamp
+//    raises blue. With the default reef lamp this is at most 1.2% in blue without adaptation,
+//    2.6% at a degree of 0.5 and 4.1% at 0.7 (more at higher degrees: fully adapted, red light
+//    alone can reach 2.3 times full scale, the lamp having little red). Steps 7 and 8 handle
+//    it. A lamp whose own colour is outside the gamut after step 4a (a channel below 0 under
+//    the full lamp, e.g. one of only blue LEDs, unadapted) has its full light on white moved
+//    toward grey by step 7, so at an exposure of 1 its brightest channel ends below full scale.
 // 7. Out of gamut below: a channel below 0 is a colour more saturated than the screen can
 //    show. The colour is moved toward the grey of the same luminance Y (that is, mixed with
 //    white of equal luminance) just far enough that its lowest channel is 0. Luminance and
@@ -63,8 +64,9 @@ export function srgbByte(linear) {
 // A converter for one lamp: `bandNm` the band centres in nm and `bandFullUmol` the photon
 // flux per band at the surface under the full lamp (hello's `band_centres_nm` and
 // `band_full_umol`).
-// `adaptation` is the degree of the eye's adaptation to the full lamp (step 4a), 0 to 1.
-export function makeConverter(bandNm, bandFullUmol, adaptation = ADAPTATION) {
+// `adaptation` is the degree of the eye's adaptation to the full lamp (step 4a), 0 to 1, and
+// `exposure` the scale of step 6; both default to the palette's values.
+export function makeConverter(bandNm, bandFullUmol, adaptation = ADAPTATION, exposure = EXPOSURE) {
   if (bandNm.length !== N_BANDS || bandFullUmol.length !== N_BANDS) {
     throw new Error(`need ${N_BANDS} bands, got ${bandNm.length} and ${bandFullUmol.length}`);
   }
@@ -98,7 +100,7 @@ export function makeConverter(bandNm, bandFullUmol, adaptation = ADAPTATION) {
     wb[b] = m[2][0] * x + m[2][1] * y + m[2][2] * z;
     wy[b] = y;
   }
-  // Step 6: the full lamp on white, and the scale that brings its largest channel to EXPOSURE.
+  // Step 6: the full lamp on white, and the scale that brings its largest channel to `exposure`.
   let fullR = 0;
   let fullG = 0;
   let fullB = 0;
@@ -109,7 +111,7 @@ export function makeConverter(bandNm, bandFullUmol, adaptation = ADAPTATION) {
   }
   const brightest = Math.max(fullR, fullG, fullB);
   if (!(brightest > 0)) throw new Error(`the full lamp on white has no positive channel: ${brightest}`);
-  const scale = EXPOSURE / brightest;
+  const scale = exposure / brightest;
   for (let b = 0; b < N_BANDS; b++) {
     wr[b] *= scale;
     wg[b] *= scale;

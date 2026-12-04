@@ -70,12 +70,16 @@ export const REFLECTANCE = {
 
 // Exposure (dimensionless): the largest linear sRGB channel, as a fraction of full scale, of
 // a perfect white surface (reflectance 1) under the full lamp at the water surface
-// (`band_full_umol` in hello): at 1 the full lamp on white just reaches full scale in its
-// brightest channel, after the eye's adaptation to the lamp (ADAPTATION, below). Fixed, so
-// night is dark. Source: the controller's ruling of 2026-12-04 on plan 3 Task 2 (a design
-// choice, not a measurement); it replaced "luminance Y = 1", under which the blue reef lamp
-// was 7.9 times full scale in blue and rock, sand and white came out nearly alike.
-export const EXPOSURE = 1.0;
+// (`band_full_umol` in hello), after the eye's adaptation to the lamp (ADAPTATION, below).
+// A camera is exposed for the brightest surface in the scene, not for a perfect white: at
+// 2.2, lit sand at the bed's surface in the open under the full lamp at noon (light bytes 254
+// in the blue bands down to 196 at 690 nm, as the reference tank's light picture has them)
+// lands at 0.85 of full scale in its largest channel (0.3887 at exposure 1: 0.85 / 0.3887 =
+// 2.19, rounded to 2.2). A perfect white under the full lamp clips (colour.js step 8 divides
+// it down, keeping hue). Fixed, so night is dark; no exposure follows the light. Source:
+// display choice: exposed for lit sand, the brightest surface in the tank; a perfect white
+// under the full lamp would clip. (Before: 1.0, exposed for a perfect white.)
+export const EXPOSURE = 2.2;
 
 // Largest relative change of reflectance between the art pixels of one cell (dimensionless),
 // the grain of rock and sand. Source: assumption (the plan's value; a display choice).
@@ -99,13 +103,18 @@ export const D65_WHITE = [0.3127 / 0.329, 1, (1 - 0.3127 - 0.329) / 0.329];
 // Degree of adaptation (share, 0 to 1) of the eye to the full lamp: 0 shows the lamp's light
 // as a colorimeter would (the full lamp on white as blue as it is), 1 makes the full lamp on
 // white neutral. Per Bradford cone, gain = D · white_D65 / white_lamp + (1 − D), fixed to the
-// FULL lamp, so dawn, dusk and moonlight still shift the colour. Source: assumption, for an
-// observer adapted to a strongly coloured lamp. CIECAM02's degree of adaptation for an average
-// surround lies around 0.8 to 0.9; it is set lower because adaptation to nearly monochromatic
-// blue light is incomplete.
-export const ADAPTATION = 0.7;
+// FULL lamp, so dawn, dusk and moonlight still shift the colour. Source: display choice, set
+// against a photograph of a real tank under blue-heavy lamps, which keeps a strong blue cast.
+// (Before: 0.7, an assumption from CIECAM02's degree of adaptation, 0.8 to 0.9 for an average
+// surround, lowered for nearly monochromatic blue light; that picture was too neutral.)
+export const ADAPTATION = 0.5;
 
 // The largest gain (dimensionless) the adaptation may give one cone, for a lamp whose white
 // has almost no response in that cone (a lamp of one narrow channel). Source: a display
 // choice, a guard only; the reef lamp's gains lie far below it.
 export const ADAPTATION_GAIN_CAP = 8;
+
+// Half width (cells) of the window over which the bed's picture-only fill is averaged
+// (scene.js): a dark sand cell takes the mean of the sources of the columns within this many
+// columns either side. Source: display choice: softens the column-by-column fill.
+export const BED_FILL_HALF_WIDTH = 8;
