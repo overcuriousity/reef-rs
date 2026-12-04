@@ -285,26 +285,31 @@ The owner's rule: the values fitted to the dose test are revisited once, with at
 - [ ] **Step 5: The migration check, once.** Run `reef migrate worlds/reference-seed7-run-in-day22.reef --out <tmp> --threads 2` with `taskset -c 0,1`. Record the verdict and the table whatever they are, including the note about clean surfaces. The migrated file is not kept.
 - [ ] **Step 6:** Run both suites. Commit: `Run-in re-fitted for rock with a surface and an inside; gates recorded`.
 
-### Task 7: The reference tank re-run and the experiments redone
+### Task 7: The matured tank migrated and the experiments redone
+
+Owner's decision (2026-12-04): the matured tank is migrated, not re-run from seed. Migration presents clean rock surfaces and the tank has to balance itself, as a real owner's tank would. This replaces the re-run of 42 days (about 7 hours here) by about 14 days.
 
 **Files:**
-- Create: `worlds/reference-seed7-run-in-day22.reef` (replaced), `worlds/reference-seed7-matured-day42.reef` (new; the day-82 tank made under the old rules is removed), `experiments/stage1/plan5/*.json`
+- Create: `worlds/reference-seed7-migrated-day96.reef` (the name carries the tank day actually reached), `experiments/stage1/plan5/*.json`
+- Keep: `worlds/reference-seed7-run-in-day22.reef` and `worlds/reference-seed7-matured-day82.reef` as they are (format 2, made under the old rules). They are the "before" tanks and prove the upgrade path.
 - Modify: `docs/gates-stage1.md`, `experiments/stage1/commands.txt`
 
 **Interfaces:** none new. The "before" results stay where they are in `experiments/stage1/`.
 
-- [ ] **Step 1: Re-run the reference tank** from seed 7 under the new rules with `reef new` and `reef run`, as recorded in `experiments/stage1/commands.txt`. Run 22 days (the run-in) and replace `worlds/reference-seed7-run-in-day22.reef`. It is re-run, not migrated, because migration strips the films (Task 1).
-- [ ] **Step 2:** Mature it to day 42 the way plan 4 did (weekly 10% water change, no feeding) and save `worlds/reference-seed7-matured-day42.reef`. Remove `worlds/reference-seed7-matured-day82.reef`: it was made under the old rules. Day 42, not 82: at about 1.7 times the old step cost, 60 more days would take about 10 hours on this machine, and the dead material of the start is down to e^-4 (2%) by day 42. If the finding gate fails at day 42 on a criterion that is still moving in the right direction, ask the owner before running longer.
-- [ ] **Step 3:** Redo plan 4's experiments: `strata` at day 22 and 42, saved and at noon; `swing` days 15–21 and 35–41; `succession` days 0–42. The "before" files for day 42 come from the old day-42 tank where they can still be made with the pinned old tool; otherwise the comparison is with the old day-22 and day-82 numbers and says so. Write them into `experiments/stage1/plan5/`.
-- [ ] **Step 4: The plan's finding gate,** measured by `strata` on the day-42 tank at tank noon (2% of the start's dead material is left). All of these must hold:
+- [ ] **Step 1: Migrate** `worlds/reference-seed7-matured-day82.reef` with `reef migrate` (no settle days, so that everything after the migration is logged). Record the printed verdict. Run `strata` on the result at once (rock surfaces clean, everything inside): this is the starting point.
+- [ ] **Step 2: Let it balance.** `reef run` for 14 days with the log on, the way plan 4 matured the tank (weekly 10% water change, no feeding). Recovered means: on the last day, ammonia and nitrite in the open water are each at most twice their value before migration (0.18 and 0.51 µmol/L). If not recovered, run 7 more days, at most twice (28 days in all); if still not recovered, save the tank as it is, record the numbers as a known deviation and tell the owner. Save `worlds/reference-seed7-migrated-dayNN.reef`.
+- [ ] **Step 3: Redo plan 4's experiments** on the migrated tank: `strata` at the end, saved and at noon; `swing` over the last 7 days; `succession` over all days since the migration (it must show the ammonia and nitrite rise and the regrowth of the surfaces). Write them into `experiments/stage1/plan5/`. The comparison is with the old day-82 numbers.
+- [ ] **Step 4: The plan's finding gate,** measured by `strata` on the migrated tank at its end, at tank noon. All of these must hold:
   - **(a)** In `"rock inside behind films"`, `below_10pct_o2` ≥ 0.70.
   - **(b)** `"rock surface"` mean O2 ≥ 0.10 mol/m³ (about half saturation).
   - **(c)** At least half of the attached carbon of every group carrying nitrate breathing sits in `"rock inside"` plus sand 3 cells or deeper.
   - **(d)** Mean nitrate in `"rock inside behind films"` is below half the open water's.
-  - **(e)** Open-water nitrate on day 42 is below the value of the old rules' tank on day 42 (read it from `experiments/stage1/succession-day0-82.json`).
+  - **(e)** Open-water nitrate is below its value before migration (15.9 µmol/L).
 
-  Expected besides, not a gate: `"rock inside"` as a whole has `below_10pct_o2` between 0.2 and 0.5. The unfed tank turns over about 9e-3 mol C/day of particles; all rock insides would need about 0.020 (Appendix A). Also record the day-22 values, where the insides are still anoxic from dead material. A failing criterion is recorded as a known deviation with its numbers.
-- [ ] **Step 5:** Update `docs/gates-stage1.md` (the reference tank section, the finding gate, the run times) and `experiments/stage1/commands.txt`. Commit: `Reference tank re-run with rock surfaces and insides; stage 1 experiments redone`.
+  Caution on (c): migration puts all rock biomass inside, so (c) holds trivially on day 0. Report next to it the share of rock surfaces that carry films again (≥ 20 mol C/m³ of cell pore water); (a) is measured only behind those. If fewer than a tenth of the rock surfaces carry films at the end, the gate is "not yet measurable": say so, do not call it passed.
+
+  Expected besides, not a gate: `"rock inside"` as a whole has `below_10pct_o2` between 0.2 and 0.5 (Appendix A). A failing criterion is recorded as a known deviation with its numbers.
+- [ ] **Step 5:** Update `docs/gates-stage1.md` (the reference tank section: which tank, its history under two rule sets, the migration verdict, the recovery numbers, the finding gate, the run times) and `experiments/stage1/commands.txt`. Commit: `Matured tank migrated to rock surfaces and insides; stage 1 experiments redone`.
 
 ### Task 8 (conditional): Speed
 
@@ -346,7 +351,7 @@ Only if a speed gate failed in Task 6. It is **expected**: the worst case measur
 6. **Particles:** a share of what forms in a rock surface slot moves to the inside, first order with `k_trap` = 0.02 per day (an assumption, fitted). That is the share of about 0.18 against hydrolysis that a lit film's particle turnover needs to keep its inside below 10% saturation at σ = 150. Particles from the water land on surfaces as today. Sand:
    - particles mix between sand cells with `d_mix_sand` = 1e-10 m²/s, about 9 mm (3 cells) deep against hydrolysis. Rusch & Huettel 2000 (Limnol. Oceanogr. 45:525) found advective particle transport at least 1.5 cm into permeable sand. Bioturbation coefficients in shallow sediments are 1e-11 to 3e-10 m²/s (Boudreau 1994, recalled);
    - `flush_sand` applies only to pairs with a sand cell touching water.
-7. **Migration:** format 3 with an upgrade from 2. Dissolved matter in rock cells is split by volume. All attached biomass and all particles of rock cells go to the inside, so the surface starts clean (the owner's wish). Consequence, written into migrate's verdict: the nitrifiers are off the surfaces and ammonia and nitrite will rise for days to weeks. The reference tank is therefore re-run from seed 7, not migrated. The migration check runs once on the old day-22 tank and its verdict is recorded whatever it is.
+7. **Migration:** format 3 with an upgrade from 2. Dissolved matter in rock cells is split by volume. All attached biomass and all particles of rock cells go to the inside, so the surface starts clean (the owner's wish). Consequence, written into migrate's verdict: the nitrifiers are off the surfaces and ammonia and nitrite will rise for days to weeks. By the owner's decision the matured tank is migrated all the same and left to balance itself (Task 7); the rise and the recovery are measured and recorded. The migration check also runs once on the old day-22 tank and its verdict is recorded whatever it is.
 8. **Re-fit:** one task, at most two attempts. A gate still failing afterwards becomes a known deviation.
 9. **Speed:** no optimisation unless a speed gate fails; then Task 8.
 10. **Protocol 2:**
@@ -354,12 +359,12 @@ Only if a speed gate failed in Task 6. It is **expected**: the worst case measur
     - the lens reports the surface;
     - the diagnostic page follows;
     - `strata` reports rock surface, rock inside, insides behind films, and sand by depth.
-11. **The finding gate:** see Task 7 Step 4 for the criteria and thresholds. Expected share of all rock insides below 10% saturation in the unfed day-42 tank: 0.2 to 0.5.
+11. **The finding gate:** see Task 7 Step 4 for the criteria and thresholds. Expected share of all rock insides below 10% saturation in the unfed tank: 0.2 to 0.5.
 
 ## What this changes in plans 3 and 4
 
 - **Plan 3 (browser view):** rock is drawn from the light picture, which now carries each rock cell's surface light. The "cut face" rule of plan 3 Task 3 (light the cells without a water neighbour from the nearest lit surface) is dropped for rock. It survives only as the optional display rule for sand against the glass (settled point 5). The client checks for protocol 2. Plan 3's tasks 2 onward are carried out after this plan, against protocol 2. Task 1 is done.
-- **Plan 4 (experiments):** the experiments are redone on the re-run tank (Task 7). The "before" numbers stay in `experiments/stage1/` (results on the tanks made under the old rules). The report compares before and after. `worlds/reference-seed7-matured-day82.reef` is removed and a day-42 tank made under the new rules takes its place.
+- **Plan 4 (experiments):** the experiments are redone on the migrated tank (Task 7). The "before" numbers stay in `experiments/stage1/` (results on the tanks made under the old rules). The report compares before and after. The old tanks stay; the migrated tank (`worlds/reference-seed7-migrated-dayNN.reef`) is the one stage 2 starts from.
 
 ## Author's objections
 
