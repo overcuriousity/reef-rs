@@ -1056,7 +1056,8 @@ mod tests {
     /// Re-pinned in Task 4 of plan 5 because films now count their crowding against the whole
     /// cell's pore water, every rock surface is settled from the water through its front and
     /// back, films creep between a rock's surface and its inside, and live rock is placed on
-    /// both with its dead material inside.
+    /// both with its dead material inside. Re-pinned again in Task 4 (review ruling) because
+    /// the creep between a surface and its inside is now driven by carbon per `crowd_m3`.
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -1064,7 +1065,7 @@ mod tests {
             w.step();
         }
         let bytes = w.to_bytes();
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (4_783_895, 408_149_450));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (4_783_895, 2_470_521_843));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -1081,7 +1082,8 @@ mod tests {
     /// Re-pinned in Task 4 of plan 5 because films now count their crowding against the whole
     /// cell's pore water, every rock surface is settled from the water through its front and
     /// back, films creep between a rock's surface and its inside, and live rock is placed on
-    /// both with its dead material inside.
+    /// both with its dead material inside. Re-pinned again in Task 4 (review ruling) because
+    /// the creep between a surface and its inside is now driven by carbon per `crowd_m3`.
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -1094,7 +1096,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = w.to_bytes();
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (4_783_916, 2_672_469_920));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (4_783_916, 2_569_414_980));
     }
 
     /// The small world by day, fed, after `steps` steps.
@@ -1779,32 +1781,37 @@ mod tests {
     #[test]
     fn nitrate_breathers_grow_in_an_anoxic_inside() {
         let breathers = 3; // nitrate breathers: oxygen or nitrate
-        let run = |nitrate: f64| {
-            let mut w = new_world(3);
-            assert!(w.reg.strains[breathers].has(Ability::Denit));
-            let vol = w.volumes();
-            let inside =
-                (w.grid.n_porous()..w.grid.n_slots()).max_by_key(|&s| w.grid.cell_of(s).1).expect("the tank has rock");
-            let water = vol.pore_water_m3[inside];
-            let f = &mut w.pore.f;
-            f[Field::O2 as usize][inside] = 0.0;
-            f[Field::DomLC as usize][inside] = 1.0 * water;
-            f[Field::No3 as usize][inside] = nitrate * water;
-            let s = &mut w.reg.strains[breathers];
-            if s.pore_c[inside] == 0.0 {
-                s.pore_c[inside] = 1e-3 * vol.crowd_m3[inside];
+        let mut w = new_world(3);
+        assert!(w.reg.strains[breathers].has(Ability::Denit));
+        let ki_o2 = w.params.microbe.kin(Ability::Denit as usize).ki_o2;
+        let vol = w.volumes();
+        let inside = (w.grid.n_porous()..w.grid.n_slots()).max_by_key(|&s| w.grid.cell_of(s).1).unwrap();
+        let surface = w.grid.surface_of(inside);
+        let water = vol.pore_water_m3[inside];
+        w.pore.f[Field::DomLC as usize][inside] = 1.0 * water;
+        w.pore.f[Field::No3 as usize][inside] = 1.0 * water;
+        let s = &mut w.reg.strains[breathers];
+        if s.pore_c[inside] == 0.0 {
+            s.pore_c[inside] = 1e-3 * vol.crowd_m3[inside];
+        }
+        s.active[inside / BLOCK] = true;
+        let before = s.pore_c[inside];
+        // Anoxic and free of N2 at the start of every step: the inside and its surface (the
+        // inside's only neighbour) are emptied of both, so any N2 found in the inside at the end
+        // was made there, from nitrate.
+        for _ in 0..100 {
+            for slot in [inside, surface] {
+                w.pore.f[Field::O2 as usize][slot] = 0.0;
+                w.pore.f[Field::N2 as usize][slot] = 0.0;
             }
-            s.active[inside / BLOCK] = true;
-            let before = s.pore_c[inside];
-            for _ in 0..200 {
-                w.step();
-            }
-            (before, w.reg.strains[breathers].pore_c[inside])
-        };
-        let (before, with_nitrate) = run(1.0);
-        let (_, without) = run(0.0);
-        assert!(with_nitrate > before, "the nitrate breathers went from {before} to {with_nitrate} mol C");
-        assert!(with_nitrate > without, "nitrate makes them grow: {with_nitrate} against {without} without");
+            w.step();
+        }
+        let after = w.reg.strains[breathers].pore_c[inside];
+        let o2 = w.pore.f[Field::O2 as usize][inside] / water;
+        let n2 = w.pore.f[Field::N2 as usize][inside];
+        assert!(o2 < ki_o2, "the inside stayed anoxic: O2 {o2} mol/m3, ki_o2 {ki_o2}");
+        assert!(n2 > 0.0, "nitrate was breathed to N2: {n2} mol");
+        assert!(after > before, "the nitrate breathers went from {before} to {after} mol C");
     }
 
     #[test]

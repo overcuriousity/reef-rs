@@ -72,6 +72,10 @@ pub fn attach_detach_with(
     let dt = DT_S / DAY_S;
     let settle_rate = p.microbe.k_attach * vol.face_m2 / vol.pool_m3 * dt;
     let release_rate = p.microbe.k_detach * dt;
+    debug_assert!(
+        settle_rate * surface.iter().map(|&(_, w)| w).sum::<f64>() <= 1.0,
+        "settling would take more than the open water holds in one step"
+    );
     for (i, strain) in reg.strains.iter_mut().enumerate() {
         let drifting = strain.pool_c;
         let wish = (attach_pool[i] as f64).clamp(0.0, 1.0);
@@ -95,16 +99,17 @@ pub fn attach_detach_with(
 ///
 /// Between neighbours the flux is `d_bio / CELL_M² · Δ(carbon)`, as it always was. Between a
 /// surface and its inside it is `d_bio · σ·V / L · Δc` over the length `L = 1/(2σ)`, with `c`
-/// the carbon per m³ of each slot's own pore water (`rock_surface_share · φ·V` and the rest).
-/// The cell's volume `V` cancels out. Every flux is worked out from the amounts at the start
+/// the carbon per m³ of the water each slot's crowding is counted against (`Volumes::crowd_m3`):
+/// the whole cell's pore water `φ·V` for the surface, the inside's own `(1 − f)·φ·V`. Films
+/// therefore settle at equal crowding. The cell's volume `V` cancels out. Every flux is worked out from the amounts at the start
 /// of the call and taken from one slot and added to the other, in a fixed order.
 pub fn spread(reg: &mut Registry, pairs: &[(u32, u32)], inside_pairs: &[(u32, u32)], p: &Params, dt_s: f64) {
     let rate = p.microbe.d_bio / (CELL_M * CELL_M) * dt_s;
     let ph = &p.physics;
     let sigma = ph.rock_sigma;
-    // d_bio·σ·V/L·(C_s/W_s − C_i/W_i) with W_s = f·φ·V, W_i = (1 − f)·φ·V, L = 1/(2σ)
+    // d_bio·σ·V/L·(C_s/(φ·V) − C_i/((1 − f)·φ·V)) with L = 1/(2σ)
     let inside_rate = p.microbe.d_bio * 2.0 * sigma * sigma / ph.porosity_rock * dt_s;
-    let (per_surface, per_inside) = (1.0 / ph.rock_surface_share, 1.0 / (1.0 - ph.rock_surface_share));
+    let per_inside = 1.0 / (1.0 - ph.rock_surface_share);
     let mut delta: Vec<f64> = Vec::new();
     for strain in &mut reg.strains {
         delta.clear();
@@ -122,7 +127,7 @@ pub fn spread(reg: &mut Registry, pairs: &[(u32, u32)], inside_pairs: &[(u32, u3
         }
         for &(s, i) in inside_pairs {
             let (cs, ci) = (strain.pore_c[s as usize], strain.pore_c[i as usize]);
-            let flux = inside_rate * (cs * per_surface - ci * per_inside);
+            let flux = inside_rate * (cs - ci * per_inside);
             if flux == 0.0 {
                 continue;
             }
@@ -458,8 +463,9 @@ mod tests {
     fn hidden_rock_surfaces_are_settled_from_the_water() {
         let fx = fixture();
         let (g, p) = (&fx.grid, &fx.p);
-        let front = p.physics.rock_sigma * fx.vol.cell_m3 / fx.vol.face_m2; // 0.45 at 0.3 m deep
-        assert!((front - 150.0 * 5.85e-6 / 0.00195).abs() < 1e-12, "{front}");
+        // σ·cell_m3/face_m2 = σ·CELL_M = 150 · 0.003 = 0.45 faces, whatever the depth
+        let front = p.physics.rock_sigma * fx.vol.cell_m3 / fx.vol.face_m2;
+        assert!((front - 150.0 * CELL_M).abs() < 1e-12 && (front - 0.45).abs() < 1e-12, "{front}");
         let listed = surface_slots(g, &fx.vol, p);
         for &(slot, weight) in &listed {
             assert!(!g.is_inside(slot));
@@ -484,29 +490,46 @@ mod tests {
         assert_eq!(s.pore_c[g.inside_of(hidden).unwrap()], 0.0, "its inside gets nothing");
     }
 
+    /// One rock cell of the fixture after `calls` calls of `spread` over `dt_s` each, with
+    /// only its own surface–inside pair: (surface carbon, inside carbon).
+    fn creep_one_cell(fx: &Fixture, surface_c: f64, inside_c: f64, calls: usize, dt_s: f64) -> (f64, f64) {
+        let pair = fx.grid.inside_pairs()[0];
+        let (surface, inside) = (pair.0 as usize, pair.1 as usize);
+        let mut reg = seeded(fx);
+        reg.strains[0].pore_c[surface] = surface_c;
+        reg.strains[0].pore_c[inside] = inside_c;
+        for _ in 0..calls {
+            spread(&mut reg, &[], &[pair], &fx.p, dt_s);
+        }
+        (reg.strains[0].pore_c[surface], reg.strains[0].pore_c[inside])
+    }
+
     #[test]
     fn creep_reaches_the_inside_slowly() {
         let fx = fixture();
-        let (g, p) = (&fx.grid, &fx.p);
-        let (surface, inside) = g.inside_pairs()[0];
-        let (surface, inside) = (surface as usize, inside as usize);
-        let mut reg = seeded(&fx);
-        reg.strains[0].pore_c[surface] = 1e-6;
-        let c_surface = 1e-6 / fx.vol.pore_water_m3[surface]; // per the surface's pore water
-        let dt_s = 600.0; // one creep step
-        let calls = 6; // an hour
-        for _ in 0..calls {
-            spread(&mut reg, &[], &g.inside_pairs(), p, dt_s);
-        }
-        let gained = reg.strains[0].pore_c[inside];
+        // an hour in creep steps of 600 s
+        let (calls, dt_s) = (6, 600.0);
         let days = calls as f64 * dt_s / 86400.0;
-        // carbon per day per m³ of rock and per mol/m³ of difference, against d_bio·2σ²
-        let rate = gained / (fx.vol.cell_m3 * c_surface * days);
-        let want = p.microbe.d_bio * 2.0 * p.physics.rock_sigma.powi(2) * 86400.0;
-        assert!((rate / want - 1.0).abs() < 0.05, "rate {rate} /day, d_bio·2σ² = {want} /day");
-        // about 5% of a surface's film a day (d_bio·2σ²/(f·φ)), 0.2% in the hour
-        assert!(gained < 5e-3 * 1e-6, "slowly: {gained} of 1e-6 mol C in an hour");
-        assert!((reg.strains[0].pore_c[surface] + gained - 1e-6).abs() < 1e-21);
+        // surface to inside: d_bio·2σ²/φ = 1e-12·45000/0.4 per s = 0.97% of the surface's film a day
+        let (surface, gained) = creep_one_cell(&fx, 1e-6, 0.0, calls, dt_s);
+        let rate = gained / 1e-6 / days;
+        assert!((rate / 0.00972 - 1.0).abs() < 0.05, "surface to inside {rate} /day");
+        assert!((surface + gained - 1e-6).abs() < 1e-21);
+        // inside to surface: d_bio·2σ²/((1 − f)·φ) = 1.22% of the inside's film a day
+        let (gained, _) = creep_one_cell(&fx, 0.0, 1e-6, calls, dt_s);
+        let rate = gained / 1e-6 / days;
+        assert!((rate / 0.01215 - 1.0).abs() < 0.05, "inside to surface {rate} /day");
+    }
+
+    #[test]
+    fn creep_settles_at_equal_crowding() {
+        let fx = fixture();
+        // 400 days in steps of a day; the share approaches its end at 2.2% a day
+        let (surface, inside) = creep_one_cell(&fx, 1e-6, 0.0, 400, 86400.0);
+        let share = surface / (surface + inside);
+        // equal C/crowd_m3: C_s/(φ·V) = C_i/(0.8·φ·V), so the surface holds 1.25/2.25 = 0.556
+        assert!((share - 0.556).abs() < 0.01, "surface share {share}");
+        assert!((surface + inside - 1e-6).abs() < 1e-20);
     }
 
     #[test]

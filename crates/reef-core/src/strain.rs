@@ -452,13 +452,12 @@ mod tests {
                 }
             }
             assert!(selected > 0 && selected < g.n_inside(), "{selected} of {} rock cells", g.n_inside());
-            // per rock cell, the same carbon as one film over its whole pore water
-            let (surface, inside) = g.inside_pairs()[0];
+            // per selected rock cell, the same carbon as one film over its whole pore water
+            let (surface, inside) =
+                g.inside_pairs().into_iter().find(|&(su, _)| s.pore_c[su as usize] > 0.0).expect("a selected cell");
             let cell = s.pore_c[surface as usize] + s.pore_c[inside as usize];
-            if cell > 0.0 {
-                let want = density * p.physics.porosity_rock * vol.cell_m3;
-                assert!((cell - want).abs() <= 1e-14 * want);
-            }
+            let want = density * p.physics.porosity_rock * vol.cell_m3;
+            assert!((cell - want).abs() <= 1e-14 * want, "{cell} vs {want}");
         }
     }
 
