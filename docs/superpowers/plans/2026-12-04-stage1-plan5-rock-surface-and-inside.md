@@ -45,7 +45,7 @@ Light gains one unshadowed profile per row, kept in the cache.
    → Task 1 (grid helpers), Task 3 (light).
 2. **Porosity read from a slot's water.** `pore_pairs` today derives porosity as `pore_water / cell_m3`, which for a rock surface would give f_s·φ. In-plane conductances must equal today's values exactly (porosity from the cell kind). → Task 2
 3. **A version-2 tank that is unusual:** strains only in sand, a dead tank, a tank with no rock. The upgrade loads it, conserves every element to 1e-12, and refuses a damaged file as before. → Task 1
-4. **The lamp off for hours, a world reloaded in the dark:** surface light is zero and is rebuilt when the lamp comes on. A stale profile from before the reload is never used. → Task 3
+4. **The lamp off for hours, a world reloaded in the dark:** surface light is zero and is rebuilt when the lamp comes on. The profile is saved with the world (ruling in Task 3), so a reload at any step, lamp on or off, continues byte for byte. → Task 3
 5. **A dense film on a rock cell hidden inside the outline** (no water neighbour in the slice): with the front contact alone, its surface stays oxic. Steady state with today's lit-film oxygen use (6.7 mol/m³/d on the cell's pore water) keeps the surface above 0.1 mol/m³. → Task 2
 
 ## File Structure
@@ -183,7 +183,7 @@ docs/params-changelog.md, docs/gates-stage1.md, experiments/stage1/
   - sand slot: `at_slot`;
   - rock porous slot: per band, the larger of `at_slot` and `light.scatter · profile[y]`.
 - Produces: the cache holds `profile` and refreshes it whenever `light` is recomputed (same place, same condition). `slot_light` is filled with `at_surface` for every slot.
-- Produces: `World::surface_light(&self) -> Vec<[f32; N_BANDS]>` (`n_porous` entries) for the server. It reads the cache if present. Otherwise it computes the profile from `equip.lamp_output` at the current second and `conc_pool`.
+- Produces: `World::surface_light(&self) -> Vec<[f32; N_BANDS]>` (`n_porous` entries) for the server. It is computed from the saved `light` and the saved profile, never from a cache (ruling in Task 3: the profile is part of format 3).
 
 - [ ] **Step 1: Write the failing tests.**
   - In `light.rs`:
@@ -344,7 +344,7 @@ Only if a speed gate failed in Task 6. It is **expected**: the worst case measur
 2. **Surface share** `rock_surface_share` = 0.20. The oxic skin of real rock and sand is 1 to 2 mm (Rasheed et al. 2004, O2 1–2 mm in reef sand). At σ = 150 m²/m³, 1.33 mm of skin is 0.20 of the volume. Crowding (`b_max`), grazing shelter and the networks' density inputs of a surface count the whole cell's pore water, so today's films fit.
 3. **Inside exchange:** molecular diffusion through porous rock, D_s = `d_solute`/(1 − ln φ²) = 0.71e-9 m²/s (Boudreau 1997), with no flush. The length is L = 1/(2σ) = 3.3 mm. With `rock_sigma` = 150 m²/m³ (Yuen et al. 2009: 1 to 2.4 cm² of outline per gram; at an assumed 1.4 g/cm³ bulk density, 140 to 340 m²/m³), the inside rate is k_i = 2·D_s·σ²/(1 − f_s) = 3.4 per day. No inside–inside exchange.
 4. **Front and back faces:** every rock surface exchanges with the pool over the outline area σ·V through a boundary layer `bl_front` = 0.76 mm. That is the median boundary layer of the reference tank's in-plane contacts (measured 2026-12-04), i.e. a front face is swept like a typical exposed face. `bl_max` (5 mm) would make a dense film's own surface anoxic (Appendix A). The front term is added to today's in-plane faces where a cell touches water. In-plane diffusion between neighbouring porous slots stays as today, with porosity taken from the cell kind.
-5. **Light:** the unshadowed profile per row lives in the cache, never in the file. A rock surface gets, per band, max(`at_slot`, `scatter` × profile at its row). `scatter` is the share `at_slot` already gives a face lit from the side.
+5. **Light:** the unshadowed profile per row is saved with the world (format 3), written wherever `light` is written; otherwise a tank reloaded in daylight between two light steps would differ from an unbroken run. A rock surface gets, per band, max(`at_slot`, `scatter` × profile at its row). `scatter` is the share `at_slot` already gives a face lit from the side.
    - The light picture on the wire carries that surface light in rock cells.
    - A sand cell against the glass with no water neighbour carries **0** in the picture, which is what the simulation gives it. Nothing grows there, and the wire carries the tank's truth.
    - If the view wants the sand bed visible through the glass, it may light those cells for the picture only by plan 3's fall-off from the nearest lit sand above. That rule is listed in the stage 1 report as display-only. This is the simplest honest rule: one zero on the wire, one flagged display rule.
