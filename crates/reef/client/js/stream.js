@@ -1,0 +1,119 @@
+// The stream: the websocket, inflating pictures, reconnecting.
+//
+// Statuses, given to `onStatus(status, detail)`:
+// - "connecting": a socket is being opened.
+// - "live": hello, a frame, films and light are all in hand (the tank can be drawn).
+// - "lost": the connection ended or never opened; `detail.retryS` is when it is tried again
+//   (1, 2, 4, ... up to 30 s; back to 1 s once live again), `detail.code` the close code.
+// - "full": the server is full (a `full` message, then close 1013); tried again after the
+//   `retry_after_s` the server named (`detail.retryS`).
+// - "mismatch": the server speaks another protocol (`detail.got`); never tried again.
+//
+// Messages are handled strictly in the order they came, pictures included (inflating is
+// asynchronous); `onState(tank, kind)` follows each one with kind "hello", "frame", "other"
+// or "picture".
+
+import { parsePictureHeader, ProtocolMismatch } from "./protocol.js";
+
+const FIRST_DELAY_S = 1;
+const LONGEST_DELAY_S = 30;
+// when a server closes with 1013 but its `full` message was lost
+const FULL_RETRY_S = 30;
+
+// A zlib stream (what the server sends) inflated.
+export async function inflate(body) {
+  const stream = new Blob([body]).stream().pipeThrough(new DecompressionStream("deflate"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+// Connects to `url` and keeps `tank` up to date until `close()` is called on the result.
+// `WebSocket` and `setTimeout` may be given (for tests); they default to the browser's.
+// `onError(err)` hears of messages that could not be handled (default: the console).
+export function connect(url, tank, options = {}) {
+  const onState = options.onState || (() => {});
+  const onStatus = options.onStatus || (() => {});
+  const onError = options.onError || ((err) => console.error("stream:", err));
+  const Socket = options.WebSocket || globalThis.WebSocket;
+  const later = options.setTimeout || globalThis.setTimeout.bind(globalThis);
+  let delayS = FIRST_DELAY_S;
+  let stopped = false;
+  let live = false;
+  let socket = null;
+  let queue = Promise.resolve();
+
+  function open() {
+    if (stopped) return;
+    live = false;
+    onStatus("connecting", {});
+    const ws = new Socket(url);
+    socket = ws;
+    ws.binaryType = "arraybuffer";
+    // seconds the server asked us to wait, when it said it is full
+    let fullRetryS = null;
+
+    async function handle(data) {
+      if (stopped || ws !== socket) return;
+      let kind;
+      if (typeof data === "string") {
+        try {
+          kind = tank.onText(data);
+        } catch (err) {
+          if (err instanceof ProtocolMismatch) {
+            stopped = true;
+            onStatus("mismatch", { got: err.got });
+            ws.close();
+            return;
+          }
+          // a message that is not JSON: ignored
+          return;
+        }
+        if (kind === "other" && tank.other && tank.other.t === "full") {
+          const s = Number(tank.other.retry_after_s);
+          fullRetryS = s > 0 ? s : FULL_RETRY_S;
+        }
+      } else {
+        const { tag, step, body } = parsePictureHeader(data);
+        const bytes = await inflate(body);
+        if (stopped || ws !== socket) return;
+        tank.onPicture(tag, step, bytes);
+        kind = "picture";
+      }
+      if (!live && tank.ready) {
+        live = true;
+        delayS = FIRST_DELAY_S;
+        onStatus("live", {});
+      }
+      onState(tank, kind);
+    }
+
+    ws.onmessage = (e) => {
+      // a message that cannot be read is reported and dropped; the next picture replaces it
+      queue = queue.then(() => handle(e.data)).catch(onError);
+    };
+    // after the messages before it, so that a `full` message is read before its close
+    ws.onclose = (e) => {
+      queue = queue.then(() => closed(e)).catch(onError);
+    };
+    function closed(e) {
+      if (stopped || ws !== socket) return;
+      if (fullRetryS !== null || e.code === 1013) {
+        const s = fullRetryS !== null ? fullRetryS : FULL_RETRY_S;
+        onStatus("full", { retryS: s });
+        later(open, s * 1000);
+        return;
+      }
+      const s = delayS;
+      delayS = Math.min(delayS * 2, LONGEST_DELAY_S);
+      onStatus("lost", { retryS: s, code: e.code });
+      later(open, s * 1000);
+    }
+  }
+
+  open();
+  return {
+    close() {
+      stopped = true;
+      if (socket) socket.close();
+    },
+  };
+}

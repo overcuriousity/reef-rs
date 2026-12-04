@@ -1,0 +1,105 @@
+// Reading the stream: protocol.js.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { Tank, ProtocolMismatch, parsePictureHeader, FILMS, LIGHT } from "../client/js/protocol.js";
+
+// A tank of 2 × 2 cells: water, rock / water, sand.
+function hello(over = {}) {
+  return JSON.stringify({
+    t: "hello",
+    protocol: 2,
+    cfg: { length_cells: 2, depth_m: 0.3, seed: 7 },
+    width: 2,
+    height: 2,
+    kinds: [0, 1, 0, 2],
+    band_centres_nm: Array.from({ length: 16 }, (_, b) => 390 + 20 * b),
+    band_full_umol: new Array(16).fill(10),
+    scatter: 0.1,
+    scatter_reach: 3,
+    ...over,
+  });
+}
+const frame = (step) => JSON.stringify({ t: "frame", step, films: true, light: true });
+const films = () => new Uint8Array(2 * 16).fill(255);
+const light = () => new Uint8Array(4 * 16).fill(100);
+
+test("hello_then_frame_then_pictures_make_it_ready", () => {
+  const tank = new Tank();
+  assert.equal(tank.ready, false);
+  assert.equal(tank.onText(hello()), "hello");
+  assert.equal(tank.ready, false);
+  assert.equal(tank.onText(frame(5)), "frame");
+  assert.equal(tank.frame.step, 5);
+  assert.equal(tank.onPicture(FILMS, 5n, films()), true);
+  assert.equal(tank.ready, false);
+  assert.equal(tank.onPicture(LIGHT, 5n, light()), true);
+  assert.equal(tank.ready, true);
+  assert.equal(tank.onText(JSON.stringify({ t: "full", retry_after_s: 30 })), "other");
+  assert.equal(tank.other.retry_after_s, 30);
+});
+
+test("another_protocol_is_refused", () => {
+  const tank = new Tank();
+  assert.throws(() => tank.onText(hello({ protocol: 3 })), (e) => e instanceof ProtocolMismatch && e.got === 3);
+  assert.throws(() => tank.onText(hello({ protocol: 1 })), ProtocolMismatch);
+  assert.equal(tank.hello, null);
+});
+
+test("a_picture_of_the_wrong_size_is_ignored", () => {
+  const tank = new Tank();
+  // before hello nothing fits
+  assert.equal(tank.onPicture(LIGHT, 0n, light()), false);
+  tank.onText(hello());
+  tank.onText(frame(0));
+  assert.equal(tank.onPicture(FILMS, 0n, new Uint8Array(3 * 16)), false);
+  assert.equal(tank.onPicture(LIGHT, 0n, new Uint8Array(4 * 16 - 1)), false);
+  assert.equal(tank.onPicture(9, 0n, light()), false);
+  assert.equal(tank.films, null);
+  assert.equal(tank.light, null);
+});
+
+test("an_older_picture_is_kept", () => {
+  const tank = new Tank();
+  tank.onText(hello());
+  tank.onText(frame(100));
+  const l = light();
+  assert.equal(tank.onPicture(LIGHT, 40n, l), true);
+  assert.equal(tank.light, l);
+});
+
+test("the_header_is_read_little_endian", () => {
+  const buf = new ArrayBuffer(12);
+  const b = new Uint8Array(buf);
+  b[0] = 2;
+  // 0x0102030405060708 little-endian
+  [8, 7, 6, 5, 4, 3, 2, 1].forEach((v, i) => (b[1 + i] = v));
+  b[9] = 0x78;
+  b[10] = 0x9c;
+  b[11] = 0x03;
+  const p = parsePictureHeader(buf);
+  assert.equal(p.tag, 2);
+  assert.equal(p.step, 0x0102030405060708n);
+  assert.deepEqual([...p.body], [0x78, 0x9c, 0x03]);
+  assert.throws(() => parsePictureHeader(new ArrayBuffer(8)));
+});
+
+test("slots_count_the_cells_that_are_not_water", () => {
+  const tank = new Tank();
+  tank.onText(hello());
+  assert.deepEqual([...tank.slotOfCell], [-1, 0, -1, 1]);
+});
+
+test("a_reconnect_to_the_same_tank_keeps_the_pictures", () => {
+  const tank = new Tank();
+  tank.onText(hello());
+  tank.onText(frame(1));
+  tank.onPicture(FILMS, 1n, films());
+  tank.onPicture(LIGHT, 1n, light());
+  tank.onText(hello());
+  assert.equal(tank.ready, true);
+  // another layout drops them
+  tank.onText(hello({ kinds: [0, 0, 1, 2] }));
+  assert.equal(tank.ready, false);
+  assert.equal(tank.light, null);
+});

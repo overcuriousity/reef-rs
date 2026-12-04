@@ -90,8 +90,13 @@ async fn the_page_is_served() {
     assert!(r.headers()["content-type"].to_str().unwrap().starts_with("text/html"));
     assert_eq!(r.headers()["cache-control"], "no-cache");
     let page = r.text().await.unwrap();
+    assert!(page.contains(r#"<canvas id="tank">"#), "the view is the main page");
+    assert!(page.contains(r#"src="js/main.js""#));
+    // the diagnostic page, under its own name, reads protocol 2 and shows a rock cell's inside
+    let r = reqwest::get(format!("http://{}/diag.html", server.addr)).await.unwrap();
+    assert_eq!(r.status(), 200);
+    let page = r.text().await.unwrap();
     assert!(page.contains("stream"));
-    // the diagnostic page reads protocol 2 and shows a rock cell's inside
     assert!(page.contains("const PROTOCOL = 2;"), "the page checks for protocol 2");
     assert!(page.contains("c.inside"), "the page shows the inside");
     let r = reqwest::get(format!("http://{}/no-such-file.js", server.addr)).await.unwrap();

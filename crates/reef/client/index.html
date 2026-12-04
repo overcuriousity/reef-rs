@@ -3,121 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>reef: stream</title>
-<style>
-  body { font-family: ui-monospace, monospace; margin: 1em; background: #fff; color: #111; }
-  pre { margin: 0.5em 0; }
-  #status { color: #666; }
-</style>
+<title>reef</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-<p>This page shows the tank's stream as text; it is not the view.</p>
+<canvas id="tank"></canvas>
 <p id="status">connecting...</p>
-<pre id="tank"></pre>
-<pre id="readings"></pre>
-<pre id="strains"></pre>
-<form id="ask">cell x <input id="cx" size="4" value="0"> y <input id="cy" size="4" value="0">
-<button>inspect</button></form>
-<pre id="cell"></pre>
-<script>
-"use strict";
-// relative to this page, so it works behind a proxy on a sub path and on https
-function streamUrl() {
-  const u = new URL("stream", location.href);
-  u.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  return u.href;
-}
-
-const el = (id) => document.getElementById(id);
-const pigments = ["None", "Brown", "Red", "Green"];
-// from hello; fast forward progress comes in steps
-let stepsPerDay = 8640;
-// the protocol this page reads; it does not go on with any other
-const PROTOCOL = 2;
-
-// One slot's readings from /api/cell: pore water in mol/m3 of that slot's own water, strains in mol C.
-function slotText(r) {
-  const pore = Object.entries(r.pore).map(([k, v]) => "  " + k.padEnd(6) + " " + Number(v).toPrecision(4));
-  const strains = r.strains.map((s) => "  #" + String(s.id).padEnd(5) + " " + Number(s.mol_c).toExponential(3));
-  return "pore water, mol/m3:\n" + pore.join("\n") + "\nstrains, mol C:\n" +
-    (strains.length ? strains.join("\n") : "  none");
-}
-
-function cellText(c) {
-  const head = "cell (" + c.x + ", " + c.y + "), " + c.kind;
-  if (c.kind === "water") return head + "\nPAR " + Number(c.par).toFixed(1) + " umol/m2/s";
-  if (c.kind !== "rock") return head + "\n" + slotText(c);
-  // a rock cell: the surface's readings, then the inside's
-  return head + "\nsurface\n" + slotText(c) + "\ninside\n" + (c.inside ? slotText(c.inside) : "  (none)");
-}
-
-el("ask").onsubmit = async (e) => {
-  e.preventDefault();
-  const u = new URL("api/cell", location.href);
-  u.searchParams.set("x", el("cx").value.trim());
-  u.searchParams.set("y", el("cy").value.trim());
-  try {
-    const r = await fetch(u);
-    const body = await r.json();
-    el("cell").textContent = r.ok ? cellText(body) : r.status + ": " + body.error;
-  } catch (err) {
-    el("cell").textContent = "no answer: " + err;
-  }
-};
-
-function show(f) {
-  const ff = f.mode === "Live" ? null : f.mode.FastForward;
-  const mode = ff
-    ? "fast forward, day " + (ff.done / stepsPerDay).toFixed(1) + " of " + (ff.total / stepsPerDay).toFixed(1)
-    : f.behind_s > 0 ? "live, catching up " + (f.behind_s / 3600).toFixed(1) + " h" : "live";
-  el("tank").textContent =
-    "step " + f.step + "   " + new Date(f.unix_s * 1000).toISOString() + "   " + mode +
-    (f.storage_error ? "\nstorage error: " + f.storage_error : "");
-  el("readings").textContent = Object.entries(f.readings)
-    .map(([k, v]) => k.padEnd(9) + " " + Number(v).toPrecision(5)).join("\n");
-  const totals = {};
-  for (const s of f.strains) totals[s.pigment] = (totals[s.pigment] || 0) + s.total_c;
-  el("strains").textContent = f.strains.length + " strains, carbon by pigment (mol):\n" +
-    pigments.map((p) => p.padEnd(6) + " " + (totals[p] || 0).toExponential(3)).join("\n");
-}
-
-function connect() {
-  const ws = new WebSocket(streamUrl());
-  ws.binaryType = "arraybuffer";
-  let pictures = 0;
-  let retryS = 5;
-  ws.onopen = () => { el("status").textContent = "connected"; };
-  ws.onmessage = (e) => {
-    if (typeof e.data !== "string") {
-      pictures += 1;
-      el("status").textContent = "connected, " + pictures + " pictures received";
-      return;
-    }
-    const m = JSON.parse(e.data);
-    if (m.t === "hello") {
-      if (m.protocol !== PROTOCOL) {
-        el("status").textContent = "the server speaks protocol " + m.protocol + "; this page reads protocol " +
-          PROTOCOL + " only. Reload the page.";
-        ws.onclose = null;
-        ws.close();
-        return;
-      }
-      stepsPerDay = m.steps_per_day || stepsPerDay;
-      el("status").textContent = "connected: protocol " + m.protocol + ", tank " + m.width + " x " + m.height;
-    } else if (m.t === "full") {
-      retryS = m.retry_after_s;
-    } else if (m.t === "frame") {
-      show(m);
-    }
-  };
-  ws.onclose = (e) => {
-    const why = e.code === 1013 ? "the server is full" : e.code === 4001 ? "this page fell behind"
-      : e.code === 1001 ? "the server stopped" : "disconnected";
-    el("status").textContent = why + " (" + e.code + "); trying again in " + retryS + " s";
-    setTimeout(connect, retryS * 1000);
-  };
-}
-connect();
-</script>
+<script type="module" src="js/main.js"></script>
 </body>
 </html>
