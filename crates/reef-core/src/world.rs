@@ -111,6 +111,23 @@ struct StrainOut {
     best: (f64, usize),
 }
 
+/// What the networks of one block of slots sense; see `World::block_sense`.
+struct BlockSense {
+    conc: Vec<[f64; N_FIELDS]>,
+    total: Vec<f64>,
+    /// Inputs by input and slot; the own-density row is filled per strain.
+    x: Box<[[f32; BLOCK]; N_IN]>,
+}
+
+/// What a strain's network says where it lives; see `World::strain_outputs`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StrainOutputs {
+    /// In the open water.
+    pub pool: [f32; N_OUT],
+    /// In every slot where it lives, by slot, in slot order.
+    pub slots: Vec<(usize, [f32; N_OUT])>,
+}
+
 struct BlockOut {
     d_field: Vec<[f64; N_FIELDS]>,
     d_h2o: f64,
@@ -520,13 +537,90 @@ impl World {
         self.best_slot = vec![None; n];
     }
 
+    /// The first slot of block `b` and the number of slots in it.
+    fn block_span(&self, b: usize) -> (usize, usize) {
+        let s0 = b * BLOCK;
+        (s0, (self.grid.n_porous() - s0).min(BLOCK))
+    }
+
+    /// Positions in the list of the strains present in block `b`.
+    fn block_locals(&self, b: usize) -> Vec<usize> {
+        let strains = &self.reg.strains;
+        (0..strains.len()).filter(|&i| strains[i].active.get(b).copied().unwrap_or(false)).collect()
+    }
+
+    /// What the networks sense in the `n` slots from `s0`, for the strains `locals`: the
+    /// concentrations, the total biomass, and the inputs shared by every strain of a slot.
+    /// `water` and `par` hold the pore water and the light of those slots.
+    fn block_sense(&self, s0: usize, n: usize, water: &[f64], par: &[f64], locals: &[usize]) -> BlockSense {
+        let strains = &self.reg.strains;
+        let conc: Vec<[f64; N_FIELDS]> =
+            (0..n).map(|c| std::array::from_fn(|f| self.pore.f[f][s0 + c] / water[c])).collect();
+        let mut total = vec![0.0f64; n];
+        for &i in locals {
+            for c in 0..n {
+                total[c] += strains[i].pore_c[s0 + c];
+            }
+        }
+        // All inputs but a strain's own density are the same for every strain in a slot, so
+        // they are worked out once.
+        let mut x = Box::new([[0.0f32; BLOCK]; N_IN]);
+        for c in 0..n {
+            let v = shared_inputs(&conc[c], par[c], self.temp_c, total[c] / water[c]);
+            for k in 0..N_IN {
+                x[k][c] = v[k];
+            }
+        }
+        BlockSense { conc, total, x }
+    }
+
+    /// A strain's network over the `n` slots from `s0`, given what the block senses.
+    fn block_outputs(
+        strain: &Strain,
+        s0: usize,
+        n: usize,
+        water: &[f64],
+        x: &mut [[f32; BLOCK]; N_IN],
+    ) -> Box<[[f32; BLOCK]; N_OUT]> {
+        for c in 0..n {
+            x[IN_OWN][c] = own_density_input(strain.pore_c[s0 + c] / water[c]);
+        }
+        let mut o = Box::new([[0.0f32; BLOCK]; N_OUT]);
+        strain.net.eval_block(x, n, &mut o);
+        o
+    }
+
+    /// What a strain's network says in the open water and in every slot where it lives (has
+    /// biomass, in a block where it is marked present), from the inputs the step builds for it
+    /// in the current state. Reads only.
+    pub fn strain_outputs(&self, strain: &Strain) -> StrainOutputs {
+        let pool = strain.net.eval(&self.pool_inputs(strain));
+        let vol = self.volumes();
+        let mut slots = Vec::new();
+        for b in 0..self.grid.n_porous().div_ceil(BLOCK) {
+            if !strain.active.get(b).copied().unwrap_or(false) {
+                continue;
+            }
+            let (s0, n) = self.block_span(b);
+            let water = &vol.pore_water_m3[s0..s0 + n];
+            let par: Vec<f64> =
+                (s0..s0 + n).map(|slot| LightField::par(&self.light.at_slot(&self.grid, slot, &self.params))).collect();
+            let mut sense = self.block_sense(s0, n, water, &par, &self.block_locals(b));
+            let o = Self::block_outputs(strain, s0, n, water, &mut sense.x);
+            for c in 0..n {
+                if strain.pore_c[s0 + c] > 0.0 {
+                    slots.push((s0 + c, std::array::from_fn(|k| o[k][c])));
+                }
+            }
+        }
+        StrainOutputs { pool, slots }
+    }
+
     /// Metabolism of one block of porous slots, from the state at the start of the step.
     fn block(&self, b: usize, cache: &Cache, absorption: &[[f32; N_BANDS]]) -> BlockOut {
         let strains = &self.reg.strains;
-        let s0 = b * BLOCK;
-        let n = (self.grid.n_porous() - s0).min(BLOCK);
-        let locals: Vec<usize> =
-            (0..strains.len()).filter(|&i| strains[i].active.get(b).copied().unwrap_or(false)).collect();
+        let (s0, n) = self.block_span(b);
+        let locals = self.block_locals(b);
         let mut out = BlockOut {
             d_field: vec![[0.0; N_FIELDS]; n],
             d_h2o: 0.0,
@@ -539,30 +633,11 @@ impl World {
             return out;
         }
         let water = &cache.vol.pore_water_m3[s0..s0 + n];
-        let conc: Vec<[f64; N_FIELDS]> =
-            (0..n).map(|c| std::array::from_fn(|f| self.pore.f[f][s0 + c] / water[c])).collect();
-        let mut total = vec![0.0f64; n];
-        for &i in &locals {
-            for c in 0..n {
-                total[c] += strains[i].pore_c[s0 + c];
-            }
-        }
-        // Networks, a whole block at a time. All inputs but a strain's own density are the
-        // same for every strain in a slot, so they are worked out once.
-        let mut x = Box::new([[0.0f32; BLOCK]; N_IN]);
-        for c in 0..n {
-            let v = shared_inputs(&conc[c], cache.slot_par[s0 + c], self.temp_c, total[c] / water[c]);
-            for k in 0..N_IN {
-                x[k][c] = v[k];
-            }
-        }
+        // Networks, a whole block at a time.
+        let BlockSense { conc, total, mut x } = self.block_sense(s0, n, water, &cache.slot_par[s0..s0 + n], &locals);
         let mut exprs: Vec<Box<[[f32; BLOCK]; N_OUT]>> = Vec::with_capacity(locals.len());
         for (l, &i) in locals.iter().enumerate() {
-            for c in 0..n {
-                x[IN_OWN][c] = own_density_input(strains[i].pore_c[s0 + c] / water[c]);
-            }
-            let mut o = Box::new([[0.0f32; BLOCK]; N_OUT]);
-            strains[i].net.eval_block(&x, n, &mut o);
+            let o = Self::block_outputs(&strains[i], s0, n, water, &mut x);
             out.per_strain[l].attach.copy_from_slice(&o[OUT_ATTACH][..n]);
             exprs.push(o);
         }
@@ -792,6 +867,124 @@ mod tests {
         }
         let bytes = w.to_bytes();
         assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (3_633_663, 4_257_645_837));
+    }
+
+    /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
+    /// feeding at step 20 gives the strains something to eat. Pinned before the core hooks of
+    /// plan 4 (which must not change what a world does) and checked after them.
+    #[test]
+    fn the_daytime_step_is_unchanged() {
+        let mut w = crate::testutil::small_world(3);
+        w.shift_clock(12 * 3600);
+        for _ in 0..100 {
+            if w.step == 20 {
+                w.apply(Command::Feed { grams: 0.5 }).unwrap();
+            }
+            w.step();
+        }
+        assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
+        let bytes = w.to_bytes();
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (3_633_690, 1_549_011_443));
+    }
+
+    /// The small world by day, fed, after `steps` steps.
+    fn lit_world(steps: u64) -> World {
+        let mut w = crate::testutil::small_world(3);
+        w.shift_clock(12 * 3600);
+        w.apply(Command::Feed { grams: 0.5 }).unwrap();
+        for _ in 0..steps {
+            w.step();
+        }
+        w
+    }
+
+    #[test]
+    fn a_split_leaves_the_inventory_alone() {
+        let mut w = lit_world(30);
+        let before = w.inventory();
+        let id = w.reg.strains[4].id;
+        let mut shuffled = w.reg.strains[4].net.clone();
+        shuffled.b2.reverse();
+        let nets = [w.reg.strains[4].net.clone(), shuffled];
+        let ids = w.reg.split_strain(id, &nets, w.step).unwrap();
+        assert_eq!(ids.len(), 2);
+        let drift = w.drift_since(before);
+        assert!(drift <= 1e-15, "drift {drift}");
+        w.check_finite().unwrap();
+        for _ in 0..50 {
+            w.step();
+        }
+        w.check_finite().unwrap();
+        assert!(w.drift_since(before) < 1e-9);
+        assert!(ids.iter().all(|id| w.reg.strains.iter().any(|s| s.id == *id)), "the twins live on");
+    }
+
+    #[test]
+    fn outputs_of_a_flat_strain_are_the_same_everywhere() {
+        let w = lit_world(30);
+        let s = &w.reg.strains[4]; // diatoms: photosynthesis and a silica shell, no regulation
+        let out = w.strain_outputs(s);
+        assert!(out.slots.len() > 10, "the diatoms live in {} slots", out.slots.len());
+        assert!(out.slots.iter().all(|(slot, _)| s.pore_c[*slot] > 0.0));
+        for (_, o) in &out.slots {
+            assert_eq!(*o, out.pool);
+        }
+        for a in [Ability::Photo, Ability::Shell] {
+            assert!((out.pool[a as usize] - crate::strain::SEED_LEVEL).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn outputs_of_a_regulated_strain_follow_the_place() {
+        let mut w = lit_world(30);
+        let net = &mut w.reg.strains[0].net;
+        net.w1[0][IN_OWN] = 3.0;
+        net.w1[1][7] = 3.0; // light
+        net.w1[2][0] = 3.0; // oxygen
+        net.w2[Ability::AmmOx as usize] = [1.0, -2.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0];
+        let s = &w.reg.strains[0];
+        let out = w.strain_outputs(s);
+        let vol = w.volumes();
+        let mut expected = Vec::new();
+        for slot in 0..w.grid.n_porous() {
+            let b = slot / BLOCK;
+            if !s.active[b] || s.pore_c[slot] <= 0.0 {
+                continue;
+            }
+            let water = vol.pore_water_m3[slot];
+            let total: f64 = w.reg.strains.iter().filter(|t| t.active[b]).map(|t| t.pore_c[slot]).sum();
+            let conc: [f64; N_FIELDS] = std::array::from_fn(|f| w.pore.f[f][slot] / water);
+            let par = LightField::par(&w.light.at_slot(&w.grid, slot, &w.params));
+            let x = inputs(&conc, par, w.temp_c, s.pore_c[slot] / water, total / water);
+            expected.push((slot, s.net.eval(&x)));
+        }
+        assert_eq!(out.slots.len(), expected.len());
+        for ((slot, got), (want_slot, want)) in out.slots.iter().zip(&expected) {
+            assert_eq!(slot, want_slot);
+            for k in 0..N_OUT {
+                assert!((got[k] - want[k]).abs() < 1e-6, "slot {slot} output {k}: {} vs {}", got[k], want[k]);
+            }
+        }
+        let first = out.slots[0].1[Ability::AmmOx as usize];
+        assert!(out.slots.iter().any(|(_, o)| (o[Ability::AmmOx as usize] - first).abs() > 1e-3), "it regulates");
+        assert_eq!(out.pool, s.net.eval(&w.pool_inputs(s)));
+    }
+
+    #[test]
+    fn reading_outputs_does_not_change_the_world() {
+        let w = lit_world(30);
+        let before = w.to_bytes();
+        for s in &w.reg.strains {
+            let _ = w.strain_outputs(s);
+        }
+        assert!(before == w.to_bytes());
+        let mut stepped = w.clone();
+        let mut untouched = lit_world(30);
+        for _ in 0..10 {
+            stepped.step();
+            untouched.step();
+        }
+        assert!(stepped.to_bytes() == untouched.to_bytes());
     }
 
     /// Mutation, extinction and culling at world level, sped up by parameters set in this test

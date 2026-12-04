@@ -127,6 +127,70 @@ pub struct Registry {
     pub ancestors: Vec<LineageRecord>,
 }
 
+/// The most strains a split may leave alive: the design's limit on strains (section 6.4).
+pub const SPLIT_LIMIT: usize = 200;
+
+/// Divides `amount` into `k` parts: `k - 1` equal shares and a remainder at least as large.
+/// Every share is a whole multiple of the spacing of floating-point numbers at `amount`, so
+/// the parts, added in any order, give back exactly `amount`.
+fn divide(amount: f64, k: usize) -> (f64, f64) {
+    let size = amount.abs();
+    let spacing = f64::from_bits(size.to_bits() + 1) - size;
+    // `size` is a whole number of spacings, fewer than 2^53, so this count is exact
+    let units = (size / spacing) as u64;
+    let share = ((units / k as u64) as f64 * spacing).copysign(amount);
+    (amount - (k - 1) as f64 * share, share)
+}
+
+impl Registry {
+    /// Splits a strain into itself and one new strain per network in `parts`. Its biomass in the
+    /// open water and in every slot is divided evenly; the original keeps the remainder, so the
+    /// parts sum exactly to what was there. Each new strain carries the original's abilities,
+    /// pigment and map of blocks, the given network, a fresh id and a lineage record. Refuses,
+    /// changing nothing, an unknown id or a split that would leave more than `SPLIT_LIMIT`
+    /// strains. Returns the new ids in the order of `parts`.
+    pub fn split_strain(&mut self, id: u32, parts: &[Net], step: u64) -> Result<Vec<u32>, String> {
+        let i = self.strains.iter().position(|s| s.id == id).ok_or_else(|| format!("no living strain {id}"))?;
+        let after = self.strains.len() + parts.len();
+        if after > SPLIT_LIMIT {
+            return Err(format!("the split would leave {after} strains, more than the limit of {SPLIT_LIMIT}"));
+        }
+        let k = parts.len() + 1;
+        let original = &mut self.strains[i];
+        let (rest, pool_share) = divide(original.pool_c, k);
+        original.pool_c = rest;
+        let mut pore_share = vec![0.0; original.pore_c.len()];
+        for (c, share) in original.pore_c.iter_mut().zip(&mut pore_share) {
+            let (rest, s) = divide(*c, k);
+            *c = rest;
+            *share = s;
+        }
+        let template = original.clone();
+        let mut ids = Vec::with_capacity(parts.len());
+        for net in parts {
+            let twin = Strain {
+                id: self.next_id,
+                parent: Some(id),
+                born_step: step,
+                net: net.clone(),
+                pool_c: pool_share,
+                pore_c: pore_share.clone(),
+                ..template.clone()
+            };
+            self.next_id += 1;
+            self.ancestors.push(LineageRecord {
+                id: twin.id,
+                parent: Some(id),
+                born_step: step,
+                abilities: twin.abilities,
+            });
+            ids.push(twin.id);
+            self.strains.push(twin);
+        }
+        Ok(ids)
+    }
+}
+
 /// How strongly a seed runs each of its abilities. Close to full strength, but far enough
 /// from it that a mutation can still move the level either way.
 pub const SEED_LEVEL: f32 = 0.9;
@@ -341,6 +405,111 @@ mod tests {
         let mut r = seed_registry(4, 1.0, &p);
         r.strains[0].pore_c = vec![1.0, 2.0, 0.0, 0.5];
         assert!((r.strains[0].total_c() - (3.5 + 1.0e-6)).abs() < 1e-12);
+    }
+
+    /// A seed registry whose diatom strain (id 4) holds awkward amounts: thirds, tenths, a
+    /// subnormal, zero, and hashed values over many orders of magnitude.
+    fn awkward_registry() -> Registry {
+        let p = Params::default_params();
+        let mut r = seed_registry(600, 0.3, &p);
+        let s = &mut r.strains[4];
+        s.pool_c = 1.0 / 3.0;
+        for (slot, c) in s.pore_c.iter_mut().enumerate() {
+            let u = crate::rng::unit(crate::rng::hash64(9, slot as u64, 0, 0));
+            *c = match slot % 6 {
+                0 => 0.0,
+                1 => 0.1 * slot as f64,
+                2 => f64::from_bits(slot as u64), // subnormal
+                _ => u * 10f64.powi(-((slot % 13) as i32)),
+            };
+        }
+        s.active = vec![true, false, true];
+        r
+    }
+
+    fn twin_nets() -> Vec<Net> {
+        let mut levels = [0.3f32; N_OUT];
+        levels[OUT_ATTACH] = 0.6;
+        let mut other = Net::flat([0.5; N_OUT]);
+        other.w1[2][4] = 0.75;
+        vec![Net::flat(levels), other]
+    }
+
+    #[test]
+    fn a_split_keeps_every_amount() {
+        let mut r = awkward_registry();
+        let before = r.strains[4].clone();
+        let ids = r.split_strain(4, &twin_nets(), 1234).unwrap();
+        let find = |id: u32| r.strains.iter().find(|s| s.id == id).unwrap();
+        let (orig, a, b) = (find(4), find(ids[0]), find(ids[1]));
+        let places = std::iter::once((before.pool_c, orig.pool_c, a.pool_c, b.pool_c))
+            .chain((0..600).map(|slot| (before.pore_c[slot], orig.pore_c[slot], a.pore_c[slot], b.pore_c[slot])));
+        for (was, o, x, y) in places {
+            assert_eq!(o + x + y, was, "{o} + {x} + {y}");
+            assert_eq!(x + y + o, was, "in any order");
+            assert_eq!(x, y, "the twins get equal shares");
+            let spacing = f64::from_bits(was.to_bits() + 1) - was;
+            assert!(x >= 0.0 && o >= x && o - x <= 2.0 * spacing, "evenly divided: {was} into {o}, {x}");
+        }
+        assert!(a.pool_c > 0.0 && a.pore_c[1] > 0.0);
+    }
+
+    #[test]
+    fn the_twins_carry_the_same_abilities_and_the_given_networks() {
+        let mut r = awkward_registry();
+        let before = r.strains[4].clone();
+        let nets = twin_nets();
+        let ids = r.split_strain(4, &nets, 1234).unwrap();
+        assert_eq!(ids, vec![8, 9]);
+        assert_eq!(r.next_id, 10);
+        assert_eq!(r.strains.len(), 10);
+        assert_eq!(r.strains[4].net, before.net, "the original keeps its network");
+        assert_eq!(r.strains[4].id, 4);
+        for (id, net) in ids.iter().zip(&nets) {
+            let t = r.strains.iter().find(|s| s.id == *id).unwrap();
+            assert_eq!(t.parent, Some(4));
+            assert_eq!(t.born_step, 1234);
+            assert_eq!(t.abilities, before.abilities);
+            assert_eq!(t.pigment, before.pigment);
+            assert_eq!(&t.net, net);
+            assert_eq!(t.active, before.active);
+            let record = r.ancestors.iter().find(|a| a.id == *id).expect("a lineage record");
+            assert_eq!(
+                *record,
+                LineageRecord { id: *id, parent: Some(4), born_step: 1234, abilities: before.abilities }
+            );
+        }
+    }
+
+    #[test]
+    fn a_split_past_the_limit_is_refused_and_changes_nothing() {
+        let mut r = awkward_registry();
+        let add_one = |r: &mut Registry| {
+            let mut s = r.strains[0].clone();
+            s.id = r.next_id;
+            r.next_id += 1;
+            r.strains.push(s);
+        };
+        while r.strains.len() < 198 {
+            add_one(&mut r);
+        }
+        let mut fits = r.clone();
+        assert_eq!(fits.split_strain(4, &twin_nets(), 5).unwrap().len(), 2);
+        assert_eq!(fits.strains.len(), 200);
+        add_one(&mut r);
+        let before = r.clone();
+        let err = r.split_strain(4, &twin_nets(), 5).unwrap_err();
+        assert!(err.contains("201") && err.contains("200"), "{err}");
+        assert_eq!(r, before);
+    }
+
+    #[test]
+    fn splitting_an_unknown_strain_is_an_error() {
+        let mut r = awkward_registry();
+        let before = r.clone();
+        let err = r.split_strain(99, &twin_nets(), 5).unwrap_err();
+        assert!(err.contains("99"), "{err}");
+        assert_eq!(r, before);
     }
 
     #[test]
