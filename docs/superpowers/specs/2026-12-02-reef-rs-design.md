@@ -434,6 +434,14 @@ round for this stage decides whether the tank stays a flat slice or gets a few
 coarse layers of depth (about 8). Stage 1 does not need depth; corals shading
 each other and animals moving around rock might.
 
+Added by the owner on 2026-12-04: the moonlight follows a **lunar cycle**. Its
+level rises and falls with the real moon's phase for the tank's date (a synodic
+month of 29.53 days), from none at new moon to the full moonlight level at full
+moon, in place of the same dim blue every night. It belongs to this stage
+because corals take the moon as a cue. The key holder can switch it off. It
+changes the lamp's programme, so it is a rule change with an entry in the
+changelog.
+
 **Stage 3: copepods and the trochus snail.** Animal framework and hatchery.
 
 **Stage 4: the ocellaris clownfish.** Learning during life.
@@ -451,6 +459,25 @@ each other and animals moving around rock might.
 **Roadmap after that:** conditions under which more species breed, other tank
 sizes validated, live rock matured in one simulated tank and reused to start
 another, zoom with level of detail (last).
+
+**Weather and sky of a real place (added by the owner on 2026-12-04; far down
+the roadmap, outline only).** The server can be set to a place on Earth, and the
+tank's light then imitates the sky there: day length and the course of the day
+by date and latitude, the colour of dawn and dusk, clouds dimming and passing,
+dull days and bright ones, and the moon as above. The lamp remains the only
+light source in the simulation; the weather drives its programme. Open for the
+design round of that patch:
+
+- where the weather comes from: live observations fetched for the place (the
+  server then needs outbound network access, which it does not have today), or
+  weather generated from the place's climate; 
+- how it stays reproducible: section 7 demands that the same seed and the same
+  inputs give the same world, so fetched weather must be recorded in the log as
+  an input like a key-holder command;
+- whether the lamp gets channels that can make a warm sunrise and sunset (the
+  present channels are white, blues and violet);
+- whether weather touches anything but light (water temperature through the
+  room, for example). Nothing but light is assumed here.
 
 ## 13. What counts as proof
 
