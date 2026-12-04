@@ -493,16 +493,21 @@ impl<C: WallClock> Sim<C> {
     }
 
     /// Writes the live file for the accepted commands not yet saved, once, and answers them.
-    /// A failed save shows in the frames, as any; the commands stay applied.
+    /// A failed save shows in the frames, as any, and in the answers (`"saved": false`); the
+    /// commands stay applied.
     fn save_commands(&mut self) {
         if !self.command_replies.is_empty() {
-            self.save_now();
-            self.answer_commands();
+            let failure = self.save_now();
+            self.answer_commands(failure.is_none());
         }
     }
 
-    fn answer_commands(&mut self) {
-        for (reply, answer) in self.command_replies.drain(..) {
+    /// Answers the accepted commands, saying whether the save after them held.
+    fn answer_commands(&mut self, saved: bool) {
+        for (reply, mut answer) in self.command_replies.drain(..) {
+            if let Ok(Value::Object(fields)) = &mut answer {
+                fields.insert("saved".into(), Value::Bool(saved));
+            }
             // The asker may have gone; that is no concern of the simulation.
             let _ = reply.send(answer);
         }
@@ -754,7 +759,7 @@ impl<C: WallClock> Sim<C> {
     /// all the same.
     fn closed(&mut self) -> Flow {
         let failure = self.save_now();
-        self.answer_commands();
+        self.answer_commands(failure.is_none());
         self.exit.record_exit(failure);
         Flow::Stop
     }
@@ -1525,7 +1530,7 @@ mod tests {
         let before = store.live_saves();
         let h = spawn_on(w, store.clone(), TestClock::new(0), opts(), (tx, rx));
         for answer in replies {
-            assert!(answer.blocking_recv().unwrap().is_ok());
+            assert_eq!(answer.blocking_recv().unwrap(), Ok(json!({ "step": 0, "saved": true })));
         }
         // answered after one save that holds all five, as a restart after a kill reads it
         assert_eq!(store.live_saves() - before, 1);
@@ -1634,7 +1639,7 @@ mod tests {
         // the key holder turns the changer on again; a later start leaves it so
         let h = spawn(w, store.clone(), clock.clone(), opts());
         let cmd = Command::SetWaterChanger { every_days: 7.0, fraction: 0.1 };
-        assert_eq!(ask(&h, Request::Command(cmd)), Ok(json!({ "step": 0 })));
+        assert_eq!(ask(&h, Request::Command(cmd)), Ok(json!({ "step": 0, "saved": true })));
         stop(h);
         let (w, _) = store.load_live().unwrap();
         let h = spawn(w, store.clone(), clock.clone(), opts());
@@ -1664,7 +1669,7 @@ mod tests {
         let (store, h) = start(&dir, small_world(), &clock, opts());
         clock.advance(30);
         wait_step(&h, 3);
-        assert_eq!(ask(&h, Request::Command(Command::Feed { grams: 0.1 })), Ok(json!({ "step": 3 })));
+        assert_eq!(ask(&h, Request::Command(Command::Feed { grams: 0.1 })), Ok(json!({ "step": 3, "saved": true })));
         clock.advance(10);
         let f = wait_step(&h, 4);
         // viewers get the event too
@@ -1902,6 +1907,28 @@ mod tests {
         std::fs::remove_dir(&live).unwrap();
         wait_for(&h, 10, |f| f.storage_error.is_none());
         assert_eq!(store.load_live().unwrap().0.step, 2);
+        stop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_command_whose_save_fails_is_answered_unsaved() {
+        let dir = temp_dir("command-unsaved");
+        let clock = TestClock::new(0);
+        let (store, h) = start(&dir, small_world(), &clock, opts());
+        settled(&h);
+        let live = dir.join("world.reef");
+        std::fs::remove_file(&live).unwrap();
+        std::fs::create_dir(&live).unwrap();
+        let cmd = Command::SetTempTarget { celsius: 27.0 };
+        assert_eq!(ask(&h, Request::Command(cmd)), Ok(json!({ "step": 0, "saved": false })));
+        // the command stays applied, and is saved once the live file can be written again
+        std::fs::remove_dir(&live).unwrap();
+        let cmd = Command::SetAlkTarget { eq_m3: 3.0 };
+        assert_eq!(ask(&h, Request::Command(cmd)), Ok(json!({ "step": 0, "saved": true })));
+        let (w, _) = store.load_live().unwrap();
+        assert_eq!(w.equip.heater.target_c, 27.0);
+        assert_eq!(w.equip.doser.alk_target, 3.0);
         stop(h);
         let _ = std::fs::remove_dir_all(&dir);
     }

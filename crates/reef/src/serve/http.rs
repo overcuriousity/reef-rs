@@ -519,7 +519,7 @@ fn reply_error(e: &ReplyError, failed: StatusCode, bad: StatusCode) -> Response 
     error(status, &e.to_string())
 }
 
-/// `POST /api/command`: a `Command`; `{"step": n}`, or 422 with why it was refused.
+/// `POST /api/command`: a `Command`; `{"step": n, "saved": b}`, or 422 with why it was refused.
 async fn command(State(app): State<AppState>, body: Bytes) -> Response {
     let cmd: Command = match parse(&body) {
         Ok(cmd) => cmd,

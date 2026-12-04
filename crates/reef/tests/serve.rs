@@ -517,6 +517,7 @@ async fn feeding_through_the_api_is_logged() {
     assert_eq!(status, 200, "{body}");
     let step = body["step"].as_u64().expect("the step of the command");
     assert_eq!(step, 0);
+    assert_eq!(body["saved"], true, "{body}");
     // the event is logged with the next step
     server.clock.advance(10);
     let row = wait_for_log(&server, |r| {

@@ -167,12 +167,15 @@
 //!   a wrong or missing key; 429 with `Retry-After` while the throttle on wrong keys is
 //!   closed; 413 for a body over 16 KiB; 400 for a body that is not the JSON asked for; 503
 //!   with `Retry-After: 1` when the simulation's queue is full.
-//! - `POST /api/command`: one `Command`, externally tagged, answered `{"step":n}` with the
-//!   step it was applied at; its effect shows with the next step's frame. Commands that
-//!   arrive together (before the same step) are saved together, once, and each is answered
-//!   after that save: an answer means the command is in the live file and survives a kill (if
-//!   that save failed, the frames' `storage_error` says so; the command stays applied). 422
-//!   with the reason when the tank refuses it, 409 during a fast forward.
+//! - `POST /api/command`: one `Command`, externally tagged, answered `{"step":n,"saved":b}`
+//!   with the step it was applied at; its effect shows with the next step's frame. Commands
+//!   that arrive together (before the same step) are saved together, once, and each is
+//!   answered after that save. `saved` true means the command is in the live file and
+//!   survives a kill. `saved` false means that save failed: the command is applied and the
+//!   tank runs with it, but a kill before the next good save loses it; the frames'
+//!   `storage_error` says why, and the next save (with the next command, at the next regular
+//!   save or at shutdown) writes it. 422 with the reason when the tank refuses it, 409
+//!   during a fast forward.
 //!   The variants, with their units and limits:
 //!   `{"Feed":{"grams":g}}` food now, 0 < g <= the tank's limit (a fixed amount per litre);
 //!   `{"SetLampLevelCap":{"channel":i,"cap":c}}` channel index in `lamp_channels`, cap 0..1;
