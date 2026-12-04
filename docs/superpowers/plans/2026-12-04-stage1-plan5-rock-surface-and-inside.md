@@ -143,7 +143,8 @@ docs/params-changelog.md, docs/gates-stage1.md, experiments/stage1/
 - Produces, in `transport.rs`:
   - `pore_pairs(grid, vol, p) -> Vec<(u32, u32, f64)>`:
     - in-plane pairs exactly as today, except that porosity comes from the cell kind (`porosity_rock`/`porosity_sand`), not from `pore_water / cell_m3`;
-    - sand flush: a sand–sand pair uses `flush_sand` only if one of the two touches water (`water_faces > 0`), otherwise 1.0. Rock–rock and rock–sand pairs are as today.
+    - sand flush: a sand–sand pair uses `flush_sand` only if one of the two touches water (`water_faces > 0`), otherwise 1.0. Rock–sand pairs are as today.
+    - a rock–rock pair joins two surface slots, which hold only the share `rock_surface_share` of the cell's pore water: its conductance is today's (with `flush_rock`) times `rock_surface_share`.
     - Then, appended, one pair per rock cell (surface, inside) with conductance `2 · D_s · φ_rock · σ² · V · DT_S`, where `D_s = d_solute / (1 − ln φ_rock²)` (Boudreau tortuosity, no flush) and `V = cell_m3`.
   - `surface_contacts(grid, flow, vol, p)`:
     - for every porous slot with `water_faces > 0`: today's in-plane term `per_step`;
@@ -156,7 +157,7 @@ docs/params-changelog.md, docs/gates-stage1.md, experiments/stage1/
 - Step order in `World::step`, section 7: `diffuse_with`, `exchange_with`, `settle_with`, `trap_with`, `mix_particles_with`, `hydrolyse`.
 
 - [ ] **Step 1: Write the failing tests** in `transport.rs`:
-  - `in_plane_conductances_are_unchanged` (for every in-plane pair the value equals today's formula with kind porosity; hand-computed for a rock–rock pair: 2e-9·0.16·3·face/CELL·DT);
+  - `in_plane_conductances_are_unchanged` (for every in-plane pair that is not rock–rock the value equals today's formula with kind porosity; a rock–rock pair, hand-computed: 2e-9·0.16·3·0.20·face/CELL·DT);
   - `an_inside_exchanges_only_with_its_surface` (oxygen spike in one inside: after one diffusion step only it and its surface changed);
   - `the_inside_rate_is_the_derived_one` (conductance / inside water / DT = 2·D_s·σ²/(1−f_s) = 3.43 /day ± 1% with defaults);
   - `a_hidden_rock_cell_touches_the_pool_through_its_front` (rock cell with no water neighbour is in `surface_contacts`, its inside is not);
@@ -287,20 +288,20 @@ The owner's rule: the values fitted to the dose test are revisited once, with at
 ### Task 7: The reference tank re-run and the experiments redone
 
 **Files:**
-- Create: `worlds/reference-seed7-run-in-day22.reef` (replaced), `worlds/reference-seed7-matured-day82.reef` (replaced), `experiments/stage1/plan5/*.json`
+- Create: `worlds/reference-seed7-run-in-day22.reef` (replaced), `worlds/reference-seed7-matured-day42.reef` (new; the day-82 tank made under the old rules is removed), `experiments/stage1/plan5/*.json`
 - Modify: `docs/gates-stage1.md`, `experiments/stage1/commands.txt`
 
 **Interfaces:** none new. The "before" results stay where they are in `experiments/stage1/`.
 
 - [ ] **Step 1: Re-run the reference tank** from seed 7 under the new rules with `reef new` and `reef run`, as recorded in `experiments/stage1/commands.txt`. Run 22 days (the run-in) and replace `worlds/reference-seed7-run-in-day22.reef`. It is re-run, not migrated, because migration strips the films (Task 1).
-- [ ] **Step 2:** Mature it to day 82 the way plan 4 did (weekly 10% water change, no feeding) and replace `worlds/reference-seed7-matured-day82.reef`.
-- [ ] **Step 3:** Redo plan 4's experiments: `strata` at day 22 and 82, saved and at noon; `swing` days 15–21 and 75–81; `succession` days 0–82. Write them into `experiments/stage1/plan5/`.
-- [ ] **Step 4: The plan's finding gate,** measured by `strata` on the day-82 tank at tank noon (dead material is gone by then: e^-8 of it is left). All of these must hold:
+- [ ] **Step 2:** Mature it to day 42 the way plan 4 did (weekly 10% water change, no feeding) and save `worlds/reference-seed7-matured-day42.reef`. Remove `worlds/reference-seed7-matured-day82.reef`: it was made under the old rules. Day 42, not 82: at about 1.7 times the old step cost, 60 more days would take about 10 hours on this machine, and the dead material of the start is down to e^-4 (2%) by day 42. If the finding gate fails at day 42 on a criterion that is still moving in the right direction, ask the owner before running longer.
+- [ ] **Step 3:** Redo plan 4's experiments: `strata` at day 22 and 42, saved and at noon; `swing` days 15–21 and 35–41; `succession` days 0–42. The "before" files for day 42 come from the old day-42 tank where they can still be made with the pinned old tool; otherwise the comparison is with the old day-22 and day-82 numbers and says so. Write them into `experiments/stage1/plan5/`.
+- [ ] **Step 4: The plan's finding gate,** measured by `strata` on the day-42 tank at tank noon (2% of the start's dead material is left). All of these must hold:
   - **(a)** In `"rock inside behind films"`, `below_10pct_o2` ≥ 0.70.
   - **(b)** `"rock surface"` mean O2 ≥ 0.10 mol/m³ (about half saturation).
   - **(c)** At least half of the attached carbon of every group carrying nitrate breathing sits in `"rock inside"` plus sand 3 cells or deeper.
   - **(d)** Mean nitrate in `"rock inside behind films"` is below half the open water's.
-  - **(e)** Open-water nitrate on day 82 is below the plan-4 value (15.9 µmol/L).
+  - **(e)** Open-water nitrate on day 42 is below the value of the old rules' tank on day 42 (read it from `experiments/stage1/succession-day0-82.json`).
 
   Expected besides, not a gate: `"rock inside"` as a whole has `below_10pct_o2` between 0.2 and 0.5. The unfed tank turns over about 9e-3 mol C/day of particles; all rock insides would need about 0.020 (Appendix A). Also record the day-22 values, where the insides are still anoxic from dead material. A failing criterion is recorded as a known deviation with its numbers.
 - [ ] **Step 5:** Update `docs/gates-stage1.md` (the reference tank section, the finding gate, the run times) and `experiments/stage1/commands.txt`. Commit: `Reference tank re-run with rock surfaces and insides; stage 1 experiments redone`.
@@ -353,19 +354,19 @@ Only if a speed gate failed in Task 6. It is **expected**: the worst case measur
     - the lens reports the surface;
     - the diagnostic page follows;
     - `strata` reports rock surface, rock inside, insides behind films, and sand by depth.
-11. **The finding gate:** see Task 7 Step 4 for the criteria and thresholds. Expected share of all rock insides below 10% saturation in the unfed day-82 tank: 0.2 to 0.5.
+11. **The finding gate:** see Task 7 Step 4 for the criteria and thresholds. Expected share of all rock insides below 10% saturation in the unfed day-42 tank: 0.2 to 0.5.
 
 ## What this changes in plans 3 and 4
 
 - **Plan 3 (browser view):** rock is drawn from the light picture, which now carries each rock cell's surface light. The "cut face" rule of plan 3 Task 3 (light the cells without a water neighbour from the nearest lit surface) is dropped for rock. It survives only as the optional display rule for sand against the glass (settled point 5). The client checks for protocol 2. Plan 3's tasks 2 onward are carried out after this plan, against protocol 2. Task 1 is done.
-- **Plan 4 (experiments):** the experiments are redone on the re-run tank (Task 7). The "before" numbers stay in `experiments/stage1/` (results on the tanks made under the old rules). The report compares before and after. `worlds/reference-seed7-matured-day82.reef` is replaced.
+- **Plan 4 (experiments):** the experiments are redone on the re-run tank (Task 7). The "before" numbers stay in `experiments/stage1/` (results on the tanks made under the old rules). The report compares before and after. `worlds/reference-seed7-matured-day82.reef` is removed and a day-42 tank made under the new rules takes its place.
 
 ## Author's objections
 
 Done the controller's way. Noted here:
 
 1. **Moving all attached biomass of rock cells inside on migration** removes the nitrifiers from contact with the water. The open water holds about 0.4% of the ammonia oxidisers' carbon, and creep from the inside to the surface runs at about 0.008 per day. A migrated matured tank would lose most nitrification for weeks. I would move the biomass of cells that touch water in the slice to their surface and the rest inside.
-2. **Lateral diffusion between rock surfaces at today's full conductance** (with `flush_rock`). Physically the skin is thin. That conductance is about 8 times the surface–inside one, so it smooths the surfaces sideways more than their own insides do. I would scale it by `rock_surface_share` for rock–rock pairs. With every rock surface now in contact with the pool, the effect is small.
+2. **Lateral diffusion between rock surfaces at today's full conductance** (with `flush_rock`). Physically the skin is thin. That conductance is about 8 times the surface–inside one, so it smooths the surfaces sideways more than their own insides do. I would scale it by `rock_surface_share` for rock–rock pairs. With every rock surface now in contact with the pool, the effect is small. **Accepted by the controller: Task 2 scales rock–rock pairs by `rock_surface_share`.**
 3. **Task 8 is not really conditional.** The worst-case speed gate stood at 428 ms against a 500 ms limit; 1.72 times as many slots makes about 740 ms.
 4. **`bl_front` is sourced from the model's own median boundary layer,** itself built on assumptions (`bl_delta0`). A measured diffusive boundary layer over reef surfaces at 5–10 cm/s would be a better source; the values I recall (0.2 to 1 mm) are unverified.
 5. **Volumes still stand for the whole column.** The rock gets the exchange area of small pieces (σ), not of its shape. Cells touching water in the slice also count their 65-cm in-plane walls, about twice the area for those cells. The water in front of and behind the rock is missing from the pool: about 16% too little if rock filled a third of the depth. This is a note for stage 2.
