@@ -325,7 +325,7 @@ pub fn table(s: &Strata) -> String {
         levels.join(" "),
         s.par_surface
     );
-    out += &format!("sand is {} of all slots\n\n", pct(Some(s.sand_slot_share)));
+    out += &format!("sand is {} of all slots (rock surfaces, rock insides and sand)\n\n", pct(Some(s.sand_slot_share)));
     out += &format!(
         "pore water, plain mean per slot, mol/m3 of the slot's own water; lit = share of the place's slots with any light; \
          low O2 = share below {LOW_O2} mol/m3 (10% of saturation); behind films = insides whose surface holds at least \

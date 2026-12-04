@@ -869,14 +869,12 @@ async fn file(uri: Uri) -> Response {
 mod tests {
     use super::*;
     use crate::serve::frame::Mode;
-    use reef_core::{Params, World, WorldConfig};
     use serde_json::Value;
     use std::io::Read;
 
     /// The first frame of a tank, which carries films and light, and the light it carries.
     fn first_frame() -> Frame {
-        let w = World::create(WorldConfig { length_cells: 150, depth_m: 0.3, seed: 3 }, Params::default_params(), 0)
-            .unwrap();
+        let w = crate::test_world::small(3, 0);
         let f = Frame::of(&w, None, Mode::Live, Vec::new());
         assert!(f.films.is_some() && f.light.is_some());
         f

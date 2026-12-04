@@ -2,6 +2,9 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::OnceLock;
+
+use reef_core::config::STEPS_PER_DAY;
 
 fn reef(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_reef")).current_dir(dir).args(args).output().expect("the program starts")
@@ -22,14 +25,24 @@ fn temp_dir(name: &str) -> PathBuf {
     dir
 }
 
-/// A small tank, run for 200 steps, as `b.reef` in `dir`.
+/// Puts the smallest tank into `dir` as `a.reef`. It is made by `reef new` once per run of these
+/// tests, as making a tank takes a second or two, and copied for each test.
+fn small_world(dir: &Path) {
+    static MADE: OnceLock<PathBuf> = OnceLock::new();
+    let made = MADE.get_or_init(|| {
+        let template = temp_dir("template");
+        let new = ["new", "--seed", "7", "--length-cells", "150", "--depth-m", "0.3", "--start-unix", "0"];
+        let o = reef(&template, &[&new[..], &["--out", "a.reef"]].concat());
+        assert!(o.status.success(), "{}", stderr(&o));
+        template.join("a.reef")
+    });
+    std::fs::copy(made, dir.join("a.reef")).unwrap();
+}
+
+/// The smallest tank, run for 8 steps, as `b.reef` in `dir`.
 fn small_run(dir: &Path) {
-    let o = reef(
-        dir,
-        &["new", "--seed", "7", "--length-cells", "150", "--depth-m", "0.3", "--start-unix", "0", "--out", "a.reef"],
-    );
-    assert!(o.status.success(), "{}", stderr(&o));
-    let o = reef(dir, &["run", "a.reef", "--days", "0.0232", "--out", "b.reef"]);
+    small_world(dir);
+    let o = reef(dir, &["run", "a.reef", "--days", "0.001", "--out", "b.reef"]);
     assert!(o.status.success(), "{}", stderr(&o));
 }
 
@@ -41,7 +54,7 @@ fn strata_writes_its_result() {
     assert!(o.status.success(), "{}", stderr(&o));
     let v: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(dir.join("strata.json")).unwrap()).unwrap();
-    assert_eq!(v["step"], 200);
+    assert_eq!(v["step"], 8);
     let places: Vec<&str> = v["places"].as_array().unwrap().iter().map(|p| p["place"].as_str().unwrap()).collect();
     assert_eq!(places, reef::experiment::strata::PLACES);
     assert!(v["rock_vs_sand"].is_object());
@@ -86,30 +99,16 @@ fn strata_on_a_missing_file_is_an_error() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// A small tank run for 1 day with a measurement log in `log/`; made once, shared by the tests
-/// that read it (they only write result files of their own into it).
+/// The smallest tank run for 86 steps (0.01 days) with a measurement log in `log/`, so a log as
+/// the program writes it: 15 `chem` rows, a row every six steps, and `strains` rows at steps 0
+/// and 60, all in the file of day 0. Made once, shared by the tests that read it (they only write
+/// result files of their own into it).
 fn logged_run() -> &'static Path {
-    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
         let dir = temp_dir("logged");
-        let o = reef(
-            &dir,
-            &[
-                "new",
-                "--seed",
-                "7",
-                "--length-cells",
-                "150",
-                "--depth-m",
-                "0.3",
-                "--start-unix",
-                "0",
-                "--out",
-                "a.reef",
-            ],
-        );
-        assert!(o.status.success(), "{}", stderr(&o));
-        let o = reef(&dir, &["run", "a.reef", "--days", "1", "--log", "log", "--out", "b.reef"]);
+        small_world(&dir);
+        let o = reef(&dir, &["run", "a.reef", "--days", "0.01", "--log", "log", "--out", "b.reef"]);
         assert!(o.status.success(), "{}", stderr(&o));
         std::fs::remove_file(dir.join("a.reef")).unwrap();
         std::fs::remove_file(dir.join("b.reef")).unwrap();
@@ -128,14 +127,17 @@ fn swing_writes_its_result() {
     assert!(o.status.success(), "{}", stderr(&o));
     let v = read_json(&dir.join("swing.json"));
     let days = v["days"].as_array().unwrap();
-    // the log holds day 0 only: day 1 is named as missing, and the run finishes
+    // the log holds 86 steps of day 0 only: day 1 is named as missing, and the run finishes
     assert_eq!(days.len(), 1);
-    assert_eq!(days[0]["chem_rows"], 1440);
-    assert_eq!(days[0]["complete"], true);
+    assert_eq!(days[0]["chem_rows"], 15, "a row every six steps, from step 0");
+    // a whole day of such rows is a complete day; how a complete day is measured is the unit
+    // tests' (`swing::tests`)
+    assert!(STEPS_PER_DAY as usize / 6 >= reef::experiment::swing::MIN_ROWS);
+    assert_eq!(days[0]["complete"], false);
     assert!(days[0]["o2_max"].as_f64().unwrap() >= days[0]["o2_min"].as_f64().unwrap());
     assert_eq!(v["missing_days"], serde_json::json!([1]));
-    assert_eq!(v["complete_days"], 1);
-    assert!(v["mean_o2_swing"].is_number());
+    assert_eq!(v["complete_days"], 0);
+    assert!(v["mean_o2_swing"].is_null());
     assert!(stdout(&o).contains("O2 swing mean"), "{}", stdout(&o));
     // the same log gives the same file
     let first = std::fs::read(dir.join("swing.json")).unwrap();
@@ -198,23 +200,11 @@ fn succession_on_a_missing_log_is_an_error() {
 fn swing_hours_follow_the_world_clock_or_the_given_offset() {
     let dir = logged_run();
     // a world whose clock starts at 05:00 (UTC offset 0): the hours move by 5
-    let o = reef(
-        dir,
-        &[
-            "new",
-            "--seed",
-            "7",
-            "--length-cells",
-            "150",
-            "--depth-m",
-            "0.3",
-            "--start-unix",
-            "18000",
-            "--out",
-            "w5.reef",
-        ],
-    );
-    assert!(o.status.success(), "{}", stderr(&o));
+    small_world(dir);
+    let mut w5 = reef_core::load(&dir.join("a.reef")).unwrap();
+    w5.clock.start_unix_s = 18000;
+    reef_core::save(&w5, &dir.join("w5.reef")).unwrap();
+    std::fs::remove_file(dir.join("a.reef")).unwrap();
     let swing = |extra: &[&str], out: &str| {
         let mut args = vec!["experiment", "swing", "log", "--from-day", "0", "--to-day", "0", "--out", out];
         args.extend_from_slice(extra);

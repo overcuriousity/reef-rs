@@ -80,6 +80,14 @@ fn load_error(path: &Path, e: SaveError) -> String {
 /// Carries the tank in `input` to the current format and rules, lets it settle, and writes the
 /// result to `out` whether or not it settled. The input file is never changed.
 pub fn migrate(input: &Path, out: &Path, opts: MigrateOptions) -> Result<Verdict, String> {
+    let steps = opts.settle_days as u64 * STEPS_PER_DAY;
+    migrate_steps(input, out, opts, steps)
+}
+
+/// `migrate` with the settling run given in steps, `opts.settle_days` whole days of them in a
+/// migration; the tests settle a few steps, as days of steps are too long for a unit test. The
+/// clock goes back by the time run, and the last two days are judged (all of a shorter run).
+fn migrate_steps(input: &Path, out: &Path, opts: MigrateOptions, steps: u64) -> Result<Verdict, String> {
     let mut pool = rayon::ThreadPoolBuilder::new();
     if let Some(n) = opts.threads {
         if n == 0 {
@@ -116,7 +124,6 @@ pub fn migrate(input: &Path, out: &Path, opts: MigrateOptions) -> Result<Verdict
     // recorded.
     let own = maintenance::fast_forward_rules(&mut world);
     let start = world.inventory();
-    let steps = opts.settle_days as u64 * STEPS_PER_DAY;
     let window_from = world.step + steps.saturating_sub(2 * STEPS_PER_DAY);
     let (mut max_tan, mut max_no2) = (0.0f64, 0.0f64);
     pool.install(|| {
@@ -132,7 +139,7 @@ pub fn migrate(input: &Path, out: &Path, opts: MigrateOptions) -> Result<Verdict
     maintenance::restore(&mut world, own);
     // As a fast forward does: the clock goes back by the days run, so the tank sits at the
     // input's tank time and the time of day is unchanged.
-    world.shift_clock(-(opts.settle_days as i64) * 86400);
+    world.shift_clock(-(steps as i64) * 86400 / STEPS_PER_DAY as i64);
     notes.push(format!(
         "{} settle days run under the fast-forward rules, not logged; clock moved back {} days",
         opts.settle_days, opts.settle_days
@@ -203,6 +210,253 @@ pub fn table(v: &Verdict) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
+
+    use reef_core::dynamics::Event;
+    use reef_core::load;
+
+    /// Steps settled where a migration settles days: enough to judge, few enough for a unit test.
+    const FEW: u64 = 6;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("reef-migrate-unit-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn fresh() -> World {
+        crate::test_world::small(7, 0)
+    }
+
+    /// A tank that is run in: a fresh tank is not, so the ammonia, nitrite and dead material it
+    /// starts with are removed, in the water and in the pores.
+    fn calm() -> World {
+        let mut w = fresh();
+        use Field::*;
+        for f in [Tan, No2, DomLC, DomLN, DomLP, DomRC, DomRN, DomRP, PomC, PomN, PomP] {
+            w.pool[f as usize] = 0.0;
+            w.pore.f[f as usize].fill(0.0);
+        }
+        w
+    }
+
+    fn opts(settle_days: u32, keep_params: bool) -> MigrateOptions {
+        MigrateOptions { settle_days, keep_params, threads: Some(2) }
+    }
+
+    /// Migrates `dir/a.reef` to `dir/b.reef`, settling `FEW` steps.
+    fn settle_few(dir: &Path, keep_params: bool) -> Verdict {
+        migrate_steps(&dir.join("a.reef"), &dir.join("b.reef"), opts(0, keep_params), FEW).unwrap()
+    }
+
+    fn add_ammonia(w: &mut World, mol_m3: f64) {
+        let volume = w.grid.n_water() as f64 * w.cfg.cell_m3() * w.volume_factor;
+        w.pool[Field::Tan as usize] += mol_m3 * volume;
+    }
+
+    fn commands(w: &mut World) -> Vec<String> {
+        w.drain_events()
+            .into_iter()
+            .filter_map(|e| match e {
+                Event::Command { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_clock_goes_back_by_the_time_settled() {
+        let dir = temp_dir("clock");
+        let w = calm();
+        save::save(&w, &dir.join("a.reef")).unwrap();
+        settle_few(&dir, false);
+        let b = load(&dir.join("b.reef")).unwrap();
+        assert_eq!(b.step, w.step + FEW);
+        // as after a fast forward: the output sits at the input's tank time
+        assert_eq!(b.clock.start_unix_s, w.clock.start_unix_s - FEW as i64 * 10);
+        let tank_time = |w: &World| w.clock.start_unix_s + w.step as i64 * 10;
+        assert_eq!(tank_time(&b), tank_time(&w));
+        // whole days, through `migrate`: none here, and the notes say so
+        let v = migrate(&dir.join("a.reef"), &dir.join("c.reef"), opts(0, false)).unwrap();
+        let c = load(&dir.join("c.reef")).unwrap();
+        assert_eq!((c.step, c.clock.start_unix_s), (w.step, w.clock.start_unix_s));
+        assert!(!v.settled);
+        assert!(v.notes.iter().any(|n| n == "no settle days were run"), "{:?}", v.notes);
+        assert!(v.notes.iter().any(|n| n.ends_with("not logged; clock moved back 0 days")), "{:?}", v.notes);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_input_file_is_never_changed() {
+        let dir = temp_dir("input");
+        save::save(&calm(), &dir.join("a.reef")).unwrap();
+        let before = std::fs::read(dir.join("a.reef")).unwrap();
+        settle_few(&dir, false);
+        assert_eq!(std::fs::read(dir.join("a.reef")).unwrap(), before);
+        let e = migrate(&dir.join("a.reef"), &dir.join("a.reef"), opts(1, false)).unwrap_err();
+        assert!(e.contains("--out must not be the input file"), "{e}");
+        assert_eq!(std::fs::read(dir.join("a.reef")).unwrap(), before);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// `dir/v.reef`: a fresh tank whose header claims format `version`.
+    fn with_version(dir: &Path, version: u32) {
+        save::save(&fresh(), &dir.join("a.reef")).unwrap();
+        let mut bytes = std::fs::read(dir.join("a.reef")).unwrap();
+        bytes[8..12].copy_from_slice(&version.to_le_bytes());
+        std::fs::write(dir.join("v.reef"), bytes).unwrap();
+    }
+
+    #[test]
+    fn a_newer_format_is_refused() {
+        let dir = temp_dir("newer");
+        let newer = save::VERSION + 1;
+        with_version(&dir, newer);
+        let e = migrate(&dir.join("v.reef"), &dir.join("b.reef"), opts(1, false)).unwrap_err();
+        assert!(e.contains(&newer.to_string()) && e.contains(&save::VERSION.to_string()), "{e}");
+        assert!(!dir.join("b.reef").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_older_format_without_a_step_is_refused() {
+        let dir = temp_dir("older");
+        with_version(&dir, 1);
+        let e = migrate(&dir.join("v.reef"), &dir.join("b.reef"), opts(1, false)).unwrap_err();
+        assert!(e.contains("no upgrade from format 1"), "{e}");
+        assert!(!dir.join("b.reef").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn keep_params_keeps_them() {
+        let dir = temp_dir("params");
+        let mut w = calm();
+        let mut p = Params::default_params();
+        p.physics.surface_rock = 7.0;
+        w.replace_params(p).unwrap();
+        save::save(&w, &dir.join("a.reef")).unwrap();
+        settle_few(&dir, true);
+        assert_eq!(load(&dir.join("b.reef")).unwrap().params.physics.surface_rock, 7.0);
+        settle_few(&dir, false);
+        let reset = load(&dir.join("b.reef")).unwrap();
+        assert_eq!(reset.params.physics.surface_rock, Params::default_params().physics.surface_rock);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_key_holders_water_changer_and_feeder_are_put_back() {
+        let dir = temp_dir("changer");
+        let mut w = calm();
+        w.equip.changer.every_days = 3.0;
+        w.equip.changer.fraction = 0.25;
+        w.equip.feeder.times_s = vec![3600];
+        let own = w.equip.changer.clone();
+        let own_feeder = w.equip.feeder.clone();
+        save::save(&w, &dir.join("a.reef")).unwrap();
+        settle_few(&dir, false);
+        let b = load(&dir.join("b.reef")).unwrap();
+        assert_eq!(b.equip.changer, own);
+        assert_eq!(b.equip.feeder, own_feeder);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_tank_that_cannot_settle_says_so() {
+        let dir = temp_dir("lost");
+        let mut w = calm();
+        w.reg.strains.clear();
+        add_ammonia(&mut w, 1.0);
+        save::save(&w, &dir.join("a.reef")).unwrap();
+        let v = settle_few(&dir, false);
+        assert!(!v.settled);
+        let text = table(&v);
+        assert!(text.contains("NOT SETTLED"), "{text}");
+        assert!(text.contains("note: no strain is alive"), "{text}");
+        assert!(text.contains("note: ammonia reached"), "{text}");
+        assert!(dir.join("b.reef").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_ammonia_excess_alone_is_named() {
+        let dir = temp_dir("ammonia");
+        let mut w = calm();
+        add_ammonia(&mut w, 1.0);
+        save::save(&w, &dir.join("a.reef")).unwrap();
+        let v = settle_few(&dir, false);
+        let text = table(&v);
+        assert!(!v.settled, "{text}");
+        assert!(text.contains("note: ammonia reached"), "{text}");
+        assert!(!text.contains("no strain"), "{text}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_output_carries_no_command_the_key_holder_did_not_give() {
+        let dir = temp_dir("events");
+        save::save(&calm(), &dir.join("a.reef")).unwrap();
+        settle_few(&dir, false);
+        assert_eq!(commands(&mut load(&dir.join("b.reef")).unwrap()), Vec::<String>::new());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn zero_threads_is_refused_before_the_file_is_read() {
+        let dir = temp_dir("threads");
+        let opts = MigrateOptions { settle_days: 1, keep_params: false, threads: Some(0) };
+        let e = migrate(&dir.join("missing.reef"), &dir.join("b.reef"), opts).unwrap_err();
+        assert_eq!(e, "--threads must be at least 1");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_event_pending_in_the_input_survives() {
+        let dir = temp_dir("pending");
+        let mut w = calm();
+        w.apply(reef_core::Command::Feed { grams: 0.1 }).unwrap();
+        save::save(&w, &dir.join("a.reef")).unwrap();
+        settle_few(&dir, false);
+        let texts = commands(&mut load(&dir.join("b.reef")).unwrap());
+        assert_eq!(texts.len(), 1, "{texts:?}");
+        assert!(texts[0].contains("Feed"), "{texts:?}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_bad_parameter_set_is_an_error_before_anything_is_written() {
+        let dir = temp_dir("bad-params");
+        let mut w = calm();
+        w.params.organic.lysis_pom = 0.5; // the lysis shares no longer sum to 1
+        save::save(&w, &dir.join("a.reef")).unwrap();
+        let e = migrate(&dir.join("a.reef"), &dir.join("b.reef"), opts(1, true)).unwrap_err();
+        assert!(e.contains("organic.lysis_pom"), "{e}");
+        assert!(!dir.join("b.reef").exists(), "nothing is written");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn migrating_a_format_2_tank_warns_about_clean_surfaces() {
+        let dir = temp_dir("format2");
+        let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../worlds/reference-seed7-run-in-day22.reef");
+        assert_eq!(std::fs::read(&input).unwrap()[8..12], 2u32.to_le_bytes(), "the saved reference tank is format 2");
+        // no settle days, so the tank is loaded and saved, never stepped: the verdict is "not
+        // settled", but its notes are what this test reads
+        let v = migrate(&input, &dir.join("b.reef"), opts(0, false)).unwrap();
+        assert!(!v.settled);
+        let text = table(&v);
+        assert!(text.contains("file format 2 upgraded to 3"), "{text}");
+        assert!(text.to_lowercase().contains("rock surfaces start clean"), "{text}");
+        assert!(text.contains("ammonia and nitrite to rise"), "{text}");
+        let b = load(&dir.join("b.reef")).unwrap();
+        assert!(b.grid.n_slots() > b.grid.n_porous());
+        // a current file gets no such note
+        save::save(&calm(), &dir.join("c.reef")).unwrap();
+        let v = migrate(&dir.join("c.reef"), &dir.join("d.reef"), opts(0, false)).unwrap();
+        assert!(!table(&v).to_lowercase().contains("rock surfaces start clean"), "{}", table(&v));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     fn ok() -> (bool, Vec<String>) {
         judge(Ok(()), 0.0, 3, 10, 1.0e-3, 1.0e-4)

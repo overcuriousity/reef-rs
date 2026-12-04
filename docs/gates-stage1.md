@@ -7,6 +7,8 @@ live in `crates/reef-core/tests/gates.rs` and are run with:
 cargo test -p reef-core --release --test gates -- --ignored --nocapture --test-threads 1
 ```
 
+The `reef` crate's long tests (whole tank days, fast forwards, a real migration settle) are ignored in its normal suite; run them with `cargo test -p reef --release -- --ignored`, once after a change to the simulation is fully implemented, not per task (add `--skip two_cores` to leave out the two-core soak, which is ignored too and keeps its own command in `crates/reef/tests/serve.rs`).
+
 ## Status on 2026-12-03
 
 All five gates pass. Machine: AMD Ryzen AI 7 350 (16 threads), the owner's machine.

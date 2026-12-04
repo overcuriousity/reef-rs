@@ -228,7 +228,6 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reef_core::{Params, WorldConfig};
 
     fn temp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("reef-store-{tag}-{}", std::process::id()));
@@ -237,8 +236,7 @@ mod tests {
     }
 
     fn world_on_day(day: u64) -> World {
-        let cfg = WorldConfig { length_cells: 150, depth_m: 0.3, seed: 3 };
-        let mut w = World::create(cfg, Params::default_params(), 0).unwrap();
+        let mut w = crate::test_world::small(3, 0);
         w.step = day * STEPS_PER_DAY;
         w
     }

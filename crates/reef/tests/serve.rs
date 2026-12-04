@@ -22,8 +22,13 @@ type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 const WAIT: Duration = Duration::from_secs(20);
 
+/// The smallest tank. Making a tank takes a second or two, so it is made once and cloned.
 fn small_world() -> World {
-    World::create(WorldConfig { length_cells: 150, depth_m: 0.3, seed: 7 }, Params::default_params(), 0).unwrap()
+    static MADE: std::sync::OnceLock<World> = std::sync::OnceLock::new();
+    MADE.get_or_init(|| {
+        World::create(WorldConfig { length_cells: 150, depth_m: 0.3, seed: 7 }, Params::default_params(), 0).unwrap()
+    })
+    .clone()
 }
 
 async fn start(opts: TestOptions) -> TestServer {
@@ -604,6 +609,36 @@ async fn the_key_holder_cannot_be_locked_out() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fast_forward_through_the_api_is_checked_and_answered_when_it_starts() {
+    let server = start(keyed()).await;
+    for days in [0u64, 3651, 1 << 40] {
+        let (status, body) = post(&server, "/api/fast-forward", Some(KEY), json!({ "days": days })).await;
+        assert_eq!(status, 422, "{days}: {body}");
+        assert_eq!(body["error"], "days must be between 1 and 3650");
+    }
+    // answered when it starts, not when it ends: after the answer to nine days, far more steps
+    // than any machine runs in the time of a few requests, the first frames show it under way
+    // (the answer can come before the first frame of the fast forward is out)
+    let (status, body) = post(&server, "/api/fast-forward", Some(KEY), json!({ "days": 9 })).await;
+    assert_eq!(status, 202, "{body}");
+    assert_eq!(body, json!({ "days": 9 }));
+    let deadline = Instant::now() + WAIT;
+    let s = loop {
+        let s = state(&server).await;
+        if s["mode"].get("FastForward").is_some() {
+            break s;
+        }
+        assert!(Instant::now() < deadline, "the fast forward of nine days did not start");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    let ff = &s["mode"]["FastForward"];
+    assert!(ff["done"].as_u64().unwrap() < ff["total"].as_u64().unwrap(), "{s}");
+    assert_eq!(ff["total"], 9 * STEPS_PER_DAY);
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "long: a fast forward of a whole real day through the API ends in live running a day later"]
 async fn fast_forward_through_the_api() {
     let server = start(keyed()).await;
     for days in [0u64, 3651, 1 << 40] {

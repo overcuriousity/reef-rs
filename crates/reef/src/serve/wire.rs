@@ -76,8 +76,8 @@
 //!   gets `scatter` times the mean light of the water cells beside, above and below it, and
 //!   none when no water cell touches it. A rock surface gets, per band, the larger of that and
 //!   `scatter` times the light an unshaded column of open water has at the rock's row (the
-//!   water in front of and behind the rock). Water in shadow gets `scatter × exp(-(d + 1) / scatter_reach)` of its row's mean
-//!   lit light, `d` cells from lit water.
+//!   water in front of and behind the rock). Water in shadow gets
+//!   `scatter × exp(-(d + 1) / scatter_reach)` of its row's mean lit light, `d` cells from lit water.
 //! - `utc_offset_minutes`: the tank's local time, minutes east of UTC, as it was when the
 //!   server started (hello does not change). The current offset is the frame's
 //!   `utc_offset_minutes`, which follows a later `SetUtcOffset`.
@@ -333,12 +333,12 @@ fn binary(tag: u8, step: u64, bytes: &[u8]) -> Vec<u8> {
 mod tests {
     use super::*;
     use crate::serve::frame::hello;
-    use reef_core::{Params, World, WorldConfig};
+    use reef_core::World;
     use serde_json::Value;
     use std::io::Read;
 
     fn world() -> World {
-        World::create(WorldConfig { length_cells: 150, depth_m: 0.3, seed: 3 }, Params::default_params(), 0).unwrap()
+        crate::test_world::small(3, 0)
     }
 
     fn inflate(msg: &[u8], tag: u8, step: u64) -> Vec<u8> {

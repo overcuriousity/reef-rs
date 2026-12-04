@@ -242,11 +242,9 @@ pub fn history(
 mod tests {
     use super::*;
     use reef_core::strain::LineageRecord;
-    use reef_core::{Params, WorldConfig};
 
     fn world(seed: u64) -> World {
-        let cfg = WorldConfig { length_cells: 150, depth_m: 0.3, seed };
-        World::create(cfg, Params::default_params(), 0).unwrap()
+        crate::test_world::small(seed, 0)
     }
 
     fn first_cell(w: &World, kind: CellKind, with_strains: usize) -> (usize, usize) {

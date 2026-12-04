@@ -321,11 +321,10 @@ pub fn hello(world: &World, max_viewers: usize) -> Hello {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reef_core::Params;
     use reef_core::light::{compute_light, row_profile};
 
     fn world() -> World {
-        World::create(WorldConfig { length_cells: 150, depth_m: 0.3, seed: 3 }, Params::default_params(), 0).unwrap()
+        crate::test_world::small(3, 0)
     }
 
     /// Frames for `steps` in order, each built on the one before.
@@ -464,12 +463,7 @@ mod tests {
     #[test]
     fn a_lamp_change_between_recomputes_reaches_the_viewer() {
         // noon, lamp steady
-        let mut w = World::create(
-            WorldConfig { length_cells: 150, depth_m: 0.3, seed: 3 },
-            Params::default_params(),
-            12 * 3600,
-        )
-        .unwrap();
+        let mut w = noon_world();
         let mut frames = vec![Frame::of(&w, None, Mode::Live, Vec::new())];
         for _ in 0..9 {
             w.step();
@@ -572,8 +566,7 @@ mod tests {
     }
 
     fn noon_world() -> World {
-        World::create(WorldConfig { length_cells: 150, depth_m: 0.3, seed: 3 }, Params::default_params(), 12 * 3600)
-            .unwrap()
+        crate::test_world::small(3, 12 * 3600)
     }
 
     /// The 16 light bytes of cell (x, y) in a light picture.

@@ -998,14 +998,13 @@ mod tests {
     use crate::serve::frame::Mode;
     use crate::serve::maintenance;
     use reef_core::config::STEPS_PER_DAY;
-    use reef_core::{Params, WorldConfig};
     use serde_json::{Value, json};
     use std::path::{Path, PathBuf};
 
     const DAY_S: i64 = 86400;
 
     fn small_world() -> World {
-        World::create(WorldConfig { length_cells: 150, depth_m: 0.3, seed: 5 }, Params::default_params(), 0).unwrap()
+        crate::test_world::small(5, 0)
     }
 
     fn temp_dir(tag: &str) -> PathBuf {
@@ -1136,29 +1135,30 @@ mod tests {
     #[test]
     fn a_short_outage_is_caught_up() {
         let dir = temp_dir("short");
-        let clock = TestClock::new(3600);
+        let clock = TestClock::new(60);
         let (store, h) = start(&dir, small_world(), &clock, opts());
-        let last = wait_step(&h, 360);
-        stays_at(&h, 360);
+        let last = wait_step(&h, 6);
+        stays_at(&h, 6);
         assert_eq!(last.behind_s, 0, "on pace again");
         stop(h);
-        assert!(has_note(&store, "caught up 360 steps after 3600 s down"));
+        assert!(has_note(&store, "caught up 6 steps after 60 s down"));
         let (w, _) = store.load_live().unwrap();
-        assert_eq!((w.step, w.clock.start_unix_s), (360, 0));
+        assert_eq!((w.step, w.clock.start_unix_s), (6, 0));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_long_outage_moves_the_clock_by_whole_days() {
         let dir = temp_dir("long");
-        let clock = TestClock::new(10 * DAY_S + 3 * 3600);
+        // ten days and a minute down: the clock moves by the days, the minute is caught up
+        let clock = TestClock::new(10 * DAY_S + 60);
         let (store, h) = start(&dir, small_world(), &clock, opts());
-        wait_step(&h, 1080);
-        stays_at(&h, 1080);
+        wait_step(&h, 6);
+        stays_at(&h, 6);
         stop(h);
         assert!(has_note(&store, "clock moved by 10 days"));
         let (w, _) = store.load_live().unwrap();
-        assert_eq!((w.step, w.clock.start_unix_s), (1080, 10 * DAY_S));
+        assert_eq!((w.step, w.clock.start_unix_s), (6, 10 * DAY_S));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1300,13 +1300,13 @@ mod tests {
         settled(&h);
         assert_eq!(h.frames().borrow().step, 3);
         // set back about two days: ahead by more than the tolerance, so the clock moves back
-        // two whole days and the tank catches up what is left, an hour less 25 s
-        clock.advance(-2 * DAY_S + 3600);
-        wait_step(&h, 3 + 357);
-        stays_at(&h, 3 + 357);
+        // two whole days and the tank catches up what is left, a minute
+        clock.advance(-2 * DAY_S + 85);
+        wait_step(&h, 3 + 6);
+        stays_at(&h, 3 + 6);
         stop(h);
         let (w, _) = store.load_live().unwrap();
-        assert_eq!((w.step, w.clock.start_unix_s), (360, 8 * DAY_S));
+        assert_eq!((w.step, w.clock.start_unix_s), (9, 8 * DAY_S));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1333,6 +1333,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "long: a fast forward runs a whole real day (8640 steps), keeps it when stopped, and its checkpoint restarts"]
     fn a_fast_forward_stopped_after_a_whole_day_keeps_it_and_its_checkpoint_restarts() {
         let dir = temp_dir("ff-whole");
         let clock = TestClock::new(0);
@@ -1372,6 +1373,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "long: a fast forward of a whole real day ends, and the hour the clock moved meanwhile is caught up after it"]
     fn a_clock_that_moves_during_a_fast_forward_is_caught_up_after_it() {
         let dir = temp_dir("ff-clock");
         let clock = TestClock::new(0);
@@ -1440,36 +1442,41 @@ mod tests {
     #[test]
     fn outside_live_pacing_pictures_wait_and_the_first_frame_on_pace_carries_them() {
         let dir = temp_dir("pictures");
-        let clock = TestClock::new(0);
+        let store = Store::open(&dir, 10).unwrap();
+        let world = small_world();
+        let first = Arc::new(Frame::of(&world, None, Mode::Live, Vec::new()));
+        let (frames_tx, _frames) = watch::channel(first.clone());
+        let (_requests, queue) = mpsc::sync_channel(QUEUE);
         // a gap no catch-up here lasts: no frame of the catch-up may carry pictures
         let opts = SimOptions { picture_gap: Duration::from_secs(3600), ..opts() };
-        let (_store, h) = start(&dir, small_world(), &clock, opts);
-        settled(&h);
-        let first = h.frames().borrow().clone();
-        let mut rx = h.frames();
-        rx.borrow_and_update();
-        clock.advance(2000 * STEP_S);
-        let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
-        let seen: Vec<Arc<Frame>> = rt.block_on(async {
-            let mut seen = Vec::new();
-            loop {
-                tokio::time::timeout(Duration::from_secs(600), rx.changed()).await.expect("frames come").unwrap();
-                let f = rx.borrow_and_update().clone();
-                seen.push(f.clone());
-                if f.step == 2000 {
-                    return seen;
-                }
-            }
-        });
-        let (last, during) = seen.split_last().unwrap();
-        for f in during {
+        let clock = TestClock::new(0);
+        let mut sim = Sim::new(
+            world,
+            store,
+            clock.clone(),
+            opts,
+            queue,
+            frames_tx,
+            first.clone(),
+            Arc::default(),
+            Finished::default(),
+        );
+        // seventy steps behind, caught up with a frame after every step (the thread sends fewer);
+        // films come due at step 60 on the way
+        clock.advance(70 * STEP_S);
+        for _ in 0..69 {
+            sim.step_once();
+            sim.publish(Mode::Live, false);
+            let f = &sim.last_frame;
             assert!(f.behind_s > 0, "step {}", f.step);
             assert!(f.films.is_none() && f.light.is_none(), "pictures at step {} during the catch-up", f.step);
             assert!(Arc::ptr_eq(&f.films_held, &first.films_held) && Arc::ptr_eq(&f.light_held, &first.light_held));
         }
-        assert_eq!(last.behind_s, 0);
+        sim.step_once();
+        sim.publish(Mode::Live, false);
+        let last = &sim.last_frame;
+        assert_eq!((last.step, last.behind_s), (70, 0));
         assert!(last.films.is_some() && last.light.is_some(), "the first frame on pace carries the pictures");
-        stop(h);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1709,6 +1716,37 @@ mod tests {
     }
 
     #[test]
+    fn a_fast_forward_under_way_refuses_the_controls_and_shows_its_rules() {
+        let dir = temp_dir("ff-under-way");
+        let clock = TestClock::new(0);
+        let (store, h) = start(&dir, small_world(), &clock, opts());
+        let setting = Command::SetWaterChanger { every_days: 3.0, fraction: 0.05 };
+        assert!(ask(&h, Request::Command(setting)).is_ok());
+        assert!(matches!(ask(&h, Request::FastForward { days: 0 }), Err(ReplyError::BadRequest(_))));
+        assert!(matches!(ask(&h, Request::FastForward { days: 3651 }), Err(ReplyError::BadRequest(_))));
+        assert_eq!(ask(&h, Request::FastForward { days: 2 }), Ok(json!({ "days": 2 })));
+        // while it runs: no other fast forward, no commands, no rollback; questions are answered
+        assert!(matches!(ask(&h, Request::FastForward { days: 1 }), Err(ReplyError::Conflict(_))));
+        assert!(matches!(ask(&h, Request::Command(Command::Feed { grams: 0.1 })), Err(ReplyError::Conflict(_))));
+        assert!(matches!(ask(&h, Request::Rollback { day: 0 }), Err(ReplyError::Conflict(_))));
+        let id = h.frames().borrow().strains[0].id;
+        assert!(ask(&h, Request::Inspect(Question::Strain { id })).is_ok());
+        // the equipment answer says the fast forward's rules are in force, not the key holder's
+        let equip = ask(&h, Request::Inspect(Question::Equipment)).unwrap();
+        assert_eq!(equip["fast_forward"], true);
+        assert_ne!(equip["changer"]["every_days"], 3.0);
+        let running = wait_for(&h, 30, |f| matches!(f.mode, Mode::FastForward { .. }));
+        assert!(matches!(running.mode, Mode::FastForward { total: 17280, .. }));
+        // stopped long before a whole day: the tank as it was, with the key holder's settings
+        stop(h);
+        let (w, _) = store.load_live().unwrap();
+        assert_eq!((w.step, w.clock.start_unix_s), (0, 0));
+        assert_eq!(w.equip.changer, reef_core::equipment::WaterChanger { every_days: 3.0, fraction: 0.05 });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[ignore = "long: a fast forward of two real days ends in live running with the clock back two days, a copy of each day and the key holder's settings"]
     fn fast_forward_runs_whole_days_and_restores() {
         let dir = temp_dir("ff");
         let clock = TestClock::new(0);
@@ -1751,6 +1789,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "long: a fast forward of two real days gives byte for byte the tank of the same two days run offline"]
     fn fast_forward_matches_an_offline_run() {
         let dir = temp_dir("ff-twin");
         let clock = TestClock::new(0);

@@ -128,7 +128,7 @@ enum Cmd {
 
 #[derive(Subcommand)]
 enum ExperimentCmd {
-    /// Where each group of strains lives: by depth into the rock and sand, and by light
+    /// Where each group of strains lives: rock surface, rock inside and sand by depth, and by light
     Strata {
         file: PathBuf,
         #[arg(long)]
@@ -423,7 +423,7 @@ fn info(file: &Path) -> Result<(), String> {
         umol_l(&world, Field::Po4)
     );
     let total: f64 = world.reg.strains.iter().map(|s| s.total_c()).sum();
-    println!("life      {} strains, {:.3e} mol C in total", world.reg.strains.len(), total);
+    println!("life      {} strains, {:.3e} mol C in total (rock insides included)", world.reg.strains.len(), total);
     let mut strains: Vec<_> = world.reg.strains.iter().collect();
     strains.sort_by(|a, b| b.total_c().total_cmp(&a.total_c()));
     for s in strains.iter().take(12) {
@@ -488,5 +488,16 @@ mod tests {
             assert!(!group.contains('+') && group != "no ability", "{group}");
             assert!(!abilities_text(a.bit()).contains(", "));
         }
+    }
+
+    #[test]
+    fn new_makes_the_reference_tank_by_default() {
+        let cli = Cli::try_parse_from(["reef", "new", "--seed", "7", "--out", "r.reef"]).unwrap();
+        let Cmd::New { seed, length_cells, depth_m, .. } = cli.command else { panic!("not `new`") };
+        let cfg = WorldConfig { length_cells, depth_m, seed };
+        cfg.validate().unwrap();
+        // as `reef info` prints it
+        assert_eq!((cfg.length_cells, HEIGHT_CELLS), (432, 180));
+        assert_eq!(format!("{:.1} L", cfg.gross_litres()), "454.9 L");
     }
 }

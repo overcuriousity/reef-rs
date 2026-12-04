@@ -34,7 +34,7 @@ pub struct Chem {
 }
 
 /// One strain in a `strains` row. `carbon` is the strain's whole carbon in mol C: in the open
-/// water (`pool_c`) plus attached (`pore_c`, summed over slots).
+/// water (`pool_c`) plus attached (`pore_c`, summed over slots, rock insides included).
 #[derive(Clone, Debug, PartialEq)]
 pub struct StrainRow {
     pub id: u32,

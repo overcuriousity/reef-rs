@@ -2,6 +2,9 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::OnceLock;
+
+use reef_core::config::STEPS_PER_DAY;
 
 fn reef(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_reef")).current_dir(dir).args(args).output().expect("the program starts")
@@ -22,13 +25,37 @@ fn temp_dir(name: &str) -> PathBuf {
     dir
 }
 
-/// Creates the smallest tank as `a.reef` in `dir`.
+/// Puts the smallest tank into `dir` as `a.reef`. It is made by `reef new` once per run of these
+/// tests, as making a tank takes a second or two, and copied for each test.
 fn small_world(dir: &Path) {
-    let o = reef(
-        dir,
-        &["new", "--seed", "7", "--length-cells", "150", "--depth-m", "0.3", "--start-unix", "0", "--out", "a.reef"],
-    );
-    assert!(o.status.success(), "{}", stderr(&o));
+    static MADE: OnceLock<PathBuf> = OnceLock::new();
+    let made = MADE.get_or_init(|| {
+        let template = temp_dir("template");
+        let new = ["new", "--seed", "7", "--length-cells", "150", "--depth-m", "0.3", "--start-unix", "0"];
+        let o = reef(&template, &[&new[..], &["--out", "a.reef"]].concat());
+        assert!(o.status.success(), "{}", stderr(&o));
+        template.join("a.reef")
+    });
+    std::fs::copy(made, dir.join("a.reef")).unwrap();
+}
+
+/// Rewrites `dir/a.reef` with its clock moved so that the tank's step 0 is `start_unix`.
+fn set_start(dir: &Path, start_unix: i64) {
+    let mut w = reef_core::load(&dir.join("a.reef")).unwrap();
+    w.clock.start_unix_s = start_unix;
+    reef_core::save(&w, &dir.join("a.reef")).unwrap();
+}
+
+fn now_unix() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64
+}
+
+/// The smallest tank as `a.reef` in `dir`, a minute behind real time: a server started on it
+/// catches up six steps and then runs live, a step every ten seconds, instead of catching up
+/// most of a day as it would on a tank whose clock starts in 1970.
+fn live_world(dir: &Path) {
+    small_world(dir);
+    set_start(dir, now_unix() - 60);
 }
 
 #[test]
@@ -55,14 +82,21 @@ fn new_run_info() {
 fn run_prints_one_line_per_tank_day() {
     let dir = temp_dir("progress");
     small_world(&dir);
-    let o = reef(&dir, &["run", "a.reef", "--days", "0.02", "--out", "b.reef"]);
+    let day_lines = |o: &Output| stdout(o).lines().filter(|l| l.starts_with("day ")).count();
+    // eight steps within day 0: no day ends, so no line
+    let o = reef(&dir, &["run", "a.reef", "--days", "0.001", "--out", "b.reef"]);
     assert!(o.status.success(), "{}", stderr(&o));
+    assert_eq!(day_lines(&o), 0, "{}", stdout(&o));
     assert!(!dir.join("logs").exists(), "no log directory unless asked for");
-    let o = reef(&dir, &["run", "a.reef", "--days", "1.01", "--threads", "2", "--out", "c.reef"]);
+    // the same eight steps from five steps before the end of day 0: one day ends, one line
+    let mut w = reef_core::load(&dir.join("a.reef")).unwrap();
+    w.step = STEPS_PER_DAY - 5;
+    reef_core::save(&w, &dir.join("late.reef")).unwrap();
+    let o = reef(&dir, &["run", "late.reef", "--days", "0.001", "--threads", "2", "--out", "c.reef"]);
     assert!(o.status.success(), "{}", stderr(&o));
     let text = stdout(&o);
-    let days = text.lines().filter(|l| l.starts_with("day ")).count();
-    assert_eq!(days, 1, "{text}");
+    assert_eq!(day_lines(&o), 1, "{text}");
+    assert!(text.contains("day 1: ammonia"), "{text}");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -74,7 +108,7 @@ fn a_world_gone_wrong_is_not_saved() {
     let mut w = reef_core::load(&dir.join("a.reef")).unwrap();
     w.pool[Field::Tan as usize] = f64::NAN;
     reef_core::save(&w, &dir.join("nan.reef")).unwrap();
-    let o = reef(&dir, &["run", "nan.reef", "--days", "1", "--out", "b.reef"]);
+    let o = reef(&dir, &["run", "nan.reef", "--days", "0.001", "--out", "b.reef"]);
     assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
     assert!(stderr(&o).contains("open water Tan is NaN"), "{}", stderr(&o));
     assert!(!dir.join("b.reef").exists(), "nothing is saved");
@@ -91,10 +125,13 @@ fn a_world_gone_wrong_is_not_saved() {
 
 #[test]
 fn info_of_reference_tank_shows_its_volume() {
+    // the saved reference tank, loaded and not stepped; that `reef new` makes a tank of this size
+    // by default is a unit test of the program (`new_makes_the_reference_tank_by_default`)
     let dir = temp_dir("reference");
-    let o = reef(&dir, &["new", "--seed", "7", "--out", "r.reef"]);
+    let world = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../worlds/reference-seed7-run-in-day22.reef");
+    let o = reef(&dir, &["info", world.to_str().unwrap()]);
     assert!(o.status.success(), "{}", stderr(&o));
-    let text = stdout(&reef(&dir, &["info", "r.reef"]));
+    let text = stdout(&o);
     assert!(text.contains("454.9 L"), "{text}");
     assert!(text.contains("432 x 180"), "{text}");
     std::fs::remove_dir_all(dir).unwrap();
@@ -105,7 +142,7 @@ fn unwritable_log_dir_fails_cleanly() {
     let dir = temp_dir("unwritable");
     small_world(&dir);
     let before = std::fs::read(dir.join("a.reef")).unwrap();
-    let o = reef(&dir, &["run", "a.reef", "--days", "1", "--log", "/proc/nope", "--out", "b.reef"]);
+    let o = reef(&dir, &["run", "a.reef", "--days", "0.001", "--log", "/proc/nope", "--out", "b.reef"]);
     assert_eq!(o.status.code(), Some(1));
     assert!(stderr(&o).contains("/proc/nope"), "{}", stderr(&o));
     assert!(!dir.join("b.reef").exists(), "nothing is written when the run cannot start");
@@ -294,7 +331,7 @@ fn serve_without_a_tank_explains_what_to_do() {
 #[test]
 fn serve_refuses_to_overwrite_a_tank() {
     let dir = temp_dir("serve-overwrite");
-    small_world(&dir);
+    live_world(&dir);
     let mut server = Server::start(&dir, &["--data", "data", "--world", "a.reef", "--listen", "127.0.0.1:0"]);
     parse_listening(&server.listening_line());
     server.sigterm();
@@ -310,7 +347,7 @@ fn serve_refuses_to_overwrite_a_tank() {
 #[test]
 fn serve_starts_answers_and_saves_on_sigterm() {
     let dir = temp_dir("serve-run");
-    small_world(&dir);
+    live_world(&dir);
     let mut server = Server::start(&dir, &["--data", "data", "--world", "a.reef", "--listen", "127.0.0.1:0"]);
     let line = server.listening_line();
     assert!(line.ends_with("controls off"), "{line}");
@@ -333,7 +370,7 @@ fn serve_starts_answers_and_saves_on_sigterm() {
 #[test]
 fn serve_with_a_short_key_file_refuses_to_start() {
     let dir = temp_dir("serve-short-key");
-    small_world(&dir);
+    live_world(&dir);
     std::fs::write(dir.join("key"), "tooshort\n").unwrap();
     let o = reef(
         &dir,
@@ -353,7 +390,7 @@ fn serve_with_a_short_key_file_refuses_to_start() {
 #[test]
 fn serve_on_a_taken_address_says_so() {
     let dir = temp_dir("serve-taken");
-    small_world(&dir);
+    live_world(&dir);
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = taken.local_addr().unwrap().to_string();
     let o = reef(&dir, &["serve", "--data", "data", "--world", "a.reef", "--listen", &addr]);
@@ -366,7 +403,7 @@ fn serve_on_a_taken_address_says_so() {
 #[test]
 fn serve_refuses_a_world_of_another_format() {
     let dir = temp_dir("serve-format");
-    small_world(&dir);
+    live_world(&dir);
     let mut bytes = std::fs::read(dir.join("a.reef")).unwrap();
     bytes[8..12].copy_from_slice(&99u32.to_le_bytes());
     std::fs::write(dir.join("new.reef"), bytes).unwrap();
@@ -387,7 +424,7 @@ fn copy_only_data_dir(dir: &Path) {
 #[test]
 fn serve_recovers_from_copies_when_the_live_file_is_gone() {
     let dir = temp_dir("serve-recover");
-    small_world(&dir);
+    live_world(&dir);
     copy_only_data_dir(&dir);
     let mut server = Server::start(&dir, &["--data", "data", "--listen", "127.0.0.1:0"]);
     parse_listening(&server.listening_line());
@@ -407,7 +444,7 @@ fn serve_recovers_from_copies_when_the_live_file_is_gone() {
 #[test]
 fn serve_refuses_a_world_over_copies() {
     let dir = temp_dir("serve-over-copies");
-    small_world(&dir);
+    live_world(&dir);
     copy_only_data_dir(&dir);
     let o = reef(&dir, &["serve", "--data", "data", "--world", "a.reef", "--listen", "127.0.0.1:0"]);
     assert_eq!(o.status.code(), Some(1));
@@ -419,7 +456,7 @@ fn serve_refuses_a_world_over_copies() {
 #[test]
 fn serve_stops_with_a_viewer_connected() {
     let dir = temp_dir("serve-viewer");
-    small_world(&dir);
+    live_world(&dir);
     let mut server = Server::start(&dir, &["--data", "data", "--world", "a.reef", "--listen", "127.0.0.1:0"]);
     let (addr, _) = parse_listening(&server.listening_line());
     let mut viewer = std::net::TcpStream::connect(&addr).unwrap();
@@ -444,7 +481,7 @@ fn serve_stops_with_a_viewer_connected() {
 #[test]
 fn a_second_signal_does_not_spoil_the_save() {
     let dir = temp_dir("serve-two-signals");
-    small_world(&dir);
+    live_world(&dir);
     let mut server = Server::start(&dir, &["--data", "data", "--world", "a.reef", "--listen", "127.0.0.1:0"]);
     let (_, start_step) = parse_listening(&server.listening_line());
     server.sigterm();
@@ -458,7 +495,7 @@ fn a_second_signal_does_not_spoil_the_save() {
 #[test]
 fn serve_with_a_key_file_says_controls_on() {
     let dir = temp_dir("serve-key");
-    small_world(&dir);
+    live_world(&dir);
     std::fs::write(dir.join("key"), "a-key-that-is-long-enough-1234\n").unwrap();
     let mut server =
         Server::start(&dir, &["--data", "data", "--world", "a.reef", "--listen", "127.0.0.1:0", "--key-file", "key"]);
@@ -474,7 +511,7 @@ fn serve_with_a_key_file_says_controls_on() {
 #[test]
 fn serve_behind_a_proxy_counts_forwarded_clients() {
     let dir = temp_dir("serve-proxy");
-    small_world(&dir);
+    live_world(&dir);
     let mut server = Server::start(
         &dir,
         &["--data", "data", "--world", "a.reef", "--listen", "127.0.0.1:0", "--behind-proxy"],
@@ -506,7 +543,7 @@ fn serve_behind_a_proxy_counts_forwarded_clients() {
 #[test]
 fn serve_whose_exit_save_fails_says_so_and_exits_nonzero() {
     let dir = temp_dir("serve-save-fails");
-    small_world(&dir);
+    live_world(&dir);
     let mut server = Server::start(&dir, &["--data", "data", "--world", "a.reef", "--listen", "127.0.0.1:0"]);
     parse_listening(&server.listening_line());
     // a directory where the file goes: the save fails, also for root
@@ -524,26 +561,10 @@ fn serve_whose_exit_save_fails_says_so_and_exits_nonzero() {
 #[test]
 fn serve_moves_a_tank_run_ahead_offline_back_by_whole_days() {
     let dir = temp_dir("serve-ahead");
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
     // two days ahead of real time, less half an hour, as a tank run ahead offline
-    let start = now + 2 * 86400 - 1800;
-    let o = reef(
-        &dir,
-        &[
-            "new",
-            "--seed",
-            "7",
-            "--length-cells",
-            "150",
-            "--depth-m",
-            "0.3",
-            "--start-unix",
-            &start.to_string(),
-            "--out",
-            "a.reef",
-        ],
-    );
-    assert!(o.status.success(), "{}", stderr(&o));
+    let start = now_unix() + 2 * 86400 - 1800;
+    small_world(&dir);
+    set_start(&dir, start);
     let mut server = Server::start(&dir, &["--data", "data", "--world", "a.reef", "--listen", "127.0.0.1:0"]);
     parse_listening(&server.listening_line());
     let err = Server::stderr_text(&dir);
@@ -564,8 +585,8 @@ fn serve_moves_a_tank_run_ahead_offline_back_by_whole_days() {
 #[test]
 fn serve_whose_simulation_dies_says_so_and_exits_nonzero() {
     let dir = temp_dir("serve-sim-dies");
-    // the tank is far behind real time, so it steps at once; the test hook makes it panic
-    small_world(&dir);
+    // the tank is a minute behind real time, so it steps at once; the test hook makes it panic
+    live_world(&dir);
     let mut server = Server::start_with_env(
         &dir,
         &["--data", "data", "--world", "a.reef", "--listen", "127.0.0.1:0"],
@@ -582,7 +603,7 @@ fn serve_whose_simulation_dies_says_so_and_exits_nonzero() {
 #[test]
 fn serve_keeps_an_accepted_command_through_a_kill() {
     let dir = temp_dir("serve-command-kill");
-    small_world(&dir);
+    live_world(&dir);
     let key = "a-key-that-is-long-enough-1234";
     std::fs::write(dir.join("key"), format!("{key}\n")).unwrap();
     let mut server =

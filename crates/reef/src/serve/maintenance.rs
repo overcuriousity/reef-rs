@@ -69,10 +69,10 @@ pub fn restore(world: &mut World, saved: Saved) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reef_core::{Event, Params, WorldConfig};
+    use reef_core::Event;
 
     fn world() -> World {
-        World::create(WorldConfig { length_cells: 150, depth_m: 0.3, seed: 3 }, Params::default_params(), 0).unwrap()
+        crate::test_world::small(3, 0)
     }
 
     #[test]

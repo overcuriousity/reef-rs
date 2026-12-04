@@ -1,7 +1,7 @@
 //! The groups and pigments over time, read from the measurement log.
 //!
 //! Carbon is mol C: for one strain the open-water pool (`pool_c`) plus everything attached
-//! (`pore_c` summed over slots), as written in the `strains` rows. A period is `every_days`
+//! (`pore_c` summed over slots, rock insides included), as written in the `strains` rows. A period is `every_days`
 //! tank days, counted from day 0: period 0 is days 0 to every_days-1 and its `end_day` is
 //! `every_days`. A period's figures are taken from the last `strains` row written in it
 //! (`snapshot_step`), so they describe the moment shortly before `end_day` begins.
