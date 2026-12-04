@@ -187,8 +187,13 @@ struct Server {
 
 impl Server {
     fn start(dir: &Path, args: &[&str]) -> Server {
+        Server::start_with_env(dir, args, &[])
+    }
+
+    fn start_with_env(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Server {
         let mut child = Command::new(env!("CARGO_BIN_EXE_reef"))
             .current_dir(dir)
+            .envs(env.iter().copied())
             .arg("serve")
             .args(args)
             .stdout(Stdio::piped())
@@ -246,6 +251,23 @@ fn parse_listening(line: &str) -> (String, u64) {
 /// The status line and body of a plain GET.
 fn get(addr: &str, path: &str) -> (String, String) {
     get_with(addr, path, "")
+}
+
+/// The status line and body of a POST of a JSON body, with extra header lines.
+fn post_with(addr: &str, path: &str, headers: &str, body: &str) -> (String, String) {
+    let mut conn = std::net::TcpStream::connect(addr).unwrap();
+    conn.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+    write!(
+        conn,
+        "POST {path} HTTP/1.1\r\nHost: {addr}\r\n{headers}Content-Type: application/json\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut text = String::new();
+    conn.read_to_string(&mut text).unwrap();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap();
+    (head.lines().next().unwrap().to_string(), body.to_string())
 }
 
 /// A GET with extra header lines, each ending in `\r\n`.
@@ -524,5 +546,47 @@ fn serve_moves_a_tank_run_ahead_offline_back_by_whole_days() {
         .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
         .collect();
     assert!(log.contains("clock moved by -2 days"), "{log}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn serve_whose_simulation_dies_says_so_and_exits_nonzero() {
+    let dir = temp_dir("serve-sim-dies");
+    // the tank is far behind real time, so it steps at once; the test hook makes it panic
+    small_world(&dir);
+    let mut server = Server::start_with_env(
+        &dir,
+        &["--data", "data", "--world", "a.reef", "--listen", "127.0.0.1:0"],
+        &[("REEF_TEST_PANIC_AT_STEP", "3")],
+    );
+    // no signal: the dead simulation alone ends the server
+    let status = server.wait_exit(60);
+    assert_eq!(status.code(), Some(1), "{status:?}");
+    let err = Server::stderr_text(&dir);
+    assert!(err.contains("the simulation stopped") && err.contains("panicked"), "{err}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn serve_keeps_an_accepted_command_through_a_kill() {
+    let dir = temp_dir("serve-command-kill");
+    small_world(&dir);
+    let key = "a-key-that-is-long-enough-1234";
+    std::fs::write(dir.join("key"), format!("{key}\n")).unwrap();
+    let mut server =
+        Server::start(&dir, &["--data", "data", "--world", "a.reef", "--listen", "127.0.0.1:0", "--key-file", "key"]);
+    let (addr, _) = parse_listening(&server.listening_line());
+    let (status, body) = post_with(
+        &addr,
+        "/api/command",
+        &format!("Authorization: Bearer {key}\r\n"),
+        r#"{"SetTempTarget":{"celsius":27.0}}"#,
+    );
+    assert!(status.contains("200"), "{status} {body}");
+    // killed: no exit save
+    server.child.kill().unwrap();
+    server.child.wait().unwrap();
+    let saved = reef_core::load(&dir.join("data/world.reef")).expect("the live file loads");
+    assert_eq!(saved.equip.heater.target_c, 27.0);
     std::fs::remove_dir_all(dir).unwrap();
 }

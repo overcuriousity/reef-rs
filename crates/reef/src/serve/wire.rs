@@ -22,6 +22,10 @@
 //! made at an earlier step; a picture whose frame was skipped is sent again with a later frame.
 //! Either way it is the picture to show now, whatever step its header holds.
 //!
+//! Pictures come at most every 5 s of real time while the tank is not on live pace (catching
+//! up or fast forwarding); the frames between carry none. The last frame of a catch-up or a
+//! fast forward, the first on pace, carries the current pictures.
+//!
 //! The server closes a viewer's connection with a close code:
 //! - 1013 when the server is full: the upgrade is accepted without a seat, one text message
 //!   `{"t":"full","retry_after_s":30}` is sent, then the close; try again after that many
@@ -79,7 +83,9 @@
 //!   `{"Extinct":{"id":7,"step":100}}` (a strain dwindled to nothing),
 //!   `{"Culled":{"id":7,"step":100}}` (removed to stay within the limit on strains),
 //!   `{"Command":{"step":100,"text":"Feed { grams: 1.0 }"}}` (a key holder's command took
-//!   effect, or the server's own: a rollback, the equipment set for live running; `text` is for people to read, not to parse). Events are best-effort: the
+//!   effect, or the server's own: a rollback, a fast forward started (with the step it
+//!   started at), the equipment set for live running; `text` is for people to read, not to
+//!   parse). Events are best-effort: the
 //!   events of a frame that was skipped never arrive, and a joining viewer gets only those of
 //!   the newest frame. A rollback's event arrives one frame late, with the first frame after
 //!   the rolled-back tank's next step. The measurement log is the full record.
@@ -120,14 +126,15 @@
 //!   stopped fast forward or a restart, the points are those of the timeline that holds, in
 //!   step order, each step once.
 //! - The public routes allow 4 questions a second per client (429 with `Retry-After: 1`
-//!   above); 503 with `Retry-After: 1` when 32 questions already wait for the simulation or 4
+//!   above); 503 with `Retry-After: 1` when 32 questions already wait for the simulation or 2
 //!   history reads are under way.
 //! - Controls need `Authorization: Bearer KEY`. 401 without a key file on the server, or with
 //!   a wrong or missing key; 429 with `Retry-After` while the throttle on wrong keys is
 //!   closed; 413 for a body over 16 KiB; 400 for a body that is not the JSON asked for; 503
 //!   with `Retry-After: 1` when the simulation's queue is full.
 //! - `POST /api/command`: one `Command`, externally tagged, answered `{"step":n}` at once
-//!   with the step it was applied at; its effect shows with the next step's frame. 422 with
+//!   with the step it was applied at; its effect shows with the next step's frame. The tank
+//!   is saved at once, before the answer. 422 with
 //!   the reason when the tank refuses it, 409 during a fast forward.
 //!   The variants, with their units and limits:
 //!   `{"Feed":{"grams":g}}` food now, 0 < g <= the tank's limit (a fixed amount per litre);
@@ -146,9 +153,14 @@
 //!   `{"SetUtcOffset":{"minutes":m}}` -720..840, the tank's local time for the lamp and
 //!   feeder.
 //! - `POST /api/fast-forward` `{"days":n}`: 202 `{"days":n}` as soon as it starts; frames show
-//!   the progress. 422 for days outside 1..3650. 409 while one runs.
+//!   the progress. 422 for days outside 1..3650, and for more days than the daily copies
+//!   kept minus one (at most 29 with the default 30 copies), since the copy to roll back to
+//!   must outlive it. 409 while one runs. Stopped part way (the server shuts down), it keeps
+//!   the whole days done; the unfinished day is dropped, and the note in the log names the
+//!   void step range.
 //! - `POST /api/rollback` `{"day":n}`: 200 `{"step":n}`, the step the tank is at now; 422
-//!   when there is no loadable copy of that day.
+//!   when there is no loadable copy of that day. Copies of later days are set aside in
+//!   `copies/abandoned/` (no longer listed, not deleted; the previous set aside is replaced).
 //! - `GET /api/copies`: `[{"day":n,"bytes":n}]`, oldest first.
 
 use std::io::Write;

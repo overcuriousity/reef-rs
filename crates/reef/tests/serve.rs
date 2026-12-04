@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use reef::serve::auth::{self, Key};
+use reef::serve::http;
 use reef::serve::store::Store;
 use reef::serve::{TestOptions, TestServer, start_for_test};
 use reef_core::config::STEPS_PER_DAY;
@@ -596,13 +597,10 @@ async fn fast_forward_through_the_api() {
         assert_eq!(body["error"], "days must be between 1 and 3650");
     }
     let start_step = tank_step(&server);
-    let asked = Instant::now();
     let (status, body) = post(&server, "/api/fast-forward", Some(KEY), json!({ "days": 1 })).await;
     assert_eq!(status, 202, "{body}");
     assert_eq!(body, json!({ "days": 1 }));
-    // answered at once, long before a day of steps is done
-    assert!(asked.elapsed() < Duration::from_secs(2), "answered after {:?}", asked.elapsed());
-    let deadline = Instant::now() + Duration::from_secs(300);
+    let deadline = Instant::now() + Duration::from_secs(600);
     let mut seen_fast_forward = false;
     let end = loop {
         let s = state(&server).await;
@@ -616,13 +614,40 @@ async fn fast_forward_through_the_api() {
     };
     assert!(seen_fast_forward, "the state never showed the fast forward");
     assert_eq!(end["step"].as_u64().unwrap(), start_step + STEPS_PER_DAY);
+    // answered when it starts, not when it ends: after the answer to nine days, far more steps
+    // than any machine runs in the time of a few requests, the first frames show it under way
+    // (the answer can come before the first frame of the fast forward is out)
+    let (status, _) = post(&server, "/api/fast-forward", Some(KEY), json!({ "days": 9 })).await;
+    assert_eq!(status, 202);
+    let s = loop {
+        let s = state(&server).await;
+        if s["mode"].get("FastForward").is_some() {
+            break s;
+        }
+        assert!(Instant::now() < deadline, "the fast forward of nine days did not start");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    let ff = &s["mode"]["FastForward"];
+    assert!(ff["done"].as_u64().unwrap() < ff["total"].as_u64().unwrap(), "{s}");
+    assert_eq!(ff["total"], 9 * STEPS_PER_DAY);
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fast_forward_longer_than_the_copies_kept_is_422() {
+    // the test server keeps ten copies
+    let server = start(keyed()).await;
+    let (status, body) = post(&server, "/api/fast-forward", Some(KEY), json!({ "days": 10 })).await;
+    assert_eq!(status, 422, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("at most 9 days"), "{body}");
+    assert_eq!(state(&server).await["mode"], "Live");
     server.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_second_fast_forward_is_409() {
     let server = start(keyed()).await;
-    let (status, _) = post(&server, "/api/fast-forward", Some(KEY), json!({ "days": 30 })).await;
+    let (status, _) = post(&server, "/api/fast-forward", Some(KEY), json!({ "days": 9 })).await;
     assert_eq!(status, 202);
     let (status, body) = post(&server, "/api/fast-forward", Some(KEY), json!({ "days": 1 })).await;
     assert_eq!(status, 409, "{body}");
@@ -643,12 +668,17 @@ async fn rollback_through_the_api() {
     let server = start(keyed()).await;
     let (status, body) = control(&server, "GET", "/api/copies", Some(KEY), None).await;
     assert_eq!((status, body), (200, json!([])));
-    // a copy of day 0, as the server makes at midnight
-    Store::open(&server.data_dir, 10).unwrap().save_copy(&small_world()).unwrap();
+    // a copy of day 0, as the server makes at midnight, and one of day 1 of a timeline that a
+    // rollback to day 0 abandons
+    let store = Store::open(&server.data_dir, 10).unwrap();
+    store.save_copy(&small_world()).unwrap();
+    let mut later = small_world();
+    later.step = STEPS_PER_DAY;
+    store.save_copy(&later).unwrap();
     let (status, body) = control(&server, "GET", "/api/copies", Some(KEY), None).await;
     assert_eq!(status, 200);
     let copies = body.as_array().unwrap();
-    assert_eq!(copies.len(), 1);
+    assert_eq!(copies.len(), 2);
     assert_eq!(copies[0]["day"], 0);
     assert!(copies[0]["bytes"].as_u64().unwrap() > 0);
 
@@ -662,6 +692,9 @@ async fn rollback_through_the_api() {
             && r["text"].as_str().is_some_and(|t| t.starts_with("Rollback { day: 0 }: from step 3 to step 0"))
     })
     .await;
+    // the later copy is set aside and no longer listed
+    let (_, body) = control(&server, "GET", "/api/copies", Some(KEY), None).await;
+    assert_eq!(body.as_array().unwrap().iter().map(|c| c["day"].as_u64().unwrap()).collect::<Vec<_>>(), vec![0]);
     // a day without a copy
     let (status, body) = post(&server, "/api/rollback", Some(KEY), json!({ "day": 5 })).await;
     assert_eq!(status, 422, "{body}");
@@ -895,6 +928,27 @@ async fn without_the_option_the_header_is_ignored() {
         assert_eq!(forwarded(&server, &format!("198.51.100.{i}")).await, 200);
     }
     assert_eq!(forwarded(&server, "198.51.100.200").await, 429);
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn questions_beyond_the_gates_are_503() {
+    let server = start(many_questions()).await;
+    let (asking, reading) = server.gates();
+    // every place for a question waiting on the simulation taken
+    let held: Vec<_> = (0..http::MAX_ASKING).map(|_| asking.enter().expect("a place")).collect();
+    let r = reqwest::get(format!("http://{}/api/cell?x=0&y=0", server.addr)).await.unwrap();
+    assert_eq!(r.status(), 503);
+    assert_eq!(r.headers()["retry-after"], "1");
+    assert_eq!(get(&server, "/api/strain/1").await.0, 503);
+    drop(held);
+    assert_eq!(get(&server, "/api/cell?x=0&y=0").await.0, 200);
+    // every place for a history read taken
+    let held: Vec<_> = (0..http::MAX_READING).map(|_| reading.enter().expect("a place")).collect();
+    assert_eq!(get(&server, "/api/history?field=ph&from_day=0&to_day=0").await.0, 503);
+    assert_eq!(get(&server, "/api/cell?x=0&y=0").await.0, 200, "reads do not take the questions' places");
+    drop(held);
+    assert_eq!(get(&server, "/api/history?field=ph&from_day=0&to_day=0").await.0, 200);
     server.shutdown().await;
 }
 

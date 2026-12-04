@@ -76,10 +76,13 @@ fn strain(world: &World, id: u32) -> Result<Value, InspectError> {
         .find(|s| s.id == id)
         .ok_or_else(|| InspectError::NotFound(format!("no living strain {id}")))?;
     let abilities: Vec<String> = Ability::ALL.iter().filter(|a| s.has(**a)).map(|a| format!("{a:?}")).collect();
-    // Ancestors, nearest first, up to the seed.
+    // Ancestors, nearest first, up to the seed; at most as many as there are records, so that
+    // records that point in a circle cannot hold the simulation thread.
     let mut descent = Vec::new();
     let mut next = s.parent;
-    while let Some(pid) = next {
+    while let Some(pid) = next
+        && descent.len() < world.reg.ancestors.len()
+    {
         let Some(rec) = world.reg.ancestors.iter().find(|r| r.id == pid) else { break };
         descent.push(json!({ "id": rec.id, "born_step": rec.born_step, "abilities": rec.abilities }));
         next = rec.parent;
@@ -279,6 +282,19 @@ mod tests {
 
         let seed = answer(&w, &Question::Strain { id: 4 }).unwrap();
         assert!(seed["descent"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn ancestor_records_in_a_circle_end_the_walk() {
+        let mut w = world(7);
+        let id = w.reg.strains[4].id;
+        let (a, b) = (w.reg.next_id, w.reg.next_id + 1);
+        w.reg.strains[4].parent = Some(a);
+        for (me, parent) in [(a, b), (b, a)] {
+            w.reg.ancestors.push(LineageRecord { id: me, parent: Some(parent), born_step: 1, abilities: 0 });
+        }
+        let v = answer(&w, &Question::Strain { id }).unwrap();
+        assert!(v["descent"].as_array().unwrap().len() <= w.reg.ancestors.len());
     }
 
     #[test]

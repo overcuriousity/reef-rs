@@ -113,6 +113,11 @@ impl TestServer {
         self.app.stream.viewers()
     }
 
+    /// The gates on questions waiting for the simulation and on history reads, to fill them.
+    pub fn gates(&self) -> (http::Gate, http::Gate) {
+        (self.app.asking.clone(), self.app.reading.clone())
+    }
+
     /// Stops the web side, then the simulation, and removes the data directory. A server dropped
     /// without this (a test that panicked) still removes its data directory.
     pub async fn shutdown(self) {
@@ -174,7 +179,7 @@ async fn assemble<C: sim::WallClock + Clone + Sync>(
     questions: http::QuestionLimit,
 ) -> (Arc<SimHandle>, AppState, axum::Router) {
     let (sim, hello) = spawn_sim(world, store, clock.clone(), &settings);
-    let (app, router) = build_app(&sim, hello, store, clock, settings, questions).await;
+    let (app, router) = build_app(&sim, hello, store, clock, settings, questions).await.expect("the server starts");
     (sim, app, router)
 }
 
@@ -197,11 +202,13 @@ async fn build_app<C: sim::WallClock + Clone + Sync>(
     clock: C,
     settings: Settings,
     questions: http::QuestionLimit,
-) -> (AppState, axum::Router) {
+) -> Result<(AppState, axum::Router), String> {
     // The thread publishes the world again when it starts, before it answers anything: once it
     // has answered, the fan-out begins at that frame and viewers see no step twice.
     let answered = sim.ask(Request::Inspect(Question::Cell { x: 0, y: 0 })).await;
-    assert!(matches!(answered, Ok(Ok(_))), "the simulation answers: {answered:?}");
+    if !matches!(answered, Ok(Ok(_))) {
+        return Err(format!("the simulation stopped while the server started: {}", why_it_ended(&sim.finished()).await));
+    }
     let app = AppState::new(
         sim.clone(),
         hello,
@@ -214,7 +221,16 @@ async fn build_app<C: sim::WallClock + Clone + Sync>(
         settings.behind_proxy,
     );
     let router = http::router(app.clone());
-    (app, router)
+    Ok((app, router))
+}
+
+/// Why the simulation thread ended, once it has (waits a little for its record).
+async fn why_it_ended(finished: &Finished) -> String {
+    let _ = tokio::time::timeout(Duration::from_secs(10), finished.ended()).await;
+    match finished.exit_save() {
+        Err(e) => e,
+        Ok(()) => "it ended on its own".into(),
+    }
 }
 
 /// Longest wait for the simulation's exit save.
@@ -276,7 +292,7 @@ pub fn serve(opts: ServeOptions) -> Result<(), String> {
                 opts.data.display()
             ));
         }
-        (Some(file), false) => Some(reef_core::load(file).map_err(|e| format!("{}: {e}", file.display()))?),
+        (Some(file), false) => Some(store::load_current(file).map_err(|e| store::load_error(file, &e))?),
         (None, true) => None,
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -316,7 +332,14 @@ async fn run_server(opts: ServeOptions, key: Option<auth::Key>, first_world: Opt
         max_viewers: opts.max_viewers,
         key: key.clone(),
         behind_proxy: opts.behind_proxy,
-        sim: SimOptions { threads: opts.threads, catch_up_hours: opts.catch_up_hours, save_every_s: opts.save_every_s },
+        sim: SimOptions {
+            threads: opts.threads,
+            catch_up_hours: opts.catch_up_hours,
+            save_every_s: opts.save_every_s,
+            picture_gap: sim::PICTURE_GAP,
+            // for the tests of a simulation that dies: the program's own tests set it
+            panic_at_step: std::env::var("REEF_TEST_PANIC_AT_STEP").ok().and_then(|v| v.parse().ok()),
+        },
         stream: StreamOptions::default(),
     };
     let questions = http::QuestionLimit::new(http::QUESTIONS_PER_S, http::MAX_CLIENTS);
@@ -327,9 +350,12 @@ async fn run_server(opts: ServeOptions, key: Option<auth::Key>, first_world: Opt
         _ = interrupt.recv() => None,
         _ = terminate.recv() => None,
     };
-    let Some((app, router)) = built else {
-        return stop_simulation(sim).await;
+    let (app, router) = match built {
+        Some(Ok(built)) => built,
+        Some(Err(e)) => return Err(e),
+        None => return stop_simulation(sim).await,
     };
+    let finished = sim.finished();
 
     let (stop, stopped) = oneshot::channel::<()>();
     let mut web = tokio::spawn(async move {
@@ -348,10 +374,13 @@ async fn run_server(opts: ServeOptions, key: Option<auth::Key>, first_world: Opt
     }
 
     let mut web_result = None;
+    let mut died = false;
     tokio::select! {
         _ = interrupt.recv() => {}
         _ = terminate.recv() => {}
         done = &mut web => web_result = Some(done),
+        // a simulation that ends by itself (it panicked) ends the server: never serve a dead tank
+        _ = finished.ended() => died = true,
     }
     // Signals that come now are caught and dropped: the save is not to be cut short.
     let _ = stop.send(());
@@ -363,6 +392,9 @@ async fn run_server(opts: ServeOptions, key: Option<auth::Key>, first_world: Opt
         }
     }
     drop(app);
+    if died {
+        return Err(format!("the simulation stopped unexpectedly: {}", why_it_ended(&finished).await));
+    }
     let saved = stop_simulation(sim).await;
     saved?;
     match web_result {
@@ -415,7 +447,13 @@ pub async fn start_for_test(world: World, opts: TestOptions) -> TestServer {
         max_viewers: opts.max_viewers,
         key: opts.key.clone(),
         behind_proxy: opts.behind_proxy,
-        sim: SimOptions { threads: 2, catch_up_hours: 48, save_every_s: opts.save_every_s },
+        sim: SimOptions {
+            threads: 2,
+            catch_up_hours: 48,
+            save_every_s: opts.save_every_s,
+            picture_gap: sim::PICTURE_GAP,
+            panic_at_step: None,
+        },
         stream: StreamOptions { broadcast_capacity: opts.broadcast_capacity, send_timeout: opts.send_timeout },
     };
     let question_clock = Arc::new(http::ManualInstants::new());

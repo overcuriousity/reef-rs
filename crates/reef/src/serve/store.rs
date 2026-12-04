@@ -3,9 +3,40 @@
 use std::path::{Path, PathBuf};
 
 use reef_core::config::STEPS_PER_DAY;
+use reef_core::save::{self, VERSION};
 use reef_core::{SaveError, World};
 
 const LIVE: &str = "world.reef";
+/// Under `copies/`: the copies of the timeline abandoned by the last rollback that had any.
+const ABANDONED: &str = "abandoned";
+
+/// Loads a world file of the current format only. The server never upgrades a file itself: an
+/// older one is refused with a pointer to `reef migrate`, which also lets the tank settle under
+/// the current rules.
+pub fn load_current(path: &Path) -> Result<World, SaveError> {
+    current_only(save::load_any(path))
+}
+
+/// The world of a load, if it was read from the current format.
+fn current_only(loaded: Result<(World, u32), SaveError>) -> Result<World, SaveError> {
+    match loaded {
+        Ok((world, VERSION)) => Ok(world),
+        Ok((_, older)) => Err(SaveError::UnsupportedVersion(older)),
+        Err(e) => Err(e),
+    }
+}
+
+/// Why `path` cannot be loaded, for people; an older format points to `reef migrate`.
+pub fn load_error(path: &Path, e: &SaveError) -> String {
+    match e {
+        SaveError::UnsupportedVersion(v) if *v < VERSION => format!(
+            "{}: world file format {v} is older than this program's format {VERSION}; carry the tank \
+             over with `reef migrate` first (see docs/deploy.md, \"Moving to a new build\")",
+            path.display()
+        ),
+        e => format!("{}: {e}", path.display()),
+    }
+}
 
 /// One daily copy on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,25 +102,28 @@ impl Store {
         self.copies_dir().join(copy_name(day))
     }
 
-    /// Loads the live file. If it is missing or damaged, falls back to the newest loadable copy
-    /// and returns a note for the log saying so.
+    /// Loads the live file. If it is missing, damaged or holds an unusable world, falls back to
+    /// the newest loadable copy and returns a note for the log saying so. Only files of the
+    /// current format are loaded.
     pub fn load_live(&self) -> Result<(World, Option<String>), String> {
-        let live_err = match reef_core::load(&self.live_path()) {
+        let live_err = match load_current(&self.live_path()) {
             Ok(world) => return Ok((world, None)),
-            // Only a missing or damaged file falls back. A file of another format is refused,
-            // so that the next save does not replace it with older state.
-            Err(e @ (SaveError::BadMagic | SaveError::Corrupt)) => format!("{}: {e}", self.live_path().display()),
+            // Only a missing, damaged or unusable file falls back. A file of another format is
+            // refused, so that the next save does not replace it with older state.
+            Err(e @ (SaveError::BadMagic | SaveError::Corrupt | SaveError::Invalid(_))) => {
+                format!("{}: {e}", self.live_path().display())
+            }
             Err(SaveError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
                 format!("{}: {e}", self.live_path().display())
             }
-            Err(e) => return Err(format!("cannot load {}: {e}", self.live_path().display())),
+            Err(e) => return Err(format!("cannot load {}", load_error(&self.live_path(), &e))),
         };
         let mut skipped = Vec::new();
         for info in self.copies().iter().rev() {
-            if let Ok(world) = reef_core::load(&self.copy_path(info.day)) {
+            if let Ok(world) = load_current(&self.copy_path(info.day)) {
                 let mut note = format!("live file unusable ({live_err}); loaded the copy of day {}", info.day);
                 if !skipped.is_empty() {
-                    note.push_str(&format!("; skipped damaged copies of days {}", skipped.join(", ")));
+                    note.push_str(&format!("; skipped unloadable copies of days {}", skipped.join(", ")));
                 }
                 return Ok((world, Some(note)));
             }
@@ -135,7 +169,33 @@ impl Store {
 
     pub fn load_copy(&self, day: u64) -> Result<World, String> {
         let path = self.copy_path(day);
-        reef_core::load(&path).map_err(|e| format!("cannot load {}: {e}", path.display()))
+        load_current(&path).map_err(|e| format!("cannot load {}", load_error(&path, &e)))
+    }
+
+    /// How many copies are kept.
+    pub fn keep_copies(&self) -> usize {
+        self.keep_copies
+    }
+
+    /// Moves the copies of days after `day` into `copies/abandoned/`, which is emptied first, so
+    /// that the timeline a rollback left is kept once but never listed or fallen back to. Does
+    /// nothing, and keeps what is there, when there are no such copies. Returns how many moved.
+    pub fn abandon_after(&self, day: u64) -> Result<usize, String> {
+        let later: Vec<u64> = self.copies().iter().map(|c| c.day).filter(|d| *d > day).collect();
+        if later.is_empty() {
+            return Ok(0);
+        }
+        let dir = self.copies_dir().join(ABANDONED);
+        let fail = |e: std::io::Error| format!("cannot set aside the copies after day {day} in {}: {e}", dir.display());
+        match std::fs::remove_dir_all(&dir) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(fail(e)),
+            _ => {}
+        }
+        std::fs::create_dir_all(&dir).map_err(fail)?;
+        for d in &later {
+            std::fs::rename(self.copy_path(*d), dir.join(copy_name(*d))).map_err(fail)?;
+        }
+        Ok(later.len())
     }
 
     pub fn log_dir(&self) -> PathBuf {
@@ -248,6 +308,74 @@ mod tests {
         std::fs::write(dir.join("copies").join("day-000002.reef"), b"junk").unwrap();
         let note = store.load_live().unwrap().1.unwrap();
         assert!(note.contains("day 1") && note.contains('3') && note.contains('2'), "{note}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_live_file_with_an_unusable_world_falls_back_and_says_why() {
+        let dir = temp_dir("invalid");
+        let store = Store::open(&dir, 3).unwrap();
+        store.save_copy(&world_on_day(1)).unwrap();
+        store.save_copy(&world_on_day(2)).unwrap();
+        // a sound checksum around a world the simulation cannot run on
+        let mut bad = world_on_day(3);
+        bad.pool[0] = f64::NAN;
+        store.save_live(&bad).unwrap();
+        // the newest copy is unusable too, and is skipped
+        reef_core::save(&bad, &dir.join("copies").join("day-000002.reef")).unwrap();
+        let (w, note) = store.load_live().unwrap();
+        assert_eq!(w.step, STEPS_PER_DAY);
+        let note = note.unwrap();
+        assert!(note.contains("unusable world") && note.contains("NaN"), "{note}");
+        assert!(note.contains("day 1") && note.contains("days 2"), "{note}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_older_format_is_refused_with_a_pointer_to_migrate() {
+        let w = world_on_day(1);
+        // as a load through an upgrade chain would return it
+        let e = current_only(Ok((w.clone(), VERSION - 1))).err().expect("refused");
+        let text = load_error(Path::new("world.reef"), &e);
+        assert!(text.contains("reef migrate") && text.contains(&format!("format {}", VERSION - 1)), "{text}");
+        assert!(current_only(Ok((w, VERSION))).is_ok());
+        // a live file of an older format is refused, not replaced by a copy
+        let dir = temp_dir("older");
+        let store = Store::open(&dir, 3).unwrap();
+        store.save_copy(&world_on_day(1)).unwrap();
+        store.save_live(&world_on_day(2)).unwrap();
+        let live = dir.join("world.reef");
+        let mut bytes = std::fs::read(&live).unwrap();
+        bytes[8..12].copy_from_slice(&(VERSION - 1).to_le_bytes());
+        std::fs::write(&live, &bytes).unwrap();
+        let err = store.load_live().err().expect("must be refused");
+        assert!(err.contains("reef migrate"), "{err}");
+        // and so is a copy of an older format, for a rollback
+        std::fs::write(dir.join("copies").join("day-000001.reef"), &bytes).unwrap();
+        assert!(store.load_copy(1).err().unwrap().contains("reef migrate"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn copies_after_a_day_are_set_aside_and_never_listed_or_used() {
+        let dir = temp_dir("abandon");
+        let store = Store::open(&dir, 10).unwrap();
+        for day in 1..=4 {
+            store.save_copy(&world_on_day(day)).unwrap();
+        }
+        assert_eq!(store.abandon_after(2).unwrap(), 2);
+        let days: Vec<u64> = store.copies().iter().map(|c| c.day).collect();
+        assert_eq!(days, vec![1, 2]);
+        assert!(dir.join("copies/abandoned/day-000004.reef").exists());
+        // the fallback does not find them
+        assert_eq!(store.load_live().unwrap().0.step, 2 * STEPS_PER_DAY);
+        // nothing after day 2 now: what was set aside stays
+        assert_eq!(store.abandon_after(2).unwrap(), 0);
+        assert!(dir.join("copies/abandoned/day-000003.reef").exists());
+        // a later rollback keeps only its own abandoned timeline
+        assert_eq!(store.abandon_after(1).unwrap(), 1);
+        let aside: Vec<_> = std::fs::read_dir(dir.join("copies/abandoned")).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(aside, vec![std::ffi::OsString::from("day-000002.reef")]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

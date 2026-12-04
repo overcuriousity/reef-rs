@@ -80,7 +80,7 @@ pub const MAX_CLIENTS: usize = 10_000;
 /// Questions of the simulation in flight at once, server-wide: half its request queue.
 pub const MAX_ASKING: usize = 32;
 /// History reads at once, server-wide.
-pub const MAX_READING: usize = 4;
+pub const MAX_READING: usize = 2;
 const CONTROLS_OFF: &str = "controls are disabled: no access key is set";
 const WRONG_KEY: &str = "the right access key is needed";
 
