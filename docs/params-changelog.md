@@ -311,3 +311,31 @@ They are not simulation parameters; changes to them are listed here all the same
   the simulation holds one rock material and the rock looked flat. Display only: the factors
   scale reflectance (dark at night, films still tint it); sand keeps its grain only. No
   simulation outcome is involved.
+- 2026-12-04: the back pane seen through caves; the sand bed lit like a front face. Two
+  observations of the owner's on the picture, both about what one sees through the front
+  glass of a real tank: "pitch black holes in the rock look odd; in a real tank you would see
+  the back of the tank", and "it makes no sense that the sand below the rocks is darker; it
+  would be in front of the rock".
+  - New in `scene.js`: `rowLight[y]`, the unshadowed light of row y, per band the largest
+    value any water cell of the row has in the light picture (a directly lit cell carries the
+    unshadowed beam). A row with no lit water (inside the bed, or fully shadowed) takes the
+    value of the row above, with no further fall-off.
+  - The back pane. Before: a water cell showed the back pane under that cell's own light
+    times `scatter`, so water the rock shadows (caves, under overhangs) was black. Now: every
+    water cell of row y shows `REFLECTANCE.backWall × scatter × rowLight[y]`. The pane is
+    behind everything and is lit by its own share of the lamp, not through the rock of this
+    slice; a cave shows the same dim back as open water at that depth.
+  - The sand bed. Before: the bed's fill (a dark sand cell took the mean, over the columns
+    within `BED_FILL_HALF_WIDTH` = 8 either side, of each column's source light times
+    exp(−d / scatter_reach)), which left the bed darker under rocks and caves and fading
+    downward. Now: a sand cell's light is, per band, the larger of its own light in the light
+    picture and the front share `scatter × rowLight[y]`, the per-band maximum the simulation
+    takes for rock faces. Sand the light picture leaves dark is lit evenly along the bed;
+    lit sand at the bed's surface is never dimmed. `BED_FILL_HALF_WIDTH` and the fall-off
+    with `scatter_reach` are removed from the view.
+  - Rock is drawn from the light picture as before; grain, rock texture, adaptation and
+    exposure are unchanged; night is black (`rowLight` is 0).
+  - Picture only: the simulation gives deep sand no light, and its light in caves is
+    unchanged (films do not grow by what is drawn; the lens and the inspector read the light
+    picture). The simulation's light in caves is a stage 2 item. No simulation outcome is
+    involved.

@@ -1,22 +1,28 @@
 // The lit picture of the tank in art pixels (pure: no DOM). One cell is 2 × 2 art pixels.
 //
-// A cell's incoming light is the light picture's own value for that cell, for water, rock and
-// sand alike: the simulation lights rock surfaces and sand films itself, so the view computes
-// no light of its own. One exception, for the picture only (the simulation's films do not
-// grow by it): a sand cell the light picture leaves dark (all 16 bytes 0; the simulation does
-// not light sand with no water beside or above it) is filled in, so the bed seen through the
-// glass is not a black band:
-// - Each column has a source for its dark sand: going up from the cell through dark sand, the
-//   first cell that is lit (of any kind) or not sand. If that cell is lit it is the source,
-//   at a distance d (cells) above; if it is dark rock or water, the column has no source.
-// - The dark sand cell takes the mean, over the columns within BED_FILL_HALF_WIDTH either side
-//   (those inside the tank), of each column's source light times exp(-d / scatter_reach), d
-//   that column's distance from its source. A column with no source counts as dark in the
-//   mean, so a bed under a dark cave is dimmer than its lit neighbours but not black, and
-//   where no column nearby has a source the sand stays dark.
-// Sand that is lit in the light picture, rock and water are never filled in.
+// Rock is drawn with the light picture's own value for its cell: the simulation lights rock
+// surfaces itself. Two things seen through the front glass are not behind this slice's rock
+// and are lit for the picture only, from the unshadowed light of their row:
+// - `rowLight[y]`, per band: the largest value any water cell of row y has in the light
+//   picture (a directly lit cell carries the unshadowed beam). A row with no lit water (all
+//   bands 0: a row inside the bed, a fully shadowed row) takes the value of the row above, with
+//   no further fall-off; above the first lit row it is 0.
+// - The back pane is behind everything and is lit by its own share of the lamp, not through
+//   the rock of this slice: every water cell of row y shows the back pane under
+//   `scatter × rowLight[y]`, whatever its own light. A cave shows the same dim back as open
+//   water at that depth, not a black hole.
+// - The sand bed seen through the glass is a front face, like the rock's front faces, in
+//   front of whatever stands on it: a sand cell's light is, per band, the larger of its own
+//   light in the picture and the front share `scatter × rowLight[y]` (the per-band maximum,
+//   as the simulation takes it for rock faces). So sand the picture leaves dark (the
+//   simulation lights no sand without water beside or above it) is lit evenly along the bed,
+//   under rocks and caves alike, and lit sand at the bed's surface is never dimmed.
+// This is picture only. The simulation gives deep sand no light and the water in a cave only
+// what reaches it; films do not grow by what is drawn here. The lens and the inspector must
+// read the light picture, never these pixels or `rowLight`. At night `rowLight` is 0 and
+// everything is black.
 //
-// A pixel: water shows the back pane (REFLECTANCE.backWall) under the cell's light times
+// A pixel: water shows the back pane (REFLECTANCE.backWall) under its row's light times
 // `scatter`: the pane is a face lit from the side, like a rock's front face, and gets the
 // simulation's share for such a face, not the water's full downward light. Rock and sand show
 // their reflectance times the film's transmission squared (the light passes the film twice),
@@ -36,7 +42,7 @@
 // not change the pictures it is given.
 
 import { makeConverter, srgbByte } from "./colour.js";
-import { REFLECTANCE, GRAIN, BED_FILL_HALF_WIDTH, ROCK_TEXTURE, ROCK_PIT, ROCK_PIT_BELOW } from "./palette.js";
+import { REFLECTANCE, GRAIN, ROCK_TEXTURE, ROCK_PIT, ROCK_PIT_BELOW } from "./palette.js";
 
 const WATER = 0;
 const ROCK = 1;
@@ -114,7 +120,7 @@ export class Scene {
     this.height = 2 * hello.height;
     this.bands = hello.band_centres_nm.length;
     this.kinds = Uint8Array.from(hello.kinds);
-    this.reach = hello.scatter_reach;
+    this.scatter = hello.scatter;
     this.converter = makeConverter(hello.band_centres_nm, hello.band_full_umol, options.adaptation);
     this.backPane = Float64Array.from(REFLECTANCE.backWall, (r) => r * hello.scatter);
     this.pixels = new Uint8ClampedArray(this.width * this.height * 4);
@@ -139,14 +145,8 @@ export class Scene {
     this.spectrum = new Float64Array(this.bands);
     this.reflectance = new Float64Array(this.bands);
     this.linear = new Float64Array(4);
-    // per column, while a row is drawn: the source cell of its dark sand (-1 none) and its row,
-    // and whether the column's cell in this row is lit
-    this.srcCell = new Int32Array(this.cellsWide);
-    this.srcRow = new Int32Array(this.cellsWide);
-    this.lit = new Uint8Array(this.cellsWide);
-    // exp(-d / scatter_reach) for d = 0 .. height
-    this.fade = new Float64Array(this.cellsHigh + 1);
-    for (let d = 0; d <= this.cellsHigh; d++) this.fade[d] = this.reach > 0 ? Math.exp(-d / this.reach) : 0;
+    // per row and band, the unshadowed light of the row (see the header)
+    this.rowLight = new Float32Array(this.cellsHigh * this.bands);
     this.seenLight = null;
     this.seenFilms = null;
   }
@@ -162,53 +162,39 @@ export class Scene {
     const spectrum = this.spectrum;
     const refl = this.reflectance;
     const lin = this.linear;
-    const srcCell = this.srcCell;
-    const srcRow = this.srcRow;
-    const lit = this.lit;
-    const fade = this.fade;
-    srcCell.fill(-1);
+    const rowLight = this.rowLight;
+    const scatter = this.scatter;
     for (let y = 0; y < this.cellsHigh; y++) {
-      // the sources of this row's dark sand, column by column
+      const row = y * nb;
+      let lit = false;
+      for (let b = 0; b < nb; b++) rowLight[row + b] = 0;
       for (let x = 0; x < cw; x++) {
         const c = y * cw + x;
-        let on = 0;
+        if (this.kinds[c] !== WATER) continue;
         for (let b = 0; b < nb; b++) {
-          if (light[c * nb + b] !== 0) {
-            on = 1;
-            break;
+          const v = light[c * nb + b];
+          if (v > rowLight[row + b]) {
+            rowLight[row + b] = v;
+            lit = true;
           }
         }
-        lit[x] = on;
-        if (on) {
-          srcCell[x] = c;
-          srcRow[x] = y;
-        } else if (this.kinds[c] !== SAND) {
-          srcCell[x] = -1;
-        }
       }
+      if (!lit && y > 0) for (let b = 0; b < nb; b++) rowLight[row + b] = rowLight[row - nb + b];
+    }
+    for (let y = 0; y < this.cellsHigh; y++) {
+      const row = y * nb;
       for (let x = 0; x < cw; x++) {
         const c = y * cw + x;
         const kind = this.kinds[c];
         // whether this cell gets any light at all
-        let any = lit[x] === 1;
-        if (kind === SAND && !lit[x]) {
-          // The picture-only fill: the mean over the window; columns without a source add
-          // nothing. What it gives is not simulated light: the lens and the inspector (later
-          // tasks) must read the light picture, never these pixels.
-          spectrum.fill(0);
-          const from = x - BED_FILL_HALF_WIDTH > 0 ? x - BED_FILL_HALF_WIDTH : 0;
-          const to = x + BED_FILL_HALF_WIDTH < cw - 1 ? x + BED_FILL_HALF_WIDTH : cw - 1;
-          for (let j = from; j <= to; j++) {
-            if (srcCell[j] < 0) continue;
-            any = true;
-            const f = fade[y - srcRow[j]];
-            const at = srcCell[j] * nb;
-            for (let b = 0; b < nb; b++) spectrum[b] += light[at + b] * f;
-          }
-          const n = to - from + 1;
-          for (let b = 0; b < nb; b++) spectrum[b] /= n;
-        } else {
-          for (let b = 0; b < nb; b++) spectrum[b] = light[c * nb + b];
+        let any = false;
+        for (let b = 0; b < nb; b++) {
+          const own = light[c * nb + b];
+          // Water: the back pane under the row's light (its reflectance holds the scatter
+          // share). Sand: a front face. Neither is simulated light.
+          const v = kind === WATER ? rowLight[row + b] : kind === SAND ? Math.max(own, scatter * rowLight[row + b]) : own;
+          spectrum[b] = v;
+          if (v !== 0) any = true;
         }
         if (!any) {
           lin[0] = lin[1] = lin[2] = 0;

@@ -52,9 +52,9 @@ export const XYZ_TO_SRGB = [
 //   evaluated at the band centres (0.25 + 0.20 (λ - 400) / 300).
 // - sand: carbonate sand, linear from 0.35 at 400 nm to 0.60 at 700 nm, at the band centres
 //   (0.35 + 0.25 (λ - 400) / 300).
-// - backWall: a black back pane, 0.03 in every band. The view draws it under the water
-//   cell's light times the light's `scatter` share (hello; 0.30 in the reference tank), as a
-//   face lit from the side (scene.js), so it shows at 0.009 of the water's light.
+// - backWall: a black back pane, 0.03 in every band. The view draws it under the unshadowed
+//   light of the cell's row times the light's `scatter` share (hello; 0.30 in the reference
+//   tank), as a face lit from the side (scene.js), so it shows at 0.009 of that light.
 export const REFLECTANCE = {
   rock: [
     0.2433, 0.2567, 0.27, 0.2833, 0.2967, 0.31, 0.3233, 0.3367,
@@ -129,11 +129,6 @@ export const ADAPTATION = 0.5;
 // has almost no response in that cone (a lamp of one narrow channel). Source: a display
 // choice, a guard only; the reef lamp's gains lie far below it.
 export const ADAPTATION_GAIN_CAP = 8;
-
-// Half width (cells) of the window over which the bed's picture-only fill is averaged
-// (scene.js): a dark sand cell takes the mean of the sources of the columns within this many
-// columns either side. Source: display choice: softens the column-by-column fill.
-export const BED_FILL_HALF_WIDTH = 8;
 
 // The cabinet's front below the tank: sRGB bytes R, G, B (0 to 255), a flat, almost black
 // neutral grey. With the room's black, the only colour on the page that is not computed from

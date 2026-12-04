@@ -110,8 +110,11 @@ async fn a_full_server_is_explained() {
 }
 
 /// The least mean brightness (0 to 255) of the tank as shown at the tank's noon. The whole
-/// tank measures 34.4 with the display constants of 2026-12-04 (back pane 0.03, adaptation
-/// 0.5, exposure 2.2); a window that shows only a part of the tank's length measures that part.
+/// tank measures about 35.8 with the display constants of 2026-12-04 (back pane 0.03,
+/// adaptation 0.5, exposure 2.2; the back pane seen through caves and the bed lit as a front
+/// face), taken as the mean of the 3440 × 1440 screenshot, which shows all but 4 art pixels
+/// of the tank's length; a window that shows only a part of the tank's length measures that
+/// part (38.6 on the 1920 × 1080 screenshot).
 const LEAST_AT_NOON: f64 = 30.0;
 
 /// The window the page is otherwise shown in: CSS pixels at a device pixel ratio.

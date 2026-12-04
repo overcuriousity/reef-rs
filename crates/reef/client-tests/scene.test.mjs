@@ -140,92 +140,73 @@ test("a_rock_cell_is_drawn_with_the_light_the_picture_gives_it", () => {
   assert.deepEqual(cellPixels(s, 0, 102), [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]]);
 });
 
-test("sand_below_the_bed_fades_with_depth", () => {
-  // the bed's top row lit alike in every column, the sand below it dark in the picture
-  const s = new Scene(hello());
-  const light = lightOf(0);
-  for (let x = 0; x < W; x++) setCell(light, x, 170, 200);
-  s.update(light, clearFilms());
-  assertGrainOf(s, 0, 170, 200, REFLECTANCE.sand);
-  for (const d of [1, 2, 5, 9]) {
-    for (let x = 0; x < W; x++) assertGrainOf(s, x, 170 + d, 200 * Math.exp(-d / REACH), REFLECTANCE.sand);
+// A tank 12 cells wide and 12 tall: open water in rows 0 to 7 except a rock block in columns
+// 2 to 6, rows 2 to 7, with a closed cave (water) at columns 3 to 5, rows 4 to 5; sand in rows
+// 8 to 11. The light picture: open water 200 in rows 0 to 3 and 160 below, the rock's top row
+// 180, the bed's surface 150 where water is above it; the cave, the rest of the rock and the
+// rest of the sand dark. No grain, so pixels can be compared.
+const CW = 12;
+const CH = 12;
+function caveTank(lit = true) {
+  const k = new Array(CW * CH).fill(0);
+  for (let y = 2; y < 8; y++) for (let x = 2; x < 7; x++) k[y * CW + x] = 1;
+  for (let y = 4; y < 6; y++) for (let x = 3; x < 6; x++) k[y * CW + x] = 0;
+  for (let y = 8; y < CH; y++) for (let x = 0; x < CW; x++) k[y * CW + x] = 2;
+  const h = hello({ width: CW, height: CH, kinds: k, cfg: { length_cells: CW, depth_m: 0.3, seed: 7 } });
+  const s = new Scene(h, { grain: 0, rockTexture: 0 });
+  const light = new Uint8Array(CW * CH * B);
+  const set = (x, y, v) => light.fill(v, (y * CW + x) * B, (y * CW + x + 1) * B);
+  if (lit) {
+    for (let y = 0; y < 8; y++) {
+      for (let x = 0; x < CW; x++) if (k[y * CW + x] === 0 && (x < 2 || x > 6 || y < 2)) set(x, y, y < 4 ? 200 : 160);
+    }
+    for (let x = 2; x < 7; x++) set(x, 2, 180);
+    for (let x = 0; x < CW; x++) if (x < 2 || x > 6) set(x, 8, 150);
   }
-  const mean = (x, y) => cellPixels(s, x, y).map(sum).reduce((a, v) => a + v) / 4;
-  assert.ok(mean(0, 171) > mean(0, 173) && mean(0, 173) > mean(0, 176) && mean(0, 176) > 0);
-});
-
-test("sand_under_rock_takes_the_rocks_light", () => {
-  // rock in rows 160 to 169 straight on the sand, its bottom row lit alike in every column
-  const k = kinds();
-  for (let y = 160; y < 170; y++) for (let x = 0; x < W; x++) k[y * W + x] = 1;
-  const slots = k.filter((v) => v !== 0).length;
-  const s = new Scene(hello({ kinds: k }));
-  const light = lightOf(0);
-  for (let x = 0; x < W; x++) setCell(light, x, 169, 150);
-  s.update(light, new Uint8Array(slots * B).fill(255));
-  for (const d of [1, 2, 4]) {
-    for (let x = 0; x < W; x++) assertGrainOf(s, x, 169 + d, 150 * Math.exp(-d / REACH), REFLECTANCE.sand);
-  }
-  // rock is never filled in
-  assert.deepEqual(cellPixels(s, 0, 160), [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]]);
-});
-
-// A tank 40 cells wide and 12 tall for the bed's fill: rock in rows 0 to 5 (row 5 is what
-// lights the bed; `water` lists columns where row 5 is water instead), dark sand in rows 6
-// to 11. `row5` gives row 5's light per column. No grain, so light levels can be compared.
-const WIDE = 40;
-function wideBed(row5, water = []) {
-  const k = new Array(WIDE * 12).fill(1);
-  for (let x = 0; x < WIDE; x++) for (let y = 6; y < 12; y++) k[y * WIDE + x] = 2;
-  for (const x of water) k[5 * WIDE + x] = 0;
-  const h = hello({ width: WIDE, height: 12, kinds: k, cfg: { length_cells: WIDE, depth_m: 0.3, seed: 7 } });
-  const s = new Scene(h, { grain: 0 });
-  const light = new Uint8Array(WIDE * 12 * B);
-  for (let x = 0; x < WIDE; x++) light.fill(row5(x), (5 * WIDE + x) * B, (5 * WIDE + x + 1) * B);
   s.update(light, new Uint8Array(k.filter((v) => v !== 0).length * B).fill(255));
   return s;
 }
-// The linear blue of cell (x, y) of a scene without grain (decoded from its byte).
-function blueAt(s, x, y) {
-  const v = s.pixels[((2 * y) * s.width + 2 * x) * 4 + 2] / 255;
-  return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-}
-function sandBlue(level) {
+// What the converter gives `reflectance` under `level` in every band, as bytes.
+function pixelOf(level, reflectance) {
   const lin = new Float64Array(4);
-  makeConverter(BAND_NM, FULL).shown(new Array(B).fill(level), REFLECTANCE.sand, lin, 0);
-  return lin[2];
+  makeConverter(BAND_NM, FULL).shown(new Array(B).fill(level), reflectance, lin, 0);
+  return [srgbByte(lin[0]), srgbByte(lin[1]), srgbByte(lin[2])];
 }
 
-test("the_bed_under_a_step_in_the_light_has_no_jump_above_an_eighth_of_the_step", () => {
-  const s = wideBed((x) => (x < WIDE / 2 ? 120 : 60));
-  const y = 8; // three cells below the lit rock
-  const f = Math.exp(-3 / REACH);
-  const step = sandBlue(120 * f) - sandBlue(60 * f);
-  // one byte of the transfer curve, at these levels, in linear terms
-  const byte = 0.004;
-  for (let x = 1; x < WIDE; x++) {
-    const jump = Math.abs(blueAt(s, x, y) - blueAt(s, x - 1, y));
-    assert.ok(jump <= step / 8 + byte, `columns ${x - 1} and ${x}: ${jump} against a step of ${step}`);
+test("water_in_a_closed_cave_shows_the_back_pane_like_open_water_of_its_row", () => {
+  const s = caveTank();
+  const back = pixelOf(160, REFLECTANCE.backWall.map((r) => r * SCATTER));
+  assert.ok(sum(back) > 0);
+  for (const y of [4, 5]) {
+    assert.deepEqual(cellPixels(s, 4, y), cellPixels(s, 10, y));
+    assert.deepEqual(cellPixels(s, 4, y)[0], back);
   }
-  // far from the step, the bed has the light of the rock above it
-  assert.ok(Math.abs(blueAt(s, 0, y) - sandBlue(120 * f)) <= byte);
-  assert.ok(Math.abs(blueAt(s, WIDE - 1, y) - sandBlue(60 * f)) <= byte);
+  // rock the picture leaves dark stays dark
+  assert.deepEqual(cellPixels(s, 4, 6), [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]]);
 });
 
-test("a_bed_under_a_dark_cave_is_dimmer_than_its_lit_neighbours_but_not_black", () => {
-  const cave = [16, 17, 18, 19, 20, 21, 22, 23];
-  const s = wideBed((x) => (cave.includes(x) ? 0 : 150), cave);
-  const y = 7;
-  assert.ok(blueAt(s, 20, y) > 0);
-  assert.ok(blueAt(s, 20, y) < blueAt(s, 14, y), `${blueAt(s, 20, y)} against ${blueAt(s, 14, y)}`);
-  assert.ok(blueAt(s, 14, y) < blueAt(s, 4, y));
+test("dark_sand_under_rock_is_lit_like_dark_sand_under_open_water", () => {
+  const s = caveTank();
+  // the front share of the last row with lit water (row 7: 160), with no fall-off downward
+  const front = pixelOf(160 * SCATTER, REFLECTANCE.sand);
+  assert.ok(sum(front) > 0);
+  for (const y of [9, 10, 11]) {
+    for (let x = 0; x < CW; x++) assert.deepEqual(cellPixels(s, x, y)[0], front, `cell (${x}, ${y})`);
+  }
+  // the bed's top row under the rock: dark in the picture, lit the same
+  assert.deepEqual(cellPixels(s, 4, 8)[0], front);
 });
 
-test("an_all_dark_neighbourhood_stays_black", () => {
-  const s = wideBed((x) => (x === 0 ? 150 : 0));
-  for (let y = 6; y < 12; y++) {
-    assert.ok(blueAt(s, 3, y) > 0, `row ${y}`);
-    for (let x = 9; x < WIDE; x++) assert.equal(blueAt(s, x, y), 0, `column ${x} row ${y}`);
+test("lit_sand_at_the_beds_surface_keeps_its_own_light", () => {
+  const s = caveTank();
+  assert.deepEqual(cellPixels(s, 0, 8)[0], pixelOf(150, REFLECTANCE.sand));
+  assert.ok(sum(cellPixels(s, 0, 8)[0]) > sum(cellPixels(s, 4, 8)[0]));
+});
+
+test("a_tank_with_a_cave_and_no_light_is_all_black", () => {
+  const s = caveTank(false);
+  for (let i = 0; i < s.pixels.length; i += 4) {
+    assert.deepEqual([s.pixels[i], s.pixels[i + 1], s.pixels[i + 2], s.pixels[i + 3]], [0, 0, 0, 255]);
   }
 });
 
