@@ -470,8 +470,8 @@ design round of that patch:
 
 - where the weather comes from: live observations fetched for the place (the
   server then needs outbound network access, which it does not have today), or
-  weather generated from the place's climate; 
-- how it stays reproducible: section 7 demands that the same seed and the same
+  weather generated from the place's climate;
+- how it stays reproducible: section 3 demands that the same seed and the same
   inputs give the same world, so fetched weather must be recorded in the log as
   an input like a key-holder command;
 - whether the lamp gets channels that can make a warm sunrise and sunset (the
