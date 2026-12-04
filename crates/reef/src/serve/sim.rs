@@ -685,8 +685,9 @@ impl<C: WallClock> Sim<C> {
                 }
             }
         }
+        // flushed, and synced to disk with the live file: never on the step path
         if let Some(log) = self.log.as_mut()
-            && let Err(e) = log.flush()
+            && let Err(e) = log.sync()
         {
             failure.get_or_insert(format!("writing the log failed: {e}"));
         }

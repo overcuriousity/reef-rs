@@ -4,8 +4,9 @@
 everything it needs in one data directory. It listens on loopback by default and does no
 encryption: put a web server in front of it (below).
 
-Commands here were run on a Linux container with the paths and names shown. Where a step could
-not be run there, the text says "not run:" and why.
+Every command here was run once on a Linux container. After each block the notes say how:
+"run as shown" (the exact command), "run in this form" (the same command with other paths or
+names, given there), or "not run:" and why.
 
 ## Install
 
@@ -24,29 +25,88 @@ install -d -m 750 -o reef -g reef /var/lib/reef
 install -d -m 755 -o root -g root /etc/reef
 ```
 
+Run: the build in this form (`cargo build --release -p reef -j 2`); the `install` lines in
+this form with a scratch directory in place of `/usr/local/bin`, `/var/lib` and `/etc`, and the
+existing account `nobody`/group `nogroup` in place of `reef`; `useradd` in this form, with
+`--prefix DIR` on copies of the system's account files, so the container got no new account.
+In this document's runs `nobody` stands in for `reef` throughout.
+
 ## The data directory
 
 Everything the tank is lives in the directory given with `--data`:
 
-- `world.reef`, the live file, saved every `--save-every-s` seconds and when the server stops;
+- `world.reef`, the live file, saved every `--save-every-s` seconds, after every accepted
+  command and rollback, and when the server stops;
 - `copies/day-NNNNNN.reef`, one copy at the start of each tank day (`--keep-copies` of them,
-  30 by default), which are what a rollback goes back to;
-- `log/`, the measurement log that `/api/history` reads;
-- `server.json`, a small marker the server keeps for itself.
+  30 by default), which are what a rollback goes back to. **No copy exists until the tank first
+  crosses a day boundary** (tank midnight, or the end of each day of a fast forward): until then
+  a rollback has nothing to go back to and a lost live file cannot be replaced;
+- `copies/abandoned/`, the copies of the days after the day of the last rollback (see "Rolling
+  back"); never listed and never used by the server;
+- `log/`, the measurement log, one file per tank day, that `/api/history` reads;
+- `server.json`, a small marker that says the equipment was set for live running (automatic
+  water changes and feeder meal times off) once; without it the next start does that again.
 
-If the live file is missing or cannot be read, the server starts from the newest daily copy
-instead and says so on standard error (`reef: live file unusable (...); loaded the copy of day
-N`); the same note is the first line of that start in the log.
+If the live file is missing, damaged, or holds a world the simulation cannot run on, the
+server starts from the newest loadable daily copy instead and says so on standard error
+(`reef: live file unusable (...); loaded the copy of day N`); the same note is the first line
+of that start in the log. A live file of another file format is refused instead, so that it is
+not replaced by an older copy: an older format names `reef migrate` (see "Moving to a new
+build").
+
+### The log grows
+
+The log is never pruned. A tank day writes 1440 chemistry rows, 144 strain rows and 24
+inventory rows: about 1.2 MB a day with 8 strains (the reference tank's days 19 to 21), and
+about 120 bytes more per strain in each strain row, so about 4.7 MB a day with 200 strains.
+That is 0.4 to 1.7 GB a year, plus a little for events and notes.
+
+What is safe to delete: whole day files `log/measurements-day-NNNNNN.jsonl` of days you no
+longer want to chart; `/api/history` then answers those days with no points. Do not delete
+the file of the current tank day (`step / 8640`, shown at start) while the server runs, and do
+not edit files: the server appends, and the history reads them in the order written. Better
+still, move old day files to an archive instead of deleting them: they are the record of what
+the tank did.
 
 ## First start
 
-The first start gives a world file with `--world`, into a data directory that holds no tank. Any
-tank made with `reef new` or finished by `reef run` will do. This one makes a small tank to try
-things on; use your own world file for the real one:
+The first start gives a world file with `--world`, into a data directory that holds no tank.
+This makes a small tank to try things on; use your own world file for the real one:
 
 ```sh
 reef new --seed 3 --length-cells 150 --depth-m 0.3 --out small.reef
 ```
+
+Run as shown.
+
+The tank's clock decides what happens at the start, by how far the tank's time (the time of
+its current step) is from real time:
+
+- **Behind** (a tank made with `reef new` a while ago, or a data directory that was stopped):
+  up to `--catch-up-hours` (48) behind, it is caught up step by step. Further behind, its clock
+  moves on by whole days and the rest, less than a day, is caught up. The time of day of the
+  tank never jumps.
+- **At most 10 minutes ahead**: it waits for real time to reach it.
+- **Further ahead**, as a tank finished by `reef run` usually is (`reef run` runs days in
+  minutes, and its clock goes on from the time the tank was made): the tank was run ahead
+  offline. Its clock moves back by whole days, so that it is behind by less than a day, and
+  that is caught up step by step. The tank therefore ages by up to one tank day at the start
+  (the reference tank, about three weeks ahead, was moved back 22 days on 2026-12-04 and
+  caught up 12.8 hours; the hours left depend on the time of day it is started at).
+
+When the clock moves, the server says so on standard error before it listens, for example
+
+```
+reef: the tank's clock is 21.47 days ahead of real time (it was run ahead offline); it is moved back 22 whole days and catches up the 12.8 hours left
+```
+
+(from a start of the reference tank, `worlds/reference-seed7-run-in-day22.reef`, into a
+scratch data directory), and the log has a note `... clock moved by -22 days`. A catch-up
+runs as fast as the machine steps: up to 8640 steps (a day) at the step time `reef bench
+WORLD --threads 2` reports, a few minutes for a small tank and up to about an hour for a
+large one at 400 ms a step. The page
+and the stream work meanwhile; frames say `behind_s` (the seconds still to catch up) and come
+at most twice a second, with new pictures at most every 5 s. Controls work meanwhile too.
 
 Start it by hand once, as the service's account, so that a mistake shows on the screen:
 
@@ -55,15 +115,16 @@ runuser -u reef -- /usr/local/bin/reef serve --data /var/lib/reef --world small.
     --key-file /etc/reef/key --listen 127.0.0.1:8080 --behind-proxy
 ```
 
-(The account must be able to read the world file.) The server prints one line to standard output
-once it is listening:
+Run in this form: as `nobody`, with a scratch data directory and key file readable by it.
+(The account must be able to read the world file.) The server prints one line to standard
+output once it is listening:
 
 ```
 listening on http://127.0.0.1:8080, tank day 0, step 0, controls on
 ```
 
-`controls` is `off` when there is no `--key-file`. Other notes, such as the use of a daily copy,
-go to standard error as lines that begin `reef: `.
+`controls` is `off` when there is no `--key-file`. Other notes, such as a moved clock or the
+use of a daily copy, go to standard error as lines that begin `reef: `.
 
 `--world` is only for the first start. Given with a data directory that already holds a tank
 (a live file or any daily copy), the server refuses with an error and exit status 1, and
@@ -72,7 +133,10 @@ touches nothing. Without `--world` it refuses a data directory that holds no tan
 Stop it with Ctrl-C or SIGTERM. It then saves the tank and exits with status 0. If that last
 save fails it prints `reef: the exit save failed: ...` on standard error and exits with a
 non-zero status, which `Restart=on-failure` below treats as a failure; the last good copy on
-disk is then the one the next start uses.
+disk is then the one the next start uses. If the simulation itself stops (a fault in the
+program), the server does not go on serving a frozen tank: it prints `reef: the simulation
+stopped unexpectedly: ...` and exits with status 1, and systemd starts it again from the live
+file.
 
 From the second start on, leave `--world` out.
 
@@ -82,12 +146,16 @@ The key holder's controls (commands, fast forward, rollback, the list of copies)
 the server is started with `--key-file`. Without it every control request is answered 401 and
 everything else (the page, the stream, the public questions) works as usual.
 
-Make a key and keep it readable by the service's account alone:
+Make a key that the service can read but not change:
 
 ```sh
 (umask 077; head -c 32 /dev/urandom | base64 > /etc/reef/key)
-chown reef:reef /etc/reef/key
+chown root:reef /etc/reef/key
+chmod 640 /etc/reef/key
 ```
+
+Run in this form: in a scratch directory, with `root:nogroup`; `runuser -u nobody -- cat`
+then read the key and `runuser -u nobody -- sh -c 'echo x >> key'` was refused.
 
 The server wants at least 24 visible characters; this gives 44. A key file that cannot be read
 or is too short stops the start with an error, so that the server does not run with controls off
@@ -95,8 +163,26 @@ by mistake.
 
 The key is sent as `Authorization: Bearer KEY`. The right key always passes. A wrong or missing
 key is answered 401, and five wrong or missing ones within a minute close the controls to
-wrong keys for a while: further wrong keys are answered 429 (with `Retry-After`) and are not
-counted, while the right key still passes.
+wrong keys for a while: further wrong keys are answered 429 with `Retry-After` (the seconds
+until it opens) and are not counted, while the right key still passes.
+
+The control routes (`/api/command`, `/api/fast-forward`, `/api/rollback`, `/api/copies`) are
+reachable through the proxy like the public ones; the key is what protects them. To allow them
+only from some addresses as well, add this to the nginx site below, before `location /` (Caddy:
+see "TLS in front: Caddy"):
+
+```nginx
+location ~ ^/api/(command|fast-forward|rollback|copies)$ {
+    allow 192.0.2.10;      # the key holder's address
+    deny all;
+    proxy_pass http://127.0.0.1:8080;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+```
+
+Run in this form: `nginx -t` on the site below with this block (ok), and through it
+`/api/copies` from an address not allowed was answered 403 while the public routes answered.
 
 ## `--behind-proxy`
 
@@ -111,6 +197,11 @@ nothing else forwards to it): otherwise anyone could put an address of their cho
 header. The proxy must append the client's address to the header and not replace it or leave it
 alone: Caddy's `reverse_proxy` does this by default; nginx needs
 `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`, which the example below has.
+
+With two proxies in a row (a CDN or a load balancer in front of nginx), the last entry is the
+address of the first proxy, not of the viewer: every viewer behind it shares one allowance of
+questions. The viewer cap (`--max-viewers`) and the server-wide limits on questions are shared
+by everyone in any case.
 
 ## systemd
 
@@ -129,13 +220,26 @@ Restart=on-failure
 RestartSec=5
 KillSignal=SIGTERM
 TimeoutStopSec=120
+# one file descriptor per viewer, plus the data files; raise with --max-viewers
+LimitNOFILE=4096
+# hardening: the service writes its data directory and nothing else
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/reef
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+UMask=0077
+CapabilityBoundingSet=
 
 [Install]
 WantedBy=multi-user.target
 ```
 
 `SIGTERM` makes the server save before it exits, and `TimeoutStopSec=120` leaves it time to do
-so before systemd gives up on it. Leave `--key-file` out to run with the controls off.
+so before systemd gives up on it. `LimitNOFILE`: each viewer holds one connection; 4096 leaves
+room for well over the default 300 viewers. Leave `--key-file` out to run with the controls off.
 
 ```sh
 systemd-analyze verify /etc/systemd/system/reef.service
@@ -143,9 +247,10 @@ systemctl daemon-reload
 systemctl enable --now reef
 ```
 
-Run: `systemd-analyze verify` on this unit, which printed nothing and exited 0. Not run:
-`systemctl daemon-reload`, `systemctl enable --now reef`, and a stop through systemd, because
-the container the notes were written in has no systemd running; the commands are the standard
+Run: `systemd-analyze verify` in this form, on this unit written to a scratch directory with
+the binary, data and key paths in `ExecStart` and `ReadWritePaths` pointing at the scratch
+install: it printed nothing and exited 0. Not run: `systemctl daemon-reload`, `systemctl enable --now reef`, and a stop
+through systemd, because the container has no systemd running; the commands are the standard
 ones. The same start and SIGTERM stop were run by hand as in "First start".
 
 ## TLS in front: Caddy
@@ -163,11 +268,28 @@ reef.example.org {
 }
 ```
 
-Run: `caddy validate --config Caddyfile --adapter caddyfile` (valid), and a proxied page request,
-a proxied websocket upgrade to `/stream` (answered 101) and the per-client limit (the fifth
-question within a second answered 429) against a running `reef serve --behind-proxy`, with the
-same site plus `tls CERT KEY` of a self-signed certificate. Not run: obtaining a certificate
-automatically, which needs the name to be reachable from the internet.
+To allow the control routes only from some addresses as well (see "The key file"), put this
+inside the site block, before `reverse_proxy`:
+
+```
+	@controls {
+		path /api/command /api/fast-forward /api/rollback /api/copies
+		not remote_ip 192.0.2.10
+	}
+	respond @controls 403
+```
+
+Run in this form (Caddy 2.6): `caddy validate --config Caddyfile --adapter caddyfile` on this
+site with the `@controls` block (valid); and with the same site on a local port plus `tls CERT
+KEY` of a self-signed certificate, against a running `reef serve --behind-proxy`: a proxied page
+request (200), proxied websocket upgrades to `/stream` (101), the per-client limit (the fifth
+question within a second answered 429) and `/api/copies` answered 403. Not run: obtaining a
+certificate automatically, which needs the name to be reachable from the internet.
+
+Connections to the stream per address: the standard Caddy build has no per-client connection
+limit (that needs a plugin). The server's own cap, `--max-viewers`, still holds: a viewer above
+it is told the server is full. If one address taking many seats is a concern, use nginx's
+`limit_conn` (below).
 
 ## TLS in front: nginx
 
@@ -179,6 +301,9 @@ map $http_upgrade $connection_upgrade {
     default upgrade;
     ''      close;
 }
+
+# connections to the stream, counted per client address
+limit_conn_zone $binary_remote_addr zone=reef_stream:1m;
 
 server {
     listen 80;
@@ -192,6 +317,18 @@ server {
 
     ssl_certificate     /etc/ssl/reef/cert.pem;
     ssl_certificate_key /etc/ssl/reef/key.pem;
+
+    location = /stream {
+        limit_conn reef_stream 4;
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_read_timeout 120s;
+        proxy_send_timeout 120s;
+    }
 
     location / {
         proxy_pass http://127.0.0.1:8080;
@@ -207,13 +344,16 @@ server {
 ```
 
 The read timeout is above 60 s because nginx's default is 60 s, and a stream that is quiet for
-that long would be cut. Check it with `nginx -t` and load it with `nginx -s reload`.
+that long would be cut. `limit_conn reef_stream 4` lets one address hold at most four stream
+connections (a household with a few screens); a fifth is answered 503 by nginx. Check it with
+`nginx -t` and load it with `nginx -s reload`.
 
-Run: `nginx -t` (ok, with the distribution's default site removed, as it listens on an IPv6
-address this container lacks), a proxied page request, a proxied websocket upgrade to `/stream`
-(answered 101) and the per-client limit (the fifth question within a second answered 429)
-against a running `reef serve --behind-proxy`, with a self-signed certificate. Not run:
-`nginx -s reload`, and certbot.
+Run in this form (nginx 1.24): `nginx -t` on this file with local ports, a self-signed
+certificate in a scratch directory and a scratch main configuration (ok); then, through that
+nginx against a running `reef serve --behind-proxy`: four stream upgrades answered 101 and the
+fifth from the same address 503; a proxied page request (200); the per-client limit on
+questions (the fifth within a second answered 429); the plain-http server's 301. `nginx -s
+reload` with that main configuration (`-c`). Not run: certbot.
 
 ## What to back up
 
@@ -221,7 +361,8 @@ The data directory, all of it. Stop the server (or take the copy from a filesyst
 so that the live file is not caught half way through a save; the daily copies and the log are
 written the same way and a copy of the directory taken while the server runs is usable but
 may be a few minutes behind. To restore, put the directory back and start the server: it
-continues from the live file, or from the newest daily copy if that is unusable.
+continues from the live file, or from the newest daily copy if that is unusable. The tank is
+then behind real time by the time it was stopped, which the start rule catches up (above).
 
 ```sh
 systemctl stop reef
@@ -229,28 +370,45 @@ cp -a /var/lib/reef /var/backups/reef-$(date +%F)
 systemctl start reef
 ```
 
-Run: the `cp -a` of a data directory (with the server stopped by SIGTERM by hand). Not run: the
-`systemctl` lines, as above.
+Run in this form on a small tank: the `cp -a` of a scratch data directory, with the server
+stopped by SIGTERM by hand, and a start from the copy. Not run: the `systemctl` lines, as above.
 
 ## Rolling back
 
 The key holder can return the tank to the start of an earlier tank day, as long as a daily copy
-of it is kept. List the copies, then roll back to one of them:
+of it is kept. Keep the key off the command line (where `ps` would show it): put the header in
+a file only you can read, once, then list the copies and roll back to one of them:
 
 ```sh
-KEY=$(cat /etc/reef/key)
-curl -s -H "Authorization: Bearer $KEY" http://127.0.0.1:8080/api/copies
-curl -s -X POST -H "Authorization: Bearer $KEY" -d '{"day": 1}' http://127.0.0.1:8080/api/rollback
+(umask 077; printf 'Authorization: Bearer %s\n' "$(cat /etc/reef/key)" > ~/reef-auth.header)
+curl -s -H @"$HOME/reef-auth.header" http://127.0.0.1:8080/api/copies
+curl -s -X POST -H @"$HOME/reef-auth.header" -d '{"day": 1}' http://127.0.0.1:8080/api/rollback
 ```
 
-The first answers, for example, `[{"bytes":3633685,"day":1}]`; the second `{"step":8641}`, the
-step the tank is at now. Asking for a day that has no copy is answered 422 with the reason.
-The tank saves at once, so a restart does not bring the old tank back, and the time of day
-is tied to the clock again as at any start. Everything after that day is gone from the live
-file; the log keeps a note of the rollback.
+(`printf` is built into the shell, so the key is never a process argument either.) The first
+answers, for example, `[{"bytes":3633685,"day":1},{"bytes":3633684,"day":2}]`; the second
+`{"step":8650}`, the step the tank is at now (a copy is made when the tank crosses into its
+day, so its step can be a few steps past the day's first). Asking for a day that has no copy is answered 422 with the reason. The tank
+saves at once, so a restart does not bring the old tank back, and it is tied to the clock again
+as at any start: the time since the copy's day began is caught up. Everything after that day is
+gone from the live file; the log keeps a note of the rollback, and `/api/history` shows the
+timeline that holds.
 
-Run: both commands, on a small tank after one fast forward of a day made a copy of day 1
-(`curl -X POST -H "Authorization: Bearer $KEY" -d '{"days": 1}' .../api/fast-forward`).
+The copies of days after the day rolled back to are moved into `copies/abandoned/` (emptied
+first, so it holds the timeline of the last such rollback only). They are no longer listed,
+never rolled back to and never used when the live file is lost. To go back to one of them all
+the same, stop the server and move the file back into `copies/` by hand.
+
+Run in this form: these three commands with a scratch key and header file and port, on the
+small tank after a fast forward of two days made copies of days 1 and 2
+(`curl -X POST -H @"$HOME/reef-auth.header" -d '{"days": 2}' .../api/fast-forward`); the
+rollback to day 1 moved the copy of day 2 to `copies/abandoned/` and the list then held day 1
+only. A fast forward of 30 days was answered 422.
+
+A fast forward makes one copy per tank day run, and the oldest copies are pruned to
+`--keep-copies`. So that the copy of the day it starts from is still kept afterwards, a fast
+forward may be at most `--keep-copies` less one days (29 by default); a longer one is answered
+422 with the reason.
 
 To go back to a state older than the copies kept, or after the data directory itself is lost,
 restore a backup of the data directory (above).
@@ -262,7 +420,8 @@ restore a backup of the data directory (above).
 2. Stop the server and back up the data directory (above).
 3. If the format did not change, install the new binary over the old one
    (`install -m 755 target/release/reef /usr/local/bin/reef`) and start the service.
-4. If it changed, the new binary cannot read the old live file. Carry the tank over with
+4. If it changed, the new binary refuses the old live file and its copies (it names
+   `reef migrate`; the server never converts a file itself). Carry the tank over with
    `reef migrate`, which brings it to the current rules and format, runs it for `--settle-days`
    (14 by default) under them, and says whether it recovered. It writes to a new file and
    never changes its input:
@@ -273,19 +432,27 @@ restore a backup of the data directory (above).
 
    It prints readings before and after and then `saved FILE`. Exit status 0 means the tank
    settled; 2 means it is lost or still unsettled (the file is saved all the same, and you
-   decide whether to use it). Then start the new build on a new data directory from that file,
-   keeping the old one as the backup:
+   decide whether to use it). The settle days are not in the log, and the clock is moved back
+   by them, as after a fast forward, so the migrated tank stands at the tank time of the old
+   one. Then start the new build on a new data directory from that file, keeping the old one
+   as the backup, and carry over the log and the marker:
 
    ```sh
    mv /var/lib/reef /var/lib/reef.old
    install -d -m 750 -o reef -g reef /var/lib/reef
+   cp -a /var/lib/reef.old/log /var/lib/reef.old/server.json /var/lib/reef/
    runuser -u reef -- /usr/local/bin/reef serve --data /var/lib/reef \
        --world /var/backups/migrated.reef --key-file /etc/reef/key --listen 127.0.0.1:8080
    ```
 
-   Stop it (Ctrl-C) once it prints its first line, then `systemctl start reef`. Daily copies
-   do not carry over: the new directory begins with the migrated tank.
+   The log keeps the history charts going; `server.json` keeps the server from setting the
+   equipment for live running a second time (which would turn off an automatic water change
+   the key holder turned on). Stop it (Ctrl-C) once it prints its first line, then
+   `systemctl start reef`. Daily copies do not carry over: the new directory has none until
+   the tank crosses its next day boundary.
 
-Run: `reef migrate` on a small tank (with `--settle-days 1`, which exited 2 as the small tank
-did not settle in a day) and the `serve --world` of its output into a fresh data directory. A
-migration between two real format versions was not run, because only one format exists so far.
+Run in this form on a small tank: `reef migrate` (with `--settle-days 1`, which exited 2 as the
+small tank did not settle in a day), the `mv`, `install -d` and `cp -a` with scratch
+directories, and the `serve --world` of its output into the new directory, which kept the old
+log and did not set the equipment again. A migration between two real format versions was not
+run, because only one format exists so far.

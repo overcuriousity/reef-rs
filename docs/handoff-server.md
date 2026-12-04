@@ -71,7 +71,7 @@ The plan was written before these; they are binding for the remaining tasks.
   get 429 while the throttle is closed (5 wrong within 60 s close it for 60 s). The plan's
   rule let any anonymous client lock the key holder out.
 - Inspector questions: at most 32 cell or strain questions wait for the simulation at once
-  and at most 4 history reads run at once (503 above), so viewers cannot fill the request
+  and at most 2 history reads run at once (503 above; 4 before the fix wave), so viewers cannot fill the request
   queue against the key holder. IPv6 clients are counted by their /64.
 - `reef migrate` settles under `maintenance::fast_forward_rules`: the feeder's meal times are
   cleared while it settles and put back; with `--keep-params` the water change comes from
@@ -102,13 +102,13 @@ For the final review to triage. The full list with commits is in
 - Store: a copy for a lower day than the existing ones is pruned at once; a failed prune
   is silent.
 - Core: `shift_clock` adds without an overflow check; `replace_params` does not validate.
-- Inspector: no cycle guard in the ancestor walk; history points rely on file order.
+- Inspector: history points rely on file order (rows above the current step are left out
+  and re-logged steps replace earlier ones since the fix wave).
 - Frames: per-frame cost in fast forward (sums over 200 strains times 20,000 slots);
   `hello` sends the cell kinds as a JSON array.
-- Simulation thread: the note for a stopped fast forward does not name the void step
-  range; no test stops a fast forward after a whole day; the log is flushed but never
-  synced to disk; rolling back to a copy made before the server adopted the tank brings
-  automatic water changes back.
+- Simulation thread: rolling back to a copy made before the server adopted the tank brings
+  automatic water changes back. (The void step range, the whole-day stop test and the log
+  sync were done in the fix wave.)
 - Migration: `load` goes through the upgrade chain, so the server would upgrade an old
   file silently once a first upgrade step exists. Decide then.
 

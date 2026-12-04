@@ -72,6 +72,18 @@ impl LogWriter {
         }
     }
 
+    /// Writes out anything still buffered and asks the system to put the open file on disk.
+    /// Slow: for the moments a program saves its state, never once per step.
+    pub fn sync(&mut self) -> std::io::Result<()> {
+        match self.current.as_mut() {
+            Some((_, out)) => {
+                out.flush()?;
+                out.get_ref().sync_data()
+            }
+            None => Ok(()),
+        }
+    }
+
     /// Records the world as it stands, and the events since the last call. Call once per
     /// step, before the step is taken.
     pub fn record(&mut self, world: &World, events: &[Event]) -> std::io::Result<()> {
@@ -170,6 +182,18 @@ mod tests {
         let w = small_world(1);
         log.record(&w, &[]).unwrap();
         log.flush().unwrap();
+        assert_eq!(of_kind(&rows(&dir, 0), "chem").len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sync_works_before_and_after_rows() {
+        let dir = temp_dir("log-sync");
+        let mut log = LogWriter::open(&dir).unwrap();
+        log.sync().unwrap();
+        let w = small_world(1);
+        log.record(&w, &[]).unwrap();
+        log.sync().unwrap();
         assert_eq!(of_kind(&rows(&dir, 0), "chem").len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
