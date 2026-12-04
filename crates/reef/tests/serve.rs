@@ -84,9 +84,23 @@ async fn the_page_is_served() {
     assert_eq!(r.status(), 200);
     assert!(r.headers()["content-type"].to_str().unwrap().starts_with("text/html"));
     assert_eq!(r.headers()["cache-control"], "no-cache");
-    assert!(r.text().await.unwrap().contains("stream"));
+    let page = r.text().await.unwrap();
+    assert!(page.contains("stream"));
+    // the diagnostic page reads protocol 2 and shows a rock cell's inside
+    assert!(page.contains("const PROTOCOL = 2;"), "the page checks for protocol 2");
+    assert!(page.contains("c.inside"), "the page shows the inside");
     let r = reqwest::get(format!("http://{}/no-such-file.js", server.addr)).await.unwrap();
     assert_eq!(r.status(), 404);
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hello_says_protocol_2() {
+    let server = start(TestOptions::default()).await;
+    let mut ws = connect(&server).await;
+    let hello = next_text(&mut ws).await;
+    assert_eq!(hello["t"], "hello");
+    assert_eq!(hello["protocol"], 2);
     server.shutdown().await;
 }
 
@@ -96,7 +110,7 @@ async fn a_viewer_gets_hello_then_full_state() {
     let mut ws = connect(&server).await;
     let hello = next_text(&mut ws).await;
     assert_eq!(hello["t"], "hello");
-    assert_eq!(hello["protocol"], 1);
+    assert_eq!(hello["protocol"], 2);
     assert_eq!(hello["max_viewers"], 7);
     let frame = next_text(&mut ws).await;
     assert_eq!(frame["t"], "frame");
@@ -779,6 +793,15 @@ async fn cells_are_answered_publicly() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["kind"], "water");
     assert!(body["light"].is_array());
+    assert!(body.get("inside").is_none());
+    // a rock cell: the surface, then its inside in the same form
+    let w = small_world();
+    let (rx, ry) = w.grid.slot_xy(w.grid.inside_pairs()[0].0 as usize);
+    let (status, body) = get(&server, &format!("/api/cell?x={rx}&y={ry}")).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["kind"], "rock");
+    assert!(body["pore"]["O2"].is_number() && body["strains"].is_array(), "{body}");
+    assert!(body["inside"]["pore"]["O2"].is_number() && body["inside"]["strains"].is_array(), "{body}");
     server.shutdown().await;
 }
 
@@ -1080,7 +1103,15 @@ async fn the_equipment_route_answers() {
     // the next frame carries the new offset
     server.clock.advance(10);
     wait_for_step(&server, 1).await;
-    assert_eq!(state(&server).await["utc_offset_minutes"], 60);
+    // `/api/state` is made by the fan-out from the frames channel, a moment after the frame
+    let deadline = Instant::now() + WAIT;
+    let mut now = state(&server).await;
+    while now["step"] != 1 {
+        assert!(Instant::now() < deadline, "the state stayed at step {}", now["step"]);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        now = state(&server).await;
+    }
+    assert_eq!(now["utc_offset_minutes"], 60);
     server.shutdown().await;
 }
 

@@ -54,7 +54,8 @@ pub fn answer(world: &World, q: &Question, fast_forward: bool) -> Result<Value, 
 }
 
 /// The densest living strains of each cell of a rectangle, clipped to the tank: `null` for
-/// water, else up to three `[id, mol_c]`, densest first (ties by id), as `cell` orders them.
+/// water, else up to three `[id, mol_c]`, densest first (ties by id), as `cell` orders them;
+/// for rock, those of its surface (`grid.slot` is the surface), never of its inside.
 /// The size is judged before the place: 0 or above `MAX_REGION` is a bad request; a corner
 /// outside the tank is not found.
 fn region(world: &World, x: usize, y: usize, w: usize, h: usize) -> Result<Value, InspectError> {
@@ -107,7 +108,21 @@ fn cell(world: &World, x: usize, y: usize) -> Result<Value, InspectError> {
             "par": LightField::par(light),
         }));
     };
-    let water_m3 = world.volumes().pore_water_m3[slot];
+    let vol = world.volumes();
+    let (pore, strains) = slot_readings(world, slot, vol.pore_water_m3[slot]);
+    let kind = if g.kind(x, y) == CellKind::Rock { "rock" } else { "sand" };
+    let mut v = json!({ "x": x, "y": y, "kind": kind, "pore": pore, "strains": strains });
+    // a rock cell: the keys above are its surface's; the inside follows in the same form
+    if let Some(inside) = g.inside_of(slot) {
+        let (pore, strains) = slot_readings(world, inside, vol.pore_water_m3[inside]);
+        v["inside"] = json!({ "pore": pore, "strains": strains });
+    }
+    Ok(v)
+}
+
+/// Concentrations of every field in a slot, mol per m³ of the slot's own `water_m3`, and its
+/// living strains, `{"id","mol_c"}` densest first (ties by id).
+fn slot_readings(world: &World, slot: usize, water_m3: f64) -> (Value, Value) {
     let mut pore = serde_json::Map::new();
     for f in Field::ALL {
         pore.insert(f.name().into(), json!(world.pore.f[f as usize][slot] / water_m3));
@@ -116,8 +131,7 @@ fn cell(world: &World, x: usize, y: usize) -> Result<Value, InspectError> {
         world.reg.strains.iter().map(|s| (s.id, s.pore_c[slot])).filter(|(_, c)| *c > 0.0).collect();
     strains.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
     let strains: Vec<Value> = strains.iter().map(|(id, c)| json!({ "id": id, "mol_c": c })).collect();
-    let kind = if g.kind(x, y) == CellKind::Rock { "rock" } else { "sand" };
-    Ok(json!({ "x": x, "y": y, "kind": kind, "pore": pore, "strains": strains }))
+    (Value::Object(pore), json!(strains))
 }
 
 fn strain(world: &World, id: u32) -> Result<Value, InspectError> {
@@ -274,6 +288,74 @@ mod tests {
         assert!(carbon.windows(2).all(|p| p[0] >= p[1]), "not densest first: {carbon:?}");
         assert!(carbon.iter().all(|c| *c > 0.0));
         assert!(list[0]["id"].is_u64());
+    }
+
+    /// Strain ids and carbon of a `strains` list.
+    fn listed(v: &Value) -> Vec<(u64, f64)> {
+        v.as_array().unwrap().iter().map(|s| (s["id"].as_u64().unwrap(), s["mol_c"].as_f64().unwrap())).collect()
+    }
+
+    #[test]
+    fn a_rock_cell_reports_surface_and_inside() {
+        let mut w = world(7);
+        let (surface, inside) = w.grid.inside_pairs()[0];
+        let (surface, inside) = (surface as usize, inside as usize);
+        let (x, y) = w.grid.slot_xy(surface);
+        assert_eq!(w.grid.kind(x, y), CellKind::Rock);
+        for s in &mut w.reg.strains {
+            s.pore_c[surface] = 0.0;
+            s.pore_c[inside] = 0.0;
+        }
+        let (a, b) = (w.reg.strains[0].id as u64, w.reg.strains[1].id as u64);
+        w.reg.strains[0].pore_c[surface] = 2e-9;
+        w.reg.strains[1].pore_c[surface] = 1e-9;
+        w.reg.strains[1].pore_c[inside] = 5e-9;
+        let vol = w.volumes();
+        // different amounts, so that a surface read as the inside would show
+        w.pore.f[Field::O2 as usize][surface] = 0.2 * vol.pore_water_m3[surface];
+        w.pore.f[Field::O2 as usize][inside] = 0.01 * vol.pore_water_m3[inside];
+        w.pore.f[Field::No3 as usize][inside] = 3e-3 * vol.pore_water_m3[inside];
+        let v = answer(&w, &Question::Cell { x, y }, false).unwrap();
+        assert_eq!(v["kind"], "rock");
+        // the surface, per m³ of the surface's own water, as before
+        assert!((v["pore"]["O2"].as_f64().unwrap() - 0.2).abs() < 1e-12, "{v}");
+        assert_eq!(listed(&v["strains"]), vec![(a, 2e-9), (b, 1e-9)]);
+        // the inside, per m³ of the inside's own water
+        let ins = &v["inside"];
+        assert!(ins.is_object(), "{v}");
+        for f in Field::ALL {
+            let want = w.pore.f[f as usize][inside] / vol.pore_water_m3[inside];
+            assert_eq!(ins["pore"][f.name()].as_f64().unwrap(), want, "{}", f.name());
+        }
+        assert!((ins["pore"]["O2"].as_f64().unwrap() - 0.01).abs() < 1e-12);
+        assert!((ins["pore"]["No3"].as_f64().unwrap() - 3e-3).abs() < 1e-12);
+        assert_eq!(listed(&ins["strains"]), vec![(b, 5e-9)]);
+        // sand and water have no inside
+        let (sx, sy) = first_cell(&w, CellKind::Sand, 0);
+        let sand = answer(&w, &Question::Cell { x: sx, y: sy }, false).unwrap();
+        assert_eq!(sand["kind"], "sand");
+        assert!(sand.get("inside").is_none(), "{sand}");
+        let water = answer(&w, &Question::Cell { x: 5, y: 0 }, false).unwrap();
+        assert!(water.get("inside").is_none(), "{water}");
+    }
+
+    #[test]
+    fn the_lens_shows_the_surface() {
+        let mut w = world(7);
+        let (surface, inside) = w.grid.inside_pairs()[0];
+        let (surface, inside) = (surface as usize, inside as usize);
+        let (x, y) = w.grid.slot_xy(surface);
+        for s in &mut w.reg.strains {
+            s.pore_c[surface] = 0.0;
+            s.pore_c[inside] = 0.0;
+        }
+        let id = w.reg.strains[2].id as u64;
+        w.reg.strains[2].pore_c[inside] = 1e-6;
+        let v = answer(&w, &region(x, y, 1, 1), false).unwrap();
+        assert_eq!(v["cells"], json!([[]]), "what lives inside the rock is not on the lens");
+        w.reg.strains[2].pore_c[surface] = 1e-9;
+        let v = answer(&w, &region(x, y, 1, 1), false).unwrap();
+        assert_eq!(v["cells"], json!([[[id, 1e-9]]]));
     }
 
     #[test]

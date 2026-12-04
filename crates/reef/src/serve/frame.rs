@@ -42,9 +42,11 @@ pub struct Frame {
     /// the order of `Hello::band_centres_nm`, then slot 1, and so on; slot `i` is the `i`-th
     /// cell of `Hello::kinds` that is not water (0), counted in row-major order.
     pub films: Option<Arc<Vec<u8>>>,
-    /// Photon flux per band, 255 = that band's value at the surface under full lamp; 0 inside
-    /// rock and sand. Cell-major: the 16 bands of cell 0, then cell 1, ...; cell `y * width + x`,
-    /// with `y` from the surface (0) down.
+    /// Photon flux per band, 255 = that band's value at the surface under full lamp. Water: the
+    /// light in the cell; rock: the light its surface receives (`World::surface_light`); sand:
+    /// the light its film receives (`LightField::at_slot`, 0 with no water beside or above).
+    /// Cell-major: the 16 bands of cell 0, then cell 1, ...; cell `y * width + x`, with `y` from
+    /// the surface (0) down.
     pub light: Option<Arc<Vec<u8>>>,
     pub storage_error: Option<String>,
     /// Whole seconds the tank is behind real time while it catches up in mode `Live`; 0 on
@@ -118,8 +120,8 @@ pub struct Hello {
     /// Photon flux per band at the water surface under the full lamp (all channels at level 1,
     /// caps not applied), µmol/m²/s: what a light byte of 255 stands for.
     pub band_full_umol: [f64; N_BANDS],
-    /// `params.light.scatter` and `scatter_reach`, as `LightField::at_slot` and the light field
-    /// use them for light that reaches around rock.
+    /// `params.light.scatter` and `scatter_reach`, as `LightField::at_slot`, the rock surfaces'
+    /// light and the light field use them for light that reaches around rock.
     pub scatter: f64,
     pub scatter_reach: f64,
     /// The tank's local time, minutes east of UTC, when the server started; the current one is
@@ -253,7 +255,8 @@ fn films(world: &World) -> Vec<u8> {
     let mut depth = vec![[0.0f64; N_BANDS]; n];
     for s in world.reg.strains.iter().filter(|s| s.pigment != Pigment::None) {
         let a = pigment_absorption(s.pigment, &world.params);
-        for (d, c) in depth.iter_mut().zip(&s.pore_c) {
+        // porous slots only: what lives inside the rock is not seen
+        for (d, c) in depth.iter_mut().zip(&s.pore_c[..n]) {
             if *c > 0.0 {
                 for b in 0..N_BANDS {
                     d[b] += a[b] as f64 * c;
@@ -269,15 +272,25 @@ fn full_lamp(world: &World) -> [f64; N_BANDS] {
     world.equip.lamp.output(&vec![1.0; world.equip.lamp.channels.len()])
 }
 
-/// Light in every cell, per band, relative to that band at the surface under the full lamp.
+/// Light in every cell, per band, relative to that band at the surface under the full lamp:
+/// for water the light field's own cell, for rock and sand the light its films receive
+/// (`World::surface_light`: a rock cell's surface, lit from the front and back water as well;
+/// sand as `LightField::at_slot`, none where no water touches it).
 fn light(world: &World) -> Vec<u8> {
     let full = full_lamp(world);
     let scale = full.map(|v| if v > 0.0 { 1.0 / v } else { 0.0 });
+    let surface = world.surface_light();
+    let grid = &world.grid;
+    let w = grid.w;
     world
         .light
         .cell
         .iter()
-        .flat_map(|c| std::array::from_fn::<u8, N_BANDS, _>(|b| to_byte(c[b] as f64 * scale[b])))
+        .enumerate()
+        .flat_map(|(cell, c)| {
+            let c = grid.slot(cell % w, cell / w).map_or(c, |slot| &surface[slot]);
+            std::array::from_fn::<u8, N_BANDS, _>(|b| to_byte(c[b] as f64 * scale[b]))
+        })
         .collect()
 }
 
@@ -309,7 +322,7 @@ pub fn hello(world: &World, max_viewers: usize) -> Hello {
 mod tests {
     use super::*;
     use reef_core::Params;
-    use reef_core::light::compute_light;
+    use reef_core::light::{compute_light, row_profile};
 
     fn world() -> World {
         World::create(WorldConfig { length_cells: 150, depth_m: 0.3, seed: 3 }, Params::default_params(), 0).unwrap()
@@ -326,14 +339,16 @@ mod tests {
         frames
     }
 
-    /// As `chain`, with the light field recomputed as the world's step does: every sixth step,
-    /// for the lamp at that step. Much faster than stepping.
+    /// As `chain`, with the light field and its row profile recomputed as the world's step does:
+    /// every sixth step, for the lamp at that step. Much faster than stepping.
     fn chain_lit(world: &mut World, steps: impl IntoIterator<Item = u64>) -> Vec<Frame> {
         let mut frames: Vec<Frame> = Vec::new();
         for s in steps {
             if s > 0 && (s - 1).is_multiple_of(6) {
                 let top = world.equip.lamp_output(world.clock.second_of_day(s - 1));
-                world.light = compute_light(&world.grid, &top, &world.conc_pool(), &world.params);
+                let conc = world.conc_pool();
+                world.light = compute_light(&world.grid, &top, &conc, &world.params);
+                world.light_profile = row_profile(world.grid.h, &top, &conc, &world.params);
             }
             world.step = s;
             let f = Frame::of(world, frames.last(), Mode::Live, Vec::new());
@@ -554,5 +569,102 @@ mod tests {
         assert_eq!(h.scatter, w.params.light.scatter);
         assert_eq!(h.scatter_reach, w.params.light.scatter_reach);
         assert_eq!(h.utc_offset_minutes, 90);
+    }
+
+    fn noon_world() -> World {
+        World::create(WorldConfig { length_cells: 150, depth_m: 0.3, seed: 3 }, Params::default_params(), 12 * 3600)
+            .unwrap()
+    }
+
+    /// The 16 light bytes of cell (x, y) in a light picture.
+    fn bytes_at(light: &[u8], w: &World, x: usize, y: usize) -> Vec<u8> {
+        let cell = y * w.grid.w + x;
+        light[cell * N_BANDS..(cell + 1) * N_BANDS].to_vec()
+    }
+
+    /// What the light picture should hold for these photon fluxes.
+    fn as_bytes(w: &World, flux: &[f32; N_BANDS]) -> Vec<u8> {
+        let full = full_lamp(w);
+        (0..N_BANDS).map(|b| if full[b] > 0.0 { to_byte(flux[b] as f64 / full[b]) } else { 0 }).collect()
+    }
+
+    fn kind_of(w: &World, slot: usize) -> reef_core::grid::CellKind {
+        let (x, y) = w.grid.slot_xy(slot);
+        w.grid.kind(x, y)
+    }
+
+    #[test]
+    fn rock_cells_carry_their_surface_light() {
+        use reef_core::grid::CellKind;
+        let w = noon_world();
+        let f = Frame::of(&w, None, Mode::Live, Vec::new());
+        let light = f.light.as_ref().unwrap();
+        let surface = w.surface_light();
+        let hidden: Vec<usize> = (0..w.grid.n_porous())
+            .filter(|&s| kind_of(&w, s) == CellKind::Rock && w.grid.water_faces(s) == 0)
+            .collect();
+        assert!(!hidden.is_empty(), "the small tank has rock with no water beside it");
+        for &s in &hidden {
+            let (x, y) = w.grid.slot_xy(s);
+            let px = bytes_at(light, &w, x, y);
+            assert!(px.iter().any(|b| *b > 0), "hidden rock at ({x}, {y}) is dark: {px:?}");
+            assert_eq!(px, as_bytes(&w, &surface[s]), "({x}, {y})");
+        }
+        // every rock cell, hidden or not, carries its surface's light
+        for s in (0..w.grid.n_porous()).filter(|&s| kind_of(&w, s) == CellKind::Rock) {
+            let (x, y) = w.grid.slot_xy(s);
+            assert_eq!(bytes_at(light, &w, x, y), as_bytes(&w, &surface[s]), "({x}, {y})");
+        }
+        // water is as before: the light field's own cells
+        let (x, y) = (5, 0);
+        assert!(w.grid.slot(x, y).is_none());
+        assert_eq!(bytes_at(light, &w, x, y), as_bytes(&w, &w.light.cell[y * w.grid.w + x]));
+    }
+
+    #[test]
+    fn deep_sand_is_dark_in_the_picture() {
+        use reef_core::grid::CellKind;
+        let w = noon_world();
+        let f = Frame::of(&w, None, Mode::Live, Vec::new());
+        let light = f.light.as_ref().unwrap();
+        let sand: Vec<usize> = (0..w.grid.n_porous()).filter(|&s| kind_of(&w, s) == CellKind::Sand).collect();
+        let (mut deep, mut bed) = (0, 0);
+        for &s in &sand {
+            let (x, y) = w.grid.slot_xy(s);
+            let px = bytes_at(light, &w, x, y);
+            let at_slot = w.light.at_slot(&w.grid, s, &w.params);
+            assert_eq!(px, as_bytes(&w, &at_slot), "sand at ({x}, {y}) carries at_slot");
+            if w.grid.water_faces(s) == 0 {
+                assert!(px.iter().all(|b| *b == 0), "deep sand at ({x}, {y}) is lit: {px:?}");
+                deep += 1;
+            } else if w.grid.open_above(s) && px.iter().any(|b| *b > 0) {
+                // the bed surface under lit water (some of it lies in the shadow of rock)
+                bed += 1;
+            }
+        }
+        assert!(deep > 0 && bed > 0, "deep sand {deep}, lit bed surface {bed}");
+    }
+
+    #[test]
+    fn films_are_one_per_porous_cell() {
+        let mut w = world();
+        for s in &mut w.reg.strains {
+            s.pore_c.iter_mut().for_each(|c| *c = 0.0);
+        }
+        let i = w.reg.strains.iter().position(|s| s.pigment != Pigment::None).unwrap();
+        let (surface, inside) = w.grid.inside_pairs()[0];
+        // a film so dense it would stop all light, but inside the rock: it is not seen
+        w.reg.strains[i].pore_c[inside as usize] = 1e3;
+        let f = Frame::of(&w, None, Mode::Live, Vec::new());
+        let films = f.films.as_ref().unwrap();
+        assert!(w.grid.n_slots() > w.grid.n_porous());
+        assert_eq!(films.len(), w.grid.n_porous() * N_BANDS);
+        assert!(films.iter().all(|b| *b == 255), "an inside's film shows");
+        // the same film on the surface shows on the surface's cell, slot `surface`
+        w.reg.strains[i].pore_c[surface as usize] = 1e3;
+        let f = Frame::of(&w, None, Mode::Live, Vec::new());
+        let films = f.films.as_ref().unwrap();
+        let s = surface as usize;
+        assert!(films[s * N_BANDS..(s + 1) * N_BANDS].iter().any(|b| *b < 255));
     }
 }

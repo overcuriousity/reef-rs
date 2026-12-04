@@ -1,15 +1,23 @@
-//! Where each group of strains lives: by depth into the rock and sand, and by light.
+//! Where each group of strains lives: on the rock's surface, in its inside, and in the sand by
+//! depth; and by light.
 //!
-//! Units and weights: concentrations are mol per m3 of pore water, a plain mean over the
-//! slots of a bin (every slot counts once, whatever its volume). Shares of a group are shares
-//! of its carbon (mol C). Depth is in cells.
+//! Places. Every slot is in exactly one of these: `"rock surface"` (the surface slot of a rock
+//! cell), `"rock inside"` (the inside slot of a rock cell), or `"sand D"` for a sand cell D cells
+//! from the nearest water (bins 0, 1, 2, 3-4, 5-9, 10+). `"rock inside behind films"` is a part
+//! of `"rock inside"`, counted again: the insides whose surface holds at least `FILM_C_M3` mol C
+//! of living strains (all strains together) per m3 of the cell's pore water (`crowd_m3` of the
+//! surface slot: the surface's and the inside's water together).
 //!
-//! Light is the light at the saved moment: the world's stored `LightField`, read through
-//! `LightField::at_slot`, and a slot counts as lit when any band is above 0 (moonlight
-//! counts). By construction of `at_slot` a slot can only be lit if water lies above it
-//! (depth 0) or beside or below it (a scattered share), so a slot at depth 1 or more is
-//! never lit. A world saved at night therefore has almost nothing lit; the result records the
-//! time of day and the lamp so that this can be read off.
+//! Units and weights: concentrations are mol per m3 of the slot's own pore water (a rock
+//! surface's or inside's share of the cell's water, as the simulation keeps them), a plain mean
+//! over the slots of a place (every slot counts once, whatever its volume). Shares of a group are
+//! shares of its carbon (mol C). Depth is in cells; an inside counts at the depth of its cell.
+//!
+//! Light is the light at the saved moment, as the films receive it: `World::surface_light`
+//! (a rock surface is lit from the front and back water as well; sand from water beside or above
+//! it). A slot counts as lit when any band is above 0 (moonlight counts). An inside is never lit,
+//! nor is sand with no water beside or above it. A world saved at night therefore has almost
+//! nothing lit; the result records the time of day and the lamp so that this can be read off.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -21,18 +29,41 @@ use reef_core::grid::{CellKind, Grid};
 use super::group_name;
 use serde::{Deserialize, Serialize};
 
-pub const DEPTH_BINS: [&str; 6] = ["0", "1", "2", "3-4", "5-9", "10+"];
+/// The places, in the order of `Strata::places` and `GroupRow::by_place`.
+pub const PLACES: [&str; 9] = [
+    "rock surface",
+    "rock inside",
+    "rock inside behind films",
+    "sand 0",
+    "sand 1",
+    "sand 2",
+    "sand 3-4",
+    "sand 5-9",
+    "sand 10+",
+];
+pub const ROCK_SURFACE: usize = 0;
+pub const ROCK_INSIDE: usize = 1;
+/// A part of `ROCK_INSIDE`, counted again.
+pub const BEHIND_FILMS: usize = 2;
+/// The first sand place; the sand places follow in depth order.
+pub const SAND: usize = 3;
+/// Living carbon on a rock surface, mol C per m3 of the cell's pore water, from which its inside
+/// counts as behind films.
+pub const FILM_C_M3: f64 = 20.0;
+/// Oxygen below which a slot counts as below 10% of saturation, mol/m3.
+pub const LOW_O2: f64 = 0.021;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Bin {
+pub struct Place {
+    pub place: String,
     pub slots: usize,
-    /// Share of the bin's slots that are sand.
-    pub sand_share: Option<f64>,
     pub mean_o2: Option<f64>,
     pub mean_no3: Option<f64>,
     pub mean_tan: Option<f64>,
-    /// Share of the bin's slots that receive any light at the saved moment (a fraction, 0 to 1).
+    /// Share of the place's slots that receive any light at the saved moment (a fraction, 0 to 1).
     pub lit_share: Option<f64>,
+    /// Share of the place's slots with O2 below `LOW_O2` (a fraction, 0 to 1).
+    pub below_10pct_o2: Option<f64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -40,7 +71,10 @@ pub struct GroupRow {
     pub group: String,
     pub carbon: f64,
     pub open_water_share: f64,
-    pub by_depth: Vec<f64>,
+    /// Share of the group's attached carbon in each place, in the order of `PLACES`. The shares
+    /// of all places but `"rock inside behind films"` sum to 1.
+    pub by_place: Vec<f64>,
+    /// Mean depth of the attached carbon, in cells; an inside counts at its cell's depth.
     pub mean_depth: Option<f64>,
     /// Share of the group's attached carbon (mol C) that sits on slots receiving any light at the
     /// saved moment (a fraction, 0 to 1); `None` if nothing is attached.
@@ -57,10 +91,10 @@ pub struct Strata {
     pub lamp_levels: Vec<f64>,
     /// Photon flux at the water surface between 400 and 700 nm at that moment.
     pub par_surface: f64,
-    /// Share of all porous slots that are sand; read `rock_vs_sand` against it.
+    /// Share of all slots (rock surfaces, rock insides and sand) that are sand; read
+    /// `rock_vs_sand` against it.
     pub sand_slot_share: f64,
-    pub depth_bins: Vec<String>,
-    pub bins: Vec<Bin>,
+    pub places: Vec<Place>,
     pub groups: Vec<GroupRow>,
     /// Per group, the share of its attached carbon on sand slots.
     pub rock_vs_sand: BTreeMap<String, Option<f64>>,
@@ -94,6 +128,7 @@ pub fn slot_depths(grid: &Grid) -> Vec<u32> {
     depth.iter().map(|d| if *d == u32::MAX { u32::MAX - 1 } else { *d }).collect()
 }
 
+/// The depth bin of a sand cell: 0, 1, 2, 3-4, 5-9, 10+.
 pub fn bin_of(depth: u32) -> usize {
     match depth {
         0 => 0,
@@ -105,26 +140,62 @@ pub fn bin_of(depth: u32) -> usize {
     }
 }
 
+/// The place of every slot (`n_slots` entries), never `BEHIND_FILMS`.
+pub fn slot_places(grid: &Grid, depths: &[u32]) -> Vec<usize> {
+    (0..grid.n_slots())
+        .map(|slot| {
+            let (x, y) = grid.cell_of(slot);
+            if grid.is_inside(slot) {
+                ROCK_INSIDE
+            } else if grid.kind(x, y) == CellKind::Rock {
+                ROCK_SURFACE
+            } else {
+                SAND + bin_of(depths[slot])
+            }
+        })
+        .collect()
+}
+
+/// Whether each slot is behind films (`n_slots` entries): an inside whose surface holds at least
+/// `FILM_C_M3` mol C of living strains per m3 of the cell's pore water.
+pub fn behind_films(world: &World) -> Vec<bool> {
+    let grid = &world.grid;
+    let vol = world.volumes();
+    let mut surface_c = vec![0.0f64; grid.n_porous()];
+    for strain in &world.reg.strains {
+        for (sum, c) in surface_c.iter_mut().zip(&strain.pore_c[..grid.n_porous()]) {
+            *sum += c;
+        }
+    }
+    (0..grid.n_slots())
+        .map(|slot| {
+            let surface = grid.surface_of(slot);
+            grid.is_inside(slot) && surface_c[surface] >= FILM_C_M3 * vol.crowd_m3[surface]
+        })
+        .collect()
+}
+
 fn mean(sum: f64, n: usize) -> Option<f64> {
     (n > 0).then(|| sum / n as f64)
 }
 
-/// Whether each slot receives any light at the saved moment (any band above 0).
+/// Whether each slot receives any light at the saved moment (any band above 0), from
+/// `World::surface_light`; `n_slots` entries, insides never lit.
 pub fn lit_slots(world: &World) -> Vec<bool> {
-    let grid = &world.grid;
-    (0..grid.n_porous()).map(|slot| world.light.at_slot(grid, slot, &world.params).iter().any(|v| *v > 0.0)).collect()
+    let mut lit: Vec<bool> = world.surface_light().iter().map(|v| v.iter().any(|b| *b > 0.0)).collect();
+    lit.resize(world.grid.n_slots(), false);
+    lit
 }
 
 pub fn measure(world: &World) -> Strata {
     let grid = &world.grid;
-    let n = grid.n_porous();
+    let n = grid.n_slots();
     let depths = slot_depths(grid);
+    let depth_of = |slot: usize| depths[grid.surface_of(slot)];
+    let places = slot_places(grid, &depths);
+    let behind = behind_films(world);
     let vol = world.volumes();
     let lit = lit_slots(world);
-    let is_sand = |slot: usize| {
-        let (x, y) = grid.slot_xy(slot);
-        grid.kind(x, y) == CellKind::Sand
-    };
     let second_of_day = world.clock.second_of_day(world.step);
     let lamp_levels: Vec<f64> = world
         .equip
@@ -136,27 +207,35 @@ pub fn measure(world: &World) -> Strata {
         .collect();
     let par_surface = world.equip.lamp_output(second_of_day)[1..].iter().sum::<f64>();
 
-    let mut count = [0usize; DEPTH_BINS.len()];
-    let mut lit_count = [0usize; DEPTH_BINS.len()];
-    let mut sand_count = [0usize; DEPTH_BINS.len()];
-    let mut sums = [[0.0f64; 3]; DEPTH_BINS.len()];
+    let mut count = [0usize; PLACES.len()];
+    let mut lit_count = [0usize; PLACES.len()];
+    let mut low_count = [0usize; PLACES.len()];
+    let mut sums = [[0.0f64; 3]; PLACES.len()];
     for slot in 0..n {
-        let b = bin_of(depths[slot]);
-        count[b] += 1;
-        lit_count[b] += lit[slot] as usize;
-        sand_count[b] += is_sand(slot) as usize;
-        for (i, f) in [Field::O2, Field::No3, Field::Tan].into_iter().enumerate() {
-            sums[b][i] += world.pore.f[f as usize][slot] / vol.pore_water_m3[slot];
+        let conc =
+            [Field::O2, Field::No3, Field::Tan].map(|f| world.pore.f[f as usize][slot] / vol.pore_water_m3[slot]);
+        let mut add = |p: usize| {
+            count[p] += 1;
+            lit_count[p] += lit[slot] as usize;
+            low_count[p] += (conc[0] < LOW_O2) as usize;
+            for i in 0..3 {
+                sums[p][i] += conc[i];
+            }
+        };
+        add(places[slot]);
+        if behind[slot] {
+            add(BEHIND_FILMS);
         }
     }
-    let bins = (0..DEPTH_BINS.len())
-        .map(|b| Bin {
-            slots: count[b],
-            sand_share: mean(sand_count[b] as f64, count[b]),
-            mean_o2: mean(sums[b][0], count[b]),
-            mean_no3: mean(sums[b][1], count[b]),
-            mean_tan: mean(sums[b][2], count[b]),
-            lit_share: mean(lit_count[b] as f64, count[b]),
+    let place_rows = (0..PLACES.len())
+        .map(|p| Place {
+            place: PLACES[p].to_string(),
+            slots: count[p],
+            mean_o2: mean(sums[p][0], count[p]),
+            mean_no3: mean(sums[p][1], count[p]),
+            mean_tan: mean(sums[p][2], count[p]),
+            lit_share: mean(lit_count[p] as f64, count[p]),
+            below_10pct_o2: mean(low_count[p] as f64, count[p]),
         })
         .collect();
 
@@ -164,7 +243,8 @@ pub fn measure(world: &World) -> Strata {
     struct Acc {
         carbon: f64,
         pool: f64,
-        by_bin: [f64; DEPTH_BINS.len()],
+        attached: f64,
+        by_place: [f64; PLACES.len()],
         depth_c: f64,
         lit_c: f64,
         sand_c: f64,
@@ -174,17 +254,20 @@ pub fn measure(world: &World) -> Strata {
         let a = acc.entry(group_name(strain.abilities)).or_default();
         a.carbon += strain.total_c();
         a.pool += strain.pool_c;
-        // porous slots only: carbon in rock insides counts in `carbon`, not in the depth table
-        for (slot, c) in strain.pore_c[..n].iter().enumerate() {
+        for (slot, c) in strain.pore_c.iter().enumerate() {
             if *c == 0.0 {
                 continue;
             }
-            a.by_bin[bin_of(depths[slot])] += c;
-            a.depth_c += c * depths[slot] as f64;
+            a.attached += c;
+            a.by_place[places[slot]] += c;
+            if behind[slot] {
+                a.by_place[BEHIND_FILMS] += c;
+            }
+            a.depth_c += c * depth_of(slot) as f64;
             if lit[slot] {
                 a.lit_c += c;
             }
-            if is_sand(slot) {
+            if places[slot] >= SAND {
                 a.sand_c += c;
             }
         }
@@ -192,28 +275,28 @@ pub fn measure(world: &World) -> Strata {
     let mut groups = Vec::new();
     let mut rock_vs_sand = BTreeMap::new();
     for (group, a) in acc.into_iter().filter(|(_, a)| a.carbon > 0.0) {
-        let attached: f64 = a.by_bin.iter().sum();
+        let attached = a.attached;
         let share = |v: f64| (attached > 0.0).then(|| v / attached);
         rock_vs_sand.insert(group.clone(), share(a.sand_c));
         groups.push(GroupRow {
             group,
             carbon: a.carbon,
             open_water_share: a.pool / a.carbon,
-            by_depth: a.by_bin.iter().map(|c| if attached > 0.0 { c / attached } else { 0.0 }).collect(),
+            by_place: a.by_place.iter().map(|c| share(*c).unwrap_or(0.0)).collect(),
             mean_depth: share(a.depth_c),
             lit_share: share(a.lit_c),
         });
     }
     groups.sort_by(|a, b| b.carbon.total_cmp(&a.carbon).then_with(|| a.group.cmp(&b.group)));
+    let sand_slots: usize = count[SAND..].iter().sum();
     Strata {
         step: world.step,
         tank_day: world.step as f64 / STEPS_PER_DAY as f64,
         second_of_day,
         lamp_levels,
         par_surface,
-        sand_slot_share: sand_count.iter().sum::<usize>() as f64 / n.max(1) as f64,
-        depth_bins: DEPTH_BINS.iter().map(|b| b.to_string()).collect(),
-        bins,
+        sand_slot_share: sand_slots as f64 / n.max(1) as f64,
+        places: place_rows,
         groups,
         rock_vs_sand,
     }
@@ -227,7 +310,10 @@ fn num(v: Option<f64>, digits: usize) -> String {
     v.map_or("-".to_string(), |v| format!("{v:.digits$}"))
 }
 
-/// The terminal table: the water in each depth bin, then one row per group.
+/// Short names of the places for the columns of the group table, in the order of `PLACES`.
+const PLACE_COLUMNS: [&str; 9] = ["surf", "in", "behind", "s0", "s1", "s2", "s3-4", "s5-9", "s10+"];
+
+/// The terminal table: the water in each place, then one row per group.
 pub fn table(s: &Strata) -> String {
     let mut out = format!("tank day {:.2} (step {})\n", s.tank_day, s.step);
     let levels: Vec<String> = s.lamp_levels.iter().map(|l| format!("{l:.2}")).collect();
@@ -240,16 +326,25 @@ pub fn table(s: &Strata) -> String {
         s.par_surface
     );
     out += &format!("sand is {} of all slots\n\n", pct(Some(s.sand_slot_share)));
-    out += "pore water, plain mean per slot, mol/m3 (lit = share of the bin's slots with any light; a slot at depth 1 or more can never be lit):\ndepth   slots   sand      O2     NO3      TAN   lit\n";
-    for (name, b) in s.depth_bins.iter().zip(&s.bins) {
+    out += &format!(
+        "pore water, plain mean per slot, mol/m3 of the slot's own water; lit = share of the place's slots with any light; \
+         low O2 = share below {LOW_O2} mol/m3 (10% of saturation); behind films = insides whose surface holds at least \
+         {FILM_C_M3} mol C per m3 of the cell's pore water (a part of \"rock inside\"); sand by cells from the water:\n"
+    );
+    out += &format!(
+        "{:<24} {:>6}  {:>6}  {:>6}  {:>7}  {:>7}  {:>7}\n",
+        "place", "slots", "O2", "NO3", "TAN", "lit", "low O2"
+    );
+    for p in &s.places {
         out += &format!(
-            "{name:<7} {:>5}  {:>4}  {:>6}  {:>6}  {:>7}  {:>4}\n",
-            b.slots,
-            pct(b.sand_share),
-            num(b.mean_o2, 4),
-            num(b.mean_no3, 4),
-            num(b.mean_tan, 5),
-            pct(b.lit_share)
+            "{:<24} {:>6}  {:>6}  {:>6}  {:>7}  {:>7}  {:>7}\n",
+            p.place,
+            p.slots,
+            num(p.mean_o2, 4),
+            num(p.mean_no3, 4),
+            num(p.mean_tan, 5),
+            pct(p.lit_share),
+            pct(p.below_10pct_o2)
         );
     }
     out.push('\n');
@@ -257,16 +352,17 @@ pub fn table(s: &Strata) -> String {
         out += "no strains in this tank\n";
         return out;
     }
-    out += "share of attached carbon by depth bin; water = share of the group's carbon in open water\n";
+    out += "share of attached carbon by place (surf = rock surface, in = rock inside, behind = the part of in behind films, \
+            sN = sand N cells from the water); water = share of the group's carbon in open water\n";
     out += &format!("{:<34} {:>9} {:>5} ", "group", "mol C", "water");
-    for name in &s.depth_bins {
-        out += &format!(" {name:>5}");
+    for name in PLACE_COLUMNS {
+        out += &format!(" {name:>6}");
     }
     out += "  mean depth   lit  sand\n";
     for g in &s.groups {
         out += &format!("{:<34} {:>9.3e} {:>5} ", g.group, g.carbon, pct(Some(g.open_water_share)));
-        for share in &g.by_depth {
-            out += &format!(" {:>5}", pct(Some(*share)));
+        for share in &g.by_place {
+            out += &format!(" {:>6}", pct(Some(*share)));
         }
         out += &format!(
             "  {:>10}  {:>4}  {:>4}\n",
@@ -286,6 +382,27 @@ mod tests {
     fn small_world() -> World {
         let cfg = WorldConfig { length_cells: 150, depth_m: 0.3, seed: 7 };
         World::create(cfg, Params::default_params(), 0).unwrap()
+    }
+
+    /// The small world with nothing living in its rock and sand: tests set the amounts themselves.
+    fn bare_world() -> World {
+        let mut world = small_world();
+        for strain in &mut world.reg.strains {
+            strain.pore_c.iter_mut().for_each(|c| *c = 0.0);
+            strain.pool_c = 0.0;
+        }
+        world
+    }
+
+    /// Puts `mol_c_m3` mol C per m3 of the cell's pore water of strain `i` on rock surface `surface`.
+    fn film(world: &mut World, i: usize, surface: usize, mol_c_m3: f64) {
+        let crowd = world.volumes().crowd_m3[surface];
+        world.reg.strains[i].pore_c[surface] = mol_c_m3 * crowd;
+    }
+
+    fn row<'a>(s: &'a Strata, world: &World, i: usize) -> &'a GroupRow {
+        let name = crate::experiment::group_name(world.reg.strains[i].abilities);
+        s.groups.iter().find(|g| g.group == name).unwrap()
     }
 
     #[test]
@@ -334,6 +451,113 @@ mod tests {
     fn bins_are_as_named() {
         let bins: Vec<usize> = [0, 1, 2, 3, 4, 5, 9, 10, 50].iter().map(|d| bin_of(*d)).collect();
         assert_eq!(bins, vec![0, 1, 2, 3, 3, 4, 4, 5, 5]);
+        let sand: Vec<&str> = bins.iter().map(|b| PLACES[SAND + b]).collect();
+        assert_eq!(
+            sand,
+            ["sand 0", "sand 1", "sand 2", "sand 3-4", "sand 3-4", "sand 5-9", "sand 5-9", "sand 10+", "sand 10+"]
+        );
+        assert_eq!(PLACES[ROCK_SURFACE], "rock surface");
+        assert_eq!(PLACES[ROCK_INSIDE], "rock inside");
+        assert_eq!(PLACES[BEHIND_FILMS], "rock inside behind films");
+    }
+
+    #[test]
+    fn places_cover_every_slot_once() {
+        let mut world = bare_world();
+        let pairs = world.grid.inside_pairs();
+        // one film above the line, one below it: only the first inside is behind films
+        film(&mut world, 0, pairs[0].0 as usize, 25.0);
+        film(&mut world, 0, pairs[1].0 as usize, 15.0);
+        let s = measure(&world);
+        let g = &world.grid;
+        let names: Vec<&str> = s.places.iter().map(|p| p.place.as_str()).collect();
+        assert_eq!(names, PLACES);
+        let total: usize = s.places.iter().map(|p| p.slots).sum();
+        assert_eq!(total - s.places[BEHIND_FILMS].slots, g.n_slots());
+        assert_eq!(s.places[ROCK_SURFACE].slots, g.n_inside());
+        assert_eq!(s.places[ROCK_INSIDE].slots, g.n_inside());
+        assert_eq!(s.places[BEHIND_FILMS].slots, 1);
+        let sand: usize = s.places[SAND..].iter().map(|p| p.slots).sum();
+        assert_eq!(sand, g.n_porous() - g.n_inside());
+        assert_eq!(s.sand_slot_share, sand as f64 / g.n_slots() as f64);
+        // the place of every slot, and the behind-films subset
+        let places = slot_places(g, &slot_depths(g));
+        let behind = behind_films(&world);
+        assert_eq!(places.len(), g.n_slots());
+        assert!(places.iter().all(|p| *p != BEHIND_FILMS));
+        assert_eq!(behind.iter().filter(|b| **b).count(), 1);
+        assert!(behind[pairs[0].1 as usize]);
+    }
+
+    #[test]
+    fn films_on_a_surface_count_against_the_cells_pore_water() {
+        let mut world = bare_world();
+        let (surface, inside) = world.grid.inside_pairs()[0];
+        let (surface, inside) = (surface as usize, inside as usize);
+        let vol = world.volumes();
+        // just at the line, from two strains together
+        let at_line = FILM_C_M3 * vol.crowd_m3[surface];
+        world.reg.strains[0].pore_c[surface] = 0.5 * at_line;
+        world.reg.strains[1].pore_c[surface] = 0.5 * at_line;
+        assert!(behind_films(&world)[inside]);
+        // per m3 of the surface's own water this would be five times as dense: not the measure
+        world.reg.strains[1].pore_c[surface] = 0.49 * at_line;
+        assert!(!behind_films(&world)[inside]);
+        assert!(vol.crowd_m3[surface] > vol.pore_water_m3[surface]);
+    }
+
+    #[test]
+    fn an_anoxic_inside_counts_below_ten_percent() {
+        let mut world = bare_world();
+        let vol = world.volumes();
+        let g = &world.grid;
+        for slot in 0..g.n_slots() {
+            world.pore.f[Field::O2 as usize][slot] = 0.2 * vol.pore_water_m3[slot];
+        }
+        let pairs = g.inside_pairs();
+        let (surface, inside) = (pairs[3].0 as usize, pairs[3].1 as usize);
+        let n_inside = g.n_inside();
+        // per m3 of the inside's own water: 0.02 is below 10% of saturation
+        world.pore.f[Field::O2 as usize][inside] = 0.02 * vol.pore_water_m3[inside];
+        film(&mut world, 0, surface, 30.0);
+        let s = measure(&world);
+        let ins = &s.places[ROCK_INSIDE];
+        assert_eq!(ins.below_10pct_o2, Some(1.0 / n_inside as f64));
+        let want = (0.2 * (n_inside - 1) as f64 + 0.02) / n_inside as f64;
+        assert!((ins.mean_o2.unwrap() - want).abs() < 1e-12, "{ins:?}");
+        let behind = &s.places[BEHIND_FILMS];
+        assert_eq!(behind.slots, 1);
+        assert_eq!(behind.below_10pct_o2, Some(1.0));
+        assert!((behind.mean_o2.unwrap() - 0.02).abs() < 1e-12);
+        assert_eq!(s.places[ROCK_SURFACE].below_10pct_o2, Some(0.0));
+        assert!(s.places[SAND..].iter().all(|p| p.below_10pct_o2.is_none_or(|v| v == 0.0)));
+        assert_eq!(ins.lit_share, Some(0.0), "an inside is never lit");
+    }
+
+    #[test]
+    fn a_group_placed_inside_has_its_share_there() {
+        let mut world = bare_world();
+        let (surface, inside) = world.grid.inside_pairs()[0];
+        let (surface, inside) = (surface as usize, inside as usize);
+        world.reg.strains[0].pore_c[surface] = 1e-9;
+        world.reg.strains[0].pore_c[inside] = 3e-9;
+        let s = measure(&world);
+        let r = row(&s, &world, 0);
+        assert!((r.carbon - 4e-9).abs() < 1e-21, "{r:?}");
+        assert!((r.by_place[ROCK_INSIDE] - 0.75).abs() < 1e-12, "{r:?}");
+        assert!((r.by_place[ROCK_SURFACE] - 0.25).abs() < 1e-12, "{r:?}");
+        assert_eq!(r.by_place[BEHIND_FILMS], 0.0, "a thin film does not make its inside behind films");
+        assert_eq!(s.rock_vs_sand[&r.group], Some(0.0));
+        let depth = slot_depths(&world.grid)[surface] as f64;
+        assert!((r.mean_depth.unwrap() - depth).abs() < 1e-12, "an inside counts at its cell's depth");
+        // a dense film of a strain of another group on the surface: the inside is behind films
+        let other = world.reg.strains.iter().position(|s| s.abilities != world.reg.strains[0].abilities).unwrap();
+        film(&mut world, other, surface, 25.0);
+        let s = measure(&world);
+        let r = row(&s, &world, 0);
+        assert!((r.by_place[BEHIND_FILMS] - 0.75).abs() < 1e-12, "{r:?}");
+        let sum: f64 = r.by_place.iter().enumerate().filter(|(p, _)| *p != BEHIND_FILMS).map(|(_, v)| v).sum();
+        assert!((sum - 1.0).abs() < 1e-12);
     }
 
     #[test]
@@ -346,8 +570,9 @@ mod tests {
         let mut checked = 0;
         for g in &s.groups {
             if g.mean_depth.is_some() {
-                let sum: f64 = g.by_depth.iter().sum();
+                let sum: f64 = g.by_place.iter().enumerate().filter(|(p, _)| *p != BEHIND_FILMS).map(|(_, v)| v).sum();
                 assert!((sum - 1.0).abs() < 1e-9, "{}: {sum}", g.group);
+                assert!(g.by_place[BEHIND_FILMS] <= g.by_place[ROCK_INSIDE] + 1e-12);
                 checked += 1;
             }
             assert!((0.0..=1.0).contains(&g.open_water_share));
@@ -357,37 +582,20 @@ mod tests {
 
     #[test]
     fn a_group_placed_deep_has_a_large_mean_depth() {
-        let mut world = small_world();
+        let mut world = bare_world();
         let depths = slot_depths(&world.grid);
         assert!(depths.iter().any(|d| *d >= 5), "the small tank has rock at least 5 cells deep");
+        let n_porous = world.grid.n_porous();
         let strain = &mut world.reg.strains[0];
-        strain.pool_c = 0.0;
-        for (slot, c) in strain.pore_c.iter_mut().enumerate().take(depths.len()) {
+        for (slot, c) in strain.pore_c.iter_mut().enumerate().take(n_porous) {
             *c = if depths[slot] >= 5 { 1e-9 } else { 0.0 };
         }
-        let name = crate::experiment::group_name(strain.abilities);
         let s = measure(&world);
-        let row = s.groups.iter().find(|g| g.group == name).unwrap();
-        assert!(row.mean_depth.unwrap() >= 5.0, "{row:?}");
-        assert!((row.by_depth[4] + row.by_depth[5] - 1.0).abs() < 1e-9);
-        assert_eq!(row.open_water_share, 0.0);
-    }
-
-    #[test]
-    fn biomass_in_a_rock_inside_is_left_out_of_the_depth_table() {
-        let mut world = small_world();
-        let (surface, inside) = world.grid.inside_pairs()[0];
-        let strain = &mut world.reg.strains[0];
-        strain.pool_c = 0.0;
-        strain.pore_c.iter_mut().for_each(|c| *c = 0.0);
-        strain.pore_c[surface as usize] = 1e-9;
-        strain.pore_c[inside as usize] = 3e-9;
-        let name = crate::experiment::group_name(strain.abilities);
-        let s = measure(&world);
-        let row = s.groups.iter().find(|g| g.group == name).unwrap();
-        assert!((row.carbon - 4e-9).abs() < 1e-21, "{row:?}");
-        assert!((row.by_depth.iter().sum::<f64>() - 1.0).abs() < 1e-9, "{row:?}");
-        assert_eq!(row.mean_depth, Some(slot_depths(&world.grid)[surface as usize] as f64));
+        let r = row(&s, &world, 0);
+        assert!(r.mean_depth.unwrap() >= 5.0, "{r:?}");
+        assert_eq!(r.open_water_share, 0.0);
+        let deep_sand = r.by_place[SAND + 4] + r.by_place[SAND + 5];
+        assert!((r.by_place[ROCK_SURFACE] + deep_sand - 1.0).abs() < 1e-9, "{r:?}");
     }
 
     #[test]
@@ -397,12 +605,14 @@ mod tests {
         let s = measure(&world);
         assert!(s.groups.is_empty());
         assert!(s.rock_vs_sand.is_empty());
-        assert_eq!(s.bins.len(), DEPTH_BINS.len());
+        assert_eq!(s.places.len(), PLACES.len());
+        assert_eq!(s.places[BEHIND_FILMS].slots, 0);
         let text = table(&s);
         assert!(text.contains("no strains"), "{text}");
     }
 
-    /// A tank in which every depth bin has slots: a solid block of rock 30 cells deep.
+    /// A tank in which every sand place has slots: a solid block of rock 30 cells deep on a sand
+    /// bed three cells thick.
     fn deep_world() -> World {
         let mut world = small_world();
         let (w, h) = (world.grid.w, world.grid.h);
@@ -413,7 +623,7 @@ mod tests {
             }
         }
         world.grid = Grid::new(w, h, kinds);
-        let n = world.grid.n_porous();
+        let n = world.grid.n_slots();
         world.pore = reef_core::fields::PoreFields::new(n);
         for strain in &mut world.reg.strains {
             strain.pore_c = vec![0.0; n];
@@ -422,40 +632,50 @@ mod tests {
         world
     }
 
+    /// The light, and the row profile with it, as the step computes them for the lamp at noon.
     fn lit_by_noon(world: &mut World) {
         let top = world.equip.lamp_output(12 * 3600);
-        world.light = reef_core::light::compute_light(&world.grid, &top, &world.conc_pool(), &world.params);
+        let conc = world.conc_pool();
+        world.light = reef_core::light::compute_light(&world.grid, &top, &conc, &world.params);
+        world.light_profile = reef_core::light::row_profile(world.grid.h, &top, &conc, &world.params);
     }
 
     #[test]
-    fn oxygen_is_averaged_per_bin() {
+    fn oxygen_is_averaged_per_place() {
         let mut world = deep_world();
         let depths = slot_depths(&world.grid);
         let vol = world.volumes();
-        for slot in 0..world.grid.n_porous() {
-            let conc = if depths[slot] >= 10 { 7.0 } else { depths[slot] as f64 };
+        let g = &world.grid;
+        for slot in 0..g.n_slots() {
+            let conc = if g.is_inside(slot) {
+                0.5
+            } else if g.inside_of(slot).is_some() {
+                0.25
+            } else if depths[slot] >= 10 {
+                7.0
+            } else {
+                depths[slot] as f64
+            };
             world.pore.f[Field::O2 as usize][slot] = conc * vol.pore_water_m3[slot];
         }
         let s = measure(&world);
-        for b in 0..DEPTH_BINS.len() {
-            assert!(s.bins[b].slots > 0, "bin {b} has slots");
-            let got = s.bins[b].mean_o2.unwrap();
-            let want = match b {
-                // depths 3 and 4 hold equal numbers of slots in a block: the mean is of 3 and 4
-                3 => {
-                    let in_bin: Vec<f64> = depths.iter().filter(|d| bin_of(**d) == 3).map(|d| *d as f64).collect();
-                    in_bin.iter().sum::<f64>() / in_bin.len() as f64
-                }
-                4 => {
-                    let in_bin: Vec<f64> = depths.iter().filter(|d| bin_of(**d) == 4).map(|d| *d as f64).collect();
-                    in_bin.iter().sum::<f64>() / in_bin.len() as f64
-                }
-                5 => 7.0,
-                _ => b as f64,
-            };
-            assert!((got - want).abs() < 1e-9, "bin {b}: {got} vs {want}");
+        let sand_depths: Vec<u32> =
+            (0..g.n_porous()).filter(|&s| g.inside_of(s).is_none()).map(|s| depths[s]).collect();
+        assert!((s.places[ROCK_SURFACE].mean_o2.unwrap() - 0.25).abs() < 1e-12);
+        assert!((s.places[ROCK_INSIDE].mean_o2.unwrap() - 0.5).abs() < 1e-12);
+        assert_eq!(s.places[BEHIND_FILMS].mean_o2, None, "no films, no insides behind them");
+        for b in 0..6 {
+            let p = &s.places[SAND + b];
+            assert!(p.slots > 0, "{} has slots", p.place);
+            let in_bin: Vec<f64> = sand_depths
+                .iter()
+                .filter(|d| bin_of(**d) == b)
+                .map(|d| if *d >= 10 { 7.0 } else { *d as f64 })
+                .collect();
+            assert_eq!(p.slots, in_bin.len());
+            let want = in_bin.iter().sum::<f64>() / in_bin.len() as f64;
+            assert!((p.mean_o2.unwrap() - want).abs() < 1e-9, "{}: {:?} vs {want}", p.place, p.mean_o2);
         }
-        assert_eq!(s.bins.iter().map(|b| b.slots).sum::<usize>(), world.grid.n_porous());
     }
 
     #[test]
@@ -463,38 +683,40 @@ mod tests {
         let mut world = deep_world();
         lit_by_noon(&mut world);
         let lit = lit_slots(&world);
-        let depths = slot_depths(&world.grid);
-        let sand = |slot: usize| {
-            let (x, y) = world.grid.slot_xy(slot);
-            world.grid.kind(x, y) == CellKind::Sand
-        };
-        let lit_slot = (0..lit.len()).find(|s| lit[*s] && !sand(*s)).expect("a lit rock slot");
-        let dark_rock = (0..lit.len()).find(|s| !lit[*s] && !sand(*s) && depths[*s] >= 3).expect("a dark rock slot");
-        let dark_sand = (0..lit.len()).find(|s| !lit[*s] && sand(*s)).expect("a dark sand slot");
+        let g = &world.grid;
+        assert_eq!(lit.len(), g.n_slots());
+        let rock_surface = |s: usize| g.inside_of(s).is_some();
+        let sand = |s: usize| !g.is_inside(s) && !rock_surface(s);
+        let lit_slot = (0..g.n_porous()).find(|s| rock_surface(*s) && g.water_faces(*s) == 0).expect("hidden rock");
+        assert!(lit[lit_slot], "a rock surface is lit from the front at noon");
+        let dark_inside = g.inside_of(lit_slot).unwrap();
+        let dark_sand = (0..g.n_porous()).find(|s| sand(*s) && !lit[*s]).expect("a dark sand slot");
         let strain = &mut world.reg.strains[0];
         strain.pore_c[lit_slot] = 1.0;
-        strain.pore_c[dark_rock] = 1.0;
+        strain.pore_c[dark_inside] = 1.0;
         strain.pore_c[dark_sand] = 2.0;
         strain.pool_c = 4.0;
         let name = crate::experiment::group_name(strain.abilities);
         let s = measure(&world);
-        let row = s.groups.iter().find(|g| g.group == name).unwrap();
-        assert_eq!(row.carbon, 8.0);
-        assert_eq!(row.open_water_share, 0.5);
-        assert_eq!(row.lit_share, Some(0.25));
+        let r = s.groups.iter().find(|g| g.group == name).unwrap();
+        assert_eq!(r.carbon, 8.0);
+        assert_eq!(r.open_water_share, 0.5);
+        assert_eq!(r.lit_share, Some(0.25));
         // lit share (1 of 4 attached) and sand share (2 of 4) differ, so a swap would fail
         assert_eq!(s.rock_vs_sand[&name], Some(0.5));
-        assert_eq!(
-            row.by_depth[bin_of(depths[dark_rock])],
-            0.25 + if bin_of(depths[dark_sand]) == bin_of(depths[dark_rock]) { 0.5 } else { 0.0 }
-        );
-        let sand_n = (0..lit.len()).filter(|s| sand(*s)).count();
-        assert_eq!(s.sand_slot_share, sand_n as f64 / lit.len() as f64);
-        // light at noon: slots at depth 1 or more are never lit
-        for b in 1..DEPTH_BINS.len() {
-            assert_eq!(s.bins[b].lit_share, Some(0.0), "bin {b}");
+        assert_eq!(r.by_place[ROCK_SURFACE], 0.25);
+        assert_eq!(r.by_place[ROCK_INSIDE], 0.25);
+        let depths = slot_depths(g);
+        assert_eq!(r.by_place[SAND + bin_of(depths[dark_sand])], 0.5);
+        let sand_n = (0..g.n_porous()).filter(|s| sand(*s)).count();
+        assert_eq!(s.sand_slot_share, sand_n as f64 / g.n_slots() as f64);
+        // light at noon: every rock surface is lit, no inside, sand only where water touches it
+        assert_eq!(s.places[ROCK_SURFACE].lit_share, Some(1.0));
+        assert_eq!(s.places[ROCK_INSIDE].lit_share, Some(0.0));
+        assert_eq!(s.places[SAND].lit_share, Some(1.0), "sand touching water is lit at noon in a block tank");
+        for b in 1..6 {
+            assert_eq!(s.places[SAND + b].lit_share, Some(0.0), "{}", s.places[SAND + b].place);
         }
-        assert_eq!(s.bins[0].lit_share, Some(1.0), "every slot touching water is lit at noon in a block tank");
         assert_eq!(s.second_of_day, 0, "the world is saved at step 0");
         assert_eq!(s.lamp_levels, vec![0.0; 4]);
     }
@@ -508,6 +730,18 @@ mod tests {
         assert_eq!(s.lamp_levels, vec![1.0; 4]);
         assert!(s.par_surface > 0.0);
         assert!(table(&s).contains("12:00:00"));
+    }
+
+    #[test]
+    fn the_table_has_a_row_per_place() {
+        let mut world = bare_world();
+        let surface = world.grid.inside_pairs()[0].0 as usize;
+        film(&mut world, 0, surface, 25.0);
+        let text = table(&measure(&world));
+        for p in PLACES {
+            assert!(text.lines().any(|l| l.starts_with(p)), "no row for {p}:\n{text}");
+        }
+        assert!(text.contains("behind"), "{text}");
     }
 
     #[test]

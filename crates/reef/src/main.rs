@@ -399,7 +399,12 @@ fn info(file: &Path) -> Result<(), String> {
         cfg.depth_m * 100.0,
         cfg.gross_litres()
     );
-    println!("          seed {}, {} rock and sand cells", cfg.seed, world.grid.n_porous());
+    println!(
+        "          seed {}, {} rock and sand cells, {} slots (a rock cell is a surface and an inside)",
+        cfg.seed,
+        world.grid.n_porous(),
+        world.grid.n_slots()
+    );
     println!("time      step {}, tank day {:.2}", world.step, world.step as f64 / STEPS_PER_DAY as f64);
     let c = world.conc_pool();
     println!(

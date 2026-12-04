@@ -1,8 +1,20 @@
 //! Frames as messages on the wire, the protocol version, and the HTTP API.
 //!
-//! Protocol 1. Fields and routes may be added under the same protocol number; the number
+//! Protocol 2. Fields and routes may be added under the same protocol number; the number
 //! rises when a field changes meaning or goes away; clients ignore fields they do not know.
 //! (Messages too may be added, and are ignored the same way.)
+//!
+//! What changed from protocol 1 (the rock now has a lit surface and a hidden inside: a rock
+//! cell is two slots in the simulation, a sand cell one):
+//! - The light picture: a rock cell carries the light its surface receives
+//!   (`World::surface_light`, lit from the water in front of and behind the rock as well as from
+//!   the water beside it), where it was 0; a sand cell carries the light its film receives
+//!   (`LightField::at_slot`; 0 for sand with no water beside or above it), where it was 0. Water
+//!   is unchanged.
+//! - `/api/cell` for a rock cell: `pore` and `strains` are the surface's (as before: the one slot
+//!   a rock cell had); the new object `inside` holds the inside's. Sand and water are unchanged.
+//! - `/api/lens` and the films picture: the rock surface's strains only, as before (one entry per
+//!   rock or sand cell); what lives in a rock's inside shows only in `/api/cell`'s `inside`.
 //!
 //! # The stream: `GET /stream` (websocket)
 //!
@@ -45,7 +57,7 @@
 //!
 //! # Hello
 //!
-//! - `protocol`: 1. A client that does not know the number must not go on.
+//! - `protocol`: 2. A client that does not know the number must not go on.
 //! - `cfg`: `{"length_cells":432,"depth_m":0.65,"seed":7}`; tank length in cells of 3 mm,
 //!   distance front to back glass in metres, and the seed the tank was made with.
 //! - `width` (= `cfg.length_cells`) and `height` (always 180): cells.
@@ -58,12 +70,14 @@
 //!   full lamp (every channel at level 1, caps not applied), in µmol photons/m²/s: what a
 //!   light byte of 255 stands for in that band. A lowered cap does not change this reference:
 //!   a capped lamp shows as light bytes below 255.
-//! - `scatter` and `scatter_reach`: the tank's light parameters of those names, with which
-//!   the view lights rock and sand as the simulation does: a porous cell with water directly
-//!   above gets that water's light, any other gets `scatter` times the mean light of the
-//!   water cells beside, above and below it, and none when no water cell touches it; water
-//!   in shadow gets `scatter × exp(-(d + 1) / scatter_reach)` of its row's mean lit light,
-//!   `d` cells from lit water.
+//! - `scatter` and `scatter_reach`: the tank's light parameters of those names, for reading
+//!   the light picture (which already carries the light of rock and sand; the view need not
+//!   compute it). A sand cell with water directly above gets that water's light, any other
+//!   gets `scatter` times the mean light of the water cells beside, above and below it, and
+//!   none when no water cell touches it. A rock surface gets, per band, the larger of that and
+//!   `scatter` times the light an unshaded column of open water has at the rock's row (the
+//!   water in front of and behind the rock). Water in shadow gets `scatter × exp(-(d + 1) / scatter_reach)` of its row's mean
+//!   lit light, `d` cells from lit water.
 //! - `utc_offset_minutes`: the tank's local time, minutes east of UTC, as it was when the
 //!   server started (hello does not change). The current offset is the frame's
 //!   `utc_offset_minutes`, which follows a later `SetUtcOffset`.
@@ -110,9 +124,14 @@
 //!   the newest frame. A rollback's event arrives one frame late, with the first frame after
 //!   the rolled-back tank's next step. The measurement log is the full record.
 //! - `films` / `light`: whether a picture of that kind follows (see above). Films:
-//!   transmission of the film per band, 255 = clear. Light: the photon flux per band, linear,
-//!   255 = that band's value at the surface under the full lamp (all channels at level 1),
-//!   0 inside rock and sand.
+//!   transmission of the film per band, 255 = clear, one entry per rock or sand cell: for rock,
+//!   the film on its surface (what lives in the inside is not in it). Light: the photon flux
+//!   per band, linear, 255 = that band's value at the surface under the full lamp (all
+//!   channels at level 1). Water: the light in the cell. Rock: the light the rock's surface
+//!   receives, from the water beside it and from the water in front of and behind it (a rock
+//!   cell with no water beside it in the slice is lit too). Sand: the light its film receives,
+//!   0 for sand with no water beside or above it (deep sand, sand against the glass). These
+//!   are the light the simulation's films grow by.
 //! - `storage_error`: `null`, or why the last save or log write failed; the tank runs on.
 //!
 //! Numbers that are not finite (NaN, infinity) arrive as `null`, here and in the HTTP API.
@@ -125,8 +144,15 @@
 //!   false: no pictures come with it.
 //! - `GET /api/cell?x=X&y=Y` (public): for water `{"x","y","kind":"water","light":[16],
 //!   "band_nm":[16],"par"}`, light in µmol photons/m²/s per band and `par` their sum from
-//!   400 nm; for rock and sand `{"x","y","kind":"rock"|"sand","pore":{FIELD: mol/m³ of pore
-//!   water},"strains":[{"id","mol_c"}]}`, densest first. 404 outside the tank, 400 when x or y
+//!   400 nm; for sand `{"x","y","kind":"sand","pore":{FIELD: mol/m³},"strains":[{"id",
+//!   "mol_c"}]}`: `pore` the concentration of every field (dissolved and particulate) in mol
+//!   per m³ of the cell's pore water, `strains` the living strains there with `mol_c` their
+//!   carbon in the cell's pore space in mol C, densest first (ties by id). For rock the same
+//!   keys hold the rock's SURFACE: `pore` in mol per m³ of the surface's own water (its share
+//!   of the cell's pore water), `strains` the carbon on the surface; and `"inside":{"pore",
+//!   "strains"}` holds the rock's inside in the same form, `pore` in mol per m³ of the inside's
+//!   own water (the rest of the cell's pore water), `strains` the carbon in the inside, mol C,
+//!   densest first. Sand and water have no `inside` key. 404 outside the tank, 400 when x or y
 //!   is missing or not a whole number.
 //! - `GET /api/strain/{id}` (public): `{"id","parent","born_step","abilities":[names],
 //!   "pigment","descent":[{"id","born_step","abilities"}],"total_c","pool_c",
@@ -139,8 +165,9 @@
 //!   (X, Y), for the lens. W and H are 1 to 48; the rectangle is clipped to the tank.
 //!   `{"x","y","w","h","cells":[...]}` gives the rectangle as clipped and one entry per cell
 //!   of it, row-major: `null` for water, otherwise `[[strain_id, mol_c], ...]`, the three
-//!   densest living strains of that rock or sand cell, `mol_c` in mol C in the cell's pore
-//!   space (as `strains` in `/api/cell`), densest first, an empty list where nothing lives.
+//!   densest living strains of that sand cell or rock surface, `mol_c` in mol C (as `strains`
+//!   in `/api/cell`; for rock the surface's, not the inside's), densest first, an empty list
+//!   where nothing lives.
 //!   404 when (X, Y) is outside the tank, 400 when W or H is 0 or above 48, or a number is
 //!   missing or not a whole number.
 //! - `GET /api/equipment` (public): the settings the controls change, as the tank holds them
@@ -224,7 +251,7 @@ use serde::Serialize;
 
 use super::frame::{Frame, Hello, Mode, Readings, StrainRow};
 
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 pub const TAG_FILMS: u8 = 1;
 pub const TAG_LIGHT: u8 = 2;
@@ -418,6 +445,13 @@ mod tests {
         assert_eq!(v["scatter"], w.params.light.scatter);
         assert_eq!(v["scatter_reach"], w.params.light.scatter_reach);
         assert_eq!(v["utc_offset_minutes"], 0);
+    }
+
+    #[test]
+    fn protocol_is_2() {
+        assert_eq!(PROTOCOL, 2);
+        let v: Value = serde_json::from_str(&encode_hello(&hello(&world(), 20))).unwrap();
+        assert_eq!(v["protocol"], 2);
     }
 
     #[test]
