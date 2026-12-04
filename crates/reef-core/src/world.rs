@@ -30,6 +30,14 @@ use crate::transport::{
 
 /// Light is recomputed every minute of tank time.
 const LIGHT_EVERY: u64 = 6;
+/// The films inside the rock run their metabolism once a minute, in one step of a minute, on
+/// the steps where `step % INSIDE_EVERY == INSIDE_EVERY - 1`; films on surfaces and in sand
+/// run every step. An inside exchanges matter only with its own surface, at about 3.4 per day
+/// (`transport::pore_pairs`): a time of about 7 hours, so a minute is far below anything that
+/// changes what the films inside find. Transport, the trap of particles and hydrolysis still
+/// run every step. The phase follows from the step counter alone, so a world saved at any
+/// step continues as an unbroken run does.
+const INSIDE_EVERY: u64 = 6;
 /// Films creep, and the map of where each strain lives is refreshed, every ten minutes.
 const CREEP_EVERY: u64 = 60;
 /// Mutation and the limits on strains are handled every hour.
@@ -39,6 +47,11 @@ const MUTATE_EVERY: u64 = 360;
 // refreshed only then). Every mutation step must therefore also be a creep step, or a strain
 // born and another culled in the same hour would inherit each other's cached rows.
 const _: () = assert!(MUTATE_EVERY.is_multiple_of(CREEP_EVERY));
+// The insides' step must fall on every creep step (and with it on every mutation step): films
+// creep between a surface and its inside from the state the insides' minute has left, the map
+// of who lives where is refreshed after it, and the growth counted for mutation up to that
+// step then holds the insides' whole minutes and no part of one.
+const _: () = assert!(CREEP_EVERY.is_multiple_of(INSIDE_EVERY));
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct World {
@@ -66,7 +79,8 @@ pub struct World {
     pub params: Params,
     /// Biomass each strain built since mutation was last handled.
     growth_c: Vec<f64>,
-    /// Each strain's largest growth in one place since then, and where (`None` = open water).
+    /// Each strain's largest growth in one place in ten seconds since then, and where (`None` =
+    /// open water). A rock inside's growth over its minute counts as a sixth per ten seconds.
     best_amount: Vec<f64>,
     best_slot: Vec<Option<usize>>,
     events: Vec<Event>,
@@ -145,7 +159,8 @@ struct BlockOut {
 }
 
 /// One place with every strain present in it: they compete for what is there, then each
-/// gets its budget. Returns the change of the water and of the water-molecule ledger.
+/// gets its budget for a step of `dt_s` seconds. Returns the change of the water and of the
+/// water-molecule ledger.
 #[allow(clippy::too_many_arguments)]
 fn place(
     strains: &[Strain],
@@ -154,6 +169,7 @@ fn place(
     mut env: CellEnv,
     available: &[f64; N_FIELDS],
     present: &[Present],
+    dt_s: f64,
     rates_buf: &mut Vec<(Rates, Bounds)>,
     results: &mut Vec<PlaceResult>,
 ) -> ([f64; N_FIELDS], f64) {
@@ -173,7 +189,7 @@ fn place(
     let mut prey_demand = 0.0;
     for pr in present {
         let s = &strains[pr.idx];
-        let r = rates(s.abilities, &absorption[pr.idx], &pr.expr, pr.bio, &env, p);
+        let r = rates(s.abilities, &absorption[pr.idx], &pr.expr, pr.bio, &env, dt_s, p);
         let bound = bound_from(&r, s.abilities, &env, p);
         for f in 0..N_FIELDS {
             demand[f] += bound.energy[f] + bound.nutrient[f];
@@ -181,7 +197,7 @@ fn place(
         prey_demand += r.prey();
         rates_buf.push((r, bound));
     }
-    // No more than half of anything may be taken in one step.
+    // No more than half of anything may be taken in one step, however long the step is.
     let mut share = [1.0f64; N_FIELDS];
     for f in 0..N_FIELDS {
         if demand[f] > 0.0 {
@@ -205,7 +221,7 @@ fn place(
         if r.prey() > 0.0 {
             scale = scale.min(prey_share);
         }
-        let b = budget_from(r, strains[pr.idx].abilities, pr.bio, &env, scale, &share, p);
+        let b = budget_from(r, strains[pr.idx].abilities, pr.bio, &env, scale, &share, dt_s, p);
         for f in 0..N_FIELDS {
             d_field[f] += b.d_field[f];
         }
@@ -805,10 +821,16 @@ impl World {
         }
     }
 
-    /// Metabolism of one block of slots, from the state at the start of the step.
-    fn block(&self, b: usize, cache: &Cache, absorption: &[[f32; N_BANDS]]) -> BlockOut {
+    /// Metabolism of one block of slots, from the state at the start of the step. Rock insides
+    /// take part only with `insides_now`, and then for a step of `INSIDE_EVERY` steps' length;
+    /// otherwise nothing of an inside changes, and a block of insides alone is not looked at.
+    fn block(&self, b: usize, cache: &Cache, absorption: &[[f32; N_BANDS]], insides_now: bool) -> BlockOut {
         let strains = &self.reg.strains;
         let (s0, n) = self.block_span(b);
+        // Insides follow all other slots, so a block from an inside on holds insides only.
+        if !insides_now && self.grid.is_inside(s0) {
+            return BlockOut { d_field: Vec::new(), d_h2o: 0.0, per_strain: Vec::new() };
+        }
         let locals = self.block_locals(b);
         let mut out = BlockOut {
             d_field: vec![[0.0; N_FIELDS]; n],
@@ -837,6 +859,11 @@ impl World {
         let mut rates_buf = Vec::new();
         let mut results = Vec::new();
         for c in 0..n {
+            let inside = self.grid.is_inside(s0 + c);
+            if inside && !insides_now {
+                continue;
+            }
+            let stride = if inside { INSIDE_EVERY as f64 } else { 1.0 };
             present.clear();
             for (l, &i) in locals.iter().enumerate() {
                 let bio = strains[i].pore_c[s0 + c];
@@ -849,16 +876,28 @@ impl World {
             }
             let available: [f64; N_FIELDS] = std::array::from_fn(|f| self.pore.f[f][s0 + c]);
             let env = self.film_env(cache, s0 + c, conc[c], total[c]);
-            let (d_field, h2o) =
-                place(strains, absorption, &self.params, env, &available, &present, &mut rates_buf, &mut results);
+            let (d_field, h2o) = place(
+                strains,
+                absorption,
+                &self.params,
+                env,
+                &available,
+                &present,
+                stride * DT_S,
+                &mut rates_buf,
+                &mut results,
+            );
             out.d_field[c] = d_field;
             out.d_h2o += h2o;
             for (pr, res) in present.iter().zip(&results) {
                 let so = &mut out.per_strain[pr.local];
                 so.d_bio[c] = res.d_bio;
                 so.new_c += res.new_c;
-                if res.new_c > so.best.0 {
-                    so.best = (res.new_c, s0 + c);
+                // The best place is the one of the largest growth per ten seconds, so that an
+                // inside's minute does not count six times against a surface's ten seconds.
+                let per_step = res.new_c / stride;
+                if per_step > so.best.0 {
+                    so.best = (per_step, s0 + c);
                 }
             }
         }
@@ -909,7 +948,9 @@ impl World {
             }
         }
 
-        // 3. Metabolism in rock and sand, block by block in parallel.
+        // 3. Metabolism in rock and sand, block by block in parallel; inside the rock only on
+        // every `INSIDE_EVERY`th step.
+        let insides_now = self.step % INSIDE_EVERY == INSIDE_EVERY - 1;
         let absorption: Vec<[f32; N_BANDS]> =
             self.reg.strains.iter().map(|s| pigment_absorption(s.pigment, &self.params)).collect();
         let n_blocks = self.grid.n_slots().div_ceil(BLOCK);
@@ -917,7 +958,7 @@ impl World {
             let this = &*self;
             let cache_ref = &*cache;
             let absorption = &absorption;
-            (0..n_blocks).into_par_iter().map(|b| this.block(b, cache_ref, absorption)).collect()
+            (0..n_blocks).into_par_iter().map(|b| this.block(b, cache_ref, absorption, insides_now)).collect()
         };
 
         // 4. Metabolism in the open water, as one place.
@@ -954,6 +995,7 @@ impl World {
                 env,
                 &self.pool,
                 &present,
+                DT_S,
                 &mut Vec::new(),
                 &mut pool_results,
             )
@@ -1058,6 +1100,9 @@ mod tests {
     /// back, films creep between a rock's surface and its inside, and live rock is placed on
     /// both with its dead material inside. Re-pinned again in Task 4 (review ruling) because
     /// the creep between a surface and its inside is now driven by carbon per `crowd_m3`.
+    /// Re-pinned in Task 8 of plan 5 because the films inside the rock now run their metabolism
+    /// once a minute in one step of a minute (`INSIDE_EVERY`), not every ten seconds; the file
+    /// has the same length, as the saved world's shape is unchanged.
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -1065,7 +1110,7 @@ mod tests {
             w.step();
         }
         let bytes = w.to_bytes();
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (4_783_895, 2_470_521_843));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (4_783_895, 3_590_415_224));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -1084,6 +1129,9 @@ mod tests {
     /// back, films creep between a rock's surface and its inside, and live rock is placed on
     /// both with its dead material inside. Re-pinned again in Task 4 (review ruling) because
     /// the creep between a surface and its inside is now driven by carbon per `crowd_m3`.
+    /// Re-pinned in Task 8 of plan 5 because the films inside the rock now run their metabolism
+    /// once a minute in one step of a minute (`INSIDE_EVERY`), not every ten seconds; the file
+    /// has the same length, as the saved world's shape is unchanged.
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -1096,7 +1144,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = w.to_bytes();
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (4_783_916, 2_569_414_980));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (4_783_916, 807_349_830));
     }
 
     /// The small world by day, fed, after 30 steps: made once per test run, handed out as clones.
@@ -1117,7 +1165,8 @@ mod tests {
     /// The small world of `seed`, new, with its step counter set to `step` (a test-only jump: the
     /// counter is public, and a new world counted from a later step is still a whole world whose
     /// clock reads `step` steps after its start). It lets a few steps cross the periodic events:
-    /// light every 6 steps, creep every 60 (at `step % 60 == 59`), mutation every 360 (at 359).
+    /// light every 6 steps, the insides' metabolism every 6 (at `step % 6 == 5`), creep every 60
+    /// (at `step % 60 == 59`), mutation every 360 (at 359).
     /// After a `shift_clock` the light stays as computed at creation until the first light step
     /// after the jump.
     fn at_step(seed: u64, step: u64) -> World {
@@ -1491,7 +1540,7 @@ mod tests {
         };
         let available = conc.map(|c| c * water);
         let (mut rates_buf, mut results) = (Vec::new(), Vec::new());
-        place(&reg.strains, &absorption, &p, env, &available, &present, &mut rates_buf, &mut results);
+        place(&reg.strains, &absorption, &p, env, &available, &present, DT_S, &mut rates_buf, &mut results);
         (results[0].d_bio, results[1].d_bio)
     }
 
@@ -1532,7 +1581,17 @@ mod tests {
                 grip,
             };
             let (mut rates_buf, mut results) = (Vec::new(), Vec::new());
-            place(&reg.strains, &absorption, &p, env, &conc.map(|c| c * water), &present, &mut rates_buf, &mut results);
+            place(
+                &reg.strains,
+                &absorption,
+                &p,
+                env,
+                &conc.map(|c| c * water),
+                &present,
+                DT_S,
+                &mut rates_buf,
+                &mut results,
+            );
             (results[0].d_bio, results[1].d_bio)
         };
         let (tight_open, loose_open) = losses(0.0);
@@ -1864,6 +1923,250 @@ mod tests {
         w.check_finite().unwrap();
         let after = held(&w);
         assert!(after > 0.0 && after != before, "the insides' consumers live: {before} -> {after}");
+    }
+
+    /// Carbon of every strain in every rock inside, by strain and slot.
+    fn inside_biomass(w: &World) -> Vec<Vec<f64>> {
+        w.reg.strains.iter().map(|s| s.pore_c[w.grid.n_porous()..].to_vec()).collect()
+    }
+
+    /// The small world of `seed` at `step`, fed and by day, with consumers, nitrate breathers
+    /// and dead material in every rock inside, so that the insides' metabolism has work to do.
+    fn busy_insides(seed: u64, step: u64) -> World {
+        let mut w = at_step(seed, step);
+        w.shift_clock(12 * 3600);
+        w.apply(Command::Feed { grams: 0.5 }).unwrap();
+        let vol = w.volumes();
+        for inside in w.grid.n_porous()..w.grid.n_slots() {
+            let water = vol.pore_water_m3[inside];
+            w.reg.strains[2].pore_c[inside] = 1.0 * water;
+            w.reg.strains[3].pore_c[inside] = 0.5 * water;
+            w.pore.f[Field::PomC as usize][inside] += 10.0 * water;
+            w.pore.f[Field::DomLC as usize][inside] += 0.05 * water;
+        }
+        refresh_active(&mut w.reg);
+        w
+    }
+
+    /// 0 -> 12: the films inside the rock change on the steps 5 and 11 and on no other. (Films
+    /// creep between surface and inside only on a creep step, the next at 59; nothing settles
+    /// into an inside from the water.)
+    #[test]
+    fn insides_live_on_every_sixth_step_only() {
+        let mut w = busy_insides(3, 0);
+        for step in 0..12u64 {
+            let before = inside_biomass(&w);
+            w.step();
+            let changed = inside_biomass(&w) != before;
+            assert_eq!(changed, step % INSIDE_EVERY == INSIDE_EVERY - 1, "step {step}");
+        }
+    }
+
+    /// A strain living in one rock inside alone: the growth of that inside's minute is counted
+    /// whole for mutation, and as a sixth of it where the strain's best place is looked for.
+    #[test]
+    fn an_insides_minute_counts_as_ten_seconds_for_the_best_place() {
+        let mut w = at_step(3, INSIDE_EVERY - 1);
+        let vol = w.volumes();
+        let inside = w.grid.n_porous() + 7;
+        let water = vol.pore_water_m3[inside];
+        let consumers = 2;
+        let s = &mut w.reg.strains[consumers];
+        s.pool_c = 0.0;
+        s.pore_c.fill(0.0);
+        s.pore_c[inside] = 0.1 * water;
+        w.pore.f[Field::DomLC as usize][inside] += 0.05 * water;
+        refresh_active(&mut w.reg);
+        w.step();
+        let (grown, best) = (w.growth_c[consumers], w.best_amount[consumers]);
+        assert!(grown > 0.0, "the consumers grew");
+        assert_eq!(w.best_slot[consumers], Some(inside));
+        assert!((best * INSIDE_EVERY as f64 - grown).abs() <= 1e-12 * grown, "{best} against {grown}");
+    }
+
+    /// A lone rock inside as one place: consumers, nitrate breathers and ammonia oxidisers in
+    /// water with food, a little oxygen, nitrate and ammonia. Advanced `times` times by `dt_s`,
+    /// each time from the state the last left; returns the carbon of each strain and the
+    /// dissolved food at the end, and what they were at the start.
+    fn lone_inside(dt_s: f64, times: usize) -> ([f64; 4], [f64; 4]) {
+        let p = Params::default_params();
+        let reg = seed_registry(1, 1.0, &p);
+        let absorption: Vec<[f32; N_BANDS]> = reg.strains.iter().map(|s| pigment_absorption(s.pigment, &p)).collect();
+        let x = [0.0f32; crate::net::N_IN];
+        let water = 1.5e-6;
+        let mut conc = [0.0; N_FIELDS];
+        for (f, c) in [
+            (Field::DomLC, 0.05),
+            (Field::DomLN, 0.005),
+            (Field::DomLP, 0.0005),
+            (Field::O2, 0.05),
+            (Field::No3, 0.05),
+            (Field::Tan, 0.01),
+            (Field::Po4, 0.001),
+            (Field::Dic, 2.0),
+            (Field::Alk, 2.3),
+        ] {
+            conc[f as usize] = c;
+        }
+        let mut available = conc.map(|c| c * water);
+        // ammonia oxidisers, consumers, nitrate breathers: 0.02, 0.2 and 0.1 mol C per m3,
+        // few enough that neither step is held back by the rule of the half
+        let mut bio = [0.02 * water, 0.2 * water, 0.1 * water];
+        let idx = [0usize, 2, 3];
+        let state =
+            |bio: &[f64; 3], available: &[f64; N_FIELDS]| [bio[0], bio[1], bio[2], available[Field::DomLC as usize]];
+        let start = state(&bio, &available);
+        let (mut rates_buf, mut results) = (Vec::new(), Vec::new());
+        for _ in 0..times {
+            let present: Vec<Present> = (0..3)
+                .map(|l| Present { local: l, idx: idx[l], bio: bio[l], expr: reg.strains[idx[l]].net.eval(&x) })
+                .collect();
+            let env = CellEnv {
+                conc: available.map(|a| a / water),
+                water_m3: water,
+                light: [0.0; N_BANDS],
+                temp_c: 25.0,
+                total_c_m3: bio.iter().sum::<f64>() / water,
+                prey_c: 0.0,
+                sheltered_c: p.microbe.graze_refuge * water,
+                grip: 1.0,
+            };
+            let (d_field, _) =
+                place(&reg.strains, &absorption, &p, env, &available, &present, dt_s, &mut rates_buf, &mut results);
+            for f in 0..N_FIELDS {
+                available[f] += d_field[f];
+            }
+            for l in 0..3 {
+                bio[l] += results[l].d_bio;
+            }
+        }
+        (state(&bio, &available), start)
+    }
+
+    /// Six steps of ten seconds against one of a minute: what each strain gained or lost, and
+    /// what was taken of the food, agree within 1% (so the carbon itself agrees far closer).
+    #[test]
+    fn a_strided_inside_matches_one_long_step() {
+        let (short, start) = lone_inside(DT_S, INSIDE_EVERY as usize);
+        let (long, _) = lone_inside(INSIDE_EVERY as f64 * DT_S, 1);
+        for k in 0..4 {
+            let (d_short, d_long) = (short[k] - start[k], long[k] - start[k]);
+            assert!(d_short != 0.0, "quantity {k} changes");
+            assert!((d_long - d_short).abs() <= 0.01 * d_short.abs(), "quantity {k}: {d_short} against {d_long}");
+            assert!((long[k] - short[k]).abs() <= 1e-4 * short[k], "quantity {k}: {} against {}", short[k], long[k]);
+        }
+    }
+
+    /// The rule that no more than half of anything is taken in one step holds for a step of a
+    /// minute as for one of ten seconds: a film that ten seconds do not limit, and that would
+    /// take more than all the food in a minute, takes half of it and no more.
+    #[test]
+    fn a_long_step_takes_no_more_than_half_of_anything() {
+        let p = Params::default_params();
+        let reg = seed_registry(1, 1.0, &p);
+        let absorption: Vec<[f32; N_BANDS]> = reg.strains.iter().map(|s| pigment_absorption(s.pigment, &p)).collect();
+        let x = [0.0f32; crate::net::N_IN];
+        let water = 1.5e-6;
+        let mut conc = [0.0; N_FIELDS];
+        conc[Field::DomLC as usize] = 1e-3;
+        conc[Field::O2 as usize] = 0.2;
+        conc[Field::Tan as usize] = 0.01;
+        conc[Field::Po4 as usize] = 0.001;
+        conc[Field::Dic as usize] = 2.0;
+        conc[Field::Alk as usize] = 2.3;
+        let available = conc.map(|c| c * water);
+        // a film of consumers: 3 mol C per m3
+        let present = vec![Present { local: 0, idx: 2, bio: 3.0 * water, expr: reg.strains[2].net.eval(&x) }];
+        let taken = |dt_s: f64| {
+            let env = CellEnv {
+                conc,
+                water_m3: water,
+                light: [0.0; N_BANDS],
+                temp_c: 25.0,
+                total_c_m3: 3.0,
+                prey_c: 0.0,
+                sheltered_c: 0.0,
+                grip: 1.0,
+            };
+            // lysis returns dissolved food; without it the change of the food is the uptake alone
+            let mut p = p.clone();
+            p.organic.lysis_labile = 0.0;
+            p.organic.lysis_pom += Params::default_params().organic.lysis_labile;
+            let (mut rates_buf, mut results) = (Vec::new(), Vec::new());
+            let (d_field, _) =
+                place(&reg.strains, &absorption, &p, env, &available, &present, dt_s, &mut rates_buf, &mut results);
+            for f in 0..N_FIELDS {
+                assert!(d_field[f] >= -0.5 * available[f] * (1.0 + 1e-12), "field {f} overdrawn in {dt_s} s");
+            }
+            -d_field[Field::DomLC as usize] / available[Field::DomLC as usize]
+        };
+        let (short, long) = (taken(DT_S), taken(INSIDE_EVERY as f64 * DT_S));
+        assert!(short > 0.1 && short < 0.5, "ten seconds are not limited: {short}");
+        assert!(6.0 * short > 1.0, "a minute unlimited would take more than there is: {short}");
+        assert!((long - 0.5).abs() < 1e-9, "a minute takes half: {long}");
+    }
+
+    /// Matter is conserved exactly in every step, so 120 steps of the small world show it (fed
+    /// and by day, its insides busy), 300 -> 420: 20 steps of the insides, the creep steps at
+    /// 359 and 419 and the mutation step at 359. (Over 30 tank days: `gate_conservation_30_days`.)
+    #[test]
+    fn strides_keep_the_books() {
+        let mut w = busy_insides(5, 300);
+        let before = inside_biomass(&w);
+        let start = w.inventory();
+        for _ in 0..120 {
+            w.step();
+        }
+        let drift = w.drift_since(start);
+        assert!(drift < 1e-12, "drift {drift}: {:?} -> {:?}", start, w.inventory());
+        w.check_finite().unwrap();
+        assert!(inside_biomass(&w) != before, "the insides lived");
+    }
+
+    /// 2 -> 14, started between two steps of the insides: crosses their steps at 5 and 11 and
+    /// the light steps at 6 and 12.
+    #[test]
+    fn strides_are_repeatable_on_any_thread_count() {
+        let run = |threads: usize| {
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
+            pool.install(|| {
+                let mut w = busy_insides(3, 2);
+                let before = inside_biomass(&w);
+                for _ in 0..12 {
+                    w.step();
+                }
+                assert!(inside_biomass(&w) != before, "the insides lived");
+                w.to_bytes()
+            })
+        };
+        let one = run(1);
+        for threads in [2, 3, 4, 7] {
+            assert!(one == run(threads), "1 and {threads} threads differ");
+        }
+    }
+
+    /// Saved at step 8, between the insides' steps at 5 and 11, and at every other phase of
+    /// the six: the reloaded world continues byte for byte. The phase is the step counter's
+    /// alone, so nothing of it is in the file.
+    #[test]
+    fn a_reload_between_two_steps_of_the_insides_changes_nothing() {
+        let dir = crate::testutil::temp_dir("stride-reload");
+        let path = dir.join("between.reef");
+        let mut unbroken = busy_insides(3, 0);
+        for saved_at in [8u64, 9, 10, 11, 12, 13] {
+            while unbroken.step < saved_at {
+                unbroken.step();
+            }
+            crate::save::save(&unbroken, &path).unwrap();
+            let mut reloaded = crate::save::load(&path).unwrap();
+            let mut ahead = unbroken.clone();
+            for _ in 0..7 {
+                ahead.step();
+                reloaded.step();
+            }
+            assert!(ahead.to_bytes() == reloaded.to_bytes(), "saved at step {saved_at}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -95,16 +95,18 @@ impl Rates {
 }
 
 /// `absorption` is the strain's pigment absorption per band (see `pigment_absorption`).
+/// `dt_s` is the time the step covers in this place, in seconds.
 pub(crate) fn rates(
     abilities: u8,
     absorption: &[f32; N_BANDS],
     expr: &[f32; N_OUT],
     biomass_c: f64,
     env: &CellEnv,
+    dt_s: f64,
     p: &Params,
 ) -> Rates {
     let mb = &p.microbe;
-    let dt = DT_S / DAY_S;
+    let dt = dt_s / DAY_S;
     let warmth = mb.q10.powf((env.temp_c - 25.0) / 10.0);
     let dormant = (expr[OUT_DORMANT] as f64).clamp(0.0, 1.0);
     let awake = 1.0 - (1.0 - mb.dormant_maint) * dormant;
@@ -184,7 +186,7 @@ pub fn demand_bound(
     if biomass_c <= 0.0 {
         return [0.0; N_FIELDS];
     }
-    let r = rates(abilities, &pigment_absorption(pigment, p), expr, biomass_c, env, p);
+    let r = rates(abilities, &pigment_absorption(pigment, p), expr, biomass_c, env, DT_S, p);
     let b = bound_from(&r, abilities, env, p);
     std::array::from_fn(|f| b.energy[f] + b.nutrient[f])
 }
@@ -294,14 +296,16 @@ pub fn budget(
     if biomass_c <= 0.0 {
         return Budget::default();
     }
-    let r = rates(abilities, &pigment_absorption(pigment, p), expr, biomass_c, env, p);
-    budget_from(&r, abilities, biomass_c, env, scale, &[scale; N_FIELDS], p)
+    let r = rates(abilities, &pigment_absorption(pigment, p), expr, biomass_c, env, DT_S, p);
+    budget_from(&r, abilities, biomass_c, env, scale, &[scale; N_FIELDS], DT_S, p)
 }
 
 /// The budget of `budget`, from rates that are already known. `scale` is the share of its
 /// uptake the strain gets. `nutrient_share` is, per field, the share it gets of what it
 /// would take from the water to grow; a scarce nutrient slows growth without stopping the
 /// strain from feeding, and a scarce source of nitrogen is made up from the others.
+/// `dt_s` is the time the step covers, the same the rates were worked out for.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn budget_from(
     r: &Rates,
     abilities: u8,
@@ -309,6 +313,7 @@ pub(crate) fn budget_from(
     env: &CellEnv,
     scale: f64,
     nutrient_share: &[f64; N_FIELDS],
+    dt_s: f64,
     p: &Params,
 ) -> Budget {
     let mb = &p.microbe;
@@ -507,7 +512,7 @@ pub(crate) fn budget_from(
     } else {
         0.0
     };
-    let lysed = (deficit / RESP.energy_kj + (mb.mortality + crowding) * DT_S / DAY_S * biomass_c).min(biomass_c);
+    let lysed = (deficit / RESP.energy_kj + (mb.mortality + crowding) * dt_s / DAY_S * biomass_c).min(biomass_c);
     let o = &p.organic;
     for (share, c, n, ph) in [
         (o.lysis_pom, Field::PomC, Field::PomN, Field::PomP),
@@ -888,9 +893,9 @@ mod tests {
     fn a_scarce_nutrient_slows_growth_but_not_feeding() {
         let e = env_with(&[(Field::DomLC, 0.1), (Field::O2, 0.2), (Field::Tan, 0.05), (Field::Po4, 0.01)]);
         let x = expr_for(bit(AerobicHet), 1.0);
-        let r = rates(bit(AerobicHet), &[0.0; N_BANDS], &x, 1e-6, &e, &p());
-        let full = budget_from(&r, bit(AerobicHet), 1e-6, &e, 1.0, &[1.0; N_FIELDS], &p());
-        let short = budget_from(&r, bit(AerobicHet), 1e-6, &e, 1.0, &[0.25; N_FIELDS], &p());
+        let r = rates(bit(AerobicHet), &[0.0; N_BANDS], &x, 1e-6, &e, DT_S, &p());
+        let full = budget_from(&r, bit(AerobicHet), 1e-6, &e, 1.0, &[1.0; N_FIELDS], DT_S, &p());
+        let short = budget_from(&r, bit(AerobicHet), 1e-6, &e, 1.0, &[0.25; N_FIELDS], DT_S, &p());
         assert!((short.new_c / full.new_c - 0.25).abs() < 1e-9, "growth follows the nutrient share");
         assert!((short.d_field[Field::Tan as usize] / full.d_field[Field::Tan as usize] - 0.25).abs() < 1e-9);
         assert!(short.d_field[Field::O2 as usize] < 0.0, "it still breathes to stay alive");
@@ -919,11 +924,11 @@ mod tests {
             (Field::Po4, 0.01),
         ]);
         let x = expr_for(bit(AerobicHet), 1.0);
-        let r = rates(bit(AerobicHet), &[0.0; N_BANDS], &x, 1e-6, &e, &p());
-        let full = budget_from(&r, bit(AerobicHet), 1e-6, &e, 1.0, &[1.0; N_FIELDS], &p());
+        let r = rates(bit(AerobicHet), &[0.0; N_BANDS], &x, 1e-6, &e, DT_S, &p());
+        let full = budget_from(&r, bit(AerobicHet), 1e-6, &e, 1.0, &[1.0; N_FIELDS], DT_S, &p());
         let mut share = [1.0; N_FIELDS];
         share[Field::Tan as usize] = 0.01;
-        let short = budget_from(&r, bit(AerobicHet), 1e-6, &e, 1.0, &share, &p());
+        let short = budget_from(&r, bit(AerobicHet), 1e-6, &e, 1.0, &share, DT_S, &p());
         assert!(short.new_c > 0.45 * full.new_c, "nitrate carries most of the growth");
         assert!(short.new_c < full.new_c);
         // it takes no more ammonia than its share
@@ -1007,8 +1012,8 @@ mod tests {
         let x = expr_for(all, 1.0);
         // little N2, so that fixation, not light, limits growth
         let e = lit(&[(Field::Dic, 2.0), (Field::N2, 1e-5), (Field::Po4, 0.01), (Field::O2, 0.2), (Field::Si, 0.05)]);
-        let r = rates(all, &pigment_absorption(Pigment::Red, &p()), &x, 1e-6, &e, &p());
-        let b = budget_from(&r, all, 1e-6, &e, 1.0, &[1.0; N_FIELDS], &p());
+        let r = rates(all, &pigment_absorption(Pigment::Red, &p()), &x, 1e-6, &e, DT_S, &p());
+        let b = budget_from(&r, all, 1e-6, &e, 1.0, &[1.0; N_FIELDS], DT_S, &p());
         let fixed = -2.0 * b.d_field[Field::N2 as usize];
         assert!(fixed > 0.0 && b.new_c > 0.0);
         assert!(fixed <= r.nfix_cap, "fixed {fixed} mol N, capacity {}", r.nfix_cap);

@@ -11,7 +11,7 @@ simulates tank days belongs in them.
 |---|---|
 | Plan 1, simulation core | Built, whole-branch review and fix wave done (6578052) |
 | Plan 2, server | All ten tasks built; whole-branch review and two fix rounds done (d440f93 to 1414d4b) |
-| Plan 5, rock surface and inside | Tasks 1 to 5 built and reviewed. Tasks 6 (gates again), 7 (matured tank migrated, experiments redone) and 8 (speed, only if a gate fails) wait for the end of stage 1 |
+| Plan 5, rock surface and inside | Tasks 1 to 5 built and reviewed. Task 8 (speed) built after the worst-case speed gate failed (1451 ms per step against 500 ms): rock insides run their metabolism once a minute (`INSIDE_EVERY`); the gate has not been run in full since. Tasks 6 (gates again) and 7 (matured tank migrated, experiments redone) wait for the end of stage 1 |
 | Plan 3, browser view | Tasks 1 and 2 done, task 3 (tank on screen) in work, 4 to 8 open |
 | Plan 4, experiments and report | Experiments run on the old rock model (`experiments/stage1/`); to be redone under plan 5 task 7; `docs/stage1-report.md` not written |
 | Stage 2 plan | Not written |

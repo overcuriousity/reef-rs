@@ -172,6 +172,35 @@ includes all maximum rates of the abilities, the cost of carrying and running an
   or published, and the tasks of plan 5 together define format 3. A format 2 tank gets a
   profile on upgrade: zero if its saved light is dark, otherwise computed from the lamp at the
   last step that computed the light and the open water as saved.
+- 2026-12-04: rule change of the step, no new parameter (Task 8 of plan 5, the speed task
+  that plan made conditional on a failing speed gate): the films inside the rock run their
+  metabolism once a minute, in one step of a minute.
+  - What: a constant `INSIDE_EVERY` = 6 (steps) in `world.rs`, beside `LIGHT_EVERY`. On the
+    steps with `step % 6 == 5` every rock inside works out uptake, growth, upkeep and death
+    for 60 s at once; on the other five steps nothing of the films inside changes. Films on
+    rock surfaces, in sand and in the open water run every 10 s as before. Diffusion between
+    an inside and its surface, the trap of particles, the mixing in sand, hydrolysis and
+    everything else run every step as before; films creep every 60 steps and strains mutate
+    every 360, both on steps where the insides run.
+  - The rule that no more than half of anything in a place is taken in one step is applied to
+    the step of a minute as it stands. A dense film that would take more than half of
+    something within a minute is therefore held to that half, where six steps of ten seconds
+    could have taken up to 98%; the surface refills the inside during the minute.
+  - A strain's best place of growth (where its mutant appears) compares growth per ten
+    seconds: an inside's minute counts as a sixth.
+  - Why it is allowed: an inside exchanges matter only with its own surface, at about 3.4 per
+    day (`physics.rock_sigma`), a time of about 7 hours; a minute is far below it. On one
+    inside taken alone, six steps of 10 s and one of 60 s give the same change of each
+    strain's carbon and of the dissolved food within 1%.
+  - Why it was done: the worst-case speed gate (reference tank, 200 strains in every slot,
+    lamp at noon, 2 threads) measured a mean of 1451 ms per step on 2026-12-04 (4-core cloud
+    machine) against the limit of 500 ms; before plan 5 it stood at 428 ms, and plan 5 added
+    0.72 slots per slot.
+  - The format of a saved world is unchanged (`save::VERSION` stays 3): the phase follows
+    from the step counter alone, and a world saved at any step continues byte for byte as an
+    unbroken run. Tanks run before this change were stepped under the old rule; a small tank
+    run 400 steps by night and 100 by day is no longer byte-identical (the pinned checksums
+    were replaced).
 
 ## Display
 
