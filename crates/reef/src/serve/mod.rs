@@ -11,8 +11,8 @@ pub mod wire;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use reef_core::World;
@@ -22,7 +22,7 @@ use tokio::task::JoinHandle;
 
 use self::http::{AppState, StreamOptions};
 use self::inspect::Question;
-use self::sim::{Request, SimHandle, SimOptions, TestClock};
+use self::sim::{Finished, Request, SimHandle, SimOptions, TestClock};
 use self::store::Store;
 
 /// How a test server is set up. Build it as `TestOptions { field, ..TestOptions::default() }`,
@@ -69,19 +69,32 @@ pub struct TestServer {
     _dir: RemoveOnDrop,
 }
 
-/// Removes a directory when dropped.
-struct RemoveOnDrop(PathBuf);
+/// Removes the data directory when dropped, once the simulation thread has ended. A server
+/// dropped without `shutdown` (a test that panicked) still has its simulation running, and the
+/// web side holding it: the guard asks it to shut down, waits for its exit save, and only then
+/// removes the directory, so that nothing writes into it, or makes it again, afterwards.
+struct RemoveOnDrop {
+    dir: PathBuf,
+    sim: Weak<SimHandle>,
+    finished: Finished,
+}
+
+/// Longest wait for the simulation to end before the data directory is left behind.
+const STOP_WAIT: Duration = Duration::from_secs(10);
 
 impl Drop for RemoveOnDrop {
     fn drop(&mut self) {
-        // A server dropped without `shutdown` leaves the simulation to save as it stops, which
-        // can put a file into the directory while it is being removed; removing again then
-        // succeeds, and nothing makes the directory itself again.
-        for _ in 0..50 {
-            if std::fs::remove_dir_all(&self.0).is_ok() || !self.0.exists() {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(20));
+        // after `shutdown` the thread has ended and nothing is left to ask
+        if let Some(sim) = self.sim.upgrade() {
+            // never waits; the reply is of no interest
+            drop(sim.ask(Request::Shutdown));
+        }
+        if !self.finished.wait(STOP_WAIT) {
+            eprintln!("test server: the simulation did not stop within {STOP_WAIT:?}; leaving {}", self.dir.display());
+            return;
+        }
+        if let Err(e) = std::fs::remove_dir_all(&self.dir) {
+            eprintln!("test server: cannot remove {}: {e}", self.dir.display());
         }
     }
 }
@@ -183,6 +196,6 @@ pub async fn start_for_test(world: World, opts: TestOptions) -> TestServer {
             .await
             .expect("the server runs");
     });
-    let _dir = RemoveOnDrop(data_dir.clone());
+    let _dir = RemoveOnDrop { dir: data_dir.clone(), sim: Arc::downgrade(&sim), finished: sim.finished() };
     TestServer { addr, data_dir, clock, sim, app, stop, web, _dir }
 }

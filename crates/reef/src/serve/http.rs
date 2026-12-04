@@ -7,8 +7,10 @@
 //!
 //! The controls (`/api/command`, `/api/fast-forward`, `/api/rollback`, `/api/copies`) are
 //! checked in this order before a byte of the body is read: a stated body length over
-//! `MAX_BODY` (413), the throttle (429), a configured key (401), the key (401). A body of no
-//! stated length is cut off at `MAX_BODY` while it is read (413).
+//! `MAX_BODY` (413), a configured key (401), the key, compared on every request; the right key
+//! passes, a wrong or missing one is 429 while the throttle is closed and otherwise counted
+//! and 401 (see `auth`). A body of no stated length is cut off at `MAX_BODY` while it is read
+//! (413).
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -366,26 +368,26 @@ async fn authorize(State(app): State<AppState>, req: HttpRequest, next: Next) ->
     if stated.is_some_and(|n| n > MAX_BODY as u64) {
         return error(StatusCode::PAYLOAD_TOO_LARGE, &format!("the body may be at most {MAX_BODY} bytes"));
     }
-    if let Some(left) = app.throttle.closed_for() {
+    let Some(key) = &app.key else {
+        return error(StatusCode::UNAUTHORIZED, CONTROLS_OFF);
+    };
+    // compared on every request, a missing key too, before the throttle is asked
+    if key.matches(presented(req.headers()).unwrap_or("")) {
+        return next.run(req).await;
+    }
+    if let Some(left) = app.throttle.wrong_key() {
         let mut r = error(StatusCode::TOO_MANY_REQUESTS, "too many wrong keys; try again later");
         r.headers_mut().insert(header::RETRY_AFTER, left.into());
         return r;
     }
-    let Some(key) = &app.key else {
-        return error(StatusCode::UNAUTHORIZED, CONTROLS_OFF);
-    };
-    if !presented(req.headers()).is_some_and(|p| key.matches(p)) {
-        app.throttle.wrong_key();
-        return error(StatusCode::UNAUTHORIZED, WRONG_KEY);
-    }
-    next.run(req).await
+    error(StatusCode::UNAUTHORIZED, WRONG_KEY)
 }
 
 /// The bearer token of a request, if it has one.
 fn presented(headers: &HeaderMap) -> Option<&str> {
-    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
-    let (scheme, token) = value.split_once(' ')?;
-    scheme.eq_ignore_ascii_case("bearer").then_some(token)
+    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?.trim();
+    let (scheme, token) = value.split_once(|c: char| c.is_ascii_whitespace())?;
+    scheme.eq_ignore_ascii_case("bearer").then_some(token.trim())
 }
 
 /// The body as `T`; 400 when it is not.
@@ -707,6 +709,10 @@ mod tests {
         };
         assert_eq!(presented(&with("Bearer abc")), Some("abc"));
         assert_eq!(presented(&with("bearer abc")), Some("abc"));
+        // more white space between, or after, still presents the key
+        assert_eq!(presented(&with("Bearer   abc")), Some("abc"));
+        assert_eq!(presented(&with("Bearer abc  ")), Some("abc"));
+        assert_eq!(presented(&with("Bearer\tabc")), Some("abc"));
         assert_eq!(presented(&with("Basic abc")), None);
         assert_eq!(presented(&with("abc")), None);
         assert_eq!(presented(&HeaderMap::new()), None);

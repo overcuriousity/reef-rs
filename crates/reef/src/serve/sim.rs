@@ -5,8 +5,8 @@
 //! Nothing here ever waits for the web side.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -137,6 +137,38 @@ pub struct SimHandle {
     requests: SyncSender<Msg>,
     frames: watch::Receiver<Arc<Frame>>,
     thread: JoinHandle<()>,
+    finished: Finished,
+}
+
+/// Set once the simulation thread has ended, after its last save, also when it panicked.
+/// Clones share the flag; it outlives the handle.
+#[derive(Clone, Debug, Default)]
+pub struct Finished(Arc<(Mutex<bool>, Condvar)>);
+
+impl Finished {
+    /// Waits at most `timeout` for the thread to end; whether it has.
+    pub fn wait(&self, timeout: Duration) -> bool {
+        let (done, ended) = &*self.0;
+        let done = done.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (done, _) =
+            ended.wait_timeout_while(done, timeout, |done| !*done).unwrap_or_else(|poisoned| poisoned.into_inner());
+        *done
+    }
+
+    fn set(&self) {
+        let (done, ended) = &*self.0;
+        *done.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
+        ended.notify_all();
+    }
+}
+
+/// Sets `Finished` when dropped: at the end of the thread, however it ends.
+struct SetOnDrop(Finished);
+
+impl Drop for SetOnDrop {
+    fn drop(&mut self) {
+        self.0.set();
+    }
 }
 
 impl SimHandle {
@@ -155,6 +187,11 @@ impl SimHandle {
         rx
     }
 
+    /// The flag set when the thread has ended.
+    pub fn finished(&self) -> Finished {
+        self.finished.clone()
+    }
+
     /// The latest frame, and every one after it.
     pub fn frames(&self) -> watch::Receiver<Arc<Frame>> {
         self.frames.clone()
@@ -163,7 +200,7 @@ impl SimHandle {
     /// Waits for the thread to end. Without a `Shutdown` before, closing the queue ends it:
     /// it saves and stops. A panic on the thread is passed on.
     pub fn join(self) {
-        let SimHandle { requests, frames, thread } = self;
+        let SimHandle { requests, frames, thread, .. } = self;
         drop(requests);
         drop(frames);
         if let Err(panic) = thread.join() {
@@ -177,9 +214,12 @@ pub fn spawn(world: World, store: Store, clock: impl WallClock, opts: SimOptions
     let (requests, queue) = mpsc::sync_channel(QUEUE);
     let first = Arc::new(Frame::of(&world, None, Mode::Live, Vec::new()));
     let (frames_tx, frames) = watch::channel(first.clone());
+    let finished = Finished::default();
+    let on_end = SetOnDrop(finished.clone());
     let thread = std::thread::Builder::new()
         .name("reef-sim".into())
         .spawn(move || {
+            let _on_end = on_end;
             let pool = rayon::ThreadPoolBuilder::new()
                 .num_threads(opts.threads)
                 .thread_name(|i| format!("reef-sim-{i}"))
@@ -188,7 +228,7 @@ pub fn spawn(world: World, store: Store, clock: impl WallClock, opts: SimOptions
             pool.install(move || Sim::new(world, store, clock, opts, queue, frames_tx, first).run());
         })
         .expect("cannot start the simulation thread");
-    SimHandle { requests, frames, thread }
+    SimHandle { requests, frames, thread, finished }
 }
 
 enum Flow {
@@ -1143,7 +1183,7 @@ mod tests {
         // a queue that nobody drains
         let (requests, queue) = mpsc::sync_channel(QUEUE);
         let (_tx, frames) = watch::channel(Arc::new(Frame::of(&small_world(), None, Mode::Live, Vec::new())));
-        let h = SimHandle { requests, frames, thread: std::thread::spawn(|| {}) };
+        let h = SimHandle { requests, frames, thread: std::thread::spawn(|| {}), finished: Finished::default() };
         let mut replies: Vec<_> = (0..QUEUE + 1).map(|_| h.ask(Request::Shutdown)).collect();
         let last = replies.pop().unwrap();
         assert_eq!(last.blocking_recv().unwrap(), Err(ReplyError::Busy));
@@ -1187,6 +1227,18 @@ mod tests {
         wait_for(&h, 10, |f| f.storage_error.is_none());
         assert_eq!(store.load_live().unwrap().0.step, 2);
         stop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_finished_flag_is_set_when_the_thread_ends() {
+        let dir = temp_dir("finished");
+        let clock = TestClock::new(0);
+        let (_store, h) = start(&dir, small_world(), &clock, opts());
+        let finished = h.finished();
+        assert!(!finished.wait(Duration::from_millis(50)));
+        stop(h);
+        assert!(finished.wait(Duration::ZERO));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

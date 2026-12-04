@@ -1,9 +1,23 @@
 //! The access key and the throttle on wrong keys.
 //!
 //! Controls need `Authorization: Bearer <key>`. The key is read once at start from a file; it
-//! never appears in a log, an error or a response (its `Debug` shows nothing of it). Wrong
-//! keys are counted for the whole server, not per address: after `MAX_WRONG` of them within
-//! `WINDOW_S`, every control request is refused for `BLOCK_S`, right key or not.
+//! never appears in a log, an error or a response (its `Debug` shows nothing of it).
+//!
+//! Wrong (or missing) keys are counted for the whole server, not per address, since addresses
+//! are cheap to change: after `MAX_WRONG` of them within `WINDOW_S` the throttle closes for
+//! `BLOCK_S`. While it is closed, a request with a wrong or missing key is refused (429) and
+//! not counted. A request with the right key always passes, closed or not: anyone can send
+//! keyless requests, and a throttle that also refused the right key would let any stranger
+//! lock the key holder out for as long as they kept sending five a minute.
+//!
+//! What protects the key from guessing is its length (at least `MIN_KEY_CHARS` characters),
+//! not the throttle: a guesser still learns from every answer whether the guess was right.
+//! The throttle marks a run of wrong keys with a different answer. The key is compared on
+//! every request, in constant time, before the throttle decides, so the time of an answer
+//! does not tell whether the throttle or the key refused it.
+//!
+//! The closure is measured on the simulation's clock. If that clock steps back, a closure
+//! never lasts more than `BLOCK_S` from the first request seen after the step.
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -99,17 +113,21 @@ impl Throttle {
         self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Seconds until the controls open again, or `None` when they are open.
+    /// Seconds until the throttle opens again, or `None` when it is open.
     pub fn closed_for(&self) -> Option<i64> {
         let now = self.clock.now_unix_s();
-        self.state().closed_until.map(|until| until - now).filter(|&left| left > 0)
+        closed_for(&mut self.state(), now)
     }
 
-    /// Records a wrong (or missing) key; the `MAX_WRONG`th within `WINDOW_S` closes the
-    /// controls for `BLOCK_S`.
-    pub fn wrong_key(&self) {
+    /// Takes a wrong (or missing) key. While the throttle is closed, returns the seconds it
+    /// stays closed and counts nothing. Otherwise counts the key, closing the throttle for
+    /// `BLOCK_S` at the `MAX_WRONG`th within `WINDOW_S`, and returns `None`.
+    pub fn wrong_key(&self) -> Option<i64> {
         let now = self.clock.now_unix_s();
         let mut state = self.state();
+        if let Some(left) = closed_for(&mut state, now) {
+            return Some(left);
+        }
         while state.times.front().is_some_and(|&t| t <= now - WINDOW_S) {
             state.times.pop_front();
         }
@@ -118,6 +136,20 @@ impl Throttle {
             state.times.clear();
             state.closed_until = Some(now + BLOCK_S);
         }
+        None
+    }
+}
+
+/// Seconds the throttle stays closed at `now`. A closure is cut to `BLOCK_S` from `now`, so
+/// that a clock stepping back cannot stretch it.
+fn closed_for(state: &mut Wrong, now: i64) -> Option<i64> {
+    let until = state.closed_until?.min(now + BLOCK_S);
+    if until > now {
+        state.closed_until = Some(until);
+        Some(until - now)
+    } else {
+        state.closed_until = None;
+        None
     }
 }
 
@@ -162,15 +194,21 @@ mod tests {
     fn the_throttle_closes_after_five_wrong_keys_for_sixty_seconds() {
         let clock = TestClock::new(1000);
         let throttle = Throttle::new(Arc::new(clock.clone()));
-        for _ in 0..MAX_WRONG - 1 {
-            throttle.wrong_key();
+        for _ in 0..MAX_WRONG {
             assert_eq!(throttle.closed_for(), None);
+            assert_eq!(throttle.wrong_key(), None);
         }
-        throttle.wrong_key();
         assert_eq!(throttle.closed_for(), Some(60));
+        // refused while closed, and not counted: it does not keep the throttle closed
         clock.advance(59);
-        assert_eq!(throttle.closed_for(), Some(1));
+        for _ in 0..20 {
+            assert_eq!(throttle.wrong_key(), Some(1));
+        }
         clock.advance(1);
+        assert_eq!(throttle.closed_for(), None);
+        for _ in 0..MAX_WRONG - 1 {
+            assert_eq!(throttle.wrong_key(), None);
+        }
         assert_eq!(throttle.closed_for(), None);
     }
 
@@ -190,5 +228,23 @@ mod tests {
         assert_eq!(throttle.closed_for(), None);
         throttle.wrong_key();
         assert!(throttle.closed_for().is_some());
+    }
+
+    #[test]
+    fn a_clock_stepping_back_does_not_stretch_a_closure() {
+        let clock = TestClock::new(100_000);
+        let throttle = Throttle::new(Arc::new(clock.clone()));
+        for _ in 0..MAX_WRONG {
+            throttle.wrong_key();
+        }
+        assert_eq!(throttle.closed_for(), Some(BLOCK_S));
+        clock.advance(-50_000);
+        clock.advance(30);
+        // first look after the step: at most a full closure from now, then it runs out
+        assert_eq!(throttle.wrong_key(), Some(BLOCK_S));
+        clock.advance(BLOCK_S - 1);
+        assert_eq!(throttle.closed_for(), Some(1));
+        clock.advance(1);
+        assert_eq!(throttle.closed_for(), None);
     }
 }

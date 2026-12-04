@@ -480,16 +480,41 @@ async fn wrong_keys_are_throttled() {
         let (status, _) = control(&server, "GET", "/api/copies", Some(&format!("wrong-key-{i}")), None).await;
         assert_eq!(status, 401);
     }
-    // closed for everyone, the right key too
-    let (status, body) = control(&server, "GET", "/api/copies", Some(KEY), None).await;
+    // closed to wrong keys
+    let (status, body) = control(&server, "GET", "/api/copies", Some("wrong-key-6"), None).await;
     assert_eq!(status, 429, "{body}");
-    let (status, _) = post(&server, "/api/command", Some(KEY), json!({ "Feed": { "grams": 0.1 } })).await;
+    let (status, _) = post(&server, "/api/command", None, json!({ "Feed": { "grams": 0.1 } })).await;
     assert_eq!(status, 429);
+    // but not to the right key
+    let (status, body) = control(&server, "GET", "/api/copies", Some(KEY), None).await;
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = post(&server, "/api/command", Some(KEY), json!({ "Feed": { "grams": 0.1 } })).await;
+    assert_eq!(status, 200, "{body}");
     // viewing is not throttled
     assert_eq!(state(&server).await["t"], "frame");
     server.clock.advance(61);
+    let (status, body) = control(&server, "GET", "/api/copies", Some("wrong-key-7"), None).await;
+    assert_eq!(status, 401, "{body}");
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_key_holder_cannot_be_locked_out() {
+    let server = start(keyed()).await;
+    for _ in 0..20 {
+        let (status, _) = control(&server, "GET", "/api/copies", None, None).await;
+        assert!(status == 401 || status == 429, "{status}");
+    }
     let (status, body) = control(&server, "GET", "/api/copies", Some(KEY), None).await;
     assert_eq!(status, 200, "{body}");
+    // spaces around the key still present it
+    let r = reqwest::Client::new()
+        .get(format!("http://{}/api/copies", server.addr))
+        .header("authorization", format!("Bearer   {KEY}  "))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
     server.shutdown().await;
 }
 
