@@ -150,7 +150,8 @@ enum ExperimentCmd {
         /// this and `--world` the hours are step hours, not the lamp's hour
         #[arg(long, allow_negative_numbers = true, conflicts_with = "world")]
         clock_offset_hours: Option<f64>,
-        /// A world file whose tank clock gives that offset (its time of day at step 0)
+        /// A world file whose tank clock gives that offset (its time of day at step 0). It must
+        /// belong to the logged run; a time zone changed during the run makes the hours wrong
         #[arg(long)]
         world: Option<PathBuf>,
         #[arg(long)]

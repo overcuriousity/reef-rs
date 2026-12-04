@@ -66,6 +66,7 @@ pub struct Period {
 pub struct Succession {
     pub every_days: u64,
     /// How many event rows were read in the whole range; if 0, `born` and `gone` are not known.
+    /// Event rows of every kind read in the range, key-holder commands included.
     pub event_rows: u64,
     pub periods: Vec<Period>,
     /// Per pigment other than None: the tank day (whole days, from day 0) of the first `strains`

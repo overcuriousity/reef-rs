@@ -14,6 +14,12 @@
 //! hour of the tank's day as the lamp sees it. Whether a minimum or maximum falls in the light
 //! does not depend on the hours at all: it is read from `par_surface` of the very row (above 1
 //! is light).
+//!
+//! The offset read from a world file is that file's clock at its step 0 (start time plus time
+//! zone). It is the lamp's hour for the log only if the file belongs to the logged run. A clock
+//! moved by whole days (as the server does) changes nothing; a time zone changed by a command
+//! during the logged run, or a clock edited by part of a day, makes the hours wrong, and the log
+//! does not record either, so the tool cannot notice.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -67,7 +73,7 @@ impl HourBasis {
                 "tank hour: hour of the tank's day as the lamp sees it, from the step hour plus a given offset of {h} h"
             ),
             HourBasis::World { offset_hours, file } => format!(
-                "tank hour: hour of the tank's day as the lamp sees it, from the step hour plus {offset_hours} h, the clock of world file {file}"
+                "tank hour: hour of the tank's day as the lamp sees it, from the step hour plus {offset_hours} h, the clock of world file {file} at its step 0; right only if that file belongs to the logged run and the tank's time zone was not changed during it"
             ),
         }
     }
