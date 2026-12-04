@@ -1118,6 +1118,8 @@ mod tests {
     /// counter is public, and a new world counted from a later step is still a whole world whose
     /// clock reads `step` steps after its start). It lets a few steps cross the periodic events:
     /// light every 6 steps, creep every 60 (at `step % 60 == 59`), mutation every 360 (at 359).
+    /// After a `shift_clock` the light stays as computed at creation until the first light step
+    /// after the jump.
     fn at_step(seed: u64, step: u64) -> World {
         let mut w = crate::testutil::small_world(seed);
         w.step = step;
@@ -1286,8 +1288,8 @@ mod tests {
     /// 6 strains may live. The world starts 9 steps before the mutation step, by day. The green
     /// algae are first moved wholly into the open water and a full water change takes them out,
     /// so that they have died out when the mutation step comes. Books, thread count and a reload
-    /// before the mutation step are checked over 351 -> 363 (light steps at 354, 360; creep and
-    /// mutation at 359).
+    /// before the mutation step and another after the births (at 360) are checked over
+    /// 351 -> 363 (light steps at 354, 360; creep and mutation at 359).
     #[test]
     fn strains_are_born_die_out_and_are_culled_across_a_mutation_step_and_the_books_still_close() {
         const FROM: u64 = MUTATE_EVERY - 9;
@@ -1334,14 +1336,18 @@ mod tests {
         advance(&mut first, FROM + 5);
         crate::save::save(&first, &path).unwrap();
         let mut resumed = crate::save::load(&path).unwrap();
-        advance(&mut resumed, TO);
+        advance(&mut resumed, MUTATE_EVERY + 1);
+        let path_after = dir.join("after.reef");
+        crate::save::save(&resumed, &path_after).unwrap();
+        let mut resumed_mutants = crate::save::load(&path_after).unwrap();
+        advance(&mut resumed_mutants, TO);
         std::fs::remove_dir_all(dir).unwrap();
 
         let drift = one.drift_since(initial);
         assert!(drift < 1e-12, "drift {drift}");
         one.check_finite().unwrap();
         assert!(one.to_bytes() == four.to_bytes(), "1 and 4 threads differ");
-        assert!(one.to_bytes() == resumed.to_bytes(), "a saved and reloaded world must continue identically");
+        assert!(one.to_bytes() == resumed_mutants.to_bytes(), "a saved and reloaded world must continue identically");
         let events = one.drain_events();
         let count = |kind: fn(&Event) -> bool| events.iter().filter(|e| kind(e)).count();
         let born = count(|e| matches!(e, Event::Born { .. }));
@@ -1591,9 +1597,12 @@ mod tests {
         assert!(eight != run(9));
     }
 
-    /// Matter is conserved exactly in every step, so a few steps with every process at work
-    /// show it: fed and by day, 350 -> 370 crosses the light steps at 354, 360 and 366, and the
-    /// creep and mutation step at 359. (Over 30 tank days: `gate_conservation_30_days`.)
+    /// Matter is conserved exactly in every step, so a few steps show it: fed and by day,
+    /// 350 -> 370 crosses the light steps at 354, 360 and 366, and the creep and mutation step at
+    /// 359. Under the default parameters nothing is born at the mutation step; births and culling
+    /// are covered by
+    /// `strains_are_born_die_out_and_are_culled_across_a_mutation_step_and_the_books_still_close`.
+    /// (Over 30 tank days: `gate_conservation_30_days`.)
     #[test]
     fn matter_is_conserved_across_light_creep_and_mutation_steps() {
         let mut w = at_step(5, MUTATE_EVERY - 10);
@@ -1625,6 +1634,12 @@ mod tests {
     #[test]
     fn the_smallest_tank_steps() {
         let mut w = new_world(0);
+        for _ in 0..10 {
+            w.step();
+        }
+        w.check_finite().unwrap();
+        let cfg = WorldConfig { length_cells: 150, depth_m: 0.60, seed: u64::MAX };
+        let mut w = World::create(cfg, Params::default_params(), 0).unwrap();
         for _ in 0..10 {
             w.step();
         }
@@ -1913,7 +1928,8 @@ mod tests {
         let before = s.pore_c[inside];
         // Anoxic and free of N2 at the start of every step: the inside and its surface (the
         // inside's only neighbour) are emptied of both, so any N2 found in the inside at the end
-        // was made there, from nitrate.
+        // was made in this rock cell by denitrification (the anoxic surface's can diffuse in
+        // within the step).
         for _ in 0..20 {
             for slot in [inside, surface] {
                 w.pore.f[Field::O2 as usize][slot] = 0.0;
@@ -1938,7 +1954,7 @@ mod tests {
         let cache = w.build_cache();
         assert!(cache.surface.iter().all(|&(s, _)| !w.grid.is_inside(s)), "no inside is listed for settling");
         // fewer steps than a creep interval: only the water can have put cells anywhere
-        for _ in 0..10 {
+        for _ in 0..59 {
             w.step();
         }
         let porous = w.grid.n_porous();

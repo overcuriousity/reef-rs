@@ -101,8 +101,9 @@ pub fn attach_detach_with(
 /// surface and its inside it is `d_bio · σ·V / L · Δc` over the length `L = 1/(2σ)`, with `c`
 /// the carbon per m³ of the water each slot's crowding is counted against (`Volumes::crowd_m3`):
 /// the whole cell's pore water `φ·V` for the surface, the inside's own `(1 − f)·φ·V`. Films
-/// therefore settle at equal crowding. The cell's volume `V` cancels out. Every flux is worked out from the amounts at the start
-/// of the call and taken from one slot and added to the other, in a fixed order.
+/// therefore settle at equal crowding. The cell's volume `V` cancels out. Every flux is worked
+/// out from the amounts at the start of the call and taken from one slot and added to the other,
+/// in a fixed order.
 pub fn spread(reg: &mut Registry, pairs: &[(u32, u32)], inside_pairs: &[(u32, u32)], p: &Params, dt_s: f64) {
     let rate = p.microbe.d_bio / (CELL_M * CELL_M) * dt_s;
     let ph = &p.physics;
