@@ -15,6 +15,9 @@ const TAN_LIMIT: f64 = 3.0e-3;
 /// Nitrite likewise.
 const NO2_LIMIT: f64 = 1.0e-3;
 const DRIFT_LIMIT: f64 = 1e-9;
+/// What the upgrade from format 2 does to a tank's rock; see `World::from_v2`.
+const CLEAN_SURFACES: &str = "Rock surfaces start clean: all films, nitrifiers included, were moved to the rock insides. \
+     Expect ammonia and nitrite to rise for days to weeks until the surfaces are grown over again from the open water.";
 
 pub struct MigrateOptions {
     pub settle_days: u32,
@@ -98,6 +101,9 @@ pub fn migrate(input: &Path, out: &Path, opts: MigrateOptions) -> Result<Verdict
     let mut notes = Vec::new();
     if from_version != save::VERSION {
         notes.push(format!("file format {from_version} upgraded to {}", save::VERSION));
+    }
+    if from_version == 2 {
+        notes.push(CLEAN_SURFACES.into());
     }
     let before = readings(&world);
     if !opts.keep_params {

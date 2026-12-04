@@ -204,7 +204,8 @@ pub const SEED_LEVEL: f32 = 0.9;
 ///
 /// They carry abilities but no regulation: each runs its abilities at a constant level, so
 /// any responsiveness found later was evolved.
-pub fn seed_registry(n_porous: usize, pool_m3: f64, p: &Params) -> Registry {
+/// `n_slots` is the number of slots, rock insides included.
+pub fn seed_registry(n_slots: usize, pool_m3: f64, p: &Params) -> Registry {
     use Ability::*;
     // (abilities, pigment, tendency to settle on surfaces)
     let seeds: [(&[Ability], Pigment, f32); 8] = [
@@ -237,8 +238,8 @@ pub fn seed_registry(n_porous: usize, pool_m3: f64, p: &Params) -> Registry {
                 pigment: *pigment,
                 net: Net::flat(levels),
                 pool_c: p.microbe.seed_c * pool_m3,
-                pore_c: vec![0.0; n_porous],
-                active: vec![false; n_porous.div_ceil(BLOCK)],
+                pore_c: vec![0.0; n_slots],
+                active: vec![false; n_slots.div_ceil(BLOCK)],
             }
         })
         .collect();

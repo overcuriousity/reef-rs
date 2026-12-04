@@ -231,3 +231,25 @@ fn a_bad_parameter_set_is_an_error_before_anything_is_written() {
     assert!(!dir.join("b.reef").exists(), "nothing is written");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn migrating_a_format_2_tank_warns_about_clean_surfaces() {
+    let dir = temp_dir("format2");
+    let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../worlds/reference-seed7-run-in-day22.reef");
+    assert_eq!(std::fs::read(&input).unwrap()[8..12], 2u32.to_le_bytes(), "the saved reference tank is format 2");
+    let input = input.to_str().unwrap();
+    // no settle days: the verdict is "not settled", but its notes are what this test reads
+    let o = reef(&dir, &["migrate", input, "--settle-days", "0", "--out", "b.reef"]);
+    assert_eq!(code(&o), 2, "{}\n{}", stdout(&o), stderr(&o));
+    let text = stdout(&o);
+    assert!(text.contains("file format 2 upgraded to 3"), "{text}");
+    assert!(text.to_lowercase().contains("rock surfaces start clean"), "{text}");
+    assert!(text.contains("ammonia and nitrite to rise"), "{text}");
+    let b = load(&dir.join("b.reef")).unwrap();
+    assert!(b.grid.n_slots() > b.grid.n_porous());
+    // a current file gets no such note
+    save(&calm(), &dir.join("c.reef")).unwrap();
+    let o = reef(&dir, &["migrate", "c.reef", "--settle-days", "0", "--out", "d.reef"]);
+    assert!(!stdout(&o).to_lowercase().contains("rock surfaces start clean"), "{}", stdout(&o));
+    std::fs::remove_dir_all(dir).unwrap();
+}

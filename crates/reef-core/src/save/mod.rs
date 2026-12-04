@@ -8,10 +8,13 @@ use std::path::{Path, PathBuf};
 
 use crate::world::World;
 
+pub mod v2;
+
 pub const MAGIC: [u8; 8] = *b"REEFWRLD";
 /// Raise this whenever the serialised world changes shape, parameters included, so that an
 /// older file is refused instead of misread. 2: surface and flushing parameters (2026-12-03).
-pub const VERSION: u32 = 2;
+/// 3: rock cells have an inside slot; five parameters for it (2026-12-04).
+pub const VERSION: u32 = 3;
 const HEADER_LEN: usize = 8 + 4 + 8 + 4;
 
 #[derive(Debug)]
@@ -80,9 +83,16 @@ pub fn save(world: &World, path: &Path) -> Result<(), SaveError> {
 /// One step of the upgrade chain: rewrites the payload of the given format into the next one.
 pub type Upgrade = fn(&[u8]) -> Result<Vec<u8>, SaveError>;
 
-/// Upgrades from older formats: the format each applies to, and the function. Empty: there is
-/// no way to carry a format 1 file over.
-pub const UPGRADES: &[(u32, Upgrade)] = &[];
+/// Upgrades from older formats: the format each applies to, and the function. There is no way
+/// to carry a format 1 file over.
+pub const UPGRADES: &[(u32, Upgrade)] = &[(2, upgrade_v2_to_v3)];
+
+/// Format 2 to 3: every rock cell gets its inside; see `World::from_v2`.
+fn upgrade_v2_to_v3(payload: &[u8]) -> Result<Vec<u8>, SaveError> {
+    let old: v2::World = postcard::from_bytes(payload).map_err(|_| SaveError::Corrupt)?;
+    old.check().map_err(SaveError::Invalid)?;
+    Ok(World::from_v2(old).to_bytes())
+}
 
 /// Reads a world from `path`, or says why it cannot be trusted.
 pub fn load(path: &Path) -> Result<World, SaveError> {
@@ -133,6 +143,7 @@ mod tests {
     use super::*;
     use crate::config::WorldConfig;
     use crate::equipment::Command;
+    use crate::params::Params;
     use crate::testutil::{small_world, temp_dir};
 
     #[test]
@@ -198,10 +209,13 @@ mod tests {
         assert!(matches!(try_load(&magic), Some(SaveError::BadMagic)), "wrong magic");
         let mut newer = good.clone();
         newer[8..12].copy_from_slice(&(VERSION + 1).to_le_bytes());
-        assert!(matches!(try_load(&newer), Some(SaveError::UnsupportedVersion(v)) if v == VERSION + 1), "newer version");
+        assert!(
+            matches!(try_load(&newer), Some(SaveError::UnsupportedVersion(v)) if v == VERSION + 1),
+            "newer version"
+        );
         let mut older = good.clone();
-        older[8..12].copy_from_slice(&(VERSION - 1).to_le_bytes());
-        assert!(matches!(try_load(&older), Some(SaveError::UnsupportedVersion(v)) if v == VERSION - 1), "older version");
+        older[8..12].copy_from_slice(&1u32.to_le_bytes());
+        assert!(matches!(try_load(&older), Some(SaveError::UnsupportedVersion(1))), "format 1 has no upgrade");
         assert!(matches!(try_load(&[]), Some(SaveError::Corrupt | SaveError::BadMagic)), "empty file");
         assert!(matches!(try_load(b"REEFWRLD"), Some(SaveError::Corrupt)), "header cut short");
         assert!(matches!(try_load(b"just some text, not a world"), Some(SaveError::BadMagic)), "text file");
@@ -232,7 +246,7 @@ mod tests {
     #[test]
     fn a_world_of_the_wrong_shape_is_refused_even_with_a_good_checksum() {
         let good = small_world(5);
-        let n = good.grid.n_porous();
+        let n = good.grid.n_slots();
         let refused = |edit: &dyn Fn(&mut World), name: &str| {
             let mut w = good.clone();
             edit(&mut w);
@@ -327,6 +341,167 @@ mod tests {
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(matches!(result, Err(SaveError::Io(_))));
         assert_eq!(std::fs::read(&path).unwrap(), before, "the old file is untouched");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Writes `old` as a format 2 file.
+    fn write_v2(old: &v2::World, path: &Path) {
+        let payload = postcard::to_allocvec(old).unwrap();
+        let mut bytes = MAGIC.to_vec();
+        bytes.extend_from_slice(&2u32.to_le_bytes());
+        bytes.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(&crc32fast::hash(&payload).to_le_bytes());
+        bytes.extend_from_slice(&payload);
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    /// Writes `old` as a format 2 file and loads it.
+    fn upgraded(old: &v2::World, name: &str) -> Result<(World, u32), SaveError> {
+        let dir = temp_dir(name);
+        let path = dir.join("v2.reef");
+        write_v2(old, &path);
+        let result = load_any(&path);
+        std::fs::remove_dir_all(dir).unwrap();
+        result
+    }
+
+    /// Every element of `b` equals that of `a` to 1e-12 relative.
+    fn same_inventory(a: crate::inventory::Elements, b: crate::inventory::Elements) {
+        for (name, x, y) in
+            [("C", a.c, b.c), ("N", a.n, b.n), ("P", a.p, b.p), ("O", a.o, b.o), ("Ca", a.ca, b.ca), ("Si", a.si, b.si)]
+        {
+            assert!((x - y).abs() <= 1e-12 * x.abs(), "{name}: {x} vs {y}");
+        }
+    }
+
+    #[test]
+    fn a_format_2_world_is_upgraded() {
+        use crate::fields::{Field, N_DISSOLVED, N_FIELDS};
+        let mut w = small_world(4);
+        w.apply(Command::Feed { grams: 0.5 }).unwrap();
+        for _ in 0..70 {
+            w.step();
+        }
+        let old = w.to_v2();
+        let (back, from) = upgraded(&old, "upgrade-v2").unwrap();
+        assert_eq!(from, 2);
+        let g = &back.grid;
+        assert_eq!(g.n_porous(), old.grid.cell_of_slot.len());
+        assert_eq!(g.n_slots(), w.grid.n_slots());
+        assert!(g.n_inside() > 100);
+        same_inventory(w.inventory(), back.inventory());
+        assert_eq!(back.params, Params::default_params());
+        let vol = back.volumes();
+        for (surface, inside) in g.inside_pairs() {
+            let (s, i) = (surface as usize, inside as usize);
+            for strain in &back.reg.strains {
+                assert_eq!(strain.pore_c[s], 0.0, "strain {} on rock surface {s}", strain.id);
+                assert_eq!(strain.pore_c[i], old.reg.strains.iter().find(|o| o.id == strain.id).unwrap().pore_c[s]);
+            }
+            for f in N_DISSOLVED..N_FIELDS {
+                assert_eq!(back.pore.f[f][s], 0.0, "particles on rock surface {s}");
+            }
+            let conc = |slot: usize| back.pore.f[Field::O2 as usize][slot] / vol.pore_water_m3[slot];
+            assert!((conc(i) - conc(s)).abs() <= 1e-12 * conc(s), "slot {s}: {} vs {}", conc(i), conc(s));
+        }
+        for sand in (0..g.n_porous()).filter(|s| g.inside_of(*s).is_none()) {
+            for f in 0..N_FIELDS {
+                assert_eq!(back.pore.f[f][sand], old.pore.f[f][sand], "sand slot {sand} is untouched");
+            }
+        }
+        for strain in &back.reg.strains {
+            for (b, active) in strain.active.iter().enumerate() {
+                let end = ((b + 1) * crate::net::BLOCK).min(g.n_slots());
+                let present = strain.pore_c[b * crate::net::BLOCK..end].iter().any(|c| *c > 1e-18);
+                assert_eq!(*active, present, "strain {} block {b}", strain.id);
+            }
+        }
+        // the upgraded world runs on and keeps its books
+        let mut back = back;
+        let start = back.inventory();
+        for _ in 0..50 {
+            back.step();
+        }
+        back.check_finite().unwrap();
+        assert!(back.drift_since(start) < 1e-12);
+    }
+
+    #[test]
+    fn an_upgraded_dead_tank_loads() {
+        let mut w = small_world(5);
+        w.reg.strains.clear();
+        let (mut back, _) = upgraded(&w.to_v2(), "upgrade-dead").unwrap();
+        same_inventory(w.inventory(), back.inventory());
+        assert!(back.reg.strains.is_empty());
+        let start = back.inventory();
+        for _ in 0..20 {
+            back.step();
+        }
+        back.check_finite().unwrap();
+        assert!(back.drift_since(start) < 1e-12);
+    }
+
+    #[test]
+    fn a_format_2_tank_without_rock_or_with_strains_only_in_sand_is_upgraded() {
+        let w = small_world(6);
+        // every rock cell made sand: the numbering of porous cells stays the same
+        let mut old = w.to_v2();
+        old.grid.kinds.iter_mut().filter(|k| **k == 1).for_each(|k| *k = 2);
+        let (back, _) = upgraded(&old, "upgrade-no-rock").unwrap();
+        assert_eq!(back.grid.n_inside(), 0);
+        assert_eq!(back.grid.n_slots(), back.grid.n_porous());
+        same_inventory(w.inventory(), back.inventory());
+        // strains only in sand
+        let mut old = w.to_v2();
+        let rock: Vec<usize> = w.grid.inside_pairs().iter().map(|(s, _)| *s as usize).collect();
+        for s in &mut old.reg.strains {
+            for slot in &rock {
+                s.pool_c += s.pore_c[*slot];
+                s.pore_c[*slot] = 0.0;
+            }
+        }
+        let (back, _) = upgraded(&old, "upgrade-sand-strains").unwrap();
+        assert!(back.reg.strains.iter().all(|s| s.pore_c[w.grid.n_porous()..].iter().all(|c| *c == 0.0)));
+        same_inventory(w.inventory(), back.inventory());
+    }
+
+    #[test]
+    fn a_damaged_format_2_world_is_refused() {
+        let w = small_world(2);
+        let mut short = w.to_v2();
+        short.pore.f[3].pop();
+        assert!(matches!(upgraded(&short, "v2-short"), Err(SaveError::Invalid(why)) if why.contains("pore water")));
+        let mut strain = w.to_v2();
+        strain.reg.strains[2].pore_c.push(1.0);
+        assert!(matches!(upgraded(&strain, "v2-strain"), Err(SaveError::Invalid(why)) if why.contains("strain")));
+        let mut grid = w.to_v2();
+        grid.grid.kinds.pop();
+        assert!(matches!(upgraded(&grid, "v2-grid"), Err(SaveError::Invalid(why)) if why.contains("grid")));
+        let mut renumbered = w.to_v2();
+        renumbered.grid.kinds[0] = 1;
+        assert!(
+            matches!(upgraded(&renumbered, "v2-numbering"), Err(SaveError::Invalid(why)) if why.contains("numbering"))
+        );
+        // a format 3 payload declared as format 2 is not misread
+        let dir = temp_dir("v3-as-v2");
+        let path = dir.join("w.reef");
+        save(&w, &path).unwrap();
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[8..12].copy_from_slice(&2u32.to_le_bytes());
+        std::fs::write(&path, bytes).unwrap();
+        assert!(matches!(load(&path), Err(SaveError::Corrupt | SaveError::Invalid(_))));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn format_4_is_refused() {
+        let dir = temp_dir("format4");
+        let path = dir.join("w.reef");
+        save(&small_world(1), &path).unwrap();
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[8..12].copy_from_slice(&4u32.to_le_bytes());
+        std::fs::write(&path, bytes).unwrap();
+        assert!(matches!(load(&path), Err(SaveError::UnsupportedVersion(4))));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -368,7 +368,9 @@ mod tests {
         store.save_live(&world_on_day(2)).unwrap();
         let live = dir.join("world.reef");
         let mut bytes = std::fs::read(&live).unwrap();
-        bytes[8..12].copy_from_slice(&(VERSION - 1).to_le_bytes());
+        // format 1: older, and no upgrade reads it (a current payload labelled format 2 would be
+        // upgraded and refused as damaged instead)
+        bytes[8..12].copy_from_slice(&1u32.to_le_bytes());
         std::fs::write(&live, &bytes).unwrap();
         let err = store.load_live().err().expect("must be refused");
         assert!(err.contains("reef migrate"), "{err}");
@@ -386,7 +388,9 @@ mod tests {
         store.save_copy(&world_on_day(2)).unwrap();
         let newest = dir.join("copies").join("day-000002.reef");
         let mut bytes = std::fs::read(&newest).unwrap();
-        bytes[8..12].copy_from_slice(&(VERSION - 1).to_le_bytes());
+        // format 1: older, and no upgrade reads it (a current payload labelled format 2 would be
+        // upgraded and refused as damaged instead)
+        bytes[8..12].copy_from_slice(&1u32.to_le_bytes());
         std::fs::write(&newest, &bytes).unwrap();
         let (w, note) = store.load_live().unwrap();
         assert_eq!(w.step, STEPS_PER_DAY);

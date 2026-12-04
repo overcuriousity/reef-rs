@@ -98,15 +98,15 @@ impl Field {
     }
 }
 
-/// Amounts in the pore water of every porous slot, one vector per field.
+/// Amounts in the pore water of every slot (porous cells, then rock insides), one vector per field.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PoreFields {
     pub f: [Vec<f64>; N_FIELDS],
 }
 
 impl PoreFields {
-    pub fn new(n_porous: usize) -> PoreFields {
-        PoreFields { f: std::array::from_fn(|_| vec![0.0; n_porous]) }
+    pub fn new(n_slots: usize) -> PoreFields {
+        PoreFields { f: std::array::from_fn(|_| vec![0.0; n_slots]) }
     }
 }
 
@@ -119,29 +119,41 @@ pub struct Volumes {
     pub face_m2: f64,
     /// Open water, which pumps keep mixed. Shrinks with evaporation.
     pub pool_m3: f64,
-    /// Pore water per porous slot.
+    /// Pore water per slot. A rock cell's pore water is split between its surface
+    /// (`rock_surface_share`) and its inside (the rest).
     pub pore_water_m3: Vec<f64>,
+    /// Per slot, the water that crowding and the density a strain senses are counted against:
+    /// the whole cell's pore water for a porous slot, the inside's own for an inside.
+    pub crowd_m3: Vec<f64>,
 }
 
 impl Volumes {
     /// `volume_factor` is the current water level relative to full (1.0).
     pub fn new(cfg: &WorldConfig, grid: &Grid, p: &Params, volume_factor: f64) -> Volumes {
         let cell_m3 = cfg.cell_m3();
-        let pore_water_m3 = (0..grid.n_porous())
+        let rock = p.physics.porosity_rock * cell_m3;
+        let share = p.physics.rock_surface_share;
+        let crowd_m3: Vec<f64> = (0..grid.n_slots())
             .map(|slot| {
-                let (x, y) = grid.slot_xy(slot);
-                let porosity = match grid.kind(x, y) {
-                    CellKind::Sand => p.physics.porosity_sand,
-                    _ => p.physics.porosity_rock,
-                };
-                porosity * cell_m3
+                let (x, y) = grid.cell_of(slot);
+                if grid.is_inside(slot) {
+                    (1.0 - share) * rock
+                } else if grid.kind(x, y) == CellKind::Sand {
+                    p.physics.porosity_sand * cell_m3
+                } else {
+                    rock
+                }
             })
+            .collect();
+        let pore_water_m3 = (0..grid.n_slots())
+            .map(|slot| if grid.inside_of(slot).is_some() { share * rock } else { crowd_m3[slot] })
             .collect();
         Volumes {
             cell_m3,
             face_m2: cfg.face_m2(),
             pool_m3: grid.n_water() as f64 * cell_m3 * volume_factor,
             pore_water_m3,
+            crowd_m3,
         }
     }
 }
@@ -174,11 +186,16 @@ mod tests {
         assert!((v.cell_m3 - 5.85e-6).abs() < 1e-12);
         assert!((v.face_m2 - 0.00195).abs() < 1e-12);
         assert!((v.pool_m3 - g.n_water() as f64 * 5.85e-6).abs() < 1e-9);
-        assert_eq!(v.pore_water_m3.len(), g.n_porous());
-        for slot in 0..g.n_porous() {
-            let (x, y) = g.slot_xy(slot);
-            let porosity = if g.kind(x, y) == CellKind::Sand { p.physics.porosity_sand } else { p.physics.porosity_rock };
-            assert!((v.pore_water_m3[slot] - porosity * 5.85e-6).abs() < 1e-15);
+        assert_eq!(v.pore_water_m3.len(), g.n_slots());
+        let share = p.physics.rock_surface_share;
+        for slot in 0..g.n_slots() {
+            let (x, y) = g.cell_of(slot);
+            let water = match (g.kind(x, y), g.is_inside(slot)) {
+                (CellKind::Sand, _) => p.physics.porosity_sand,
+                (_, false) => share * p.physics.porosity_rock,
+                (_, true) => (1.0 - share) * p.physics.porosity_rock,
+            } * 5.85e-6;
+            assert!((v.pore_water_m3[slot] - water).abs() < 1e-15);
         }
     }
 
@@ -197,5 +214,42 @@ mod tests {
     fn pore_fields_start_empty() {
         let pf = PoreFields::new(5);
         assert!(pf.f.iter().all(|v| v.len() == 5 && v.iter().all(|x| *x == 0.0)));
+    }
+
+    #[test]
+    fn a_rock_cell_keeps_its_pore_water() {
+        let cfg = WorldConfig::reference(7);
+        let g = generate_layout(&cfg);
+        let p = Params::default_params();
+        let v = Volumes::new(&cfg, &g, &p, 1.0);
+        assert_eq!(v.pore_water_m3.len(), g.n_slots());
+        assert!(g.n_inside() > 1000);
+        let whole = p.physics.porosity_rock * v.cell_m3;
+        for (surface, inside) in g.inside_pairs() {
+            let (s, i) = (v.pore_water_m3[surface as usize], v.pore_water_m3[inside as usize]);
+            assert!((s + i - whole).abs() < 1e-18, "slot {surface}: {s} + {i} vs {whole}");
+            assert!((s / (s + i) - p.physics.rock_surface_share).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn crowding_counts_the_whole_cell_for_a_surface() {
+        let cfg = WorldConfig::reference(7);
+        let g = generate_layout(&cfg);
+        let p = Params::default_params();
+        let v = Volumes::new(&cfg, &g, &p, 1.0);
+        assert_eq!(v.crowd_m3.len(), g.n_slots());
+        for slot in 0..g.n_slots() {
+            let (x, y) = g.cell_of(slot);
+            let want = if g.is_inside(slot) {
+                v.pore_water_m3[slot]
+            } else if g.kind(x, y) == CellKind::Sand {
+                p.physics.porosity_sand * v.cell_m3
+            } else {
+                p.physics.porosity_rock * v.cell_m3
+            };
+            assert!((v.crowd_m3[slot] - want).abs() < 1e-18, "slot {slot}");
+        }
+        assert_eq!(Volumes::new(&cfg, &g, &p, 0.99).crowd_m3, v.crowd_m3, "evaporation leaves the pores alone");
     }
 }

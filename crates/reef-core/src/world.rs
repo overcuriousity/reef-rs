@@ -12,7 +12,7 @@ use crate::dynamics::{Event, attach_detach_with, enforce_limits, mutate, refresh
 use crate::equipment::{
     Command, CommandError, Equipment, Feeder, WaterChanger, feed, run_devices, validate, water_change,
 };
-use crate::fields::{Field, N_FIELDS, PoreFields, Volumes};
+use crate::fields::{Field, N_DISSOLVED, N_FIELDS, PoreFields, Volumes};
 use crate::flow::{Flow, compute_flow, default_pumps};
 use crate::grid::{CellKind, Grid};
 use crate::inventory::{Elements, Ledger, amounts_elements, biomass_elements, field_elements};
@@ -225,8 +225,8 @@ impl World {
         let flow = compute_flow(&grid, &default_pumps(&grid), params.physics.return_flow, params.physics.mean_flow);
         let vol = Volumes::new(&cfg, &grid, &params, 1.0);
         let pool = initial_pool(&vol, &params);
-        // pore water starts as the same seawater
-        let mut pore = PoreFields::new(grid.n_porous());
+        // pore water starts as the same seawater, in the rock insides too
+        let mut pore = PoreFields::new(grid.n_slots());
         for f in 0..N_FIELDS {
             let conc = pool[f] / vol.pool_m3;
             for (amount, water) in pore.f[f].iter_mut().zip(&vol.pore_water_m3) {
@@ -234,15 +234,15 @@ impl World {
             }
         }
         // new rock and sand carry phosphate and silicate that leach out over the first weeks
-        for slot in 0..grid.n_porous() {
-            let (x, y) = grid.slot_xy(slot);
+        for slot in 0..grid.n_slots() {
+            let (x, y) = grid.cell_of(slot);
             let s = &params.start;
             let (po4, si) =
                 if grid.kind(x, y) == CellKind::Sand { (s.sand_po4, s.sand_si) } else { (s.rock_po4, s.rock_si) };
             pore.f[Field::Po4 as usize][slot] = po4 * vol.pore_water_m3[slot];
             pore.f[Field::Si as usize][slot] = si * vol.pore_water_m3[slot];
         }
-        let mut reg = seed_registry(grid.n_porous(), vol.pool_m3, &params);
+        let mut reg = seed_registry(grid.n_slots(), vol.pool_m3, &params);
         place_live_rock(&mut reg, &mut pore, &grid, &vol, &params);
         let equip = Equipment::sized_for(&cfg, &grid, &params);
         let clock = TankClock { start_unix_s, utc_offset_min: 0 };
@@ -270,6 +270,109 @@ impl World {
             events: Vec::new(),
             cache: None,
         })
+    }
+
+    /// A world of file format 2, carried over to the current format. Format 2 had no rock
+    /// insides. Each rock cell's dissolved matter is split between its surface and its inside by
+    /// their water, so concentrations stay as they were. All its particles and all biomass of
+    /// every strain go to the inside, so the rock surfaces start clean. Sand is left as it was.
+    /// The parameters format 2 lacked get their default values.
+    ///
+    /// `old` must have passed `v2::World::check`; the result is checked when it is loaded.
+    pub fn from_v2(old: crate::save::v2::World) -> World {
+        let kinds =
+            old.grid.kinds.iter().map(|k| [CellKind::Water, CellKind::Rock, CellKind::Sand][*k as usize]).collect();
+        let grid = Grid::new(old.grid.w, old.grid.h, kinds);
+        let params = old.params.upgrade();
+        let vol = Volumes::new(&old.cfg, &grid, &params, old.volume_factor);
+        let n = grid.n_slots();
+        let pairs = grid.inside_pairs();
+        let mut pore = old.pore;
+        for (f, field) in pore.f.iter_mut().enumerate() {
+            field.resize(n, 0.0);
+            for &(surface, inside) in &pairs {
+                let (s, i) = (surface as usize, inside as usize);
+                let whole = field[s];
+                let on_surface = if f < N_DISSOLVED {
+                    whole * vol.pore_water_m3[s] / (vol.pore_water_m3[s] + vol.pore_water_m3[i])
+                } else {
+                    0.0
+                };
+                field[s] = on_surface;
+                field[i] = whole - on_surface;
+            }
+        }
+        let mut reg = old.reg;
+        for strain in &mut reg.strains {
+            strain.pore_c.resize(n, 0.0);
+            for &(surface, inside) in &pairs {
+                strain.pore_c[inside as usize] = std::mem::take(&mut strain.pore_c[surface as usize]);
+            }
+            strain.active = vec![false; n.div_ceil(BLOCK)];
+        }
+        refresh_active(&mut reg);
+        World {
+            cfg: old.cfg,
+            step: old.step,
+            clock: old.clock,
+            grid,
+            flow: old.flow,
+            pool: old.pool,
+            pore,
+            temp_c: old.temp_c,
+            volume_factor: old.volume_factor,
+            reg,
+            equip: old.equip,
+            ledger: old.ledger,
+            light: old.light,
+            params,
+            growth_c: old.growth_c,
+            best_amount: old.best_amount,
+            best_slot: old.best_slot,
+            events: old.events,
+            cache: None,
+        }
+    }
+
+    /// The world as format 2 would have stored it: each rock cell's inside merged back into its
+    /// slot. Tests write format 2 files with it.
+    #[cfg(test)]
+    pub(crate) fn to_v2(&self) -> crate::save::v2::World {
+        let n = self.grid.n_porous();
+        let pairs = self.grid.inside_pairs();
+        let merged = |v: &[f64]| {
+            let mut out = v[..n].to_vec();
+            for &(surface, inside) in &pairs {
+                out[surface as usize] += v[inside as usize];
+            }
+            out
+        };
+        let mut reg = self.reg.clone();
+        for strain in &mut reg.strains {
+            strain.pore_c = merged(&strain.pore_c);
+            strain.active = vec![false; n.div_ceil(BLOCK)];
+        }
+        refresh_active(&mut reg);
+        crate::save::v2::World {
+            cfg: self.cfg.clone(),
+            step: self.step,
+            clock: self.clock.clone(),
+            grid: self.grid.to_v2(),
+            flow: self.flow.clone(),
+            pool: self.pool,
+            pore: PoreFields { f: std::array::from_fn(|f| merged(&self.pore.f[f])) },
+            temp_c: self.temp_c,
+            volume_factor: self.volume_factor,
+            reg,
+            equip: self.equip.clone(),
+            ledger: self.ledger,
+            light: self.light.clone(),
+            params: (&self.params).into(),
+            growth_c: self.growth_c.clone(),
+            best_amount: self.best_amount.clone(),
+            best_slot: self.best_slot.clone(),
+            events: self.events.clone(),
+        }
     }
 
     /// Water volumes at the current water level.
@@ -402,8 +505,8 @@ impl World {
     }
 
     /// Checks that the parts of a world read from a file fit together: the grid matches the
-    /// tank's size, and every vector indexed by cell, porous slot, block, lamp channel or
-    /// strain has the length the rest of the world implies. Names the first that does not.
+    /// tank's size, and every vector indexed by cell, slot (rock insides included), block, lamp
+    /// channel or strain has the length the rest of the world implies. Names the first that does not.
     pub fn check_shape(&self) -> Result<(), String> {
         self.cfg.validate().map_err(|e| e.to_string())?;
         let g = &self.grid;
@@ -415,7 +518,7 @@ impl World {
         }
         g.check()?;
         let cells = g.w * g.h;
-        let n = g.n_porous();
+        let n = g.n_slots();
         let blocks = n.div_ceil(BLOCK);
         let wrong = |what: &str, got: usize, want: usize| {
             if got == want { Ok(()) } else { Err(format!("{what} has {got} entries, not {want}")) }
@@ -489,9 +592,10 @@ impl World {
         cache
     }
 
-    /// Light at every porous slot and the mean light of the open water, from `self.light`.
+    /// Light at every slot (none in a rock inside) and the mean light of the open water, from
+    /// `self.light`.
     fn derive_light(&self, cache: &mut Cache) {
-        let n = self.grid.n_porous();
+        let n = self.grid.n_slots();
         cache.slot_light = (0..n).map(|slot| self.light.at_slot(&self.grid, slot, &self.params)).collect();
         cache.slot_par = cache.slot_light.iter().map(LightField::par).collect();
         cache.pool_light = self.pool_light();
@@ -540,7 +644,7 @@ impl World {
     /// The first slot of block `b` and the number of slots in it.
     fn block_span(&self, b: usize) -> (usize, usize) {
         let s0 = b * BLOCK;
-        (s0, (self.grid.n_porous() - s0).min(BLOCK))
+        (s0, (self.grid.n_slots() - s0).min(BLOCK))
     }
 
     /// Positions in the list of the strains present in block `b`.
@@ -597,7 +701,7 @@ impl World {
         let pool = strain.net.eval(&self.pool_inputs(strain));
         let vol = self.volumes();
         let mut slots = Vec::new();
-        for b in 0..self.grid.n_porous().div_ceil(BLOCK) {
+        for b in 0..self.grid.n_slots().div_ceil(BLOCK) {
             if !strain.active.get(b).copied().unwrap_or(false) {
                 continue;
             }
@@ -616,7 +720,7 @@ impl World {
         StrainOutputs { pool, slots }
     }
 
-    /// Metabolism of one block of porous slots, from the state at the start of the step.
+    /// Metabolism of one block of slots, from the state at the start of the step.
     fn block(&self, b: usize, cache: &Cache, absorption: &[[f32; N_BANDS]]) -> BlockOut {
         let strains = &self.reg.strains;
         let (s0, n) = self.block_span(b);
@@ -694,7 +798,7 @@ impl World {
             self.reset_accumulators();
         }
         if cache.attach_slot.len() != n_strains {
-            cache.attach_slot = vec![vec![f32::NAN; self.grid.n_porous()]; n_strains];
+            cache.attach_slot = vec![vec![f32::NAN; self.grid.n_slots()]; n_strains];
         }
 
         // 1. Equipment.
@@ -729,7 +833,7 @@ impl World {
         // 3. Metabolism in rock and sand, block by block in parallel.
         let absorption: Vec<[f32; N_BANDS]> =
             self.reg.strains.iter().map(|s| pigment_absorption(s.pigment, &self.params)).collect();
-        let n_blocks = self.grid.n_porous().div_ceil(BLOCK);
+        let n_blocks = self.grid.n_slots().div_ceil(BLOCK);
         let blocks: Vec<BlockOut> = {
             let this = &*self;
             let cache_ref = &*cache;
@@ -858,7 +962,9 @@ mod tests {
     use crate::fields::Field;
 
     /// The bytes of a small world after 400 steps, pinned before the fixes of the core review
-    /// (which must not change what a world does) and checked after them.
+    /// (which must not change what a world does) and checked after them. Re-pinned in Task 1 of
+    /// plan 5 because every rock cell gained an inside slot (longer per-slot vectors, five new
+    /// parameters) and a rock surface now holds a fifth of the cell's pore water.
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -866,12 +972,14 @@ mod tests {
             w.step();
         }
         let bytes = w.to_bytes();
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (3_633_663, 4_257_645_837));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (4_772_373, 1_990_632_157));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
     /// feeding at step 20 gives the strains something to eat. Pinned before the core hooks of
-    /// plan 4 (which must not change what a world does) and checked after them.
+    /// plan 4 (which must not change what a world does) and checked after them. Re-pinned in
+    /// Task 1 of plan 5 because every rock cell gained an inside slot (longer per-slot vectors,
+    /// five new parameters) and a rock surface now holds a fifth of the cell's pore water.
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -884,7 +992,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = w.to_bytes();
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (3_633_690, 1_549_011_443));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (4_772_394, 786_990_279));
     }
 
     /// The small world by day, fed, after `steps` steps.
@@ -1394,5 +1502,69 @@ mod tests {
         assert!(w.reg.strains.iter().any(|s| s.pore_c.iter().sum::<f64>() > 0.0), "nothing settled");
         assert!(w.conc_pool()[Field::Tan as usize] > 0.0, "no ammonia from the food");
         assert!(w.reg.strains.iter().any(|s| s.active.iter().any(|a| *a)));
+    }
+
+    #[test]
+    fn a_new_world_has_seawater_in_its_insides() {
+        let w = new_world(3);
+        let vol = w.volumes();
+        let pool = w.conc_pool();
+        assert!(w.grid.n_inside() > 100);
+        for inside in w.grid.n_porous()..w.grid.n_slots() {
+            for f in [Field::O2, Field::Dic, Field::Ca] {
+                let c = w.pore.f[f as usize][inside] / vol.pore_water_m3[inside];
+                let want = pool[f as usize];
+                assert!((c - want).abs() <= 1e-12 * want, "inside {inside} {}: {c} vs {want}", f.name());
+            }
+        }
+    }
+
+    #[test]
+    fn insides_hold_matter_and_the_books_close() {
+        let mut w = new_world(5);
+        w.apply(Command::Feed { grams: 0.5 }).unwrap();
+        // consumers and dead material in every inside, so that metabolism runs there
+        let vol = w.volumes();
+        for inside in w.grid.n_porous()..w.grid.n_slots() {
+            let water = vol.pore_water_m3[inside];
+            w.reg.strains[2].pore_c[inside] = 1.0 * water;
+            w.pore.f[Field::PomC as usize][inside] += 10.0 * water;
+        }
+        refresh_active(&mut w.reg);
+        let held = |w: &World| w.reg.strains[2].pore_c[w.grid.n_porous()..].iter().sum::<f64>();
+        let before = held(&w);
+        let start = w.inventory();
+        for _ in 0..1000 {
+            w.step();
+        }
+        let drift = w.drift_since(start);
+        assert!(drift < 1e-12, "drift {drift}");
+        w.check_finite().unwrap();
+        let after = held(&w);
+        assert!(after > 0.0 && after != before, "the insides' consumers live: {before} -> {after}");
+    }
+
+    #[test]
+    fn check_shape_names_a_short_inside_list() {
+        let good = new_world(3);
+        good.check_shape().unwrap();
+        let (porous, slots) = (good.grid.n_porous(), good.grid.n_slots());
+        let broken = |edit: &dyn Fn(&mut World)| {
+            let mut w = good.clone();
+            edit(&mut w);
+            w.check_shape().expect_err("a world without its insides is refused")
+        };
+        let err = broken(&|w| w.pore.f[Field::O2 as usize].truncate(porous));
+        assert!(err.contains("pore water O2") && err.contains(&slots.to_string()), "{err}");
+        let err = broken(&|w| w.reg.strains[3].pore_c.truncate(porous));
+        assert!(err.contains("strain 3") && err.contains(&slots.to_string()), "{err}");
+        assert_ne!(porous.div_ceil(BLOCK), slots.div_ceil(BLOCK));
+        let err = broken(&|w| w.reg.strains[1].active.truncate(porous.div_ceil(BLOCK)));
+        assert!(err.contains("strain 1") && err.contains("blocks"), "{err}");
+        let err = broken(&|w| w.best_slot[0] = Some(slots));
+        assert!(err.contains("best growth"), "{err}");
+        let mut inside_best = good.clone();
+        inside_best.best_slot[0] = Some(slots - 1);
+        inside_best.check_shape().unwrap();
     }
 }

@@ -33,9 +33,15 @@ pub struct Physics {
     /// molecular diffusion.
     pub flush_rock: f64,
     pub flush_sand: f64,
+    /// Outline area of the real rock pieces per volume of rock cell, m²/m³.
+    pub rock_sigma: f64,
+    /// Share of a rock cell's pore water in its surface slot; the rest is its inside.
+    pub rock_surface_share: f64,
     pub bl_delta0: f64,
     pub bl_min: f64,
     pub bl_max: f64,
+    /// Boundary layer over the front and back faces of a rock surface, m.
+    pub bl_front: f64,
     pub return_flow: f64,
     pub mean_flow: f64,
     pub k_gas: f64,
@@ -56,6 +62,10 @@ pub struct Organic {
     pub lysis_refractory: f64,
     pub v_settle: f64,
     pub u_settle: f64,
+    /// Particles moving from a rock surface into its inside, 1/day.
+    pub k_trap: f64,
+    /// Mixing of particles between sand cells, m²/s.
+    pub d_mix_sand: f64,
 }
 
 /// Rate constants of one ability.
@@ -278,6 +288,15 @@ impl Params {
         if ph.bl_max < ph.bl_min {
             return Err(format!("physics.bl_max must be at least physics.bl_min ({}), got {}", ph.bl_min, ph.bl_max));
         }
+        finite("physics.bl_front", ph.bl_front)?;
+        if !(ph.bl_min..=ph.bl_max).contains(&ph.bl_front) {
+            return Err(format!(
+                "physics.bl_front must lie between physics.bl_min ({}) and physics.bl_max ({}), got {}",
+                ph.bl_min, ph.bl_max, ph.bl_front
+            ));
+        }
+        positive("physics.rock_sigma", ph.rock_sigma)?;
+        porosity("physics.rock_surface_share", ph.rock_surface_share)?;
         for (name, v) in [
             ("physics.d_solute", ph.d_solute),
             ("physics.surface_rock", ph.surface_rock),
@@ -303,6 +322,8 @@ impl Params {
             non_negative(name, v)?;
         }
         non_negative("organic.v_settle", o.v_settle)?;
+        non_negative("organic.k_trap", o.k_trap)?;
+        non_negative("organic.d_mix_sand", o.d_mix_sand)?;
         share("organic.lysis_pom", o.lysis_pom)?;
         share("organic.lysis_labile", o.lysis_labile)?;
         share("organic.lysis_refractory", o.lysis_refractory)?;
@@ -555,6 +576,16 @@ mod tests {
             (|p| p.physics.salinity = 0.0, "physics.salinity"),
             (|p| p.physics.bl_min = 0.0, "physics.bl_min"),
             (|p| p.physics.bl_max = 5.0e-5, "physics.bl_max"),
+            (|p| p.physics.rock_sigma = 0.0, "physics.rock_sigma"),
+            // the inside slot's share
+            (|p| p.physics.rock_surface_share = 0.0, "physics.rock_surface_share"),
+            (|p| p.physics.rock_surface_share = 1.0, "physics.rock_surface_share"),
+            // the front boundary layer within the limits of the others
+            (|p| p.physics.bl_front = 5.0e-5, "physics.bl_front"),
+            (|p| p.physics.bl_front = 6.0e-3, "physics.bl_front"),
+            (|p| p.physics.bl_front = f64::NAN, "physics.bl_front"),
+            (|p| p.organic.k_trap = -0.01, "organic.k_trap"),
+            (|p| p.organic.d_mix_sand = -1e-10, "organic.d_mix_sand"),
             (|p| p.physics.thermal_tau_h = 0.0, "physics.thermal_tau_h"),
             (|p| p.organic.u_settle = 0.0, "organic.u_settle"),
             (|p| p.microbe.q10 = 0.0, "microbe.q10"),

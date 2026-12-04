@@ -53,10 +53,10 @@ pub fn fixture() -> Fixture {
 /// Pool and pore amounts filled with hashed random concentrations between 0 and 1 mol/m³.
 pub fn random_state(fx: &Fixture, seed: u64) -> ([f64; N_FIELDS], PoreFields) {
     let mut pool = [0.0; N_FIELDS];
-    let mut pore = PoreFields::new(fx.grid.n_porous());
+    let mut pore = PoreFields::new(fx.grid.n_slots());
     for f in 0..N_FIELDS {
         pool[f] = unit(hash64(seed, f as u64, 0, 0)) * fx.vol.pool_m3;
-        for slot in 0..fx.grid.n_porous() {
+        for slot in 0..fx.grid.n_slots() {
             pore.f[f][slot] = unit(hash64(seed, f as u64, slot as u64, 1)) * fx.vol.pore_water_m3[slot];
         }
     }
@@ -71,10 +71,10 @@ pub fn totals(pool: &[f64; N_FIELDS], pore: &PoreFields) -> [f64; N_FIELDS] {
 /// Pool and pores at the same concentration `c` (mol/m³) for every dissolved field.
 pub fn uniform_state(fx: &Fixture, c: f64) -> ([f64; N_FIELDS], PoreFields) {
     let mut pool = [0.0; N_FIELDS];
-    let mut pore = PoreFields::new(fx.grid.n_porous());
+    let mut pore = PoreFields::new(fx.grid.n_slots());
     for f in 0..N_DISSOLVED {
         pool[f] = c * fx.vol.pool_m3;
-        for slot in 0..fx.grid.n_porous() {
+        for slot in 0..fx.grid.n_slots() {
             pore.f[f][slot] = c * fx.vol.pore_water_m3[slot];
         }
     }

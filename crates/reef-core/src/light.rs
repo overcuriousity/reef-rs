@@ -223,8 +223,11 @@ pub fn compute_light(grid: &Grid, top: &[f64; N_BANDS], pool_conc: &[f64; N_FIEL
 
 impl LightField {
     /// Light reaching a porous slot: that of the water directly above if there is any,
-    /// otherwise a scattered share of the water beside or below it.
+    /// otherwise a scattered share of the water beside or below it. A rock inside gets none.
     pub fn at_slot(&self, grid: &Grid, slot: usize, p: &Params) -> [f32; N_BANDS] {
+        if grid.is_inside(slot) {
+            return [0.0; N_BANDS];
+        }
         let (x, y) = grid.slot_xy(slot);
         if grid.open_above(slot) {
             return self.cell[(y - 1) * grid.w + x];

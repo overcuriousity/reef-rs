@@ -361,7 +361,7 @@ mod tests {
         assert!(depths.iter().any(|d| *d >= 5), "the small tank has rock at least 5 cells deep");
         let strain = &mut world.reg.strains[0];
         strain.pool_c = 0.0;
-        for (slot, c) in strain.pore_c.iter_mut().enumerate() {
+        for (slot, c) in strain.pore_c.iter_mut().enumerate().take(depths.len()) {
             *c = if depths[slot] >= 5 { 1e-9 } else { 0.0 };
         }
         let name = crate::experiment::group_name(strain.abilities);

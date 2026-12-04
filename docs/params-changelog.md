@@ -133,6 +133,37 @@ includes all maximum rates of the abilities, the cost of carrying and running an
   byte-identical before and after.
   Measured as well (2026-12-04, cloud Xeon): the reference tank run from day 22 to day 27
   with the corrected rule is byte for byte the file the old rule produced (10,310,972 bytes).
+- 2026-12-04: the rock's surface and inside (owner's decision; plan 5 of stage 1, design
+  numbers from the oxygen diagnosis of the day-82 reference tank). Every rock cell gets a
+  hidden inside slot besides its lit surface. Five parameters added. In the change that adds
+  them only `rock_surface_share` is used (to split the pore water); the rules that use the
+  other four follow:
+  - `physics.rock_sigma` = 150 m2 of outline of the real rock pieces per m3 of rock cell.
+    Yuen et al. 2009 (read) give 1 to 2.4 cm2 of outline per gram of live rock; at an assumed
+    bulk density of 1.4 g/cm3 that is 140 to 340 m2/m3. 150 lies near the low end. With it the
+    inside exchanges with its surface at about 3.4 per day (molecular diffusion through the
+    rock over 1/(2 sigma) = 3.3 mm, Boudreau's tortuosity).
+  - `physics.rock_surface_share` = 0.20 of a rock cell's pore water is its surface slot, the
+    rest its inside. Oxygen reaches only 1 to 2 mm into reef sand (Rasheed et al. 2004, read);
+    at sigma 150 a 1.33 mm skin is 0.20 of the volume. Crowding and the densities strains sense
+    still count the whole cell's pore water for a surface.
+  - `physics.bl_front` = 7.6e-4 m, the boundary layer over the front and back faces of a rock
+    surface: the median boundary layer of the reference tank's in-plane contacts, measured
+    2026-12-04, so a front face is swept like a typical exposed face. An assumption: those
+    boundary layers rest on `physics.bl_delta0`. With 5 mm (`bl_max`) a dense film's own
+    surface would turn anoxic.
+  - `organic.k_trap` = 0.02 per day, particles moving from a rock surface into its inside. An
+    assumption, fitted on paper: about 0.18 of a lit film's particle turnover against
+    hydrolysis, which keeps the inside behind it below 10% oxygen saturation at sigma 150.
+  - `organic.d_mix_sand` = 1.0e-10 m2/s, mixing of particles between sand cells, about 9 mm
+    (3 cells) deep against hydrolysis. Bioturbation coefficients in shallow sediments are
+    1e-11 to 3e-10 m2/s (Boudreau 1994, recalled, not checked); Rusch & Huettel 2000 found
+    particles carried at least 1.5 cm into permeable sand by water flow.
+
+  The saved world's format becomes 3 (`save::VERSION`). A format 2 tank is upgraded on load:
+  dissolved matter of each rock cell is split between surface and inside by their water, and
+  all particles and all biomass go to the inside, so the rock surfaces start clean. `reef
+  migrate` says so in its verdict.
 
 ## Display
 
