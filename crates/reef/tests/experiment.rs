@@ -62,3 +62,111 @@ fn strata_on_a_missing_file_is_an_error() {
     assert!(!dir.join("strata.json").exists());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A small tank run for 1 day with a measurement log in `log/`; made once, shared by the tests
+/// that read it (they only write result files of their own into it).
+fn logged_run() -> &'static Path {
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let dir = temp_dir("logged");
+        let o = reef(
+            &dir,
+            &[
+                "new",
+                "--seed",
+                "7",
+                "--length-cells",
+                "150",
+                "--depth-m",
+                "0.3",
+                "--start-unix",
+                "0",
+                "--out",
+                "a.reef",
+            ],
+        );
+        assert!(o.status.success(), "{}", stderr(&o));
+        let o = reef(&dir, &["run", "a.reef", "--days", "1", "--log", "log", "--out", "b.reef"]);
+        assert!(o.status.success(), "{}", stderr(&o));
+        std::fs::remove_file(dir.join("a.reef")).unwrap();
+        std::fs::remove_file(dir.join("b.reef")).unwrap();
+        dir
+    })
+}
+
+fn read_json(path: &Path) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+#[test]
+fn swing_writes_its_result() {
+    let dir = logged_run();
+    let o = reef(dir, &["experiment", "swing", "log", "--from-day", "0", "--to-day", "1", "--out", "swing.json"]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    let v = read_json(&dir.join("swing.json"));
+    let days = v["days"].as_array().unwrap();
+    // the log holds day 0 only: day 1 is named as missing, and the run finishes
+    assert_eq!(days.len(), 1);
+    assert_eq!(days[0]["chem_rows"], 1440);
+    assert_eq!(days[0]["complete"], true);
+    assert!(days[0]["o2_max"].as_f64().unwrap() >= days[0]["o2_min"].as_f64().unwrap());
+    assert_eq!(v["missing_days"], serde_json::json!([1]));
+    assert_eq!(v["complete_days"], 1);
+    assert!(v["mean_o2_swing"].is_number());
+    assert!(stdout(&o).contains("O2 swing mean"), "{}", stdout(&o));
+    // the same log gives the same file
+    let first = std::fs::read(dir.join("swing.json")).unwrap();
+    let o = reef(dir, &["experiment", "swing", "log", "--from-day", "0", "--to-day", "1", "--out", "swing-again.json"]);
+    assert!(o.status.success());
+    assert_eq!(first, std::fs::read(dir.join("swing-again.json")).unwrap());
+    // several directories are read as one log: the same directory twice changes nothing
+    let o = reef(
+        dir,
+        &["experiment", "swing", "log", "log", "--from-day", "0", "--to-day", "1", "--out", "swing-twice.json"],
+    );
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert_eq!(first, std::fs::read(dir.join("swing-twice.json")).unwrap());
+}
+
+#[test]
+fn swing_on_a_missing_log_is_an_error() {
+    let dir = temp_dir("swing-missing");
+    let o = reef(&dir, &["experiment", "swing", "nothing", "--from-day", "0", "--to-day", "1", "--out", "swing.json"]);
+    assert!(!o.status.success());
+    assert!(stderr(&o).contains("nothing"), "{}", stderr(&o));
+    assert!(!dir.join("swing.json").exists());
+    let o = reef(&dir, &["experiment", "swing", "nothing", "--from-day", "5", "--to-day", "1", "--out", "swing.json"]);
+    assert!(!o.status.success());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn succession_writes_its_result() {
+    let dir = logged_run();
+    let o = reef(dir, &["experiment", "succession", "log", "--every-days", "1", "--out", "succession.json"]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    let v = read_json(&dir.join("succession.json"));
+    let periods = v["periods"].as_array().unwrap();
+    assert_eq!(periods.len(), 1);
+    assert_eq!(periods[0]["end_day"], 1);
+    assert!(periods[0]["living"].as_u64().unwrap() > 0);
+    assert!(periods[0]["carbon_by_pigment"]["None"].is_number());
+    assert!(v["first_day_dominant"].as_object().unwrap().contains_key("Brown"));
+    assert!(stdout(&o).contains("ammonia oxidiser"), "{}", stdout(&o));
+    let first = std::fs::read(dir.join("succession.json")).unwrap();
+    let o = reef(dir, &["experiment", "succession", "log", "--every-days", "1", "--out", "succession-again.json"]);
+    assert!(o.status.success());
+    assert_eq!(first, std::fs::read(dir.join("succession-again.json")).unwrap());
+}
+
+#[test]
+fn succession_on_a_missing_log_is_an_error() {
+    let dir = temp_dir("succession-missing");
+    let o = reef(&dir, &["experiment", "succession", "nothing", "--every-days", "7", "--out", "s.json"]);
+    assert!(!o.status.success());
+    assert!(stderr(&o).contains("nothing"), "{}", stderr(&o));
+    assert!(!dir.join("s.json").exists());
+    let o = reef(&dir, &["experiment", "succession", "nothing", "--every-days", "0", "--out", "s.json"]);
+    assert!(!o.status.success());
+    std::fs::remove_dir_all(dir).unwrap();
+}

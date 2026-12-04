@@ -134,6 +134,32 @@ enum ExperimentCmd {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Day and night swing of oxygen and pH, read from measurement logs
+    Swing {
+        /// Log directories; read as one log, a later directory winning for a day both hold
+        #[arg(required = true)]
+        logs: Vec<PathBuf>,
+        #[arg(long)]
+        from_day: u64,
+        #[arg(long)]
+        to_day: u64,
+        /// Hours to add to the hour of the tank day counted from the step (0 for a clock that starts at midnight)
+        #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+        clock_offset_hours: f64,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Groups and pigments over time, read from measurement logs
+    Succession {
+        /// Log directories; read as one log, a later directory winning for a day both hold
+        #[arg(required = true)]
+        logs: Vec<PathBuf>,
+        /// Length of a period in tank days
+        #[arg(long, default_value_t = 7)]
+        every_days: u64,
+        #[arg(long)]
+        out: PathBuf,
+    },
 }
 
 const MAX_RUN_DAYS: f64 = 36_500.0;
@@ -234,6 +260,20 @@ fn run(cli: Cli) -> Result<(), String> {
             let strata = reef::experiment::strata::measure(&open_world(&file)?);
             reef::experiment::write_result(&strata, &out)?;
             print!("{}", reef::experiment::strata::table(&strata));
+            println!("saved {}", out.display());
+            Ok(())
+        }
+        Cmd::Experiment { which: ExperimentCmd::Swing { logs, from_day, to_day, clock_offset_hours, out } } => {
+            let swing = reef::experiment::swing::measure(&logs, from_day, to_day, clock_offset_hours)?;
+            reef::experiment::write_result(&swing, &out)?;
+            print!("{}", reef::experiment::swing::table(&swing));
+            println!("saved {}", out.display());
+            Ok(())
+        }
+        Cmd::Experiment { which: ExperimentCmd::Succession { logs, every_days, out } } => {
+            let succession = reef::experiment::succession::measure(&logs, every_days)?;
+            reef::experiment::write_result(&succession, &out)?;
+            print!("{}", reef::experiment::succession::table(&succession));
             println!("saved {}", out.display());
             Ok(())
         }

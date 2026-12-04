@@ -1,6 +1,9 @@
 //! The experiments of stage 1: each reads a world (or a log) and writes one JSON result.
 
+pub mod log;
 pub mod strata;
+pub mod succession;
+pub mod swing;
 
 use std::path::Path;
 
