@@ -31,6 +31,7 @@ pub struct Bin {
     pub mean_o2: Option<f64>,
     pub mean_no3: Option<f64>,
     pub mean_tan: Option<f64>,
+    /// Share of the bin's slots that receive any light at the saved moment (a fraction, 0 to 1).
     pub lit_share: Option<f64>,
 }
 
@@ -41,6 +42,8 @@ pub struct GroupRow {
     pub open_water_share: f64,
     pub by_depth: Vec<f64>,
     pub mean_depth: Option<f64>,
+    /// Share of the group's attached carbon (mol C) that sits on slots receiving any light at the
+    /// saved moment (a fraction, 0 to 1); `None` if nothing is attached.
     pub lit_share: Option<f64>,
 }
 
@@ -236,7 +239,7 @@ pub fn table(s: &Strata) -> String {
         s.par_surface
     );
     out += &format!("sand is {} of all slots\n\n", pct(Some(s.sand_slot_share)));
-    out += "pore water, plain mean per slot, mol/m3:\ndepth   slots   sand      O2     NO3      TAN   lit\n";
+    out += "pore water, plain mean per slot, mol/m3 (lit = share of the bin's slots with any light; a slot at depth 1 or more can never be lit):\ndepth   slots   sand      O2     NO3      TAN   lit\n";
     for (name, b) in s.depth_bins.iter().zip(&s.bins) {
         out += &format!(
             "{name:<7} {:>5}  {:>4}  {:>6}  {:>6}  {:>7}  {:>4}\n",
@@ -416,7 +419,7 @@ mod tests {
             world.pore.f[Field::O2 as usize][slot] = conc * vol.pore_water_m3[slot];
         }
         let s = measure(&world);
-        for (b, expect) in [0.0, 1.0, 2.0, 3.5, 7.0, 7.0].into_iter().enumerate() {
+        for b in 0..DEPTH_BINS.len() {
             assert!(s.bins[b].slots > 0, "bin {b} has slots");
             let got = s.bins[b].mean_o2.unwrap();
             let want = match b {
@@ -429,7 +432,8 @@ mod tests {
                     let in_bin: Vec<f64> = depths.iter().filter(|d| bin_of(**d) == 4).map(|d| *d as f64).collect();
                     in_bin.iter().sum::<f64>() / in_bin.len() as f64
                 }
-                _ => expect,
+                5 => 7.0,
+                _ => b as f64,
             };
             assert!((got - want).abs() < 1e-9, "bin {b}: {got} vs {want}");
         }
@@ -451,8 +455,8 @@ mod tests {
         let dark_sand = (0..lit.len()).find(|s| !lit[*s] && sand(*s)).expect("a dark sand slot");
         let strain = &mut world.reg.strains[0];
         strain.pore_c[lit_slot] = 1.0;
-        strain.pore_c[dark_rock] = 2.0;
-        strain.pore_c[dark_sand] = 1.0;
+        strain.pore_c[dark_rock] = 1.0;
+        strain.pore_c[dark_sand] = 2.0;
         strain.pool_c = 4.0;
         let name = crate::experiment::group_name(strain.abilities);
         let s = measure(&world);
@@ -460,10 +464,11 @@ mod tests {
         assert_eq!(row.carbon, 8.0);
         assert_eq!(row.open_water_share, 0.5);
         assert_eq!(row.lit_share, Some(0.25));
-        assert_eq!(s.rock_vs_sand[&name], Some(0.25));
+        // lit share (1 of 4 attached) and sand share (2 of 4) differ, so a swap would fail
+        assert_eq!(s.rock_vs_sand[&name], Some(0.5));
         assert_eq!(
             row.by_depth[bin_of(depths[dark_rock])],
-            0.5 + if bin_of(depths[dark_sand]) == bin_of(depths[dark_rock]) { 0.25 } else { 0.0 }
+            0.25 + if bin_of(depths[dark_sand]) == bin_of(depths[dark_rock]) { 0.5 } else { 0.0 }
         );
         let sand_n = (0..lit.len()).filter(|s| sand(*s)).count();
         assert_eq!(s.sand_slot_share, sand_n as f64 / lit.len() as f64);
