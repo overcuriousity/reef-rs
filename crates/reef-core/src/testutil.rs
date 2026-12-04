@@ -89,8 +89,23 @@ pub fn temp_dir(name: &str) -> std::path::PathBuf {
     dir
 }
 
-/// The smallest allowed tank.
+/// The smallest allowed tank of `seed`, new, its step 0 at midnight UTC. Making a tank takes a
+/// second or two (the flow field), so each is made once per test run and handed out as clones.
 pub fn small_world(seed: u64) -> crate::world::World {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static MADE: OnceLock<Mutex<HashMap<u64, crate::world::World>>> = OnceLock::new();
+    let made = MADE.get_or_init(Mutex::default);
+    if let Some(w) = made.lock().unwrap().get(&seed) {
+        return w.clone();
+    }
+    // made outside the lock, so that tests asking for other seeds need not wait
+    let w = new_small_world(seed);
+    made.lock().unwrap().entry(seed).or_insert(w).clone()
+}
+
+/// The smallest allowed tank of `seed`, made afresh (for tests about making a world).
+pub fn new_small_world(seed: u64) -> crate::world::World {
     let cfg = WorldConfig { length_cells: 150, depth_m: 0.3, seed };
     crate::world::World::create(cfg, Params::default_params(), 0).unwrap()
 }

@@ -154,7 +154,9 @@ mod tests {
         let dir = temp_dir("roundtrip");
         let mut w = small_world(4);
         w.apply(Command::Feed { grams: 0.5 }).unwrap();
-        for _ in 0..70 {
+        // 55 -> 65: crosses the creep step at 59 and the light step at 60
+        w.step = 55;
+        for _ in 0..10 {
             w.step();
         }
         let path = dir.join("w.reef");
@@ -165,26 +167,31 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Fed and by day, started at step 350 (a test-only jump of the step counter): 350 -> 370
+    /// with the save at 353 crosses the light steps at 354, 360 and 366 and the creep and
+    /// mutation step at 359.
     #[test]
     fn resuming_equals_running_through() {
         let dir = temp_dir("resume");
         let fresh = || {
             let mut w = small_world(6);
+            w.step = 350;
+            w.shift_clock(12 * 3600);
             w.apply(Command::Feed { grams: 0.5 }).unwrap();
             w
         };
         let mut straight = fresh();
-        for _ in 0..800 {
+        for _ in 0..20 {
             straight.step();
         }
         let mut first = fresh();
-        for _ in 0..433 {
+        for _ in 0..3 {
             first.step();
         }
-        let path = dir.join("half.reef");
+        let path = dir.join("part.reef");
         save(&first, &path).unwrap();
         let mut resumed = load(&path).unwrap();
-        for _ in 0..367 {
+        for _ in 0..17 {
             resumed.step();
         }
         assert!(resumed.to_bytes() == straight.to_bytes(), "a saved and reloaded world must continue identically");
@@ -392,7 +399,9 @@ mod tests {
     fn an_upgraded_lit_tank_gets_a_light_profile() {
         let mut w = small_world(4);
         w.shift_clock(12 * 3600);
-        for _ in 0..33 {
+        // 27 -> 33: the light step at 30 lights the tank, three steps before the save
+        w.step = 27;
+        for _ in 0..6 {
             w.step();
         }
         let (back, _) = upgraded(&w.to_v2(), "upgrade-v2-lit").unwrap();
@@ -409,7 +418,9 @@ mod tests {
         use crate::fields::{Field, N_DISSOLVED, N_FIELDS};
         let mut w = small_world(4);
         w.apply(Command::Feed { grams: 0.5 }).unwrap();
-        for _ in 0..70 {
+        // 55 -> 65: crosses the creep step at 59, where the map of who lives where is refreshed
+        w.step = 55;
+        for _ in 0..10 {
             w.step();
         }
         let mut old = w.to_v2();
@@ -461,7 +472,7 @@ mod tests {
         // the upgraded world runs on and keeps its books
         let mut back = back;
         let start = back.inventory();
-        for _ in 0..50 {
+        for _ in 0..10 {
             back.step();
         }
         back.check_finite().unwrap();

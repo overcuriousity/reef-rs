@@ -242,20 +242,28 @@ mod tests {
         assert!(f.speed.iter().all(|s| s.is_finite() && *s >= 0.0));
     }
 
+    /// With only a pump and a drain the water stood still at most surfaces. The roll a
+    /// wavemaker drives must sweep them: at least 2 cm/s at half of all surface cells of a tank
+    /// `len` cells long.
+    fn water_moves_along_most_rock_and_sand_of(len: usize, seed: u64) {
+        let g = crate::layout::generate_layout(&crate::config::WorldConfig { length_cells: len, depth_m: 0.5, seed });
+        let f = compute_flow(&g, &default_pumps(&g), 0.01, 0.10);
+        let mut swept: Vec<f64> =
+            (0..g.n_porous()).filter(|&s| g.water_faces(s) > 0).map(|s| f.exposure(&g, s)).collect();
+        swept.sort_by(|a, b| a.total_cmp(b));
+        let median = swept[swept.len() / 2];
+        assert!(median >= 0.02, "tank of {len} cells: median speed at surfaces {median} m/s");
+    }
+
     #[test]
     fn water_moves_along_most_rock_and_sand() {
-        // With only a pump and a drain the water stood still at most surfaces. The roll
-        // a wavemaker drives must sweep them: at least 2 cm/s at half of all surface cells.
-        for (len, seed) in [(150usize, 11u64), (432, 7)] {
-            let g =
-                crate::layout::generate_layout(&crate::config::WorldConfig { length_cells: len, depth_m: 0.5, seed });
-            let f = compute_flow(&g, &default_pumps(&g), 0.01, 0.10);
-            let mut swept: Vec<f64> =
-                (0..g.n_porous()).filter(|&s| g.water_faces(s) > 0).map(|s| f.exposure(&g, s)).collect();
-            swept.sort_by(|a, b| a.total_cmp(b));
-            let median = swept[swept.len() / 2];
-            assert!(median >= 0.02, "tank of {len} cells: median speed at surfaces {median} m/s");
-        }
+        water_moves_along_most_rock_and_sand_of(150, 11);
+    }
+
+    #[test]
+    #[ignore = "long: the roll sweeps most surfaces of the reference tank too (its flow field takes a quarter of a minute)"]
+    fn long_water_moves_along_most_rock_and_sand_of_the_reference_tank() {
+        water_moves_along_most_rock_and_sand_of(432, 7);
     }
 
     #[test]

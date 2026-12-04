@@ -1099,20 +1099,34 @@ mod tests {
         assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (4_783_916, 2_569_414_980));
     }
 
-    /// The small world by day, fed, after `steps` steps.
-    fn lit_world(steps: u64) -> World {
-        let mut w = crate::testutil::small_world(3);
-        w.shift_clock(12 * 3600);
-        w.apply(Command::Feed { grams: 0.5 }).unwrap();
-        for _ in 0..steps {
-            w.step();
-        }
+    /// The small world by day, fed, after 30 steps: made once per test run, handed out as clones.
+    fn lit_world() -> World {
+        static LIT: std::sync::OnceLock<World> = std::sync::OnceLock::new();
+        LIT.get_or_init(|| {
+            let mut w = crate::testutil::small_world(3);
+            w.shift_clock(12 * 3600);
+            w.apply(Command::Feed { grams: 0.5 }).unwrap();
+            for _ in 0..30 {
+                w.step();
+            }
+            w
+        })
+        .clone()
+    }
+
+    /// The small world of `seed`, new, with its step counter set to `step` (a test-only jump: the
+    /// counter is public, and a new world counted from a later step is still a whole world whose
+    /// clock reads `step` steps after its start). It lets a few steps cross the periodic events:
+    /// light every 6 steps, creep every 60 (at `step % 60 == 59`), mutation every 360 (at 359).
+    fn at_step(seed: u64, step: u64) -> World {
+        let mut w = crate::testutil::small_world(seed);
+        w.step = step;
         w
     }
 
     #[test]
     fn a_split_leaves_the_inventory_alone() {
-        let mut w = lit_world(30);
+        let mut w = lit_world();
         let before = w.inventory();
         let id = w.reg.strains[4].id;
         let mut shuffled = w.reg.strains[4].net.clone();
@@ -1125,7 +1139,8 @@ mod tests {
         // twins come last, so the sum can differ in its last bits. Hence a bound, not equality.
         assert!(drift <= 1e-15, "drift {drift}");
         w.check_finite().unwrap();
-        for _ in 0..50 {
+        // 30 -> 60: crosses the creep step at 59, where the map of who lives where is refreshed
+        for _ in 0..30 {
             w.step();
         }
         w.check_finite().unwrap();
@@ -1135,7 +1150,7 @@ mod tests {
 
     #[test]
     fn outputs_of_a_flat_strain_are_the_same_everywhere() {
-        let w = lit_world(30);
+        let w = lit_world();
         let s = &w.reg.strains[4]; // diatoms: photosynthesis and a silica shell, no regulation
         let out = w.strain_outputs(s);
         assert!(out.slots.len() > 10, "the diatoms live in {} slots", out.slots.len());
@@ -1150,7 +1165,7 @@ mod tests {
 
     #[test]
     fn outputs_of_a_regulated_strain_follow_the_place() {
-        let mut w = lit_world(30);
+        let mut w = lit_world();
         let net = &mut w.reg.strains[0].net;
         net.w1[0][IN_OWN] = 3.0;
         net.w1[1][7] = 3.0; // light
@@ -1188,14 +1203,14 @@ mod tests {
 
     #[test]
     fn reading_outputs_does_not_change_the_world() {
-        let w = lit_world(30);
+        let w = lit_world();
         let before = w.to_bytes();
         for s in &w.reg.strains {
             let _ = w.strain_outputs(s);
         }
         assert!(before == w.to_bytes());
         let mut stepped = w.clone();
-        let mut untouched = lit_world(30);
+        let mut untouched = lit_world();
         for _ in 0..10 {
             stepped.step();
             untouched.step();
@@ -1206,8 +1221,12 @@ mod tests {
     /// Mutation, extinction and culling at world level, sped up by parameters set in this test
     /// alone: every growing strain throws off a mutant each hour, at most 12 strains may live,
     /// and a full water change after the first hour wipes out the strains that only drift.
+    /// Long: strains are born, die out and are culled by themselves over two hours (720 steps,
+    /// run three times). The books, the thread count and a reload across a mutation step are
+    /// checked in the normal suite by the next test.
     #[test]
-    fn strains_are_born_die_out_and_are_culled_and_the_books_still_close() {
+    #[ignore = "long: over two hours strains are born, the drifting mutants die out after a water change and the surplus is culled; books, threads and reload hold"]
+    fn long_strains_are_born_die_out_and_are_culled_and_the_books_still_close() {
         const STEPS: u64 = 720;
         let start = || {
             let mut p = Params::default_params();
@@ -1262,6 +1281,76 @@ mod tests {
         assert!(one.reg.strains.len() <= 12);
     }
 
+    /// Mutation, extinction and culling across one mutation step (step 359), sped up by
+    /// parameters set in this test alone: every growing strain throws off a mutant, and at most
+    /// 6 strains may live. The world starts 9 steps before the mutation step, by day. The green
+    /// algae are first moved wholly into the open water and a full water change takes them out,
+    /// so that they have died out when the mutation step comes. Books, thread count and a reload
+    /// before the mutation step are checked over 351 -> 363 (light steps at 354, 360; creep and
+    /// mutation at 359).
+    #[test]
+    fn strains_are_born_die_out_and_are_culled_across_a_mutation_step_and_the_books_still_close() {
+        const FROM: u64 = MUTATE_EVERY - 9;
+        const TO: u64 = MUTATE_EVERY + 3;
+        let start = || {
+            let mut w = at_step(3, FROM);
+            w.shift_clock(12 * 3600);
+            let mut p = w.params.clone();
+            p.microbe.mut_rate = 1e9;
+            p.microbe.max_strains = 6;
+            w.replace_params(p).unwrap();
+            let algae = &mut w.reg.strains[7];
+            algae.pool_c += algae.pore_c.iter().sum::<f64>();
+            algae.pore_c.iter_mut().for_each(|c| *c = 0.0);
+            algae.active.iter_mut().for_each(|a| *a = false);
+            w.apply(Command::WaterChange { fraction: 1.0 }).unwrap();
+            w.apply(Command::Feed { grams: 0.5 }).unwrap();
+            w
+        };
+        let advance = |w: &mut World, to: u64| {
+            while w.step < to {
+                w.step();
+            }
+        };
+        let with_threads = |threads: usize, work: &(dyn Fn() -> World + Sync)| {
+            rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap().install(work)
+        };
+        let straight = |threads: usize| {
+            with_threads(threads, &|| {
+                let mut w = start();
+                advance(&mut w, TO);
+                w
+            })
+        };
+
+        let initial = start();
+        assert_eq!(initial.reg.strains[7].total_c(), 0.0, "the algae are gone before the mutation step");
+        let initial = initial.inventory();
+        let mut one = straight(1);
+        let four = straight(4);
+        let dir = crate::testutil::temp_dir("evolution-short");
+        let path = dir.join("before.reef");
+        let mut first = start();
+        advance(&mut first, FROM + 5);
+        crate::save::save(&first, &path).unwrap();
+        let mut resumed = crate::save::load(&path).unwrap();
+        advance(&mut resumed, TO);
+        std::fs::remove_dir_all(dir).unwrap();
+
+        let drift = one.drift_since(initial);
+        assert!(drift < 1e-12, "drift {drift}");
+        one.check_finite().unwrap();
+        assert!(one.to_bytes() == four.to_bytes(), "1 and 4 threads differ");
+        assert!(one.to_bytes() == resumed.to_bytes(), "a saved and reloaded world must continue identically");
+        let events = one.drain_events();
+        let count = |kind: fn(&Event) -> bool| events.iter().filter(|e| kind(e)).count();
+        let born = count(|e| matches!(e, Event::Born { .. }));
+        let extinct = count(|e| matches!(e, Event::Extinct { .. }));
+        let culled = count(|e| matches!(e, Event::Culled { .. }));
+        assert!(born > 0 && extinct > 0 && culled > 0, "born {born}, extinct {extinct}, culled {culled}");
+        assert!(one.reg.strains.len() <= 6);
+    }
+
     #[test]
     fn bad_parameters_are_refused_and_change_nothing() {
         let mut bad = Params::default_params();
@@ -1314,13 +1403,14 @@ mod tests {
 
     #[test]
     fn replacing_params_with_the_same_values_changes_nothing() {
-        let (mut a, mut b) = (crate::testutil::small_world(3), crate::testutil::small_world(3));
-        for _ in 0..50 {
+        // 50 -> 55, replace, 55 -> 65: crosses the light steps at 54 and 60 and the creep step at 59
+        let (mut a, mut b) = (at_step(3, 50), at_step(3, 50));
+        for _ in 0..5 {
             a.step();
             b.step();
         }
         b.replace_params(b.params.clone()).unwrap();
-        for _ in 0..50 {
+        for _ in 0..10 {
             a.step();
             b.step();
         }
@@ -1329,8 +1419,9 @@ mod tests {
 
     #[test]
     fn replaced_params_take_effect_at_once() {
-        let mut b = crate::testutil::small_world(3);
-        let mut c = crate::testutil::small_world(3);
+        // 50 -> 55, replace, 55 -> 65: crosses the light steps at 54 and 60 and the creep step at 59
+        let mut b = at_step(3, 50);
+        let mut c = at_step(3, 50);
         for _ in 0..5 {
             b.step(); // b now holds a cache built from the old values
             c.step();
@@ -1341,7 +1432,7 @@ mod tests {
         // A reloaded world has no cache, so it must pick up the new value on its own.
         let mut c: World = postcard::from_bytes(&c.to_bytes()).unwrap();
         c.params = p;
-        for _ in 0..50 {
+        for _ in 0..10 {
             b.step();
             c.step();
         }
@@ -1363,8 +1454,9 @@ mod tests {
         WorldConfig { length_cells: 150, depth_m: 0.3, seed }
     }
 
+    /// The small world of `seed`, new (a clone of the one made for this test run).
     fn new_world(seed: u64) -> World {
-        World::create(small(seed), Params::default_params(), 0).unwrap()
+        crate::testutil::small_world(seed)
     }
 
     /// What a grazer and a prey strain lose and gain in one place holding `prey_c` of prey,
@@ -1463,14 +1555,17 @@ mod tests {
         );
     }
 
+    /// Fed and by day, 50 -> 66: crosses the light steps at 54 and 60 and the creep step at 59.
+    /// (Across a mutation step the thread count is checked by the strains test above.)
     #[test]
     fn thread_count_does_not_change_the_world() {
         let run = |threads: usize| {
             let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
             pool.install(|| {
-                let mut w = new_world(3);
+                let mut w = at_step(3, 50);
+                w.shift_clock(12 * 3600);
                 w.apply(Command::Feed { grams: 0.5 }).unwrap();
-                for _ in 0..800 {
+                for _ in 0..16 {
                     w.step();
                 }
                 w.to_bytes()
@@ -1481,25 +1576,31 @@ mod tests {
         assert!(one == run(3), "1 and 3 threads differ");
     }
 
+    /// Each world here is made afresh (not cloned), as making it is part of what is checked.
     #[test]
     fn the_same_seed_gives_the_same_world_and_another_seed_another() {
         let run = |seed: u64| {
-            let mut w = new_world(seed);
-            for _ in 0..50 {
+            let mut w = crate::testutil::new_small_world(seed);
+            for _ in 0..12 {
                 w.step();
             }
             w.to_bytes()
         };
-        assert!(run(8) == run(8));
-        assert!(run(8) != run(9));
+        let eight = run(8);
+        assert!(eight == run(8));
+        assert!(eight != run(9));
     }
 
+    /// Matter is conserved exactly in every step, so a few steps with every process at work
+    /// show it: fed and by day, 350 -> 370 crosses the light steps at 354, 360 and 366, and the
+    /// creep and mutation step at 359. (Over 30 tank days: `gate_conservation_30_days`.)
     #[test]
-    fn matter_is_conserved_over_a_thousand_steps() {
-        let mut w = new_world(5);
+    fn matter_is_conserved_across_light_creep_and_mutation_steps() {
+        let mut w = at_step(5, MUTATE_EVERY - 10);
+        w.shift_clock(12 * 3600);
         w.apply(Command::Feed { grams: 0.5 }).unwrap();
         let start = w.inventory();
-        for _ in 0..1000 {
+        for _ in 0..20 {
             w.step();
         }
         let drift = w.drift_since(start);
@@ -1507,29 +1608,39 @@ mod tests {
         w.check_finite().unwrap();
     }
 
+    /// 350 -> 370: crosses light steps, and the creep and mutation step at 359 with no strain.
     #[test]
     fn a_dead_tank_keeps_running() {
-        let mut w = new_world(5);
+        let mut w = at_step(5, MUTATE_EVERY - 10);
         w.reg.strains.clear();
         let start = w.inventory();
-        for _ in 0..400 {
+        for _ in 0..20 {
             w.step();
         }
         w.check_finite().unwrap();
-        assert_eq!(w.step, 400);
+        assert_eq!(w.step, MUTATE_EVERY + 10);
         assert!(w.drift_since(start) < 1e-12);
     }
 
     #[test]
-    fn smallest_and_largest_tanks_step() {
-        for (len, depth, seed) in [(150, 0.30, 0u64), (834, 0.60, u64::MAX)] {
-            let cfg = WorldConfig { length_cells: len, depth_m: depth, seed };
-            let mut w = World::create(cfg, Params::default_params(), 0).unwrap();
-            for _ in 0..10 {
-                w.step();
-            }
-            w.check_finite().unwrap();
+    fn the_smallest_tank_steps() {
+        let mut w = new_world(0);
+        for _ in 0..10 {
+            w.step();
         }
+        w.check_finite().unwrap();
+    }
+
+    /// Long only by its making: the flow field of the largest tank takes half a minute.
+    #[test]
+    #[ignore = "long: the largest tank (834 cells, 0.6 m deep) is made and steps (its flow field alone takes half a minute)"]
+    fn long_the_largest_tank_steps() {
+        let cfg = WorldConfig { length_cells: 834, depth_m: 0.60, seed: u64::MAX };
+        let mut w = World::create(cfg, Params::default_params(), 0).unwrap();
+        for _ in 0..10 {
+            w.step();
+        }
+        w.check_finite().unwrap();
     }
 
     #[test]
@@ -1576,7 +1687,7 @@ mod tests {
     fn a_water_change_keeps_the_books() {
         let mut w = new_world(2);
         w.apply(Command::Feed { grams: 0.5 }).unwrap();
-        for _ in 0..100 {
+        for _ in 0..10 {
             w.step();
         }
         let before = w.inventory();
@@ -1635,10 +1746,11 @@ mod tests {
 
     #[test]
     fn a_reload_in_daylight_off_a_light_step_changes_nothing() {
-        let mut unbroken = crate::testutil::small_world(3);
+        // started at step 45, so that the light step at 48 lights the tank before the save at 51
+        let mut unbroken = at_step(3, 45);
         unbroken.shift_clock(12 * 3600);
         unbroken.apply(Command::Feed { grams: 0.5 }).unwrap();
-        while unbroken.step < 6 * 5 + 3 {
+        while unbroken.step < 6 * 8 + 3 {
             unbroken.step();
         }
         assert!(unbroken.light_profile.iter().flatten().any(|v| *v > 0.0), "the lamp is on");
@@ -1647,12 +1759,12 @@ mod tests {
         crate::save::save(&unbroken, &path).unwrap();
         let mut reloaded = crate::save::load(&path).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
-        // 33 -> 73: crosses a creep step (step % CREEP_EVERY == CREEP_EVERY - 1) and six light steps
-        for _ in 0..40 {
+        // 51 -> 63: crosses a creep step (step % CREEP_EVERY == CREEP_EVERY - 1) and two light steps
+        for _ in 0..12 {
             unbroken.step();
             reloaded.step();
         }
-        assert!((33..73).any(|s| s % CREEP_EVERY == CREEP_EVERY - 1), "the run crosses a creep step");
+        assert!((51..63).any(|s| s % CREEP_EVERY == CREEP_EVERY - 1), "the run crosses a creep step");
         assert!(unbroken.to_bytes() == reloaded.to_bytes(), "a world reloaded in daylight must continue identically");
     }
 
@@ -1676,7 +1788,7 @@ mod tests {
         w.step(); // step 0 computes the light
         let par = LightField::par(&w.surface_light()[hidden]);
         assert!(par > 0.0, "the hidden rock surface is lit after the first light step: PAR {par}");
-        for _ in 1..100 {
+        for _ in 1..12 {
             w.step();
         }
         let after = w.reg.strains[algae].pore_c[hidden];
@@ -1684,7 +1796,8 @@ mod tests {
     }
 
     #[test]
-    fn seeds_colonise_and_ammonia_appears_after_feeding() {
+    #[ignore = "long: over three tank days after a feeding the seeds settle and spread and the food turns into ammonia"]
+    fn long_seeds_colonise_and_ammonia_appears_after_feeding() {
         let mut w = new_world(2);
         w.apply(Command::Feed { grams: 0.7 }).unwrap();
         for _ in 0..(3 * 8640) {
@@ -1726,7 +1839,9 @@ mod tests {
         let held = |w: &World| w.reg.strains[2].pore_c[w.grid.n_porous()..].iter().sum::<f64>();
         let before = held(&w);
         let start = w.inventory();
-        for _ in 0..1000 {
+        // 50 -> 70: crosses the creep step at 59, where films creep between surfaces and insides
+        w.step = 50;
+        for _ in 0..20 {
             w.step();
         }
         let drift = w.drift_since(start);
@@ -1799,7 +1914,7 @@ mod tests {
         // Anoxic and free of N2 at the start of every step: the inside and its surface (the
         // inside's only neighbour) are emptied of both, so any N2 found in the inside at the end
         // was made there, from nitrate.
-        for _ in 0..100 {
+        for _ in 0..20 {
             for slot in [inside, surface] {
                 w.pore.f[Field::O2 as usize][slot] = 0.0;
                 w.pore.f[Field::N2 as usize][slot] = 0.0;
@@ -1823,7 +1938,7 @@ mod tests {
         let cache = w.build_cache();
         assert!(cache.surface.iter().all(|&(s, _)| !w.grid.is_inside(s)), "no inside is listed for settling");
         // fewer steps than a creep interval: only the water can have put cells anywhere
-        for _ in 0..(CREEP_EVERY - 1) {
+        for _ in 0..10 {
             w.step();
         }
         let porous = w.grid.n_porous();

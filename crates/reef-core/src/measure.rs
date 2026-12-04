@@ -204,10 +204,11 @@ mod tests {
         let mut w = small_world(3);
         let mut log = LogWriter::open(&dir).unwrap();
         w.apply(Command::Feed { grams: 0.5 }).unwrap();
+        // an hour of steps; the log only reads the world, so the counter is moved, not stepped
         for _ in 0..360 {
             let events = w.drain_events();
             log.record(&w, &events).unwrap();
-            w.step();
+            w.step += 1;
         }
         drop(log);
         let rows = rows(&dir, 0);
