@@ -24,12 +24,13 @@ use crate::strain::{Ability, Pigment, pigment_absorption};
 pub struct CellEnv {
     /// Concentrations in mol per m³ of water.
     pub conc: [f64; N_FIELDS],
-    /// Water volume of this place.
+    /// Water the biomass of this place is counted against for prey density and grazers'
+    /// crowding: the open water, or a slot's `Volumes::crowd_m3`.
     pub water_m3: f64,
     /// Photon flux per band, µmol per m² per s.
     pub light: [f32; N_BANDS],
     pub temp_c: f64,
-    /// Biomass of all strains here, mol C per m³ of water.
+    /// Biomass of all strains here, mol C per m³ of `water_m3`.
     pub total_c_m3: f64,
     /// Biomass here that grazers can eat, mol C.
     pub prey_c: f64,

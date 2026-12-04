@@ -87,6 +87,8 @@ struct Cache {
     landing: Vec<(u32, f64)>,
     mix: Vec<(u32, u32, f64)>,
     surface: Vec<(usize, f64)>,
+    /// (surface, inside) of every rock cell, for the creep of films between them.
+    creep_inside: Vec<(u32, u32)>,
     /// Light reaching the films of every slot (`LightField::at_surface`).
     slot_light: Vec<[f32; N_BANDS]>,
     slot_par: Vec<f64>,
@@ -405,7 +407,8 @@ impl World {
             params: (&self.params).into(),
             growth_c: self.growth_c.clone(),
             best_amount: self.best_amount.clone(),
-            best_slot: self.best_slot.clone(),
+            // a best growth in an inside was, in format 2, in its rock cell's one slot
+            best_slot: self.best_slot.iter().map(|slot| slot.map(|s| self.grid.surface_of(s))).collect(),
             events: self.events.clone(),
         }
     }
@@ -622,7 +625,8 @@ impl World {
             contacts: surface_contacts(&self.grid, &self.flow, &vol, &self.params),
             landing: landing_sites(&self.grid, &self.flow, &vol, &self.params),
             mix: sand_mix_pairs(&self.grid, &vol, &self.params),
-            surface: surface_slots(&self.grid),
+            surface: surface_slots(&self.grid, &vol, &self.params),
+            creep_inside: self.grid.inside_pairs(),
             slot_light: Vec::new(),
             slot_par: Vec::new(),
             pool_light: [0.0; N_BANDS],
@@ -707,8 +711,18 @@ impl World {
 
     /// What the networks sense in the `n` slots from `s0`, for the strains `locals`: the
     /// concentrations, the total biomass, and the inputs shared by every strain of a slot.
-    /// `water` and `par` hold the pore water and the light of those slots.
-    fn block_sense(&self, s0: usize, n: usize, water: &[f64], par: &[f64], locals: &[usize]) -> BlockSense {
+    /// `water`, `crowd` and `par` hold the pore water, the water biomass is counted against
+    /// (`Volumes::crowd_m3`) and the light of those slots. Concentrations are per the slot's
+    /// own water; the density of biomass is per `crowd`.
+    fn block_sense(
+        &self,
+        s0: usize,
+        n: usize,
+        water: &[f64],
+        crowd: &[f64],
+        par: &[f64],
+        locals: &[usize],
+    ) -> BlockSense {
         let strains = &self.reg.strains;
         let conc: Vec<[f64; N_FIELDS]> =
             (0..n).map(|c| std::array::from_fn(|f| self.pore.f[f][s0 + c] / water[c])).collect();
@@ -722,7 +736,7 @@ impl World {
         // they are worked out once.
         let mut x = Box::new([[0.0f32; BLOCK]; N_IN]);
         for c in 0..n {
-            let v = shared_inputs(&conc[c], par[c], self.temp_c, total[c] / water[c]);
+            let v = shared_inputs(&conc[c], par[c], self.temp_c, total[c] / crowd[c]);
             for k in 0..N_IN {
                 x[k][c] = v[k];
             }
@@ -730,16 +744,17 @@ impl World {
         BlockSense { conc, total, x }
     }
 
-    /// A strain's network over the `n` slots from `s0`, given what the block senses.
+    /// A strain's network over the `n` slots from `s0`, given what the block senses. `crowd`
+    /// holds the water its biomass is counted against in those slots.
     fn block_outputs(
         strain: &Strain,
         s0: usize,
         n: usize,
-        water: &[f64],
+        crowd: &[f64],
         x: &mut [[f32; BLOCK]; N_IN],
     ) -> Box<[[f32; BLOCK]; N_OUT]> {
         for c in 0..n {
-            x[IN_OWN][c] = own_density_input(strain.pore_c[s0 + c] / water[c]);
+            x[IN_OWN][c] = own_density_input(strain.pore_c[s0 + c] / crowd[c]);
         }
         let mut o = Box::new([[0.0f32; BLOCK]; N_OUT]);
         strain.net.eval_block(x, n, &mut o);
@@ -759,9 +774,9 @@ impl World {
                 continue;
             }
             let (s0, n) = self.block_span(b);
-            let water = &vol.pore_water_m3[s0..s0 + n];
-            let mut sense = self.block_sense(s0, n, water, &slot_par[s0..s0 + n], &self.block_locals(b));
-            let o = Self::block_outputs(strain, s0, n, water, &mut sense.x);
+            let (water, crowd) = (&vol.pore_water_m3[s0..s0 + n], &vol.crowd_m3[s0..s0 + n]);
+            let mut sense = self.block_sense(s0, n, water, crowd, &slot_par[s0..s0 + n], &self.block_locals(b));
+            let o = Self::block_outputs(strain, s0, n, crowd, &mut sense.x);
             for c in 0..n {
                 if strain.pore_c[s0 + c] > 0.0 {
                     slots.push((s0 + c, std::array::from_fn(|k| o[k][c])));
@@ -769,6 +784,25 @@ impl World {
             }
         }
         StrainOutputs { pool, slots }
+    }
+
+    /// The surroundings of the films in `slot`, which holds `total_c` of biomass and has the
+    /// concentrations `conc` in its own water. Every density of biomass (room, prey, grazers'
+    /// crowding, shelter) is per the water the slot's biomass is counted against
+    /// (`Volumes::crowd_m3`).
+    fn film_env(&self, cache: &Cache, slot: usize, conc: [f64; N_FIELDS], total_c: f64) -> CellEnv {
+        let crowd_m3 = cache.vol.crowd_m3[slot];
+        let light = cache.slot_light[slot];
+        CellEnv {
+            conc,
+            water_m3: crowd_m3,
+            light,
+            temp_c: self.temp_c,
+            total_c_m3: total_c / crowd_m3,
+            prey_c: 0.0,
+            sheltered_c: self.params.microbe.graze_refuge * crowd_m3,
+            grip: 1.0,
+        }
     }
 
     /// Metabolism of one block of slots, from the state at the start of the step.
@@ -788,11 +822,13 @@ impl World {
             return out;
         }
         let water = &cache.vol.pore_water_m3[s0..s0 + n];
+        let crowd = &cache.vol.crowd_m3[s0..s0 + n];
         // Networks, a whole block at a time.
-        let BlockSense { conc, total, mut x } = self.block_sense(s0, n, water, &cache.slot_par[s0..s0 + n], &locals);
+        let BlockSense { conc, total, mut x } =
+            self.block_sense(s0, n, water, crowd, &cache.slot_par[s0..s0 + n], &locals);
         let mut exprs: Vec<Box<[[f32; BLOCK]; N_OUT]>> = Vec::with_capacity(locals.len());
         for (l, &i) in locals.iter().enumerate() {
-            let o = Self::block_outputs(&strains[i], s0, n, water, &mut x);
+            let o = Self::block_outputs(&strains[i], s0, n, crowd, &mut x);
             out.per_strain[l].attach.copy_from_slice(&o[OUT_ATTACH][..n]);
             exprs.push(o);
         }
@@ -812,16 +848,7 @@ impl World {
                 continue;
             }
             let available: [f64; N_FIELDS] = std::array::from_fn(|f| self.pore.f[f][s0 + c]);
-            let env = CellEnv {
-                conc: conc[c],
-                water_m3: water[c],
-                light: cache.slot_light[s0 + c],
-                temp_c: self.temp_c,
-                total_c_m3: total[c] / water[c],
-                prey_c: 0.0,
-                sheltered_c: self.params.microbe.graze_refuge * water[c],
-                grip: 1.0,
-            };
+            let env = self.film_env(cache, s0 + c, conc[c], total[c]);
             let (d_field, h2o) =
                 place(strains, absorption, &self.params, env, &available, &present, &mut rates_buf, &mut results);
             out.d_field[c] = d_field;
@@ -972,7 +999,7 @@ impl World {
         attach_detach_with(&mut self.reg, &attach_pool, &cache.attach_slot, &cache.surface, &cache.vol, &self.params);
         let creep_now = self.step % CREEP_EVERY == CREEP_EVERY - 1;
         if creep_now {
-            spread(&mut self.reg, &cache.pairs, &self.params, CREEP_EVERY as f64 * DT_S);
+            spread(&mut self.reg, &cache.pairs, &cache.creep_inside, &self.params, CREEP_EVERY as f64 * DT_S);
         }
 
         // 7. Water moves matter.
@@ -1026,6 +1053,10 @@ mod tests {
     /// midnight with the lamp off, so no light reaches any surface. Re-pinned later in Task 3
     /// because the world file now holds the light's row profile (180 rows of 16 bands, 11,522
     /// bytes more); what the world does is unchanged.
+    /// Re-pinned in Task 4 of plan 5 because films now count their crowding against the whole
+    /// cell's pore water, every rock surface is settled from the water through its front and
+    /// back, films creep between a rock's surface and its inside, and live rock is placed on
+    /// both with its dead material inside.
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -1033,7 +1064,7 @@ mod tests {
             w.step();
         }
         let bytes = w.to_bytes();
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (4_783_893, 1_291_522_418));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (4_783_895, 408_149_450));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -1047,6 +1078,10 @@ mod tests {
     /// Re-pinned in Task 3 of plan 5 because a rock surface now also gets the scattered light of
     /// the open water in front of and behind the rock at its depth, and again in Task 3 because
     /// the world file now holds the light's row profile (11,522 bytes more).
+    /// Re-pinned in Task 4 of plan 5 because films now count their crowding against the whole
+    /// cell's pore water, every rock surface is settled from the water through its front and
+    /// back, films creep between a rock's surface and its inside, and live rock is placed on
+    /// both with its dead material inside.
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -1059,7 +1094,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = w.to_bytes();
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (4_783_916, 1_762_039_215));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (4_783_916, 2_672_469_920));
     }
 
     /// The small world by day, fed, after `steps` steps.
@@ -1122,9 +1157,9 @@ mod tests {
         let s = &w.reg.strains[0];
         let out = w.strain_outputs(s);
         let vol = w.volumes();
-        let light = w.surface_light();
+        let light = w.slot_light(w.grid.n_slots()); // the surface light, and dark insides
         let mut expected = Vec::new();
-        for slot in 0..w.grid.n_porous() {
+        for slot in 0..w.grid.n_slots() {
             let b = slot / BLOCK;
             if !s.active[b] || s.pore_c[slot] <= 0.0 {
                 continue;
@@ -1133,7 +1168,8 @@ mod tests {
             let total: f64 = w.reg.strains.iter().filter(|t| t.active[b]).map(|t| t.pore_c[slot]).sum();
             let conc: [f64; N_FIELDS] = std::array::from_fn(|f| w.pore.f[f][slot] / water);
             let par = LightField::par(&light[slot]);
-            let x = inputs(&conc, par, w.temp_c, s.pore_c[slot] / water, total / water);
+            let crowd = vol.crowd_m3[slot]; // densities of biomass per the whole cell's pore water
+            let x = inputs(&conc, par, w.temp_c, s.pore_c[slot] / crowd, total / crowd);
             expected.push((slot, s.net.eval(&x)));
         }
         assert_eq!(out.slots.len(), expected.len());
@@ -1696,6 +1732,99 @@ mod tests {
         w.check_finite().unwrap();
         let after = held(&w);
         assert!(after > 0.0 && after != before, "the insides' consumers live: {before} -> {after}");
+    }
+
+    #[test]
+    fn a_film_on_a_surface_is_as_crowded_as_on_todays_cell() {
+        let w = new_world(3);
+        let cache = w.build_cache();
+        let p = &w.params;
+        let cell_water = p.physics.porosity_rock * cache.vol.cell_m3; // φ·V, a whole rock cell
+        let surface = (0..w.grid.n_porous())
+            .find(|&s| is_rock(&w, s) && w.reg.strains.iter().filter(|st| st.pore_c[s] > 0.0).count() > 1)
+            .expect("a rock surface with live rock films");
+        let b = surface / BLOCK;
+        let (s0, n) = w.block_span(b);
+        let c = surface - s0;
+        let locals = w.block_locals(b);
+        let water = &cache.vol.pore_water_m3[s0..s0 + n];
+        let crowd = &cache.vol.crowd_m3[s0..s0 + n];
+        assert!((crowd[c] - cell_water).abs() <= 1e-15 * cell_water);
+        assert!(water[c] < 0.5 * crowd[c], "the surface holds only part of the cell's water");
+        let sense = w.block_sense(s0, n, water, crowd, &cache.slot_par[s0..s0 + n], &locals);
+        let carbon: f64 = w.reg.strains.iter().map(|st| st.pore_c[surface]).sum();
+        assert!((sense.total[c] - carbon).abs() <= 1e-15 * carbon);
+        // dissolved matter per the slot's own water
+        let o2 = w.pore.f[Field::O2 as usize][surface] / water[c];
+        assert_eq!(sense.conc[c][Field::O2 as usize], o2);
+        // the network's density inputs: total and own per the whole cell's pore water
+        let want = shared_inputs(&sense.conc[c], cache.slot_par[surface], w.temp_c, carbon / cell_water);
+        for k in 0..N_IN {
+            if k != IN_OWN {
+                assert_eq!(sense.x[k][c], want[k], "input {k}");
+            }
+        }
+        let mut x = sense.x.clone();
+        let strain = &w.reg.strains[locals[0]];
+        let _ = World::block_outputs(strain, s0, n, crowd, &mut x);
+        assert_eq!(x[IN_OWN][c], own_density_input(strain.pore_c[surface] / cell_water));
+        // what `rates` is handed: room, prey density, grazer crowding and shelter per φ·V
+        let env = w.film_env(&cache, surface, sense.conc[c], sense.total[c]);
+        assert!((env.total_c_m3 - carbon / cell_water).abs() <= 1e-12 * env.total_c_m3, "{}", env.total_c_m3);
+        assert_eq!(env.water_m3, cell_water);
+        assert_eq!(env.sheltered_c, p.microbe.graze_refuge * cell_water);
+        assert_eq!(env.conc[Field::O2 as usize], o2);
+    }
+
+    #[test]
+    fn nitrate_breathers_grow_in_an_anoxic_inside() {
+        let breathers = 3; // nitrate breathers: oxygen or nitrate
+        let run = |nitrate: f64| {
+            let mut w = new_world(3);
+            assert!(w.reg.strains[breathers].has(Ability::Denit));
+            let vol = w.volumes();
+            let inside =
+                (w.grid.n_porous()..w.grid.n_slots()).max_by_key(|&s| w.grid.cell_of(s).1).expect("the tank has rock");
+            let water = vol.pore_water_m3[inside];
+            let f = &mut w.pore.f;
+            f[Field::O2 as usize][inside] = 0.0;
+            f[Field::DomLC as usize][inside] = 1.0 * water;
+            f[Field::No3 as usize][inside] = nitrate * water;
+            let s = &mut w.reg.strains[breathers];
+            if s.pore_c[inside] == 0.0 {
+                s.pore_c[inside] = 1e-3 * vol.crowd_m3[inside];
+            }
+            s.active[inside / BLOCK] = true;
+            let before = s.pore_c[inside];
+            for _ in 0..200 {
+                w.step();
+            }
+            (before, w.reg.strains[breathers].pore_c[inside])
+        };
+        let (before, with_nitrate) = run(1.0);
+        let (_, without) = run(0.0);
+        assert!(with_nitrate > before, "the nitrate breathers went from {before} to {with_nitrate} mol C");
+        assert!(with_nitrate > without, "nitrate makes them grow: {with_nitrate} against {without} without");
+    }
+
+    #[test]
+    fn insides_never_receive_cells_from_the_water() {
+        let mut p = Params::default_params();
+        p.live_rock.c = [0.0; 8];
+        p.live_rock.dead_c = 0.0;
+        let mut w = World::create(small(3), p, 0).unwrap();
+        let cache = w.build_cache();
+        assert!(cache.surface.iter().all(|&(s, _)| !w.grid.is_inside(s)), "no inside is listed for settling");
+        // fewer steps than a creep interval: only the water can have put cells anywhere
+        for _ in 0..(CREEP_EVERY - 1) {
+            w.step();
+        }
+        let porous = w.grid.n_porous();
+        let hidden = (0..porous).find(|&s| is_rock(&w, s) && w.grid.water_faces(s) == 0).unwrap();
+        assert!(w.reg.strains.iter().any(|s| s.pore_c[hidden] > 0.0), "hidden rock surfaces are settled");
+        for s in &w.reg.strains {
+            assert!(s.pore_c[porous..].iter().all(|c| *c == 0.0), "strain {} reached an inside", s.id);
+        }
     }
 
     #[test]

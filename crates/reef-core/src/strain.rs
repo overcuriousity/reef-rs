@@ -251,9 +251,11 @@ pub fn seed_registry(n_slots: usize, pool_m3: f64, p: &Params) -> Registry {
 }
 
 /// Live rock: rock that comes out of a running tank with its films in place. Every seed
-/// strain is put into the rock within `live_rock.depth` cells of open water, at the density
-/// the parameters give for it, along with dead material that breaks down over the first
-/// weeks. Sand starts bare. Densities of zero give dry rock.
+/// strain is put into the rock cells within `live_rock.depth` cells of open water, at the
+/// density the parameters give for it per m³ of pore water, on the surface and in the inside
+/// alike. The dead material that breaks down over the first weeks (`live_rock.dead_c` per m³
+/// of the cell's pore water) is all put inside. Sand starts bare. Densities of zero give dry
+/// rock.
 pub fn place_live_rock(reg: &mut Registry, pore: &mut PoreFields, grid: &Grid, vol: &Volumes, p: &Params) {
     let lr = &p.live_rock;
     // steps from open water, through rock only
@@ -284,21 +286,26 @@ pub fn place_live_rock(reg: &mut Registry, pore: &mut PoreFields, grid: &Grid, v
             }
         }
     }
-    // the dead material live rock brings along
-    for slot in 0..grid.n_porous() {
-        if depth[slot] != usize::MAX {
-            let dead = lr.dead_c * vol.pore_water_m3[slot];
-            pore.f[Field::PomC as usize][slot] += dead;
-            pore.f[Field::PomN as usize][slot] += dead * BIOMASS_N_PER_C;
-            pore.f[Field::PomP as usize][slot] += dead * BIOMASS_P_PER_C;
-        }
+    // the live rock cells: (surface, inside), in slot order
+    let live: Vec<(usize, usize)> = grid
+        .inside_pairs()
+        .iter()
+        .map(|&(s, i)| (s as usize, i as usize))
+        .filter(|&(s, _)| depth[s] != usize::MAX)
+        .collect();
+    // the dead material live rock brings along, all of the cell's inside
+    for &(surface, inside) in &live {
+        let dead = lr.dead_c * vol.crowd_m3[surface];
+        pore.f[Field::PomC as usize][inside] += dead;
+        pore.f[Field::PomN as usize][inside] += dead * BIOMASS_N_PER_C;
+        pore.f[Field::PomP as usize][inside] += dead * BIOMASS_P_PER_C;
     }
     for (strain, density) in reg.strains.iter_mut().zip(&lr.c) {
         if *density <= 0.0 {
             continue;
         }
-        for slot in 0..grid.n_porous() {
-            if depth[slot] != usize::MAX {
+        for &(surface, inside) in &live {
+            for slot in [surface, inside] {
                 strain.pore_c[slot] = density * vol.pore_water_m3[slot];
                 strain.active[slot / BLOCK] = true;
             }
@@ -365,8 +372,8 @@ mod tests {
         let g = crate::layout::generate_layout(&cfg);
         let p = Params::default_params();
         let vol = Volumes::new(&cfg, &g, &p, 1.0);
-        let mut r = seed_registry(g.n_porous(), vol.pool_m3, &p);
-        let mut pore = PoreFields::new(g.n_porous());
+        let mut r = seed_registry(g.n_slots(), vol.pool_m3, &p);
+        let mut pore = PoreFields::new(g.n_slots());
         place_live_rock(&mut r, &mut pore, &g, &vol, &p);
         for (s, density) in r.strains.iter().zip(&p.live_rock.c) {
             let mut filled = 0;
@@ -386,12 +393,72 @@ mod tests {
             let rock = (0..g.n_porous()).filter(|s| g.kind(g.slot_xy(*s).0, g.slot_xy(*s).1) == CellKind::Rock).count();
             assert!(filled > 0 && filled < rock, "{filled} of {rock} rock cells filled");
         }
-        // dead material sits in the same cells, and nowhere else
-        let s = &r.strains[0];
+    }
+
+    /// A small tank with live rock placed: grid, volumes, parameters, registry and pores.
+    fn live_rock_tank() -> (Grid, Volumes, Params, Registry, PoreFields) {
+        let cfg = crate::config::WorldConfig { length_cells: 150, depth_m: 0.3, seed: 11 };
+        let g = crate::layout::generate_layout(&cfg);
+        let p = Params::default_params();
+        let vol = Volumes::new(&cfg, &g, &p, 1.0);
+        let mut r = seed_registry(g.n_slots(), vol.pool_m3, &p);
+        let mut pore = PoreFields::new(g.n_slots());
+        place_live_rock(&mut r, &mut pore, &g, &vol, &p);
+        (g, vol, p, r, pore)
+    }
+
+    #[test]
+    fn dead_material_is_placed_inside() {
+        let (g, vol, p, r, pore) = live_rock_tank();
+        let pom = |f: Field, slot: usize| pore.f[f as usize][slot];
+        let mut selected = 0;
+        for (surface, inside) in g.inside_pairs() {
+            let (surface, inside) = (surface as usize, inside as usize);
+            assert_eq!(pom(Field::PomC, surface), 0.0, "rock surfaces start without dead material");
+            let has_film = r.strains[0].pore_c[surface] > 0.0;
+            let want = if has_film { p.live_rock.dead_c * p.physics.porosity_rock * vol.cell_m3 } else { 0.0 };
+            assert!((pom(Field::PomC, inside) - want).abs() <= 1e-15 * want, "inside {inside}");
+            assert!((pom(Field::PomN, inside) - want * BIOMASS_N_PER_C).abs() <= 1e-15 * want);
+            assert!((pom(Field::PomP, inside) - want * BIOMASS_P_PER_C).abs() <= 1e-15 * want);
+            selected += has_film as usize;
+        }
+        assert!(selected > 0);
         for slot in 0..g.n_porous() {
-            let dead = pore.f[Field::PomC as usize][slot];
-            assert_eq!(dead > 0.0, s.pore_c[slot] > 0.0);
-            assert!((pore.f[Field::PomN as usize][slot] - dead * BIOMASS_N_PER_C).abs() < 1e-18);
+            if g.inside_of(slot).is_none() {
+                assert_eq!(pom(Field::PomC, slot), 0.0, "sand starts without dead material");
+            }
+        }
+    }
+
+    #[test]
+    fn live_rock_films_sit_on_surface_and_inside() {
+        let (g, vol, p, r, _) = live_rock_tank();
+        for (s, density) in r.strains.iter().zip(&p.live_rock.c) {
+            let mut selected = 0;
+            for (surface, inside) in g.inside_pairs() {
+                let (surface, inside) = (surface as usize, inside as usize);
+                let on_surface = s.pore_c[surface];
+                if g.water_faces(surface) > 0 {
+                    assert!(on_surface > 0.0, "rock touching water is live");
+                }
+                if on_surface > 0.0 {
+                    selected += 1;
+                    assert!((on_surface - density * vol.pore_water_m3[surface]).abs() <= 1e-15 * on_surface);
+                    let want = density * vol.pore_water_m3[inside];
+                    assert!((s.pore_c[inside] - want).abs() <= 1e-15 * want, "inside {inside}");
+                    assert!(s.active[surface / BLOCK] && s.active[inside / BLOCK]);
+                } else {
+                    assert_eq!(s.pore_c[inside], 0.0, "rock too deep stays bare inside too");
+                }
+            }
+            assert!(selected > 0 && selected < g.n_inside(), "{selected} of {} rock cells", g.n_inside());
+            // per rock cell, the same carbon as one film over its whole pore water
+            let (surface, inside) = g.inside_pairs()[0];
+            let cell = s.pore_c[surface as usize] + s.pore_c[inside as usize];
+            if cell > 0.0 {
+                let want = density * p.physics.porosity_rock * vol.cell_m3;
+                assert!((cell - want).abs() <= 1e-14 * want);
+            }
         }
     }
 
@@ -403,8 +470,8 @@ mod tests {
         p.live_rock.c = [0.0; 8];
         p.live_rock.dead_c = 0.0;
         let vol = Volumes::new(&cfg, &g, &p, 1.0);
-        let mut r = seed_registry(g.n_porous(), vol.pool_m3, &p);
-        let mut pore = PoreFields::new(g.n_porous());
+        let mut r = seed_registry(g.n_slots(), vol.pool_m3, &p);
+        let mut pore = PoreFields::new(g.n_slots());
         place_live_rock(&mut r, &mut pore, &g, &vol, &p);
         assert!(r.strains.iter().all(|s| s.pore_c.iter().all(|c| *c == 0.0)));
         assert!(pore.f[Field::PomC as usize].iter().all(|c| *c == 0.0));
