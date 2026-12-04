@@ -1,0 +1,24 @@
+# Stage 1 experiments, as run on 2026-12-04 (UTC).
+# Machine: cloud container, 4 cores Intel Xeon, 15 GiB; shared with other builds, so run times are not measurements.
+# Tools: reef at commit e1ae445 (experiment subcommands). Simulation for the two noon runs: commit 1a53899 (shell fix).
+
+$ reef experiment strata worlds/reference-seed7-run-in-day22.reef --out experiments/stage1/strata-day22.json
+# exit 0, 0 s
+$ reef experiment strata worlds/reference-seed7-matured-day82.reef --out experiments/stage1/strata-day82.json
+# exit 0, 0 s
+$ taskset -c 0,1 reef run worlds/reference-seed7-run-in-day22.reef --days 0.68065 --threads 2 --log <tmp>/log-noon-22 --out <tmp>/day22-noon.reef
+# exit 0, 585 s
+$ reef experiment strata <tmp>/day22-noon.reef --out experiments/stage1/strata-day22-noon.json
+# exit 0, 0 s
+$ taskset -c 0,1 reef run worlds/reference-seed7-matured-day82.reef --days 0.68065 --threads 2 --log <tmp>/log-noon-82 --out <tmp>/day82-noon.reef
+# exit 0, 822 s
+$ reef experiment strata <tmp>/day82-noon.reef --out experiments/stage1/strata-day82-noon.json
+# exit 0, 0 s
+$ reef experiment swing worlds/reference-seed7-log --from-day 15 --to-day 21 --world worlds/reference-seed7-run-in-day22.reef --out experiments/stage1/swing-day15-21.json
+# exit 0, 0 s
+$ reef experiment swing <maturing logs>/log <maturing logs>/log-42 <maturing logs>/log-47 <maturing logs>/log-52 <maturing logs>/log-57 <maturing logs>/log-62 <maturing logs>/log-67 <maturing logs>/log-72 <maturing logs>/log-77 <maturing logs>/log-82 --from-day 75 --to-day 81 --world worlds/reference-seed7-matured-day82.reef --out experiments/stage1/swing-day75-81.json
+# exit 0, 0 s
+$ reef experiment succession worlds/reference-seed7-log <maturing logs>/log <maturing logs>/log-42 <maturing logs>/log-47 <maturing logs>/log-52 <maturing logs>/log-57 <maturing logs>/log-62 <maturing logs>/log-67 <maturing logs>/log-72 <maturing logs>/log-77 <maturing logs>/log-82 --every-days 7 --out experiments/stage1/succession-day0-82.json
+# exit 0, 1 s
+$ reef info <tmp>/day82-noon.reef
+# exit 0, 0 s

@@ -1,0 +1,371 @@
+{
+  "every_days": 7,
+  "event_rows": 3,
+  "periods": [
+    {
+      "index": 0,
+      "end_day": 7,
+      "snapshot_step": 60420,
+      "covers_whole_period": true,
+      "living": 8,
+      "carbon_by_group": {
+        "aerobic heterotroph": 0.05022621819285405,
+        "aerobic heterotroph+denitrifier": 0.05726046078537284,
+        "ammonia oxidiser": 0.002183575112432822,
+        "grazer": 0.0004621155568374719,
+        "nitrite oxidiser": 0.0006842810956748824,
+        "phototroph": 0.000941754827495813,
+        "phototroph+nitrogen fixer": 0.0008807753635135759,
+        "phototroph+silica shell": 0.002071870743889696
+      },
+      "carbon_by_pigment": {
+        "Brown": 0.002071870743889696,
+        "Green": 0.000941754827495813,
+        "None": 0.11081665074317207,
+        "Red": 0.0008807753635135759
+      },
+      "born": 0,
+      "extinct": 0,
+      "culled": 0,
+      "gone": 0,
+      "ids_appeared": null,
+      "ids_vanished": null,
+      "non_seed_share": 0.0
+    },
+    {
+      "index": 1,
+      "end_day": 14,
+      "snapshot_step": 120900,
+      "covers_whole_period": true,
+      "living": 8,
+      "carbon_by_group": {
+        "aerobic heterotroph": 0.04277068047661983,
+        "aerobic heterotroph+denitrifier": 0.054619257102660364,
+        "ammonia oxidiser": 0.002865587032357838,
+        "grazer": 0.0003158187285326818,
+        "nitrite oxidiser": 0.0008269617835743797,
+        "phototroph": 0.0030053137601312747,
+        "phototroph+nitrogen fixer": 0.002561411973568531,
+        "phototroph+silica shell": 0.008533259751026128
+      },
+      "carbon_by_pigment": {
+        "Brown": 0.008533259751026128,
+        "Green": 0.0030053137601312747,
+        "None": 0.1013983051237451,
+        "Red": 0.002561411973568531
+      },
+      "born": 0,
+      "extinct": 0,
+      "culled": 0,
+      "gone": 0,
+      "ids_appeared": 0,
+      "ids_vanished": 0,
+      "non_seed_share": 0.0
+    },
+    {
+      "index": 2,
+      "end_day": 21,
+      "snapshot_step": 181380,
+      "covers_whole_period": true,
+      "living": 8,
+      "carbon_by_group": {
+        "aerobic heterotroph": 0.03813599662208041,
+        "aerobic heterotroph+denitrifier": 0.04789518038988415,
+        "ammonia oxidiser": 0.0028498665830282975,
+        "grazer": 0.000654834569240701,
+        "nitrite oxidiser": 0.0007976807155742017,
+        "phototroph": 0.016402320215911943,
+        "phototroph+nitrogen fixer": 0.012891309244628057,
+        "phototroph+silica shell": 0.05031221860267629
+      },
+      "carbon_by_pigment": {
+        "Brown": 0.05031221860267629,
+        "Green": 0.016402320215911943,
+        "None": 0.09033355887980776,
+        "Red": 0.012891309244628057
+      },
+      "born": 0,
+      "extinct": 0,
+      "culled": 0,
+      "gone": 0,
+      "ids_appeared": 0,
+      "ids_vanished": 0,
+      "non_seed_share": 0.0
+    },
+    {
+      "index": 3,
+      "end_day": 28,
+      "snapshot_step": 241860,
+      "covers_whole_period": true,
+      "living": 8,
+      "carbon_by_group": {
+        "aerobic heterotroph": 0.045758029868599295,
+        "aerobic heterotroph+denitrifier": 0.05757487987083278,
+        "ammonia oxidiser": 0.002456009602176024,
+        "grazer": 0.009331222572274804,
+        "nitrite oxidiser": 0.0006723515746293638,
+        "phototroph": 0.02374968525139777,
+        "phototroph+nitrogen fixer": 0.018477150877133242,
+        "phototroph+silica shell": 0.04329940800025339
+      },
+      "carbon_by_pigment": {
+        "Brown": 0.04329940800025339,
+        "Green": 0.02374968525139777,
+        "None": 0.11579249348851228,
+        "Red": 0.018477150877133242
+      },
+      "born": 0,
+      "extinct": 0,
+      "culled": 0,
+      "gone": 0,
+      "ids_appeared": 0,
+      "ids_vanished": 0,
+      "non_seed_share": 0.0
+    },
+    {
+      "index": 4,
+      "end_day": 35,
+      "snapshot_step": 302340,
+      "covers_whole_period": true,
+      "living": 9,
+      "carbon_by_group": {
+        "aerobic heterotroph": 0.029913032782269137,
+        "aerobic heterotroph+denitrifier": 0.05247583482177261,
+        "ammonia oxidiser": 0.002137225189228074,
+        "grazer": 0.006997740441422012,
+        "nitrite oxidiser": 0.0005920357812499342,
+        "phototroph": 0.02150351009073067,
+        "phototroph+nitrogen fixer": 0.016024133527756532,
+        "phototroph+silica shell": 0.026907879942111412
+      },
+      "carbon_by_pigment": {
+        "Brown": 0.026907879942111412,
+        "Green": 0.02150351009073067,
+        "None": 0.09211586901594176,
+        "Red": 0.016024133527756532
+      },
+      "born": 1,
+      "extinct": 0,
+      "culled": 0,
+      "gone": 0,
+      "ids_appeared": 1,
+      "ids_vanished": 0,
+      "non_seed_share": 1.4009432729554764e-7
+    },
+    {
+      "index": 5,
+      "end_day": 42,
+      "snapshot_step": 362820,
+      "covers_whole_period": true,
+      "living": 9,
+      "carbon_by_group": {
+        "aerobic heterotroph": 0.021492098558126744,
+        "aerobic heterotroph+denitrifier": 0.049699336288252065,
+        "ammonia oxidiser": 0.0018652009195518767,
+        "grazer": 0.00760291891968546,
+        "nitrite oxidiser": 0.0005198503036038799,
+        "phototroph": 0.026900700207920538,
+        "phototroph+nitrogen fixer": 0.01909253805882842,
+        "phototroph+silica shell": 0.023083245113895794
+      },
+      "carbon_by_pigment": {
+        "Brown": 0.023083245113895794,
+        "Green": 0.026900700207920538,
+        "None": 0.08117940498922004,
+        "Red": 0.01909253805882842
+      },
+      "born": 0,
+      "extinct": 0,
+      "culled": 0,
+      "gone": 0,
+      "ids_appeared": 0,
+      "ids_vanished": 0,
+      "non_seed_share": 4.151391383444957e-6
+    },
+    {
+      "index": 6,
+      "end_day": 49,
+      "snapshot_step": 423300,
+      "covers_whole_period": true,
+      "living": 9,
+      "carbon_by_group": {
+        "aerobic heterotroph": 0.015424980738782413,
+        "aerobic heterotroph+denitrifier": 0.0481735912522002,
+        "ammonia oxidiser": 0.0016343082025179194,
+        "grazer": 0.007974034890629936,
+        "nitrite oxidiser": 0.0004593705795701242,
+        "phototroph": 0.030937739421687434,
+        "phototroph+nitrogen fixer": 0.020884597786725502,
+        "phototroph+silica shell": 0.020252512371274876
+      },
+      "carbon_by_pigment": {
+        "Brown": 0.020252512371274876,
+        "Green": 0.030937739421687434,
+        "None": 0.07366628566370059,
+        "Red": 0.020884597786725502
+      },
+      "born": 0,
+      "extinct": 0,
+      "culled": 0,
+      "gone": 0,
+      "ids_appeared": 0,
+      "ids_vanished": 0,
+      "non_seed_share": 0.0000744906875677128
+    },
+    {
+      "index": 7,
+      "end_day": 56,
+      "snapshot_step": 483780,
+      "covers_whole_period": true,
+      "living": 10,
+      "carbon_by_group": {
+        "aerobic heterotroph": 0.011193318230727093,
+        "aerobic heterotroph+denitrifier": 0.047542513965945006,
+        "ammonia oxidiser": 0.0014573862991401558,
+        "grazer": 0.008239819970595282,
+        "nitrite oxidiser": 0.00041389226542434934,
+        "phototroph": 0.03361189444044078,
+        "phototroph+nitrogen fixer": 0.021614834941813682,
+        "phototroph+silica shell": 0.018418004591115204
+      },
+      "carbon_by_pigment": {
+        "Brown": 0.018418004591115204,
+        "Green": 0.03361189444044078,
+        "None": 0.06884693073183189,
+        "Red": 0.021614834941813682
+      },
+      "born": 1,
+      "extinct": 0,
+      "culled": 0,
+      "gone": 0,
+      "ids_appeared": 1,
+      "ids_vanished": 0,
+      "non_seed_share": 0.0011134061058345583
+    },
+    {
+      "index": 8,
+      "end_day": 63,
+      "snapshot_step": 544260,
+      "covers_whole_period": true,
+      "living": 10,
+      "carbon_by_group": {
+        "aerobic heterotroph": 0.008188525459494387,
+        "aerobic heterotroph+denitrifier": 0.046998753244765414,
+        "ammonia oxidiser": 0.0013242032270076346,
+        "grazer": 0.00928350947627273,
+        "nitrite oxidiser": 0.00038071801518674796,
+        "phototroph": 0.03497174065600585,
+        "phototroph+nitrogen fixer": 0.021480358522245595,
+        "phototroph+silica shell": 0.01727406837147313
+      },
+      "carbon_by_pigment": {
+        "Brown": 0.01727406837147313,
+        "Green": 0.03497174065600585,
+        "None": 0.06617570942272692,
+        "Red": 0.021480358522245595
+      },
+      "born": 0,
+      "extinct": 0,
+      "culled": 0,
+      "gone": 0,
+      "ids_appeared": 0,
+      "ids_vanished": 0,
+      "non_seed_share": 0.0126430187281328
+    },
+    {
+      "index": 9,
+      "end_day": 70,
+      "snapshot_step": 604740,
+      "covers_whole_period": true,
+      "living": 11,
+      "carbon_by_group": {
+        "aerobic heterotroph": 0.006050124558261969,
+        "aerobic heterotroph+denitrifier": 0.04654968596697146,
+        "ammonia oxidiser": 0.0012257734472528457,
+        "grazer": 0.010443927250861428,
+        "nitrite oxidiser": 0.000356536082950461,
+        "phototroph": 0.035807289102890716,
+        "phototroph+nitrogen fixer": 0.02107151010974689,
+        "phototroph+silica shell": 0.016716466534309152
+      },
+      "carbon_by_pigment": {
+        "Brown": 0.016716466534309152,
+        "Green": 0.035807289102890716,
+        "None": 0.06462604730629816,
+        "Red": 0.02107151010974689
+      },
+      "born": 1,
+      "extinct": 0,
+      "culled": 0,
+      "gone": 0,
+      "ids_appeared": 1,
+      "ids_vanished": 0,
+      "non_seed_share": 0.02994795684715569
+    },
+    {
+      "index": 10,
+      "end_day": 77,
+      "snapshot_step": 665220,
+      "covers_whole_period": true,
+      "living": 11,
+      "carbon_by_group": {
+        "aerobic heterotroph": 0.004514150153498833,
+        "aerobic heterotroph+denitrifier": 0.04651710522608642,
+        "ammonia oxidiser": 0.0011511041996541387,
+        "grazer": 0.010807020625222024,
+        "nitrite oxidiser": 0.00033794781561500285,
+        "phototroph": 0.036554506429915985,
+        "phototroph+nitrogen fixer": 0.02070551757479235,
+        "phototroph+silica shell": 0.016540878582556987
+      },
+      "carbon_by_pigment": {
+        "Brown": 0.016540878582556987,
+        "Green": 0.036554506429915985,
+        "None": 0.06332732802007643,
+        "Red": 0.02070551757479235
+      },
+      "born": 0,
+      "extinct": 0,
+      "culled": 0,
+      "gone": 0,
+      "ids_appeared": 0,
+      "ids_vanished": 0,
+      "non_seed_share": 0.03663817293571081
+    },
+    {
+      "index": 11,
+      "end_day": 84,
+      "snapshot_step": 708420,
+      "covers_whole_period": false,
+      "living": 11,
+      "carbon_by_group": {
+        "aerobic heterotroph": 0.0036740334258731563,
+        "aerobic heterotroph+denitrifier": 0.04658381928433359,
+        "ammonia oxidiser": 0.0011089387508209597,
+        "grazer": 0.01089664458044776,
+        "nitrite oxidiser": 0.0003272103630963204,
+        "phototroph": 0.036925712686413946,
+        "phototroph+nitrogen fixer": 0.020430402034494692,
+        "phototroph+silica shell": 0.01658049520366888
+      },
+      "carbon_by_pigment": {
+        "Brown": 0.01658049520366888,
+        "Green": 0.036925712686413946,
+        "None": 0.06259064640457179,
+        "Red": 0.020430402034494692
+      },
+      "born": 0,
+      "extinct": 0,
+      "culled": 0,
+      "gone": 0,
+      "ids_appeared": 0,
+      "ids_vanished": 0,
+      "non_seed_share": 0.03845771431630943
+    }
+  ],
+  "first_day_dominant": {
+    "Brown": 0,
+    "Green": 39,
+    "Red": null
+  }
+}

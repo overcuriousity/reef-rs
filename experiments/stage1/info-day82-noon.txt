@@ -1,0 +1,19 @@
+tank      432 x 180 cells: 129.6 cm long, 54.0 cm tall, 65.0 cm deep, 454.9 L
+          seed 7, 19586 rock and sand cells
+time      step 714360, tank day 82.68
+water     24.8 °C, pH 7.99, alkalinity 2.51 eq/m³, calcium 10.52 mol/m³, oxygen 216 µmol/L
+nutrients ammonia 0.14, nitrite 0.74, nitrate 17.41, phosphate 5.789 µmol/L
+life      11 strains, 1.319e-1 mol C in total
+          #3     seed      4.503e-2 mol C  eat+O2, eat+NO3
+          #7     seed      3.572e-2 mol C  light
+          #5     seed      1.968e-2 mol C  light, N2-fix
+          #4     seed      1.597e-2 mol C  light, silica shell
+          #6     seed      5.421e-3 mol C  graze
+          #8     from 6    5.061e-3 mol C  graze
+          #2     seed      3.547e-3 mol C  eat+O2
+          #0     seed      1.119e-3 mol C  NH3>NO2
+          #1     seed      3.292e-4 mol C  NO2>NO3
+          #10    from 7    1.719e-7 mol C  light
+          #9     from 7    1.620e-7 mol C  light
+matter    C 1.578272e0, N 4.233110e-1, P 7.898731e-3, O 2.668271e0, Ca 3.984035e0 mol (in the tank, plus exported, minus imported)
+file      10783731 bytes, CRC-32 of the world 98d556a4
