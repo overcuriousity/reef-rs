@@ -15,7 +15,7 @@
 ## Global Constraints
 
 - One executable. Every client file lives under `crates/reef/client/` and is embedded with `include_dir!`; the page requests nothing from another host (no fonts, no CDN, no analytics).
-- The view consumes wire protocol 1. Task 1 only adds fields and routes; nothing existing changes meaning. A client that meets another protocol number says so and stops.
+- The view consumes wire protocol 2 (plan 5, task 5: in the light picture a rock cell carries the light its surface receives; `/api/cell` of a rock cell has an `inside` object; `/api/lens` lists the surface's strains). Task 1 only added fields and routes. A client that meets another protocol number says so and stops.
 - Blurry pixels are a failure: the tank is drawn with a whole-number scale and `image-rendering: pixelated`; no smoothing anywhere on the tank.
 - One art pixel is 1.5 mm; one cell is 2 × 2 art pixels; the tank is 360 art pixels tall.
 - Colour comes from the light: each pixel is the local spectrum times the surface's reflectance, converted to screen colour. No painted lighting, no gradients or glows that the simulation did not produce. Exposure is fixed (a white surface under the full lamp at the water surface is screen white); there is no automatic exposure, so night is dark.
@@ -120,11 +120,11 @@ After this task the tank can be seen. It is the first picture.
 **Interfaces:**
 - Consumes: `makeConverter`, `REFLECTANCE`, `GRAIN`; the hello fields of Task 1.
 - Produces in `protocol.js`:
-  - `class Tank { hello; frame; films: Uint8Array|null; light: Uint8Array|null; slotOfCell: Int32Array; }` with `onText(json: string): "hello"|"frame"|"other"`, `onPicture(tag: number, step: bigint, bytes: Uint8Array): boolean` (false and ignored when the length does not fit the tank; a picture with an older step than the frame is kept), and `ready: boolean` (hello, a frame, films and light all present). `onText` throws `ProtocolMismatch` when hello's protocol is not 1.
+  - `class Tank { hello; frame; films: Uint8Array|null; light: Uint8Array|null; slotOfCell: Int32Array; }` with `onText(json: string): "hello"|"frame"|"other"`, `onPicture(tag: number, step: bigint, bytes: Uint8Array): boolean` (false and ignored when the length does not fit the tank; a picture with an older step than the frame is kept), and `ready: boolean` (hello, a frame, films and light all present). `onText` throws `ProtocolMismatch` when hello's protocol is not 2.
   - `parsePictureHeader(buf: ArrayBuffer) -> { tag, step, body: Uint8Array }` (tag byte, step as u64 little-endian, the rest still compressed).
 - Produces in `scene.js`:
   - `class Scene { constructor(hello); width: number; height: number; pixels: Uint8ClampedArray; update(light: Uint8Array, films: Uint8Array): void }`. `width` is `2 * hello.width`, `height` 360; `pixels` is RGBA.
-  - Rules for a cell's incoming light, mirroring the simulation (`LightField::at_slot`): water: its own light. Rock or sand with water directly above: the light of that water cell. Rock or sand with water beside or below only: the mean of its water neighbours times `scatter`. Rock or sand with no water neighbour (the cut face behind the glass, which the simulation gives no light): the light of the nearest cell of the two kinds above, times `exp(-d / scatter_reach)` with `d` the distance in cells (breadth-first over rock and sand, computed once from `kinds`). This last rule is for the picture only and is listed as such in the stage 1 report.
+  - Rules for a cell's incoming light: the light picture's own value for that cell, for water, rock and sand alike. The simulation lights every rock face from the water in front of and behind it (plan 5), so the view computes no light of its own for rock. One exception, for the picture only and listed as such in the stage 1 report: a sand cell below the bed's surface, which the simulation leaves dark, is drawn with the light of the nearest lit sand cell above it in its column times `exp(-d / scatter_reach)`, `d` in cells (computed once from `kinds`), so the bed seen through the glass is not a black band.
   - Rules for a pixel: water shows the back wall (`REFLECTANCE.backWall`) under the cell's light. Rock and sand show their reflectance times the film's transmission squared (light passes the film twice), times a grain factor per art pixel, `1 + GRAIN * (hash(seed, px, py) - 0.5) * 2`, with `hash` a fixed integer hash of the tank's seed and the pixel so the same tank always looks the same.
   - `update` recomputes only when given a picture it has not seen (compare by reference).
 - Produces in `stream.js`: `connect(url, tank, { onState, onStatus })`; inflates binary messages with `DecompressionStream("deflate")`; statuses `"connecting" | "live" | "lost" | "full" | "mismatch"`; reconnects after 1, 2, 4, ... up to 30 s; on `full` (a `full` message, then close 1013) waits the `retry_after_s` the server names (30 s); on `mismatch` never.
@@ -239,7 +239,7 @@ After this task the tank can be seen. It is the first picture.
 
 ## Spec points this plan settles (author's calls)
 
-- **The cut face of rock.** The slice shows the inside of rock and sand through the front glass, and the simulation gives those cells no light. The view lights them from the nearest lit surface with the simulation's own fall-off for scattered light. This is for the picture only and changes nothing in the tank.
+- **Rock is drawn from the simulation's light.** Since plan 5 the tank is a front view: every rock cell seen is the rock's lit surface, and the light picture carries what that surface receives. The earlier picture-only lighting of a "cut face" is dropped. Only the sand bed below its surface, seen through the glass, keeps a picture-only fall-off.
 - **Open water** is drawn as a black back pane under the local light, so the water itself is nearly dark and what is in it stands out.
 - **Fixed exposure.** The picture is not brightened at dusk or under moonlight.
 - **The lens** asks the server for a small region instead of the whole tank, which keeps the spec's rule that inspector details are sent only for what a viewer is inspecting.
