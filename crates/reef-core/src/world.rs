@@ -7,7 +7,7 @@
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::config::{CELL_M, ConfigError, DT_S, WorldConfig};
+use crate::config::{CELL_M, ConfigError, DT_S, HEIGHT_CELLS, WorldConfig};
 use crate::dynamics::{Event, attach_detach_with, enforce_limits, mutate, refresh_active, spread, surface_slots};
 use crate::equipment::{
     Command, CommandError, Equipment, Feeder, WaterChanger, feed, run_devices, validate, water_change,
@@ -33,6 +33,11 @@ const LIGHT_EVERY: u64 = 6;
 const CREEP_EVERY: u64 = 60;
 /// Mutation and the limits on strains are handled every hour.
 const MUTATE_EVERY: u64 = 360;
+// Mutation and culling change the list of strains, and the cached wish of each strain to stay
+// attached is kept by position in that list and cleared only on a creep step (as `active` is
+// refreshed only then). Every mutation step must therefore also be a creep step, or a strain
+// born and another culled in the same hour would inherit each other's cached rows.
+const _: () = assert!(MUTATE_EVERY.is_multiple_of(CREEP_EVERY));
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct World {
@@ -198,6 +203,7 @@ impl World {
     /// `start_unix_s` is the real time of step 0.
     pub fn create(cfg: WorldConfig, params: Params, start_unix_s: i64) -> Result<World, ConfigError> {
         cfg.validate()?;
+        params.validate().map_err(ConfigError::Params)?;
         let grid = generate_layout(&cfg);
         let flow = compute_flow(&grid, &default_pumps(&grid), params.physics.return_flow, params.physics.mean_flow);
         let vol = Volumes::new(&cfg, &grid, &params, 1.0);
@@ -271,9 +277,12 @@ impl World {
     }
 
     /// Swaps the rules the world runs by. Derived values are rebuilt on the next step.
-    pub fn replace_params(&mut self, params: Params) {
+    /// Parameters that fail `Params::validate` are refused and the world is left as it was.
+    pub fn replace_params(&mut self, params: Params) -> Result<(), String> {
+        params.validate()?;
         self.params = params;
         self.cache = None;
+        Ok(())
     }
 
     /// Moves the wall clock by whole seconds without touching the state of the world.
@@ -320,7 +329,9 @@ impl World {
         pairs.into_iter().map(|(d, g)| if g > 0.0 { d.abs() / g } else { 0.0 }).fold(0.0, f64::max)
     }
 
-    /// Checks that no amount is NaN, infinite or negative, and names the first that is.
+    /// Checks that no amount is NaN, infinite or negative, and names the first that is; also the
+    /// light, the ledger, the growth tallies and every network weight. Not called on the step path
+    /// of a release build: tools, tests and debug builds call it.
     pub fn check_finite(&self) -> Result<(), String> {
         let bad = |v: f64, may_be_negative: bool| !v.is_finite() || (!may_be_negative && v < -1e-12);
         for f in Field::ALL {
@@ -342,6 +353,75 @@ impl World {
         }
         if !self.temp_c.is_finite() || !self.volume_factor.is_finite() {
             return Err("temperature or water level is not a number".into());
+        }
+        for s in &self.reg.strains {
+            let n = &s.net;
+            let weights = n.w1.iter().flatten().chain(&n.b1).chain(n.w2.iter().flatten()).chain(&n.b2);
+            if let Some(v) = weights.copied().find(|v| !v.is_finite()) {
+                return Err(format!("strain {} has a network weight of {v}", s.id));
+            }
+        }
+        if let Some((cell, band, v)) = self.light.cell.iter().enumerate().find_map(|(cell, bands)| {
+            bands.iter().enumerate().find(|(_, v)| !v.is_finite() || **v < 0.0).map(|(b, v)| (cell, b, *v))
+        }) {
+            return Err(format!("light in cell {cell}, band {band} is {v}"));
+        }
+        let l = &self.ledger;
+        for (what, e) in [("imported", &l.imported), ("exported", &l.exported)] {
+            for (element, v) in [("C", e.c), ("N", e.n), ("P", e.p), ("O", e.o), ("Ca", e.ca), ("Si", e.si)] {
+                if !v.is_finite() {
+                    return Err(format!("ledger: {element} {what} is {v}"));
+                }
+            }
+        }
+        if !l.water_o.is_finite() {
+            return Err(format!("ledger: oxygen moved into water is {}", l.water_o));
+        }
+        let growth = self.growth_c.iter().chain(&self.best_amount);
+        if let Some(v) = growth.copied().find(|v| !v.is_finite()) {
+            return Err(format!("growth since the last mutation is {v}"));
+        }
+        Ok(())
+    }
+
+    /// Checks that the parts of a world read from a file fit together: the grid matches the
+    /// tank's size, and every vector indexed by cell, porous slot, block, lamp channel or
+    /// strain has the length the rest of the world implies. Names the first that does not.
+    pub fn check_shape(&self) -> Result<(), String> {
+        self.cfg.validate().map_err(|e| e.to_string())?;
+        let g = &self.grid;
+        if g.w != self.cfg.length_cells || g.h != HEIGHT_CELLS {
+            return Err(format!(
+                "the grid is {} x {} cells, the tank {} x {HEIGHT_CELLS}",
+                g.w, g.h, self.cfg.length_cells
+            ));
+        }
+        g.check()?;
+        let cells = g.w * g.h;
+        let n = g.n_porous();
+        let blocks = n.div_ceil(BLOCK);
+        let wrong = |what: &str, got: usize, want: usize| {
+            if got == want { Ok(()) } else { Err(format!("{what} has {got} entries, not {want}")) }
+        };
+        wrong("the flow", self.flow.speed.len(), cells)?;
+        wrong("the light", self.light.cell.len(), cells)?;
+        for f in Field::ALL {
+            wrong(&format!("pore water {}", f.name()), self.pore.f[f as usize].len(), n)?;
+        }
+        for s in &self.reg.strains {
+            wrong(&format!("strain {} in rock and sand", s.id), s.pore_c.len(), n)?;
+            wrong(&format!("strain {}'s map of blocks", s.id), s.active.len(), blocks)?;
+        }
+        let channels = self.equip.lamp.channels.len();
+        wrong("the lamp caps", self.equip.lamp_caps.len(), channels)?;
+        for (time, levels) in &self.equip.schedule.points {
+            wrong(&format!("the lamp schedule at second {time}"), levels.len(), channels)?;
+        }
+        let tallies = self.growth_c.len();
+        wrong("the tally of best growth", self.best_amount.len(), tallies)?;
+        wrong("the tally of where growth was best", self.best_slot.len(), tallies)?;
+        if let Some(slot) = self.best_slot.iter().flatten().find(|slot| **slot >= n) {
+            return Err(format!("best growth is recorded in slot {slot} of {n}"));
         }
         Ok(())
     }
@@ -702,6 +782,125 @@ mod tests {
     use crate::equipment::Command;
     use crate::fields::Field;
 
+    /// The bytes of a small world after 400 steps, pinned before the fixes of the core review
+    /// (which must not change what a world does) and checked after them.
+    #[test]
+    fn the_step_is_unchanged_by_the_review_fixes() {
+        let mut w = crate::testutil::small_world(3);
+        for _ in 0..400 {
+            w.step();
+        }
+        let bytes = w.to_bytes();
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (3_633_663, 4_257_645_837));
+    }
+
+    /// Mutation, extinction and culling at world level, sped up by parameters set in this test
+    /// alone: every growing strain throws off a mutant each hour, at most 12 strains may live,
+    /// and a full water change after the first hour wipes out the strains that only drift.
+    #[test]
+    fn strains_are_born_die_out_and_are_culled_and_the_books_still_close() {
+        const STEPS: u64 = 720;
+        let start = || {
+            let mut p = Params::default_params();
+            p.microbe.mut_rate = 1e9;
+            p.microbe.max_strains = 12;
+            let mut w = World::create(small(3), p, 0).unwrap();
+            w.apply(Command::Feed { grams: 0.5 }).unwrap();
+            w
+        };
+        let advance = |w: &mut World, to: u64| {
+            while w.step < to {
+                w.step();
+                if w.step == 360 {
+                    w.apply(Command::WaterChange { fraction: 1.0 }).unwrap();
+                }
+            }
+        };
+        let with_threads = |threads: usize, work: &(dyn Fn() -> World + Sync)| {
+            rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap().install(work)
+        };
+        let straight = |threads: usize| {
+            with_threads(threads, &|| {
+                let mut w = start();
+                advance(&mut w, STEPS);
+                w
+            })
+        };
+
+        let initial = start().inventory();
+        let mut one = straight(1);
+        let four = straight(4);
+        let dir = crate::testutil::temp_dir("evolution");
+        let path = dir.join("half.reef");
+        let mut first = start();
+        advance(&mut first, 433);
+        crate::save::save(&first, &path).unwrap();
+        let mut resumed = crate::save::load(&path).unwrap();
+        advance(&mut resumed, STEPS);
+        std::fs::remove_dir_all(dir).unwrap();
+
+        let drift = one.drift_since(initial);
+        assert!(drift < 1e-9, "drift {drift}");
+        one.check_finite().unwrap();
+        assert!(one.to_bytes() == four.to_bytes(), "1 and 4 threads differ");
+        assert!(one.to_bytes() == resumed.to_bytes(), "a saved and reloaded world must continue identically");
+        let events = one.drain_events();
+        let count = |kind: fn(&Event) -> bool| events.iter().filter(|e| kind(e)).count();
+        let born = count(|e| matches!(e, Event::Born { .. }));
+        let extinct = count(|e| matches!(e, Event::Extinct { .. }));
+        let culled = count(|e| matches!(e, Event::Culled { .. }));
+        assert!(born > 0 && extinct > 0 && culled > 0, "born {born}, extinct {extinct}, culled {culled}");
+        assert!(one.reg.strains.len() <= 12);
+    }
+
+    #[test]
+    fn bad_parameters_are_refused_and_change_nothing() {
+        let mut bad = Params::default_params();
+        bad.physics.porosity_sand = 1.5;
+        let err = World::create(small(3), bad.clone(), 0).err().expect("bad parameters create no world");
+        assert!(err.to_string().contains("physics.porosity_sand"), "{err}");
+        let mut w = crate::testutil::small_world(3);
+        for _ in 0..5 {
+            w.step();
+        }
+        let before = w.to_bytes();
+        let err = w.replace_params(bad).unwrap_err();
+        assert!(err.contains("physics.porosity_sand"), "{err}");
+        assert!(before == w.to_bytes());
+    }
+
+    #[test]
+    fn check_finite_looks_at_the_networks_the_light_the_ledger_and_the_growth() {
+        let mut w = crate::testutil::small_world(3);
+        for _ in 0..3 {
+            w.step();
+        }
+        w.check_finite().unwrap();
+        let broken = |edit: &dyn Fn(&mut World)| {
+            let mut v = w.clone();
+            edit(&mut v);
+            v.check_finite().expect_err("a NaN is found")
+        };
+        let err = broken(&|v| v.reg.strains[2].net.w1[3][1] = f32::NAN);
+        assert!(err.contains("network") && err.contains(&w.reg.strains[2].id.to_string()), "{err}");
+        let err = broken(&|v| v.reg.strains[0].net.b2[4] = f32::INFINITY);
+        assert!(err.contains("network"), "{err}");
+        let err = broken(&|v| v.light.cell[700][5] = f32::NAN);
+        assert!(err.contains("light") && err.contains("700"), "{err}");
+        let err = broken(&|v| v.light.cell[10][0] = -1.0);
+        assert!(err.contains("light"), "{err}");
+        let err = broken(&|v| v.ledger.imported.n = f64::NAN);
+        assert!(err.contains("ledger") && err.contains("imported"), "{err}");
+        let err = broken(&|v| v.ledger.exported.ca = f64::INFINITY);
+        assert!(err.contains("ledger") && err.contains("exported"), "{err}");
+        let err = broken(&|v| v.ledger.water_o = f64::NAN);
+        assert!(err.contains("ledger"), "{err}");
+        let err = broken(&|v| v.growth_c[1] = f64::NAN);
+        assert!(err.contains("growth"), "{err}");
+        let err = broken(&|v| v.best_amount[1] = f64::NAN);
+        assert!(err.contains("growth"), "{err}");
+    }
+
     #[test]
     fn replacing_params_with_the_same_values_changes_nothing() {
         let (mut a, mut b) = (crate::testutil::small_world(3), crate::testutil::small_world(3));
@@ -709,7 +908,7 @@ mod tests {
             a.step();
             b.step();
         }
-        b.replace_params(b.params.clone());
+        b.replace_params(b.params.clone()).unwrap();
         for _ in 0..50 {
             a.step();
             b.step();
@@ -727,7 +926,7 @@ mod tests {
         }
         let mut p = b.params.clone();
         p.physics.surface_rock *= 2.0; // lives in the cache
-        b.replace_params(p.clone());
+        b.replace_params(p.clone()).unwrap();
         // A reloaded world has no cache, so it must pick up the new value on its own.
         let mut c: World = postcard::from_bytes(&c.to_bytes()).unwrap();
         c.params = p;
@@ -929,6 +1128,18 @@ mod tests {
         assert!(w.apply(Command::WaterChange { fraction: 5.0 }).is_err());
         assert!(w.apply(Command::Feed { grams: f64::NAN }).is_err());
         assert!(before == w.to_bytes());
+    }
+
+    #[test]
+    fn a_water_changer_that_would_replace_all_the_water_every_step_is_refused() {
+        let mut w = new_world(1);
+        let before = w.to_bytes();
+        let absurd = Command::SetWaterChanger { every_days: 0.0001, fraction: 1.0 };
+        assert!(w.apply(absurd).is_err());
+        assert!(w.apply(Command::SetWaterChanger { every_days: 7.0, fraction: 0.6 }).is_err());
+        assert!(before == w.to_bytes());
+        w.apply(Command::SetWaterChanger { every_days: 1.0 / 24.0, fraction: 0.1 }).unwrap();
+        assert_eq!(w.equip.changer, WaterChanger { every_days: 1.0 / 24.0, fraction: 0.1 });
     }
 
     #[test]

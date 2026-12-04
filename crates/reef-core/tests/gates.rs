@@ -174,25 +174,44 @@ fn crowd(w: &mut World) {
     w.reg.next_id = 200;
 }
 
+/// Steps measured by the worst-case speed gate; `REEF_GATE_STEPS` overrides it for a quick try.
+fn gate_steps() -> u64 {
+    std::env::var("REEF_GATE_STEPS").ok().map_or(400, |s| s.parse().expect("REEF_GATE_STEPS is a number of steps"))
+}
+
 #[test]
 #[ignore]
 fn gate_speed_worst_case() {
     let mut w = reference(7);
     crowd(&mut w);
-    let (mean, worst) = with_threads(2, || {
+    // Noon from the first step: the lamp is at its full daytime level for the whole measurement
+    // (it holds that level from 10:00 to 17:00), so the light is computed every minute. 400
+    // steps also take in film creep (every 60 steps) and mutation (every 360).
+    w.shift_clock(12 * 3600);
+    let steps = gate_steps();
+    let noon = w.equip.lamp_output(w.clock.second_of_day(0));
+    assert!(noon.iter().sum::<f64>() > 0.0, "the lamp is on");
+    let times = with_threads(2, || {
         w.step(); // the first step builds caches
         let mut times = Vec::new();
-        for _ in 0..20 {
+        for _ in 0..steps {
             let started = Instant::now();
             w.step();
             times.push(started.elapsed().as_secs_f64());
         }
-        (times.iter().sum::<f64>() / times.len() as f64, times.iter().cloned().fold(0.0, f64::max))
+        times
     });
+    assert_eq!(w.equip.lamp_output(w.clock.second_of_day(w.step)), noon, "still the noon level at the end");
+    let total: f64 = times.iter().sum();
+    let worst = times.iter().cloned().fold(0.0, f64::max);
+    let mean = total / times.len() as f64;
+    let mean_but_worst = if times.len() > 1 { (total - worst) / (times.len() - 1) as f64 } else { mean };
     println!(
-        "worst case: reference tank, 200 strains in every slot, 2 threads: mean {:.0} ms, worst {:.0} ms per step",
+        "worst case: reference tank, 200 strains in every slot, lamp at noon, 2 threads, {steps} steps: \
+         mean {:.0} ms, worst {:.0} ms, mean without the worst {:.0} ms per step",
         mean * 1e3,
-        worst * 1e3
+        worst * 1e3,
+        mean_but_worst * 1e3
     );
     println!("  a step covers 10 s of tank time, so real time needs {:.1}% of the two threads", mean / 10.0 * 100.0);
     assert!(mean <= 0.5, "mean step time {mean:.3} s exceeds 0.5 s");

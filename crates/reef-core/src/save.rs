@@ -23,6 +23,9 @@ pub enum SaveError {
     UnsupportedVersion(u32),
     /// A world file that is cut short or whose contents do not match its checksum.
     Corrupt,
+    /// A world file whose contents decode but do not fit together, or hold values the
+    /// simulation cannot run on; says what is wrong.
+    Invalid(String),
 }
 
 impl std::fmt::Display for SaveError {
@@ -34,6 +37,7 @@ impl std::fmt::Display for SaveError {
                 write!(f, "world file format {v} is not supported (this program reads format {VERSION})")
             }
             SaveError::Corrupt => write!(f, "world file is damaged or incomplete"),
+            SaveError::Invalid(why) => write!(f, "world file holds an unusable world: {why}"),
         }
     }
 }
@@ -116,13 +120,18 @@ fn load_with(path: &Path, upgrades: &[(u32, Upgrade)]) -> Result<(World, u32), S
         let (_, step) = upgrades.iter().find(|(v, _)| *v == version).ok_or(SaveError::UnsupportedVersion(from))?;
         payload = step(&payload)?;
     }
-    let world = postcard::from_bytes(&payload).map_err(|_| SaveError::Corrupt)?;
+    let world: World = postcard::from_bytes(&payload).map_err(|_| SaveError::Corrupt)?;
+    // A matching checksum says the file is as written, not that what was written is sound.
+    world.check_shape().map_err(SaveError::Invalid)?;
+    world.params.validate().map_err(|e| SaveError::Invalid(format!("parameters: {e}")))?;
+    world.check_finite().map_err(SaveError::Invalid)?;
     Ok((world, from))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::WorldConfig;
     use crate::equipment::Command;
     use crate::testutil::{small_world, temp_dir};
 
@@ -201,6 +210,64 @@ mod tests {
         assert!(matches!(try_load(&longer), Some(SaveError::Corrupt)), "trailing bytes");
         assert!(matches!(load(&dir.join("missing.reef")), Err(SaveError::Io(_))), "missing file");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Saves `w` (with a correct checksum) and returns why loading refuses it.
+    fn refusal(w: &World, name: &str) -> String {
+        let dir = temp_dir(name);
+        let path = dir.join("w.reef");
+        save(w, &path).unwrap();
+        let result = load(&path);
+        std::fs::remove_dir_all(dir).unwrap();
+        match result {
+            Err(SaveError::Invalid(why)) => {
+                assert!(SaveError::Invalid(why.clone()).to_string().contains(&why));
+                why
+            }
+            Err(e) => panic!("refused for another reason: {e}"),
+            Ok(_) => panic!("an inconsistent world was loaded"),
+        }
+    }
+
+    #[test]
+    fn a_world_of_the_wrong_shape_is_refused_even_with_a_good_checksum() {
+        let good = small_world(5);
+        let n = good.grid.n_porous();
+        let refused = |edit: &dyn Fn(&mut World), name: &str| {
+            let mut w = good.clone();
+            edit(&mut w);
+            refusal(&w, name)
+        };
+        let why = refused(&|w| _ = w.pore.f[3].pop(), "short-pore");
+        assert!(why.contains("pore water") && why.contains(&n.to_string()), "{why}");
+        let why = refused(&|w| w.reg.strains[4].pore_c.push(0.0), "long-strain");
+        assert!(why.contains("strain 4"), "{why}");
+        let why = refused(&|w| _ = w.reg.strains[1].active.pop(), "short-active");
+        assert!(why.contains("strain 1") && why.contains("blocks"), "{why}");
+        let why = refused(&|w| w.equip.lamp_caps.push(1.0), "caps");
+        assert!(why.contains("lamp"), "{why}");
+        let why = refused(&|w| _ = w.equip.schedule.points[2].1.pop(), "schedule");
+        assert!(why.contains("schedule"), "{why}");
+        let why = refused(&|w| _ = w.light.cell.pop(), "light");
+        assert!(why.contains("light"), "{why}");
+        let why = refused(&|w| _ = w.flow.speed.pop(), "flow");
+        assert!(why.contains("flow"), "{why}");
+        let why = refused(
+            &|w| w.grid = crate::layout::generate_layout(&WorldConfig { length_cells: 151, ..w.cfg.clone() }),
+            "grid",
+        );
+        assert!(why.contains("grid"), "{why}");
+        let why = refused(&|w| w.pool[0] = f64::NAN, "nan");
+        assert!(why.contains("open water O2 is NaN"), "{why}");
+        let why = refused(&|w| w.params.physics.porosity_rock = 0.0, "params");
+        assert!(why.contains("physics.porosity_rock"), "{why}");
+    }
+
+    #[test]
+    fn the_saved_reference_tank_still_loads() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../worlds/reference-seed7-run-in-day22.reef");
+        let w = load(&path).unwrap();
+        assert_eq!(w.cfg, WorldConfig::reference(7));
     }
 
     #[test]

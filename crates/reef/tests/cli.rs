@@ -67,6 +67,29 @@ fn run_prints_one_line_per_tank_day() {
 }
 
 #[test]
+fn a_world_gone_wrong_is_not_saved() {
+    use reef_core::fields::Field;
+    let dir = temp_dir("gone-wrong");
+    small_world(&dir);
+    let mut w = reef_core::load(&dir.join("a.reef")).unwrap();
+    w.pool[Field::Tan as usize] = f64::NAN;
+    reef_core::save(&w, &dir.join("nan.reef")).unwrap();
+    let o = reef(&dir, &["run", "nan.reef", "--days", "1", "--out", "b.reef"]);
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    assert!(stderr(&o).contains("open water Tan is NaN"), "{}", stderr(&o));
+    assert!(!dir.join("b.reef").exists(), "nothing is saved");
+    // finite when loaded, but not after a step: caught by the run itself
+    let mut w = reef_core::load(&dir.join("a.reef")).unwrap();
+    w.pool[Field::Dic as usize] = f64::MAX;
+    reef_core::save(&w, &dir.join("huge.reef")).unwrap();
+    let o = reef(&dir, &["run", "huge.reef", "--days", "0.01", "--out", "c.reef"]);
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    assert!(stderr(&o).contains("the world went wrong: open water"), "{}", stderr(&o));
+    assert!(!dir.join("c.reef").exists(), "nothing is saved");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn info_of_reference_tank_shows_its_volume() {
     let dir = temp_dir("reference");
     let o = reef(&dir, &["new", "--seed", "7", "--out", "r.reef"]);

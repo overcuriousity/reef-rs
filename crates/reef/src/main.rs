@@ -9,7 +9,7 @@ use std::time::Instant;
 use clap::{Parser, Subcommand};
 use reef_core::config::{CELL_M, HEIGHT_CELLS, STEPS_PER_DAY};
 use reef_core::fields::Field;
-use reef_core::strain::Ability;
+use reef_core::strain::{Ability, N_ABILITIES};
 use reef_core::{LogWriter, Params, World, WorldConfig, generate_layout, load, save, write_layout_png};
 
 #[derive(Parser)]
@@ -258,6 +258,7 @@ fn run_forward(
             world.step();
             steps_today += 1;
             if world.step % STEPS_PER_DAY == 0 {
+                check(&world)?;
                 let ms = day_started.elapsed().as_secs_f64() * 1e3 / steps_today as f64;
                 println!("{}", day_line(&world, ms));
                 day_started = Instant::now();
@@ -266,9 +267,17 @@ fn run_forward(
         }
         Ok(())
     })?;
+    check(&world)?;
     save(&world, out).map_err(|e| format!("{}: {e}", out.display()))?;
     println!("saved {} at step {}", out.display(), world.step);
     Ok(())
+}
+
+/// Stops a run whose world is no longer sound, before anything of it is saved.
+fn check(world: &World) -> Result<(), String> {
+    world
+        .check_finite()
+        .map_err(|problem| format!("step {}: the world went wrong: {problem}; nothing was saved", world.step))
 }
 
 /// Concentration in µmol per litre.
@@ -294,7 +303,9 @@ fn day_line(world: &World, ms_per_step: f64) -> String {
 }
 
 fn abilities_text(bits: u8) -> String {
-    let names = ["eat+O2", "NH3>NO2", "NO2>NO3", "eat+NO3", "light", "N2-fix", "graze"];
+    // one name per ability, in the order of `Ability::ALL`; the type makes a missing one a compile error
+    let names: [&str; N_ABILITIES] =
+        ["eat+O2", "NH3>NO2", "NO2>NO3", "eat+NO3", "light", "N2-fix", "graze", "silica shell"];
     Ability::ALL.iter().zip(names).filter(|(a, _)| bits & a.bit() != 0).map(|(_, n)| n).collect::<Vec<_>>().join(", ")
 }
 
@@ -377,4 +388,16 @@ fn bench(file: &Path, steps: u64, threads: Option<usize>) -> Result<(), String> 
         worst
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_ability_has_a_name() {
+        assert_eq!(abilities_text(Ability::Shell.bit()), "silica shell");
+        let all = Ability::ALL.iter().fold(0u8, |bits, a| bits | a.bit());
+        assert_eq!(abilities_text(all).split(", ").count(), Ability::ALL.len());
+    }
 }

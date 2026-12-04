@@ -110,7 +110,7 @@ fn keep_params_keeps_them() {
     let mut w = calm();
     let mut p = Params::default_params();
     p.physics.surface_rock = 7.0;
-    w.replace_params(p);
+    w.replace_params(p).unwrap();
     save(&w, &dir.join("a.reef")).unwrap();
     let o = reef(&dir, &["migrate", "a.reef", "--settle-days", "1", "--keep-params", "--out", "kept.reef"]);
     assert!(o.status.code().is_some_and(|c| c == 0 || c == 2), "{}", stderr(&o));
@@ -210,5 +210,18 @@ fn an_event_pending_in_the_input_survives() {
         .collect();
     assert_eq!(texts.len(), 1, "{texts:?}");
     assert!(texts[0].contains("Feed"), "{texts:?}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_bad_parameter_set_is_an_error_before_anything_is_written() {
+    let dir = temp_dir("bad-params");
+    let mut w = calm();
+    w.params.organic.lysis_pom = 0.5; // the lysis shares no longer sum to 1
+    save(&w, &dir.join("a.reef")).unwrap();
+    let o = reef(&dir, &["migrate", "a.reef", "--settle-days", "1", "--keep-params", "--out", "b.reef"]);
+    assert_eq!(code(&o), 1, "{}\n{}", stdout(&o), stderr(&o));
+    assert!(stderr(&o).contains("organic.lysis_pom"), "{}", stderr(&o));
+    assert!(!dir.join("b.reef").exists(), "nothing is written");
     std::fs::remove_dir_all(dir).unwrap();
 }

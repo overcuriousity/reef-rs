@@ -40,6 +40,24 @@ impl Grid {
         Grid { w, h, kinds, slot_of_cell, cell_of_slot }
     }
 
+    /// Checks a grid that was read from a file: `w * h` known kinds, and the slot numbering
+    /// that `Grid::new` derives from them.
+    pub(crate) fn check(&self) -> Result<(), String> {
+        let cells = self.w.checked_mul(self.h).ok_or("the grid is impossibly large")?;
+        if self.kinds.len() != cells {
+            return Err(format!("the grid has {} cells for {} x {}", self.kinds.len(), self.w, self.h));
+        }
+        if let Some(cell) = self.kinds.iter().position(|k| *k > CellKind::Sand as u8) {
+            return Err(format!("grid cell {cell} is of unknown kind {}", self.kinds[cell]));
+        }
+        let kinds = self.kinds.iter().map(|k| [CellKind::Water, CellKind::Rock, CellKind::Sand][*k as usize]).collect();
+        let derived = Grid::new(self.w, self.h, kinds);
+        if derived.slot_of_cell != self.slot_of_cell || derived.cell_of_slot != self.cell_of_slot {
+            return Err("the grid's numbering of rock and sand cells does not match its cells".into());
+        }
+        Ok(())
+    }
+
     pub fn kind(&self, x: usize, y: usize) -> CellKind {
         match self.kinds[y * self.w + x] {
             0 => CellKind::Water,
@@ -116,6 +134,22 @@ impl Grid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_grid_that_does_not_fit_together_is_found_out() {
+        use CellKind::*;
+        let good = Grid::new(3, 2, vec![Water, Water, Water, Rock, Sand, Rock]);
+        good.check().unwrap();
+        let mut unknown = good.clone();
+        unknown.kinds[1] = 7;
+        assert!(unknown.check().unwrap_err().contains("unknown kind 7"));
+        let mut short = good.clone();
+        short.kinds.pop();
+        assert!(short.check().unwrap_err().contains("5 cells for 3 x 2"));
+        let mut renumbered = good.clone();
+        renumbered.kinds[0] = Rock as u8;
+        assert!(renumbered.check().unwrap_err().contains("numbering"));
+    }
 
     #[test]
     fn slots_are_row_major_and_faces_counted() {

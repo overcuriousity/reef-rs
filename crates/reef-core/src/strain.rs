@@ -244,7 +244,7 @@ mod tests {
     use crate::params::Params;
 
     #[test]
-    fn seven_seeds() {
+    fn eight_seeds() {
         let p = Params::default_params();
         let r = seed_registry(1000, 0.3, &p);
         assert_eq!(r.strains.len(), 8);

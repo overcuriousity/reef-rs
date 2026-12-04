@@ -233,10 +233,221 @@ impl Params {
         Params::from_toml(include_str!("../params/default.toml")).expect("the built-in parameter file is valid")
     }
 
+    /// Parameters from the text of a parameter file; checked with `validate`.
     pub fn from_toml(s: &str) -> Result<Params, String> {
         let table: toml::Table = s.parse().map_err(|e: toml::de::Error| e.to_string())?;
         let plain = strip_annotations(&toml::Value::Table(table), "")?;
-        plain.try_into::<Params>().map_err(|e| e.to_string())
+        let params = plain.try_into::<Params>().map_err(|e| e.to_string())?;
+        params.validate()?;
+        Ok(params)
+    }
+
+    /// Checks that the simulation can run on these values: every number is finite, shares lie
+    /// between 0 and 1, and whatever the code divides by is above 0. Names the first parameter
+    /// that is wrong, with its value.
+    pub fn validate(&self) -> Result<(), String> {
+        let finite = |name: &str, v: f64| {
+            if v.is_finite() { Ok(()) } else { Err(format!("{name} must be a finite number, got {v}")) }
+        };
+        let positive = |name: &str, v: f64| {
+            finite(name, v)?;
+            if v > 0.0 { Ok(()) } else { Err(format!("{name} must be above 0, got {v}")) }
+        };
+        let non_negative = |name: &str, v: f64| {
+            finite(name, v)?;
+            if v >= 0.0 { Ok(()) } else { Err(format!("{name} must not be negative, got {v}")) }
+        };
+        let share = |name: &str, v: f64| {
+            finite(name, v)?;
+            if (0.0..=1.0).contains(&v) { Ok(()) } else { Err(format!("{name} must be between 0 and 1, got {v}")) }
+        };
+        let porosity = |name: &str, v: f64| {
+            finite(name, v)?;
+            if v > 0.0 && v < 1.0 { Ok(()) } else { Err(format!("{name} must be above 0 and below 1, got {v}")) }
+        };
+
+        let ph = &self.physics;
+        // divided by
+        positive("physics.rho_sw", ph.rho_sw)?;
+        positive("physics.salinity", ph.salinity)?;
+        positive("physics.bl_min", ph.bl_min)?;
+        positive("physics.thermal_tau_h", ph.thermal_tau_h)?;
+        porosity("physics.porosity_rock", ph.porosity_rock)?;
+        porosity("physics.porosity_sand", ph.porosity_sand)?;
+        finite("physics.bl_max", ph.bl_max)?;
+        if ph.bl_max < ph.bl_min {
+            return Err(format!("physics.bl_max must be at least physics.bl_min ({}), got {}", ph.bl_min, ph.bl_max));
+        }
+        for (name, v) in [
+            ("physics.d_solute", ph.d_solute),
+            ("physics.surface_rock", ph.surface_rock),
+            ("physics.surface_sand", ph.surface_sand),
+            ("physics.flush_rock", ph.flush_rock),
+            ("physics.flush_sand", ph.flush_sand),
+            ("physics.bl_delta0", ph.bl_delta0),
+            ("physics.return_flow", ph.return_flow),
+            ("physics.mean_flow", ph.mean_flow),
+            ("physics.k_gas", ph.k_gas),
+            ("physics.pco2_room", ph.pco2_room),
+        ] {
+            non_negative(name, v)?;
+        }
+        finite("physics.room_temp", ph.room_temp)?;
+        share("physics.evap_per_day", ph.evap_per_day)?;
+
+        let o = &self.organic;
+        positive("organic.u_settle", o.u_settle)?;
+        for (name, v) in
+            [("organic.k_hyd_pom", o.k_hyd_pom), ("organic.k_domr", o.k_domr), ("organic.k_opal", o.k_opal)]
+        {
+            non_negative(name, v)?;
+        }
+        non_negative("organic.v_settle", o.v_settle)?;
+        share("organic.lysis_pom", o.lysis_pom)?;
+        share("organic.lysis_labile", o.lysis_labile)?;
+        share("organic.lysis_refractory", o.lysis_refractory)?;
+        let lysis = o.lysis_pom + o.lysis_labile + o.lysis_refractory;
+        if (lysis - 1.0).abs() > 1e-12 {
+            return Err(format!(
+                "the lysis shares (organic.lysis_pom + organic.lysis_labile + organic.lysis_refractory) must sum to 1, got {lysis}"
+            ));
+        }
+
+        let mb = &self.microbe;
+        positive("microbe.q10", mb.q10)?;
+        positive("microbe.b_max", mb.b_max)?;
+        positive("microbe.cost_het", mb.cost_het)?;
+        positive("microbe.cost_auto", mb.cost_auto)?;
+        for (name, v) in [
+            ("microbe.maint", mb.maint),
+            ("microbe.carry_frac", mb.carry_frac),
+            ("microbe.run_frac", mb.run_frac),
+            ("microbe.cost_no3", mb.cost_no3),
+            ("microbe.cost_no2", mb.cost_no2),
+            ("microbe.cost_nfix", mb.cost_nfix),
+            ("microbe.mortality", mb.mortality),
+            ("microbe.k_tan_assim", mb.k_tan_assim),
+            ("microbe.k_no3_assim", mb.k_no3_assim),
+            ("microbe.k_no2_assim", mb.k_no2_assim),
+            ("microbe.k_po4", mb.k_po4),
+            ("microbe.k_si", mb.k_si),
+            ("microbe.si_per_c", mb.si_per_c),
+            ("microbe.k_attach", mb.k_attach),
+            ("microbe.k_detach", mb.k_detach),
+            ("microbe.d_bio", mb.d_bio),
+            ("microbe.seed_c", mb.seed_c),
+            ("microbe.mut_rate", mb.mut_rate),
+            ("microbe.mut_sigma", mb.mut_sigma),
+            ("microbe.extinct_c", mb.extinct_c),
+            ("microbe.graze_refuge", mb.graze_refuge),
+            ("microbe.graze_crowding", mb.graze_crowding),
+        ] {
+            non_negative(name, v)?;
+        }
+        for (name, v) in [
+            ("microbe.dormant_maint", mb.dormant_maint),
+            ("microbe.shell_saving", mb.shell_saving),
+            ("microbe.mut_frac", mb.mut_frac),
+            ("microbe.p_gain", mb.p_gain),
+            ("microbe.p_loss", mb.p_loss),
+            ("microbe.mutant_share", mb.mutant_share),
+            ("microbe.graze_assimilated", mb.graze_assimilated),
+            ("microbe.graze_egested", mb.graze_egested),
+        ] {
+            share(name, v)?;
+        }
+        let eaten = mb.graze_assimilated + mb.graze_egested;
+        if eaten > 1.0 {
+            return Err(format!("microbe.graze_assimilated + microbe.graze_egested must be at most 1, got {eaten}"));
+        }
+        let k = &mb.kin;
+        for (ability, kin) in [
+            ("aerobic_het", &k.aerobic_het),
+            ("amm_ox", &k.amm_ox),
+            ("nit_ox", &k.nit_ox),
+            ("denit", &k.denit),
+            ("photo", &k.photo),
+            ("nfix", &k.nfix),
+            ("graze", &k.graze),
+        ] {
+            for (what, v) in [("vmax", kin.vmax), ("k0", kin.k0), ("k1", kin.k1), ("ki_o2", kin.ki_o2)] {
+                non_negative(&format!("microbe.kin.{ability}.{what}"), v)?;
+            }
+        }
+        // the oxygen block of nitrate breathing, ki / (ki + O2), and light-limited growth
+        // relative to the most photosynthesis can fix
+        positive("microbe.kin.denit.ki_o2", k.denit.ki_o2)?;
+        positive("microbe.kin.photo.vmax", k.photo.vmax)?;
+
+        let lr = &self.live_rock;
+        for (i, v) in lr.c.iter().enumerate() {
+            non_negative(&format!("live_rock.c[{i}]"), *v)?;
+        }
+        non_negative("live_rock.dead_c", lr.dead_c)?;
+
+        let st = &self.start;
+        for (name, v) in [
+            ("start.water_po4", st.water_po4),
+            ("start.water_no3", st.water_no3),
+            ("start.rock_po4", st.rock_po4),
+            ("start.sand_po4", st.sand_po4),
+            ("start.water_si", st.water_si),
+            ("start.rock_si", st.rock_si),
+            ("start.sand_si", st.sand_si),
+        ] {
+            non_negative(name, v)?;
+        }
+
+        let l = &self.light;
+        positive("light.scatter_reach", l.scatter_reach)?;
+        share("light.scatter", l.scatter)?;
+        for (name, v) in [
+            ("light.pigment_peak", l.pigment_peak),
+            ("light.cdom_a440", l.cdom_a440),
+            ("light.cdom_slope", l.cdom_slope),
+            ("light.pom_atten", l.pom_atten),
+            ("light.quantum_yield", l.quantum_yield),
+            ("light.photoinhib_beta", l.photoinhib_beta),
+        ] {
+            non_negative(name, v)?;
+        }
+        for (b, v) in l.water_abs.iter().enumerate() {
+            non_negative(&format!("light.water_abs[{b}]"), *v)?;
+        }
+
+        let e = &self.equipment;
+        for (name, v) in [
+            ("equipment.surface_par", e.surface_par),
+            ("equipment.skim_pom", e.skim_pom),
+            ("equipment.skim_dom", e.skim_dom),
+            ("equipment.skim_cells", e.skim_cells),
+            ("equipment.alk_target", e.alk_target),
+            ("equipment.ca_target", e.ca_target),
+            ("equipment.feed_g_per_100l_day", e.feed_g_per_100l_day),
+            ("equipment.food_c", e.food_c),
+            ("equipment.food_n", e.food_n),
+            ("equipment.food_p", e.food_p),
+        ] {
+            non_negative(name, v)?;
+        }
+        finite("equipment.temp_target", e.temp_target)?;
+        // the automatic water changer is set from these, within the limits of its command
+        finite("equipment.change_every_days", e.change_every_days)?;
+        finite("equipment.change_fraction", e.change_fraction)?;
+        if crate::equipment::check_water_changer(e.change_every_days, 0.0).is_err() {
+            return Err(format!(
+                "equipment.change_every_days must be 0 (off) or from 1/24 to 365, got {}",
+                e.change_every_days
+            ));
+        }
+        if !(0.0..=crate::equipment::MAX_CHANGE_FRACTION).contains(&e.change_fraction) {
+            return Err(format!(
+                "equipment.change_fraction must be between 0 and {}, got {}",
+                crate::equipment::MAX_CHANGE_FRACTION,
+                e.change_fraction
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -323,6 +534,72 @@ mod tests {
     fn entry_without_source_is_an_error() {
         let s = DEFAULTS.replacen("[physics]", "[physics]\nextra = { value = 1.0, unit = \"-\" }", 1);
         assert!(Params::from_toml(&s).unwrap_err().contains("source"));
+    }
+
+    #[test]
+    fn the_defaults_are_valid() {
+        Params::default_params().validate().unwrap();
+    }
+
+    #[test]
+    fn each_rule_of_validation_rejects_and_names_the_parameter() {
+        type Edit = fn(&mut Params);
+        let cases: &[(Edit, &str)] = &[
+            // the lysis shares sum to 1
+            (|p| p.organic.lysis_pom = 0.9, "lysis shares"),
+            // porosities in (0, 1)
+            (|p| p.physics.porosity_rock = 1.0, "physics.porosity_rock"),
+            (|p| p.physics.porosity_sand = 0.0, "physics.porosity_sand"),
+            // positive where the code divides by them
+            (|p| p.physics.rho_sw = 0.0, "physics.rho_sw"),
+            (|p| p.physics.salinity = 0.0, "physics.salinity"),
+            (|p| p.physics.bl_min = 0.0, "physics.bl_min"),
+            (|p| p.physics.bl_max = 5.0e-5, "physics.bl_max"),
+            (|p| p.physics.thermal_tau_h = 0.0, "physics.thermal_tau_h"),
+            (|p| p.organic.u_settle = 0.0, "organic.u_settle"),
+            (|p| p.microbe.q10 = 0.0, "microbe.q10"),
+            (|p| p.microbe.b_max = 0.0, "microbe.b_max"),
+            (|p| p.microbe.cost_het = 0.0, "microbe.cost_het"),
+            (|p| p.microbe.cost_auto = -1.0, "microbe.cost_auto"),
+            (|p| p.microbe.kin.denit.ki_o2 = 0.0, "microbe.kin.denit.ki_o2"),
+            (|p| p.microbe.kin.photo.vmax = 0.0, "microbe.kin.photo.vmax"),
+            (|p| p.light.scatter_reach = 0.0, "light.scatter_reach"),
+            // what grazers eat is at most all assimilated or egested
+            (|p| p.microbe.graze_egested = 0.8, "microbe.graze_assimilated + microbe.graze_egested"),
+            // fractions in [0, 1]
+            (|p| p.microbe.mut_frac = 1.5, "microbe.mut_frac"),
+            (|p| p.microbe.dormant_maint = -0.1, "microbe.dormant_maint"),
+            (|p| p.light.scatter = 2.0, "light.scatter"),
+            // rates, constants and amounts are not negative
+            (|p| p.microbe.mortality = -1.0, "microbe.mortality"),
+            (|p| p.microbe.kin.amm_ox.k0 = -1e-4, "microbe.kin.amm_ox.k0"),
+            (|p| p.live_rock.c[2] = -1.0, "live_rock.c[2]"),
+            (|p| p.light.water_abs[3] = -0.1, "light.water_abs[3]"),
+            // every number is a number
+            (|p| p.physics.room_temp = f64::NAN, "physics.room_temp"),
+            (|p| p.equipment.temp_target = f64::INFINITY, "equipment.temp_target"),
+            // the automatic water changer within the limits of its command
+            (|p| p.equipment.change_every_days = 0.001, "equipment.change_every_days"),
+            (|p| p.equipment.change_fraction = 0.9, "equipment.change_fraction"),
+        ];
+        for (edit, name) in cases {
+            let mut p = Params::default_params();
+            edit(&mut p);
+            let err = p.validate().expect_err(name);
+            assert!(err.contains(name), "expected {name} in: {err}");
+        }
+        // the value is in the message
+        let mut p = Params::default_params();
+        p.microbe.kin.photo.vmax = -2.5;
+        assert!(p.validate().unwrap_err().contains("-2.5"));
+    }
+
+    #[test]
+    fn a_parameter_file_with_a_bad_value_is_refused() {
+        let s = DEFAULTS.replacen("porosity_rock = { value = 0.40", "porosity_rock = { value = 1.40", 1);
+        assert_ne!(s, DEFAULTS);
+        let err = Params::from_toml(&s).unwrap_err();
+        assert!(err.contains("physics.porosity_rock") && err.contains("1.4"), "{err}");
     }
 
     #[test]

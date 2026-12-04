@@ -137,7 +137,8 @@ pub enum Command {
     SetSkimmer {
         on: bool,
     },
-    /// Automatic water changes: every so many days (0 for none), this share of the water.
+    /// Automatic water changes: every so many days (0 for none, else at least an hour), this
+    /// share of the water (at most half).
     SetWaterChanger {
         every_days: f64,
         fraction: f64,
@@ -156,6 +157,7 @@ pub enum CommandError {
     OutOfRange { what: &'static str, min: f64, max: f64 },
     NotFinite { what: &'static str },
     BadSchedule(&'static str),
+    TooOften { what: &'static str },
 }
 
 impl std::fmt::Display for CommandError {
@@ -164,6 +166,7 @@ impl std::fmt::Display for CommandError {
             CommandError::OutOfRange { what, min, max } => write!(f, "{what} must be between {min} and {max}"),
             CommandError::NotFinite { what } => write!(f, "{what} is not a number"),
             CommandError::BadSchedule(why) => write!(f, "schedule rejected: {why}"),
+            CommandError::TooOften { what } => write!(f, "{what} must be 0 (off) or at least one hour (1/24)"),
         }
     }
 }
@@ -177,6 +180,21 @@ fn check(what: &'static str, v: f64, lo: f64, hi: f64, above: bool) -> Result<()
     }
     let low_ok = if above { v > lo } else { v >= lo };
     if low_ok && v <= hi { Ok(()) } else { Err(CommandError::OutOfRange { what, min: lo, max: hi }) }
+}
+
+/// The automatic water changer runs at most once an hour (or not at all, at 0 days) ...
+pub const MIN_CHANGE_EVERY_DAYS: f64 = 1.0 / 24.0;
+/// ... and replaces at most half of the open water each time.
+pub const MAX_CHANGE_FRACTION: f64 = 0.5;
+
+/// The limits on the automatic water changer; also applied to its parameters.
+pub fn check_water_changer(every_days: f64, fraction: f64) -> Result<(), CommandError> {
+    let what = "days between water changes";
+    check(what, every_days, 0.0, 365.0, false)?;
+    if every_days != 0.0 && every_days < MIN_CHANGE_EVERY_DAYS {
+        return Err(CommandError::TooOften { what });
+    }
+    check("automatic water change fraction", fraction, 0.0, MAX_CHANGE_FRACTION, false)
 }
 
 /// Checks a command against the limits of this tank. A rejected command changes nothing.
@@ -226,10 +244,7 @@ pub fn validate(cmd: &Command, cfg: &WorldConfig, n_channels: usize) -> Result<(
             Ok(())
         }
         Command::SetSkimmer { .. } => Ok(()),
-        Command::SetWaterChanger { every_days, fraction } => {
-            check("days between water changes", *every_days, 0.0, 365.0, false)?;
-            check("water change fraction", *fraction, 0.0, 1.0, false)
-        }
+        Command::SetWaterChanger { every_days, fraction } => check_water_changer(*every_days, *fraction),
         Command::WaterChange { fraction } => check("water change fraction", *fraction, 0.0, 1.0, true),
         Command::SetUtcOffset { minutes } => check("UTC offset minutes", *minutes as f64, -720.0, 840.0, false),
     }
@@ -479,6 +494,11 @@ mod tests {
             Command::SetFeeder { times_s: vec![90_000], grams: 1.0 },
             Command::SetFeeder { times_s: vec![0; 13], grams: 1.0 },
             Command::SetFeeder { times_s: vec![3600], grams: 1.0e6 },
+            Command::SetWaterChanger { every_days: 0.0001, fraction: 1.0 },
+            Command::SetWaterChanger { every_days: 0.0001, fraction: 0.1 },
+            Command::SetWaterChanger { every_days: 0.04, fraction: 0.1 },
+            Command::SetWaterChanger { every_days: 7.0, fraction: 0.51 },
+            Command::SetWaterChanger { every_days: -1.0, fraction: 0.1 },
         ] {
             assert!(validate(&bad, &cfg, 4).is_err(), "{bad:?} was accepted");
         }
@@ -491,6 +511,12 @@ mod tests {
             Command::SetUtcOffset { minutes: -300 },
             Command::SetFeeder { times_s: vec![], grams: 0.0 },
             Command::SetSchedule(crate::light::default_schedule()),
+            Command::SetWaterChanger { every_days: 7.0, fraction: 0.1 },
+            Command::SetWaterChanger { every_days: 1.0 / 24.0, fraction: 0.1 },
+            Command::SetWaterChanger { every_days: 3.0, fraction: 0.05 },
+            Command::SetWaterChanger { every_days: 0.0, fraction: 0.3 },
+            Command::SetWaterChanger { every_days: 0.0, fraction: 0.0 },
+            Command::SetWaterChanger { every_days: 365.0, fraction: 0.5 },
         ] {
             assert!(validate(&good, &cfg, 4).is_ok(), "{good:?} was rejected");
         }

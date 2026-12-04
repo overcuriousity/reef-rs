@@ -101,7 +101,7 @@ pub fn migrate(input: &Path, out: &Path, opts: MigrateOptions) -> Result<Verdict
     }
     let before = readings(&world);
     if !opts.keep_params {
-        world.replace_params(Params::default_params());
+        world.replace_params(Params::default_params()).map_err(|e| format!("the current parameters: {e}"))?;
         notes.push("parameters replaced by the current defaults".into());
     }
 

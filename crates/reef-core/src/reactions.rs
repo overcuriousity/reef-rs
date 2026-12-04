@@ -145,7 +145,7 @@ mod tests {
     }
 
     #[test]
-    fn table_has_fifteen_reactions_and_matches_params() {
+    fn table_has_sixteen_reactions_and_matches_params() {
         assert_eq!(ALL.len(), 16);
         let p = Params::default_params();
         assert_eq!(N_FROM_NO3.energy_kj, -p.microbe.cost_no3);
