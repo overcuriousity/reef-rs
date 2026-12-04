@@ -52,7 +52,7 @@ export const XYZ_TO_SRGB = [
 //   evaluated at the band centres (0.25 + 0.20 (λ - 400) / 300).
 // - sand: carbonate sand, linear from 0.35 at 400 nm to 0.60 at 700 nm, at the band centres
 //   (0.35 + 0.25 (λ - 400) / 300).
-// - backWall: a black back pane, 0.06 in every band.
+// - backWall: a black back pane, 0.03 in every band.
 export const REFLECTANCE = {
   rock: [
     0.2433, 0.2567, 0.27, 0.2833, 0.2967, 0.31, 0.3233, 0.3367,
@@ -63,8 +63,8 @@ export const REFLECTANCE = {
     0.475, 0.4917, 0.5083, 0.525, 0.5417, 0.5583, 0.575, 0.5917,
   ],
   backWall: [
-    0.06, 0.06, 0.06, 0.06, 0.06, 0.06, 0.06, 0.06,
-    0.06, 0.06, 0.06, 0.06, 0.06, 0.06, 0.06, 0.06,
+    0.03, 0.03, 0.03, 0.03, 0.03, 0.03, 0.03, 0.03,
+    0.03, 0.03, 0.03, 0.03, 0.03, 0.03, 0.03, 0.03,
   ],
 };
 

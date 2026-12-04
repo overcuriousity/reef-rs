@@ -30,9 +30,11 @@ function harness() {
   return { sockets, timers, statuses, tank, conn, last: () => sockets[sockets.length - 1] };
 }
 
-// Until `done()` holds, letting queued messages (and inflating) run.
+// Until `done()` holds, letting queued messages (and inflating) run. Bounded by time, not by
+// turns of the loop: inflating runs on another thread and can take longer on a busy machine.
 async function until(done) {
-  for (let i = 0; i < 200 && !done(); i++) await new Promise((r) => setImmediate(r));
+  const end = Date.now() + 5000;
+  while (!done() && Date.now() < end) await new Promise((r) => setTimeout(r, 1));
   assert.ok(done(), "timed out");
 }
 

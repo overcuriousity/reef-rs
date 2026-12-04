@@ -84,7 +84,7 @@ async fn the_view_in_a_browser() {
 }
 
 /// The least mean brightness (0 to 255) of the canvas at the tank's noon (it measured 42.7 with
-/// the display constants of 2026-12-04).
+/// the display constants of 2026-12-04 before the back pane was darkened to 0.03, and passes after).
 const LEAST_AT_NOON: f64 = 30.0;
 
 /// Serves `world`, lets the server run its first six steps (one light step: the light field is

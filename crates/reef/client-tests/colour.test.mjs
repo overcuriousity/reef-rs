@@ -327,7 +327,7 @@ test("reflectances_are_fractions_per_band", () => {
     assert.equal(r.length, 16, name);
     for (const v of r) assert.ok(v > 0 && v < 1, `${name}: ${v}`);
   }
-  assert.ok(REFLECTANCE.backWall.every((v) => v === 0.06));
+  assert.ok(REFLECTANCE.backWall.every((v) => v === 0.03));
   assert.equal(EXPOSURE, 2.2);
   assert.equal(ADAPTATION, 0.5);
   assert.equal(GRAIN, 0.12);
@@ -340,11 +340,11 @@ const UNADAPTED = [
   ["flat", "white", [245, 236, 255]],
   ["flat", "rock", [164, 147, 143]],
   ["flat", "sand", [187, 169, 166]],
-  ["flat", "backWall", [66, 64, 69]],
+  ["flat", "backWall", [46, 44, 48]],
   ["reef", "white", [100, 55, 255]],
   ["reef", "rock", [61, 36, 145]],
   ["reef", "sand", [71, 43, 168]],
-  ["reef", "backWall", [21, 8, 69]],
+  ["reef", "backWall", [12, 4, 48]],
 ];
 const LAMPS = { flat: FLAT, reef: REEF_LAMP };
 const surface = (name) => (name === "white" ? WHITE : REFLECTANCE[name]);

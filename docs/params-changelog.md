@@ -235,3 +235,8 @@ They are not simulation parameters; changes to them are listed here all the same
     pane (at the scatter share 0.30) are now 115,102,206 / 132,117,238 / 24,17,56; a perfect
     white is clipped to 131,107,255 (its hue, divided down to full scale).
   - No simulation outcome is involved.
+- 2026-12-04: `REFLECTANCE.backWall` 0.06 → 0.03 in every band (unit: reflectance, 0 to 1).
+  Source: assumption, as before (a black back pane; no measured value). Reason: with the
+  exposure set for the sand the back showed as dark navy (23,17,56), where a real tank's back
+  is nearly black. Under the full lamp the back pane is now 12,4,48 before adaptation
+  (exposure 1). No simulation outcome is involved.
