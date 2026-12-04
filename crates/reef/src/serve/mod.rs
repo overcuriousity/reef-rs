@@ -217,77 +217,16 @@ async fn build_app<C: sim::WallClock + Clone + Sync>(
     (app, router)
 }
 
-/// Why the simulation could not be asked to stop and save.
-#[derive(Debug, PartialEq)]
-enum StopError {
-    /// The request was not accepted or not answered before the deadline.
-    Unanswered,
-    /// The simulation answered that the exit save failed.
-    SaveFailed(String),
-}
+/// Longest wait for the simulation's exit save.
+const SAVE_WAIT: Duration = Duration::from_secs(600);
 
-/// Asks the simulation to shut down and returns once it has saved. A full queue answers `Busy`;
-/// the request is made again after `pause` until it is accepted, and the whole is bounded by
-/// `deadline`, so a simulation that cannot answer does not hold the process for ever.
-async fn request_shutdown(
-    ask: impl Fn() -> oneshot::Receiver<sim::Reply>,
-    deadline: Duration,
-    pause: Duration,
-) -> Result<(), StopError> {
-    let until = tokio::time::Instant::now() + deadline;
-    loop {
-        let remaining = until.saturating_duration_since(tokio::time::Instant::now());
-        match tokio::time::timeout(remaining, ask()).await {
-            Err(_) | Ok(Err(_)) => return Err(StopError::Unanswered),
-            Ok(Ok(Ok(_))) => return Ok(()),
-            Ok(Ok(Err(sim::ReplyError::Busy))) => {
-                if remaining.is_zero() {
-                    return Err(StopError::Unanswered);
-                }
-                tokio::time::sleep(pause.min(remaining)).await;
-            }
-            Ok(Ok(Err(e))) => return Err(StopError::SaveFailed(format!("{e:?}"))),
-        }
-    }
-}
-
-/// How long the simulation gets to take the request to shut down and answer it.
-const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(30);
-
-/// Stops the simulation and waits for its exit save. If it does not take the request, closes
-/// its request channel instead, which makes the thread save and stop all the same.
+/// Tells the simulation to stop and waits for its exit save.
 async fn stop_simulation(sim: Arc<SimHandle>) -> Result<(), String> {
     let finished = sim.finished();
-    let asked = request_shutdown(|| sim.ask(Request::Shutdown), SHUTDOWN_DEADLINE, Duration::from_millis(50)).await;
-    let outcome = match asked {
-        Ok(()) => Ok(()),
-        Err(StopError::SaveFailed(e)) => Err(format!("the exit save failed: {e}")),
-        Err(StopError::Unanswered) => {
-            eprintln!("reef: the simulation did not take the request to stop; closing its queue instead");
-            close_queue(sim).await
-        }
-    };
+    // sets a flag: never waits, whatever the queue holds
+    sim.stop();
     let ended = tokio::task::spawn_blocking(move || finished.wait(SAVE_WAIT)).await.unwrap_or(false);
-    outcome?;
-    if ended { Ok(()) } else { Err("the simulation did not stop in time".into()) }
-}
-
-/// Drops the last hold on the simulation's request channel: the thread then saves and stops.
-async fn close_queue(mut sim: Arc<SimHandle>) -> Result<(), String> {
-    // connection tasks may still be letting go of the handle
-    for _ in 0..500 {
-        match Arc::try_unwrap(sim) {
-            Ok(handle) => {
-                drop(handle);
-                return Ok(());
-            }
-            Err(shared) => {
-                sim = shared;
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        }
-    }
-    Err("the simulation could not be stopped: its request queue is still in use".into())
+    if ended { Ok(()) } else { Err(format!("the simulation did not stop within {SAVE_WAIT:?}")) }
 }
 
 /// How `reef serve` is set up.
@@ -308,8 +247,6 @@ pub struct ServeOptions {
 
 /// How long open connections get to finish once the server is told to stop.
 const WEB_STOP_WAIT: Duration = Duration::from_secs(5);
-/// Longest wait for the simulation's exit save.
-const SAVE_WAIT: Duration = Duration::from_secs(600);
 
 /// Runs the server until SIGINT or SIGTERM, then saves and returns.
 pub fn serve(opts: ServeOptions) -> Result<(), String> {
@@ -470,61 +407,4 @@ pub async fn start_for_test(world: World, opts: TestOptions) -> TestServer {
     });
     let _dir = RemoveOnDrop { dir: data_dir.clone(), sim: Arc::downgrade(&sim), finished: sim.finished() };
     TestServer { addr, data_dir, clock, sim, question_clock, app, stop, web, _dir }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::cell::Cell;
-
-    use reef_core::{Params, WorldConfig};
-
-    use super::*;
-
-    fn small_world() -> World {
-        World::create(WorldConfig { length_cells: 150, depth_m: 0.3, seed: 5 }, Params::default_params(), 0).unwrap()
-    }
-
-    fn busy() -> oneshot::Receiver<sim::Reply> {
-        let (tx, rx) = oneshot::channel();
-        let _ = tx.send(Err(sim::ReplyError::Busy));
-        rx
-    }
-
-    #[tokio::test(flavor = "current_thread")]
-    async fn shutdown_is_asked_again_while_the_queue_is_full_and_the_exit_save_happens() {
-        let server = start_for_test(small_world(), TestOptions::default()).await;
-        server.clock.advance(30);
-        let mut frames = server.sim.frames();
-        tokio::time::timeout(Duration::from_secs(60), frames.wait_for(|f| f.step > 0))
-            .await
-            .expect("the tank steps")
-            .expect("the thread runs");
-        // the tank steps to the new time; the live file still holds step 0
-        let store = Store::open(&server.data_dir, 10).unwrap();
-        let tries = Cell::new(0);
-        let result = request_shutdown(
-            || {
-                tries.set(tries.get() + 1);
-                if tries.get() <= 5 { busy() } else { server.sim.ask(Request::Shutdown) }
-            },
-            Duration::from_secs(30),
-            Duration::from_millis(5),
-        )
-        .await;
-        assert_eq!(result, Ok(()));
-        assert_eq!(tries.get(), 6);
-        assert!(server.sim.finished().wait(Duration::from_secs(30)));
-        let saved = store.load_live().unwrap().0;
-        assert!(saved.step > 0, "the exit save holds the steps made since the start");
-        // the simulation has ended already; dropping the server removes the data directory
-        drop(server);
-    }
-
-    #[tokio::test(flavor = "current_thread")]
-    async fn a_queue_that_stays_full_ends_in_unanswered_not_a_long_wait() {
-        let started = Instant::now();
-        let result = request_shutdown(busy, Duration::from_millis(100), Duration::from_millis(5)).await;
-        assert_eq!(result, Err(StopError::Unanswered));
-        assert!(started.elapsed() < Duration::from_secs(5));
-    }
 }

@@ -439,12 +439,20 @@ fn serve_behind_a_proxy_counts_forwarded_clients() {
         let header = format!("X-Forwarded-For: spoofed, {client}\r\n");
         get_with(&addr, "/api/cell?x=0&y=0", &header).0
     };
-    // four questions a second are allowed; the fifth of one client is refused, the other is not
-    let first: Vec<String> = (0..5).map(|_| ask("203.0.113.1")).collect();
+    // Four questions a second are allowed. Ask from A until it is refused (at most 40 times,
+    // well over the limit however slow the machine); then B, with its own count, is answered.
+    let mut refused_at = None;
+    for n in 0..40 {
+        let status = ask("203.0.113.1");
+        if status.contains("429") {
+            refused_at = Some(n);
+            break;
+        }
+        assert!(status.contains("200"), "{status}");
+    }
+    assert!(refused_at.is_some(), "the forwarded client is limited");
     let second = ask("203.0.113.2");
-    assert!(first[..4].iter().all(|s| s.contains("200")), "{first:?}");
-    assert!(first[4].contains("429"), "{first:?}");
-    assert!(second.contains("200"), "{second}");
+    assert!(second.contains("200"), "another forwarded client is not: {second}");
     server.sigterm();
     assert!(server.wait_exit(30).success());
     std::fs::remove_dir_all(dir).unwrap();

@@ -5,7 +5,7 @@
 //! Nothing here ever waits for the web side.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError};
 use std::thread::JoinHandle;
@@ -139,6 +139,8 @@ pub struct SimHandle {
     frames: watch::Receiver<Arc<Frame>>,
     thread: JoinHandle<()>,
     finished: Finished,
+    /// Set by `stop`; the thread looks at it wherever it looks at its queue.
+    stop: Arc<AtomicBool>,
 }
 
 /// Set once the simulation thread has ended, after its last save, also when it panicked.
@@ -188,6 +190,13 @@ impl SimHandle {
         rx
     }
 
+    /// Asks the thread to save and end, as `Request::Shutdown` does, but without the queue: it
+    /// never blocks or fails, whatever the queue holds and however many handles there are. The
+    /// thread sees it between steps, and within a second when it is waiting for the next one.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+
     /// The flag set when the thread has ended.
     pub fn finished(&self) -> Finished {
         self.finished.clone()
@@ -216,6 +225,8 @@ pub fn spawn(world: World, store: Store, clock: impl WallClock, opts: SimOptions
     let first = Arc::new(Frame::of(&world, None, Mode::Live, Vec::new()));
     let (frames_tx, frames) = watch::channel(first.clone());
     let finished = Finished::default();
+    let stop = Arc::new(AtomicBool::new(false));
+    let thread_stop = stop.clone();
     let on_end = SetOnDrop(finished.clone());
     let thread = std::thread::Builder::new()
         .name("reef-sim".into())
@@ -226,10 +237,10 @@ pub fn spawn(world: World, store: Store, clock: impl WallClock, opts: SimOptions
                 .thread_name(|i| format!("reef-sim-{i}"))
                 .build()
                 .expect("cannot start the simulation's worker threads");
-            pool.install(move || Sim::new(world, store, clock, opts, queue, frames_tx, first).run());
+            pool.install(move || Sim::new(world, store, clock, opts, queue, frames_tx, first, thread_stop).run());
         })
         .expect("cannot start the simulation thread");
-    SimHandle { requests, frames, thread, finished }
+    SimHandle { requests, frames, thread, finished, stop }
 }
 
 enum Flow {
@@ -243,6 +254,8 @@ struct Sim<C: WallClock> {
     clock: C,
     opts: SimOptions,
     requests: Receiver<Msg>,
+    /// Set through `SimHandle::stop`.
+    stop: Arc<AtomicBool>,
     frames: watch::Sender<Arc<Frame>>,
     last_frame: Arc<Frame>,
     last_sent: Instant,
@@ -275,6 +288,7 @@ impl<C: WallClock> Sim<C> {
         requests: Receiver<Msg>,
         frames: watch::Sender<Arc<Frame>>,
         last_frame: Arc<Frame>,
+        stop: Arc<AtomicBool>,
     ) -> Sim<C> {
         let (log, log_failure) = match LogWriter::open(&store.log_dir()) {
             Ok(log) => (Some(log), None),
@@ -287,6 +301,7 @@ impl<C: WallClock> Sim<C> {
             clock,
             opts,
             requests,
+            stop,
             frames,
             last_frame,
             last_sent: Instant::now(),
@@ -311,6 +326,10 @@ impl<C: WallClock> Sim<C> {
         self.anchor();
         self.publish(Mode::Live, true);
         loop {
+            if self.stop.load(Ordering::SeqCst) {
+                self.closed();
+                return;
+            }
             // The clock jumped while running, as after the machine slept: anchor again.
             if self.needs_shift() {
                 self.anchor();
@@ -557,7 +576,8 @@ impl<C: WallClock> Sim<C> {
         failure
     }
 
-    /// The queue was closed without a `Shutdown`: save and stop all the same.
+    /// The queue was closed or `SimHandle::stop` was called, without a `Shutdown`: save and stop
+    /// all the same.
     fn closed(&mut self) -> Flow {
         self.save_now();
         Flow::Stop
@@ -649,6 +669,10 @@ impl<C: WallClock> Sim<C> {
         // Set when the thread is to stop: the asker to answer, if any.
         let mut stop: Option<Option<oneshot::Sender<Reply>>> = None;
         while done < total {
+            if self.stop.load(Ordering::SeqCst) {
+                stop = Some(None);
+                break;
+            }
             // At most a queue's worth of requests before each step, as live.
             for _ in 0..QUEUE {
                 match self.requests.try_recv() {
@@ -972,6 +996,66 @@ mod tests {
     }
 
     #[test]
+    fn stop_ends_the_thread_and_saves_even_with_a_full_queue() {
+        let dir = temp_dir("stop-full");
+        let clock = TestClock::new(0);
+        let (store, h) = start(&dir, small_world(), &clock, opts());
+        // a fast forward keeps the thread at its steps, so that the queue can be filled
+        assert!(ask(&h, Request::FastForward { days: 5 }).is_ok());
+        wait_for(&h, 30, |f| matches!(f.mode, Mode::FastForward { done, .. } if done > 0));
+        let mut waiting = Vec::new();
+        let full = (0..1_000_000).any(|_| {
+            let mut reply = h.ask(Request::Inspect(Question::Cell { x: 0, y: 0 }));
+            match reply.try_recv() {
+                Ok(Err(ReplyError::Busy)) => true,
+                _ => {
+                    waiting.push(reply);
+                    false
+                }
+            }
+        });
+        assert!(full, "the queue was filled");
+        h.stop();
+        assert!(h.finished().wait(Duration::from_secs(60)), "the thread ends");
+        let (w, _) = store.load_live().expect("the saved world loads");
+        assert_eq!(w.step, 0, "less than a whole day run: the tank is as it was");
+        h.join();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stop_during_a_fast_forward_restores_and_saves() {
+        let dir = temp_dir("ff-flag");
+        let clock = TestClock::new(0);
+        let (store, h) = start(&dir, small_world(), &clock, opts());
+        let setting = Command::SetWaterChanger { every_days: 3.0, fraction: 0.05 };
+        assert!(ask(&h, Request::Command(setting)).is_ok());
+        assert!(ask(&h, Request::FastForward { days: 5 }).is_ok());
+        wait_for(&h, 30, |f| matches!(f.mode, Mode::FastForward { done, .. } if done > 0));
+        h.stop();
+        assert!(h.finished().wait(Duration::from_secs(60)), "the thread ends");
+        h.join();
+        let (w, _) = store.load_live().unwrap();
+        assert_eq!((w.step, w.clock.start_unix_s), (0, 0));
+        assert_eq!(w.equip.changer.every_days, 3.0);
+        assert!(has_note(&store, "stopped after"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stop_reaches_a_thread_that_waits_for_the_next_step() {
+        let dir = temp_dir("stop-idle");
+        let clock = TestClock::new(0);
+        let (store, h) = start(&dir, small_world(), &clock, opts());
+        settled(&h);
+        h.stop();
+        assert!(h.finished().wait(Duration::from_secs(5)), "the thread ends within seconds");
+        h.join();
+        assert!(store.load_live().is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn the_log_is_on_disk_when_shutdown_is_answered() {
         let dir = temp_dir("log-flush");
         let clock = TestClock::new(0);
@@ -1184,7 +1268,7 @@ mod tests {
         // a queue that nobody drains
         let (requests, queue) = mpsc::sync_channel(QUEUE);
         let (_tx, frames) = watch::channel(Arc::new(Frame::of(&small_world(), None, Mode::Live, Vec::new())));
-        let h = SimHandle { requests, frames, thread: std::thread::spawn(|| {}), finished: Finished::default() };
+        let h = SimHandle { requests, frames, thread: std::thread::spawn(|| {}), finished: Finished::default(), stop: Arc::default() };
         let mut replies: Vec<_> = (0..QUEUE + 1).map(|_| h.ask(Request::Shutdown)).collect();
         let last = replies.pop().unwrap();
         assert_eq!(last.blocking_recv().unwrap(), Err(ReplyError::Busy));
