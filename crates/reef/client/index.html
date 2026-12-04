@@ -27,10 +27,14 @@ function streamUrl() {
 
 const el = (id) => document.getElementById(id);
 const pigments = ["None", "Brown", "Red", "Green"];
+// from hello; fast forward progress comes in steps
+let stepsPerDay = 8640;
 
 function show(f) {
-  const mode = f.mode === "Live" ? "live"
-    : "fast forward, day " + f.mode.FastForward.done + " of " + f.mode.FastForward.total;
+  const ff = f.mode === "Live" ? null : f.mode.FastForward;
+  const mode = ff
+    ? "fast forward, day " + (ff.done / stepsPerDay).toFixed(1) + " of " + (ff.total / stepsPerDay).toFixed(1)
+    : f.behind_s > 0 ? "live, catching up " + (f.behind_s / 3600).toFixed(1) + " h" : "live";
   el("tank").textContent =
     "step " + f.step + "   " + new Date(f.unix_s * 1000).toISOString() + "   " + mode +
     (f.storage_error ? "\nstorage error: " + f.storage_error : "");
@@ -46,6 +50,7 @@ function connect() {
   const ws = new WebSocket(streamUrl());
   ws.binaryType = "arraybuffer";
   let pictures = 0;
+  let retryS = 5;
   ws.onopen = () => { el("status").textContent = "connected"; };
   ws.onmessage = (e) => {
     if (typeof e.data !== "string") {
@@ -55,14 +60,19 @@ function connect() {
     }
     const m = JSON.parse(e.data);
     if (m.t === "hello") {
+      stepsPerDay = m.steps_per_day || stepsPerDay;
       el("status").textContent = "connected: protocol " + m.protocol + ", tank " + m.width + " x " + m.height;
+    } else if (m.t === "full") {
+      retryS = m.retry_after_s;
     } else if (m.t === "frame") {
       show(m);
     }
   };
-  ws.onclose = () => {
-    el("status").textContent = "disconnected; trying again in 5 s";
-    setTimeout(connect, 5000);
+  ws.onclose = (e) => {
+    const why = e.code === 1013 ? "the server is full" : e.code === 4001 ? "this page fell behind"
+      : e.code === 1001 ? "the server stopped" : "disconnected";
+    el("status").textContent = why + " (" + e.code + "); trying again in " + retryS + " s";
+    setTimeout(connect, retryS * 1000);
   };
 }
 connect();

@@ -162,33 +162,102 @@ async fn frames_follow_the_tank() {
     server.shutdown().await;
 }
 
+/// Reads messages until the server closes the connection; returns the close code and reason.
+async fn close_of<S>(ws: &mut WebSocketStream<S>) -> (u16, String)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    loop {
+        match timeout(WAIT, ws.next()).await.expect("the server closes within the wait") {
+            Some(Ok(Message::Close(Some(frame)))) => return (u16::from(frame.code), frame.reason.to_string()),
+            Some(Ok(Message::Close(None))) => panic!("closed without a code"),
+            Some(Ok(_)) => {}
+            other => panic!("the stream ended without a close frame: {other:?}"),
+        }
+    }
+}
+
+/// A viewer that got a seat: its first message is hello.
+async fn seated(url: &str) -> Option<Ws> {
+    let (mut ws, _) = tokio_tungstenite::connect_async(url).await.ok()?;
+    (next_text(&mut ws).await["t"] == "hello").then_some(ws)
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn viewers_above_the_cap_are_refused() {
+async fn viewers_above_the_cap_are_told_and_closed_with_1013() {
     let server = start(TestOptions { max_viewers: 2, ..TestOptions::default() }).await;
     let url = format!("ws://{}/stream", server.addr);
     // two at once, then a third: the count is taken on the upgrade
     let (a, b) = tokio::join!(tokio_tungstenite::connect_async(&url), tokio_tungstenite::connect_async(&url));
     let (_a, _b) = (a.unwrap(), b.unwrap());
-    match tokio_tungstenite::connect_async(&url).await {
-        Err(tokio_tungstenite::tungstenite::Error::Http(r)) => {
-            assert_eq!(r.status(), 503);
-            assert_eq!(r.headers()["retry-after"], "30");
-        }
-        other => panic!("expected 503, got {other:?}"),
-    }
-    assert_eq!(server.viewers(), 2);
+    // the third is upgraded, so that a browser can read why: one message, then the close
+    let (mut third, response) = tokio_tungstenite::connect_async(&url).await.expect("the upgrade succeeds");
+    assert_eq!(response.status(), 101);
+    assert_eq!(next_text(&mut third).await, json!({ "t": "full", "retry_after_s": 30 }));
+    assert_eq!(close_of(&mut third).await.0, 1013);
+    assert_eq!(server.viewers(), 2, "the refused viewer took no seat");
+    // a request for the stream that is no upgrade is answered 503 while it is full
+    let r = reqwest::get(format!("http://{}/stream", server.addr)).await.unwrap();
+    assert_eq!(r.status(), 503);
+    assert_eq!(r.headers()["retry-after"], "30");
     // a seat that is given up can be taken again
     drop(_a);
     let mut again = None;
     for _ in 0..100 {
-        if let Ok(ok) = tokio_tungstenite::connect_async(&url).await {
-            again = Some(ok);
+        if let Some(ws) = seated(&url).await {
+            again = Some(ws);
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert!(again.is_some(), "the seat was not given back");
     server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_for_the_stream_that_is_no_upgrade_is_refused_but_not_503_while_seats_are_free() {
+    let server = start(TestOptions::default()).await;
+    let r = reqwest::get(format!("http://{}/stream", server.addr)).await.unwrap();
+    assert!(r.status().is_client_error(), "{}", r.status());
+    assert_eq!(server.viewers(), 0);
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lagging_viewer_is_closed_with_4001() {
+    // A viewer stuck in sending hello, with a long send timeout so that only lagging can end it,
+    // and room for one frame in the channel.
+    let server = start(TestOptions {
+        send_timeout: Duration::from_secs(120),
+        broadcast_capacity: 1,
+        send_buffer: Some(4096),
+        ..TestOptions::default()
+    })
+    .await;
+    let mut slow = connect_stalled(&server).await;
+    // frames go out to the reading viewer meanwhile, more than the channel holds for the slow one
+    let mut ws = connect(&server).await;
+    let mut step = joined(&mut ws).await;
+    for _ in 0..4 {
+        tick(&server, &mut ws, step).await;
+        step += 1;
+    }
+    // the slow one now reads: hello, the full state, then the close
+    assert_eq!(close_of(&mut slow).await, (4001, "lagging".to_string()));
+    // the reading viewer is still there
+    tick(&server, &mut ws, step).await;
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn viewers_are_closed_with_1001_when_the_simulation_stops() {
+    let server = start(TestOptions::default()).await;
+    let mut ws = connect(&server).await;
+    joined(&mut ws).await;
+    server.sim.stop();
+    assert_eq!(close_of(&mut ws).await, (1001, "stopped".to_string()));
+    // the simulation is gone: the server is dropped, not shut down through it
+    drop(server);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -310,6 +310,7 @@ async fn run_server(opts: ServeOptions, key: Option<auth::Key>, first_world: Opt
             Err(e) => eprintln!("reef: cannot write that to the log: {e}"),
         }
     }
+    report_clock_shift(&world, opts.catch_up_hours);
     let (day, step) = (world.step / reef_core::config::STEPS_PER_DAY, world.step);
     let settings = Settings {
         max_viewers: opts.max_viewers,
@@ -368,6 +369,31 @@ async fn run_server(opts: ServeOptions, key: Option<auth::Key>, first_world: Opt
         Some(Err(e)) => Err(format!("the web server failed: {e}")),
         Some(Ok(Err(e))) => Err(format!("the web server failed: {e}")),
         _ => Ok(()),
+    }
+}
+
+/// Says on standard error how the simulation will move the tank's clock at this start, if it
+/// moves it at all (`sim::clock_shift`); the simulation logs the same.
+fn report_clock_shift(world: &World, catch_up_hours: u32) {
+    use self::sim::WallClock;
+    let lag = sim::SystemClock.now_unix_s() - (world.clock.start_unix_s + world.step as i64 * DT_S as i64);
+    let shift = sim::clock_shift(lag, catch_up_hours);
+    let hours_left = (lag - shift) as f64 / 3600.0;
+    let days = |s: i64| s as f64 / 86400.0;
+    if shift < 0 {
+        eprintln!(
+            "reef: the tank's clock is {:.2} days ahead of real time (it was run ahead offline); \
+             it is moved back {} whole days and catches up the {hours_left:.1} hours left",
+            days(-lag),
+            -shift / 86400
+        );
+    } else if shift > 0 {
+        eprintln!(
+            "reef: the tank is {:.2} days behind real time; its clock is moved on {} whole days \
+             and it catches up the {hours_left:.1} hours left",
+            days(lag),
+            shift / 86400
+        );
     }
 }
 

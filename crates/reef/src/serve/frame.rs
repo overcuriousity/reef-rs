@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use reef_core::carbonate::solve;
-use reef_core::config::DT_S;
+use reef_core::config::{DT_S, STEPS_PER_DAY};
 use reef_core::fields::Field;
 use reef_core::light::{N_BANDS, band_centre_nm};
 use reef_core::strain::{Pigment, pigment_absorption};
@@ -47,6 +47,9 @@ pub struct Frame {
     /// with `y` from the surface (0) down.
     pub light: Option<Arc<Vec<u8>>>,
     pub storage_error: Option<String>,
+    /// Whole seconds the tank is behind real time while it catches up in mode `Live`; 0 on
+    /// pace (less than a step behind) and during a fast forward. Set by the simulation thread.
+    pub behind_s: u64,
     /// When the light was last compared with what viewers hold, and what they hold: the light
     /// of the last frame that carried it.
     pub light_checked: u64,
@@ -96,6 +99,10 @@ pub struct Hello {
     pub band_centres_nm: [f64; N_BANDS],
     pub lamp_channels: Vec<String>,
     pub max_viewers: usize,
+    /// Seconds of tank time per step.
+    pub step_s: u32,
+    /// Steps per tank day; a tank day number is `step / steps_per_day`.
+    pub steps_per_day: u64,
 }
 
 impl Frame {
@@ -167,6 +174,7 @@ impl Frame {
             films,
             light,
             storage_error: None,
+            behind_s: 0,
             light_checked,
             light_held,
             films_held,
@@ -240,6 +248,8 @@ pub fn hello(world: &World, max_viewers: usize) -> Hello {
         band_centres_nm: std::array::from_fn(band_centre_nm),
         lamp_channels: world.equip.lamp.channels.iter().map(|c| c.name.clone()).collect(),
         max_viewers,
+        step_s: DT_S as u32,
+        steps_per_day: STEPS_PER_DAY,
     }
 }
 

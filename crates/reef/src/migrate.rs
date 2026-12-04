@@ -124,6 +124,13 @@ pub fn migrate(input: &Path, out: &Path, opts: MigrateOptions) -> Result<Verdict
         }
     });
     maintenance::restore(&mut world, own);
+    // As a fast forward does: the clock goes back by the days run, so the tank sits at the
+    // input's tank time and the time of day is unchanged.
+    world.shift_clock(-(opts.settle_days as i64) * 86400);
+    notes.push(format!(
+        "{} settle days run under the fast-forward rules, not logged; clock moved back {} days",
+        opts.settle_days, opts.settle_days
+    ));
 
     let finite = world.check_finite();
     let drift = world.drift_since(start);

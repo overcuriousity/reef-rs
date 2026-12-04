@@ -105,7 +105,19 @@ fn strain(world: &World, id: u32) -> Result<Value, InspectError> {
 }
 
 /// The named field of the `chem` rows for tank days `from_day..=to_day`, thinned evenly.
-pub fn history(log_dir: &Path, field: &str, from_day: u64, to_day: u64) -> Result<Value, InspectError> {
+///
+/// The log only appends, so after a rollback, a stopped fast forward or a restart after a kill
+/// it holds steps more than once, and steps of a timeline that no longer holds. The rows are read
+/// in file order (day files in day order, each from the top); a row whose step is not above the
+/// last point kept takes the place of every kept point from its step on (the latest written
+/// wins), and rows above `current_step`, the tank's step now, are left out.
+pub fn history(
+    log_dir: &Path,
+    field: &str,
+    from_day: u64,
+    to_day: u64,
+    current_step: u64,
+) -> Result<Value, InspectError> {
     if !Field::ALL.iter().any(|f| f.name() == field) && !DERIVED_FIELDS.contains(&field) {
         return Err(InspectError::BadRequest(format!("unknown field {field}")));
     }
@@ -133,6 +145,12 @@ pub fn history(log_dir: &Path, field: &str, from_day: u64, to_day: u64) -> Resul
                 continue;
             }
             if let (Some(step), Some(v)) = (row["step"].as_u64(), row[field].as_f64()) {
+                if step > current_step {
+                    continue;
+                }
+                while points.last().is_some_and(|(kept, _)| *kept >= step) {
+                    points.pop();
+                }
                 points.push((step, v));
             }
         }
@@ -308,7 +326,7 @@ mod tests {
         write_day(&dir, 1, 8640..10080);
         // day 2 is missing and skipped
         write_day(&dir, 3, 25920..27360);
-        let v = history(&dir, "O2", 0, 3).unwrap();
+        let v = history(&dir, "O2", 0, 3, u64::MAX).unwrap();
         assert_eq!(v["field"], "O2");
         let pts = v["points"].as_array().unwrap();
         assert_eq!(pts.len(), MAX_POINTS);
@@ -318,10 +336,52 @@ mod tests {
         assert_eq!(*steps.last().unwrap(), 27359);
         assert_eq!(pts[10][1].as_f64().unwrap(), steps[10] as f64 * 0.5);
         // few points are passed through whole
-        let small = history(&dir, "ph", 1, 1).unwrap();
+        let small = history(&dir, "ph", 1, 1, u64::MAX).unwrap();
         assert_eq!(small["points"].as_array().unwrap().len(), 1440);
         // a range with no files is empty, not an error
-        assert!(history(&dir, "O2", 10, 12).unwrap()["points"].as_array().unwrap().is_empty());
+        assert!(history(&dir, "O2", 10, 12, u64::MAX).unwrap()["points"].as_array().unwrap().is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Appends chem rows every sixth step of `steps` to the file of `day`, each with O2 `value`.
+    fn append_rows(dir: &Path, day: u64, steps: std::ops::Range<u64>, value: f64) {
+        use std::io::Write;
+        let path = dir.join(format!("measurements-day-{day:06}.jsonl"));
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+        for step in steps.filter(|s| s % 6 == 0) {
+            writeln!(f, "{}", json!({ "step": step, "kind": "chem", "O2": value })).unwrap();
+        }
+    }
+
+    fn points(v: &Value) -> Vec<(u64, f64)> {
+        v["points"].as_array().unwrap().iter().map(|p| (p[0].as_u64().unwrap(), p[1].as_f64().unwrap())).collect()
+    }
+
+    #[test]
+    fn history_after_a_rollback_keeps_only_the_timeline_that_holds() {
+        let dir = temp_dir("rolled-back");
+        // the tank ran to day 1, was rolled back to step 6000 and ran on to step 6601
+        append_rows(&dir, 0, 0..8640, 1.0);
+        append_rows(&dir, 1, 8640..9000, 1.0);
+        append_rows(&dir, 0, 6000..6601, 2.0);
+        let pts = points(&history(&dir, "O2", 0, 1, 6601).unwrap());
+        assert!(pts.windows(2).all(|p| p[0].0 < p[1].0), "in step order, each step once");
+        assert_eq!(pts.last().unwrap().0, 6600, "nothing of the abandoned timeline above the tank's step");
+        assert!(pts.iter().all(|(s, v)| *v == if *s < 6000 { 1.0 } else { 2.0 }), "the latest written wins");
+        assert_eq!(pts.len(), 6601usize.div_ceil(6));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn history_after_re_logged_steps_has_each_step_once() {
+        let dir = temp_dir("re-logged");
+        // killed at step 180 after a save at step 60: steps 60 to 180 are logged again
+        append_rows(&dir, 0, 0..180, 1.0);
+        append_rows(&dir, 0, 60..240, 2.0);
+        let pts = points(&history(&dir, "O2", 0, 0, 240).unwrap());
+        let steps: Vec<u64> = pts.iter().map(|p| p.0).collect();
+        assert_eq!(steps, (0..240).step_by(6).collect::<Vec<u64>>());
+        assert!(pts.iter().all(|(s, v)| *v == if *s < 60 { 1.0 } else { 2.0 }));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -329,10 +389,10 @@ mod tests {
     fn history_of_an_unknown_field_is_bad_request() {
         let dir = temp_dir("field");
         for f in ["nope", "step", "kind", ""] {
-            assert!(matches!(history(&dir, f, 0, 0), Err(InspectError::BadRequest(_))), "{f}");
+            assert!(matches!(history(&dir, f, 0, 0, u64::MAX), Err(InspectError::BadRequest(_))), "{f}");
         }
         for f in ["O2", "DomLC", "ph", "omega_arag", "temp_c", "par_surface"] {
-            assert!(history(&dir, f, 0, 0).is_ok(), "{f}");
+            assert!(history(&dir, f, 0, 0, u64::MAX).is_ok(), "{f}");
         }
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -340,9 +400,9 @@ mod tests {
     #[test]
     fn a_range_over_sixty_days_or_reversed_is_bad_request() {
         let dir = temp_dir("range");
-        assert!(history(&dir, "O2", 0, 59).is_ok());
-        assert!(matches!(history(&dir, "O2", 0, 60), Err(InspectError::BadRequest(_))));
-        assert!(matches!(history(&dir, "O2", 5, 4), Err(InspectError::BadRequest(_))));
+        assert!(history(&dir, "O2", 0, 59, u64::MAX).is_ok());
+        assert!(matches!(history(&dir, "O2", 0, 60, u64::MAX), Err(InspectError::BadRequest(_))));
+        assert!(matches!(history(&dir, "O2", 5, 4, u64::MAX), Err(InspectError::BadRequest(_))));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -357,7 +417,7 @@ mod tests {
             w.step();
         }
         drop(log);
-        let v = history(&dir, "Tan", 0, 0).unwrap();
+        let v = history(&dir, "Tan", 0, 0, u64::MAX).unwrap();
         assert_eq!(v["points"].as_array().unwrap().len(), 10);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -389,6 +449,6 @@ mod tests {
     fn an_unreadable_day_file_is_an_internal_error() {
         let dir = temp_dir("unreadable");
         std::fs::create_dir(dir.join("measurements-day-000000.jsonl")).unwrap();
-        assert!(matches!(history(&dir, "O2", 0, 0), Err(InspectError::Internal(_))));
+        assert!(matches!(history(&dir, "O2", 0, 0, u64::MAX), Err(InspectError::Internal(_))));
     }
 }

@@ -54,8 +54,13 @@ The plan was written before these; they are binding for the remaining tasks.
   `ReplyError { Busy, NotFound, BadRequest, Conflict, Failed }`, so the web side can map
   status codes. `InspectError` has `NotFound`, `BadRequest`, `Internal`.
 - `TestClock` is public in `serve/sim.rs`; later tests need it.
-- A tank less than a day ahead of the clock waits; a larger lead moves the clock by whole
-  days. Stopping a fast forward mid-day drops the unfinished day.
+- The start clock rule (fix wave, replacing "a tank less than a day ahead waits"), by the
+  size of the lead: a tank at most 600 s ahead of the clock (`sim::AHEAD_TOLERANCE_S`) waits;
+  further ahead it was run offline, and its clock moves back by whole days so that it is
+  behind by less than a day, which it then catches up under live rules. The time of day never
+  jumps; the move is logged and saved before the tank runs. The same rule applies to a clock
+  that jumps while the server runs. `reef migrate` moves the clock back by the settle days.
+  Stopping a fast forward mid-day drops the unfinished day.
 - Light is resent to viewers by content: at most every 6 steps the frame compares the
   light viewers hold (`Frame::light_held`) with the current one and resends on a difference
   of 2 or more in any byte. This replaced the plan's lamp-level rule, which could go stale.

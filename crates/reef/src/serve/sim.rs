@@ -30,6 +30,9 @@ const FRAME_GAP: Duration = Duration::from_millis(500);
 const MAX_WAIT: Duration = Duration::from_secs(1);
 const STEP_S: i64 = DT_S as i64;
 const DAY_S: i64 = 86400;
+/// A tank ahead of the clock by at most this many seconds waits for it; further ahead, it was
+/// run ahead offline and its clock is moved back by whole days (see `clock_shift`).
+pub const AHEAD_TOLERANCE_S: i64 = 600;
 /// The record that the equipment was set for live running, beside the live file.
 const ADOPTED: &str = "server.json";
 
@@ -127,7 +130,8 @@ type Msg = (Request, oneshot::Sender<Reply>);
 pub struct SimOptions {
     /// Worker threads for stepping; 0 for one per core.
     pub threads: usize,
-    /// Outages up to this long are caught up step by step; longer ones move the clock.
+    /// Outages up to this long are caught up step by step; longer ones move the clock by whole
+    /// days and catch up the rest, which is less than a day.
     pub catch_up_hours: u32,
     /// Seconds between saves of the live file.
     pub save_every_s: u32,
@@ -233,6 +237,23 @@ impl SimHandle {
         if let Err(panic) = thread.join() {
             std::panic::resume_unwind(panic);
         }
+    }
+}
+
+/// How far to move a tank's clock, in seconds, when it is `lag` seconds behind real time
+/// (negative: ahead), so that the time of day never jumps:
+/// - ahead by at most `AHEAD_TOLERANCE_S`: nothing; the tank waits for the clock;
+/// - ahead by more: the tank was run ahead offline; back by whole days, so that it is behind by
+///   less than a day (0 <= behind < 86400 s), which it then catches up;
+/// - behind by at most `catch_up_hours`: nothing; it is caught up step by step;
+/// - behind by more: forward by whole days; the rest, less than a day, is caught up.
+pub fn clock_shift(lag: i64, catch_up_hours: u32) -> i64 {
+    if lag < -AHEAD_TOLERANCE_S {
+        -((-lag + DAY_S - 1) / DAY_S * DAY_S)
+    } else if lag <= catch_up_hours as i64 * 3600 {
+        0
+    } else {
+        lag / DAY_S * DAY_S
     }
 }
 
@@ -344,8 +365,13 @@ impl<C: WallClock> Sim<C> {
     fn run(mut self) {
         // Steps after the last save are run again, and logged again: mark where that starts.
         self.note(&format!("resumed at step {}", self.world.step));
-        self.adopt();
+        // The clock is moved first and saved at once, with the adoption if that is still to
+        // come: a start that is cut short and repeated decides the same way.
         self.anchor();
+        self.adopt();
+        if self.dirty {
+            self.save_now();
+        }
         self.publish(Mode::Live, true);
         loop {
             if self.stop.load(Ordering::SeqCst) {
@@ -393,19 +419,13 @@ impl<C: WallClock> Sim<C> {
         self.clock.now_unix_s() - self.tank_time()
     }
 
-    fn within_catch_up(&self, lag: i64) -> bool {
-        (0..=self.opts.catch_up_hours as i64 * 3600).contains(&lag)
-    }
-
-    /// How far anchoring moves the clock for `lag`: nothing within the catch-up time, otherwise
-    /// whole days toward zero. What is left is caught up if the tank is behind, or waited out if
-    /// it is ahead; either way less than a day.
+    /// How far anchoring moves the clock for `lag`; see `clock_shift`.
     fn shift_for(&self, lag: i64) -> i64 {
-        if self.within_catch_up(lag) { 0 } else { lag / DAY_S * DAY_S }
+        clock_shift(lag, self.opts.catch_up_hours)
     }
 
     /// Whether the clock jumped while running so far that anchoring would move it, as after the
-    /// machine slept or the clock was set back by days.
+    /// machine slept or the clock was set back by more than `AHEAD_TOLERANCE_S`.
     fn needs_shift(&self) -> bool {
         self.shift_for(self.lag()) != 0
     }
@@ -452,18 +472,21 @@ impl<C: WallClock> Sim<C> {
             .map_err(|e| format!("cannot write {}: {e}", path.display()))
     }
 
-    /// Ties tank time to the clock after a start, a rollback or a jump of the clock. A short gap
-    /// is caught up step by step; otherwise the clock moves by whole days, so the time of day
-    /// stays as close to the real one as whole days allow. A tank ahead waits.
+    /// Ties tank time to the clock after a start, a rollback, a fast forward or a jump of the
+    /// clock, by `clock_shift`: the clock moves by whole days, so the time of day never jumps,
+    /// and what is left is caught up step by step. A tank a little ahead waits.
     fn anchor(&mut self) {
         self.catch_up = None;
-        let lag = self.lag();
+        let mut lag = self.lag();
         let shift = self.shift_for(lag);
         if shift != 0 {
             self.world.shift_clock(shift);
             self.dirty = true;
-            self.note(&format!("resumed after {lag} s; clock moved by {} days", shift / DAY_S));
-        } else if lag >= STEP_S {
+            let why = if lag < 0 { format!("{} s ahead of the clock", -lag) } else { format!("resumed after {lag} s") };
+            self.note(&format!("{why}; clock moved by {} days", shift / DAY_S));
+            lag = self.lag();
+        }
+        if lag >= STEP_S {
             let steps = lag / STEP_S;
             let note = format!("caught up {steps} steps after {lag} s down");
             self.catch_up = Some((self.world.step + steps as u64, note));
@@ -528,9 +551,17 @@ impl<C: WallClock> Sim<C> {
         let previous = if fresh { None } else { Some(&*self.last_frame) };
         let mut frame = Frame::of(&self.world, previous, mode, events);
         frame.storage_error = self.storage_error.clone();
+        frame.behind_s = self.behind_s(mode);
         self.last_frame = Arc::new(frame);
         self.frames.send_replace(self.last_frame.clone());
         self.last_sent = Instant::now();
+    }
+
+    /// Whole seconds the tank is behind real time in mode `Live`; 0 on pace and in a fast
+    /// forward.
+    fn behind_s(&self, mode: Mode) -> u64 {
+        let lag = self.lag();
+        if mode == Mode::Live && lag >= STEP_S { lag as u64 } else { 0 }
     }
 
     fn save_if_due(&mut self) {
@@ -916,8 +947,9 @@ mod tests {
         let dir = temp_dir("short");
         let clock = TestClock::new(3600);
         let (store, h) = start(&dir, small_world(), &clock, opts());
-        wait_step(&h, 360);
+        let last = wait_step(&h, 360);
         stays_at(&h, 360);
+        assert_eq!(last.behind_s, 0, "on pace again");
         stop(h);
         assert!(has_note(&store, "caught up 360 steps after 3600 s down"));
         let (w, _) = store.load_live().unwrap();
@@ -940,39 +972,84 @@ mod tests {
     }
 
     #[test]
-    fn a_tank_less_than_a_day_ahead_of_the_clock_waits() {
+    fn a_tank_a_few_minutes_ahead_of_the_clock_waits() {
         let dir = temp_dir("future");
         let mut w = small_world();
-        w.shift_clock(DAY_S - 100);
+        w.shift_clock(300);
         let clock = TestClock::new(0);
         let (store, h) = start(&dir, w, &clock, opts());
         settled(&h);
         assert_eq!(h.frames().borrow().step, 0);
-        clock.set(DAY_S - 90);
+        clock.set(309);
+        settled(&h);
+        assert_eq!(h.frames().borrow().step, 0);
+        clock.set(310);
         wait_step(&h, 1);
         stays_at(&h, 1);
         stop(h);
+        assert!(!has_note(&store, "clock moved"));
         let (w, _) = store.load_live().unwrap();
-        assert_eq!((w.step, w.clock.start_unix_s), (1, DAY_S - 100));
+        assert_eq!((w.step, w.clock.start_unix_s), (1, 300));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn a_tank_days_ahead_is_moved_back_by_whole_days_and_waits() {
-        let dir = temp_dir("far-future");
+    fn a_tank_hours_ahead_is_moved_back_a_day_and_catches_up_the_rest() {
+        let dir = temp_dir("hours-ahead");
         let mut w = small_world();
-        w.shift_clock(3 * DAY_S + 100);
+        w.shift_clock(3 * 3600);
         let clock = TestClock::new(0);
         let (store, h) = start(&dir, w, &clock, opts());
-        settled(&h);
-        assert_eq!(h.frames().borrow().step, 0);
-        clock.set(110);
-        wait_step(&h, 1);
-        stays_at(&h, 1);
+        // 21 hours behind after the move: 7560 steps of catch-up, under way
+        let f = wait_for(&h, 60, |f| f.step > 0);
+        assert_eq!(f.mode, Mode::Live);
+        assert_eq!(f.behind_s + f.step * STEP_S as u64, 21 * 3600);
         stop(h);
-        assert!(has_note(&store, "clock moved by -3 days"));
+        assert!(has_note(&store, "clock moved by -1 days"));
         let (w, _) = store.load_live().unwrap();
-        assert_eq!((w.step, w.clock.start_unix_s), (1, 100));
+        assert_eq!(w.clock.start_unix_s, 3 * 3600 - DAY_S);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_tank_twenty_days_ahead_is_moved_back_twenty_one_days() {
+        let dir = temp_dir("far-future");
+        let mut w = small_world();
+        let lead = 20 * DAY_S + 3 * 3600;
+        w.shift_clock(lead);
+        let clock = TestClock::new(0);
+        let (store, h) = start(&dir, w, &clock, opts());
+        // the time of day stays: 21 whole days back, 21 hours behind
+        let f = wait_for(&h, 60, |f| f.step > 0);
+        assert_eq!(f.unix_s - f.step as i64 * STEP_S, lead - 21 * DAY_S);
+        // and frames say how far it is behind
+        assert_eq!(f.behind_s as i64, 21 * 3600 - f.step as i64 * STEP_S);
+        stop(h);
+        assert!(has_note(&store, "clock moved by -21 days"));
+        let (w, _) = store.load_live().unwrap();
+        assert_eq!(w.clock.start_unix_s, lead - 21 * DAY_S);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_moved_clock_is_saved_before_the_tank_runs() {
+        let dir = temp_dir("moved-saved");
+        let mut w = small_world();
+        w.shift_clock(3 * 3600);
+        let clock = TestClock::new(0);
+        let (store, h) = start(&dir, w, &clock, opts());
+        // as a restart after a kill would read it: the move is in the live file at once, also
+        // when the tank was adopted before
+        settled(&h);
+        assert_eq!(store.load_live().unwrap().0.clock.start_unix_s, 3 * 3600 - DAY_S);
+        stop(h);
+        let (mut w, _) = store.load_live().unwrap();
+        w.shift_clock(3 * 3600 - w.clock.start_unix_s);
+        store.save_live(&w).unwrap();
+        let h = spawn(w, store.clone(), clock.clone(), opts());
+        settled(&h);
+        assert_eq!(store.load_live().unwrap().0.clock.start_unix_s, 3 * 3600 - DAY_S);
+        stop(h);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -989,15 +1066,14 @@ mod tests {
         clock.advance(-25);
         settled(&h);
         assert_eq!(h.frames().borrow().step, 3);
-        // set back two days: the clock moves back two days, and it waits the 25 s out
-        clock.advance(-2 * DAY_S);
-        settled(&h);
-        assert_eq!(h.frames().borrow().step, 3);
-        clock.advance(35);
-        wait_step(&h, 4);
+        // set back about two days: ahead by more than the tolerance, so the clock moves back
+        // two whole days and the tank catches up what is left, an hour less 25 s
+        clock.advance(-2 * DAY_S + 3600);
+        wait_step(&h, 3 + 357);
+        stays_at(&h, 3 + 357);
         stop(h);
         let (w, _) = store.load_live().unwrap();
-        assert_eq!((w.step, w.clock.start_unix_s), (4, 8 * DAY_S));
+        assert_eq!((w.step, w.clock.start_unix_s), (360, 8 * DAY_S));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

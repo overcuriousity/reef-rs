@@ -1,39 +1,155 @@
-//! Frames as messages on the wire, and the protocol version.
+//! Frames as messages on the wire, the protocol version, and the HTTP API.
 //!
-//! A viewer is first sent `{"t":"hello",...}` with the fields of `Hello`. Then each frame is
+//! Protocol 1. Later changes within protocol 1 only add fields and messages; a client ignores
+//! what it does not know.
+//!
+//! # The stream: `GET /stream` (websocket)
+//!
+//! A viewer is first sent `{"t":"hello",...}` with the fields of `Hello`, once; hello does not
+//! change during a connection (it is made once when the server starts). Then each frame is
 //! one text message, `{"t":"frame",...}`, with the fields of `Frame` under their Rust names
 //! (not `light_checked`, `light_held` and `films_held`, which are not sent); `films` and
 //! `light` there are true when a binary message with that picture follows. A binary message
-//! is a tag byte (1 films, 2 light), the step as a little-endian u64, then the bytes in zlib
+//! is a tag byte (1 films, 2 light), a step as a little-endian u64, then the bytes in zlib
 //! format (what a browser's `DecompressionStream("deflate")` reads). The order of the bytes is
 //! given at `Frame::films` and `Frame::light`: 16 bands per slot or cell, slots and cells in
 //! row-major order.
 //!
-//! The step of a picture is the step it was made at. A joining viewer is sent the newest frame
-//! with the newest films and light, which may be older than that frame: their step can then be
-//! lower than the step of the frame text they follow. They are still the pictures to show; a
-//! client must not discard a picture for being older than the frame. The same holds for a
-//! picture sent again with a later frame because the frame that carried it was skipped.
+//! Order: a frame's pictures come straight after its text, films before light, and never
+//! before the text that announces them; nothing else comes between. The step in a picture's
+//! header is the step of the frame it was first sent with; clients must not interpret it. A
+//! joining viewer is sent the newest frame with the newest films and light, which may have been
+//! made at an earlier step; a picture whose frame was skipped is sent again with a later frame.
+//! Either way it is the picture to show now, whatever step its header holds.
 //!
-//! `GET /api/state` returns the newest frame's text with `films` and `light` false: no binary
-//! messages come with it.
+//! The server closes a viewer's connection with a close code:
+//! - 1013 when the server is full: the upgrade is accepted without a seat, one text message
+//!   `{"t":"full","retry_after_s":30}` is sent, then the close; try again after that many
+//!   seconds. (A request to `/stream` that is no websocket upgrade gets a plain 503 with
+//!   `Retry-After: 30` instead while the server is full.)
+//! - 4001, reason `lagging`, when the viewer fell more than 8 frames behind the others;
+//!   reconnect.
+//! - 1001, reason `stopped`, when the simulation has stopped (the server is shutting down).
 //!
-//! Shapes of the values that come from the simulation core:
-//! - `mode`: `"Live"` or `{"FastForward":{"done":2,"total":9}}` (days done of days asked).
+//! A viewer whose socket does not take a message within 10 s is dropped without a close frame.
+//! What a viewer sends is read (at most 1 KiB a message) and ignored.
+//!
+//! # Hello
+//!
+//! - `protocol`: 1. A client that does not know the number must not go on.
+//! - `cfg`: `{"length_cells":432,"depth_m":0.65,"seed":7}`; tank length in cells of 3 mm,
+//!   distance front to back glass in metres, and the seed the tank was made with.
+//! - `width` (= `cfg.length_cells`) and `height` (always 180): cells.
+//! - `kinds`: one number per cell, row-major from the surface down: 0 water, 1 rock, 2 sand.
+//! - `band_centres_nm`: the centre of each of the 16 light bands, in nm.
+//! - `lamp_channels`: the names of the lamp's channels, in the order of a frame's `lamp`.
+//! - `max_viewers`: the most viewers at once.
+//! - `step_s`: tank seconds per step (10); `steps_per_day`: steps per tank day (8640).
+//!
+//! # Frame
+//!
+//! - `step`: steps since the tank was made. A tank day number is `step / steps_per_day`.
+//! - `unix_s`: the tank's time of that step, Unix seconds. During a fast forward it runs ahead
+//!   of real time and snaps back when the fast forward ends (the clock moves back by the days
+//!   run, so the time of day stays).
+//! - `mode`: `"Live"` or `{"FastForward":{"done":4320,"total":17280}}`: STEPS done of steps
+//!   asked (`total` = days asked × 8640).
+//! - `behind_s`: whole seconds the tank is behind real time while it catches up after an
+//!   outage, a fast forward or a start, in mode `Live`; 0 when on pace (less than one step
+//!   behind) and during a fast forward. A client shows "catching up" while it is above 0.
+//!   Catching up, frames come at most twice a second.
+//! - `readings`, of the open water: `temp_c` the water temperature in °C, as the simulated
+//!   heater and room make it; `ph` on the total scale; `alk` total alkalinity in eq/m³;
+//!   `o2`, `tan` (total ammonia), `no2`, `no3`, `po4`, `si`, `ca`, `mg` in mol/m³ (× 1000 for
+//!   µmol/L); `salinity` in PSU (a fixed parameter of the tank).
+//! - `strains`: the living strains, in the order the tank keeps them (oldest first; a new
+//!   strain is added at the end). An id names one strain and is not given again within one
+//!   timeline; after a rollback, ids of the abandoned timeline can be given to other strains.
+//!   `parent` is `null` for the seed strains. `total_c` is the strain's carbon in the whole
+//!   tank, open water and pores, in mol C. `born_step` is the step it appeared at.
+//!   `pigment`: `"None"`, `"Brown"` (diatom-like), `"Red"` (red cyanobacteria-like) or
+//!   `"Green"` (green algae-like).
+//! - `abilities` (in strains and in `Born`): a bit set; bit 0 aerobic heterotroph, 1 ammonia
+//!   oxidiser, 2 nitrite oxidiser, 3 denitrifier, 4 phototroph, 5 nitrogen fixer, 6 grazer,
+//!   7 silica shell.
+//! - `lamp`: each channel's level 0..1 after its cap, in the order of hello's `lamp_channels`:
+//!   the levels the next step runs with.
 //! - `events`, oldest first, each one of
 //!   `{"Born":{"id":7,"parent":3,"step":100,"abilities":17}}` (a mutant strain appeared),
 //!   `{"Extinct":{"id":7,"step":100}}` (a strain dwindled to nothing),
 //!   `{"Culled":{"id":7,"step":100}}` (removed to stay within the limit on strains),
 //!   `{"Command":{"step":100,"text":"Feed { grams: 1.0 }"}}` (a key holder's command took
-//!   effect; `text` is for people to read, not to parse).
-//! - `strains[].pigment`: `"None"`, `"Brown"` (diatom-like), `"Red"` (red cyanobacteria-like)
-//!   or `"Green"` (green algae-like). `parent` is `null` for the seed strains.
-//! - `abilities` (in strains and in `Born`): a bit set; bit 0 aerobic heterotroph, 1 ammonia
-//!   oxidiser, 2 nitrite oxidiser, 3 denitrifier, 4 phototroph, 5 nitrogen fixer, 6 grazer,
-//!   7 silica shell.
-//! - `cfg` in hello: `{"length_cells":432,"depth_m":0.65,"seed":7}`; tank length in cells of
-//!   3 mm, distance front to back glass in metres, and the seed the tank was made with.
-//!   `height` is always 180 cells.
+//!   effect, or the server's own: a rollback, the equipment set for live running; `text` is for people to read, not to parse). Events are best-effort: the
+//!   events of a frame that was skipped never arrive, and a joining viewer gets only those of
+//!   the newest frame. A rollback's event arrives one frame late, with the first frame after
+//!   the rolled-back tank's next step. The measurement log is the full record.
+//! - `films` / `light`: whether a picture of that kind follows (see above). Films:
+//!   transmission of the film per band, 255 = clear. Light: the photon flux per band, linear,
+//!   255 = that band's value at the surface under the full lamp (all channels at level 1),
+//!   0 inside rock and sand.
+//! - `storage_error`: `null`, or why the last save or log write failed; the tank runs on.
+//!
+//! Numbers that are not finite (NaN, infinity) arrive as `null`, here and in the HTTP API.
+//!
+//! # HTTP API
+//!
+//! Every error is `{"error":"why"}` with the status. Day numbers are step days, `step / 8640`.
+//!
+//! - `GET /api/state`: the newest frame's text, as on the stream, with `films` and `light`
+//!   false: no pictures come with it.
+//! - `GET /api/cell?x=X&y=Y` (public): for water `{"x","y","kind":"water","light":[16],
+//!   "band_nm":[16],"par"}`, light in µmol photons/m²/s per band and `par` their sum from
+//!   400 nm; for rock and sand `{"x","y","kind":"rock"|"sand","pore":{FIELD: mol/m³ of pore
+//!   water},"strains":[{"id","mol_c"}]}`, densest first. 404 outside the tank, 400 when x or y
+//!   is missing or not a whole number.
+//! - `GET /api/strain/{id}` (public): `{"id","parent","born_step","abilities":[names],
+//!   "pigment","descent":[{"id","born_step","abilities"}],"total_c","pool_c",
+//!   "open_water_share","inputs":[...],"outputs":[...],"weights":{"w1","b1","w2","b2"}}`;
+//!   `descent` is the line back to the seed, nearest first. Not consistent with the frames,
+//!   and left so: `abilities` is a list of names here (`AerobicHet`, `AmmOx`, `NitOx`,
+//!   `Denit`, `Photo`, `NFix`, `Graze`, `Shell`, in bit order) but a bit set in `descent`, in
+//!   frames and in events. 404 when no living strain has the id.
+//! - `GET /api/history?field=F&from_day=A&to_day=B` (public): `{"field":F,"points":[[step,
+//!   value],...]}` from the measurement log, one point a tank minute, days A to B inclusive,
+//!   at most 60 days (400 otherwise, and for an unknown field). `field` is a dissolved
+//!   field's name (`O2`, `Tan`, `Alk`, ...) or `ph`, `omega_arag`, `temp_c`, `par_surface`.
+//!   More than 2000 points are thinned by picking evenly spaced points, not by averaging.
+//!   The log only appends, so the rows are read in the order written; a row for a step at or
+//!   below the last point kept replaces every kept point from that step on (the latest
+//!   written wins), and rows above the tank's current step are left out: after a rollback, a
+//!   stopped fast forward or a restart, the points are those of the timeline that holds, in
+//!   step order, each step once.
+//! - The public routes allow 4 questions a second per client (429 with `Retry-After: 1`
+//!   above); 503 with `Retry-After: 1` when 32 questions already wait for the simulation or 4
+//!   history reads are under way.
+//! - Controls need `Authorization: Bearer KEY`. 401 without a key file on the server, or with
+//!   a wrong or missing key; 429 with `Retry-After` while the throttle on wrong keys is
+//!   closed; 413 for a body over 16 KiB; 400 for a body that is not the JSON asked for; 503
+//!   with `Retry-After: 1` when the simulation's queue is full.
+//! - `POST /api/command`: one `Command`, externally tagged, answered `{"step":n}` at once
+//!   with the step it was applied at; its effect shows with the next step's frame. 422 with
+//!   the reason when the tank refuses it, 409 during a fast forward.
+//!   The variants, with their units and limits:
+//!   `{"Feed":{"grams":g}}` food now, 0 < g <= the tank's limit (a fixed amount per litre);
+//!   `{"SetLampLevelCap":{"channel":i,"cap":c}}` channel index in `lamp_channels`, cap 0..1;
+//!   `{"SetSchedule":{"points":[[second_of_day,[level per channel]],...]}}` seconds of the
+//!   tank's local day 0..86399, increasing, levels 0..1;
+//!   `{"SetAlkTarget":{"eq_m3":a}}` 1..5 eq/m³;
+//!   `{"SetCaTarget":{"mol_m3":c}}` 8..13 mol/m³;
+//!   `{"SetTempTarget":{"celsius":t}}` 18..32 °C;
+//!   `{"SetFeeder":{"times_s":[s,...],"grams":g}}` at most 12 seconds of the local day,
+//!   each 0..86399, g grams a meal 0..the feed limit;
+//!   `{"SetSkimmer":{"on":true}}`;
+//!   `{"SetWaterChanger":{"every_days":d,"fraction":f}}` d 0 (off) or 1/24..365 days,
+//!   f 0..0.5 of the open water;
+//!   `{"WaterChange":{"fraction":f}}` now, 0 < f <= 1;
+//!   `{"SetUtcOffset":{"minutes":m}}` -720..840, the tank's local time for the lamp and
+//!   feeder.
+//! - `POST /api/fast-forward` `{"days":n}`: 202 `{"days":n}` as soon as it starts; frames show
+//!   the progress. 422 for days outside 1..3650. 409 while one runs.
+//! - `POST /api/rollback` `{"day":n}`: 200 `{"step":n}`, the step the tank is at now; 422
+//!   when there is no loadable copy of that day.
+//! - `GET /api/copies`: `[{"day":n,"bytes":n}]`, oldest first.
 
 use std::io::Write;
 
@@ -76,6 +192,7 @@ struct FrameText<'a> {
     films: bool,
     light: bool,
     storage_error: &'a Option<String>,
+    behind_s: u64,
 }
 
 pub fn encode_hello(h: &Hello) -> String {
@@ -104,6 +221,7 @@ pub fn encode_text(frame: &Frame, films: bool, light: bool) -> String {
         films,
         light,
         storage_error: &frame.storage_error,
+        behind_s: frame.behind_s,
     };
     serde_json::to_string(&text).expect("a frame always serialises")
 }
@@ -150,6 +268,7 @@ mod tests {
         let events = vec![Event::Extinct { id: 3, step: 4320 }, Event::Command { step: 4321, text: "Feed".into() }];
         let mut f = Frame::of(&w, None, Mode::FastForward { done: 2, total: 9 }, events);
         f.storage_error = Some("disk full".into());
+        f.behind_s = 4200;
         let e = encode(&f);
         let v: Value = serde_json::from_str(&e.text).unwrap();
         assert_eq!(v["t"], "frame");
@@ -158,6 +277,7 @@ mod tests {
         assert_eq!(v["mode"]["FastForward"]["done"], 2);
         assert_eq!(v["mode"]["FastForward"]["total"], 9);
         assert_eq!(v["storage_error"], "disk full");
+        assert_eq!(v["behind_s"], 4200);
         assert_eq!(v["films"], true);
         assert_eq!(v["light"], true);
         assert_eq!(v["events"][0]["Extinct"]["id"], 3);
@@ -206,6 +326,7 @@ mod tests {
         assert_eq!(v["films"], false);
         assert_eq!(v["light"], false);
         assert_eq!(v["storage_error"], Value::Null);
+        assert_eq!(v["behind_s"], 0);
         assert!(e.films.is_none() && e.light.is_none());
     }
 
@@ -223,5 +344,17 @@ mod tests {
         assert_eq!(v["lamp_channels"][3], "white");
         assert_eq!(v["band_centres_nm"][15], 690.0);
         assert_eq!(v["max_viewers"], 20);
+        assert_eq!(v["step_s"], 10);
+        assert_eq!(v["steps_per_day"], 8640);
+    }
+
+    #[test]
+    fn non_finite_numbers_arrive_as_null() {
+        let mut f = Frame::of(&world(), None, Mode::Live, Vec::new());
+        f.readings.ph = f64::NAN;
+        f.readings.o2 = f64::INFINITY;
+        let v: Value = serde_json::from_str(&encode_text(&f, false, false)).unwrap();
+        assert_eq!(v["readings"]["ph"], Value::Null);
+        assert_eq!(v["readings"]["o2"], Value::Null);
     }
 }

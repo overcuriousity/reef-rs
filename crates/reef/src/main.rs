@@ -99,7 +99,7 @@ enum Cmd {
         /// Daily copies to keep
         #[arg(long, default_value_t = 30)]
         keep_copies: usize,
-        /// Outages up to this many hours are caught up step by step; longer ones move the clock
+        /// Outages up to this many hours are caught up step by step. After a longer one the clock moves on by whole days and the rest, under a day, is caught up: gaps under a day are always caught up
         #[arg(long, default_value_t = 48)]
         catch_up_hours: u32,
         /// Seconds between saves of the live file

@@ -57,6 +57,12 @@ fn a_current_file_migrates_and_settles() {
     assert!(stdout(&o).contains("settled: the tank recovered under the current rules"), "{}", stdout(&o));
     let b = load(&dir.join("b.reef")).unwrap();
     assert_eq!(b.step, start + 3 * STEPS_PER_DAY);
+    // the clock went back by the days settled, as after a fast forward: the output sits at the
+    // input's tank time
+    assert_eq!(b.clock.start_unix_s, w.clock.start_unix_s - 3 * 86400);
+    let tank_time = |w: &World| w.clock.start_unix_s + w.step as i64 * 10;
+    assert_eq!(tank_time(&b), tank_time(&w));
+    assert!(stdout(&o).contains("clock moved back 3 days"), "{}", stdout(&o));
     std::fs::remove_dir_all(dir).unwrap();
 }
 

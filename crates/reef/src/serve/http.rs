@@ -32,7 +32,8 @@ use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::{Body, Bytes};
-use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::rejection::WebSocketUpgradeRejection;
+use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
 use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, Request as HttpRequest, State};
 use axum::http::{HeaderMap, StatusCode, Uri, header};
@@ -56,8 +57,16 @@ use super::wire;
 pub const BROADCAST_CAPACITY: usize = 8;
 /// Longest wait for one message to go out to a viewer before it is closed.
 pub const SEND_TIMEOUT: Duration = Duration::from_secs(10);
-/// Told to viewers refused for being one too many.
-const RETRY_AFTER_S: &str = "30";
+/// Told to viewers refused for being one too many: seconds to wait before trying again.
+pub const RETRY_AFTER_S: u32 = 30;
+/// Close code for a viewer refused because the server is full ("try again later").
+pub const CLOSE_FULL: u16 = 1013;
+/// Close code for a viewer that fell more than `BROADCAST_CAPACITY` frames behind.
+pub const CLOSE_LAGGING: u16 = 4001;
+/// Close code for viewers when the simulation has stopped ("going away").
+pub const CLOSE_STOPPED: u16 = 1001;
+/// Longest wait for a refusal or a close frame to go out; the socket is dropped after it.
+const CLOSE_WAIT: Duration = Duration::from_secs(2);
 /// Viewers have nothing to say; what they send is read, limited to this, and ignored.
 const MAX_VIEWER_MESSAGE: usize = 1024;
 /// The largest body a control request may have.
@@ -345,25 +354,55 @@ async fn state(State(app): State<AppState>) -> Response {
     ([(header::CONTENT_TYPE, "application/json")], app.stream.state_text().to_string()).into_response()
 }
 
-async fn stream(State(app): State<AppState>, ws: WebSocketUpgrade) -> Response {
+/// `GET /stream`. A browser cannot read the status of a refused websocket handshake, so a
+/// viewer above the cap is upgraded all the same, without a seat or a place in the fan-out,
+/// told `{"t":"full","retry_after_s":30}` and closed with `CLOSE_FULL` at once (`refuse`). A
+/// request that is no upgrade is answered 503 with `Retry-After` while the server is full, and
+/// refused as no upgrade otherwise.
+async fn stream(State(app): State<AppState>, ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>) -> Response {
     // The seat is taken before the upgrade is answered and moves into the viewer's task;
     // when the upgrade fails, that task never starts and the seat is dropped with it.
-    let Some(seat) = app.stream.take_seat(app.max_viewers) else {
-        return (StatusCode::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, RETRY_AFTER_S)], "too many viewers\n")
-            .into_response();
+    let seat = app.stream.take_seat(app.max_viewers);
+    let ws = match ws {
+        Ok(ws) => ws.max_message_size(MAX_VIEWER_MESSAGE).max_frame_size(MAX_VIEWER_MESSAGE),
+        Err(_) if seat.is_none() => {
+            let retry = RETRY_AFTER_S.to_string();
+            return (StatusCode::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, retry)], "too many viewers\n")
+                .into_response();
+        }
+        Err(not_an_upgrade) => return not_an_upgrade.into_response(),
+    };
+    let Some(seat) = seat else {
+        return ws.on_upgrade(refuse);
     };
     let hello = app.hello.clone();
     let stream = app.stream.clone();
-    ws.max_message_size(MAX_VIEWER_MESSAGE)
-        .max_frame_size(MAX_VIEWER_MESSAGE)
-        .on_upgrade(move |socket| viewer(socket, hello, stream, seat))
+    ws.on_upgrade(move |socket| viewer(socket, hello, stream, seat))
 }
 
-/// One viewer: hello, the latest full state, then every frame until it falls behind, does
-/// not take a message in time, goes away, or the frames end.
+/// A viewer above the cap: one message saying so, the close, and the socket is dropped, all
+/// within `CLOSE_WAIT`. It holds no seat and follows no frames.
+async fn refuse(mut socket: WebSocket) {
+    let full = json!({ "t": "full", "retry_after_s": RETRY_AFTER_S }).to_string();
+    if send(&mut socket, Message::Text(full.into()), CLOSE_WAIT).await {
+        close(&mut socket, CLOSE_FULL, "full").await;
+    }
+}
+
+/// Sends a close frame with `code` and `reason`, waiting at most `CLOSE_WAIT`; the caller then
+/// drops the socket.
+async fn close(socket: &mut WebSocket, code: u16, reason: &'static str) {
+    let frame = CloseFrame { code, reason: reason.into() };
+    send(socket, Message::Close(Some(frame)), CLOSE_WAIT).await;
+}
+
+/// One viewer: hello, the latest full state, then every frame until it falls behind (closed
+/// with `CLOSE_LAGGING`), does not take a message in time (dropped: a close frame would not go
+/// out either), goes away, or the frames end (closed with `CLOSE_STOPPED`).
 async fn viewer(mut socket: WebSocket, hello: Arc<String>, stream: Stream, _seat: Seat) {
     let wait = stream.inner.opts.send_timeout;
     let Some((first, mut rx)) = stream.join() else {
+        close(&mut socket, CLOSE_STOPPED, "stopped").await;
         return;
     };
     if !send(&mut socket, Message::Text((*hello).clone().into()), wait).await {
@@ -384,8 +423,14 @@ async fn viewer(mut socket: WebSocket, hello: Arc<String>, stream: Stream, _seat
                         }
                     }
                 }
-                // fell behind, or the frames ended
-                Err(_) => return,
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    close(&mut socket, CLOSE_LAGGING, "lagging").await;
+                    return;
+                }
+                Err(broadcast::error::RecvError::Closed) => {
+                    close(&mut socket, CLOSE_STOPPED, "stopped").await;
+                    return;
+                }
             },
             got = socket.recv() => match got {
                 Some(Ok(_)) => {}
@@ -755,10 +800,12 @@ async fn history(State(app): State<AppState>, query: Result<Query<HistoryQuery>,
         return busy();
     };
     let dir = app.store_log_dir.clone();
+    // the step of the newest frame: rows above it are of a timeline that no longer holds
+    let current_step = app.sim.frames().borrow().step;
     // the place is given back when the read ends
     let read = tokio::task::spawn_blocking(move || {
         let _place = place;
-        inspect::history(&dir, &field, from_day, to_day)
+        inspect::history(&dir, &field, from_day, to_day, current_step)
     })
     .await;
     match read {

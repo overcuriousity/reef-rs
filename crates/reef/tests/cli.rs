@@ -498,3 +498,31 @@ fn serve_whose_exit_save_fails_says_so_and_exits_nonzero() {
     assert!(err.contains("exit save failed") && err.contains("world.reef"), "{err}");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn serve_moves_a_tank_run_ahead_offline_back_by_whole_days() {
+    let dir = temp_dir("serve-ahead");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    // two days ahead of real time, less half an hour, as a tank run ahead offline
+    let start = now + 2 * 86400 - 1800;
+    let o = reef(
+        &dir,
+        &["new", "--seed", "7", "--length-cells", "150", "--depth-m", "0.3", "--start-unix", &start.to_string(), "--out", "a.reef"],
+    );
+    assert!(o.status.success(), "{}", stderr(&o));
+    let mut server = Server::start(&dir, &["--data", "data", "--world", "a.reef", "--listen", "127.0.0.1:0"]);
+    parse_listening(&server.listening_line());
+    let err = Server::stderr_text(&dir);
+    assert!(err.contains("moved back 2 whole days"), "{err}");
+    server.sigterm();
+    assert!(server.wait_exit(30).success());
+    // moved back two whole days: the time of day is the tank's own, and it is half an hour behind
+    let saved = reef_core::load(&dir.join("data/world.reef")).expect("the saved world loads");
+    assert_eq!(saved.clock.start_unix_s, start - 2 * 86400);
+    let log: String = std::fs::read_dir(dir.join("data/log"))
+        .unwrap()
+        .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+        .collect();
+    assert!(log.contains("clock moved by -2 days"), "{log}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
