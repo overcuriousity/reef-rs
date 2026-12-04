@@ -421,5 +421,11 @@ mod tests {
         assert_eq!(abilities_text(Ability::Shell.bit()), "silica shell");
         let all = Ability::ALL.iter().fold(0u8, |bits, a| bits | a.bit());
         assert_eq!(abilities_text(all).split(", ").count(), Ability::ALL.len());
+        // `info` and the experiments name the abilities in the same order, one name each
+        for a in Ability::ALL {
+            let group = reef::experiment::group_name(a.bit());
+            assert!(!group.contains('+') && group != "no ability", "{group}");
+            assert!(!abilities_text(a.bit()).contains(", "));
+        }
     }
 }

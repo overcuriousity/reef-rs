@@ -43,5 +43,18 @@ mod tests {
         assert_eq!(group_name(Ability::AmmOx.bit()), "ammonia oxidiser");
         assert_eq!(group_name(Ability::Photo.bit() | Ability::Shell.bit()), "phototroph+silica shell");
         assert_eq!(group_name(0), "no ability");
+        for (a, name) in Ability::ALL.iter().zip([
+            "aerobic heterotroph",
+            "ammonia oxidiser",
+            "nitrite oxidiser",
+            "denitrifier",
+            "phototroph",
+            "nitrogen fixer",
+            "grazer",
+            "silica shell",
+        ]) {
+            assert_eq!(group_name(a.bit()), name);
+        }
+        assert_eq!(ABILITY_NAMES.len(), Ability::ALL.len());
     }
 }

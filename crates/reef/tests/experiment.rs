@@ -39,7 +39,8 @@ fn strata_writes_its_result() {
     small_run(&dir);
     let o = reef(&dir, &["experiment", "strata", "b.reef", "--out", "strata.json"]);
     assert!(o.status.success(), "{}", stderr(&o));
-    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("strata.json")).unwrap()).unwrap();
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("strata.json")).unwrap()).unwrap();
     assert_eq!(v["step"], 200);
     assert_eq!(v["depth_bins"].as_array().unwrap().len(), 6);
     assert!(!v["groups"].as_array().unwrap().is_empty());
