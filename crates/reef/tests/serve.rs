@@ -631,3 +631,166 @@ async fn oversized_bodies_are_413() {
     assert!(answer.starts_with("HTTP/1.1 413"), "{answer}");
     server.shutdown().await;
 }
+
+// ---- the public inspector routes ----
+
+async fn get(server: &TestServer, path: &str) -> (u16, Value) {
+    control(server, "GET", path, None, None).await
+}
+
+/// Options that leave room for as many questions as a test asks.
+fn many_questions() -> TestOptions {
+    TestOptions { questions_per_s: 10_000, ..TestOptions::default() }
+}
+
+/// A sand or rock cell and a water cell of the small world.
+fn a_porous_and_a_water_cell() -> ((usize, usize), (usize, usize)) {
+    let w = small_world();
+    let porous = w.grid.slot_xy(0);
+    let water = (0..w.grid.w)
+        .flat_map(|x| (0..w.grid.h).map(move |y| (x, y)))
+        .find(|&(x, y)| w.grid.slot(x, y).is_none())
+        .expect("the tank has water");
+    (porous, water)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cells_are_answered_publicly() {
+    let server = start(TestOptions::default()).await;
+    let ((px, py), (wx, wy)) = a_porous_and_a_water_cell();
+    let (status, body) = get(&server, &format!("/api/cell?x={px}&y={py}")).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(matches!(body["kind"].as_str(), Some("rock" | "sand")), "{body}");
+    assert!(body["pore"].is_object() && body["strains"].is_array());
+    let (status, body) = get(&server, &format!("/api/cell?x={wx}&y={wy}")).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["kind"], "water");
+    assert!(body["light"].is_array());
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cell_outside_the_tank_is_404() {
+    let server = start(TestOptions::default()).await;
+    let (status, _) = get(&server, "/api/cell?x=100000&y=0").await;
+    assert_eq!(status, 404);
+    let (status, _) = get(&server, "/api/cell?x=0&y=100000").await;
+    assert_eq!(status, 404);
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn malformed_questions_are_400() {
+    let server = start(many_questions()).await;
+    for path in [
+        "/api/cell",
+        "/api/cell?x=1",
+        "/api/cell?x=a&y=1",
+        "/api/cell?x=-1&y=1",
+        "/api/strain/abc",
+        "/api/strain/-3",
+        "/api/history?field=ph",
+        "/api/history?field=ph&from_day=x&to_day=1",
+        "/api/history?field=ph&from_day=-1&to_day=1",
+    ] {
+        let (status, body) = get(&server, path).await;
+        assert_eq!(status, 400, "{path}: {body}");
+    }
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_strain_is_answered_and_an_unknown_one_is_404() {
+    let server = start(TestOptions::default()).await;
+    let id = small_world().reg.strains[0].id;
+    let (status, body) = get(&server, &format!("/api/strain/{id}")).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["id"], id);
+    assert!(body["descent"].is_array() && body["weights"].is_object());
+    let (status, _) = get(&server, "/api/strain/4000000000").await;
+    assert_eq!(status, 404);
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn history_is_answered_from_the_log() {
+    let server = start(TestOptions::default()).await;
+    server.clock.advance(10 * 20);
+    wait_for_step(&server, 20).await;
+    let (status, body) = get(&server, "/api/history?field=ph&from_day=0&to_day=0").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["field"], "ph");
+    assert!(body["points"].is_array());
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn history_of_an_unknown_field_is_400() {
+    let server = start(TestOptions::default()).await;
+    let (status, _) = get(&server, "/api/history?field=nonsense&from_day=0&to_day=1").await;
+    assert_eq!(status, 400);
+    let (status, _) = get(&server, "/api/history?field=ph&from_day=3&to_day=1").await;
+    assert_eq!(status, 400);
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn history_over_sixty_days_is_400() {
+    let server = start(TestOptions::default()).await;
+    let (status, _) = get(&server, "/api/history?field=ph&from_day=0&to_day=60").await;
+    assert_eq!(status, 400);
+    let (status, _) = get(&server, "/api/history?field=ph&from_day=0&to_day=59").await;
+    assert_eq!(status, 200);
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn questions_are_limited_per_client() {
+    let server = start(TestOptions::default()).await;
+    for _ in 0..4 {
+        let (status, _) = get(&server, "/api/cell?x=0&y=0").await;
+        assert_eq!(status, 200);
+    }
+    // across the routes, the fifth within a second
+    let r = reqwest::get(format!("http://{}/api/strain/1", server.addr)).await.unwrap();
+    assert_eq!(r.status(), 429);
+    assert!(r.headers().contains_key("retry-after"));
+    // the page and the state are not questions
+    assert_eq!(reqwest::get(format!("http://{}/api/state", server.addr)).await.unwrap().status(), 200);
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let (status, _) = get(&server, "/api/cell?x=0&y=0").await;
+    assert_eq!(status, 200);
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn questions_pass_neither_key_nor_throttle() {
+    let server = start(keyed()).await;
+    for i in 0..auth::MAX_WRONG + 1 {
+        let (status, _) = control(&server, "GET", "/api/copies", Some(&format!("wrong-key-{i}")), None).await;
+        assert!(status == 401 || status == 429);
+    }
+    // the throttle on wrong keys is closed, and questions are still answered without a key
+    let (status, _) = get(&server, "/api/cell?x=0&y=0").await;
+    assert_eq!(status, 200);
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn inspecting_does_not_change_the_tank() {
+    let (server, twin) = (start(many_questions()).await, start(TestOptions::default()).await);
+    let ((px, py), (wx, wy)) = a_porous_and_a_water_cell();
+    let id = small_world().reg.strains[0].id;
+    for i in 0..20 {
+        let path = match i % 4 {
+            0 => format!("/api/cell?x={px}&y={py}"),
+            1 => format!("/api/cell?x={wx}&y={wy}"),
+            2 => format!("/api/strain/{id}"),
+            _ => "/api/history?field=ph&from_day=0&to_day=2".to_string(),
+        };
+        let (status, body) = get(&server, &path).await;
+        assert_eq!(status, 200, "{path}: {body}");
+    }
+    let (a, b) = (server.shutdown_and_load().await, twin.shutdown_and_load().await);
+    assert!(a.to_bytes() == b.to_bytes(), "the tank changed");
+}

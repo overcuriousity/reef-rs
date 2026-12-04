@@ -39,6 +39,8 @@ pub struct TestOptions {
     pub key: Option<auth::Key>,
     /// Seconds between saves of the live file, which also write out the log.
     pub save_every_s: u32,
+    /// Questions each client address may ask per second of the public inspector routes.
+    pub questions_per_s: usize,
 }
 
 impl Default for TestOptions {
@@ -51,6 +53,7 @@ impl Default for TestOptions {
             send_buffer: None,
             key: None,
             save_every_s: 600,
+            questions_per_s: http::QUESTIONS_PER_S,
         }
     }
 }
@@ -176,6 +179,7 @@ pub async fn start_for_test(world: World, opts: TestOptions) -> TestServer {
         opts.key.clone(),
         Arc::new(clock.clone()),
         stream,
+        opts.questions_per_s,
     );
 
     let socket = tokio::net::TcpSocket::new_v4().expect("a socket can be made");
@@ -189,7 +193,7 @@ pub async fn start_for_test(world: World, opts: TestOptions) -> TestServer {
     let (stop, stopped) = oneshot::channel::<()>();
     let router = http::router(app.clone());
     let web = tokio::spawn(async move {
-        axum::serve(listener, router)
+        axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
             .with_graceful_shutdown(async {
                 let _ = stopped.await;
             })

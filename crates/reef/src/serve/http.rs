@@ -12,15 +12,18 @@
 //! and 401 (see `auth`). A body of no stated length is cut off at `MAX_BODY` while it is read
 //! (413).
 
+use std::collections::{HashMap, VecDeque};
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
-use axum::extract::{DefaultBodyLimit, Request as HttpRequest, State};
+use axum::extract::rejection::{PathRejection, QueryRejection};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, Request as HttpRequest, State};
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -33,6 +36,7 @@ use tokio::sync::{broadcast, watch};
 
 use super::auth::{Key, Throttle};
 use super::frame::Frame;
+use super::inspect::{self, InspectError, Question};
 use super::sim::{MAX_FAST_FORWARD_DAYS, ReplyError, Request, SimHandle, WallClock};
 use super::store::Store;
 use super::wire;
@@ -49,6 +53,10 @@ const MAX_VIEWER_MESSAGE: usize = 1024;
 pub const MAX_BODY: usize = 16 * 1024;
 /// Told to a key holder whose request found the simulation's queue full.
 const BUSY_RETRY_AFTER_S: &str = "1";
+/// Questions one client address may ask in a second, across the inspector routes.
+pub const QUESTIONS_PER_S: usize = 4;
+/// Client addresses the limit remembers at once.
+const MAX_CLIENTS: usize = 10_000;
 const CONTROLS_OFF: &str = "controls are disabled: no access key is set";
 const WRONG_KEY: &str = "the right access key is needed";
 
@@ -78,6 +86,8 @@ pub struct AppState {
     /// The access key; without one the controls are off.
     pub key: Option<Key>,
     pub throttle: Arc<Throttle>,
+    /// The per-client limit on the public questions.
+    pub questions: Arc<QuestionLimit>,
 }
 
 impl AppState {
@@ -91,6 +101,7 @@ impl AppState {
         key: Option<Key>,
         clock: Arc<dyn WallClock + Sync>,
         opts: StreamOptions,
+        questions_per_s: usize,
     ) -> AppState {
         let stream = Stream::start(sim.frames(), opts);
         let store_log_dir = store.log_dir();
@@ -103,6 +114,7 @@ impl AppState {
             stream,
             key,
             throttle: Arc::new(Throttle::new(clock)),
+            questions: Arc::new(QuestionLimit::new(questions_per_s, MAX_CLIENTS)),
         }
     }
 }
@@ -115,8 +127,15 @@ pub fn router(app: AppState) -> Router {
         .route("/api/copies", get(copies))
         .route_layer(middleware::from_fn_with_state(app.clone(), authorize))
         .layer(DefaultBodyLimit::max(MAX_BODY));
+    // Public: no key, and nothing of the wrong-key throttle; only the per-client limit.
+    let questions = Router::new()
+        .route("/api/cell", get(cell))
+        .route("/api/strain/{id}", get(strain))
+        .route("/api/history", get(history))
+        .route_layer(middleware::from_fn_with_state(app.clone(), limit_questions));
     Router::new()
         .merge(controls)
+        .merge(questions)
         .route("/api/state", get(state))
         .route("/stream", get(stream))
         .route("/", get(file))
@@ -479,6 +498,116 @@ async fn copies(State(app): State<AppState>) -> Response {
     }
 }
 
+/// Each client address may ask `per_s` questions in any second. Addresses are remembered only
+/// while they have asked within the last second, and at most `max_clients` at a time; a new
+/// address finding the table full of live ones is refused, so the table never outgrows its cap.
+pub struct QuestionLimit {
+    per_s: usize,
+    max_clients: usize,
+    /// For each address, when it asked within the last second, oldest first.
+    asked: Mutex<HashMap<IpAddr, VecDeque<Instant>>>,
+}
+
+const WINDOW: Duration = Duration::from_secs(1);
+
+impl QuestionLimit {
+    pub fn new(per_s: usize, max_clients: usize) -> QuestionLimit {
+        QuestionLimit { per_s, max_clients, asked: Mutex::new(HashMap::new()) }
+    }
+
+    /// Whether `ip` may ask now; counts the question when it may.
+    pub fn allow(&self, ip: IpAddr) -> bool {
+        self.allow_at(ip, Instant::now())
+    }
+
+    fn allow_at(&self, ip: IpAddr, now: Instant) -> bool {
+        let fresh = |t: &Instant| now.saturating_duration_since(*t) < WINDOW;
+        let mut asked = self.asked.lock().expect("nothing panics holding the lock");
+        if !asked.contains_key(&ip) && asked.len() >= self.max_clients {
+            asked.retain(|_, times| times.back().is_some_and(fresh));
+            if asked.len() >= self.max_clients {
+                return false;
+            }
+        }
+        let times = asked.entry(ip).or_default();
+        while times.front().is_some_and(|t| !fresh(t)) {
+            times.pop_front();
+        }
+        if times.len() >= self.per_s {
+            return false;
+        }
+        times.push_back(now);
+        true
+    }
+}
+
+/// 429 for a client that has asked too many questions in the last second.
+async fn limit_questions(
+    State(app): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    req: HttpRequest,
+    next: Next,
+) -> Response {
+    if !app.questions.allow(peer.ip()) {
+        let mut r = error(StatusCode::TOO_MANY_REQUESTS, "too many questions; try again in a second");
+        r.headers_mut().insert(header::RETRY_AFTER, header::HeaderValue::from_static("1"));
+        return r;
+    }
+    next.run(req).await
+}
+
+#[derive(Deserialize)]
+struct CellQuery {
+    x: usize,
+    y: usize,
+}
+
+/// `GET /api/cell?x=&y=`: the cell's kind, light or pore contents; 404 outside the tank.
+async fn cell(State(app): State<AppState>, query: Result<Query<CellQuery>, QueryRejection>) -> Response {
+    match query {
+        Ok(Query(CellQuery { x, y })) => inspect_reply(&app, Question::Cell { x, y }).await,
+        Err(e) => error(StatusCode::BAD_REQUEST, &e.to_string()),
+    }
+}
+
+/// `GET /api/strain/{id}`: the strain's abilities, line of descent and network; 404 when there
+/// is no such strain.
+async fn strain(State(app): State<AppState>, id: Result<Path<u32>, PathRejection>) -> Response {
+    match id {
+        Ok(Path(id)) => inspect_reply(&app, Question::Strain { id }).await,
+        Err(e) => error(StatusCode::BAD_REQUEST, &e.to_string()),
+    }
+}
+
+async fn inspect_reply(app: &AppState, q: Question) -> Response {
+    ask(app, Request::Inspect(q), StatusCode::OK, StatusCode::INTERNAL_SERVER_ERROR).await
+}
+
+#[derive(Deserialize)]
+struct HistoryQuery {
+    field: String,
+    from_day: u64,
+    to_day: u64,
+}
+
+/// `GET /api/history?field=&from_day=&to_day=`: read from the log files off the runtime's
+/// threads; the simulation is not asked.
+async fn history(State(app): State<AppState>, query: Result<Query<HistoryQuery>, QueryRejection>) -> Response {
+    let Query(HistoryQuery { field, from_day, to_day }) = match query {
+        Ok(q) => q,
+        Err(e) => return error(StatusCode::BAD_REQUEST, &e.to_string()),
+    };
+    let dir = app.store_log_dir.clone();
+    let read = tokio::task::spawn_blocking(move || inspect::history(&dir, &field, from_day, to_day)).await;
+    match read {
+        Ok(Ok(value)) => axum::Json(value).into_response(),
+        Ok(Err(InspectError::NotFound(m))) => error(StatusCode::NOT_FOUND, &m),
+        Ok(Err(InspectError::BadRequest(m))) => error(StatusCode::BAD_REQUEST, &m),
+        Ok(Err(InspectError::Internal(m))) => error(StatusCode::INTERNAL_SERVER_ERROR, &m),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "reading the history failed"),
+    }
+}
+
 /// The embedded files of the page.
 async fn file(uri: Uri) -> Response {
     let mut path = uri.path().trim_start_matches('/').to_string();
@@ -716,6 +845,27 @@ mod tests {
         assert_eq!(presented(&with("Basic abc")), None);
         assert_eq!(presented(&with("abc")), None);
         assert_eq!(presented(&HeaderMap::new()), None);
+    }
+
+    #[test]
+    fn a_client_may_ask_four_a_second_and_the_table_stays_bounded() {
+        let ip = |n: u8| IpAddr::from([10, 0, 0, n]);
+        let limit = QuestionLimit::new(4, 3);
+        let t0 = Instant::now();
+        for _ in 0..4 {
+            assert!(limit.allow_at(ip(1), t0));
+        }
+        assert!(!limit.allow_at(ip(1), t0));
+        assert!(limit.allow_at(ip(2), t0));
+        // others are not held back by the first
+        assert!(limit.allow_at(ip(3), t0));
+        // full of live addresses: a new one is refused
+        assert!(!limit.allow_at(ip(4), t0));
+        // a second later, the old are dropped and the first may ask again
+        let t1 = t0 + Duration::from_millis(1100);
+        assert!(limit.allow_at(ip(4), t1));
+        assert!(limit.allow_at(ip(1), t1));
+        assert!(limit.asked.lock().unwrap().len() <= 3);
     }
 
     #[tokio::test]
