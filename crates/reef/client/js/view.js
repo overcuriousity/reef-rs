@@ -49,6 +49,7 @@ export class View {
     this.paintedOffset = -1;
     this.lastMs = null;
     window.addEventListener("resize", () => this.fit());
+    this.watchRatio();
     this.listenForDrags();
     const frame = (ms) => {
       this.tick(ms);
@@ -67,6 +68,19 @@ export class View {
     this.pan = new Pan(0);
     this.layout = null;
     this.fit();
+  }
+  // (main.js calls setScene for another tank only; a reconnect to the same tank keeps the
+  // scene, and with it the view's place and the lamp.)
+
+  // Refits when the device pixel ratio changes without the window's size changing (the
+  // window moved to another screen): a media query on the current ratio stops matching.
+  watchRatio() {
+    const query = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    const changed = () => {
+      this.fit();
+      this.watchRatio();
+    };
+    query.addEventListener("change", changed, { once: true });
   }
 
   // The colour of each lamp channel (R, G, B per channel, as scene.js's lampColours gives
@@ -166,8 +180,9 @@ export class View {
       lastX = e.clientX;
       c.setPointerCapture(pointer);
       c.classList.add("dragging");
-      // holds the drift still from the moment the tank is touched
-      this.pan.drag(0);
+      // the drift stands still from the moment the tank is touched until it is let go, and
+      // for DRAG_PAUSE_S after (fit.js)
+      this.pan.hold();
     });
     c.addEventListener("pointermove", (e) => {
       if (e.pointerId !== pointer) return;
@@ -179,9 +194,12 @@ export class View {
       if (e.pointerId !== pointer) return;
       pointer = null;
       c.classList.remove("dragging");
+      this.pan.release();
     };
     c.addEventListener("pointerup", end);
     c.addEventListener("pointercancel", end);
+    // the capture can end without either (the browser takes the pointer away)
+    c.addEventListener("lostpointercapture", end);
   }
 }
 

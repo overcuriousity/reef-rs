@@ -6,8 +6,8 @@
 // Opens the page in a window of the given size in CSS pixels at device pixel ratio R (default
 // 1920x1080@2), waits until the status line is empty (the tank is live and drawn) and the
 // lamp's channels have come, and checks:
-// - the canvas covers the window exactly, its backing store is the window in device pixels,
-//   and nothing scrolls;
+// - the canvas covers the window exactly, its backing store is the window in device pixels
+//   (to under one device pixel, for ratios that are not whole), and nothing scrolls;
 // - the scale is the largest whole number of device pixels per art pixel that fits the
 //   window's height, the tank lies inside the window, and what the scale leaves over is above
 //   and below it;
@@ -16,9 +16,10 @@
 // - `image-rendering` is `pixelated`;
 // - the mean brightness of the tank as shown, 0 to 255, is at least the given least;
 // - where there is room above the tank, the lamp's bar lies on the tank, at most 6 art pixels
-//   high, with one segment per channel, not black when a least brightness above 0 is asked
-//   (the tank is lit), and the room over it is black;
+//   high, with one segment per channel, as many colours in view as segments and none black
+//   when a least brightness above 0 is asked (the tank is lit), and the room over it is black;
 // - a view with fewer than 16 art pixels to pan over stands in the middle;
+// - below the tank the cabinet is flat CABINET_FRONT (palette.js);
 // - where the tank is longer than the window, a drag of 100 CSS pixels moves the view
 //   100 × R / scale art pixels the other way (or to the tank's end), and the picture changes;
 // - no request went to another host; the console has no errors (and not the page's warning
@@ -30,11 +31,14 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 // Playwright is installed globally; `require` finds it through NODE_PATH, `import` would not.
+import { CABINET_FRONT } from "../client/js/palette.js";
+
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
 
 const [url, outdir, name, sceneArg, leastArg, viewportArg = "1920x1080@2"] = process.argv.slice(2);
 const viewportParts = /^(\d+)x(\d+)@(\d+(?:\.\d+)?)$/.exec(viewportArg);
+// (A window lower than the tank at scale 1 is not opened here: fit.test.mjs alone covers it.)
 if (!url || !outdir || !name || !sceneArg || leastArg === undefined || !viewportParts) {
   console.error("usage: browser.mjs <url> <outdir> <screenshot name> <scene WxH> <least mean brightness> [<viewport WxH@R>]");
   process.exit(2);
@@ -187,8 +191,10 @@ try {
   check(m.dpr === DPR, `the device pixel ratio is ${m.dpr}, not ${DPR}`);
   check(m.inner.width === VIEWPORT.width && m.inner.height === VIEWPORT.height,
     `the window is ${m.inner.width} x ${m.inner.height}`);
-  check(m.backingW === devW && m.backingH === devH,
-    `the canvas holds ${m.backingW} x ${m.backingH} pixels, the window has ${devW} x ${devH} device pixels`);
+  // under one device pixel off: at a ratio that is not whole the window's size in device
+  // pixels need not be whole
+  check(Math.abs(m.backingW - VIEWPORT.width * DPR) < 1 && Math.abs(m.backingH - VIEWPORT.height * DPR) < 1,
+    `the canvas holds ${m.backingW} x ${m.backingH} pixels, the window has ${VIEWPORT.width * DPR} x ${VIEWPORT.height * DPR} device pixels`);
   check(m.box.left === 0 && m.box.top === 0 && Math.abs(m.box.width - VIEWPORT.width) < 0.01 &&
     Math.abs(m.box.height - VIEWPORT.height) < 0.01, `the canvas lies at ${JSON.stringify(m.box)}`);
   check(m.scroll.width <= VIEWPORT.width && m.scroll.height <= VIEWPORT.height && m.scroll.x === 0 &&
@@ -208,11 +214,27 @@ try {
   if (m.above > 0) {
     const channels = (await (await equipment).json()).lamp.channels.length;
     check(m.lamp === channels, `the lamp has ${m.lamp} segments for ${channels} channels`);
-    check(m.lampColours.length >= 1 && m.lampColours.length <= channels,
-      `the lamp shows ${m.lampColours.length} colours for ${channels} channels`);
-    if (least > 0) check(m.lampMean > 0, "the lamp is black over a lit tank");
+    // the segments in view: segment c spans the tank's art pixels round(c W / n) to
+    // round((c + 1) W / n)
+    let inView = 0;
+    for (let c = 0; c < channels; c++) {
+      const from = Math.max(Math.round((c * sceneW) / channels), m.pan);
+      const to = Math.min(Math.round(((c + 1) * sceneW) / channels), m.pan + m.viewW);
+      if (to > from) inView++;
+    }
+    if (least > 0) {
+      // a lit tank: every channel is on and has its own colour
+      check(m.lampColours.length === inView, `the lamp shows ${m.lampColours.length} colours, ${inView} segments are in view`);
+      check(m.lampMean > 0 && !m.lampColours.includes("0,0,0"), `the lamp over a lit tank: ${m.lampColours.join(" ")}`);
+    } else {
+      check(m.lampColours.length >= 1 && m.lampColours.length <= inView,
+        `the lamp shows ${m.lampColours.length} colours, ${inView} segments are in view`);
+    }
   }
-  if (m.below > 0) check(m.cabinetColours.length === 1, `the cabinet is not flat: ${m.cabinetColours.join(" ")}`);
+  if (m.below > 0) {
+    check(m.cabinetColours.length === 1 && m.cabinetColours[0] === CABINET_FRONT.join(","),
+      `the cabinet is not flat ${CABINET_FRONT.join(",")}: ${m.cabinetColours.join(" ")}`);
+  }
   check(foreign.length === 0, `requests to other hosts: ${foreign.join(", ")}`);
 
   mkdirSync(outdir, { recursive: true });

@@ -71,7 +71,21 @@ export class Pan {
     this.direction = 1;
     // seconds of pause left
     this.pause = 0;
+    // a pointer is down on the tank
+    this.held = false;
     this.offset = this.at;
+  }
+
+  // A pointer went down on the tank: the drift stands still until `release`.
+  hold() {
+    this.held = true;
+  }
+
+  // The pointer let go: the drift stays still for DRAG_PAUSE_S from now.
+  release() {
+    if (!this.held) return;
+    this.held = false;
+    this.pause = DRAG_PAUSE_S;
   }
 
   // The picture was dragged `dxArtPx` art pixels to the right (negative: to the left), so the
@@ -83,8 +97,10 @@ export class Pan {
   }
 
   // `dtSeconds` have passed: the pause runs down, and what is left of the time is drift.
+  // Nothing happens while the tank is held, or for a time that is no positive finite number.
   tick(dtSeconds) {
-    let dt = dtSeconds > 0 ? dtSeconds : 0;
+    if (this.held || !Number.isFinite(dtSeconds) || dtSeconds <= 0) return;
+    let dt = dtSeconds;
     if (this.pause > 0) {
       const waited = Math.min(this.pause, dt);
       this.pause -= waited;
@@ -99,10 +115,11 @@ export class Pan {
     this.place(next < this.maxPan ? next : round - next);
   }
 
-  // The screen changed: the view stays where it is, as far as the tank now allows.
+  // The screen changed: the view stays where it is, as far as the tank now allows; with less
+  // than MIN_DRIFT_ART_PX to pan over it stands in the middle.
   resize(maxPan) {
     this.maxPan = Math.max(0, maxPan);
-    this.place(this.at);
+    this.place(this.maxPan < MIN_DRIFT_ART_PX ? Math.floor(this.maxPan / 2) : this.at);
   }
 
   place(at) {

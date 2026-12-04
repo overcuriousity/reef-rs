@@ -101,6 +101,62 @@ test("the_drift_turns_round_at_the_ends", () => {
   assert.equal(still.offset, 0);
 });
 
+test("after_a_turn_the_drift_goes_the_other_way", () => {
+  const pan = new Pan(20);
+  pan.tick(2);
+  assert.equal(pan.offset, 18);
+  // turned round at 20
+  pan.tick(1);
+  assert.equal(pan.offset, 18);
+  // and on toward the left end
+  pan.tick(1);
+  assert.equal(pan.offset, 14);
+  pan.tick(3);
+  assert.equal(pan.offset, 2);
+  // turned round at 0, toward the right end again
+  pan.tick(1);
+  assert.equal(pan.offset, 2);
+  pan.tick(1);
+  assert.equal(pan.offset, 6);
+});
+
+test("the_drift_waits_while_the_tank_is_held", () => {
+  const pan = new Pan(400);
+  pan.hold();
+  // held for a minute: no drift, however long
+  pan.tick(60);
+  assert.equal(pan.offset, 200);
+  pan.drag(10);
+  pan.tick(60);
+  assert.equal(pan.offset, 190);
+  // let go: the twenty seconds count from now
+  pan.release();
+  pan.tick(DRAG_PAUSE_S - 1);
+  assert.equal(pan.offset, 190);
+  pan.tick(2);
+  assert.equal(pan.offset, 194);
+  // a release without a hold changes nothing
+  pan.release();
+  pan.tick(1);
+  assert.equal(pan.offset, 198);
+});
+
+test("a_time_that_is_no_number_is_ignored", () => {
+  const pan = new Pan(400);
+  for (const dt of [NaN, Infinity, -Infinity, -3, undefined]) {
+    pan.tick(dt);
+    assert.equal(pan.offset, 200, `${dt}`);
+  }
+  pan.drag(0);
+  pan.tick(NaN);
+  pan.tick(Infinity);
+  // the pause did not run down either
+  pan.tick(DRAG_PAUSE_S - 1);
+  assert.equal(pan.offset, 200);
+  pan.tick(2);
+  assert.equal(pan.offset, 204);
+});
+
 test("a_drag_pauses_the_drift_for_twenty_seconds", () => {
   const pan = new Pan(400);
   assert.equal(pan.offset, 200);
@@ -192,4 +248,12 @@ test("a_new_width_keeps_the_place", () => {
   assert.equal(pan.offset, 0);
   pan.resize(80);
   assert.ok(pan.offset >= 0 && pan.offset <= 80);
+  // a range too small to drift over: the view stands in the middle
+  const wide = new Pan(400);
+  wide.drag(-50);
+  assert.equal(wide.offset, 250);
+  wide.resize(4);
+  assert.equal(wide.offset, 2);
+  wide.tick(100);
+  assert.equal(wide.offset, 2);
 });

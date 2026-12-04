@@ -2,7 +2,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { Tank, ProtocolMismatch, parsePictureHeader, FILMS, LIGHT } from "../client/js/protocol.js";
+import { Tank, PerTank, ProtocolMismatch, parsePictureHeader, FILMS, LIGHT } from "../client/js/protocol.js";
+import { Pan } from "../client/js/fit.js";
 
 // A tank of 2 × 2 cells: water, rock / water, sand.
 function hello(over = {}) {
@@ -130,4 +131,47 @@ test("a_malformed_hello_changes_nothing", () => {
   delete bad.kinds;
   assert.throws(() => tank.onText(JSON.stringify(bad)), TypeError);
   assert.equal(tank.hello, before);
+});
+
+test("what_is_shown_of_a_tank_is_kept_over_a_reconnect_and_dropped_for_another_tank", () => {
+  // as main.js keeps them: where the view is along the tank, and the lamp's channels
+  let made = 0;
+  const shown = new PerTank(() => {
+    made++;
+    return { pan: new Pan(400), lamp: null };
+  });
+  const first = shown.of(JSON.parse(hello()));
+  assert.equal(made, 1);
+  first.pan.drag(-60);
+  first.pan.tick(1);
+  first.lamp = ["violet", "white"];
+  const offset = first.pan.offset;
+  const direction = first.pan.direction;
+  // a reconnect: hello again, a new object with the same content
+  const again = shown.of(JSON.parse(hello()));
+  assert.equal(again, first);
+  assert.equal(made, 1);
+  assert.equal(again.pan.offset, offset);
+  assert.equal(again.pan.direction, direction);
+  assert.deepEqual(again.lamp, ["violet", "white"]);
+  // another tank, each way a tank can differ: everything anew
+  const others = [
+    { kinds: [0, 0, 1, 2] },
+    { band_full_umol: new Array(16).fill(11) },
+    { band_centres_nm: Array.from({ length: 16 }, (_, b) => 395 + 20 * b) },
+    { scatter: 0.2 },
+    { scatter_reach: 4 },
+    { cfg: { length_cells: 2, depth_m: 0.3, seed: 8 } },
+    { lamp_channels: ["blue"] },
+  ];
+  let before = again;
+  for (const [i, change] of others.entries()) {
+    const other = shown.of(JSON.parse(hello(change)));
+    assert.notEqual(other, before, JSON.stringify(change));
+    assert.equal(made, 2 + i);
+    assert.equal(other.pan.offset, 200);
+    assert.equal(other.lamp, null);
+    other.pan.drag(-5);
+    before = other;
+  }
 });

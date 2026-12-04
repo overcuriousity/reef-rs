@@ -95,6 +95,27 @@ export class Tank {
   }
 }
 
+// What the page holds for the tank it shows (its scene, where the view is, the lamp's
+// channels): kept while hello names the same tank, as after a reconnect, when every hello is
+// a new object, and made anew by `make(hello)` for another tank. The same tank here is
+// `sameTank` and also the same seed (the scene's grain) and the same lamp channel names.
+export class PerTank {
+  constructor(make) {
+    this.make = make;
+    this.hello = null;
+    this.value = null;
+  }
+
+  // What is held for the tank of `hello`.
+  of(hello) {
+    const same = this.hello !== null && sameTank(this.hello, hello) &&
+      this.hello.cfg.seed === hello.cfg.seed && sameList(this.hello.lamp_channels || [], hello.lamp_channels || []);
+    if (!same) this.value = this.make(hello);
+    this.hello = hello;
+    return this.value;
+  }
+}
+
 // Per cell, the index of the cell among the cells that are not water (kind 0), counted in
 // row-major order; -1 for water.
 function slotsOf(kinds) {

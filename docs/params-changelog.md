@@ -291,3 +291,14 @@ They are not simulation parameters; changes to them are listed here all the same
   - New `MIN_DRIFT_ART_PX` = 16 (art pixels): a view with less than this to pan over stands
     in the middle and does not drift (it can still be dragged). Source: display choice: at
     3440 × 1440 the tank is cut by 4 art pixels and the drift turned round every second.
+- 2026-12-04: the view's other display constants, written down (no value changed).
+  - `DRIFT_ART_PX_PER_S` = 4 (art pixels per second, `fit.js`): how fast the view drifts
+    along a tank longer than the screen. Source: the implementation plan, a display choice.
+  - `DRAG_PAUSE_S` = 20 (seconds, `fit.js`): how long the drift stands still after the tank
+    was dragged, counted from letting go. Source: the implementation plan, a display choice.
+  - `LONGEST_TICK_S` = 1 (seconds, `view.js`): the longest time one animation frame counts
+    for, so a tab that was hidden does not jump along the tank. Source: display choice.
+  - `LAMP_RETRY_S` = 5 and `LAMP_RETRY_LONGEST_S` = 60 (seconds, `scene.js`): the wait
+    before the lamp's channels are asked for again after a failure, doubling from the first
+    to the second value. Source: display choice (the server allows a client 4 questions a
+    second).

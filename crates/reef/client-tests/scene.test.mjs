@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { Scene, channelLight, lampColours } from "../client/js/scene.js";
+import { Scene, channelLight, lampColours, lampChannelsOf, lampRetryS } from "../client/js/scene.js";
 import { makeConverter, srgbByte } from "../client/js/colour.js";
 import { REFLECTANCE, GRAIN } from "../client/js/palette.js";
 
@@ -337,4 +337,35 @@ test("the_lamps_segments_are_coloured_by_the_converter_and_darken_with_the_level
   assert.deepEqual([...lampColours(converter, LAMP, [0, 0], LAMP_FULL)], [0, 0, 0, 0, 0, 0]);
   // levels that do not fit the lamp: no lamp is drawn
   assert.equal(lampColours(converter, LAMP, [1], LAMP_FULL), null);
+});
+
+test("the_lamp_is_asked_for_again_ever_later_up_to_a_minute", () => {
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 50].map(lampRetryS), [5, 10, 20, 40, 60, 60, 60]);
+  // before any failure, or nonsense: the first delay
+  assert.equal(lampRetryS(0), 5);
+  assert.equal(lampRetryS(NaN), 5);
+});
+
+test("only_a_well_formed_answer_gives_the_lamps_channels", () => {
+  const answer = () => ({ lamp: { channels: LAMP.map((c) => ({ ...c, spectrum: [...c.spectrum] })) }, lamp_caps: [1, 1] });
+  assert.deepEqual(lampChannelsOf(answer(), 2), answer().lamp.channels);
+  // another number of channels than hello named
+  assert.equal(lampChannelsOf(answer(), 4), null);
+  const broken = [
+    (a) => delete a.lamp,
+    (a) => (a.lamp.channels = "none"),
+    (a) => (a.lamp.channels[1] = null),
+    (a) => a.lamp.channels[0].spectrum.pop(),
+    (a) => (a.lamp.channels[0].spectrum[3] = "0.5"),
+    (a) => (a.lamp.channels[0].spectrum[3] = NaN),
+    (a) => (a.lamp.channels[0].spectrum = undefined),
+    (a) => delete a.lamp.channels[1].max_umol,
+    (a) => (a.lamp.channels[1].max_umol = Infinity),
+  ];
+  for (const [i, breakIt] of broken.entries()) {
+    const a = answer();
+    breakIt(a);
+    assert.equal(lampChannelsOf(a, 2), null, `case ${i}`);
+  }
+  for (const a of [null, undefined, 3, "x", []]) assert.equal(lampChannelsOf(a, 2), null);
 });

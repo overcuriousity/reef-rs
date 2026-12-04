@@ -249,3 +249,31 @@ export function lampColours(converter, channels, levels, bandFullUmol) {
   }
   return out;
 }
+
+// The lamp's channels out of the answer to `GET /api/equipment`, or null when the answer is
+// not what the lamp's colours can be worked out from: `count` channels (as many as hello's
+// `lamp_channels`), each with a `spectrum` of one finite number per band and a finite
+// `max_umol`.
+export function lampChannelsOf(equipment, count) {
+  const channels = equipment && equipment.lamp && equipment.lamp.channels;
+  if (!Array.isArray(channels) || channels.length !== count) return null;
+  for (const c of channels) {
+    if (!c || !Number.isFinite(c.max_umol)) return null;
+    if (!Array.isArray(c.spectrum) || c.spectrum.length !== WHITE.length) return null;
+    if (!c.spectrum.every((v) => typeof v === "number" && Number.isFinite(v))) return null;
+  }
+  return channels;
+}
+
+// Seconds to wait before the lamp's channels are asked for again after the first failure
+// (LAMP_RETRY_S), doubling with each further one up to LAMP_RETRY_LONGEST_S. Source: display
+// choice; the server allows a client a few questions a second and says "try again in a
+// second", the page asks far less often than it might.
+export const LAMP_RETRY_S = 5;
+export const LAMP_RETRY_LONGEST_S = 60;
+
+// The wait after the `failures`-th failure in a row (1 for the first): 5, 10, 20, 40, 60, 60 ...
+export function lampRetryS(failures) {
+  const n = failures >= 1 ? Math.floor(failures) : 1;
+  return n > 10 ? LAMP_RETRY_LONGEST_S : Math.min(LAMP_RETRY_S * 2 ** (n - 1), LAMP_RETRY_LONGEST_S);
+}

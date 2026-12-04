@@ -98,9 +98,10 @@ const LEAST_AT_NOON: f64 = 30.0;
 const DEFAULT_VIEWPORT: &str = "1920x1080@2";
 
 /// The other windows: a small and a common laptop (the second with height left over for the
-/// lamp and the cabinet), a phone held upright, an ultrawide screen (wider than the tank) and
-/// a 4K screen.
-const VIEWPORTS: [&str; 5] = ["1280x720@1", "1366x768@1", "390x844@3", "3440x1440@1", "3840x2160@1"];
+/// lamp and the cabinet), a phone held upright, an ultrawide screen (as good as the tank's
+/// length), a 4K screen, and a laptop at a device pixel ratio that is not whole.
+const VIEWPORTS: [&str; 6] =
+    ["1280x720@1", "1366x768@1", "390x844@3", "3440x1440@1", "3840x2160@1", "1280x720@1.5"];
 
 /// One showing of the page: screenshot name, query, least mean brightness, viewport.
 type Page = (String, String, f64, &'static str);
