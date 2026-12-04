@@ -12,6 +12,11 @@
 
 **This is plan 4 of 4 for stage 1.**
 
+## Changes decided by the owner on 2026-12-04 (these override the text below)
+
+- **The twin test is dropped from stage 1.** Task 4 is not built and not run; tasks 5 and 6 leave it out. Reason: almost nothing has evolved in the reference tank (three new strains in 60 tank days at `mut_rate` 2 mutants per mol C of new biomass and about 0.14 mol C of living matter), so there is no evolved regulation to test. The report lists it under "not carried out" with these numbers. The hooks of task 1 (`split_strain`, `strain_outputs`) are built and stay; nothing uses them yet.
+- **The silica-shell defect is fixed in stage 1** (a shelled strain could take nitrogen and phosphorus that were not there). The seed diatom carries a shell, so the fix changes the rules the reference tank was run under: the run-in is rerun from seed 7 with the fixed rule and its gates are evaluated again. The experiments use the rerun tank and its logs. `worlds/reference-seed7-matured-day82.reef` was made under the old rule; it is replaced or removed once the rerun tank exists.
+
 ## Global Constraints
 
 - Findings are measured and reported whatever they turn out to be. No rule or parameter of the simulation is changed in this plan; a result that looks wrong goes into the report as it is.
