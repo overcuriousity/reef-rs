@@ -975,6 +975,45 @@ mod tests {
         assert_balanced(&rich, 1e-6);
     }
 
+    /// Organic food that covers the nitrogen and phosphorus of the growth the strain would make
+    /// without its shell, but not of the larger growth the shell allows. With no ammonia and no
+    /// phosphate in the water, the rest of that growth must wait; nothing is taken from the
+    /// empty fields.
+    #[test]
+    fn a_shelled_consumer_takes_no_nitrogen_or_phosphorus_that_is_not_there() {
+        let both = bit(AerobicHet) | bit(Shell);
+        // food nitrogen and phosphorus per carbon: 0.55 of what biomass needs, between the
+        // yield without a shell (about 0.50 here) and with one (about 0.58)
+        let e = env_with(&[
+            (Field::DomLC, 0.1),
+            (Field::DomLN, 0.1 * 0.55 * BIOMASS_N_PER_C),
+            (Field::DomLP, 0.1 * 0.55 * BIOMASS_P_PER_C),
+            (Field::O2, 0.2),
+            (Field::Si, 0.05),
+        ]);
+        let b = budget(both, Pigment::None, &expr_for(both, 1.0), 1e-6, &e, 1.0, &p());
+        assert!(b.new_c > 0.0);
+        assert!(-b.d_field[Field::Tan as usize] <= 0.0, "took ammonia: {}", -b.d_field[Field::Tan as usize]);
+        assert!(-b.d_field[Field::Po4 as usize] <= 0.0, "took phosphate: {}", -b.d_field[Field::Po4 as usize]);
+        assert!(b.d_field[Field::Opal as usize] > 0.0, "it builds its shell");
+        assert_balanced(&b, 1e-6);
+    }
+
+    /// A shelled nitrogen fixer short of everything but N2 never fixes more than its capacity.
+    #[test]
+    fn a_shelled_fixer_fixes_no_more_than_its_capacity() {
+        let all = bit(Photo) | bit(NFix) | bit(Shell);
+        let x = expr_for(all, 1.0);
+        // little N2, so that fixation, not light, limits growth
+        let e = lit(&[(Field::Dic, 2.0), (Field::N2, 1e-5), (Field::Po4, 0.01), (Field::O2, 0.2), (Field::Si, 0.05)]);
+        let r = rates(all, &pigment_absorption(Pigment::Red, &p()), &x, 1e-6, &e, &p());
+        let b = budget_from(&r, all, 1e-6, &e, 1.0, &[1.0; N_FIELDS], &p());
+        let fixed = -2.0 * b.d_field[Field::N2 as usize];
+        assert!(fixed > 0.0 && b.new_c > 0.0);
+        assert!(fixed <= r.nfix_cap, "fixed {fixed} mol N, capacity {}", r.nfix_cap);
+        assert_balanced(&b, 1e-6);
+    }
+
     #[test]
     fn no_biomass_no_budget() {
         let e = env_with(&[(Field::DomLC, 0.1), (Field::O2, 0.2)]);

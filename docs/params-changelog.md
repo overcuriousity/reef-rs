@@ -113,18 +113,26 @@ includes all maximum rates of the abilities, the cost of carrying and running an
   may be too high. The dose test on day 20 was unchanged by this: ammonia 0.6 and nitrite
   1.8 umol/L after 24 hours, nitrite 0.7 after 30 hours.
 - 2026-12-04: rule change, no new parameter (owner's decision): a strain with a silica
-  shell weighs the nitrogen and phosphorus its food and prey bring against the growth it
-  can make with the shell, no longer against the dearer growth it would make without one.
-  Reason: the shell makes building cheaper (`microbe.shell_saving`), so the same energy
-  builds more; the limits from nitrogen and phosphorus were worked out for the smaller,
-  unshelled growth, and the rest of the larger growth was taken from the water, even from
-  ammonia, nitrite, nitrate or phosphate that were not there. Matter was conserved but an
-  amount could go below zero. Only strains that carry the shell and also eat organic matter
-  or prey were affected; the seed diatoms (light and shell only) are not, and a small tank
-  run 400 steps by night and 100 by day is byte-identical before and after. The format of
-  a saved world is unchanged, so `save::VERSION` stays; tanks saved before this change
-  (among them `worlds/reference-seed7-run-in-day22.reef` and
-  `worlds/reference-seed7-matured-day82.reef`) were run under the old rule.
+  shell weighs the nitrogen and phosphorus its food and prey bring, and the nitrogen it may
+  fix, against the growth it can make with the shell, no longer against the dearer growth it
+  would make without one. Reason: the shell makes building cheaper (`microbe.shell_saving`),
+  so the same energy builds more; the limits from nitrogen and phosphorus were worked out
+  for the smaller, unshelled growth, and the rest of the larger growth was taken from the
+  water, even from ammonia, nitrite, nitrate or phosphate that were not there. Matter was
+  conserved but an amount could go below zero. Only strains that carry the shell and also
+  take organic matter, eat prey, or fix N2 were affected; a shelled fixer could also fix
+  more N2 than its capacity allows. The format of a saved world is unchanged, so
+  `save::VERSION` stays. Tanks saved before this change (among them
+  `worlds/reference-seed7-run-in-day22.reef` and
+  `worlds/reference-seed7-matured-day82.reef`) were run before it. The only shelled strain
+  alive in them was the seed diatom, a pure phototroph (no organic food, no prey, no
+  fixation): its food brings no nitrogen or phosphorus and it fixes none, so its limits
+  never depended on the growth estimate that changed, and both rules give bit-identical
+  results for it. Those tanks are therefore exactly what the new rule would have produced
+  and stay valid as references. A small tank run 400 steps by night and 100 by day is
+  byte-identical before and after.
+  Measured as well (2026-12-04, cloud Xeon): the reference tank run from day 22 to day 27
+  with the corrected rule is byte for byte the file the old rule produced (10,310,972 bytes).
 
 ## Display
 

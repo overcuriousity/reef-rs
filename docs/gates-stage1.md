@@ -148,5 +148,5 @@ These run in the normal test suite:
 - 800 steps give byte-identical worlds on 1, 3 and 4 threads; a world saved and reloaded
   half-way continues identically.
 - Every one of the 15 reactions balances carbon, nitrogen, phosphorus and oxygen, and
-  3,000 random strain budgets do too.
+  20,000 random strain budgets do too.
 - The carbonate chemistry matches PyCO2SYS on 36 reference cases.
