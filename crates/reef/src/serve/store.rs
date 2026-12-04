@@ -39,6 +39,16 @@ pub fn live_file_in(dir: &Path) -> PathBuf {
     dir.join(LIVE)
 }
 
+/// Whether the data directory `dir` holds a tank: a live file or any daily copy. Looks only;
+/// makes nothing.
+pub fn holds_tank(dir: &Path) -> bool {
+    if live_file_in(dir).exists() {
+        return true;
+    }
+    let Ok(entries) = std::fs::read_dir(dir.join("copies")) else { return false };
+    entries.flatten().any(|e| e.file_name().to_str().and_then(parse_copy_name).is_some())
+}
+
 impl Store {
     /// Opens the data directory, creating it with its `copies/` and `log/` folders.
     pub fn open(dir: &Path, keep_copies: usize) -> Result<Store, String> {

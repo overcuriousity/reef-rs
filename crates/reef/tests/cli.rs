@@ -169,7 +169,7 @@ impl Server {
             .arg("serve")
             .args(args)
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(std::fs::File::create(dir.join("server.err")).unwrap())
             .spawn()
             .expect("the program starts");
         let lines = BufReader::new(child.stdout.take().unwrap());
@@ -180,6 +180,23 @@ impl Server {
         let mut line = String::new();
         self.lines.read_line(&mut line).expect("the server prints its line");
         line.trim_end().to_string()
+    }
+
+    /// Everything the server has written on stderr so far.
+    fn stderr_text(dir: &Path) -> String {
+        std::fs::read_to_string(dir.join("server.err")).unwrap_or_default()
+    }
+
+    /// Waits at most `secs` seconds for the exit; panics if it does not come.
+    fn wait_exit(&mut self, secs: u64) -> std::process::ExitStatus {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+        loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                return status;
+            }
+            assert!(std::time::Instant::now() < until, "the server did not exit within {secs} s");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
     }
 
     fn sigterm(&self) {
@@ -205,9 +222,14 @@ fn parse_listening(line: &str) -> (String, u64) {
 
 /// The status line and body of a plain GET.
 fn get(addr: &str, path: &str) -> (String, String) {
+    get_with(addr, path, "")
+}
+
+/// A GET with extra header lines, each ending in `\r\n`.
+fn get_with(addr: &str, path: &str, headers: &str) -> (String, String) {
     let mut conn = std::net::TcpStream::connect(addr).unwrap();
     conn.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
-    write!(conn, "GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n").unwrap();
+    write!(conn, "GET {path} HTTP/1.1\r\nHost: {addr}\r\n{headers}Connection: close\r\n\r\n").unwrap();
     let mut text = String::new();
     conn.read_to_string(&mut text).unwrap();
     let (head, body) = text.split_once("\r\n\r\n").unwrap();
@@ -308,5 +330,122 @@ fn serve_refuses_a_world_of_another_format() {
     let text = stderr(&o);
     assert!(text.contains("99") && text.contains("not supported"), "{text}");
     assert!(!dir.join("data").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Puts a copy of `a.reef` into `data/copies` as the copy of day 0, with no live file.
+fn copy_only_data_dir(dir: &Path) {
+    std::fs::create_dir_all(dir.join("data/copies")).unwrap();
+    std::fs::copy(dir.join("a.reef"), dir.join("data/copies/day-000000.reef")).unwrap();
+}
+
+#[test]
+fn serve_recovers_from_copies_when_the_live_file_is_gone() {
+    let dir = temp_dir("serve-recover");
+    small_world(&dir);
+    copy_only_data_dir(&dir);
+    let mut server = Server::start(&dir, &["--data", "data", "--listen", "127.0.0.1:0"]);
+    parse_listening(&server.listening_line());
+    let err = Server::stderr_text(&dir);
+    assert!(err.contains("loaded the copy of day 0"), "{err}");
+    server.sigterm();
+    assert!(server.wait_exit(30).success());
+    assert!(dir.join("data/world.reef").exists(), "the exit save makes the live file again");
+    let log: String = std::fs::read_dir(dir.join("data/log"))
+        .unwrap()
+        .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+        .collect();
+    assert!(log.contains("loaded the copy of day 0"), "the log keeps the fall back: {log}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn serve_refuses_a_world_over_copies() {
+    let dir = temp_dir("serve-over-copies");
+    small_world(&dir);
+    copy_only_data_dir(&dir);
+    let o = reef(&dir, &["serve", "--data", "data", "--world", "a.reef", "--listen", "127.0.0.1:0"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("already holds a tank"), "{}", stderr(&o));
+    assert!(!dir.join("data/world.reef").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn serve_stops_with_a_viewer_connected() {
+    let dir = temp_dir("serve-viewer");
+    small_world(&dir);
+    let mut server = Server::start(&dir, &["--data", "data", "--world", "a.reef", "--listen", "127.0.0.1:0"]);
+    let (addr, _) = parse_listening(&server.listening_line());
+    let mut viewer = std::net::TcpStream::connect(&addr).unwrap();
+    viewer.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+    write!(
+        viewer,
+        "GET /stream HTTP/1.1\r\nHost: {addr}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\
+         Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+    )
+    .unwrap();
+    let mut head = [0u8; 12];
+    viewer.read_exact(&mut head).unwrap();
+    assert!(String::from_utf8_lossy(&head).contains("101"), "{}", String::from_utf8_lossy(&head));
+    server.sigterm();
+    let status = server.wait_exit(15);
+    assert_eq!(status.code(), Some(0));
+    reef_core::load(&dir.join("data/world.reef")).expect("the saved world loads");
+    drop(viewer);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_second_signal_does_not_spoil_the_save() {
+    let dir = temp_dir("serve-two-signals");
+    small_world(&dir);
+    let mut server = Server::start(&dir, &["--data", "data", "--world", "a.reef", "--listen", "127.0.0.1:0"]);
+    let (_, start_step) = parse_listening(&server.listening_line());
+    server.sigterm();
+    server.sigterm();
+    assert_eq!(server.wait_exit(30).code(), Some(0));
+    let saved = reef_core::load(&dir.join("data/world.reef")).expect("the saved world loads");
+    assert!(saved.step >= start_step);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn serve_with_a_key_file_says_controls_on() {
+    let dir = temp_dir("serve-key");
+    small_world(&dir);
+    std::fs::write(dir.join("key"), "a-key-that-is-long-enough-1234\n").unwrap();
+    let mut server =
+        Server::start(&dir, &["--data", "data", "--world", "a.reef", "--listen", "127.0.0.1:0", "--key-file", "key"]);
+    let line = server.listening_line();
+    assert!(line.ends_with("controls on"), "{line}");
+    assert!(!line.contains("a-key-that"), "the key is never printed");
+    server.sigterm();
+    assert!(server.wait_exit(30).success());
+    assert!(!Server::stderr_text(&dir).contains("a-key-that"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn serve_behind_a_proxy_counts_forwarded_clients() {
+    let dir = temp_dir("serve-proxy");
+    small_world(&dir);
+    let mut server = Server::start(
+        &dir,
+        &["--data", "data", "--world", "a.reef", "--listen", "127.0.0.1:0", "--behind-proxy"],
+    );
+    let (addr, _) = parse_listening(&server.listening_line());
+    let ask = |client: &str| {
+        let header = format!("X-Forwarded-For: spoofed, {client}\r\n");
+        get_with(&addr, "/api/cell?x=0&y=0", &header).0
+    };
+    // four questions a second are allowed; the fifth of one client is refused, the other is not
+    let first: Vec<String> = (0..5).map(|_| ask("203.0.113.1")).collect();
+    let second = ask("203.0.113.2");
+    assert!(first[..4].iter().all(|s| s.contains("200")), "{first:?}");
+    assert!(first[4].contains("429"), "{first:?}");
+    assert!(second.contains("200"), "{second}");
+    server.sigterm();
+    assert!(server.wait_exit(30).success());
     std::fs::remove_dir_all(dir).unwrap();
 }
