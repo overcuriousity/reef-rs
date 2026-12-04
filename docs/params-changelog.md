@@ -202,6 +202,17 @@ includes all maximum rates of the abilities, the cost of carrying and running an
     run 400 steps by night and 100 by day is no longer byte-identical (the pinned checksums
     were replaced).
 
+- 2026-12-04, accepted consequence of the insides' minute (found in review, by reading and
+  estimate, not measured): where the "at most half of anything per step" rule binds, an
+  oxygen-limited inside under a dense film, oxygen is now halved once a minute after six refills
+  by diffusion instead of every 10 s. The oxygen such an inside holds rises from about 1.6e-4 to
+  about 9e-4 mol/m³ (still under 1% of saturation); the oxygen it uses per day is unchanged
+  (supply-limited). Nitrate breathing there is held back a little more by oxygen (the block
+  falls from about 0.97 to about 0.84, so up to about 13% less than under the 10 s rule). Saves
+  at day boundaries fall right after an insides step, the low point of the minute's sawtooth
+  (about 0.25% of saturation in amplitude). Accepted by the controller before the stage 1
+  runs; the runs recorded in `docs/gates-stage1.md` for plan 5 are all made with it.
+
 ## Display
 
 Values in `crates/reef/client/js/palette.js` that turn the simulated light into screen colour.
