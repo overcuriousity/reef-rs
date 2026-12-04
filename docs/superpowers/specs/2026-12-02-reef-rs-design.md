@@ -390,6 +390,26 @@ Shared:
   times the surface's colour, converted to screen colour. Glowing coral pigments
   absorb blue and re-emit green or red. Sprites are drawn as they look in even
   white light and are lit by the simulation.
+- **How the light becomes a picture (decided by the owner on 2026-12-04).**
+  - The eye adapts to the lamp: colours are shifted part of the way towards
+    neutral (a fixed degree), so a tank under blue-heavy lamps keeps a strong
+    blue cast without everything being one violet. Exposure is fixed and set
+    for lit sand, the brightest surface; there is no automatic exposure, so
+    night is dark.
+  - The back of the tank is seen behind everything, also through holes and
+    caves in the rock, lit by the unshadowed light of its depth.
+  - The sand bed against the glass is in front of the rock and is lit like the
+    rock's front faces, evenly along the tank. This is for the picture only:
+    the simulation gives sand without water beside it no light.
+  - Bare rock carries a fixed texture per tank (blotches and pits). The
+    simulation holds one rock material; the texture is a display choice.
+  - These display rules and their constants are listed in
+    `docs/params-changelog.md` under "Display".
+- **Quick readings on the tank (decided by the owner on 2026-12-04).**
+  Temperature, pH, ammonia, nitrite and nitrate appear as small text over the
+  tank when the pointer moves, and fade with the menu. The cabinet below the
+  tank carries no figures; at the common screen heights it is not visible, and
+  that is wanted.
 - **Microbe films are visible without the lens.** Dense light-using strains tint
   rock and sand with their pigment. A new tank should pass through the brown,
   red and green phases real tanks have. **(author's call)**
@@ -434,6 +454,18 @@ without animals; feeding adds organic matter. Publicly viewable as a bare tank
 that is cycling.
 
 Stage 1 details **(author's calls)**:
+
+- **Rock insides step once a minute (2026-12-04).** Their metabolism runs every
+  sixth step with a step of 60 s; surfaces, sand, water and all transport run
+  every 10 s. Introduced because the worst-case speed gate failed after the
+  rock got its inside; an inside exchanges with its surface over hours.
+- **A tank can be carried to new rules.** Although worlds are disposable until
+  the first full release, `reef migrate` upgrades a saved tank to the current
+  file format and rules; the matured stage 1 tank was carried over this way
+  when the rock model changed (owner's decision, 2026-12-04).
+- **Tests.** Normal tests are unit tests and take about a minute; anything that
+  simulates tank days is run on demand, once, when a stage is complete
+  (`CLAUDE.md`).
 
 - **The public tank is shown after its run-in (owner's decision).** The warm-up
   program takes a new tank through the run-in; visitors first see a tank whose
@@ -490,6 +522,21 @@ builds only the rock's surface and inside; stage 2's design round decides about
 more layers, how the tank's depth is divided between them (in stage 1 the rock
 still stands for the whole column), flow in the front and back layers, and
 movement in depth.
+
+Also for stage 2's design round, from stage 1 (noted on 2026-12-04):
+
+- **Light in caves.** In stage 1 water enclosed by rock in the slice gets no
+  light in the simulation, although the rock's front faces around it do. The
+  view shows the back of the tank through such holes; the simulation's light
+  there is decided together with the layers.
+- **Depth in the picture.** With layers the view should show depth (what is in
+  front of what, shading by layer). Stage 1 draws one flat slice.
+- **Cell size.** Stage 1 uses 3 mm cells throughout. A comparison run with
+  6 mm cells (four cells merged, the same physical tank) is part of the stage 1
+  report; whether the cell size becomes a setting of a tank, or coarser cells
+  are used for early phases, is decided from its numbers.
+- **Coral fluorescence** (section 10) needs the pigments' absorption and
+  emission bands; the stage 1 converter handles reflected light only.
 
 Added by the owner on 2026-12-04: the moonlight follows a **lunar cycle**. Its
 level rises and falls with the real moon's phase for the tank's date (a synodic
