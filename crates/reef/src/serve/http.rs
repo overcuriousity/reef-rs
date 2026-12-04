@@ -11,11 +11,22 @@
 //! passes, a wrong or missing one is 429 while the throttle is closed and otherwise counted
 //! and 401 (see `auth`). A body of no stated length is cut off at `MAX_BODY` while it is read
 //! (413).
+//!
+//! The public questions (`/api/cell`, `/api/strain/{id}`, `/api/history`) need no key. Each
+//! client may ask `QUESTIONS_PER_S` a second. A client is its peer address, an IPv6 one by its
+//! /64. Behind a reverse proxy every peer is the proxy, so with `behind_proxy` the client is
+//! the last entry of `X-Forwarded-For`: the entry the fronting proxy appended itself. Earlier
+//! entries are whatever the client sent and could be forged to buy a new budget with every
+//! request, so they are ignored. A missing or unparsable header falls back to the peer. Set
+//! `behind_proxy` only when the server is reachable through the proxy alone: otherwise anyone
+//! could name their own address in the header. Questions waiting for the simulation are capped
+//! at `MAX_ASKING` and history reads at `MAX_READING`, so that questions leave room in the
+//! simulation's request queue for the key holder's commands.
 
 use std::collections::{HashMap, VecDeque};
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -57,6 +68,10 @@ const BUSY_RETRY_AFTER_S: &str = "1";
 pub const QUESTIONS_PER_S: usize = 4;
 /// Client addresses the limit remembers at once.
 const MAX_CLIENTS: usize = 10_000;
+/// Questions of the simulation in flight at once, server-wide: half its request queue.
+pub const MAX_ASKING: usize = 32;
+/// History reads at once, server-wide.
+pub const MAX_READING: usize = 4;
 const CONTROLS_OFF: &str = "controls are disabled: no access key is set";
 const WRONG_KEY: &str = "the right access key is needed";
 
@@ -88,6 +103,11 @@ pub struct AppState {
     pub throttle: Arc<Throttle>,
     /// The per-client limit on the public questions.
     pub questions: Arc<QuestionLimit>,
+    /// Whether the clients of the questions are named by `X-Forwarded-For`; see the module's notes.
+    pub behind_proxy: bool,
+    /// Questions waiting for the simulation's reply, and history reads under way.
+    pub asking: Gate,
+    pub reading: Gate,
 }
 
 impl AppState {
@@ -101,7 +121,8 @@ impl AppState {
         key: Option<Key>,
         clock: Arc<dyn WallClock + Sync>,
         opts: StreamOptions,
-        questions_per_s: usize,
+        questions: QuestionLimit,
+        behind_proxy: bool,
     ) -> AppState {
         let stream = Stream::start(sim.frames(), opts);
         let store_log_dir = store.log_dir();
@@ -114,7 +135,10 @@ impl AppState {
             stream,
             key,
             throttle: Arc::new(Throttle::new(clock)),
-            questions: Arc::new(QuestionLimit::new(questions_per_s, MAX_CLIENTS)),
+            questions: Arc::new(questions),
+            behind_proxy,
+            asking: Gate::new(MAX_ASKING),
+            reading: Gate::new(MAX_READING),
         }
     }
 }
@@ -416,25 +440,31 @@ fn parse<T: for<'de> Deserialize<'de>>(body: &Bytes) -> Result<T, Response> {
 
 /// Asks the simulation and answers with `ok` and its reply, or with the status for the error.
 /// `failed` is the status for `ReplyError::Failed`.
-async fn ask(app: &AppState, request: Request, ok: StatusCode, failed: StatusCode) -> Response {
+/// `bad` is the status for `ReplyError::BadRequest`.
+async fn ask(app: &AppState, request: Request, ok: StatusCode, failed: StatusCode, bad: StatusCode) -> Response {
     let Ok(reply) = app.sim.ask(request).await else {
         return error(StatusCode::INTERNAL_SERVER_ERROR, "the simulation has stopped");
     };
     match reply {
         Ok(value) => (ok, axum::Json(value)).into_response(),
-        Err(e) => reply_error(&e, failed),
+        Err(e) => reply_error(&e, failed, bad),
     }
 }
 
-fn reply_error(e: &ReplyError, failed: StatusCode) -> Response {
+/// 503, asking to try again in a second.
+fn busy() -> Response {
+    let mut r = error(StatusCode::SERVICE_UNAVAILABLE, "the simulation is busy; try again");
+    r.headers_mut().insert(header::RETRY_AFTER, header::HeaderValue::from_static(BUSY_RETRY_AFTER_S));
+    r
+}
+
+/// `failed` and `bad` are the statuses for `ReplyError::Failed` and `BadRequest`: a command the
+/// tank refuses is 422 (`bad`), a question that makes no sense is 400.
+fn reply_error(e: &ReplyError, failed: StatusCode, bad: StatusCode) -> Response {
     let status = match e {
-        ReplyError::Busy => {
-            let mut r = error(StatusCode::SERVICE_UNAVAILABLE, "the simulation is busy; try again");
-            r.headers_mut().insert(header::RETRY_AFTER, header::HeaderValue::from_static(BUSY_RETRY_AFTER_S));
-            return r;
-        }
+        ReplyError::Busy => return busy(),
         ReplyError::NotFound(_) => StatusCode::NOT_FOUND,
-        ReplyError::BadRequest(_) => StatusCode::UNPROCESSABLE_ENTITY,
+        ReplyError::BadRequest(_) => bad,
         ReplyError::Conflict(_) => StatusCode::CONFLICT,
         ReplyError::Failed(_) => failed,
     };
@@ -447,7 +477,7 @@ async fn command(State(app): State<AppState>, body: Bytes) -> Response {
         Ok(cmd) => cmd,
         Err(r) => return r,
     };
-    ask(&app, Request::Command(cmd), StatusCode::OK, StatusCode::INTERNAL_SERVER_ERROR).await
+    ask(&app, Request::Command(cmd), StatusCode::OK, StatusCode::INTERNAL_SERVER_ERROR, StatusCode::UNPROCESSABLE_ENTITY).await
 }
 
 #[derive(Deserialize)]
@@ -466,7 +496,7 @@ async fn fast_forward(State(app): State<AppState>, body: Bytes) -> Response {
         let why = format!("days must be between 1 and {MAX_FAST_FORWARD_DAYS}");
         return error(StatusCode::UNPROCESSABLE_ENTITY, &why);
     };
-    ask(&app, Request::FastForward { days }, StatusCode::ACCEPTED, StatusCode::INTERNAL_SERVER_ERROR).await
+    ask(&app, Request::FastForward { days }, StatusCode::ACCEPTED, StatusCode::INTERNAL_SERVER_ERROR, StatusCode::UNPROCESSABLE_ENTITY).await
 }
 
 #[derive(Deserialize)]
@@ -483,7 +513,7 @@ async fn rollback(State(app): State<AppState>, body: Bytes) -> Response {
     };
     // The simulation reports a copy it cannot load as `Failed`; to the key holder that is a
     // reason not to roll back, not a fault of the server.
-    ask(&app, Request::Rollback { day }, StatusCode::OK, StatusCode::UNPROCESSABLE_ENTITY).await
+    ask(&app, Request::Rollback { day }, StatusCode::OK, StatusCode::UNPROCESSABLE_ENTITY, StatusCode::UNPROCESSABLE_ENTITY).await
 }
 
 /// `GET /api/copies`: `[{"day": n, "bytes": n}]`, oldest first, read off the runtime's threads.
@@ -498,38 +528,101 @@ async fn copies(State(app): State<AppState>) -> Response {
     }
 }
 
-/// Each client address may ask `per_s` questions in any second. Addresses are remembered only
-/// while they have asked within the last second, and at most `max_clients` at a time; a new
-/// address finding the table full of live ones is refused, so the table never outgrows its cap.
+/// Where the limiter reads the time: the monotonic clock, or a test's own.
+type Now = Arc<dyn Fn() -> Instant + Send + Sync>;
+
+/// A monotonic clock that moves only when told to, for tests of the limit.
+#[derive(Debug)]
+pub struct ManualInstants {
+    base: Instant,
+    advanced_ms: AtomicU64,
+}
+
+impl ManualInstants {
+    pub fn new() -> ManualInstants {
+        ManualInstants { base: Instant::now(), advanced_ms: AtomicU64::new(0) }
+    }
+
+    pub fn now(&self) -> Instant {
+        self.base + Duration::from_millis(self.advanced_ms.load(Ordering::SeqCst))
+    }
+
+    pub fn advance(&self, by: Duration) {
+        self.advanced_ms.fetch_add(by.as_millis() as u64, Ordering::SeqCst);
+    }
+}
+
+impl Default for ManualInstants {
+    fn default() -> ManualInstants {
+        ManualInstants::new()
+    }
+}
+
+/// Each client may ask `per_s` questions in any second. Clients are remembered only while they
+/// have asked within the last second, and at most `max_clients` at a time; a new client finding
+/// the table full of live ones is refused, so the table never outgrows its cap. A full table is
+/// swept for stale entries at most once a second, so that refused requests stay cheap.
 pub struct QuestionLimit {
     per_s: usize,
     max_clients: usize,
-    /// For each address, when it asked within the last second, oldest first.
-    asked: Mutex<HashMap<IpAddr, VecDeque<Instant>>>,
+    now: Now,
+    table: Mutex<Table>,
+}
+
+#[derive(Default)]
+struct Table {
+    /// For each client, when it asked within the last second, oldest first.
+    asked: HashMap<IpAddr, VecDeque<Instant>>,
+    last_sweep: Option<Instant>,
+    sweeps: usize,
 }
 
 const WINDOW: Duration = Duration::from_secs(1);
 
+/// The client an address stands for: an IPv6 address is its /64, which one subscriber holds
+/// whole and can take any address of.
+fn client_of(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V4(_) => ip,
+        IpAddr::V6(v6) => {
+            let net = u128::from(v6) & (u128::MAX << 64);
+            IpAddr::V6(Ipv6Addr::from(net))
+        }
+    }
+}
+
 impl QuestionLimit {
     pub fn new(per_s: usize, max_clients: usize) -> QuestionLimit {
-        QuestionLimit { per_s, max_clients, asked: Mutex::new(HashMap::new()) }
+        QuestionLimit::with_clock(per_s, max_clients, Arc::new(Instant::now))
     }
 
-    /// Whether `ip` may ask now; counts the question when it may.
+    pub fn with_clock(per_s: usize, max_clients: usize, now: Now) -> QuestionLimit {
+        QuestionLimit { per_s, max_clients, now, table: Mutex::new(Table::default()) }
+    }
+
+    /// With the table's size as `MAX_CLIENTS` and the clock `clock`.
+    pub fn with_manual_clock(per_s: usize, clock: Arc<ManualInstants>) -> QuestionLimit {
+        QuestionLimit::with_clock(per_s, MAX_CLIENTS, Arc::new(move || clock.now()))
+    }
+
+    /// Whether the client at `ip` may ask now; counts the question when it may.
     pub fn allow(&self, ip: IpAddr) -> bool {
-        self.allow_at(ip, Instant::now())
-    }
-
-    fn allow_at(&self, ip: IpAddr, now: Instant) -> bool {
+        let now = (self.now)();
+        let ip = client_of(ip);
         let fresh = |t: &Instant| now.saturating_duration_since(*t) < WINDOW;
-        let mut asked = self.asked.lock().expect("nothing panics holding the lock");
-        if !asked.contains_key(&ip) && asked.len() >= self.max_clients {
-            asked.retain(|_, times| times.back().is_some_and(fresh));
-            if asked.len() >= self.max_clients {
+        let mut table = self.table.lock().expect("nothing panics holding the lock");
+        if !table.asked.contains_key(&ip) && table.asked.len() >= self.max_clients {
+            let due = table.last_sweep.is_none_or(|t| now.saturating_duration_since(t) >= WINDOW);
+            if due {
+                table.asked.retain(|_, times| times.back().is_some_and(fresh));
+                table.last_sweep = Some(now);
+                table.sweeps += 1;
+            }
+            if table.asked.len() >= self.max_clients {
                 return false;
             }
         }
-        let times = asked.entry(ip).or_default();
+        let times = table.asked.entry(ip).or_default();
         while times.front().is_some_and(|t| !fresh(t)) {
             times.pop_front();
         }
@@ -541,6 +634,61 @@ impl QuestionLimit {
     }
 }
 
+/// The client of a question: the peer, or behind a proxy the last `X-Forwarded-For` entry.
+fn client_ip(peer: IpAddr, headers: &HeaderMap, behind_proxy: bool) -> IpAddr {
+    if !behind_proxy {
+        return peer;
+    }
+    headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .next_back()
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.rsplit(',').next())
+        .and_then(|last| last.trim().parse().ok())
+        .unwrap_or(peer)
+}
+
+/// A count of things in flight, capped. `enter` gives a permit that gives its place back when
+/// dropped, however the work ends.
+#[derive(Clone)]
+pub struct Gate {
+    inner: Arc<GateInner>,
+}
+
+struct GateInner {
+    n: AtomicUsize,
+    max: usize,
+}
+
+/// One place in a `Gate`.
+pub struct Permit(Arc<GateInner>);
+
+impl Gate {
+    pub fn new(max: usize) -> Gate {
+        Gate { inner: Arc::new(GateInner { n: AtomicUsize::new(0), max }) }
+    }
+
+    /// A place, if fewer than the maximum are taken.
+    pub fn enter(&self) -> Option<Permit> {
+        self.inner
+            .n
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < self.inner.max).then_some(n + 1))
+            .ok()
+            .map(|_| Permit(self.inner.clone()))
+    }
+
+    pub fn in_flight(&self) -> usize {
+        self.inner.n.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for Permit {
+    fn drop(&mut self) {
+        self.0.n.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// 429 for a client that has asked too many questions in the last second.
 async fn limit_questions(
     State(app): State<AppState>,
@@ -548,7 +696,7 @@ async fn limit_questions(
     req: HttpRequest,
     next: Next,
 ) -> Response {
-    if !app.questions.allow(peer.ip()) {
+    if !app.questions.allow(client_ip(peer.ip(), req.headers(), app.behind_proxy)) {
         let mut r = error(StatusCode::TOO_MANY_REQUESTS, "too many questions; try again in a second");
         r.headers_mut().insert(header::RETRY_AFTER, header::HeaderValue::from_static("1"));
         return r;
@@ -579,8 +727,14 @@ async fn strain(State(app): State<AppState>, id: Result<Path<u32>, PathRejection
     }
 }
 
+/// The simulation's answer to a question, if it has room for it: at most `MAX_ASKING` wait at
+/// once, so that the queue keeps room for commands. A question the tank finds meaningless
+/// (`BadRequest`) is 400; today only history can be one, and that does not come this way.
 async fn inspect_reply(app: &AppState, q: Question) -> Response {
-    ask(app, Request::Inspect(q), StatusCode::OK, StatusCode::INTERNAL_SERVER_ERROR).await
+    let Some(_place) = app.asking.enter() else {
+        return busy();
+    };
+    ask(app, Request::Inspect(q), StatusCode::OK, StatusCode::INTERNAL_SERVER_ERROR, StatusCode::BAD_REQUEST).await
 }
 
 #[derive(Deserialize)]
@@ -597,8 +751,16 @@ async fn history(State(app): State<AppState>, query: Result<Query<HistoryQuery>,
         Ok(q) => q,
         Err(e) => return error(StatusCode::BAD_REQUEST, &e.to_string()),
     };
+    let Some(place) = app.reading.enter() else {
+        return busy();
+    };
     let dir = app.store_log_dir.clone();
-    let read = tokio::task::spawn_blocking(move || inspect::history(&dir, &field, from_day, to_day)).await;
+    // the place is given back when the read ends
+    let read = tokio::task::spawn_blocking(move || {
+        let _place = place;
+        inspect::history(&dir, &field, from_day, to_day)
+    })
+    .await;
     match read {
         Ok(Ok(value)) => axum::Json(value).into_response(),
         Ok(Err(InspectError::NotFound(m))) => error(StatusCode::NOT_FOUND, &m),
@@ -812,7 +974,7 @@ mod tests {
 
     #[test]
     fn replies_map_to_statuses() {
-        let busy = reply_error(&ReplyError::Busy, StatusCode::INTERNAL_SERVER_ERROR);
+        let busy = reply_error(&ReplyError::Busy, StatusCode::INTERNAL_SERVER_ERROR, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(busy.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(busy.headers()[header::RETRY_AFTER], BUSY_RETRY_AFTER_S);
         let m = || "why".to_string();
@@ -823,9 +985,16 @@ mod tests {
             (ReplyError::Failed(m()), StatusCode::INTERNAL_SERVER_ERROR),
         ];
         for (e, status) in cases {
-            assert_eq!(reply_error(&e, StatusCode::INTERNAL_SERVER_ERROR).status(), status, "{e:?}");
+            assert_eq!(
+                reply_error(&e, StatusCode::INTERNAL_SERVER_ERROR, StatusCode::UNPROCESSABLE_ENTITY).status(),
+                status,
+                "{e:?}"
+            );
         }
-        let failed = reply_error(&ReplyError::Failed(m()), StatusCode::UNPROCESSABLE_ENTITY);
+        let failed = reply_error(&ReplyError::Failed(m()), StatusCode::UNPROCESSABLE_ENTITY, StatusCode::UNPROCESSABLE_ENTITY);
+        // on the question routes a meaningless question is 400
+        let bad = reply_error(&ReplyError::BadRequest(m()), StatusCode::INTERNAL_SERVER_ERROR, StatusCode::BAD_REQUEST);
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
         assert_eq!(failed.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 
@@ -847,25 +1016,88 @@ mod tests {
         assert_eq!(presented(&HeaderMap::new()), None);
     }
 
+    fn limit(per_s: usize, max: usize) -> (QuestionLimit, Arc<ManualInstants>) {
+        let clock = Arc::new(ManualInstants::new());
+        let c = clock.clone();
+        (QuestionLimit::with_clock(per_s, max, Arc::new(move || c.now())), clock)
+    }
+
     #[test]
     fn a_client_may_ask_four_a_second_and_the_table_stays_bounded() {
         let ip = |n: u8| IpAddr::from([10, 0, 0, n]);
-        let limit = QuestionLimit::new(4, 3);
-        let t0 = Instant::now();
+        let (limit, clock) = limit(4, 3);
         for _ in 0..4 {
-            assert!(limit.allow_at(ip(1), t0));
+            assert!(limit.allow(ip(1)));
         }
-        assert!(!limit.allow_at(ip(1), t0));
-        assert!(limit.allow_at(ip(2), t0));
+        assert!(!limit.allow(ip(1)));
+        assert!(limit.allow(ip(2)));
         // others are not held back by the first
-        assert!(limit.allow_at(ip(3), t0));
+        assert!(limit.allow(ip(3)));
         // full of live addresses: a new one is refused
-        assert!(!limit.allow_at(ip(4), t0));
+        assert!(!limit.allow(ip(4)));
         // a second later, the old are dropped and the first may ask again
-        let t1 = t0 + Duration::from_millis(1100);
-        assert!(limit.allow_at(ip(4), t1));
-        assert!(limit.allow_at(ip(1), t1));
-        assert!(limit.asked.lock().unwrap().len() <= 3);
+        clock.advance(Duration::from_millis(1100));
+        assert!(limit.allow(ip(4)));
+        assert!(limit.allow(ip(1)));
+        assert!(limit.table.lock().unwrap().asked.len() <= 3);
+    }
+
+    #[test]
+    fn a_full_table_is_swept_at_most_once_a_second() {
+        let ip = |n: u8| IpAddr::from([10, 0, 0, n]);
+        let (limit, clock) = limit(4, 2);
+        assert!(limit.allow(ip(1)) && limit.allow(ip(2)));
+        for n in 3..50 {
+            assert!(!limit.allow(ip(n)));
+            clock.advance(Duration::from_millis(10));
+        }
+        // refused requests over 470 ms swept once, at the first
+        assert_eq!(limit.table.lock().unwrap().sweeps, 1);
+        clock.advance(Duration::from_secs(1));
+        assert!(limit.allow(ip(60)));
+        assert_eq!(limit.table.lock().unwrap().sweeps, 2);
+    }
+
+    #[test]
+    fn an_ipv6_client_is_its_sixty_four() {
+        let a: IpAddr = "2001:db8:1:2::1".parse().unwrap();
+        let same_net: IpAddr = "2001:db8:1:2:aaaa:bbbb:cccc:dddd".parse().unwrap();
+        let other_net: IpAddr = "2001:db8:1:3::1".parse().unwrap();
+        let (limit, _) = limit(1, 10);
+        assert!(limit.allow(a));
+        assert!(!limit.allow(same_net));
+        assert!(limit.allow(other_net));
+        assert_eq!(client_of("192.0.2.7".parse().unwrap()), "192.0.2.7".parse::<IpAddr>().unwrap());
+    }
+
+    #[test]
+    fn behind_a_proxy_the_last_forwarded_entry_is_the_client() {
+        let peer: IpAddr = "127.0.0.1".parse().unwrap();
+        let with = |v: &str| {
+            let mut h = HeaderMap::new();
+            h.insert("x-forwarded-for", v.parse().unwrap());
+            h
+        };
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        assert_eq!(client_ip(peer, &with("1.2.3.4, 5.6.7.8"), true), ip("5.6.7.8"));
+        assert_eq!(client_ip(peer, &with("5.6.7.8"), true), ip("5.6.7.8"));
+        assert_eq!(client_ip(peer, &with("1.2.3.4, 5.6.7.8"), false), peer);
+        assert_eq!(client_ip(peer, &HeaderMap::new(), true), peer);
+        assert_eq!(client_ip(peer, &with("1.2.3.4, nonsense"), true), peer);
+    }
+
+    #[test]
+    fn a_gate_caps_what_is_in_flight_and_gives_places_back() {
+        let gate = Gate::new(2);
+        let a = gate.enter().unwrap();
+        let _b = gate.enter().unwrap();
+        assert!(gate.enter().is_none());
+        assert_eq!(gate.in_flight(), 2);
+        drop(a);
+        assert_eq!(gate.in_flight(), 1);
+        assert!(gate.enter().is_some());
+        // the caps leave half the simulation's queue to commands
+        assert!(MAX_ASKING * 2 <= 64);
     }
 
     #[tokio::test]

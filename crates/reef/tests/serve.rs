@@ -713,6 +713,21 @@ async fn a_strain_is_answered_and_an_unknown_one_is_404() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_extinct_strain_is_404() {
+    // a strain that lived, and is removed from the registry as the tank does when it dies out
+    let mut world = small_world();
+    let gone = world.reg.strains.remove(0).id;
+    let living = world.reg.strains[0].id;
+    let server = start_for_test(world, TestOptions::default()).await;
+    assert_eq!(get(&server, &format!("/api/strain/{living}")).await.0, 200);
+    let (status, body) = get(&server, &format!("/api/strain/{gone}")).await;
+    assert_eq!(status, 404, "{body}");
+    // and one that never was
+    assert_eq!(get(&server, "/api/strain/999999").await.0, 404);
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn history_is_answered_from_the_log() {
     let server = start(TestOptions::default()).await;
     server.clock.advance(10 * 20);
@@ -757,9 +772,60 @@ async fn questions_are_limited_per_client() {
     assert!(r.headers().contains_key("retry-after"));
     // the page and the state are not questions
     assert_eq!(reqwest::get(format!("http://{}/api/state", server.addr)).await.unwrap().status(), 200);
-    tokio::time::sleep(Duration::from_millis(1100)).await;
-    let (status, _) = get(&server, "/api/cell?x=0&y=0").await;
-    assert_eq!(status, 200);
+    server.question_clock.advance(Duration::from_millis(999));
+    assert_eq!(get(&server, "/api/cell?x=0&y=0").await.0, 429);
+    server.question_clock.advance(Duration::from_millis(1));
+    for _ in 0..4 {
+        assert_eq!(get(&server, "/api/cell?x=0&y=0").await.0, 200);
+    }
+    assert_eq!(get(&server, "/api/cell?x=0&y=0").await.0, 429);
+    server.shutdown().await;
+}
+
+/// The status of a question from a client that names itself `forwarded` to a proxy.
+async fn forwarded(server: &TestServer, forwarded: &str) -> u16 {
+    reqwest::Client::new()
+        .get(format!("http://{}/api/cell?x=0&y=0", server.addr))
+        .header("x-forwarded-for", forwarded)
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .as_u16()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn behind_a_proxy_each_forwarded_client_has_its_own_budget() {
+    let server = start(TestOptions { behind_proxy: true, ..TestOptions::default() }).await;
+    for who in ["198.51.100.1", "198.51.100.2"] {
+        for _ in 0..4 {
+            assert_eq!(forwarded(&server, who).await, 200, "{who}");
+        }
+        assert_eq!(forwarded(&server, who).await, 429, "{who}");
+    }
+    // no header: the peer, which has not asked yet
+    assert_eq!(get(&server, "/api/cell?x=0&y=0").await.0, 200);
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_forged_forwarded_address_does_not_buy_a_new_budget() {
+    let server = start(TestOptions { behind_proxy: true, ..TestOptions::default() }).await;
+    // the client sends a different forged address each time; the proxy appends the real one
+    for i in 0..4 {
+        assert_eq!(forwarded(&server, &format!("1.2.3.{i}, 203.0.113.9")).await, 200);
+    }
+    assert_eq!(forwarded(&server, "1.2.3.99, 203.0.113.9").await, 429);
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn without_the_option_the_header_is_ignored() {
+    let server = start(TestOptions::default()).await;
+    for i in 0..4 {
+        assert_eq!(forwarded(&server, &format!("198.51.100.{i}")).await, 200);
+    }
+    assert_eq!(forwarded(&server, "198.51.100.200").await, 429);
     server.shutdown().await;
 }
 
@@ -791,6 +857,14 @@ async fn inspecting_does_not_change_the_tank() {
         let (status, body) = get(&server, &path).await;
         assert_eq!(status, 200, "{path}: {body}");
     }
+    // the same before and after ten steps of tank time, so the questions left nothing behind
+    let (before, twin_before) = (tank_step(&server), tank_step(&twin));
+    assert_eq!(before, twin_before);
+    server.clock.advance(100);
+    twin.clock.advance(100);
+    wait_for_step(&server, before + 10).await;
+    wait_for_step(&twin, before + 10).await;
     let (a, b) = (server.shutdown_and_load().await, twin.shutdown_and_load().await);
+    assert_eq!(a.step, before + 10);
     assert!(a.to_bytes() == b.to_bytes(), "the tank changed");
 }

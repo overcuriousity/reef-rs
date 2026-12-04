@@ -41,6 +41,8 @@ pub struct TestOptions {
     pub save_every_s: u32,
     /// Questions each client address may ask per second of the public inspector routes.
     pub questions_per_s: usize,
+    /// Name clients by `X-Forwarded-For`, as behind the reverse proxy.
+    pub behind_proxy: bool,
 }
 
 impl Default for TestOptions {
@@ -54,6 +56,7 @@ impl Default for TestOptions {
             key: None,
             save_every_s: 600,
             questions_per_s: http::QUESTIONS_PER_S,
+            behind_proxy: false,
         }
     }
 }
@@ -65,6 +68,8 @@ pub struct TestServer {
     pub data_dir: PathBuf,
     pub clock: TestClock,
     pub sim: Arc<SimHandle>,
+    /// The time of the limit on questions; moves only when told to.
+    pub question_clock: Arc<http::ManualInstants>,
     app: AppState,
     stop: oneshot::Sender<()>,
     web: JoinHandle<()>,
@@ -171,6 +176,7 @@ pub async fn start_for_test(world: World, opts: TestOptions) -> TestServer {
     let answered = sim.ask(Request::Inspect(Question::Cell { x: 0, y: 0 })).await;
     assert!(matches!(answered, Ok(Ok(_))), "the simulation answers: {answered:?}");
     let stream = StreamOptions { broadcast_capacity: opts.broadcast_capacity, send_timeout: opts.send_timeout };
+    let question_clock = Arc::new(http::ManualInstants::new());
     let app = AppState::new(
         sim.clone(),
         hello,
@@ -179,7 +185,8 @@ pub async fn start_for_test(world: World, opts: TestOptions) -> TestServer {
         opts.key.clone(),
         Arc::new(clock.clone()),
         stream,
-        opts.questions_per_s,
+        http::QuestionLimit::with_manual_clock(opts.questions_per_s, question_clock.clone()),
+        opts.behind_proxy,
     );
 
     let socket = tokio::net::TcpSocket::new_v4().expect("a socket can be made");
@@ -201,5 +208,5 @@ pub async fn start_for_test(world: World, opts: TestOptions) -> TestServer {
             .expect("the server runs");
     });
     let _dir = RemoveOnDrop { dir: data_dir.clone(), sim: Arc::downgrade(&sim), finished: sim.finished() };
-    TestServer { addr, data_dir, clock, sim, app, stop, web, _dir }
+    TestServer { addr, data_dir, clock, sim, question_clock, app, stop, web, _dir }
 }
