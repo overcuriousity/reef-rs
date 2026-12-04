@@ -111,6 +111,26 @@ beautiful enough to leave open on a second screen at work.
   skimmer).
 - **Cell kinds:** open water, rock (porous), sand (porous), glass. Coral
   skeleton and tissue are added in stage 2.
+- **Three layers of depth (decided by the owner on 2026-12-04).** Seen from the
+  front, the tank has three layers: the water in front of the rock, the rock
+  layer, and the water behind the rock. The grid described above is the rock
+  layer. Stage 1 builds only the cheap half: the front and back layers are
+  open water that belongs to the same well-mixed pool, and nothing moves
+  between layers. Flow in the front and back layers, how the tank's depth is
+  divided between the layers, and movement in depth are left to later stages.
+  In stage 1 a cell's volume is still the whole column from front glass to back
+  glass.
+- **A rock cell is a surface and an inside (decided by the owner on
+  2026-12-04).** Every rock cell seen on screen is the rock's front surface: it
+  faces the front and back water, receives light, and films grow on it where
+  they can be seen. Behind it lies the rock's inside, which is simulated but
+  never drawn: it has no light and no contact with open water and exchanges only
+  with its own surface, slowly, so that it runs short of oxygen. The surface
+  holds a fixed share of the cell's pore water, the inside the rest.
+- **Sand has no front face (decided by the owner on 2026-12-04).** The sand bed
+  spans the tank from front to back and lies against the front glass. A sand
+  cell touching water has a surface as today; sand below it is dark, has no
+  contact with open water, and exchanges only with its neighbours.
 - **Rock layout** is generated from a seed: massive mounds with see-through windows
   and ledges, mixed with structures of leaning pillars joined by arches, so there is
   open water to swim under. One structure is clearly the tallest. Before the warm-up the owner picks
@@ -134,7 +154,18 @@ Each layer lives on the ones below it.
   stoichiometry and energy yield.
 - Open water is strongly mixed by pumps; porous cells exchange slowly, which
   produces the oxygen gradients inside rock and sand that separate microbial
-  ways of life. The builder may treat open water as one mixed pool for chemistry
+  ways of life.
+- **Where the gradients come from (decided by the owner on 2026-12-04).** A rock
+  surface exchanges with the open water through its front and back faces, and
+  through its faces in the slice where it touches water. A rock inside exchanges
+  dissolved matter only with its own surface, by molecular diffusion through the
+  porous rock over a length set by the size of real rock pieces. Dissolved
+  organic matter alone cannot use the oxygen of the inside up, so particles
+  formed on the surface (dead cells, grazers' waste) are worked into the inside
+  slowly. Particles that land on sand are worked into the bed, as pore-water
+  flow does in real sand; the faster mixing of pore water by moving water holds
+  only for the top of the bed. Inside rock and deep in the sand, what organic
+  matter arrives uses the oxygen up, and nitrate is breathed where it is gone. The builder may treat open water as one mixed pool for chemistry
   if that holds up against the benchmarks. **(author's call)**
 - Gas exchange at the surface, evaporation, and the skimmer's removal of
   organics are modelled.
@@ -153,6 +184,13 @@ comes out of that physics.
 - Water absorbs by wavelength (red more than blue). Rock, sand and coral cast
   shadows. Dissolved organic matter absorbs blue, which couples light to the
   microbiome. Particles attenuate.
+- **Light on rock (decided by the owner on 2026-12-04).** The front and back
+  layers are well mixed and not shadowed by rock, so their light is one
+  profile: the lamp's light weakened by the water, row by row. A rock surface
+  gets that profile at its row times the share a face lit from the side
+  receives, or the light of the water above or beside it in the slice, whichever
+  is larger. A rock inside gets no light. Sand gets light only where it touches
+  water.
 - Organisms receive what actually arrives at their cell: photosynthesis depends
   on spectrum and intensity, including damage from too much light.
 - The same light field drives the picture (section 10).
@@ -176,6 +214,11 @@ The field is the sum of two parts, as in a real reef tank:
   along every exposed surface. It carries most of the speed. Without it most
   rock and sand sat in nearly still water and the rock ran short of oxygen.
 
+The flow field exists only in the rock layer. The front and back faces of rock
+are swept by the same roll, so they exchange with the open water through a
+boundary layer of one set thickness, like a typical exposed face (decided by
+the owner on 2026-12-04).
+
 The slice has no depth, so a hole seen in a rock is taken to go through it front
 to back: water moves in it, faster the wider it is. Only narrow cracks stay
 nearly still. This is a rule of thumb, not a result of three-dimensional flow.
@@ -183,8 +226,10 @@ nearly still. This is a rule of thumb, not a result of three-dimensional flow.
 ### 6.4 Microbes
 
 - A **strain** is: one small network, a set of abilities, a pigment, and a
-  density for every cell where it lives (porous cells, surfaces, and the open
-  water).
+  density for every place where it lives (rock surfaces, rock insides, sand
+  cells, and the open water). A film on a rock surface counts its crowding
+  against the whole cell's pore water, as a film covers an area (decided by the
+  owner on 2026-12-04).
 - **The menu of abilities** (each with real stoichiometry and energy yield):
   eating organic matter with oxygen; ammonia to nitrite; nitrite to nitrate;
   breathing nitrate where oxygen is gone; photosynthesis; nitrogen fixation;
@@ -322,6 +367,9 @@ Shared:
 
 - The server streams the **state of the world**, not video. Each browser draws
   its own window, so screen shapes cost the server nothing.
+- The light picture carries, for each rock cell, the light its surface receives
+  (decided by the owner on 2026-12-04). The inside of rock is never streamed as
+  a picture; the inspector reports surface and inside of a rock cell.
 - Viewing is public and read-only. Control requires the access key.
 - Inspector details are sent only for the one thing a viewer is inspecting.
 - Viewers must not slow the simulation down.
@@ -355,7 +403,8 @@ Shared:
   light, flow, water values, food, space, tank length, tolerated companions),
   and a live check of each need against current conditions and inhabitants.
 - **Art.** Animal sprites are drawn by hand (outsourced; see the art brief in
-  `docs/art/sprite-brief.md`). Rock and coral shapes come out of the
+  `docs/art/sprite-brief.md`). Rock is drawn lit by the light its surface
+  receives (decided by the owner on 2026-12-04). Rock and coral shapes come out of the
   simulation; only their textures and polyp styles are drawn.
 
 ## 11. Species packages
@@ -377,7 +426,8 @@ release of stage 4 onward the tank is continuous, and new species arrive as
 packages into the living world.
 
 **Stage 1: water, light, rock, microbes.** Core (grid, chemistry, light, flow,
-strains), world creation, warm-up, world file, daily copies, measurement log,
+strains; rock as a lit surface with a hidden inside, decided by the owner on
+2026-12-04), world creation, warm-up, world file, daily copies, measurement log,
 server and stream, and the view (tank, lighting, films, menu, readouts, lens,
 strain inspector). Equipment and key-holder controls as far as they apply
 without animals; feeding adds organic matter. Publicly viewable as a bare tank
@@ -391,7 +441,9 @@ Stage 1 details **(author's calls)**:
   maturing that follow happen in public, in real time.
 - **Starting recipe and run-in.** The tank starts the way a reef keeper starts
   one, and is then left alone until its values settle:
-  - Live rock, placed by rule: every seed strain sits in the outer cells of
+  - Live rock (decided by the owner on 2026-12-04: the films sit on the rock
+    surfaces and in the insides behind them, the dead material in the insides),
+    placed by rule: every seed strain sits in the outer cells of
     the rock at a set density. A start from dry rock stays possible (densities
     of zero). Dry rock gives off no ammonia of its own, so that start (a later
     stage) needs ammonia dosed during the run-in, as keepers do when they
@@ -432,7 +484,12 @@ Stage 1 details **(author's calls)**:
 **Stage 2: corals.** Pocillopora and pulsing xenia. Coral hatchery. The design
 round for this stage decides whether the tank stays a flat slice or gets a few
 coarse layers of depth (about 8). Stage 1 does not need depth; corals shading
-each other and animals moving around rock might.
+each other and animals moving around rock might. Since 2026-12-04 (decided by
+the owner) stage 1 declares three layers (front water, rock, back water) and
+builds only the rock's surface and inside; stage 2's design round decides about
+more layers, how the tank's depth is divided between them (in stage 1 the rock
+still stands for the whole column), flow in the front and back layers, and
+movement in depth.
 
 Added by the owner on 2026-12-04: the moonlight follows a **lunar cycle**. Its
 level rises and falls with the real moon's phase for the tank's date (a synodic
@@ -505,7 +562,8 @@ The list:
   about a day. Conservation holds at every step. (Stage 1)
 - **The microbiome organises itself.** From the open menu, specialists emerge
   and sort by depth: oxygen users on lit surfaces, nitrate breathers inside
-  rock. Oxygen and pH swing between day and night. Compared qualitatively with
+  rock (the hidden inside behind each rock surface, and deep sand; decided by
+  the owner on 2026-12-04). Oxygen and pH swing between day and night. Compared qualitatively with
   the succession in Bik et al. 2019. (Stage 1)
 - **The networks earn their keep,** each against a control:
   - strains with evolved regulation beat the same strains with regulation
