@@ -58,6 +58,9 @@ export function makeConverter(bandNm, bandFullUmol) {
   if (bandNm.length !== N_BANDS || bandFullUmol.length !== N_BANDS) {
     throw new Error(`need ${N_BANDS} bands, got ${bandNm.length} and ${bandFullUmol.length}`);
   }
+  if (!Array.prototype.some.call(bandFullUmol, (v) => v > 0)) {
+    throw new Error("the full lamp gives no light in any band");
+  }
   // Steps 1 and 3: radiant power (up to the constant h c) per light byte, per band.
   const power = new Float64Array(N_BANDS);
   for (let b = 0; b < N_BANDS; b++) {
@@ -90,7 +93,8 @@ export function makeConverter(bandNm, bandFullUmol) {
     fullB += 255 * wb[b];
   }
   const brightest = Math.max(fullR, fullG, fullB);
-  const scale = brightest > 0 ? EXPOSURE / brightest : 0;
+  if (!(brightest > 0)) throw new Error(`the full lamp on white has no positive channel: ${brightest}`);
+  const scale = EXPOSURE / brightest;
   for (let b = 0; b < N_BANDS; b++) {
     wr[b] *= scale;
     wg[b] *= scale;
@@ -98,65 +102,86 @@ export function makeConverter(bandNm, bandFullUmol) {
     wy[b] *= scale;
   }
 
+  // Steps 1 to 6 for one pixel: linear R, G, B and Y into `out[at]` to `out[at + 3]`. The one
+  // place the sum is made; toRgb and linear both call it.
+  function sum(spectrum, reflectance, out, at) {
+    let r = 0;
+    let g = 0;
+    let bl = 0;
+    let y = 0;
+    for (let b = 0; b < N_BANDS; b++) {
+      const s = spectrum[b] * reflectance[b]; // step 2
+      r += wr[b] * s;
+      g += wg[b] * s;
+      bl += wb[b] * s;
+      y += wy[b] * s;
+    }
+    out[at] = r;
+    out[at + 1] = g;
+    out[at + 2] = bl;
+    out[at + 3] = y;
+  }
+  // Steps 7 and 8 on the sum in `out[at]` to `out[at + 3]`, in place: R, G, B become the linear
+  // values the screen shows (0 to 1).
+  function gamut(out, at) {
+    let r = out[at];
+    let g = out[at + 1];
+    let bl = out[at + 2];
+    const y = out[at + 3];
+    // Step 7: toward the grey of luminance y until the lowest channel is 0.
+    const low = r < g ? (r < bl ? r : bl) : g < bl ? g : bl;
+    if (low < 0) {
+      if (y > 0) {
+        const t = y / (y - low);
+        r = y + t * (r - y);
+        g = y + t * (g - y);
+        bl = y + t * (bl - y);
+        // The lowest channel is now 0 up to rounding (about 1e-17); make it exactly 0.
+        if (r < 0) r = 0;
+        if (g < 0) g = 0;
+        if (bl < 0) bl = 0;
+      } else {
+        r = g = bl = 0;
+      }
+    }
+    // Step 8: divide by the largest channel when it is above 1.
+    const high = r > g ? (r > bl ? r : bl) : g > bl ? g : bl;
+    if (high > 1) {
+      r /= high;
+      g /= high;
+      bl /= high;
+    }
+    out[at] = r;
+    out[at + 1] = g;
+    out[at + 2] = bl;
+  }
+  // Made once per converter, so toRgb allocates nothing.
+  const scratch = new Float64Array(4);
+
+  // One code path: toRgb = sum, gamut, transfer curve; linear and shown stop after the first
+  // and second of these.
   return {
     // Writes linear sRGB R, G, B and luminance Y of the reflected light after exposure and
-    // before any gamut handling (steps 1 to 6) at `out[at]` to `out[at + 3]`. For tests and
-    // readouts; toRgb does the same sums itself.
+    // before any gamut handling (steps 1 to 6) at `out[at]` to `out[at + 3]`. For tests.
     linear(spectrum, reflectance, out, at) {
-      let r = 0;
-      let g = 0;
-      let bl = 0;
-      let y = 0;
-      for (let b = 0; b < N_BANDS; b++) {
-        const s = spectrum[b] * reflectance[b];
-        r += wr[b] * s;
-        g += wg[b] * s;
-        bl += wb[b] * s;
-        y += wy[b] * s;
-      }
-      out[at] = r;
-      out[at + 1] = g;
-      out[at + 2] = bl;
-      out[at + 3] = y;
+      sum(spectrum, reflectance, out, at);
+    },
+    // Writes the linear sRGB values the screen shows (steps 1 to 8, each 0 to 1) at `out[at]`
+    // to `out[at + 2]`; `out` needs room for four values (`out[at + 3]` gets Y). For tests.
+    shown(spectrum, reflectance, out, at) {
+      sum(spectrum, reflectance, out, at);
+      gamut(out, at);
     },
     // Writes the screen colour of a surface of `reflectance` lit by `spectrum` (light bytes,
     // 0 to 255 per band) as R, G, B at `out[at]`, `out[at + 1]`, `out[at + 2]`; `out[at + 3]`
     // is left alone.
     toRgb(spectrum, reflectance, out, at) {
-      let r = 0;
-      let g = 0;
-      let bl = 0;
-      let y = 0;
-      for (let b = 0; b < N_BANDS; b++) {
-        const s = spectrum[b] * reflectance[b]; // step 2
-        r += wr[b] * s;
-        g += wg[b] * s;
-        bl += wb[b] * s;
-        y += wy[b] * s;
-      }
-      // Step 7: toward the grey of luminance y until the lowest channel is 0.
-      const low = r < g ? (r < bl ? r : bl) : g < bl ? g : bl;
-      if (low < 0) {
-        if (y > 0) {
-          const t = y / (y - low);
-          r = y + t * (r - y);
-          g = y + t * (g - y);
-          bl = y + t * (bl - y);
-        } else {
-          r = g = bl = 0;
-        }
-      }
-      // Step 8: divide by the largest channel when it is above 1.
-      const high = r > g ? (r > bl ? r : bl) : g > bl ? g : bl;
-      if (high > 1) {
-        r /= high;
-        g /= high;
-        bl /= high;
-      }
+      sum(spectrum, reflectance, scratch, 0);
+      gamut(scratch, 0);
       // Step 9.
-      out[at] = srgbByte(r);
-      out[at + 1] = srgbByte(g);
-      out[at + 2] = srgbByte(bl);
+      out[at] = srgbByte(scratch[0]);
+      out[at + 1] = srgbByte(scratch[1]);
+      out[at + 2] = srgbByte(scratch[2]);
     },
   };
 }

@@ -9,9 +9,12 @@ const BAND_NM = Array.from({ length: 16 }, (_, b) => 390 + 20 * b);
 // An equal-photon lamp: every band has the same photon flux at full power.
 const FLAT = new Array(16).fill(100);
 const WHITE = new Array(16).fill(1);
-// The default reef lamp of reef-core (`Lamp::default_lamp` in crates/reef-core/src/light.rs):
-// violet 420/10 nm 10%, royal blue 450/12 nm 40%, blue 470/12 nm 15%, white (0.35 of
-// 450/12 nm and 0.65 of 570/60 nm) 35%, as photon flux per band at a surface PAR of 300.
+// A hand copy of reef-core's default reef lamp (`Lamp::default_lamp` in
+// crates/reef-core/src/light.rs), not read from it: violet 420/10 nm 10%, royal blue
+// 450/12 nm 40%, blue 470/12 nm 15%, white (0.35 of 450/12 nm and 0.65 of 570/60 nm) 35%,
+// as photon flux per band at a surface PAR of 300. If that lamp changes, update this copy and
+// re-check the tests' premise that its full light on white is just inside the sRGB gamut
+// (linear green +0.039 now; full_lamp_on_white_is_as_bright_as_it_gets relies on it).
 const REEF_LAMP = (() => {
   const bell = (centre, sigma) => {
     const s = BAND_NM.map((_, b) => {
@@ -177,6 +180,46 @@ test("half_the_light_is_darker_but_the_same_hue", () => {
     const a = full[i] / full[j];
     const b = half[i] / half[j];
     assert.ok(Math.abs(a / b - 1) < 0.02, `channel ${i}/${j}: ${a} full, ${b} half`);
+  }
+  // Out of gamut: the 450 nm band alone (of a lamp that is only that band) is below 0 in
+  // green, so it goes through step 7. Compared as the linear values the screen shows.
+  const lamp450 = BAND_NM.map((nm) => (nm === 450 ? 100 : 0));
+  const conv450 = makeConverter(BAND_NM, lamp450);
+  const lin = new Float64Array(4);
+  const at = (v) => {
+    const spectrum = lamp450.map((x) => (x > 0 ? v : 0));
+    conv450.linear(spectrum, WHITE, lin, 0);
+    assert.ok(lin[1] < 0, `${lin}`); // out of gamut before step 7
+    const shown = new Float64Array(4);
+    conv450.shown(spectrum, WHITE, shown, 0);
+    return [shown[0], shown[1], shown[2]];
+  };
+  const full450 = at(255);
+  const half450 = at(127.5);
+  assert.equal(full450[1], 0);
+  assert.equal(half450[1], 0);
+  assert.ok(half450[2] < full450[2]);
+  for (const c of [0, 2]) assert.ok(Math.abs(half450[c] / full450[c] - 0.5) < 0.01, `${full450} / ${half450}`);
+});
+
+test("a_lamp_without_light_is_refused", () => {
+  assert.throws(() => makeConverter(BAND_NM, new Array(16).fill(0)), /no light/);
+  assert.throws(() => makeConverter(BAND_NM, new Array(16).fill(-1)), /no light/);
+  assert.throws(() => makeConverter(BAND_NM, new Array(15).fill(1)), /16 bands/);
+});
+
+test("shown_is_what_to_rgb_encodes", () => {
+  // One code path: the bytes are the transfer curve of the values `shown` gives.
+  let seed = 99;
+  const rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const conv = makeConverter(BAND_NM, REEF_LAMP);
+  const shown = new Float64Array(4);
+  for (let i = 0; i < 200; i++) {
+    const spectrum = Array.from({ length: 16 }, () => 300 * rand());
+    const reflectance = Array.from({ length: 16 }, () => rand());
+    conv.shown(spectrum, reflectance, shown, 0);
+    for (const v of [shown[0], shown[1], shown[2]]) assert.ok(v >= 0 && v <= 1 + 1e-12, `${shown}`);
+    assert.deepEqual(rgb(conv, spectrum, reflectance), [0, 1, 2].map((c) => srgbByte(shown[c])));
   }
 });
 
