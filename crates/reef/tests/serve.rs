@@ -868,3 +868,281 @@ async fn inspecting_does_not_change_the_tank() {
     assert_eq!(a.step, before + 10);
     assert!(a.to_bytes() == b.to_bytes(), "the tank changed");
 }
+
+// ---- the soak on two cores -------------------------------------------------------------------
+
+/// What one soak viewer saw, counted from the moment the tank settled into live pacing.
+#[derive(Default)]
+struct Seen {
+    text_bytes: u64,
+    binary_bytes: u64,
+    longest_gap: Duration,
+    last_step: u64,
+    /// The stream ended or failed before the viewer was told to stop.
+    dropped: bool,
+}
+
+fn env_number(name: &str, default: u64) -> u64 {
+    match std::env::var(name) {
+        Ok(v) => v.parse().unwrap_or_else(|_| panic!("{name} must be a whole number, got {v:?}")),
+        Err(_) => default,
+    }
+}
+
+/// The first line of /proc/`path` that starts with `key`, as a number of kB.
+fn proc_kb(pid: u32, key: &str) -> u64 {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
+    status
+        .lines()
+        .find_map(|l| l.strip_prefix(key))
+        .and_then(|rest| rest.trim_start_matches(':').split_whitespace().next()?.parse().ok())
+        .unwrap_or(0)
+}
+
+fn machine() -> String {
+    let cpuinfo = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+    let model = cpuinfo
+        .lines()
+        .find(|l| l.starts_with("model name"))
+        .and_then(|l| l.split_once(':'))
+        .map_or("unknown", |(_, v)| v.trim())
+        .to_string();
+    let online = cpuinfo.lines().filter(|l| l.starts_with("processor")).count();
+    let allowed = std::thread::available_parallelism().map_or(0, |n| n.get());
+    format!("{model}, {online} cores ({allowed} allowed to this process)")
+}
+
+/// One viewer: reads everything until told to stop. Counts start when `settled` is set.
+async fn soak_viewer(
+    url: String,
+    settled: std::sync::Arc<std::sync::OnceLock<Instant>>,
+    mut stop: tokio::sync::watch::Receiver<bool>,
+) -> Seen {
+    let mut seen = Seen::default();
+    let Ok((mut ws, _)) = tokio_tungstenite::connect_async(url).await else {
+        seen.dropped = true;
+        return seen;
+    };
+    let mut last_frame: Option<Instant> = None;
+    loop {
+        tokio::select! {
+            _ = stop.changed() => return seen,
+            msg = ws.next() => {
+                let now = Instant::now();
+                let counting = settled.get().is_some_and(|s| now >= *s);
+                match msg {
+                    Some(Ok(Message::Text(t))) => {
+                        if counting {
+                            seen.text_bytes += t.len() as u64;
+                        }
+                        if let Ok(v) = serde_json::from_str::<Value>(&t)
+                            && v["t"] == "frame"
+                        {
+                            seen.last_step = v["step"].as_u64().unwrap_or(seen.last_step);
+                            if counting {
+                                if let Some(last) = last_frame {
+                                    seen.longest_gap = seen.longest_gap.max(now - last);
+                                }
+                                last_frame = Some(now);
+                            }
+                        }
+                    }
+                    Some(Ok(Message::Binary(b))) => {
+                        if counting {
+                            seen.binary_bytes += b.len() as u64;
+                        }
+                    }
+                    Some(Ok(_)) => {}
+                    Some(Err(_)) | None => {
+                        seen.dropped = true;
+                        return seen;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Run with `taskset -c 0,1 cargo test -p reef --release --test serve -- --ignored two_cores --nocapture`.
+/// `REEF_SOAK_SECONDS` (default 600) and `REEF_SOAK_VIEWERS` (default 300) shorten it for a trial.
+///
+/// Starts the built `reef serve` as a process, so that the memory read is the server's and the
+/// viewers' memory is not in it, on the reference tank, two simulation threads, the system clock.
+#[test]
+#[ignore]
+fn two_cores_three_hundred_viewers() {
+    let seconds = env_number("REEF_SOAK_SECONDS", 600);
+    let viewers = env_number("REEF_SOAK_VIEWERS", 300) as usize;
+    let world = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../worlds/reference-seed7-run-in-day22.reef");
+    assert!(world.exists(), "{} is missing", world.display());
+    let data = std::env::temp_dir().join(format!("reef-soak-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    // The reference file's clock stands some hours ahead of any real time it is started at, so
+    // the server would wait for it to be reached. The tank itself is the file's; only its
+    // clock is set to put the tank 25 s behind real time, which the server catches up in two
+    // steps and then runs live.
+    let started = std::env::temp_dir().join(format!("reef-soak-{}.reef", std::process::id()));
+    {
+        let mut tank = reef_core::load(&world).expect("the reference tank loads");
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+        tank.clock.start_unix_s = now - tank.step as i64 * 10 - 25;
+        reef_core::save(&tank, &started).expect("the clock-set copy is written");
+    }
+
+    let spawned = Instant::now();
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_reef"))
+        .args(["serve", "--listen", "127.0.0.1:0", "--threads", "2", "--max-viewers"])
+        .arg((viewers + 10).to_string())
+        .arg("--data")
+        .arg(&data)
+        .arg("--world")
+        .arg(&started)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("reef serve starts");
+    let pid = child.id();
+    let mut line = String::new();
+    // kept open until the end: the server must not meet a closed pipe
+    let mut out = std::io::BufReader::new(child.stdout.take().expect("piped"));
+    {
+        use std::io::BufRead;
+        out.read_line(&mut line).expect("the server says where it listens");
+    }
+    let addr = line
+        .split_whitespace()
+        .nth(2)
+        .and_then(|u| u.strip_prefix("http://"))
+        .unwrap_or_else(|| panic!("unexpected first line of the server: {line:?}"))
+        .trim_end_matches(',')
+        .to_string();
+    let listening_after = spawned.elapsed();
+
+    let result = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap().block_on(
+        async {
+            let url = format!("ws://{addr}/stream");
+            let settled = std::sync::Arc::new(std::sync::OnceLock::<Instant>::new());
+            let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+            let tasks: Vec<_> = (0..viewers)
+                .map(|_| tokio::spawn(soak_viewer(url.clone(), settled.clone(), stop_rx.clone())))
+                .collect();
+
+            // The settling is watched on a viewer of its own: live pacing is two gaps of about
+            // ten seconds in a row, in mode Live.
+            let (mut probe, _) = tokio_tungstenite::connect_async(&url).await.expect("the probe connects");
+            let (mut last, mut slow_gaps) = (None::<Instant>, 0);
+                        let give_up = Instant::now() + Duration::from_secs(40 * 60);
+            let (first_step, first_at) = loop {
+                let msg = timeout(Duration::from_secs(60), probe.next()).await.expect("a frame within a minute");
+                let Some(Ok(Message::Text(t))) = msg else { continue };
+                let v: Value = serde_json::from_str(&t).unwrap();
+                if v["t"] != "frame" {
+                    continue;
+                }
+                let now = Instant::now();
+                assert!(now < give_up, "the tank did not settle into live pacing");
+                let live = v["mode"] == "Live";
+                match last {
+                    Some(l) if live && now - l >= Duration::from_secs(8) => slow_gaps += 1,
+                    _ => slow_gaps = 0,
+                }
+                last = Some(now);
+                if slow_gaps >= 2 {
+                    settled.set(now).expect("set once");
+                    break (v["step"].as_u64().unwrap(), now);
+                }
+            };
+            let startup = spawned.elapsed() - (Instant::now() - first_at);
+
+            // the run proper: the probe keeps reading, the server's memory is sampled each second
+            let end = first_at + Duration::from_secs(seconds);
+            let (mut rss_peak_kb, mut last_step) = (0u64, first_step);
+            let mut probe_gap = Duration::ZERO;
+            let mut last_frame = first_at;
+            let mut sample = tokio::time::interval(Duration::from_secs(1));
+            loop {
+                tokio::select! {
+                    _ = tokio::time::sleep_until(tokio::time::Instant::from_std(end)) => break,
+                    _ = sample.tick() => rss_peak_kb = rss_peak_kb.max(proc_kb(pid, "VmRSS")),
+                    msg = probe.next() => {
+                        if let Some(Ok(Message::Text(t))) = msg {
+                            let v: Value = serde_json::from_str(&t).unwrap();
+                            if v["t"] == "frame" {
+                                let now = Instant::now();
+                                probe_gap = probe_gap.max(now - last_frame);
+                                last_frame = now;
+                                last_step = v["step"].as_u64().unwrap();
+                            }
+                        }
+                    }
+                }
+            }
+            let _ = stop_tx.send(true);
+            let mut seen = Vec::new();
+            for t in tasks {
+                seen.push(t.await.expect("a viewer task does not panic"));
+            }
+            (seen, first_step, last_step, startup, rss_peak_kb, probe_gap)
+        },
+    );
+    let (seen, first_step, last_step, startup, rss_peak_kb, probe_gap) = result;
+    let hwm_kb = proc_kb(pid, "VmHWM");
+
+    // stop the server as a service manager does, and see that it saved and exited cleanly
+    let _ = std::process::Command::new("kill").args(["-TERM", &pid.to_string()]).status();
+    let status = child.wait().expect("the server ends");
+    drop(out);
+    let _ = std::fs::remove_dir_all(&data);
+    let _ = std::fs::remove_file(&started);
+
+    let advanced = last_step - first_step;
+    let dropped = seen.iter().filter(|s| s.dropped).count();
+    let minutes = seconds as f64 / 60.0;
+    let per_viewer = |f: fn(&Seen) -> u64| seen.iter().map(f).sum::<u64>() as f64 / seen.len() as f64 / minutes;
+    let longest = seen.iter().map(|s| s.longest_gap).max().unwrap_or_default().max(probe_gap);
+
+    // the step time, from the bench on the same tank and the same cores once the server is gone
+    let bench = std::process::Command::new(env!("CARGO_BIN_EXE_reef"))
+        .args(["bench", "--steps", "50", "--threads", "2"])
+        .arg(&world)
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .unwrap_or_default();
+
+    println!("machine:            {}", machine());
+    println!("viewers:            {viewers} (+1 probe), duration {seconds} s from the first live frame");
+    println!(
+        "start-up:           listening after {:.1} s, live pacing after {:.1} s",
+        listening_after.as_secs_f64(),
+        startup.as_secs_f64()
+    );
+    println!("steps advanced:     {advanced} (from step {first_step} to {last_step})");
+    println!(
+        "step time:          {}",
+        if bench.trim().is_empty() {
+            "not measured".to_string()
+        } else {
+            format!("not measured during the soak; `reef bench` on the same tank afterwards: {}", bench.trim())
+        }
+    );
+    println!("text per viewer:    {:.0} bytes per minute", per_viewer(|s| s.text_bytes));
+    println!("binary per viewer:  {:.0} bytes per minute", per_viewer(|s| s.binary_bytes));
+    println!(
+        "server memory:      peak {:.1} MiB resident (sampled {:.1} MiB), read from /proc/{pid}/status",
+        hwm_kb as f64 / 1024.0,
+        rss_peak_kb as f64 / 1024.0
+    );
+    println!("longest frame gap:  {:.1} s at any viewer", longest.as_secs_f64());
+    println!("viewers dropped:    {dropped}");
+    println!("server exit:        {status}");
+
+    let expect = seconds / 10;
+    assert!(
+        (expect.saturating_sub(1)..=expect + 1).contains(&advanced),
+        "the tank advanced {advanced} steps in {seconds} s; expected {expect} +- 1"
+    );
+    assert_eq!(dropped, 0, "viewers were dropped");
+    assert!(hwm_kb < 1024 * 1024, "the server held {hwm_kb} kB");
+    assert!(longest < Duration::from_secs(15), "a viewer waited {longest:?} for a frame");
+    assert!(status.success(), "the server did not exit cleanly: {status}");
+}
