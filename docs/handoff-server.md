@@ -23,14 +23,15 @@ These tasks are built, reviewed clean and pushed:
 | 6 | Page, state, stream, viewer cap (commits b42702e, 3ea4d7f) | `serve/http.rs`, `serve/mod.rs`, `client/index.html`, `tests/serve.rs` |
 | 7 | Access key, control routes, migrate on the fast-forward rules (918d055, b44cff5) | `serve/auth.rs`, `serve/http.rs`, `migrate.rs` |
 | 8b | Public inspector routes with a per-client limit (74bcba8, 12c4801) | `serve/http.rs`, `tests/serve.rs` |
+| 9 | `reef serve` (9724339, f88cb78, a99e41c, 1e90163) | `main.rs`, `serve/mod.rs`, `serve/sim.rs`, `tests/cli.rs` |
 
-Last full test run (commit 12c4801, in a cloud container running as root): core 159,
-program library 87, command line 8, migration 11, server 34, all passing. Reported by the
+Last full test run (commit 1e90163, in a cloud container running as root): core 159,
+program library 92, command line 21, migration 11, server 34, all passing. Reported by the
 implementer's run. One core test (`failed_save_keeps_the_old_file`) returns early as root.
 
 ## What is unfinished
 
-- **Tasks 9, 10: not started.**
+- **Task 10: not started.**
 - **Real-tank migration check: done.** The reference tank settled; the table is in
   `docs/gates-stage1.md`.
 - **Final whole-branch review** of this plan, and the one still owed for plan 1.
@@ -78,7 +79,11 @@ The plan was written before these; they are binding for the remaining tasks.
   `light` false. Tests start a server with `serve::start_for_test(world, TestOptions { .. })`;
   new options go into `TestOptions`.
 - **Task 8b:** `inspect::history` reads files and must run in `spawn_blocking`.
-- **Task 9:** add `--behind-proxy` (sets `AppState::behind_proxy`: the question limit then
+- **From task 9:** shutdown goes through `SimHandle::stop()`, a flag the simulation reads
+  between steps; the outcome of the exit save is read with `Finished::exit_save()`. A data
+  directory with copies but no live file counts as holding a tank and starts from the
+  newest loadable copy.
+- **Task 9 (done):** add `--behind-proxy` (sets `AppState::behind_proxy`: the question limit then
   goes by the last `X-Forwarded-For` entry; off by default). Task 10 documents it.
 - **Task 9:** `--key-file` goes through `auth::load` (no file named: controls off; a named
   file that is missing, unreadable or shorter than 24 characters: start-up error).
