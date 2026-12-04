@@ -314,7 +314,7 @@ mod tests {
     }
 
     #[test]
-    fn in_plane_conductances_are_unchanged() {
+    fn in_plane_conductances_use_kind_porosity() {
         let (grid, vol, p) = reference_layout();
         let ph = &p.physics;
         let pairs = pore_pairs(&grid, &vol, &p);
@@ -345,6 +345,26 @@ mod tests {
             assert!((conductance / expected - 1.0).abs() < 1e-14, "pair ({a}, {b}): {conductance} vs {expected}");
         }
         assert!(rock_rock > 0 && rock_sand > 0 && sand_sand > 0, "{rock_rock} {rock_sand} {sand_sand}");
+        // hand-computed from the default parameters, independently of the formula above
+        let conductance_of = |want: &dyn Fn(bool, bool, bool) -> bool| {
+            pairs
+                .iter()
+                .zip(&in_plane)
+                .find(|&(_, &(a, b))| {
+                    let (sa, sb) = (is_sand(&grid, a as usize), is_sand(&grid, b as usize));
+                    let wet = grid.water_faces(a as usize) > 0 || grid.water_faces(b as usize) > 0;
+                    want(sa, sb, wet)
+                })
+                .unwrap()
+                .0
+                .2
+        };
+        let rock_sand = conductance_of(&|sa, sb, _| sa != sb);
+        let literal = 2e-9 * 0.16 * 3.0 * vol.face_m2 / CELL_M * DT_S;
+        assert!((rock_sand / literal - 1.0).abs() < 1e-14, "rock-sand {rock_sand} vs {literal}");
+        let wet_sand = conductance_of(&|sa, sb, wet| sa && sb && wet);
+        let literal = 2e-9 * 0.1764 * 3.5 * vol.face_m2 / CELL_M * DT_S;
+        assert!((wet_sand / literal - 1.0).abs() < 1e-14, "wet sand-sand {wet_sand} vs {literal}");
         let insides: Vec<(u32, u32)> = pairs[in_plane.len()..].iter().map(|&(a, b, _)| (a, b)).collect();
         assert_eq!(insides, grid.inside_pairs());
     }
@@ -398,6 +418,11 @@ mod tests {
         let water = fx.vol.pore_water_m3[hidden];
         let (_, got) = *contacts.iter().find(|&&(s, _)| s as usize == hidden).expect("the hidden cell has a contact");
         assert!((got / (water * (1.0 - (-front / water).exp())) - 1.0).abs() < 1e-14);
+        // by hand: 2e-9 / 7.6e-4 · 150 · V · 10 s on the surface water 0.2 · 0.4 · V is 0.0493 per
+        // step; after the exact-approach cap, 83 per day of the cell's pore water 0.4 · V
+        assert!((front / water / 0.0493 - 1.0).abs() < 1e-3, "{} per step", front / water);
+        let per_day = got / (0.4 * fx.vol.cell_m3) / DT_S * DAY_S;
+        assert!((per_day / 83.0 - 1.0).abs() < 5e-3, "{per_day} per day");
         let inside = fx.grid.inside_of(hidden).unwrap();
         assert!(contacts.iter().all(|&(s, _)| (s as usize) < fx.grid.n_porous()), "insides get none");
         assert!(!contacts.iter().any(|&(s, _)| s as usize == inside));
@@ -406,6 +431,26 @@ mod tests {
         assert!(fx.grid.water_faces(exposed) > 0);
         let (_, both) = *contacts.iter().find(|&&(s, _)| s as usize == exposed).unwrap();
         assert!(both > got);
+    }
+
+    /// The explicit diffusion step overdraws a slot when the conductances of its pairs add up
+    /// to its pore water or more. On the reference tank every slot stays far below that, for
+    /// dissolved matter and for particles mixing in the sand.
+    #[test]
+    fn no_slot_can_be_overdrawn_by_diffusion() {
+        let (grid, vol, p) = reference_layout();
+        let worst = |pairs: &[(u32, u32, f64)]| {
+            let mut sum = vec![0.0f64; grid.n_slots()];
+            for &(a, b, conductance) in pairs {
+                sum[a as usize] += conductance;
+                sum[b as usize] += conductance;
+            }
+            sum.iter().zip(&vol.pore_water_m3).map(|(g, w)| g / w).fold(0.0, f64::max)
+        };
+        let dissolved = worst(&pore_pairs(&grid, &vol, &p));
+        assert!(dissolved > 0.0 && dissolved < 0.5, "dissolved: {dissolved}");
+        let particles = worst(&sand_mix_pairs(&grid, &vol, &p));
+        assert!(particles > 0.0 && particles < 0.5, "particles: {particles}");
     }
 
     #[test]
