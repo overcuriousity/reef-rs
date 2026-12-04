@@ -152,3 +152,9 @@ They are not simulation parameters; changes to them are listed here all the same
     opened; to be replaced by measured values.
   - `EXPOSURE` = 1.0 (a white surface under the full lamp at the water surface has the
     luminance of screen white) and `GRAIN` = 0.12: display choices from the plan.
+- 2026-12-04: `EXPOSURE` keeps its value (1.0) but changes meaning: it is now the largest
+  linear sRGB channel of a white surface under the full lamp, no longer its luminance Y.
+  Reason: the reef lamp is mostly blue; with Y = 1 its light on white was 7.9 times full
+  scale in blue, so everything near the surface was divided down to almost one colour
+  (white, sand and rock gave 100,55,255 / 112,70,255 / 113,71,255). Now they give
+  100,55,255 / 71,43,168 / 61,36,145. No simulation outcome is involved.

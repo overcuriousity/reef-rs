@@ -8,13 +8,22 @@
 // 2. Reflected light: times the surface's reflectance r[b] (0 to 1).
 // 3. Energy. The colour matching functions weigh radiant power, and a photon of wavelength
 //    λ carries energy h c / λ, so the power in band b is proportional to flux / λ_b. The
-//    constant h c (and the band width, the same for every band) cancels in step 5.
+//    constant h c (and the band width, the same for every band) cancels in step 6.
 // 4. CIE XYZ: X = Σ_b P_b x̄_b, Y = Σ_b P_b ȳ_b, Z = Σ_b P_b z̄_b, with x̄, ȳ, z̄ the CIE 1931
 //    2° matching functions averaged over each band (palette.js).
-// 5. Exposure. XYZ are scaled so that every band at 255 on reflectance 1 (a white surface
-//    under the full lamp at the water surface) has Y = EXPOSURE, the luminance of screen
-//    white. The scale is fixed: dim light gives a dark pixel.
-// 6. Linear sRGB: the IEC 61966-2-1 matrix (palette.js), D65 white = 1, 1, 1.
+// 5. Linear sRGB: the IEC 61966-2-1 matrix (palette.js), D65 white = 1, 1, 1.
+// 6. Exposure, one fixed scale for the lamp. It is chosen when the converter is made so that
+//    a perfect white surface under the full lamp at the water surface (every band at 255,
+//    reflectance 1) has its largest linear sRGB channel equal to EXPOSURE. There is no white
+//    balance: the picture is as blue as the lamp is. The scale does not follow the light, so
+//    dim light gives a dark pixel. Light that is the lamp's own colour, at or below full, does
+//    not go above 1. A surface, film or water that makes the light MORE saturated than the
+//    lamp can still: some matching-function weights are negative (blue gets a negative share
+//    from green and yellow light, for example), so taking the green and yellow out of the
+//    full lamp raises blue. With the default reef lamp this is at most 1.2% in blue; steps 7
+//    and 8 handle it. A lamp whose own colour is outside the gamut (a channel below 0 under
+//    the full lamp, e.g. one of only blue LEDs) has its full light on white moved toward grey
+//    by step 7, so its brightest channel ends below full scale.
 // 7. Out of gamut below: a channel below 0 is a colour more saturated than the screen can
 //    show. The colour is moved toward the grey of the same luminance Y (that is, mixed with
 //    white of equal luminance) just far enough that its lowest channel is 0. Luminance and
@@ -24,7 +33,8 @@
 // 9. The sRGB transfer curve (IEC 61966-2-1), then bytes 0 to 255.
 //
 // Steps 1 to 6 are linear in the reflected light, so makeConverter folds them into four
-// weights per band (R, G, B and Y). A call of toRgb then costs 80 multiplications for steps
+// weights per band (R, G, B and Y; Y in the same scale, so that the grey of luminance Y is
+// Y, Y, Y). A call of toRgb then costs 80 multiplications for steps
 // 1 to 6 (16 for the reflected light, 64 for the four weighted sums), 3 multiplications and
 // 1 division for step 7 and 3 divisions for step 8 (each only when needed), and for step 9
 // 2 multiplications and one Math.pow (or one multiplication) per channel. It allocates
@@ -54,28 +64,61 @@ export function makeConverter(bandNm, bandFullUmol) {
     const flux = bandFullUmol[b] > 0 ? bandFullUmol[b] : 0;
     power[b] = flux / 255 / bandNm[b];
   }
-  // Step 5: Y of the full lamp on white, and the scale that makes it EXPOSURE.
-  let fullY = 0;
-  for (let b = 0; b < N_BANDS; b++) fullY += 255 * power[b] * CMF.y[b];
-  const scale = fullY > 0 ? EXPOSURE / fullY : 0;
-  // Steps 4 to 6 per band: what one unit of reflected light byte adds to linear R, G, B and
-  // to Y.
+  // Steps 4 and 5 per band: what one unit of reflected light byte adds to linear R, G, B and
+  // to Y, before exposure.
   const wr = new Float64Array(N_BANDS);
   const wg = new Float64Array(N_BANDS);
   const wb = new Float64Array(N_BANDS);
   const wy = new Float64Array(N_BANDS);
   const m = XYZ_TO_SRGB;
   for (let b = 0; b < N_BANDS; b++) {
-    const x = scale * power[b] * CMF.x[b];
-    const y = scale * power[b] * CMF.y[b];
-    const z = scale * power[b] * CMF.z[b];
+    const x = power[b] * CMF.x[b];
+    const y = power[b] * CMF.y[b];
+    const z = power[b] * CMF.z[b];
     wr[b] = m[0][0] * x + m[0][1] * y + m[0][2] * z;
     wg[b] = m[1][0] * x + m[1][1] * y + m[1][2] * z;
     wb[b] = m[2][0] * x + m[2][1] * y + m[2][2] * z;
     wy[b] = y;
   }
+  // Step 6: the full lamp on white, and the scale that brings its largest channel to EXPOSURE.
+  let fullR = 0;
+  let fullG = 0;
+  let fullB = 0;
+  for (let b = 0; b < N_BANDS; b++) {
+    fullR += 255 * wr[b];
+    fullG += 255 * wg[b];
+    fullB += 255 * wb[b];
+  }
+  const brightest = Math.max(fullR, fullG, fullB);
+  const scale = brightest > 0 ? EXPOSURE / brightest : 0;
+  for (let b = 0; b < N_BANDS; b++) {
+    wr[b] *= scale;
+    wg[b] *= scale;
+    wb[b] *= scale;
+    wy[b] *= scale;
+  }
 
   return {
+    // Writes linear sRGB R, G, B and luminance Y of the reflected light after exposure and
+    // before any gamut handling (steps 1 to 6) at `out[at]` to `out[at + 3]`. For tests and
+    // readouts; toRgb does the same sums itself.
+    linear(spectrum, reflectance, out, at) {
+      let r = 0;
+      let g = 0;
+      let bl = 0;
+      let y = 0;
+      for (let b = 0; b < N_BANDS; b++) {
+        const s = spectrum[b] * reflectance[b];
+        r += wr[b] * s;
+        g += wg[b] * s;
+        bl += wb[b] * s;
+        y += wy[b] * s;
+      }
+      out[at] = r;
+      out[at + 1] = g;
+      out[at + 2] = bl;
+      out[at + 3] = y;
+    },
     // Writes the screen colour of a surface of `reflectance` lit by `spectrum` (light bytes,
     // 0 to 255 per band) as R, G, B at `out[at]`, `out[at + 1]`, `out[at + 2]`; `out[at + 3]`
     // is left alone.

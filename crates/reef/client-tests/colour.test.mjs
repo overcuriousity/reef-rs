@@ -9,6 +9,27 @@ const BAND_NM = Array.from({ length: 16 }, (_, b) => 390 + 20 * b);
 // An equal-photon lamp: every band has the same photon flux at full power.
 const FLAT = new Array(16).fill(100);
 const WHITE = new Array(16).fill(1);
+// The default reef lamp of reef-core (`Lamp::default_lamp` in crates/reef-core/src/light.rs):
+// violet 420/10 nm 10%, royal blue 450/12 nm 40%, blue 470/12 nm 15%, white (0.35 of
+// 450/12 nm and 0.65 of 570/60 nm) 35%, as photon flux per band at a surface PAR of 300.
+const REEF_LAMP = (() => {
+  const bell = (centre, sigma) => {
+    const s = BAND_NM.map((_, b) => {
+      let t = 0;
+      for (let i = 0; i < 20; i++) t += Math.exp(-0.5 * ((380 + 20 * b + i + 0.5 - centre) / sigma) ** 2);
+      return t;
+    });
+    const total = s.reduce((a, v) => a + v, 0);
+    return s.map((v) => v / total);
+  };
+  const blue450 = bell(450, 12);
+  const hump = bell(570, 60);
+  const white = blue450.map((v, b) => 0.35 * v + 0.65 * hump[b]);
+  const channels = [[bell(420, 10), 0.1], [blue450, 0.4], [bell(470, 12), 0.15], [white, 0.35]];
+  return BAND_NM.map((_, b) => channels.reduce((a, [s, share]) => a + s[b] * share * 300, 0));
+})();
+// Only the bands below 500 nm lit.
+const BLUE_LAMP = BAND_NM.map((nm) => (nm < 500 ? 100 : 0));
 
 function rgb(conv, spectrum, reflectance) {
   const out = new Uint8ClampedArray(4);
@@ -34,8 +55,100 @@ test("darkness_is_black", () => {
 });
 
 test("full_lamp_on_white_is_as_bright_as_it_gets", () => {
-  const conv = makeConverter(BAND_NM, FLAT);
-  assert.equal(Math.max(...rgb(conv, new Array(16).fill(255), WHITE)), 255);
+  // Exposure: the full lamp on white has its largest linear channel at EXPOSURE (1), and no
+  // channel is clipped: each byte is the transfer curve of its own linear value.
+  const full = new Array(16).fill(255);
+  const lin = new Float64Array(4);
+  for (const lamp of [FLAT, REEF_LAMP, BLUE_LAMP]) {
+    const conv = makeConverter(BAND_NM, lamp);
+    conv.linear(full, WHITE, lin, 0);
+    assert.ok(Math.abs(Math.max(lin[0], lin[1], lin[2]) - 1) < 1e-12, `${lin}`);
+  }
+  // On screen, for lamps whose own colour is inside the sRGB gamut (the reef lamp just is:
+  // its green is +0.04).
+  for (const lamp of [FLAT, REEF_LAMP]) {
+    const conv = makeConverter(BAND_NM, lamp);
+    conv.linear(full, WHITE, lin, 0);
+    assert.ok(Math.min(lin[0], lin[1], lin[2]) >= 0, `${lin}`);
+    const bytes = rgb(conv, full, WHITE);
+    assert.equal(Math.max(...bytes), 255);
+    assert.deepEqual(bytes, [srgbByte(lin[0]), srgbByte(lin[1]), srgbByte(lin[2])]);
+  }
+  // A lamp of only the bands below 500 nm is itself outside the gamut (green below 0): its
+  // full light on white is moved toward grey (step 7) and so stays below 255.
+  const blue = rgb(makeConverter(BAND_NM, BLUE_LAMP), full, WHITE);
+  assert.ok(Math.max(...blue) < 255 && blue[2] > blue[0] && blue[2] > blue[1], `${blue}`);
+});
+
+test("rock_sand_and_white_differ_under_the_full_lamp", () => {
+  const conv = makeConverter(BAND_NM, REEF_LAMP);
+  const full = new Array(16).fill(255);
+  const white = rgb(conv, full, WHITE);
+  const sand = rgb(conv, full, REFLECTANCE.sand);
+  const rock = rgb(conv, full, REFLECTANCE.rock);
+  const apart = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
+  assert.ok(apart(white, sand) >= 20 && apart(sand, rock) >= 10, `${white} / ${sand} / ${rock}`);
+  assert.ok(Math.max(...white) > Math.max(...sand) && Math.max(...sand) > Math.max(...rock), `${white} / ${sand} / ${rock}`);
+  for (let c = 0; c < 3; c++) assert.ok(white[c] >= sand[c] && sand[c] >= rock[c], `${white} / ${sand} / ${rock}`);
+});
+
+test("nothing_at_or_below_full_lamp_clips", () => {
+  let seed = 777;
+  const rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const lin = new Float64Array(4);
+  const top = () => Math.max(lin[0], lin[1], lin[2]);
+  for (const lamp of [FLAT, REEF_LAMP, BLUE_LAMP]) {
+    const conv = makeConverter(BAND_NM, lamp);
+    // Light of the lamp's own colour, dimmed, on any grey: never above 1.
+    for (let i = 0; i < 200; i++) {
+      conv.linear(new Array(16).fill(255 * rand()), new Array(16).fill(rand()), lin, 0);
+      assert.ok(top() <= 1 + 1e-12, `${lin}`);
+    }
+  }
+  // Random light at or below full on random surfaces at or below 1, under the reef lamp and a
+  // blue-only lamp: at or below 1. This is not a guarantee for every spectrum: light more
+  // saturated than the lamp can pass 1 a little (next test: at most 1.2% for the reef lamp).
+  // The equal-photon lamp is left out here because there a surface reflecting only red light
+  // reaches 1.32 in red, its own colour being far from its brightest channel.
+  for (const lamp of [REEF_LAMP, BLUE_LAMP]) {
+    const conv = makeConverter(BAND_NM, lamp);
+    for (let i = 0; i < 1000; i++) {
+      const spectrum = Array.from({ length: 16 }, () => 255 * rand());
+      const reflectance = Array.from({ length: 16 }, () => rand());
+      conv.linear(spectrum, reflectance, lin, 0);
+      assert.ok(top() <= 1 + 1e-12, `${lin}`);
+    }
+  }
+});
+
+test("light_more_saturated_than_the_lamp_can_pass_full_scale_a_little", () => {
+  // Blue has negative weights in green and yellow light, so a surface that reflects only the
+  // bands below 500 nm under the full reef lamp is bluer than full scale, by about 1.2%: the
+  // most any light at or below the full reef lamp can reach in blue (every band with a
+  // positive blue weight at full, the others at 0). Such light is also below 0 in green, so
+  // step 7 moves it toward grey (which lowers blue) and step 8 takes any rest; the bytes are
+  // valid either way.
+  const conv = makeConverter(BAND_NM, REEF_LAMP);
+  const lin = new Float64Array(4);
+  const blueOnly = BAND_NM.map((nm) => (nm < 500 ? 1 : 0));
+  conv.linear(new Array(16).fill(255), blueOnly, lin, 0);
+  assert.ok(lin[2] > 1 && lin[2] < 1.02, `${lin}`);
+  const out = new Float64Array(3);
+  conv.toRgb(new Array(16).fill(255), blueOnly, out, 0);
+  for (const v of out) assert.ok(Number.isInteger(v) && v >= 0 && v <= 255, `${out}`);
+  assert.ok(out[2] > out[0] && out[2] > out[1], `${out}`);
+});
+
+test("light_above_full_is_divided_down_keeping_its_hue", () => {
+  // The safety path: twice the full lamp on white is above full scale (2 in blue) and is
+  // divided by its largest channel, which gives exactly the full lamp's colour.
+  for (const lamp of [FLAT, REEF_LAMP]) {
+    const conv = makeConverter(BAND_NM, lamp);
+    const lin = new Float64Array(4);
+    conv.linear(new Array(16).fill(510), WHITE, lin, 0);
+    assert.ok(Math.abs(Math.max(lin[0], lin[1], lin[2]) - 2) < 1e-12, `${lin}`);
+    assert.deepEqual(rgb(conv, new Array(16).fill(510), WHITE), rgb(conv, new Array(16).fill(255), WHITE));
+  }
 });
 
 test("a_blue_lamp_gives_a_blue_pixel", () => {

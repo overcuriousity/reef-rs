@@ -68,10 +68,13 @@ export const REFLECTANCE = {
   ],
 };
 
-// Exposure (dimensionless): the luminance, as a fraction of screen white's, of a perfect
-// white surface (reflectance 1) under the full lamp at the water surface (`band_full_umol`
-// in hello). Fixed, so night is dark. Source: the plan's rule "a white surface under the
-// full lamp at the water surface is screen white" (a design choice, not a measurement).
+// Exposure (dimensionless): the largest linear sRGB channel, as a fraction of full scale, of
+// a perfect white surface (reflectance 1) under the full lamp at the water surface
+// (`band_full_umol` in hello): at 1 the full lamp on white just reaches full scale in its
+// brightest channel. No white balance, so the picture is as blue as the lamp. Fixed, so
+// night is dark. Source: the controller's ruling of 2026-12-04 on plan 3 Task 2 (a design
+// choice, not a measurement); it replaced "luminance Y = 1", under which the blue reef lamp
+// was 7.9 times full scale in blue and rock, sand and white came out nearly alike.
 export const EXPOSURE = 1.0;
 
 // Largest relative change of reflectance between the art pixels of one cell (dimensionless),
