@@ -112,6 +112,19 @@ includes all maximum rates of the abilities, the cost of carrying and running an
   Li et al. 2017 (both read), which support the size of the first and suggest the second
   may be too high. The dose test on day 20 was unchanged by this: ammonia 0.6 and nitrite
   1.8 umol/L after 24 hours, nitrite 0.7 after 30 hours.
+- 2026-12-04: rule change, no new parameter (owner's decision): a strain with a silica
+  shell weighs the nitrogen and phosphorus its food and prey bring against the growth it
+  can make with the shell, no longer against the dearer growth it would make without one.
+  Reason: the shell makes building cheaper (`microbe.shell_saving`), so the same energy
+  builds more; the limits from nitrogen and phosphorus were worked out for the smaller,
+  unshelled growth, and the rest of the larger growth was taken from the water, even from
+  ammonia, nitrite, nitrate or phosphate that were not there. Matter was conserved but an
+  amount could go below zero. Only strains that carry the shell and also eat organic matter
+  or prey were affected; the seed diatoms (light and shell only) are not, and a small tank
+  run 400 steps by night and 100 by day is byte-identical before and after. The format of
+  a saved world is unchanged, so `save::VERSION` stays; tanks saved before this change
+  (among them `worlds/reference-seed7-run-in-day22.reef` and
+  `worlds/reference-seed7-matured-day82.reef`) were run under the old rule.
 
 ## Display
 

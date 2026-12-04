@@ -369,8 +369,21 @@ pub(crate) fn budget_from(
     let mut cost_org = mb.cost_het;
     let mut shell_per_c = 0.0;
     if deficit == 0.0 {
-        let (g0_org, g0_auto) =
-            energy_limited_growth(carbon_left, energy_left, kj_per_carbon, mb.cost_het, mb.cost_auto, can_auto);
+        // A shell is built only as far as there is silicate; the rest of that growth waits.
+        let shelled = r.shell * monod(env.conc[Field::Si as usize], mb.k_si) * got(Field::Si);
+        let l_si = 1.0 - r.shell + shelled;
+        let saved = 1.0 - mb.shell_saving * shelled;
+        // The most growth the energy allows, with the shell's saving and before any cost of
+        // the nitrogen source. What food and prey bring is weighed against this growth, so
+        // that the growth realised below never needs more nitrogen or phosphorus than allowed.
+        let (g0_org, g0_auto) = energy_limited_growth(
+            carbon_left,
+            energy_left,
+            kj_per_carbon,
+            mb.cost_het * saved,
+            mb.cost_auto * saved,
+            can_auto,
+        );
         let g0 = g0_org + g0_auto;
         if g0 > 0.0 {
             let (n_need, p_need) = (g0 * BIOMASS_N_PER_C, g0 * BIOMASS_P_PER_C);
@@ -391,10 +404,6 @@ pub(crate) fn budget_from(
             external = w_tan + w_no2 + w_no3 + w_n2;
             let l_n = h_n + (1.0 - h_n) * external;
             let l_p = h_p + (1.0 - h_p) * m_po4 * got(Field::Po4);
-            // A shell is built only as far as there is silicate; the rest of that growth waits.
-            let shelled = r.shell * monod(env.conc[Field::Si as usize], mb.k_si) * got(Field::Si);
-            let l_si = 1.0 - r.shell + shelled;
-            let saved = 1.0 - mb.shell_saving * shelled;
             // Nitrite, nitrate and N2 cost energy per nitrogen, which makes each carbon dearer.
             let extra = if l_n > 0.0 {
                 BIOMASS_N_PER_C * (1.0 - h_n) * (w_no2 * mb.cost_no2 + w_no3 * mb.cost_no3 + w_n2 * mb.cost_nfix) / l_n
@@ -776,7 +785,8 @@ mod tests {
 
     fn random_case(i: u64) -> (u8, Pigment, [f32; N_OUT], f64, CellEnv, f64) {
         let r = |k: u64| unit(hash64(77, i, k, 0));
-        let abilities = 1 + (r(0) * 127.0) as u8;
+        // any set of the eight abilities, the silica shell included
+        let abilities = 1 + (r(0) * 255.0) as u8;
         let pigment = [Pigment::None, Pigment::Brown, Pigment::Red, Pigment::Green][(r(1) * 4.0) as usize];
         let expr: [f32; N_OUT] = std::array::from_fn(|k| r(10 + k as u64) as f32);
         let biomass = 10f64.powf(-12.0 + 9.0 * r(2));
@@ -785,6 +795,15 @@ mod tests {
             // a third of all values are exactly zero, to hit the empty-resource paths
             conc[f] = if r(30 + f as u64) < 0.33 { 0.0 } else { r(60 + f as u64) * 2.0 };
         }
+        // silicate absent, scarce (around its half-saturation) or plentiful, a third each
+        let si = r(90);
+        conc[Field::Si as usize] = if si < 0.33 {
+            0.0
+        } else if si < 0.67 {
+            r(91) * 4e-3
+        } else {
+            r(91) * 2.0
+        };
         let light = if r(3) < 0.4 { [0.0; N_BANDS] } else { [(r(4) * 200.0) as f32; N_BANDS] };
         let env = CellEnv {
             conc,
@@ -802,7 +821,7 @@ mod tests {
     #[test]
     fn every_budget_balances_and_respects_its_bound() {
         let p = p();
-        for i in 0..3000 {
+        for i in 0..20000 {
             let (abil, pig, expr, bio, env, scale) = random_case(i);
             let b = budget(abil, pig, &expr, bio, &env, scale, &p);
             let e = budget_elements(&b);
@@ -820,6 +839,14 @@ mod tests {
                     "case {i}: took {taken} of {f:?}, bound {}",
                     scale * bound[f as usize]
                 );
+            }
+            // nitrogen, phosphorus and silicon that are not in the water cannot be taken
+            for f in [Field::Tan, Field::No2, Field::No3, Field::N2, Field::Po4, Field::DomLN, Field::DomLP, Field::Si]
+            {
+                if env.conc[f as usize] == 0.0 {
+                    let taken = -b.d_field[f as usize];
+                    assert!(taken <= 0.0, "case {i}: took {taken} of {f:?}, of which there is none");
+                }
             }
             assert!(b.prey_eaten_c <= 0.5 * env.prey_c * scale + 1e-300, "case {i}: prey");
             assert!(b.d_biomass_c >= -bio * (1.0 + 1e-12), "case {i}: lost more than it had");
