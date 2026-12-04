@@ -909,6 +909,8 @@ mod tests {
         let ids = w.reg.split_strain(id, &nets, w.step).unwrap();
         assert_eq!(ids.len(), 2);
         let drift = w.drift_since(before);
+        // Each amount is divided exactly; the total is summed over strains in list order and the
+        // twins come last, so the sum can differ in its last bits. Hence a bound, not equality.
         assert!(drift <= 1e-15, "drift {drift}");
         w.check_finite().unwrap();
         for _ in 0..50 {

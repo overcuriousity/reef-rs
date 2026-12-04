@@ -149,6 +149,11 @@ impl Registry {
     /// pigment and map of blocks, the given network, a fresh id and a lineage record. Refuses,
     /// changing nothing, an unknown id or a split that would leave more than `SPLIT_LIMIT`
     /// strains. Returns the new ids in the order of `parts`.
+    ///
+    /// `SPLIT_LIMIT` equals the default `microbe.max_strains`; a caller whose world carries a
+    /// lower limit must check that itself, or the twins are culled at the next hourly limit.
+    /// The step after a split starts every strain's hourly growth tally afresh, as after a
+    /// mutation, so a split run is not comparable step for step with an unsplit one.
     pub fn split_strain(&mut self, id: u32, parts: &[Net], step: u64) -> Result<Vec<u32>, String> {
         let i = self.strains.iter().position(|s| s.id == id).ok_or_else(|| format!("no living strain {id}"))?;
         let after = self.strains.len() + parts.len();
@@ -303,6 +308,11 @@ pub fn place_live_rock(reg: &mut Registry, pore: &mut PoreFields, grid: &Grid, v
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_split_limit_is_the_default_strain_limit() {
+        assert_eq!(SPLIT_LIMIT, crate::params::Params::default_params().microbe.max_strains);
+    }
     use crate::light::N_BANDS;
     use crate::net::{BLOCK, N_OUT, OUT_ATTACH, OUT_DORMANT};
     use crate::params::Params;
