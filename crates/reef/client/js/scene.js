@@ -2,17 +2,20 @@
 //
 // A cell's incoming light is the light picture's own value for that cell, for water, rock and
 // sand alike: the simulation lights rock surfaces and sand films itself, so the view computes
-// no light of its own. One exception, for the picture only: a sand cell the light picture
-// leaves dark (all 16 bytes 0; the simulation does not light sand below the bed's surface) is
-// drawn with the light of the nearest lit sand cell above it in its column, times
+// no light of its own. One exception, for the picture only (the simulation's films do not
+// grow by it): a sand cell the light picture leaves dark (all 16 bytes 0; the simulation does
+// not light sand with no water beside or above it) is drawn with the light of the nearest lit
+// cell above it in its column, of any kind (water, rock or sand), times
 // exp(-d / scatter_reach), d in cells, so the bed seen through the glass is not a black band.
-// The sand must be unbroken between the two: rock or water in between ends the column's
-// lit sand. A dark sand cell with no lit sand above it stays dark; rock is never filled in.
+// The cells in between need not be lit, nor sand. A dark sand cell with no lit cell above it
+// stays dark; rock and water are never filled in.
 //
-// A pixel: water shows the back wall (REFLECTANCE.backWall) under the cell's light. Rock and
-// sand show their reflectance times the film's transmission squared (the light passes the
-// film twice), times a grain factor per art pixel, 1 + GRAIN * (hash(seed, px, py) - 0.5) * 2,
-// with hash a fixed integer hash of the tank's seed and the pixel.
+// A pixel: water shows the back pane (REFLECTANCE.backWall) under the cell's light times
+// `scatter`: the pane is a face lit from the side, like a rock's front face, and gets the
+// simulation's share for such a face, not the water's full downward light. Rock and sand show
+// their reflectance times the film's transmission squared (the light passes the film twice),
+// times a grain factor per art pixel, 1 + GRAIN * (hash(seed, px, py) - 0.5) * 2, with hash a
+// fixed integer hash of the tank's seed and the pixel.
 //
 // The colour of a cell is worked out once (colour.js, steps 1 to 8); the grain then scales
 // the cell's linear colour per art pixel, and a table gives the sRGB byte. (For a colour
@@ -53,7 +56,9 @@ function hash01(seed, x, y) {
 }
 
 export class Scene {
-  constructor(hello) {
+  // `options.adaptation`: the degree of the eye's adaptation to the lamp (colour.js); the
+  // palette's ADAPTATION when not given.
+  constructor(hello, options = {}) {
     this.cellsWide = hello.width;
     this.cellsHigh = hello.height;
     this.width = 2 * hello.width;
@@ -61,7 +66,8 @@ export class Scene {
     this.bands = hello.band_centres_nm.length;
     this.kinds = Uint8Array.from(hello.kinds);
     this.reach = hello.scatter_reach;
-    this.converter = makeConverter(hello.band_centres_nm, hello.band_full_umol);
+    this.converter = makeConverter(hello.band_centres_nm, hello.band_full_umol, options.adaptation);
+    this.backPane = Float64Array.from(REFLECTANCE.backWall, (r) => r * hello.scatter);
     this.pixels = new Uint8ClampedArray(this.width * this.height * 4);
     for (let i = 3; i < this.pixels.length; i += 4) this.pixels[i] = 255;
     // per cell, its slot in the films picture (-1 for water)
@@ -107,27 +113,23 @@ export class Scene {
         // where this cell's light comes from, and how much of it
         let from = c;
         let share = 1;
-        if (kind === SAND) {
-          let dark = true;
-          for (let b = 0; b < nb; b++) {
-            if (light[c * nb + b] !== 0) {
-              dark = false;
-              break;
-            }
+        let lit = false;
+        for (let b = 0; b < nb; b++) {
+          if (light[c * nb + b] !== 0) {
+            lit = true;
+            break;
           }
-          if (!dark) {
-            litCell[x] = c;
-            litRow[x] = y;
-          } else if (litCell[x] >= 0 && this.reach > 0) {
-            from = litCell[x];
-            share = Math.exp(-(y - litRow[x]) / this.reach);
-          }
-        } else {
-          litCell[x] = -1;
+        }
+        if (lit) {
+          litCell[x] = c;
+          litRow[x] = y;
+        } else if (kind === SAND && litCell[x] >= 0 && this.reach > 0) {
+          from = litCell[x];
+          share = Math.exp(-(y - litRow[x]) / this.reach);
         }
         for (let b = 0; b < nb; b++) spectrum[b] = light[from * nb + b] * share;
         if (kind === WATER) {
-          this.converter.shown(spectrum, REFLECTANCE.backWall, lin, 0);
+          this.converter.shown(spectrum, this.backPane, lin, 0);
           this.paint(x, y, lin, false);
         } else {
           const own = kind === ROCK ? REFLECTANCE.rock : REFLECTANCE.sand;

@@ -2,6 +2,7 @@
 //
 //   node browser.mjs <url> <outdir> <screenshot name> <scene WxH> <least mean brightness>
 //
+// (The url may carry the page's test hook `?adapt=D`, see main.js.)
 // Opens the page at 1920 × 1080 CSS pixels and a device scale factor of 2, waits until the
 // status line is empty (the tank is live and drawn), and checks: the canvas holds a whole
 // multiple of the scene size; it is shown at the largest whole number of device pixels per

@@ -197,3 +197,20 @@ They are not simulation parameters; changes to them are listed here all the same
   scale in blue, so everything near the surface was divided down to almost one colour
   (white, sand and rock gave 100,55,255 / 112,70,255 / 113,71,255). Now they give
   100,55,255 / 71,43,168 / 61,36,145. No simulation outcome is involved.
+- 2026-12-04: the eye's adaptation to the lamp, and the back pane lit like other faces.
+  - New `ADAPTATION` = 0.7 (share, 0 to 1): the degree to which the eye adapts to the full
+    lamp's white, applied as a von Kries gain per cone in Bradford cone space toward D65 and
+    fixed to the full lamp (dawn, dusk and moonlight still shift colour). Assumption, for an
+    observer adapted to a strongly coloured lamp: CIECAM02's degree of adaptation for an
+    average surround lies around 0.8 to 0.9, set lower because adaptation to nearly
+    monochromatic blue light is incomplete. `EXPOSURE` keeps its rule, now computed after the
+    adaptation.
+  - New `BRADFORD`: the Bradford cone matrix (Lam 1985, as used in CIECAM97s and the ICC
+    specification). New `D65_WHITE`: the D65 white point (IEC 61966-2-1). New
+    `ADAPTATION_GAIN_CAP` = 8: the largest gain one cone may get, a guard for lamps of one
+    narrow channel (a display choice).
+  - Under the full reef lamp, white, rock, sand and the back pane were 100,55,255 /
+    61,36,145 / 71,43,168 / 21,8,69 and are now 155,139,255 / 93,91,144 / 108,105,167 /
+    38,33,69. The back pane is now also drawn at the light's `scatter` share (0.30), which
+    gives 18,15,36 for open water under the full lamp (8,2,36 without adaptation).
+  - No simulation outcome is involved.

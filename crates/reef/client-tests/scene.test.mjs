@@ -12,6 +12,7 @@ const B = 16;
 const BAND_NM = Array.from({ length: B }, (_, b) => 390 + 20 * b);
 const FULL = new Array(B).fill(20);
 const REACH = 3;
+const SCATTER = 0.1;
 
 // Water above a rock ledge (rows 100 to 109, columns 0 to 2; column 3 stays water), water
 // below it, sand in the bottom ten rows.
@@ -30,7 +31,7 @@ function hello(over = {}) {
     kinds: kinds(),
     band_centres_nm: BAND_NM,
     band_full_umol: FULL,
-    scatter: 0.1,
+    scatter: SCATTER,
     scatter_reach: REACH,
     ...over,
   };
@@ -103,6 +104,22 @@ test("lit_rock_is_brighter_than_the_back_wall", () => {
   assert.ok(wall > 0);
 });
 
+test("open_water_shows_the_back_pane_at_the_scatter_share", () => {
+  // The back pane is a face lit from the side, like a rock's front face: it gets the scatter
+  // share of the water's light. Same light on water and rock: the water is the back pane's
+  // reflectance times scatter under it (no grain), the rock its own reflectance (with grain).
+  const s = new Scene(hello());
+  s.update(lightOf(150), clearFilms());
+  const conv = makeConverter(BAND_NM, FULL);
+  const lin = new Float64Array(4);
+  conv.shown(new Array(B).fill(150), REFLECTANCE.backWall.map((r) => r * SCATTER), lin, 0);
+  const want = [srgbByte(lin[0]), srgbByte(lin[1]), srgbByte(lin[2])];
+  for (const p of cellPixels(s, 3, 100)) {
+    for (let c = 0; c < 3; c++) assert.ok(Math.abs(p[c] - want[c]) <= 1, `water ${p} against ${want}`);
+  }
+  assertGrainOf(s, 0, 100, 150, REFLECTANCE.rock);
+});
+
 test("a_rock_cell_is_drawn_with_the_light_the_picture_gives_it", () => {
   const s = new Scene(hello());
   const light = lightOf(0);
@@ -128,8 +145,8 @@ test("sand_below_the_bed_fades_with_depth", () => {
   const light = lightOf(0);
   // column 0: the bed's top cell lit, the sand below it dark in the picture
   setCell(light, 0, 170, 200);
-  // column 1: no sand lit at all
-  // column 2: lit sand two cells down, dark sand above and below it
+  // column 1: nothing lit in the column at all
+  // column 2: lit sand two cells down, dark sand above and below it, nothing lit above
   setCell(light, 2, 172, 120);
   s.update(light, clearFilms());
   assertGrainOf(s, 0, 170, 200, REFLECTANCE.sand);
@@ -141,6 +158,33 @@ test("sand_below_the_bed_fades_with_depth", () => {
   assert.deepEqual(cellPixels(s, 2, 170), black);
   assert.deepEqual(cellPixels(s, 2, 171), black);
   assertGrainOf(s, 2, 174, 120 * Math.exp(-2 / REACH), REFLECTANCE.sand);
+});
+
+test("sand_under_rock_takes_the_rocks_light", () => {
+  // Column 0: rock in rows 160 to 169, straight on the sand. Column 1: lit water at row 150,
+  // dark water below it, a dark rock cell at row 169, then the sand. Column 2: lit rock at row
+  // 165 above dark water.
+  const k = kinds();
+  for (let y = 160; y < 170; y++) k[y * W] = 1;
+  k[169 * W + 1] = 1;
+  k[165 * W + 2] = 1;
+  const h = hello({ kinds: k });
+  const slots = k.filter((v) => v !== 0).length;
+  const s = new Scene(h);
+  const light = lightOf(0);
+  setCell(light, 0, 169, 150);
+  setCell(light, 1, 150, 200);
+  setCell(light, 2, 165, 90);
+  s.update(light, new Uint8Array(slots * B).fill(255));
+  for (const d of [1, 2, 4]) assertGrainOf(s, 0, 169 + d, 150 * Math.exp(-d / REACH), REFLECTANCE.sand);
+  // cells between need not be lit, nor sand
+  assertGrainOf(s, 1, 170, 200 * Math.exp(-20 / REACH), REFLECTANCE.sand);
+  assertGrainOf(s, 2, 171, 90 * Math.exp(-6 / REACH), REFLECTANCE.sand);
+  // rock is never filled in, and dark water stays dark
+  const black = [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  assert.deepEqual(cellPixels(s, 1, 169), black);
+  assert.deepEqual(cellPixels(s, 1, 160), black);
+  assert.deepEqual(cellPixels(s, 0, 160), black);
 });
 
 test("a_brown_film_darkens_blue_more_than_red", () => {

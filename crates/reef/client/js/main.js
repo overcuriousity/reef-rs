@@ -1,4 +1,8 @@
 // The page's entry module: the stream feeds the tank, the tank the scene, the scene the canvas.
+//
+// Test hook: `?adapt=D` (a number from 0 to 1) sets the degree of the eye's adaptation to the
+// lamp for this page in place of the palette's ADAPTATION, so screenshots at several degrees
+// can be compared. Nothing else reads the query.
 
 import { PROTOCOL, Tank } from "./protocol.js";
 import { Scene } from "./scene.js";
@@ -11,6 +15,8 @@ const view = new View(canvas);
 const tank = new Tank();
 let scene = null;
 let sceneHello = null;
+const adaptParam = Number.parseFloat(new URLSearchParams(location.search).get("adapt"));
+const sceneOptions = adaptParam >= 0 && adaptParam <= 1 ? { adaptation: adaptParam } : {};
 
 // relative to this page, so it works behind a proxy on a sub path and on https
 function streamUrl() {
@@ -41,7 +47,7 @@ connect(streamUrl(), tank, {
     if (!t.ready) return;
     const fresh = t.hello !== sceneHello;
     if (fresh) {
-      scene = new Scene(t.hello);
+      scene = new Scene(t.hello, sceneOptions);
       sceneHello = t.hello;
       view.setScene(scene);
     }

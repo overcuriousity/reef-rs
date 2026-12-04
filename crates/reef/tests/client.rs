@@ -70,16 +70,27 @@ async fn the_view_in_a_browser() {
     let scene = format!("{}x{}", 2 * noon.grid.w, 2 * noon.grid.h);
     let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/client-screenshots");
 
-    let lit = run_in_browser(noon, &out, "tank-1920x1080.png", &scene, 20.0).await;
-    let dark = run_in_browser(night, &out, "tank-night.png", &scene, 0.0).await;
+    // For comparing degrees of the eye's adaptation by eye: REEF_VIEW_DEGREES=0.3,0.5 adds
+    // screenshots `noon-d03.png`, `noon-d05.png` made with the page's `?adapt=` test hook.
+    let mut pages = vec![("tank-1920x1080.png".to_string(), String::new(), LEAST_AT_NOON)];
+    for d in std::env::var("REEF_VIEW_DEGREES").unwrap_or_default().split(',').filter(|d| !d.is_empty()) {
+        let tenths = (d.trim().parse::<f64>().expect("a degree is a number") * 10.0).round() as u32;
+        pages.push((format!("noon-d{tenths:02}.png"), format!("?adapt={}", d.trim()), 0.0));
+    }
+    let lit = run_in_browser(noon, &out, &pages, &scene).await[0];
+    let dark = run_in_browser(night, &out, &[("tank-night.png".to_string(), String::new(), 0.0)], &scene).await[0];
     eprintln!("mean brightness: noon {lit:.2}, 02:00 {dark:.2}");
     assert!(dark < lit / 5.0, "night {dark} is not below a fifth of noon {lit}");
 }
 
+/// The least mean brightness (0 to 255) of the canvas at the tank's noon.
+const LEAST_AT_NOON: f64 = 20.0;
+
 /// Serves `world`, lets the server run its first six steps (one light step: the light field is
 /// recomputed for the world's own time of day, and the frame of step 6 compares and resends the
-/// light), then runs `browser.mjs` on the page; returns the mean brightness it measured.
-async fn run_in_browser(world: World, out: &Path, name: &str, scene: &str, least: f64) -> f64 {
+/// light), then runs `browser.mjs` on the page once per entry of `pages` (screenshot name,
+/// query, least mean brightness); returns the mean brightness measured on each.
+async fn run_in_browser(world: World, out: &Path, pages: &[(String, String, f64)], scene: &str) -> Vec<f64> {
     let server = start_for_test(world, TestOptions::default()).await;
     server.clock.advance(60);
     let deadline = Instant::now() + Duration::from_secs(120);
@@ -88,21 +99,27 @@ async fn run_in_browser(world: World, out: &Path, name: &str, scene: &str, least
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let script: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR")).join("client-tests/browser.mjs");
-    let args = [
-        script.display().to_string(),
-        format!("http://{}/", server.addr),
-        out.display().to_string(),
-        name.to_string(),
-        scene.to_string(),
-        least.to_string(),
-    ];
-    let run = tokio::task::spawn_blocking(move || Command::new("node").args(&args).output()).await.unwrap();
-    let output = run.expect("node runs");
-    let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
-    eprintln!("{name}:\n{text}");
+    let mut means = Vec::new();
+    for (name, query, least) in pages {
+        let args = [
+            script.display().to_string(),
+            format!("http://{}/{query}", server.addr),
+            out.display().to_string(),
+            name.clone(),
+            scene.to_string(),
+            least.to_string(),
+        ];
+        let run = tokio::task::spawn_blocking(move || Command::new("node").args(&args).output()).await.unwrap();
+        let output = run.expect("node runs");
+        let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        eprintln!("{name}:\n{text}");
+        assert!(output.status.success(), "the browser test failed for {name}:\n{text}");
+        means.push(
+            text.lines()
+                .find_map(|l| l.strip_prefix("mean_brightness=")?.trim().parse().ok())
+                .unwrap_or_else(|| panic!("no mean brightness in:\n{text}")),
+        );
+    }
     server.shutdown().await;
-    assert!(output.status.success(), "the browser test failed for {name}:\n{text}");
-    text.lines()
-        .find_map(|l| l.strip_prefix("mean_brightness=")?.trim().parse().ok())
-        .unwrap_or_else(|| panic!("no mean brightness in:\n{text}"))
+    means
 }

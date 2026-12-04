@@ -11,18 +11,27 @@
 //    constant h c (and the band width, the same for every band) cancels in step 6.
 // 4. CIE XYZ: X = Σ_b P_b x̄_b, Y = Σ_b P_b ȳ_b, Z = Σ_b P_b z̄_b, with x̄, ȳ, z̄ the CIE 1931
 //    2° matching functions averaged over each band (palette.js).
+// 4a. The eye's adaptation to the lamp: a von Kries gain per cone in Bradford cone space
+//    (palette.js: BRADFORD), from the full lamp's white on a perfect white toward D65, to the
+//    degree ADAPTATION (0 none, 1 the full lamp on white is neutral). Fixed to the FULL lamp,
+//    so a dimmer or differently mixed light (dawn, dusk, moonlight) still shows its colour.
+//    A cone's gain ratio is capped at ADAPTATION_GAIN_CAP, so a lamp of one narrow channel
+//    cannot blow up. It is linear, so it folds into the per-band weights.
 // 5. Linear sRGB: the IEC 61966-2-1 matrix (palette.js), D65 white = 1, 1, 1.
-// 6. Exposure, one fixed scale for the lamp. It is chosen when the converter is made so that
-//    a perfect white surface under the full lamp at the water surface (every band at 255,
-//    reflectance 1) has its largest linear sRGB channel equal to EXPOSURE. There is no white
-//    balance: the picture is as blue as the lamp is. The scale does not follow the light, so
+// 6. Exposure, one fixed scale for the lamp, after the adaptation. It is chosen when the
+//    converter is made so that a perfect white surface under the full lamp at the water
+//    surface (every band at 255, reflectance 1) has its largest linear sRGB channel equal to
+//    EXPOSURE. There is no white balance beyond step 4a: the picture keeps what is left of the
+//    lamp's colour. The scale does not follow the light, so
 //    dim light gives a dark pixel. Light that is the lamp's own colour, at or below full, does
 //    not go above 1. A surface, film or water that makes the light MORE saturated than the
 //    lamp can still: some matching-function weights are negative (blue gets a negative share
 //    from green and yellow light, for example), so taking the green and yellow out of the
-//    full lamp raises blue. With the default reef lamp this is at most 1.2% in blue; steps 7
-//    and 8 handle it. A lamp whose own colour is outside the gamut (a channel below 0 under
-//    the full lamp, e.g. one of only blue LEDs) has its full light on white moved toward grey
+//    full lamp raises blue. With the default reef lamp this is at most 1.2% in blue without
+//    adaptation and 4.1% at the default degree (more at higher degrees: fully adapted, red
+//    light alone can reach 2.3 times full scale, the lamp having little red); steps 7 and 8
+//    handle it. A lamp whose own colour is outside the gamut after step 4a (a channel below 0
+//    under the full lamp, e.g. one of only blue LEDs, unadapted) has its full light on white moved toward grey
 //    by step 7, so its brightest channel ends below full scale.
 // 7. Out of gamut below: a channel below 0 is a colour more saturated than the screen can
 //    show. The colour is moved toward the grey of the same luminance Y (that is, mixed with
@@ -40,7 +49,7 @@
 // 2 multiplications and one Math.pow (or one multiplication) per channel. It allocates
 // nothing.
 
-import { CMF, XYZ_TO_SRGB, EXPOSURE } from "./palette.js";
+import { CMF, XYZ_TO_SRGB, EXPOSURE, BRADFORD, D65_WHITE, ADAPTATION, ADAPTATION_GAIN_CAP } from "./palette.js";
 
 const N_BANDS = 16;
 
@@ -54,7 +63,8 @@ export function srgbByte(linear) {
 // A converter for one lamp: `bandNm` the band centres in nm and `bandFullUmol` the photon
 // flux per band at the surface under the full lamp (hello's `band_centres_nm` and
 // `band_full_umol`).
-export function makeConverter(bandNm, bandFullUmol) {
+// `adaptation` is the degree of the eye's adaptation to the full lamp (step 4a), 0 to 1.
+export function makeConverter(bandNm, bandFullUmol, adaptation = ADAPTATION) {
   if (bandNm.length !== N_BANDS || bandFullUmol.length !== N_BANDS) {
     throw new Error(`need ${N_BANDS} bands, got ${bandNm.length} and ${bandFullUmol.length}`);
   }
@@ -74,10 +84,15 @@ export function makeConverter(bandNm, bandFullUmol) {
   const wb = new Float64Array(N_BANDS);
   const wy = new Float64Array(N_BANDS);
   const m = XYZ_TO_SRGB;
+  const adapt = adaptationMatrix(power, adaptation);
   for (let b = 0; b < N_BANDS; b++) {
-    const x = power[b] * CMF.x[b];
-    const y = power[b] * CMF.y[b];
-    const z = power[b] * CMF.z[b];
+    const x0 = power[b] * CMF.x[b];
+    const y0 = power[b] * CMF.y[b];
+    const z0 = power[b] * CMF.z[b];
+    // step 4a
+    const x = adapt[0][0] * x0 + adapt[0][1] * y0 + adapt[0][2] * z0;
+    const y = adapt[1][0] * x0 + adapt[1][1] * y0 + adapt[1][2] * z0;
+    const z = adapt[2][0] * x0 + adapt[2][1] * y0 + adapt[2][2] * z0;
     wr[b] = m[0][0] * x + m[0][1] * y + m[0][2] * z;
     wg[b] = m[1][0] * x + m[1][1] * y + m[1][2] * z;
     wb[b] = m[2][0] * x + m[2][1] * y + m[2][2] * z;
@@ -184,4 +199,45 @@ export function makeConverter(bandNm, bandFullUmol) {
       out[at + 2] = srgbByte(scratch[2]);
     },
   };
+}
+
+// Step 4a as one 3 × 3 matrix on XYZ: into Bradford cone space, a gain per cone, back. The
+// lamp's white is the full lamp on a perfect white (`power` per light byte, every band at
+// 255); D65 is scaled to the same Y, so the gains change colour, not brightness. A gain is
+// D · white_D65 / white_lamp + (1 − D), the ratio capped at ADAPTATION_GAIN_CAP (also where
+// the lamp's white gives a cone no response at all).
+function adaptationMatrix(power, degree) {
+  const lamp = [0, 0, 0];
+  for (let b = 0; b < N_BANDS; b++) {
+    lamp[0] += 255 * power[b] * CMF.x[b];
+    lamp[1] += 255 * power[b] * CMF.y[b];
+    lamp[2] += 255 * power[b] * CMF.z[b];
+  }
+  const target = D65_WHITE.map((v) => v * lamp[1]);
+  const coneLamp = times(BRADFORD, lamp);
+  const coneTarget = times(BRADFORD, target);
+  const gain = [0, 1, 2].map((i) => {
+    const ratio = coneLamp[i] > 0 ? Math.min(coneTarget[i] / coneLamp[i], ADAPTATION_GAIN_CAP) : ADAPTATION_GAIN_CAP;
+    return degree * ratio + (1 - degree);
+  });
+  const back = inverse(BRADFORD);
+  // back · diag(gain) · BRADFORD
+  return [0, 1, 2].map((i) =>
+    [0, 1, 2].map((j) => back[i][0] * gain[0] * BRADFORD[0][j] + back[i][1] * gain[1] * BRADFORD[1][j] +
+      back[i][2] * gain[2] * BRADFORD[2][j]));
+}
+
+function times(mat, v) {
+  return mat.map((row) => row[0] * v[0] + row[1] * v[1] + row[2] * v[2]);
+}
+
+function inverse(a) {
+  const [[p, q, r], [s, t, u], [v, w, x]] = a;
+  const c = [
+    [t * x - u * w, r * w - q * x, q * u - r * t],
+    [u * v - s * x, p * x - r * v, r * s - p * u],
+    [s * w - t * v, q * v - p * w, p * t - q * s],
+  ];
+  const det = p * c[0][0] + q * c[1][0] + r * c[2][0];
+  return c.map((row) => row.map((e) => e / det));
 }
