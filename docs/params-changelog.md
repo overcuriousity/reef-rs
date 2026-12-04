@@ -112,3 +112,22 @@ includes all maximum rates of the abilities, the cost of carrying and running an
   Li et al. 2017 (both read), which support the size of the first and suggest the second
   may be too high. The dose test on day 20 was unchanged by this: ammonia 0.6 and nitrite
   1.8 umol/L after 24 hours, nitrite 0.7 after 30 hours.
+
+## Display
+
+Values in `crates/reef/client/js/palette.js` that turn the simulated light into screen colour.
+They are not simulation parameters; changes to them are listed here all the same.
+
+- 2026-12-04: first values.
+  - `CMF`: CIE 1931 2° colour matching functions, trapezoid means of the 5 nm table over each
+    20 nm band. The table was read in two transcriptions of the CVRL data (colour-science
+    0.4.7 and luxpy, which agree at every 5 nm row from 380 to 700 nm); the CIE's own file
+    could not be fetched. A test recomputes the means from the 65 rows.
+  - `XYZ_TO_SRGB`: the IEC 61966-2-1 matrix, read as given in colour-science 0.4.7 (the
+    standard itself was not opened); a test checks that it maps D65 white to 1, 1, 1.
+  - `REFLECTANCE.rock` (0.25 at 400 nm to 0.45 at 700 nm, linear), `REFLECTANCE.sand` (0.35 to
+    0.60) and `REFLECTANCE.backWall` (0.06): assumptions from the implementation plan. Measured
+    reef substrate spectra (Hochberg, Atkinson & Andréfouët 2003) were found but could not be
+    opened; to be replaced by measured values.
+  - `EXPOSURE` = 1.0 (a white surface under the full lamp at the water surface has the
+    luminance of screen white) and `GRAIN` = 0.12: display choices from the plan.
