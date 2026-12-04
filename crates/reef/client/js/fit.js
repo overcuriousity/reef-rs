@@ -17,6 +17,15 @@ export const DRIFT_ART_PX_PER_S = 4;
 // choice).
 export const DRAG_PAUSE_S = 20;
 
+// The least pan range worth drifting over, art pixels: on a screen that cuts off fewer than
+// this many art pixels of the tank the view stands still in the middle (a drift would turn
+// round every few seconds); it can still be dragged. Source: display choice.
+export const MIN_DRIFT_ART_PX = 16;
+
+// The most the lamp's bar is high, art pixels (times the scale, in device pixels). Source:
+// display choice: a slim fixture lying on the tank, whatever height is left above it.
+export const LAMP_BAR_ART_PX = 6;
+
 // Where the tank goes on a screen of `screenW` × `screenH` CSS pixels at device pixel ratio
 // `dpr`, for a tank `tankW` art pixels long (and `tankH` high). Everything returned is a
 // whole number; all but `viewW` and `maxPan` (art pixels) are device pixels:
@@ -24,6 +33,8 @@ export const DRAG_PAUSE_S = 20;
 //   fits the screen's; at least 1.
 // - `above`, `below`: the height left over, one third above the tank (the lamp) and the rest
 //   below (the cabinet). Both 0 when the tank is taller than the screen.
+// - `lampH`: the height of the lamp's bar, which lies directly on the tank: LAMP_BAR_ART_PX
+//   art pixels, or all of `above` when that is less. The rest of `above` is room.
 // - `tankTop`: the tank's top edge from the screen's top: `above`, or, on a screen lower than
 //   the tank at scale 1, negative so that the tank's middle is shown.
 // - `viewW`: how many art pixels of the tank's length are shown, whole ones only.
@@ -43,12 +54,14 @@ export function fit(screenW, screenH, tankW, dpr, tankH = TANK_H) {
   const viewW = Math.max(1, Math.min(tankW, Math.floor(w / scale)));
   const maxPan = tankW - viewW;
   const tankLeft = Math.max(0, Math.floor((w - viewW * scale) / 2));
-  return { scale, tankTop, above, below, viewW, maxPan, tankLeft };
+  const lampH = Math.min(above, LAMP_BAR_ART_PX * scale);
+  return { scale, tankTop, above, below, lampH, viewW, maxPan, tankLeft };
 }
 
 // Where along the tank the view is: `offset`, the tank's art pixel at the view's left edge,
 // always whole, 0 to `maxPan`. It starts in the tank's middle and, left alone, drifts toward
-// the right end, turning round at each end.
+// the right end, turning round at each end; where `maxPan` is below MIN_DRIFT_ART_PX it does
+// not drift.
 export class Pan {
   constructor(maxPan) {
     this.maxPan = Math.max(0, maxPan);
@@ -77,7 +90,7 @@ export class Pan {
       this.pause -= waited;
       dt -= waited;
     }
-    if (dt === 0 || this.maxPan === 0) return;
+    if (dt === 0 || this.maxPan < MIN_DRIFT_ART_PX) return;
     // along the path there and back (length 2 maxPan), then folded onto the tank
     const round = 2 * this.maxPan;
     const along = this.direction > 0 ? this.at : round - this.at;

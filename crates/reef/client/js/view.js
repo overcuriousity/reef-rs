@@ -10,7 +10,8 @@
 // - The tank: the scene's picture (one canvas pixel per art pixel, kept off screen), the part
 //   from the pan's offset on. A tank longer than the screen drifts by (fit.js: Pan) and is
 //   dragged with a mouse, pen or finger; a shorter one stands in the middle of the room.
-// - The lamp: a bar the length of the tank filling the height above it (fit: `above`), one
+// - The lamp: a bar the length of the tank lying directly on it, at most LAMP_BAR_ART_PX art
+//   pixels high (fit: `lampH`; the rest of the height above the tank is room), one
 //   segment per lamp channel in the order of hello's `lamp_channels`, each in the colour
 //   `setLamp` was given (scene.js: lampColours, from the simulation's lamp levels). It moves
 //   with the tank. Without colours (the lamp's channels not yet known) nothing is drawn.
@@ -18,7 +19,8 @@
 //   (palette.js), the only colour on the page that is not computed from the simulation.
 //
 // The layout as drawn is written to the canvas's `data-` attributes (`scale`, `pan`,
-// `viewW`, `tankLeft`, `tankTop`, `above`, `below`, `lamp`: the number of segments drawn):
+// `viewW`, `tankLeft`, `tankTop`, `above`, `below`, `lampH`, `lamp`: the number of segments
+// drawn):
 // the browser test reads them.
 
 import { fit, Pan } from "./fit.js";
@@ -85,6 +87,8 @@ export class View {
   // Size the canvas and place the tank for the window as it is now.
   fit() {
     if (!this.scene) return;
+    // (at a ratio that is not whole the rounding below can be one device pixel off the
+    // window's true size; a ResizeObserver's devicePixelContentBoxSize would give it exactly)
     const dpr = window.devicePixelRatio || 1;
     const first = this.layout === null;
     const w = Math.max(1, Math.round(window.innerWidth * dpr));
@@ -113,7 +117,7 @@ export class View {
   }
 
   paint() {
-    const { scale, tankTop, above, below, viewW, tankLeft } = this.layout;
+    const { scale, tankTop, above, below, lampH, viewW, tankLeft } = this.layout;
     const ctx = this.ctx;
     const offset = this.pan.offset;
     const shownW = viewW * scale;
@@ -123,7 +127,7 @@ export class View {
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
     // the lamp
     let segments = 0;
-    if (above > 0 && this.lamp) {
+    if (lampH > 0 && this.lamp) {
       segments = this.lamp.length / 3;
       const tankW = this.scene.width;
       for (let c = 0; c < segments; c++) {
@@ -132,7 +136,7 @@ export class View {
         const to = Math.min(Math.round(((c + 1) * tankW) / segments), offset + viewW);
         if (to <= from) continue;
         ctx.fillStyle = rgb(this.lamp, 3 * c);
-        ctx.fillRect(tankLeft + (from - offset) * scale, tankTop - above, (to - from) * scale, above);
+        ctx.fillRect(tankLeft + (from - offset) * scale, tankTop - lampH, (to - from) * scale, lampH);
       }
     }
     // the tank; the context forgets this setting whenever the canvas is resized
@@ -145,7 +149,9 @@ export class View {
     }
     this.dirty = false;
     this.paintedOffset = offset;
-    Object.assign(this.canvas.dataset, { scale, pan: offset, viewW, tankLeft, tankTop, above, below, lamp: segments });
+    Object.assign(this.canvas.dataset, {
+      scale, pan: offset, viewW, tankLeft, tankTop, above, below, lampH, lamp: segments,
+    });
   }
 
   // A drag with a mouse, a pen or a finger moves the view along the tank (pointer events

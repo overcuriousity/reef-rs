@@ -266,3 +266,28 @@ They are not simulation parameters; changes to them are listed here all the same
     light being its flux per band (`max_umol × spectrum`, from `/api/equipment`) over
     `band_full_umol`. It is black when the channel is off.
   - No simulation outcome is involved.
+- 2026-12-04: colours the screen cannot show take white, not darkness (`colour.js`, step 7).
+  - Before: a colour with a linear sRGB channel below 0 was moved toward the grey of its own
+    luminance Y until its lowest channel was 0. That scales the colour with Y, so deep blue
+    and violet light, whose Y is near 0 (and after the eye's adaptation can be below 0), came
+    out nearly or wholly black: under the reef lamp, the violet and the royal blue channel
+    alone on white were both 0,0,0.
+  - Now: white is added until the lowest channel is 0 (r, g, b each minus the lowest of
+    them); then, as before, a colour above full scale is divided by its largest channel, and
+    the transfer curve. Source: John Walker, "Colour Rendering of Spectra" (fourmilab.ch),
+    `constrain_rgb`: "add white to the colour to bring it into gamut". The hue stays, some
+    saturation is given up, the luminance rises a little.
+  - Colours inside the gamut do not change: rock, sand, the back pane and a perfect white
+    under the full reef lamp are as before (the test
+    `the_reef_lamp_at_half_adaptation_gives_these_colours` still holds unchanged).
+    The lamp's channels alone on white, at full level, adaptation 0.5, exposure 2.2: violet
+    0,0,0 → 96,0,130; royal blue 0,0,0 → 150,0,255; blue 0,66,112 → 0,107,177; white
+    144,193,167 (in gamut, unchanged).
+  - No simulation outcome is involved.
+- 2026-12-04: two display constants in `crates/reef/client/js/fit.js`.
+  - New `LAMP_BAR_ART_PX` = 6 (art pixels): the most the lamp's bar above the tank is high;
+    it lies directly on the tank and the rest of the height above stays room black (it took
+    the whole height above before). Source: display choice.
+  - New `MIN_DRIFT_ART_PX` = 16 (art pixels): a view with less than this to pan over stands
+    in the middle and does not drift (it can still be dragged). Source: display choice: at
+    3440 × 1440 the tank is cut by 4 art pixels and the drift turned round every second.

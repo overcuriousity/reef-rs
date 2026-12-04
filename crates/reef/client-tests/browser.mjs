@@ -15,8 +15,10 @@
 //   pixels (nothing smoothed, nothing stretched), read from the canvas's own pixels;
 // - `image-rendering` is `pixelated`;
 // - the mean brightness of the tank as shown, 0 to 255, is at least the given least;
-// - where there is room above the tank, the lamp has one segment per channel and is not black
-//   when a least brightness above 0 is asked (the tank is lit);
+// - where there is room above the tank, the lamp's bar lies on the tank, at most 6 art pixels
+//   high, with one segment per channel, not black when a least brightness above 0 is asked
+//   (the tank is lit), and the room over it is black;
+// - a view with fewer than 16 art pixels to pan over stands in the middle;
 // - where the tank is longer than the window, a drag of 100 CSS pixels moves the view
 //   100 × R / scale art pixels the other way (or to the tank's end), and the picture changes;
 // - no request went to another host; the console has no errors (and not the page's warning
@@ -42,6 +44,9 @@ const least = Number(leastArg);
 const VIEWPORT = { width: Number(viewportParts[1]), height: Number(viewportParts[2]) };
 const DPR = Number(viewportParts[3]);
 const DRAG_CSS_PX = 100;
+// fit.js: LAMP_BAR_ART_PX and MIN_DRIFT_ART_PX
+const LAMP_BAR_ART_PX = 6;
+const MIN_DRIFT_ART_PX = 16;
 
 const failures = [];
 const check = (ok, what) => {
@@ -55,7 +60,7 @@ function measure() {
   const n = (key) => Number(c.dataset[key]);
   const lay = {
     scale: n("scale"), pan: n("pan"), viewW: n("viewW"), tankLeft: n("tankLeft"),
-    tankTop: n("tankTop"), above: n("above"), below: n("below"), lamp: n("lamp"),
+    tankTop: n("tankTop"), above: n("above"), below: n("below"), lampH: n("lampH"), lamp: n("lamp"),
   };
   const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
   const tankH = (c.height - lay.above - lay.below) / lay.scale;
@@ -87,10 +92,17 @@ function measure() {
       if (!flat) ragged++;
     }
   }
-  // the lamp: the mean brightness of the strip above the tank
+  // the lamp: the mean brightness of its bar, and of the room over it
   let lampSum = 0;
-  const lampPixels = lay.above * lay.viewW * lay.scale;
-  for (let y = lay.tankTop - lay.above; y < lay.tankTop; y++) {
+  const lampPixels = lay.lampH * lay.viewW * lay.scale;
+  let roomSum = 0;
+  for (let y = 0; y < lay.tankTop - lay.lampH; y++) {
+    for (let x = 0; x < c.width; x++) {
+      const at = (y * c.width + x) * 4;
+      roomSum += d[at] + d[at + 1] + d[at + 2];
+    }
+  }
+  for (let y = lay.tankTop - lay.lampH; y < lay.tankTop; y++) {
     for (let x = lay.tankLeft; x < lay.tankLeft + lay.viewW * lay.scale; x++) {
       const at = (y * c.width + x) * 4;
       lampSum += (d[at] + d[at + 1] + d[at + 2]) / 3;
@@ -121,7 +133,8 @@ function measure() {
     ragged,
     hash,
     lampMean: lampPixels > 0 ? lampSum / lampPixels : 0,
-    lampColours: lay.above > 0 ? rowColours(lay.tankTop - Math.ceil(lay.above / 2)) : [],
+    roomSum,
+    lampColours: lay.lampH > 0 ? rowColours(lay.tankTop - Math.ceil(lay.lampH / 2)) : [],
     cabinetColours: lay.below > 0 ? rowColours(c.height - Math.ceil(lay.below / 2)) : [],
   };
 }
@@ -190,6 +203,8 @@ try {
   check(m.ragged === 0, `${m.ragged} art pixels are not flat squares of ${m.scale} device pixels`);
   check(m.rendering === "pixelated", `image-rendering is ${m.rendering}`);
   check(m.mean >= least, `mean brightness ${m.mean.toFixed(2)} is below ${least}`);
+  check(m.lampH === Math.min(m.above, LAMP_BAR_ART_PX * m.scale), `the lamp's bar is ${m.lampH} device pixels high`);
+  check(m.roomSum === 0, "the room over the lamp is not black");
   if (m.above > 0) {
     const channels = (await (await equipment).json()).lamp.channels.length;
     check(m.lamp === channels, `the lamp has ${m.lamp} segments for ${channels} channels`);
@@ -205,6 +220,7 @@ try {
   console.log(`saved ${join(outdir, name)}`);
 
   const maxPan = sceneW - m.viewW;
+  if (maxPan < MIN_DRIFT_ART_PX) check(m.pan === Math.floor(maxPan / 2), `the view stands at ${m.pan} of ${maxPan}`);
   if (maxPan > 0) {
     // toward the end of the tank that is farther away; the view stops at the tank's ends
     const by = Math.round((DRAG_CSS_PX * DPR) / m.scale);

@@ -32,21 +32,26 @@
 //    2.6% at a degree of 0.5 and 4.1% at 0.7 (more at higher degrees: fully adapted, red light
 //    alone can reach 2.3 times full scale, the lamp having little red). Steps 7 and 8 handle
 //    it. A lamp whose own colour is outside the gamut after step 4a (a channel below 0 under
-//    the full lamp, e.g. one of only blue LEDs, unadapted) has its full light on white moved
-//    toward grey by step 7, so at an exposure of 1 its brightest channel ends below full scale.
+//    the full lamp, e.g. one of only blue LEDs, unadapted) has white added to its full light
+//    on white by step 7, so at an exposure of 1 its brightest channel ends above full scale
+//    and step 8 divides it down.
 // 7. Out of gamut below: a channel below 0 is a colour more saturated than the screen can
-//    show. The colour is moved toward the grey of the same luminance Y (that is, mixed with
-//    white of equal luminance) just far enough that its lowest channel is 0. Luminance and
-//    hue stay; only saturation is lost. Channels are not clipped one by one.
+//    show. White is added to it until its lowest channel is 0: r, g, b each minus the lowest
+//    of them. Source: John Walker, "Colour Rendering of Spectra" (fourmilab.ch), function
+//    `constrain_rgb`: "add white to the colour to bring it into gamut". The hue stays, some
+//    saturation is given up, and the luminance rises a little; the colour is not lost. (Until
+//    2026-12-04 the colour was instead moved toward the grey of its own luminance Y. That
+//    scales it down with Y, so the deep blues and violets, whose Y is near 0 and after step
+//    4a can be below 0, came out nearly or wholly black.) Channels are not clipped one by one.
 // 8. Out of gamut above: a colour brighter than the screen (a channel above 1) is divided
 //    by its largest channel, which keeps hue and saturation and loses brightness.
 // 9. The sRGB transfer curve (IEC 61966-2-1), then bytes 0 to 255.
 //
 // Steps 1 to 6 are linear in the reflected light, so makeConverter folds them into four
-// weights per band (R, G, B and Y; Y in the same scale, so that the grey of luminance Y is
-// Y, Y, Y). A call of toRgb then costs 80 multiplications for steps
-// 1 to 6 (16 for the reflected light, 64 for the four weighted sums), 3 multiplications and
-// 1 division for step 7 and 3 divisions for step 8 (each only when needed), and for step 9
+// weights per band (R, G, B and Y; Y, the luminance, in the same scale, for `linear` and
+// `shown`; no step uses it). A call of toRgb then costs 80 multiplications for steps
+// 1 to 6 (16 for the reflected light, 64 for the four weighted sums), 3 subtractions for
+// step 7 and 3 divisions for step 8 (each only when needed), and for step 9
 // 2 multiplications and one Math.pow (or one multiplication) per channel. It allocates
 // nothing.
 
@@ -145,22 +150,12 @@ export function makeConverter(bandNm, bandFullUmol, adaptation = ADAPTATION, exp
     let r = out[at];
     let g = out[at + 1];
     let bl = out[at + 2];
-    const y = out[at + 3];
-    // Step 7: toward the grey of luminance y until the lowest channel is 0.
+    // Step 7: white is added until the lowest channel is 0.
     const low = r < g ? (r < bl ? r : bl) : g < bl ? g : bl;
     if (low < 0) {
-      if (y > 0) {
-        const t = y / (y - low);
-        r = y + t * (r - y);
-        g = y + t * (g - y);
-        bl = y + t * (bl - y);
-        // The lowest channel is now 0 up to rounding (about 1e-17); make it exactly 0.
-        if (r < 0) r = 0;
-        if (g < 0) g = 0;
-        if (bl < 0) bl = 0;
-      } else {
-        r = g = bl = 0;
-      }
+      r -= low;
+      g -= low;
+      bl -= low;
     }
     // Step 8: divide by the largest channel when it is above 1.
     const high = r > g ? (r > bl ? r : bl) : g > bl ? g : bl;

@@ -82,10 +82,14 @@ test("full_lamp_on_white_is_as_bright_as_it_gets", () => {
     assert.deepEqual(bytes, [srgbByte(lin[0]), srgbByte(lin[1]), srgbByte(lin[2])]);
   }
   // A lamp of only the bands below 500 nm is itself outside the gamut (green below 0) when
-  // the eye does not adapt: its full light on white is moved toward grey (step 7) and so stays
-  // below 255. (Adapted, its white is pulled inside the gamut and reaches 255.)
-  const blue = rgb(makeConverter(BAND_NM, BLUE_LAMP, 0, 1), full, WHITE);
-  assert.ok(Math.max(...blue) < 255 && blue[2] > blue[0] && blue[2] > blue[1], `${blue}`);
+  // the eye does not adapt: its full light on white has white added (step 7), which lifts its
+  // blue above full scale, and is divided down again (step 8): blue at 255, the lowest
+  // channel at 0. (Adapted, its white is pulled inside the gamut and reaches 255 unchanged.)
+  const unadapted = makeConverter(BAND_NM, BLUE_LAMP, 0, 1);
+  unadapted.linear(full, WHITE, lin, 0);
+  assert.ok(Math.min(lin[0], lin[1], lin[2]) < 0, `${lin}`);
+  const blue = rgb(unadapted, full, WHITE);
+  assert.ok(blue[2] === 255 && Math.min(...blue) === 0 && blue[2] > 2 * blue[0] && blue[2] > 2 * blue[1], `${blue}`);
 });
 
 test("rock_sand_and_white_differ_under_the_full_lamp", () => {
@@ -134,8 +138,8 @@ test("light_more_saturated_than_the_lamp_can_pass_full_scale_a_little", () => {
   // bands below 500 nm under the full reef lamp is bluer than full scale, by about 1.2%: the
   // most any light at or below the full reef lamp can reach in blue (every band with a
   // positive blue weight at full, the others at 0). Such light is also below 0 in green, so
-  // step 7 moves it toward grey (which lowers blue) and step 8 takes any rest; the bytes are
-  // valid either way. Without adaptation; adapted to the lamp (default degree) the most is
+  // step 7 adds white (which lifts blue a little more) and step 8 divides it down; the bytes
+  // are valid either way. Without adaptation; adapted to the lamp (default degree) the most is
   // about 2.6% (4.1% at 0.7).
   const conv = makeConverter(BAND_NM, REEF_LAMP, 0, 1);
   const lin = new Float64Array(4);
@@ -191,7 +195,8 @@ test("half_the_light_is_darker_but_the_same_hue", () => {
   }
   // Out of gamut: the 450 nm band alone (of a lamp that is only that band) is below 0 in
   // green, so it goes through step 7 (without adaptation, which would pull it toward grey).
-  // Compared as the linear values the screen shows.
+  // Compared as the linear values the screen shows, at a half and a quarter of the full light:
+  // the full light, with step 7's white, is above full scale and is divided down by step 8.
   const lamp450 = BAND_NM.map((nm) => (nm === 450 ? 100 : 0));
   const conv450 = makeConverter(BAND_NM, lamp450, 0, 1);
   const lin = new Float64Array(4);
@@ -203,12 +208,78 @@ test("half_the_light_is_darker_but_the_same_hue", () => {
     conv450.shown(spectrum, WHITE, shown, 0);
     return [shown[0], shown[1], shown[2]];
   };
-  const full450 = at(255);
   const half450 = at(127.5);
-  assert.equal(full450[1], 0);
+  const quarter450 = at(63.75);
   assert.equal(half450[1], 0);
-  assert.ok(half450[2] < full450[2]);
-  for (const c of [0, 2]) assert.ok(Math.abs(half450[c] / full450[c] - 0.5) < 0.01, `${full450} / ${half450}`);
+  assert.equal(quarter450[1], 0);
+  assert.ok(quarter450[2] < half450[2] && half450[2] < 1);
+  for (const c of [0, 2]) assert.ok(Math.abs(quarter450[c] / half450[c] - 0.5) < 1e-9, `${half450} / ${quarter450}`);
+});
+
+test("a_colour_out_of_gamut_takes_white_until_its_lowest_channel_is_zero", () => {
+  // Step 7 (Walker's `constrain_rgb`): r, g, b each minus the lowest of them, when that is
+  // below 0. Checked on dim light, which step 8 leaves alone.
+  let seed = 4242;
+  const rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const lin = new Float64Array(4);
+  const shown = new Float64Array(4);
+  let outside = 0;
+  let inside = 0;
+  for (const lamp of [FLAT, REEF_LAMP, BLUE_LAMP]) {
+    const conv = makeConverter(BAND_NM, lamp, ADAPTATION, 1);
+    for (let i = 0; i < 300; i++) {
+      // every third: one or two bands only, far outside the gamut
+      const spectrum = Array.from({ length: 16 }, () => (i % 3 === 0 && rand() < 0.9 ? 0 : 60 * rand()));
+      const reflectance = Array.from({ length: 16 }, () => rand());
+      conv.linear(spectrum, reflectance, lin, 0);
+      conv.shown(spectrum, reflectance, shown, 0);
+      const low = Math.min(lin[0], lin[1], lin[2]);
+      if (Math.max(lin[0], lin[1], lin[2]) - Math.min(low, 0) > 1) continue; // step 8's business
+      if (low < 0) {
+        outside++;
+        for (let c = 0; c < 3; c++) assert.equal(shown[c], lin[c] - low);
+        assert.equal(Math.min(shown[0], shown[1], shown[2]), 0);
+      } else {
+        // a colour inside the gamut is not touched
+        inside++;
+        for (let c = 0; c < 3; c++) assert.equal(shown[c], lin[c]);
+      }
+      for (let c = 0; c < 3; c++) assert.ok(shown[c] >= 0, `${shown}`);
+    }
+  }
+  assert.ok(outside > 50 && inside > 50, `${outside} outside, ${inside} inside`);
+});
+
+test("deep_blue_and_violet_light_are_shown_not_lost", () => {
+  // Light of one narrow band has almost no luminance (after the adaptation it can even be
+  // below 0); mixed toward the grey of its luminance it was black. With white added it keeps
+  // its colour.
+  const full = new Array(16).fill(255);
+  // a lamp of the 450 nm band alone, on white, at D 0.5 and the palette's exposure
+  const lamp450 = BAND_NM.map((nm) => (nm === 450 ? 100 : 0));
+  const blue = rgb(makeConverter(BAND_NM, lamp450, 0.5), full, WHITE);
+  assert.equal(blue[2], 255, `${blue}`);
+  assert.equal(blue[1], 0, `${blue}`);
+  // Half adapted to a lamp of this one band, the eye's red cone gain is high (the lamp's white
+  // has little for that cone), so much red comes with the blue: a violet, blue still on top.
+  assert.ok(blue[2] > blue[0], `${blue}`);
+  // not adapted, it is plainly blue
+  const plain = rgb(makeConverter(BAND_NM, lamp450, 0), full, WHITE);
+  assert.ok(plain[2] === 255 && plain[2] > 2 * plain[0] && plain[1] === 0, `${plain}`);
+  // one of the 410 nm band alone (where the reef lamp's 420 nm violet channel has most light)
+  const violet = rgb(makeConverter(BAND_NM, BAND_NM.map((nm) => (nm === 410 ? 100 : 0)), 0.5), full, WHITE);
+  assert.ok(Math.max(...violet) > 100 && violet[2] > violet[1], `${violet}`);
+  // under the reef lamp: the lamp's light in the 410 and 430 nm bands alone, and in the 450 nm
+  // band alone, on white
+  const reef = makeConverter(BAND_NM, REEF_LAMP, 0.5);
+  const lin = new Float64Array(4);
+  for (const bands of [[410, 430], [450]]) {
+    const spectrum = BAND_NM.map((nm) => (bands.includes(nm) ? 255 : 0));
+    reef.linear(spectrum, WHITE, lin, 0);
+    assert.ok(lin[3] < 0.02, `${bands}: luminance ${lin[3]}`);
+    const got = rgb(reef, spectrum, WHITE);
+    assert.ok(got[2] > 100 && got[2] > 2 * got[1], `${bands}: ${got}`);
+  }
 });
 
 test("a_lamp_without_light_is_refused", () => {

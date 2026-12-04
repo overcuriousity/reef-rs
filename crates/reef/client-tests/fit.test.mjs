@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { fit, Pan, DRIFT_ART_PX_PER_S, DRAG_PAUSE_S } from "../client/js/fit.js";
+import { fit, Pan, DRIFT_ART_PX_PER_S, DRAG_PAUSE_S, MIN_DRIFT_ART_PX, LAMP_BAR_ART_PX } from "../client/js/fit.js";
 
 // the reference tank: 432 cells, 2 art pixels each
 const TANK_W = 864;
@@ -81,19 +81,19 @@ test("a_ratio_that_is_not_whole_still_gives_whole_device_pixels", () => {
 });
 
 test("the_drift_turns_round_at_the_ends", () => {
-  const pan = new Pan(10);
-  assert.equal(pan.offset, 5);
-  pan.tick(1);
-  assert.equal(pan.offset, 5 + DRIFT_ART_PX_PER_S);
-  // 5 + 4 × 2 = 13: turned round at 10, back to 7
-  pan.tick(1);
-  assert.equal(pan.offset, 7);
-  // 7 − 8 = −1: turned round at 0, forward to 1
+  const pan = new Pan(20);
+  assert.equal(pan.offset, 10);
   pan.tick(2);
-  assert.equal(pan.offset, 1);
+  assert.equal(pan.offset, 10 + 2 * DRIFT_ART_PX_PER_S);
+  // 18 + 4 × 1 = 22: turned round at 20, back to 18
+  pan.tick(1);
+  assert.equal(pan.offset, 18);
+  // 18 − 4 × 5 = −2: turned round at 0, forward to 2
+  pan.tick(5);
+  assert.equal(pan.offset, 2);
   // a long time away: still inside the tank
   pan.tick(1000.3);
-  assert.ok(pan.offset >= 0 && pan.offset <= 10);
+  assert.ok(pan.offset >= 0 && pan.offset <= 20);
   // nothing to pan
   const still = new Pan(0);
   still.tick(5);
@@ -122,6 +122,47 @@ test("a_drag_pauses_the_drift_for_twenty_seconds", () => {
   pan.drag(0);
   pan.tick(19);
   assert.equal(pan.offset, 400);
+});
+
+test("a_few_pixels_are_not_worth_a_drift", () => {
+  // 3440 × 1440: the tank at scale 4 is 3456 device pixels long, 4 art pixels do not fit
+  const f = fit(3440, 1440, TANK_W, 1);
+  assert.equal(f.scale, 4);
+  assert.equal(f.maxPan, 4);
+  const pan = new Pan(f.maxPan);
+  assert.equal(pan.offset, 2);
+  for (const dt of [0.5, 1, 30, 1000]) {
+    pan.tick(dt);
+    assert.equal(pan.offset, 2);
+  }
+  // it can still be dragged, within its range, and stays where it is put
+  pan.drag(-1);
+  assert.equal(pan.offset, 3);
+  pan.drag(-10);
+  assert.equal(pan.offset, 4);
+  pan.tick(100);
+  assert.equal(pan.offset, 4);
+  // the limit itself
+  assert.equal(MIN_DRIFT_ART_PX, 16);
+  const under = new Pan(MIN_DRIFT_ART_PX - 1);
+  under.tick(1);
+  assert.equal(under.offset, 7);
+  const at = new Pan(MIN_DRIFT_ART_PX);
+  at.tick(1);
+  assert.equal(at.offset, 8 + DRIFT_ART_PX_PER_S);
+});
+
+test("the_lamps_bar_is_slim_and_lies_on_the_tank", () => {
+  assert.equal(LAMP_BAR_ART_PX, 6);
+  // 900 high: 60 above at scale 2, the bar takes 12 of them
+  assert.equal(fit(1600, 900, TANK_W, 1).lampH, 12);
+  // 1366 × 768: 16 above, 12 for the bar
+  assert.equal(fit(1366, 768, TANK_W, 1).lampH, 12);
+  // the phone: only 4 device pixels above, all the bar's
+  assert.equal(fit(390, 844, TANK_W, 3).lampH, 4);
+  // nothing above: no bar
+  assert.equal(fit(1920, 1080, TANK_W, 1).lampH, 0);
+  assert.equal(fit(400, 300, TANK_W, 1).lampH, 0);
 });
 
 test("the_offset_is_always_whole", () => {
