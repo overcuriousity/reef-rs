@@ -165,6 +165,14 @@ includes all maximum rates of the abilities, the cost of carrying and running an
   all particles and all biomass go to the inside, so the rock surfaces start clean. `reef
   migrate` says so in its verdict.
 
+  Format 3 also saves the light's row profile (`World::light_profile`, the unshadowed light of
+  each row that rock surfaces receive from the water in front of and behind them; Task 3 of
+  plan 5), so a world reloaded in daylight continues exactly as an unbroken run. The format
+  number stays 3: format 3 exists only since Task 1 of plan 5, no format-3 tank has been saved
+  or published, and the tasks of plan 5 together define format 3. A format 2 tank gets a
+  profile on upgrade: zero if its saved light is dark, otherwise computed from the lamp at the
+  last step that computed the light and the open water as saved.
+
 ## Display
 
 Values in `crates/reef/client/js/palette.js` that turn the simulated light into screen colour.

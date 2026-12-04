@@ -59,6 +59,10 @@ pub struct World {
     pub equip: Equipment,
     pub ledger: Ledger,
     pub light: LightField,
+    /// The unshadowed light of each row (`light::row_profile`), from the lamp and the open
+    /// water `light` was last computed with: the light of the water in front of and behind the
+    /// rock at that depth. Saved with the world so that a reloaded world continues exactly.
+    pub light_profile: Vec<[f32; N_BANDS]>,
     pub params: Params,
     /// Biomass each strain built since mutation was last handled.
     growth_c: Vec<f64>,
@@ -83,9 +87,6 @@ struct Cache {
     landing: Vec<(u32, f64)>,
     mix: Vec<(u32, u32, f64)>,
     surface: Vec<(usize, f64)>,
-    /// The unshadowed light of each row (`light::row_profile`) from the lamp and the water
-    /// that `light` was last computed with, or, in a cache built afresh, as they are now.
-    profile: Vec<[f32; N_BANDS]>,
     /// Light reaching the films of every slot (`LightField::at_surface`).
     slot_light: Vec<[f32; N_BANDS]>,
     slot_par: Vec<f64>,
@@ -254,7 +255,9 @@ impl World {
         let equip = Equipment::sized_for(&cfg, &grid, &params);
         let clock = TankClock { start_unix_s, utc_offset_min: 0 };
         let conc = pool.map(|a| a / vol.pool_m3);
-        let light = compute_light(&grid, &equip.lamp_output(clock.second_of_day(0)), &conc, &params);
+        let top = equip.lamp_output(clock.second_of_day(0));
+        let light = compute_light(&grid, &top, &conc, &params);
+        let light_profile = row_profile(grid.h, &top, &conc, &params);
         let n = reg.strains.len();
         Ok(World {
             temp_c: params.equipment.temp_target,
@@ -270,6 +273,7 @@ impl World {
             equip,
             ledger: Ledger::default(),
             light,
+            light_profile,
             params,
             growth_c: vec![0.0; n],
             best_amount: vec![0.0; n],
@@ -284,6 +288,11 @@ impl World {
     /// their water, so concentrations stay as they were. All its particles and all biomass of
     /// every strain go to the inside, so the rock surfaces start clean. Sand is left as it was.
     /// The parameters format 2 lacked get their default values.
+    ///
+    /// Format 2 had no row profile of the light. It is all zero if the saved light is (the lamp
+    /// was off when the light was last computed). Otherwise it is computed from the lamp at the
+    /// last step that computed the light and the open water as saved, which is as close to what
+    /// an unbroken run would hold as can be known: the open water of that step is not saved.
     ///
     /// `old` must have passed `v2::World::check`; the result is checked when it is loaded.
     pub(crate) fn from_v2(old: crate::save::v2::World) -> World {
@@ -320,6 +329,14 @@ impl World {
         refresh_active(&mut reg);
         // a best growth on a rock surface now lies in its inside, where the biomass went
         let best_slot = old.best_slot.iter().map(|slot| slot.map(|s| grid.inside_of(s).unwrap_or(s))).collect();
+        let light_profile = if old.light.cell.iter().flatten().all(|v| *v == 0.0) {
+            vec![[0.0; N_BANDS]; grid.h]
+        } else {
+            let light_step = old.step.saturating_sub(1) / LIGHT_EVERY * LIGHT_EVERY;
+            let top = old.equip.lamp_output(old.clock.second_of_day(light_step));
+            let pool_m3 = grid.n_water() as f64 * old.cfg.cell_m3() * old.volume_factor;
+            row_profile(grid.h, &top, &old.pool.map(|a| a / pool_m3), &params)
+        };
         World {
             cfg: old.cfg,
             step: old.step,
@@ -334,6 +351,7 @@ impl World {
             equip: old.equip,
             ledger: old.ledger,
             light: old.light,
+            light_profile,
             params,
             growth_c: old.growth_c,
             best_amount: old.best_amount,
@@ -501,6 +519,11 @@ impl World {
         }) {
             return Err(format!("light in cell {cell}, band {band} is {v}"));
         }
+        if let Some((row, band, v)) = self.light_profile.iter().enumerate().find_map(|(row, bands)| {
+            bands.iter().enumerate().find(|(_, v)| !v.is_finite() || **v < 0.0).map(|(b, v)| (row, b, *v))
+        }) {
+            return Err(format!("light profile in row {row}, band {band} is {v}"));
+        }
         let l = &self.ledger;
         for (what, e) in [("imported", &l.imported), ("exported", &l.exported)] {
             for (element, v) in [("C", e.c), ("N", e.n), ("P", e.p), ("O", e.o), ("Ca", e.ca), ("Si", e.si)] {
@@ -540,6 +563,7 @@ impl World {
         };
         wrong("the flow", self.flow.speed.len(), cells)?;
         wrong("the light", self.light.cell.len(), cells)?;
+        wrong("the light profile", self.light_profile.len(), g.h)?;
         for f in Field::ALL {
             wrong(&format!("pore water {}", f.name()), self.pore.f[f as usize].len(), n)?;
         }
@@ -597,7 +621,6 @@ impl World {
             landing: landing_sites(&self.grid, &self.flow, &vol, &self.params),
             mix: sand_mix_pairs(&self.grid, &vol, &self.params),
             surface: surface_slots(&self.grid),
-            profile: self.profile_now(),
             slot_light: Vec::new(),
             slot_par: Vec::new(),
             pool_light: [0.0; N_BANDS],
@@ -610,34 +633,22 @@ impl World {
     }
 
     /// Light at every slot (none in a rock inside) and the mean light of the open water, from
-    /// `self.light` and `cache.profile`.
+    /// `self.light` and `self.light_profile`.
     fn derive_light(&self, cache: &mut Cache) {
-        cache.slot_light = self.slot_light_with(&cache.profile, self.grid.n_slots());
+        cache.slot_light = self.slot_light(self.grid.n_slots());
         cache.slot_par = cache.slot_light.iter().map(LightField::par).collect();
         cache.pool_light = self.pool_light();
     }
 
-    /// The unshadowed light of each row for the lamp at the current second and the open water
-    /// as it is now.
-    fn profile_now(&self) -> Vec<[f32; N_BANDS]> {
-        let top = self.equip.lamp_output(self.clock.second_of_day(self.step));
-        row_profile(self.grid.h, &top, &self.conc_pool(), &self.params)
-    }
-
-    /// Light reaching the films of slots `0..n`, from `self.light` and the given row profile.
-    fn slot_light_with(&self, profile: &[[f32; N_BANDS]], n: usize) -> Vec<[f32; N_BANDS]> {
-        (0..n).map(|slot| self.light.at_surface(&self.grid, profile, slot, &self.params)).collect()
+    /// Light reaching the films of slots `0..n`, from `self.light` and `self.light_profile`.
+    fn slot_light(&self, n: usize) -> Vec<[f32; N_BANDS]> {
+        (0..n).map(|slot| self.light.at_surface(&self.grid, &self.light_profile, slot, &self.params)).collect()
     }
 
     /// Light reaching the films of every porous slot (rock surfaces and sand), as the step uses
-    /// it. Without a cache (a world just loaded or given new parameters) the row profile comes
-    /// from the lamp at the current second and the open water as it is now.
+    /// it.
     pub fn surface_light(&self) -> Vec<[f32; N_BANDS]> {
-        let n = self.grid.n_porous();
-        match &self.cache {
-            Some(cache) => cache.slot_light[..n].to_vec(),
-            None => self.slot_light_with(&self.profile_now(), n),
-        }
+        self.slot_light(self.grid.n_porous())
     }
 
     /// Mean light of the open water, per band, from `self.light`.
@@ -739,15 +750,7 @@ impl World {
     pub fn strain_outputs(&self, strain: &Strain) -> StrainOutputs {
         let pool = strain.net.eval(&self.pool_inputs(strain));
         let vol = self.volumes();
-        let fresh;
-        let slot_par = match &self.cache {
-            Some(cache) => &cache.slot_par,
-            None => {
-                let light = self.slot_light_with(&self.profile_now(), self.grid.n_slots());
-                fresh = light.iter().map(LightField::par).collect::<Vec<f64>>();
-                &fresh
-            }
-        };
+        let slot_par: Vec<f64> = self.slot_light(self.grid.n_slots()).iter().map(LightField::par).collect();
         let mut slots = Vec::new();
         for b in 0..self.grid.n_slots().div_ceil(BLOCK) {
             if !strain.active.get(b).copied().unwrap_or(false) {
@@ -871,7 +874,7 @@ impl World {
             if !(lamp_off && cache.dark) {
                 let conc = self.pool.map(|a| a / pool_m3);
                 self.light = compute_light(&self.grid, &top, &conc, &self.params);
-                cache.profile = row_profile(self.grid.h, &top, &conc, &self.params);
+                self.light_profile = row_profile(self.grid.h, &top, &conc, &self.params);
                 self.derive_light(&mut cache);
                 cache.dark = lamp_off;
             }
@@ -1017,8 +1020,10 @@ mod tests {
     /// Re-pinned in Task 2 of plan 5 because rock insides now exchange with their surfaces,
     /// every rock surface meets the pool through its front and back faces, particles move into
     /// the rock and mix in the sand, and deep sand is no longer flushed.
-    /// Left as it was in Task 3 of plan 5 (rock surfaces lit from the front and back water):
-    /// these 400 steps run from midnight with the lamp off, so no light reaches any surface.
+    /// Left as it was by the light on rock surfaces of Task 3 of plan 5: these 400 steps run from
+    /// midnight with the lamp off, so no light reaches any surface. Re-pinned later in Task 3
+    /// because the world file now holds the light's row profile (180 rows of 16 bands, 11,522
+    /// bytes more); what the world does is unchanged.
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -1026,7 +1031,7 @@ mod tests {
             w.step();
         }
         let bytes = w.to_bytes();
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (4_772_371, 3_685_987_447));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (4_783_893, 1_291_522_418));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -1038,7 +1043,8 @@ mod tests {
     /// every rock surface meets the pool through its front and back faces, particles move into
     /// the rock and mix in the sand, and deep sand is no longer flushed.
     /// Re-pinned in Task 3 of plan 5 because a rock surface now also gets the scattered light of
-    /// the open water in front of and behind the rock at its depth.
+    /// the open water in front of and behind the rock at its depth, and again in Task 3 because
+    /// the world file now holds the light's row profile (11,522 bytes more).
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -1051,7 +1057,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = w.to_bytes();
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (4_772_394, 3_549_413_342));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (4_783_916, 1_762_039_215));
     }
 
     /// The small world by day, fed, after `steps` steps.
@@ -1252,6 +1258,8 @@ mod tests {
         assert!(err.contains("light") && err.contains("700"), "{err}");
         let err = broken(&|v| v.light.cell[10][0] = -1.0);
         assert!(err.contains("light"), "{err}");
+        let err = broken(&|v| v.light_profile[40][2] = f32::INFINITY);
+        assert!(err.contains("light profile") && err.contains("40"), "{err}");
         let err = broken(&|v| v.ledger.imported.n = f64::NAN);
         assert!(err.contains("ledger") && err.contains("imported"), "{err}");
         let err = broken(&|v| v.ledger.exported.ca = f64::INFINITY);
@@ -1574,16 +1582,36 @@ mod tests {
         assert!(dark.iter().all(|v| *v == [0.0; N_BANDS]), "the reloaded tank is dark");
         let rock: Vec<usize> = (0..n).filter(|&s| is_rock(&w, s)).collect();
         assert!(rock.iter().any(|&s| w.grid.water_faces(s) == 0), "the tank has hidden rock");
-        // morning: without a cache the profile comes from the lamp as it is now
+        // morning: the light, and the profile with it, is recomputed at the next light step
         w.apply(Command::SetUtcOffset { minutes: 10 * 60 }).unwrap();
-        let now = w.surface_light();
-        assert!(rock.iter().all(|&s| LightField::par(&now[s]) > 0.0), "every rock surface is lit");
+        assert!(w.surface_light().iter().all(|v| *v == [0.0; N_BANDS]), "dark until the light is recomputed");
         for _ in 0..6 {
             w.step();
         }
         let lit = w.surface_light();
         assert!(rock.iter().all(|&s| LightField::par(&lit[s]) > 0.0), "every rock surface is lit");
         assert!((0..n).any(|s| !is_rock(&w, s) && LightField::par(&lit[s]) > 0.0), "the sand bed is lit");
+    }
+
+    #[test]
+    fn a_reload_in_daylight_off_a_light_step_changes_nothing() {
+        let mut unbroken = crate::testutil::small_world(3);
+        unbroken.shift_clock(12 * 3600);
+        unbroken.apply(Command::Feed { grams: 0.5 }).unwrap();
+        while unbroken.step < 6 * 5 + 3 {
+            unbroken.step();
+        }
+        assert!(unbroken.light_profile.iter().flatten().any(|v| *v > 0.0), "the lamp is on");
+        let dir = crate::testutil::temp_dir("daylight-reload");
+        let path = dir.join("noon.reef");
+        crate::save::save(&unbroken, &path).unwrap();
+        let mut reloaded = crate::save::load(&path).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        for _ in 0..20 {
+            unbroken.step();
+            reloaded.step();
+        }
+        assert!(unbroken.to_bytes() == reloaded.to_bytes(), "a world reloaded in daylight must continue identically");
     }
 
     #[test]
@@ -1680,6 +1708,8 @@ mod tests {
         assert_ne!(porous.div_ceil(BLOCK), slots.div_ceil(BLOCK));
         let err = broken(&|w| w.reg.strains[1].active.truncate(porous.div_ceil(BLOCK)));
         assert!(err.contains("strain 1") && err.contains("blocks"), "{err}");
+        let err = broken(&|w| w.light_profile.pop().map(|_| ()).unwrap());
+        assert!(err.contains("light profile") && err.contains(&good.grid.h.to_string()), "{err}");
         let err = broken(&|w| w.best_slot[0] = Some(slots));
         assert!(err.contains("best growth"), "{err}");
         let mut inside_best = good.clone();

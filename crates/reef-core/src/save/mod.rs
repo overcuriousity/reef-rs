@@ -13,7 +13,10 @@ pub mod v2;
 pub const MAGIC: [u8; 8] = *b"REEFWRLD";
 /// Raise this whenever the serialised world changes shape, parameters included, so that an
 /// older file is refused instead of misread. 2: surface and flushing parameters (2026-12-03).
-/// 3: rock cells have an inside slot; five parameters for it (2026-12-04).
+/// 3: rock cells have an inside slot; five parameters for it (2026-12-04). Format 3 is defined
+/// by the tasks of plan 5 of stage 1 together: Task 3 added the light's row profile
+/// (`World::light_profile`) without raising the number, because format 3 exists only since
+/// Task 1 of that plan and no format-3 tank has been saved or published.
 pub const VERSION: u32 = 3;
 const HEADER_LEN: usize = 8 + 4 + 8 + 4;
 
@@ -383,6 +386,24 @@ mod tests {
         }
     }
 
+    /// Format 2 had no light profile: an upgraded tank saved in daylight gets one from the lamp
+    /// at its last light step and the open water as saved, close to what the run itself held.
+    #[test]
+    fn an_upgraded_lit_tank_gets_a_light_profile() {
+        let mut w = small_world(4);
+        w.shift_clock(12 * 3600);
+        for _ in 0..33 {
+            w.step();
+        }
+        let (back, _) = upgraded(&w.to_v2(), "upgrade-v2-lit").unwrap();
+        assert_eq!(back.light_profile.len(), back.grid.h);
+        for (got, held) in back.light_profile.iter().zip(&w.light_profile) {
+            for b in 0..crate::light::N_BANDS {
+                assert!(held[b] > 0.0 && (got[b] / held[b] - 1.0).abs() < 1e-4, "{} vs {}", got[b], held[b]);
+            }
+        }
+    }
+
     #[test]
     fn a_format_2_world_is_upgraded() {
         use crate::fields::{Field, N_DISSOLVED, N_FIELDS};
@@ -411,6 +432,7 @@ mod tests {
         assert!(g.n_inside() > 100);
         same_inventory(w.inventory(), back.inventory());
         assert_eq!(back.params, Params::default_params());
+        assert_eq!(back.light_profile, vec![[0.0; crate::light::N_BANDS]; g.h], "saved in the dark");
         let vol = back.volumes();
         for (surface, inside) in g.inside_pairs() {
             let (s, i) = (surface as usize, inside as usize);
