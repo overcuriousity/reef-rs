@@ -24,7 +24,8 @@ use crate::params::Params;
 use crate::pool::{gas_exchange, initial_pool};
 use crate::strain::{Ability, Registry, Strain, pigment_absorption, place_live_rock, seed_registry};
 use crate::transport::{
-    diffuse_with, exchange_with, hydrolyse, landing_sites, pore_pairs, settle_with, surface_contacts,
+    diffuse_with, exchange_with, hydrolyse, landing_sites, mix_particles_with, pore_pairs, sand_mix_pairs, settle_with,
+    surface_contacts, trap_with,
 };
 
 /// Light is recomputed every minute of tank time.
@@ -75,10 +76,12 @@ struct Cache {
     vol: Volumes,
     full_pool_m3: f64,
     pairs: Vec<(u32, u32)>,
-    /// Layout-only geometry of transport and settling.
+    /// Layout-only geometry of transport and settling. `diffusion` holds the in-plane pairs
+    /// and then each rock's (surface, inside) pair; `mix` the sand pairs particles mix over.
     diffusion: Vec<(u32, u32, f64)>,
     contacts: Vec<(u32, f64)>,
     landing: Vec<(u32, f64)>,
+    mix: Vec<(u32, u32, f64)>,
     surface: Vec<(usize, f64)>,
     slot_light: Vec<[f32; N_BANDS]>,
     slot_par: Vec<f64>,
@@ -588,6 +591,7 @@ impl World {
             diffusion: pore_pairs(&self.grid, &vol, &self.params),
             contacts: surface_contacts(&self.grid, &self.flow, &vol, &self.params),
             landing: landing_sites(&self.grid, &self.flow, &vol, &self.params),
+            mix: sand_mix_pairs(&self.grid, &vol, &self.params),
             surface: surface_slots(&self.grid),
             slot_light: Vec::new(),
             slot_par: Vec::new(),
@@ -935,6 +939,8 @@ impl World {
         diffuse_with(&cache.diffusion, &cache.vol.pore_water_m3, &mut self.pore);
         exchange_with(&cache.contacts, &cache.vol, &mut self.pore, &mut self.pool);
         settle_with(&cache.landing, cache.vol.pool_m3, &mut self.pore, &mut self.pool);
+        trap_with(&self.grid, self.params.organic.k_trap * DT_S / 86400.0, &mut self.pore);
+        mix_particles_with(&cache.mix, &cache.vol.pore_water_m3, &mut self.pore);
         hydrolyse(self.temp_c, &self.params, &mut self.pore, &mut self.pool);
 
         // 8. Gas exchange with the room.
@@ -973,6 +979,9 @@ mod tests {
     /// (which must not change what a world does) and checked after them. Re-pinned in Task 1 of
     /// plan 5 because every rock cell gained an inside slot (longer per-slot vectors, five new
     /// parameters) and a rock surface now holds a fifth of the cell's pore water.
+    /// Re-pinned in Task 2 of plan 5 because rock insides now exchange with their surfaces,
+    /// every rock surface meets the pool through its front and back faces, particles move into
+    /// the rock and mix in the sand, and deep sand is no longer flushed.
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -980,7 +989,7 @@ mod tests {
             w.step();
         }
         let bytes = w.to_bytes();
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (4_772_373, 1_990_632_157));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (4_772_371, 3_685_987_447));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -988,6 +997,9 @@ mod tests {
     /// plan 4 (which must not change what a world does) and checked after them. Re-pinned in
     /// Task 1 of plan 5 because every rock cell gained an inside slot (longer per-slot vectors,
     /// five new parameters) and a rock surface now holds a fifth of the cell's pore water.
+    /// Re-pinned in Task 2 of plan 5 because rock insides now exchange with their surfaces,
+    /// every rock surface meets the pool through its front and back faces, particles move into
+    /// the rock and mix in the sand, and deep sand is no longer flushed.
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -1000,7 +1012,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = w.to_bytes();
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (4_772_394, 786_990_279));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (4_772_394, 1_223_555_827));
     }
 
     /// The small world by day, fed, after `steps` steps.

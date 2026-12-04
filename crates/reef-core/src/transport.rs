@@ -13,33 +13,66 @@ use crate::params::Params;
 
 const DAY_S: f64 = 86400.0;
 
+/// The fields that are particles rather than dissolved matter.
+const PARTICLES: [Field; 4] = [Field::PomC, Field::PomN, Field::PomP, Field::Opal];
+
+/// Whether a porous slot is sand. Not for insides, which are always rock.
 fn is_sand(grid: &Grid, slot: usize) -> bool {
     let (x, y) = grid.slot_xy(slot);
     grid.kind(x, y) == CellKind::Sand
 }
 
-/// Every pair of neighbouring porous cells with how much moves between them per step and
-/// per unit of concentration difference. Depends only on the layout, so compute it once.
+/// Every pair of slots that exchange dissolved matter, with how much moves between them per
+/// step and per unit of concentration difference. Depends only on the layout, so compute it once.
+///
+/// First the pairs of neighbouring porous cells, in `Grid::porous_pairs` order, then one pair
+/// (surface, inside) per rock cell, in `Grid::inside_pairs` order.
 pub fn pore_pairs(grid: &Grid, vol: &Volumes, p: &Params) -> Vec<(u32, u32, f64)> {
-    grid.porous_pairs()
+    let ph = &p.physics;
+    let porosity = |sand: bool| if sand { ph.porosity_sand } else { ph.porosity_rock };
+    let mut pairs: Vec<(u32, u32, f64)> = grid
+        .porous_pairs()
         .into_iter()
         .map(|(a, b)| {
-            let porosity = vol.pore_water_m3[a as usize].min(vol.pore_water_m3[b as usize]) / vol.cell_m3;
-            // water moving through the pores mixes them faster than diffusion alone; between
-            // rock and sand the slower of the two decides
-            let flush = |slot: u32| if is_sand(grid, slot as usize) { p.physics.flush_sand } else { p.physics.flush_rock };
-            let d_eff = p.physics.d_solute * porosity * porosity * flush(a).min(flush(b));
-            (a, b, d_eff * vol.face_m2 / CELL_M * DT_S)
+            let (sand_a, sand_b) = (is_sand(grid, a as usize), is_sand(grid, b as usize));
+            let phi = porosity(sand_a).min(porosity(sand_b));
+            // water moving through the pores mixes them faster than diffusion alone, but in
+            // sand only near the bed surface; between rock and sand the slower of the two decides
+            let (flush, share) = match (sand_a, sand_b) {
+                (true, true) => {
+                    let wet = grid.water_faces(a as usize) > 0 || grid.water_faces(b as usize) > 0;
+                    (if wet { ph.flush_sand } else { 1.0 }, 1.0)
+                }
+                (false, false) => (ph.flush_rock, ph.rock_surface_share),
+                _ => (ph.flush_rock.min(ph.flush_sand), 1.0),
+            };
+            // two rock surfaces meet only through their thin skins, which hold the share
+            // `rock_surface_share` of the cells' pore water
+            let d_eff = ph.d_solute * phi * phi * flush;
+            (a, b, d_eff * vol.face_m2 / CELL_M * DT_S * share)
         })
-        .collect()
+        .collect();
+    // A rock's inside exchanges with its surface by molecular diffusion through the porous
+    // rock (Boudreau's tortuosity, no flushing) over the outline area of its real pieces:
+    // 2·D_s·φ·σ²·V, which gives the inside the rate 2·D_s·σ²/(1 − rock_surface_share).
+    let phi = ph.porosity_rock;
+    let d_s = ph.d_solute / (1.0 - (phi * phi).ln());
+    let inside = 2.0 * d_s * phi * ph.rock_sigma * ph.rock_sigma * vol.cell_m3 * DT_S;
+    pairs.extend(grid.inside_pairs().into_iter().map(|(surface, inside_slot)| (surface, inside_slot, inside)));
+    pairs
 }
 
-/// Diffusion of dissolved matter between neighbouring porous cells, with `pore_pairs` in hand.
-pub fn diffuse_with(pairs: &[(u32, u32, f64)], pore_water_m3: &[f64], pore: &mut PoreFields) {
+/// Diffusion of the given fields along `pairs` (conductances in m³ per step).
+fn diffuse_fields(
+    fields: impl Iterator<Item = usize>,
+    pairs: &[(u32, u32, f64)],
+    pore_water_m3: &[f64],
+    pore: &mut PoreFields,
+) {
     let n = pore_water_m3.len();
     let mut conc = vec![0.0f64; n];
     let mut delta = vec![0.0f64; n];
-    for f in 0..N_DISSOLVED {
+    for f in fields {
         for ((c, amount), water) in conc.iter_mut().zip(&pore.f[f]).zip(pore_water_m3) {
             *c = amount / water;
         }
@@ -55,31 +88,49 @@ pub fn diffuse_with(pairs: &[(u32, u32, f64)], pore_water_m3: &[f64], pore: &mut
     }
 }
 
-/// Diffusion of dissolved matter between neighbouring porous cells.
+/// Diffusion of dissolved matter between neighbouring porous cells and between each rock's
+/// surface and inside, with `pore_pairs` in hand.
+pub fn diffuse_with(pairs: &[(u32, u32, f64)], pore_water_m3: &[f64], pore: &mut PoreFields) {
+    diffuse_fields(0..N_DISSOLVED, pairs, pore_water_m3, pore);
+}
+
+/// Diffusion of dissolved matter between neighbouring porous cells and between each rock's
+/// surface and inside.
 pub fn diffuse_pores(grid: &Grid, vol: &Volumes, p: &Params, pore: &mut PoreFields) {
     diffuse_with(&pore_pairs(grid, vol, p), &vol.pore_water_m3, pore);
 }
 
-/// The porous cells that touch open water, each with how much it exchanges per step and per
-/// unit of concentration difference. The boundary layer is thinner where the current is faster.
+/// The porous slots that exchange with the open water, each with how much it exchanges per
+/// step and per unit of concentration difference.
+///
+/// A slot with water neighbours in the slice exchanges across those faces; the boundary layer
+/// is thinner where the current is faster. Every rock surface also faces the water in front
+/// of and behind the rock, over the outline area of its real pieces (`rock_sigma` per m³ of
+/// cell) through the boundary layer `bl_front`, so a rock cell with no water neighbour still
+/// has a contact. Insides have none.
 pub fn surface_contacts(grid: &Grid, flow: &Flow, vol: &Volumes, p: &Params) -> Vec<(u32, f64)> {
     let ph = &p.physics;
+    let front = ph.d_solute / ph.bl_front * ph.rock_sigma * vol.cell_m3 * DT_S;
     let mut contacts = Vec::new();
     for slot in 0..grid.n_porous() {
         let faces = grid.water_faces(slot);
-        if faces == 0 {
+        let sand = is_sand(grid, slot);
+        let mut per_step = if sand { 0.0 } else { front };
+        if faces > 0 {
+            let exposure = flow.exposure(grid, slot);
+            let delta = if exposure > 0.0 {
+                (ph.bl_delta0 * (0.1 / exposure).sqrt()).clamp(ph.bl_min, ph.bl_max)
+            } else {
+                ph.bl_max
+            };
+            // the true surface of rock and sand is rougher, so larger, than the cell faces
+            let roughness = if sand { ph.surface_sand } else { ph.surface_rock };
+            per_step += ph.d_solute / delta * vol.face_m2 * faces as f64 * roughness * DT_S;
+        }
+        if per_step == 0.0 {
             continue;
         }
-        let exposure = flow.exposure(grid, slot);
-        let delta = if exposure > 0.0 {
-            (ph.bl_delta0 * (0.1 / exposure).sqrt()).clamp(ph.bl_min, ph.bl_max)
-        } else {
-            ph.bl_max
-        };
-        // the true surface of rock and sand is rougher, so larger, than the cell faces
-        let roughness = if is_sand(grid, slot) { ph.surface_sand } else { ph.surface_rock };
-        let per_step = ph.d_solute / delta * vol.face_m2 * faces as f64 * roughness * DT_S;
-        // a cell cannot hand over more than the difference to the open water: the exact
+        // a slot cannot hand over more than the difference to the open water: the exact
         // approach to it over one step, which equals `per_step` while that is small
         let water = vol.pore_water_m3[slot];
         contacts.push((slot as u32, water * (1.0 - (-per_step / water).exp())));
@@ -130,7 +181,7 @@ pub fn landing_sites(grid: &Grid, flow: &Flow, vol: &Volumes, p: &Params) -> Vec
 
 /// Settling of particulate matter, with `landing_sites` in hand.
 pub fn settle_with(sites: &[(u32, f64)], pool_m3: f64, pore: &mut PoreFields, pool: &mut [f64; N_FIELDS]) {
-    for f in [Field::PomC as usize, Field::PomN as usize, Field::PomP as usize, Field::Opal as usize] {
+    for f in PARTICLES.map(|f| f as usize) {
         let per_m3 = pool[f] / pool_m3;
         let mut settled = 0.0;
         for &(slot, cleared_m3) in sites {
@@ -152,6 +203,37 @@ pub fn settle_pom(
     pool: &mut [f64; N_FIELDS],
 ) {
     settle_with(&landing_sites(grid, flow, vol, p), vol.pool_m3, pore, pool);
+}
+
+/// Particles formed on a rock surface work their way into the rock: the share `rate` of
+/// every rock surface's particles moves to its inside. `rate = k_trap · DT_S / 86400`.
+pub fn trap_with(grid: &Grid, rate: f64, pore: &mut PoreFields) {
+    for inside in grid.n_porous()..grid.n_slots() {
+        let surface = grid.surface_of(inside);
+        for f in PARTICLES {
+            let field = &mut pore.f[f as usize];
+            let moved = field[surface] * rate;
+            field[surface] -= moved;
+            field[inside] += moved;
+        }
+    }
+}
+
+/// Every pair of neighbouring sand cells with how many particles move between them per step
+/// and per unit of concentration difference: the bed is stirred by water moving through it and
+/// by animals. Depends only on the layout, so compute it once.
+pub fn sand_mix_pairs(grid: &Grid, vol: &Volumes, p: &Params) -> Vec<(u32, u32, f64)> {
+    let conductance = p.organic.d_mix_sand * p.physics.porosity_sand * vol.face_m2 / CELL_M * DT_S;
+    grid.porous_pairs()
+        .into_iter()
+        .filter(|&(a, b)| is_sand(grid, a as usize) && is_sand(grid, b as usize))
+        .map(|(a, b)| (a, b, conductance))
+        .collect()
+}
+
+/// Mixing of particles between neighbouring sand cells, with `sand_mix_pairs` in hand.
+pub fn mix_particles_with(pairs: &[(u32, u32, f64)], pore_water_m3: &[f64], pore: &mut PoreFields) {
+    diffuse_fields(PARTICLES.into_iter().map(|f| f as usize), pairs, pore_water_m3, pore);
 }
 
 /// Particulate and refractory organic matter slowly break down into labile dissolved matter,
@@ -198,7 +280,7 @@ fn two_fields(f: &mut [Vec<f64>; N_FIELDS], a: usize, b: usize) -> (&mut Vec<f64
 mod tests {
     use super::*;
     use crate::fields::{Field, N_DISSOLVED, N_FIELDS};
-    use crate::testutil::{POCKET, fixture, random_state, totals, uniform_state};
+    use crate::testutil::{POCKET, fixture, pocket_grid, random_state, totals, uniform_state};
 
     fn max_rel_diff(a: &[f64; N_FIELDS], b: &[f64; N_FIELDS]) -> f64 {
         (0..N_FIELDS).map(|f| (a[f] - b[f]).abs() / a[f].abs().max(1e-300)).fold(0.0, f64::max)
@@ -215,6 +297,219 @@ mod tests {
         assert!(max_rel_diff(&before, &totals(&pool, &pore)) < 1e-13, "exchange");
         settle_pom(&fx.grid, &fx.flow, &fx.vol, &fx.p, &mut pore, &mut pool);
         assert!(max_rel_diff(&before, &totals(&pool, &pore)) < 1e-13, "settling");
+        trap_with(&fx.grid, 0.3, &mut pore);
+        assert!(max_rel_diff(&before, &totals(&pool, &pore)) < 1e-13, "trap");
+        mix_particles_with(&sand_mix_pairs(&fx.grid, &fx.vol, &fx.p), &fx.vol.pore_water_m3, &mut pore);
+        assert!(max_rel_diff(&before, &totals(&pool, &pore)) < 1e-13, "particle mixing");
+    }
+
+    /// The reference tank's layout with its volumes: it has rock on sand, which the pocket
+    /// tank has not.
+    fn reference_layout() -> (Grid, Volumes, Params) {
+        let cfg = crate::config::WorldConfig::reference(7);
+        let grid = crate::layout::generate_layout(&cfg);
+        let p = Params::default_params();
+        let vol = Volumes::new(&cfg, &grid, &p, 1.0);
+        (grid, vol, p)
+    }
+
+    #[test]
+    fn in_plane_conductances_are_unchanged() {
+        let (grid, vol, p) = reference_layout();
+        let ph = &p.physics;
+        let pairs = pore_pairs(&grid, &vol, &p);
+        let in_plane = grid.porous_pairs();
+        assert_eq!(pairs.len(), in_plane.len() + grid.n_inside());
+        let (mut rock_rock, mut rock_sand, mut sand_sand) = (0, 0, 0);
+        for (&(a, b, conductance), &(pa, pb)) in pairs.iter().zip(&in_plane) {
+            assert_eq!((a, b), (pa, pb));
+            let (sa, sb) = (is_sand(&grid, a as usize), is_sand(&grid, b as usize));
+            let expected = if !sa && !sb {
+                rock_rock += 1;
+                2e-9 * 0.16 * 3.0 * 0.20 * vol.face_m2 / CELL_M * DT_S
+            } else {
+                // the formula before plan 5, porosity by cell kind
+                let phi = |sand: bool| if sand { ph.porosity_sand } else { ph.porosity_rock };
+                let flush = |sand: bool| if sand { ph.flush_sand } else { ph.flush_rock };
+                let porosity = phi(sa).min(phi(sb));
+                let f = if sa && sb {
+                    sand_sand += 1;
+                    let wet = grid.water_faces(a as usize) > 0 || grid.water_faces(b as usize) > 0;
+                    if wet { ph.flush_sand } else { 1.0 }
+                } else {
+                    rock_sand += 1;
+                    flush(sa).min(flush(sb))
+                };
+                ph.d_solute * porosity * porosity * f * vol.face_m2 / CELL_M * DT_S
+            };
+            assert!((conductance / expected - 1.0).abs() < 1e-14, "pair ({a}, {b}): {conductance} vs {expected}");
+        }
+        assert!(rock_rock > 0 && rock_sand > 0 && sand_sand > 0, "{rock_rock} {rock_sand} {sand_sand}");
+        let insides: Vec<(u32, u32)> = pairs[in_plane.len()..].iter().map(|&(a, b, _)| (a, b)).collect();
+        assert_eq!(insides, grid.inside_pairs());
+    }
+
+    #[test]
+    fn an_inside_exchanges_only_with_its_surface() {
+        let fx = fixture();
+        let (_, mut pore) = uniform_state(&fx, 0.0);
+        let surface = fx.grid.slot(25, 25).unwrap();
+        let inside = fx.grid.inside_of(surface).unwrap();
+        pore.f[Field::O2 as usize][inside] = 1e-6;
+        diffuse_pores(&fx.grid, &fx.vol, &fx.p, &mut pore);
+        for slot in 0..fx.grid.n_slots() {
+            let amount = pore.f[Field::O2 as usize][slot];
+            if slot == inside {
+                assert!(amount < 1e-6 && amount > 0.99e-6, "{amount}");
+            } else if slot == surface {
+                assert!(amount > 0.0);
+            } else {
+                assert_eq!(amount, 0.0, "slot {slot}");
+            }
+        }
+        assert!((pore.f[Field::O2 as usize].iter().sum::<f64>() / 1e-6 - 1.0).abs() < 1e-13);
+    }
+
+    #[test]
+    fn the_inside_rate_is_the_derived_one() {
+        let fx = fixture();
+        let ph = &fx.p.physics;
+        let pairs = pore_pairs(&fx.grid, &fx.vol, &fx.p);
+        let (surface, inside, conductance) = *pairs.iter().find(|&&(_, b, _)| fx.grid.is_inside(b as usize)).unwrap();
+        assert_eq!(fx.grid.inside_of(surface as usize), Some(inside as usize));
+        let per_day = conductance / fx.vol.pore_water_m3[inside as usize] / DT_S * DAY_S;
+        let phi = ph.porosity_rock;
+        let d_s = ph.d_solute / (1.0 - (phi * phi).ln());
+        let derived = 2.0 * d_s * ph.rock_sigma * ph.rock_sigma / (1.0 - ph.rock_surface_share) * DAY_S;
+        assert!((per_day / derived - 1.0).abs() < 1e-12, "{per_day} vs {derived}");
+        assert!((per_day / 3.43 - 1.0).abs() < 0.01, "{per_day} per day");
+        // every rock cell has the same pair
+        assert!(pairs.iter().filter(|&&(_, b, _)| fx.grid.is_inside(b as usize)).all(|&(_, _, g)| g == conductance));
+    }
+
+    #[test]
+    fn a_hidden_rock_cell_touches_the_pool_through_its_front() {
+        let fx = fixture();
+        let hidden = fx.grid.slot(25, 25).unwrap();
+        assert_eq!(fx.grid.water_faces(hidden), 0);
+        let contacts = surface_contacts(&fx.grid, &fx.flow, &fx.vol, &fx.p);
+        let ph = &fx.p.physics;
+        let front = ph.d_solute / ph.bl_front * ph.rock_sigma * fx.vol.cell_m3 * DT_S;
+        let water = fx.vol.pore_water_m3[hidden];
+        let (_, got) = *contacts.iter().find(|&&(s, _)| s as usize == hidden).expect("the hidden cell has a contact");
+        assert!((got / (water * (1.0 - (-front / water).exp())) - 1.0).abs() < 1e-14);
+        let inside = fx.grid.inside_of(hidden).unwrap();
+        assert!(contacts.iter().all(|&(s, _)| (s as usize) < fx.grid.n_porous()), "insides get none");
+        assert!(!contacts.iter().any(|&(s, _)| s as usize == inside));
+        // an exposed rock cell gets both terms
+        let exposed = fx.grid.slot(24, 25).unwrap();
+        assert!(fx.grid.water_faces(exposed) > 0);
+        let (_, both) = *contacts.iter().find(|&&(s, _)| s as usize == exposed).unwrap();
+        assert!(both > got);
+    }
+
+    #[test]
+    fn a_hidden_film_keeps_its_surface_oxic() {
+        let fx = fixture();
+        let o2 = Field::O2 as usize;
+        let (mut pool, mut pore) = uniform_state(&fx, 0.212);
+        let hidden = fx.grid.slot(25, 25).unwrap();
+        let pairs = pore_pairs(&fx.grid, &fx.vol, &fx.p);
+        let contacts = surface_contacts(&fx.grid, &fx.flow, &fx.vol, &fx.p);
+        // today's lit-film oxygen use, on the whole cell's pore water
+        let sink = 6.7 * fx.vol.crowd_m3[hidden] * DT_S / DAY_S;
+        let conc = |pore: &PoreFields| pore.f[o2][hidden] / fx.vol.pore_water_m3[hidden];
+        let mut last = conc(&pore);
+        for step in 0..30_000 {
+            pool[o2] = 0.212 * fx.vol.pool_m3;
+            diffuse_with(&pairs, &fx.vol.pore_water_m3, &mut pore);
+            exchange_with(&contacts, &fx.vol, &mut pore, &mut pool);
+            pore.f[o2][hidden] = (pore.f[o2][hidden] - sink).max(0.0);
+            if step % 1000 == 999 {
+                let now = conc(&pore);
+                if (now - last).abs() < 1e-9 {
+                    break;
+                }
+                last = now;
+            }
+        }
+        let now = conc(&pore);
+        assert!((now - last).abs() < 1e-9, "not steady: {last} -> {now}");
+        assert!(now > 0.10, "surface O2 {now}");
+    }
+
+    #[test]
+    fn deep_sand_is_not_flushed() {
+        let fx = fixture();
+        let ph = &fx.p.physics;
+        let pairs = pore_pairs(&fx.grid, &fx.vol, &fx.p);
+        let find = |a: (usize, usize), b: (usize, usize)| {
+            let (a, b) = (fx.grid.slot(a.0, a.1).unwrap() as u32, fx.grid.slot(b.0, b.1).unwrap() as u32);
+            pairs.iter().find(|&&(pa, pb, _)| (pa, pb) == (a, b)).unwrap().2
+        };
+        let plain = ph.d_solute * ph.porosity_sand * ph.porosity_sand * fx.vol.face_m2 / CELL_M * DT_S;
+        // the bed surface is row 37; rows 38 and 39 lie below it
+        assert!((find((10, 38), (10, 39)) / plain - 1.0).abs() < 1e-14);
+        assert!((find((10, 39), (11, 39)) / plain - 1.0).abs() < 1e-14);
+        assert!((find((10, 37), (10, 38)) / (plain * ph.flush_sand) - 1.0).abs() < 1e-14);
+    }
+
+    #[test]
+    fn particles_move_inside_and_nothing_is_lost() {
+        let fx = fixture();
+        let (_, mut pore) = uniform_state(&fx, 0.0);
+        let surface = fx.grid.slot(25, 25).unwrap();
+        let inside = fx.grid.inside_of(surface).unwrap();
+        let sand = fx.grid.slot(10, 37).unwrap();
+        let fields = [Field::PomC, Field::PomN, Field::PomP, Field::Opal].map(|f| f as usize);
+        for f in fields {
+            pore.f[f][surface] = 1.0;
+            pore.f[f][sand] = 1.0;
+        }
+        pore.f[Field::DomLC as usize][surface] = 1.0;
+        let rate = fx.p.organic.k_trap * DT_S / DAY_S;
+        for _ in 0..8640 {
+            trap_with(&fx.grid, rate, &mut pore);
+        }
+        for f in fields {
+            assert!((pore.f[f][surface] - (-0.02f64).exp()).abs() < 1e-4, "{}", pore.f[f][surface]);
+            assert!((pore.f[f][surface] + pore.f[f][inside] - 1.0).abs() < 1e-13);
+            assert_eq!(pore.f[f][sand], 1.0, "sand keeps its particles");
+        }
+        assert_eq!(pore.f[Field::DomLC as usize][surface], 1.0, "dissolved matter is not trapped");
+    }
+
+    #[test]
+    fn particles_mix_into_the_bed() {
+        // the pocket tank with one rock cell sitting on the sand
+        let base = pocket_grid();
+        let mut kinds: Vec<CellKind> = (0..base.w * base.h).map(|i| base.kind(i % base.w, i / base.w)).collect();
+        kinds[36 * base.w + 10] = CellKind::Rock;
+        let grid = Grid::new(base.w, base.h, kinds);
+        let p = Params::default_params();
+        let cfg = crate::config::WorldConfig { length_cells: 150, depth_m: 0.3, seed: 1 };
+        let vol = Volumes::new(&cfg, &grid, &p, 1.0);
+        let pairs = sand_mix_pairs(&grid, &vol, &p);
+        let ph = &p.physics;
+        let expected = p.organic.d_mix_sand * ph.porosity_sand * vol.face_m2 / CELL_M * DT_S;
+        assert!(pairs.iter().all(|&(a, b, g)| {
+            is_sand(&grid, a as usize) && is_sand(&grid, b as usize) && (g / expected - 1.0).abs() < 1e-14
+        }));
+        let mut pore = PoreFields::new(grid.n_slots());
+        let rock = grid.slot(10, 36).unwrap();
+        for x in 0..grid.w {
+            pore.f[Field::PomC as usize][grid.slot(x, 37).unwrap()] = 1.0;
+        }
+        pore.f[Field::PomC as usize][rock] = 1.0;
+        mix_particles_with(&pairs, &vol.pore_water_m3, &mut pore);
+        let pom = &pore.f[Field::PomC as usize];
+        for x in 0..grid.w {
+            assert!(pom[grid.slot(x, 38).unwrap()] > 0.0, "row 38 at {x}");
+            assert_eq!(pom[grid.slot(x, 39).unwrap()], 0.0, "one step reaches one row");
+        }
+        assert_eq!(pom[rock], 1.0, "rock keeps its particles");
+        assert_eq!(pom[grid.inside_of(rock).unwrap()], 0.0);
+        assert!((pom.iter().sum::<f64>() - (grid.w + 1) as f64).abs() < 1e-12);
     }
 
     #[test]
@@ -265,7 +560,7 @@ mod tests {
         exchange_surface(&fx.grid, &fx.flow, &fx.vol, &fx.p, &mut pore, &mut pool);
         for f in 0..N_DISSOLVED {
             assert!((pool[f] / pool0[f] - 1.0).abs() < 1e-12);
-            for slot in 0..fx.grid.n_porous() {
+            for slot in 0..fx.grid.n_slots() {
                 assert!((pore.f[f][slot] / pore0.f[f][slot] - 1.0).abs() < 1e-12);
             }
         }
@@ -293,14 +588,15 @@ mod tests {
     }
 
     #[test]
-    fn surface_exchange_reaches_only_slots_that_touch_water() {
+    fn surface_exchange_reaches_only_slots_that_touch_water_and_rock_surfaces() {
         let fx = fixture();
         let (mut pool, mut pore) = uniform_state(&fx, 0.0);
         pool[Field::No3 as usize] = 1.0;
         exchange_surface(&fx.grid, &fx.flow, &fx.vol, &fx.p, &mut pore, &mut pool);
-        for slot in 0..fx.grid.n_porous() {
+        for slot in 0..fx.grid.n_slots() {
             let got = pore.f[Field::No3 as usize][slot] > 0.0;
-            assert_eq!(got, fx.grid.water_faces(slot) > 0);
+            // rock surfaces meet the water through their front and back faces as well
+            assert_eq!(got, fx.grid.water_faces(slot) > 0 || fx.grid.inside_of(slot).is_some());
         }
         assert!(pool[Field::No3 as usize] < 1.0);
         assert_eq!(pore.f[Field::PomC as usize].iter().sum::<f64>(), 0.0);
@@ -313,7 +609,7 @@ mod tests {
         pool[Field::PomC as usize] = 1.0;
         pool[Field::PomN as usize] = 0.2;
         settle_pom(&fx.grid, &fx.flow, &fx.vol, &fx.p, &mut pore, &mut pool);
-        for slot in 0..fx.grid.n_porous() {
+        for slot in 0..fx.grid.n_slots() {
             let got = pore.f[Field::PomC as usize][slot] > 0.0;
             assert_eq!(got, fx.grid.open_above(slot));
         }

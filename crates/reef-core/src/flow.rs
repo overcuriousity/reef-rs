@@ -196,8 +196,11 @@ pub fn compute_flow(grid: &Grid, pumps: &[Pump], return_flow: f64, wave_flow: f6
 
 impl Flow {
     /// How strongly the current sweeps a porous slot: the mean speed of its water neighbours,
-    /// or 0 for a buried slot.
+    /// or 0 for a buried slot and for a rock inside.
     pub fn exposure(&self, grid: &Grid, slot: usize) -> f64 {
+        if grid.is_inside(slot) {
+            return 0.0;
+        }
         let (x, y) = grid.slot_xy(slot);
         let (mut sum, mut count) = (0.0, 0.0);
         for (nx, ny) in grid.neighbours(x, y) {
@@ -281,6 +284,10 @@ mod tests {
         assert!(f.exposure(&g, inside) < 0.2 * f.exposure(&g, outside));
         let buried = g.slot(30, 39).unwrap();
         assert_eq!(f.exposure(&g, buried), 0.0);
+        // a rock inside has no face, so no current reaches it
+        let rock = g.slot(24, 25).unwrap();
+        assert!(f.exposure(&g, rock) > 0.0);
+        assert_eq!(f.exposure(&g, g.inside_of(rock).unwrap()), 0.0);
     }
 
     #[test]
