@@ -109,6 +109,11 @@ enum Cmd {
         #[arg(long)]
         behind_proxy: bool,
     },
+    /// Measurements on a tank, written as one JSON result
+    Experiment {
+        #[command(subcommand)]
+        which: ExperimentCmd,
+    },
     /// Show what a world file holds
     Info { file: PathBuf },
     /// Time the simulation step on a copy of a tank
@@ -118,6 +123,16 @@ enum Cmd {
         steps: u64,
         #[arg(long)]
         threads: Option<usize>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ExperimentCmd {
+    /// Where each group of strains lives: by depth into the rock and sand, and by light
+    Strata {
+        file: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
     },
 }
 
@@ -215,6 +230,13 @@ fn run(cli: Cli) -> Result<(), String> {
             save_every_s,
             behind_proxy,
         }),
+        Cmd::Experiment { which: ExperimentCmd::Strata { file, out } } => {
+            let strata = reef::experiment::strata::measure(&open_world(&file)?);
+            reef::experiment::write_result(&strata, &out)?;
+            print!("{}", reef::experiment::strata::table(&strata));
+            println!("saved {}", out.display());
+            Ok(())
+        }
         Cmd::Info { file } => info(&file),
         Cmd::Bench { file, steps, threads } => bench(&file, steps, threads),
     }
