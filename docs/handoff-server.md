@@ -56,8 +56,9 @@ The plan was written before these; they are binding for the remaining tasks.
 - `TestClock` is public in `serve/sim.rs`; later tests need it.
 - The start clock rule (fix wave, replacing "a tank less than a day ahead waits"), by the
   size of the lead: a tank at most 600 s ahead of the clock (`sim::AHEAD_TOLERANCE_S`) waits;
-  further ahead it was run offline, and its clock moves back by whole days so that it is
-  behind by less than a day, which it then catches up under live rules. The time of day never
+  further ahead it was run offline, and its clock moves back by the fewest whole days that
+  bring it to at most 600 s ahead (k = ceil((lead - 600) / 86400)): it then waits if still
+  ahead, or catches up what it is behind (less than a day) under live rules. The time of day never
   jumps; the move is logged and saved before the tank runs. The same rule applies to a clock
   that jumps while the server runs. `reef migrate` moves the clock back by the settle days.
   Stopping a fast forward mid-day drops the unfinished day.

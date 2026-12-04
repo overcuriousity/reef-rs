@@ -35,8 +35,9 @@ In this document's runs `nobody` stands in for `reef` throughout.
 
 Everything the tank is lives in the directory given with `--data`:
 
-- `world.reef`, the live file, saved every `--save-every-s` seconds, after every accepted
-  command and rollback, and when the server stops;
+- `world.reef`, the live file, saved every `--save-every-s` seconds, after each batch of
+  accepted commands (before they are answered) and after a rollback, and when the server
+  stops;
 - `copies/day-NNNNNN.reef`, one copy at the start of each tank day (`--keep-copies` of them,
   30 by default), which are what a rollback goes back to. **No copy exists until the tank first
   crosses a day boundary** (tank midnight, or the end of each day of a fast forward): until then
@@ -89,10 +90,12 @@ its current step) is from real time:
 - **At most 10 minutes ahead**: it waits for real time to reach it.
 - **Further ahead**, as a tank finished by `reef run` usually is (`reef run` runs days in
   minutes, and its clock goes on from the time the tank was made): the tank was run ahead
-  offline. Its clock moves back by whole days, so that it is behind by less than a day, and
-  that is caught up step by step. The tank therefore ages by up to one tank day at the start
-  (the reference tank, about three weeks ahead, was moved back 22 days on 2026-12-04 and
-  caught up 12.8 hours; the hours left depend on the time of day it is started at).
+  offline. Its clock moves back by the fewest whole days that bring it to at most 10 minutes
+  ahead. If it is then still ahead, it waits (2 days and 5 minutes ahead: moved back 2 days,
+  waits 5 minutes); otherwise what it is behind, less than a day, is caught up step by step.
+  The tank therefore ages by up to one tank day at the start (the reference tank, about
+  three weeks ahead, was moved back 22 days on 2026-12-04 and caught up 12.8 hours; the
+  hours left depend on the time of day it is started at).
 
 When the clock moves, the server says so on standard error before it listens, for example
 
@@ -102,10 +105,12 @@ reef: the tank's clock is 21.47 days ahead of real time (it was run ahead offlin
 
 (from a start of the reference tank, `worlds/reference-seed7-run-in-day22.reef`, into a
 scratch data directory), and the log has a note `... clock moved by -22 days`. A catch-up
-runs as fast as the machine steps: up to 8640 steps (a day) at the step time `reef bench
-WORLD --threads 2` reports, a few minutes for a small tank and up to about an hour for a
-large one at 400 ms a step. The page
-and the stream work meanwhile; frames say `behind_s` (the seconds still to catch up) and come
+runs as fast as the machine steps, at the step time `reef bench WORLD --threads 2` reports:
+after a move of the clock it is less than a day (8640 steps); without one, a tank behind by
+up to `--catch-up-hours` is caught up whole, up to 17280 steps with the default 48 hours (as
+after a stop of a day and a half, or a rollback to yesterday's copy). That is a few minutes
+for a small tank, and for a large one at 400 ms a step about an hour per day behind. The
+page and the stream work meanwhile; frames say `behind_s` (the seconds still to catch up) and come
 at most twice a second, with new pictures at most every 5 s. Controls work meanwhile too.
 
 Start it by hand once, as the service's account, so that a mistake shows on the screen:
@@ -388,15 +393,16 @@ curl -s -X POST -H @"$HOME/reef-auth.header" -d '{"day": 1}' http://127.0.0.1:80
 (`printf` is built into the shell, so the key is never a process argument either.) The first
 answers, for example, `[{"bytes":3633685,"day":1},{"bytes":3633684,"day":2}]`; the second
 `{"step":8650}`, the step the tank is at now (a copy is made when the tank crosses into its
-day, so its step can be a few steps past the day's first). Asking for a day that has no copy is answered 422 with the reason. The tank
-saves at once, so a restart does not bring the old tank back, and it is tied to the clock again
+day, so its step can be a few steps past the day's first). Asking for a day that has no
+copy is answered 422 with the reason. The tank saves at once, so a restart does not bring the old tank back, and it is tied to the clock again
 as at any start: the time since the copy's day began is caught up. Everything after that day is
 gone from the live file; the log keeps a note of the rollback, and `/api/history` shows the
 timeline that holds.
 
-The copies of days after the day rolled back to are moved into `copies/abandoned/` (emptied
-first, so it holds the timeline of the last such rollback only). They are no longer listed,
-never rolled back to and never used when the live file is lost. To go back to one of them all
+Once the rolled-back tank is saved, the copies of days after the day rolled back to are moved
+into `copies/abandoned/`, which is emptied first, so it holds the timeline of the last such
+rollback only; if that save fails they stay where they are. They are no longer listed, never
+rolled back to and never used when the live file is lost. To go back to one of them all
 the same, stop the server and move the file back into `copies/` by hand.
 
 Run in this form: these three commands with a scratch key and header file and port, on the

@@ -380,8 +380,9 @@ async fn stream(State(app): State<AppState>, ws: Result<WebSocketUpgrade, WebSoc
     ws.on_upgrade(move |socket| viewer(socket, hello, stream, seat))
 }
 
-/// A viewer above the cap: one message saying so, the close, and the socket is dropped, all
-/// within `CLOSE_WAIT`. It holds no seat and follows no frames.
+/// A viewer above the cap: one message saying so, the close, and the socket is dropped, within
+/// twice `CLOSE_WAIT` (each of the two sends may take that long). It holds no seat and follows
+/// no frames.
 async fn refuse(mut socket: WebSocket) {
     let full = json!({ "t": "full", "retry_after_s": RETRY_AFTER_S }).to_string();
     if send(&mut socket, Message::Text(full.into()), CLOSE_WAIT).await {

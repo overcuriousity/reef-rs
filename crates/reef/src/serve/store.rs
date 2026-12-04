@@ -1,6 +1,8 @@
 //! The data directory: the live file and the daily copies.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use reef_core::config::STEPS_PER_DAY;
 use reef_core::save::{self, VERSION};
@@ -50,6 +52,8 @@ pub struct CopyInfo {
 pub struct Store {
     dir: PathBuf,
     keep_copies: usize,
+    /// Live files written by this store and its clones.
+    live_saves: Arc<AtomicU64>,
 }
 
 fn copy_name(day: u64) -> String {
@@ -87,7 +91,7 @@ impl Store {
             std::fs::create_dir_all(&sub)
                 .map_err(|e| format!("cannot create {}: {e}", sub.display()))?;
         }
-        Ok(Store { dir: dir.to_path_buf(), keep_copies })
+        Ok(Store { dir: dir.to_path_buf(), keep_copies, live_saves: Arc::default() })
     }
 
     fn live_path(&self) -> PathBuf {
@@ -118,23 +122,41 @@ impl Store {
             }
             Err(e) => return Err(format!("cannot load {}", load_error(&self.live_path(), &e))),
         };
-        let mut skipped = Vec::new();
+        let (mut skipped, mut older) = (Vec::new(), Vec::new());
         for info in self.copies().iter().rev() {
-            if let Ok(world) = load_current(&self.copy_path(info.day)) {
-                let mut note = format!("live file unusable ({live_err}); loaded the copy of day {}", info.day);
-                if !skipped.is_empty() {
-                    note.push_str(&format!("; skipped unloadable copies of days {}", skipped.join(", ")));
+            match load_current(&self.copy_path(info.day)) {
+                Ok(world) => {
+                    let mut note = format!("live file unusable ({live_err}); loaded the copy of day {}", info.day);
+                    if !skipped.is_empty() {
+                        note.push_str(&format!("; skipped unloadable copies of days {}", skipped.join(", ")));
+                    }
+                    if !older.is_empty() {
+                        note.push_str(&format!(
+                            "; skipped copies of an older world file format (days {}): carry those over with \
+                             `reef migrate`",
+                            older.join(", ")
+                        ));
+                    }
+                    return Ok((world, Some(note)));
                 }
-                return Ok((world, Some(note)));
+                Err(SaveError::UnsupportedVersion(v)) if v < VERSION => older.push(info.day.to_string()),
+                Err(_) => skipped.push(info.day.to_string()),
             }
-            skipped.push(info.day.to_string());
         }
-        Err(format!("cannot load the world: {live_err}, and no copy can be loaded"))
+        let migrate = if older.is_empty() { "" } else { " (copies of an older format need `reef migrate`)" };
+        Err(format!("cannot load the world: {live_err}, and no copy can be loaded{migrate}"))
     }
 
     pub fn save_live(&self, world: &World) -> Result<(), String> {
         let path = self.live_path();
-        reef_core::save(world, &path).map_err(|e| format!("cannot save {}: {e}", path.display()))
+        reef_core::save(world, &path).map_err(|e| format!("cannot save {}: {e}", path.display()))?;
+        self.live_saves.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// How many live files this store and its clones have written.
+    pub fn live_saves(&self) -> u64 {
+        self.live_saves.load(Ordering::Relaxed)
     }
 
     /// Saves the copy for the world's tank day, then prunes to the newest `keep_copies`.
@@ -353,6 +375,23 @@ mod tests {
         // and so is a copy of an older format, for a rollback
         std::fs::write(dir.join("copies").join("day-000001.reef"), &bytes).unwrap();
         assert!(store.load_copy(1).err().unwrap().contains("reef migrate"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_fallback_that_skips_an_older_copy_names_migrate() {
+        let dir = temp_dir("older-copy");
+        let store = Store::open(&dir, 3).unwrap();
+        store.save_copy(&world_on_day(1)).unwrap();
+        store.save_copy(&world_on_day(2)).unwrap();
+        let newest = dir.join("copies").join("day-000002.reef");
+        let mut bytes = std::fs::read(&newest).unwrap();
+        bytes[8..12].copy_from_slice(&(VERSION - 1).to_le_bytes());
+        std::fs::write(&newest, &bytes).unwrap();
+        let (w, note) = store.load_live().unwrap();
+        assert_eq!(w.step, STEPS_PER_DAY);
+        let note = note.unwrap();
+        assert!(note.contains("copy of day 1") && note.contains("days 2") && note.contains("reef migrate"), "{note}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

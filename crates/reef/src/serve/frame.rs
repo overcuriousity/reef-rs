@@ -59,7 +59,17 @@ pub struct Frame {
     pub films_held: Arc<Vec<u8>>,
 }
 
-/// Open water readings, mol/m³ except temperature, pH and salinity.
+/// The pictures part of a frame.
+struct Pictures {
+    films: Option<Arc<Vec<u8>>>,
+    films_held: Arc<Vec<u8>>,
+    light: Option<Arc<Vec<u8>>>,
+    light_checked: u64,
+    light_held: Arc<Vec<u8>>,
+}
+
+/// Open water readings: `alk` (total alkalinity) in eq/m³, the other dissolved fields in
+/// mol/m³, `temp_c` in °C, `ph` on the total scale, `salinity` in PSU.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Readings {
     pub temp_c: f64,
@@ -109,14 +119,6 @@ impl Frame {
     /// The frame for the world as it is now. `previous` is the last frame built, if any.
     pub fn of(world: &World, previous: Option<&Frame>, mode: Mode, events: Vec<Event>) -> Frame {
         let step = world.step;
-        let equip = &world.equip;
-        let lamp: Vec<f64> = equip
-            .schedule
-            .levels(world.clock.second_of_day(step))
-            .iter()
-            .zip(&equip.lamp_caps)
-            .map(|(level, cap)| level * cap)
-            .collect();
         // Frames may come at any step (a fast forward, a catch-up), so films come whenever a
         // multiple of sixty was crossed since the previous frame, and again when the step went
         // back, as after a stopped fast forward.
@@ -151,6 +153,34 @@ impl Frame {
                 (Some(now.clone()), step, now)
             }
         };
+        Frame::assemble(world, mode, events, Pictures { films, films_held, light, light_checked, light_held })
+    }
+
+    /// The frame for the world as it is now, carrying no pictures and computing none: viewers
+    /// keep what `held` says they hold (its `films_held`, `light_held` and `light_checked`).
+    /// The next frame with pictures is to be built against `held`, so that a films boundary
+    /// crossed meanwhile is still sent.
+    pub fn without_pictures(world: &World, mode: Mode, events: Vec<Event>, held: &Frame) -> Frame {
+        let pictures = Pictures {
+            films: None,
+            films_held: held.films_held.clone(),
+            light: None,
+            light_checked: held.light_checked,
+            light_held: held.light_held.clone(),
+        };
+        Frame::assemble(world, mode, events, pictures)
+    }
+
+    fn assemble(world: &World, mode: Mode, events: Vec<Event>, pictures: Pictures) -> Frame {
+        let step = world.step;
+        let equip = &world.equip;
+        let lamp: Vec<f64> = equip
+            .schedule
+            .levels(world.clock.second_of_day(step))
+            .iter()
+            .zip(&equip.lamp_caps)
+            .map(|(level, cap)| level * cap)
+            .collect();
         Frame {
             step,
             unix_s: world.clock.start_unix_s + step as i64 * DT_S as i64,
@@ -171,13 +201,13 @@ impl Frame {
                 .collect(),
             lamp,
             events,
-            films,
-            light,
+            films: pictures.films,
+            light: pictures.light,
             storage_error: None,
             behind_s: 0,
-            light_checked,
-            light_held,
-            films_held,
+            light_checked: pictures.light_checked,
+            light_held: pictures.light_held,
+            films_held: pictures.films_held,
         }
     }
 }

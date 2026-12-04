@@ -600,7 +600,9 @@ async fn fast_forward_through_the_api() {
     let (status, body) = post(&server, "/api/fast-forward", Some(KEY), json!({ "days": 1 })).await;
     assert_eq!(status, 202, "{body}");
     assert_eq!(body, json!({ "days": 1 }));
-    // gives up only when the tank stops moving, not on a slow machine
+    // gives up when the tank stops moving, not on a slow machine; and in any case after a
+    // generous overall limit
+    let overall = Instant::now() + Duration::from_secs(30 * 60);
     let mut deadline = Instant::now() + Duration::from_secs(600);
     let mut last_step = start_step;
     let mut seen_fast_forward = false;
@@ -617,6 +619,7 @@ async fn fast_forward_through_the_api() {
             break s;
         }
         assert!(Instant::now() < deadline, "the fast forward did not end");
+        assert!(Instant::now() < overall, "the fast forward did not end within 30 minutes");
         tokio::time::sleep(Duration::from_millis(10)).await;
     };
     assert!(seen_fast_forward, "the state never showed the fast forward");
@@ -1126,11 +1129,20 @@ fn two_cores_three_hundred_viewers() {
     assert!(world.exists(), "{} is missing", world.display());
     let data = std::env::temp_dir().join(format!("reef-soak-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data);
-    // The reference file is started as it is, through the server's own first-start rule. Its
-    // clock stands about three weeks ahead of real time (about 21.5 days on 2026-12-04, a day less
-    // each day): the server moves it back by whole days and catches up the rest, less than a
-    // day of steps, before it runs at live pace. The measurement starts after that catch-up.
-    let started = world.clone();
+    // The reference file's clock stands about three weeks ahead of real time (it was run ahead
+    // offline). Started as it is, the server would move it back by whole days and first catch up
+    // what is left, between nothing and a day of steps depending on the hour, which on two cores
+    // can take longer than this test waits. For a live-paced measurement that does not depend on
+    // the hour, a scratch copy of the tank, unchanged but for its clock, is started a few steps
+    // behind real time: within the start rule (no move), it catches up those steps and runs live.
+    let behind_s: i64 = 25;
+    let started = std::env::temp_dir().join(format!("reef-soak-{}.reef", std::process::id()));
+    {
+        let mut tank = reef_core::load(&world).expect("the reference tank loads");
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+        tank.clock.start_unix_s = now - tank.step as i64 * 10 - behind_s;
+        reef_core::save(&tank, &started).expect("the scratch copy is written");
+    }
 
     let spawned = Instant::now();
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_reef"))
@@ -1251,6 +1263,7 @@ fn two_cores_three_hundred_viewers() {
     let status = child.wait().expect("the server ends");
     drop(out);
     let _ = std::fs::remove_dir_all(&data);
+    let _ = std::fs::remove_file(&started);
 
     let advanced = last_step - first_step;
     let dropped = seen.iter().filter(|s| s.dropped).count() + usize::from(probe_dropped);
@@ -1270,6 +1283,7 @@ fn two_cores_three_hundred_viewers() {
 
     println!("machine:            {}", machine());
     println!("viewers:            {viewers} (+1 probe), duration {seconds} s from the first live frame");
+    println!("start:              the tank's clock set {behind_s} s behind real time (a scratch copy), caught up live");
     println!("cores:              the viewers run on the same cores as the server: CPU use is not the server's alone");
     if let (Some(first), Some(last)) = (tank.first(), tank.last()) {
         println!(

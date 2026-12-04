@@ -265,13 +265,15 @@ impl SimHandle {
 /// How far to move a tank's clock, in seconds, when it is `lag` seconds behind real time
 /// (negative: ahead), so that the time of day never jumps:
 /// - ahead by at most `AHEAD_TOLERANCE_S`: nothing; the tank waits for the clock;
-/// - ahead by more: the tank was run ahead offline; back by whole days, so that it is behind by
-///   less than a day (0 <= behind < 86400 s), which it then catches up;
+/// - ahead by more: the tank was run ahead offline; back by the fewest whole days that bring
+///   it to at most `AHEAD_TOLERANCE_S` ahead: then it is between that far ahead (it waits) and
+///   less than a day less that behind (it catches up);
 /// - behind by at most `catch_up_hours`: nothing; it is caught up step by step;
 /// - behind by more: forward by whole days; the rest, less than a day, is caught up.
 pub fn clock_shift(lag: i64, catch_up_hours: u32) -> i64 {
     if lag < -AHEAD_TOLERANCE_S {
-        -((-lag + DAY_S - 1) / DAY_S * DAY_S)
+        let beyond = -lag - AHEAD_TOLERANCE_S;
+        -((beyond + DAY_S - 1) / DAY_S * DAY_S)
     } else if lag <= catch_up_hours as i64 * 3600 {
         0
     } else {
@@ -281,7 +283,17 @@ pub fn clock_shift(lag: i64, catch_up_hours: u32) -> i64 {
 
 /// Starts the simulation thread on `world`, which was loaded from `store`.
 pub fn spawn(world: World, store: Store, clock: impl WallClock, opts: SimOptions) -> SimHandle {
-    let (requests, queue) = mpsc::sync_channel(QUEUE);
+    spawn_on(world, store, clock, opts, mpsc::sync_channel(QUEUE))
+}
+
+/// `spawn` with the request queue given, which may already hold requests.
+fn spawn_on(
+    world: World,
+    store: Store,
+    clock: impl WallClock,
+    opts: SimOptions,
+    (requests, queue): (SyncSender<Msg>, Receiver<Msg>),
+) -> SimHandle {
     let first = Arc::new(Frame::of(&world, None, Mode::Live, Vec::new()));
     let (frames_tx, frames) = watch::channel(first.clone());
     let finished = Finished::default();
@@ -336,12 +348,17 @@ struct Sim<C: WallClock> {
     exit: Finished,
     frames: watch::Sender<Arc<Frame>>,
     last_frame: Arc<Frame>,
+    /// The last frame whose pictures were decided (not held back by the pacing): what viewers
+    /// hold, and what the next frame with pictures is built against.
+    picture_base: Arc<Frame>,
     last_sent: Instant,
     /// When a frame last carried pictures.
     last_pictures: Instant,
     /// A frame was published outside live pacing since: the next frame on pace carries the
     /// current pictures.
     pictures_owed: bool,
+    /// Replies to accepted commands, sent once the live file holding them is written.
+    command_replies: Vec<(oneshot::Sender<Reply>, Reply)>,
     /// Events since the last frame.
     frame_events: Vec<Event>,
     /// Events that did not come from the world's own list, logged with the next step.
@@ -388,10 +405,12 @@ impl<C: WallClock> Sim<C> {
             stop,
             exit,
             frames,
+            picture_base: last_frame.clone(),
             last_frame,
             last_sent: Instant::now(),
             last_pictures: Instant::now(),
             pictures_owed: false,
+            command_replies: Vec::new(),
             frame_events: Vec::new(),
             extra_events: Vec::new(),
             log,
@@ -429,15 +448,8 @@ impl<C: WallClock> Sim<C> {
             if self.due() {
                 // Requests first, but at most a queue's worth before each step, so that a
                 // stream of them cannot hold the tank back.
-                for _ in 0..QUEUE {
-                    let flow = match self.requests.try_recv() {
-                        Ok(msg) => self.handle(msg),
-                        Err(TryRecvError::Empty) => break,
-                        Err(TryRecvError::Disconnected) => self.closed(),
-                    };
-                    if let Flow::Stop = flow {
-                        return;
-                    }
+                if let Flow::Stop = self.batch(None) {
+                    return;
                 }
                 // a fast forward or a rollback may have moved the tank
                 if self.due() && !self.needs_shift() {
@@ -447,7 +459,8 @@ impl<C: WallClock> Sim<C> {
                 self.save_if_due();
                 let wait = self.clock.wait_for(self.tank_time() + STEP_S).min(MAX_WAIT);
                 let flow = match self.requests.recv_timeout(wait) {
-                    Ok(msg) => self.handle(msg),
+                    // with whatever came along with it
+                    Ok(msg) => self.batch(Some(msg)),
                     Err(RecvTimeoutError::Timeout) => Flow::Go,
                     Err(RecvTimeoutError::Disconnected) => self.closed(),
                 };
@@ -455,6 +468,43 @@ impl<C: WallClock> Sim<C> {
                     return;
                 }
             }
+        }
+    }
+
+    /// Handles `first`, if given, and the requests waiting after it, at most a queue's worth in
+    /// all; then writes the live file once for the commands among them and answers those.
+    fn batch(&mut self, first: Option<Msg>) -> Flow {
+        let mut next = first;
+        for _ in 0..QUEUE {
+            let msg = match next.take() {
+                Some(msg) => msg,
+                None => match self.requests.try_recv() {
+                    Ok(msg) => msg,
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => return self.closed(),
+                },
+            };
+            if let Flow::Stop = self.handle(msg) {
+                return Flow::Stop;
+            }
+        }
+        self.save_commands();
+        Flow::Go
+    }
+
+    /// Writes the live file for the accepted commands not yet saved, once, and answers them.
+    /// A failed save shows in the frames, as any; the commands stay applied.
+    fn save_commands(&mut self) {
+        if !self.command_replies.is_empty() {
+            self.save_now();
+            self.answer_commands();
+        }
+    }
+
+    fn answer_commands(&mut self) {
+        for (reply, answer) in self.command_replies.drain(..) {
+            // The asker may have gone; that is no concern of the simulation.
+            let _ = reply.send(answer);
         }
     }
 
@@ -602,25 +652,27 @@ impl<C: WallClock> Sim<C> {
         let behind_s = self.behind_s(mode);
         let paced = mode == Mode::Live && behind_s == 0;
         let resumed = paced && std::mem::take(&mut self.pictures_owed);
-        let previous = if fresh || resumed { None } else { Some(&*self.last_frame) };
-        let mut frame = Frame::of(&self.world, previous, mode, events);
+        let held_back = !paced && !fresh && self.last_pictures.elapsed() < self.opts.picture_gap;
         if !paced {
             self.pictures_owed = true;
-            if !fresh && self.last_pictures.elapsed() < self.opts.picture_gap {
-                let last = &self.last_frame;
-                frame.films = None;
-                frame.films_held = last.films_held.clone();
-                frame.light = None;
-                frame.light_held = last.light_held.clone();
-                frame.light_checked = last.light_checked;
-            }
         }
+        let mut frame = if held_back {
+            // no pictures are computed; what comes due meanwhile goes with the next frame that
+            // may carry pictures, which is built against the same base
+            Frame::without_pictures(&self.world, mode, events, &self.picture_base)
+        } else {
+            let previous = if fresh || resumed { None } else { Some(&*self.picture_base) };
+            Frame::of(&self.world, previous, mode, events)
+        };
         if frame.films.is_some() || frame.light.is_some() {
             self.last_pictures = Instant::now();
         }
         frame.storage_error = self.storage_error.clone();
         frame.behind_s = behind_s;
         self.last_frame = Arc::new(frame);
+        if !held_back {
+            self.picture_base = self.last_frame.clone();
+        }
         self.frames.send_replace(self.last_frame.clone());
         self.last_sent = Instant::now();
     }
@@ -702,13 +754,25 @@ impl<C: WallClock> Sim<C> {
     /// all the same.
     fn closed(&mut self) -> Flow {
         let failure = self.save_now();
+        self.answer_commands();
         self.exit.record_exit(failure);
         Flow::Stop
     }
 
     fn handle(&mut self, (request, reply): Msg) -> Flow {
+        // what changes the tank otherwise, or stops it, comes after the commands before it
+        if !matches!(request, Request::Command(_) | Request::Inspect(_)) {
+            self.save_commands();
+        }
         let answer = match request {
-            Request::Command(cmd) => self.command(cmd),
+            Request::Command(cmd) => match self.command(cmd) {
+                // answered once the live file holds it, after the batch it came in
+                Ok(answer) => {
+                    self.command_replies.push((reply, Ok(answer)));
+                    return Flow::Go;
+                }
+                Err(e) => Err(e),
+            },
             Request::FastForward { days } => {
                 let keep = self.store.keep_copies();
                 let most = keep.saturating_sub(1).min(u32::MAX as usize) as u32;
@@ -746,11 +810,10 @@ impl<C: WallClock> Sim<C> {
         }
     }
 
+    /// Applies `cmd`. The live file is written after the batch of requests it came in.
     fn command(&mut self, cmd: Command) -> Reply {
         self.world.apply(cmd).map_err(|e| ReplyError::BadRequest(e.to_string()))?;
         self.dirty = true;
-        // Saved at once, so that a restart does not lose it; a failure shows in the frames.
-        self.save_now();
         Ok(json!({ "step": self.world.step }))
     }
 
@@ -773,21 +836,27 @@ impl<C: WallClock> Sim<C> {
         // before the next step logs the event.
         self.note(&format!("{text}: from step {} to step {step}", old.step));
         self.extra_events.push(Event::Command { step, text });
-        // the copies of the abandoned timeline are set aside, never to be fallen back to
-        match self.store.abandon_after(day) {
-            Ok(0) => {}
-            Ok(n) => self.note(&format!("{n} copies of days after {day} moved to copies/abandoned")),
-            Err(e) => {
-                self.note(&e);
-                self.storage_error = Some(e);
-            }
-        }
         self.anchor();
         self.copy_day = self.world.step / STEPS_PER_DAY;
         self.copy_pending = false;
         self.dirty = true;
         // Saved at once, so that a restart does not bring the old tank back.
         self.save_now();
+        // Only once the live file holds the rolled-back tank are the copies of the abandoned
+        // timeline set aside, never to be fallen back to: until then a lost live file still
+        // falls back to the newest of them, the old tank's.
+        if self.dirty {
+            self.note(&format!("the live file was not saved: copies of days after {day} left in place"));
+        } else {
+            match self.store.abandon_after(day) {
+                Ok(0) => {}
+                Ok(n) => self.note(&format!("{n} copies of days after {day} moved to copies/abandoned")),
+                Err(e) => {
+                    self.note(&e);
+                    self.storage_error = Some(e);
+                }
+            }
+        }
         self.publish(Mode::Live, true);
         Ok(json!({ "step": step }))
     }
@@ -945,14 +1014,16 @@ mod tests {
         (store, handle)
     }
 
-    /// Waits until a frame satisfies `pred`, at most `secs` seconds.
     /// The first frame that satisfies `pred`. Gives up when no new frame came for `secs`: a
     /// stalled tank, not a slow machine, ends the wait.
     fn wait_for(h: &SimHandle, secs: u64, pred: impl Fn(&Frame) -> bool) -> Arc<Frame> {
         let mut rx = h.frames();
         let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        // and in any case not past a generous overall limit
+        let overall = Instant::now() + Duration::from_secs(30 * 60);
         let found = rt.block_on(async {
             loop {
+                assert!(Instant::now() < overall, "no such frame within 30 minutes; last at step {}", rx.borrow().step);
                 {
                     let f = rx.borrow_and_update();
                     if pred(&f) {
@@ -1136,6 +1207,48 @@ mod tests {
         assert!(has_note(&store, "clock moved by -21 days"));
         let (w, _) = store.load_live().unwrap();
         assert_eq!(w.clock.start_unix_s, lead - 21 * DAY_S);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_clock_moves_back_by_the_fewest_days_that_bring_it_within_the_tolerance() {
+        let ahead = |s: i64| clock_shift(-s, 48);
+        assert_eq!(ahead(AHEAD_TOLERANCE_S), 0);
+        assert_eq!(ahead(AHEAD_TOLERANCE_S + 1), -DAY_S);
+        assert_eq!(ahead(3 * 3600), -DAY_S);
+        // a multiple of a day: back that many days, on time
+        assert_eq!(ahead(2 * DAY_S), -2 * DAY_S);
+        // two days and five minutes: back two days, five minutes ahead, which waits
+        assert_eq!(ahead(2 * DAY_S + 300), -2 * DAY_S);
+        assert_eq!(ahead(2 * DAY_S + AHEAD_TOLERANCE_S), -2 * DAY_S);
+        assert_eq!(ahead(2 * DAY_S + AHEAD_TOLERANCE_S + 1), -3 * DAY_S);
+        assert_eq!(ahead(20 * DAY_S + 3 * 3600), -21 * DAY_S);
+        // the new lead is never beyond the tolerance, and less than a day less than it
+        for lead in (AHEAD_TOLERANCE_S + 1..40 * DAY_S).step_by(7919) {
+            let left = lead + ahead(lead);
+            assert!(left <= AHEAD_TOLERANCE_S && left > AHEAD_TOLERANCE_S - DAY_S, "{lead}: {left}");
+        }
+    }
+
+    #[test]
+    fn a_tank_two_days_and_five_minutes_ahead_is_moved_back_two_days_and_waits() {
+        let dir = temp_dir("two-days-ahead");
+        let mut w = small_world();
+        w.shift_clock(2 * DAY_S + 300);
+        let clock = TestClock::new(0);
+        let (store, h) = start(&dir, w, &clock, opts());
+        settled(&h);
+        assert_eq!(h.frames().borrow().step, 0);
+        clock.set(309);
+        settled(&h);
+        assert_eq!(h.frames().borrow().step, 0);
+        clock.set(310);
+        wait_step(&h, 1);
+        stays_at(&h, 1);
+        stop(h);
+        assert!(has_note(&store, "clock moved by -2 days"));
+        let (w, _) = store.load_live().unwrap();
+        assert_eq!((w.step, w.clock.start_unix_s), (1, 300));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1344,6 +1457,84 @@ mod tests {
         }
         assert_eq!(last.behind_s, 0);
         assert!(last.films.is_some() && last.light.is_some(), "the first frame on pace carries the pictures");
+        stop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_films_boundary_crossed_on_a_held_back_frame_goes_with_the_next_frame_that_may_carry_pictures() {
+        let dir = temp_dir("films-owed");
+        let store = Store::open(&dir, 10).unwrap();
+        let world = small_world();
+        let first = Arc::new(Frame::of(&world, None, Mode::Live, Vec::new()));
+        let (frames_tx, _frames) = watch::channel(first.clone());
+        let (_requests, queue) = mpsc::sync_channel(QUEUE);
+        let opts = SimOptions { picture_gap: Duration::ZERO, ..opts() };
+        let mut sim =
+            Sim::new(world, store, TestClock::new(0), opts, queue, frames_tx, first, Arc::default(), Finished::default());
+        // outside live pacing; the gap is set by hand, so nothing here depends on the time
+        let ff = Mode::FastForward { done: 0, total: STEPS_PER_DAY as u32 };
+        for _ in 0..50 {
+            sim.step_once();
+        }
+        sim.publish(ff, false);
+        let held = sim.last_frame.films_held.clone();
+        // step 65: a multiple of sixty was crossed on a frame that may not carry pictures
+        sim.opts.picture_gap = Duration::from_secs(3600);
+        for _ in 0..15 {
+            sim.step_once();
+        }
+        sim.publish(ff, false);
+        assert!(sim.last_frame.films.is_none() && sim.last_frame.light.is_none());
+        assert!(Arc::ptr_eq(&sim.last_frame.films_held, &held));
+        // step 70, no further crossing: the next frame that may carry pictures carries the films
+        for _ in 0..5 {
+            sim.step_once();
+        }
+        sim.opts.picture_gap = Duration::ZERO;
+        sim.publish(ff, false);
+        assert!(sim.last_frame.films.is_some(), "the films owed since step 60 were not sent");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_burst_of_commands_is_saved_once_and_answered_after_the_save() {
+        let dir = temp_dir("burst");
+        let store = Store::open(&dir, 10).unwrap();
+        let w = small_world();
+        store.save_live(&w).unwrap();
+        // set for live running before, so that the start itself writes no live file
+        std::fs::write(dir.join(ADOPTED), json!({ "adopted": true }).to_string()).unwrap();
+        // the five wait in the queue before the thread starts: one batch
+        let (tx, rx) = mpsc::sync_channel(QUEUE);
+        let commands = [
+            Command::SetTempTarget { celsius: 27.0 },
+            Command::SetAlkTarget { eq_m3: 3.0 },
+            Command::SetCaTarget { mol_m3: 11.0 },
+            Command::SetSkimmer { on: false },
+            Command::SetUtcOffset { minutes: 60 },
+        ];
+        let replies: Vec<_> = commands
+            .into_iter()
+            .map(|c| {
+                let (reply, answer) = oneshot::channel();
+                tx.send((Request::Command(c), reply)).unwrap();
+                answer
+            })
+            .collect();
+        let before = store.live_saves();
+        let h = spawn_on(w, store.clone(), TestClock::new(0), opts(), (tx, rx));
+        for answer in replies {
+            assert!(answer.blocking_recv().unwrap().is_ok());
+        }
+        // answered after one save that holds all five, as a restart after a kill reads it
+        assert_eq!(store.live_saves() - before, 1);
+        let (w, _) = store.load_live().unwrap();
+        assert_eq!(w.equip.heater.target_c, 27.0);
+        assert_eq!(w.equip.doser.alk_target, 3.0);
+        assert_eq!(w.equip.doser.ca_target, 11.0);
+        assert!(!w.equip.skimmer.on);
+        assert_eq!(w.clock.utc_offset_min, 60);
         stop(h);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1620,6 +1811,30 @@ mod tests {
         let (w, note) = store.load_live().unwrap();
         assert_eq!(w.step, STEPS_PER_DAY);
         assert!(note.unwrap().contains("copy of day 1"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_rollback_whose_save_fails_leaves_the_later_copies_in_place() {
+        let dir = temp_dir("rollback-unsaved");
+        let (w, clock) = on_day_one(&dir);
+        let store = Store::open(&dir, 10).unwrap();
+        for day in [2, 3] {
+            let mut later = w.clone();
+            later.step = day * STEPS_PER_DAY;
+            store.save_copy(&later).unwrap();
+        }
+        let (store, h) = start(&dir, w, &clock, opts());
+        settled(&h);
+        let live = dir.join("world.reef");
+        std::fs::remove_file(&live).unwrap();
+        std::fs::create_dir(&live).unwrap();
+        assert_eq!(ask(&h, Request::Rollback { day: 1 }), Ok(json!({ "step": STEPS_PER_DAY })));
+        let days: Vec<u64> = store.copies().iter().map(|c| c.day).collect();
+        assert_eq!(days, vec![1, 2, 3]);
+        assert!(has_note(&store, "copies of days after 1 left in place"));
+        std::fs::remove_dir(&live).unwrap();
+        stop(h);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -415,7 +415,15 @@ fn report_clock_shift(world: &World, catch_up_hours: u32) {
     let shift = sim::clock_shift(lag, catch_up_hours);
     let hours_left = (lag - shift) as f64 / 3600.0;
     let days = |s: i64| s as f64 / 86400.0;
-    if shift < 0 {
+    if shift < 0 && lag - shift < 0 {
+        eprintln!(
+            "reef: the tank's clock is {:.2} days ahead of real time (it was run ahead offline); \
+             it is moved back {} whole days and waits the {} s it is still ahead",
+            days(-lag),
+            -shift / 86400,
+            shift - lag
+        );
+    } else if shift < 0 {
         eprintln!(
             "reef: the tank's clock is {:.2} days ahead of real time (it was run ahead offline); \
              it is moved back {} whole days and catches up the {hours_left:.1} hours left",

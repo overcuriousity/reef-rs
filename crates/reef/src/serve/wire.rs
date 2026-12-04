@@ -17,13 +17,15 @@
 //!
 //! Order: a frame's pictures come straight after its text, films before light, and never
 //! before the text that announces them; nothing else comes between. The step in a picture's
-//! header is the step of the frame it was first sent with; clients must not interpret it. A
+//! header is the step of some earlier or equal frame (where the picture was made, not
+//! necessarily the frame it comes with); clients must not interpret it. A
 //! joining viewer is sent the newest frame with the newest films and light, which may have been
 //! made at an earlier step; a picture whose frame was skipped is sent again with a later frame.
 //! Either way it is the picture to show now, whatever step its header holds.
 //!
 //! Pictures come at most every 5 s of real time while the tank is not on live pace (catching
-//! up or fast forwarding); the frames between carry none. The last frame of a catch-up or a
+//! up or fast forwarding); the frames between carry none, and a picture that came due on one
+//! of them goes with the next frame that may carry pictures. The last frame of a catch-up or a
 //! fast forward, the first on pace, carries the current pictures.
 //!
 //! The server closes a viewer's connection with a close code:
@@ -34,6 +36,8 @@
 //! - 4001, reason `lagging`, when the viewer fell more than 8 frames behind the others;
 //!   reconnect.
 //! - 1001, reason `stopped`, when the simulation has stopped (the server is shutting down).
+//!   Best-effort: the close frame races the server's own shutdown, so a viewer may instead
+//!   see the connection end without it.
 //!
 //! A viewer whose socket does not take a message within 10 s is dropped without a close frame.
 //! What a viewer sends is read (at most 1 KiB a message) and ignored.
@@ -132,10 +136,12 @@
 //!   a wrong or missing key; 429 with `Retry-After` while the throttle on wrong keys is
 //!   closed; 413 for a body over 16 KiB; 400 for a body that is not the JSON asked for; 503
 //!   with `Retry-After: 1` when the simulation's queue is full.
-//! - `POST /api/command`: one `Command`, externally tagged, answered `{"step":n}` at once
-//!   with the step it was applied at; its effect shows with the next step's frame. The tank
-//!   is saved at once, before the answer. 422 with
-//!   the reason when the tank refuses it, 409 during a fast forward.
+//! - `POST /api/command`: one `Command`, externally tagged, answered `{"step":n}` with the
+//!   step it was applied at; its effect shows with the next step's frame. Commands that
+//!   arrive together (before the same step) are saved together, once, and each is answered
+//!   after that save: an answer means the command is in the live file and survives a kill (if
+//!   that save failed, the frames' `storage_error` says so; the command stays applied). 422
+//!   with the reason when the tank refuses it, 409 during a fast forward.
 //!   The variants, with their units and limits:
 //!   `{"Feed":{"grams":g}}` food now, 0 < g <= the tank's limit (a fixed amount per litre);
 //!   `{"SetLampLevelCap":{"channel":i,"cap":c}}` channel index in `lamp_channels`, cap 0..1;
@@ -159,8 +165,9 @@
 //!   the whole days done; the unfinished day is dropped, and the note in the log names the
 //!   void step range.
 //! - `POST /api/rollback` `{"day":n}`: 200 `{"step":n}`, the step the tank is at now; 422
-//!   when there is no loadable copy of that day. Copies of later days are set aside in
-//!   `copies/abandoned/` (no longer listed, not deleted; the previous set aside is replaced).
+//!   when there is no loadable copy of that day. Once the rolled-back tank is saved, copies of
+//!   later days are set aside in `copies/abandoned/` (no longer listed, not deleted; the
+//!   previous set aside is replaced); if that save fails, they stay where they are.
 //! - `GET /api/copies`: `[{"day":n,"bytes":n}]`, oldest first.
 
 use std::io::Write;
