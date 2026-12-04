@@ -276,3 +276,17 @@ test("updating_with_the_same_pictures_does_no_work", () => {
   s.update(lightOf(200), films);
   assert.notEqual(s.pixels[0], 7);
 });
+
+test("updating_leaves_the_pictures_as_they_were", () => {
+  const s = new Scene(hello());
+  const light = lightOf(0);
+  setCell(light, 0, 170, 200);
+  setCell(light, 2, 100, 120);
+  const films = clearFilms();
+  films.fill(90, 0, B);
+  const lightBefore = Uint8Array.from(light);
+  const filmsBefore = Uint8Array.from(films);
+  s.update(light, films);
+  assert.deepEqual(light, lightBefore);
+  assert.deepEqual(films, filmsBefore);
+});

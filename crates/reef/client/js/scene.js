@@ -24,10 +24,13 @@
 // fixed integer hash of the tank's seed and the pixel.
 //
 // The colour of a cell is worked out once (colour.js, steps 1 to 8); the grain then scales
-// the cell's linear colour per art pixel, and a table gives the sRGB byte. (For a colour
-// brighter than the screen, which colour.js has already scaled down, the grain is applied
-// to the scaled colour; such colours need more light than the full lamp on white.)
-// `update` allocates nothing.
+// the cell's linear colour per art pixel, and a table gives the sRGB byte. A colour brighter
+// than the screen has already been divided down to full scale by colour.js (step 8); the
+// grain then darkens it where it is below 1 and leaves it at full scale where it is above
+// (divided down again), so on such a cell the grain shows only half its range. With the
+// palette's exposure this happens only to surfaces brighter than lit sand. A cell with no
+// light at all is written black without the conversion. `update` allocates nothing and does
+// not change the pictures it is given.
 
 import { makeConverter, srgbByte } from "./colour.js";
 import { REFLECTANCE, GRAIN, BED_FILL_HALF_WIDTH } from "./palette.js";
@@ -144,13 +147,18 @@ export class Scene {
       for (let x = 0; x < cw; x++) {
         const c = y * cw + x;
         const kind = this.kinds[c];
+        // whether this cell gets any light at all
+        let any = lit[x] === 1;
         if (kind === SAND && !lit[x]) {
-          // the mean over the window; columns without a source add nothing
+          // The picture-only fill: the mean over the window; columns without a source add
+          // nothing. What it gives is not simulated light: the lens and the inspector (later
+          // tasks) must read the light picture, never these pixels.
           spectrum.fill(0);
           const from = x - BED_FILL_HALF_WIDTH > 0 ? x - BED_FILL_HALF_WIDTH : 0;
           const to = x + BED_FILL_HALF_WIDTH < cw - 1 ? x + BED_FILL_HALF_WIDTH : cw - 1;
           for (let j = from; j <= to; j++) {
             if (srcCell[j] < 0) continue;
+            any = true;
             const f = fade[y - srcRow[j]];
             const at = srcCell[j] * nb;
             for (let b = 0; b < nb; b++) spectrum[b] += light[at + b] * f;
@@ -160,7 +168,10 @@ export class Scene {
         } else {
           for (let b = 0; b < nb; b++) spectrum[b] = light[c * nb + b];
         }
-        if (kind === WATER) {
+        if (!any) {
+          lin[0] = lin[1] = lin[2] = 0;
+          this.paint(x, y, lin, false);
+        } else if (kind === WATER) {
           this.converter.shown(spectrum, this.backPane, lin, 0);
           this.paint(x, y, lin, false);
         } else {

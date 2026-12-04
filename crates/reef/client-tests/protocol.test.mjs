@@ -103,3 +103,25 @@ test("a_reconnect_to_the_same_tank_keeps_the_pictures", () => {
   assert.equal(tank.ready, false);
   assert.equal(tank.light, null);
 });
+
+test("another_lamp_or_light_parameters_drop_the_pictures", () => {
+  for (const change of [{ band_full_umol: new Array(16).fill(11) }, { scatter: 0.2 }, { scatter_reach: 4 }]) {
+    const tank = new Tank();
+    tank.onText(hello());
+    tank.onText(frame(1));
+    tank.onPicture(FILMS, 1n, films());
+    tank.onPicture(LIGHT, 1n, light());
+    tank.onText(hello(change));
+    assert.equal(tank.ready, false, JSON.stringify(change));
+  }
+});
+
+test("a_malformed_hello_changes_nothing", () => {
+  const tank = new Tank();
+  tank.onText(hello());
+  const before = tank.hello;
+  const bad = JSON.parse(hello());
+  delete bad.kinds;
+  assert.throws(() => tank.onText(JSON.stringify(bad)), TypeError);
+  assert.equal(tank.hello, before);
+});

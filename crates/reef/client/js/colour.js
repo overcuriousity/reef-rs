@@ -86,7 +86,8 @@ export function makeConverter(bandNm, bandFullUmol, adaptation = ADAPTATION, exp
   const wb = new Float64Array(N_BANDS);
   const wy = new Float64Array(N_BANDS);
   const m = XYZ_TO_SRGB;
-  const adapt = adaptationMatrix(power, adaptation);
+  const lamp = lampWhite(power);
+  const adapt = adaptationMatrix(lamp, D65_WHITE.map((v) => v * lamp[1]), adaptation);
   for (let b = 0; b < N_BANDS; b++) {
     const x0 = power[b] * CMF.x[b];
     const y0 = power[b] * CMF.y[b];
@@ -203,23 +204,29 @@ export function makeConverter(bandNm, bandFullUmol, adaptation = ADAPTATION, exp
   };
 }
 
-// Step 4a as one 3 × 3 matrix on XYZ: into Bradford cone space, a gain per cone, back. The
-// lamp's white is the full lamp on a perfect white (`power` per light byte, every band at
-// 255); D65 is scaled to the same Y, so the gains change colour, not brightness. A gain is
-// D · white_D65 / white_lamp + (1 − D), the ratio capped at ADAPTATION_GAIN_CAP (also where
-// the lamp's white gives a cone no response at all).
-function adaptationMatrix(power, degree) {
+// The lamp's white: the full lamp on a perfect white (`power` per light byte, every band at
+// 255), CIE XYZ before exposure.
+function lampWhite(power) {
   const lamp = [0, 0, 0];
   for (let b = 0; b < N_BANDS; b++) {
     lamp[0] += 255 * power[b] * CMF.x[b];
     lamp[1] += 255 * power[b] * CMF.y[b];
     lamp[2] += 255 * power[b] * CMF.z[b];
   }
-  const target = D65_WHITE.map((v) => v * lamp[1]);
-  const coneLamp = times(BRADFORD, lamp);
+  return lamp;
+}
+
+// Step 4a as one 3 × 3 matrix on CIE XYZ (rows: X, Y, Z out): into Bradford cone space, a
+// gain per cone, back. `source` and `target` are the two whites in XYZ; per cone,
+// gain = degree · target / source + (1 − degree), the ratio capped at ADAPTATION_GAIN_CAP
+// (also where the source white gives a cone no response at all). Pure; the converter calls
+// it with the lamp's white and D65 scaled to the lamp white's Y, so the gains change colour,
+// not brightness.
+export function adaptationMatrix(source, target, degree) {
+  const coneSource = times(BRADFORD, source);
   const coneTarget = times(BRADFORD, target);
   const gain = [0, 1, 2].map((i) => {
-    const ratio = coneLamp[i] > 0 ? Math.min(coneTarget[i] / coneLamp[i], ADAPTATION_GAIN_CAP) : ADAPTATION_GAIN_CAP;
+    const ratio = coneSource[i] > 0 ? Math.min(coneTarget[i] / coneSource[i], ADAPTATION_GAIN_CAP) : ADAPTATION_GAIN_CAP;
     return degree * ratio + (1 - degree);
   });
   const back = inverse(BRADFORD);

@@ -52,7 +52,9 @@ export const XYZ_TO_SRGB = [
 //   evaluated at the band centres (0.25 + 0.20 (λ - 400) / 300).
 // - sand: carbonate sand, linear from 0.35 at 400 nm to 0.60 at 700 nm, at the band centres
 //   (0.35 + 0.25 (λ - 400) / 300).
-// - backWall: a black back pane, 0.03 in every band.
+// - backWall: a black back pane, 0.03 in every band. The view draws it under the water
+//   cell's light times the light's `scatter` share (hello; 0.30 in the reference tank), as a
+//   face lit from the side (scene.js), so it shows at 0.009 of the water's light.
 export const REFLECTANCE = {
   rock: [
     0.2433, 0.2567, 0.27, 0.2833, 0.2967, 0.31, 0.3233, 0.3367,

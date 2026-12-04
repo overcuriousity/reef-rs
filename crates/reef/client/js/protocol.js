@@ -51,12 +51,16 @@ export class Tank {
     const m = JSON.parse(json);
     if (m.t === "hello") {
       if (m.protocol !== PROTOCOL) throw new ProtocolMismatch(m.protocol);
+      // worked out before anything is kept, so that a malformed hello changes nothing
+      const slotOfCell = slotsOf(m.kinds);
+      const slots = m.kinds.reduce((n, k) => (k !== 0 ? n + 1 : n), 0);
       const old = this.hello;
       this.hello = m;
-      this.slotOfCell = slotsOf(m.kinds);
-      this.slots = m.kinds.reduce((n, k) => (k !== 0 ? n + 1 : n), 0);
+      this.slotOfCell = slotOfCell;
+      this.slots = slots;
       // A reconnect to the same tank keeps the last pictures on screen until new ones come;
-      // a different tank (a restarted server with another layout) drops them.
+      // a different tank (a restarted server with another layout, lamp or light parameters)
+      // drops them.
       if (!old || !sameTank(old, m)) {
         this.frame = null;
         this.films = null;
@@ -100,8 +104,16 @@ function slotsOf(kinds) {
   return out;
 }
 
+// The same layout, and the same values the picture's colours are worked out from.
 function sameTank(a, b) {
-  if (a.width !== b.width || a.height !== b.height || a.kinds.length !== b.kinds.length) return false;
-  for (let i = 0; i < a.kinds.length; i++) if (a.kinds[i] !== b.kinds[i]) return false;
+  if (a.width !== b.width || a.height !== b.height) return false;
+  if (a.scatter !== b.scatter || a.scatter_reach !== b.scatter_reach) return false;
+  return sameList(a.kinds, b.kinds) && sameList(a.band_full_umol, b.band_full_umol) &&
+    sameList(a.band_centres_nm, b.band_centres_nm);
+}
+
+function sameList(a, b) {
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
   return true;
 }

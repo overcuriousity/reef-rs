@@ -83,8 +83,8 @@ async fn the_view_in_a_browser() {
     assert!(dark < lit / 5.0, "night {dark} is not below a fifth of noon {lit}");
 }
 
-/// The least mean brightness (0 to 255) of the canvas at the tank's noon (it measured 42.7 with
-/// the display constants of 2026-12-04 before the back pane was darkened to 0.03, and passes after).
+/// The least mean brightness (0 to 255) of the canvas at the tank's noon (it measures 34.4 with
+/// the display constants of 2026-12-04: back pane 0.03, adaptation 0.5, exposure 2.2).
 const LEAST_AT_NOON: f64 = 30.0;
 
 /// Serves `world`, lets the server run its first six steps (one light step: the light field is

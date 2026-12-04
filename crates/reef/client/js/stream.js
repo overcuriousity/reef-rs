@@ -2,7 +2,8 @@
 //
 // Statuses, given to `onStatus(status, detail)`:
 // - "connecting": a socket is being opened.
-// - "live": hello, a frame, films and light are all in hand (the tank can be drawn).
+// - "live": this connection has brought hello, a frame, films and light (the tank can be
+//   drawn from fresh state; after a reconnect the pictures kept from before do not count).
 // - "lost": the connection ended or never opened; `detail.retryS` is when it is tried again
 //   (1, 2, 4, ... up to 30 s; back to 1 s once live again), `detail.code` the close code.
 // - "full": the server is full (a `full` message, then close 1013); tried again after the
@@ -13,7 +14,7 @@
 // asynchronous); `onState(tank, kind)` follows each one with kind "hello", "frame", "other"
 // or "picture".
 
-import { parsePictureHeader, ProtocolMismatch } from "./protocol.js";
+import { parsePictureHeader, ProtocolMismatch, FILMS, LIGHT } from "./protocol.js";
 
 const FIRST_DELAY_S = 1;
 const LONGEST_DELAY_S = 30;
@@ -50,6 +51,10 @@ export function connect(url, tank, options = {}) {
     ws.binaryType = "arraybuffer";
     // seconds the server asked us to wait, when it said it is full
     let fullRetryS = null;
+    // what this connection has brought
+    let gotFrame = false;
+    let gotFilms = false;
+    let gotLight = false;
 
     async function handle(data) {
       if (stopped || ws !== socket) return;
@@ -64,8 +69,9 @@ export function connect(url, tank, options = {}) {
             ws.close();
             return;
           }
-          // a message that is not JSON: ignored
-          return;
+          // a message that is not JSON is ignored; anything else is reported
+          if (err instanceof SyntaxError) return;
+          throw err;
         }
         if (kind === "other" && tank.other && tank.other.t === "full") {
           const s = Number(tank.other.retry_after_s);
@@ -75,10 +81,14 @@ export function connect(url, tank, options = {}) {
         const { tag, step, body } = parsePictureHeader(data);
         const bytes = await inflate(body);
         if (stopped || ws !== socket) return;
-        tank.onPicture(tag, step, bytes);
+        if (tank.onPicture(tag, step, bytes)) {
+          if (tag === FILMS) gotFilms = true;
+          if (tag === LIGHT) gotLight = true;
+        }
         kind = "picture";
       }
-      if (!live && tank.ready) {
+      if (kind === "frame") gotFrame = true;
+      if (!live && gotFrame && gotFilms && gotLight && tank.ready) {
         live = true;
         delayS = FIRST_DELAY_S;
         onStatus("live", {});

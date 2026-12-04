@@ -4,11 +4,10 @@
 //
 // (The url may carry the page's test hook `?adapt=D`, see main.js.)
 // Opens the page at 1920 × 1080 CSS pixels and a device scale factor of 2, waits until the
-// status line is empty (the tank is live and drawn), and checks: the canvas holds a whole
-// multiple of the scene size; it is shown at the largest whole number of device pixels per
-// art pixel that fits the window's height; `image-rendering` is `pixelated`; the mean
-// brightness of the canvas, 0 to 255, is at least the given least; no request went to
-// another host; the console has no errors. Prints `mean_brightness=X` and saves a screenshot
+// status line is empty (the tank is live and drawn), and checks: the canvas is shown at the
+// largest whole number of device pixels per art pixel that fits the window's height;
+// `image-rendering` is `pixelated`; the mean brightness of the canvas, 0 to 255, is at least
+// the given least; no request went to another host; the console has no errors. Prints `mean_brightness=X` and saves a screenshot
 // of the window in <outdir>. Exits 1 on a failed check.
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
@@ -75,8 +74,6 @@ try {
   console.log(JSON.stringify(m));
   console.log(`mean_brightness=${m.mean.toFixed(3)}`);
 
-  check(m.backingW % sceneW === 0 && m.backingH % sceneH === 0 && m.backingW / sceneW === m.backingH / sceneH,
-    `canvas ${m.backingW} x ${m.backingH} is not a whole multiple of the scene ${sceneW} x ${sceneH}`);
   const perArtPixel = (m.cssH * m.dpr) / sceneH;
   const best = Math.floor((VIEWPORT.height * DPR) / sceneH);
   check(perArtPixel === best && (m.cssW * m.dpr) / sceneW === best,

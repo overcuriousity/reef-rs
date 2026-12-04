@@ -228,15 +228,30 @@ They are not simulation parameters; changes to them are listed here all the same
     0.85 / 0.3887 = 2.19, rounded to 2.2. Source: display choice: exposed for lit sand, the
     brightest surface in the tank; a perfect white under the full lamp would clip (it is
     divided down keeping its hue). Fixed: no exposure follows the light, so night is black.
-  - New `BED_FILL_HALF_WIDTH` = 8 (cells): the bed's picture-only fill under rock is averaged
-    over the columns within 8 either side. Source: display choice: softens the
-    column-by-column fill.
-  - Under the full lamp (every band 255, the reference tank's lamp) rock, sand and the back
-    pane (at the scatter share 0.30) are now 115,102,206 / 132,117,238 / 24,17,56; a perfect
-    white is clipped to 131,107,255 (its hue, divided down to full scale).
+  - New `BED_FILL_HALF_WIDTH` = 8 (cells), for the bed's fill. Source: display choice:
+    softens the column-by-column fill. The fill is the only light in the view that the
+    simulation did not compute; it is for the picture only (the lens and the inspector read
+    the light picture, not pixels). The rule (`scene.js`): a sand cell whose 16 light bytes
+    are all 0 (the simulation lights no sand without water beside or above it) is drawn with
+    a filled-in light. Each column has a source for its dark sand: going up from the cell
+    through dark sand, the first cell that is lit (any kind) or not sand; if that cell is lit
+    it is the source, d cells above, and if it is dark rock or water the column has no
+    source. The cell's light is the mean, over the columns within 8 either side (those inside
+    the tank), of each column's source light times exp(−d / scatter_reach), d that column's
+    distance from its source; a column with no source counts as dark in the mean. Lit sand,
+    rock and water are never filled in.
+  - Under the full lamp (every band 255, the reference tank's lamp), computed by the
+    converter: rock, sand and the back pane (reflectance 0.06 then, at the scatter share
+    0.30) were 115,102,206 / 132,117,238 / 24,17,56; a perfect white is clipped to
+    131,107,255 (its hue, divided down to full scale).
   - No simulation outcome is involved.
 - 2026-12-04: `REFLECTANCE.backWall` 0.06 → 0.03 in every band (unit: reflectance, 0 to 1).
   Source: assumption, as before (a black back pane; no measured value). Reason: with the
-  exposure set for the sand the back showed as dark navy (23,17,56), where a real tank's back
-  is nearly black. Under the full lamp the back pane is now 12,4,48 before adaptation
-  (exposure 1). No simulation outcome is involved.
+  exposure set for the sand the back showed as dark navy (23,17,56, measured on the noon
+  screenshot of the reference tank at mid-depth, where the water's light is a little below
+  the full lamp; the converter gives 24,17,56 under the full lamp), where a real tank's back
+  is nearly black. The back pane as the view now shows it under the full lamp, with the
+  scatter share 0.30, adaptation 0.5 and exposure 2.2, is 14,10,38 (computed by the
+  converter, and independently in `the_reef_lamp_at_half_adaptation_gives_these_colours`).
+  Without the scatter share, adaptation and the new exposure (the plain reflectance, exposure
+  1, no adaptation) it is 12,4,48. No simulation outcome is involved.

@@ -7,7 +7,7 @@ import { CMF, XYZ_TO_SRGB, REFLECTANCE, EXPOSURE, GRAIN, BRADFORD, ADAPTATION } 
 // The tests of the conversion itself make their converters with an exposure of 1 (a perfect
 // white under the full lamp just reaches full scale); `the_exposure_is_set_for_lit_sand` is
 // about the palette's exposure.
-import { makeConverter, srgbByte } from "../client/js/colour.js";
+import { makeConverter, srgbByte, adaptationMatrix } from "../client/js/colour.js";
 
 const BAND_NM = Array.from({ length: 16 }, (_, b) => 390 + 20 * b);
 // An equal-photon lamp: every band has the same photon flux at full power.
@@ -62,8 +62,8 @@ test("darkness_is_black", () => {
 });
 
 test("full_lamp_on_white_is_as_bright_as_it_gets", () => {
-  // Exposure: the full lamp on white has its largest linear channel at EXPOSURE (1), and no
-  // channel is clipped: each byte is the transfer curve of its own linear value.
+  // Exposure: at an exposure of 1 the full lamp on white has its largest linear channel at 1,
+  // and no channel is clipped: each byte is the transfer curve of its own linear value.
   const full = new Array(16).fill(255);
   const lin = new Float64Array(4);
   for (const lamp of [FLAT, REEF_LAMP, BLUE_LAMP]) {
@@ -333,9 +333,9 @@ test("reflectances_are_fractions_per_band", () => {
   assert.equal(GRAIN, 0.12);
 });
 
-// Eight cases under the full lamp (every band 255), as the converter gave them before the
-// adaptation to the lamp existed: equal-photon and reef lamp, on white, rock, sand and the
-// back pane.
+// Eight cases under the full lamp (every band 255) at exposure 1, as the converter gave them
+// before the adaptation to the lamp existed: equal-photon and reef lamp, on white, rock, sand
+// and the back pane (reflectance 0.03, without the scatter share).
 const UNADAPTED = [
   ["flat", "white", [245, 236, 255]],
   ["flat", "rock", [164, 147, 143]],
@@ -388,7 +388,7 @@ test("a_lamp_with_one_channel_does_not_blow_up", () => {
   // channel, every byte is valid, and other light under it stays finite.
   const lin = new Float64Array(4);
   const out = new Float64Array(3);
-  for (const nm of [390, 450, 530, 650, 690]) {
+  for (const nm of [390, 450, 470, 530, 650, 690]) {
     const lamp = BAND_NM.map((v) => (v === nm ? 100 : 0));
     for (const d of [ADAPTATION, 1]) {
       const conv = makeConverter(BAND_NM, lamp, d, 1);
@@ -423,4 +423,71 @@ test("the_exposure_is_set_for_lit_sand", () => {
   conv.linear(full, WHITE, lin, 0);
   assert.ok(Math.abs(Math.max(lin[0], lin[1], lin[2]) - EXPOSURE) < 1e-9, `${lin}`);
   assert.deepEqual(rgb(conv, full, WHITE), rgb(makeConverter(BAND_NM, REEF_LAMP, ADAPTATION, 1), full, WHITE));
+});
+
+// Bruce Lindbloom's white points (brucelindbloom.com, "Chromatic Adaptation" and the
+// reference white table), Y = 1: the ones his published matrices are made with.
+const LINDBLOOM_D65 = [0.95047, 1.0, 1.08883];
+const LINDBLOOM_D50 = [0.96422, 1.0, 0.82521];
+// His Bradford matrix from D65 to D50 (XYZ in, XYZ out, rows X, Y, Z).
+const LINDBLOOM_D65_TO_D50 = [
+  [1.0478112, 0.0228866, -0.050127],
+  [0.0295424, 0.9904844, -0.0170491],
+  [-0.0092345, 0.0150436, 0.7521316],
+];
+
+test("full_adaptation_is_the_published_bradford_matrix", () => {
+  const m = adaptationMatrix(LINDBLOOM_D65, LINDBLOOM_D50, 1);
+  for (let i = 0; i < 3; i++) {
+    for (let j = 0; j < 3; j++) {
+      assert.ok(Math.abs(m[i][j] - LINDBLOOM_D65_TO_D50[i][j]) < 1e-4, `[${i}][${j}] ${m[i][j]}`);
+    }
+  }
+  // no adaptation is no change
+  const none = adaptationMatrix(LINDBLOOM_D65, LINDBLOOM_D50, 0);
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) assert.ok(Math.abs(none[i][j] - (i === j ? 1 : 0)) < 1e-12);
+});
+
+test("partial_adaptation_mixes_linearly_with_no_change", () => {
+  // matrix(D) = (1 − D) · I + D · matrix(1): the degree mixes the gains, which are linear
+  const full = adaptationMatrix(LINDBLOOM_D65, LINDBLOOM_D50, 1);
+  const half = adaptationMatrix(LINDBLOOM_D65, LINDBLOOM_D50, 0.5);
+  for (let i = 0; i < 3; i++) {
+    for (let j = 0; j < 3; j++) {
+      const want = 0.5 * (i === j ? 1 : 0) + 0.5 * full[i][j];
+      assert.ok(Math.abs(half[i][j] - want) < 1e-12, `[${i}][${j}] ${half[i][j]} against ${want}`);
+    }
+  }
+});
+
+test("the_reef_lamp_at_half_adaptation_gives_these_colours", () => {
+  // Worked out here, step by step, from the matrix checked above (not from the converter):
+  // photon flux / wavelength → XYZ by the matching functions; the lamp's white; adaptation
+  // toward D65 at the lamp white's Y, degree 0.5; linear sRGB; exposure 1 on the lamp's
+  // white, then the palette's EXPOSURE; the transfer curve. Rock, sand and the back pane at the scatter share (0.30)
+  // under the full reef lamp, all inside the gamut, so steps 7 and 8 do nothing.
+  const xyzOf = (reflectance) => {
+    const v = [0, 0, 0];
+    for (let b = 0; b < 16; b++) {
+      const p = (255 * reflectance[b] * REEF_LAMP[b]) / 255 / BAND_NM[b];
+      v[0] += p * CMF.x[b];
+      v[1] += p * CMF.y[b];
+      v[2] += p * CMF.z[b];
+    }
+    return v;
+  };
+  const mul = (m, v) => m.map((r) => r[0] * v[0] + r[1] * v[1] + r[2] * v[2]);
+  const white = xyzOf(WHITE);
+  const adapt = adaptationMatrix(white, LINDBLOOM_D65.map((v) => v * white[1]), 0.5);
+  const rgbOf = (r) => mul(XYZ_TO_SRGB, mul(adapt, xyzOf(r)));
+  const scale = EXPOSURE / Math.max(...rgbOf(WHITE));
+  const conv = makeConverter(BAND_NM, REEF_LAMP, 0.5);
+  const pane = REFLECTANCE.backWall.map((v) => v * 0.3);
+  for (const [name, r] of [["rock", REFLECTANCE.rock], ["sand", REFLECTANCE.sand], ["back pane", pane]]) {
+    const lin = rgbOf(r).map((v) => v * scale);
+    for (const v of lin) assert.ok(v >= 0 && v <= 1, `${name}: ${lin}`);
+    const want = lin.map(srgbByte);
+    const got = rgb(conv, new Array(16).fill(255), r);
+    for (let c = 0; c < 3; c++) assert.ok(Math.abs(got[c] - want[c]) <= 1, `${name}: ${got} against ${want}`);
+  }
 });

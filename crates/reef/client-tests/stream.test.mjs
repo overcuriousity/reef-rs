@@ -11,6 +11,7 @@ function harness() {
   const sockets = [];
   const timers = [];
   const statuses = [];
+  const errors = [];
   class FakeSocket {
     constructor(url) {
       this.url = url;
@@ -26,8 +27,9 @@ function harness() {
     WebSocket: FakeSocket,
     setTimeout: (fn, ms) => timers.push({ fn, ms }),
     onStatus: (s, d) => statuses.push([s, d]),
+    onError: (e) => errors.push(e),
   });
-  return { sockets, timers, statuses, tank, conn, last: () => sockets[sockets.length - 1] };
+  return { sockets, timers, statuses, errors, tank, conn, last: () => sockets[sockets.length - 1] };
 }
 
 // Until `done()` holds, letting queued messages (and inflating) run. Bounded by time, not by
@@ -127,4 +129,42 @@ test("another_protocol_is_never_tried_again", async () => {
   assert.deepEqual(h.statuses[h.statuses.length - 1], ["mismatch", { got: 3 }]);
   assert.equal(h.timers.length, 0);
   assert.equal(h.sockets.length, 1);
+});
+
+test("a_message_that_cannot_be_handled_is_reported", async () => {
+  const h = harness();
+  // not JSON: ignored quietly
+  h.last().onmessage({ data: "not json" });
+  // a hello without `kinds`: reported, and nothing of it kept
+  const bad = JSON.parse(hello());
+  delete bad.kinds;
+  h.last().onmessage({ data: JSON.stringify(bad) });
+  await until(() => h.errors.length > 0);
+  assert.equal(h.errors.length, 1);
+  assert.ok(h.errors[0] instanceof TypeError, `${h.errors[0]}`);
+  assert.equal(h.tank.hello, null);
+});
+
+test("after_a_reconnect_it_is_live_only_with_a_fresh_frame_and_pictures", async () => {
+  const h = harness();
+  goLive(h.last());
+  await until(() => h.statuses.some(([s]) => s === "live"));
+  h.last().onclose({ code: 1006 });
+  await until(() => h.timers.length === 1);
+  h.timers[0].fn();
+  const lastStatus = () => h.statuses[h.statuses.length - 1][0];
+  const settle = () => new Promise((r) => setTimeout(r, 20));
+  const ws = h.last();
+  ws.onmessage({ data: hello() });
+  await settle();
+  // the old pictures are still held (and drawn, dimmed), but the page is not live
+  assert.equal(h.tank.ready, true);
+  assert.equal(lastStatus(), "connecting");
+  ws.onmessage({ data: JSON.stringify({ t: "frame", step: 9, films: true, light: true }) });
+  ws.onmessage({ data: picture(FILMS, 9, new Uint8Array(32).fill(100)) });
+  await until(() => h.tank.films[0] === 100);
+  await settle();
+  assert.equal(lastStatus(), "connecting");
+  ws.onmessage({ data: picture(LIGHT, 9, new Uint8Array(64).fill(50)) });
+  await until(() => lastStatus() === "live");
 });
