@@ -90,6 +90,25 @@ async fn the_view_in_a_browser() {
     assert!(dark < lit / 5.0, "night {dark} is not below a fifth of noon {lit}");
 }
 
+/// A server with one seat: the second page says the tank has all the viewers it can take and
+/// when it tries again (`client-tests/full.mjs`; screenshot `full.png`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs Chromium and Playwright"]
+async fn a_full_server_is_explained() {
+    let small = WorldConfig { length_cells: 150, depth_m: 0.3, seed: 1 };
+    let world = World::create(small, Params::default_params(), 12 * 3600).unwrap();
+    let server = start_for_test(world, TestOptions { max_viewers: 1, ..TestOptions::default() }).await;
+    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/client-screenshots");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("client-tests/full.mjs");
+    let args = [script.display().to_string(), format!("http://{}/", server.addr), out.display().to_string()];
+    let run = tokio::task::spawn_blocking(move || Command::new("node").args(&args).output()).await.unwrap();
+    let output = run.expect("node runs");
+    let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    eprintln!("{text}");
+    server.shutdown().await;
+    assert!(output.status.success(), "the page at a full server:\n{text}");
+}
+
 /// The least mean brightness (0 to 255) of the tank as shown at the tank's noon. The whole
 /// tank measures 34.4 with the display constants of 2026-12-04 (back pane 0.03, adaptation
 /// 0.5, exposure 2.2); a window that shows only a part of the tank's length measures that part.

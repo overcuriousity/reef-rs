@@ -20,8 +20,11 @@
 //
 // The layout as drawn is written to the canvas's `data-` attributes (`scale`, `pan`,
 // `viewW`, `tankLeft`, `tankTop`, `above`, `below`, `lampH`, `lamp`: the number of segments
-// drawn):
+// drawn; `paintMs`: how long the last redraw took):
 // the browser test reads them.
+//
+// The canvas is painted only when something on it changed (the drift counts), from
+// requestAnimationFrame, which a hidden tab does not get.
 
 import { fit, Pan } from "./fit.js";
 import { CABINET_FRONT } from "./palette.js";
@@ -162,6 +165,7 @@ export class View {
     const { scale, tankTop, above, below, lampH, viewW, tankLeft } = this.layout;
     const ctx = this.ctx;
     const offset = this.pan.offset;
+    const began = performance.now();
     const shownW = viewW * scale;
     const tankH = this.scene.height * scale;
     // the room
@@ -193,6 +197,8 @@ export class View {
     this.paintedOffset = offset;
     Object.assign(this.canvas.dataset, {
       scale, pan: offset, viewW, tankLeft, tankTop, above, below, lampH, lamp: segments,
+      // how long this redraw took, milliseconds
+      paintMs: (performance.now() - began).toFixed(2),
     });
   }
 

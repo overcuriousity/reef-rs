@@ -152,3 +152,27 @@ These run in the normal test suite:
 - Every one of the 15 reactions balances carbon, nitrogen, phosphorus and oxygen, and
   20,000 random strain budgets do too.
 - The carbonate chemistry matches PyCO2SYS on 36 reference cases.
+
+## The view
+
+Measured on 2026-12-04 in the browser test (`cargo test -p reef --release --test client --
+--ignored --nocapture`, the lines starting `measured`), headless Chromium on the development
+container (4 cores, Intel Xeon at 2.1 GHz, no graphics card), the page and the server on the
+same machine, the reference tank a few steps old at the tank's noon. **To be confirmed on the
+owner's machine.**
+
+| Window | First picture after opening the page | Scene rebuilt after a new light picture | One redraw |
+|---|---|---|---|
+| 1920 × 1080 at device pixel ratio 2 | 229 ms | 55 ms | under 0.1 ms |
+| 3840 × 2160 at device pixel ratio 1 | 246 ms | 72 ms | under 0.1 ms |
+
+- "First picture": from opening the page until the status line is empty (hello, a frame, films
+  and light have come and the tank is drawn). Over a real network the download of the pictures
+  comes on top.
+- "Scene rebuilt": `Scene.update` for the whole tank (864 × 360 art pixels); it does not
+  depend on the window. It runs once per light or films picture, not per frame of the screen.
+- "One redraw": the time of the canvas calls of one repaint (`View.paint`). The browser does
+  the copying to the screen after the call returns, so this is a lower bound, not the cost per
+  frame of the screen.
+- Not measured: bytes received per minute in live mode. The test's clock stands still, so no
+  live stream of frames runs in it; this needs a tank on live pace.

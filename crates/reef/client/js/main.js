@@ -102,7 +102,7 @@ function statusText(status, d) {
     case "lost":
       return `connection lost; trying again in ${d.retryS} s`;
     case "full":
-      return `the server is full; trying again in ${d.retryS} s`;
+      return `the tank has all the viewers it can take; trying again in ${d.retryS} s`;
     case "mismatch":
       return `the server speaks protocol ${d.got}; this page reads protocol ${PROTOCOL} only. Reload the page.`;
     default:
@@ -152,6 +152,21 @@ function showLamp() {
   view.setLamp(lampColours(shown.scene.converter, shown.lampChannels, tank.frame.lamp, full));
 }
 
+// The newest pictures into the scene and onto the canvas. How long the scene took is written
+// to the canvas's `data-scene-ms` (the browser test reads it).
+let pictureWaits = false;
+function drawPicture() {
+  pictureWaits = false;
+  if (!shown || !tank.ready) return;
+  const before = performance.now();
+  shown.scene.update(tank.light, tank.films);
+  canvas.dataset.sceneMs = (performance.now() - before).toFixed(1);
+  view.draw();
+}
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && pictureWaits) drawPicture();
+});
+
 connect(streamUrl(), tank, {
   onState(t, kind) {
     if (!t.ready) return;
@@ -167,10 +182,11 @@ connect(streamUrl(), tank, {
     }
     // (asks only when live, not known, not being asked and not waiting after a failure)
     askForLamp();
-    // frames without pictures change nothing in the tank's picture
+    // frames without pictures change nothing in the tank's picture; a hidden tab draws
+    // nothing and catches up when it is shown again
     if (fresh || kind === "picture") {
-      shown.scene.update(t.light, t.films);
-      view.draw();
+      if (document.hidden) pictureWaits = true;
+      else drawPicture();
     }
     if (fresh || kind === "frame") {
       showLamp();

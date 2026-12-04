@@ -258,6 +258,24 @@ install: it printed nothing and exited 0. Not run: `systemctl daemon-reload`, `s
 through systemd, because the container has no systemd running; the commands are the standard
 ones. The same start and SIGTERM stop were run by hand as in "First start".
 
+## What the page needs from the web server in front
+
+The page (`/`, with its files under `/js/` and `style.css`) is served by `reef serve` itself,
+from files built into the executable. A web server in front has to do three things:
+
+- Forward the websocket upgrade on `/stream` (the tank's picture and readings come over it),
+  and keep an idle stream open for at least 60 s: a frame comes every 10 s on live pace.
+- Not cache `/` (the server sends `Cache-Control: no-cache` with every file; leave it as it
+  is), so that a new build's page is fetched after an update.
+- Pass `/api/` through, with the `Authorization` header: the controls send the key in it and
+  nowhere else.
+
+Compression of `.js` and `.css` may be left to the web server in front; `reef serve` sends
+them as they are. The stream's pictures are compressed already.
+
+The page fetches nothing from another host. It asks `/api/` at most twice a second per tab
+(the server allows a client four).
+
 ## TLS in front: Caddy
 
 `/etc/caddy/Caddyfile`, with your own name for `reef.example.org`. Caddy gets the certificate

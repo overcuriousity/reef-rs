@@ -177,10 +177,12 @@ try {
     timeout: 60_000,
   });
 
+  const opened = Date.now();
   await page.goto(url);
   await page.waitForFunction(() => document.getElementById("status").textContent === "", null, {
     timeout: 60_000,
   });
+  const firstPictureMs = Date.now() - opened;
   await equipment;
   // two more animation frames, so that what was drawn last is on the canvas
   const settle = () =>
@@ -213,6 +215,9 @@ try {
   const { hash, ...shown } = m;
   console.log(JSON.stringify(shown));
   console.log(`mean_brightness=${m.mean.toFixed(3)}`);
+  const took = await page.evaluate(() => ({ ...document.getElementById("tank").dataset }));
+  console.log(`measured ${name} ${viewportArg}: first picture ${firstPictureMs} ms after opening, ` +
+    `scene rebuilt in ${took.sceneMs} ms, redraw ${took.paintMs} ms`);
 
   const devW = Math.round(VIEWPORT.width * DPR);
   const devH = Math.round(VIEWPORT.height * DPR);
