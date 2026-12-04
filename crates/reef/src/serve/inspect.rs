@@ -1,4 +1,4 @@
-//! The lens, the strain inspector and the history of readings.
+//! The lens, the strain inspector, the equipment and the history of readings.
 
 use std::path::Path;
 
@@ -14,7 +14,16 @@ use serde_json::{Value, json};
 pub enum Question {
     Cell { x: usize, y: usize },
     Strain { id: u32 },
+    /// A rectangle of cells for the lens: `w` and `h` from 1 to `MAX_REGION`.
+    Region { x: usize, y: usize, w: usize, h: usize },
+    /// The equipment's settings.
+    Equipment,
 }
+
+/// The widest and tallest region one question may ask for, in cells.
+pub const MAX_REGION: usize = 48;
+/// Strains listed per cell of a region, densest first.
+const REGION_STRAINS: usize = 3;
 
 /// Why a question could not be answered; the HTTP layer maps these to 404 and 400.
 #[derive(Clone, Debug, PartialEq)]
@@ -38,7 +47,47 @@ pub fn answer(world: &World, q: &Question) -> Result<Value, InspectError> {
     match *q {
         Question::Cell { x, y } => cell(world, x, y),
         Question::Strain { id } => strain(world, id),
+        Question::Region { x, y, w, h } => region(world, x, y, w, h),
+        Question::Equipment => equipment(world),
     }
+}
+
+/// The densest living strains of each cell of a rectangle, clipped to the tank: `null` for
+/// water, else up to three `[id, mol_c]`, densest first (ties by id), as `cell` orders them.
+/// The size is judged before the place: 0 or above `MAX_REGION` is a bad request; a corner
+/// outside the tank is not found.
+fn region(world: &World, x: usize, y: usize, w: usize, h: usize) -> Result<Value, InspectError> {
+    if !(1..=MAX_REGION).contains(&w) || !(1..=MAX_REGION).contains(&h) {
+        return Err(InspectError::BadRequest(format!("w and h must be between 1 and {MAX_REGION}")));
+    }
+    let g = &world.grid;
+    if x >= g.w || y >= g.h {
+        return Err(InspectError::NotFound(format!("no cell at ({x}, {y})")));
+    }
+    let (w, h) = (w.min(g.w - x), h.min(g.h - y));
+    let mut cells = Vec::with_capacity(w * h);
+    for cy in y..y + h {
+        for cx in x..x + w {
+            let Some(slot) = g.slot(cx, cy) else {
+                cells.push(Value::Null);
+                continue;
+            };
+            let mut here: Vec<(u32, f64)> =
+                world.reg.strains.iter().map(|s| (s.id, s.pore_c[slot])).filter(|(_, c)| *c > 0.0).collect();
+            here.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+            here.truncate(REGION_STRAINS);
+            cells.push(json!(here.iter().map(|(id, c)| json!([id, c])).collect::<Vec<_>>()));
+        }
+    }
+    Ok(json!({ "x": x, "y": y, "w": w, "h": h, "cells": cells }))
+}
+
+/// The equipment as the world holds it, with the tank's UTC offset.
+fn equipment(world: &World) -> Result<Value, InspectError> {
+    let mut v = serde_json::to_value(&world.equip)
+        .map_err(|e| InspectError::Internal(format!("the equipment does not serialise: {e}")))?;
+    v["utc_offset_minutes"] = json!(world.clock.utc_offset_min);
+    Ok(v)
 }
 
 fn cell(world: &World, x: usize, y: usize) -> Result<Value, InspectError> {
@@ -454,11 +503,146 @@ mod tests {
             let _ = answer(&a, &Question::Cell { x: rx, y: ry });
             let _ = answer(&a, &Question::Cell { x: i * 3, y: i });
             let _ = answer(&a, &Question::Strain { id: (i % 8) as u32 });
+            let _ = answer(&a, &Question::Region { x: rx.saturating_sub(i), y: ry.saturating_sub(i), w: 48, h: 48 });
+            let _ = answer(&a, &Question::Equipment);
         }
         assert_eq!(a.to_bytes(), b.to_bytes());
         a.step();
         b.step();
         assert_eq!(a.to_bytes(), b.to_bytes());
+    }
+
+    /// A rock or sand cell with water above it and at least `with_strains` strains.
+    fn edge_cell(w: &World, with_strains: usize) -> (usize, usize) {
+        for slot in 0..w.grid.n_porous() {
+            let n = w.reg.strains.iter().filter(|s| s.pore_c[slot] > 0.0).count();
+            if w.grid.open_above(slot) && n >= with_strains {
+                return w.grid.slot_xy(slot);
+            }
+        }
+        panic!("no such cell");
+    }
+
+    fn region(x: usize, y: usize, w: usize, h: usize) -> Question {
+        Question::Region { x, y, w, h }
+    }
+
+    #[test]
+    fn a_region_lists_the_densest_strains_per_cell() {
+        let w = world(7);
+        let (ex, ey) = edge_cell(&w, 4);
+        let (x0, y0) = (ex - 3, ey - 3);
+        let v = answer(&w, &region(x0, y0, 7, 7)).unwrap();
+        assert_eq!((v["x"].as_u64(), v["y"].as_u64(), v["w"].as_u64(), v["h"].as_u64()), (
+            Some(x0 as u64),
+            Some(y0 as u64),
+            Some(7),
+            Some(7)
+        ));
+        let cells = v["cells"].as_array().unwrap();
+        assert_eq!(cells.len(), 49);
+        let (mut water, mut porous) = (0, 0);
+        for (i, c) in cells.iter().enumerate() {
+            let (x, y) = (x0 + i % 7, y0 + i / 7);
+            let Some(slot) = w.grid.slot(x, y) else {
+                assert!(c.is_null(), "water at ({x}, {y}): {c}");
+                water += 1;
+                continue;
+            };
+            porous += 1;
+            // the same strains, in the same order, as the cell answer, cut at three
+            let whole = answer(&w, &Question::Cell { x, y }).unwrap();
+            let whole: Vec<(u64, f64)> = whole["strains"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| (s["id"].as_u64().unwrap(), s["mol_c"].as_f64().unwrap()))
+                .collect();
+            let list: Vec<(u64, f64)> = c
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| (p[0].as_u64().unwrap(), p[1].as_f64().unwrap()))
+                .collect();
+            assert_eq!(list.len(), whole.len().min(3), "({x}, {y})");
+            assert_eq!(list, whole[..list.len()], "({x}, {y})");
+            assert!(list.windows(2).all(|p| p[0].1 >= p[1].1));
+            let living = w.reg.strains.iter().filter(|s| s.pore_c[slot] > 0.0).count();
+            assert_eq!(list.len(), living.min(3));
+        }
+        assert!(water > 0 && porous > 0, "the region spans the edge");
+        let (i, j) = (ex - x0, ey - y0);
+        assert_eq!(cells[j * 7 + i].as_array().unwrap().len(), 3, "the edge cell is cut at three");
+    }
+
+    #[test]
+    fn a_region_with_nothing_living_has_empty_lists() {
+        let mut w = world(7);
+        let (ex, ey) = edge_cell(&w, 1);
+        for s in &mut w.reg.strains {
+            s.pore_c.iter_mut().for_each(|c| *c = 0.0);
+        }
+        let v = answer(&w, &region(ex, ey, 1, 1)).unwrap();
+        assert_eq!(v["cells"], json!([[]]));
+    }
+
+    #[test]
+    fn a_region_is_clipped_to_the_tank() {
+        let w = world(7);
+        let (gw, gh) = (w.grid.w, w.grid.h);
+        let v = answer(&w, &region(gw - 10, gh - 5, 48, 48)).unwrap();
+        assert_eq!(v["x"], gw - 10);
+        assert_eq!(v["y"], gh - 5);
+        assert_eq!(v["w"], 10);
+        assert_eq!(v["h"], 5);
+        assert_eq!(v["cells"].as_array().unwrap().len(), 50);
+        // the bottom rows are sand: every cell listed
+        assert!(v["cells"].as_array().unwrap().iter().all(|c| c.is_array()));
+        // far past the end, no overflow
+        let v = answer(&w, &region(gw - 1, 0, 48, 1)).unwrap();
+        assert_eq!(v["w"], 1);
+        assert_eq!(v["cells"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_region_outside_the_tank_is_not_found() {
+        let w = world(7);
+        for (x, y) in [(w.grid.w, 0), (0, w.grid.h), (usize::MAX, usize::MAX)] {
+            assert!(matches!(answer(&w, &region(x, y, 4, 4)), Err(InspectError::NotFound(_))), "({x}, {y})");
+        }
+    }
+
+    #[test]
+    fn an_oversized_region_is_a_bad_request() {
+        let w = world(7);
+        for (rw, rh) in [(49, 4), (4, 49), (0, 4), (4, 0), (usize::MAX, 1)] {
+            assert!(matches!(answer(&w, &region(0, 0, rw, rh)), Err(InspectError::BadRequest(_))), "{rw} x {rh}");
+            // the size is judged before the place
+            assert!(
+                matches!(answer(&w, &region(usize::MAX, 0, rw, rh)), Err(InspectError::BadRequest(_))),
+                "{rw} x {rh}"
+            );
+        }
+        assert!(answer(&w, &region(0, 0, 48, 48)).is_ok());
+        assert!(answer(&w, &region(0, 0, 1, 1)).is_ok());
+    }
+
+    #[test]
+    fn equipment_reports_the_water_changer() {
+        let mut w = world(7);
+        w.apply(reef_core::Command::SetWaterChanger { every_days: 3.0, fraction: 0.2 }).unwrap();
+        w.apply(reef_core::Command::SetUtcOffset { minutes: -300 }).unwrap();
+        let v = answer(&w, &Question::Equipment).unwrap();
+        assert_eq!(v["changer"]["every_days"], 3.0);
+        assert_eq!(v["changer"]["fraction"], 0.2);
+        assert_eq!(v["utc_offset_minutes"], -300);
+        // the rest of the equipment, as the world holds it
+        let mut equip = serde_json::to_value(&w.equip).unwrap();
+        equip["utc_offset_minutes"] = json!(-300);
+        assert_eq!(v, equip);
+        for k in ["heater", "skimmer", "doser", "feeder", "lamp_caps", "schedule", "lamp"] {
+            assert!(!v[k].is_null(), "{k}");
+        }
     }
 
     #[test]

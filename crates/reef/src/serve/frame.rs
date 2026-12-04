@@ -113,6 +113,15 @@ pub struct Hello {
     pub step_s: u32,
     /// Steps per tank day; a tank day number is `step / steps_per_day`.
     pub steps_per_day: u64,
+    /// Photon flux per band at the water surface under the full lamp (all channels at level 1,
+    /// caps not applied), µmol/m²/s: what a light byte of 255 stands for.
+    pub band_full_umol: [f64; N_BANDS],
+    /// `params.light.scatter` and `scatter_reach`, as `LightField::at_slot` and the light field
+    /// use them for light that reaches around rock.
+    pub scatter: f64,
+    pub scatter_reach: f64,
+    /// The tank's local time, minutes east of UTC, when the server started.
+    pub utc_offset_minutes: i32,
 }
 
 impl Frame {
@@ -251,9 +260,14 @@ fn films(world: &World) -> Vec<u8> {
     depth.iter().flat_map(|d| d.map(|v| to_byte((-v / area).exp()))).collect()
 }
 
+/// Photon flux per band at the surface with every channel at level 1, caps not applied.
+fn full_lamp(world: &World) -> [f64; N_BANDS] {
+    world.equip.lamp.output(&vec![1.0; world.equip.lamp.channels.len()])
+}
+
 /// Light in every cell, per band, relative to that band at the surface under the full lamp.
 fn light(world: &World) -> Vec<u8> {
-    let full = world.equip.lamp.output(&vec![1.0; world.equip.lamp.channels.len()]);
+    let full = full_lamp(world);
     let scale = full.map(|v| if v > 0.0 { 1.0 / v } else { 0.0 });
     world
         .light
@@ -280,6 +294,10 @@ pub fn hello(world: &World, max_viewers: usize) -> Hello {
         max_viewers,
         step_s: DT_S as u32,
         steps_per_day: STEPS_PER_DAY,
+        band_full_umol: full_lamp(world),
+        scatter: world.params.light.scatter,
+        scatter_reach: world.params.light.scatter_reach,
+        utc_offset_minutes: world.clock.utc_offset_min,
     }
 }
 
@@ -506,5 +524,19 @@ mod tests {
         assert_eq!(h.lamp_channels, vec!["violet", "royal blue", "blue", "white"]);
         assert_eq!(h.max_viewers, 20);
         assert_eq!(h.cfg, w.cfg);
+    }
+
+    #[test]
+    fn hello_tells_the_view_what_full_light_is() {
+        let mut w = world();
+        // caps do not change what full light is: the light picture is scaled to all levels 1
+        w.apply(reef_core::Command::SetLampLevelCap { channel: 3, cap: 0.25 }).unwrap();
+        w.apply(reef_core::Command::SetUtcOffset { minutes: 90 }).unwrap();
+        let h = hello(&w, 20);
+        assert_eq!(h.band_full_umol, w.equip.lamp.output(&[1.0; 4]));
+        assert!(h.band_full_umol.iter().all(|v| *v >= 0.0) && h.band_full_umol.iter().any(|v| *v > 0.0));
+        assert_eq!(h.scatter, w.params.light.scatter);
+        assert_eq!(h.scatter_reach, w.params.light.scatter_reach);
+        assert_eq!(h.utc_offset_minutes, 90);
     }
 }

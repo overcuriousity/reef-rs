@@ -1,7 +1,8 @@
 //! Frames as messages on the wire, the protocol version, and the HTTP API.
 //!
-//! Protocol 1. Later changes within protocol 1 only add fields and messages; a client ignores
-//! what it does not know.
+//! Protocol 1. Fields and routes may be added under the same protocol number; the number
+//! rises when a field changes meaning or goes away; clients ignore fields they do not know.
+//! (Messages too may be added, and are ignored the same way.)
 //!
 //! # The stream: `GET /stream` (websocket)
 //!
@@ -53,6 +54,17 @@
 //! - `lamp_channels`: the names of the lamp's channels, in the order of a frame's `lamp`.
 //! - `max_viewers`: the most viewers at once.
 //! - `step_s`: tank seconds per step (10); `steps_per_day`: steps per tank day (8640).
+//! - `band_full_umol`: 16 numbers, the photon flux per band at the water surface under the
+//!   full lamp (every channel at level 1, caps not applied), in µmol photons/m²/s: what a
+//!   light byte of 255 stands for in that band.
+//! - `scatter` and `scatter_reach`: the tank's light parameters of those names, with which
+//!   the view lights rock and sand as the simulation does: a porous cell with water directly
+//!   above gets that water's light, any other gets `scatter` times the mean light of the
+//!   water cells beside, above and below it; water in shadow gets `scatter ×
+//!   exp(-(d + 1) / scatter_reach)` of its row's mean lit light, `d` cells from lit water.
+//! - `utc_offset_minutes`: the tank's local time, minutes east of UTC, as it was when the
+//!   server started (hello does not change); a later `SetUtcOffset` shows in
+//!   `GET /api/equipment`, not here.
 //!
 //! # Frame
 //!
@@ -119,6 +131,25 @@
 //!   and left so: `abilities` is a list of names here (`AerobicHet`, `AmmOx`, `NitOx`,
 //!   `Denit`, `Photo`, `NFix`, `Graze`, `Shell`, in bit order) but a bit set in `descent`, in
 //!   frames and in events. 404 when no living strain has the id.
+//! - `GET /api/lens?x=X&y=Y&w=W&h=H` (public): a rectangle of cells, W wide and H tall from
+//!   (X, Y), for the lens. W and H are 1 to 48; the rectangle is clipped to the tank.
+//!   `{"x","y","w","h","cells":[...]}` gives the rectangle as clipped and one entry per cell
+//!   of it, row-major: `null` for water, otherwise `[[strain_id, mol_c], ...]`, the three
+//!   densest living strains of that rock or sand cell (mol C in the cell, as `strains` in
+//!   `/api/cell`), densest first, an empty list where nothing lives. 404 when (X, Y) is
+//!   outside the tank, 400 when W or H is 0 or above 48, or a number is missing or not a
+//!   whole number.
+//! - `GET /api/equipment` (public): the settings the controls change, as the tank holds them
+//!   now: `{"lamp":{"channels":[{"name","spectrum":[16],"max_umol"}]},"lamp_caps":[per
+//!   channel],"schedule":{"points":[[second_of_day,[level per channel]],...]},
+//!   "heater":{"target_c","watts"},"skimmer":{"on"},"doser":{"alk_target","ca_target",
+//!   "max_eq_per_day"},"feeder":{"times_s":[...],"grams"},"changer":{"every_days",
+//!   "fraction"},"pumps":[{"x","y","strength"}],"utc_offset_minutes"}`, in the units of the
+//!   commands below; `watts` the heater's power in W, `max_eq_per_day` the most the doser
+//!   adds in a day, of either; `pumps` are fixed (no command changes them), `strength`
+//!   positive where water enters the slice, negative where it leaves. During a fast forward
+//!   it shows the equipment as the fast forward runs it (its own water change, no meals);
+//!   the key holder's settings come back when it ends.
 //! - `GET /api/history?field=F&from_day=A&to_day=B` (public): `{"field":F,"points":[[step,
 //!   value],...]}` from the measurement log, one point a tank minute, days A to B inclusive,
 //!   at most 60 days (400 otherwise, and for an unknown field). `field` is a dissolved
@@ -365,6 +396,10 @@ mod tests {
         assert_eq!(v["max_viewers"], 20);
         assert_eq!(v["step_s"], 10);
         assert_eq!(v["steps_per_day"], 8640);
+        assert_eq!(v["band_full_umol"].as_array().unwrap().len(), 16);
+        assert_eq!(v["scatter"], w.params.light.scatter);
+        assert_eq!(v["scatter_reach"], w.params.light.scatter_reach);
+        assert_eq!(v["utc_offset_minutes"], 0);
     }
 
     #[test]

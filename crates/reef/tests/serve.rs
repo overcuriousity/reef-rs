@@ -882,6 +882,8 @@ async fn questions_are_limited_per_client() {
     let r = reqwest::get(format!("http://{}/api/strain/1", server.addr)).await.unwrap();
     assert_eq!(r.status(), 429);
     assert!(r.headers().contains_key("retry-after"));
+    assert_eq!(get(&server, "/api/lens?x=0&y=0&w=4&h=4").await.0, 429);
+    assert_eq!(get(&server, "/api/equipment").await.0, 429);
     // the page and the state are not questions
     assert_eq!(reqwest::get(format!("http://{}/api/state", server.addr)).await.unwrap().status(), 200);
     server.question_clock.advance(Duration::from_millis(999));
@@ -951,7 +953,11 @@ async fn questions_beyond_the_gates_are_503() {
     assert_eq!(r.status(), 503);
     assert_eq!(r.headers()["retry-after"], "1");
     assert_eq!(get(&server, "/api/strain/1").await.0, 503);
+    assert_eq!(get(&server, "/api/lens?x=0&y=0&w=4&h=4").await.0, 503);
+    assert_eq!(get(&server, "/api/equipment").await.0, 503);
     drop(held);
+    assert_eq!(get(&server, "/api/lens?x=0&y=0&w=4&h=4").await.0, 200);
+    assert_eq!(get(&server, "/api/equipment").await.0, 200);
     assert_eq!(get(&server, "/api/cell?x=0&y=0").await.0, 200);
     // every place for a history read taken
     let held: Vec<_> = (0..http::MAX_READING).map(|_| reading.enter().expect("a place")).collect();
@@ -972,6 +978,8 @@ async fn questions_pass_neither_key_nor_throttle() {
     // the throttle on wrong keys is closed, and questions are still answered without a key
     let (status, _) = get(&server, "/api/cell?x=0&y=0").await;
     assert_eq!(status, 200);
+    assert_eq!(get(&server, "/api/lens?x=0&y=0&w=4&h=4").await.0, 200);
+    assert_eq!(get(&server, "/api/equipment").await.0, 200);
     server.shutdown().await;
 }
 
@@ -1000,6 +1008,108 @@ async fn inspecting_does_not_change_the_tank() {
     let (a, b) = (server.shutdown_and_load().await, twin.shutdown_and_load().await);
     assert_eq!(a.step, before + 10);
     assert!(a.to_bytes() == b.to_bytes(), "the tank changed");
+}
+
+// ---- what the view needs: the lens, the equipment, the page's files ----
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_lens_route_answers() {
+    let server = start(many_questions()).await;
+    let w = small_world();
+    let ((px, py), _) = a_porous_and_a_water_cell();
+    let (x, y) = (px.saturating_sub(2), py.saturating_sub(2));
+    let (status, body) = get(&server, &format!("/api/lens?x={x}&y={y}&w=5&h=4")).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!((body["x"].as_u64(), body["y"].as_u64()), (Some(x as u64), Some(y as u64)));
+    assert_eq!((body["w"].as_u64(), body["h"].as_u64()), (Some(5), Some(4)));
+    let cells = body["cells"].as_array().unwrap();
+    assert_eq!(cells.len(), 20);
+    for (i, c) in cells.iter().enumerate() {
+        let porous = w.grid.slot(x + i % 5, y + i / 5).is_some();
+        assert_eq!(c.is_array(), porous, "cell {i}: {c}");
+        assert!(c.is_array() || c.is_null());
+        assert!(c.as_array().is_none_or(|l| l.len() <= 3));
+    }
+    // clipped to the tank
+    let (status, body) = get(&server, &format!("/api/lens?x={}&y=0&w=48&h=48", w.grid.w - 3)).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["w"], 3);
+    assert_eq!(body["cells"].as_array().unwrap().len(), 3 * 48);
+    // outside, oversized, malformed
+    assert_eq!(get(&server, &format!("/api/lens?x={}&y=0&w=4&h=4", w.grid.w)).await.0, 404);
+    assert_eq!(get(&server, "/api/lens?x=0&y=100000&w=4&h=4").await.0, 404);
+    for path in [
+        "/api/lens?x=0&y=0&w=49&h=4",
+        "/api/lens?x=0&y=0&w=4&h=49",
+        "/api/lens?x=0&y=0&w=0&h=4",
+        "/api/lens?x=0&y=0&w=4",
+        "/api/lens?x=-1&y=0&w=4&h=4",
+        "/api/lens?x=a&y=0&w=4&h=4",
+        "/api/lens",
+    ] {
+        let (status, body) = get(&server, path).await;
+        assert_eq!(status, 400, "{path}: {body}");
+    }
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_equipment_route_answers() {
+    let server = start(keyed()).await;
+    let (status, body) = get(&server, "/api/equipment").await;
+    assert_eq!(status, 200, "{body}");
+    for k in ["heater", "skimmer", "doser", "feeder", "changer", "lamp_caps", "schedule", "lamp"] {
+        assert!(!body[k].is_null(), "{k}: {body}");
+    }
+    assert_eq!(body["utc_offset_minutes"], 0);
+    let (status, body) =
+        post(&server, "/api/command", Some(KEY), json!({ "SetWaterChanger": { "every_days": 3.0, "fraction": 0.2 } }))
+            .await;
+    assert_eq!(status, 200, "{body}");
+    let (status, _) = post(&server, "/api/command", Some(KEY), json!({ "SetUtcOffset": { "minutes": 60 } })).await;
+    assert_eq!(status, 200);
+    // public: no key needed, and none in the answer (`control` checks every body for it)
+    let (status, body) = get(&server, "/api/equipment").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["changer"]["every_days"], 3.0);
+    assert_eq!(body["changer"]["fraction"], 0.2);
+    assert_eq!(body["utc_offset_minutes"], 60);
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn asking_the_lens_does_not_change_the_tank() {
+    let (server, twin) = (start(many_questions()).await, start(TestOptions::default()).await);
+    let ((px, py), _) = a_porous_and_a_water_cell();
+    for i in 0..20 {
+        let path = if i % 2 == 0 {
+            format!("/api/lens?x={}&y={}&w=48&h=48", px.saturating_sub(i), py.saturating_sub(i))
+        } else {
+            "/api/equipment".to_string()
+        };
+        let (status, body) = get(&server, &path).await;
+        assert_eq!(status, 200, "{path}: {body}");
+    }
+    let (before, twin_before) = (tank_step(&server), tank_step(&twin));
+    assert_eq!(before, twin_before);
+    server.clock.advance(100);
+    twin.clock.advance(100);
+    wait_for_step(&server, before + 10).await;
+    wait_for_step(&twin, before + 10).await;
+    let (a, b) = (server.shutdown_and_load().await, twin.shutdown_and_load().await);
+    assert_eq!(a.step, before + 10);
+    assert!(a.to_bytes() == b.to_bytes(), "the tank changed");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scripts_and_styles_have_their_content_types() {
+    let server = start(TestOptions::default()).await;
+    for (path, kind) in [("/js/main.js", "text/javascript"), ("/style.css", "text/css")] {
+        let r = reqwest::get(format!("http://{}{path}", server.addr)).await.unwrap();
+        assert_eq!(r.status(), 200, "{path}");
+        assert!(r.headers()["content-type"].to_str().unwrap().starts_with(kind), "{path}");
+    }
+    server.shutdown().await;
 }
 
 // ---- the soak on two cores -------------------------------------------------------------------
