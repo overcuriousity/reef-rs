@@ -54,9 +54,10 @@ fn the_summary_is_read() {
     assert_eq!(tests_run("ok 1 - a\n"), None);
 }
 
-/// The page in Chromium (Playwright), on the reference tank at the tank's noon and at 02:00:
-/// `client-tests/browser.mjs` checks the canvas, the scaling, the requests and the console,
-/// and saves a screenshot of each in `target/client-screenshots/`. Ignored: it needs Chromium
+/// The page in Chromium (Playwright), on the reference tank at the tank's noon in windows of
+/// several sizes (`VIEWPORTS`) and at 02:00: `client-tests/browser.mjs` checks the canvas, the
+/// whole-number scale, the lamp and the cabinet, the drag, the requests and the console, and
+/// saves a screenshot of each in `target/client-screenshots/`. Ignored: it needs Chromium
 /// and Playwright, and making the full-size tank takes about half a minute.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "needs Chromium and Playwright; makes a full-size tank"]
@@ -72,26 +73,43 @@ async fn the_view_in_a_browser() {
 
     // For comparing degrees of the eye's adaptation by eye: REEF_VIEW_DEGREES=0.3,0.5 adds
     // screenshots `noon-d03.png`, `noon-d05.png` made with the page's `?adapt=` test hook.
-    let mut pages = vec![("tank-1920x1080.png".to_string(), String::new(), LEAST_AT_NOON)];
+    let mut pages = vec![("tank-1920x1080.png".to_string(), String::new(), LEAST_AT_NOON, DEFAULT_VIEWPORT)];
+    for viewport in VIEWPORTS {
+        let name = viewport.replace('@', "-at-");
+        pages.push((format!("tank-{name}.png"), String::new(), LEAST_AT_NOON, viewport));
+    }
     for d in std::env::var("REEF_VIEW_DEGREES").unwrap_or_default().split(',').filter(|d| !d.is_empty()) {
         let tenths = (d.trim().parse::<f64>().expect("a degree is a number") * 10.0).round() as u32;
-        pages.push((format!("noon-d{tenths:02}.png"), format!("?adapt={}", d.trim()), 0.0));
+        pages.push((format!("noon-d{tenths:02}.png"), format!("?adapt={}", d.trim()), 0.0, DEFAULT_VIEWPORT));
     }
     let lit = run_in_browser(noon, &out, &pages, &scene).await[0];
-    let dark = run_in_browser(night, &out, &[("tank-night.png".to_string(), String::new(), 0.0)], &scene).await[0];
+    let at_night = [("tank-night.png".to_string(), String::new(), 0.0, DEFAULT_VIEWPORT)];
+    let dark = run_in_browser(night, &out, &at_night, &scene).await[0];
     eprintln!("mean brightness: noon {lit:.2}, 02:00 {dark:.2}");
     assert!(dark < lit / 5.0, "night {dark} is not below a fifth of noon {lit}");
 }
 
-/// The least mean brightness (0 to 255) of the canvas at the tank's noon (it measures 34.4 with
-/// the display constants of 2026-12-04: back pane 0.03, adaptation 0.5, exposure 2.2).
+/// The least mean brightness (0 to 255) of the tank as shown at the tank's noon. The whole
+/// tank measures 34.4 with the display constants of 2026-12-04 (back pane 0.03, adaptation
+/// 0.5, exposure 2.2); a window that shows only a part of the tank's length measures that part.
 const LEAST_AT_NOON: f64 = 30.0;
+
+/// The window the page is otherwise shown in: CSS pixels at a device pixel ratio.
+const DEFAULT_VIEWPORT: &str = "1920x1080@2";
+
+/// The other windows: a small and a common laptop (the second with height left over for the
+/// lamp and the cabinet), a phone held upright, an ultrawide screen (wider than the tank) and
+/// a 4K screen.
+const VIEWPORTS: [&str; 5] = ["1280x720@1", "1366x768@1", "390x844@3", "3440x1440@1", "3840x2160@1"];
+
+/// One showing of the page: screenshot name, query, least mean brightness, viewport.
+type Page = (String, String, f64, &'static str);
 
 /// Serves `world`, lets the server run its first six steps (one light step: the light field is
 /// recomputed for the world's own time of day, and the frame of step 6 compares and resends the
 /// light), then runs `browser.mjs` on the page once per entry of `pages` (screenshot name,
-/// query, least mean brightness); returns the mean brightness measured on each.
-async fn run_in_browser(world: World, out: &Path, pages: &[(String, String, f64)], scene: &str) -> Vec<f64> {
+/// query, least mean brightness, viewport); returns the mean brightness measured on each.
+async fn run_in_browser(world: World, out: &Path, pages: &[Page], scene: &str) -> Vec<f64> {
     let server = start_for_test(world, TestOptions::default()).await;
     server.clock.advance(60);
     let deadline = Instant::now() + Duration::from_secs(120);
@@ -101,7 +119,9 @@ async fn run_in_browser(world: World, out: &Path, pages: &[(String, String, f64)
     }
     let script: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR")).join("client-tests/browser.mjs");
     let mut means = Vec::new();
-    for (name, query, least) in pages {
+    for (name, query, least, viewport) in pages {
+        // the page asks one question (the lamp's channels); the limit's clock stands still in tests
+        server.question_clock.advance(Duration::from_secs(2));
         let args = [
             script.display().to_string(),
             format!("http://{}/{query}", server.addr),
@@ -109,6 +129,7 @@ async fn run_in_browser(world: World, out: &Path, pages: &[(String, String, f64)
             name.clone(),
             scene.to_string(),
             least.to_string(),
+            viewport.to_string(),
         ];
         let run = tokio::task::spawn_blocking(move || Command::new("node").args(&args).output()).await.unwrap();
         let output = run.expect("node runs");

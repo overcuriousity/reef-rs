@@ -214,3 +214,38 @@ export class Scene {
     }
   }
 }
+
+// The lamp above the tank, one colour per channel.
+//
+// A channel's light at the water surface, in the units of a light byte (255 = the full lamp's
+// flux in that band, hello's `band_full_umol`), written per band into `out`: `level` (0 to 1,
+// a frame's `lamp`) times the channel's own flux in the band (`max_umol × spectrum[b]`, as
+// `/api/equipment` gives them) over the full lamp's. All channels at level 1 add up to 255 in
+// every band. A band the full lamp has no light in gets 0.
+export function channelLight(channel, level, bandFullUmol, out) {
+  for (let b = 0; b < out.length; b++) {
+    const full = bandFullUmol[b];
+    out[b] = full > 0 ? (255 * level * channel.max_umol * channel.spectrum[b]) / full : 0;
+  }
+}
+
+// Reflectance 1 in each of the 16 bands: a perfect white.
+const WHITE = new Float64Array(16).fill(1);
+
+// The screen colour of each lamp channel at its current level: R, G, B per channel, in the
+// order of `channels`. Each is what `converter` (the scene's own, so the same adaptation and
+// exposure as the tank) gives a perfect white (reflectance 1 in every band) under that
+// channel's light alone: the lamp is shown as bright as its light on white, no brighter, and
+// is black when the channel is off. Null when `levels` do not fit `channels`.
+export function lampColours(converter, channels, levels, bandFullUmol) {
+  if (!levels || levels.length !== channels.length) return null;
+  const out = new Uint8ClampedArray(3 * channels.length);
+  const spectrum = new Float64Array(bandFullUmol.length);
+  const rgb = new Uint8ClampedArray(4);
+  for (let c = 0; c < channels.length; c++) {
+    channelLight(channels[c], levels[c], bandFullUmol, spectrum);
+    converter.toRgb(spectrum, WHITE, rgb, 0);
+    out.set(rgb.subarray(0, 3), 3 * c);
+  }
+  return out;
+}

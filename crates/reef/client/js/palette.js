@@ -120,3 +120,10 @@ export const ADAPTATION_GAIN_CAP = 8;
 // (scene.js): a dark sand cell takes the mean of the sources of the columns within this many
 // columns either side. Source: display choice: softens the column-by-column fill.
 export const BED_FILL_HALF_WIDTH = 8;
+
+// The cabinet's front below the tank: sRGB bytes R, G, B (0 to 255), a flat, almost black
+// neutral grey. With the room's black, the only colour on the page that is not computed from
+// the simulation's light: no lamp of the simulation lights the cabinet. Dark enough to stay
+// below the tank's own picture at night, light enough to be told from the room on a good
+// screen. Source: display choice.
+export const CABINET_FRONT = [12, 12, 13];

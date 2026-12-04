@@ -105,7 +105,13 @@ test("a_reconnect_to_the_same_tank_keeps_the_pictures", () => {
 });
 
 test("another_lamp_or_light_parameters_drop_the_pictures", () => {
-  for (const change of [{ band_full_umol: new Array(16).fill(11) }, { scatter: 0.2 }, { scatter_reach: 4 }]) {
+  const changes = [
+    { band_full_umol: new Array(16).fill(11) },
+    { band_centres_nm: Array.from({ length: 16 }, (_, b) => 395 + 20 * b) },
+    { scatter: 0.2 },
+    { scatter_reach: 4 },
+  ];
+  for (const change of changes) {
     const tank = new Tank();
     tank.onText(hello());
     tank.onText(frame(1));

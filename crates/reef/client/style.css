@@ -1,4 +1,4 @@
-/* The page: the tank on black, nothing else. */
+/* The page: one canvas over the whole window (the room, the lamp, the tank, the cabinet). */
 html,
 body {
   margin: 0;
@@ -7,10 +7,25 @@ body {
   background: #000;
 }
 
+/* view.js sizes it to the window in whole device pixels */
 #tank {
-  position: absolute;
+  position: fixed;
+  left: 0;
+  top: 0;
   display: block;
   image-rendering: pixelated;
+  /* a finger on the tank pans it (view.js); the browser does not scroll or zoom */
+  touch-action: none;
+  user-select: none;
+}
+
+/* a tank longer than the screen can be dragged along */
+#tank.pannable {
+  cursor: grab;
+}
+
+#tank.pannable.dragging {
+  cursor: grabbing;
 }
 
 /* the last picture while the stream is not live */
@@ -27,6 +42,8 @@ body {
   text-align: center;
   font: 14px ui-monospace, monospace;
   color: #999;
+  /* drags on the tank pass through it */
+  pointer-events: none;
 }
 
 #status:empty {

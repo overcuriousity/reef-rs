@@ -168,3 +168,21 @@ test("after_a_reconnect_it_is_live_only_with_a_fresh_frame_and_pictures", async 
   ws.onmessage({ data: picture(LIGHT, 9, new Uint8Array(64).fill(50)) });
   await until(() => lastStatus() === "live");
 });
+
+test("pictures_before_the_frame_do_not_make_it_live", async () => {
+  const h = harness();
+  const settle = () => new Promise((r) => setTimeout(r, 20));
+  const ws = h.last();
+  ws.onmessage({ data: hello() });
+  ws.onmessage({ data: picture(FILMS, 3, new Uint8Array(32).fill(200)) });
+  ws.onmessage({ data: picture(LIGHT, 3, new Uint8Array(64).fill(90)) });
+  await until(() => h.tank.films !== null && h.tank.light !== null);
+  await settle();
+  // both pictures are held, but no frame has come: nothing to draw from, not live
+  assert.equal(h.tank.ready, false);
+  assert.deepEqual(h.statuses.map(([s]) => s), ["connecting"]);
+  ws.onmessage({ data: JSON.stringify({ t: "frame", step: 3, films: false, light: false }) });
+  await until(() => h.statuses.some(([s]) => s === "live"));
+  assert.equal(h.tank.ready, true);
+  assert.deepEqual(h.errors, []);
+});

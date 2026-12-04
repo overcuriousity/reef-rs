@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { Scene } from "../client/js/scene.js";
+import { Scene, channelLight, lampColours } from "../client/js/scene.js";
 import { makeConverter, srgbByte } from "../client/js/colour.js";
 import { REFLECTANCE, GRAIN } from "../client/js/palette.js";
 
@@ -289,4 +289,52 @@ test("updating_leaves_the_pictures_as_they_were", () => {
   s.update(light, films);
   assert.deepEqual(light, lightBefore);
   assert.deepEqual(films, filmsBefore);
+});
+
+// two channels: one of only two bands (450 and 470 nm), one flat over all 16
+const LAMP = [
+  { name: "blue", spectrum: [0, 0, 0, 0.5, 0.5, ...new Array(11).fill(0)], max_umol: 40 },
+  { name: "white", spectrum: new Array(16).fill(1 / 16), max_umol: 160 },
+];
+const LAMP_FULL = BAND_NM.map((_, b) => LAMP[0].spectrum[b] * 40 + LAMP[1].spectrum[b] * 160);
+
+test("a_channels_light_is_its_share_of_the_full_lamp", () => {
+  const out = new Float64Array(B);
+  channelLight(LAMP[0], 1, LAMP_FULL, out);
+  // 20 of the 30 µmol in each of its two bands
+  assert.ok(Math.abs(out[3] - (255 * 20) / 30) < 1e-9);
+  assert.ok(Math.abs(out[4] - (255 * 20) / 30) < 1e-9);
+  assert.equal(out[2], 0);
+  const white = new Float64Array(B);
+  channelLight(LAMP[1], 1, LAMP_FULL, white);
+  // at full level the channels together are the full lamp: 255 in every band
+  for (let b = 0; b < B; b++) assert.ok(Math.abs(out[b] + white[b] - 255) < 1e-9, `band ${b}`);
+  channelLight(LAMP[1], 0.25, LAMP_FULL, out);
+  for (let b = 0; b < B; b++) assert.ok(Math.abs(out[b] - white[b] / 4) < 1e-9);
+  // a band the full lamp has no light in
+  channelLight({ spectrum: new Array(16).fill(0), max_umol: 5 }, 1, new Array(16).fill(0), out);
+  assert.deepEqual([...out], new Array(16).fill(0));
+});
+
+test("the_lamps_segments_are_coloured_by_the_converter_and_darken_with_the_level", () => {
+  const converter = makeConverter(BAND_NM, LAMP_FULL);
+  const full = lampColours(converter, LAMP, [1, 1], LAMP_FULL);
+  assert.equal(full.length, 6);
+  // the same colour the converter gives a perfect white under that channel's light alone
+  const spectrum = new Float64Array(B);
+  const want = new Uint8ClampedArray(4);
+  for (let c = 0; c < 2; c++) {
+    channelLight(LAMP[c], 1, LAMP_FULL, spectrum);
+    converter.toRgb(spectrum, new Float64Array(B).fill(1), want, 0);
+    assert.deepEqual([...full.subarray(3 * c, 3 * c + 3)], [...want.subarray(0, 3)]);
+  }
+  // blue light: more blue than green
+  assert.ok(full[2] > full[1], `${[...full]}`);
+  const dim = lampColours(converter, LAMP, [0.1, 0.1], LAMP_FULL);
+  for (let i = 0; i < 6; i++) assert.ok(dim[i] <= full[i]);
+  assert.ok(dim[5] < full[5]);
+  // night: black
+  assert.deepEqual([...lampColours(converter, LAMP, [0, 0], LAMP_FULL)], [0, 0, 0, 0, 0, 0]);
+  // levels that do not fit the lamp: no lamp is drawn
+  assert.equal(lampColours(converter, LAMP, [1], LAMP_FULL), null);
 });

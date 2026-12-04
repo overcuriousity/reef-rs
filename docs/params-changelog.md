@@ -255,3 +255,14 @@ They are not simulation parameters; changes to them are listed here all the same
   converter, and independently in `the_reef_lamp_at_half_adaptation_gives_these_colours`).
   Without the scatter share, adaptation and the new exposure (the plain reflectance, exposure
   1, no adaptation) it is 12,4,48. No simulation outcome is involved.
+- 2026-12-04: the cabinet and the lamp around the tank (the view now fills any screen).
+  - New `CABINET_FRONT` = 12, 12, 13 (sRGB bytes R, G, B, 0 to 255): the flat front of the
+    cabinet drawn below the tank where the screen is higher than the tank at its whole-number
+    scale. Source: display choice. With the room's black it is the only colour on the page
+    that the simulation's light does not give.
+  - The lamp drawn above the tank has no constant of its own: each channel's segment is what
+    the tank's own converter (same adaptation and exposure) gives a perfect white
+    (reflectance 1) under that channel's light alone at its current level, the channel's
+    light being its flux per band (`max_umol × spectrum`, from `/api/equipment`) over
+    `band_full_umol`. It is black when the channel is off.
+  - No simulation outcome is involved.
