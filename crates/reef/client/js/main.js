@@ -16,9 +16,11 @@
 // can be compared. Nothing else reads the query.
 
 import { Api } from "./api.js";
+import { Inspector } from "./inspector.js";
+import { Lens } from "./lens.js";
 import { Menu } from "./menu.js";
 import { PROTOCOL, Tank, PerTank } from "./protocol.js";
-import { Readouts, showQuick } from "./readouts.js";
+import { Readouts, showQuick, groupName } from "./readouts.js";
 import { Scene, lampColours, lampChannelsOf, lampRetryS } from "./scene.js";
 import { connect } from "./stream.js";
 import { View } from "./view.js";
@@ -32,9 +34,28 @@ const tank = new Tank();
 // relative to this page, like the stream
 const api = new Api(location.href);
 const readouts = new Readouts(document.getElementById("readouts"), api);
+const inspector = new Inspector(document.getElementById("inspector"), api, () => tank.frame);
+const lens = new Lens({
+  canvas,
+  view,
+  api,
+  glass: document.getElementById("lens-glass"),
+  legend: document.getElementById("lens-legend"),
+  // a strain's group, from the newest frame
+  groupOf(id) {
+    const s = tank.frame && (tank.frame.strains || []).find((row) => row.id === id);
+    return s ? groupName(s.abilities) : "";
+  },
+  // a click in lens mode: the cell's densest strain, or the cell's own sheet
+  onPick({ x, y, strain }) {
+    if (strain !== null) inspector.showStrain(strain);
+    else inspector.showCell(x, y);
+  },
+});
 new Menu(document, document.getElementById("menu"), {
   onToggle(name, open) {
     if (name === "readouts") readouts.setOpen(open);
+    if (name === "lens") lens.setOn(open);
   },
 });
 // the quick readings lie on the top left corner of what is shown of the tank
@@ -139,6 +160,7 @@ connect(streamUrl(), tank, {
       view.setScene(shown.scene);
       clearTimeout(lampTimer);
       readouts.reset();
+      inspector.close();
     }
     // (asks only when live, not known, not being asked and not waiting after a failure)
     askForLamp();

@@ -136,6 +136,18 @@ export class View {
     };
   }
 
+  // The tank's cell under a point of the window (CSS pixels): `{ x, y, tankW }` in cells, or
+  // null outside the tank.
+  cellAt(clientX, clientY) {
+    if (!this.layout) return null;
+    const { scale, tankLeft, tankTop, viewW } = this.layout;
+    const ax = Math.floor((clientX * this.dpr - tankLeft) / scale);
+    const ay = Math.floor((clientY * this.dpr - tankTop) / scale);
+    if (ax < 0 || ax >= viewW || ay < 0 || ay >= this.scene.height) return null;
+    // a cell is 2 × 2 art pixels
+    return { x: Math.floor((ax + this.pan.offset) / 2), y: Math.floor(ay / 2), tankW: this.scene.width / 2 };
+  }
+
   // One animation frame at `ms` (milliseconds, as requestAnimationFrame gives them): the
   // drift moves on, and the canvas is painted if anything on it changed.
   tick(ms) {

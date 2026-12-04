@@ -118,11 +118,18 @@ async fn run_in_browser(world: World, out: &Path, pages: &[Page], scene: &str) -
         assert!(Instant::now() < deadline, "the server did not run six steps");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    // the limit on questions counts by a clock that stands still in tests: here it runs with
+    // real time, as the page's own budget does
+    let questions = server.question_clock.clone();
+    let ticking = tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            questions.advance(Duration::from_millis(100));
+        }
+    });
     let script: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR")).join("client-tests/browser.mjs");
     let mut means = Vec::new();
     for (name, query, least, viewport) in pages {
-        // the page asks one question (the lamp's channels); the limit's clock stands still in tests
-        server.question_clock.advance(Duration::from_secs(2));
         let args = [
             script.display().to_string(),
             format!("http://{}/{query}", server.addr),
@@ -143,6 +150,7 @@ async fn run_in_browser(world: World, out: &Path, pages: &[Page], scene: &str) -
                 .unwrap_or_else(|| panic!("no mean brightness in:\n{text}")),
         );
     }
+    ticking.abort();
     server.shutdown().await;
     means
 }

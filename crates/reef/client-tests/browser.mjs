@@ -26,6 +26,9 @@
 //   pointer moved, the hover text with a pH between 7 and 9 and letting the pointer through;
 // - the readouts panel, opened with the keyboard, shows a pH between 7 and 9 and a chart of 7
 //   days with at least one point (screenshot `readouts-<name>`), and Escape closes it;
+// - the lens, chosen from the menu and held over the sand, fills and lists at least one strain
+//   (screenshot `lens-<name>`); a click opens the inspector with a line of descent and the
+//   network drawn with one node per input (screenshot `inspector-<name>`);
 // - no request went to another host; the console has no errors (and not the page's warning
 //   that the lamp's channels could not be read).
 // Prints `mean_brightness=X` and saves a screenshot of the window in <outdir>, taken before
@@ -180,6 +183,11 @@ try {
   await settle();
   const opacities = () =>
     page.evaluate(() => ["menu", "hover"].map((id) => getComputedStyle(document.getElementById(id)).opacity));
+  // (the browser may send a pointer move of its own when the page is laid out: left alone,
+  // the menu is gone a few seconds later at the latest)
+  await page.waitForFunction(
+    () => ["menu", "hover"].every((id) => getComputedStyle(document.getElementById(id)).opacity === "0"), null,
+    { timeout: 6000 }).catch(() => {});
   check((await opacities()).join() === "0,0", `at rest the menu and the hover text have opacity ${await opacities()}`);
   // the drift stands still while the page is measured: a touch of the tank pauses it
   const middle = { x: VIEWPORT.width / 2, y: VIEWPORT.height / 2 };
@@ -271,6 +279,30 @@ try {
   await page.screenshot({ path: join(outdir, `readouts-${name}`) });
   await page.keyboard.press("Escape");
   check(await page.evaluate(() => document.getElementById("readouts").hidden), "Escape did not close the readouts");
+
+  // the lens over the sand bed, a few art pixels above the tank's floor
+  await page.mouse.move(middle.x + 3, middle.y + 3);
+  await page.click('#menu button[data-panel="lens"]');
+  const sand = { x: Math.round(VIEWPORT.width / 3), y: (m.tankTop + (sceneH - 12) * m.scale) / DPR };
+  await page.mouse.move(sand.x, sand.y, { steps: 3 });
+  const lensFilled = await page.waitForFunction(() => Number(document.getElementById("lens-glass").dataset.filled) > 0 &&
+    document.querySelectorAll("#lens-legend button[data-strain]").length > 0, null, { timeout: 8000 }).catch(() => null);
+  check(lensFilled !== null, "the lens did not fill with strains over the sand");
+  await page.screenshot({ path: join(outdir, `lens-${name}`) });
+  // (the cell under the pointer may be empty: the legend's first strain is opened instead)
+  await page.click("#lens-legend button[data-strain]");
+  const inspected = await page.waitForFunction(() => {
+    const root = document.getElementById("inspector");
+    const inputs = root.querySelectorAll('.network circle[data-layer="in"]').length;
+    return !root.hidden && root.querySelectorAll('[data-i="descent"] li').length >= 1 &&
+      inputs > 0 && inputs === root.querySelectorAll(".numbers")[0].children.length;
+  }, null, { timeout: 8000 }).catch(() => null);
+  check(inspected !== null, "the inspector did not show a strain's descent and network");
+  await page.screenshot({ path: join(outdir, `inspector-${name}`) });
+  // Escape closes the inspector and the lens
+  await page.keyboard.press("Escape");
+  check(await page.evaluate(() => document.getElementById("inspector").hidden && document.getElementById("lens").hidden),
+    "Escape did not close the inspector and the lens");
 
   const maxPan = sceneW - m.viewW;
   if (maxPan < MIN_DRIFT_ART_PX) check(m.pan === Math.floor(maxPan / 2), `the view stands at ${m.pan} of ${maxPan}`);

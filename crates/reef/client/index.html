@@ -41,6 +41,17 @@
 <h3>Events</h3>
 <ol data-r="events" class="events"></ol>
 </section>
+<section id="lens" class="panel" aria-label="Lens" hidden>
+<h2>Lens</h2>
+<p class="note">Move the pointer over rock or sand: each cell takes the colour of the strain densest in it. Click a cell or a strain for more.</p>
+<ul id="lens-legend" class="legend"></ul>
+</section>
+<canvas id="lens-glass" hidden></canvas>
+<section id="inspector" class="panel left" aria-label="Inspector" hidden>
+<h2><span data-i="title"></span> <button type="button" data-i="close">Close</button></h2>
+<p data-i="note" class="note"></p>
+<div data-i="body"></div>
+</section>
 <p id="status">connecting...</p>
 <script type="module" src="js/main.js"></script>
 </body>

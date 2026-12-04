@@ -1,0 +1,244 @@
+// The lens: who lives where, looked at closely. A round window of LENS_CELLS cells follows
+// the pointer over the tank, drawn magnified beside it: each sand cell and rock surface in
+// the colour of its densest strain. It reads the server's answer to `api/lens` (the
+// simulation's own strains per cell), never the tank's picture.
+//
+// The first part is pure. `Lens` is the page's: it asks for its region when the pointer has
+// rested REST_MS, and again every AGAIN_MS while it rests, through the page's Api.
+// A click on the tank (not a drag) picks the cell under the pointer, the lens's centre.
+
+export const LENS_CELLS = 24;
+// how many times larger than on the tank a cell is drawn in the lens
+export const LENS_MAGNIFIED = 4;
+const REST_MS = 150;
+const AGAIN_MS = 1000;
+// the tank's height in cells (the wire's fixed height)
+const TANK_H_CELLS = 180;
+
+// A sand cell or rock surface where nothing lives. A display choice.
+export const EMPTY_GREY = [38, 38, 38];
+
+// The carbon in a cell, mol C, drawn at the least and at full brightness; between them the
+// brightness goes by the logarithm. A display choice (a film of the young reference tank
+// holds about 1e-6 mol C per cell).
+const DIM_MOL_C = 1e-9;
+const FULL_MOL_C = 1e-4;
+const LEAST_BRIGHTNESS = 0.35;
+
+// A strain's colour, R, G, B: the hue from its id by the golden angle, so that a strain keeps
+// its colour for life and across reloads and ids close together lie far apart; three
+// lightnesses in turn tell apart the hues that come close.
+export function strainColour(id) {
+  const hue = ((id * 137.50776405) % 360) / 60;
+  const light = [0.5, 0.66, 0.38][id % 3];
+  const chroma = (1 - Math.abs(2 * light - 1)) * 0.75;
+  const x = chroma * (1 - Math.abs((hue % 2) - 1));
+  const [r, g, b] = [[chroma, x, 0], [x, chroma, 0], [0, chroma, x], [0, x, chroma], [x, 0, chroma], [chroma, 0, x]][
+    Math.floor(hue) % 6];
+  const m = light - chroma / 2;
+  return [r, g, b].map((v) => Math.round((v + m) * 255));
+}
+
+// The region of the lens around a cell: LENS_CELLS × LENS_CELLS cells centred on it, clipped
+// to the tank.
+export function regionFor(cellX, cellY, tankW, tankH = TANK_H_CELLS) {
+  const half = LENS_CELLS / 2;
+  const x = Math.max(0, cellX - half);
+  const y = Math.max(0, cellY - half);
+  return { x, y, w: Math.min(tankW, cellX + half) - x, h: Math.min(tankH, cellY + half) - y };
+}
+
+// The answer of `api/lens` as a picture, R, G, B, A per cell, row-major: water transparent,
+// a cell where nothing lives EMPTY_GREY, any other the colour of its densest strain, brighter
+// with the logarithm of that strain's carbon there.
+export function paintRegion(answer, out) {
+  const cells = answer.cells;
+  const span = Math.log(FULL_MOL_C / DIM_MOL_C);
+  for (let i = 0; i < cells.length; i++) {
+    const cell = cells[i];
+    let rgb = EMPTY_GREY;
+    let alpha = 255;
+    if (cell === null) {
+      rgb = [0, 0, 0];
+      alpha = 0;
+    } else if (cell.length > 0) {
+      const [id, molC] = cell[0];
+      const t = Math.min(1, Math.max(0, Math.log(molC / DIM_MOL_C) / span));
+      const brightness = LEAST_BRIGHTNESS + (1 - LEAST_BRIGHTNESS) * t;
+      rgb = strainColour(id).map((v) => Math.round(v * brightness));
+    }
+    out[4 * i] = rgb[0];
+    out[4 * i + 1] = rgb[1];
+    out[4 * i + 2] = rgb[2];
+    out[4 * i + 3] = alpha;
+  }
+}
+
+// The strains an answer names, `{ id, molC }` with their carbon in the cells of the region
+// (of each cell's three densest), most first.
+export function strainsInView(answer) {
+  const sum = new Map();
+  for (const cell of answer.cells || []) {
+    for (const [id, molC] of cell || []) sum.set(id, (sum.get(id) || 0) + molC);
+  }
+  return [...sum].map(([id, molC]) => ({ id, molC })).sort((a, b) => b.molC - a.molC || a.id - b.id);
+}
+
+// ---- the page's part ----
+
+// `options`: `canvas` (the tank's), `view` (view.js: `cellAt`, `layout`, `dpr`), `api`, `glass`
+// (the lens's own canvas), `legend` (a list element), `groupOf(id)` (the name of a strain's
+// group from the newest frame, or ""), `onPick({ x, y, strain })` (a click: the cell and its
+// densest strain's id, null when nothing lives there or it is water... see `kind`).
+export class Lens {
+  constructor(options) {
+    Object.assign(this, options);
+    this.on = false;
+    this.doc = this.canvas.ownerDocument;
+    this.ctx = this.glass.getContext("2d");
+    this.small = this.doc.createElement("canvas");
+    // the pointer's place (client pixels) and cell, the last answer
+    this.pointer = null;
+    this.cell = null;
+    this.answer = null;
+    this.restTimer = null;
+    this.asking = false;
+    this.down = null;
+    this.canvas.addEventListener("pointermove", (e) => this.moved(e));
+    this.canvas.addEventListener("pointerleave", () => this.away());
+    this.canvas.addEventListener("pointerdown", (e) => (this.down = [e.clientX, e.clientY]));
+    this.canvas.addEventListener("click", (e) => this.clicked(e));
+    this.legend.addEventListener("click", (e) => {
+      const item = e.target.closest("[data-strain]");
+      if (item) this.onPick({ strain: Number(item.dataset.strain) });
+    });
+  }
+
+  setOn(on) {
+    this.on = on;
+    if (!on) this.away();
+  }
+
+  away() {
+    clearTimeout(this.restTimer);
+    this.pointer = null;
+    this.cell = null;
+    this.glass.hidden = true;
+  }
+
+  moved(e) {
+    if (!this.on) return;
+    this.pointer = [e.clientX, e.clientY];
+    const cell = this.view.cellAt(e.clientX, e.clientY);
+    if (!cell) return this.away();
+    const same = this.cell && this.cell.x === cell.x && this.cell.y === cell.y;
+    this.cell = cell;
+    this.place();
+    if (same) return;
+    clearTimeout(this.restTimer);
+    this.restTimer = setTimeout(() => this.ask(), REST_MS);
+  }
+
+  async ask() {
+    const cell = this.cell;
+    if (!this.on || !cell || this.asking) return;
+    this.asking = true;
+    const r = regionFor(cell.x, cell.y, cell.tankW);
+    let answer = null;
+    try {
+      answer = await this.api.get(`api/lens?x=${r.x}&y=${r.y}&w=${r.w}&h=${r.h}`);
+    } catch (err) {
+      this.legend.replaceChildren(Object.assign(this.doc.createElement("li"), {
+        textContent: `the lens could not be filled: ${err.message}`,
+      }));
+    }
+    this.asking = false;
+    if (!this.on || !this.cell) return;
+    if (answer && this.cell === cell) {
+      this.answer = { ...answer, centre: cell };
+      this.draw();
+    }
+    // once a second while the pointer rests; at once (after the rest) when it has moved on
+    clearTimeout(this.restTimer);
+    this.restTimer = setTimeout(() => this.ask(), this.cell === cell ? AGAIN_MS : REST_MS);
+  }
+
+  // The glass beside the pointer, each cell LENS_MAGNIFIED times as large as on the tank, in
+  // whole device pixels.
+  place() {
+    const perCell = 2 * this.view.layout.scale * LENS_MAGNIFIED;
+    const size = LENS_CELLS * perCell;
+    const css = size / this.view.dpr;
+    if (this.glass.width !== size) {
+      this.glass.width = size;
+      this.glass.height = size;
+      this.glass.style.width = `${css}px`;
+      this.glass.style.height = `${css}px`;
+      this.answer = null;
+    }
+    const [px, py] = this.pointer;
+    const gap = 16;
+    const left = px + gap + css <= window.innerWidth ? px + gap : px - gap - css;
+    const top = Math.min(Math.max(0, py - css / 2), Math.max(0, window.innerHeight - css));
+    this.glass.style.left = `${Math.max(0, left)}px`;
+    this.glass.style.top = `${top}px`;
+    this.glass.hidden = false;
+  }
+
+  draw() {
+    const a = this.answer;
+    if (!a || this.glass.hidden) return;
+    const perCell = this.glass.width / LENS_CELLS;
+    this.small.width = a.w;
+    this.small.height = a.h;
+    const image = new ImageData(a.w, a.h);
+    paintRegion(a, image.data);
+    this.small.getContext("2d").putImageData(image, 0, 0);
+    const ctx = this.ctx;
+    ctx.clearRect(0, 0, this.glass.width, this.glass.height);
+    ctx.imageSmoothingEnabled = false;
+    // the region as clipped lies where its cells are around the centre
+    const half = LENS_CELLS / 2;
+    const ox = (a.x - (a.centre.x - half)) * perCell;
+    const oy = (a.y - (a.centre.y - half)) * perCell;
+    ctx.drawImage(this.small, 0, 0, a.w, a.h, ox, oy, a.w * perCell, a.h * perCell);
+    // the cell a click picks
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = Math.max(1, Math.round(perCell / 8));
+    ctx.strokeRect(half * perCell, half * perCell, perCell, perCell);
+    this.glass.dataset.filled = String(a.cells.filter((c) => c !== null && c.length > 0).length);
+
+    const items = strainsInView(a).map((s) => {
+      const li = this.doc.createElement("li");
+      const button = this.doc.createElement("button");
+      button.type = "button";
+      button.dataset.strain = String(s.id);
+      const swatch = this.doc.createElement("span");
+      swatch.className = "swatch";
+      swatch.style.background = `rgb(${strainColour(s.id).join(",")})`;
+      const group = this.groupOf(s.id);
+      button.append(swatch, ` strain ${s.id}${group ? `: ${group}` : ""}`);
+      li.append(button);
+      return li;
+    });
+    if (items.length === 0) {
+      items.push(Object.assign(this.doc.createElement("li"), { textContent: "nothing lives in view", className: "none" }));
+    }
+    this.legend.replaceChildren(...items);
+  }
+
+  clicked(e) {
+    if (!this.on || !this.down) return;
+    // a drag pans the tank; only a click picks
+    if (Math.hypot(e.clientX - this.down[0], e.clientY - this.down[1]) > 4) return;
+    const cell = this.view.cellAt(e.clientX, e.clientY);
+    if (!cell) return;
+    let strain = null;
+    const a = this.answer;
+    if (a && cell.x >= a.x && cell.x < a.x + a.w && cell.y >= a.y && cell.y < a.y + a.h) {
+      const here = a.cells[(cell.y - a.y) * a.w + (cell.x - a.x)];
+      if (here && here.length > 0) strain = here[0][0];
+    }
+    this.onPick({ x: cell.x, y: cell.y, strain });
+  }
+}
