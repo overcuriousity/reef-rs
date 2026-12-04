@@ -150,3 +150,163 @@ fn bench_reports_step_times() {
     assert_eq!(std::fs::read(dir.join("a.reef")).unwrap(), before, "bench never changes the file");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+// ---- reef serve ----
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::process::{Child, ChildStdout, Stdio};
+
+/// A running `reef serve`; killed when dropped, so that a failing test leaves nothing behind.
+struct Server {
+    child: Child,
+    lines: BufReader<ChildStdout>,
+}
+
+impl Server {
+    fn start(dir: &Path, args: &[&str]) -> Server {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_reef"))
+            .current_dir(dir)
+            .arg("serve")
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("the program starts");
+        let lines = BufReader::new(child.stdout.take().unwrap());
+        Server { child, lines }
+    }
+
+    fn listening_line(&mut self) -> String {
+        let mut line = String::new();
+        self.lines.read_line(&mut line).expect("the server prints its line");
+        line.trim_end().to_string()
+    }
+
+    fn sigterm(&self) {
+        let status = Command::new("kill").args(["-TERM", &self.child.id().to_string()]).status().unwrap();
+        assert!(status.success());
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// `(address, step)` from `listening on http://ADDR, tank day D, step N, controls on|off`.
+fn parse_listening(line: &str) -> (String, u64) {
+    let rest = line.strip_prefix("listening on http://").unwrap_or_else(|| panic!("not the listening line: {line}"));
+    let (addr, rest) = rest.split_once(", tank day ").unwrap();
+    let step = rest.split_once(", step ").unwrap().1.split_once(',').unwrap().0;
+    (addr.to_string(), step.parse().unwrap())
+}
+
+/// The status line and body of a plain GET.
+fn get(addr: &str, path: &str) -> (String, String) {
+    let mut conn = std::net::TcpStream::connect(addr).unwrap();
+    conn.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+    write!(conn, "GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n").unwrap();
+    let mut text = String::new();
+    conn.read_to_string(&mut text).unwrap();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap();
+    (head.lines().next().unwrap().to_string(), body.to_string())
+}
+
+#[test]
+fn serve_without_a_tank_explains_what_to_do() {
+    let dir = temp_dir("serve-no-tank");
+    let o = reef(&dir, &["serve", "--data", "data", "--listen", "127.0.0.1:0"]);
+    assert_eq!(o.status.code(), Some(1));
+    let text = stderr(&o);
+    assert!(text.contains("--world") && text.contains("--data"), "{text}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn serve_refuses_to_overwrite_a_tank() {
+    let dir = temp_dir("serve-overwrite");
+    small_world(&dir);
+    let mut server = Server::start(&dir, &["--data", "data", "--world", "a.reef", "--listen", "127.0.0.1:0"]);
+    parse_listening(&server.listening_line());
+    server.sigterm();
+    assert!(server.child.wait().unwrap().success());
+    let before = std::fs::read(dir.join("data/world.reef")).unwrap();
+    let o = reef(&dir, &["serve", "--data", "data", "--world", "a.reef", "--listen", "127.0.0.1:0"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("already holds a tank"), "{}", stderr(&o));
+    assert_eq!(std::fs::read(dir.join("data/world.reef")).unwrap(), before);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn serve_starts_answers_and_saves_on_sigterm() {
+    let dir = temp_dir("serve-run");
+    small_world(&dir);
+    let mut server = Server::start(&dir, &["--data", "data", "--world", "a.reef", "--listen", "127.0.0.1:0"]);
+    let line = server.listening_line();
+    assert!(line.ends_with("controls off"), "{line}");
+    let (addr, start_step) = parse_listening(&line);
+    assert!(!addr.ends_with(":0"), "the real port is printed: {line}");
+    let (status, body) = get(&addr, "/api/state");
+    assert!(status.contains("200"), "{status}");
+    assert!(body.contains('{'), "{body}");
+    let (status, page) = get(&addr, "/");
+    assert!(status.contains("200"), "{status}");
+    assert!(page.to_lowercase().contains("<html"), "{page}");
+    server.sigterm();
+    let status = server.child.wait().unwrap();
+    assert_eq!(status.code(), Some(0));
+    let saved = reef_core::load(&dir.join("data/world.reef")).expect("the saved world loads");
+    assert!(saved.step >= start_step, "saved step {} before the start {start_step}", saved.step);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn serve_with_a_short_key_file_refuses_to_start() {
+    let dir = temp_dir("serve-short-key");
+    small_world(&dir);
+    std::fs::write(dir.join("key"), "tooshort\n").unwrap();
+    let o = reef(
+        &dir,
+        &["serve", "--data", "data", "--world", "a.reef", "--listen", "127.0.0.1:0", "--key-file", "key"],
+    );
+    assert_eq!(o.status.code(), Some(1));
+    let text = stderr(&o);
+    assert!(text.contains("24"), "{text}");
+    assert!(!text.contains("tooshort"), "the key is never printed: {text}");
+    assert!(!dir.join("data").exists(), "nothing is made when the start is refused");
+    let o = reef(&dir, &["serve", "--data", "data", "--world", "a.reef", "--key-file", "missing"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("missing"), "{}", stderr(&o));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn serve_on_a_taken_address_says_so() {
+    let dir = temp_dir("serve-taken");
+    small_world(&dir);
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = taken.local_addr().unwrap().to_string();
+    let o = reef(&dir, &["serve", "--data", "data", "--world", "a.reef", "--listen", &addr]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains(&addr), "{}", stderr(&o));
+    assert!(!dir.join("data").exists(), "the data directory is left as it was");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn serve_refuses_a_world_of_another_format() {
+    let dir = temp_dir("serve-format");
+    small_world(&dir);
+    let mut bytes = std::fs::read(dir.join("a.reef")).unwrap();
+    bytes[8..12].copy_from_slice(&99u32.to_le_bytes());
+    std::fs::write(dir.join("new.reef"), bytes).unwrap();
+    let o = reef(&dir, &["serve", "--data", "data", "--world", "new.reef", "--listen", "127.0.0.1:0"]);
+    assert_eq!(o.status.code(), Some(1));
+    let text = stderr(&o);
+    assert!(text.contains("99") && text.contains("not supported"), "{text}");
+    assert!(!dir.join("data").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}

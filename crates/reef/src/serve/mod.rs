@@ -154,6 +154,176 @@ impl TestServer {
     }
 }
 
+/// What the server is made of, besides the world, the store and the clock.
+struct Settings {
+    max_viewers: usize,
+    key: Option<auth::Key>,
+    behind_proxy: bool,
+    sim: SimOptions,
+    stream: StreamOptions,
+}
+
+/// Builds the server from a world loaded from `store`: the simulation thread, the state of the
+/// web side and the routes. Used by `reef serve` and by the tests alike.
+async fn assemble<C: sim::WallClock + Clone + Sync>(
+    world: World,
+    store: &Store,
+    clock: C,
+    settings: Settings,
+    questions: http::QuestionLimit,
+) -> (Arc<SimHandle>, AppState, axum::Router) {
+    let hello = Arc::new(wire::encode_hello(&frame::hello(&world, settings.max_viewers)));
+    let sim = Arc::new(sim::spawn(world, store.clone(), clock.clone(), settings.sim));
+    // The thread publishes the world again when it starts, before it answers anything: once it
+    // has answered, the fan-out begins at that frame and viewers see no step twice.
+    let answered = sim.ask(Request::Inspect(Question::Cell { x: 0, y: 0 })).await;
+    assert!(matches!(answered, Ok(Ok(_))), "the simulation answers: {answered:?}");
+    let app = AppState::new(
+        sim.clone(),
+        hello,
+        settings.max_viewers,
+        store.clone(),
+        settings.key,
+        Arc::new(clock),
+        settings.stream,
+        questions,
+        settings.behind_proxy,
+    );
+    let router = http::router(app.clone());
+    (sim, app, router)
+}
+
+/// How `reef serve` is set up.
+#[derive(Clone, Debug)]
+pub struct ServeOptions {
+    pub data: PathBuf,
+    /// A world to start the tank from; only for a data directory that holds none.
+    pub world: Option<PathBuf>,
+    pub listen: SocketAddr,
+    pub key_file: Option<PathBuf>,
+    pub max_viewers: usize,
+    pub threads: usize,
+    pub keep_copies: usize,
+    pub catch_up_hours: u32,
+    pub save_every_s: u32,
+    pub behind_proxy: bool,
+}
+
+/// How long open connections get to finish once the server is told to stop.
+const WEB_STOP_WAIT: Duration = Duration::from_secs(5);
+/// Longest wait for the simulation's exit save.
+const SAVE_WAIT: Duration = Duration::from_secs(600);
+
+/// Runs the server until SIGINT or SIGTERM, then saves and returns.
+pub fn serve(opts: ServeOptions) -> Result<(), String> {
+    if opts.threads == 0 {
+        return Err("--threads must be at least 1".into());
+    }
+    let key = auth::load(opts.key_file.as_deref())?;
+    // Everything that can be refused is refused before the data directory is touched.
+    let live = store::live_file_in(&opts.data);
+    let first_world = match (&opts.world, live.exists()) {
+        (Some(_), true) => {
+            return Err(format!(
+                "{} already holds a tank; --world is only for the first start, so leave it out",
+                opts.data.display()
+            ));
+        }
+        (None, false) => {
+            return Err(format!(
+                "{} holds no tank; give --world FILE to start one, or --data of a directory that has one",
+                opts.data.display()
+            ));
+        }
+        (Some(file), false) => Some(reef_core::load(file).map_err(|e| format!("{}: {e}", file.display()))?),
+        (None, true) => None,
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("cannot start the runtime: {e}"))?;
+    runtime.block_on(run_server(opts, key, first_world))
+}
+
+async fn run_server(opts: ServeOptions, key: Option<auth::Key>, first_world: Option<World>) -> Result<(), String> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let listener = tokio::net::TcpListener::bind(opts.listen)
+        .await
+        .map_err(|e| format!("cannot listen on {}: {e}", opts.listen))?;
+    let addr = listener.local_addr().map_err(|e| format!("cannot read the listening address: {e}"))?;
+    let mut interrupt = signal(SignalKind::interrupt()).map_err(|e| format!("cannot watch for SIGINT: {e}"))?;
+    let mut terminate = signal(SignalKind::terminate()).map_err(|e| format!("cannot watch for SIGTERM: {e}"))?;
+
+    let store = Store::open(&opts.data, opts.keep_copies)?;
+    if let Some(world) = &first_world {
+        store.save_live(world).map_err(|e| {
+            format!("{e} (the data directory {} may now hold a partial start; look before starting again)", opts.data.display())
+        })?;
+    }
+    let (world, note) = store.load_live()?;
+    if let Some(note) = note {
+        eprintln!("reef: {note}");
+    }
+    let (day, step) = (world.step / reef_core::config::STEPS_PER_DAY, world.step);
+    let settings = Settings {
+        max_viewers: opts.max_viewers,
+        key: key.clone(),
+        behind_proxy: opts.behind_proxy,
+        sim: SimOptions { threads: opts.threads, catch_up_hours: opts.catch_up_hours, save_every_s: opts.save_every_s },
+        stream: StreamOptions::default(),
+    };
+    let questions = http::QuestionLimit::new(http::QUESTIONS_PER_S, http::MAX_CLIENTS);
+    let (sim, app, router) = assemble(world, &store, sim::SystemClock, settings, questions).await;
+    let finished = sim.finished();
+
+    let (stop, stopped) = oneshot::channel::<()>();
+    let mut web = tokio::spawn(async move {
+        axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
+            .with_graceful_shutdown(async {
+                let _ = stopped.await;
+            })
+            .await
+    });
+    {
+        use std::io::Write;
+        let mut out = std::io::stdout().lock();
+        let controls = if key.is_some() { "on" } else { "off" };
+        let _ = writeln!(out, "listening on http://{addr}, tank day {day}, step {step}, controls {controls}");
+        let _ = out.flush();
+    }
+
+    let mut web_result = None;
+    tokio::select! {
+        _ = interrupt.recv() => {}
+        _ = terminate.recv() => {}
+        done = &mut web => web_result = Some(done),
+    }
+    // Signals that come now are caught and dropped: the save is not to be cut short.
+    let _ = stop.send(());
+    if web_result.is_none() {
+        // viewers that keep their connection open must not hold up the save
+        if tokio::time::timeout(WEB_STOP_WAIT, &mut web).await.is_err() {
+            web.abort();
+        }
+    }
+    drop(app);
+    let reply = sim.ask(Request::Shutdown).await;
+    let saved = match reply {
+        Ok(Ok(_)) => Ok(()),
+        Ok(Err(e)) => Err(format!("the exit save failed: {e:?}")),
+        Err(_) => Err("the simulation ended without answering".to_string()),
+    };
+    let ended = tokio::task::spawn_blocking(move || finished.wait(SAVE_WAIT)).await.unwrap_or(false);
+    saved?;
+    if !ended {
+        return Err("the simulation did not stop in time".into());
+    }
+    if let Some(Ok(Err(e))) = web_result {
+        return Err(format!("the web server failed: {e}"));
+    }
+    Ok(())
+}
+
 /// Starts a server on `world` for a test.
 pub async fn start_for_test(world: World, opts: TestOptions) -> TestServer {
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -168,26 +338,16 @@ pub async fn start_for_test(world: World, opts: TestOptions) -> TestServer {
 
     // the clock stands at the world's step: nothing is due until it is moved
     let clock = TestClock::new(world.clock.start_unix_s + world.step as i64 * DT_S as i64);
-    let hello = Arc::new(wire::encode_hello(&frame::hello(&world, opts.max_viewers)));
-    let sim_opts = SimOptions { threads: 2, catch_up_hours: 48, save_every_s: opts.save_every_s };
-    let sim = Arc::new(sim::spawn(world, store.clone(), clock.clone(), sim_opts));
-    // The thread publishes the world again when it starts, before it answers anything: once it
-    // has answered, the fan-out begins at that frame and viewers see no step twice.
-    let answered = sim.ask(Request::Inspect(Question::Cell { x: 0, y: 0 })).await;
-    assert!(matches!(answered, Ok(Ok(_))), "the simulation answers: {answered:?}");
-    let stream = StreamOptions { broadcast_capacity: opts.broadcast_capacity, send_timeout: opts.send_timeout };
+    let settings = Settings {
+        max_viewers: opts.max_viewers,
+        key: opts.key.clone(),
+        behind_proxy: opts.behind_proxy,
+        sim: SimOptions { threads: 2, catch_up_hours: 48, save_every_s: opts.save_every_s },
+        stream: StreamOptions { broadcast_capacity: opts.broadcast_capacity, send_timeout: opts.send_timeout },
+    };
     let question_clock = Arc::new(http::ManualInstants::new());
-    let app = AppState::new(
-        sim.clone(),
-        hello,
-        opts.max_viewers,
-        store.clone(),
-        opts.key.clone(),
-        Arc::new(clock.clone()),
-        stream,
-        http::QuestionLimit::with_manual_clock(opts.questions_per_s, question_clock.clone()),
-        opts.behind_proxy,
-    );
+    let questions = http::QuestionLimit::with_manual_clock(opts.questions_per_s, question_clock.clone());
+    let (sim, app, router) = assemble(world, &store, clock.clone(), settings, questions).await;
 
     let socket = tokio::net::TcpSocket::new_v4().expect("a socket can be made");
     if let Some(bytes) = opts.send_buffer {
@@ -198,7 +358,6 @@ pub async fn start_for_test(world: World, opts: TestOptions) -> TestServer {
     let listener = socket.listen(64).expect("the socket listens");
     let addr = listener.local_addr().expect("the listener has an address");
     let (stop, stopped) = oneshot::channel::<()>();
-    let router = http::router(app.clone());
     let web = tokio::spawn(async move {
         axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
             .with_graceful_shutdown(async {

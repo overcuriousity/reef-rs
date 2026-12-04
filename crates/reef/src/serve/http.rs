@@ -67,7 +67,7 @@ const BUSY_RETRY_AFTER_S: &str = "1";
 /// Questions one client address may ask in a second, across the inspector routes.
 pub const QUESTIONS_PER_S: usize = 4;
 /// Client addresses the limit remembers at once.
-const MAX_CLIENTS: usize = 10_000;
+pub const MAX_CLIENTS: usize = 10_000;
 /// Questions of the simulation in flight at once, server-wide: half its request queue.
 pub const MAX_ASKING: usize = 32;
 /// History reads at once, server-wide.

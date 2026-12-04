@@ -1,7 +1,7 @@
 //! `reef`: one program for everything the simulated tank needs.
 //!
-//! This build has the tools for creating worlds and running them ahead of time. The server
-//! that shows a tank in the browser joins the same program later.
+//! The tools for creating worlds and running them ahead of time, and `serve`, which runs a
+//! tank in real time and shows it in the browser.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -75,6 +75,39 @@ enum Cmd {
         keep_params: bool,
         #[arg(long)]
         threads: Option<usize>,
+    },
+    /// Run a tank in real time and show it in browsers
+    Serve {
+        /// Directory holding the tank: the live file, daily copies and the log
+        #[arg(long)]
+        data: PathBuf,
+        /// A world to start the tank from; only for the first start, into an empty data directory
+        #[arg(long)]
+        world: Option<PathBuf>,
+        /// Address to listen on; loopback by default, as encryption is the fronting web server's job
+        #[arg(long, default_value = "127.0.0.1:8080")]
+        listen: std::net::SocketAddr,
+        /// File holding the access key for the controls (at least 24 characters); without it the controls are off
+        #[arg(long)]
+        key_file: Option<PathBuf>,
+        /// Most viewers at once
+        #[arg(long, default_value_t = 300)]
+        max_viewers: usize,
+        /// Worker threads of the simulation
+        #[arg(long, default_value_t = 2)]
+        threads: usize,
+        /// Daily copies to keep
+        #[arg(long, default_value_t = 30)]
+        keep_copies: usize,
+        /// Outages up to this many hours are caught up step by step; longer ones move the clock
+        #[arg(long, default_value_t = 48)]
+        catch_up_hours: u32,
+        /// Seconds between saves of the live file
+        #[arg(long, default_value_t = 600)]
+        save_every_s: u32,
+        /// Name clients by the last X-Forwarded-For entry; only set it when the server can be reached through the proxy alone
+        #[arg(long)]
+        behind_proxy: bool,
     },
     /// Show what a world file holds
     Info { file: PathBuf },
@@ -159,6 +192,29 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             Ok(())
         }
+        Cmd::Serve {
+            data,
+            world,
+            listen,
+            key_file,
+            max_viewers,
+            threads,
+            keep_copies,
+            catch_up_hours,
+            save_every_s,
+            behind_proxy,
+        } => reef::serve::serve(reef::serve::ServeOptions {
+            data,
+            world,
+            listen,
+            key_file,
+            max_viewers,
+            threads,
+            keep_copies,
+            catch_up_hours,
+            save_every_s,
+            behind_proxy,
+        }),
         Cmd::Info { file } => info(&file),
         Cmd::Bench { file, steps, threads } => bench(&file, steps, threads),
     }

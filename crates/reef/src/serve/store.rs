@@ -34,6 +34,11 @@ fn parse_copy_name(name: &str) -> Option<u64> {
     digits.parse().ok()
 }
 
+/// Where the live file of the data directory `dir` is, or would be.
+pub fn live_file_in(dir: &Path) -> PathBuf {
+    dir.join(LIVE)
+}
+
 impl Store {
     /// Opens the data directory, creating it with its `copies/` and `log/` folders.
     pub fn open(dir: &Path, keep_copies: usize) -> Result<Store, String> {

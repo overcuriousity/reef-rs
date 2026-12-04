@@ -44,6 +44,7 @@ pub trait WallClock: Send + 'static {
     }
 }
 
+#[derive(Clone)]
 pub struct SystemClock;
 
 fn since_epoch() -> Duration {
