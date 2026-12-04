@@ -56,7 +56,8 @@ fn the_summary_is_read() {
 
 /// The page in Chromium (Playwright), on the reference tank at the tank's noon in windows of
 /// several sizes (`VIEWPORTS`) and at 02:00: `client-tests/browser.mjs` checks the canvas, the
-/// whole-number scale, the lamp and the cabinet, the drag, the requests and the console, and
+/// whole-number scale, the lamp and the cabinet, the menu, the readouts, the lens, the controls, the drag, the
+/// requests and the console, and
 /// saves a screenshot of each in `target/client-screenshots/`. Ignored: it needs Chromium
 /// and Playwright, and making the full-size tank takes about half a minute.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -103,6 +104,9 @@ const DEFAULT_VIEWPORT: &str = "1920x1080@2";
 const VIEWPORTS: [&str; 6] =
     ["1280x720@1", "1366x768@1", "390x844@3", "3440x1440@1", "3840x2160@1", "1280x720@1.5"];
 
+/// The key of the servers the page is shown from.
+const KEY: &str = "a-key-for-the-browser-test-0123456789";
+
 /// One showing of the page: screenshot name, query, least mean brightness, viewport.
 type Page = (String, String, f64, &'static str);
 
@@ -111,7 +115,8 @@ type Page = (String, String, f64, &'static str);
 /// light), then runs `browser.mjs` on the page once per entry of `pages` (screenshot name,
 /// query, least mean brightness, viewport); returns the mean brightness measured on each.
 async fn run_in_browser(world: World, out: &Path, pages: &[Page], scene: &str) -> Vec<f64> {
-    let server = start_for_test(world, TestOptions::default()).await;
+    let options = TestOptions { key: Some(reef::serve::auth::Key::parse(KEY).unwrap()), ..TestOptions::default() };
+    let server = start_for_test(world, options).await;
     server.clock.advance(60);
     let deadline = Instant::now() + Duration::from_secs(120);
     while server.sim.frames().borrow().step < 6 {
@@ -138,6 +143,7 @@ async fn run_in_browser(world: World, out: &Path, pages: &[Page], scene: &str) -
             scene.to_string(),
             least.to_string(),
             viewport.to_string(),
+            KEY.to_string(),
         ];
         let run = tokio::task::spawn_blocking(move || Command::new("node").args(&args).output()).await.unwrap();
         let output = run.expect("node runs");

@@ -44,10 +44,11 @@ export class Api {
   }
 
   // The answer to a question, parsed. Waits for its turn in the budget. Rejects with ApiError.
-  get(path) {
+  // `key`: for the questions only a key holder may ask (the list of copies), as the bearer.
+  get(path, key) {
     const mine = this.turn.then(() => this.waitForRoom());
     this.turn = mine;
-    return mine.then(() => this.ask(path, {}));
+    return mine.then(() => this.ask(path, key ? { headers: { Authorization: `Bearer ${key}` } } : {}));
   }
 
   // A command or another key holder's request: `body` as JSON, `key` as the bearer. The

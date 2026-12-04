@@ -52,6 +52,28 @@
 <p data-i="note" class="note"></p>
 <div data-i="body"></div>
 </section>
+<section id="controls" class="panel" aria-label="Controls" hidden>
+<h2>Controls</h2>
+<p data-c="result" class="result" role="status"></p>
+<p data-c="progress" class="note"></p>
+<form data-c="key-form">
+<label>Key <input data-c="key" type="password" autocomplete="off" aria-label="Key"></label>
+<button type="submit">Use key</button>
+<p class="note">The controls need the tank's key. It is kept for this tab only, until the page is closed or reloaded.</p>
+</form>
+<fieldset data-c="with-key" hidden>
+<div data-c="forms"></div>
+<h3>Lamp: the most each channel may give</h3>
+<div data-c="caps"></div>
+<p class="note">The lamp's daily schedule cannot be changed here yet.</p>
+<h3>Fast forward</h3>
+<form data-c="ff-form"><label><input data-c="ff-days" type="number" min="1" step="1" value="1" aria-label="Days to fast forward"> days</label>
+<button type="submit">Fast forward</button></form>
+<h3>Daily copies</h3>
+<ul data-c="copies"></ul>
+<p><button type="button" data-c="forget">Forget the key</button></p>
+</fieldset>
+</section>
 <p id="status">connecting...</p>
 <script type="module" src="js/main.js"></script>
 </body>

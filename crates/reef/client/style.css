@@ -400,3 +400,50 @@ button:disabled {
 .panel .spectrum rect {
   fill: #338ced;
 }
+
+/* ---- the controls ---- */
+
+#controls fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+#controls form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  margin: 4px 0;
+}
+
+#controls form .title {
+  flex: 1 0 100%;
+  color: #b8b8b8;
+}
+
+#controls input[type="number"] {
+  width: 5.5em;
+}
+
+#controls input[type="text"] {
+  width: 9em;
+}
+
+#controls .result {
+  min-height: 1.4em;
+}
+
+#controls .result.bad {
+  color: #eb6263;
+}
+
+#controls fieldset:disabled {
+  opacity: 0.5;
+}
+
+/* `hidden` wins over any display set above */
+[hidden] {
+  display: none !important;
+}

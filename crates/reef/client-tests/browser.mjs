@@ -1,6 +1,6 @@
 // The page in a real browser (Playwright, Chromium).
 //
-//   node browser.mjs <url> <outdir> <screenshot name> <scene WxH> <least mean brightness> [<viewport WxH@R>]
+//   node browser.mjs <url> <outdir> <screenshot name> <scene WxH> <least mean brightness> [<viewport WxH@R> [<key>]]
 //
 // (The url may carry the page's test hook `?adapt=D`, see main.js.)
 // Opens the page in a window of the given size in CSS pixels at device pixel ratio R (default
@@ -29,6 +29,9 @@
 // - the lens, chosen from the menu and held over the sand, fills and lists at least one strain
 //   (screenshot `lens-<name>`); a click opens the inspector with a line of descent and the
 //   network drawn with one node per input (screenshot `inspector-<name>`);
+// - with the server's key given: the controls show only the key's field at first; with the key
+//   entered, feeding 1 g is answered "accepted at step N" (screenshot `controls-<name>`); the
+//   key is in no storage, not in the page's address and in no request's address;
 // - no request went to another host; the console has no errors (and not the page's warning
 //   that the lamp's channels could not be read).
 // Prints `mean_brightness=X` and saves a screenshot of the window in <outdir>, taken before
@@ -43,7 +46,7 @@ import { CABINET_FRONT } from "../client/js/palette.js";
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
 
-const [url, outdir, name, sceneArg, leastArg, viewportArg = "1920x1080@2"] = process.argv.slice(2);
+const [url, outdir, name, sceneArg, leastArg, viewportArg = "1920x1080@2", key = ""] = process.argv.slice(2);
 const viewportParts = /^(\d+)x(\d+)@(\d+(?:\.\d+)?)$/.exec(viewportArg);
 // (A window lower than the tank at scale 1 is not opened here: fit.test.mjs alone covers it.)
 if (!url || !outdir || !name || !sceneArg || leastArg === undefined || !viewportParts) {
@@ -156,7 +159,9 @@ try {
   const host = new URL(url).host;
   const foreign = [];
   const errors = [];
+  const urls = [];
   const note = (u) => {
+    urls.push(u);
     const p = new URL(u);
     if (p.protocol !== "data:" && p.host !== host) foreign.push(u);
   };
@@ -303,6 +308,33 @@ try {
   await page.keyboard.press("Escape");
   check(await page.evaluate(() => document.getElementById("inspector").hidden && document.getElementById("lens").hidden),
     "Escape did not close the inspector and the lens");
+
+  if (key) {
+    await page.mouse.move(middle.x - 3, middle.y - 3);
+    await page.click('#menu button[data-panel="controls"]');
+    check(await page.isVisible('#controls [data-c="key"]') && !(await page.isVisible('#controls [data-c="with-key"]')),
+      "without a key the controls do not show the key's field alone");
+    await page.fill('#controls [data-c="key"]', key);
+    await page.keyboard.press("Enter");
+    await page.waitForSelector('#controls form[data-form="Feed"]', { state: "visible", timeout: 8000 })
+      .catch(() => check(false, "the controls did not open with the key"));
+    await page.fill('#controls form[data-form="Feed"] input[name="grams"]', "1");
+    await page.click('#controls form[data-form="Feed"] button');
+    const fed = await page.waitForFunction(
+      () => /^accepted at step \d+/.test(document.querySelector('#controls [data-c="result"]').textContent), null,
+      { timeout: 8000 }).catch(() => null);
+    check(fed !== null, `feeding was answered: ${await page.textContent('#controls [data-c="result"]')}`);
+    // the temperature's field was filled from the equipment
+    await page.waitForFunction(
+      () => Number(document.querySelector('#controls input[name="celsius"]').value) > 0, null, { timeout: 8000 })
+      .catch(() => check(false, "the settings were not read from the equipment"));
+    await page.screenshot({ path: join(outdir, `controls-${name}`) });
+    const kept = await page.evaluate((k) => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, location.href,
+      document.cookie]).includes(k), key);
+    check(!kept, "the key is in the page's storage or address");
+    check(!urls.some((u) => u.includes(key)), "the key is in a request's address");
+    await page.keyboard.press("Escape");
+  }
 
   const maxPan = sceneW - m.viewW;
   if (maxPan < MIN_DRIFT_ART_PX) check(m.pan === Math.floor(maxPan / 2), `the view stands at ${m.pan} of ${maxPan}`);

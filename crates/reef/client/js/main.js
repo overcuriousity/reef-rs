@@ -16,6 +16,7 @@
 // can be compared. Nothing else reads the query.
 
 import { Api } from "./api.js";
+import { Controls } from "./controls.js";
 import { Inspector } from "./inspector.js";
 import { Lens } from "./lens.js";
 import { Menu } from "./menu.js";
@@ -34,6 +35,7 @@ const tank = new Tank();
 // relative to this page, like the stream
 const api = new Api(location.href);
 const readouts = new Readouts(document.getElementById("readouts"), api);
+const controls = new Controls(document.getElementById("controls"), api);
 const inspector = new Inspector(document.getElementById("inspector"), api, () => tank.frame);
 const lens = new Lens({
   canvas,
@@ -56,6 +58,7 @@ new Menu(document, document.getElementById("menu"), {
   onToggle(name, open) {
     if (name === "readouts") readouts.setOpen(open);
     if (name === "lens") lens.setOn(open);
+    if (name === "controls") controls.setOpen(open);
   },
 });
 // the quick readings lie on the top left corner of what is shown of the tank
@@ -174,6 +177,7 @@ connect(streamUrl(), tank, {
       showQuick(hover, t.frame.readings);
       storageError.textContent = t.frame.storage_error ? `the tank could not save: ${t.frame.storage_error}` : "";
       readouts.frame(t.frame);
+      controls.frame(t.frame);
     }
   },
   onStatus(status, detail) {

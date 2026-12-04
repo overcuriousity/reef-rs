@@ -1,0 +1,48 @@
+// The key holder's controls: controls.js (the pure parts).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { commandFor, explain } from "../client/js/controls.js";
+
+test("feeding_builds_the_feed_command", () => {
+  assert.deepEqual(commandFor("Feed", { grams: "1.5" }), { Feed: { grams: 1.5 } });
+  assert.equal(JSON.stringify(commandFor("Feed", { grams: 1.5 })), '{"Feed":{"grams":1.5}}');
+});
+
+test("every_form_builds_its_command", () => {
+  // the values of the core's `command_round_trips_through_json`
+  const cases = [
+    ["Feed", { grams: "1" }, { Feed: { grams: 1 } }],
+    ["SetLampLevelCap", { channel: 2, percent: "50" }, { SetLampLevelCap: { channel: 2, cap: 0.5 } }],
+    ["SetAlkTarget", { meq_l: "2.5" }, { SetAlkTarget: { eq_m3: 2.5 } }],
+    ["SetCaTarget", { mmol_l: "10" }, { SetCaTarget: { mol_m3: 10 } }],
+    ["SetTempTarget", { celsius: "25.5" }, { SetTempTarget: { celsius: 25.5 } }],
+    ["SetFeeder", { times: "01:00, 02:00", grams: "0.5" }, { SetFeeder: { times_s: [3600, 7200], grams: 0.5 } }],
+    ["SetSkimmer", { on: true }, { SetSkimmer: { on: true } }],
+    ["SetWaterChanger", { every_days: "7", percent: "10" }, { SetWaterChanger: { every_days: 7, fraction: 0.1 } }],
+    ["WaterChange", { percent: "20" }, { WaterChange: { fraction: 0.2 } }],
+    ["SetUtcOffset", { minutes: "-90" }, { SetUtcOffset: { minutes: -90 } }],
+  ];
+  for (const [form, values, command] of cases) assert.deepEqual(commandFor(form, values), command, form);
+  // no feeder times: none; what is no number or no time is refused here, with words
+  assert.deepEqual(commandFor("SetFeeder", { times: " ", grams: 1 }), { SetFeeder: { times_s: [], grams: 1 } });
+  assert.throws(() => commandFor("Feed", { grams: "" }), /grams/);
+  assert.throws(() => commandFor("Feed", { grams: "a lot" }), /grams/);
+  assert.throws(() => commandFor("SetFeeder", { times: "25:00", grams: 1 }), /25:00/);
+  assert.throws(() => commandFor("SetSchedule", {}), /SetSchedule/);
+});
+
+test("percent_becomes_a_share", () => {
+  assert.deepEqual(commandFor("WaterChange", { percent: "25" }), { WaterChange: { fraction: 0.25 } });
+  assert.deepEqual(commandFor("SetLampLevelCap", { channel: 0, percent: 100 }), { SetLampLevelCap: { channel: 0, cap: 1 } });
+});
+
+test("a_refusal_is_explained", () => {
+  assert.equal(explain(401, "wrong key"), "that key was not accepted");
+  assert.equal(explain(409, "busy"), "a fast forward is already running");
+  assert.equal(explain(422, "feed grams must be between 0 and 3"), "feed grams must be between 0 and 3");
+  assert.equal(explain(429, ""), "too many wrong keys; controls are paused for a minute");
+  assert.equal(explain(503, ""), "the tank is busy; try again");
+  assert.equal(explain(0, "network down"), "the server did not answer (network down)");
+  assert.equal(explain(500, "oops"), "the server answered 500: oops");
+});
