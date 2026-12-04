@@ -164,14 +164,39 @@ test("what_is_shown_of_a_tank_is_kept_over_a_reconnect_and_dropped_for_another_t
     { cfg: { length_cells: 2, depth_m: 0.3, seed: 8 } },
     { lamp_channels: ["blue"] },
   ];
-  let before = again;
   for (const [i, change] of others.entries()) {
+    // each against the first tank, so that every difference is seen on its own
+    const base = shown.of(JSON.parse(hello()));
+    assert.equal(made, 1 + 2 * i, "the first tank again");
+    base.pan.drag(-5);
     const other = shown.of(JSON.parse(hello(change)));
-    assert.notEqual(other, before, JSON.stringify(change));
-    assert.equal(made, 2 + i);
+    assert.notEqual(other, base, JSON.stringify(change));
+    assert.equal(made, 2 + 2 * i, JSON.stringify(change));
     assert.equal(other.pan.offset, 200);
     assert.equal(other.lamp, null);
-    other.pan.drag(-5);
-    before = other;
   }
+});
+
+test("another_seed_or_lamp_drops_the_pictures_too", () => {
+  // the same notion of the same tank as PerTank's: an old picture is never drawn in the
+  // scene of a new tank
+  const changes = [{ cfg: { length_cells: 2, depth_m: 0.3, seed: 8 } }, { lamp_channels: ["blue"] }];
+  for (const change of changes) {
+    const tank = new Tank();
+    tank.onText(hello());
+    tank.onText(frame(1));
+    tank.onPicture(FILMS, 1n, films());
+    tank.onPicture(LIGHT, 1n, light());
+    tank.onText(hello(change));
+    assert.equal(tank.ready, false, JSON.stringify(change));
+    assert.equal(tank.frame, null);
+  }
+  // the same lamp, named again, keeps them
+  const tank = new Tank();
+  tank.onText(hello({ lamp_channels: ["blue", "white"] }));
+  tank.onText(frame(1));
+  tank.onPicture(FILMS, 1n, films());
+  tank.onPicture(LIGHT, 1n, light());
+  tank.onText(hello({ lamp_channels: ["blue", "white"] }));
+  assert.equal(tank.ready, true);
 });

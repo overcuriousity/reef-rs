@@ -59,8 +59,8 @@ export class Tank {
       this.slotOfCell = slotOfCell;
       this.slots = slots;
       // A reconnect to the same tank keeps the last pictures on screen until new ones come;
-      // a different tank (a restarted server with another layout, lamp or light parameters)
-      // drops them.
+      // a different tank (a restarted server with another layout, seed, lamp or light
+      // parameters) drops them, as PerTank drops the scene they were drawn in.
       if (!old || !sameTank(old, m)) {
         this.frame = null;
         this.films = null;
@@ -97,8 +97,8 @@ export class Tank {
 
 // What the page holds for the tank it shows (its scene, where the view is, the lamp's
 // channels): kept while hello names the same tank, as after a reconnect, when every hello is
-// a new object, and made anew by `make(hello)` for another tank. The same tank here is
-// `sameTank` and also the same seed (the scene's grain) and the same lamp channel names.
+// a new object, and made anew by `make(hello)` for another tank (`sameTank`, as for the
+// pictures the Tank keeps).
 export class PerTank {
   constructor(make) {
     this.make = make;
@@ -108,9 +108,7 @@ export class PerTank {
 
   // What is held for the tank of `hello`.
   of(hello) {
-    const same = this.hello !== null && sameTank(this.hello, hello) &&
-      this.hello.cfg.seed === hello.cfg.seed && sameList(this.hello.lamp_channels || [], hello.lamp_channels || []);
-    if (!same) this.value = this.make(hello);
+    if (this.hello === null || !sameTank(this.hello, hello)) this.value = this.make(hello);
     this.hello = hello;
     return this.value;
   }
@@ -125,9 +123,12 @@ function slotsOf(kinds) {
   return out;
 }
 
-// The same layout, and the same values the picture's colours are worked out from.
+// The same layout, the same values the picture's colours are worked out from, the same seed
+// (the scene's grain) and the same lamp channel names.
 function sameTank(a, b) {
   if (a.width !== b.width || a.height !== b.height) return false;
+  if ((a.cfg && a.cfg.seed) !== (b.cfg && b.cfg.seed)) return false;
+  if (!sameList(a.lamp_channels || [], b.lamp_channels || [])) return false;
   if (a.scatter !== b.scatter || a.scatter_reach !== b.scatter_reach) return false;
   return sameList(a.kinds, b.kinds) && sameList(a.band_full_umol, b.band_full_umol) &&
     sameList(a.band_centres_nm, b.band_centres_nm);

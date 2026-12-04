@@ -4,34 +4,60 @@
 // not carry: they are asked for once per tank from `api/equipment`, and again, ever later
 // (scene.js: lampRetryS), while the answer is missing (the server allows each client only a
 // few questions a second). Until they are known no lamp is drawn. A reconnect to the same
-// tank asks nothing and changes nothing on the screen (protocol.js: PerTank).
+// tank asks nothing and changes nothing on the screen (protocol.js: PerTank). The question
+// goes through the page's one Api (its budget of questions) and is not asked while the stream
+// is not live.
+//
+// Over the canvas lies page text: the menu and its panels (menu.js, readouts.js), the quick
+// readings on the tank's top left corner (seen with the menu), the storage error's red line.
 //
 // Test hook: `?adapt=D` (a number from 0 to 1) sets the degree of the eye's adaptation to the
 // lamp for this page in place of the palette's ADAPTATION, so screenshots at several degrees
 // can be compared. Nothing else reads the query.
 
+import { Api } from "./api.js";
+import { Menu } from "./menu.js";
 import { PROTOCOL, Tank, PerTank } from "./protocol.js";
+import { Readouts, showQuick } from "./readouts.js";
 import { Scene, lampColours, lampChannelsOf, lampRetryS } from "./scene.js";
 import { connect } from "./stream.js";
 import { View } from "./view.js";
 
 const canvas = document.getElementById("tank");
 const statusLine = document.getElementById("status");
+const hover = document.getElementById("hover");
+const storageError = document.getElementById("storage-error");
 const view = new View(canvas);
 const tank = new Tank();
+// relative to this page, like the stream
+const api = new Api(location.href);
+const readouts = new Readouts(document.getElementById("readouts"), api);
+new Menu(document, document.getElementById("menu"), {
+  onToggle(name, open) {
+    if (name === "readouts") readouts.setOpen(open);
+  },
+});
+// the quick readings lie on the top left corner of what is shown of the tank
+view.onPlace = (place) => {
+  hover.style.left = `${Math.max(0, place.left)}px`;
+  hover.style.top = `${Math.max(0, place.top)}px`;
+};
+// the stream's status is "live"
+let live = false;
 // the one timer of the lamp's question
 let lampTimer = null;
 const adaptParam = Number.parseFloat(new URLSearchParams(location.search).get("adapt"));
 const sceneOptions = adaptParam >= 0 && adaptParam <= 1 ? { adaptation: adaptParam } : {};
 // What is held for one tank: hello as it first came, the scene, the lamp's channels (`name`,
-// `spectrum`, `max_umol`; null until known), whether they are being asked for, and how often
-// in a row that failed.
+// `spectrum`, `max_umol`; null until known), whether they are being asked for, how often
+// in a row that failed, and when (performance.now) they may be asked for again.
 const perTank = new PerTank((hello) => ({
   hello,
   scene: new Scene(hello, sceneOptions),
   lampChannels: null,
   asking: false,
   lampFailures: 0,
+  lampNotBefore: 0,
 }));
 // for the tank now shown
 let shown = null;
@@ -61,19 +87,17 @@ function statusText(status, d) {
 }
 
 // Asks for the lamp's channels of the tank now shown, unless they are known or being asked
-// for. A failure (no answer, a refusal, an answer of another shape) is tried again after
+// for, the stream is not live, or a failure's wait is not over. A failure (no answer, a refusal, an answer of another shape) is tried again after
 // lampRetryS; only the first is written to the console.
 async function askForLamp() {
   const forTank = shown;
-  if (!forTank || forTank.lampChannels || forTank.asking) return;
+  if (!live || !forTank || forTank.lampChannels || forTank.asking) return;
+  if (performance.now() < forTank.lampNotBefore) return;
   forTank.asking = true;
   let channels = null;
   let why = "";
   try {
-    // relative to this page, like the stream
-    const answer = await fetch(new URL("api/equipment", location.href));
-    if (!answer.ok) throw new Error(`status ${answer.status}`);
-    channels = lampChannelsOf(await answer.json(), forTank.hello.lamp_channels.length);
+    channels = lampChannelsOf(await api.get("api/equipment"), forTank.hello.lamp_channels.length);
     if (!channels) throw new Error("the answer does not hold the lamp's channels");
   } catch (err) {
     why = err.message;
@@ -91,8 +115,10 @@ async function askForLamp() {
   if (forTank.lampFailures === 1) {
     console.warn(`the lamp's channels could not be read (${why}); asking again, first in ${waitS} s`);
   }
+  forTank.lampNotBefore = performance.now() + waitS * 1000;
   clearTimeout(lampTimer);
-  lampTimer = setTimeout(askForLamp, waitS * 1000);
+  // (a little after, so that the wait is over when the timer fires)
+  lampTimer = setTimeout(askForLamp, waitS * 1000 + 50);
 }
 
 // The lamp's segments at the levels of the newest frame.
@@ -112,18 +138,29 @@ connect(streamUrl(), tank, {
     if (fresh) {
       view.setScene(shown.scene);
       clearTimeout(lampTimer);
-      askForLamp();
+      readouts.reset();
     }
+    // (asks only when live, not known, not being asked and not waiting after a failure)
+    askForLamp();
     // frames without pictures change nothing in the tank's picture
     if (fresh || kind === "picture") {
       shown.scene.update(t.light, t.films);
       view.draw();
     }
-    if (fresh || kind === "frame") showLamp();
+    if (fresh || kind === "frame") {
+      showLamp();
+      showQuick(hover, t.frame.readings);
+      storageError.textContent = t.frame.storage_error ? `the tank could not save: ${t.frame.storage_error}` : "";
+      readouts.frame(t.frame);
+    }
   },
   onStatus(status, detail) {
     statusLine.textContent = statusText(status, detail);
     // the last picture stays, dimmed, while the stream is not live
-    canvas.classList.toggle("stale", status !== "live");
+    live = status === "live";
+    canvas.classList.toggle("stale", !live);
+    document.body.classList.toggle("stale", !live);
+    // another protocol: nothing is asked again
+    if (status === "mismatch") clearTimeout(lampTimer);
   },
 });

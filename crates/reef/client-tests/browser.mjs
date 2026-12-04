@@ -22,6 +22,10 @@
 // - below the tank the cabinet is flat CABINET_FRONT (palette.js);
 // - where the tank is longer than the window, a drag of 100 CSS pixels moves the view
 //   100 × R / scale art pixels the other way (or to the tank's end), and the picture changes;
+// - the menu and the hover text on the tank are not seen at rest and are seen after the
+//   pointer moved, the hover text with a pH between 7 and 9 and letting the pointer through;
+// - the readouts panel, opened with the keyboard, shows a pH between 7 and 9 and a chart of 7
+//   days with at least one point (screenshot `readouts-<name>`), and Escape closes it;
 // - no request went to another host; the console has no errors (and not the page's warning
 //   that the lamp's channels could not be read).
 // Prints `mean_brightness=X` and saves a screenshot of the window in <outdir>, taken before
@@ -30,9 +34,9 @@ import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-// Playwright is installed globally; `require` finds it through NODE_PATH, `import` would not.
 import { CABINET_FRONT } from "../client/js/palette.js";
 
+// Playwright is installed globally; `require` finds it through NODE_PATH, `import` would not.
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
 
@@ -174,12 +178,24 @@ try {
   const settle = () =>
     page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
   await settle();
+  const opacities = () =>
+    page.evaluate(() => ["menu", "hover"].map((id) => getComputedStyle(document.getElementById(id)).opacity));
+  check((await opacities()).join() === "0,0", `at rest the menu and the hover text have opacity ${await opacities()}`);
   // the drift stands still while the page is measured: a touch of the tank pauses it
   const middle = { x: VIEWPORT.width / 2, y: VIEWPORT.height / 2 };
   await page.mouse.move(middle.x, middle.y);
   await page.mouse.down();
   await page.mouse.up();
   await settle();
+  await page.waitForFunction(
+    () => ["menu", "hover"].every((id) => getComputedStyle(document.getElementById(id)).opacity === "1"), null,
+    { timeout: 5000 }).catch(() => check(false, "the menu and the hover text did not appear with a pointer move"));
+  const hoverPh = Number(await page.textContent('#hover [data-key="ph"] .figure'));
+  check(hoverPh > 7 && hoverPh < 9, `the hover text's pH is ${hoverPh}`);
+  check(await page.evaluate(() => {
+    const box = document.getElementById("hover").getBoundingClientRect();
+    return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2).id === "tank";
+  }), "the hover text takes the pointer from the tank");
   const m = await page.evaluate(measure);
   const { hash, ...shown } = m;
   console.log(JSON.stringify(shown));
@@ -240,6 +256,21 @@ try {
   mkdirSync(outdir, { recursive: true });
   await page.screenshot({ path: join(outdir, name) });
   console.log(`saved ${join(outdir, name)}`);
+
+  // the readouts, by keyboard: Tab reaches the menu's first entry, Enter opens its panel
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  const panelPh = Number(await page.textContent('#readouts dd[data-key="ph"]', { timeout: 5000 }).catch(() => NaN));
+  check(panelPh > 7 && panelPh < 9, `the readouts' pH is ${panelPh}`);
+  await page.click('#readouts button[data-days="7"]');
+  await page.waitForFunction(() => {
+    const chart = document.querySelector('#readouts [data-r="chart"]');
+    return Number(chart.dataset.points) >= 1 && /^M[\d. ]+L/.test(chart.querySelector("path").getAttribute("d"));
+  }, null, { timeout: 5000 }).catch(() => check(false, "the chart of 7 days has no line"));
+  await settle();
+  await page.screenshot({ path: join(outdir, `readouts-${name}`) });
+  await page.keyboard.press("Escape");
+  check(await page.evaluate(() => document.getElementById("readouts").hidden), "Escape did not close the readouts");
 
   const maxPan = sceneW - m.viewW;
   if (maxPan < MIN_DRIFT_ART_PX) check(m.pan === Math.floor(maxPan / 2), `the view stands at ${m.pan} of ${maxPan}`);

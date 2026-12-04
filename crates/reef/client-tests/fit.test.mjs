@@ -141,6 +141,18 @@ test("the_drift_waits_while_the_tank_is_held", () => {
   assert.equal(pan.offset, 198);
 });
 
+test("a_touch_without_a_drag_pauses_the_drift_too", () => {
+  const pan = new Pan(400);
+  pan.hold();
+  pan.tick(5);
+  pan.release();
+  // no drag at all: the drift still waits DRAG_PAUSE_S from the release
+  pan.tick(DRAG_PAUSE_S);
+  assert.equal(pan.offset, 200);
+  pan.tick(1);
+  assert.equal(pan.offset, 200 + DRIFT_ART_PX_PER_S);
+});
+
 test("a_time_that_is_no_number_is_ignored", () => {
   const pan = new Pan(400);
   for (const dt of [NaN, Infinity, -Infinity, -3, undefined]) {

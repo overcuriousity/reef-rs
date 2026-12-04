@@ -48,6 +48,9 @@ export class View {
     this.dirty = false;
     this.paintedOffset = -1;
     this.lastMs = null;
+    // told where the tank lies after every fit: `{ left, top, width, height }` of what is
+    // shown of it, in CSS pixels (the page's text over the tank is placed by it)
+    this.onPlace = null;
     window.addEventListener("resize", () => this.fit());
     this.watchRatio();
     this.listenForDrags();
@@ -118,6 +121,19 @@ export class View {
     this.canvas.style.height = h / dpr + "px";
     this.canvas.classList.toggle("pannable", this.layout.maxPan > 0);
     this.dirty = true;
+    if (this.onPlace) this.onPlace(this.place());
+  }
+
+  // Where the shown part of the tank lies in the window, CSS pixels; null before the first fit.
+  place() {
+    if (!this.layout) return null;
+    const { tankLeft, tankTop, viewW, scale } = this.layout;
+    return {
+      left: tankLeft / this.dpr,
+      top: tankTop / this.dpr,
+      width: (viewW * scale) / this.dpr,
+      height: (this.scene.height * scale) / this.dpr,
+    };
   }
 
   // One animation frame at `ms` (milliseconds, as requestAnimationFrame gives them): the

@@ -9,6 +9,38 @@
 </head>
 <body>
 <canvas id="tank"></canvas>
+<div id="hover" class="fading" aria-hidden="true"></div>
+<p id="storage-error" role="alert"></p>
+<nav id="menu" class="fading" aria-label="Menu">
+<button type="button" data-panel="readouts">Readouts</button>
+<button type="button" data-panel="lens">Lens</button>
+<button type="button" data-panel="controls">Controls</button>
+</nav>
+<section id="readouts" class="panel" aria-label="Readouts" hidden>
+<h2>Readouts</h2>
+<p><span data-r="time"></span><br><span data-r="mode"></span></p>
+<dl data-r="values"></dl>
+<h3>History</h3>
+<p class="choices">
+<select data-r="field" aria-label="What the chart shows"></select>
+<span data-r="days" role="group" aria-label="Days shown"></span>
+</p>
+<div class="chart">
+<svg data-r="chart" viewBox="0 0 300 100" preserveAspectRatio="none" role="img" aria-label="History of the chosen reading">
+<line data-r="cursor" class="cursor" y1="0" y2="100" visibility="hidden"/>
+<path data-r="line"/>
+</svg>
+<span data-r="max" class="max"></span>
+<span data-r="mid" class="mid"></span>
+<span data-r="min" class="min"></span>
+</div>
+<p data-r="note" class="note"></p>
+<h3>Life, by carbon</h3>
+<div data-r="bar" class="bar"></div>
+<ul data-r="legend" class="legend"></ul>
+<h3>Events</h3>
+<ol data-r="events" class="events"></ol>
+</section>
 <p id="status">connecting...</p>
 <script type="module" src="js/main.js"></script>
 </body>
