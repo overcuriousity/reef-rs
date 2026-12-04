@@ -42,13 +42,14 @@ const MAX_POINTS: usize = 2000;
 /// Fields of a `chem` row besides the dissolved ones.
 const DERIVED_FIELDS: [&str; 4] = ["ph", "omega_arag", "temp_c", "par_surface"];
 
-/// Answers a question from the world as it stands. Reads only.
-pub fn answer(world: &World, q: &Question) -> Result<Value, InspectError> {
+/// Answers a question from the world as it stands. Reads only. `fast_forward` says whether a
+/// fast forward is running, which the equipment answer passes on.
+pub fn answer(world: &World, q: &Question, fast_forward: bool) -> Result<Value, InspectError> {
     match *q {
         Question::Cell { x, y } => cell(world, x, y),
         Question::Strain { id } => strain(world, id),
         Question::Region { x, y, w, h } => region(world, x, y, w, h),
-        Question::Equipment => equipment(world),
+        Question::Equipment => equipment(world, fast_forward),
     }
 }
 
@@ -82,11 +83,13 @@ fn region(world: &World, x: usize, y: usize, w: usize, h: usize) -> Result<Value
     Ok(json!({ "x": x, "y": y, "w": w, "h": h, "cells": cells }))
 }
 
-/// The equipment as the world holds it, with the tank's UTC offset.
-fn equipment(world: &World) -> Result<Value, InspectError> {
+/// The equipment as the world holds it, with the tank's UTC offset and whether a fast forward
+/// runs it now (its own maintenance rules, not the key holder's settings).
+fn equipment(world: &World, fast_forward: bool) -> Result<Value, InspectError> {
     let mut v = serde_json::to_value(&world.equip)
         .map_err(|e| InspectError::Internal(format!("the equipment does not serialise: {e}")))?;
     v["utc_offset_minutes"] = json!(world.clock.utc_offset_min);
+    v["fast_forward"] = json!(fast_forward);
     Ok(v)
 }
 
@@ -260,7 +263,7 @@ mod tests {
     fn a_rock_cell_lists_its_strains_densest_first() {
         let w = world(7);
         let (x, y) = first_cell(&w, CellKind::Rock, 2);
-        let v = answer(&w, &Question::Cell { x, y }).unwrap();
+        let v = answer(&w, &Question::Cell { x, y }, false).unwrap();
         assert_eq!(v["kind"], "rock");
         for f in Field::ALL {
             assert!(v["pore"][f.name()].is_number(), "pore lacks {}", f.name());
@@ -276,7 +279,7 @@ mod tests {
     #[test]
     fn a_water_cell_reports_light() {
         let w = world(7);
-        let v = answer(&w, &Question::Cell { x: 5, y: 0 }).unwrap();
+        let v = answer(&w, &Question::Cell { x: 5, y: 0 }, false).unwrap();
         assert_eq!(v["kind"], "water");
         assert_eq!(v["light"].as_array().unwrap().len(), N_BANDS);
         assert_eq!(v["band_nm"].as_array().unwrap().len(), N_BANDS);
@@ -287,7 +290,7 @@ mod tests {
     fn a_cell_outside_the_tank_is_not_found() {
         let w = world(7);
         for (x, y) in [(w.grid.w, 0), (0, w.grid.h), (usize::MAX, usize::MAX)] {
-            assert!(matches!(answer(&w, &Question::Cell { x, y }), Err(InspectError::NotFound(_))));
+            assert!(matches!(answer(&w, &Question::Cell { x, y }, false), Err(InspectError::NotFound(_))));
         }
     }
 
@@ -315,7 +318,7 @@ mod tests {
         w.reg.strains.push(child);
         w.reg.strains.push(grand);
 
-        let v = answer(&w, &Question::Strain { id: gid }).unwrap();
+        let v = answer(&w, &Question::Strain { id: gid }, false).unwrap();
         let chain: Vec<u64> = v["descent"].as_array().unwrap().iter().map(|r| r["id"].as_u64().unwrap()).collect();
         assert_eq!(chain, vec![cid as u64, 4], "ends at the seed");
         assert_eq!(v["parent"], cid);
@@ -329,7 +332,7 @@ mod tests {
         let share = v["open_water_share"].as_f64().unwrap();
         assert!((0.0..=1.0).contains(&share));
 
-        let seed = answer(&w, &Question::Strain { id: 4 }).unwrap();
+        let seed = answer(&w, &Question::Strain { id: 4 }, false).unwrap();
         assert!(seed["descent"].as_array().unwrap().is_empty());
     }
 
@@ -342,7 +345,7 @@ mod tests {
         for (me, parent) in [(a, b), (b, a)] {
             w.reg.ancestors.push(LineageRecord { id: me, parent: Some(parent), born_step: 1, abilities: 0 });
         }
-        let v = answer(&w, &Question::Strain { id }).unwrap();
+        let v = answer(&w, &Question::Strain { id }, false).unwrap();
         assert!(v["descent"].as_array().unwrap().len() <= w.reg.ancestors.len());
     }
 
@@ -353,7 +356,7 @@ mod tests {
         w.step();
         assert!(LightField::par(&w.pool_light()) > 0.0, "the light is on");
         for id in [3, 4] {
-            let v = answer(&w, &Question::Strain { id }).unwrap();
+            let v = answer(&w, &Question::Strain { id }, false).unwrap();
             let s = w.reg.strains.iter().find(|s| s.id == id).unwrap();
             let x = w.pool_inputs(s);
             let out = s.net.eval(&x);
@@ -369,8 +372,8 @@ mod tests {
     fn an_extinct_strain_is_not_found() {
         let mut w = world(7);
         w.reg.strains.retain(|s| s.id != 3); // its record stays among the ancestors
-        assert!(matches!(answer(&w, &Question::Strain { id: 3 }), Err(InspectError::NotFound(_))));
-        assert!(matches!(answer(&w, &Question::Strain { id: 999 }), Err(InspectError::NotFound(_))));
+        assert!(matches!(answer(&w, &Question::Strain { id: 3 }, false), Err(InspectError::NotFound(_))));
+        assert!(matches!(answer(&w, &Question::Strain { id: 999 }, false), Err(InspectError::NotFound(_))));
     }
 
     fn write_day(dir: &Path, day: u64, steps: std::ops::Range<u64>) {
@@ -500,11 +503,11 @@ mod tests {
         }
         let (rx, ry) = first_cell(&a, CellKind::Rock, 1);
         for i in 0..20usize {
-            let _ = answer(&a, &Question::Cell { x: rx, y: ry });
-            let _ = answer(&a, &Question::Cell { x: i * 3, y: i });
-            let _ = answer(&a, &Question::Strain { id: (i % 8) as u32 });
-            let _ = answer(&a, &Question::Region { x: rx.saturating_sub(i), y: ry.saturating_sub(i), w: 48, h: 48 });
-            let _ = answer(&a, &Question::Equipment);
+            let _ = answer(&a, &Question::Cell { x: rx, y: ry }, false);
+            let _ = answer(&a, &Question::Cell { x: i * 3, y: i }, false);
+            let _ = answer(&a, &Question::Strain { id: (i % 8) as u32 }, false);
+            let _ = answer(&a, &Question::Region { x: rx.saturating_sub(i), y: ry.saturating_sub(i), w: 48, h: 48 }, false);
+            let _ = answer(&a, &Question::Equipment, false);
         }
         assert_eq!(a.to_bytes(), b.to_bytes());
         a.step();
@@ -532,7 +535,7 @@ mod tests {
         let w = world(7);
         let (ex, ey) = edge_cell(&w, 4);
         let (x0, y0) = (ex - 3, ey - 3);
-        let v = answer(&w, &region(x0, y0, 7, 7)).unwrap();
+        let v = answer(&w, &region(x0, y0, 7, 7), false).unwrap();
         assert_eq!((v["x"].as_u64(), v["y"].as_u64(), v["w"].as_u64(), v["h"].as_u64()), (
             Some(x0 as u64),
             Some(y0 as u64),
@@ -551,7 +554,7 @@ mod tests {
             };
             porous += 1;
             // the same strains, in the same order, as the cell answer, cut at three
-            let whole = answer(&w, &Question::Cell { x, y }).unwrap();
+            let whole = answer(&w, &Question::Cell { x, y }, false).unwrap();
             let whole: Vec<(u64, f64)> = whole["strains"]
                 .as_array()
                 .unwrap()
@@ -582,7 +585,7 @@ mod tests {
         for s in &mut w.reg.strains {
             s.pore_c.iter_mut().for_each(|c| *c = 0.0);
         }
-        let v = answer(&w, &region(ex, ey, 1, 1)).unwrap();
+        let v = answer(&w, &region(ex, ey, 1, 1), false).unwrap();
         assert_eq!(v["cells"], json!([[]]));
     }
 
@@ -590,7 +593,7 @@ mod tests {
     fn a_region_is_clipped_to_the_tank() {
         let w = world(7);
         let (gw, gh) = (w.grid.w, w.grid.h);
-        let v = answer(&w, &region(gw - 10, gh - 5, 48, 48)).unwrap();
+        let v = answer(&w, &region(gw - 10, gh - 5, 48, 48), false).unwrap();
         assert_eq!(v["x"], gw - 10);
         assert_eq!(v["y"], gh - 5);
         assert_eq!(v["w"], 10);
@@ -599,7 +602,7 @@ mod tests {
         // the bottom rows are sand: every cell listed
         assert!(v["cells"].as_array().unwrap().iter().all(|c| c.is_array()));
         // far past the end, no overflow
-        let v = answer(&w, &region(gw - 1, 0, 48, 1)).unwrap();
+        let v = answer(&w, &region(gw - 1, 0, 48, 1), false).unwrap();
         assert_eq!(v["w"], 1);
         assert_eq!(v["cells"].as_array().unwrap().len(), 1);
     }
@@ -608,7 +611,7 @@ mod tests {
     fn a_region_outside_the_tank_is_not_found() {
         let w = world(7);
         for (x, y) in [(w.grid.w, 0), (0, w.grid.h), (usize::MAX, usize::MAX)] {
-            assert!(matches!(answer(&w, &region(x, y, 4, 4)), Err(InspectError::NotFound(_))), "({x}, {y})");
+            assert!(matches!(answer(&w, &region(x, y, 4, 4), false), Err(InspectError::NotFound(_))), "({x}, {y})");
         }
     }
 
@@ -616,15 +619,15 @@ mod tests {
     fn an_oversized_region_is_a_bad_request() {
         let w = world(7);
         for (rw, rh) in [(49, 4), (4, 49), (0, 4), (4, 0), (usize::MAX, 1)] {
-            assert!(matches!(answer(&w, &region(0, 0, rw, rh)), Err(InspectError::BadRequest(_))), "{rw} x {rh}");
+            assert!(matches!(answer(&w, &region(0, 0, rw, rh), false), Err(InspectError::BadRequest(_))), "{rw} x {rh}");
             // the size is judged before the place
             assert!(
-                matches!(answer(&w, &region(usize::MAX, 0, rw, rh)), Err(InspectError::BadRequest(_))),
+                matches!(answer(&w, &region(usize::MAX, 0, rw, rh), false), Err(InspectError::BadRequest(_))),
                 "{rw} x {rh}"
             );
         }
-        assert!(answer(&w, &region(0, 0, 48, 48)).is_ok());
-        assert!(answer(&w, &region(0, 0, 1, 1)).is_ok());
+        assert!(answer(&w, &region(0, 0, 48, 48), false).is_ok());
+        assert!(answer(&w, &region(0, 0, 1, 1), false).is_ok());
     }
 
     #[test]
@@ -632,14 +635,18 @@ mod tests {
         let mut w = world(7);
         w.apply(reef_core::Command::SetWaterChanger { every_days: 3.0, fraction: 0.2 }).unwrap();
         w.apply(reef_core::Command::SetUtcOffset { minutes: -300 }).unwrap();
-        let v = answer(&w, &Question::Equipment).unwrap();
+        let v = answer(&w, &Question::Equipment, false).unwrap();
         assert_eq!(v["changer"]["every_days"], 3.0);
         assert_eq!(v["changer"]["fraction"], 0.2);
         assert_eq!(v["utc_offset_minutes"], -300);
         // the rest of the equipment, as the world holds it
         let mut equip = serde_json::to_value(&w.equip).unwrap();
         equip["utc_offset_minutes"] = json!(-300);
+        equip["fast_forward"] = json!(false);
         assert_eq!(v, equip);
+        // during a fast forward the answer says so
+        let v = answer(&w, &Question::Equipment, true).unwrap();
+        assert_eq!(v["fast_forward"], true);
         for k in ["heater", "skimmer", "doser", "feeder", "lamp_caps", "schedule", "lamp"] {
             assert!(!v[k].is_null(), "{k}");
         }

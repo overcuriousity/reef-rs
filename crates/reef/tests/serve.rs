@@ -1063,6 +1063,7 @@ async fn the_equipment_route_answers() {
         assert!(!body[k].is_null(), "{k}: {body}");
     }
     assert_eq!(body["utc_offset_minutes"], 0);
+    assert_eq!(body["fast_forward"], false);
     let (status, body) =
         post(&server, "/api/command", Some(KEY), json!({ "SetWaterChanger": { "every_days": 3.0, "fraction": 0.2 } }))
             .await;
@@ -1075,6 +1076,11 @@ async fn the_equipment_route_answers() {
     assert_eq!(body["changer"]["every_days"], 3.0);
     assert_eq!(body["changer"]["fraction"], 0.2);
     assert_eq!(body["utc_offset_minutes"], 60);
+    assert_eq!(body["fast_forward"], false);
+    // the next frame carries the new offset
+    server.clock.advance(10);
+    wait_for_step(&server, 1).await;
+    assert_eq!(state(&server).await["utc_offset_minutes"], 60);
     server.shutdown().await;
 }
 
@@ -1110,7 +1116,22 @@ async fn scripts_and_styles_have_their_content_types() {
         assert_eq!(r.status(), 200, "{path}");
         assert!(r.headers()["content-type"].to_str().unwrap().starts_with(kind), "{path}");
     }
+    // sent as written: an HTTP client would resolve the dots itself
+    for path in ["/js/no-such.js", "/js/", "/js/../style.css", "/../Cargo.toml", "/js/%2e%2e/style.css"] {
+        assert_eq!(raw_status(&server, path).await, 404, "{path}");
+    }
     server.shutdown().await;
+}
+
+/// The status of a GET for `path` exactly as written.
+async fn raw_status(server: &TestServer, path: &str) -> u16 {
+    let mut tcp = TcpStream::connect(server.addr).await.unwrap();
+    let request = format!("GET {path} HTTP/1.1\r\nHost: reef\r\nConnection: close\r\n\r\n");
+    tcp.write_all(request.as_bytes()).await.unwrap();
+    let mut reply = Vec::new();
+    timeout(WAIT, tcp.read_to_end(&mut reply)).await.expect("an answer").unwrap();
+    let reply = String::from_utf8_lossy(&reply);
+    reply.split(' ').nth(1).and_then(|s| s.parse().ok()).unwrap_or_else(|| panic!("no status in {reply}"))
 }
 
 // ---- the soak on two cores -------------------------------------------------------------------

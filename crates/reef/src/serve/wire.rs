@@ -56,15 +56,17 @@
 //! - `step_s`: tank seconds per step (10); `steps_per_day`: steps per tank day (8640).
 //! - `band_full_umol`: 16 numbers, the photon flux per band at the water surface under the
 //!   full lamp (every channel at level 1, caps not applied), in µmol photons/m²/s: what a
-//!   light byte of 255 stands for in that band.
+//!   light byte of 255 stands for in that band. A lowered cap does not change this reference:
+//!   a capped lamp shows as light bytes below 255.
 //! - `scatter` and `scatter_reach`: the tank's light parameters of those names, with which
 //!   the view lights rock and sand as the simulation does: a porous cell with water directly
 //!   above gets that water's light, any other gets `scatter` times the mean light of the
-//!   water cells beside, above and below it; water in shadow gets `scatter ×
-//!   exp(-(d + 1) / scatter_reach)` of its row's mean lit light, `d` cells from lit water.
+//!   water cells beside, above and below it, and none when no water cell touches it; water
+//!   in shadow gets `scatter × exp(-(d + 1) / scatter_reach)` of its row's mean lit light,
+//!   `d` cells from lit water.
 //! - `utc_offset_minutes`: the tank's local time, minutes east of UTC, as it was when the
-//!   server started (hello does not change); a later `SetUtcOffset` shows in
-//!   `GET /api/equipment`, not here.
+//!   server started (hello does not change). The current offset is the frame's
+//!   `utc_offset_minutes`, which follows a later `SetUtcOffset`.
 //!
 //! # Frame
 //!
@@ -72,6 +74,8 @@
 //! - `unix_s`: the tank's time of that step, Unix seconds. During a fast forward it runs ahead
 //!   of real time and snaps back when the fast forward ends (the clock moves back by the days
 //!   run, so the time of day stays).
+//! - `utc_offset_minutes`: the tank's local time at this step, minutes east of UTC; the
+//!   lamp's schedule and the feeder's times are seconds of this local day.
 //! - `mode`: `"Live"` or `{"FastForward":{"done":4320,"total":17280}}`: STEPS done of steps
 //!   asked (`total` = days asked × 8640).
 //! - `behind_s`: whole seconds the tank is behind real time while it catches up after an
@@ -135,21 +139,27 @@
 //!   (X, Y), for the lens. W and H are 1 to 48; the rectangle is clipped to the tank.
 //!   `{"x","y","w","h","cells":[...]}` gives the rectangle as clipped and one entry per cell
 //!   of it, row-major: `null` for water, otherwise `[[strain_id, mol_c], ...]`, the three
-//!   densest living strains of that rock or sand cell (mol C in the cell, as `strains` in
-//!   `/api/cell`), densest first, an empty list where nothing lives. 404 when (X, Y) is
-//!   outside the tank, 400 when W or H is 0 or above 48, or a number is missing or not a
-//!   whole number.
+//!   densest living strains of that rock or sand cell, `mol_c` in mol C in the cell's pore
+//!   space (as `strains` in `/api/cell`), densest first, an empty list where nothing lives.
+//!   404 when (X, Y) is outside the tank, 400 when W or H is 0 or above 48, or a number is
+//!   missing or not a whole number.
 //! - `GET /api/equipment` (public): the settings the controls change, as the tank holds them
 //!   now: `{"lamp":{"channels":[{"name","spectrum":[16],"max_umol"}]},"lamp_caps":[per
 //!   channel],"schedule":{"points":[[second_of_day,[level per channel]],...]},
 //!   "heater":{"target_c","watts"},"skimmer":{"on"},"doser":{"alk_target","ca_target",
 //!   "max_eq_per_day"},"feeder":{"times_s":[...],"grams"},"changer":{"every_days",
-//!   "fraction"},"pumps":[{"x","y","strength"}],"utc_offset_minutes"}`, in the units of the
-//!   commands below; `watts` the heater's power in W, `max_eq_per_day` the most the doser
-//!   adds in a day, of either; `pumps` are fixed (no command changes them), `strength`
-//!   positive where water enters the slice, negative where it leaves. During a fast forward
-//!   it shows the equipment as the fast forward runs it (its own water change, no meals);
-//!   the key holder's settings come back when it ends.
+//!   "fraction"},"pumps":[{"x","y","strength"}],"utc_offset_minutes","fast_forward"}`, in
+//!   the units of the commands below. A lamp channel's `spectrum` is its share of light in
+//!   each of the 16 bands (summing to 1) and `max_umol` its photon flux at the water surface
+//!   at level 1, µmol photons/m²/s; `watts` is the heater's power in W; `max_eq_per_day` the
+//!   most the doser adds in a day, of either; `feeder.times_s` are seconds of the tank's
+//!   local day and `feeder.grams` dry food per meal; `pumps` are fixed (no command changes
+//!   them), `strength` positive where water enters the slice, negative where it leaves.
+//!   `fast_forward` is true while a fast forward runs: the answer then shows the equipment as
+//!   the fast forward runs it (its own water change, no meals), not the key holder's
+//!   settings, which come back when it ends. A client must not fill or refresh controls from
+//!   an answer with `fast_forward` true (nor while the frames' mode is `FastForward`), so as
+//!   not to write those rules back; it asks again once the mode is `Live`.
 //! - `GET /api/history?field=F&from_day=A&to_day=B` (public): `{"field":F,"points":[[step,
 //!   value],...]}` from the measurement log, one point a tank minute, days A to B inclusive,
 //!   at most 60 days (400 otherwise, and for an unknown field). `field` is a dissolved
@@ -170,12 +180,13 @@
 //! - `POST /api/command`: one `Command`, externally tagged, answered `{"step":n,"saved":b}`
 //!   with the step it was applied at; its effect shows with the next step's frame. Commands
 //!   that arrive together (before the same step) are saved together, once, and each is
-//!   answered after that save. `saved` true means the command is in the live file and
-//!   survives a kill. `saved` false means that save failed: the command is applied and the
-//!   tank runs with it, but a kill before the next good save loses it; the frames'
-//!   `storage_error` says why, and the next save (with the next command, at the next regular
-//!   save or at shutdown) writes it. 422 with the reason when the tank refuses it, 409
-//!   during a fast forward.
+//!   answered after that save. `saved` says exactly whether the live file was written with
+//!   the command in it: true, it survives a kill; false, the live file could not be written,
+//!   the command is applied and the tank runs with it, but a kill before the next good save
+//!   loses it, and the next save (with the next command, at the next regular save or at
+//!   shutdown) writes it. Other storage trouble (a daily copy, the log) does not make
+//!   `saved` false; it shows, as does a failed live file, as the frames' `storage_error`.
+//!   422 with the reason when the tank refuses it, 409 during a fast forward.
 //!   The variants, with their units and limits:
 //!   `{"Feed":{"grams":g}}` food now, 0 < g <= the tank's limit (a fixed amount per litre);
 //!   `{"SetLampLevelCap":{"channel":i,"cap":c}}` channel index in `lamp_channels`, cap 0..1;
@@ -246,6 +257,7 @@ struct FrameText<'a> {
     light: bool,
     storage_error: &'a Option<String>,
     behind_s: u64,
+    utc_offset_minutes: i32,
 }
 
 pub fn encode_hello(h: &Hello) -> String {
@@ -275,6 +287,7 @@ pub fn encode_text(frame: &Frame, films: bool, light: bool) -> String {
         light,
         storage_error: &frame.storage_error,
         behind_s: frame.behind_s,
+        utc_offset_minutes: frame.utc_offset_minutes,
     };
     serde_json::to_string(&text).expect("a frame always serialises")
 }
@@ -322,6 +335,7 @@ mod tests {
         let mut f = Frame::of(&w, None, Mode::FastForward { done: 2, total: 9 }, events);
         f.storage_error = Some("disk full".into());
         f.behind_s = 4200;
+        f.utc_offset_minutes = -90;
         let e = encode(&f);
         let v: Value = serde_json::from_str(&e.text).unwrap();
         assert_eq!(v["t"], "frame");
@@ -331,6 +345,7 @@ mod tests {
         assert_eq!(v["mode"]["FastForward"]["total"], 9);
         assert_eq!(v["storage_error"], "disk full");
         assert_eq!(v["behind_s"], 4200);
+        assert_eq!(v["utc_offset_minutes"], -90);
         assert_eq!(v["films"], true);
         assert_eq!(v["light"], true);
         assert_eq!(v["events"][0]["Extinct"]["id"], 3);

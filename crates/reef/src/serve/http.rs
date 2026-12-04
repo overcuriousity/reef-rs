@@ -13,15 +13,15 @@
 //! (413).
 //!
 //! The public questions (`/api/cell`, `/api/strain/{id}`, `/api/lens`, `/api/equipment`,
-//! `/api/history`) need no key. Each client may ask `QUESTIONS_PER_S` a second. A client is
-//! its peer address, an IPv6 one by its /64. Behind a reverse proxy every peer is the proxy, so with `behind_proxy` the client is
-//! the last entry of `X-Forwarded-For`: the entry the fronting proxy appended itself. Earlier
-//! entries are whatever the client sent and could be forged to buy a new budget with every
-//! request, so they are ignored. A missing or unparsable header falls back to the peer. Set
-//! `behind_proxy` only when the server is reachable through the proxy alone: otherwise anyone
-//! could name their own address in the header. Questions waiting for the simulation are capped
-//! at `MAX_ASKING` and history reads at `MAX_READING`, so that questions leave room in the
-//! simulation's request queue for the key holder's commands.
+//! `/api/history`) need no key. Each client may ask `QUESTIONS_PER_S` a second. A client is its
+//! peer address, an IPv6 one by its /64. Behind a reverse proxy every peer is the proxy, so
+//! with `behind_proxy` the client is the last entry of `X-Forwarded-For`: the entry the
+//! fronting proxy appended itself. Earlier entries are whatever the client sent and could be
+//! forged to buy a new budget with every request, so they are ignored. A missing or unparsable
+//! header falls back to the peer. Set `behind_proxy` only when the server is reachable through
+//! the proxy alone: otherwise anyone could name their own address in the header. Questions
+//! waiting for the simulation are capped at `MAX_ASKING` and history reads at `MAX_READING`, so
+//! that questions leave room in the simulation's request queue for the key holder's commands.
 
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};

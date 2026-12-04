@@ -493,16 +493,16 @@ impl<C: WallClock> Sim<C> {
     }
 
     /// Writes the live file for the accepted commands not yet saved, once, and answers them.
-    /// A failed save shows in the frames, as any, and in the answers (`"saved": false`); the
-    /// commands stay applied.
+    /// A failed save shows in the frames, as any; the answers say only whether the live file
+    /// was written (`"saved"`). The commands stay applied either way.
     fn save_commands(&mut self) {
         if !self.command_replies.is_empty() {
-            let failure = self.save_now();
-            self.answer_commands(failure.is_none());
+            let (written, _) = self.save_all();
+            self.answer_commands(written);
         }
     }
 
-    /// Answers the accepted commands, saying whether the save after them held.
+    /// Answers the accepted commands, saying whether the live file now holds them.
     fn answer_commands(&mut self, saved: bool) {
         for (reply, mut answer) in self.command_replies.drain(..) {
             if let Ok(Value::Object(fields)) = &mut answer {
@@ -704,12 +704,18 @@ impl<C: WallClock> Sim<C> {
     /// Writes the live file and whatever else is waiting, and flushes the log. Returns the
     /// error, if any.
     fn save_now(&mut self) -> Option<String> {
+        self.save_all().1
+    }
+
+    /// As `save_now`; also says whether the live file itself was written.
+    fn save_all(&mut self) -> (bool, Option<String>) {
         let live = self.store.save_live(&self.world).err();
-        if live.is_none() {
+        let written = live.is_none();
+        if written {
             self.dirty = false;
         }
         let copy = self.copy_pending.then(|| self.store.save_copy(&self.world).map(|_| ()));
-        self.finish_save(live, copy)
+        (written, self.finish_save(live, copy))
     }
 
     /// The end of every save: takes note of how the live file and the copy went, retries what
@@ -758,8 +764,8 @@ impl<C: WallClock> Sim<C> {
     /// The queue was closed or `SimHandle::stop` was called, without a `Shutdown`: save and stop
     /// all the same.
     fn closed(&mut self) -> Flow {
-        let failure = self.save_now();
-        self.answer_commands(failure.is_none());
+        let (written, failure) = self.save_all();
+        self.answer_commands(written);
         self.exit.record_exit(failure);
         Flow::Stop
     }
@@ -795,7 +801,7 @@ impl<C: WallClock> Sim<C> {
                 }
             }
             Request::Rollback { day } => self.rollback(day),
-            Request::Inspect(q) => self.inspect(&q),
+            Request::Inspect(q) => self.inspect(&q, false),
             Request::Shutdown => {
                 let _ = reply.send(self.shutdown());
                 return Flow::Stop;
@@ -822,8 +828,9 @@ impl<C: WallClock> Sim<C> {
         Ok(json!({ "step": self.world.step }))
     }
 
-    fn inspect(&self, q: &Question) -> Reply {
-        inspect::answer(&self.world, q).map_err(|e| match e {
+    /// Answers a question; `fast_forward` says whether one is running.
+    fn inspect(&self, q: &Question, fast_forward: bool) -> Reply {
+        inspect::answer(&self.world, q, fast_forward).map_err(|e| match e {
             InspectError::NotFound(m) => ReplyError::NotFound(m),
             InspectError::BadRequest(m) => ReplyError::BadRequest(m),
             InspectError::Internal(m) => ReplyError::Failed(m),
@@ -897,7 +904,7 @@ impl<C: WallClock> Sim<C> {
             for _ in 0..QUEUE {
                 match self.requests.try_recv() {
                     Ok((Request::Inspect(q), reply)) => {
-                        let _ = reply.send(self.inspect(&q));
+                        let _ = reply.send(self.inspect(&q, true));
                     }
                     Ok((Request::Shutdown, reply)) => {
                         stop = Some(Some(reply));
@@ -1717,10 +1724,17 @@ mod tests {
         assert!(matches!(ask(&h, Request::Rollback { day: 0 }), Err(ReplyError::Conflict(_))));
         let id = h.frames().borrow().strains[0].id;
         assert!(ask(&h, Request::Inspect(Question::Strain { id })).is_ok());
+        // the equipment answer says the fast forward's rules are in force, not the key holder's
+        let equip = ask(&h, Request::Inspect(Question::Equipment)).unwrap();
+        assert_eq!(equip["fast_forward"], true);
+        assert_ne!(equip["changer"]["every_days"], 3.0);
         let running = wait_for(&h, 30, |f| matches!(f.mode, Mode::FastForward { .. }));
         assert!(matches!(running.mode, Mode::FastForward { total: 17280, .. }));
         wait_for(&h, 600, |f| f.mode == Mode::Live && f.step == 2 * STEPS_PER_DAY);
         stays_at(&h, 2 * STEPS_PER_DAY);
+        let equip = ask(&h, Request::Inspect(Question::Equipment)).unwrap();
+        assert_eq!(equip["fast_forward"], false);
+        assert_eq!(equip["changer"]["every_days"], 3.0);
         stop(h);
         let (w, _) = store.load_live().unwrap();
         assert_eq!(w.step, 2 * STEPS_PER_DAY);
@@ -1929,6 +1943,55 @@ mod tests {
         let (w, _) = store.load_live().unwrap();
         assert_eq!(w.equip.heater.target_c, 27.0);
         assert_eq!(w.equip.doser.alk_target, 3.0);
+        stop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_command_is_saved_when_only_the_copy_fails() {
+        let dir = temp_dir("command-copy-fails");
+        let store = Store::open(&dir, 10).unwrap();
+        // the last step of day 0, and no folder for copies: the copy of day 1 cannot be made
+        let mut w = small_world();
+        w.step = STEPS_PER_DAY - 1;
+        store.save_live(&w).unwrap();
+        std::fs::remove_dir_all(dir.join("copies")).unwrap();
+        std::fs::write(dir.join("copies"), b"not a folder").unwrap();
+        let clock = TestClock::new(DAY_S - 10);
+        let h = spawn(w, store.clone(), clock.clone(), opts());
+        settled(&h);
+        clock.advance(10);
+        let f = wait_for(&h, 10, |f| f.step == STEPS_PER_DAY);
+        let f = if f.storage_error.is_some() { f } else { wait_for(&h, 10, |f| f.storage_error.is_some()) };
+        assert!(f.storage_error.as_ref().unwrap().contains("day-000001"), "{:?}", f.storage_error);
+        let cmd = Command::SetTempTarget { celsius: 27.0 };
+        assert_eq!(ask(&h, Request::Command(cmd)), Ok(json!({ "step": STEPS_PER_DAY, "saved": true })));
+        assert_eq!(store.load_live().unwrap().0.equip.heater.target_c, 27.0);
+        // the copies' folder back, so that the exit save succeeds
+        std::fs::remove_file(dir.join("copies")).unwrap();
+        std::fs::create_dir(dir.join("copies")).unwrap();
+        stop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_command_is_saved_when_only_the_adoption_record_fails() {
+        let dir = temp_dir("command-record-fails");
+        let store = Store::open(&dir, 10).unwrap();
+        let w = small_world();
+        store.save_live(&w).unwrap();
+        // the record of adoption cannot be written: its temporary file's name is a folder
+        std::fs::create_dir(dir.join("server.json.tmp")).unwrap();
+        let clock = TestClock::new(0);
+        let h = spawn(w, store.clone(), clock.clone(), opts());
+        settled(&h);
+        let cmd = Command::SetTempTarget { celsius: 27.0 };
+        assert_eq!(ask(&h, Request::Command(cmd)), Ok(json!({ "step": 0, "saved": true })));
+        assert_eq!(store.load_live().unwrap().0.equip.heater.target_c, 27.0);
+        // the trouble shows in the frames
+        clock.advance(10);
+        wait_for(&h, 10, |f| f.storage_error.as_ref().is_some_and(|e| e.contains("server.json")));
+        std::fs::remove_dir(dir.join("server.json.tmp")).unwrap();
         stop(h);
         let _ = std::fs::remove_dir_all(&dir);
     }

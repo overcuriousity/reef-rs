@@ -50,6 +50,8 @@ pub struct Frame {
     /// Whole seconds the tank is behind real time while it catches up in mode `Live`; 0 on
     /// pace (less than a step behind) and during a fast forward. Set by the simulation thread.
     pub behind_s: u64,
+    /// The tank's local time, minutes east of UTC, at this step.
+    pub utc_offset_minutes: i32,
     /// When the light was last compared with what viewers hold, and what they hold: the light
     /// of the last frame that carried it.
     pub light_checked: u64,
@@ -120,7 +122,8 @@ pub struct Hello {
     /// use them for light that reaches around rock.
     pub scatter: f64,
     pub scatter_reach: f64,
-    /// The tank's local time, minutes east of UTC, when the server started.
+    /// The tank's local time, minutes east of UTC, when the server started; the current one is
+    /// in every frame.
     pub utc_offset_minutes: i32,
 }
 
@@ -214,6 +217,7 @@ impl Frame {
             light: pictures.light,
             storage_error: None,
             behind_s: 0,
+            utc_offset_minutes: world.clock.utc_offset_min,
             light_checked: pictures.light_checked,
             light_held: pictures.light_held,
             films_held: pictures.films_held,
@@ -524,6 +528,18 @@ mod tests {
         assert_eq!(h.lamp_channels, vec!["violet", "royal blue", "blue", "white"]);
         assert_eq!(h.max_viewers, 20);
         assert_eq!(h.cfg, w.cfg);
+    }
+
+    #[test]
+    fn a_frame_carries_the_current_utc_offset() {
+        let mut w = world();
+        let first = Frame::of(&w, None, Mode::Live, Vec::new());
+        assert_eq!(first.utc_offset_minutes, 0);
+        w.apply(reef_core::Command::SetUtcOffset { minutes: -330 }).unwrap();
+        let next = Frame::of(&w, Some(&first), Mode::Live, Vec::new());
+        assert_eq!(next.utc_offset_minutes, -330);
+        let bare = Frame::without_pictures(&w, Mode::Live, Vec::new(), &first);
+        assert_eq!(bare.utc_offset_minutes, -330);
     }
 
     #[test]
