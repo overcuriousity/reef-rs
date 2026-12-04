@@ -21,7 +21,10 @@
 // simulation's share for such a face, not the water's full downward light. Rock and sand show
 // their reflectance times the film's transmission squared (the light passes the film twice),
 // times a grain factor per art pixel, 1 + GRAIN * (hash(seed, px, py) - 0.5) * 2, with hash a
-// fixed integer hash of the tank's seed and the pixel.
+// fixed integer hash of the tank's seed and the pixel. Rock has a texture besides
+// (`rockFactor`, a display choice: palette.js): a factor per art pixel that varies smoothly
+// over several pixels and drops in pits, fixed per tank by its seed like the grain. Both are
+// worked out once per scene and scale the reflectance only: no light, no colour of their own.
 //
 // The colour of a cell is worked out once (colour.js, steps 1 to 8); the grain then scales
 // the cell's linear colour per art pixel, and a table gives the sRGB byte. A colour brighter
@@ -33,7 +36,7 @@
 // not change the pictures it is given.
 
 import { makeConverter, srgbByte } from "./colour.js";
-import { REFLECTANCE, GRAIN, BED_FILL_HALF_WIDTH } from "./palette.js";
+import { REFLECTANCE, GRAIN, BED_FILL_HALF_WIDTH, ROCK_TEXTURE, ROCK_PIT, ROCK_PIT_BELOW } from "./palette.js";
 
 const WATER = 0;
 const ROCK = 1;
@@ -64,10 +67,46 @@ function hash01(seed, x, y) {
   return (h >>> 0) / 4294967296;
 }
 
+// The widths of the rock texture's two noises, art pixels.
+const FINE_ART_PX = 6;
+const COARSE_ART_PX = 20;
+
+// Value noise, 0 to 1: a hash value at every `size`-th art pixel, blended smoothly between.
+// `salt` keeps the noises of different sizes apart.
+function valueNoise(seed, x, y, size, salt) {
+  const gx = Math.floor(x / size);
+  const gy = Math.floor(y / size);
+  const fx = x / size - gx;
+  const fy = y / size - gy;
+  const sx = fx * fx * (3 - 2 * fx);
+  const sy = fy * fy * (3 - 2 * fy);
+  const a = hash01(seed, gx + salt, gy);
+  const b = hash01(seed, gx + 1 + salt, gy);
+  const c = hash01(seed, gx + salt, gy + 1);
+  const d = hash01(seed, gx + 1 + salt, gy + 1);
+  return (a + (b - a) * sx) * (1 - sy) + (c + (d - c) * sx) * sy;
+}
+
+// The rock texture's factor on the reflectance at an art pixel: 1 ± `amount` (ROCK_TEXTURE)
+// from the two noises, and in the pits (the coarse noise below ROCK_PIT_BELOW) lower by the
+// share ROCK_PIT.
+export function rockFactor(seed, px, py, amount = ROCK_TEXTURE) {
+  const fine = valueNoise(seed, px, py, FINE_ART_PX, 1000003);
+  const coarse = valueNoise(seed, px, py, COARSE_ART_PX, 2000003);
+  const f = 1 + amount * (fine + coarse - 1);
+  return coarse < ROCK_PIT_BELOW && amount > 0 ? f * (1 - ROCK_PIT) : f;
+}
+
+// Whether an art pixel lies in a pit of the rock's texture.
+export function rockPit(seed, px, py) {
+  return valueNoise(seed, px, py, COARSE_ART_PX, 2000003) < ROCK_PIT_BELOW;
+}
+
 export class Scene {
   // `options.adaptation`: the degree of the eye's adaptation to the lamp (colour.js); the
   // palette's ADAPTATION when not given. `options.grain`: the grain, GRAIN when not given (0
-  // in tests that compare light levels).
+  // in tests that compare light levels). `options.rockTexture`: the rock texture's amount,
+  // ROCK_TEXTURE when not given (0: none, no pits either).
   constructor(hello, options = {}) {
     this.cellsWide = hello.width;
     this.cellsHigh = hello.height;
@@ -84,13 +123,16 @@ export class Scene {
     this.slotOfCell = new Int32Array(this.kinds.length);
     let next = 0;
     for (let i = 0; i < this.kinds.length; i++) this.slotOfCell[i] = this.kinds[i] !== WATER ? next++ : -1;
-    // per art pixel, the grain factor
+    // per art pixel, the grain factor, for rock times its texture
     const seed = Number(hello.cfg.seed);
     const grain = options.grain ?? GRAIN;
+    const texture = options.rockTexture ?? ROCK_TEXTURE;
     this.grain = new Float32Array(this.width * this.height);
     for (let py = 0; py < this.height; py++) {
       for (let px = 0; px < this.width; px++) {
-        this.grain[py * this.width + px] = 1 + grain * (hash01(seed, px, py) - 0.5) * 2;
+        const rock = this.kinds[(py >> 1) * this.cellsWide + (px >> 1)] === ROCK;
+        this.grain[py * this.width + px] =
+          (1 + grain * (hash01(seed, px, py) - 0.5) * 2) * (rock ? rockFactor(seed, px, py, texture) : 1);
       }
     }
     // reused by update

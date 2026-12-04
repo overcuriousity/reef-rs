@@ -42,6 +42,7 @@ test("a_refusal_is_explained", () => {
   assert.equal(explain(409, "busy"), "a fast forward is already running");
   assert.equal(explain(422, "feed grams must be between 0 and 3"), "feed grams must be between 0 and 3");
   assert.equal(explain(429, ""), "too many wrong keys; controls are paused for a minute");
+  assert.equal(explain(429, "", true), "too many questions; trying again shortly");
   assert.equal(explain(503, ""), "the tank is busy; try again");
   assert.equal(explain(0, "network down"), "the server did not answer (network down)");
   assert.equal(explain(500, "oops"), "the server answered 500: oops");

@@ -6,6 +6,8 @@
 //   drawn from fresh state; after a reconnect the pictures kept from before do not count).
 // - "lost": the connection ended or never opened; `detail.retryS` is when it is tried again
 //   (1, 2, 4, ... up to 30 s; back to 1 s once live again), `detail.code` the close code.
+//   Also when a live connection has brought nothing for SILENT_AFTER_MS (a connection that
+//   died without a close: a sleeping laptop, a proxy); `detail.silent` is true then.
 // - "full": the server is full (a `full` message, then close 1013); tried again after the
 //   `retry_after_s` the server named (`detail.retryS`).
 // - "mismatch": the server speaks another protocol (`detail.got`); never tried again.
@@ -20,6 +22,16 @@ const FIRST_DELAY_S = 1;
 const LONGEST_DELAY_S = 30;
 // when a server closes with 1013 but its `full` message was lost
 const FULL_RETRY_S = 30;
+// A live connection that has brought nothing for this long is taken for dead (a frame comes
+// every 10 s on live pace), and looked at this often.
+export const SILENT_AFTER_MS = 30000;
+const WATCH_EVERY_MS = 5000;
+
+// Whether a connection is to be given up: it is live and the last message came more than
+// SILENT_AFTER_MS ago.
+export function goneSilent(live, lastMessageMs, nowMs) {
+  return live && nowMs - lastMessageMs > SILENT_AFTER_MS;
+}
 
 // A zlib stream (what the server sends) inflated.
 export async function inflate(body) {
@@ -36,6 +48,8 @@ export function connect(url, tank, options = {}) {
   const onError = options.onError || ((err) => console.error("stream:", err));
   const Socket = options.WebSocket || globalThis.WebSocket;
   const later = options.setTimeout || globalThis.setTimeout.bind(globalThis);
+  const now = options.now || (() => Date.now());
+  let lastMessageMs = now();
   let delayS = FIRST_DELAY_S;
   let stopped = false;
   let live = false;
@@ -97,6 +111,7 @@ export function connect(url, tank, options = {}) {
     }
 
     ws.onmessage = (e) => {
+      lastMessageMs = now();
       // a message that cannot be read is reported and dropped; the next picture replaces it
       queue = queue.then(() => handle(e.data)).catch(onError);
     };
@@ -119,10 +134,27 @@ export function connect(url, tank, options = {}) {
     }
   }
 
+  // the watchdog: a live connection that went silent is closed and opened anew
+  const watch = globalThis.setInterval(() => {
+    if (stopped || !socket || !goneSilent(live, lastMessageMs, now())) return;
+    const dead = socket;
+    // what the dead socket still says is ignored (handle and closed check `ws !== socket`)
+    socket = null;
+    live = false;
+    dead.close();
+    const s = delayS;
+    delayS = Math.min(delayS * 2, LONGEST_DELAY_S);
+    onStatus("lost", { retryS: s, code: 0, silent: true });
+    later(open, s * 1000);
+  }, WATCH_EVERY_MS);
+  // (it does not keep a test's process alive)
+  if (watch && watch.unref) watch.unref();
+
   open();
   return {
     close() {
       stopped = true;
+      globalThis.clearInterval(watch);
       if (socket) socket.close();
     },
   };

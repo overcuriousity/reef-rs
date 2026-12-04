@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { Api, ApiError, QUESTIONS_PER_S } from "../client/js/api.js";
+import { Api, ApiError, QUESTIONS_PER_S, retryDelayMs } from "../client/js/api.js";
 
 // A clock that moves only when a timer runs; `fetch` records when it was called.
 function harness(answer = () => ({ ok: true, status: 200, text: async () => '{"a":1}' })) {
@@ -72,6 +72,15 @@ test("a_failed_question_does_not_stop_the_next", async () => {
   assert.deepEqual(await h.api.get("api/e"), { fine: true });
   // failures count against the budget like any question
   for (let i = 2; i < h.calls.length; i++) assert.ok(h.calls[i].at - h.calls[i - 2].at > 1000);
+});
+
+test("a_repeated_question_backs_off_after_failures", () => {
+  assert.equal(retryDelayMs(1000, 0), 1000);
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 50].map((n) => retryDelayMs(1000, n)), [2000, 4000, 8000, 16000, 30000, 30000, 30000]);
+  // never sooner than the server asked
+  assert.equal(retryDelayMs(1000, 1, 10), 10000);
+  assert.equal(retryDelayMs(1000, 1, 1), 2000);
+  assert.equal(retryDelayMs(1000, 0, 5), 5000);
 });
 
 test("a_command_carries_the_key_as_bearer", async () => {

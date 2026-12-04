@@ -54,12 +54,15 @@ export class View {
     // told where the tank lies after every fit: `{ left, top, width, height }` of what is
     // shown of it, in CSS pixels (the page's text over the tank is placed by it)
     this.onPlace = null;
+    // the drift stands still while this is set (lens.js); a drag still pans
+    this.driftHeld = false;
     window.addEventListener("resize", () => this.fit());
     this.watchRatio();
     this.listenForDrags();
+    // the next frame is asked for first: a throw in one frame does not end the drawing
     const frame = (ms) => {
-      this.tick(ms);
       requestAnimationFrame(frame);
+      this.tick(ms);
     };
     requestAnimationFrame(frame);
   }
@@ -157,7 +160,8 @@ export class View {
     const dt = this.lastMs === null ? 0 : Math.min((ms - this.lastMs) / 1000, LONGEST_TICK_S);
     this.lastMs = ms;
     if (!this.layout) return;
-    this.pan.tick(dt);
+    // (the lens holds the drift: what it shows stays under the pointer)
+    if (!this.driftHeld) this.pan.tick(dt);
     if (this.dirty || this.pan.offset !== this.paintedOffset) this.paint();
   }
 

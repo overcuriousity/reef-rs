@@ -7,6 +7,8 @@
 // rested REST_MS, and again every AGAIN_MS while it rests, through the page's Api.
 // A click on the tank (not a drag) picks the cell under the pointer, the lens's centre.
 
+import { retryDelayMs } from "./api.js";
+
 export const LENS_CELLS = 24;
 // how many times larger than on the tank a cell is drawn in the lens
 export const LENS_MAGNIFIED = 4;
@@ -86,10 +88,21 @@ export function strainsInView(answer) {
 
 // ---- the page's part ----
 
-// `options`: `canvas` (the tank's), `view` (view.js: `cellAt`, `layout`, `dpr`), `api`, `glass`
-// (the lens's own canvas), `legend` (a list element), `groupOf(id)` (the name of a strain's
-// group from the newest frame, or ""), `onPick({ x, y, strain })` (a click: the cell and its
-// densest strain's id, null when nothing lives there or it is water... see `kind`).
+function sameCell(a, b) {
+  return Boolean(a) && Boolean(b) && a.x === b.x && a.y === b.y;
+}
+
+// `options`: `canvas` (the tank's), `view` (view.js: `cellAt`, `layout`, `dpr`, `driftHeld`),
+// `api`, `glass` (the lens's own canvas), `legend` (a list element), `groupOf(id)` (the name of
+// a strain's group from the newest frame, or ""), `isLive()` (the stream is live),
+// `onPick({ x, y, strain })` (a click: the cell and its densest strain's id, null when the
+// lens knows of none there).
+//
+// While the lens is on the tank does not drift (view.driftHeld), so what the glass shows stays
+// under the pointer; a drag still pans, so the pointer's cell is worked out anew from its
+// place whenever it is used, and an answer is drawn only while the pointer is on the cell it
+// was asked for. Nothing is asked while the tab is hidden or the stream is not live (`wake`
+// takes it up again); after a failure the wait doubles up to 30 s (api.js: retryDelayMs).
 export class Lens {
   constructor(options) {
     Object.assign(this, options);
@@ -97,12 +110,15 @@ export class Lens {
     this.doc = this.canvas.ownerDocument;
     this.ctx = this.glass.getContext("2d");
     this.small = this.doc.createElement("canvas");
-    // the pointer's place (client pixels) and cell, the last answer
+    // the pointer's place (client pixels), the cell last seen under it, the last answer
     this.pointer = null;
     this.cell = null;
     this.answer = null;
-    this.restTimer = null;
+    this.timer = null;
     this.asking = false;
+    this.failures = 0;
+    // asking stopped because the tab is hidden or the stream is not live
+    this.sleeping = false;
     this.down = null;
     this.canvas.addEventListener("pointermove", (e) => this.moved(e));
     this.canvas.addEventListener("pointerleave", () => this.away());
@@ -116,51 +132,83 @@ export class Lens {
 
   setOn(on) {
     this.on = on;
+    this.view.driftHeld = on;
     if (!on) this.away();
   }
 
   away() {
-    clearTimeout(this.restTimer);
+    clearTimeout(this.timer);
+    this.timer = null;
     this.pointer = null;
     this.cell = null;
     this.glass.hidden = true;
   }
 
+  // The cell under the pointer now (the tank may have been dragged since it moved).
+  current() {
+    return this.pointer ? this.view.cellAt(this.pointer[0], this.pointer[1]) : null;
+  }
+
+  schedule(ms) {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.ask();
+    }, ms);
+  }
+
+  // The tab is shown again, or the stream is live again.
+  wake() {
+    if (!this.sleeping) return;
+    this.sleeping = false;
+    if (this.on && this.pointer) this.schedule(REST_MS);
+  }
+
   moved(e) {
     if (!this.on) return;
     this.pointer = [e.clientX, e.clientY];
-    const cell = this.view.cellAt(e.clientX, e.clientY);
+    const cell = this.current();
     if (!cell) return this.away();
-    const same = this.cell && this.cell.x === cell.x && this.cell.y === cell.y;
+    const same = sameCell(cell, this.cell);
     this.cell = cell;
     this.place();
     if (same) return;
-    clearTimeout(this.restTimer);
-    this.restTimer = setTimeout(() => this.ask(), REST_MS);
+    // the glass is cleared until the new cell's answer has come
+    this.draw();
+    this.schedule(REST_MS);
   }
 
   async ask() {
-    const cell = this.cell;
+    const cell = this.current();
     if (!this.on || !cell || this.asking) return;
+    if (this.doc.hidden || !this.isLive()) {
+      this.sleeping = true;
+      return;
+    }
+    this.cell = cell;
     this.asking = true;
     const r = regionFor(cell.x, cell.y, cell.tankW);
     let answer = null;
+    let wait = AGAIN_MS;
     try {
       answer = await this.api.get(`api/lens?x=${r.x}&y=${r.y}&w=${r.w}&h=${r.h}`);
+      this.failures = 0;
     } catch (err) {
+      this.failures++;
+      wait = retryDelayMs(AGAIN_MS, this.failures, err.retryAfterS);
       this.legend.replaceChildren(Object.assign(this.doc.createElement("li"), {
         textContent: `the lens could not be filled: ${err.message}`,
       }));
     }
     this.asking = false;
-    if (!this.on || !this.cell) return;
-    if (answer && this.cell === cell) {
-      this.answer = { ...answer, centre: cell };
-      this.draw();
-    }
-    // once a second while the pointer rests; at once (after the rest) when it has moved on
-    clearTimeout(this.restTimer);
-    this.restTimer = setTimeout(() => this.ask(), this.cell === cell ? AGAIN_MS : REST_MS);
+    const now = this.current();
+    if (!this.on || !now) return;
+    const stayed = sameCell(now, cell);
+    if (answer && stayed) this.answer = { ...answer, centre: cell };
+    this.draw();
+    // once a second while the pointer rests; after the rest when it has moved on; later
+    // after a failure
+    this.schedule(answer && !stayed ? REST_MS : wait);
   }
 
   // The glass beside the pointer, each cell LENS_MAGNIFIED times as large as on the tank, in
@@ -174,7 +222,6 @@ export class Lens {
       this.glass.height = size;
       this.glass.style.width = `${css}px`;
       this.glass.style.height = `${css}px`;
-      this.answer = null;
     }
     const [px, py] = this.pointer;
     const gap = 16;
@@ -185,17 +232,23 @@ export class Lens {
     this.glass.hidden = false;
   }
 
+  // The last answer in the glass, if the pointer is on the cell it was asked for; an empty
+  // glass otherwise.
   draw() {
     const a = this.answer;
-    if (!a || this.glass.hidden) return;
+    if (this.glass.hidden) return;
+    const ctx = this.ctx;
+    ctx.clearRect(0, 0, this.glass.width, this.glass.height);
+    if (!a || !sameCell(a.centre, this.current())) {
+      this.glass.dataset.filled = "0";
+      return;
+    }
     const perCell = this.glass.width / LENS_CELLS;
     this.small.width = a.w;
     this.small.height = a.h;
     const image = new ImageData(a.w, a.h);
     paintRegion(a, image.data);
     this.small.getContext("2d").putImageData(image, 0, 0);
-    const ctx = this.ctx;
-    ctx.clearRect(0, 0, this.glass.width, this.glass.height);
     ctx.imageSmoothingEnabled = false;
     // the region as clipped lies where its cells are around the centre
     const half = LENS_CELLS / 2;

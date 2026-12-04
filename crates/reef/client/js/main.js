@@ -36,13 +36,14 @@ const tank = new Tank();
 const api = new Api(location.href);
 const readouts = new Readouts(document.getElementById("readouts"), api);
 const controls = new Controls(document.getElementById("controls"), api);
-const inspector = new Inspector(document.getElementById("inspector"), api, () => tank.frame);
+const inspector = new Inspector(document.getElementById("inspector"), api, () => tank.frame, () => live);
 const lens = new Lens({
   canvas,
   view,
   api,
   glass: document.getElementById("lens-glass"),
   legend: document.getElementById("lens-legend"),
+  isLive: () => live,
   // a strain's group, from the newest frame
   groupOf(id) {
     const s = tank.frame && (tank.frame.strains || []).find((row) => row.id === id);
@@ -164,7 +165,11 @@ function drawPicture() {
   view.draw();
 }
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && pictureWaits) drawPicture();
+  if (document.hidden) return;
+  if (pictureWaits) drawPicture();
+  // the lens and the inspector ask again
+  lens.wake();
+  inspector.wake();
 });
 
 connect(streamUrl(), tank, {
@@ -204,5 +209,9 @@ connect(streamUrl(), tank, {
     document.body.classList.toggle("stale", !live);
     // another protocol: nothing is asked again
     if (status === "mismatch") clearTimeout(lampTimer);
+    if (live) {
+      lens.wake();
+      inspector.wake();
+    }
   },
 });

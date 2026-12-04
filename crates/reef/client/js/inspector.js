@@ -6,6 +6,7 @@
 // The server's answer does not name the network's inputs and outputs, so they are numbered
 // here in the order the simulation holds them.
 
+import { retryDelayMs } from "./api.js";
 import { figure, groupName, tankDay, STEPS_PER_DAY } from "./readouts.js";
 
 const REFRESH_MS = 1000;
@@ -25,9 +26,14 @@ export function abilitiesOf(names) {
 }
 
 // `root`: the panel (index.html; parts by `data-i`), `api` the page's Api, `frameNow()` the
-// newest frame or null.
+// newest frame or null, `isLive()` whether the stream is live. A strain is not asked for
+// while the tab is hidden or the stream is not live (`wake` takes it up again); after a
+// failure the wait doubles up to 30 s (api.js: retryDelayMs).
 export class Inspector {
-  constructor(root, api, frameNow) {
+  constructor(root, api, frameNow, isLive = () => true) {
+    this.isLive = isLive;
+    this.failures = 0;
+    this.sleeping = false;
     this.root = root;
     this.doc = root.ownerDocument;
     this.api = api;
@@ -58,8 +64,17 @@ export class Inspector {
     return e;
   }
 
+  // The tab is shown again, or the stream is live again.
+  wake() {
+    if (!this.sleeping) return;
+    this.sleeping = false;
+    if (this.strain !== null) this.refresh();
+  }
+
   begin(title) {
     clearTimeout(this.timer);
+    this.failures = 0;
+    this.sleeping = false;
     this.strain = null;
     this.root.hidden = false;
     this.part("title").textContent = title;
@@ -78,6 +93,10 @@ export class Inspector {
   async refresh() {
     const opened = this.opened;
     const id = this.strain;
+    if (this.doc.hidden || !this.isLive()) {
+      this.sleeping = true;
+      return;
+    }
     let answer = null;
     let err = null;
     try {
@@ -86,17 +105,25 @@ export class Inspector {
       err = e;
     }
     if (opened !== this.opened) return;
+    let wait = REFRESH_MS;
     if (answer) {
+      this.failures = 0;
       this.part("note").textContent = "";
-      this.renderStrain(answer);
+      try {
+        this.renderStrain(answer);
+      } catch (e) {
+        this.part("note").textContent = `the strain's answer could not be shown: ${e.message}`;
+      }
     } else if (err.status === 404) {
       // it stays as it was last seen
       this.part("note").textContent = `strain ${id} is extinct: it died out or was removed`;
       return;
     } else {
+      this.failures++;
+      wait = retryDelayMs(REFRESH_MS, this.failures, err.retryAfterS);
       this.part("note").textContent = `the strain could not be read: ${err.message}`;
     }
-    this.timer = setTimeout(() => this.refresh(), REFRESH_MS);
+    this.timer = setTimeout(() => this.refresh(), wait);
   }
 
   renderStrain(a) {
@@ -107,7 +134,7 @@ export class Inspector {
     fact("pigment", String(a.pigment).toLowerCase());
     if (frame) fact("age", `${figure(Math.max(0, frame.step - a.born_step) / STEPS_PER_DAY)} tank days`);
     fact("carbon", `${figure(a.total_c) ?? "no reading"} mol C`);
-    fact("in open water", `${figure(a.open_water_share * 100) ?? "no reading"} %`);
+    fact("in open water", typeof a.open_water_share === "number" ? `${figure(a.open_water_share * 100)} %` : "–");
 
     const descent = this.el("ol", undefined, "descent");
     descent.dataset.i = "descent";
@@ -176,7 +203,23 @@ export class Inspector {
     return svg;
   }
 
-  // A cell's sheet: for water the light in it, per band and as PAR.
+  // The strains of a cell as the server lists them (`[{ id, mol_c }]`, densest first), each
+  // a button that opens the strain.
+  strainList(strains) {
+    const ul = this.el("ul", undefined, "legend");
+    for (const s of strains) {
+      const li = this.el("li");
+      const button = this.el("button", `strain ${s.id}: ${figure(s.mol_c) ?? "?"} mol C here`);
+      button.type = "button";
+      button.addEventListener("click", () => this.showStrain(s.id));
+      li.append(button);
+      ul.append(li);
+    }
+    return ul;
+  }
+
+  // A cell's sheet: for water the light in it, per band and as PAR; for sand and rock who
+  // lives on it and, for rock, in its inside.
   async showCell(x, y) {
     const opened = this.begin(`Cell ${x}, ${y}`);
     let a;
@@ -188,7 +231,16 @@ export class Inspector {
     }
     if (opened !== this.opened) return;
     if (a.kind !== "water") {
-      this.part("body").replaceChildren(this.el("p", `${a.kind}: nothing lives here`));
+      const surface = Array.isArray(a.strains) ? a.strains : [];
+      const inside = a.inside && Array.isArray(a.inside.strains) ? a.inside.strains : [];
+      const parts = [];
+      if (surface.length > 0) {
+        parts.push(this.el("h3", a.kind === "rock" ? "On the rock's surface" : "In the sand"), this.strainList(surface));
+      }
+      if (inside.length > 0) parts.push(this.el("h3", "In the rock's inside"), this.strainList(inside));
+      if (parts.length === 0) parts.push(this.el("p", `${a.kind}: nothing lives here`));
+      else if (a.kind === "rock" && surface.length === 0) parts.unshift(this.el("p", "nothing lives on the rock's surface here"));
+      this.part("body").replaceChildren(...parts);
       return;
     }
     const svg = this.doc.createElementNS(SVG, "svg");

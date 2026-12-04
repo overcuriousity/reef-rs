@@ -87,6 +87,20 @@ export const EXPOSURE = 2.2;
 // the grain of rock and sand. Source: assumption (the plan's value; a display choice).
 export const GRAIN = 0.12;
 
+// The texture of bare rock (scene.js: rockFactor), on top of the grain. All three are
+// dimensionless. Source: display choice: bare carbonate rock is not a homogeneous surface; the
+// simulation holds one rock material. They scale the rock's reflectance only, so the texture
+// darkens with the light like everything else and is black at night; sand keeps its grain only.
+// - ROCK_TEXTURE: the largest relative change of reflectance from a variation that is
+//   coherent over several art pixels (two value noises, about 6 and 20 art pixels wide, each
+//   giving half of it).
+// - ROCK_PIT: the further drop of reflectance (as a share) in the pits, the places where the
+//   coarse noise (0 to 1) is below ROCK_PIT_BELOW.
+// - ROCK_PIT_BELOW: that threshold; about a quarter of the rock's area lies below it.
+export const ROCK_TEXTURE = 0.25;
+export const ROCK_PIT = 0.35;
+export const ROCK_PIT_BELOW = 0.35;
+
 // The Bradford cone matrix (dimensionless): CIE XYZ to the "sharpened" cone responses
 // (rho, gamma, beta) in which the eye's adaptation to a light's colour is a gain per cone.
 // Source: K. M. Lam, "Metamerism and colour constancy", PhD thesis, University of Bradford,

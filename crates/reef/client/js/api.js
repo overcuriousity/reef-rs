@@ -21,13 +21,27 @@ const GUARD_MS = 50;
 // The server refused or could not be reached. `status` is the HTTP status (0 when there was
 // no answer, 200 when the answer could not be read), `text` the server's own words (the
 // `error` of its JSON, else the body) or why there was no answer.
+// `retryAfterS`: the seconds the server asked to wait (its `Retry-After`), or null.
 export class ApiError extends Error {
-  constructor(status, text) {
+  constructor(status, text, retryAfterS = null) {
     super(status > 0 ? `${text} (status ${status})` : text);
     this.name = "ApiError";
     this.status = status;
     this.text = text;
+    this.retryAfterS = retryAfterS;
   }
+}
+
+// The longest wait between two tries of a question that is asked again and again.
+export const LONGEST_RETRY_MS = 30000;
+
+// How long to wait before a repeated question (the lens, the inspector) is asked again:
+// `baseMs` after an answer; after `failures` failures in a row twice as long with each, up to
+// LONGEST_RETRY_MS, and never sooner than the server asked (`retryAfterS`).
+export function retryDelayMs(baseMs, failures, retryAfterS = null) {
+  const grown = failures > 0 ? Math.min(baseMs * 2 ** Math.min(failures, 20), LONGEST_RETRY_MS) : baseMs;
+  const asked = typeof retryAfterS === "number" && retryAfterS > 0 ? retryAfterS * 1000 : 0;
+  return Math.max(grown, asked);
 }
 
 export class Api {
@@ -87,7 +101,9 @@ export class Api {
       readable = false;
     }
     if (!answer.ok) {
-      throw new ApiError(answer.status, readable && parsed && typeof parsed.error === "string" ? parsed.error : body);
+      const after = Number(answer.headers && answer.headers.get ? answer.headers.get("Retry-After") : NaN);
+      throw new ApiError(answer.status, readable && parsed && typeof parsed.error === "string" ? parsed.error : body,
+        Number.isFinite(after) && after > 0 ? after : null);
     }
     if (!readable) throw new ApiError(answer.status, "the answer is not JSON");
     return parsed;

@@ -3,7 +3,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { deflateSync } from "node:zlib";
 
-import { connect } from "../client/js/stream.js";
+import { connect, goneSilent, SILENT_AFTER_MS } from "../client/js/stream.js";
+
+test("a_live_connection_that_went_silent_is_given_up", () => {
+  assert.equal(SILENT_AFTER_MS, 30000);
+  assert.equal(goneSilent(true, 1000, 31000), false);
+  assert.equal(goneSilent(true, 1000, 31001), true);
+  // one that is not live yet is the reconnect's business
+  assert.equal(goneSilent(false, 1000, 99000), false);
+});
 import { Tank, FILMS, LIGHT } from "../client/js/protocol.js";
 
 // Records the sockets opened and lets the test play the server.

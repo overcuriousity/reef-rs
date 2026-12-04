@@ -2,9 +2,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { Scene, channelLight, lampColours, lampChannelsOf, lampRetryS } from "../client/js/scene.js";
+import { Scene, rockFactor, rockPit, channelLight, lampColours, lampChannelsOf, lampRetryS } from "../client/js/scene.js";
 import { makeConverter, srgbByte } from "../client/js/colour.js";
-import { REFLECTANCE, GRAIN } from "../client/js/palette.js";
+import { REFLECTANCE, GRAIN, ROCK_TEXTURE, ROCK_PIT } from "../client/js/palette.js";
 
 const W = 4;
 const H = 180;
@@ -108,7 +108,7 @@ test("open_water_shows_the_back_pane_at_the_scatter_share", () => {
   // The back pane is a face lit from the side, like a rock's front face: it gets the scatter
   // share of the water's light. Same light on water and rock: the water is the back pane's
   // reflectance times scatter under it (no grain), the rock its own reflectance (with grain).
-  const s = new Scene(hello());
+  const s = new Scene(hello(), { rockTexture: 0 });
   s.update(lightOf(150), clearFilms());
   const conv = makeConverter(BAND_NM, FULL);
   const lin = new Float64Array(4);
@@ -121,7 +121,7 @@ test("open_water_shows_the_back_pane_at_the_scatter_share", () => {
 });
 
 test("a_rock_cell_is_drawn_with_the_light_the_picture_gives_it", () => {
-  const s = new Scene(hello());
+  const s = new Scene(hello(), { rockTexture: 0 });
   const light = lightOf(0);
   setCell(light, 0, 100, 200);
   setCell(light, 1, 100, 100);
@@ -262,6 +262,63 @@ test("the_same_tank_gives_the_same_grain", () => {
   const other = new Scene(hello({ cfg: { length_cells: W, depth_m: 0.3, seed: 8 } }));
   other.update(lightOf(200), clearFilms());
   assert.notDeepEqual(other.pixels, a.pixels);
+});
+
+test("rock_has_a_texture_from_the_seed_and_none_at_night", () => {
+  assert.equal(ROCK_TEXTURE, 0.25);
+  assert.equal(ROCK_PIT, 0.35);
+  // the same seed, the same texture; another seed, another
+  const N = 600;
+  let same = true;
+  let differs = 0;
+  let sum = 0;
+  let pits = 0;
+  let least = Infinity;
+  let most = -Infinity;
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const f = rockFactor(7, x, y);
+      if (f !== rockFactor(7, x, y)) same = false;
+      if (Math.abs(f - rockFactor(8, x, y)) > 0.01) differs++;
+      sum += f;
+      if (rockPit(7, x, y)) pits++;
+      if (f < least) least = f;
+      if (f > most) most = f;
+    }
+  }
+  assert.ok(same);
+  assert.ok(differs > (N * N) / 2, `${differs}`);
+  // within 1 ± ROCK_TEXTURE outside the pits, lower by ROCK_PIT in them
+  assert.ok(most <= 1 + ROCK_TEXTURE && least >= (1 - ROCK_TEXTURE) * (1 - ROCK_PIT), `${least} to ${most}`);
+  // about a quarter of the rock is pits (seed 7: 0.275), and the mean factor is what the
+  // pits take away (seed 7: 0.910 against 1 - 0.35 × 0.275 = 0.904)
+  const share = pits / (N * N);
+  assert.ok(share > 0.15 && share < 0.35, `pits ${share}`);
+  const mean = sum / (N * N);
+  assert.ok(Math.abs(mean / (1 - ROCK_PIT * share) - 1) < 0.05, `mean ${mean}, pits ${share}`);
+  // it is coherent: neighbouring art pixels differ little outside a pit's edge
+  let steps = 0;
+  for (let x = 0; x < N - 1; x++) if (Math.abs(rockFactor(7, x, 50) - rockFactor(7, x + 1, 50)) > 0.1) steps++;
+  assert.ok(steps < N / 10, `${steps} jumps in a row of ${N}`);
+  // in a scene: lit rock shows it, sand does not, and night stays black
+  const lit = new Scene(hello(), { grain: 0 });
+  const flat = new Scene(hello(), { grain: 0, rockTexture: 0 });
+  lit.update(lightOf(150), clearFilms());
+  flat.update(lightOf(150), clearFilms());
+  let rockChanged = false;
+  for (let y = 100; y < 110; y++) {
+    for (let x = 0; x < 3; x++) {
+      if (JSON.stringify(cellPixels(lit, x, y)) !== JSON.stringify(cellPixels(flat, x, y))) rockChanged = true;
+    }
+  }
+  assert.ok(rockChanged);
+  assert.deepEqual(cellPixels(lit, 1, 175), cellPixels(flat, 1, 175));
+  assert.deepEqual(cellPixels(lit, 3, 50), cellPixels(flat, 3, 50));
+  const night = new Scene(hello());
+  night.update(lightOf(0), clearFilms());
+  for (let i = 0; i < night.pixels.length; i += 4) {
+    assert.equal(night.pixels[i] + night.pixels[i + 1] + night.pixels[i + 2], 0);
+  }
 });
 
 test("updating_with_the_same_pictures_does_no_work", () => {

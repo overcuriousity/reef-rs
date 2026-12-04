@@ -302,3 +302,12 @@ They are not simulation parameters; changes to them are listed here all the same
     before the lamp's channels are asked for again after a failure, doubling from the first
     to the second value. Source: display choice (the server allows a client 4 questions a
     second).
+- 2026-12-04: bare rock gets a texture. New `ROCK_TEXTURE` = 0.25 (largest relative change of
+  the rock's reflectance from a variation coherent over several art pixels: two value noises
+  about 6 and 20 art pixels wide, seeded by the tank's seed like the grain), `ROCK_PIT` = 0.35
+  (the further drop of reflectance in pits) and `ROCK_PIT_BELOW` = 0.35 (the pits are where the
+  coarse noise, 0 to 1, is below it: about a quarter of the rock's area, so lit rock is on
+  average 9% darker than before). Reason: bare carbonate rock is not a homogeneous surface;
+  the simulation holds one rock material and the rock looked flat. Display only: the factors
+  scale reflectance (dark at night, films still tint it); sand keeps its grain only. No
+  simulation outcome is involved.

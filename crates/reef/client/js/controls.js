@@ -67,8 +67,9 @@ export function commandFor(form, values) {
   }
 }
 
-// A refusal in words: the status and the server's own text.
-export function explain(status, text) {
+// A refusal in words: the status and the server's own text. `reading`: it was a question of
+// the public kind (the settings), where 429 means too many questions, not too many wrong keys.
+export function explain(status, text, reading = false) {
   switch (status) {
     case 0:
       return `the server did not answer (${text})`;
@@ -82,7 +83,7 @@ export function explain(status, text) {
     case 422:
       return text;
     case 429:
-      return "too many wrong keys; controls are paused for a minute";
+      return reading ? "too many questions; trying again shortly" : "too many wrong keys; controls are paused for a minute";
     case 503:
       return "the tank is busy; try again";
     default:
@@ -129,8 +130,12 @@ export class Controls {
     this.doc = root.ownerDocument;
     this.api = api;
     this.part = (name) => root.querySelector(`[data-c="${name}"]`);
-    // the key, in memory only
+    // the key, in memory only; it is set once the server has accepted it
     this.key = null;
+    // counts the keys tried, so that the answer for an earlier one is dropped
+    this.attempt = 0;
+    // a command is on its way: nothing else is sent until it is answered
+    this.busy = false;
     this.open = false;
     this.fastForward = false;
     // lamp channel names, from the equipment
@@ -195,9 +200,11 @@ export class Controls {
     this.part("key-form").hidden = keyed;
     this.part("with-key").hidden = !keyed;
     this.part("with-key").disabled = this.fastForward;
+    this.part("forget-row").hidden = !keyed;
   }
 
   forget(why) {
+    this.attempt++;
     this.key = null;
     this.say(why, true);
     this.show();
@@ -210,34 +217,54 @@ export class Controls {
     else this.say(text, true);
   }
 
-  // The key as typed: tried on the list of copies, which needs it.
-  async useKey(key) {
-    this.key = key;
+  // The key as typed: tried on the list of copies, which needs it. It is the page's key only
+  // once that has been answered; any failure forgets it, and the answer for a key that has
+  // been replaced or forgotten meanwhile is dropped.
+  async useKey(candidate) {
+    const attempt = ++this.attempt;
+    this.key = null;
+    this.show();
     this.say("trying the key...");
-    if (await this.readCopies()) {
-      this.say("the key was accepted");
-      this.show();
-      this.readEquipment();
+    let copies;
+    try {
+      copies = await this.api.get("api/copies", candidate);
+    } catch (err) {
+      if (attempt !== this.attempt) return;
+      const text = explain(err.status, err.text);
+      this.say(err.status === 401 ? `${text}; nothing was changed` : `${text}; the key was not kept, enter it again`, true);
+      return;
     }
+    if (attempt !== this.attempt) return;
+    this.key = candidate;
+    this.showCopies(copies);
+    this.say("the key was accepted");
+    this.show();
+    this.readEquipment();
   }
 
   async readCopies() {
+    const key = this.key;
     try {
-      const copies = await this.api.get("api/copies", this.key);
-      const list = this.part("copies");
-      list.replaceChildren(...copies.map((c) => {
-        const li = this.el("li", `day ${c.day} `);
-        const button = this.el("button", `Roll back to day ${c.day}`, { type: "button" });
-        button.addEventListener("click", () => this.rollback(c.day));
-        li.append(button);
-        return li;
-      }));
-      if (copies.length === 0) list.append(this.el("li", "no daily copies yet", { class: "none" }));
+      const copies = await this.api.get("api/copies", key);
+      if (key !== this.key) return false;
+      this.showCopies(copies);
       return true;
     } catch (err) {
-      this.refused(err);
+      if (key === this.key) this.refused(err);
       return false;
     }
+  }
+
+  showCopies(copies) {
+    const list = this.part("copies");
+    list.replaceChildren(...copies.map((c) => {
+      const li = this.el("li", `day ${c.day} `);
+      const button = this.el("button", `Roll back to day ${c.day}`, { type: "button" });
+      button.addEventListener("click", () => this.rollback(c.day));
+      li.append(button);
+      return li;
+    }));
+    if (copies.length === 0) list.append(this.el("li", "no daily copies yet", { class: "none" }));
   }
 
   // The settings as the tank holds them, into the forms. Not during a fast forward.
@@ -247,10 +274,18 @@ export class Controls {
     try {
       e = await this.api.get("api/equipment");
     } catch (err) {
-      this.say(`the settings could not be read: ${explain(err.status, err.text)}`, true);
+      this.say(`the settings could not be read: ${explain(err.status, err.text, true)}`, true);
       return;
     }
     if (e.fast_forward || this.fastForward) return;
+    try {
+      this.fill(e);
+    } catch (err) {
+      this.say(`the settings could not be shown: ${err.message}`, true);
+    }
+  }
+
+  fill(e) {
     for (const [form, values] of Object.entries(valuesOf(e))) {
       for (const [name, value] of Object.entries(values)) {
         const input = this.root.querySelector(`form[data-form="${form}"] input[name="${name}"]`);
@@ -274,8 +309,21 @@ export class Controls {
     }));
   }
 
+  // One request of the key holder's at a time: from "sending..." until the answer, further
+  // submits are ignored (no meal or water change twice by a double click).
+  async send(path, body) {
+    const key = this.key;
+    this.busy = true;
+    this.say("sending...");
+    try {
+      return await this.api.post(path, body, key);
+    } finally {
+      this.busy = false;
+    }
+  }
+
   async command(form, values) {
-    if (this.key === null) return;
+    if (this.key === null || this.busy) return;
     let body;
     try {
       body = commandFor(form, values);
@@ -283,9 +331,8 @@ export class Controls {
       this.say(err.message, true);
       return;
     }
-    this.say("sending...");
     try {
-      const answer = await this.api.post("api/command", body, this.key);
+      const answer = await this.send("api/command", body);
       this.say(`accepted at step ${answer.step}` + (answer.saved ? "" :
         "; not yet written to disk: it would be lost if the server were killed now"), !answer.saved);
       this.readEquipment();
@@ -295,7 +342,7 @@ export class Controls {
   }
 
   async startFastForward(days) {
-    if (this.key === null) return;
+    if (this.key === null || this.busy) return;
     if (!Number.isInteger(days) || days < 1) return this.say("days must be a whole number, 1 or more", true);
     const sure = this.doc.defaultView.confirm(
       `Fast forward ${days} tank ${days === 1 ? "day" : "days"}?\n\nThe tank runs as fast as it can, with automatic ` +
@@ -303,7 +350,7 @@ export class Controls {
       "by rolling back to a daily copy.");
     if (!sure) return this.say("no fast forward was started");
     try {
-      const answer = await this.api.post("api/fast-forward", { days }, this.key);
+      const answer = await this.send("api/fast-forward", { days });
       this.say(`a fast forward of ${answer.days} ${answer.days === 1 ? "day" : "days"} has started`);
     } catch (err) {
       this.refused(err);
@@ -311,12 +358,12 @@ export class Controls {
   }
 
   async rollback(day) {
-    if (this.key === null) return;
+    if (this.key === null || this.busy) return;
     const sure = this.doc.defaultView.confirm(
       `Roll the tank back to its copy of day ${day}?\n\nEverything that happened in the tank since that copy is lost.`);
     if (!sure) return this.say("the tank was not rolled back");
     try {
-      const answer = await this.api.post("api/rollback", { day }, this.key);
+      const answer = await this.send("api/rollback", { day });
       this.say(`rolled back to day ${day}; the tank is at step ${answer.step}`);
       this.readCopies();
       this.readEquipment();

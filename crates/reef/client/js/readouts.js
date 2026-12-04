@@ -238,7 +238,8 @@ export function eventText(event) {
     case "Culled":
       return `strain ${e.id} was removed to keep within the limit on strains`;
     case "Command":
-      return `the key holder: ${e.text}`;
+      // (a key holder's command, or the server's own: a rollback, a fast forward's start)
+      return `command: ${e.text}`;
     default:
       return `${kind}: ${JSON.stringify(e)}`;
   }

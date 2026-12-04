@@ -57,7 +57,7 @@
 <p data-c="result" class="result" role="status"></p>
 <p data-c="progress" class="note"></p>
 <form data-c="key-form">
-<label>Key <input data-c="key" type="password" autocomplete="off" aria-label="Key"></label>
+<label>Key <input data-c="key" type="password" autocomplete="one-time-code" aria-label="Key"></label>
 <button type="submit">Use key</button>
 <p class="note">The controls need the tank's key. It is kept for this tab only, until the page is closed or reloaded.</p>
 </form>
@@ -71,8 +71,8 @@
 <button type="submit">Fast forward</button></form>
 <h3>Daily copies</h3>
 <ul data-c="copies"></ul>
-<p><button type="button" data-c="forget">Forget the key</button></p>
 </fieldset>
+<p data-c="forget-row" hidden><button type="button" data-c="forget">Forget the key</button></p>
 </section>
 <p id="status">connecting...</p>
 <script type="module" src="js/main.js"></script>

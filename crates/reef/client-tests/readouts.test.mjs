@@ -159,7 +159,7 @@ test("events_are_told_in_plain_words", () => {
     "a new strain appeared: strain 7, from strain 3 (aerobic heterotroph, phototroph)");
   assert.equal(eventText({ Extinct: { id: 12, step: 100 } }), "strain 12 died out");
   assert.equal(eventText({ Culled: { id: 9, step: 100 } }), "strain 9 was removed to keep within the limit on strains");
-  assert.equal(eventText({ Command: { step: 100, text: "Feed { grams: 1.0 }" } }), "the key holder: Feed { grams: 1.0 }");
+  assert.equal(eventText({ Command: { step: 100, text: "Feed { grams: 1.0 }" } }), "command: Feed { grams: 1.0 }");
   // an event this page does not know is shown as it came
   assert.equal(eventText({ Odd: { step: 1 } }), 'Odd: {"step":1}');
 });
