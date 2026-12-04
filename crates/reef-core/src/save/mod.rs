@@ -280,8 +280,17 @@ mod tests {
     #[test]
     fn the_saved_reference_tank_still_loads() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../worlds/reference-seed7-run-in-day22.reef");
-        let w = load(&path).unwrap();
+        let (mut w, from) = load_any(&path).unwrap();
+        assert_eq!(from, 2);
         assert_eq!(w.cfg, WorldConfig::reference(7));
+        assert!(w.grid.n_inside() > 0);
+        for (surface, _) in w.grid.inside_pairs() {
+            assert!(w.reg.strains.iter().all(|s| s.pore_c[surface as usize] == 0.0), "rock surface {surface} is clean");
+        }
+        let start = w.inventory();
+        w.step();
+        let drift = w.drift_since(start);
+        assert!(drift < 1e-12, "drift {drift}");
     }
 
     #[test]
@@ -382,8 +391,19 @@ mod tests {
         for _ in 0..70 {
             w.step();
         }
-        let old = w.to_v2();
+        let mut old = w.to_v2();
+        // best growth recorded on a rock surface, on sand and in the open water
+        let (rock, rock_inside) = w.grid.inside_pairs()[3];
+        let sand = (0..w.grid.n_porous()).find(|s| w.grid.inside_of(*s).is_none()).unwrap();
+        old.best_slot[0] = Some(rock as usize);
+        old.best_slot[1] = Some(sand);
+        old.best_slot[2] = None;
         let (back, from) = upgraded(&old, "upgrade-v2").unwrap();
+        assert_eq!(
+            back.best_slot()[..3],
+            [Some(rock_inside as usize), Some(sand), None],
+            "best growth follows the biomass"
+        );
         assert_eq!(from, 2);
         let g = &back.grid;
         assert_eq!(g.n_porous(), old.grid.cell_of_slot.len());

@@ -279,7 +279,7 @@ impl World {
     /// The parameters format 2 lacked get their default values.
     ///
     /// `old` must have passed `v2::World::check`; the result is checked when it is loaded.
-    pub fn from_v2(old: crate::save::v2::World) -> World {
+    pub(crate) fn from_v2(old: crate::save::v2::World) -> World {
         let kinds =
             old.grid.kinds.iter().map(|k| [CellKind::Water, CellKind::Rock, CellKind::Sand][*k as usize]).collect();
         let grid = Grid::new(old.grid.w, old.grid.h, kinds);
@@ -311,6 +311,8 @@ impl World {
             strain.active = vec![false; n.div_ceil(BLOCK)];
         }
         refresh_active(&mut reg);
+        // a best growth on a rock surface now lies in its inside, where the biomass went
+        let best_slot = old.best_slot.iter().map(|slot| slot.map(|s| grid.inside_of(s).unwrap_or(s))).collect();
         World {
             cfg: old.cfg,
             step: old.step,
@@ -328,10 +330,16 @@ impl World {
             params,
             growth_c: old.growth_c,
             best_amount: old.best_amount,
-            best_slot: old.best_slot,
+            best_slot,
             events: old.events,
             cache: None,
         }
+    }
+
+    /// Where each strain's best growth since the last mutation was recorded.
+    #[cfg(test)]
+    pub(crate) fn best_slot(&self) -> &[Option<usize>] {
+        &self.best_slot
     }
 
     /// The world as format 2 would have stored it: each rock cell's inside merged back into its

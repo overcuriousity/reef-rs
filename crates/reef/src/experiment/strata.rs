@@ -174,7 +174,8 @@ pub fn measure(world: &World) -> Strata {
         let a = acc.entry(group_name(strain.abilities)).or_default();
         a.carbon += strain.total_c();
         a.pool += strain.pool_c;
-        for (slot, c) in strain.pore_c.iter().enumerate() {
+        // porous slots only: carbon in rock insides counts in `carbon`, not in the depth table
+        for (slot, c) in strain.pore_c[..n].iter().enumerate() {
             if *c == 0.0 {
                 continue;
             }
@@ -370,6 +371,23 @@ mod tests {
         assert!(row.mean_depth.unwrap() >= 5.0, "{row:?}");
         assert!((row.by_depth[4] + row.by_depth[5] - 1.0).abs() < 1e-9);
         assert_eq!(row.open_water_share, 0.0);
+    }
+
+    #[test]
+    fn biomass_in_a_rock_inside_is_left_out_of_the_depth_table() {
+        let mut world = small_world();
+        let (surface, inside) = world.grid.inside_pairs()[0];
+        let strain = &mut world.reg.strains[0];
+        strain.pool_c = 0.0;
+        strain.pore_c.iter_mut().for_each(|c| *c = 0.0);
+        strain.pore_c[surface as usize] = 1e-9;
+        strain.pore_c[inside as usize] = 3e-9;
+        let name = crate::experiment::group_name(strain.abilities);
+        let s = measure(&world);
+        let row = s.groups.iter().find(|g| g.group == name).unwrap();
+        assert!((row.carbon - 4e-9).abs() < 1e-21, "{row:?}");
+        assert!((row.by_depth.iter().sum::<f64>() - 1.0).abs() < 1e-9, "{row:?}");
+        assert_eq!(row.mean_depth, Some(slot_depths(&world.grid)[surface as usize] as f64));
     }
 
     #[test]
