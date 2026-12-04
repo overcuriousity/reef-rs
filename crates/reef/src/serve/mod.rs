@@ -225,8 +225,16 @@ async fn stop_simulation(sim: Arc<SimHandle>) -> Result<(), String> {
     let finished = sim.finished();
     // sets a flag: never waits, whatever the queue holds
     sim.stop();
-    let ended = tokio::task::spawn_blocking(move || finished.wait(SAVE_WAIT)).await.unwrap_or(false);
-    if ended { Ok(()) } else { Err(format!("the simulation did not stop within {SAVE_WAIT:?}")) }
+    let ended = tokio::task::spawn_blocking({
+        let finished = finished.clone();
+        move || finished.wait(SAVE_WAIT)
+    })
+    .await
+    .unwrap_or(false);
+    if !ended {
+        return Err(format!("the simulation did not stop within {SAVE_WAIT:?}"));
+    }
+    finished.exit_save().map_err(|e| format!("the exit save failed: {e}"))
 }
 
 /// How `reef serve` is set up.

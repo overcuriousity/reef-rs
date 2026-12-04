@@ -457,3 +457,21 @@ fn serve_behind_a_proxy_counts_forwarded_clients() {
     assert!(server.wait_exit(30).success());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn serve_whose_exit_save_fails_says_so_and_exits_nonzero() {
+    let dir = temp_dir("serve-save-fails");
+    small_world(&dir);
+    let mut server = Server::start(&dir, &["--data", "data", "--world", "a.reef", "--listen", "127.0.0.1:0"]);
+    parse_listening(&server.listening_line());
+    // a directory where the file goes: the save fails, also for root
+    let live = dir.join("data/world.reef");
+    std::fs::remove_file(&live).unwrap();
+    std::fs::create_dir(&live).unwrap();
+    server.sigterm();
+    let status = server.wait_exit(30);
+    assert!(!status.success(), "{status:?}");
+    let err = Server::stderr_text(&dir);
+    assert!(err.contains("exit save failed") && err.contains("world.reef"), "{err}");
+    std::fs::remove_dir_all(dir).unwrap();
+}

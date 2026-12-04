@@ -143,15 +143,32 @@ pub struct SimHandle {
     stop: Arc<AtomicBool>,
 }
 
-/// Set once the simulation thread has ended, after its last save, also when it panicked.
-/// Clones share the flag; it outlives the handle.
+/// Set once the simulation thread has ended, after its last save, also when it panicked, and
+/// holds how the exit save went. Clones share it; it outlives the handle.
 #[derive(Clone, Debug, Default)]
-pub struct Finished(Arc<(Mutex<bool>, Condvar)>);
+pub struct Finished {
+    done: Arc<(Mutex<bool>, Condvar)>,
+    /// How the exit save went; `None` until the thread has recorded it.
+    exit: Arc<Mutex<Option<Result<(), String>>>>,
+}
 
 impl Finished {
+    /// How the thread's exit save went. After a panic, or if the thread ended without saving,
+    /// an error saying so. Meaningful once `wait` has returned true.
+    pub fn exit_save(&self) -> Result<(), String> {
+        let exit = self.exit.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        exit.clone().unwrap_or_else(|| Err("the simulation thread ended without its exit save".to_string()))
+    }
+
+    /// Records the outcome of the exit save: `None` for a save that went well.
+    fn record_exit(&self, failure: Option<String>) {
+        let mut exit = self.exit.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        *exit = Some(failure.map_or(Ok(()), Err));
+    }
+
     /// Waits at most `timeout` for the thread to end; whether it has.
     pub fn wait(&self, timeout: Duration) -> bool {
-        let (done, ended) = &*self.0;
+        let (done, ended) = &*self.done;
         let done = done.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let (done, _) =
             ended.wait_timeout_while(done, timeout, |done| !*done).unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -159,7 +176,7 @@ impl Finished {
     }
 
     fn set(&self) {
-        let (done, ended) = &*self.0;
+        let (done, ended) = &*self.done;
         *done.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
         ended.notify_all();
     }
@@ -228,6 +245,7 @@ pub fn spawn(world: World, store: Store, clock: impl WallClock, opts: SimOptions
     let stop = Arc::new(AtomicBool::new(false));
     let thread_stop = stop.clone();
     let on_end = SetOnDrop(finished.clone());
+    let exit = finished.clone();
     let thread = std::thread::Builder::new()
         .name("reef-sim".into())
         .spawn(move || {
@@ -237,7 +255,7 @@ pub fn spawn(world: World, store: Store, clock: impl WallClock, opts: SimOptions
                 .thread_name(|i| format!("reef-sim-{i}"))
                 .build()
                 .expect("cannot start the simulation's worker threads");
-            pool.install(move || Sim::new(world, store, clock, opts, queue, frames_tx, first, thread_stop).run());
+            pool.install(move || Sim::new(world, store, clock, opts, queue, frames_tx, first, thread_stop, exit).run());
         })
         .expect("cannot start the simulation thread");
     SimHandle { requests, frames, thread, finished, stop }
@@ -256,6 +274,8 @@ struct Sim<C: WallClock> {
     requests: Receiver<Msg>,
     /// Set through `SimHandle::stop`.
     stop: Arc<AtomicBool>,
+    /// Where the outcome of the exit save is recorded.
+    exit: Finished,
     frames: watch::Sender<Arc<Frame>>,
     last_frame: Arc<Frame>,
     last_sent: Instant,
@@ -289,6 +309,7 @@ impl<C: WallClock> Sim<C> {
         frames: watch::Sender<Arc<Frame>>,
         last_frame: Arc<Frame>,
         stop: Arc<AtomicBool>,
+        exit: Finished,
     ) -> Sim<C> {
         let (log, log_failure) = match LogWriter::open(&store.log_dir()) {
             Ok(log) => (Some(log), None),
@@ -302,6 +323,7 @@ impl<C: WallClock> Sim<C> {
             opts,
             requests,
             stop,
+            exit,
             frames,
             last_frame,
             last_sent: Instant::now(),
@@ -579,7 +601,8 @@ impl<C: WallClock> Sim<C> {
     /// The queue was closed or `SimHandle::stop` was called, without a `Shutdown`: save and stop
     /// all the same.
     fn closed(&mut self) -> Flow {
-        self.save_now();
+        let failure = self.save_now();
+        self.exit.record_exit(failure);
         Flow::Stop
     }
 
@@ -608,7 +631,9 @@ impl<C: WallClock> Sim<C> {
     }
 
     fn shutdown(&mut self) -> Reply {
-        match self.save_now() {
+        let failure = self.save_now();
+        self.exit.record_exit(failure.clone());
+        match failure {
             None => Ok(json!({ "step": self.world.step })),
             Some(e) => Err(ReplyError::Failed(e)),
         }
@@ -730,6 +755,7 @@ impl<C: WallClock> Sim<C> {
                 Flow::Go
             }
             Some(reply) => {
+                self.exit.record_exit(failure.clone());
                 if let Some(reply) = reply {
                     let _ = reply.send(match failure {
                         None => Ok(json!({ "step": self.world.step })),
@@ -1312,6 +1338,45 @@ mod tests {
         wait_for(&h, 10, |f| f.storage_error.is_none());
         assert_eq!(store.load_live().unwrap().0.step, 2);
         stop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_exit_save_is_reported() {
+        let dir = temp_dir("exit-save-fails");
+        let clock = TestClock::new(0);
+        let (_store, h) = start(&dir, small_world(), &clock, opts());
+        settled(&h);
+        let live = dir.join("world.reef");
+        std::fs::remove_file(&live).unwrap();
+        std::fs::create_dir(&live).unwrap();
+        let finished = h.finished();
+        h.stop();
+        assert!(finished.wait(Duration::from_secs(10)));
+        let err = finished.exit_save().expect_err("the save cannot succeed");
+        assert!(err.contains("world.reef"), "{err}");
+        h.join();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_good_exit_save_reports_ok() {
+        let dir = temp_dir("exit-save-ok");
+        let clock = TestClock::new(0);
+        let (_store, h) = start(&dir, small_world(), &clock, opts());
+        settled(&h);
+        let finished = h.finished();
+        h.stop();
+        assert!(finished.wait(Duration::from_secs(10)));
+        assert_eq!(finished.exit_save(), Ok(()));
+        h.join();
+        // the same through a shutdown request
+        let (_store, h) = start(&dir, small_world(), &clock, opts());
+        let finished = h.finished();
+        assert!(ask(&h, Request::Shutdown).is_ok());
+        assert!(finished.wait(Duration::from_secs(10)));
+        assert_eq!(finished.exit_save(), Ok(()));
+        h.join();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
