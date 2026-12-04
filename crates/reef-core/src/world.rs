@@ -293,6 +293,8 @@ impl World {
     /// was off when the light was last computed). Otherwise it is computed from the lamp at the
     /// last step that computed the light and the open water as saved, which is as close to what
     /// an unbroken run would hold as can be known: the open water of that step is not saved.
+    /// The lamp settings and the clock offset are also taken as saved and applied to that past
+    /// step, as if they had not changed since it.
     ///
     /// `old` must have passed `v2::World::check`; the result is checked when it is loaded.
     pub(crate) fn from_v2(old: crate::save::v2::World) -> World {
@@ -1607,10 +1609,12 @@ mod tests {
         crate::save::save(&unbroken, &path).unwrap();
         let mut reloaded = crate::save::load(&path).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
-        for _ in 0..20 {
+        // 33 -> 73: crosses a creep step (step % CREEP_EVERY == CREEP_EVERY - 1) and six light steps
+        for _ in 0..40 {
             unbroken.step();
             reloaded.step();
         }
+        assert!((33..73).any(|s| s % CREEP_EVERY == CREEP_EVERY - 1), "the run crosses a creep step");
         assert!(unbroken.to_bytes() == reloaded.to_bytes(), "a world reloaded in daylight must continue identically");
     }
 
@@ -1631,7 +1635,10 @@ mod tests {
             s.active[hidden / BLOCK] = true;
         }
         let before = s.pore_c[hidden];
-        for _ in 0..100 {
+        w.step(); // step 0 computes the light
+        let par = LightField::par(&w.surface_light()[hidden]);
+        assert!(par > 0.0, "the hidden rock surface is lit after the first light step: PAR {par}");
+        for _ in 1..100 {
             w.step();
         }
         let after = w.reg.strains[algae].pore_c[hidden];
