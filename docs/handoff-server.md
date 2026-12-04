@@ -1,50 +1,45 @@
-# Handoff: server plan (stage 1, plan 2), kept current while the work goes on
+# Handoff: stage 1, kept current while the work goes on
 
 Branch `claude/determined-lamport-lvft9e`. Work only on this branch, push to it, no pull
-request, keep `cargo test -p reef-core --release` and `cargo test -p reef --release` green.
+request. Test rules are in `CLAUDE.md`: the normal suites (`cargo test -p reef-core --release`,
+`cargo test -p reef --release`) are unit tests and take about a minute together; nothing that
+simulates tank days belongs in them.
 
-## What is finished
+## State on 2026-12-04
 
-**The run-in is closed.** All five stage 1 gates pass; results, the reference tank and the
-known deviations are in `docs/gates-stage1.md`. The run-in reference tank is saved as
-`worlds/reference-seed7-run-in-day22.reef` (world file format 2).
+| Part | State |
+|---|---|
+| Plan 1, simulation core | Built, whole-branch review and fix wave done (6578052) |
+| Plan 2, server | All ten tasks built; whole-branch review and two fix rounds done (d440f93 to 1414d4b) |
+| Plan 5, rock surface and inside | Tasks 1 to 5 built and reviewed. Tasks 6 (gates again), 7 (matured tank migrated, experiments redone) and 8 (speed, only if a gate fails) wait for the end of stage 1 |
+| Plan 3, browser view | Tasks 1 and 2 done, task 3 (tank on screen) in work, 4 to 8 open |
+| Plan 4, experiments and report | Experiments run on the old rock model (`experiments/stage1/`); to be redone under plan 5 task 7; `docs/stage1-report.md` not written |
+| Stage 2 plan | Not written |
 
-**The server plan** is `docs/superpowers/plans/2026-12-03-stage1-plan2-server-and-stream.md`.
-These tasks are built, reviewed clean and pushed:
+**What changed under the server since its plan was closed (plan 5):** the world file format is 3
+(`save::VERSION`); format 2 files are upgraded by `reef migrate` (`save/v2.rs`). The wire protocol
+is 2: the light picture shows a rock cell's surface light, `/api/cell` carries
+`inside: {pore, strains}` for rock, `/api/lens` reads the surface only. `serve/wire.rs` is the
+reference.
 
-| Task | What | Where |
-|---|---|---|
-| 1 | `World::replace_params`, `World::shift_clock`, commands as JSON | `crates/reef-core/src/world.rs` |
-| 2 | `reef migrate` | `crates/reef/src/migrate.rs`, `tests/migrate.rs`, `reef-core/src/save.rs` |
-| 3 | Data directory: live file, daily copies, fallback | `crates/reef/src/serve/store.rs` |
-| 4 | Simulation thread: pacing, catch-up, fast forward, rollback | `serve/sim.rs`, `serve/maintenance.rs` |
-| 5 | Frames and wire protocol 1 | `serve/frame.rs`, `serve/wire.rs` |
-| 8a | Inspector functions (no routes yet) | `serve/inspect.rs` |
-| 6 | Page, state, stream, viewer cap (commits b42702e, 3ea4d7f) | `serve/http.rs`, `serve/mod.rs`, `client/index.html`, `tests/serve.rs` |
-| 7 | Access key, control routes, migrate on the fast-forward rules (918d055, b44cff5) | `serve/auth.rs`, `serve/http.rs`, `migrate.rs` |
-| 8b | Public inspector routes with a per-client limit (74bcba8, 12c4801) | `serve/http.rs`, `tests/serve.rs` |
-| 9 | `reef serve` (9724339, f88cb78, a99e41c, 1e90163) | `main.rs`, `serve/mod.rs`, `serve/sim.rs`, `tests/cli.rs` |
+**The saved tanks** (`worlds/reference-seed7-run-in-day22.reef`, `...-matured-day82.reef`) are
+format 2, from before plan 5, and are kept. The gate results in `docs/gates-stage1.md` are also
+from before plan 5.
 
-Last full test run (commit 1e90163, in a cloud container running as root): core 159,
-program library 92, command line 21, migration 11, server 34, all passing. Reported by the
-implementer's run. One core test (`failed_save_keeps_the_old_file`) returns early as root.
+## What has not been run
 
-## What is unfinished
-
-- **Task 10: not started.**
-- **Real-tank migration check: done.** The reference tank settled; the table is in
-  `docs/gates-stage1.md`.
-- **Final whole-branch review** of this plan, and the one still owed for plan 1.
-
-## Order of the remaining work
-
-Tasks 6 to 9 edit the same files (`serve/http.rs`, `tests/serve.rs`), so they go one after
-another: 6, then 7, then 8b, then 9, then 10. Task 10 times the server on two cores and
-needs an otherwise idle machine.
+By the owner's decision every long run waits until stage 1 is fully implemented and is then run
+once: the five gates on the new rock model, the migration of the day-22 and day-82 tanks with
+settling, the experiments, the long tests (`cargo test -p reef-core --release -- --ignored long_`;
+`cargo test -p reef --release -- --ignored --skip two_cores`), the two-core test with 300 viewers
+on the new format, and a comparison run at 6 mm cells. Until then nothing measured says that the
+plan 5 model passes the run-in, conservation, repeatability or speed gates. The speed gate is the
+one at risk (worst case 428 ms against a limit of 500 ms before plan 5, which added about 0.7
+times the slots). The end of a fast forward is covered by the long tests only.
 
 ## Decisions that differ from the plan's text
 
-The plan was written before these; they are binding for the remaining tasks.
+The server plan was written before these; they are how the server is built.
 
 - `crates/reef` has a library target (`src/lib.rs`: `pub mod serve; pub mod migrate;`) so
   tests in `tests/` can reach the server code. Module files and dependencies already exist.
@@ -65,9 +60,6 @@ The plan was written before these; they are binding for the remaining tasks.
 - Light is resent to viewers by content: at most every 6 steps the frame compares the
   light viewers hold (`Frame::light_held`) with the current one and resends on a difference
   of 2 or more in any byte. This replaced the plan's lamp-level rule, which could go stale.
-- `reef migrate` sets the settling water change directly on the equipment (every 7 days,
-  10%) and puts the key holder's setting back before saving. Task 7 is to switch this to
-  `maintenance::fast_forward_rules`.
 - Task 7's throttle differs from the plan: the right key always passes. Wrong or missing keys
   get 429 while the throttle is closed (5 wrong within 60 s close it for 60 s). The plan's
   rule let any anonymous client lock the key holder out.
@@ -78,7 +70,7 @@ The plan was written before these; they are binding for the remaining tasks.
   cleared while it settles and put back; with `--keep-params` the water change comes from
   the file's own parameters.
 
-## Things the next tasks must carry
+## Things later work on the server must know
 
 - **From task 6:** `Frame` has `films_held` beside `light_held`; films are sent when a
   multiple of 60 steps is crossed or the step goes back. `GET /api/state` says `films` and
@@ -93,7 +85,8 @@ The plan was written before these; they are binding for the remaining tasks.
   goes by the last `X-Forwarded-For` entry; off by default). Task 10 documents it.
 - **Task 9:** `--key-file` goes through `auth::load` (no file named: controls off; a named
   file that is missing, unreadable or shorter than 24 characters: start-up error).
-- **Task 10:** the two-core test starts from the saved run-in tank.
+- **Task 10 (done):** the two-core test starts from the saved run-in tank (format 2), which it
+  upgrades on loading into a scratch copy: read in the test, not run since plan 5.
 
 ## Deferred minor findings from the reviews
 
