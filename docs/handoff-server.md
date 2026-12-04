@@ -22,15 +22,15 @@ These tasks are built, reviewed clean and pushed:
 | 8a | Inspector functions (no routes yet) | `serve/inspect.rs` |
 | 6 | Page, state, stream, viewer cap (commits b42702e, 3ea4d7f) | `serve/http.rs`, `serve/mod.rs`, `client/index.html`, `tests/serve.rs` |
 | 7 | Access key, control routes, migrate on the fast-forward rules (918d055, b44cff5) | `serve/auth.rs`, `serve/http.rs`, `migrate.rs` |
+| 8b | Public inspector routes with a per-client limit (74bcba8, 12c4801) | `serve/http.rs`, `tests/serve.rs` |
 
-Last full test run (commit b44cff5, in a cloud container running as root): core 159,
-program library 82, command line 8, migration 11, server 20, all passing; the server tests
-passed five times in a row. Reported by the implementer's run. One core test
-(`failed_save_keeps_the_old_file`) returns early as root.
+Last full test run (commit 12c4801, in a cloud container running as root): core 159,
+program library 87, command line 8, migration 11, server 34, all passing. Reported by the
+implementer's run. One core test (`failed_save_keeps_the_old_file`) returns early as root.
 
 ## What is unfinished
 
-- **Tasks 8b, 9, 10: not started.**
+- **Tasks 9, 10: not started.**
 - **Real-tank migration check: done.** The reference tank settled; the table is in
   `docs/gates-stage1.md`.
 - **Final whole-branch review** of this plan, and the one still owed for plan 1.
@@ -64,6 +64,9 @@ The plan was written before these; they are binding for the remaining tasks.
 - Task 7's throttle differs from the plan: the right key always passes. Wrong or missing keys
   get 429 while the throttle is closed (5 wrong within 60 s close it for 60 s). The plan's
   rule let any anonymous client lock the key holder out.
+- Inspector questions: at most 32 cell or strain questions wait for the simulation at once
+  and at most 4 history reads run at once (503 above), so viewers cannot fill the request
+  queue against the key holder. IPv6 clients are counted by their /64.
 - `reef migrate` settles under `maintenance::fast_forward_rules`: the feeder's meal times are
   cleared while it settles and put back; with `--keep-params` the water change comes from
   the file's own parameters.
@@ -75,6 +78,8 @@ The plan was written before these; they are binding for the remaining tasks.
   `light` false. Tests start a server with `serve::start_for_test(world, TestOptions { .. })`;
   new options go into `TestOptions`.
 - **Task 8b:** `inspect::history` reads files and must run in `spawn_blocking`.
+- **Task 9:** add `--behind-proxy` (sets `AppState::behind_proxy`: the question limit then
+  goes by the last `X-Forwarded-For` entry; off by default). Task 10 documents it.
 - **Task 9:** `--key-file` goes through `auth::load` (no file named: controls off; a named
   file that is missing, unreadable or shorter than 24 characters: start-up error).
 - **Task 10:** the two-core test starts from the saved run-in tank.
