@@ -4049,6 +4049,8 @@ mod tests {
     fn a_stock_network_that_is_not_there_is_refused() {
         let mut w = crate::testutil::small_world(3);
         let (x, y) = crate::testutil::frag_site(&w, 0, Layer::Rock, 0, 0);
+        // whatever stock the program was built with: the test starts from an empty one
+        w.corals.species[0].stock.clear();
         let bytes = w.to_bytes();
         let mut cmd = add_coral(0, &w, Layer::Rock, x, y);
         if let Command::AddCoral { brain, .. } = &mut cmd {
