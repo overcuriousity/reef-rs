@@ -891,3 +891,33 @@ the hatchery has run), and the corals carry the day's totals of carbon fixed, bu
 format 4 file is carried over by `reef migrate`: its colonies stay as they are, each species is
 replaced by the program's species of the same name (one the program does not know keeps its values
 and gets the three values above and an empty stock), and the totals start at zero.
+
+## 2026-12-05: Stage 2 Plan B, Task 6: Hatchery settings
+
+`reef hatch` raises a species' starter networks offline, by selection with mutation, no gradients.
+Written before the first real run (which is Task 11 and has not happened). Every setting is the
+author's call:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `--generations` | 50 | generations |
+| `--population` | 32 | networks per generation, one frag each in its own side world |
+| `--days` | 10 | tank days a frag lives |
+| `--seed` | 1 | seed of the side world, the mutations and the disturbances |
+| kept | a quarter of the population, at least 1 | networks that go on unchanged, best first |
+| stock | the best 16, at most the population | networks of the last generation written to `stock.bin` |
+| disturbances | 3 per tank day, at steps hashed from seed and day | a touch within 6 fine cells of the frag's place (`Command::Disturb`) |
+| `--water` | a new small tank's water | a world file whose open water (concentrations, drifting cells, temperature) is held |
+
+Rules:
+
+- The side world is the smallest tank (75 cells, 0.3 m deep) of the seed from midnight of its first
+  day, stepped with the corals alone (`World::step_corals_only`): no microbe eats or grows, nothing is
+  transported, the water is put back to the held values before every step of the corals' bodies, and
+  the drifting cells the frag catches are booked as imported.
+- The frag stands on the first fine cell of the rock layer, row by row from the top, that takes one.
+- Fitness is the tissue carbon plus reserve of everything alive in the side world after the run: the
+  frag and, once corals breed, whatever it bred. Nothing else is scored.
+- The first generation is the naive network and mutants of it; each next one is the kept networks and
+  mutants of them in turn (`dynamics::perturb_net`, the microbes' `mut_frac` and `mut_sigma`).
+- The same arguments give the same `stock.bin` on any number of threads.

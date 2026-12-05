@@ -124,6 +124,28 @@ fn info_lists_the_colonies() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// The one call of `reef hatch` through the program: 2 networks, 1 generation, 12 steps.
+#[test]
+fn hatch_writes_a_stock() {
+    let dir = temp_dir("hatch");
+    let args = ["hatch", "--species", "pulsing_xenia", "--population", "2", "--generations", "1", "--steps", "12"];
+    let o = reef(&dir, &[&args[..], &["--threads", "2", "--out", "stock"]].concat());
+    assert!(o.status.success(), "{}", stderr(&o));
+    let text = stdout(&o);
+    assert!(text.contains("generation 1 of 1"), "{text}");
+    assert!(text.contains("crates/reef-core/species/pulsing_xenia/stock.bin"), "where to copy it: {text}");
+    let stock = std::fs::read(dir.join("stock/stock.bin")).unwrap();
+    assert_eq!(reef_core::coral::species::read_stock("pulsing_xenia", &stock).unwrap().len(), 2);
+    let log = std::fs::read_to_string(dir.join("stock/hatch-log.jsonl")).unwrap();
+    assert_eq!(log.lines().count(), 2, "{log}");
+    // an unknown species is an error, and nothing is written
+    let o = reef(&dir, &["hatch", "--species", "acropora", "--out", "none"]);
+    assert!(!o.status.success());
+    assert!(stderr(&o).contains("acropora"), "{}", stderr(&o));
+    assert!(!dir.join("none").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn run_prints_one_line_per_tank_day() {
     let dir = temp_dir("progress");
