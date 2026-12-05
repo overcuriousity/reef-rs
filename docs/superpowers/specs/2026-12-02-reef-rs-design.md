@@ -240,9 +240,10 @@ comes out of that physics.
   - Coral cells are opaque to light, and a coral's crown casts no shade (the
     corals' shading is decided as opaque cells). A coral patch gets the light
     that arrives at its cell.
-  - A coral's pigments absorb light in their own bands; what they absorb is
-    taken from the light field, so a coloured colony shades its own tissue and
-    the water behind it.
+  - A coral's pigments absorb light in their own bands. What they absorb is
+    lost to the symbionts below them in the same patch; the light field of the
+    water is not changed by it. What a fluorescent pigment emits is shown in
+    the view only. **(author's call)**
 - Organisms receive what actually arrives at their cell: photosynthesis depends
   on spectrum and intensity, including damage from too much light.
 - The same light field drives the picture (section 10).
