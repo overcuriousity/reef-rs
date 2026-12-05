@@ -244,6 +244,14 @@ comes out of that physics.
     lost to the symbionts below them in the same patch; the light field of the
     water is not changed by it. What a fluorescent pigment emits is shown in
     the view only. **(author's call)**
+- **The lamp's light spreads (decided by the owner on 2026-12-05).** A lamp is
+  not the sun: its light thins out with the distance from it. At depth z under
+  the surface the unshadowed light is the surface light × H / (H + z), with H
+  the lamp's height above the water, on top of what the water takes. The
+  default lamp is as strong as a high-end reef fixture: 500 µmol photons per m²
+  and second at the surface, hung 0.21 m above it, which gives about 150 at
+  0.5 m (Red Sea's figures for its ReefLED 90). **(author's call on the form
+  and the numbers)**
 - Organisms receive what actually arrives at their cell: photosynthesis depends
   on spectrum and intensity, including damage from too much light.
 - The same light field drives the picture (section 10).
@@ -280,8 +288,11 @@ the owner on 2026-12-04).
   rock or sand beside it does not exchange through that face, and particles do
   not land through it. The pool's volume ignores corals. **(author's call)**
 - The front layer's water has no field of its own. It moves in row y with the
-  mean speed of the rock layer's open water in that row (the nearest row above
-  that has water, if the row has none). Front sand tops and front coral
+  fastest speed of the rock layer's open water in that row (the nearest row
+  above that has water, if the row has none): the water in front of the rock
+  is open water, and open water is where the roll runs fastest (changed from
+  the mean on 2026-12-05, after the owner's "every layer has a current"; a
+  stony coral at the front glass starved under the mean). Front sand tops and front coral
   patches take their boundary layer from that speed. **(author's call)**
 - A rock-layer coral patch's flow is the largest speed among the environment
   cell holding it and that cell's four neighbours. **(author's call)**
@@ -368,6 +379,10 @@ nearly still. This is a rule of thumb, not a result of three-dimensional flow.
   cells of its own; branches grow from tips that fork; xenia has a stalk of
   cells; cells are opaque and a crown casts no shade; a coral displaces no
   water in the pool's volume. Living coral holds no pore water and no films.
+- **Symbionts need nutrients to last (decided by the owner on 2026-12-05).**
+  A coral loses a small share of its symbionts every day and must regrow them,
+  which takes nitrogen and phosphorus. In water without nutrients a coral pales
+  over weeks, fixes less and in the end starves. **(author's call on the rate)**
 - **Brain.** Growth rate and growth direction are physiology, not outputs of
   the network. The network chooses extension, feeding, mucus, expulsion of
   symbionts, attack, spawning and pulsing.
@@ -417,6 +432,11 @@ nearly still. This is a rule of thumb, not a result of three-dimensional flow.
     maintenance is automatic: water changes, and feeding matched to whatever
     lives in the tank and how much it needs. The run-in is always done this
     way.
+  - **Runs for evaluation and development are fed (decided by the owner on
+    2026-12-05).** `reef run` and the long checks feed a tank that holds living
+    coral by themselves: the feeder's daily amount, once a day. The hatchery
+    keeps its frags in the water of such a fed tank, averaged over a day.
+    Live running stays as above. **(author's call on the amount)**
 - **Minerals are always ideal (owner's decision).** The mineral make-up of the
   water (salinity, calcium, magnesium, alkalinity) is taken to be at its best
   at all times, and any water that enters the tank is ideal seawater. Mineral
