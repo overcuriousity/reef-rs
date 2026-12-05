@@ -1053,3 +1053,32 @@ by a rule (`coral::body::budget`):
   at what it has. The lost symbionts become particles in the open water, as shed ones do.
 - They come back only by growing (rule 5), which takes nitrogen and phosphorus: in water without
   nutrients a coral now pales, by about 1 % a day.
+
+## 2026-12-05: Stage 2 Plan B2, Task 4: the front layer moves with the fastest open water of its row
+
+No parameter value changed. The rule of spec 6.3 as changed on 2026-12-05 (`flow::row_speed_open`):
+
+- The front layer's water in row y moves with the **fastest** speed among the rock layer's open-water
+  cells of that row, instead of their mean. A row without open water takes the nearest row above that
+  has some, as before (0 if there is none).
+- Front coral patches and the front bed's sand tops take their boundary layer from that speed.
+- The short diagnostic, run once after the change on 2026-12-05
+  (`cargo test -p reef-core --release long_daily_budget_of_a_frag -- --ignored --nocapture`, 14 s on a
+  Ryzen 5 7600), under the new lamp with its thinning and with the symbionts' daily loss. Before this
+  plan Pocillopora's daily ratio of fixed to burnt carbon in the front layer was 0.79 naive, against
+  1.12 on rock; it is now 1.16 against 1.14. The test prints twelve lines:
+
+```
+pocillopora_damicornis Rock naive        : noon PAR on faces  236, fixes 2.58, burns 0.99 umol C per m2 tissue per s; a day: fixes 0.094, burns 0.082 mol C per m2 tissue, ratio 1.14
+pocillopora_damicornis Rock out, pulsing : noon PAR on faces  236, fixes 2.87, burns 1.06 umol C per m2 tissue per s; a day: fixes 0.106, burns 0.088 mol C per m2 tissue, ratio 1.20
+pocillopora_damicornis Rock out, still   : noon PAR on faces  236, fixes 2.87, burns 1.06 umol C per m2 tissue per s; a day: fixes 0.106, burns 0.088 mol C per m2 tissue, ratio 1.20
+pocillopora_damicornis Front naive        : noon PAR on faces  234, fixes 2.65, burns 0.99 umol C per m2 tissue per s; a day: fixes 0.096, burns 0.082 mol C per m2 tissue, ratio 1.16
+pocillopora_damicornis Front out, pulsing : noon PAR on faces  234, fixes 2.93, burns 1.06 umol C per m2 tissue per s; a day: fixes 0.108, burns 0.088 mol C per m2 tissue, ratio 1.22
+pocillopora_damicornis Front out, still   : noon PAR on faces  234, fixes 2.93, burns 1.06 umol C per m2 tissue per s; a day: fixes 0.108, burns 0.088 mol C per m2 tissue, ratio 1.22
+pulsing_xenia Rock naive        : noon PAR on faces  222, fixes 2.94, burns 1.06 umol C per m2 tissue per s; a day: fixes 0.102, burns 0.090 mol C per m2 tissue, ratio 1.14
+pulsing_xenia Rock out, pulsing : noon PAR on faces  222, fixes 4.52, burns 1.50 umol C per m2 tissue per s; a day: fixes 0.157, burns 0.128 mol C per m2 tissue, ratio 1.23
+pulsing_xenia Rock out, still   : noon PAR on faces  222, fixes 2.56, burns 0.75 umol C per m2 tissue per s; a day: fixes 0.094, burns 0.063 mol C per m2 tissue, ratio 1.48
+pulsing_xenia Front naive        : noon PAR on faces  220, fixes 2.91, burns 1.06 umol C per m2 tissue per s; a day: fixes 0.101, burns 0.090 mol C per m2 tissue, ratio 1.13
+pulsing_xenia Front out, pulsing : noon PAR on faces  220, fixes 4.47, burns 1.50 umol C per m2 tissue per s; a day: fixes 0.156, burns 0.128 mol C per m2 tissue, ratio 1.22
+pulsing_xenia Front out, still   : noon PAR on faces  220, fixes 2.63, burns 0.75 umol C per m2 tissue per s; a day: fixes 0.096, burns 0.063 mol C per m2 tissue, ratio 1.52
+```
