@@ -31,7 +31,7 @@ fn small_world(dir: &Path) {
     static MADE: OnceLock<PathBuf> = OnceLock::new();
     let made = MADE.get_or_init(|| {
         let template = temp_dir("template");
-        let new = ["new", "--seed", "7", "--length-cells", "150", "--depth-m", "0.3", "--start-unix", "0"];
+        let new = ["new", "--seed", "7", "--length-cells", "75", "--depth-m", "0.3", "--start-unix", "0"];
         let o = reef(&template, &[&new[..], &["--out", "a.reef"]].concat());
         assert!(o.status.success(), "{}", stderr(&o));
         template.join("a.reef")
@@ -75,6 +75,45 @@ fn new_run_info() {
     assert!(text.contains("8 strains"), "{text}");
     let o = reef(&dir, &["info", "a.reef"]);
     assert!(stdout(&o).contains("step 0"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn info_lists_the_colonies() {
+    use reef_core::config::{FINE, Layer};
+    use reef_core::equipment::{BrainChoice, Command as TankCommand};
+    let dir = temp_dir("info-colonies");
+    small_world(&dir);
+    // a frag of xenia on the first place of the front layer that takes one, set by command
+    let mut w = reef_core::load(&dir.join("a.reef")).unwrap();
+    let (fw, fh) = (w.grid.w * FINE, w.grid.h * FINE);
+    let (x, y) = (0..fw * fh)
+        .map(|i| (i % fw, i / fw))
+        .find(|(x, y)| w.corals.can_place([&w.grid, &w.front], 1, Layer::Front, *x, *y, &w.params).is_ok())
+        .expect("room for a frag");
+    w.apply(TankCommand::AddCoral {
+        species: "pulsing_xenia".into(),
+        form: w.corals.species[1].forms[0].name.clone(),
+        brain: BrainChoice::Naive,
+        layer: Layer::Front,
+        x,
+        y,
+    })
+    .unwrap();
+    reef_core::save(&w, &dir.join("c.reef")).unwrap();
+    let o = reef(&dir, &["info", "c.reef"]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    let text = stdout(&o);
+    assert!(text.contains("corals    1 colonies, 1 alive, 12 patches"), "{text}");
+    let line = text.lines().find(|l| l.contains("pulsing_xenia")).unwrap_or_else(|| panic!("no colony line:\n{text}"));
+    assert!(
+        line.contains("#1") && line.contains("front") && line.contains("alive") && line.contains("12 cells"),
+        "{line}"
+    );
+    assert!(text.contains("rock layer:") && text.contains("front layer: 0 rock and"), "{text}");
+    // a tank without corals says so
+    let o = reef(&dir, &["info", "a.reef"]);
+    assert!(stdout(&o).contains("corals    0 colonies, 0 alive, 0 patches"), "{}", stdout(&o));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -133,7 +172,7 @@ fn info_of_reference_tank_shows_its_volume() {
     assert!(o.status.success(), "{}", stderr(&o));
     let text = stdout(&o);
     assert!(text.contains("454.9 L"), "{text}");
-    assert!(text.contains("432 x 180"), "{text}");
+    assert!(text.contains("216 x 90"), "{text}");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -166,13 +205,13 @@ fn refuses_to_overwrite_its_input() {
 #[test]
 fn layouts_writes_one_png_per_seed() {
     let dir = temp_dir("layouts");
-    let o = reef(&dir, &["layouts", "--seeds", "1,2", "--length-cells", "150", "--out", "previews"]);
+    let o = reef(&dir, &["layouts", "--seeds", "1,2", "--length-cells", "75", "--out", "previews"]);
     assert!(o.status.success(), "{}", stderr(&o));
     for seed in [1, 2] {
         let path = dir.join(format!("previews/layout-{seed}.png"));
         let dec = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&path).unwrap()));
         let reader = dec.read_info().unwrap();
-        assert_eq!((reader.info().width, reader.info().height), (150, 180));
+        assert_eq!((reader.info().width, reader.info().height), (75, 90));
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -372,10 +411,8 @@ fn serve_with_a_short_key_file_refuses_to_start() {
     let dir = temp_dir("serve-short-key");
     live_world(&dir);
     std::fs::write(dir.join("key"), "tooshort\n").unwrap();
-    let o = reef(
-        &dir,
-        &["serve", "--data", "data", "--world", "a.reef", "--listen", "127.0.0.1:0", "--key-file", "key"],
-    );
+    let o =
+        reef(&dir, &["serve", "--data", "data", "--world", "a.reef", "--listen", "127.0.0.1:0", "--key-file", "key"]);
     assert_eq!(o.status.code(), Some(1));
     let text = stderr(&o);
     assert!(text.contains("24"), "{text}");
@@ -512,10 +549,8 @@ fn serve_with_a_key_file_says_controls_on() {
 fn serve_behind_a_proxy_counts_forwarded_clients() {
     let dir = temp_dir("serve-proxy");
     live_world(&dir);
-    let mut server = Server::start(
-        &dir,
-        &["--data", "data", "--world", "a.reef", "--listen", "127.0.0.1:0", "--behind-proxy"],
-    );
+    let mut server =
+        Server::start(&dir, &["--data", "data", "--world", "a.reef", "--listen", "127.0.0.1:0", "--behind-proxy"]);
     let (addr, _) = parse_listening(&server.listening_line());
     let ask = |client: &str| {
         let header = format!("X-Forwarded-For: spoofed, {client}\r\n");

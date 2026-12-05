@@ -16,7 +16,7 @@ const STEPS_PER_DAY: u64 = 8640;
 
 /// The smallest allowed tank.
 fn small(seed: u64) -> World {
-    World::create(WorldConfig { length_cells: 150, depth_m: 0.3, seed }, Params::default_params(), 0).unwrap()
+    World::create(WorldConfig { length_cells: 75, depth_m: 0.3, seed }, Params::default_params(), 0).unwrap()
 }
 
 fn reference(seed: u64) -> World {
@@ -44,7 +44,7 @@ const DOSE: f64 = 0.055;
 /// Runs the tank on, sampling the open water every hour.
 fn run_sampled(w: &mut World, days: u64, samples: &mut Vec<Sample>) {
     for _ in 0..days * STEPS_PER_DAY {
-        if w.step % 360 == 0 {
+        if w.step.is_multiple_of(360) {
             let c = w.conc_pool();
             samples.push(Sample {
                 day: w.step as f64 / STEPS_PER_DAY as f64,
@@ -105,7 +105,11 @@ fn gate_run_in() {
     }
     let (t_tan, tan_peak) = peak(&s, |x| x.tan);
     let (t_no2, no2_peak) = peak(&s, |x| x.no2);
-    println!("die-off: ammonia peaks on day {t_tan:.1} at {:.2} µmol/L, nitrite on day {t_no2:.1} at {:.2}", tan_peak * 1e3, no2_peak * 1e3);
+    println!(
+        "die-off: ammonia peaks on day {t_tan:.1} at {:.2} µmol/L, nitrite on day {t_no2:.1} at {:.2}",
+        tan_peak * 1e3,
+        no2_peak * 1e3
+    );
     // the last hour in which either was detectable; the run-in is over QUIET_DAYS later
     let last_seen = s.iter().rev().find(|x| x.tan >= DETECT_TAN || x.no2 >= DETECT_NO2).map_or(0.0, |x| x.day);
     let run_in_day = last_seen + QUIET_DAYS;
@@ -128,7 +132,10 @@ fn gate_run_in() {
 
     assert!(no2_peak > DETECT_NO2, "dead material must give a first rise of nitrite: peak {no2_peak}");
     assert!(t_no2 < 7.0, "the first rise belongs to the first week: nitrite peaked on day {t_no2}");
-    assert!(run_in_day <= DOSE_DAY as f64, "not below detection for {QUIET_DAYS} days before the dose: last seen on day {last_seen}");
+    assert!(
+        run_in_day <= DOSE_DAY as f64,
+        "not below detection for {QUIET_DAYS} days before the dose: last seen on day {last_seen}"
+    );
     assert!(run_in_day <= 56.0, "the run-in must be over within 8 weeks");
     assert!(at(24).tan < DETECT_TAN, "ammonia 24 h after the dose: {}", at(24).tan);
     // known deviation: nitrite needs about 32 hours, not one day (docs/gates-stage1.md)
@@ -189,7 +196,7 @@ fn gate_speed_worst_case() {
     // steps also take in film creep (every 60 steps) and mutation (every 360).
     w.shift_clock(12 * 3600);
     let steps = gate_steps();
-    let noon = w.equip.lamp_output(w.clock.second_of_day(0));
+    let noon = w.lamp_at(0);
     assert!(noon.iter().sum::<f64>() > 0.0, "the lamp is on");
     let times = with_threads(2, || {
         w.step(); // the first step builds caches
@@ -201,7 +208,7 @@ fn gate_speed_worst_case() {
         }
         times
     });
-    assert_eq!(w.equip.lamp_output(w.clock.second_of_day(w.step)), noon, "still the noon level at the end");
+    assert_eq!(w.lamp_at(w.step), noon, "still the noon level at the end");
     let total: f64 = times.iter().sum();
     let worst = times.iter().cloned().fold(0.0, f64::max);
     let mean = total / times.len() as f64;
@@ -215,6 +222,30 @@ fn gate_speed_worst_case() {
     );
     println!("  a step covers 10 s of tank time, so real time needs {:.1}% of the two threads", mean / 10.0 * 100.0);
     assert!(mean <= 0.5, "mean step time {mean:.3} s exceeds 0.5 s");
+}
+
+/// Not a gate: the mean step time of a fresh reference tank at noon on 2 threads, over 600
+/// steps (100 tank minutes), for the record in `docs/gates-stage2.md`.
+#[test]
+#[ignore]
+fn long_step_time_of_the_reference_tank() {
+    let mut w = reference(7);
+    w.shift_clock(12 * 3600);
+    assert!(w.lamp_at(0).iter().sum::<f64>() > 0.0, "the lamp is on");
+    let mean = with_threads(2, || {
+        w.step(); // the first step builds caches
+        let started = Instant::now();
+        for _ in 0..600 {
+            w.step();
+        }
+        started.elapsed().as_secs_f64() / 600.0
+    });
+    println!(
+        "fresh reference tank ({} slots, {} strains), lamp at noon, 2 threads, 600 steps: {:.1} ms per step",
+        w.n_slots(),
+        w.reg.strains.len(),
+        mean * 1e3
+    );
 }
 
 #[test]

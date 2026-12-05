@@ -7,7 +7,7 @@ use crate::config::{CELL_M, DT_S};
 use crate::fields::{Field, N_FIELDS, PoreFields, Volumes};
 use crate::grid::Grid;
 use crate::inventory::{BIOMASS_N_PER_C, BIOMASS_P_PER_C};
-use crate::net::{BLOCK, N_HID, N_IN, N_OUT};
+use crate::net::{BLOCK, N_HID, N_IN, N_OUT, Net};
 use crate::params::Params;
 use crate::rng::{gauss, hash64, unit};
 use crate::strain::{Ability, LineageRecord, Pigment, Registry, Strain};
@@ -23,6 +23,21 @@ pub enum Event {
     Culled { id: u32, step: u64 },
     /// A key holder's command took effect.
     Command { step: u64, text: String },
+    /// The current was computed anew around corals whose shape had changed.
+    FlowRefreshed { step: u64 },
+    /// A coral colony died.
+    CoralDied { id: u32, step: u64, cause: String },
+    /// A colony grew: `cells` fine cells of skeleton (a stony coral's tip advanced) or of
+    /// stalk (a soft coral gained a row or a stalk) were added.
+    CoralGrew { id: u32, step: u64, cells: u32 },
+    /// A soft colony gave up `cells` fine cells of stalk for want of tissue.
+    CoralShrank { id: u32, step: u64, cells: u32 },
+    /// Dead skeleton became rock: `cells` cells of the environment in `layer`.
+    SkeletonBecameRock { step: u64, layer: crate::config::Layer, cells: u32 },
+    /// A frag was set in the tank by command.
+    CoralAdded { id: u32, step: u64, species: String },
+    /// A colony was taken out by command.
+    CoralRemoved { id: u32, step: u64 },
 }
 
 const DAY_S: f64 = 86400.0;
@@ -47,10 +62,16 @@ pub fn attach_detach(
 /// (`rock_sigma · cell_m3 / face_m2`), and every sand slot that touches water, with its water
 /// faces. Rock insides are never listed.
 pub fn surface_slots(grid: &Grid, vol: &Volumes, p: &Params) -> Vec<(usize, f64)> {
+    surface_slots_open(grid, &[], vol, p)
+}
+
+/// `surface_slots` around corals: only faces to open water count (`Grid::is_open`; `filled`
+/// marks the water cells corals fill, an empty slice none).
+pub fn surface_slots_open(grid: &Grid, filled: &[bool], vol: &Volumes, p: &Params) -> Vec<(usize, f64)> {
     let front = p.physics.rock_sigma * vol.cell_m3 / vol.face_m2;
     (0..grid.n_porous())
         .filter_map(|slot| {
-            let faces = grid.water_faces(slot) as f64;
+            let faces = grid.water_faces_open(slot, filled) as f64;
             if grid.inside_of(slot).is_some() {
                 Some((slot, faces + front))
             } else {
@@ -153,8 +174,9 @@ const SALT_LOSS: u64 = 0x5EED_0004;
 /// Output bias that makes a fresh ability run at a level of 0.1 whatever the inputs are.
 const NEW_ABILITY_BIAS: f32 = -4.0;
 
-/// Changes about a fifth of the network's numbers a little.
-fn perturb_net(strain: &mut Strain, seed: u64, step: u64, parent_id: u64, p: &Params) {
+/// Changes about a fifth of the network's numbers a little. Strains and corals mutate their
+/// networks with this.
+pub fn perturb_net(net: &mut Net, seed: u64, step: u64, parent_id: u64, p: &Params) {
     let mut k = 0u64;
     let mut touch = |v: &mut f32| {
         if unit(hash64(seed ^ SALT_PICK, step, parent_id, k)) < p.microbe.mut_frac {
@@ -162,7 +184,6 @@ fn perturb_net(strain: &mut Strain, seed: u64, step: u64, parent_id: u64, p: &Pa
         }
         k += 1;
     };
-    let net = &mut strain.net;
     net.w1.iter_mut().flatten().for_each(&mut touch);
     net.b1.iter_mut().for_each(&mut touch);
     net.w2.iter_mut().flatten().for_each(&mut touch);
@@ -214,7 +235,7 @@ pub fn mutate(
                 child.pool_c = share;
             }
         }
-        perturb_net(&mut child, world_seed, step, parent_id, p);
+        perturb_net(&mut child.net, world_seed, step, parent_id, p);
 
         let parent_abilities = reg.strains[i].abilities;
         let pick = |salt: u64, k: u64| unit(hash64(world_seed ^ salt, step, parent_id, k));
@@ -464,9 +485,9 @@ mod tests {
     fn hidden_rock_surfaces_are_settled_from_the_water() {
         let fx = fixture();
         let (g, p) = (&fx.grid, &fx.p);
-        // σ·cell_m3/face_m2 = σ·CELL_M = 150 · 0.003 = 0.45 faces, whatever the depth
+        // σ·cell_m3/face_m2 = σ·CELL_M = 150 · 0.006 = 0.9 faces, whatever the depth
         let front = p.physics.rock_sigma * fx.vol.cell_m3 / fx.vol.face_m2;
-        assert!((front - 150.0 * CELL_M).abs() < 1e-12 && (front - 0.45).abs() < 1e-12, "{front}");
+        assert!((front - 150.0 * CELL_M).abs() < 1e-12 && (front - 0.9).abs() < 1e-12, "{front}");
         let listed = surface_slots(g, &fx.vol, p);
         for &(slot, weight) in &listed {
             assert!(!g.is_inside(slot));
@@ -607,6 +628,28 @@ mod tests {
         let mut c = three_ability_parent(&p);
         mutate_once(&mut c, 8, &p);
         assert_ne!(c.strains[1].net, child.net);
+    }
+
+    /// The mutant's network, hashed. The values were taken before `perturb_net` was given the
+    /// network alone (stage 2, for the corals' networks): the refactoring changed no number.
+    #[test]
+    fn mutating_strains_is_unchanged() {
+        let p = crate::params::Params::default_params();
+        let hash = |step: u64| {
+            let mut reg = three_ability_parent(&p);
+            mutate_once(&mut reg, step, &p);
+            let n = &reg.strains[1].net;
+            let bytes: Vec<u8> =
+                n.w1.iter()
+                    .flatten()
+                    .chain(&n.b1)
+                    .chain(n.w2.iter().flatten())
+                    .chain(&n.b2)
+                    .flat_map(|v| v.to_le_bytes())
+                    .collect();
+            crc32fast::hash(&bytes)
+        };
+        assert_eq!([hash(7), hash(8), hash(9)], [4092642098, 2644684586, 653499977]);
     }
 
     #[test]

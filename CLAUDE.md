@@ -14,3 +14,8 @@
   run on demand only, once, after a stage is fully implemented, and only where needed. They are not
   run per task or per plan while the stage is still being built.
 - Always build and test in release.
+
+## Hardware
+
+- The owner can provide a GPU if neural network training is ever needed. Ask before assuming one is
+  available; nothing in the code uses one today.

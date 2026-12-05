@@ -95,7 +95,7 @@ async fn the_view_in_a_browser() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "needs Chromium and Playwright"]
 async fn a_full_server_is_explained() {
-    let small = WorldConfig { length_cells: 150, depth_m: 0.3, seed: 1 };
+    let small = WorldConfig { length_cells: 75, depth_m: 0.3, seed: 1 };
     let world = World::create(small, Params::default_params(), 12 * 3600).unwrap();
     let server = start_for_test(world, TestOptions { max_viewers: 1, ..TestOptions::default() }).await;
     let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/client-screenshots");
@@ -123,8 +123,7 @@ const DEFAULT_VIEWPORT: &str = "1920x1080@2";
 /// The other windows: a small and a common laptop (the second with height left over for the
 /// lamp and the cabinet), a phone held upright, an ultrawide screen (as good as the tank's
 /// length), a 4K screen, and a laptop at a device pixel ratio that is not whole.
-const VIEWPORTS: [&str; 6] =
-    ["1280x720@1", "1366x768@1", "390x844@3", "3440x1440@1", "3840x2160@1", "1280x720@1.5"];
+const VIEWPORTS: [&str; 6] = ["1280x720@1", "1366x768@1", "390x844@3", "3440x1440@1", "3840x2160@1", "1280x720@1.5"];
 
 /// The key of the servers the page is shown from.
 const KEY: &str = "a-key-for-the-browser-test-0123456789";

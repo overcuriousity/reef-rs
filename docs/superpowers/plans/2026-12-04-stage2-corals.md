@@ -1,5 +1,7 @@
 # Stage 2: Corals — Master Plan and Implementation Plan A
 
+> **Tasks 2 to 10 are replaced by `2026-12-05-stage2-plan-a.md` after the design round. Plans B and C below are outlines against the old answers and are rewritten when they are built: (h) is H2 (no stocking age), the wire protocol for corals is 4.**
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Two corals live in the matured stage 1 tank: Pocillopora damicornis, which builds a branching skeleton from the water's calcium and carbonate, and pulsing xenia, a soft coral. Each colony is run by a small inherited network whose starter weights come from a coral hatchery. The moonlight follows the real moon.
@@ -570,7 +572,7 @@ Names used throughout Plan A:
 
 **Interfaces:**
 - Produces, `light.rs`:
-  - `SYNODIC_DAYS: f64 = 29.530588853` and `NEW_MOON_UNIX_S: i64 = 947_182_440` (the new moon of 2000-01-06 18:14 UTC; both recalled, verified in Task 1);
+  - `SYNODIC_DAYS: f64 = 29.530588861` and `NEW_MOON_UNIX_S: i64 = 947_168_374` (Meeus' mean new moon of 2000-01-06 14:19:34 UTC; read through PyMeeus on 2026-12-05, see Appendix A);
   - `moon_age_days(unix_s: i64) -> f64` (0 at new moon, below `SYNODIC_DAYS`, also for times before the epoch);
   - `moon_lit(unix_s: i64) -> f64` = `(1 − cos(2π × age / SYNODIC_DAYS)) / 2`: 0 at new moon, 1 at full moon;
   - `TankClock::unix_s(&self, step: u64) -> i64`;
@@ -654,6 +656,8 @@ Names used throughout Plan A:
 
 ---
 # Plan B: species packages, hatchery, reproduction (outlined)
+
+> **Replaced by `2026-12-05-stage2-plan-b.md`.** The outline below is kept as written.
 
 Written out as its own plan file when Plan A is done and the owner has answered (g) and (i). Scope, files and shared names are fixed here.
 
@@ -806,7 +810,7 @@ Every gate is `#[ignore]`d, run once, on two pinned cores unless said otherwise,
 
 ## Appendix A: parameters and sources
 
-Source classes: **read** (opened and checked by earlier work on this project, not again for this plan), **recalled** (to be verified in Task 1 Step 3; the author did not open the paper), **assumption**. No coral source has been read for this plan. Values are starting values; Task 1 corrects them, Task 2 freezes them.
+Source classes: **read** (opened and checked, with the date), **assumption** (a value chosen by the author; where it follows a paper that was recalled but not opened, the paper is named as "recalled from <author year>, not opened 2026-12-05"). Web access on 2026-12-05 was partial. Only two things were opened: Cunning et al. 2017, through the authors' R code (coRal, `https://github.com/jrcunning/coral`, commit 7c90f9b), not through the paper; and Meeus' mean new moon and synodic month, through PyMeeus 0.5.12 (an implementation of Meeus' *Astronomical Algorithms*), not through the book. Every other paper could not be opened (the publishers' hosts were blocked), so every such value is an assumption. Search snippets are not counted as having opened a paper; where one is quoted below it is marked "unverified search snippet". Values are starting values; Task 2 freezes them. The design round (2026-12-05) kept the values of this appendix, except `calc_n` (1.0, decided by the owner) and the two moon constants.
 
 **`[coral]` in `default.toml`**
 
@@ -823,49 +827,51 @@ Source classes: **read** (opened and checked by earlier work on this project, no
 | Name | Value | Unit | Source |
 |---|---|---|---|
 | `host_c_m2` | 1.5 | mol C per m² tissue | assumption (order of coral tissue biomass, a few mg dry weight per cm²) |
-| `sym_c_m2` | 0.10 | mol C per m² | assumption (about 1e6 cells per cm² at about 100 pg C; recalled order) |
+| `sym_c_m2` | 0.10 | mol C per m² | assumption (about 1e6 cells per cm² at about 100 pg C; recalled order, no source named, not opened 2026-12-05) |
 | `sym_c_m2_max` | 0.25 | mol C per m² | assumption |
 | `area_factor` | 3.0 (P), 1.5 (X) | m² tissue per m² of face | assumption (branch surface within a cell's face) |
 | `depth_min_m` | 0.03 | m | author's call (a frag) |
 | `ext_floor` | 0.3 | share | assumption (a withdrawn polyp still photosynthesises) |
 | `extend_s` / `retract_s` | 600 / 20 | s | assumption (aquarium observation) |
 | `ext_cost` | 2e-7 | mol C per m² per s at full extension | assumption |
-| `pmax` | 2.5 | mol C per mol symbiont C per day | assumption; Cunning et al. 2017 (recalled) gives the model's form |
-| `o2_excess_max` | 0.5 | mol O2 per m³ above the water | assumption (tissue reaches about 2 to 3 times saturation in light; recalled) |
-| `maint_sym` | 0.10 | per day | assumption |
-| `sym_growth_max` | 0.3 | per day | assumption (recalled order from Cunning et al. 2017) |
-| `k_tan`, `k_no3`, `k_po4` | 1e-3, 2e-3, 1e-4 | mol per m³ | assumption (order of measured coral uptake half-saturations) |
-| `ros_k`, `repair`, `bleach_at`, `bleach_rate` | 1.0, 0.5 per day, 0.5, 0.2 per day | see names | form from Cunning et al. 2017 (recalled); values assumptions |
-| `temp_max`, `heat_k` | 30, 0.3 | °C, per K per day | assumption (bleaching above about 30 °C; recalled) |
+| `pmax` | 2.5 | mol C per mol symbiont C per day | assumption; form loosely after Cunning et al. 2017, whose code (coRal) was read 2026-12-05 and differs (its jCPm is 2.8; not adopted, see the note under this table) |
+| `o2_excess_max` | 0.5 | mol O2 per m³ above the water | assumption (tissue reaches about 2 to 3 times saturation in light; recalled, no source named, not opened 2026-12-05) |
+| `maint_sym` | 0.10 | per day | assumption; form loosely after Cunning et al. 2017, whose code (coRal) was read 2026-12-05 and differs (its symbiont turnover jST0 is 0.03 per day with 90% recycled; not adopted) |
+| `sym_growth_max` | 0.3 | per day | assumption; form loosely after Cunning et al. 2017, whose code (coRal) was read 2026-12-05 and differs (its jSGm is 0.25 per day; not adopted) |
+| `k_tan`, `k_no3`, `k_po4` | 1e-3, 2e-3, 1e-4 | mol per m³ | assumption (order of measured coral uptake half-saturations; coRal's one DIN half-saturation, KN = 1.5e-3 mol/m³, read 2026-12-05, is of the same order as the first two) |
+| `ros_k`, `repair`, `bleach_at`, `bleach_rate` | 1.0, 0.5 per day, 0.5, 0.2 per day | see names | assumption; form loosely after Cunning et al. 2017, whose code (coRal) was read 2026-12-05 and differs (its ROS form has no repair rate and no threshold; see the note under this table) |
+| `temp_max`, `heat_k` | 30, 0.3 | °C, per K per day | assumption (bleaching above about 30 °C; recalled, no source named, not opened 2026-12-05). Not from Cunning: the model in coRal has no temperature term |
 | `expel_max` | 0.1 | per day | assumption |
-| `maint_host` | 0.08 | per day at 25 °C | assumption (coral respiration of the order of a tenth of tissue carbon per day; Muscatine et al. 1984, recalled) |
-| `clearance` | 1e-5 | m³ water per m² tissue per s | assumption (Houlbrèque and Ferrier-Pagès 2009, recalled, for the order) |
+| `maint_host` | 0.08 | per day at 25 °C | assumption (coral respiration of the order of a tenth of tissue carbon per day; recalled from Muscatine et al. 1984, not opened 2026-12-05) |
+| `clearance` | 1e-5 | m³ water per m² tissue per s | assumption (recalled from Houlbrèque and Ferrier-Pagès 2009 for the order, not opened 2026-12-05) |
 | `assim` | 0.7 | share | assumption |
 | `feed_cost` | 1e-7 | mol C per m² per s | assumption |
-| `mucus_max` | 0.4 | share of fixed carbon | Crossland et al. 1980 (recalled: up to about 40% of fixed carbon as mucus) |
+| `mucus_max` | 0.4 | share of fixed carbon | assumption (recalled from Crossland et al. 1980: up to about 40% of fixed carbon as mucus; not opened 2026-12-05; an unverified search snippet of the abstract agrees) |
 | `reserve_start`, `reserve_keep` | 0.2, 0.3 | mol C per mol tissue C | assumption |
 | `cost_tissue_kj` | 100 | kJ per mol C built | assumption (the order of the microbes' growth cost) |
 | `starve_rate` | 0.02 | per day | assumption |
 | `dead_below` | 0.05 | share | assumption |
 | `reach_cells` | 3 | cells | assumption (sweeper reach about 1 cm) |
 
+What differs from Cunning et al. 2017 as coded in coRal (read 2026-12-05; the paper itself was not opened): the plan's symbiont and stress rules are its own simpler rules (a repair rate and a bleaching threshold), whereas coRal divides photosynthesis by a relative ROS production cROS = 1 + (max(jeL − jNPQ, 0)/kROS)^k and raises symbiont loss with it, with no repair rate and no threshold, and its values (jCPm 2.8, jSGm 0.25, jST0 0.03) are not the plan's, so they are not adopted here.
+
 **`Stony`** (Pocillopora damicornis)
 
 | Name | Value | Unit | Source |
 |---|---|---|---|
-| `calc_k` | 0.024 | mol CaCO3 per m² tissue per day at Ω − 1 = 1, saturating light | Langdon and Atkinson 2005 (recalled: G about 8 (Ω − 1) mmol per m² per h for a community, per planar area); divided by `area_factor` and a day's light is Task 1's correction. Starting value is 1 mmol/m²/h. |
-| `calc_n` | 1.0 | - | Langdon and Atkinson 2005 (recalled, linear). Burton and Walter 1987 (recalled) give 1.7 for inorganic aragonite at 25 °C: the alternative, to be decided in Task 1 |
-| `calc_dark` | 0.33 | share | Gattuso et al. 1999 (recalled: light calcification about 3 times dark) |
+| `calc_k` | 0.024 | mol CaCO3 per m² tissue per day at Ω − 1 = 1, saturating light | assumption (recalled from Langdon and Atkinson 2005, not opened 2026-12-05: G about 8 (Ω − 1) mmol per m² per h for a community, per planar area); divided by `area_factor` and a day's light. Starting value is 1 mmol/m²/h. An unverified search snippet gives a linear extension of 0.7 to 1.5 cm per year for P. damicornis, which would suggest about halving `calc_k`; no rate was verified, so the value stays |
+| `calc_n` | 1.0 | - | decided by the owner (2026-12-05): 1.0, a first-order law. Assumption (recalled from Langdon and Atkinson 2005, not opened 2026-12-05; an unverified search snippet says "first-order"). Burton and Walter 1987 (recalled, not opened 2026-12-05) give 1.7 for inorganic aragonite at 25 °C: not used |
+| `calc_dark` | 0.33 | share | assumption (recalled from Gattuso et al. 1999, not opened 2026-12-05: light calcification about 3 times dark; an unverified search snippet agrees) |
 | `calc_light_half` | 100 | µmol photons per m² per s | assumption |
 | `cost_calc_kj` | 50 | kJ per mol CaCO3 | assumption (about 1 ATP per 2 Ca²⁺ by the Ca-ATPase would be about 25; with overhead) |
-| `skel_density` | 2.0e6 | g per m³ | recalled (bulk density of Pocillopora skeleton about 1.8 to 2.2 g/cm³) |
+| `skel_density` | 2.0e6 | g per m³ | assumption (bulk density of Pocillopora skeleton about 1.8 to 2.2 g/cm³; recalled, no source named, no P. damicornis value found 2026-12-05) |
 | `skel_fill` | 0.5 | share of a cell's volume | author's call (a branch is round, the cell is square, and the bush is open in depth) |
 | `branch_radius_cells` | 2.0 | cells | sprite brief (tip 8 art pixels) and the species (branches about 1 cm) |
 | `fork_every_cells` | 8 | cells | assumption (aquarium observation) |
 | `fork_half_angle_deg` | 35 | degrees | assumption |
-| `phototropism_deg` | 10 | degrees per cell | assumption; Kaandorp et al. 2005 (recalled) for the idea of light- and flow-led accretion |
+| `phototropism_deg` | 10 | degrees per cell | assumption; recalled from Kaandorp et al. 2005, not opened 2026-12-05, for the idea of light- and flow-led accretion |
 
-A check of scale, with these starting values: at Ω = 3.5 `calc_k` gives 0.06 mol/m²/day in saturating light and about 0.035 as a day's mean (half the day lit, the dark share at night). A cell of a bush 6 cm deep holds 9e-6 m² × 0.06 m × 0.5 × 2e6 g/m³ / 100 g/mol = 5.4e-3 mol. A bush 6 cm wide with 100 patches has 100 × 0.003 m × 0.06 m × 3 = 0.054 m² of tissue and deposits 1.9e-3 mol per day: 0.35 cells per day, about 130 cells per year. A tip that advances one cell adds about 4 cells; with 4 live tips that is about 8 advances per tip per year, 2.4 cm, less as the bush deepens (every cell's cost rises with `depth_m`). The target it is checked against is a linear extension of about 1 to 5 cm per year (recalled range for P. damicornis). Task 1 redoes this arithmetic with the verified `calc_k`.
+A check of scale, with these starting values: at Ω = 3.5 `calc_k` gives 0.06 mol/m²/day in saturating light and about 0.035 as a day's mean (half the day lit, the dark share at night). A cell of a bush 6 cm deep holds 9e-6 m² × 0.06 m × 0.5 × 2e6 g/m³ / 100 g/mol = 5.4e-3 mol. A bush 6 cm wide with 100 patches has 100 × 0.003 m × 0.06 m × 3 = 0.054 m² of tissue and deposits 1.9e-3 mol per day: 0.35 cells per day, about 130 cells per year. A tip that advances one cell adds about 4 cells; with 4 live tips that is about 8 advances per tip per year, 2.4 cm, less as the bush deepens (every cell's cost rises with `depth_m`). The target it is checked against is a linear extension of about 1 to 5 cm per year (recalled range for P. damicornis, not verified; an unverified search snippet gives 0.7 to 1.5 cm per year, at the low end). The check was not redone on 2026-12-05, because no `calc_k` was verified and the value did not change; the 2.4 cm per year above is as unverified as `calc_k`.
 
 **`Soft`** (pulsing xenia)
 
@@ -876,17 +882,17 @@ A check of scale, with these starting values: at Ω = 3.5 `calc_k` gives 0.06 mo
 | `polyps_max`, `polyp_area_m2` | 12, 2e-4 | -, m² | assumption |
 | `grow_margin`, `shrink_at` | 0.2, 0.7 | share | assumption |
 | `spread_cells` | 8 | cells | assumption |
-| `pulse_gain` | 4.0 | - (boundary layer divided by 1 + gain) | Kremien et al. 2013 (recalled: pulsing raised photosynthesis by about an order of magnitude in still water; the gain here is deliberately smaller) |
+| `pulse_gain` | 4.0 | - (boundary layer divided by 1 + gain) | assumption (recalled from Kremien et al. 2013, not opened 2026-12-05: pulsing raised photosynthesis by about an order of magnitude in still water; the gain here is deliberately smaller; an unverified search snippet agrees) |
 | `pulse_cost` | 5e-7 | mol C per m² crown per s | assumption |
 
 **Pigments**
 
 | Form | Pigment | Absorbs (peak, width) | Emits | Yield | Source |
 |---|---|---|---|---|---|
-| Pocillopora green | green fluorescent protein | 490 nm, 25 nm | 515 nm, 20 nm | 0.5 | Alieva et al. 2008 (recalled: cyan and green proteins of this class); yield assumption |
-| Pocillopora pink | pocilloporin (chromoprotein) | 560 nm, 30 nm | none | 0 | Dove et al. 2001 (recalled) |
-| Pocillopora pink | red fluorescent protein | 560 nm, 25 nm | 590 nm, 25 nm | 0.1 | assumption (the artist's glow layer shows one; whether the species has it is to be checked) |
-| Xenia cream | none simulated | | | | the artist's glow layer for xenia is used only if Task 1 finds a source |
+| Pocillopora green | green fluorescent protein | 490 nm, 25 nm | 515 nm, 20 nm | 0.5 | assumption (recalled from Alieva et al. 2008, not opened 2026-12-05: cyan and green proteins of this class); yield assumption |
+| Pocillopora pink | pocilloporin (chromoprotein) | 560 nm, 30 nm | none | 0 | assumption (recalled from Dove et al. 2001, not opened 2026-12-05; an unverified search snippet of an earlier paper, Dove et al. 1995, gives 560 nm) |
+| Pocillopora pink | red fluorescent protein | 560 nm, 25 nm | 590 nm, 25 nm | 0.1 | assumption (the artist's glow layer shows one; no source for such a protein in P. damicornis was found 2026-12-05, so it may be dropped) |
+| Xenia cream | none simulated | | | | no source for xenia pigments was found 2026-12-05, so no glow is simulated for xenia |
 
 `peak_m2_per_mol_c`: 20 for each (assumption: a strongly coloured coral absorbs about a quarter of the light in its pigment's band).
 
@@ -894,14 +900,17 @@ A check of scale, with these starting values: at Ω = 3.5 `calc_k` gives 0.06 mo
 
 | Name | Value | Source |
 |---|---|---|
-| `SYNODIC_DAYS` | 29.530588853 | Meeus, Astronomical Algorithms, ch. 49 (recalled) |
-| `NEW_MOON_UNIX_S` | 947,182,440 (2000-01-06 18:14 UTC) | recalled. Meeus' mean new moon for k = 0 is JDE 2451550.09766 (about four hours earlier); Task 1 decides between true and mean epoch and checks against a published table |
+| `SYNODIC_DAYS` | 29.530588861 | Meeus, Astronomical Algorithms, ch. 49, the coefficient of k in the mean new moon formula; read 2026-12-05 through PyMeeus 0.5.12 (`pymeeus/Moon.py`), not through the book. The earlier value 29.530588853 was not found there |
+| `NEW_MOON_UNIX_S` | 947_168_374 (2000-01-06 14:19:34 UTC) | Meeus' mean new moon for k = 0, JDE 2451550.09766 (TT), read 2026-12-05 through PyMeeus; converted with ΔT 64 s: (2451550.09766 − 2440587.5) × 86400 − 64 = 947,168,373.8 s. The owner chose the mean epoch (2026-12-05). The earlier value 947,182,440 (the true new moon, 18:14 UTC, recalled) is 14,066 s later and was not checked |
+
+No published moon table could be opened on 2026-12-05. Unverified search snippets give, for 2026, a full moon on 3 January at about 10:03 UTC and a new moon on 18 January at 19:52 UTC. A check against a published table stays open for the owner.
 
 **Literature, by status**
 
 - Read by earlier work on this project (not for this plan): Pope and Fry 1997; Martens-Habbena et al. 2009; Rasheed et al. 2004; Yuen et al. 2009; Li et al. 2017.
-- Recalled, to be verified: Cunning, Muller, Gates and Nisbet 2017 (J. Theor. Biol. 431:49); Langdon and Atkinson 2005 (J. Geophys. Res. 110:C09S07); Burton and Walter 1987 (Geology 15:111); Gattuso, Allemand and Frankignoulle 1999 (Am. Zool. 39:160); Kremien, Shavit, Mass and Genin 2013 (PNAS 110:8978); Houlbrèque and Ferrier-Pagès 2009 (Biol. Rev. 84:1); Muscatine et al. 1984 (Proc. R. Soc. B 222:181); Richmond and Jokiel 1984 (Bull. Mar. Sci. 34:280); Sammarco 1982 (Mar. Ecol. Prog. Ser. 10:57); Salih et al. 2000 (Nature 408:850); Dove, Hoegh-Guldberg and Ranganathan 2001 (Coral Reefs 19:197); Alieva et al. 2008 (PLoS ONE 3:e2680); Crossland, Barnes and Borowitzka 1980 (Mar. Biol. 60:81); Wild et al. 2004 (Nature 428:66); Osinga et al. 2011 (Mar. Biotechnol. 13:658); Kaandorp et al. 2005 (Proc. R. Soc. B); Smits 1999 (J. Graphics Tools 4(4):11); Meeus, Astronomical Algorithms.
-- Not read: the paper behind the spec's calcification link (PMC5548905).
+- Read on 2026-12-05, in part: Cunning, Muller, Gates and Nisbet 2017 (J. Theor. Biol. 431:49), through the authors' R code coRal (the paper itself was not opened); Meeus, Astronomical Algorithms, ch. 49, through PyMeeus 0.5.12 (the book was not opened).
+- Recalled, not opened 2026-12-05 (every value taken from them is an assumption): Langdon and Atkinson 2005 (J. Geophys. Res. 110:C09S07); Burton and Walter 1987 (Geology 15:111); Gattuso, Allemand and Frankignoulle 1999 (Am. Zool. 39:160); Kremien, Shavit, Mass and Genin 2013 (PNAS 110:8978); Houlbrèque and Ferrier-Pagès 2009 (Biol. Rev. 84:1); Muscatine et al. 1984 (Proc. R. Soc. B 222:181); Richmond and Jokiel 1984 (Bull. Mar. Sci. 34:280); Sammarco 1982 (Mar. Ecol. Prog. Ser. 10:57); Salih et al. 2000 (Nature 408:850); Dove, Hoegh-Guldberg and Ranganathan 2001 (Coral Reefs 19:197); Alieva et al. 2008 (PLoS ONE 3:e2680); Crossland, Barnes and Borowitzka 1980 (Mar. Biol. 60:81); Wild et al. 2004 (Nature 428:66); Osinga et al. 2011 (Mar. Biotechnol. 13:658); Kaandorp et al. 2005 (Proc. R. Soc. B); Smits 1999 (J. Graphics Tools 4(4):11).
+- Not read: the paper behind the spec's calcification link (PMC5548905). An unverified search snippet suggests it is Comeau, Cornwall and McCulloch 2017 (Sci. Rep.), whose rate is modelled against Ω of the calcifying fluid, not seawater Ω, and in which P. damicornis calcification did not change with seawater pH. Re-check before citing it for G = k(Ω − 1)^n.
 
 ## Self-review
 

@@ -124,7 +124,7 @@ ki_o2 = { value = 0.0, unit = "mol/m3", source = "unused" }
 
 # Live rock: what the rock carries on day 0. Set every density to 0 for dry rock.
 [live_rock]
-depth = { value = 3, unit = "cells from open water", source = "assumption" }
+depth = { value = 3, unit = "fine cells of 3 mm from open water (9 mm = 1.5 environment cells: the second cell at half density)", source = "assumption" }
 # ammonia oxidisers, nitrite oxidisers, consumers, nitrate breathers, diatoms, cyanobacteria,
 # grazers, green algae
 c = { value = [0.1, 0.05, 2.0, 2.0, 0.2, 0.1, 0.1, 0.1], unit = "mol C per m3 pore water", source = "assumption: shipped rock carries weakened films" }
@@ -142,7 +142,7 @@ sand_po4 = { value = 0.02, unit = "mol/m3 pore water", source = "assumption, as 
 
 [light]
 scatter = { value = 0.30, unit = "-", source = "assumption" }
-scatter_reach = { value = 10.0, unit = "cells", source = "assumption" }
+scatter_reach = { value = 5.0, unit = "cells of 6 mm; not read since stage 2 Task 7 (shadowed water takes the front share at any distance)", source = "assumption" }
 pigment_peak = { value = 5.0, unit = "m2 per mol C", source = "assumption" }
 cdom_a440 = { value = 0.5, unit = "1/m per mol C/m3 refractory", source = "assumption" }
 cdom_slope = { value = 0.014, unit = "1/nm", source = "Bricaud, Morel & Prieur 1981, Limnol. Oceanogr. 26:43 (value recalled, unverified)" }
@@ -166,3 +166,11 @@ feed_g_per_100l_day = { value = 0.5, unit = "g dry food", source = "assumption" 
 food_c = { value = 0.0375, unit = "mol per g", source = "assumption (45% carbon by mass)" }
 food_n = { value = 0.0057, unit = "mol per g", source = "assumption (8% nitrogen by mass)" }
 food_p = { value = 0.00032, unit = "mol per g", source = "assumption (1% phosphorus by mass)" }
+
+# What holds for every coral. A species' own numbers are in species/<name>/species.toml.
+[coral]
+max_patches = { value = 20000, unit = "patches", source = "author's call (speed budget)" }
+uptake_share = { value = 0.25, unit = "share of an open-water field per coral step", source = "assumption (half the microbes' no more than half per step)" }
+touch_fade_s = { value = 300.0, unit = "s", source = "assumption" }
+light_memory_h = { value = 24.0, unit = "h", source = "assumption" }
+disturb_loss = { value = 0.02, unit = "share of the tissue of a fully extended patch", source = "assumption" }

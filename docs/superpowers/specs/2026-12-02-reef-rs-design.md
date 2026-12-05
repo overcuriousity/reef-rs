@@ -95,31 +95,62 @@ beautiful enough to leave open on a second screen at work.
 ## 5. The world
 
 - A 2D vertical slice through a tank, seen through the front glass.
-- **Scale.** One art pixel is 1.5 mm. One simulation cell is 2 × 2 art pixels,
-  so 3 mm.
-- **Height is fixed** at 360 art pixels = 180 cells = 54 cm. The screen-fitting
-  rule and the sprite scale depend on this.
+- **Scale.** One art pixel is 1.5 mm. In stage 1 one simulation cell is
+  2 × 2 art pixels, so 3 mm.
+- **Two grids (decided by the owner on 2026-12-05, for stage 2).** The
+  environment (water, rock, sand and the microbes in them, the slots) lives on a
+  grid of 6 mm cells. Corals, and later animals, live on a grid of 3 mm cells
+  laid over it: one environment cell is 2 × 2 fine cells, so every fine cell
+  knows its environment cell. An environment cell is 4 × 4 art pixels. The
+  length of a tank is counted in environment cells (about 75 to 417; the
+  reference tank is 216), with a cell of 0.006 m, a fine cell of 0.003 m, 90
+  environment rows and 180 fine rows. **(author's call)**
+- **Height is fixed** at 360 art pixels = 54 cm: 180 cells of 3 mm in stage 1,
+  and in stage 2 90 environment cells of 6 mm over 180 fine cells of 3 mm. The
+  screen-fitting rule and the sprite scale depend on this.
 - **Length and depth are chosen when a world is created** and never change
   afterwards. Depth is the distance from front glass to back glass; each cell
   stands for a column of water of that depth, so volumes and concentrations are
   real quantities. Animals can pass each other as if at different depths.
-- **Reference tank:** 864 art pixels = 432 cells = 130 cm long, 54 cm tall,
+- **Reference tank:** 864 art pixels = 432 cells of 3 mm (216 environment
+  cells of 6 mm) = 130 cm long, 54 cm tall,
   65 cm deep, about 450 litres. Supported range: about 70 litres
   (45 × 54 × 30 cm) to about 800 litres (250 × 54 × 60 cm). Only the reference
   tank is validated for the first release.
 - **Equipment is sized from the dimensions** automatically (lamp, pumps, heater,
   skimmer).
 - **Cell kinds:** open water, rock (porous), sand (porous), glass. Coral
-  skeleton and tissue are added in stage 2.
+  skeleton and tissue are added in stage 2. The cell kinds are unchanged by the
+  design round (decided by the owner on 2026-12-05); corals are cells of the
+  fine grid and do not take part in the environment grid's kinds.
 - **Three layers of depth (decided by the owner on 2026-12-04).** Seen from the
   front, the tank has three layers: the water in front of the rock, the rock
   layer, and the water behind the rock. The grid described above is the rock
   layer. Stage 1 builds only the cheap half: the front and back layers are
   open water that belongs to the same well-mixed pool, and nothing moves
-  between layers. Flow in the front and back layers, how the tank's depth is
-  divided between the layers, and movement in depth are left to later stages.
-  In stage 1 a cell's volume is still the whole column from front glass to back
-  glass.
+  between layers. In stage 1 a cell's volume is still the whole column from
+  front glass to back glass.
+- **Three real layers in stage 2 (decided by the owner on 2026-12-05).** The
+  tank's depth is divided once and for all: the front layer is 30%, the rock
+  layer 50% and the back layer 20% of the depth. There is no setting. A rock or
+  sand cell of the slice is as deep as the rock layer (0.5 × the tank's depth),
+  and the rock layer is the slice of stage 1. All open water of the three
+  layers is the one mixed pool, and its volume is the water of all three.
+  Nothing joins the layers but the pool: there is no diffusion between the
+  slice's sand and the front bed, and a front coral does not shade the rock
+  behind it. Both are simplifications. **(author's call)** The back layer holds
+  water only; its floor is taken as bare. **(author's call)** The tank's
+  surface for gas exchange stays length × the full depth. **(author's call)**
+- **The front layer (decided by the owner on 2026-12-05).** It holds water, a
+  sand bed and corals now; animals may move there later. Its water is part of
+  the mixed pool and has no flow field of its own. Its cells are 0.3 × the
+  tank's depth deep. The bed's height in a column is the number of sand cells in
+  that column of the slice, and the bed starts as the slice's sand starts
+  (seawater in the pores, the starting phosphate and silicate, no films).
+  **(author's call)**
+- **A colony's depth (author's call, 2026-12-05).** A coral stands in one layer.
+  Its depth is its width in that layer (fine cells × 3 mm), at least a minimum
+  of 3 cm and at most the layer's depth.
 - **A rock cell is a surface and an inside (decided by the owner on
   2026-12-04).** Every rock cell seen on screen is the rock's front surface: it
   faces the front and back water, receives light, and films grow on it where
@@ -134,7 +165,10 @@ beautiful enough to leave open on a second screen at work.
 - **Rock layout** is generated from a seed: massive mounds with see-through windows
   and ledges, mixed with structures of leaning pillars joined by arches, so there is
   open water to swim under. One structure is clearly the tallest. Before the warm-up the owner picks
-  from a handful of candidates. **(author's call)**
+  from a handful of candidates. **(author's call)** In stage 2 the layout is
+  still made at 3 mm from the same seed and merged 2 × 2 by the rule of the
+  6 mm experiment, so a seed gives the rock it always gave. **(author's call,
+  2026-12-05)**
 - **Time** advances in fixed steps. Different processes may run at different
   rates (the spike assumed microbes update every 10 s of tank time).
 
@@ -191,6 +225,25 @@ comes out of that physics.
   receives, or the light of the water above or beside it in the slice, whichever
   is larger. A rock inside gets no light. Sand gets light only where it touches
   water.
+- **Light in stage 2 (decided by the owner on 2026-12-05).**
+  - Light is computed on the fine grid (3 mm). The environment reads means.
+    **(author's call)** It is computed once per layer. An environment water
+    cell's light is the mean over its free fine cells; a slot's light is taken
+    from that coarsened field as before. **(author's call)** The pool's mean
+    light is the volume-weighted mean over the rock layer's water, the front
+    layer's water and the back layer (the unshadowed row profile). **(author's
+    call)**
+  - Caves: every water cell gets at least `scatter ×` the unshadowed light of
+    its row, so water enclosed by rock or under an overhang is no longer dark.
+    This changes the migrated stage 1 tank; the migration check shows by how
+    much.
+  - Coral cells are opaque to light, and a coral's crown casts no shade (the
+    corals' shading is decided as opaque cells). A coral patch gets the light
+    that arrives at its cell.
+  - A coral's pigments absorb light in their own bands. What they absorb is
+    lost to the symbionts below them in the same patch; the light field of the
+    water is not changed by it. What a fluorescent pigment emits is shown in
+    the view only. **(author's call)**
 - Organisms receive what actually arrives at their cell: photosynthesis depends
   on spectrum and intensity, including damage from too much light.
 - The same light field drives the picture (section 10).
@@ -218,6 +271,22 @@ The flow field exists only in the rock layer. The front and back faces of rock
 are swept by the same roll, so they exchange with the open water through a
 boundary layer of one set thickness, like a typical exposed face (decided by
 the owner on 2026-12-04).
+
+**Flow in stage 2 (decided by the owner on 2026-12-05).**
+
+- The flow field lives on the environment grid (6 mm).
+- **Filled cells.** An environment water cell that corals hold with at least 2
+  of its 4 fine cells (living or dead) is filled: the flow treats it as solid,
+  rock or sand beside it does not exchange through that face, and particles do
+  not land through it. The pool's volume ignores corals. **(author's call)**
+- The front layer's water has no field of its own. It moves in row y with the
+  mean speed of the rock layer's open water in that row (the nearest row above
+  that has water, if the row has none). Front sand tops and front coral
+  patches take their boundary layer from that speed. **(author's call)**
+- A rock-layer coral patch's flow is the largest speed among the environment
+  cell holding it and that cell's four neighbours. **(author's call)**
+- The flow is recomputed at most once a day, when shapes have changed (the
+  day's end), not every step.
 
 The slice has no depth, so a hole seen in a rock is taken to go through it front
 to back: water moves in it, faster the wider it is. Only narrow cracks stay
@@ -289,6 +358,33 @@ nearly still. This is a rule of thumb, not a result of three-dimensional flow.
   extend or retract, feed, attack neighbours, produce mucus, keep or expel
   symbionts, spawn.
 - Networks are inherited with mutation. Corals do not learn during life.
+
+**Decided by the owner on 2026-12-05 (the stage 2 design round).**
+
+- **Body.** A coral is a colony of fine cells in one layer, with one network
+  and three stores of matter: tissue with its symbionts, a carbohydrate
+  reserve, and the skeleton's calcium carbonate. The skeleton is a new cell
+  kind (it blocks light and flow as rock does); tissue is a layer on it, not
+  cells of its own; branches grow from tips that fork; xenia has a stalk of
+  cells; cells are opaque and a crown casts no shade; a coral displaces no
+  water in the pool's volume. Living coral holds no pore water and no films.
+- **Brain.** Growth rate and growth direction are physiology, not outputs of
+  the network. The network chooses extension, feeding, mucus, expulsion of
+  symbionts, attack, spawning and pulsing.
+- **Physiology.** Pocillopora damicornis calcifies by G = k(Ω − 1)^n with
+  n = 1.0. Both corals, Pocillopora and pulsing xenia, may be put into the tank
+  at once: there is no stocking age. The stock of starter brains is embedded in
+  the species package.
+- **Dead skeleton becomes rock.** At the day's end (the step of the flow
+  refresh) every environment water cell with at least 2 dead skeleton cells and
+  no living coral cell becomes a rock cell with a surface and an inside, its
+  pores filled from the pool, and films settle on it. Slots are renumbered then
+  and only then. The skeleton's limestone leaves the books through the ledger,
+  because rock's limestone is outside them. Single dead cells that fill no
+  environment cell stay as bare skeleton. **(author's call)**
+- **A frag stands** on rock (in the rock layer a cell of the frag touches
+  rock), or in the front layer on the front bed, on front rock, or in front of
+  rock. **(author's call)**
 
 ### 6.6 Animals (stages 3 and 4, outline)
 
@@ -405,6 +501,12 @@ Shared:
     simulation holds one rock material; the texture is a display choice.
   - These display rules and their constants are listed in
     `docs/params-changelog.md` under "Display".
+- **Depth in the picture (decided by the owner on 2026-12-05).** Drawing order
+  only, no shading by layer: the back of the tank is drawn first, then the rock
+  layer, then the front layer with its sand bed and corals, so that what is in
+  front hides what is behind. In stage 2 an environment cell is drawn as 4 × 4
+  art pixels, and the wire protocol (version 3) tells the client the cell size;
+  the coral pictures come with protocol 4. **(author's call)**
 - **Quick readings on the tank (decided by the owner on 2026-12-04).**
   Temperature, pH, ammonia, nitrite and nitrate appear as small text over the
   tank when the pointer moves, and fade with the menu. The cabinet below the
@@ -514,39 +616,75 @@ Stage 1 details **(author's calls)**:
   viewers is capped by a setting; a few hundred is the working assumption.
 
 **Stage 2: corals.** Pocillopora and pulsing xenia. Coral hatchery. The design
-round for this stage decides whether the tank stays a flat slice or gets a few
-coarse layers of depth (about 8). Stage 1 does not need depth; corals shading
-each other and animals moving around rock might. Since 2026-12-04 (decided by
-the owner) stage 1 declares three layers (front water, rock, back water) and
-builds only the rock's surface and inside; stage 2's design round decides about
-more layers, how the tank's depth is divided between them (in stage 1 the rock
-still stands for the whole column), flow in the front and back layers, and
-movement in depth.
+round for this stage was to decide whether the tank stays a flat slice or gets a
+few coarse layers of depth (about 8). Since 2026-12-04 (decided by the owner)
+stage 1 declares three layers (front water, rock, back water) and builds only
+the rock's surface and inside.
 
-Also for stage 2's design round, from stage 1 (noted on 2026-12-04):
+**The design round's decisions (the owner, 2026-12-05).**
 
-- **Light in caves.** In stage 1 water enclosed by rock in the slice gets no
-  light in the simulation, although the rock's front faces around it do. The
-  view shows the back of the tank through such holes; the simulation's light
-  there is decided together with the layers.
-- **Depth in the picture.** With layers the view should show depth (what is in
-  front of what, shading by layer). Stage 1 draws one flat slice.
-- **Cell size: two grids (the owner's leaning, 2026-12-05; tests decide).**
-  Stage 1 uses 3 mm cells throughout. The owner expects the environment
-  (water, rock, sand and the microbes in them) to be better off on a 6 mm grid,
-  with corals, small animals and fish kept on the 3 mm grid: one 6 mm cell is
-  2 × 2 cells of 3 mm, so every fine cell knows its environment cell. The cost
-  of a step is almost all microbe metabolism per slot, so the coarse
-  environment takes the speed gain while shapes and the picture stay fine.
-  Open points for the design round: whether sand also goes to 6 mm (its oxygen
-  gradient is resolved by the grid, not inside the cell as the rock's is);
-  whether the rock's shape stays at 3 mm with partly filled environment cells;
-  how light and shading pass between the grids; carrying the stage 1 tank over
-  by merging four slots into one. Evidence so far: with 6 mm cells throughout,
-  the run-in gate passes with the same timeline as at 3 mm (run in on day
-  11.2). The comparison of the fine structure (strata after 22 days, both cell
-  sizes) and the timings are part of the stage 1 report, and the decision is
-  taken from them.
+- **Layers of depth.** Three real layers, fixed: front 30%, rock 50%, back 20%
+  of the tank's depth. No setting (section 5). Movement in depth is left to the
+  stages with animals.
+- **Light in caves.** Every water cell gets at least `scatter ×` the unshadowed
+  light of its row (section 6.2). The migrated stage 1 tank changes by it; the
+  migration check shows by how much, and the owner may then prefer a separate
+  cave share.
+- **The front layer.** Water, a sand bed and corals now; animals later. Its
+  water is part of the mixed pool and has no flow field of its own
+  (sections 5 and 6.3).
+- **Depth in the picture.** Drawing order only (section 10).
+- **Cell size.** Two grids (section 5): water, rock and sand at 6 mm; corals,
+  and later animals, at 3 mm.
+- **Corals on the grid.** A new cell kind for the skeleton, and a dead skeleton
+  becomes rock; tissue as a layer on the skeleton; branches grown from tips and
+  forks; xenia as a stalk of cells; cells opaque and crowns casting no shade;
+  corals take up no volume of the pool (section 6.5).
+- **The brain.** Growth rate and growth direction are physiology (section 6.5).
+- **When Pocillopora goes in (H2).** Both corals may go in at once; there is no
+  stocking age. The earlier option (xenia at once, Pocillopora after a fast
+  forward to day 180) is dropped.
+- **Where the stock lives.** Embedded in the species package.
+- **Calcification exponent.** `calc_n` is 1.0 (Langdon and Atkinson, a
+  first-order law; the inorganic aragonite exponent of Burton and Walter is not
+  used).
+- **The moon's epoch.** Meeus' mean new moon, because the lunar cycle is a mean
+  cycle: 2000-01-06 14:19:34 UTC, 947,168,374 s of Unix time, with a synodic
+  month of 29.530588861 days (the coefficient of Meeus' mean-phase formula, read
+  in an implementation, PyMeeus, on 2026-12-05).
+- **Scope of the design round's work.** Plan A only (two grids, three layers,
+  the front layer, the two corals, the lunar moonlight). The hatchery and the
+  rest are written and built later.
+
+Author's calls that follow from these answers, for the stage 2 build:
+
+- **The re-fit (author's call).** After the rule changes that touch a tank
+  without corals the run-in gate and the dose test are run once. If they fail,
+  the two nitrifier rates are calibrated as in `docs/handoff-run-in.md` (at most
+  three runs), with a changelog entry.
+- **Carrying a stage 1 tank over (author's call).** A tank of format 3 (3 mm
+  cells, rock as deep as the tank) is carried over by merging cells 2 × 2 with
+  their amounts summed. Half of everything in rock and sand (pore water's
+  solutes, particles, films) is then booked as exported, as if half the rock and
+  sand were taken out. The pool keeps its concentrations in its new volume, the
+  difference booked as imported. The front bed arrives as new sand, imported.
+  Inventory plus ledger closes to 1e-12.
+
+Also from stage 1 (noted on 2026-12-04 and 2026-12-05):
+
+- **Cell size: two grids (decided by the owner on 2026-12-05).** Stage 1 uses
+  3 mm cells throughout. From stage 2 the environment (water, rock, sand and the
+  microbes in them) is on a 6 mm grid and corals, small animals and fish are on
+  the 3 mm grid; one 6 mm cell is 2 × 2 cells of 3 mm. Sand goes to 6 mm with
+  the rest. The rock's shape is made at 3 mm and merged 2 × 2, so an
+  environment cell may be partly filled by corals (filled when 2 of its 4 fine
+  cells are taken, section 6.3). Light is computed on the fine grid and
+  averaged to the environment (section 6.2). The stage 1 tank is carried over by
+  merging four slots into one. The reason is speed: the cost of a step is almost
+  all microbe metabolism per slot. Evidence: with 6 mm cells throughout, the
+  run-in gate passed with the same timeline as at 3 mm (run in on day 11.2);
+  the comparison of the fine structure and the timings are in the stage 1
+  report.
 - **Coral fluorescence** (section 10) needs the pigments' absorption and
   emission bands; the stage 1 converter handles reflected light only.
 
@@ -557,6 +695,13 @@ moon, in place of the same dim blue every night. It belongs to this stage
 because corals take the moon as a cue. The key holder can switch it off. It
 changes the lamp's programme, so it is a rule change with an entry in the
 changelog.
+
+Decided by the owner on 2026-12-05: the cycle is Meeus' mean one. The synodic
+month is 29.530588861 days and a mean new moon is 2000-01-06 14:19:34 UTC
+(947,168,374 s of Unix time, with ΔT 64 s). The coefficient and the epoch were
+read through PyMeeus, an implementation of Meeus' *Astronomical Algorithms*,
+on 2026-12-05; the book and a published moon table could not be opened, and a
+check against such a table stays open.
 
 **Stage 3: copepods and the trochus snail.** Animal framework and hatchery.
 

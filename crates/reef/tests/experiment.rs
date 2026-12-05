@@ -31,7 +31,7 @@ fn small_world(dir: &Path) {
     static MADE: OnceLock<PathBuf> = OnceLock::new();
     let made = MADE.get_or_init(|| {
         let template = temp_dir("template");
-        let new = ["new", "--seed", "7", "--length-cells", "150", "--depth-m", "0.3", "--start-unix", "0"];
+        let new = ["new", "--seed", "7", "--length-cells", "75", "--depth-m", "0.3", "--start-unix", "0"];
         let o = reef(&template, &[&new[..], &["--out", "a.reef"]].concat());
         assert!(o.status.success(), "{}", stderr(&o));
         template.join("a.reef")

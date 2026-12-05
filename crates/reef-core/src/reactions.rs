@@ -22,6 +22,10 @@ pub struct Reaction {
     pub biomass_c: f64,
     pub biomass_n: f64,
     pub biomass_p: f64,
+    /// A coral's stored carbohydrate formed, mol C (CH2O).
+    pub reserve_c: f64,
+    /// A coral's skeleton formed, mol CaCO3.
+    pub skeleton: f64,
     /// Energy released (positive) or needed (negative), kJ. Zero where the cost depends on
     /// the organism and is applied by the budget.
     pub energy_kj: f64,
@@ -35,7 +39,17 @@ impl Reaction {
 }
 
 const fn reaction(name: &'static str, fields: &'static [(Field, f64)], h2o: f64, energy_kj: f64) -> Reaction {
-    Reaction { name, fields, h2o, biomass_c: 0.0, biomass_n: 0.0, biomass_p: 0.0, energy_kj }
+    Reaction {
+        name,
+        fields,
+        h2o,
+        biomass_c: 0.0,
+        biomass_n: 0.0,
+        biomass_p: 0.0,
+        reserve_c: 0.0,
+        skeleton: 0.0,
+        energy_kj,
+    }
 }
 
 use Field::*;
@@ -94,6 +108,33 @@ pub const MINERALISE_N: Reaction = reaction("mineralise_n", &[(DomLN, -1.0), (Ta
 /// Organic phosphorus released as phosphate.
 pub const MINERALISE_P: Reaction = reaction("mineralise_p", &[(DomLP, -1.0), (Po4, 1.0), (Alk, -1.0)], 0.0, 0.0);
 
+/// A coral stores the carbon its symbionts fix: CO2 + H2O -> CH2O + O2.
+pub const STORE_C: Reaction = Reaction { reserve_c: 1.0, ..reaction("store_c", &[(Dic, -1.0), (O2, 1.0)], -1.0, 0.0) };
+
+/// A coral burns its reserve: CH2O + O2 -> CO2 + H2O. As `RESP`.
+pub const BURN_RESERVE: Reaction =
+    Reaction { reserve_c: -1.0, ..reaction("burn_reserve", &[(O2, -1.0), (Dic, 1.0)], 1.0, 479.0) };
+
+/// A coral's reserve built into tissue. The cost is the species' and is paid by `BURN_RESERVE`.
+pub const BUILD_TISSUE: Reaction =
+    Reaction { reserve_c: -1.0, biomass_c: 1.0, ..reaction("build_tissue", &[], 0.0, 0.0) };
+
+/// A coral's reserve given off as mucus.
+pub const MUCUS: Reaction = Reaction { reserve_c: -1.0, ..reaction("mucus", &[(DomLC, 1.0)], 0.0, 0.0) };
+
+/// Particles a coral caught, digested into its reserve.
+pub const DIGEST_C: Reaction = Reaction { reserve_c: 1.0, ..reaction("digest_c", &[(PomC, -1.0)], 0.0, 0.0) };
+
+/// The nitrogen of digested particles, released as ammonia.
+pub const DIGEST_N: Reaction = reaction("digest_n", &[(PomN, -1.0), (Tan, 1.0), (Alk, 1.0)], 0.0, 0.0);
+
+/// The phosphorus of digested particles, released as phosphate.
+pub const DIGEST_P: Reaction = reaction("digest_p", &[(PomP, -1.0), (Po4, 1.0), (Alk, -1.0)], 0.0, 0.0);
+
+/// Skeleton laid down: Ca2+ + CO2 + H2O -> CaCO3 + 2 H+. The cost is the species'.
+pub const CALCIFY: Reaction =
+    Reaction { skeleton: 1.0, ..reaction("calcify", &[(Ca, -1.0), (Dic, -1.0), (Alk, -2.0)], -1.0, 0.0) };
+
 pub const ALL: &[&Reaction] = &[
     &RESP,
     &DENIT,
@@ -111,6 +152,14 @@ pub const ALL: &[&Reaction] = &[
     &P_FROM_DOM,
     &MINERALISE_N,
     &MINERALISE_P,
+    &STORE_C,
+    &BURN_RESERVE,
+    &BUILD_TISSUE,
+    &MUCUS,
+    &DIGEST_C,
+    &DIGEST_N,
+    &DIGEST_P,
+    &CALCIFY,
 ];
 
 /// The net change of each element per unit of reaction, counting water and biomass.
@@ -126,6 +175,11 @@ pub fn reaction_elements(r: &Reaction) -> Elements {
     e.n += r.biomass_n; // biomass nitrogen is NH3
     e.p += r.biomass_p; // biomass phosphorus is H3PO4
     e.o += 4.0 * r.biomass_p;
+    e.c += r.reserve_c; // a coral's reserve is CH2O
+    e.o += r.reserve_c;
+    e.c += r.skeleton; // skeleton is CaCO3
+    e.o += 3.0 * r.skeleton;
+    e.ca += r.skeleton;
     e
 }
 
@@ -145,8 +199,8 @@ mod tests {
     }
 
     #[test]
-    fn table_has_sixteen_reactions_and_matches_params() {
-        assert_eq!(ALL.len(), 16);
+    fn table_has_all_reactions_and_matches_params() {
+        assert_eq!(ALL.len(), 24, "sixteen of the microbes and eight of the corals");
         let p = Params::default_params();
         assert_eq!(N_FROM_NO3.energy_kj, -p.microbe.cost_no3);
         assert_eq!(N_FROM_NO2.energy_kj, -p.microbe.cost_no2);
@@ -154,7 +208,19 @@ mod tests {
         let mut names: Vec<&str> = ALL.iter().map(|r| r.name).collect();
         names.sort();
         names.dedup();
-        assert_eq!(names.len(), 16, "reaction names are unique");
+        assert_eq!(names.len(), 24, "reaction names are unique");
+    }
+
+    #[test]
+    fn calcification_takes_two_alkalinity_per_calcium() {
+        assert_eq!(CALCIFY.coefficient(Field::Alk) / CALCIFY.coefficient(Field::Ca), 2.0);
+        assert_eq!(CALCIFY.coefficient(Field::Ca), -1.0);
+        assert_eq!(CALCIFY.coefficient(Field::Dic), -1.0);
+        assert_eq!(CALCIFY.skeleton, 1.0);
+        // a coral's reserve burns as dissolved organic carbon does
+        assert_eq!(BURN_RESERVE.energy_kj, RESP.energy_kj);
+        assert_eq!(STORE_C.reserve_c, 1.0);
+        assert_eq!(STORE_C.coefficient(Field::O2), 1.0);
     }
 
     #[test]

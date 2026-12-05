@@ -1,7 +1,7 @@
 // Reading the stream (pure: no DOM, no network). The wire format is described in the module
-// docs of crates/reef/src/serve/wire.rs; this page reads protocol 2 only.
+// docs of crates/reef/src/serve/wire.rs; this page reads protocol 3 only.
 
-export const PROTOCOL = 2;
+export const PROTOCOL = 3;
 
 // Hello named a protocol this page does not read. `got` is the number the server sent.
 export class ProtocolMismatch extends Error {

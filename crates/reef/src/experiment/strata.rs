@@ -197,15 +197,8 @@ pub fn measure(world: &World) -> Strata {
     let vol = world.volumes();
     let lit = lit_slots(world);
     let second_of_day = world.clock.second_of_day(world.step);
-    let lamp_levels: Vec<f64> = world
-        .equip
-        .schedule
-        .levels(second_of_day)
-        .iter()
-        .zip(&world.equip.lamp_caps)
-        .map(|(level, cap)| level * cap)
-        .collect();
-    let par_surface = world.equip.lamp_output(second_of_day)[1..].iter().sum::<f64>();
+    let lamp_levels = world.equip.lamp_levels(second_of_day, world.clock.unix_s(world.step));
+    let par_surface = world.lamp_at(world.step)[1..].iter().sum::<f64>();
 
     let mut count = [0usize; PLACES.len()];
     let mut lit_count = [0usize; PLACES.len()];
@@ -254,7 +247,9 @@ pub fn measure(world: &World) -> Strata {
         let a = acc.entry(group_name(strain.abilities)).or_default();
         a.carbon += strain.total_c();
         a.pool += strain.pool_c;
-        for (slot, c) in strain.pore_c.iter().enumerate() {
+        // the slice only: the front layer's sand bed is not part of the strata (its films
+        // still count in the strain's total carbon)
+        for (slot, c) in strain.pore_c[..world.grid.n_slots()].iter().enumerate() {
             if *c == 0.0 {
                 continue;
             }
@@ -380,7 +375,7 @@ mod tests {
     use reef_core::{Params, WorldConfig};
 
     fn small_world() -> World {
-        let cfg = WorldConfig { length_cells: 150, depth_m: 0.3, seed: 7 };
+        let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed: 7 };
         World::create(cfg, Params::default_params(), 0).unwrap()
     }
 
@@ -611,14 +606,14 @@ mod tests {
         assert!(text.contains("no strains"), "{text}");
     }
 
-    /// A tank in which every sand place has slots: a solid block of rock 30 cells deep on a sand
-    /// bed three cells thick.
+    /// A tank in which every sand place has slots: a solid block of rock on a sand bed three
+    /// cells thick.
     fn deep_world() -> World {
         let mut world = small_world();
         let (w, h) = (world.grid.w, world.grid.h);
         let mut kinds = vec![CellKind::Water; w * h];
         for y in 10..h {
-            for x in 20..80 {
+            for x in 10..40 {
                 kinds[y * w + x] = if y >= h - 3 { CellKind::Sand } else { CellKind::Rock };
             }
         }
@@ -634,10 +629,8 @@ mod tests {
 
     /// The light, and the row profile with it, as the step computes them for the lamp at noon.
     fn lit_by_noon(world: &mut World) {
-        let top = world.equip.lamp_output(12 * 3600);
-        let conc = world.conc_pool();
-        world.light = reef_core::light::compute_light(&world.grid, &top, &conc, &world.params);
-        world.light_profile = reef_core::light::row_profile(world.grid.h, &top, &conc, &world.params);
+        let top = world.equip.lamp_output(12 * 3600, 0);
+        world.relight(&top);
     }
 
     #[test]
@@ -718,7 +711,10 @@ mod tests {
             assert_eq!(s.places[SAND + b].lit_share, Some(0.0), "{}", s.places[SAND + b].place);
         }
         assert_eq!(s.second_of_day, 0, "the world is saved at step 0");
-        assert_eq!(s.lamp_levels, vec![0.0; 4]);
+        // midnight: the day's programme is off, the moon gives what its phase allows
+        let moon = 0.02 * reef_core::light::moon_lit(world.clock.unix_s(0));
+        assert_eq!(s.lamp_levels, vec![moon, moon, moon, 0.0]);
+        assert!(moon > 0.0 && moon < 0.02);
     }
 
     #[test]

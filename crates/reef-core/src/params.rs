@@ -16,6 +16,23 @@ pub struct Params {
     pub start: Start,
     pub light: LightParams,
     pub equipment: EquipmentParams,
+    pub coral: CoralParams,
+}
+
+/// What holds for every coral, whatever its species. A species' own numbers are in its file.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CoralParams {
+    /// The most coral patches a tank may hold.
+    pub max_patches: usize,
+    /// The largest share of an open-water field all corals together may take in one coral step.
+    pub uptake_share: f64,
+    /// How long a touch is felt, s.
+    pub touch_fade_s: f64,
+    /// Over how long a patch averages the light it remembers, h.
+    pub light_memory_h: f64,
+    /// Share of its tissue a fully extended patch loses when it is disturbed.
+    pub disturb_loss: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -213,7 +230,7 @@ pub struct EquipmentParams {
 }
 
 /// Replaces every `{ value, unit, source }` entry by its value, checking the annotations.
-fn strip_annotations(v: &toml::Value, path: &str) -> Result<toml::Value, String> {
+pub(crate) fn strip_annotations(v: &toml::Value, path: &str) -> Result<toml::Value, String> {
     let toml::Value::Table(t) = v else {
         return Err(format!("{path} must be an entry with value, unit and source"));
     };
@@ -271,6 +288,15 @@ impl Params {
             finite(name, v)?;
             if (0.0..=1.0).contains(&v) { Ok(()) } else { Err(format!("{name} must be between 0 and 1, got {v}")) }
         };
+        let c = &self.coral;
+        if c.max_patches == 0 {
+            return Err("coral.max_patches must be above 0".into());
+        }
+        positive("coral.uptake_share", c.uptake_share)?;
+        share("coral.uptake_share", c.uptake_share)?;
+        positive("coral.touch_fade_s", c.touch_fade_s)?;
+        positive("coral.light_memory_h", c.light_memory_h)?;
+        share("coral.disturb_loss", c.disturb_loss)?;
         let porosity = |name: &str, v: f64| {
             finite(name, v)?;
             if v > 0.0 && v < 1.0 { Ok(()) } else { Err(format!("{name} must be above 0 and below 1, got {v}")) }

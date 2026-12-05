@@ -317,7 +317,10 @@ async fn run_server(opts: ServeOptions, key: Option<auth::Key>, first_world: Opt
     let store = Store::open(&opts.data, opts.keep_copies)?;
     if let Some(world) = &first_world {
         store.save_live(world).map_err(|e| {
-            format!("{e} (the data directory {} may now hold a partial start; look before starting again)", opts.data.display())
+            format!(
+                "{e} (the data directory {} may now hold a partial start; look before starting again)",
+                opts.data.display()
+            )
         })?;
     }
     let (world, note) = store.load_live()?;

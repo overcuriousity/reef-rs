@@ -1,0 +1,390 @@
+//! What a coral species is: its body plan, its colour forms and every number of its body.
+//! A species is a file (`species/<name>/species.toml`); the two built-in ones are compiled in.
+
+use serde::{Deserialize, Serialize};
+
+use crate::params::strip_annotations;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BodyPlan {
+    /// A stony coral that lays down a branching skeleton, with tissue where it meets water.
+    StonyBranching,
+    /// A soft coral of stalks with a crown of polyps on each.
+    SoftStalked,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpeciesDef {
+    pub name: String,
+    pub latin: String,
+    pub origin: String,
+    pub plan: BodyPlan,
+    #[serde(rename = "form")]
+    pub forms: Vec<ColourForm>,
+    pub body: Body,
+    #[serde(default)]
+    pub stony: Option<Stony>,
+    #[serde(default)]
+    pub soft: Option<Soft>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ColourForm {
+    pub name: String,
+    #[serde(default, rename = "pigment")]
+    pub pigments: Vec<HostPigment>,
+}
+
+/// A pigment of the host's tissue. It takes light around `absorb_nm` and, if `quantum_yield`
+/// is above 0, gives that share of the photons back around `emit_nm`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostPigment {
+    pub absorb_nm: f64,
+    pub absorb_width_nm: f64,
+    pub emit_nm: f64,
+    pub emit_width_nm: f64,
+    pub quantum_yield: f64,
+    /// Absorption at the peak, m² per mol host carbon.
+    pub peak_m2_per_mol_c: f64,
+}
+
+/// The numbers every coral's body runs on. Units and sources are in the species file.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Body {
+    pub host_c_m2: f64,
+    pub sym_c_m2: f64,
+    pub sym_c_m2_max: f64,
+    pub area_factor: f64,
+    pub depth_min_m: f64,
+    pub ext_floor: f64,
+    pub extend_s: f64,
+    pub retract_s: f64,
+    pub ext_cost: f64,
+    pub pmax: f64,
+    pub o2_excess_max: f64,
+    pub maint_sym: f64,
+    pub sym_growth_max: f64,
+    pub k_tan: f64,
+    pub k_no3: f64,
+    pub k_po4: f64,
+    pub ros_k: f64,
+    pub repair: f64,
+    pub bleach_at: f64,
+    pub bleach_rate: f64,
+    pub temp_max: f64,
+    pub heat_k: f64,
+    pub expel_max: f64,
+    pub maint_host: f64,
+    pub clearance: f64,
+    pub assim: f64,
+    pub feed_cost: f64,
+    pub mucus_max: f64,
+    pub reserve_start: f64,
+    pub reserve_keep: f64,
+    pub cost_tissue_kj: f64,
+    pub starve_rate: f64,
+    pub dead_below: f64,
+    pub reach_cells: f64,
+}
+
+/// What a stony coral has besides: calcification and the shape of its branches. Lengths in
+/// cells are fine cells of 3 mm.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Stony {
+    pub calc_k: f64,
+    pub calc_n: f64,
+    pub calc_dark: f64,
+    pub calc_light_half: f64,
+    pub cost_calc_kj: f64,
+    pub skel_density: f64,
+    pub skel_fill: f64,
+    pub branch_radius_cells: f64,
+    pub fork_every_cells: f64,
+    pub fork_half_angle_deg: f64,
+    pub phototropism_deg: f64,
+    /// How many times the light passes the symbionts: the skeleton under the tissue
+    /// scatters it back.
+    pub light_gain: f64,
+}
+
+/// What a stalked soft coral has besides. Lengths in cells are fine cells of 3 mm.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Soft {
+    pub c_per_m3: f64,
+    pub stalk_width_cells: f64,
+    pub stalk_max_cells: f64,
+    pub polyps_max: f64,
+    pub polyp_area_m2: f64,
+    pub grow_margin: f64,
+    pub shrink_at: f64,
+    pub spread_cells: f64,
+    pub pulse_gain: f64,
+    pub pulse_cost: f64,
+}
+
+/// The table `key` of `t` with every `{ value, unit, source }` entry replaced by its value.
+fn plain(t: &mut toml::Table, key: &str) -> Result<(), String> {
+    if let Some(v) = t.get(key) {
+        let stripped = strip_annotations(v, key)?;
+        t.insert(key.to_string(), stripped);
+    }
+    Ok(())
+}
+
+impl SpeciesDef {
+    /// A species from the text of its file. The names and the body plan are plain text; every
+    /// number is an entry `{ value, unit, source }`, and one without a unit or a source is
+    /// refused. Checked with `validate`.
+    pub fn from_toml(s: &str) -> Result<SpeciesDef, String> {
+        let mut table: toml::Table = s.parse().map_err(|e: toml::de::Error| e.to_string())?;
+        for key in ["body", "stony", "soft"] {
+            plain(&mut table, key)?;
+        }
+        if let Some(toml::Value::Array(forms)) = table.get_mut("form") {
+            for (i, form) in forms.iter_mut().enumerate() {
+                let Some(form) = form.as_table_mut() else {
+                    return Err(format!("form {i} must be a table"));
+                };
+                if let Some(toml::Value::Array(pigments)) = form.get_mut("pigment") {
+                    for (j, pigment) in pigments.iter_mut().enumerate() {
+                        *pigment = strip_annotations(pigment, &format!("form {i}, pigment {j}"))?;
+                    }
+                }
+            }
+        }
+        let def = toml::Value::Table(table).try_into::<SpeciesDef>().map_err(|e| e.to_string())?;
+        def.validate().map_err(|e| format!("{}: {e}", def.name))?;
+        Ok(def)
+    }
+
+    /// Checks that a coral can live on these values: every number finite and not negative,
+    /// shares between 0 and 1, whatever the code divides by above 0, and the table of its
+    /// body plan present (and the other one absent). Names the first fault.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.name.is_empty() || !self.name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        {
+            return Err("the name must be lower-case letters, digits and underscores".into());
+        }
+        if self.forms.is_empty() {
+            return Err("a species needs at least one colour form".into());
+        }
+        let number = |what: &str, v: f64| {
+            if v.is_finite() && v >= 0.0 { Ok(()) } else { Err(format!("{what} is {v}")) }
+        };
+        let above_zero = |what: &str, v: f64| {
+            if v.is_finite() && v > 0.0 { Ok(()) } else { Err(format!("{what} must be above 0, is {v}")) }
+        };
+        let share = |what: &str, v: f64| {
+            if (0.0..=1.0).contains(&v) { Ok(()) } else { Err(format!("{what} must be between 0 and 1, is {v}")) }
+        };
+        for form in &self.forms {
+            if form.name.is_empty() {
+                return Err("a colour form has no name".into());
+            }
+            for g in &form.pigments {
+                let at = |what: &str| format!("form {}: {what}", form.name);
+                above_zero(&at("absorb_nm"), g.absorb_nm)?;
+                above_zero(&at("absorb_width_nm"), g.absorb_width_nm)?;
+                number(&at("peak_m2_per_mol_c"), g.peak_m2_per_mol_c)?;
+                share(&at("quantum_yield"), g.quantum_yield)?;
+                if g.quantum_yield > 0.0 {
+                    above_zero(&at("emit_width_nm"), g.emit_width_nm)?;
+                    if g.emit_nm <= g.absorb_nm {
+                        return Err(at("a pigment glows at a longer wavelength than it absorbs"));
+                    }
+                } else {
+                    number(&at("emit_nm"), g.emit_nm)?;
+                    number(&at("emit_width_nm"), g.emit_width_nm)?;
+                }
+            }
+        }
+        let b = &self.body;
+        for (what, v) in [
+            ("body.host_c_m2", b.host_c_m2),
+            ("body.sym_c_m2", b.sym_c_m2),
+            ("body.sym_c_m2_max", b.sym_c_m2_max),
+            ("body.area_factor", b.area_factor),
+            ("body.depth_min_m", b.depth_min_m),
+            ("body.extend_s", b.extend_s),
+            ("body.retract_s", b.retract_s),
+            ("body.pmax", b.pmax),
+            ("body.o2_excess_max", b.o2_excess_max),
+            ("body.k_tan", b.k_tan),
+            ("body.k_no3", b.k_no3),
+            ("body.k_po4", b.k_po4),
+            ("body.ros_k", b.ros_k),
+            ("body.bleach_at", b.bleach_at),
+            ("body.cost_tissue_kj", b.cost_tissue_kj),
+        ] {
+            above_zero(what, v)?;
+        }
+        for (what, v) in [
+            ("body.ext_cost", b.ext_cost),
+            ("body.maint_sym", b.maint_sym),
+            ("body.sym_growth_max", b.sym_growth_max),
+            ("body.repair", b.repair),
+            ("body.bleach_rate", b.bleach_rate),
+            ("body.temp_max", b.temp_max),
+            ("body.heat_k", b.heat_k),
+            ("body.expel_max", b.expel_max),
+            ("body.maint_host", b.maint_host),
+            ("body.clearance", b.clearance),
+            ("body.feed_cost", b.feed_cost),
+            ("body.reserve_start", b.reserve_start),
+            ("body.reserve_keep", b.reserve_keep),
+            ("body.starve_rate", b.starve_rate),
+            ("body.reach_cells", b.reach_cells),
+        ] {
+            number(what, v)?;
+        }
+        for (what, v) in [
+            ("body.ext_floor", b.ext_floor),
+            ("body.assim", b.assim),
+            ("body.mucus_max", b.mucus_max),
+            ("body.dead_below", b.dead_below),
+        ] {
+            share(what, v)?;
+        }
+        if b.sym_c_m2_max < b.sym_c_m2 {
+            return Err("body.sym_c_m2_max is below body.sym_c_m2".into());
+        }
+        match (self.plan, &self.stony, &self.soft) {
+            (BodyPlan::StonyBranching, Some(s), None) => {
+                for (what, v) in [
+                    ("stony.calc_n", s.calc_n),
+                    ("stony.calc_light_half", s.calc_light_half),
+                    ("stony.skel_density", s.skel_density),
+                    ("stony.skel_fill", s.skel_fill),
+                    ("stony.branch_radius_cells", s.branch_radius_cells),
+                    ("stony.fork_every_cells", s.fork_every_cells),
+                    ("stony.light_gain", s.light_gain),
+                ] {
+                    above_zero(what, v)?;
+                }
+                for (what, v) in [
+                    ("stony.calc_k", s.calc_k),
+                    ("stony.cost_calc_kj", s.cost_calc_kj),
+                    ("stony.fork_half_angle_deg", s.fork_half_angle_deg),
+                    ("stony.phototropism_deg", s.phototropism_deg),
+                ] {
+                    number(what, v)?;
+                }
+                share("stony.calc_dark", s.calc_dark)?;
+                share("stony.skel_fill", s.skel_fill)
+            }
+            (BodyPlan::SoftStalked, None, Some(s)) => {
+                for (what, v) in [
+                    ("soft.c_per_m3", s.c_per_m3),
+                    ("soft.stalk_width_cells", s.stalk_width_cells),
+                    ("soft.stalk_max_cells", s.stalk_max_cells),
+                    ("soft.polyps_max", s.polyps_max),
+                    ("soft.polyp_area_m2", s.polyp_area_m2),
+                    ("soft.spread_cells", s.spread_cells),
+                ] {
+                    above_zero(what, v)?;
+                }
+                number("soft.pulse_gain", s.pulse_gain)?;
+                number("soft.pulse_cost", s.pulse_cost)?;
+                share("soft.grow_margin", s.grow_margin)?;
+                share("soft.shrink_at", s.shrink_at)
+            }
+            (BodyPlan::StonyBranching, _, _) => Err("a stony coral needs [stony] and no [soft]".into()),
+            (BodyPlan::SoftStalked, _, _) => Err("a soft coral needs [soft] and no [stony]".into()),
+        }
+    }
+}
+
+/// The species compiled into the program: Pocillopora damicornis, then pulsing xenia.
+pub fn built_in() -> Vec<SpeciesDef> {
+    [
+        include_str!("../../species/pocillopora_damicornis/species.toml"),
+        include_str!("../../species/pulsing_xenia/species.toml"),
+    ]
+    .iter()
+    .map(|text| SpeciesDef::from_toml(text).expect("a built-in species file is valid"))
+    .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const POCILLOPORA: &str = include_str!("../../species/pocillopora_damicornis/species.toml");
+
+    #[test]
+    fn both_built_in_species_load_and_validate() {
+        let all = built_in();
+        assert_eq!(all.len(), 2);
+        let (poc, xen) = (&all[0], &all[1]);
+        assert_eq!(poc.name, "pocillopora_damicornis");
+        assert_eq!(xen.name, "pulsing_xenia");
+        assert_eq!(poc.plan, BodyPlan::StonyBranching);
+        assert_eq!(xen.plan, BodyPlan::SoftStalked);
+        let names = |d: &SpeciesDef| d.forms.iter().map(|f| f.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(poc), ["pink", "green"]);
+        assert_eq!(names(xen), ["cream"]);
+        assert!(poc.stony.is_some() && poc.soft.is_none());
+        assert!(xen.soft.is_some() && xen.stony.is_none());
+        // the pink form has a chromoprotein that does not glow and a red protein that does
+        assert_eq!(poc.forms[0].pigments.len(), 2);
+        assert_eq!(poc.forms[0].pigments[0].quantum_yield, 0.0);
+        assert!(poc.forms[0].pigments[1].quantum_yield > 0.0);
+        assert_eq!(poc.forms[1].pigments.len(), 1);
+        assert!(xen.forms[0].pigments.is_empty(), "no glow is simulated for xenia");
+        // the two species differ in the tissue a face carries
+        assert_eq!((poc.body.area_factor, xen.body.area_factor), (3.0, 1.5));
+        assert_eq!(poc.stony.as_ref().unwrap().calc_n, 1.0, "the owner's first-order law");
+        for d in &all {
+            d.validate().unwrap();
+        }
+    }
+
+    #[test]
+    fn a_species_value_without_a_source_is_refused() {
+        let line = POCILLOPORA.lines().find(|l| l.starts_with("pmax = ")).unwrap();
+        let bare = POCILLOPORA.replace(line, "pmax = { value = 2.5, unit = \"per day\" }");
+        let err = SpeciesDef::from_toml(&bare).unwrap_err();
+        assert!(err.contains("body.pmax has no source"), "{err}");
+        let naked = POCILLOPORA.replace(line, "pmax = 2.5");
+        assert!(SpeciesDef::from_toml(&naked).is_err());
+        // a pigment's numbers too
+        let line = POCILLOPORA.lines().find(|l| l.starts_with("quantum_yield = ")).unwrap();
+        let bare = POCILLOPORA.replacen(line, "quantum_yield = { value = 0.0, unit = \"-\", source = \" \" }", 1);
+        let err = SpeciesDef::from_toml(&bare).unwrap_err();
+        assert!(err.contains("has no source"), "{err}");
+    }
+
+    #[test]
+    fn a_stony_species_without_its_stony_table_is_refused() {
+        let cut = POCILLOPORA.find("[stony]").unwrap();
+        let end = POCILLOPORA.find("[[form]]").unwrap();
+        assert!(cut < end, "the test cuts the stony table out from before the forms");
+        let without = format!("{}{}", &POCILLOPORA[..cut], &POCILLOPORA[end..]);
+        let err = SpeciesDef::from_toml(&without).unwrap_err();
+        assert!(err.contains("a stony coral needs [stony]"), "{err}");
+    }
+
+    #[test]
+    fn validate_names_what_is_wrong() {
+        let good = built_in().remove(0);
+        let broken = |edit: &dyn Fn(&mut SpeciesDef)| {
+            let mut d = good.clone();
+            edit(&mut d);
+            d.validate().unwrap_err()
+        };
+        assert!(broken(&|d| d.body.assim = 1.2).contains("body.assim"));
+        assert!(broken(&|d| d.body.host_c_m2 = 0.0).contains("body.host_c_m2"));
+        assert!(broken(&|d| d.body.pmax = f64::NAN).contains("body.pmax"));
+        assert!(broken(&|d| d.forms.clear()).contains("colour form"));
+        assert!(broken(&|d| d.stony.as_mut().unwrap().skel_fill = 0.0).contains("stony.skel_fill"));
+        assert!(broken(&|d| d.forms[1].pigments[0].emit_nm = 400.0).contains("longer wavelength"));
+        assert!(broken(&|d| d.name = "Pocillopora damicornis".into()).contains("name"));
+        assert!(broken(&|d| d.soft = built_in().remove(1).soft).contains("no [soft]"));
+    }
+}

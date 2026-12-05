@@ -7,9 +7,14 @@
 
 use std::path::Path;
 
-use crate::config::{HEIGHT_CELLS, WorldConfig};
+use crate::config::{FINE, HEIGHT_CELLS, HEIGHT_FINE, WorldConfig};
 use crate::grid::{CellKind, Grid};
 use crate::rng::{hash64, unit};
+
+// The layout is made on the fine grid (3 mm) and merged onto environment cells at the end.
+// Every constant and every number in `sand_profile`, `plan`, `draw` and `carve_caves` below is
+// in fine cells.
+const FINE_H: usize = HEIGHT_FINE;
 
 /// Rows `0..OPEN_ROWS` are always water.
 const OPEN_ROWS: usize = 36;
@@ -182,7 +187,7 @@ fn sand_profile(cfg: &WorldConfig) -> Vec<i64> {
 
 /// Where the rock goes, before it is drawn into cells.
 fn plan(cfg: &WorldConfig, sand: &[i64]) -> Plan {
-    let (w, h) = (cfg.length_cells, HEIGHT_CELLS);
+    let (w, h) = (cfg.length_cells, FINE_H);
     let floor = |x: f64| (h as i64 - sand[(x.round() as i64).clamp(0, w as i64 - 1) as usize]) as f64;
     let count = ((w as f64 / 215.0).round() as usize).max(1);
     let span = (w - 2 * SIDE_MARGIN) as f64 / count as f64;
@@ -292,7 +297,7 @@ fn plan(cfg: &WorldConfig, sand: &[i64]) -> Plan {
 
 /// Draws the plan into cells. `thickness` scales every piece of rock.
 fn draw(cfg: &WorldConfig, sand: &[i64], plan: &Plan, thickness: f64) -> Vec<CellKind> {
-    let (w, h) = (cfg.length_cells, HEIGHT_CELLS);
+    let (w, h) = (cfg.length_cells, FINE_H);
     let mut kinds = vec![CellKind::Water; w * h];
     for x in 0..w {
         for y in (h as i64 - sand[x]) as usize..h {
@@ -375,7 +380,7 @@ fn drop_floating(w: usize, h: usize, kinds: &mut [CellKind]) {
 
 /// Carves the planned caves, skipping any that would cut rock loose.
 fn carve_caves(cfg: &WorldConfig, plan: &Plan, kinds: &mut [CellKind]) {
-    let (w, h) = (cfg.length_cells, HEIGHT_CELLS);
+    let (w, h) = (cfg.length_cells, FINE_H);
     for cave in &plan.caves {
         let before = kinds.to_vec();
         for y in 0..h {
@@ -392,9 +397,10 @@ fn carve_caves(cfg: &WorldConfig, plan: &Plan, kinds: &mut [CellKind]) {
     }
 }
 
-/// The rock and sand layout for a world. The same configuration always gives the same layout.
-pub fn generate_layout(cfg: &WorldConfig) -> Grid {
-    let (w, h) = (cfg.length_cells, HEIGHT_CELLS);
+/// The layout on the grid of 3 mm cells, as it always was: `cfg.length_cells` and `FINE_H` count
+/// 3 mm cells here.
+fn generate_fine(cfg: &WorldConfig) -> Vec<CellKind> {
+    let (w, h) = (cfg.length_cells, FINE_H);
     let sand = sand_profile(cfg);
     let plan = plan(cfg, &sand);
     // Steer the rock share by making every piece thicker or thinner.
@@ -409,6 +415,70 @@ pub fn generate_layout(cfg: &WorldConfig) -> Grid {
             break;
         }
         thickness = (thickness * (ROCK_TARGET / frac.max(0.01)).powf(0.7)).clamp(0.5, 2.0);
+    }
+    kinds
+}
+
+/// Merges a layout of fine cells (`fine_w` wide, an even number, and `HEIGHT_FINE` tall) onto
+/// environment cells, `FINE` x `FINE` fine cells into one:
+/// - sand: a column's thickness is the mean thickness of its fine columns, in environment
+///   cells, rounded; a tie goes up or down for 8 columns at a time, in turn (column by column it
+///   would make the bed a comb with twice the surface);
+/// - above the sand a cell is rock when it holds fine rock and more than half of its fine cells
+///   are solid (rock, or sand the rounding left over: rock lying on the bed stays on it); with
+///   exactly half, when column + row is even;
+/// - rock that the merging cut loose from the sand is turned back into water.
+pub(crate) fn merge_fine(fine: &[CellKind], fine_w: usize) -> Vec<CellKind> {
+    assert!(fine_w.is_multiple_of(FINE) && fine.len() == fine_w * FINE_H, "a fine layout of whole cells");
+    let (w, h) = (fine_w / FINE, HEIGHT_CELLS);
+    let mut kinds = vec![CellKind::Water; w * h];
+    let per_cell = FINE * FINE;
+    for x in 0..w {
+        let fine_sand: usize = (0..FINE)
+            .map(|dx| (0..FINE_H).filter(|&y| fine[y * fine_w + x * FINE + dx] == CellKind::Sand).count())
+            .sum();
+        // fine_sand / FINE² environment cells, rounded
+        let (whole, rest) = (fine_sand / per_cell, fine_sand % per_cell);
+        let up = 2 * rest > per_cell || (2 * rest == per_cell && (x / 8).is_multiple_of(2));
+        let sand = whole + up as usize;
+        for y in 0..h {
+            if y >= h - sand {
+                kinds[y * w + x] = CellKind::Sand;
+                continue;
+            }
+            let of = |kind: CellKind| {
+                (0..per_cell).filter(|i| fine[(y * FINE + i / FINE) * fine_w + x * FINE + i % FINE] == kind).count()
+            };
+            let (rock, solid) = (of(CellKind::Rock), per_cell - of(CellKind::Water));
+            if rock > 0 && (2 * solid > per_cell || (2 * solid == per_cell && (x + y).is_multiple_of(2))) {
+                kinds[y * w + x] = CellKind::Rock;
+            }
+        }
+    }
+    drop_floating(w, h, &mut kinds);
+    kinds
+}
+
+/// The rock and sand layout for a world. The same configuration always gives the same layout.
+/// It is made at 3 mm, so a seed gives the rock it gave when the whole tank had 3 mm cells, and
+/// then merged onto the environment's cells (`merge_fine`).
+pub fn generate_layout(cfg: &WorldConfig) -> Grid {
+    let fine_w = cfg.length_cells * FINE;
+    let fine = generate_fine(&WorldConfig { length_cells: fine_w, ..cfg.clone() });
+    Grid::new(cfg.length_cells, HEIGHT_CELLS, merge_fine(&fine, fine_w))
+}
+
+/// The front layer of a tank whose slice is `grid`: a sand bed as high in every column as the
+/// slice's sand is thick there (its number of sand cells), open water above. No rock stands
+/// in the front layer.
+pub fn front_bed(grid: &Grid) -> Grid {
+    let (w, h) = (grid.w, grid.h);
+    let mut kinds = vec![CellKind::Water; w * h];
+    for x in 0..w {
+        let sand = (0..h).filter(|&y| grid.kind(x, y) == CellKind::Sand).count();
+        for y in h - sand..h {
+            kinds[y * w + x] = CellKind::Sand;
+        }
     }
     Grid::new(w, h, kinds)
 }
@@ -474,21 +544,24 @@ mod tests {
     #[test]
     fn layout_rules_hold_for_many_seeds_and_sizes() {
         for seed in [0u64, 1, 7, 42, u64::MAX] {
-            for len in [150usize, 432, 834] {
+            // 45 cm, 130 cm and 250 cm long
+            for len in [75usize, 216, 417] {
                 let cfg = WorldConfig { length_cells: len, depth_m: 0.5, seed };
                 let g = generate_layout(&cfg);
-                assert_eq!((g.w, g.h), (len, 180));
+                assert_eq!((g.w, g.h), (len, 90));
                 for x in 0..len {
-                    assert_eq!(g.kind(x, 179), CellKind::Sand);
-                    for y in 0..36 {
+                    assert_eq!(g.kind(x, 89), CellKind::Sand);
+                    // the top 10.8 cm are always water
+                    for y in 0..18 {
                         assert_eq!(g.kind(x, y), CellKind::Water);
                     }
                 }
-                let rock = (0..len * 180).filter(|i| g.kind(i % len, i / len) == CellKind::Rock).count() as f64;
-                let frac = rock / (len * 180) as f64;
+                let rock = (0..len * 90).filter(|i| g.kind(i % len, i / len) == CellKind::Rock).count() as f64;
+                let frac = rock / (len * 90) as f64;
                 assert!((0.08..=0.25).contains(&frac), "seed {seed} len {len}: rock fraction {frac}");
                 assert!(all_rock_reaches_sand(&g), "seed {seed} len {len}: floating rock");
-                assert!(sand_thickness_in(&g, 10, 16), "seed {seed} len {len}: sand bed");
+                // 3 to 4.8 cm of sand
+                assert!(sand_thickness_in(&g, 5, 8), "seed {seed} len {len}: sand bed");
             }
         }
     }
@@ -532,9 +605,9 @@ mod tests {
     #[test]
     fn layouts_have_arches_and_overhangs() {
         // Open water with rock above it in the same column: something to swim under.
-        // At least 3% of the columns of every tank must have a stretch of it 4 cells high.
+        // At least 3% of the columns of every tank must have a stretch of it 2 cells (12 mm) high.
         for seed in [0u64, 1, 7, 11, 42] {
-            for len in [150usize, 432, 834] {
+            for len in [75usize, 216, 417] {
                 let g = generate_layout(&WorldConfig { length_cells: len, depth_m: 0.5, seed });
                 let open = open_water(&g);
                 let columns = (0..g.w)
@@ -543,7 +616,7 @@ mod tests {
                         let mut run = 0;
                         (top..g.h).any(|y| {
                             run = if open[y * g.w + x] { run + 1 } else { 0 };
-                            run >= 4
+                            run >= 2
                         })
                     })
                     .count();
@@ -558,10 +631,11 @@ mod tests {
     #[test]
     fn rock_keeps_clear_of_the_side_glass() {
         for seed in [0u64, 1, 7, 11, 42] {
-            for len in [150usize, 432, 834] {
+            for len in [75usize, 216, 417] {
                 let g = generate_layout(&WorldConfig { length_cells: len, depth_m: 0.5, seed });
                 for y in 0..g.h {
-                    for x in (0..6).chain(len - 6..len) {
+                    // 18 mm from either side glass
+                    for x in (0..3).chain(len - 3..len) {
                         assert_ne!(g.kind(x, y), CellKind::Rock, "seed {seed} len {len}: rock at ({x}, {y})");
                     }
                 }
@@ -569,14 +643,129 @@ mod tests {
         }
     }
 
+    /// A fine layout of `fine_w` columns, all water, for the merge tests.
+    fn fine_water(fine_w: usize) -> Vec<CellKind> {
+        vec![CellKind::Water; fine_w * FINE_H]
+    }
+
+    #[test]
+    fn the_front_bed_is_as_high_as_the_slices_sand() {
+        let g = generate_layout(&WorldConfig { length_cells: 75, depth_m: 0.3, seed: 3 });
+        let front = front_bed(&g);
+        assert_eq!((front.w, front.h), (g.w, g.h));
+        let mut sand_cells = 0;
+        for x in 0..g.w {
+            let sand = (0..g.h).filter(|&y| g.kind(x, y) == CellKind::Sand).count();
+            sand_cells += sand;
+            for y in 0..g.h {
+                let want = if y >= g.h - sand { CellKind::Sand } else { CellKind::Water };
+                assert_eq!(front.kind(x, y), want, "column {x}, row {y}");
+            }
+        }
+        assert!(sand_cells > 0);
+        assert_eq!(front.n_porous(), sand_cells);
+        assert_eq!(front.n_inside(), 0, "no rock, so no insides");
+        assert_eq!(front.n_slots(), sand_cells);
+    }
+
+    #[test]
+    fn a_merged_cell_follows_the_majority() {
+        use CellKind::{Rock, Sand, Water};
+        let fine_w = 8;
+        let mut fine = fine_water(fine_w);
+        let mut set = |x: usize, y: usize, k: CellKind| fine[y * fine_w + x] = k;
+        // two fine rows of sand under everything: one environment row
+        for x in 0..fine_w {
+            set(x, FINE_H - 1, Sand);
+            set(x, FINE_H - 2, Sand);
+        }
+        // cell (0, 88): three of four fine cells rock; cell (1, 88): one of four;
+        // cells (2, 88) and (3, 88): two of four each
+        for (x, y) in [(0, 176), (1, 176), (0, 177), (2, 177), (4, 177), (5, 177), (6, 177), (7, 177)] {
+            set(x, y, Rock);
+        }
+        let merged = merge_fine(&fine, fine_w);
+        let at = |x: usize, y: usize| merged[y * (fine_w / FINE) + x];
+        assert_eq!((0..4).map(|x| at(x, 89)).collect::<Vec<_>>(), vec![Sand; 4]);
+        assert_eq!(at(0, 88), Rock, "three of four");
+        assert_eq!(at(1, 88), Water, "one of four");
+        // exactly half: rock where column + row is even
+        assert_eq!(at(2, 88), Rock, "half, 2 + 88 even");
+        assert_eq!(at(3, 88), Water, "half, 3 + 88 odd");
+        assert!((0..88).all(|y| (0..4).all(|x| at(x, y) == Water)));
+    }
+
+    #[test]
+    fn merged_sand_keeps_its_mean_thickness() {
+        // fine columns 5 and 7 cells thick: 12 fine cells = 3 environment cells exactly;
+        // 5 and 5: 2.5, a tie that goes up in columns 0..8 and down in columns 8..16
+        let fine_w = 36;
+        let mut fine = fine_water(fine_w);
+        let mut bed = |x: usize, thick: usize| {
+            for y in FINE_H - thick..FINE_H {
+                fine[y * fine_w + x] = CellKind::Sand;
+            }
+        };
+        bed(0, 5);
+        bed(1, 7);
+        for x in 2..fine_w {
+            bed(x, 5);
+        }
+        let merged = merge_fine(&fine, fine_w);
+        let w = fine_w / FINE;
+        let thick = |x: usize| (0..HEIGHT_CELLS).filter(|&y| merged[y * w + x] == CellKind::Sand).count();
+        assert_eq!(thick(0), 3);
+        assert_eq!((thick(1), thick(7)), (3, 3), "ties go up in the first eight columns");
+        assert_eq!((thick(8), thick(15)), (2, 2), "and down in the next eight");
+        assert_eq!(thick(16), 3);
+    }
+
+    #[test]
+    fn the_same_seed_gives_the_same_rock_at_both_sizes() {
+        for (len, seed) in [(75usize, 11u64), (216, 7)] {
+            let cfg = WorldConfig { length_cells: len, depth_m: 0.5, seed };
+            let fine = generate_fine(&WorldConfig { length_cells: len * FINE, ..cfg.clone() });
+            let g = generate_layout(&cfg);
+            let merged = merge_fine(&fine, len * FINE);
+            assert!((0..len * HEIGHT_CELLS).all(|i| g.kind(i % len, i / len) == merged[i]));
+            let share =
+                |kinds: &[CellKind]| kinds.iter().filter(|k| **k == CellKind::Rock).count() as f64 / kinds.len() as f64;
+            let (before, after) = (share(&fine), share(&merged));
+            assert!((before - after).abs() < 0.03, "len {len}: rock share {before} at 3 mm, {after} merged");
+        }
+    }
+
+    #[test]
+    fn no_rock_floats_after_merging() {
+        use CellKind::{Rock, Sand};
+        // a fine bridge one cell thick joins a block to the bed; merging thins it away
+        let fine_w = 16;
+        let mut fine = fine_water(fine_w);
+        for x in 0..fine_w {
+            for y in FINE_H - 4..FINE_H {
+                fine[y * fine_w + x] = Sand;
+            }
+        }
+        for y in FINE_H - 12..FINE_H - 4 {
+            fine[y * fine_w + 5] = Rock; // one fine column: a quarter of each cell
+        }
+        for y in FINE_H - 16..FINE_H - 12 {
+            for x in 4..8 {
+                fine[y * fine_w + x] = Rock;
+            }
+        }
+        let merged = merge_fine(&fine, fine_w);
+        assert!(!merged.contains(&Rock), "the block lost its foot and must not hang in the water");
+    }
+
     #[test]
     fn png_preview_has_one_pixel_per_cell() {
-        let g = generate_layout(&WorldConfig { length_cells: 150, depth_m: 0.3, seed: 3 });
+        let g = generate_layout(&WorldConfig { length_cells: 75, depth_m: 0.3, seed: 3 });
         let path = std::env::temp_dir().join(format!("reef-layout-test-{}.png", std::process::id()));
         write_layout_png(&g, &path).unwrap();
         let dec = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&path).unwrap()));
         let reader = dec.read_info().unwrap();
-        assert_eq!((reader.info().width, reader.info().height), (150, 180));
+        assert_eq!((reader.info().width, reader.info().height), (75, 90));
         std::fs::remove_file(&path).unwrap();
     }
 }

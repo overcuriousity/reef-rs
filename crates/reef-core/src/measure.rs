@@ -20,6 +20,8 @@ use crate::world::World;
 const CHEM_EVERY: u64 = 6;
 const STRAINS_EVERY: u64 = 60;
 const INVENTORY_EVERY: u64 = 360;
+/// A row per coral colony is written on every `CORALS_EVERY`th step (ten minutes).
+const CORALS_EVERY: u64 = 60;
 
 pub struct LogWriter {
     dir: PathBuf,
@@ -32,7 +34,14 @@ fn event_step(e: &Event) -> u64 {
         Event::Born { step, .. }
         | Event::Extinct { step, .. }
         | Event::Culled { step, .. }
-        | Event::Command { step, .. } => *step,
+        | Event::Command { step, .. }
+        | Event::FlowRefreshed { step }
+        | Event::CoralDied { step, .. }
+        | Event::CoralGrew { step, .. }
+        | Event::CoralShrank { step, .. }
+        | Event::SkeletonBecameRock { step, .. }
+        | Event::CoralAdded { step, .. }
+        | Event::CoralRemoved { step, .. } => *step,
     }
 }
 
@@ -107,7 +116,7 @@ impl LogWriter {
                 ph.salinity,
                 ph.rho_sw,
             );
-            let lamp = world.equip.lamp_output(world.clock.second_of_day(step));
+            let lamp = world.lamp_at(step);
             let mut row = serde_json::Map::new();
             row.insert("step".into(), json!(step));
             row.insert("kind".into(), json!("chem"));
@@ -118,6 +127,7 @@ impl LogWriter {
             row.insert("omega_arag".into(), json!(carb.omega_arag));
             row.insert("temp_c".into(), json!(world.temp_c));
             row.insert("par_surface".into(), json!(lamp[1..].iter().sum::<f64>()));
+            row.insert("moon_lit".into(), json!(crate::light::moon_lit(world.clock.unix_s(step))));
             writeln!(out, "{}", serde_json::Value::Object(row))?;
         }
         if step.is_multiple_of(STRAINS_EVERY) {
@@ -137,6 +147,36 @@ impl LogWriter {
                 })
                 .collect();
             writeln!(out, "{}", json!({ "step": step, "kind": "strains", "strains": strains }))?;
+        }
+        if step.is_multiple_of(CORALS_EVERY) && !world.corals.colonies.is_empty() {
+            let colonies: Vec<_> = world
+                .corals
+                .colonies
+                .iter()
+                .map(|c| {
+                    let n = c.cells.len().max(1) as f64;
+                    let mean = |of: &dyn Fn(&crate::coral::CoralCell) -> f32| {
+                        c.cells.iter().map(|k| of(k) as f64).sum::<f64>() / n
+                    };
+                    json!({
+                        "id": c.id,
+                        "species": world.corals.species[c.species as usize].name,
+                        "layer": c.layer,
+                        "alive": c.alive,
+                        "cells": c.cells.len(),
+                        "patches": c.cells.iter().filter(|k| k.host_c > 0.0).count(),
+                        "host_c": c.cells.iter().map(|k| k.host_c).sum::<f64>(),
+                        "sym_c": c.cells.iter().map(|k| k.sym_c).sum::<f64>(),
+                        "reserve_c": c.reserve_c,
+                        "skeleton_mol": c.skeleton_mol,
+                        "depth_m": c.depth_m,
+                        "ext_mean": mean(&|k| k.ext),
+                        "stress_mean": mean(&|k| k.stress),
+                        "pulse_mean": mean(&|k| k.pulse),
+                    })
+                })
+                .collect();
+            writeln!(out, "{}", json!({ "step": step, "kind": "corals", "colonies": colonies }))?;
         }
         if step.is_multiple_of(INVENTORY_EVERY) {
             let inv = world.inventory();
@@ -168,6 +208,10 @@ mod tests {
             .lines()
             .map(|l| serde_json::from_str(l).expect("every row is valid JSON"))
             .collect()
+    }
+
+    fn rows_of(dir: &std::path::Path) -> Vec<serde_json::Value> {
+        rows(dir, 0)
     }
 
     fn of_kind<'a>(rows: &'a [serde_json::Value], kind: &str) -> Vec<&'a serde_json::Value> {
@@ -237,6 +281,115 @@ mod tests {
         let events = of_kind(&rows, "event");
         assert_eq!(events.len(), 1);
         assert!(events[0]["event"].to_string().contains("Feed"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_log_carries_a_row_per_colony() {
+        let dir = temp_dir("coral-rows");
+        let mut w = crate::testutil::coral_world(3);
+        let mut log = LogWriter::open(&dir).unwrap();
+        w.drain_events();
+        for _ in 0..120 {
+            log.record(&w, &[]).unwrap();
+            w.step += 1;
+        }
+        drop(log);
+        let rows = rows(&dir, 0);
+        let corals = of_kind(&rows, "corals");
+        assert_eq!(corals.len(), 2, "every 60 steps");
+        assert_eq!(corals[1]["step"], 60);
+        let list = corals[0]["colonies"].as_array().unwrap();
+        assert_eq!(list.len(), 3);
+        for key in [
+            "id",
+            "species",
+            "layer",
+            "alive",
+            "cells",
+            "patches",
+            "host_c",
+            "sym_c",
+            "reserve_c",
+            "skeleton_mol",
+            "depth_m",
+            "ext_mean",
+            "stress_mean",
+            "pulse_mean",
+        ] {
+            assert!(!list[0][key].is_null(), "a colony's entry lacks {key}: {}", list[0]);
+        }
+        assert_eq!(list[0]["species"], "pocillopora_damicornis");
+        assert_eq!((&list[0]["layer"], &list[2]["layer"]), (&json!("Rock"), &json!("Front")));
+        assert_eq!(list[0]["cells"], 13);
+        assert_eq!(list[1]["cells"], 12);
+        assert!(list[0]["skeleton_mol"].as_f64().unwrap() > 0.0);
+        assert_eq!(list[1]["skeleton_mol"].as_f64().unwrap(), 0.0);
+        assert_eq!(list[0]["alive"], true);
+        // a tank without corals writes no such row
+        let bare_dir = temp_dir("coral-rows-none");
+        let bare = small_world(3);
+        let mut log = LogWriter::open(&bare_dir).unwrap();
+        log.record(&bare, &[]).unwrap();
+        drop(log);
+        let bare_rows = rows_of(&bare_dir);
+        assert!(of_kind(&bare_rows, "corals").is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_dir_all(bare_dir).unwrap();
+    }
+
+    #[test]
+    fn coral_events_are_logged_with_their_step() {
+        use crate::config::Layer;
+        use crate::equipment::BrainChoice;
+        let dir = temp_dir("coral-events");
+        let mut w = small_world(3);
+        let mut log = LogWriter::open(&dir).unwrap();
+        let (x, y) = crate::testutil::frag_site(&w, 1, Layer::Front, 0, 0);
+        w.step = 7;
+        w.apply(Command::AddCoral {
+            species: "pulsing_xenia".into(),
+            form: w.corals.species[1].forms[0].name.clone(),
+            brain: BrainChoice::Naive,
+            layer: Layer::Front,
+            x,
+            y,
+        })
+        .unwrap();
+        let id = w.corals.colonies[0].id;
+        w.step = 9;
+        w.apply(Command::Disturb { layer: Layer::Front, x, y, radius_cells: 3 }).unwrap();
+        w.apply(Command::RemoveCoral { id }).unwrap();
+        let events = w.drain_events();
+        log.record(&w, &events).unwrap();
+        drop(log);
+        let rows = rows(&dir, 0);
+        let events: Vec<String> = of_kind(&rows, "event").iter().map(|r| r.to_string()).collect();
+        let at = |what: &str| -> u64 {
+            let row = of_kind(&rows, "event").into_iter().find(|r| r["event"].to_string().contains(what));
+            row.unwrap_or_else(|| panic!("no {what} among {events:?}"))["step"].as_u64().unwrap()
+        };
+        assert_eq!(at("CoralAdded"), 7);
+        assert_eq!(at("CoralRemoved"), 9);
+        assert_eq!(at("Disturb"), 9, "the command itself is logged too");
+        assert!(events.iter().any(|e| e.contains("pulsing_xenia")));
+        // the other coral events carry their step as well
+        for e in [
+            Event::CoralGrew { id: 1, step: 11, cells: 5 },
+            Event::CoralShrank { id: 1, step: 12, cells: 3 },
+            Event::CoralDied { id: 1, step: 13, cause: "x".into() },
+            Event::SkeletonBecameRock { step: 14, layer: Layer::Rock, cells: 2 },
+            Event::FlowRefreshed { step: 15 },
+        ] {
+            let want = match &e {
+                Event::CoralGrew { step, .. } | Event::CoralShrank { step, .. } | Event::CoralDied { step, .. } => {
+                    *step
+                }
+                Event::SkeletonBecameRock { step, .. } | Event::FlowRefreshed { step } => *step,
+                _ => unreachable!(),
+            };
+            assert_eq!(event_step(&e), want);
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

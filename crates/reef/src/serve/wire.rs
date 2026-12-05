@@ -57,10 +57,13 @@
 //!
 //! # Hello
 //!
-//! - `protocol`: 2. A client that does not know the number must not go on.
-//! - `cfg`: `{"length_cells":432,"depth_m":0.65,"seed":7}`; tank length in cells of 3 mm,
+//! - `protocol`: 3. A client that does not know the number must not go on. (3 since the cells
+//!   are 6 mm and `cell_mm` says so; protocol 2 had cells of 3 mm and 180 rows.)
+//! - `cfg`: `{"length_cells":216,"depth_m":0.65,"seed":7}`; tank length in cells of 6 mm,
 //!   distance front to back glass in metres, and the seed the tank was made with.
-//! - `width` (= `cfg.length_cells`) and `height` (always 180): cells.
+//! - `width` (= `cfg.length_cells`) and `height` (always 90): cells.
+//! - `cell_mm`: the edge of a cell in millimetres (6). An art pixel is 1.5 mm, so a cell is
+//!   drawn as `cell_mm / 1.5` art pixels across and down.
 //! - `kinds`: one number per cell, row-major from the surface down: 0 water, 1 rock, 2 sand.
 //! - `band_centres_nm`: the centre of each of the 16 light bands, in nm.
 //! - `lamp_channels`: the names of the lamp's channels, in the order of a frame's `lamp`.
@@ -219,6 +222,10 @@
 //!   `{"SetLampLevelCap":{"channel":i,"cap":c}}` channel index in `lamp_channels`, cap 0..1;
 //!   `{"SetSchedule":{"points":[[second_of_day,[level per channel]],...]}}` seconds of the
 //!   tank's local day 0..86399, increasing, levels 0..1;
+//!   `{"SetMoonlight":{"lunar":true,"levels":[level per channel],"start_s":s,"end_s":e}}` the
+//!   lamp's moonlight: levels at full moon 0..0.2, shining between two seconds of the local
+//!   day 0..86399 (the window may wrap over midnight); `lunar` false gives the full level
+//!   every night;
 //!   `{"SetAlkTarget":{"eq_m3":a}}` 1..5 eq/m³;
 //!   `{"SetCaTarget":{"mol_m3":c}}` 8..13 mol/m³;
 //!   `{"SetTempTarget":{"celsius":t}}` 18..32 °C;
@@ -229,7 +236,17 @@
 //!   f 0..0.5 of the open water;
 //!   `{"WaterChange":{"fraction":f}}` now, 0 < f <= 1;
 //!   `{"SetUtcOffset":{"minutes":m}}` -720..840, the tank's local time for the lamp and
-//!   feeder.
+//!   feeder;
+//!   `{"AddCoral":{"species":"name","form":"name","brain":"Naive","layer":"Rock","x":x,"y":y}}`
+//!   a frag at fine cell (x, y) (cells of 3 mm, row 0 at the surface) of the layer `"Rock"` or
+//!   `"Front"`: a stony frag's middle, a soft frag's left foot. Refused (422) if the species
+//!   or its colour form is unknown, if the frag does not fit in open water or has nothing to
+//!   stand on (rock; in the front layer also the bed, or rock behind it), if it would reach
+//!   the surface row or come within 2 cells of another colony, or if the tank holds as many
+//!   patches as it may. `brain` `{"Stock":n}` is refused: there is no stock yet;
+//!   `{"RemoveCoral":{"id":n}}` takes a colony out, living or dead;
+//!   `{"Disturb":{"layer":"Rock","x":x,"y":y,"radius_cells":r}}` brushes the corals of a layer
+//!   within r fine cells (1..20) of (x, y): they feel the touch and lose a little tissue.
 //! - `POST /api/fast-forward` `{"days":n}`: 202 `{"days":n}` as soon as it starts; frames show
 //!   the progress. 422 for days outside 1..3650, and for more days than the daily copies
 //!   kept minus one (at most 29 with the default 30 copies), since the copy to roll back to
@@ -251,7 +268,7 @@ use serde::Serialize;
 
 use super::frame::{Frame, Hello, Mode, Readings, StrainRow};
 
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
 pub const TAG_FILMS: u8 = 1;
 pub const TAG_LIGHT: u8 = 2;
@@ -432,10 +449,10 @@ mod tests {
         let v: Value = serde_json::from_str(&encode_hello(&h)).unwrap();
         assert_eq!(v["t"], "hello");
         assert_eq!(v["protocol"], PROTOCOL);
-        assert_eq!(v["width"], 150);
-        assert_eq!(v["height"], 180);
-        assert_eq!(v["kinds"].as_array().unwrap().len(), 27000);
-        assert_eq!(v["cfg"]["length_cells"], 150);
+        assert_eq!(v["width"], 75);
+        assert_eq!(v["height"], 90);
+        assert_eq!(v["kinds"].as_array().unwrap().len(), 6750);
+        assert_eq!(v["cfg"]["length_cells"], 75);
         assert_eq!(v["lamp_channels"][3], "white");
         assert_eq!(v["band_centres_nm"][15], 690.0);
         assert_eq!(v["max_viewers"], 20);
@@ -448,10 +465,18 @@ mod tests {
     }
 
     #[test]
-    fn protocol_is_2() {
-        assert_eq!(PROTOCOL, 2);
+    fn protocol_is_3() {
+        assert_eq!(PROTOCOL, 3);
         let v: Value = serde_json::from_str(&encode_hello(&hello(&world(), 20))).unwrap();
-        assert_eq!(v["protocol"], 2);
+        assert_eq!(v["protocol"], 3);
+    }
+
+    #[test]
+    fn hello_names_the_cell_size() {
+        let v: Value = serde_json::from_str(&encode_hello(&hello(&world(), 20))).unwrap();
+        assert_eq!(v["cell_mm"], 6);
+        // 54 cm of water in cells of that size
+        assert_eq!(v["height"].as_u64().unwrap() * v["cell_mm"].as_u64().unwrap(), 540);
     }
 
     #[test]

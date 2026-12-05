@@ -7,24 +7,25 @@ import { makeConverter, srgbByte } from "../client/js/colour.js";
 import { REFLECTANCE, GRAIN, ROCK_TEXTURE, ROCK_PIT } from "../client/js/palette.js";
 
 const W = 4;
-const H = 180;
+const H = 90;
 const B = 16;
 const BAND_NM = Array.from({ length: B }, (_, b) => 390 + 20 * b);
 const FULL = new Array(B).fill(20);
 const REACH = 3;
 const SCATTER = 0.1;
 
-// Water above a rock ledge (rows 100 to 109, columns 0 to 2; column 3 stays water), water
-// below it, sand in the bottom ten rows.
+// Water above a rock ledge (rows 50 to 54, columns 0 to 2; column 3 stays water), water
+// below it, sand in the bottom five rows.
 function kinds() {
   const k = new Array(W * H).fill(0);
-  for (let y = 100; y < 110; y++) for (let x = 0; x < 3; x++) k[y * W + x] = 1;
-  for (let y = 170; y < H; y++) for (let x = 0; x < W; x++) k[y * W + x] = 2;
+  for (let y = 50; y < 55; y++) for (let x = 0; x < 3; x++) k[y * W + x] = 1;
+  for (let y = 85; y < H; y++) for (let x = 0; x < W; x++) k[y * W + x] = 2;
   return k;
 }
 function hello(over = {}) {
   return {
-    protocol: 2,
+    protocol: 3,
+    cell_mm: 6,
     cfg: { length_cells: W, depth_m: 0.3, seed: 7 },
     width: W,
     height: H,
@@ -49,12 +50,13 @@ function slotOf(x, y) {
   for (let i = 0; i < y * W + x; i++) if (k[i] !== 0) n++;
   return n;
 }
-// The four art pixels of cell (x, y), each [r, g, b].
+// The 4 × 4 art pixels of cell (x, y), each [r, g, b].
+const CP = 4;
 function cellPixels(scene, x, y) {
   const out = [];
-  for (let j = 0; j < 2; j++) {
-    for (let i = 0; i < 2; i++) {
-      const at = ((2 * y + j) * scene.width + 2 * x + i) * 4;
+  for (let j = 0; j < CP; j++) {
+    for (let i = 0; i < CP; i++) {
+      const at = ((CP * y + j) * scene.width + CP * x + i) * 4;
       out.push([scene.pixels[at], scene.pixels[at + 1], scene.pixels[at + 2]]);
     }
   }
@@ -77,14 +79,24 @@ function assertGrainOf(scene, x, y, level, reflectance) {
   }
 }
 
-test("the_picture_is_two_art_pixels_per_cell", () => {
+test("a_cell_of_6_mm_is_four_art_pixels_each_way", () => {
   const s = new Scene(hello());
-  assert.equal(s.width, 8);
+  assert.equal(s.cellPx, 4);
+  assert.equal(s.width, 16);
   assert.equal(s.height, 360);
-  assert.equal(s.pixels.length, 8 * 360 * 4);
+  assert.equal(s.pixels.length, 16 * 360 * 4);
   const small = new Scene(hello({ width: 5, height: 3, kinds: new Array(15).fill(0) }));
-  assert.equal(small.width, 10);
-  assert.equal(small.height, 6);
+  assert.equal(small.width, 20);
+  assert.equal(small.height, 12);
+  // the reference tank, 216 cells long, is as large on the screen as it was with 432 cells of 3 mm
+  const ref = new Scene(hello({ width: 216, kinds: new Array(216 * H).fill(0) }));
+  assert.equal(ref.width, 864);
+  assert.equal(ref.height, 360);
+});
+
+test("a_cell_size_that_is_no_whole_number_of_art_pixels_is_refused", () => {
+  assert.throws(() => new Scene(hello({ cell_mm: 4 })), /cell_mm/);
+  assert.throws(() => new Scene(hello({ cell_mm: undefined })), /cell_mm/);
 });
 
 test("with_no_light_everything_is_black", () => {
@@ -98,8 +110,8 @@ test("with_no_light_everything_is_black", () => {
 test("lit_rock_is_brighter_than_the_back_wall", () => {
   const s = new Scene(hello());
   s.update(lightOf(200), clearFilms());
-  const rock = Math.min(...cellPixels(s, 0, 100).map(sum));
-  const wall = Math.max(...cellPixels(s, 3, 100).map(sum));
+  const rock = Math.min(...cellPixels(s, 0, 50).map(sum));
+  const wall = Math.max(...cellPixels(s, 3, 50).map(sum));
   assert.ok(rock > wall, `rock ${rock}, back wall ${wall}`);
   assert.ok(wall > 0);
 });
@@ -114,30 +126,30 @@ test("open_water_shows_the_back_pane_at_the_scatter_share", () => {
   const lin = new Float64Array(4);
   conv.shown(new Array(B).fill(150), REFLECTANCE.backWall.map((r) => r * SCATTER), lin, 0);
   const want = [srgbByte(lin[0]), srgbByte(lin[1]), srgbByte(lin[2])];
-  for (const p of cellPixels(s, 3, 100)) {
+  for (const p of cellPixels(s, 3, 50)) {
     for (let c = 0; c < 3; c++) assert.ok(Math.abs(p[c] - want[c]) <= 1, `water ${p} against ${want}`);
   }
-  assertGrainOf(s, 0, 100, 150, REFLECTANCE.rock);
+  assertGrainOf(s, 0, 50, 150, REFLECTANCE.rock);
 });
 
 test("a_rock_cell_is_drawn_with_the_light_the_picture_gives_it", () => {
   const s = new Scene(hello(), { rockTexture: 0 });
   const light = lightOf(0);
-  setCell(light, 0, 100, 200);
-  setCell(light, 1, 100, 100);
-  setCell(light, 0, 101, 150);
-  setCell(light, 1, 101, 150);
+  setCell(light, 0, 50, 200);
+  setCell(light, 1, 50, 100);
+  setCell(light, 0, 51, 150);
+  setCell(light, 1, 51, 150);
   s.update(light, clearFilms());
-  const bright = cellPixels(s, 0, 100).map(sum);
-  const dim = cellPixels(s, 1, 100).map(sum);
+  const bright = cellPixels(s, 0, 50).map(sum);
+  const dim = cellPixels(s, 1, 50).map(sum);
   assert.ok(Math.min(...bright) > Math.max(...dim), `${bright} against ${dim}`);
-  assertGrainOf(s, 0, 100, 200, REFLECTANCE.rock);
-  assertGrainOf(s, 1, 100, 100, REFLECTANCE.rock);
+  assertGrainOf(s, 0, 50, 200, REFLECTANCE.rock);
+  assertGrainOf(s, 1, 50, 100, REFLECTANCE.rock);
   // equal light, equal pixels up to grain
-  assertGrainOf(s, 0, 101, 150, REFLECTANCE.rock);
-  assertGrainOf(s, 1, 101, 150, REFLECTANCE.rock);
+  assertGrainOf(s, 0, 51, 150, REFLECTANCE.rock);
+  assertGrainOf(s, 1, 51, 150, REFLECTANCE.rock);
   // a rock cell the picture leaves dark is dark, whatever lit rock is above it
-  assert.deepEqual(cellPixels(s, 0, 102), [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]]);
+  assert.deepEqual(cellPixels(s, 0, 52), new Array(CP * CP).fill([0, 0, 0]));
 });
 
 // A tank 12 cells wide and 12 tall: open water in rows 0 to 7 except a rock block in columns
@@ -182,7 +194,7 @@ test("water_in_a_closed_cave_shows_the_back_pane_like_open_water_of_its_row", ()
     assert.deepEqual(cellPixels(s, 4, y)[0], back);
   }
   // rock the picture leaves dark stays dark
-  assert.deepEqual(cellPixels(s, 4, 6), [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]]);
+  assert.deepEqual(cellPixels(s, 4, 6), new Array(CP * CP).fill([0, 0, 0]));
 });
 
 test("dark_sand_under_rock_is_lit_like_dark_sand_under_open_water", () => {
@@ -215,19 +227,19 @@ test("a_brown_film_darkens_blue_more_than_red", () => {
   clear.update(lightOf(200), clearFilms());
   const filmed = new Scene(hello());
   const films = clearFilms();
-  const slot = slotOf(0, 100);
+  const slot = slotOf(0, 50);
   // low transmission in the bands up to 490 nm
   for (let b = 0; b < B; b++) if (BAND_NM[b] < 500) films[slot * B + b] = 100;
   filmed.update(lightOf(200), films);
-  const before = cellPixels(clear, 0, 100);
-  const after = cellPixels(filmed, 0, 100);
+  const before = cellPixels(clear, 0, 50);
+  const after = cellPixels(filmed, 0, 50);
   for (let i = 0; i < 4; i++) {
     const redFall = (before[i][0] - after[i][0]) / before[i][0];
     const blueFall = (before[i][2] - after[i][2]) / before[i][2];
     assert.ok(blueFall > redFall, `blue falls ${blueFall}, red ${redFall}`);
     assert.ok(blueFall > 0.1);
   }
-  assert.deepEqual(cellPixels(filmed, 1, 100), cellPixels(clear, 1, 100));
+  assert.deepEqual(cellPixels(filmed, 1, 50), cellPixels(clear, 1, 50));
 });
 
 test("the_same_tank_gives_the_same_grain", () => {
@@ -237,7 +249,7 @@ test("the_same_tank_gives_the_same_grain", () => {
   b.update(lightOf(200), clearFilms());
   assert.deepEqual(a.pixels, b.pixels);
   // there is grain: the art pixels of one lit rock cell are not all alike
-  const rock = cellPixels(a, 0, 100).map(sum);
+  const rock = cellPixels(a, 0, 50).map(sum);
   assert.ok(new Set(rock).size > 1, `${rock}`);
   // and another seed gives another grain
   const other = new Scene(hello({ cfg: { length_cells: W, depth_m: 0.3, seed: 8 } }));
@@ -287,14 +299,14 @@ test("rock_has_a_texture_from_the_seed_and_none_at_night", () => {
   lit.update(lightOf(150), clearFilms());
   flat.update(lightOf(150), clearFilms());
   let rockChanged = false;
-  for (let y = 100; y < 110; y++) {
+  for (let y = 50; y < 55; y++) {
     for (let x = 0; x < 3; x++) {
       if (JSON.stringify(cellPixels(lit, x, y)) !== JSON.stringify(cellPixels(flat, x, y))) rockChanged = true;
     }
   }
   assert.ok(rockChanged);
-  assert.deepEqual(cellPixels(lit, 1, 175), cellPixels(flat, 1, 175));
-  assert.deepEqual(cellPixels(lit, 3, 50), cellPixels(flat, 3, 50));
+  assert.deepEqual(cellPixels(lit, 1, 87), cellPixels(flat, 1, 87));
+  assert.deepEqual(cellPixels(lit, 3, 25), cellPixels(flat, 3, 25));
   const night = new Scene(hello());
   night.update(lightOf(0), clearFilms());
   for (let i = 0; i < night.pixels.length; i += 4) {
@@ -318,8 +330,8 @@ test("updating_with_the_same_pictures_does_no_work", () => {
 test("updating_leaves_the_pictures_as_they_were", () => {
   const s = new Scene(hello());
   const light = lightOf(0);
-  setCell(light, 0, 170, 200);
-  setCell(light, 2, 100, 120);
+  setCell(light, 0, 85, 200);
+  setCell(light, 2, 50, 120);
   const films = clearFilms();
   films.fill(90, 0, B);
   const lightBefore = Uint8Array.from(light);

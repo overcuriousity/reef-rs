@@ -379,3 +379,470 @@ They are not simulation parameters; changes to them are listed here all the same
     unchanged (films do not grow by what is drawn; the lens and the inspector read the light
     picture). The simulation's light in caves is a stage 2 item. No simulation outcome is
     involved.
+- 2026-12-05: stage 2 design round, decisions. No value is used yet; nothing in the code or in
+  `default.toml` changes. Decided by the owner: three real layers of the tank's depth, fixed,
+  front 30%, rock 50%, back 20%; light in caves (B2): every water cell gets at least `scatter`
+  times the unshadowed light of its row; the front layer holds water, a sand bed and corals,
+  and its water is part of the mixed pool with no field of its own; depth in the picture by
+  drawing order only; two grids, water, rock and sand at 6 mm and corals (later animals) at
+  3 mm; corals: skeleton a new cell kind and a dead skeleton becomes rock, tissue a layer,
+  branches from tips and forks, xenia a stalk of cells, cells opaque and crowns casting no
+  shade, no volume taken from the pool; growth rate and direction are physiology, not brain
+  outputs; both corals may go in at once (H2, no stocking age); the stock is embedded in the
+  species package; `calc_n` is 1.0; the moon's epoch is Meeus' mean new moon, with
+  `SYNODIC_DAYS` 29.530588861 and `NEW_MOON_UNIX_S` 947_168_374 (2000-01-06 14:19:34 UTC, read
+  through PyMeeus, not the book; no published moon table could be opened). Author's calls that
+  follow are listed in the spec (sections 5, 6.2, 6.3, 6.5, 10 and 12) as "(author's call)".
+  Sources: Appendix A of `docs/superpowers/plans/2026-12-04-stage2-corals.md` now marks only
+  Cunning et al. 2017 (through the authors' code, not the paper) and the Meeus values as read;
+  every other recalled source is an assumption, not opened on 2026-12-05. The parameter values
+  of Appendix A are unchanged except those two constants and `calc_n`.
+- 2026-12-05: stage 2 Task 2, rule change (owner's decision E4): the environment (water, rock,
+  sand, the slots) is on cells of 6 mm. `CELL_M` 0.003 → 0.006 m; `HEIGHT_CELLS` 180 → 90;
+  a tank's length is counted in 6 mm cells (75 to 417, reference 216: the same 45 to 250.2 cm
+  and 130 cm). New constants `FINE` = 2 and `FINE_M` = 0.003 m for the fine grid corals will
+  use. The layout is still made at 3 mm from the same seed and merged 2 × 2 (sand by mean
+  thickness, ties alternating every 8 columns; a cell is rock when it holds fine rock and more
+  than half its fine cells are solid, with exactly half when column + row is even; rock cut
+  loose is turned to water). Taken from the stage 1 experiment
+  (`experiments/stage1/plan5/cell6mm.patch`, `docs/gates-stage1.md`).
+  - Lengths that keep their physical size: `light.scatter_reach` 10 → 5 cells (30 mm);
+    `live_rock.depth` stays 3 fine cells (9 mm), now 1.5 cells: the cell at the water in full,
+    the cell behind it at half density, so the tank starts with the same amounts.
+  - Lengths that cannot keep it exactly: the wavemaker's `REACH_CELLS` 3 → 1 (9 mm → 6 mm; a
+    passage must now be 18 mm wide to be driven, where it was 21 mm; 2 cells would ask for
+    30 mm); the overflow from row 2 to row 1 (centre 7.5 mm → 9 mm below the surface).
+  - Left as they are, each decided here (author's calls): the sand's flushed layer is one cell,
+    so it is now 6 mm thick where it was 3 mm (Rasheed et al. 2004 found oxygen 1 to 2 mm deep,
+    so both are coarser than the truth and the coarser grid cannot do better); the lit top sand
+    cell has twice the pore water under the same light, so a film there is half as dense for
+    the same carbon; `microbe.mutant_share` stays a share of the parent's biomass in its cell,
+    so a mutant starts with about 4 times the carbon in a cell 4 times as large (the density it
+    starts at is unchanged).
+  - What it does, from the experiment (one seed, one small tank, 22.5 days, rates fitted at
+    3 mm): run in on day 11.2 against 10.8; about a fifth less nitrate, a tenth more living
+    carbon, a daily swing a fifth to a third larger; the step about 4.4 times faster. Checked
+    again in Task 9.
+  - Saved tanks of formats 2 and 3 (3 mm) are refused by their length until file format 4
+    merges them (Task 3). The pinned step tests are re-pinned.
+- 2026-12-05 (stage 2 Task 4): a cell of the stream is 6 mm and is drawn as 4 × 4 art pixels
+  (it was 3 mm and 2 × 2). The size of a cell comes from hello's new `cell_mm` (wire protocol
+  3); an art pixel stays 1.5 mm, so the tank is as large on the screen as before. Grain and
+  rock texture stay per art pixel. The lens stays 72 mm across: `LENS_CELLS` 24 → 12. The
+  films and light pictures now hold one value per 6 mm cell, so they are coarser on the
+  screen than before. No simulation outcome is involved.
+- 2026-12-05: stage 2 Task 5, rule change (owner's decision A2): the tank's depth is three real
+  layers of fixed shares, no setting: front water 30% (`FRONT_SHARE`), the rock layer 50%
+  (`ROCK_SHARE`), back water 20% (`BACK_SHARE`). Until now rock and sand were as deep as the
+  whole tank.
+  - Rock and sand cells, their pore water, faces and films stand for a column as deep as the
+    rock layer only. A tank holds half the rock and sand it held.
+  - The open water is the slice's water cells at the rock layer's depth plus every cell of the
+    front and back layers. The reference tank (seed 7) had its open water in the slice's water
+    cells over the full depth; it now holds more open water for the same glass. The exact
+    figures are printed by `reef info` (new line: the layers and the litres of open water).
+  - The open water's mean light weighs the three layers by volume; the front and back layers
+    take the unshadowed light of each row.
+  - Unchanged: the tank's gross litres, the gas exchange surface, the lamp, the equipment's
+    sizing by gross litres. The doser's daily limit follows the open water and so grows.
+  - A saved tank is carried over by `reef migrate`: every amount in rock and sand is halved and
+    the other half booked as exported; the open water's amounts (free cells of the strains
+    included) are scaled to keep the saved concentrations in the larger volume and the
+    difference booked as imported. This replaces Task 3's rule that the open water kept its
+    amounts.
+  - What this does to results: the ratio of rock surface to water is about half of what the
+    run-in values (`live_rock.*`, nitrifier `vmax`, mortality) were fitted on. They are not
+    changed here; the run-in gate and the dose test are rerun once in Task 9 and the values
+    are revisited there if the gate fails.
+- 2026-12-05: stage 2 Task 6, rule change (owner's decision): the front layer holds a simulated
+  sand bed. No parameter value changes.
+  - The bed is as high in every column as the slice's sand is thick there (its count of sand
+    cells), with open water above; no rock stands in the front layer. Its cells are 6 mm and
+    as deep as the front layer (30% of the tank). It takes its room from the open water.
+  - Its sand is the slice's sand: the same porosity, diffusion, flushing of the top cells,
+    mixing of particles, boundary layer, settling of particles and of drifting cells, films
+    and their creep, with faces as deep as the front layer. It starts like the slice's sand:
+    seawater in the pores with `start.sand_po4` and `start.sand_si`, no films.
+  - The front layer has no flow field. Its bed meets water moving with the mean current of
+    the slice's water cells in the same row; a row where the slice has no water takes the
+    nearest row above that has (author's call; the owner decided "well mixed, no own flow
+    field").
+  - Light: the lamp's beam in the front layer stops at the bed; nothing else shades it. The
+    open water's mean light takes the front layer's water from this field.
+  - Nothing is exchanged directly between the front bed and the slice's rock or sand: both
+    meet the open water only.
+  - `reef migrate`: the bed comes into a saved tank as new sand in the tank's own water,
+    booked as imported; the open water keeps its concentrations in the room the bed leaves.
+  - What this does to results: more sand surface per litre than Task 5's tank (the front bed
+    adds about as many sand top cells as the slice has), so more room for films and more
+    oxygen demand of the bed; less open water by the bed's volume. Checked with the run-in
+    gate in Task 9.
+- 2026-12-05: stage 2 Task 7, rule change (owner's decision B2), no new parameter: light is
+  computed on the fine grid (cells of 3 mm), and water in shadow is lit from the front.
+  - The beam goes down fine column by fine column and loses per 3 mm what it lost per 3 mm
+    before (two fine rows weaken it as one 6 mm row did). The row profile has 180 fine rows.
+  - Water in shadow (in a cave, under an overhang, later under a coral) holds the share
+    `light.scatter` (0.30) of the unshadowed light of its row, at any distance from lit water.
+    Before, it held `scatter × exp(−(d + 1) / scatter_reach)` of the lit water of its row, so
+    less the deeper it lay in the shadow and nothing where its row had no lit water.
+  - `light.scatter_reach` is no longer read by the simulation (author's ruling: the plan asked
+    for a third pass on top of the old fall-off, but the front share is never less than the
+    old shadow value, so the old pass could not change any cell). The parameter stays in the
+    file and in the stream's hello; its unit text says so. It is a candidate for removal.
+  - Rock and sand take their films' light from the fine field averaged onto their 6 mm
+    neighbour cells (the mean over a cell's fine cells that hold water), by the rules they
+    had: the water above, else `scatter ×` the water beside or below; a rock surface at
+    least `scatter ×` its row's unshadowed light.
+  - What this does to results: rock is unchanged where it was lit by the front share already.
+    Sand under an overhang with shaded water above it now gets `scatter ×` its row's light
+    (before: the faded shadow value); sand that only has shaded water beside it gets
+    `scatter² ×` its row's light. Deep caves are no longer black for sand and for the open
+    water's mean light. Checked with the run-in gate in Task 9.
+  - The world file no longer holds the light fields: they follow from the saved row profile
+    and the shapes and are rebuilt on loading. (Format 4 is still open; no version change.)
+- 2026-12-05: stage 2 Task 8, rule change of the lamp's programme (owner's decision): the
+  moonlight follows the moon.
+  - The moonlight left the schedule. The default schedule ends in darkness at 19 h (before:
+    2% on the three blue channels from 19 h to 23 h). The lamp has a moonlight of its own:
+    a level per channel at full moon (default 0.02 on the three blue channels, the white
+    channel off) and a window of the local day (default 19 h to 6 h, so the moonlit night is
+    11 h long, before 4 h). A channel's level is the larger of the programme's and the
+    moonlight's, then its cap. Command `SetMoonlight` (levels 0 to 0.2).
+  - The moonlight's level is the full-moon level times the moon's lit share,
+    `(1 − cos(2π × age / 29.530588861 d)) / 2`, with the age counted from the mean new moon of
+    2000-01-06 14:19:34 UTC (Unix second 947,168,374). Both constants are Meeus' mean
+    lunation (Astronomical Algorithms, ch. 49, k = 0), read through the PyMeeus library on
+    2026-12-05. This is the mean cycle: a true new or full moon may fall up to about 14 hours
+    off it. A check against a published table of moon phases could not be made (no table
+    could be opened that day) and is open for the owner.
+  - Author's ruling: a moon lit less than a thousandth (about eight hours either side of new
+    moon) gives no light at all, so the lamp is exactly off and the step skips the light as
+    in any dark night. Without it the lamp would be off for one second per month only.
+  - The full-moon level, 2% of the blue channels, is about 4 µmol photons/m²/s at the
+    surface: the moonlight of a reef lamp, about a thousand times a real full moon.
+  - `reef migrate`: a tank that ran the old default schedule gets the new default and the
+    default moonlight. Any other schedule is kept as it is and the lunar moonlight is off
+    (levels zero) until it is set; a note says so.
+  - The log's `chem` row gains `moon_lit`.
+  - What this does to results: dim blue light now for up to 11 h a night instead of 4 h, at
+    full strength only around full moon, none around new moon. Over a month the night's
+    photon dose is about 1.4 times the old one (11 h × ½ against 4 h), still about a
+    thousandth of the day's.
+- 2026-12-05: stage 2 Task 10: coral parameters frozen. Written before any coral was simulated.
+  No value below was read from a paper that was opened: each is an assumption, an author's
+  call, a figure from the sprite brief or the owner's decision, as marked. The full source
+  text of every value is in its file. Lengths in cells are fine cells of 3 mm.
+  - `[coral]` in `params/default.toml` (for every coral):
+    `max_patches` 20000 patches (author's call); `uptake_share` 0.25 share of an open-water field per coral step (assumption); `touch_fade_s` 300.0 s (assumption); `light_memory_h` 24.0 h (assumption); `disturb_loss` 0.02 share of the tissue of a fully extended patch (assumption).
+  - `[body]`, the same in both species files except `area_factor` (Pocillopora 3.0, xenia 1.5):
+    - `host_c_m2` 1.5 mol C per m2 tissue: assumption
+    - `sym_c_m2` 0.1 mol C per m2 tissue: assumption (recalled, not opened)
+    - `sym_c_m2_max` 0.25 mol C per m2 tissue: assumption
+    - `area_factor` 3.0 m2 tissue per m2 of face: assumption
+    - `depth_min_m` 0.03 m: author's call
+    - `ext_floor` 0.3 share: assumption
+    - `extend_s` 600.0 s: assumption
+    - `retract_s` 20.0 s: assumption
+    - `ext_cost` 2e-07 mol C per m2 per s at full extension: assumption
+    - `pmax` 2.5 mol C per mol symbiont C per day: assumption (form after code that was read; value not adopted)
+    - `o2_excess_max` 0.5 mol O2 per m3 above the water: assumption (recalled, not opened)
+    - `maint_sym` 0.1 per day: assumption (form after code that was read; value not adopted)
+    - `sym_growth_max` 0.3 per day: assumption (form after code that was read; value not adopted)
+    - `k_tan` 0.001 mol per m3: assumption (form after code that was read; value not adopted)
+    - `k_no3` 0.002 mol per m3: assumption (form after code that was read; value not adopted)
+    - `k_po4` 0.0001 mol per m3: assumption
+    - `ros_k` 1.0 -: assumption (form after code that was read; value not adopted)
+    - `repair` 0.5 per day: assumption (form after code that was read; value not adopted)
+    - `bleach_at` 0.5 stress, 0 to 1: assumption (form after code that was read; value not adopted)
+    - `bleach_rate` 0.2 per day: assumption (form after code that was read; value not adopted)
+    - `temp_max` 30.0 degrees C: assumption (recalled, not opened)
+    - `heat_k` 0.3 per K per day: assumption
+    - `expel_max` 0.1 per day: assumption
+    - `maint_host` 0.08 per day at 25 degrees C: assumption (recalled, not opened)
+    - `clearance` 1e-05 m3 water per m2 tissue per s: assumption (recalled, not opened)
+    - `assim` 0.7 share: assumption
+    - `feed_cost` 1e-07 mol C per m2 per s: assumption
+    - `mucus_max` 0.4 share of fixed carbon: assumption (recalled, not opened)
+    - `reserve_start` 0.2 mol C per mol tissue C: assumption
+    - `reserve_keep` 0.3 mol C per mol tissue C: assumption
+    - `cost_tissue_kj` 100.0 kJ per mol C built: assumption
+    - `starve_rate` 0.02 per day: assumption
+    - `dead_below` 0.05 share: assumption
+    - `reach_cells` 3.0 fine cells of 3 mm: assumption
+  - `[stony]` of `species/pocillopora_damicornis/species.toml`:
+    - `calc_k` 0.024 mol CaCO3 per m2 tissue per day at omega - 1 = 1, saturating light: assumption (recalled, not opened)
+    - `calc_n` 1.0 -: owner's decision
+    - `calc_dark` 0.33 share of the rate in saturating light: assumption (recalled, not opened)
+    - `calc_light_half` 100.0 umol photons per m2 per s: assumption
+    - `cost_calc_kj` 50.0 kJ per mol CaCO3: assumption
+    - `skel_density` 2000000.0 g per m3: assumption (recalled, not opened)
+    - `skel_fill` 0.5 share of a cell's volume: author's call
+    - `branch_radius_cells` 2.0 fine cells of 3 mm: sprite brief
+    - `fork_every_cells` 8.0 fine cells of 3 mm: assumption
+    - `fork_half_angle_deg` 35.0 degrees: assumption
+    - `phototropism_deg` 10.0 degrees per cell: assumption (recalled, not opened)
+  - `[soft]` of `species/pulsing_xenia/species.toml`:
+    - `c_per_m3` 2000.0 mol C per m3 of stalk: assumption
+    - `stalk_width_cells` 3.0 fine cells of 3 mm: sprite brief
+    - `stalk_max_cells` 20.0 fine cells of 3 mm: assumption
+    - `polyps_max` 12.0 polyps per stalk: assumption
+    - `polyp_area_m2` 0.0002 m2: assumption
+    - `grow_margin` 0.2 share: assumption
+    - `shrink_at` 0.7 share: assumption
+    - `spread_cells` 8.0 fine cells of 3 mm: assumption
+    - `pulse_gain` 4.0 - (the boundary layer is divided by 1 + gain): assumption (recalled, not opened)
+    - `pulse_cost` 5e-07 mol C per m2 crown per s: assumption
+  - Pigments (absorbs at, width; emits at, width; yield; peak absorption 20 m2 per mol host C each), all assumptions:
+    - Pocillopora pink: absorbs 560 nm, 30 nm; does not glow
+    - Pocillopora pink: absorbs 560 nm, 25 nm; emits 590 nm, 25 nm, yield 0.1
+    - Pocillopora green: absorbs 490 nm, 25 nm; emits 515 nm, 20 nm, yield 0.5
+    - Xenia cream: no pigment and no glow simulated (no source found).
+  - The world file (format 4, still open) gains the corals (species, colonies, the fine cells
+    they stand in, per layer) as its last field, and the parameters gain `[coral]`. A tank
+    from format 2 or 3 gets the two built-in species, no colony and the default `[coral]`.
+  - What this does to results: nothing. No coral exists yet, and the two pinned step tests
+    keep their constants on the saved bytes without the corals' part.
+- 2026-12-05: stage 2 Task 11, correction of a frozen coral value before any coral was
+  simulated: `peak_m2_per_mol_c` of the three Pocillopora pigments 20 -> 0.2 m2 per mol host C.
+  Reason: its stated basis is "a strongly coloured coral absorbs about a quarter of the light
+  in its pigment's band". With `host_c_m2` 1.5 mol C per m2 the light passes an optical depth
+  of peak x 1.5: at 20 that is 30 (everything absorbed), at 0.2 it is 0.3 (26% absorbed). The
+  value 20 was a slip of a factor of 100 against its own basis. Still an assumption.
+- 2026-12-05: stage 2 Task 11, new rules, no new parameter: coral cells stop light, coral
+  faces are lit, host pigments screen the light.
+  - A fine cell taken by a coral (skeleton, stalk, dead skeleton) stops the beam like rock
+    (owner's decision S1: crowns cast no shade). Water under it holds the front share
+    `light.scatter` of its row's unshadowed light, as under any overhang.
+  - The tissue of a coral cell is lit like a rock surface: none if no neighbouring fine cell
+    is open water; otherwise per band the larger of the water directly above (or `scatter x`
+    the mean of its water neighbours) and `scatter x` its row's unshadowed light.
+  - A host pigment absorbs along a bell around its peak; the light that reaches the
+    symbionts is the face's light times `exp(-absorption x host carbon per m2)` per band.
+    What a pigment glows is not put back into the simulated light (the view shows it).
+  - The open water's mean light counts open water cells only.
+  - What this does to results: nothing while no coral exists (the pinned step tests keep
+    their constants).
+- 2026-12-05: stage 2 Task 12, new rules, no new parameter: the current and the exchange
+  follow the corals' shapes.
+  - An environment cell of water counts as filled when corals take at least 2 of its 4 fine
+    cells. A filled cell is no water to flow through, to exchange with, to settle from or to
+    land from: rock and sand beside it lose that face (a rock surface keeps its exchange with
+    the water in front of and behind it), sand under it is no longer flushed, and nothing
+    lands on what lies under it. One fine cell of coral in a cell changes none of this.
+  - When a coral's shape changes, the water stands still at once in cells of the slice that
+    became filled; the current of the whole slice is computed anew on the last step of that
+    tank day (once, and only after a change; the log gets `FlowRefreshed`). The front layer
+    has no flow field: its water takes the slice's row means, and stands still in its own
+    filled cells.
+  - Measured once: `compute_flow` for the reference tank (216 x 90 cells) takes 1.2 s, so
+    the solver is not warm-started from the previous flow (the plan's limit for that was 2 s).
+  - What this does to results: nothing while no coral exists (the pinned step tests keep
+    their constants).
+- 2026-12-05: stage 2 Task 13, new rules, no new value: the coral's body, once a minute, with
+  closed books (`coral/body.rs`; eight new reactions in `reactions.rs`).
+  - A patch is a coral fine cell that touches open water; its tissue area is 3 mm x the
+    colony's depth x `area_factor`. A colony is as deep as it is wide, at least
+    `depth_min_m`, at most its layer. All patches of a colony share one reserve.
+  - Per patch: the polyps move towards the level asked for (out over `extend_s`, in over
+    `retract_s`); light passes the host's pigments, the symbionts absorb it (the brown
+    pigment of the microbes, `light.pigment_peak`); carbon is fixed at the least of the light
+    (`light.quantum_yield`), the symbionts' capacity (`pmax`, less the stressed share) and
+    the oxygen that can leave through the boundary layer (`o2_excess_max`). Unused photons
+    and heat above `temp_max` raise the stress, `repair` lowers it; above `bleach_at`
+    symbionts are shed.
+  - Per colony: symbionts grow on what they fixed beyond their upkeep, as far as nitrogen
+    and phosphorus allow (from digested food first, then ammonia, then nitrate at
+    `microbe.cost_no3`); the rest goes to the reserve. Feeding clears water of particles and
+    drifting microbes (`clearance`, `assim`). Upkeep, extension and feeding are paid by
+    burning the reserve; what cannot be paid costs host tissue at `starve_rate`. Mucus takes
+    `mucus_max x` the asked level of the carbon that reached the reserve. A reserve above
+    `reserve_keep` rebuilds thin host tissue (`cost_tissue_kj`). Below `dead_below` of its
+    full host tissue a colony dies: tissue to particles, reserve to dissolved organic
+    carbon; a stony skeleton stays as dead skeleton, a soft coral's cells become water.
+  - All colonies together take at most `coral.uptake_share` of any field of the open water
+    and of the drifting microbes per coral step.
+  - A frag: a stony disc of `branch_radius_cells` (13 fine cells) or one stalk 3 by 4 fine
+    cells, on rock or sand; its tissue, a reserve of `reserve_start` and its skeleton come
+    in through the ledger as imported.
+  - Until Task 15 every patch asks for the naive levels (extend 0.5, feed 0.5, mucus 0.1,
+    pulse 0.5, the rest 0).
+  - Unit text corrected: `ros_k` is used as stress per day while every absorbed photon goes
+    unused (its unit read "-").
+  - Measured once: 2.7 microseconds per patch and coral step (1,391 patches, 180 colonies).
+  - Scale check by hand, no value changed (`long_scale_check_of_production_against_upkeep`):
+    under the lamp at full power (PAR 295 to 299 at any depth of the clean tank) a directly
+    lit patch fixes 1.95 and burns 1.69 micromol C per m2 of tissue per second. The lamp is
+    at full power 7 of 24 hours and ramps for 2, so over a day a lit patch fixes roughly 0.7
+    and burns 1.69 on average: about 40% of its upkeep. Patches lit from the side get 30% of
+    that light. Feeding adds about 0.02 at 0.01 mol particle carbon per m3. With the frozen
+    values a frag therefore lives off its reserve (about 4 days of upkeep) and then starves
+    at 2% of its tissue a day. This is not corrected here: which of the assumptions is off
+    (light per tissue area through `area_factor`, the symbionts' absorption, `maint_host`,
+    `sym_c_m2`, `pmax`) is a calibration against measured coral production and respiration,
+    which no opened source supports yet. Open for the owner.
+
+## 2026-12-05: Stage 2 Plan A, Task 14: calcification and growing branches
+
+No parameter value changed. New rules that read the frozen values:
+
+- Calcification (`coral::skeleton::calcify_rate`): none at aragonite saturation 1 or below, otherwise
+  `calc_k × (omega − 1)^calc_n × (calc_dark + (1 − calc_dark) × par / (par + calc_light_half))`, per m² of
+  tissue per day, under living tissue only (in proportion to the tissue left, up to full cover).
+  It takes one calcium, one carbon and two of alkalinity from the open water per mol, within the colony's
+  share of calcium and carbon, and burns `cost_calc_kj` per mol from the reserve. It is paid after upkeep
+  and tissue: a colony that cannot pay its upkeep, or that dies in the step, lays nothing down.
+- Growth (`coral::skeleton::grow`, once an hour): a tip advances one 3 mm cell when the skeleton laid down
+  fills all cells the colony would then have (`skel_fill`, `skel_density`, the colony's depth).
+- The molar mass of CaCO3 is 100.0869 g/mol (was written 100.09).
+
+Rulings where the plan was open:
+
+- "The brightest tip first" is judged by the light three fine cells ahead of the tip, not at its place:
+  the tip's own cell is inside the coral and dark.
+- The tip's disc may not touch the bottom row either (the plan names the edge and row 0).
+
+## 2026-12-05: Stage 2 Plan A, Task 15: the colony's network
+
+No parameter value changed. New rules that read the frozen values:
+
+- Every patch runs its colony's network every step (`Corals::sense`) on twelve inputs
+  (`coral::brain::patch_inputs`): light now, remembered light, flow, food, touch, another colony within
+  `body.reach_cells`, extension, symbionts per host tissue, stress, reserve per tissue, warmth, 1.
+  The references of the scaled inputs (10 and 100 µmol photons/m²/s, 0.05 m/s, 0.05 mol C/m³, 0.05, 0.1,
+  5 degrees) are fixed in the code, as the microbes' are; they are scales, not measured values.
+- Polyps now move every step (10 s) instead of once a minute, by `body.extend_s` and `body.retract_s`;
+  touch fades with `coral.touch_fade_s`; the remembered light follows with `coral.light_memory_h`.
+- A disturbance (`Corals::disturb`) costs a patch `coral.disturb_loss` × its extension of its tissue.
+- A frag's network answers the naive levels. Where the naive level is 0 (attack, expulsion, spawning) the
+  network answers 0.0001, as `Net::flat` does for the seed strains: a naive coral expels symbionts at one
+  ten-thousandth of `expel_max`. Before this task the body was fed exact zeros.
+- Strains mutate as before (`mutating_strains_is_unchanged`); `perturb_net` now takes the network alone.
+
+## 2026-12-05: Stage 2 Plan A, Task 16: pulsing xenia
+
+No parameter value changed. New rules that read the frozen values:
+
+- A soft coral's stalk is tissue throughout: every fine cell of it holds `soft.c_per_m3` × its volume of
+  host tissue (0.54 mmol C per cell at 3 cm depth), inner cells included, and a frag comes so. Inner cells
+  cost upkeep and can starve and be rebuilt; they take nothing in. For a soft coral `body.host_c_m2` is
+  no longer read.
+- Shape, once an hour (`coral::soft::reshape`): tissue for more than `1 + grow_margin` times its cells adds
+  a row to the lowest stalk (up to `stalk_max_cells`), else a new stalk of two rows on the nearest free
+  foot within `spread_cells`; tissue for fewer than `shrink_at` times its cells gives up the top row of
+  the tallest stalk.
+- Polyps: `2 + height / 2` per stalk up to `polyps_max`, each adding `polyp_area_m2` of tissue area to the
+  stalk's top row. Pulsing (output 6) divides the boundary layer over the crown by `1 + pulse_gain × pulse`
+  and costs `pulse_cost × pulse` per m² of crown.
+
+Rulings where the plan was open:
+
+- For the colony to reach the growth threshold, a soft cell's tissue may thicken to
+  `1 + 2 × grow_margin` times what fills it (1.4 times with the frozen margin). The factor 2 is a choice
+  of this implementation, not a sourced value.
+- A new stalk is also started when no stalk can gain a row because something stands above it, not only
+  when all are at full height.
+- A colony never gives up its last row; it dies of too little tissue instead.
+- The tissue is measured against the depth the colony would have after the change.
+
+Finding, by hand, not corrected: stalk tissue by volume is about 3.6 times the tissue the frag had by
+area before this task (12 cells of 0.54 mmol against 9 surface cells of 0.20 mmol), on the same lit area.
+Its upkeep rises alike: about 3.7 micromol C per m² of surface tissue per second for the host alone at
+`maint_host` 0.08 per day, against a fixation of about 2 at full lamp. A xenia frag therefore lives off
+its reserve and then wastes faster than Pocillopora does (see Task 13's finding). `c_per_m3`,
+`maint_host` and the light per tissue area are all assumptions; the calibration is open for the owner.
+
+## 2026-12-05: Stage 2 Plan A, Task 17: dead skeleton becomes rock
+
+Rule (owner's decision, 2026-12-05): a dead colony's skeleton becomes rock. No parameter value changed.
+
+- At the last step of every tank day, each 6 mm cell that holds at least 2 of its 4 fine cells as dead
+  skeleton, and no living coral, becomes rock (`coral::reef_rock::ready`, `World::skeleton_to_rock`).
+  The threshold of 2 of 4 is the author's call (the same half that makes a cell stop the current).
+- The new rock has a surface and an inside like any rock. Their pore water is taken from the open water
+  at its concentrations (amounts moved, none made). It starts without films, particles, bound phosphate
+  or silicate; films settle on it from the water.
+- The skeleton of the fine cells that became rock is booked as exported: rock is not in the books.
+  Lone dead cells stay dead skeleton and stay their colony's.
+- The open water shrinks by the new rock cells; its amounts stay but for what filled the pores, so its
+  concentrations rise by the share of water displaced (the level is not raised).
+- The front layer may now hold rock (only where skeleton died there); its rock has insides that run
+  with the slice's. Before this task the front layer was sand and water only.
+
+## 2026-12-05: Stage 2 Plan A, Task 18: corals by command
+
+No parameter value changed. Rules added:
+
+- A frag stands on rock (rock layer: a stony frag touches rock, a stalk has rock under its foot); in the
+  front layer on the bed, on front rock, or in front of rock (a cell of it has rock behind it). The
+  slice's sand alone holds no frag. Before this task sand in the rock layer counted as a footing.
+- No frag within 2 fine cells of another colony, living or dead, nor in the surface row; the tank's
+  patch limit (`coral.max_patches`) is checked before anything is placed.
+- A colony taken out by command leaves the tank with all it is made of (booked as exported).
+- A disturbance by command reaches the patches of one layer within 1 to 20 fine cells.
+
+## 2026-12-05: Stage 2, coral energy calibrated against measurements
+
+Reason: as frozen, a naive Pocillopora frag fixed a third of what it burned in a day and a xenia frag a
+seventh (`long_daily_budget_of_a_frag`: one day of the default lamp, a frag as stocked on the small
+tank's rock; before: 0.33 and 0.14). Both starved. The frozen values were assumptions; these are
+calibrated against papers that were opened on 2026-12-05, and remain assumptions where marked.
+
+Read:
+
+- Lyndby et al. 2020, Mar. Ecol. Prog. Ser. 652:49, *Pocillopora damicornis* kept at 25 degrees C and
+  250 µmol photons for 12 h a day: dark respiration of fed corals 0.6 ± 0.04 µmol O2 per cm² per h;
+  carbon fixed at 200 µmol photons 11.05 µg C per cm² per h (fed) and 3.36 (unfed); net production
+  only above 100 (fed) to 200 (unfed) µmol photons; respiratory quotient taken as 0.8.
+- Moberg et al. 1997, Mar. Ecol. Prog. Ser. 157:53: gross production over respiration on 24 h was 0.9
+  for *P. damicornis*; the normal range they cite for Pocillopora is 0.8 to 3.5.
+- Kremien et al. 2013, PNAS 110:8978, *Heteroxenia fuscescens*: pulsing raises respiration 2.06 times
+  and gross photosynthesis 7.11 times (closed chamber); production over respiration 8.3 while pulsing,
+  1.17 to 5.08 in nine corals that do not pulse.
+- Not read: Enríquez, Méndez and Iglesias-Prieto 2005, on scattering in coral skeletons. Only a search
+  result's summary of it was seen: symbionts in a coral absorb 2 to 5 times the light of isolated
+  ones, through scattering in the skeleton.
+
+Changed:
+
+| | was | is | basis |
+|---|---|---|---|
+| `[stony] light_gain` (new) | 1 (none) | 4.0 | Enríquez's range; with it a frag in the reference tank's current fixes 2.5 to 3 µmol C per m² tissue per s at noon, Lyndby's fed corals 2.56 at 200 µmol photons |
+| `[body] pmax`, both species | 2.5 | 6.0 per day | the capacity no longer caps a lit patch under the default lamp (Lyndby: about 2.2 per day at 200 µmol photons, still rising); assumption |
+| `[body] maint_host`, Pocillopora | 0.08 | 0.035 per day | upkeep about 1.0 µmol C per m² per s, three quarters of Lyndby's respiration in carbon (1.33); the share is an assumption |
+| `[body] maint_host`, xenia | 0.08 | 0.01 per day | a stalk is tissue by volume; a resting frag fixes about 3 times what it burns at noon, inside Kremien's 1.17 to 5.08; assumption |
+| `[soft] pulse_gain` | 4.0 | 6.1 | Kremien's 7.11 times, taken as still water |
+| `[soft] pulse_cost` | 5.0e-7 | 2.0e-6 mol C per m² crown per s | a fully pulsing frag burns twice a resting one (Kremien: 2.06) |
+
+Rule changed: a soft frag is stocked with symbionts on its polyps too (`sym_c_m2` on the crown's area,
+not only on the stalk's faces); before, the crown caught light with almost no symbionts on it.
+
+Format: `Stony` gained a field, so a format 4 file written before this does not load. Format 4 is
+still open (stage 2 is not finished); the only such file in the repository,
+`worlds/reference-seed7-stage2-day110.reef`, was made again by the same migration.
+
+After (same probe; fixed over burnt in a day, noon rates in µmol C per m² tissue per s):
+
+| | noon fixes / burns | a day |
+|---|---|---|
+| Pocillopora, naive | 2.55 / 0.99 | 1.12 |
+| Pocillopora, polyps fully out | 2.83 / 1.06 | 1.18 |
+| Xenia, naive (half out, half pulsing day and night) | 2.73 / 1.06 | 1.06 |
+| Xenia, out and resting | 2.52 / 0.75 | 1.46 |
+| Xenia, out and pulsing day and night | 4.20 / 1.50 | 1.14 |
+
+What this means and does not mean:
+
+- Pocillopora lives a little above break-even on light, as the measured corals do (0.9 to about 1 on
+  24 h); real corals make up the rest by feeding, which in this tank gives about 0.02 µmol C per m² per
+  s. Growth will be slow. Under the default lamp the oxygen leaving the tissue caps its fixation, not
+  the light: at 13 sites across the reference tank it fixed 2.4 to 3.1 with polyps out where the
+  current is 0.18 to 0.37 m/s, and 1.45 at 0.05 m/s. A frag in slow water still starves, and so does
+  one in the front layer, where the water moves slowly (0.79 naive, 0.85 with polyps out).
+- Pulsing pays for xenia by day and costs by night; a network that pulses only in light would reach
+  about 1.6. The naive network cannot.
+- Not checked: any colony over more than one coral step in a tank. The probe holds the frag's state
+  as stocked; stress from unused light, the symbionts' growth and the shape's growth are not in it.
+- `o2_excess_max` (0.5 mol O2 per m³) now decides Pocillopora's production and is still an unsourced
+  assumption; so are the boundary layer's values from stage 1.
+- The scale check of Task 13 (`long_scale_check_of_production_against_upkeep`) and the finding of
+  Task 16 describe the values before this entry.
