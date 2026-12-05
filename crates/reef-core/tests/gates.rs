@@ -224,6 +224,30 @@ fn gate_speed_worst_case() {
     assert!(mean <= 0.5, "mean step time {mean:.3} s exceeds 0.5 s");
 }
 
+/// Not a gate: the mean step time of a fresh reference tank at noon on 2 threads, over 600
+/// steps (100 tank minutes), for the record in `docs/gates-stage2.md`.
+#[test]
+#[ignore]
+fn long_step_time_of_the_reference_tank() {
+    let mut w = reference(7);
+    w.shift_clock(12 * 3600);
+    assert!(w.lamp_at(0).iter().sum::<f64>() > 0.0, "the lamp is on");
+    let mean = with_threads(2, || {
+        w.step(); // the first step builds caches
+        let started = Instant::now();
+        for _ in 0..600 {
+            w.step();
+        }
+        started.elapsed().as_secs_f64() / 600.0
+    });
+    println!(
+        "fresh reference tank ({} slots, {} strains), lamp at noon, 2 threads, 600 steps: {:.1} ms per step",
+        w.n_slots(),
+        w.reg.strains.len(),
+        mean * 1e3
+    );
+}
+
 #[test]
 #[ignore]
 fn gate_speed_warmup() {
