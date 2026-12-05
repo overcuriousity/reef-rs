@@ -680,3 +680,23 @@ They are not simulation parameters; changes to them are listed here all the same
     (light per tissue area through `area_factor`, the symbionts' absorption, `maint_host`,
     `sym_c_m2`, `pmax`) is a calibration against measured coral production and respiration,
     which no opened source supports yet. Open for the owner.
+
+## 2026-12-05: Stage 2 Plan A, Task 14: calcification and growing branches
+
+No parameter value changed. New rules that read the frozen values:
+
+- Calcification (`coral::skeleton::calcify_rate`): none at aragonite saturation 1 or below, otherwise
+  `calc_k × (omega − 1)^calc_n × (calc_dark + (1 − calc_dark) × par / (par + calc_light_half))`, per m² of
+  tissue per day, under living tissue only (in proportion to the tissue left, up to full cover).
+  It takes one calcium, one carbon and two of alkalinity from the open water per mol, within the colony's
+  share of calcium and carbon, and burns `cost_calc_kj` per mol from the reserve. It is paid after upkeep
+  and tissue: a colony that cannot pay its upkeep, or that dies in the step, lays nothing down.
+- Growth (`coral::skeleton::grow`, once an hour): a tip advances one 3 mm cell when the skeleton laid down
+  fills all cells the colony would then have (`skel_fill`, `skel_density`, the colony's depth).
+- The molar mass of CaCO3 is 100.0869 g/mol (was written 100.09).
+
+Rulings where the plan was open:
+
+- "The brightest tip first" is judged by the light three fine cells ahead of the tip, not at its place:
+  the tip's own cell is inside the coral and dark.
+- The tip's disc may not touch the bottom row either (the plan names the edge and row 0).

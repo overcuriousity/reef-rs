@@ -44,7 +44,7 @@ const DOSE: f64 = 0.055;
 /// Runs the tank on, sampling the open water every hour.
 fn run_sampled(w: &mut World, days: u64, samples: &mut Vec<Sample>) {
     for _ in 0..days * STEPS_PER_DAY {
-        if w.step % 360 == 0 {
+        if w.step.is_multiple_of(360) {
             let c = w.conc_pool();
             samples.push(Sample {
                 day: w.step as f64 / STEPS_PER_DAY as f64,

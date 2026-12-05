@@ -12,15 +12,15 @@
 //! field, and `budget` never takes more than that share of its own demand.
 
 use crate::coral::species::{Body, SpeciesDef};
-use crate::coral::{Colony, screen};
+use crate::coral::{Colony, screen, skeleton};
 use crate::fields::{Field, N_FIELDS};
 use crate::inventory::{BIOMASS_N_PER_C, BIOMASS_P_PER_C};
-use crate::light::N_BANDS;
+use crate::light::{LightField, N_BANDS};
 use crate::net::N_OUT;
 use crate::params::Params;
 use crate::reactions::{
-    BUILD_TISSUE, BURN_RESERVE, DIGEST_C, DIGEST_N, DIGEST_P, FIX_C, MUCUS, N_FROM_NO3, N_FROM_TAN, P_FROM_PO4,
-    Reaction, STORE_C,
+    BUILD_TISSUE, BURN_RESERVE, CALCIFY, DIGEST_C, DIGEST_N, DIGEST_P, FIX_C, MUCUS, N_FROM_NO3, N_FROM_TAN,
+    P_FROM_PO4, Reaction, STORE_C,
 };
 use crate::strain::{Pigment, pigment_absorption};
 use crate::transport::boundary_layer_m;
@@ -137,6 +137,8 @@ struct Patch {
     /// Room for symbionts to grow into and for host tissue to be rebuilt, mol C.
     sym_room: f64,
     host_room: f64,
+    /// The most skeleton the patch would lay down, mol CaCO3.
+    calc_max: f64,
 }
 
 /// Everything `demand` and `budget` both need.
@@ -174,11 +176,18 @@ fn prepare(
     let (mut host_c, mut sym_c, mut upkeep, mut mucus, mut area) = (0.0, 0.0, 0.0, 0.0, 0.0);
     let mut bound = Demand { fields: [0.0; N_FIELDS], drift_c: 0.0 };
     let mut reach_sum = [0.0f64; 3];
-    let (mut sym_room, mut host_room) = (0.0, 0.0);
+    let (mut sym_room, mut host_room, mut calc) = (0.0, 0.0, 0.0);
     for ((cell, env), expr) in colony.cells.iter().zip(envs).zip(expr) {
         let a = env.area_m2;
         if a <= 0.0 {
-            patches.push(Patch { ext: cell.ext, absorbed: 0.0, fix_max: 0.0, sym_room: 0.0, host_room: 0.0 });
+            patches.push(Patch {
+                ext: cell.ext,
+                absorbed: 0.0,
+                fix_max: 0.0,
+                sym_room: 0.0,
+                host_room: 0.0,
+                calc_max: 0.0,
+            });
             continue;
         }
         // 1. The polyps move towards what the network asks for: out slowly, in fast.
@@ -228,12 +237,23 @@ fn prepare(
         for i in 0..3 {
             reach_sum[i] += reach3[i];
         }
-        bound.fields[Field::Dic as usize] += fix_max;
+        // 12. Skeleton: by the saturation of the open water and the light on the face, under
+        // living tissue only (bare skeleton lays nothing down).
+        let calc_max = match &sp.stony {
+            Some(st) if cell.host_c > 0.0 => {
+                let cover = (cell.host_c / (b.host_c_m2 * a)).min(1.0);
+                skeleton::calcify_rate(env.omega, LightField::par(&env.light), st) * a * cover * dt_day
+            }
+            _ => 0.0,
+        };
+        calc += calc_max;
+        bound.fields[Field::Dic as usize] += fix_max + calc_max;
+        bound.fields[Field::Ca as usize] += calc_max;
         bound.fields[Field::PomC as usize] += b.assim * cleared_m3 * env.conc[Field::PomC as usize].max(0.0);
         bound.fields[Field::PomN as usize] += b.assim * cleared_m3 * env.conc[Field::PomN as usize].max(0.0);
         bound.fields[Field::PomP as usize] += b.assim * cleared_m3 * env.conc[Field::PomP as usize].max(0.0);
         bound.drift_c += cleared_m3 * env.drift_c.max(0.0);
-        patches.push(Patch { ext, absorbed, fix_max, sym_room: room_s, host_room: room_h });
+        patches.push(Patch { ext, absorbed, fix_max, sym_room: room_s, host_room: room_h, calc_max });
     }
     // The most nitrogen and phosphorus any growth could use, and the most oxygen any
     // burning could use.
@@ -244,6 +264,7 @@ fn prepare(
     bound.fields[Field::Po4 as usize] = reach_sum[2].min(p_need);
     bound.fields[Field::O2 as usize] = upkeep
         + host_room * b.cost_tissue_kj / BURN_KJ
+        + calc * sp.stony.as_ref().map_or(0.0, |st| st.cost_calc_kj) / BURN_KJ
         + bound.fields[Field::No3 as usize] * p.microbe.cost_no3 / BURN_KJ;
     Prepared { patches, host_c, sym_c, upkeep, mean_mucus: if area > 0.0 { mucus / area } else { 0.0 }, bound }
 }
@@ -275,6 +296,7 @@ struct Tally {
     n_from_tan: f64,
     n_from_no3: f64,
     p_from_po4: f64,
+    calcify: f64,
     /// Tissue lost to particles, mol C (with its nitrogen and phosphorus).
     shed: f64,
     /// Drifting cells caught, mol C: they become particles before they are digested.
@@ -285,7 +307,7 @@ struct Tally {
 }
 
 impl Tally {
-    fn reactions(&self) -> [(&'static Reaction, f64); 11] {
+    fn reactions(&self) -> [(&'static Reaction, f64); 12] {
         [
             (&STORE_C, self.store_c),
             (&FIX_C, self.fix_c),
@@ -298,25 +320,28 @@ impl Tally {
             (&N_FROM_TAN, self.n_from_tan),
             (&N_FROM_NO3, self.n_from_no3),
             (&P_FROM_PO4, self.p_from_po4),
+            (&CALCIFY, self.calcify),
         ]
     }
 
-    /// The change of the open water, the water molecules formed and the change of the reserve.
-    fn books(&self) -> ([f64; N_FIELDS], f64, f64) {
+    /// The change of the open water, the water molecules formed, and the changes of the
+    /// reserve and of the skeleton.
+    fn books(&self) -> ([f64; N_FIELDS], f64, f64, f64) {
         let mut d_pool = [0.0; N_FIELDS];
-        let (mut h2o, mut reserve) = (0.0, 0.0);
+        let (mut h2o, mut reserve, mut skeleton) = (0.0, 0.0, 0.0);
         for (r, units) in self.reactions() {
             for (f, coefficient) in r.fields {
                 d_pool[*f as usize] += coefficient * units;
             }
             h2o += r.h2o * units;
             reserve += r.reserve_c * units;
+            skeleton += r.skeleton * units;
         }
         let to_particles = self.shed + self.caught;
         d_pool[Field::PomC as usize] += to_particles;
         d_pool[Field::PomN as usize] += to_particles * BIOMASS_N_PER_C - self.n_from_food;
         d_pool[Field::PomP as usize] += to_particles * BIOMASS_P_PER_C - self.p_from_food;
-        (d_pool, h2o, reserve)
+        (d_pool, h2o, reserve, skeleton)
     }
 }
 
@@ -450,6 +475,7 @@ pub fn budget(
             t.build = want;
             t.burn += burn;
             reserve -= want + burn;
+            oxygen -= burn;
             built = want;
         }
     }
@@ -487,6 +513,21 @@ pub fn budget(
     // 11. Death: too little host tissue left. All tissue becomes particles, the reserve
     // dissolved organic carbon.
     let died = (host_full > 0.0 && host_after < b.dead_below * host_full).then_some("its tissue wasted away");
+    // 12. Skeleton: what the calcium and the carbon in reach allow, as far as the reserve
+    // left after upkeep and tissue, and the oxygen, pay for it. A starving colony lays
+    // nothing down, nor does a dying one.
+    if let Some(st) = &sp.stony {
+        let want: f64 =
+            pre.patches.iter().map(|x| x.calc_max).sum::<f64>() * dic_share.min(share.fields[Field::Ca as usize]);
+        let per_mol = st.cost_calc_kj / BURN_KJ;
+        if want > 0.0 && unpaid == 0.0 && died.is_none() {
+            let afford = if per_mol > 0.0 { reserve.min(oxygen).max(0.0) / per_mol } else { f64::INFINITY };
+            t.calcify = want.min(afford);
+            t.burn += t.calcify * per_mol;
+            reserve -= t.calcify * per_mol;
+        }
+    }
+
     if died.is_some() {
         for (cell, out) in colony.cells.iter().zip(&mut cells) {
             t.shed += (cell.host_c + out.d_host) + (cell.sym_c + out.d_sym);
@@ -496,18 +537,8 @@ pub fn budget(
         t.mucus += reserve.max(0.0);
     }
 
-    let (d_pool, d_h2o, d_reserve) = t.books();
-    ColonyOut {
-        d_pool,
-        d_h2o,
-        eaten_c: t.caught,
-        cells,
-        d_reserve,
-        d_skeleton: 0.0,
-        fixed_c: fixed,
-        burnt_c: t.burn,
-        died,
-    }
+    let (d_pool, d_h2o, d_reserve, d_skeleton) = t.books();
+    ColonyOut { d_pool, d_h2o, eaten_c: t.caught, cells, d_reserve, d_skeleton, fixed_c: fixed, burnt_c: t.burn, died }
 }
 
 #[cfg(test)]
@@ -529,7 +560,8 @@ mod tests {
     }
 
     /// Reef water at 25 degrees with a little of everything a coral takes, under the light
-    /// `par_per_band` in every band.
+    /// `par_per_band` in every band. Its aragonite saturation is 1: no skeleton is laid down
+    /// unless a test raises `omega`.
     fn env(par_per_band: f32, flow: f64) -> PatchEnv {
         let mut conc = [0.0; N_FIELDS];
         conc[Field::O2 as usize] = 0.2;
@@ -548,7 +580,7 @@ mod tests {
             conc,
             drift_c: 0.005,
             temp_c: 25.0,
-            omega: 3.5,
+            omega: 1.0,
             area_m2: AREA,
         }
     }
@@ -584,7 +616,8 @@ mod tests {
         e.add(Elements { c: 1.0, o: 1.0, ..Elements::default() }.scaled(out.d_reserve));
         let tissue: f64 = out.cells.iter().map(|c| c.d_host + c.d_sym).sum();
         e.add(biomass_elements().scaled(tissue - out.eaten_c));
-        gross += out.d_h2o.abs() + out.d_reserve.abs() + tissue.abs() + out.eaten_c;
+        e.add(Elements { c: 1.0, o: 3.0, ca: 1.0, ..Elements::default() }.scaled(out.d_skeleton));
+        gross += out.d_h2o.abs() + out.d_reserve.abs() + tissue.abs() + out.eaten_c + out.d_skeleton;
         (e, gross)
     }
 
@@ -849,6 +882,77 @@ mod tests {
     }
 
     #[test]
+    fn calcification_moves_calcium_into_the_skeleton() {
+        let (colony, sp) = one_patch();
+        let st = sp.stony.clone().unwrap();
+        let reef = PatchEnv { omega: 3.5, ..env(0.0, 0.1) };
+        let without = run(&colony, &sp, &env(0.0, 0.1), NAIVE);
+        let with = run(&colony, &sp, &reef, NAIVE);
+        // in the dark: the dark share of calc_k x (omega - 1) per m2 per day
+        let g = st.calc_k * 2.5 * st.calc_dark * AREA * DT / 86400.0;
+        assert!(g > 0.0);
+        assert!((with.d_skeleton / g - 1.0).abs() < 1e-12, "{} vs {g}", with.d_skeleton);
+        assert_eq!(without.d_skeleton, 0.0);
+        let d = |f: Field| with.d_pool[f as usize] - without.d_pool[f as usize];
+        let burnt = g * st.cost_calc_kj / BURN_KJ;
+        assert!((d(Field::Ca) + g).abs() < 1e-12 * g, "one calcium per carbonate");
+        assert!((d(Field::Alk) + 2.0 * g).abs() < 1e-9 * g, "two of alkalinity");
+        assert!((d(Field::Dic) + g - burnt).abs() < 1e-9 * g, "one carbon, less what the burning gave off");
+        assert!((with.burnt_c - without.burnt_c - burnt).abs() < 1e-9 * burnt, "at the species' cost");
+        assert!((with.d_reserve - without.d_reserve + burnt).abs() < 1e-9 * burnt);
+        assert_balanced(&with);
+        // light raises it
+        let lit = run(&colony, &sp, &PatchEnv { omega: 3.5, ..env(40.0, 0.1) }, NAIVE);
+        let par = LightField::par(&[40.0; N_BANDS]);
+        let factor = st.calc_dark + (1.0 - st.calc_dark) * par / (par + st.calc_light_half);
+        assert!(
+            (lit.d_skeleton / (g / st.calc_dark * factor) - 1.0).abs() < 1e-9,
+            "{} {}",
+            lit.d_skeleton,
+            g / st.calc_dark * factor
+        );
+        assert_balanced(&lit);
+        // under half the tissue, half the skeleton; under none, none; a soft coral lays none
+        let mut thin = colony.clone();
+        thin.cells[0].host_c *= 0.5;
+        assert!((run(&thin, &sp, &reef, NAIVE).d_skeleton / g - 0.5).abs() < 1e-9);
+        let xenia = built_in().remove(1);
+        assert_eq!(run(&colony, &xenia, &reef, NAIVE).d_skeleton, 0.0);
+        // the share of calcium granted bounds it, and the demand names it
+        let asked = demand(&colony, &sp, std::slice::from_ref(&reef), &[NAIVE], DT, &params());
+        assert!((asked.fields[Field::Ca as usize] / g - 1.0).abs() < 1e-12);
+        let mut share = Share::all();
+        share.fields[Field::Ca as usize] = 0.25;
+        let part = budget(&colony, &sp, std::slice::from_ref(&reef), &[NAIVE], &share, DT, &params());
+        assert!((part.d_skeleton / g - 0.25).abs() < 1e-9);
+        assert_balanced(&part);
+    }
+
+    #[test]
+    fn no_reserve_no_skeleton() {
+        let (mut colony, sp) = one_patch();
+        let st = sp.stony.clone().unwrap();
+        let reef = PatchEnv { omega: 3.5, ..env(0.0, 0.1) };
+        // without feeding, so that nothing comes in
+        let mut quiet = NAIVE;
+        quiet[COUT_FEED] = 0.0;
+        let full = run(&colony, &sp, &reef, quiet).d_skeleton;
+        // a reserve that pays the upkeep and half of the skeleton's cost: half the skeleton
+        let upkeep = run(&colony, &sp, &env(0.0, 0.1), quiet).burnt_c;
+        colony.reserve_c = upkeep + 0.5 * full * st.cost_calc_kj / BURN_KJ;
+        let half = run(&colony, &sp, &reef, quiet);
+        assert!((half.d_skeleton / full - 0.5).abs() < 1e-9, "{} of {full}", half.d_skeleton);
+        assert!((colony.reserve_c + half.d_reserve).abs() < 1e-9 * colony.reserve_c, "the reserve is spent");
+        assert_balanced(&half);
+        // a reserve that cannot pay the upkeep: none, and the tissue starves instead
+        colony.reserve_c = 0.5 * upkeep;
+        let none = run(&colony, &sp, &reef, quiet);
+        assert_eq!(none.d_skeleton, 0.0);
+        assert!(none.cells[0].d_host < 0.0);
+        assert_balanced(&none);
+    }
+
+    #[test]
     fn every_budget_balances() {
         let species = built_in();
         let p = params();
@@ -878,6 +982,7 @@ mod tests {
                     }
                     e.drift_c = r(40) * 0.02;
                     e.temp_c = 20.0 + 14.0 * r(41);
+                    e.omega = 5.0 * r(42);
                     // every third cell touches no water
                     e.area_m2 = if j == 2 { 0.0 } else { AREA * (0.5 + rr(2)) };
                     e

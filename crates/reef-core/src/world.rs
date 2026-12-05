@@ -12,6 +12,7 @@ use crate::config::{
     BACK_SHARE, CELL_M, ConfigError, DT_S, FINE, FRONT_SHARE, HEIGHT_CELLS, HEIGHT_FINE, Layer, ROCK_SHARE, WorldConfig,
 };
 use crate::coral::body::{COR_EVERY, ColonyOut, Demand, NAIVE, PatchEnv, Share, budget, demand};
+use crate::coral::skeleton::{GROW_EVERY, grow};
 use crate::coral::{BodyPlan, Corals, Fine, touches_water};
 use crate::dynamics::{Event, attach_detach_with, enforce_limits, mutate, refresh_active, spread, surface_slots_open};
 use crate::equipment::{
@@ -949,6 +950,32 @@ impl World {
         !freed.is_empty()
     }
 
+    /// Lets every living stony colony try its tips (`coral::skeleton::grow`), in colony
+    /// order. Returns whether any colony grew.
+    pub(crate) fn grow_corals(&mut self) -> bool {
+        let mut grew = false;
+        for i in 0..self.corals.colonies.len() {
+            let room = self.params.coral.max_patches.saturating_sub(self.corals.n_patches());
+            let layer = self.corals.colonies[i].layer;
+            let (grid, light) = match layer {
+                Layer::Rock => (&self.grid, &self.light),
+                Layer::Front => (&self.front, &self.light_front),
+            };
+            let Corals { colonies, occ, species, .. } = &mut self.corals;
+            let c = &mut colonies[i];
+            let sp = &species[c.species as usize];
+            let seed = self.cfg.seed;
+            let cells = grow(c, &mut occ[layer as usize], grid, &self.cfg, light, sp, seed, self.step, room);
+            if !cells.is_empty() {
+                let id = c.id;
+                self.events.push(Event::CoralGrew { id, step: self.step, cells: cells.len() as u32 });
+                self.shape_changed(layer, &cells);
+                grew = true;
+            }
+        }
+        grew
+    }
+
     /// Tells the world that fine cells of `layer` were taken or freed by a coral. Every change
     /// of a coral cell goes through this. The light follows the shapes at once; the water
     /// stands still at once in cells of the slice that are now filled; the cache (pairs,
@@ -1405,7 +1432,11 @@ impl World {
         }
 
         // 5b. The corals' bodies, once a minute.
-        let shapes_changed = self.step % COR_EVERY == 2 && self.coral_step(&cache, pool_m3);
+        let mut shapes_changed = self.step % COR_EVERY == 2 && self.coral_step(&cache, pool_m3);
+        // 5c. Stony corals' tips, once an hour.
+        if self.step % GROW_EVERY == 2 {
+            shapes_changed |= self.grow_corals();
+        }
 
         // 6. Settling, release and the slow creep of films.
         attach_detach_with(&mut self.reg, &attach_pool, &cache.attach_slot, &cache.surface, &cache.vol, &self.params);
@@ -1993,7 +2024,7 @@ mod tests {
         assert!((c.tissue_c() / tissue - 1.0).abs() < 1e-12);
         assert!((c.reserve_c / (sp.body.reserve_start * tissue) - 1.0).abs() < 1e-12);
         // 13 cells of 3 mm x 3 mm x 3 cm, half filled with skeleton of 2 g per cm3
-        let skeleton = 13.0 * FINE_M * FINE_M * 0.03 * 0.5 * 2.0e6 / 100.09;
+        let skeleton = 13.0 * FINE_M * FINE_M * 0.03 * 0.5 * 2.0e6 / 100.0869;
         assert!((c.skeleton_mol / skeleton - 1.0).abs() < 1e-12);
         assert_eq!((c.form, c.alive, c.tips.len(), c.stalks.len()), (1, true, 1, 0));
         // everything it is made of came through the ledger
@@ -2197,6 +2228,94 @@ mod tests {
         let one = run(1, false);
         assert_eq!(run(3, true), one);
         assert_eq!(run(4, false), one);
+    }
+
+    #[test]
+    fn a_colony_with_skeleton_to_spare_grows_in_the_step() {
+        let mut w = crate::testutil::coral_world(5);
+        assert_eq!(w.step, 0);
+        let cells = w.corals.colonies[0].cells.len();
+        // without skeleton to spare nothing grows
+        assert!(!w.grow_corals());
+        w.corals.colonies[0].skeleton_mol *= 3.0;
+        let start = w.inventory();
+        let tissue = w.corals.colonies[0].tissue_c();
+        w.cache = None;
+        for _ in 0..3 {
+            w.step(); // steps 0, 1 and 2: the tips are tried in step 2
+        }
+        let c = &w.corals.colonies[0];
+        assert!(c.cells.len() > cells, "the tip advanced");
+        let grown = (c.cells.len() - cells) as u32;
+        assert!(w.events.contains(&Event::CoralGrew { id: c.id, step: 2, cells: grown }), "{:?}", w.events);
+        assert!(w.corals.flow_stale, "the current is due at the day's end");
+        assert!(w.drift_since(start) < 1e-12, "growing moves no matter");
+        // the body ran once (step 2) before the tip moved; growth itself leaves the tissue alone
+        assert!((c.tissue_c() / tissue - 1.0).abs() < 1e-3);
+        w.check_shape().unwrap();
+        w.check_finite().unwrap();
+        // the soft corals did not grow
+        assert_eq!(w.events.iter().filter(|e| matches!(e, Event::CoralGrew { .. })).count(), 1);
+        // and the tank goes on
+        for _ in 0..12 {
+            w.step();
+        }
+        assert!(w.drift_since(start) < 1e-12);
+        w.check_shape().unwrap();
+    }
+
+    #[test]
+    fn a_front_colony_grows_in_the_front_layer_only() {
+        let mut w = crate::testutil::small_world(3);
+        let (x, y) = crate::testutil::frag_site(&w, 0, Layer::Front, 0, 0);
+        w.add_frag(0, 0, Layer::Front, x, y).unwrap();
+        w.corals.flow_stale = false;
+        w.corals.colonies[0].skeleton_mol *= 3.0;
+        let cells = w.corals.colonies[0].cells.len();
+        let (flow, light_rock) = (w.flow.clone(), w.light.clone());
+        assert!(w.grow_corals());
+        let c = &w.corals.colonies[0];
+        assert!(c.cells.len() > cells);
+        assert_eq!(c.layer, Layer::Front);
+        assert!(w.corals.occ[Layer::Rock as usize].is_empty(), "nothing stands in the rock layer");
+        let front = w.fine(Layer::Front);
+        for k in &c.cells {
+            assert_eq!(w.corals.occ[Layer::Front as usize].get(k.x as usize, k.y as usize), crate::coral::CORAL);
+            assert_eq!(w.front.kind(k.x as usize / FINE, k.y as usize / FINE), CellKind::Water);
+            assert!(!front.is_water(k.x as usize, k.y as usize));
+        }
+        // the slice's water and light are as they were
+        assert!(w.flow == flow);
+        assert!(w.light == light_rock);
+        w.check_shape().unwrap();
+    }
+
+    #[test]
+    fn growth_is_the_same_on_any_thread_count() {
+        let run = |threads: usize, reload: bool| {
+            rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap().install(|| {
+                let mut w = crate::testutil::coral_world(5);
+                w.corals.colonies[0].skeleton_mol *= 3.0;
+                w.shift_clock(12 * 3600);
+                let at = w.step + (GROW_EVERY + 2 - w.step % GROW_EVERY) % GROW_EVERY;
+                // start close before the hour's growth
+                w.step = at - 2;
+                for _ in 0..4 {
+                    w.step();
+                }
+                if reload {
+                    w = World::from_bytes(&w.to_bytes()).unwrap();
+                }
+                for _ in 0..8 {
+                    w.step();
+                }
+                assert!(w.events.iter().any(|e| matches!(e, Event::CoralGrew { .. })));
+                w.to_bytes()
+            })
+        };
+        let one = run(1, false);
+        assert!(run(3, true) == one);
+        assert!(run(4, false) == one);
     }
 
     /// Not a test: the cost of a coral step per patch, once, on demand.

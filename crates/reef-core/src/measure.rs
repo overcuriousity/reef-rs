@@ -34,7 +34,8 @@ fn event_step(e: &Event) -> u64 {
         | Event::Culled { step, .. }
         | Event::Command { step, .. }
         | Event::FlowRefreshed { step }
-        | Event::CoralDied { step, .. } => *step,
+        | Event::CoralDied { step, .. }
+        | Event::CoralGrew { step, .. } => *step,
     }
 }
 

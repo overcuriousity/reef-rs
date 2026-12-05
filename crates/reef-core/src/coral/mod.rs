@@ -5,6 +5,7 @@
 //! water can hold one. No coral cell has a slot.
 
 pub mod body;
+pub mod skeleton;
 pub mod species;
 
 use serde::{Deserialize, Serialize};
@@ -208,7 +209,7 @@ pub struct Colony {
 }
 
 /// Grams of CaCO3 per mol.
-pub const CACO3_G_PER_MOL: f64 = 100.09;
+pub const CACO3_G_PER_MOL: f64 = 100.0869;
 
 impl Colony {
     /// Sets how deep the colony reaches into its layer: as deep as it is wide (its width in
@@ -236,10 +237,7 @@ impl Colony {
 
     /// The skeleton that fills one of this colony's cells, mol CaCO3; 0 for a soft coral.
     pub fn skeleton_per_cell(&self, sp: &SpeciesDef) -> f64 {
-        match &sp.stony {
-            Some(st) => FINE_M * FINE_M * self.depth_m * st.skel_fill * st.skel_density / CACO3_G_PER_MOL,
-            None => 0.0,
-        }
+        sp.stony.as_ref().map_or(0.0, |st| skeleton::cell_mol(self.depth_m, st))
     }
 
     /// The matter in the colony (as `Corals::elements` counts it).
