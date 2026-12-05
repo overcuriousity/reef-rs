@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::WorldConfig;
+use crate::config::{BACK_SHARE, FRONT_SHARE, Layer, ROCK_SHARE, WorldConfig};
 use crate::grid::{CellKind, Grid};
 use crate::params::Params;
 
@@ -113,11 +113,11 @@ impl PoreFields {
 /// Water volumes and contact areas, derived from the configuration and the layout.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Volumes {
-    /// Volume one cell stands for.
+    /// Volume one cell of the rock layer stands for.
     pub cell_m3: f64,
-    /// Area of one cell face.
+    /// Area of one cell face in the rock layer.
     pub face_m2: f64,
-    /// Open water, which pumps keep mixed. Shrinks with evaporation.
+    /// Open water of all three layers, which pumps keep mixed. Shrinks with evaporation.
     pub pool_m3: f64,
     /// Pore water per slot. A rock cell's pore water is split between its surface
     /// (`rock_surface_share`) and its inside (the rest).
@@ -127,10 +127,17 @@ pub struct Volumes {
     pub crowd_m3: Vec<f64>,
 }
 
+/// The open water of the full tank (water level 1.0): the water cells of the slice as deep as
+/// the rock layer, and every cell of the front and back layers.
+pub fn full_pool_m3(cfg: &WorldConfig, grid: &Grid) -> f64 {
+    let all = (grid.w * grid.h) as f64;
+    cfg.column_m3() * (ROCK_SHARE * grid.n_water() as f64 + (FRONT_SHARE + BACK_SHARE) * all)
+}
+
 impl Volumes {
     /// `volume_factor` is the current water level relative to full (1.0).
     pub fn new(cfg: &WorldConfig, grid: &Grid, p: &Params, volume_factor: f64) -> Volumes {
-        let cell_m3 = cfg.cell_m3();
+        let cell_m3 = cfg.cell_m3_of(Layer::Rock);
         let rock = p.physics.porosity_rock * cell_m3;
         let share = p.physics.rock_surface_share;
         let crowd_m3: Vec<f64> = (0..grid.n_slots())
@@ -150,8 +157,8 @@ impl Volumes {
             .collect();
         Volumes {
             cell_m3,
-            face_m2: cfg.face_m2(),
-            pool_m3: grid.n_water() as f64 * cell_m3 * volume_factor,
+            face_m2: cfg.face_m2_of(Layer::Rock),
+            pool_m3: full_pool_m3(cfg, grid) * volume_factor,
             pore_water_m3,
             crowd_m3,
         }
@@ -183,10 +190,9 @@ mod tests {
         let g = generate_layout(&cfg);
         let p = Params::default_params();
         let v = Volumes::new(&cfg, &g, &p, 1.0);
-        // a cell of 6 mm x 6 mm x 65 cm
-        assert!((v.cell_m3 - 2.34e-5).abs() < 1e-12);
-        assert!((v.face_m2 - 0.0039).abs() < 1e-12);
-        assert!((v.pool_m3 - g.n_water() as f64 * 2.34e-5).abs() < 1e-9);
+        // a cell of 6 mm x 6 mm x 32.5 cm: the rock layer is half of the tank's 65 cm
+        assert!((v.cell_m3 - 1.17e-5).abs() < 1e-12);
+        assert!((v.face_m2 - 0.00195).abs() < 1e-12);
         assert_eq!(v.pore_water_m3.len(), g.n_slots());
         let share = p.physics.rock_surface_share;
         for slot in 0..g.n_slots() {
@@ -195,9 +201,47 @@ mod tests {
                 (CellKind::Sand, _) => p.physics.porosity_sand,
                 (_, false) => share * p.physics.porosity_rock,
                 (_, true) => (1.0 - share) * p.physics.porosity_rock,
-            } * 2.34e-5;
+            } * 1.17e-5;
             assert!((v.pore_water_m3[slot] - water).abs() < 1e-15);
         }
+    }
+
+    #[test]
+    fn the_pool_holds_the_water_of_three_layers() {
+        // 4 x 3 cells: one rock cell, two sand cells, nine water cells
+        use CellKind::{Rock as R, Sand as S, Water as W};
+        let g = Grid::new(4, 3, vec![W, W, W, W, W, R, W, W, S, S, W, W]);
+        let cfg = WorldConfig { length_cells: 4, depth_m: 0.4, seed: 1 };
+        let v = Volumes::new(&cfg, &g, &Params::default_params(), 1.0);
+        // per cell 6 mm x 6 mm; 20 cm of rock layer, 12 cm in front, 8 cm behind
+        let want = 0.006 * 0.006 * (9.0 * 0.20 + 12.0 * 0.12 + 12.0 * 0.08);
+        assert!((v.pool_m3 - want).abs() < 1e-12 * want, "{} vs {want}", v.pool_m3);
+        assert!((full_pool_m3(&cfg, &g) - want).abs() < 1e-12 * want);
+    }
+
+    #[test]
+    fn rock_pores_are_as_deep_as_the_rock_layer() {
+        use CellKind::{Rock as R, Sand as S, Water as W};
+        let g = Grid::new(2, 2, vec![W, W, R, S]);
+        let cfg = WorldConfig { length_cells: 2, depth_m: 0.4, seed: 1 };
+        let p = Params::default_params();
+        let v = Volumes::new(&cfg, &g, &p, 1.0);
+        let cell = 0.006 * 0.006 * 0.20;
+        assert!((v.cell_m3 - cell).abs() < 1e-18);
+        let rock = g.slot(0, 1).unwrap();
+        let sand = g.slot(1, 1).unwrap();
+        assert!((v.crowd_m3[rock] - p.physics.porosity_rock * cell).abs() < 1e-18);
+        assert!((v.pore_water_m3[sand] - p.physics.porosity_sand * cell).abs() < 1e-18);
+    }
+
+    #[test]
+    fn gross_litres_are_unchanged() {
+        // glass to glass: 130 cm x 54 cm x 65 cm less nothing
+        assert!((WorldConfig::reference(7).gross_litres() - 454.896).abs() < 1e-6);
+        // all water: the three layers together are the whole tank
+        let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed: 1 };
+        let g = Grid::new(75, crate::config::HEIGHT_CELLS, vec![CellKind::Water; 75 * crate::config::HEIGHT_CELLS]);
+        assert!((full_pool_m3(&cfg, &g) * 1000.0 - cfg.gross_litres()).abs() < 1e-9);
     }
 
     #[test]

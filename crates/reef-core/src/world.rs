@@ -7,7 +7,7 @@
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::config::{CELL_M, ConfigError, DT_S, HEIGHT_CELLS, WorldConfig};
+use crate::config::{BACK_SHARE, CELL_M, ConfigError, DT_S, FRONT_SHARE, HEIGHT_CELLS, ROCK_SHARE, WorldConfig};
 use crate::dynamics::{Event, attach_detach_with, enforce_limits, mutate, refresh_active, spread, surface_slots};
 use crate::equipment::{
     Command, CommandError, Equipment, Feeder, WaterChanger, feed, run_devices, validate, water_change,
@@ -381,7 +381,7 @@ impl World {
 
     /// Concentrations in the open water, mol/m³.
     pub fn conc_pool(&self) -> [f64; N_FIELDS] {
-        let v = self.grid.n_water() as f64 * self.cfg.cell_m3() * self.volume_factor;
+        let v = crate::fields::full_pool_m3(&self.cfg, &self.grid) * self.volume_factor;
         self.pool.map(|a| a / v)
     }
 
@@ -580,7 +580,7 @@ impl World {
     fn build_cache(&self) -> Cache {
         let vol = self.volumes();
         let mut cache = Cache {
-            full_pool_m3: self.grid.n_water() as f64 * self.cfg.cell_m3(),
+            full_pool_m3: crate::fields::full_pool_m3(&self.cfg, &self.grid),
             pairs: self.grid.porous_pairs(),
             diffusion: pore_pairs(&self.grid, &vol, &self.params),
             contacts: surface_contacts(&self.grid, &self.flow, &vol, &self.params),
@@ -618,18 +618,27 @@ impl World {
         self.slot_light(self.grid.n_porous())
     }
 
-    /// Mean light of the open water, per band, from `self.light`.
+    /// Mean light of the open water, per band, weighted by volume: the slice's water cells
+    /// from `self.light`, and the front and back layers, which no rock shades, from
+    /// `self.light_profile` in every cell of each row.
     pub fn pool_light(&self) -> [f32; N_BANDS] {
-        let mut mean = [0.0f64; N_BANDS];
-        let n_water = self.grid.n_water().max(1) as f64;
+        let mut slice = [0.0f64; N_BANDS];
         for (cell, kind) in self.light.cell.iter().zip(self.grid.kinds_bytes()) {
             if *kind == CellKind::Water as u8 {
                 for b in 0..N_BANDS {
-                    mean[b] += cell[b] as f64;
+                    slice[b] += cell[b] as f64;
                 }
             }
         }
-        mean.map(|v| (v / n_water) as f32)
+        let mut open = [0.0f64; N_BANDS];
+        for row in &self.light_profile {
+            for b in 0..N_BANDS {
+                open[b] += row[b] as f64;
+            }
+        }
+        let beside = (FRONT_SHARE + BACK_SHARE) * self.grid.w as f64;
+        let cells = ROCK_SHARE * self.grid.n_water() as f64 + beside * self.grid.h as f64;
+        std::array::from_fn(|b| ((ROCK_SHARE * slice[b] + beside * open[b]) / cells) as f32)
     }
 
     /// What a strain's network senses in the open water, given the pool's concentrations,
@@ -1049,6 +1058,7 @@ mod tests {
     /// once a minute in one step of a minute (`INSIDE_EVERY`), not every ten seconds; the file
     /// has the same length, as the saved world's shape is unchanged.
     /// Re-pinned in stage 2 Task 2: the environment is on 6 mm cells.
+    /// Re-pinned in stage 2 Task 5: three real layers (rock and sand half as deep, more open water).
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -1056,7 +1066,7 @@ mod tests {
             w.step();
         }
         let bytes = w.to_bytes();
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_202_254, 2_004_555_841));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_202_254, 2_505_629_806));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -1079,6 +1089,7 @@ mod tests {
     /// once a minute in one step of a minute (`INSIDE_EVERY`), not every ten seconds; the file
     /// has the same length, as the saved world's shape is unchanged.
     /// Re-pinned in stage 2 Task 2: the environment is on 6 mm cells.
+    /// Re-pinned in stage 2 Task 5: three real layers (rock and sand half as deep, more open water).
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -1091,7 +1102,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = w.to_bytes();
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_202_280, 545_028_292));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_202_278, 2_969_014_373));
     }
 
     /// The small world by day, fed, after 30 steps: made once per test run, handed out as clones.
@@ -1828,6 +1839,47 @@ mod tests {
         assert!(w.reg.strains.iter().any(|s| s.pore_c.iter().sum::<f64>() > 0.0), "nothing settled");
         assert!(w.conc_pool()[Field::Tan as usize] > 0.0, "no ammonia from the food");
         assert!(w.reg.strains.iter().any(|s| s.active.iter().any(|a| *a)));
+    }
+
+    #[test]
+    fn a_new_world_is_seawater_in_every_layer() {
+        let w = new_world(3);
+        let vol = w.volumes();
+        // the open water of the front, rock and back layers is one pool of seawater
+        let all = (w.grid.w * w.grid.h) as f64;
+        let cells = ROCK_SHARE * w.grid.n_water() as f64 + (FRONT_SHARE + BACK_SHARE) * all;
+        let want = CELL_M * CELL_M * w.cfg.depth_m * cells;
+        assert!((vol.pool_m3 - want).abs() < 1e-12 * want);
+        let pool = w.conc_pool();
+        for f in [Field::Dic, Field::Alk, Field::Ca, Field::O2, Field::No3] {
+            assert!(pool[f as usize] > 0.0);
+            for slot in 0..w.grid.n_slots() {
+                let c = w.pore.f[f as usize][slot] / vol.pore_water_m3[slot];
+                assert!((c - pool[f as usize]).abs() <= 1e-12 * pool[f as usize], "{f:?} in slot {slot}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_open_waters_mean_light_weighs_the_layers() {
+        let mut w = new_world(3);
+        // the slice's water at 10, the unshadowed light of every row at 40
+        for (cell, kind) in w.light.cell.iter_mut().zip(w.grid.kinds_bytes()) {
+            *cell = if *kind == CellKind::Water as u8 { [10.0; N_BANDS] } else { [99.0; N_BANDS] };
+        }
+        w.light_profile.iter_mut().for_each(|row| *row = [40.0; N_BANDS]);
+        let all = (w.grid.w * w.grid.h) as f64;
+        let slice = ROCK_SHARE * w.grid.n_water() as f64;
+        let beside = (FRONT_SHARE + BACK_SHARE) * all;
+        let want = (10.0 * slice + 40.0 * beside) / (slice + beside);
+        for v in w.pool_light() {
+            assert!((v as f64 - want).abs() < 1e-4, "{v} vs {want}");
+        }
+        // with no rock in the way the three layers are lit alike
+        w.light.cell.iter_mut().for_each(|c| *c = [40.0; N_BANDS]);
+        let kinds = vec![CellKind::Water; w.grid.w * w.grid.h];
+        w.grid = Grid::new(w.grid.w, w.grid.h, kinds);
+        assert_eq!(w.pool_light(), [40.0; N_BANDS]);
     }
 
     #[test]

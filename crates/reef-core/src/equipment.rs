@@ -82,7 +82,7 @@ impl Equipment {
     pub fn sized_for(cfg: &WorldConfig, grid: &Grid, p: &Params) -> Equipment {
         let litres = cfg.gross_litres();
         let lamp = Lamp::default_lamp(p.equipment.surface_par);
-        let pool_m3 = grid.n_water() as f64 * cfg.cell_m3();
+        let pool_m3 = crate::fields::full_pool_m3(cfg, grid);
         Equipment {
             lamp_caps: vec![1.0; lamp.channels.len()],
             lamp,

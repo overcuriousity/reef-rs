@@ -424,6 +424,25 @@ mod tests {
         v3::World::split_from(w).to_v2()
     }
 
+    /// What an old tank held and ever held by its own books (as `World::inventory` counts it).
+    fn books(
+        pool: &[f64; crate::fields::N_FIELDS],
+        pore: &crate::fields::PoreFields,
+        reg: &crate::strain::Registry,
+        ledger: &crate::inventory::Ledger,
+    ) -> crate::inventory::Elements {
+        let mut e = crate::inventory::amounts_elements(pool);
+        for f in crate::fields::Field::ALL {
+            e.add(crate::inventory::field_elements(f).scaled(pore.f[f as usize].iter().sum()));
+        }
+        let biomass: f64 = reg.strains.iter().map(|s| s.pool_c + s.pore_c.iter().sum::<f64>()).sum();
+        e.add(crate::inventory::biomass_elements().scaled(biomass));
+        e.add(ledger.exported);
+        e.add(ledger.imported.scaled(-1.0));
+        e.o += ledger.water_o;
+        e
+    }
+
     /// Every element of `b` equals that of `a` to 1e-12 relative.
     fn same_inventory(a: crate::inventory::Elements, b: crate::inventory::Elements) {
         for (name, x, y) in
@@ -477,22 +496,26 @@ mod tests {
         assert_eq!(from, 3);
         assert_eq!(back.cfg, w.cfg);
         assert_eq!(back.grid, w.grid, "uniform blocks of four merge back into the cell they were split from");
-        same_inventory(w.inventory(), back.inventory());
+        same_inventory(books(&old.pool, &old.pore, &old.reg, &old.ledger), back.inventory());
         assert_eq!(back.reg.strains.len(), w.reg.strains.len());
         // quarters add up exactly: every slot holds what it held
         for f in 0..crate::fields::N_FIELDS {
             assert_eq!(back.pore.f[f], w.pore.f[f], "pore field {f}");
         }
+        let close = |a: f64, b: f64| (a - b).abs() <= 1e-12 * b.abs();
         for (b, s) in back.reg.strains.iter().zip(&w.reg.strains) {
             assert_eq!(b.pore_c, s.pore_c, "strain {}", s.id);
             assert_eq!(b.active, s.active, "strain {}", s.id);
-            assert_eq!(b.pool_c, s.pool_c);
+            assert!(close(b.pool_c, s.pool_c));
         }
-        assert_eq!(back.pool, w.pool);
+        // the open water: the same concentrations in the new volume
+        for f in 0..crate::fields::N_FIELDS {
+            assert!(close(back.pool[f], w.pool[f]), "pool field {f}: {} vs {}", back.pool[f], w.pool[f]);
+        }
         assert_eq!(back.flow.speed, w.flow.speed, "the flow is computed anew for the merged grid");
         assert_eq!(back.equip, w.equip);
         assert!(notes[0].starts_with("cells of 3 mm merged into cells of 6 mm"), "{notes:?}");
-        assert!(notes[1].contains("1.0000 times the open water"), "{notes:?}");
+        assert!(notes[1].starts_with("the tank's depth is now divided"), "{notes:?}");
         // the upgraded world runs on and keeps its books
         let mut back = back;
         let start = back.inventory();
@@ -501,6 +524,52 @@ mod tests {
         }
         back.check_finite().unwrap();
         assert!(back.drift_since(start) < 1e-12);
+    }
+
+    /// Dividing the depth: half of what rock and sand held leaves through the ledger, the
+    /// open water grows at its own concentrations through the ledger, nothing is lost unbooked.
+    #[test]
+    fn the_upgrade_takes_out_half_the_rock_through_the_ledger() {
+        use crate::config::{FINE_M, ROCK_SHARE};
+        let w = lived_in(4);
+        let old = v3::World::split_from(&w);
+        // what the old tank held and ever held, by its own books
+        let before = books(&old.pool, &old.pore, &old.reg, &old.ledger);
+        let old_pool_m3 = old.grid.n_water() as f64 * FINE_M * FINE_M * old.cfg.depth_m * old.volume_factor;
+        let conc_before = old.pool.map(|a| a / old_pool_m3);
+        let rock_before: Vec<f64> = old.reg.strains.iter().map(|s| s.pore_c.iter().sum()).collect();
+        let ledger_before = old.ledger;
+        let (back, _, _) = upgraded_v3(&old, "upgrade-v3-layers").unwrap();
+        // the inventory counts what left and what came in: it is what it was
+        same_inventory(before, back.inventory());
+        let (ex, im) = (back.ledger.exported, back.ledger.imported);
+        let (ex0, im0) = (ledger_before.exported, ledger_before.imported);
+        // and what is in the tank now is less by what left, more by what came in
+        let held =
+            |pool: &[f64; crate::fields::N_FIELDS], pore: &crate::fields::PoreFields, reg: &crate::strain::Registry| {
+                books(pool, pore, reg, &crate::inventory::Ledger::default())
+            };
+        let (was, now) = (held(&old.pool, &old.pore, &old.reg), held(&back.pool, &back.pore, &back.reg));
+        let want = was.c - (ex.c - ex0.c) + (im.c - im0.c);
+        assert!((now.c - want).abs() <= 1e-12 * was.c, "carbon held: {} vs {want}", now.c);
+        assert_eq!(back.ledger.water_o, ledger_before.water_o);
+        assert!(ex.c > ex0.c && im.c > im0.c, "both ways are booked");
+        // the open water keeps its concentrations
+        let conc_after = back.conc_pool();
+        for f in 0..crate::fields::N_FIELDS {
+            assert!(
+                (conc_after[f] - conc_before[f]).abs() <= 1e-12 * conc_before[f].abs(),
+                "field {f}: {} vs {}",
+                conc_after[f],
+                conc_before[f]
+            );
+        }
+        assert!(back.volumes().pool_m3 > old_pool_m3, "the front and back layers are all water");
+        // every strain keeps the rock layer's share of its films
+        for (s, was) in back.reg.strains.iter().zip(&rock_before) {
+            let now: f64 = s.pore_c.iter().sum();
+            assert!((now - was * ROCK_SHARE).abs() <= 1e-12 * was, "strain {}: {now} vs {was}", s.id);
+        }
     }
 
     /// A marked amount of silicate and of one strain in one 3 mm cell is found whole in the slot
@@ -550,10 +619,11 @@ mod tests {
         assert_eq!(g.kind(ex, ey + 1), CellKind::Sand);
         let own = g.slot(ex, top / 2 + 1).unwrap();
         let si = &back.pore.f[Field::Si as usize];
-        assert_eq!(si[below], 8.0, "surface and inside of the lost spur, in the nearest sand");
-        assert_eq!(si[own], 7.0, "sand stays in its own cell");
-        assert_eq!(si.iter().sum::<f64>(), 15.0);
-        assert_eq!(back.reg.strains[1].pore_c[below], 2.0);
+        // half of each amount: the rock layer is half the depth the old cells had
+        assert_eq!(si[below], 4.0, "surface and inside of the lost spur, in the nearest sand");
+        assert_eq!(si[own], 3.5, "sand stays in its own cell");
+        assert_eq!(si.iter().sum::<f64>(), 7.5);
+        assert_eq!(back.reg.strains[1].pore_c[below], 1.0);
         assert_eq!(back.best_slot()[0], Some(below), "a best growth follows its slot's matter");
     }
 
@@ -597,9 +667,10 @@ mod tests {
         assert_eq!(back.cfg.length_cells, 76, "151 cells of 3 mm become 76 of 6 mm");
         assert_eq!(back.grid.w, 76);
         let si_after: f64 = back.pore.f[Field::Si as usize].iter().sum();
-        assert!((si_after - si_before).abs() <= 1e-12 * si_before, "{si_after} vs {si_before}");
+        let kept = si_before * crate::config::ROCK_SHARE;
+        assert!((si_after - kept).abs() <= 1e-12 * kept, "{si_after} vs {kept}");
         let last = back.grid.slot(75, back.grid.h - 1).unwrap();
-        assert!(back.pore.f[Field::Si as usize][last] >= 11.0, "the added column's matter is in the last column");
+        assert!(back.pore.f[Field::Si as usize][last] >= 5.5, "the added column's matter is in the last column");
         assert!(notes.iter().any(|n| n.contains("an odd number")), "{notes:?}");
     }
 
@@ -663,7 +734,7 @@ mod tests {
         let g = &back.grid;
         assert_eq!(*g, w.grid);
         assert!(g.n_inside() > 100);
-        same_inventory(w.inventory(), back.inventory());
+        same_inventory(books(&old.pool, &old.pore, &old.reg, &old.ledger), back.inventory());
         assert_eq!(back.params, Params::default_params());
         assert_eq!(back.light_profile, vec![[0.0; crate::light::N_BANDS]; g.h], "saved in the dark");
         let vol = back.volumes();
@@ -709,8 +780,9 @@ mod tests {
     fn an_upgraded_dead_tank_loads() {
         let mut w = small_world(5);
         w.reg.strains.clear();
-        let (mut back, _, _) = upgraded_v3(&v3::World::split_from(&w), "upgrade-dead").unwrap();
-        same_inventory(w.inventory(), back.inventory());
+        let old = v3::World::split_from(&w);
+        let (mut back, _, _) = upgraded_v3(&old, "upgrade-dead").unwrap();
+        same_inventory(books(&old.pool, &old.pore, &old.reg, &old.ledger), back.inventory());
         assert!(back.reg.strains.is_empty());
         let start = back.inventory();
         for _ in 0..20 {
@@ -729,7 +801,7 @@ mod tests {
         let (back, _) = upgraded(&old, "upgrade-no-rock").unwrap();
         assert_eq!(back.grid.n_inside(), 0);
         assert_eq!(back.grid.n_slots(), back.grid.n_porous());
-        same_inventory(w.inventory(), back.inventory());
+        same_inventory(books(&old.pool, &old.pore, &old.reg, &old.ledger), back.inventory());
         // strains only in sand
         let mut old = as_v2(&w);
         let fine = v3::World::split_from(&w).grid;
@@ -742,7 +814,7 @@ mod tests {
         }
         let (back, _) = upgraded(&old, "upgrade-sand-strains").unwrap();
         assert!(back.reg.strains.iter().all(|s| s.pore_c[w.grid.n_porous()..].iter().all(|c| *c == 0.0)));
-        same_inventory(w.inventory(), back.inventory());
+        same_inventory(books(&old.pool, &old.pore, &old.reg, &old.ledger), back.inventory());
     }
 
     #[test]

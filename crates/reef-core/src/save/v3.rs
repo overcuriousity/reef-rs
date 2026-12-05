@@ -7,13 +7,13 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{CELL_M, FINE, FINE_M, HEIGHT_CELLS, HEIGHT_FINE, WorldConfig};
+use crate::config::{BACK_SHARE, FINE, FINE_M, FRONT_SHARE, HEIGHT_CELLS, HEIGHT_FINE, ROCK_SHARE, WorldConfig};
 use crate::dynamics::{Event, refresh_active};
 use crate::equipment::Equipment;
-use crate::fields::{Field, N_FIELDS, PoreFields};
+use crate::fields::{Field, N_FIELDS, PoreFields, full_pool_m3};
 use crate::flow::{Flow, compute_flow, default_pumps};
 use crate::grid::{CellKind, Grid};
-use crate::inventory::Ledger;
+use crate::inventory::{Elements, Ledger, biomass_elements, field_elements};
 use crate::layout::merge_fine;
 use crate::light::{LightField, N_BANDS, TankClock, compute_light, row_profile};
 use crate::net::BLOCK;
@@ -94,7 +94,13 @@ impl World {
     ///    parameters and the equipment's settings are kept. Pumps at their default places move
     ///    to the new default places, others to the cell they lie in. A best growth recorded in
     ///    a slot follows that slot's matter.
-    /// 4. The flow is computed anew. The light and its profile are computed from the lamp at the
+    /// 4. The tank's depth is divided into three layers (`config::ROCK_SHARE` and the others):
+    ///    rock and sand are now only as deep as the rock layer, so every amount in them (pore
+    ///    water, particles, strains) is multiplied by `ROCK_SHARE` and the rest is booked as
+    ///    exported. The open water is larger; its amounts, the strains' free cells among
+    ///    them, are scaled to keep the concentrations the saved tank had in its own open
+    ///    water, and the difference is booked as imported. Concentrations stay everywhere.
+    /// 5. The flow is computed anew. The light and its profile are computed from the lamp at the
     ///    last light step and the open water as saved (all zero if the saved light is).
     pub(crate) fn upgrade(self) -> Result<(crate::world::World, Vec<String>), String> {
         let old = &self.grid;
@@ -136,11 +142,56 @@ impl World {
             }
             out
         };
-        let pore = PoreFields { f: std::array::from_fn(|f| merged(&self.pore.f[f])) };
+        let mut pore = PoreFields { f: std::array::from_fn(|f| merged(&self.pore.f[f])) };
         let mut reg = self.reg;
         for strain in &mut reg.strains {
             strain.pore_c = merged(&strain.pore_c);
             strain.active = vec![false; n.div_ceil(BLOCK)];
+        }
+        let cfg = WorldConfig { length_cells: grid.w, ..self.cfg };
+
+        // the layers: rock and sand keep `ROCK_SHARE` of what they held
+        let mut ledger = self.ledger;
+        let mut taken = Elements::default();
+        for f in Field::ALL {
+            let mut out = 0.0;
+            for amount in &mut pore.f[f as usize] {
+                let kept = *amount * ROCK_SHARE;
+                out += *amount - kept;
+                *amount = kept;
+            }
+            taken.add(field_elements(f).scaled(out));
+        }
+        for strain in &mut reg.strains {
+            let mut out = 0.0;
+            for amount in &mut strain.pore_c {
+                let kept = *amount * ROCK_SHARE;
+                out += *amount - kept;
+                *amount = kept;
+            }
+            taken.add(biomass_elements().scaled(out));
+        }
+        ledger.exported.add(taken);
+        // the open water keeps its concentrations in its new volume
+        let pool_before = old.n_water() as f64 * FINE_M * FINE_M * cfg.depth_m;
+        let pool_after = full_pool_m3(&cfg, &grid);
+        let gain = pool_after / pool_before;
+        let mut pool = self.pool;
+        let mut added = Elements::default();
+        for f in Field::ALL {
+            let now = pool[f as usize] * gain;
+            added.add(field_elements(f).scaled(now - pool[f as usize]));
+            pool[f as usize] = now;
+        }
+        for strain in &mut reg.strains {
+            let now = strain.pool_c * gain;
+            added.add(biomass_elements().scaled(now - strain.pool_c));
+            strain.pool_c = now;
+        }
+        if gain >= 1.0 {
+            ledger.imported.add(added);
+        } else {
+            ledger.exported.add(added.scaled(-1.0));
         }
         refresh_active(&mut reg);
         let best_slot = self.best_slot.iter().map(|slot| slot.map(|s| target[s])).collect();
@@ -156,18 +207,15 @@ impl World {
         }
         let params = self.params;
         let flow = compute_flow(&grid, &equip.pumps, params.physics.return_flow, params.physics.mean_flow);
-        let cfg = WorldConfig { length_cells: grid.w, ..self.cfg };
 
-        let water_before = old.n_water() as f64 * FINE_M * FINE_M;
-        let water_after = grid.n_water() as f64 * CELL_M * CELL_M;
         let dark = self.light.cell.iter().flatten().all(|v| *v == 0.0);
         let (light, light_profile) = if dark {
             (LightField { cell: vec![[0.0; N_BANDS]; grid.w * grid.h] }, vec![[0.0; N_BANDS]; grid.h])
         } else {
             let light_step = self.step.saturating_sub(1) / LIGHT_EVERY * LIGHT_EVERY;
             let top = equip.lamp_output(self.clock.second_of_day(light_step));
-            let pool_m3 = water_after * cfg.depth_m * self.volume_factor;
-            let conc = self.pool.map(|a| a / pool_m3);
+            let pool_m3 = pool_after * self.volume_factor;
+            let conc = pool.map(|a| a / pool_m3);
             (compute_light(&grid, &top, &conc, &params), row_profile(grid.h, &top, &conc, &params))
         };
 
@@ -182,8 +230,13 @@ impl World {
             count(&grid, CellKind::Sand)
         )];
         notes.push(format!(
-            "the merged shapes hold {:.4} times the open water; amounts were kept, so concentrations changed by the inverse",
-            water_after / water_before
+            "the tank's depth is now divided into front water ({:.0}%), rock ({:.0}%) and back water ({:.0}%): \
+             rock and sand hold {} of what they held; the water gained {:.1} litres at its own concentrations",
+            FRONT_SHARE * 100.0,
+            ROCK_SHARE * 100.0,
+            BACK_SHARE * 100.0,
+            ROCK_SHARE,
+            (pool_after - pool_before) * self.volume_factor * 1000.0
         ));
         if odd {
             notes.push(format!(
@@ -197,13 +250,13 @@ impl World {
             clock: self.clock,
             grid,
             flow,
-            pool: self.pool,
+            pool,
             pore,
             temp_c: self.temp_c,
             volume_factor: self.volume_factor,
             reg,
             equip,
-            ledger: self.ledger,
+            ledger,
             light,
             light_profile,
             params,
@@ -216,9 +269,13 @@ impl World {
         Ok((world, notes))
     }
 
-    /// A world of today as a format 3 tank that merges back into it exactly: every 6 mm cell
-    /// split into four 3 mm cells of its kind, each slot's amounts in equal quarters. The flow
-    /// is left at rest (the upgrade computes it anew). Tests write format 3 files with it.
+    /// A world of today as a format 3 tank that upgrades back into it: every 6 mm cell split
+    /// into four 3 mm cells of its kind as deep as the whole tank, so each quarter holds
+    /// `1 / ROCK_SHARE` times a quarter of the slot's amounts; the open water's amounts at the
+    /// same concentrations in the old tank's open water. Rock and sand come back exactly, the
+    /// open water to rounding; the ledger is copied, so the upgrade's bookings come on top.
+    /// The flow is left at rest (the upgrade computes it anew). Tests write format 3 files
+    /// with it.
     #[cfg(test)]
     pub(crate) fn split_from(w: &crate::world::World) -> World {
         let g = &w.grid;
@@ -233,9 +290,13 @@ impl World {
                 if fine.is_inside(slot) { g.inside_of(s).expect("a rock cell") } else { s }
             })
             .collect();
-        let quarter = |amounts: &[f64]| whole.iter().map(|&s| amounts[s] / (FINE * FINE) as f64).collect::<Vec<f64>>();
+        let quarter = |amounts: &[f64]| {
+            whole.iter().map(|&s| amounts[s] / ROCK_SHARE / (FINE * FINE) as f64).collect::<Vec<f64>>()
+        };
+        let shrink = fine.n_water() as f64 * FINE_M * FINE_M * w.cfg.depth_m / full_pool_m3(&w.cfg, g);
         let mut reg = w.reg.clone();
         for strain in &mut reg.strains {
+            strain.pool_c *= shrink;
             strain.pore_c = quarter(&strain.pore_c);
             strain.active = vec![false; fine.n_slots().div_ceil(BLOCK)];
         }
@@ -249,7 +310,7 @@ impl World {
             step: w.step,
             clock: w.clock.clone(),
             flow: Flow { speed: vec![0.0; fine_w * HEIGHT_FINE] },
-            pool: w.pool,
+            pool: w.pool.map(|a| a * shrink),
             pore: PoreFields { f: std::array::from_fn(|f| quarter(&w.pore.f[f])) },
             temp_c: w.temp_c,
             volume_factor: w.volume_factor,

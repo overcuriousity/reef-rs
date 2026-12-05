@@ -252,7 +252,7 @@ mod tests {
     }
 
     fn add_ammonia(w: &mut World, mol_m3: f64) {
-        let volume = w.grid.n_water() as f64 * w.cfg.cell_m3() * w.volume_factor;
+        let volume = w.volumes().pool_m3;
         w.pool[Field::Tan as usize] += mol_m3 * volume;
     }
 
@@ -451,6 +451,7 @@ mod tests {
         let text = table(&v);
         assert!(text.contains("file format 3 upgraded to 4"), "{text}");
         assert!(text.contains("cells of 3 mm merged into cells of 6 mm"), "{text}");
+        assert!(text.contains("the tank's depth is now divided"), "{text}");
         assert!(!text.to_lowercase().contains("rock surfaces start clean"), "{text}");
         let b = load(&dir.join("b.reef")).unwrap();
         assert_eq!((b.grid.w, b.grid.h), (216, 90), "the reference tank on cells of 6 mm");

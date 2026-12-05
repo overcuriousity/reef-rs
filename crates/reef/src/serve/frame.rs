@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use reef_core::carbonate::solve;
-use reef_core::config::{DT_S, STEPS_PER_DAY};
+use reef_core::config::{DT_S, Layer, STEPS_PER_DAY};
 use reef_core::fields::Field;
 use reef_core::light::{N_BANDS, band_centre_nm};
 use reef_core::strain::{Pigment, pigment_absorption};
@@ -253,7 +253,7 @@ fn readings(world: &World) -> Readings {
 /// strains there, with `A` the slot's face area.
 fn films(world: &World) -> Vec<u8> {
     let n = world.grid.n_porous();
-    let area = world.cfg.face_m2();
+    let area = world.cfg.face_m2_of(Layer::Rock);
     let mut depth = vec![[0.0f64; N_BANDS]; n];
     for s in world.reg.strains.iter().filter(|s| s.pigment != Pigment::None) {
         let a = pigment_absorption(s.pigment, &world.params);
@@ -516,7 +516,7 @@ mod tests {
         let low = (0..N_BANDS).min_by(|x, y| a[*x].total_cmp(&a[*y])).unwrap();
         // dense enough to stop most of the peak band
         let slot = 7;
-        w.reg.strains[i].pore_c[slot] = 3.0 * w.cfg.face_m2() / a[peak] as f64;
+        w.reg.strains[i].pore_c[slot] = 3.0 * w.cfg.face_m2_of(Layer::Rock) / a[peak] as f64;
         let f = Frame::of(&w, None, Mode::Live, Vec::new());
         let films = f.films.as_ref().unwrap();
         let px = &films[slot * N_BANDS..(slot + 1) * N_BANDS];

@@ -431,3 +431,26 @@ They are not simulation parameters; changes to them are listed here all the same
   rock texture stay per art pixel. The lens stays 72 mm across: `LENS_CELLS` 24 → 12. The
   films and light pictures now hold one value per 6 mm cell, so they are coarser on the
   screen than before. No simulation outcome is involved.
+- 2026-12-05: stage 2 Task 5, rule change (owner's decision A2): the tank's depth is three real
+  layers of fixed shares, no setting: front water 30% (`FRONT_SHARE`), the rock layer 50%
+  (`ROCK_SHARE`), back water 20% (`BACK_SHARE`). Until now rock and sand were as deep as the
+  whole tank.
+  - Rock and sand cells, their pore water, faces and films stand for a column as deep as the
+    rock layer only. A tank holds half the rock and sand it held.
+  - The open water is the slice's water cells at the rock layer's depth plus every cell of the
+    front and back layers. The reference tank (seed 7) had its open water in the slice's water
+    cells over the full depth; it now holds more open water for the same glass. The exact
+    figures are printed by `reef info` (new line: the layers and the litres of open water).
+  - The open water's mean light weighs the three layers by volume; the front and back layers
+    take the unshadowed light of each row.
+  - Unchanged: the tank's gross litres, the gas exchange surface, the lamp, the equipment's
+    sizing by gross litres. The doser's daily limit follows the open water and so grows.
+  - A saved tank is carried over by `reef migrate`: every amount in rock and sand is halved and
+    the other half booked as exported; the open water's amounts (free cells of the strains
+    included) are scaled to keep the saved concentrations in the larger volume and the
+    difference booked as imported. This replaces Task 3's rule that the open water kept its
+    amounts.
+  - What this does to results: the ratio of rock surface to water is about half of what the
+    run-in values (`live_rock.*`, nitrifier `vmax`, mortality) were fitted on. They are not
+    changed here; the run-in gate and the dose test are rerun once in Task 9 and the values
+    are revisited there if the gate fails.

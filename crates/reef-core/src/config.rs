@@ -24,12 +24,27 @@ const MAX_LENGTH_CELLS: usize = 417;
 const MIN_DEPTH_M: f64 = 0.30;
 const MAX_DEPTH_M: f64 = 0.70;
 
+/// The tank's depth, from the front glass to the back glass, is divided into three layers of
+/// fixed shares: open water in front (with its own sand bed), the layer the rock stands in,
+/// and open water behind. The simulated slice is the rock layer.
+pub const FRONT_SHARE: f64 = 0.30;
+pub const ROCK_SHARE: f64 = 0.50;
+pub const BACK_SHARE: f64 = 0.20;
+
+/// A layer that holds cells of its own. The back layer is open water only and has none.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Layer {
+    Rock = 0,
+    Front = 1,
+}
+
 /// Chosen when a world is created; never changes afterwards.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WorldConfig {
     /// Tank length in environment cells of 6 mm.
     pub length_cells: usize,
-    /// Distance from front glass to back glass. Each cell stands for a column of this depth.
+    /// Distance from front glass to back glass. A cell of a layer stands for a column as deep
+    /// as its layer (`layer_depth_m`).
     pub depth_m: f64,
     pub seed: u64,
 }
@@ -74,18 +89,32 @@ impl WorldConfig {
         Ok(())
     }
 
-    /// Volume one cell stands for.
-    pub fn cell_m3(&self) -> f64 {
+    /// How deep a layer is, front to back.
+    pub fn layer_depth_m(&self, layer: Layer) -> f64 {
+        self.depth_m
+            * match layer {
+                Layer::Rock => ROCK_SHARE,
+                Layer::Front => FRONT_SHARE,
+            }
+    }
+
+    /// Volume one cell of a layer stands for.
+    pub fn cell_m3_of(&self, layer: Layer) -> f64 {
+        CELL_M * CELL_M * self.layer_depth_m(layer)
+    }
+
+    /// Area of one cell face of a layer, seen from a neighbouring cell.
+    pub fn face_m2_of(&self, layer: Layer) -> f64 {
+        CELL_M * self.layer_depth_m(layer)
+    }
+
+    /// Volume of a column of one cell through the whole depth of the tank.
+    pub fn column_m3(&self) -> f64 {
         CELL_M * CELL_M * self.depth_m
     }
 
-    /// Area of one cell face, seen from a neighbouring cell.
-    pub fn face_m2(&self) -> f64 {
-        CELL_M * self.depth_m
-    }
-
     pub fn gross_litres(&self) -> f64 {
-        (self.length_cells * HEIGHT_CELLS) as f64 * self.cell_m3() * 1000.0
+        (self.length_cells * HEIGHT_CELLS) as f64 * self.column_m3() * 1000.0
     }
 }
 
@@ -97,6 +126,16 @@ mod tests {
     fn reference_volume() {
         let c = WorldConfig::reference(1);
         assert!((c.gross_litres() - 454.896).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_layers_fill_the_depth() {
+        assert_eq!(FRONT_SHARE + ROCK_SHARE + BACK_SHARE, 1.0);
+        let c = WorldConfig::reference(1);
+        let back = c.depth_m * BACK_SHARE;
+        assert!((c.layer_depth_m(Layer::Front) + c.layer_depth_m(Layer::Rock) + back - c.depth_m).abs() < 1e-15);
+        assert!((c.cell_m3_of(Layer::Rock) - 0.006 * 0.006 * 0.325).abs() < 1e-18);
+        assert!((c.face_m2_of(Layer::Front) - 0.006 * 0.195).abs() < 1e-18);
     }
 
     #[test]

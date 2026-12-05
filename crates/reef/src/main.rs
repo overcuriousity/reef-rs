@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use clap::{Parser, Subcommand};
-use reef_core::config::{CELL_M, HEIGHT_CELLS, STEPS_PER_DAY};
+use reef_core::config::{BACK_SHARE, CELL_M, FRONT_SHARE, HEIGHT_CELLS, ROCK_SHARE, STEPS_PER_DAY};
 use reef_core::fields::Field;
 use reef_core::strain::{Ability, N_ABILITIES};
 use reef_core::{LogWriter, Params, World, WorldConfig, generate_layout, load, save, write_layout_png};
@@ -404,6 +404,13 @@ fn info(file: &Path) -> Result<(), String> {
         cfg.seed,
         world.grid.n_porous(),
         world.grid.n_slots()
+    );
+    println!(
+        "          front water {:.1} cm, rock layer {:.1} cm, back water {:.1} cm; {:.1} L of open water",
+        cfg.depth_m * FRONT_SHARE * 100.0,
+        cfg.depth_m * ROCK_SHARE * 100.0,
+        cfg.depth_m * BACK_SHARE * 100.0,
+        world.volumes().pool_m3 * 1000.0
     );
     println!("time      step {}, tank day {:.2}", world.step, world.step as f64 / STEPS_PER_DAY as f64);
     let c = world.conc_pool();
