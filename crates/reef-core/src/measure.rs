@@ -32,7 +32,8 @@ fn event_step(e: &Event) -> u64 {
         Event::Born { step, .. }
         | Event::Extinct { step, .. }
         | Event::Culled { step, .. }
-        | Event::Command { step, .. } => *step,
+        | Event::Command { step, .. }
+        | Event::FlowRefreshed { step } => *step,
     }
 }
 

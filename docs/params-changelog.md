@@ -622,3 +622,19 @@ They are not simulation parameters; changes to them are listed here all the same
   - The open water's mean light counts open water cells only.
   - What this does to results: nothing while no coral exists (the pinned step tests keep
     their constants).
+- 2026-12-05: stage 2 Task 12, new rules, no new parameter: the current and the exchange
+  follow the corals' shapes.
+  - An environment cell of water counts as filled when corals take at least 2 of its 4 fine
+    cells. A filled cell is no water to flow through, to exchange with, to settle from or to
+    land from: rock and sand beside it lose that face (a rock surface keeps its exchange with
+    the water in front of and behind it), sand under it is no longer flushed, and nothing
+    lands on what lies under it. One fine cell of coral in a cell changes none of this.
+  - When a coral's shape changes, the water stands still at once in cells of the slice that
+    became filled; the current of the whole slice is computed anew on the last step of that
+    tank day (once, and only after a change; the log gets `FlowRefreshed`). The front layer
+    has no flow field: its water takes the slice's row means, and stands still in its own
+    filled cells.
+  - Measured once: `compute_flow` for the reference tank (216 x 90 cells) takes 1.2 s, so
+    the solver is not warm-started from the previous flow (the plan's limit for that was 2 s).
+  - What this does to results: nothing while no coral exists (the pinned step tests keep
+    their constants).

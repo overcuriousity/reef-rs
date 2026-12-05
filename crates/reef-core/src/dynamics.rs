@@ -23,6 +23,8 @@ pub enum Event {
     Culled { id: u32, step: u64 },
     /// A key holder's command took effect.
     Command { step: u64, text: String },
+    /// The current was computed anew around corals whose shape had changed.
+    FlowRefreshed { step: u64 },
 }
 
 const DAY_S: f64 = 86400.0;
@@ -47,10 +49,16 @@ pub fn attach_detach(
 /// (`rock_sigma · cell_m3 / face_m2`), and every sand slot that touches water, with its water
 /// faces. Rock insides are never listed.
 pub fn surface_slots(grid: &Grid, vol: &Volumes, p: &Params) -> Vec<(usize, f64)> {
+    surface_slots_open(grid, &[], vol, p)
+}
+
+/// `surface_slots` around corals: only faces to open water count (`Grid::is_open`; `filled`
+/// marks the water cells corals fill, an empty slice none).
+pub fn surface_slots_open(grid: &Grid, filled: &[bool], vol: &Volumes, p: &Params) -> Vec<(usize, f64)> {
     let front = p.physics.rock_sigma * vol.cell_m3 / vol.face_m2;
     (0..grid.n_porous())
         .filter_map(|slot| {
-            let faces = grid.water_faces(slot) as f64;
+            let faces = grid.water_faces_open(slot, filled) as f64;
             if grid.inside_of(slot).is_some() {
                 Some((slot, faces + front))
             } else {

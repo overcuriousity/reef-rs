@@ -28,6 +28,12 @@ fn is_sand(grid: &Grid, slot: usize) -> bool {
 /// First the pairs of neighbouring porous cells, in `Grid::porous_pairs` order, then one pair
 /// (surface, inside) per rock cell, in `Grid::inside_pairs` order.
 pub fn pore_pairs(grid: &Grid, vol: &Volumes, p: &Params) -> Vec<(u32, u32, f64)> {
+    pore_pairs_open(grid, &[], vol, p)
+}
+
+/// `pore_pairs` around corals: sand is flushed only where it touches open water
+/// (`Grid::is_open`; `filled` marks the water cells corals fill, an empty slice none).
+pub fn pore_pairs_open(grid: &Grid, filled: &[bool], vol: &Volumes, p: &Params) -> Vec<(u32, u32, f64)> {
     let ph = &p.physics;
     let porosity = |sand: bool| if sand { ph.porosity_sand } else { ph.porosity_rock };
     let mut pairs: Vec<(u32, u32, f64)> = grid
@@ -40,7 +46,8 @@ pub fn pore_pairs(grid: &Grid, vol: &Volumes, p: &Params) -> Vec<(u32, u32, f64)
             // sand only near the bed surface; between rock and sand the slower of the two decides
             let (flush, share) = match (sand_a, sand_b) {
                 (true, true) => {
-                    let wet = grid.water_faces(a as usize) > 0 || grid.water_faces(b as usize) > 0;
+                    let faces = |slot: u32| grid.water_faces_open(slot as usize, filled);
+                    let wet = faces(a) > 0 || faces(b) > 0;
                     (if wet { ph.flush_sand } else { 1.0 }, 1.0)
                 }
                 (false, false) => (ph.flush_rock, ph.rock_surface_share),
@@ -109,15 +116,22 @@ pub fn diffuse_pores(grid: &Grid, vol: &Volumes, p: &Params, pore: &mut PoreFiel
 /// cell) through the boundary layer `bl_front`, so a rock cell with no water neighbour still
 /// has a contact. Insides have none.
 pub fn surface_contacts(grid: &Grid, flow: &Flow, vol: &Volumes, p: &Params) -> Vec<(u32, f64)> {
+    surface_contacts_open(grid, &[], flow, vol, p)
+}
+
+/// `surface_contacts` around corals: only faces to open water count (`Grid::is_open`;
+/// `filled` marks the water cells corals fill, an empty slice none), so rock or sand beside
+/// a coral exchanges less.
+pub fn surface_contacts_open(grid: &Grid, filled: &[bool], flow: &Flow, vol: &Volumes, p: &Params) -> Vec<(u32, f64)> {
     let ph = &p.physics;
     let front = ph.d_solute / ph.bl_front * ph.rock_sigma * vol.cell_m3 * DT_S;
     let mut contacts = Vec::new();
     for slot in 0..grid.n_porous() {
-        let faces = grid.water_faces(slot);
+        let faces = grid.water_faces_open(slot, filled);
         let sand = is_sand(grid, slot);
         let mut per_step = if sand { 0.0 } else { front };
         if faces > 0 {
-            let exposure = flow.exposure(grid, slot);
+            let exposure = flow.exposure_open(grid, slot, filled);
             let delta = if exposure > 0.0 {
                 (ph.bl_delta0 * (0.1 / exposure).sqrt()).clamp(ph.bl_min, ph.bl_max)
             } else {
@@ -168,12 +182,18 @@ pub fn exchange_surface(
 /// The upward-facing porous cells, each with the volume of water (m³) it clears of particles
 /// per step. Particles settle faster where the water is still.
 pub fn landing_sites(grid: &Grid, flow: &Flow, vol: &Volumes, p: &Params) -> Vec<(u32, f64)> {
+    landing_sites_open(grid, &[], flow, vol, p)
+}
+
+/// `landing_sites` around corals: particles land only where the cell above is open water
+/// (`Grid::is_open`; `filled` marks the water cells corals fill, an empty slice none).
+pub fn landing_sites_open(grid: &Grid, filled: &[bool], flow: &Flow, vol: &Volumes, p: &Params) -> Vec<(u32, f64)> {
     let mut sites = Vec::new();
     for slot in 0..grid.n_porous() {
-        if !grid.open_above(slot) {
+        if !grid.open_above_open(slot, filled) {
             continue;
         }
-        let u = flow.exposure(grid, slot);
+        let u = flow.exposure_open(grid, slot, filled);
         sites.push((slot as u32, p.organic.v_settle / (1.0 + u / p.organic.u_settle) * vol.face_m2 * DT_S));
     }
     sites

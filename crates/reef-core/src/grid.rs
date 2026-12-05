@@ -206,22 +206,39 @@ impl Grid {
         pairs
     }
 
+    /// Whether cell (x, y) is open water: water that no coral fills. `filled` marks, per
+    /// cell, the water cells that corals fill (`coral::Occupancy::filled`); an empty slice
+    /// means none. The grid itself knows no corals.
+    pub fn is_open(&self, x: usize, y: usize, filled: &[bool]) -> bool {
+        self.kind(x, y) == CellKind::Water && !filled.get(y * self.w + x).copied().unwrap_or(false)
+    }
+
     /// How many of the slot's four neighbours are water; 0 for an inside.
     pub fn water_faces(&self, slot: usize) -> u8 {
+        self.water_faces_open(slot, &[])
+    }
+
+    /// How many of the slot's four neighbours are open water (`is_open`); 0 for an inside.
+    pub fn water_faces_open(&self, slot: usize, filled: &[bool]) -> u8 {
         if self.is_inside(slot) {
             return 0;
         }
         let (x, y) = self.slot_xy(slot);
-        self.neighbours(x, y).filter(|&(nx, ny)| self.kind(nx, ny) == CellKind::Water).count() as u8
+        self.neighbours(x, y).filter(|&(nx, ny)| self.is_open(nx, ny, filled)).count() as u8
     }
 
     /// Whether the cell directly above the slot is water; false for an inside.
     pub fn open_above(&self, slot: usize) -> bool {
+        self.open_above_open(slot, &[])
+    }
+
+    /// Whether the cell directly above the slot is open water (`is_open`); false for an inside.
+    pub fn open_above_open(&self, slot: usize, filled: &[bool]) -> bool {
         if self.is_inside(slot) {
             return false;
         }
         let (x, y) = self.slot_xy(slot);
-        y > 0 && self.kind(x, y - 1) == CellKind::Water
+        y > 0 && self.is_open(x, y - 1, filled)
     }
 }
 
