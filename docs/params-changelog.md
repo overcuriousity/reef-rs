@@ -986,3 +986,21 @@ No parameter value changed; `body.reach_cells`, `body.attack_rate` (0.2 per day)
   died in the step neither attacks nor is attacked in it. `CoralAttacked` is raised for a pair of
   colonies in the first coral step of a tank hour only, and its `lost_c` is that one step's loss, not
   the hour's (the attack itself runs in all 60).
+
+## 2026-12-05: Stage 2 Plan B, Task 10: the day's totals, feeding in fast forward
+
+No parameter value changed; `equipment.feed_g_per_100l_day` (0.5 g) and `equipment.food_c` are read by
+one more rule (`serve::maintenance`):
+
+- The corals' bodies add up, per tank day, the carbon all colonies together fixed, burnt and ate
+  (drifting cells caught plus particles' carbon taken in): `Corals::today`. At the day's last step it
+  becomes `Corals::yesterday`; the `corals` log row carries yesterday's as `"day"`.
+- Fast forward, and the settling days of `reef migrate`, feed the corals once a tank day, at 12:00:
+  the carbon they ate the day before plus the carbon they burnt beyond what their symbionts fixed,
+  as grams of food (`food_c` mol C per g). The limit is the existing `feed_g_per_100l_day` for the
+  tank's gross litres (the litres the feeder is sized by). No living colony, no food. The key holder's
+  feeder comes back afterwards; the dosers are not touched.
+- Rulings while building: the meal is set at the start of the fast forward and again at the first
+  step of every tank day (a step number divisible by 8,640); it is set directly, not by command, so
+  no action the key holder never took is recorded. A tank's first day with corals has no "yesterday":
+  it is fed nothing that day.

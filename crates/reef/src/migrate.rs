@@ -138,6 +138,7 @@ fn migrate_steps(input: &Path, out: &Path, opts: MigrateOptions, steps: u64) -> 
     let (mut max_tan, mut max_no2) = (0.0f64, 0.0f64);
     pool.install(|| {
         for _ in 0..steps {
+            maintenance::before_step(&mut world);
             world.step();
             if world.step > window_from {
                 let c = world.conc_pool();

@@ -1091,6 +1091,7 @@ impl World {
         if shapes_changed || (self.step % STEPS_PER_DAY == FLOW_AT && self.skeleton_to_rock()) {
             cache = None;
         }
+        self.end_corals_day();
         self.step += 1;
         self.cache = cache;
     }
@@ -1191,6 +1192,10 @@ impl World {
             }
             self.ledger.water_o += out.d_h2o;
             eaten += out.eaten_c;
+            let today = &mut self.corals.today;
+            today.fixed_c += out.fixed_c;
+            today.burnt_c += out.burnt_c;
+            today.eaten_c += out.eaten_c + out.eaten_pom_c;
             let stony = self.corals.species[self.corals.colonies[i].species as usize].plan == BodyPlan::StonyBranching;
             let c = &mut self.corals.colonies[i];
             c.reserve_c = (c.reserve_c + out.d_reserve).max(0.0);
@@ -1269,6 +1274,14 @@ impl World {
             self.shape_changed(*layer, cells);
         }
         !freed.is_empty()
+    }
+
+    /// At the last step of a tank day (`FLOW_AT`): the day's totals become yesterday's and
+    /// the count starts anew.
+    fn end_corals_day(&mut self) {
+        if self.step % STEPS_PER_DAY == FLOW_AT {
+            self.corals.yesterday = std::mem::take(&mut self.corals.today);
+        }
     }
 
     /// Notes that colony `attacker` took `lost_c` off colony `victim` (indices), if it did.
@@ -1929,8 +1942,9 @@ impl World {
             cache.attach_slot.clear(); // rebuilt at the start of the next step
         }
 
-        // 10. At the day's end dead skeleton becomes rock, and the current follows the
-        // corals' shapes if any changed.
+        // 10. At the day's end the corals' totals of the day are set aside, dead skeleton
+        // becomes rock, and the current follows the corals' shapes if any changed.
+        self.end_corals_day();
         let mut cache = Some(cache);
         if self.step % STEPS_PER_DAY == FLOW_AT && self.skeleton_to_rock() {
             cache = None;
@@ -2564,6 +2578,64 @@ mod tests {
         coral_step_with(&mut w, |s| set_attack(s, 0.7));
         assert_eq!(attacks(&w).len(), 1, "the next coral step of the hour is not reported");
         w.check_finite().unwrap();
+    }
+
+    #[test]
+    fn the_days_totals_roll_over() {
+        use crate::coral::DayTotals;
+        let mut w = crate::testutil::coral_world(3);
+        w.shift_clock(12 * 3600); // lit: the symbionts fix carbon
+        w.step(); // step 0: the light follows the lamp; no body runs
+        assert_eq!(w.corals.today, DayTotals::default());
+        // what the bodies will fix, burn and eat, worked out as the step does
+        let cache = w.build_cache();
+        let pool_m3 = cache.vol.pool_m3;
+        let sensed = w.sense(&cache, pool_m3, None).unwrap();
+        let dt_s = COR_EVERY as f64 * DT_S;
+        let of = |i: usize| (&w.corals.colonies[i], &w.corals.species[w.corals.colonies[i].species as usize]);
+        let mut total = Demand { fields: [0.0; N_FIELDS], drift_c: 0.0 };
+        for i in 0..3 {
+            let d = demand(of(i).0, of(i).1, &sensed.envs[i], &sensed.exprs[i], dt_s, &w.params);
+            for f in 0..N_FIELDS {
+                total.fields[f] += d.fields[f];
+            }
+            total.drift_c += d.drift_c;
+        }
+        let drifting: f64 = w.reg.strains.iter().map(|s| s.pool_c).sum();
+        let share = Share::of(&total, &w.pool, drifting, w.params.coral.uptake_share);
+        let mut want = DayTotals::default();
+        for i in 0..3 {
+            let out = budget(of(i).0, of(i).1, &sensed.envs[i], &sensed.exprs[i], &share, dt_s, &w.params);
+            want.fixed_c += out.fixed_c;
+            want.burnt_c += out.burnt_c;
+            want.eaten_c += out.eaten_c + out.eaten_pom_c;
+            assert!(out.eaten_pom_c > 0.0, "particles are eaten too");
+        }
+        assert!(want.fixed_c > 0.0 && want.burnt_c > 0.0 && want.eaten_c > 0.0);
+        w.coral_step(&sensed, &cache.coral_contacts, None);
+        assert_eq!(w.corals.today, want);
+        // a second coral step adds to the day
+        coral_step_now(&mut w);
+        assert!(w.corals.today.fixed_c > want.fixed_c && w.corals.today.burnt_c > want.burnt_c);
+        assert_eq!(w.corals.yesterday, DayTotals::default());
+        // the totals survive a save and a load
+        let today = w.corals.today;
+        w = World::from_bytes(&w.to_bytes()).unwrap();
+        assert_eq!(w.corals.today, today);
+        // at the day's last step the day is over
+        w.step = FLOW_AT;
+        w.step();
+        assert_eq!(w.corals.yesterday, today);
+        assert_eq!(w.corals.today, DayTotals::default());
+        let back = World::from_bytes(&w.to_bytes()).unwrap();
+        assert_eq!(back.corals.yesterday, today);
+        // and the corals alone keep the same days
+        let mut alone = crate::testutil::coral_world(3);
+        alone.corals.today = today;
+        alone.step = FLOW_AT;
+        let water = alone.held_water();
+        alone.step_corals_only(&water);
+        assert_eq!((alone.corals.yesterday, alone.corals.today), (today, DayTotals::default()));
     }
 
     #[test]

@@ -102,6 +102,8 @@ pub struct ColonyOut {
     pub d_h2o: f64,
     /// Drifting microbes eaten, mol C; taken from every strain's drifting cells alike.
     pub eaten_c: f64,
+    /// Carbon of particles taken in, mol: for the day's totals.
+    pub eaten_pom_c: f64,
     pub cells: Vec<CellOut>,
     pub d_reserve: f64,
     pub d_skeleton: f64,
@@ -431,7 +433,8 @@ pub fn budget(
         [Field::PomC, Field::PomN, Field::PomP].iter().map(|f| share.fields[*f as usize]).fold(share.drift, f64::min);
     let assim = |f: Field| fed * pre.bound.fields[f as usize];
     t.caught = fed * pre.bound.drift_c;
-    let food_c = assim(Field::PomC) + b.assim * t.caught;
+    let eaten_pom_c = assim(Field::PomC);
+    let food_c = eaten_pom_c + b.assim * t.caught;
     let mut food_n = assim(Field::PomN) + b.assim * t.caught * BIOMASS_N_PER_C;
     let mut food_p = assim(Field::PomP) + b.assim * t.caught * BIOMASS_P_PER_C;
     t.digest_c = food_c;
@@ -561,7 +564,18 @@ pub fn budget(
     }
 
     let (d_pool, d_h2o, d_reserve, d_skeleton) = t.books();
-    ColonyOut { d_pool, d_h2o, eaten_c: t.caught, cells, d_reserve, d_skeleton, fixed_c: fixed, burnt_c: t.burn, died }
+    ColonyOut {
+        d_pool,
+        d_h2o,
+        eaten_c: t.caught,
+        eaten_pom_c,
+        cells,
+        d_reserve,
+        d_skeleton,
+        fixed_c: fixed,
+        burnt_c: t.burn,
+        died,
+    }
 }
 
 #[cfg(test)]
