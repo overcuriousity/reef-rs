@@ -1082,3 +1082,20 @@ pulsing_xenia Front naive        : noon PAR on faces  220, fixes 2.91, burns 1.0
 pulsing_xenia Front out, pulsing : noon PAR on faces  220, fixes 4.47, burns 1.50 umol C per m2 tissue per s; a day: fixes 0.156, burns 0.128 mol C per m2 tissue, ratio 1.22
 pulsing_xenia Front out, still   : noon PAR on faces  220, fixes 2.63, burns 0.75 umol C per m2 tissue per s; a day: fixes 0.096, burns 0.063 mol C per m2 tissue, ratio 1.52
 ```
+
+## 2026-12-05: Stage 2 Plan B2, Task 5: `reef run` feeds a tank that holds living coral
+
+No parameter value changed; `equipment.feed_g_per_100l_day` (0.5 g) is read by one more rule
+(`serve::maintenance::evaluation_meal`):
+
+- `reef run` gives a tank that holds at least one living colony, and whose feeder has no meal times,
+  one meal a day at 12:00 of `feed_g_per_100l_day` for the tank's gross litres (2.27 g for the
+  reference tank's 455 L). It is set before the first step and looked at again at the first step of
+  every tank day. `reef run --no-feed` leaves it out.
+- A feeder that has meal times is the key holder's setting and is left alone; a tank without living
+  coral is not fed. With feeding on, the run says at its start which of the three holds.
+- Fast forward and the settling days of `reef migrate` keep Plan B's rule (what the corals ate and
+  lacked the day before).
+- Ruling while building: the meal is the run's, not the tank's. The feeder is set directly (no
+  command is recorded) and comes back as the tank had it before the result is saved, as after a fast
+  forward; otherwise a later `reef run --no-feed` on that result would still feed.

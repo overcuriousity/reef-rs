@@ -2,7 +2,8 @@
 //!
 //! Live, nothing is fed and no water is changed unless the key holder does it or sets the
 //! equipment to. Fast forward does the maintenance itself and then hands the equipment back
-//! as the key holder left it.
+//! as the key holder left it. A run for evaluation (`reef run`) feeds a tank that holds living
+//! coral and hands the feeder back likewise.
 
 use reef_core::config::STEPS_PER_DAY;
 use reef_core::equipment::{Feeder, WaterChanger};
@@ -95,6 +96,37 @@ pub fn feed_for_the_day(world: &mut World) {
 pub fn before_step(world: &mut World) {
     if world.step.is_multiple_of(STEPS_PER_DAY) {
         feed_for_the_day(world);
+    }
+}
+
+/// The meal of a run for evaluation or development (`reef run`): a tank that holds at least
+/// one living colony and whose feeder has no meal times gets one meal a day at noon, of
+/// `feed_g_per_100l_day` for the tank's gross litres. A feeder with meal times is the key
+/// holder's setting and is left alone, and so is the feeder of a tank without living coral.
+/// Set directly, not through a command: the key holder took no action.
+pub fn evaluation_meal(world: &mut World) {
+    if world.equip.feeder.times_s.is_empty() && world.corals.colonies.iter().any(|c| c.alive) {
+        world.equip.feeder = Feeder { times_s: vec![MEAL_AT_S], grams: evaluation_grams(world) };
+    }
+}
+
+fn evaluation_grams(world: &World) -> f64 {
+    world.params.equipment.feed_g_per_100l_day * world.cfg.gross_litres() / 100.0
+}
+
+/// What `evaluation_meal` will do with this tank, as the line `reef run` prints at its start.
+pub fn evaluation_line(world: &World) -> String {
+    let feeder = &world.equip.feeder;
+    match feeder.times_s.len() {
+        0 if world.corals.colonies.iter().any(|c| c.alive) => {
+            format!("feeding: {:.2} g a day at noon (the tank holds living coral)", evaluation_grams(world))
+        }
+        0 => "feeding: none (no living coral)".into(),
+        n => format!(
+            "feeding: as the tank's feeder is set, {n} meal{} of {:.2} g a day",
+            if n == 1 { "" } else { "s" },
+            feeder.grams
+        ),
     }
 }
 
@@ -267,6 +299,50 @@ mod tests {
         before_step(&mut w);
         assert_eq!(w.equip.feeder, Feeder { times_s: vec![12 * 3600], grams: 1e-3 / w.params.equipment.food_c });
         restore(&mut w, saved);
+    }
+
+    #[test]
+    fn an_evaluation_run_feeds_a_tank_with_coral() {
+        let mut w = reef();
+        assert!(w.equip.feeder.times_s.is_empty());
+        let grams = limit_g(&w);
+        assert!(grams > 0.0);
+        assert_eq!(evaluation_line(&w), format!("feeding: {grams:.2} g a day at noon (the tank holds living coral)"));
+        evaluation_meal(&mut w);
+        assert_eq!(w.equip.feeder, Feeder { times_s: vec![12 * 3600], grams });
+        assert!(w.drain_events().iter().all(|e| !matches!(e, Event::Command { .. })), "set, not commanded");
+        // the next day's call finds the meal set and leaves it
+        evaluation_meal(&mut w);
+        assert_eq!(w.equip.feeder, Feeder { times_s: vec![12 * 3600], grams });
+    }
+
+    #[test]
+    fn no_coral_no_evaluation_meal() {
+        let mut w = world();
+        let before = w.equip.feeder.clone();
+        assert_eq!(evaluation_line(&w), "feeding: none (no living coral)");
+        evaluation_meal(&mut w);
+        assert_eq!(w.equip.feeder, before);
+        // nor for the dead
+        let mut w = reef();
+        w.corals.colonies[0].alive = false;
+        let before = w.equip.feeder.clone();
+        assert_eq!(evaluation_line(&w), "feeding: none (no living coral)");
+        evaluation_meal(&mut w);
+        assert_eq!(w.equip.feeder, before);
+    }
+
+    #[test]
+    fn a_key_holders_meal_times_are_left_alone() {
+        for mut w in [reef(), world()] {
+            w.equip.feeder = Feeder { times_s: vec![3600], grams: 0.1 };
+            assert_eq!(evaluation_line(&w), "feeding: as the tank's feeder is set, 1 meal of 0.10 g a day");
+            evaluation_meal(&mut w);
+            assert_eq!(w.equip.feeder, Feeder { times_s: vec![3600], grams: 0.1 });
+        }
+        let mut w = reef();
+        w.equip.feeder = Feeder { times_s: vec![3600, 7200], grams: 0.1 };
+        assert_eq!(evaluation_line(&w), "feeding: as the tank's feeder is set, 2 meals of 0.10 g a day");
     }
 
     #[test]
