@@ -196,6 +196,108 @@ pub fn settle(
     Some((id, taken))
 }
 
+const SALT_SPLIT: u64 = 0xB4EE_D002;
+
+/// A soft colony's stalk leaves it: if stalk `stalk` of colony `colony` (indices) stands
+/// more than half of `spread_cells` fine columns from the nearest other stalk of its
+/// colony, and the tank is below its limit on patches, the stalk's cells become a colony of
+/// their own, with the parent's species and form, a share of the parent's reserve equal to
+/// its share of the tissue, and the parent's network mutated. It keeps the tissue its cells
+/// hold; a stalk that holds less than its share by cells (one that has only just started
+/// holds none) is given the rest by the parent's cells, each the same share of its own. No
+/// cell moves and nothing is made. Otherwise (also for a colony's only stalk, a dead or a
+/// stony colony) nothing changes. Returns the new colony's id.
+pub fn split(
+    corals: &mut Corals,
+    colony: usize,
+    stalk: usize,
+    cfg: &WorldConfig,
+    seed: u64,
+    step: u64,
+    p: &Params,
+) -> Option<u32> {
+    let c = corals.colonies.get(colony)?;
+    let sp = corals.species.get(c.species as usize)?.clone();
+    let so = sp.soft.as_ref()?;
+    if !c.alive || c.stalks.len() < 2 || corals.n_patches() >= p.coral.max_patches {
+        return None;
+    }
+    let leaving = c.stalks.get(stalk)?.clone();
+    let nearest = c
+        .stalks
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != stalk)
+        .map(|(_, other)| (other.x as i64 - leaving.x as i64).abs())
+        .min()?;
+    if nearest as f64 <= so.spread_cells / 2.0 {
+        return None;
+    }
+    let width = so.stalk_width_cells.round() as usize;
+    let columns = leaving.x as usize..leaving.x as usize + width;
+    let rows = (leaving.base_y as usize + 1).saturating_sub(leaving.height as usize)..=leaving.base_y as usize;
+    let of_stalk = |k: &CoralCell| columns.contains(&(k.x as usize)) && rows.contains(&(k.y as usize));
+
+    let id = corals.next_id;
+    let c = &mut corals.colonies[colony];
+    let tissue = c.tissue_c();
+    let (gone, stay): (Vec<CoralCell>, Vec<CoralCell>) = c.cells.iter().cloned().partition(of_stalk);
+    if gone.is_empty() || stay.is_empty() {
+        return None;
+    }
+    let mut net = c.net.clone();
+    perturb_net(&mut net, seed ^ SALT_SPLIT, step, c.id as u64, p);
+    let mut child = Colony {
+        id,
+        species: c.species,
+        form: c.form,
+        parent: Some(c.id),
+        born_step: step,
+        layer: c.layer,
+        net,
+        cells: gone,
+        tips: Vec::new(),
+        stalks: vec![leaving],
+        depth_m: c.depth_m,
+        reserve_c: 0.0,
+        skeleton_mol: 0.0,
+        alive: true,
+    };
+    // A stalk that has only just started holds no tissue yet. It takes its share by cells
+    // with it: what its cells lack of that, the parent's cells give, each the same share.
+    let part = child.cells.len() as f64 / (child.cells.len() + stay.len()) as f64;
+    let mut stay = stay;
+    let even_out = |of: fn(&mut CoralCell) -> &mut f64, child: &mut Colony, stay: &mut Vec<CoralCell>| {
+        let has: f64 = child.cells.iter_mut().map(|k| *of(k)).sum();
+        let rest: f64 = stay.iter_mut().map(|k| *of(k)).sum();
+        let lacks = (has + rest) * part - has;
+        if lacks > 1e-9 * (has + rest) && rest > 0.0 {
+            let mut moved = 0.0;
+            for k in stay.iter_mut() {
+                let give = *of(k) * lacks / rest;
+                *of(k) -= give;
+                moved += give;
+            }
+            let n = child.cells.len() as f64;
+            for k in &mut child.cells {
+                *of(k) += moved / n;
+            }
+        }
+    };
+    even_out(|k| &mut k.host_c, &mut child, &mut stay);
+    even_out(|k| &mut k.sym_c, &mut child, &mut stay);
+    let share = if tissue > 0.0 { child.tissue_c() / tissue } else { 0.0 };
+    child.reserve_c = c.reserve_c * share;
+    c.reserve_c -= child.reserve_c;
+    c.cells = stay;
+    c.stalks.remove(stalk);
+    c.set_depth(cfg, &sp);
+    child.set_depth(cfg, &sp);
+    corals.next_id += 1;
+    corals.colonies.push(child);
+    Some(id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -425,5 +527,132 @@ mod tests {
         assert_eq!(grows(&mut w, 12.0), 13, "skeleton for 12 of its 13 cells");
         assert!(grows(&mut w, 18.0) > 13, "skeleton for 18 cells");
         w.check_shape().unwrap();
+    }
+
+    /// The small world with a xenia frag (colony 0, one stalk) and a second stalk of two
+    /// rows set by hand `apart` columns to the right of the first, with full tissue.
+    fn two_stalks(apart: usize) -> World {
+        let mut w = small_world(3);
+        let (x, y) = frag_site(&w, 1, Layer::Rock, 0, 0);
+        w.add_frag(1, 0, Layer::Rock, x, y).unwrap();
+        w.corals.species[1].soft.as_mut().unwrap().spread_cells = 8.0;
+        let so = w.corals.species[1].soft.clone().unwrap();
+        let width = so.stalk_width_cells.round() as usize;
+        let full = crate::coral::soft::cell_c(w.corals.colonies[0].depth_m, &so);
+        for dy in 0..2 {
+            for dx in 0..width {
+                let (cx, cy) = (x + apart + dx, y - dy);
+                assert!(w.fine(Layer::Rock).is_water(cx, cy), "({cx}, {cy}) is free water");
+                w.corals.occ[0].set(&w.grid, cx, cy, crate::coral::SOFT);
+                let most = w.corals.colonies[0].cells.iter().map(|k| k.sym_c).fold(0.0, f64::max);
+                let mut cell = w.corals.colonies[0].cells[0].clone();
+                (cell.x, cell.y, cell.host_c, cell.sym_c) = (cx as u16, cy as u16, full, most);
+                w.corals.colonies[0].cells.push(cell);
+            }
+        }
+        w.corals.colonies[0].stalks.push(crate::coral::Stalk { x: (x + apart) as u16, base_y: y as u16, height: 2 });
+        let sp = w.corals.species[1].clone();
+        w.corals.colonies[0].set_depth(&w.cfg, &sp);
+        w.corals.colonies[0].reserve_c = 0.3 * w.corals.colonies[0].tissue_c();
+        w.check_shape().unwrap();
+        w
+    }
+
+    fn split_in(w: &mut World, stalk: usize) -> Option<u32> {
+        split(&mut w.corals, 0, stalk, &w.cfg, 7, 360, &w.params)
+    }
+
+    #[test]
+    fn a_far_stalk_becomes_its_own_colony() {
+        let mut w = two_stalks(5);
+        let start = w.inventory();
+        let before = w.corals.colonies[0].clone();
+        let id = split_in(&mut w, 1).expect("5 columns apart with a spread of 8");
+        assert_eq!(w.corals.colonies.len(), 2);
+        let (parent, child) = (&w.corals.colonies[0], &w.corals.colonies[1]);
+        assert_eq!((child.id, child.parent, child.form, child.layer), (id, Some(parent.id), parent.form, parent.layer));
+        assert_eq!((child.species, child.born_step, child.alive), (parent.species, 360, true));
+        assert_eq!((parent.stalks.len(), child.stalks.len()), (1, 1));
+        assert_eq!(child.stalks[0], before.stalks[1]);
+        assert_eq!(child.cells.len(), 6, "two rows of three");
+        assert_eq!(parent.cells.len() + child.cells.len(), before.cells.len());
+        // every cell is where it was, with the tissue it had
+        for cell in parent.cells.iter().chain(&child.cells) {
+            assert!(before.cells.contains(cell));
+        }
+        let (was, now) = (before.tissue_c(), parent.tissue_c() + child.tissue_c());
+        assert!((was - now).abs() < 1e-12 * was);
+        assert!((before.reserve_c - parent.reserve_c - child.reserve_c).abs() < 1e-12 * before.reserve_c);
+        // the reserve goes with the tissue
+        let share = child.tissue_c() / was;
+        assert!((child.reserve_c - share * before.reserve_c).abs() < 1e-12 * before.reserve_c);
+        assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
+        w.corals.check([&w.grid, &w.front]).unwrap();
+        w.check_shape().unwrap();
+        // the first stalk is as far from the second: it may leave as well, but a colony's
+        // last stalk never does
+        assert!(split(&mut w.corals, 0, 0, &w.cfg, 7, 361, &w.params).is_none());
+    }
+
+    #[test]
+    fn a_bare_stalk_takes_its_share_with_it() {
+        // as in the tank: the stalk has only just started and holds no tissue
+        let mut w = two_stalks(5);
+        for cell in w.corals.colonies[0].cells.iter_mut().skip(12) {
+            (cell.host_c, cell.sym_c) = (0.0, 0.0);
+        }
+        let start = w.inventory();
+        let before = w.corals.colonies[0].clone();
+        split_in(&mut w, 1).unwrap();
+        let (parent, child) = (&w.corals.colonies[0], &w.corals.colonies[1]);
+        let host = |c: &Colony| c.cells.iter().map(|k| k.host_c).sum::<f64>();
+        let sym = |c: &Colony| c.cells.iter().map(|k| k.sym_c).sum::<f64>();
+        // a third of the cells, a third of the tissue, evenly on its cells
+        assert!((host(child) - host(&before) / 3.0).abs() < 1e-12 * host(&before));
+        assert!((sym(child) - sym(&before) / 3.0).abs() < 1e-12 * sym(&before));
+        assert!(child.cells.iter().all(|k| (k.host_c - child.cells[0].host_c).abs() < 1e-18));
+        for (now, was) in parent.cells.iter().zip(&before.cells) {
+            assert!((now.host_c - was.host_c * 2.0 / 3.0).abs() < 1e-12 * was.host_c, "each gave a third");
+        }
+        assert!((child.reserve_c - before.reserve_c / 3.0).abs() < 1e-12 * before.reserve_c);
+        assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
+        w.check_shape().unwrap();
+    }
+
+    #[test]
+    fn a_near_stalk_stays() {
+        let mut w = two_stalks(4);
+        let bytes = w.to_bytes();
+        assert!(split_in(&mut w, 1).is_none(), "4 columns apart: half the spread, not more");
+        assert!(w.to_bytes() == bytes);
+        // no such stalk, a dead colony, a stony colony
+        let mut w = two_stalks(5);
+        assert!(split_in(&mut w, 2).is_none());
+        w.corals.colonies[0].alive = false;
+        assert!(split_in(&mut w, 1).is_none());
+        let mut w = stage();
+        assert!(split_in(&mut w, 0).is_none());
+    }
+
+    #[test]
+    fn a_full_tank_keeps_the_stalk() {
+        let mut w = two_stalks(5);
+        w.params.coral.max_patches = w.corals.n_patches();
+        let bytes = w.to_bytes();
+        assert!(split_in(&mut w, 1).is_none());
+        assert!(w.to_bytes() == bytes);
+        w.params.coral.max_patches += 1;
+        assert!(split_in(&mut w, 1).is_some());
+    }
+
+    #[test]
+    fn the_split_off_colony_has_a_mutated_network() {
+        let mut w = two_stalks(5);
+        let parent_net = w.corals.colonies[0].net.clone();
+        split_in(&mut w, 1).unwrap();
+        let (a, b) = (weights(&parent_net), weights(&w.corals.colonies[1].net));
+        let changed = a.iter().zip(&b).filter(|(x, y)| x != y).count() as f64 / a.len() as f64;
+        assert!((0.05..=0.40).contains(&changed), "{changed}");
+        assert_eq!(w.corals.colonies[0].net, parent_net);
     }
 }

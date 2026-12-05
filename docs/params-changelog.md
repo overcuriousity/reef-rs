@@ -950,3 +950,19 @@ Numbers that are rules, not parameters, each the author's call: the spawn output
 patch at 90% of full tissue; one larva per colony and turn; and, added while building, a parent gives
 at most half of its host tissue and of its symbionts to one larva (a colony of 60 cells gives about a
 third; without the limit a small colony could hand over nearly all of itself).
+
+## 2026-12-05: Stage 2 Plan B, Task 8: xenia splits
+
+No parameter value changed; `[soft] spread_cells` is read by one more rule (`coral::breed::split`):
+
+- When a soft colony starts a new stalk (`coral::soft::reshape`) and that stalk stands more than half
+  of `spread_cells` fine columns from the nearest other stalk of its colony, the stalk becomes a colony
+  of its own: its cells, the parent's species and colour form, the parent's network mutated, and a
+  share of the parent's reserve equal to its share of the tissue. Half of `spread_cells` is the master
+  plan's rule. With the default 8 a stalk must start 5 or more columns away; a stalk starts at the
+  nearest free foot, usually right beside its colony (3 columns), so a split needs the near feet taken.
+- With the tank's limit on patches reached the stalk stays part of its colony.
+- Ruling while building: a stalk that has just started holds no tissue (the body builds it later), so a
+  colony made of it alone would hold nothing and die at its first coral step. The leaving stalk
+  therefore takes its share of the colony's host tissue and symbionts by cells with it: what its cells
+  lack of that share, the parent's cells give, each the same share of its own. Nothing is made.

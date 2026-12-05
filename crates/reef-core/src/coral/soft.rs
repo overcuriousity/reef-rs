@@ -57,8 +57,9 @@ pub fn crown_areas(colony: &Colony, so: &Soft) -> Vec<f64> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reshaped {
     Same,
-    /// These fine cells were claimed.
-    Grew(Vec<(usize, usize)>),
+    /// These fine cells were claimed; the index of the stalk they started, if they are a
+    /// new stalk and not a row on an old one.
+    Grew(Vec<(usize, usize)>, Option<usize>),
     /// These fine cells are water again.
     Shrank(Vec<(usize, usize)>),
 }
@@ -241,15 +242,19 @@ pub fn reshape(
         occ.set(grid, *x, *y, SOFT);
         colony.cells.push(blank(*x, *y));
     }
-    match stalk {
-        Some(i) => colony.stalks[i].height += 1,
+    let new_stalk = match stalk {
+        Some(i) => {
+            colony.stalks[i].height += 1;
+            None
+        }
         None => {
             let (x, y) = new[0];
             colony.stalks.push(Stalk { x: x as u16, base_y: y as u16, height: 2 });
+            Some(colony.stalks.len() - 1)
         }
-    }
+    };
     colony.set_depth(cfg, sp);
-    Reshaped::Grew(new)
+    Reshaped::Grew(new, new_stalk)
 }
 
 #[cfg(test)]
@@ -390,7 +395,7 @@ mod tests {
         s.feed(0, 1.19);
         assert_eq!(s.reshape(0, 2), Reshaped::Same);
         s.feed(0, 1.21);
-        let Reshaped::Grew(new) = s.reshape(0, 2) else { panic!("it grows") };
+        let Reshaped::Grew(new, None) = s.reshape(0, 2) else { panic!("it grows: a row, no new stalk") };
         let top = FLOOR - 4;
         assert_eq!(new, vec![(40, top), (41, top), (42, top)]);
         let c = &s.corals.colonies[0];
@@ -403,7 +408,7 @@ mod tests {
         for step in 0..100 {
             s.feed(0, 1.3);
             let before = s.corals.colonies[0].stalks.clone();
-            let Reshaped::Grew(new) = s.reshape(0, step) else { panic!("it keeps growing") };
+            let Reshaped::Grew(new, _) = s.reshape(0, step) else { panic!("it keeps growing") };
             let c = &s.corals.colonies[0];
             if before[0].height < full {
                 assert_eq!((new.len(), c.stalks.len(), c.stalks[0].height), (3, 1, before[0].height + 1));
@@ -416,7 +421,7 @@ mod tests {
         assert_eq!(s.corals.colonies[0].stalks.len(), 2);
         // now the lower one gains the rows
         s.feed(0, 1.3);
-        assert!(matches!(s.reshape(0, 500), Reshaped::Grew(_)));
+        assert!(matches!(s.reshape(0, 500), Reshaped::Grew(..)));
         assert_eq!(s.corals.colonies[0].stalks[1].height, 3);
         assert_eq!(s.corals.colonies[0].stalks[0].height, full);
         s.check();
@@ -431,7 +436,7 @@ mod tests {
             s.corals.occ[0].set(&s.grid, x, FLOOR - 5, crate::coral::DEAD);
         }
         s.feed(0, 1.3);
-        let Reshaped::Grew(new) = s.reshape(0, 2) else { panic!("it spreads") };
+        let Reshaped::Grew(new, Some(1)) = s.reshape(0, 2) else { panic!("it spreads: a new stalk, the second") };
         assert_eq!(new.len(), 6);
         let c = &s.corals.colonies[0];
         let stalk = &c.stalks[1];
@@ -445,7 +450,7 @@ mod tests {
             twin.corals.occ[0].set(&twin.grid, x, FLOOR - 5, crate::coral::DEAD);
         }
         twin.feed(0, 1.3);
-        assert_eq!(twin.reshape(0, 2), Reshaped::Grew(new));
+        assert_eq!(twin.reshape(0, 2), Reshaped::Grew(new, Some(1)));
     }
 
     #[test]
@@ -478,7 +483,7 @@ mod tests {
         let mut s = stage(Layer::Rock);
         s.feed(0, 1.3);
         assert_eq!(s.reshape_with(0, 2, 2), Reshaped::Same, "3 cells do not fit in room for 2");
-        assert!(matches!(s.reshape_with(0, 2, 3), Reshaped::Grew(_)));
+        assert!(matches!(s.reshape_with(0, 2, 3), Reshaped::Grew(..)));
     }
 
     #[test]
@@ -580,7 +585,7 @@ mod tests {
                 s.corals.occ[1].set(&s.grid, x, FLOOR, crate::coral::DEAD);
             }
         }
-        let Reshaped::Grew(new) = s.reshape(0, 2) else { panic!("it climbs") };
+        let Reshaped::Grew(new, _) = s.reshape(0, 2) else { panic!("it climbs") };
         assert_eq!(new.len(), 6);
         assert!(new.iter().all(|(_, y)| *y < FLOOR - 1), "above the bed: {new:?}");
     }

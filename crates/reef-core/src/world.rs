@@ -1225,7 +1225,9 @@ impl World {
 
     /// Once an hour, in colony order: every living stony colony tries its tips
     /// (`coral::skeleton::grow`) and every living soft colony fits its stalks to its tissue
-    /// (`coral::soft::reshape`). Returns whether any shape changed.
+    /// (`coral::soft::reshape`); a stalk that starts far from its colony leaves it
+    /// (`coral::breed::split`). Colonies added in the turn wait for the next. Returns whether
+    /// any shape changed.
     pub(crate) fn grow_corals(&mut self) -> bool {
         let mut changed = false;
         for i in 0..self.corals.colonies.len() {
@@ -1240,11 +1242,13 @@ impl World {
             let sp = &species[c.species as usize];
             let (seed, step, id) = (self.cfg.seed, self.step, c.id);
             let occ = &mut occ[layer as usize];
+            let mut new_stalk = None;
             let cells = if sp.soft.is_some() {
                 match reshape(c, occ, grid, behind, &self.cfg, sp, seed, step, room) {
                     Reshaped::Same => Vec::new(),
-                    Reshaped::Grew(cells) => {
+                    Reshaped::Grew(cells, stalk) => {
                         self.events.push(Event::CoralGrew { id, step, cells: cells.len() as u32 });
+                        new_stalk = stalk;
                         cells
                     }
                     Reshaped::Shrank(cells) => {
@@ -1259,6 +1263,13 @@ impl World {
                 }
                 cells
             };
+            // a stalk that started far from its colony becomes a colony of its own
+            if let Some(stalk) = new_stalk
+                && let Some(child) =
+                    crate::coral::breed::split(&mut self.corals, i, stalk, &self.cfg, seed, step, &self.params)
+            {
+                self.events.push(Event::CoralSplit { parent: id, child, step });
+            }
             if !cells.is_empty() {
                 self.shape_changed(layer, &cells);
                 changed = true;
@@ -3141,6 +3152,65 @@ mod tests {
                 let spawned = w.events.iter().filter(|e| matches!(e, Event::CoralSpawned { .. })).count();
                 assert_eq!(spawned, 2, "one larva per turn");
                 assert_eq!(w.corals.colonies.len(), 3);
+                w.to_bytes()
+            })
+        };
+        let one = run(1);
+        assert!(run(3) == one);
+        assert!(run(4) == one);
+    }
+
+    /// A small world where a stalk beside its colony already counts as far (a spread of 4
+    /// cells, stalks no higher than a frag's), with a xenia frag fed enough to start one.
+    fn splitting_world(seed: u64) -> World {
+        let mut base = crate::testutil::small_world(seed);
+        let so = base.corals.species[1].soft.as_mut().unwrap();
+        (so.spread_cells, so.stalk_max_cells) = (4.0, 4.0);
+        let fw = base.corals.occ[0].w;
+        // the first place whose frag finds a free foot beside it
+        for after in (0..fw - 20).step_by(5) {
+            let mut w = base.clone();
+            let (x, y) = crate::testutil::frag_site(&w, 1, Layer::Rock, after, 0);
+            w.add_frag(1, 0, Layer::Rock, x, y).unwrap();
+            let before = w.corals.colonies[0].elements();
+            for cell in &mut w.corals.colonies[0].cells {
+                cell.host_c *= 1.5;
+            }
+            let mut fed = w.corals.colonies[0].elements();
+            fed.add(before.scaled(-1.0));
+            w.ledger.imported.add(fed);
+            let mut probe = w.clone();
+            probe.grow_corals();
+            if probe.corals.colonies.len() == 2 {
+                return w;
+            }
+        }
+        panic!("no place in the small world lets a xenia frag start a stalk beside it");
+    }
+
+    #[test]
+    fn a_split_is_logged_and_repeats() {
+        let run = |threads: usize| {
+            rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap().install(|| {
+                let mut w = splitting_world(4);
+                let start = w.inventory();
+                let tissue = w.corals.colonies[0].tissue_c();
+                w.step = GROW_EVERY + 2;
+                for _ in 0..8 {
+                    w.step();
+                }
+                let split: Vec<&Event> = w.events.iter().filter(|e| matches!(e, Event::CoralSplit { .. })).collect();
+                assert_eq!(split, [&Event::CoralSplit { parent: 1, child: 2, step: GROW_EVERY + 2 }]);
+                let grew = w.events.iter().position(|e| matches!(e, Event::CoralGrew { id: 1, .. })).unwrap();
+                let left = w.events.iter().position(|e| matches!(e, Event::CoralSplit { .. })).unwrap();
+                assert!(grew < left, "the stalk starts, then leaves");
+                assert_eq!(w.corals.colonies.len(), 2);
+                assert_eq!(w.corals.colonies[1].parent, Some(1));
+                let child = &w.corals.colonies[1];
+                assert!(child.alive && child.cells.len() == 6 && child.tissue_c() > 0.2 * tissue, "it lives on");
+                assert!(w.corals.colonies.iter().map(|c| c.tissue_c()).sum::<f64>() > 0.9 * tissue);
+                assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
+                w.check_shape().unwrap();
                 w.to_bytes()
             })
         };

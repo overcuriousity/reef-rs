@@ -42,7 +42,8 @@ fn event_step(e: &Event) -> u64 {
         | Event::SkeletonBecameRock { step, .. }
         | Event::CoralAdded { step, .. }
         | Event::CoralRemoved { step, .. }
-        | Event::CoralSpawned { step, .. } => *step,
+        | Event::CoralSpawned { step, .. }
+        | Event::CoralSplit { step, .. } => *step,
     }
 }
 
@@ -395,6 +396,9 @@ mod tests {
         let spawned = Event::CoralSpawned { parent: 1, child: 2, step: 16 };
         assert_eq!(event_step(&spawned), 16);
         assert_eq!(serde_json::to_value(&spawned).unwrap()["CoralSpawned"]["child"], 2);
+        let split = Event::CoralSplit { parent: 1, child: 3, step: 17 };
+        assert_eq!(event_step(&split), 17);
+        assert_eq!(serde_json::to_value(&split).unwrap()["CoralSplit"]["parent"], 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

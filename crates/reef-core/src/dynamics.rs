@@ -40,6 +40,8 @@ pub enum Event {
     CoralRemoved { id: u32, step: u64 },
     /// A stony colony released a larva that settled as the colony `child`.
     CoralSpawned { parent: u32, child: u32, step: u64 },
+    /// A soft colony's stalk that started far from the others became the colony `child`.
+    CoralSplit { parent: u32, child: u32, step: u64 },
 }
 
 const DAY_S: f64 = 86400.0;
