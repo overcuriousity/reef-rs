@@ -103,6 +103,26 @@ impl Grid {
         }
     }
 
+    /// This grid with the water cells `cells` turned to rock, and for every slot of the new
+    /// grid the slot of this grid it continues (`None` for a new one: the surfaces and insides
+    /// of the new rock). Slots keep their order; those after a new one move up.
+    pub fn with_rock_at(&self, cells: &[(usize, usize)]) -> (Grid, Vec<Option<u32>>) {
+        let mut kinds: Vec<CellKind> = (0..self.w * self.h).map(|i| self.kind(i % self.w, i / self.w)).collect();
+        for (x, y) in cells {
+            assert!(self.kind(*x, *y) == CellKind::Water, "only water turns to rock");
+            kinds[y * self.w + x] = CellKind::Rock;
+        }
+        let new = Grid::new(self.w, self.h, kinds);
+        let map = (0..new.n_slots())
+            .map(|slot| {
+                let (x, y) = new.cell_of(slot);
+                let old = self.slot(x, y)?;
+                if new.is_inside(slot) { self.inside_of(old).map(|i| i as u32) } else { Some(old as u32) }
+            })
+            .collect();
+        (new, map)
+    }
+
     pub fn kind(&self, x: usize, y: usize) -> CellKind {
         match self.kinds[y * self.w + x] {
             0 => CellKind::Water,
@@ -245,6 +265,38 @@ impl Grid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cell_turned_to_rock_shifts_the_slots_after_it() {
+        use CellKind::{Rock as R, Sand as S, Water as W};
+        // W W W
+        // W R W
+        // S S S
+        let g = Grid::new(3, 3, vec![W, W, W, W, R, W, S, S, S]);
+        assert_eq!((g.n_porous(), g.n_inside()), (4, 1));
+        // the cell before the rock and the one after it turn to rock
+        let (new, map) = g.with_rock_at(&[(0, 1), (2, 1)]);
+        assert_eq!(new.kind(0, 1), R);
+        assert_eq!(new.kind(2, 1), R);
+        assert_eq!((new.n_porous(), new.n_inside()), (6, 3));
+        new.check().unwrap();
+        // porous: new, old 0 (the rock), new, old 1 to 3 (the sand); insides: new, old 4, new
+        assert_eq!(map, vec![None, Some(0), None, Some(1), Some(2), Some(3), None, Some(4), None]);
+        // every old slot is named once, in order
+        let named: Vec<u32> = map.iter().flatten().copied().collect();
+        assert_eq!(named, vec![0, 1, 2, 3, 4]);
+        // nothing to turn: the same grid, every slot its own
+        let (same, map) = g.with_rock_at(&[]);
+        assert_eq!(same, g);
+        assert_eq!(map, (0..5).map(Some).collect::<Vec<_>>());
+    }
+
+    #[test]
+    #[should_panic(expected = "only water turns to rock")]
+    fn only_water_turns_to_rock() {
+        use CellKind::{Sand as S, Water as W};
+        Grid::new(2, 1, vec![W, S]).with_rock_at(&[(1, 0)]);
+    }
 
     #[test]
     fn a_grid_that_does_not_fit_together_is_found_out() {

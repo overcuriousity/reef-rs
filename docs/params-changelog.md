@@ -750,3 +750,20 @@ Its upkeep rises alike: about 3.7 micromol C per m² of surface tissue per secon
 `maint_host` 0.08 per day, against a fixation of about 2 at full lamp. A xenia frag therefore lives off
 its reserve and then wastes faster than Pocillopora does (see Task 13's finding). `c_per_m3`,
 `maint_host` and the light per tissue area are all assumptions; the calibration is open for the owner.
+
+## 2026-12-05: Stage 2 Plan A, Task 17: dead skeleton becomes rock
+
+Rule (owner's decision, 2026-12-05): a dead colony's skeleton becomes rock. No parameter value changed.
+
+- At the last step of every tank day, each 6 mm cell that holds at least 2 of its 4 fine cells as dead
+  skeleton, and no living coral, becomes rock (`coral::reef_rock::ready`, `World::skeleton_to_rock`).
+  The threshold of 2 of 4 is the author's call (the same half that makes a cell stop the current).
+- The new rock has a surface and an inside like any rock. Their pore water is taken from the open water
+  at its concentrations (amounts moved, none made). It starts without films, particles, bound phosphate
+  or silicate; films settle on it from the water.
+- The skeleton of the fine cells that became rock is booked as exported: rock is not in the books.
+  Lone dead cells stay dead skeleton and stay their colony's.
+- The open water shrinks by the new rock cells; its amounts stay but for what filled the pores, so its
+  concentrations rise by the share of water displaced (the level is not raised).
+- The front layer may now hold rock (only where skeleton died there); its rock has insides that run
+  with the slice's. Before this task the front layer was sand and water only.

@@ -6,6 +6,7 @@
 
 pub mod body;
 pub mod brain;
+pub mod reef_rock;
 pub mod skeleton;
 pub mod soft;
 pub mod species;

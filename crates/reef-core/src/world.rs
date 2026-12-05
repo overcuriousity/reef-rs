@@ -465,7 +465,8 @@ impl World {
 
     /// Whether a slot is a rock inside.
     fn is_inside(&self, slot: usize) -> bool {
-        slot < self.grid.n_slots() && self.grid.is_inside(slot)
+        let (layer, s) = self.place_of(slot);
+        self.layer_grid(layer).is_inside(s)
     }
 
     /// Concentrations in the open water, mol/m³.
@@ -619,7 +620,11 @@ impl World {
         }
         g.check()?;
         self.front.check().map_err(|e| format!("front layer: {e}"))?;
-        if self.front != front_bed(g) {
+        // the front layer holds the sand bed the slice's sand gives, and rock only where
+        // dead skeleton became rock: never sand elsewhere, never water in the bed
+        let bed = front_bed(g);
+        let sand = |grid: &Grid, i: usize| grid.kind(i % g.w, i / g.w) == CellKind::Sand;
+        if (self.front.w, self.front.h) != (g.w, g.h) || (0..g.w * g.h).any(|i| sand(&self.front, i) != sand(&bed, i)) {
             return Err("the front layer is not the sand bed the slice's sand gives".into());
         }
         self.corals.check([g, &self.front])?;
@@ -731,7 +736,11 @@ impl World {
             landing,
             mix,
             surface,
-            creep_inside: self.grid.inside_pairs(),
+            creep_inside: {
+                let mut inside = self.grid.inside_pairs();
+                inside.extend(front.inside_pairs().into_iter().map(|(a, b)| (a + base, b + base)));
+                inside
+            },
             slot_light: Vec::new(),
             face_light: Vec::new(),
             foreign: self.corals.foreign(),
@@ -1059,6 +1068,121 @@ impl World {
         changed
     }
 
+    /// At the day's end: every cell of the environment that dead skeleton fills
+    /// (`coral::reef_rock::ready`) becomes rock, with a surface and an inside that hold pore
+    /// water taken from the open water at its concentrations, and nothing else: no films, no
+    /// particles, no bound phosphate. The dead fine cells there leave their colonies; their
+    /// share of the skeleton is booked as exported (it is rock now, and rock is not in the
+    /// books). Every vector indexed by slot is renumbered, the front layer's slots too when
+    /// the slice gains some. The open water shrinks by the new rock. Dead colonies without
+    /// cells are dropped. Returns whether anything changed; the caller drops its cache.
+    pub(crate) fn skeleton_to_rock(&mut self) -> bool {
+        if self.corals.colonies.iter().all(|c| c.alive) {
+            return false;
+        }
+        let mut changed = false;
+        for layer in [Layer::Rock, Layer::Front] {
+            let cells = crate::coral::reef_rock::ready(&self.corals, layer);
+            if cells.is_empty() {
+                continue;
+            }
+            let old_pool_m3 = self.volumes().pool_m3;
+            let conc = self.pool.map(|a| a / old_pool_m3);
+            // the dead cells leave their colonies and the occupancy
+            let env: std::collections::HashSet<(usize, usize)> = cells.iter().copied().collect();
+            for c in self.corals.colonies.iter_mut().filter(|c| !c.alive && c.layer == layer) {
+                let before = c.cells.len();
+                c.cells.retain(|k| !env.contains(&(k.x as usize / FINE, k.y as usize / FINE)));
+                let left = before - c.cells.len();
+                if left > 0 {
+                    let mol = c.skeleton_mol * left as f64 / before as f64;
+                    c.skeleton_mol -= mol;
+                    self.ledger.exported.add(Elements { ca: 1.0, c: 1.0, o: 3.0, ..Elements::default() }.scaled(mol));
+                }
+            }
+            let grid = match layer {
+                Layer::Rock => &self.grid,
+                Layer::Front => &self.front,
+            };
+            for (ex, ey) in &cells {
+                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    self.corals.occ[layer as usize].set(grid, ex * FINE + dx, ey * FINE + dy, crate::coral::FREE);
+                }
+            }
+            // the layer's grid, and every slot's new number
+            let (old_rock, old_front) = (self.grid.n_slots(), self.front.n_slots());
+            let (new_grid, local) = grid.with_rock_at(&cells);
+            let map: Vec<Option<usize>> = match layer {
+                Layer::Rock => local
+                    .iter()
+                    .map(|o| o.map(|s| s as usize))
+                    .chain((0..old_front).map(|k| Some(old_rock + k)))
+                    .collect(),
+                Layer::Front => {
+                    (0..old_rock).map(Some).chain(local.iter().map(|o| o.map(|s| old_rock + s as usize))).collect()
+                }
+            };
+            match layer {
+                Layer::Rock => self.grid = new_grid,
+                Layer::Front => self.front = new_grid,
+            }
+            self.renumber_slots(&map);
+            // the new rock's pores fill from the open water
+            let vol = self.volumes();
+            for (slot, _) in map.iter().enumerate().filter(|(_, old)| old.is_none()) {
+                for f in 0..N_DISSOLVED {
+                    let amount = conc[f] * vol.pore_water_m3[slot];
+                    self.pore.f[f][slot] += amount;
+                    self.pool[f] -= amount;
+                }
+            }
+            if layer == Layer::Rock {
+                for (x, y) in &cells {
+                    self.flow.speed[y * self.grid.w + x] = 0.0;
+                }
+            }
+            self.events.push(Event::SkeletonBecameRock { step: self.step, layer, cells: cells.len() as u32 });
+            changed = true;
+        }
+        let colonies = self.corals.colonies.len();
+        self.corals.colonies.retain(|c| c.alive || !c.cells.is_empty());
+        changed |= self.corals.colonies.len() != colonies;
+        if changed {
+            self.corals.flow_stale = true;
+            self.light_from_profile();
+            self.cache = None;
+        }
+        changed
+    }
+
+    /// Moves everything stored per slot to new slot numbers: `map` names for every new slot
+    /// the old slot it continues, or `None` for a slot that is new and starts empty. Every old
+    /// slot must be continued by exactly one new slot.
+    fn renumber_slots(&mut self, map: &[Option<usize>]) {
+        let moved = |old: &[f64]| -> Vec<f64> { map.iter().map(|o| o.map_or(0.0, |k| old[k])).collect() };
+        for f in &mut self.pore.f {
+            *f = moved(f);
+        }
+        let blocks = map.len().div_ceil(BLOCK);
+        for s in &mut self.reg.strains {
+            s.pore_c = moved(&s.pore_c);
+            s.active = (0..blocks)
+                .map(|b| s.pore_c[b * BLOCK..((b + 1) * BLOCK).min(map.len())].iter().any(|c| *c != 0.0))
+                .collect();
+        }
+        let old_n = map.iter().flatten().count();
+        let mut new_of_old = vec![usize::MAX; old_n];
+        for (new, old) in map.iter().enumerate() {
+            if let Some(old) = old {
+                new_of_old[*old] = new;
+            }
+        }
+        debug_assert!(new_of_old.iter().all(|n| *n != usize::MAX), "an old slot was dropped");
+        for slot in self.best_slot.iter_mut().flatten() {
+            *slot = new_of_old[*slot];
+        }
+    }
+
     /// Tells the world that fine cells of `layer` were taken or freed by a coral. Every change
     /// of a coral cell goes through this. The light follows the shapes at once; the water
     /// stands still at once in cells of the slice that are now filled; the cache (pairs,
@@ -1304,8 +1428,8 @@ impl World {
     fn block(&self, b: usize, cache: &Cache, absorption: &[[f32; N_BANDS]], insides_now: bool) -> BlockOut {
         let strains = &self.reg.strains;
         let (s0, n) = self.block_span(b);
-        // Insides lie together, so a block that begins and ends with one holds insides only.
-        if !insides_now && self.is_inside(s0) && self.is_inside(s0 + n - 1) {
+        // A block of insides alone has nothing to do between their minutes.
+        if !insides_now && (s0..s0 + n).all(|slot| self.is_inside(slot)) {
             return BlockOut { d_field: Vec::new(), d_h2o: 0.0, per_strain: Vec::new() };
         }
         let locals = self.block_locals(b);
@@ -1558,8 +1682,12 @@ impl World {
             cache.attach_slot.clear(); // rebuilt at the start of the next step
         }
 
-        // 10. The current follows the corals' shapes, once a day and only after a change.
+        // 10. At the day's end dead skeleton becomes rock, and the current follows the
+        // corals' shapes if any changed.
         let mut cache = Some(cache);
+        if self.step % STEPS_PER_DAY == FLOW_AT && self.skeleton_to_rock() {
+            cache = None;
+        }
         if self.step % STEPS_PER_DAY == FLOW_AT && self.corals.flow_stale {
             let ph = &self.params.physics;
             self.flow = compute_flow_open(
@@ -2575,6 +2703,302 @@ mod tests {
         // the shapes come back from a file
         let back = World::from_bytes(&w.to_bytes()).unwrap();
         assert_eq!(back.corals, w.corals);
+    }
+
+    /// Kills colony `i` as starvation does: its tissue thinned by hand, then one coral step.
+    fn kill(w: &mut World, i: usize) {
+        for cell in &mut w.corals.colonies[i].cells {
+            cell.host_c *= 0.01;
+        }
+        assert!(coral_step_now(w));
+        assert!(!w.corals.colonies[i].alive);
+    }
+
+    /// The small coral world with its stony colony dead, at the last step of a tank day.
+    fn dead_coral_world(seed: u64) -> World {
+        let mut w = crate::testutil::coral_world(seed);
+        kill(&mut w, 0);
+        w.step = FLOW_AT;
+        w
+    }
+
+    /// Per place (layer, cell, inside or not): what the slot there holds of every field and
+    /// of every strain.
+    fn by_place(w: &World) -> std::collections::BTreeMap<(usize, usize, usize, bool), Vec<f64>> {
+        (0..w.n_slots())
+            .map(|slot| {
+                let (layer, s) = w.place_of(slot);
+                let grid = w.layer_grid(layer);
+                let (x, y) = grid.cell_of(s);
+                let mut held: Vec<f64> = w.pore.f.iter().map(|f| f[slot]).collect();
+                held.extend(w.reg.strains.iter().map(|st| st.pore_c[slot]));
+                ((layer as usize, x, y, grid.is_inside(s)), held)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn dead_skeleton_becomes_rock_at_the_days_end() {
+        let mut w = dead_coral_world(5);
+        let ready = crate::coral::reef_rock::ready(&w.corals, Layer::Rock);
+        assert!(!ready.is_empty(), "13 fine cells fill some cells of the environment by half");
+        let dead_before = w.corals.colonies[0].cells.len();
+        let (slots, id) = (w.n_slots(), w.corals.colonies[0].id);
+        assert!(ready.iter().all(|(x, y)| w.grid.kind(*x, *y) == CellKind::Water));
+        w.step();
+        for (x, y) in &ready {
+            assert_eq!(w.grid.kind(*x, *y), CellKind::Rock);
+            let surface = w.grid.slot(*x, *y).expect("a surface");
+            assert!(w.grid.inside_of(surface).is_some(), "and an inside");
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                assert_eq!(w.corals.occ[0].get(x * FINE + dx, y * FINE + dy), crate::coral::FREE);
+            }
+        }
+        assert_eq!(w.n_slots(), slots + 2 * ready.len());
+        let n = ready.len() as u32;
+        assert!(w.events.contains(&Event::SkeletonBecameRock { step: FLOW_AT, layer: Layer::Rock, cells: n }));
+        assert!(w.events.contains(&Event::FlowRefreshed { step: FLOW_AT }), "the current follows in the same step");
+        assert!(!w.corals.flow_stale);
+        // lone dead cells remain dead skeleton, and their colony with them
+        let left: Vec<&crate::coral::Colony> = w.corals.colonies.iter().filter(|c| c.id == id).collect();
+        let lone = dead_before - left.first().map_or(0, |c| c.cells.len());
+        assert!(lone >= 2 * ready.len() && lone < dead_before, "{lone} of {dead_before} left");
+        for cell in &left[0].cells {
+            assert_eq!(w.corals.occ[0].get(cell.x as usize, cell.y as usize), crate::coral::DEAD);
+            assert_eq!(w.grid.kind(cell.x as usize / FINE, cell.y as usize / FINE), CellKind::Water);
+        }
+        // the new rock stops the light and the water
+        let (x, y) = ready[0];
+        assert_eq!(w.light.cell[y * FINE * w.grid.w * FINE + x * FINE], [0.0; N_BANDS]);
+        assert_eq!(w.flow.speed[y * w.grid.w + x], 0.0);
+        w.check_shape().unwrap();
+        w.check_finite().unwrap();
+        // the day after, nothing more happens
+        let events = w.events.len();
+        assert!(!w.skeleton_to_rock());
+        assert_eq!(w.events.len(), events);
+    }
+
+    #[test]
+    fn the_new_rock_holds_pool_water_and_the_books_close() {
+        let mut w = dead_coral_world(5);
+        let ready = crate::coral::reef_rock::ready(&w.corals, Layer::Rock);
+        let start = w.inventory();
+        let (pool, pool_m3) = (w.pool, w.volumes().pool_m3);
+        let (skeleton, cells) = (w.corals.colonies[0].skeleton_mol, w.corals.colonies[0].cells.len());
+        let exported = w.ledger.exported;
+        assert!(w.skeleton_to_rock());
+        assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
+        // the skeleton that left is exported, cell for cell
+        let left = w.corals.colonies[0].cells.len();
+        assert!(!w.corals.colonies[0].alive && left < cells);
+        let gone = skeleton * (cells - left) as f64 / cells as f64;
+        assert!((w.ledger.exported.ca - exported.ca - gone).abs() < 1e-12 * gone);
+        assert!((w.ledger.exported.c - exported.c - gone).abs() < 1e-12 * gone);
+        assert!((w.corals.colonies[0].skeleton_mol + gone - skeleton).abs() < 1e-12 * skeleton);
+        // surface and inside hold the pool's water, and nothing else
+        let vol = w.volumes();
+        assert!(vol.pool_m3 < pool_m3, "the new rock stands where water was");
+        for (x, y) in &ready {
+            let surface = w.grid.slot(*x, *y).unwrap();
+            for slot in [surface, w.grid.inside_of(surface).unwrap()] {
+                for f in 0..N_FIELDS {
+                    let held = w.pore.f[f][slot];
+                    if f < N_DISSOLVED {
+                        let want = pool[f] / pool_m3 * vol.pore_water_m3[slot];
+                        assert!((held - want).abs() <= 1e-12 * want.abs(), "field {f}: {held} vs {want}");
+                    } else {
+                        assert_eq!(held, 0.0, "no particles, nothing bound: field {f}");
+                    }
+                }
+                assert!(w.reg.strains.iter().all(|s| s.pore_c[slot] == 0.0), "no films");
+            }
+        }
+        // what filled the pores left the pool
+        let salt = Field::Ca as usize;
+        let in_pores: f64 = ready
+            .iter()
+            .map(|(x, y)| {
+                let surface = w.grid.slot(*x, *y).unwrap();
+                w.pore.f[salt][surface] + w.pore.f[salt][w.grid.inside_of(surface).unwrap()]
+            })
+            .sum();
+        assert!((pool[salt] - w.pool[salt] - in_pores).abs() < 1e-12 * pool[salt]);
+        w.check_shape().unwrap();
+    }
+
+    #[test]
+    fn every_strain_keeps_its_biomass_where_it_was() {
+        let mut w = dead_coral_world(5);
+        // films everywhere, so that every slot is told apart
+        for (k, s) in w.reg.strains.iter_mut().enumerate() {
+            for (slot, c) in s.pore_c.iter_mut().enumerate() {
+                *c = 1e-9 * (1 + k) as f64 + 1e-12 * slot as f64;
+            }
+            s.active.iter_mut().for_each(|a| *a = true);
+        }
+        // a strain's best place lies behind the cells that will turn: the last slot of the slice
+        let last = w.grid.n_slots() - 1;
+        let front_last = w.n_slots() - 1;
+        w.best_slot[0] = Some(last);
+        w.best_slot[1] = Some(front_last);
+        let place = |w: &World, slot: usize| {
+            let (layer, s) = w.place_of(slot);
+            (layer, w.layer_grid(layer).cell_of(s), w.layer_grid(layer).is_inside(s))
+        };
+        let (best, best_front) = (place(&w, last), place(&w, front_last));
+        let before = by_place(&w);
+        let totals: Vec<f64> = w.reg.strains.iter().map(|s| s.total_c()).collect();
+        assert!(w.skeleton_to_rock());
+        let after = by_place(&w);
+        assert!(after.len() > before.len());
+        for (key, held) in &before {
+            let now = &after[key];
+            // (the strains' columns exactly; the fields too, since only new slots took water)
+            assert_eq!(now, held, "{key:?}");
+        }
+        let n_fields = N_FIELDS;
+        for (key, held) in after.iter().filter(|(key, _)| !before.contains_key(*key)) {
+            assert!(held[n_fields..].iter().all(|c| *c == 0.0), "a new slot holds no film: {key:?}");
+        }
+        for (s, total) in w.reg.strains.iter().zip(&totals) {
+            assert_eq!(s.total_c(), *total);
+            assert_eq!(s.pore_c.len(), w.n_slots());
+            assert_eq!(s.active.len(), w.n_slots().div_ceil(BLOCK));
+            for (slot, c) in s.pore_c.iter().enumerate() {
+                assert!(*c == 0.0 || s.active[slot / BLOCK], "biomass in a block that is not looked at");
+            }
+        }
+        assert_eq!(place(&w, w.best_slot[0].unwrap()), best, "the best place is the same cell");
+        assert_eq!(place(&w, w.best_slot[1].unwrap()), best_front);
+        assert_ne!(w.best_slot[0], Some(last), "under a new number");
+        w.check_shape().unwrap();
+    }
+
+    #[test]
+    fn films_settle_on_the_new_rock() {
+        let mut w = dead_coral_world(5);
+        let ready = crate::coral::reef_rock::ready(&w.corals, Layer::Rock);
+        for s in &mut w.reg.strains {
+            s.pool_c = s.pool_c.max(1e-6); // cells drift in the water
+        }
+        let start = w.inventory();
+        for _ in 0..20 {
+            w.step();
+        }
+        let settled = ready.iter().any(|(x, y)| {
+            let surface = w.grid.slot(*x, *y).unwrap();
+            w.reg.strains.iter().any(|s| s.pore_c[surface] > 0.0)
+        });
+        assert!(settled, "drifting cells attach to the new surface");
+        // and the new pores take part in the water's exchange without losing matter
+        assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
+        w.check_finite().unwrap();
+        w.check_shape().unwrap();
+    }
+
+    #[test]
+    fn a_reload_across_the_change_continues_exactly() {
+        let run = |reload_before: bool, reload_after: bool| {
+            let mut w = dead_coral_world(5);
+            if reload_before {
+                w = World::from_bytes(&w.to_bytes()).unwrap();
+            }
+            w.step();
+            assert!(w.events.iter().any(|e| matches!(e, Event::SkeletonBecameRock { .. })));
+            if reload_after {
+                w = World::from_bytes(&w.to_bytes()).unwrap();
+            }
+            for _ in 0..7 {
+                w.step();
+            }
+            w.to_bytes()
+        };
+        let straight = run(false, false);
+        assert!(run(true, false) == straight, "saved before the change");
+        assert!(run(false, true) == straight, "saved after the change");
+    }
+
+    #[test]
+    fn the_change_is_the_same_on_any_thread_count() {
+        let run = |threads: usize| {
+            rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap().install(|| {
+                let mut w = dead_coral_world(5);
+                for _ in 0..7 {
+                    w.step();
+                }
+                w.to_bytes()
+            })
+        };
+        let one = run(1);
+        assert!(run(3) == one);
+        assert!(run(4) == one);
+    }
+
+    #[test]
+    fn front_rock_shifts_only_front_slots() {
+        let mut w = crate::testutil::small_world(3);
+        let (x, y) = crate::testutil::frag_site(&w, 0, Layer::Front, 0, 0);
+        w.add_frag(0, 0, Layer::Front, x, y).unwrap();
+        kill(&mut w, 0);
+        let ready = crate::coral::reef_rock::ready(&w.corals, Layer::Front);
+        assert!(!ready.is_empty());
+        assert!(crate::coral::reef_rock::ready(&w.corals, Layer::Rock).is_empty());
+        let (grid, rock_slots, front_slots) = (w.grid.clone(), w.grid.n_slots(), w.front.n_slots());
+        let rock_part = |w: &World| -> Vec<Vec<f64>> { w.pore.f.iter().map(|f| f[..rock_slots].to_vec()).collect() };
+        let (slice, before, flow) = (rock_part(&w), by_place(&w), w.flow.clone());
+        let start = w.inventory();
+        assert!(w.skeleton_to_rock());
+        assert_eq!(w.grid, grid, "the slice is as it was");
+        assert_eq!(rock_part(&w), slice, "and so are its slots, number for number");
+        assert!(w.flow == flow);
+        assert_eq!(w.front.n_slots(), front_slots + 2 * ready.len());
+        for (x, y) in &ready {
+            assert_eq!(w.front.kind(*x, *y), CellKind::Rock);
+        }
+        let after = by_place(&w);
+        assert!(before.iter().all(|(key, held)| &after[key] == held), "the bed's slots moved with their cells");
+        let n = ready.len() as u32;
+        assert!(w.events.contains(&Event::SkeletonBecameRock { step: w.step, layer: Layer::Front, cells: n }));
+        assert!(w.drift_since(start) < 1e-12);
+        w.check_shape().unwrap();
+        // the front layer's rock lives as the slice's does: its inside runs with the others,
+        // and a reload finds the same tank
+        for s in &mut w.reg.strains {
+            s.pool_c = s.pool_c.max(1e-6);
+        }
+        let start = w.inventory();
+        for _ in 0..14 {
+            w.step();
+        }
+        assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
+        w.check_finite().unwrap();
+        w.check_shape().unwrap();
+        let back = World::from_bytes(&w.to_bytes()).unwrap();
+        assert!(back.to_bytes() == w.to_bytes());
+    }
+
+    #[test]
+    fn a_tank_without_dead_coral_never_renumbers() {
+        let mut w = crate::testutil::coral_world(5);
+        let bytes = w.to_bytes();
+        assert!(!w.skeleton_to_rock());
+        assert!(w.to_bytes() == bytes);
+        // a dead soft coral leaves nothing to turn to rock; its empty colony is dropped
+        kill(&mut w, 1);
+        let (slots, colonies) = (w.n_slots(), w.corals.colonies.len());
+        assert!(w.skeleton_to_rock(), "the list of colonies changed");
+        assert_eq!(w.n_slots(), slots);
+        assert_eq!(w.corals.colonies.len(), colonies - 1);
+        assert!(!w.events.iter().any(|e| matches!(e, Event::SkeletonBecameRock { .. })));
+        w.check_shape().unwrap();
+        // a tank without corals passes the day's end untouched
+        let mut bare = crate::testutil::small_world(3);
+        bare.step = FLOW_AT;
+        let slots = bare.n_slots();
+        bare.step();
+        assert_eq!(bare.n_slots(), slots);
+        assert!(bare.events.is_empty());
     }
 
     /// Not a test: the cost of a coral step per patch, once, on demand.
