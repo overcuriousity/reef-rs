@@ -359,7 +359,7 @@ impl World {
             volume_factor: w.volume_factor,
             reg: w.reg.clone(),
             equip: w.equip.clone(),
-            ledger: w.ledger.clone(),
+            ledger: w.ledger,
             light_profile: w.light_profile.clone(),
             params: Params::from_current(&w.params),
             growth_c: w.growth_c.clone(),
@@ -372,8 +372,8 @@ impl World {
                 next_id: w.corals.next_id,
                 flow_stale: w.corals.flow_stale,
                 occ: w.corals.occ.clone(),
-                today: w.corals.today.clone(),
-                yesterday: w.corals.yesterday.clone(),
+                today: w.corals.today,
+                yesterday: w.corals.yesterday,
             },
         }
     }
