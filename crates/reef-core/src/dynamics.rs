@@ -7,7 +7,7 @@ use crate::config::{CELL_M, DT_S};
 use crate::fields::{Field, N_FIELDS, PoreFields, Volumes};
 use crate::grid::Grid;
 use crate::inventory::{BIOMASS_N_PER_C, BIOMASS_P_PER_C};
-use crate::net::{BLOCK, N_HID, N_IN, N_OUT};
+use crate::net::{BLOCK, N_HID, N_IN, N_OUT, Net};
 use crate::params::Params;
 use crate::rng::{gauss, hash64, unit};
 use crate::strain::{Ability, LineageRecord, Pigment, Registry, Strain};
@@ -165,8 +165,9 @@ const SALT_LOSS: u64 = 0x5EED_0004;
 /// Output bias that makes a fresh ability run at a level of 0.1 whatever the inputs are.
 const NEW_ABILITY_BIAS: f32 = -4.0;
 
-/// Changes about a fifth of the network's numbers a little.
-fn perturb_net(strain: &mut Strain, seed: u64, step: u64, parent_id: u64, p: &Params) {
+/// Changes about a fifth of the network's numbers a little. Strains and corals mutate their
+/// networks with this.
+pub fn perturb_net(net: &mut Net, seed: u64, step: u64, parent_id: u64, p: &Params) {
     let mut k = 0u64;
     let mut touch = |v: &mut f32| {
         if unit(hash64(seed ^ SALT_PICK, step, parent_id, k)) < p.microbe.mut_frac {
@@ -174,7 +175,6 @@ fn perturb_net(strain: &mut Strain, seed: u64, step: u64, parent_id: u64, p: &Pa
         }
         k += 1;
     };
-    let net = &mut strain.net;
     net.w1.iter_mut().flatten().for_each(&mut touch);
     net.b1.iter_mut().for_each(&mut touch);
     net.w2.iter_mut().flatten().for_each(&mut touch);
@@ -226,7 +226,7 @@ pub fn mutate(
                 child.pool_c = share;
             }
         }
-        perturb_net(&mut child, world_seed, step, parent_id, p);
+        perturb_net(&mut child.net, world_seed, step, parent_id, p);
 
         let parent_abilities = reg.strains[i].abilities;
         let pick = |salt: u64, k: u64| unit(hash64(world_seed ^ salt, step, parent_id, k));
@@ -619,6 +619,28 @@ mod tests {
         let mut c = three_ability_parent(&p);
         mutate_once(&mut c, 8, &p);
         assert_ne!(c.strains[1].net, child.net);
+    }
+
+    /// The mutant's network, hashed. The values were taken before `perturb_net` was given the
+    /// network alone (stage 2, for the corals' networks): the refactoring changed no number.
+    #[test]
+    fn mutating_strains_is_unchanged() {
+        let p = crate::params::Params::default_params();
+        let hash = |step: u64| {
+            let mut reg = three_ability_parent(&p);
+            mutate_once(&mut reg, step, &p);
+            let n = &reg.strains[1].net;
+            let bytes: Vec<u8> =
+                n.w1.iter()
+                    .flatten()
+                    .chain(&n.b1)
+                    .chain(n.w2.iter().flatten())
+                    .chain(&n.b2)
+                    .flat_map(|v| v.to_le_bytes())
+                    .collect();
+            crc32fast::hash(&bytes)
+        };
+        assert_eq!([hash(7), hash(8), hash(9)], [4092642098, 2644684586, 653499977]);
     }
 
     #[test]

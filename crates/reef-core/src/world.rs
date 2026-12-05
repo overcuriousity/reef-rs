@@ -11,7 +11,8 @@ use crate::config::STEPS_PER_DAY;
 use crate::config::{
     BACK_SHARE, CELL_M, ConfigError, DT_S, FINE, FRONT_SHARE, HEIGHT_CELLS, HEIGHT_FINE, Layer, ROCK_SHARE, WorldConfig,
 };
-use crate::coral::body::{COR_EVERY, ColonyOut, Demand, NAIVE, PatchEnv, Share, budget, demand};
+use crate::coral::body::{COR_EVERY, ColonyOut, Demand, PatchEnv, Share, budget, demand};
+use crate::coral::brain::patch_inputs;
 use crate::coral::skeleton::{GROW_EVERY, grow};
 use crate::coral::{BodyPlan, Corals, Fine, touches_water};
 use crate::dynamics::{Event, attach_detach_with, enforce_limits, mutate, refresh_active, spread, surface_slots_open};
@@ -115,6 +116,13 @@ pub struct World {
     pub(crate) cache: Option<Box<Cache>>,
 }
 
+/// What the corals' patches met in a step and what their networks answered, per colony
+/// (empty for a dead one) and cell.
+pub(crate) struct Sensed {
+    envs: Vec<Vec<PatchEnv>>,
+    exprs: Vec<Vec<[f32; N_OUT]>>,
+}
+
 #[derive(Clone)]
 pub(crate) struct Cache {
     vol: Volumes,
@@ -136,6 +144,8 @@ pub(crate) struct Cache {
     pool_light: [f32; N_BANDS],
     /// Light reaching the tissue of every cell of every colony (`World::face_light`).
     face_light: Vec<Vec<[f32; N_BANDS]>>,
+    /// Whether another colony stands within reach of each cell of each colony (`Corals::foreign`).
+    foreign: Vec<Vec<f32>>,
     /// True when `light` was computed with the lamp fully off.
     dark: bool,
     /// Per strain and slot: the wish to stay attached, NaN where not evaluated.
@@ -723,6 +733,7 @@ impl World {
             creep_inside: self.grid.inside_pairs(),
             slot_light: Vec::new(),
             face_light: Vec::new(),
+            foreign: self.corals.foreign(),
             slot_par: Vec::new(),
             pool_light: [0.0; N_BANDS],
             dark: false,
@@ -796,7 +807,7 @@ impl World {
             &mut self.ledger,
             species,
             form,
-            crate::net::Net::flat(NAIVE),
+            crate::coral::brain::naive_net(),
             layer,
             x,
             y,
@@ -807,16 +818,9 @@ impl World {
         Ok(id)
     }
 
-    /// One coral step: every living colony's body (`coral::body::budget`), with the open
-    /// water shared out so that all colonies together take no more than
-    /// `coral.uptake_share` of any field. Budgets are worked out side by side and applied
-    /// in colony order. Returns whether a shape changed (a colony died).
-    pub(crate) fn coral_step(&mut self, cache: &Cache, pool_m3: f64) -> bool {
-        let alive: Vec<usize> = (0..self.corals.colonies.len()).filter(|i| self.corals.colonies[*i].alive).collect();
-        if alive.is_empty() {
-            return false;
-        }
-        let dt_s = COR_EVERY as f64 * DT_S;
+    /// The open water as the corals meet it now: concentrations, drifting cells (mol C per
+    /// m³), the aragonite saturation, and the mean speed of every row of the slice.
+    fn coral_water(&self, pool_m3: f64) -> ([f64; N_FIELDS], f64, f64, Vec<f64>) {
         let conc = self.pool.map(|a| a / pool_m3);
         let drifting: f64 = self.reg.strains.iter().map(|s| s.pool_c).sum();
         let ph = &self.params.physics;
@@ -831,53 +835,108 @@ impl World {
         .omega_arag;
         // the front layer's water moves with the slice's row means
         let rows = row_speed_open(&self.grid, &self.flow, &self.filled(Layer::Rock));
-        let envs: Vec<Vec<PatchEnv>> = alive
+        (conc, drifting / pool_m3, omega, rows)
+    }
+
+    /// What every cell of colony `i` meets, given the light on its faces and `coral_water`.
+    fn patch_envs(
+        &self,
+        i: usize,
+        face_light: &[[f32; N_BANDS]],
+        (conc, drift_c, omega, rows): &([f64; N_FIELDS], f64, f64, Vec<f64>),
+    ) -> Vec<PatchEnv> {
+        let c = &self.corals.colonies[i];
+        let sp = &self.corals.species[c.species as usize];
+        let fine = self.fine(c.layer);
+        let area = c.patch_area_m2(sp);
+        c.cells
             .iter()
-            .map(|&i| {
-                let c = &self.corals.colonies[i];
-                let sp = &self.corals.species[c.species as usize];
-                let fine = self.fine(c.layer);
-                let area = c.patch_area_m2(sp);
-                c.cells
-                    .iter()
-                    .zip(&cache.face_light[i])
-                    .map(|(cell, light)| {
-                        let (x, y) = (cell.x as usize, cell.y as usize);
-                        let (ex, ey) = (x / FINE, y / FINE);
-                        let flow_m_s = match c.layer {
-                            Layer::Front => rows[ey],
-                            // the fastest water at the cell or beside it
-                            Layer::Rock => self
-                                .grid
-                                .neighbours(ex, ey)
-                                .chain(std::iter::once((ex, ey)))
-                                .map(|(nx, ny)| self.flow.speed[ny * self.grid.w + nx] as f64)
-                                .fold(0.0, f64::max),
-                        };
-                        PatchEnv {
-                            light: *light,
-                            flow_m_s,
-                            conc,
-                            drift_c: drifting / pool_m3,
-                            temp_c: self.temp_c,
-                            omega,
-                            area_m2: if touches_water(&fine, x, y) { area } else { 0.0 },
-                        }
-                    })
-                    .collect()
+            .zip(face_light)
+            .map(|(cell, light)| {
+                let (x, y) = (cell.x as usize, cell.y as usize);
+                let (ex, ey) = (x / FINE, y / FINE);
+                let flow_m_s = match c.layer {
+                    Layer::Front => rows[ey],
+                    // the fastest water at the cell or beside it
+                    Layer::Rock => self
+                        .grid
+                        .neighbours(ex, ey)
+                        .chain(std::iter::once((ex, ey)))
+                        .map(|(nx, ny)| self.flow.speed[ny * self.grid.w + nx] as f64)
+                        .fold(0.0, f64::max),
+                };
+                PatchEnv {
+                    light: *light,
+                    flow_m_s,
+                    conc: *conc,
+                    drift_c: *drift_c,
+                    temp_c: self.temp_c,
+                    omega: *omega,
+                    area_m2: if touches_water(&fine, x, y) { area } else { 0.0 },
+                }
+            })
+            .collect()
+    }
+
+    /// Every step: every patch of every living colony runs its colony's network on what it
+    /// senses (`Corals::sense`). Returns what the patches met and what they answered, per
+    /// colony; `None` in a tank without a living coral.
+    pub(crate) fn sense(&mut self, cache: &Cache, pool_m3: f64) -> Option<Sensed> {
+        if !self.corals.colonies.iter().any(|c| c.alive) {
+            return None;
+        }
+        let water = self.coral_water(pool_m3);
+        let envs: Vec<Vec<PatchEnv>> = (0..self.corals.colonies.len())
+            .map(|i| {
+                if self.corals.colonies[i].alive {
+                    self.patch_envs(i, &cache.face_light[i], &water)
+                } else {
+                    Vec::new()
+                }
             })
             .collect();
-        // until the colonies have their brains (stage 2 Task 15) every patch asks for the
-        // naive levels
-        let exprs: Vec<Vec<[f32; N_OUT]>> =
-            alive.iter().map(|&i| vec![NAIVE; self.corals.colonies[i].cells.len()]).collect();
+        let food = water.0[Field::PomC as usize] + water.1;
+        let exprs = self.corals.sense(&envs, &cache.foreign, food, DT_S, &self.params);
+        Some(Sensed { envs, exprs })
+    }
+
+    /// What the patch of colony `colony_id` at fine cell (x, y) of its layer senses and
+    /// answers now: the inputs and outputs of its network, built as the step builds them.
+    /// `None` if there is no such patch or the colony is dead.
+    pub fn patch_view(&self, colony_id: u32, x: usize, y: usize) -> Option<([f32; N_IN], [f32; N_OUT])> {
+        let i = self.corals.colonies.iter().position(|c| c.id == colony_id && c.alive)?;
+        let c = &self.corals.colonies[i];
+        let k = c.cells.iter().position(|cell| (cell.x as usize, cell.y as usize) == (x, y))?;
+        let pool_m3 = self.volumes().pool_m3;
+        let water = self.coral_water(pool_m3);
+        let envs = self.patch_envs(i, &self.face_light(i), &water);
+        let food = water.0[Field::PomC as usize] + water.1;
+        let foreign = self.corals.foreign();
+        let inputs = patch_inputs(&c.cells[k], c, &envs[k], food, foreign[i][k]);
+        Some((inputs, c.net.eval(&inputs)))
+    }
+
+    /// One coral step: every living colony's body (`coral::body::budget`) with what
+    /// `sense` found, the open water shared out so that all colonies together take no more
+    /// than `coral.uptake_share` of any field. Budgets are worked out side by side and
+    /// applied in colony order. Returns whether a shape changed (a colony died).
+    pub(crate) fn coral_step(&mut self, sensed: &Sensed) -> bool {
+        let alive: Vec<usize> = (0..self.corals.colonies.len()).filter(|i| self.corals.colonies[*i].alive).collect();
+        if alive.is_empty() {
+            return false;
+        }
+        let dt_s = COR_EVERY as f64 * DT_S;
+        let drifting: f64 = self.reg.strains.iter().map(|s| s.pool_c).sum();
+        let (envs, exprs) = (&sensed.envs, &sensed.exprs);
         let (corals, p) = (&self.corals, &self.params);
-        let of = |k: usize| (&corals.colonies[alive[k]], &corals.species[corals.colonies[alive[k]].species as usize]);
+        let of = |k: usize| {
+            (alive[k], &corals.colonies[alive[k]], &corals.species[corals.colonies[alive[k]].species as usize])
+        };
         let demands: Vec<Demand> = (0..alive.len())
             .into_par_iter()
             .map(|k| {
-                let (c, sp) = of(k);
-                demand(c, sp, &envs[k], &exprs[k], dt_s, p)
+                let (i, c, sp) = of(k);
+                demand(c, sp, &envs[i], &exprs[i], dt_s, p)
             })
             .collect();
         let mut total = Demand { fields: [0.0; N_FIELDS], drift_c: 0.0 };
@@ -891,8 +950,8 @@ impl World {
         let outs: Vec<ColonyOut> = (0..alive.len())
             .into_par_iter()
             .map(|k| {
-                let (c, sp) = of(k);
-                budget(c, sp, &envs[k], &exprs[k], &share, dt_s, p)
+                let (i, c, sp) = of(k);
+                budget(c, sp, &envs[i], &exprs[i], &share, dt_s, p)
             })
             .collect();
 
@@ -913,7 +972,6 @@ impl World {
                 cell.host_c = (cell.host_c + d.d_host).max(0.0);
                 cell.sym_c = (cell.sym_c + d.d_sym).max(0.0);
                 cell.stress = d.stress;
-                cell.ext = d.ext;
             }
             if let Some(cause) = out.died {
                 // a stony coral leaves its skeleton standing, a soft coral leaves nothing
@@ -1431,8 +1489,13 @@ impl World {
             }
         }
 
+        // 5a. Every patch's network, every step.
+        let sensed = self.sense(&cache, pool_m3);
         // 5b. The corals' bodies, once a minute.
-        let mut shapes_changed = self.step % COR_EVERY == 2 && self.coral_step(&cache, pool_m3);
+        let mut shapes_changed = match &sensed {
+            Some(sensed) if self.step % COR_EVERY == 2 => self.coral_step(sensed),
+            _ => false,
+        };
         // 5c. Stony corals' tips, once an hour.
         if self.step % GROW_EVERY == 2 {
             shapes_changed |= self.grow_corals();
@@ -1992,7 +2055,8 @@ mod tests {
         }
         let cache = w.cache.take().unwrap();
         let pool_m3 = cache.vol.pool_m3;
-        let changed = w.coral_step(&cache, pool_m3);
+        let sensed = w.sense(&cache, pool_m3);
+        let changed = sensed.is_some_and(|s| w.coral_step(&s));
         if !changed {
             w.cache = Some(cache);
         }
@@ -2316,6 +2380,115 @@ mod tests {
         let one = run(1, false);
         assert!(run(3, true) == one);
         assert!(run(4, false) == one);
+    }
+
+    /// Gives every colony a network of hashed random numbers.
+    fn random_brains(w: &mut World, salt: u64) {
+        for c in &mut w.corals.colonies {
+            let id = c.id as u64;
+            let mut k = 0;
+            let mut draw = |scale: f32| {
+                k += 1;
+                scale * (2.0 * crate::rng::unit(crate::rng::hash64(salt, id, k, 0)) as f32 - 1.0)
+            };
+            c.net.w1.iter_mut().flatten().for_each(|v| *v = draw(1.0));
+            c.net.b1.iter_mut().for_each(|v| *v = draw(1.0));
+            c.net.w2.iter_mut().flatten().for_each(|v| *v = draw(3.0));
+            c.net.b2.iter_mut().for_each(|v| *v = draw(2.0));
+        }
+    }
+
+    #[test]
+    fn the_inspector_sees_what_the_step_feeds() {
+        let mut w = crate::testutil::coral_world(5);
+        w.shift_clock(12 * 3600);
+        random_brains(&mut w, 11);
+        w.apply(Command::Feed { grams: 0.1 }).unwrap();
+        for _ in 0..4 {
+            w.step();
+        }
+        // what the next step will feed and get, taken from the step's own code on a copy
+        let mut copy = w.clone();
+        let cache = copy.build_cache();
+        let pool_m3 = cache.vol.pool_m3;
+        let sensed = copy.sense(&cache, pool_m3).unwrap();
+        let food =
+            w.pool[Field::PomC as usize] / pool_m3 + w.reg.strains.iter().map(|s| s.pool_c).sum::<f64>() / pool_m3;
+        let foreign = w.corals.foreign();
+        for (i, c) in w.corals.colonies.iter().enumerate() {
+            for (k, cell) in c.cells.iter().enumerate() {
+                let (inputs, outputs) = w.patch_view(c.id, cell.x as usize, cell.y as usize).unwrap();
+                assert_eq!(inputs, patch_inputs(cell, c, &sensed.envs[i][k], food, foreign[i][k]));
+                assert_eq!(outputs, sensed.exprs[i][k], "colony {i}, cell {k}");
+            }
+        }
+        // the inputs are alive: light by day, the constant, and they differ between colonies
+        let first = |i: usize| {
+            let c = &w.corals.colonies[i];
+            let lit = (0..c.cells.len()).max_by_key(|k| (sensed.envs[i][*k].light[5] * 1e6) as u64).unwrap();
+            w.patch_view(c.id, c.cells[lit].x as usize, c.cells[lit].y as usize).unwrap()
+        };
+        assert!(first(0).0[crate::coral::brain::CIN_LIGHT] > 0.0);
+        assert_eq!(first(0).0[crate::coral::brain::CIN_ONE], 1.0);
+        assert_ne!(first(0).1, first(1).1, "two networks, two answers");
+        // no such patch, no such colony, a dead colony
+        let c = &w.corals.colonies[0];
+        let (x, y) = (c.cells[0].x as usize, c.cells[0].y as usize);
+        assert!(w.patch_view(c.id, 0, 0).is_none());
+        assert!(w.patch_view(999, x, y).is_none());
+        let id = c.id;
+        w.corals.colonies[0].alive = false;
+        assert!(w.patch_view(id, x, y).is_none());
+    }
+
+    #[test]
+    fn outputs_only_scale_what_the_body_allows() {
+        for salt in [1u64, 2, 3] {
+            let mut w = crate::testutil::coral_world(5);
+            w.shift_clock(12 * 3600);
+            random_brains(&mut w, salt);
+            w.apply(Command::Feed { grams: 0.2 }).unwrap();
+            let start = w.inventory();
+            for _ in 0..40 {
+                w.step();
+            }
+            assert!(w.drift_since(start) < 1e-12, "salt {salt}: {}", w.drift_since(start));
+            w.check_finite().unwrap();
+            w.check_shape().unwrap();
+            for c in &w.corals.colonies {
+                assert!(c.cells.iter().all(|k| (0.0..=1.0).contains(&k.ext) && (0.0..=1.0).contains(&k.touch)));
+                assert!(c.cells.iter().all(|k| k.host_c >= 0.0 && k.sym_c >= 0.0) && c.reserve_c >= 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn polyps_move_every_step_and_remember_the_light() {
+        let mut w = crate::testutil::coral_world(5);
+        w.shift_clock(12 * 3600);
+        for c in &mut w.corals.colonies {
+            let mut levels = crate::coral::brain::NAIVE;
+            levels[crate::coral::brain::COUT_EXTEND] = 1.0;
+            c.net = crate::net::Net::flat(levels);
+        }
+        let before: Vec<f32> = w.corals.colonies.iter().map(|c| c.cells[0].ext).collect();
+        w.step(); // step 0 is no coral step: the polyps move all the same
+        for (c, was) in w.corals.colonies.iter().zip(&before) {
+            let b = &w.corals.species[c.species as usize].body;
+            assert!((c.cells[0].ext - was - (DT_S / b.extend_s) as f32).abs() < 1e-6, "one step's way out");
+        }
+        assert!(w.corals.colonies[0].cells.iter().any(|k| k.light_mean > 0.0), "the light is remembered");
+        // a disturbance is felt and fades
+        let c = &w.corals.colonies[0];
+        let (layer, x, y) = (c.layer, c.cells[0].x as usize, c.cells[0].y as usize);
+        let start = w.inventory();
+        let World { corals, pool, params, .. } = &mut w;
+        corals.disturb(pool, layer, x, y, 2, params);
+        assert_eq!(w.corals.colonies[0].cells[0].touch, 1.0);
+        assert!(w.drift_since(start) < 1e-12);
+        w.step();
+        let touch = w.corals.colonies[0].cells[0].touch;
+        assert!((touch - (-DT_S / w.params.coral.touch_fade_s).exp() as f32).abs() < 1e-6);
     }
 
     /// Not a test: the cost of a coral step per patch, once, on demand.

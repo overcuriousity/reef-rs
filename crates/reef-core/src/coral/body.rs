@@ -11,6 +11,8 @@
 //! could take of each field, the caller turns the demands of all colonies into one share per
 //! field, and `budget` never takes more than that share of its own demand.
 
+pub use crate::coral::brain::NAIVE;
+use crate::coral::brain::{COUT_EXPEL, COUT_FEED, COUT_MUCUS};
 use crate::coral::species::{Body, SpeciesDef};
 use crate::coral::{Colony, screen, skeleton};
 use crate::fields::{Field, N_FIELDS};
@@ -27,26 +29,6 @@ use crate::transport::boundary_layer_m;
 
 /// The corals' body runs on every `COR_EVERY`th step, in one step of a minute.
 pub const COR_EVERY: u64 = 6;
-
-/// What a patch's network asks for, each from 0 to 1. Outputs 7 to 9 are unused.
-pub const COUT_EXTEND: usize = 0;
-pub const COUT_FEED: usize = 1;
-pub const COUT_ATTACK: usize = 2;
-pub const COUT_MUCUS: usize = 3;
-pub const COUT_EXPEL: usize = 4;
-pub const COUT_SPAWN: usize = 5;
-pub const COUT_PULSE: usize = 6;
-
-/// The outputs of a coral that has learnt nothing: polyps half out, feeding at half
-/// strength, a little mucus, no attack, no expulsion, no spawning, pulsing at half strength.
-pub const NAIVE: [f32; N_OUT] = {
-    let mut out = [0.0; N_OUT];
-    out[COUT_EXTEND] = 0.5;
-    out[COUT_FEED] = 0.5;
-    out[COUT_MUCUS] = 0.1;
-    out[COUT_PULSE] = 0.5;
-    out
-};
 
 /// What one cell of a colony meets. `conc`, `drift_c`, `temp_c` and `omega` are the open
 /// water's; `area_m2` is the cell's tissue area, 0 for a cell that touches no water.
@@ -101,9 +83,8 @@ impl Share {
 pub struct CellOut {
     pub d_host: f64,
     pub d_sym: f64,
-    /// The cell's stress and extension after the step.
+    /// The cell's stress after the step.
     pub stress: f32,
-    pub ext: f32,
 }
 
 /// What one coral step does to a colony and, through it, to the open water.
@@ -128,8 +109,6 @@ pub struct ColonyOut {
 
 /// What a patch can do in this step, before any share is applied.
 struct Patch {
-    /// Exposure of the tissue: `ext_floor` when withdrawn, 1 when fully out.
-    ext: f32,
     /// Photons the symbionts absorb, mol.
     absorbed: f64,
     /// The most carbon the symbionts can fix, mol.
@@ -180,24 +159,11 @@ fn prepare(
     for ((cell, env), expr) in colony.cells.iter().zip(envs).zip(expr) {
         let a = env.area_m2;
         if a <= 0.0 {
-            patches.push(Patch {
-                ext: cell.ext,
-                absorbed: 0.0,
-                fix_max: 0.0,
-                sym_room: 0.0,
-                host_room: 0.0,
-                calc_max: 0.0,
-            });
+            patches.push(Patch { absorbed: 0.0, fix_max: 0.0, sym_room: 0.0, host_room: 0.0, calc_max: 0.0 });
             continue;
         }
-        // 1. The polyps move towards what the network asks for: out slowly, in fast.
-        let want = level(expr, COUT_EXTEND) as f32;
-        let ext = if want > cell.ext {
-            (cell.ext + (dt_s / b.extend_s) as f32).min(want)
-        } else {
-            (cell.ext - (dt_s / b.retract_s) as f32).max(want)
-        };
-        let e = b.ext_floor + (1.0 - b.ext_floor) * ext as f64;
+        // 1. How far the polyps are out (`Corals::sense` moves them, every step).
+        let e = b.ext_floor + (1.0 - b.ext_floor) * (cell.ext as f64).clamp(0.0, 1.0);
         // 2. Light: through the host's pigments to the symbionts. The light falls on the
         // cell's face; the tissue is `area_factor` times as large and correspondingly less lit.
         let (passed, _) = screen(&env.light, pigments, cell.host_c / a);
@@ -253,7 +219,7 @@ fn prepare(
         bound.fields[Field::PomN as usize] += b.assim * cleared_m3 * env.conc[Field::PomN as usize].max(0.0);
         bound.fields[Field::PomP as usize] += b.assim * cleared_m3 * env.conc[Field::PomP as usize].max(0.0);
         bound.drift_c += cleared_m3 * env.drift_c.max(0.0);
-        patches.push(Patch { ext, absorbed, fix_max, sym_room: room_s, host_room: room_h, calc_max });
+        patches.push(Patch { absorbed, fix_max, sym_room: room_s, host_room: room_h, calc_max });
     }
     // The most nitrogen and phosphorus any growth could use, and the most oxygen any
     // burning could use.
@@ -381,7 +347,7 @@ pub fn budget(
     let mut fixed = 0.0;
     for ((cell, env), (patch, expr)) in colony.cells.iter().zip(envs).zip(pre.patches.iter().zip(expr)) {
         if env.area_m2 <= 0.0 {
-            cells.push(CellOut { d_host: 0.0, d_sym: 0.0, stress: cell.stress, ext: patch.ext });
+            cells.push(CellOut { d_host: 0.0, d_sym: 0.0, stress: cell.stress });
             continue;
         }
         let fix = patch.fix_max * dic_share;
@@ -399,7 +365,7 @@ pub fn budget(
         let rate = if stress > b.bleach_at { b.bleach_rate } else { 0.0 } + b.expel_max * level(expr, COUT_EXPEL);
         let shed = (cell.sym_c * rate * dt_day).min(cell.sym_c);
         t.shed += shed;
-        cells.push(CellOut { d_host: 0.0, d_sym: -shed, stress: stress as f32, ext: patch.ext });
+        cells.push(CellOut { d_host: 0.0, d_sym: -shed, stress: stress as f32 });
     }
 
     // 6. Feeding: particles and drifting cells from the water the patches clear. What is
@@ -788,22 +754,19 @@ mod tests {
         assert_eq!(out.eaten_c, 0.0);
         assert_eq!(out.d_pool[Field::DomLC as usize], 0.0);
         assert_eq!(out.d_pool[Field::PomC as usize], 0.0);
-        assert_eq!(out.cells[0].ext, 0.0);
         assert!(out.cells[0].d_sym >= 0.0);
         // and at one they all happen
         let mut all = [0.0; N_OUT];
-        for o in [COUT_EXTEND, COUT_FEED, COUT_MUCUS, COUT_EXPEL] {
+        for o in [COUT_FEED, COUT_MUCUS, COUT_EXPEL] {
             all[o] = 1.0;
         }
         let out = run(&colony, &sp, &lit, all);
         assert!(out.eaten_c > 0.0);
         assert!(out.d_pool[Field::DomLC as usize] > 0.0);
         assert!(out.cells[0].d_sym < 0.0, "expelled");
-        // the polyps come out slowly: a tenth of the way in a minute
-        assert!((out.cells[0].ext - 0.1).abs() < 1e-6);
-        // and go in fast
+        // further out, the polyps catch more
         colony.cells[0].ext = 1.0;
-        assert_eq!(run(&colony, &sp, &lit, [0.0; N_OUT]).cells[0].ext, 0.0);
+        assert!(run(&colony, &sp, &lit, all).eaten_c > out.eaten_c);
     }
 
     #[test]

@@ -700,3 +700,20 @@ Rulings where the plan was open:
 - "The brightest tip first" is judged by the light three fine cells ahead of the tip, not at its place:
   the tip's own cell is inside the coral and dark.
 - The tip's disc may not touch the bottom row either (the plan names the edge and row 0).
+
+## 2026-12-05: Stage 2 Plan A, Task 15: the colony's network
+
+No parameter value changed. New rules that read the frozen values:
+
+- Every patch runs its colony's network every step (`Corals::sense`) on twelve inputs
+  (`coral::brain::patch_inputs`): light now, remembered light, flow, food, touch, another colony within
+  `body.reach_cells`, extension, symbionts per host tissue, stress, reserve per tissue, warmth, 1.
+  The references of the scaled inputs (10 and 100 µmol photons/m²/s, 0.05 m/s, 0.05 mol C/m³, 0.05, 0.1,
+  5 degrees) are fixed in the code, as the microbes' are; they are scales, not measured values.
+- Polyps now move every step (10 s) instead of once a minute, by `body.extend_s` and `body.retract_s`;
+  touch fades with `coral.touch_fade_s`; the remembered light follows with `coral.light_memory_h`.
+- A disturbance (`Corals::disturb`) costs a patch `coral.disturb_loss` × its extension of its tissue.
+- A frag's network answers the naive levels. Where the naive level is 0 (attack, expulsion, spawning) the
+  network answers 0.0001, as `Net::flat` does for the seed strains: a naive coral expels symbionts at one
+  ten-thousandth of `expel_max`. Before this task the body was fed exact zeros.
+- Strains mutate as before (`mutating_strains_is_unchanged`); `perturb_net` now takes the network alone.

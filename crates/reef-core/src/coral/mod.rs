@@ -5,6 +5,7 @@
 //! water can hold one. No coral cell has a slot.
 
 pub mod body;
+pub mod brain;
 pub mod skeleton;
 pub mod species;
 
