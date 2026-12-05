@@ -201,8 +201,8 @@ come from the simulation; the picture is art.
   is for sprites the program lights; a portrait is shown as drawn). Pocillopora pink,
   Pocillopora green, xenia cream.
 - **Frag** per species and form: the small piece the key holder drags into the tank, on its
-  plug, about 16 × 16 px base and 64 × 64 detail, and a version with a red tint-free "cannot
-  stand here" mark (a small crossed circle beside it, not a recolour).
+  plug, about 16 × 16 px base and 64 × 64 detail, and a small crossed-circle mark (8 × 8 px) the
+  program shows beside it where a frag cannot stand. The frag itself is not recoloured.
 - **Origin vignette** per species: a small map marker or habitat thumbnail, about 48 × 32 px,
   for "where it is from" (Indo-Pacific reef flats for Pocillopora, the Red Sea and Indo-Pacific
   for xenia).
