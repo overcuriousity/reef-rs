@@ -69,7 +69,6 @@ fn strata_writes_its_result() {
 }
 
 #[test]
-#[ignore = "a saved 3 mm tank is refused until file format 4 merges it onto 6 mm cells (stage 2 Task 3)"]
 fn strata_measures_an_upgraded_format_2_tank() {
     // the saved reference tank is format 2: on loading, all of its rock biomass goes inside
     let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../worlds/reference-seed7-run-in-day22.reef");

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use crate::world::World;
 
 pub mod v2;
+pub mod v3;
 
 pub const MAGIC: [u8; 8] = *b"REEFWRLD";
 /// Raise this whenever the serialised world changes shape, parameters included, so that an
@@ -17,7 +18,9 @@ pub const MAGIC: [u8; 8] = *b"REEFWRLD";
 /// by the tasks of plan 5 of stage 1 together: Task 3 added the light's row profile
 /// (`World::light_profile`) without raising the number, because format 3 exists only since
 /// Task 1 of that plan and no format-3 tank has been saved or published.
-pub const VERSION: u32 = 3;
+/// 4: the environment on cells of 6 mm (2026-12-05). Format 4 is defined by the tasks of stage
+/// 2's plan A together: no format 4 tank is saved or published before that plan's last task.
+pub const VERSION: u32 = 4;
 const HEADER_LEN: usize = 8 + 4 + 8 + 4;
 
 #[derive(Debug)]
@@ -83,18 +86,29 @@ pub fn save(world: &World, path: &Path) -> Result<(), SaveError> {
     })
 }
 
-/// One step of the upgrade chain: rewrites the payload of the given format into the next one.
-pub type Upgrade = fn(&[u8]) -> Result<Vec<u8>, SaveError>;
+/// One step of the upgrade chain: rewrites the payload of the given format into the next one,
+/// and says what it changed in the tank, for the notes of `reef migrate`.
+pub type Upgrade = fn(&[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError>;
 
 /// Upgrades from older formats: the format each applies to, and the function. There is no way
 /// to carry a format 1 file over.
-pub const UPGRADES: &[(u32, Upgrade)] = &[(2, upgrade_v2_to_v3)];
+pub const UPGRADES: &[(u32, Upgrade)] = &[(2, upgrade_v2_to_v3), (3, upgrade_v3_to_v4)];
 
 /// Format 2 to 3: every rock cell gets its inside; see `World::from_v2`.
-fn upgrade_v2_to_v3(payload: &[u8]) -> Result<Vec<u8>, SaveError> {
+fn upgrade_v2_to_v3(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {
     let old: v2::World = postcard::from_bytes(payload).map_err(|_| SaveError::Corrupt)?;
     old.check().map_err(SaveError::Invalid)?;
-    Ok(World::from_v2(old).to_bytes())
+    let bytes = postcard::to_allocvec(&World::from_v2(old)).expect("serialising to memory cannot fail");
+    Ok((bytes, Vec::new()))
+}
+
+/// Format 3 to 4: the tank's cells of 3 mm are merged onto cells of 6 mm; see
+/// `v3::World::upgrade`.
+fn upgrade_v3_to_v4(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {
+    let old: v3::World = postcard::from_bytes(payload).map_err(|_| SaveError::Corrupt)?;
+    old.check().map_err(SaveError::Invalid)?;
+    let (world, notes) = old.upgrade().map_err(SaveError::Invalid)?;
+    Ok((world.to_bytes(), notes))
 }
 
 /// Reads a world from `path`, or says why it cannot be trusted.
@@ -104,10 +118,15 @@ pub fn load(path: &Path) -> Result<World, SaveError> {
 
 /// Reads a world of the current or an older format; returns it with the format it was read from.
 pub fn load_any(path: &Path) -> Result<(World, u32), SaveError> {
+    load_noted(path).map(|(w, from, _)| (w, from))
+}
+
+/// As `load_any`, with what the upgrades changed in the tank (empty for a current file).
+pub fn load_noted(path: &Path) -> Result<(World, u32, Vec<String>), SaveError> {
     load_with(path, UPGRADES)
 }
 
-fn load_with(path: &Path, upgrades: &[(u32, Upgrade)]) -> Result<(World, u32), SaveError> {
+fn load_with(path: &Path, upgrades: &[(u32, Upgrade)]) -> Result<(World, u32, Vec<String>), SaveError> {
     let bytes = std::fs::read(path)?;
     if bytes.len() < MAGIC.len() {
         return Err(if MAGIC.starts_with(&bytes) { SaveError::Corrupt } else { SaveError::BadMagic });
@@ -129,16 +148,19 @@ fn load_with(path: &Path, upgrades: &[(u32, Upgrade)]) -> Result<(World, u32), S
         return Err(SaveError::Corrupt);
     }
     let mut payload = payload.to_vec();
+    let mut notes = Vec::new();
     for version in from..VERSION {
         let (_, step) = upgrades.iter().find(|(v, _)| *v == version).ok_or(SaveError::UnsupportedVersion(from))?;
-        payload = step(&payload)?;
+        let (next, said) = step(&payload)?;
+        payload = next;
+        notes.extend(said);
     }
     let world: World = postcard::from_bytes(&payload).map_err(|_| SaveError::Corrupt)?;
     // A matching checksum says the file is as written, not that what was written is sound.
     world.check_shape().map_err(SaveError::Invalid)?;
     world.params.validate().map_err(|e| SaveError::Invalid(format!("parameters: {e}")))?;
     world.check_finite().map_err(SaveError::Invalid)?;
-    Ok((world, from))
+    Ok((world, from, notes))
 }
 
 #[cfg(test)]
@@ -288,16 +310,18 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "a saved 3 mm tank is refused until file format 4 merges it onto 6 mm cells (stage 2 Task 3)"]
     fn the_saved_reference_tank_still_loads() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../worlds/reference-seed7-run-in-day22.reef");
         let (mut w, from) = load_any(&path).unwrap();
         assert_eq!(from, 2);
         assert_eq!(w.cfg, WorldConfig::reference(7));
         assert!(w.grid.n_inside() > 0);
-        for (surface, _) in w.grid.inside_pairs() {
-            assert!(w.reg.strains.iter().all(|s| s.pore_c[surface as usize] == 0.0), "rock surface {surface} is clean");
-        }
+        // Format 2's films all went inside the rock, so rock surfaces start clean, except where
+        // a 6 mm rock cell took in 3 mm sand cells with their films: those are few.
+        let pairs = w.grid.inside_pairs();
+        let with_films =
+            pairs.iter().filter(|(surface, _)| w.reg.strains.iter().any(|s| s.pore_c[*surface as usize] > 0.0)).count();
+        assert!(with_films * 20 < pairs.len(), "{with_films} of {} rock surfaces carry films", pairs.len());
         let start = w.inventory();
         w.step();
         let drift = w.drift_since(start);
@@ -321,17 +345,18 @@ mod tests {
         bytes[20..24].copy_from_slice(&crc32fast::hash(&payload).to_le_bytes());
         bytes.extend_from_slice(&payload);
         std::fs::write(&path, &bytes).unwrap();
-        fn first(p: &[u8]) -> Result<Vec<u8>, SaveError> {
+        fn first(p: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {
             assert_eq!(p.last(), Some(&1), "the later step must not have run yet");
-            Ok(p[..p.len() - 1].to_vec())
+            Ok((p[..p.len() - 1].to_vec(), vec!["first".into()]))
         }
-        fn second(p: &[u8]) -> Result<Vec<u8>, SaveError> {
+        fn second(p: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {
             assert_eq!(p.last(), Some(&2));
-            Ok(p[..p.len() - 1].to_vec())
+            Ok((p[..p.len() - 1].to_vec(), vec!["second".into()]))
         }
         let chain: &[(u32, Upgrade)] = &[(VERSION - 2, first), (VERSION - 1, second)];
-        let (back, from) = load_with(&path, chain).unwrap();
+        let (back, from, notes) = load_with(&path, chain).unwrap();
         assert_eq!(from, VERSION - 2);
+        assert_eq!(notes, ["first", "second"], "the notes of every step, in order");
         assert!(back.to_bytes() == w.to_bytes());
         let missing: &[(u32, Upgrade)] = &[(VERSION - 2, first)];
         assert!(matches!(load_with(&path, missing), Err(SaveError::UnsupportedVersion(v)) if v == VERSION - 2));
@@ -364,25 +389,39 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Writes `old` as a format 2 file.
-    fn write_v2(old: &v2::World, path: &Path) {
-        let payload = postcard::to_allocvec(old).unwrap();
+    /// Writes a payload as a world file of the given format.
+    fn write_as(version: u32, payload: &[u8], path: &Path) {
         let mut bytes = MAGIC.to_vec();
-        bytes.extend_from_slice(&2u32.to_le_bytes());
+        bytes.extend_from_slice(&version.to_le_bytes());
         bytes.extend_from_slice(&(payload.len() as u64).to_le_bytes());
-        bytes.extend_from_slice(&crc32fast::hash(&payload).to_le_bytes());
-        bytes.extend_from_slice(&payload);
+        bytes.extend_from_slice(&crc32fast::hash(payload).to_le_bytes());
+        bytes.extend_from_slice(payload);
         std::fs::write(path, bytes).unwrap();
+    }
+
+    /// Writes a payload as a file of the given format and loads it.
+    fn loaded(version: u32, payload: &[u8], name: &str) -> Result<(World, u32, Vec<String>), SaveError> {
+        let dir = temp_dir(name);
+        let path = dir.join("old.reef");
+        write_as(version, payload, &path);
+        let result = load_noted(&path);
+        std::fs::remove_dir_all(dir).unwrap();
+        result
     }
 
     /// Writes `old` as a format 2 file and loads it.
     fn upgraded(old: &v2::World, name: &str) -> Result<(World, u32), SaveError> {
-        let dir = temp_dir(name);
-        let path = dir.join("v2.reef");
-        write_v2(old, &path);
-        let result = load_any(&path);
-        std::fs::remove_dir_all(dir).unwrap();
-        result
+        loaded(2, &postcard::to_allocvec(old).unwrap(), name).map(|(w, from, _)| (w, from))
+    }
+
+    /// Writes `old` as a format 3 file and loads it.
+    fn upgraded_v3(old: &v3::World, name: &str) -> Result<(World, u32, Vec<String>), SaveError> {
+        loaded(3, &postcard::to_allocvec(old).unwrap(), name)
+    }
+
+    /// `w` as a format 2 tank of 3 mm cells that upgrades back onto `w`'s grid.
+    fn as_v2(w: &World) -> v2::World {
+        v3::World::split_from(w).to_v2()
     }
 
     /// Every element of `b` equals that of `a` to 1e-12 relative.
@@ -394,8 +433,21 @@ mod tests {
         }
     }
 
-    /// Format 2 had no light profile: an upgraded tank saved in daylight gets one from the lamp
-    /// at its last light step and the open water as saved, close to what the run itself held.
+    /// A small world fed and run across a creep step, so that films, particles and best
+    /// growths are in it.
+    fn lived_in(seed: u64) -> World {
+        let mut w = small_world(seed);
+        w.apply(Command::Feed { grams: 0.5 }).unwrap();
+        // 55 -> 65: crosses the creep step at 59, where the map of who lives where is refreshed
+        w.step = 55;
+        for _ in 0..10 {
+            w.step();
+        }
+        w
+    }
+
+    /// An upgraded tank saved in daylight gets its light and profile from the lamp at its last
+    /// light step and the open water as saved, close to what the run itself held.
     #[test]
     fn an_upgraded_lit_tank_gets_a_light_profile() {
         let mut w = small_world(4);
@@ -405,31 +457,201 @@ mod tests {
         for _ in 0..6 {
             w.step();
         }
-        let (back, _) = upgraded(&w.to_v2(), "upgrade-v2-lit").unwrap();
+        let (back, _) = upgraded(&as_v2(&w), "upgrade-v2-lit").unwrap();
         assert_eq!(back.light_profile.len(), back.grid.h);
         for (got, held) in back.light_profile.iter().zip(&w.light_profile) {
             for b in 0..crate::light::N_BANDS {
                 assert!(held[b] > 0.0 && (got[b] / held[b] - 1.0).abs() < 1e-4, "{} vs {}", got[b], held[b]);
             }
         }
+        assert_eq!(back.light.cell.len(), back.grid.w * back.grid.h);
+        assert!(back.light.cell.iter().flatten().any(|v| *v > 0.0), "the tank is lit");
     }
 
     #[test]
-    fn a_format_2_world_is_upgraded() {
-        use crate::fields::{Field, N_DISSOLVED, N_FIELDS};
-        let mut w = small_world(4);
-        w.apply(Command::Feed { grams: 0.5 }).unwrap();
-        // 55 -> 65: crosses the creep step at 59, where the map of who lives where is refreshed
-        w.step = 55;
-        for _ in 0..10 {
-            w.step();
+    fn a_format_3_world_is_upgraded() {
+        let w = lived_in(4);
+        let old = v3::World::split_from(&w);
+        assert_eq!((old.grid.w, old.grid.h), (150, 180), "a format 3 tank counts cells of 3 mm");
+        let (back, from, notes) = upgraded_v3(&old, "upgrade-v3").unwrap();
+        assert_eq!(from, 3);
+        assert_eq!(back.cfg, w.cfg);
+        assert_eq!(back.grid, w.grid, "uniform blocks of four merge back into the cell they were split from");
+        same_inventory(w.inventory(), back.inventory());
+        assert_eq!(back.reg.strains.len(), w.reg.strains.len());
+        // quarters add up exactly: every slot holds what it held
+        for f in 0..crate::fields::N_FIELDS {
+            assert_eq!(back.pore.f[f], w.pore.f[f], "pore field {f}");
         }
-        let mut old = w.to_v2();
+        for (b, s) in back.reg.strains.iter().zip(&w.reg.strains) {
+            assert_eq!(b.pore_c, s.pore_c, "strain {}", s.id);
+            assert_eq!(b.active, s.active, "strain {}", s.id);
+            assert_eq!(b.pool_c, s.pool_c);
+        }
+        assert_eq!(back.pool, w.pool);
+        assert_eq!(back.flow.speed, w.flow.speed, "the flow is computed anew for the merged grid");
+        assert_eq!(back.equip, w.equip);
+        assert!(notes[0].starts_with("cells of 3 mm merged into cells of 6 mm"), "{notes:?}");
+        assert!(notes[1].contains("1.0000 times the open water"), "{notes:?}");
+        // the upgraded world runs on and keeps its books
+        let mut back = back;
+        let start = back.inventory();
+        for _ in 0..10 {
+            back.step();
+        }
+        back.check_finite().unwrap();
+        assert!(back.drift_since(start) < 1e-12);
+    }
+
+    /// A marked amount of silicate and of one strain in one 3 mm cell is found whole in the slot
+    /// the rule names: its own 6 mm cell where that stays rock, the nearest rock or sand where
+    /// the 6 mm cell becomes water.
+    #[test]
+    fn merged_matter_lands_in_its_own_cell_or_the_nearest_rock() {
+        use crate::fields::Field;
+        use crate::grid::{CellKind, Grid};
+        let w = small_world(4);
+        let mut old = v3::World::split_from(&w);
+        // empty the tank's rock and sand, then build a spur: one 3 mm cell of rock standing on
+        // the sand in a 6 mm cell that holds nothing else, which the merge turns to water
+        let g = &old.grid;
+        let (fw, fh) = (g.w, g.h);
+        let mut kinds: Vec<CellKind> = (0..fw * fh).map(|i| g.kind(i % fw, i / fw)).collect();
+        let x = (2..fw - 2)
+            .step_by(2)
+            .find(|&x| (0..4).all(|d| (0..fh).all(|y| kinds[y * fw + x - 2 + d] != CellKind::Rock)))
+            .expect("a stretch of bed without rock");
+        let top = (0..fh).find(|&y| kinds[y * fw + x] == CellKind::Sand).unwrap();
+        assert!(top.is_multiple_of(2), "the bed's top is a whole 6 mm cell");
+        kinds[(top - 1) * fw + x] = CellKind::Rock;
+        let fine = Grid::new(fw, fh, kinds);
+        let n = fine.n_slots();
+        old.pore = crate::fields::PoreFields::new(n);
+        for s in &mut old.reg.strains {
+            s.pore_c = vec![0.0; n];
+            s.active = vec![false; n.div_ceil(crate::net::BLOCK)];
+        }
+        old.best_slot.iter_mut().for_each(|b| *b = None);
+        let spur = fine.slot(x, top - 1).unwrap();
+        let spur_inside = fine.inside_of(spur).unwrap();
+        let bed = fine.slot(x + 1, top + 2).unwrap(); // sand, in the 6 mm cell below the top one
+        old.pore.f[Field::Si as usize][spur] = 3.0;
+        old.pore.f[Field::Si as usize][spur_inside] = 5.0;
+        old.pore.f[Field::Si as usize][bed] = 7.0;
+        old.reg.strains[1].pore_c[spur_inside] = 2.0;
+        old.best_slot[0] = Some(spur_inside);
+        old.grid = fine;
+        let (back, _, _) = upgraded_v3(&old, "upgrade-v3-marked").unwrap();
+        let g = &back.grid;
+        let (ex, ey) = (x / 2, (top - 1) / 2);
+        assert_eq!(g.kind(ex, ey), CellKind::Water, "a quarter of rock does not make a rock cell");
+        // the nearest rock or sand is the sand cell directly below
+        let below = g.slot(ex, ey + 1).unwrap();
+        assert_eq!(g.kind(ex, ey + 1), CellKind::Sand);
+        let own = g.slot(ex, top / 2 + 1).unwrap();
+        let si = &back.pore.f[Field::Si as usize];
+        assert_eq!(si[below], 8.0, "surface and inside of the lost spur, in the nearest sand");
+        assert_eq!(si[own], 7.0, "sand stays in its own cell");
+        assert_eq!(si.iter().sum::<f64>(), 15.0);
+        assert_eq!(back.reg.strains[1].pore_c[below], 2.0);
+        assert_eq!(back.best_slot()[0], Some(below), "a best growth follows its slot's matter");
+    }
+
+    #[test]
+    fn an_odd_length_gains_a_column() {
+        use crate::fields::Field;
+        use crate::grid::Grid;
+        let w = small_world(5);
+        let mut old = v3::World::split_from(&w);
+        // one more column of 3 mm cells: 151, a copy of the last
+        let g = &old.grid;
+        let (fw, fh) = (g.w, g.h);
+        let kinds = (0..(fw + 1) * fh).map(|i| g.kind((i % (fw + 1)).min(fw - 1), i / (fw + 1))).collect();
+        let fine = Grid::new(fw + 1, fh, kinds);
+        let n = fine.n_slots();
+        // matter by cell: every slot of the old numbering keeps its amount in its cell
+        let mut pore = crate::fields::PoreFields::new(n);
+        for slot in 0..g.n_slots() {
+            let (x, y) = g.cell_of(slot);
+            let s = fine.slot(x, y).unwrap();
+            let to = if g.is_inside(slot) { fine.inside_of(s).unwrap() } else { s };
+            for f in 0..crate::fields::N_FIELDS {
+                pore.f[f][to] = old.pore.f[f][slot];
+            }
+        }
+        // and a marked amount in the added column's sand
+        let added = fine.slot(fw, fh - 1).unwrap();
+        pore.f[Field::Si as usize][added] += 11.0;
+        let si_before: f64 = pore.f[Field::Si as usize].iter().sum();
+        old.pore = pore;
+        for s in &mut old.reg.strains {
+            s.pore_c = vec![0.0; n];
+            s.active = vec![false; n.div_ceil(crate::net::BLOCK)];
+        }
+        old.best_slot.iter_mut().for_each(|b| *b = None);
+        old.flow.speed = vec![0.0; (fw + 1) * fh];
+        old.light.cell = vec![[0.0; crate::light::N_BANDS]; (fw + 1) * fh];
+        old.cfg.length_cells = fw + 1;
+        old.grid = fine;
+        let (back, _, notes) = upgraded_v3(&old, "upgrade-v3-odd").unwrap();
+        assert_eq!(back.cfg.length_cells, 76, "151 cells of 3 mm become 76 of 6 mm");
+        assert_eq!(back.grid.w, 76);
+        let si_after: f64 = back.pore.f[Field::Si as usize].iter().sum();
+        assert!((si_after - si_before).abs() <= 1e-12 * si_before, "{si_after} vs {si_before}");
+        let last = back.grid.slot(75, back.grid.h - 1).unwrap();
+        assert!(back.pore.f[Field::Si as usize][last] >= 11.0, "the added column's matter is in the last column");
+        assert!(notes.iter().any(|n| n.contains("an odd number")), "{notes:?}");
+    }
+
+    #[test]
+    fn a_saved_best_slot_follows_its_cell() {
+        let w = lived_in(4);
+        let mut old = v3::World::split_from(&w);
+        let (rock, rock_inside) = w.grid.inside_pairs()[3];
+        let sand = (0..w.grid.n_porous()).find(|s| w.grid.inside_of(*s).is_none()).unwrap();
+        // any quarter of a cell will do: take the last one of each
+        let quarter = |slot: usize, inside: bool| {
+            let (x, y) = w.grid.slot_xy(slot);
+            let s = old.grid.slot(2 * x + 1, 2 * y + 1).unwrap();
+            if inside { old.grid.inside_of(s).unwrap() } else { s }
+        };
+        old.best_slot[0] = Some(quarter(rock as usize, false));
+        old.best_slot[1] = Some(quarter(rock as usize, true));
+        old.best_slot[2] = Some(quarter(sand, false));
+        old.best_slot[3] = None;
+        let (back, _, _) = upgraded_v3(&old, "upgrade-v3-best").unwrap();
+        assert_eq!(back.best_slot()[..4], [Some(rock as usize), Some(rock_inside as usize), Some(sand), None]);
+    }
+
+    #[test]
+    fn a_damaged_format_3_world_is_refused() {
+        let w = small_world(2);
+        let mut short = v3::World::split_from(&w);
+        short.pore.f[3].pop();
+        assert!(matches!(upgraded_v3(&short, "v3-short"), Err(SaveError::Invalid(why)) if why.contains("pore water")));
+        let mut low = v3::World::split_from(&w);
+        low.grid = w.grid.clone();
+        assert!(matches!(upgraded_v3(&low, "v3-size"), Err(SaveError::Invalid(why)) if why.contains("format 3 grid")));
+        let mut best = v3::World::split_from(&w);
+        best.best_slot[0] = Some(usize::MAX);
+        assert!(matches!(upgraded_v3(&best, "v3-best"), Err(SaveError::Invalid(why)) if why.contains("best growth")));
+    }
+
+    #[test]
+    fn format_2_still_upgrades_through_3() {
+        use crate::fields::{Field, N_DISSOLVED, N_FIELDS};
+        let w = lived_in(4);
+        let mut old = as_v2(&w);
         // best growth recorded on a rock surface, on sand and in the open water
         let (rock, rock_inside) = w.grid.inside_pairs()[3];
         let sand = (0..w.grid.n_porous()).find(|s| w.grid.inside_of(*s).is_none()).unwrap();
-        old.best_slot[0] = Some(rock as usize);
-        old.best_slot[1] = Some(sand);
+        let fine = v3::World::split_from(&w).grid;
+        let quarter = |slot: usize| {
+            let (x, y) = w.grid.slot_xy(slot);
+            fine.slot(2 * x, 2 * y).unwrap()
+        };
+        old.best_slot[0] = Some(quarter(rock as usize));
+        old.best_slot[1] = Some(quarter(sand));
         old.best_slot[2] = None;
         let (back, from) = upgraded(&old, "upgrade-v2").unwrap();
         assert_eq!(
@@ -439,8 +661,7 @@ mod tests {
         );
         assert_eq!(from, 2);
         let g = &back.grid;
-        assert_eq!(g.n_porous(), old.grid.cell_of_slot.len());
-        assert_eq!(g.n_slots(), w.grid.n_slots());
+        assert_eq!(*g, w.grid);
         assert!(g.n_inside() > 100);
         same_inventory(w.inventory(), back.inventory());
         assert_eq!(back.params, Params::default_params());
@@ -448,9 +669,13 @@ mod tests {
         let vol = back.volumes();
         for (surface, inside) in g.inside_pairs() {
             let (s, i) = (surface as usize, inside as usize);
-            for strain in &back.reg.strains {
+            for (strain, was) in back.reg.strains.iter().zip(&w.reg.strains) {
                 assert_eq!(strain.pore_c[s], 0.0, "strain {} on rock surface {s}", strain.id);
-                assert_eq!(strain.pore_c[i], old.reg.strains.iter().find(|o| o.id == strain.id).unwrap().pore_c[s]);
+                assert_eq!(
+                    strain.pore_c[i],
+                    was.pore_c[s] + was.pore_c[i],
+                    "format 2 held a rock cell's films in one slot"
+                );
             }
             for f in N_DISSOLVED..N_FIELDS {
                 assert_eq!(back.pore.f[f][s], 0.0, "particles on rock surface {s}");
@@ -460,7 +685,7 @@ mod tests {
         }
         for sand in (0..g.n_porous()).filter(|s| g.inside_of(*s).is_none()) {
             for f in 0..N_FIELDS {
-                assert_eq!(back.pore.f[f][sand], old.pore.f[f][sand], "sand slot {sand} is untouched");
+                assert_eq!(back.pore.f[f][sand], w.pore.f[f][sand], "sand slot {sand} is untouched");
             }
         }
         for strain in &back.reg.strains {
@@ -484,7 +709,7 @@ mod tests {
     fn an_upgraded_dead_tank_loads() {
         let mut w = small_world(5);
         w.reg.strains.clear();
-        let (mut back, _) = upgraded(&w.to_v2(), "upgrade-dead").unwrap();
+        let (mut back, _, _) = upgraded_v3(&v3::World::split_from(&w), "upgrade-dead").unwrap();
         same_inventory(w.inventory(), back.inventory());
         assert!(back.reg.strains.is_empty());
         let start = back.inventory();
@@ -499,15 +724,16 @@ mod tests {
     fn a_format_2_tank_without_rock_or_with_strains_only_in_sand_is_upgraded() {
         let w = small_world(6);
         // every rock cell made sand: the numbering of porous cells stays the same
-        let mut old = w.to_v2();
+        let mut old = as_v2(&w);
         old.grid.kinds.iter_mut().filter(|k| **k == 1).for_each(|k| *k = 2);
         let (back, _) = upgraded(&old, "upgrade-no-rock").unwrap();
         assert_eq!(back.grid.n_inside(), 0);
         assert_eq!(back.grid.n_slots(), back.grid.n_porous());
         same_inventory(w.inventory(), back.inventory());
         // strains only in sand
-        let mut old = w.to_v2();
-        let rock: Vec<usize> = w.grid.inside_pairs().iter().map(|(s, _)| *s as usize).collect();
+        let mut old = as_v2(&w);
+        let fine = v3::World::split_from(&w).grid;
+        let rock: Vec<usize> = fine.inside_pairs().iter().map(|(s, _)| *s as usize).collect();
         for s in &mut old.reg.strains {
             for slot in &rock {
                 s.pool_c += s.pore_c[*slot];
@@ -522,40 +748,42 @@ mod tests {
     #[test]
     fn a_damaged_format_2_world_is_refused() {
         let w = small_world(2);
-        let mut short = w.to_v2();
+        let mut short = as_v2(&w);
         short.pore.f[3].pop();
         assert!(matches!(upgraded(&short, "v2-short"), Err(SaveError::Invalid(why)) if why.contains("pore water")));
-        let mut strain = w.to_v2();
+        let mut strain = as_v2(&w);
         strain.reg.strains[2].pore_c.push(1.0);
         assert!(matches!(upgraded(&strain, "v2-strain"), Err(SaveError::Invalid(why)) if why.contains("strain")));
-        let mut grid = w.to_v2();
+        let mut grid = as_v2(&w);
         grid.grid.kinds.pop();
         assert!(matches!(upgraded(&grid, "v2-grid"), Err(SaveError::Invalid(why)) if why.contains("grid")));
-        let mut renumbered = w.to_v2();
+        let mut renumbered = as_v2(&w);
         renumbered.grid.kinds[0] = 1;
         assert!(
             matches!(upgraded(&renumbered, "v2-numbering"), Err(SaveError::Invalid(why)) if why.contains("numbering"))
         );
-        // a format 3 payload declared as format 2 is not misread
-        let dir = temp_dir("v3-as-v2");
+        // a current payload declared as format 2 or 3 is not misread
+        let dir = temp_dir("v4-as-older");
         let path = dir.join("w.reef");
         save(&w, &path).unwrap();
-        let mut bytes = std::fs::read(&path).unwrap();
-        bytes[8..12].copy_from_slice(&2u32.to_le_bytes());
-        std::fs::write(&path, bytes).unwrap();
-        assert!(matches!(load(&path), Err(SaveError::Corrupt | SaveError::Invalid(_))));
+        for version in [2u32, 3] {
+            let mut bytes = std::fs::read(&path).unwrap();
+            bytes[8..12].copy_from_slice(&version.to_le_bytes());
+            std::fs::write(&path, bytes).unwrap();
+            assert!(matches!(load(&path), Err(SaveError::Corrupt | SaveError::Invalid(_))), "as format {version}");
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn format_4_is_refused() {
-        let dir = temp_dir("format4");
+    fn format_5_is_refused() {
+        let dir = temp_dir("format5");
         let path = dir.join("w.reef");
         save(&small_world(1), &path).unwrap();
         let mut bytes = std::fs::read(&path).unwrap();
-        bytes[8..12].copy_from_slice(&4u32.to_le_bytes());
+        bytes[8..12].copy_from_slice(&5u32.to_le_bytes());
         std::fs::write(&path, bytes).unwrap();
-        assert!(matches!(load(&path), Err(SaveError::UnsupportedVersion(4))));
+        assert!(matches!(load(&path), Err(SaveError::UnsupportedVersion(5))));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

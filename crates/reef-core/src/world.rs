@@ -29,7 +29,7 @@ use crate::transport::{
 };
 
 /// Light is recomputed every minute of tank time.
-const LIGHT_EVERY: u64 = 6;
+pub(crate) const LIGHT_EVERY: u64 = 6;
 /// The films inside the rock run their metabolism once a minute, in one step of a minute, on
 /// the steps where `step % INSIDE_EVERY == INSIDE_EVERY - 1`; films on surfaces and in sand
 /// run every step. An inside exchanges matter only with its own surface, at about 3.4 per day
@@ -78,19 +78,19 @@ pub struct World {
     pub light_profile: Vec<[f32; N_BANDS]>,
     pub params: Params,
     /// Biomass each strain built since mutation was last handled.
-    growth_c: Vec<f64>,
+    pub(crate) growth_c: Vec<f64>,
     /// Each strain's largest growth in one place in ten seconds since then, and where (`None` =
     /// open water). A rock inside's growth over its minute counts as a sixth per ten seconds.
-    best_amount: Vec<f64>,
-    best_slot: Vec<Option<usize>>,
-    events: Vec<Event>,
+    pub(crate) best_amount: Vec<f64>,
+    pub(crate) best_slot: Vec<Option<usize>>,
+    pub(crate) events: Vec<Event>,
     /// Values derived from the state above; rebuilt whenever missing.
     #[serde(skip)]
-    cache: Option<Box<Cache>>,
+    pub(crate) cache: Option<Box<Cache>>,
 }
 
 #[derive(Clone)]
-struct Cache {
+pub(crate) struct Cache {
     vol: Volumes,
     full_pool_m3: f64,
     pairs: Vec<(u32, u32)>,
@@ -301,25 +301,21 @@ impl World {
         })
     }
 
-    /// A world of file format 2, carried over to the current format. Format 2 had no rock
-    /// insides. Each rock cell's dissolved matter is split between its surface and its inside by
-    /// their water, so concentrations stay as they were. All its particles and all biomass of
-    /// every strain go to the inside, so the rock surfaces start clean. Sand is left as it was.
-    /// The parameters format 2 lacked get their default values.
+    /// A world of file format 2, carried over to format 3. Format 2 had no rock insides. Each
+    /// rock cell's dissolved matter is split between its surface and its inside by their water,
+    /// so concentrations stay as they were. All its particles and all biomass of every strain go
+    /// to the inside, so the rock surfaces start clean. Sand is left as it was. The parameters
+    /// format 2 lacked get their default values.
     ///
-    /// Format 2 had no row profile of the light. It is all zero if the saved light is (the lamp
-    /// was off when the light was last computed). Otherwise it is computed from the lamp at the
-    /// last step that computed the light and the open water as saved, which is as close to what
-    /// an unbroken run would hold as can be known: the open water of that step is not saved.
-    /// The lamp settings and the clock offset are also taken as saved and applied to that past
-    /// step, as if they had not changed since it.
-    ///
-    /// `old` must have passed `v2::World::check`; the result is checked when it is loaded.
-    pub(crate) fn from_v2(old: crate::save::v2::World) -> World {
+    /// Format 2 had no row profile of the light. It is left all zero here: the upgrade from
+    /// format 3 computes the light and its profile anew for the merged grid, from the lamp at
+    /// the last step that computed the light and the open water as saved.
+    pub(crate) fn from_v2(old: crate::save::v2::World) -> crate::save::v3::World {
         let kinds =
             old.grid.kinds.iter().map(|k| [CellKind::Water, CellKind::Rock, CellKind::Sand][*k as usize]).collect();
         let grid = Grid::new(old.grid.w, old.grid.h, kinds);
         let params = old.params.upgrade();
+        // only the ratio of a surface's water to its inside's is used, which no cell size changes
         let vol = Volumes::new(&old.cfg, &grid, &params, old.volume_factor);
         let n = grid.n_slots();
         let pairs = grid.inside_pairs();
@@ -349,18 +345,11 @@ impl World {
         refresh_active(&mut reg);
         // a best growth on a rock surface now lies in its inside, where the biomass went
         let best_slot = old.best_slot.iter().map(|slot| slot.map(|s| grid.inside_of(s).unwrap_or(s))).collect();
-        let light_profile = if old.light.cell.iter().flatten().all(|v| *v == 0.0) {
-            vec![[0.0; N_BANDS]; grid.h]
-        } else {
-            let light_step = old.step.saturating_sub(1) / LIGHT_EVERY * LIGHT_EVERY;
-            let top = old.equip.lamp_output(old.clock.second_of_day(light_step));
-            let pool_m3 = grid.n_water() as f64 * old.cfg.cell_m3() * old.volume_factor;
-            row_profile(grid.h, &top, &old.pool.map(|a| a / pool_m3), &params)
-        };
-        World {
+        crate::save::v3::World {
             cfg: old.cfg,
             step: old.step,
             clock: old.clock,
+            light_profile: vec![[0.0; N_BANDS]; grid.h],
             grid,
             flow: old.flow,
             pool: old.pool,
@@ -371,13 +360,11 @@ impl World {
             equip: old.equip,
             ledger: old.ledger,
             light: old.light,
-            light_profile,
             params,
             growth_c: old.growth_c,
             best_amount: old.best_amount,
             best_slot,
             events: old.events,
-            cache: None,
         }
     }
 
@@ -385,48 +372,6 @@ impl World {
     #[cfg(test)]
     pub(crate) fn best_slot(&self) -> &[Option<usize>] {
         &self.best_slot
-    }
-
-    /// The world as format 2 would have stored it: each rock cell's inside merged back into its
-    /// slot. Tests write format 2 files with it.
-    #[cfg(test)]
-    pub(crate) fn to_v2(&self) -> crate::save::v2::World {
-        let n = self.grid.n_porous();
-        let pairs = self.grid.inside_pairs();
-        let merged = |v: &[f64]| {
-            let mut out = v[..n].to_vec();
-            for &(surface, inside) in &pairs {
-                out[surface as usize] += v[inside as usize];
-            }
-            out
-        };
-        let mut reg = self.reg.clone();
-        for strain in &mut reg.strains {
-            strain.pore_c = merged(&strain.pore_c);
-            strain.active = vec![false; n.div_ceil(BLOCK)];
-        }
-        refresh_active(&mut reg);
-        crate::save::v2::World {
-            cfg: self.cfg.clone(),
-            step: self.step,
-            clock: self.clock.clone(),
-            grid: self.grid.to_v2(),
-            flow: self.flow.clone(),
-            pool: self.pool,
-            pore: PoreFields { f: std::array::from_fn(|f| merged(&self.pore.f[f])) },
-            temp_c: self.temp_c,
-            volume_factor: self.volume_factor,
-            reg,
-            equip: self.equip.clone(),
-            ledger: self.ledger,
-            light: self.light.clone(),
-            params: (&self.params).into(),
-            growth_c: self.growth_c.clone(),
-            best_amount: self.best_amount.clone(),
-            // a best growth in an inside was, in format 2, in its rock cell's one slot
-            best_slot: self.best_slot.iter().map(|slot| slot.map(|s| self.grid.surface_of(s))).collect(),
-            events: self.events.clone(),
-        }
     }
 
     /// Water volumes at the current water level.

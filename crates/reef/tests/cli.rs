@@ -124,7 +124,6 @@ fn a_world_gone_wrong_is_not_saved() {
 }
 
 #[test]
-#[ignore = "a saved 3 mm tank is refused until file format 4 merges it onto 6 mm cells (stage 2 Task 3)"]
 fn info_of_reference_tank_shows_its_volume() {
     // the saved reference tank, loaded and not stepped; that `reef new` makes a tank of this size
     // by default is a unit test of the program (`new_makes_the_reference_tank_by_default`)

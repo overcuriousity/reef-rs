@@ -105,7 +105,7 @@ fn migrate_steps(input: &Path, out: &Path, opts: MigrateOptions, steps: u64) -> 
             return Err("--out must not be the input file; a migration never changes its input".into());
         }
     }
-    let (mut world, from_version) = save::load_any(input).map_err(|e| load_error(input, e))?;
+    let (mut world, from_version, upgrade_notes) = save::load_noted(input).map_err(|e| load_error(input, e))?;
     let mut notes = Vec::new();
     if from_version != save::VERSION {
         notes.push(format!("file format {from_version} upgraded to {}", save::VERSION));
@@ -113,6 +113,7 @@ fn migrate_steps(input: &Path, out: &Path, opts: MigrateOptions, steps: u64) -> 
     if from_version == 2 {
         notes.push(CLEAN_SURFACES.into());
     }
+    notes.extend(upgrade_notes);
     let before = readings(&world);
     if !opts.keep_params {
         world.replace_params(Params::default_params()).map_err(|e| format!("the current parameters: {e}"))?;
@@ -437,7 +438,26 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "a saved 3 mm tank is refused until file format 4 merges it onto 6 mm cells (stage 2 Task 3)"]
+    fn migrating_a_format_3_tank_says_so() {
+        let dir = temp_dir("format3");
+        let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../worlds/reference-seed7-migrated-day96.reef");
+        assert_eq!(
+            std::fs::read(&input).unwrap()[8..12],
+            3u32.to_le_bytes(),
+            "the migrated reference tank is format 3"
+        );
+        // no settle days: the tank is loaded, upgraded and saved, never stepped
+        let v = migrate(&input, &dir.join("b.reef"), opts(0, true)).unwrap();
+        let text = table(&v);
+        assert!(text.contains("file format 3 upgraded to 4"), "{text}");
+        assert!(text.contains("cells of 3 mm merged into cells of 6 mm"), "{text}");
+        assert!(!text.to_lowercase().contains("rock surfaces start clean"), "{text}");
+        let b = load(&dir.join("b.reef")).unwrap();
+        assert_eq!((b.grid.w, b.grid.h), (216, 90), "the reference tank on cells of 6 mm");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn migrating_a_format_2_tank_warns_about_clean_surfaces() {
         let dir = temp_dir("format2");
         let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../worlds/reference-seed7-run-in-day22.reef");
@@ -447,7 +467,7 @@ mod tests {
         let v = migrate(&input, &dir.join("b.reef"), opts(0, false)).unwrap();
         assert!(!v.settled);
         let text = table(&v);
-        assert!(text.contains("file format 2 upgraded to 3"), "{text}");
+        assert!(text.contains("file format 2 upgraded to 4"), "{text}");
         assert!(text.to_lowercase().contains("rock surfaces start clean"), "{text}");
         assert!(text.contains("ammonia and nitrite to rise"), "{text}");
         let b = load(&dir.join("b.reef")).unwrap();

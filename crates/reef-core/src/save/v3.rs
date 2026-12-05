@@ -1,0 +1,315 @@
+//! The world as format 3 stored it, read only to carry it over to the current format.
+//!
+//! A format 3 tank has cells of 3 mm throughout: its grid is `cfg.length_cells` (150 to 834)
+//! by 180 of them, and every per-cell and per-slot vector counts those cells. Its types are
+//! otherwise stored as they are today, so they are reused. The field order here is the order
+//! of the file: do not change it.
+
+use serde::{Deserialize, Serialize};
+
+use crate::config::{CELL_M, FINE, FINE_M, HEIGHT_CELLS, HEIGHT_FINE, WorldConfig};
+use crate::dynamics::{Event, refresh_active};
+use crate::equipment::Equipment;
+use crate::fields::{Field, N_FIELDS, PoreFields};
+use crate::flow::{Flow, compute_flow, default_pumps};
+use crate::grid::{CellKind, Grid};
+use crate::inventory::Ledger;
+use crate::layout::merge_fine;
+use crate::light::{LightField, N_BANDS, TankClock, compute_light, row_profile};
+use crate::net::BLOCK;
+use crate::params::Params;
+use crate::strain::Registry;
+use crate::world::LIGHT_EVERY;
+
+/// The tank lengths format 3 allowed, in cells of 3 mm.
+const MIN_LENGTH: usize = 150;
+const MAX_LENGTH: usize = 834;
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct World {
+    /// `length_cells` counts cells of 3 mm.
+    pub cfg: WorldConfig,
+    pub step: u64,
+    pub clock: TankClock,
+    pub grid: Grid,
+    pub flow: Flow,
+    pub pool: [f64; N_FIELDS],
+    pub pore: PoreFields,
+    pub temp_c: f64,
+    pub volume_factor: f64,
+    pub reg: Registry,
+    pub equip: Equipment,
+    pub ledger: Ledger,
+    pub light: LightField,
+    pub light_profile: Vec<[f32; N_BANDS]>,
+    pub params: Params,
+    pub growth_c: Vec<f64>,
+    pub best_amount: Vec<f64>,
+    pub best_slot: Vec<Option<usize>>,
+    pub events: Vec<Event>,
+}
+
+impl World {
+    /// Checks what the upgrade relies on: the tank's size, the grid's numbering and the length
+    /// of everything that is read by slot or by cell. Names the first fault.
+    pub(crate) fn check(&self) -> Result<(), String> {
+        let g = &self.grid;
+        g.check()?;
+        if g.h != HEIGHT_FINE || g.w != self.cfg.length_cells || !(MIN_LENGTH..=MAX_LENGTH).contains(&g.w) {
+            return Err(format!(
+                "a format 3 grid of {} x {} cells for a tank {} long (wanted {MIN_LENGTH} to {MAX_LENGTH} x {HEIGHT_FINE})",
+                g.w, g.h, self.cfg.length_cells
+            ));
+        }
+        let n = g.n_slots();
+        let wrong = |what: &str, got: usize, want: usize| {
+            if got == want { Ok(()) } else { Err(format!("{what} has {got} entries, not {want}")) }
+        };
+        wrong("the light", self.light.cell.len(), g.w * g.h)?;
+        for f in Field::ALL {
+            wrong(&format!("pore water {}", f.name()), self.pore.f[f as usize].len(), n)?;
+        }
+        for s in &self.reg.strains {
+            wrong(&format!("strain {} in rock and sand", s.id), s.pore_c.len(), n)?;
+        }
+        if let Some(slot) = self.best_slot.iter().flatten().find(|slot| **slot >= n) {
+            return Err(format!("best growth is recorded in slot {slot} of {n}"));
+        }
+        if !(self.volume_factor.is_finite() && self.volume_factor > 0.0) {
+            return Err(format!("the water level is {}", self.volume_factor));
+        }
+        Ok(())
+    }
+
+    /// The tank on environment cells of 6 mm, and what the notes of `reef migrate` say about it.
+    ///
+    /// 1. The grid's kinds are merged 2 x 2 by the layout's rule (`merge_fine`). A tank of odd
+    ///    length gets its last column of cells doubled first, so it grows by 3 mm.
+    /// 2. Every cell's matter goes to the 6 mm cell it lies in: what was on a rock surface or in
+    ///    sand to the cell's surface or sand slot, what was in a rock inside to its inside (to
+    ///    the sand slot where the cell is now sand). Where the 6 mm cell is water, to the nearest
+    ///    rock or sand cell (smallest squared distance, ties to the lower slot). This holds for
+    ///    every field of the pore water and every strain. Amounts are summed, nothing is scaled.
+    /// 3. The open water's amounts, the strains, the ledger, the events, the clock, the
+    ///    parameters and the equipment's settings are kept. Pumps at their default places move
+    ///    to the new default places, others to the cell they lie in. A best growth recorded in
+    ///    a slot follows that slot's matter.
+    /// 4. The flow is computed anew. The light and its profile are computed from the lamp at the
+    ///    last light step and the open water as saved (all zero if the saved light is).
+    pub(crate) fn upgrade(self) -> Result<(crate::world::World, Vec<String>), String> {
+        let old = &self.grid;
+        let odd = old.w % FINE == 1;
+        let fine_w = old.w + odd as usize;
+        let fine: Vec<CellKind> =
+            (0..fine_w * HEIGHT_FINE).map(|i| old.kind((i % fine_w).min(old.w - 1), i / fine_w)).collect();
+        let grid = Grid::new(fine_w / FINE, HEIGHT_CELLS, merge_fine(&fine, fine_w));
+        if grid.n_porous() == 0 {
+            return Err("the merged tank has neither rock nor sand to hold what the old cells held".into());
+        }
+
+        // where each old slot's matter goes
+        let mut nearest: Vec<Option<usize>> = vec![None; grid.w * grid.h];
+        let mut home_of = |ex: usize, ey: usize| -> usize {
+            if let Some(slot) = grid.slot(ex, ey) {
+                return slot;
+            }
+            *nearest[ey * grid.w + ex].get_or_insert_with(|| {
+                let dist = |slot: usize| {
+                    let (x, y) = grid.slot_xy(slot);
+                    (x as i64 - ex as i64).pow(2) + (y as i64 - ey as i64).pow(2)
+                };
+                (0..grid.n_porous()).min_by_key(|&slot| (dist(slot), slot)).expect("a rock or sand cell")
+            })
+        };
+        let target: Vec<usize> = (0..old.n_slots())
+            .map(|slot| {
+                let (x, y) = old.cell_of(slot);
+                let home = home_of(x / FINE, y / FINE);
+                if old.is_inside(slot) { grid.inside_of(home).unwrap_or(home) } else { home }
+            })
+            .collect();
+        let n = grid.n_slots();
+        let merged = |amounts: &[f64]| {
+            let mut out = vec![0.0; n];
+            for (slot, amount) in amounts.iter().enumerate() {
+                out[target[slot]] += amount;
+            }
+            out
+        };
+        let pore = PoreFields { f: std::array::from_fn(|f| merged(&self.pore.f[f])) };
+        let mut reg = self.reg;
+        for strain in &mut reg.strains {
+            strain.pore_c = merged(&strain.pore_c);
+            strain.active = vec![false; n.div_ceil(BLOCK)];
+        }
+        refresh_active(&mut reg);
+        let best_slot = self.best_slot.iter().map(|slot| slot.map(|s| target[s])).collect();
+
+        let mut equip = self.equip;
+        if equip.pumps == default_pumps(old) {
+            equip.pumps = default_pumps(&grid);
+        } else {
+            for pump in &mut equip.pumps {
+                pump.x = (pump.x / FINE).min(grid.w - 1);
+                pump.y = (pump.y / FINE).min(grid.h - 1);
+            }
+        }
+        let params = self.params;
+        let flow = compute_flow(&grid, &equip.pumps, params.physics.return_flow, params.physics.mean_flow);
+        let cfg = WorldConfig { length_cells: grid.w, ..self.cfg };
+
+        let water_before = old.n_water() as f64 * FINE_M * FINE_M;
+        let water_after = grid.n_water() as f64 * CELL_M * CELL_M;
+        let dark = self.light.cell.iter().flatten().all(|v| *v == 0.0);
+        let (light, light_profile) = if dark {
+            (LightField { cell: vec![[0.0; N_BANDS]; grid.w * grid.h] }, vec![[0.0; N_BANDS]; grid.h])
+        } else {
+            let light_step = self.step.saturating_sub(1) / LIGHT_EVERY * LIGHT_EVERY;
+            let top = equip.lamp_output(self.clock.second_of_day(light_step));
+            let pool_m3 = water_after * cfg.depth_m * self.volume_factor;
+            let conc = self.pool.map(|a| a / pool_m3);
+            (compute_light(&grid, &top, &conc, &params), row_profile(grid.h, &top, &conc, &params))
+        };
+
+        let count = |g: &Grid, kind: CellKind| {
+            (0..g.n_porous()).filter(|&s| g.kind(g.slot_xy(s).0, g.slot_xy(s).1) == kind).count()
+        };
+        let mut notes = vec![format!(
+            "cells of 3 mm merged into cells of 6 mm: {} rock and {} sand cells became {} rock and {} sand cells",
+            count(old, CellKind::Rock),
+            count(old, CellKind::Sand),
+            count(&grid, CellKind::Rock),
+            count(&grid, CellKind::Sand)
+        )];
+        notes.push(format!(
+            "the merged shapes hold {:.4} times the open water; amounts were kept, so concentrations changed by the inverse",
+            water_after / water_before
+        ));
+        if odd {
+            notes.push(format!(
+                "the tank was {} cells of 3 mm long, an odd number: its last column was doubled and it is 3 mm longer",
+                old.w
+            ));
+        }
+        let world = crate::world::World {
+            cfg,
+            step: self.step,
+            clock: self.clock,
+            grid,
+            flow,
+            pool: self.pool,
+            pore,
+            temp_c: self.temp_c,
+            volume_factor: self.volume_factor,
+            reg,
+            equip,
+            ledger: self.ledger,
+            light,
+            light_profile,
+            params,
+            growth_c: self.growth_c,
+            best_amount: self.best_amount,
+            best_slot,
+            events: self.events,
+            cache: None,
+        };
+        Ok((world, notes))
+    }
+
+    /// A world of today as a format 3 tank that merges back into it exactly: every 6 mm cell
+    /// split into four 3 mm cells of its kind, each slot's amounts in equal quarters. The flow
+    /// is left at rest (the upgrade computes it anew). Tests write format 3 files with it.
+    #[cfg(test)]
+    pub(crate) fn split_from(w: &crate::world::World) -> World {
+        let g = &w.grid;
+        let fine_w = g.w * FINE;
+        let kinds = (0..fine_w * HEIGHT_FINE).map(|i| g.kind(i % fine_w / FINE, i / fine_w / FINE)).collect();
+        let fine = Grid::new(fine_w, HEIGHT_FINE, kinds);
+        // the 6 mm slot each fine slot is a quarter of
+        let whole: Vec<usize> = (0..fine.n_slots())
+            .map(|slot| {
+                let (x, y) = fine.cell_of(slot);
+                let s = g.slot(x / FINE, y / FINE).expect("a quarter of a rock or sand cell");
+                if fine.is_inside(slot) { g.inside_of(s).expect("a rock cell") } else { s }
+            })
+            .collect();
+        let quarter = |amounts: &[f64]| whole.iter().map(|&s| amounts[s] / (FINE * FINE) as f64).collect::<Vec<f64>>();
+        let mut reg = w.reg.clone();
+        for strain in &mut reg.strains {
+            strain.pore_c = quarter(&strain.pore_c);
+            strain.active = vec![false; fine.n_slots().div_ceil(BLOCK)];
+        }
+        refresh_active(&mut reg);
+        // a best growth in a slot is recorded in the first of its quarters
+        let first = |s: usize| whole.iter().position(|&q| q == s).expect("every slot has quarters");
+        let mut equip = w.equip.clone();
+        equip.pumps = default_pumps(&fine);
+        World {
+            cfg: WorldConfig { length_cells: fine_w, ..w.cfg.clone() },
+            step: w.step,
+            clock: w.clock.clone(),
+            flow: Flow { speed: vec![0.0; fine_w * HEIGHT_FINE] },
+            pool: w.pool,
+            pore: PoreFields { f: std::array::from_fn(|f| quarter(&w.pore.f[f])) },
+            temp_c: w.temp_c,
+            volume_factor: w.volume_factor,
+            reg,
+            equip,
+            ledger: w.ledger,
+            light: LightField {
+                cell: (0..fine_w * HEIGHT_FINE)
+                    .map(|i| w.light.cell[i / fine_w / FINE * g.w + i % fine_w / FINE])
+                    .collect(),
+            },
+            light_profile: (0..HEIGHT_FINE).map(|y| w.light_profile[y / FINE]).collect(),
+            params: w.params.clone(),
+            growth_c: w.growth_c.clone(),
+            best_amount: w.best_amount.clone(),
+            best_slot: w.best_slot.iter().map(|slot| slot.map(first)).collect(),
+            events: w.events.clone(),
+            grid: fine,
+        }
+    }
+
+    /// This tank as format 2 stored it: each rock cell's inside merged back into its slot.
+    /// Tests write format 2 files with it.
+    #[cfg(test)]
+    pub(crate) fn to_v2(&self) -> super::v2::World {
+        let n = self.grid.n_porous();
+        let pairs = self.grid.inside_pairs();
+        let merged = |v: &[f64]| {
+            let mut out = v[..n].to_vec();
+            for &(surface, inside) in &pairs {
+                out[surface as usize] += v[inside as usize];
+            }
+            out
+        };
+        let mut reg = self.reg.clone();
+        for strain in &mut reg.strains {
+            strain.pore_c = merged(&strain.pore_c);
+            strain.active = vec![false; n.div_ceil(BLOCK)];
+        }
+        refresh_active(&mut reg);
+        super::v2::World {
+            cfg: self.cfg.clone(),
+            step: self.step,
+            clock: self.clock.clone(),
+            grid: self.grid.to_v2(),
+            flow: self.flow.clone(),
+            pool: self.pool,
+            pore: PoreFields { f: std::array::from_fn(|f| merged(&self.pore.f[f])) },
+            temp_c: self.temp_c,
+            volume_factor: self.volume_factor,
+            reg,
+            equip: self.equip.clone(),
+            ledger: self.ledger,
+            light: self.light.clone(),
+            params: (&self.params).into(),
+            growth_c: self.growth_c.clone(),
+            best_amount: self.best_amount.clone(),
+            // a best growth in an inside was, in format 2, in its rock cell's one slot
+            best_slot: self.best_slot.iter().map(|slot| slot.map(|s| self.grid.surface_of(s))).collect(),
+            events: self.events.clone(),
+        }
+    }
+}
