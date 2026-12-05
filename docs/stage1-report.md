@@ -58,8 +58,8 @@ With a surface and an inside, 14 days after migration
 
 What it shows: oxygen-poor places now exist, behind films and in the upper sand. What it does
 not show: sorting of the microbes. The only nitrate-breathing strain also breathes oxygen and
-keeps 54% of its attached carbon on rock surfaces, 30% inside. Oxygen users and light users
-sit 54 to 64% on surfaces. Films had regrown on 2.2% of the surfaces only, so the plan's
+keeps 54% of its attached carbon on rock surfaces, 30% inside. The oxygen-breathing eaters and the light users
+sit 54 to 64% on surfaces, the nitrifiers 32 to 38%. Films had regrown on 2.2% of the surfaces only, so the plan's
 gate counts as not yet measurable. The deep sand being richer in oxygen than the upper sand
 is unexpected and was not looked into.
 
@@ -72,11 +72,11 @@ is unexpected and was not looked into.
 | Oxygen maximum in light, minimum in dark | 0 of 7 days | 0 of 7 days |
 
 (`experiments/stage1/swing-day75-81.json`, `plan5/swing-day89-95.json`.) The oxygen swing is
-about 2 to 5% of saturation. The maximum falls in the light (tank hour 17.2) but the minimum
-falls at tank hour 8.2, in the light too, on every day. The small fresh tanks of the 6 mm
-comparison, on another clock setting, have both on the expected side on all 7 days; the
-reference tank's timing is therefore not understood and may be an effect of the lamp's ramp
-or of the tool's clock handling. For comparison with kept reefs no source could be read (the
+about 2 to 5% of saturation. The maximum falls in the light (tank hour 14.6 before, 17.2 after migration) but the minimum
+falls at tank hour 8.1 to 8.2, in the light too, on every day. The small fresh tanks of the
+6 mm comparison have their pH minimum at the same hour; the tool counts their oxygen as
+rightly timed, but that minimum sits at the edge of the day's window on a rising trend and
+proves nothing. The timing of the minimum is therefore not understood. For comparison with kept reefs no source could be read (the
 hosts were not reachable from this session); from a search summary only, a reef chemist
 reports about 0.08 pH units in his own tank and hobbyists 0.2 to 0.6. The simulated swing is
 at or below the low end, which fits a tank without corals and with little algae, but this is
@@ -87,7 +87,7 @@ not a checked comparison.
 Old model, days 0 to 82 (`experiments/stage1/succession-day0-82.json`): brown-pigmented
 carbon led from day 0, green from day 39, red never. Migrated, days 82 to 96
 (`plan5/succession-day82-96.json`): green leads throughout; after migration the grazers
-halve (0.0090 to 0.0049 mol C), the light users dip until day 86 and then grow by 44% from
+fall to 45% (0.0109 to 0.0049 mol C), the light users dip until day 86 and then grow by 44% from
 day 90 to 96, and nitrate falls from 19.2 to 0.75 µmol/L. Bik et al. 2019 could not be read
 (host not reachable); from the abstract only: two tanks, three months, water and sediment,
 succession replicable between tanks, several stable states. No comparison of groups or
@@ -165,7 +165,7 @@ agent; the runs themselves were made once.
 - **Nutrients:** the unfed migrated tank goes to nitrate 0.75 µmol/L with phosphate at 4.3;
   fed tanks under the old model went the other way (nitrate to 440). Corals will meet one
   extreme or the other until feeding, export and the nitrate breathers are in balance.
-- **pH:** 7.98 to 8.07, with a daily swing below 0.07. Low for calcification; stage 2 needs
+- **pH:** daily readings 7.98 to 8.06, with a daily swing of at most 0.07. Low for calcification; stage 2 needs
   the saturation state, not pH alone.
 - **Light:** sealed caves get none in the simulation; the owner left this for stage 2's
   design round, with the depth of the picture.
