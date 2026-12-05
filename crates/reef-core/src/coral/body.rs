@@ -421,7 +421,11 @@ pub fn budget(
         let heat = b.heat_k * (env.temp_c - b.temp_max).max(0.0);
         let stress =
             (cell.stress as f64 + (b.ros_k * unused + heat - b.repair * cell.stress as f64) * dt_day).clamp(0.0, 1.0);
-        let rate = if stress > b.bleach_at { b.bleach_rate } else { 0.0 } + b.expel_max * level(expr, COUT_EXPEL);
+        // Symbionts leave when the patch bleaches or expels them, and a little every day
+        // whatever happens (`sym_loss`): they come back only by growing, which takes
+        // nitrogen and phosphorus (rule 5).
+        let rate =
+            if stress > b.bleach_at { b.bleach_rate } else { 0.0 } + b.expel_max * level(expr, COUT_EXPEL) + b.sym_loss;
         let shed = (cell.sym_c * rate * dt_day).min(cell.sym_c);
         t.shed += shed;
         cells.push(CellOut { d_host: 0.0, d_sym: -shed, stress: stress as f32, pulse: patch.pulse });
@@ -808,7 +812,9 @@ mod tests {
         let cleared = b.clearance * AREA * e * 0.5 * DT;
         assert!((out.eaten_c / (cleared * 0.005) - 1.0).abs() < 1e-12);
         // particles: the assimilated share leaves, the unassimilated rest of the cells arrives
-        let want = -b.assim * cleared * 0.01 + (1.0 - b.assim) * out.eaten_c;
+        // and the day's loss of symbionts with it
+        let lost = colony.cells[0].sym_c * b.sym_loss * DT / 86400.0;
+        let want = -b.assim * cleared * 0.01 + (1.0 - b.assim) * out.eaten_c + lost;
         assert!((out.d_pool[Field::PomC as usize] - want).abs() < 1e-18);
         // a mouthful is worth more than nothing
         let mut empty = dark.clone();
@@ -820,6 +826,74 @@ mod tests {
         assert_balanced(&out);
     }
 
+    /// The naive outputs without the trace of expulsion `Net::flat` leaves.
+    fn no_expulsion() -> [f32; N_OUT] {
+        let mut expr = NAIVE;
+        expr[COUT_EXPEL] = 0.0;
+        expr
+    }
+
+    /// A lit patch in water that holds neither nitrogen nor phosphorus in any form.
+    fn bare_water() -> PatchEnv {
+        let mut bare = env(20.0, 0.1);
+        for f in [Field::Tan, Field::No3, Field::Po4, Field::PomC, Field::PomN, Field::PomP] {
+            bare.conc[f as usize] = 0.0;
+        }
+        bare.drift_c = 0.0;
+        bare
+    }
+
+    #[test]
+    fn without_nutrients_the_symbionts_dwindle() {
+        let (colony, sp) = one_patch();
+        assert_eq!(sp.body.sym_loss, 0.01);
+        // one budget of 600 s
+        let out = budget(&colony, &sp, &[bare_water()], &[no_expulsion()], &Share::all(), 600.0, &params());
+        assert!(out.cells[0].stress < sp.body.bleach_at as f32, "not bleaching: the loss alone");
+        let want = -colony.cells[0].sym_c * 0.01 * 600.0 / 86400.0;
+        let got = out.cells[0].d_sym;
+        assert!(got < 0.0 && (got / want - 1.0).abs() < 1e-12, "{got} vs {want}");
+        // the lost symbionts become particles, as shed ones do
+        assert!((out.d_pool[Field::PomC as usize] / -want - 1.0).abs() < 1e-12);
+        assert_balanced(&out);
+    }
+
+    #[test]
+    fn with_nutrients_the_symbionts_hold() {
+        let (colony, sp) = one_patch();
+        let mut fed = bare_water();
+        fed.conc[Field::Tan as usize] = 1e-3;
+        fed.conc[Field::Po4 as usize] = 1e-4;
+        let out = run(&colony, &sp, &fed, no_expulsion());
+        assert!(out.cells[0].d_sym >= 0.0, "{}", out.cells[0].d_sym);
+        assert_balanced(&out);
+    }
+
+    #[test]
+    fn a_patch_without_symbionts_loses_none() {
+        let (mut colony, sp) = one_patch();
+        colony.cells[0].sym_c = 0.0;
+        let out = run(&colony, &sp, &bare_water(), no_expulsion());
+        assert_eq!(out.cells[0].d_sym, 0.0);
+        assert_balanced(&out);
+        // nor does a colony that dies in this budget lose more than it has
+        let (mut dying, sp) = one_patch();
+        dying.cells[0].host_c *= 0.01;
+        let out = run(&dying, &sp, &bare_water(), no_expulsion());
+        assert!(out.died.is_some());
+        assert_eq!(out.cells[0].d_sym, -dying.cells[0].sym_c);
+        assert_balanced(&out);
+    }
+
+    #[test]
+    fn the_daily_loss_never_takes_more_than_there_is() {
+        let (colony, mut sp) = one_patch();
+        sp.body.sym_loss = 1.0e6;
+        let out = run(&colony, &sp, &bare_water(), no_expulsion());
+        assert_eq!(out.cells[0].d_sym, -colony.cells[0].sym_c);
+        assert_balanced(&out);
+    }
+
     #[test]
     fn outputs_at_zero_stop_feeding_mucus_and_expulsion() {
         let (mut colony, sp) = one_patch();
@@ -828,7 +902,9 @@ mod tests {
         let out = run(&colony, &sp, &lit, [0.0; N_OUT]);
         assert_eq!(out.eaten_c, 0.0);
         assert_eq!(out.d_pool[Field::DomLC as usize], 0.0);
-        assert_eq!(out.d_pool[Field::PomC as usize], 0.0);
+        // no particles but the day's loss of symbionts
+        let lost = colony.cells[0].sym_c * sp.body.sym_loss * DT / 86400.0;
+        assert!((out.d_pool[Field::PomC as usize] / lost - 1.0).abs() < 1e-12);
         assert!(out.cells[0].d_sym >= 0.0);
         // and at one they all happen
         let mut all = [0.0; N_OUT];

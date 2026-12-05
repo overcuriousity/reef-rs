@@ -1043,3 +1043,13 @@ No parameter value changed; `equipment.lamp_height_m` (0.21 m, frozen in Task 1)
 - The moonlight is the lamp's own blue channels at a low level and reaches the water through the same
   rule, so it thins by the same factor.
 - Everything lit from the row profile follows: shadowed water, rock surfaces, the front layer, corals.
+
+## 2026-12-05: Stage 2 Plan B2, Task 3: symbionts are lost a little every day
+
+No parameter value changed; `body.sym_loss` (0.01 per day, both species, frozen in Task 1) is now read
+by a rule (`coral::body::budget`):
+
+- Every patch loses `sym_loss` × its symbionts per day, on top of bleaching and expulsion and capped
+  at what it has. The lost symbionts become particles in the open water, as shed ones do.
+- They come back only by growing (rule 5), which takes nitrogen and phosphorus: in water without
+  nutrients a coral now pales, by about 1 % a day.
