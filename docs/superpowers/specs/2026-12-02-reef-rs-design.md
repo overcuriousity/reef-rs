@@ -517,9 +517,11 @@ Shared:
   tank when the pointer moves, and fade with the menu. The cabinet below the
   tank carries no figures; at the common screen heights it is not visible, and
   that is wanted.
-- **Motion (decided by the owner on 2026-12-05).** The tank moves smoothly. The
-  rules below are for the picture only: nothing drawn here acts back on the
-  simulation, and the display rules and their constants are listed in
+- **Motion (decided by the owner on 2026-12-05).** The tank moves smoothly.
+  Everything that moves in the picture is driven by the simulation's state at
+  that place and time (current, particles, drifting cells, polyp extension,
+  pulsing, light); the view invents no motion of its own. This is not
+  negotiable. The picture does not act back on the simulation, and the display rules and their constants are listed in
   `docs/params-changelog.md` under "Display".
   - **Smooth animation.** The browser animates at the screen's own frame rate,
     independent of the simulation's steps. Values that arrive with the stream
@@ -530,9 +532,12 @@ Shared:
   - **Corals sway in the stream.** Soft corals (xenia stalks and polyps) and
     the extended polyps of stony corals lean with the simulated current at
     their place and swing gently about that lean; the faster the current, the
-    stronger the lean and the swing. Skeleton does not move. The simulated
-    current is steady over a tank day, so the swing itself is a display
-    rhythm, not a simulated surge. Future animals and plants that are fixed
+    stronger the lean and the swing. Skeleton does not move. **Open:** the simulated
+    current is steady over a tank day, so today the simulation gives the lean
+    and the strength of the swing but not its rhythm. For the swing to be
+    simulated too, the current needs a simulated unsteady part (surge from
+    the pumps, eddies behind rock). Until that is decided, the rhythm is the
+    one thing in the picture that is not simulated. Future animals and plants that are fixed
     in place follow the same rule. **(author's call on the details)**
   - **Polyps follow the simulation.** How far polyps are out and how strongly
     xenia pulses is what the colony's network decided; the picture shows it,
