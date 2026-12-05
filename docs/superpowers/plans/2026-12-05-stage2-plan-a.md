@@ -260,7 +260,7 @@ docs/params-changelog.md, docs/gates-stage2.md
 
 Master plan Task 9, in full, with these changes:
 
-- `NEW_MOON_UNIX_S` is Meeus' mean new moon as corrected in the master plan's Appendix A by Task 1; the test `published_moons_agree` uses the four moons of the literature check (cited in the test with the table's URL) and allows the mean cycle's error: within 0.05 of 0 and 1.
+- The two constants are `SYNODIC_DAYS` = 29.530588861 and `NEW_MOON_UNIX_S` = 947_168_374 (Meeus' mean new moon, as in the master plan's Appendix A). The test `published_moons_agree` is replaced by `the_mean_cycle_returns_to_new_moon_after_whole_lunations` (`moon_lit` is 0 to 1e-9 at the epoch plus 1, 100 and 330 lunations, and 1 at half a lunation more). A check against a published table could not be made (no table could be opened on 2026-12-05) and stays open for the owner.
 - The upgrade steps live in `World::from_v3` as Tasks 3 to 6 left it.
 - The pinned step tests are re-pinned at the end ("re-pinned in stage 2 Task 8: the evening's moonlight follows the moon").
 - Commit: `Core: the moonlight follows the lunar cycle`.

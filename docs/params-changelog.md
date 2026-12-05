@@ -379,3 +379,21 @@ They are not simulation parameters; changes to them are listed here all the same
     unchanged (films do not grow by what is drawn; the lens and the inspector read the light
     picture). The simulation's light in caves is a stage 2 item. No simulation outcome is
     involved.
+- 2026-12-05: stage 2 design round, decisions. No value is used yet; nothing in the code or in
+  `default.toml` changes. Decided by the owner: three real layers of the tank's depth, fixed,
+  front 30%, rock 50%, back 20%; light in caves (B2): every water cell gets at least `scatter`
+  times the unshadowed light of its row; the front layer holds water, a sand bed and corals,
+  and its water is part of the mixed pool with no field of its own; depth in the picture by
+  drawing order only; two grids, water, rock and sand at 6 mm and corals (later animals) at
+  3 mm; corals: skeleton a new cell kind and a dead skeleton becomes rock, tissue a layer,
+  branches from tips and forks, xenia a stalk of cells, cells opaque and crowns casting no
+  shade, no volume taken from the pool; growth rate and direction are physiology, not brain
+  outputs; both corals may go in at once (H2, no stocking age); the stock is embedded in the
+  species package; `calc_n` is 1.0; the moon's epoch is Meeus' mean new moon, with
+  `SYNODIC_DAYS` 29.530588861 and `NEW_MOON_UNIX_S` 947_168_374 (2000-01-06 14:19:34 UTC, read
+  through PyMeeus, not the book; no published moon table could be opened). Author's calls that
+  follow are listed in the spec (sections 5, 6.2, 6.3, 6.5, 10 and 12) as "(author's call)".
+  Sources: Appendix A of `docs/superpowers/plans/2026-12-04-stage2-corals.md` now marks only
+  Cunning et al. 2017 (through the authors' code, not the paper) and the Meeus values as read;
+  every other recalled source is an assumption, not opened on 2026-12-05. The parameter values
+  of Appendix A are unchanged except those two constants and `calc_n`.
