@@ -531,10 +531,22 @@ Also for stage 2's design round, from stage 1 (noted on 2026-12-04):
   there is decided together with the layers.
 - **Depth in the picture.** With layers the view should show depth (what is in
   front of what, shading by layer). Stage 1 draws one flat slice.
-- **Cell size.** Stage 1 uses 3 mm cells throughout. A comparison run with
-  6 mm cells (four cells merged, the same physical tank) is part of the stage 1
-  report; whether the cell size becomes a setting of a tank, or coarser cells
-  are used for early phases, is decided from its numbers.
+- **Cell size: two grids (the owner's leaning, 2026-12-05; tests decide).**
+  Stage 1 uses 3 mm cells throughout. The owner expects the environment
+  (water, rock, sand and the microbes in them) to be better off on a 6 mm grid,
+  with corals, small animals and fish kept on the 3 mm grid: one 6 mm cell is
+  2 × 2 cells of 3 mm, so every fine cell knows its environment cell. The cost
+  of a step is almost all microbe metabolism per slot, so the coarse
+  environment takes the speed gain while shapes and the picture stay fine.
+  Open points for the design round: whether sand also goes to 6 mm (its oxygen
+  gradient is resolved by the grid, not inside the cell as the rock's is);
+  whether the rock's shape stays at 3 mm with partly filled environment cells;
+  how light and shading pass between the grids; carrying the stage 1 tank over
+  by merging four slots into one. Evidence so far: with 6 mm cells throughout,
+  the run-in gate passes with the same timeline as at 3 mm (run in on day
+  11.2). The comparison of the fine structure (strata after 22 days, both cell
+  sizes) and the timings are part of the stage 1 report, and the decision is
+  taken from them.
 - **Coral fluorescence** (section 10) needs the pigments' absorption and
   emission bands; the stage 1 converter handles reflected light only.
 
