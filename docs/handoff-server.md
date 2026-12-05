@@ -5,37 +5,31 @@ request. Test rules are in `CLAUDE.md`: the normal suites (`cargo test -p reef-c
 `cargo test -p reef --release`) are unit tests and take about a minute together; nothing that
 simulates tank days belongs in them.
 
-## State on 2026-12-04
+## State on 2026-12-05
+
+Stage 1 is built and its long runs are done. Results: `docs/gates-stage1.md` (section "After the
+rock got a surface and an inside") and `docs/stage1-report.md`.
 
 | Part | State |
 |---|---|
-| Plan 1, simulation core | Built, whole-branch review and fix wave done (6578052) |
-| Plan 2, server | All ten tasks built; whole-branch review and two fix rounds done (d440f93 to 1414d4b) |
-| Plan 5, rock surface and inside | Tasks 1 to 5 built and reviewed. Task 8 (speed) built after the worst-case speed gate failed (1451 ms per step against 500 ms): rock insides run their metabolism once a minute (`INSIDE_EVERY`); the gate has not been run in full since. Tasks 6 (gates again) and 7 (matured tank migrated, experiments redone) wait for the end of stage 1 |
-| Plan 3, browser view | Tasks 1 and 2 done, task 3 (tank on screen) in work, 4 to 8 open |
-| Plan 4, experiments and report | Experiments run on the old rock model (`experiments/stage1/`); to be redone under plan 5 task 7; `docs/stage1-report.md` not written |
-| Stage 2 plan | Not written |
+| Plan 1, simulation core | Built, reviewed |
+| Plan 2, server | Built, reviewed |
+| Plan 5, rock surface and inside | Built; gates run again; matured tank migrated (`worlds/reference-seed7-migrated-day96.reef`) |
+| Plan 3, browser view | All 8 tasks built; tasks 5 to 8 fast with few tests, by the owner's decision |
+| Plan 4, experiments and report | Done on both rock models; twin test not carried out |
+| Stage 2 plan | Written, not started: `docs/superpowers/plans/2026-12-04-stage2-corals.md`. Its first task is a design round with the owner |
 
-**What changed under the server since its plan was closed (plan 5):** the world file format is 3
-(`save::VERSION`); format 2 files are upgraded by `reef migrate` (`save/v2.rs`). The wire protocol
-is 2: the light picture shows a rock cell's surface light, `/api/cell` carries
-`inside: {pore, strains}` for rock, `/api/lens` reads the surface only. `serve/wire.rs` is the
-reference.
+**Open after stage 1:** the worst-case speed gate fails (895 ms against 500 ms on the development
+container; known deviation, not optimised further by the owner's decision); the finding gate of
+plan 5 is not yet measurable; the migrated tank is in a bloom on day 96; every timing is to be
+confirmed on the owner's machine.
 
-**The saved tanks** (`worlds/reference-seed7-run-in-day22.reef`, `...-matured-day82.reef`) are
-format 2, from before plan 5, and are kept. The gate results in `docs/gates-stage1.md` are also
-from before plan 5.
+**Formats:** world file format 3 (`save::VERSION`), format 2 files are upgraded by `reef migrate`.
+Wire protocol 2; `serve/wire.rs` is the reference. The old tanks
+(`worlds/reference-seed7-run-in-day22.reef`, `...-matured-day82.reef`) are format 2 and are kept.
 
-## What has not been run
-
-By the owner's decision every long run waits until stage 1 is fully implemented and is then run
-once: the five gates on the new rock model, the migration of the day-22 and day-82 tanks with
-settling, the experiments, the long tests (`cargo test -p reef-core --release -- --ignored long_`;
-`cargo test -p reef --release -- --ignored --skip two_cores`), the two-core test with 300 viewers
-on the new format, and a comparison run at 6 mm cells. Until then nothing measured says that the
-plan 5 model passes the run-in, conservation, repeatability or speed gates. The speed gate is the
-one at risk (worst case 428 ms against a limit of 500 ms before plan 5, which added about 0.7
-times the slots). The end of a fast forward is covered by the long tests only.
+**The 6 mm experiment** was never merged. Its patch is `experiments/stage1/plan5/cell6mm.patch`
+(on commit 5ef6887).
 
 ## Decisions that differ from the plan's text
 

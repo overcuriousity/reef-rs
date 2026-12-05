@@ -1,0 +1,300 @@
+diff --git a/crates/reef-core/params/default.toml b/crates/reef-core/params/default.toml
+index 0b7157d..124d824 100644
+--- a/crates/reef-core/params/default.toml
++++ b/crates/reef-core/params/default.toml
+@@ -124,7 +124,7 @@ ki_o2 = { value = 0.0, unit = "mol/m3", source = "unused" }
+ 
+ # Live rock: what the rock carries on day 0. Set every density to 0 for dry rock.
+ [live_rock]
+-depth = { value = 3, unit = "cells from open water", source = "assumption" }
++depth = { value = 3, unit = "cells of 3 mm from open water (EXPERIMENT 6 mm: read as 9 mm = 1.5 cells, the second layer at half density; see strain.rs)", source = "assumption" }
+ # ammonia oxidisers, nitrite oxidisers, consumers, nitrate breathers, diatoms, cyanobacteria,
+ # grazers, green algae
+ c = { value = [0.1, 0.05, 2.0, 2.0, 0.2, 0.1, 0.1, 0.1], unit = "mol C per m3 pore water", source = "assumption: shipped rock carries weakened films" }
+@@ -142,7 +142,7 @@ sand_po4 = { value = 0.02, unit = "mol/m3 pore water", source = "assumption, as
+ 
+ [light]
+ scatter = { value = 0.30, unit = "-", source = "assumption" }
+-scatter_reach = { value = 10.0, unit = "cells", source = "assumption" }
++scatter_reach = { value = 5.0, unit = "cells of 6 mm (EXPERIMENT 6 mm: was 10 cells of 3 mm, the same 30 mm)", source = "assumption" }
+ pigment_peak = { value = 5.0, unit = "m2 per mol C", source = "assumption" }
+ cdom_a440 = { value = 0.5, unit = "1/m per mol C/m3 refractory", source = "assumption" }
+ cdom_slope = { value = 0.014, unit = "1/nm", source = "Bricaud, Morel & Prieur 1981, Limnol. Oceanogr. 26:43 (value recalled, unverified)" }
+diff --git a/crates/reef-core/src/config.rs b/crates/reef-core/src/config.rs
+index d39764f..0bceecc 100644
+--- a/crates/reef-core/src/config.rs
++++ b/crates/reef-core/src/config.rs
+@@ -2,16 +2,18 @@
+ 
+ use serde::{Deserialize, Serialize};
+ 
+-/// Edge length of one simulation cell in metres (2 x 2 art pixels of 1.5 mm).
+-pub const CELL_M: f64 = 0.003;
+-/// Every tank is 180 cells (54 cm) tall. The view's scaling and the sprite scale depend on it.
+-pub const HEIGHT_CELLS: usize = 180;
++/// Edge length of one simulation cell in metres.
++/// EXPERIMENT 6 mm: was 0.003 (four 3 mm cells merged into one; the physical tank is unchanged).
++pub const CELL_M: f64 = 0.006;
++/// Every tank is 54 cm tall. EXPERIMENT 6 mm: 90 cells, was 180.
++pub const HEIGHT_CELLS: usize = 90;
+ /// Seconds of tank time per step.
+ pub const DT_S: f64 = 10.0;
+ pub const STEPS_PER_DAY: u64 = 8640;
+ 
+-const MIN_LENGTH_CELLS: usize = 150;
+-const MAX_LENGTH_CELLS: usize = 834;
++// EXPERIMENT 6 mm: the same physical limits (45 cm to 250.2 cm), were 150 and 834 cells.
++const MIN_LENGTH_CELLS: usize = 75;
++const MAX_LENGTH_CELLS: usize = 417;
+ const MIN_DEPTH_M: f64 = 0.30;
+ const MAX_DEPTH_M: f64 = 0.70;
+ 
+@@ -51,7 +53,7 @@ impl std::error::Error for ConfigError {}
+ impl WorldConfig {
+     /// The reference tank: 130 cm long, 65 cm deep, about 455 litres.
+     pub fn reference(seed: u64) -> Self {
+-        WorldConfig { length_cells: 432, depth_m: 0.65, seed }
++        WorldConfig { length_cells: 216, depth_m: 0.65, seed }
+     }
+ 
+     pub fn validate(&self) -> Result<(), ConfigError> {
+diff --git a/crates/reef-core/src/flow.rs b/crates/reef-core/src/flow.rs
+index 0099734..8084a55 100644
+--- a/crates/reef-core/src/flow.rs
++++ b/crates/reef-core/src/flow.rs
+@@ -32,7 +32,8 @@ pub fn default_pumps(grid: &Grid) -> Vec<Pump> {
+     while y > 0 && grid.kind(1, y) != CellKind::Water {
+         y -= 1;
+     }
+-    vec![Pump { x: 1, y, strength: 1.0 }, Pump { x: grid.w - 2, y: 2.min(grid.h - 1), strength: -1.0 }]
++    vec![Pump { x: 1, y, strength: 1.0 }, // EXPERIMENT 6 mm: the overflow sat in row 2 of 3 mm cells (centre 7.5 mm down); row 1 of 6 mm cells is 9 mm down
++        Pump { x: grid.w - 2, y: 1.min(grid.h - 1), strength: -1.0 }]
+ }
+ 
+ const MAX_SWEEPS: usize = 20_000;
+@@ -120,7 +121,9 @@ fn through_flow(grid: &Grid, water: &[bool], pumps: &[Pump]) -> Vec<(f64, f64)>
+ 
+ /// A passage must be wider than twice this many cells for the wavemaker to drive the water
+ /// behind it.
+-const REACH_CELLS: u32 = 3;
++/// EXPERIMENT 6 mm: was 3 cells of 3 mm (9 mm; a passage had to be at least 7 cells = 21 mm wide).
++/// 1.5 cells cannot be had: 1 asks for a passage of 3 cells = 18 mm, 2 would ask for 5 cells = 30 mm.
++const REACH_CELLS: u32 = 1;
+ 
+ /// The water the wavemaker drives directly: cells at least `REACH_CELLS` away from anything
+ /// solid or the glass, as far as they connect to each other from the largest such body.
+diff --git a/crates/reef-core/src/layout.rs b/crates/reef-core/src/layout.rs
+index 0ef1328..12e2e10 100644
+--- a/crates/reef-core/src/layout.rs
++++ b/crates/reef-core/src/layout.rs
+@@ -11,6 +11,11 @@ use crate::config::{HEIGHT_CELLS, WorldConfig};
+ use crate::grid::{CellKind, Grid};
+ use crate::rng::{hash64, unit};
+ 
++/// EXPERIMENT 6 mm: fine (3 mm) cells per cell along each axis. Every constant and every number
++/// in `sand_profile`, `plan`, `draw` and `carve_caves` below is in fine cells, unchanged.
++const FINE: usize = 2;
++const FINE_H: usize = HEIGHT_CELLS * FINE;
++
+ /// Rows `0..OPEN_ROWS` are always water.
+ const OPEN_ROWS: usize = 36;
+ /// Columns this close to a side glass are never rock.
+@@ -182,7 +187,7 @@ fn sand_profile(cfg: &WorldConfig) -> Vec<i64> {
+ 
+ /// Where the rock goes, before it is drawn into cells.
+ fn plan(cfg: &WorldConfig, sand: &[i64]) -> Plan {
+-    let (w, h) = (cfg.length_cells, HEIGHT_CELLS);
++    let (w, h) = (cfg.length_cells, FINE_H);
+     let floor = |x: f64| (h as i64 - sand[(x.round() as i64).clamp(0, w as i64 - 1) as usize]) as f64;
+     let count = ((w as f64 / 215.0).round() as usize).max(1);
+     let span = (w - 2 * SIDE_MARGIN) as f64 / count as f64;
+@@ -292,7 +297,7 @@ fn plan(cfg: &WorldConfig, sand: &[i64]) -> Plan {
+ 
+ /// Draws the plan into cells. `thickness` scales every piece of rock.
+ fn draw(cfg: &WorldConfig, sand: &[i64], plan: &Plan, thickness: f64) -> Vec<CellKind> {
+-    let (w, h) = (cfg.length_cells, HEIGHT_CELLS);
++    let (w, h) = (cfg.length_cells, FINE_H);
+     let mut kinds = vec![CellKind::Water; w * h];
+     for x in 0..w {
+         for y in (h as i64 - sand[x]) as usize..h {
+@@ -375,7 +380,7 @@ fn drop_floating(w: usize, h: usize, kinds: &mut [CellKind]) {
+ 
+ /// Carves the planned caves, skipping any that would cut rock loose.
+ fn carve_caves(cfg: &WorldConfig, plan: &Plan, kinds: &mut [CellKind]) {
+-    let (w, h) = (cfg.length_cells, HEIGHT_CELLS);
++    let (w, h) = (cfg.length_cells, FINE_H);
+     for cave in &plan.caves {
+         let before = kinds.to_vec();
+         for y in 0..h {
+@@ -392,9 +397,10 @@ fn carve_caves(cfg: &WorldConfig, plan: &Plan, kinds: &mut [CellKind]) {
+     }
+ }
+ 
+-/// The rock and sand layout for a world. The same configuration always gives the same layout.
+-pub fn generate_layout(cfg: &WorldConfig) -> Grid {
+-    let (w, h) = (cfg.length_cells, HEIGHT_CELLS);
++/// The layout on the grid of 3 mm cells, as it always was: `cfg.length_cells` and `FINE_H` count
++/// 3 mm cells here.
++fn generate_fine(cfg: &WorldConfig) -> Vec<CellKind> {
++    let (w, h) = (cfg.length_cells, FINE_H);
+     let sand = sand_profile(cfg);
+     let plan = plan(cfg, &sand);
+     // Steer the rock share by making every piece thicker or thinner.
+@@ -410,6 +416,50 @@ pub fn generate_layout(cfg: &WorldConfig) -> Grid {
+         }
+         thickness = (thickness * (ROCK_TARGET / frac.max(0.01)).powf(0.7)).clamp(0.5, 2.0);
+     }
++    kinds
++}
++
++/// The rock and sand layout for a world. The same configuration always gives the same layout.
++///
++/// EXPERIMENT 6 mm: every length in this file is a number of 3 mm cells, so the layout is
++/// generated on the 3 mm grid exactly as before (the same seed gives the same rock as the 3 mm
++/// tank of the same physical size) and `FINE` x `FINE` fine cells are then merged into one:
++/// - sand: a column's thickness is the mean thickness of its fine columns, in coarse cells,
++///   rounded; a tie goes up or down for 8 columns at a time, in turn (column by column it would
++///   make the bed a comb with twice the surface);
++/// - above the sand a cell is rock when it holds fine rock and more than half of its fine cells
++///   are solid (rock, or sand the rounding left over: rock lying on the bed stays on it); with
++///   exactly half, when column + row is even;
++/// - rock that the merging cut loose from the sand is turned back into water.
++pub fn generate_layout(cfg: &WorldConfig) -> Grid {
++    let (w, h) = (cfg.length_cells, HEIGHT_CELLS);
++    let fine_w = w * FINE;
++    let fine = generate_fine(&WorldConfig { length_cells: fine_w, ..cfg.clone() });
++    let mut kinds = vec![CellKind::Water; w * h];
++    let per_cell = FINE * FINE;
++    for x in 0..w {
++        let fine_sand: usize = (0..FINE)
++            .map(|dx| (0..FINE_H).filter(|&y| fine[y * fine_w + x * FINE + dx] == CellKind::Sand).count())
++            .sum();
++        // fine_sand / FINE² coarse cells, rounded
++        let (whole, rest) = (fine_sand / per_cell, fine_sand % per_cell);
++        let up = 2 * rest > per_cell || (2 * rest == per_cell && (x / 8) % 2 == 0);
++        let sand = whole + up as usize;
++        for y in 0..h {
++            if y >= h - sand {
++                kinds[y * w + x] = CellKind::Sand;
++                continue;
++            }
++            let of = |kind: CellKind| {
++                (0..per_cell).filter(|i| fine[(y * FINE + i / FINE) * fine_w + x * FINE + i % FINE] == kind).count()
++            };
++            let (rock, solid) = (of(CellKind::Rock), per_cell - of(CellKind::Water));
++            if rock > 0 && (2 * solid > per_cell || (2 * solid == per_cell && (x + y) % 2 == 0)) {
++                kinds[y * w + x] = CellKind::Rock;
++            }
++        }
++    }
++    drop_floating(w, h, &mut kinds);
+     Grid::new(w, h, kinds)
+ }
+ 
+diff --git a/crates/reef-core/src/strain.rs b/crates/reef-core/src/strain.rs
+index aff3f9b..acdb72d 100644
+--- a/crates/reef-core/src/strain.rs
++++ b/crates/reef-core/src/strain.rs
+@@ -258,6 +258,11 @@ pub fn seed_registry(n_slots: usize, pool_m3: f64, p: &Params) -> Registry {
+ /// rock.
+ pub fn place_live_rock(reg: &mut Registry, pore: &mut PoreFields, grid: &Grid, vol: &Volumes, p: &Params) {
+     let lr = &p.live_rock;
++    // EXPERIMENT 6 mm: `live_rock.depth` counts 3 mm cells (3 = 9 mm). In cells of CELL_M that is
++    // 1.5: the first layer is live rock in full, the second holds half the films and half the
++    // dead material, so the tank starts with the same amounts. `share_of` gives a layer's share.
++    let depth_cells = lr.depth as f64 * 0.003 / crate::config::CELL_M;
++    let share_of = |layer: usize| (depth_cells - (layer as f64 - 1.0)).clamp(0.0, 1.0);
+     // steps from open water, through rock only
+     let mut depth = vec![usize::MAX; grid.n_porous()];
+     let mut queue = std::collections::VecDeque::new();
+@@ -272,7 +277,7 @@ pub fn place_live_rock(reg: &mut Registry, pore: &mut PoreFields, grid: &Grid, v
+         }
+     }
+     while let Some(slot) = queue.pop_front() {
+-        if depth[slot] >= lr.depth {
++        if share_of(depth[slot] + 1) <= 0.0 {
+             continue;
+         }
+         let (x, y) = grid.slot_xy(slot);
+@@ -287,15 +292,16 @@ pub fn place_live_rock(reg: &mut Registry, pore: &mut PoreFields, grid: &Grid, v
+         }
+     }
+     // the live rock cells: (surface, inside), in slot order
+-    let live: Vec<(usize, usize)> = grid
++    let live: Vec<(usize, usize, f64)> = grid
+         .inside_pairs()
+         .iter()
+         .map(|&(s, i)| (s as usize, i as usize))
+         .filter(|&(s, _)| depth[s] != usize::MAX)
++        .map(|(s, i)| (s, i, share_of(depth[s])))
+         .collect();
+     // the dead material live rock brings along, all of the cell's inside
+-    for &(surface, inside) in &live {
+-        let dead = lr.dead_c * vol.crowd_m3[surface];
++    for &(surface, inside, share) in &live {
++        let dead = lr.dead_c * vol.crowd_m3[surface] * share;
+         pore.f[Field::PomC as usize][inside] += dead;
+         pore.f[Field::PomN as usize][inside] += dead * BIOMASS_N_PER_C;
+         pore.f[Field::PomP as usize][inside] += dead * BIOMASS_P_PER_C;
+@@ -304,9 +310,9 @@ pub fn place_live_rock(reg: &mut Registry, pore: &mut PoreFields, grid: &Grid, v
+         if *density <= 0.0 {
+             continue;
+         }
+-        for &(surface, inside) in &live {
++        for &(surface, inside, share) in &live {
+             for slot in [surface, inside] {
+-                strain.pore_c[slot] = density * vol.pore_water_m3[slot];
++                strain.pore_c[slot] = density * vol.pore_water_m3[slot] * share;
+                 strain.active[slot / BLOCK] = true;
+             }
+         }
+diff --git a/crates/reef-core/tests/gates.rs b/crates/reef-core/tests/gates.rs
+index 36ced39..8209267 100644
+--- a/crates/reef-core/tests/gates.rs
++++ b/crates/reef-core/tests/gates.rs
+@@ -16,7 +16,7 @@ const STEPS_PER_DAY: u64 = 8640;
+ 
+ /// The smallest allowed tank.
+ fn small(seed: u64) -> World {
+-    World::create(WorldConfig { length_cells: 150, depth_m: 0.3, seed }, Params::default_params(), 0).unwrap()
++    World::create(WorldConfig { length_cells: 75, depth_m: 0.3, seed }, Params::default_params(), 0).unwrap()
+ }
+ 
+ fn reference(seed: u64) -> World {
+diff --git a/crates/reef-core/tests/runin_probe.rs b/crates/reef-core/tests/runin_probe.rs
+index dbb496b..f51437f 100644
+--- a/crates/reef-core/tests/runin_probe.rs
++++ b/crates/reef-core/tests/runin_probe.rs
+@@ -52,7 +52,7 @@ fn runin_probe() {
+     let cfg = if env("REF", 0.0) == 1.0 {
+         WorldConfig::reference(seed)
+     } else {
+-        WorldConfig { length_cells: 150, depth_m: 0.3, seed }
++        WorldConfig { length_cells: 75, depth_m: 0.3, seed }
+     };
+     let meal_grams = p.equipment.feed_g_per_100l_day * cfg.gross_litres() / 200.0;
+     let mut w = World::create(cfg, p, 0).unwrap();
+diff --git a/crates/reef/src/main.rs b/crates/reef/src/main.rs
+index d8a9a89..e770615 100644
+--- a/crates/reef/src/main.rs
++++ b/crates/reef/src/main.rs
+@@ -26,7 +26,7 @@ enum Cmd {
+         /// Seeds, separated by commas
+         #[arg(long, value_delimiter = ',', required = true)]
+         seeds: Vec<u64>,
+-        #[arg(long, default_value_t = 432)]
++        #[arg(long, default_value_t = 216)]
+         length_cells: usize,
+         /// Directory for the pictures
+         #[arg(long)]
+@@ -36,8 +36,8 @@ enum Cmd {
+     New {
+         #[arg(long)]
+         seed: u64,
+-        /// Length in cells of 3 mm (150 to 834)
+-        #[arg(long, default_value_t = 432)]
++        /// Length in cells of 6 mm (75 to 417)
++        #[arg(long, default_value_t = 216)]
+         length_cells: usize,
+         /// Front-to-back depth in metres (0.30 to 0.70)
+         #[arg(long, default_value_t = 0.65)]

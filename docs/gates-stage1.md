@@ -123,6 +123,95 @@ line says otherwise. Run times are therefore not measurements; all of it is to b
 on the owner's machine. Code: commit 5ef6887 (file format 3, the insides' minute included),
 unless a line names the older code.
 
+### The five gates again
+
+| Gate | Result on the new rock model | Limit |
+|---|---|---|
+| Run-in (`gate_run_in`) | **passed**: die-off peaks ammonia 0.82 (day 1.4) and nitrite 4.11 µmol/L (day 1.8); below detection from day 5.8, run in on day 10.8; 24 h after the dose ammonia 0.08 and nitrite 0.23 µmol/L, nitrite 0.12 after 36 h; 8 strains | ammonia below 3, nitrite below 1 µmol/L; within 8 weeks |
+| Conservation over 30 tank days | **passed**: largest drift 7.850e-14; 8 strains alive | 1e-9 |
+| Repeatable over 5 tank days | **passed**: byte-identical worlds (4,649,174 bytes), run twice and with 1 or 6 threads | identical |
+| Speed, six-month warm-up, 6 threads | still running when this was written | 24 hours |
+| Speed, worst case, 2 threads | **failed**: mean 895 ms, worst 1479 ms per step over 400 steps, machine otherwise idle (load 0.3). Before the insides' minute, on the loaded machine: mean 1451 ms, worst 1789 ms | mean 0.5 s |
+
+The dose is cleared much faster than under the old model (nitrite 0.23 µmol/L after 24 hours
+against 2.17). The old known deviation "nitrite after a dose takes about 32 hours" no longer
+holds on the smallest tank; the gate's check at 36 hours was left as it is.
+
+The worst-case gate fails and is recorded as a known deviation; the owner decided on
+2026-12-04 not to optimise further for it. It is an artificial case (200 strains in every
+slot). Ordinary running is far from the limit: the fresh reference tank takes 35 ms and the
+migrated day-96 tank 57 ms per step on 2 threads (`reef bench`, 100 steps at noon, machine
+idle). On the owner's machine the old model's worst case was 428 ms; this container ran the
+old model's warm-up at 41 ms per step where the owner's machine took 8.7, so the two are not
+comparable and the gate must be run there.
+
+### Migration check on the day-22 tank
+
+`reef migrate worlds/reference-seed7-run-in-day22.reef` with 14 settle days, 1 thread, commit
+5ef6887: verdict **settled**, exit 0.
+
+| | Before (day 22) | After (day 36) |
+|---|---|---|
+| Ammonia, µmol/L | 0.04 | 0.05 |
+| Nitrite, µmol/L | 0.12 | 0.12 |
+| Nitrate, µmol/L | 27.26 | 4.14 |
+| pH | 8.06 | 8.04 |
+| Living strains | 8 | 8 |
+
+Nitrate falls to a sixth during the settling. The settle days are not logged, so the cause
+was not measured here; on the day-82 tank the same fall went with regrowth of the light users.
+
+### Serving on two cores
+
+`two_cores_three_hundred_viewers` (`crates/reef/tests/serve.rs`), server and the 300 viewers
+together on 2 of the container's 4 cores, machine otherwise idle, 600 s, on a format 3 tank:
+**passed**. No viewer dropped; longest gap between frames 10.0 s at any viewer; fewest frames
+59 at one viewer (59 steps advanced); server memory 153 MiB at its peak; 7,795 bytes of text
+and 248 bytes of pictures per viewer per minute. The soak ran in the tank's night (lamp off),
+so no light picture was sent during it. The CPU use is not the server's alone and was not
+separated.
+
+### Long tests
+
+`cargo test -p reef-core --release -- --ignored long_`: 4 passed (256 s).
+`cargo test -p reef --release -- --ignored --skip two_cores`: 8 passed, among them the two
+browser tests and the migration with settling.
+
+### Cells of 6 mm against 3 mm (an experiment, nothing merged)
+
+For the stage 2 design round. The 6 mm build is a patch on commit 5ef6887
+(`experiments/stage1/plan5/cell6mm.patch`), never merged: the layout is made at 3 mm and
+merged 2 by 2, the scatter reach and the grazers' reach are halved in cells, live rock's
+starting film is spread to keep its amount. Not adjusted: the sand's flushed layer (one cell,
+so 6 mm), the lit top sand cell (twice the volume), a mutant's starting carbon (4 times) and
+every fitted rate. Same tank volume (454.9 L reference; living carbon at the start 0.8% lower).
+
+| | 3 mm | 6 mm |
+|---|---|---|
+| Reference tank: rock and sand cells, slots | 19,586; 33,613 | 4,902; 8,410 |
+| Run-in gate, smallest tank: below detection from | day 5.8 | day 6.2 |
+| run in on | day 10.8 | day 11.2 |
+| 24 h after the dose: ammonia, nitrite (µmol/L) | 0.08, 0.23 | 0.08, 0.17 |
+| nitrite 36 h after the dose | 0.12 | 0.12 |
+| die-off peaks: ammonia, nitrite | 0.82, 4.11 | 0.78, 4.43 |
+| Small tank (45 cm, seed 11), day 22.5 at noon: nitrate (µmol/L) | 104.2 | 81.7 |
+| phosphate (µmol/L) | 11.9 | 11.4 |
+| living carbon (mol) | 0.0181 | 0.0199 |
+| rock insides below 10% oxygen saturation | 20% | 26% |
+| rock surfaces with films | 55 of 4,857 (1.1%) | 5 of 1,216 (0.4%) |
+| nitrate breathers' carbon on surface, inside | 67%, 32% | 60%, 39% |
+| daily oxygen swing, days 15 to 21 (mol/m³) | 0.0032 | 0.0039 |
+| daily pH swing, days 15 to 21 | 0.017 | 0.022 |
+| Step time, fresh reference tank at noon, 2 threads, idle | 34.7 ms | 7.8 ms |
+| Worst case gate, 2 threads, idle | 895 ms, failed | 223 ms, passed |
+| Six-month warm-up gate | still running | still running |
+
+What it shows: the run-in and the dose test come out nearly the same; the step is 4.0 to 4.4
+times faster. What differs: 6 mm ends with about a fifth less nitrate, a tenth more living
+carbon, more oxygen-poor rock and a day-night swing a fifth to a third larger. One seed, one
+small tank, 22.5 days, fitted values not re-fitted for 6 mm: enough to say the coarser grid
+is not obviously wrong, not enough to say it is equivalent.
+
 ### The reference tank, migrated
 
 `worlds/reference-seed7-matured-day82.reef` (82 days under the old rock model) was carried
@@ -199,6 +288,8 @@ These are recorded, not fixed. The owner decided on 2026-12-03 to stop tuning he
 
 - **Nitrite after a dose takes about 32 hours, not one day.** The gate checks nitrite at
   36 hours for that reason. On the reference tank it is 0.7 µmol/L after 30 hours.
+  (Old rock model. Under plan 5 the smallest tank clears the dose within 24 hours; the
+  reference tank's dose test was not repeated.)
 - **The first rise is weak and the run-in is short.** Ammonia is never detectable and
   nitrite reaches 2.7 µmol/L; the tank counts as run in on day 11, where real tanks with
   live rock take two to eight weeks.
@@ -217,6 +308,18 @@ These are recorded, not fixed. The owner decided on 2026-12-03 to stop tuning he
 - **pH runs low early:** 7.9 to 8.0 in the first two weeks of the reference tank, 8.06 on
   day 22, against 8.1 to 8.4 in a kept reef.
 - **Film density at the grazing refuge** is still an open point from before.
+- **The worst-case speed gate fails under plan 5:** mean 895 ms per step against 500 ms
+  on the development container, 200 strains in every slot. Not optimised further by the
+  owner's decision; to be measured on the owner's machine.
+- **The finding gate of plan 5 is not yet measurable:** 14 days after migration films cover
+  2.2% of the rock surfaces. Behind those the inside is without oxygen and nearly without
+  nitrate, as intended; but the nitrate breathers, which also breathe oxygen, sit mostly on
+  the surfaces (54%), and only 8% of all rock insides are oxygen-poor (expected 20 to 50%).
+- **The migrated tank blooms and strips nitrate:** from 19 to 0.75 µmol/L in a week while
+  phosphate stays at 4.3 µmol/L. Whether it then stays nitrogen-limited was not run.
+- **Rock insides are computed once a minute** (`INSIDE_EVERY`), which leaves more residual
+  oxygen in dense insides and may lower denitrification there by up to about 13% (estimated
+  by a reviewer, not measured).
 - **The evidence is thin:** one seed per tank, two layouts, no animals.
 
 ## What the shorter tests already show

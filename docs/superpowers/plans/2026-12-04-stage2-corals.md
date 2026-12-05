@@ -115,7 +115,7 @@ Plan C: crates/reef/src/serve/{wire,frame,inspect,http}.rs, crates/reef/client/j
 - Modify: `docs/superpowers/specs/2026-12-02-reef-rs-design.md` (sections 5, 6.2, 6.3, 6.5, 10, 12), `docs/params-changelog.md` (one entry: "stage 2 design round, decisions"), this plan (the affected tasks, where an answer differs from the recommendation).
 
 **Interfaces:**
-- Consumes: `docs/stage1-report.md` (the 6 mm comparison; not written yet), the finished stage 1 runs (`worlds/reference-seed7-migrated-dayNN.reef`).
+- Consumes: `docs/stage1-report.md` (the 6 mm comparison), the finished stage 1 runs (`worlds/reference-seed7-migrated-day96.reef`).
 - Produces: one decision per question below, written into the spec with its date and "decided by the owner" or "(author's call)". Tasks 2 to 19 are written against the recommendations. Each affected task names the answers it depends on in a line "Depends on design answers"; a different answer changes exactly those tasks.
 
 Each question lists the options, what each means for the file format, the speed and the view, and the recommendation.
@@ -173,7 +173,7 @@ Each question lists the options, what each means for the file format, the speed 
 
 - **E4's sub-questions:** (1) sand at 6 mm too, or sand kept fine (its oxygen gradient is resolved by the grid; the rock's is inside the cell since plan 5); (2) rock's shape fine with partly filled environment cells, or rock coarse; (3) light for a film as the mean over its fine cells, and a coral shading part of an environment cell; (4) one re-fit of the dose-test values at 6 mm.
 - **Evidence so far (2026-12-05):** with 6 mm cells throughout, `gate_run_in` passes: below detection from day 6.2, run in on day 11.2, 24 h after the dose ammonia 0.08 and nitrite 0.17 µmol/L (development machine, parameters not re-fitted).
-- **Numbers from `docs/stage1-report.md` (6 mm comparison): ____ ms per step at 6 mm against ____ at 3 mm; run-in day ____ against ____; dose test ____ against ____; oxygen swing ____ against ____. (Slot: the report is not written yet.)**
+- **Numbers from `docs/stage1-report.md` (6 mm comparison, one seed, development container):** step 7.8 ms at 6 mm against 34.7 ms at 3 mm (fresh reference tank, 2 threads, idle); worst-case gate 223 ms (passes) against 895 ms (fails); run in on day 11.2 against 10.8; dose test after 24 h nitrite 0.17 against 0.23 µmol/L, ammonia 0.08 both; daily oxygen swing 0.0039 against 0.0032 mol/m³, pH swing 0.022 against 0.017; nitrate on day 22.5 81.7 against 104.2 µmol/L; oxygen-poor rock insides 26% against 20%. Workable, not shown equivalent; rates were not re-fitted at 6 mm.
 - **The owner leans to E4; tests decide. The draft's recommendation was written before E4 existed and stands only against E2 and E3; E4 answers its objection (branches stay on the 3 mm grid).** Draft: E1 for stage 2, whatever the numbers. A Pocillopora branch is about 1 cm thick: 4 cells at 3 mm (the artist's tip is 8 art pixels, 4 cells), 2 cells at 6 mm, where a fork can no longer be drawn. If the report shows 6 mm passing the run-in gate with at least three times the speed, E3 becomes a candidate for stage 3's warm-ups; E2 alone buys nothing a coral tank can use.
 
 **(f) How a coral occupies cells.**
@@ -646,7 +646,7 @@ Names used throughout Plan A:
 - [ ] **Step 6: The migration check, once,** when Plan A is complete and the stage 1 tank exists. This is the check that the stage 1 tank survives:
 
   ```
-  taskset -c 0,1 reef migrate worlds/reference-seed7-migrated-dayNN.reef --out worlds/reference-seed7-stage2-dayMM.reef --threads 2
+  taskset -c 0,1 reef migrate worlds/reference-seed7-migrated-day96.reef --out worlds/reference-seed7-stage2-dayMM.reef --threads 2
   ```
 
   (14 settling days, so MM = NN + 14.) Passed means the verdict is "settled" by `migrate`'s own limits: ammonia below 3 and nitrite below 1 µmol/L over the last two days, drift at most 1e-9, at least one strain alive. Record in `docs/gates-stage2.md`, section "The stage 1 tank carried to format 4": the verdict, the notes, and before and after for ammonia, nitrite, nitrate, phosphate, pH and living strains, and the time the run took. The output file is kept: stage 2 stocks this tank. If it did not settle: record the numbers, do not tune, tell the owner.
