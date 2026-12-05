@@ -509,6 +509,24 @@ impl World {
         Ok(())
     }
 
+    /// Gives every species the program knows by name the program's stock of starter networks
+    /// (`coral::species::built_in`), where the tank's differs: a tank made before a stock was
+    /// hatched has none. Colonies keep their networks. Returns the names of the species
+    /// whose stock was replaced.
+    pub fn refresh_stock(&mut self) -> Vec<String> {
+        let program = crate::coral::species::built_in();
+        let mut replaced = Vec::new();
+        for sp in &mut self.corals.species {
+            if let Some(ours) = program.iter().find(|o| o.name == sp.name)
+                && ours.stock != sp.stock
+            {
+                sp.stock = ours.stock.clone();
+                replaced.push(sp.name.clone());
+            }
+        }
+        replaced
+    }
+
     /// Moves the wall clock by whole seconds without touching the state of the world.
     pub fn shift_clock(&mut self, seconds: i64) {
         self.clock.start_unix_s += seconds;
@@ -1232,7 +1250,7 @@ impl World {
         // The attacks. A colony that died in this step neither attacks nor is attacked.
         let dt_day = dt_s / 86400.0;
         let report = self.step % GROW_EVERY == 2;
-        let mut pair: Option<(usize, usize, f64)> = None;
+        let mut pairs: std::collections::BTreeMap<(usize, usize), f64> = Default::default();
         let mut lost_all = 0.0;
         for contact in contacts {
             let (a, ka) = (contact.attacker.0 as usize, contact.attacker.1 as usize);
@@ -1249,16 +1267,16 @@ impl World {
             cell.sym_c -= cell.sym_c * share;
             lost_all += lost;
             if report {
-                match &mut pair {
-                    Some((pa, pv, sum)) if (*pa, *pv) == (a, v) => *sum += lost,
-                    _ => {
-                        self.report_attack(pair);
-                        pair = Some((a, v, lost));
-                    }
-                }
+                *pairs.entry((a, v)).or_default() += lost;
             }
         }
-        self.report_attack(pair);
+        // one event for each pair of colonies, in the colonies' order
+        for ((a, v), lost_c) in pairs {
+            if lost_c > 0.0 {
+                let (attacker, victim) = (self.corals.colonies[a].id, self.corals.colonies[v].id);
+                self.events.push(Event::CoralAttacked { attacker, victim, step: self.step, lost_c });
+            }
+        }
         self.pool[Field::PomC as usize] += lost_all;
         self.pool[Field::PomN as usize] += lost_all * BIOMASS_N_PER_C;
         self.pool[Field::PomP as usize] += lost_all * BIOMASS_P_PER_C;
@@ -1281,14 +1299,6 @@ impl World {
     fn end_corals_day(&mut self) {
         if self.step % STEPS_PER_DAY == FLOW_AT {
             self.corals.yesterday = std::mem::take(&mut self.corals.today);
-        }
-    }
-
-    /// Notes that colony `attacker` took `lost_c` off colony `victim` (indices), if it did.
-    fn report_attack(&mut self, pair: Option<(usize, usize, f64)>) {
-        if let Some((a, v, lost_c)) = pair.filter(|p| p.2 > 0.0) {
-            let (attacker, victim) = (self.corals.colonies[a].id, self.corals.colonies[v].id);
-            self.events.push(Event::CoralAttacked { attacker, victim, step: self.step, lost_c });
         }
     }
 
@@ -2636,6 +2646,56 @@ mod tests {
         let water = alone.held_water();
         alone.step_corals_only(&water);
         assert_eq!((alone.corals.yesterday, alone.corals.today), (today, DayTotals::default()));
+    }
+
+    #[test]
+    fn an_attacker_of_two_colonies_is_reported_once_for_each() {
+        // colony 0 reaches both other colonies of the rock layer: its patches' contacts
+        // alternate between the two victims
+        let mut w = crate::testutil::coral_world(3);
+        let (x, y) = crate::testutil::frag_site(&w, 1, Layer::Rock, w.corals.colonies[1].cells[0].x as usize, 12);
+        let third = w.add_frag(1, 0, Layer::Rock, x, y).unwrap();
+        w.corals.species[0].body.reach_cells = 1000.0;
+        w.cache = None;
+        let victims: std::collections::BTreeSet<u32> = w.corals.contacts().iter().map(|c| c.victim.0).collect();
+        assert_eq!(victims.len(), 2);
+        w.step = 2;
+        let tissue = |w: &World, i: usize| w.corals.colonies[i].tissue_c();
+        let mut calm = w.clone();
+        coral_step_with(&mut calm, |s| set_attack(s, 0.0));
+        coral_step_with(&mut w, |s| set_attack(s, 0.7));
+        let attacks: Vec<&Event> = w.events.iter().filter(|e| matches!(e, Event::CoralAttacked { .. })).collect();
+        match attacks[..] {
+            [
+                Event::CoralAttacked { attacker: 1, victim: 2, step: 2, lost_c: a },
+                Event::CoralAttacked { attacker: 1, victim, step: 2, lost_c: b },
+            ] => {
+                assert_eq!(*victim, third);
+                assert!((a / (tissue(&calm, 1) - tissue(&w, 1)) - 1.0).abs() < 1e-9);
+                assert!((b / (tissue(&calm, 3) - tissue(&w, 3)) - 1.0).abs() < 1e-9);
+            }
+            ref other => panic!("{} events: {other:?}", other.len()),
+        }
+    }
+
+    #[test]
+    fn the_programs_stock_replaces_a_tanks() {
+        let mut w = crate::testutil::coral_world(3);
+        let program = crate::coral::species::built_in();
+        assert!(w.refresh_stock().is_empty(), "a new tank holds the program's stock");
+        // a tank made before a stock was hatched, or with another one
+        w.corals.species[0].stock.push(crate::coral::brain::naive_net());
+        let nets: Vec<_> = w.corals.colonies.iter().map(|c| c.net.clone()).collect();
+        assert_eq!(w.refresh_stock(), vec![program[0].name.clone()]);
+        assert_eq!(w.corals.species[0].stock, program[0].stock);
+        assert!(w.refresh_stock().is_empty());
+        // the colonies keep the networks they have
+        assert_eq!(w.corals.colonies.iter().map(|c| c.net.clone()).collect::<Vec<_>>(), nets);
+        // a species the program does not know keeps its stock
+        w.corals.species[1].name = "a_stranger".into();
+        w.corals.species[1].stock.push(crate::coral::brain::naive_net());
+        assert!(w.refresh_stock().is_empty());
+        assert_eq!(w.corals.species[1].stock.len(), program[1].stock.len() + 1);
     }
 
     #[test]

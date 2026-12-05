@@ -123,6 +123,11 @@ fn migrate_steps(input: &Path, out: &Path, opts: MigrateOptions, steps: u64) -> 
         notes.push(STAGE_2_RULES.into());
     }
     notes.extend(upgrade_notes);
+    // A tank carries the stock it was made with; the program's may be newer (hatched since).
+    let restocked = world.refresh_stock();
+    if !restocked.is_empty() {
+        notes.push(format!("stock of starter networks replaced by the program's: {}", restocked.join(", ")));
+    }
     let before = readings(&world);
     if !opts.keep_params {
         world.replace_params(Params::default_params()).map_err(|e| format!("the current parameters: {e}"))?;
@@ -498,6 +503,23 @@ mod tests {
         save::save(&calm(), &dir.join("c.reef")).unwrap();
         let v = migrate(&dir.join("c.reef"), &dir.join("d.reef"), opts(0, true)).unwrap();
         assert!(!table(&v).contains("species values replaced"), "{}", table(&v));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_migration_brings_the_programs_stock() {
+        let dir = temp_dir("stock");
+        let mut w = calm();
+        w.corals.species[0].stock.push(reef_core::coral::brain::naive_net());
+        save::save(&w, &dir.join("a.reef")).unwrap();
+        let v = migrate(&dir.join("a.reef"), &dir.join("b.reef"), opts(0, true)).unwrap();
+        let text = table(&v);
+        assert!(
+            text.contains("note: stock of starter networks replaced by the program's: pocillopora_damicornis"),
+            "{text}"
+        );
+        let out = save::load(&dir.join("b.reef")).unwrap();
+        assert_eq!(out.corals.species[0].stock, reef_core::coral::species::built_in()[0].stock);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
