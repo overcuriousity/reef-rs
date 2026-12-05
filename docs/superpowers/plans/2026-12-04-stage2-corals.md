@@ -657,6 +657,8 @@ Names used throughout Plan A:
 ---
 # Plan B: species packages, hatchery, reproduction (outlined)
 
+> **Replaced by `2026-12-05-stage2-plan-b.md`.** The outline below is kept as written.
+
 Written out as its own plan file when Plan A is done and the owner has answered (g) and (i). Scope, files and shared names are fixed here.
 
 ### Task 11: Species packages and what the sheet is derived from
