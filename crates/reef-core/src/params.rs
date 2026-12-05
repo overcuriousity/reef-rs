@@ -226,6 +226,9 @@ pub struct EquipmentParams {
     pub ca_target: f64,
     pub temp_target: f64,
     pub feed_g_per_100l_day: f64,
+    /// The food automatic feeding gives the corals in a day, as carbon, per carbon of their
+    /// living tissue.
+    pub feed_share_per_day: f64,
     pub food_c: f64,
     pub food_n: f64,
     pub food_p: f64,
@@ -474,6 +477,7 @@ impl Params {
             ("equipment.alk_target", e.alk_target),
             ("equipment.ca_target", e.ca_target),
             ("equipment.feed_g_per_100l_day", e.feed_g_per_100l_day),
+            ("equipment.feed_share_per_day", e.feed_share_per_day),
             ("equipment.food_c", e.food_c),
             ("equipment.food_n", e.food_n),
             ("equipment.food_p", e.food_p),
@@ -641,6 +645,9 @@ mod tests {
             // the automatic water changer within the limits of its command
             (|p| p.equipment.change_every_days = 0.001, "equipment.change_every_days"),
             (|p| p.equipment.change_fraction = 0.9, "equipment.change_fraction"),
+            // the corals' daily food is a share of their tissue, not negative
+            (|p| p.equipment.feed_share_per_day = -0.01, "equipment.feed_share_per_day"),
+            (|p| p.equipment.feed_share_per_day = f64::NAN, "equipment.feed_share_per_day"),
         ];
         for (edit, name) in cases {
             let mut p = Params::default_params();

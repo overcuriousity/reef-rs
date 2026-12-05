@@ -1099,3 +1099,30 @@ No parameter value changed; `equipment.feed_g_per_100l_day` (0.5 g) is read by o
 - Ruling while building: the meal is the run's, not the tank's. The feeder is set directly (no
   command is recorded) and comes back as the tank had it before the result is saved, as after a fast
   forward; otherwise a later `reef run --no-feed` on that result would still feed.
+
+## 2026-12-05: Stage 2 Plan B2: automatic feeding is scaled to the corals
+
+Decided by the owner on 2026-12-05 after Task 7's first fed run (naive frags, 10 tank days,
+`reef run` feeding the feeder's full daily amount of 2.27 g): two frags ate 0.035 mmol C of an 85 mmol C
+meal a day, nitrate rose from 0.1 to 58 µmol/L, phosphate from 0.004 to 3.5, nitrite stood at about 2.
+"Feeding should always be scaled to what actually lives in the tank, so that overfeeding is practically
+not possible."
+
+| Name | Value | Unit | Source |
+|---|---|---|---|
+| `equipment.feed_share_per_day` (new) | 0.02 | mol food C per mol C of living coral tissue per day | assumption. Not frozen blind: chosen with the overfed run seen, in which the frags burnt about 3.6 % of their tissue carbon a day |
+
+- One rule for all automatic feeding (`serve::maintenance::coral_feed_g`): the day's food is
+  `feed_share_per_day` × the carbon in the tissue (host and symbionts) of all living colonies, as grams of
+  food of `food_c`; at most `feed_g_per_100l_day` for the tank's gross litres; none without a living
+  colony. One meal at 12:00, set anew at the first step of every tank day.
+- It replaces Task 5's amount for `reef run` (the feeder's full daily amount) and Plan B Task 10's rule for
+  fast forward and the settling days of `reef migrate` (what the corals ate and lacked the day before).
+  The day's totals are still added up and logged; feeding no longer reads them.
+- `reef run` still leaves a feeder with the key holder's own meal times alone, still hands the feeder back
+  before it saves, and `--no-feed` still leaves the meal out. Live running is unchanged: the key holder
+  feeds.
+- Format 6 gains the value without a new number: no format 6 tank had been published. The upgrade from
+  format 5 adds 0.02. The first `worlds/reference-seed7-stage2b.reef` (never committed) was made again.
+- Known: two frags' ration is a few milligrams in 386 L of open water. It changes the water little, and
+  the corals catch a small part of it.

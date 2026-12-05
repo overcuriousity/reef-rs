@@ -573,7 +573,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("note: format 5 upgraded to 6: the lamp's height and the symbionts' daily loss added"),
+            text.contains("note: format 5 upgraded to 6: the lamp's height, the symbionts' daily loss and the corals' feeding share added"),
             "{text}"
         );
         assert!(!text.contains("no corals yet"), "the stage 2 rules are not new to a format 4 tank: {text}");

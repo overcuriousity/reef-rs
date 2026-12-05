@@ -185,7 +185,10 @@ fn run_feeds_a_tank_with_coral_and_hands_the_feeder_back() {
     let o = reef(&dir, &["run", "frag.reef", "--days", "0.0005", "--out", "c.reef"]);
     assert!(o.status.success(), "{}", stderr(&o));
     let lines = feeding(&o);
-    assert!(lines.len() == 1 && lines[0].ends_with("g a day at noon (the tank holds living coral)"), "{lines:?}");
+    assert!(
+        lines.len() == 1 && lines[0].ends_with("mg today at noon, 2 % of the living corals' tissue carbon a day"),
+        "{lines:?}"
+    );
     assert_eq!(reef_core::load(&dir.join("c.reef")).unwrap().equip.feeder, w.equip.feeder);
     // --no-feed: the run says nothing about feeding and sets nothing
     let o = reef(&dir, &["run", "frag.reef", "--days", "0.0005", "--no-feed", "--out", "d.reef"]);

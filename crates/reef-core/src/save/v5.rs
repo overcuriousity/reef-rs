@@ -26,9 +26,11 @@ use crate::strain::Registry;
 /// strength is not among them: a tank keeps the `surface_par` and the lamp it was saved with.
 pub const LAMP_HEIGHT_M: f64 = 0.21;
 pub const SYM_LOSS: f64 = 0.01;
+pub const FEED_SHARE_PER_DAY: f64 = 0.02;
 
 /// What the upgrade says it changed, for `reef migrate`.
-pub const NOTE: &str = "format 5 upgraded to 6: the lamp's height and the symbionts' daily loss added";
+pub const NOTE: &str =
+    "format 5 upgraded to 6: the lamp's height, the symbionts' daily loss and the corals' feeding share added";
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct EquipmentParams {
@@ -48,8 +50,8 @@ pub struct EquipmentParams {
 }
 
 impl EquipmentParams {
-    /// The current parameters of the equipment: these values, and the frozen height of the
-    /// lamp.
+    /// The current parameters of the equipment: these values, the frozen height of the lamp
+    /// and the frozen share of their tissue the corals are fed a day.
     pub(crate) fn upgrade(self) -> crate::params::EquipmentParams {
         crate::params::EquipmentParams {
             change_every_days: self.change_every_days,
@@ -63,13 +65,15 @@ impl EquipmentParams {
             ca_target: self.ca_target,
             temp_target: self.temp_target,
             feed_g_per_100l_day: self.feed_g_per_100l_day,
+            feed_share_per_day: FEED_SHARE_PER_DAY,
             food_c: self.food_c,
             food_n: self.food_n,
             food_p: self.food_p,
         }
     }
 
-    /// Current parameters of the equipment as format 5 stored them, dropping the lamp's height.
+    /// Current parameters of the equipment as format 5 stored them, dropping the lamp's height
+    /// and the corals' feeding share.
     pub(crate) fn from_current(e: &crate::params::EquipmentParams) -> EquipmentParams {
         EquipmentParams {
             change_every_days: e.change_every_days,

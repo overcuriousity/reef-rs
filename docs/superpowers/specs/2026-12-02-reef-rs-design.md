@@ -434,9 +434,18 @@ nearly still. This is a rule of thumb, not a result of three-dimensional flow.
     way.
   - **Runs for evaluation and development are fed (decided by the owner on
     2026-12-05).** `reef run` and the long checks feed a tank that holds living
-    coral by themselves: the feeder's daily amount, once a day. The hatchery
-    keeps its frags in the water of such a fed tank, averaged over a day.
-    Live running stays as above. **(author's call on the amount)**
+    coral by themselves, once a day. The hatchery keeps its frags in the water
+    of such a fed tank, averaged over a day. Live running stays as above.
+  - **Automatic feeding is scaled to what lives in the tank (decided by the
+    owner on 2026-12-05, later the same day).** Wherever the program feeds by
+    itself (fast forward, the settling days of a migration, `reef run`) the
+    day's food is a fixed share of the carbon in the living corals' tissue
+    (`equipment.feed_share_per_day`, 2 % a day), never more than the feeder's
+    daily amount for the tank's size, so that overfeeding is practically not
+    possible. This replaces both earlier amounts: the feeder's full daily
+    amount in `reef run` (two frags in 455 L got 2.27 g a day and the water
+    filled with nitrate and phosphate) and fast forward's "what the corals ate
+    and lacked the day before". **(author's call on the share)**
 - **Minerals are always ideal (owner's decision).** The mineral make-up of the
   water (salinity, calcium, magnesium, alkalinity) is taken to be at its best
   at all times, and any water that enters the tank is ideal seawater. Mineral

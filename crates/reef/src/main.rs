@@ -61,7 +61,7 @@ enum Cmd {
         #[arg(long)]
         log: Option<PathBuf>,
         /// Do not feed: by default a tank that holds living coral and has no meal times of
-        /// its own gets one meal a day at noon for the run
+        /// its own gets one meal a day at noon for the run, sized to the corals' tissue
         #[arg(long)]
         no_feed: bool,
         #[arg(long)]
@@ -414,14 +414,14 @@ fn run_forward(
     let own_feeder = world.equip.feeder.clone();
     if feed {
         println!("{}", maintenance::evaluation_line(&world));
-        maintenance::evaluation_meal(&mut world);
+        maintenance::evaluation_meal(&mut world, &own_feeder);
     }
     let mut day_started = Instant::now();
     let mut steps_today = 0u64;
     pool.install(|| -> Result<(), String> {
         for _ in 0..steps {
             if feed && world.step.is_multiple_of(STEPS_PER_DAY) {
-                maintenance::evaluation_meal(&mut world);
+                maintenance::evaluation_meal(&mut world, &own_feeder);
             }
             let events = world.drain_events();
             if let Some(writer) = log.as_mut() {

@@ -24,8 +24,11 @@ pub const MAGIC: [u8; 8] = *b"REEFWRLD";
 /// 2's plan A together: no format 4 tank is saved or published before that plan's last task.
 /// 5: a species record carries its stock of starter networks and the values for breeding and
 /// attack; the corals carry the day's totals (2026-12-05, stage 2's plan B).
-/// 6: the equipment's parameters hold the lamp's height above the water, a species' body its
-/// daily loss of symbionts (2026-12-05, stage 2's plan B2).
+/// 6: the equipment's parameters hold the lamp's height above the water and the share of
+/// their tissue the corals are fed a day, a species' body its daily loss of symbionts
+/// (2026-12-05, stage 2's plan B2). Format 6 is defined by the tasks of that plan together:
+/// the feeding share came after Task 1 without raising the number, as no format 6 tank had
+/// been published.
 pub const VERSION: u32 = 6;
 const HEADER_LEN: usize = 8 + 4 + 8 + 4;
 
@@ -1046,7 +1049,7 @@ mod tests {
             notes,
             [
                 "species values replaced by the program's; the stock of starter networks added",
-                "format 5 upgraded to 6: the lamp's height and the symbionts' daily loss added"
+                "format 5 upgraded to 6: the lamp's height, the symbionts' daily loss and the corals' feeding share added"
             ]
         );
         assert!(back.step == w.step && back.pool == w.pool && back.equip == w.equip);
@@ -1095,18 +1098,22 @@ mod tests {
         let (back, from, notes) = load_noted(&dir.join("w.reef")).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
         assert_eq!(from, 5);
-        assert_eq!(notes, ["format 5 upgraded to 6: the lamp's height and the symbionts' daily loss added"]);
+        assert_eq!(
+            notes,
+            [
+                "format 5 upgraded to 6: the lamp's height, the symbionts' daily loss and the corals' feeding share added"
+            ]
+        );
         assert!(back.step == w.step && back.clock == w.clock && back.pool == w.pool && back.equip == w.equip);
         assert_eq!(back.corals.colonies, w.corals.colonies);
         assert_eq!(back.corals.today, w.corals.today);
         same_inventory(w.inventory(), back.inventory());
+        assert_eq!(back.params.equipment.feed_share_per_day, 0.02);
         assert_eq!(back.params.equipment.lamp_height_m, 0.21);
         assert_eq!(back.params.equipment.surface_par, 280.0, "what the file held, not the new default");
         assert!(back.corals.species.len() == 2 && back.corals.species.iter().all(|s| s.body.sym_loss == 0.01));
         // everything else of the tank is as it was
-        let mut same = back.clone();
-        same.params.equipment.lamp_height_m = w.params.equipment.lamp_height_m;
-        assert!(same.to_bytes() == w.to_bytes());
+        assert!(back.to_bytes() == w.to_bytes());
     }
 
     #[test]
