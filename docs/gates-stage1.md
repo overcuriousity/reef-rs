@@ -115,6 +115,84 @@ ammonia at about 2.9 per day. The fix is in the physics, not in the rates alone
 - Live rock starts with less film and with dead material (100 mol C per m³ of rock), and
   microbes die at 0.02 per day.
 
+## After the rock got a surface and an inside (plan 5)
+
+Everything in this section was run on 2026-12-04 and 2026-12-05 on the development container
+(4 cores, Intel Xeon at 2.1 GHz, 15 GiB), with several long runs sharing the machine unless a
+line says otherwise. Run times are therefore not measurements; all of it is to be confirmed
+on the owner's machine. Code: commit 5ef6887 (file format 3, the insides' minute included),
+unless a line names the older code.
+
+### The reference tank, migrated
+
+`worlds/reference-seed7-matured-day82.reef` (82 days under the old rock model) was carried
+over with `reef migrate`, no settle days, and then run 14 days with the log on (weekly 10%
+water change, no feeding). The result is `worlds/reference-seed7-migrated-day96.reef`. The
+old tanks stay where they are.
+
+- **Migration verdict:** readings before and after identical (ammonia 0.18, nitrite 0.51,
+  nitrate 15.89 µmol/L, 11 strains). The tool prints "NOT SETTLED", as it must with no settle
+  days. On day 0 all rock biomass sits inside and the surfaces are clean.
+- **Recovery** (limit: ammonia at most 0.36 and nitrite at most 1.02 µmol/L on the last day):
+  recovered, no extension needed.
+
+| Tank day | Ammonia | Nitrite | Nitrate (µmol/L) | pH |
+|---|---|---|---|---|
+| 82 (before) | 0.18 | 0.51 | 15.89 | 7.99 |
+| 83 | 0.24 | 1.05 | 16.28 | 7.99 |
+| 84 | 0.14 | 1.90 | 16.74 | 7.98 |
+| 86 | 0.10 | 1.35 | 18.47 | 7.98 |
+| 88 | 0.08 | 0.66 | 19.22 | 7.99 |
+| 90 | 0.07 | 0.38 | 17.88 | 8.00 |
+| 92 | 0.06 | 0.24 | 14.14 | 8.01 |
+| 94 | 0.05 | 0.16 | 7.78 | 8.04 |
+| 96 | 0.04 | 0.07 | 0.75 | 8.06 |
+
+- **The tank is not at rest on day 96.** From day 90 the light users regrow on the rock
+  surfaces (their carbon rises from 0.073 to 0.105 mol in six days), nitrate falls by 3 to 4
+  µmol/L a day and reaches 0.75, the daily pH swing grows from 0.031 to 0.070 and the oxygen
+  swing doubles. Phosphate stays at 4.3 µmol/L, so nitrogen runs out first. What the tank
+  does once nitrate is used up has not been run.
+- **Run time:** 84 to 108 ms per step on 2 threads on the loaded machine (about 13 to 15
+  minutes per tank day); the old model took 134 ms per step on this tank.
+
+### The finding gate: not yet measurable
+
+Measured by `strata` at tank noon of day 96 (`experiments/stage1/plan5/strata-migrated-day96-noon.json`).
+Films (at least 20 mol C per m³ of the cell's pore water) are back on 308 of 14,027 rock
+surfaces, 2.2%. The rule set before the run: below a tenth, the gate is "not yet measurable"
+and is not called passed. The single criteria, for the record:
+
+| | Criterion | Measured | |
+|---|---|---|---|
+| (a) | insides behind films below 10% oxygen saturation: at least 0.70 | 1.00 (308 slots) | holds |
+| (b) | rock surface mean oxygen at least 0.10 mol/m³ | 0.228 | holds |
+| (c) | at least half of the nitrate breathers' attached carbon in rock insides plus sand 3 cells or deeper | 30% inside, under 1% in deep sand; 54% on rock surfaces | does not hold |
+| (d) | nitrate behind films below half the open water's | 0.1 against 0.75 µmol/L | holds |
+| (e) | open-water nitrate below 15.9 µmol/L | 0.75 | holds |
+
+Besides: 8% of all rock insides are below 10% saturation (expected 0.2 to 0.5); in the sand
+2 to 9 cells down it is 58 to 67%. On (c): the one strain that breathes nitrate also breathes
+oxygen and lives mostly where oxygen is, so the criterion asks more than this strain shows.
+On (e): nitrate fell because the light users took it up, not because of denitrification
+shown; (e) holding says little about the finding. Recorded as a known deviation below.
+
+### Before and after
+
+Day 82 under the old model against day 96 migrated, both at tank noon.
+
+| | Day 82, old model | Day 96, migrated |
+|---|---|---|
+| Ammonia, nitrite, nitrate (µmol/L) | 0.14, 0.74, 17.41 | 0.04, 0.07, 0.75 (day 96.0) |
+| Phosphate (µmol/L) | 5.8 | 4.3 |
+| Living carbon (mol) | 0.132 | 0.172 |
+| Oxygen in rock and sand, lowest mean of any depth bin (mol/m³) | 0.172 | 0.0007 behind films; 0.052 in sand 3 to 4 down |
+| Slots below 10% oxygen saturation | not reported; no bin mean below 0.17 | 8% of rock insides, 58 to 67% of sand 2 to 9 down |
+| Daily oxygen swing, mean of 7 days (mol/m³) | 0.0070, steady | 0.0074, rising from 0.0051 to 0.0102 |
+| Daily pH swing, mean of 7 days | 0.047, steady | 0.048, rising from 0.031 to 0.070 |
+| Oxygen maximum in the light and minimum in the dark | 0 of 7 days | 0 of 7 days (the minimum falls in the light, at tank hour 8.2, as before) |
+| Non-seed strains | 3 of 11 | 4 of 12 (1 born on day 94), 1% of the carbon |
+
 ## Known deviations from a real tank
 
 These are recorded, not fixed. The owner decided on 2026-12-03 to stop tuning here.
