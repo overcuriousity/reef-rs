@@ -2,18 +2,24 @@
 
 ## The run-in on the stage 2 tank (6 mm, three layers, front bed, light in caves, lunar moonlight)
 
-**Not run yet.** Plan A's Task 9 asks for the run-in gate and its dose test at this point.
-`CLAUDE.md` forbids tank simulations over several days while a stage is still being built, so
-the run was put off (author's ruling, 2026-12-05). It is owed once, after the stage is fully
-implemented:
+**Passed** on 2026-12-05, one run, no calibration needed
+(`taskset -c 2,3 cargo test -p reef-core --release --test gates -- --ignored gate_run_in --nocapture`,
+827 s wall on a cloud container with 4 cores, the migration below running on the other two).
+The nitrifiers' rates are those of stage 1.
 
-    cargo test -p reef-core --release --test gates -- --ignored gate_run_in --nocapture
+| | stage 2 | stage 1 (latest, `docs/gates-stage1.md`) | limit |
+|---|---|---|---|
+| Die-off peak, ammonia | 0.74 µmol/L on day 1.7 | 0.82 on day 1.4 | |
+| Die-off peak, nitrite | 3.74 µmol/L on day 2.4 | 4.11 on day 1.8 | first week |
+| Below detection from | day 6.5 | day 5.8 | |
+| Run in on | day 11.5 | day 10.8 | day 22; 8 weeks |
+| Ammonia 24 h after the dose of 1 mg/L | 1.02 µmol/L | 0.08 | below 3 |
+| Nitrite 36 h after the dose | 0.43 µmol/L | 0.12 | below 1 |
+| Nitrite's peak after the dose | 9.72 µmol/L (sampled every 6 h) | | below a quarter of the dose |
+| Strains alive at the end | 8 | | |
 
-Until then nothing is known about how the changes of Tasks 2 to 8 (cells of 6 mm, the depth
-in three layers, the front bed, light in caves, the moonlight) move the run-in; the
-nitrifiers' rates are those of stage 1 and are not calibrated for the new tank. If the gate
-fails, `microbe.kin.amm_ox.vmax` and `microbe.kin.nit_ox.vmax` are calibrated as
-`docs/handoff-run-in.md` describes, in at most three runs.
+The stage 2 tank works off a dose more slowly than stage 1's (ammonia after 24 h about twelve
+times higher), as expected with half the rock per litre; it stays inside the limits.
 
 ## Step time
 
@@ -37,13 +43,25 @@ Both normal suites together: 52 s wall after Task 8, 57 s after Task 18, builds 
 
 ## The stage 1 tank carried to format 4
 
-**Not run yet.** Plan A's Task 18, Step 6 asks for one migration of
-`worlds/reference-seed7-migrated-day96.reef` with 14 settling days:
+**Settled** on 2026-12-05, one run of 14 settling days, 28 minutes wall on 2 cores (the run-in
+gate above running on the other two for the first half):
 
     taskset -c 0,1 reef migrate worlds/reference-seed7-migrated-day96.reef --out worlds/reference-seed7-stage2-day110.reef --threads 2
 
-It is a tank simulation over several days, which `CLAUDE.md` allows only on demand, once,
-after the stage is fully implemented; stage 2 is not (Plans B and C are not built). So it was
-put off with the run-in above (author's ruling, 2026-12-05). What is known without it: the
-file loads, is upgraded to format 4 and saved (`migrating_a_format_3_tank_notes_the_new_rules`,
-no settling day). Whether the tank settles with half the rock per litre is not known.
+| | before | after |
+|---|---|---|
+| Ammonia, µmol/L | 0.04 | 0.04 |
+| Nitrite, µmol/L | 0.07 | 0.05 |
+| Nitrate, µmol/L | 0.75 | 0.06 |
+| pH | 8.06 | 8.09 |
+| Living strains | 12 | 12 |
+| Colonies | 0 | 0 |
+
+The program's verdict: "settled: the tank recovered under the current rules", exit code 0. Its
+notes: format 3 upgraded to 4; the stage 2 rules; 14,027 rock and 5,559 sand cells of 3 mm
+became 3,508 rock and 1,394 sand cells of 6 mm; rock and sand hold 0.5 of what they held, the
+water gained 47.2 litres, the front layer got a bed of 1,394 sand cells; parameters replaced by
+the defaults; clock moved back 14 days.
+
+Not recorded: phosphate, which the plan asks for and `reef migrate` does not print. Noted, not
+judged: nitrate fell to a twelfth; the verdict does not look at it.
