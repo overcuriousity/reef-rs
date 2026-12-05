@@ -5,7 +5,7 @@
 // nothing is ever stretched. The tank's height decides the scale; what does not fit sideways
 // is reached by panning.
 
-// The tank's height in art pixels: 180 cells (the wire's fixed height) of 2 art pixels.
+// The tank's height in art pixels: 54 cm at 1.5 mm per art pixel (90 cells of 4 art pixels).
 export const TANK_H = 360;
 
 // How fast the view drifts along the tank without input, art pixels per second. Source: the

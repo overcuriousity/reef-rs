@@ -9,7 +9,8 @@ import { Pan } from "../client/js/fit.js";
 function hello(over = {}) {
   return JSON.stringify({
     t: "hello",
-    protocol: 2,
+    protocol: 3,
+    cell_mm: 6,
     cfg: { length_cells: 2, depth_m: 0.3, seed: 7 },
     width: 2,
     height: 2,
@@ -42,8 +43,9 @@ test("hello_then_frame_then_pictures_make_it_ready", () => {
 
 test("another_protocol_is_refused", () => {
   const tank = new Tank();
-  assert.throws(() => tank.onText(hello({ protocol: 3 })), (e) => e instanceof ProtocolMismatch && e.got === 3);
-  assert.throws(() => tank.onText(hello({ protocol: 1 })), ProtocolMismatch);
+  assert.throws(() => tank.onText(hello({ protocol: 4 })), (e) => e instanceof ProtocolMismatch && e.got === 4);
+  // protocol 2 had cells of 3 mm and no `cell_mm`
+  assert.throws(() => tank.onText(hello({ protocol: 2 })), (e) => e instanceof ProtocolMismatch && e.got === 2);
   assert.equal(tank.hello, null);
 });
 

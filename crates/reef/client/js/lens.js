@@ -9,13 +9,14 @@
 
 import { retryDelayMs } from "./api.js";
 
-export const LENS_CELLS = 24;
+// The lens is 72 mm across: 12 cells of 6 mm.
+export const LENS_CELLS = 12;
 // how many times larger than on the tank a cell is drawn in the lens
 export const LENS_MAGNIFIED = 4;
 const REST_MS = 150;
 const AGAIN_MS = 1000;
 // the tank's height in cells (the wire's fixed height)
-const TANK_H_CELLS = 180;
+const TANK_H_CELLS = 90;
 
 // A sand cell or rock surface where nothing lives. A display choice.
 export const EMPTY_GREY = [38, 38, 38];
@@ -214,7 +215,7 @@ export class Lens {
   // The glass beside the pointer, each cell LENS_MAGNIFIED times as large as on the tank, in
   // whole device pixels.
   place() {
-    const perCell = 2 * this.view.layout.scale * LENS_MAGNIFIED;
+    const perCell = this.view.scene.cellPx * this.view.layout.scale * LENS_MAGNIFIED;
     const size = LENS_CELLS * perCell;
     const css = size / this.view.dpr;
     if (this.glass.width !== size) {

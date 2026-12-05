@@ -425,3 +425,9 @@ They are not simulation parameters; changes to them are listed here all the same
     again in Task 9.
   - Saved tanks of formats 2 and 3 (3 mm) are refused by their length until file format 4
     merges them (Task 3). The pinned step tests are re-pinned.
+- 2026-12-05 (stage 2 Task 4): a cell of the stream is 6 mm and is drawn as 4 × 4 art pixels
+  (it was 3 mm and 2 × 2). The size of a cell comes from hello's new `cell_mm` (wire protocol
+  3); an art pixel stays 1.5 mm, so the tank is as large on the screen as before. Grain and
+  rock texture stay per art pixel. The lens stays 72 mm across: `LENS_CELLS` 24 → 12. The
+  films and light pictures now hold one value per 6 mm cell, so they are coarser on the
+  screen than before. No simulation outcome is involved.

@@ -57,10 +57,13 @@
 //!
 //! # Hello
 //!
-//! - `protocol`: 2. A client that does not know the number must not go on.
-//! - `cfg`: `{"length_cells":432,"depth_m":0.65,"seed":7}`; tank length in cells of 3 mm,
+//! - `protocol`: 3. A client that does not know the number must not go on. (3 since the cells
+//!   are 6 mm and `cell_mm` says so; protocol 2 had cells of 3 mm and 180 rows.)
+//! - `cfg`: `{"length_cells":216,"depth_m":0.65,"seed":7}`; tank length in cells of 6 mm,
 //!   distance front to back glass in metres, and the seed the tank was made with.
-//! - `width` (= `cfg.length_cells`) and `height` (always 180): cells.
+//! - `width` (= `cfg.length_cells`) and `height` (always 90): cells.
+//! - `cell_mm`: the edge of a cell in millimetres (6). An art pixel is 1.5 mm, so a cell is
+//!   drawn as `cell_mm / 1.5` art pixels across and down.
 //! - `kinds`: one number per cell, row-major from the surface down: 0 water, 1 rock, 2 sand.
 //! - `band_centres_nm`: the centre of each of the 16 light bands, in nm.
 //! - `lamp_channels`: the names of the lamp's channels, in the order of a frame's `lamp`.
@@ -251,7 +254,7 @@ use serde::Serialize;
 
 use super::frame::{Frame, Hello, Mode, Readings, StrainRow};
 
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
 pub const TAG_FILMS: u8 = 1;
 pub const TAG_LIGHT: u8 = 2;
@@ -448,10 +451,18 @@ mod tests {
     }
 
     #[test]
-    fn protocol_is_2() {
-        assert_eq!(PROTOCOL, 2);
+    fn protocol_is_3() {
+        assert_eq!(PROTOCOL, 3);
         let v: Value = serde_json::from_str(&encode_hello(&hello(&world(), 20))).unwrap();
-        assert_eq!(v["protocol"], 2);
+        assert_eq!(v["protocol"], 3);
+    }
+
+    #[test]
+    fn hello_names_the_cell_size() {
+        let v: Value = serde_json::from_str(&encode_hello(&hello(&world(), 20))).unwrap();
+        assert_eq!(v["cell_mm"], 6);
+        // 54 cm of water in cells of that size
+        assert_eq!(v["height"].as_u64().unwrap() * v["cell_mm"].as_u64().unwrap(), 540);
     }
 
     #[test]

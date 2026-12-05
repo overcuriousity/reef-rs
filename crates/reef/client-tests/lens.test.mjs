@@ -23,11 +23,12 @@ test("neighbouring_ids_get_clearly_different_colours", () => {
 });
 
 test("the_region_is_clipped_at_the_edges", () => {
-  assert.equal(LENS_CELLS, 24);
-  assert.deepEqual(regionFor(100, 90, 432), { x: 88, y: 78, w: 24, h: 24 });
-  assert.deepEqual(regionFor(0, 0, 432), { x: 0, y: 0, w: 12, h: 12 });
-  assert.deepEqual(regionFor(431, 179, 432), { x: 419, y: 167, w: 13, h: 13 });
-  assert.deepEqual(regionFor(5, 175, 432), { x: 0, y: 163, w: 17, h: 17 });
+  // 72 mm across, as before: 12 cells of 6 mm
+  assert.equal(LENS_CELLS, 12);
+  assert.deepEqual(regionFor(50, 45, 216), { x: 44, y: 39, w: 12, h: 12 });
+  assert.deepEqual(regionFor(0, 0, 216), { x: 0, y: 0, w: 6, h: 6 });
+  assert.deepEqual(regionFor(215, 89, 216), { x: 209, y: 83, w: 7, h: 7 });
+  assert.deepEqual(regionFor(2, 87, 216), { x: 0, y: 81, w: 8, h: 9 });
 });
 
 test("water_is_transparent_and_empty_rock_is_grey", () => {

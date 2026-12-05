@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 import { fit, Pan, DRIFT_ART_PX_PER_S, DRAG_PAUSE_S, MIN_DRIFT_ART_PX, LAMP_BAR_ART_PX } from "../client/js/fit.js";
 
-// the reference tank: 432 cells, 2 art pixels each
+// the reference tank: 216 cells of 6 mm, 4 art pixels each
 const TANK_W = 864;
 
 test("the_common_heights_divide_evenly", () => {

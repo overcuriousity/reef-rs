@@ -108,6 +108,8 @@ pub struct Hello {
     pub cfg: WorldConfig,
     pub width: usize,
     pub height: usize,
+    /// The edge of a cell in millimetres.
+    pub cell_mm: u32,
     /// One byte per cell, row-major: 0 water, 1 rock, 2 sand.
     pub kinds: Vec<u8>,
     pub band_centres_nm: [f64; N_BANDS],
@@ -305,6 +307,7 @@ pub fn hello(world: &World, max_viewers: usize) -> Hello {
         cfg: world.cfg.clone(),
         width: world.grid.w,
         height: world.grid.h,
+        cell_mm: (reef_core::config::CELL_M * 1000.0).round() as u32,
         kinds: world.grid.kinds_bytes().to_vec(),
         band_centres_nm: std::array::from_fn(band_centre_nm),
         lamp_channels: world.equip.lamp.channels.iter().map(|c| c.name.clone()).collect(),

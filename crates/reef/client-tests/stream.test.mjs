@@ -48,10 +48,11 @@ async function until(done) {
   assert.ok(done(), "timed out");
 }
 
-const hello = (protocol = 2) =>
+const hello = (protocol = 3) =>
   JSON.stringify({
     t: "hello",
     protocol,
+    cell_mm: 6,
     cfg: { length_cells: 2, depth_m: 0.3, seed: 7 },
     width: 2,
     height: 2,
@@ -130,11 +131,11 @@ test("a_full_server_is_tried_again_after_the_time_it_names", async () => {
 
 test("another_protocol_is_never_tried_again", async () => {
   const h = harness();
-  h.last().onmessage({ data: hello(3) });
+  h.last().onmessage({ data: hello(2) });
   await until(() => h.last().closed);
   h.last().onclose({ code: 1005 });
   await new Promise((r) => setImmediate(r));
-  assert.deepEqual(h.statuses[h.statuses.length - 1], ["mismatch", { got: 3 }]);
+  assert.deepEqual(h.statuses[h.statuses.length - 1], ["mismatch", { got: 2 }]);
   assert.equal(h.timers.length, 0);
   assert.equal(h.sockets.length, 1);
 });

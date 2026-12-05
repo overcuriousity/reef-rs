@@ -44,6 +44,8 @@
 import { makeConverter, srgbByte } from "./colour.js";
 import { REFLECTANCE, GRAIN, ROCK_TEXTURE, ROCK_PIT, ROCK_PIT_BELOW } from "./palette.js";
 
+// An art pixel is 1.5 mm of the tank; hello's `cell_mm` gives the cell's size.
+const ART_PX_MM = 1.5;
 const WATER = 0;
 const ROCK = 1;
 const SAND = 2;
@@ -116,8 +118,13 @@ export class Scene {
   constructor(hello, options = {}) {
     this.cellsWide = hello.width;
     this.cellsHigh = hello.height;
-    this.width = 2 * hello.width;
-    this.height = 2 * hello.height;
+    // art pixels per cell, across and down: an art pixel is 1.5 mm
+    this.cellPx = hello.cell_mm / ART_PX_MM;
+    if (!Number.isInteger(this.cellPx) || this.cellPx < 1) {
+      throw new Error(`cell_mm ${hello.cell_mm} is no whole number of art pixels`);
+    }
+    this.width = this.cellPx * hello.width;
+    this.height = this.cellPx * hello.height;
     this.bands = hello.band_centres_nm.length;
     this.kinds = Uint8Array.from(hello.kinds);
     this.scatter = hello.scatter;
@@ -136,7 +143,7 @@ export class Scene {
     this.grain = new Float32Array(this.width * this.height);
     for (let py = 0; py < this.height; py++) {
       for (let px = 0; px < this.width; px++) {
-        const rock = this.kinds[(py >> 1) * this.cellsWide + (px >> 1)] === ROCK;
+        const rock = this.kinds[Math.floor(py / this.cellPx) * this.cellsWide + Math.floor(px / this.cellPx)] === ROCK;
         this.grain[py * this.width + px] =
           (1 + grain * (hash01(seed, px, py) - 0.5) * 2) * (rock ? rockFactor(seed, px, py, texture) : 1);
       }
@@ -216,14 +223,15 @@ export class Scene {
     }
   }
 
-  // Writes the 2 × 2 art pixels of cell (x, y) from linear R, G, B (0 to 1), with grain or not.
+  // Writes the art pixels of cell (x, y) from linear R, G, B (0 to 1), with grain or not.
   paint(x, y, lin, grained) {
     const w = this.width;
+    const cp = this.cellPx;
     const top = CURVE_STEPS - 1;
-    for (let j = 0; j < 2; j++) {
-      const py = 2 * y + j;
-      for (let i = 0; i < 2; i++) {
-        const p = py * w + 2 * x + i;
+    for (let j = 0; j < cp; j++) {
+      const py = cp * y + j;
+      for (let i = 0; i < cp; i++) {
+        const p = py * w + cp * x + i;
         const g = grained ? this.grain[p] : 1;
         let r = lin[0] * g;
         let gr = lin[1] * g;
