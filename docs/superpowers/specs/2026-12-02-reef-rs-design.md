@@ -531,13 +531,13 @@ Shared:
     **(author's call on the details)**
   - **Corals sway in the stream.** Soft corals (xenia stalks and polyps) and
     the extended polyps of stony corals lean with the simulated current at
-    their place and swing gently about that lean; the faster the current, the
-    stronger the lean and the swing. Skeleton does not move. **Open:** the simulated
-    current is steady over a tank day, so today the simulation gives the lean
-    and the strength of the swing but not its rhythm. For the swing to be
-    simulated too, the current needs a simulated unsteady part (surge from
-    the pumps, eddies behind rock). Until that is decided, the rhythm is the
-    one thing in the picture that is not simulated. Future animals and plants that are fixed
+    their place; the faster the current, the stronger the lean. Skeleton does not move. The simulated current is
+    steady, as from a pump that runs evenly all day (kept so by the owner on
+    2026-12-05), so corals lean and hold that lean; they do not swing back
+    and forth, because the simulation has nothing that would time a swing. An
+    unsteady current (pumps on a wave programme, eddies behind rock) is for
+    later, if at all; a swing comes only with it.
+    Future animals and plants that are fixed
     in place follow the same rule. **(author's call on the details)**
   - **Polyps follow the simulation.** How far polyps are out and how strongly
     xenia pulses is what the colony's network decided; the picture shows it,
