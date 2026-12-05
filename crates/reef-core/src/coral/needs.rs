@@ -147,6 +147,7 @@ fn day_balance(sp: &SpeciesDef, par: f64, flow: f64, p: &Params) -> (f64, f64, f
                 omega: 1.0,
                 area_m2: *area_m2,
                 crown_m2: *crown_m2,
+                in_reach: false,
             })
             .collect();
         let out = budget(&colony, sp, &envs, &exprs, &Share::all(), STEP_S, p);

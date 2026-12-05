@@ -43,7 +43,8 @@ fn event_step(e: &Event) -> u64 {
         | Event::CoralAdded { step, .. }
         | Event::CoralRemoved { step, .. }
         | Event::CoralSpawned { step, .. }
-        | Event::CoralSplit { step, .. } => *step,
+        | Event::CoralSplit { step, .. }
+        | Event::CoralAttacked { step, .. } => *step,
     }
 }
 

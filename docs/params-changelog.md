@@ -966,3 +966,23 @@ No parameter value changed; `[soft] spread_cells` is read by one more rule (`cor
   colony made of it alone would hold nothing and die at its first coral step. The leaving stalk
   therefore takes its share of the colony's host tissue and symbionts by cells with it: what its cells
   lack of that share, the parent's cells give, each the same share of its own. Nothing is made.
+
+## 2026-12-05: Stage 2 Plan B, Task 9: attack
+
+No parameter value changed; `body.reach_cells`, `body.attack_rate` (0.2 per day) and
+`body.attack_cost` (2e-7 mol C per m² per s) are now read by rules:
+
+- A patch that touches water and has a patch of another living colony of its layer within
+  `reach_cells` (`Corals::contacts`) pays `attack_cost` × its attack output × its area per second, as
+  upkeep. Without a victim in reach attacking costs nothing.
+- In every coral step, after all budgets, each such patch takes `attack_rate` × its attack output ×
+  the step's share of a day off the host tissue and the symbionts of every patch in its reach. The
+  tissue becomes particles in the open water; the attacker gains nothing.
+- Known: the naive network answers 1e-4 for attack (`Net::flat`'s floor), so a naive colony damages a
+  neighbour in reach by a ten-thousandth of the rate (0.002% of the tissue per day and attacking patch)
+  and pays a ten-thousandth of the cost.
+- Rulings while building: patches inside a colony (no water at them) neither attack nor pay; several
+  attackers on one patch take their shares one after the other, in the contacts' order; a colony that
+  died in the step neither attacks nor is attacked in it. `CoralAttacked` is raised for a pair of
+  colonies in the first coral step of a tank hour only, and its `lost_c` is that one step's loss, not
+  the hour's (the attack itself runs in all 60).

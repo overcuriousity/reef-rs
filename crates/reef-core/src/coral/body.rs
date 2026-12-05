@@ -12,7 +12,7 @@
 //! field, and `budget` never takes more than that share of its own demand.
 
 pub use crate::coral::brain::NAIVE;
-use crate::coral::brain::{COUT_EXPEL, COUT_FEED, COUT_MUCUS, COUT_PULSE};
+use crate::coral::brain::{COUT_ATTACK, COUT_EXPEL, COUT_FEED, COUT_MUCUS, COUT_PULSE};
 use crate::coral::species::{Body, SpeciesDef};
 use crate::coral::{Colony, screen, skeleton, soft};
 use crate::fields::{Field, N_FIELDS};
@@ -47,6 +47,8 @@ pub struct PatchEnv {
     pub area_m2: f64,
     /// The part of `area_m2` that is a soft coral's polyps on this cell (its crown), m².
     pub crown_m2: f64,
+    /// Whether a patch of another colony stands within this patch's reach (`Corals::contacts`).
+    pub in_reach: bool,
 }
 
 /// The most a colony could take in one coral step: of each field of the open water (mol),
@@ -237,8 +239,9 @@ fn prepare(
         // 6. Feeding.
         let feed = level(expr, COUT_FEED);
         let cleared_m3 = b.clearance * a * e * feed * dt_s;
-        // 7. Costs.
-        upkeep += keep + (b.ext_cost * e + b.feed_cost * feed) * a * dt_s + pulse_cost;
+        // 7. Costs. Attacking costs only where there is something to attack.
+        let attack = if env.in_reach { level(expr, COUT_ATTACK) } else { 0.0 };
+        upkeep += keep + (b.ext_cost * e + b.feed_cost * feed + b.attack_cost * attack) * a * dt_s + pulse_cost;
         let room_s = (b.sym_growth_max * cell.sym_c * dt_day).min((b.sym_c_m2_max * a - cell.sym_c).max(0.0));
         host_c += cell.host_c;
         sym_c += cell.sym_c;
@@ -603,6 +606,7 @@ mod tests {
             omega: 1.0,
             area_m2: AREA,
             crown_m2: 0.0,
+            in_reach: false,
         }
     }
 
@@ -1140,5 +1144,29 @@ mod tests {
             assert!(colony.reserve_c + out.d_reserve >= -1e-18, "case {i}: the reserve is overdrawn");
             assert!(out.d_pool.iter().all(|v| v.is_finite()));
         }
+    }
+
+    #[test]
+    fn attack_costs_only_with_a_victim_in_reach() {
+        let (colony, sp) = one_patch();
+        let dark = env(0.0, 0.1);
+        let mut attacking = NAIVE;
+        attacking[COUT_ATTACK] = 0.75;
+        let rest = run(&colony, &sp, &dark, NAIVE);
+        // no victim in reach: attacking costs nothing
+        let alone = run(&colony, &sp, &dark, attacking);
+        assert_eq!(alone.burnt_c, rest.burnt_c);
+        // a victim in reach: the cost by hand
+        let near = PatchEnv { in_reach: true, ..dark.clone() };
+        let out = run(&colony, &sp, &near, attacking);
+        let want = sp.body.attack_cost * 0.75 * AREA * DT;
+        assert!(want > 0.0);
+        assert!(((out.burnt_c - rest.burnt_c) / want - 1.0).abs() < 1e-9, "{} vs {want}", out.burnt_c - rest.burnt_c);
+        assert!(out.d_reserve < rest.d_reserve);
+        assert_balanced(&out);
+        // in reach but not attacking: nothing
+        let mut calm = NAIVE;
+        calm[COUT_ATTACK] = 0.0;
+        assert_eq!(run(&colony, &sp, &near, calm).burnt_c, run(&colony, &sp, &dark, calm).burnt_c);
     }
 }
