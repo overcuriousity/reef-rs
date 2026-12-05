@@ -529,7 +529,7 @@ Shared:
     to the new one and never jump. Sprite animations run on the browser's
     clock. Pixels stay hard-edged; smooth means motion, not blurring.
     **(author's call on the details)**
-  - **Corals sway in the stream.** Soft corals (xenia stalks and polyps) and
+  - **Corals lean in the stream.** Soft corals (xenia stalks and polyps) and
     the extended polyps of stony corals lean with the simulated current at
     their place; the faster the current, the stronger the lean. Skeleton does not move. The simulated current is
     steady, as from a pump that runs evenly all day (kept so by the owner on
