@@ -405,7 +405,14 @@ fn info(file: &Path) -> Result<(), String> {
         world.grid.n_porous(),
         world.grid.n_slots()
     );
-    println!("          front layer: a sand bed of {} cells, {} slots in all", world.front.n_porous(), world.n_slots());
+    println!(
+        "          rock layer: {} rock and {} sand cells; front layer: {} rock and {} sand cells; {} slots in all",
+        world.grid.n_inside(),
+        world.grid.n_porous() - world.grid.n_inside(),
+        world.front.n_inside(),
+        world.front.n_porous() - world.front.n_inside(),
+        world.n_slots()
+    );
     println!(
         "          front water {:.1} cm, rock layer {:.1} cm, back water {:.1} cm; {:.1} L of open water",
         cfg.depth_m * FRONT_SHARE * 100.0,
@@ -440,6 +447,26 @@ fn info(file: &Path) -> Result<(), String> {
     }
     if strains.len() > 12 {
         println!("          ... and {} smaller ones", strains.len() - 12);
+    }
+    let colonies = &world.corals.colonies;
+    println!(
+        "corals    {} colonies, {} alive, {} patches of at most {}",
+        colonies.len(),
+        colonies.iter().filter(|c| c.alive).count(),
+        world.corals.n_patches(),
+        world.params.coral.max_patches
+    );
+    for c in colonies {
+        println!(
+            "          #{:<5} {:<24} {:<5} layer, {}, {} cells, tissue {:.3e} mol C, skeleton {:.3e} mol",
+            c.id,
+            world.corals.species[c.species as usize].name,
+            format!("{:?}", c.layer).to_lowercase(),
+            if c.alive { "alive" } else { "dead" },
+            c.cells.len(),
+            c.tissue_c(),
+            c.skeleton_mol
+        );
     }
     let inv = world.inventory();
     println!(

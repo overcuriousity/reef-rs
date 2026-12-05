@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{DT_S, WorldConfig};
+use crate::config::{DT_S, FINE, HEIGHT_FINE, Layer, WorldConfig};
 use crate::fields::{Field, N_FIELDS, Volumes};
 use crate::flow::{Pump, default_pumps};
 use crate::grid::Grid;
@@ -194,14 +194,54 @@ pub enum Command {
         start_s: u32,
         end_s: u32,
     },
+    /// Set a frag of a species (by its name) in one of its colour forms (by its name) at
+    /// fine cell (x, y) of a layer: a stony frag's middle, a soft frag's left foot.
+    AddCoral {
+        species: String,
+        form: String,
+        brain: BrainChoice,
+        layer: Layer,
+        x: usize,
+        y: usize,
+    },
+    /// Take a colony out, living or dead: all it is made of leaves the tank.
+    RemoveCoral {
+        id: u32,
+    },
+    /// Brush the corals of a layer within `radius_cells` (1 to 20) fine cells of (x, y).
+    Disturb {
+        layer: Layer,
+        x: usize,
+        y: usize,
+        radius_cells: u8,
+    },
+}
+
+/// The network a new frag comes with.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum BrainChoice {
+    /// It has learnt nothing (`coral::brain::naive_net`).
+    Naive,
+    /// A network from the hatchery's stock. There is no stock yet.
+    Stock(u32),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum CommandError {
-    OutOfRange { what: &'static str, min: f64, max: f64 },
-    NotFinite { what: &'static str },
+    OutOfRange {
+        what: &'static str,
+        min: f64,
+        max: f64,
+    },
+    NotFinite {
+        what: &'static str,
+    },
     BadSchedule(&'static str),
-    TooOften { what: &'static str },
+    TooOften {
+        what: &'static str,
+    },
+    /// The tank as it stands does not allow it; the text says why.
+    Refused(String),
 }
 
 impl std::fmt::Display for CommandError {
@@ -211,11 +251,18 @@ impl std::fmt::Display for CommandError {
             CommandError::NotFinite { what } => write!(f, "{what} is not a number"),
             CommandError::BadSchedule(why) => write!(f, "schedule rejected: {why}"),
             CommandError::TooOften { what } => write!(f, "{what} must be 0 (off) or at least one hour (1/24)"),
+            CommandError::Refused(why) => write!(f, "refused: {why}"),
         }
     }
 }
 
 impl std::error::Error for CommandError {}
+
+/// Whether (x, y) is a fine cell of the tank.
+fn in_fine_grid(cfg: &WorldConfig, x: usize, y: usize) -> Result<(), CommandError> {
+    check("fine column", x as f64, 0.0, (cfg.length_cells * FINE - 1) as f64, false)?;
+    check("fine row", y as f64, 0.0, (HEIGHT_FINE - 1) as f64, false)
+}
 
 /// `lo..=hi`, or `lo < v <= hi` when `above` is set.
 fn check(what: &'static str, v: f64, lo: f64, hi: f64, above: bool) -> Result<(), CommandError> {
@@ -304,6 +351,12 @@ pub fn validate(cmd: &Command, cfg: &WorldConfig, n_channels: usize) -> Result<(
             }
             check("moonlight start", *start_s as f64, 0.0, 86399.0, false)?;
             check("moonlight end", *end_s as f64, 0.0, 86399.0, false)
+        }
+        Command::AddCoral { x, y, .. } => in_fine_grid(cfg, *x, *y),
+        Command::RemoveCoral { .. } => Ok(()),
+        Command::Disturb { x, y, radius_cells, .. } => {
+            in_fine_grid(cfg, *x, *y)?;
+            check("disturbance radius in fine cells", *radius_cells as f64, 1.0, 20.0, false)
         }
     }
 }
@@ -579,6 +632,58 @@ mod tests {
             assert_eq!(serde_json::from_str::<Command>(&text).unwrap(), c);
         }
         assert_eq!(serde_json::to_string(&Command::Feed { grams: 1.0 }).unwrap(), r#"{"Feed":{"grams":1.0}}"#);
+    }
+
+    #[test]
+    fn the_new_commands_round_trip_through_json() {
+        let all = vec![
+            Command::AddCoral {
+                species: "pulsing_xenia".into(),
+                form: "cream".into(),
+                brain: BrainChoice::Naive,
+                layer: Layer::Front,
+                x: 31,
+                y: 150,
+            },
+            Command::AddCoral {
+                species: "pocillopora_damicornis".into(),
+                form: "pink".into(),
+                brain: BrainChoice::Stock(4),
+                layer: Layer::Rock,
+                x: 0,
+                y: 0,
+            },
+            Command::RemoveCoral { id: 3 },
+            Command::Disturb { layer: Layer::Rock, x: 12, y: 40, radius_cells: 5 },
+        ];
+        for c in all {
+            let text = serde_json::to_string(&c).unwrap();
+            assert_eq!(serde_json::from_str::<Command>(&text).unwrap(), c);
+        }
+        assert_eq!(
+            serde_json::to_string(&Command::Disturb { layer: Layer::Front, x: 1, y: 2, radius_cells: 3 }).unwrap(),
+            r#"{"Disturb":{"layer":"Front","x":1,"y":2,"radius_cells":3}}"#
+        );
+        assert_eq!(serde_json::to_string(&BrainChoice::Naive).unwrap(), r#""Naive""#);
+        // the places must lie in the tank's fine grid, the radius between 1 and 20
+        let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed: 1 };
+        let disturb = |x, y, radius_cells| Command::Disturb { layer: Layer::Rock, x, y, radius_cells };
+        assert!(validate(&disturb(149, 179, 20), &cfg, 4).is_ok());
+        assert!(validate(&disturb(150, 0, 1), &cfg, 4).is_err());
+        assert!(validate(&disturb(0, 180, 1), &cfg, 4).is_err());
+        assert!(validate(&disturb(0, 0, 0), &cfg, 4).is_err());
+        assert!(validate(&disturb(0, 0, 21), &cfg, 4).is_err());
+        let add = |x, y| Command::AddCoral {
+            species: "x".into(),
+            form: "y".into(),
+            brain: BrainChoice::Naive,
+            layer: Layer::Rock,
+            x,
+            y,
+        };
+        assert!(validate(&add(149, 179), &cfg, 4).is_ok(), "the species is the tank's to judge");
+        assert!(validate(&add(150, 0), &cfg, 4).is_err());
+        assert_eq!(CommandError::Refused("no room".into()).to_string(), "refused: no room");
     }
 
     struct Rig {

@@ -767,3 +767,15 @@ Rule (owner's decision, 2026-12-05): a dead colony's skeleton becomes rock. No p
   concentrations rise by the share of water displaced (the level is not raised).
 - The front layer may now hold rock (only where skeleton died there); its rock has insides that run
   with the slice's. Before this task the front layer was sand and water only.
+
+## 2026-12-05: Stage 2 Plan A, Task 18: corals by command
+
+No parameter value changed. Rules added:
+
+- A frag stands on rock (rock layer: a stony frag touches rock, a stalk has rock under its foot); in the
+  front layer on the bed, on front rock, or in front of rock (a cell of it has rock behind it). The
+  slice's sand alone holds no frag. Before this task sand in the rock layer counted as a footing.
+- No frag within 2 fine cells of another colony, living or dead, nor in the surface row; the tank's
+  patch limit (`coral.max_patches`) is checked before anything is placed.
+- A colony taken out by command leaves the tank with all it is made of (booked as exported).
+- A disturbance by command reaches the patches of one layer within 1 to 20 fine cells.

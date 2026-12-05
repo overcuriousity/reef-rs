@@ -34,6 +34,10 @@ pub enum Event {
     CoralShrank { id: u32, step: u64, cells: u32 },
     /// Dead skeleton became rock: `cells` cells of the environment in `layer`.
     SkeletonBecameRock { step: u64, layer: crate::config::Layer, cells: u32 },
+    /// A frag was set in the tank by command.
+    CoralAdded { id: u32, step: u64, species: String },
+    /// A colony was taken out by command.
+    CoralRemoved { id: u32, step: u64 },
 }
 
 const DAY_S: f64 = 86400.0;

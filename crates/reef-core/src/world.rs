@@ -18,7 +18,7 @@ use crate::coral::soft::{Reshaped, crown_areas, reshape};
 use crate::coral::{BodyPlan, Corals, Fine, touches_water};
 use crate::dynamics::{Event, attach_detach_with, enforce_limits, mutate, refresh_active, spread, surface_slots_open};
 use crate::equipment::{
-    Command, CommandError, Equipment, Feeder, WaterChanger, feed, run_devices, validate, water_change,
+    BrainChoice, Command, CommandError, Equipment, Feeder, WaterChanger, feed, run_devices, validate, water_change,
 };
 use crate::fields::{Field, N_DISSOLVED, N_FIELDS, PoreFields, Volumes};
 use crate::flow::{Flow, compute_flow, compute_flow_open, default_pumps, front_flow_open, row_speed_open};
@@ -683,6 +683,31 @@ impl World {
             Command::SetMoonlight { lunar, levels, start_s, end_s } => {
                 self.equip.moon = Moonlight { lunar, levels, start_s, end_s }
             }
+            Command::AddCoral { species, form, brain, layer, x, y } => {
+                let refused = CommandError::Refused;
+                let Some(sp) = self.corals.species.iter().position(|s| s.name == species) else {
+                    return Err(refused(format!("there is no coral species {species:?}")));
+                };
+                let Some(colour) = self.corals.species[sp].forms.iter().position(|f| f.name == form) else {
+                    return Err(refused(format!("{species} has no colour form {form:?}")));
+                };
+                if let BrainChoice::Stock(n) = brain {
+                    return Err(refused(format!("no stock yet: there is no stock network {n}")));
+                }
+                let id = self.add_frag(sp, colour, layer, x, y).map_err(refused)?;
+                self.events.push(Event::CoralAdded { id, step: self.step, species });
+            }
+            Command::RemoveCoral { id } => {
+                let Some((layer, cells, elements)) = self.corals.remove([&self.grid, &self.front], id) else {
+                    return Err(CommandError::Refused(format!("there is no colony {id}")));
+                };
+                self.ledger.exported.add(elements);
+                self.shape_changed(layer, &cells);
+                self.events.push(Event::CoralRemoved { id, step: self.step });
+            }
+            Command::Disturb { layer, x, y, radius_cells } => {
+                self.corals.disturb(&mut self.pool, layer, x, y, radius_cells, &self.params);
+            }
         }
         self.events.push(Event::Command { step: self.step, text });
         Ok(())
@@ -807,13 +832,9 @@ impl World {
     /// (`Corals::add_frag`), with the network of a coral that has learnt nothing, and tells
     /// the world about the new shape. Returns the colony's id.
     pub fn add_frag(&mut self, species: usize, form: usize, layer: Layer, x: usize, y: usize) -> Result<u32, String> {
-        let grid = match layer {
-            Layer::Rock => &self.grid,
-            Layer::Front => &self.front,
-        };
         let (id, cells) = self.corals.add_frag(
             &self.cfg,
-            grid,
+            [&self.grid, &self.front],
             &mut self.ledger,
             species,
             form,
@@ -822,7 +843,7 @@ impl World {
             x,
             y,
             self.step,
-            self.params.coral.max_patches,
+            &self.params,
         )?;
         self.shape_changed(layer, &cells);
         Ok(id)
@@ -2254,15 +2275,15 @@ mod tests {
         w.check_shape().unwrap();
         // a second frag cannot stand in the first, in rock, in mid-water or outside the tank
         assert!(w.add_frag(0, 0, Layer::Rock, x, y).unwrap_err().contains("is not open water"));
-        assert!(w.add_frag(0, 0, Layer::Rock, 40, 4).unwrap_err().contains("needs rock or sand"));
+        assert!(w.add_frag(0, 0, Layer::Rock, 40, 4).unwrap_err().contains("needs rock to stand on"));
         assert!(w.add_frag(0, 0, Layer::Rock, 0, 0).unwrap_err().contains("is not open water"));
         assert!(w.add_frag(7, 0, Layer::Rock, 40, 4).unwrap_err().contains("no coral species 7"));
         assert!(w.add_frag(0, 5, Layer::Rock, 40, 4).unwrap_err().contains("no colour form 5"));
         assert_eq!(w.corals.colonies.len(), 1);
         w.check_shape().unwrap();
         // and the tank's limit on patches holds
-        w.params.coral.max_patches = patches;
         let (x2, y2) = crate::testutil::frag_site(&w, 1, Layer::Front, 0, 0);
+        w.params.coral.max_patches = patches;
         let marks = w.corals.occ.clone();
         assert!(w.add_frag(1, 0, Layer::Front, x2, y2).unwrap_err().contains("as many coral patches as it may"));
         assert_eq!(w.corals.occ, marks, "a refused frag leaves no mark");
@@ -2999,6 +3020,284 @@ mod tests {
         bare.step();
         assert_eq!(bare.n_slots(), slots);
         assert!(bare.events.is_empty());
+    }
+
+    fn add_coral(species: usize, w: &World, layer: Layer, x: usize, y: usize) -> Command {
+        let sp = &w.corals.species[species];
+        Command::AddCoral {
+            species: sp.name.clone(),
+            form: sp.forms[0].name.clone(),
+            brain: BrainChoice::Naive,
+            layer,
+            x,
+            y,
+        }
+    }
+
+    fn refusal(r: Result<(), CommandError>) -> String {
+        match r {
+            Err(CommandError::Refused(why)) => why,
+            other => panic!("not refused: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_frag_must_stand_and_be_in_free_water() {
+        let mut w = new_world(2);
+        let (fw, fh) = (w.grid.w * FINE, w.grid.h * FINE);
+        let bytes = w.to_bytes();
+        let place = |ok: &dyn Fn(usize, usize) -> bool| -> (usize, usize) {
+            (0..fw * fh).map(|i| (i % fw, i / fw)).find(|(x, y)| ok(*x, *y)).expect("there is such a place")
+        };
+        let kind = |g: &Grid, x: usize, y: usize| g.kind(x / FINE, y / FINE);
+        let can = |w: &World, species: usize, layer: Layer, x: usize, y: usize| {
+            w.corals.can_place([&w.grid, &w.front], species, layer, x, y, &w.params).is_ok()
+        };
+        for species in [0, 1] {
+            // in open water: nothing to stand on
+            let open = place(&|x, y| {
+                (5..fw - 5).contains(&x)
+                    && y == 20
+                    && (0..12).all(|dy| (0..9).all(|dx| kind(&w.grid, x + dx - 4, y + dy - 6) == CellKind::Water))
+            });
+            let why = refusal(w.apply(add_coral(species, &w, Layer::Rock, open.0, open.1)));
+            assert!(why.contains("needs rock to stand on"), "{why}");
+            // inside rock
+            let rock = place(&|x, y| kind(&w.grid, x, y) == CellKind::Rock);
+            let why = refusal(w.apply(add_coral(species, &w, Layer::Rock, rock.0, rock.1)));
+            assert!(why.contains("is not open water"), "{why}");
+            assert!(w.to_bytes() == bytes, "a refused frag changes nothing");
+        }
+        // on the front bed, with no rock behind it: accepted
+        let bed = place(&|x, y| {
+            y + 1 < fh
+                && kind(&w.front, x, y + 1) == CellKind::Sand
+                && (0..3).all(|dx| (0..4).all(|dy| kind(&w.grid, x + dx, y - dy) != CellKind::Rock))
+                && can(&w, 1, Layer::Front, x, y)
+        });
+        w.apply(add_coral(1, &w, Layer::Front, bed.0, bed.1)).unwrap();
+        // in front of rock, with open water under it: accepted
+        let wall = place(&|x, y| {
+            kind(&w.grid, x, y) == CellKind::Rock
+                && (x as i64 - bed.0 as i64).abs() > 20
+                && (0..8).all(|dy| kind(&w.front, x, y + dy) == CellKind::Water)
+                && can(&w, 0, Layer::Front, x, y)
+        });
+        w.apply(add_coral(0, &w, Layer::Front, wall.0, wall.1)).unwrap();
+        // and on rock in the rock layer
+        let on_rock = crate::testutil::frag_site(&w, 0, Layer::Rock, 0, 0);
+        w.apply(add_coral(0, &w, Layer::Rock, on_rock.0, on_rock.1)).unwrap();
+        assert_eq!(w.corals.colonies.len(), 3);
+        assert_eq!(w.events.iter().filter(|e| matches!(e, Event::CoralAdded { .. })).count(), 3);
+        assert!(w.events.contains(&Event::CoralAdded { id: 1, step: 0, species: "pulsing_xenia".into() }));
+        assert_eq!(
+            w.corals.colonies.iter().map(|c| c.layer).collect::<Vec<_>>(),
+            [Layer::Front, Layer::Front, Layer::Rock]
+        );
+        w.check_shape().unwrap();
+        // beside another colony: refused, and nothing changes (the rule's distances are
+        // tested on a level floor in `no_frag_within_two_cells_of_another_colony`)
+        let bytes = w.to_bytes();
+        let why = refusal(w.apply(add_coral(1, &w, Layer::Front, bed.0 + 4, bed.1)));
+        assert!(
+            why.contains("within 2 cells") || why.contains("to stand on") || why.contains("not open water"),
+            "{why}"
+        );
+        assert!(w.to_bytes() == bytes);
+        // outside the tank: the command is out of range
+        assert!(matches!(
+            w.apply(add_coral(0, &w, Layer::Rock, fw, 5)),
+            Err(CommandError::OutOfRange { what: "fine column", .. })
+        ));
+    }
+
+    #[test]
+    fn no_frag_within_two_cells_of_another_colony() {
+        // open water over a floor of rock; a stalk at fine columns 40 to 42
+        let mut w = new_world(2);
+        let (gw, gh) = (w.grid.w, w.grid.h);
+        let mut kinds = vec![CellKind::Water; gw * gh];
+        for x in 0..gw {
+            kinds[(gh - 1) * gw + x] = CellKind::Rock;
+        }
+        w.grid = Grid::new(gw, gh, kinds);
+        w.front = crate::layout::front_bed(&w.grid);
+        let foot = (gh - 1) * FINE - 1;
+        let grids = [&w.grid, &w.front];
+        let mut corals = Corals::new(&w.cfg);
+        let mut ledger = Ledger::default();
+        let net = crate::coral::brain::naive_net();
+        corals.add_frag(&w.cfg, grids, &mut ledger, 1, 0, net, Layer::Rock, 40, foot, 0, &w.params).unwrap();
+        // a second stalk needs 2 free columns between: its left foot at 45 or beyond
+        for x in [43, 44] {
+            let err = corals.can_place(grids, 1, Layer::Rock, x, foot, &w.params).unwrap_err();
+            assert!(err.contains("within 2 cells"), "{x}: {err}");
+        }
+        assert!(corals.can_place(grids, 1, Layer::Rock, 45, foot, &w.params).is_ok());
+        assert!(corals.can_place(grids, 1, Layer::Rock, 35, foot, &w.params).is_ok());
+        assert!(corals.can_place(grids, 1, Layer::Rock, 36, foot, &w.params).unwrap_err().contains("within 2 cells"));
+        // dead skeleton keeps its distance as well
+        corals.colonies[0].alive = false;
+        assert!(corals.can_place(grids, 0, Layer::Rock, 46, foot - 2, &w.params).is_err());
+        // the other layer is another place
+        assert!(
+            corals.can_place(grids, 0, Layer::Front, 41, foot - 20, &w.params).is_err(),
+            "nothing to stand on there"
+        );
+    }
+
+    #[test]
+    fn the_surface_row_and_the_slices_sand_hold_no_frag() {
+        // a hand-made tank: rock up to the surface on the left, sand on the right
+        let mut w = new_world(2);
+        let (gw, gh) = (w.grid.w, w.grid.h);
+        let mut kinds = vec![CellKind::Water; gw * gh];
+        for y in 1..gh {
+            kinds[y * gw + 5] = CellKind::Rock;
+        }
+        for x in 20..30 {
+            kinds[(gh - 1) * gw + x] = CellKind::Sand;
+        }
+        let grid = Grid::new(gw, gh, kinds);
+        let front = crate::layout::front_bed(&grid);
+        let corals = Corals::new(&w.cfg);
+        let p = &w.params;
+        // a stony frag whose disc would reach row 0, beside rock that nearly reaches the surface
+        let err = corals.can_place([&grid, &front], 0, Layer::Rock, 7, 2, p).unwrap_err();
+        assert!(err.contains("surface row"), "{err}");
+        assert!(corals.can_place([&grid, &front], 0, Layer::Rock, 7, 3, p).is_ok(), "one row lower it stands");
+        // on the slice's sand alone: no; on the front bed above the same sand: yes
+        let foot = (gh - 1) * FINE - 1;
+        let err = corals.can_place([&grid, &front], 1, Layer::Rock, 50, foot, p).unwrap_err();
+        assert!(err.contains("needs rock to stand on"), "{err}");
+        assert!(corals.can_place([&grid, &front], 1, Layer::Front, 50, foot, p).is_ok());
+        w.grid = grid;
+    }
+
+    #[test]
+    fn an_unknown_species_or_form_is_refused() {
+        let mut w = crate::testutil::small_world(3);
+        let (x, y) = crate::testutil::frag_site(&w, 0, Layer::Rock, 0, 0);
+        let bytes = w.to_bytes();
+        let add = |species: &str, form: &str| Command::AddCoral {
+            species: species.into(),
+            form: form.into(),
+            brain: BrainChoice::Naive,
+            layer: Layer::Rock,
+            x,
+            y,
+        };
+        assert!(refusal(w.apply(add("acropora", "green"))).contains("no coral species \"acropora\""));
+        let form = w.corals.species[0].forms[0].name.clone();
+        assert!(refusal(w.apply(add("pocillopora_damicornis", "plaid"))).contains("no colour form \"plaid\""));
+        assert!(refusal(w.apply(Command::RemoveCoral { id: 9 })).contains("no colony 9"));
+        assert!(w.to_bytes() == bytes);
+        w.apply(add("pocillopora_damicornis", &form)).unwrap();
+        assert_eq!(w.corals.colonies[0].form, 0);
+    }
+
+    #[test]
+    fn stock_brains_are_refused_before_the_hatchery() {
+        let mut w = crate::testutil::small_world(3);
+        let (x, y) = crate::testutil::frag_site(&w, 0, Layer::Rock, 0, 0);
+        let bytes = w.to_bytes();
+        let mut cmd = add_coral(0, &w, Layer::Rock, x, y);
+        if let Command::AddCoral { brain, .. } = &mut cmd {
+            *brain = BrainChoice::Stock(1);
+        }
+        assert!(refusal(w.apply(cmd)).contains("no stock yet"));
+        assert!(w.to_bytes() == bytes);
+        // a naive frag carries the naive network
+        w.apply(add_coral(0, &w, Layer::Rock, x, y)).unwrap();
+        assert_eq!(w.corals.colonies[0].net, crate::coral::brain::naive_net());
+    }
+
+    #[test]
+    fn removing_a_colony_exports_it() {
+        let mut w = crate::testutil::coral_world(5);
+        w.corals.flow_stale = false;
+        let start = w.inventory();
+        let exported = w.ledger.exported;
+        let c = w.corals.colonies[0].clone();
+        let made_of = c.elements();
+        w.apply(Command::RemoveCoral { id: c.id }).unwrap();
+        assert!(w.drift_since(start) < 1e-13, "the inventory counts what was exported");
+        let gone = w.ledger.exported;
+        assert!((gone.c - exported.c - made_of.c).abs() < 1e-12 * made_of.c);
+        assert!((gone.ca - exported.ca - c.skeleton_mol).abs() < 1e-12 * c.skeleton_mol);
+        assert!((gone.n - exported.n - made_of.n).abs() < 1e-12 * made_of.n);
+        assert!(c.cells.iter().all(|k| w.fine(Layer::Rock).is_water(k.x as usize, k.y as usize)), "water again");
+        assert!(w.corals.colonies.iter().all(|k| k.id != c.id));
+        assert!(w.corals.flow_stale && w.cache.is_none());
+        assert!(w.events.contains(&Event::CoralRemoved { id: c.id, step: w.step }));
+        w.check_shape().unwrap();
+        // a dead colony's remaining skeleton goes the same way
+        kill(&mut w, 0); // (the xenia on the rock is colony 0 now: soft, it leaves nothing)
+        let mut w = dead_coral_world(5);
+        w.skeleton_to_rock();
+        let left = w.corals.colonies[0].clone();
+        assert!(!left.alive && !left.cells.is_empty());
+        let (start, exported) = (w.inventory(), w.ledger.exported.ca);
+        w.apply(Command::RemoveCoral { id: left.id }).unwrap();
+        assert!(w.drift_since(start) < 1e-13);
+        assert!((w.ledger.exported.ca - exported - left.skeleton_mol).abs() < 1e-12 * left.skeleton_mol);
+        for k in &left.cells {
+            assert_eq!(w.corals.occ[0].get(k.x as usize, k.y as usize), crate::coral::FREE, "the dead cells too");
+        }
+        w.check_shape().unwrap();
+        // the tank goes on
+        for _ in 0..8 {
+            w.step();
+        }
+        w.check_finite().unwrap();
+    }
+
+    #[test]
+    fn a_disturb_command_reaches_the_patches() {
+        let mut w = crate::testutil::coral_world(5);
+        for c in &mut w.corals.colonies {
+            c.cells.iter_mut().for_each(|k| k.ext = 1.0);
+        }
+        let start = w.inventory();
+        let c = w.corals.colonies[2].clone(); // the xenia on the front bed
+        let (x, y) = (c.cells[0].x as usize, c.cells[0].y as usize);
+        w.apply(Command::Disturb { layer: Layer::Front, x, y, radius_cells: 10 }).unwrap();
+        let now = &w.corals.colonies[2];
+        assert!(now.cells.iter().all(|k| k.touch == 1.0));
+        let loss = 1.0 - now.tissue_c() / c.tissue_c();
+        assert!((loss - w.params.coral.disturb_loss).abs() < 1e-12, "{loss}");
+        // the rock layer's colonies at the same place feel nothing
+        assert!(w.corals.colonies[..2].iter().all(|k| k.cells.iter().all(|cell| cell.touch == 0.0)));
+        assert!(w.drift_since(start) < 1e-13, "the tissue lost drifts as particles");
+        assert!(w.events.iter().any(|e| matches!(e, Event::Command { text, .. } if text.contains("Disturb"))));
+        // a radius out of range is no command
+        assert!(matches!(
+            w.apply(Command::Disturb { layer: Layer::Front, x, y, radius_cells: 0 }),
+            Err(CommandError::OutOfRange { .. })
+        ));
+    }
+
+    #[test]
+    fn a_frag_of_each_species_lives_a_hundred_steps() {
+        let mut w = crate::testutil::small_world(4);
+        w.shift_clock(12 * 3600);
+        // one frag in each layer
+        let (x, y) = crate::testutil::frag_site(&w, 0, Layer::Rock, 0, 0);
+        w.apply(add_coral(0, &w, Layer::Rock, x, y)).unwrap();
+        let (x, y) = crate::testutil::frag_site(&w, 1, Layer::Front, 0, 0);
+        w.apply(add_coral(1, &w, Layer::Front, x, y)).unwrap();
+        let tissue: Vec<f64> = w.corals.colonies.iter().map(|c| c.tissue_c()).collect();
+        let start = w.inventory();
+        for _ in 0..100 {
+            w.step();
+        }
+        assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
+        for (c, was) in w.corals.colonies.iter().zip(&tissue) {
+            assert!(c.alive);
+            assert!(c.tissue_c() > 0.9 * was, "colony {}: {} of {was}", c.id, c.tissue_c());
+        }
+        w.check_finite().unwrap();
+        w.check_shape().unwrap();
     }
 
     /// Not a test: the cost of a coral step per patch, once, on demand.

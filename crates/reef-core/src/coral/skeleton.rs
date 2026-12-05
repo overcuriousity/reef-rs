@@ -305,7 +305,19 @@ mod tests {
     fn add(corals: &mut Corals, grid: &Grid, cfg: &WorldConfig, x: usize, y: usize) {
         let mut ledger = Ledger::default();
         corals
-            .add_frag(cfg, grid, &mut ledger, 0, 0, Net::flat([0.0; crate::net::N_OUT]), Layer::Rock, x, y, 0, 20_000)
+            .add_frag(
+                cfg,
+                [grid, grid],
+                &mut ledger,
+                0,
+                0,
+                Net::flat([0.0; crate::net::N_OUT]),
+                Layer::Rock,
+                x,
+                y,
+                0,
+                &crate::params::Params::default_params(),
+            )
             .unwrap();
     }
 

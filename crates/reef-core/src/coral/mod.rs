@@ -18,6 +18,7 @@ use crate::grid::{CellKind, Grid};
 use crate::inventory::{Elements, Ledger, biomass_elements};
 use crate::light::{N_BANDS, Opaque, gaussian_bands};
 use crate::net::Net;
+use crate::params::Params;
 pub use species::{BodyPlan, SpeciesDef};
 
 /// What a fine cell holds besides the water of its environment cell.
@@ -310,18 +311,23 @@ impl Corals {
     /// its tips and stalks, or why it cannot stand there. A stony frag is a disc of
     /// `branch_radius_cells` around (x, y) with one tip pointing up; a soft frag is one stalk
     /// `stalk_width_cells` wide and 4 rows high whose left foot is (x, y). Every cell must be
-    /// open water, and the frag needs rock or sand to stand on: a stony frag must touch
-    /// some, a stalk must have some directly under its foot.
+    /// open water, and the frag must stand. In the rock layer (`behind` is `None`) it stands
+    /// on rock: a stony frag must touch some, a stalk must have some directly under its foot.
+    /// In the front layer (`behind` is the rock layer's grid) it stands likewise on the bed or
+    /// on front rock, or in front of rock: a cell of it has rock behind it.
     #[allow(clippy::type_complexity)]
     pub fn frag_shape(
         fine: &Fine,
+        behind: Option<&Grid>,
         sp: &SpeciesDef,
         x: usize,
         y: usize,
     ) -> Result<(Vec<(usize, usize)>, Vec<Tip>, Vec<Stalk>), String> {
         let (x, y) = (x as i64, y as i64);
         let solid = |cx: i64, cy: i64| {
-            fine.in_bounds(cx, cy) && (fine.is_rock(cx as usize, cy as usize) || fine.is_sand(cx as usize, cy as usize))
+            fine.in_bounds(cx, cy)
+                && (fine.is_rock(cx as usize, cy as usize)
+                    || (behind.is_some() && fine.is_sand(cx as usize, cy as usize)))
         };
         let mut cells = Vec::new();
         let (tips, stalks, footed) = match (&sp.stony, &sp.soft) {
@@ -359,10 +365,83 @@ impl Corals {
         {
             return Err(format!("the frag does not fit: fine cell ({cx}, {cy}) is not open water"));
         }
-        if !footed {
-            return Err("a frag needs rock or sand to stand on".into());
+        let before_rock = behind.is_some_and(|rock| {
+            cells.iter().any(|(cx, cy)| rock.kind(*cx as usize / FINE, *cy as usize / FINE) == CellKind::Rock)
+        });
+        if !footed && !before_rock {
+            return Err(match behind {
+                None => "a frag in the rock layer needs rock to stand on".into(),
+                Some(_) => "a frag in the front layer needs the bed or rock to stand on, or rock behind it".into(),
+            });
         }
         Ok((cells.into_iter().map(|(cx, cy)| (cx as usize, cy as usize)).collect(), tips, stalks))
+    }
+
+    /// Whether a frag of species `species` may be set at fine cell (x, y) of `layer`: it fits
+    /// and stands (`frag_shape`), none of its cells lies in the surface row or within 2 cells
+    /// of another colony (living or dead), and the tank stays within `coral.max_patches`.
+    pub fn can_place(
+        &self,
+        grids: [&Grid; 2],
+        species: usize,
+        layer: Layer,
+        x: usize,
+        y: usize,
+        p: &Params,
+    ) -> Result<(), String> {
+        let Some(sp) = self.species.get(species) else {
+            return Err(format!("there is no coral species {species}"));
+        };
+        let fine = self.fine(layer, grids[layer as usize]);
+        let behind = (layer == Layer::Front).then_some(grids[Layer::Rock as usize]);
+        let (cells, _, _) = Corals::frag_shape(&fine, behind, sp, x, y)?;
+        if cells.iter().any(|(_, cy)| *cy == 0) {
+            return Err("a frag may not reach the surface row".into());
+        }
+        let occ = &self.occ[layer as usize];
+        for (cx, cy) in &cells {
+            for ny in cy.saturating_sub(2)..=(cy + 2).min(occ.h - 1) {
+                for nx in cx.saturating_sub(2)..=(cx + 2).min(occ.w - 1) {
+                    if occ.get(nx, ny) != FREE {
+                        return Err(format!("another colony stands within 2 cells, at ({nx}, {ny})"));
+                    }
+                }
+            }
+        }
+        // its patches: every cell of a stalk; of a stony frag the cells that touch water
+        let own: std::collections::HashSet<(usize, usize)> = cells.iter().copied().collect();
+        let patches = if sp.soft.is_some() {
+            cells.len()
+        } else {
+            cells
+                .iter()
+                .filter(|(cx, cy)| {
+                    [(0i64, -1i64), (-1, 0), (1, 0), (0, 1)].iter().any(|(dx, dy)| {
+                        let (nx, ny) = (*cx as i64 + dx, *cy as i64 + dy);
+                        fine.in_bounds(nx, ny)
+                            && fine.is_water(nx as usize, ny as usize)
+                            && !own.contains(&(nx as usize, ny as usize))
+                    })
+                })
+                .count()
+        };
+        if self.n_patches() + patches > p.coral.max_patches {
+            return Err(format!("the tank holds as many coral patches as it may ({})", p.coral.max_patches));
+        }
+        Ok(())
+    }
+
+    /// Takes colony `id` out of the tank, living or dead: its cells are water again. Returns
+    /// its layer, the fine cells it held, and all it was made of (tissue, reserve, skeleton).
+    #[allow(clippy::type_complexity)]
+    pub fn remove(&mut self, grids: [&Grid; 2], id: u32) -> Option<(Layer, Vec<(usize, usize)>, Elements)> {
+        let i = self.colonies.iter().position(|c| c.id == id)?;
+        let colony = self.colonies.remove(i);
+        let cells: Vec<(usize, usize)> = colony.cells.iter().map(|c| (c.x as usize, c.y as usize)).collect();
+        for (x, y) in &cells {
+            self.occ[colony.layer as usize].set(grids[colony.layer as usize], *x, *y, FREE);
+        }
+        Some((colony.layer, cells, colony.elements()))
     }
 
     /// Sets a frag of species `species` in colour form `form` at the fine cell (x, y) of
@@ -375,7 +454,7 @@ impl Corals {
     pub fn add_frag(
         &mut self,
         cfg: &WorldConfig,
-        grid: &Grid,
+        grids: [&Grid; 2],
         ledger: &mut Ledger,
         species: usize,
         form: usize,
@@ -384,15 +463,19 @@ impl Corals {
         x: usize,
         y: usize,
         step: u64,
-        max_patches: usize,
+        p: &Params,
     ) -> Result<(u32, Vec<(usize, usize)>), String> {
+        let grid = grids[layer as usize];
+        let behind = (layer == Layer::Front).then_some(grids[Layer::Rock as usize]);
+        let max_patches = p.coral.max_patches;
         let Some(sp) = self.species.get(species).cloned() else {
             return Err(format!("there is no coral species {species}"));
         };
         if form >= sp.forms.len() {
             return Err(format!("{} has no colour form {form}", sp.name));
         }
-        let (taken, tips, stalks) = Corals::frag_shape(&self.fine(layer, grid), &sp, x, y)?;
+        self.can_place(grids, species, layer, x, y, p)?;
+        let (taken, tips, stalks) = Corals::frag_shape(&self.fine(layer, grid), behind, &sp, x, y)?;
         let kind = if sp.stony.is_some() { CORAL } else { SOFT };
         for (cx, cy) in &taken {
             self.occ[layer as usize].set(grid, *cx, *cy, kind);

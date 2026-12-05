@@ -119,12 +119,12 @@ pub fn frag_site(
     after: usize,
     clear: usize,
 ) -> (usize, usize) {
-    let fine = w.fine(layer);
-    let sp = &w.corals.species[species];
-    let (fw, fh) = (fine.occ.w, fine.occ.h);
+    let (fw, fh) = (w.corals.occ[layer as usize].w, w.corals.occ[layer as usize].h);
     (0..fw * fh)
         .map(|i| (i % fw, i / fw))
-        .find(|(x, y)| *x >= after + clear && crate::coral::Corals::frag_shape(&fine, sp, *x, *y).is_ok())
+        .find(|(x, y)| {
+            *x >= after + clear && w.corals.can_place([&w.grid, &w.front], species, layer, *x, *y, &w.params).is_ok()
+        })
         .expect("the small world has room for a frag")
 }
 

@@ -18,6 +18,9 @@ const DRIFT_LIMIT: f64 = 1e-9;
 /// What the upgrade from format 2 does to a tank's rock; see `World::from_v2`.
 const CLEAN_SURFACES: &str = "Rock surfaces start clean: all films, nitrifiers included, were moved to the rock insides. \
      Expect ammonia and nitrite to rise for days to weeks until the surfaces are grown over again from the open water.";
+/// What format 4 (stage 2) changed for a tank saved before it.
+const STAGE_2_RULES: &str = "no corals yet; cells are 6 mm; the depth is divided into three layers and the front layer \
+     has a sand bed; light reaches water in caves; the moonlight follows the moon";
 
 pub struct MigrateOptions {
     pub settle_days: u32,
@@ -33,6 +36,8 @@ pub struct Readings {
     pub no3: f64,
     pub ph: f64,
     pub strains: usize,
+    /// Coral colonies, living or dead.
+    pub colonies: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -61,6 +66,7 @@ pub fn readings(world: &World) -> Readings {
         no3: c[Field::No3 as usize],
         ph: ph(world),
         strains: world.reg.strains.len(),
+        colonies: world.corals.colonies.len(),
     }
 }
 
@@ -112,6 +118,9 @@ fn migrate_steps(input: &Path, out: &Path, opts: MigrateOptions, steps: u64) -> 
     }
     if from_version == 2 {
         notes.push(CLEAN_SURFACES.into());
+    }
+    if from_version <= 3 {
+        notes.push(STAGE_2_RULES.into());
     }
     notes.extend(upgrade_notes);
     let before = readings(&world);
@@ -196,6 +205,7 @@ pub fn table(v: &Verdict) -> String {
     s += &row("nitrate", v.before.no3 * 1000.0, v.after.no3 * 1000.0);
     s += &row("pH", v.before.ph, v.after.ph);
     s += &format!("{:<10}{:>12}{:>12}\n", "strains", v.before.strains, v.after.strains);
+    s += &format!("{:<10}{:>12}{:>12}\n", "colonies", v.before.colonies, v.after.colonies);
     s += "(ammonia, nitrite, nitrate in µmol/L)\n";
     for n in &v.notes {
         s += &format!("note: {n}\n");
@@ -438,7 +448,7 @@ mod tests {
     }
 
     #[test]
-    fn migrating_a_format_3_tank_says_so() {
+    fn migrating_a_format_3_tank_notes_the_new_rules() {
         let dir = temp_dir("format3");
         let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../worlds/reference-seed7-migrated-day96.reef");
         assert_eq!(
@@ -452,6 +462,15 @@ mod tests {
         assert!(text.contains("file format 3 upgraded to 4"), "{text}");
         assert!(text.contains("cells of 3 mm merged into cells of 6 mm"), "{text}");
         assert!(text.contains("the tank's depth is now divided"), "{text}");
+        assert!(
+            text.contains(
+                "note: no corals yet; cells are 6 mm; the depth is divided into three layers and the front layer \
+                 has a sand bed; light reaches water in caves; the moonlight follows the moon"
+            ),
+            "{text}"
+        );
+        assert_eq!((v.before.colonies, v.after.colonies), (0, 0));
+        assert!(text.contains("colonies"), "{text}");
         assert!(!text.to_lowercase().contains("rock surfaces start clean"), "{text}");
         let b = load(&dir.join("b.reef")).unwrap();
         assert_eq!((b.grid.w, b.grid.h), (216, 90), "the reference tank on cells of 6 mm");

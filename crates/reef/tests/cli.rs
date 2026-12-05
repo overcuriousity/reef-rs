@@ -79,6 +79,45 @@ fn new_run_info() {
 }
 
 #[test]
+fn info_lists_the_colonies() {
+    use reef_core::config::{FINE, Layer};
+    use reef_core::equipment::{BrainChoice, Command as TankCommand};
+    let dir = temp_dir("info-colonies");
+    small_world(&dir);
+    // a frag of xenia on the first place of the front layer that takes one, set by command
+    let mut w = reef_core::load(&dir.join("a.reef")).unwrap();
+    let (fw, fh) = (w.grid.w * FINE, w.grid.h * FINE);
+    let (x, y) = (0..fw * fh)
+        .map(|i| (i % fw, i / fw))
+        .find(|(x, y)| w.corals.can_place([&w.grid, &w.front], 1, Layer::Front, *x, *y, &w.params).is_ok())
+        .expect("room for a frag");
+    w.apply(TankCommand::AddCoral {
+        species: "pulsing_xenia".into(),
+        form: w.corals.species[1].forms[0].name.clone(),
+        brain: BrainChoice::Naive,
+        layer: Layer::Front,
+        x,
+        y,
+    })
+    .unwrap();
+    reef_core::save(&w, &dir.join("c.reef")).unwrap();
+    let o = reef(&dir, &["info", "c.reef"]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    let text = stdout(&o);
+    assert!(text.contains("corals    1 colonies, 1 alive, 12 patches"), "{text}");
+    let line = text.lines().find(|l| l.contains("pulsing_xenia")).unwrap_or_else(|| panic!("no colony line:\n{text}"));
+    assert!(
+        line.contains("#1") && line.contains("front") && line.contains("alive") && line.contains("12 cells"),
+        "{line}"
+    );
+    assert!(text.contains("rock layer:") && text.contains("front layer: 0 rock and"), "{text}");
+    // a tank without corals says so
+    let o = reef(&dir, &["info", "a.reef"]);
+    assert!(stdout(&o).contains("corals    0 colonies, 0 alive, 0 patches"), "{}", stdout(&o));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn run_prints_one_line_per_tank_day() {
     let dir = temp_dir("progress");
     small_world(&dir);

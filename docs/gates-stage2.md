@@ -27,4 +27,23 @@ Measured 2026-12-05 with
 average about 1.7 from the build just before. The stage 1 numbers come from another machine,
 so the comparison is rough.
 
-Both normal suites together: 52 s wall, builds included (limit: 8 minutes).
+After Task 18 (all of Plan A, a tank without corals): 8.7 ms per step in one run of the same
+test on the same kind of container. One run does not tell 8.1 from 8.7 apart from the
+machine's load; no cost of the coral code on a tank without corals is shown or ruled out
+beyond that.
+
+Both normal suites together: 52 s wall after Task 8, 57 s after Task 18, builds included
+(limit: 8 minutes).
+
+## The stage 1 tank carried to format 4
+
+**Not run yet.** Plan A's Task 18, Step 6 asks for one migration of
+`worlds/reference-seed7-migrated-day96.reef` with 14 settling days:
+
+    taskset -c 0,1 reef migrate worlds/reference-seed7-migrated-day96.reef --out worlds/reference-seed7-stage2-day110.reef --threads 2
+
+It is a tank simulation over several days, which `CLAUDE.md` allows only on demand, once,
+after the stage is fully implemented; stage 2 is not (Plans B and C are not built). So it was
+put off with the run-in above (author's ruling, 2026-12-05). What is known without it: the
+file loads, is upgraded to format 4 and saved (`migrating_a_format_3_tank_notes_the_new_rules`,
+no settling day). Whether the tank settles with half the rock per litre is not known.

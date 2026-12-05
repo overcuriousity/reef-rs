@@ -325,8 +325,23 @@ mod tests {
         fn add(&mut self, species: usize, x: usize, y: usize) {
             let mut ledger = Ledger::default();
             let net = Net::flat([0.0; crate::net::N_OUT]);
+            // (the other layer is open water; a front stage has no rock behind it)
+            let open = Grid::new(W, H, vec![CellKind::Water; W * H]);
+            let grids = if self.layer == Layer::Rock { [&self.grid, &open] } else { [&open, &self.grid] };
             self.corals
-                .add_frag(&self.cfg, &self.grid, &mut ledger, species, 0, net, self.layer, x, y, 0, 20_000)
+                .add_frag(
+                    &self.cfg,
+                    grids,
+                    &mut ledger,
+                    species,
+                    0,
+                    net,
+                    self.layer,
+                    x,
+                    y,
+                    0,
+                    &crate::params::Params::default_params(),
+                )
                 .unwrap();
         }
         fn reshape_with(&mut self, i: usize, step: u64, room: usize) -> Reshaped {

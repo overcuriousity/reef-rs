@@ -236,7 +236,17 @@
 //!   f 0..0.5 of the open water;
 //!   `{"WaterChange":{"fraction":f}}` now, 0 < f <= 1;
 //!   `{"SetUtcOffset":{"minutes":m}}` -720..840, the tank's local time for the lamp and
-//!   feeder.
+//!   feeder;
+//!   `{"AddCoral":{"species":"name","form":"name","brain":"Naive","layer":"Rock","x":x,"y":y}}`
+//!   a frag at fine cell (x, y) (cells of 3 mm, row 0 at the surface) of the layer `"Rock"` or
+//!   `"Front"`: a stony frag's middle, a soft frag's left foot. Refused (422) if the species
+//!   or its colour form is unknown, if the frag does not fit in open water or has nothing to
+//!   stand on (rock; in the front layer also the bed, or rock behind it), if it would reach
+//!   the surface row or come within 2 cells of another colony, or if the tank holds as many
+//!   patches as it may. `brain` `{"Stock":n}` is refused: there is no stock yet;
+//!   `{"RemoveCoral":{"id":n}}` takes a colony out, living or dead;
+//!   `{"Disturb":{"layer":"Rock","x":x,"y":y,"radius_cells":r}}` brushes the corals of a layer
+//!   within r fine cells (1..20) of (x, y): they feel the touch and lose a little tissue.
 //! - `POST /api/fast-forward` `{"days":n}`: 202 `{"days":n}` as soon as it starts; frames show
 //!   the progress. 422 for days outside 1..3650, and for more days than the daily copies
 //!   kept minus one (at most 29 with the default 30 copies), since the copy to roll back to
