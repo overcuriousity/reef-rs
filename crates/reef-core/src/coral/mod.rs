@@ -4,13 +4,14 @@
 //! environment grid never changes for them: a coral cell is a mark in `Occupancy`, and only
 //! water can hold one. No coral cell has a slot.
 
+pub mod body;
 pub mod species;
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{FINE, HEIGHT_FINE, Layer, WorldConfig};
+use crate::config::{FINE, FINE_M, HEIGHT_FINE, Layer, WorldConfig};
 use crate::grid::{CellKind, Grid};
-use crate::inventory::{Elements, biomass_elements};
+use crate::inventory::{Elements, Ledger, biomass_elements};
 use crate::light::{N_BANDS, Opaque, gaussian_bands};
 use crate::net::Net;
 pub use species::{BodyPlan, SpeciesDef};
@@ -206,6 +207,59 @@ pub struct Colony {
     pub alive: bool,
 }
 
+/// Grams of CaCO3 per mol.
+pub const CACO3_G_PER_MOL: f64 = 100.09;
+
+impl Colony {
+    /// Sets how deep the colony reaches into its layer: as deep as it is wide (its width in
+    /// fine cells times `FINE_M`), at least the species' `depth_min_m`, at most the layer's
+    /// depth.
+    pub fn set_depth(&mut self, cfg: &WorldConfig, sp: &SpeciesDef) {
+        let xs = || self.cells.iter().map(|c| c.x as usize);
+        let width = match (xs().min(), xs().max()) {
+            (Some(lo), Some(hi)) => (hi - lo + 1) as f64 * FINE_M,
+            _ => 0.0,
+        };
+        self.depth_m = width.max(sp.body.depth_min_m).min(cfg.layer_depth_m(self.layer));
+    }
+
+    /// The tissue area of one patch of this colony, m²: a fine cell's edge times the
+    /// colony's depth times the species' `area_factor`.
+    pub fn patch_area_m2(&self, sp: &SpeciesDef) -> f64 {
+        FINE_M * self.depth_m * sp.body.area_factor
+    }
+
+    /// Host and symbiont carbon of the whole colony, mol.
+    pub fn tissue_c(&self) -> f64 {
+        self.cells.iter().map(|c| c.host_c + c.sym_c).sum()
+    }
+
+    /// The skeleton that fills one of this colony's cells, mol CaCO3; 0 for a soft coral.
+    pub fn skeleton_per_cell(&self, sp: &SpeciesDef) -> f64 {
+        match &sp.stony {
+            Some(st) => FINE_M * FINE_M * self.depth_m * st.skel_fill * st.skel_density / CACO3_G_PER_MOL,
+            None => 0.0,
+        }
+    }
+
+    /// The matter in the colony (as `Corals::elements` counts it).
+    pub fn elements(&self) -> Elements {
+        let mut e = biomass_elements().scaled(self.tissue_c());
+        e.add(Elements { c: 1.0, o: 1.0, ..Elements::default() }.scaled(self.reserve_c));
+        e.add(Elements { c: 1.0, o: 3.0, ca: 1.0, ..Elements::default() }.scaled(self.skeleton_mol));
+        e
+    }
+}
+
+/// Whether the taken fine cell (x, y) touches open water: one of its four neighbours is
+/// open water. Only such cells carry tissue; they are the colony's patches.
+pub fn touches_water(fine: &Fine, x: usize, y: usize) -> bool {
+    [(0i64, -1i64), (-1, 0), (1, 0), (0, 1)].iter().any(|(dx, dy)| {
+        let (nx, ny) = (x as i64 + dx, y as i64 + dy);
+        fine.in_bounds(nx, ny) && fine.is_water(nx as usize, ny as usize)
+    })
+}
+
 /// Every coral of a tank, and the species they are of.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Corals {
@@ -241,12 +295,160 @@ impl Corals {
     pub fn elements(&self) -> Elements {
         let mut e = Elements::default();
         for c in &self.colonies {
-            let tissue: f64 = c.cells.iter().map(|cell| cell.host_c + cell.sym_c).sum();
-            e.add(biomass_elements().scaled(tissue));
-            e.add(Elements { c: 1.0, o: 1.0, ..Elements::default() }.scaled(c.reserve_c));
-            e.add(Elements { c: 1.0, o: 3.0, ca: 1.0, ..Elements::default() }.scaled(c.skeleton_mol));
+            e.add(c.elements());
         }
         e
+    }
+
+    /// How many patches (cells that carry tissue) all living colonies have.
+    pub fn n_patches(&self) -> usize {
+        self.colonies.iter().filter(|c| c.alive).map(|c| c.cells.iter().filter(|x| x.host_c > 0.0).count()).sum()
+    }
+
+    /// The fine cells a frag of species `sp` takes when it is set at (x, y) of a layer, with
+    /// its tips and stalks, or why it cannot stand there. A stony frag is a disc of
+    /// `branch_radius_cells` around (x, y) with one tip pointing up; a soft frag is one stalk
+    /// `stalk_width_cells` wide and 4 rows high whose left foot is (x, y). Every cell must be
+    /// open water, and the frag needs rock or sand to stand on: a stony frag must touch
+    /// some, a stalk must have some directly under its foot.
+    #[allow(clippy::type_complexity)]
+    pub fn frag_shape(
+        fine: &Fine,
+        sp: &SpeciesDef,
+        x: usize,
+        y: usize,
+    ) -> Result<(Vec<(usize, usize)>, Vec<Tip>, Vec<Stalk>), String> {
+        let (x, y) = (x as i64, y as i64);
+        let solid = |cx: i64, cy: i64| {
+            fine.in_bounds(cx, cy) && (fine.is_rock(cx as usize, cy as usize) || fine.is_sand(cx as usize, cy as usize))
+        };
+        let mut cells = Vec::new();
+        let (tips, stalks, footed) = match (&sp.stony, &sp.soft) {
+            (Some(st), _) => {
+                let r = st.branch_radius_cells;
+                let reach = r.ceil() as i64;
+                for dy in -reach..=reach {
+                    for dx in -reach..=reach {
+                        if (dx * dx + dy * dy) as f64 <= r * r {
+                            cells.push((x + dx, y + dy));
+                        }
+                    }
+                }
+                let footed = cells
+                    .iter()
+                    .any(|(cx, cy)| [(0, 1), (-1, 0), (1, 0), (0, -1)].iter().any(|(dx, dy)| solid(cx + dx, cy + dy)));
+                let tip = Tip { x: x as f32, y: y as f32, angle: 0.0, since_fork: 0.0, live: true };
+                (vec![tip], Vec::new(), footed)
+            }
+            (None, Some(so)) => {
+                let (width, height) = (so.stalk_width_cells.round() as i64, 4);
+                for dy in 0..height {
+                    for dx in 0..width {
+                        cells.push((x + dx, y - dy));
+                    }
+                }
+                let footed = (0..width).any(|dx| solid(x + dx, y + 1));
+                let stalk = Stalk { x: x.max(0) as u16, base_y: y.max(0) as u16, height: height as u16 };
+                (Vec::new(), vec![stalk], footed)
+            }
+            (None, None) => return Err(format!("{} has no body plan to build a frag from", sp.name)),
+        };
+        if let Some((cx, cy)) =
+            cells.iter().find(|(cx, cy)| !fine.in_bounds(*cx, *cy) || !fine.is_water(*cx as usize, *cy as usize))
+        {
+            return Err(format!("the frag does not fit: fine cell ({cx}, {cy}) is not open water"));
+        }
+        if !footed {
+            return Err("a frag needs rock or sand to stand on".into());
+        }
+        Ok((cells.into_iter().map(|(cx, cy)| (cx as usize, cy as usize)).collect(), tips, stalks))
+    }
+
+    /// Sets a frag of species `species` in colour form `form` at the fine cell (x, y) of
+    /// `layer` (`frag_shape` says which cells it takes). Its patches carry the species'
+    /// tissue (`host_c_m2`, `sym_c_m2`), it has a reserve of `reserve_start` per tissue
+    /// carbon and, if stony, the skeleton that fills its cells. All of it is booked as
+    /// imported. Returns the new colony's id and the cells it took; the caller tells the
+    /// world (`World::shape_changed`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_frag(
+        &mut self,
+        cfg: &WorldConfig,
+        grid: &Grid,
+        ledger: &mut Ledger,
+        species: usize,
+        form: usize,
+        net: Net,
+        layer: Layer,
+        x: usize,
+        y: usize,
+        step: u64,
+        max_patches: usize,
+    ) -> Result<(u32, Vec<(usize, usize)>), String> {
+        let Some(sp) = self.species.get(species).cloned() else {
+            return Err(format!("there is no coral species {species}"));
+        };
+        if form >= sp.forms.len() {
+            return Err(format!("{} has no colour form {form}", sp.name));
+        }
+        let (taken, tips, stalks) = Corals::frag_shape(&self.fine(layer, grid), &sp, x, y)?;
+        let kind = if sp.stony.is_some() { CORAL } else { SOFT };
+        for (cx, cy) in &taken {
+            self.occ[layer as usize].set(grid, *cx, *cy, kind);
+        }
+        let mut colony = Colony {
+            id: self.next_id,
+            species: species as u16,
+            form: form as u8,
+            parent: None,
+            born_step: step,
+            layer,
+            net,
+            cells: taken
+                .iter()
+                .map(|(cx, cy)| CoralCell {
+                    x: *cx as u16,
+                    y: *cy as u16,
+                    host_c: 0.0,
+                    sym_c: 0.0,
+                    ext: 0.0,
+                    touch: 0.0,
+                    stress: 0.0,
+                    light_mean: 0.0,
+                    pulse: 0.0,
+                })
+                .collect(),
+            tips,
+            stalks,
+            depth_m: 0.0,
+            reserve_c: 0.0,
+            skeleton_mol: 0.0,
+            alive: true,
+        };
+        colony.set_depth(cfg, &sp);
+        let area = colony.patch_area_m2(&sp);
+        let fine = self.fine(layer, grid);
+        let mut patches = 0;
+        for cell in &mut colony.cells {
+            if touches_water(&fine, cell.x as usize, cell.y as usize) {
+                cell.host_c = sp.body.host_c_m2 * area;
+                cell.sym_c = sp.body.sym_c_m2 * area;
+                patches += 1;
+            }
+        }
+        if self.n_patches() + patches > max_patches {
+            for (cx, cy) in &taken {
+                self.occ[layer as usize].set(grid, *cx, *cy, FREE);
+            }
+            return Err(format!("the tank holds as many coral patches as it may ({max_patches})"));
+        }
+        colony.reserve_c = sp.body.reserve_start * colony.tissue_c();
+        colony.skeleton_mol = colony.skeleton_per_cell(&sp) * colony.cells.len() as f64;
+        ledger.imported.add(colony.elements());
+        self.next_id += 1;
+        let id = colony.id;
+        self.colonies.push(colony);
+        Ok((id, taken))
     }
 
     /// Checks the records against the layers (`grids[Layer as usize]`): every colony cell is

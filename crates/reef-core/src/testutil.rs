@@ -109,3 +109,36 @@ pub fn new_small_world(seed: u64) -> crate::world::World {
     let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed };
     crate::world::World::create(cfg, Params::default_params(), 0).unwrap()
 }
+
+/// The first fine cell of `layer`, row by row from the top, where a frag of species
+/// `species` can stand, at least `clear` fine cells to the right of column `after`.
+pub fn frag_site(
+    w: &crate::world::World,
+    species: usize,
+    layer: crate::config::Layer,
+    after: usize,
+    clear: usize,
+) -> (usize, usize) {
+    let fine = w.fine(layer);
+    let sp = &w.corals.species[species];
+    let (fw, fh) = (fine.occ.w, fine.occ.h);
+    (0..fw * fh)
+        .map(|i| (i % fw, i / fw))
+        .find(|(x, y)| *x >= after + clear && crate::coral::Corals::frag_shape(&fine, sp, *x, *y).is_ok())
+        .expect("the small world has room for a frag")
+}
+
+/// The small world with a naive frag of each species on rock in the rock layer (colonies 0
+/// and 1: Pocillopora, xenia), and a xenia frag on the front layer's bed (colony 2).
+pub fn coral_world(seed: u64) -> crate::world::World {
+    use crate::config::Layer;
+    let mut w = small_world(seed);
+    let (x, y) = frag_site(&w, 0, Layer::Rock, 0, 0);
+    w.add_frag(0, 0, Layer::Rock, x, y).unwrap();
+    let (x2, y2) = frag_site(&w, 1, Layer::Rock, x, 12);
+    w.add_frag(1, 0, Layer::Rock, x2, y2).unwrap();
+    let (x3, y3) = frag_site(&w, 1, Layer::Front, 0, 0);
+    w.add_frag(1, 0, Layer::Front, x3, y3).unwrap();
+    w.check_shape().unwrap();
+    w
+}

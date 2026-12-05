@@ -25,6 +25,8 @@ pub enum Event {
     Command { step: u64, text: String },
     /// The current was computed anew around corals whose shape had changed.
     FlowRefreshed { step: u64 },
+    /// A coral colony died.
+    CoralDied { id: u32, step: u64, cause: String },
 }
 
 const DAY_S: f64 = 86400.0;

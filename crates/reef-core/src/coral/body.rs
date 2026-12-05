@@ -1,0 +1,904 @@
+//! What a coral's body does in one coral step, as a budget with closed books.
+//!
+//! A patch is a coral cell that touches open water; it carries the host's tissue and its
+//! symbionts. The colony shares one reserve of carbohydrate. `budget` works out, for one
+//! colony, everything that moves between the open water, the tissue and the reserve; every
+//! mol of it goes through a reaction of `reactions.rs` or through one of four plain transfers
+//! (tissue or drifting cells to particles; a particle's nitrogen or phosphorus into tissue),
+//! so the elements add up to zero.
+//!
+//! No colony takes more than its share of the open water: `demand` gives the most a colony
+//! could take of each field, the caller turns the demands of all colonies into one share per
+//! field, and `budget` never takes more than that share of its own demand.
+
+use crate::coral::species::{Body, SpeciesDef};
+use crate::coral::{Colony, screen};
+use crate::fields::{Field, N_FIELDS};
+use crate::inventory::{BIOMASS_N_PER_C, BIOMASS_P_PER_C};
+use crate::light::N_BANDS;
+use crate::net::N_OUT;
+use crate::params::Params;
+use crate::reactions::{
+    BUILD_TISSUE, BURN_RESERVE, DIGEST_C, DIGEST_N, DIGEST_P, FIX_C, MUCUS, N_FROM_NO3, N_FROM_TAN, P_FROM_PO4,
+    Reaction, STORE_C,
+};
+use crate::strain::{Pigment, pigment_absorption};
+use crate::transport::boundary_layer_m;
+
+/// The corals' body runs on every `COR_EVERY`th step, in one step of a minute.
+pub const COR_EVERY: u64 = 6;
+
+/// What a patch's network asks for, each from 0 to 1. Outputs 7 to 9 are unused.
+pub const COUT_EXTEND: usize = 0;
+pub const COUT_FEED: usize = 1;
+pub const COUT_ATTACK: usize = 2;
+pub const COUT_MUCUS: usize = 3;
+pub const COUT_EXPEL: usize = 4;
+pub const COUT_SPAWN: usize = 5;
+pub const COUT_PULSE: usize = 6;
+
+/// The outputs of a coral that has learnt nothing: polyps half out, feeding at half
+/// strength, a little mucus, no attack, no expulsion, no spawning, pulsing at half strength.
+pub const NAIVE: [f32; N_OUT] = {
+    let mut out = [0.0; N_OUT];
+    out[COUT_EXTEND] = 0.5;
+    out[COUT_FEED] = 0.5;
+    out[COUT_MUCUS] = 0.1;
+    out[COUT_PULSE] = 0.5;
+    out
+};
+
+/// What one cell of a colony meets. `conc`, `drift_c`, `temp_c` and `omega` are the open
+/// water's; `area_m2` is the cell's tissue area, 0 for a cell that touches no water.
+#[derive(Clone, Debug)]
+pub struct PatchEnv {
+    /// Light on the cell's face, µmol photons per m² per s per band.
+    pub light: [f32; N_BANDS],
+    pub flow_m_s: f64,
+    /// Concentrations of the open water, mol per m³.
+    pub conc: [f64; N_FIELDS],
+    /// Microbes drifting in the open water, mol C per m³.
+    pub drift_c: f64,
+    pub temp_c: f64,
+    /// Aragonite saturation of the open water.
+    pub omega: f64,
+    pub area_m2: f64,
+}
+
+/// The most a colony could take in one coral step: of each field of the open water (mol),
+/// and of the drifting microbes (mol C).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Demand {
+    pub fields: [f64; N_FIELDS],
+    pub drift_c: f64,
+}
+
+/// The share of its demand every colony may take, per field and of the drifting microbes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Share {
+    pub fields: [f64; N_FIELDS],
+    pub drift: f64,
+}
+
+impl Share {
+    /// Every colony may take all it asks for.
+    pub fn all() -> Share {
+        Share { fields: [1.0; N_FIELDS], drift: 1.0 }
+    }
+
+    /// The shares that keep all colonies together within `uptake_share` of what the open
+    /// water holds: `pool` in mol per field, `drift_c` in mol C, `total` the summed demands.
+    pub fn of(total: &Demand, pool: &[f64; N_FIELDS], drift_c: f64, uptake_share: f64) -> Share {
+        let part = |have: f64, want: f64| {
+            if want > 0.0 { (uptake_share * have.max(0.0) / want).min(1.0) } else { 1.0 }
+        };
+        Share { fields: std::array::from_fn(|f| part(pool[f], total.fields[f])), drift: part(drift_c, total.drift_c) }
+    }
+}
+
+/// What one coral step does to a cell.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CellOut {
+    pub d_host: f64,
+    pub d_sym: f64,
+    /// The cell's stress and extension after the step.
+    pub stress: f32,
+    pub ext: f32,
+}
+
+/// What one coral step does to a colony and, through it, to the open water.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ColonyOut {
+    /// Change of each field of the open water, mol.
+    pub d_pool: [f64; N_FIELDS],
+    /// Water molecules formed.
+    pub d_h2o: f64,
+    /// Drifting microbes eaten, mol C; taken from every strain's drifting cells alike.
+    pub eaten_c: f64,
+    pub cells: Vec<CellOut>,
+    pub d_reserve: f64,
+    pub d_skeleton: f64,
+    /// Carbon fixed by the symbionts and carbon burnt, mol: for the log and the tests.
+    pub fixed_c: f64,
+    pub burnt_c: f64,
+    /// Why the colony died in this step, if it did. Its tissue and reserve are then already
+    /// returned to the water in the numbers above.
+    pub died: Option<&'static str>,
+}
+
+/// What a patch can do in this step, before any share is applied.
+struct Patch {
+    /// Exposure of the tissue: `ext_floor` when withdrawn, 1 when fully out.
+    ext: f32,
+    /// Photons the symbionts absorb, mol.
+    absorbed: f64,
+    /// The most carbon the symbionts can fix, mol.
+    fix_max: f64,
+    /// Room for symbionts to grow into and for host tissue to be rebuilt, mol C.
+    sym_room: f64,
+    host_room: f64,
+}
+
+/// Everything `demand` and `budget` both need.
+struct Prepared {
+    patches: Vec<Patch>,
+    host_c: f64,
+    sym_c: f64,
+    /// Carbon the colony must burn: upkeep of host and symbionts, extension, feeding; mol.
+    upkeep: f64,
+    mean_mucus: f64,
+    bound: Demand,
+}
+
+const DAY_S: f64 = 86400.0;
+/// Energy from burning one mol of reserve carbon, kJ.
+const BURN_KJ: f64 = BURN_RESERVE.energy_kj;
+
+fn level(expr: &[f32; N_OUT], out: usize) -> f64 {
+    (expr[out] as f64).clamp(0.0, 1.0)
+}
+
+fn prepare(
+    colony: &Colony,
+    sp: &SpeciesDef,
+    envs: &[PatchEnv],
+    expr: &[[f32; N_OUT]],
+    dt_s: f64,
+    p: &Params,
+) -> Prepared {
+    let b = &sp.body;
+    let dt_day = dt_s / DAY_S;
+    let sym_abs = pigment_absorption(Pigment::Brown, p);
+    let pigments = &sp.forms[colony.form as usize].pigments;
+    let mut patches = Vec::with_capacity(colony.cells.len());
+    let (mut host_c, mut sym_c, mut upkeep, mut mucus, mut area) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    let mut bound = Demand { fields: [0.0; N_FIELDS], drift_c: 0.0 };
+    let mut reach_sum = [0.0f64; 3];
+    let (mut sym_room, mut host_room) = (0.0, 0.0);
+    for ((cell, env), expr) in colony.cells.iter().zip(envs).zip(expr) {
+        let a = env.area_m2;
+        if a <= 0.0 {
+            patches.push(Patch { ext: cell.ext, absorbed: 0.0, fix_max: 0.0, sym_room: 0.0, host_room: 0.0 });
+            continue;
+        }
+        // 1. The polyps move towards what the network asks for: out slowly, in fast.
+        let want = level(expr, COUT_EXTEND) as f32;
+        let ext = if want > cell.ext {
+            (cell.ext + (dt_s / b.extend_s) as f32).min(want)
+        } else {
+            (cell.ext - (dt_s / b.retract_s) as f32).max(want)
+        };
+        let e = b.ext_floor + (1.0 - b.ext_floor) * ext as f64;
+        // 2. Light: through the host's pigments to the symbionts. The light falls on the
+        // cell's face; the tissue is `area_factor` times as large and correspondingly less lit.
+        let (passed, _) = screen(&env.light, pigments, cell.host_c / a);
+        let face = a / b.area_factor;
+        let photons: f64 = (0..N_BANDS)
+            .map(|band| passed[band] as f64 * (1.0 - (-(sym_abs[band] as f64) * cell.sym_c / a).exp()))
+            .sum();
+        let absorbed = photons * e * face * dt_s * 1e-6;
+        // 3. Fixation: the least of the light, the symbionts' capacity (less the stressed
+        // share) and the oxygen that can leave the tissue.
+        let reach = p.physics.d_solute / boundary_layer_m(env.flow_m_s, p) * a * dt_s;
+        let by_light = p.light.quantum_yield * absorbed;
+        let by_capacity = b.pmax * cell.sym_c * dt_day * (1.0 - cell.stress as f64).clamp(0.0, 1.0);
+        let by_oxygen = reach * b.o2_excess_max;
+        let fix_max = by_light.min(by_capacity).min(by_oxygen).max(0.0);
+        // 5. What nitrogen and phosphorus can reach the tissue.
+        let via = |f: Field, k: f64| {
+            let c = env.conc[f as usize].max(0.0);
+            reach * c * c / (c + k)
+        };
+        let reach3 = [via(Field::Tan, b.k_tan), via(Field::No3, b.k_no3), via(Field::Po4, b.k_po4)];
+        // 6. Feeding.
+        let feed = level(expr, COUT_FEED);
+        let cleared_m3 = b.clearance * a * e * feed * dt_s;
+        // 7. Costs.
+        let warmth = p.microbe.q10.powf((env.temp_c - 25.0) / 10.0);
+        upkeep += (b.maint_host * warmth * cell.host_c + b.maint_sym * cell.sym_c) * dt_day
+            + (b.ext_cost * e + b.feed_cost * feed) * a * dt_s;
+        let room_s = (b.sym_growth_max * cell.sym_c * dt_day).min((b.sym_c_m2_max * a - cell.sym_c).max(0.0));
+        let room_h = (b.host_c_m2 * a - cell.host_c).max(0.0);
+        host_c += cell.host_c;
+        sym_c += cell.sym_c;
+        mucus += level(expr, COUT_MUCUS) * a;
+        area += a;
+        sym_room += room_s;
+        host_room += room_h;
+        for i in 0..3 {
+            reach_sum[i] += reach3[i];
+        }
+        bound.fields[Field::Dic as usize] += fix_max;
+        bound.fields[Field::PomC as usize] += b.assim * cleared_m3 * env.conc[Field::PomC as usize].max(0.0);
+        bound.fields[Field::PomN as usize] += b.assim * cleared_m3 * env.conc[Field::PomN as usize].max(0.0);
+        bound.fields[Field::PomP as usize] += b.assim * cleared_m3 * env.conc[Field::PomP as usize].max(0.0);
+        bound.drift_c += cleared_m3 * env.drift_c.max(0.0);
+        patches.push(Patch { ext, absorbed, fix_max, sym_room: room_s, host_room: room_h });
+    }
+    // The most nitrogen and phosphorus any growth could use, and the most oxygen any
+    // burning could use.
+    let n_need = (sym_room + host_room) * BIOMASS_N_PER_C;
+    let p_need = (sym_room + host_room) * BIOMASS_P_PER_C;
+    bound.fields[Field::Tan as usize] = reach_sum[0].min(n_need);
+    bound.fields[Field::No3 as usize] = reach_sum[1].min(n_need);
+    bound.fields[Field::Po4 as usize] = reach_sum[2].min(p_need);
+    bound.fields[Field::O2 as usize] = upkeep
+        + host_room * b.cost_tissue_kj / BURN_KJ
+        + bound.fields[Field::No3 as usize] * p.microbe.cost_no3 / BURN_KJ;
+    Prepared { patches, host_c, sym_c, upkeep, mean_mucus: if area > 0.0 { mucus / area } else { 0.0 }, bound }
+}
+
+/// The most this colony would take from each field of the open water and of the drifting
+/// microbes in one coral step. `envs` and `expr` hold one entry per cell of the colony.
+pub fn demand(
+    colony: &Colony,
+    sp: &SpeciesDef,
+    envs: &[PatchEnv],
+    expr: &[[f32; N_OUT]],
+    dt_s: f64,
+    p: &Params,
+) -> Demand {
+    prepare(colony, sp, envs, expr, dt_s, p).bound
+}
+
+/// Units of each reaction and of each plain transfer a budget runs, in mol.
+#[derive(Default)]
+struct Tally {
+    store_c: f64,
+    fix_c: f64,
+    burn: f64,
+    build: f64,
+    mucus: f64,
+    digest_c: f64,
+    digest_n: f64,
+    digest_p: f64,
+    n_from_tan: f64,
+    n_from_no3: f64,
+    p_from_po4: f64,
+    /// Tissue lost to particles, mol C (with its nitrogen and phosphorus).
+    shed: f64,
+    /// Drifting cells caught, mol C: they become particles before they are digested.
+    caught: f64,
+    /// Nitrogen and phosphorus of digested particles built straight into tissue.
+    n_from_food: f64,
+    p_from_food: f64,
+}
+
+impl Tally {
+    fn reactions(&self) -> [(&'static Reaction, f64); 11] {
+        [
+            (&STORE_C, self.store_c),
+            (&FIX_C, self.fix_c),
+            (&BURN_RESERVE, self.burn),
+            (&BUILD_TISSUE, self.build),
+            (&MUCUS, self.mucus),
+            (&DIGEST_C, self.digest_c),
+            (&DIGEST_N, self.digest_n),
+            (&DIGEST_P, self.digest_p),
+            (&N_FROM_TAN, self.n_from_tan),
+            (&N_FROM_NO3, self.n_from_no3),
+            (&P_FROM_PO4, self.p_from_po4),
+        ]
+    }
+
+    /// The change of the open water, the water molecules formed and the change of the reserve.
+    fn books(&self) -> ([f64; N_FIELDS], f64, f64) {
+        let mut d_pool = [0.0; N_FIELDS];
+        let (mut h2o, mut reserve) = (0.0, 0.0);
+        for (r, units) in self.reactions() {
+            for (f, coefficient) in r.fields {
+                d_pool[*f as usize] += coefficient * units;
+            }
+            h2o += r.h2o * units;
+            reserve += r.reserve_c * units;
+        }
+        let to_particles = self.shed + self.caught;
+        d_pool[Field::PomC as usize] += to_particles;
+        d_pool[Field::PomN as usize] += to_particles * BIOMASS_N_PER_C - self.n_from_food;
+        d_pool[Field::PomP as usize] += to_particles * BIOMASS_P_PER_C - self.p_from_food;
+        (d_pool, h2o, reserve)
+    }
+}
+
+/// Takes `want` of nitrogen or phosphorus from the sources in order, each as far as it
+/// lasts. Returns what each source gave.
+fn draw<const N: usize>(want: f64, sources: &mut [f64; N]) -> [f64; N] {
+    let mut left = want;
+    std::array::from_fn(|i| {
+        let take = left.min(sources[i]).max(0.0);
+        sources[i] -= take;
+        left -= take;
+        take
+    })
+}
+
+/// One coral step of one colony: what it takes from and gives to the open water, what
+/// becomes of its tissue and its reserve, and whether it dies. `envs` and `expr` hold one
+/// entry per cell of the colony; `share` is the share of its `demand` the colony may take.
+pub fn budget(
+    colony: &Colony,
+    sp: &SpeciesDef,
+    envs: &[PatchEnv],
+    expr: &[[f32; N_OUT]],
+    share: &Share,
+    dt_s: f64,
+    p: &Params,
+) -> ColonyOut {
+    let b: &Body = &sp.body;
+    let dt_day = dt_s / DAY_S;
+    let pre = prepare(colony, sp, envs, expr, dt_s, p);
+    let cap = |f: Field| share.fields[f as usize] * pre.bound.fields[f as usize];
+    let mut t = Tally::default();
+    let mut cells: Vec<CellOut> = Vec::with_capacity(colony.cells.len());
+
+    // Fixation, stress and the shedding of symbionts, patch by patch.
+    let dic_share = share.fields[Field::Dic as usize];
+    let mut fixed = 0.0;
+    for ((cell, env), (patch, expr)) in colony.cells.iter().zip(envs).zip(pre.patches.iter().zip(expr)) {
+        if env.area_m2 <= 0.0 {
+            cells.push(CellOut { d_host: 0.0, d_sym: 0.0, stress: cell.stress, ext: patch.ext });
+            continue;
+        }
+        let fix = patch.fix_max * dic_share;
+        fixed += fix;
+        // 4. Photons the symbionts absorbed and could not use raise the stress, heat raises
+        // it, repair lowers it.
+        let unused = if patch.absorbed > 0.0 {
+            ((patch.absorbed - fix / p.light.quantum_yield) / patch.absorbed).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let heat = b.heat_k * (env.temp_c - b.temp_max).max(0.0);
+        let stress =
+            (cell.stress as f64 + (b.ros_k * unused + heat - b.repair * cell.stress as f64) * dt_day).clamp(0.0, 1.0);
+        let rate = if stress > b.bleach_at { b.bleach_rate } else { 0.0 } + b.expel_max * level(expr, COUT_EXPEL);
+        let shed = (cell.sym_c * rate * dt_day).min(cell.sym_c);
+        t.shed += shed;
+        cells.push(CellOut { d_host: 0.0, d_sym: -shed, stress: stress as f32, ext: patch.ext });
+    }
+
+    // 6. Feeding: particles and drifting cells from the water the patches clear. What is
+    // not assimilated stays in the water as particles.
+    let fed =
+        [Field::PomC, Field::PomN, Field::PomP].iter().map(|f| share.fields[*f as usize]).fold(share.drift, f64::min);
+    let assim = |f: Field| fed * pre.bound.fields[f as usize];
+    t.caught = fed * pre.bound.drift_c;
+    let food_c = assim(Field::PomC) + b.assim * t.caught;
+    let mut food_n = assim(Field::PomN) + b.assim * t.caught * BIOMASS_N_PER_C;
+    let mut food_p = assim(Field::PomP) + b.assim * t.caught * BIOMASS_P_PER_C;
+    t.digest_c = food_c;
+
+    // 5. The symbionts grow on the carbon they fixed beyond their own upkeep, as far as
+    // nitrogen and phosphorus allow: from the food first, then ammonia, then nitrate.
+    let sym_upkeep = b.maint_sym * pre.sym_c * dt_day;
+    let sym_room: f64 = pre.patches.iter().map(|x| x.sym_room).sum();
+    let mut n_from = [food_n, cap(Field::Tan), cap(Field::No3)];
+    let mut p_from = [food_p, cap(Field::Po4)];
+    let grow_sym = sym_room
+        .min((fixed - sym_upkeep).max(0.0))
+        .min(n_from.iter().sum::<f64>() / BIOMASS_N_PER_C)
+        .min(p_from.iter().sum::<f64>() / BIOMASS_P_PER_C);
+    let mut n_used = draw(grow_sym * BIOMASS_N_PER_C, &mut n_from);
+    let mut p_used = draw(grow_sym * BIOMASS_P_PER_C, &mut p_from);
+    t.fix_c = grow_sym;
+    t.store_c = fixed - grow_sym;
+
+    // 9. Mucus: a share of the carbon that reached the reserve.
+    let income = t.store_c + food_c;
+    t.mucus = b.mucus_max * pre.mean_mucus * income;
+    let mut reserve = colony.reserve_c + income - t.mucus;
+
+    // 7. Costs, paid by burning the reserve; the symbionts' nitrate costs energy too.
+    let mut oxygen = cap(Field::O2);
+    let costs = pre.upkeep + n_used[2] * p.microbe.cost_no3 / BURN_KJ;
+    let paid = costs.min(reserve).min(oxygen).max(0.0);
+    reserve -= paid;
+    oxygen -= paid;
+    t.burn = paid;
+    // 8. Starvation: upkeep the reserve cannot pay costs host tissue.
+    let unpaid = if costs > 0.0 { (1.0 - paid / costs).clamp(0.0, 1.0) } else { 0.0 };
+
+    // 10. Tissue: a reserve above what the colony keeps rebuilds host tissue where it is thin.
+    let host_room: f64 = pre.patches.iter().map(|x| x.host_room).sum();
+    let surplus = reserve - b.reserve_keep * (pre.host_c + pre.sym_c);
+    let mut built = 0.0;
+    if surplus > 0.0 && unpaid == 0.0 && host_room > 0.0 {
+        let per_c = b.cost_tissue_kj / BURN_KJ;
+        let mut want = host_room
+            .min(n_from.iter().sum::<f64>() / BIOMASS_N_PER_C)
+            .min(p_from.iter().sum::<f64>() / BIOMASS_P_PER_C);
+        // what the nitrate among its nitrogen would cost
+        let nitrate = |want: f64, n_from: &[f64; 3]| {
+            let mut probe = *n_from;
+            draw(want * BIOMASS_N_PER_C, &mut probe)[2] * p.microbe.cost_no3 / BURN_KJ
+        };
+        let burn = want * per_c + nitrate(want, &n_from);
+        // the reserve must pay for the carbon and the burning, the oxygen for the burning
+        let scale = (surplus / (want + burn)).min(if burn > 0.0 { oxygen / burn } else { 1.0 }).clamp(0.0, 1.0);
+        want *= scale;
+        if want > 0.0 {
+            let n = draw(want * BIOMASS_N_PER_C, &mut n_from);
+            let ph = draw(want * BIOMASS_P_PER_C, &mut p_from);
+            // a smaller build never needs more nitrate per carbon, so this burn fits
+            let burn = want * per_c + n[2] * p.microbe.cost_no3 / BURN_KJ;
+            for i in 0..3 {
+                n_used[i] += n[i];
+            }
+            for i in 0..2 {
+                p_used[i] += ph[i];
+            }
+            t.build = want;
+            t.burn += burn;
+            reserve -= want + burn;
+            built = want;
+        }
+    }
+    t.n_from_food = n_used[0];
+    t.n_from_tan = n_used[1];
+    t.n_from_no3 = n_used[2];
+    t.p_from_food = p_used[0];
+    t.p_from_po4 = p_used[1];
+    // food nitrogen and phosphorus no tissue took are released
+    food_n -= n_used[0];
+    food_p -= p_used[0];
+    t.digest_n = food_n.max(0.0);
+    t.digest_p = food_p.max(0.0);
+
+    // What each patch gets of the growth, and what it loses to starvation.
+    let mut host_after = 0.0;
+    let mut host_full = 0.0;
+    for ((cell, env), (patch, out)) in colony.cells.iter().zip(envs).zip(pre.patches.iter().zip(&mut cells)) {
+        if env.area_m2 <= 0.0 {
+            continue;
+        }
+        if sym_room > 0.0 {
+            out.d_sym += grow_sym * patch.sym_room / sym_room;
+        }
+        if host_room > 0.0 {
+            out.d_host += built * patch.host_room / host_room;
+        }
+        let starved = (cell.host_c * b.starve_rate * dt_day * unpaid).min(cell.host_c);
+        out.d_host -= starved;
+        t.shed += starved;
+        host_after += cell.host_c + out.d_host;
+        host_full += b.host_c_m2 * env.area_m2;
+    }
+
+    // 11. Death: too little host tissue left. All tissue becomes particles, the reserve
+    // dissolved organic carbon.
+    let died = (host_full > 0.0 && host_after < b.dead_below * host_full).then_some("its tissue wasted away");
+    if died.is_some() {
+        for (cell, out) in colony.cells.iter().zip(&mut cells) {
+            t.shed += (cell.host_c + out.d_host) + (cell.sym_c + out.d_sym);
+            out.d_host = -cell.host_c;
+            out.d_sym = -cell.sym_c;
+        }
+        t.mucus += reserve.max(0.0);
+    }
+
+    let (d_pool, d_h2o, d_reserve) = t.books();
+    ColonyOut {
+        d_pool,
+        d_h2o,
+        eaten_c: t.caught,
+        cells,
+        d_reserve,
+        d_skeleton: 0.0,
+        fixed_c: fixed,
+        burnt_c: t.burn,
+        died,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Layer;
+    use crate::coral::species::built_in;
+    use crate::coral::testutil::{bare_colony, cell};
+    use crate::coral::{Corals, Occupancy};
+    use crate::inventory::{Elements, amounts_elements, biomass_elements};
+    use crate::rng::{hash64, unit};
+
+    const DT: f64 = 60.0;
+    /// One patch's tissue area in these tests: 3 mm x 3 cm x 3.
+    const AREA: f64 = 0.003 * 0.03 * 3.0;
+
+    fn params() -> Params {
+        Params::default_params()
+    }
+
+    /// Reef water at 25 degrees with a little of everything a coral takes, under the light
+    /// `par_per_band` in every band.
+    fn env(par_per_band: f32, flow: f64) -> PatchEnv {
+        let mut conc = [0.0; N_FIELDS];
+        conc[Field::O2 as usize] = 0.2;
+        conc[Field::Dic as usize] = 2.0;
+        conc[Field::Alk as usize] = 2.5;
+        conc[Field::Ca as usize] = 10.0;
+        conc[Field::Tan as usize] = 1e-3;
+        conc[Field::No3 as usize] = 5e-3;
+        conc[Field::Po4 as usize] = 2e-4;
+        conc[Field::PomC as usize] = 0.01;
+        conc[Field::PomN as usize] = 0.0015;
+        conc[Field::PomP as usize] = 0.0001;
+        PatchEnv {
+            light: [par_per_band; N_BANDS],
+            flow_m_s: flow,
+            conc,
+            drift_c: 0.005,
+            temp_c: 25.0,
+            omega: 3.5,
+            area_m2: AREA,
+        }
+    }
+
+    /// A stony colony of one patch with the species' tissue and a reserve.
+    fn one_patch() -> (Colony, SpeciesDef) {
+        let sp = built_in().remove(0);
+        let mut corals = Corals {
+            species: vec![],
+            colonies: vec![],
+            next_id: 1,
+            flow_stale: false,
+            occ: [Occupancy::new(1, 1), Occupancy::new(1, 1)],
+        };
+        let mut colony = bare_colony(&mut corals, Layer::Rock);
+        let mut c = cell(0, 0, sp.body.host_c_m2 * AREA, sp.body.sym_c_m2 * AREA);
+        c.ext = 0.5;
+        colony.cells.push(c);
+        colony.reserve_c = 0.2 * (sp.body.host_c_m2 + sp.body.sym_c_m2) * AREA;
+        (colony, sp)
+    }
+
+    fn run(colony: &Colony, sp: &SpeciesDef, env: &PatchEnv, expr: [f32; N_OUT]) -> ColonyOut {
+        budget(colony, sp, std::slice::from_ref(env), &[expr], &Share::all(), DT, &params())
+    }
+
+    /// The elements a `ColonyOut` moves, summed over the water, the water molecules, the
+    /// reserve, the tissue and the drifting cells: zero for closed books.
+    fn net_elements(out: &ColonyOut) -> (Elements, f64) {
+        let mut e = amounts_elements(&out.d_pool);
+        let mut gross: f64 = out.d_pool.iter().map(|v| v.abs()).sum();
+        e.o += out.d_h2o;
+        e.add(Elements { c: 1.0, o: 1.0, ..Elements::default() }.scaled(out.d_reserve));
+        let tissue: f64 = out.cells.iter().map(|c| c.d_host + c.d_sym).sum();
+        e.add(biomass_elements().scaled(tissue - out.eaten_c));
+        gross += out.d_h2o.abs() + out.d_reserve.abs() + tissue.abs() + out.eaten_c;
+        (e, gross)
+    }
+
+    fn assert_balanced(out: &ColonyOut) {
+        let (e, gross) = net_elements(out);
+        for (name, v) in [("C", e.c), ("N", e.n), ("P", e.p), ("O", e.o), ("Ca", e.ca)] {
+            assert!(v.abs() <= 1e-12 * gross.max(1e-300), "{name} is off by {v} of {gross}");
+        }
+    }
+
+    #[test]
+    fn a_lit_patch_stores_carbon_and_gives_off_oxygen() {
+        let (colony, sp) = one_patch();
+        // bright light: 40 umol photons per m2 per s in every band, 600 of them PAR
+        let out = run(&colony, &sp, &env(40.0, 0.1), NAIVE);
+        let (o2, dic) = (out.d_pool[Field::O2 as usize], out.d_pool[Field::Dic as usize]);
+        assert!(out.fixed_c > 0.0);
+        assert!(o2 > 0.0, "oxygen leaves the tissue: {o2}");
+        assert!(out.d_reserve > 0.0);
+        // carbon dioxide in = carbon fixed less carbon burnt
+        assert!((dic + out.fixed_c - out.burnt_c).abs() < 1e-15);
+        // oxygen out = the same, plus what building tissue from nitrate gives off formally
+        let from_nitrate = -2.0 * out.d_pool[Field::No3 as usize];
+        assert!((o2 - (out.fixed_c - out.burnt_c) - from_nitrate).abs() < 1e-15, "{o2}");
+        assert!(out.died.is_none());
+        assert_balanced(&out);
+    }
+
+    /// Not a test of a rule: prints what a frag's patch fixes and burns under the lamp at
+    /// full power at several depths, for the scale check in the changelog.
+    #[test]
+    #[ignore]
+    fn long_scale_check_of_production_against_upkeep() {
+        let (colony, sp) = one_patch();
+        let p = params();
+        let lamp = crate::light::Lamp::default_lamp(p.equipment.surface_par).output(&[1.0; 4]);
+        let mut clean = [0.0; N_FIELDS];
+        clean[Field::O2 as usize] = 0.2;
+        let profile = crate::light::row_profile(180, &lamp, &clean, &p);
+        for row in [0usize, 60, 120, 170] {
+            let mut e = env(0.0, 0.1);
+            e.light = profile[row];
+            let par = crate::light::LightField::par(&e.light);
+            let out = run(&colony, &sp, &e, NAIVE);
+            let per_m2_s = 1e6 / (AREA * DT);
+            println!(
+                "row {row:3} ({:.0} cm deep): PAR {par:5.0}, fixed {:.2}, burnt {:.2} umol C per m2 tissue per s, stress {:.4}",
+                row as f64 * 0.3,
+                out.fixed_c * per_m2_s,
+                out.burnt_c * per_m2_s,
+                out.cells[0].stress
+            );
+        }
+    }
+
+    #[test]
+    fn a_dark_patch_burns_its_reserve() {
+        let (colony, sp) = one_patch();
+        let mut dark = env(0.0, 0.1);
+        // nothing to eat either
+        for f in [Field::PomC, Field::PomN, Field::PomP] {
+            dark.conc[f as usize] = 0.0;
+        }
+        dark.drift_c = 0.0;
+        let out = run(&colony, &sp, &dark, NAIVE);
+        let (o2, dic) = (out.d_pool[Field::O2 as usize], out.d_pool[Field::Dic as usize]);
+        assert_eq!(out.fixed_c, 0.0);
+        assert!(o2 < 0.0 && out.d_reserve < 0.0);
+        assert!((dic + o2).abs() < 1e-18, "one carbon dioxide per oxygen");
+        assert!((out.d_reserve + out.burnt_c).abs() < 1e-18);
+        // the upkeep by hand: host 0.08 and symbionts 0.10 per day, extension and feeding
+        let b = &sp.body;
+        let e = b.ext_floor + (1.0 - b.ext_floor) * 0.5;
+        let want = (b.maint_host * b.host_c_m2 + b.maint_sym * b.sym_c_m2) * AREA * DT / 86400.0
+            + (b.ext_cost * e + b.feed_cost * 0.5) * AREA * DT;
+        assert!((out.burnt_c / want - 1.0).abs() < 1e-12, "{} vs {want}", out.burnt_c);
+        assert_balanced(&out);
+    }
+
+    #[test]
+    fn still_water_caps_fixation() {
+        let (colony, sp) = one_patch();
+        let moving = run(&colony, &sp, &env(200.0, 0.1), NAIVE);
+        let still = run(&colony, &sp, &env(200.0, 0.0), NAIVE);
+        assert!(still.fixed_c < moving.fixed_c, "{} vs {}", still.fixed_c, moving.fixed_c);
+        // in still water it is the oxygen's way out that limits
+        let p = params();
+        let by_oxygen = p.physics.d_solute / p.physics.bl_max * AREA * DT * sp.body.o2_excess_max;
+        assert!((still.fixed_c / by_oxygen - 1.0).abs() < 1e-12);
+        assert_balanced(&still);
+    }
+
+    #[test]
+    fn symbionts_grow_only_with_nitrogen() {
+        let (colony, sp) = one_patch();
+        let fed = env(20.0, 0.1);
+        let mut bare = fed.clone();
+        for f in [Field::Tan, Field::No3, Field::PomN] {
+            bare.conc[f as usize] = 0.0;
+        }
+        bare.drift_c = 0.0;
+        let with = run(&colony, &sp, &fed, NAIVE);
+        let without = run(&colony, &sp, &bare, NAIVE);
+        assert!(with.cells[0].d_sym > 0.0);
+        assert!(without.cells[0].d_sym <= 0.0);
+        assert_eq!(with.fixed_c, without.fixed_c);
+        // the carbon the symbionts could not build with goes to the reserve
+        let stored = |out: &ColonyOut| out.fixed_c - out.cells[0].d_sym;
+        assert!(stored(&without) > stored(&with));
+        assert_balanced(&with);
+        assert_balanced(&without);
+    }
+
+    #[test]
+    fn too_much_light_raises_stress_and_sheds_symbionts() {
+        let (mut colony, sp) = one_patch();
+        let bright = env(400.0, 0.1);
+        let out = run(&colony, &sp, &bright, NAIVE);
+        assert!(out.cells[0].stress > 0.0, "more photons than the symbionts can use");
+        let calm = run(&colony, &sp, &env(5.0, 0.1), NAIVE);
+        assert_eq!(calm.cells[0].stress, 0.0);
+        // above the threshold symbionts are shed, below it they are not
+        colony.cells[0].stress = 0.9;
+        let shedding = run(&colony, &sp, &bright, NAIVE);
+        colony.cells[0].stress = 0.2;
+        let holding = run(&colony, &sp, &bright, NAIVE);
+        assert!(shedding.cells[0].d_sym < 0.0);
+        assert!(shedding.cells[0].d_sym < holding.cells[0].d_sym);
+        assert!(shedding.d_pool[Field::PomC as usize] > holding.d_pool[Field::PomC as usize]);
+        // stress heals in the dark, and heat raises it
+        let healing = run(&colony, &sp, &env(0.0, 0.1), NAIVE);
+        assert!(healing.cells[0].stress < 0.2);
+        let mut hot = env(0.0, 0.1);
+        hot.temp_c = 32.0;
+        colony.cells[0].stress = 0.0;
+        assert!(run(&colony, &sp, &hot, NAIVE).cells[0].stress > 0.0);
+        assert_balanced(&shedding);
+    }
+
+    #[test]
+    fn feeding_takes_particles_and_drifting_cells() {
+        let (colony, sp) = one_patch();
+        let dark = env(0.0, 0.1);
+        let out = run(&colony, &sp, &dark, NAIVE);
+        let b = &sp.body;
+        let e = b.ext_floor + (1.0 - b.ext_floor) * 0.5;
+        let cleared = b.clearance * AREA * e * 0.5 * DT;
+        assert!((out.eaten_c / (cleared * 0.005) - 1.0).abs() < 1e-12);
+        // particles: the assimilated share leaves, the unassimilated rest of the cells arrives
+        let want = -b.assim * cleared * 0.01 + (1.0 - b.assim) * out.eaten_c;
+        assert!((out.d_pool[Field::PomC as usize] - want).abs() < 1e-18);
+        // a mouthful is worth more than nothing
+        let mut empty = dark.clone();
+        for f in [Field::PomC, Field::PomN, Field::PomP] {
+            empty.conc[f as usize] = 0.0;
+        }
+        empty.drift_c = 0.0;
+        assert!(out.d_reserve > run(&colony, &sp, &empty, NAIVE).d_reserve);
+        assert_balanced(&out);
+    }
+
+    #[test]
+    fn outputs_at_zero_stop_feeding_mucus_and_expulsion() {
+        let (mut colony, sp) = one_patch();
+        colony.cells[0].ext = 0.0;
+        let lit = env(20.0, 0.1);
+        let out = run(&colony, &sp, &lit, [0.0; N_OUT]);
+        assert_eq!(out.eaten_c, 0.0);
+        assert_eq!(out.d_pool[Field::DomLC as usize], 0.0);
+        assert_eq!(out.d_pool[Field::PomC as usize], 0.0);
+        assert_eq!(out.cells[0].ext, 0.0);
+        assert!(out.cells[0].d_sym >= 0.0);
+        // and at one they all happen
+        let mut all = [0.0; N_OUT];
+        for o in [COUT_EXTEND, COUT_FEED, COUT_MUCUS, COUT_EXPEL] {
+            all[o] = 1.0;
+        }
+        let out = run(&colony, &sp, &lit, all);
+        assert!(out.eaten_c > 0.0);
+        assert!(out.d_pool[Field::DomLC as usize] > 0.0);
+        assert!(out.cells[0].d_sym < 0.0, "expelled");
+        // the polyps come out slowly: a tenth of the way in a minute
+        assert!((out.cells[0].ext - 0.1).abs() < 1e-6);
+        // and go in fast
+        colony.cells[0].ext = 1.0;
+        assert_eq!(run(&colony, &sp, &lit, [0.0; N_OUT]).cells[0].ext, 0.0);
+    }
+
+    #[test]
+    fn a_colony_never_takes_more_than_its_share_of_its_demand() {
+        let (colony, sp) = one_patch();
+        let lit = env(20.0, 0.1);
+        let p = params();
+        let want = demand(&colony, &sp, std::slice::from_ref(&lit), &[NAIVE], DT, &p);
+        let free = run(&colony, &sp, &lit, NAIVE);
+        // (alkalinity is a signed balance, not a stock: nothing limits it)
+        let stocks = || (0..N_FIELDS).filter(|f| *f != Field::Alk as usize);
+        for f in stocks() {
+            assert!(-free.d_pool[f] <= want.fields[f] * (1.0 + 1e-12) + 1e-300, "field {f}: {}", free.d_pool[f]);
+        }
+        assert!(free.eaten_c <= want.drift_c * (1.0 + 1e-12));
+        let tight = Share { fields: [0.1; N_FIELDS], drift: 0.1 };
+        let out = budget(&colony, &sp, std::slice::from_ref(&lit), &[NAIVE], &tight, DT, &p);
+        for f in stocks() {
+            assert!(-out.d_pool[f] <= 0.1 * want.fields[f] * (1.0 + 1e-12) + 1e-300, "field {f}");
+        }
+        assert!(out.eaten_c <= 0.1 * want.drift_c * (1.0 + 1e-12));
+        assert_balanced(&out);
+        // the shares of a crowd: a quarter of the water for all of them together
+        let total = Demand { fields: [4.0; N_FIELDS], drift_c: 0.0 };
+        let s = Share::of(&total, &[8.0; N_FIELDS], 0.0, 0.25);
+        assert_eq!(s.fields, [0.5; N_FIELDS]);
+        assert_eq!(s.drift, 1.0);
+        assert_eq!(Share::of(&total, &[-1.0; N_FIELDS], 0.0, 0.25).fields, [0.0; N_FIELDS]);
+    }
+
+    #[test]
+    fn a_patch_that_cannot_pay_starves_and_then_the_colony_dies() {
+        let (mut colony, sp) = one_patch();
+        colony.reserve_c = 0.0;
+        let mut dark = env(0.0, 0.1);
+        for f in [Field::PomC, Field::PomN, Field::PomP] {
+            dark.conc[f as usize] = 0.0;
+        }
+        dark.drift_c = 0.0;
+        let out = run(&colony, &sp, &dark, NAIVE);
+        let b = &sp.body;
+        let want = -colony.cells[0].host_c * b.starve_rate * DT / 86400.0;
+        assert!((out.cells[0].d_host / want - 1.0).abs() < 1e-12, "{} vs {want}", out.cells[0].d_host);
+        assert_eq!(out.burnt_c, 0.0);
+        assert!(out.died.is_none());
+        assert_balanced(&out);
+        // with hardly any host tissue left, it dies and gives everything back
+        colony.cells[0].host_c = 0.04 * b.host_c_m2 * AREA;
+        colony.reserve_c = 1e-6;
+        let out = run(&colony, &sp, &dark, NAIVE);
+        assert!(out.died.is_some());
+        assert_eq!(out.cells[0].d_host, -colony.cells[0].host_c);
+        assert_eq!(out.cells[0].d_sym, -colony.cells[0].sym_c);
+        assert!((out.d_reserve + colony.reserve_c).abs() < 1e-20);
+        assert!(out.d_pool[Field::PomC as usize] > 0.0 && out.d_pool[Field::DomLC as usize] > 0.0);
+        assert_balanced(&out);
+    }
+
+    #[test]
+    fn a_full_reserve_rebuilds_thin_tissue() {
+        let (mut colony, sp) = one_patch();
+        colony.cells[0].host_c *= 0.5;
+        colony.reserve_c = 10.0 * colony.cells[0].host_c;
+        let out = run(&colony, &sp, &env(0.0, 0.1), NAIVE);
+        assert!(out.cells[0].d_host > 0.0);
+        // tissue comes with its nitrogen and phosphorus, from the food and the water
+        let n_in =
+            -(out.d_pool[Field::Tan as usize] + out.d_pool[Field::No3 as usize] + out.d_pool[Field::PomN as usize])
+                + out.eaten_c * BIOMASS_N_PER_C;
+        let tissue = out.cells[0].d_host + out.cells[0].d_sym;
+        assert!((n_in / (tissue * BIOMASS_N_PER_C) - 1.0).abs() < 1e-9, "{n_in}");
+        assert_balanced(&out);
+        // a colony with a thin reserve does not build
+        colony.reserve_c = 0.0;
+        assert!(run(&colony, &sp, &env(0.0, 0.1), NAIVE).cells[0].d_host <= 0.0);
+    }
+
+    #[test]
+    fn every_budget_balances() {
+        let species = built_in();
+        let p = params();
+        for i in 0..2000u64 {
+            let r = |k: u64| unit(hash64(77, i, k, 0));
+            let sp = &species[(i % 2) as usize];
+            let (mut colony, _) = one_patch();
+            colony.form = 0;
+            let n = 1 + (i % 3) as usize;
+            colony.cells = (0..n)
+                .map(|j| {
+                    let rr = |k: u64| unit(hash64(78, i, k, j as u64));
+                    let mut c =
+                        cell(j, 0, rr(0) * 2.0 * sp.body.host_c_m2 * AREA, rr(1) * 3.0 * sp.body.sym_c_m2 * AREA);
+                    c.ext = rr(2) as f32;
+                    c.stress = rr(3) as f32;
+                    c
+                })
+                .collect();
+            colony.reserve_c = r(0) * r(0) * 1e-3;
+            let envs: Vec<PatchEnv> = (0..n)
+                .map(|j| {
+                    let rr = |k: u64| unit(hash64(79, i, k, j as u64));
+                    let mut e = env((rr(0) * rr(0) * 400.0) as f32, rr(1) * 0.3);
+                    for f in 0..N_FIELDS {
+                        e.conc[f] *= 2.0 * r(10 + f as u64);
+                    }
+                    e.drift_c = r(40) * 0.02;
+                    e.temp_c = 20.0 + 14.0 * r(41);
+                    // every third cell touches no water
+                    e.area_m2 = if j == 2 { 0.0 } else { AREA * (0.5 + rr(2)) };
+                    e
+                })
+                .collect();
+            let expr: Vec<[f32; N_OUT]> =
+                (0..n).map(|j| std::array::from_fn(|o| unit(hash64(80, i, o as u64, j as u64)) as f32)).collect();
+            let share = Share { fields: std::array::from_fn(|f| r(50 + f as u64)), drift: r(90) };
+            let out = budget(&colony, sp, &envs, &expr, &share, DT, &p);
+            assert_balanced(&out);
+            let want = demand(&colony, sp, &envs, &expr, DT, &p);
+            for f in (0..N_FIELDS).filter(|f| *f != Field::Alk as usize) {
+                assert!(
+                    -out.d_pool[f] <= share.fields[f] * want.fields[f] * (1.0 + 1e-9) + 1e-300,
+                    "case {i}, field {f}"
+                );
+            }
+            assert!(out.cells.iter().zip(&colony.cells).all(|(o, c)| c.host_c + o.d_host >= -1e-18));
+            assert!(out.cells.iter().zip(&colony.cells).all(|(o, c)| c.sym_c + o.d_sym >= -1e-18));
+            assert!(colony.reserve_c + out.d_reserve >= -1e-18, "case {i}: the reserve is overdrawn");
+            assert!(out.d_pool.iter().all(|v| v.is_finite()));
+        }
+    }
+}

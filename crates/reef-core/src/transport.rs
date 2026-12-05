@@ -107,6 +107,13 @@ pub fn diffuse_pores(grid: &Grid, vol: &Volumes, p: &Params, pore: &mut PoreFiel
     diffuse_with(&pore_pairs(grid, vol, p), &vol.pore_water_m3, pore);
 }
 
+/// The thickness of the still layer of water on a surface the current sweeps at `speed_m_s`:
+/// thinner where the current is faster, `bl_max` in still water.
+pub fn boundary_layer_m(speed_m_s: f64, p: &Params) -> f64 {
+    let ph = &p.physics;
+    if speed_m_s > 0.0 { (ph.bl_delta0 * (0.1 / speed_m_s).sqrt()).clamp(ph.bl_min, ph.bl_max) } else { ph.bl_max }
+}
+
 /// The porous slots that exchange with the open water, each with how much it exchanges per
 /// step and per unit of concentration difference.
 ///
@@ -132,11 +139,7 @@ pub fn surface_contacts_open(grid: &Grid, filled: &[bool], flow: &Flow, vol: &Vo
         let mut per_step = if sand { 0.0 } else { front };
         if faces > 0 {
             let exposure = flow.exposure_open(grid, slot, filled);
-            let delta = if exposure > 0.0 {
-                (ph.bl_delta0 * (0.1 / exposure).sqrt()).clamp(ph.bl_min, ph.bl_max)
-            } else {
-                ph.bl_max
-            };
+            let delta = boundary_layer_m(exposure, p);
             // the true surface of rock and sand is rougher, so larger, than the cell faces
             let roughness = if sand { ph.surface_sand } else { ph.surface_rock };
             per_step += ph.d_solute / delta * vol.face_m2 * faces as f64 * roughness * DT_S;

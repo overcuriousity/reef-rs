@@ -638,3 +638,45 @@ They are not simulation parameters; changes to them are listed here all the same
     the solver is not warm-started from the previous flow (the plan's limit for that was 2 s).
   - What this does to results: nothing while no coral exists (the pinned step tests keep
     their constants).
+- 2026-12-05: stage 2 Task 13, new rules, no new value: the coral's body, once a minute, with
+  closed books (`coral/body.rs`; eight new reactions in `reactions.rs`).
+  - A patch is a coral fine cell that touches open water; its tissue area is 3 mm x the
+    colony's depth x `area_factor`. A colony is as deep as it is wide, at least
+    `depth_min_m`, at most its layer. All patches of a colony share one reserve.
+  - Per patch: the polyps move towards the level asked for (out over `extend_s`, in over
+    `retract_s`); light passes the host's pigments, the symbionts absorb it (the brown
+    pigment of the microbes, `light.pigment_peak`); carbon is fixed at the least of the light
+    (`light.quantum_yield`), the symbionts' capacity (`pmax`, less the stressed share) and
+    the oxygen that can leave through the boundary layer (`o2_excess_max`). Unused photons
+    and heat above `temp_max` raise the stress, `repair` lowers it; above `bleach_at`
+    symbionts are shed.
+  - Per colony: symbionts grow on what they fixed beyond their upkeep, as far as nitrogen
+    and phosphorus allow (from digested food first, then ammonia, then nitrate at
+    `microbe.cost_no3`); the rest goes to the reserve. Feeding clears water of particles and
+    drifting microbes (`clearance`, `assim`). Upkeep, extension and feeding are paid by
+    burning the reserve; what cannot be paid costs host tissue at `starve_rate`. Mucus takes
+    `mucus_max x` the asked level of the carbon that reached the reserve. A reserve above
+    `reserve_keep` rebuilds thin host tissue (`cost_tissue_kj`). Below `dead_below` of its
+    full host tissue a colony dies: tissue to particles, reserve to dissolved organic
+    carbon; a stony skeleton stays as dead skeleton, a soft coral's cells become water.
+  - All colonies together take at most `coral.uptake_share` of any field of the open water
+    and of the drifting microbes per coral step.
+  - A frag: a stony disc of `branch_radius_cells` (13 fine cells) or one stalk 3 by 4 fine
+    cells, on rock or sand; its tissue, a reserve of `reserve_start` and its skeleton come
+    in through the ledger as imported.
+  - Until Task 15 every patch asks for the naive levels (extend 0.5, feed 0.5, mucus 0.1,
+    pulse 0.5, the rest 0).
+  - Unit text corrected: `ros_k` is used as stress per day while every absorbed photon goes
+    unused (its unit read "-").
+  - Measured once: 2.7 microseconds per patch and coral step (1,391 patches, 180 colonies).
+  - Scale check by hand, no value changed (`long_scale_check_of_production_against_upkeep`):
+    under the lamp at full power (PAR 295 to 299 at any depth of the clean tank) a directly
+    lit patch fixes 1.95 and burns 1.69 micromol C per m2 of tissue per second. The lamp is
+    at full power 7 of 24 hours and ramps for 2, so over a day a lit patch fixes roughly 0.7
+    and burns 1.69 on average: about 40% of its upkeep. Patches lit from the side get 30% of
+    that light. Feeding adds about 0.02 at 0.01 mol particle carbon per m3. With the frozen
+    values a frag therefore lives off its reserve (about 4 days of upkeep) and then starves
+    at 2% of its tissue a day. This is not corrected here: which of the assumptions is off
+    (light per tissue area through `area_factor`, the symbionts' absorption, `maint_host`,
+    `sym_c_m2`, `pmax`) is a calibration against measured coral production and respiration,
+    which no opened source supports yet. Open for the owner.
