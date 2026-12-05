@@ -22,12 +22,9 @@ pub(crate) mod test_world {
             return w.clone();
         }
         // made outside the lock, so that tests asking for other tanks need not wait
-        let w = World::create(
-            WorldConfig { length_cells: 150, depth_m: 0.3, seed },
-            Params::default_params(),
-            start_unix_s,
-        )
-        .unwrap();
+        let w =
+            World::create(WorldConfig { length_cells: 75, depth_m: 0.3, seed }, Params::default_params(), start_unix_s)
+                .unwrap();
         made.lock().unwrap().entry((seed, start_unix_s)).or_insert(w).clone()
     }
 }

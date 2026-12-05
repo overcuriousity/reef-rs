@@ -464,9 +464,9 @@ mod tests {
     fn hidden_rock_surfaces_are_settled_from_the_water() {
         let fx = fixture();
         let (g, p) = (&fx.grid, &fx.p);
-        // σ·cell_m3/face_m2 = σ·CELL_M = 150 · 0.003 = 0.45 faces, whatever the depth
+        // σ·cell_m3/face_m2 = σ·CELL_M = 150 · 0.006 = 0.9 faces, whatever the depth
         let front = p.physics.rock_sigma * fx.vol.cell_m3 / fx.vol.face_m2;
-        assert!((front - 150.0 * CELL_M).abs() < 1e-12 && (front - 0.45).abs() < 1e-12, "{front}");
+        assert!((front - 150.0 * CELL_M).abs() < 1e-12 && (front - 0.9).abs() < 1e-12, "{front}");
         let listed = surface_slots(g, &fx.vol, p);
         for &(slot, weight) in &listed {
             assert!(!g.is_inside(slot));

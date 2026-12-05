@@ -258,6 +258,12 @@ pub fn seed_registry(n_slots: usize, pool_m3: f64, p: &Params) -> Registry {
 /// rock.
 pub fn place_live_rock(reg: &mut Registry, pore: &mut PoreFields, grid: &Grid, vol: &Volumes, p: &Params) {
     let lr = &p.live_rock;
+    // `live_rock.depth` counts fine cells of 3 mm (3 = 9 mm). In environment cells that is 1.5:
+    // the first layer is live rock in full, the second holds half the films and half the dead
+    // material, so the tank starts with the amounts it had on 3 mm cells. `share_of` gives a
+    // layer's share.
+    let depth_cells = lr.depth as f64 * crate::config::FINE_M / crate::config::CELL_M;
+    let share_of = |layer: usize| (depth_cells - (layer as f64 - 1.0)).clamp(0.0, 1.0);
     // steps from open water, through rock only
     let mut depth = vec![usize::MAX; grid.n_porous()];
     let mut queue = std::collections::VecDeque::new();
@@ -272,7 +278,7 @@ pub fn place_live_rock(reg: &mut Registry, pore: &mut PoreFields, grid: &Grid, v
         }
     }
     while let Some(slot) = queue.pop_front() {
-        if depth[slot] >= lr.depth {
+        if share_of(depth[slot] + 1) <= 0.0 {
             continue;
         }
         let (x, y) = grid.slot_xy(slot);
@@ -287,15 +293,16 @@ pub fn place_live_rock(reg: &mut Registry, pore: &mut PoreFields, grid: &Grid, v
         }
     }
     // the live rock cells: (surface, inside), in slot order
-    let live: Vec<(usize, usize)> = grid
+    let live: Vec<(usize, usize, f64)> = grid
         .inside_pairs()
         .iter()
         .map(|&(s, i)| (s as usize, i as usize))
         .filter(|&(s, _)| depth[s] != usize::MAX)
+        .map(|(s, i)| (s, i, share_of(depth[s])))
         .collect();
     // the dead material live rock brings along, all of the cell's inside
-    for &(surface, inside) in &live {
-        let dead = lr.dead_c * vol.crowd_m3[surface];
+    for &(surface, inside, share) in &live {
+        let dead = lr.dead_c * vol.crowd_m3[surface] * share;
         pore.f[Field::PomC as usize][inside] += dead;
         pore.f[Field::PomN as usize][inside] += dead * BIOMASS_N_PER_C;
         pore.f[Field::PomP as usize][inside] += dead * BIOMASS_P_PER_C;
@@ -304,9 +311,9 @@ pub fn place_live_rock(reg: &mut Registry, pore: &mut PoreFields, grid: &Grid, v
         if *density <= 0.0 {
             continue;
         }
-        for &(surface, inside) in &live {
+        for &(surface, inside, share) in &live {
             for slot in [surface, inside] {
-                strain.pore_c[slot] = density * vol.pore_water_m3[slot];
+                strain.pore_c[slot] = density * vol.pore_water_m3[slot] * share;
                 strain.active[slot / BLOCK] = true;
             }
         }
@@ -368,7 +375,7 @@ mod tests {
 
     #[test]
     fn live_rock_carries_every_seed_near_its_surface_only() {
-        let cfg = crate::config::WorldConfig { length_cells: 150, depth_m: 0.3, seed: 11 };
+        let cfg = crate::config::WorldConfig { length_cells: 75, depth_m: 0.3, seed: 11 };
         let g = crate::layout::generate_layout(&cfg);
         let p = Params::default_params();
         let vol = Volumes::new(&cfg, &g, &p, 1.0);
@@ -397,7 +404,7 @@ mod tests {
 
     /// A small tank with live rock placed: grid, volumes, parameters, registry and pores.
     fn live_rock_tank() -> (Grid, Volumes, Params, Registry, PoreFields) {
-        let cfg = crate::config::WorldConfig { length_cells: 150, depth_m: 0.3, seed: 11 };
+        let cfg = crate::config::WorldConfig { length_cells: 75, depth_m: 0.3, seed: 11 };
         let g = crate::layout::generate_layout(&cfg);
         let p = Params::default_params();
         let vol = Volumes::new(&cfg, &g, &p, 1.0);
@@ -416,7 +423,9 @@ mod tests {
             let (surface, inside) = (surface as usize, inside as usize);
             assert_eq!(pom(Field::PomC, surface), 0.0, "rock surfaces start without dead material");
             let has_film = r.strains[0].pore_c[surface] > 0.0;
-            let want = if has_film { p.live_rock.dead_c * p.physics.porosity_rock * vol.cell_m3 } else { 0.0 };
+            // the cell at the water in full, the cell behind it at half (9 mm of live rock)
+            let share = if g.water_faces(surface) > 0 { 1.0 } else { 0.5 };
+            let want = if has_film { p.live_rock.dead_c * p.physics.porosity_rock * vol.cell_m3 * share } else { 0.0 };
             assert!((pom(Field::PomC, inside) - want).abs() <= 1e-15 * want, "inside {inside}");
             assert!((pom(Field::PomN, inside) - want * BIOMASS_N_PER_C).abs() <= 1e-15 * want);
             assert!((pom(Field::PomP, inside) - want * BIOMASS_P_PER_C).abs() <= 1e-15 * want);
@@ -443,8 +452,10 @@ mod tests {
                 }
                 if on_surface > 0.0 {
                     selected += 1;
-                    assert!((on_surface - density * vol.pore_water_m3[surface]).abs() <= 1e-15 * on_surface);
-                    let want = density * vol.pore_water_m3[inside];
+                    let share = if g.water_faces(surface) > 0 { 1.0 } else { 0.5 };
+                    let want = density * vol.pore_water_m3[surface] * share;
+                    assert!((on_surface - want).abs() <= 1e-15 * on_surface);
+                    let want = density * vol.pore_water_m3[inside] * share;
                     assert!((s.pore_c[inside] - want).abs() <= 1e-15 * want, "inside {inside}");
                     assert!(s.active[surface / BLOCK] && s.active[inside / BLOCK]);
                 } else {
@@ -452,9 +463,12 @@ mod tests {
                 }
             }
             assert!(selected > 0 && selected < g.n_inside(), "{selected} of {} rock cells", g.n_inside());
-            // per selected rock cell, the same carbon as one film over its whole pore water
-            let (surface, inside) =
-                g.inside_pairs().into_iter().find(|&(su, _)| s.pore_c[su as usize] > 0.0).expect("a selected cell");
+            // per rock cell at the water, the same carbon as one film over its whole pore water
+            let (surface, inside) = g
+                .inside_pairs()
+                .into_iter()
+                .find(|&(su, _)| g.water_faces(su as usize) > 0)
+                .expect("a rock cell at the water");
             let cell = s.pore_c[surface as usize] + s.pore_c[inside as usize];
             let want = density * p.physics.porosity_rock * vol.cell_m3;
             assert!((cell - want).abs() <= 1e-14 * want, "{cell} vs {want}");
@@ -462,8 +476,34 @@ mod tests {
     }
 
     #[test]
+    fn live_rock_starts_with_the_same_amounts_per_rock_face() {
+        // Films reach 9 mm into the rock: on 6 mm cells the cell at the water is live in full
+        // and the cell behind it at half, which is the 9 mm that three cells of 3 mm held.
+        let (g, vol, p, r, _) = live_rock_tank();
+        let (s, density) = (&r.strains[2], p.live_rock.c[2]);
+        let full = density * p.physics.porosity_rock * vol.cell_m3;
+        let (mut at_water, mut behind) = (0, 0);
+        for (surface, inside) in g.inside_pairs() {
+            let cell = s.pore_c[surface as usize] + s.pore_c[inside as usize];
+            if g.water_faces(surface as usize) > 0 {
+                at_water += 1;
+                assert!((cell - full).abs() <= 1e-14 * full);
+            } else if cell > 0.0 {
+                behind += 1;
+                assert!((cell - 0.5 * full).abs() <= 1e-14 * full);
+                let (x, y) = g.slot_xy(surface as usize);
+                let beside_live = g.neighbours(x, y).into_iter().any(|(nx, ny)| {
+                    g.slot(nx, ny).is_some_and(|n| g.kind(nx, ny) == CellKind::Rock && g.water_faces(n) > 0)
+                });
+                assert!(beside_live, "a half cell lies directly behind a cell at the water");
+            }
+        }
+        assert!(at_water > 0 && behind > 0, "{at_water} at the water, {behind} behind");
+    }
+
+    #[test]
     fn dry_rock_when_the_densities_are_zero() {
-        let cfg = crate::config::WorldConfig { length_cells: 150, depth_m: 0.3, seed: 11 };
+        let cfg = crate::config::WorldConfig { length_cells: 75, depth_m: 0.3, seed: 11 };
         let g = crate::layout::generate_layout(&cfg);
         let mut p = Params::default_params();
         p.live_rock.c = [0.0; 8];

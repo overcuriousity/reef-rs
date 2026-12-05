@@ -32,7 +32,8 @@ pub fn default_pumps(grid: &Grid) -> Vec<Pump> {
     while y > 0 && grid.kind(1, y) != CellKind::Water {
         y -= 1;
     }
-    vec![Pump { x: 1, y, strength: 1.0 }, Pump { x: grid.w - 2, y: 2.min(grid.h - 1), strength: -1.0 }]
+    // The overflow sits in row 1: its centre is 9 mm below the surface.
+    vec![Pump { x: 1, y, strength: 1.0 }, Pump { x: grid.w - 2, y: 1.min(grid.h - 1), strength: -1.0 }]
 }
 
 const MAX_SWEEPS: usize = 20_000;
@@ -120,7 +121,9 @@ fn through_flow(grid: &Grid, water: &[bool], pumps: &[Pump]) -> Vec<(f64, f64)> 
 
 /// A passage must be wider than twice this many cells for the wavemaker to drive the water
 /// behind it.
-const REACH_CELLS: u32 = 3;
+/// With cells of 3 mm this was 3 (9 mm; a passage had to be 21 mm wide). 1.5 cells cannot be
+/// had: 1 asks for a passage of 3 cells = 18 mm, 2 would ask for 5 cells = 30 mm.
+const REACH_CELLS: u32 = 1;
 
 /// The water the wavemaker drives directly: cells at least `REACH_CELLS` away from anything
 /// solid or the glass, as far as they connect to each other from the largest such body.
@@ -257,13 +260,13 @@ mod tests {
 
     #[test]
     fn water_moves_along_most_rock_and_sand() {
-        water_moves_along_most_rock_and_sand_of(150, 11);
+        water_moves_along_most_rock_and_sand_of(75, 11);
     }
 
     #[test]
     #[ignore = "long: the roll sweeps most surfaces of the reference tank too (its flow field takes a quarter of a minute)"]
     fn long_water_moves_along_most_rock_and_sand_of_the_reference_tank() {
-        water_moves_along_most_rock_and_sand_of(432, 7);
+        water_moves_along_most_rock_and_sand_of(216, 7);
     }
 
     #[test]
@@ -289,7 +292,9 @@ mod tests {
         let f = compute_flow(&g, &default_pumps(&g), 0.01, 0.10);
         let inside = g.slot(30, 30).unwrap(); // cup floor, facing the pocket
         let outside = g.slot(30, 37).unwrap(); // sand below the cup, facing open water
-        assert!(f.exposure(&g, inside) < 0.2 * f.exposure(&g, outside));
+        // The pocket is 5 cells (30 mm) wide: with a reach of 1 cell the wavemaker drives part
+        // of it, so its floor is sheltered by about half, where 3 mm cells gave a fifth.
+        assert!(f.exposure(&g, inside) < 0.5 * f.exposure(&g, outside));
         let buried = g.slot(30, 39).unwrap();
         assert_eq!(f.exposure(&g, buried), 0.0);
         // a rock inside has no face, so no current reaches it

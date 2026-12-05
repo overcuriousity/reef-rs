@@ -12,10 +12,20 @@ use serde_json::{Value, json};
 /// What a viewer can ask about.
 #[derive(Clone, Debug)]
 pub enum Question {
-    Cell { x: usize, y: usize },
-    Strain { id: u32 },
+    Cell {
+        x: usize,
+        y: usize,
+    },
+    Strain {
+        id: u32,
+    },
     /// A rectangle of cells for the lens: `w` and `h` from 1 to `MAX_REGION`.
-    Region { x: usize, y: usize, w: usize, h: usize },
+    Region {
+        x: usize,
+        y: usize,
+        w: usize,
+        h: usize,
+    },
     /// The equipment's settings.
     Equipment,
 }
@@ -440,9 +450,8 @@ mod tests {
             let s = w.reg.strains.iter().find(|s| s.id == id).unwrap();
             let x = w.pool_inputs(s);
             let out = s.net.eval(&x);
-            let got = |k: &str| -> Vec<f32> {
-                v[k].as_array().unwrap().iter().map(|n| n.as_f64().unwrap() as f32).collect()
-            };
+            let got =
+                |k: &str| -> Vec<f32> { v[k].as_array().unwrap().iter().map(|n| n.as_f64().unwrap() as f32).collect() };
             assert_eq!(got("inputs"), x.to_vec());
             assert_eq!(got("outputs"), out.to_vec());
         }
@@ -586,7 +595,8 @@ mod tests {
             let _ = answer(&a, &Question::Cell { x: rx, y: ry }, false);
             let _ = answer(&a, &Question::Cell { x: i * 3, y: i }, false);
             let _ = answer(&a, &Question::Strain { id: (i % 8) as u32 }, false);
-            let _ = answer(&a, &Question::Region { x: rx.saturating_sub(i), y: ry.saturating_sub(i), w: 48, h: 48 }, false);
+            let _ =
+                answer(&a, &Question::Region { x: rx.saturating_sub(i), y: ry.saturating_sub(i), w: 48, h: 48 }, false);
             let _ = answer(&a, &Question::Equipment, false);
         }
         assert_eq!(a.to_bytes(), b.to_bytes());
@@ -616,12 +626,10 @@ mod tests {
         let (ex, ey) = edge_cell(&w, 4);
         let (x0, y0) = (ex - 3, ey - 3);
         let v = answer(&w, &region(x0, y0, 7, 7), false).unwrap();
-        assert_eq!((v["x"].as_u64(), v["y"].as_u64(), v["w"].as_u64(), v["h"].as_u64()), (
-            Some(x0 as u64),
-            Some(y0 as u64),
-            Some(7),
-            Some(7)
-        ));
+        assert_eq!(
+            (v["x"].as_u64(), v["y"].as_u64(), v["w"].as_u64(), v["h"].as_u64()),
+            (Some(x0 as u64), Some(y0 as u64), Some(7), Some(7))
+        );
         let cells = v["cells"].as_array().unwrap();
         assert_eq!(cells.len(), 49);
         let (mut water, mut porous) = (0, 0);
@@ -641,12 +649,8 @@ mod tests {
                 .iter()
                 .map(|s| (s["id"].as_u64().unwrap(), s["mol_c"].as_f64().unwrap()))
                 .collect();
-            let list: Vec<(u64, f64)> = c
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|p| (p[0].as_u64().unwrap(), p[1].as_f64().unwrap()))
-                .collect();
+            let list: Vec<(u64, f64)> =
+                c.as_array().unwrap().iter().map(|p| (p[0].as_u64().unwrap(), p[1].as_f64().unwrap())).collect();
             assert_eq!(list.len(), whole.len().min(3), "({x}, {y})");
             assert_eq!(list, whole[..list.len()], "({x}, {y})");
             assert!(list.windows(2).all(|p| p[0].1 >= p[1].1));
@@ -699,7 +703,10 @@ mod tests {
     fn an_oversized_region_is_a_bad_request() {
         let w = world(7);
         for (rw, rh) in [(49, 4), (4, 49), (0, 4), (4, 0), (usize::MAX, 1)] {
-            assert!(matches!(answer(&w, &region(0, 0, rw, rh), false), Err(InspectError::BadRequest(_))), "{rw} x {rh}");
+            assert!(
+                matches!(answer(&w, &region(0, 0, rw, rh), false), Err(InspectError::BadRequest(_))),
+                "{rw} x {rh}"
+            );
             // the size is judged before the place
             assert!(
                 matches!(answer(&w, &region(usize::MAX, 0, rw, rh), false), Err(InspectError::BadRequest(_))),

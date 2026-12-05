@@ -26,7 +26,7 @@ enum Cmd {
         /// Seeds, separated by commas
         #[arg(long, value_delimiter = ',', required = true)]
         seeds: Vec<u64>,
-        #[arg(long, default_value_t = 432)]
+        #[arg(long, default_value_t = 216)]
         length_cells: usize,
         /// Directory for the pictures
         #[arg(long)]
@@ -36,8 +36,8 @@ enum Cmd {
     New {
         #[arg(long)]
         seed: u64,
-        /// Length in cells of 3 mm (150 to 834)
-        #[arg(long, default_value_t = 432)]
+        /// Length in cells of 6 mm (75 to 417)
+        #[arg(long, default_value_t = 216)]
         length_cells: usize,
         /// Front-to-back depth in metres (0.30 to 0.70)
         #[arg(long, default_value_t = 0.65)]
@@ -497,7 +497,7 @@ mod tests {
         let cfg = WorldConfig { length_cells, depth_m, seed };
         cfg.validate().unwrap();
         // as `reef info` prints it
-        assert_eq!((cfg.length_cells, HEIGHT_CELLS), (432, 180));
+        assert_eq!((cfg.length_cells, HEIGHT_CELLS), (216, 90));
         assert_eq!(format!("{:.1} L", cfg.gross_litres()), "454.9 L");
     }
 }

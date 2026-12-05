@@ -380,7 +380,7 @@ mod tests {
     use reef_core::{Params, WorldConfig};
 
     fn small_world() -> World {
-        let cfg = WorldConfig { length_cells: 150, depth_m: 0.3, seed: 7 };
+        let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed: 7 };
         World::create(cfg, Params::default_params(), 0).unwrap()
     }
 
@@ -611,14 +611,14 @@ mod tests {
         assert!(text.contains("no strains"), "{text}");
     }
 
-    /// A tank in which every sand place has slots: a solid block of rock 30 cells deep on a sand
-    /// bed three cells thick.
+    /// A tank in which every sand place has slots: a solid block of rock on a sand bed three
+    /// cells thick.
     fn deep_world() -> World {
         let mut world = small_world();
         let (w, h) = (world.grid.w, world.grid.h);
         let mut kinds = vec![CellKind::Water; w * h];
         for y in 10..h {
-            for x in 20..80 {
+            for x in 10..40 {
                 kinds[y * w + x] = if y >= h - 3 { CellKind::Sand } else { CellKind::Rock };
             }
         }

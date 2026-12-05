@@ -26,7 +26,7 @@ const WAIT: Duration = Duration::from_secs(20);
 fn small_world() -> World {
     static MADE: std::sync::OnceLock<World> = std::sync::OnceLock::new();
     MADE.get_or_init(|| {
-        World::create(WorldConfig { length_cells: 150, depth_m: 0.3, seed: 7 }, Params::default_params(), 0).unwrap()
+        World::create(WorldConfig { length_cells: 75, depth_m: 0.3, seed: 7 }, Params::default_params(), 0).unwrap()
     })
     .clone()
 }
@@ -1375,8 +1375,8 @@ fn two_cores_three_hundred_viewers() {
         .to_string();
     let listening_after = spawned.elapsed();
 
-    let result = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap().block_on(
-        async {
+    let result =
+        tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap().block_on(async {
             let url = format!("ws://{addr}/stream");
             let settled = std::sync::Arc::new(std::sync::OnceLock::<Instant>::new());
             let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
@@ -1456,8 +1456,7 @@ fn two_cores_three_hundred_viewers() {
                 seen.push(t.await.expect("a viewer task does not panic"));
             }
             (seen, first_step, last_step, startup, rss_peak_kb, probe_gap, probe_dropped, tank)
-        },
-    );
+        });
     let (seen, first_step, last_step, startup, rss_peak_kb, probe_gap, probe_dropped, tank) = result;
     let hwm_kb = proc_kb(pid, "VmHWM");
 

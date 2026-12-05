@@ -1103,6 +1103,7 @@ mod tests {
     /// Re-pinned in Task 8 of plan 5 because the films inside the rock now run their metabolism
     /// once a minute in one step of a minute (`INSIDE_EVERY`), not every ten seconds; the file
     /// has the same length, as the saved world's shape is unchanged.
+    /// Re-pinned in stage 2 Task 2: the environment is on 6 mm cells.
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -1110,7 +1111,7 @@ mod tests {
             w.step();
         }
         let bytes = w.to_bytes();
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (4_783_895, 3_590_415_224));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_202_254, 2_004_555_841));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -1132,6 +1133,7 @@ mod tests {
     /// Re-pinned in Task 8 of plan 5 because the films inside the rock now run their metabolism
     /// once a minute in one step of a minute (`INSIDE_EVERY`), not every ten seconds; the file
     /// has the same length, as the saved world's shape is unchanged.
+    /// Re-pinned in stage 2 Task 2: the environment is on 6 mm cells.
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -1144,7 +1146,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = w.to_bytes();
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (4_783_916, 807_349_830));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_202_280, 545_028_292));
     }
 
     /// The small world by day, fed, after 30 steps: made once per test run, handed out as clones.
@@ -1506,7 +1508,7 @@ mod tests {
     }
 
     fn small(seed: u64) -> WorldConfig {
-        WorldConfig { length_cells: 150, depth_m: 0.3, seed }
+        WorldConfig { length_cells: 75, depth_m: 0.3, seed }
     }
 
     /// The small world of `seed`, new (a clone of the one made for this test run).
@@ -1697,7 +1699,7 @@ mod tests {
             w.step();
         }
         w.check_finite().unwrap();
-        let cfg = WorldConfig { length_cells: 150, depth_m: 0.60, seed: u64::MAX };
+        let cfg = WorldConfig { length_cells: 75, depth_m: 0.60, seed: u64::MAX };
         let mut w = World::create(cfg, Params::default_params(), 0).unwrap();
         for _ in 0..10 {
             w.step();

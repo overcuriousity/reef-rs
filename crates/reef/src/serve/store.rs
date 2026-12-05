@@ -88,8 +88,7 @@ impl Store {
     /// Opens the data directory, creating it with its `copies/` and `log/` folders.
     pub fn open(dir: &Path, keep_copies: usize) -> Result<Store, String> {
         for sub in [dir.to_path_buf(), dir.join("copies"), dir.join("log")] {
-            std::fs::create_dir_all(&sub)
-                .map_err(|e| format!("cannot create {}: {e}", sub.display()))?;
+            std::fs::create_dir_all(&sub).map_err(|e| format!("cannot create {}: {e}", sub.display()))?;
         }
         Ok(Store { dir: dir.to_path_buf(), keep_copies, live_saves: Arc::default() })
     }

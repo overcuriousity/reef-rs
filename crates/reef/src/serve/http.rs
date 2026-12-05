@@ -32,9 +32,9 @@ use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::{Body, Bytes};
+use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
-use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, Request as HttpRequest, State};
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
@@ -525,7 +525,14 @@ async fn command(State(app): State<AppState>, body: Bytes) -> Response {
         Ok(cmd) => cmd,
         Err(r) => return r,
     };
-    ask(&app, Request::Command(cmd), StatusCode::OK, StatusCode::INTERNAL_SERVER_ERROR, StatusCode::UNPROCESSABLE_ENTITY).await
+    ask(
+        &app,
+        Request::Command(cmd),
+        StatusCode::OK,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await
 }
 
 #[derive(Deserialize)]
@@ -544,7 +551,14 @@ async fn fast_forward(State(app): State<AppState>, body: Bytes) -> Response {
         let why = format!("days must be between 1 and {MAX_FAST_FORWARD_DAYS}");
         return error(StatusCode::UNPROCESSABLE_ENTITY, &why);
     };
-    ask(&app, Request::FastForward { days }, StatusCode::ACCEPTED, StatusCode::INTERNAL_SERVER_ERROR, StatusCode::UNPROCESSABLE_ENTITY).await
+    ask(
+        &app,
+        Request::FastForward { days },
+        StatusCode::ACCEPTED,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await
 }
 
 #[derive(Deserialize)]
@@ -561,7 +575,14 @@ async fn rollback(State(app): State<AppState>, body: Bytes) -> Response {
     };
     // The simulation reports a copy it cannot load as `Failed`; to the key holder that is a
     // reason not to roll back, not a fault of the server.
-    ask(&app, Request::Rollback { day }, StatusCode::OK, StatusCode::UNPROCESSABLE_ENTITY, StatusCode::UNPROCESSABLE_ENTITY).await
+    ask(
+        &app,
+        Request::Rollback { day },
+        StatusCode::OK,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await
 }
 
 /// `GET /api/copies`: `[{"day": n, "bytes": n}]`, oldest first, read off the runtime's threads.
@@ -1061,7 +1082,8 @@ mod tests {
                 "{e:?}"
             );
         }
-        let failed = reply_error(&ReplyError::Failed(m()), StatusCode::UNPROCESSABLE_ENTITY, StatusCode::UNPROCESSABLE_ENTITY);
+        let failed =
+            reply_error(&ReplyError::Failed(m()), StatusCode::UNPROCESSABLE_ENTITY, StatusCode::UNPROCESSABLE_ENTITY);
         // on the question routes a meaningless question is 400
         let bad = reply_error(&ReplyError::BadRequest(m()), StatusCode::INTERNAL_SERVER_ERROR, StatusCode::BAD_REQUEST);
         assert_eq!(bad.status(), StatusCode::BAD_REQUEST);

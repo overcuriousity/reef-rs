@@ -530,8 +530,8 @@ mod tests {
     fn hello_describes_the_tank() {
         let w = world();
         let h = hello(&w, 20);
-        assert_eq!((h.width, h.height), (150, 180));
-        assert_eq!(h.kinds.len(), 27000);
+        assert_eq!((h.width, h.height), (75, 90));
+        assert_eq!(h.kinds.len(), 6750);
         assert_eq!(h.kinds, w.grid.kinds_bytes());
         assert_eq!(h.band_centres_nm[0], 390.0);
         assert_eq!(h.lamp_channels, vec!["violet", "royal blue", "blue", "white"]);

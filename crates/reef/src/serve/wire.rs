@@ -432,10 +432,10 @@ mod tests {
         let v: Value = serde_json::from_str(&encode_hello(&h)).unwrap();
         assert_eq!(v["t"], "hello");
         assert_eq!(v["protocol"], PROTOCOL);
-        assert_eq!(v["width"], 150);
-        assert_eq!(v["height"], 180);
-        assert_eq!(v["kinds"].as_array().unwrap().len(), 27000);
-        assert_eq!(v["cfg"]["length_cells"], 150);
+        assert_eq!(v["width"], 75);
+        assert_eq!(v["height"], 90);
+        assert_eq!(v["kinds"].as_array().unwrap().len(), 6750);
+        assert_eq!(v["cfg"]["length_cells"], 75);
         assert_eq!(v["lamp_channels"][3], "white");
         assert_eq!(v["band_centres_nm"][15], 690.0);
         assert_eq!(v["max_viewers"], 20);

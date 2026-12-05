@@ -288,6 +288,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "a saved 3 mm tank is refused until file format 4 merges it onto 6 mm cells (stage 2 Task 3)"]
     fn the_saved_reference_tank_still_loads() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../worlds/reference-seed7-run-in-day22.reef");
         let (mut w, from) = load_any(&path).unwrap();

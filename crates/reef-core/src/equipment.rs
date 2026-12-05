@@ -423,7 +423,7 @@ mod tests {
 
     fn rig() -> Rig {
         let fx = fixture();
-        let cfg = WorldConfig { length_cells: 150, depth_m: 0.3, seed: 1 };
+        let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed: 1 };
         let equip = Equipment::sized_for(&cfg, &fx.grid, &fx.p);
         let pool = initial_pool(&fx.vol, &fx.p);
         let reg = seed_registry(fx.grid.n_porous(), fx.vol.pool_m3, &fx.p);
@@ -524,7 +524,7 @@ mod tests {
 
     #[test]
     fn feed_limit_scales_with_the_tank() {
-        let small = WorldConfig { length_cells: 150, depth_m: 0.3, seed: 1 }; // 72.9 litres
+        let small = WorldConfig { length_cells: 75, depth_m: 0.3, seed: 1 }; // 45 cm long, 72.9 litres
         assert!(validate(&Command::Feed { grams: 3.6 }, &small, 4).is_ok());
         assert_eq!(
             validate(&Command::Feed { grams: 3.7 }, &small, 4),
@@ -707,9 +707,9 @@ mod tests {
             let grid = generate_layout(&cfg);
             (Equipment::sized_for(&cfg, &grid, &p), cfg)
         };
-        let (reference, cfg) = at(432);
-        let (large, _) = at(834);
-        let ratio = 834.0 / 432.0;
+        let (reference, cfg) = at(216);
+        let (large, _) = at(417);
+        let ratio = 417.0 / 216.0;
         assert!((large.heater.watts / reference.heater.watts - ratio).abs() < 1e-9);
         assert!((large.feeder.grams / reference.feeder.grams - ratio).abs() < 1e-9);
         assert!((reference.heater.watts - cfg.gross_litres()).abs() < 1e-9, "one watt per litre");

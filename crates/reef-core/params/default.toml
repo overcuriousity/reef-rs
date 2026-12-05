@@ -124,7 +124,7 @@ ki_o2 = { value = 0.0, unit = "mol/m3", source = "unused" }
 
 # Live rock: what the rock carries on day 0. Set every density to 0 for dry rock.
 [live_rock]
-depth = { value = 3, unit = "cells from open water", source = "assumption" }
+depth = { value = 3, unit = "fine cells of 3 mm from open water (9 mm = 1.5 environment cells: the second cell at half density)", source = "assumption" }
 # ammonia oxidisers, nitrite oxidisers, consumers, nitrate breathers, diatoms, cyanobacteria,
 # grazers, green algae
 c = { value = [0.1, 0.05, 2.0, 2.0, 0.2, 0.1, 0.1, 0.1], unit = "mol C per m3 pore water", source = "assumption: shipped rock carries weakened films" }
@@ -142,7 +142,7 @@ sand_po4 = { value = 0.02, unit = "mol/m3 pore water", source = "assumption, as 
 
 [light]
 scatter = { value = 0.30, unit = "-", source = "assumption" }
-scatter_reach = { value = 10.0, unit = "cells", source = "assumption" }
+scatter_reach = { value = 5.0, unit = "cells of 6 mm (30 mm, as 10 cells of 3 mm before stage 2)", source = "assumption" }
 pigment_peak = { value = 5.0, unit = "m2 per mol C", source = "assumption" }
 cdom_a440 = { value = 0.5, unit = "1/m per mol C/m3 refractory", source = "assumption" }
 cdom_slope = { value = 0.014, unit = "1/nm", source = "Bricaud, Morel & Prieur 1981, Limnol. Oceanogr. 26:43 (value recalled, unverified)" }

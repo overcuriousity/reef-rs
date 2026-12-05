@@ -6,8 +6,8 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -94,8 +94,12 @@ impl WallClock for TestClock {
 pub enum Request {
     Command(Command),
     /// Whole tank days, 1 to 3650.
-    FastForward { days: u32 },
-    Rollback { day: u64 },
+    FastForward {
+        days: u32,
+    },
+    Rollback {
+        day: u64,
+    },
     Inspect(Question),
     Shutdown,
 }
@@ -116,10 +120,9 @@ impl std::fmt::Display for ReplyError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ReplyError::Busy => write!(f, "busy"),
-            ReplyError::NotFound(m)
-            | ReplyError::BadRequest(m)
-            | ReplyError::Conflict(m)
-            | ReplyError::Failed(m) => write!(f, "{m}"),
+            ReplyError::NotFound(m) | ReplyError::BadRequest(m) | ReplyError::Conflict(m) | ReplyError::Failed(m) => {
+                write!(f, "{m}")
+            }
         }
     }
 }
@@ -1084,12 +1087,17 @@ mod tests {
 
     /// Every row of the measurement log.
     fn log_rows(store: &Store) -> Vec<Value> {
-        let mut files: Vec<PathBuf> =
-            std::fs::read_dir(store.log_dir()).unwrap().flatten().map(|e| e.path()).collect();
+        let mut files: Vec<PathBuf> = std::fs::read_dir(store.log_dir()).unwrap().flatten().map(|e| e.path()).collect();
         files.sort();
         files
             .iter()
-            .flat_map(|p| std::fs::read_to_string(p).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect::<Vec<Value>>())
+            .flat_map(|p| {
+                std::fs::read_to_string(p)
+                    .unwrap()
+                    .lines()
+                    .map(|l| serde_json::from_str(l).unwrap())
+                    .collect::<Vec<Value>>()
+            })
             .collect()
     }
 
@@ -1341,7 +1349,10 @@ mod tests {
         let setting = Command::SetWaterChanger { every_days: 3.0, fraction: 0.05 };
         assert!(ask(&h, Request::Command(setting)).is_ok());
         assert!(ask(&h, Request::FastForward { days: 3 }).is_ok());
-        wait_for(&h, 600, |f| matches!(f.mode, Mode::FastForward { done, .. } if u64::from(done) > STEPS_PER_DAY) || f.mode == Mode::Live && f.step > 0);
+        wait_for(&h, 600, |f| {
+            matches!(f.mode, Mode::FastForward { done, .. } if u64::from(done) > STEPS_PER_DAY)
+                || f.mode == Mode::Live && f.step > 0
+        });
         // the live file as a restart after a kill would read it now: at least the first whole
         // day, with the key holder's settings and the clock back by the days kept
         let (mid, _) = store.load_live().unwrap();
@@ -1489,8 +1500,17 @@ mod tests {
         let (frames_tx, _frames) = watch::channel(first.clone());
         let (_requests, queue) = mpsc::sync_channel(QUEUE);
         let opts = SimOptions { picture_gap: Duration::ZERO, ..opts() };
-        let mut sim =
-            Sim::new(world, store, TestClock::new(0), opts, queue, frames_tx, first, Arc::default(), Finished::default());
+        let mut sim = Sim::new(
+            world,
+            store,
+            TestClock::new(0),
+            opts,
+            queue,
+            frames_tx,
+            first,
+            Arc::default(),
+            Finished::default(),
+        );
         // outside live pacing; the gap is set by hand, so nothing here depends on the time
         let ff = Mode::FastForward { done: 0, total: STEPS_PER_DAY as u32 };
         for _ in 0..50 {
@@ -1835,10 +1855,8 @@ mod tests {
         wait_step(&h, STEPS_PER_DAY + 5);
         stays_at(&h, STEPS_PER_DAY + 5);
         stop(h);
-        let texts: Vec<String> = log_rows(&store)
-            .iter()
-            .filter_map(|r| r["event"]["Command"]["text"].as_str().map(String::from))
-            .collect();
+        let texts: Vec<String> =
+            log_rows(&store).iter().filter_map(|r| r["event"]["Command"]["text"].as_str().map(String::from)).collect();
         assert!(texts.iter().any(|t| t.starts_with("Rollback")), "{texts:?}");
         for _ in 0..5 {
             twin.drain_events();
@@ -1917,7 +1935,13 @@ mod tests {
         // a queue that nobody drains
         let (requests, queue) = mpsc::sync_channel(QUEUE);
         let (_tx, frames) = watch::channel(Arc::new(Frame::of(&small_world(), None, Mode::Live, Vec::new())));
-        let h = SimHandle { requests, frames, thread: std::thread::spawn(|| {}), finished: Finished::default(), stop: Arc::default() };
+        let h = SimHandle {
+            requests,
+            frames,
+            thread: std::thread::spawn(|| {}),
+            finished: Finished::default(),
+            stop: Arc::default(),
+        };
         let mut replies: Vec<_> = (0..QUEUE + 1).map(|_| h.ask(Request::Shutdown)).collect();
         let last = replies.pop().unwrap();
         assert_eq!(last.blocking_recv().unwrap(), Err(ReplyError::Busy));

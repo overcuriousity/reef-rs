@@ -52,7 +52,7 @@ fn runin_probe() {
     let cfg = if env("REF", 0.0) == 1.0 {
         WorldConfig::reference(seed)
     } else {
-        WorldConfig { length_cells: 150, depth_m: 0.3, seed }
+        WorldConfig { length_cells: 75, depth_m: 0.3, seed }
     };
     let meal_grams = p.equipment.feed_g_per_100l_day * cfg.gross_litres() / 200.0;
     let mut w = World::create(cfg, p, 0).unwrap();
@@ -95,7 +95,8 @@ fn runin_probe() {
     };
     let n = w.grid.n_porous();
     let sand_slots = (0..n).filter(|s| is_sand(*s)).count();
-    let surface = |sand: bool| (0..n).filter(|s| is_sand(*s) == sand).map(|s| w.grid.water_faces(s) as usize).sum::<usize>();
+    let surface =
+        |sand: bool| (0..n).filter(|s| is_sand(*s) == sand).map(|s| w.grid.water_faces(s) as usize).sum::<usize>();
     println!(
         "tank: {:.1} L open water; rock {} cells with {} faces to water, sand {} cells with {} faces to water",
         vol.pool_m3 * 1e3,
@@ -107,7 +108,10 @@ fn runin_probe() {
     for (name, strain) in [("ammonia oxidisers", &w.reg.strains[0]), ("nitrite oxidisers", &w.reg.strains[1])] {
         let in_sand: f64 = (0..n).filter(|s| is_sand(*s)).map(|s| strain.pore_c[s]).sum();
         let in_rock: f64 = (0..n).filter(|s| !is_sand(*s)).map(|s| strain.pore_c[s]).sum();
-        println!("{name} (strain {}): rock {in_rock:.2e}, sand {in_sand:.2e}, water {:.2e} mol C", strain.id, strain.pool_c);
+        println!(
+            "{name} (strain {}): rock {in_rock:.2e}, sand {in_sand:.2e}, water {:.2e} mol C",
+            strain.id, strain.pool_c
+        );
     }
 
     // feeding instead of the dose: the default ration in two meals, at 9:00 and 18:00

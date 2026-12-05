@@ -44,7 +44,7 @@ pub struct Fixture {
 pub fn fixture() -> Fixture {
     let grid = pocket_grid();
     let p = Params::default_params();
-    let cfg = WorldConfig { length_cells: 150, depth_m: 0.3, seed: 1 };
+    let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed: 1 };
     let flow = compute_flow(&grid, &default_pumps(&grid), p.physics.return_flow, p.physics.mean_flow);
     let vol = Volumes::new(&cfg, &grid, &p, 1.0);
     Fixture { grid, flow, vol, p }
@@ -106,6 +106,6 @@ pub fn small_world(seed: u64) -> crate::world::World {
 
 /// The smallest allowed tank of `seed`, made afresh (for tests about making a world).
 pub fn new_small_world(seed: u64) -> crate::world::World {
-    let cfg = WorldConfig { length_cells: 150, depth_m: 0.3, seed };
+    let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed };
     crate::world::World::create(cfg, Params::default_params(), 0).unwrap()
 }

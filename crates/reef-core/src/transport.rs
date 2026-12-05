@@ -532,7 +532,7 @@ mod tests {
         kinds[36 * base.w + 10] = CellKind::Rock;
         let grid = Grid::new(base.w, base.h, kinds);
         let p = Params::default_params();
-        let cfg = crate::config::WorldConfig { length_cells: 150, depth_m: 0.3, seed: 1 };
+        let cfg = crate::config::WorldConfig { length_cells: 75, depth_m: 0.3, seed: 1 };
         let vol = Volumes::new(&cfg, &grid, &p, 1.0);
         let pairs = sand_mix_pairs(&grid, &vol, &p);
         let ph = &p.physics;

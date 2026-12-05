@@ -397,3 +397,31 @@ They are not simulation parameters; changes to them are listed here all the same
   Cunning et al. 2017 (through the authors' code, not the paper) and the Meeus values as read;
   every other recalled source is an assumption, not opened on 2026-12-05. The parameter values
   of Appendix A are unchanged except those two constants and `calc_n`.
+- 2026-12-05: stage 2 Task 2, rule change (owner's decision E4): the environment (water, rock,
+  sand, the slots) is on cells of 6 mm. `CELL_M` 0.003 → 0.006 m; `HEIGHT_CELLS` 180 → 90;
+  a tank's length is counted in 6 mm cells (75 to 417, reference 216: the same 45 to 250.2 cm
+  and 130 cm). New constants `FINE` = 2 and `FINE_M` = 0.003 m for the fine grid corals will
+  use. The layout is still made at 3 mm from the same seed and merged 2 × 2 (sand by mean
+  thickness, ties alternating every 8 columns; a cell is rock when it holds fine rock and more
+  than half its fine cells are solid, with exactly half when column + row is even; rock cut
+  loose is turned to water). Taken from the stage 1 experiment
+  (`experiments/stage1/plan5/cell6mm.patch`, `docs/gates-stage1.md`).
+  - Lengths that keep their physical size: `light.scatter_reach` 10 → 5 cells (30 mm);
+    `live_rock.depth` stays 3 fine cells (9 mm), now 1.5 cells: the cell at the water in full,
+    the cell behind it at half density, so the tank starts with the same amounts.
+  - Lengths that cannot keep it exactly: the wavemaker's `REACH_CELLS` 3 → 1 (9 mm → 6 mm; a
+    passage must now be 18 mm wide to be driven, where it was 21 mm; 2 cells would ask for
+    30 mm); the overflow from row 2 to row 1 (centre 7.5 mm → 9 mm below the surface).
+  - Left as they are, each decided here (author's calls): the sand's flushed layer is one cell,
+    so it is now 6 mm thick where it was 3 mm (Rasheed et al. 2004 found oxygen 1 to 2 mm deep,
+    so both are coarser than the truth and the coarser grid cannot do better); the lit top sand
+    cell has twice the pore water under the same light, so a film there is half as dense for
+    the same carbon; `microbe.mutant_share` stays a share of the parent's biomass in its cell,
+    so a mutant starts with about 4 times the carbon in a cell 4 times as large (the density it
+    starts at is unchanged).
+  - What it does, from the experiment (one seed, one small tank, 22.5 days, rates fitted at
+    3 mm): run in on day 11.2 against 10.8; about a fifth less nitrate, a tenth more living
+    carbon, a daily swing a fifth to a third larger; the step about 4.4 times faster. Checked
+    again in Task 9.
+  - Saved tanks of formats 2 and 3 (3 mm) are refused by their length until file format 4
+    merges them (Task 3). The pinned step tests are re-pinned.

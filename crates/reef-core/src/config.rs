@@ -2,23 +2,32 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Edge length of one simulation cell in metres (2 x 2 art pixels of 1.5 mm).
-pub const CELL_M: f64 = 0.003;
-/// Every tank is 180 cells (54 cm) tall. The view's scaling and the sprite scale depend on it.
-pub const HEIGHT_CELLS: usize = 180;
+/// Edge length of one environment cell in metres. Water, rock, sand and the microbes in them
+/// (the slots) live on this grid; `Grid` coordinates count these cells.
+pub const CELL_M: f64 = 0.006;
+/// Fine cells per environment cell along each axis. Corals (and the layout before it is
+/// merged) live on the fine grid.
+pub const FINE: usize = 2;
+/// Edge length of one fine cell in metres (2 x 2 art pixels of 1.5 mm).
+pub const FINE_M: f64 = CELL_M / FINE as f64;
+/// Every tank is 54 cm tall: 90 environment cells.
+pub const HEIGHT_CELLS: usize = 90;
+/// The tank's height in fine cells. The view's scaling and the sprite scale depend on it.
+pub const HEIGHT_FINE: usize = HEIGHT_CELLS * FINE;
 /// Seconds of tank time per step.
 pub const DT_S: f64 = 10.0;
 pub const STEPS_PER_DAY: u64 = 8640;
 
-const MIN_LENGTH_CELLS: usize = 150;
-const MAX_LENGTH_CELLS: usize = 834;
+// 45 cm to 250.2 cm, in environment cells.
+const MIN_LENGTH_CELLS: usize = 75;
+const MAX_LENGTH_CELLS: usize = 417;
 const MIN_DEPTH_M: f64 = 0.30;
 const MAX_DEPTH_M: f64 = 0.70;
 
 /// Chosen when a world is created; never changes afterwards.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WorldConfig {
-    /// Tank length in cells.
+    /// Tank length in environment cells of 6 mm.
     pub length_cells: usize,
     /// Distance from front glass to back glass. Each cell stands for a column of this depth.
     pub depth_m: f64,
@@ -51,7 +60,7 @@ impl std::error::Error for ConfigError {}
 impl WorldConfig {
     /// The reference tank: 130 cm long, 65 cm deep, about 455 litres.
     pub fn reference(seed: u64) -> Self {
-        WorldConfig { length_cells: 432, depth_m: 0.65, seed }
+        WorldConfig { length_cells: 216, depth_m: 0.65, seed }
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {
@@ -93,11 +102,11 @@ mod tests {
     #[test]
     fn limits() {
         let mut c = WorldConfig::reference(1);
-        for (len, ok) in [(149, false), (150, true), (834, true), (835, false)] {
+        for (len, ok) in [(74, false), (75, true), (417, true), (418, false)] {
             c.length_cells = len;
             assert_eq!(c.validate().is_ok(), ok);
         }
-        c.length_cells = 432;
+        c.length_cells = 216;
         for (d, ok) in [(0.29, false), (0.30, true), (0.70, true), (0.71, false)] {
             c.depth_m = d;
             assert_eq!(c.validate().is_ok(), ok);

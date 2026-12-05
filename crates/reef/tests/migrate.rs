@@ -32,7 +32,7 @@ fn temp_dir(name: &str) -> PathBuf {
 /// starts with are removed, in the water and in the pores.
 fn calm() -> World {
     let mut w =
-        World::create(WorldConfig { length_cells: 150, depth_m: 0.3, seed: 7 }, Params::default_params(), 0).unwrap();
+        World::create(WorldConfig { length_cells: 75, depth_m: 0.3, seed: 7 }, Params::default_params(), 0).unwrap();
     use Field::*;
     for f in [Tan, No2, DomLC, DomLN, DomLP, DomRC, DomRN, DomRP, PomC, PomN, PomP] {
         w.pool[f as usize] = 0.0;

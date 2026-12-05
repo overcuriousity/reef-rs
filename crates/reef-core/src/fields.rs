@@ -183,9 +183,10 @@ mod tests {
         let g = generate_layout(&cfg);
         let p = Params::default_params();
         let v = Volumes::new(&cfg, &g, &p, 1.0);
-        assert!((v.cell_m3 - 5.85e-6).abs() < 1e-12);
-        assert!((v.face_m2 - 0.00195).abs() < 1e-12);
-        assert!((v.pool_m3 - g.n_water() as f64 * 5.85e-6).abs() < 1e-9);
+        // a cell of 6 mm x 6 mm x 65 cm
+        assert!((v.cell_m3 - 2.34e-5).abs() < 1e-12);
+        assert!((v.face_m2 - 0.0039).abs() < 1e-12);
+        assert!((v.pool_m3 - g.n_water() as f64 * 2.34e-5).abs() < 1e-9);
         assert_eq!(v.pore_water_m3.len(), g.n_slots());
         let share = p.physics.rock_surface_share;
         for slot in 0..g.n_slots() {
@@ -194,7 +195,7 @@ mod tests {
                 (CellKind::Sand, _) => p.physics.porosity_sand,
                 (_, false) => share * p.physics.porosity_rock,
                 (_, true) => (1.0 - share) * p.physics.porosity_rock,
-            } * 5.85e-6;
+            } * 2.34e-5;
             assert!((v.pore_water_m3[slot] - water).abs() < 1e-15);
         }
     }
