@@ -222,7 +222,8 @@ pub enum Command {
 pub enum BrainChoice {
     /// It has learnt nothing (`coral::brain::naive_net`).
     Naive,
-    /// A network from the hatchery's stock. There is no stock yet.
+    /// Network `n` of the species' stock from the hatchery (`SpeciesDef::stock`, best first);
+    /// refused if the stock holds no such network.
     Stock(u32),
 }
 

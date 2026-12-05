@@ -29,7 +29,7 @@ use crate::light::{
     FineOf, LightField, Moonlight, N_BANDS, TankClock, coarse_profile, compute_light, light_from_profile, row_profile,
 };
 use crate::metabolism::{Bounds, CellEnv, Rates, bound_from, budget_from, rates};
-use crate::net::{BLOCK, IN_OWN, N_IN, N_OUT, OUT_ATTACH, inputs, own_density_input, shared_inputs};
+use crate::net::{BLOCK, IN_OWN, N_IN, N_OUT, Net, OUT_ATTACH, inputs, own_density_input, shared_inputs};
 use crate::params::Params;
 use crate::pool::{gas_exchange, initial_pool};
 use crate::strain::{Ability, Registry, Strain, pigment_absorption, place_live_rock, seed_registry};
@@ -691,10 +691,20 @@ impl World {
                 let Some(colour) = self.corals.species[sp].forms.iter().position(|f| f.name == form) else {
                     return Err(refused(format!("{species} has no colour form {form:?}")));
                 };
-                if let BrainChoice::Stock(n) = brain {
-                    return Err(refused(format!("no stock yet: there is no stock network {n}")));
-                }
-                let id = self.add_frag(sp, colour, layer, x, y).map_err(refused)?;
+                let net = match brain {
+                    BrainChoice::Naive => crate::coral::brain::naive_net(),
+                    BrainChoice::Stock(n) => {
+                        let stock = &self.corals.species[sp].stock;
+                        let Some(net) = stock.get(n as usize) else {
+                            return Err(refused(format!(
+                                "{species} has no stock network {n} (its stock holds {})",
+                                stock.len()
+                            )));
+                        };
+                        net.clone()
+                    }
+                };
+                let id = self.add_frag_with(sp, colour, net, layer, x, y).map_err(refused)?;
                 self.events.push(Event::CoralAdded { id, step: self.step, species });
             }
             Command::RemoveCoral { id } => {
@@ -832,13 +842,26 @@ impl World {
     /// (`Corals::add_frag`), with the network of a coral that has learnt nothing, and tells
     /// the world about the new shape. Returns the colony's id.
     pub fn add_frag(&mut self, species: usize, form: usize, layer: Layer, x: usize, y: usize) -> Result<u32, String> {
+        self.add_frag_with(species, form, crate::coral::brain::naive_net(), layer, x, y)
+    }
+
+    /// As `add_frag`, with the network the frag comes with.
+    pub fn add_frag_with(
+        &mut self,
+        species: usize,
+        form: usize,
+        net: Net,
+        layer: Layer,
+        x: usize,
+        y: usize,
+    ) -> Result<u32, String> {
         let (id, cells) = self.corals.add_frag(
             &self.cfg,
             [&self.grid, &self.front],
             &mut self.ledger,
             species,
             form,
-            crate::coral::brain::naive_net(),
+            net,
             layer,
             x,
             y,
@@ -3197,7 +3220,26 @@ mod tests {
     }
 
     #[test]
-    fn stock_brains_are_refused_before_the_hatchery() {
+    fn a_stock_network_is_given_to_the_frag() {
+        let mut w = crate::testutil::small_world(3);
+        let (x, y) = crate::testutil::frag_site(&w, 0, Layer::Rock, 0, 0);
+        let mut levels = crate::coral::brain::NAIVE;
+        levels[crate::coral::brain::COUT_EXTEND] = 0.9;
+        let bold = crate::net::Net::flat(levels);
+        w.corals.species[0].stock = vec![crate::coral::brain::naive_net(), bold.clone()];
+        let mut cmd = add_coral(0, &w, Layer::Rock, x, y);
+        if let Command::AddCoral { brain, .. } = &mut cmd {
+            *brain = BrainChoice::Stock(1);
+        }
+        let start = w.inventory();
+        w.apply(cmd).unwrap();
+        assert_eq!(w.corals.colonies[0].net, bold);
+        assert!(w.drift_since(start) < 1e-12);
+        w.check_shape().unwrap();
+    }
+
+    #[test]
+    fn a_stock_network_that_is_not_there_is_refused() {
         let mut w = crate::testutil::small_world(3);
         let (x, y) = crate::testutil::frag_site(&w, 0, Layer::Rock, 0, 0);
         let bytes = w.to_bytes();
@@ -3205,8 +3247,15 @@ mod tests {
         if let Command::AddCoral { brain, .. } = &mut cmd {
             *brain = BrainChoice::Stock(1);
         }
-        assert!(refusal(w.apply(cmd)).contains("no stock yet"));
+        let why = refusal(w.apply(cmd.clone()));
+        assert_eq!(why, "pocillopora_damicornis has no stock network 1 (its stock holds 0)");
         assert!(w.to_bytes() == bytes);
+        // one past the end of a stock that holds one
+        w.corals.species[0].stock.push(crate::coral::brain::naive_net());
+        let bytes = w.to_bytes();
+        assert!(refusal(w.apply(cmd)).contains("(its stock holds 1)"));
+        assert!(w.to_bytes() == bytes);
+        w.corals.species[0].stock.clear();
         // a naive frag carries the naive network
         w.apply(add_coral(0, &w, Layer::Rock, x, y)).unwrap();
         assert_eq!(w.corals.colonies[0].net, crate::coral::brain::naive_net());

@@ -484,7 +484,7 @@ fn info(file: &Path) -> Result<(), String> {
         );
     }
     for sp in &world.corals.species {
-        println!("species   {}", sp.name);
+        println!("species   {}, {} stock networks", sp.name, sp.stock.len());
         println!("          {}", needs_text(&sp.needs(&world.params)));
     }
     let inv = world.inventory();
