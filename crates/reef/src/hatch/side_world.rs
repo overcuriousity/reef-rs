@@ -83,7 +83,8 @@ pub fn side_world(seed: u64, water: &HeldWater) -> World {
 /// of the measurement log in `dir`: the mean of that day's `"kind":"chem"` rows, which hold
 /// every field under its name (`Field::name`). A day is full when it holds a whole day of
 /// chem rows at the log's own spacing (the smallest distance between two of its chem rows);
-/// a log that has no such day is refused.
+/// a log that has no such day is refused, and so is one that holds a step's chem row twice
+/// (the log writer appends, so two runs into one directory would be averaged together).
 pub fn day_mean_of_log(dir: &Path) -> Result<[f64; N_FIELDS], String> {
     let at = |path: &Path, why: String| format!("{}: {why}", path.display());
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
@@ -98,6 +99,7 @@ pub fn day_mean_of_log(dir: &Path) -> Result<[f64; N_FIELDS], String> {
     // per tank day: its chem rows' count and the sum of every field
     let mut days: BTreeMap<u64, (u64, [f64; N_FIELDS])> = BTreeMap::new();
     let mut steps = Vec::new();
+    let mut seen = BTreeSet::new();
     for path in &files {
         let text = std::fs::read_to_string(path).map_err(|e| at(path, e.to_string()))?;
         for (n, line) in text.lines().enumerate().filter(|(_, l)| l.contains("\"chem\"")) {
@@ -113,6 +115,12 @@ pub fn day_mean_of_log(dir: &Path) -> Result<[f64; N_FIELDS], String> {
                 sums[f as usize] += v.ok_or_else(|| here(format!("a chem row without a number for {}", f.name())))?;
             }
             *count += 1;
+            // a directory two runs logged into holds their rows side by side
+            if !seen.insert(step) {
+                return Err(here(format!(
+                    "step {step} has a chem row twice: the log was written by more than one run"
+                )));
+            }
             steps.push(step);
         }
     }
@@ -320,6 +328,20 @@ pub(crate) mod tests {
         // a directory that is not there
         let why = day_mean_of_log(&dir.join("missing")).unwrap_err();
         assert!(why.contains("missing"), "{why}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A log directory written by two runs holds two rows for a step: their mean would mix
+    /// the runs, so the log is refused.
+    #[test]
+    fn a_log_written_twice_is_refused() {
+        let dir = temp_dir("twice");
+        let rows = [chem_row(3 * DAY, 1.0, 1.0), chem_row(3 * DAY + DAY / 2, 1.0, 3.0)];
+        let again = [chem_row(3 * DAY, 1.0, 5.0), chem_row(3 * DAY + DAY / 2, 1.0, 7.0)];
+        write_day(&dir, 3, &[&rows[..], &again[..]].concat());
+        let why = day_mean_of_log(&dir).unwrap_err();
+        assert!(why.contains("measurements-day-000003.jsonl") && why.contains("twice"), "{why}");
+        assert!(why.contains(&format!("step {}", 3 * DAY)), "{why}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
