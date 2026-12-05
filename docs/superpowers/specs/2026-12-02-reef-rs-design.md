@@ -469,6 +469,11 @@ Shared:
 - Viewing is public and read-only. Control requires the access key.
 - Inspector details are sent only for the one thing a viewer is inspecting.
 - Viewers must not slow the simulation down.
+- For motion in the view (section 10) the stream carries what the browser needs
+  to move things itself: the current at each colony and in open water, the
+  particle and drifting-cell content of the water, and each colony's polyp
+  extension and pulsing. The server never sends motion frame by frame.
+  **(author's call)**
 
 ## 10. The view
 
@@ -512,6 +517,33 @@ Shared:
   tank when the pointer moves, and fade with the menu. The cabinet below the
   tank carries no figures; at the common screen heights it is not visible, and
   that is wanted.
+- **Motion (decided by the owner on 2026-12-05).** The tank moves smoothly. The
+  rules below are for the picture only: nothing drawn here acts back on the
+  simulation, and the display rules and their constants are listed in
+  `docs/params-changelog.md` under "Display".
+  - **Smooth animation.** The browser animates at the screen's own frame rate,
+    independent of the simulation's steps. Values that arrive with the stream
+    (positions, polyp extension, pulsing, light) are eased from the last state
+    to the new one and never jump. Sprite animations run on the browser's
+    clock. Pixels stay hard-edged; smooth means motion, not blurring.
+    **(author's call on the details)**
+  - **Corals sway in the stream.** Soft corals (xenia stalks and polyps) and
+    the extended polyps of stony corals lean with the simulated current at
+    their place and swing gently about that lean; the faster the current, the
+    stronger the lean and the swing. Skeleton does not move. The simulated
+    current is steady over a tank day, so the swing itself is a display
+    rhythm, not a simulated surge. Future animals and plants that are fixed
+    in place follow the same rule. **(author's call on the details)**
+  - **Polyps follow the simulation.** How far polyps are out and how strongly
+    xenia pulses is what the colony's network decided; the picture shows it,
+    eased.
+  - **Small things in the water.** Drifting motes are drawn in open water and
+    carried along the simulated current. Their number at a place follows the
+    simulated particles and drifting cells there, by a fixed scale with no
+    floor: clear water looks clear, a fed or stirred tank looks full. Single
+    motes are not simulated; only the amounts are. Copepods (stage 3) are
+    simulated one by one and are drawn as themselves.
+    **(author's call on the details)**
 - **Microbe films are visible without the lens.** Dense light-using strains tint
   rock and sand with their pigment. A new tank should pass through the brown,
   red and green phases real tanks have. **(author's call)**
@@ -525,7 +557,8 @@ Shared:
   light, flow, water values, food, space, tank length, tolerated companions),
   and a live check of each need against current conditions and inhabitants.
 - **Art.** Animal sprites are drawn by hand (outsourced; see the art brief in
-  `docs/art/sprite-brief.md`). Rock is drawn lit by the light its surface
+  `docs/art/sprite-brief.md`). Sprite work, animation and visual design can be
+  outsourced to Kimi (decided by the owner on 2026-12-05). Rock is drawn lit by the light its surface
   receives (decided by the owner on 2026-12-04). Rock and coral shapes come out of the
   simulation; only their textures and polyp styles are drawn.
 
