@@ -47,6 +47,7 @@ dead_below = { value = 0.05, unit = "share", source = "assumption" }
 reach_cells = { value = 3.0, unit = "fine cells of 3 mm", source = "assumption (sweeper reach about 1 cm)" }
 attack_rate = { value = 0.2, unit = "share of the tissue in reach per day at full attack", source = "assumption" }
 attack_cost = { value = 2.0e-7, unit = "mol C per m2 per s at full attack", source = "assumption (as ext_cost)" }
+sym_loss = { value = 0.01, unit = "share of the symbionts per day", source = "assumption. Cunning et al. 2017's coRal (code read 2026-12-05) has a symbiont turnover of 0.03 per day with 90% recycled (0.003 net); taken higher so that water without nutrients shows within weeks" }
 
 [stony]
 calc_k = { value = 0.024, unit = "mol CaCO3 per m2 tissue per day at omega - 1 = 1, saturating light", source = "assumption (recalled from Langdon and Atkinson 2005, not opened 2026-12-05: G about 8 (omega - 1) mmol per m2 per h for a community, per planar area; divided by area_factor and a day's light)" }

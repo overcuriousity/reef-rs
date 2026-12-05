@@ -7,6 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::v5::{Params, SYM_LOSS};
 use crate::config::WorldConfig;
 use crate::coral::species::{BodyPlan, ColourForm, Soft, built_in};
 use crate::coral::{Colony, DayTotals, Occupancy};
@@ -17,7 +18,6 @@ use crate::flow::Flow;
 use crate::grid::Grid;
 use crate::inventory::Ledger;
 use crate::light::{LightField, N_BANDS, TankClock};
-use crate::params::Params;
 use crate::strain::Registry;
 
 /// What a species gets for the values format 5 added when the program has no species of its
@@ -146,6 +146,7 @@ impl SpeciesDef {
                 reach_cells: b.reach_cells,
                 attack_rate: ATTACK_RATE,
                 attack_cost: ATTACK_COST,
+                sym_loss: SYM_LOSS,
             },
             stony: self.stony.map(|s| crate::coral::species::Stony {
                 calc_k: s.calc_k,
@@ -290,7 +291,7 @@ impl World {
             light: LightField::default(),
             light_front: LightField::default(),
             light_profile: self.light_profile,
-            params: self.params,
+            params: self.params.upgrade(),
             growth_c: self.growth_c,
             best_amount: self.best_amount,
             best_slot: self.best_slot,
@@ -326,7 +327,7 @@ impl World {
             equip: w.equip.clone(),
             ledger: w.ledger.clone(),
             light_profile: w.light_profile.clone(),
-            params: w.params.clone(),
+            params: Params::from_current(&w.params),
             growth_c: w.growth_c.clone(),
             best_amount: w.best_amount.clone(),
             best_slot: w.best_slot.clone(),

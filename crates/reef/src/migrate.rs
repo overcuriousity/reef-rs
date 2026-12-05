@@ -5,6 +5,7 @@ use std::path::Path;
 use reef_core::carbonate::solve;
 use reef_core::config::STEPS_PER_DAY;
 use reef_core::fields::Field;
+use reef_core::light::Lamp;
 use reef_core::save::{self, SaveError};
 use reef_core::{Params, World};
 
@@ -130,8 +131,20 @@ fn migrate_steps(input: &Path, out: &Path, opts: MigrateOptions, steps: u64) -> 
     }
     let before = readings(&world);
     if !opts.keep_params {
+        // The lamp is equipment, sized from the parameters when the tank was made. A tank that
+        // still has the default lamp of its own parameters gets the default lamp of the new
+        // ones; its caps, schedule and moonlight are the key holder's and stay.
+        let was = world.params.equipment.surface_par;
+        let had_default_lamp = world.equip.lamp == Lamp::default_lamp(was);
         world.replace_params(Params::default_params()).map_err(|e| format!("the current parameters: {e}"))?;
         notes.push("parameters replaced by the current defaults".into());
+        let now = world.params.equipment.surface_par;
+        if !had_default_lamp {
+            notes.push("the lamp is not the default one of the tank's parameters: kept as it is".into());
+        } else if now != was {
+            world.equip.lamp = Lamp::default_lamp(now);
+            notes.push(format!("lamp replaced by the default one: {now} µmol photons at the surface, was {was}"));
+        }
     }
 
     // Settle under the fast-forward rules; the key holder's own settings come back after.
@@ -346,6 +359,67 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A tank whose parameters and lamp are those of the defaults before Plan B2.
+    fn under_the_old_lamp() -> World {
+        let mut w = calm();
+        let mut p = Params::default_params();
+        p.equipment.surface_par = 300.0;
+        w.replace_params(p).unwrap();
+        w.equip.lamp = Lamp::default_lamp(300.0);
+        w.equip.lamp_caps[1] = 0.5;
+        w
+    }
+
+    #[test]
+    fn the_default_lamp_follows_the_new_parameters() {
+        let dir = temp_dir("lamp");
+        let w = under_the_old_lamp();
+        save::save(&w, &dir.join("a.reef")).unwrap();
+        let v = settle_few(&dir, false);
+        let b = load(&dir.join("b.reef")).unwrap();
+        let now = Params::default_params().equipment.surface_par;
+        assert_eq!(b.equip.lamp, Lamp::default_lamp(now));
+        assert_eq!(b.equip.lamp_caps, w.equip.lamp_caps, "the key holder's caps stay");
+        assert!(
+            v.notes
+                .iter()
+                .any(|n| n == &format!("lamp replaced by the default one: {now} µmol photons at the surface, was 300")),
+            "{:?}",
+            v.notes
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn keeping_the_parameters_keeps_the_lamp() {
+        let dir = temp_dir("lamp-kept");
+        let w = under_the_old_lamp();
+        save::save(&w, &dir.join("a.reef")).unwrap();
+        let v = settle_few(&dir, true);
+        let b = load(&dir.join("b.reef")).unwrap();
+        assert_eq!(b.equip.lamp, w.equip.lamp);
+        assert_eq!(b.params.equipment.surface_par, 300.0);
+        assert!(!v.notes.iter().any(|n| n.contains("lamp")), "{:?}", v.notes);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_lamp_that_is_not_the_default_one_is_kept() {
+        let dir = temp_dir("lamp-own");
+        let mut w = under_the_old_lamp();
+        w.equip.lamp.channels[0].max_umol = 77.0;
+        save::save(&w, &dir.join("a.reef")).unwrap();
+        let v = settle_few(&dir, false);
+        let b = load(&dir.join("b.reef")).unwrap();
+        assert_eq!(b.equip.lamp, w.equip.lamp);
+        assert!(
+            v.notes.iter().any(|n| n == "the lamp is not the default one of the tank's parameters: kept as it is"),
+            "{:?}",
+            v.notes
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn keep_params_keeps_them() {
         let dir = temp_dir("params");
@@ -465,7 +539,7 @@ mod tests {
         // no settle days: the tank is loaded, upgraded and saved, never stepped
         let v = migrate(&input, &dir.join("b.reef"), opts(0, true)).unwrap();
         let text = table(&v);
-        assert!(text.contains("file format 3 upgraded to 5"), "{text}");
+        assert!(text.contains("file format 3 upgraded to 6"), "{text}");
         assert!(text.contains("cells of 3 mm merged into cells of 6 mm"), "{text}");
         assert!(text.contains("the tank's depth is now divided"), "{text}");
         assert!(
@@ -493,9 +567,13 @@ mod tests {
         let v = migrate(&dir.join("a.reef"), &dir.join("b.reef"), opts(0, true)).unwrap();
         let text = table(&v);
         assert_eq!(v.from_version, 4);
-        assert!(text.contains("file format 4 upgraded to 5"), "{text}");
+        assert!(text.contains("file format 4 upgraded to 6"), "{text}");
         assert!(
             text.contains("note: species values replaced by the program's; the stock of starter networks added"),
+            "{text}"
+        );
+        assert!(
+            text.contains("note: format 5 upgraded to 6: the lamp's height and the symbionts' daily loss added"),
             "{text}"
         );
         assert!(!text.contains("no corals yet"), "the stage 2 rules are not new to a format 4 tank: {text}");
@@ -533,7 +611,7 @@ mod tests {
         let v = migrate(&input, &dir.join("b.reef"), opts(0, false)).unwrap();
         assert!(!v.settled);
         let text = table(&v);
-        assert!(text.contains("file format 2 upgraded to 5"), "{text}");
+        assert!(text.contains("file format 2 upgraded to 6"), "{text}");
         assert!(text.to_lowercase().contains("rock surfaces start clean"), "{text}");
         assert!(text.contains("ammonia and nitrite to rise"), "{text}");
         let b = load(&dir.join("b.reef")).unwrap();

@@ -1008,9 +1008,9 @@ mod tests {
         let mut r = rig();
         assert_eq!(r.equip.lamp_output(3 * 3600, crate::light::NEW_MOON_UNIX_S), [0.0; crate::light::N_BANDS]);
         let noon: f64 = r.equip.lamp_output(12 * 3600, 0).iter().sum();
-        assert!((noon - 300.0).abs() < 1e-9);
+        assert!((noon - 500.0).abs() < 1e-9);
         r.equip.lamp_caps = vec![0.5; 4];
         let capped: f64 = r.equip.lamp_output(12 * 3600, 0).iter().sum();
-        assert!((capped - 150.0).abs() < 1e-9);
+        assert!((capped - 250.0).abs() < 1e-9);
     }
 }

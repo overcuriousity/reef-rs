@@ -7,6 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::v5::EquipmentParams;
 use crate::config::{BACK_SHARE, FINE, FINE_M, FRONT_SHARE, HEIGHT_CELLS, HEIGHT_FINE, ROCK_SHARE, WorldConfig};
 use crate::coral::Corals;
 use crate::dynamics::{Event, refresh_active};
@@ -20,7 +21,7 @@ use crate::light::{
     FineOf, Lamp, LightField, Moonlight, N_BANDS, Schedule, TankClock, compute_light, default_schedule, row_profile,
 };
 use crate::net::BLOCK;
-use crate::params::{EquipmentParams, LightParams, LiveRock, Microbe, Organic, Physics, Start};
+use crate::params::{LightParams, LiveRock, Microbe, Organic, Physics, Start};
 use crate::strain::Registry;
 use crate::world::LIGHT_EVERY;
 
@@ -46,7 +47,7 @@ impl Params {
             live_rock: self.live_rock,
             start: self.start,
             light: self.light,
-            equipment: self.equipment,
+            equipment: self.equipment.upgrade(),
             coral: crate::params::Params::default_params().coral,
         }
     }
@@ -60,7 +61,7 @@ impl Params {
             live_rock: p.live_rock.clone(),
             start: p.start.clone(),
             light: p.light.clone(),
-            equipment: p.equipment.clone(),
+            equipment: EquipmentParams::from_current(&p.equipment),
         }
     }
 }

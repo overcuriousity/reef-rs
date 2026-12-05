@@ -1004,3 +1004,25 @@ one more rule (`serve::maintenance`):
   step of every tank day (a step number divisible by 8,640); it is set directly, not by command, so
   no action the key holder never took is recorded. A tank's first day with corals has no "yesterday":
   it is fed nothing that day.
+
+## 2026-12-05: Stage 2 Plan B2: values frozen
+
+Frozen in Task 1's commit, before any outcome under them was seen. World files are format 6.
+
+| Name | Value | Unit | Source |
+|---|---|---|---|
+| `equipment.lamp_height_m` (new) | 0.21 | m above the water | Red Sea's PAR map of the ReefLED 90 is taken with the fixture 21 cm above the water. Read 2026-12-05 as a search result's summary of Red Sea's product page; the page itself was not opened |
+| `equipment.surface_par` | 500.0 (was 300.0) | µmol photons/m²/s at full power | Red Sea lists the ReefLED 90 at about 500 at the surface and 150 at 50 cm (same reading: a search result's summary, page not opened). Decided by the owner 2026-12-05: the default lamp is as strong as a high-end fixture |
+| `body.sym_loss` (new, both species) | 0.01 | share of the symbionts per day | assumption. Cunning et al. 2017's coRal has a symbiont turnover of 0.03 per day with 90 % recycled (0.003 net); taken higher so that water without nutrients shows within weeks |
+
+- No rule reads `lamp_height_m` or `sym_loss` in this commit: Task 2 (the lamp's light thins with the
+  distance from it) and Task 3 (symbionts are lost a little every day) do.
+- A tank saved before (format 5 or older) loads and keeps running: the upgrade adds the lamp's height
+  (0.21 m) and gives every species the built-in species' `sym_loss` of the same name (0.01 for a species
+  the program does not know). It keeps the tank's own `surface_par` and its lamp: loading never changes
+  a tank's light.
+- Ruling while building: the lamp is equipment, sized from `surface_par` when a tank is made, so
+  replacing the parameters alone would leave an old tank at 300. `reef migrate` without `--keep-params`
+  therefore also replaces the lamp by the default one of the new parameters, if the tank's lamp is still
+  the default one of its own parameters; caps, schedule and moonlight stay. A lamp that is not the
+  default one is kept, with a note. `reef migrate --keep-params` keeps both.

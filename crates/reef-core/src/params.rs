@@ -217,6 +217,8 @@ pub struct EquipmentParams {
     pub change_every_days: f64,
     pub change_fraction: f64,
     pub surface_par: f64,
+    /// How far above the water the lamp hangs, m: its light thins with the distance from it.
+    pub lamp_height_m: f64,
     pub skim_pom: f64,
     pub skim_dom: f64,
     pub skim_cells: f64,
@@ -463,6 +465,7 @@ impl Params {
         }
 
         let e = &self.equipment;
+        positive("equipment.lamp_height_m", e.lamp_height_m)?;
         for (name, v) in [
             ("equipment.surface_par", e.surface_par),
             ("equipment.skim_pom", e.skim_pom),
@@ -649,6 +652,22 @@ mod tests {
         let mut p = Params::default_params();
         p.microbe.kin.photo.vmax = -2.5;
         assert!(p.validate().unwrap_err().contains("-2.5"));
+    }
+
+    #[test]
+    fn lamp_height_must_be_positive() {
+        assert_eq!(Params::default_params().equipment.lamp_height_m, 0.21);
+        for bad in [0.0, -0.1, f64::NAN] {
+            let mut p = Params::default_params();
+            p.equipment.lamp_height_m = bad;
+            let err = p.validate().unwrap_err();
+            assert!(err.contains("equipment.lamp_height_m"), "{err}");
+        }
+    }
+
+    #[test]
+    fn the_default_lamp_is_a_high_end_fixture() {
+        assert_eq!(Params::default_params().equipment.surface_par, 500.0);
     }
 
     #[test]

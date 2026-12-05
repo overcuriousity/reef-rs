@@ -99,6 +99,8 @@ pub struct Body {
     pub attack_rate: f64,
     /// What attacking costs a patch with a victim in reach, mol C per m² per s at full attack.
     pub attack_cost: f64,
+    /// Share of a patch's symbionts lost per day, whatever the conditions.
+    pub sym_loss: f64,
 }
 
 /// What a stony coral has besides: calcification and the shape of its branches. Lengths in
@@ -257,6 +259,7 @@ impl SpeciesDef {
             ("body.reach_cells", b.reach_cells),
             ("body.attack_rate", b.attack_rate),
             ("body.attack_cost", b.attack_cost),
+            ("body.sym_loss", b.sym_loss),
         ] {
             number(what, v)?;
         }

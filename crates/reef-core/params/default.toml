@@ -155,7 +155,8 @@ photoinhib_beta = { value = 0.02, unit = "relative to the initial slope", source
 [equipment]
 change_every_days = { value = 7.0, unit = "days between automatic water changes; 0 for none", source = "assumption (common practice)" }
 change_fraction = { value = 0.10, unit = "share of the open water replaced", source = "assumption (common practice)" }
-surface_par = { value = 300.0, unit = "umol photons per m2 per s at full power", source = "assumption" }
+surface_par = { value = 500.0, unit = "umol photons per m2 per s at full power", source = "decided by the owner 2026-12-05: as strong as a high-end fixture (was 300.0, an assumption). Red Sea lists the ReefLED 90 at about 500 at the surface and 150 at 50 cm (read 2026-12-05 as a search result's summary of the product page; the page itself was not opened)" }
+lamp_height_m = { value = 0.21, unit = "m above the water", source = "Red Sea's PAR map of the ReefLED 90 is taken with the fixture 21 cm above the water (read 2026-12-05 as a search result's summary of the product page; the page itself was not opened)" }
 skim_pom = { value = 0.5, unit = "1/day", source = "assumption" }
 skim_dom = { value = 0.05, unit = "1/day", source = "assumption" }
 skim_cells = { value = 0.2, unit = "1/day", source = "assumption" }
