@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{FINE, HEIGHT_FINE, Layer, WorldConfig};
 use crate::grid::{CellKind, Grid};
 use crate::inventory::{Elements, biomass_elements};
-use crate::light::Opaque;
+use crate::light::{N_BANDS, Opaque, gaussian_bands};
 use crate::net::Net;
 pub use species::{BodyPlan, SpeciesDef};
 
@@ -107,6 +107,45 @@ impl Opaque for Fine<'_> {
     fn solid(&self, x: usize, y: usize) -> bool {
         !self.is_water(x, y)
     }
+}
+
+/// What a host pigment does to light, per band: its absorption in m² per mol of host carbon
+/// (a bell at `absorb_nm`, its largest band equal to `peak_m2_per_mol_c`), and the share of
+/// its glow that falls in each band (a bell at `emit_nm`, summing to 1; all zero for a
+/// pigment that does not glow).
+pub fn pigment_bands(pg: &species::HostPigment) -> ([f32; N_BANDS], [f32; N_BANDS]) {
+    let bell = gaussian_bands(pg.absorb_nm, pg.absorb_width_nm);
+    let top = bell.iter().cloned().fold(0.0, f64::max);
+    let absorb = bell.map(|v| if top > 0.0 { (v / top * pg.peak_m2_per_mol_c) as f32 } else { 0.0 });
+    let mut emit = [0.0f32; N_BANDS];
+    if pg.quantum_yield > 0.0 {
+        let bell = gaussian_bands(pg.emit_nm, pg.emit_width_nm);
+        let total: f64 = bell.iter().sum();
+        if total > 0.0 {
+            emit = bell.map(|v| (v / total) as f32);
+        }
+    }
+    (absorb, emit)
+}
+
+/// Light on its way through the host's tissue to the symbionts: what passes the host's
+/// pigments and what they absorb, per band. The two add up to `light`. `host_c_m2` is the
+/// host's carbon per m² of tissue the light goes through.
+pub fn screen(
+    light: &[f32; N_BANDS],
+    pigments: &[species::HostPigment],
+    host_c_m2: f64,
+) -> ([f32; N_BANDS], [f32; N_BANDS]) {
+    let mut depth = [0.0f64; N_BANDS];
+    for pg in pigments {
+        let (absorb, _) = pigment_bands(pg);
+        for b in 0..N_BANDS {
+            depth[b] += absorb[b] as f64 * host_c_m2;
+        }
+    }
+    let passed: [f32; N_BANDS] = std::array::from_fn(|b| (light[b] as f64 * (-depth[b]).exp()) as f32);
+    let absorbed = std::array::from_fn(|b| light[b] - passed[b]);
+    (passed, absorbed)
 }
 
 /// One fine cell of a colony. Tissue in mol C; zero for a cell that touches no water.
@@ -386,6 +425,51 @@ mod tests {
         assert!((e.ca - 7.0).abs() < 1e-12);
         assert!((e.o - (2.5 * (1.0 + 4.0 * BIOMASS_P_PER_C) + 3.0 + 21.0)).abs() < 1e-12);
         assert_eq!(e.si, 0.0);
+    }
+
+    #[test]
+    fn the_screen_conserves_photons() {
+        let poc = &species::built_in()[0];
+        let light: [f32; N_BANDS] = std::array::from_fn(|b| 10.0 + b as f32);
+        for form in &poc.forms {
+            let (passed, absorbed) = screen(&light, &form.pigments, poc.body.host_c_m2);
+            for b in 0..N_BANDS {
+                assert!((passed[b] + absorbed[b] - light[b]).abs() < 1e-6, "{}: band {b}", form.name);
+                assert!(passed[b] >= 0.0 && absorbed[b] >= 0.0);
+            }
+            // the largest share is taken in the band of the pigment's peak
+            let share = |b: usize| absorbed[b] / light[b];
+            let most = (0..N_BANDS).max_by(|a, b| share(*a).total_cmp(&share(*b))).unwrap();
+            let peak_band = ((form.pigments[0].absorb_nm - 380.0) / 20.0) as usize;
+            assert_eq!(most, peak_band, "{}", form.name);
+            // far from the peak nearly everything passes
+            assert!(share(15) < 1e-3, "{}: {}", form.name, share(15));
+        }
+        // the green form's one pigment takes about a quarter in its band (1 - exp(-0.3))
+        let (_, absorbed) = screen(&light, &poc.forms[1].pigments, poc.body.host_c_m2);
+        let b = 5; // 480 to 500 nm
+        assert!((absorbed[b] / light[b] - 0.259).abs() < 0.002, "{}", absorbed[b] / light[b]);
+        // no pigment, no screen
+        let (passed, absorbed) = screen(&light, &[], 1.5);
+        assert_eq!((passed, absorbed), (light, [0.0; N_BANDS]));
+    }
+
+    #[test]
+    fn emission_shares_sum_to_one_or_zero() {
+        let poc = &species::built_in()[0];
+        for pg in poc.forms.iter().flat_map(|f| &f.pigments) {
+            let (absorb, emit) = pigment_bands(pg);
+            let total: f32 = emit.iter().sum();
+            if pg.quantum_yield > 0.0 {
+                assert!((total - 1.0).abs() < 1e-5, "{total}");
+                let most = (0..N_BANDS).max_by(|a, b| emit[*a].total_cmp(&emit[*b])).unwrap();
+                assert_eq!(most, ((pg.emit_nm - 380.0) / 20.0) as usize);
+            } else {
+                assert_eq!(total, 0.0);
+            }
+            let top = absorb.iter().cloned().fold(0.0, f32::max);
+            assert!((top as f64 - pg.peak_m2_per_mol_c).abs() < 1e-6);
+        }
     }
 
     #[test]

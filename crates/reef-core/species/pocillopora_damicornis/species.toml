@@ -69,7 +69,7 @@ absorb_width_nm = { value = 30.0, unit = "nm", source = "assumption (recalled fr
 emit_nm = { value = 560.0, unit = "nm", source = "assumption (recalled from Dove et al. 2001, not opened 2026-12-05)" }
 emit_width_nm = { value = 30.0, unit = "nm", source = "assumption (recalled from Dove et al. 2001, not opened 2026-12-05)" }
 quantum_yield = { value = 0.0, unit = "photons given back per photon taken", source = "a chromoprotein does not glow (assumption, as above)" }
-peak_m2_per_mol_c = { value = 20.0, unit = "m2 per mol host C", source = "assumption: a strongly coloured coral absorbs about a quarter of the light in its pigment's band" }
+peak_m2_per_mol_c = { value = 0.2, unit = "m2 per mol host C", source = "assumption: a strongly coloured coral absorbs about a quarter of the light in its pigment's band (1 - exp(-0.2 x 1.5 mol C per m2) = 26%). Corrected 2026-12-05 from 20, which with host_c_m2 would have absorbed all of it" }
 
 # a red fluorescent protein
 [[form.pigment]]
@@ -78,7 +78,7 @@ absorb_width_nm = { value = 25.0, unit = "nm", source = "assumption (the artist'
 emit_nm = { value = 590.0, unit = "nm", source = "assumption (the artist's glow layer shows one; no source for such a protein in P. damicornis was found 2026-12-05, so it may be dropped)" }
 emit_width_nm = { value = 25.0, unit = "nm", source = "assumption (the artist's glow layer shows one; no source for such a protein in P. damicornis was found 2026-12-05, so it may be dropped)" }
 quantum_yield = { value = 0.1, unit = "photons given back per photon taken", source = "assumption" }
-peak_m2_per_mol_c = { value = 20.0, unit = "m2 per mol host C", source = "assumption: a strongly coloured coral absorbs about a quarter of the light in its pigment's band" }
+peak_m2_per_mol_c = { value = 0.2, unit = "m2 per mol host C", source = "assumption: a strongly coloured coral absorbs about a quarter of the light in its pigment's band (1 - exp(-0.2 x 1.5 mol C per m2) = 26%). Corrected 2026-12-05 from 20, which with host_c_m2 would have absorbed all of it" }
 
 [[form]]
 name = "green"
@@ -90,4 +90,4 @@ absorb_width_nm = { value = 25.0, unit = "nm", source = "assumption (recalled fr
 emit_nm = { value = 515.0, unit = "nm", source = "assumption (recalled from Alieva et al. 2008, not opened 2026-12-05: cyan and green proteins of this class)" }
 emit_width_nm = { value = 20.0, unit = "nm", source = "assumption (recalled from Alieva et al. 2008, not opened 2026-12-05: cyan and green proteins of this class)" }
 quantum_yield = { value = 0.5, unit = "photons given back per photon taken", source = "assumption" }
-peak_m2_per_mol_c = { value = 20.0, unit = "m2 per mol host C", source = "assumption: a strongly coloured coral absorbs about a quarter of the light in its pigment's band" }
+peak_m2_per_mol_c = { value = 0.2, unit = "m2 per mol host C", source = "assumption: a strongly coloured coral absorbs about a quarter of the light in its pigment's band (1 - exp(-0.2 x 1.5 mol C per m2) = 26%). Corrected 2026-12-05 from 20, which with host_c_m2 would have absorbed all of it" }

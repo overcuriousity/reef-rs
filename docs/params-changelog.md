@@ -602,3 +602,23 @@ They are not simulation parameters; changes to them are listed here all the same
     from format 2 or 3 gets the two built-in species, no colony and the default `[coral]`.
   - What this does to results: nothing. No coral exists yet, and the two pinned step tests
     keep their constants on the saved bytes without the corals' part.
+- 2026-12-05: stage 2 Task 11, correction of a frozen coral value before any coral was
+  simulated: `peak_m2_per_mol_c` of the three Pocillopora pigments 20 -> 0.2 m2 per mol host C.
+  Reason: its stated basis is "a strongly coloured coral absorbs about a quarter of the light
+  in its pigment's band". With `host_c_m2` 1.5 mol C per m2 the light passes an optical depth
+  of peak x 1.5: at 20 that is 30 (everything absorbed), at 0.2 it is 0.3 (26% absorbed). The
+  value 20 was a slip of a factor of 100 against its own basis. Still an assumption.
+- 2026-12-05: stage 2 Task 11, new rules, no new parameter: coral cells stop light, coral
+  faces are lit, host pigments screen the light.
+  - A fine cell taken by a coral (skeleton, stalk, dead skeleton) stops the beam like rock
+    (owner's decision S1: crowns cast no shade). Water under it holds the front share
+    `light.scatter` of its row's unshadowed light, as under any overhang.
+  - The tissue of a coral cell is lit like a rock surface: none if no neighbouring fine cell
+    is open water; otherwise per band the larger of the water directly above (or `scatter x`
+    the mean of its water neighbours) and `scatter x` its row's unshadowed light.
+  - A host pigment absorbs along a bell around its peak; the light that reaches the
+    symbionts is the face's light times `exp(-absorption x host carbon per m2)` per band.
+    What a pigment glows is not put back into the simulated light (the view shows it).
+  - The open water's mean light counts open water cells only.
+  - What this does to results: nothing while no coral exists (the pinned step tests keep
+    their constants).

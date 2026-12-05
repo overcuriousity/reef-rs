@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{
     BACK_SHARE, CELL_M, ConfigError, DT_S, FINE, FRONT_SHARE, HEIGHT_CELLS, HEIGHT_FINE, Layer, ROCK_SHARE, WorldConfig,
 };
-use crate::coral::Corals;
+use crate::coral::{Corals, Fine};
 use crate::dynamics::{Event, attach_detach_with, enforce_limits, mutate, refresh_active, spread, surface_slots};
 use crate::equipment::{
     Command, CommandError, Equipment, Feeder, WaterChanger, feed, run_devices, validate, water_change,
@@ -128,6 +128,9 @@ pub(crate) struct Cache {
     slot_light: Vec<[f32; N_BANDS]>,
     slot_par: Vec<f64>,
     pool_light: [f32; N_BANDS],
+    /// Light reaching the tissue of every cell of every colony (`World::face_light`).
+    #[allow(dead_code)] // read by the corals' step from stage 2 Task 13 on
+    face_light: Vec<Vec<[f32; N_BANDS]>>,
     /// True when `light` was computed with the lamp fully off.
     dark: bool,
     /// Per strain and slot: the wish to stay attached, NaN where not evaluated.
@@ -699,6 +702,7 @@ impl World {
             surface,
             creep_inside: self.grid.inside_pairs(),
             slot_light: Vec::new(),
+            face_light: Vec::new(),
             slot_par: Vec::new(),
             pool_light: [0.0; N_BANDS],
             dark: false,
@@ -715,12 +719,13 @@ impl World {
         cache.slot_light = self.slot_light(self.n_slots());
         cache.slot_par = cache.slot_light.iter().map(LightField::par).collect();
         cache.pool_light = self.pool_light();
+        cache.face_light = (0..self.corals.colonies.len()).map(|c| self.face_light(c)).collect();
     }
 
     /// The slice's light on the environment's cells: per cell the mean over its fine cells
     /// that hold water.
     pub fn light_cells(&self) -> LightField {
-        self.light.coarsen(&FineOf(&self.grid))
+        self.light.coarsen(&self.fine(Layer::Rock))
     }
 
     /// The unshadowed light of each row of environment cells.
@@ -746,11 +751,37 @@ impl World {
         self.equip.lamp_output(self.clock.second_of_day(step), self.clock.unix_s(step))
     }
 
-    /// The light of both layers from `self.light_profile` and the shapes.
+    /// A layer as corals see it: its environment grid and the coral cells in its water.
+    pub fn fine(&self, layer: Layer) -> Fine<'_> {
+        let grid = match layer {
+            Layer::Rock => &self.grid,
+            Layer::Front => &self.front,
+        };
+        self.corals.fine(layer, grid)
+    }
+
+    /// Light reaching the tissue of every cell of colony `colony` (its index in
+    /// `corals.colonies`), from its layer's light and the row profile (`LightField::at_face`);
+    /// zeros for cells that touch no water.
+    pub fn face_light(&self, colony: usize) -> Vec<[f32; N_BANDS]> {
+        let c = &self.corals.colonies[colony];
+        let fine = self.fine(c.layer);
+        let field = match c.layer {
+            Layer::Rock => &self.light,
+            Layer::Front => &self.light_front,
+        };
+        c.cells
+            .iter()
+            .map(|cell| field.at_face(&fine, &self.light_profile, cell.x as usize, cell.y as usize, &self.params))
+            .collect()
+    }
+
+    /// The light of both layers from `self.light_profile` and the shapes, coral cells
+    /// included: they stop the beam like rock.
     fn light_from_profile(&mut self) {
         let scatter = self.params.light.scatter;
-        self.light = light_from_profile(&FineOf(&self.grid), &self.light_profile, scatter);
-        self.light_front = light_from_profile(&FineOf(&self.front), &self.light_profile, scatter);
+        self.light = light_from_profile(&self.fine(Layer::Rock), &self.light_profile, scatter);
+        self.light_front = light_from_profile(&self.fine(Layer::Front), &self.light_profile, scatter);
     }
 
     /// Computes the light of both layers and the row profile for the lamp output `top` and
@@ -767,7 +798,7 @@ impl World {
     fn slot_light(&self, n: usize) -> Vec<[f32; N_BANDS]> {
         let slice = self.light_cells();
         let front = if n > self.grid.n_slots() {
-            self.light_front.coarsen(&FineOf(&self.front))
+            self.light_front.coarsen(&self.fine(Layer::Front))
         } else {
             LightField { cell: Vec::new() }
         };
@@ -790,8 +821,8 @@ impl World {
     /// cells from `self.light`, the front layer's from `self.light_front`, and the back layer,
     /// which nothing shades, from `self.light_profile` in every cell of each fine row.
     pub fn pool_light(&self) -> [f32; N_BANDS] {
-        let (slice, slice_cells) = self.light.sum_free(&FineOf(&self.grid));
-        let (front, front_cells) = self.light_front.sum_free(&FineOf(&self.front));
+        let (slice, slice_cells) = self.light.sum_free(&self.fine(Layer::Rock));
+        let (front, front_cells) = self.light_front.sum_free(&self.fine(Layer::Front));
         let mut open = [0.0f64; N_BANDS];
         for row in &self.light_profile {
             for b in 0..N_BANDS {
@@ -1678,6 +1709,91 @@ mod tests {
         // the corals come back from a file as they went in
         let back = World::from_bytes(&w.to_bytes()).unwrap();
         assert_eq!(back.corals, w.corals);
+    }
+
+    /// A block of coral cells, 4 fine cells square, of one stony colony in open water high in
+    /// `layer` of the small world, lit by the lamp at noon. Returns the block's left top cell.
+    fn with_coral_block(w: &mut World, layer: Layer) -> (usize, usize) {
+        use crate::coral::testutil::{bare_colony, cell};
+        let (x0, y0) = (40, 20);
+        let mut colony = bare_colony(&mut w.corals, layer);
+        let grid = if layer == Layer::Rock { w.grid.clone() } else { w.front.clone() };
+        for y in y0..y0 + 4 {
+            for x in x0..x0 + 4 {
+                assert!(w.fine(layer).is_water(x, y), "the block stands in open water");
+                w.corals.occ[layer as usize].set(&grid, x, y, crate::coral::CORAL);
+                colony.cells.push(cell(x, y, 0.0, 0.0));
+            }
+        }
+        w.corals.colonies.push(colony);
+        w.check_shape().unwrap();
+        let noon = w.equip.lamp.output(&[1.0; 4]);
+        w.relight(&noon);
+        (x0, y0)
+    }
+
+    #[test]
+    fn a_front_coral_is_lit_by_the_front_field() {
+        let mut w = new_world(2);
+        let (x0, y0) = with_coral_block(&mut w, Layer::Front);
+        let fw = w.grid.w * FINE;
+        let s = w.params.light.scatter;
+        // the front field holds the shadow, the slice's field does not
+        let below = (y0 + 10) * fw + x0 + 1;
+        assert_eq!(w.light_front.cell[y0 * fw + x0], [0.0; N_BANDS], "nothing inside the coral");
+        for b in 0..N_BANDS {
+            assert_eq!(w.light_front.cell[below][b], (s * w.light_profile[y0 + 10][b] as f64) as f32);
+        }
+        if w.fine(Layer::Rock).is_water(x0 + 1, y0 + 10) {
+            assert_eq!(w.light.cell[below], w.light_profile[y0 + 10], "the slice is not shaded by it");
+        }
+        // the colony's faces: the top row takes the beam, the inner cells nothing
+        let faces = w.face_light(0);
+        assert_eq!(faces.len(), 16);
+        assert_eq!(faces[1], w.light_profile[y0 - 1]);
+        assert_eq!(faces[5], [0.0; N_BANDS]);
+        for b in 0..N_BANDS {
+            assert_eq!(faces[4][b], (s * w.light_profile[y0 + 1][b] as f64) as f32, "a side cell, band {b}");
+        }
+        // the step's cache holds the same
+        w.step();
+        assert_eq!(w.cache.as_ref().unwrap().face_light, vec![w.face_light(0)]);
+        // the same block in the slice is lit by the slice's field
+        let mut v = new_world(2);
+        with_coral_block(&mut v, Layer::Rock);
+        assert_eq!(v.light.cell[y0 * fw + x0], [0.0; N_BANDS]);
+        assert_eq!(v.light_front.cell[y0 * fw + x0], v.light_profile[y0]);
+        assert_eq!(v.face_light(0), faces);
+        // a reloaded world has the shadow again
+        let back = World::from_bytes(&w.to_bytes()).unwrap();
+        assert_eq!(back.light_front.cell[below], w.light_front.cell[below]);
+    }
+
+    #[test]
+    fn the_open_waters_mean_light_ignores_coral_cells() {
+        let mut w = new_world(2);
+        let noon = w.equip.lamp.output(&[1.0; 4]);
+        w.relight(&noon);
+        let before = w.pool_light();
+        let (slice_sum, slice_cells) = w.light.sum_free(&w.fine(Layer::Rock));
+        let (front_sum, front_cells) = w.light_front.sum_free(&w.fine(Layer::Front));
+        let (_, y0) = with_coral_block(&mut w, Layer::Front);
+        let (front_sum_now, front_cells_now) = w.light_front.sum_free(&w.fine(Layer::Front));
+        assert_eq!(front_cells_now, front_cells - 16, "the block's cells are not open water");
+        assert!(front_sum_now[3] < front_sum[3]);
+        // the mean by hand: what the layers hold, over the cells that are water
+        let rows = w.light_profile.len() as f64;
+        let back_cells = BACK_SHARE * (w.grid.w * FINE) as f64;
+        let cells = ROCK_SHARE * slice_cells as f64 + FRONT_SHARE * front_cells_now as f64 + back_cells * rows;
+        let after = w.pool_light();
+        for b in 0..N_BANDS {
+            let open: f64 = w.light_profile.iter().map(|r| r[b] as f64).sum();
+            let want = (ROCK_SHARE * slice_sum[b] + FRONT_SHARE * front_sum_now[b] + back_cells * open) / cells;
+            assert!((after[b] as f64 - want).abs() <= 1e-6 * want, "band {b}");
+        }
+        // 16 cells high in the tank and their shadow: the mean moves a little, and down
+        assert!(after[3] < before[3] && after[3] > 0.99 * before[3], "{} vs {}", after[3], before[3]);
+        assert!(y0 < 40);
     }
 
     #[test]

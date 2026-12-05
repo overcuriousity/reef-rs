@@ -19,8 +19,8 @@ pub fn band_centre_nm(b: usize) -> f64 {
     FIRST_NM + BAND_NM * (b as f64 + 0.5)
 }
 
-/// A bell-shaped emission spectrum, as its share in each band (not normalised).
-fn gaussian_bands(centre_nm: f64, sigma_nm: f64) -> [f64; N_BANDS] {
+/// A bell-shaped spectrum, as its share in each band (not normalised).
+pub(crate) fn gaussian_bands(centre_nm: f64, sigma_nm: f64) -> [f64; N_BANDS] {
     std::array::from_fn(|b| {
         // sample the band at 1 nm steps
         (0..BAND_NM as usize)
@@ -397,6 +397,43 @@ impl LightField {
         std::array::from_fn(|b| own[b].max((p.light.scatter * profile[y][b] as f64) as f32))
     }
 
+    /// Light reaching the tissue of the taken fine cell (x, y), from the layer's fine field
+    /// (`self`) and the unshadowed light of every fine row (`profile`), by the rules of a
+    /// rock surface: none if no neighbour is open water; otherwise per band the larger of the
+    /// water directly above it (or, with none there, the share `scatter` of the mean of its
+    /// water neighbours) and the share `scatter` of its row's unshadowed light, which reaches
+    /// it from the open water in front.
+    pub fn at_face(
+        &self,
+        fine: &crate::coral::Fine,
+        profile: &[[f32; N_BANDS]],
+        x: usize,
+        y: usize,
+        p: &Params,
+    ) -> [f32; N_BANDS] {
+        let w = fine.occ.w;
+        let water: Vec<(usize, usize)> = [(0i64, -1i64), (-1, 0), (1, 0), (0, 1)]
+            .iter()
+            .map(|(dx, dy)| (x as i64 + dx, y as i64 + dy))
+            .filter(|(nx, ny)| fine.in_bounds(*nx, *ny) && fine.is_water(*nx as usize, *ny as usize))
+            .map(|(nx, ny)| (nx as usize, ny as usize))
+            .collect();
+        if water.is_empty() {
+            return [0.0; N_BANDS];
+        }
+        let scatter = p.light.scatter;
+        let own: [f32; N_BANDS] = if water[0] == (x, y.wrapping_sub(1)) {
+            self.cell[(y - 1) * w + x]
+        } else {
+            std::array::from_fn(|b| {
+                let sum: f64 = water.iter().map(|(nx, ny)| self.cell[ny * w + nx][b] as f64).sum();
+                (sum / water.len() as f64 * scatter) as f32
+            })
+        };
+        let row = profile.get(y).copied().unwrap_or([0.0; N_BANDS]);
+        std::array::from_fn(|b| own[b].max((scatter * row[b] as f64) as f32))
+    }
+
     /// Photosynthetically active radiation: the photon flux between 400 and 700 nm.
     pub fn par(v: &[f32; N_BANDS]) -> f64 {
         v[1..].iter().map(|x| *x as f64).sum()
@@ -756,6 +793,96 @@ mod tests {
         let got = l.at_surface(&g, &profile, shaded, &p);
         assert_eq!(got, l.cell[g.w * 84 + 15]);
         assert!(got[3] > 0.0 && got[3] < 0.4 * profile[84][3]);
+    }
+
+    /// A block of coral, 4 fine cells wide and 4 high, in open water: fine columns 20..24,
+    /// fine rows 60..64 of the open tank.
+    fn coral_block(g: &Grid) -> crate::coral::Occupancy {
+        let mut occ = crate::coral::Occupancy::new(g.w * FINE, g.h * FINE);
+        for y in 60..64 {
+            for x in 20..24 {
+                occ.set(g, x, y, crate::coral::CORAL);
+            }
+        }
+        occ
+    }
+
+    #[test]
+    fn a_coral_cell_casts_a_shadow() {
+        let g = tank(false);
+        let occ = coral_block(&g);
+        let fine = crate::coral::Fine { grid: &g, occ: &occ };
+        let p = Params::default_params();
+        let l = compute_light(&fine, &TOP, &CLEAN, &p);
+        let profile = row_profile(g.h * FINE, &TOP, &CLEAN, &p);
+        let fw = g.w * FINE;
+        let s = p.light.scatter;
+        // above the block the beam, in it nothing, below it the front share and not the beam
+        assert_eq!(l.cell[59 * fw + 21], profile[59]);
+        assert_eq!(l.cell[61 * fw + 21], [0.0; N_BANDS]);
+        for y in [64, 100, 160] {
+            for b in 0..N_BANDS {
+                assert_eq!(l.cell[y * fw + 21][b], (s * profile[y][b] as f64) as f32, "row {y}, band {b}");
+            }
+        }
+        // the column beside the block is lit all the way down
+        assert_eq!(l.cell[100 * fw + 24], profile[100]);
+        // and the environment cell half under the block... is the mean of its free fine cells
+        let coarse = l.coarsen(&fine);
+        assert_eq!(coarse.cell[30 * g.w + 10], [0.0; N_BANDS], "a cell full of coral holds no light");
+        assert_eq!(coarse.cell[29 * g.w + 10], coarse_profile(&profile)[29]);
+        // without the block nothing is shaded
+        let empty = crate::coral::Occupancy::new(fw, g.h * FINE);
+        let open = compute_light(&crate::coral::Fine { grid: &g, occ: &empty }, &TOP, &CLEAN, &p);
+        assert_eq!(open.cell, compute_light(&FineOf(&g), &TOP, &CLEAN, &p).cell);
+    }
+
+    #[test]
+    fn a_coral_face_is_lit_like_a_rock_face() {
+        let g = tank(false);
+        let occ = coral_block(&g);
+        let fine = crate::coral::Fine { grid: &g, occ: &occ };
+        let p = Params::default_params();
+        let l = compute_light(&fine, &TOP, &CLEAN, &p);
+        let profile = row_profile(g.h * FINE, &TOP, &CLEAN, &p);
+        let s = p.light.scatter;
+        // a top cell takes the beam of the water above it
+        assert_eq!(l.at_face(&fine, &profile, 21, 60, &p), profile[59]);
+        // a side cell: its one water neighbour is lit, it takes the scattered share of it,
+        // which is the front share of its own row
+        let side = l.at_face(&fine, &profile, 20, 61, &p);
+        for b in 0..N_BANDS {
+            assert_eq!(side[b], (s * profile[61][b] as f64) as f32, "band {b}");
+        }
+        // a bottom cell: the water below is in shadow (s x row 64), a share s of that is less
+        // than the front share of its own row, which it takes
+        let under = l.at_face(&fine, &profile, 21, 63, &p);
+        for b in 0..N_BANDS {
+            assert_eq!(under[b], (s * profile[63][b] as f64) as f32, "band {b}");
+            assert!((s * s * profile[64][b] as f64) < under[b] as f64 || under[b] == 0.0);
+        }
+        // a top corner has water above and beside: the water above wins
+        assert_eq!(l.at_face(&fine, &profile, 20, 60, &p), profile[59]);
+    }
+
+    #[test]
+    fn an_inner_coral_cell_is_dark() {
+        let g = tank(false);
+        let occ = coral_block(&g);
+        let fine = crate::coral::Fine { grid: &g, occ: &occ };
+        let p = Params::default_params();
+        let l = compute_light(&fine, &TOP, &CLEAN, &p);
+        let profile = row_profile(g.h * FINE, &TOP, &CLEAN, &p);
+        for (x, y) in [(21, 61), (22, 61), (21, 62), (22, 62)] {
+            assert_eq!(l.at_face(&fine, &profile, x, y, &p), [0.0; N_BANDS], "({x}, {y})");
+        }
+        // a cell at the tank's edge counts only the neighbours that exist
+        let mut edge = crate::coral::Occupancy::new(g.w * FINE, g.h * FINE);
+        edge.set(&g, 0, 0, crate::coral::CORAL);
+        let fine = crate::coral::Fine { grid: &g, occ: &edge };
+        let l = compute_light(&fine, &TOP, &CLEAN, &p);
+        let got = l.at_face(&fine, &profile, 0, 0, &p);
+        assert!(got[3] > 0.0, "lit from beside and below");
     }
 
     /// The rule's consequence for sand that sees only shaded water beside it: the scattered
