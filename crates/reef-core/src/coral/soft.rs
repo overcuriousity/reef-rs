@@ -314,6 +314,8 @@ mod tests {
             next_id: 1,
             flow_stale: false,
             occ: [Occupancy::new(fw, fh), Occupancy::new(fw, fh)],
+            today: Default::default(),
+            yesterday: Default::default(),
         };
         let behind = (layer == Layer::Front).then(|| Grid::new(W, H, vec![CellKind::Water; W * H]));
         let mut s = Stage { grid, behind, cfg, corals, layer };

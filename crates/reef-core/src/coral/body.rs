@@ -615,6 +615,8 @@ mod tests {
             next_id: 1,
             flow_stale: false,
             occ: [Occupancy::new(1, 1), Occupancy::new(1, 1)],
+            today: Default::default(),
+            yesterday: Default::default(),
         };
         let mut colony = bare_colony(&mut corals, Layer::Rock);
         let mut c = cell(0, 0, sp.body.host_c_m2 * AREA, sp.body.sym_c_m2 * AREA);

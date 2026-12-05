@@ -10,6 +10,7 @@ use crate::world::World;
 
 pub mod v2;
 pub mod v3;
+pub mod v4;
 
 pub const MAGIC: [u8; 8] = *b"REEFWRLD";
 /// Raise this whenever the serialised world changes shape, parameters included, so that an
@@ -20,7 +21,9 @@ pub const MAGIC: [u8; 8] = *b"REEFWRLD";
 /// Task 1 of that plan and no format-3 tank has been saved or published.
 /// 4: the environment on cells of 6 mm (2026-12-05). Format 4 is defined by the tasks of stage
 /// 2's plan A together: no format 4 tank is saved or published before that plan's last task.
-pub const VERSION: u32 = 4;
+/// 5: a species record carries its stock of starter networks and the values for breeding and
+/// attack; the corals carry the day's totals (2026-12-05, stage 2's plan B).
+pub const VERSION: u32 = 5;
 const HEADER_LEN: usize = 8 + 4 + 8 + 4;
 
 #[derive(Debug)]
@@ -92,7 +95,7 @@ pub type Upgrade = fn(&[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError>;
 
 /// Upgrades from older formats: the format each applies to, and the function. There is no way
 /// to carry a format 1 file over.
-pub const UPGRADES: &[(u32, Upgrade)] = &[(2, upgrade_v2_to_v3), (3, upgrade_v3_to_v4)];
+pub const UPGRADES: &[(u32, Upgrade)] = &[(2, upgrade_v2_to_v3), (3, upgrade_v3_to_v4), (4, upgrade_v4_to_v5)];
 
 /// Format 2 to 3: every rock cell gets its inside; see `World::from_v2`.
 fn upgrade_v2_to_v3(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {
@@ -108,7 +111,31 @@ fn upgrade_v3_to_v4(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError>
     let old: v3::World = postcard::from_bytes(payload).map_err(|_| SaveError::Corrupt)?;
     old.check().map_err(SaveError::Invalid)?;
     let (world, notes) = old.upgrade().map_err(SaveError::Invalid)?;
-    Ok((world.to_bytes(), notes))
+    Ok((format_4_payload(&world), notes))
+}
+
+fn format_4_payload(world: &World) -> Vec<u8> {
+    postcard::to_allocvec(&v4::World::from_current(world)).expect("serialising to memory cannot fail")
+}
+
+/// The bytes of a format 4 world file holding `world`, without what format 5 added (the
+/// species' stock and new values, the day's totals). Format 4 is otherwise only read; this
+/// writes it for the step from format 3 and for tests of the upgrade.
+pub fn format_4_file(world: &World) -> Vec<u8> {
+    let payload = format_4_payload(world);
+    let mut bytes = MAGIC.to_vec();
+    bytes.extend_from_slice(&4u32.to_le_bytes());
+    bytes.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+    bytes.extend_from_slice(&crc32fast::hash(&payload).to_le_bytes());
+    bytes.extend_from_slice(&payload);
+    bytes
+}
+
+/// Format 4 to 5: the colonies stay as they are; every species is replaced by the program's
+/// species of the same name, with its stock; see `v4::World::upgrade`.
+fn upgrade_v4_to_v5(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {
+    let old: v4::World = postcard::from_bytes(payload).map_err(|_| SaveError::Corrupt)?;
+    Ok((old.upgrade().to_bytes(), vec![v4::NOTE.to_string()]))
 }
 
 /// Reads a world from `path`, or says why it cannot be trusted.
@@ -972,14 +999,65 @@ mod tests {
     }
 
     #[test]
-    fn format_5_is_refused() {
-        let dir = temp_dir("format5");
+    fn a_format_4_tank_becomes_format_5() {
+        let mut w = crate::testutil::coral_world(3);
+        let mut levels = crate::coral::brain::NAIVE;
+        levels[crate::coral::brain::COUT_EXTEND] = 0.9;
+        w.corals.colonies[0].net = crate::net::Net::flat(levels);
+        w.corals.today.fixed_c = 1.0;
+        let old = v4::World::from_current(&w);
+        let (back, from, notes) = loaded(4, &postcard::to_allocvec(&old).unwrap(), "upgrade-v4").unwrap();
+        assert_eq!(from, 4);
+        assert_eq!(back.corals.colonies, w.corals.colonies, "cells, tissue, reserve and network as they were");
+        assert_eq!(back.corals.species, crate::coral::species::built_in());
+        assert_eq!(back.corals.today, crate::coral::DayTotals::default());
+        assert_eq!(back.corals.yesterday, crate::coral::DayTotals::default());
+        same_inventory(w.inventory(), back.inventory());
+        assert_eq!(notes, ["species values replaced by the program's; the stock of starter networks added"]);
+        assert!(back.step == w.step && back.pool == w.pool && back.equip == w.equip);
+        // the bytes of a format 4 file are what `format_4_file` writes
+        let dir = temp_dir("v4-file");
+        std::fs::write(dir.join("w.reef"), format_4_file(&w)).unwrap();
+        let (again, from) = load_any(&dir.join("w.reef")).unwrap();
+        assert!(from == 4 && again.to_bytes() == back.to_bytes());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_unknown_species_keeps_its_values() {
+        let w = crate::testutil::coral_world(3);
+        let mut old = v4::World::from_current(&w);
+        old.corals.species[0].name = "mine".into();
+        old.corals.species[0].body.pmax *= 2.0;
+        let (back, _, _) = loaded(4, &postcard::to_allocvec(&old).unwrap(), "upgrade-v4-mine").unwrap();
+        let mine = &back.corals.species[0];
+        assert_eq!(mine.name, "mine");
+        assert_eq!(mine.body.pmax, 2.0 * w.corals.species[0].body.pmax);
+        assert_eq!(mine.stony.as_ref().unwrap().mature_cells, 60.0);
+        assert_eq!((mine.body.attack_rate, mine.body.attack_cost), (0.2, 2.0e-7));
+        assert!(mine.stock.is_empty());
+        assert_eq!(back.corals.species[1], crate::coral::species::built_in()[1]);
+        assert_eq!(back.corals.colonies, w.corals.colonies);
+    }
+
+    #[test]
+    fn a_format_3_tank_still_upgrades_through_4() {
+        let w = lived_in(4);
+        let (back, from, notes) = upgraded_v3(&v3::World::split_from(&w), "v3-through-4").unwrap();
+        assert_eq!(from, 3);
+        assert!(notes.iter().any(|n| n.contains("the stock of starter networks added")), "{notes:?}");
+        back.check_shape().unwrap();
+    }
+
+    #[test]
+    fn format_6_is_refused() {
+        let dir = temp_dir("format6");
         let path = dir.join("w.reef");
         save(&small_world(1), &path).unwrap();
         let mut bytes = std::fs::read(&path).unwrap();
-        bytes[8..12].copy_from_slice(&5u32.to_le_bytes());
+        bytes[8..12].copy_from_slice(&6u32.to_le_bytes());
         std::fs::write(&path, bytes).unwrap();
-        assert!(matches!(load(&path), Err(SaveError::UnsupportedVersion(5))));
+        assert!(matches!(load(&path), Err(SaveError::UnsupportedVersion(6))));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

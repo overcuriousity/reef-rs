@@ -874,3 +874,20 @@ light could be stated. The need for current (0.12 m/s) says the same thing where
 Found, not acted on: Pocillopora's "stress above" (314) lies just over the default lamp's 300 at the
 surface. A frag near the surface in the reference tank is close to slow bleaching by the model's own
 numbers. It rests on `ros_k`, `repair`, `bleach_at` and `o2_excess_max`, all assumptions.
+
+## 2026-12-05: Stage 2 Plan B, Task 2: values frozen
+
+Frozen before any colony has bred or attacked, and before any hatchery run:
+
+| Parameter | Value | Unit | Source |
+|---|---|---|---|
+| `[stony] mature_cells` | 60 | fine cells of 3 mm | assumption (a bush about 2.5 cm across; *P. damicornis* broods at a few cm, recalled, not opened) |
+| `[body] attack_rate` | 0.2 | share of the tissue in reach per day at full attack | assumption |
+| `[body] attack_cost` | 2.0e-7 | mol C per m² per s at full attack | assumption (as `ext_cost`) |
+
+Format: the world file is format 5. A species record carries its stock of starter networks
+(`SpeciesDef::stock`, compiled in from `species/<name>/stock.bin`; both files hold an empty stock until
+the hatchery has run), and the corals carry the day's totals of carbon fixed, burnt and eaten. A
+format 4 file is carried over by `reef migrate`: its colonies stay as they are, each species is
+replaced by the program's species of the same name (one the program does not know keeps its values
+and gets the three values above and an empty stock), and the totals start at zero.

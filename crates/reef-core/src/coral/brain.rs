@@ -235,6 +235,8 @@ mod tests {
             next_id: 1,
             flow_stale: false,
             occ: [Occupancy::new(40, 40), Occupancy::new(40, 40)],
+            today: Default::default(),
+            yesterday: Default::default(),
         }
     }
 

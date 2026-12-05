@@ -45,6 +45,8 @@ cost_tissue_kj = { value = 100.0, unit = "kJ per mol C built", source = "assumpt
 starve_rate = { value = 0.02, unit = "per day", source = "assumption" }
 dead_below = { value = 0.05, unit = "share", source = "assumption" }
 reach_cells = { value = 3.0, unit = "fine cells of 3 mm", source = "assumption (sweeper reach about 1 cm)" }
+attack_rate = { value = 0.2, unit = "share of the tissue in reach per day at full attack", source = "assumption" }
+attack_cost = { value = 2.0e-7, unit = "mol C per m2 per s at full attack", source = "assumption (as ext_cost)" }
 
 [soft]
 c_per_m3 = { value = 2000.0, unit = "mol C per m3 of stalk", source = "assumption (soft tissue about 5% organic carbon by wet mass)" }
