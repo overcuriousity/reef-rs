@@ -717,3 +717,36 @@ No parameter value changed. New rules that read the frozen values:
   network answers 0.0001, as `Net::flat` does for the seed strains: a naive coral expels symbionts at one
   ten-thousandth of `expel_max`. Before this task the body was fed exact zeros.
 - Strains mutate as before (`mutating_strains_is_unchanged`); `perturb_net` now takes the network alone.
+
+## 2026-12-05: Stage 2 Plan A, Task 16: pulsing xenia
+
+No parameter value changed. New rules that read the frozen values:
+
+- A soft coral's stalk is tissue throughout: every fine cell of it holds `soft.c_per_m3` × its volume of
+  host tissue (0.54 mmol C per cell at 3 cm depth), inner cells included, and a frag comes so. Inner cells
+  cost upkeep and can starve and be rebuilt; they take nothing in. For a soft coral `body.host_c_m2` is
+  no longer read.
+- Shape, once an hour (`coral::soft::reshape`): tissue for more than `1 + grow_margin` times its cells adds
+  a row to the lowest stalk (up to `stalk_max_cells`), else a new stalk of two rows on the nearest free
+  foot within `spread_cells`; tissue for fewer than `shrink_at` times its cells gives up the top row of
+  the tallest stalk.
+- Polyps: `2 + height / 2` per stalk up to `polyps_max`, each adding `polyp_area_m2` of tissue area to the
+  stalk's top row. Pulsing (output 6) divides the boundary layer over the crown by `1 + pulse_gain × pulse`
+  and costs `pulse_cost × pulse` per m² of crown.
+
+Rulings where the plan was open:
+
+- For the colony to reach the growth threshold, a soft cell's tissue may thicken to
+  `1 + 2 × grow_margin` times what fills it (1.4 times with the frozen margin). The factor 2 is a choice
+  of this implementation, not a sourced value.
+- A new stalk is also started when no stalk can gain a row because something stands above it, not only
+  when all are at full height.
+- A colony never gives up its last row; it dies of too little tissue instead.
+- The tissue is measured against the depth the colony would have after the change.
+
+Finding, by hand, not corrected: stalk tissue by volume is about 3.6 times the tissue the frag had by
+area before this task (12 cells of 0.54 mmol against 9 surface cells of 0.20 mmol), on the same lit area.
+Its upkeep rises alike: about 3.7 micromol C per m² of surface tissue per second for the host alone at
+`maint_host` 0.08 per day, against a fixation of about 2 at full lamp. A xenia frag therefore lives off
+its reserve and then wastes faster than Pocillopora does (see Task 13's finding). `c_per_m3`,
+`maint_host` and the light per tissue area are all assumptions; the calibration is open for the owner.

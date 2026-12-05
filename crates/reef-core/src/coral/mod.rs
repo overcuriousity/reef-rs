@@ -7,6 +7,7 @@
 pub mod body;
 pub mod brain;
 pub mod skeleton;
+pub mod soft;
 pub mod species;
 
 use serde::{Deserialize, Serialize};
@@ -429,8 +430,14 @@ impl Corals {
         let fine = self.fine(layer, grid);
         let mut patches = 0;
         for cell in &mut colony.cells {
-            if touches_water(&fine, cell.x as usize, cell.y as usize) {
-                cell.host_c = sp.body.host_c_m2 * area;
+            let wet = touches_water(&fine, cell.x as usize, cell.y as usize);
+            // a stony coral's tissue lies on its surface; a soft coral's stalk is tissue throughout
+            match &sp.soft {
+                Some(so) => cell.host_c = soft::cell_c(colony.depth_m, so),
+                None if wet => cell.host_c = sp.body.host_c_m2 * area,
+                None => {}
+            }
+            if wet {
                 cell.sym_c = sp.body.sym_c_m2 * area;
                 patches += 1;
             }

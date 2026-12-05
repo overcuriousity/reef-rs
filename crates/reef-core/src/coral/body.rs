@@ -12,9 +12,9 @@
 //! field, and `budget` never takes more than that share of its own demand.
 
 pub use crate::coral::brain::NAIVE;
-use crate::coral::brain::{COUT_EXPEL, COUT_FEED, COUT_MUCUS};
+use crate::coral::brain::{COUT_EXPEL, COUT_FEED, COUT_MUCUS, COUT_PULSE};
 use crate::coral::species::{Body, SpeciesDef};
-use crate::coral::{Colony, screen, skeleton};
+use crate::coral::{Colony, screen, skeleton, soft};
 use crate::fields::{Field, N_FIELDS};
 use crate::inventory::{BIOMASS_N_PER_C, BIOMASS_P_PER_C};
 use crate::light::{LightField, N_BANDS};
@@ -45,6 +45,8 @@ pub struct PatchEnv {
     /// Aragonite saturation of the open water.
     pub omega: f64,
     pub area_m2: f64,
+    /// The part of `area_m2` that is a soft coral's polyps on this cell (its crown), m².
+    pub crown_m2: f64,
 }
 
 /// The most a colony could take in one coral step: of each field of the open water (mol),
@@ -85,6 +87,8 @@ pub struct CellOut {
     pub d_sym: f64,
     /// The cell's stress after the step.
     pub stress: f32,
+    /// How hard the cell's polyps pulse after the step (a soft coral's crown), 0 to 1.
+    pub pulse: f32,
 }
 
 /// What one coral step does to a colony and, through it, to the open water.
@@ -118,6 +122,11 @@ struct Patch {
     host_room: f64,
     /// The most skeleton the patch would lay down, mol CaCO3.
     calc_max: f64,
+    /// The host tissue that fills the cell, mol C; 0 where the coral has none (inside a
+    /// stony coral).
+    full: f64,
+    /// How hard the cell's polyps pulse, 0 to 1; 0 for a cell without a crown.
+    pulse: f32,
 }
 
 /// Everything `demand` and `budget` both need.
@@ -158,10 +167,48 @@ fn prepare(
     let (mut sym_room, mut host_room, mut calc) = (0.0, 0.0, 0.0);
     for ((cell, env), expr) in colony.cells.iter().zip(envs).zip(expr) {
         let a = env.area_m2;
+        // The host tissue that fills the cell: a stony coral's lies on its surface, a soft
+        // coral's stalk is tissue throughout, and may thicken beyond that so far that the
+        // colony can grow (`soft::reshape`).
+        let (full, room_h) = match &sp.soft {
+            Some(so) => {
+                let full = soft::cell_c(colony.depth_m, so);
+                (full, ((1.0 + 2.0 * so.grow_margin) * full - cell.host_c).max(0.0))
+            }
+            None => (b.host_c_m2 * a, (b.host_c_m2 * a - cell.host_c).max(0.0)),
+        };
+        let warmth = p.microbe.q10.powf((env.temp_c - 25.0) / 10.0);
+        let keep = (b.maint_host * warmth * cell.host_c + b.maint_sym * cell.sym_c) * dt_day;
         if a <= 0.0 {
-            patches.push(Patch { absorbed: 0.0, fix_max: 0.0, sym_room: 0.0, host_room: 0.0, calc_max: 0.0 });
+            // inside a stony coral there is no tissue; a soft coral's inner cell keeps its
+            // tissue alive and takes nothing in
+            if full > 0.0 {
+                upkeep += keep;
+                host_c += cell.host_c;
+                sym_c += cell.sym_c;
+                host_room += room_h;
+            }
+            let host_room = if full > 0.0 { room_h } else { 0.0 };
+            patches.push(Patch {
+                absorbed: 0.0,
+                fix_max: 0.0,
+                sym_room: 0.0,
+                host_room,
+                calc_max: 0.0,
+                full,
+                pulse: 0.0,
+            });
             continue;
         }
+        // 13. A soft coral's polyps pulse as its network asks: that stirs the water over the
+        // crown, and costs.
+        let (pulse, stir, pulse_cost) = match &sp.soft {
+            Some(so) if env.crown_m2 > 0.0 => {
+                let pulse = level(expr, COUT_PULSE);
+                (pulse, 1.0 + so.pulse_gain * pulse, so.pulse_cost * pulse * env.crown_m2 * dt_s)
+            }
+            _ => (0.0, 1.0, 0.0),
+        };
         // 1. How far the polyps are out (`Corals::sense` moves them, every step).
         let e = b.ext_floor + (1.0 - b.ext_floor) * (cell.ext as f64).clamp(0.0, 1.0);
         // 2. Light: through the host's pigments to the symbionts. The light falls on the
@@ -174,7 +221,7 @@ fn prepare(
         let absorbed = photons * e * face * dt_s * 1e-6;
         // 3. Fixation: the least of the light, the symbionts' capacity (less the stressed
         // share) and the oxygen that can leave the tissue.
-        let reach = p.physics.d_solute / boundary_layer_m(env.flow_m_s, p) * a * dt_s;
+        let reach = p.physics.d_solute / (boundary_layer_m(env.flow_m_s, p) / stir) * a * dt_s;
         let by_light = p.light.quantum_yield * absorbed;
         let by_capacity = b.pmax * cell.sym_c * dt_day * (1.0 - cell.stress as f64).clamp(0.0, 1.0);
         let by_oxygen = reach * b.o2_excess_max;
@@ -189,11 +236,8 @@ fn prepare(
         let feed = level(expr, COUT_FEED);
         let cleared_m3 = b.clearance * a * e * feed * dt_s;
         // 7. Costs.
-        let warmth = p.microbe.q10.powf((env.temp_c - 25.0) / 10.0);
-        upkeep += (b.maint_host * warmth * cell.host_c + b.maint_sym * cell.sym_c) * dt_day
-            + (b.ext_cost * e + b.feed_cost * feed) * a * dt_s;
+        upkeep += keep + (b.ext_cost * e + b.feed_cost * feed) * a * dt_s + pulse_cost;
         let room_s = (b.sym_growth_max * cell.sym_c * dt_day).min((b.sym_c_m2_max * a - cell.sym_c).max(0.0));
-        let room_h = (b.host_c_m2 * a - cell.host_c).max(0.0);
         host_c += cell.host_c;
         sym_c += cell.sym_c;
         mucus += level(expr, COUT_MUCUS) * a;
@@ -219,7 +263,15 @@ fn prepare(
         bound.fields[Field::PomN as usize] += b.assim * cleared_m3 * env.conc[Field::PomN as usize].max(0.0);
         bound.fields[Field::PomP as usize] += b.assim * cleared_m3 * env.conc[Field::PomP as usize].max(0.0);
         bound.drift_c += cleared_m3 * env.drift_c.max(0.0);
-        patches.push(Patch { absorbed, fix_max, sym_room: room_s, host_room: room_h, calc_max });
+        patches.push(Patch {
+            absorbed,
+            fix_max,
+            sym_room: room_s,
+            host_room: room_h,
+            calc_max,
+            full,
+            pulse: pulse as f32,
+        });
     }
     // The most nitrogen and phosphorus any growth could use, and the most oxygen any
     // burning could use.
@@ -347,7 +399,7 @@ pub fn budget(
     let mut fixed = 0.0;
     for ((cell, env), (patch, expr)) in colony.cells.iter().zip(envs).zip(pre.patches.iter().zip(expr)) {
         if env.area_m2 <= 0.0 {
-            cells.push(CellOut { d_host: 0.0, d_sym: 0.0, stress: cell.stress });
+            cells.push(CellOut { d_host: 0.0, d_sym: 0.0, stress: cell.stress, pulse: 0.0 });
             continue;
         }
         let fix = patch.fix_max * dic_share;
@@ -365,7 +417,7 @@ pub fn budget(
         let rate = if stress > b.bleach_at { b.bleach_rate } else { 0.0 } + b.expel_max * level(expr, COUT_EXPEL);
         let shed = (cell.sym_c * rate * dt_day).min(cell.sym_c);
         t.shed += shed;
-        cells.push(CellOut { d_host: 0.0, d_sym: -shed, stress: stress as f32 });
+        cells.push(CellOut { d_host: 0.0, d_sym: -shed, stress: stress as f32, pulse: patch.pulse });
     }
 
     // 6. Feeding: particles and drifting cells from the water the patches clear. What is
@@ -459,8 +511,8 @@ pub fn budget(
     // What each patch gets of the growth, and what it loses to starvation.
     let mut host_after = 0.0;
     let mut host_full = 0.0;
-    for ((cell, env), (patch, out)) in colony.cells.iter().zip(envs).zip(pre.patches.iter().zip(&mut cells)) {
-        if env.area_m2 <= 0.0 {
+    for (cell, (patch, out)) in colony.cells.iter().zip(pre.patches.iter().zip(&mut cells)) {
+        if patch.full <= 0.0 {
             continue;
         }
         if sym_room > 0.0 {
@@ -473,7 +525,7 @@ pub fn budget(
         out.d_host -= starved;
         t.shed += starved;
         host_after += cell.host_c + out.d_host;
-        host_full += b.host_c_m2 * env.area_m2;
+        host_full += patch.full;
     }
 
     // 11. Death: too little host tissue left. All tissue becomes particles, the reserve
@@ -548,6 +600,7 @@ mod tests {
             temp_c: 25.0,
             omega: 1.0,
             area_m2: AREA,
+            crown_m2: 0.0,
         }
     }
 
@@ -915,6 +968,120 @@ mod tests {
         assert_balanced(&none);
     }
 
+    /// A xenia colony of one cell that carries a crown of four polyps on three cells, with
+    /// the water it stands in: `par_per_band` of light and `flow` m/s.
+    fn crown_patch(par_per_band: f32, flow: f64) -> (Colony, SpeciesDef, PatchEnv) {
+        let sp = built_in().remove(1);
+        let so = sp.soft.clone().unwrap();
+        let (mut colony, _) = one_patch();
+        colony.species = 1;
+        colony.depth_m = 0.03;
+        let crown = 4.0 * so.polyp_area_m2 / 3.0;
+        let area = crate::config::FINE_M * 0.03 * sp.body.area_factor + crown;
+        colony.cells[0].host_c = soft::cell_c(0.03, &so);
+        colony.cells[0].sym_c = sp.body.sym_c_m2 * area;
+        colony.reserve_c = 0.2 * colony.tissue_c();
+        let e = PatchEnv { area_m2: area, crown_m2: crown, ..env(par_per_band, flow) };
+        (colony, sp, e)
+    }
+
+    fn pulsing(level: f32) -> [f32; N_OUT] {
+        let mut expr = NAIVE;
+        expr[COUT_PULSE] = level;
+        expr
+    }
+
+    #[test]
+    fn pulsing_pays_in_still_bright_water() {
+        // PAR 300 in water moving at 1 cm/s
+        let (colony, sp, e) = crown_patch(20.0, 0.01);
+        let still = run(&colony, &sp, &e, pulsing(0.0));
+        let beating = run(&colony, &sp, &e, pulsing(1.0));
+        assert_eq!((still.cells[0].pulse, beating.cells[0].pulse), (0.0, 1.0));
+        assert!(beating.fixed_c > 1.5 * still.fixed_c, "{} vs {}", beating.fixed_c, still.fixed_c);
+        let net = |o: &ColonyOut| o.fixed_c - o.burnt_c;
+        assert!(net(&beating) > net(&still), "pulsing pays: {} vs {}", net(&beating), net(&still));
+        assert_balanced(&still);
+        assert_balanced(&beating);
+        // half the beat: in between
+        let half = run(&colony, &sp, &e, pulsing(0.5));
+        assert!(half.fixed_c > still.fixed_c && half.fixed_c < beating.fixed_c);
+        assert_eq!(half.cells[0].pulse, 0.5);
+    }
+
+    #[test]
+    fn pulsing_costs_in_the_dark() {
+        let (colony, sp, e) = crown_patch(0.0, 0.01);
+        let so = sp.soft.clone().unwrap();
+        let still = run(&colony, &sp, &e, pulsing(0.0));
+        let beating = run(&colony, &sp, &e, pulsing(1.0));
+        assert!(beating.d_reserve < still.d_reserve, "a smaller reserve");
+        // by the species' cost on the crown's area
+        let cost = so.pulse_cost * e.crown_m2 * DT;
+        assert!((beating.burnt_c - still.burnt_c - cost).abs() < 1e-9 * cost);
+        assert_balanced(&beating);
+        // a cell without a crown does not pulse, whatever is asked
+        let side = PatchEnv { crown_m2: 0.0, ..e.clone() };
+        let out = run(&colony, &sp, &side, pulsing(1.0));
+        assert_eq!(out.cells[0].pulse, 0.0);
+        assert_eq!(out.burnt_c, run(&colony, &sp, &side, pulsing(0.0)).burnt_c);
+        // nor does a stony coral
+        let (stony, pocillopora) = one_patch();
+        let crowned = PatchEnv { crown_m2: 1e-4, ..env(0.0, 0.01) };
+        assert_eq!(run(&stony, &pocillopora, &crowned, pulsing(1.0)).cells[0].pulse, 0.0);
+    }
+
+    #[test]
+    fn in_fast_water_pulsing_gains_nothing() {
+        let (colony, sp, e) = crown_patch(20.0, 0.3);
+        let still = run(&colony, &sp, &e, pulsing(0.0));
+        let beating = run(&colony, &sp, &e, pulsing(1.0));
+        assert!((beating.fixed_c / still.fixed_c - 1.0).abs() < 0.01, "{} vs {}", beating.fixed_c, still.fixed_c);
+        assert!(beating.burnt_c > still.burnt_c, "and it still costs");
+    }
+
+    #[test]
+    fn a_soft_corals_inner_cell_lives_on_the_colony() {
+        // two cells of stalk: one at the surface, one inside
+        let (mut colony, sp, e) = crown_patch(0.0, 0.1);
+        let so = sp.soft.clone().unwrap();
+        let mut inner = colony.cells[0].clone();
+        inner.x = 1;
+        inner.sym_c = 0.0;
+        colony.cells.push(inner);
+        let inside = PatchEnv { area_m2: 0.0, crown_m2: 0.0, ..e.clone() };
+        let run2 = |c: &Colony| budget(c, &sp, &[e.clone(), inside.clone()], &[NAIVE; 2], &Share::all(), DT, &params());
+        let alone = run(&colony, &sp, &e, NAIVE);
+        let both = run2(&colony);
+        // the inner cell's host tissue is kept alive: more is burnt, by its maintenance
+        let keep = sp.body.maint_host * soft::cell_c(0.03, &so) * DT / 86400.0;
+        assert!(
+            (both.burnt_c - alone.burnt_c - keep).abs() < 1e-6 * keep,
+            "{} vs {keep}",
+            both.burnt_c - alone.burnt_c
+        );
+        assert_balanced(&both);
+        // a thin inner cell is rebuilt from a full reserve, up to twice the margin above full
+        colony.cells[1].host_c *= 0.5;
+        colony.reserve_c = colony.tissue_c();
+        let out = run2(&colony);
+        assert!(out.cells[1].d_host > 0.0);
+        assert_balanced(&out);
+        colony.cells[0].host_c = (1.0 + 2.0 * so.grow_margin) * soft::cell_c(0.03, &so);
+        colony.cells[1].host_c = colony.cells[0].host_c;
+        let out = run2(&colony);
+        assert_eq!((out.cells[0].d_host, out.cells[1].d_host), (0.0, 0.0), "no thicker than that");
+        // a starving colony loses tissue inside as well, and dies of too little of it
+        colony.reserve_c = 0.0;
+        let out = run2(&colony);
+        assert!(out.cells[1].d_host < 0.0);
+        colony.cells[0].host_c = 0.01 * soft::cell_c(0.03, &so);
+        colony.cells[1].host_c = colony.cells[0].host_c;
+        let out = run2(&colony);
+        assert!(out.died.is_some());
+        assert_balanced(&out);
+    }
+
     #[test]
     fn every_budget_balances() {
         let species = built_in();
@@ -948,6 +1115,7 @@ mod tests {
                     e.omega = 5.0 * r(42);
                     // every third cell touches no water
                     e.area_m2 = if j == 2 { 0.0 } else { AREA * (0.5 + rr(2)) };
+                    e.crown_m2 = if j == 0 { 0.5 * e.area_m2 } else { 0.0 };
                     e
                 })
                 .collect();

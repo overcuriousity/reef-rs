@@ -14,6 +14,7 @@ use crate::config::{
 use crate::coral::body::{COR_EVERY, ColonyOut, Demand, PatchEnv, Share, budget, demand};
 use crate::coral::brain::patch_inputs;
 use crate::coral::skeleton::{GROW_EVERY, grow};
+use crate::coral::soft::{Reshaped, crown_areas, reshape};
 use crate::coral::{BodyPlan, Corals, Fine, touches_water};
 use crate::dynamics::{Event, attach_detach_with, enforce_limits, mutate, refresh_active, spread, surface_slots_open};
 use crate::equipment::{
@@ -849,10 +850,14 @@ impl World {
         let sp = &self.corals.species[c.species as usize];
         let fine = self.fine(c.layer);
         let area = c.patch_area_m2(sp);
+        // a soft coral's polyps add tissue area to its stalks' top rows
+        let crowns = sp.soft.as_ref().map(|so| crown_areas(c, so));
         c.cells
             .iter()
             .zip(face_light)
-            .map(|(cell, light)| {
+            .enumerate()
+            .map(|(k, (cell, light))| {
+                let crown_m2 = crowns.as_ref().map_or(0.0, |areas| areas[k]);
                 let (x, y) = (cell.x as usize, cell.y as usize);
                 let (ex, ey) = (x / FINE, y / FINE);
                 let flow_m_s = match c.layer {
@@ -872,7 +877,8 @@ impl World {
                     drift_c: *drift_c,
                     temp_c: self.temp_c,
                     omega: *omega,
-                    area_m2: if touches_water(&fine, x, y) { area } else { 0.0 },
+                    area_m2: if touches_water(&fine, x, y) { area + crown_m2 } else { 0.0 },
+                    crown_m2: if touches_water(&fine, x, y) { crown_m2 } else { 0.0 },
                 }
             })
             .collect()
@@ -972,6 +978,7 @@ impl World {
                 cell.host_c = (cell.host_c + d.d_host).max(0.0);
                 cell.sym_c = (cell.sym_c + d.d_sym).max(0.0);
                 cell.stress = d.stress;
+                cell.pulse = d.pulse;
             }
             if let Some(cause) = out.died {
                 // a stony coral leaves its skeleton standing, a soft coral leaves nothing
@@ -1008,30 +1015,48 @@ impl World {
         !freed.is_empty()
     }
 
-    /// Lets every living stony colony try its tips (`coral::skeleton::grow`), in colony
-    /// order. Returns whether any colony grew.
+    /// Once an hour, in colony order: every living stony colony tries its tips
+    /// (`coral::skeleton::grow`) and every living soft colony fits its stalks to its tissue
+    /// (`coral::soft::reshape`). Returns whether any shape changed.
     pub(crate) fn grow_corals(&mut self) -> bool {
-        let mut grew = false;
+        let mut changed = false;
         for i in 0..self.corals.colonies.len() {
             let room = self.params.coral.max_patches.saturating_sub(self.corals.n_patches());
             let layer = self.corals.colonies[i].layer;
-            let (grid, light) = match layer {
-                Layer::Rock => (&self.grid, &self.light),
-                Layer::Front => (&self.front, &self.light_front),
+            let (grid, behind, light) = match layer {
+                Layer::Rock => (&self.grid, None, &self.light),
+                Layer::Front => (&self.front, Some(&self.grid), &self.light_front),
             };
             let Corals { colonies, occ, species, .. } = &mut self.corals;
             let c = &mut colonies[i];
             let sp = &species[c.species as usize];
-            let seed = self.cfg.seed;
-            let cells = grow(c, &mut occ[layer as usize], grid, &self.cfg, light, sp, seed, self.step, room);
+            let (seed, step, id) = (self.cfg.seed, self.step, c.id);
+            let occ = &mut occ[layer as usize];
+            let cells = if sp.soft.is_some() {
+                match reshape(c, occ, grid, behind, &self.cfg, sp, seed, step, room) {
+                    Reshaped::Same => Vec::new(),
+                    Reshaped::Grew(cells) => {
+                        self.events.push(Event::CoralGrew { id, step, cells: cells.len() as u32 });
+                        cells
+                    }
+                    Reshaped::Shrank(cells) => {
+                        self.events.push(Event::CoralShrank { id, step, cells: cells.len() as u32 });
+                        cells
+                    }
+                }
+            } else {
+                let cells = grow(c, occ, grid, &self.cfg, light, sp, seed, step, room);
+                if !cells.is_empty() {
+                    self.events.push(Event::CoralGrew { id, step, cells: cells.len() as u32 });
+                }
+                cells
+            };
             if !cells.is_empty() {
-                let id = c.id;
-                self.events.push(Event::CoralGrew { id, step: self.step, cells: cells.len() as u32 });
                 self.shape_changed(layer, &cells);
-                grew = true;
+                changed = true;
             }
         }
-        grew
+        changed
     }
 
     /// Tells the world that fine cells of `layer` were taken or freed by a coral. Every change
@@ -2489,6 +2514,67 @@ mod tests {
         w.step();
         let touch = w.corals.colonies[0].cells[0].touch;
         assert!((touch - (-DT_S / w.params.coral.touch_fade_s).exp() as f32).abs() < 1e-6);
+    }
+
+    #[test]
+    fn xenia_keeps_the_books() {
+        let mut w = crate::testutil::coral_world(5);
+        w.shift_clock(12 * 3600);
+        let cells = |w: &World, i: usize| -> Vec<(usize, usize)> {
+            w.corals.colonies[i].cells.iter().map(|c| (c.x as usize, c.y as usize)).collect()
+        };
+        // as they come, neither xenia changes its shape
+        assert!(!w.grow_corals());
+        // the one on the rock is thickened by hand: it gains a row
+        for cell in &mut w.corals.colonies[1].cells {
+            cell.host_c *= 1.3;
+        }
+        w.corals.flow_stale = false;
+        let start = w.inventory();
+        let before = cells(&w, 1);
+        assert!(w.grow_corals());
+        let id = w.corals.colonies[1].id;
+        assert!(w.events.contains(&Event::CoralGrew { id, step: w.step, cells: 3 }), "{:?}", w.events);
+        assert_eq!(cells(&w, 1).len(), before.len() + 3);
+        assert_eq!(w.corals.colonies[1].stalks[0].height, 5);
+        assert!(w.corals.flow_stale, "the current follows at the day's end");
+        w.check_shape().unwrap();
+        for _ in 0..13 {
+            w.step();
+        }
+        assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
+        // its crown pulses, and only its crown
+        let c = &w.corals.colonies[1];
+        let top = c.cells.iter().map(|k| k.y).min().unwrap();
+        assert!(c.cells.iter().all(|k| (k.pulse > 0.0) == (k.y == top)), "{:?}", c.cells);
+        // the one on the front bed is wasted by hand: it gives up a row
+        for cell in &mut w.corals.colonies[2].cells {
+            cell.host_c *= 0.5;
+            cell.sym_c *= 0.5;
+        }
+        let start = w.inventory();
+        let before = cells(&w, 2);
+        let flow = w.flow.clone();
+        assert!(w.grow_corals());
+        let id = w.corals.colonies[2].id;
+        assert!(w.events.contains(&Event::CoralShrank { id, step: w.step, cells: 3 }));
+        let after = cells(&w, 2);
+        assert_eq!(after.len(), before.len() - 3);
+        for cell in before.iter().filter(|c| !after.contains(c)) {
+            assert!(w.fine(Layer::Front).is_water(cell.0, cell.1), "the cells are water again");
+        }
+        assert!(w.flow == flow, "the front layer's corals leave the slice's water alone");
+        w.check_shape().unwrap();
+        for _ in 0..13 {
+            w.step();
+        }
+        assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
+        assert!(w.corals.colonies.iter().all(|c| c.alive));
+        w.check_finite().unwrap();
+        w.check_shape().unwrap();
+        // the shapes come back from a file
+        let back = World::from_bytes(&w.to_bytes()).unwrap();
+        assert_eq!(back.corals, w.corals);
     }
 
     /// Not a test: the cost of a coral step per patch, once, on demand.

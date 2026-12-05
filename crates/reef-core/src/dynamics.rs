@@ -27,8 +27,11 @@ pub enum Event {
     FlowRefreshed { step: u64 },
     /// A coral colony died.
     CoralDied { id: u32, step: u64, cause: String },
-    /// A stony colony's tip advanced: `cells` fine cells of skeleton were added.
+    /// A colony grew: `cells` fine cells of skeleton (a stony coral's tip advanced) or of
+    /// stalk (a soft coral gained a row or a stalk) were added.
     CoralGrew { id: u32, step: u64, cells: u32 },
+    /// A soft colony gave up `cells` fine cells of stalk for want of tissue.
+    CoralShrank { id: u32, step: u64, cells: u32 },
 }
 
 const DAY_S: f64 = 86400.0;

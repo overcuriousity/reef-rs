@@ -247,6 +247,7 @@ mod tests {
             temp_c: 25.0,
             omega: 3.0,
             area_m2: 1e-4,
+            crown_m2: 0.0,
         }
     }
 
