@@ -142,7 +142,7 @@ sand_po4 = { value = 0.02, unit = "mol/m3 pore water", source = "assumption, as 
 
 [light]
 scatter = { value = 0.30, unit = "-", source = "assumption" }
-scatter_reach = { value = 5.0, unit = "cells of 6 mm (30 mm, as 10 cells of 3 mm before stage 2)", source = "assumption" }
+scatter_reach = { value = 5.0, unit = "cells of 6 mm; not read since stage 2 Task 7 (shadowed water takes the front share at any distance)", source = "assumption" }
 pigment_peak = { value = 5.0, unit = "m2 per mol C", source = "assumption" }
 cdom_a440 = { value = 0.5, unit = "1/m per mol C/m3 refractory", source = "assumption" }
 cdom_slope = { value = 0.014, unit = "1/nm", source = "Bricaud, Morel & Prieur 1981, Limnol. Oceanogr. 26:43 (value recalled, unverified)" }

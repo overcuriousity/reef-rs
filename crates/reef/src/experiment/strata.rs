@@ -637,9 +637,7 @@ mod tests {
     /// The light, and the row profile with it, as the step computes them for the lamp at noon.
     fn lit_by_noon(world: &mut World) {
         let top = world.equip.lamp_output(12 * 3600);
-        let conc = world.conc_pool();
-        world.light = reef_core::light::compute_light(&world.grid, &top, &conc, &world.params);
-        world.light_profile = reef_core::light::row_profile(world.grid.h, &top, &conc, &world.params);
+        world.relight(&top);
     }
 
     #[test]

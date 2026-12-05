@@ -274,8 +274,9 @@ fn full_lamp(world: &World) -> [f64; N_BANDS] {
     world.equip.lamp.output(&vec![1.0; world.equip.lamp.channels.len()])
 }
 
-/// Light in every cell, per band, relative to that band at the surface under the full lamp:
-/// for water the light field's own cell, for rock and sand the light its films receive
+/// Light in every cell of 6 mm, per band, relative to that band at the surface under the full
+/// lamp: for water the mean of the light field's fine cells in it (`World::light_cells`), for
+/// rock and sand the light its films receive
 /// (`World::surface_light`: a rock cell's surface, lit from the front and back water as well;
 /// sand as `LightField::at_slot`, none where no water touches it).
 fn light(world: &World) -> Vec<u8> {
@@ -285,7 +286,7 @@ fn light(world: &World) -> Vec<u8> {
     let grid = &world.grid;
     let w = grid.w;
     world
-        .light
+        .light_cells()
         .cell
         .iter()
         .enumerate()
@@ -324,7 +325,6 @@ pub fn hello(world: &World, max_viewers: usize) -> Hello {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reef_core::light::{compute_light, row_profile};
 
     fn world() -> World {
         crate::test_world::small(3, 0)
@@ -348,9 +348,7 @@ mod tests {
         for s in steps {
             if s > 0 && (s - 1).is_multiple_of(6) {
                 let top = world.equip.lamp_output(world.clock.second_of_day(s - 1));
-                let conc = world.conc_pool();
-                world.light = compute_light(&world.grid, &top, &conc, &world.params);
-                world.light_profile = row_profile(world.grid.h, &top, &conc, &world.params);
+                world.relight(&top);
             }
             world.step = s;
             let f = Frame::of(world, frames.last(), Mode::Live, Vec::new());
@@ -495,7 +493,7 @@ mod tests {
         let light = noon[0].light.as_ref().unwrap();
         // the light field is still that of midnight
         assert!(light.iter().all(|b| *b == 0));
-        w.light = compute_light(&w.grid, &w.equip.lamp.output(&[1.0; 4]), &w.conc_pool(), &w.params);
+        w.relight(&w.equip.lamp.output(&[1.0; 4]));
         let full = Frame::of(&w, None, Mode::Live, Vec::new());
         let light = full.light.as_ref().unwrap();
         // top row of water: one cell below the surface, nearly all of it
@@ -614,7 +612,7 @@ mod tests {
         // water is as before: the light field's own cells
         let (x, y) = (5, 0);
         assert!(w.grid.slot(x, y).is_none());
-        assert_eq!(bytes_at(light, &w, x, y), as_bytes(&w, &w.light.cell[y * w.grid.w + x]));
+        assert_eq!(bytes_at(light, &w, x, y), as_bytes(&w, &w.light_cells().cell[y * w.grid.w + x]));
     }
 
     #[test]
@@ -624,11 +622,12 @@ mod tests {
         let f = Frame::of(&w, None, Mode::Live, Vec::new());
         let light = f.light.as_ref().unwrap();
         let sand: Vec<usize> = (0..w.grid.n_porous()).filter(|&s| kind_of(&w, s) == CellKind::Sand).collect();
+        let cells = w.light_cells();
         let (mut deep, mut bed) = (0, 0);
         for &s in &sand {
             let (x, y) = w.grid.slot_xy(s);
             let px = bytes_at(light, &w, x, y);
-            let at_slot = w.light.at_slot(&w.grid, s, &w.params);
+            let at_slot = cells.at_slot(&w.grid, s, &w.params);
             assert_eq!(px, as_bytes(&w, &at_slot), "sand at ({x}, {y}) carries at_slot");
             if w.grid.water_faces(s) == 0 {
                 assert!(px.iter().all(|b| *b == 0), "deep sand at ({x}, {y}) is lit: {px:?}");

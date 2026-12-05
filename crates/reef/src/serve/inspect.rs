@@ -110,7 +110,8 @@ fn cell(world: &World, x: usize, y: usize) -> Result<Value, InspectError> {
         return Err(InspectError::NotFound(format!("no cell at ({x}, {y})")));
     }
     let Some(slot) = g.slot(x, y) else {
-        let light = &world.light.cell[y * g.w + x];
+        let cells = world.light_cells();
+        let light = &cells.cell[y * g.w + x];
         return Ok(json!({
             "x": x, "y": y, "kind": "water",
             "light": light.iter().map(|v| *v as f64).collect::<Vec<_>>(),

@@ -155,7 +155,7 @@ fn load_with(path: &Path, upgrades: &[(u32, Upgrade)]) -> Result<(World, u32, Ve
         payload = next;
         notes.extend(said);
     }
-    let world: World = postcard::from_bytes(&payload).map_err(|_| SaveError::Corrupt)?;
+    let world = World::from_bytes(&payload).map_err(|_| SaveError::Corrupt)?;
     // A matching checksum says the file is as written, not that what was written is sound.
     world.check_shape().map_err(SaveError::Invalid)?;
     world.params.validate().map_err(|e| SaveError::Invalid(format!("parameters: {e}")))?;
@@ -294,8 +294,9 @@ mod tests {
         assert!(why.contains("lamp"), "{why}");
         let why = refused(&|w| _ = w.equip.schedule.points[2].1.pop(), "schedule");
         assert!(why.contains("schedule"), "{why}");
-        let why = refused(&|w| _ = w.light.cell.pop(), "light");
-        assert!(why.contains("light"), "{why}");
+        // the light itself is not in the file; its row profile is
+        let why = refused(&|w| _ = w.light_profile.pop(), "light");
+        assert!(why.contains("light profile"), "{why}");
         let why = refused(&|w| _ = w.flow.speed.pop(), "flow");
         assert!(why.contains("flow"), "{why}");
         let why = refused(
@@ -477,13 +478,15 @@ mod tests {
             w.step();
         }
         let (back, _) = upgraded(&as_v2(&w), "upgrade-v2-lit").unwrap();
-        assert_eq!(back.light_profile.len(), back.grid.h);
+        assert_eq!(back.light_profile.len(), crate::config::HEIGHT_FINE);
         for (got, held) in back.light_profile.iter().zip(&w.light_profile) {
             for b in 0..crate::light::N_BANDS {
                 assert!(held[b] > 0.0 && (got[b] / held[b] - 1.0).abs() < 1e-4, "{} vs {}", got[b], held[b]);
             }
         }
-        assert_eq!(back.light.cell.len(), back.grid.w * back.grid.h);
+        // the light itself is rebuilt from the profile, on the fine grid
+        assert_eq!(back.light.cell.len(), back.grid.w * back.grid.h * 4);
+        assert_eq!(back.light_front.cell.len(), back.light.cell.len());
         assert!(back.light.cell.iter().flatten().any(|v| *v > 0.0), "the tank is lit");
     }
 
@@ -777,7 +780,11 @@ mod tests {
         assert!(g.n_inside() > 100);
         same_inventory(books(&old.pool, &old.pore, &old.reg, &old.ledger), back.inventory());
         assert_eq!(back.params, Params::default_params());
-        assert_eq!(back.light_profile, vec![[0.0; crate::light::N_BANDS]; g.h], "saved in the dark");
+        assert_eq!(
+            back.light_profile,
+            vec![[0.0; crate::light::N_BANDS]; crate::config::HEIGHT_FINE],
+            "saved in the dark"
+        );
         let vol = back.volumes();
         for (surface, inside) in g.inside_pairs() {
             let (s, i) = (surface as usize, inside as usize);

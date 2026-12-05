@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{CELL_M, DT_S};
+use crate::config::{DT_S, FINE, FINE_M};
 use crate::fields::{Field, N_FIELDS};
 use crate::grid::{CellKind, Grid};
 use crate::params::Params;
@@ -157,27 +157,52 @@ impl TankClock {
     }
 }
 
-/// Photon flux per band in every cell; zero inside rock and sand.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// Photon flux per band in every cell; zero inside rock and sand. `compute_light` gives it on
+/// the fine grid (cells of `FINE_M`), `coarsen` on the environment's cells.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct LightField {
     pub cell: Vec<[f32; N_BANDS]>,
 }
 
-/// Share of each band that survives one cell of water, weakened by the water itself and by
-/// what is dissolved and suspended in it.
+/// What stands in the light's way, on the fine grid: `w` by `h` cells of `FINE_M`.
+pub trait Opaque {
+    fn w(&self) -> usize;
+    fn h(&self) -> usize;
+    /// Whether the fine cell (x, y) lets no light through.
+    fn solid(&self, x: usize, y: usize) -> bool;
+}
+
+/// A layer's rock and sand on the fine grid: a fine cell is solid when its environment cell
+/// is rock or sand.
+pub struct FineOf<'a>(pub &'a Grid);
+
+impl Opaque for FineOf<'_> {
+    fn w(&self) -> usize {
+        self.0.w * FINE
+    }
+    fn h(&self) -> usize {
+        self.0.h * FINE
+    }
+    fn solid(&self, x: usize, y: usize) -> bool {
+        self.0.kind(x / FINE, y / FINE) != CellKind::Water
+    }
+}
+
+/// Share of each band that survives one fine cell of water (`FINE_M`), weakened by the water
+/// itself and by what is dissolved and suspended in it.
 fn through_one_cell(pool_conc: &[f64; N_FIELDS], p: &Params) -> [f64; N_BANDS] {
     let lp = &p.light;
     std::array::from_fn(|b| {
         let yellow =
             lp.cdom_a440 * pool_conc[Field::DomRC as usize] * (-lp.cdom_slope * (band_centre_nm(b) - 440.0)).exp();
         let cloud = lp.pom_atten * pool_conc[Field::PomC as usize];
-        (-(lp.water_abs[b] + yellow + cloud) * CELL_M).exp()
+        (-(lp.water_abs[b] + yellow + cloud) * FINE_M).exp()
     })
 }
 
-/// The light of every row of a tank `h` cells high in a column of water only, with nothing
-/// shading it: row `y` gets `top · through^(y + 1)`. It is the light of the open water in front
-/// of and behind the rock at that depth, which the slice does not hold.
+/// The light of every row of a tank `h` fine cells high in a column of water only, with
+/// nothing shading it: row `y` gets `top · through^(y + 1)`. It is the light of the open water
+/// in front of and behind the rock at that depth.
 pub fn row_profile(h: usize, top: &[f64; N_BANDS], pool_conc: &[f64; N_FIELDS], p: &Params) -> Vec<[f32; N_BANDS]> {
     let through = through_one_cell(pool_conc, p);
     let mut beam = *top;
@@ -191,61 +216,101 @@ pub fn row_profile(h: usize, top: &[f64; N_BANDS], pool_conc: &[f64; N_FIELDS], 
         .collect()
 }
 
-/// Light in the tank for a given lamp output at the surface.
+/// A profile of fine rows on the environment's rows: the mean of each row's `FINE` fine rows.
+pub fn coarse_profile(profile: &[[f32; N_BANDS]]) -> Vec<[f32; N_BANDS]> {
+    profile
+        .chunks(FINE)
+        .map(|rows| std::array::from_fn(|b| (rows.iter().map(|r| r[b] as f64).sum::<f64>() / rows.len() as f64) as f32))
+        .collect()
+}
+
+/// The share `scatter` of a row's unshadowed light, as a cell in shadow holds it.
+fn front_share(row: &[f32; N_BANDS], scatter: f64) -> [f32; N_BANDS] {
+    row.map(|v| (scatter * v as f64) as f32)
+}
+
+/// Light in a layer for a given lamp output at the surface, on the fine grid.
 ///
 /// Direct light goes straight down, weakened by the water and by what is dissolved and
-/// suspended in it, and stops at the first rock or sand. Water in shadow receives a share of
-/// the light of its row that fades with distance from the nearest lit water.
-pub fn compute_light(grid: &Grid, top: &[f64; N_BANDS], pool_conc: &[f64; N_FIELDS], p: &Params) -> LightField {
-    let (w, h) = (grid.w, grid.h);
-    let lp = &p.light;
-    let through = through_one_cell(pool_conc, p);
-    let is_water = |x: usize, y: usize| grid.kind(x, y) == CellKind::Water;
+/// suspended in it, and stops at the first solid cell. Water in shadow, in a cave or under an
+/// overhang, is lit from the open water in front of the rock: it holds the share `scatter` of
+/// the unshadowed light of its row, however far it lies from lit water. Solid cells hold none.
+pub fn compute_light(
+    opaque: &impl Opaque,
+    top: &[f64; N_BANDS],
+    pool_conc: &[f64; N_FIELDS],
+    p: &Params,
+) -> LightField {
+    light_from_profile(opaque, &row_profile(opaque.h(), top, pool_conc, p), p.light.scatter)
+}
+
+/// The light in a layer, given the unshadowed light of every fine row (`row_profile`): a
+/// cell with nothing solid above it holds its row's light, a cell in shadow the share
+/// `scatter` of it, a solid cell none. The field holds nothing the profile and the shapes do
+/// not, so a world saves the profile alone. Rows the profile lacks are dark.
+pub fn light_from_profile(opaque: &impl Opaque, profile: &[[f32; N_BANDS]], scatter: f64) -> LightField {
+    let (w, h) = (opaque.w(), opaque.h());
+    let shade: Vec<[f32; N_BANDS]> = profile.iter().map(|row| front_share(row, scatter)).collect();
     let mut cell = vec![[0.0f32; N_BANDS]; w * h];
-    let mut lit = vec![false; w * h];
     for x in 0..w {
-        let mut beam = *top;
-        for y in 0..h {
-            if !is_water(x, y) {
-                break;
+        let mut lit = true;
+        for y in 0..h.min(profile.len()) {
+            if opaque.solid(x, y) {
+                lit = false;
+            } else {
+                cell[y * w + x] = if lit { profile[y] } else { shade[y] };
             }
-            for b in 0..N_BANDS {
-                beam[b] *= through[b];
-            }
-            cell[y * w + x] = beam.map(|v| v as f32);
-            lit[y * w + x] = true;
-        }
-    }
-    for y in 0..h {
-        let row = y * w;
-        let n_lit = (0..w).filter(|x| lit[row + x]).count();
-        if n_lit == 0 {
-            continue;
-        }
-        let mut mean = [0.0f64; N_BANDS];
-        for x in (0..w).filter(|x| lit[row + x]) {
-            for b in 0..N_BANDS {
-                mean[b] += cell[row + x][b] as f64 / n_lit as f64;
-            }
-        }
-        for x in 0..w {
-            if lit[row + x] || !is_water(x, y) {
-                continue;
-            }
-            // distance to the nearest lit water, looking both ways through water only
-            let left = (0..x).rev().take_while(|&i| is_water(i, y)).position(|i| lit[row + i]);
-            let right = (x + 1..w).take_while(|&i| is_water(i, y)).position(|i| lit[row + i]);
-            let Some(d) = left.into_iter().chain(right).min() else { continue };
-            let share = lp.scatter * (-((d + 1) as f64) / lp.scatter_reach).exp();
-            cell[row + x] = mean.map(|v| (v * share) as f32);
         }
     }
     LightField { cell }
 }
 
 impl LightField {
-    /// Light reaching a porous slot: that of the water directly above if there is any,
-    /// otherwise a scattered share of the water beside or below it. A rock inside gets none.
+    /// A fine field on the environment's cells: per cell the mean over its fine cells that
+    /// are not solid (zeros where all are).
+    pub fn coarsen(&self, opaque: &impl Opaque) -> LightField {
+        let (fw, fh) = (opaque.w(), opaque.h());
+        let (w, h) = (fw / FINE, fh / FINE);
+        let mut cell = vec![[0.0f32; N_BANDS]; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let mut sum = [0.0f64; N_BANDS];
+                let mut free = 0.0;
+                for (fx, fy) in (0..FINE * FINE).map(|i| (x * FINE + i % FINE, y * FINE + i / FINE)) {
+                    if !opaque.solid(fx, fy) {
+                        free += 1.0;
+                        for b in 0..N_BANDS {
+                            sum[b] += self.cell[fy * fw + fx][b] as f64;
+                        }
+                    }
+                }
+                if free > 0.0 {
+                    cell[y * w + x] = sum.map(|v| (v / free) as f32);
+                }
+            }
+        }
+        LightField { cell }
+    }
+
+    /// Photon flux summed over the fine cells that are not solid, per band, and their number.
+    pub fn sum_free(&self, opaque: &impl Opaque) -> ([f64; N_BANDS], usize) {
+        let w = opaque.w();
+        let mut sum = [0.0f64; N_BANDS];
+        let mut free = 0;
+        for (i, cell) in self.cell.iter().enumerate() {
+            if !opaque.solid(i % w, i / w) {
+                free += 1;
+                for b in 0..N_BANDS {
+                    sum[b] += cell[b] as f64;
+                }
+            }
+        }
+        (sum, free)
+    }
+
+    /// Light reaching a porous slot, from a field on the environment's cells (`coarsen`): that
+    /// of the water directly above if there is any, otherwise a scattered share of the water
+    /// beside or below it. A rock inside gets none.
     pub fn at_slot(&self, grid: &Grid, slot: usize, p: &Params) -> [f32; N_BANDS] {
         if grid.is_inside(slot) {
             return [0.0; N_BANDS];
@@ -270,10 +335,11 @@ impl LightField {
         sum.map(|v| (v / count * p.light.scatter) as f32)
     }
 
-    /// Light reaching the films of a slot. A rock surface also faces the open water in front
-    /// of and behind the rock, which sends it the scattered share `scatter` of the unshadowed
-    /// light of its row (`profile`, from `row_profile`); per band it takes the larger of that
-    /// and `at_slot`. Sand gets `at_slot` alone, and a rock inside none.
+    /// Light reaching the films of a slot, from a field on the environment's cells. A rock
+    /// surface also faces the open water in front of and behind the rock, which sends it the
+    /// scattered share `scatter` of the unshadowed light of its row (`profile`: `row_profile`
+    /// on the environment's rows, `coarse_profile`); per band it takes the larger of that and
+    /// `at_slot`. Sand gets `at_slot` alone, and a rock inside none.
     pub fn at_surface(&self, grid: &Grid, profile: &[[f32; N_BANDS]], slot: usize, p: &Params) -> [f32; N_BANDS] {
         if grid.is_inside(slot) {
             return [0.0; N_BANDS];
@@ -300,18 +366,19 @@ mod tests {
     use crate::params::Params;
     use crate::testutil::pocket_grid;
 
-    /// 60 x 180, water above ten rows of sand; `shelf` adds a rock ledge at x 20..=40, y 50..=52.
+    /// 30 x 90 cells of 6 mm, water above five rows of sand; `shelf` adds a rock ledge at
+    /// x 10..=20, y 25..=26.
     fn tank(shelf: bool) -> Grid {
-        let (w, h) = (60, 180);
+        let (w, h) = (30, 90);
         let mut kinds = vec![CellKind::Water; w * h];
-        for y in 170..h {
+        for y in 85..h {
             for x in 0..w {
                 kinds[y * w + x] = CellKind::Sand;
             }
         }
         if shelf {
-            for y in 50..=52 {
-                for x in 20..=40 {
+            for y in 25..=26 {
+                for x in 10..=20 {
                     kinds[y * w + x] = CellKind::Rock;
                 }
             }
@@ -320,6 +387,12 @@ mod tests {
     }
 
     const CLEAN: [f64; N_FIELDS] = [0.0; N_FIELDS];
+    const TOP: [f64; N_BANDS] = [100.0; N_BANDS];
+
+    /// The fine cell (x, y) of a field over the fine grid of `g`.
+    fn fine(l: &LightField, g: &Grid, x: usize, y: usize) -> [f32; N_BANDS] {
+        l.cell[y * g.w * FINE + x]
+    }
 
     #[test]
     fn band_centres() {
@@ -329,49 +402,214 @@ mod tests {
     }
 
     #[test]
+    fn the_field_is_on_the_fine_grid() {
+        let g = tank(true);
+        let o = FineOf(&g);
+        assert_eq!((o.w(), o.h()), (60, 180));
+        assert!(o.solid(20, 50) && o.solid(41, 53) && !o.solid(42, 53) && !o.solid(20, 49));
+        let l = compute_light(&o, &TOP, &CLEAN, &Params::default_params());
+        assert_eq!(l.cell.len(), 60 * 180);
+        // rock and sand cells hold no light themselves
+        assert_eq!(fine(&l, &g, 30, 51), [0.0; N_BANDS]);
+        assert_eq!(fine(&l, &g, 5, 175), [0.0; N_BANDS]);
+    }
+
+    #[test]
+    fn the_field_follows_from_the_profile_alone() {
+        let g = tank(true);
+        let p = Params::default_params();
+        let l = compute_light(&FineOf(&g), &TOP, &CLEAN, &p);
+        let profile = row_profile(180, &TOP, &CLEAN, &p);
+        assert_eq!(light_from_profile(&FineOf(&g), &profile, p.light.scatter), l);
+        // a profile that is too short leaves the rows it lacks dark and does not panic
+        let short = light_from_profile(&FineOf(&g), &profile[..100], p.light.scatter);
+        assert_eq!(short.cell[..100 * 60], l.cell[..100 * 60]);
+        assert!(short.cell[100 * 60..].iter().all(|c| *c == [0.0; N_BANDS]));
+    }
+
+    #[test]
     fn water_column_reddens_last() {
         let g = tank(false);
         let p = Params::default_params();
-        let l = compute_light(&g, &[100.0; N_BANDS], &CLEAN, &p);
-        let bottom = l.cell[g.w * 160 + 30];
+        let l = compute_light(&FineOf(&g), &TOP, &CLEAN, &p);
+        let bottom = fine(&l, &g, 30, 160);
         assert!(bottom[3] / 100.0 > 0.97, "450 nm: {}", bottom[3]);
         assert!((0.60..0.90).contains(&(bottom[15] / 100.0)), "690 nm: {}", bottom[15]);
-        assert!(l.cell[g.w * 10 + 30][15] > bottom[15]);
+        assert!(fine(&l, &g, 30, 10)[15] > bottom[15]);
     }
 
     #[test]
-    fn overhang_casts_a_soft_shadow() {
+    fn lit_water_is_unchanged() {
         let g = tank(true);
         let p = Params::default_params();
-        let l = compute_light(&g, &[100.0; N_BANDS], &CLEAN, &p);
-        let shaded = l.cell[g.w * 60 + 30][3];
-        let open = l.cell[g.w * 60 + 5][3];
-        assert!(shaded > 0.0 && shaded < 0.4 * open, "shaded {shaded}, open {open}");
-        // deeper into the shadow is darker than its edge
-        assert!(l.cell[g.w * 60 + 21][3] > shaded);
-        // rock and sand cells hold no light themselves
-        assert_eq!(l.cell[g.w * 51 + 30], [0.0; N_BANDS]);
+        let l = compute_light(&FineOf(&g), &TOP, &CLEAN, &p);
+        let profile = row_profile(180, &TOP, &CLEAN, &p);
+        // an open column, and the water above the shelf: the unshadowed light of each row
+        for y in 0..170 {
+            assert_eq!(fine(&l, &g, 5, y), profile[y], "row {y}");
+        }
+        for y in 0..50 {
+            assert_eq!(fine(&l, &g, 30, y), profile[y], "above the shelf, row {y}");
+        }
     }
 
     #[test]
-    fn a_cave_is_lit_only_through_its_opening() {
-        let g = pocket_grid();
+    fn water_under_an_overhang_gets_the_front_share() {
+        let g = tank(true);
         let p = Params::default_params();
-        let l = compute_light(&g, &[100.0; N_BANDS], &CLEAN, &p);
-        let under_opening = l.cell[g.w * 25 + 30][3];
-        let beside = l.cell[g.w * 25 + 28][3];
-        assert!(under_opening > 90.0);
-        assert!(beside > 0.0 && beside < 0.3 * under_opening);
+        let l = compute_light(&FineOf(&g), &TOP, &CLEAN, &p);
+        let profile = row_profile(180, &TOP, &CLEAN, &p);
+        // under the shelf, at its edge and deep under it alike: no fall-off with distance
+        for x in [20, 21, 30, 41] {
+            for y in [54, 100, 169] {
+                let got = fine(&l, &g, x, y);
+                for b in 0..N_BANDS {
+                    assert_eq!(got[b], (p.light.scatter * profile[y][b] as f64) as f32, "({x}, {y}) band {b}");
+                }
+            }
+        }
+        assert!(fine(&l, &g, 30, 60)[3] < 0.4 * fine(&l, &g, 5, 60)[3]);
+    }
+
+    #[test]
+    fn water_in_a_cave_gets_the_front_share() {
+        // the pocket: a cup of rock open at the top; close it with a lid, and add a chamber
+        // with no opening at all
+        let open = pocket_grid();
+        let p = Params::default_params();
+        let (w, h) = (open.w, open.h);
+        let mut kinds: Vec<CellKind> = (0..w * h).map(|i| open.kind(i % w, i / w)).collect();
+        let is_water = |kinds: &[CellKind], x: usize, y: usize| kinds[y * w + x] == CellKind::Water;
+        // the cup's opening: the topmost row where a water cell has rock on both sides
+        let (ox, oy) = (0..h)
+            .flat_map(|y| (1..w - 1).map(move |x| (x, y)))
+            .find(|&(x, y)| {
+                is_water(&kinds, x, y)
+                    && (0..x).any(|i| kinds[y * w + i] == CellKind::Rock)
+                    && (x + 1..w).any(|i| kinds[y * w + i] == CellKind::Rock)
+            })
+            .expect("the pocket has an opening");
+        let inside: Vec<(usize, usize)> =
+            (oy + 1..h).take_while(|&y| is_water(&kinds, ox, y)).map(|y| (ox, y)).collect();
+        assert!(inside.len() >= 2, "the pocket holds water below its opening");
+        for x in 0..w {
+            if is_water(&kinds, x, oy) && (0..x).any(|i| kinds[oy * w + i] == CellKind::Rock) {
+                // lid over the opening (and over nothing else: stop at the cup's far wall)
+                if (x + 1..w).any(|i| kinds[oy * w + i] == CellKind::Rock) {
+                    kinds[oy * w + x] = CellKind::Rock;
+                }
+            }
+        }
+        let closed = Grid::new(w, h, kinds);
+        let l = compute_light(&FineOf(&closed), &TOP, &CLEAN, &p);
+        let profile = row_profile(h * FINE, &TOP, &CLEAN, &p);
+        for &(x, y) in &inside {
+            for (fx, fy) in [(2 * x, 2 * y), (2 * x + 1, 2 * y + 1)] {
+                let got = fine(&l, &closed, fx, fy);
+                for b in 0..N_BANDS {
+                    assert_eq!(got[b], (p.light.scatter * profile[fy][b] as f64) as f32, "({fx}, {fy}) band {b}");
+                }
+            }
+        }
+        // with the lid off, the water under the opening is lit from above
+        let l = compute_light(&FineOf(&open), &TOP, &CLEAN, &p);
+        let (x, y) = inside[0];
+        assert_eq!(fine(&l, &open, 2 * x, 2 * y), profile[2 * y]);
+    }
+
+    /// A layer with one more solid fine cell than its grid gives.
+    struct Plus<'a>(FineOf<'a>, usize, usize);
+    impl Opaque for Plus<'_> {
+        fn w(&self) -> usize {
+            self.0.w()
+        }
+        fn h(&self) -> usize {
+            self.0.h()
+        }
+        fn solid(&self, x: usize, y: usize) -> bool {
+            (x, y) == (self.1, self.2) || self.0.solid(x, y)
+        }
+    }
+
+    #[test]
+    fn a_solid_fine_cell_casts_a_shadow() {
+        let g = tank(false);
+        let p = Params::default_params();
+        let o = Plus(FineOf(&g), 11, 40);
+        let l = compute_light(&o, &TOP, &CLEAN, &p);
+        let profile = row_profile(180, &TOP, &CLEAN, &p);
+        assert_eq!(fine(&l, &g, 11, 39), profile[39], "lit above it");
+        assert_eq!(fine(&l, &g, 11, 40), [0.0; N_BANDS], "dark in it");
+        for y in [41, 100, 169] {
+            let got = fine(&l, &g, 11, y);
+            for b in 0..N_BANDS {
+                assert_eq!(got[b], (p.light.scatter * profile[y][b] as f64) as f32, "row {y} band {b}");
+            }
+        }
+        assert_eq!(fine(&l, &g, 10, 41), profile[41], "the next fine column is not shaded");
+        assert_eq!(fine(&l, &g, 12, 41), profile[41]);
+    }
+
+    #[test]
+    fn coarsening_averages_the_free_fine_cells() {
+        let g = tank(true);
+        let p = Params::default_params();
+        // one solid fine cell in the environment cell (5, 20): fine (11, 40)
+        let o = Plus(FineOf(&g), 11, 40);
+        let l = compute_light(&o, &TOP, &CLEAN, &p);
+        let c = l.coarsen(&o);
+        assert_eq!(c.cell.len(), g.w * g.h);
+        for b in 0..N_BANDS {
+            let three = [fine(&l, &g, 10, 40), fine(&l, &g, 10, 41), fine(&l, &g, 11, 41)];
+            let want = (three.iter().map(|v| v[b] as f64).sum::<f64>() / 3.0) as f32;
+            assert_eq!(c.cell[20 * g.w + 5][b], want, "band {b}");
+            // an open cell: the mean of its four fine cells, which is the mean of its two rows
+            let open = ((fine(&l, &g, 40, 40)[b] as f64 + fine(&l, &g, 40, 41)[b] as f64) / 2.0) as f32;
+            assert_eq!(c.cell[20 * g.w + 20][b], open, "band {b}");
+        }
+        // a rock cell and a sand cell: all four fine cells solid
+        assert_eq!(c.cell[25 * g.w + 15], [0.0; N_BANDS]);
+        assert_eq!(c.cell[88 * g.w + 3], [0.0; N_BANDS]);
+        // the profile on the environment's rows is the coarse light of an open column
+        let rows = coarse_profile(&row_profile(180, &TOP, &CLEAN, &p));
+        assert_eq!(rows.len(), 90);
+        for y in 0..85 {
+            assert_eq!(c.cell[y * g.w + 25], rows[y], "row {y}");
+        }
+        // and the sum over free fine cells counts them
+        let (sum, free) = l.sum_free(&o);
+        assert_eq!(free, 60 * 180 - 4 * (30 * 5 + 11 * 2) - 1);
+        assert!(sum[3] > 0.0);
+    }
+
+    #[test]
+    fn a_fine_column_matches_two_coarse_rows() {
+        // two fine rows weaken the light as one 6 mm row did: exp(-k · 6 mm)
+        let p = Params::default_params();
+        let mut conc = CLEAN;
+        conc[Field::DomRC as usize] = 0.2;
+        conc[Field::PomC as usize] = 0.3;
+        let profile = row_profile(180, &TOP, &conc, &p);
+        let lp = &p.light;
+        for b in 0..N_BANDS {
+            let yellow = lp.cdom_a440 * 0.2 * (-lp.cdom_slope * (band_centre_nm(b) - 440.0)).exp();
+            let k = lp.water_abs[b] + yellow + lp.pom_atten * 0.3;
+            for row in [0usize, 9, 89] {
+                let want = 100.0 * (-k * crate::config::CELL_M * (row + 1) as f64).exp();
+                let got = profile[2 * row + 1][b] as f64;
+                assert!((got / want - 1.0).abs() < 1e-5, "band {b}, 6 mm row {row}: {got} vs {want}");
+            }
+        }
     }
 
     #[test]
     fn yellow_water_eats_blue() {
         let g = tank(false);
         let p = Params::default_params();
-        let clear = compute_light(&g, &[100.0; N_BANDS], &CLEAN, &p).cell[g.w * 160 + 30];
+        let clear = fine(&compute_light(&FineOf(&g), &TOP, &CLEAN, &p), &g, 30, 160);
         let mut conc = CLEAN;
         conc[Field::DomRC as usize] = 0.5;
-        let yellow = compute_light(&g, &[100.0; N_BANDS], &conc, &p).cell[g.w * 160 + 30];
+        let yellow = fine(&compute_light(&FineOf(&g), &TOP, &conc, &p), &g, 30, 160);
         let (blue_loss, red_loss) = (yellow[3] / clear[3], yellow[12] / clear[12]);
         assert!(blue_loss < red_loss && blue_loss < 0.95, "blue {blue_loss}, red {red_loss}");
     }
@@ -380,66 +618,57 @@ mod tests {
     fn cloudy_water_dims_every_band() {
         let g = tank(false);
         let p = Params::default_params();
-        let clear = compute_light(&g, &[100.0; N_BANDS], &CLEAN, &p).cell[g.w * 160 + 30];
+        let clear = fine(&compute_light(&FineOf(&g), &TOP, &CLEAN, &p), &g, 30, 160);
         let mut conc = CLEAN;
         conc[Field::PomC as usize] = 1.0;
-        let cloudy = compute_light(&g, &[100.0; N_BANDS], &conc, &p).cell[g.w * 160 + 30];
+        let cloudy = fine(&compute_light(&FineOf(&g), &TOP, &conc, &p), &g, 30, 160);
         assert!((0..N_BANDS).all(|b| cloudy[b] < clear[b]));
     }
 
-    #[test]
-    fn surfaces_take_the_light_of_the_water_above() {
-        let g = tank(true);
-        let p = Params::default_params();
-        let l = compute_light(&g, &[100.0; N_BANDS], &CLEAN, &p);
-        let top_of_shelf = g.slot(30, 50).unwrap();
-        assert_eq!(l.at_slot(&g, top_of_shelf, &p), l.cell[g.w * 49 + 30]);
-        let underside = g.slot(30, 52).unwrap();
-        let under = l.at_slot(&g, underside, &p)[3];
-        assert!(under > 0.0 && under < l.cell[g.w * 53 + 30][3]);
-        let buried = g.slot(30, 51).unwrap();
-        assert_eq!(l.at_slot(&g, buried, &p), [0.0; N_BANDS]);
-    }
-
-    #[test]
-    fn the_profile_is_the_light_of_an_open_column() {
-        let g = tank(false);
-        let p = Params::default_params();
-        let mut conc = CLEAN;
-        conc[Field::DomRC as usize] = 0.2;
-        conc[Field::PomC as usize] = 0.3;
-        let top: [f64; N_BANDS] = std::array::from_fn(|b| 50.0 + 10.0 * b as f64);
-        let l = compute_light(&g, &top, &conc, &p);
-        let profile = row_profile(g.h, &top, &conc, &p);
-        assert_eq!(profile.len(), g.h);
-        for y in 0..170 {
-            let column = l.cell[y * g.w + 30];
-            for b in 0..N_BANDS {
-                assert!((profile[y][b] / column[b] - 1.0).abs() < 1e-6, "row {y} band {b}");
-            }
-        }
-        // the profile goes on below the sand as if the water did
-        assert!((0..N_BANDS).all(|b| profile[175][b] > 0.0 && profile[175][b] < profile[169][b]));
-    }
-
-    /// The shelf tank lit from above with its light and row profile.
+    /// The shelf tank lit from above: its light and row profile on the environment's cells.
     fn lit_shelf() -> (Grid, Params, LightField, Vec<[f32; N_BANDS]>) {
         let g = tank(true);
         let p = Params::default_params();
-        let l = compute_light(&g, &[100.0; N_BANDS], &CLEAN, &p);
-        let profile = row_profile(g.h, &[100.0; N_BANDS], &CLEAN, &p);
+        let l = compute_light(&FineOf(&g), &TOP, &CLEAN, &p).coarsen(&FineOf(&g));
+        let profile = coarse_profile(&row_profile(180, &TOP, &CLEAN, &p));
         (g, p, l, profile)
     }
 
     #[test]
-    fn a_rock_face_gets_scattered_light_from_the_front() {
+    fn surfaces_take_the_light_of_the_water_above() {
         let (g, p, l, profile) = lit_shelf();
-        let hidden = g.slot(30, 51).unwrap();
+        let top_of_shelf = g.slot(15, 25).unwrap();
+        assert_eq!(l.at_slot(&g, top_of_shelf, &p), l.cell[g.w * 24 + 15]);
+        assert_eq!(l.at_slot(&g, top_of_shelf, &p), profile[24]);
+        // the underside sees the shaded water below it: a scattered share of the front share
+        let underside = g.slot(15, 26).unwrap();
+        let under = l.at_slot(&g, underside, &p);
+        for b in 0..N_BANDS {
+            let want = p.light.scatter * l.cell[g.w * 27 + 15][b] as f64;
+            assert!((under[b] as f64 / want - 1.0).abs() < 1e-6, "band {b}");
+        }
+        assert!(under[3] > 0.0 && under[3] < l.cell[g.w * 27 + 15][3]);
+    }
+
+    #[test]
+    fn a_rock_face_gets_scattered_light_from_the_front() {
+        // a block three cells thick, so that its middle row touches no water
+        let mut g = tank(true);
+        let (w, h) = (g.w, g.h);
+        let mut kinds: Vec<CellKind> = (0..w * h).map(|i| g.kind(i % w, i / w)).collect();
+        for x in 10..=20 {
+            kinds[27 * w + x] = CellKind::Rock;
+        }
+        g = Grid::new(w, h, kinds);
+        let p = Params::default_params();
+        let l = compute_light(&FineOf(&g), &TOP, &CLEAN, &p).coarsen(&FineOf(&g));
+        let profile = coarse_profile(&row_profile(180, &TOP, &CLEAN, &p));
+        let hidden = g.slot(15, 26).unwrap();
         assert_eq!(g.water_faces(hidden), 0);
         assert_eq!(l.at_slot(&g, hidden, &p), [0.0; N_BANDS]);
         let got = l.at_surface(&g, &profile, hidden, &p);
         for b in 0..N_BANDS {
-            let want = p.light.scatter * profile[51][b] as f64;
+            let want = p.light.scatter * profile[26][b] as f64;
             assert!((got[b] as f64 / want - 1.0).abs() < 1e-6, "band {b}: {} vs {want}", got[b]);
         }
     }
@@ -447,13 +676,13 @@ mod tests {
     #[test]
     fn rock_under_open_water_keeps_the_light_from_above() {
         let (g, p, l, profile) = lit_shelf();
-        let top_of_shelf = g.slot(30, 50).unwrap();
+        let top_of_shelf = g.slot(15, 25).unwrap();
         assert_eq!(l.at_surface(&g, &profile, top_of_shelf, &p), l.at_slot(&g, top_of_shelf, &p));
-        // under the shelf the shaded water beside it gives less than the front does
-        let underside = g.slot(30, 52).unwrap();
+        // under the shelf the shaded water below gives less than the front does
+        let underside = g.slot(15, 26).unwrap();
         let (own, got) = (l.at_slot(&g, underside, &p), l.at_surface(&g, &profile, underside, &p));
         for b in 0..N_BANDS {
-            let front = (p.light.scatter * profile[52][b] as f64) as f32;
+            let front = (p.light.scatter * profile[26][b] as f64) as f32;
             assert_eq!(got[b], own[b].max(front), "band {b}");
         }
         assert!(got[3] > own[3]);
@@ -471,12 +700,51 @@ mod tests {
     #[test]
     fn deep_sand_is_dark() {
         let (g, p, l, profile) = lit_shelf();
-        let deep = g.slot(30, 175).unwrap();
+        let deep = g.slot(15, 88).unwrap();
         assert_eq!(l.at_surface(&g, &profile, deep, &p), [0.0; N_BANDS]);
         // sand at the bed surface keeps the light of the water above, and no more
-        let bed = g.slot(5, 170).unwrap();
+        let bed = g.slot(3, 85).unwrap();
         assert_eq!(l.at_surface(&g, &profile, bed, &p), l.at_slot(&g, bed, &p));
-        assert!(l.at_slot(&g, bed, &p)[3] > 0.0);
+        assert_eq!(l.at_slot(&g, bed, &p), profile[84]);
+        // sand under the shelf's shadow: the front share of the water above it
+        let shaded = g.slot(15, 85).unwrap();
+        let got = l.at_surface(&g, &profile, shaded, &p);
+        assert_eq!(got, l.cell[g.w * 84 + 15]);
+        assert!(got[3] > 0.0 && got[3] < 0.4 * profile[84][3]);
+    }
+
+    /// The rule's consequence for sand that sees only shaded water beside it: the scattered
+    /// share of the front share, `scatter²` of its row's light.
+    #[test]
+    fn sand_under_an_overhang_gets_scatter_squared_of_the_row() {
+        let base = tank(false);
+        let (w, h) = (base.w, base.h);
+        let mut kinds: Vec<CellKind> = (0..w * h).map(|i| base.kind(i % w, i / w)).collect();
+        // a ledge over columns 10..=20, a mound of sand at (15, 84) with a stone on it
+        for x in 10..=20 {
+            kinds[80 * w + x] = CellKind::Rock;
+        }
+        kinds[84 * w + 15] = CellKind::Sand;
+        kinds[83 * w + 15] = CellKind::Rock;
+        let g = Grid::new(w, h, kinds);
+        let p = Params::default_params();
+        let l = compute_light(&FineOf(&g), &TOP, &CLEAN, &p).coarsen(&FineOf(&g));
+        let rows = coarse_profile(&row_profile(180, &TOP, &CLEAN, &p));
+        let mound = g.slot(15, 84).unwrap();
+        assert!(!g.open_above(mound) && g.water_faces(mound) == 2);
+        let got = l.at_surface(&g, &rows, mound, &p);
+        let s = p.light.scatter;
+        for b in 0..N_BANDS {
+            let want = s * s * rows[84][b] as f64;
+            assert!((got[b] as f64 / want - 1.0).abs() < 1e-6, "band {b}: {} vs {want}", got[b]);
+        }
+        // sand with shaded water above it gets the front share itself
+        let bed = g.slot(12, 85).unwrap();
+        let got = l.at_surface(&g, &rows, bed, &p);
+        for b in 0..N_BANDS {
+            let want = s * rows[84][b] as f64;
+            assert!((got[b] as f64 / want - 1.0).abs() < 1e-6, "band {b}");
+        }
     }
 
     #[test]

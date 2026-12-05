@@ -15,7 +15,7 @@ use crate::flow::{Flow, compute_flow, default_pumps};
 use crate::grid::{CellKind, Grid};
 use crate::inventory::{Elements, Ledger, biomass_elements, field_elements};
 use crate::layout::{front_bed, merge_fine};
-use crate::light::{LightField, N_BANDS, TankClock, compute_light, row_profile};
+use crate::light::{FineOf, LightField, N_BANDS, TankClock, compute_light, row_profile};
 use crate::net::BLOCK;
 use crate::params::Params;
 use crate::strain::Registry;
@@ -234,17 +234,17 @@ impl World {
 
         let dark = self.light.cell.iter().flatten().all(|v| *v == 0.0);
         let (light, light_front, light_profile) = if dark {
-            let none = LightField { cell: vec![[0.0; N_BANDS]; grid.w * grid.h] };
-            (none.clone(), none, vec![[0.0; N_BANDS]; grid.h])
+            let none = LightField { cell: vec![[0.0; N_BANDS]; grid.w * grid.h * FINE * FINE] };
+            (none.clone(), none, vec![[0.0; N_BANDS]; HEIGHT_FINE])
         } else {
             let light_step = self.step.saturating_sub(1) / LIGHT_EVERY * LIGHT_EVERY;
             let top = equip.lamp_output(self.clock.second_of_day(light_step));
             let pool_m3 = pool_after * self.volume_factor;
             let conc = pool.map(|a| a / pool_m3);
             (
-                compute_light(&grid, &top, &conc, &params),
-                compute_light(&front, &top, &conc, &params),
-                row_profile(grid.h, &top, &conc, &params),
+                compute_light(&FineOf(&grid), &top, &conc, &params),
+                compute_light(&FineOf(&front), &top, &conc, &params),
+                row_profile(HEIGHT_FINE, &top, &conc, &params),
             )
         };
 
@@ -353,12 +353,8 @@ impl World {
             reg,
             equip,
             ledger: w.ledger,
-            light: LightField {
-                cell: (0..fine_w * HEIGHT_FINE)
-                    .map(|i| w.light.cell[i / fine_w / FINE * g.w + i % fine_w / FINE])
-                    .collect(),
-            },
-            light_profile: (0..HEIGHT_FINE).map(|y| w.light_profile[y / FINE]).collect(),
+            light: LightField { cell: (0..fine_w * HEIGHT_FINE).map(|i| w.light.cell[i]).collect() },
+            light_profile: w.light_profile.clone(),
             params: w.params.clone(),
             growth_c: w.growth_c.clone(),
             best_amount: w.best_amount.clone(),

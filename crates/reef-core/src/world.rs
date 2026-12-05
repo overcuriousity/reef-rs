@@ -7,7 +7,9 @@
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::config::{BACK_SHARE, CELL_M, ConfigError, DT_S, FRONT_SHARE, HEIGHT_CELLS, Layer, ROCK_SHARE, WorldConfig};
+use crate::config::{
+    BACK_SHARE, CELL_M, ConfigError, DT_S, FINE, FRONT_SHARE, HEIGHT_CELLS, HEIGHT_FINE, Layer, ROCK_SHARE, WorldConfig,
+};
 use crate::dynamics::{Event, attach_detach_with, enforce_limits, mutate, refresh_active, spread, surface_slots};
 use crate::equipment::{
     Command, CommandError, Equipment, Feeder, WaterChanger, feed, run_devices, validate, water_change,
@@ -17,7 +19,9 @@ use crate::flow::{Flow, compute_flow, default_pumps, front_flow, row_speed};
 use crate::grid::{CellKind, Grid};
 use crate::inventory::{Elements, Ledger, amounts_elements, biomass_elements, field_elements};
 use crate::layout::{front_bed, generate_layout};
-use crate::light::{LightField, N_BANDS, TankClock, compute_light, row_profile};
+use crate::light::{
+    FineOf, LightField, N_BANDS, TankClock, coarse_profile, compute_light, light_from_profile, row_profile,
+};
 use crate::metabolism::{Bounds, CellEnv, Rates, bound_from, budget_from, rates};
 use crate::net::{BLOCK, IN_OWN, N_IN, N_OUT, OUT_ATTACH, inputs, own_density_input, shared_inputs};
 use crate::params::Params;
@@ -75,12 +79,18 @@ pub struct World {
     pub reg: Registry,
     pub equip: Equipment,
     pub ledger: Ledger,
+    /// The light in the slice, on the fine grid (cells of 3 mm). Not saved: it follows from
+    /// `light_profile` and the shapes (`light::light_from_profile`), and `from_bytes` rebuilds
+    /// it.
+    #[serde(skip)]
     pub light: LightField,
-    /// The light in the front layer, computed with `light`: its beams stop at the front bed.
+    /// The light in the front layer, on the fine grid, computed with `light`: its beams stop
+    /// at the front bed. Not saved either.
+    #[serde(skip)]
     pub light_front: LightField,
-    /// The unshadowed light of each row (`light::row_profile`), from the lamp and the open
-    /// water `light` was last computed with: the light of the water in front of and behind the
-    /// rock at that depth. Saved with the world so that a reloaded world continues exactly.
+    /// The unshadowed light of each fine row (`light::row_profile`), from the lamp and the
+    /// open water the light was last computed with: the light of the back layer's water at
+    /// that depth. Saved with the world so that a reloaded world continues exactly.
     pub light_profile: Vec<[f32; N_BANDS]>,
     pub params: Params,
     /// Biomass each strain built since mutation was last handled.
@@ -109,7 +119,8 @@ pub(crate) struct Cache {
     surface: Vec<(usize, f64)>,
     /// (surface, inside) of every rock cell, for the creep of films between them.
     creep_inside: Vec<(u32, u32)>,
-    /// Light reaching the films of every slot (`LightField::at_surface`).
+    /// Light reaching the films of every slot (`LightField::at_surface` on the layers' light
+    /// on the environment's cells).
     slot_light: Vec<[f32; N_BANDS]>,
     slot_par: Vec<f64>,
     pool_light: [f32; N_BANDS],
@@ -286,9 +297,9 @@ impl World {
         let clock = TankClock { start_unix_s, utc_offset_min: 0 };
         let conc = pool.map(|a| a / vol.pool_m3);
         let top = equip.lamp_output(clock.second_of_day(0));
-        let light = compute_light(&grid, &top, &conc, &params);
-        let light_front = compute_light(&front, &top, &conc, &params);
-        let light_profile = row_profile(grid.h, &top, &conc, &params);
+        let light = compute_light(&FineOf(&grid), &top, &conc, &params);
+        let light_front = compute_light(&FineOf(&front), &top, &conc, &params);
+        let light_profile = row_profile(HEIGHT_FINE, &top, &conc, &params);
         let n = reg.strains.len();
         Ok(World {
             temp_c: params.equipment.temp_target,
@@ -453,6 +464,8 @@ impl World {
     pub fn replace_params(&mut self, params: Params) -> Result<(), String> {
         params.validate()?;
         self.params = params;
+        // the light follows the saved profile by the rules in force, as it does after a reload
+        self.light_from_profile();
         self.cache = None;
         Ok(())
     }
@@ -587,9 +600,8 @@ impl World {
             if got == want { Ok(()) } else { Err(format!("{what} has {got} entries, not {want}")) }
         };
         wrong("the flow", self.flow.speed.len(), cells)?;
-        wrong("the light", self.light.cell.len(), cells)?;
-        wrong("the light of the front layer", self.light_front.cell.len(), cells)?;
-        wrong("the light profile", self.light_profile.len(), g.h)?;
+        // the light fields are rebuilt from the profile, not read: nothing to check in a file
+        wrong("the light profile", self.light_profile.len(), HEIGHT_FINE)?;
         for f in Field::ALL {
             wrong(&format!("pore water {}", f.name()), self.pore.f[f as usize].len(), n)?;
         }
@@ -690,13 +702,59 @@ impl World {
         cache.pool_light = self.pool_light();
     }
 
+    /// The slice's light on the environment's cells: per cell the mean over its fine cells
+    /// that hold water.
+    pub fn light_cells(&self) -> LightField {
+        self.light.coarsen(&FineOf(&self.grid))
+    }
+
+    /// The unshadowed light of each row of environment cells.
+    pub fn profile_rows(&self) -> Vec<[f32; N_BANDS]> {
+        coarse_profile(&self.light_profile)
+    }
+
+    /// A world from the bytes `to_bytes` gave, with the light of both layers rebuilt from the
+    /// saved row profile. The world is as the file had it: check it (`check_shape`,
+    /// `check_finite`) before use if the bytes are not trusted.
+    pub fn from_bytes(bytes: &[u8]) -> Result<World, postcard::Error> {
+        let mut world: World = postcard::from_bytes(bytes)?;
+        // a grid that does not fit its own size cannot be lit; `check_shape` will refuse it
+        if world.grid.check().is_ok() && world.front.check().is_ok() {
+            world.light_from_profile();
+        }
+        Ok(world)
+    }
+
+    /// The light of both layers from `self.light_profile` and the shapes.
+    fn light_from_profile(&mut self) {
+        let scatter = self.params.light.scatter;
+        self.light = light_from_profile(&FineOf(&self.grid), &self.light_profile, scatter);
+        self.light_front = light_from_profile(&FineOf(&self.front), &self.light_profile, scatter);
+    }
+
+    /// Computes the light of both layers and the row profile for the lamp output `top` and
+    /// the open water as it is now, as a light step does.
+    pub fn relight(&mut self, top: &[f64; N_BANDS]) {
+        let conc = self.conc_pool();
+        self.light_profile = row_profile(HEIGHT_FINE, top, &conc, &self.params);
+        self.light_from_profile();
+        self.cache = None;
+    }
+
     /// Light reaching the films of slots `0..n`, from `self.light`, `self.light_front` and
-    /// `self.light_profile`.
+    /// `self.light_profile`, each taken to the environment's cells.
     fn slot_light(&self, n: usize) -> Vec<[f32; N_BANDS]> {
+        let slice = self.light_cells();
+        let front = if n > self.grid.n_slots() {
+            self.light_front.coarsen(&FineOf(&self.front))
+        } else {
+            LightField { cell: Vec::new() }
+        };
+        let rows = self.profile_rows();
         (0..n)
             .map(|slot| match self.place_of(slot) {
-                (Layer::Rock, s) => self.light.at_surface(&self.grid, &self.light_profile, s, &self.params),
-                (Layer::Front, s) => self.light_front.at_surface(&self.front, &self.light_profile, s, &self.params),
+                (Layer::Rock, s) => slice.at_surface(&self.grid, &rows, s, &self.params),
+                (Layer::Front, s) => front.at_surface(&self.front, &rows, s, &self.params),
             })
             .collect()
     }
@@ -707,33 +765,22 @@ impl World {
         self.slot_light(self.grid.n_porous())
     }
 
-    /// Mean light of the open water, per band, weighted by volume: the slice's water cells
-    /// from `self.light`, the front layer's from `self.light_front`, and the back layer, which
-    /// nothing shades, from `self.light_profile` in every cell of each row.
+    /// Mean light of the open water, per band, weighted by volume: the slice's fine water
+    /// cells from `self.light`, the front layer's from `self.light_front`, and the back layer,
+    /// which nothing shades, from `self.light_profile` in every cell of each fine row.
     pub fn pool_light(&self) -> [f32; N_BANDS] {
-        let sum_water = |field: &LightField, grid: &Grid| {
-            let mut sum = [0.0f64; N_BANDS];
-            for (cell, kind) in field.cell.iter().zip(grid.kinds_bytes()) {
-                if *kind == CellKind::Water as u8 {
-                    for b in 0..N_BANDS {
-                        sum[b] += cell[b] as f64;
-                    }
-                }
-            }
-            sum
-        };
-        let slice = sum_water(&self.light, &self.grid);
-        let front = sum_water(&self.light_front, &self.front);
+        let (slice, slice_cells) = self.light.sum_free(&FineOf(&self.grid));
+        let (front, front_cells) = self.light_front.sum_free(&FineOf(&self.front));
         let mut open = [0.0f64; N_BANDS];
         for row in &self.light_profile {
             for b in 0..N_BANDS {
                 open[b] += row[b] as f64;
             }
         }
-        let back = BACK_SHARE * self.grid.w as f64;
-        let cells = ROCK_SHARE * self.grid.n_water() as f64
-            + FRONT_SHARE * self.front.n_water() as f64
-            + back * self.grid.h as f64;
+        // in fine cells: the back layer has `w · FINE` of them in every fine row
+        let back = BACK_SHARE * (self.grid.w * FINE) as f64;
+        let cells =
+            ROCK_SHARE * slice_cells as f64 + FRONT_SHARE * front_cells as f64 + back * self.light_profile.len() as f64;
         std::array::from_fn(|b| ((ROCK_SHARE * slice[b] + FRONT_SHARE * front[b] + back * open[b]) / cells) as f32)
     }
 
@@ -991,9 +1038,8 @@ impl World {
             let lamp_off = top.iter().all(|v| *v == 0.0);
             if !(lamp_off && cache.dark) {
                 let conc = self.pool.map(|a| a / pool_m3);
-                self.light = compute_light(&self.grid, &top, &conc, &self.params);
-                self.light_front = compute_light(&self.front, &top, &conc, &self.params);
-                self.light_profile = row_profile(self.grid.h, &top, &conc, &self.params);
+                self.light_profile = row_profile(HEIGHT_FINE, &top, &conc, &self.params);
+                self.light_from_profile();
                 self.derive_light(&mut cache);
                 cache.dark = lamp_off;
             }
@@ -1157,6 +1203,7 @@ mod tests {
     /// Re-pinned in stage 2 Task 2: the environment is on 6 mm cells.
     /// Re-pinned in stage 2 Task 5: three real layers (rock and sand half as deep, more open water).
     /// Re-pinned in stage 2 Task 6: the front layer's sand bed (more slots, a second light field).
+    /// Re-pinned in stage 2 Task 7: fine light; shadowed water is lit from the front; the light fields are no longer saved.
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -1164,7 +1211,7 @@ mod tests {
             w.step();
         }
         let bytes = w.to_bytes();
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_800_548, 51_484_814));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (942_305, 1_355_760_323));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -1189,6 +1236,7 @@ mod tests {
     /// Re-pinned in stage 2 Task 2: the environment is on 6 mm cells.
     /// Re-pinned in stage 2 Task 5: three real layers (rock and sand half as deep, more open water).
     /// Re-pinned in stage 2 Task 6: the front layer's sand bed (more slots, a second light field).
+    /// Re-pinned in stage 2 Task 7: fine light; shadowed water is lit from the front; the light fields are no longer saved.
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -1201,7 +1249,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = w.to_bytes();
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_800_572, 3_566_860_546));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (942_329, 3_886_572_427));
     }
 
     /// The small world by day, fed, after 30 steps: made once per test run, handed out as clones.
@@ -1542,7 +1590,7 @@ mod tests {
         p.physics.surface_rock *= 2.0; // lives in the cache
         b.replace_params(p.clone()).unwrap();
         // A reloaded world has no cache, so it must pick up the new value on its own.
-        let mut c: World = postcard::from_bytes(&c.to_bytes()).unwrap();
+        let mut c = World::from_bytes(&c.to_bytes()).unwrap();
         c.params = p;
         for _ in 0..10 {
             b.step();
@@ -1964,12 +2012,15 @@ mod tests {
         let mut w = new_world(3);
         // the slice's water at 10, the front layer's at 20, the unshadowed light of every row
         // at 40; what rock and sand cells hold does not count
-        for (cell, kind) in w.light.cell.iter_mut().zip(w.grid.kinds_bytes()) {
-            *cell = if *kind == CellKind::Water as u8 { [10.0; N_BANDS] } else { [99.0; N_BANDS] };
-        }
-        for (cell, kind) in w.light_front.cell.iter_mut().zip(w.front.kinds_bytes()) {
-            *cell = if *kind == CellKind::Water as u8 { [20.0; N_BANDS] } else { [99.0; N_BANDS] };
-        }
+        let fw = w.grid.w * FINE;
+        let paint = |field: &mut LightField, grid: &Grid, v: f32| {
+            for (i, cell) in field.cell.iter_mut().enumerate() {
+                let water = grid.kind(i % fw / FINE, i / fw / FINE) == CellKind::Water;
+                *cell = if water { [v; N_BANDS] } else { [99.0; N_BANDS] };
+            }
+        };
+        paint(&mut w.light, &w.grid, 10.0);
+        paint(&mut w.light_front, &w.front, 20.0);
         w.light_profile.iter_mut().for_each(|row| *row = [40.0; N_BANDS]);
         let all = (w.grid.w * w.grid.h) as f64;
         let slice = ROCK_SHARE * w.grid.n_water() as f64;
@@ -2028,9 +2079,6 @@ mod tests {
         let mut w = good.clone();
         w.front = Grid::new(w.grid.w, w.grid.h, vec![CellKind::Water; w.grid.w * w.grid.h]);
         assert!(w.check_shape().unwrap_err().contains("front layer"));
-        let mut w = good.clone();
-        w.light_front.cell.pop();
-        assert!(w.check_shape().unwrap_err().contains("light of the front layer"));
         let mut w = good.clone();
         w.light_front.cell[5][2] = f32::NAN;
         assert!(w.check_finite().unwrap_err().contains("light of the front layer"));
@@ -2138,12 +2186,13 @@ mod tests {
         assert!(w.light_profile[0][5] > 0.0, "the lamp is on");
         let base = w.grid.n_slots();
         let light = w.slot_light(w.n_slots());
+        let rows = w.profile_rows();
         let mut tops = 0;
         for s in 0..w.front.n_slots() {
             let (x, y) = w.front.slot_xy(s);
             if w.front.open_above(s) {
                 // nothing shades the front layer: the water above the bed has its row's light
-                assert_eq!(light[base + s], w.light_profile[y - 1], "front sand at ({x}, {y})");
+                assert_eq!(light[base + s], rows[y - 1], "front sand at ({x}, {y})");
                 tops += 1;
             } else if w.front.water_faces(s) == 0 {
                 assert_eq!(light[base + s], [0.0; N_BANDS], "buried front sand at ({x}, {y})");
@@ -2151,9 +2200,10 @@ mod tests {
         }
         assert!(tops >= w.grid.w, "every column has a top");
         // and the front layer's water is lit like the back layer's: by the row's light
-        for (i, kind) in w.front.kinds_bytes().iter().enumerate() {
-            if *kind == CellKind::Water as u8 {
-                assert_eq!(w.light_front.cell[i], w.light_profile[i / w.front.w]);
+        let fw = w.front.w * FINE;
+        for (i, cell) in w.light_front.cell.iter().enumerate() {
+            if w.front.kind(i % fw / FINE, i / fw / FINE) == CellKind::Water {
+                assert_eq!(*cell, w.light_profile[i / fw]);
             }
         }
     }
@@ -2578,7 +2628,7 @@ mod tests {
         let err = broken(&|w| w.reg.strains[1].active.truncate(porous.div_ceil(BLOCK)));
         assert!(err.contains("strain 1") && err.contains("blocks"), "{err}");
         let err = broken(&|w| w.light_profile.pop().map(|_| ()).unwrap());
-        assert!(err.contains("light profile") && err.contains(&good.grid.h.to_string()), "{err}");
+        assert!(err.contains("light profile") && err.contains(&HEIGHT_FINE.to_string()), "{err}");
         let err = broken(&|w| w.best_slot[0] = Some(slots));
         assert!(err.contains("best growth"), "{err}");
         let mut inside_best = good.clone();

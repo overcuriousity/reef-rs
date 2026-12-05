@@ -477,3 +477,26 @@ They are not simulation parameters; changes to them are listed here all the same
     adds about as many sand top cells as the slice has), so more room for films and more
     oxygen demand of the bed; less open water by the bed's volume. Checked with the run-in
     gate in Task 9.
+- 2026-12-05: stage 2 Task 7, rule change (owner's decision B2), no new parameter: light is
+  computed on the fine grid (cells of 3 mm), and water in shadow is lit from the front.
+  - The beam goes down fine column by fine column and loses per 3 mm what it lost per 3 mm
+    before (two fine rows weaken it as one 6 mm row did). The row profile has 180 fine rows.
+  - Water in shadow (in a cave, under an overhang, later under a coral) holds the share
+    `light.scatter` (0.30) of the unshadowed light of its row, at any distance from lit water.
+    Before, it held `scatter × exp(−(d + 1) / scatter_reach)` of the lit water of its row, so
+    less the deeper it lay in the shadow and nothing where its row had no lit water.
+  - `light.scatter_reach` is no longer read by the simulation (author's ruling: the plan asked
+    for a third pass on top of the old fall-off, but the front share is never less than the
+    old shadow value, so the old pass could not change any cell). The parameter stays in the
+    file and in the stream's hello; its unit text says so. It is a candidate for removal.
+  - Rock and sand take their films' light from the fine field averaged onto their 6 mm
+    neighbour cells (the mean over a cell's fine cells that hold water), by the rules they
+    had: the water above, else `scatter ×` the water beside or below; a rock surface at
+    least `scatter ×` its row's unshadowed light.
+  - What this does to results: rock is unchanged where it was lit by the front share already.
+    Sand under an overhang with shaded water above it now gets `scatter ×` its row's light
+    (before: the faded shadow value); sand that only has shaded water beside it gets
+    `scatter² ×` its row's light. Deep caves are no longer black for sand and for the open
+    water's mean light. Checked with the run-in gate in Task 9.
+  - The world file no longer holds the light fields: they follow from the saved row profile
+    and the shapes and are rebuilt on loading. (Format 4 is still open; no version change.)
