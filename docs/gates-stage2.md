@@ -65,3 +65,7 @@ the defaults; clock moved back 14 days.
 
 Not recorded: phosphate, which the plan asks for and `reef migrate` does not print. Noted, not
 judged: nitrate fell to a twelfth; the verdict does not look at it.
+
+The file was made a second time on 2026-12-05 by the same command after the coral calibration
+(`docs/params-changelog.md`): the species record gained a field and the first file no longer
+loaded. Same verdict and the same numbers before and after; 29 minutes on 2 cores.
