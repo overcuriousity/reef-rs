@@ -529,16 +529,22 @@ Shared:
     to the new one and never jump. Sprite animations run on the browser's
     clock. Pixels stay hard-edged; smooth means motion, not blurring.
     **(author's call on the details)**
-  - **Corals lean in the stream.** Soft corals (xenia stalks and polyps) and
-    the extended polyps of stony corals lean with the simulated current at
-    their place; the faster the current, the stronger the lean. Skeleton does not move. The simulated current is
-    steady, as from a pump that runs evenly all day (kept so by the owner on
-    2026-12-05), so corals lean and hold that lean; they do not swing back
-    and forth, because the simulation has nothing that would time a swing. An
-    unsteady current (pumps on a wave programme, eddies behind rock) is for
-    later, if at all; a swing comes only with it.
-    Future animals and plants that are fixed
-    in place follow the same rule. **(author's call on the details)**
+  - **Corals lean and flutter in the stream (decided by the owner on
+    2026-12-05).** Soft corals (xenia stalks and polyps) and the extended
+    polyps of stony corals lean with the simulated current at their place;
+    the faster the current, the stronger the lean. Skeleton does not move.
+    About that lean they flutter slightly, as in a real tank, where water
+    driven by a steady pump is still turbulent. The simulated current is the
+    steady mean (kept so by the owner on 2026-12-05); its eddies are not
+    simulated one by one. So the flutter is to the current what the motes are
+    to the particles: its strength and its pace follow the simulated speed at
+    that place (a fixed small share of the lean; quicker in faster water;
+    none in still water), and only the single movements are filled in by the
+    view, differently for each polyp and stalk. It stays small: a flutter,
+    not a wave. Slow, wide swinging back and forth belongs to pumps on a wave
+    programme and comes only if such a current is simulated. Future animals
+    and plants that are fixed in place follow the same rule.
+    **(author's call on the details)**
   - **Polyps follow the simulation.** How far polyps are out and how strongly
     xenia pulses is what the colony's network decided; the picture shows it,
     eased.
