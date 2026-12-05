@@ -222,6 +222,10 @@
 //!   `{"SetLampLevelCap":{"channel":i,"cap":c}}` channel index in `lamp_channels`, cap 0..1;
 //!   `{"SetSchedule":{"points":[[second_of_day,[level per channel]],...]}}` seconds of the
 //!   tank's local day 0..86399, increasing, levels 0..1;
+//!   `{"SetMoonlight":{"lunar":true,"levels":[level per channel],"start_s":s,"end_s":e}}` the
+//!   lamp's moonlight: levels at full moon 0..0.2, shining between two seconds of the local
+//!   day 0..86399 (the window may wrap over midnight); `lunar` false gives the full level
+//!   every night;
 //!   `{"SetAlkTarget":{"eq_m3":a}}` 1..5 eq/m³;
 //!   `{"SetCaTarget":{"mol_m3":c}}` 8..13 mol/m³;
 //!   `{"SetTempTarget":{"celsius":t}}` 18..32 °C;

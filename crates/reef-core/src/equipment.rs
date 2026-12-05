@@ -10,7 +10,7 @@ use crate::fields::{Field, N_FIELDS, Volumes};
 use crate::flow::{Pump, default_pumps};
 use crate::grid::Grid;
 use crate::inventory::{Ledger, biomass_elements, field_elements};
-use crate::light::{Lamp, N_BANDS, Schedule, TankClock, default_schedule};
+use crate::light::{Lamp, Moonlight, N_BANDS, Schedule, TankClock, default_schedule, moon_lit};
 use crate::params::Params;
 use crate::pool::{evaporate, initial_pool};
 use crate::strain::Registry;
@@ -66,6 +66,21 @@ pub struct Equipment {
     pub feeder: Feeder,
     pub changer: WaterChanger,
     pub pumps: Vec<Pump>,
+    /// The lamp's moonlight by night, on top of the schedule.
+    pub moon: Moonlight,
+}
+
+/// A moon lit less than this share gives no moonlight: the lamp is off, and the step skips
+/// the light as in any dark night. (About eight hours either side of new moon.)
+pub const MOON_DARK_BELOW: f64 = 1.0e-3;
+
+/// The largest level a channel may have as moonlight.
+pub const MAX_MOON_LEVEL: f64 = 0.2;
+
+/// The moonlight a new tank's lamp gives: the three blue channels at 2% at full moon, the
+/// white channel off, from seven in the evening to six in the morning, following the moon.
+pub fn default_moonlight() -> Moonlight {
+    Moonlight { lunar: true, levels: vec![0.02, 0.02, 0.02, 0.0], start_s: 19 * 3600, end_s: 6 * 3600 }
 }
 
 /// The most food one command or one meal may add, in grams per litre of tank.
@@ -98,14 +113,35 @@ impl Equipment {
             feeder: Feeder { times_s: Vec::new(), grams: p.equipment.feed_g_per_100l_day * litres / 200.0 },
             changer: WaterChanger { every_days: p.equipment.change_every_days, fraction: p.equipment.change_fraction },
             pumps: default_pumps(grid),
+            moon: default_moonlight(),
         }
     }
 
-    /// Photon flux per band at the water surface at a time of day.
-    pub fn lamp_output(&self, second_of_day: u32) -> [f64; N_BANDS] {
-        let levels: Vec<f64> =
-            self.schedule.levels(second_of_day).iter().zip(&self.lamp_caps).map(|(level, cap)| level * cap).collect();
-        self.lamp.output(&levels)
+    /// The level of every lamp channel at a second of the local day and a real time
+    /// (`TankClock::unix_s`): the larger of the scheduled level and, while the moon shines,
+    /// the moonlight's level times the moon's lit share (times 1 if it does not follow the
+    /// moon); then the cap. A moon lit less than `MOON_DARK_BELOW` gives nothing.
+    pub fn lamp_levels(&self, second_of_day: u32, unix_s: i64) -> Vec<f64> {
+        let moon = if !self.moon.shines(second_of_day) {
+            0.0
+        } else if !self.moon.lunar {
+            1.0
+        } else {
+            let lit = moon_lit(unix_s);
+            if lit < MOON_DARK_BELOW { 0.0 } else { lit }
+        };
+        self.schedule
+            .levels(second_of_day)
+            .iter()
+            .zip(&self.lamp_caps)
+            .enumerate()
+            .map(|(c, (level, cap))| level.max(self.moon.levels.get(c).copied().unwrap_or(0.0) * moon) * cap)
+            .collect()
+    }
+
+    /// Photon flux per band at the water surface at a second of the local day and a real time.
+    pub fn lamp_output(&self, second_of_day: u32, unix_s: i64) -> [f64; N_BANDS] {
+        self.lamp.output(&self.lamp_levels(second_of_day, unix_s))
     }
 }
 
@@ -149,6 +185,14 @@ pub enum Command {
     },
     SetUtcOffset {
         minutes: i32,
+    },
+    /// The lamp's moonlight: whether it follows the moon, the level of each channel at full
+    /// moon (0 to 0.2), and the seconds of the local day between which it shines.
+    SetMoonlight {
+        lunar: bool,
+        levels: Vec<f64>,
+        start_s: u32,
+        end_s: u32,
     },
 }
 
@@ -247,6 +291,20 @@ pub fn validate(cmd: &Command, cfg: &WorldConfig, n_channels: usize) -> Result<(
         Command::SetWaterChanger { every_days, fraction } => check_water_changer(*every_days, *fraction),
         Command::WaterChange { fraction } => check("water change fraction", *fraction, 0.0, 1.0, true),
         Command::SetUtcOffset { minutes } => check("UTC offset minutes", *minutes as f64, -720.0, 840.0, false),
+        Command::SetMoonlight { levels, start_s, end_s, .. } => {
+            if levels.len() != n_channels {
+                return Err(CommandError::OutOfRange {
+                    what: "moonlight levels (one per lamp channel)",
+                    min: n_channels as f64,
+                    max: n_channels as f64,
+                });
+            }
+            for level in levels {
+                check("moonlight level", *level, 0.0, MAX_MOON_LEVEL, false)?;
+            }
+            check("moonlight start", *start_s as f64, 0.0, 86399.0, false)?;
+            check("moonlight end", *end_s as f64, 0.0, 86399.0, false)
+        }
     }
 }
 
@@ -387,10 +445,124 @@ mod tests {
     use crate::strain::{Registry, seed_registry};
     use crate::testutil::fixture;
 
+    /// The equipment of the small test tank, and real times of a full and of a new moon.
+    fn moonlit() -> (Equipment, i64, i64) {
+        let fx = fixture();
+        let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed: 1 };
+        let equip = Equipment::sized_for(&cfg, &fx.grid, &fx.p);
+        let new = crate::light::NEW_MOON_UNIX_S;
+        let full = new + (crate::light::SYNODIC_DAYS * 43_200.0) as i64;
+        (equip, full, new)
+    }
+
+    const H: u32 = 3600;
+
+    #[test]
+    fn moonlight_fills_the_night_at_full_moon_and_is_gone_at_new() {
+        let (equip, full, new) = moonlit();
+        let at_full = equip.lamp_levels(2 * H, full);
+        for (got, want) in at_full.iter().zip(&equip.moon.levels) {
+            assert!((got - want).abs() < 1e-9, "{at_full:?}");
+        }
+        assert_eq!(at_full[3], 0.0, "the white channel has no moonlight");
+        assert_eq!(equip.lamp_levels(2 * H, new), vec![0.0; 4]);
+        assert_eq!(equip.lamp_output(2 * H, new), [0.0; N_BANDS], "the lamp is off, exactly");
+        // a quarter moon gives half
+        let quarter = new + (crate::light::SYNODIC_DAYS * 21_600.0) as i64;
+        assert!((equip.lamp_levels(2 * H, quarter)[0] - 0.01).abs() < 1e-6);
+        // the cap holds for the moonlight too
+        let mut capped = equip.clone();
+        capped.lamp_caps[0] = 0.5;
+        assert!((capped.lamp_levels(2 * H, full)[0] - 0.01).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_moon_lit_less_than_a_thousandth_gives_no_light() {
+        let (equip, _, new) = moonlit();
+        // six hours after new moon the lit share is about 0.0007, twelve hours after 0.0028
+        assert_eq!(equip.lamp_levels(2 * H, new + 6 * 3600), vec![0.0; 4]);
+        let later = equip.lamp_levels(2 * H, new + 12 * 3600);
+        assert!(later[0] > 0.0 && later[0] < 0.02 * 0.004, "{later:?}");
+    }
+
+    #[test]
+    fn the_day_programme_wins_where_it_is_brighter() {
+        let (mut equip, full, _) = moonlit();
+        // a moon that is up all day: at noon the programme's full level stands
+        equip.moon.start_s = 0;
+        equip.moon.end_s = 86_399;
+        assert_eq!(equip.lamp_levels(12 * H, full), equip.schedule.levels(12 * H));
+        // early in the sunrise ramp the moon is the brighter one on the blue channels
+        let dawn = 8 * H + 60;
+        let day = equip.schedule.levels(dawn);
+        let both = equip.lamp_levels(dawn, full);
+        assert!(day[0] < 0.02, "the ramp has only begun: {day:?}");
+        assert!((both[0] - 0.02).abs() < 1e-9 && both[3] == day[3], "{both:?}");
+    }
+
+    #[test]
+    fn outside_its_window_the_moon_adds_nothing() {
+        let (mut equip, full, _) = moonlit();
+        // the default window is 19 h to 6 h; the programme is dark until 8 h
+        assert_eq!(equip.schedule.levels(7 * H), vec![0.0; 4]);
+        assert_eq!(equip.lamp_levels(7 * H, full), vec![0.0; 4]);
+        assert_eq!(equip.lamp_levels(6 * H, full), vec![0.0; 4]);
+        assert!(equip.lamp_levels(6 * H - 1, full)[0] > 0.0);
+        assert!(equip.lamp_levels(19 * H, full)[0] > 0.0);
+        // a window that does not wrap
+        equip.moon.start_s = H;
+        equip.moon.end_s = 2 * H;
+        assert_eq!(equip.lamp_levels(3 * H, full), vec![0.0; 4]);
+        assert!(equip.lamp_levels(H + 1, full)[0] > 0.0);
+    }
+
+    #[test]
+    fn lunar_off_gives_the_full_level_every_night() {
+        let (mut equip, full, new) = moonlit();
+        equip.moon.lunar = false;
+        assert_eq!(equip.lamp_levels(2 * H, new), equip.moon.levels);
+        assert_eq!(equip.lamp_levels(2 * H, full), equip.moon.levels);
+    }
+
+    #[test]
+    fn the_default_schedule_ends_in_darkness() {
+        let s = default_schedule();
+        let (last_s, last) = s.points.last().unwrap();
+        assert_eq!(*last_s, 19 * H);
+        assert_eq!(last, &vec![0.0; 4]);
+        for t in [19 * H, 21 * H, 23 * H + 59 * 60, 0, 3 * H] {
+            assert_eq!(s.levels(t), vec![0.0; 4], "second {t}");
+        }
+    }
+
+    #[test]
+    fn set_moonlight_is_validated() {
+        let mut w = crate::testutil::small_world(2);
+        let before = w.equip.moon.clone();
+        let events = w.events.len();
+        for bad in [
+            Command::SetMoonlight { lunar: true, levels: vec![0.3, 0.0, 0.0, 0.0], start_s: 0, end_s: 0 },
+            Command::SetMoonlight { lunar: true, levels: vec![0.1; 5], start_s: 0, end_s: 0 },
+            Command::SetMoonlight { lunar: true, levels: vec![0.1; 4], start_s: 86_400, end_s: 0 },
+        ] {
+            assert!(w.apply(bad.clone()).is_err(), "{bad:?} was accepted");
+            assert_eq!(w.equip.moon, before);
+            assert_eq!(w.events.len(), events);
+        }
+        w.apply(Command::SetMoonlight { lunar: false, levels: vec![0.05, 0.0, 0.0, 0.0], start_s: 100, end_s: 50 })
+            .unwrap();
+        assert_eq!(
+            w.equip.moon,
+            Moonlight { lunar: false, levels: vec![0.05, 0.0, 0.0, 0.0], start_s: 100, end_s: 50 }
+        );
+        assert_eq!(w.events.len(), events + 1);
+    }
+
     #[test]
     fn command_round_trips_through_json() {
         let all = vec![
             Command::Feed { grams: 1.0 },
+            Command::SetMoonlight { lunar: true, levels: vec![0.02, 0.0, 0.1, 0.0], start_s: 68_400, end_s: 21_600 },
             Command::SetLampLevelCap { channel: 2, cap: 0.5 },
             Command::SetSchedule(Schedule { points: vec![(0, vec![0.0, 0.5]), (43200, vec![1.0, 0.25])] }),
             Command::SetAlkTarget { eq_m3: 2.5 },
@@ -491,6 +663,11 @@ mod tests {
             Command::SetLampLevelCap { channel: 9, cap: 0.5 },
             Command::SetLampLevelCap { channel: 0, cap: 1.5 },
             Command::SetUtcOffset { minutes: 5000 },
+            Command::SetMoonlight { lunar: true, levels: vec![0.0, 0.0, 0.3, 0.0], start_s: 0, end_s: 0 },
+            Command::SetMoonlight { lunar: true, levels: vec![0.1; 3], start_s: 0, end_s: 0 },
+            Command::SetMoonlight { lunar: true, levels: vec![0.1; 4], start_s: 86_400, end_s: 0 },
+            Command::SetMoonlight { lunar: false, levels: vec![0.1; 4], start_s: 0, end_s: 86_400 },
+            Command::SetMoonlight { lunar: false, levels: vec![f64::NAN; 4], start_s: 0, end_s: 0 },
             Command::SetFeeder { times_s: vec![90_000], grams: 1.0 },
             Command::SetFeeder { times_s: vec![0; 13], grams: 1.0 },
             Command::SetFeeder { times_s: vec![3600], grams: 1.0e6 },
@@ -509,6 +686,7 @@ mod tests {
             Command::SetLampLevelCap { channel: 3, cap: 0.0 },
             Command::SetSkimmer { on: false },
             Command::SetUtcOffset { minutes: -300 },
+            Command::SetMoonlight { lunar: false, levels: vec![0.2, 0.0, 0.2, 0.0], start_s: 79_200, end_s: 86_399 },
             Command::SetFeeder { times_s: vec![], grams: 0.0 },
             Command::SetSchedule(crate::light::default_schedule()),
             Command::SetWaterChanger { every_days: 7.0, fraction: 0.1 },
@@ -722,11 +900,11 @@ mod tests {
     #[test]
     fn lamp_follows_schedule_and_caps() {
         let mut r = rig();
-        assert_eq!(r.equip.lamp_output(3 * 3600), [0.0; crate::light::N_BANDS]);
-        let noon: f64 = r.equip.lamp_output(12 * 3600).iter().sum();
+        assert_eq!(r.equip.lamp_output(3 * 3600, crate::light::NEW_MOON_UNIX_S), [0.0; crate::light::N_BANDS]);
+        let noon: f64 = r.equip.lamp_output(12 * 3600, 0).iter().sum();
         assert!((noon - 300.0).abs() < 1e-9);
         r.equip.lamp_caps = vec![0.5; 4];
-        let capped: f64 = r.equip.lamp_output(12 * 3600).iter().sum();
+        let capped: f64 = r.equip.lamp_output(12 * 3600, 0).iter().sum();
         assert!((capped - 150.0).abs() < 1e-9);
     }
 }

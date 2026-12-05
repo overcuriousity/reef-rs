@@ -196,7 +196,7 @@ fn gate_speed_worst_case() {
     // steps also take in film creep (every 60 steps) and mutation (every 360).
     w.shift_clock(12 * 3600);
     let steps = gate_steps();
-    let noon = w.equip.lamp_output(w.clock.second_of_day(0));
+    let noon = w.lamp_at(0);
     assert!(noon.iter().sum::<f64>() > 0.0, "the lamp is on");
     let times = with_threads(2, || {
         w.step(); // the first step builds caches
@@ -208,7 +208,7 @@ fn gate_speed_worst_case() {
         }
         times
     });
-    assert_eq!(w.equip.lamp_output(w.clock.second_of_day(w.step)), noon, "still the noon level at the end");
+    assert_eq!(w.lamp_at(w.step), noon, "still the noon level at the end");
     let total: f64 = times.iter().sum();
     let worst = times.iter().cloned().fold(0.0, f64::max);
     let mean = total / times.len() as f64;

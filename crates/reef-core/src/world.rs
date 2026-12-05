@@ -20,7 +20,7 @@ use crate::grid::{CellKind, Grid};
 use crate::inventory::{Elements, Ledger, amounts_elements, biomass_elements, field_elements};
 use crate::layout::{front_bed, generate_layout};
 use crate::light::{
-    FineOf, LightField, N_BANDS, TankClock, coarse_profile, compute_light, light_from_profile, row_profile,
+    FineOf, LightField, Moonlight, N_BANDS, TankClock, coarse_profile, compute_light, light_from_profile, row_profile,
 };
 use crate::metabolism::{Bounds, CellEnv, Rates, bound_from, budget_from, rates};
 use crate::net::{BLOCK, IN_OWN, N_IN, N_OUT, OUT_ATTACH, inputs, own_density_input, shared_inputs};
@@ -296,7 +296,7 @@ impl World {
         let equip = Equipment::sized_for(&cfg, &grid, &params);
         let clock = TankClock { start_unix_s, utc_offset_min: 0 };
         let conc = pool.map(|a| a / vol.pool_m3);
-        let top = equip.lamp_output(clock.second_of_day(0));
+        let top = equip.lamp_output(clock.second_of_day(0), clock.unix_s(0));
         let light = compute_light(&FineOf(&grid), &top, &conc, &params);
         let light_front = compute_light(&FineOf(&front), &top, &conc, &params);
         let light_profile = row_profile(HEIGHT_FINE, &top, &conc, &params);
@@ -611,6 +611,7 @@ impl World {
         }
         let channels = self.equip.lamp.channels.len();
         wrong("the lamp caps", self.equip.lamp_caps.len(), channels)?;
+        wrong("the moonlight's levels", self.equip.moon.levels.len(), channels)?;
         for (time, levels) in &self.equip.schedule.points {
             wrong(&format!("the lamp schedule at second {time}"), levels.len(), channels)?;
         }
@@ -644,6 +645,9 @@ impl World {
                 water_change(fraction, &mut self.pool, &fresh, &mut self.reg, &mut self.ledger);
             }
             Command::SetUtcOffset { minutes } => self.clock.utc_offset_min = minutes,
+            Command::SetMoonlight { lunar, levels, start_s, end_s } => {
+                self.equip.moon = Moonlight { lunar, levels, start_s, end_s }
+            }
         }
         self.events.push(Event::Command { step: self.step, text });
         Ok(())
@@ -723,6 +727,12 @@ impl World {
             world.light_from_profile();
         }
         Ok(world)
+    }
+
+    /// The lamp's photon flux per band at the water surface at a step: the day's programme
+    /// and the moonlight for that step's time of day and real date.
+    pub fn lamp_at(&self, step: u64) -> [f64; N_BANDS] {
+        self.equip.lamp_output(self.clock.second_of_day(step), self.clock.unix_s(step))
     }
 
     /// The light of both layers from `self.light_profile` and the shapes.
@@ -1034,7 +1044,7 @@ impl World {
 
         // 2. Light. With the lamp off the field is all zero and need not be recomputed.
         if self.step.is_multiple_of(LIGHT_EVERY) {
-            let top = self.equip.lamp_output(self.clock.second_of_day(self.step));
+            let top = self.lamp_at(self.step);
             let lamp_off = top.iter().all(|v| *v == 0.0);
             if !(lamp_off && cache.dark) {
                 let conc = self.pool.map(|a| a / pool_m3);
@@ -1204,6 +1214,7 @@ mod tests {
     /// Re-pinned in stage 2 Task 5: three real layers (rock and sand half as deep, more open water).
     /// Re-pinned in stage 2 Task 6: the front layer's sand bed (more slots, a second light field).
     /// Re-pinned in stage 2 Task 7: fine light; shadowed water is lit from the front; the light fields are no longer saved.
+    /// Re-pinned in stage 2 Task 8: the evening's moonlight follows the moon (and the world holds the moonlight's settings).
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -1211,7 +1222,7 @@ mod tests {
             w.step();
         }
         let bytes = w.to_bytes();
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (942_305, 1_355_760_323));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (942_273, 493_909_097));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -1237,6 +1248,7 @@ mod tests {
     /// Re-pinned in stage 2 Task 5: three real layers (rock and sand half as deep, more open water).
     /// Re-pinned in stage 2 Task 6: the front layer's sand bed (more slots, a second light field).
     /// Re-pinned in stage 2 Task 7: fine light; shadowed water is lit from the front; the light fields are no longer saved.
+    /// Re-pinned in stage 2 Task 8: the evening's moonlight follows the moon (and the world holds the moonlight's settings).
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -1249,7 +1261,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = w.to_bytes();
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (942_329, 3_886_572_427));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (942_297, 727_801_073));
     }
 
     /// The small world by day, fed, after 30 steps: made once per test run, handed out as clones.
@@ -1619,6 +1631,56 @@ mod tests {
         crate::testutil::small_world(seed)
     }
 
+    #[test]
+    fn a_new_moon_night_skips_the_light() {
+        let mut w = new_world(4);
+        // the mean new moon of January 2000 fell at 14:19 UTC; ten hours east it is night
+        w.clock = TankClock { start_unix_s: crate::light::NEW_MOON_UNIX_S, utc_offset_min: 600 };
+        assert!(w.equip.moon.shines(w.clock.second_of_day(0)));
+        assert_eq!(w.lamp_at(0), [0.0; N_BANDS]);
+        w.step(); // the first light step puts the dark field in place
+        assert!(w.light_profile.iter().all(|row| *row == [0.0; N_BANDS]));
+        // a mark that any recomputation would wipe out
+        w.light_profile[0][0] = 7.0;
+        for _ in 0..2 * LIGHT_EVERY {
+            w.step();
+        }
+        assert_eq!(w.light_profile[0][0], 7.0, "the light was not recomputed");
+        assert!(w.light.cell.iter().all(|c| *c == [0.0; N_BANDS]));
+        // a night at full moon (08:41 UTC, twelve hours east) is moonlit, and the light is computed
+        let mut lit = new_world(4);
+        lit.clock = TankClock {
+            start_unix_s: crate::light::NEW_MOON_UNIX_S + (crate::light::SYNODIC_DAYS * 43_200.0) as i64,
+            utc_offset_min: 720,
+        };
+        assert!(lit.equip.moon.shines(lit.clock.second_of_day(0)), "a full moon by night");
+        lit.step();
+        assert!(lit.light_profile[0][1] > 0.0);
+    }
+
+    #[test]
+    fn a_fast_forward_and_the_clock_going_back_leave_a_sane_lamp() {
+        let mut w = new_world(4);
+        let phase = crate::light::moon_lit(w.clock.unix_s(w.step));
+        w.shift_clock(-10 * 86_400);
+        let earlier = crate::light::moon_lit(w.clock.unix_s(w.step));
+        assert!((phase - earlier).abs() > 0.05, "ten days change the moon");
+        for _ in 0..12 {
+            w.step();
+        }
+        w.check_finite().unwrap();
+        // far ahead (a fast forward of a century of steps) the lamp is still within its range
+        let far = w.lamp_at(w.step + 100 * 365 * 8640);
+        assert!(far.iter().all(|v| v.is_finite() && *v >= 0.0));
+        // and a clock before the moon's epoch
+        w.shift_clock(-(crate::light::NEW_MOON_UNIX_S + 86_400 * 365 * 40));
+        for _ in 0..6 {
+            w.step();
+        }
+        w.check_finite().unwrap();
+        assert!(w.lamp_at(w.step).iter().all(|v| v.is_finite() && *v >= 0.0));
+    }
+
     /// What a grazer and a prey strain lose and gain in one place holding `prey_c` of prey,
     /// of which `sheltered_c` is out of reach: (change of the prey, change of the grazer).
     fn grazing(prey_c: f64, sheltered_c: f64) -> (f64, f64) {
@@ -1878,6 +1940,7 @@ mod tests {
     #[test]
     fn light_follows_the_clock() {
         let mut w = new_world(4); // starts at midnight UTC
+        w.equip.moon.levels = vec![0.0; 4]; // a night without moonlight
         w.step();
         let dark: f32 = w.light.cell[5 * w.grid.w + 5].iter().sum();
         assert_eq!(dark, 0.0);
@@ -1898,6 +1961,7 @@ mod tests {
     #[test]
     fn surface_light_after_a_reload_in_the_dark_is_zero_then_follows_the_lamp() {
         let mut w = new_world(3); // starts at midnight UTC
+        w.equip.moon.levels = vec![0.0; 4]; // a night without moonlight
         for _ in 0..12 {
             w.step();
         }

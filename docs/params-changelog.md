@@ -500,3 +500,31 @@ They are not simulation parameters; changes to them are listed here all the same
     water's mean light. Checked with the run-in gate in Task 9.
   - The world file no longer holds the light fields: they follow from the saved row profile
     and the shapes and are rebuilt on loading. (Format 4 is still open; no version change.)
+- 2026-12-05: stage 2 Task 8, rule change of the lamp's programme (owner's decision): the
+  moonlight follows the moon.
+  - The moonlight left the schedule. The default schedule ends in darkness at 19 h (before:
+    2% on the three blue channels from 19 h to 23 h). The lamp has a moonlight of its own:
+    a level per channel at full moon (default 0.02 on the three blue channels, the white
+    channel off) and a window of the local day (default 19 h to 6 h, so the moonlit night is
+    11 h long, before 4 h). A channel's level is the larger of the programme's and the
+    moonlight's, then its cap. Command `SetMoonlight` (levels 0 to 0.2).
+  - The moonlight's level is the full-moon level times the moon's lit share,
+    `(1 − cos(2π × age / 29.530588861 d)) / 2`, with the age counted from the mean new moon of
+    2000-01-06 14:19:34 UTC (Unix second 947,168,374). Both constants are Meeus' mean
+    lunation (Astronomical Algorithms, ch. 49, k = 0), read through the PyMeeus library on
+    2026-12-05. This is the mean cycle: a true new or full moon may fall up to about 14 hours
+    off it. A check against a published table of moon phases could not be made (no table
+    could be opened that day) and is open for the owner.
+  - Author's ruling: a moon lit less than a thousandth (about eight hours either side of new
+    moon) gives no light at all, so the lamp is exactly off and the step skips the light as
+    in any dark night. Without it the lamp would be off for one second per month only.
+  - The full-moon level, 2% of the blue channels, is about 4 µmol photons/m²/s at the
+    surface: the moonlight of a reef lamp, about a thousand times a real full moon.
+  - `reef migrate`: a tank that ran the old default schedule gets the new default and the
+    default moonlight. Any other schedule is kept as it is and the lunar moonlight is off
+    (levels zero) until it is set; a note says so.
+  - The log's `chem` row gains `moon_lit`.
+  - What this does to results: dim blue light now for up to 11 h a night instead of 4 h, at
+    full strength only around full moon, none around new moon. Over a month the night's
+    photon dose is about 1.4 times the old one (11 h × ½ against 4 h), still about a
+    thousandth of the day's.

@@ -107,7 +107,7 @@ impl LogWriter {
                 ph.salinity,
                 ph.rho_sw,
             );
-            let lamp = world.equip.lamp_output(world.clock.second_of_day(step));
+            let lamp = world.lamp_at(step);
             let mut row = serde_json::Map::new();
             row.insert("step".into(), json!(step));
             row.insert("kind".into(), json!("chem"));
@@ -118,6 +118,7 @@ impl LogWriter {
             row.insert("omega_arag".into(), json!(carb.omega_arag));
             row.insert("temp_c".into(), json!(world.temp_c));
             row.insert("par_surface".into(), json!(lamp[1..].iter().sum::<f64>()));
+            row.insert("moon_lit".into(), json!(crate::light::moon_lit(world.clock.unix_s(step))));
             writeln!(out, "{}", serde_json::Value::Object(row))?;
         }
         if step.is_multiple_of(STRAINS_EVERY) {

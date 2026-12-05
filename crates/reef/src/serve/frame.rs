@@ -190,13 +190,7 @@ impl Frame {
     fn assemble(world: &World, mode: Mode, events: Vec<Event>, pictures: Pictures) -> Frame {
         let step = world.step;
         let equip = &world.equip;
-        let lamp: Vec<f64> = equip
-            .schedule
-            .levels(world.clock.second_of_day(step))
-            .iter()
-            .zip(&equip.lamp_caps)
-            .map(|(level, cap)| level * cap)
-            .collect();
+        let lamp = equip.lamp_levels(world.clock.second_of_day(step), world.clock.unix_s(step));
         Frame {
             step,
             unix_s: world.clock.start_unix_s + step as i64 * DT_S as i64,
@@ -347,7 +341,7 @@ mod tests {
         let mut frames: Vec<Frame> = Vec::new();
         for s in steps {
             if s > 0 && (s - 1).is_multiple_of(6) {
-                let top = world.equip.lamp_output(world.clock.second_of_day(s - 1));
+                let top = world.lamp_at(s - 1);
                 world.relight(&top);
             }
             world.step = s;
@@ -491,8 +485,8 @@ mod tests {
         let mut w = world();
         let noon = chain(&mut w, [4320]);
         let light = noon[0].light.as_ref().unwrap();
-        // the light field is still that of midnight
-        assert!(light.iter().all(|b| *b == 0));
+        // the light field is still that of midnight: at most the moon's 2% of the blue channels
+        assert!(light.iter().all(|b| *b <= 5), "{:?}", light.iter().max());
         w.relight(&w.equip.lamp.output(&[1.0; 4]));
         let full = Frame::of(&w, None, Mode::Live, Vec::new());
         let light = full.light.as_ref().unwrap();

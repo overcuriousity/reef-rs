@@ -123,10 +123,10 @@ impl Schedule {
 }
 
 /// Lights on during a working day: blue from eight, white from eight to ten, full until five,
-/// fading to dim blue moonlight that goes out at eleven. Channel order as in `default_lamp`.
+/// fading to darkness at seven. The night's moonlight is not part of the day's programme
+/// (`Moonlight`). Channel order as in `default_lamp`.
 pub fn default_schedule() -> Schedule {
     const H: u32 = 3600;
-    let moon = 0.02;
     Schedule {
         points: vec![
             (0, vec![0.0; 4]),
@@ -135,10 +135,50 @@ pub fn default_schedule() -> Schedule {
             (10 * H, vec![1.0; 4]),
             (17 * H, vec![1.0; 4]),
             (18 * H, vec![1.0, 1.0, 1.0, 0.0]),
-            (19 * H, vec![moon, moon, moon, 0.0]),
-            (23 * H, vec![moon, moon, moon, 0.0]),
-            (23 * H + 60, vec![0.0; 4]),
+            (19 * H, vec![0.0; 4]),
         ],
+    }
+}
+
+/// The mean length of a lunation in days, and a mean new moon as Unix seconds: 2000-01-06
+/// 14:19:34 UTC, lunation 0 of Meeus, Astronomical Algorithms, chapter 49 (read through the
+/// PyMeeus library on 2026-12-05; the book itself was not opened). The true new moon falls
+/// up to about 14 hours from the mean one; the lamp's moon follows the mean cycle.
+pub const SYNODIC_DAYS: f64 = 29.530588861;
+pub const NEW_MOON_UNIX_S: i64 = 947_168_374;
+
+/// Days since the last mean new moon: 0 at new moon, below `SYNODIC_DAYS`, also for times
+/// before the epoch.
+pub fn moon_age_days(unix_s: i64) -> f64 {
+    ((unix_s - NEW_MOON_UNIX_S) as f64 / DAY_S).rem_euclid(SYNODIC_DAYS)
+}
+
+/// The lit share of the moon's disc: 0 at new moon, 1 at full moon.
+pub fn moon_lit(unix_s: i64) -> f64 {
+    (1.0 - (2.0 * std::f64::consts::PI * moon_age_days(unix_s) / SYNODIC_DAYS).cos()) / 2.0
+}
+
+/// The lamp's moonlight: the level of each channel at full moon, and the seconds of the local
+/// day between which the moon shines. The window may wrap over midnight (`start_s` after
+/// `end_s`); equal ends give no window.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Moonlight {
+    /// Whether the level follows the lunar cycle (`moon_lit`); if not, every night is a full
+    /// moon's.
+    pub lunar: bool,
+    pub levels: Vec<f64>,
+    pub start_s: u32,
+    pub end_s: u32,
+}
+
+impl Moonlight {
+    /// Whether the moon shines at this second of the local day.
+    pub fn shines(&self, second_of_day: u32) -> bool {
+        if self.start_s <= self.end_s {
+            (self.start_s..self.end_s).contains(&second_of_day)
+        } else {
+            second_of_day >= self.start_s || second_of_day < self.end_s
+        }
     }
 }
 
@@ -151,6 +191,11 @@ pub struct TankClock {
 }
 
 impl TankClock {
+    /// The real time of a step, as Unix seconds.
+    pub fn unix_s(&self, step: u64) -> i64 {
+        self.start_unix_s + (step as f64 * DT_S) as i64
+    }
+
     pub fn second_of_day(&self, step: u64) -> u32 {
         let t = self.start_unix_s + (step as f64 * DT_S) as i64 + self.utc_offset_min as i64 * 60;
         t.rem_euclid(86400) as u32
@@ -762,10 +807,67 @@ mod tests {
         assert!((s.levels(9 * 3600)[3] - 0.5).abs() < 1e-9); // white ramps until ten
         assert_eq!(s.levels(12 * 3600), vec![1.0; 4]);
         assert!((s.levels(17 * 3600 + 1800)[3] - 0.5).abs() < 1e-9); // white fading
-        assert!((s.levels(20 * 3600)[1] - 0.02).abs() < 1e-9); // moonlight
-        assert_eq!(s.levels(20 * 3600)[3], 0.0);
+        // the day's programme ends in darkness: the moonlight is not part of it
+        assert_eq!(s.levels(19 * 3600), vec![0.0; 4]);
+        assert_eq!(s.levels(20 * 3600), vec![0.0; 4]);
         assert_eq!(s.levels(23 * 3600 + 1800), vec![0.0; 4]);
         assert_eq!(s.levels(0), vec![0.0; 4]);
+    }
+
+    const LUNATION_S: f64 = SYNODIC_DAYS * 86400.0;
+
+    #[test]
+    fn the_moon_is_new_at_the_epoch_and_full_half_a_month_on() {
+        assert_eq!(moon_age_days(NEW_MOON_UNIX_S), 0.0);
+        assert!(moon_lit(NEW_MOON_UNIX_S).abs() < 1e-9);
+        let full = NEW_MOON_UNIX_S + (LUNATION_S / 2.0).round() as i64;
+        assert!((moon_lit(full) - 1.0).abs() < 1e-9);
+        // a quarter of a lunation on, half the disc is lit
+        let quarter = NEW_MOON_UNIX_S + (LUNATION_S / 4.0).round() as i64;
+        assert!((moon_lit(quarter) - 0.5).abs() < 1e-5);
+        // the epoch is 2000-01-06 14:19:34 UTC
+        assert_eq!(NEW_MOON_UNIX_S, 946_684_800 + 5 * 86400 + 14 * 3600 + 19 * 60 + 34);
+    }
+
+    /// The mean cycle only: no published table of moon phases could be opened on 2026-12-05,
+    /// so the dates of real new moons are not checked here (open for the owner).
+    #[test]
+    fn the_mean_cycle_returns_to_new_moon_after_whole_lunations() {
+        for n in [1.0, 100.0, 330.0] {
+            let new = NEW_MOON_UNIX_S + (n * LUNATION_S).round() as i64;
+            // a rounded second is 2e-12 of the disc at new moon
+            assert!(moon_lit(new) < 1e-9, "{n} lunations: {}", moon_lit(new));
+            let full = NEW_MOON_UNIX_S + ((n + 0.5) * LUNATION_S).round() as i64;
+            assert!((moon_lit(full) - 1.0).abs() < 1e-9, "{n} and a half lunations: {}", moon_lit(full));
+        }
+    }
+
+    #[test]
+    fn the_phase_follows_the_clock_backwards() {
+        // a time before the epoch has an age like any other
+        let before = NEW_MOON_UNIX_S - 10 * 86400;
+        let age = moon_age_days(before);
+        assert!((age - (SYNODIC_DAYS - 10.0)).abs() < 1e-9, "{age}");
+        assert!(moon_age_days(-5_000_000_000) >= 0.0 && moon_age_days(-5_000_000_000) < SYNODIC_DAYS);
+        // a clock moved back ten days gives the phase of the earlier date
+        let mut clock = TankClock { start_unix_s: NEW_MOON_UNIX_S + 15 * 86400, utc_offset_min: 120 };
+        assert_eq!(clock.unix_s(8640), NEW_MOON_UNIX_S + 16 * 86400, "the offset moves the day, not the moon");
+        let now = moon_lit(clock.unix_s(0));
+        clock.start_unix_s -= 10 * 86400;
+        let then = moon_lit(clock.unix_s(0));
+        assert!((then - moon_lit(NEW_MOON_UNIX_S + 5 * 86400)).abs() < 1e-12);
+        assert!(now > 0.9 && then < 0.3, "{now} {then}");
+    }
+
+    #[test]
+    fn the_moons_window_may_wrap_over_midnight() {
+        let night = Moonlight { lunar: true, levels: vec![0.02; 4], start_s: 19 * 3600, end_s: 6 * 3600 };
+        assert!(night.shines(19 * 3600) && night.shines(23 * 3600) && night.shines(0) && night.shines(6 * 3600 - 1));
+        assert!(!night.shines(6 * 3600) && !night.shines(12 * 3600) && !night.shines(19 * 3600 - 1));
+        let evening = Moonlight { start_s: 20 * 3600, end_s: 22 * 3600, ..night.clone() };
+        assert!(evening.shines(21 * 3600) && !evening.shines(22 * 3600) && !evening.shines(3 * 3600));
+        let never = Moonlight { start_s: 5, end_s: 5, ..night };
+        assert!(!never.shines(5) && !never.shines(0));
     }
 
     #[test]

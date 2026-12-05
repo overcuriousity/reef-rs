@@ -197,15 +197,8 @@ pub fn measure(world: &World) -> Strata {
     let vol = world.volumes();
     let lit = lit_slots(world);
     let second_of_day = world.clock.second_of_day(world.step);
-    let lamp_levels: Vec<f64> = world
-        .equip
-        .schedule
-        .levels(second_of_day)
-        .iter()
-        .zip(&world.equip.lamp_caps)
-        .map(|(level, cap)| level * cap)
-        .collect();
-    let par_surface = world.equip.lamp_output(second_of_day)[1..].iter().sum::<f64>();
+    let lamp_levels = world.equip.lamp_levels(second_of_day, world.clock.unix_s(world.step));
+    let par_surface = world.lamp_at(world.step)[1..].iter().sum::<f64>();
 
     let mut count = [0usize; PLACES.len()];
     let mut lit_count = [0usize; PLACES.len()];
@@ -636,7 +629,7 @@ mod tests {
 
     /// The light, and the row profile with it, as the step computes them for the lamp at noon.
     fn lit_by_noon(world: &mut World) {
-        let top = world.equip.lamp_output(12 * 3600);
+        let top = world.equip.lamp_output(12 * 3600, 0);
         world.relight(&top);
     }
 
@@ -718,7 +711,10 @@ mod tests {
             assert_eq!(s.places[SAND + b].lit_share, Some(0.0), "{}", s.places[SAND + b].place);
         }
         assert_eq!(s.second_of_day, 0, "the world is saved at step 0");
-        assert_eq!(s.lamp_levels, vec![0.0; 4]);
+        // midnight: the day's programme is off, the moon gives what its phase allows
+        let moon = 0.02 * reef_core::light::moon_lit(world.clock.unix_s(0));
+        assert_eq!(s.lamp_levels, vec![moon, moon, moon, 0.0]);
+        assert!(moon > 0.0 && moon < 0.02);
     }
 
     #[test]

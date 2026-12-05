@@ -9,13 +9,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{BACK_SHARE, FINE, FINE_M, FRONT_SHARE, HEIGHT_CELLS, HEIGHT_FINE, ROCK_SHARE, WorldConfig};
 use crate::dynamics::{Event, refresh_active};
-use crate::equipment::Equipment;
+use crate::equipment::{Doser, Feeder, Heater, Skimmer, WaterChanger, default_moonlight};
 use crate::fields::{Field, N_DISSOLVED, N_FIELDS, PoreFields, Volumes, full_pool_m3};
-use crate::flow::{Flow, compute_flow, default_pumps};
+use crate::flow::{Flow, Pump, compute_flow, default_pumps};
 use crate::grid::{CellKind, Grid};
 use crate::inventory::{Elements, Ledger, biomass_elements, field_elements};
 use crate::layout::{front_bed, merge_fine};
-use crate::light::{FineOf, LightField, N_BANDS, TankClock, compute_light, row_profile};
+use crate::light::{
+    FineOf, Lamp, LightField, Moonlight, N_BANDS, Schedule, TankClock, compute_light, default_schedule, row_profile,
+};
 use crate::net::BLOCK;
 use crate::params::Params;
 use crate::strain::Registry;
@@ -24,6 +26,90 @@ use crate::world::LIGHT_EVERY;
 /// The tank lengths format 3 allowed, in cells of 3 mm.
 const MIN_LENGTH: usize = 150;
 const MAX_LENGTH: usize = 834;
+
+/// The equipment as formats 2 and 3 stored it: without the moonlight, which was part of the
+/// lamp's schedule.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Equipment {
+    pub lamp: Lamp,
+    pub lamp_caps: Vec<f64>,
+    pub schedule: Schedule,
+    pub heater: Heater,
+    pub skimmer: Skimmer,
+    pub doser: Doser,
+    pub feeder: Feeder,
+    pub changer: WaterChanger,
+    pub pumps: Vec<Pump>,
+}
+
+/// The lamp schedule a tank got until format 3: the day's programme, then dim blue moonlight
+/// from seven to eleven every evening.
+pub(crate) fn default_schedule_v3() -> Schedule {
+    const H: u32 = 3600;
+    let moon = 0.02;
+    Schedule {
+        points: vec![
+            (0, vec![0.0; 4]),
+            (8 * H, vec![0.0; 4]),
+            (9 * H, vec![1.0, 1.0, 1.0, 0.5]),
+            (10 * H, vec![1.0; 4]),
+            (17 * H, vec![1.0; 4]),
+            (18 * H, vec![1.0, 1.0, 1.0, 0.0]),
+            (19 * H, vec![moon, moon, moon, 0.0]),
+            (23 * H, vec![moon, moon, moon, 0.0]),
+            (23 * H + 60, vec![0.0; 4]),
+        ],
+    }
+}
+
+impl Equipment {
+    /// The equipment of today. A lamp still on the schedule every tank got takes today's
+    /// default schedule and the default moonlight, which follows the moon. Any other schedule
+    /// was set by the key holder and is kept as it is, moonlight included if it has any; the
+    /// lunar moonlight is then off (all levels zero) until it is set, and the note says so.
+    pub(crate) fn upgrade(self) -> (crate::equipment::Equipment, Option<String>) {
+        let was_default = self.schedule == default_schedule_v3();
+        let (schedule, moon, note) = if was_default {
+            (default_schedule(), default_moonlight(), None)
+        } else {
+            let off = Moonlight { lunar: false, levels: vec![0.0; self.lamp.channels.len()], ..default_moonlight() };
+            let note = "the lamp schedule was changed by the key holder and is kept; the lunar moonlight is off until it is set";
+            (self.schedule, off, Some(note.to_string()))
+        };
+        let equip = crate::equipment::Equipment {
+            lamp: self.lamp,
+            lamp_caps: self.lamp_caps,
+            schedule,
+            heater: self.heater,
+            skimmer: self.skimmer,
+            doser: self.doser,
+            feeder: self.feeder,
+            changer: self.changer,
+            pumps: self.pumps,
+            moon,
+        };
+        (equip, note)
+    }
+
+    /// Today's equipment as format 3 stored it, so that `upgrade` gives it back: the default
+    /// schedule with the default moonlight becomes format 3's default schedule; any other
+    /// schedule is written as it is (its moonlight is lost).
+    #[cfg(test)]
+    pub(crate) fn from_current(e: &crate::equipment::Equipment) -> Equipment {
+        let is_default = e.schedule == default_schedule() && e.moon == default_moonlight();
+        Equipment {
+            lamp: e.lamp.clone(),
+            lamp_caps: e.lamp_caps.clone(),
+            schedule: if is_default { default_schedule_v3() } else { e.schedule.clone() },
+            heater: e.heater.clone(),
+            skimmer: e.skimmer.clone(),
+            doser: e.doser.clone(),
+            feeder: e.feeder.clone(),
+            changer: e.changer.clone(),
+            pumps: e.pumps.clone(),
+        }
+    }
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct World {
@@ -100,7 +186,8 @@ impl World {
     ///    exported. The open water is larger; its amounts, the strains' free cells among
     ///    them, are scaled to keep the concentrations the saved tank had in its own open
     ///    water, and the difference is booked as imported. Concentrations stay everywhere.
-    /// 5. The flow is computed anew. The light and its profile are computed from the lamp at the
+    /// 5. The lamp's moonlight leaves the schedule (`Equipment::upgrade`).
+    /// 6. The flow is computed anew. The light and its profile are computed from the lamp at the
     ///    last light step and the open water as saved (all zero if the saved light is).
     pub(crate) fn upgrade(self) -> Result<(crate::world::World, Vec<String>), String> {
         let old = &self.grid;
@@ -230,6 +317,7 @@ impl World {
                 pump.y = (pump.y / FINE).min(grid.h - 1);
             }
         }
+        let (equip, schedule_note) = equip.upgrade();
         let flow = compute_flow(&grid, &equip.pumps, params.physics.return_flow, params.physics.mean_flow);
 
         let dark = self.light.cell.iter().flatten().all(|v| *v == 0.0);
@@ -238,7 +326,7 @@ impl World {
             (none.clone(), none, vec![[0.0; N_BANDS]; HEIGHT_FINE])
         } else {
             let light_step = self.step.saturating_sub(1) / LIGHT_EVERY * LIGHT_EVERY;
-            let top = equip.lamp_output(self.clock.second_of_day(light_step));
+            let top = equip.lamp_output(self.clock.second_of_day(light_step), self.clock.unix_s(light_step));
             let pool_m3 = pool_after * self.volume_factor;
             let conc = pool.map(|a| a / pool_m3);
             (
@@ -269,6 +357,7 @@ impl World {
             (pool_after - pool_before) * self.volume_factor * 1000.0,
             front.n_porous()
         ));
+        notes.extend(schedule_note);
         if odd {
             notes.push(format!(
                 "the tank was {} cells of 3 mm long, an odd number: its last column was doubled and it is 3 mm longer",
@@ -339,7 +428,7 @@ impl World {
         refresh_active(&mut reg);
         // a best growth in a slot is recorded in the first of its quarters
         let first = |s: usize| whole.iter().position(|&q| q == s).expect("every slot has quarters");
-        let mut equip = w.equip.clone();
+        let mut equip = Equipment::from_current(&w.equip);
         equip.pumps = default_pumps(&fine);
         World {
             cfg: WorldConfig { length_cells: fine_w, ..w.cfg.clone() },

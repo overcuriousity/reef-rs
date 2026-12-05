@@ -455,6 +455,9 @@ mod tests {
         assert!(!text.to_lowercase().contains("rock surfaces start clean"), "{text}");
         let b = load(&dir.join("b.reef")).unwrap();
         assert_eq!((b.grid.w, b.grid.h), (216, 90), "the reference tank on cells of 6 mm");
+        // the reference tank ran the default lamp programme: it gets the lunar moonlight
+        assert!(!text.contains("lamp schedule was changed"), "{text}");
+        assert_eq!(b.equip.moon, reef_core::equipment::default_moonlight());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

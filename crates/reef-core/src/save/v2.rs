@@ -7,9 +7,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::v3::Equipment;
 use crate::config::WorldConfig;
 use crate::dynamics::Event;
-use crate::equipment::Equipment;
 use crate::fields::{N_FIELDS, PoreFields};
 use crate::flow::Flow;
 use crate::inventory::Ledger;

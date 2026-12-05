@@ -584,6 +584,58 @@ mod tests {
     /// The front layer's bed is new sand in the tank's own water: it comes in through the
     /// ledger, and the open water keeps its concentrations in the room the bed leaves it.
     #[test]
+    fn the_default_schedule_is_replaced_on_upgrade() {
+        let w = lived_in(4);
+        let old = v3::World::split_from(&w);
+        assert_eq!(old.equip.schedule, v3::default_schedule_v3(), "the old tank holds the old default");
+        assert_eq!(old.equip.schedule.levels(21 * 3600), vec![0.02, 0.02, 0.02, 0.0], "with its moonlight");
+        let (back, _, notes) = upgraded_v3(&old, "upgrade-v3-moon").unwrap();
+        assert_eq!(back.equip.schedule, crate::light::default_schedule());
+        assert_eq!(back.equip.moon, crate::equipment::default_moonlight());
+        assert!(!notes.iter().any(|n| n.contains("lamp schedule")), "{notes:?}");
+        back.check_shape().unwrap();
+    }
+
+    #[test]
+    fn a_changed_schedule_is_kept_on_upgrade() {
+        let w = lived_in(4);
+        let mut old = v3::World::split_from(&w);
+        // the key holder's own programme: full light by day, a dim white evening
+        old.equip.schedule = crate::light::Schedule {
+            points: vec![
+                (8 * 3600, vec![0.0; 4]),
+                (9 * 3600, vec![1.0; 4]),
+                (18 * 3600, vec![0.0, 0.0, 0.0, 0.05]),
+                (22 * 3600, vec![0.0; 4]),
+            ],
+        };
+        let was = old.equip.lamp.output(
+            &old.equip
+                .schedule
+                .levels(20 * 3600)
+                .iter()
+                .zip(&old.equip.lamp_caps)
+                .map(|(l, c)| l * c)
+                .collect::<Vec<_>>(),
+        );
+        assert!(was.iter().sum::<f64>() > 0.0);
+        let (back, _, notes) = upgraded_v3(&old, "upgrade-v3-own-schedule").unwrap();
+        assert_eq!(back.equip.schedule, old.equip.schedule);
+        assert!(!back.equip.moon.lunar);
+        assert_eq!(back.equip.moon.levels, vec![0.0; 4]);
+        // at 20:00 the lamp gives what it gave, whatever the moon
+        for unix in [crate::light::NEW_MOON_UNIX_S, crate::light::NEW_MOON_UNIX_S + 14 * 86_400] {
+            assert_eq!(back.equip.lamp_output(20 * 3600, unix), was);
+        }
+        assert!(
+            notes.iter().any(|n| n
+                == "the lamp schedule was changed by the key holder and is kept; the lunar moonlight is off until it is set"),
+            "{notes:?}"
+        );
+        back.check_shape().unwrap();
+    }
+
+    #[test]
     fn the_upgrade_brings_the_front_bed_through_the_ledger() {
         use crate::config::FINE_M;
         use crate::fields::Field;
@@ -780,11 +832,15 @@ mod tests {
         assert!(g.n_inside() > 100);
         same_inventory(books(&old.pool, &old.pore, &old.reg, &old.ledger), back.inventory());
         assert_eq!(back.params, Params::default_params());
-        assert_eq!(
-            back.light_profile,
-            vec![[0.0; crate::light::N_BANDS]; crate::config::HEIGHT_FINE],
-            "saved in the dark"
-        );
+        // saved by moonlight: the profile is computed anew for the lamp's moon at the last
+        // light step, close to what the run held
+        assert_eq!(back.light_profile.len(), crate::config::HEIGHT_FINE);
+        assert!(w.light_profile[0][3] > 0.0, "the moon is up");
+        for (got, held) in back.light_profile.iter().zip(&w.light_profile) {
+            for b in 0..crate::light::N_BANDS {
+                assert!((got[b] - held[b]).abs() <= 1e-3 * held[b] + 1e-30, "{} vs {}", got[b], held[b]);
+            }
+        }
         let vol = back.volumes();
         for (surface, inside) in g.inside_pairs() {
             let (s, i) = (surface as usize, inside as usize);
