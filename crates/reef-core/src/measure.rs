@@ -41,7 +41,8 @@ fn event_step(e: &Event) -> u64 {
         | Event::CoralShrank { step, .. }
         | Event::SkeletonBecameRock { step, .. }
         | Event::CoralAdded { step, .. }
-        | Event::CoralRemoved { step, .. } => *step,
+        | Event::CoralRemoved { step, .. }
+        | Event::CoralSpawned { step, .. } => *step,
     }
 }
 
@@ -390,6 +391,10 @@ mod tests {
             };
             assert_eq!(event_step(&e), want);
         }
+        // breeding is an event row with the parent and the child
+        let spawned = Event::CoralSpawned { parent: 1, child: 2, step: 16 };
+        assert_eq!(event_step(&spawned), 16);
+        assert_eq!(serde_json::to_value(&spawned).unwrap()["CoralSpawned"]["child"], 2);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

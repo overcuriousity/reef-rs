@@ -6,6 +6,7 @@
 
 pub mod body;
 pub mod brain;
+pub mod breed;
 pub mod needs;
 pub mod reef_rock;
 pub mod skeleton;

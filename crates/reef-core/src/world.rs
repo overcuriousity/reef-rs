@@ -984,11 +984,55 @@ impl World {
             Some(sensed) if body_now => self.coral_step(sensed, held.map(|w| w.drift_c * pool_m3)),
             _ => false,
         };
-        // 5c. Stony corals' tips and soft corals' stalks, once an hour.
+        // 5c. Stony corals' tips and soft corals' stalks, once an hour; then larvae.
         if self.step % GROW_EVERY == 2 {
             shapes_changed |= self.grow_corals();
+            if let Some(sensed) = &sensed {
+                shapes_changed |= self.spawn_corals(sensed);
+            }
         }
         shapes_changed
+    }
+
+    /// Once an hour, after growth, in colony order: every stony colony that would release a
+    /// larva (`coral::breed::wants_to_spawn`, by its patches' last answers) releases one,
+    /// and it settles in its parent's layer (`coral::breed::settle`). A colony releases at
+    /// most one larva a turn, and a recruit none in the turn it settled. Returns whether a
+    /// colony was added.
+    pub(crate) fn spawn_corals(&mut self, sensed: &Sensed) -> bool {
+        let mut changed = false;
+        for i in 0..self.corals.colonies.len().min(sensed.exprs.len()) {
+            let c = &self.corals.colonies[i];
+            let sp = &self.corals.species[c.species as usize];
+            if sp.stony.is_none() || !c.alive {
+                continue;
+            }
+            let areas: Vec<f64> = sensed.envs[i].iter().map(|e| e.area_m2).collect();
+            if !crate::coral::breed::wants_to_spawn(c, sp, &sensed.exprs[i], &areas) {
+                continue;
+            }
+            let (layer, parent) = (c.layer, c.id);
+            let light = match layer {
+                Layer::Rock => &self.light,
+                Layer::Front => &self.light_front,
+            };
+            let settled = crate::coral::breed::settle(
+                &mut self.corals,
+                [&self.grid, &self.front],
+                light,
+                i,
+                &self.cfg,
+                self.cfg.seed,
+                self.step,
+                &self.params,
+            );
+            if let Some((child, cells)) = settled {
+                self.shape_changed(layer, &cells);
+                self.events.push(Event::CoralSpawned { parent, child, step: self.step });
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// What this tank's open water holds now.
@@ -3002,6 +3046,131 @@ mod tests {
         kill(&mut w, 0);
         w.step = FLOW_AT;
         w
+    }
+
+    /// A lit small world whose Pocillopora colony (colony 0) is mature, full of tissue and
+    /// reserve, and run by a network that always asks to spawn.
+    fn spawning_world(seed: u64) -> World {
+        let mut w = crate::testutil::small_world(seed);
+        w.shift_clock(12 * 3600);
+        let (x, y) = crate::testutil::frag_site(&w, 0, Layer::Rock, 0, 0);
+        w.add_frag(0, 0, Layer::Rock, x, y).unwrap();
+        w.light.cell.fill([10.0; N_BANDS]);
+        let mature = w.corals.species[0].stony.as_ref().unwrap().mature_cells as usize;
+        for _ in 0..200 {
+            if w.corals.colonies[0].cells.len() >= mature {
+                break;
+            }
+            w.corals.colonies[0].skeleton_mol += 1.0;
+            w.grow_corals();
+            w.light.cell.fill([10.0; N_BANDS]);
+        }
+        assert!(w.corals.colonies[0].cells.len() >= mature, "the colony grew to maturity");
+        // just the skeleton of its cells: it does not grow on, so its patches' answers fit
+        let sp = w.corals.species[0].clone();
+        let c = &mut w.corals.colonies[0];
+        c.skeleton_mol = c.skeleton_per_cell(&sp) * c.cells.len() as f64;
+        let mut levels = crate::coral::brain::NAIVE;
+        levels[crate::coral::brain::COUT_SPAWN] = 1.0;
+        w.corals.colonies[0].net = Net::flat(levels);
+        refill(&mut w, 0);
+        w
+    }
+
+    /// Gives every patch of colony `i` its full tissue and the colony a large reserve; the
+    /// matter is booked as imported.
+    fn refill(w: &mut World, i: usize) {
+        let before = w.corals.colonies[i].elements();
+        let sp = w.corals.species[w.corals.colonies[i].species as usize].clone();
+        let area = w.corals.colonies[i].patch_area_m2(&sp);
+        let wet: Vec<bool> = {
+            let fine = w.fine(w.corals.colonies[i].layer);
+            w.corals.colonies[i].cells.iter().map(|k| touches_water(&fine, k.x as usize, k.y as usize)).collect()
+        };
+        let c = &mut w.corals.colonies[i];
+        for (cell, wet) in c.cells.iter_mut().zip(wet) {
+            (cell.host_c, cell.sym_c) =
+                if wet { (sp.body.host_c_m2 * area, sp.body.sym_c_m2 * area) } else { (0.0, 0.0) };
+        }
+        c.reserve_c = 10.0 * c.tissue_c();
+        let mut gained = c.elements();
+        gained.add(before.scaled(-1.0));
+        w.ledger.imported.add(gained);
+    }
+
+    #[test]
+    fn a_mature_colony_spawns_in_the_step() {
+        let mut w = spawning_world(4);
+        let start = w.inventory();
+        // a light step, then the growth turn of the hour
+        w.step = GROW_EVERY;
+        for _ in 0..3 {
+            w.step();
+        }
+        let spawned: Vec<&Event> = w.events.iter().filter(|e| matches!(e, Event::CoralSpawned { .. })).collect();
+        assert_eq!(spawned.len(), 1, "{:?}", w.events);
+        assert_eq!(w.corals.colonies.len(), 2);
+        let (parent, child) = (&w.corals.colonies[0], &w.corals.colonies[1]);
+        assert_eq!(*spawned[0], Event::CoralSpawned { parent: parent.id, child: child.id, step: GROW_EVERY + 2 });
+        assert_eq!(child.parent, Some(parent.id));
+        assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
+        assert!(w.corals.flow_stale, "a new colony changes the shapes");
+        w.check_shape().unwrap();
+        // the thin parent does not spawn at the next turn; refilled, it does
+        w.step = 2 * GROW_EVERY;
+        for _ in 0..3 {
+            w.step();
+        }
+        assert_eq!(w.corals.colonies.len(), 2, "its patches are below 90% of full");
+        // the recruit lives on through coral steps
+        assert!(w.corals.colonies[1].alive);
+    }
+
+    #[test]
+    fn spawning_repeats_on_any_thread_count() {
+        let run = |threads: usize| {
+            rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap().install(|| {
+                let mut w = spawning_world(4);
+                for turn in 1..=2 {
+                    refill(&mut w, 0);
+                    w.step = turn * GROW_EVERY;
+                    for _ in 0..4 {
+                        w.step();
+                    }
+                }
+                let spawned = w.events.iter().filter(|e| matches!(e, Event::CoralSpawned { .. })).count();
+                assert_eq!(spawned, 2, "one larva per turn");
+                assert_eq!(w.corals.colonies.len(), 3);
+                w.to_bytes()
+            })
+        };
+        let one = run(1);
+        assert!(run(3) == one);
+        assert!(run(4) == one);
+    }
+
+    #[test]
+    fn a_dead_recruit_becomes_rock_and_the_books_close() {
+        let mut w = spawning_world(4);
+        w.step = GROW_EVERY;
+        for _ in 0..3 {
+            w.step();
+        }
+        assert_eq!(w.corals.colonies.len(), 2);
+        let rock = w.grid.n_inside();
+        // the recruit dies at once, with no skeleton yet (`kill` thins its tissue by hand)
+        assert_eq!(w.corals.colonies[1].skeleton_mol, 0.0);
+        kill(&mut w, 1);
+        let start = w.inventory();
+        w.step = FLOW_AT;
+        assert!(w.skeleton_to_rock());
+        assert!(w.grid.n_inside() > rock, "its dead disc is rock now");
+        assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
+        w.check_shape().unwrap();
+        w.check_finite().unwrap();
+        // and the tank steps on
+        w.step();
+        assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
     }
 
     /// Per place (layer, cell, inside or not): what the slot there holds of every field and

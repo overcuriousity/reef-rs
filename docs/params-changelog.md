@@ -921,3 +921,32 @@ Rules:
 - The first generation is the naive network and mutants of it; each next one is the kept networks and
   mutants of them in turn (`dynamics::perturb_net`, the microbes' `mut_frac` and `mut_sigma`).
 - The same arguments give the same `stock.bin` on any number of threads.
+
+## 2026-12-05: Stage 2 Plan B, Task 7: larvae
+
+No parameter value changed; `[stony] mature_cells` (frozen in Task 2) is now read. Rules
+(`coral::breed`):
+
+- Once an hour, after growth, in colony order, a living stony colony releases a larva if it has at
+  least `mature_cells` cells, the mean of its patches' spawn output is above 0.5, every patch holds at
+  least 90% of its full host tissue, and its reserve is above `reserve_keep` × its tissue plus the most
+  a recruit starts with. A colony releases at most one larva per turn. A colony that gained cells in
+  the same turn waits for the next one (its patches' answers no longer fit its cells).
+- The larva settles at once as a recruit: a colony of a frag's shape on a fine cell of the parent's
+  layer where a frag may be placed and the light reaches (PAR above 0 in the last light field), chosen
+  among all such cells by the seed, the step and the parent's id. With no such cell, or with the
+  tank's limit on patches reached, no larva is released and nothing leaves the parent.
+- The recruit has the parent's species and colour form, the parent's network mutated
+  (`dynamics::perturb_net`, the microbes' `mut_frac` and `mut_sigma`), no skeleton, full tissue on its
+  patches and a reserve of `reserve_start` × its tissue. All of it is taken from the parent: every
+  patch of the parent gives the same share of its host tissue and of its symbionts, and the reserve
+  comes out of the parent's reserve. Nothing is made.
+- A recruit lays down the skeleton of its own 13 cells before a tip can advance (`skeleton::grow`
+  asks for the skeleton of all cells). A recruit that dies leaves its disc as dead skeleton, which
+  becomes rock at the day's end with whatever skeleton it holds, none included.
+- The naive network answers 1e-4 for spawning: a naive colony never spawns.
+
+Numbers that are rules, not parameters, each the author's call: the spawn output above 0.5; every
+patch at 90% of full tissue; one larva per colony and turn; and, added while building, a parent gives
+at most half of its host tissue and of its symbionts to one larva (a colony of 60 cells gives about a
+third; without the limit a small colony could hand over nearly all of itself).

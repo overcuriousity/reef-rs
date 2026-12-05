@@ -38,6 +38,8 @@ pub enum Event {
     CoralAdded { id: u32, step: u64, species: String },
     /// A colony was taken out by command.
     CoralRemoved { id: u32, step: u64 },
+    /// A stony colony released a larva that settled as the colony `child`.
+    CoralSpawned { parent: u32, child: u32, step: u64 },
 }
 
 const DAY_S: f64 = 86400.0;
