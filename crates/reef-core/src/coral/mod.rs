@@ -522,8 +522,14 @@ impl Corals {
                 None => {}
             }
             if wet {
-                cell.sym_c = sp.body.sym_c_m2 * area;
                 patches += 1;
+            }
+        }
+        // symbionts on all tissue that meets the water, a soft coral's polyps included
+        let crowns = sp.soft.as_ref().map(|so| soft::crown_areas(&colony, so));
+        for (k, cell) in colony.cells.iter_mut().enumerate() {
+            if touches_water(&fine, cell.x as usize, cell.y as usize) {
+                cell.sym_c = sp.body.sym_c_m2 * (area + crowns.as_ref().map_or(0.0, |c| c[k]));
             }
         }
         if self.n_patches() + patches > max_patches {

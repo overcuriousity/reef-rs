@@ -20,7 +20,7 @@ ext_floor = { value = 0.3, unit = "share", source = "assumption (a withdrawn pol
 extend_s = { value = 600.0, unit = "s", source = "assumption (aquarium observation)" }
 retract_s = { value = 20.0, unit = "s", source = "assumption (aquarium observation)" }
 ext_cost = { value = 2.0e-7, unit = "mol C per m2 per s at full extension", source = "assumption" }
-pmax = { value = 2.5, unit = "mol C per mol symbiont C per day", source = "assumption; form loosely after Cunning et al. 2017 (J. Theor. Biol. 431:49), whose code coRal was read 2026-12-05 and differs (its jCPm is 2.8; not adopted)" }
+pmax = { value = 6.0, unit = "mol C per mol symbiont C per day", source = "calibrated 2026-12-05 (was 2.5): high enough that the symbionts' capacity does not cap a fully lit, fully extended patch under the default lamp; light and the oxygen leaving the tissue do. Lyndby et al. 2020 (Mar. Ecol. Prog. Ser. 652:49, read 2026-12-05) measured 11 ug C per cm2 per h at 200 umol photons, about 2.2 per day at this symbiont carbon, still rising with light. Assumption" }
 o2_excess_max = { value = 0.5, unit = "mol O2 per m3 above the water", source = "assumption (tissue reaches about 2 to 3 times saturation in light; recalled, no source named, not opened 2026-12-05)" }
 maint_sym = { value = 0.10, unit = "per day", source = "assumption; form loosely after Cunning et al. 2017 (J. Theor. Biol. 431:49), whose code coRal was read 2026-12-05 and differs (its symbiont turnover jST0 is 0.03 per day with 90% recycled; not adopted)" }
 sym_growth_max = { value = 0.3, unit = "per day", source = "assumption; form loosely after Cunning et al. 2017 (J. Theor. Biol. 431:49), whose code coRal was read 2026-12-05 and differs (its jSGm is 0.25 per day; not adopted)" }
@@ -34,7 +34,7 @@ bleach_rate = { value = 0.2, unit = "per day", source = "assumption; form loosel
 temp_max = { value = 30.0, unit = "degrees C", source = "assumption (bleaching above about 30 degrees C; recalled, no source named, not opened 2026-12-05)" }
 heat_k = { value = 0.3, unit = "per K per day", source = "assumption (coRal has no temperature term)" }
 expel_max = { value = 0.1, unit = "per day", source = "assumption" }
-maint_host = { value = 0.08, unit = "per day at 25 degrees C", source = "assumption (coral respiration of the order of a tenth of tissue carbon per day; recalled from Muscatine et al. 1984, not opened 2026-12-05)" }
+maint_host = { value = 0.01, unit = "per day at 25 degrees C", source = "calibrated 2026-12-05 (was 0.08): a stalk is tissue throughout, most of it jelly that burns little; with this a resting frag burns about 0.75 umol C per m2 tissue per s and fixes about 3 times that at noon under the default lamp, inside the 1.17 to 5.08 that Kremien et al. 2013 (PNAS 110:8978, read 2026-12-05) list for corals that do not pulse. Assumption" }
 clearance = { value = 1.0e-5, unit = "m3 water per m2 tissue per s", source = "assumption (recalled from Houlbreque and Ferrier-Pages 2009 for the order, not opened 2026-12-05)" }
 assim = { value = 0.7, unit = "share", source = "assumption" }
 feed_cost = { value = 1.0e-7, unit = "mol C per m2 per s", source = "assumption" }
@@ -55,8 +55,8 @@ polyp_area_m2 = { value = 2.0e-4, unit = "m2", source = "assumption" }
 grow_margin = { value = 0.2, unit = "share", source = "assumption" }
 shrink_at = { value = 0.7, unit = "share", source = "assumption" }
 spread_cells = { value = 8.0, unit = "fine cells of 3 mm", source = "assumption" }
-pulse_gain = { value = 4.0, unit = "- (the boundary layer is divided by 1 + gain)", source = "assumption (recalled from Kremien et al. 2013, not opened 2026-12-05: pulsing raised photosynthesis by about an order of magnitude in still water; the gain here is deliberately smaller)" }
-pulse_cost = { value = 5.0e-7, unit = "mol C per m2 crown per s", source = "assumption" }
+pulse_gain = { value = 6.1, unit = "- (the boundary layer is divided by 1 + gain)", source = "calibrated 2026-12-05 (was 4.0): Kremien et al. 2013 (PNAS 110:8978, read 2026-12-05) measured gross photosynthesis 7.11 times higher in pulsing than in resting Heteroxenia fuscescens in a closed chamber; taken as still water, where the boundary layer alone limits" }
+pulse_cost = { value = 2.0e-6, unit = "mol C per m2 crown per s", source = "calibrated 2026-12-05 (was 5.0e-7): a fully pulsing frag then burns twice what a resting one does; Kremien et al. 2013 (PNAS 110:8978, read 2026-12-05) measured respiration 2.06 times higher in pulsing than in resting Heteroxenia fuscescens" }
 
 # No source for xenia pigments was found 2026-12-05, so no pigment and no glow is simulated.
 [[form]]

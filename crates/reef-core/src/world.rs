@@ -3300,6 +3300,61 @@ mod tests {
         w.check_shape().unwrap();
     }
 
+    /// Not a test of a rule: what a frag of each species fixes and burns over one day of the
+    /// default lamp, its state held as stocked, for the calibration in the changelog. Only the
+    /// light and the body's budget are run, 144 times each; no tank step.
+    #[test]
+    #[ignore]
+    fn long_daily_budget_of_a_frag() {
+        use crate::coral::body::{Share, budget};
+        use crate::coral::brain::{COUT_EXTEND, COUT_PULSE, NAIVE};
+        for (species, layer) in [(0usize, Layer::Rock), (0, Layer::Front), (1, Layer::Rock), (1, Layer::Front)] {
+            let mut w = new_world(2);
+            let (x, y) = crate::testutil::frag_site(&w, species, layer, 0, 0);
+            w.add_frag(species, 0, layer, x, y).unwrap();
+            let pool_m3 = w.volumes().pool_m3;
+            for (what, ext, pulse) in [("naive", 0.5f32, 0.5f32), ("out, pulsing", 1.0, 1.0), ("out, still", 1.0, 0.0)]
+            {
+                let mut colony = w.corals.colonies[0].clone();
+                for c in &mut colony.cells {
+                    c.ext = ext;
+                }
+                let sp = w.corals.species[species].clone();
+                let mut expr = NAIVE;
+                expr[COUT_EXTEND] = ext;
+                expr[COUT_PULSE] = pulse;
+                let exprs = vec![expr; colony.cells.len()];
+                let (mut fixed, mut burnt, mut noon) = (0.0, 0.0, (0.0, 0.0, 0.0));
+                let mut area = 0.0;
+                for k in 0..144u32 {
+                    let t = k * 600 + 300;
+                    let top = w.equip.lamp.output(&w.equip.schedule.levels(t));
+                    w.relight(&top);
+                    let water = w.coral_water(pool_m3);
+                    let envs = w.patch_envs(0, &w.face_light(0), &water);
+                    let out = budget(&colony, &sp, &envs, &exprs, &Share::all(), 600.0, &w.params);
+                    fixed += out.fixed_c;
+                    burnt += out.burnt_c;
+                    area = envs.iter().map(|e| e.area_m2).sum::<f64>();
+                    if k == 78 {
+                        let par = envs.iter().map(|e| LightField::par(&e.light) * e.area_m2).sum::<f64>() / area;
+                        noon = (par, out.fixed_c / (area * 600.0) * 1e6, out.burnt_c / (area * 600.0) * 1e6);
+                    }
+                }
+                println!(
+                    "{} {layer:?} {what:13}: noon PAR on faces {:4.0}, fixes {:.2}, burns {:.2} umol C per m2 tissue per s; a day: fixes {:.3}, burns {:.3} mol C per m2 tissue, ratio {:.2}",
+                    sp.name,
+                    noon.0,
+                    noon.1,
+                    noon.2,
+                    fixed / area,
+                    burnt / area,
+                    fixed / burnt
+                );
+            }
+        }
+    }
+
     /// Not a test: the cost of a coral step per patch, once, on demand.
     #[test]
     #[ignore]

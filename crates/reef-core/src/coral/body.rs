@@ -215,8 +215,10 @@ fn prepare(
         // cell's face; the tissue is `area_factor` times as large and correspondingly less lit.
         let (passed, _) = screen(&env.light, pigments, cell.host_c / a);
         let face = a / b.area_factor;
+        // Over a skeleton the light passes the symbionts `light_gain` times.
+        let passes = sp.stony.as_ref().map_or(1.0, |st| st.light_gain);
         let photons: f64 = (0..N_BANDS)
-            .map(|band| passed[band] as f64 * (1.0 - (-(sym_abs[band] as f64) * cell.sym_c / a).exp()))
+            .map(|band| passed[band] as f64 * (1.0 - (-(sym_abs[band] as f64) * passes * cell.sym_c / a).exp()))
             .sum();
         let absorbed = photons * e * face * dt_s * 1e-6;
         // 3. Fixation: the least of the light, the symbionts' capacity (less the stressed
@@ -1003,9 +1005,9 @@ mod tests {
         assert!(net(&beating) > net(&still), "pulsing pays: {} vs {}", net(&beating), net(&still));
         assert_balanced(&still);
         assert_balanced(&beating);
-        // half the beat: in between
+        // half the beat: in between, or as much as the full beat where the light then limits
         let half = run(&colony, &sp, &e, pulsing(0.5));
-        assert!(half.fixed_c > still.fixed_c && half.fixed_c < beating.fixed_c);
+        assert!(half.fixed_c > still.fixed_c && half.fixed_c <= beating.fixed_c);
         assert_eq!(half.cells[0].pulse, 0.5);
     }
 

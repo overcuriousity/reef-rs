@@ -20,7 +20,7 @@ ext_floor = { value = 0.3, unit = "share", source = "assumption (a withdrawn pol
 extend_s = { value = 600.0, unit = "s", source = "assumption (aquarium observation)" }
 retract_s = { value = 20.0, unit = "s", source = "assumption (aquarium observation)" }
 ext_cost = { value = 2.0e-7, unit = "mol C per m2 per s at full extension", source = "assumption" }
-pmax = { value = 2.5, unit = "mol C per mol symbiont C per day", source = "assumption; form loosely after Cunning et al. 2017 (J. Theor. Biol. 431:49), whose code coRal was read 2026-12-05 and differs (its jCPm is 2.8; not adopted)" }
+pmax = { value = 6.0, unit = "mol C per mol symbiont C per day", source = "calibrated 2026-12-05 (was 2.5): high enough that the symbionts' capacity does not cap a fully lit, fully extended patch under the default lamp; light and the oxygen leaving the tissue do. Lyndby et al. 2020 (Mar. Ecol. Prog. Ser. 652:49, read 2026-12-05) measured 11 ug C per cm2 per h at 200 umol photons, about 2.2 per day at this symbiont carbon, still rising with light. Assumption" }
 o2_excess_max = { value = 0.5, unit = "mol O2 per m3 above the water", source = "assumption (tissue reaches about 2 to 3 times saturation in light; recalled, no source named, not opened 2026-12-05)" }
 maint_sym = { value = 0.10, unit = "per day", source = "assumption; form loosely after Cunning et al. 2017 (J. Theor. Biol. 431:49), whose code coRal was read 2026-12-05 and differs (its symbiont turnover jST0 is 0.03 per day with 90% recycled; not adopted)" }
 sym_growth_max = { value = 0.3, unit = "per day", source = "assumption; form loosely after Cunning et al. 2017 (J. Theor. Biol. 431:49), whose code coRal was read 2026-12-05 and differs (its jSGm is 0.25 per day; not adopted)" }
@@ -34,7 +34,7 @@ bleach_rate = { value = 0.2, unit = "per day", source = "assumption; form loosel
 temp_max = { value = 30.0, unit = "degrees C", source = "assumption (bleaching above about 30 degrees C; recalled, no source named, not opened 2026-12-05)" }
 heat_k = { value = 0.3, unit = "per K per day", source = "assumption (coRal has no temperature term)" }
 expel_max = { value = 0.1, unit = "per day", source = "assumption" }
-maint_host = { value = 0.08, unit = "per day at 25 degrees C", source = "assumption (coral respiration of the order of a tenth of tissue carbon per day; recalled from Muscatine et al. 1984, not opened 2026-12-05)" }
+maint_host = { value = 0.035, unit = "per day at 25 degrees C", source = "calibrated 2026-12-05 (was 0.08): with the symbionts' upkeep, extension and feeding a frag then burns about 1.0 umol C per m2 tissue per s, three quarters of the dark respiration Lyndby et al. 2020 (Mar. Ecol. Prog. Ser. 652:49, read 2026-12-05) measured on fed, growing P. damicornis (0.6 umol O2 per cm2 per h, 1.33 umol C per m2 per s at their respiratory quotient of 0.8); growth and skeleton cost the rest. The share is an assumption" }
 clearance = { value = 1.0e-5, unit = "m3 water per m2 tissue per s", source = "assumption (recalled from Houlbreque and Ferrier-Pages 2009 for the order, not opened 2026-12-05)" }
 assim = { value = 0.7, unit = "share", source = "assumption" }
 feed_cost = { value = 1.0e-7, unit = "mol C per m2 per s", source = "assumption" }
@@ -58,6 +58,7 @@ branch_radius_cells = { value = 2.0, unit = "fine cells of 3 mm", source = "spri
 fork_every_cells = { value = 8.0, unit = "fine cells of 3 mm", source = "assumption (aquarium observation)" }
 fork_half_angle_deg = { value = 35.0, unit = "degrees", source = "assumption" }
 phototropism_deg = { value = 10.0, unit = "degrees per cell", source = "assumption; recalled from Kaandorp et al. 2005, not opened 2026-12-05, for the idea of light-led accretion" }
+light_gain = { value = 4.0, unit = "passes of the light through the symbionts", source = "calibrated 2026-12-05 (new): with it a frag in the reference tank's current fixes about 2.5 to 3 umol C per m2 tissue per s under the default lamp, where Lyndby et al. 2020 (Mar. Ecol. Prog. Ser. 652:49, read 2026-12-05) measured 2.56 on fed P. damicornis at 200 umol photons. Enriquez, Mendez and Iglesias-Prieto 2005 (not opened; a search result's summary of it, 2026-12-05) report symbionts in a coral absorbing 2 to 5 times the light of isolated ones through scattering in the skeleton. Assumption within that range" }
 
 [[form]]
 name = "pink"

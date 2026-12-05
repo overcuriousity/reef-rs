@@ -107,6 +107,9 @@ pub struct Stony {
     pub fork_every_cells: f64,
     pub fork_half_angle_deg: f64,
     pub phototropism_deg: f64,
+    /// How many times the light passes the symbionts: the skeleton under the tissue
+    /// scatters it back.
+    pub light_gain: f64,
 }
 
 /// What a stalked soft coral has besides. Lengths in cells are fine cells of 3 mm.
@@ -260,6 +263,7 @@ impl SpeciesDef {
                     ("stony.skel_fill", s.skel_fill),
                     ("stony.branch_radius_cells", s.branch_radius_cells),
                     ("stony.fork_every_cells", s.fork_every_cells),
+                    ("stony.light_gain", s.light_gain),
                 ] {
                     above_zero(what, v)?;
                 }

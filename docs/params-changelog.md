@@ -779,3 +779,70 @@ No parameter value changed. Rules added:
   patch limit (`coral.max_patches`) is checked before anything is placed.
 - A colony taken out by command leaves the tank with all it is made of (booked as exported).
 - A disturbance by command reaches the patches of one layer within 1 to 20 fine cells.
+
+## 2026-12-05: Stage 2, coral energy calibrated against measurements
+
+Reason: as frozen, a naive Pocillopora frag fixed a third of what it burned in a day and a xenia frag a
+seventh (`long_daily_budget_of_a_frag`: one day of the default lamp, a frag as stocked on the small
+tank's rock; before: 0.33 and 0.14). Both starved. The frozen values were assumptions; these are
+calibrated against papers that were opened on 2026-12-05, and remain assumptions where marked.
+
+Read:
+
+- Lyndby et al. 2020, Mar. Ecol. Prog. Ser. 652:49, *Pocillopora damicornis* kept at 25 degrees C and
+  250 µmol photons for 12 h a day: dark respiration of fed corals 0.6 ± 0.04 µmol O2 per cm² per h;
+  carbon fixed at 200 µmol photons 11.05 µg C per cm² per h (fed) and 3.36 (unfed); net production
+  only above 100 (fed) to 200 (unfed) µmol photons; respiratory quotient taken as 0.8.
+- Moberg et al. 1997, Mar. Ecol. Prog. Ser. 157:53: gross production over respiration on 24 h was 0.9
+  for *P. damicornis*; the normal range they cite for Pocillopora is 0.8 to 3.5.
+- Kremien et al. 2013, PNAS 110:8978, *Heteroxenia fuscescens*: pulsing raises respiration 2.06 times
+  and gross photosynthesis 7.11 times (closed chamber); production over respiration 8.3 while pulsing,
+  1.17 to 5.08 in nine corals that do not pulse.
+- Not read: Enríquez, Méndez and Iglesias-Prieto 2005, on scattering in coral skeletons. Only a search
+  result's summary of it was seen: symbionts in a coral absorb 2 to 5 times the light of isolated
+  ones, through scattering in the skeleton.
+
+Changed:
+
+| | was | is | basis |
+|---|---|---|---|
+| `[stony] light_gain` (new) | 1 (none) | 4.0 | Enríquez's range; with it a frag in the reference tank's current fixes 2.5 to 3 µmol C per m² tissue per s at noon, Lyndby's fed corals 2.56 at 200 µmol photons |
+| `[body] pmax`, both species | 2.5 | 6.0 per day | the capacity no longer caps a lit patch under the default lamp (Lyndby: about 2.2 per day at 200 µmol photons, still rising); assumption |
+| `[body] maint_host`, Pocillopora | 0.08 | 0.035 per day | upkeep about 1.0 µmol C per m² per s, three quarters of Lyndby's respiration in carbon (1.33); the share is an assumption |
+| `[body] maint_host`, xenia | 0.08 | 0.01 per day | a stalk is tissue by volume; a resting frag fixes about 3 times what it burns at noon, inside Kremien's 1.17 to 5.08; assumption |
+| `[soft] pulse_gain` | 4.0 | 6.1 | Kremien's 7.11 times, taken as still water |
+| `[soft] pulse_cost` | 5.0e-7 | 2.0e-6 mol C per m² crown per s | a fully pulsing frag burns twice a resting one (Kremien: 2.06) |
+
+Rule changed: a soft frag is stocked with symbionts on its polyps too (`sym_c_m2` on the crown's area,
+not only on the stalk's faces); before, the crown caught light with almost no symbionts on it.
+
+Format: `Stony` gained a field, so a format 4 file written before this does not load. Format 4 is
+still open (stage 2 is not finished); the only such file in the repository,
+`worlds/reference-seed7-stage2-day110.reef`, was made again by the same migration.
+
+After (same probe; fixed over burnt in a day, noon rates in µmol C per m² tissue per s):
+
+| | noon fixes / burns | a day |
+|---|---|---|
+| Pocillopora, naive | 2.55 / 0.99 | 1.12 |
+| Pocillopora, polyps fully out | 2.83 / 1.06 | 1.18 |
+| Xenia, naive (half out, half pulsing day and night) | 2.73 / 1.06 | 1.06 |
+| Xenia, out and resting | 2.52 / 0.75 | 1.46 |
+| Xenia, out and pulsing day and night | 4.20 / 1.50 | 1.14 |
+
+What this means and does not mean:
+
+- Pocillopora lives a little above break-even on light, as the measured corals do (0.9 to about 1 on
+  24 h); real corals make up the rest by feeding, which in this tank gives about 0.02 µmol C per m² per
+  s. Growth will be slow. Under the default lamp the oxygen leaving the tissue caps its fixation, not
+  the light: at 13 sites across the reference tank it fixed 2.4 to 3.1 with polyps out where the
+  current is 0.18 to 0.37 m/s, and 1.45 at 0.05 m/s. A frag in slow water still starves, and so does
+  one in the front layer, where the water moves slowly (0.79 naive, 0.85 with polyps out).
+- Pulsing pays for xenia by day and costs by night; a network that pulses only in light would reach
+  about 1.6. The naive network cannot.
+- Not checked: any colony over more than one coral step in a tank. The probe holds the frag's state
+  as stocked; stress from unused light, the symbionts' growth and the shape's growth are not in it.
+- `o2_excess_max` (0.5 mol O2 per m³) now decides Pocillopora's production and is still an unsourced
+  assumption; so are the boundary layer's values from stage 1.
+- The scale check of Task 13 (`long_scale_check_of_production_against_upkeep`) and the finding of
+  Task 16 describe the values before this entry.
