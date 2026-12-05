@@ -243,7 +243,8 @@
 //!   or its colour form is unknown, if the frag does not fit in open water or has nothing to
 //!   stand on (rock; in the front layer also the bed, or rock behind it), if it would reach
 //!   the surface row or come within 2 cells of another colony, or if the tank holds as many
-//!   patches as it may. `brain` `{"Stock":n}` is refused: there is no stock yet;
+//!   patches as it may. `brain` `{"Stock":n}` gives the frag network n of its species' stock
+//!   (best first); refused if the stock holds no such network;
 //!   `{"RemoveCoral":{"id":n}}` takes a colony out, living or dead;
 //!   `{"Disturb":{"layer":"Rock","x":x,"y":y,"radius_cells":r}}` brushes the corals of a layer
 //!   within r fine cells (1..20) of (x, y): they feel the touch and lose a little tissue.

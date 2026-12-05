@@ -106,6 +106,13 @@ pub fn answers(net: &Net, inputs: &[[f32; N_IN]]) -> Vec<[f32; N_OUT]> {
     all
 }
 
+/// A patch with a patch of another colony in its reach: (colony index, cell index) of both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Contact {
+    pub attacker: (u32, u32),
+    pub victim: (u32, u32),
+}
+
 impl Corals {
     /// One step of every living colony's patches: each runs the colony's network on what it
     /// senses; then its polyps move towards the extension asked for (out by at most
@@ -216,6 +223,40 @@ impl Corals {
             })
             .collect()
     }
+
+    /// Every pair of patches of two living colonies of one layer where the victim stands
+    /// within the attacker's species' `reach_cells` (Euclidean, in fine cells), sorted.
+    pub fn contacts(&self) -> Vec<Contact> {
+        // who stands where: the colony's index + 1 and the cell's index, per layer
+        let mut owner: [Vec<(u32, u32)>; 2] = [0, 1].map(|l| vec![(0, 0); self.occ[l].w * self.occ[l].h]);
+        for (i, c) in self.colonies.iter().enumerate().filter(|(_, c)| c.alive) {
+            let w = self.occ[c.layer as usize].w;
+            for (k, cell) in c.cells.iter().enumerate() {
+                owner[c.layer as usize][cell.y as usize * w + cell.x as usize] = (i as u32 + 1, k as u32);
+            }
+        }
+        let mut contacts = Vec::new();
+        for (i, c) in self.colonies.iter().enumerate().filter(|(_, c)| c.alive) {
+            let (w, h) = (self.occ[c.layer as usize].w as i64, self.occ[c.layer as usize].h as i64);
+            let owner = &owner[c.layer as usize];
+            let reach = self.species[c.species as usize].body.reach_cells;
+            let far = reach.floor() as i64;
+            for (k, cell) in c.cells.iter().enumerate() {
+                let (cx, cy) = (cell.x as i64, cell.y as i64);
+                for y in (cy - far).max(0)..=(cy + far).min(h - 1) {
+                    for x in (cx - far).max(0)..=(cx + far).min(w - 1) {
+                        let (o, victim) = owner[(y * w + x) as usize];
+                        let d2 = ((x - cx).pow(2) + (y - cy).pow(2)) as f64;
+                        if o != 0 && o != i as u32 + 1 && d2 <= reach * reach {
+                            contacts.push(Contact { attacker: (i as u32, k as u32), victim: (o - 1, victim) });
+                        }
+                    }
+                }
+            }
+        }
+        contacts.sort();
+        contacts
+    }
 }
 
 #[cfg(test)]
@@ -235,6 +276,8 @@ mod tests {
             next_id: 1,
             flow_stale: false,
             occ: [Occupancy::new(40, 40), Occupancy::new(40, 40)],
+            today: Default::default(),
+            yesterday: Default::default(),
         }
     }
 
@@ -248,6 +291,7 @@ mod tests {
             omega: 3.0,
             area_m2: 1e-4,
             crown_m2: 0.0,
+            in_reach: false,
         }
     }
 
@@ -486,5 +530,38 @@ mod tests {
         let f = cs.foreign();
         assert_eq!(f[0], vec![0.0, 0.0]);
         assert_eq!(f[1], vec![0.0]);
+    }
+
+    #[test]
+    fn contacts_are_the_patches_in_reach() {
+        let mut cs = corals();
+        for sp in &mut cs.species {
+            sp.body.reach_cells = 3.0;
+        }
+        let at = |a: (u32, u32), v: (u32, u32)| Contact { attacker: a, victim: v };
+        // two cells apart: each reaches the other; a colony's own cells are no contact
+        let a = colony(&mut cs, Layer::Rock, 5, 2); // x 5, 6
+        let b = colony(&mut cs, Layer::Rock, 8, 1); // 2 from x 6, 3 from x 5
+        cs.colonies = vec![a, b];
+        assert_eq!(cs.contacts(), vec![at((0, 0), (1, 0)), at((0, 1), (1, 0)), at((1, 0), (0, 0)), at((1, 0), (0, 1))]);
+        // the attacker's reach counts: with a short one only the other colony reaches
+        cs.species[0].body.reach_cells = 1.0;
+        cs.colonies[1].species = 1;
+        assert_eq!(cs.contacts(), vec![at((1, 0), (0, 0)), at((1, 0), (0, 1))]);
+        cs.species[0].body.reach_cells = 3.0;
+        // five apart: none
+        let far = colony(&mut cs, Layer::Rock, 11, 1);
+        cs.colonies[1] = far;
+        assert_eq!(cs.contacts(), vec![]);
+        // in the other layer: none
+        let front = colony(&mut cs, Layer::Front, 7, 1);
+        cs.colonies[1] = front;
+        assert_eq!(cs.contacts(), vec![]);
+        // the dead neither attack nor are attacked
+        let near = colony(&mut cs, Layer::Rock, 8, 1);
+        cs.colonies[1] = near;
+        assert_eq!(cs.contacts().len(), 4);
+        cs.colonies[1].alive = false;
+        assert_eq!(cs.contacts(), vec![]);
     }
 }

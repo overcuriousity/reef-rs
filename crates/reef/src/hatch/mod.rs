@@ -1,0 +1,231 @@
+//! The coral hatchery: starter networks for a species, found offline by selection with
+//! mutation in side worlds. No gradients, no model of its own: the frag lives in the real
+//! small tank, stepped with the corals alone in held water.
+
+pub mod select;
+pub mod side_world;
+
+use std::io::Write;
+use std::path::Path;
+
+use rayon::prelude::*;
+use reef_core::World;
+use reef_core::coral::species::{built_in, read_stock, write_stock};
+use reef_core::net::Net;
+
+pub use side_world::{Settings, disturbances, evaluate, side_world};
+
+/// What one generation came to: the best and the median fitness (mol C of tissue and
+/// reserve), and how many frags were alive at the end.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Generation {
+    pub generation: u32,
+    pub best: f64,
+    pub median: f64,
+    pub alive: usize,
+}
+
+/// Why these settings cannot run, if they cannot. `species` are the names the side world
+/// knows.
+fn check(s: &Settings, species: &[String]) -> Result<usize, String> {
+    let Some(index) = species.iter().position(|name| *name == s.species) else {
+        return Err(format!("there is no coral species {:?} (known: {})", s.species, species.join(", ")));
+    };
+    if s.population == 0 {
+        return Err("--population must be at least 1".into());
+    }
+    if s.generations == 0 {
+        return Err("--generations must be at least 1".into());
+    }
+    if s.threads == 0 {
+        return Err("--threads must be at least 1".into());
+    }
+    if s.frag_steps() == 0 {
+        return Err("a frag must live at least one step (--days must be at least 1)".into());
+    }
+    Ok(index)
+}
+
+/// Runs the hatchery; calls `report` after every generation. Returns the best `s.stock`
+/// networks of the last generation, best first.
+pub fn run(s: &Settings, report: &mut dyn FnMut(&Generation)) -> Result<Vec<Net>, String> {
+    check(s, &built_in().into_iter().map(|d| d.name).collect::<Vec<_>>())?;
+    run_from(&side_world(s.seed, &s.water), s, report)
+}
+
+/// As `run`, in copies of the side world `base`.
+pub fn run_from(base: &World, s: &Settings, report: &mut dyn FnMut(&Generation)) -> Result<Vec<Net>, String> {
+    let species = check(s, &base.corals.species.iter().map(|d| d.name.clone()).collect::<Vec<_>>())?;
+    side_world::place(&mut base.clone(), species, &reef_core::coral::brain::naive_net())?;
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(s.threads)
+        .build()
+        .map_err(|e| format!("cannot start worker threads: {e}"))?;
+    let steps = s.frag_steps();
+    let mut nets = select::first_generation(s.population, s.seed, &base.params);
+    for generation in 1..=s.generations {
+        // every frag in its own copy of the side world; the order of the results is the
+        // order of the networks, whatever thread ran which
+        let fitness: Vec<f64> =
+            pool.install(|| nets.par_iter().map(|net| evaluate(base, species, net, steps, s)).collect());
+        let order = select::ranking(&fitness);
+        let ranked: Vec<f64> = order.iter().map(|i| if fitness[*i].is_finite() { fitness[*i] } else { 0.0 }).collect();
+        let n = ranked.len();
+        report(&Generation {
+            generation,
+            best: ranked[0],
+            median: 0.5 * (ranked[(n - 1) / 2] + ranked[n / 2]),
+            alive: ranked.iter().filter(|f| **f > 0.0).count(),
+        });
+        if generation == s.generations {
+            return Ok(order.iter().take(s.stock.max(1)).map(|i| nets[*i].clone()).collect());
+        }
+        nets = select::next_generation(&nets, &fitness, s.keep, s.seed, generation as u64, &base.params);
+    }
+    unreachable!("the last generation returns")
+}
+
+/// Runs the hatchery and writes `out/stock.bin` (the stock, as the species' folder takes
+/// it) and `out/hatch-log.jsonl` (a first line with every setting and the program's
+/// version, then one line per generation). `water_from` says in words where the held water
+/// comes from. The stock is read back before it counts as written. Returns the stock.
+pub fn hatch(
+    s: &Settings,
+    water_from: &str,
+    out: &Path,
+    report: &mut dyn FnMut(&Generation),
+) -> Result<Vec<Net>, String> {
+    check(s, &built_in().into_iter().map(|d| d.name).collect::<Vec<_>>())?;
+    let at = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
+    std::fs::create_dir_all(out).map_err(|e| at(out, e))?;
+    let log_path = out.join("hatch-log.jsonl");
+    let mut log = std::fs::File::create(&log_path).map_err(|e| at(&log_path, e))?;
+    let settings = serde_json::json!({
+        "species": s.species,
+        "generations": s.generations,
+        "population": s.population,
+        "days": s.days,
+        "steps": s.frag_steps(),
+        "seed": s.seed,
+        "keep": s.keep,
+        "stock": s.stock,
+        "disturb_per_day": s.disturb_per_day,
+        "disturb_radius_cells": side_world::DISTURB_RADIUS,
+        "water": water_from,
+        "conc": s.water.conc.to_vec(),
+        "drift_c": s.water.drift_c,
+        "temp_c": s.water.temp_c,
+        "version": env!("CARGO_PKG_VERSION"),
+    });
+    writeln!(log, "{settings}").map_err(|e| at(&log_path, e))?;
+    let mut failed = None;
+    let nets = run(s, &mut |g| {
+        let line = serde_json::json!({
+            "generation": g.generation, "best": g.best, "median": g.median, "alive": g.alive,
+        });
+        if let Err(e) = writeln!(log, "{line}").and_then(|_| log.flush()) {
+            failed.get_or_insert(e);
+        }
+        report(g);
+    })?;
+    if let Some(e) = failed {
+        return Err(at(&log_path, e));
+    }
+    // never a stock file this program could not read back
+    let bytes = write_stock(&nets);
+    if read_stock(&s.species, &bytes)? != nets {
+        return Err(format!("{}: the stock does not read back as it was written", s.species));
+    }
+    let stock_path = out.join("stock.bin");
+    std::fs::write(&stock_path, &bytes).map_err(|e| at(&stock_path, e))?;
+    let back = std::fs::read(&stock_path).map_err(|e| at(&stock_path, e))?;
+    if read_stock(&s.species, &back)? != nets {
+        return Err(format!("{}: the file does not read back as the stock written", stock_path.display()));
+    }
+    Ok(nets)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::side_world::tests::base;
+    use super::*;
+    use reef_core::coral::species::{read_stock, write_stock};
+
+    fn run_on(threads: usize) -> (Vec<Net>, Vec<Generation>) {
+        let (world, mut s) = base();
+        s.threads = threads;
+        let mut log = Vec::new();
+        let nets = run_from(&world, &s, &mut |g| log.push(g.clone())).unwrap();
+        (nets, log)
+    }
+
+    #[test]
+    fn a_run_repeats_on_any_thread_count() {
+        let (one, log) = run_on(1);
+        let (three, log3) = run_on(3);
+        assert_eq!(one, three);
+        assert_eq!(log, log3);
+        assert_eq!(one.len(), 2, "the stock asked for");
+        assert_eq!(log.iter().map(|g| g.generation).collect::<Vec<_>>(), [1, 2]);
+    }
+
+    #[test]
+    fn the_best_never_gets_worse() {
+        let (_, log) = run_on(2);
+        assert!(log[1].best >= log[0].best, "{log:?}");
+        assert!(log.iter().all(|g| g.alive == 4 && g.median <= g.best && g.median > 0.0), "{log:?}");
+    }
+
+    #[test]
+    fn the_stock_reads_back() {
+        let (nets, _) = run_on(2);
+        let dir = std::env::temp_dir().join(format!("reef-hatch-unit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (_, mut s) = base();
+        s.threads = 2;
+        let mut lines = 0;
+        let written = hatch(&s, "the water of a new small tank", &dir, &mut |_| lines += 1).unwrap();
+        assert_eq!(written, nets, "the same run, to files");
+        assert_eq!(lines, 2);
+        let bytes = std::fs::read(dir.join("stock.bin")).unwrap();
+        assert_eq!(bytes, write_stock(&nets));
+        assert_eq!(read_stock("x", &bytes).unwrap(), nets);
+        let log = std::fs::read_to_string(dir.join("hatch-log.jsonl")).unwrap();
+        let rows: Vec<serde_json::Value> = log.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(rows.len(), 3, "the settings, then one line per generation");
+        assert_eq!(rows[0]["species"], "pocillopora_damicornis");
+        assert_eq!(rows[0]["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(rows[0]["water"], "the water of a new small tank");
+        for key in ["generations", "population", "days", "steps", "seed", "keep", "stock", "disturb_per_day", "conc"] {
+            assert!(!rows[0][key].is_null(), "{key}");
+        }
+        assert_eq!(rows[0].get("threads"), None, "the result does not depend on the threads");
+        assert_eq!((rows[2]["generation"].as_u64(), rows[2]["alive"].as_u64()), (Some(2), Some(4)));
+        assert!(rows[2]["best"].as_f64().unwrap() >= rows[2]["median"].as_f64().unwrap());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn settings_that_cannot_run_are_refused() {
+        let (world, good) = base();
+        let refused = |edit: &dyn Fn(&mut Settings)| {
+            let mut s = good.clone();
+            edit(&mut s);
+            run_from(&world, &s, &mut |_| ()).unwrap_err()
+        };
+        assert!(refused(&|s| s.species = "acropora".into()).contains("no coral species \"acropora\""));
+        assert!(refused(&|s| s.population = 0).contains("--population"));
+        assert!(refused(&|s| s.generations = 0).contains("--generations"));
+        assert!(refused(&|s| s.threads = 0).contains("--threads"));
+        assert!(refused(&|s| s.steps = Some(0)).contains("step"));
+    }
+
+    #[test]
+    fn the_defaults_follow_the_population() {
+        let (_, s) = base();
+        let d = Settings::new("pulsing_xenia".into(), 50, 32, 10, 1, 4, s.water.clone());
+        assert_eq!((d.keep, d.stock, d.disturb_per_day, d.steps), (8, 16, 3, None));
+        let small = Settings::new("pulsing_xenia".into(), 1, 2, 10, 1, 4, s.water);
+        assert_eq!((small.keep, small.stock), (1, 2));
+    }
+}

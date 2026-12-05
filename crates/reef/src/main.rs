@@ -114,6 +114,34 @@ enum Cmd {
         #[command(subcommand)]
         which: ExperimentCmd,
     },
+    /// Raise starter networks for a coral species by selection, offline
+    Hatch {
+        /// The species' name, as `reef info` prints it
+        #[arg(long)]
+        species: String,
+        #[arg(long, default_value_t = 50)]
+        generations: u32,
+        /// Networks per generation
+        #[arg(long, default_value_t = 32)]
+        population: usize,
+        /// Tank days every frag lives
+        #[arg(long, default_value_t = 10)]
+        days: u32,
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        /// Worker threads; all cores if omitted. The result does not depend on them
+        #[arg(long)]
+        threads: Option<usize>,
+        /// A world file whose open water the frags are kept in; a new small tank's water if omitted
+        #[arg(long)]
+        water: Option<PathBuf>,
+        /// Steps a frag lives, instead of whole days
+        #[arg(long, hide = true)]
+        steps: Option<u64>,
+        /// Directory for stock.bin and hatch-log.jsonl
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Show what a world file holds
     Info { file: PathBuf },
     /// Time the simulation step on a copy of a tank
@@ -233,6 +261,42 @@ fn run(cli: Cli) -> Result<(), String> {
             Ok(())
         }
         Cmd::Run { file, days, threads, log, out } => run_forward(&file, days, threads, log.as_deref(), &out),
+        Cmd::Hatch { species, generations, population, days, seed, threads, water, steps, out } => {
+            let threads = match threads {
+                Some(n) => n,
+                None => std::thread::available_parallelism().map_or(1, |n| n.get()),
+            };
+            if !reef_core::coral::species::built_in().iter().any(|d| d.name == species) {
+                return Err(format!("there is no coral species {species:?}"));
+            }
+            let (held, water_from) = match &water {
+                Some(path) => (open_world(path)?.held_water(), format!("the open water of {}", path.display())),
+                None => {
+                    let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed };
+                    let fresh = World::create(cfg, Params::default_params(), 0).map_err(|e| e.to_string())?;
+                    (fresh.held_water(), "the water of a new small tank".to_string())
+                }
+            };
+            let mut settings = reef::hatch::Settings::new(species, generations, population, days, seed, threads, held);
+            settings.steps = steps;
+            let started = Instant::now();
+            let stock = reef::hatch::hatch(&settings, &water_from, &out, &mut |g| {
+                println!(
+                    "generation {} of {generations}: best {:.4e}, median {:.4e} mol C, {} of {population} alive ({:.0} s)",
+                    g.generation,
+                    g.best,
+                    g.median,
+                    g.alive,
+                    started.elapsed().as_secs_f64()
+                );
+            })?;
+            println!("wrote {} networks to {}", stock.len(), out.join("stock.bin").display());
+            println!(
+                "to use the stock, copy it to crates/reef-core/species/{}/stock.bin and build again",
+                settings.species
+            );
+            Ok(())
+        }
         Cmd::Migrate { file, out, settle_days, keep_params, threads } => {
             let opts = reef::migrate::MigrateOptions { settle_days, keep_params, threads };
             let verdict = reef::migrate::migrate(&file, &out, opts)?;
@@ -387,6 +451,21 @@ fn abilities_text(bits: u8) -> String {
     Ability::ALL.iter().zip(names).filter(|(a, _)| bits & a.bit() != 0).map(|(_, n)| n).collect::<Vec<_>>().join(", ")
 }
 
+/// A species' needs in one line, as `reef info` prints them.
+fn needs_text(n: &reef_core::coral::needs::Needs) -> String {
+    let light = match (n.par_min, n.par_stress) {
+        (None, _) => "light from: no light is enough".to_string(),
+        (Some(lo), None) => format!("light from {lo:.0} µmol photons"),
+        (Some(lo), Some(hi)) => format!("light from {lo:.0} µmol photons (stress above {hi:.0})"),
+    };
+    let current = match n.flow_min {
+        None => "no current is enough".to_string(),
+        Some(v) => format!("current from {v:.2} m/s"),
+    };
+    let saturation = n.omega_min.map_or(String::new(), |v| format!(", saturation above {v:.1}"));
+    format!("needs: {light}, {current}, up to {:.0} °C{saturation}; feeds on {}", n.temp_max_c, n.feeds_on.join(", "))
+}
+
 fn info(file: &Path) -> Result<(), String> {
     let world = open_world(file)?;
     let cfg = &world.cfg;
@@ -467,6 +546,10 @@ fn info(file: &Path) -> Result<(), String> {
             c.tissue_c(),
             c.skeleton_mol
         );
+    }
+    for sp in &world.corals.species {
+        println!("species   {}, {} stock networks", sp.name, sp.stock.len());
+        println!("          {}", needs_text(&sp.needs(&world.params)));
     }
     let inv = world.inventory();
     println!(

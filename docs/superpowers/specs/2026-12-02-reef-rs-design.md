@@ -244,6 +244,14 @@ comes out of that physics.
     lost to the symbionts below them in the same patch; the light field of the
     water is not changed by it. What a fluorescent pigment emits is shown in
     the view only. **(author's call)**
+- **The lamp's light spreads (decided by the owner on 2026-12-05).** A lamp is
+  not the sun: its light thins out with the distance from it. At depth z under
+  the surface the unshadowed light is the surface light × H / (H + z), with H
+  the lamp's height above the water, on top of what the water takes. The
+  default lamp is as strong as a high-end reef fixture: 500 µmol photons per m²
+  and second at the surface, hung 0.21 m above it, which gives about 150 at
+  0.5 m (Red Sea's figures for its ReefLED 90). **(author's call on the form
+  and the numbers)**
 - Organisms receive what actually arrives at their cell: photosynthesis depends
   on spectrum and intensity, including damage from too much light.
 - The same light field drives the picture (section 10).
@@ -280,8 +288,11 @@ the owner on 2026-12-04).
   rock or sand beside it does not exchange through that face, and particles do
   not land through it. The pool's volume ignores corals. **(author's call)**
 - The front layer's water has no field of its own. It moves in row y with the
-  mean speed of the rock layer's open water in that row (the nearest row above
-  that has water, if the row has none). Front sand tops and front coral
+  fastest speed of the rock layer's open water in that row (the nearest row
+  above that has water, if the row has none): the water in front of the rock
+  is open water, and open water is where the roll runs fastest (changed from
+  the mean on 2026-12-05, after the owner's "every layer has a current"; a
+  stony coral at the front glass starved under the mean). Front sand tops and front coral
   patches take their boundary layer from that speed. **(author's call)**
 - A rock-layer coral patch's flow is the largest speed among the environment
   cell holding it and that cell's four neighbours. **(author's call)**
@@ -368,6 +379,10 @@ nearly still. This is a rule of thumb, not a result of three-dimensional flow.
   cells of its own; branches grow from tips that fork; xenia has a stalk of
   cells; cells are opaque and a crown casts no shade; a coral displaces no
   water in the pool's volume. Living coral holds no pore water and no films.
+- **Symbionts need nutrients to last (decided by the owner on 2026-12-05).**
+  A coral loses a small share of its symbionts every day and must regrow them,
+  which takes nitrogen and phosphorus. In water without nutrients a coral pales
+  over weeks, fixes less and in the end starves. **(author's call on the rate)**
 - **Brain.** Growth rate and growth direction are physiology, not outputs of
   the network. The network chooses extension, feeding, mucus, expulsion of
   symbionts, attack, spawning and pulsing.
@@ -417,6 +432,11 @@ nearly still. This is a rule of thumb, not a result of three-dimensional flow.
     maintenance is automatic: water changes, and feeding matched to whatever
     lives in the tank and how much it needs. The run-in is always done this
     way.
+  - **Runs for evaluation and development are fed (decided by the owner on
+    2026-12-05).** `reef run` and the long checks feed a tank that holds living
+    coral by themselves: the feeder's daily amount, once a day. The hatchery
+    keeps its frags in the water of such a fed tank, averaged over a day.
+    Live running stays as above. **(author's call on the amount)**
 - **Minerals are always ideal (owner's decision).** The mineral make-up of the
   water (salinity, calcium, magnesium, alkalinity) is taken to be at its best
   at all times, and any water that enters the tank is ideal seawater. Mineral
@@ -469,6 +489,11 @@ Shared:
 - Viewing is public and read-only. Control requires the access key.
 - Inspector details are sent only for the one thing a viewer is inspecting.
 - Viewers must not slow the simulation down.
+- For motion in the view (section 10) the stream carries what the browser needs
+  to move things itself: the current at each colony and in open water, the
+  particle and drifting-cell content of the water, and each colony's polyp
+  extension and pulsing. The server never sends motion frame by frame.
+  **(author's call)**
 
 ## 10. The view
 
@@ -512,6 +537,44 @@ Shared:
   tank when the pointer moves, and fade with the menu. The cabinet below the
   tank carries no figures; at the common screen heights it is not visible, and
   that is wanted.
+- **Motion (decided by the owner on 2026-12-05).** The tank moves smoothly.
+  Everything that moves in the picture is driven by the simulation's state at
+  that place and time (current, particles, drifting cells, polyp extension,
+  pulsing, light); the view invents no motion of its own. This is not
+  negotiable. The picture does not act back on the simulation, and the display rules and their constants are listed in
+  `docs/params-changelog.md` under "Display".
+  - **Smooth animation.** The browser animates at the screen's own frame rate,
+    independent of the simulation's steps. Values that arrive with the stream
+    (positions, polyp extension, pulsing, light) are eased from the last state
+    to the new one and never jump. Sprite animations run on the browser's
+    clock. Pixels stay hard-edged; smooth means motion, not blurring.
+    **(author's call on the details)**
+  - **Corals lean and flutter in the stream (decided by the owner on
+    2026-12-05).** Soft corals (xenia stalks and polyps) and the extended
+    polyps of stony corals lean with the simulated current at their place;
+    the faster the current, the stronger the lean. Skeleton does not move.
+    About that lean they flutter slightly, as in a real tank, where water
+    driven by a steady pump is still turbulent. The simulated current is the
+    steady mean (kept so by the owner on 2026-12-05); its eddies are not
+    simulated one by one. So the flutter is to the current what the motes are
+    to the particles: its strength and its pace follow the simulated speed at
+    that place (a fixed small share of the lean; quicker in faster water;
+    none in still water), and only the single movements are filled in by the
+    view, differently for each polyp and stalk. It stays small: a flutter,
+    not a wave. Slow, wide swinging back and forth belongs to pumps on a wave
+    programme and comes only if such a current is simulated. Future animals
+    and plants that are fixed in place follow the same rule.
+    **(author's call on the details)**
+  - **Polyps follow the simulation.** How far polyps are out and how strongly
+    xenia pulses is what the colony's network decided; the picture shows it,
+    eased.
+  - **Small things in the water.** Drifting motes are drawn in open water and
+    carried along the simulated current. Their number at a place follows the
+    simulated particles and drifting cells there, by a fixed scale with no
+    floor: clear water looks clear, a fed or stirred tank looks full. Single
+    motes are not simulated; only the amounts are. Copepods (stage 3) are
+    simulated one by one and are drawn as themselves.
+    **(author's call on the details)**
 - **Microbe films are visible without the lens.** Dense light-using strains tint
   rock and sand with their pigment. A new tank should pass through the brown,
   red and green phases real tanks have. **(author's call)**
@@ -525,7 +588,8 @@ Shared:
   light, flow, water values, food, space, tank length, tolerated companions),
   and a live check of each need against current conditions and inhabitants.
 - **Art.** Animal sprites are drawn by hand (outsourced; see the art brief in
-  `docs/art/sprite-brief.md`). Rock is drawn lit by the light its surface
+  `docs/art/sprite-brief.md`). Sprite work, animation and visual design can be
+  outsourced to Kimi (decided by the owner on 2026-12-05). Rock is drawn lit by the light its surface
   receives (decided by the owner on 2026-12-04). Rock and coral shapes come out of the
   simulation; only their textures and polyp styles are drawn.
 

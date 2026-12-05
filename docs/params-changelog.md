@@ -846,3 +846,161 @@ What this means and does not mean:
   assumption; so are the boundary layer's values from stage 1.
 - The scale check of Task 13 (`long_scale_check_of_production_against_upkeep`) and the finding of
   Task 16 describe the values before this entry.
+
+## 2026-12-05: Stage 2 Plan B, Task 1: needs
+
+No parameter value changed. `SpeciesDef::needs` (`coral::needs`) works out what a species needs from
+the numbers that run its body; `reef info` prints them. These are results, not parameters:
+
+| | light from | stress above | current from | up to | saturation above |
+|---|---|---|---|---|---|
+| Pocillopora damicornis | 104 µmol photons | 314 | 0.12 m/s | 30 °C | 1.0 |
+| Pulsing xenia | 124 µmol photons | 628 | 0.02 m/s | 30 °C | none stated |
+
+How: the smallest piece that lives as stocked (a stony coral: one patch; xenia: one column of a frag's
+stalk, four cells with the polyps on the top one), polyps fully out, otherwise the naive answers, its
+state held as stocked, over the 144 ten-minute steps of the default schedule in reef water at 25 °C
+(the values of the body's tests, aragonite saturation 1, so nothing is laid down). "Light from" is the
+PAR on the face at full power, with the default lamp's spectrum, at which the day's fixed carbon equals
+the day's burnt carbon; "current from" is the same at the default lamp's full 300 µmol photons;
+"stress above" is the PAR at which `ros_k` times the day's mean unused share of absorbed light equals
+`repair × bleach_at`.
+
+Ruling (the plan said 0.1 m/s): the light is searched at 0.18 m/s, the slower end of the reference
+tank's current over its rock. At 0.1 m/s the oxygen that can leave the tissue (`o2_excess_max`) caps
+Pocillopora's fixation at 0.91 to 0.94 of its upkeep in any light up to 2,000 µmol photons, so no
+light could be stated. The need for current (0.12 m/s) says the same thing where it belongs.
+
+Found, not acted on: Pocillopora's "stress above" (314) lies just over the default lamp's 300 at the
+surface. A frag near the surface in the reference tank is close to slow bleaching by the model's own
+numbers. It rests on `ros_k`, `repair`, `bleach_at` and `o2_excess_max`, all assumptions.
+
+## 2026-12-05: Stage 2 Plan B, Task 2: values frozen
+
+Frozen before any colony has bred or attacked, and before any hatchery run:
+
+| Parameter | Value | Unit | Source |
+|---|---|---|---|
+| `[stony] mature_cells` | 60 | fine cells of 3 mm | assumption (a bush about 2.5 cm across; *P. damicornis* broods at a few cm, recalled, not opened) |
+| `[body] attack_rate` | 0.2 | share of the tissue in reach per day at full attack | assumption |
+| `[body] attack_cost` | 2.0e-7 | mol C per m² per s at full attack | assumption (as `ext_cost`) |
+
+Format: the world file is format 5. A species record carries its stock of starter networks
+(`SpeciesDef::stock`, compiled in from `species/<name>/stock.bin`; both files hold an empty stock until
+the hatchery has run), and the corals carry the day's totals of carbon fixed, burnt and eaten. A
+format 4 file is carried over by `reef migrate`: its colonies stay as they are, each species is
+replaced by the program's species of the same name (one the program does not know keeps its values
+and gets the three values above and an empty stock), and the totals start at zero.
+
+## 2026-12-05: Stage 2 Plan B, Task 6: Hatchery settings
+
+`reef hatch` raises a species' starter networks offline, by selection with mutation, no gradients.
+Written before the first real run (which is Task 11 and has not happened). Every setting is the
+author's call:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `--generations` | 50 | generations |
+| `--population` | 32 | networks per generation, one frag each in its own side world |
+| `--days` | 10 | tank days a frag lives |
+| `--seed` | 1 | seed of the side world, the mutations and the disturbances |
+| kept | a quarter of the population, at least 1 | networks that go on unchanged, best first |
+| stock | the best 16, at most the population | networks of the last generation written to `stock.bin` |
+| disturbances | 3 per tank day, at steps hashed from seed and day | a touch within 6 fine cells of the frag's place (`Command::Disturb`) |
+| `--water` | a new small tank's water | a world file whose open water (concentrations, drifting cells, temperature) is held |
+
+Rules:
+
+- The side world is the smallest tank (75 cells, 0.3 m deep) of the seed from midnight of its first
+  day, stepped with the corals alone (`World::step_corals_only`): no microbe eats or grows, nothing is
+  transported, the water is put back to the held values before every step of the corals' bodies, and
+  the drifting cells the frag catches are booked as imported.
+- The frag stands on the first fine cell of the rock layer, row by row from the top, that takes one.
+- Fitness is the tissue carbon plus reserve of everything alive in the side world after the run: the
+  frag and, once corals breed, whatever it bred. Nothing else is scored.
+- The first generation is the naive network and mutants of it; each next one is the kept networks and
+  mutants of them in turn (`dynamics::perturb_net`, the microbes' `mut_frac` and `mut_sigma`).
+- The same arguments give the same `stock.bin` on any number of threads.
+
+## 2026-12-05: Stage 2 Plan B, Task 7: larvae
+
+No parameter value changed; `[stony] mature_cells` (frozen in Task 2) is now read. Rules
+(`coral::breed`):
+
+- Once an hour, after growth, in colony order, a living stony colony releases a larva if it has at
+  least `mature_cells` cells, the mean of its patches' spawn output is above 0.5, every patch holds at
+  least 90% of its full host tissue, and its reserve is above `reserve_keep` × its tissue plus the most
+  a recruit starts with. A colony releases at most one larva per turn. A colony that gained cells in
+  the same turn waits for the next one (its patches' answers no longer fit its cells).
+- The larva settles at once as a recruit: a colony of a frag's shape on a fine cell of the parent's
+  layer where a frag may be placed and the light reaches (PAR above 0 in the last light field), chosen
+  among all such cells by the seed, the step and the parent's id. With no such cell, or with the
+  tank's limit on patches reached, no larva is released and nothing leaves the parent.
+- The recruit has the parent's species and colour form, the parent's network mutated
+  (`dynamics::perturb_net`, the microbes' `mut_frac` and `mut_sigma`), no skeleton, full tissue on its
+  patches and a reserve of `reserve_start` × its tissue. All of it is taken from the parent: every
+  patch of the parent gives the same share of its host tissue and of its symbionts, and the reserve
+  comes out of the parent's reserve. Nothing is made.
+- A recruit lays down the skeleton of its own 13 cells before a tip can advance (`skeleton::grow`
+  asks for the skeleton of all cells). A recruit that dies leaves its disc as dead skeleton, which
+  becomes rock at the day's end with whatever skeleton it holds, none included.
+- The naive network answers 1e-4 for spawning: a naive colony never spawns.
+
+Numbers that are rules, not parameters, each the author's call: the spawn output above 0.5; every
+patch at 90% of full tissue; one larva per colony and turn; and, added while building, a parent gives
+at most half of its host tissue and of its symbionts to one larva (a colony of 60 cells gives about a
+third; without the limit a small colony could hand over nearly all of itself).
+
+## 2026-12-05: Stage 2 Plan B, Task 8: xenia splits
+
+No parameter value changed; `[soft] spread_cells` is read by one more rule (`coral::breed::split`):
+
+- When a soft colony starts a new stalk (`coral::soft::reshape`) and that stalk stands more than half
+  of `spread_cells` fine columns from the nearest other stalk of its colony, the stalk becomes a colony
+  of its own: its cells, the parent's species and colour form, the parent's network mutated, and a
+  share of the parent's reserve equal to its share of the tissue. Half of `spread_cells` is the master
+  plan's rule. With the default 8 a stalk must start 5 or more columns away; a stalk starts at the
+  nearest free foot, usually right beside its colony (3 columns), so a split needs the near feet taken.
+- With the tank's limit on patches reached the stalk stays part of its colony.
+- Ruling while building: a stalk that has just started holds no tissue (the body builds it later), so a
+  colony made of it alone would hold nothing and die at its first coral step. The leaving stalk
+  therefore takes its share of the colony's host tissue and symbionts by cells with it: what its cells
+  lack of that share, the parent's cells give, each the same share of its own. Nothing is made.
+
+## 2026-12-05: Stage 2 Plan B, Task 9: attack
+
+No parameter value changed; `body.reach_cells`, `body.attack_rate` (0.2 per day) and
+`body.attack_cost` (2e-7 mol C per m² per s) are now read by rules:
+
+- A patch that touches water and has a patch of another living colony of its layer within
+  `reach_cells` (`Corals::contacts`) pays `attack_cost` × its attack output × its area per second, as
+  upkeep. Without a victim in reach attacking costs nothing.
+- In every coral step, after all budgets, each such patch takes `attack_rate` × its attack output ×
+  the step's share of a day off the host tissue and the symbionts of every patch in its reach. The
+  tissue becomes particles in the open water; the attacker gains nothing.
+- Known: the naive network answers 1e-4 for attack (`Net::flat`'s floor), so a naive colony damages a
+  neighbour in reach by a ten-thousandth of the rate (0.002% of the tissue per day and attacking patch)
+  and pays a ten-thousandth of the cost.
+- Rulings while building: patches inside a colony (no water at them) neither attack nor pay; several
+  attackers on one patch take their shares one after the other, in the contacts' order; a colony that
+  died in the step neither attacks nor is attacked in it. `CoralAttacked` is raised for a pair of
+  colonies in the first coral step of a tank hour only, and its `lost_c` is that one step's loss, not
+  the hour's (the attack itself runs in all 60).
+
+## 2026-12-05: Stage 2 Plan B, Task 10: the day's totals, feeding in fast forward
+
+No parameter value changed; `equipment.feed_g_per_100l_day` (0.5 g) and `equipment.food_c` are read by
+one more rule (`serve::maintenance`):
+
+- The corals' bodies add up, per tank day, the carbon all colonies together fixed, burnt and ate
+  (drifting cells caught plus particles' carbon taken in): `Corals::today`. At the day's last step it
+  becomes `Corals::yesterday`; the `corals` log row carries yesterday's as `"day"`.
+- Fast forward, and the settling days of `reef migrate`, feed the corals once a tank day, at 12:00:
+  the carbon they ate the day before plus the carbon they burnt beyond what their symbionts fixed,
+  as grams of food (`food_c` mol C per g). The limit is the existing `feed_g_per_100l_day` for the
+  tank's gross litres (the litres the feeder is sized by). No living colony, no food. The key holder's
+  feeder comes back afterwards; the dosers are not touched.
+- Rulings while building: the meal is set at the start of the fast forward and again at the first
+  step of every tank day (a step number divisible by 8,640); it is set directly, not by command, so
+  no action the key holder never took is recorded. A tank's first day with corals has no "yesterday":
+  it is fed nothing that day.

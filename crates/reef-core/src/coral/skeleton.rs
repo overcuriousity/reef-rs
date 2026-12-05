@@ -295,6 +295,8 @@ mod tests {
             next_id: 1,
             flow_stale: false,
             occ: [Occupancy::new(fw, fh), Occupancy::new(fw, fh)],
+            today: Default::default(),
+            yesterday: Default::default(),
         };
         // the floor's top is fine row 56: a disc of radius 2 around row 53 stands on it
         add(&mut corals, &grid, &cfg, 40, 53);

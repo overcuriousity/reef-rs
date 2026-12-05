@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::net::Net;
 use crate::params::strip_annotations;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +28,11 @@ pub struct SpeciesDef {
     pub stony: Option<Stony>,
     #[serde(default)]
     pub soft: Option<Soft>,
+    /// Starter networks from the hatchery, best first. A species file never holds them: the
+    /// built-in species get theirs from `species/<name>/stock.bin` (`read_stock`), and a
+    /// world file carries the stock it was stocked from.
+    #[serde(default)]
+    pub stock: Vec<Net>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -89,6 +95,10 @@ pub struct Body {
     pub starve_rate: f64,
     pub dead_below: f64,
     pub reach_cells: f64,
+    /// Share of a victim patch's tissue lost per day to one attacking patch at full attack.
+    pub attack_rate: f64,
+    /// What attacking costs a patch with a victim in reach, mol C per m² per s at full attack.
+    pub attack_cost: f64,
 }
 
 /// What a stony coral has besides: calcification and the shape of its branches. Lengths in
@@ -110,6 +120,8 @@ pub struct Stony {
     /// How many times the light passes the symbionts: the skeleton under the tissue
     /// scatters it back.
     pub light_gain: f64,
+    /// The cells a colony must have before it broods larvae.
+    pub mature_cells: f64,
 }
 
 /// What a stalked soft coral has besides. Lengths in cells are fine cells of 3 mm.
@@ -143,6 +155,9 @@ impl SpeciesDef {
     /// refused. Checked with `validate`.
     pub fn from_toml(s: &str) -> Result<SpeciesDef, String> {
         let mut table: toml::Table = s.parse().map_err(|e: toml::de::Error| e.to_string())?;
+        if table.contains_key("stock") {
+            return Err("a species file holds no stock: the stock is the file stock.bin beside it".into());
+        }
         for key in ["body", "stony", "soft"] {
             plain(&mut table, key)?;
         }
@@ -240,6 +255,8 @@ impl SpeciesDef {
             ("body.reserve_keep", b.reserve_keep),
             ("body.starve_rate", b.starve_rate),
             ("body.reach_cells", b.reach_cells),
+            ("body.attack_rate", b.attack_rate),
+            ("body.attack_cost", b.attack_cost),
         ] {
             number(what, v)?;
         }
@@ -272,6 +289,7 @@ impl SpeciesDef {
                     ("stony.cost_calc_kj", s.cost_calc_kj),
                     ("stony.fork_half_angle_deg", s.fork_half_angle_deg),
                     ("stony.phototropism_deg", s.phototropism_deg),
+                    ("stony.mature_cells", s.mature_cells),
                 ] {
                     number(what, v)?;
                 }
@@ -300,15 +318,46 @@ impl SpeciesDef {
     }
 }
 
-/// The species compiled into the program: Pocillopora damicornis, then pulsing xenia.
+/// The stock of a species from the bytes of its `stock.bin`: exactly the networks
+/// `write_stock` wrote, every weight a number. Anything else is refused by the species' name.
+pub fn read_stock(name: &str, bytes: &[u8]) -> Result<Vec<Net>, String> {
+    let refused = || format!("{name}: stock.bin is damaged or made for another program");
+    let (nets, rest) = postcard::take_from_bytes::<Vec<Net>>(bytes).map_err(|_| refused())?;
+    let finite =
+        |n: &Net| n.w1.iter().flatten().chain(&n.b1).chain(n.w2.iter().flatten()).chain(&n.b2).all(|v| v.is_finite());
+    if !rest.is_empty() || !nets.iter().all(finite) {
+        return Err(refused());
+    }
+    Ok(nets)
+}
+
+/// The bytes of a `stock.bin` holding these networks, in this order.
+pub fn write_stock(nets: &[Net]) -> Vec<u8> {
+    postcard::to_allocvec(nets).expect("serialising to memory cannot fail")
+}
+
+/// The species compiled into the program: Pocillopora damicornis, then pulsing xenia, each
+/// with its stock. A species file or a stock that does not fit the program stops it here,
+/// named.
 pub fn built_in() -> Vec<SpeciesDef> {
-    [
-        include_str!("../../species/pocillopora_damicornis/species.toml"),
-        include_str!("../../species/pulsing_xenia/species.toml"),
-    ]
-    .iter()
-    .map(|text| SpeciesDef::from_toml(text).expect("a built-in species file is valid"))
-    .collect()
+    let files: [(&str, &[u8]); 2] = [
+        (
+            include_str!("../../species/pocillopora_damicornis/species.toml"),
+            include_bytes!("../../species/pocillopora_damicornis/stock.bin"),
+        ),
+        (
+            include_str!("../../species/pulsing_xenia/species.toml"),
+            include_bytes!("../../species/pulsing_xenia/stock.bin"),
+        ),
+    ];
+    files
+        .iter()
+        .map(|(text, stock)| {
+            let mut def = SpeciesDef::from_toml(text).expect("a built-in species file is valid");
+            def.stock = read_stock(&def.name, stock).unwrap_or_else(|e| panic!("{e}"));
+            def
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -386,5 +435,52 @@ mod tests {
         assert!(broken(&|d| d.forms[1].pigments[0].emit_nm = 400.0).contains("longer wavelength"));
         assert!(broken(&|d| d.name = "Pocillopora damicornis".into()).contains("name"));
         assert!(broken(&|d| d.soft = built_in().remove(1).soft).contains("no [soft]"));
+    }
+
+    #[test]
+    fn a_damaged_stock_is_refused_by_name() {
+        use crate::coral::brain::naive_net;
+        let err = read_stock("x", &[5, 1, 2]).unwrap_err();
+        assert!(err.contains("x: stock.bin is damaged or made for another program"), "{err}");
+        assert_eq!(read_stock("x", &write_stock(&[naive_net()])).unwrap(), [naive_net()]);
+        assert!(read_stock("x", &[0]).unwrap().is_empty());
+        // bytes after the last network, a network cut short, and a weight that is no number
+        let mut long = write_stock(&[naive_net()]);
+        long.push(0);
+        assert!(read_stock("x", &long).is_err());
+        let good = write_stock(&[naive_net(), naive_net()]);
+        assert!(read_stock("x", &good[..good.len() - 1]).is_err());
+        let mut nan = naive_net();
+        nan.b1[0] = f32::NAN;
+        assert!(read_stock("x", &write_stock(&[nan])).is_err());
+        assert!(read_stock("x", &[]).is_err(), "an empty file is not an empty stock");
+    }
+
+    #[test]
+    fn the_built_in_species_carry_their_stock() {
+        let files: [&[u8]; 2] = [
+            include_bytes!("../../species/pocillopora_damicornis/stock.bin"),
+            include_bytes!("../../species/pulsing_xenia/stock.bin"),
+        ];
+        for (sp, bytes) in built_in().iter().zip(files) {
+            assert_eq!(sp.stock, read_stock(&sp.name, bytes).unwrap());
+        }
+    }
+
+    #[test]
+    fn a_species_file_holds_no_stock_and_names_the_new_values() {
+        let err = SpeciesDef::from_toml(&format!("stock = []\n{POCILLOPORA}")).unwrap_err();
+        assert!(err.contains("stock"), "{err}");
+        let all = built_in();
+        assert_eq!(all[0].stony.as_ref().unwrap().mature_cells, 60.0);
+        for sp in &all {
+            assert_eq!((sp.body.attack_rate, sp.body.attack_cost), (0.2, 2.0e-7));
+        }
+        let mut bad = all[0].clone();
+        bad.body.attack_rate = -1.0;
+        assert!(bad.validate().unwrap_err().contains("body.attack_rate"));
+        bad = all[0].clone();
+        bad.stony.as_mut().unwrap().mature_cells = f64::NAN;
+        assert!(bad.validate().unwrap_err().contains("stony.mature_cells"));
     }
 }

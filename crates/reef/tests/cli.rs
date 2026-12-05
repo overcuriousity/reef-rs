@@ -111,9 +111,38 @@ fn info_lists_the_colonies() {
         "{line}"
     );
     assert!(text.contains("rock layer:") && text.contains("front layer: 0 rock and"), "{text}");
+    // every species in the file states its needs
+    let needs: Vec<&str> = text.lines().map(str::trim).filter(|l| l.starts_with("needs: light from")).collect();
+    assert_eq!(needs.len(), 2, "{text}");
+    assert!(needs[0].contains("saturation above 1.0; feeds on particles, drifting microbes"), "{}", needs[0]);
+    assert!(needs[1].contains("°C; feeds on"), "a soft coral states no saturation: {}", needs[1]);
+    let stock = reef_core::coral::species::built_in()[1].stock.len();
+    assert!(text.contains(&format!("species   pulsing_xenia, {stock} stock networks")), "{text}");
     // a tank without corals says so
     let o = reef(&dir, &["info", "a.reef"]);
     assert!(stdout(&o).contains("corals    0 colonies, 0 alive, 0 patches"), "{}", stdout(&o));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The one call of `reef hatch` through the program: 2 networks, 1 generation, 12 steps.
+#[test]
+fn hatch_writes_a_stock() {
+    let dir = temp_dir("hatch");
+    let args = ["hatch", "--species", "pulsing_xenia", "--population", "2", "--generations", "1", "--steps", "12"];
+    let o = reef(&dir, &[&args[..], &["--threads", "2", "--out", "stock"]].concat());
+    assert!(o.status.success(), "{}", stderr(&o));
+    let text = stdout(&o);
+    assert!(text.contains("generation 1 of 1"), "{text}");
+    assert!(text.contains("crates/reef-core/species/pulsing_xenia/stock.bin"), "where to copy it: {text}");
+    let stock = std::fs::read(dir.join("stock/stock.bin")).unwrap();
+    assert_eq!(reef_core::coral::species::read_stock("pulsing_xenia", &stock).unwrap().len(), 2);
+    let log = std::fs::read_to_string(dir.join("stock/hatch-log.jsonl")).unwrap();
+    assert_eq!(log.lines().count(), 2, "{log}");
+    // an unknown species is an error, and nothing is written
+    let o = reef(&dir, &["hatch", "--species", "acropora", "--out", "none"]);
+    assert!(!o.status.success());
+    assert!(stderr(&o).contains("acropora"), "{}", stderr(&o));
+    assert!(!dir.join("none").exists());
     std::fs::remove_dir_all(dir).unwrap();
 }
 

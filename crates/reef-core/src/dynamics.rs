@@ -38,6 +38,15 @@ pub enum Event {
     CoralAdded { id: u32, step: u64, species: String },
     /// A colony was taken out by command.
     CoralRemoved { id: u32, step: u64 },
+    /// A stony colony released a larva that settled as the colony `child`.
+    CoralSpawned { parent: u32, child: u32, step: u64 },
+    /// A soft colony's stalk that started far from the others became the colony `child`.
+    CoralSplit { parent: u32, child: u32, step: u64 },
+    /// The colony `attacker` took tissue off the colony `victim`: `lost_c` mol C of host
+    /// and symbionts in the coral step at `step`, which went to particles. Raised for a
+    /// pair of colonies in the first coral step of a tank hour only; the attack itself
+    /// goes on in every coral step.
+    CoralAttacked { attacker: u32, victim: u32, step: u64, lost_c: f64 },
 }
 
 const DAY_S: f64 = 86400.0;

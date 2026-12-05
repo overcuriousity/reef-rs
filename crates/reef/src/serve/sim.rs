@@ -926,6 +926,7 @@ impl<C: WallClock> Sim<C> {
             if stop.is_some() {
                 break;
             }
+            maintenance::before_step(&mut self.world);
             self.step_once();
             done += 1;
             if done % STEPS_PER_DAY == 0 {

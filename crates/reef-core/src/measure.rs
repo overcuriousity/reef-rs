@@ -41,7 +41,10 @@ fn event_step(e: &Event) -> u64 {
         | Event::CoralShrank { step, .. }
         | Event::SkeletonBecameRock { step, .. }
         | Event::CoralAdded { step, .. }
-        | Event::CoralRemoved { step, .. } => *step,
+        | Event::CoralRemoved { step, .. }
+        | Event::CoralSpawned { step, .. }
+        | Event::CoralSplit { step, .. }
+        | Event::CoralAttacked { step, .. } => *step,
     }
 }
 
@@ -176,7 +179,10 @@ impl LogWriter {
                     })
                 })
                 .collect();
-            writeln!(out, "{}", json!({ "step": step, "kind": "corals", "colonies": colonies }))?;
+            // the totals of the tank day before this one (`Corals::yesterday`), mol C
+            let day = world.corals.yesterday;
+            let day = json!({ "fixed_c": day.fixed_c, "burnt_c": day.burnt_c, "eaten_c": day.eaten_c });
+            writeln!(out, "{}", json!({ "step": step, "kind": "corals", "day": day, "colonies": colonies }))?;
         }
         if step.is_multiple_of(INVENTORY_EVERY) {
             let inv = world.inventory();
@@ -288,6 +294,8 @@ mod tests {
     fn the_log_carries_a_row_per_colony() {
         let dir = temp_dir("coral-rows");
         let mut w = crate::testutil::coral_world(3);
+        w.corals.yesterday = crate::coral::DayTotals { fixed_c: 3.0, burnt_c: 2.0, eaten_c: 0.5 };
+        w.corals.today.fixed_c = 9.0; // the day under way is not logged
         let mut log = LogWriter::open(&dir).unwrap();
         w.drain_events();
         for _ in 0..120 {
@@ -299,6 +307,7 @@ mod tests {
         let corals = of_kind(&rows, "corals");
         assert_eq!(corals.len(), 2, "every 60 steps");
         assert_eq!(corals[1]["step"], 60);
+        assert_eq!(corals[0]["day"], json!({ "fixed_c": 3.0, "burnt_c": 2.0, "eaten_c": 0.5 }));
         let list = corals[0]["colonies"].as_array().unwrap();
         assert_eq!(list.len(), 3);
         for key in [
@@ -390,6 +399,13 @@ mod tests {
             };
             assert_eq!(event_step(&e), want);
         }
+        // breeding is an event row with the parent and the child
+        let spawned = Event::CoralSpawned { parent: 1, child: 2, step: 16 };
+        assert_eq!(event_step(&spawned), 16);
+        assert_eq!(serde_json::to_value(&spawned).unwrap()["CoralSpawned"]["child"], 2);
+        let split = Event::CoralSplit { parent: 1, child: 3, step: 17 };
+        assert_eq!(event_step(&split), 17);
+        assert_eq!(serde_json::to_value(&split).unwrap()["CoralSplit"]["parent"], 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -6,6 +6,8 @@
 
 pub mod body;
 pub mod brain;
+pub mod breed;
+pub mod needs;
 pub mod reef_rock;
 pub mod skeleton;
 pub mod soft;
@@ -272,6 +274,19 @@ pub struct Corals {
     pub flow_stale: bool,
     /// What stands in each layer's water; the index is `Layer as usize`.
     pub occ: [Occupancy; 2],
+    /// What all colonies fixed, burnt and ate since the tank day began, and over the whole
+    /// day before.
+    pub today: DayTotals,
+    pub yesterday: DayTotals,
+}
+
+/// Carbon all colonies together fixed, burnt and ate (drifting microbes and particles) in a
+/// tank day, mol C.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DayTotals {
+    pub fixed_c: f64,
+    pub burnt_c: f64,
+    pub eaten_c: f64,
 }
 
 impl Corals {
@@ -284,6 +299,8 @@ impl Corals {
             next_id: 1,
             flow_stale: false,
             occ: [Occupancy::new(w, h), Occupancy::new(w, h)],
+            today: DayTotals::default(),
+            yesterday: DayTotals::default(),
         }
     }
 
