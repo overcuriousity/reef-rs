@@ -7,16 +7,16 @@
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::config::{BACK_SHARE, CELL_M, ConfigError, DT_S, FRONT_SHARE, HEIGHT_CELLS, ROCK_SHARE, WorldConfig};
+use crate::config::{BACK_SHARE, CELL_M, ConfigError, DT_S, FRONT_SHARE, HEIGHT_CELLS, Layer, ROCK_SHARE, WorldConfig};
 use crate::dynamics::{Event, attach_detach_with, enforce_limits, mutate, refresh_active, spread, surface_slots};
 use crate::equipment::{
     Command, CommandError, Equipment, Feeder, WaterChanger, feed, run_devices, validate, water_change,
 };
 use crate::fields::{Field, N_DISSOLVED, N_FIELDS, PoreFields, Volumes};
-use crate::flow::{Flow, compute_flow, default_pumps};
+use crate::flow::{Flow, compute_flow, default_pumps, front_flow, row_speed};
 use crate::grid::{CellKind, Grid};
 use crate::inventory::{Elements, Ledger, amounts_elements, biomass_elements, field_elements};
-use crate::layout::generate_layout;
+use crate::layout::{front_bed, generate_layout};
 use crate::light::{LightField, N_BANDS, TankClock, compute_light, row_profile};
 use crate::metabolism::{Bounds, CellEnv, Rates, bound_from, budget_from, rates};
 use crate::net::{BLOCK, IN_OWN, N_IN, N_OUT, OUT_ATTACH, inputs, own_density_input, shared_inputs};
@@ -59,7 +59,11 @@ pub struct World {
     /// Steps since creation; one step is ten seconds of tank time.
     pub step: u64,
     pub clock: TankClock,
+    /// The slice: the rock layer's cells.
     pub grid: Grid,
+    /// The front layer's cells: a sand bed under open water (`layout::front_bed`). Its slots
+    /// follow the slice's in every vector indexed by slot.
+    pub front: Grid,
     pub flow: Flow,
     /// Amounts in the open water, mol.
     pub pool: [f64; N_FIELDS],
@@ -72,6 +76,8 @@ pub struct World {
     pub equip: Equipment,
     pub ledger: Ledger,
     pub light: LightField,
+    /// The light in the front layer, computed with `light`: its beams stop at the front bed.
+    pub light_front: LightField,
     /// The unshadowed light of each row (`light::row_profile`), from the lamp and the open
     /// water `light` was last computed with: the light of the water in front of and behind the
     /// rock at that depth. Saved with the world so that a reloaded world continues exactly.
@@ -249,10 +255,12 @@ impl World {
         params.validate().map_err(ConfigError::Params)?;
         let grid = generate_layout(&cfg);
         let flow = compute_flow(&grid, &default_pumps(&grid), params.physics.return_flow, params.physics.mean_flow);
-        let vol = Volumes::new(&cfg, &grid, &params, 1.0);
+        let front = front_bed(&grid);
+        let vol = Volumes::with_front(&cfg, &grid, &front, &params, 1.0);
+        let n_slots = grid.n_slots() + front.n_slots();
         let pool = initial_pool(&vol, &params);
-        // pore water starts as the same seawater, in the rock insides too
-        let mut pore = PoreFields::new(grid.n_slots());
+        // pore water starts as the same seawater, in the rock insides and the front bed too
+        let mut pore = PoreFields::new(n_slots);
         for f in 0..N_FIELDS {
             let conc = pool[f] / vol.pool_m3;
             for (amount, water) in pore.f[f].iter_mut().zip(&vol.pore_water_m3) {
@@ -260,21 +268,26 @@ impl World {
             }
         }
         // new rock and sand carry phosphate and silicate that leach out over the first weeks
-        for slot in 0..grid.n_slots() {
-            let (x, y) = grid.cell_of(slot);
+        for slot in 0..n_slots {
+            // the front bed is sand throughout
+            let sand = slot >= grid.n_slots() || {
+                let (x, y) = grid.cell_of(slot);
+                grid.kind(x, y) == CellKind::Sand
+            };
             let s = &params.start;
-            let (po4, si) =
-                if grid.kind(x, y) == CellKind::Sand { (s.sand_po4, s.sand_si) } else { (s.rock_po4, s.rock_si) };
+            let (po4, si) = if sand { (s.sand_po4, s.sand_si) } else { (s.rock_po4, s.rock_si) };
             pore.f[Field::Po4 as usize][slot] = po4 * vol.pore_water_m3[slot];
             pore.f[Field::Si as usize][slot] = si * vol.pore_water_m3[slot];
         }
-        let mut reg = seed_registry(grid.n_slots(), vol.pool_m3, &params);
+        let mut reg = seed_registry(n_slots, vol.pool_m3, &params);
+        // live rock stands in the slice only; its slots come first
         place_live_rock(&mut reg, &mut pore, &grid, &vol, &params);
         let equip = Equipment::sized_for(&cfg, &grid, &params);
         let clock = TankClock { start_unix_s, utc_offset_min: 0 };
         let conc = pool.map(|a| a / vol.pool_m3);
         let top = equip.lamp_output(clock.second_of_day(0));
         let light = compute_light(&grid, &top, &conc, &params);
+        let light_front = compute_light(&front, &top, &conc, &params);
         let light_profile = row_profile(grid.h, &top, &conc, &params);
         let n = reg.strains.len();
         Ok(World {
@@ -283,6 +296,7 @@ impl World {
             step: 0,
             clock,
             grid,
+            front,
             flow,
             pool,
             pore,
@@ -291,6 +305,7 @@ impl World {
             equip,
             ledger: Ledger::default(),
             light,
+            light_front,
             light_profile,
             params,
             growth_c: vec![0.0; n],
@@ -376,12 +391,50 @@ impl World {
 
     /// Water volumes at the current water level.
     pub fn volumes(&self) -> Volumes {
-        Volumes::new(&self.cfg, &self.grid, &self.params, self.volume_factor)
+        Volumes::with_front(&self.cfg, &self.grid, &self.front, &self.params, self.volume_factor)
+    }
+
+    /// The open water of the full tank (water level 1.0).
+    fn full_pool_m3(&self) -> f64 {
+        crate::fields::full_pool_m3(&self.cfg, &self.grid, self.front.n_porous())
+    }
+
+    /// The grid of a layer.
+    pub fn layer_grid(&self, layer: Layer) -> &Grid {
+        match layer {
+            Layer::Rock => &self.grid,
+            Layer::Front => &self.front,
+        }
+    }
+
+    /// The first slot of a layer in the vectors indexed by slot: the slice's slots (surfaces
+    /// and sand, then rock insides) come first, the front bed's follow.
+    pub fn slot_base(&self, layer: Layer) -> usize {
+        match layer {
+            Layer::Rock => 0,
+            Layer::Front => self.grid.n_slots(),
+        }
+    }
+
+    /// The number of slots of both layers.
+    pub fn n_slots(&self) -> usize {
+        self.grid.n_slots() + self.front.n_slots()
+    }
+
+    /// The layer a slot lies in and its number in that layer's grid.
+    pub fn place_of(&self, slot: usize) -> (Layer, usize) {
+        let base = self.grid.n_slots();
+        if slot < base { (Layer::Rock, slot) } else { (Layer::Front, slot - base) }
+    }
+
+    /// Whether a slot is a rock inside.
+    fn is_inside(&self, slot: usize) -> bool {
+        slot < self.grid.n_slots() && self.grid.is_inside(slot)
     }
 
     /// Concentrations in the open water, mol/m³.
     pub fn conc_pool(&self) -> [f64; N_FIELDS] {
-        let v = crate::fields::full_pool_m3(&self.cfg, &self.grid) * self.volume_factor;
+        let v = self.full_pool_m3() * self.volume_factor;
         self.pool.map(|a| a / v)
     }
 
@@ -480,10 +533,12 @@ impl World {
                 return Err(format!("strain {} has a network weight of {v}", s.id));
             }
         }
-        if let Some((cell, band, v)) = self.light.cell.iter().enumerate().find_map(|(cell, bands)| {
-            bands.iter().enumerate().find(|(_, v)| !v.is_finite() || **v < 0.0).map(|(b, v)| (cell, b, *v))
-        }) {
-            return Err(format!("light in cell {cell}, band {band} is {v}"));
+        for (what, field) in [("light", &self.light), ("light of the front layer", &self.light_front)] {
+            if let Some((cell, band, v)) = field.cell.iter().enumerate().find_map(|(cell, bands)| {
+                bands.iter().enumerate().find(|(_, v)| !v.is_finite() || **v < 0.0).map(|(b, v)| (cell, b, *v))
+            }) {
+                return Err(format!("{what} in cell {cell}, band {band} is {v}"));
+            }
         }
         if let Some((row, band, v)) = self.light_profile.iter().enumerate().find_map(|(row, bands)| {
             bands.iter().enumerate().find(|(_, v)| !v.is_finite() || **v < 0.0).map(|(b, v)| (row, b, *v))
@@ -521,14 +576,19 @@ impl World {
             ));
         }
         g.check()?;
+        self.front.check().map_err(|e| format!("front layer: {e}"))?;
+        if self.front != front_bed(g) {
+            return Err("the front layer is not the sand bed the slice's sand gives".into());
+        }
         let cells = g.w * g.h;
-        let n = g.n_slots();
+        let n = self.n_slots();
         let blocks = n.div_ceil(BLOCK);
         let wrong = |what: &str, got: usize, want: usize| {
             if got == want { Ok(()) } else { Err(format!("{what} has {got} entries, not {want}")) }
         };
         wrong("the flow", self.flow.speed.len(), cells)?;
         wrong("the light", self.light.cell.len(), cells)?;
+        wrong("the light of the front layer", self.light_front.cell.len(), cells)?;
         wrong("the light profile", self.light_profile.len(), g.h)?;
         for f in Field::ALL {
             wrong(&format!("pore water {}", f.name()), self.pore.f[f as usize].len(), n)?;
@@ -579,14 +639,37 @@ impl World {
 
     fn build_cache(&self) -> Cache {
         let vol = self.volumes();
+        let p = &self.params;
+        // Everything that follows a layout is built for each layer with that layer's depth,
+        // the front's with its slots numbered on from the slice's. No pair joins the layers.
+        let (front, base) = (&self.front, self.grid.n_slots() as u32);
+        let front_vol = Volumes::of_front(&self.cfg, front, p);
+        let front_flow = front_flow(front, &row_speed(&self.grid, &self.flow));
+        let mut pairs = self.grid.porous_pairs();
+        pairs.extend(front.porous_pairs().into_iter().map(|(a, b)| (a + base, b + base)));
+        let mut diffusion = pore_pairs(&self.grid, &vol, p);
+        diffusion.extend(pore_pairs(front, &front_vol, p).into_iter().map(|(a, b, k)| (a + base, b + base, k)));
+        let mut contacts = surface_contacts(&self.grid, &self.flow, &vol, p);
+        contacts.extend(surface_contacts(front, &front_flow, &front_vol, p).into_iter().map(|(s, k)| (s + base, k)));
+        let mut landing = landing_sites(&self.grid, &self.flow, &vol, p);
+        landing.extend(landing_sites(front, &front_flow, &front_vol, p).into_iter().map(|(s, k)| (s + base, k)));
+        let mut mix = sand_mix_pairs(&self.grid, &vol, p);
+        mix.extend(sand_mix_pairs(front, &front_vol, p).into_iter().map(|(a, b, k)| (a + base, b + base, k)));
+        // settling counts a slot's area in cell faces of the slice; a face of the front layer
+        // is as much smaller as the layer is less deep
+        let face = front_vol.face_m2 / vol.face_m2;
+        let mut surface = surface_slots(&self.grid, &vol, p);
+        surface.extend(
+            surface_slots(front, &front_vol, p).into_iter().map(|(s, faces)| (s + base as usize, faces * face)),
+        );
         let mut cache = Cache {
-            full_pool_m3: crate::fields::full_pool_m3(&self.cfg, &self.grid),
-            pairs: self.grid.porous_pairs(),
-            diffusion: pore_pairs(&self.grid, &vol, &self.params),
-            contacts: surface_contacts(&self.grid, &self.flow, &vol, &self.params),
-            landing: landing_sites(&self.grid, &self.flow, &vol, &self.params),
-            mix: sand_mix_pairs(&self.grid, &vol, &self.params),
-            surface: surface_slots(&self.grid, &vol, &self.params),
+            full_pool_m3: self.full_pool_m3(),
+            pairs,
+            diffusion,
+            contacts,
+            landing,
+            mix,
+            surface,
             creep_inside: self.grid.inside_pairs(),
             slot_light: Vec::new(),
             slot_par: Vec::new(),
@@ -602,14 +685,20 @@ impl World {
     /// Light at every slot (none in a rock inside) and the mean light of the open water, from
     /// `self.light` and `self.light_profile`.
     fn derive_light(&self, cache: &mut Cache) {
-        cache.slot_light = self.slot_light(self.grid.n_slots());
+        cache.slot_light = self.slot_light(self.n_slots());
         cache.slot_par = cache.slot_light.iter().map(LightField::par).collect();
         cache.pool_light = self.pool_light();
     }
 
-    /// Light reaching the films of slots `0..n`, from `self.light` and `self.light_profile`.
+    /// Light reaching the films of slots `0..n`, from `self.light`, `self.light_front` and
+    /// `self.light_profile`.
     fn slot_light(&self, n: usize) -> Vec<[f32; N_BANDS]> {
-        (0..n).map(|slot| self.light.at_surface(&self.grid, &self.light_profile, slot, &self.params)).collect()
+        (0..n)
+            .map(|slot| match self.place_of(slot) {
+                (Layer::Rock, s) => self.light.at_surface(&self.grid, &self.light_profile, s, &self.params),
+                (Layer::Front, s) => self.light_front.at_surface(&self.front, &self.light_profile, s, &self.params),
+            })
+            .collect()
     }
 
     /// Light reaching the films of every porous slot (rock surfaces and sand), as the step uses
@@ -619,26 +708,33 @@ impl World {
     }
 
     /// Mean light of the open water, per band, weighted by volume: the slice's water cells
-    /// from `self.light`, and the front and back layers, which no rock shades, from
-    /// `self.light_profile` in every cell of each row.
+    /// from `self.light`, the front layer's from `self.light_front`, and the back layer, which
+    /// nothing shades, from `self.light_profile` in every cell of each row.
     pub fn pool_light(&self) -> [f32; N_BANDS] {
-        let mut slice = [0.0f64; N_BANDS];
-        for (cell, kind) in self.light.cell.iter().zip(self.grid.kinds_bytes()) {
-            if *kind == CellKind::Water as u8 {
-                for b in 0..N_BANDS {
-                    slice[b] += cell[b] as f64;
+        let sum_water = |field: &LightField, grid: &Grid| {
+            let mut sum = [0.0f64; N_BANDS];
+            for (cell, kind) in field.cell.iter().zip(grid.kinds_bytes()) {
+                if *kind == CellKind::Water as u8 {
+                    for b in 0..N_BANDS {
+                        sum[b] += cell[b] as f64;
+                    }
                 }
             }
-        }
+            sum
+        };
+        let slice = sum_water(&self.light, &self.grid);
+        let front = sum_water(&self.light_front, &self.front);
         let mut open = [0.0f64; N_BANDS];
         for row in &self.light_profile {
             for b in 0..N_BANDS {
                 open[b] += row[b] as f64;
             }
         }
-        let beside = (FRONT_SHARE + BACK_SHARE) * self.grid.w as f64;
-        let cells = ROCK_SHARE * self.grid.n_water() as f64 + beside * self.grid.h as f64;
-        std::array::from_fn(|b| ((ROCK_SHARE * slice[b] + beside * open[b]) / cells) as f32)
+        let back = BACK_SHARE * self.grid.w as f64;
+        let cells = ROCK_SHARE * self.grid.n_water() as f64
+            + FRONT_SHARE * self.front.n_water() as f64
+            + back * self.grid.h as f64;
+        std::array::from_fn(|b| ((ROCK_SHARE * slice[b] + FRONT_SHARE * front[b] + back * open[b]) / cells) as f32)
     }
 
     /// What a strain's network senses in the open water, given the pool's concentrations,
@@ -670,7 +766,7 @@ impl World {
     /// The first slot of block `b` and the number of slots in it.
     fn block_span(&self, b: usize) -> (usize, usize) {
         let s0 = b * BLOCK;
-        (s0, (self.grid.n_slots() - s0).min(BLOCK))
+        (s0, (self.n_slots() - s0).min(BLOCK))
     }
 
     /// Positions in the list of the strains present in block `b`.
@@ -737,9 +833,9 @@ impl World {
     pub fn strain_outputs(&self, strain: &Strain) -> StrainOutputs {
         let pool = strain.net.eval(&self.pool_inputs(strain));
         let vol = self.volumes();
-        let slot_par: Vec<f64> = self.slot_light(self.grid.n_slots()).iter().map(LightField::par).collect();
+        let slot_par: Vec<f64> = self.slot_light(self.n_slots()).iter().map(LightField::par).collect();
         let mut slots = Vec::new();
-        for b in 0..self.grid.n_slots().div_ceil(BLOCK) {
+        for b in 0..self.n_slots().div_ceil(BLOCK) {
             if !strain.active.get(b).copied().unwrap_or(false) {
                 continue;
             }
@@ -781,8 +877,8 @@ impl World {
     fn block(&self, b: usize, cache: &Cache, absorption: &[[f32; N_BANDS]], insides_now: bool) -> BlockOut {
         let strains = &self.reg.strains;
         let (s0, n) = self.block_span(b);
-        // Insides follow all other slots, so a block from an inside on holds insides only.
-        if !insides_now && self.grid.is_inside(s0) {
+        // Insides lie together, so a block that begins and ends with one holds insides only.
+        if !insides_now && self.is_inside(s0) && self.is_inside(s0 + n - 1) {
             return BlockOut { d_field: Vec::new(), d_h2o: 0.0, per_strain: Vec::new() };
         }
         let locals = self.block_locals(b);
@@ -813,7 +909,7 @@ impl World {
         let mut rates_buf = Vec::new();
         let mut results = Vec::new();
         for c in 0..n {
-            let inside = self.grid.is_inside(s0 + c);
+            let inside = self.is_inside(s0 + c);
             if inside && !insides_now {
                 continue;
             }
@@ -869,7 +965,7 @@ impl World {
             self.reset_accumulators();
         }
         if cache.attach_slot.len() != n_strains {
-            cache.attach_slot = vec![vec![f32::NAN; self.grid.n_slots()]; n_strains];
+            cache.attach_slot = vec![vec![f32::NAN; self.n_slots()]; n_strains];
         }
 
         // 1. Equipment.
@@ -896,6 +992,7 @@ impl World {
             if !(lamp_off && cache.dark) {
                 let conc = self.pool.map(|a| a / pool_m3);
                 self.light = compute_light(&self.grid, &top, &conc, &self.params);
+                self.light_front = compute_light(&self.front, &top, &conc, &self.params);
                 self.light_profile = row_profile(self.grid.h, &top, &conc, &self.params);
                 self.derive_light(&mut cache);
                 cache.dark = lamp_off;
@@ -907,7 +1004,7 @@ impl World {
         let insides_now = self.step % INSIDE_EVERY == INSIDE_EVERY - 1;
         let absorption: Vec<[f32; N_BANDS]> =
             self.reg.strains.iter().map(|s| pigment_absorption(s.pigment, &self.params)).collect();
-        let n_blocks = self.grid.n_slots().div_ceil(BLOCK);
+        let n_blocks = self.n_slots().div_ceil(BLOCK);
         let blocks: Vec<BlockOut> = {
             let this = &*self;
             let cache_ref = &*cache;
@@ -1059,6 +1156,7 @@ mod tests {
     /// has the same length, as the saved world's shape is unchanged.
     /// Re-pinned in stage 2 Task 2: the environment is on 6 mm cells.
     /// Re-pinned in stage 2 Task 5: three real layers (rock and sand half as deep, more open water).
+    /// Re-pinned in stage 2 Task 6: the front layer's sand bed (more slots, a second light field).
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -1066,7 +1164,7 @@ mod tests {
             w.step();
         }
         let bytes = w.to_bytes();
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_202_254, 2_505_629_806));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_800_548, 51_484_814));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -1090,6 +1188,7 @@ mod tests {
     /// has the same length, as the saved world's shape is unchanged.
     /// Re-pinned in stage 2 Task 2: the environment is on 6 mm cells.
     /// Re-pinned in stage 2 Task 5: three real layers (rock and sand half as deep, more open water).
+    /// Re-pinned in stage 2 Task 6: the front layer's sand bed (more slots, a second light field).
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -1102,7 +1201,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = w.to_bytes();
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_202_278, 2_969_014_373));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_800_572, 3_566_860_546));
     }
 
     /// The small world by day, fed, after 30 steps: made once per test run, handed out as clones.
@@ -1183,9 +1282,9 @@ mod tests {
         let s = &w.reg.strains[0];
         let out = w.strain_outputs(s);
         let vol = w.volumes();
-        let light = w.slot_light(w.grid.n_slots()); // the surface light, and dark insides
+        let light = w.slot_light(w.n_slots()); // the surface light, and dark insides
         let mut expected = Vec::new();
-        for slot in 0..w.grid.n_slots() {
+        for slot in 0..w.n_slots() {
             let b = slot / BLOCK;
             if !s.active[b] || s.pore_c[slot] <= 0.0 {
                 continue;
@@ -1847,13 +1946,13 @@ mod tests {
         let vol = w.volumes();
         // the open water of the front, rock and back layers is one pool of seawater
         let all = (w.grid.w * w.grid.h) as f64;
-        let cells = ROCK_SHARE * w.grid.n_water() as f64 + (FRONT_SHARE + BACK_SHARE) * all;
+        let cells = ROCK_SHARE * w.grid.n_water() as f64 + FRONT_SHARE * w.front.n_water() as f64 + BACK_SHARE * all;
         let want = CELL_M * CELL_M * w.cfg.depth_m * cells;
         assert!((vol.pool_m3 - want).abs() < 1e-12 * want);
         let pool = w.conc_pool();
         for f in [Field::Dic, Field::Alk, Field::Ca, Field::O2, Field::No3] {
             assert!(pool[f as usize] > 0.0);
-            for slot in 0..w.grid.n_slots() {
+            for slot in 0..w.n_slots() {
                 let c = w.pore.f[f as usize][slot] / vol.pore_water_m3[slot];
                 assert!((c - pool[f as usize]).abs() <= 1e-12 * pool[f as usize], "{f:?} in slot {slot}");
             }
@@ -1863,23 +1962,217 @@ mod tests {
     #[test]
     fn the_open_waters_mean_light_weighs_the_layers() {
         let mut w = new_world(3);
-        // the slice's water at 10, the unshadowed light of every row at 40
+        // the slice's water at 10, the front layer's at 20, the unshadowed light of every row
+        // at 40; what rock and sand cells hold does not count
         for (cell, kind) in w.light.cell.iter_mut().zip(w.grid.kinds_bytes()) {
             *cell = if *kind == CellKind::Water as u8 { [10.0; N_BANDS] } else { [99.0; N_BANDS] };
+        }
+        for (cell, kind) in w.light_front.cell.iter_mut().zip(w.front.kinds_bytes()) {
+            *cell = if *kind == CellKind::Water as u8 { [20.0; N_BANDS] } else { [99.0; N_BANDS] };
         }
         w.light_profile.iter_mut().for_each(|row| *row = [40.0; N_BANDS]);
         let all = (w.grid.w * w.grid.h) as f64;
         let slice = ROCK_SHARE * w.grid.n_water() as f64;
-        let beside = (FRONT_SHARE + BACK_SHARE) * all;
-        let want = (10.0 * slice + 40.0 * beside) / (slice + beside);
+        let front = FRONT_SHARE * w.front.n_water() as f64;
+        let back = BACK_SHARE * all;
+        let want = (10.0 * slice + 20.0 * front + 40.0 * back) / (slice + front + back);
         for v in w.pool_light() {
             assert!((v as f64 - want).abs() < 1e-4, "{v} vs {want}");
         }
-        // with no rock in the way the three layers are lit alike
+        // with nothing in the way the three layers are lit alike
         w.light.cell.iter_mut().for_each(|c| *c = [40.0; N_BANDS]);
+        w.light_front.cell.iter_mut().for_each(|c| *c = [40.0; N_BANDS]);
         let kinds = vec![CellKind::Water; w.grid.w * w.grid.h];
-        w.grid = Grid::new(w.grid.w, w.grid.h, kinds);
+        w.grid = Grid::new(w.grid.w, w.grid.h, kinds.clone());
+        w.front = Grid::new(w.grid.w, w.grid.h, kinds);
         assert_eq!(w.pool_light(), [40.0; N_BANDS]);
+    }
+
+    #[test]
+    fn front_slots_follow_the_rock_layers() {
+        let w = new_world(3);
+        let (rock, front) = (w.grid.n_slots(), w.front.n_slots());
+        assert!(front > 0, "the front layer has a sand bed");
+        assert_eq!(w.front, front_bed(&w.grid));
+        assert_eq!(w.slot_base(Layer::Rock), 0);
+        assert_eq!(w.slot_base(Layer::Front), rock);
+        assert_eq!(w.n_slots(), rock + front);
+        assert_eq!(w.place_of(0), (Layer::Rock, 0));
+        assert_eq!(w.place_of(rock - 1), (Layer::Rock, rock - 1));
+        assert_eq!(w.place_of(rock), (Layer::Front, 0));
+        assert_eq!(w.place_of(rock + front - 1), (Layer::Front, front - 1));
+        assert_eq!(w.layer_grid(Layer::Front), &w.front);
+        assert_eq!(w.layer_grid(Layer::Rock), &w.grid);
+        // every vector indexed by slot covers both layers
+        let vol = w.volumes();
+        assert_eq!(vol.pore_water_m3.len(), rock + front);
+        assert!(w.pore.f.iter().all(|f| f.len() == rock + front));
+        assert!(w.reg.strains.iter().all(|s| s.pore_c.len() == rock + front));
+        w.check_shape().unwrap();
+        // the bed starts as the slice's sand starts: seawater with the sand's phosphate and
+        // silicate, and no films
+        let pool = w.conc_pool();
+        let s = &w.params.start;
+        for slot in rock..rock + front {
+            let c = |f: Field| w.pore.f[f as usize][slot] / vol.pore_water_m3[slot];
+            assert!((c(Field::Po4) - s.sand_po4).abs() <= 1e-12 * s.sand_po4);
+            assert!((c(Field::Si) - s.sand_si).abs() <= 1e-12 * s.sand_si);
+            assert!((c(Field::Ca) - pool[Field::Ca as usize]).abs() <= 1e-12 * pool[Field::Ca as usize]);
+            assert!(w.reg.strains.iter().all(|strain| strain.pore_c[slot] == 0.0));
+        }
+    }
+
+    #[test]
+    fn check_shape_names_a_wrong_front_layer() {
+        let good = new_world(3);
+        let mut w = good.clone();
+        w.front = Grid::new(w.grid.w, w.grid.h, vec![CellKind::Water; w.grid.w * w.grid.h]);
+        assert!(w.check_shape().unwrap_err().contains("front layer"));
+        let mut w = good.clone();
+        w.light_front.cell.pop();
+        assert!(w.check_shape().unwrap_err().contains("light of the front layer"));
+        let mut w = good.clone();
+        w.light_front.cell[5][2] = f32::NAN;
+        assert!(w.check_finite().unwrap_err().contains("light of the front layer"));
+    }
+
+    #[test]
+    fn the_pool_counts_the_front_water_only_above_the_bed() {
+        let w = new_world(3);
+        let all = (w.grid.w * w.grid.h) as f64;
+        let bed = w.front.n_porous() as f64;
+        let column = CELL_M * CELL_M * w.cfg.depth_m;
+        let want = column * (ROCK_SHARE * w.grid.n_water() as f64 + FRONT_SHARE * (all - bed) + BACK_SHARE * all);
+        assert!((w.volumes().pool_m3 - want).abs() <= 1e-12 * want);
+        // with a bed, less than a front layer of water alone
+        let no_bed = Volumes::new(&w.cfg, &w.grid, &w.params, 1.0).pool_m3;
+        assert!((no_bed - want - column * FRONT_SHARE * bed).abs() <= 1e-12 * want);
+    }
+
+    #[test]
+    fn no_pair_joins_the_layers() {
+        let w = new_world(3);
+        let cache = w.build_cache();
+        let base = w.grid.n_slots() as u32;
+        let same = |a: u32, b: u32| (a < base) == (b < base);
+        assert!(cache.pairs.iter().all(|&(a, b)| same(a, b)));
+        assert!(cache.diffusion.iter().all(|&(a, b, _)| same(a, b)));
+        assert!(cache.mix.iter().all(|&(a, b, _)| same(a, b)));
+        // and each list reaches into the front bed
+        let n = w.n_slots() as u32;
+        assert!(cache.pairs.iter().any(|&(a, b)| a >= base && b < n));
+        assert!(cache.diffusion.iter().any(|&(a, _, _)| a >= base));
+        assert!(cache.mix.iter().any(|&(a, _, _)| a >= base));
+        assert!(cache.contacts.iter().any(|&(s, _)| s >= base && s < n));
+        assert!(cache.landing.iter().any(|&(s, _)| s >= base && s < n));
+        assert!(cache.surface.iter().any(|&(s, _)| s >= base as usize && s < n as usize));
+        // a front sand top settles over one face of the front layer's depth
+        let (top, faces) = *cache.surface.iter().find(|&&(s, _)| s >= base as usize).unwrap();
+        let (_, local) = w.place_of(top);
+        let want = w.front.water_faces(local) as f64 * FRONT_SHARE / ROCK_SHARE;
+        assert!((faces - want).abs() < 1e-12, "{faces} vs {want}");
+        // the front bed's diffusion is that of sand over a face as deep as the front layer
+        let ph = &w.params.physics;
+        let deep = cache
+            .diffusion
+            .iter()
+            .find(|&&(a, b, _)| {
+                a >= base
+                    && w.front.water_faces((a - base) as usize) == 0
+                    && w.front.water_faces((b - base) as usize) == 0
+            })
+            .unwrap();
+        let want = ph.d_solute * ph.porosity_sand * ph.porosity_sand * w.cfg.face_m2_of(Layer::Front) / CELL_M * DT_S;
+        assert!((deep.2 - want).abs() <= 1e-12 * want, "{} vs {want}", deep.2);
+    }
+
+    #[test]
+    fn a_front_sand_cell_takes_oxygen_from_the_pool() {
+        let mut p = Params::default_params();
+        p.live_rock.c = [0.0; 8];
+        p.live_rock.dead_c = 0.0;
+        let mut w = World::create(small(3), p, 0).unwrap();
+        w.reg.strains.clear();
+        let o2 = Field::O2 as usize;
+        let base = w.grid.n_slots();
+        w.pore.f[o2][base..].iter_mut().for_each(|a| *a = 0.0);
+        let top = base + (0..w.front.n_slots()).find(|&s| w.front.open_above(s)).unwrap();
+        let buried = base + (0..w.front.n_slots()).find(|&s| w.front.water_faces(s) == 0).unwrap();
+        // the exchange alone, as the step does it
+        let cache = w.build_cache();
+        let pool_before = w.pool[o2];
+        let rock_before: f64 = w.pore.f[o2][..base].iter().sum();
+        exchange_with(&cache.contacts, &cache.vol, &mut w.pore, &mut w.pool);
+        let gained: f64 = w.pore.f[o2][base..].iter().sum();
+        let rock_gained = w.pore.f[o2][..base].iter().sum::<f64>() - rock_before;
+        assert!(w.pore.f[o2][top] > 0.0, "the bed's top takes oxygen from the water");
+        assert_eq!(w.pore.f[o2][buried], 0.0, "a buried cell has no contact");
+        let lost = pool_before - w.pool[o2];
+        assert!((lost - gained - rock_gained).abs() <= 1e-12 * pool_before, "{lost} vs {gained} + {rock_gained}");
+        assert!(gained > 0.0);
+    }
+
+    #[test]
+    fn films_can_settle_on_the_front_bed() {
+        let mut p = Params::default_params();
+        p.live_rock.c = [0.0; 8];
+        p.live_rock.dead_c = 0.0;
+        let mut w = World::create(small(3), p, 0).unwrap();
+        let base = w.grid.n_slots();
+        assert!(w.reg.strains.iter().all(|s| s.pool_c > 0.0 && s.pore_c.iter().all(|c| *c == 0.0)));
+        // fewer steps than a creep interval: only the water can have put cells anywhere
+        for _ in 0..30 {
+            w.step();
+        }
+        let top = base + (0..w.front.n_slots()).find(|&s| w.front.open_above(s)).unwrap();
+        let buried = base + (0..w.front.n_slots()).find(|&s| w.front.water_faces(s) == 0).unwrap();
+        assert!(w.reg.strains.iter().any(|s| s.pore_c[top] > 0.0), "drifting cells attach to the front bed's top");
+        assert!(w.reg.strains.iter().all(|s| s.pore_c[buried] == 0.0), "and not below it");
+    }
+
+    #[test]
+    fn the_front_bed_is_lit_from_above() {
+        let mut w = new_world(3);
+        w.shift_clock(12 * 3600);
+        w.step();
+        assert!(w.light_profile[0][5] > 0.0, "the lamp is on");
+        let base = w.grid.n_slots();
+        let light = w.slot_light(w.n_slots());
+        let mut tops = 0;
+        for s in 0..w.front.n_slots() {
+            let (x, y) = w.front.slot_xy(s);
+            if w.front.open_above(s) {
+                // nothing shades the front layer: the water above the bed has its row's light
+                assert_eq!(light[base + s], w.light_profile[y - 1], "front sand at ({x}, {y})");
+                tops += 1;
+            } else if w.front.water_faces(s) == 0 {
+                assert_eq!(light[base + s], [0.0; N_BANDS], "buried front sand at ({x}, {y})");
+            }
+        }
+        assert!(tops >= w.grid.w, "every column has a top");
+        // and the front layer's water is lit like the back layer's: by the row's light
+        for (i, kind) in w.front.kinds_bytes().iter().enumerate() {
+            if *kind == CellKind::Water as u8 {
+                assert_eq!(w.light_front.cell[i], w.light_profile[i / w.front.w]);
+            }
+        }
+    }
+
+    #[test]
+    fn matter_is_conserved_with_a_front_bed() {
+        let mut w = new_world(4);
+        w.shift_clock(12 * 3600);
+        w.apply(Command::Feed { grams: 0.5 }).unwrap();
+        let start = w.inventory();
+        for _ in 0..1000 {
+            w.step();
+        }
+        w.check_finite().unwrap();
+        let base = w.grid.n_slots();
+        assert!(w.reg.strains.iter().any(|s| s.pore_c[base..].iter().any(|c| *c > 0.0)), "films live on the front bed");
+        assert!(w.pore.f[Field::PomC as usize][base..].iter().any(|a| *a > 0.0), "particles land on it");
+        let drift = w.drift_since(start);
+        assert!(drift < 1e-12, "drift {drift}");
     }
 
     #[test]
@@ -1909,7 +2202,7 @@ mod tests {
             w.pore.f[Field::PomC as usize][inside] += 10.0 * water;
         }
         refresh_active(&mut w.reg);
-        let held = |w: &World| w.reg.strains[2].pore_c[w.grid.n_porous()..].iter().sum::<f64>();
+        let held = |w: &World| w.reg.strains[2].pore_c[w.grid.n_porous()..w.grid.n_slots()].iter().sum::<f64>();
         let before = held(&w);
         let start = w.inventory();
         // 50 -> 70: crosses the creep step at 59, where films creep between surfaces and insides
@@ -1926,7 +2219,7 @@ mod tests {
 
     /// Carbon of every strain in every rock inside, by strain and slot.
     fn inside_biomass(w: &World) -> Vec<Vec<f64>> {
-        w.reg.strains.iter().map(|s| s.pore_c[w.grid.n_porous()..].to_vec()).collect()
+        w.reg.strains.iter().map(|s| s.pore_c[w.grid.n_porous()..w.grid.n_slots()].to_vec()).collect()
     }
 
     /// The small world of `seed` at `step`, fed and by day, with consumers, nitrate breathers
@@ -2254,7 +2547,7 @@ mod tests {
         p.live_rock.dead_c = 0.0;
         let mut w = World::create(small(3), p, 0).unwrap();
         let cache = w.build_cache();
-        assert!(cache.surface.iter().all(|&(s, _)| !w.grid.is_inside(s)), "no inside is listed for settling");
+        assert!(cache.surface.iter().all(|&(s, _)| !w.is_inside(s)), "no inside is listed for settling");
         // fewer steps than a creep interval: only the water can have put cells anywhere
         for _ in 0..59 {
             w.step();
@@ -2263,7 +2556,7 @@ mod tests {
         let hidden = (0..porous).find(|&s| is_rock(&w, s) && w.grid.water_faces(s) == 0).unwrap();
         assert!(w.reg.strains.iter().any(|s| s.pore_c[hidden] > 0.0), "hidden rock surfaces are settled");
         for s in &w.reg.strains {
-            assert!(s.pore_c[porous..].iter().all(|c| *c == 0.0), "strain {} reached an inside", s.id);
+            assert!(s.pore_c[porous..w.grid.n_slots()].iter().all(|c| *c == 0.0), "strain {} reached an inside", s.id);
         }
     }
 
@@ -2271,7 +2564,7 @@ mod tests {
     fn check_shape_names_a_short_inside_list() {
         let good = new_world(3);
         good.check_shape().unwrap();
-        let (porous, slots) = (good.grid.n_porous(), good.grid.n_slots());
+        let (porous, slots) = (good.grid.n_porous(), good.n_slots());
         let broken = |edit: &dyn Fn(&mut World)| {
             let mut w = good.clone();
             edit(&mut w);

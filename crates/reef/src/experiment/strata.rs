@@ -254,7 +254,9 @@ pub fn measure(world: &World) -> Strata {
         let a = acc.entry(group_name(strain.abilities)).or_default();
         a.carbon += strain.total_c();
         a.pool += strain.pool_c;
-        for (slot, c) in strain.pore_c.iter().enumerate() {
+        // the slice only: the front layer's sand bed is not part of the strata (its films
+        // still count in the strain's total carbon)
+        for (slot, c) in strain.pore_c[..world.grid.n_slots()].iter().enumerate() {
             if *c == 0.0 {
                 continue;
             }

@@ -405,6 +405,7 @@ fn info(file: &Path) -> Result<(), String> {
         world.grid.n_porous(),
         world.grid.n_slots()
     );
+    println!("          front layer: a sand bed of {} cells, {} slots in all", world.front.n_porous(), world.n_slots());
     println!(
         "          front water {:.1} cm, rock layer {:.1} cm, back water {:.1} cm; {:.1} L of open water",
         cfg.depth_m * FRONT_SHARE * 100.0,

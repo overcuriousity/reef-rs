@@ -468,6 +468,21 @@ pub fn generate_layout(cfg: &WorldConfig) -> Grid {
     Grid::new(cfg.length_cells, HEIGHT_CELLS, merge_fine(&fine, fine_w))
 }
 
+/// The front layer of a tank whose slice is `grid`: a sand bed as high in every column as the
+/// slice's sand is thick there (its number of sand cells), open water above. No rock stands
+/// in the front layer.
+pub fn front_bed(grid: &Grid) -> Grid {
+    let (w, h) = (grid.w, grid.h);
+    let mut kinds = vec![CellKind::Water; w * h];
+    for x in 0..w {
+        let sand = (0..h).filter(|&y| grid.kind(x, y) == CellKind::Sand).count();
+        for y in h - sand..h {
+            kinds[y * w + x] = CellKind::Sand;
+        }
+    }
+    Grid::new(w, h, kinds)
+}
+
 /// Writes the layout as a PNG, one pixel per cell, for choosing among seeds.
 pub fn write_layout_png(grid: &Grid, path: &Path) -> std::io::Result<()> {
     let file = std::io::BufWriter::new(std::fs::File::create(path)?);
@@ -631,6 +646,26 @@ mod tests {
     /// A fine layout of `fine_w` columns, all water, for the merge tests.
     fn fine_water(fine_w: usize) -> Vec<CellKind> {
         vec![CellKind::Water; fine_w * FINE_H]
+    }
+
+    #[test]
+    fn the_front_bed_is_as_high_as_the_slices_sand() {
+        let g = generate_layout(&WorldConfig { length_cells: 75, depth_m: 0.3, seed: 3 });
+        let front = front_bed(&g);
+        assert_eq!((front.w, front.h), (g.w, g.h));
+        let mut sand_cells = 0;
+        for x in 0..g.w {
+            let sand = (0..g.h).filter(|&y| g.kind(x, y) == CellKind::Sand).count();
+            sand_cells += sand;
+            for y in 0..g.h {
+                let want = if y >= g.h - sand { CellKind::Sand } else { CellKind::Water };
+                assert_eq!(front.kind(x, y), want, "column {x}, row {y}");
+            }
+        }
+        assert!(sand_cells > 0);
+        assert_eq!(front.n_porous(), sand_cells);
+        assert_eq!(front.n_inside(), 0, "no rock, so no insides");
+        assert_eq!(front.n_slots(), sand_cells);
     }
 
     #[test]

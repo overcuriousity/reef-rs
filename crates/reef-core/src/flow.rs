@@ -216,6 +216,37 @@ impl Flow {
     }
 }
 
+/// The mean current of every row of the slice, over its water cells. A row without water
+/// takes the value of the nearest row above that has water (0 if there is none). The front
+/// layer has no flow field of its own: its water moves as the slice's water of the same row.
+pub fn row_speed(grid: &Grid, flow: &Flow) -> Vec<f64> {
+    let mut out = Vec::with_capacity(grid.h);
+    let mut above = 0.0;
+    for y in 0..grid.h {
+        let (mut sum, mut count) = (0.0, 0usize);
+        for x in 0..grid.w {
+            if grid.kind(x, y) == CellKind::Water {
+                sum += flow.speed[y * grid.w + x] as f64;
+                count += 1;
+            }
+        }
+        if count > 0 {
+            above = sum / count as f64;
+        }
+        out.push(above);
+    }
+    out
+}
+
+/// The current of the front layer `front` as a flow field: every water cell moves with the
+/// mean current of its row in the slice (`row_speed`).
+pub fn front_flow(front: &Grid, rows: &[f64]) -> Flow {
+    let speed = (0..front.w * front.h)
+        .map(|i| if front.kind(i % front.w, i / front.w) == CellKind::Water { rows[i / front.w] as f32 } else { 0.0 })
+        .collect();
+    Flow { speed }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -301,6 +332,26 @@ mod tests {
         let rock = g.slot(24, 25).unwrap();
         assert!(f.exposure(&g, rock) > 0.0);
         assert_eq!(f.exposure(&g, g.inside_of(rock).unwrap()), 0.0);
+    }
+
+    #[test]
+    fn a_row_without_water_takes_the_speed_above() {
+        use CellKind::{Rock as R, Sand as S, Water as W};
+        // row 0: water at 0.2 and 0.4; row 1: all rock; row 2: one water cell at 0.1; row 3: sand
+        let g = Grid::new(2, 4, vec![W, W, R, R, W, R, S, S]);
+        let f = Flow { speed: vec![0.2, 0.4, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0] };
+        let rows = row_speed(&g, &f);
+        let want = [0.3, 0.3, 0.1, 0.1];
+        for (got, want) in rows.iter().zip(want) {
+            assert!((got - want).abs() < 1e-7, "{rows:?}");
+        }
+        // a tank with rock in its top row: nothing above, so 0
+        let top = Grid::new(1, 2, vec![R, W]);
+        assert_eq!(row_speed(&top, &Flow { speed: vec![0.0, 0.5] }), vec![0.0, 0.5]);
+        // the front layer's water takes its row's value, its sand none
+        let front = Grid::new(2, 4, vec![W, W, W, W, W, W, S, S]);
+        let ff = front_flow(&front, &rows);
+        assert_eq!(ff.speed, vec![0.3f32, 0.3, 0.3, 0.3, 0.1, 0.1, 0.0, 0.0]);
     }
 
     #[test]

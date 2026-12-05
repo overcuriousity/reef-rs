@@ -10,11 +10,11 @@ use serde::{Deserialize, Serialize};
 use crate::config::{BACK_SHARE, FINE, FINE_M, FRONT_SHARE, HEIGHT_CELLS, HEIGHT_FINE, ROCK_SHARE, WorldConfig};
 use crate::dynamics::{Event, refresh_active};
 use crate::equipment::Equipment;
-use crate::fields::{Field, N_FIELDS, PoreFields, full_pool_m3};
+use crate::fields::{Field, N_DISSOLVED, N_FIELDS, PoreFields, Volumes, full_pool_m3};
 use crate::flow::{Flow, compute_flow, default_pumps};
 use crate::grid::{CellKind, Grid};
 use crate::inventory::{Elements, Ledger, biomass_elements, field_elements};
-use crate::layout::merge_fine;
+use crate::layout::{front_bed, merge_fine};
 use crate::light::{LightField, N_BANDS, TankClock, compute_light, row_profile};
 use crate::net::BLOCK;
 use crate::params::Params;
@@ -173,8 +173,10 @@ impl World {
         }
         ledger.exported.add(taken);
         // the open water keeps its concentrations in its new volume
+        // and gives the front layer's sand bed its room
+        let front = front_bed(&grid);
         let pool_before = old.n_water() as f64 * FINE_M * FINE_M * cfg.depth_m;
-        let pool_after = full_pool_m3(&cfg, &grid);
+        let pool_after = full_pool_m3(&cfg, &grid, front.n_porous());
         let gain = pool_after / pool_before;
         let mut pool = self.pool;
         let mut added = Elements::default();
@@ -193,6 +195,29 @@ impl World {
         } else {
             ledger.exported.add(added.scaled(-1.0));
         }
+        // the front bed comes in as new sand: its pore water is the tank's own water, with the
+        // phosphate and silicate new sand starts with; no films
+        let params = self.params;
+        let front_vol = Volumes::of_front(&cfg, &front, &params);
+        let conc = pool.map(|a| a / (pool_after * self.volume_factor));
+        let mut bed = Elements::default();
+        for f in Field::ALL {
+            let c = match f {
+                Field::Po4 => params.start.sand_po4,
+                Field::Si => params.start.sand_si,
+                _ if (f as usize) < N_DISSOLVED => conc[f as usize],
+                _ => 0.0,
+            };
+            let amounts = front_vol.pore_water_m3.iter().map(|water| c * water);
+            bed.add(field_elements(f).scaled(amounts.clone().sum()));
+            pore.f[f as usize].extend(amounts);
+        }
+        ledger.imported.add(bed);
+        let n = n + front.n_slots();
+        for strain in &mut reg.strains {
+            strain.pore_c.resize(n, 0.0);
+            strain.active = vec![false; n.div_ceil(BLOCK)];
+        }
         refresh_active(&mut reg);
         let best_slot = self.best_slot.iter().map(|slot| slot.map(|s| target[s])).collect();
 
@@ -205,18 +230,22 @@ impl World {
                 pump.y = (pump.y / FINE).min(grid.h - 1);
             }
         }
-        let params = self.params;
         let flow = compute_flow(&grid, &equip.pumps, params.physics.return_flow, params.physics.mean_flow);
 
         let dark = self.light.cell.iter().flatten().all(|v| *v == 0.0);
-        let (light, light_profile) = if dark {
-            (LightField { cell: vec![[0.0; N_BANDS]; grid.w * grid.h] }, vec![[0.0; N_BANDS]; grid.h])
+        let (light, light_front, light_profile) = if dark {
+            let none = LightField { cell: vec![[0.0; N_BANDS]; grid.w * grid.h] };
+            (none.clone(), none, vec![[0.0; N_BANDS]; grid.h])
         } else {
             let light_step = self.step.saturating_sub(1) / LIGHT_EVERY * LIGHT_EVERY;
             let top = equip.lamp_output(self.clock.second_of_day(light_step));
             let pool_m3 = pool_after * self.volume_factor;
             let conc = pool.map(|a| a / pool_m3);
-            (compute_light(&grid, &top, &conc, &params), row_profile(grid.h, &top, &conc, &params))
+            (
+                compute_light(&grid, &top, &conc, &params),
+                compute_light(&front, &top, &conc, &params),
+                row_profile(grid.h, &top, &conc, &params),
+            )
         };
 
         let count = |g: &Grid, kind: CellKind| {
@@ -231,12 +260,14 @@ impl World {
         )];
         notes.push(format!(
             "the tank's depth is now divided into front water ({:.0}%), rock ({:.0}%) and back water ({:.0}%): \
-             rock and sand hold {} of what they held; the water gained {:.1} litres at its own concentrations",
+             rock and sand hold {} of what they held; the water gained {:.1} litres at its own concentrations; \
+             the front layer got a bed of {} sand cells, as new sand in the tank's water",
             FRONT_SHARE * 100.0,
             ROCK_SHARE * 100.0,
             BACK_SHARE * 100.0,
             ROCK_SHARE,
-            (pool_after - pool_before) * self.volume_factor * 1000.0
+            (pool_after - pool_before) * self.volume_factor * 1000.0,
+            front.n_porous()
         ));
         if odd {
             notes.push(format!(
@@ -249,6 +280,7 @@ impl World {
             step: self.step,
             clock: self.clock,
             grid,
+            front,
             flow,
             pool,
             pore,
@@ -258,6 +290,7 @@ impl World {
             equip,
             ledger,
             light,
+            light_front,
             light_profile,
             params,
             growth_c: self.growth_c,
@@ -274,6 +307,8 @@ impl World {
     /// `1 / ROCK_SHARE` times a quarter of the slot's amounts; the open water's amounts at the
     /// same concentrations in the old tank's open water. Rock and sand come back exactly, the
     /// open water to rounding; the ledger is copied, so the upgrade's bookings come on top.
+    /// Format 3 had no front bed: what `w` holds there is left out, and the upgrade brings a
+    /// new bed.
     /// The flow is left at rest (the upgrade computes it anew). Tests write format 3 files
     /// with it.
     #[cfg(test)]
@@ -293,7 +328,8 @@ impl World {
         let quarter = |amounts: &[f64]| {
             whole.iter().map(|&s| amounts[s] / ROCK_SHARE / (FINE * FINE) as f64).collect::<Vec<f64>>()
         };
-        let shrink = fine.n_water() as f64 * FINE_M * FINE_M * w.cfg.depth_m / full_pool_m3(&w.cfg, g);
+        let shrink =
+            fine.n_water() as f64 * FINE_M * FINE_M * w.cfg.depth_m / full_pool_m3(&w.cfg, g, w.front.n_porous());
         let mut reg = w.reg.clone();
         for strain in &mut reg.strains {
             strain.pool_c *= shrink;
@@ -326,7 +362,8 @@ impl World {
             params: w.params.clone(),
             growth_c: w.growth_c.clone(),
             best_amount: w.best_amount.clone(),
-            best_slot: w.best_slot.iter().map(|slot| slot.map(first)).collect(),
+            // (format 3 had no front bed: a best growth there is not carried)
+            best_slot: w.best_slot.iter().map(|slot| slot.filter(|s| *s < g.n_slots()).map(first)).collect(),
             events: w.events.clone(),
             grid: fine,
         }

@@ -278,7 +278,7 @@ mod tests {
     #[test]
     fn a_world_of_the_wrong_shape_is_refused_even_with_a_good_checksum() {
         let good = small_world(5);
-        let n = good.grid.n_slots();
+        let n = good.n_slots();
         let refused = |edit: &dyn Fn(&mut World), name: &str| {
             let mut w = good.clone();
             edit(&mut w);
@@ -498,16 +498,22 @@ mod tests {
         assert_eq!(back.grid, w.grid, "uniform blocks of four merge back into the cell they were split from");
         same_inventory(books(&old.pool, &old.pore, &old.reg, &old.ledger), back.inventory());
         assert_eq!(back.reg.strains.len(), w.reg.strains.len());
-        // quarters add up exactly: every slot holds what it held
+        // quarters add up exactly: every slot of the slice holds what it held
+        let n = w.grid.n_slots();
         for f in 0..crate::fields::N_FIELDS {
-            assert_eq!(back.pore.f[f], w.pore.f[f], "pore field {f}");
+            assert_eq!(back.pore.f[f][..n], w.pore.f[f][..n], "pore field {f}");
         }
         let close = |a: f64, b: f64| (a - b).abs() <= 1e-12 * b.abs();
+        let whole_blocks = n / crate::net::BLOCK;
         for (b, s) in back.reg.strains.iter().zip(&w.reg.strains) {
-            assert_eq!(b.pore_c, s.pore_c, "strain {}", s.id);
-            assert_eq!(b.active, s.active, "strain {}", s.id);
+            assert_eq!(b.pore_c[..n], s.pore_c[..n], "strain {}", s.id);
+            assert_eq!(b.active[..whole_blocks], s.active[..whole_blocks], "strain {}", s.id);
             assert!(close(b.pool_c, s.pool_c));
+            // the front bed is new sand: no films yet
+            assert_eq!(b.pore_c.len(), back.n_slots());
+            assert!(b.pore_c[n..].iter().all(|c| *c == 0.0), "strain {}", s.id);
         }
+        assert_eq!(back.front, w.front);
         // the open water: the same concentrations in the new volume
         for f in 0..crate::fields::N_FIELDS {
             assert!(close(back.pool[f], w.pool[f]), "pool field {f}: {} vs {}", back.pool[f], w.pool[f]);
@@ -572,6 +578,41 @@ mod tests {
         }
     }
 
+    /// The front layer's bed is new sand in the tank's own water: it comes in through the
+    /// ledger, and the open water keeps its concentrations in the room the bed leaves it.
+    #[test]
+    fn the_upgrade_brings_the_front_bed_through_the_ledger() {
+        use crate::config::FINE_M;
+        use crate::fields::Field;
+        let w = lived_in(4);
+        let old = v3::World::split_from(&w);
+        let old_pool_m3 = old.grid.n_water() as f64 * FINE_M * FINE_M * old.cfg.depth_m * old.volume_factor;
+        let conc_before = old.pool.map(|a| a / old_pool_m3);
+        let before = books(&old.pool, &old.pore, &old.reg, &old.ledger);
+        let (back, _, notes) = upgraded_v3(&old, "upgrade-v3-front").unwrap();
+        same_inventory(before, back.inventory());
+        assert_eq!(back.front, crate::layout::front_bed(&back.grid));
+        let (base, n) = (back.grid.n_slots(), back.n_slots());
+        assert!(n > base);
+        let vol = back.volumes();
+        let conc = back.conc_pool();
+        let start = &back.params.start;
+        for slot in base..n {
+            let c = |f: Field| back.pore.f[f as usize][slot] / vol.pore_water_m3[slot];
+            for f in [Field::O2, Field::Dic, Field::Ca, Field::No3] {
+                assert!((c(f) - conc[f as usize]).abs() <= 1e-12 * conc[f as usize], "{f:?} in front slot {slot}");
+            }
+            assert!((c(Field::Po4) - start.sand_po4).abs() <= 1e-12 * start.sand_po4);
+            assert!((c(Field::Si) - start.sand_si).abs() <= 1e-12 * start.sand_si);
+            assert_eq!(c(Field::PomC), 0.0, "new sand holds no particles");
+        }
+        for f in 0..crate::fields::N_FIELDS {
+            assert!((conc[f] - conc_before[f]).abs() <= 1e-12 * conc_before[f].abs(), "pool field {f}");
+        }
+        assert!(notes.iter().any(|n| n.contains("the front layer got a bed of")), "{notes:?}");
+        back.check_shape().unwrap();
+    }
+
     /// A marked amount of silicate and of one strain in one 3 mm cell is found whole in the slot
     /// the rule names: its own 6 mm cell where that stays rock, the nearest rock or sand where
     /// the 6 mm cell becomes water.
@@ -622,7 +663,7 @@ mod tests {
         // half of each amount: the rock layer is half the depth the old cells had
         assert_eq!(si[below], 4.0, "surface and inside of the lost spur, in the nearest sand");
         assert_eq!(si[own], 3.5, "sand stays in its own cell");
-        assert_eq!(si.iter().sum::<f64>(), 7.5);
+        assert_eq!(si[..g.n_slots()].iter().sum::<f64>(), 7.5);
         assert_eq!(back.reg.strains[1].pore_c[below], 1.0);
         assert_eq!(back.best_slot()[0], Some(below), "a best growth follows its slot's matter");
     }
@@ -666,7 +707,7 @@ mod tests {
         let (back, _, notes) = upgraded_v3(&old, "upgrade-v3-odd").unwrap();
         assert_eq!(back.cfg.length_cells, 76, "151 cells of 3 mm become 76 of 6 mm");
         assert_eq!(back.grid.w, 76);
-        let si_after: f64 = back.pore.f[Field::Si as usize].iter().sum();
+        let si_after: f64 = back.pore.f[Field::Si as usize][..back.grid.n_slots()].iter().sum();
         let kept = si_before * crate::config::ROCK_SHARE;
         assert!((si_after - kept).abs() <= 1e-12 * kept, "{si_after} vs {kept}");
         let last = back.grid.slot(75, back.grid.h - 1).unwrap();
@@ -761,7 +802,7 @@ mod tests {
         }
         for strain in &back.reg.strains {
             for (b, active) in strain.active.iter().enumerate() {
-                let end = ((b + 1) * crate::net::BLOCK).min(g.n_slots());
+                let end = ((b + 1) * crate::net::BLOCK).min(back.n_slots());
                 let present = strain.pore_c[b * crate::net::BLOCK..end].iter().any(|c| *c > 1e-18);
                 assert_eq!(*active, present, "strain {} block {b}", strain.id);
             }
@@ -813,7 +854,9 @@ mod tests {
             }
         }
         let (back, _) = upgraded(&old, "upgrade-sand-strains").unwrap();
-        assert!(back.reg.strains.iter().all(|s| s.pore_c[w.grid.n_porous()..].iter().all(|c| *c == 0.0)));
+        assert!(
+            back.reg.strains.iter().all(|s| s.pore_c[w.grid.n_porous()..w.grid.n_slots()].iter().all(|c| *c == 0.0))
+        );
         same_inventory(books(&old.pool, &old.pore, &old.reg, &old.ledger), back.inventory());
     }
 

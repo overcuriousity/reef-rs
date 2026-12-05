@@ -454,3 +454,26 @@ They are not simulation parameters; changes to them are listed here all the same
     run-in values (`live_rock.*`, nitrifier `vmax`, mortality) were fitted on. They are not
     changed here; the run-in gate and the dose test are rerun once in Task 9 and the values
     are revisited there if the gate fails.
+- 2026-12-05: stage 2 Task 6, rule change (owner's decision): the front layer holds a simulated
+  sand bed. No parameter value changes.
+  - The bed is as high in every column as the slice's sand is thick there (its count of sand
+    cells), with open water above; no rock stands in the front layer. Its cells are 6 mm and
+    as deep as the front layer (30% of the tank). It takes its room from the open water.
+  - Its sand is the slice's sand: the same porosity, diffusion, flushing of the top cells,
+    mixing of particles, boundary layer, settling of particles and of drifting cells, films
+    and their creep, with faces as deep as the front layer. It starts like the slice's sand:
+    seawater in the pores with `start.sand_po4` and `start.sand_si`, no films.
+  - The front layer has no flow field. Its bed meets water moving with the mean current of
+    the slice's water cells in the same row; a row where the slice has no water takes the
+    nearest row above that has (author's call; the owner decided "well mixed, no own flow
+    field").
+  - Light: the lamp's beam in the front layer stops at the bed; nothing else shades it. The
+    open water's mean light takes the front layer's water from this field.
+  - Nothing is exchanged directly between the front bed and the slice's rock or sand: both
+    meet the open water only.
+  - `reef migrate`: the bed comes into a saved tank as new sand in the tank's own water,
+    booked as imported; the open water keeps its concentrations in the room the bed leaves.
+  - What this does to results: more sand surface per litre than Task 5's tank (the front bed
+    adds about as many sand top cells as the slice has), so more room for films and more
+    oxygen demand of the bed; less open water by the bed's volume. Checked with the run-in
+    gate in Task 9.

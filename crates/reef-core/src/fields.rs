@@ -113,14 +113,15 @@ impl PoreFields {
 /// Water volumes and contact areas, derived from the configuration and the layout.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Volumes {
-    /// Volume one cell of the rock layer stands for.
+    /// Volume one cell of the rock layer stands for (of the front layer in `of_front`).
     pub cell_m3: f64,
-    /// Area of one cell face in the rock layer.
+    /// Area of one cell face in the rock layer (in the front layer in `of_front`).
     pub face_m2: f64,
     /// Open water of all three layers, which pumps keep mixed. Shrinks with evaporation.
     pub pool_m3: f64,
-    /// Pore water per slot. A rock cell's pore water is split between its surface
-    /// (`rock_surface_share`) and its inside (the rest).
+    /// Pore water per slot: the rock layer's slots, then the front layer's (`with_front`). A
+    /// rock cell's pore water is split between its surface (`rock_surface_share`) and its
+    /// inside (the rest).
     pub pore_water_m3: Vec<f64>,
     /// Per slot, the water that crowding and the density a strain senses are counted against:
     /// the whole cell's pore water for a porous slot, the inside's own for an inside.
@@ -128,40 +129,70 @@ pub struct Volumes {
 }
 
 /// The open water of the full tank (water level 1.0): the water cells of the slice as deep as
-/// the rock layer, and every cell of the front and back layers.
-pub fn full_pool_m3(cfg: &WorldConfig, grid: &Grid) -> f64 {
+/// the rock layer, the front layer's cells but for the `front_sand` cells of its sand bed, and
+/// every cell of the back layer.
+pub fn full_pool_m3(cfg: &WorldConfig, grid: &Grid, front_sand: usize) -> f64 {
     let all = (grid.w * grid.h) as f64;
-    cfg.column_m3() * (ROCK_SHARE * grid.n_water() as f64 + (FRONT_SHARE + BACK_SHARE) * all)
+    let front = all - front_sand as f64;
+    cfg.column_m3() * (ROCK_SHARE * grid.n_water() as f64 + FRONT_SHARE * front + BACK_SHARE * all)
+}
+
+/// Per slot of one layer's grid: the water crowding is counted against, and the pore water.
+fn slot_waters(grid: &Grid, cell_m3: f64, p: &Params) -> (Vec<f64>, Vec<f64>) {
+    let rock = p.physics.porosity_rock * cell_m3;
+    let share = p.physics.rock_surface_share;
+    let crowd_m3: Vec<f64> = (0..grid.n_slots())
+        .map(|slot| {
+            let (x, y) = grid.cell_of(slot);
+            if grid.is_inside(slot) {
+                (1.0 - share) * rock
+            } else if grid.kind(x, y) == CellKind::Sand {
+                p.physics.porosity_sand * cell_m3
+            } else {
+                rock
+            }
+        })
+        .collect();
+    let pore_water_m3 = (0..grid.n_slots())
+        .map(|slot| if grid.inside_of(slot).is_some() { share * rock } else { crowd_m3[slot] })
+        .collect();
+    (crowd_m3, pore_water_m3)
 }
 
 impl Volumes {
+    /// The volumes of a tank whose front layer is all water: the slots of `grid` alone.
     /// `volume_factor` is the current water level relative to full (1.0).
     pub fn new(cfg: &WorldConfig, grid: &Grid, p: &Params, volume_factor: f64) -> Volumes {
         let cell_m3 = cfg.cell_m3_of(Layer::Rock);
-        let rock = p.physics.porosity_rock * cell_m3;
-        let share = p.physics.rock_surface_share;
-        let crowd_m3: Vec<f64> = (0..grid.n_slots())
-            .map(|slot| {
-                let (x, y) = grid.cell_of(slot);
-                if grid.is_inside(slot) {
-                    (1.0 - share) * rock
-                } else if grid.kind(x, y) == CellKind::Sand {
-                    p.physics.porosity_sand * cell_m3
-                } else {
-                    rock
-                }
-            })
-            .collect();
-        let pore_water_m3 = (0..grid.n_slots())
-            .map(|slot| if grid.inside_of(slot).is_some() { share * rock } else { crowd_m3[slot] })
-            .collect();
+        let (crowd_m3, pore_water_m3) = slot_waters(grid, cell_m3, p);
         Volumes {
             cell_m3,
             face_m2: cfg.face_m2_of(Layer::Rock),
-            pool_m3: full_pool_m3(cfg, grid) * volume_factor,
+            pool_m3: full_pool_m3(cfg, grid, 0) * volume_factor,
             pore_water_m3,
             crowd_m3,
         }
+    }
+
+    /// The volumes of a tank with the front layer `front`: the slots of `grid`, then those of
+    /// `front`, whose cells are as deep as the front layer. The bed takes its room from the
+    /// open water.
+    pub fn with_front(cfg: &WorldConfig, grid: &Grid, front: &Grid, p: &Params, volume_factor: f64) -> Volumes {
+        let mut vol = Volumes::new(cfg, grid, p, volume_factor);
+        let (crowd_m3, pore_water_m3) = slot_waters(front, cfg.cell_m3_of(Layer::Front), p);
+        vol.crowd_m3.extend(crowd_m3);
+        vol.pore_water_m3.extend(pore_water_m3);
+        vol.pool_m3 = full_pool_m3(cfg, grid, front.n_porous()) * volume_factor;
+        vol
+    }
+
+    /// The front layer alone, numbered as its own grid numbers its slots, for building what
+    /// depends on a layer's layout (pairs, contacts, landing sites). It has no open water of
+    /// its own: `pool_m3` is not a number.
+    pub fn of_front(cfg: &WorldConfig, front: &Grid, p: &Params) -> Volumes {
+        let cell_m3 = cfg.cell_m3_of(Layer::Front);
+        let (crowd_m3, pore_water_m3) = slot_waters(front, cell_m3, p);
+        Volumes { cell_m3, face_m2: cfg.face_m2_of(Layer::Front), pool_m3: f64::NAN, pore_water_m3, crowd_m3 }
     }
 }
 
@@ -216,7 +247,31 @@ mod tests {
         // per cell 6 mm x 6 mm; 20 cm of rock layer, 12 cm in front, 8 cm behind
         let want = 0.006 * 0.006 * (9.0 * 0.20 + 12.0 * 0.12 + 12.0 * 0.08);
         assert!((v.pool_m3 - want).abs() < 1e-12 * want, "{} vs {want}", v.pool_m3);
-        assert!((full_pool_m3(&cfg, &g) - want).abs() < 1e-12 * want);
+        assert!((full_pool_m3(&cfg, &g, 0) - want).abs() < 1e-12 * want);
+    }
+
+    #[test]
+    fn the_front_bed_takes_its_room_from_the_pool() {
+        use CellKind::{Rock as R, Sand as S, Water as W};
+        let g = Grid::new(2, 3, vec![W, W, R, W, S, S]);
+        let front = Grid::new(2, 3, vec![W, W, W, W, S, S]);
+        let cfg = WorldConfig { length_cells: 2, depth_m: 0.4, seed: 1 };
+        let p = Params::default_params();
+        let v = Volumes::with_front(&cfg, &g, &front, &p, 1.0);
+        // 3 water cells of the slice at 20 cm, 4 of the front at 12 cm, 6 of the back at 8 cm
+        let want = 0.006 * 0.006 * (3.0 * 0.20 + 4.0 * 0.12 + 6.0 * 0.08);
+        assert!((v.pool_m3 - want).abs() < 1e-12 * want);
+        // the slice's slots (rock, two sand, the rock's inside), then the front's two sand slots
+        assert_eq!(v.pore_water_m3.len(), 6);
+        let front_cell = 0.006 * 0.006 * 0.12;
+        for slot in 4..6 {
+            assert!((v.pore_water_m3[slot] - p.physics.porosity_sand * front_cell).abs() < 1e-18);
+            assert_eq!(v.crowd_m3[slot], v.pore_water_m3[slot]);
+        }
+        assert_eq!(v.pore_water_m3[..4], Volumes::new(&cfg, &g, &p, 1.0).pore_water_m3[..]);
+        let own = Volumes::of_front(&cfg, &front, &p);
+        assert_eq!(own.pore_water_m3[..], v.pore_water_m3[4..]);
+        assert!((own.cell_m3 - front_cell).abs() < 1e-18 && (own.face_m2 - 0.006 * 0.12).abs() < 1e-18);
     }
 
     #[test]
@@ -241,7 +296,7 @@ mod tests {
         // all water: the three layers together are the whole tank
         let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed: 1 };
         let g = Grid::new(75, crate::config::HEIGHT_CELLS, vec![CellKind::Water; 75 * crate::config::HEIGHT_CELLS]);
-        assert!((full_pool_m3(&cfg, &g) * 1000.0 - cfg.gross_litres()).abs() < 1e-9);
+        assert!((full_pool_m3(&cfg, &g, 0) * 1000.0 - cfg.gross_litres()).abs() < 1e-9);
     }
 
     #[test]
