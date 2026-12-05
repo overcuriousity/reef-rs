@@ -117,6 +117,15 @@ pub struct World {
     pub(crate) cache: Option<Box<Cache>>,
 }
 
+/// The open water's concentrations (mol per m³), its drifting microbes (mol C per m³) and
+/// its temperature, to hold a side world at.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HeldWater {
+    pub conc: [f64; N_FIELDS],
+    pub drift_c: f64,
+    pub temp_c: f64,
+}
+
 /// What the corals' patches met in a step and what their networks answered, per colony
 /// (empty for a dead one) and cell.
 pub(crate) struct Sensed {
@@ -874,9 +883,14 @@ impl World {
 
     /// The open water as the corals meet it now: concentrations, drifting cells (mol C per
     /// m³), the aragonite saturation, and the mean speed of every row of the slice.
-    fn coral_water(&self, pool_m3: f64) -> ([f64; N_FIELDS], f64, f64, Vec<f64>) {
+    /// `drift_c` replaces the tank's own drifting cells where the water is held
+    /// (`step_corals_only`).
+    fn coral_water(&self, pool_m3: f64, drift_c: Option<f64>) -> ([f64; N_FIELDS], f64, f64, Vec<f64>) {
         let conc = self.pool.map(|a| a / pool_m3);
-        let drifting: f64 = self.reg.strains.iter().map(|s| s.pool_c).sum();
+        let drifting: f64 = match drift_c {
+            Some(c) => c * pool_m3,
+            None => self.reg.strains.iter().map(|s| s.pool_c).sum(),
+        };
         let ph = &self.params.physics;
         let omega = crate::carbonate::solve(
             conc[Field::Dic as usize],
@@ -937,14 +951,106 @@ impl World {
             .collect()
     }
 
+    /// The light's turn of a step: every `LIGHT_EVERY` steps the row profile and both layers'
+    /// light follow the lamp and the open water. With the lamp off the field is all zero and
+    /// need not be recomputed.
+    fn light_turn(&mut self, cache: &mut Cache, pool_m3: f64) {
+        if self.step.is_multiple_of(LIGHT_EVERY) {
+            let top = self.lamp_at(self.step);
+            let lamp_off = top.iter().all(|v| *v == 0.0);
+            if !(lamp_off && cache.dark) {
+                let conc = self.pool.map(|a| a / pool_m3);
+                self.light_profile = row_profile(HEIGHT_FINE, &top, &conc, &self.params);
+                self.light_from_profile();
+                self.derive_light(cache);
+                cache.dark = lamp_off;
+            }
+        }
+    }
+
+    /// The corals' turn of a step: every patch's network, every step; the bodies once a
+    /// minute; tips and stalks once an hour. Returns whether a shape changed. `held` is the
+    /// water of a side world (`step_corals_only`): it is put back before the bodies' step,
+    /// and its drifting cells stand for the tank's.
+    fn corals_turn(&mut self, cache: &Cache, pool_m3: f64, held: Option<&HeldWater>) -> bool {
+        let body_now = self.step % COR_EVERY == 2;
+        if let (Some(water), true) = (held, body_now) {
+            self.hold_water_in(pool_m3, water);
+        }
+        // 5a. Every patch's network, every step.
+        let sensed = self.sense(cache, pool_m3, held.map(|w| w.drift_c));
+        // 5b. The corals' bodies, once a minute.
+        let mut shapes_changed = match &sensed {
+            Some(sensed) if body_now => self.coral_step(sensed, held.map(|w| w.drift_c * pool_m3)),
+            _ => false,
+        };
+        // 5c. Stony corals' tips and soft corals' stalks, once an hour.
+        if self.step % GROW_EVERY == 2 {
+            shapes_changed |= self.grow_corals();
+        }
+        shapes_changed
+    }
+
+    /// What this tank's open water holds now.
+    pub fn held_water(&self) -> HeldWater {
+        let pool_m3 = self.volumes().pool_m3;
+        let drifting: f64 = self.reg.strains.iter().map(|s| s.pool_c).sum();
+        HeldWater { conc: self.pool.map(|a| a / pool_m3), drift_c: drifting / pool_m3, temp_c: self.temp_c }
+    }
+
+    /// Sets the open water to `water`; what that adds is booked as imported, what it takes
+    /// away as exported. Drifting microbes are not changed: `drift_c` is what the corals are
+    /// told is drifting (see `step_corals_only`).
+    pub fn hold_water(&mut self, water: &HeldWater) {
+        let pool_m3 = self.volumes().pool_m3;
+        self.hold_water_in(pool_m3, water);
+    }
+
+    fn hold_water_in(&mut self, pool_m3: f64, water: &HeldWater) {
+        for f in Field::ALL {
+            let want = water.conc[f as usize] * pool_m3;
+            let more = want - self.pool[f as usize];
+            if more > 0.0 {
+                self.ledger.imported.add(field_elements(f).scaled(more));
+            } else {
+                self.ledger.exported.add(field_elements(f).scaled(-more));
+            }
+            self.pool[f as usize] = want;
+        }
+        self.temp_c = water.temp_c;
+    }
+
+    /// One step of the clock, the lamp, the light and the corals only. No microbe eats or
+    /// grows, nothing is transported, skimmed, dosed, fed or changed, and the flow field
+    /// stays as it is (a changed shape leaves `corals.flow_stale` set). `water` is put back
+    /// first (`hold_water`) on every step of the corals' bodies; the drifting cells the
+    /// corals catch are those of `water`, booked as imported. The step numbers of the light,
+    /// the bodies, growth and the skeleton's turn to rock are those of `step`.
+    pub fn step_corals_only(&mut self, water: &HeldWater) {
+        let mut cache = match self.cache.take() {
+            Some(c) => c,
+            None => Box::new(self.build_cache()),
+        };
+        cache.vol.pool_m3 = cache.full_pool_m3 * self.volume_factor;
+        let pool_m3 = cache.vol.pool_m3;
+        self.light_turn(&mut cache, pool_m3);
+        let shapes_changed = self.corals_turn(&cache, pool_m3, Some(water));
+        let mut cache = Some(cache);
+        if shapes_changed || (self.step % STEPS_PER_DAY == FLOW_AT && self.skeleton_to_rock()) {
+            cache = None;
+        }
+        self.step += 1;
+        self.cache = cache;
+    }
+
     /// Every step: every patch of every living colony runs its colony's network on what it
     /// senses (`Corals::sense`). Returns what the patches met and what they answered, per
     /// colony; `None` in a tank without a living coral.
-    pub(crate) fn sense(&mut self, cache: &Cache, pool_m3: f64) -> Option<Sensed> {
+    pub(crate) fn sense(&mut self, cache: &Cache, pool_m3: f64, drift_c: Option<f64>) -> Option<Sensed> {
         if !self.corals.colonies.iter().any(|c| c.alive) {
             return None;
         }
-        let water = self.coral_water(pool_m3);
+        let water = self.coral_water(pool_m3, drift_c);
         let envs: Vec<Vec<PatchEnv>> = (0..self.corals.colonies.len())
             .map(|i| {
                 if self.corals.colonies[i].alive {
@@ -967,7 +1073,7 @@ impl World {
         let c = &self.corals.colonies[i];
         let k = c.cells.iter().position(|cell| (cell.x as usize, cell.y as usize) == (x, y))?;
         let pool_m3 = self.volumes().pool_m3;
-        let water = self.coral_water(pool_m3);
+        let water = self.coral_water(pool_m3, None);
         let envs = self.patch_envs(i, &self.face_light(i), &water);
         let food = water.0[Field::PomC as usize] + water.1;
         let foreign = self.corals.foreign();
@@ -979,13 +1085,16 @@ impl World {
     /// `sense` found, the open water shared out so that all colonies together take no more
     /// than `coral.uptake_share` of any field. Budgets are worked out side by side and
     /// applied in colony order. Returns whether a shape changed (a colony died).
-    pub(crate) fn coral_step(&mut self, sensed: &Sensed) -> bool {
+    /// `held_drift` is the drifting cells (mol C) of water that is held: the corals then eat
+    /// of those, what they eat is booked as imported, and the tank's own strains are left
+    /// alone.
+    pub(crate) fn coral_step(&mut self, sensed: &Sensed, held_drift: Option<f64>) -> bool {
         let alive: Vec<usize> = (0..self.corals.colonies.len()).filter(|i| self.corals.colonies[*i].alive).collect();
         if alive.is_empty() {
             return false;
         }
         let dt_s = COR_EVERY as f64 * DT_S;
-        let drifting: f64 = self.reg.strains.iter().map(|s| s.pool_c).sum();
+        let drifting: f64 = held_drift.unwrap_or_else(|| self.reg.strains.iter().map(|s| s.pool_c).sum());
         let (envs, exprs) = (&sensed.envs, &sensed.exprs);
         let (corals, p) = (&self.corals, &self.params);
         let of = |k: usize| {
@@ -1056,7 +1165,9 @@ impl World {
                 freed.push((layer, cells));
             }
         }
-        if eaten > 0.0 && drifting > 0.0 {
+        if held_drift.is_some() {
+            self.ledger.imported.add(biomass_elements().scaled(eaten));
+        } else if eaten > 0.0 && drifting > 0.0 {
             let left = (1.0 - eaten / drifting).max(0.0);
             for s in &mut self.reg.strains {
                 s.pool_c *= left;
@@ -1580,18 +1691,8 @@ impl World {
         cache.vol.pool_m3 = cache.full_pool_m3 * self.volume_factor;
         let pool_m3 = cache.vol.pool_m3;
 
-        // 2. Light. With the lamp off the field is all zero and need not be recomputed.
-        if self.step.is_multiple_of(LIGHT_EVERY) {
-            let top = self.lamp_at(self.step);
-            let lamp_off = top.iter().all(|v| *v == 0.0);
-            if !(lamp_off && cache.dark) {
-                let conc = self.pool.map(|a| a / pool_m3);
-                self.light_profile = row_profile(HEIGHT_FINE, &top, &conc, &self.params);
-                self.light_from_profile();
-                self.derive_light(&mut cache);
-                cache.dark = lamp_off;
-            }
-        }
+        // 2. Light.
+        self.light_turn(&mut cache, pool_m3);
 
         // 3. Metabolism in rock and sand, block by block in parallel; inside the rock only on
         // every `INSIDE_EVERY`th step.
@@ -1682,17 +1783,8 @@ impl World {
             }
         }
 
-        // 5a. Every patch's network, every step.
-        let sensed = self.sense(&cache, pool_m3);
-        // 5b. The corals' bodies, once a minute.
-        let mut shapes_changed = match &sensed {
-            Some(sensed) if self.step % COR_EVERY == 2 => self.coral_step(sensed),
-            _ => false,
-        };
-        // 5c. Stony corals' tips, once an hour.
-        if self.step % GROW_EVERY == 2 {
-            shapes_changed |= self.grow_corals();
-        }
+        // 5a to 5c. The corals.
+        let shapes_changed = self.corals_turn(&cache, pool_m3, None);
 
         // 6. Settling, release and the slow creep of films.
         attach_detach_with(&mut self.reg, &attach_pool, &cache.attach_slot, &cache.surface, &cache.vol, &self.params);
@@ -2252,8 +2344,8 @@ mod tests {
         }
         let cache = w.cache.take().unwrap();
         let pool_m3 = cache.vol.pool_m3;
-        let sensed = w.sense(&cache, pool_m3);
-        let changed = sensed.is_some_and(|s| w.coral_step(&s));
+        let sensed = w.sense(&cache, pool_m3, None);
+        let changed = sensed.is_some_and(|s| w.coral_step(&s, None));
         if !changed {
             w.cache = Some(cache);
         }
@@ -2469,6 +2561,152 @@ mod tests {
     }
 
     #[test]
+    fn held_water_is_booked() {
+        let mut w = crate::testutil::coral_world(2);
+        let start = w.inventory();
+        let mut water = w.held_water();
+        let pool_m3 = w.volumes().pool_m3;
+        assert!((water.conc[Field::Ca as usize] - w.pool[Field::Ca as usize] / pool_m3).abs() < 1e-15);
+        let drifting: f64 = w.reg.strains.iter().map(|s| s.pool_c).sum();
+        assert!(water.drift_c > 0.0 && (water.drift_c - drifting / pool_m3).abs() < 1e-15);
+        assert_eq!(water.temp_c, w.temp_c);
+        let (ca, imported, exported) = (w.pool[Field::Ca as usize], w.ledger.imported.ca, w.ledger.exported.ca);
+        water.conc[Field::Ca as usize] *= 2.0;
+        let (dic, out_c) = (w.pool[Field::Dic as usize], w.ledger.exported.c);
+        water.conc[Field::Dic as usize] *= 0.5;
+        water.temp_c = 27.0;
+        w.hold_water(&water);
+        assert!((w.pool[Field::Ca as usize] - 2.0 * ca).abs() < 1e-12 * ca);
+        assert!((w.ledger.imported.ca - imported - ca).abs() < 1e-12 * ca, "the calcium added is imported");
+        assert_eq!(w.ledger.exported.ca, exported);
+        assert!((w.ledger.exported.c - out_c - 0.5 * dic).abs() < 1e-12 * dic, "the carbon taken away is exported");
+        assert_eq!(w.temp_c, 27.0);
+        assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
+        // the drifting microbes are not changed
+        assert_eq!(w.reg.strains.iter().map(|s| s.pool_c).sum::<f64>(), drifting);
+        // holding the same water again changes nothing
+        let bytes = w.to_bytes();
+        w.hold_water(&water);
+        assert!(w.to_bytes() == bytes);
+    }
+
+    /// A tank in which nothing but the corals changes the open water before the corals' turn
+    /// of a step: no microbes, no device that doses, skims, feeds, changes water, heats or
+    /// cools, no evaporation.
+    fn quiet_coral_world() -> World {
+        let mut w = crate::testutil::coral_world(2);
+        w.reg.strains.clear();
+        w.equip.skimmer.on = false;
+        w.equip.doser.alk_target = 0.0;
+        w.equip.doser.ca_target = 0.0;
+        w.equip.feeder.times_s.clear();
+        w.equip.changer.fraction = 0.0;
+        w.equip.heater.target_c = 0.0;
+        w.params.physics.room_temp = w.temp_c;
+        w.params.physics.evap_per_day = 0.0;
+        w.shift_clock(12 * 3600);
+        w
+    }
+
+    #[test]
+    fn corals_alone_step_like_corals_in_the_tank() {
+        let mut tank = quiet_coral_world();
+        // step 2: a light step is behind (step 0), and the corals' body and growth run
+        tank.step();
+        tank.step();
+        assert_eq!(tank.step % COR_EVERY, 2);
+        let mut alone = tank.clone();
+        let water = alone.held_water();
+        tank.step();
+        alone.step_corals_only(&water);
+        assert_eq!(alone.step, tank.step);
+        assert_eq!(alone.corals.colonies.len(), 3);
+        for (a, b) in alone.corals.colonies.iter().zip(&tank.corals.colonies) {
+            assert_eq!(a.cells, b.cells, "colony {}", a.id);
+            assert_eq!((a.reserve_c, a.skeleton_mol), (b.reserve_c, b.skeleton_mol), "colony {}", a.id);
+        }
+        assert_ne!(alone.corals.colonies[0].reserve_c, quiet_coral_world().corals.colonies[0].reserve_c);
+        // and across a light step and four more coral steps, the water put back each time
+        for _ in 0..24 {
+            alone.step_corals_only(&water);
+        }
+        let pool_m3 = alone.volumes().pool_m3;
+        assert!(alone.corals.colonies.iter().all(|c| c.alive));
+        assert!((alone.pool[Field::Dic as usize] / pool_m3 - water.conc[Field::Dic as usize]).abs() < 1e-3);
+    }
+
+    #[test]
+    fn corals_alone_conserve() {
+        let mut w = crate::testutil::coral_world(2);
+        w.shift_clock(12 * 3600);
+        let start = w.inventory();
+        let water = w.held_water();
+        let strains = w.reg.clone();
+        let (pore, flow) = (w.pore.clone(), w.flow.clone());
+        let (reserve, imported_n) = (w.corals.colonies[0].reserve_c, w.ledger.imported.n);
+        for _ in 0..200 {
+            w.step_corals_only(&water);
+        }
+        assert_eq!(w.step, 200);
+        assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
+        assert_ne!(w.corals.colonies[0].reserve_c, reserve, "the corals lived");
+        assert!(w.reg == strains, "no microbe ate, grew or was eaten");
+        assert!(w.pore == pore && w.flow == flow, "nothing was transported");
+        assert!(w.ledger.imported.n > imported_n, "the drifting cells they caught were imported");
+        w.check_shape().unwrap();
+        w.check_finite().unwrap();
+        // a side world goes through a file as any world does
+        let back = World::from_bytes(&w.to_bytes()).unwrap();
+        assert!(back.to_bytes() == w.to_bytes());
+    }
+
+    #[test]
+    fn corals_alone_repeat_on_any_thread_count() {
+        let run = |threads: usize| {
+            rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap().install(|| {
+                let mut w = crate::testutil::coral_world(5);
+                w.shift_clock(12 * 3600);
+                let water = w.held_water();
+                for _ in 0..30 {
+                    w.step_corals_only(&water);
+                }
+                w.to_bytes()
+            })
+        };
+        let one = run(1);
+        assert!(run(3) == one);
+        assert!(run(4) == one);
+    }
+
+    /// Not a test: what a tank day of one frag stepped alone costs, once, on demand.
+    #[test]
+    #[ignore]
+    fn long_cost_of_a_corals_only_day() {
+        for species in [0usize, 1] {
+            let mut w = new_world(2);
+            let (x, y) = crate::testutil::frag_site(&w, species, Layer::Rock, 0, 0);
+            w.add_frag(species, 0, Layer::Rock, x, y).unwrap();
+            let water = w.held_water();
+            let start = w.inventory();
+            let clock = std::time::Instant::now();
+            for _ in 0..STEPS_PER_DAY {
+                w.step_corals_only(&water);
+            }
+            let c = &w.corals.colonies[0];
+            println!(
+                "{}: a tank day stepped alone took {:.2} s; alive {}, {} cells, tissue {:.3e}, reserve {:.3e} mol C; drift {:.1e}",
+                w.corals.species[species].name,
+                clock.elapsed().as_secs_f64(),
+                c.alive,
+                c.cells.len(),
+                c.tissue_c(),
+                c.reserve_c,
+                w.drift_since(start)
+            );
+        }
+    }
+
+    #[test]
     fn corals_are_repeatable_on_any_thread_count() {
         let run = |threads: usize, reload: bool| {
             rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap().install(|| {
@@ -2608,7 +2846,7 @@ mod tests {
         let mut copy = w.clone();
         let cache = copy.build_cache();
         let pool_m3 = cache.vol.pool_m3;
-        let sensed = copy.sense(&cache, pool_m3).unwrap();
+        let sensed = copy.sense(&cache, pool_m3, None).unwrap();
         let food =
             w.pool[Field::PomC as usize] / pool_m3 + w.reg.strains.iter().map(|s| s.pool_c).sum::<f64>() / pool_m3;
         let foreign = w.corals.foreign();
@@ -3379,7 +3617,7 @@ mod tests {
                     let t = k * 600 + 300;
                     let top = w.equip.lamp.output(&w.equip.schedule.levels(t));
                     w.relight(&top);
-                    let water = w.coral_water(pool_m3);
+                    let water = w.coral_water(pool_m3, None);
                     let envs = w.patch_envs(0, &w.face_light(0), &water);
                     let out = budget(&colony, &sp, &envs, &exprs, &Share::all(), 600.0, &w.params);
                     fixed += out.fixed_c;
