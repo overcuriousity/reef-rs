@@ -528,3 +528,77 @@ They are not simulation parameters; changes to them are listed here all the same
     full strength only around full moon, none around new moon. Over a month the night's
     photon dose is about 1.4 times the old one (11 h × ½ against 4 h), still about a
     thousandth of the day's.
+- 2026-12-05: stage 2 Task 10: coral parameters frozen. Written before any coral was simulated.
+  No value below was read from a paper that was opened: each is an assumption, an author's
+  call, a figure from the sprite brief or the owner's decision, as marked. The full source
+  text of every value is in its file. Lengths in cells are fine cells of 3 mm.
+  - `[coral]` in `params/default.toml` (for every coral):
+    `max_patches` 20000 patches (author's call); `uptake_share` 0.25 share of an open-water field per coral step (assumption); `touch_fade_s` 300.0 s (assumption); `light_memory_h` 24.0 h (assumption); `disturb_loss` 0.02 share of the tissue of a fully extended patch (assumption).
+  - `[body]`, the same in both species files except `area_factor` (Pocillopora 3.0, xenia 1.5):
+    - `host_c_m2` 1.5 mol C per m2 tissue: assumption
+    - `sym_c_m2` 0.1 mol C per m2 tissue: assumption (recalled, not opened)
+    - `sym_c_m2_max` 0.25 mol C per m2 tissue: assumption
+    - `area_factor` 3.0 m2 tissue per m2 of face: assumption
+    - `depth_min_m` 0.03 m: author's call
+    - `ext_floor` 0.3 share: assumption
+    - `extend_s` 600.0 s: assumption
+    - `retract_s` 20.0 s: assumption
+    - `ext_cost` 2e-07 mol C per m2 per s at full extension: assumption
+    - `pmax` 2.5 mol C per mol symbiont C per day: assumption (form after code that was read; value not adopted)
+    - `o2_excess_max` 0.5 mol O2 per m3 above the water: assumption (recalled, not opened)
+    - `maint_sym` 0.1 per day: assumption (form after code that was read; value not adopted)
+    - `sym_growth_max` 0.3 per day: assumption (form after code that was read; value not adopted)
+    - `k_tan` 0.001 mol per m3: assumption (form after code that was read; value not adopted)
+    - `k_no3` 0.002 mol per m3: assumption (form after code that was read; value not adopted)
+    - `k_po4` 0.0001 mol per m3: assumption
+    - `ros_k` 1.0 -: assumption (form after code that was read; value not adopted)
+    - `repair` 0.5 per day: assumption (form after code that was read; value not adopted)
+    - `bleach_at` 0.5 stress, 0 to 1: assumption (form after code that was read; value not adopted)
+    - `bleach_rate` 0.2 per day: assumption (form after code that was read; value not adopted)
+    - `temp_max` 30.0 degrees C: assumption (recalled, not opened)
+    - `heat_k` 0.3 per K per day: assumption
+    - `expel_max` 0.1 per day: assumption
+    - `maint_host` 0.08 per day at 25 degrees C: assumption (recalled, not opened)
+    - `clearance` 1e-05 m3 water per m2 tissue per s: assumption (recalled, not opened)
+    - `assim` 0.7 share: assumption
+    - `feed_cost` 1e-07 mol C per m2 per s: assumption
+    - `mucus_max` 0.4 share of fixed carbon: assumption (recalled, not opened)
+    - `reserve_start` 0.2 mol C per mol tissue C: assumption
+    - `reserve_keep` 0.3 mol C per mol tissue C: assumption
+    - `cost_tissue_kj` 100.0 kJ per mol C built: assumption
+    - `starve_rate` 0.02 per day: assumption
+    - `dead_below` 0.05 share: assumption
+    - `reach_cells` 3.0 fine cells of 3 mm: assumption
+  - `[stony]` of `species/pocillopora_damicornis/species.toml`:
+    - `calc_k` 0.024 mol CaCO3 per m2 tissue per day at omega - 1 = 1, saturating light: assumption (recalled, not opened)
+    - `calc_n` 1.0 -: owner's decision
+    - `calc_dark` 0.33 share of the rate in saturating light: assumption (recalled, not opened)
+    - `calc_light_half` 100.0 umol photons per m2 per s: assumption
+    - `cost_calc_kj` 50.0 kJ per mol CaCO3: assumption
+    - `skel_density` 2000000.0 g per m3: assumption (recalled, not opened)
+    - `skel_fill` 0.5 share of a cell's volume: author's call
+    - `branch_radius_cells` 2.0 fine cells of 3 mm: sprite brief
+    - `fork_every_cells` 8.0 fine cells of 3 mm: assumption
+    - `fork_half_angle_deg` 35.0 degrees: assumption
+    - `phototropism_deg` 10.0 degrees per cell: assumption (recalled, not opened)
+  - `[soft]` of `species/pulsing_xenia/species.toml`:
+    - `c_per_m3` 2000.0 mol C per m3 of stalk: assumption
+    - `stalk_width_cells` 3.0 fine cells of 3 mm: sprite brief
+    - `stalk_max_cells` 20.0 fine cells of 3 mm: assumption
+    - `polyps_max` 12.0 polyps per stalk: assumption
+    - `polyp_area_m2` 0.0002 m2: assumption
+    - `grow_margin` 0.2 share: assumption
+    - `shrink_at` 0.7 share: assumption
+    - `spread_cells` 8.0 fine cells of 3 mm: assumption
+    - `pulse_gain` 4.0 - (the boundary layer is divided by 1 + gain): assumption (recalled, not opened)
+    - `pulse_cost` 5e-07 mol C per m2 crown per s: assumption
+  - Pigments (absorbs at, width; emits at, width; yield; peak absorption 20 m2 per mol host C each), all assumptions:
+    - Pocillopora pink: absorbs 560 nm, 30 nm; does not glow
+    - Pocillopora pink: absorbs 560 nm, 25 nm; emits 590 nm, 25 nm, yield 0.1
+    - Pocillopora green: absorbs 490 nm, 25 nm; emits 515 nm, 20 nm, yield 0.5
+    - Xenia cream: no pigment and no glow simulated (no source found).
+  - The world file (format 4, still open) gains the corals (species, colonies, the fine cells
+    they stand in, per layer) as its last field, and the parameters gain `[coral]`. A tank
+    from format 2 or 3 gets the two built-in species, no colony and the default `[coral]`.
+  - What this does to results: nothing. No coral exists yet, and the two pinned step tests
+    keep their constants on the saved bytes without the corals' part.

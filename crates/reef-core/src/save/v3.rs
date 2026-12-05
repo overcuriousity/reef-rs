@@ -8,6 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::config::{BACK_SHARE, FINE, FINE_M, FRONT_SHARE, HEIGHT_CELLS, HEIGHT_FINE, ROCK_SHARE, WorldConfig};
+use crate::coral::Corals;
 use crate::dynamics::{Event, refresh_active};
 use crate::equipment::{Doser, Feeder, Heater, Skimmer, WaterChanger, default_moonlight};
 use crate::fields::{Field, N_DISSOLVED, N_FIELDS, PoreFields, Volumes, full_pool_m3};
@@ -19,9 +20,50 @@ use crate::light::{
     FineOf, Lamp, LightField, Moonlight, N_BANDS, Schedule, TankClock, compute_light, default_schedule, row_profile,
 };
 use crate::net::BLOCK;
-use crate::params::Params;
+use crate::params::{EquipmentParams, LightParams, LiveRock, Microbe, Organic, Physics, Start};
 use crate::strain::Registry;
 use crate::world::LIGHT_EVERY;
+
+/// The parameters as format 3 stored them: without the corals'.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Params {
+    pub physics: Physics,
+    pub organic: Organic,
+    pub microbe: Microbe,
+    pub live_rock: LiveRock,
+    pub start: Start,
+    pub light: LightParams,
+    pub equipment: EquipmentParams,
+}
+
+impl Params {
+    /// The current parameters: these values, and the defaults for the corals'.
+    pub(crate) fn upgrade(self) -> crate::params::Params {
+        crate::params::Params {
+            physics: self.physics,
+            organic: self.organic,
+            microbe: self.microbe,
+            live_rock: self.live_rock,
+            start: self.start,
+            light: self.light,
+            equipment: self.equipment,
+            coral: crate::params::Params::default_params().coral,
+        }
+    }
+
+    /// Current parameters as format 3 stored them, dropping the corals'.
+    pub(crate) fn from_current(p: &crate::params::Params) -> Params {
+        Params {
+            physics: p.physics.clone(),
+            organic: p.organic.clone(),
+            microbe: p.microbe.clone(),
+            live_rock: p.live_rock.clone(),
+            start: p.start.clone(),
+            light: p.light.clone(),
+            equipment: p.equipment.clone(),
+        }
+    }
+}
 
 /// The tank lengths format 3 allowed, in cells of 3 mm.
 const MIN_LENGTH: usize = 150;
@@ -284,7 +326,7 @@ impl World {
         }
         // the front bed comes in as new sand: its pore water is the tank's own water, with the
         // phosphate and silicate new sand starts with; no films
-        let params = self.params;
+        let params = self.params.upgrade();
         let front_vol = Volumes::of_front(&cfg, &front, &params);
         let conc = pool.map(|a| a / (pool_after * self.volume_factor));
         let mut bed = Elements::default();
@@ -364,6 +406,7 @@ impl World {
                 old.w
             ));
         }
+        let corals = Corals::new(&cfg);
         let world = crate::world::World {
             cfg,
             step: self.step,
@@ -386,6 +429,7 @@ impl World {
             best_amount: self.best_amount,
             best_slot,
             events: self.events,
+            corals,
             cache: None,
         };
         Ok((world, notes))
@@ -444,7 +488,7 @@ impl World {
             ledger: w.ledger,
             light: LightField { cell: (0..fine_w * HEIGHT_FINE).map(|i| w.light.cell[i]).collect() },
             light_profile: w.light_profile.clone(),
-            params: w.params.clone(),
+            params: Params::from_current(&w.params),
             growth_c: w.growth_c.clone(),
             best_amount: w.best_amount.clone(),
             // (format 3 had no front bed: a best growth there is not carried)
@@ -487,7 +531,7 @@ impl World {
             equip: self.equip.clone(),
             ledger: self.ledger,
             light: self.light.clone(),
-            params: (&self.params).into(),
+            params: (&self.params.clone().upgrade()).into(),
             growth_c: self.growth_c.clone(),
             best_amount: self.best_amount.clone(),
             // a best growth in an inside was, in format 2, in its rock cell's one slot

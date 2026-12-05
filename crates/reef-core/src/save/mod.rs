@@ -584,6 +584,24 @@ mod tests {
     /// The front layer's bed is new sand in the tank's own water: it comes in through the
     /// ledger, and the open water keeps its concentrations in the room the bed leaves it.
     #[test]
+    fn an_upgraded_tank_has_no_colony_and_two_species() {
+        let w = lived_in(4);
+        let old = v3::World::split_from(&w);
+        let (back, _, _) = upgraded_v3(&old, "upgrade-v3-corals").unwrap();
+        assert!(back.corals.colonies.is_empty());
+        assert_eq!(back.corals, crate::coral::Corals::new(&back.cfg));
+        assert_eq!(back.corals.species.len(), 2);
+        assert_eq!(back.params.coral, crate::params::Params::default_params().coral);
+        // everything else of the parameters is the old tank's
+        assert_eq!(back.params, old.params.clone().upgrade());
+        back.check_shape().unwrap();
+        // and through format 2 as well
+        let (back, _, _) = loaded(2, &postcard::to_allocvec(&as_v2(&w)).unwrap(), "upgrade-v2-corals").unwrap();
+        assert!(back.corals.colonies.is_empty());
+        assert_eq!(back.corals.species.len(), 2);
+    }
+
+    #[test]
     fn the_default_schedule_is_replaced_on_upgrade() {
         let w = lived_in(4);
         let old = v3::World::split_from(&w);

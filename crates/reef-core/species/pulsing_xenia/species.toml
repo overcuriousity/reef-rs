@@ -1,0 +1,63 @@
+# Pulsing xenia: a soft coral of stalks whose polyps open and close in rhythm.
+#
+# Every number is { value, unit, source }. `source` is a citation with the date it was read, or
+# the word "assumption"; a paper that was recalled but not opened makes its value an assumption.
+# Frozen on 2026-12-05 before any simulation outcome was seen (docs/params-changelog.md,
+# "stage 2: coral parameters frozen"). Every later change is recorded there.
+
+name = "pulsing_xenia"
+latin = "Xenia sp."
+origin = "Red Sea and Indo-Pacific reefs; common in aquarium culture"
+plan = "SoftStalked"
+
+[body]
+host_c_m2 = { value = 1.5, unit = "mol C per m2 tissue", source = "assumption (order of coral tissue biomass, a few mg dry weight per cm2)" }
+sym_c_m2 = { value = 0.10, unit = "mol C per m2 tissue", source = "assumption (about 1e6 cells per cm2 at about 100 pg C; recalled order, no source named, not opened 2026-12-05)" }
+sym_c_m2_max = { value = 0.25, unit = "mol C per m2 tissue", source = "assumption" }
+area_factor = { value = 1.5, unit = "m2 tissue per m2 of face", source = "assumption (the surface of branches or polyps within a cell's face)" }
+depth_min_m = { value = 0.03, unit = "m", source = "author's call (a frag)" }
+ext_floor = { value = 0.3, unit = "share", source = "assumption (a withdrawn polyp still photosynthesises)" }
+extend_s = { value = 600.0, unit = "s", source = "assumption (aquarium observation)" }
+retract_s = { value = 20.0, unit = "s", source = "assumption (aquarium observation)" }
+ext_cost = { value = 2.0e-7, unit = "mol C per m2 per s at full extension", source = "assumption" }
+pmax = { value = 2.5, unit = "mol C per mol symbiont C per day", source = "assumption; form loosely after Cunning et al. 2017 (J. Theor. Biol. 431:49), whose code coRal was read 2026-12-05 and differs (its jCPm is 2.8; not adopted)" }
+o2_excess_max = { value = 0.5, unit = "mol O2 per m3 above the water", source = "assumption (tissue reaches about 2 to 3 times saturation in light; recalled, no source named, not opened 2026-12-05)" }
+maint_sym = { value = 0.10, unit = "per day", source = "assumption; form loosely after Cunning et al. 2017 (J. Theor. Biol. 431:49), whose code coRal was read 2026-12-05 and differs (its symbiont turnover jST0 is 0.03 per day with 90% recycled; not adopted)" }
+sym_growth_max = { value = 0.3, unit = "per day", source = "assumption; form loosely after Cunning et al. 2017 (J. Theor. Biol. 431:49), whose code coRal was read 2026-12-05 and differs (its jSGm is 0.25 per day; not adopted)" }
+k_tan = { value = 1.0e-3, unit = "mol per m3", source = "assumption (order of measured coral uptake half-saturations; coRal's one DIN half-saturation, 1.5e-3 mol/m3, read 2026-12-05, is of the same order)" }
+k_no3 = { value = 2.0e-3, unit = "mol per m3", source = "assumption (order of measured coral uptake half-saturations; coRal's one DIN half-saturation, 1.5e-3 mol/m3, read 2026-12-05, is of the same order)" }
+k_po4 = { value = 1.0e-4, unit = "mol per m3", source = "assumption (order of measured coral uptake half-saturations)" }
+ros_k = { value = 1.0, unit = "-", source = "assumption; form loosely after Cunning et al. 2017 (J. Theor. Biol. 431:49), whose code coRal was read 2026-12-05 and differs (its ROS form has no repair rate and no threshold)" }
+repair = { value = 0.5, unit = "per day", source = "assumption; form loosely after Cunning et al. 2017 (J. Theor. Biol. 431:49), whose code coRal was read 2026-12-05 and differs (its ROS form has no repair rate and no threshold)" }
+bleach_at = { value = 0.5, unit = "stress, 0 to 1", source = "assumption; form loosely after Cunning et al. 2017 (J. Theor. Biol. 431:49), whose code coRal was read 2026-12-05 and differs (its ROS form has no repair rate and no threshold)" }
+bleach_rate = { value = 0.2, unit = "per day", source = "assumption; form loosely after Cunning et al. 2017 (J. Theor. Biol. 431:49), whose code coRal was read 2026-12-05 and differs (its ROS form has no repair rate and no threshold)" }
+temp_max = { value = 30.0, unit = "degrees C", source = "assumption (bleaching above about 30 degrees C; recalled, no source named, not opened 2026-12-05)" }
+heat_k = { value = 0.3, unit = "per K per day", source = "assumption (coRal has no temperature term)" }
+expel_max = { value = 0.1, unit = "per day", source = "assumption" }
+maint_host = { value = 0.08, unit = "per day at 25 degrees C", source = "assumption (coral respiration of the order of a tenth of tissue carbon per day; recalled from Muscatine et al. 1984, not opened 2026-12-05)" }
+clearance = { value = 1.0e-5, unit = "m3 water per m2 tissue per s", source = "assumption (recalled from Houlbreque and Ferrier-Pages 2009 for the order, not opened 2026-12-05)" }
+assim = { value = 0.7, unit = "share", source = "assumption" }
+feed_cost = { value = 1.0e-7, unit = "mol C per m2 per s", source = "assumption" }
+mucus_max = { value = 0.4, unit = "share of fixed carbon", source = "assumption (recalled from Crossland et al. 1980: up to about 40% of fixed carbon as mucus; not opened 2026-12-05)" }
+reserve_start = { value = 0.2, unit = "mol C per mol tissue C", source = "assumption" }
+reserve_keep = { value = 0.3, unit = "mol C per mol tissue C", source = "assumption" }
+cost_tissue_kj = { value = 100.0, unit = "kJ per mol C built", source = "assumption (the order of the microbes' growth cost)" }
+starve_rate = { value = 0.02, unit = "per day", source = "assumption" }
+dead_below = { value = 0.05, unit = "share", source = "assumption" }
+reach_cells = { value = 3.0, unit = "fine cells of 3 mm", source = "assumption (sweeper reach about 1 cm)" }
+
+[soft]
+c_per_m3 = { value = 2000.0, unit = "mol C per m3 of stalk", source = "assumption (soft tissue about 5% organic carbon by wet mass)" }
+stalk_width_cells = { value = 3.0, unit = "fine cells of 3 mm", source = "sprite brief (6-pixel stalk tile)" }
+stalk_max_cells = { value = 20.0, unit = "fine cells of 3 mm", source = "assumption (stalks up to about 6 cm)" }
+polyps_max = { value = 12.0, unit = "polyps per stalk", source = "assumption" }
+polyp_area_m2 = { value = 2.0e-4, unit = "m2", source = "assumption" }
+grow_margin = { value = 0.2, unit = "share", source = "assumption" }
+shrink_at = { value = 0.7, unit = "share", source = "assumption" }
+spread_cells = { value = 8.0, unit = "fine cells of 3 mm", source = "assumption" }
+pulse_gain = { value = 4.0, unit = "- (the boundary layer is divided by 1 + gain)", source = "assumption (recalled from Kremien et al. 2013, not opened 2026-12-05: pulsing raised photosynthesis by about an order of magnitude in still water; the gain here is deliberately smaller)" }
+pulse_cost = { value = 5.0e-7, unit = "mol C per m2 crown per s", source = "assumption" }
+
+# No source for xenia pigments was found 2026-12-05, so no pigment and no glow is simulated.
+[[form]]
+name = "cream"

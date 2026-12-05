@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{
     BACK_SHARE, CELL_M, ConfigError, DT_S, FINE, FRONT_SHARE, HEIGHT_CELLS, HEIGHT_FINE, Layer, ROCK_SHARE, WorldConfig,
 };
+use crate::coral::Corals;
 use crate::dynamics::{Event, attach_detach_with, enforce_limits, mutate, refresh_active, spread, surface_slots};
 use crate::equipment::{
     Command, CommandError, Equipment, Feeder, WaterChanger, feed, run_devices, validate, water_change,
@@ -100,6 +101,9 @@ pub struct World {
     pub(crate) best_amount: Vec<f64>,
     pub(crate) best_slot: Vec<Option<usize>>,
     pub(crate) events: Vec<Event>,
+    /// The corals: species, colonies, and where they stand in each layer's water. The last
+    /// saved field.
+    pub corals: Corals,
     /// Values derived from the state above; rebuilt whenever missing.
     #[serde(skip)]
     pub(crate) cache: Option<Box<Cache>>,
@@ -301,6 +305,7 @@ impl World {
         let light_front = compute_light(&FineOf(&front), &top, &conc, &params);
         let light_profile = row_profile(HEIGHT_FINE, &top, &conc, &params);
         let n = reg.strains.len();
+        let corals = Corals::new(&cfg);
         Ok(World {
             temp_c: params.equipment.temp_target,
             cfg,
@@ -323,6 +328,7 @@ impl World {
             best_amount: vec![0.0; n],
             best_slot: vec![None; n],
             events: Vec::new(),
+            corals,
             cache: None,
         })
     }
@@ -386,7 +392,7 @@ impl World {
             equip: old.equip,
             ledger: old.ledger,
             light: old.light,
-            params,
+            params: crate::save::v3::Params::from_current(&params),
             growth_c: old.growth_c,
             best_amount: old.best_amount,
             best_slot,
@@ -484,6 +490,7 @@ impl World {
         }
         let biomass: f64 = self.reg.strains.iter().map(|s| s.total_c()).sum();
         e.add(biomass_elements().scaled(biomass));
+        e.add(self.corals.elements());
         e.add(self.ledger.exported);
         e.add(self.ledger.imported.scaled(-1.0));
         e.o += self.ledger.water_o;
@@ -501,6 +508,7 @@ impl World {
         }
         let biomass: f64 = self.reg.strains.iter().map(|s| s.total_c()).sum();
         gross.add(biomass_elements().scaled(biomass));
+        gross.add(self.corals.elements());
         gross.add(self.ledger.exported);
         gross.add(self.ledger.imported);
         gross.o += self.ledger.water_o.abs();
@@ -573,6 +581,8 @@ impl World {
         if let Some(v) = growth.copied().find(|v| !v.is_finite()) {
             return Err(format!("growth since the last mutation is {v}"));
         }
+        // the corals' amounts, states and network weights
+        self.corals.check([&self.grid, &self.front])?;
         Ok(())
     }
 
@@ -593,6 +603,7 @@ impl World {
         if self.front != front_bed(g) {
             return Err("the front layer is not the sand bed the slice's sand gives".into());
         }
+        self.corals.check([g, &self.front])?;
         let cells = g.w * g.h;
         let n = self.n_slots();
         let blocks = n.div_ceil(BLOCK);
@@ -1221,7 +1232,7 @@ mod tests {
         for _ in 0..400 {
             w.step();
         }
-        let bytes = w.to_bytes();
+        let bytes = bytes_without_corals(&w);
         assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (942_273, 493_909_097));
     }
 
@@ -1260,7 +1271,7 @@ mod tests {
             w.step();
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
-        let bytes = w.to_bytes();
+        let bytes = bytes_without_corals(&w);
         assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (942_297, 727_801_073));
     }
 
@@ -1629,6 +1640,68 @@ mod tests {
     /// The small world of `seed`, new (a clone of the one made for this test run).
     fn new_world(seed: u64) -> World {
         crate::testutil::small_world(seed)
+    }
+
+    /// The saved bytes of a world that holds no colony, without what stage 2 Task 10 added to
+    /// the file: the corals (the last saved field) and the corals' parameters (the last of the
+    /// parameters). The pinned step tests hash these bytes, so their constants show that a
+    /// tank without corals steps exactly as it did before corals existed.
+    fn bytes_without_corals(w: &World) -> Vec<u8> {
+        assert!(w.corals.colonies.is_empty(), "the pinned tests run without corals");
+        let mut bytes = w.to_bytes();
+        let corals = postcard::to_allocvec(&w.corals).unwrap();
+        assert!(bytes.ends_with(&corals), "the corals are the last saved field");
+        bytes.truncate(bytes.len() - corals.len());
+        let params = postcard::to_allocvec(&w.params.coral).unwrap();
+        let at: Vec<usize> = (0..=bytes.len() - params.len()).filter(|i| bytes[*i..].starts_with(&params)).collect();
+        assert_eq!(at.len(), 1, "the corals' parameters are found once");
+        bytes.drain(at[0]..at[0] + params.len());
+        bytes
+    }
+
+    #[test]
+    fn a_new_world_has_both_species_and_no_colony() {
+        let w = new_world(2);
+        let names: Vec<&str> = w.corals.species.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["pocillopora_damicornis", "pulsing_xenia"]);
+        assert!(w.corals.colonies.is_empty());
+        assert_eq!(w.corals.next_id, 1);
+        assert!(!w.corals.flow_stale);
+        for (occ, grid) in w.corals.occ.iter().zip([&w.grid, &w.front]) {
+            assert_eq!((occ.w, occ.h), (grid.w * FINE, HEIGHT_FINE));
+            assert!(occ.is_empty());
+        }
+        assert_eq!(w.corals.elements(), Elements::default());
+        assert_eq!(w.params.coral.max_patches, 20_000);
+        w.check_shape().unwrap();
+        w.check_finite().unwrap();
+        // the corals come back from a file as they went in
+        let back = World::from_bytes(&w.to_bytes()).unwrap();
+        assert_eq!(back.corals, w.corals);
+    }
+
+    #[test]
+    fn a_colony_counts_in_the_inventory_and_is_checked() {
+        use crate::coral::testutil::{bare_colony, cell};
+        let mut w = new_world(2);
+        let before = w.inventory();
+        let i = (0..w.grid.w * w.grid.h).find(|i| w.grid.kind(i % w.grid.w, i / w.grid.w) == CellKind::Water).unwrap();
+        let (x, y) = (i % w.grid.w * FINE, i / w.grid.w * FINE);
+        let mut colony = bare_colony(&mut w.corals, crate::config::Layer::Rock);
+        colony.cells.push(cell(x, y, 0.5, 0.25));
+        colony.skeleton_mol = 2.0;
+        w.corals.colonies.push(colony);
+        // not marked in the layer yet: the shape check names it
+        assert!(w.check_shape().unwrap_err().contains("is marked 0 in its layer"));
+        w.corals.occ[0].set(&w.grid, x, y, crate::coral::CORAL);
+        w.check_shape().unwrap();
+        w.check_finite().unwrap();
+        let after = w.inventory();
+        assert!((after.c - before.c - 2.75).abs() < 1e-9);
+        assert!((after.ca - before.ca - 2.0).abs() < 1e-9);
+        assert!(w.drift_since(before) > 0.0, "matter from nowhere shows as drift");
+        w.corals.colonies[0].cells[0].sym_c = f64::NAN;
+        assert!(w.check_finite().unwrap_err().contains("not a quantity"));
     }
 
     #[test]

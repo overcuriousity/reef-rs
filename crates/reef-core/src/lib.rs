@@ -6,6 +6,7 @@
 
 pub mod carbonate;
 pub mod config;
+pub mod coral;
 pub mod dynamics;
 pub mod equipment;
 pub mod fields;

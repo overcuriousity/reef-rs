@@ -169,6 +169,7 @@ impl Params {
             start: self.start,
             light: self.light,
             equipment: self.equipment,
+            coral: d.coral,
         }
     }
 }

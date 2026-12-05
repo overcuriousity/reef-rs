@@ -1,0 +1,93 @@
+# Pocillopora damicornis, the cauliflower coral: a branching stony coral.
+#
+# Every number is { value, unit, source }. `source` is a citation with the date it was read, or
+# the word "assumption"; a paper that was recalled but not opened makes its value an assumption.
+# Frozen on 2026-12-05 before any simulation outcome was seen (docs/params-changelog.md,
+# "stage 2: coral parameters frozen"). Every later change is recorded there.
+
+name = "pocillopora_damicornis"
+latin = "Pocillopora damicornis"
+origin = "Indo-Pacific reefs; common in aquarium culture"
+plan = "StonyBranching"
+
+[body]
+host_c_m2 = { value = 1.5, unit = "mol C per m2 tissue", source = "assumption (order of coral tissue biomass, a few mg dry weight per cm2)" }
+sym_c_m2 = { value = 0.10, unit = "mol C per m2 tissue", source = "assumption (about 1e6 cells per cm2 at about 100 pg C; recalled order, no source named, not opened 2026-12-05)" }
+sym_c_m2_max = { value = 0.25, unit = "mol C per m2 tissue", source = "assumption" }
+area_factor = { value = 3.0, unit = "m2 tissue per m2 of face", source = "assumption (the surface of branches or polyps within a cell's face)" }
+depth_min_m = { value = 0.03, unit = "m", source = "author's call (a frag)" }
+ext_floor = { value = 0.3, unit = "share", source = "assumption (a withdrawn polyp still photosynthesises)" }
+extend_s = { value = 600.0, unit = "s", source = "assumption (aquarium observation)" }
+retract_s = { value = 20.0, unit = "s", source = "assumption (aquarium observation)" }
+ext_cost = { value = 2.0e-7, unit = "mol C per m2 per s at full extension", source = "assumption" }
+pmax = { value = 2.5, unit = "mol C per mol symbiont C per day", source = "assumption; form loosely after Cunning et al. 2017 (J. Theor. Biol. 431:49), whose code coRal was read 2026-12-05 and differs (its jCPm is 2.8; not adopted)" }
+o2_excess_max = { value = 0.5, unit = "mol O2 per m3 above the water", source = "assumption (tissue reaches about 2 to 3 times saturation in light; recalled, no source named, not opened 2026-12-05)" }
+maint_sym = { value = 0.10, unit = "per day", source = "assumption; form loosely after Cunning et al. 2017 (J. Theor. Biol. 431:49), whose code coRal was read 2026-12-05 and differs (its symbiont turnover jST0 is 0.03 per day with 90% recycled; not adopted)" }
+sym_growth_max = { value = 0.3, unit = "per day", source = "assumption; form loosely after Cunning et al. 2017 (J. Theor. Biol. 431:49), whose code coRal was read 2026-12-05 and differs (its jSGm is 0.25 per day; not adopted)" }
+k_tan = { value = 1.0e-3, unit = "mol per m3", source = "assumption (order of measured coral uptake half-saturations; coRal's one DIN half-saturation, 1.5e-3 mol/m3, read 2026-12-05, is of the same order)" }
+k_no3 = { value = 2.0e-3, unit = "mol per m3", source = "assumption (order of measured coral uptake half-saturations; coRal's one DIN half-saturation, 1.5e-3 mol/m3, read 2026-12-05, is of the same order)" }
+k_po4 = { value = 1.0e-4, unit = "mol per m3", source = "assumption (order of measured coral uptake half-saturations)" }
+ros_k = { value = 1.0, unit = "-", source = "assumption; form loosely after Cunning et al. 2017 (J. Theor. Biol. 431:49), whose code coRal was read 2026-12-05 and differs (its ROS form has no repair rate and no threshold)" }
+repair = { value = 0.5, unit = "per day", source = "assumption; form loosely after Cunning et al. 2017 (J. Theor. Biol. 431:49), whose code coRal was read 2026-12-05 and differs (its ROS form has no repair rate and no threshold)" }
+bleach_at = { value = 0.5, unit = "stress, 0 to 1", source = "assumption; form loosely after Cunning et al. 2017 (J. Theor. Biol. 431:49), whose code coRal was read 2026-12-05 and differs (its ROS form has no repair rate and no threshold)" }
+bleach_rate = { value = 0.2, unit = "per day", source = "assumption; form loosely after Cunning et al. 2017 (J. Theor. Biol. 431:49), whose code coRal was read 2026-12-05 and differs (its ROS form has no repair rate and no threshold)" }
+temp_max = { value = 30.0, unit = "degrees C", source = "assumption (bleaching above about 30 degrees C; recalled, no source named, not opened 2026-12-05)" }
+heat_k = { value = 0.3, unit = "per K per day", source = "assumption (coRal has no temperature term)" }
+expel_max = { value = 0.1, unit = "per day", source = "assumption" }
+maint_host = { value = 0.08, unit = "per day at 25 degrees C", source = "assumption (coral respiration of the order of a tenth of tissue carbon per day; recalled from Muscatine et al. 1984, not opened 2026-12-05)" }
+clearance = { value = 1.0e-5, unit = "m3 water per m2 tissue per s", source = "assumption (recalled from Houlbreque and Ferrier-Pages 2009 for the order, not opened 2026-12-05)" }
+assim = { value = 0.7, unit = "share", source = "assumption" }
+feed_cost = { value = 1.0e-7, unit = "mol C per m2 per s", source = "assumption" }
+mucus_max = { value = 0.4, unit = "share of fixed carbon", source = "assumption (recalled from Crossland et al. 1980: up to about 40% of fixed carbon as mucus; not opened 2026-12-05)" }
+reserve_start = { value = 0.2, unit = "mol C per mol tissue C", source = "assumption" }
+reserve_keep = { value = 0.3, unit = "mol C per mol tissue C", source = "assumption" }
+cost_tissue_kj = { value = 100.0, unit = "kJ per mol C built", source = "assumption (the order of the microbes' growth cost)" }
+starve_rate = { value = 0.02, unit = "per day", source = "assumption" }
+dead_below = { value = 0.05, unit = "share", source = "assumption" }
+reach_cells = { value = 3.0, unit = "fine cells of 3 mm", source = "assumption (sweeper reach about 1 cm)" }
+
+[stony]
+calc_k = { value = 0.024, unit = "mol CaCO3 per m2 tissue per day at omega - 1 = 1, saturating light", source = "assumption (recalled from Langdon and Atkinson 2005, not opened 2026-12-05: G about 8 (omega - 1) mmol per m2 per h for a community, per planar area; divided by area_factor and a day's light)" }
+calc_n = { value = 1.0, unit = "-", source = "decided by the owner 2026-12-05: a first-order law. Assumption (recalled from Langdon and Atkinson 2005, not opened 2026-12-05)" }
+calc_dark = { value = 0.33, unit = "share of the rate in saturating light", source = "assumption (recalled from Gattuso et al. 1999, not opened 2026-12-05: light calcification about 3 times dark)" }
+calc_light_half = { value = 100.0, unit = "umol photons per m2 per s", source = "assumption" }
+cost_calc_kj = { value = 50.0, unit = "kJ per mol CaCO3", source = "assumption (about 1 ATP per 2 Ca by the Ca-ATPase would be about 25; with overhead)" }
+skel_density = { value = 2.0e6, unit = "g per m3", source = "assumption (bulk density of Pocillopora skeleton about 1.8 to 2.2 g/cm3; recalled, no source named)" }
+skel_fill = { value = 0.5, unit = "share of a cell's volume", source = "author's call (a branch is round, the cell is square, and the bush is open in depth)" }
+branch_radius_cells = { value = 2.0, unit = "fine cells of 3 mm", source = "sprite brief (tip 8 art pixels) and the species (branches about 1 cm)" }
+fork_every_cells = { value = 8.0, unit = "fine cells of 3 mm", source = "assumption (aquarium observation)" }
+fork_half_angle_deg = { value = 35.0, unit = "degrees", source = "assumption" }
+phototropism_deg = { value = 10.0, unit = "degrees per cell", source = "assumption; recalled from Kaandorp et al. 2005, not opened 2026-12-05, for the idea of light-led accretion" }
+
+[[form]]
+name = "pink"
+
+# pocilloporin, a chromoprotein: it absorbs and does not glow
+[[form.pigment]]
+absorb_nm = { value = 560.0, unit = "nm", source = "assumption (recalled from Dove et al. 2001, not opened 2026-12-05)" }
+absorb_width_nm = { value = 30.0, unit = "nm", source = "assumption (recalled from Dove et al. 2001, not opened 2026-12-05)" }
+emit_nm = { value = 560.0, unit = "nm", source = "assumption (recalled from Dove et al. 2001, not opened 2026-12-05)" }
+emit_width_nm = { value = 30.0, unit = "nm", source = "assumption (recalled from Dove et al. 2001, not opened 2026-12-05)" }
+quantum_yield = { value = 0.0, unit = "photons given back per photon taken", source = "a chromoprotein does not glow (assumption, as above)" }
+peak_m2_per_mol_c = { value = 20.0, unit = "m2 per mol host C", source = "assumption: a strongly coloured coral absorbs about a quarter of the light in its pigment's band" }
+
+# a red fluorescent protein
+[[form.pigment]]
+absorb_nm = { value = 560.0, unit = "nm", source = "assumption (the artist's glow layer shows one; no source for such a protein in P. damicornis was found 2026-12-05, so it may be dropped)" }
+absorb_width_nm = { value = 25.0, unit = "nm", source = "assumption (the artist's glow layer shows one; no source for such a protein in P. damicornis was found 2026-12-05, so it may be dropped)" }
+emit_nm = { value = 590.0, unit = "nm", source = "assumption (the artist's glow layer shows one; no source for such a protein in P. damicornis was found 2026-12-05, so it may be dropped)" }
+emit_width_nm = { value = 25.0, unit = "nm", source = "assumption (the artist's glow layer shows one; no source for such a protein in P. damicornis was found 2026-12-05, so it may be dropped)" }
+quantum_yield = { value = 0.1, unit = "photons given back per photon taken", source = "assumption" }
+peak_m2_per_mol_c = { value = 20.0, unit = "m2 per mol host C", source = "assumption: a strongly coloured coral absorbs about a quarter of the light in its pigment's band" }
+
+[[form]]
+name = "green"
+
+# a green fluorescent protein
+[[form.pigment]]
+absorb_nm = { value = 490.0, unit = "nm", source = "assumption (recalled from Alieva et al. 2008, not opened 2026-12-05: cyan and green proteins of this class)" }
+absorb_width_nm = { value = 25.0, unit = "nm", source = "assumption (recalled from Alieva et al. 2008, not opened 2026-12-05: cyan and green proteins of this class)" }
+emit_nm = { value = 515.0, unit = "nm", source = "assumption (recalled from Alieva et al. 2008, not opened 2026-12-05: cyan and green proteins of this class)" }
+emit_width_nm = { value = 20.0, unit = "nm", source = "assumption (recalled from Alieva et al. 2008, not opened 2026-12-05: cyan and green proteins of this class)" }
+quantum_yield = { value = 0.5, unit = "photons given back per photon taken", source = "assumption" }
+peak_m2_per_mol_c = { value = 20.0, unit = "m2 per mol host C", source = "assumption: a strongly coloured coral absorbs about a quarter of the light in its pigment's band" }
