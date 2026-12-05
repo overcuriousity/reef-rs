@@ -1026,3 +1026,20 @@ Frozen in Task 1's commit, before any outcome under them was seen. World files a
   therefore also replaces the lamp by the default one of the new parameters, if the tank's lamp is still
   the default one of its own parameters; caps, schedule and moonlight stay. A lamp that is not the
   default one is kept, with a note. `reef migrate --keep-params` keeps both.
+
+## 2026-12-05: Stage 2 Plan B2, Task 2: the lamp's light thins with the distance from it
+
+No parameter value changed; `equipment.lamp_height_m` (0.21 m, frozen in Task 1) is now read by a rule
+(`light::row_profile`):
+
+- The unshadowed light of the fine row whose lower edge lies `d` m under the surface is
+  `top · through^rows · H / (H + d)`, with `H = lamp_height_m`. Before, the lamp's light was parallel
+  and only the water took its share (2 % over 51 cm). In water that takes nothing, a lamp 0.21 m above
+  the water leaves 0.21 / 0.708 = 30 % at 0.498 m: the 500 at the surface become about 150 at 50 cm,
+  as the fixture's map says.
+- The form is an assumption: the thinning of a strip of light over a long tank (one over the
+  distance), not of a point (one over its square). With several fixtures side by side the fall is
+  gentler than this.
+- The moonlight is the lamp's own blue channels at a low level and reaches the water through the same
+  rule, so it thins by the same factor.
+- Everything lit from the row profile follows: shadowed water, rock surfaces, the front layer, corals.

@@ -2017,6 +2017,7 @@ mod tests {
     /// Re-pinned in stage 2 Task 7: fine light; shadowed water is lit from the front; the light fields are no longer saved.
     /// Re-pinned in stage 2 Task 8: the evening's moonlight follows the moon (and the world holds the moonlight's settings).
     /// Re-pinned in stage 2 Plan B2 Task 1: the parameters hold the lamp's height (8 bytes more) and the default lamp gives 500 at the surface.
+    /// Re-pinned in stage 2 Plan B2 Task 2: the lamp's light, the night's moonlight included, thins with the distance from the lamp.
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -2024,7 +2025,7 @@ mod tests {
             w.step();
         }
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (942_281, 1_818_403_174));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (942_281, 3_523_409_953));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -2052,6 +2053,7 @@ mod tests {
     /// Re-pinned in stage 2 Task 7: fine light; shadowed water is lit from the front; the light fields are no longer saved.
     /// Re-pinned in stage 2 Task 8: the evening's moonlight follows the moon (and the world holds the moonlight's settings).
     /// Re-pinned in stage 2 Plan B2 Task 1: the parameters hold the lamp's height (8 bytes more) and the default lamp gives 500 at the surface.
+    /// Re-pinned in stage 2 Plan B2 Task 2: the lamp's light, the night's moonlight included, thins with the distance from the lamp.
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -2064,7 +2066,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (942_306, 1_254_470_857));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (942_305, 1_455_497_912));
     }
 
     /// The small world by day, fed, after 30 steps: made once per test run, handed out as clones.
