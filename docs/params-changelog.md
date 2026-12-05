@@ -41,3 +41,341 @@ includes all maximum rates of the abilities, the cost of carrying and running an
   (1.0) is unchanged. Reason: the rule that uses it multiplies by surface area over pool
   volume, so the number is a settling velocity; the first label was wrong. No simulation
   outcome had been seen.
+- 2026-12-03: `physics.return_flow` added (0.01 m/s) and `physics.mean_flow` (0.10 m/s)
+  now means the mean speed of the roll a wavemaker drives, no longer the mean of the
+  pump-to-drain current. Reason: with only a pump and a drain the water stood still at
+  more than half of the rock and sand surface, oxygen could not reach the films, and the
+  60-day cycle gate failed (docs/gates-stage1.md).
+- 2026-12-03: `microbe.cost_no2` (300 kJ per mol N) and `microbe.k_no2_assim`
+  (1e-3 mol/m3) added: any strain can build biomass from nitrite. Reason: nitrite
+  oxidisers could only build from ammonia or nitrate. Ammonia is held near zero by the
+  ammonia oxidisers and nitrate does not exist until nitrite oxidisers make it, so they
+  could not grow and the cycle gate failed.
+- 2026-12-03: `[live_rock]` added (`depth` 3 cells, `c` per seed strain). The tank starts
+  with films already in the rock. Reason: owner's decision; seeds of 1e-6 mol C per m3
+  drifting in the water needed weeks to reach a working population, and nitrite oxidisers
+  died out before nitrite appeared.
+- 2026-12-03: seed strains run their abilities at 0.9 instead of 0.5 (a constant in
+  `strain.rs`, not a parameter). Reason: at 0.5 they paid full upkeep for half the
+  turnover and ammonia oxidisers grew at under 0.4 per day.
+- 2026-12-03: `microbe.graze_refuge` added (50 mol prey C per m3 pore water; 10 was tried and was too little): in rock and
+  sand, grazers reach only the prey above this density. Reason: on live rock grazers grew
+  tenfold in three days and ate about 70% of all films, nitrifiers included.
+- 2026-12-03: `microbe.kin.nit_ox.k0`: value unchanged (0.01 mol/m3), source changed from
+  "assumption" to a measured value it is close to (8.7 uM, marine Nitrospinae).
+- 2026-12-03: run-in as a reef keeper does it (owner's decision). `[start]` added
+  (`water_po4`, `water_no3`, `rock_po4`, `sand_po4`); `equipment.change_every_days` (7)
+  and `equipment.change_fraction` (0.10) added for an automatic water change; the feeder
+  starts without meal times. Reason: the earlier test scenario fed an empty tank a full
+  ration with no water changes, which no real tank is put through.
+- 2026-12-03: `microbe.graze_crowding` added (0.1 m3 per mol C per day). Reason: nothing
+  eats grazers in stage 1; without a brake they outgrow their prey.
+- 2026-12-03: silicate (owner's decision). `microbe.k_si`, `microbe.si_per_c`,
+  `microbe.shell_saving`, `organic.k_opal`, `start.water_si`, `start.rock_si`,
+  `start.sand_si` added; `live_rock.c` has an eighth entry for green algae. Reason: the
+  diatom bloom of a new tank is fed by silicate and ends with it; without silicate the
+  model had no reason for a bloom that comes and goes.
+- 2026-12-03: `live_rock.dead_c` added (20 mol C per m3 pore water). Reason: real live
+  rock brings dead material; its breakdown gives the first rise of ammonia and nitrite.
+- 2026-12-03: rule change, no new parameter: the share of its upkeep a cell cannot pay
+  costs it only `microbe.dormant_maint` of that share. Reason: starved seed strains lost
+  about 30% a day and died out within weeks (grazers, nitrite oxidisers); real cells
+  shut down and last for months.
+- 2026-12-03: rock and sand surfaces (owner's decision). `physics.surface_rock` and
+  `physics.surface_sand` added (3 and 3: exchanging surface per unit of cell face) and
+  `physics.flush_rock` and `physics.flush_sand` (3 and 10: mixing of pore water as a multiple
+  of molecular diffusion). Reason: water reached rock and sand only through flat 3 mm cell
+  faces, which caps ammonia removal at about 2.9 per day in any tank; a run-in tank cleared
+  1 mg/L of ammonia in 36 hours instead of 24 whatever the nitrifier rates. Real rock and
+  sand are rough far below cell size and water moves through them. The values are fitted to
+  the dose test, not taken from a source. The surface exchange now uses the exact approach
+  to the open-water value over a step, so that it cannot overshoot when it is fast.
+- 2026-12-03: `microbe.kin.amm_ox.vmax` 12 to 24 and `microbe.kin.nit_ox.vmax` 30 to 150
+  (both assumptions before and after). Reason: fitted to the dose test on day 20 of a live
+  rock tank, as agreed in docs/handoff-run-in.md. With them, and the surfaces above, the
+  smallest tank shows ammonia 0.7 and nitrite 1.8 umol/L 24 hours after 1 mg/L of ammonia,
+  and nitrite 0.7 after 30 hours. The nitrite factor is large and probably also stands for
+  nitrite being used up inside the film where it is made.
+- 2026-12-03: `live_rock.c` from [0.5, 0.25, 5, 5, 0.5, 0.2, 0.2, 0.2] to
+  [0.1, 0.05, 2, 2, 0.2, 0.1, 0.1, 0.1] and `live_rock.dead_c` from 20 to 100. Reason:
+  shipped rock carries weakened films and more dead material; with the old values the tank
+  showed no rise of ammonia or nitrite at the start and the nitrifiers only shrank.
+- 2026-12-03: `microbe.mortality` from 0.05 to 0.02 per day. Reason: close to the loss
+  measured for starving nitrifiers (1.7% and 2.9% a day; abstract only).
+- 2026-12-03: sand values taken from a measurement (Rasheed, Wild, Franke & Huettel 2004,
+  Estuar. Coast. Shelf Sci. 59:139, reef sand at Heron Island; paper read).
+  `physics.porosity_sand` 0.45 to 0.42 (measured 41.3 to 42.7%); `physics.surface_sand` 3
+  to 3.5 and `physics.flush_sand` 10 to 3.5 (a tracer crossed the bed surface 3 to 4 times
+  faster with water moving over the sand than without). The same paper found oxygen only 1
+  to 2 mm deep in the sand, so a thicker bed adds no nitrification. `physics.surface_rock`
+  and `physics.flush_rock` keep their values; their sources now name Yuen et al. 2009 and
+  Li et al. 2017 (both read), which support the size of the first and suggest the second
+  may be too high. The dose test on day 20 was unchanged by this: ammonia 0.6 and nitrite
+  1.8 umol/L after 24 hours, nitrite 0.7 after 30 hours.
+- 2026-12-04: rule change, no new parameter (owner's decision): a strain with a silica
+  shell weighs the nitrogen and phosphorus its food and prey bring, and the nitrogen it may
+  fix, against the growth it can make with the shell, no longer against the dearer growth it
+  would make without one. Reason: the shell makes building cheaper (`microbe.shell_saving`),
+  so the same energy builds more; the limits from nitrogen and phosphorus were worked out
+  for the smaller, unshelled growth, and the rest of the larger growth was taken from the
+  water, even from ammonia, nitrite, nitrate or phosphate that were not there. Matter was
+  conserved but an amount could go below zero. Only strains that carry the shell and also
+  take organic matter, eat prey, or fix N2 were affected; a shelled fixer could also fix
+  more N2 than its capacity allows. The format of a saved world is unchanged, so
+  `save::VERSION` stays. Tanks saved before this change (among them
+  `worlds/reference-seed7-run-in-day22.reef` and
+  `worlds/reference-seed7-matured-day82.reef`) were run before it. The only shelled strain
+  alive in them was the seed diatom, a pure phototroph (no organic food, no prey, no
+  fixation): its food brings no nitrogen or phosphorus and it fixes none, so its limits
+  never depended on the growth estimate that changed, and both rules give bit-identical
+  results for it. Those tanks are therefore exactly what the new rule would have produced
+  and stay valid as references. A small tank run 400 steps by night and 100 by day is
+  byte-identical before and after.
+  Measured as well (2026-12-04, cloud Xeon): the reference tank run from day 22 to day 27
+  with the corrected rule is byte for byte the file the old rule produced (10,310,972 bytes).
+- 2026-12-04: the rock's surface and inside (owner's decision; plan 5 of stage 1, design
+  numbers from the oxygen diagnosis of the day-82 reference tank). Every rock cell gets a
+  hidden inside slot besides its lit surface. Five parameters added. In the change that adds
+  them only `rock_surface_share` is used (to split the pore water); the rules that use the
+  other four follow:
+  - `physics.rock_sigma` = 150 m2 of outline of the real rock pieces per m3 of rock cell.
+    Yuen et al. 2009 (read) give 1 to 2.4 cm2 of outline per gram of live rock; at an assumed
+    bulk density of 1.4 g/cm3 that is 140 to 340 m2/m3. 150 lies near the low end. With it the
+    inside exchanges with its surface at about 3.4 per day (molecular diffusion through the
+    rock over 1/(2 sigma) = 3.3 mm, Boudreau's tortuosity).
+  - `physics.rock_surface_share` = 0.20 of a rock cell's pore water is its surface slot, the
+    rest its inside. Oxygen reaches only 1 to 2 mm into reef sand (Rasheed et al. 2004, read);
+    at sigma 150 a 1.33 mm skin is 0.20 of the volume. Crowding and the densities strains sense
+    still count the whole cell's pore water for a surface.
+  - `physics.bl_front` = 7.6e-4 m, the boundary layer over the front and back faces of a rock
+    surface: the median boundary layer of the reference tank's in-plane contacts, measured
+    2026-12-04, so a front face is swept like a typical exposed face. An assumption: those
+    boundary layers rest on `physics.bl_delta0`. With 5 mm (`bl_max`) a dense film's own
+    surface would turn anoxic.
+  - `organic.k_trap` = 0.02 per day, particles moving from a rock surface into its inside. An
+    assumption, fitted on paper: about 0.18 of a lit film's particle turnover against
+    hydrolysis, which keeps the inside behind it below 10% oxygen saturation at sigma 150.
+  - `organic.d_mix_sand` = 1.0e-10 m2/s, mixing of particles between sand cells, about 9 mm
+    (3 cells) deep against hydrolysis. Bioturbation coefficients in shallow sediments are
+    1e-11 to 3e-10 m2/s (Boudreau 1994, recalled, not checked); Rusch & Huettel 2000 found
+    particles carried at least 1.5 cm into permeable sand by water flow.
+
+  The saved world's format becomes 3 (`save::VERSION`). A format 2 tank is upgraded on load:
+  dissolved matter of each rock cell is split between surface and inside by their water, and
+  all particles and all biomass go to the inside, so the rock surfaces start clean. `reef
+  migrate` says so in its verdict.
+
+  Format 3 also saves the light's row profile (`World::light_profile`, the unshadowed light of
+  each row that rock surfaces receive from the water in front of and behind them; Task 3 of
+  plan 5), so a world reloaded in daylight continues exactly as an unbroken run. The format
+  number stays 3: format 3 exists only since Task 1 of plan 5, no format-3 tank has been saved
+  or published, and the tasks of plan 5 together define format 3. A format 2 tank gets a
+  profile on upgrade: zero if its saved light is dark, otherwise computed from the lamp at the
+  last step that computed the light and the open water as saved.
+- 2026-12-04: rule change of the step, no new parameter (Task 8 of plan 5, the speed task
+  that plan made conditional on a failing speed gate): the films inside the rock run their
+  metabolism once a minute, in one step of a minute.
+  - What: a constant `INSIDE_EVERY` = 6 (steps) in `world.rs`, beside `LIGHT_EVERY`. On the
+    steps with `step % 6 == 5` every rock inside works out uptake, growth, upkeep and death
+    for 60 s at once; on the other five steps nothing of the films inside changes. Films on
+    rock surfaces, in sand and in the open water run every 10 s as before. Diffusion between
+    an inside and its surface, the trap of particles, the mixing in sand, hydrolysis and
+    everything else run every step as before; films creep every 60 steps and strains mutate
+    every 360, both on steps where the insides run.
+  - The rule that no more than half of anything in a place is taken in one step is applied to
+    the step of a minute as it stands. A dense film that would take more than half of
+    something within a minute is therefore held to that half, where six steps of ten seconds
+    could have taken up to 98%; the surface refills the inside during the minute.
+  - A strain's best place of growth (where its mutant appears) compares growth per ten
+    seconds: an inside's minute counts as a sixth.
+  - Why it is allowed: an inside exchanges matter only with its own surface, at about 3.4 per
+    day (`physics.rock_sigma`), a time of about 7 hours; a minute is far below it. On one
+    inside taken alone, six steps of 10 s and one of 60 s give the same change of each
+    strain's carbon and of the dissolved food within 1%.
+  - Why it was done: the worst-case speed gate (reference tank, 200 strains in every slot,
+    lamp at noon, 2 threads) measured a mean of 1451 ms per step on 2026-12-04 (4-core cloud
+    machine) against the limit of 500 ms; before plan 5 it stood at 428 ms, and plan 5 added
+    0.72 slots per slot.
+  - The format of a saved world is unchanged (`save::VERSION` stays 3): the phase follows
+    from the step counter alone, and a world saved at any step continues byte for byte as an
+    unbroken run. Tanks run before this change were stepped under the old rule; a small tank
+    run 400 steps by night and 100 by day is no longer byte-identical (the pinned checksums
+    were replaced).
+
+- 2026-12-04, accepted consequence of the insides' minute (found in review, by reading and
+  estimate, not measured): where the "at most half of anything per step" rule binds, an
+  oxygen-limited inside under a dense film, oxygen is now halved once a minute after six refills
+  by diffusion instead of every 10 s. The oxygen such an inside holds rises from about 1.6e-4 to
+  about 9e-4 mol/m³ (still under 1% of saturation); the oxygen it uses per day is unchanged
+  (supply-limited). Nitrate breathing there is held back a little more by oxygen (the block
+  falls from about 0.97 to about 0.84, so up to about 13% less than under the 10 s rule). Saves
+  at day boundaries fall right after an insides step, the low point of the minute's sawtooth
+  (about 0.25% of saturation in amplitude). Accepted by the controller before the stage 1
+  runs; the runs recorded in `docs/gates-stage1.md` for plan 5 are all made with it.
+
+## Display
+
+Values in `crates/reef/client/js/palette.js` that turn the simulated light into screen colour.
+They are not simulation parameters; changes to them are listed here all the same.
+
+- 2026-12-04: first values.
+  - `CMF`: CIE 1931 2° colour matching functions, trapezoid means of the 5 nm table over each
+    20 nm band. The table was read in two transcriptions of the CVRL data (colour-science
+    0.4.7 and luxpy, which agree at every 5 nm row from 380 to 700 nm); the CIE's own file
+    could not be fetched. A test recomputes the means from the 65 rows.
+  - `XYZ_TO_SRGB`: the IEC 61966-2-1 matrix, read as given in colour-science 0.4.7 (the
+    standard itself was not opened); a test checks that it maps D65 white to 1, 1, 1.
+  - `REFLECTANCE.rock` (0.25 at 400 nm to 0.45 at 700 nm, linear), `REFLECTANCE.sand` (0.35 to
+    0.60) and `REFLECTANCE.backWall` (0.06): assumptions from the implementation plan. Measured
+    reef substrate spectra (Hochberg, Atkinson & Andréfouët 2003) were found but could not be
+    opened; to be replaced by measured values.
+  - `EXPOSURE` = 1.0 (a white surface under the full lamp at the water surface has the
+    luminance of screen white) and `GRAIN` = 0.12: display choices from the plan.
+- 2026-12-04: `EXPOSURE` keeps its value (1.0) but changes meaning: it is now the largest
+  linear sRGB channel of a white surface under the full lamp, no longer its luminance Y.
+  Reason: the reef lamp is mostly blue; with Y = 1 its light on white was 7.9 times full
+  scale in blue, so everything near the surface was divided down to almost one colour
+  (white, sand and rock gave 100,55,255 / 112,70,255 / 113,71,255). Now they give
+  100,55,255 / 71,43,168 / 61,36,145. No simulation outcome is involved.
+- 2026-12-04: the eye's adaptation to the lamp, and the back pane lit like other faces.
+  - New `ADAPTATION` = 0.7 (share, 0 to 1): the degree to which the eye adapts to the full
+    lamp's white, applied as a von Kries gain per cone in Bradford cone space toward D65 and
+    fixed to the full lamp (dawn, dusk and moonlight still shift colour). Assumption, for an
+    observer adapted to a strongly coloured lamp: CIECAM02's degree of adaptation for an
+    average surround lies around 0.8 to 0.9, set lower because adaptation to nearly
+    monochromatic blue light is incomplete. `EXPOSURE` keeps its rule, now computed after the
+    adaptation.
+  - New `BRADFORD`: the Bradford cone matrix (Lam 1985, as used in CIECAM97s and the ICC
+    specification). New `D65_WHITE`: the D65 white point (IEC 61966-2-1). New
+    `ADAPTATION_GAIN_CAP` = 8: the largest gain one cone may get, a guard for lamps of one
+    narrow channel (a display choice).
+  - Under the full reef lamp, white, rock, sand and the back pane were 100,55,255 /
+    61,36,145 / 71,43,168 / 21,8,69 and are now 155,139,255 / 93,91,144 / 108,105,167 /
+    38,33,69. The back pane is now also drawn at the light's `scatter` share (0.30), which
+    gives 18,15,36 for open water under the full lamp (8,2,36 without adaptation).
+  - No simulation outcome is involved.
+- 2026-12-04: exposed for the sand, a stronger blue cast, the bed's fill smoothed. Set
+  against the owner's photograph of a real reef tank under blue-heavy lamps (strong blue cast,
+  pale blue-white sand the brightest thing, back nearly black); the picture was too neutral
+  and too dim.
+  - `ADAPTATION` 0.7 → 0.5 (share). Source: display choice, set against a photograph of a
+    real tank under blue-heavy lamps, which keeps a strong blue cast.
+  - `EXPOSURE` 1.0 → 2.2 (dimensionless): still the largest linear channel of a perfect white
+    under the full lamp, after the adaptation, but now chosen so that lit sand at the bed's
+    surface in the open under the full lamp at noon is at 0.85 of full scale in its largest
+    channel. That sand's light in the reference tank (seed 7) is 254 in the blue bands down
+    to 196 at 690 nm; at exposure 1 and D 0.5 its largest channel (blue) is 0.3887, and
+    0.85 / 0.3887 = 2.19, rounded to 2.2. Source: display choice: exposed for lit sand, the
+    brightest surface in the tank; a perfect white under the full lamp would clip (it is
+    divided down keeping its hue). Fixed: no exposure follows the light, so night is black.
+  - New `BED_FILL_HALF_WIDTH` = 8 (cells), for the bed's fill. Source: display choice:
+    softens the column-by-column fill. The fill is the only light in the view that the
+    simulation did not compute; it is for the picture only (the lens and the inspector read
+    the light picture, not pixels). The rule (`scene.js`): a sand cell whose 16 light bytes
+    are all 0 (the simulation lights no sand without water beside or above it) is drawn with
+    a filled-in light. Each column has a source for its dark sand: going up from the cell
+    through dark sand, the first cell that is lit (any kind) or not sand; if that cell is lit
+    it is the source, d cells above, and if it is dark rock or water the column has no
+    source. The cell's light is the mean, over the columns within 8 either side (those inside
+    the tank), of each column's source light times exp(−d / scatter_reach), d that column's
+    distance from its source; a column with no source counts as dark in the mean. Lit sand,
+    rock and water are never filled in.
+  - Under the full lamp (every band 255, the reference tank's lamp), computed by the
+    converter: rock, sand and the back pane (reflectance 0.06 then, at the scatter share
+    0.30) were 115,102,206 / 132,117,238 / 24,17,56; a perfect white is clipped to
+    131,107,255 (its hue, divided down to full scale).
+  - No simulation outcome is involved.
+- 2026-12-04: `REFLECTANCE.backWall` 0.06 → 0.03 in every band (unit: reflectance, 0 to 1).
+  Source: assumption, as before (a black back pane; no measured value). Reason: with the
+  exposure set for the sand the back showed as dark navy (23,17,56, measured on the noon
+  screenshot of the reference tank at mid-depth, where the water's light is a little below
+  the full lamp; the converter gives 24,17,56 under the full lamp), where a real tank's back
+  is nearly black. The back pane as the view now shows it under the full lamp, with the
+  scatter share 0.30, adaptation 0.5 and exposure 2.2, is 14,10,38 (computed by the
+  converter, and independently in `the_reef_lamp_at_half_adaptation_gives_these_colours`).
+  Without the scatter share, adaptation and the new exposure (the plain reflectance, exposure
+  1, no adaptation) it is 12,4,48. No simulation outcome is involved.
+- 2026-12-04: the cabinet and the lamp around the tank (the view now fills any screen).
+  - New `CABINET_FRONT` = 12, 12, 13 (sRGB bytes R, G, B, 0 to 255): the flat front of the
+    cabinet drawn below the tank where the screen is higher than the tank at its whole-number
+    scale. Source: display choice. With the room's black it is the only colour on the page
+    that the simulation's light does not give.
+  - The lamp drawn above the tank has no constant of its own: each channel's segment is what
+    the tank's own converter (same adaptation and exposure) gives a perfect white
+    (reflectance 1) under that channel's light alone at its current level, the channel's
+    light being its flux per band (`max_umol × spectrum`, from `/api/equipment`) over
+    `band_full_umol`. It is black when the channel is off.
+  - No simulation outcome is involved.
+- 2026-12-04: colours the screen cannot show take white, not darkness (`colour.js`, step 7).
+  - Before: a colour with a linear sRGB channel below 0 was moved toward the grey of its own
+    luminance Y until its lowest channel was 0. That scales the colour with Y, so deep blue
+    and violet light, whose Y is near 0 (and after the eye's adaptation can be below 0), came
+    out nearly or wholly black: under the reef lamp, the violet and the royal blue channel
+    alone on white were both 0,0,0.
+  - Now: white is added until the lowest channel is 0 (r, g, b each minus the lowest of
+    them); then, as before, a colour above full scale is divided by its largest channel, and
+    the transfer curve. Source: John Walker, "Colour Rendering of Spectra" (fourmilab.ch),
+    `constrain_rgb`: "add white to the colour to bring it into gamut". The hue stays, some
+    saturation is given up, the luminance rises a little.
+  - Colours inside the gamut do not change: rock, sand, the back pane and a perfect white
+    under the full reef lamp are as before (the test
+    `the_reef_lamp_at_half_adaptation_gives_these_colours` still holds unchanged).
+    The lamp's channels alone on white, at full level, adaptation 0.5, exposure 2.2: violet
+    0,0,0 → 96,0,130; royal blue 0,0,0 → 150,0,255; blue 0,66,112 → 0,107,177; white
+    144,193,167 (in gamut, unchanged).
+  - No simulation outcome is involved.
+- 2026-12-04: two display constants in `crates/reef/client/js/fit.js`.
+  - New `LAMP_BAR_ART_PX` = 6 (art pixels): the most the lamp's bar above the tank is high;
+    it lies directly on the tank and the rest of the height above stays room black (it took
+    the whole height above before). Source: display choice.
+  - New `MIN_DRIFT_ART_PX` = 16 (art pixels): a view with less than this to pan over stands
+    in the middle and does not drift (it can still be dragged). Source: display choice: at
+    3440 × 1440 the tank is cut by 4 art pixels and the drift turned round every second.
+- 2026-12-04: the view's other display constants, written down (no value changed).
+  - `DRIFT_ART_PX_PER_S` = 4 (art pixels per second, `fit.js`): how fast the view drifts
+    along a tank longer than the screen. Source: the implementation plan, a display choice.
+  - `DRAG_PAUSE_S` = 20 (seconds, `fit.js`): how long the drift stands still after the tank
+    was dragged, counted from letting go. Source: the implementation plan, a display choice.
+  - `LONGEST_TICK_S` = 1 (seconds, `view.js`): the longest time one animation frame counts
+    for, so a tab that was hidden does not jump along the tank. Source: display choice.
+  - `LAMP_RETRY_S` = 5 and `LAMP_RETRY_LONGEST_S` = 60 (seconds, `scene.js`): the wait
+    before the lamp's channels are asked for again after a failure, doubling from the first
+    to the second value. Source: display choice (the server allows a client 4 questions a
+    second).
+- 2026-12-04: bare rock gets a texture. New `ROCK_TEXTURE` = 0.25 (largest relative change of
+  the rock's reflectance from a variation coherent over several art pixels: two value noises
+  about 6 and 20 art pixels wide, seeded by the tank's seed like the grain), `ROCK_PIT` = 0.35
+  (the further drop of reflectance in pits) and `ROCK_PIT_BELOW` = 0.35 (the pits are where the
+  coarse noise, 0 to 1, is below it: about a quarter of the rock's area, so lit rock is on
+  average 9% darker than before). Reason: bare carbonate rock is not a homogeneous surface;
+  the simulation holds one rock material and the rock looked flat. Display only: the factors
+  scale reflectance (dark at night, films still tint it); sand keeps its grain only. No
+  simulation outcome is involved.
+- 2026-12-04: the back pane seen through caves; the sand bed lit like a front face. Two
+  observations of the owner's on the picture, both about what one sees through the front
+  glass of a real tank: "pitch black holes in the rock look odd; in a real tank you would see
+  the back of the tank", and "it makes no sense that the sand below the rocks is darker; it
+  would be in front of the rock".
+  - New in `scene.js`: `rowLight[y]`, the unshadowed light of row y, per band the largest
+    value any water cell of the row has in the light picture (a directly lit cell carries the
+    unshadowed beam). A row with no lit water (inside the bed, or fully shadowed) takes the
+    value of the row above, with no further fall-off.
+  - The back pane. Before: a water cell showed the back pane under that cell's own light
+    times `scatter`, so water the rock shadows (caves, under overhangs) was black. Now: every
+    water cell of row y shows `REFLECTANCE.backWall × scatter × rowLight[y]`. The pane is
+    behind everything and is lit by its own share of the lamp, not through the rock of this
+    slice; a cave shows the same dim back as open water at that depth.
+  - The sand bed. Before: the bed's fill (a dark sand cell took the mean, over the columns
+    within `BED_FILL_HALF_WIDTH` = 8 either side, of each column's source light times
+    exp(−d / scatter_reach)), which left the bed darker under rocks and caves and fading
+    downward. Now: a sand cell's light is, per band, the larger of its own light in the light
+    picture and the front share `scatter × rowLight[y]`, the per-band maximum the simulation
+    takes for rock faces. Sand the light picture leaves dark is lit evenly along the bed;
+    lit sand at the bed's surface is never dimmed. `BED_FILL_HALF_WIDTH` and the fall-off
+    with `scatter_reach` are removed from the view.
+  - Rock is drawn from the light picture as before; grain, rock texture, adaptation and
+    exposure are unchanged; night is black (`rowLight` is 0).
+  - Picture only: the simulation gives deep sand no light, and its light in caves is
+    unchanged (films do not grow by what is drawn; the lens and the inspector read the light
+    picture). The simulation's light in caves is a stage 2 item. No simulation outcome is
+    involved.

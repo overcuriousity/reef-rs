@@ -1,0 +1,43 @@
+# Stage 1 experiments, as run on 2026-12-04 (UTC).
+# Machine: cloud container, 4 cores Intel Xeon, 15 GiB; shared with other builds, so run times are not measurements.
+# Tools: reef at commit e1ae445 (experiment subcommands). Simulation for the two noon runs: commit 1a53899 (shell fix).
+
+$ reef experiment strata worlds/reference-seed7-run-in-day22.reef --out experiments/stage1/strata-day22.json
+# exit 0, 0 s
+$ reef experiment strata worlds/reference-seed7-matured-day82.reef --out experiments/stage1/strata-day82.json
+# exit 0, 0 s
+$ taskset -c 0,1 reef run worlds/reference-seed7-run-in-day22.reef --days 0.68065 --threads 2 --log <tmp>/log-noon-22 --out <tmp>/day22-noon.reef
+# exit 0, 585 s
+$ reef experiment strata <tmp>/day22-noon.reef --out experiments/stage1/strata-day22-noon.json
+# exit 0, 0 s
+$ taskset -c 0,1 reef run worlds/reference-seed7-matured-day82.reef --days 0.68065 --threads 2 --log <tmp>/log-noon-82 --out <tmp>/day82-noon.reef
+# exit 0, 822 s
+$ reef experiment strata <tmp>/day82-noon.reef --out experiments/stage1/strata-day82-noon.json
+# exit 0, 0 s
+$ reef experiment swing worlds/reference-seed7-log --from-day 15 --to-day 21 --world worlds/reference-seed7-run-in-day22.reef --out experiments/stage1/swing-day15-21.json
+# exit 0, 0 s
+$ reef experiment swing <maturing logs>/log <maturing logs>/log-42 <maturing logs>/log-47 <maturing logs>/log-52 <maturing logs>/log-57 <maturing logs>/log-62 <maturing logs>/log-67 <maturing logs>/log-72 <maturing logs>/log-77 <maturing logs>/log-82 --from-day 75 --to-day 81 --world worlds/reference-seed7-matured-day82.reef --out experiments/stage1/swing-day75-81.json
+# exit 0, 0 s
+$ reef experiment succession worlds/reference-seed7-log <maturing logs>/log <maturing logs>/log-42 <maturing logs>/log-47 <maturing logs>/log-52 <maturing logs>/log-57 <maturing logs>/log-62 <maturing logs>/log-67 <maturing logs>/log-72 <maturing logs>/log-77 <maturing logs>/log-82 --every-days 7 --out experiments/stage1/succession-day0-82.json
+# exit 0, 1 s
+$ reef info <tmp>/day82-noon.reef
+# exit 0, 0 s
+
+# Plan 5 (rock surface and inside), run on 2026-12-04 and 2026-12-05 (UTC), same machine, several runs at once.
+# reef and gates built at commit 5ef6887. Results in experiments/stage1/plan5/.
+$ reef migrate worlds/reference-seed7-matured-day82.reef --out <tmp>/m82-day0.reef --settle-days 0 --threads 2
+$ reef experiment strata <tmp>/m82-day0.reef --out experiments/stage1/plan5/strata-migrated-day0.json
+$ taskset -c 0,1 reef run <tmp>/m82-day0.reef --days 14 --threads 2 --log <tmp>/log-m82 --out worlds/reference-seed7-migrated-day96.reef
+# 84 to 108 ms per step
+$ reef experiment strata worlds/reference-seed7-migrated-day96.reef --out experiments/stage1/plan5/strata-migrated-day96.json
+$ taskset -c 0,1 reef run worlds/reference-seed7-migrated-day96.reef --days 0.68065 --threads 2 --log <tmp>/log-m82-noon --out <tmp>/m82-day96-noon.reef
+$ reef experiment strata <tmp>/m82-day96-noon.reef --out experiments/stage1/plan5/strata-migrated-day96-noon.json
+$ reef experiment swing <tmp>/log-m82 --from-day 89 --to-day 95 --world worlds/reference-seed7-migrated-day96.reef --out experiments/stage1/plan5/swing-day89-95.json
+$ reef experiment succession <tmp>/log-m82 --every-days 1 --out experiments/stage1/plan5/succession-day82-96.json
+$ reef migrate worlds/reference-seed7-run-in-day22.reef --out <tmp>/m22-check.reef --threads 1
+# settled, exit 0
+# Small tank at both cell sizes (the 6 mm binary from cell6mm.patch; length 150 cells at 3 mm, 75 at 6 mm):
+$ reef new --seed 11 --length-cells 150 --depth-m 0.30 --start-unix 0 --out <tmp>/3mm-day0.reef
+$ reef run <tmp>/3mm-day0.reef --days 22.5 --threads 1 --log <tmp>/3mm-log --out <tmp>/3mm-day22noon.reef
+$ reef experiment strata <tmp>/3mm-day22noon.reef --out experiments/stage1/plan5/small-3mm-strata-day22noon.json
+$ reef experiment swing <tmp>/3mm-log --from-day 15 --to-day 21 --world <tmp>/3mm-day0.reef --out experiments/stage1/plan5/small-3mm-swing-day15-21.json

@@ -12,7 +12,7 @@ use crate::grid::Grid;
 use crate::inventory::{Ledger, biomass_elements, field_elements};
 use crate::light::{Lamp, N_BANDS, Schedule, TankClock, default_schedule};
 use crate::params::Params;
-use crate::pool::evaporate;
+use crate::pool::{evaporate, initial_pool};
 use crate::strain::Registry;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -45,6 +45,15 @@ pub struct Feeder {
     pub grams: f64,
 }
 
+/// Replaces part of the open water with fresh saltwater at regular intervals.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WaterChanger {
+    /// Days between changes; 0 switches it off.
+    pub every_days: f64,
+    /// Share of the open water replaced each time.
+    pub fraction: f64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Equipment {
     pub lamp: Lamp,
@@ -55,6 +64,7 @@ pub struct Equipment {
     pub skimmer: Skimmer,
     pub doser: Doser,
     pub feeder: Feeder,
+    pub changer: WaterChanger,
     pub pumps: Vec<Pump>,
 }
 
@@ -84,23 +94,17 @@ impl Equipment {
                 ca_target: p.equipment.ca_target,
                 max_eq_per_day: 0.5 * pool_m3,
             },
-            feeder: Feeder {
-                times_s: vec![9 * 3600, 17 * 3600],
-                grams: p.equipment.feed_g_per_100l_day * litres / 200.0,
-            },
+            // A tank without animals is not fed: the feeder is sized but has no meal times.
+            feeder: Feeder { times_s: Vec::new(), grams: p.equipment.feed_g_per_100l_day * litres / 200.0 },
+            changer: WaterChanger { every_days: p.equipment.change_every_days, fraction: p.equipment.change_fraction },
             pumps: default_pumps(grid),
         }
     }
 
     /// Photon flux per band at the water surface at a time of day.
     pub fn lamp_output(&self, second_of_day: u32) -> [f64; N_BANDS] {
-        let levels: Vec<f64> = self
-            .schedule
-            .levels(second_of_day)
-            .iter()
-            .zip(&self.lamp_caps)
-            .map(|(level, cap)| level * cap)
-            .collect();
+        let levels: Vec<f64> =
+            self.schedule.levels(second_of_day).iter().zip(&self.lamp_caps).map(|(level, cap)| level * cap).collect();
         self.lamp.output(&levels)
     }
 }
@@ -109,17 +113,43 @@ impl Equipment {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Command {
     /// Drop food in now.
-    Feed { grams: f64 },
-    SetLampLevelCap { channel: usize, cap: f64 },
+    Feed {
+        grams: f64,
+    },
+    SetLampLevelCap {
+        channel: usize,
+        cap: f64,
+    },
     SetSchedule(Schedule),
-    SetAlkTarget { eq_m3: f64 },
-    SetCaTarget { mol_m3: f64 },
-    SetTempTarget { celsius: f64 },
-    SetFeeder { times_s: Vec<u32>, grams: f64 },
-    SetSkimmer { on: bool },
+    SetAlkTarget {
+        eq_m3: f64,
+    },
+    SetCaTarget {
+        mol_m3: f64,
+    },
+    SetTempTarget {
+        celsius: f64,
+    },
+    SetFeeder {
+        times_s: Vec<u32>,
+        grams: f64,
+    },
+    SetSkimmer {
+        on: bool,
+    },
+    /// Automatic water changes: every so many days (0 for none, else at least an hour), this
+    /// share of the water (at most half).
+    SetWaterChanger {
+        every_days: f64,
+        fraction: f64,
+    },
     /// Replace this share of the open water with clean saltwater.
-    WaterChange { fraction: f64 },
-    SetUtcOffset { minutes: i32 },
+    WaterChange {
+        fraction: f64,
+    },
+    SetUtcOffset {
+        minutes: i32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -127,6 +157,7 @@ pub enum CommandError {
     OutOfRange { what: &'static str, min: f64, max: f64 },
     NotFinite { what: &'static str },
     BadSchedule(&'static str),
+    TooOften { what: &'static str },
 }
 
 impl std::fmt::Display for CommandError {
@@ -135,6 +166,7 @@ impl std::fmt::Display for CommandError {
             CommandError::OutOfRange { what, min, max } => write!(f, "{what} must be between {min} and {max}"),
             CommandError::NotFinite { what } => write!(f, "{what} is not a number"),
             CommandError::BadSchedule(why) => write!(f, "schedule rejected: {why}"),
+            CommandError::TooOften { what } => write!(f, "{what} must be 0 (off) or at least one hour (1/24)"),
         }
     }
 }
@@ -148,6 +180,21 @@ fn check(what: &'static str, v: f64, lo: f64, hi: f64, above: bool) -> Result<()
     }
     let low_ok = if above { v > lo } else { v >= lo };
     if low_ok && v <= hi { Ok(()) } else { Err(CommandError::OutOfRange { what, min: lo, max: hi }) }
+}
+
+/// The automatic water changer runs at most once an hour (or not at all, at 0 days) ...
+pub const MIN_CHANGE_EVERY_DAYS: f64 = 1.0 / 24.0;
+/// ... and replaces at most half of the open water each time.
+pub const MAX_CHANGE_FRACTION: f64 = 0.5;
+
+/// The limits on the automatic water changer; also applied to its parameters.
+pub fn check_water_changer(every_days: f64, fraction: f64) -> Result<(), CommandError> {
+    let what = "days between water changes";
+    check(what, every_days, 0.0, 365.0, false)?;
+    if every_days != 0.0 && every_days < MIN_CHANGE_EVERY_DAYS {
+        return Err(CommandError::TooOften { what });
+    }
+    check("automatic water change fraction", fraction, 0.0, MAX_CHANGE_FRACTION, false)
 }
 
 /// Checks a command against the limits of this tank. A rejected command changes nothing.
@@ -197,6 +244,7 @@ pub fn validate(cmd: &Command, cfg: &WorldConfig, n_channels: usize) -> Result<(
             Ok(())
         }
         Command::SetSkimmer { .. } => Ok(()),
+        Command::SetWaterChanger { every_days, fraction } => check_water_changer(*every_days, *fraction),
         Command::WaterChange { fraction } => check("water change fraction", *fraction, 0.0, 1.0, true),
         Command::SetUtcOffset { minutes } => check("UTC offset minutes", *minutes as f64, -720.0, 840.0, false),
     }
@@ -217,7 +265,7 @@ fn export_share(pool: &mut [f64; N_FIELDS], f: Field, share: f64, ledger: &mut L
 
 const ORGANIC_DISSOLVED: [Field; 6] =
     [Field::DomLC, Field::DomLN, Field::DomLP, Field::DomRC, Field::DomRN, Field::DomRP];
-const PARTICULATE: [Field; 3] = [Field::PomC, Field::PomN, Field::PomP];
+const PARTICULATE: [Field; 4] = [Field::PomC, Field::PomN, Field::PomP, Field::Opal];
 
 /// Drops dry food into the open water: four fifths as particles, one fifth dissolving.
 pub fn feed(grams: f64, pool: &mut [f64; N_FIELDS], ledger: &mut Ledger, p: &Params) {
@@ -251,7 +299,8 @@ pub fn water_change(
     }
 }
 
-/// One step of everything that runs by itself: feeder, heater, top-up, skimmer and doser.
+/// One step of everything that runs by itself: feeder, water changer, heater, top-up,
+/// skimmer and doser.
 #[allow(clippy::too_many_arguments)]
 pub fn run_devices(
     step: u64,
@@ -274,6 +323,13 @@ pub fn run_devices(
         if since < DT_S && equip.feeder.grams > 0.0 {
             feed(equip.feeder.grams, pool, ledger, p);
         }
+    }
+
+    // Automatic water change, at the end of every interval.
+    let every = (equip.changer.every_days * DAY_S / DT_S).round() as u64;
+    if every > 0 && step > 0 && step.is_multiple_of(every) && equip.changer.fraction > 0.0 {
+        let fresh = initial_pool(vol, p);
+        water_change(equip.changer.fraction, pool, &fresh, reg, ledger);
     }
 
     // Heat: the tank drifts towards room temperature; the heater works against that.
@@ -331,6 +387,28 @@ mod tests {
     use crate::strain::{Registry, seed_registry};
     use crate::testutil::fixture;
 
+    #[test]
+    fn command_round_trips_through_json() {
+        let all = vec![
+            Command::Feed { grams: 1.0 },
+            Command::SetLampLevelCap { channel: 2, cap: 0.5 },
+            Command::SetSchedule(Schedule { points: vec![(0, vec![0.0, 0.5]), (43200, vec![1.0, 0.25])] }),
+            Command::SetAlkTarget { eq_m3: 2.5 },
+            Command::SetCaTarget { mol_m3: 10.0 },
+            Command::SetTempTarget { celsius: 25.5 },
+            Command::SetFeeder { times_s: vec![3600, 7200], grams: 0.5 },
+            Command::SetSkimmer { on: true },
+            Command::SetWaterChanger { every_days: 7.0, fraction: 0.1 },
+            Command::WaterChange { fraction: 0.2 },
+            Command::SetUtcOffset { minutes: -90 },
+        ];
+        for c in all {
+            let text = serde_json::to_string(&c).unwrap();
+            assert_eq!(serde_json::from_str::<Command>(&text).unwrap(), c);
+        }
+        assert_eq!(serde_json::to_string(&Command::Feed { grams: 1.0 }).unwrap(), r#"{"Feed":{"grams":1.0}}"#);
+    }
+
     struct Rig {
         equip: Equipment,
         pool: [f64; N_FIELDS],
@@ -363,7 +441,18 @@ mod tests {
     }
 
     fn run(r: &mut Rig, step: u64) {
-        run_devices(step, &r.clock, &r.equip, &mut r.pool, &mut r.reg, &mut r.temp_c, &mut r.level, &r.vol, &mut r.ledger, &r.p);
+        run_devices(
+            step,
+            &r.clock,
+            &r.equip,
+            &mut r.pool,
+            &mut r.reg,
+            &mut r.temp_c,
+            &mut r.level,
+            &r.vol,
+            &mut r.ledger,
+            &r.p,
+        );
     }
 
     /// Elements in the pool water plus the strains drifting in it.
@@ -405,6 +494,11 @@ mod tests {
             Command::SetFeeder { times_s: vec![90_000], grams: 1.0 },
             Command::SetFeeder { times_s: vec![0; 13], grams: 1.0 },
             Command::SetFeeder { times_s: vec![3600], grams: 1.0e6 },
+            Command::SetWaterChanger { every_days: 0.0001, fraction: 1.0 },
+            Command::SetWaterChanger { every_days: 0.0001, fraction: 0.1 },
+            Command::SetWaterChanger { every_days: 0.04, fraction: 0.1 },
+            Command::SetWaterChanger { every_days: 7.0, fraction: 0.51 },
+            Command::SetWaterChanger { every_days: -1.0, fraction: 0.1 },
         ] {
             assert!(validate(&bad, &cfg, 4).is_err(), "{bad:?} was accepted");
         }
@@ -417,6 +511,12 @@ mod tests {
             Command::SetUtcOffset { minutes: -300 },
             Command::SetFeeder { times_s: vec![], grams: 0.0 },
             Command::SetSchedule(crate::light::default_schedule()),
+            Command::SetWaterChanger { every_days: 7.0, fraction: 0.1 },
+            Command::SetWaterChanger { every_days: 1.0 / 24.0, fraction: 0.1 },
+            Command::SetWaterChanger { every_days: 3.0, fraction: 0.05 },
+            Command::SetWaterChanger { every_days: 0.0, fraction: 0.3 },
+            Command::SetWaterChanger { every_days: 0.0, fraction: 0.0 },
+            Command::SetWaterChanger { every_days: 365.0, fraction: 0.5 },
         ] {
             assert!(validate(&good, &cfg, 4).is_ok(), "{good:?} was rejected");
         }
@@ -466,7 +566,8 @@ mod tests {
         let fresh = initial_pool(&r.vol, &r.p);
         let drifting = r.reg.strains[0].pool_c;
         water_change(0.5, &mut r.pool, &fresh, &mut r.reg, &mut r.ledger);
-        assert!((r.pool[Field::No3 as usize] - 1.0).abs() < 1e-12);
+        let half = 1.0 + 0.5 * fresh[Field::No3 as usize];
+        assert!((r.pool[Field::No3 as usize] - half).abs() < 1e-12);
         assert!((r.pool[Field::Alk as usize] - fresh[Field::Alk as usize]).abs() < 1e-12, "same water in as out");
         assert!((r.reg.strains[0].pool_c - 0.5 * drifting).abs() < 1e-20, "drifting microbes leave with the water");
         assert!(r.ledger.exported.n > 0.0 && r.ledger.imported.c > 0.0);
@@ -556,10 +657,32 @@ mod tests {
     }
 
     #[test]
+    fn the_water_changer_swaps_a_tenth_every_week() {
+        let mut r = rig();
+        r.equip.skimmer.on = false;
+        assert_eq!(r.equip.changer, WaterChanger { every_days: 7.0, fraction: 0.1 });
+        let fresh_no3 = initial_pool(&r.vol, &r.p)[Field::No3 as usize];
+        r.pool[Field::No3 as usize] = fresh_no3 + 1.0;
+        let extra = |r: &Rig| r.pool[Field::No3 as usize] - fresh_no3;
+        for step in 0..7 * 8640 {
+            run(&mut r, step);
+        }
+        assert!((extra(&r) - 1.0).abs() < 1e-9, "nothing before the week is over");
+        run(&mut r, 7 * 8640);
+        assert!((extra(&r) - 0.9).abs() < 1e-9, "a tenth replaced, got {}", extra(&r));
+        r.equip.changer.every_days = 0.0;
+        for step in 7 * 8640 + 1..=14 * 8640 {
+            run(&mut r, step);
+        }
+        assert!((extra(&r) - 0.9).abs() < 1e-9, "switched off");
+    }
+
+    #[test]
     fn feeder_fires_once_at_each_of_its_times() {
         let mut r = rig();
         r.equip.skimmer.on = false;
-        assert_eq!(r.equip.feeder.times_s, vec![9 * 3600, 17 * 3600]);
+        assert!(r.equip.feeder.times_s.is_empty(), "a tank without animals is not fed");
+        r.equip.feeder.times_s = vec![9 * 3600, 17 * 3600];
         let grams = r.equip.feeder.grams;
         for step in 0..8640 {
             run(&mut r, step);

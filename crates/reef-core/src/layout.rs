@@ -1,7 +1,9 @@
 //! Rock and sand, generated from the world's seed.
 //!
-//! A sand bed covers the bottom. Rock mounds stand on it, shaped by a smooth profile plus
-//! noise, with a few caves carved into each. The top fifth of the tank stays open water.
+//! A sand bed covers the bottom. On it stand a few rock structures, one of them clearly the
+//! tallest. Massive mounds with windows and ledges take turns with structures of leaning
+//! pillars joined by arches; boulders lie at their feet. The outline is roughened with noise. The
+//! top fifth of the tank and a strip along each side glass stay open water.
 
 use std::path::Path;
 
@@ -11,17 +13,19 @@ use crate::rng::{hash64, unit};
 
 /// Rows `0..OPEN_ROWS` are always water.
 const OPEN_ROWS: usize = 36;
+/// Columns this close to a side glass are never rock.
+const SIDE_MARGIN: usize = 8;
 const SAND_MIN: i64 = 10;
 const SAND_MAX: i64 = 16;
 /// Rock should cover about this share of the slice; the generator steers towards it.
 const ROCK_TARGET: f64 = 0.16;
-const ROCK_LOW: f64 = 0.10;
-const ROCK_HIGH: f64 = 0.22;
+const ROCK_LOW: f64 = 0.13;
+const ROCK_HIGH: f64 = 0.19;
 
 // Tags that keep the hashed quantities independent of each other.
 const TAG_NOISE: u64 = 1;
-const TAG_MOUND: u64 = 2;
-const TAG_CAVE: u64 = 3;
+const TAG_PLAN: u64 = 2;
+const TAG_NOISE_2D: u64 = 4;
 
 /// Smooth value noise along one axis.
 fn noise(seed: u64, octave: u64, x: f64) -> f64 {
@@ -32,66 +36,298 @@ fn noise(seed: u64, octave: u64, x: f64) -> f64 {
     a + (b - a) * f * f * (3.0 - 2.0 * f)
 }
 
+/// Smooth value noise over the plane.
+fn noise2(seed: u64, octave: u64, x: f64, y: f64) -> f64 {
+    let (ix, iy) = (x.floor(), y.floor());
+    let (fx, fy) = (x - ix, y - iy);
+    let (fx, fy) = (fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy));
+    let at =
+        |dx: f64, dy: f64| unit(hash64(seed, TAG_NOISE_2D + octave, (ix + dx) as i64 as u64, (iy + dy) as i64 as u64));
+    let (a, b, c, d) = (at(0.0, 0.0), at(1.0, 0.0), at(0.0, 1.0), at(1.0, 1.0));
+    a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy
+}
+
+type Point = (f64, f64);
+
+/// A piece of rock: a curved line with a thickness that changes from one end to the other.
+struct Limb {
+    points: Vec<Point>,
+    r0: f64,
+    r1: f64,
+}
+
+impl Limb {
+    /// A curve from `a` to `b` that bends towards `control`.
+    fn curve(a: Point, control: Point, b: Point, r0: f64, r1: f64) -> Limb {
+        let points = (0..=8)
+            .map(|i| {
+                let t = i as f64 / 8.0;
+                let (u, v, w) = ((1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t), t * t);
+                (u * a.0 + v * control.0 + w * b.0, u * a.1 + v * control.1 + w * b.1)
+            })
+            .collect();
+        Limb { points, r0, r1 }
+    }
+
+    /// The point a share `t` of the way along.
+    fn at(&self, t: f64) -> Point {
+        let f = t.clamp(0.0, 1.0) * (self.points.len() - 1) as f64;
+        let i = (f.floor() as usize).min(self.points.len() - 2);
+        let (a, b, u) = (self.points[i], self.points[i + 1], f - i as f64);
+        (a.0 + (b.0 - a.0) * u, a.1 + (b.1 - a.1) * u)
+    }
+
+    /// The smallest of (distance to the line minus `swell` times the thickness there).
+    /// Negative inside the limb.
+    fn signed(&self, x: f64, y: f64, swell: f64) -> f64 {
+        let n = self.points.len() - 1;
+        let mut best = f64::INFINITY;
+        for i in 0..n {
+            let (a, b) = (self.points[i], self.points[i + 1]);
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            let len2 = dx * dx + dy * dy;
+            let u = if len2 > 0.0 { (((x - a.0) * dx + (y - a.1) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
+            let dist = ((x - a.0 - u * dx).powi(2) + (y - a.1 - u * dy).powi(2)).sqrt();
+            let t = (i as f64 + u) / n as f64;
+            best = best.min(dist - swell * (self.r0 + (self.r1 - self.r0) * t));
+        }
+        best
+    }
+
+    /// Left, top, right and bottom of the limb, widened by `pad`.
+    fn bounds(&self, pad: f64) -> (f64, f64, f64, f64) {
+        let fold =
+            |f: fn(f64, f64) -> f64, pick: fn(&Point) -> f64, start: f64| self.points.iter().map(pick).fold(start, f);
+        (
+            fold(f64::min, |p| p.0, f64::INFINITY) - pad,
+            fold(f64::min, |p| p.1, f64::INFINITY) - pad,
+            fold(f64::max, |p| p.0, f64::NEG_INFINITY) + pad,
+            fold(f64::max, |p| p.1, f64::NEG_INFINITY) + pad,
+        )
+    }
+}
+
+/// An ellipse: centre and half-axes.
+struct Blob {
+    centre: Point,
+    rx: f64,
+    ry: f64,
+}
+
+impl Blob {
+    fn contains(&self, x: f64, y: f64, swell: f64) -> bool {
+        let (dx, dy) = ((x - self.centre.0) / (self.rx * swell), (y - self.centre.1) / (self.ry * swell));
+        dx * dx + dy * dy < 1.0
+    }
+}
+
+/// A massive heap of rock standing on the sand.
 struct Mound {
     centre: f64,
     half_width: f64,
     height: f64,
+    ledges: Vec<Ledge>,
 }
 
-fn mounds(cfg: &WorldConfig) -> Vec<Mound> {
-    let len = cfg.length_cells as f64;
-    let n = (len / 110.0).round() as u64 + 1;
-    let span = len / n as f64;
-    (0..n)
-        .map(|i| {
-            let r = |k: u64| unit(hash64(cfg.seed, TAG_MOUND, i, k));
-            Mound {
-                centre: (i as f64 + 0.5 + (r(0) - 0.5) * 0.6) * span,
-                half_width: (0.28 + 0.14 * r(1)) * span,
-                height: 35.0 + 60.0 * r(2),
-            }
+/// A shelf growing out of a mound's flank.
+struct Ledge {
+    /// Column where it leaves the mound.
+    x: f64,
+    /// -1 towards the left, 1 towards the right.
+    side: f64,
+    reach: f64,
+    /// Rise per cell of reach.
+    tilt: f64,
+    r0: f64,
+    r1: f64,
+}
+
+impl Mound {
+    /// Height of the smooth shape above the sand at column `x`.
+    fn height_at(&self, x: f64) -> f64 {
+        let d = (x - self.centre) / self.half_width;
+        if d.abs() < 1.0 { self.height * (1.0 - d * d).powf(0.8) } else { 0.0 }
+    }
+
+    /// The ledges as limbs, for a mound drawn `scale` times as high. `floor` gives the row
+    /// of the sand surface at a column.
+    fn ledge_limbs(&self, scale: f64, floor: impl Fn(f64) -> f64) -> Vec<Limb> {
+        self.ledges
+            .iter()
+            .map(|l| {
+                let from = (l.x, floor(l.x) - self.height_at(l.x) * scale + 3.0);
+                let to = (l.x + l.side * l.reach, from.1 - l.reach * l.tilt);
+                Limb { points: vec![from, to], r0: l.r0, r1: l.r1 }
+            })
+            .collect()
+    }
+}
+
+struct Plan {
+    mounds: Vec<Mound>,
+    limbs: Vec<Limb>,
+    boulders: Vec<Blob>,
+    caves: Vec<Blob>,
+}
+
+/// Sand thickness per column.
+fn sand_profile(cfg: &WorldConfig) -> Vec<i64> {
+    (0..cfg.length_cells)
+        .map(|x| {
+            let s = (13.0 + (noise(cfg.seed, 0, x as f64 / 23.0) - 0.5) * 6.0).round() as i64;
+            s.clamp(SAND_MIN, SAND_MAX)
         })
         .collect()
 }
 
-/// Sand thickness per column and rock height above the sand, for a given height scale.
-fn profile(cfg: &WorldConfig, ms: &[Mound], height_scale: f64) -> (Vec<i64>, Vec<i64>) {
-    let mut sand = Vec::with_capacity(cfg.length_cells);
-    let mut rock = Vec::with_capacity(cfg.length_cells);
-    for x in 0..cfg.length_cells {
-        let xf = x as f64;
-        let s = (13.0 + (noise(cfg.seed, 0, xf / 23.0) - 0.5) * 6.0).round() as i64;
-        let s = s.clamp(SAND_MIN, SAND_MAX);
-        let mut h: f64 = 0.0;
-        for m in ms {
-            let d = (xf - m.centre) / m.half_width;
-            if d.abs() < 1.0 {
-                h = h.max(m.height * height_scale * (1.0 - d * d).powf(0.8));
+/// Where the rock goes, before it is drawn into cells.
+fn plan(cfg: &WorldConfig, sand: &[i64]) -> Plan {
+    let (w, h) = (cfg.length_cells, HEIGHT_CELLS);
+    let floor = |x: f64| (h as i64 - sand[(x.round() as i64).clamp(0, w as i64 - 1) as usize]) as f64;
+    let count = ((w as f64 / 215.0).round() as usize).max(1);
+    let span = (w - 2 * SIDE_MARGIN) as f64 / count as f64;
+    let tallest_structure = (unit(hash64(cfg.seed, TAG_PLAN, u64::MAX, 0)) * count as f64) as usize;
+    let mut out = Plan { mounds: Vec::new(), limbs: Vec::new(), boulders: Vec::new(), caves: Vec::new() };
+    for s in 0..count {
+        let r = |item: u64, k: u64| unit(hash64(cfg.seed, TAG_PLAN, s as u64 * 64 + item, k));
+        let cx = SIDE_MARGIN as f64 + (s as f64 + 0.5 + (r(0, 0) - 0.5) * 0.3) * span;
+        let half = span * (0.30 + 0.10 * r(0, 1));
+        let room = floor(cx) - OPEN_ROWS as f64 - 16.0;
+        let height = room * if s == tallest_structure { 0.8 + 0.2 * r(0, 2) } else { 0.4 + 0.3 * r(0, 2) };
+        // Massive mounds and arch structures take turns along the tank.
+        let phase = hash64(cfg.seed, TAG_PLAN, u64::MAX, 1) as usize;
+        if (s + phase).is_multiple_of(2) {
+            let fits = (cx - SIDE_MARGIN as f64).min((w - SIDE_MARGIN) as f64 - cx) - 3.0;
+            let mut m =
+                Mound { centre: cx, half_width: (half * 1.15).min(fits), height: height * 0.95, ledges: Vec::new() };
+            let ledges = 1 + (r(40, 0) * 2.0) as u64;
+            for i in 0..ledges {
+                let q = 41 + i;
+                let side = if (i + (r(40, 1) * 2.0) as u64).is_multiple_of(2) { -1.0 } else { 1.0 };
+                m.ledges.push(Ledge {
+                    x: cx + side * m.half_width * (0.4 + 0.3 * r(q, 0)),
+                    side,
+                    reach: 16.0 + 16.0 * r(q, 2),
+                    tilt: 0.15 + 0.3 * r(q, 3),
+                    r0: 6.5 + 2.0 * r(q, 4),
+                    r1: 3.5 + 1.5 * r(q, 5),
+                });
             }
+            // windows through the rock
+            let windows = 1 + (r(44, 0) * 3.0) as u64;
+            for i in 0..windows {
+                let q = 45 + i;
+                let x = cx + (r(q, 0) - 0.5) * 1.1 * m.half_width;
+                let top = m.height_at(x);
+                if top > 24.0 {
+                    let centre = (x, floor(x) - 6.0 - r(q, 1) * (top - 18.0));
+                    out.caves.push(Blob { centre, rx: 6.0 + 7.0 * r(q, 2), ry: 4.5 + 4.5 * r(q, 3) });
+                }
+            }
+            let x = cx + (if r(48, 0) < 0.5 { -1.0 } else { 1.0 }) * m.half_width * (0.9 + 0.3 * r(48, 1));
+            let (rx, ry) = (7.0 + 9.0 * r(48, 2), 4.0 + 5.0 * r(48, 3));
+            out.boulders.push(Blob { centre: (x, floor(x) - 0.5 * ry), rx, ry });
+            out.mounds.push(m);
+            continue;
         }
-        if h > 2.0 {
-            h += (noise(cfg.seed, 1, xf / 5.0) - 0.5) * 10.0;
-            h += (noise(cfg.seed, 2, xf / 13.0) - 0.5) * 14.0;
+        let n_pillars = ((half / 24.0 + r(0, 3) - 0.5).round() as usize).clamp(2, 4);
+        let tallest = (r(0, 4) * n_pillars as f64) as usize;
+        let first = out.limbs.len();
+        for p in 0..n_pillars {
+            let q = 1 + p as u64;
+            let across = p as f64 / (n_pillars - 1) as f64;
+            let bx = cx - 0.8 * half + across * 1.6 * half + (r(q, 0) - 0.5) * 6.0;
+            let hp = height * if p == tallest { 1.0 } else { 0.5 + 0.35 * r(q, 1) };
+            // lean towards the middle of the structure, more or less
+            let lean = (cx - bx) * 0.5 * r(q, 2) + (r(q, 3) - 0.5) * 0.3 * hp;
+            let base = (bx, floor(bx) + 1.0);
+            let top = (bx + lean, floor(bx) - hp);
+            let control = ((base.0 + top.0) / 2.0 + (r(q, 4) - 0.5) * 0.35 * hp, floor(bx) - 0.5 * hp);
+            out.limbs.push(Limb::curve(base, control, top, 14.0 + 6.0 * r(q, 5), 8.0 + 4.0 * r(q, 6)));
         }
-        let limit = HEIGHT_CELLS as i64 - s - OPEN_ROWS as i64 - 1;
-        let h = (h.round() as i64).clamp(0, limit);
-        sand.push(s);
-        rock.push(if h > 1 { h } else { 0 });
+        // a head on each pillar
+        for p in 0..n_pillars {
+            let q = 8 + p as u64;
+            let top = out.limbs[first + p].at(1.0);
+            let tip = (top.0 + (r(q, 0) - 0.5) * 12.0, top.1 - 2.0 - 4.0 * r(q, 1));
+            let size = 9.0 + 4.0 * r(q, 2);
+            out.limbs.push(Limb { points: vec![top, tip], r0: size, r1: size });
+        }
+        // arches between neighbouring pillars
+        for p in 0..n_pillars - 1 {
+            let q = 12 + p as u64;
+            let a = out.limbs[first + p].at(0.55 + 0.4 * r(q, 0));
+            let b = out.limbs[first + p + 1].at(0.55 + 0.4 * r(q, 1));
+            let control = ((a.0 + b.0) / 2.0, a.1.min(b.1) - 6.0 - 14.0 * r(q, 2));
+            let thick = 6.5 + 3.5 * r(q, 3);
+            out.limbs.push(Limb::curve(a, control, b, thick, thick));
+        }
+        // shelves jutting out
+        let shelves = 1 + (r(16, 0) * 3.0) as u64;
+        for i in 0..shelves {
+            let q = 17 + i;
+            let from = out.limbs[first + (r(q, 0) * n_pillars as f64) as usize].at(0.3 + 0.6 * r(q, 1));
+            let outward = if from.0 < cx { -1.0 } else { 1.0 };
+            let side = if r(q, 2) < 0.25 { -outward } else { outward };
+            let reach = 14.0 + 18.0 * r(q, 3);
+            let to = (from.0 + side * reach, from.1 - reach * (0.05 + 0.3 * r(q, 4)));
+            out.limbs.push(Limb { points: vec![from, to], r0: 6.0 + 2.0 * r(q, 5), r1: 3.5 + 1.5 * r(q, 6) });
+        }
+        let boulders = 1 + (r(24, 0) * 3.0) as u64;
+        for i in 0..boulders {
+            let q = 25 + i;
+            let x = cx + (r(q, 0) - 0.5) * 2.4 * half;
+            let (rx, ry) = (7.0 + 9.0 * r(q, 1), 4.0 + 5.0 * r(q, 2));
+            out.boulders.push(Blob { centre: (x, floor(x) - 0.5 * ry), rx, ry });
+        }
+        let caves = (r(32, 0) * 3.0) as u64;
+        for i in 0..caves {
+            let q = 33 + i;
+            let centre = out.limbs[first + (r(q, 0) * n_pillars as f64) as usize].at(0.15 + 0.5 * r(q, 1));
+            out.caves.push(Blob { centre, rx: 4.0 + 4.0 * r(q, 2), ry: 3.0 + 3.0 * r(q, 3) });
+        }
     }
-    (sand, rock)
+    out
 }
 
-fn kinds_from(cfg: &WorldConfig, sand: &[i64], rock: &[i64]) -> Vec<CellKind> {
+/// Draws the plan into cells. `thickness` scales every piece of rock.
+fn draw(cfg: &WorldConfig, sand: &[i64], plan: &Plan, thickness: f64) -> Vec<CellKind> {
     let (w, h) = (cfg.length_cells, HEIGHT_CELLS);
     let mut kinds = vec![CellKind::Water; w * h];
     for x in 0..w {
-        let sand_top = h as i64 - sand[x];
-        let rock_top = sand_top - rock[x];
-        for y in rock_top..sand_top {
-            kinds[y as usize * w + x] = CellKind::Rock;
+        for y in (h as i64 - sand[x]) as usize..h {
+            kinds[y * w + x] = CellKind::Sand;
         }
-        for y in sand_top..h as i64 {
-            kinds[y as usize * w + x] = CellKind::Sand;
+    }
+    // The roughening can swell a limb to 1.4 times its thickness plus 1.3 cells.
+    let pad = |r: f64| r * thickness * 1.4 + 2.0;
+    let mound_scale = thickness.min(1.25);
+    let floor = |x: f64| (h as i64 - sand[(x.round() as i64).clamp(0, w as i64 - 1) as usize]) as f64;
+    let ledges: Vec<Limb> = plan.mounds.iter().flat_map(|m| m.ledge_limbs(mound_scale, floor)).collect();
+    let limbs: Vec<&Limb> = plan.limbs.iter().chain(&ledges).collect();
+    let boxes: Vec<_> = limbs.iter().map(|l| l.bounds(pad(l.r0.max(l.r1)))).collect();
+    for x in SIDE_MARGIN..w - SIDE_MARGIN {
+        let sand_top = (h as i64 - sand[x]) as usize;
+        for y in OPEN_ROWS..sand_top {
+            let (xf, yf) = (x as f64, y as f64);
+            let swell = thickness * (0.6 + 0.8 * noise2(cfg.seed, 0, xf / 15.0, yf / 15.0));
+            // shapes round off below the open rows instead of being cut flat
+            let ceiling = (OPEN_ROWS as f64 + 6.0 - yf).max(0.0) * 1.5;
+            let rough = (noise2(cfg.seed, 1, xf / 4.0, yf / 4.0) - 0.5) * 2.6 - ceiling;
+            let in_limb = limbs
+                .iter()
+                .zip(&boxes)
+                .any(|(l, b)| xf >= b.0 && yf >= b.1 && xf <= b.2 && yf <= b.3 && l.signed(xf, yf, swell) < rough);
+            // a mound's outline is roughened column by column, as a real heap is
+            let above_sand = (sand_top - y) as f64;
+            let in_mound = plan.mounds.iter().any(|m| {
+                let smooth = m.height_at(xf) * mound_scale;
+                let bumps = (noise(cfg.seed, 1, xf / 5.0) - 0.5) * 10.0 + (noise(cfg.seed, 2, xf / 13.0) - 0.5) * 14.0;
+                smooth > 2.0 && above_sand <= smooth + bumps - ceiling
+            });
+            if in_limb || in_mound || plan.boulders.iter().any(|b| b.contains(xf, yf, swell)) {
+                kinds[y * w + x] = CellKind::Rock;
+            }
         }
     }
     kinds
@@ -101,18 +337,13 @@ fn rock_fraction(kinds: &[CellKind]) -> f64 {
     kinds.iter().filter(|k| **k == CellKind::Rock).count() as f64 / kinds.len() as f64
 }
 
-/// True if every rock cell reaches the sand through rock cells.
-fn rock_is_connected(w: usize, h: usize, kinds: &[CellKind]) -> bool {
+/// For every cell: whether it is rock that reaches the sand through rock cells.
+fn rock_on_sand(w: usize, h: usize, kinds: &[CellKind]) -> Vec<bool> {
     let neighbours = |i: usize| {
         let (x, y) = (i % w, i / w);
-        [
-            (x > 0).then(|| i - 1),
-            (x + 1 < w).then(|| i + 1),
-            (y > 0).then(|| i - w),
-            (y + 1 < h).then(|| i + w),
-        ]
-        .into_iter()
-        .flatten()
+        [(x > 0).then(|| i - 1), (x + 1 < w).then(|| i + 1), (y > 0).then(|| i - w), (y + 1 < h).then(|| i + w)]
+            .into_iter()
+            .flatten()
     };
     let mut seen = vec![false; kinds.len()];
     let mut stack: Vec<usize> = (0..kinds.len())
@@ -129,59 +360,57 @@ fn rock_is_connected(w: usize, h: usize, kinds: &[CellKind]) -> bool {
             }
         }
     }
-    (0..kinds.len()).all(|i| kinds[i] != CellKind::Rock || seen[i])
+    seen
 }
 
-/// Carves one to three elliptical caves into each mound, skipping any that would detach rock.
-fn carve_caves(cfg: &WorldConfig, ms: &[Mound], sand: &[i64], rock: &[i64], kinds: &mut [CellKind]) {
+/// Turns rock that hangs free in the water back into water.
+fn drop_floating(w: usize, h: usize, kinds: &mut [CellKind]) {
+    let held = rock_on_sand(w, h, kinds);
+    for (kind, held) in kinds.iter_mut().zip(held) {
+        if *kind == CellKind::Rock && !held {
+            *kind = CellKind::Water;
+        }
+    }
+}
+
+/// Carves the planned caves, skipping any that would cut rock loose.
+fn carve_caves(cfg: &WorldConfig, plan: &Plan, kinds: &mut [CellKind]) {
     let (w, h) = (cfg.length_cells, HEIGHT_CELLS);
-    for (i, m) in ms.iter().enumerate() {
-        let r = |cave: u64, k: u64| unit(hash64(cfg.seed, TAG_CAVE, i as u64 * 16 + cave, k));
-        let count = 1 + (r(0, 9) * 3.0) as u64;
-        for cave in 0..count {
-            let cx = m.centre + (r(cave, 0) - 0.5) * 1.2 * m.half_width;
-            let col = (cx.round() as i64).clamp(0, w as i64 - 1) as usize;
-            if rock[col] < 12 {
-                continue;
-            }
-            let sand_top = (h as i64 - sand[col]) as f64;
-            let cy = sand_top - 4.0 - r(cave, 1) * (rock[col] as f64 - 8.0);
-            let (rx, ry) = (5.0 + 5.0 * r(cave, 2), 4.0 + 3.0 * r(cave, 3));
-            let before = kinds.to_vec();
-            for y in 0..h {
-                for x in 0..w {
-                    let (dx, dy) = ((x as f64 - cx) / rx, (y as f64 - cy) / ry);
-                    if dx * dx + dy * dy < 1.0 && kinds[y * w + x] == CellKind::Rock {
-                        kinds[y * w + x] = CellKind::Water;
-                    }
+    for cave in &plan.caves {
+        let before = kinds.to_vec();
+        for y in 0..h {
+            for x in 0..w {
+                if kinds[y * w + x] == CellKind::Rock && cave.contains(x as f64, y as f64, 1.0) {
+                    kinds[y * w + x] = CellKind::Water;
                 }
             }
-            if !rock_is_connected(w, h, kinds) {
-                kinds.copy_from_slice(&before);
-            }
+        }
+        let held = rock_on_sand(w, h, kinds);
+        if (0..kinds.len()).any(|i| kinds[i] == CellKind::Rock && !held[i]) {
+            kinds.copy_from_slice(&before);
         }
     }
 }
 
 /// The rock and sand layout for a world. The same configuration always gives the same layout.
 pub fn generate_layout(cfg: &WorldConfig) -> Grid {
-    let ms = mounds(cfg);
-    // Mound area grows with height, so steer the rock share by rescaling heights.
-    let mut scale = 1.0;
-    let mut result = None;
-    for _ in 0..8 {
-        let (sand, rock) = profile(cfg, &ms, scale);
-        let mut kinds = kinds_from(cfg, &sand, &rock);
-        carve_caves(cfg, &ms, &sand, &rock, &mut kinds);
+    let (w, h) = (cfg.length_cells, HEIGHT_CELLS);
+    let sand = sand_profile(cfg);
+    let plan = plan(cfg, &sand);
+    // Steer the rock share by making every piece thicker or thinner.
+    let mut thickness = 1.0;
+    let mut kinds = Vec::new();
+    for _ in 0..10 {
+        kinds = draw(cfg, &sand, &plan, thickness);
+        drop_floating(w, h, &mut kinds);
+        carve_caves(cfg, &plan, &mut kinds);
         let frac = rock_fraction(&kinds);
-        let ok = (ROCK_LOW..=ROCK_HIGH).contains(&frac);
-        result = Some(kinds);
-        if ok {
+        if (ROCK_LOW..=ROCK_HIGH).contains(&frac) {
             break;
         }
-        scale *= ROCK_TARGET / frac.max(0.01);
+        thickness = (thickness * (ROCK_TARGET / frac.max(0.01)).powf(0.7)).clamp(0.5, 2.0);
     }
-    Grid::new(cfg.length_cells, HEIGHT_CELLS, result.expect("at least one attempt ran"))
+    Grid::new(w, h, kinds)
 }
 
 /// Writes the layout as a PNG, one pixel per cell, for choosing among seeds.
@@ -215,8 +444,7 @@ mod tests {
         let mut stack = Vec::new();
         for y in 0..g.h {
             for x in 0..g.w {
-                if g.kind(x, y) == CellKind::Rock
-                    && g.neighbours(x, y).any(|(nx, ny)| g.kind(nx, ny) == CellKind::Sand)
+                if g.kind(x, y) == CellKind::Rock && g.neighbours(x, y).any(|(nx, ny)| g.kind(nx, ny) == CellKind::Sand)
                 {
                     seen[y * g.w + x] = true;
                     stack.push((x, y));
@@ -256,8 +484,7 @@ mod tests {
                         assert_eq!(g.kind(x, y), CellKind::Water);
                     }
                 }
-                let rock =
-                    (0..len * 180).filter(|i| g.kind(i % len, i / len) == CellKind::Rock).count() as f64;
+                let rock = (0..len * 180).filter(|i| g.kind(i % len, i / len) == CellKind::Rock).count() as f64;
                 let frac = rock / (len * 180) as f64;
                 assert!((0.08..=0.25).contains(&frac), "seed {seed} len {len}: rock fraction {frac}");
                 assert!(all_rock_reaches_sand(&g), "seed {seed} len {len}: floating rock");
@@ -270,10 +497,7 @@ mod tests {
     fn layout_is_deterministic() {
         let c = WorldConfig::reference(7);
         assert_eq!(generate_layout(&c).kinds_bytes(), generate_layout(&c).kinds_bytes());
-        assert_ne!(
-            generate_layout(&c).kinds_bytes(),
-            generate_layout(&WorldConfig::reference(8)).kinds_bytes()
-        );
+        assert_ne!(generate_layout(&c).kinds_bytes(), generate_layout(&WorldConfig::reference(8)).kinds_bytes());
     }
 
     #[test]
@@ -285,6 +509,64 @@ mod tests {
             top.is_some_and(|t| (t..g.h).any(|y| g.kind(x, y) == CellKind::Water))
         });
         assert!(covered, "no water under rock anywhere");
+    }
+
+    /// Water cells that connect to the open top of the tank through water.
+    fn open_water(g: &Grid) -> Vec<bool> {
+        let mut seen = vec![false; g.w * g.h];
+        let mut stack: Vec<(usize, usize)> = (0..g.w).map(|x| (x, 0)).collect();
+        for &(x, y) in &stack {
+            seen[y * g.w + x] = true;
+        }
+        while let Some((x, y)) = stack.pop() {
+            for (nx, ny) in g.neighbours(x, y) {
+                if g.kind(nx, ny) == CellKind::Water && !seen[ny * g.w + nx] {
+                    seen[ny * g.w + nx] = true;
+                    stack.push((nx, ny));
+                }
+            }
+        }
+        seen
+    }
+
+    #[test]
+    fn layouts_have_arches_and_overhangs() {
+        // Open water with rock above it in the same column: something to swim under.
+        // At least 3% of the columns of every tank must have a stretch of it 4 cells high.
+        for seed in [0u64, 1, 7, 11, 42] {
+            for len in [150usize, 432, 834] {
+                let g = generate_layout(&WorldConfig { length_cells: len, depth_m: 0.5, seed });
+                let open = open_water(&g);
+                let columns = (0..g.w)
+                    .filter(|&x| {
+                        let Some(top) = (0..g.h).find(|&y| g.kind(x, y) == CellKind::Rock) else { return false };
+                        let mut run = 0;
+                        (top..g.h).any(|y| {
+                            run = if open[y * g.w + x] { run + 1 } else { 0 };
+                            run >= 4
+                        })
+                    })
+                    .count();
+                assert!(
+                    columns * 100 >= g.w * 3,
+                    "seed {seed} len {len}: only {columns} columns with open water under rock"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn rock_keeps_clear_of_the_side_glass() {
+        for seed in [0u64, 1, 7, 11, 42] {
+            for len in [150usize, 432, 834] {
+                let g = generate_layout(&WorldConfig { length_cells: len, depth_m: 0.5, seed });
+                for y in 0..g.h {
+                    for x in (0..6).chain(len - 6..len) {
+                        assert_ne!(g.kind(x, y), CellKind::Rock, "seed {seed} len {len}: rock at ({x}, {y})");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

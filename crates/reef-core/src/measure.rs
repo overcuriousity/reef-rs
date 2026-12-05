@@ -29,7 +29,10 @@ pub struct LogWriter {
 
 fn event_step(e: &Event) -> u64 {
     match e {
-        Event::Born { step, .. } | Event::Extinct { step, .. } | Event::Culled { step, .. } | Event::Command { step, .. } => *step,
+        Event::Born { step, .. }
+        | Event::Extinct { step, .. }
+        | Event::Culled { step, .. }
+        | Event::Command { step, .. } => *step,
     }
 }
 
@@ -60,11 +63,32 @@ impl LogWriter {
         out.flush()
     }
 
+    /// Writes out anything still buffered. Every row is written out when it is logged, so this
+    /// only matters to a caller that wants the log on disk before it goes on.
+    pub fn flush(&mut self) -> std::io::Result<()> {
+        match self.current.as_mut() {
+            Some((_, out)) => out.flush(),
+            None => Ok(()),
+        }
+    }
+
+    /// Writes out anything still buffered and asks the system to put the open file on disk.
+    /// Slow: for the moments a program saves its state, never once per step.
+    pub fn sync(&mut self) -> std::io::Result<()> {
+        match self.current.as_mut() {
+            Some((_, out)) => {
+                out.flush()?;
+                out.get_ref().sync_data()
+            }
+            None => Ok(()),
+        }
+    }
+
     /// Records the world as it stands, and the events since the last call. Call once per
     /// step, before the step is taken.
     pub fn record(&mut self, world: &World, events: &[Event]) -> std::io::Result<()> {
         let step = world.step;
-        let chem = step % CHEM_EVERY == 0;
+        let chem = step.is_multiple_of(CHEM_EVERY);
         if !chem && events.is_empty() {
             return Ok(());
         }
@@ -96,7 +120,7 @@ impl LogWriter {
             row.insert("par_surface".into(), json!(lamp[1..].iter().sum::<f64>()));
             writeln!(out, "{}", serde_json::Value::Object(row))?;
         }
-        if step % STRAINS_EVERY == 0 {
+        if step.is_multiple_of(STRAINS_EVERY) {
             let strains: Vec<_> = world
                 .reg
                 .strains
@@ -114,7 +138,7 @@ impl LogWriter {
                 .collect();
             writeln!(out, "{}", json!({ "step": step, "kind": "strains", "strains": strains }))?;
         }
-        if step % INVENTORY_EVERY == 0 {
+        if step.is_multiple_of(INVENTORY_EVERY) {
             let inv = world.inventory();
             writeln!(
                 out,
@@ -151,15 +175,40 @@ mod tests {
     }
 
     #[test]
+    fn flush_works_before_and_after_rows() {
+        let dir = temp_dir("log-flush");
+        let mut log = LogWriter::open(&dir).unwrap();
+        log.flush().unwrap();
+        let w = small_world(1);
+        log.record(&w, &[]).unwrap();
+        log.flush().unwrap();
+        assert_eq!(of_kind(&rows(&dir, 0), "chem").len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sync_works_before_and_after_rows() {
+        let dir = temp_dir("log-sync");
+        let mut log = LogWriter::open(&dir).unwrap();
+        log.sync().unwrap();
+        let w = small_world(1);
+        log.record(&w, &[]).unwrap();
+        log.sync().unwrap();
+        assert_eq!(of_kind(&rows(&dir, 0), "chem").len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn log_cadence_and_schema() {
         let dir = temp_dir("cadence");
         let mut w = small_world(3);
         let mut log = LogWriter::open(&dir).unwrap();
         w.apply(Command::Feed { grams: 0.5 }).unwrap();
+        // an hour of steps; the log only reads the world, so the counter is moved, not stepped
         for _ in 0..360 {
             let events = w.drain_events();
             log.record(&w, &events).unwrap();
-            w.step();
+            w.step += 1;
         }
         drop(log);
         let rows = rows(&dir, 0);
@@ -168,13 +217,15 @@ mod tests {
         assert_eq!(of_kind(&rows, "inventory").len(), 1);
         let chem = of_kind(&rows, "chem")[1];
         assert_eq!(chem["step"], 6);
-        for key in ["O2", "Tan", "No2", "No3", "Po4", "Alk", "DomLC", "PomC", "ph", "omega_arag", "temp_c", "par_surface"] {
+        for key in
+            ["O2", "Tan", "No2", "No3", "Po4", "Alk", "DomLC", "PomC", "ph", "omega_arag", "temp_c", "par_surface"]
+        {
             assert!(chem[key].is_number(), "chem row lacks {key}: {chem}");
         }
         assert!((chem["ph"].as_f64().unwrap() - 8.0).abs() < 0.5);
         let strains = of_kind(&rows, "strains")[0];
         let list = strains["strains"].as_array().unwrap();
-        assert_eq!(list.len(), 7);
+        assert_eq!(list.len(), 8);
         for key in ["id", "abilities", "pigment", "pool_c", "pore_c"] {
             assert!(!list[0][key].is_null(), "strain entry lacks {key}");
         }

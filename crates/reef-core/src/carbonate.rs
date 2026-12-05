@@ -21,19 +21,14 @@ fn constants(temp_c: f64, sal: f64) -> Constants {
     let (ln_t, sqrt_s) = (t.ln(), sal.sqrt());
     let t100 = t / 100.0;
     // Weiss 1974: solubility of CO2, mol/(kg atm).
-    let k0 = (93.4517 / t100 - 60.2409
-        + 23.3585 * t100.ln()
-        + sal * (0.023517 - 0.023656 * t100 + 0.0047036 * t100 * t100))
-        .exp();
+    let k0 =
+        (93.4517 / t100 - 60.2409 + 23.3585 * t100.ln() + sal * (0.023517 - 0.023656 * t100 + 0.0047036 * t100 * t100))
+            .exp();
     // Lueker, Dickson & Keeling 2000: carbonic acid.
-    let k1 = 10f64
-        .powf(-3633.86 / t + 61.2172 - 9.67770 * ln_t + 0.011555 * sal - 0.0001152 * sal * sal);
-    let k2 = 10f64
-        .powf(-471.78 / t - 25.9290 + 3.16967 * ln_t + 0.01781 * sal - 0.0001122 * sal * sal);
+    let k1 = 10f64.powf(-3633.86 / t + 61.2172 - 9.67770 * ln_t + 0.011555 * sal - 0.0001152 * sal * sal);
+    let k2 = 10f64.powf(-471.78 / t - 25.9290 + 3.16967 * ln_t + 0.01781 * sal - 0.0001122 * sal * sal);
     // Dickson 1990: boric acid.
-    let kb = ((-8966.90 - 2890.53 * sqrt_s - 77.942 * sal + 1.728 * sal * sqrt_s
-        - 0.0996 * sal * sal)
-        / t
+    let kb = ((-8966.90 - 2890.53 * sqrt_s - 77.942 * sal + 1.728 * sal * sqrt_s - 0.0996 * sal * sal) / t
         + 148.0248
         + 137.1942 * sqrt_s
         + 1.62142 * sal
@@ -41,16 +36,11 @@ fn constants(temp_c: f64, sal: f64) -> Constants {
         + 0.053105 * sqrt_s * t)
         .exp();
     // Millero 1995: water.
-    let kw = (148.9652 - 13847.26 / t - 23.6521 * ln_t
-        + (118.67 / t - 5.977 + 1.0495 * ln_t) * sqrt_s
-        - 0.01615 * sal)
+    let kw = (148.9652 - 13847.26 / t - 23.6521 * ln_t + (118.67 / t - 5.977 + 1.0495 * ln_t) * sqrt_s - 0.01615 * sal)
         .exp();
     // Mucci 1983: aragonite solubility product, (mol/kg)^2.
     let ksp_arag = 10f64.powf(
-        -171.945 - 0.077993 * t
-            + 2903.293 / t
-            + 71.595 * t.log10()
-            + (-0.068393 + 0.0017276 * t + 88.135 / t) * sqrt_s
+        -171.945 - 0.077993 * t + 2903.293 / t + 71.595 * t.log10() + (-0.068393 + 0.0017276 * t + 88.135 / t) * sqrt_s
             - 0.10018 * sal
             + 0.0059415 * sal * sqrt_s,
     );
@@ -81,9 +71,7 @@ pub fn solve(dic: f64, alk: f64, ca: f64, temp_c: f64, sal: f64, rho: f64) -> Ca
     // Alkalinity implied by a hydrogen ion concentration; falls steadily as `h` rises.
     let alk_at = |h: f64| {
         let denom = h * h + c.k1 * h + c.k1 * c.k2;
-        dic_kg * (c.k1 * h + 2.0 * c.k1 * c.k2) / denom + c.total_boron * c.kb / (c.kb + h)
-            + c.kw / h
-            - h
+        dic_kg * (c.k1 * h + 2.0 * c.k1 * c.k2) / denom + c.total_boron * c.kb / (c.kb + h) + c.kw / h - h
     };
     // Bisection on pH: at low pH the implied alkalinity is too small, at high pH too large.
     let (mut lo, mut hi) = (2.0f64, 12.0f64);

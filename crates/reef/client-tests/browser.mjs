@@ -1,0 +1,371 @@
+// The page in a real browser (Playwright, Chromium).
+//
+//   node browser.mjs <url> <outdir> <screenshot name> <scene WxH> <least mean brightness> [<viewport WxH@R> [<key>]]
+//
+// (The url may carry the page's test hook `?adapt=D`, see main.js.)
+// Opens the page in a window of the given size in CSS pixels at device pixel ratio R (default
+// 1920x1080@2), waits until the status line is empty (the tank is live and drawn) and the
+// lamp's channels have come, and checks:
+// - the canvas covers the window exactly, its backing store is the window in device pixels
+//   (to under one device pixel, for ratios that are not whole), and nothing scrolls;
+// - the scale is the largest whole number of device pixels per art pixel that fits the
+//   window's height, the tank lies inside the window, and what the scale leaves over is above
+//   and below it;
+// - every art pixel of the tank on the screen is one flat square of scale × scale device
+//   pixels (nothing smoothed, nothing stretched), read from the canvas's own pixels;
+// - `image-rendering` is `pixelated`;
+// - the mean brightness of the tank as shown, 0 to 255, is at least the given least;
+// - where there is room above the tank, the lamp's bar lies on the tank, at most 6 art pixels
+//   high, with one segment per channel, as many colours in view as segments and none black
+//   when a least brightness above 0 is asked (the tank is lit), and the room over it is black;
+// - a view with fewer than 16 art pixels to pan over stands in the middle;
+// - below the tank the cabinet is flat CABINET_FRONT (palette.js);
+// - where the tank is longer than the window, a drag of 100 CSS pixels moves the view
+//   100 × R / scale art pixels the other way (or to the tank's end), and the picture changes;
+// - the menu and the hover text on the tank are not seen at rest and are seen after the
+//   pointer moved, the hover text with a pH between 7 and 9 and letting the pointer through;
+// - the readouts panel, opened with the keyboard, shows a pH between 7 and 9 and a chart of 7
+//   days with at least one point (screenshot `readouts-<name>`), and Escape closes it;
+// - the lens, chosen from the menu and held over the sand, fills and lists at least one strain
+//   (screenshot `lens-<name>`); a click opens the inspector with a line of descent and the
+//   network drawn with one node per input (screenshot `inspector-<name>`);
+// - with the server's key given: the controls show only the key's field at first; with the key
+//   entered, feeding 1 g is answered "accepted at step N" (screenshot `controls-<name>`); the
+//   key is in no storage, not in the page's address and in no request's address;
+// - no request went to another host; the console has no errors (and not the page's warning
+//   that the lamp's channels could not be read).
+// Prints `mean_brightness=X` and saves a screenshot of the window in <outdir>, taken before
+// the drag. Exits 1 on a failed check.
+import { createRequire } from "node:module";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+
+import { CABINET_FRONT } from "../client/js/palette.js";
+
+// Playwright is installed globally; `require` finds it through NODE_PATH, `import` would not.
+const require = createRequire(import.meta.url);
+const { chromium } = require("playwright");
+
+const [url, outdir, name, sceneArg, leastArg, viewportArg = "1920x1080@2", key = ""] = process.argv.slice(2);
+const viewportParts = /^(\d+)x(\d+)@(\d+(?:\.\d+)?)$/.exec(viewportArg);
+// (A window lower than the tank at scale 1 is not opened here: fit.test.mjs alone covers it.)
+if (!url || !outdir || !name || !sceneArg || leastArg === undefined || !viewportParts) {
+  console.error("usage: browser.mjs <url> <outdir> <screenshot name> <scene WxH> <least mean brightness> [<viewport WxH@R>]");
+  process.exit(2);
+}
+const [sceneW, sceneH] = sceneArg.split("x").map(Number);
+const least = Number(leastArg);
+const VIEWPORT = { width: Number(viewportParts[1]), height: Number(viewportParts[2]) };
+const DPR = Number(viewportParts[3]);
+const DRAG_CSS_PX = 100;
+// fit.js: LAMP_BAR_ART_PX and MIN_DRIFT_ART_PX
+const LAMP_BAR_ART_PX = 6;
+const MIN_DRIFT_ART_PX = 16;
+
+const failures = [];
+const check = (ok, what) => {
+  if (!ok) failures.push(what);
+};
+
+// In the page: the layout the view wrote down, the page's sizes, and what the canvas holds.
+function measure() {
+  const c = document.getElementById("tank");
+  const box = c.getBoundingClientRect();
+  const n = (key) => Number(c.dataset[key]);
+  const lay = {
+    scale: n("scale"), pan: n("pan"), viewW: n("viewW"), tankLeft: n("tankLeft"),
+    tankTop: n("tankTop"), above: n("above"), below: n("below"), lampH: n("lampH"), lamp: n("lamp"),
+  };
+  const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+  const tankH = (c.height - lay.above - lay.below) / lay.scale;
+  // the tank, art pixel by art pixel: each a flat square; their mean brightness; a sum that
+  // changes when the picture does
+  let sum = 0;
+  let ragged = 0;
+  let hash = 0;
+  for (let ay = 0; ay < tankH; ay++) {
+    for (let ax = 0; ax < lay.viewW; ax++) {
+      const x0 = lay.tankLeft + ax * lay.scale;
+      const y0 = lay.tankTop + ay * lay.scale;
+      const first = (y0 * c.width + x0) * 4;
+      const r = d[first];
+      const g = d[first + 1];
+      const b = d[first + 2];
+      sum += (r + g + b) / 3;
+      hash = (Math.imul(hash, 31) + r * 65536 + g * 256 + b) | 0;
+      let flat = true;
+      for (let j = 0; j < lay.scale && flat; j++) {
+        for (let i = 0; i < lay.scale; i++) {
+          const at = ((y0 + j) * c.width + x0 + i) * 4;
+          if (d[at] !== r || d[at + 1] !== g || d[at + 2] !== b) {
+            flat = false;
+            break;
+          }
+        }
+      }
+      if (!flat) ragged++;
+    }
+  }
+  // the lamp: the mean brightness of its bar, and of the room over it
+  let lampSum = 0;
+  const lampPixels = lay.lampH * lay.viewW * lay.scale;
+  let roomSum = 0;
+  for (let y = 0; y < lay.tankTop - lay.lampH; y++) {
+    for (let x = 0; x < c.width; x++) {
+      const at = (y * c.width + x) * 4;
+      roomSum += d[at] + d[at + 1] + d[at + 2];
+    }
+  }
+  for (let y = lay.tankTop - lay.lampH; y < lay.tankTop; y++) {
+    for (let x = lay.tankLeft; x < lay.tankLeft + lay.viewW * lay.scale; x++) {
+      const at = (y * c.width + x) * 4;
+      lampSum += (d[at] + d[at + 1] + d[at + 2]) / 3;
+    }
+  }
+  // the colours along the lamp's middle row and the cabinet's
+  const rowColours = (y) => {
+    const seen = [];
+    for (let x = lay.tankLeft; x < lay.tankLeft + lay.viewW * lay.scale; x++) {
+      const at = (y * c.width + x) * 4;
+      const colour = `${d[at]},${d[at + 1]},${d[at + 2]}`;
+      if (seen[seen.length - 1] !== colour) seen.push(colour);
+    }
+    return seen;
+  };
+  const root = document.documentElement;
+  return {
+    ...lay,
+    backingW: c.width,
+    backingH: c.height,
+    box: { left: box.left, top: box.top, width: box.width, height: box.height },
+    inner: { width: window.innerWidth, height: window.innerHeight },
+    scroll: { width: root.scrollWidth, height: root.scrollHeight, x: window.scrollX, y: window.scrollY },
+    dpr: window.devicePixelRatio,
+    rendering: getComputedStyle(c).imageRendering,
+    mean: sum / (tankH * lay.viewW),
+    tankH,
+    ragged,
+    hash,
+    lampMean: lampPixels > 0 ? lampSum / lampPixels : 0,
+    roomSum,
+    lampColours: lay.lampH > 0 ? rowColours(lay.tankTop - Math.ceil(lay.lampH / 2)) : [],
+    cabinetColours: lay.below > 0 ? rowColours(c.height - Math.ceil(lay.below / 2)) : [],
+  };
+}
+
+const browser = await chromium.launch();
+try {
+  const page = await browser.newPage({ viewport: VIEWPORT, deviceScaleFactor: DPR });
+  const host = new URL(url).host;
+  const foreign = [];
+  const errors = [];
+  const urls = [];
+  const note = (u) => {
+    urls.push(u);
+    const p = new URL(u);
+    if (p.protocol !== "data:" && p.host !== host) foreign.push(u);
+  };
+  page.on("request", (r) => note(r.url()));
+  page.on("websocket", (ws) => note(ws.url()));
+  page.on("console", (m) => {
+    // the page's own warning (main.js) counts; the browser's hints about this test's reading
+    // of the canvas do not
+    if (m.type() === "error" || (m.type() === "warning" && m.text().includes("lamp"))) errors.push(m.text());
+  });
+  page.on("pageerror", (e) => errors.push(String(e)));
+  const equipment = page.waitForResponse((r) => new URL(r.url()).pathname.endsWith("/api/equipment"), {
+    timeout: 60_000,
+  });
+
+  const opened = Date.now();
+  await page.goto(url);
+  await page.waitForFunction(() => document.getElementById("status").textContent === "", null, {
+    timeout: 60_000,
+  });
+  const firstPictureMs = Date.now() - opened;
+  await equipment;
+  // two more animation frames, so that what was drawn last is on the canvas
+  const settle = () =>
+    page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+  await settle();
+  const opacities = () =>
+    page.evaluate(() => ["menu", "hover"].map((id) => getComputedStyle(document.getElementById(id)).opacity));
+  // (the browser may send a pointer move of its own when the page is laid out: left alone,
+  // the menu is gone a few seconds later at the latest)
+  await page.waitForFunction(
+    () => ["menu", "hover"].every((id) => getComputedStyle(document.getElementById(id)).opacity === "0"), null,
+    { timeout: 6000 }).catch(() => {});
+  check((await opacities()).join() === "0,0", `at rest the menu and the hover text have opacity ${await opacities()}`);
+  // the drift stands still while the page is measured: a touch of the tank pauses it
+  const middle = { x: VIEWPORT.width / 2, y: VIEWPORT.height / 2 };
+  await page.mouse.move(middle.x, middle.y);
+  await page.mouse.down();
+  await page.mouse.up();
+  await settle();
+  await page.waitForFunction(
+    () => ["menu", "hover"].every((id) => getComputedStyle(document.getElementById(id)).opacity === "1"), null,
+    { timeout: 5000 }).catch(() => check(false, "the menu and the hover text did not appear with a pointer move"));
+  const hoverPh = Number(await page.textContent('#hover [data-key="ph"] .figure'));
+  check(hoverPh > 7 && hoverPh < 9, `the hover text's pH is ${hoverPh}`);
+  check(await page.evaluate(() => {
+    const box = document.getElementById("hover").getBoundingClientRect();
+    return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2).id === "tank";
+  }), "the hover text takes the pointer from the tank");
+  const m = await page.evaluate(measure);
+  const { hash, ...shown } = m;
+  console.log(JSON.stringify(shown));
+  console.log(`mean_brightness=${m.mean.toFixed(3)}`);
+  const took = await page.evaluate(() => ({ ...document.getElementById("tank").dataset }));
+  console.log(`measured ${name} ${viewportArg}: first picture ${firstPictureMs} ms after opening, ` +
+    `scene rebuilt in ${took.sceneMs} ms, redraw ${took.paintMs} ms`);
+
+  const devW = Math.round(VIEWPORT.width * DPR);
+  const devH = Math.round(VIEWPORT.height * DPR);
+  const best = Math.max(1, Math.floor(devH / sceneH));
+  check(m.dpr === DPR, `the device pixel ratio is ${m.dpr}, not ${DPR}`);
+  check(m.inner.width === VIEWPORT.width && m.inner.height === VIEWPORT.height,
+    `the window is ${m.inner.width} x ${m.inner.height}`);
+  // under one device pixel off: at a ratio that is not whole the window's size in device
+  // pixels need not be whole
+  check(Math.abs(m.backingW - VIEWPORT.width * DPR) < 1 && Math.abs(m.backingH - VIEWPORT.height * DPR) < 1,
+    `the canvas holds ${m.backingW} x ${m.backingH} pixels, the window has ${VIEWPORT.width * DPR} x ${VIEWPORT.height * DPR} device pixels`);
+  check(m.box.left === 0 && m.box.top === 0 && Math.abs(m.box.width - VIEWPORT.width) < 0.01 &&
+    Math.abs(m.box.height - VIEWPORT.height) < 0.01, `the canvas lies at ${JSON.stringify(m.box)}`);
+  check(m.scroll.width <= VIEWPORT.width && m.scroll.height <= VIEWPORT.height && m.scroll.x === 0 &&
+    m.scroll.y === 0, `the page scrolls: ${JSON.stringify(m.scroll)}`);
+  check(Number.isInteger(m.scale) && m.scale === best, `the scale is ${m.scale}, not ${best}`);
+  check(m.tankH === sceneH && m.above === Math.floor((devH - sceneH * best) / 3) && m.tankTop === m.above,
+    `the tank is ${m.tankH} art pixels high at ${m.tankTop}, with ${m.above} above and ${m.below} below`);
+  check(m.viewW === Math.min(sceneW, Math.floor(devW / best)), `${m.viewW} art pixels are shown`);
+  check(Number.isInteger(m.tankLeft) && m.tankLeft >= 0 && m.tankLeft + m.viewW * m.scale <= devW &&
+    2 * m.tankLeft + m.viewW * m.scale >= devW - 1, `the tank's left edge is at ${m.tankLeft}`);
+  check(Number.isInteger(m.pan) && m.pan >= 0 && m.pan + m.viewW <= sceneW, `the pan is ${m.pan}`);
+  check(m.ragged === 0, `${m.ragged} art pixels are not flat squares of ${m.scale} device pixels`);
+  check(m.rendering === "pixelated", `image-rendering is ${m.rendering}`);
+  check(m.mean >= least, `mean brightness ${m.mean.toFixed(2)} is below ${least}`);
+  check(m.lampH === Math.min(m.above, LAMP_BAR_ART_PX * m.scale), `the lamp's bar is ${m.lampH} device pixels high`);
+  check(m.roomSum === 0, "the room over the lamp is not black");
+  if (m.above > 0) {
+    const channels = (await (await equipment).json()).lamp.channels.length;
+    check(m.lamp === channels, `the lamp has ${m.lamp} segments for ${channels} channels`);
+    // the segments in view: segment c spans the tank's art pixels round(c W / n) to
+    // round((c + 1) W / n)
+    let inView = 0;
+    for (let c = 0; c < channels; c++) {
+      const from = Math.max(Math.round((c * sceneW) / channels), m.pan);
+      const to = Math.min(Math.round(((c + 1) * sceneW) / channels), m.pan + m.viewW);
+      if (to > from) inView++;
+    }
+    if (least > 0) {
+      // a lit tank: every channel is on and has its own colour
+      check(m.lampColours.length === inView, `the lamp shows ${m.lampColours.length} colours, ${inView} segments are in view`);
+      check(m.lampMean > 0 && !m.lampColours.includes("0,0,0"), `the lamp over a lit tank: ${m.lampColours.join(" ")}`);
+    } else {
+      check(m.lampColours.length >= 1 && m.lampColours.length <= inView,
+        `the lamp shows ${m.lampColours.length} colours, ${inView} segments are in view`);
+    }
+  }
+  if (m.below > 0) {
+    check(m.cabinetColours.length === 1 && m.cabinetColours[0] === CABINET_FRONT.join(","),
+      `the cabinet is not flat ${CABINET_FRONT.join(",")}: ${m.cabinetColours.join(" ")}`);
+  }
+  check(foreign.length === 0, `requests to other hosts: ${foreign.join(", ")}`);
+
+  mkdirSync(outdir, { recursive: true });
+  await page.screenshot({ path: join(outdir, name) });
+  console.log(`saved ${join(outdir, name)}`);
+
+  // the readouts, by keyboard: Tab reaches the menu's first entry, Enter opens its panel
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  const panelPh = Number(await page.textContent('#readouts dd[data-key="ph"]', { timeout: 5000 }).catch(() => NaN));
+  check(panelPh > 7 && panelPh < 9, `the readouts' pH is ${panelPh}`);
+  await page.click('#readouts button[data-days="7"]');
+  await page.waitForFunction(() => {
+    const chart = document.querySelector('#readouts [data-r="chart"]');
+    return Number(chart.dataset.points) >= 1 && /^M[\d. ]+L/.test(chart.querySelector("path").getAttribute("d"));
+  }, null, { timeout: 5000 }).catch(() => check(false, "the chart of 7 days has no line"));
+  await settle();
+  await page.screenshot({ path: join(outdir, `readouts-${name}`) });
+  await page.keyboard.press("Escape");
+  check(await page.evaluate(() => document.getElementById("readouts").hidden), "Escape did not close the readouts");
+
+  // the lens over the sand bed, a few art pixels above the tank's floor
+  await page.mouse.move(middle.x + 3, middle.y + 3);
+  await page.click('#menu button[data-panel="lens"]');
+  const sand = { x: Math.round(VIEWPORT.width / 3), y: (m.tankTop + (sceneH - 12) * m.scale) / DPR };
+  await page.mouse.move(sand.x, sand.y, { steps: 3 });
+  const lensFilled = await page.waitForFunction(() => Number(document.getElementById("lens-glass").dataset.filled) > 0 &&
+    document.querySelectorAll("#lens-legend button[data-strain]").length > 0, null, { timeout: 8000 }).catch(() => null);
+  check(lensFilled !== null, "the lens did not fill with strains over the sand");
+  await page.screenshot({ path: join(outdir, `lens-${name}`) });
+  // (the cell under the pointer may be empty: the legend's first strain is opened instead)
+  await page.click("#lens-legend button[data-strain]");
+  const inspected = await page.waitForFunction(() => {
+    const root = document.getElementById("inspector");
+    const inputs = root.querySelectorAll('.network circle[data-layer="in"]').length;
+    return !root.hidden && root.querySelectorAll('[data-i="descent"] li').length >= 1 &&
+      inputs > 0 && inputs === root.querySelectorAll(".numbers")[0].children.length;
+  }, null, { timeout: 8000 }).catch(() => null);
+  check(inspected !== null, "the inspector did not show a strain's descent and network");
+  await page.screenshot({ path: join(outdir, `inspector-${name}`) });
+  // Escape closes the inspector and the lens
+  await page.keyboard.press("Escape");
+  check(await page.evaluate(() => document.getElementById("inspector").hidden && document.getElementById("lens").hidden),
+    "Escape did not close the inspector and the lens");
+
+  if (key) {
+    await page.mouse.move(middle.x - 3, middle.y - 3);
+    await page.click('#menu button[data-panel="controls"]');
+    check(await page.isVisible('#controls [data-c="key"]') && !(await page.isVisible('#controls [data-c="with-key"]')),
+      "without a key the controls do not show the key's field alone");
+    await page.fill('#controls [data-c="key"]', key);
+    await page.keyboard.press("Enter");
+    await page.waitForSelector('#controls form[data-form="Feed"]', { state: "visible", timeout: 8000 })
+      .catch(() => check(false, "the controls did not open with the key"));
+    await page.fill('#controls form[data-form="Feed"] input[name="grams"]', "1");
+    await page.click('#controls form[data-form="Feed"] button');
+    const fed = await page.waitForFunction(
+      () => /^accepted at step \d+/.test(document.querySelector('#controls [data-c="result"]').textContent), null,
+      { timeout: 8000 }).catch(() => null);
+    check(fed !== null, `feeding was answered: ${await page.textContent('#controls [data-c="result"]')}`);
+    // the temperature's field was filled from the equipment
+    await page.waitForFunction(
+      () => Number(document.querySelector('#controls input[name="celsius"]').value) > 0, null, { timeout: 8000 })
+      .catch(() => check(false, "the settings were not read from the equipment"));
+    await page.screenshot({ path: join(outdir, `controls-${name}`) });
+    const kept = await page.evaluate((k) => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, location.href,
+      document.cookie]).includes(k), key);
+    check(!kept, "the key is in the page's storage or address");
+    check(!urls.some((u) => u.includes(key)), "the key is in a request's address");
+    await page.keyboard.press("Escape");
+  }
+
+  const maxPan = sceneW - m.viewW;
+  if (maxPan < MIN_DRIFT_ART_PX) check(m.pan === Math.floor(maxPan / 2), `the view stands at ${m.pan} of ${maxPan}`);
+  if (maxPan > 0) {
+    // toward the end of the tank that is farther away; the view stops at the tank's ends
+    const by = Math.round((DRAG_CSS_PX * DPR) / m.scale);
+    const toLeft = maxPan - m.pan >= m.pan;
+    const want = toLeft ? Math.min(m.pan + by, maxPan) : Math.max(m.pan - by, 0);
+    await page.mouse.move(middle.x, middle.y);
+    await page.mouse.down();
+    await page.mouse.move(middle.x + (toLeft ? -DRAG_CSS_PX : DRAG_CSS_PX), middle.y, { steps: 10 });
+    await page.mouse.up();
+    await settle();
+    const after = await page.evaluate(measure);
+    console.log(`drag: pan ${m.pan} -> ${after.pan} of ${maxPan}`);
+    check(after.pan !== m.pan && Math.abs(after.pan - want) <= 1,
+      `a drag of ${DRAG_CSS_PX} px moved the view from ${m.pan} to ${after.pan}, not to ${want}`);
+    // (a tank in full darkness is black wherever the view is)
+    check(after.hash !== m.hash || m.mean === 0, "the picture did not change with the drag");
+    check(after.ragged === 0, `after the drag ${after.ragged} art pixels are not flat squares`);
+  }
+  check(errors.length === 0, `console errors: ${errors.join(" | ")}`);
+} finally {
+  await browser.close();
+}
+if (failures.length > 0) {
+  for (const f of failures) console.error("FAILED: " + f);
+  process.exit(1);
+}

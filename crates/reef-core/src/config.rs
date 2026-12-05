@@ -29,18 +29,19 @@ pub struct WorldConfig {
 pub enum ConfigError {
     Length { got: usize },
     Depth { got: f64 },
+    Params(String),
 }
 
 impl std::fmt::Display for ConfigError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ConfigError::Length { got } => write!(
-                f,
-                "tank length must be {MIN_LENGTH_CELLS} to {MAX_LENGTH_CELLS} cells, got {got}"
-            ),
+            ConfigError::Length { got } => {
+                write!(f, "tank length must be {MIN_LENGTH_CELLS} to {MAX_LENGTH_CELLS} cells, got {got}")
+            }
             ConfigError::Depth { got } => {
                 write!(f, "tank depth must be {MIN_DEPTH_M} to {MAX_DEPTH_M} m, got {got}")
             }
+            ConfigError::Params(why) => write!(f, "parameters rejected: {why}"),
         }
     }
 }

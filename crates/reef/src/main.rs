@@ -1,16 +1,15 @@
 //! `reef`: one program for everything the simulated tank needs.
 //!
-//! This build has the tools for creating worlds and running them ahead of time. The server
-//! that shows a tank in the browser joins the same program later.
+//! The tools for creating worlds and running them ahead of time, and `serve`, which runs a
+//! tank in real time and shows it in the browser.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use clap::{Parser, Subcommand};
-use reef_core::carbonate::solve;
 use reef_core::config::{CELL_M, HEIGHT_CELLS, STEPS_PER_DAY};
 use reef_core::fields::Field;
-use reef_core::strain::Ability;
+use reef_core::strain::{Ability, N_ABILITIES};
 use reef_core::{LogWriter, Params, World, WorldConfig, generate_layout, load, save, write_layout_png};
 
 #[derive(Parser)]
@@ -63,6 +62,58 @@ enum Cmd {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Carry a tank to the current rules, let it settle, and say whether it recovered
+    Migrate {
+        file: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        /// Tank days to settle under the current rules
+        #[arg(long, default_value_t = 14)]
+        settle_days: u32,
+        /// Keep the file's own parameters instead of the current defaults
+        #[arg(long)]
+        keep_params: bool,
+        #[arg(long)]
+        threads: Option<usize>,
+    },
+    /// Run a tank in real time and show it in browsers
+    Serve {
+        /// Directory holding the tank: the live file, daily copies and the log
+        #[arg(long)]
+        data: PathBuf,
+        /// A world to start the tank from; only for the first start, into an empty data directory
+        #[arg(long)]
+        world: Option<PathBuf>,
+        /// Address to listen on; loopback by default, as encryption is the fronting web server's job
+        #[arg(long, default_value = "127.0.0.1:8080")]
+        listen: std::net::SocketAddr,
+        /// File holding the access key for the controls (at least 24 characters); without it the controls are off
+        #[arg(long)]
+        key_file: Option<PathBuf>,
+        /// Most viewers at once
+        #[arg(long, default_value_t = 300)]
+        max_viewers: usize,
+        /// Worker threads of the simulation
+        #[arg(long, default_value_t = 2)]
+        threads: usize,
+        /// Daily copies to keep
+        #[arg(long, default_value_t = 30)]
+        keep_copies: usize,
+        /// Outages up to this many hours are caught up step by step. After a longer one the clock moves on by whole days and the rest, under a day, is caught up: gaps under a day are always caught up
+        #[arg(long, default_value_t = 48)]
+        catch_up_hours: u32,
+        /// Seconds between saves of the live file
+        #[arg(long, default_value_t = 600)]
+        save_every_s: u32,
+        /// Name clients by the last X-Forwarded-For entry; only set it when the server can be reached through the proxy alone
+        #[arg(long)]
+        behind_proxy: bool,
+    },
+    /// Measurements on a tank, written as one JSON result
+    Experiment {
+        #[command(subcommand)]
+        which: ExperimentCmd,
+    },
     /// Show what a world file holds
     Info { file: PathBuf },
     /// Time the simulation step on a copy of a tank
@@ -72,6 +123,52 @@ enum Cmd {
         steps: u64,
         #[arg(long)]
         threads: Option<usize>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ExperimentCmd {
+    /// Where each group of strains lives: rock surface, rock inside and sand by depth, and by light
+    Strata {
+        file: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Day and night swing of oxygen and pH, read from measurement logs
+    Swing {
+        /// Log directories, read in this order and merged by step: a later row replaces an earlier one
+        /// of the same step, and rows of an abandoned timeline at steps the newer run never reached
+        /// stay in the log
+        #[arg(required = true)]
+        logs: Vec<PathBuf>,
+        /// A day is a 24 h block of steps from step 0, not midnight to midnight
+        #[arg(long)]
+        from_day: u64,
+        #[arg(long)]
+        to_day: u64,
+        /// Hours to add to the step hour to get the tank hour (the hour as the lamp sees it); without
+        /// this and `--world` the hours are step hours, not the lamp's hour
+        #[arg(long, allow_negative_numbers = true, conflicts_with = "world")]
+        clock_offset_hours: Option<f64>,
+        /// A world file whose tank clock gives that offset (its time of day at step 0). It must
+        /// belong to the logged run; a time zone changed during the run makes the hours wrong
+        #[arg(long)]
+        world: Option<PathBuf>,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Groups and pigments over time, read from measurement logs
+    Succession {
+        /// Log directories, read in this order and merged by step: a later row replaces an earlier one
+        /// of the same step, and rows of an abandoned timeline at steps the newer run never reached
+        /// stay in the log
+        #[arg(required = true)]
+        logs: Vec<PathBuf>,
+        /// Length of a period in tank days
+        #[arg(long, default_value_t = 7)]
+        every_days: u64,
+        #[arg(long)]
+        out: PathBuf,
     },
 }
 
@@ -136,12 +233,78 @@ fn run(cli: Cli) -> Result<(), String> {
             Ok(())
         }
         Cmd::Run { file, days, threads, log, out } => run_forward(&file, days, threads, log.as_deref(), &out),
+        Cmd::Migrate { file, out, settle_days, keep_params, threads } => {
+            let opts = reef::migrate::MigrateOptions { settle_days, keep_params, threads };
+            let verdict = reef::migrate::migrate(&file, &out, opts)?;
+            print!("{}", reef::migrate::table(&verdict));
+            println!("saved {}", out.display());
+            if !verdict.settled {
+                std::process::exit(2);
+            }
+            Ok(())
+        }
+        Cmd::Serve {
+            data,
+            world,
+            listen,
+            key_file,
+            max_viewers,
+            threads,
+            keep_copies,
+            catch_up_hours,
+            save_every_s,
+            behind_proxy,
+        } => reef::serve::serve(reef::serve::ServeOptions {
+            data,
+            world,
+            listen,
+            key_file,
+            max_viewers,
+            threads,
+            keep_copies,
+            catch_up_hours,
+            save_every_s,
+            behind_proxy,
+        }),
+        Cmd::Experiment { which: ExperimentCmd::Strata { file, out } } => {
+            let strata = reef::experiment::strata::measure(&open_world(&file)?);
+            reef::experiment::write_result(&strata, &out)?;
+            print!("{}", reef::experiment::strata::table(&strata));
+            println!("saved {}", out.display());
+            Ok(())
+        }
+        Cmd::Experiment { which: ExperimentCmd::Swing { logs, from_day, to_day, clock_offset_hours, world, out } } => {
+            use reef::experiment::swing::HourBasis;
+            let basis = match (clock_offset_hours, world) {
+                (Some(h), _) => HourBasis::Given(h),
+                (None, Some(path)) => HourBasis::from_clock(&open_world(&path)?.clock, &path.display().to_string()),
+                (None, None) => HourBasis::Step,
+            };
+            let swing = reef::experiment::swing::measure(&logs, from_day, to_day, &basis)?;
+            reef::experiment::write_result(&swing, &out)?;
+            print!("{}", reef::experiment::swing::table(&swing));
+            println!("saved {}", out.display());
+            Ok(())
+        }
+        Cmd::Experiment { which: ExperimentCmd::Succession { logs, every_days, out } } => {
+            let succession = reef::experiment::succession::measure(&logs, every_days)?;
+            reef::experiment::write_result(&succession, &out)?;
+            print!("{}", reef::experiment::succession::table(&succession));
+            println!("saved {}", out.display());
+            Ok(())
+        }
         Cmd::Info { file } => info(&file),
         Cmd::Bench { file, steps, threads } => bench(&file, steps, threads),
     }
 }
 
-fn run_forward(file: &Path, days: f64, threads: Option<usize>, log_dir: Option<&Path>, out: &Path) -> Result<(), String> {
+fn run_forward(
+    file: &Path,
+    days: f64,
+    threads: Option<usize>,
+    log_dir: Option<&Path>,
+    out: &Path,
+) -> Result<(), String> {
     if !(days.is_finite() && (0.0..=MAX_RUN_DAYS).contains(&days)) {
         return Err(format!("--days must be between 0 and {MAX_RUN_DAYS}"));
     }
@@ -173,6 +336,7 @@ fn run_forward(file: &Path, days: f64, threads: Option<usize>, log_dir: Option<&
             world.step();
             steps_today += 1;
             if world.step % STEPS_PER_DAY == 0 {
+                check(&world)?;
                 let ms = day_started.elapsed().as_secs_f64() * 1e3 / steps_today as f64;
                 println!("{}", day_line(&world, ms));
                 day_started = Instant::now();
@@ -181,9 +345,17 @@ fn run_forward(file: &Path, days: f64, threads: Option<usize>, log_dir: Option<&
         }
         Ok(())
     })?;
+    check(&world)?;
     save(&world, out).map_err(|e| format!("{}: {e}", out.display()))?;
     println!("saved {} at step {}", out.display(), world.step);
     Ok(())
+}
+
+/// Stops a run whose world is no longer sound, before anything of it is saved.
+fn check(world: &World) -> Result<(), String> {
+    world
+        .check_finite()
+        .map_err(|problem| format!("step {}: the world went wrong: {problem}; nothing was saved", world.step))
 }
 
 /// Concentration in µmol per litre.
@@ -192,9 +364,7 @@ fn umol_l(world: &World, f: Field) -> f64 {
 }
 
 fn ph(world: &World) -> f64 {
-    let c = world.conc_pool();
-    let p = &world.params.physics;
-    solve(c[Field::Dic as usize], c[Field::Alk as usize], c[Field::Ca as usize], world.temp_c, p.salinity, p.rho_sw).ph_total
+    reef::migrate::ph(world)
 }
 
 fn day_line(world: &World, ms_per_step: f64) -> String {
@@ -211,14 +381,10 @@ fn day_line(world: &World, ms_per_step: f64) -> String {
 }
 
 fn abilities_text(bits: u8) -> String {
-    let names = ["eat+O2", "NH3>NO2", "NO2>NO3", "eat+NO3", "light", "N2-fix", "graze"];
-    Ability::ALL
-        .iter()
-        .zip(names)
-        .filter(|(a, _)| bits & a.bit() != 0)
-        .map(|(_, n)| n)
-        .collect::<Vec<_>>()
-        .join(", ")
+    // one name per ability, in the order of `Ability::ALL`; the type makes a missing one a compile error
+    let names: [&str; N_ABILITIES] =
+        ["eat+O2", "NH3>NO2", "NO2>NO3", "eat+NO3", "light", "N2-fix", "graze", "silica shell"];
+    Ability::ALL.iter().zip(names).filter(|(a, _)| bits & a.bit() != 0).map(|(_, n)| n).collect::<Vec<_>>().join(", ")
 }
 
 fn info(file: &Path) -> Result<(), String> {
@@ -233,7 +399,12 @@ fn info(file: &Path) -> Result<(), String> {
         cfg.depth_m * 100.0,
         cfg.gross_litres()
     );
-    println!("          seed {}, {} rock and sand cells", cfg.seed, world.grid.n_porous());
+    println!(
+        "          seed {}, {} rock and sand cells, {} slots (a rock cell is a surface and an inside)",
+        cfg.seed,
+        world.grid.n_porous(),
+        world.grid.n_slots()
+    );
     println!("time      step {}, tank day {:.2}", world.step, world.step as f64 / STEPS_PER_DAY as f64);
     let c = world.conc_pool();
     println!(
@@ -252,7 +423,7 @@ fn info(file: &Path) -> Result<(), String> {
         umol_l(&world, Field::Po4)
     );
     let total: f64 = world.reg.strains.iter().map(|s| s.total_c()).sum();
-    println!("life      {} strains, {:.3e} mol C in total", world.reg.strains.len(), total);
+    println!("life      {} strains, {:.3e} mol C in total (rock insides included)", world.reg.strains.len(), total);
     let mut strains: Vec<_> = world.reg.strains.iter().collect();
     strains.sort_by(|a, b| b.total_c().total_cmp(&a.total_c()));
     for s in strains.iter().take(12) {
@@ -268,7 +439,11 @@ fn info(file: &Path) -> Result<(), String> {
         inv.c, inv.n, inv.p, inv.o, inv.ca
     );
     let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    println!("file      {} bytes, CRC-32 of the world {:08x}", bytes.len(), u32::from_le_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]));
+    println!(
+        "file      {} bytes, CRC-32 of the world {:08x}",
+        bytes.len(),
+        u32::from_le_bytes([bytes[20], bytes[21], bytes[22], bytes[23]])
+    );
     Ok(())
 }
 
@@ -296,4 +471,33 @@ fn bench(file: &Path, steps: u64, threads: Option<usize>) -> Result<(), String> 
         worst
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_ability_has_a_name() {
+        assert_eq!(abilities_text(Ability::Shell.bit()), "silica shell");
+        let all = Ability::ALL.iter().fold(0u8, |bits, a| bits | a.bit());
+        assert_eq!(abilities_text(all).split(", ").count(), Ability::ALL.len());
+        // each single ability has exactly one name in both `info` and the experiments (no "+", no "no ability")
+        for a in Ability::ALL {
+            let group = reef::experiment::group_name(a.bit());
+            assert!(!group.contains('+') && group != "no ability", "{group}");
+            assert!(!abilities_text(a.bit()).contains(", "));
+        }
+    }
+
+    #[test]
+    fn new_makes_the_reference_tank_by_default() {
+        let cli = Cli::try_parse_from(["reef", "new", "--seed", "7", "--out", "r.reef"]).unwrap();
+        let Cmd::New { seed, length_cells, depth_m, .. } = cli.command else { panic!("not `new`") };
+        let cfg = WorldConfig { length_cells, depth_m, seed };
+        cfg.validate().unwrap();
+        // as `reef info` prints it
+        assert_eq!((cfg.length_cells, HEIGHT_CELLS), (432, 180));
+        assert_eq!(format!("{:.1} L", cfg.gross_litres()), "454.9 L");
+    }
 }

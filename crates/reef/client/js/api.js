@@ -1,0 +1,111 @@
+// Asking the server over HTTP: one budget of questions for the whole page.
+//
+// The server allows each client 4 questions a second on the public inspector routes and
+// answers 429 above; viewers must not slow the simulation down, so the page asks at most
+// QUESTIONS_PER_S in any one second, whoever asks (the lamp, the readouts, the lens, the
+// inspector): every `get` of the page's one Api waits its turn, in the order asked.
+// Commands (`post`) are a key holder's and do not wait.
+//
+// Paths are relative to the page (`api/equipment`, no leading slash), so the page works
+// behind a proxy on a sub path. Nothing here touches the page or the network on import:
+// `fetch`, the clock and the timer may be given (for tests).
+
+// The most questions in any one second. Source: the implementation plan (Global Constraints).
+export const QUESTIONS_PER_S = 2;
+
+const WINDOW_MS = 1000;
+// Kept free beyond the second, milliseconds: a timer may fire, and a request may leave, a
+// little off its time.
+const GUARD_MS = 50;
+
+// The server refused or could not be reached. `status` is the HTTP status (0 when there was
+// no answer, 200 when the answer could not be read), `text` the server's own words (the
+// `error` of its JSON, else the body) or why there was no answer.
+// `retryAfterS`: the seconds the server asked to wait (its `Retry-After`), or null.
+export class ApiError extends Error {
+  constructor(status, text, retryAfterS = null) {
+    super(status > 0 ? `${text} (status ${status})` : text);
+    this.name = "ApiError";
+    this.status = status;
+    this.text = text;
+    this.retryAfterS = retryAfterS;
+  }
+}
+
+// The longest wait between two tries of a question that is asked again and again.
+export const LONGEST_RETRY_MS = 30000;
+
+// How long to wait before a repeated question (the lens, the inspector) is asked again:
+// `baseMs` after an answer; after `failures` failures in a row twice as long with each, up to
+// LONGEST_RETRY_MS, and never sooner than the server asked (`retryAfterS`).
+export function retryDelayMs(baseMs, failures, retryAfterS = null) {
+  const grown = failures > 0 ? Math.min(baseMs * 2 ** Math.min(failures, 20), LONGEST_RETRY_MS) : baseMs;
+  const asked = typeof retryAfterS === "number" && retryAfterS > 0 ? retryAfterS * 1000 : 0;
+  return Math.max(grown, asked);
+}
+
+export class Api {
+  // `base`: the page's address, which paths are relative to.
+  constructor(base, options = {}) {
+    this.base = base;
+    this.fetch = options.fetch || ((url, init) => globalThis.fetch(url, init));
+    this.now = options.now || (() => performance.now());
+    this.later = options.setTimeout || ((fn, ms) => globalThis.setTimeout(fn, ms));
+    // when the last questions were sent, at most QUESTIONS_PER_S of them, oldest first
+    this.sent = [];
+    // the last question's turn
+    this.turn = Promise.resolve();
+  }
+
+  // The answer to a question, parsed. Waits for its turn in the budget. Rejects with ApiError.
+  // `key`: for the questions only a key holder may ask (the list of copies), as the bearer.
+  get(path, key) {
+    const mine = this.turn.then(() => this.waitForRoom());
+    this.turn = mine;
+    return mine.then(() => this.ask(path, key ? { headers: { Authorization: `Bearer ${key}` } } : {}));
+  }
+
+  // A command or another key holder's request: `body` as JSON, `key` as the bearer. The
+  // answer, parsed. Rejects with ApiError.
+  post(path, body, key) {
+    const headers = { "Content-Type": "application/json" };
+    if (key) headers.Authorization = `Bearer ${key}`;
+    return this.ask(path, { method: "POST", headers, body: JSON.stringify(body) });
+  }
+
+  // Resolves when a question may be sent, and counts it as sent then.
+  async waitForRoom() {
+    if (this.sent.length >= QUESTIONS_PER_S) {
+      const free = this.sent[this.sent.length - QUESTIONS_PER_S] + WINDOW_MS + GUARD_MS;
+      const wait = free - this.now();
+      if (wait > 0) await new Promise((r) => this.later(r, wait));
+    }
+    this.sent.push(this.now());
+    if (this.sent.length > QUESTIONS_PER_S) this.sent.shift();
+  }
+
+  async ask(path, init) {
+    let answer;
+    let body;
+    try {
+      answer = await this.fetch(new URL(path, this.base), init);
+      body = await answer.text();
+    } catch (err) {
+      throw new ApiError(0, err && err.message ? err.message : "no answer");
+    }
+    let parsed;
+    let readable = true;
+    try {
+      parsed = JSON.parse(body);
+    } catch {
+      readable = false;
+    }
+    if (!answer.ok) {
+      const after = Number(answer.headers && answer.headers.get ? answer.headers.get("Retry-After") : NaN);
+      throw new ApiError(answer.status, readable && parsed && typeof parsed.error === "string" ? parsed.error : body,
+        Number.isFinite(after) && after > 0 ? after : null);
+    }
+    if (!readable) throw new ApiError(answer.status, "the answer is not JSON");
+    return parsed;
+  }
+}

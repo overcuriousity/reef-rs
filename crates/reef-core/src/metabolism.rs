@@ -14,25 +14,30 @@ use crate::light::N_BANDS;
 use crate::net::{N_OUT, OUT_DORMANT};
 use crate::params::Params;
 use crate::reactions::{
-    AMM_OX, DENIT, EXUDE, FIX_C, MINERALISE_N, MINERALISE_P, NIT_OX, N_FROM_DOM, N_FROM_N2, N_FROM_NO3,
-    N_FROM_TAN, P_FROM_DOM, P_FROM_PO4, RESP, Reaction, TAKE_C,
+    AMM_OX, DENIT, EXUDE, FIX_C, MINERALISE_N, MINERALISE_P, N_FROM_DOM, N_FROM_N2, N_FROM_NO2, N_FROM_NO3, N_FROM_TAN,
+    NIT_OX, P_FROM_DOM, P_FROM_PO4, RESP, Reaction, TAKE_C,
 };
-use crate::strain::{Ability, N_ABILITIES, Pigment, pigment_absorption};
+use crate::strain::{Ability, Pigment, pigment_absorption};
 
 /// The surroundings of a strain in one place.
 #[derive(Clone, Debug)]
 pub struct CellEnv {
     /// Concentrations in mol per m³ of water.
     pub conc: [f64; N_FIELDS],
-    /// Water volume of this place.
+    /// Water the biomass of this place is counted against for prey density and grazers'
+    /// crowding: the open water, or a slot's `Volumes::crowd_m3`.
     pub water_m3: f64,
     /// Photon flux per band, µmol per m² per s.
     pub light: [f32; N_BANDS],
     pub temp_c: f64,
-    /// Biomass of all strains here, mol C per m³ of water.
+    /// Biomass of all strains here, mol C per m³ of `water_m3`.
     pub total_c_m3: f64,
     /// Biomass here that grazers can eat, mol C.
     pub prey_c: f64,
+    /// Biomass here that a film keeps out of the grazers' reach, mol C. Zero in open water.
+    pub sheltered_c: f64,
+    /// How much holding on protects from grazers: 1 in a film, 0 in open water.
+    pub grip: f64,
 }
 
 /// The outcome of one step for one strain in one place. Amounts in mol.
@@ -78,6 +83,8 @@ pub(crate) struct Rates {
     nfix_cap: f64,
     /// Energy for staying alive, kJ. Does not shrink with `scale`.
     maintenance_kj: f64,
+    /// How much of a silica shell the strain builds, 0 to 1.
+    shell: f64,
 }
 
 impl Rates {
@@ -88,16 +95,18 @@ impl Rates {
 }
 
 /// `absorption` is the strain's pigment absorption per band (see `pigment_absorption`).
+/// `dt_s` is the time the step covers in this place, in seconds.
 pub(crate) fn rates(
     abilities: u8,
     absorption: &[f32; N_BANDS],
     expr: &[f32; N_OUT],
     biomass_c: f64,
     env: &CellEnv,
+    dt_s: f64,
     p: &Params,
 ) -> Rates {
     let mb = &p.microbe;
-    let dt = DT_S / DAY_S;
+    let dt = dt_s / DAY_S;
     let warmth = mb.q10.powf((env.temp_c - 25.0) / 10.0);
     let dormant = (expr[OUT_DORMANT] as f64).clamp(0.0, 1.0);
     let awake = 1.0 - (1.0 - mb.dormant_maint) * dormant;
@@ -144,10 +153,10 @@ pub(crate) fn rates(
     let nfix_cap = base * on(Ability::NFix) * k(Ability::NFix).vmax * monod(c(Field::N2), 1e-3);
 
     let running: f64 = Ability::ALL.iter().map(|a| on(*a)).sum();
-    let carried = (abilities & ((1 << N_ABILITIES) - 1)).count_ones() as f64;
+    let carried = abilities.count_ones() as f64;
     let maintenance_kj =
         mb.maint * 24.0 * warmth * biomass_c * dt * awake * (1.0 + mb.carry_frac * carried + mb.run_frac * running);
-    Rates { u_o, u_n, r_a, r_n, photo, u_g, nfix_cap, maintenance_kj }
+    Rates { u_o, u_n, r_a, r_n, photo, u_g, nfix_cap, maintenance_kj, shell: on(Ability::Shell) }
 }
 
 fn can_fix_carbon_chemically(abilities: u8) -> bool {
@@ -158,10 +167,7 @@ fn can_fix_carbon_chemically(abilities: u8) -> bool {
 fn dom_ratios(env: &CellEnv) -> (f64, f64) {
     let c = env.conc[Field::DomLC as usize];
     if c > 0.0 {
-        (
-            env.conc[Field::DomLN as usize].max(0.0) / c,
-            env.conc[Field::DomLP as usize].max(0.0) / c,
-        )
+        (env.conc[Field::DomLN as usize].max(0.0) / c, env.conc[Field::DomLP as usize].max(0.0) / c)
     } else {
         (0.0, 0.0)
     }
@@ -180,7 +186,7 @@ pub fn demand_bound(
     if biomass_c <= 0.0 {
         return [0.0; N_FIELDS];
     }
-    let r = rates(abilities, &pigment_absorption(pigment, p), expr, biomass_c, env, p);
+    let r = rates(abilities, &pigment_absorption(pigment, p), expr, biomass_c, env, DT_S, p);
     let b = bound_from(&r, abilities, env, p);
     std::array::from_fn(|f| b.energy[f] + b.nutrient[f])
 }
@@ -202,7 +208,9 @@ pub(crate) fn bound_from(r: &Rates, abilities: u8, env: &CellEnv, p: &Params) ->
     let mb = &p.microbe;
     let (rn, rp) = dom_ratios(env);
     let chem_energy = AMM_OX.energy_kj * r.r_a + NIT_OX.energy_kj * r.r_n + RESP.energy_kj * r.u_g;
-    let auto_growth = if can_fix_carbon_chemically(abilities) { chem_energy / mb.cost_auto } else { 0.0 };
+    // a full shell makes building cheaper, so the same energy builds more
+    let cost_auto = mb.cost_auto * (1.0 - mb.shell_saving * r.shell);
+    let auto_growth = if can_fix_carbon_chemically(abilities) { chem_energy / cost_auto } else { 0.0 };
     let max_growth = r.u_o + r.u_n + r.photo + r.u_g + auto_growth;
     energy[Field::DomLC as usize] = r.u_o + r.u_n;
     energy[Field::DomLN as usize] = (r.u_o + r.u_n) * rn;
@@ -218,9 +226,11 @@ pub(crate) fn bound_from(r: &Rates, abilities: u8, env: &CellEnv, p: &Params) ->
     let n_ext = (max_growth * BIOMASS_N_PER_C - (r.u_o + r.u_n) * rn - not_egested * BIOMASS_N_PER_C).max(0.0);
     let p_ext = (max_growth * BIOMASS_P_PER_C - (r.u_o + r.u_n) * rp - not_egested * BIOMASS_P_PER_C).max(0.0);
     nutrient[Field::Tan as usize] = n_ext * monod(env.conc[Field::Tan as usize], mb.k_tan_assim);
+    nutrient[Field::No2 as usize] = n_ext * monod(env.conc[Field::No2 as usize], mb.k_no2_assim);
     nutrient[Field::No3 as usize] = n_ext * monod(env.conc[Field::No3 as usize], mb.k_no3_assim);
     nutrient[Field::N2 as usize] = 0.5 * n_ext.min(r.nfix_cap);
     nutrient[Field::Po4 as usize] = p_ext * monod(env.conc[Field::Po4 as usize], mb.k_po4);
+    nutrient[Field::Si as usize] = max_growth * mb.si_per_c * r.shell * monod(env.conc[Field::Si as usize], mb.k_si);
     Bounds { energy, nutrient }
 }
 
@@ -286,20 +296,24 @@ pub fn budget(
     if biomass_c <= 0.0 {
         return Budget::default();
     }
-    let r = rates(abilities, &pigment_absorption(pigment, p), expr, biomass_c, env, p);
-    budget_from(&r, abilities, biomass_c, env, scale, scale, p)
+    let r = rates(abilities, &pigment_absorption(pigment, p), expr, biomass_c, env, DT_S, p);
+    budget_from(&r, abilities, biomass_c, env, scale, &[scale; N_FIELDS], DT_S, p)
 }
 
 /// The budget of `budget`, from rates that are already known. `scale` is the share of its
-/// uptake the strain gets, `nutrient_scale` the share of the nutrients it would take from
-/// the water to grow; a scarce nutrient slows growth without stopping the strain from feeding.
+/// uptake the strain gets. `nutrient_share` is, per field, the share it gets of what it
+/// would take from the water to grow; a scarce nutrient slows growth without stopping the
+/// strain from feeding, and a scarce source of nitrogen is made up from the others.
+/// `dt_s` is the time the step covers, the same the rates were worked out for.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn budget_from(
     r: &Rates,
     abilities: u8,
     biomass_c: f64,
     env: &CellEnv,
     scale: f64,
-    nutrient_scale: f64,
+    nutrient_share: &[f64; N_FIELDS],
+    dt_s: f64,
     p: &Params,
 ) -> Budget {
     let mb = &p.microbe;
@@ -330,9 +344,11 @@ pub(crate) fn budget_from(
     };
 
     // Maintenance comes first: from free energy, then by burning carbon, then by starving.
+    // A cell that cannot cover its upkeep shuts down what it cannot pay for, as real cells
+    // do: the uncovered share costs it only what dormancy costs.
     let need = r.maintenance_kj;
     let (deficit, burnt_for_upkeep, energy_left) = if energy + carbon_total * kj_per_carbon < need {
-        (need - energy - carbon_total * kj_per_carbon, carbon_total, 0.0)
+        ((need - energy - carbon_total * kj_per_carbon) * mb.dormant_maint, carbon_total, 0.0)
     } else if energy >= need {
         (0.0, 0.0, energy - need)
     } else {
@@ -349,49 +365,69 @@ pub(crate) fn budget_from(
     let p_prey = (u_g - prey_egested) * BIOMASS_P_PER_C;
 
     // How the rest of the nitrogen would be sourced, and how limiting the nutrients are.
+    let got = |f: Field| nutrient_share[f as usize].clamp(0.0, 1.0);
     let m_tan = monod(env.conc[Field::Tan as usize], mb.k_tan_assim);
+    let m_no2 = monod(env.conc[Field::No2 as usize], mb.k_no2_assim);
     let m_no3 = monod(env.conc[Field::No3 as usize], mb.k_no3_assim);
     let m_po4 = monod(env.conc[Field::Po4 as usize], mb.k_po4);
     let (mut g_org, mut g_auto) = (0.0, 0.0);
-    let (mut w_tan, mut w_no3, mut w_n2, mut external) = (0.0, 0.0, 0.0, 0.0);
+    let (mut w_tan, mut w_no2, mut w_no3, mut w_n2, mut external) = (0.0, 0.0, 0.0, 0.0, 0.0);
     let mut cost_org = mb.cost_het;
+    let mut shell_per_c = 0.0;
     if deficit == 0.0 {
-        let (g0_org, g0_auto) =
-            energy_limited_growth(carbon_left, energy_left, kj_per_carbon, mb.cost_het, mb.cost_auto, can_auto);
+        // A shell is built only as far as there is silicate; the rest of that growth waits.
+        let shelled = r.shell * monod(env.conc[Field::Si as usize], mb.k_si) * got(Field::Si);
+        let l_si = 1.0 - r.shell + shelled;
+        let saved = 1.0 - mb.shell_saving * shelled;
+        // The most growth the energy allows, with the shell's saving and before any cost of
+        // the nitrogen source. What food and prey bring is weighed against this growth, so
+        // that the growth realised below never needs more nitrogen or phosphorus than allowed.
+        let (g0_org, g0_auto) = energy_limited_growth(
+            carbon_left,
+            energy_left,
+            kj_per_carbon,
+            mb.cost_het * saved,
+            mb.cost_auto * saved,
+            can_auto,
+        );
         let g0 = g0_org + g0_auto;
         if g0 > 0.0 {
             let (n_need, p_need) = (g0 * BIOMASS_N_PER_C, g0 * BIOMASS_P_PER_C);
             let h_n = ((n_dom_cap + n_prey) / n_need).min(1.0);
             let h_p = ((p_dom_cap + p_prey) / p_need).min(1.0);
-            let still_missing = n_need * (1.0 - h_n) * (1.0 - m_tan) * (1.0 - m_no3);
+            let still_missing = n_need * (1.0 - h_n) * (1.0 - m_tan) * (1.0 - m_no2) * (1.0 - m_no3);
             let z = if abilities & Ability::NFix.bit() != 0 && still_missing > 0.0 {
                 (nfix_cap / still_missing).min(1.0)
             } else {
                 0.0
             };
-            w_tan = m_tan;
-            w_no3 = (1.0 - m_tan) * m_no3;
-            w_n2 = (1.0 - m_tan) * (1.0 - m_no3) * z;
-            external = w_tan + w_no3 + w_n2;
+            // Ammonia first, then nitrite, then nitrate, then N2; each as far as the strain
+            // gets its share of it.
+            w_tan = m_tan * got(Field::Tan);
+            w_no2 = (1.0 - m_tan) * m_no2 * got(Field::No2);
+            w_no3 = (1.0 - m_tan) * (1.0 - m_no2) * m_no3 * got(Field::No3);
+            w_n2 = (1.0 - m_tan) * (1.0 - m_no2) * (1.0 - m_no3) * z * got(Field::N2);
+            external = w_tan + w_no2 + w_no3 + w_n2;
             let l_n = h_n + (1.0 - h_n) * external;
-            let l_p = h_p + (1.0 - h_p) * m_po4;
-            // Nitrate and N2 cost energy per nitrogen, which makes each carbon dearer.
+            let l_p = h_p + (1.0 - h_p) * m_po4 * got(Field::Po4);
+            // Nitrite, nitrate and N2 cost energy per nitrogen, which makes each carbon dearer.
             let extra = if l_n > 0.0 {
-                BIOMASS_N_PER_C * (1.0 - h_n) * (w_no3 * mb.cost_no3 + w_n2 * mb.cost_nfix) / l_n
+                BIOMASS_N_PER_C * (1.0 - h_n) * (w_no2 * mb.cost_no2 + w_no3 * mb.cost_no3 + w_n2 * mb.cost_nfix) / l_n
             } else {
                 0.0
             };
-            cost_org = mb.cost_het + extra;
+            cost_org = mb.cost_het * saved + extra;
             let (ge_org, ge_auto) = energy_limited_growth(
                 carbon_left,
                 energy_left,
                 kj_per_carbon,
                 cost_org,
-                mb.cost_auto + extra,
+                mb.cost_auto * saved + extra,
                 can_auto,
             );
+            shell_per_c = mb.si_per_c * shelled / l_si.max(1e-30);
             // The tiny margin keeps rounding from asking for more nutrient than there is.
-            let limit = l_n.min(l_p) * nutrient_scale.clamp(0.0, 1.0) * (1.0 - 1e-12);
+            let limit = l_n.min(l_p).min(l_si) * (1.0 - 1e-12);
             g_org = ge_org * limit;
             g_auto = ge_auto * limit;
         }
@@ -445,12 +481,18 @@ pub(crate) fn budget_from(
     if n_rest > 0.0 {
         if external > 0.0 {
             acc.apply(&N_FROM_TAN, n_rest * w_tan / external);
+            acc.apply(&N_FROM_NO2, n_rest * w_no2 / external);
             acc.apply(&N_FROM_NO3, n_rest * w_no3 / external);
             acc.apply(&N_FROM_N2, n_rest * w_n2 / external);
         } else {
             acc.apply(&N_FROM_TAN, n_rest);
         }
     }
+
+    // Silicate becomes shell, which stays behind as particles.
+    let si_taken = growth * shell_per_c;
+    acc.add(Field::Si, -si_taken);
+    acc.add(Field::Opal, si_taken);
 
     // Phosphorus likewise.
     let p_need = growth * BIOMASS_P_PER_C;
@@ -464,7 +506,13 @@ pub(crate) fn budget_from(
     acc.apply(&P_FROM_PO4, (p_need - p_from_prey - p_from_dom).max(0.0));
 
     // Starvation and baseline mortality return biomass to the water.
-    let lysed = (deficit / RESP.energy_kj + mb.mortality * DT_S / DAY_S * biomass_c).min(biomass_c);
+    // Grazers also die faster the denser they are: their own predators are not modelled.
+    let crowding = if abilities & Ability::Graze.bit() != 0 && env.water_m3 > 0.0 {
+        mb.graze_crowding * biomass_c / env.water_m3
+    } else {
+        0.0
+    };
+    let lysed = (deficit / RESP.energy_kj + (mb.mortality + crowding) * dt_s / DAY_S * biomass_c).min(biomass_c);
     let o = &p.organic;
     for (share, c, n, ph) in [
         (o.lysis_pom, Field::PomC, Field::PomN, Field::PomP),
@@ -532,7 +580,16 @@ mod tests {
         for (f, v) in conc {
             c[*f as usize] = *v;
         }
-        CellEnv { conc: c, water_m3: 1e-3, light: [0.0; N_BANDS], temp_c: 25.0, total_c_m3: 0.0, prey_c: 0.0 }
+        CellEnv {
+            conc: c,
+            water_m3: 1e-3,
+            light: [0.0; N_BANDS],
+            temp_c: 25.0,
+            total_c_m3: 0.0,
+            prey_c: 0.0,
+            sheltered_c: 0.0,
+            grip: 0.0,
+        }
     }
 
     fn assert_balanced(b: &Budget, scale: f64) {
@@ -557,7 +614,13 @@ mod tests {
 
     #[test]
     fn nitrite_oxidiser_grows_slower_per_nitrogen() {
-        let e = env_with(&[(Field::No2, 0.05), (Field::O2, 0.2), (Field::Dic, 2.0), (Field::Tan, 0.01), (Field::Po4, 0.01)]);
+        let e = env_with(&[
+            (Field::No2, 0.05),
+            (Field::O2, 0.2),
+            (Field::Dic, 2.0),
+            (Field::Tan, 0.01),
+            (Field::Po4, 0.01),
+        ]);
         let b = budget(bit(NitOx), Pigment::None, &expr_for(bit(NitOx), 1.0), 1e-6, &e, 1.0, &p());
         let n_ox = b.d_field[Field::No3 as usize];
         assert!(n_ox > 0.0 && b.d_field[Field::No2 as usize] < 0.0);
@@ -583,7 +646,8 @@ mod tests {
 
     #[test]
     fn nitrogen_rich_food_releases_ammonia() {
-        let rich = env_with(&[(Field::DomLC, 0.1), (Field::DomLN, 0.1 / 5.0), (Field::DomLP, 0.1 / 106.0), (Field::O2, 0.2)]);
+        let rich =
+            env_with(&[(Field::DomLC, 0.1), (Field::DomLN, 0.1 / 5.0), (Field::DomLP, 0.1 / 106.0), (Field::O2, 0.2)]);
         let b = budget(bit(AerobicHet), Pigment::None, &expr_for(bit(AerobicHet), 1.0), 1e-6, &rich, 1.0, &p());
         assert!(b.d_field[Field::Tan as usize] > 0.0);
         assert_balanced(&b, 1e-6);
@@ -727,7 +791,8 @@ mod tests {
 
     fn random_case(i: u64) -> (u8, Pigment, [f32; N_OUT], f64, CellEnv, f64) {
         let r = |k: u64| unit(hash64(77, i, k, 0));
-        let abilities = 1 + (r(0) * 127.0) as u8;
+        // any set of the eight abilities, the silica shell included
+        let abilities = 1 + (r(0) * 255.0) as u8;
         let pigment = [Pigment::None, Pigment::Brown, Pigment::Red, Pigment::Green][(r(1) * 4.0) as usize];
         let expr: [f32; N_OUT] = std::array::from_fn(|k| r(10 + k as u64) as f32);
         let biomass = 10f64.powf(-12.0 + 9.0 * r(2));
@@ -736,6 +801,15 @@ mod tests {
             // a third of all values are exactly zero, to hit the empty-resource paths
             conc[f] = if r(30 + f as u64) < 0.33 { 0.0 } else { r(60 + f as u64) * 2.0 };
         }
+        // silicate absent, scarce (around its half-saturation) or plentiful, a third each
+        let si = r(90);
+        conc[Field::Si as usize] = if si < 0.33 {
+            0.0
+        } else if si < 0.67 {
+            r(91) * 4e-3
+        } else {
+            r(91) * 2.0
+        };
         let light = if r(3) < 0.4 { [0.0; N_BANDS] } else { [(r(4) * 200.0) as f32; N_BANDS] };
         let env = CellEnv {
             conc,
@@ -744,6 +818,8 @@ mod tests {
             temp_c: 15.0 + 17.0 * r(5),
             total_c_m3: r(6) * 600.0,
             prey_c: if r(7) < 0.3 { 0.0 } else { r(8) * 1e-3 },
+            sheltered_c: 0.0,
+            grip: 0.0,
         };
         (abilities, pigment, expr, biomass, env, r(9))
     }
@@ -751,7 +827,7 @@ mod tests {
     #[test]
     fn every_budget_balances_and_respects_its_bound() {
         let p = p();
-        for i in 0..3000 {
+        for i in 0..20000 {
             let (abil, pig, expr, bio, env, scale) = random_case(i);
             let b = budget(abil, pig, &expr, bio, &env, scale, &p);
             let e = budget_elements(&b);
@@ -769,6 +845,14 @@ mod tests {
                     "case {i}: took {taken} of {f:?}, bound {}",
                     scale * bound[f as usize]
                 );
+            }
+            // nitrogen, phosphorus and silicon that are not in the water cannot be taken
+            for f in [Field::Tan, Field::No2, Field::No3, Field::N2, Field::Po4, Field::DomLN, Field::DomLP, Field::Si]
+            {
+                if env.conc[f as usize] == 0.0 {
+                    let taken = -b.d_field[f as usize];
+                    assert!(taken <= 0.0, "case {i}: took {taken} of {f:?}, of which there is none");
+                }
             }
             assert!(b.prey_eaten_c <= 0.5 * env.prey_c * scale + 1e-300, "case {i}: prey");
             assert!(b.d_biomass_c >= -bio * (1.0 + 1e-12), "case {i}: lost more than it had");
@@ -809,13 +893,131 @@ mod tests {
     fn a_scarce_nutrient_slows_growth_but_not_feeding() {
         let e = env_with(&[(Field::DomLC, 0.1), (Field::O2, 0.2), (Field::Tan, 0.05), (Field::Po4, 0.01)]);
         let x = expr_for(bit(AerobicHet), 1.0);
-        let r = rates(bit(AerobicHet), &[0.0; N_BANDS], &x, 1e-6, &e, &p());
-        let full = budget_from(&r, bit(AerobicHet), 1e-6, &e, 1.0, 1.0, &p());
-        let short = budget_from(&r, bit(AerobicHet), 1e-6, &e, 1.0, 0.25, &p());
+        let r = rates(bit(AerobicHet), &[0.0; N_BANDS], &x, 1e-6, &e, DT_S, &p());
+        let full = budget_from(&r, bit(AerobicHet), 1e-6, &e, 1.0, &[1.0; N_FIELDS], DT_S, &p());
+        let short = budget_from(&r, bit(AerobicHet), 1e-6, &e, 1.0, &[0.25; N_FIELDS], DT_S, &p());
         assert!((short.new_c / full.new_c - 0.25).abs() < 1e-9, "growth follows the nutrient share");
         assert!((short.d_field[Field::Tan as usize] / full.d_field[Field::Tan as usize] - 0.25).abs() < 1e-9);
         assert!(short.d_field[Field::O2 as usize] < 0.0, "it still breathes to stay alive");
         assert_balanced(&short, 1e-6);
+    }
+
+    #[test]
+    fn nitrite_oxidiser_builds_from_nitrite_when_there_is_no_ammonia() {
+        let e = env_with(&[(Field::No2, 0.05), (Field::O2, 0.2), (Field::Dic, 2.0), (Field::Po4, 0.01)]);
+        let b = budget(bit(NitOx), Pigment::None, &expr_for(bit(NitOx), 1.0), 1e-6, &e, 1.0, &p());
+        assert!(b.new_c > 0.0, "it grows");
+        assert_eq!(b.d_field[Field::Tan as usize], 0.0);
+        // more nitrite goes than comes out as nitrate: the difference is in the biomass
+        let built_in = -b.d_field[Field::No2 as usize] - b.d_field[Field::No3 as usize];
+        assert!((built_in / (b.new_c * BIOMASS_N_PER_C) - 1.0).abs() < 1e-6);
+        assert_balanced(&b, 1e-6);
+    }
+
+    #[test]
+    fn a_scarce_nitrogen_source_is_made_up_from_another() {
+        let e = env_with(&[
+            (Field::DomLC, 0.1),
+            (Field::O2, 0.2),
+            (Field::Tan, 0.0005),
+            (Field::No3, 0.05),
+            (Field::Po4, 0.01),
+        ]);
+        let x = expr_for(bit(AerobicHet), 1.0);
+        let r = rates(bit(AerobicHet), &[0.0; N_BANDS], &x, 1e-6, &e, DT_S, &p());
+        let full = budget_from(&r, bit(AerobicHet), 1e-6, &e, 1.0, &[1.0; N_FIELDS], DT_S, &p());
+        let mut share = [1.0; N_FIELDS];
+        share[Field::Tan as usize] = 0.01;
+        let short = budget_from(&r, bit(AerobicHet), 1e-6, &e, 1.0, &share, DT_S, &p());
+        assert!(short.new_c > 0.45 * full.new_c, "nitrate carries most of the growth");
+        assert!(short.new_c < full.new_c);
+        // it takes no more ammonia than its share
+        assert!(short.d_field[Field::Tan as usize] >= 0.011 * full.d_field[Field::Tan as usize]);
+        assert_balanced(&short, 1e-6);
+    }
+
+    #[test]
+    fn crowded_grazers_die_faster() {
+        let mut e = env_with(&[(Field::O2, 0.2)]);
+        e.water_m3 = 1e-6;
+        let x = expr_for(bit(Graze), 1.0);
+        // the same water, a thousand times the grazers: 0.001 and 1 mol C per m3
+        let sparse = budget(bit(Graze), Pigment::None, &x, 1e-9, &e, 1.0, &p());
+        let dense = budget(bit(Graze), Pigment::None, &x, 1e-6, &e, 1.0, &p());
+        assert!(dense.lysed_c / 1e-6 > 1.2 * sparse.lysed_c / 1e-9);
+        // other strains do not
+        let y = expr_for(bit(AerobicHet), 1.0);
+        let few = budget(bit(AerobicHet), Pigment::None, &y, 1e-9, &e, 1.0, &p());
+        let many = budget(bit(AerobicHet), Pigment::None, &y, 1e-6, &e, 1.0, &p());
+        assert!((many.lysed_c / 1e-6 / (few.lysed_c / 1e-9) - 1.0).abs() < 1e-9);
+        assert_balanced(&dense, 1e-6);
+    }
+
+    fn lit(conc: &[(Field, f64)]) -> CellEnv {
+        let mut e = env_with(conc);
+        e.light = [20.0; N_BANDS];
+        e
+    }
+
+    #[test]
+    fn a_shell_needs_silicate_and_makes_growth_cheaper() {
+        let both = bit(Photo) | bit(Shell);
+        let x = expr_for(both, 1.0);
+        let base = [(Field::Dic, 2.0), (Field::Tan, 0.05), (Field::Po4, 0.01), (Field::O2, 0.2)];
+        let with_si = lit(&[&base[..], &[(Field::Si, 0.05)]].concat());
+        let without = lit(&base);
+        let rich = budget(both, Pigment::Brown, &x, 1e-6, &with_si, 1.0, &p());
+        let poor = budget(both, Pigment::Brown, &x, 1e-6, &without, 1.0, &p());
+        let plain = budget(bit(Photo), Pigment::Brown, &expr_for(bit(Photo), 1.0), 1e-6, &with_si, 1.0, &p());
+        assert!(rich.new_c > 0.0);
+        assert!(poor.new_c < 1e-6 * rich.new_c, "no silicate, no growth with a full shell: {}", poor.new_c);
+        assert!(rich.new_c > 1.05 * plain.new_c, "the shell pays: {} against {}", rich.new_c, plain.new_c);
+        // silicate turns into shell at the set ratio, nearly, as silicate is plentiful
+        let si = -rich.d_field[Field::Si as usize];
+        assert!((rich.d_field[Field::Opal as usize] - si).abs() < 1e-18);
+        let per_c = si / rich.new_c;
+        assert!(per_c > 0.12 && per_c <= 0.13 + 1e-9, "{per_c} mol Si per mol C");
+        assert_eq!(plain.d_field[Field::Si as usize], 0.0);
+        assert_balanced(&rich, 1e-6);
+    }
+
+    /// Organic food that covers the nitrogen and phosphorus of the growth the strain would make
+    /// without its shell, but not of the larger growth the shell allows. With no ammonia and no
+    /// phosphate in the water, the rest of that growth must wait; nothing is taken from the
+    /// empty fields.
+    #[test]
+    fn a_shelled_consumer_takes_no_nitrogen_or_phosphorus_that_is_not_there() {
+        let both = bit(AerobicHet) | bit(Shell);
+        // food nitrogen and phosphorus per carbon: 0.55 of what biomass needs, between the
+        // yield without a shell (about 0.50 here) and with one (about 0.58)
+        let e = env_with(&[
+            (Field::DomLC, 0.1),
+            (Field::DomLN, 0.1 * 0.55 * BIOMASS_N_PER_C),
+            (Field::DomLP, 0.1 * 0.55 * BIOMASS_P_PER_C),
+            (Field::O2, 0.2),
+            (Field::Si, 0.05),
+        ]);
+        let b = budget(both, Pigment::None, &expr_for(both, 1.0), 1e-6, &e, 1.0, &p());
+        assert!(b.new_c > 0.0);
+        assert!(-b.d_field[Field::Tan as usize] <= 0.0, "took ammonia: {}", -b.d_field[Field::Tan as usize]);
+        assert!(-b.d_field[Field::Po4 as usize] <= 0.0, "took phosphate: {}", -b.d_field[Field::Po4 as usize]);
+        assert!(b.d_field[Field::Opal as usize] > 0.0, "it builds its shell");
+        assert_balanced(&b, 1e-6);
+    }
+
+    /// A shelled nitrogen fixer short of everything but N2 never fixes more than its capacity.
+    #[test]
+    fn a_shelled_fixer_fixes_no_more_than_its_capacity() {
+        let all = bit(Photo) | bit(NFix) | bit(Shell);
+        let x = expr_for(all, 1.0);
+        // little N2, so that fixation, not light, limits growth
+        let e = lit(&[(Field::Dic, 2.0), (Field::N2, 1e-5), (Field::Po4, 0.01), (Field::O2, 0.2), (Field::Si, 0.05)]);
+        let r = rates(all, &pigment_absorption(Pigment::Red, &p()), &x, 1e-6, &e, DT_S, &p());
+        let b = budget_from(&r, all, 1e-6, &e, 1.0, &[1.0; N_FIELDS], DT_S, &p());
+        let fixed = -2.0 * b.d_field[Field::N2 as usize];
+        assert!(fixed > 0.0 && b.new_c > 0.0);
+        assert!(fixed <= r.nfix_cap, "fixed {fixed} mol N, capacity {}", r.nfix_cap);
+        assert_balanced(&b, 1e-6);
     }
 
     #[test]

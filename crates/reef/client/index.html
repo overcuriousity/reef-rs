@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>reef</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="tank"></canvas>
+<div id="hover" class="fading" aria-hidden="true"></div>
+<p id="storage-error" role="alert"></p>
+<nav id="menu" class="fading" aria-label="Menu">
+<button type="button" data-panel="readouts">Readouts</button>
+<button type="button" data-panel="lens">Lens</button>
+<button type="button" data-panel="controls">Controls</button>
+</nav>
+<section id="readouts" class="panel" aria-label="Readouts" hidden>
+<h2>Readouts</h2>
+<p><span data-r="time"></span><br><span data-r="mode"></span></p>
+<dl data-r="values"></dl>
+<h3>History</h3>
+<p class="choices">
+<select data-r="field" aria-label="What the chart shows"></select>
+<span data-r="days" role="group" aria-label="Days shown"></span>
+</p>
+<div class="chart">
+<svg data-r="chart" viewBox="0 0 300 100" preserveAspectRatio="none" role="img" aria-label="History of the chosen reading">
+<line data-r="cursor" class="cursor" y1="0" y2="100" visibility="hidden"/>
+<path data-r="line"/>
+</svg>
+<span data-r="max" class="max"></span>
+<span data-r="mid" class="mid"></span>
+<span data-r="min" class="min"></span>
+</div>
+<p data-r="note" class="note"></p>
+<h3>Life, by carbon</h3>
+<div data-r="bar" class="bar"></div>
+<ul data-r="legend" class="legend"></ul>
+<h3>Events</h3>
+<ol data-r="events" class="events"></ol>
+</section>
+<section id="lens" class="panel" aria-label="Lens" hidden>
+<h2>Lens</h2>
+<p class="note">Move the pointer over rock or sand: each cell takes the colour of the strain densest in it. Click a cell or a strain for more.</p>
+<ul id="lens-legend" class="legend"></ul>
+</section>
+<canvas id="lens-glass" hidden></canvas>
+<section id="inspector" class="panel left" aria-label="Inspector" hidden>
+<h2><span data-i="title"></span> <button type="button" data-i="close">Close</button></h2>
+<p data-i="note" class="note"></p>
+<div data-i="body"></div>
+</section>
+<section id="controls" class="panel" aria-label="Controls" hidden>
+<h2>Controls</h2>
+<p data-c="result" class="result" role="status"></p>
+<p data-c="progress" class="note"></p>
+<form data-c="key-form">
+<label>Key <input data-c="key" type="password" autocomplete="one-time-code" aria-label="Key"></label>
+<button type="submit">Use key</button>
+<p class="note">The controls need the tank's key. It is kept for this tab only, until the page is closed or reloaded.</p>
+</form>
+<fieldset data-c="with-key" hidden>
+<div data-c="forms"></div>
+<h3>Lamp: the most each channel may give</h3>
+<div data-c="caps"></div>
+<p class="note">The lamp's daily schedule cannot be changed here yet.</p>
+<h3>Fast forward</h3>
+<form data-c="ff-form"><label><input data-c="ff-days" type="number" min="1" step="1" value="1" aria-label="Days to fast forward"> days</label>
+<button type="submit">Fast forward</button></form>
+<h3>Daily copies</h3>
+<ul data-c="copies"></ul>
+</fieldset>
+<p data-c="forget-row" hidden><button type="button" data-c="forget">Forget the key</button></p>
+</section>
+<p id="status">connecting...</p>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

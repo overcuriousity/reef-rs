@@ -163,27 +163,43 @@ pub struct LightField {
     pub cell: Vec<[f32; N_BANDS]>,
 }
 
+/// Share of each band that survives one cell of water, weakened by the water itself and by
+/// what is dissolved and suspended in it.
+fn through_one_cell(pool_conc: &[f64; N_FIELDS], p: &Params) -> [f64; N_BANDS] {
+    let lp = &p.light;
+    std::array::from_fn(|b| {
+        let yellow =
+            lp.cdom_a440 * pool_conc[Field::DomRC as usize] * (-lp.cdom_slope * (band_centre_nm(b) - 440.0)).exp();
+        let cloud = lp.pom_atten * pool_conc[Field::PomC as usize];
+        (-(lp.water_abs[b] + yellow + cloud) * CELL_M).exp()
+    })
+}
+
+/// The light of every row of a tank `h` cells high in a column of water only, with nothing
+/// shading it: row `y` gets `top · through^(y + 1)`. It is the light of the open water in front
+/// of and behind the rock at that depth, which the slice does not hold.
+pub fn row_profile(h: usize, top: &[f64; N_BANDS], pool_conc: &[f64; N_FIELDS], p: &Params) -> Vec<[f32; N_BANDS]> {
+    let through = through_one_cell(pool_conc, p);
+    let mut beam = *top;
+    (0..h)
+        .map(|_| {
+            for b in 0..N_BANDS {
+                beam[b] *= through[b];
+            }
+            beam.map(|v| v as f32)
+        })
+        .collect()
+}
+
 /// Light in the tank for a given lamp output at the surface.
 ///
 /// Direct light goes straight down, weakened by the water and by what is dissolved and
 /// suspended in it, and stops at the first rock or sand. Water in shadow receives a share of
 /// the light of its row that fades with distance from the nearest lit water.
-pub fn compute_light(
-    grid: &Grid,
-    top: &[f64; N_BANDS],
-    pool_conc: &[f64; N_FIELDS],
-    p: &Params,
-) -> LightField {
+pub fn compute_light(grid: &Grid, top: &[f64; N_BANDS], pool_conc: &[f64; N_FIELDS], p: &Params) -> LightField {
     let (w, h) = (grid.w, grid.h);
     let lp = &p.light;
-    // Share of each band that survives one cell of water.
-    let through: [f64; N_BANDS] = std::array::from_fn(|b| {
-        let yellow = lp.cdom_a440
-            * pool_conc[Field::DomRC as usize]
-            * (-lp.cdom_slope * (band_centre_nm(b) - 440.0)).exp();
-        let cloud = lp.pom_atten * pool_conc[Field::PomC as usize];
-        (-(lp.water_abs[b] + yellow + cloud) * CELL_M).exp()
-    });
+    let through = through_one_cell(pool_conc, p);
     let is_water = |x: usize, y: usize| grid.kind(x, y) == CellKind::Water;
     let mut cell = vec![[0.0f32; N_BANDS]; w * h];
     let mut lit = vec![false; w * h];
@@ -229,8 +245,11 @@ pub fn compute_light(
 
 impl LightField {
     /// Light reaching a porous slot: that of the water directly above if there is any,
-    /// otherwise a scattered share of the water beside or below it.
+    /// otherwise a scattered share of the water beside or below it. A rock inside gets none.
     pub fn at_slot(&self, grid: &Grid, slot: usize, p: &Params) -> [f32; N_BANDS] {
+        if grid.is_inside(slot) {
+            return [0.0; N_BANDS];
+        }
         let (x, y) = grid.slot_xy(slot);
         if grid.open_above(slot) {
             return self.cell[(y - 1) * grid.w + x];
@@ -249,6 +268,22 @@ impl LightField {
             return [0.0; N_BANDS];
         }
         sum.map(|v| (v / count * p.light.scatter) as f32)
+    }
+
+    /// Light reaching the films of a slot. A rock surface also faces the open water in front
+    /// of and behind the rock, which sends it the scattered share `scatter` of the unshadowed
+    /// light of its row (`profile`, from `row_profile`); per band it takes the larger of that
+    /// and `at_slot`. Sand gets `at_slot` alone, and a rock inside none.
+    pub fn at_surface(&self, grid: &Grid, profile: &[[f32; N_BANDS]], slot: usize, p: &Params) -> [f32; N_BANDS] {
+        if grid.is_inside(slot) {
+            return [0.0; N_BANDS];
+        }
+        let own = self.at_slot(grid, slot, p);
+        let (x, y) = grid.slot_xy(slot);
+        if grid.kind(x, y) != CellKind::Rock {
+            return own;
+        }
+        std::array::from_fn(|b| own[b].max((p.light.scatter * profile[y][b] as f64) as f32))
     }
 
     /// Photosynthetically active radiation: the photon flux between 400 and 700 nm.
@@ -324,7 +359,7 @@ mod tests {
         let p = Params::default_params();
         let l = compute_light(&g, &[100.0; N_BANDS], &CLEAN, &p);
         let under_opening = l.cell[g.w * 25 + 30][3];
-        let beside = l.cell[g.w * 25 + 27][3];
+        let beside = l.cell[g.w * 25 + 28][3];
         assert!(under_opening > 90.0);
         assert!(beside > 0.0 && beside < 0.3 * under_opening);
     }
@@ -364,6 +399,84 @@ mod tests {
         assert!(under > 0.0 && under < l.cell[g.w * 53 + 30][3]);
         let buried = g.slot(30, 51).unwrap();
         assert_eq!(l.at_slot(&g, buried, &p), [0.0; N_BANDS]);
+    }
+
+    #[test]
+    fn the_profile_is_the_light_of_an_open_column() {
+        let g = tank(false);
+        let p = Params::default_params();
+        let mut conc = CLEAN;
+        conc[Field::DomRC as usize] = 0.2;
+        conc[Field::PomC as usize] = 0.3;
+        let top: [f64; N_BANDS] = std::array::from_fn(|b| 50.0 + 10.0 * b as f64);
+        let l = compute_light(&g, &top, &conc, &p);
+        let profile = row_profile(g.h, &top, &conc, &p);
+        assert_eq!(profile.len(), g.h);
+        for y in 0..170 {
+            let column = l.cell[y * g.w + 30];
+            for b in 0..N_BANDS {
+                assert!((profile[y][b] / column[b] - 1.0).abs() < 1e-6, "row {y} band {b}");
+            }
+        }
+        // the profile goes on below the sand as if the water did
+        assert!((0..N_BANDS).all(|b| profile[175][b] > 0.0 && profile[175][b] < profile[169][b]));
+    }
+
+    /// The shelf tank lit from above with its light and row profile.
+    fn lit_shelf() -> (Grid, Params, LightField, Vec<[f32; N_BANDS]>) {
+        let g = tank(true);
+        let p = Params::default_params();
+        let l = compute_light(&g, &[100.0; N_BANDS], &CLEAN, &p);
+        let profile = row_profile(g.h, &[100.0; N_BANDS], &CLEAN, &p);
+        (g, p, l, profile)
+    }
+
+    #[test]
+    fn a_rock_face_gets_scattered_light_from_the_front() {
+        let (g, p, l, profile) = lit_shelf();
+        let hidden = g.slot(30, 51).unwrap();
+        assert_eq!(g.water_faces(hidden), 0);
+        assert_eq!(l.at_slot(&g, hidden, &p), [0.0; N_BANDS]);
+        let got = l.at_surface(&g, &profile, hidden, &p);
+        for b in 0..N_BANDS {
+            let want = p.light.scatter * profile[51][b] as f64;
+            assert!((got[b] as f64 / want - 1.0).abs() < 1e-6, "band {b}: {} vs {want}", got[b]);
+        }
+    }
+
+    #[test]
+    fn rock_under_open_water_keeps_the_light_from_above() {
+        let (g, p, l, profile) = lit_shelf();
+        let top_of_shelf = g.slot(30, 50).unwrap();
+        assert_eq!(l.at_surface(&g, &profile, top_of_shelf, &p), l.at_slot(&g, top_of_shelf, &p));
+        // under the shelf the shaded water beside it gives less than the front does
+        let underside = g.slot(30, 52).unwrap();
+        let (own, got) = (l.at_slot(&g, underside, &p), l.at_surface(&g, &profile, underside, &p));
+        for b in 0..N_BANDS {
+            let front = (p.light.scatter * profile[52][b] as f64) as f32;
+            assert_eq!(got[b], own[b].max(front), "band {b}");
+        }
+        assert!(got[3] > own[3]);
+    }
+
+    #[test]
+    fn an_inside_is_dark() {
+        let (g, p, l, profile) = lit_shelf();
+        for slot in g.n_porous()..g.n_slots() {
+            assert_eq!(l.at_surface(&g, &profile, slot, &p), [0.0; N_BANDS], "inside {slot}");
+        }
+        assert!(g.n_inside() > 0);
+    }
+
+    #[test]
+    fn deep_sand_is_dark() {
+        let (g, p, l, profile) = lit_shelf();
+        let deep = g.slot(30, 175).unwrap();
+        assert_eq!(l.at_surface(&g, &profile, deep, &p), [0.0; N_BANDS]);
+        // sand at the bed surface keeps the light of the water above, and no more
+        let bed = g.slot(5, 170).unwrap();
+        assert_eq!(l.at_surface(&g, &profile, bed, &p), l.at_slot(&g, bed, &p));
+        assert!(l.at_slot(&g, bed, &p)[3] > 0.0);
     }
 
     #[test]

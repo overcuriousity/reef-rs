@@ -1,5 +1,9 @@
 //! Simulation core of the reef tank: water, light, rock and microbial strains.
 
+// The numeric loops here index several arrays by field, band or slot at once; a counted
+// loop says that more plainly than zipped iterators.
+#![allow(clippy::needless_range_loop)]
+
 pub mod carbonate;
 pub mod config;
 pub mod dynamics;
@@ -9,10 +13,10 @@ pub mod flow;
 pub mod grid;
 pub mod inventory;
 pub mod layout;
-pub mod net;
 pub mod light;
 pub mod measure;
 pub mod metabolism;
+pub mod net;
 pub mod params;
 pub mod pool;
 pub mod reactions;

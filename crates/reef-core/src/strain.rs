@@ -2,6 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::fields::{Field, PoreFields, Volumes};
+use crate::grid::{CellKind, Grid};
+use crate::inventory::{BIOMASS_N_PER_C, BIOMASS_P_PER_C};
 use crate::light::{N_BANDS, band_centre_nm};
 use crate::net::{BLOCK, N_OUT, Net, OUT_ATTACH, OUT_DORMANT};
 use crate::params::Params;
@@ -25,9 +28,11 @@ pub enum Ability {
     NFix = 5,
     /// Eats other strains.
     Graze = 6,
+    /// Builds a silica shell, as diatoms do: growth gets cheaper, but needs dissolved silicate.
+    Shell = 7,
 }
 
-pub const N_ABILITIES: usize = 7;
+pub const N_ABILITIES: usize = 8;
 
 impl Ability {
     pub const ALL: [Ability; N_ABILITIES] = [
@@ -38,6 +43,7 @@ impl Ability {
         Ability::Photo,
         Ability::NFix,
         Ability::Graze,
+        Ability::Shell,
     ];
 
     pub const fn bit(self) -> u8 {
@@ -121,21 +127,96 @@ pub struct Registry {
     pub ancestors: Vec<LineageRecord>,
 }
 
-/// The seven seed strains, modelled on real groups, drifting in the open water.
+/// The most strains a split may leave alive: the design's limit on strains (section 6.4).
+pub const SPLIT_LIMIT: usize = 200;
+
+/// Divides `amount` into `k` parts: `k - 1` equal shares and a remainder at least as large.
+/// Every share is a whole multiple of the spacing of floating-point numbers at `amount`, so
+/// the parts, added in any order, give back exactly `amount`.
+fn divide(amount: f64, k: usize) -> (f64, f64) {
+    let size = amount.abs();
+    let spacing = f64::from_bits(size.to_bits() + 1) - size;
+    // `size` is a whole number of spacings, fewer than 2^53, so this count is exact
+    let units = (size / spacing) as u64;
+    let share = ((units / k as u64) as f64 * spacing).copysign(amount);
+    (amount - (k - 1) as f64 * share, share)
+}
+
+impl Registry {
+    /// Splits a strain into itself and one new strain per network in `parts`. Its biomass in the
+    /// open water and in every slot is divided evenly; the original keeps the remainder, so the
+    /// parts sum exactly to what was there. Each new strain carries the original's abilities,
+    /// pigment and map of blocks, the given network, a fresh id and a lineage record. Refuses,
+    /// changing nothing, an unknown id or a split that would leave more than `SPLIT_LIMIT`
+    /// strains. Returns the new ids in the order of `parts`.
+    ///
+    /// `SPLIT_LIMIT` equals the default `microbe.max_strains`; a caller whose world carries a
+    /// lower limit must check that itself, or the twins are culled at the next hourly limit.
+    /// The step after a split starts every strain's hourly growth tally afresh, as after a
+    /// mutation, so a split run is not comparable step for step with an unsplit one.
+    pub fn split_strain(&mut self, id: u32, parts: &[Net], step: u64) -> Result<Vec<u32>, String> {
+        let i = self.strains.iter().position(|s| s.id == id).ok_or_else(|| format!("no living strain {id}"))?;
+        let after = self.strains.len() + parts.len();
+        if after > SPLIT_LIMIT {
+            return Err(format!("the split would leave {after} strains, more than the limit of {SPLIT_LIMIT}"));
+        }
+        let k = parts.len() + 1;
+        let original = &mut self.strains[i];
+        let (rest, pool_share) = divide(original.pool_c, k);
+        original.pool_c = rest;
+        let mut pore_share = vec![0.0; original.pore_c.len()];
+        for (c, share) in original.pore_c.iter_mut().zip(&mut pore_share) {
+            let (rest, s) = divide(*c, k);
+            *c = rest;
+            *share = s;
+        }
+        let template = original.clone();
+        let mut ids = Vec::with_capacity(parts.len());
+        for net in parts {
+            let twin = Strain {
+                id: self.next_id,
+                parent: Some(id),
+                born_step: step,
+                net: net.clone(),
+                pool_c: pool_share,
+                pore_c: pore_share.clone(),
+                ..template.clone()
+            };
+            self.next_id += 1;
+            self.ancestors.push(LineageRecord {
+                id: twin.id,
+                parent: Some(id),
+                born_step: step,
+                abilities: twin.abilities,
+            });
+            ids.push(twin.id);
+            self.strains.push(twin);
+        }
+        Ok(ids)
+    }
+}
+
+/// How strongly a seed runs each of its abilities. Close to full strength, but far enough
+/// from it that a mutation can still move the level either way.
+pub const SEED_LEVEL: f32 = 0.9;
+
+/// The eight seed strains, modelled on real groups, drifting in the open water.
 ///
 /// They carry abilities but no regulation: each runs its abilities at a constant level, so
 /// any responsiveness found later was evolved.
-pub fn seed_registry(n_porous: usize, pool_m3: f64, p: &Params) -> Registry {
+/// `n_slots` is the number of slots, rock insides included.
+pub fn seed_registry(n_slots: usize, pool_m3: f64, p: &Params) -> Registry {
     use Ability::*;
     // (abilities, pigment, tendency to settle on surfaces)
-    let seeds: [(&[Ability], Pigment, f32); 7] = [
-        (&[AmmOx], Pigment::None, 0.8),              // ammonia-oxidising archaea
-        (&[NitOx], Pigment::None, 0.8),              // nitrite oxidisers
-        (&[AerobicHet], Pigment::None, 0.5),         // oxygen-using consumers
-        (&[AerobicHet, Denit], Pigment::None, 0.8),  // nitrate breathers
-        (&[Photo], Pigment::Brown, 0.8),             // diatoms
-        (&[Photo, NFix], Pigment::Red, 0.8),         // cyanobacteria
-        (&[Graze], Pigment::None, 0.5),              // single-celled grazers
+    let seeds: [(&[Ability], Pigment, f32); 8] = [
+        (&[AmmOx], Pigment::None, 0.8),             // ammonia-oxidising archaea
+        (&[NitOx], Pigment::None, 0.8),             // nitrite oxidisers
+        (&[AerobicHet], Pigment::None, 0.5),        // oxygen-using consumers
+        (&[AerobicHet, Denit], Pigment::None, 0.8), // nitrate breathers
+        (&[Photo, Shell], Pigment::Brown, 0.8),     // diatoms
+        (&[Photo, NFix], Pigment::Red, 0.8),        // cyanobacteria
+        (&[Graze], Pigment::None, 0.5),             // single-celled grazers
+        (&[Photo], Pigment::Green, 0.8),            // green algae
     ];
     let strains: Vec<Strain> = seeds
         .iter()
@@ -144,7 +225,7 @@ pub fn seed_registry(n_porous: usize, pool_m3: f64, p: &Params) -> Registry {
             let mut levels = [0.02f32; N_OUT];
             let mut bits = 0u8;
             for a in abilities.iter() {
-                levels[*a as usize] = 0.5;
+                levels[*a as usize] = SEED_LEVEL;
                 bits |= a.bit();
             }
             levels[OUT_ATTACH] = *attach;
@@ -157,8 +238,8 @@ pub fn seed_registry(n_porous: usize, pool_m3: f64, p: &Params) -> Registry {
                 pigment: *pigment,
                 net: Net::flat(levels),
                 pool_c: p.microbe.seed_c * pool_m3,
-                pore_c: vec![0.0; n_porous],
-                active: vec![false; n_porous.div_ceil(BLOCK)],
+                pore_c: vec![0.0; n_slots],
+                active: vec![false; n_slots.div_ceil(BLOCK)],
             }
         })
         .collect();
@@ -169,19 +250,87 @@ pub fn seed_registry(n_porous: usize, pool_m3: f64, p: &Params) -> Registry {
     Registry { next_id: strains.len() as u32, strains, ancestors }
 }
 
+/// Live rock: rock that comes out of a running tank with its films in place. Every seed
+/// strain is put into the rock cells within `live_rock.depth` cells of open water, at the
+/// density the parameters give for it per m³ of pore water, on the surface and in the inside
+/// alike. The dead material that breaks down over the first weeks (`live_rock.dead_c` per m³
+/// of the cell's pore water) is all put inside. Sand starts bare. Densities of zero give dry
+/// rock.
+pub fn place_live_rock(reg: &mut Registry, pore: &mut PoreFields, grid: &Grid, vol: &Volumes, p: &Params) {
+    let lr = &p.live_rock;
+    // steps from open water, through rock only
+    let mut depth = vec![usize::MAX; grid.n_porous()];
+    let mut queue = std::collections::VecDeque::new();
+    let is_rock = |slot: usize| {
+        let (x, y) = grid.slot_xy(slot);
+        grid.kind(x, y) == CellKind::Rock
+    };
+    for slot in 0..grid.n_porous() {
+        if is_rock(slot) && grid.water_faces(slot) > 0 {
+            depth[slot] = 1;
+            queue.push_back(slot);
+        }
+    }
+    while let Some(slot) = queue.pop_front() {
+        if depth[slot] >= lr.depth {
+            continue;
+        }
+        let (x, y) = grid.slot_xy(slot);
+        for (nx, ny) in grid.neighbours(x, y) {
+            if let Some(n) = grid.slot(nx, ny)
+                && is_rock(n)
+                && depth[n] == usize::MAX
+            {
+                depth[n] = depth[slot] + 1;
+                queue.push_back(n);
+            }
+        }
+    }
+    // the live rock cells: (surface, inside), in slot order
+    let live: Vec<(usize, usize)> = grid
+        .inside_pairs()
+        .iter()
+        .map(|&(s, i)| (s as usize, i as usize))
+        .filter(|&(s, _)| depth[s] != usize::MAX)
+        .collect();
+    // the dead material live rock brings along, all of the cell's inside
+    for &(surface, inside) in &live {
+        let dead = lr.dead_c * vol.crowd_m3[surface];
+        pore.f[Field::PomC as usize][inside] += dead;
+        pore.f[Field::PomN as usize][inside] += dead * BIOMASS_N_PER_C;
+        pore.f[Field::PomP as usize][inside] += dead * BIOMASS_P_PER_C;
+    }
+    for (strain, density) in reg.strains.iter_mut().zip(&lr.c) {
+        if *density <= 0.0 {
+            continue;
+        }
+        for &(surface, inside) in &live {
+            for slot in [surface, inside] {
+                strain.pore_c[slot] = density * vol.pore_water_m3[slot];
+                strain.active[slot / BLOCK] = true;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_split_limit_is_the_default_strain_limit() {
+        assert_eq!(SPLIT_LIMIT, crate::params::Params::default_params().microbe.max_strains);
+    }
     use crate::light::N_BANDS;
     use crate::net::{BLOCK, N_OUT, OUT_ATTACH, OUT_DORMANT};
     use crate::params::Params;
 
     #[test]
-    fn seven_seeds() {
+    fn eight_seeds() {
         let p = Params::default_params();
         let r = seed_registry(1000, 0.3, &p);
-        assert_eq!(r.strains.len(), 7);
-        assert_eq!(r.next_id, 7);
+        assert_eq!(r.strains.len(), 8);
+        assert_eq!(r.next_id, 8);
         for (i, s) in r.strains.iter().enumerate() {
             assert_eq!(s.id, i as u32);
             assert_eq!(s.parent, None);
@@ -200,7 +349,7 @@ mod tests {
         assert!(r.strains[5].has(Ability::Photo) && r.strains[5].has(Ability::NFix));
         assert_eq!(r.strains[5].pigment, Pigment::Red);
         assert!(r.strains[6].has(Ability::Graze));
-        assert_eq!(r.ancestors.len(), 7);
+        assert_eq!(r.ancestors.len(), 8);
     }
 
     #[test]
@@ -209,12 +358,122 @@ mod tests {
         let r = seed_registry(10, 0.3, &p);
         let x = [3.0f32; crate::net::N_IN];
         let out: [f32; N_OUT] = r.strains[3].net.eval(&x);
-        assert!((out[Ability::AerobicHet as usize] - 0.5).abs() < 1e-6);
-        assert!((out[Ability::Denit as usize] - 0.5).abs() < 1e-6);
+        assert!((out[Ability::AerobicHet as usize] - SEED_LEVEL).abs() < 1e-6);
+        assert!((out[Ability::Denit as usize] - SEED_LEVEL).abs() < 1e-6);
         assert!((out[OUT_ATTACH] - 0.8).abs() < 1e-6);
         assert!((out[OUT_DORMANT] - 0.02).abs() < 1e-6);
         let free = r.strains[2].net.eval(&x); // consumers drift more than they settle
         assert!((free[OUT_ATTACH] - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn live_rock_carries_every_seed_near_its_surface_only() {
+        let cfg = crate::config::WorldConfig { length_cells: 150, depth_m: 0.3, seed: 11 };
+        let g = crate::layout::generate_layout(&cfg);
+        let p = Params::default_params();
+        let vol = Volumes::new(&cfg, &g, &p, 1.0);
+        let mut r = seed_registry(g.n_slots(), vol.pool_m3, &p);
+        let mut pore = PoreFields::new(g.n_slots());
+        place_live_rock(&mut r, &mut pore, &g, &vol, &p);
+        for (s, density) in r.strains.iter().zip(&p.live_rock.c) {
+            let mut filled = 0;
+            for slot in 0..g.n_porous() {
+                let (x, y) = g.slot_xy(slot);
+                let here = s.pore_c[slot];
+                if g.kind(x, y) == CellKind::Sand {
+                    assert_eq!(here, 0.0, "sand starts bare");
+                } else if g.water_faces(slot) > 0 {
+                    assert!((here - density * vol.pore_water_m3[slot]).abs() < 1e-18);
+                }
+                if here > 0.0 {
+                    filled += 1;
+                    assert!(s.active[slot / BLOCK]);
+                }
+            }
+            let rock = (0..g.n_porous()).filter(|s| g.kind(g.slot_xy(*s).0, g.slot_xy(*s).1) == CellKind::Rock).count();
+            assert!(filled > 0 && filled < rock, "{filled} of {rock} rock cells filled");
+        }
+    }
+
+    /// A small tank with live rock placed: grid, volumes, parameters, registry and pores.
+    fn live_rock_tank() -> (Grid, Volumes, Params, Registry, PoreFields) {
+        let cfg = crate::config::WorldConfig { length_cells: 150, depth_m: 0.3, seed: 11 };
+        let g = crate::layout::generate_layout(&cfg);
+        let p = Params::default_params();
+        let vol = Volumes::new(&cfg, &g, &p, 1.0);
+        let mut r = seed_registry(g.n_slots(), vol.pool_m3, &p);
+        let mut pore = PoreFields::new(g.n_slots());
+        place_live_rock(&mut r, &mut pore, &g, &vol, &p);
+        (g, vol, p, r, pore)
+    }
+
+    #[test]
+    fn dead_material_is_placed_inside() {
+        let (g, vol, p, r, pore) = live_rock_tank();
+        let pom = |f: Field, slot: usize| pore.f[f as usize][slot];
+        let mut selected = 0;
+        for (surface, inside) in g.inside_pairs() {
+            let (surface, inside) = (surface as usize, inside as usize);
+            assert_eq!(pom(Field::PomC, surface), 0.0, "rock surfaces start without dead material");
+            let has_film = r.strains[0].pore_c[surface] > 0.0;
+            let want = if has_film { p.live_rock.dead_c * p.physics.porosity_rock * vol.cell_m3 } else { 0.0 };
+            assert!((pom(Field::PomC, inside) - want).abs() <= 1e-15 * want, "inside {inside}");
+            assert!((pom(Field::PomN, inside) - want * BIOMASS_N_PER_C).abs() <= 1e-15 * want);
+            assert!((pom(Field::PomP, inside) - want * BIOMASS_P_PER_C).abs() <= 1e-15 * want);
+            selected += has_film as usize;
+        }
+        assert!(selected > 0);
+        for slot in 0..g.n_porous() {
+            if g.inside_of(slot).is_none() {
+                assert_eq!(pom(Field::PomC, slot), 0.0, "sand starts without dead material");
+            }
+        }
+    }
+
+    #[test]
+    fn live_rock_films_sit_on_surface_and_inside() {
+        let (g, vol, p, r, _) = live_rock_tank();
+        for (s, density) in r.strains.iter().zip(&p.live_rock.c) {
+            let mut selected = 0;
+            for (surface, inside) in g.inside_pairs() {
+                let (surface, inside) = (surface as usize, inside as usize);
+                let on_surface = s.pore_c[surface];
+                if g.water_faces(surface) > 0 {
+                    assert!(on_surface > 0.0, "rock touching water is live");
+                }
+                if on_surface > 0.0 {
+                    selected += 1;
+                    assert!((on_surface - density * vol.pore_water_m3[surface]).abs() <= 1e-15 * on_surface);
+                    let want = density * vol.pore_water_m3[inside];
+                    assert!((s.pore_c[inside] - want).abs() <= 1e-15 * want, "inside {inside}");
+                    assert!(s.active[surface / BLOCK] && s.active[inside / BLOCK]);
+                } else {
+                    assert_eq!(s.pore_c[inside], 0.0, "rock too deep stays bare inside too");
+                }
+            }
+            assert!(selected > 0 && selected < g.n_inside(), "{selected} of {} rock cells", g.n_inside());
+            // per selected rock cell, the same carbon as one film over its whole pore water
+            let (surface, inside) =
+                g.inside_pairs().into_iter().find(|&(su, _)| s.pore_c[su as usize] > 0.0).expect("a selected cell");
+            let cell = s.pore_c[surface as usize] + s.pore_c[inside as usize];
+            let want = density * p.physics.porosity_rock * vol.cell_m3;
+            assert!((cell - want).abs() <= 1e-14 * want, "{cell} vs {want}");
+        }
+    }
+
+    #[test]
+    fn dry_rock_when_the_densities_are_zero() {
+        let cfg = crate::config::WorldConfig { length_cells: 150, depth_m: 0.3, seed: 11 };
+        let g = crate::layout::generate_layout(&cfg);
+        let mut p = Params::default_params();
+        p.live_rock.c = [0.0; 8];
+        p.live_rock.dead_c = 0.0;
+        let vol = Volumes::new(&cfg, &g, &p, 1.0);
+        let mut r = seed_registry(g.n_slots(), vol.pool_m3, &p);
+        let mut pore = PoreFields::new(g.n_slots());
+        place_live_rock(&mut r, &mut pore, &g, &vol, &p);
+        assert!(r.strains.iter().all(|s| s.pore_c.iter().all(|c| *c == 0.0)));
+        assert!(pore.f[Field::PomC as usize].iter().all(|c| *c == 0.0));
     }
 
     #[test]
@@ -223,6 +482,111 @@ mod tests {
         let mut r = seed_registry(4, 1.0, &p);
         r.strains[0].pore_c = vec![1.0, 2.0, 0.0, 0.5];
         assert!((r.strains[0].total_c() - (3.5 + 1.0e-6)).abs() < 1e-12);
+    }
+
+    /// A seed registry whose diatom strain (id 4) holds awkward amounts: thirds, tenths, a
+    /// subnormal, zero, and hashed values over many orders of magnitude.
+    fn awkward_registry() -> Registry {
+        let p = Params::default_params();
+        let mut r = seed_registry(600, 0.3, &p);
+        let s = &mut r.strains[4];
+        s.pool_c = 1.0 / 3.0;
+        for (slot, c) in s.pore_c.iter_mut().enumerate() {
+            let u = crate::rng::unit(crate::rng::hash64(9, slot as u64, 0, 0));
+            *c = match slot % 6 {
+                0 => 0.0,
+                1 => 0.1 * slot as f64,
+                2 => f64::from_bits(slot as u64), // subnormal
+                _ => u * 10f64.powi(-((slot % 13) as i32)),
+            };
+        }
+        s.active = vec![true, false, true];
+        r
+    }
+
+    fn twin_nets() -> Vec<Net> {
+        let mut levels = [0.3f32; N_OUT];
+        levels[OUT_ATTACH] = 0.6;
+        let mut other = Net::flat([0.5; N_OUT]);
+        other.w1[2][4] = 0.75;
+        vec![Net::flat(levels), other]
+    }
+
+    #[test]
+    fn a_split_keeps_every_amount() {
+        let mut r = awkward_registry();
+        let before = r.strains[4].clone();
+        let ids = r.split_strain(4, &twin_nets(), 1234).unwrap();
+        let find = |id: u32| r.strains.iter().find(|s| s.id == id).unwrap();
+        let (orig, a, b) = (find(4), find(ids[0]), find(ids[1]));
+        let places = std::iter::once((before.pool_c, orig.pool_c, a.pool_c, b.pool_c))
+            .chain((0..600).map(|slot| (before.pore_c[slot], orig.pore_c[slot], a.pore_c[slot], b.pore_c[slot])));
+        for (was, o, x, y) in places {
+            assert_eq!(o + x + y, was, "{o} + {x} + {y}");
+            assert_eq!(x + y + o, was, "in any order");
+            assert_eq!(x, y, "the twins get equal shares");
+            let spacing = f64::from_bits(was.to_bits() + 1) - was;
+            assert!(x >= 0.0 && o >= x && o - x <= 2.0 * spacing, "evenly divided: {was} into {o}, {x}");
+        }
+        assert!(a.pool_c > 0.0 && a.pore_c[1] > 0.0);
+    }
+
+    #[test]
+    fn the_twins_carry_the_same_abilities_and_the_given_networks() {
+        let mut r = awkward_registry();
+        let before = r.strains[4].clone();
+        let nets = twin_nets();
+        let ids = r.split_strain(4, &nets, 1234).unwrap();
+        assert_eq!(ids, vec![8, 9]);
+        assert_eq!(r.next_id, 10);
+        assert_eq!(r.strains.len(), 10);
+        assert_eq!(r.strains[4].net, before.net, "the original keeps its network");
+        assert_eq!(r.strains[4].id, 4);
+        for (id, net) in ids.iter().zip(&nets) {
+            let t = r.strains.iter().find(|s| s.id == *id).unwrap();
+            assert_eq!(t.parent, Some(4));
+            assert_eq!(t.born_step, 1234);
+            assert_eq!(t.abilities, before.abilities);
+            assert_eq!(t.pigment, before.pigment);
+            assert_eq!(&t.net, net);
+            assert_eq!(t.active, before.active);
+            let record = r.ancestors.iter().find(|a| a.id == *id).expect("a lineage record");
+            assert_eq!(
+                *record,
+                LineageRecord { id: *id, parent: Some(4), born_step: 1234, abilities: before.abilities }
+            );
+        }
+    }
+
+    #[test]
+    fn a_split_past_the_limit_is_refused_and_changes_nothing() {
+        let mut r = awkward_registry();
+        let add_one = |r: &mut Registry| {
+            let mut s = r.strains[0].clone();
+            s.id = r.next_id;
+            r.next_id += 1;
+            r.strains.push(s);
+        };
+        while r.strains.len() < 198 {
+            add_one(&mut r);
+        }
+        let mut fits = r.clone();
+        assert_eq!(fits.split_strain(4, &twin_nets(), 5).unwrap().len(), 2);
+        assert_eq!(fits.strains.len(), 200);
+        add_one(&mut r);
+        let before = r.clone();
+        let err = r.split_strain(4, &twin_nets(), 5).unwrap_err();
+        assert!(err.contains("201") && err.contains("200"), "{err}");
+        assert_eq!(r, before);
+    }
+
+    #[test]
+    fn splitting_an_unknown_strain_is_an_error() {
+        let mut r = awkward_registry();
+        let before = r.clone();
+        let err = r.split_strain(99, &twin_nets(), 5).unwrap_err();
+        assert!(err.contains("99"), "{err}");
+        assert_eq!(r, before);
     }
 
     #[test]
