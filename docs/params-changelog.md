@@ -846,3 +846,31 @@ What this means and does not mean:
   assumption; so are the boundary layer's values from stage 1.
 - The scale check of Task 13 (`long_scale_check_of_production_against_upkeep`) and the finding of
   Task 16 describe the values before this entry.
+
+## 2026-12-05: Stage 2 Plan B, Task 1: needs
+
+No parameter value changed. `SpeciesDef::needs` (`coral::needs`) works out what a species needs from
+the numbers that run its body; `reef info` prints them. These are results, not parameters:
+
+| | light from | stress above | current from | up to | saturation above |
+|---|---|---|---|---|---|
+| Pocillopora damicornis | 104 µmol photons | 314 | 0.12 m/s | 30 °C | 1.0 |
+| Pulsing xenia | 124 µmol photons | 628 | 0.02 m/s | 30 °C | none stated |
+
+How: the smallest piece that lives as stocked (a stony coral: one patch; xenia: one column of a frag's
+stalk, four cells with the polyps on the top one), polyps fully out, otherwise the naive answers, its
+state held as stocked, over the 144 ten-minute steps of the default schedule in reef water at 25 °C
+(the values of the body's tests, aragonite saturation 1, so nothing is laid down). "Light from" is the
+PAR on the face at full power, with the default lamp's spectrum, at which the day's fixed carbon equals
+the day's burnt carbon; "current from" is the same at the default lamp's full 300 µmol photons;
+"stress above" is the PAR at which `ros_k` times the day's mean unused share of absorbed light equals
+`repair × bleach_at`.
+
+Ruling (the plan said 0.1 m/s): the light is searched at 0.18 m/s, the slower end of the reference
+tank's current over its rock. At 0.1 m/s the oxygen that can leave the tissue (`o2_excess_max`) caps
+Pocillopora's fixation at 0.91 to 0.94 of its upkeep in any light up to 2,000 µmol photons, so no
+light could be stated. The need for current (0.12 m/s) says the same thing where it belongs.
+
+Found, not acted on: Pocillopora's "stress above" (314) lies just over the default lamp's 300 at the
+surface. A frag near the surface in the reference tank is close to slow bleaching by the model's own
+numbers. It rests on `ros_k`, `repair`, `bleach_at` and `o2_excess_max`, all assumptions.

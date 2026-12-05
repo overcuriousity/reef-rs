@@ -387,6 +387,21 @@ fn abilities_text(bits: u8) -> String {
     Ability::ALL.iter().zip(names).filter(|(a, _)| bits & a.bit() != 0).map(|(_, n)| n).collect::<Vec<_>>().join(", ")
 }
 
+/// A species' needs in one line, as `reef info` prints them.
+fn needs_text(n: &reef_core::coral::needs::Needs) -> String {
+    let light = match (n.par_min, n.par_stress) {
+        (None, _) => "light from: no light is enough".to_string(),
+        (Some(lo), None) => format!("light from {lo:.0} µmol photons"),
+        (Some(lo), Some(hi)) => format!("light from {lo:.0} µmol photons (stress above {hi:.0})"),
+    };
+    let current = match n.flow_min {
+        None => "no current is enough".to_string(),
+        Some(v) => format!("current from {v:.2} m/s"),
+    };
+    let saturation = n.omega_min.map_or(String::new(), |v| format!(", saturation above {v:.1}"));
+    format!("needs: {light}, {current}, up to {:.0} °C{saturation}; feeds on {}", n.temp_max_c, n.feeds_on.join(", "))
+}
+
 fn info(file: &Path) -> Result<(), String> {
     let world = open_world(file)?;
     let cfg = &world.cfg;
@@ -467,6 +482,10 @@ fn info(file: &Path) -> Result<(), String> {
             c.tissue_c(),
             c.skeleton_mol
         );
+    }
+    for sp in &world.corals.species {
+        println!("species   {}", sp.name);
+        println!("          {}", needs_text(&sp.needs(&world.params)));
     }
     let inv = world.inventory();
     println!(

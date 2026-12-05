@@ -111,6 +111,11 @@ fn info_lists_the_colonies() {
         "{line}"
     );
     assert!(text.contains("rock layer:") && text.contains("front layer: 0 rock and"), "{text}");
+    // every species in the file states its needs
+    let needs: Vec<&str> = text.lines().map(str::trim).filter(|l| l.starts_with("needs: light from")).collect();
+    assert_eq!(needs.len(), 2, "{text}");
+    assert!(needs[0].contains("saturation above 1.0; feeds on particles, drifting microbes"), "{}", needs[0]);
+    assert!(needs[1].contains("°C; feeds on"), "a soft coral states no saturation: {}", needs[1]);
     // a tank without corals says so
     let o = reef(&dir, &["info", "a.reef"]);
     assert!(stdout(&o).contains("corals    0 colonies, 0 alive, 0 patches"), "{}", stdout(&o));
