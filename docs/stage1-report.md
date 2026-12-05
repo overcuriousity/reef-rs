@@ -29,7 +29,7 @@ and an inside").
 | Run-in | passed: run in on day 10.8; 24 h after the dose ammonia 0.08, nitrite 0.23 µmol/L | ammonia below 3, nitrite below 1 |
 | Conservation, 30 tank days | passed: drift 7.9e-14 | 1e-9 |
 | Repeatable, 5 tank days | passed: identical with 1 or 6 threads | identical |
-| Speed, six-month warm-up | still running when this was written | 24 hours |
+| Speed, six-month warm-up | passed: 24.5 ms per step, 10.6 hours for six tank months, machine idle | 24 hours |
 | Speed, worst case | **failed**: mean 895 ms per step, machine idle | 500 ms |
 | Serving 300 viewers on two cores | passed: nobody dropped, longest gap 10.0 s, 153 MiB | none dropped |
 | Migration check, day-22 tank | settled | ammonia below 3, nitrite below 1 |
@@ -144,7 +144,7 @@ setup and caveats in `docs/gates-stage1.md`).
 | daily pH swing | 0.017 | 0.022 |
 | Step time, fresh reference tank, 2 threads, idle | 34.7 ms | 7.8 ms |
 | Worst case gate, idle | 895 ms, failed | 223 ms, passed |
-| Six-month warm-up gate | still running | still running |
+| Six-month warm-up gate, 6 threads on 4 cores, idle | 24.5 ms per step, 10.6 hours | 6.5 ms per step, 2.8 hours |
 
 The run-in behaves the same. The step is 4.0 to 4.4 times faster and the worst-case gate
 passes. The coarser tank keeps a fifth less nitrate, a tenth more living carbon and swings a

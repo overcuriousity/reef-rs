@@ -130,7 +130,7 @@ unless a line names the older code.
 | Run-in (`gate_run_in`) | **passed**: die-off peaks ammonia 0.82 (day 1.4) and nitrite 4.11 µmol/L (day 1.8); below detection from day 5.8, run in on day 10.8; 24 h after the dose ammonia 0.08 and nitrite 0.23 µmol/L, nitrite 0.12 after 36 h; 8 strains | ammonia below 3, nitrite below 1 µmol/L; within 8 weeks |
 | Conservation over 30 tank days | **passed**: largest drift 7.850e-14; 8 strains alive | 1e-9 |
 | Repeatable over 5 tank days | **passed**: byte-identical worlds (4,649,174 bytes), run twice and with 1 or 6 threads | identical |
-| Speed, six-month warm-up, 6 threads | still running when this was written | 24 hours |
+| Speed, six-month warm-up, 6 threads | **passed**: 24.50 ms per step on day 30 with 8 strains, machine otherwise idle, so 10.6 hours for six tank months (the old code, on the loaded machine: 41.18 ms) | 24 hours |
 | Speed, worst case, 2 threads | **failed**: mean 895 ms, worst 1479 ms per step over 400 steps, machine otherwise idle (load 0.3). Before the insides' minute, on the loaded machine: mean 1451 ms, worst 1789 ms | mean 0.5 s |
 
 The dose is cleared much faster than under the old model (nitrite 0.23 µmol/L after 24 hours
@@ -204,7 +204,7 @@ every fitted rate. Same tank volume (454.9 L reference; living carbon at the sta
 | daily pH swing, days 15 to 21 | 0.017 | 0.022 |
 | Step time, fresh reference tank at noon, 2 threads, idle | 34.7 ms | 7.8 ms |
 | Worst case gate, 2 threads, idle | 895 ms, failed | 223 ms, passed |
-| Six-month warm-up gate | still running | still running |
+| Six-month warm-up gate, 6 threads on 4 cores, idle | 24.5 ms per step, 10.6 hours | 6.5 ms per step, 2.8 hours |
 
 What it shows: the run-in and the dose test come out nearly the same; the step is 4.0 to 4.4
 times faster. What differs: 6 mm ends with about a fifth less nitrate, a tenth more living
