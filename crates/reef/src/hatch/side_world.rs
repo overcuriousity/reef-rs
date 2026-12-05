@@ -1,9 +1,11 @@
 //! The side world a starter network is tried in: the smallest tank with one frag, stepped
 //! with the corals alone in held water, and disturbed a few times a day.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 use reef_core::config::{Layer, STEPS_PER_DAY};
+use reef_core::fields::{Field, N_FIELDS};
 use reef_core::net::Net;
 use reef_core::rng::hash64;
 use reef_core::world::HeldWater;
@@ -75,6 +77,64 @@ pub fn side_world(seed: u64, water: &HeldWater) -> World {
     let mut world = World::create(cfg, Params::default_params(), 0).expect("the smallest tank can be made");
     world.hold_water(water);
     world
+}
+
+/// The mean concentrations, field by field, of the open water over the last full tank day
+/// of the measurement log in `dir`: the mean of that day's `"kind":"chem"` rows, which hold
+/// every field under its name (`Field::name`). A day is full when it holds a whole day of
+/// chem rows at the log's own spacing (the smallest distance between two of its chem rows);
+/// a log that has no such day is refused.
+pub fn day_mean_of_log(dir: &Path) -> Result<[f64; N_FIELDS], String> {
+    let at = |path: &Path, why: String| format!("{}: {why}", path.display());
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map_err(|e| at(dir, e.to_string()))?
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .filter(|p| {
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            name.starts_with("measurements-day-") && name.ends_with(".jsonl")
+        })
+        .collect();
+    files.sort();
+    // per tank day: its chem rows' count and the sum of every field
+    let mut days: BTreeMap<u64, (u64, [f64; N_FIELDS])> = BTreeMap::new();
+    let mut steps = Vec::new();
+    for path in &files {
+        let text = std::fs::read_to_string(path).map_err(|e| at(path, e.to_string()))?;
+        for (n, line) in text.lines().enumerate().filter(|(_, l)| l.contains("\"chem\"")) {
+            let here = |why: String| at(path, format!("line {}: {why}", n + 1));
+            let row: serde_json::Value = serde_json::from_str(line).map_err(|e| here(e.to_string()))?;
+            if row["kind"] != "chem" {
+                continue;
+            }
+            let step = row["step"].as_u64().ok_or_else(|| here("a chem row without a step".into()))?;
+            let (count, sums) = days.entry(step / STEPS_PER_DAY).or_insert((0, [0.0; N_FIELDS]));
+            for f in Field::ALL {
+                let v = row[f.name()].as_f64().filter(|v| v.is_finite());
+                sums[f as usize] += v.ok_or_else(|| here(format!("a chem row without a number for {}", f.name())))?;
+            }
+            *count += 1;
+            steps.push(step);
+        }
+    }
+    steps.sort_unstable();
+    let spacing = steps.windows(2).map(|w| w[1] - w[0]).filter(|d| *d > 0).min();
+    let full = spacing.map(|d| STEPS_PER_DAY.div_ceil(d));
+    let last_full = full.and_then(|full| days.iter().rev().find(|(_, (count, _))| *count >= full));
+    match last_full {
+        Some((_, (count, sums))) => Ok(sums.map(|sum| sum / *count as f64)),
+        None => Err(at(dir, "no full tank day of chem rows".into())),
+    }
+}
+
+/// The water the hatchery holds its frags in: the open water of `world`, with the
+/// concentrations replaced by the mean of the last full tank day of `log` if one is given
+/// (`day_mean_of_log`). The temperature and the drifting cells stay the world's.
+pub fn held_water_of(world: &World, log: Option<&Path>) -> Result<HeldWater, String> {
+    let mut held = world.held_water();
+    if let Some(dir) = log {
+        held.conc = day_mean_of_log(dir)?;
+    }
+    Ok(held)
 }
 
 /// The steps of day `day` at which the frag is disturbed, sorted: `per_day` of them, by
@@ -190,6 +250,90 @@ pub(crate) mod tests {
         assert!(c.cells.iter().any(|k| k.touch > 0.0), "it was disturbed");
         w.check_shape().unwrap();
         w.check_finite().unwrap();
+    }
+
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("reef-hatch-unit-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A chem row as the measurement log writes it: every field at `base`, `PomC` at `pom_c`.
+    fn chem_row(step: u64, base: f64, pom_c: f64) -> String {
+        let mut row = serde_json::Map::new();
+        row.insert("step".into(), serde_json::json!(step));
+        row.insert("kind".into(), serde_json::json!("chem"));
+        for f in Field::ALL {
+            row.insert(f.name().into(), serde_json::json!(if f == Field::PomC { pom_c } else { base }));
+        }
+        row.insert("ph".into(), serde_json::json!(8.1));
+        serde_json::Value::Object(row).to_string()
+    }
+
+    /// Writes rows into the log's file of tank day `day`.
+    fn write_day(dir: &Path, day: u64, rows: &[String]) {
+        std::fs::write(dir.join(format!("measurements-day-{day:06}.jsonl")), rows.join("\n") + "\n").unwrap();
+    }
+
+    const DAY: u64 = STEPS_PER_DAY;
+
+    #[test]
+    fn the_held_water_is_the_last_full_days_mean() {
+        let dir = temp_dir("day-mean");
+        // day 2: full, but not the last full one; day 3: full; day 4: cut short
+        write_day(&dir, 2, &[chem_row(2 * DAY, 9.0, 50.0), chem_row(2 * DAY + DAY / 2, 9.0, 70.0)]);
+        let other = serde_json::json!({ "step": 3 * DAY + 60, "kind": "strains", "strains": [] }).to_string();
+        write_day(&dir, 3, &[chem_row(3 * DAY, 0.5, 1.0), other, chem_row(3 * DAY + DAY / 2, 1.5, 3.0)]);
+        write_day(&dir, 4, &[chem_row(4 * DAY, 7.0, 100.0)]);
+        std::fs::write(dir.join("notes.txt"), "not a log file").unwrap();
+        let mean = day_mean_of_log(&dir).unwrap();
+        assert_eq!(mean[Field::PomC as usize], 2.0);
+        assert_eq!(mean[Field::Po4 as usize], 1.0);
+        assert!(Field::ALL.iter().all(|f| *f == Field::PomC || mean[*f as usize] == 1.0));
+        // temperature and drifting cells stay those of the world the water is taken from
+        let (world, _) = base();
+        let own = world.held_water();
+        let held = held_water_of(&world, Some(&dir)).unwrap();
+        assert_eq!((held.conc, held.drift_c, held.temp_c), (mean, own.drift_c, own.temp_c));
+        assert_eq!(held_water_of(&world, None).unwrap().conc, own.conc);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_log_without_a_full_day_is_refused() {
+        let dir = temp_dir("no-full-day");
+        let refused = |dir: &Path| {
+            let why = day_mean_of_log(dir).unwrap_err();
+            assert_eq!(why, format!("{}: no full tank day of chem rows", dir.display()));
+        };
+        // an empty directory, a log with one chem row, and one whose only day is cut short
+        refused(&dir);
+        write_day(&dir, 4, &[chem_row(4 * DAY, 7.0, 100.0)]);
+        refused(&dir);
+        write_day(
+            &dir,
+            4,
+            &[chem_row(4 * DAY, 7.0, 1.0), chem_row(4 * DAY + 6, 7.0, 1.0), chem_row(4 * DAY + 12, 7.0, 1.0)],
+        );
+        refused(&dir);
+        // a directory that is not there
+        let why = day_mean_of_log(&dir.join("missing")).unwrap_err();
+        assert!(why.contains("missing"), "{why}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_chem_row_that_lacks_a_field_is_refused() {
+        let dir = temp_dir("lacks-field");
+        let broken = chem_row(3 * DAY + DAY / 2, 1.0, 1.0).replace("\"Po4\":1.0", "\"Po4\":null");
+        write_day(&dir, 3, &[chem_row(3 * DAY, 1.0, 1.0), broken]);
+        let why = day_mean_of_log(&dir).unwrap_err();
+        assert!(why.contains("Po4") && why.contains("measurements-day-000003.jsonl"), "{why}");
+        write_day(&dir, 3, &[chem_row(3 * DAY, 1.0, 1.0), "{\"kind\":\"chem\", cut sho".into()]);
+        let why = day_mean_of_log(&dir).unwrap_err();
+        assert!(why.contains("measurements-day-000003.jsonl"), "{why}");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

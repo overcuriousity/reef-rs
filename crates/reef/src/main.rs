@@ -140,6 +140,10 @@ enum Cmd {
         /// A world file whose open water the frags are kept in; a new small tank's water if omitted
         #[arg(long)]
         water: Option<PathBuf>,
+        /// A measurement log (of `reef run --log`) whose last full tank day gives the held
+        /// water's concentrations, as that day's mean, instead of those of the `--water` file
+        #[arg(long, requires = "water")]
+        water_log: Option<PathBuf>,
         /// Steps a frag lives, instead of whole days
         #[arg(long, hide = true)]
         steps: Option<u64>,
@@ -268,7 +272,7 @@ fn run(cli: Cli) -> Result<(), String> {
         Cmd::Run { file, days, threads, log, no_feed, out } => {
             run_forward(&file, days, threads, log.as_deref(), !no_feed, &out)
         }
-        Cmd::Hatch { species, generations, population, days, seed, threads, water, steps, out } => {
+        Cmd::Hatch { species, generations, population, days, seed, threads, water, water_log, steps, out } => {
             let threads = match threads {
                 Some(n) => n,
                 None => std::thread::available_parallelism().map_or(1, |n| n.get()),
@@ -277,7 +281,15 @@ fn run(cli: Cli) -> Result<(), String> {
                 return Err(format!("there is no coral species {species:?}"));
             }
             let (held, water_from) = match &water {
-                Some(path) => (open_world(path)?.held_water(), format!("the open water of {}", path.display())),
+                Some(path) => {
+                    let held = reef::hatch::side_world::held_water_of(&open_world(path)?, water_log.as_deref())?;
+                    let mut from = format!("the open water of {}", path.display());
+                    if let Some(dir) = &water_log {
+                        from +=
+                            &format!(", its concentrations the mean of the last full tank day in {}", dir.display());
+                    }
+                    (held, from)
+                }
                 None => {
                     let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed };
                     let fresh = World::create(cfg, Params::default_params(), 0).map_err(|e| e.to_string())?;
