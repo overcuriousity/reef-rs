@@ -16,7 +16,8 @@
 //   down, and the drift stands still (as it does while placing and in the Lens).
 //   The picture's frame is the tank's front glass (projection.js): `artAt` gives places in
 //   the picture, and whoever needs a cell turns them into one with `unproject` at the depth
-//   of the layer meant.
+//   of the layer meant. Over the picture lies the overlay (`overlay`; ghost.js): the frag
+//   being placed and the selected colony's outline.
 // - The surroundings (surround.js: drawSurround): the lamp's fixture hanging above the tank
 //   where there is room for it (fit: `lampH`), its glow in the mix of the channels' colours
 //   at the simulation's lamp levels (`setLamp`; dark while the lamp's channels are not yet
@@ -76,6 +77,13 @@ export class View {
     this.placing = false;
     // the wheel's turn not yet made into a step of zoom, CSS pixels (fit.js: wheelSteps)
     this.wheelRest = 0;
+    // What is drawn over the tank's picture and is not part of it (ghost.js: the frag being
+    // placed, the selected colony's outline): a function giving a list of images `{ left,
+    // top, w, h, rgba }` in the picture's art pixels (nulls are skipped), asked whenever the
+    // picture is put on the off-screen canvas; whoever changes what it gives calls `draw`.
+    this.overlay = null;
+    this.overCanvas = document.createElement("canvas");
+    this.overCtx = this.overCanvas.getContext("2d");
     window.addEventListener("resize", () => this.fit());
     this.watchRatio();
     this.listenForDrags();
@@ -152,8 +160,20 @@ export class View {
     if (!this.pictureChanged && !moving) return;
     if (this.coralScene) this.coralScene.draw(this.tank, this.corals, ms);
     this.pictureCtx.putImageData(this.image, 0, 0);
+    if (this.overlay) for (const over of this.overlay()) if (over) this.drawOver(over);
     this.pictureChanged = false;
     this.dirty = true;
+  }
+
+  // One image of the overlay over the picture, by its alpha (putImageData would replace the
+  // picture's pixels; drawImage lays it over them).
+  drawOver({ left, top, w, h, rgba }) {
+    if (!(w > 0 && h > 0)) return;
+    // (setting the size clears the canvas)
+    this.overCanvas.width = w;
+    this.overCanvas.height = h;
+    this.overCtx.putImageData(new ImageData(rgba, w, h), 0, 0);
+    this.pictureCtx.drawImage(this.overCanvas, left, top);
   }
 
   // Size the canvas and place the tank for the window as it is now.

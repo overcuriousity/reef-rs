@@ -27,7 +27,8 @@
 import { Api } from "./api.js";
 import { Aquarium } from "./aquarium.js";
 import { captionOf } from "./runin.js";
-import { Shop } from "./shop.js";
+import { Shop, placeUnder } from "./shop.js";
+import { ghostImage } from "./ghost.js";
 import { makeReflectance } from "./colour.js";
 import { Controls } from "./controls.js";
 import { coralSceneOf, materialsOf } from "./coralscene.js";
@@ -38,7 +39,7 @@ import { Menu } from "./menu.js";
 import { PROTOCOL, Tank, PerTank } from "./protocol.js";
 import { Readouts, showQuick, groupName } from "./readouts.js";
 import { Scene, lampColours, lampChannelsOf, lampRetryS } from "./scene.js";
-import { Sheets, fitPlace } from "./sheets.js";
+import { Sheets } from "./sheets.js";
 import { Sprite, loadSprites, materialOf } from "./sprites.js";
 import { connect } from "./stream.js";
 import { View } from "./view.js";
@@ -60,16 +61,24 @@ const caption = document.getElementById("caption");
 // what the life cycle's panel judges by: the newest frame, or that the server has no tank
 const stateNow = () => (tank.none ? { mode: "NoTank" } : tank.frame);
 const aquarium = new Aquarium(document.getElementById("aquarium"), api, () => controls.key, stateNow);
-// what the shop sets frags into: the tank now shown, its places, and whether the stream is live
+// the frag being placed, as drawn over the tank's picture (ghost.js), or null
+let ghost = null;
+// what the shop sets frags into: the tank now shown, its places, whether the stream is live,
+// and where the frag being placed is drawn
 const shop = new Shop(document.getElementById("shop"), api, new URL("shop/", location.href).href, () => controls.key,
   () => (shown && !tank.none ? {
     artAt: (x, y) => view.artAt(x, y),
-    placeOf: (art) => fitPlace(tank.frontKinds, shown.hello.width, shown.hello.height, shown.scene.cellPx, art.x, art.y),
-    // while a frag is dragged or a tapped card waits for its place, the tank does not drift:
-    // the place judged is the place the frag is set at
+    placeOf: (art) => placeUnder(shown.scene, shown.scene.width, art.x, art.y),
+    // while a frag is being placed the tank does not drift: the place judged is the place the
+    // frag is set at
     hold: (on) => (view.placing = on),
     live,
+    ghost(shape, form) {
+      ghost = shape ? ghostImage(shape, form, shown.scene.width) : null;
+      view.draw();
+    },
   } : null));
+view.overlay = () => [ghost];
 controls.onKey = () => {
   aquarium.keyChanged();
   shop.keyChanged();
@@ -104,19 +113,17 @@ new Menu(document, document.getElementById("menu"), {
   },
 });
 // A click on the tank (not a drag) while the lens is off: with a species sheet open, the fit
-// of a frag at that place (sheets.js: fitPlace); otherwise the coral cell under it, the front
+// of a frag at that place (shop.js: placeUnder); otherwise the coral cell under it, the front
 // layer's first, opens the inspector on its patch. (In lens mode the lens takes the click.)
 let downAt = null;
 canvas.addEventListener("pointerdown", (e) => (downAt = [e.clientX, e.clientY]));
 canvas.addEventListener("click", (e) => {
-  if (lens.on || !shown || !isClick(downAt, e.clientX, e.clientY)) return;
-  // a card tapped in the shop: this tap sets its frag
-  if (shop.tap(e.clientX, e.clientY)) return;
+  if (lens.on || shop.placing || !shown || !isClick(downAt, e.clientX, e.clientY)) return;
   const art = view.artAt(e.clientX, e.clientY);
   if (!art) return;
   if (sheets.sheetOpen) {
-    const at = fitPlace(tank.frontKinds, shown.hello.width, shown.hello.height, shown.scene.cellPx, art.x, art.y);
-    sheets.fitAt(at.layer, at.x, at.y);
+    const at = placeUnder(shown.scene, shown.scene.width, art.x, art.y);
+    if (at) sheets.fitAt(at.layer, at.x, at.y);
     return;
   }
   const coral = cellAt(shown.corals.shapes, art.x, art.y);
@@ -315,6 +322,9 @@ connect(streamUrl(), tank, {
     shown = perTank.of(t.hello);
     const fresh = shown !== before;
     if (fresh) {
+      // a frag being placed belonged to the tank before
+      if (shop.placing) shop.cancel();
+      ghost = null;
       view.setScene(shown.scene);
       clearTimeout(lampTimer);
       readouts.reset();

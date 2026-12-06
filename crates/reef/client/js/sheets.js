@@ -1,7 +1,8 @@
 // The species sheets: the menu's "Species" lists the tank's coral species, and a species opens
 // its sheet (the shop's portrait and origin picture, the summary, the care statements with
 // their sources, and each need checked against the tank now). While a sheet is open, a click
-// on the tank asks whether a frag of the species could stand at that place. Everything shown
+// on the tank asks whether a frag of the species could stand at that place (the place as for
+// placing: shop.js, placeUnder). Everything shown
 // is the server's answer to `api/species`, `api/species/NAME` and `api/species/NAME/fit`.
 //
 // The first part is pure; `Sheets` is the page's.
@@ -66,22 +67,6 @@ export function fitText(fit) {
   const lit = typeof fit.par_noon === "number" ? `Light at noon ${light(fit.par_noon)}` : "Light at noon none";
   const current = typeof fit.flow_m_s === "number" ? `Current ${speed(fit.flow_m_s)} m/s` : "Current none";
   return `A frag can stand here. ${lit}: ${fit.light}. ${current}: ${fit.flow}.`;
-}
-
-// The place a click on art pixel (artX, artY) asks the fit of: the fine cell clicked, in the
-// rock layer; on the front bed (the front layer's sand or rock, `frontKinds` per cell of
-// `cellPx` art pixels, `width` × `height` cells) the front layer's lowest fine row of the water
-// cell above the bed in that column, where a frag set on the bed would stand.
-export function fitPlace(frontKinds, width, height, cellPx, artX, artY) {
-  const x = Math.floor(artX / 2);
-  const rock = { layer: "rock", x, y: Math.floor(artY / 2) };
-  const cx = Math.floor(artX / cellPx);
-  let cy = Math.floor(artY / cellPx);
-  if (!frontKinds || cx < 0 || cx >= width || cy < 0 || cy >= height) return rock;
-  if (frontKinds[cy * width + cx] === 0) return rock;
-  while (cy >= 0 && frontKinds[cy * width + cx] !== 0) cy--;
-  if (cy < 0) return rock;
-  return { layer: "front", x, y: ((cy + 1) * cellPx) / 2 - 1 };
 }
 
 // ---- the page's part ----
