@@ -527,6 +527,23 @@ impl World {
         replaced
     }
 
+    /// Gives every species the program knows by name the program's values and stock
+    /// (`coral::species::built_in`), where the tank's differ. Colonies keep what they hold
+    /// and their networks. Returns the names of the species replaced.
+    pub fn refresh_species(&mut self) -> Vec<String> {
+        let program = crate::coral::species::built_in();
+        let mut replaced = Vec::new();
+        for sp in &mut self.corals.species {
+            if let Some(ours) = program.iter().find(|o| o.name == sp.name)
+                && ours != sp
+            {
+                *sp = ours.clone();
+                replaced.push(sp.name.clone());
+            }
+        }
+        replaced
+    }
+
     /// Moves the wall clock by whole seconds without touching the state of the world.
     pub fn shift_clock(&mut self, seconds: i64) {
         self.clock.start_unix_s += seconds;

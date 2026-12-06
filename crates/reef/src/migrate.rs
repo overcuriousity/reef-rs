@@ -138,6 +138,12 @@ fn migrate_steps(input: &Path, out: &Path, opts: MigrateOptions, steps: u64) -> 
         let had_default_lamp = world.equip.lamp == Lamp::default_lamp(was);
         world.replace_params(Params::default_params()).map_err(|e| format!("the current parameters: {e}"))?;
         notes.push("parameters replaced by the current defaults".into());
+        // A species' values are parameters too: a tank made before one changed still holds
+        // the old value.
+        let renewed = world.refresh_species();
+        if !renewed.is_empty() {
+            notes.push(format!("species values replaced by the program's: {}", renewed.join(", ")));
+        }
         let now = world.params.equipment.surface_par;
         if !had_default_lamp {
             notes.push("the lamp is not the default one of the tank's parameters: kept as it is".into());
@@ -606,6 +612,22 @@ mod tests {
         save::save(&calm(), &dir.join("c.reef")).unwrap();
         let v = migrate(&dir.join("c.reef"), &dir.join("d.reef"), opts(0, true)).unwrap();
         assert!(!table(&v).contains("species values replaced"), "{}", table(&v));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_migration_brings_the_programs_species_values_unless_the_parameters_are_kept() {
+        let dir = temp_dir("species-values");
+        let mut w = calm();
+        w.corals.species[0].body.pmax *= 2.0;
+        save::save(&w, &dir.join("a.reef")).unwrap();
+        let v = migrate(&dir.join("a.reef"), &dir.join("b.reef"), opts(0, true)).unwrap();
+        assert!(!table(&v).contains("species values replaced"), "{}", table(&v));
+        assert_eq!(load(&dir.join("b.reef")).unwrap().corals.species[0], w.corals.species[0]);
+        let v = migrate(&dir.join("a.reef"), &dir.join("c.reef"), opts(0, false)).unwrap();
+        let name = &w.corals.species[0].name;
+        assert!(table(&v).contains(&format!("note: species values replaced by the program's: {name}")), "{}", table(&v));
+        assert_eq!(load(&dir.join("c.reef")).unwrap().corals.species, reef_core::coral::species::built_in());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

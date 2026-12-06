@@ -1138,8 +1138,13 @@ Decided by the owner on 2026-12-06 on the proposals of `docs/handoff-2026-12-06.
 - **`skel_fill`.** With 0.5 a tip's advance had to fill 4 to 5 cells with about 1.1 g, where 3 mm of a
   real branch weigh 0.4 to 0.5 g: about 6 mm a year against a real 1 to 3 cm. With 0.17 a cell of a
   colony 3 cm deep holds 0.92 mmol (was 2.70), a frag of 13 cells starts with 11.9 mmol of skeleton
-  (was 35.1). The calcification rate is unchanged. A tank keeps the species definitions it was made
-  with; the reference tank holds no coral. The stock is hatched again.
+  (was 35.1). The calcification rate is unchanged. The stock is hatched again.
+- **`reef migrate` brings the program's species values.** A tank keeps the species values it was made
+  with, so a changed value did not reach an existing tank. Without `--keep-params` a migration now gives
+  every species the program knows by name the program's values (with a note), as it gives the tank the
+  current parameters; with `--keep-params` only the stock, as before. Colonies keep what they hold: a
+  Pocillopora colony carried over `skel_fill` holds about three times the skeleton its cells now need
+  and grows out quickly. The reference tank holds no coral.
 - **`reef migrate` judges a tank day by its mean.** Ammonia and nitrite must stay under their limits
   (3 and 1 µmol/L, unchanged) in the mean of each of the last two settling days, where before the
   highest single reading counted. A stocked tank's nitrite swings between about 0.5 by day and 1.1 at
