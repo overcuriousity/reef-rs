@@ -137,7 +137,7 @@ const sceneOptions = adaptParam >= 0 && adaptParam <= 1 ? { adaptation: adaptPar
 // failed
 let sprites = null;
 let spriteFailures = 0;
-// What is held for one tank: hello as it first came, the scene, the kinds picture last given
+// What is held for one tank: hello as it first came, the scene, the kinds pictures last given
 // to the scene, the corals and what feeds them the coral pictures, the coral scene (made
 // with the tank's first state, given the art once it is there), the lamp's channels (`name`, `spectrum`, `max_umol`; null until
 // known), whether they are being asked for, how often in a row that failed, and when
@@ -148,6 +148,7 @@ const perTank = new PerTank((hello) => {
     hello,
     scene: new Scene(hello, sceneOptions),
     kinds: null,
+    frontKinds: null,
     corals,
     feed: new CoralFeed(corals),
     coralScene: null,
@@ -273,16 +274,25 @@ function showCorals() {
 // The newest pictures into the scene and onto the canvas. How long the scene took is written
 // to the canvas's `data-scene-ms` (the browser test reads it).
 let pictureWaits = false;
+// Whether two byte arrays (or nulls) hold the same bytes.
+function sameBytes(a, b) {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
 function drawPicture() {
   pictureWaits = false;
   if (!shown || !tank.ready) return;
   const before = performance.now();
-  // new kinds (the Tank keeps the array while they stay the same)
-  if (shown.kinds !== tank.kinds) {
-    shown.scene.setKinds(tank.kinds);
+  // new kinds (the Tank keeps the rock layer's array while they stay the same; the front
+  // layer's, which give the bed its height, are compared by their bytes)
+  if (shown.kinds !== tank.kinds || !sameBytes(shown.frontKinds, tank.frontKinds)) {
+    shown.scene.setKinds(tank.kinds, tank.frontKinds);
     shown.kinds = tank.kinds;
+    shown.frontKinds = tank.frontKinds ? Uint8Array.from(tank.frontKinds) : null;
   }
-  shown.scene.update(tank.light, tank.films);
+  shown.scene.update(tank.lightSent, tank.films, tank.lightGain);
   canvas.dataset.sceneMs = (performance.now() - before).toFixed(1);
   shown.feed.pictures(tank, performance.now());
   view.draw();
