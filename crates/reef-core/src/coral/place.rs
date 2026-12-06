@@ -128,13 +128,19 @@ pub fn fit(world: &World, noon: &NoonLight, needs: &Needs, species: usize, layer
 }
 
 /// How many places of both layers can take a frag of a species (`standable`), and of those,
-/// how many have light enough and not too much (`lit`), current enough (`swept`), and both.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// how many have light enough and not too much (`lit`), current enough (`swept`), and both;
+/// and the brightest noon light (`NoonLight::par_at`) and fastest current among them (0
+/// without a standable place).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Places {
     pub standable: u32,
     pub lit: u32,
     pub swept: u32,
     pub both: u32,
+    /// µmol photons per m² per s.
+    pub par_most: f64,
+    /// m/s.
+    pub flow_most: f64,
 }
 
 /// Counts the places over every fine cell of both layers where `Corals::can_place` is `Ok`.
@@ -155,8 +161,12 @@ pub fn places(world: &World, noon: &NoonLight, needs: &Needs, species: usize) ->
                 {
                     continue;
                 }
-                let lit = light_level(noon.par_at(world, species, layer, x, y), needs) == Level::Ok;
-                let swept = flow_level(speed(world, &rows, layer, x, y), needs) == Level::Ok;
+                let par = noon.par_at(world, species, layer, x, y);
+                let flow_m_s = speed(world, &rows, layer, x, y);
+                let lit = light_level(par, needs) == Level::Ok;
+                let swept = flow_level(flow_m_s, needs) == Level::Ok;
+                out.par_most = out.par_most.max(par.unwrap_or(0.0));
+                out.flow_most = out.flow_most.max(flow_m_s);
                 out.standable += 1;
                 out.lit += u32::from(lit);
                 out.swept += u32::from(swept);
@@ -270,18 +280,28 @@ mod tests {
         let n = needs(Some(50.0), Some(200.0), Some(0.05));
         for species in 0..2 {
             let p = places(&w, &noon, &n, species);
-            let mut standable = 0;
+            let (mut standable, mut par_most, mut flow_most) = (0, 0.0f64, 0.0f64);
             for layer in [Layer::Rock, Layer::Front] {
                 let occ = &w.corals.occ[layer as usize];
                 for (x, y) in (0..occ.w * occ.h).map(|i| (i % occ.w, i / occ.w)) {
-                    standable +=
-                        u32::from(w.corals.can_place([&w.grid, &w.front], species, layer, x, y, &w.params).is_ok());
+                    if w.corals.can_place([&w.grid, &w.front], species, layer, x, y, &w.params).is_ok() {
+                        standable += 1;
+                        let f = fit(&w, &noon, &n, species, layer, x, y);
+                        par_most = par_most.max(f.par_noon.unwrap());
+                        flow_most = flow_most.max(f.flow_m_s);
+                    }
                 }
             }
             assert!(p.standable > 0);
             assert_eq!(p.standable, standable);
+            assert_eq!((p.par_most, p.flow_most), (par_most, flow_most));
+            assert!(par_most > 0.0 && flow_most > 0.0);
             assert!(p.both <= p.lit && p.both <= p.swept && p.lit <= p.standable && p.swept <= p.standable, "{p:?}");
         }
+        // no place to stand: nothing to be brightest or fastest
+        let mut full = w.clone();
+        full.params.coral.max_patches = 0;
+        assert_eq!(places(&full, &noon, &n, 1), Places::default());
     }
 
     #[test]

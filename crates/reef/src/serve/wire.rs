@@ -250,14 +250,19 @@
 //!   or below `temp_max_c`), saturation (`value` the open water's aragonite saturation, met at
 //!   or above `omega_min`) and food (`value` particles plus drifting microbes, mol C per m³, met
 //!   above 0) are the tank's, with `places` null. Light and current belong to a place: `places`
-//!   (and `value`) count the places where a frag can stand and has light enough and not too
-//!   much (`places.lit`) or current enough (`places.swept`); met when there is one. The light
-//!   at a place is the largest over the fine cells the frag would take, at the brightest step
-//!   of the tank's own lamp schedule (caps applied, no moonlight); the current is the speed at
-//!   its cell (front layer: its row's). `places` counts every fine cell of both layers where a
-//!   frag can stand. Made anew when the tank day, the shapes, the cell kinds or the lamp's
-//!   settings have changed since; otherwise as last made. 404 for a species the tank does not
-//!   have.
+//!   counts the places where a frag can stand and has light enough and not too much
+//!   (`places.lit`) or current enough (`places.swept`), met when there is one; `value` is the
+//!   brightest noon PAR (light) or the fastest current in m/s (current) over all the places
+//!   where a frag can stand, whether or not they meet the need (0 where there is none). The
+//!   light at a place is the largest over the fine cells the frag would take, at the brightest
+//!   step of the tank's own lamp schedule (caps applied, no moonlight), through the open water
+//!   as it was when the needs and places were last made; the current is the speed at its cell
+//!   (front layer: its row's). `places` counts every fine cell of both layers where a frag can
+//!   stand. The noon light, needs and places are made anew when the tank day, the shapes, the
+//!   cell kinds or the lamp's settings have changed since; otherwise they are as last made.
+//!   During a fast forward they are not made anew (only once if none were made yet): the light
+//!   and current checks, `places` and the fit can lag the tank until it ends. 404 for a species
+//!   the tank does not have.
 //! - `GET /api/species/{name}/fit?layer=rock|front&x=X&y=Y` (public): a frag of the species
 //!   at fine cell (X, Y), `{"can_place","reason" (why it cannot stand there, or null),
 //!   "par_noon" (the place's light as for `places`, null where the frag has no shape),

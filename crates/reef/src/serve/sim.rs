@@ -847,13 +847,23 @@ impl<C: WallClock> Sim<C> {
         Ok(json!({ "step": self.world.step }))
     }
 
-    /// Answers a question; `fast_forward` says whether one is running. A species question is
-    /// judged by the kept `Known`, made anew first if it is out of date (`renew_known`).
+    /// Answers a question; `fast_forward` says whether one is running. A species question names
+    /// a species the tank has, or is not found before anything is made; it is judged by the
+    /// kept `Known`, made anew first if it is out of date (`renew_known`). During a fast forward
+    /// the kept one answers whatever has changed (made once if there is none), so that viewers
+    /// asking do not slow the fast forward.
     fn inspect(&mut self, q: &Question, fast_forward: bool) -> Reply {
         let answer = if q.needs_known() {
-            self.renew_known();
-            let known = &self.known.as_ref().expect("renewed").known;
-            inspect::answer_known(&self.world, known, q)
+            match inspect::species_known(&self.world, q) {
+                Ok(()) => {
+                    if !(fast_forward && self.known.is_some()) {
+                        self.renew_known();
+                    }
+                    let known = &self.known.as_ref().expect("renewed").known;
+                    inspect::answer_known(&self.world, known, q)
+                }
+                Err(e) => Err(e),
+            }
         } else {
             inspect::answer(&self.world, q, fast_forward)
         };
@@ -2222,6 +2232,18 @@ mod tests {
         frame.pictures.set(TAG_SHAPES, Arc::new(Vec::new()));
         sim.last_frame = Arc::new(frame);
         assert_eq!(standable(&mut sim), made);
+        // during a fast forward the kept values answer, whatever changed
+        sim.known.as_mut().unwrap().known.places[1].standable = 777_777;
+        sim.command(Command::SetLampLevelCap { channel: 0, cap: 0.25 }).unwrap();
+        assert_eq!(sim.inspect(&q, true).unwrap()["places"]["standable"], 777_777);
+        // unless nothing is kept yet
+        sim.known = None;
+        assert_eq!(sim.inspect(&q, true).unwrap()["places"]["standable"], made);
+        // a species the tank does not have is not found before anything is made
+        sim.known = None;
+        let stranger = Question::Fit { name: "a_stranger".into(), layer: reef_core::config::Layer::Rock, x: 3, y: 3 };
+        assert!(matches!(sim.inspect(&stranger, false), Err(ReplyError::NotFound(_))));
+        assert!(sim.known.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

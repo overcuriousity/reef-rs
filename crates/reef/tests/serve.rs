@@ -305,6 +305,17 @@ async fn viewers_are_closed_with_1001_when_the_simulation_stops() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_viewer_that_never_reads_is_dropped_and_harms_nobody() {
+    // the stall depends on a full state far larger than the small buffers: the films of the
+    // filmed tank compress badly
+    let full = filmed_world();
+    let encoded = reef::serve::wire::encode(&reef::serve::frame::Frame::of(
+        &full,
+        None,
+        reef::serve::frame::Mode::Live,
+        Vec::new(),
+    ));
+    let bytes = encoded.text.len() + encoded.pictures.iter().map(|(_, b)| b.len()).sum::<usize>();
+    assert!(bytes > 16 * 1024, "the full state of the filmed tank is only {bytes} bytes");
     // Small socket buffers on both ends, so that the full state of a filmed tank fills them, and a shorter time to
     // wait for a send: the viewer that never reads stalls at once instead of after megabytes,
     // and is closed after two seconds instead of ten. Two seconds leave the reading viewer,

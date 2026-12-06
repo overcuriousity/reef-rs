@@ -51,7 +51,7 @@ use tokio::sync::{broadcast, watch};
 use super::auth::{Key, Throttle};
 use super::frame::Frame;
 use super::inspect::{self, InspectError, Question};
-use super::pictures::{self, WIRE_ORDER};
+use super::pictures::{self, TAG_CORAL_STATE, TAG_FILMS, TAG_KINDS, TAG_SHAPES, WIRE_ORDER};
 use super::sim::{MAX_FAST_FORWARD_DAYS, ReplyError, Request, SimHandle, WallClock};
 use super::store::Store;
 use super::wire;
@@ -228,15 +228,24 @@ impl Held {
     }
 
     /// `frame`, with the pictures it names as held added where it does not carry them and
-    /// viewers hold something else, as when the frame that carried them was skipped. Viewers
-    /// then hold what the frame names.
+    /// viewers hold something else, as when the frame that carried them was skipped. Owed shapes
+    /// bring the coral state with them, and owed kinds the films, even where viewers hold the
+    /// same bytes: a client drops its state with new shapes and its films with new kinds (an
+    /// empty one is what the client then holds, and need not be sent).
+    /// Viewers then hold what the frame names.
     fn complete(&mut self, frame: Arc<Frame>) -> Arc<Frame> {
         let differs = |sent: &Arc<Vec<u8>>, held: &Arc<Vec<u8>>| !Arc::ptr_eq(sent, held) && **sent != **held;
+        let owes = |t: u8| {
+            frame.pictures.sent(t).is_none() && differs(&self.pictures[pictures::index(t)], frame.pictures.held(t))
+        };
+        let (shapes_owed, kinds_owed) = (owes(TAG_SHAPES), owes(TAG_KINDS));
         let owed: Vec<u8> = WIRE_ORDER
             .into_iter()
             .filter(|t| {
-                frame.pictures.sent(*t).is_none()
-                    && differs(&self.pictures[pictures::index(*t)], frame.pictures.held(*t))
+                owes(*t)
+                    || (frame.pictures.sent(*t).is_none()
+                        && !frame.pictures.held(*t).is_empty()
+                        && ((*t == TAG_CORAL_STATE && shapes_owed) || (*t == TAG_FILMS && kinds_owed)))
             })
             .collect();
         for tag in WIRE_ORDER {
@@ -969,7 +978,7 @@ async fn file(uri: Uri) -> Response {
 mod tests {
     use super::*;
     use crate::serve::frame::Mode;
-    use crate::serve::pictures::{Pictures, TAG_FILMS, TAG_FLOW, TAG_KINDS, TAG_LIGHT, TAG_SHAPES};
+    use crate::serve::pictures::{Pictures, TAG_CORAL_STATE, TAG_FILMS, TAG_FLOW, TAG_KINDS, TAG_LIGHT, TAG_SHAPES};
     use serde_json::Value;
     use std::io::Read;
 
@@ -1072,6 +1081,46 @@ mod tests {
         let msgs = viewer.recv().await.unwrap();
         assert_eq!(msgs.len(), 1);
         assert_eq!(text(&msgs[0])["pictures"], serde_json::json!([]));
+    }
+
+    /// A frame that viewers receive carrying `same`; then one that carries `new` with bytes of
+    /// its own and `same` with the bytes viewers already hold (another allocation), as a frame
+    /// does that carries new shapes or new kinds; then the frame after it, carrying nothing,
+    /// which is all the fan-out sees of the two. Returns what the viewer is sent for it.
+    async fn skipped_carrying(new: u8, same: u8) -> Arc<Vec<Message>> {
+        let f0 = Arc::new(first_frame());
+        let (tx, rx) = watch::channel(f0.clone());
+        let stream = Stream::start(rx, StreamOptions::default());
+        let (_, mut viewer) = stream.join().unwrap();
+        let mut fa = (*next(&f0, None)).clone();
+        fa.pictures.set(same, Arc::new(vec![3; 20]));
+        let fa = Arc::new(fa);
+        tx.send_replace(fa.clone());
+        assert_eq!(text(&viewer.recv().await.unwrap()[0])["pictures"], serde_json::json!([same]));
+        let mut f1 = (*next(&fa, None)).clone();
+        f1.pictures.set(new, Arc::new(vec![7; 12]));
+        f1.pictures.set(same, Arc::new(vec![3; 20]));
+        let f1 = Arc::new(f1);
+        let f2 = next(&f1, None);
+        tx.send_replace(f1);
+        tx.send_replace(f2);
+        viewer.recv().await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn skipped_shapes_bring_the_coral_state_with_them() {
+        let msgs = skipped_carrying(TAG_SHAPES, TAG_CORAL_STATE).await;
+        assert_eq!(text(&msgs[0])["pictures"], serde_json::json!([TAG_SHAPES, TAG_CORAL_STATE]));
+        assert_eq!(msgs.len(), 3);
+        assert_eq!(picture(&msgs[1]).0, TAG_SHAPES);
+        assert_eq!(picture(&msgs[2]).0, TAG_CORAL_STATE);
+    }
+
+    #[tokio::test]
+    async fn skipped_kinds_bring_the_films_with_them() {
+        let msgs = skipped_carrying(TAG_KINDS, TAG_FILMS).await;
+        assert_eq!(text(&msgs[0])["pictures"], serde_json::json!([TAG_KINDS, TAG_FILMS]));
+        assert_eq!(msgs.len(), 3);
     }
 
     #[tokio::test]

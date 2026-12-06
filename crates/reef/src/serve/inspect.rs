@@ -136,6 +136,24 @@ pub fn answer_known(world: &World, known: &Known, q: &Question) -> Result<Value,
     }
 }
 
+/// The kept needs and places of species `i`; `Internal` if the `Known` was made of a tank with
+/// fewer species.
+fn kept(known: &Known, i: usize) -> Result<(&Needs, Places), InspectError> {
+    match (known.needs.get(i), known.places.get(i)) {
+        (Some(needs), Some(places)) => Ok((needs, *places)),
+        _ => Err(InspectError::Internal(format!("nothing is known of species {i}"))),
+    }
+}
+
+/// Whether the species a species question names is one of the tank's: `NotFound` if not.
+/// Cheap: the simulation asks it before it makes a `Known`.
+pub fn species_known(world: &World, q: &Question) -> Result<(), InspectError> {
+    match q {
+        Question::Species { name } | Question::Fit { name, .. } => species_index(world, name).map(|_| ()),
+        _ => Ok(()),
+    }
+}
+
 /// The index of the tank's species `name`.
 fn species_index(world: &World, name: &str) -> Result<usize, InspectError> {
     world
@@ -168,7 +186,7 @@ fn species_list(world: &World) -> Value {
 fn species(world: &World, known: &Known, name: &str) -> Result<Value, InspectError> {
     let i = species_index(world, name)?;
     let sp = &world.corals.species[i];
-    let (needs, places) = (&known.needs[i], known.places[i]);
+    let (needs, places) = kept(known, i)?;
     let conc = world.conc_pool();
     let at = |f: Field| conc[f as usize];
     let ph = &world.params.physics;
@@ -176,8 +194,8 @@ fn species(world: &World, known: &Known, name: &str) -> Result<Value, InspectErr
     let food = at(Field::PomC) + world.held_water().drift_c;
     let check = |need: &str, met: bool, value: f64, places: Option<u32>| json!({ "need": need, "met": met, "value": value, "places": places });
     let mut checks = vec![
-        check("light", places.lit > 0, places.lit as f64, Some(places.lit)),
-        check("current", places.swept > 0, places.swept as f64, Some(places.swept)),
+        check("light", places.lit > 0, places.par_most, Some(places.lit)),
+        check("current", places.swept > 0, places.flow_most, Some(places.swept)),
         check("temperature", world.temp_c <= needs.temp_max_c, world.temp_c, None),
     ];
     if let Some(least) = needs.omega_min {
@@ -221,7 +239,7 @@ fn fit(world: &World, known: &Known, name: &str, layer: Layer, x: usize, y: usiz
     if x >= occ.w || y >= occ.h {
         return Err(InspectError::NotFound(format!("no cell at ({x}, {y})")));
     }
-    let needs = &known.needs[i];
+    let (needs, _) = kept(known, i)?;
     let f = place::fit(world, &known.noon, needs, i, layer, x, y);
     Ok(json!({
         "can_place": f.can_place.is_ok(),
@@ -1157,6 +1175,10 @@ mod tests {
         assert_eq!(poc["checks"][0]["places"], poc["places"]["lit"]);
         assert_eq!(poc["checks"][1]["places"], poc["places"]["swept"]);
         assert_eq!(met(&poc, "light"), known.places[0].lit > 0);
+        // their values are the brightest noon light and the fastest current where a frag can stand
+        assert_eq!(poc["checks"][0]["value"].as_f64().unwrap(), known.places[0].par_most);
+        assert_eq!(poc["checks"][1]["value"].as_f64().unwrap(), known.places[0].flow_most);
+        assert!(known.places[0].par_most > 0.0 && known.places[0].flow_most > 0.0);
         assert!(poc["places"]["standable"].as_u64().unwrap() > 0);
         assert_eq!(poc["needs"]["omega_min"], 1.0);
         // a soft coral lays down no skeleton: nothing to check against the saturation
@@ -1193,6 +1215,22 @@ mod tests {
     }
 
     #[test]
+    fn a_known_of_fewer_species_is_an_internal_error() {
+        let w = coral_tank();
+        let mut known = Known::of(&w);
+        known.needs.truncate(1);
+        known.places.truncate(1);
+        for q in [
+            Question::Species { name: "pulsing_xenia".into() },
+            Question::Fit { name: "pulsing_xenia".into(), layer: Layer::Rock, x: 3, y: 3 },
+        ] {
+            let r = answer_known(&w, &known, &q);
+            assert!(matches!(r, Err(InspectError::Internal(_))), "{r:?}");
+        }
+        assert!(answer_known(&w, &known, &Question::Species { name: "pocillopora_damicornis".into() }).is_ok());
+    }
+
+    #[test]
     fn an_unknown_species_is_not_found() {
         let w = coral_tank();
         for q in [
@@ -1201,7 +1239,9 @@ mod tests {
         ] {
             let r = answer(&w, &q, false);
             assert!(matches!(r, Err(InspectError::NotFound(_))), "{r:?}");
+            assert_eq!(species_known(&w, &q), r.map(|_| ()));
         }
+        assert_eq!(species_known(&w, &Question::Species { name: "pulsing_xenia".into() }), Ok(()));
     }
 
     #[test]

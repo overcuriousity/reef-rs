@@ -109,13 +109,19 @@ pub fn colonies(world: &World) -> Vec<ColonyRow> {
 /// each colony's. Then `u16 n_stalks`, per stalk 9 bytes `colony, x, base_y, height: u16,
 /// polyps: u8`. Then `u16 n_tips`, per live tip of a living colony 7 bytes `colony, x, y: u16`
 /// (rounded), `dir: u8` (0 up, 1 up-left, 2 up-right).
+///
+/// A colony's index, the stalks and the tips are counted in 16 bits: at most `MOST_SENT` of
+/// each are sent (the colonies after the first `MOST_SENT` are left out, and with them their
+/// cells, stalks and tips). The tank's patch limit keeps it far below; a debug build stops.
 pub fn shapes(world: &World) -> Vec<u8> {
     let cs = &world.corals;
-    let n_cells: usize = cs.colonies.iter().map(|c| c.cells.len()).sum();
+    let colonies = sent_colonies(world);
+    let n_cells: usize = colonies.iter().map(|c| c.cells.len()).sum();
     let mut out = Vec::with_capacity(8 + 8 * n_cells);
     out.extend_from_slice(&(n_cells as u32).to_le_bytes());
-    let u16_of = |v: usize| u16::try_from(v).expect("a coral count fits in 16 bits").to_le_bytes();
-    for (i, c) in cs.colonies.iter().enumerate() {
+    // at most `MOST_SENT`, so it fits
+    let u16_of = |v: usize| (v.min(MOST_SENT) as u16).to_le_bytes();
+    for (i, c) in colonies.iter().enumerate() {
         let sp = &cs.species[c.species as usize];
         let soft_flag = if sp.soft.is_some() { FLAG_SOFT } else { 0 };
         let dead = if c.alive { 0 } else { FLAG_DEAD };
@@ -128,13 +134,14 @@ pub fn shapes(world: &World) -> Vec<u8> {
             out.push(soft_flag | dead | patch);
         }
     }
-    let stalks: Vec<(usize, &reef_core::coral::Stalk, u8)> = cs
-        .colonies
+    let mut stalks: Vec<(usize, &reef_core::coral::Stalk, u8)> = colonies
         .iter()
         .enumerate()
         .filter_map(|(i, c)| cs.species[c.species as usize].soft.as_ref().map(|so| (i, c, so)))
         .flat_map(|(i, c, so)| c.stalks.iter().map(move |s| (i, s, soft::polyps(s, so))))
         .collect();
+    debug_assert!(stalks.len() <= MOST_SENT, "{} stalks", stalks.len());
+    stalks.truncate(MOST_SENT);
     out.extend_from_slice(&u16_of(stalks.len()));
     for (i, s, polyps) in stalks {
         for v in [i as u16, s.x, s.base_y, s.height] {
@@ -142,13 +149,14 @@ pub fn shapes(world: &World) -> Vec<u8> {
         }
         out.push(polyps);
     }
-    let tips: Vec<(usize, &reef_core::coral::Tip)> = cs
-        .colonies
+    let mut tips: Vec<(usize, &reef_core::coral::Tip)> = colonies
         .iter()
         .enumerate()
         .filter(|(_, c)| c.alive)
         .flat_map(|(i, c)| c.tips.iter().filter(|t| t.live).map(move |t| (i, t)))
         .collect();
+    debug_assert!(tips.len() <= MOST_SENT, "{} tips", tips.len());
+    tips.truncate(MOST_SENT);
     out.extend_from_slice(&u16_of(tips.len()));
     for (i, t) in tips {
         for v in [i as u16, t.x.round().max(0.0) as u16, t.y.round().max(0.0) as u16] {
@@ -157,6 +165,17 @@ pub fn shapes(world: &World) -> Vec<u8> {
         out.push(tip_dir(t.angle));
     }
     out
+}
+
+/// The most colonies, stalks and tips the shapes picture holds: its counts and indices are
+/// 16 bits.
+const MOST_SENT: usize = u16::MAX as usize;
+
+/// The colonies the shapes and state pictures hold: the first `MOST_SENT`.
+fn sent_colonies(world: &World) -> &[reef_core::coral::Colony] {
+    let all = &world.corals.colonies;
+    debug_assert!(all.len() <= MOST_SENT, "{} colonies", all.len());
+    &all[..all.len().min(MOST_SENT)]
 }
 
 /// A tip's direction for the view: 0 up (within `TIP_UP_DEG` of straight up), 1 up-left, 2
@@ -185,7 +204,7 @@ pub fn state(world: &World, full: &[f64; N_BANDS]) -> Vec<u8> {
     let scale = full.map(|v| if v > 0.0 { 1.0 / v } else { 0.0 });
     let cs = &world.corals;
     let mut out = Vec::new();
-    for (i, c) in cs.colonies.iter().enumerate().filter(|(_, c)| c.alive) {
+    for (i, c) in sent_colonies(world).iter().enumerate().filter(|(_, c)| c.alive) {
         let sp = &cs.species[c.species as usize];
         let area = c.patch_area_m2(sp);
         let crowns = sp.soft.as_ref().map(|so| soft::crown_areas(c, so));
@@ -291,7 +310,7 @@ mod tests {
     fn a_stony_frag_has_one_tip_pointing_up() {
         let w = crate::test_world::corals(3);
         let tip = &w.corals.colonies[0].tips[0];
-        assert_eq!(tips_of(&shapes(&w)), vec![(0, tip.x as u16, tip.y as u16, 0)]);
+        assert_eq!(tips_of(&shapes(&w)), vec![(0, tip.x.round() as u16, tip.y.round() as u16, 0)]);
         // the direction of other angles: positive is to the right
         let deg = |d: f32| tip_dir(d.to_radians());
         assert_eq!([deg(0.0), deg(22.0), deg(-22.0), deg(23.0), deg(-23.0)], [0, 0, 0, 2, 1]);
