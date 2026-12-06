@@ -884,7 +884,9 @@ impl World {
     }
 
     /// Fills `current` if it is empty, by solving the flow with the shapes as they are (about
-    /// a second and a half on the full-size tank). The speed in `flow` is left as it is.
+    /// a second and a half on the full-size tank). The speed in `flow` is left as it is: after a
+    /// reload with shapes changed since the last refresh, the direction is of the shapes as they
+    /// are while the saved speed is older, until the day's refresh.
     pub fn fill_current(&mut self) {
         if self.current.len() == self.grid.w * self.grid.h {
             return;
@@ -923,6 +925,9 @@ impl World {
     /// The mean of `current_at` over the distinct open environment cells that hold or touch (4
     /// neighbours) a cell of the colony; `[0, 0]` if there is none.
     pub fn colony_current(&self, colony: usize) -> [f32; 2] {
+        if self.current.len() != self.grid.w * self.grid.h {
+            return [0.0; 2];
+        }
         let c = &self.corals.colonies[colony];
         let (grid, filled) = match c.layer {
             Layer::Rock => (&self.grid, self.filled(Layer::Rock)),
@@ -945,8 +950,7 @@ impl World {
         let mut sum = [0.0f64; 2];
         for (x, y) in &open {
             let v = match &rows {
-                Some(rows) if self.current.len() == self.grid.w * self.grid.h => rows[*y],
-                Some(_) => [0.0; 2],
+                Some(rows) => rows[*y],
                 None => self.current_at(Layer::Rock, *x, *y),
             };
             sum[0] += v[0] as f64;
@@ -2100,6 +2104,7 @@ mod tests {
     use crate::config::FINE_M;
     use crate::equipment::Command;
     use crate::fields::Field;
+    use crate::flow::compute_flow_open;
 
     /// The bytes of a small world after 400 steps, pinned before the fixes of the core review
     /// (which must not change what a world does) and checked after them. Re-pinned in Task 1 of
@@ -4484,7 +4489,6 @@ mod tests {
         assert_eq!(refreshed(&w), 1);
         // the refreshed flow is the flow of the shapes
         let ph = &w.params.physics;
-        use crate::flow::compute_flow_open;
         let want = compute_flow_open(&w.grid, &w.filled(Layer::Rock), &w.equip.pumps, ph.return_flow, ph.mean_flow);
         assert_eq!(w.flow.speed, want.speed);
     }
@@ -4555,7 +4559,11 @@ mod tests {
         let back = w.colony_current(2);
         assert!(back.iter().all(|c| c.is_finite()));
         w.current.clear();
-        assert_eq!(w.colony_current(0), [0.0; 2]);
+        for colony in 0..w.corals.colonies.len() {
+            assert_eq!(w.colony_current(colony), [0.0; 2], "colony {colony} while the direction is empty");
+        }
+        assert!(w.corals.colonies.iter().any(|c| c.layer == Layer::Front));
+        assert!(w.corals.colonies.iter().any(|c| c.layer == Layer::Rock));
     }
 
     #[test]
