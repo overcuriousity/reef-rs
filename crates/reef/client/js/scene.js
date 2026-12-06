@@ -31,6 +31,8 @@
 // (`rockFactor`, a display choice: palette.js): a factor per art pixel that varies smoothly
 // over several pixels and drops in pits, fixed per tank by its seed like the grain. Both are
 // worked out once per scene and scale the reflectance only: no light, no colour of their own.
+// The cell kinds come as a picture of their own and can change (dead skeleton becomes rock):
+// `setKinds` takes new ones, and the rock texture follows them. Until then every cell is water.
 //
 // The colour of a cell is worked out once (colour.js, steps 1 to 8); the grain then scales
 // the cell's linear colour per art pixel, and a table gives the sRGB byte. A colour brighter
@@ -126,28 +128,16 @@ export class Scene {
     this.width = this.cellPx * hello.width;
     this.height = this.cellPx * hello.height;
     this.bands = hello.band_centres_nm.length;
-    this.kinds = Uint8Array.from(hello.kinds);
     this.scatter = hello.scatter;
     this.converter = makeConverter(hello.band_centres_nm, hello.band_full_umol, options.adaptation);
     this.backPane = Float64Array.from(REFLECTANCE.backWall, (r) => r * hello.scatter);
     this.pixels = new Uint8ClampedArray(this.width * this.height * 4);
     for (let i = 3; i < this.pixels.length; i += 4) this.pixels[i] = 255;
-    // per cell, its slot in the films picture (-1 for water)
-    this.slotOfCell = new Int32Array(this.kinds.length);
-    let next = 0;
-    for (let i = 0; i < this.kinds.length; i++) this.slotOfCell[i] = this.kinds[i] !== WATER ? next++ : -1;
-    // per art pixel, the grain factor, for rock times its texture
-    const seed = Number(hello.cfg.seed);
-    const grain = options.grain ?? GRAIN;
-    const texture = options.rockTexture ?? ROCK_TEXTURE;
+    this.seed = Number(hello.cfg.seed);
+    this.grainAmount = options.grain ?? GRAIN;
+    this.texture = options.rockTexture ?? ROCK_TEXTURE;
     this.grain = new Float32Array(this.width * this.height);
-    for (let py = 0; py < this.height; py++) {
-      for (let px = 0; px < this.width; px++) {
-        const rock = this.kinds[Math.floor(py / this.cellPx) * this.cellsWide + Math.floor(px / this.cellPx)] === ROCK;
-        this.grain[py * this.width + px] =
-          (1 + grain * (hash01(seed, px, py) - 0.5) * 2) * (rock ? rockFactor(seed, px, py, texture) : 1);
-      }
-    }
+    this.setKinds(new Uint8Array(this.cellsWide * this.cellsHigh));
     // reused by update
     this.spectrum = new Float64Array(this.bands);
     this.reflectance = new Float64Array(this.bands);
@@ -158,8 +148,35 @@ export class Scene {
     this.seenFilms = null;
   }
 
+  // Takes the rock layer's cell kinds (one byte per cell, row-major: 0 water, 1 rock, 2 sand;
+  // copied): the cells' slots in the films picture and the grain with the rock's texture are
+  // worked out anew, and the next `update` redraws whatever pictures it is given.
+  setKinds(kinds) {
+    if (kinds.length !== this.cellsWide * this.cellsHigh) {
+      throw new Error(`${kinds.length} kinds for a tank of ${this.cellsWide} x ${this.cellsHigh} cells`);
+    }
+    this.kinds = Uint8Array.from(kinds);
+    // per cell, its slot in the films picture (-1 for water)
+    this.slotOfCell = new Int32Array(this.kinds.length);
+    let next = 0;
+    for (let i = 0; i < this.kinds.length; i++) this.slotOfCell[i] = this.kinds[i] !== WATER ? next++ : -1;
+    // per art pixel, the grain factor, for rock times its texture
+    const seed = this.seed;
+    const grain = this.grainAmount;
+    for (let py = 0; py < this.height; py++) {
+      for (let px = 0; px < this.width; px++) {
+        const rock = this.kinds[Math.floor(py / this.cellPx) * this.cellsWide + Math.floor(px / this.cellPx)] === ROCK;
+        this.grain[py * this.width + px] =
+          (1 + grain * (hash01(seed, px, py) - 0.5) * 2) * (rock ? rockFactor(seed, px, py, this.texture) : 1);
+      }
+    }
+    this.seenLight = null;
+    this.seenFilms = null;
+  }
+
   // Redraws `pixels` from a light picture (16 bytes per cell) and a films picture (16 bytes
-  // per slot), both inflated. Does nothing when given the same two arrays as last time.
+  // per slot), both inflated. Does nothing when given the same two arrays as last time, unless
+  // new kinds came between.
   update(light, films) {
     if (light === this.seenLight && films === this.seenFilms) return;
     this.seenLight = light;

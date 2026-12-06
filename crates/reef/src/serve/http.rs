@@ -49,7 +49,7 @@ use tokio::sync::{broadcast, watch};
 use super::auth::{Key, Throttle};
 use super::frame::Frame;
 use super::inspect::{self, InspectError, Question};
-use super::pictures::WIRE_ORDER;
+use super::pictures::{self, WIRE_ORDER};
 use super::sim::{MAX_FAST_FORWARD_DAYS, ReplyError, Request, SimHandle, WallClock};
 use super::store::Store;
 use super::wire;
@@ -229,11 +229,11 @@ impl Held {
             .into_iter()
             .filter(|t| {
                 frame.pictures.sent(*t).is_none()
-                    && differs(&self.pictures[usize::from(*t) - 1], frame.pictures.held(*t))
+                    && differs(&self.pictures[pictures::index(*t)], frame.pictures.held(*t))
             })
             .collect();
         for tag in WIRE_ORDER {
-            self.pictures[usize::from(tag) - 1] = frame.pictures.held(tag).clone();
+            self.pictures[pictures::index(tag)] = frame.pictures.held(tag).clone();
         }
         if owed.is_empty() {
             return frame;
@@ -266,7 +266,7 @@ impl Stream {
         let (_, state, carried) = encode(&first);
         let mut pictures: [Option<Bytes>; 6] = Default::default();
         for (tag, bytes) in carried {
-            pictures[usize::from(tag) - 1] = Some(bytes);
+            pictures[pictures::index(tag)] = Some(bytes);
         }
         let (tx, _) = broadcast::channel(opts.broadcast_capacity.max(1));
         let inner = Arc::new(Inner {
@@ -301,10 +301,10 @@ impl Stream {
             (latest.frame.clone(), latest.pictures.clone(), rx)
         };
         // the frame's text again, saying that the pictures follow; small, once per viewer
-        let follow: Vec<u8> = WIRE_ORDER.into_iter().filter(|t| pictures[usize::from(*t) - 1].is_some()).collect();
+        let follow: Vec<u8> = WIRE_ORDER.into_iter().filter(|t| pictures[pictures::index(*t)].is_some()).collect();
         let text = wire::encode_text(&frame, &follow);
         let mut msgs = vec![Message::Text(text.into())];
-        msgs.extend(follow.iter().filter_map(|t| pictures[usize::from(*t) - 1].clone()).map(Message::Binary));
+        msgs.extend(follow.iter().filter_map(|t| pictures[pictures::index(*t)].clone()).map(Message::Binary));
         Some((msgs, rx))
     }
 
@@ -343,7 +343,7 @@ async fn fan_out(mut frames: watch::Receiver<Arc<Frame>>, mut held: Held, inner:
         latest.frame = frame;
         latest.state = state;
         for (tag, bytes) in carried {
-            latest.pictures[usize::from(tag) - 1] = Some(bytes);
+            latest.pictures[pictures::index(tag)] = Some(bytes);
         }
         if let Some(tx) = &latest.tx {
             // no viewers is not an error
@@ -892,26 +892,28 @@ async fn file(uri: Uri) -> Response {
 mod tests {
     use super::*;
     use crate::serve::frame::Mode;
-    use crate::serve::pictures::{Pictures, TAG_FILMS, TAG_LIGHT};
+    use crate::serve::pictures::{Pictures, TAG_FILMS, TAG_KINDS, TAG_LIGHT};
     use serde_json::Value;
     use std::io::Read;
 
-    /// The first frame of a tank, which carries films and light, and the light it carries.
+    /// The first frame of a tank, which carries the kinds, films and light.
     fn first_frame() -> Frame {
         let w = crate::test_world::small(3, 0);
         let f = Frame::of(&w, None, Mode::Live, Vec::new());
-        assert!(f.pictures.sent(TAG_FILMS).is_some() && f.pictures.sent(TAG_LIGHT).is_some());
+        assert!([TAG_KINDS, TAG_FILMS, TAG_LIGHT].iter().all(|t| f.pictures.sent(*t).is_some()));
         f
     }
 
     /// The frame after `previous`, with new films and light where given (each byte that
-    /// value), the held ones otherwise.
+    /// value), the held pictures otherwise.
     fn next_with(previous: &Frame, films: Option<u8>, light: Option<u8>) -> Arc<Frame> {
         let mut pictures = Pictures::none();
+        for tag in WIRE_ORDER {
+            pictures.keep(tag, &previous.pictures);
+        }
         for (tag, v) in [(TAG_FILMS, films), (TAG_LIGHT, light)] {
-            match v {
-                Some(v) => pictures.set(tag, Arc::new(vec![v; previous.pictures.held(tag).len()])),
-                None => pictures.keep(tag, &previous.pictures),
+            if let Some(v) = v {
+                pictures.set(tag, Arc::new(vec![v; previous.pictures.held(tag).len()]));
             }
         }
         Arc::new(Frame { step: previous.step + 1, pictures, ..previous.clone() })
@@ -951,7 +953,7 @@ mod tests {
         let msgs = viewer.recv().await.unwrap();
         let t = text(&msgs[0]);
         assert_eq!(t["step"], 2);
-        assert_eq!((t["films"].as_bool(), t["light"].as_bool()), (Some(false), Some(true)));
+        assert_eq!(t["pictures"], serde_json::json!([TAG_LIGHT]));
         assert_eq!(msgs.len(), 2);
         let (tag, step, light) = picture(&msgs[1]);
         assert_eq!((tag, step), (TAG_LIGHT, 2));
@@ -963,7 +965,7 @@ mod tests {
         assert_eq!(msgs.len(), 1);
         let t = text(&msgs[0]);
         assert_eq!(t["step"], 3);
-        assert_eq!(t["light"], false);
+        assert_eq!(t["pictures"], serde_json::json!([]));
     }
 
     #[tokio::test]
@@ -980,19 +982,19 @@ mod tests {
         let msgs = viewer.recv().await.unwrap();
         let t = text(&msgs[0]);
         assert_eq!(t["step"], 2);
-        assert_eq!((t["films"].as_bool(), t["light"].as_bool()), (Some(true), Some(false)));
+        assert_eq!(t["pictures"], serde_json::json!([TAG_FILMS]));
         assert_eq!(msgs.len(), 2);
         let (tag, step, films) = picture(&msgs[1]);
         assert_eq!((tag, step), (TAG_FILMS, 2));
         assert_eq!(films, **f2.pictures.held(TAG_FILMS));
-        // a joining viewer gets them too
+        // a joining viewer gets them too, after the kinds
         let (msgs, _) = stream.join().unwrap();
-        assert_eq!(picture(&msgs[1]).2, **f2.pictures.held(TAG_FILMS));
+        assert_eq!(picture(&msgs[2]).2, **f2.pictures.held(TAG_FILMS));
         // and they are not sent again while they stay what viewers hold
         tx.send_replace(next(&f2, None));
         let msgs = viewer.recv().await.unwrap();
         assert_eq!(msgs.len(), 1);
-        assert_eq!(text(&msgs[0])["films"], false);
+        assert_eq!(text(&msgs[0])["pictures"], serde_json::json!([]));
     }
 
     #[tokio::test]
@@ -1001,11 +1003,11 @@ mod tests {
         let stream = Stream::start(rx, StreamOptions::default());
         let v: Value = serde_json::from_str(stream.state_text().as_str()).unwrap();
         assert_eq!(v["t"], "frame");
-        assert_eq!((v["films"].as_bool(), v["light"].as_bool()), (Some(false), Some(false)));
+        assert_eq!(v["pictures"], serde_json::json!([]));
     }
 
     #[tokio::test]
-    async fn a_joining_viewer_gets_films_and_light_when_the_newest_frame_has_neither() {
+    async fn a_joining_viewer_gets_every_picture_when_the_newest_frame_has_none() {
         let f0 = Arc::new(first_frame());
         let (tx, rx) = watch::channel(f0.clone());
         let stream = Stream::start(rx, StreamOptions::default());
@@ -1021,14 +1023,17 @@ mod tests {
         watcher.recv().await.unwrap();
 
         let (msgs, _) = stream.join().unwrap();
-        assert_eq!(msgs.len(), 3);
+        assert_eq!(msgs.len(), 4);
         let t = text(&msgs[0]);
         assert_eq!(t["step"], 3);
-        assert_eq!((t["films"].as_bool(), t["light"].as_bool()), (Some(true), Some(true)));
-        let (tag, step, films) = picture(&msgs[1]);
+        assert_eq!(t["pictures"], serde_json::json!([TAG_KINDS, TAG_FILMS, TAG_LIGHT]));
+        let (tag, step, kinds) = picture(&msgs[1]);
+        assert_eq!((tag, step), (TAG_KINDS, 0));
+        assert_eq!(kinds, **f0.pictures.sent(TAG_KINDS).unwrap());
+        let (tag, step, films) = picture(&msgs[2]);
         assert_eq!((tag, step), (TAG_FILMS, 0));
         assert_eq!(films, **f0.pictures.sent(TAG_FILMS).unwrap());
-        let (tag, _, light) = picture(&msgs[2]);
+        let (tag, _, light) = picture(&msgs[3]);
         assert_eq!(tag, TAG_LIGHT);
         assert_eq!(light, **f2.pictures.held(TAG_LIGHT));
     }
@@ -1044,7 +1049,7 @@ mod tests {
         let (msgs, _) = stream.join().unwrap();
         let t = text(&msgs[0]);
         assert_eq!(t["step"], 2);
-        assert_eq!(t["light"], true);
+        assert_eq!(t["pictures"], serde_json::json!([TAG_KINDS, TAG_FILMS, TAG_LIGHT]));
         let (tag, _, light) = picture(msgs.last().unwrap());
         assert_eq!(tag, TAG_LIGHT);
         assert_eq!(light, **f2.pictures.held(TAG_LIGHT));
@@ -1201,7 +1206,6 @@ mod tests {
         assert_eq!(stream.viewers(), 1);
         assert!(stream.take_seat(2).is_some());
     }
-}
 
     /// Every sprite and shop picture the client embeds is byte for byte the delivered one
     /// in `assets/`.
@@ -1227,3 +1231,4 @@ mod tests {
         assert_eq!(r.status(), StatusCode::OK);
         assert_eq!(r.headers()[header::CONTENT_TYPE], "image/png");
     }
+}

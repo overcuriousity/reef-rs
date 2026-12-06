@@ -23,7 +23,8 @@ pub struct Pictures {
     held: [Arc<Vec<u8>>; 6],
 }
 
-fn index(tag: u8) -> usize {
+/// The place of a picture in a table indexed by `tag - 1`, as `Pictures` and the stream keep them.
+pub fn index(tag: u8) -> usize {
     assert!((1..=6).contains(&tag), "no picture has tag {tag}");
     usize::from(tag) - 1
 }

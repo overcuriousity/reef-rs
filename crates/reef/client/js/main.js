@@ -73,12 +73,14 @@ let live = false;
 let lampTimer = null;
 const adaptParam = Number.parseFloat(new URLSearchParams(location.search).get("adapt"));
 const sceneOptions = adaptParam >= 0 && adaptParam <= 1 ? { adaptation: adaptParam } : {};
-// What is held for one tank: hello as it first came, the scene, the lamp's channels (`name`,
-// `spectrum`, `max_umol`; null until known), whether they are being asked for, how often
-// in a row that failed, and when (performance.now) they may be asked for again.
+// What is held for one tank: hello as it first came, the scene, the kinds picture last given
+// to the scene, the lamp's channels (`name`, `spectrum`, `max_umol`; null until known),
+// whether they are being asked for, how often in a row that failed, and when
+// (performance.now) they may be asked for again.
 const perTank = new PerTank((hello) => ({
   hello,
   scene: new Scene(hello, sceneOptions),
+  kinds: null,
   lampChannels: null,
   asking: false,
   lampFailures: 0,
@@ -160,6 +162,11 @@ function drawPicture() {
   pictureWaits = false;
   if (!shown || !tank.ready) return;
   const before = performance.now();
+  // new kinds (the Tank keeps the array while they stay the same)
+  if (shown.kinds !== tank.kinds) {
+    shown.scene.setKinds(tank.kinds);
+    shown.kinds = tank.kinds;
+  }
   shown.scene.update(tank.light, tank.films);
   canvas.dataset.sceneMs = (performance.now() - before).toFixed(1);
   view.draw();

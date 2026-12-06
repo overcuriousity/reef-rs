@@ -291,12 +291,14 @@ pub fn spawn(world: World, store: Store, clock: impl WallClock, opts: SimOptions
 
 /// `spawn` with the request queue given, which may already hold requests.
 fn spawn_on(
-    world: World,
+    mut world: World,
     store: Store,
     clock: impl WallClock,
     opts: SimOptions,
     (requests, queue): (SyncSender<Msg>, Receiver<Msg>),
 ) -> SimHandle {
+    // a loaded world has no direction of the current yet
+    world.fill_current();
     let first = Arc::new(Frame::of(&world, None, Mode::Live, Vec::new()));
     let (frames_tx, frames) = watch::channel(first.clone());
     let finished = Finished::default();
@@ -843,6 +845,7 @@ impl<C: WallClock> Sim<C> {
     fn rollback(&mut self, day: u64) -> Reply {
         let world = self.store.load_copy(day).map_err(ReplyError::Failed)?;
         let mut old = std::mem::replace(&mut self.world, world);
+        self.world.fill_current();
         let step = self.world.step;
         // what the old world did since its last step is still logged
         self.extra_events.extend(old.drain_events());
@@ -939,6 +942,7 @@ impl<C: WallClock> Sim<C> {
         let whole_days = done / STEPS_PER_DAY;
         if done == total {
             maintenance::restore(&mut self.world, saved);
+            self.world.fill_current();
             self.world.shift_clock(-(whole_days as i64) * DAY_S);
             self.note(&format!("fast forward of {days} days finished"));
         } else {
@@ -948,6 +952,7 @@ impl<C: WallClock> Sim<C> {
                 whole.drain_events();
             }
             self.world = whole;
+            self.world.fill_current();
             let void_from = from_step + whole_days * STEPS_PER_DAY;
             let void = if done > whole_days * STEPS_PER_DAY {
                 format!("; the log's rows of steps {void_from} to {} are void", from_step + done - 1)
