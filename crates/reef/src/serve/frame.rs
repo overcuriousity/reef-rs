@@ -164,6 +164,19 @@ pub struct Hello {
 impl Frame {
     /// The frame for the world as it is now. `previous` is the last frame built, if any.
     pub fn of(world: &World, previous: Option<&Frame>, mode: Mode, events: Vec<Event>) -> Frame {
+        Frame::build(world, previous, previous, mode, events)
+    }
+
+    /// The frame for the world as it is now, with every picture built anew rather than against
+    /// a previous frame (after a rollback, or the first frame on pace after a catch-up or a fast
+    /// forward), for viewers who hold `held`'s pictures. The current, which comes with the
+    /// aquarium, is sent only if it is not the one they hold.
+    pub fn anew(world: &World, held: &Frame, mode: Mode, events: Vec<Event>) -> Frame {
+        Frame::build(world, None, Some(held), mode, events)
+    }
+
+    /// The frame against `previous`; `held` is the frame whose pictures viewers hold.
+    fn build(world: &World, previous: Option<&Frame>, held: Option<&Frame>, mode: Mode, events: Vec<Event>) -> Frame {
         let step = world.step;
         let mut pictures = Pictures::none();
         // a step before the previous frame's means a different run, as after a rollback
@@ -230,12 +243,17 @@ impl Frame {
         if shapes_changed || differs(TAG_CORAL_STATE, &state) {
             pictures.set(TAG_CORAL_STATE, Arc::new(state));
         }
-        // The current is computed once for an aquarium and never changes while it runs: it is
-        // made for the first frame and after the step went back, and held otherwise. (A new
-        // aquarium, an import or a restore build the server's inner parts anew, so their first
-        // frame has no previous.)
+        // The current is computed once for an aquarium and never changes while it runs. It is
+        // held from the previous frame; without one it is made, and sent only if viewers hold
+        // another (the step went back, frames started over). A new aquarium, an import or a
+        // restore build the server's inner parts anew, so their first frame sends it; a viewer
+        // that connects is sent the pictures last sent, the current among them.
         if previous.is_none() {
-            pictures.set(TAG_CURRENT, Arc::new(corals::current(world)));
+            let current = corals::current(world);
+            match held {
+                Some(h) if **h.pictures.held(TAG_CURRENT) == current => pictures.keep(TAG_CURRENT, &h.pictures),
+                _ => pictures.set(TAG_CURRENT, Arc::new(current)),
+            }
         }
         Frame::assemble(world, mode, events, pictures, light_checked, light_gain)
     }
@@ -629,13 +647,14 @@ mod tests {
     }
 
     #[test]
-    fn every_picture_is_resent_when_the_step_goes_back() {
+    fn every_picture_but_an_unchanged_current_is_resent_when_the_step_goes_back() {
         let mut w = crate::test_world::corals(3);
         let mut frames = chain(&mut w, [0, 61, 100]);
         assert!(frames[2].pictures.sent_tags().is_empty());
         w.step = 70;
         frames.push(Frame::of(&w, frames.last(), Mode::Live, Vec::new()));
-        assert_eq!(frames[3].pictures.sent_tags(), WIRE_ORDER.to_vec());
+        let all_but_the_current: Vec<u8> = WIRE_ORDER.into_iter().filter(|t| *t != TAG_CURRENT).collect();
+        assert_eq!(frames[3].pictures.sent_tags(), all_but_the_current);
     }
 
     #[test]
@@ -860,7 +879,7 @@ mod tests {
     }
 
     #[test]
-    fn the_current_comes_with_the_first_frame_and_after_the_step_went_back() {
+    fn the_current_comes_with_the_first_frame_and_after_the_step_went_back_only_if_it_changed() {
         let mut w = crate::test_world::corals(3);
         let frames = chain(&mut w, [0, 1, 2, 61]);
         let with: Vec<u64> = frames.iter().filter(|f| f.pictures.sent(TAG_CURRENT).is_some()).map(|f| f.step).collect();
@@ -869,7 +888,13 @@ mod tests {
         assert!(frames.iter().all(|f| Arc::ptr_eq(f.pictures.held(TAG_CURRENT), frames[0].pictures.held(TAG_CURRENT))));
         w.step = 30;
         let back = Frame::of(&w, frames.last(), Mode::Live, Vec::new());
-        assert!(back.pictures.sent(TAG_CURRENT).is_some());
+        assert!(back.pictures.sent(TAG_CURRENT).is_none(), "viewers hold this current already");
+        assert!(Arc::ptr_eq(back.pictures.held(TAG_CURRENT), frames[0].pictures.held(TAG_CURRENT)));
+        let i = w.current.v.iter().position(|v| *v != [0.0; 3]).expect("water that moves");
+        w.current.v[i] = w.current.v[i].map(|c| -c);
+        w.step = 20;
+        let other = Frame::of(&w, Some(&back), Mode::Live, Vec::new());
+        assert_eq!(**other.pictures.sent(TAG_CURRENT).expect("another current is sent"), corals::current(&w));
     }
 
     #[test]

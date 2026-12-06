@@ -469,6 +469,23 @@ mod tests {
         assert!(w.drift_since(start) < 1e-12);
     }
 
+    /// An upgraded tank is written in the current format at its next save, with no step run in
+    /// between, and reads back as it was.
+    #[test]
+    fn a_format_7_file_saved_again_is_format_8_and_loads_back_equal() {
+        let (w, from) = load_any(&tiny_v7()).unwrap();
+        assert_eq!(from, 7);
+        let dir = temp_dir("v7-saved-again");
+        let path = dir.join("w.reef");
+        save(&w, &path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(u32::from_le_bytes(bytes[8..12].try_into().unwrap()), VERSION);
+        let (back, from) = load_any(&path).unwrap();
+        assert_eq!(from, 8);
+        assert!(back.to_bytes() == w.to_bytes(), "the tank as it was upgraded");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn a_format_7_world_made_here_upgrades_to_itself() {
         let w = lived_in(4);

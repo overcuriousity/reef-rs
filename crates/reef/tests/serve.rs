@@ -1418,7 +1418,24 @@ fn two_cores_three_hundred_viewers() {
     }
 
     let spawned = Instant::now();
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_reef"))
+    let mut server = std::process::Command::new(env!("CARGO_BIN_EXE_reef"));
+    // the server dies with this test's thread, also when the test fails before it stops it
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        let parent = std::process::id() as libc::pid_t;
+        // SAFETY: only async-signal-safe calls between fork and exec.
+        unsafe {
+            server.pre_exec(move || {
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+                if libc::getppid() != parent {
+                    libc::_exit(1);
+                }
+                Ok(())
+            });
+        }
+    }
+    let mut child = server
         .args(["serve", "--listen", "127.0.0.1:0", "--threads", "2", "--max-viewers"])
         .arg((viewers + 10).to_string())
         .arg("--data")

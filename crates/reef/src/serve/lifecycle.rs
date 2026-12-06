@@ -238,6 +238,17 @@ pub fn install(dir: &Path, world: &World, run_in: Option<RunInState>, adopted: b
     reef_core::save(world, &live).map_err(|e| format!("cannot save {}: {e}", live.display()))
 }
 
+/// Says on standard error and as the first line of the tank's log in `dir` that its file was
+/// carried over from the older format `from` (an import, a restored archive entry). The file
+/// is in the current format already: `install` wrote it so.
+pub fn note_carried_over(dir: &Path, world: &World, from: u32) {
+    let note = format!("file format {from} upgraded to {VERSION}");
+    eprintln!("reef: {note}");
+    if let Err(e) = reef_core::LogWriter::open(&dir.join("log")).and_then(|mut log| log.note(world.step, &note)) {
+        eprintln!("reef: cannot write that to the log: {e}");
+    }
+}
+
 /// The tank in the bytes of an uploaded file: of the current format, or of an older one
 /// carried over as `reef migrate` does without a settling run (then with the format it came
 /// from). Refused: more than `MAX_IMPORT_BYTES`, anything that is no tank file, and a tank
@@ -286,7 +297,7 @@ pub fn restore_archive(dir: &Path, id: &str, now_unix_s: i64) -> Result<ArchiveN
     let entry = archive_dir(dir).join(id);
     // read it before anything is moved: an entry that cannot be read changes nothing
     let bytes = std::fs::read(entry.join("world.reef")).map_err(io("read", &entry.join("world.reef")))?;
-    let (world, _) = read_import(&bytes)?;
+    let (world, from) = read_import(&bytes)?;
     let run_in = note.run_in_unfinished.then(|| {
         let state = std::fs::read_to_string(entry.join(RUN_IN)).ok().and_then(|t| serde_json::from_str(&t).ok());
         state.unwrap_or(RunInState { started_step: world.step, clear_days: 0, failed: false })
@@ -299,6 +310,9 @@ pub fn restore_archive(dir: &Path, id: &str, now_unix_s: i64) -> Result<ArchiveN
     install(dir, &world, run_in, adopted)?;
     if entry.join("log").exists() {
         std::fs::rename(entry.join("log"), dir.join("log")).map_err(io("move the log from", &entry))?;
+    }
+    if let Some(from) = from {
+        note_carried_over(dir, &world, from);
     }
     remove(&entry)?;
     Ok(note)
@@ -395,6 +409,28 @@ mod tests {
         restore_archive(&dir, &old.id, 20).unwrap();
         let record = read_server_json(&dir);
         assert!(record.run_in.is_some() && !record.adopted);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// An archive entry of an older format comes back in the current one, before it runs a
+    /// step, and its log says that it was carried over.
+    #[test]
+    fn an_entry_of_an_older_format_is_restored_in_the_current_one_and_noted() {
+        let dir = with_tank("restore-v7", 3);
+        let old = archive_live(&dir, Why::NewAquarium, 10).unwrap().unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tiny-v7.reef");
+        let entry = dir.join("archive").join(&old.id);
+        std::fs::copy(&fixture, entry.join("world.reef")).unwrap();
+        install(&dir, &small(5, 0), None, false).unwrap();
+        restore_archive(&dir, &old.id, 20).unwrap();
+        let (_, format) = save::load_any(&live_file_in(&dir)).unwrap();
+        assert_eq!(format, VERSION);
+        let log: String = std::fs::read_dir(dir.join("log"))
+            .unwrap()
+            .flatten()
+            .map(|e| std::fs::read_to_string(e.path()).unwrap_or_default())
+            .collect();
+        assert!(log.contains("file format 7 upgraded to 8"), "{log}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

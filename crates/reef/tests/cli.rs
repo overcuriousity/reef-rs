@@ -318,6 +318,29 @@ fn bench_reports_step_times() {
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdout, Stdio};
 
+/// Makes the started program die with the thread that starts it, that is with its test, also
+/// when the test process itself is killed (a timeout, an interrupted run) and nothing is dropped.
+/// Servers left over that way were found still running hours later.
+fn dies_with_its_test(cmd: &mut Command) -> &mut Command {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        let parent = std::process::id() as libc::pid_t;
+        // SAFETY: only async-signal-safe calls between fork and exec.
+        unsafe {
+            cmd.pre_exec(move || {
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+                // the test may have ended before the line above
+                if libc::getppid() != parent {
+                    libc::_exit(1);
+                }
+                Ok(())
+            });
+        }
+    }
+    cmd
+}
+
 /// A running `reef serve`; killed when dropped, so that a failing test leaves nothing behind.
 struct Server {
     child: Child,
@@ -330,7 +353,7 @@ impl Server {
     }
 
     fn start_with_env(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Server {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_reef"))
+        let mut child = dies_with_its_test(&mut Command::new(env!("CARGO_BIN_EXE_reef")))
             .current_dir(dir)
             .envs(env.iter().copied())
             .arg("serve")
