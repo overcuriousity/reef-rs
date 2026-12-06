@@ -465,3 +465,47 @@ a generation).
   `docs/hatch/pocillopora_damicornis/hatch-log.jsonl` (it names the cloud session's scratch directory as
   the water's source). Not yet compared with naive in a tank.
 - Normal suites with it: 750 tests pass.
+
+### The check: a grown xenia
+
+A stocked tank for 100 tank days, to see what the 10-day runs cannot: growth, and what follows it.
+
+    reef migrate worlds/reference-seed7-stage2b.reef --out base.reef --settle-days 0
+    cargo run --release --manifest-path tools/place-frags/Cargo.toml -- base.reef check.reef 0:stock0 1:stock0 1:naive
+    reef run check.reef --days 10 --threads 4 --feed-share 0.3 --log log-01 --out c01.reef
+    reef run c01.reef  --days 10 --threads 4 --feed-share 0.3 --log log-02 --out c02.reef      (and so on)
+    python3 tools/coral_readout.py log-07
+
+One Pocillopora with the hatched stock, one xenia with it, one naive xenia. In pieces of 10 tank days
+(about 20 minutes each at 13 ms a step), each saved: the first attempt, in one piece, was lost at tank
+day 60 when the cloud container was suspended.
+
+**The fault (pieces 1 to 7, program before commit 5845bdc).** Until tank day 62 the tank fixed about
+0.80 mmol C a day against 0.58 burnt. Both xenia added a row of cells on tank day 62.3 and 62.8
+(12 → 15 cells), and the tank's fixed carbon fell to 0.31 mmol C a day and stayed there to day 75,
+under what the corals burn. The new cells had no symbionts and no way to get any (symbionts only
+multiply), and they took the crown and with it the light. A grown xenia starved: the handoff's open
+fault. Fix: a new cell takes half the symbionts of the nearest cell that has some
+(`docs/params-changelog.md`, "new coral cells take symbionts from the tissue beside them").
+
+**The rerun from tank day 60 with the fix** (file of piece 6, program of commit 5845bdc):
+
+| Tank day | Fixed, mmol C a day | Burnt | Fixed / burnt |
+|---|---|---|---|
+| 60 | 0.800 | 0.581 | 1.38 |
+| 62 (both xenia grow) | 0.677 | 0.581 | 1.17 |
+| 63 | 0.640 | 0.585 | 1.09 |
+| 68 | 0.748 | 0.605 | 1.24 |
+| 80 | 0.834 | 0.657 | 1.27 |
+| 90 | 0.836 | 0.679 | 1.23 |
+
+- The dip after growth lasts about ten days and stays above what is burnt; reserves rise throughout.
+- **Pocillopora extends:** the first tip advance on tank day 77.5 (13 → 18 cells), the first in any
+  run, under `skel_fill` 0.17.
+- The xenia stay at 15 cells from day 62 to day 90. Fixed carbon stands still from day 80 while the
+  burning rises with the tissue: the margin narrows (1.27 → 1.23).
+- Water, day means, day 60 → 90: nitrite 0.45 → 0.48, nitrate 6.6 → 7.8, ammonia 0.11 → 0.15 µmol/L,
+  pH 8.01. Books closed to 12 figures in every piece.
+- Run on the cloud session; the files were not kept. The commands above rebuild it from the repository.
+- Not shown by it: whether the stock beats naive over growth (one colony each), and anything about
+  the body changes still to be decided from the literature.
