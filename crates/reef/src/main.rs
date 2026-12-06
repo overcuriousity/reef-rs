@@ -155,6 +155,10 @@ enum Cmd {
         /// Directory for stock.bin and hatch-log.jsonl
         #[arg(long)]
         out: PathBuf,
+        /// Take up a run that stopped, from what it left in `--out`; every other setting as
+        /// it was (more generations are allowed). The result is that of a run never stopped
+        #[arg(long)]
+        resume: bool,
     },
     /// Show what a world file holds
     Info { file: PathBuf },
@@ -277,7 +281,7 @@ fn run(cli: Cli) -> Result<(), String> {
         Cmd::Run { file, days, threads, log, no_feed, feed_share, out } => {
             run_forward(&file, days, threads, log.as_deref(), !no_feed, feed_share, &out)
         }
-        Cmd::Hatch { species, generations, population, days, seed, threads, water, water_log, steps, out } => {
+        Cmd::Hatch { species, generations, population, days, seed, threads, water, water_log, steps, out, resume } => {
             let threads = match threads {
                 Some(n) => n,
                 None => std::thread::available_parallelism().map_or(1, |n| n.get()),
@@ -303,6 +307,11 @@ fn run(cli: Cli) -> Result<(), String> {
             };
             let mut settings = reef::hatch::Settings::new(species, generations, population, days, seed, threads, held);
             settings.steps = steps;
+            if resume {
+                let (done, best) = reef::hatch::stopped_at(&settings, &out)?;
+                println!("taken up after generation {done}");
+                settings.resume = Some((done, best));
+            }
             let started = Instant::now();
             let stock = reef::hatch::hatch(&settings, &water_from, &out, &mut |g| {
                 println!(

@@ -1160,3 +1160,8 @@ Decided by the owner on 2026-12-06 on the proposals of `docs/handoff-2026-12-06.
   tank's own meal times for the run as well (before, a tank with meal times was still fed, without a
   line); the feeder comes back before the result is saved, as always. The line the run prints about its
   feeding is also written to the measurement log as a note.
+- **The hatchery can be taken up again.** `reef hatch … --resume` goes on from what a stopped run left in
+  `--out` (`hatch-log.jsonl` and `stock-so-far.bin`, written after every generation), with the same
+  settings; more generations may be asked for. A generation passes on only its best `keep` networks,
+  so the result is that of a run that never stopped (unit test). Reason: a cloud session's container
+  is suspended when the session idles, which killed a hatch at generation 35 of 200 on 2026-12-06.
