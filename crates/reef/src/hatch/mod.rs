@@ -16,13 +16,15 @@ use reef_core::net::Net;
 pub use side_world::{Settings, disturbances, evaluate, side_world};
 
 /// What one generation came to: the best and the median fitness (mol C of tissue and
-/// reserve), and how many frags were alive at the end.
+/// reserve), how many frags were alive at the end, and the stock a run ending with this
+/// generation gives (its best networks, best first).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Generation {
     pub generation: u32,
     pub best: f64,
     pub median: f64,
     pub alive: usize,
+    pub stock: Vec<Net>,
 }
 
 /// Why these settings cannot run, if they cannot. `species` are the names the side world
@@ -71,14 +73,16 @@ pub fn run_from(base: &World, s: &Settings, report: &mut dyn FnMut(&Generation))
         let order = select::ranking(&fitness);
         let ranked: Vec<f64> = order.iter().map(|i| if fitness[*i].is_finite() { fitness[*i] } else { 0.0 }).collect();
         let n = ranked.len();
+        let stock: Vec<Net> = order.iter().take(s.stock.max(1)).map(|i| nets[*i].clone()).collect();
         report(&Generation {
             generation,
             best: ranked[0],
             median: 0.5 * (ranked[(n - 1) / 2] + ranked[n / 2]),
             alive: ranked.iter().filter(|f| **f > 0.0).count(),
+            stock: stock.clone(),
         });
         if generation == s.generations {
-            return Ok(order.iter().take(s.stock.max(1)).map(|i| nets[*i].clone()).collect());
+            return Ok(stock);
         }
         nets = select::next_generation(&nets, &fitness, s.keep, s.seed, generation as u64, &base.params);
     }
@@ -89,6 +93,8 @@ pub fn run_from(base: &World, s: &Settings, report: &mut dyn FnMut(&Generation))
 /// it) and `out/hatch-log.jsonl` (a first line with every setting and the program's
 /// version, then one line per generation). `water_from` says in words where the held water
 /// comes from. The stock is read back before it counts as written. Returns the stock.
+/// After every generation `out/stock-so-far.bin` holds the stock a run ending there would
+/// give, so a run that is killed (the hatchery cannot resume) leaves what it had reached.
 pub fn hatch(
     s: &Settings,
     water_from: &str,
@@ -126,6 +132,9 @@ pub fn hatch(
         if let Err(e) = writeln!(log, "{line}").and_then(|_| log.flush()) {
             failed.get_or_insert(e);
         }
+        if let Err(e) = write_whole(&out.join("stock-so-far.bin"), &write_stock(&g.stock)) {
+            failed.get_or_insert(e);
+        }
         report(g);
     })?;
     if let Some(e) = failed {
@@ -143,6 +152,13 @@ pub fn hatch(
         return Err(format!("{}: the file does not read back as the stock written", stock_path.display()));
     }
     Ok(nets)
+}
+
+/// Writes a file through a temporary one beside it, so a kill leaves the old or the new.
+fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path)
 }
 
 #[cfg(test)]
@@ -190,6 +206,7 @@ mod tests {
         let bytes = std::fs::read(dir.join("stock.bin")).unwrap();
         assert_eq!(bytes, write_stock(&nets));
         assert_eq!(read_stock("x", &bytes).unwrap(), nets);
+        assert_eq!(std::fs::read(dir.join("stock-so-far.bin")).unwrap(), bytes, "the last generation's");
         let log = std::fs::read_to_string(dir.join("hatch-log.jsonl")).unwrap();
         let rows: Vec<serde_json::Value> = log.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         assert_eq!(rows.len(), 3, "the settings, then one line per generation");
