@@ -1,6 +1,6 @@
 # First-cast sprite assets: design
 
-Date: 2026-12-02. Status: coral second pass implemented; remaining refinements and final inventory are governed by `docs/superpowers/specs/2026-12-05-sprite-refinement-stage2-design.md`.
+Date: 2026-12-02. Status: second-pass asset delivery implemented and audited on 2026-12-06; `docs/superpowers/specs/2026-12-05-sprite-refinement-stage2-design.md` governs the revised inventory and remaining renderer-dependent acceptance.
 
 ## Purpose
 
@@ -159,21 +159,11 @@ There are 6 surroundings PNGs.
 
 ## Complete inventory and verification
 
-The complete delivery is 87 transparent PNGs: 42 clownfish, 6 Trochus, 1
-copepod, 24 Pocillopora, 8 xenia and 6 surroundings files. Review sheets are
-additional and are not counted as sprites.
+The original first-cast delivery contained 87 PNGs. The revised delivery contains 130 files in `assets/sprites/`: 42 clownfish, six Trochus, one copepod, 38 Pocillopora, 14 xenia, 16 motes, ten surroundings and three symbiont swatches. `assets/shop/` contains 12 PNGs. `docs/art/ui/` contains 16 screen mock-ups, 14 equipment icons and one visual style-sheet PNG. Reference boards and review renders are additional.
 
-Verification has two required parts:
+Verification uses `python3 -m unittest discover -s tools/sprite_art/tests -v` and `python3 tools/audit_sprites.py`. The audit confirms exact filenames and source pixels, dimensions, frame counts, RGBA transparency, binary alpha, colour limits, mask registration and the complete runtime/shop/UI inventories. Nearest-neighbour visual review covers both sizes, animation, alignment, seams and reference-led anatomy. Blue/moon multiplication is review-only and does not replace real-renderer acceptance.
 
-1. Run the generator and its validation successfully. Confirm all 87 expected
-   filenames, horizontal frame layouts, exact cell sizes and counts, RGBA
-   transparency, binary alpha and no more than 16 RGB colours per file.
-2. Inspect nearest-neighbour review renders at both sizes. Check species
-   recognition, proportions, animation continuity, consistent alignment, glow
-   registration and repeated tissue/stalk/surroundings seams. Review the actual
-   output images, revise weak artwork and regenerate until these checks pass.
-
-No runtime renderer or game-code integration is part of this task.
+No runtime renderer or game-code integration is part of this asset task.
 
 
 ---

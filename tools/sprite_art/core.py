@@ -35,7 +35,7 @@ def validate_asset(asset: Asset) -> None:
     patterns = {
         "sprite": r"[a-z0-9_]+_(?:base|detail)\.png",
         "swatch": r"[a-z0-9_]+_symbiont_swatch\.png",
-        "shop": r"[a-z0-9_]+\.png",
+        "shop": r"[a-z0-9_-]+\.png",
     }
     if asset.kind not in patterns or not re.fullmatch(patterns[asset.kind], asset.filename):
         raise ValueError(f"{asset.filename}: invalid filename or kind")
