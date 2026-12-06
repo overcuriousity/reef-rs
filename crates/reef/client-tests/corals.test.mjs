@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { beatFrame, flutter } from "../client/js/motion.js";
-import { parseShapes, parseState, parseCurrent, rockBandFlow, Corals, CoralFeed } from "../client/js/corals.js";
+import { parseShapes, parseState, parseCurrent, Corals, CoralFeed } from "../client/js/corals.js";
 import { Tank, SHAPES, CORAL_STATE, CURRENT } from "../client/js/protocol.js";
 import { EASE_MS } from "../client/js/palette.js";
 
@@ -129,8 +129,6 @@ test("the current parses as signed bytes per cell and slab, and one of another l
   assert.deepEqual([...c.v.subarray(at, at + 3)], [7, 1, -7]);
   assert.equal(parseCurrent(new Uint8Array(95), hello), null);
   assert.equal(parseCurrent(currentBytes(), { width: 2, height: 2 }), null, "a hello without slabs");
-  // the rock layer's flow until the motes go through the slabs: the mean of slabs 3, 4 and 5
-  assert.deepEqual([...rockBandFlow(c)], [4, -2, 4, -1, 4, 0, 4, 1]);
 });
 
 test("a_state_that_does_not_fit_the_shapes_is_ignored", () => {
@@ -149,12 +147,11 @@ test("a_state_that_does_not_fit_the_shapes_is_ignored", () => {
   // new shapes drop the state of the old
   assert.equal(tank.onPicture(SHAPES, 0n, EMPTY), true);
   assert.equal(tank.coralState, null);
-  // the current, and the rock layer's flow worked out from it
+  // the current
   assert.equal(tank.onPicture(CURRENT, 0n, new Uint8Array(8)), false);
   assert.equal(tank.current, null);
   assert.equal(tank.onPicture(CURRENT, 0n, currentBytes()), true);
   assert.equal(tank.current.v.length, 96);
-  assert.deepEqual([...tank.flow], [4, -2, 4, -1, 4, 0, 4, 1]);
 });
 
 test("the tank tells when the step went back", () => {
@@ -379,9 +376,9 @@ test("new_shapes_wait_for_their_state_and_the_last_pair_stays_drawn", () => {
   const at = t.corals.at(1000);
   assert.ok(at.has.every((h) => h === 1));
   assert.equal(at.ext[11], 1);
-  // the flow does not wait
+  // the current does not wait
   t.picture(CURRENT, currentBytes(), 1000);
-  assert.equal(t.corals.flow.length, 8);
+  assert.equal(t.tank.current.v.length, 96);
   // the state of the new shapes: both are given together, and a kept patch eases from where it was
   t.picture(CORAL_STATE, stateBytes(12, 0), 2000);
   assert.equal(t.corals.shapes, t.tank.shapes);
