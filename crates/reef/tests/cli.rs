@@ -417,13 +417,20 @@ fn get_with(addr: &str, path: &str, headers: &str) -> (String, String) {
     (head.lines().next().unwrap().to_string(), body.to_string())
 }
 
+/// A data directory without a tank is served all the same: the aquarium is made in the browser.
 #[test]
-fn serve_without_a_tank_explains_what_to_do() {
+fn serve_without_a_tank_starts_and_says_so() {
     let dir = temp_dir("serve-no-tank");
-    let o = reef(&dir, &["serve", "--data", "data", "--listen", "127.0.0.1:0"]);
-    assert_eq!(o.status.code(), Some(1));
-    let text = stderr(&o);
-    assert!(text.contains("--world") && text.contains("--data"), "{text}");
+    let mut server = Server::start(&dir, &["--data", "data", "--listen", "127.0.0.1:0"]);
+    let line = server.listening_line();
+    assert!(line.starts_with("listening on http://127.0.0.1:"), "{line}");
+    assert!(line.contains("no aquarium yet") && line.ends_with("controls off"), "{line}");
+    let addr = line.trim_start_matches("listening on http://").split(',').next().unwrap().to_string();
+    let (status, body) = get_with(&addr, "/api/state", "");
+    assert!(status.contains("200") && body.contains("\"NoTank\""), "{status} {body}");
+    server.sigterm();
+    assert!(server.wait_exit(30).success());
+    assert!(!dir.join("data/world.reef").exists(), "no tank was made");
     std::fs::remove_dir_all(dir).unwrap();
 }
 

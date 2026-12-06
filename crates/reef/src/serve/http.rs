@@ -477,19 +477,28 @@ async fn authorize(State(app): State<AppState>, req: HttpRequest, next: Next) ->
     if stated.is_some_and(|n| n > MAX_BODY as u64) {
         return error(StatusCode::PAYLOAD_TOO_LARGE, &format!("the body may be at most {MAX_BODY} bytes"));
     }
-    let Some(key) = &app.key else {
-        return error(StatusCode::UNAUTHORIZED, CONTROLS_OFF);
+    match check_key(app.key.as_ref(), &app.throttle, req.headers()) {
+        Ok(()) => next.run(req).await,
+        Err(refused) => refused,
+    }
+}
+
+/// Whether the request's bearer is the access key; else the answer that refuses it: 401
+/// without a key set or with a wrong one, 429 while the throttle on wrong keys is closed.
+pub(super) fn check_key(key: Option<&Key>, throttle: &Throttle, headers: &HeaderMap) -> Result<(), Response> {
+    let Some(key) = key else {
+        return Err(error(StatusCode::UNAUTHORIZED, CONTROLS_OFF));
     };
     // compared on every request, a missing key too, before the throttle is asked
-    if key.matches(presented(req.headers()).unwrap_or("")) {
-        return next.run(req).await;
+    if key.matches(presented(headers).unwrap_or("")) {
+        return Ok(());
     }
-    if let Some(left) = app.throttle.wrong_key() {
+    if let Some(left) = throttle.wrong_key() {
         let mut r = error(StatusCode::TOO_MANY_REQUESTS, "too many wrong keys; try again later");
         r.headers_mut().insert(header::RETRY_AFTER, left.into());
-        return r;
+        return Err(r);
     }
-    error(StatusCode::UNAUTHORIZED, WRONG_KEY)
+    Err(error(StatusCode::UNAUTHORIZED, WRONG_KEY))
 }
 
 /// The bearer token of a request, if it has one.
@@ -526,7 +535,7 @@ fn busy() -> Response {
 
 /// `failed` and `bad` are the statuses for `ReplyError::Failed` and `BadRequest`: a command the
 /// tank refuses is 422 (`bad`), a question that makes no sense is 400.
-fn reply_error(e: &ReplyError, failed: StatusCode, bad: StatusCode) -> Response {
+pub(super) fn reply_error(e: &ReplyError, failed: StatusCode, bad: StatusCode) -> Response {
     let status = match e {
         ReplyError::Busy => return busy(),
         ReplyError::NotFound(_) => StatusCode::NOT_FOUND,
@@ -952,7 +961,7 @@ async fn history(State(app): State<AppState>, query: Result<Query<HistoryQuery>,
 }
 
 /// The embedded files of the page.
-async fn file(uri: Uri) -> Response {
+pub(super) async fn file(uri: Uri) -> Response {
     let mut path = uri.path().trim_start_matches('/').to_string();
     if path.is_empty() || path.ends_with('/') {
         path.push_str("index.html");

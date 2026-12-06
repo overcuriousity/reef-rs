@@ -10,6 +10,25 @@
 //! - A server without a tank sends `{"protocol":5,"mode":"NoTank"}` as its hello and as
 //!   `api/state`, and nothing more; its tank questions answer 404 `no aquarium`.
 //!
+//! The tank's life cycle (`serve::keeper`; all need the key, and all exist without a tank):
+//! - `GET api/layout?length_cells=&depth_m=&seed=`: the rockscape of that seed as a PNG, a
+//!   pixel per cell; the tank's litres in the header `X-Reef-Litres`. 400 for a size no tank has.
+//! - `POST api/tank/new {"length_cells","depth_m","seed"}`: archives the live tank, makes the
+//!   new one and starts its run-in. `{"archived": id or null}`.
+//! - `GET api/export`: the live tank as a file. 409 during a run-in and after a failed one,
+//!   and during a fast forward; 404 without a tank.
+//! - `POST api/import`: the body is a tank file of at most 64 MB, of this format or an older
+//!   one (carried over without settling). Checked before anything changes: 400 with the reason.
+//!   Then the live tank is archived and replaced: `{"archived", "carried_over_from"}`.
+//! - `GET api/restore`: `{"copies":[{"day","bytes"}],"archive":[{"id","unix_s","why","litres",
+//!   "tank_day","colonies","run_in_unfinished"}]}`, both newest first. `POST api/restore` with
+//!   `{"copy": day}` is a rollback; with `{"archive": "id"}` it archives the live tank and puts
+//!   the archived one in its place (its run-in taken up again if it was unfinished).
+//! - `POST api/run-in/abandon`: ends a run-in and leaves no tank; the tank is archived.
+//!   `POST api/run-in/go-live`: after a failed run-in the tank goes live as it is.
+//! - Whatever replaces the tank ends the connections: the server builds its inner parts anew,
+//!   and a client connects again. A second such request meanwhile is answered 409.
+//!
 //! Protocol 4 against protocol 3 (the ground can change: dead coral skeleton becomes rock, and a
 //! rollback can undo that, so the cell kinds are no longer told once):
 //! - Hello's `kinds` is gone. The cell kinds are a picture of their own (tag 6), sent to a new

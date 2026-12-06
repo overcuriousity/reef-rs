@@ -157,7 +157,7 @@ test("a_mote_never_rests_in_rock", () => {
 const BAND_NM = Array.from({ length: B }, (_, b) => 390 + 20 * b);
 function hello() {
   return {
-    protocol: 4,
+    protocol: 5,
     cell_mm: 6,
     cfg: { length_cells: 8, depth_m: 0.3, seed: 7 },
     width: 8,

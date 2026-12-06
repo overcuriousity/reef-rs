@@ -48,7 +48,7 @@ test("hello_then_frame_then_pictures_make_it_ready", () => {
 
 test("another_protocol_is_refused", () => {
   const tank = new Tank();
-  assert.throws(() => tank.onText(hello({ protocol: 5 })), (e) => e instanceof ProtocolMismatch && e.got === 5);
+  assert.throws(() => tank.onText(hello({ protocol: 4 })), (e) => e instanceof ProtocolMismatch && e.got === 4);
   // protocol 2 had cells of 3 mm and no `cell_mm`
   assert.throws(() => tank.onText(hello({ protocol: 2 })), (e) => e instanceof ProtocolMismatch && e.got === 2);
   assert.equal(tank.hello, null);

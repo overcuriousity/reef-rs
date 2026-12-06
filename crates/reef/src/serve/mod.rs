@@ -5,6 +5,7 @@ pub mod corals;
 pub mod frame;
 pub mod http;
 pub mod inspect;
+pub mod keeper;
 pub mod lifecycle;
 pub mod maintenance;
 pub mod pictures;
@@ -21,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use reef_core::World;
 use reef_core::config::DT_S;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 
 use self::http::{AppState, StreamOptions};
@@ -298,14 +299,9 @@ pub fn serve(opts: ServeOptions) -> Result<(), String> {
                 opts.data.display()
             ));
         }
-        (None, false) => {
-            return Err(format!(
-                "{} holds no tank; give --world FILE to start one, or --data of a directory that has one",
-                opts.data.display()
-            ));
-        }
         (Some(file), false) => Some(store::load_current(file).map_err(|e| store::load_error(file, &e))?),
-        (None, true) => None,
+        // without a tank the server starts all the same: one is made in the browser
+        (None, _) => None,
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -319,12 +315,12 @@ async fn run_server(opts: ServeOptions, key: Option<auth::Key>, first_world: Opt
     let listener = tokio::net::TcpListener::bind(opts.listen)
         .await
         .map_err(|e| format!("cannot listen on {}: {e}", opts.listen))?;
-    let addr = listener.local_addr().map_err(|e| format!("cannot read the listening address: {e}"))?;
+    let listener = listener.into_std().map_err(|e| format!("cannot keep the listening socket: {e}"))?;
     let mut interrupt = signal(SignalKind::interrupt()).map_err(|e| format!("cannot watch for SIGINT: {e}"))?;
     let mut terminate = signal(SignalKind::terminate()).map_err(|e| format!("cannot watch for SIGTERM: {e}"))?;
 
-    let store = Store::open(&opts.data, opts.keep_copies)?.with_keep_log_days(opts.keep_log_days);
     if let Some(world) = &first_world {
+        let store = Store::open(&opts.data, opts.keep_copies)?;
         store.save_live(world).map_err(|e| {
             format!(
                 "{e} (the data directory {} may now hold a partial start; look before starting again)",
@@ -332,20 +328,21 @@ async fn run_server(opts: ServeOptions, key: Option<auth::Key>, first_world: Opt
             )
         })?;
     }
-    let (world, note) = store.load_live()?;
-    if let Some(note) = note {
-        eprintln!("reef: {note}");
-        // the simulation keeps the log from here on; this line is the first in it
-        match reef_core::LogWriter::open(&store.log_dir()).and_then(|mut log| log.note(world.step, &note)) {
-            Ok(()) => {}
-            Err(e) => eprintln!("reef: cannot write that to the log: {e}"),
+    // The first signal asks the server to stop. Signals after it are caught and dropped: the
+    // save is not to be cut short.
+    let (stop_tx, stop) = watch::channel(false);
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = interrupt.recv() => {}
+                _ = terminate.recv() => {}
+            }
+            let _ = stop_tx.send(true);
         }
-    }
-    report_clock_shift(&world, opts.catch_up_hours);
-    let (day, step) = (world.step / reef_core::config::STEPS_PER_DAY, world.step);
+    });
     let settings = Settings {
         max_viewers: opts.max_viewers,
-        key: key.clone(),
+        key,
         behind_proxy: opts.behind_proxy,
         sim: SimOptions {
             threads: opts.threads,
@@ -358,66 +355,252 @@ async fn run_server(opts: ServeOptions, key: Option<auth::Key>, first_world: Opt
         },
         stream: StreamOptions::default(),
     };
-    let questions = http::QuestionLimit::new(http::QUESTIONS_PER_S, http::MAX_CLIENTS);
-    let (sim, hello) = spawn_sim(world, &store, sim::SystemClock, &settings);
-    // a signal while the simulation starts up stops it all the same
-    let built = tokio::select! {
-        built = build_app(&sim, hello, &store, sim::SystemClock, settings, questions) => Some(built),
-        _ = interrupt.recv() => None,
-        _ = terminate.recv() => None,
-    };
-    let (app, router) = match built {
-        Some(Ok(built)) => built,
-        Some(Err(e)) => return Err(e),
-        None => return stop_simulation(sim).await,
-    };
-    let finished = sim.finished();
+    let data = DataOptions { dir: opts.data, keep_copies: opts.keep_copies, keep_log_days: opts.keep_log_days };
+    let questions = || http::QuestionLimit::new(http::QUESTIONS_PER_S, http::MAX_CLIENTS);
+    run_rounds(listener, data, settings, sim::SystemClock, questions, stop, true).await
+}
 
-    let (stop, stopped) = oneshot::channel::<()>();
-    let mut web = tokio::spawn(async move {
-        axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
-            .with_graceful_shutdown(async {
-                let _ = stopped.await;
-            })
-            .await
-    });
-    {
-        use std::io::Write;
-        let mut out = std::io::stdout().lock();
-        let controls = if key.is_some() { "on" } else { "off" };
-        let _ = writeln!(out, "listening on http://{addr}, tank day {day}, step {step}, controls {controls}");
-        let _ = out.flush();
-    }
+/// The data directory and what is kept in it.
+#[derive(Clone, Debug)]
+struct DataOptions {
+    dir: PathBuf,
+    keep_copies: usize,
+    keep_log_days: u64,
+}
 
-    let mut web_result = None;
-    let mut died = false;
-    tokio::select! {
-        _ = interrupt.recv() => {}
-        _ = terminate.recv() => {}
-        done = &mut web => web_result = Some(done),
-        // a simulation that ends by itself (it panicked) ends the server: never serve a dead tank
-        _ = finished.ended() => died = true,
-    }
-    // Signals that come now are caught and dropped: the save is not to be cut short.
+/// Stops a round's web side: asks it to finish, and cuts it off after `WEB_STOP_WAIT`.
+async fn end_web(
+    stop: oneshot::Sender<()>,
+    web: &mut JoinHandle<std::io::Result<()>>,
+) -> Option<Result<std::io::Result<()>, tokio::task::JoinError>> {
     let _ = stop.send(());
-    if web_result.is_none() {
-        // viewers that keep their connection open must not hold up the save
-        match tokio::time::timeout(WEB_STOP_WAIT, &mut web).await {
-            Ok(done) => web_result = Some(done),
-            Err(_) => web.abort(),
+    match tokio::time::timeout(WEB_STOP_WAIT, &mut *web).await {
+        Ok(done) => Some(done),
+        Err(_) => {
+            // viewers that keep their connection open must not hold up what comes next
+            web.abort();
+            None
         }
     }
-    drop(app);
-    if died {
-        return Err(format!("the simulation stopped unexpectedly: {}", why_it_ended(&finished).await));
+}
+
+/// Serves on `listener` until `stop` turns true, in rounds. A round serves the tank of the data
+/// directory, or says that there is none. When a key holder asks for an operation of the
+/// tank's life cycle (`keeper::Op`), the round ends: the simulation is stopped and saved, the
+/// operation is applied to the data directory (`keeper::apply`) and answered, and the next
+/// round builds simulation, state and routes anew on the same socket. `announce` prints the
+/// listening line and the clock's move of the first round, as `reef serve` does.
+async fn run_rounds<C: sim::WallClock + Clone + Sync>(
+    listener: std::net::TcpListener,
+    data: DataOptions,
+    settings: Settings,
+    clock: C,
+    questions: impl Fn() -> http::QuestionLimit,
+    mut stop: watch::Receiver<bool>,
+    mut announce: bool,
+) -> Result<(), String> {
+    use std::io::Write;
+    listener.set_nonblocking(true).map_err(|e| format!("cannot use the listening socket: {e}"))?;
+    let addr = listener.local_addr().map_err(|e| format!("cannot read the listening address: {e}"))?;
+    let throttle = Arc::new(auth::Throttle::new(Arc::new(clock.clone())));
+    let controls = if settings.key.is_some() { "on" } else { "off" };
+    loop {
+        if *stop.borrow() {
+            return Ok(());
+        }
+        lifecycle::recover(&data.dir)?;
+        let (ops, mut ops_rx) = keeper::Ops::new();
+        let (over_tx, over) = watch::channel(false);
+        let round_listener = listener
+            .try_clone()
+            .and_then(tokio::net::TcpListener::from_std)
+            .map_err(|e| format!("cannot use the listening socket: {e}"))?;
+        let keeper = |tank| keeper::Keeper {
+            key: settings.key.clone(),
+            throttle: throttle.clone(),
+            ops: ops.clone(),
+            dir: data.dir.clone(),
+            tank,
+            clock: Arc::new(clock.clone()),
+            over: over.clone(),
+        };
+        let (web_stop, web_stopped) = oneshot::channel::<()>();
+        let serve = |router: axum::Router| {
+            tokio::spawn(async move {
+                axum::serve(round_listener, router.into_make_service_with_connect_info::<SocketAddr>())
+                    .with_graceful_shutdown(async {
+                        let _ = web_stopped.await;
+                    })
+                    .await
+            })
+        };
+
+        if !store::holds_tank(&data.dir) {
+            let mut web = serve(keeper::no_tank_router(keeper(None)));
+            if std::mem::take(&mut announce) {
+                let mut out = std::io::stdout().lock();
+                let _ = writeln!(out, "listening on http://{addr}, no aquarium yet, controls {controls}");
+                let _ = out.flush();
+            }
+            let asked = tokio::select! {
+                _ = stop.changed() => None,
+                done = &mut web => return Err(format!("the web server ended: {done:?}")),
+                asked = ops_rx.recv() => asked,
+            };
+            let again = asked.is_some();
+            if let Some((op, reply)) = asked {
+                let _ = reply.send(keeper::apply(&data.dir, op, clock.now_unix_s()));
+            }
+            let _ = over_tx.send(true);
+            end_web(web_stop, &mut web).await;
+            if again {
+                continue;
+            }
+            return Ok(());
+        }
+
+        let store = Store::open(&data.dir, data.keep_copies)?.with_keep_log_days(data.keep_log_days);
+        let (world, note) = store.load_live()?;
+        if let Some(note) = note {
+            eprintln!("reef: {note}");
+            // the simulation keeps the log from here on; this line is the first in it
+            match reef_core::LogWriter::open(&store.log_dir()).and_then(|mut log| log.note(world.step, &note)) {
+                Ok(()) => {}
+                Err(e) => eprintln!("reef: cannot write that to the log: {e}"),
+            }
+        }
+        if announce {
+            report_clock_shift(&world, settings.sim.catch_up_hours);
+        }
+        let (day, step) = (world.step / reef_core::config::STEPS_PER_DAY, world.step);
+        let (sim, hello) = spawn_sim(world, &store, clock.clone(), &settings);
+        // a signal while the simulation starts up stops it all the same
+        let built = tokio::select! {
+            built = build_app(&sim, hello, &store, clock.clone(), settings.clone(), questions()) => Some(built),
+            _ = stop.changed() => None,
+        };
+        let (app, router) = match built {
+            Some(Ok(built)) => built,
+            Some(Err(e)) => return Err(e),
+            None => return stop_simulation(sim).await,
+        };
+        let router = router.merge(keeper::routes(keeper(Some((sim.clone(), store.clone())))));
+        let finished = sim.finished();
+        let mut web = serve(router);
+        if std::mem::take(&mut announce) {
+            let mut out = std::io::stdout().lock();
+            let _ = writeln!(out, "listening on http://{addr}, tank day {day}, step {step}, controls {controls}");
+            let _ = out.flush();
+        }
+
+        let mut web_result = None;
+        let mut died = false;
+        let mut asked = None;
+        tokio::select! {
+            _ = stop.changed() => {}
+            done = &mut web => web_result = Some(done),
+            // a simulation that ends by itself (it panicked) ends the server: never serve a dead tank
+            _ = finished.ended() => died = true,
+            op = ops_rx.recv() => asked = op,
+        }
+        if let Some((op, reply)) = asked {
+            // The simulation is stopped and saved first; then the files are changed.
+            if let Err(e) = stop_simulation(sim.clone()).await {
+                let _ = reply.send(Err((axum::http::StatusCode::INTERNAL_SERVER_ERROR, e.clone())));
+                let _ = over_tx.send(true);
+                end_web(web_stop, &mut web).await;
+                return Err(e);
+            }
+            let _ = reply.send(keeper::apply(&data.dir, op, clock.now_unix_s()));
+            let _ = over_tx.send(true);
+            end_web(web_stop, &mut web).await;
+            drop(app);
+            continue;
+        }
+        let _ = over_tx.send(true);
+        if web_result.is_none() {
+            web_result = end_web(web_stop, &mut web).await;
+        }
+        drop(app);
+        if died {
+            return Err(format!("the simulation stopped unexpectedly: {}", why_it_ended(&finished).await));
+        }
+        stop_simulation(sim).await?;
+        return match web_result {
+            Some(Err(e)) => Err(format!("the web server failed: {e}")),
+            Some(Ok(Err(e))) => Err(format!("the web server failed: {e}")),
+            _ => Ok(()),
+        };
     }
-    let saved = stop_simulation(sim).await;
-    saved?;
-    match web_result {
-        Some(Err(e)) => Err(format!("the web server failed: {e}")),
-        Some(Ok(Err(e))) => Err(format!("the web server failed: {e}")),
-        _ => Ok(()),
+}
+
+/// A server for a test that runs in rounds as `reef serve` does, on a free port of 127.0.0.1,
+/// with its own data directory and a clock that moves only when told to.
+pub struct RoundsServer {
+    pub addr: SocketAddr,
+    pub data_dir: PathBuf,
+    pub clock: TestClock,
+    stop: watch::Sender<bool>,
+    task: JoinHandle<Result<(), String>>,
+}
+
+impl RoundsServer {
+    /// Stops the server, removes its data directory, and says how it ended.
+    pub async fn shutdown(self) -> Result<(), String> {
+        let _ = self.stop.send(true);
+        let ended = self.task.await.expect("the server's task ends");
+        let _ = std::fs::remove_dir_all(&self.data_dir);
+        ended
     }
+}
+
+/// Starts a server in rounds for a test, on `world` or without a tank.
+pub async fn start_rounds_for_test(world: Option<World>, opts: TestOptions) -> RoundsServer {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let data_dir = std::env::temp_dir().join(format!(
+        "reef-rounds-test-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::SeqCst)
+    ));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    let mut start_s = 0;
+    if let Some(world) = &world {
+        lifecycle::install(&data_dir, world, None).expect("the tank can be put there");
+        // set for live running already, so that the tests see the tank as they made it
+        let adopted = lifecycle::ServerJson { adopted: true, run_in: None };
+        lifecycle::write_server_json(&data_dir, &adopted).expect("the record can be written");
+        start_s = world.clock.start_unix_s + world.step as i64 * DT_S as i64;
+    } else {
+        std::fs::create_dir_all(&data_dir).expect("the data directory can be made");
+    }
+    let clock = TestClock::new(start_s);
+    let settings = Settings {
+        max_viewers: opts.max_viewers,
+        key: opts.key.clone(),
+        behind_proxy: opts.behind_proxy,
+        sim: SimOptions {
+            threads: 2,
+            catch_up_hours: 48,
+            save_every_s: opts.save_every_s,
+            picture_gap: sim::PICTURE_GAP,
+            panic_at_step: None,
+            run_in_rule: opts.run_in_rule,
+        },
+        stream: StreamOptions { broadcast_capacity: opts.broadcast_capacity, send_timeout: opts.send_timeout },
+    };
+    let listener = std::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).expect("a free port");
+    let addr = listener.local_addr().expect("the listener has an address");
+    let (stop, stopped) = watch::channel(false);
+    let data = DataOptions { dir: data_dir.clone(), keep_copies: 10, keep_log_days: store::KEEP_LOG_DAYS };
+    let per_s = opts.questions_per_s;
+    let task = tokio::spawn({
+        let clock = clock.clone();
+        async move {
+            let questions = move || http::QuestionLimit::new(per_s, http::MAX_CLIENTS);
+            run_rounds(listener, data, settings, clock, questions, stopped, false).await
+        }
+    });
+    RoundsServer { addr, data_dir, clock, stop, task }
 }
 
 /// Says on standard error how the simulation will move the tank's clock at this start, if it

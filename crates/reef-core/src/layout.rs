@@ -485,21 +485,28 @@ pub fn front_bed(grid: &Grid) -> Grid {
 
 /// Writes the layout as a PNG, one pixel per cell, for choosing among seeds.
 pub fn write_layout_png(grid: &Grid, path: &Path) -> std::io::Result<()> {
-    let file = std::io::BufWriter::new(std::fs::File::create(path)?);
-    let mut encoder = png::Encoder::new(file, grid.w as u32, grid.h as u32);
-    encoder.set_color(png::ColorType::Rgb);
-    encoder.set_depth(png::BitDepth::Eight);
-    let mut writer = encoder.write_header().map_err(std::io::Error::other)?;
-    let mut data = Vec::with_capacity(grid.w * grid.h * 3);
-    for &k in grid.kinds_bytes() {
-        data.extend_from_slice(match k {
-            0 => &[20, 60, 110],
-            1 => &[90, 80, 130],
-            _ => &[220, 205, 160],
-        });
+    std::fs::write(path, layout_png(grid))
+}
+
+/// The layout as the bytes of a PNG, one pixel per cell: water, rock and sand.
+pub fn layout_png(grid: &Grid) -> Vec<u8> {
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, grid.w as u32, grid.h as u32);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().expect("a header into memory");
+        let mut data = Vec::with_capacity(grid.w * grid.h * 3);
+        for &k in grid.kinds_bytes() {
+            data.extend_from_slice(match k {
+                0 => &[20, 60, 110],
+                1 => &[90, 80, 130],
+                _ => &[220, 205, 160],
+            });
+        }
+        writer.write_image_data(&data).expect("the picture into memory");
     }
-    writer.write_image_data(&data).map_err(std::io::Error::other)?;
-    Ok(())
+    out
 }
 
 #[cfg(test)]
