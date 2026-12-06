@@ -100,6 +100,9 @@ test("the_light_row_states_its_conditions", () => {
   const a = stony();
   a.needs.par_stress = null;
   assert.match(sheetRows(a)[0].value, /no light is too much/);
+  // without the conditions of the stress light, no empty brackets
+  delete a.stress_light_conditions;
+  assert.doesNotMatch(sheetRows(a)[0].value, /\(|undefined/);
 });
 
 test("the_fit_gives_the_servers_reason", () => {
@@ -110,6 +113,8 @@ test("the_fit_gives_the_servers_reason", () => {
   assert.equal(fitText(yes), "A frag can stand here. Light at noon 240: ok. Current 0.21 m/s: ok.");
   const dark = { can_place: true, reason: null, par_noon: 12, light: "too little", flow_m_s: 0.05, flow: "too little" };
   assert.equal(fitText(dark), "A frag can stand here. Light at noon 12: too little. Current 0.05 m/s: too little.");
+  // a refusal without a reason
+  assert.equal(fitText({ ...no, reason: null }), "A frag cannot stand here.");
 });
 
 test("a_click_on_the_front_bed_asks_the_front_layer_above_it", () => {

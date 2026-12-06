@@ -128,11 +128,24 @@ const cellKey = (layer, x, y) => (layer * 65536 + y) * 65536 + x;
 // that move eased from the last state to the new one.
 export class Corals {
   constructor() {
-    this.reset();
+    this._clear();
+    this._restart = false;
   }
 
-  // Drops everything (the step went back, another tank).
+  // Drops everything (the step went back, another tank). Until `settle()`, the pictures that
+  // come keep nothing of a timeline the tank has left: new shapes keep no patch's values, and
+  // a state starts every patch at its own values instead of easing to them.
   reset() {
+    this._clear();
+    this._restart = true;
+  }
+
+  // The pictures of the step reset for have been given: easing works again.
+  settle() {
+    this._restart = false;
+  }
+
+  _clear() {
     // counts the resets: what the scene keeps of the tank's past (its motes) goes with them
     this.epoch = (this.epoch || 0) + 1;
     this.shapes = null;
@@ -146,6 +159,7 @@ export class Corals {
     this._flowAt = 0;
     this._flowOut = new Float32Array(0);
     this._flutter = new Float64Array(0);
+    this._flutterBefore = new Float32Array(0);
     this._alloc(0);
     this._lastAt = null;
   }
@@ -177,10 +191,10 @@ export class Corals {
   // and beat; the others have none until a state comes, and then start at its values. The
   // state held is of the old shapes and goes, so every patch, kept or not, has zero sym, host
   // and light until the state arrives (the server sends it with every new shapes); a tank
-  // without patches needs none.
+  // without patches needs none. After a `reset()` no patch is kept.
   setShapes(shapes, nowMs) {
     const keep = new Map();
-    if (this.shapes) {
+    if (this.shapes && !this._restart) {
       const now = this.at(nowMs);
       const c = this.shapes.cells;
       for (let p = 0; p < this.n; p++) {
@@ -206,13 +220,15 @@ export class Corals {
   }
 
   // A state for the shapes held (from parseState); one that does not fit them is ignored.
+  // Each patch eases from its value now to the state's; one without a value yet, and every
+  // patch after a `reset()`, starts at the state's values.
   setState(state, nowMs) {
     if (!this.shapes || !state || state.n !== this.n) return;
     const now = this.at(nowMs);
     for (let p = 0; p < this.n; p++) {
       const e = state.ext[p] / 255;
       const q = state.pulse[p] / 255;
-      if (this._has[p]) {
+      if (this._has[p] && !this._restart) {
         this._extFrom[p] = now.ext[p];
         this._pulseFrom[p] = now.pulse[p];
       } else {
@@ -252,6 +268,7 @@ export class Corals {
     this._flowTo = new Float32Array(2 * n);
     this._flowOut = new Float32Array(2 * n);
     this._flutter = new Float64Array(n);
+    this._flutterBefore = new Float32Array(n);
     rows.forEach((r, i) => {
       const f = r.flow || [0, 0];
       this._flowTo[2 * i] = f[0];
@@ -299,11 +316,67 @@ export class Corals {
       this._beat[p] += (dt * (before + o.pulse[p])) / 2;
       o.beatMs[p] = this._beat[p];
     }
-    const before = this._flowOut.map((v, i) => (i % 2 === 0 ? Math.abs(v) : 0));
+    const before = this._flutterBefore;
+    for (let i = 0; i < before.length; i++) before[i] = Math.abs(this._flowOut[2 * i]);
     this._flowAtNow(nowMs);
     for (let i = 0; i < this._flutter.length; i++) {
-      this._flutter[i] += (dt * (before[2 * i] + Math.abs(this._flowOut[2 * i]))) / 2;
+      this._flutter[i] += (dt * (before[i] + Math.abs(this._flowOut[2 * i]))) / 2;
     }
     return o;
+  }
+}
+
+// Gives a Corals the Tank's coral pictures (protocol.js: Tank) that it has not been given yet,
+// so that it never holds shapes without the state that fits them: new shapes of a tank with
+// patches wait, and the corals go on drawing the last shapes and state that fitted, until
+// their own state has come (the server sends it right after them, but it is inflated first,
+// and an animation frame can fall between the two).
+export class CoralFeed {
+  constructor(corals) {
+    this.corals = corals;
+    // the pictures last given to the corals
+    this.fed = { shapes: null, state: null, flow: null };
+  }
+
+  // After each message: the Tank's pictures not given yet.
+  pictures(tank, nowMs) {
+    const c = this.corals;
+    const fed = this.fed;
+    if (tank.shapes !== fed.shapes) {
+      if (tank.shapes === null) {
+        c.reset();
+        this.fed = { shapes: null, state: null, flow: null };
+        if (tank.frame) c.setColonies(tank.frame.colonies, nowMs);
+      } else if (tank.shapes.nPatches === 0 || tank.coralState !== null) {
+        fed.shapes = tank.shapes;
+        fed.state = null;
+        c.setShapes(tank.shapes, nowMs);
+      }
+    }
+    // (the Tank's state is of its shapes: given only once they are)
+    if (tank.shapes === this.fed.shapes && tank.coralState !== this.fed.state) {
+      this.fed.state = tank.coralState;
+      if (tank.coralState) c.setState(tank.coralState, nowMs);
+    }
+    if (tank.flow !== this.fed.flow) {
+      this.fed.flow = tank.flow;
+      c.setFlow(tank.flow);
+    }
+  }
+
+  // After a frame. On a rollback the eased values and beats go (Corals: reset), the pictures
+  // held are given again (the ones of the new step may not all come: those equal to what this
+  // page holds are not sent again), and those given after it start at their own values until
+  // a later frame finds every picture held given (a hidden page gives them only once shown).
+  // Then the frame's colony rows.
+  frame(tank, nowMs) {
+    if (tank.wentBack) {
+      this.corals.reset();
+      this.fed = { shapes: null, state: null, flow: null };
+      this.pictures(tank, nowMs);
+    } else if (tank.shapes === this.fed.shapes && tank.coralState === this.fed.state) {
+      this.corals.settle();
+    }
+    this.corals.setColonies(tank.frame.colonies, nowMs);
   }
 }

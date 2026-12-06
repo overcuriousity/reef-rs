@@ -11,7 +11,7 @@
 import { MOTES_PER_MOL_C_M3, MOTES_MOST, MOTE_PX_PER_M } from "./palette.js";
 
 const WATER = 0;
-const FLOW_FULL = 127; // a flow byte of this is hello's `flow_full_m_s`: 1.0 m/s
+const FLOW_FULL = 127; // a flow byte of this is hello's `flow_full_m_s`
 const SEED = 0x6d6f7465;
 const SPRITES_PER_KIND = 4;
 const MOST_STEPS = 64; // sub-steps of one mote in one step (a cell at most each)
@@ -69,10 +69,11 @@ export class Motes {
 
   // Moves every mote by the flow for `dtMs` of real time. `flow`: signed bytes vx, vy per
   // cell (null: still water), `kinds`: the rock layer's cell kinds, `width` x `height` cells
-  // of `cellPx` art pixels.
-  step(dtMs, flow, kinds, width, height, cellPx = 4) {
+  // of `cellPx` art pixels, `fullMs`: the speed a flow byte of 127 stands for (hello's
+  // `flow_full_m_s`), m/s.
+  step(dtMs, flow, kinds, width, height, cellPx = 4, fullMs = 1) {
     if (this.openKinds !== kinds) this.findOpen(kinds);
-    const state = { flow, kinds, width, height, cellPx };
+    const state = { flow, kinds, width, height, cellPx, fullMs };
     const dt = Math.max(0, dtMs) / 1000;
     for (const list of [this.snow, this.cell]) {
       for (const m of list) this.move(m, dt, state);
@@ -107,7 +108,7 @@ export class Motes {
   move(m, dt, s) {
     const flow = s.flow;
     if (flow && dt > 0) {
-      const k = (MOTE_PX_PER_M / FLOW_FULL) * dt;
+      const k = ((MOTE_PX_PER_M * s.fullMs) / FLOW_FULL) * dt;
       const cellOf = () => Math.floor(m.y / s.cellPx) * s.width + Math.floor(m.x / s.cellPx);
       let c = cellOf();
       const far = Math.max(Math.abs(flow[2 * c]), Math.abs(flow[2 * c + 1])) * k;

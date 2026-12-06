@@ -254,7 +254,8 @@ export class CoralScene {
     const readings = tank.frame && tank.frame.readings;
     motes.setReadings(readings ? readings.pom_c : null, readings ? readings.drift_c : null);
     const scene = this.scene;
-    motes.step(dt, corals.flow, scene.kinds, scene.cellsWide, scene.cellsHigh, scene.cellPx);
+    const full = this.hello.flow_full_m_s > 0 ? this.hello.flow_full_m_s : 1;
+    motes.step(dt, corals.flow, scene.kinds, scene.cellsWide, scene.cellsHigh, scene.cellPx, full);
   }
 
   // The motes, each pixel of their sprite lit by the light picture's bytes of the mote's cell
@@ -1000,8 +1001,24 @@ function artFor(hello, materials, s, f) {
     art.stalk = cut(stalk.map((m) => [m, 1]));
     art.crown = cut([...pulse.map((m) => [m, PULSE_FRAMES]), [bud, BUD_FRAMES]]);
   }
-  if ((art.polyps && !art.polyps.frames) || (art.stalk && (!art.stalk.frames || !art.crown.frames))) return null;
+  for (const [piece, made] of [["polyps", art.polyps], ["stalk", art.stalk], ["crown", art.crown]]) {
+    if (made && !made.frames) {
+      tooManyColours(`${species.name} ${form.name} ${piece}`);
+      return null;
+    }
+  }
   return art;
+}
+
+// The art pieces already named in a warning.
+const warnedArt = new Set();
+
+// Art with more colours than a palette index holds is not drawn: said once per piece on the
+// console, so that new art fails loudly.
+function tooManyColours(piece) {
+  if (warnedArt.has(piece)) return;
+  warnedArt.add(piece);
+  console.warn(`the coral art of ${piece} has more than ${CLEAR - 1} colours; colonies of it are not drawn`);
 }
 
 // Strips (`[material, frames, mask]`, side by side) cut into frames of palette indices: `refl`

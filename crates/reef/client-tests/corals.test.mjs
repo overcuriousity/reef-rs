@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { beatFrame, flutter } from "../client/js/motion.js";
-import { parseShapes, parseState, parseFlow, Corals } from "../client/js/corals.js";
+import { parseShapes, parseState, parseFlow, Corals, CoralFeed } from "../client/js/corals.js";
 import { Tank, SHAPES, CORAL_STATE, FLOW } from "../client/js/protocol.js";
 import { EASE_MS } from "../client/js/palette.js";
 
@@ -288,4 +288,119 @@ test("a colony row without a flow, or no rows, is read as still", () => {
   assert.equal(c.at(0).colonyFlow.length, 0);
   c.setColonies([{ id: 1 }], 0);
   assert.deepEqual([...c.at(1000).colonyFlow], [0, 0]);
+});
+
+// A Tank of 2 x 2 cells with a CoralFeed: `frame(step)` and `picture(tag, bytes)` give it a
+// message and then feed, as main.js does after each.
+function fedTank() {
+  const tank = new Tank();
+  tank.onText(JSON.stringify({ t: "hello", protocol: 4, width: 2, height: 2, species: [], band_centres_nm: [1] }));
+  const corals = new Corals();
+  const feed = new CoralFeed(corals);
+  return {
+    tank,
+    corals,
+    frame(step, nowMs) {
+      tank.onText(JSON.stringify({ t: "frame", step, colonies: [] }));
+      feed.frame(tank, nowMs);
+    },
+    picture(tag, bytes, nowMs) {
+      assert.equal(tank.onPicture(tag, 0n, bytes), true);
+      feed.pictures(tank, nowMs);
+    },
+  };
+}
+
+// the xenia frag one row lower: the same twelve patches but the top row's go and a row at 46 comes
+function lowerXeniaBytes() {
+  const b = [12, 0, 0, 0];
+  for (const y of [46, 45, 44, 43]) for (const x of [52, 53, 54]) b.push(x, 0, y, 0, 0, 0, 0, 3);
+  b.push(0, 0, 0, 0);
+  return Uint8Array.from(b);
+}
+
+test("new_shapes_wait_for_their_state_and_the_last_pair_stays_drawn", () => {
+  const t = fedTank();
+  t.frame(1, 0);
+  t.picture(SHAPES, xeniaBytes(), 0);
+  t.picture(CORAL_STATE, stateBytes(12, 255), 0);
+  const old = t.corals.shapes;
+  assert.equal(t.corals.at(0).has[0], 1);
+  // new shapes: the corals keep the old shapes and their state until the new state comes
+  t.picture(SHAPES, lowerXeniaBytes(), 1000);
+  assert.equal(t.corals.shapes, old);
+  assert.notEqual(t.corals.state, null);
+  const at = t.corals.at(1000);
+  assert.ok(at.has.every((h) => h === 1));
+  assert.equal(at.ext[11], 1);
+  // the flow does not wait
+  t.picture(FLOW, Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8]), 1000);
+  assert.equal(t.corals.flow.length, 8);
+  // the state of the new shapes: both are given together, and a kept patch eases from where it was
+  t.picture(CORAL_STATE, stateBytes(12, 0), 2000);
+  assert.equal(t.corals.shapes, t.tank.shapes);
+  assert.equal(t.corals.state, t.tank.coralState);
+  const now = t.corals.at(2000);
+  assert.ok(now.has.every((h) => h === 1));
+  // (52, 45) was patch 0 of the old shapes and is patch 3 of the new ones: still out
+  assert.equal(now.ext[3], 1);
+  // (52, 46) is new: it starts at the state's value
+  assert.equal(now.ext[0], 0);
+});
+
+test("shapes_without_patches_need_no_state", () => {
+  const t = fedTank();
+  t.frame(1, 0);
+  t.picture(SHAPES, xeniaBytes(), 0);
+  t.picture(CORAL_STATE, stateBytes(12, 255), 0);
+  t.picture(SHAPES, EMPTY, 1000);
+  assert.equal(t.corals.shapes, t.tank.shapes);
+  assert.equal(t.corals.at(1000).n, 0);
+});
+
+test("after_a_rollback_the_new_pictures_start_at_their_own_values", () => {
+  const t = fedTank();
+  t.frame(10, 0);
+  t.picture(SHAPES, xeniaBytes(), 0);
+  t.picture(CORAL_STATE, stateBytes(12, 255), 0);
+  t.frame(11, 1000);
+  // the step goes back: the pictures held stay drawn, at their own values
+  t.frame(5, 2000);
+  assert.equal(t.corals.at(2000).ext[0], 1);
+  // the new step's shapes (the same cells) and state: nothing is eased from the abandoned step
+  t.picture(SHAPES, xeniaBytes(), 2100);
+  t.picture(CORAL_STATE, stateBytes(12, 0), 2200);
+  assert.equal(t.corals.at(2200).ext[0], 0);
+  assert.equal(t.corals.at(2200 + EASE_MS / 2).ext[0], 0);
+  // the next frame: states ease again
+  t.frame(6, 3000);
+  t.picture(CORAL_STATE, stateBytes(12, 255), 3000);
+  assert.equal(t.corals.at(3000).ext[0], 0);
+  assert.ok(Math.abs(t.corals.at(3000 + EASE_MS / 2).ext[0] - 0.5) < 1e-6);
+});
+
+test("after_a_rollback_a_state_alone_starts_at_its_own_values", () => {
+  // the shapes were equal and not sent again: only the state of the new step comes
+  const t = fedTank();
+  t.frame(10, 0);
+  t.picture(SHAPES, xeniaBytes(), 0);
+  t.picture(CORAL_STATE, stateBytes(12, 255), 0);
+  t.frame(5, 1000);
+  t.picture(CORAL_STATE, stateBytes(12, 0), 1100);
+  assert.equal(t.corals.at(1100).ext[0], 0);
+});
+
+test("a_hidden_page_given_the_rollbacks_pictures_late_still_starts_them_at_their_values", () => {
+  const t = fedTank();
+  t.frame(10, 0);
+  t.picture(SHAPES, xeniaBytes(), 0);
+  t.picture(CORAL_STATE, stateBytes(12, 255), 0);
+  t.frame(5, 1000);
+  // the pictures come but are not given (the page is hidden), and the next frame comes
+  t.tank.onPicture(SHAPES, 0n, xeniaBytes());
+  t.tank.onPicture(CORAL_STATE, 0n, stateBytes(12, 0));
+  t.frame(6, 1500);
+  // shown again
+  t.picture(FLOW, Uint8Array.from([0, 0, 0, 0, 0, 0, 0, 0]), 2000);
+  assert.equal(t.corals.at(2000).ext[0], 0);
 });

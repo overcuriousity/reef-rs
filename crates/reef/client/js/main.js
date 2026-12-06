@@ -10,7 +10,8 @@
 //
 // Each tank gets a coral scene (coralscene.js): the scene's picture with the front layer's
 // sand and rock and the corals, fed from the Tank's coral pictures and colony rows through a
-// Corals (corals.js), which is reset when the step went back. The corals are drawn from the
+// Corals (corals.js) by a CoralFeed, which holds new shapes back until their state has come
+// and resets the corals when the step went back. The corals are drawn from the
 // coral art (sprites.js), loaded once for the page from `sprites/` beside it. Until it has
 // loaded, and while it fails to load (asked for again after lampRetryS, as the lamp is), the
 // coral scene draws no corals; the front layer is drawn all the same.
@@ -27,7 +28,7 @@ import { Api } from "./api.js";
 import { makeReflectance } from "./colour.js";
 import { Controls } from "./controls.js";
 import { coralSceneOf, materialsOf } from "./coralscene.js";
-import { Corals, cellAt } from "./corals.js";
+import { CoralFeed, Corals, cellAt } from "./corals.js";
 import { Inspector } from "./inspector.js";
 import { Lens, isClick } from "./lens.js";
 import { Menu } from "./menu.js";
@@ -111,22 +112,25 @@ const sceneOptions = adaptParam >= 0 && adaptParam <= 1 ? { adaptation: adaptPar
 let sprites = null;
 let spriteFailures = 0;
 // What is held for one tank: hello as it first came, the scene, the kinds picture last given
-// to the scene, the corals with the coral pictures last given to them, the coral scene (made
+// to the scene, the corals and what feeds them the coral pictures, the coral scene (made
 // with the tank's first state, given the art once it is there), the lamp's channels (`name`, `spectrum`, `max_umol`; null until
 // known), whether they are being asked for, how often in a row that failed, and when
 // (performance.now) they may be asked for again.
-const perTank = new PerTank((hello) => ({
-  hello,
-  scene: new Scene(hello, sceneOptions),
-  kinds: null,
-  corals: new Corals(),
-  fed: { shapes: null, state: null, flow: null },
-  coralScene: null,
-  lampChannels: null,
-  asking: false,
-  lampFailures: 0,
-  lampNotBefore: 0,
-}));
+const perTank = new PerTank((hello) => {
+  const corals = new Corals();
+  return {
+    hello,
+    scene: new Scene(hello, sceneOptions),
+    kinds: null,
+    corals,
+    feed: new CoralFeed(corals),
+    coralScene: null,
+    lampChannels: null,
+    asking: false,
+    lampFailures: 0,
+    lampNotBefore: 0,
+  };
+});
 // for the tank now shown
 let shown = null;
 
@@ -236,31 +240,6 @@ function showCorals() {
   if (view.coralScene !== shown.coralScene) view.setCoralScene(shown.coralScene, tank, shown.corals);
 }
 
-// The Tank's coral pictures into the corals of the tank now shown, those not given yet.
-function feedCorals() {
-  const c = shown.corals;
-  const fed = shown.fed;
-  const now = performance.now();
-  if (tank.shapes !== fed.shapes) {
-    fed.shapes = tank.shapes;
-    fed.state = null;
-    if (tank.shapes) c.setShapes(tank.shapes, now);
-    else {
-      c.reset();
-      fed.flow = null;
-      if (tank.frame) c.setColonies(tank.frame.colonies, now);
-    }
-  }
-  if (tank.coralState !== fed.state) {
-    fed.state = tank.coralState;
-    if (tank.coralState) c.setState(tank.coralState, now);
-  }
-  if (tank.flow !== fed.flow) {
-    fed.flow = tank.flow;
-    c.setFlow(tank.flow);
-  }
-}
-
 // The newest pictures into the scene and onto the canvas. How long the scene took is written
 // to the canvas's `data-scene-ms` (the browser test reads it).
 let pictureWaits = false;
@@ -275,7 +254,7 @@ function drawPicture() {
   }
   shown.scene.update(tank.light, tank.films);
   canvas.dataset.sceneMs = (performance.now() - before).toFixed(1);
-  feedCorals();
+  shown.feed.pictures(tank, performance.now());
   view.draw();
 }
 document.addEventListener("visibilitychange", () => {
@@ -311,13 +290,8 @@ connect(streamUrl(), tank, {
       else drawPicture();
     }
     if (fresh || kind === "frame") {
-      // a rollback: the eased values and beats start again from what the stream sends now
-      if (t.wentBack) {
-        shown.corals.reset();
-        shown.fed = { shapes: null, state: null, flow: null };
-        feedCorals();
-      }
-      shown.corals.setColonies(t.frame.colonies, performance.now());
+      // (a rollback: the eased values and beats start again from what the stream sends now)
+      shown.feed.frame(t, performance.now());
       // the colonies' art can change with their rows
       if (shown.coralScene) view.draw();
       showLamp();

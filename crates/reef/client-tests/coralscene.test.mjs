@@ -259,6 +259,21 @@ test("the_tile_continues_across_cells", () => {
   assert.ok(seenA && seenB);
 });
 
+test("shapes_with_more_colonies_than_the_rows_draw_only_the_rows_colonies", () => {
+  // off live pace the rows can be newer than the shapes: a colony that went has no row
+  const set = setUp({
+    cells: [{ x: 1, y: 1, colony: 0 }, { x: 5, y: 5, colony: 1 }],
+    tips: [{ colony: 1, x: 5, y: 4 }],
+    patches: [{ light: 200 }, { light: 200 }],
+    colonies: [colony(1, 0, 0)],
+  });
+  for (const t of [100, 600, 1100]) set.cs.draw(set.tank, set.corals, t);
+  assert.notDeepEqual(px(set.cs.pixels, 2, 2), px(set.scene.pixels, 2, 2));
+  for (const [x, y] of [[10, 10], [11, 11], [10, 8]]) {
+    assert.deepEqual(px(set.cs.pixels, x, y), px(set.scene.pixels, x, y), `pixel ${x}, ${y}`);
+  }
+});
+
 test("front_corals_cover_rock_layer_corals", () => {
   const colonies = [colony(1, 0, 0, 0), colony(2, 0, 1, 1)];
   const both = setUp({
@@ -484,6 +499,25 @@ test("still_xenia_shows_one_pulse_frame", () => {
     const pulsing = stalkSetUp({ x: 4, baseY: 13, height: 2, polyps: 1, ext: 255, pulse: 255, mats });
     const times = Array.from({ length: 40 }, (_, k) => 50 * k + 1);
     assert.ok(new Set(over(times, pulsing, look).map(String)).size >= 4);
+  });
+});
+
+test("art_with_more_colours_than_a_palette_holds_is_named_once_on_the_console", () => {
+  big(() => {
+    const warned = [];
+    const warn = console.warn;
+    console.warn = (m) => warned.push(m);
+    try {
+      // 864 colours in one crown strip
+      const mats = materials({ [XENIA.pulse.upright]: painted(72, 12, (x, y) => (y * 72 + x) / 1000) });
+      const set = stalkSetUp({ x: 4, baseY: 13, height: 2, polyps: 1, ext: 255, pulse: 255, mats });
+      set.tank.frame = { step: 2, colonies: set.tank.frame.colonies };
+      set.cs.draw(set.tank, set.corals, 100);
+    } finally {
+      console.warn = warn;
+    }
+    assert.equal(warned.length, 1, warned.join(" | "));
+    assert.match(warned[0], /pulsing_xenia cream crown/);
   });
 });
 

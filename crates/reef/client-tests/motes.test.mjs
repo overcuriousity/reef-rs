@@ -105,6 +105,10 @@ test("a_mote_drifts_with_the_current", () => {
   f.snow[0].y = 6;
   f.step(1000, flowOf(400, 4, 127, 0), wide, 400, 4);
   assert.ok(Math.abs(f.snow[0].x - 717) <= 2, `${f.snow[0].x}`);
+  // where a flow byte of 127 stands for 0.5 m/s, the same bytes carry it half as far
+  const half = motesAt([[50, 6]]);
+  half.step(1000, flowOf(40, 4, 13, 0), kinds, 40, 4, 4, 0.5);
+  assert.ok(Math.abs(half.snow[0].x - 50 - 34.1) <= 2, `${half.snow[0].x}`);
   // in a tank too narrow for it, the mote is put at a new place in the water
   const narrow = water(40, 4);
   const g = motesAt([[50, 6]]);

@@ -31,7 +31,7 @@ export function sheetRows(answer) {
         row.value = needs.par_min == null ? "no light is enough" :
           `at least ${light(needs.par_min)} µmol; ` +
           (needs.par_stress == null ? "no light is too much" : `stress above ${light(needs.par_stress)}`) +
-          ` (${answer.stress_light_conditions})`;
+          (answer.stress_light_conditions ? ` (${answer.stress_light_conditions})` : "");
         row.note = `met at ${of(c.places)} of ${of(places.standable)} places` +
           (has ? `; the brightest has ${light(c.value)} µmol at noon` : "");
         break;
@@ -62,7 +62,7 @@ export function sheetRows(answer) {
 // The fit of a frag at a place, in one sentence: whether it can stand there with the place's
 // light at noon and its current against the species' needs, or the server's reason why not.
 export function fitText(fit) {
-  if (!fit.can_place) return `A frag cannot stand here: ${fit.reason}.`;
+  if (!fit.can_place) return fit.reason ? `A frag cannot stand here: ${fit.reason}.` : "A frag cannot stand here.";
   const lit = typeof fit.par_noon === "number" ? `Light at noon ${light(fit.par_noon)}` : "Light at noon none";
   const current = typeof fit.flow_m_s === "number" ? `Current ${speed(fit.flow_m_s)} m/s` : "Current none";
   return `A frag can stand here. ${lit}: ${fit.light}. ${current}: ${fit.flow}.`;
@@ -188,9 +188,9 @@ export class Sheets {
     if (art) {
       const portraits = this.el("p", undefined, "portraits");
       for (const f of a.forms || []) {
-        const figure = this.el("figure");
-        figure.append(picture(`${art}_${f.name}_portrait.png`, `${a.latin}, ${f.name}`), this.el("figcaption", f.name));
-        portraits.append(figure);
+        const fig = this.el("figure");
+        fig.append(picture(`${art}_${f.name}_portrait.png`, `${a.latin}, ${f.name}`), this.el("figcaption", f.name));
+        portraits.append(fig);
       }
       parts.push(portraits);
     }

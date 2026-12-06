@@ -1,7 +1,8 @@
 """Check the delivered coral art (base size) against docs/art/sprite-brief.md.
 
 Prints one table row per file: size, frames, colours, seam, and what failed. A finding is
-recorded, not fixed: the view works with the art as it is. Usage: python3 tools/check_coral_art.py
+recorded, not fixed: the view works with the art as it is. Exits 1 when there are findings.
+Usage: python3 tools/check_coral_art.py
 """
 
 from pathlib import Path
@@ -164,7 +165,7 @@ def main():
         print(f"{name:44} {'':>7} {'':>6} {'':>7} {'':>5}  {f}")
         findings.append((name, f))
     print(f"\n{len(findings)} findings")
-    return 0
+    return 1 if findings else 0
 
 
 if __name__ == "__main__":
