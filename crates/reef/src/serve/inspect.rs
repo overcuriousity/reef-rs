@@ -1335,6 +1335,55 @@ mod tests {
         assert_eq!(v["snapped"], json!({ "layer": "rock", "x": sx, "y": sy }));
     }
 
+    /// The middle of the rock's face as seen from the front: a rock layer cell with rock all
+    /// round it for two cells, the front layer open water there; its middle fine cell.
+    fn middle_of_the_rock_face(w: &World) -> (usize, usize) {
+        let fine = reef_core::config::FINE;
+        let rock = |x: usize, y: usize| w.grid.kind(x, y) == CellKind::Rock;
+        (2..w.grid.h - 2)
+            .flat_map(|y| (2..w.grid.w - 2).map(move |x| (x, y)))
+            .find(|&(x, y)| {
+                (y - 2..=y + 2).all(|cy| (x - 2..=x + 2).all(|cx| rock(cx, cy)))
+                    && (y - 2..=y + 2).all(|cy| (x - 2..=x + 2).all(|cx| w.front.kind(cx, cy) == CellKind::Water))
+            })
+            .map(|(x, y)| (x * fine + fine / 2, y * fine + fine / 2))
+            .expect("the small tank's rock has a face with open water in front of it")
+    }
+
+    #[test]
+    fn a_frag_asked_for_in_front_of_the_middle_of_the_rock_snaps_there_and_can_be_placed() {
+        let fine = reef_core::config::FINE;
+        for (species, name) in [(1, "pulsing_xenia"), (0, "pocillopora_damicornis")] {
+            let mut w = coral_tank();
+            let known = Known::of(&w);
+            let (x, y) = middle_of_the_rock_face(&w);
+            let v = answer_known(&w, &known, &Question::Fit { name: name.into(), layer: Layer::Front, x, y }).unwrap();
+            let snapped = &v["snapped"];
+            assert_eq!(snapped["layer"], "front", "{name}: {v}");
+            let (sx, sy) = (snapped["x"].as_u64().unwrap() as usize, snapped["y"].as_u64().unwrap() as usize);
+            assert!(sx.abs_diff(x) <= SNAP_CELLS && sy.abs_diff(y) <= SNAP_CELLS, "{name}");
+            assert_eq!(
+                w.grid.kind(sx / fine, sy / fine),
+                CellKind::Rock,
+                "{name}: the snapped place is in front of rock"
+            );
+            assert_eq!(v["can_place"], true, "{name}");
+            assert!(!v["cells"].as_array().unwrap().is_empty(), "{name}");
+            let before = w.corals.colonies.len();
+            w.apply(reef_core::Command::AddCoral {
+                species: name.into(),
+                form: w.corals.species[species].forms[0].name.clone(),
+                brain: reef_core::equipment::BrainChoice::Naive,
+                layer: Layer::Front,
+                x: sx,
+                y: sy,
+            })
+            .unwrap();
+            assert_eq!(w.corals.colonies.len(), before + 1, "{name}");
+            assert_eq!(w.corals.colonies[before].layer, Layer::Front, "{name}");
+        }
+    }
+
     #[test]
     fn the_fit_of_a_place_with_nothing_near_has_no_snap() {
         let w = coral_tank();

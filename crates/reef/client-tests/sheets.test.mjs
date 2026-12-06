@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { cellAt, parseShapes } from "../client/js/corals.js";
-import { fitPlace, fitText, sheetRows } from "../client/js/sheets.js";
+import { fitText, sheetRows } from "../client/js/sheets.js";
 
 // A shapes picture of the given cells, each [x, y, colony, layer], all patches; no stalks or tips.
 function shapesOf(cells) {
@@ -115,20 +115,4 @@ test("the_fit_gives_the_servers_reason", () => {
   assert.equal(fitText(dark), "A frag can stand here. Light at noon 12: too little. Current 0.05 m/s: too little.");
   // a refusal without a reason
   assert.equal(fitText({ ...no, reason: null }), "A frag cannot stand here.");
-});
-
-test("a_click_on_the_front_bed_asks_the_front_layer_above_it", () => {
-  // 4 x 4 cells, the front bed in the bottom row and in column 3 one row higher
-  const front = new Uint8Array(16);
-  front.set([2, 2, 2, 2], 12);
-  front[11] = 1;
-  // a cell is 4 art pixels: a click on the bed under column 1 asks the lowest fine row of the
-  // water cell above it, in the front layer
-  assert.deepEqual(fitPlace(front, 4, 4, 4, 5, 13), { layer: "front", x: 2, y: 5 });
-  // on the bed where it is two cells high, above the higher one
-  assert.deepEqual(fitPlace(front, 4, 4, 4, 13, 14), { layer: "front", x: 6, y: 3 });
-  // in the water: the rock layer, at the fine cell clicked
-  assert.deepEqual(fitPlace(front, 4, 4, 4, 5, 2), { layer: "rock", x: 2, y: 1 });
-  // without the front layer's kinds: the rock layer
-  assert.deepEqual(fitPlace(null, 4, 4, 4, 5, 13), { layer: "rock", x: 2, y: 6 });
 });
