@@ -10,11 +10,11 @@ pub const TAG_FILMS: u8 = 1;
 pub const TAG_LIGHT: u8 = 2;
 pub const TAG_SHAPES: u8 = 3;
 pub const TAG_CORAL_STATE: u8 = 4;
-pub const TAG_FLOW: u8 = 5;
+pub const TAG_CURRENT: u8 = 5;
 pub const TAG_KINDS: u8 = 6;
 
 /// The order pictures come in after a frame's text.
-pub const WIRE_ORDER: [u8; 6] = [TAG_KINDS, TAG_FILMS, TAG_LIGHT, TAG_SHAPES, TAG_CORAL_STATE, TAG_FLOW];
+pub const WIRE_ORDER: [u8; 6] = [TAG_KINDS, TAG_FILMS, TAG_LIGHT, TAG_SHAPES, TAG_CORAL_STATE, TAG_CURRENT];
 
 /// The pictures part of a frame, indexed by `tag - 1`.
 #[derive(Clone, Debug)]
@@ -78,12 +78,12 @@ mod tests {
     fn sent_tags_come_in_wire_order() {
         let mut p = Pictures::none();
         assert!(!p.any_sent());
-        for tag in [TAG_FLOW, TAG_FILMS, TAG_KINDS, TAG_SHAPES] {
+        for tag in [TAG_CURRENT, TAG_FILMS, TAG_KINDS, TAG_SHAPES] {
             p.set(tag, Arc::new(vec![tag]));
         }
         assert!(p.any_sent());
-        assert_eq!(p.sent_tags(), vec![TAG_KINDS, TAG_FILMS, TAG_SHAPES, TAG_FLOW]);
-        assert_eq!(**p.sent(TAG_FLOW).unwrap(), vec![TAG_FLOW]);
+        assert_eq!(p.sent_tags(), vec![TAG_KINDS, TAG_FILMS, TAG_SHAPES, TAG_CURRENT]);
+        assert_eq!(**p.sent(TAG_CURRENT).unwrap(), vec![TAG_CURRENT]);
         assert!(p.sent(TAG_LIGHT).is_none());
     }
 

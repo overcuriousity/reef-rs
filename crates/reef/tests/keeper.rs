@@ -109,7 +109,7 @@ async fn a_server_without_a_tank_says_so() {
     let s = server(None, rule(2)).await;
     let state = get(s.addr, "/api/state", false).await;
     assert_eq!(state.status, 200);
-    assert_eq!((state.json()["mode"].as_str(), state.json()["protocol"].as_u64()), (Some("NoTank"), Some(5)));
+    assert_eq!((state.json()["mode"].as_str(), state.json()["protocol"].as_u64()), (Some("NoTank"), Some(6)));
     let equipment = get(s.addr, "/api/equipment", false).await;
     assert_eq!((equipment.status, equipment.json()["error"].as_str()), (404, Some("no aquarium")));
     let page = get(s.addr, "/", false).await;

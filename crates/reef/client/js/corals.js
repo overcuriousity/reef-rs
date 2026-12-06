@@ -1,6 +1,6 @@
-// The page's model of the corals (pure: no DOM). Parses the three coral pictures (shapes,
-// state, flow; layouts in the module docs of crates/reef/src/serve/wire.rs) and eases their
-// values from one state to the next.
+// The page's model of the corals (pure: no DOM). Parses the coral pictures and the current
+// (shapes, state, current; layouts in the module docs of crates/reef/src/serve/wire.rs) and
+// eases their values from one state to the next.
 
 import { EASE_MS } from "./palette.js";
 import { ease } from "./motion.js";
@@ -8,8 +8,19 @@ import { ease } from "./motion.js";
 const FLAG_PATCH = 1;
 const BYTES_PER_PATCH = 20;
 const LIGHT_AT = 4;
+// The rock layer's slabs of the current, [first, end) (the wire's slabs 3 to 5).
+const ROCK_SLABS = [3, 6];
+// What the drawing of stalks until Task 16 is given as a stalk's polyps, the server's rule
+// (`soft::polyps`): 2, and one more for every two steps, at most pulsing_xenia's `polyps_max`.
+const POLYPS_MAX = 12;
 
-// The shapes picture. Throws when its length does not fit its own counts.
+// The shapes picture: `{ cells, nPatches, patchOfCell, patchCells, stalks, tips }`. A stalk is
+// `{ colony, steps: [[x, y], ...], angle }`: the centres of its steps in fine cells from the
+// foot outward, and the way its far end points in radians (0 up, positive to the right, π
+// down). For the stalk drawing that has not moved to the paths yet (until Task 16) it also
+// carries `x` (its left fine column at the foot), `baseY` (the foot's row), `height` (its
+// steps) and `polyps` (as the server counts them for a stalk of that many steps). Throws when
+// the length does not fit its own counts.
 export function parseShapes(bytes) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const need = (n) => {
@@ -40,17 +51,29 @@ export function parseShapes(bytes) {
   }
   const nStalks = dv.getUint16(at, true);
   at += 2;
-  need(at + 9 * nStalks + 2);
   const stalks = [];
-  for (let i = 0; i < nStalks; i++, at += 9) {
+  for (let i = 0; i < nStalks; i++) {
+    need(at + 4);
+    const colony = dv.getUint16(at, true);
+    const n = dv.getUint16(at + 2, true);
+    at += 4;
+    need(at + 4 * n + 1);
+    const steps = [];
+    for (let k = 0; k < n; k++, at += 4) steps.push([dv.getUint16(at, true), dv.getUint16(at + 2, true)]);
+    const angle = (dv.getInt8(at) * Math.PI) / 127;
+    at += 1;
+    const foot = steps.length > 0 ? steps[0] : [0, 0];
     stalks.push({
-      colony: dv.getUint16(at, true),
-      x: dv.getUint16(at + 2, true),
-      baseY: dv.getUint16(at + 4, true),
-      height: dv.getUint16(at + 6, true),
-      polyps: bytes[at + 8],
+      colony,
+      steps,
+      angle,
+      x: Math.max(0, foot[0] - 1),
+      baseY: foot[1],
+      height: n,
+      polyps: Math.min(2 + (n >> 1), POLYPS_MAX),
     });
   }
+  need(at + 2);
   const nTips = dv.getUint16(at, true);
   at += 2;
   need(at + 7 * nTips);
@@ -98,10 +121,38 @@ export function parseState(bytes, shapes) {
   return out;
 }
 
-// The flow picture, signed bytes vx, vy per cell; null when the length is not 2 per cell.
-export function parseFlow(bytes, width, height) {
-  if (bytes.length !== 2 * width * height) return null;
-  return new Int8Array(bytes.buffer, bytes.byteOffset, bytes.length);
+// The current picture for the tank of `hello`: `{ slabs, w, h, v }`, `v` the signed bytes
+// (127 = hello's `flow_full_m_s`) `vx, vy, vz` of cell (x, y) of slab s at
+// `3 * ((s * h + y) * w + x)` (x to the right, y down, z toward the back glass; slab 0 at the
+// front glass), a view on the bytes, not a copy. Null when the length is not 3 per cell and
+// slab.
+export function parseCurrent(bytes, hello) {
+  const slabs = hello.slabs;
+  const w = hello.width;
+  const h = hello.height;
+  if (!(slabs > 0) || bytes.length !== 3 * slabs * w * h) return null;
+  return { slabs, w, h, v: new Int8Array(bytes.buffer, bytes.byteOffset, bytes.length) };
+}
+
+// The current of the rock layer as the motes take it until Task 17 moves them through the
+// slabs: per cell, row-major, `vx, vy` as signed bytes, the mean over the rock layer's slabs
+// (which are equally thick), rounded.
+export function rockBandFlow(current) {
+  const { w, h, v } = current;
+  const [first, end] = ROCK_SLABS;
+  const n = end - first;
+  const out = new Int8Array(2 * w * h);
+  for (let c = 0; c < w * h; c++) {
+    let vx = 0;
+    let vy = 0;
+    for (let s = first; s < end; s++) {
+      vx += v[3 * (s * w * h + c)];
+      vy += v[3 * (s * w * h + c) + 1];
+    }
+    out[2 * c] = Math.round(vx / n);
+    out[2 * c + 1] = Math.round(vy / n);
+  }
+  return out;
 }
 
 // The coral cell under art pixel (artX, artY) of the tank (a fine cell is 2 x 2 art pixels):
@@ -246,13 +297,14 @@ export class Corals {
     this._out.light = state.light;
   }
 
-  // The flow picture (from parseFlow, or null): held as given, not eased.
+  // The rock layer's flow (from rockBandFlow, or null): held as given, not eased.
   setFlow(flow) {
     this.flow = flow;
   }
 
   // The frame's colony rows. A colony's current is eased from what it was (by id) to the
-  // row's `flow` ([0, 0] when a row has none); one not seen before starts at its row's value.
+  // row's `flow` along and down ([0, 0] when a row has none; its part toward the back is not
+  // kept here); one not seen before starts at its row's value.
   // A colony keeps its flutter time by id.
   setColonies(rows, nowMs = 0) {
     rows = rows || [];

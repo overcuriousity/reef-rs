@@ -987,7 +987,7 @@ pub(super) async fn file(uri: Uri) -> Response {
 mod tests {
     use super::*;
     use crate::serve::frame::Mode;
-    use crate::serve::pictures::{Pictures, TAG_CORAL_STATE, TAG_FILMS, TAG_FLOW, TAG_KINDS, TAG_LIGHT, TAG_SHAPES};
+    use crate::serve::pictures::{Pictures, TAG_CORAL_STATE, TAG_CURRENT, TAG_FILMS, TAG_KINDS, TAG_LIGHT, TAG_SHAPES};
     use serde_json::Value;
     use std::io::Read;
 
@@ -1186,7 +1186,7 @@ mod tests {
         let t = text(&msgs[0]);
         assert_eq!(t["step"], 2);
         // the coral state of a tank without corals is empty, as viewers hold it from the start
-        assert_eq!(t["pictures"], serde_json::json!([TAG_KINDS, TAG_FILMS, TAG_LIGHT, TAG_SHAPES, TAG_FLOW]));
+        assert_eq!(t["pictures"], serde_json::json!([TAG_KINDS, TAG_FILMS, TAG_LIGHT, TAG_SHAPES, TAG_CURRENT]));
         let (tag, _, light) = picture(&msgs[3]);
         assert_eq!(tag, TAG_LIGHT);
         assert_eq!(light, **f2.pictures.held(TAG_LIGHT));
