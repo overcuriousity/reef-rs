@@ -120,23 +120,46 @@ pub fn boundary_layer_m(speed_m_s: f64, p: &Params) -> f64 {
 /// A slot with water neighbours in the slice exchanges across those faces; the boundary layer
 /// is thinner where the current is faster. Every rock surface also faces the water in front
 /// of and behind the rock, over the outline area of its real pieces (`rock_sigma` per m³ of
-/// cell) through the boundary layer `bl_front`, so a rock cell with no water neighbour still
-/// has a contact. Insides have none.
+/// cell), half of it to each side, so a rock cell with no water neighbour still has a
+/// contact. With `beside` (the speeds of the water in front of and behind every cell of the
+/// layer) each side's boundary layer follows the current there; without it both sides have
+/// the set boundary layer `bl_front`. Insides have none.
 pub fn surface_contacts(grid: &Grid, flow: &Flow, vol: &Volumes, p: &Params) -> Vec<(u32, f64)> {
-    surface_contacts_open(grid, &[], flow, vol, p)
+    surface_contacts_open(grid, &[], flow, None, vol, p)
 }
 
 /// `surface_contacts` around corals: only faces to open water count (`Grid::is_open`;
 /// `filled` marks the water cells corals fill, an empty slice none), so rock or sand beside
 /// a coral exchanges less.
-pub fn surface_contacts_open(grid: &Grid, filled: &[bool], flow: &Flow, vol: &Volumes, p: &Params) -> Vec<(u32, f64)> {
+pub fn surface_contacts_open(
+    grid: &Grid,
+    filled: &[bool],
+    flow: &Flow,
+    beside: Option<(&Flow, &Flow)>,
+    vol: &Volumes,
+    p: &Params,
+) -> Vec<(u32, f64)> {
     let ph = &p.physics;
-    let front = ph.d_solute / ph.bl_front * ph.rock_sigma * vol.cell_m3 * DT_S;
+    // the contact of a rock surface with the water in front of and behind it, per metre of
+    // boundary layer on each side
+    let sides = ph.d_solute * ph.rock_sigma * vol.cell_m3 * DT_S;
     let mut contacts = Vec::new();
     for slot in 0..grid.n_porous() {
         let faces = grid.water_faces_open(slot, filled);
         let sand = is_sand(grid, slot);
-        let mut per_step = if sand { 0.0 } else { front };
+        let mut per_step = if sand {
+            0.0
+        } else {
+            match beside {
+                None => sides / ph.bl_front,
+                Some((before, behind)) => {
+                    let (x, y) = grid.slot_xy(slot);
+                    let cell = y * grid.w + x;
+                    let layer = |f: &Flow| boundary_layer_m(f.speed[cell] as f64, p);
+                    0.5 * sides * (1.0 / layer(before) + 1.0 / layer(behind))
+                }
+            }
+        };
         if faces > 0 {
             let exposure = flow.exposure_open(grid, slot, filled);
             let delta = boundary_layer_m(exposure, p);

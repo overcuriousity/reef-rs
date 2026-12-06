@@ -188,12 +188,13 @@ fn place_frag(w: &mut World, species: usize, form: usize, still: bool) {
     let occ = &w.corals.occ[Layer::Rock as usize];
     let (fw, fh) = (occ.w, occ.h);
     let (gw, gh) = (w.grid.w, fh / FINE);
+    let speeds = w.speeds();
     let flow_at = |x: usize, y: usize| {
         let (ex, ey) = (x / FINE, y / FINE);
         let mut best = 0.0f32;
         for ny in ey.saturating_sub(1)..=(ey + 1).min(gh - 1) {
             for nx in ex.saturating_sub(1)..=(ex + 1).min(gw - 1) {
-                best = best.max(w.flow.speed[ny * gw + nx]);
+                best = best.max(speeds[Layer::Rock as usize].speed[ny * gw + nx]);
             }
         }
         best

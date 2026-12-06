@@ -75,12 +75,13 @@ fn sites(world: &World, noon: &NoonLight, species: usize) -> Vec<Site> {
     let occ = &world.corals.occ[Layer::Rock as usize];
     let (fw, fh) = (occ.w, occ.h);
     let (gw, gh) = (world.grid.w, world.grid.h);
+    let speeds = world.speeds();
     let flow_at = |x: usize, y: usize| {
         let (ex, ey) = (x / FINE, y / FINE);
         let mut best = 0.0f32;
         for ny in ey.saturating_sub(1)..=(ey + 1).min(gh - 1) {
             for nx in ex.saturating_sub(1)..=(ex + 1).min(gw - 1) {
-                best = best.max(world.flow.speed[ny * gw + nx]);
+                best = best.max(speeds[Layer::Rock as usize].speed[ny * gw + nx]);
             }
         }
         best as f64

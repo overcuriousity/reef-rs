@@ -21,7 +21,8 @@ use crate::equipment::{
     BrainChoice, Command, CommandError, Equipment, Feeder, WaterChanger, feed, run_devices, validate, water_change,
 };
 use crate::fields::{Field, N_DISSOLVED, N_FIELDS, PoreFields, Volumes};
-use crate::flow::{Flow, compute_current_open, default_pumps, front_flow_open, row_current_open, row_speed_open};
+use crate::current::{BACK_SLABS, Current, FRONT_SLABS, ROCK_SLABS, compute_current};
+use crate::flow::{Flow, default_pumps};
 use crate::grid::{CellKind, Grid};
 use crate::inventory::{
     BIOMASS_N_PER_C, BIOMASS_P_PER_C, Elements, Ledger, amounts_elements, biomass_elements, field_elements,
@@ -42,8 +43,9 @@ use crate::transport::{
 
 /// Light is recomputed every minute of tank time.
 pub(crate) const LIGHT_EVERY: u64 = 6;
-/// The step of a tank day (its last) on which the current is computed anew, if a coral's
-/// shape changed since it was last computed.
+/// The last step of a tank day, on which dead skeleton becomes rock and the corals' totals of
+/// the day are set aside. (Until format 8 the current was computed anew on it, if a coral's
+/// shape had changed since it was last computed.)
 pub(crate) const FLOW_AT: u64 = STEPS_PER_DAY - 1;
 /// The films inside the rock run their metabolism once a minute, in one step of a minute, on
 /// the steps where `step % INSIDE_EVERY == INSIDE_EVERY - 1`; films on surfaces and in sand
@@ -79,13 +81,10 @@ pub struct World {
     /// The front layer's cells: a sand bed under open water (`layout::front_bed`). Its slots
     /// follow the slice's in every vector indexed by slot.
     pub front: Grid,
-    pub flow: Flow,
-    /// The direction of the current: per environment cell the vector `[vx, vy]` in m/s (x to the
-    /// right, y down) whose length is `flow.speed`. Not saved: it follows from the shapes, and is
-    /// empty until `create`, the flow refresh or `fill_current` fills it (the solve takes long,
-    /// so `from_bytes` leaves it).
-    #[serde(skip)]
-    pub current: Vec<[f32; 2]>,
+    /// The current, in three dimensions: computed once, when the tank is created (or carried
+    /// over from format 7), from rock and sand alone, and saved. Corals are not part of it: a
+    /// cell a coral fills counts as still for as long as it is filled (`speeds`).
+    pub current: Current,
     /// Amounts in the open water, mol.
     pub pool: [f64; N_FIELDS],
     /// Amounts in the pore water of rock and sand, mol.
@@ -125,18 +124,14 @@ pub struct World {
     pub(crate) cache: Option<Box<Cache>>,
 }
 
-/// What `colony_current` reads for every colony: each layer's filled cells and the front
-/// layer's current per row (`row_current_open`).
+/// What `colony_current` reads for every colony: each layer's filled cells.
 struct CurrentTables {
     filled: [Vec<bool>; 2],
-    rows: Vec<[f32; 2]>,
 }
 
 impl CurrentTables {
     fn new(w: &World) -> CurrentTables {
-        let rock = w.filled(Layer::Rock);
-        let rows = row_current_open(&w.grid, &w.flow, &w.current, &rock);
-        CurrentTables { filled: [rock, w.filled(Layer::Front)], rows }
+        CurrentTables { filled: [w.filled(Layer::Rock), w.filled(Layer::Front)] }
     }
 }
 
@@ -331,14 +326,15 @@ impl World {
         cfg.validate()?;
         params.validate().map_err(ConfigError::Params)?;
         let grid = generate_layout(&cfg);
-        let (flow, current) = compute_current_open(
+        let front = front_bed(&grid);
+        let current = compute_current(
             &grid,
-            &[],
+            &front,
+            cfg.depth_m,
             &default_pumps(&grid),
             params.physics.return_flow,
             params.physics.mean_flow,
         );
-        let front = front_bed(&grid);
         let vol = Volumes::with_front(&cfg, &grid, &front, &params, 1.0);
         let n_slots = grid.n_slots() + front.n_slots();
         let pool = initial_pool(&vol, &params);
@@ -381,7 +377,6 @@ impl World {
             clock,
             grid,
             front,
-            flow,
             current,
             pool,
             pore,
@@ -400,79 +395,6 @@ impl World {
             corals,
             cache: None,
         })
-    }
-
-    /// A world of file format 2, carried over to format 3. Format 2 had no rock insides. Each
-    /// rock cell's dissolved matter is split between its surface and its inside by their water,
-    /// so concentrations stay as they were. All its particles and all biomass of every strain go
-    /// to the inside, so the rock surfaces start clean. Sand is left as it was. The parameters
-    /// format 2 lacked get their default values.
-    ///
-    /// Format 2 had no row profile of the light. It is left all zero here: the upgrade from
-    /// format 3 computes the light and its profile anew for the merged grid, from the lamp at
-    /// the last step that computed the light and the open water as saved.
-    pub(crate) fn from_v2(old: crate::save::v2::World) -> crate::save::v3::World {
-        let kinds =
-            old.grid.kinds.iter().map(|k| [CellKind::Water, CellKind::Rock, CellKind::Sand][*k as usize]).collect();
-        let grid = Grid::new(old.grid.w, old.grid.h, kinds);
-        let params = old.params.upgrade();
-        // only the ratio of a surface's water to its inside's is used, which no cell size changes
-        let vol = Volumes::new(&old.cfg, &grid, &params, old.volume_factor);
-        let n = grid.n_slots();
-        let pairs = grid.inside_pairs();
-        let mut pore = old.pore;
-        for (f, field) in pore.f.iter_mut().enumerate() {
-            field.resize(n, 0.0);
-            for &(surface, inside) in &pairs {
-                let (s, i) = (surface as usize, inside as usize);
-                let whole = field[s];
-                let on_surface = if f < N_DISSOLVED {
-                    whole * vol.pore_water_m3[s] / (vol.pore_water_m3[s] + vol.pore_water_m3[i])
-                } else {
-                    0.0
-                };
-                field[s] = on_surface;
-                field[i] = whole - on_surface;
-            }
-        }
-        let mut reg = old.reg;
-        for strain in &mut reg.strains {
-            strain.pore_c.resize(n, 0.0);
-            for &(surface, inside) in &pairs {
-                strain.pore_c[inside as usize] = std::mem::take(&mut strain.pore_c[surface as usize]);
-            }
-            strain.active = vec![false; n.div_ceil(BLOCK)];
-        }
-        refresh_active(&mut reg);
-        // a best growth on a rock surface now lies in its inside, where the biomass went
-        let best_slot = old.best_slot.iter().map(|slot| slot.map(|s| grid.inside_of(s).unwrap_or(s))).collect();
-        crate::save::v3::World {
-            cfg: old.cfg,
-            step: old.step,
-            clock: old.clock,
-            light_profile: vec![[0.0; N_BANDS]; grid.h],
-            grid,
-            flow: old.flow,
-            pool: old.pool,
-            pore,
-            temp_c: old.temp_c,
-            volume_factor: old.volume_factor,
-            reg,
-            equip: old.equip,
-            ledger: old.ledger,
-            light: old.light,
-            params: crate::save::v3::Params::from_current(&params),
-            growth_c: old.growth_c,
-            best_amount: old.best_amount,
-            best_slot,
-            events: old.events,
-        }
-    }
-
-    /// Where each strain's best growth since the last mutation was recorded.
-    #[cfg(test)]
-    pub(crate) fn best_slot(&self) -> &[Option<usize>] {
-        &self.best_slot
     }
 
     /// Water volumes at the current water level.
@@ -719,7 +641,9 @@ impl World {
         let wrong = |what: &str, got: usize, want: usize| {
             if got == want { Ok(()) } else { Err(format!("{what} has {got} entries, not {want}")) }
         };
-        wrong("the flow", self.flow.speed.len(), cells)?;
+        if !self.current.fits(g.w, g.h) {
+            return Err(format!("the current does not fit a tank of {cells} cells, or holds numbers that are not finite"));
+        }
         // the light fields are rebuilt from the profile, not read: nothing to check in a file
         wrong("the light profile", self.light_profile.len(), HEIGHT_FINE)?;
         for f in Field::ALL {
@@ -818,20 +742,26 @@ impl World {
         // Water cells that corals fill are no water to exchange with, to land from or to
         // flow through: every list below asks the layer's mask.
         let (filled, filled_front) = (self.filled(Layer::Rock), self.filled(Layer::Front));
-        let front_flow = front_flow_open(front, &row_speed_open(&self.grid, &self.flow, &filled), &filled_front);
+        let [flow, front_flow] = self.speeds_with(&filled, &filled_front);
+        // the water behind the rock, in the back layer's first slab: nothing stands in it
+        let (w, h) = (self.grid.w, self.grid.h);
+        let behind = Flow { speed: (0..w * h).map(|i| self.current.speed(BACK_SLABS.start, i % w, i / w)).collect() };
+        // the water in front of the rock: the front layer's last slab, still where the front
+        // layer is solid or filled there
+        let before = Flow::of_band(&self.current, FRONT_SLABS.end - 1..FRONT_SLABS.end, front, &filled_front);
         let mut pairs = self.grid.porous_pairs();
         pairs.extend(front.porous_pairs().into_iter().map(|(a, b)| (a + base, b + base)));
         let mut diffusion = pore_pairs_open(&self.grid, &filled, &vol, p);
         diffusion.extend(
             pore_pairs_open(front, &filled_front, &front_vol, p).into_iter().map(|(a, b, k)| (a + base, b + base, k)),
         );
-        let mut contacts = surface_contacts_open(&self.grid, &filled, &self.flow, &vol, p);
+        let mut contacts = surface_contacts_open(&self.grid, &filled, &flow, Some((&before, &behind)), &vol, p);
         contacts.extend(
-            surface_contacts_open(front, &filled_front, &front_flow, &front_vol, p)
+            surface_contacts_open(front, &filled_front, &front_flow, None, &front_vol, p)
                 .into_iter()
                 .map(|(s, k)| (s + base, k)),
         );
-        let mut landing = landing_sites_open(&self.grid, &filled, &self.flow, &vol, p);
+        let mut landing = landing_sites_open(&self.grid, &filled, &flow, &vol, p);
         landing.extend(
             landing_sites_open(front, &filled_front, &front_flow, &front_vol, p)
                 .into_iter()
@@ -911,68 +841,89 @@ impl World {
         Ok(world)
     }
 
-    /// Fills `current` if it is empty, by solving the flow with the shapes as they are (about
-    /// a second and a half on the full-size tank). The speed in `flow` is left as it is: after a
-    /// reload with shapes changed since the last refresh, the direction is of the shapes as they
-    /// are while the saved speed is older, until the day's refresh.
-    pub fn fill_current(&mut self) {
-        if self.current.len() == self.grid.w * self.grid.h {
-            return;
-        }
-        let ph = &self.params.physics;
-        self.current = compute_current_open(
-            &self.grid,
-            &self.filled(Layer::Rock),
-            &self.equip.pumps,
-            ph.return_flow,
-            ph.mean_flow,
-        )
-        .1;
+    /// The speed of the water in every cell of the two layers that hold corals, rock and sand,
+    /// `[rock layer, front layer]`: the mean over the layer's slabs of the current, 0 in rock
+    /// and sand and in cells corals fill.
+    pub fn speeds(&self) -> [Flow; 2] {
+        self.speeds_with(&self.filled(Layer::Rock), &self.filled(Layer::Front))
     }
 
-    /// The current's vector `[vx, vy]` in m/s at an environment cell (x to the right, y down).
-    /// The front layer has no field: an open front cell moves as the fastest open water of its
-    /// row in the rock layer (`row_current_open`). `[0, 0]` where the cell is not open water, and
-    /// while `current` is empty.
-    pub fn current_at(&self, layer: Layer, ex: usize, ey: usize) -> [f32; 2] {
-        let w = self.grid.w;
-        if self.current.len() != w * self.grid.h {
-            return [0.0; 2];
+    fn speeds_with(&self, filled: &[bool], filled_front: &[bool]) -> [Flow; 2] {
+        [
+            Flow::of_band(&self.current, ROCK_SLABS, &self.grid, filled),
+            Flow::of_band(&self.current, FRONT_SLABS, &self.front, filled_front),
+        ]
+    }
+
+    /// The speed of the rock layer's water at an environment cell, m/s: 0 in rock and sand and
+    /// where corals fill the cell.
+    pub fn speed_rock(&self, ex: usize, ey: usize) -> f32 {
+        if !self.grid.is_open(ex, ey, &self.filled(Layer::Rock)) {
+            return 0.0;
         }
-        match layer {
-            Layer::Rock => self.current[ey * w + ex],
-            Layer::Front => {
-                if !self.front.is_open(ex, ey, &self.filled(Layer::Front)) {
-                    return [0.0; 2];
-                }
-                row_current_open(&self.grid, &self.flow, &self.current, &self.filled(Layer::Rock))[ey]
-            }
+        self.current.band_speed(ROCK_SLABS, ex, ey, None)
+    }
+
+    /// The speed of the front layer's water at an environment cell, m/s.
+    pub fn speed_front(&self, ex: usize, ey: usize) -> f32 {
+        if !self.front.is_open(ex, ey, &self.filled(Layer::Front)) {
+            return 0.0;
         }
+        self.current.band_speed(FRONT_SLABS, ex, ey, None)
+    }
+
+    /// The speed of the water just behind the rock layer at an environment cell, m/s.
+    pub fn speed_back(&self, ex: usize, ey: usize) -> f32 {
+        self.current.speed(BACK_SLABS.start, ex, ey)
+    }
+
+    /// The current's vector in m/s at an environment cell of a layer (x to the right, y down,
+    /// z to the back), the mean over the layer's slabs; nothing where the cell is not open
+    /// water.
+    pub fn current_at(&self, layer: Layer, ex: usize, ey: usize) -> [f32; 3] {
+        let (grid, slabs) = match layer {
+            Layer::Rock => (&self.grid, ROCK_SLABS),
+            Layer::Front => (&self.front, FRONT_SLABS),
+        };
+        if !grid.is_open(ex, ey, &self.filled(layer)) {
+            return [0.0; 3];
+        }
+        self.current.band_vector(slabs, ex, ey)
+    }
+
+    /// `current_at` of every environment cell of a layer, row by row: the layer's filled cells
+    /// are worked out once.
+    pub fn layer_current(&self, layer: Layer) -> Vec<[f32; 3]> {
+        let (grid, slabs) = match layer {
+            Layer::Rock => (&self.grid, ROCK_SLABS),
+            Layer::Front => (&self.front, FRONT_SLABS),
+        };
+        let filled = self.filled(layer);
+        (0..grid.w * grid.h)
+            .map(|i| {
+                let (x, y) = (i % grid.w, i / grid.w);
+                if grid.is_open(x, y, &filled) { self.current.band_vector(slabs.clone(), x, y) } else { [0.0; 3] }
+            })
+            .collect()
     }
 
     /// The mean of `current_at` over the distinct open environment cells that hold or touch (4
-    /// neighbours) a cell of the colony; `[0, 0]` if there is none.
-    pub fn colony_current(&self, colony: usize) -> [f32; 2] {
-        if self.current.len() != self.grid.w * self.grid.h {
-            return [0.0; 2];
-        }
+    /// neighbours) a cell of the colony; nothing if there is none.
+    pub fn colony_current(&self, colony: usize) -> [f32; 3] {
         self.colony_current_in(&self.corals.colonies[colony], &CurrentTables::new(self))
     }
 
     /// `colony_current` of every colony, in the order of `corals.colonies`, with the tables
     /// they share made once.
-    pub fn colony_currents(&self) -> Vec<[f32; 2]> {
-        if self.current.len() != self.grid.w * self.grid.h {
-            return vec![[0.0; 2]; self.corals.colonies.len()];
-        }
+    pub fn colony_currents(&self) -> Vec<[f32; 3]> {
         let tables = CurrentTables::new(self);
         self.corals.colonies.iter().map(|c| self.colony_current_in(c, &tables)).collect()
     }
 
-    fn colony_current_in(&self, c: &Colony, tables: &CurrentTables) -> [f32; 2] {
-        let (grid, filled) = match c.layer {
-            Layer::Rock => (&self.grid, &tables.filled[0]),
-            Layer::Front => (&self.front, &tables.filled[1]),
+    fn colony_current_in(&self, c: &Colony, tables: &CurrentTables) -> [f32; 3] {
+        let (grid, filled, slabs) = match c.layer {
+            Layer::Rock => (&self.grid, &tables.filled[0], ROCK_SLABS),
+            Layer::Front => (&self.front, &tables.filled[1], FRONT_SLABS),
         };
         let mut seen = std::collections::BTreeSet::new();
         for cell in &c.cells {
@@ -984,19 +935,17 @@ impl World {
         }
         let open: Vec<_> = seen.into_iter().filter(|(x, y)| grid.is_open(*x, *y, filled)).collect();
         if open.is_empty() {
-            return [0.0; 2];
+            return [0.0; 3];
         }
-        let mut sum = [0.0f64; 2];
+        let mut sum = [0.0f64; 3];
         for (x, y) in &open {
-            let v = match c.layer {
-                Layer::Front => tables.rows[*y],
-                Layer::Rock => self.current_at(Layer::Rock, *x, *y),
-            };
-            sum[0] += v[0] as f64;
-            sum[1] += v[1] as f64;
+            let v = self.current.band_vector(slabs.clone(), *x, *y);
+            for k in 0..3 {
+                sum[k] += v[k] as f64;
+            }
         }
         let n = open.len() as f64;
-        [(sum[0] / n) as f32, (sum[1] / n) as f32]
+        [(sum[0] / n) as f32, (sum[1] / n) as f32, (sum[2] / n) as f32]
     }
 
     /// The lamp's photon flux per band at the water surface at a step: the day's programme
@@ -1054,7 +1003,7 @@ impl World {
     /// m³), the aragonite saturation, and the fastest speed of every row of the slice.
     /// `drift_c` replaces the tank's own drifting cells where the water is held
     /// (`step_corals_only`).
-    fn coral_water(&self, pool_m3: f64, drift_c: Option<f64>) -> ([f64; N_FIELDS], f64, f64, Vec<f64>) {
+    fn coral_water(&self, pool_m3: f64, drift_c: Option<f64>) -> ([f64; N_FIELDS], f64, f64, [Flow; 2]) {
         let conc = self.pool.map(|a| a / pool_m3);
         let drifting: f64 = match drift_c {
             Some(c) => c * pool_m3,
@@ -1070,9 +1019,8 @@ impl World {
             ph.rho_sw,
         )
         .omega_arag;
-        // the front layer's water moves with the fastest open water of the slice's row
-        let rows = row_speed_open(&self.grid, &self.flow, &self.filled(Layer::Rock));
-        (conc, drifting / pool_m3, omega, rows)
+        // the water's speed in every cell of the two layers, still where corals fill a cell
+        (conc, drifting / pool_m3, omega, self.speeds())
     }
 
     /// What every cell of colony `i` meets, given the light on its faces and `coral_water`.
@@ -1080,7 +1028,7 @@ impl World {
         &self,
         i: usize,
         face_light: &[[f32; N_BANDS]],
-        (conc, drift_c, omega, rows): &([f64; N_FIELDS], f64, f64, Vec<f64>),
+        (conc, drift_c, omega, speeds): &([f64; N_FIELDS], f64, f64, [Flow; 2]),
     ) -> Vec<PatchEnv> {
         let c = &self.corals.colonies[i];
         let sp = &self.corals.species[c.species as usize];
@@ -1096,16 +1044,13 @@ impl World {
                 let crown_m2 = crowns.as_ref().map_or(0.0, |areas| areas[k]);
                 let (x, y) = (cell.x as usize, cell.y as usize);
                 let (ex, ey) = (x / FINE, y / FINE);
-                let flow_m_s = match c.layer {
-                    Layer::Front => rows[ey],
-                    // the fastest water at the cell or beside it
-                    Layer::Rock => self
-                        .grid
-                        .neighbours(ex, ey)
-                        .chain(std::iter::once((ex, ey)))
-                        .map(|(nx, ny)| self.flow.speed[ny * self.grid.w + nx] as f64)
-                        .fold(0.0, f64::max),
-                };
+                // the fastest water at the cell or beside it, in the colony's layer
+                let flow_m_s = self
+                    .grid
+                    .neighbours(ex, ey)
+                    .chain(std::iter::once((ex, ey)))
+                    .map(|(nx, ny)| speeds[c.layer as usize].speed[ny * self.grid.w + nx] as f64)
+                    .fold(0.0, f64::max);
                 PatchEnv {
                     light: *light,
                     flow_m_s,
@@ -1590,14 +1535,6 @@ impl World {
                     self.pool[f] -= amount;
                 }
             }
-            if layer == Layer::Rock {
-                for (x, y) in &cells {
-                    self.flow.speed[y * self.grid.w + x] = 0.0;
-                    if let Some(v) = self.current.get_mut(y * self.grid.w + x) {
-                        *v = [0.0; 2];
-                    }
-                }
-            }
             self.events.push(Event::SkeletonBecameRock { step: self.step, layer, cells: cells.len() as u32 });
             changed = true;
         }
@@ -1605,7 +1542,6 @@ impl World {
         self.corals.colonies.retain(|c| c.alive || !c.cells.is_empty());
         changed |= self.corals.colonies.len() != colonies;
         if changed {
-            self.corals.flow_stale = true;
             self.light_from_profile();
             self.cache = None;
         }
@@ -1641,24 +1577,11 @@ impl World {
     }
 
     /// Tells the world that fine cells of `layer` were taken or freed by a coral. Every change
-    /// of a coral cell goes through this. The light follows the shapes at once; the water
-    /// stands still at once in cells of the slice that are now filled; the cache (pairs,
-    /// contacts, landing sites, face lists) is rebuilt on the next step; and the current is
-    /// computed anew at the end of the tank day (`FLOW_AT`).
-    pub fn shape_changed(&mut self, layer: Layer, cells: &[(usize, usize)]) {
-        if layer == Layer::Rock {
-            let occ = &self.corals.occ[Layer::Rock as usize];
-            for (x, y) in cells {
-                let (ex, ey) = (x / FINE, y / FINE);
-                if occ.filled(ex, ey) {
-                    self.flow.speed[ey * self.grid.w + ex] = 0.0;
-                    if let Some(v) = self.current.get_mut(ey * self.grid.w + ex) {
-                        *v = [0.0; 2];
-                    }
-                }
-            }
-        }
-        self.corals.flow_stale = true;
+    /// of a coral cell goes through this. The light follows the shapes at once; the cache
+    /// (pairs, contacts, landing sites, face lists) is rebuilt on the next step, and with it
+    /// the water counts as still in the cells that are now filled. The current itself is not
+    /// computed anew: it is the aquarium's, from rock and sand alone.
+    pub fn shape_changed(&mut self, _layer: Layer, _cells: &[(usize, usize)]) {
         self.light_from_profile();
         self.cache = None;
     }
@@ -2123,24 +2046,11 @@ impl World {
             cache.attach_slot.clear(); // rebuilt at the start of the next step
         }
 
-        // 10. At the day's end the corals' totals of the day are set aside, dead skeleton
-        // becomes rock, and the current follows the corals' shapes if any changed.
+        // 10. At the day's end the corals' totals of the day are set aside and dead skeleton
+        // becomes rock.
         self.end_corals_day();
         let mut cache = Some(cache);
         if self.step % STEPS_PER_DAY == FLOW_AT && self.skeleton_to_rock() {
-            cache = None;
-        }
-        if self.step % STEPS_PER_DAY == FLOW_AT && self.corals.flow_stale {
-            let ph = &self.params.physics;
-            (self.flow, self.current) = compute_current_open(
-                &self.grid,
-                &self.filled(Layer::Rock),
-                &self.equip.pumps,
-                ph.return_flow,
-                ph.mean_flow,
-            );
-            self.corals.flow_stale = false;
-            self.events.push(Event::FlowRefreshed { step: self.step });
             cache = None;
         }
         if shapes_changed {
@@ -2162,7 +2072,6 @@ mod tests {
     use crate::config::FINE_M;
     use crate::equipment::Command;
     use crate::fields::Field;
-    use crate::flow::compute_flow_open;
 
     /// The bytes of a small world after 400 steps, pinned before the fixes of the core review
     /// (which must not change what a world does) and checked after them. Re-pinned in Task 1 of
@@ -2193,6 +2102,7 @@ mod tests {
     /// Re-pinned in stage 2 Plan B2 Task 4: the front layer (its sand bed here) moves with the fastest open water of its row.
     /// Re-pinned in stage 2 Plan B2 (feeding scaled to the corals): the parameters hold the corals' feeding share (8 bytes more); what the world does is unchanged.
     /// Re-pinned in the completion of stage 2, Task 1: the default feeding share is 0.3 (the parameter's bytes only; this world has no corals to feed).
+    /// Re-pinned in the completion of stage 2, Task 3: the world holds its current in three dimensions (saved), and every surface meets the current of its own place, a rock's front and back faces that of the water in front of and behind it.
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -2200,7 +2110,7 @@ mod tests {
             w.step();
         }
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (942_289, 2_114_496_412));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_563_292, 1_162_457_228));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -2232,6 +2142,7 @@ mod tests {
     /// Re-pinned in stage 2 Plan B2 Task 4: the front layer (its sand bed here) moves with the fastest open water of its row.
     /// Re-pinned in stage 2 Plan B2 (feeding scaled to the corals): the parameters hold the corals' feeding share (8 bytes more); what the world does is unchanged.
     /// Re-pinned in the completion of stage 2, Task 1: the default feeding share is 0.3 (the parameter's bytes only; this world has no corals to feed).
+    /// Re-pinned in the completion of stage 2, Task 3: the world holds its current in three dimensions (saved), and every surface meets the current of its own place, a rock's front and back faces that of the water in front of and behind it.
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -2244,7 +2155,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (942_313, 2_838_523_265));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_563_316, 3_692_553_164));
     }
 
     /// The small world by day, fed, after 30 steps: made once per test run, handed out as clones.
@@ -2638,7 +2549,6 @@ mod tests {
         assert_eq!(names, ["pocillopora_damicornis", "pulsing_xenia"]);
         assert!(w.corals.colonies.is_empty());
         assert_eq!(w.corals.next_id, 1);
-        assert!(!w.corals.flow_stale);
         for (occ, grid) in w.corals.occ.iter().zip([&w.grid, &w.front]) {
             assert_eq!((occ.w, occ.h), (grid.w * FINE, HEIGHT_FINE));
             assert!(occ.is_empty());
@@ -2953,7 +2863,6 @@ mod tests {
         let brought = w.ledger.imported.c - imported.c;
         assert!((brought / (tissue * (1.0 + sp.body.reserve_start) + skeleton) - 1.0).abs() < 1e-12);
         assert!((w.ledger.imported.ca - imported.ca - skeleton).abs() < 1e-15);
-        assert!(w.corals.flow_stale && w.cache.is_none());
         w.check_shape().unwrap();
         // a second frag cannot stand in the first, in rock, in mid-water or outside the tank
         assert!(w.add_frag(0, 0, Layer::Rock, x, y).unwrap_err().contains("is not open water"));
@@ -3101,7 +3010,6 @@ mod tests {
         assert!(b.cells.is_empty() && b.stalks.is_empty());
         assert!(soft.iter().all(|(x, y)| w.fine(Layer::Rock).is_water(*x, *y)));
         assert_eq!(w.events.iter().filter(|e| matches!(e, Event::CoralDied { .. })).count(), 2);
-        assert!(w.corals.flow_stale);
         w.check_shape().unwrap();
         // the dead take no further part
         let pool = w.pool;
@@ -3209,7 +3117,7 @@ mod tests {
         let start = w.inventory();
         let water = w.held_water();
         let strains = w.reg.clone();
-        let (pore, flow) = (w.pore.clone(), w.flow.clone());
+        let (pore, flow) = (w.pore.clone(), w.current.clone());
         let (reserve, imported_n) = (w.corals.colonies[0].reserve_c, w.ledger.imported.n);
         for _ in 0..200 {
             w.step_corals_only(&water);
@@ -3218,7 +3126,7 @@ mod tests {
         assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
         assert_ne!(w.corals.colonies[0].reserve_c, reserve, "the corals lived");
         assert!(w.reg == strains, "no microbe ate, grew or was eaten");
-        assert!(w.pore == pore && w.flow == flow, "nothing was transported");
+        assert!(w.pore == pore && w.current == flow, "nothing was transported");
         assert!(w.ledger.imported.n > imported_n, "the drifting cells they caught were imported");
         w.check_shape().unwrap();
         w.check_finite().unwrap();
@@ -3314,7 +3222,6 @@ mod tests {
         assert!(c.cells.len() > cells, "the tip advanced");
         let grown = (c.cells.len() - cells) as u32;
         assert!(w.events.contains(&Event::CoralGrew { id: c.id, step: 2, cells: grown }), "{:?}", w.events);
-        assert!(w.corals.flow_stale, "the current is due at the day's end");
         assert!(w.drift_since(start) < 1e-12, "growing moves no matter");
         // the body ran once (step 2) before the tip moved; growth itself leaves the tissue alone
         assert!((c.tissue_c() / tissue - 1.0).abs() < 1e-3);
@@ -3335,10 +3242,9 @@ mod tests {
         let mut w = crate::testutil::small_world(3);
         let (x, y) = crate::testutil::frag_site(&w, 0, Layer::Front, 0, 0);
         w.add_frag(0, 0, Layer::Front, x, y).unwrap();
-        w.corals.flow_stale = false;
         w.corals.colonies[0].skeleton_mol *= 3.0;
         let cells = w.corals.colonies[0].cells.len();
-        let (flow, light_rock) = (w.flow.clone(), w.light.clone());
+        let (flow, light_rock) = (w.current.clone(), w.light.clone());
         assert!(w.grow_corals());
         let c = &w.corals.colonies[0];
         assert!(c.cells.len() > cells);
@@ -3351,7 +3257,7 @@ mod tests {
             assert!(!front.is_water(k.x as usize, k.y as usize));
         }
         // the slice's water and light are as they were
-        assert!(w.flow == flow);
+        assert!(w.current == flow);
         assert!(w.light == light_rock);
         w.check_shape().unwrap();
     }
@@ -3526,7 +3432,6 @@ mod tests {
         for cell in &mut w.corals.colonies[1].cells {
             cell.host_c *= 1.3;
         }
-        w.corals.flow_stale = false;
         let start = w.inventory();
         let before = cells(&w, 1);
         assert!(w.grow_corals());
@@ -3534,7 +3439,6 @@ mod tests {
         assert!(w.events.contains(&Event::CoralGrew { id, step: w.step, cells: 3 }), "{:?}", w.events);
         assert_eq!(cells(&w, 1).len(), before.len() + 3);
         assert_eq!(w.corals.colonies[1].stalks[0].height, 5);
-        assert!(w.corals.flow_stale, "the current follows at the day's end");
         w.check_shape().unwrap();
         for _ in 0..13 {
             w.step();
@@ -3551,7 +3455,7 @@ mod tests {
         }
         let start = w.inventory();
         let before = cells(&w, 2);
-        let flow = w.flow.clone();
+        let flow = w.current.clone();
         assert!(w.grow_corals());
         let id = w.corals.colonies[2].id;
         assert!(w.events.contains(&Event::CoralShrank { id, step: w.step, cells: 3 }));
@@ -3560,7 +3464,7 @@ mod tests {
         for cell in before.iter().filter(|c| !after.contains(c)) {
             assert!(w.fine(Layer::Front).is_water(cell.0, cell.1), "the cells are water again");
         }
-        assert!(w.flow == flow, "the front layer's corals leave the slice's water alone");
+        assert!(w.current == flow, "the front layer's corals leave the slice's water alone");
         w.check_shape().unwrap();
         for _ in 0..13 {
             w.step();
@@ -3657,7 +3561,6 @@ mod tests {
         assert_eq!(*spawned[0], Event::CoralSpawned { parent: parent.id, child: child.id, step: GROW_EVERY + 2 });
         assert_eq!(child.parent, Some(parent.id));
         assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
-        assert!(w.corals.flow_stale, "a new colony changes the shapes");
         w.check_shape().unwrap();
         // the thin parent does not spawn at the next turn; refilled, it does
         w.step = 2 * GROW_EVERY;
@@ -3810,8 +3713,7 @@ mod tests {
         assert_eq!(w.n_slots(), slots + 2 * ready.len());
         let n = ready.len() as u32;
         assert!(w.events.contains(&Event::SkeletonBecameRock { step: FLOW_AT, layer: Layer::Rock, cells: n }));
-        assert!(w.events.contains(&Event::FlowRefreshed { step: FLOW_AT }), "the current follows in the same step");
-        assert!(!w.corals.flow_stale);
+        assert!(!w.events.iter().any(|e| matches!(e, Event::FlowRefreshed { .. })), "the current is not computed anew");
         // lone dead cells remain dead skeleton, and their colony with them
         let left: Vec<&crate::coral::Colony> = w.corals.colonies.iter().filter(|c| c.id == id).collect();
         let lone = dead_before - left.first().map_or(0, |c| c.cells.len());
@@ -3823,7 +3725,7 @@ mod tests {
         // the new rock stops the light and the water
         let (x, y) = ready[0];
         assert_eq!(w.light.cell[y * FINE * w.grid.w * FINE + x * FINE], [0.0; N_BANDS]);
-        assert_eq!(w.flow.speed[y * w.grid.w + x], 0.0);
+        assert_eq!(w.speeds()[0].speed[y * w.grid.w + x], 0.0);
         w.check_shape().unwrap();
         w.check_finite().unwrap();
         // the day after, nothing more happens
@@ -3999,12 +3901,12 @@ mod tests {
         assert!(crate::coral::reef_rock::ready(&w.corals, Layer::Rock).is_empty());
         let (grid, rock_slots, front_slots) = (w.grid.clone(), w.grid.n_slots(), w.front.n_slots());
         let rock_part = |w: &World| -> Vec<Vec<f64>> { w.pore.f.iter().map(|f| f[..rock_slots].to_vec()).collect() };
-        let (slice, before, flow) = (rock_part(&w), by_place(&w), w.flow.clone());
+        let (slice, before, flow) = (rock_part(&w), by_place(&w), w.current.clone());
         let start = w.inventory();
         assert!(w.skeleton_to_rock());
         assert_eq!(w.grid, grid, "the slice is as it was");
         assert_eq!(rock_part(&w), slice, "and so are its slots, number for number");
-        assert!(w.flow == flow);
+        assert!(w.current == flow);
         assert_eq!(w.front.n_slots(), front_slots + 2 * ready.len());
         for (x, y) in &ready {
             assert_eq!(w.front.kind(*x, *y), CellKind::Rock);
@@ -4275,7 +4177,6 @@ mod tests {
     #[test]
     fn removing_a_colony_exports_it() {
         let mut w = crate::testutil::coral_world(5);
-        w.corals.flow_stale = false;
         let start = w.inventory();
         let exported = w.ledger.exported;
         let c = w.corals.colonies[0].clone();
@@ -4288,7 +4189,6 @@ mod tests {
         assert!((gone.n - exported.n - made_of.n).abs() < 1e-12 * made_of.n);
         assert!(c.cells.iter().all(|k| w.fine(Layer::Rock).is_water(k.x as usize, k.y as usize)), "water again");
         assert!(w.corals.colonies.iter().all(|k| k.id != c.id));
-        assert!(w.corals.flow_stale && w.cache.is_none());
         assert!(w.events.contains(&Event::CoralRemoved { id: c.id, step: w.step }));
         w.check_shape().unwrap();
         // a dead colony's remaining skeleton goes the same way
@@ -4495,7 +4395,7 @@ mod tests {
         let i = (0..g.w * g.h)
             .find(|i| {
                 let (x, y) = (i % g.w, i / g.w);
-                x > 10 && y > 10 && g.kind(x, y) == CellKind::Water && w.flow.speed[*i] > 0.0
+                x > 10 && y > 10 && g.kind(x, y) == CellKind::Water && w.speeds()[0].speed[*i] > 0.0
             })
             .unwrap();
         (i % g.w, i / g.w)
@@ -4506,14 +4406,15 @@ mod tests {
         let mut w = new_world(2);
         let (ex, ey) = flowing_cell(&w);
         let i = ey * w.grid.w + ex;
-        let before = w.flow.clone();
-        assert!(!w.corals.flow_stale);
+        let (current, before) = (w.current.clone(), w.speeds()[0].clone());
         stand_coral(&mut w, Layer::Rock, ex * FINE, ey * FINE, FINE);
-        assert_eq!(w.flow.speed[i], 0.0, "the filled cell holds no current, on the same step");
-        assert!(w.corals.flow_stale);
+        let now = w.speeds()[0].clone();
+        assert_eq!(now.speed[i], 0.0, "the filled cell counts as still, on the same step");
+        assert_eq!(w.speed_rock(ex, ey), 0.0);
         assert!(w.cache.is_none(), "the lists are rebuilt on the next step");
-        // nothing else moved yet
-        assert!((0..before.speed.len()).all(|j| j == i || w.flow.speed[j] == before.speed[j]));
+        // nothing else changed, and the current itself is as it was computed
+        assert!((0..before.speed.len()).all(|j| j == i || now.speed[j] == before.speed[j]));
+        assert!(w.current == current);
         assert_eq!(w.filled(Layer::Rock).iter().filter(|f| **f).count(), 1);
         assert!(w.filled(Layer::Rock)[i]);
         assert!(w.filled(Layer::Front).is_empty());
@@ -4525,169 +4426,123 @@ mod tests {
     fn one_fine_cell_does_not_block_the_flow() {
         let mut w = new_world(2);
         let (ex, ey) = flowing_cell(&w);
-        let before = w.flow.clone();
+        let before = w.speeds()[0].clone();
         stand_coral(&mut w, Layer::Rock, ex * FINE, ey * FINE, 1);
-        assert_eq!(w.flow.speed, before.speed, "one of four fine cells leaves the cell open");
+        assert_eq!(w.speeds()[0].speed, before.speed, "one of four fine cells leaves the cell open");
         assert!(w.filled(Layer::Rock).iter().all(|f| !f));
-        // the day's end computes the flow anew, and it is the same flow
-        w.step = FLOW_AT;
-        w.step();
-        assert!(!w.corals.flow_stale);
-        assert_eq!(w.flow.speed, before.speed);
     }
 
+    /// The current is the aquarium's: corals that take cells, and the end of a day, leave it
+    /// as it was computed when the tank was made.
     #[test]
-    fn the_flow_is_recomputed_at_the_days_end_and_once() {
+    fn the_current_is_computed_once() {
         let mut w = new_world(2);
         let (ex, ey) = flowing_cell(&w);
+        let made = w.current.clone();
         w.step = FLOW_AT - 4;
         stand_coral(&mut w, Layer::Rock, ex * FINE, ey * FINE, FINE);
         w.step();
-        // a second change on the same day, two cells further down the same column or beside
         let (ex2, ey2) = (ex + 2, ey);
         assert_eq!(w.grid.kind(ex2, ey2), CellKind::Water);
         stand_coral(&mut w, Layer::Rock, ex2 * FINE, ey2 * FINE, FINE);
-        let standing = w.flow.clone();
-        let refreshed = |w: &World| w.events.iter().filter(|e| matches!(e, Event::FlowRefreshed { .. })).count();
-        while w.step < FLOW_AT {
+        while w.step <= FLOW_AT + 2 {
             w.step();
-            assert_eq!(w.flow.speed, standing.speed, "nothing moves before the day's end (step {})", w.step);
-            assert_eq!(refreshed(&w), 0);
         }
-        w.step(); // the step FLOW_AT
-        assert_ne!(w.flow.speed, standing.speed, "the flow goes around the coral now");
-        assert_eq!(w.flow.speed[ey * w.grid.w + ex], 0.0);
-        assert_eq!(w.flow.speed[ey2 * w.grid.w + ex2], 0.0);
-        assert!(!w.corals.flow_stale);
-        assert_eq!(refreshed(&w), 1);
-        assert!(w.events.contains(&Event::FlowRefreshed { step: FLOW_AT }));
-        // the next day's end finds nothing to do
-        let after = w.flow.clone();
-        w.step = STEPS_PER_DAY + FLOW_AT;
-        w.step();
-        assert_eq!(w.flow.speed, after.speed);
-        assert_eq!(refreshed(&w), 1);
-        // the refreshed flow is the flow of the shapes
-        let ph = &w.params.physics;
-        let want = compute_flow_open(&w.grid, &w.filled(Layer::Rock), &w.equip.pumps, ph.return_flow, ph.mean_flow);
-        assert_eq!(w.flow.speed, want.speed);
+        assert!(w.current == made, "bit for bit, across the day's end");
+        assert!(!w.events.iter().any(|e| matches!(e, Event::FlowRefreshed { .. })));
+        assert_eq!(w.speed_rock(ex, ey), 0.0);
+        assert_eq!(w.speed_rock(ex2, ey2), 0.0);
     }
 
     #[test]
-    fn a_new_world_knows_its_currents_direction() {
-        let w = new_world(2);
-        assert_eq!(w.current.len(), w.grid.w * w.grid.h);
-        assert!(w.current.iter().any(|v| *v != [0.0; 2]));
-        let i = (0..w.current.len()).find(|i| w.flow.speed[*i] > 0.0).unwrap();
-        let v = w.current[i];
-        assert!((((v[0] * v[0] + v[1] * v[1]) as f64).sqrt() - w.flow.speed[i] as f64).abs() < 1e-6);
-    }
-
-    #[test]
-    fn a_loaded_world_fills_the_direction_on_demand() {
-        let w = new_world(2);
-        let mut loaded = World::from_bytes(&w.to_bytes()).unwrap();
-        assert!(loaded.current.is_empty());
-        assert_eq!(loaded.current_at(Layer::Rock, 5, 5), [0.0; 2], "nothing before it is filled");
-        loaded.fill_current();
-        assert_eq!(loaded.current, w.current);
-        loaded.fill_current();
-        assert_eq!(loaded.current, w.current);
-    }
-
-    #[test]
-    fn the_direction_is_not_saved() {
+    fn a_filled_cell_is_still_and_flows_again_when_freed() {
         let mut w = new_world(2);
-        let before = w.to_bytes();
-        w.current.clear();
-        w.fill_current();
-        assert_eq!(w.to_bytes(), before);
+        let (ex, ey) = flowing_cell(&w);
+        let open = w.speed_rock(ex, ey);
+        assert!(open > 0.0);
+        stand_coral(&mut w, Layer::Rock, ex * FINE, ey * FINE, FINE);
+        assert_eq!(w.speed_rock(ex, ey), 0.0);
+        let id = w.corals.colonies.last().unwrap().id;
+        w.apply(Command::RemoveCoral { id }).unwrap();
+        assert_eq!(w.speed_rock(ex, ey), open, "the computed current is back");
     }
 
     #[test]
-    fn the_front_layer_moves_with_its_rows_fastest_water() {
+    fn a_new_world_has_a_current_in_every_slab() {
+        let w = new_world(2);
+        assert!(w.current.fits(w.grid.w, w.grid.h));
+        for s in 0..crate::current::SLABS {
+            let n = w.grid.w * w.grid.h;
+            assert!(w.current.v[s * n..(s + 1) * n].iter().any(|v| *v != [0.0; 3]), "slab {s} moves");
+        }
+        // a layer's speed is the mean over its slabs
+        let (ex, ey) = flowing_cell(&w);
+        let mean = ROCK_SLABS.map(|s| w.current.speed(s, ex, ey)).sum::<f32>() / 3.0;
+        assert!((w.speeds()[0].speed[ey * w.grid.w + ex] - mean).abs() < 1e-7);
+        assert_eq!(w.speed_back(ex, ey), w.current.speed(6, ex, ey));
+    }
+
+    #[test]
+    fn the_current_survives_save_and_load() {
+        let w = new_world(2);
+        let loaded = World::from_bytes(&w.to_bytes()).unwrap();
+        loaded.check_shape().unwrap();
+        assert!(loaded.current == w.current);
+    }
+
+    #[test]
+    fn a_world_whose_current_does_not_fit_is_refused() {
+        let mut w = new_world(2);
+        w.current.v.pop();
+        assert!(w.check_shape().unwrap_err().contains("the current"));
+        let mut w = new_world(2);
+        w.current.v[7][1] = f32::NAN;
+        assert!(w.check_shape().unwrap_err().contains("the current"));
+    }
+
+    #[test]
+    fn the_front_layer_has_a_current_of_its_own() {
         let w = new_world(2);
         let g = &w.grid;
         let mut checked = 0;
         for ey in 0..g.h {
-            let fastest = (0..g.w).filter(|x| g.kind(*x, ey) == CellKind::Water).map(|x| ey * g.w + x).fold(
-                None,
-                |best: Option<usize>, i| match best {
-                    Some(b) if w.flow.speed[b] >= w.flow.speed[i] => Some(b),
-                    _ => Some(i),
-                },
-            );
-            let Some(i) = fastest else { continue };
             for ex in 0..w.front.w {
                 if w.front.kind(ex, ey) == CellKind::Water {
-                    assert_eq!(w.current_at(Layer::Front, ex, ey), w.current[i]);
+                    assert_eq!(w.current_at(Layer::Front, ex, ey), w.current.band_vector(FRONT_SLABS, ex, ey));
+                    assert_eq!(w.speed_front(ex, ey), w.current.band_speed(FRONT_SLABS, ex, ey, None));
                     checked += 1;
                 } else {
-                    assert_eq!(w.current_at(Layer::Front, ex, ey), [0.0; 2]);
+                    assert_eq!(w.current_at(Layer::Front, ex, ey), [0.0; 3]);
+                    assert_eq!(w.speed_front(ex, ey), 0.0);
                 }
             }
         }
         assert!(checked > 0);
-        assert_eq!(w.current_at(Layer::Rock, 3, 4), w.current[4 * g.w + 3]);
+        assert_eq!(w.current_at(Layer::Rock, 3, 4), w.current.band_vector(ROCK_SLABS, 3, 4));
+        // all cells of a layer at once, as one by one
+        for layer in [Layer::Rock, Layer::Front] {
+            let all = w.layer_current(layer);
+            assert_eq!(all.len(), g.w * g.h);
+            assert!((0..all.len()).step_by(7).all(|i| all[i] == w.current_at(layer, i % g.w, i / g.w)));
+        }
     }
 
     #[test]
     fn a_colony_feels_the_mean_of_the_water_around_it() {
-        let mut w = crate::testutil::coral_world(2);
+        let w = crate::testutil::coral_world(2);
         let v = w.colony_current(0);
-        assert!(v != [0.0; 2]);
+        assert!(v != [0.0; 3]);
         let back = w.colony_current(2);
         assert!(back.iter().all(|c| c.is_finite()));
         // all at once, as one by one
-        let all: Vec<[f32; 2]> = (0..w.corals.colonies.len()).map(|i| w.colony_current(i)).collect();
+        let all: Vec<[f32; 3]> = (0..w.corals.colonies.len()).map(|i| w.colony_current(i)).collect();
         assert_eq!(w.colony_currents(), all);
-        w.current.clear();
-        for colony in 0..w.corals.colonies.len() {
-            assert_eq!(w.colony_current(colony), [0.0; 2], "colony {colony} while the direction is empty");
-        }
-        assert_eq!(w.colony_currents(), vec![[0.0; 2]; w.corals.colonies.len()]);
         assert!(w.corals.colonies.iter().any(|c| c.layer == Layer::Front));
         assert!(w.corals.colonies.iter().any(|c| c.layer == Layer::Rock));
     }
 
     #[test]
-    fn a_flow_refresh_refills_the_direction() {
-        let mut w = new_world(2);
-        let (ex, ey) = flowing_cell(&w);
-        let i = ey * w.grid.w + ex;
-        let before = w.current.clone();
-        w.step = FLOW_AT;
-        stand_coral(&mut w, Layer::Rock, ex * FINE, ey * FINE, FINE);
-        assert_eq!(w.current[i], [0.0; 2], "the filled cell holds no current, on the same step");
-        assert!((0..before.len()).all(|j| j == i || w.current[j] == before[j]));
-        assert!(w.corals.flow_stale);
-        w.step();
-        assert!(!w.corals.flow_stale);
-        assert_ne!(w.current, before);
-        let ph = &w.params.physics;
-        let want = compute_current_open(&w.grid, &w.filled(Layer::Rock), &w.equip.pumps, ph.return_flow, ph.mean_flow);
-        assert_eq!(w.current, want.1);
-        assert_eq!(w.flow, want.0);
-    }
-
-    #[test]
-    fn a_tank_without_corals_never_recomputes_its_flow() {
-        let mut w = new_world(2);
-        let before = w.flow.clone();
-        // a flow that `compute_flow` would not give: if it were computed anew, it would show
-        w.flow.speed[0] += 1.0;
-        let marked = w.flow.clone();
-        w.step = FLOW_AT - 1;
-        for _ in 0..3 {
-            w.step();
-        }
-        assert_eq!(w.flow.speed, marked.speed);
-        assert_ne!(w.flow.speed, before.speed);
-        assert!(!w.events.iter().any(|e| matches!(e, Event::FlowRefreshed { .. })));
-    }
-
-    #[test]
-    fn a_reload_between_change_and_refresh_continues_exactly() {
+    fn a_reload_after_a_change_of_shape_continues_exactly() {
         let mut w = new_world(2);
         let (ex, ey) = flowing_cell(&w);
         w.step = FLOW_AT - 3;
@@ -4695,20 +4550,16 @@ mod tests {
         w.step();
         let mut reloaded = World::from_bytes(&w.to_bytes()).unwrap();
         reloaded.check_shape().unwrap();
-        assert!(reloaded.corals.flow_stale, "the file remembers that the flow is owed");
         for _ in 0..5 {
             w.step();
             reloaded.step();
         }
-        assert!(!w.corals.flow_stale);
         assert_eq!(reloaded.to_bytes(), w.to_bytes());
     }
 
-    #[test]
-    fn rock_behind_coral_exchanges_less() {
-        let mut w = new_world(2);
-        let g = w.grid.clone();
-        // a rock surface whose only water neighbour is the cell above it
+    /// A rock surface whose only water neighbour in the slice is the cell above it: its slot
+    /// and cell.
+    fn rock_under_water(g: &Grid) -> (usize, usize, usize) {
         let slot = (0..g.n_porous())
             .find(|s| {
                 let (x, y) = g.slot_xy(*s);
@@ -4716,10 +4567,24 @@ mod tests {
             })
             .unwrap();
         let (x, y) = g.slot_xy(slot);
+        (slot, x, y)
+    }
+
+    /// What the slot `slot` exchanges with the open water per step, after a step.
+    fn contact_of(w: &mut World, slot: usize) -> f64 {
+        w.step();
+        let cache = w.cache.as_ref().unwrap();
+        cache.contacts.iter().find(|(s, _)| *s as usize == slot).map(|(_, k)| *k).unwrap()
+    }
+
+    #[test]
+    fn rock_behind_coral_exchanges_less() {
+        let mut w = new_world(2);
+        let g = w.grid.clone();
+        let (slot, x, y) = rock_under_water(&g);
         let of = |w: &mut World, slot: usize| {
-            w.step();
+            let contact = contact_of(w, slot);
             let cache = w.cache.as_ref().unwrap();
-            let contact = cache.contacts.iter().find(|(s, _)| *s as usize == slot).map(|(_, k)| *k);
             let lands = cache.landing.iter().any(|(s, _)| *s as usize == slot);
             let area = cache.surface.iter().find(|(s, _)| *s == slot).map(|(_, a)| *a);
             (contact, lands, area)
@@ -4728,64 +4593,63 @@ mod tests {
         assert!(lands);
         stand_coral(&mut w, Layer::Rock, x * FINE, (y - 1) * FINE, FINE);
         let (behind, lands_now, area_now) = of(&mut w, slot);
-        // the rock still meets the water in front of and behind it, and only that
+        // the rock still meets the water in front of and behind it, and only that: half of its
+        // outline to each side, each through the boundary layer of the current there
         let ph = &w.params.physics;
         let vol = w.volumes();
-        let front = ph.d_solute / ph.bl_front * ph.rock_sigma * vol.cell_m3 * crate::config::DT_S;
+        let layer = |speed: f32| crate::transport::boundary_layer_m(speed as f64, &w.params);
+        // (the water in front is the front layer's last slab, still where the front bed stands)
+        let before = Flow::of_band(&w.current, FRONT_SLABS.end - 1..FRONT_SLABS.end, &w.front, &[]).speed[y * g.w + x];
+        let sides = ph.d_solute * ph.rock_sigma * vol.cell_m3 * crate::config::DT_S;
+        let per_step = 0.5 * sides * (1.0 / layer(before) + 1.0 / layer(w.speed_back(x, y)));
         // (as the exact approach over one step, which the contact list holds)
         let water = vol.pore_water_m3[slot];
-        let want = water * (1.0 - (-front / water).exp());
-        assert!((behind.unwrap() / want - 1.0).abs() < 1e-12);
-        assert!(behind.unwrap() < open.unwrap(), "{behind:?} vs {open:?}");
+        let want = water * (1.0 - (-per_step / water).exp());
+        assert!((behind / want - 1.0).abs() < 1e-12);
+        assert!(behind < open, "{behind:?} vs {open:?}");
         assert!(!lands_now, "nothing lands on rock under a coral");
         assert!((area.unwrap() - area_now.unwrap() - 1.0).abs() < 1e-12, "one face less to settle on");
         w.check_finite().unwrap();
     }
 
     #[test]
-    fn a_front_coral_never_makes_the_flow_stale_field_change() {
+    fn a_rock_face_meets_the_front_water() {
         let mut w = new_world(2);
-        let before = w.flow.clone();
-        w.step = FLOW_AT - 1;
-        // a whole cell of the front layer, in open water
-        stand_coral(&mut w, Layer::Front, 40, 20, FINE);
-        assert!(w.corals.flow_stale);
-        assert_eq!(w.flow.speed, before.speed, "the slice's water does not stand still for it");
-        w.step();
-        w.step();
-        assert!(!w.corals.flow_stale);
-        assert!(w.events.contains(&Event::FlowRefreshed { step: FLOW_AT }));
-        assert_eq!(postcard::to_allocvec(&w.flow).unwrap(), postcard::to_allocvec(&before).unwrap());
-        // the front layer's own water does stand still in the filled cell: rock or sand
-        // beside it would see no current there (the front flow is derived, not stored)
-        let filled = w.filled(Layer::Front);
-        let ff = front_flow_open(&w.front, &row_speed_open(&w.grid, &w.flow, &[]), &filled);
-        assert_eq!(ff.speed[10 * w.front.w + 20], 0.0);
-        assert!(ff.speed[10 * w.front.w + 21] > 0.0);
+        let g = w.grid.clone();
+        let (slot, x, y) = rock_under_water(&g);
+        let slow = contact_of(&mut w, slot);
+        // the water in front of that rock cell runs ten times as fast
+        let i = ((FRONT_SLABS.end - 1) * g.h + y) * g.w + x;
+        w.current.v[i] = w.current.v[i].map(|c| c * 10.0);
+        assert!(w.current.v[i] != [0.0; 3]);
+        w.cache = None;
+        let fast = contact_of(&mut w, slot);
+        assert!(fast > slow, "a faster current in front thins the boundary layer there: {fast} vs {slow}");
     }
 
     #[test]
-    fn the_front_layer_moves_with_the_fastest_open_water_of_its_row() {
+    fn a_front_coral_leaves_the_slices_water_alone() {
         let mut w = new_world(2);
-        let (gw, gh) = (w.grid.w, w.grid.h);
-        let open = |w: &World, y: usize| (0..gw).filter(|x| w.grid.is_open(*x, y, &[])).collect::<Vec<_>>();
-        // a row of open water under the surface row, with unequal speeds
-        let y = (1..gh).find(|y| open(&w, *y).len() >= 3).unwrap();
-        for (k, x) in open(&w, y).into_iter().enumerate() {
-            w.flow.speed[y * gw + x] = [0.05, 0.20, 0.10][k % 3];
-        }
+        let before = w.speeds();
+        // a whole cell of the front layer, in open water
+        stand_coral(&mut w, Layer::Front, 40, 20, FINE);
+        let now = w.speeds();
+        assert_eq!(now[0].speed, before[0].speed, "the slice's water does not stand still for it");
+        // the front layer's own water does stand still in the filled cell
+        assert_eq!(now[1].speed[10 * w.front.w + 20], 0.0);
+        assert!(before[1].speed[10 * w.front.w + 20] > 0.0);
+        assert!(now[1].speed[10 * w.front.w + 21] > 0.0);
+        assert_eq!(w.speed_front(20, 10), 0.0);
+    }
+
+    #[test]
+    fn a_coral_patch_meets_the_speed_of_its_own_layer() {
+        let w = new_world(2);
         let pool_m3 = w.volumes().pool_m3;
-        let rows = w.coral_water(pool_m3, None).3;
-        assert_eq!(rows.len(), gh);
-        assert!((rows[y] - 0.20).abs() < 1e-7, "the fastest, not the mean: {}", rows[y]);
-        // a row without open water moves as the row above it
-        let buried = (1..gh).find(|y| open(&w, *y).is_empty()).expect("the sand bed has no open water");
-        assert_eq!(rows[buried], rows[buried - 1]);
-        assert!(rows.iter().all(|v| v.is_finite() && *v >= 0.0), "{rows:?}");
-        // a front coral patch in that row meets that speed, and so does the front bed's water
-        let front = crate::flow::front_flow_open(&w.front, &rows, &[]);
-        let x = (0..w.front.w).find(|x| w.front.is_open(*x, y, &[])).unwrap();
-        assert!((front.speed[y * w.front.w + x] - 0.20).abs() < 1e-7);
+        let speeds = w.coral_water(pool_m3, None).3;
+        assert_eq!(speeds[0].speed, Flow::of_band(&w.current, ROCK_SLABS, &w.grid, &[]).speed);
+        assert_eq!(speeds[1].speed, Flow::of_band(&w.current, FRONT_SLABS, &w.front, &[]).speed);
+        assert!(speeds.iter().all(|f| f.speed.iter().all(|v| v.is_finite() && *v >= 0.0)));
     }
 
     #[test]

@@ -91,14 +91,15 @@ pub fn colonies(world: &World) -> Vec<ColonyRow> {
         .colonies
         .iter()
         .zip(world.colony_currents())
-        .map(|(c, flow)| ColonyRow {
+        // along and down; the part to the back goes out with protocol 6
+        .map(|(c, [vx, vy, _])| ColonyRow {
             id: c.id,
             species: c.species,
             form: c.form,
             layer: c.layer as u8,
             cells: c.cells.len() as u32,
             alive: c.alive,
-            flow,
+            flow: [vx, vy],
         })
         .collect()
 }
@@ -225,9 +226,8 @@ pub fn state(world: &World, full: &[f64; N_BANDS]) -> Vec<u8> {
 /// down, the current's `vx, vy` as two signed bytes, 127 = `FLOW_FULL_M_S` (clamped to
 /// -127..=127); 0 where the cell is not open water.
 pub fn flow(world: &World) -> Vec<u8> {
-    let (w, h) = (world.grid.w, world.grid.h);
     let byte = |v: f32| (v as f64 / FLOW_FULL_M_S * 127.0).round().clamp(-127.0, 127.0) as i8 as u8;
-    (0..w * h).flat_map(|i| world.current_at(Layer::Rock, i % w, i / w).map(byte)).collect()
+    world.layer_current(Layer::Rock).into_iter().flat_map(|[vx, vy, _]| [byte(vx), byte(vy)]).collect()
 }
 
 #[cfg(test)]
@@ -374,7 +374,7 @@ mod tests {
                 (c.id, c.species, c.form, c.cells.len() as u32, true)
             );
             assert_eq!(r.layer, c.layer as u8);
-            assert_eq!(r.flow, w.colony_current(i));
+            assert_eq!(r.flow, w.colony_current(i)[..2]);
         }
         assert_eq!((rows[0].layer, rows[2].layer), (0, 1));
     }
@@ -383,17 +383,24 @@ mod tests {
     fn the_flow_picture_is_signed() {
         let mut w = crate::test_world::small(3, 0);
         let (gw, gh) = (w.grid.w, w.grid.h);
-        assert_eq!(w.current.len(), gw * gh, "a made tank has its current");
+        assert!(w.current.fits(gw, gh), "a made tank has its current");
+        // the rock layer's vector at a cell, and the same set in all of its slabs
+        let at = |w: &reef_core::World, i: usize| w.current_at(Layer::Rock, i % gw, i / gw);
+        let set = |w: &mut reef_core::World, i: usize, v: [f32; 3]| {
+            for s in reef_core::current::ROCK_SLABS {
+                w.current.v[s * gw * gh + i] = v;
+            }
+        };
         let f = flow(&w);
         assert_eq!(f.len(), 2 * gw * gh);
         // a cell whose current goes to the left
-        let left = w.current.iter().position(|v| v[0] < -0.01).expect("some water flows to the left");
+        let left = (0..gw * gh).find(|i| at(&w, *i)[0] < -0.01).expect("some water flows to the left");
         assert!((f[2 * left] as i8) < 0);
         // to the left at half the full speed, down faster than the full speed: clamped
-        w.current[left] = [-0.5, 2.0];
+        set(&mut w, left, [-0.5, 2.0, 0.0]);
         let f = flow(&w);
         assert_eq!((f[2 * left] as i8, f[2 * left + 1] as i8), (-64, 127));
-        w.current[left] = [-3.0, 0.0];
+        set(&mut w, left, [-3.0, 0.0, 0.0]);
         assert_eq!(flow(&w)[2 * left] as i8, -127);
         // rock carries no current
         let rock = (0..gw * gh).find(|i| w.grid.kind(i % gw, i / gw) == CellKind::Rock).unwrap();

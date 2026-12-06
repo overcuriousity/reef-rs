@@ -16,13 +16,6 @@ const TAN_LIMIT: f64 = 3.0e-3;
 /// Nitrite likewise.
 const NO2_LIMIT: f64 = 1.0e-3;
 const DRIFT_LIMIT: f64 = 1e-9;
-/// What the upgrade from format 2 does to a tank's rock; see `World::from_v2`.
-const CLEAN_SURFACES: &str = "Rock surfaces start clean: all films, nitrifiers included, were moved to the rock insides. \
-     Expect ammonia and nitrite to rise for days to weeks until the surfaces are grown over again from the open water.";
-/// What format 4 (stage 2) changed for a tank saved before it.
-const STAGE_2_RULES: &str = "no corals yet; cells are 6 mm; the depth is divided into three layers and the front layer \
-     has a sand bed; light reaches water in caves; the moonlight follows the moon";
-
 pub struct MigrateOptions {
     pub settle_days: u32,
     pub keep_params: bool,
@@ -116,12 +109,6 @@ fn migrate_steps(input: &Path, out: &Path, opts: MigrateOptions, steps: u64) -> 
     let mut notes = Vec::new();
     if from_version != save::VERSION {
         notes.push(format!("file format {from_version} upgraded to {}", save::VERSION));
-    }
-    if from_version == 2 {
-        notes.push(CLEAN_SURFACES.into());
-    }
-    if from_version <= 3 {
-        notes.push(STAGE_2_RULES.into());
     }
     notes.extend(upgrade_notes);
     // A tank carries the stock it was made with; the program's may be newer (hatched since).
@@ -559,59 +546,19 @@ mod tests {
     }
 
     #[test]
-    fn migrating_a_format_3_tank_notes_the_new_rules() {
-        let dir = temp_dir("format3");
-        let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../worlds/reference-seed7-migrated-day96.reef");
-        assert_eq!(
-            std::fs::read(&input).unwrap()[8..12],
-            3u32.to_le_bytes(),
-            "the migrated reference tank is format 3"
-        );
-        // no settle days: the tank is loaded, upgraded and saved, never stepped
-        let v = migrate(&input, &dir.join("b.reef"), opts(0, true)).unwrap();
+    fn migrating_a_format_7_tank_notes_what_changed() {
+        let dir = temp_dir("format7");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../reef-core/src/save/fixtures/tiny-v7.reef");
+        let v = migrate(&fixture, &dir.join("b.reef"), opts(0, true)).unwrap();
         let text = table(&v);
-        assert!(text.contains("file format 3 upgraded to 7"), "{text}");
-        assert!(text.contains("cells of 3 mm merged into cells of 6 mm"), "{text}");
-        assert!(text.contains("the tank's depth is now divided"), "{text}");
-        assert!(
-            text.contains(
-                "note: no corals yet; cells are 6 mm; the depth is divided into three layers and the front layer \
-                 has a sand bed; light reaches water in caves; the moonlight follows the moon"
-            ),
-            "{text}"
-        );
-        assert_eq!((v.before.colonies, v.after.colonies), (0, 0));
-        assert!(text.contains("colonies"), "{text}");
-        assert!(!text.to_lowercase().contains("rock surfaces start clean"), "{text}");
-        let b = load(&dir.join("b.reef")).unwrap();
-        assert_eq!((b.grid.w, b.grid.h), (216, 90), "the reference tank on cells of 6 mm");
-        // the reference tank ran the default lamp programme: it gets the lunar moonlight
-        assert!(!text.contains("lamp schedule was changed"), "{text}");
-        assert_eq!(b.equip.moon, reef_core::equipment::default_moonlight());
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn migrating_a_format_4_tank_notes_the_species_and_the_stock() {
-        let dir = temp_dir("format4");
-        std::fs::write(dir.join("a.reef"), save::format_4_file(&calm())).unwrap();
-        let v = migrate(&dir.join("a.reef"), &dir.join("b.reef"), opts(0, true)).unwrap();
-        let text = table(&v);
-        assert_eq!(v.from_version, 4);
-        assert!(text.contains("file format 4 upgraded to 7"), "{text}");
-        assert!(
-            text.contains("note: species values replaced by the program's; the stock of starter networks added"),
-            "{text}"
-        );
-        assert!(
-            text.contains("note: format 5 upgraded to 6: the lamp's height, the symbionts' daily loss and the corals' feeding share added"),
-            "{text}"
-        );
-        assert!(!text.contains("no corals yet"), "the stage 2 rules are not new to a format 4 tank: {text}");
+        assert_eq!(v.from_version, 7);
+        assert!(text.contains("file format 7 upgraded to 8"), "{text}");
+        assert!(text.contains("note: format 7 upgraded to 8: the current computed in three dimensions, once"), "{text}");
+        assert_eq!(load(&dir.join("b.reef")).unwrap().corals.colonies.len(), 3);
         // a current file gets no such note
         save::save(&calm(), &dir.join("c.reef")).unwrap();
         let v = migrate(&dir.join("c.reef"), &dir.join("d.reef"), opts(0, true)).unwrap();
-        assert!(!table(&v).contains("species values replaced"), "{}", table(&v));
+        assert!(!table(&v).contains("upgraded"), "{}", table(&v));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -649,28 +596,6 @@ mod tests {
         );
         let out = save::load(&dir.join("b.reef")).unwrap();
         assert_eq!(out.corals.species[0].stock, reef_core::coral::species::built_in()[0].stock);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn migrating_a_format_2_tank_warns_about_clean_surfaces() {
-        let dir = temp_dir("format2");
-        let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../worlds/reference-seed7-run-in-day22.reef");
-        assert_eq!(std::fs::read(&input).unwrap()[8..12], 2u32.to_le_bytes(), "the saved reference tank is format 2");
-        // no settle days, so the tank is loaded and saved, never stepped: the verdict is "not
-        // settled", but its notes are what this test reads
-        let v = migrate(&input, &dir.join("b.reef"), opts(0, false)).unwrap();
-        assert!(!v.settled);
-        let text = table(&v);
-        assert!(text.contains("file format 2 upgraded to 7"), "{text}");
-        assert!(text.to_lowercase().contains("rock surfaces start clean"), "{text}");
-        assert!(text.contains("ammonia and nitrite to rise"), "{text}");
-        let b = load(&dir.join("b.reef")).unwrap();
-        assert!(b.grid.n_slots() > b.grid.n_porous());
-        // a current file gets no such note
-        save::save(&calm(), &dir.join("c.reef")).unwrap();
-        let v = migrate(&dir.join("c.reef"), &dir.join("d.reef"), opts(0, false)).unwrap();
-        assert!(!table(&v).to_lowercase().contains("rock surfaces start clean"), "{}", table(&v));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -302,14 +302,12 @@ pub fn spawn(world: World, store: Store, clock: impl WallClock, opts: SimOptions
 
 /// `spawn` with the request queue given, which may already hold requests.
 fn spawn_on(
-    mut world: World,
+    world: World,
     store: Store,
     clock: impl WallClock,
     opts: SimOptions,
     (requests, queue): (SyncSender<Msg>, Receiver<Msg>),
 ) -> SimHandle {
-    // a loaded world has no direction of the current yet
-    world.fill_current();
     // a tank in its run-in never shows as live, not even in its first frame
     let first_mode = match read_server_json(store.dir()).run_in {
         Some(state) => run_in_mode(&opts.run_in_rule, &state, world.step, (f64::NAN, f64::NAN)),
@@ -705,7 +703,6 @@ impl<C: WallClock> Sim<C> {
         }
         if stop.is_none() {
             maintenance::restore(&mut self.world, saved);
-            self.world.fill_current();
             self.world.shift_clock(-(done as i64) * STEP_S);
             let day = run_in_day(&rule, &state, self.world.step.saturating_sub(1));
             if verdict == Verdict::RunIn {
@@ -726,7 +723,6 @@ impl<C: WallClock> Sim<C> {
                 ));
             }
             self.world = whole;
-            self.world.fill_current();
         }
         self.copy_day = self.world.step / STEPS_PER_DAY;
         self.copy_pending = true;
@@ -1126,7 +1122,6 @@ impl<C: WallClock> Sim<C> {
     fn rollback(&mut self, day: u64) -> Reply {
         let world = self.store.load_copy(day).map_err(ReplyError::Failed)?;
         let mut old = std::mem::replace(&mut self.world, world);
-        self.world.fill_current();
         let step = self.world.step;
         // what the old world did since its last step is still logged
         self.extra_events.extend(old.drain_events());
@@ -1201,7 +1196,6 @@ impl<C: WallClock> Sim<C> {
         let whole_days = done / STEPS_PER_DAY;
         if done == total {
             maintenance::restore(&mut self.world, saved);
-            self.world.fill_current();
             self.world.shift_clock(-(whole_days as i64) * DAY_S);
             self.note(&format!("fast forward of {days} days finished"));
         } else {
@@ -1211,7 +1205,6 @@ impl<C: WallClock> Sim<C> {
                 whole.drain_events();
             }
             self.world = whole;
-            self.world.fill_current();
             let void_from = from_step + whole_days * STEPS_PER_DAY;
             let void = if done > whole_days * STEPS_PER_DAY {
                 format!("; the log's rows of steps {void_from} to {} are void", from_step + done - 1)

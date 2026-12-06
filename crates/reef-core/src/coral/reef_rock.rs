@@ -49,7 +49,6 @@ mod tests {
             species: built_in(),
             colonies: vec![],
             next_id: 1,
-            flow_stale: false,
             occ: [Occupancy::new(12, 8), Occupancy::new(12, 8)],
             today: Default::default(),
             yesterday: Default::default(),

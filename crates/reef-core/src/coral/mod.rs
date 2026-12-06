@@ -296,8 +296,6 @@ pub struct Corals {
     pub species: Vec<SpeciesDef>,
     pub colonies: Vec<Colony>,
     pub next_id: u32,
-    /// Set when a shape changed and the flow has not followed yet.
-    pub flow_stale: bool,
     /// What stands in each layer's water; the index is `Layer as usize`.
     pub occ: [Occupancy; 2],
     /// What all colonies fixed, burnt and ate since the tank day began, and over the whole
@@ -323,7 +321,6 @@ impl Corals {
             species: species::built_in(),
             colonies: Vec::new(),
             next_id: 1,
-            flow_stale: false,
             occ: [Occupancy::new(w, h), Occupancy::new(w, h)],
             today: DayTotals::default(),
             yesterday: DayTotals::default(),
