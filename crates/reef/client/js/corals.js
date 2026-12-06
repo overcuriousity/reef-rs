@@ -123,6 +123,7 @@ export class Corals {
     this._flowTo = new Float32Array(0);
     this._flowAt = 0;
     this._flowOut = new Float32Array(0);
+    this._flutter = new Float64Array(0);
     this._alloc(0);
     this._lastAt = null;
   }
@@ -146,12 +147,15 @@ export class Corals {
       host: new Uint8Array(n),
       light: new Uint8Array(16 * n),
       colonyFlow: this._flowOut,
+      flutterMs: this._flutter,
     };
   }
 
   // New shapes. A patch the new shapes still hold (same layer, x, y) keeps its eased values
   // and beat; the others have none until a state comes, and then start at its values. The
-  // state held is of the old shapes and goes; a tank without patches needs none.
+  // state held is of the old shapes and goes, so every patch, kept or not, has zero sym, host
+  // and light until the state arrives (the server sends it with every new shapes); a tank
+  // without patches needs none.
   setShapes(shapes, nowMs) {
     const keep = new Map();
     if (this.shapes) {
@@ -210,27 +214,33 @@ export class Corals {
   }
 
   // The frame's colony rows. A colony's current is eased from what it was (by id) to the
-  // row's `flow`; one not seen before starts at its row's value.
+  // row's `flow` ([0, 0] when a row has none); one not seen before starts at its row's value.
+  // A colony keeps its flutter time by id.
   setColonies(rows, nowMs = 0) {
+    rows = rows || [];
     const old = new Map();
-    if (this.colonyIds.length > 0) {
-      const cur = this._flowAtNow(nowMs);
-      this.colonyIds.forEach((id, i) => old.set(id, [cur[2 * i], cur[2 * i + 1]]));
-    }
+    if (this.colonyIds.length > 0) this._flowAtNow(nowMs);
+    this.colonyIds.forEach((id, i) => {
+      old.set(id, [this._flowOut[2 * i], this._flowOut[2 * i + 1], this._flutter[i]]);
+    });
     const n = rows.length;
     this.colonyIds = rows.map((r) => r.id);
     this._flowFrom = new Float32Array(2 * n);
     this._flowTo = new Float32Array(2 * n);
+    this._flowOut = new Float32Array(2 * n);
+    this._flutter = new Float64Array(n);
     rows.forEach((r, i) => {
-      this._flowTo[2 * i] = r.flow[0];
-      this._flowTo[2 * i + 1] = r.flow[1];
-      const o = old.get(r.id) || r.flow;
-      this._flowFrom[2 * i] = o[0];
-      this._flowFrom[2 * i + 1] = o[1];
+      const f = r.flow || [0, 0];
+      this._flowTo[2 * i] = f[0];
+      this._flowTo[2 * i + 1] = f[1];
+      const o = old.get(r.id) || f;
+      this._flowFrom[2 * i] = this._flowOut[2 * i] = o[0];
+      this._flowFrom[2 * i + 1] = this._flowOut[2 * i + 1] = o[1];
+      if (old.has(r.id)) this._flutter[i] = o[2];
     });
     this._flowAt = nowMs;
-    this._flowOut = new Float32Array(2 * n);
     this._out.colonyFlow = this._flowOut;
+    this._out.flutterMs = this._flutter;
   }
 
   _flowAtNow(nowMs) {
@@ -241,11 +251,12 @@ export class Corals {
 
   // The values at `nowMs` (ms on any steady clock, the one given to the setters): per patch,
   // in the shapes' order, `ext` and `pulse` (Float32Array, 0 to 1, eased), `beatMs` (the
-  // beat time to give `beatFrame` with pulse 1: the integral of the eased pulse over time),
+  // beat time for `beatFrame`: the integral of the eased pulse over time),
   // `has` (1 once the patch has a state; before that its values are 0 and nothing of it
   // is to be drawn as known), the last state's `sym`, `host` (bytes) and `light` (16 per
   // patch); per colony, in the order of the rows, `colonyFlow` = [vx, vy, ...] in m/s,
-  // eased. The arrays are reused by the next call.
+  // eased, and `flutterMs` (Float64Array, for `flutter`: the integral of |vx| over the
+  // calls, in m/s × ms). The arrays are reused by the next call.
   at(nowMs) {
     const o = this._out;
     const dt = this._lastAt === null ? 0 : Math.max(0, nowMs - this._lastAt);
@@ -259,7 +270,11 @@ export class Corals {
       this._beat[p] += (dt * (before + o.pulse[p])) / 2;
       o.beatMs[p] = this._beat[p];
     }
+    const before = this._flowOut.map((v, i) => (i % 2 === 0 ? Math.abs(v) : 0));
     this._flowAtNow(nowMs);
+    for (let i = 0; i < this._flutter.length; i++) {
+      this._flutter[i] += (dt * (before[2 * i] + Math.abs(this._flowOut[2 * i]))) / 2;
+    }
     return o;
   }
 }

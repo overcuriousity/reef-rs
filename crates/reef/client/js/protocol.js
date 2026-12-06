@@ -43,8 +43,8 @@ export class Tank {
     this.frontKinds = null;
     this.films = null;
     this.light = null;
-    // the coral pictures, parsed (see corals.js): the shapes, the state that fits them (null
-    // until one comes; a tank without patches needs none) and the flow
+    // the coral pictures, parsed (see corals.js): the shapes, the state that fits them
+    // (null until one comes; a tank without patches needs none) and the flow
     this.shapes = null;
     this.coralState = null;
     this.flow = null;

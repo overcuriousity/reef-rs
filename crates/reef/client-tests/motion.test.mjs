@@ -18,7 +18,7 @@ test("no_current_no_lean", () => {
   assert.equal(leanOf(LEAN_SLIGHT_M_S).strip, "slight");
   assert.equal(leanOf(LEAN_STRONG_M_S).strip, "strong");
   assert.equal(leanOf(LEAN_SLIGHT_M_S * 0.99).strip, "upright");
-  for (const t of [0, 1, 777, 123456789]) assert.equal(flutter(0.3, 0, t), 0);
+  for (const t of [0, 1, 777, 123456789]) assert.equal(flutter(0.3, t, 0), 0);
 });
 
 test("a_current_to_the_left_mirrors", () => {
@@ -31,12 +31,14 @@ test("a_current_to_the_left_mirrors", () => {
 test("flutter stays within -1 to 1 and is quicker in faster water", () => {
   const swing = (speed) => {
     let flips = 0;
-    let last = Math.sign(flutter(0.1, speed, 0));
-    for (let t = 10; t < 4000; t += 10) {
-      const s = Math.sign(flutter(0.1, speed, t));
+    let last = 0;
+    for (let t = 0; t < 4000; t += 10) {
+      // flutter time of a steady current: speed x time
+      const v = flutter(0.1, speed * t, speed);
+      assert.ok(Math.abs(v) <= 1);
+      const s = Math.sign(v);
       if (s !== 0 && last !== 0 && s !== last) flips++;
       if (s !== 0) last = s;
-      assert.ok(Math.abs(flutter(0.1, speed, t)) <= 1);
     }
     return flips;
   };
@@ -55,24 +57,32 @@ test("phaseOf is fixed per cell and spread over 0 to 1", () => {
 });
 
 test("still_xenia_does_not_beat", () => {
-  const f = beatFrame(0, 0.4, 0, 6);
-  for (const t of [1, 1000, 59999, 123456]) assert.equal(beatFrame(0, 0.4, t, 6), f);
+  // pulse 0 adds no beat time: the same beat time, the same frame
+  const f = beatFrame(1234, 0.4, 6);
+  assert.equal(beatFrame(1234, 0.4, 6), f);
+  assert.equal(beatFrame(0, 0.4, 6), Math.floor(0.4 * 6));
 });
 
 test("full_pulsing_beats_36_times_a_minute", () => {
   assert.equal(XENIA_BEATS_PER_MIN, 36);
-  // phase 0, 4 frames: frame 0 at the start of a beat, a beat takes 60000 / 36 ms
+  // phase 0, 4 frames: frame 0 at the start of a beat, a beat takes 60000 / 36 ms of beat time
   const beat = 60000 / 36;
-  assert.equal(beatFrame(1, 0, 0, 4), 0);
-  assert.equal(beatFrame(1, 0, beat * 0.3, 4), 1);
-  assert.equal(beatFrame(1, 0, beat * 0.6, 4), 2);
-  assert.equal(beatFrame(1, 0, beat * 0.9, 4), 3);
-  assert.equal(beatFrame(1, 0, beat * 1.1, 4), 0);
-  // half the pulse, half the beats: one beat takes twice as long
-  assert.equal(beatFrame(0.5, 0, beat * 1.9, 4), 3);
-  assert.equal(beatFrame(0.5, 0, beat * 2.1, 4), 0);
+  assert.equal(beatFrame(0, 0, 4), 0);
+  assert.equal(beatFrame(beat * 0.3, 0, 4), 1);
+  assert.equal(beatFrame(beat * 0.6, 0, 4), 2);
+  assert.equal(beatFrame(beat * 0.9, 0, 4), 3);
+  assert.equal(beatFrame(beat * 1.1, 0, 4), 0);
+  // 36 beats in a minute of beat time
+  let wraps = 0;
+  let prev = beatFrame(0, 0, 4);
+  for (let t = 1; t <= 60000; t++) {
+    const f = beatFrame(t, 0, 4);
+    if (f < prev) wraps++;
+    prev = f;
+  }
+  assert.equal(wraps, 36);
   // the phase shifts where in the beat a polyp is
-  assert.equal(beatFrame(1, 0.5, 0, 4), 2);
+  assert.equal(beatFrame(0, 0.5, 4), 2);
 });
 
 test("the_polyp_frame_follows_the_extension", () => {

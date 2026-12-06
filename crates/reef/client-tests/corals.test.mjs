@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
+import { beatFrame, flutter } from "../client/js/motion.js";
 import { parseShapes, parseState, parseFlow, Corals } from "../client/js/corals.js";
 import { Tank, SHAPES, CORAL_STATE, FLOW } from "../client/js/protocol.js";
 import { EASE_MS } from "../client/js/palette.js";
@@ -123,14 +124,9 @@ test("the tank tells when the step went back", () => {
   assert.equal(tank.wentBack, false);
 });
 
-const two = () => {
-  const s = parseShapes(xeniaBytes());
-  return s;
-};
-
 test("values_ease_from_the_last_state", () => {
   const c = new Corals();
-  const s = two();
+  const s = parseShapes(xeniaBytes());
   c.setShapes(s, 0);
   c.setState(parseState(stateBytes(12, 0), s), 1000);
   assert.equal(c.at(1000).ext[0], 0);
@@ -149,7 +145,7 @@ test("values_ease_from_the_last_state", () => {
 
 test("the beat time counts only while the pulse runs", () => {
   const c = new Corals();
-  const s = two();
+  const s = parseShapes(xeniaBytes());
   c.setShapes(s, 0);
   c.setState(parseState(stateBytes(12, 0, 255), s), 0);
   c.at(0);
@@ -163,7 +159,7 @@ test("the beat time counts only while the pulse runs", () => {
 
 test("a_new_shape_keeps_the_patches_it_still_holds", () => {
   const c = new Corals();
-  const s = two();
+  const s = parseShapes(xeniaBytes());
   c.setShapes(s, 0);
   c.setState(parseState(stateBytes(12, 0), s), 0);
   c.setState(parseState(stateBytes(12, 255), s), 0);
@@ -199,7 +195,7 @@ test("a patch of another layer at the same x, y is another patch", () => {
 
 test("a_step_back_drops_the_eased_state", () => {
   const c = new Corals();
-  const s = two();
+  const s = parseShapes(xeniaBytes());
   c.setShapes(s, 0);
   c.setState(parseState(stateBytes(12, 255), s), 0);
   c.setColonies([{ id: 1, flow: [0.1, 0] }], 0);
@@ -221,4 +217,75 @@ test("the current of a colony eases from the last rows, by id", () => {
   assert.ok(Math.abs(f[2] - 0.3) < 1e-6);
   const g = c.at(1000 + EASE_MS).colonyFlow;
   assert.ok(Math.abs(g[0] - 0.4) < 1e-6);
+});
+
+test("the beat frame never steps back while the pulse goes 1, 0, 1, and stands still at 0", () => {
+  const c = new Corals();
+  const s = parseShapes(xeniaBytes());
+  c.setShapes(s, 0);
+  const N = 6;
+  let prev = null;
+  const frames = [];
+  for (let t = 0; t <= 100000; t += 100) {
+    if (t === 0) c.setState(parseState(stateBytes(12, 0, 255), s), t);
+    if (t === 20000) c.setState(parseState(stateBytes(12, 0, 0), s), t);
+    if (t === 60000) c.setState(parseState(stateBytes(12, 0, 255), s), t);
+    const f = beatFrame(c.at(t).beatMs[0], 0.3, N);
+    if (prev !== null) {
+      const d = (f - prev + N) % N;
+      assert.ok(d <= 1, `frame ${prev} -> ${f} at ${t}`);
+    }
+    prev = f;
+    frames.push(f);
+  }
+  // the pulse is 0 from 30 s to 60 s
+  const still = frames.slice(300, 600);
+  assert.ok(still.every((f) => f === still[0]));
+  assert.ok(new Set(frames.slice(0, 200)).size === N);
+});
+
+const flips = (series) => {
+  let n = 0;
+  let last = 0;
+  for (const v of series) {
+    const sg = Math.sign(v);
+    if (sg !== 0 && last !== 0 && sg !== last) n++;
+    if (sg !== 0) last = sg;
+  }
+  return n;
+};
+
+function flutterSeries(from, to, start) {
+  const c = new Corals();
+  c.setColonies([{ id: 1, flow: [from, 0] }], start);
+  c.at(start);
+  c.setColonies([{ id: 1, flow: [to, 0] }], start);
+  const out = [];
+  for (let t = start; t <= start + 10000; t += 20) {
+    const a = c.at(t);
+    out.push(flutter(0.1, a.flutterMs[0], a.colonyFlow[0]));
+  }
+  return out;
+}
+
+test("flutter keeps its pace while the current eases late in a long run", () => {
+  const steady = flips(flutterSeries(0.1, 0.1, 600000));
+  const easing = flips(flutterSeries(0.1, 0.12, 600000));
+  assert.ok(steady >= 4);
+  assert.ok(Math.abs(easing - steady) <= steady * 0.5, `${easing} against ${steady}`);
+});
+
+test("flutter is exactly 0 in still water and wherever the lean is upright", () => {
+  for (const v of [0, 0.01, 0.049, -0.049]) {
+    for (const ms of [0, 123, 600000, 1e9]) assert.equal(flutter(0.37, ms, v), 0);
+  }
+  assert.notEqual(flutter(0.1, 100, 0.06), 0);
+});
+
+test("a colony row without a flow, or no rows, is read as still", () => {
+  const c = new Corals();
+  c.setColonies(undefined);
+  assert.equal(c.at(0).colonyFlow.length, 0);
+  c.setColonies([{ id: 1 }], 0);
+  assert.deepEqual([...c.at(1000).colonyFlow], [0, 0]);
 });
