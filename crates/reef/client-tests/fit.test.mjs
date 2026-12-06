@@ -2,7 +2,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { fit, Pan, DRIFT_ART_PX_PER_S, DRAG_PAUSE_S, MIN_DRIFT_ART_PX, LAMP_BAR_ART_PX } from "../client/js/fit.js";
+import {
+  fit, Pan, DRIFT_ART_PX_PER_S, DRAG_PAUSE_S, MIN_DRIFT_ART_PX, LAMP_BAR_ART_PX, ZOOM_MAX, wholeZoom, wheelSteps,
+  WHEEL_STEP_PX,
+} from "../client/js/fit.js";
 
 // the reference tank: 216 cells of 6 mm, 4 art pixels each
 const TANK_W = 864;
@@ -268,4 +271,149 @@ test("a_new_width_keeps_the_place", () => {
   assert.equal(wide.offset, 2);
   wide.tick(100);
   assert.equal(wide.offset, 2);
+});
+
+// The art pixel under a point `sx`, `sy` (device pixels) of the screen, for a layout and a pan.
+function artUnder(f, pan, sx, sy) {
+  return [(sx - f.tankLeft) / f.scale + pan.offset, (sy - f.tankTop) / f.scale + pan.offsetY];
+}
+
+// Zooms `pan` to `zoom` about the device pixel `sx`, `sy` on a screen of `w` × `h`, as the view
+// does; returns the new layout.
+function zoomAbout(pan, f, w, h, zoom, sx, sy) {
+  const [ax, ay] = artUnder(f, pan, sx, sy);
+  const g = fit(w, h, TANK_W, 1, 360, zoom);
+  pan.zoomAt(g.zoom, ax, ay, (sx - g.tankLeft) / g.scale, (sy - g.tankTop) / g.scale, g.maxPan, g.maxPanY);
+  return g;
+}
+
+test("zoom_keeps_the_pixel_under_the_pointer", () => {
+  // a tank wider than the screen, and one that stands in the middle of a wide screen
+  for (const [w, h] of [[1600, 900], [3840, 1080]]) {
+    let f = fit(w, h, TANK_W, 1);
+    const pan = new Pan(f.maxPan);
+    // about points near the screen's middle, where the tank's ends are not in the way
+    const [mx, my] = [w / 2, h / 2];
+    const points = [[2, mx, my], [3, mx + 1, my + 3], [6, mx + 300, my + 50], [4, mx + 200, my + 150], [1, mx, my]];
+    for (const [zoom, sx, sy] of points) {
+      const [ax, ay] = artUnder(f, pan, sx, sy);
+      f = zoomAbout(pan, f, w, h, zoom, sx, sy);
+      assert.equal(pan.zoom, zoom);
+      const [bx, by] = artUnder(f, pan, sx, sy);
+      // the offset is whole: at most half an art pixel off; at zoom 1 the view stands at the
+      // tank's top, or in the middle of a wide screen, whatever was under the pointer
+      if (zoom > 1) {
+        assert.ok(Math.abs(bx - ax) <= 0.5, `${w}: x ${ax} -> ${bx} at ${zoom}`);
+        assert.ok(Math.abs(by - ay) <= 0.5, `${w}: y ${ay} -> ${by} at ${zoom}`);
+      }
+      assert.ok(pan.offset >= 0 && pan.offset <= f.maxPan && pan.offsetY >= 0 && pan.offsetY <= f.maxPanY);
+      assert.ok(Number.isInteger(pan.offset) && Number.isInteger(pan.offsetY));
+    }
+    // back at zoom 1 there is nothing to pan up and down
+    assert.equal(f.maxPanY, 0);
+    assert.equal(pan.offsetY, 0);
+  }
+  // at the tank's ends the view cannot keep it: it stops at the end
+  const f = fit(1600, 900, TANK_W, 1);
+  const pan = new Pan(f.maxPan);
+  pan.drag(1000);
+  zoomAbout(pan, f, 1600, 900, 2, 0, 0);
+  assert.equal(pan.offset, 0);
+  assert.equal(pan.offsetY, 0);
+});
+
+test("zoom_is_whole_and_between_1_and_6", () => {
+  assert.equal(ZOOM_MAX, 6);
+  for (const [z, whole] of [[1, 1], [2, 2], [6, 6], [7, 6], [100, 6], [0, 1], [-3, 1], [2.4, 2], [2.6, 3], [NaN, 1],
+    [Infinity, 1], [undefined, 1]]) {
+    assert.equal(wholeZoom(z), whole, `${z}`);
+  }
+  // 1920 × 1080: fitted at 3 device pixels per art pixel
+  for (const [z, scale] of [[1, 3], [2, 6], [6, 18], [9, 18], [0, 3], [3.2, 9]]) {
+    const f = fit(1920, 1080, TANK_W, 1, 360, z);
+    assert.equal(f.scale, scale, `${z}`);
+    assert.equal(f.base, 3);
+    assert.equal(f.zoom, scale / 3);
+    for (const v of Object.values(f)) assert.ok(Number.isInteger(v), JSON.stringify(f));
+  }
+  // zoomed: what is shown fills the screen, up and down as well as along
+  const f = fit(1920, 1080, TANK_W, 1, 360, 2);
+  assert.equal(f.viewW, 320);
+  assert.equal(f.viewH, 180);
+  assert.equal(f.maxPan, TANK_W - 320);
+  assert.equal(f.maxPanY, 180);
+  assert.equal(f.tankTop, 0);
+  assert.equal(f.tankLeft, 0);
+  // no lamp or cabinet in the way of a zoomed picture
+  assert.equal(f.above + f.below + f.lampH, 0);
+  // a pan zooms in whole steps too
+  const pan = new Pan(100);
+  pan.zoomAt(8.7, 0, 0, 0, 0, 500, 300);
+  assert.equal(pan.zoom, 6);
+  // the wheel: one step a notch, either way, and small turns add up
+  assert.equal(WHEEL_STEP_PX, 60);
+  assert.deepEqual(wheelSteps(0, -100, 0), [1, 0]);
+  assert.deepEqual(wheelSteps(0, 100, 0), [-1, 0]);
+  assert.deepEqual(wheelSteps(0, 3, 1), [-1, 0]);
+  assert.deepEqual(wheelSteps(0, -1, 2), [1, 0]);
+  let rest = 0;
+  let steps = 0;
+  for (let i = 0; i < 10; i++) {
+    let s;
+    [s, rest] = wheelSteps(rest, -10, 0);
+    steps += s;
+  }
+  assert.equal(steps, 1);
+  assert.equal(rest, -40);
+  assert.deepEqual(wheelSteps(0, 0, 0), [0, 0]);
+  assert.deepEqual(wheelSteps(0, NaN, 0), [0, 0]);
+});
+
+test("the_drift_stops_while_zoomed", () => {
+  const pan = new Pan(400);
+  assert.equal(pan.zoom, 1);
+  pan.zoomAt(2, 300, 100, 150, 100, 700, 180);
+  const [x, y] = [pan.offset, pan.offsetY];
+  // no drift, however long, also after the pause a zoom starts has run out
+  pan.tick(DRAG_PAUSE_S + 60);
+  assert.deepEqual([pan.offset, pan.offsetY], [x, y]);
+  // a drag still moves the view, along and up and down
+  pan.drag(10, -20);
+  assert.deepEqual([pan.offset, pan.offsetY], [x - 10, y + 20]);
+  pan.tick(60);
+  assert.deepEqual([pan.offset, pan.offsetY], [x - 10, y + 20]);
+  // back at the fitted size the drift starts again after the pause
+  pan.zoomAt(1, 300, 100, 300, 100, 400, 0);
+  const back = pan.offset;
+  assert.equal(pan.offsetY, 0);
+  pan.tick(DRAG_PAUSE_S);
+  assert.equal(pan.offset, back);
+  pan.tick(1);
+  assert.equal(Math.abs(pan.offset - back), DRIFT_ART_PX_PER_S);
+  // at the fitted size a drag does not move the view up and down
+  pan.drag(0, 50);
+  assert.equal(pan.offsetY, 0);
+});
+
+test("a_small_screen_still_fits_the_tank_at_zoom_1", () => {
+  // a laptop's window of 1280 × 640: the whole height of the tank, at scale 1
+  const f = fit(1280, 640, TANK_W, 1);
+  assert.equal(f.zoom, 1);
+  assert.equal(f.scale, 1);
+  assert.equal(f.viewH, 360);
+  assert.equal(f.maxPanY, 0);
+  assert.ok(f.tankTop >= 0 && f.tankTop + 360 + f.below === 640);
+  // the same with an explicit zoom of 1, and on a screen lower than the tank: scale 1, the
+  // whole picture drawn about the middle, as before zooming existed
+  assert.deepEqual(fit(1280, 640, TANK_W, 1, 360, 1), f);
+  const tiny = fit(400, 300, TANK_W, 1, 360, 1);
+  assert.equal(tiny.scale, 1);
+  assert.equal(tiny.viewH, 360);
+  assert.equal(tiny.maxPanY, 0);
+  assert.equal(tiny.tankTop, -30);
+  // zoomed in on the small screen: twice the size, and up and down to pan
+  const z = fit(1280, 640, TANK_W, 1, 360, 2);
+  assert.equal(z.scale, 2);
+  assert.equal(z.viewH, 320);
+  assert.equal(z.maxPanY, 40);
 });
