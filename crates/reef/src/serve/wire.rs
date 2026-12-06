@@ -217,6 +217,20 @@
 //!   and left so: `abilities` is a list of names here (`AerobicHet`, `AmmOx`, `NitOx`,
 //!   `Denit`, `Photo`, `NFix`, `Graze`, `Shell`, in bit order) but a bit set in `descent`, in
 //!   frames and in events. 404 when no living strain has the id.
+//! - `GET /api/colony/{id}` (public): a coral colony, `{"id","species","latin","form","layer"
+//!   ("rock" or "front"),"alive","cells","patches" (cells with tissue),"born_step","age_days",
+//!   "parent" (id or null),"depth_m","tissue_c","reserve_c" (mol C),"skeleton_mol","sym_per_host"
+//!   (symbiont over host carbon),"flow":[vx,vy] (m/s),"mean_inputs":[12],"mean_outputs":[10],
+//!   "input_names":[12],"output_names":[10]}`; the means are over the living patches of the
+//!   colony's network (what each senses and asks for) and empty for a dead colony. 404 when no
+//!   colony has the id.
+//! - `GET /api/patch?layer=rock|front&x=X&y=Y` (public): a coral patch at fine cell (X, Y) of the
+//!   layer, `{"layer","x","y","colony","alive","light":[16] (µmol photons/m²/s per band on its
+//!   face),"par","ext","pulse","sym_c_m2","host_c_m2" (mol C per m² of tissue),"stress","touch",
+//!   "light_mean","inputs":[12],"outputs":[10]}` (names as in `/api/colony`). A cell without
+//!   tissue (inside a branch, of a dead colony) has `inputs` and `outputs` empty and its tissue
+//!   values 0. 404 where no coral cell is or outside the tank, 400 for a missing or malformed
+//!   number or layer.
 //! - `GET /api/lens?x=X&y=Y&w=W&h=H` (public): a rectangle of cells, W wide and H tall from
 //!   (X, Y), for the lens. W and H are 1 to 48; the rectangle is clipped to the tank.
 //!   `{"x","y","w","h","cells":[...]}` gives the rectangle as clipped and one entry per cell

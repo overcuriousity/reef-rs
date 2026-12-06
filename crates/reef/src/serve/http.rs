@@ -12,7 +12,7 @@
 //! and 401 (see `auth`). A body of no stated length is cut off at `MAX_BODY` while it is read
 //! (413).
 //!
-//! The public questions (`/api/cell`, `/api/strain/{id}`, `/api/lens`, `/api/equipment`,
+//! The public questions (`/api/cell`, `/api/strain/{id}`, `/api/colony/{id}`, `/api/patch`, `/api/lens`, `/api/equipment`,
 //! `/api/history`) need no key. Each client may ask `QUESTIONS_PER_S` a second. A client is its
 //! peer address, an IPv6 one by its /64. Behind a reverse proxy every peer is the proxy, so
 //! with `behind_proxy` the client is the last entry of `X-Forwarded-For`: the entry the
@@ -42,6 +42,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use include_dir::{Dir, include_dir};
 use reef_core::Command;
+use reef_core::config::Layer;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, watch};
@@ -165,6 +166,8 @@ pub fn router(app: AppState) -> Router {
     let questions = Router::new()
         .route("/api/cell", get(cell))
         .route("/api/strain/{id}", get(strain))
+        .route("/api/colony/{id}", get(colony))
+        .route("/api/patch", get(patch))
         .route("/api/history", get(history))
         .route("/api/lens", get(lens))
         .route("/api/equipment", get(equipment))
@@ -796,6 +799,38 @@ async fn strain(State(app): State<AppState>, id: Result<Path<u32>, PathRejection
         Ok(Path(id)) => inspect_reply(&app, Question::Strain { id }).await,
         Err(e) => error(StatusCode::BAD_REQUEST, &e.to_string()),
     }
+}
+
+/// `GET /api/colony/{id}`: a coral colony's stores and its patches' mean senses and answers;
+/// 404 when no colony has the id.
+async fn colony(State(app): State<AppState>, id: Result<Path<u32>, PathRejection>) -> Response {
+    match id {
+        Ok(Path(id)) => inspect_reply(&app, Question::Colony { id }).await,
+        Err(e) => error(StatusCode::BAD_REQUEST, &e.to_string()),
+    }
+}
+
+#[derive(Deserialize)]
+struct PatchQuery {
+    layer: String,
+    x: usize,
+    y: usize,
+}
+
+/// `GET /api/patch?layer=rock|front&x=&y=`: a coral patch (a fine cell) with its light and what
+/// its network senses and answers; 404 where no coral stands or outside the tank, 400 for a
+/// missing or malformed number or layer.
+async fn patch(State(app): State<AppState>, query: Result<Query<PatchQuery>, QueryRejection>) -> Response {
+    let Query(PatchQuery { layer, x, y }) = match query {
+        Ok(q) => q,
+        Err(e) => return error(StatusCode::BAD_REQUEST, &e.to_string()),
+    };
+    let layer = match layer.as_str() {
+        "rock" => Layer::Rock,
+        "front" => Layer::Front,
+        _ => return error(StatusCode::BAD_REQUEST, "layer must be rock or front"),
+    };
+    inspect_reply(&app, Question::Patch { layer, x, y }).await
 }
 
 #[derive(Deserialize)]

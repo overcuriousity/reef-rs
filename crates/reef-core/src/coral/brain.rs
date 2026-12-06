@@ -49,6 +49,12 @@ pub const CIN_RESERVE: usize = 9;
 pub const CIN_TEMP: usize = 10;
 pub const CIN_ONE: usize = 11;
 
+/// The names of the network's inputs and outputs, in order, for what shows them.
+pub const INPUT_NAMES: [&str; N_IN] =
+    ["light", "light_mean", "flow", "food", "touch", "foreign", "ext", "symbionts", "stress", "reserve", "temp", "one"];
+pub const OUTPUT_NAMES: [&str; N_OUT] =
+    ["extend", "feed", "attack", "mucus", "expel", "spawn", "pulse", "unused", "unused", "unused"];
+
 fn log_scaled(value: f64, reference: f64) -> f32 {
     (1.0 + value.max(0.0) / reference).ln() as f32
 }
