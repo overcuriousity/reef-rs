@@ -261,10 +261,10 @@ mod tests {
 
     #[test]
     fn a_cell_of_skeleton_by_hand() {
-        // 3 mm x 3 mm x 3 cm, half filled, 2 g per cm3: 0.27 g = 2.7 mmol
+        // 3 mm x 3 mm x 3 cm, filled to 0.17, 2 g per cm3: 0.092 g = 0.92 mmol
         let mol = cell_mol(0.03, &stony());
-        assert!((mol - 9e-6 * 0.03 * 0.5 * 2.0e6 / 100.0869).abs() < 1e-18);
-        assert!((mol - 2.6977e-3).abs() < 1e-6);
+        assert!((mol - 9e-6 * 0.03 * 0.17 * 2.0e6 / 100.0869).abs() < 1e-18);
+        assert!((mol - 0.9172e-3).abs() < 1e-6);
     }
 
     /// A tank of 40 x 30 cells (240 x 180 mm) of water over a floor of rock 2 cells thick,

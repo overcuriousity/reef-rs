@@ -64,6 +64,11 @@ enum Cmd {
         /// its own gets one meal a day at noon for the run, sized to the corals' tissue
         #[arg(long)]
         no_feed: bool,
+        /// For this run only, feed this share of the living corals' tissue carbon a day
+        /// instead of the tank's own (`equipment.feed_share_per_day`); the result keeps the
+        /// tank's own
+        #[arg(long, conflicts_with = "no_feed")]
+        feed_share: Option<f64>,
         #[arg(long)]
         out: PathBuf,
     },
@@ -269,8 +274,8 @@ fn run(cli: Cli) -> Result<(), String> {
             println!("created {} ({:.1} L)", out.display(), world.cfg.gross_litres());
             Ok(())
         }
-        Cmd::Run { file, days, threads, log, no_feed, out } => {
-            run_forward(&file, days, threads, log.as_deref(), !no_feed, &out)
+        Cmd::Run { file, days, threads, log, no_feed, feed_share, out } => {
+            run_forward(&file, days, threads, log.as_deref(), !no_feed, feed_share, &out)
         }
         Cmd::Hatch { species, generations, population, days, seed, threads, water, water_log, steps, out } => {
             let threads = match threads {
@@ -387,8 +392,12 @@ fn run_forward(
     threads: Option<usize>,
     log_dir: Option<&Path>,
     feed: bool,
+    feed_share: Option<f64>,
     out: &Path,
 ) -> Result<(), String> {
+    if feed_share.is_some_and(|s| !(s.is_finite() && s >= 0.0)) {
+        return Err("--feed-share must be a share of 0 or more".into());
+    }
     if !(days.is_finite() && (0.0..=MAX_RUN_DAYS).contains(&days)) {
         return Err(format!("--days must be between 0 and {MAX_RUN_DAYS}"));
     }
@@ -412,6 +421,10 @@ fn run_forward(
     // The run feeds a tank that holds living coral (`maintenance::evaluation_meal`); the
     // feeder comes back as the tank had it before the result is saved.
     let own_feeder = world.equip.feeder.clone();
+    let own_share = world.params.equipment.feed_share_per_day;
+    if let Some(share) = feed_share {
+        world.params.equipment.feed_share_per_day = share;
+    }
     if feed {
         println!("{}", maintenance::evaluation_line(&world));
         maintenance::evaluation_meal(&mut world, &own_feeder);
@@ -441,6 +454,7 @@ fn run_forward(
     })?;
     check(&world)?;
     world.equip.feeder = own_feeder;
+    world.params.equipment.feed_share_per_day = own_share;
     save(&world, out).map_err(|e| format!("{}: {e}", out.display()))?;
     println!("saved {} at step {}", out.display(), world.step);
     Ok(())

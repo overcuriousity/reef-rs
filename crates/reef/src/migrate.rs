@@ -152,19 +152,21 @@ fn migrate_steps(input: &Path, out: &Path, opts: MigrateOptions, steps: u64) -> 
     // recorded.
     let own = maintenance::fast_forward_rules(&mut world);
     let start = world.inventory();
-    let window_from = world.step + steps.saturating_sub(2 * STEPS_PER_DAY);
-    let (mut max_tan, mut max_no2) = (0.0f64, 0.0f64);
+    // The last two tank days, each judged by its mean: [the last day, the day before].
+    let mut days = [DayMean::default(); 2];
     pool.install(|| {
-        for _ in 0..steps {
+        for i in 0..steps {
             maintenance::before_step(&mut world);
             world.step();
-            if world.step > window_from {
+            let day = ((steps - 1 - i) / STEPS_PER_DAY) as usize;
+            if day < days.len() {
                 let c = world.conc_pool();
-                max_tan = max_tan.max(c[Field::Tan as usize]);
-                max_no2 = max_no2.max(c[Field::No2 as usize]);
+                days[day].add(c[Field::Tan as usize], c[Field::No2 as usize]);
             }
         }
     });
+    let max_tan = days.iter().map(|d| d.mean().0).fold(0.0, f64::max);
+    let max_no2 = days.iter().map(|d| d.mean().1).fold(0.0, f64::max);
     maintenance::restore(&mut world, own);
     // As a fast forward does: the clock goes back by the days run, so the tank sits at the
     // input's tank time and the time of day is unchanged.
@@ -184,7 +186,30 @@ fn migrate_steps(input: &Path, out: &Path, opts: MigrateOptions, steps: u64) -> 
     Ok(Verdict { from_version, settled, before, after, drift, notes })
 }
 
+/// The readings of one tank day of the settling run, added up for their mean.
+#[derive(Clone, Copy, Default)]
+struct DayMean {
+    tan: f64,
+    no2: f64,
+    n: u64,
+}
+
+impl DayMean {
+    fn add(&mut self, tan: f64, no2: f64) {
+        self.tan += tan;
+        self.no2 += no2;
+        self.n += 1;
+    }
+
+    /// Mean ammonia and nitrite of the day; nothing for a day that was not run.
+    fn mean(&self) -> (f64, f64) {
+        if self.n == 0 { (0.0, 0.0) } else { (self.tan / self.n as f64, self.no2 / self.n as f64) }
+    }
+}
+
 /// Whether the tank settled, and the reasons it did not, from what the settling run measured.
+/// `max_tan` and `max_no2` are the higher of the last two tank days' means: a tank's nitrite
+/// swings through the day (the microbes' loop), and a keeper's kit reads once a day.
 fn judge(
     finite: Result<(), String>,
     drift: f64,
@@ -207,10 +232,10 @@ fn judge(
         notes.push("no settle days were run".into());
     }
     if !(max_tan < TAN_LIMIT) {
-        notes.push(format!("ammonia reached {:.2} µmol/L in the last two days", max_tan * 1000.0));
+        notes.push(format!("ammonia's daily mean reached {:.2} µmol/L in the last two days", max_tan * 1000.0));
     }
     if !(max_no2 < NO2_LIMIT) {
-        notes.push(format!("nitrite reached {:.2} µmol/L in the last two days", max_no2 * 1000.0));
+        notes.push(format!("nitrite's daily mean reached {:.2} µmol/L in the last two days", max_no2 * 1000.0));
     }
     (notes.is_empty(), notes)
 }
@@ -465,7 +490,7 @@ mod tests {
         let text = table(&v);
         assert!(text.contains("NOT SETTLED"), "{text}");
         assert!(text.contains("note: no strain is alive"), "{text}");
-        assert!(text.contains("note: ammonia reached"), "{text}");
+        assert!(text.contains("note: ammonia's daily mean reached"), "{text}");
         assert!(dir.join("b.reef").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -479,7 +504,7 @@ mod tests {
         let v = settle_few(&dir, false);
         let text = table(&v);
         assert!(!v.settled, "{text}");
-        assert!(text.contains("note: ammonia reached"), "{text}");
+        assert!(text.contains("note: ammonia's daily mean reached"), "{text}");
         assert!(!text.contains("no strain"), "{text}");
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -621,6 +646,19 @@ mod tests {
         let v = migrate(&dir.join("c.reef"), &dir.join("d.reef"), opts(0, false)).unwrap();
         assert!(!table(&v).to_lowercase().contains("rock surfaces start clean"), "{}", table(&v));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_day_is_judged_by_its_mean_not_its_peak() {
+        let mut day = DayMean::default();
+        assert_eq!(day.mean(), (0.0, 0.0));
+        // a nightly nitrite peak over the limit in a day whose mean is under it
+        for no2 in [0.5e-3, 1.2e-3, 0.6e-3, 0.5e-3] {
+            day.add(1.0e-4, no2);
+        }
+        let (tan, no2) = day.mean();
+        assert!((tan - 1.0e-4).abs() < 1e-12 && (no2 - 0.7e-3).abs() < 1e-12);
+        assert_eq!(judge(Ok(()), 0.0, 3, 10, tan, no2), (true, vec![]));
     }
 
     fn ok() -> (bool, Vec<String>) {

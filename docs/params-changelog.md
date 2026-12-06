@@ -1126,3 +1126,28 @@ not possible."
   format 5 adds 0.02. The first `worlds/reference-seed7-stage2b.reef` (never committed) was made again.
 - Known: two frags' ration is a few milligrams in 386 L of open water. It changes the water little, and
   the corals catch a small part of it.
+
+## 2026-12-06: after Plan B2: the owner's decisions on its findings
+
+Decided by the owner on 2026-12-06 on the proposals of `docs/handoff-2026-12-06.md`.
+
+| Name | Value | Unit | Source |
+|---|---|---|---|
+| `stony.skel_fill` (Pocillopora) | 0.17, was 0.5 | share of a cell's volume | assumption with a derivation: a round branch of 12 mm fills 0.31 of its cells' cross-section of 12 × 30 mm, and the skeleton is about half solid |
+
+- **`skel_fill`.** With 0.5 a tip's advance had to fill 4 to 5 cells with about 1.1 g, where 3 mm of a
+  real branch weigh 0.4 to 0.5 g: about 6 mm a year against a real 1 to 3 cm. With 0.17 a cell of a
+  colony 3 cm deep holds 0.92 mmol (was 2.70), a frag of 13 cells starts with 11.9 mmol of skeleton
+  (was 35.1). The calcification rate is unchanged. A tank keeps the species definitions it was made
+  with; the reference tank holds no coral. The stock is hatched again.
+- **`reef migrate` judges a tank day by its mean.** Ammonia and nitrite must stay under their limits
+  (3 and 1 µmol/L, unchanged) in the mean of each of the last two settling days, where before the
+  highest single reading counted. A stocked tank's nitrite swings between about 0.5 by day and 1.1 at
+  night (the microbes' loop) around a mean of about 0.8; a keeper's kit reads once a day.
+- **Pocillopora's stress light** stays as the sheet states it (314, for a fully extended patch in even
+  light at 0.18 m/s); no body number changes. Plan C states the fit at the place a frag is to stand.
+- **Xenia's stock** is hatched longer (200 generations); if it still does not pulse by day, the
+  hatchery's first generation gets a day-pulsing network beside the naive one.
+- **Feeding.** The owner wants a higher share than 2 % tried. `reef run --feed-share <share>` feeds a
+  run by another share than the tank's; the result keeps the tank's own. The number is not changed
+  yet.
