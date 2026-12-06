@@ -140,10 +140,14 @@ beautiful enough to leave open on a second screen at work.
   slice's sand and the front bed, and a front coral does not shade the rock
   behind it. Both are simplifications. **(author's call)** The back layer holds
   water only; its floor is taken as bare. **(author's call)** The tank's
-  surface for gas exchange stays length × the full depth. **(author's call)**
+  surface for gas exchange stays length × the full depth. **(author's call)** For
+  the current, these layers are divided into eight slabs: three front, three
+  rock and two back (section 6.3). Corals and films still live in the three
+  layers.
 - **The front layer (decided by the owner on 2026-12-05).** It holds water, a
   sand bed and corals now; animals may move there later. Its water is part of
-  the mixed pool and has no flow field of its own. Its cells are 0.3 × the
+  the mixed pool and is covered by three slabs of the aquarium's current
+  (section 6.3). Its cells are 0.3 × the
   tank's depth deep. The bed's height in a column is the number of sand cells in
   that column of the slice, and the bed starts as the slice's sand starts
   (seawater in the pores, the starting phosphate and silicate, no films).
@@ -199,8 +203,9 @@ Each layer lives on the ones below it.
   slowly. Particles that land on sand are worked into the bed, as pore-water
   flow does in real sand; the faster mixing of pore water by moving water holds
   only for the top of the bed. Inside rock and deep in the sand, what organic
-  matter arrives uses the oxygen up, and nitrate is breathed where it is gone. The builder may treat open water as one mixed pool for chemistry
-  if that holds up against the benchmarks. **(author's call)**
+  matter arrives uses the oxygen up, and nitrate is breathed where it is gone.
+  The open water is one mixed pool for chemistry (decided by the owner on
+  2026-12-06; section 6.5).
 - Gas exchange at the surface, evaporation, and the skimmer's removal of
   organics are modelled.
 - Calcification follows the saturation-state rate law G = k(Ω − 1)^n (stage 2).
@@ -258,62 +263,63 @@ comes out of that physics.
 
 ### 6.3 Flow **(author's call)**
 
-Pumps create a steady current that bends around rock and coral. It is
-recomputed when shapes change, not every step. Flow carries food, oxygen and
-smells.
+Pumps create a smooth, steady current with direction in three dimensions. It is
+not a fluid solver. The current sets how fast water exchanges with rock and sand
+surfaces, where particulate matter settles, and where a drifting xenia piece
+goes.
 
-In stage 1 no shapes change, so the field is computed once when the world is
-created, by a cheap method, not a fluid solver. Two things use it: how fast
-water exchanges with rock and sand surfaces, and where particulate matter
-settles. It is right enough when sheltered spots behind rock collect detritus
-and run lower in oxygen than exposed ones. Anything more waits for stage 2.
+The field lives on the environment grid (6 mm) in length and height. The depth
+is divided into eight slabs: three in the front layer, three in the rock layer
+and two in the back layer. The reference tank's field is therefore
+216 × 90 × 8 cells. The slice's rock and sand are solid in all three rock slabs,
+and the front grid's rock and sand in all three front slabs. The back slabs hold
+water only. Corals and films keep living in the three layers, not in separate
+slabs.
 
 The field is the sum of two parts, as in a real reef tank:
 
-- **Return pump.** A slow through-flow from the return outlet to the overflow.
-- **Wavemaker.** A roll that turns the whole body of water over, with a current
-  along every exposed surface. It carries most of the speed. Without it most
-  rock and sand sat in nearly still water and the rock ran short of oxygen.
+- **Return pump.** A slow through-flow from the return outlet to the overflow,
+  both in the last back slab.
+- **Wavemaker.** A roll driven by a push along the tank in the upper fifth of
+  the water. It carries most of the speed and turns through and around the rock.
 
-The flow field exists only in the rock layer. The front and back faces of rock
-are swept by the same roll, so they exchange with the open water through a
-boundary layer of one set thickness, like a typical exposed face (decided by
-the owner on 2026-12-04).
+The two parts are scaled to `return_flow` and `mean_flow` over all water cells
+and added. No water is created or lost in a cell, and nothing passes a solid,
+the glass or the surface.
 
-**Flow in stage 2 (decided by the owner on 2026-12-05).**
+**Once per aquarium (decided by the owner on 2026-12-06).** The field is
+computed when the aquarium is created, from rock and sand alone, and saved with
+it. It is never computed again, and there is no refresh at a day's end. A format
+7 tank gets its field once when it is upgraded to format 8. The hatchery
+computes its side world's field once per hatch, not per network or generation.
+Of the rockscapes offered for a new aquarium, only the chosen one gets a field.
 
-- The flow field lives on the environment grid (6 mm).
-- **Filled cells.** An environment water cell that corals hold with at least 2
-  of its 4 fine cells (living or dead) is filled: the flow treats it as solid,
-  rock or sand beside it does not exchange through that face, and particles do
-  not land through it. The pool's volume ignores corals. **(author's call)**
-- The front layer's water has no field of its own. It moves in row y with the
-  fastest speed of the rock layer's open water in that row (the nearest row
-  above that has water, if the row has none): the water in front of the rock
-  is open water, and open water is where the roll runs fastest (changed from
-  the mean on 2026-12-05, after the owner's "every layer has a current"; a
-  stony coral at the front glass starved under the mean). Front sand tops and front coral
-  patches take their boundary layer from that speed. **(author's call)**
-- A rock-layer coral patch's flow is the largest speed among the environment
-  cell holding it and that cell's four neighbours. **(author's call)**
-- The flow is recomputed at most once a day, when shapes have changed (the
-  day's end), not every step.
+Corals are not part of the computation. An environment water cell that corals
+hold with at least 2 of its 4 fine cells, living or dead, counts as still for as
+long as it is filled. Rock or sand beside it does not exchange through that
+face, and particles do not land through it. When the coral goes, the cell has
+its computed current again. Skeleton that has become rock stays still. The
+pool's volume ignores corals. **(author's call)**
 
-The slice has no depth, so a hole seen in a rock is taken to go through it front
-to back: water moves in it, faster the wider it is. Only narrow cracks stay
-nearly still. This is a rule of thumb, not a result of three-dimensional flow.
+The layers and surfaces read the saved field as follows:
 
-**A three-dimensional current (decided by the owner on 2026-12-06; not built).** The
-current is to be computed in detail in three dimensions once a tank day, and that day's
-field is then used until the next one: by the transport of water and particles, by what
-corals and films meet, and by what the view shows drifting. What prompted it: in the view a
-mote caught in the eddy of a rock hole circles there for ever, where real water would carry
-it out across the tank's depth. Today the field is flat (one slice, the rock layer), the
-front layer borrows its row's fastest speed, and the motes follow that flat field with no
-motion of their own. Open, for the design round of the stage that builds it: how the depth
-is divided (the tank has a front layer, the rock layer and the water behind it), how
-detailed "in detail" is against the time a daily computation may take, whether the field is
-also recomputed when shapes change within a day, and how the view shows depth.
+- A rock or sand face inside the slice takes the mean speed of its open
+  neighbours, averaged over the rock slabs.
+- A rock cell's front and back faces take the speed in the nearest front slab
+  and nearest back slab at that place. This replaces the one set boundary layer
+  `bl_front` for those faces.
+- A front sand top takes the mean speed over the front slabs at its place.
+- A coral patch in either layer takes the largest speed among its environment
+  cell and that cell's four neighbours, averaged over the layer's slabs. Filled
+  cells count as still. Placement fit reads the mean layer speed at the frag's
+  own cell. The colony current sent to the view is the mean vector over the
+  distinct open cells that hold or touch the colony.
+- Particles land by the speed at the landing place. A drifting xenia piece
+  follows the three-dimensional vectors through all eight slabs.
+
+The open water stays one mixed pool for chemistry. What corals give off and take
+up is laid over it as plumes (section 6.5); dissolved matter is not moved from
+cell to cell by the current.
 
 ### 6.4 Microbes
 
@@ -382,21 +388,45 @@ also recomputed when shapes change within a day, and how the view shows depth.
   symbionts, spawn.
 - Networks are inherited with mutation. Corals do not learn during life.
 
-**Decided by the owner on 2026-12-05 (the stage 2 design round).**
+**Decided by the owner on 2026-12-05 and 06 (the stage 2 design rounds).**
 
 - **Body.** A coral is a colony of fine cells in one layer, with one network
   and three stores of matter: tissue with its symbionts, a carbohydrate
   reserve, and the skeleton's calcium carbonate. The skeleton is a new cell
   kind (it blocks light and flow as rock does); tissue is a layer on it, not
-  cells of its own; branches grow from tips that fork; xenia has a stalk of
-  cells; cells are opaque and a crown casts no shade; a coral displaces no
-  water in the pool's volume. Living coral holds no pore water and no films.
-- **Xenia is to behave and look like the real one (decided by the owner on
-  2026-12-06; not built).** Today a xenia stalk is a straight vertical column of
-  cells that needs rock directly under its foot: it cannot sit on a rock wall,
-  hang or droop, and it leans only in the view. The real animal attaches to any
-  surface and its stalks lean and droop. How the stalks are to be simulated is
-  open.
+  cells of its own; branches grow from tips that fork; xenia has stalks made of
+  paths of cells; cells are opaque and a crown casts no shade; a coral displaces
+  no water in the pool's volume. Living coral holds no pore water and no films.
+- **Xenia's stalks (decided by the owner on 2026-12-06).** A stalk is a path of
+  fine cells, three wide, from a foot on any rock face: a top, a wall or an
+  overhang. In the front layer it may also hold on to the rock behind it. It
+  does not attach to sand. The first steps grow straight out of the surface;
+  after them the far end turns towards the brighter side by at most the species'
+  set angle per step. Its cells do not move, and the crown of polyps sits at the
+  far end. A stalk shrinks from the far end.
+- **Creeping and splitting.** A well-fed colony first lengthens a stalk that can
+  grow. If none can, it starts a new stalk at the nearest free foot along the
+  rock surface within `spread_cells`, going round corners and onto walls and
+  overhangs. A new stalk more than half of `spread_cells` from the nearest other
+  foot, measured on the fine grid, becomes a colony of its own. Growth and
+  splitting are physiology, not outputs of the network.
+- **Letting pieces go.** When a crowded, well-fed colony can neither lengthen a
+  stalk nor find a free foot, it may let an outer stalk go with the species'
+  chance per day. The piece holds no cells. It keeps its tissue, symbionts and
+  reserve and is carried by the current as one point through all eight slabs.
+  While adrift it is dormant: its polyps are in, and it does not pulse, catch,
+  fix or burn anything. It can attach to rock in the rock layer, or to front
+  rock or rock behind it in the front layer, but nowhere in the back layer. It
+  attaches as a new stalk of two steps that carries all the piece held. A piece
+  that reaches the overflow leaves the tank, booked as exported. One not
+  attached after two tank days dies: its tissue becomes particles and its
+  reserve dissolved organic carbon.
+- **Dissolved organic carbon.** Xenia takes up labile dissolved organic matter
+  through its tissue and crown while its polyps are out. The carbon goes to the
+  reserve; the nitrogen and phosphorus that come with it are given off as
+  ammonia and phosphate at the tissue. Pocillopora takes up none. A key holder
+  can cut a single stalk, whose matter leaves the tank as exported. Cutting the
+  last stalk removes the colony.
 - **Symbionts need nutrients to last (decided by the owner on 2026-12-05).**
   A coral loses a small share of its symbionts every day and must regrow them,
   which takes nitrogen and phosphorus. In water without nutrients a coral pales
@@ -408,16 +438,45 @@ also recomputed when shapes change within a day, and how the view shows depth.
   n = 1.0. Both corals, Pocillopora and pulsing xenia, may be put into the tank
   at once: there is no stocking age. The stock of starter brains is embedded in
   the species package.
-- **Dead skeleton becomes rock.** At the day's end (the step of the flow
-  refresh) every environment water cell with at least 2 dead skeleton cells and
-  no living coral cell becomes a rock cell with a surface and an inside, its
-  pores filled from the pool, and films settle on it. Slots are renumbered then
-  and only then. The skeleton's limestone leaves the books through the ledger,
-  because rock's limestone is outside them. Single dead cells that fill no
-  environment cell stay as bare skeleton. **(author's call)**
-- **A frag stands** on rock (in the rock layer a cell of the frag touches
-  rock), or in the front layer on the front bed, on front rock, or in front of
-  rock. **(author's call)**
+- **Parameters settled at the completion of stage 2.** Pocillopora's
+  `maint_host` is 0.045 per day at 25 °C, confirmed by the owner on 2026-12-06.
+  Both species' `body.po4_reach` is 3.0: phosphate reaches the tissue at three
+  times the rate that diffusion through the boundary layer alone brings. This
+  is a fitted assumption, not a value read from Godinot et al. 2009, which was
+  not opened. With light, food and nitrogen ample, it makes growth at
+  0.3 µmol/L phosphate at least 80% of growth at 2 µmol/L. The films' nitrate
+  cycling stays unchanged: a third of the tank's nitrate a day, with nitrite at
+  0.5 to 0.7 µmol/L as its by-product. No source verifies this turnover; it
+  remains an assumption. The reasons and fits are recorded in
+  `docs/params-changelog.md` under "2026-12-06: the completion of stage 2".
+- **Plumes from corals.** The open water stays one mixed pool, and all exchange
+  is booked against it. A plume is the difference between water that has passed
+  a coral and the pool, laid over the pool's concentration at each place. It is
+  computed once at the end of a tank day, only when living corals exist, from
+  the fixed current and what each colony exchanged on average that day. The
+  result holds for the next day. Without a living colony that exchanged
+  anything, the aquarium's plume is empty; no old plume outlives its corals. The
+  hatchery's side worlds compute no plumes. Other corals' patches and films on
+  rock and sand meet the pool plus the difference there, never below zero. A
+  colony's own share is subtracted at its cells and their four neighbours.
+- **Dead skeleton becomes rock.** At the day's end every environment water cell
+  with at least 2 dead skeleton cells and no living coral cell becomes a rock
+  cell with a surface and an inside, its pores filled from the pool, and films
+  settle on it. Slots are renumbered then and only then. The skeleton's
+  limestone leaves the books through the ledger, because rock's limestone is
+  outside them. Single dead cells that fill no environment cell stay as bare
+  skeleton. This does not recompute the current. **(author's call)**
+- **Shop frags of 5 cm (decided by the owner on 2026-12-06).** A frag from the
+  shop is a small grown coral set directly on its footing, with no plug.
+  Pocillopora is a branched piece laid out by the species' growth geometry, with
+  live tips. Xenia is a cluster of 1 to 3 stalks: the first stands 5 cm out of
+  the rock, and as many as two shorter stalks are added on the nearest free feet
+  that fit. Every cell must be open water. Recruits the corals produce
+  themselves stay small.
+- **A frag's footing.** In the rock layer a frag must touch rock. In the front
+  layer a Pocillopora frag may stand on the front bed or on front rock; a xenia
+  frag holds on rock, not sand. Either coral in the front layer may hold on to
+  the rock behind it. **(author's call)**
 
 ### 6.6 Animals (stages 3 and 4, outline)
 
@@ -478,9 +537,11 @@ also recomputed when shapes change within a day, and how the view shows depth.
     owner on 2026-12-05, later the same day).** Wherever the program feeds by
     itself (fast forward, the settling days of a migration, `reef run`) the
     day's food is a fixed share of the carbon in the living corals' tissue
-    (`equipment.feed_share_per_day`, 2 % a day), never more than the feeder's
+    (`equipment.feed_share_per_day`, 0.3 a day), never more than the feeder's
     daily amount for the tank's size, so that overfeeding is practically not
-    possible. This replaces both earlier amounts: the feeder's full daily
+    possible. The owner set the share to 0.3 on 2026-12-06. A format 7 tank that
+    still holds the old default 0.02 gets 0.3 when upgraded; any other share is
+    kept. This replaces both earlier amounts: the feeder's full daily
     amount in `reef run` (two frags in 455 L got 2.27 g a day and the water
     filled with nitrate and phosphate) and fast forward's "what the corals ate
     and lacked the day before". **(author's call on the share)**
@@ -558,7 +619,13 @@ One simulation core, used by three modes of the one `reef` program (section 3):
 Shared:
 
 - **World file:** complete save and load. The server keeps a daily copy; a key
-  holder can roll back to one.
+  holder can roll back to one. The current file format is 8. It saves the
+  three-dimensional current, the xenia stalk paths and pieces adrift, and the
+  plumes and the day's exchange totals from which the next plumes are computed.
+  Format 7 is upgraded on loading and by `reef migrate`: its flat saved speeds
+  are dropped, the current is computed once from rock and sand, each xenia stalk
+  becomes a straight upright path with the same cells, and the plumes start at
+  zero. Formats 2 to 6 are no longer read.
 - **Measurement log:** continuous record of chemistry, strain composition and
   events, kept alongside the copies, for tracing causes. Every key-holder action
   is logged with the step at which it took effect.
@@ -779,15 +846,15 @@ the rock's surface and inside.
   migration check shows by how much, and the owner may then prefer a separate
   cave share.
 - **The front layer.** Water, a sand bed and corals now; animals later. Its
-  water is part of the mixed pool and has no flow field of its own
-  (sections 5 and 6.3).
+  water is part of the mixed pool and is covered by three slabs of the
+  three-dimensional current (sections 5 and 6.3).
 - **Depth in the picture.** Drawing order only (section 10).
 - **Cell size.** Two grids (section 5): water, rock and sand at 6 mm; corals,
   and later animals, at 3 mm.
 - **Corals on the grid.** A new cell kind for the skeleton, and a dead skeleton
   becomes rock; tissue as a layer on the skeleton; branches grown from tips and
-  forks; xenia as a stalk of cells; cells opaque and crowns casting no shade;
-  corals take up no volume of the pool (section 6.5).
+  forks; xenia as paths of stalk cells; cells opaque and crowns casting no
+  shade; corals take up no volume of the pool (section 6.5).
 - **The brain.** Growth rate and growth direction are physiology (section 6.5).
 - **When Pocillopora goes in (H2).** Both corals may go in at once; there is no
   stocking age. The earlier option (xenia at once, Pocillopora after a fast
@@ -802,7 +869,32 @@ the rock's surface and inside.
   in an implementation, PyMeeus, on 2026-12-05).
 - **Scope of the design round's work.** Plan A only (two grids, three layers,
   the front layer, the two corals, the lunar moonlight). The hatchery and the
-  rest are written and built later.
+  rest were written and built later.
+
+**The completion of stage 2 (decided by the owner on 2026-12-06).**
+
+- **The current.** Three-dimensional, in eight slabs through the depth (three
+  front, three rock, two back), smooth and steady. It is computed once when the
+  aquarium is created, or when format 7 is upgraded, saved with the tank and
+  never refreshed at a day's end (section 6.3).
+- **The mixed pool and plumes.** The open water stays one mixed pool. Coral
+  plumes are computed once at the end of a tank day and only when living corals
+  exist. The hatchery computes none (section 6.5).
+- **Xenia.** Stalks are paths that start on any rock face, grow straight out and
+  then turn towards the light. New stalks spread along the rock surface.
+  Crowded, well-fed colonies can release an outer stalk, which drifts dormant,
+  attaches to rock, leaves by the overflow or dies after two tank days. Xenia
+  takes up dissolved organic carbon through its polyps, and one stalk can be
+  cut (section 6.5).
+- **Shop frags.** Small grown corals of 5 cm, with no plug: a branched
+  Pocillopora piece or a cluster of 1 to 3 xenia stalks. Recruits stay small. A
+  coral in the front layer may hold on to the rock behind it (section 6.5).
+- **Parameters.** Automatic feeding uses a share of 0.3 of living coral tissue
+  carbon a day. Pocillopora's `maint_host` is 0.045 per day at 25 °C. Both
+  species' `po4_reach` is the fitted value 3.0. The films' nitrate cycling is
+  unchanged and remains unverified (sections 6.5 and 6.7).
+- **Save format.** Format 8. Formats 2 to 6 are refused; format 7 is upgraded
+  (section 8).
 
 Author's calls that follow from these answers, for the stage 2 build:
 
@@ -810,11 +902,11 @@ Author's calls that follow from these answers, for the stage 2 build:
   without corals the run-in gate and the dose test are run once. If they fail,
   the two nitrifier rates are calibrated as in `docs/handoff-run-in.md` (at most
   three runs), with a changelog entry.
-- **Carrying a stage 1 tank over (author's call).** A tank of format 3 (3 mm
-  cells, rock as deep as the tank) is carried over by merging cells 2 × 2 with
-  their amounts summed. Half of everything in rock and sand (pore water's
-  solutes, particles, films) is then booked as exported, as if half the rock and
-  sand were taken out. The pool keeps its concentrations in its new volume, the
+- **Carrying a stage 1 tank over (author's call; the rule at that stage).** A
+  tank of format 3 (3 mm cells, rock as deep as the tank) was carried over by
+  merging cells 2 × 2 with their amounts summed. Half of everything in rock and
+  sand (pore water's solutes, particles, films) was then booked as exported, as
+  if half the rock and sand were taken out. The pool keeps its concentrations in its new volume, the
   difference booked as imported. The front bed arrives as new sand, imported.
   Inventory plus ledger closes to 1e-12.
 
