@@ -94,6 +94,31 @@ body.awake .fading {
   color: #b8b8b8;
 }
 
+/* The selected coral's bar on the tank's top left corner, under the quick readings (main.js
+   places it): its name and, for the key holder, Remove and Cut stalk. */
+#selection {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.6);
+  font-size: 12px;
+}
+
+#selection[hidden] {
+  display: none;
+}
+
+#selection .bad {
+  color: #f08c8c;
+}
+
 /* old values while the stream is not live, like the picture */
 body.stale #hover,
 body.stale .panel dl {

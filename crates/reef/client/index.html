@@ -10,6 +10,12 @@
 <body>
 <canvas id="tank"></canvas>
 <div id="hover" class="fading" aria-hidden="true"></div>
+<div id="selection" role="group" aria-label="Selected coral" hidden>
+<button type="button" data-sel="name"></button>
+<button type="button" data-sel="remove" hidden>Remove</button>
+<button type="button" data-sel="cut" hidden>Cut stalk</button>
+<span data-sel="note" class="bad"></span>
+</div>
 <p id="storage-error" role="alert"></p>
 <nav id="menu" class="fading" aria-label="Menu">
 <button type="button" data-panel="readouts">Readouts</button>
