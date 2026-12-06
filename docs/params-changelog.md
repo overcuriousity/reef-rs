@@ -680,6 +680,13 @@ They are not simulation parameters; changes to them are listed here all the same
     (light per tissue area through `area_factor`, the symbionts' absorption, `maint_host`,
     `sym_c_m2`, `pmax`) is a calibration against measured coral production and respiration,
     which no opened source supports yet. Open for the owner.
+- 2026-12-06: the corals' motion in `palette.js` (Stage 2 Plan C1, Task 8), all display choices:
+  `EASE_MS = 10000` (a value from the stream eases to the next over one step of tank time on live
+  pace), `LEAN_SLIGHT_M_S = 0.05` and `LEAN_STRONG_M_S = 0.2` (the colony current from which a coral
+  leans slightly and strongly), `FLUTTER_SHARE = 0.25` (share of the time a polyp shows the next
+  weaker lean strip), `FLUTTER_HZ_PER_M_S = 4` (flutter cycles a second per m/s of current) and
+  `XENIA_BEATS_PER_MIN = 36` (a fully pulsing xenia; an assumption, real ones beat about 30 to 45 a
+  minute, recalled, no source opened).
 
 ## 2026-12-05: Stage 2 Plan A, Task 14: calcification and growing branches
 

@@ -136,3 +136,27 @@ export const ADAPTATION_GAIN_CAP = 8;
 // below the tank's own picture at night, light enough to be told from the room on a good
 // screen. Source: display choice.
 export const CABINET_FRONT = [12, 12, 13];
+
+// Corals: how the page moves them. Display choices, not simulation values.
+
+// Time over which a value from the stream is eased to the next one, ms: one step of tank time
+// (10 s) on live pace of real time.
+export const EASE_MS = 10000;
+
+// A colony's current (m/s, the sign dropped) from which it leans slightly, and strongly.
+// Source: display choice; the stream's colony currents run from 0 to a few cm/s in a calm
+// tank and to 0.3 m/s or more in a strong one.
+export const LEAN_SLIGHT_M_S = 0.05;
+export const LEAN_STRONG_M_S = 0.2;
+
+// The share of the time a polyp shows the next weaker lean strip than the current gives
+// (0 to 1): its flutter. Source: display choice.
+export const FLUTTER_SHARE = 0.25;
+
+// How fast flutter goes: cycles a second for each m/s of current. Source: display choice.
+export const FLUTTER_HZ_PER_M_S = 4;
+
+// Beats a minute of a pulsing xenia whose pulse is 1; fewer in proportion to its pulse.
+// Source: assumption, real pulsing xenia beat about 30 to 45 times a minute (recalled, no
+// source opened).
+export const XENIA_BEATS_PER_MIN = 36;

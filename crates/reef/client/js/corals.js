@@ -1,0 +1,265 @@
+// The page's model of the corals (pure: no DOM). Parses the three coral pictures (shapes,
+// state, flow; layouts in the module docs of crates/reef/src/serve/wire.rs) and eases their
+// values from one state to the next.
+
+import { EASE_MS } from "./palette.js";
+import { ease } from "./motion.js";
+
+const FLAG_PATCH = 1;
+const BYTES_PER_PATCH = 20;
+const LIGHT_AT = 4;
+
+// The shapes picture. Throws when its length does not fit its own counts.
+export function parseShapes(bytes) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const need = (n) => {
+    if (n > bytes.length) throw new RangeError(`a shapes picture of ${bytes.length} bytes is cut short`);
+  };
+  need(4);
+  const n = dv.getUint32(0, true);
+  let at = 4;
+  need(at + 8 * n + 2);
+  const cells = {
+    n,
+    x: new Uint16Array(n),
+    y: new Uint16Array(n),
+    colony: new Uint16Array(n),
+    layer: new Uint8Array(n),
+    flags: new Uint8Array(n),
+  };
+  const patchOfCell = new Int32Array(n);
+  const patchCells = [];
+  for (let i = 0; i < n; i++, at += 8) {
+    cells.x[i] = dv.getUint16(at, true);
+    cells.y[i] = dv.getUint16(at + 2, true);
+    cells.colony[i] = dv.getUint16(at + 4, true);
+    cells.layer[i] = bytes[at + 6];
+    cells.flags[i] = bytes[at + 7];
+    patchOfCell[i] = cells.flags[i] & FLAG_PATCH ? patchCells.length : -1;
+    if (cells.flags[i] & FLAG_PATCH) patchCells.push(i);
+  }
+  const nStalks = dv.getUint16(at, true);
+  at += 2;
+  need(at + 9 * nStalks + 2);
+  const stalks = [];
+  for (let i = 0; i < nStalks; i++, at += 9) {
+    stalks.push({
+      colony: dv.getUint16(at, true),
+      x: dv.getUint16(at + 2, true),
+      baseY: dv.getUint16(at + 4, true),
+      height: dv.getUint16(at + 6, true),
+      polyps: bytes[at + 8],
+    });
+  }
+  const nTips = dv.getUint16(at, true);
+  at += 2;
+  need(at + 7 * nTips);
+  const tips = [];
+  for (let i = 0; i < nTips; i++, at += 7) {
+    tips.push({
+      colony: dv.getUint16(at, true),
+      x: dv.getUint16(at + 2, true),
+      y: dv.getUint16(at + 4, true),
+      dir: bytes[at + 6],
+    });
+  }
+  if (at !== bytes.length) throw new RangeError(`a shapes picture has ${bytes.length - at} bytes too many`);
+  return {
+    cells,
+    nPatches: patchCells.length,
+    patchOfCell,
+    // per patch, the index of its cell
+    patchCells: Int32Array.from(patchCells),
+    stalks,
+    tips,
+  };
+}
+
+// The state picture for `shapes`: bytes per patch, 20 each. Null when the length does not fit.
+export function parseState(bytes, shapes) {
+  const n = shapes.nPatches;
+  if (bytes.length !== BYTES_PER_PATCH * n) return null;
+  const out = {
+    n,
+    ext: new Uint8Array(n),
+    pulse: new Uint8Array(n),
+    sym: new Uint8Array(n),
+    host: new Uint8Array(n),
+    light: new Uint8Array(16 * n),
+  };
+  for (let i = 0; i < n; i++) {
+    const o = BYTES_PER_PATCH * i;
+    out.ext[i] = bytes[o];
+    out.pulse[i] = bytes[o + 1];
+    out.sym[i] = bytes[o + 2];
+    out.host[i] = bytes[o + 3];
+    out.light.set(bytes.subarray(o + LIGHT_AT, o + BYTES_PER_PATCH), 16 * i);
+  }
+  return out;
+}
+
+// The flow picture, signed bytes vx, vy per cell; null when the length is not 2 per cell.
+export function parseFlow(bytes, width, height) {
+  if (bytes.length !== 2 * width * height) return null;
+  return new Int8Array(bytes.buffer, bytes.byteOffset, bytes.length);
+}
+
+const cellKey = (layer, x, y) => (layer * 65536 + y) * 65536 + x;
+
+// The shapes, the state and the colonies' currents the stream has brought, with the values
+// that move eased from the last state to the new one.
+export class Corals {
+  constructor() {
+    this.reset();
+  }
+
+  // Drops everything (the step went back, another tank).
+  reset() {
+    this.shapes = null;
+    this.state = null;
+    this.flow = null;
+    this.colonyIds = [];
+    this._flowFrom = new Float32Array(0);
+    this._flowTo = new Float32Array(0);
+    this._flowAt = 0;
+    this._flowOut = new Float32Array(0);
+    this._alloc(0);
+    this._lastAt = null;
+  }
+
+  _alloc(n) {
+    this.n = n;
+    this._extFrom = new Float32Array(n);
+    this._extTo = new Float32Array(n);
+    this._pulseFrom = new Float32Array(n);
+    this._pulseTo = new Float32Array(n);
+    this._since = new Float64Array(n);
+    this._has = new Uint8Array(n);
+    this._beat = new Float64Array(n);
+    this._out = {
+      n,
+      ext: new Float32Array(n),
+      pulse: new Float32Array(n),
+      beatMs: new Float64Array(n),
+      has: this._has,
+      sym: new Uint8Array(n),
+      host: new Uint8Array(n),
+      light: new Uint8Array(16 * n),
+      colonyFlow: this._flowOut,
+    };
+  }
+
+  // New shapes. A patch the new shapes still hold (same layer, x, y) keeps its eased values
+  // and beat; the others have none until a state comes, and then start at its values. The
+  // state held is of the old shapes and goes; a tank without patches needs none.
+  setShapes(shapes, nowMs) {
+    const keep = new Map();
+    if (this.shapes) {
+      const now = this.at(nowMs);
+      const c = this.shapes.cells;
+      for (let p = 0; p < this.n; p++) {
+        if (!this._has[p]) continue;
+        const i = this.shapes.patchCells[p];
+        keep.set(cellKey(c.layer[i], c.x[i], c.y[i]), [now.ext[p], now.pulse[p], this._beat[p]]);
+      }
+    }
+    this._alloc(shapes.nPatches);
+    this.shapes = shapes;
+    this.state = null;
+    const c = shapes.cells;
+    for (let p = 0; p < this.n; p++) {
+      const i = shapes.patchCells[p];
+      const old = keep.get(cellKey(c.layer[i], c.x[i], c.y[i]));
+      if (!old) continue;
+      this._extFrom[p] = this._extTo[p] = old[0];
+      this._pulseFrom[p] = this._pulseTo[p] = old[1];
+      this._beat[p] = old[2];
+      this._since[p] = nowMs;
+      this._has[p] = 1;
+    }
+  }
+
+  // A state for the shapes held (from parseState); one that does not fit them is ignored.
+  setState(state, nowMs) {
+    if (!this.shapes || !state || state.n !== this.n) return;
+    const now = this.at(nowMs);
+    for (let p = 0; p < this.n; p++) {
+      const e = state.ext[p] / 255;
+      const q = state.pulse[p] / 255;
+      if (this._has[p]) {
+        this._extFrom[p] = now.ext[p];
+        this._pulseFrom[p] = now.pulse[p];
+      } else {
+        this._extFrom[p] = e;
+        this._pulseFrom[p] = q;
+      }
+      this._extTo[p] = e;
+      this._pulseTo[p] = q;
+      this._since[p] = nowMs;
+      this._has[p] = 1;
+    }
+    this.state = state;
+    this._out.sym = state.sym;
+    this._out.host = state.host;
+    this._out.light = state.light;
+  }
+
+  // The flow picture (from parseFlow, or null): held as given, not eased.
+  setFlow(flow) {
+    this.flow = flow;
+  }
+
+  // The frame's colony rows. A colony's current is eased from what it was (by id) to the
+  // row's `flow`; one not seen before starts at its row's value.
+  setColonies(rows, nowMs = 0) {
+    const old = new Map();
+    if (this.colonyIds.length > 0) {
+      const cur = this._flowAtNow(nowMs);
+      this.colonyIds.forEach((id, i) => old.set(id, [cur[2 * i], cur[2 * i + 1]]));
+    }
+    const n = rows.length;
+    this.colonyIds = rows.map((r) => r.id);
+    this._flowFrom = new Float32Array(2 * n);
+    this._flowTo = new Float32Array(2 * n);
+    rows.forEach((r, i) => {
+      this._flowTo[2 * i] = r.flow[0];
+      this._flowTo[2 * i + 1] = r.flow[1];
+      const o = old.get(r.id) || r.flow;
+      this._flowFrom[2 * i] = o[0];
+      this._flowFrom[2 * i + 1] = o[1];
+    });
+    this._flowAt = nowMs;
+    this._flowOut = new Float32Array(2 * n);
+    this._out.colonyFlow = this._flowOut;
+  }
+
+  _flowAtNow(nowMs) {
+    const out = this._flowOut;
+    for (let i = 0; i < out.length; i++) out[i] = ease(this._flowFrom[i], this._flowTo[i], nowMs - this._flowAt, EASE_MS);
+    return out;
+  }
+
+  // The values at `nowMs` (ms on any steady clock, the one given to the setters): per patch,
+  // in the shapes' order, `ext` and `pulse` (Float32Array, 0 to 1, eased), `beatMs` (the
+  // beat time to give `beatFrame` with pulse 1: the integral of the eased pulse over time),
+  // `has` (1 once the patch has a state; before that its values are 0 and nothing of it
+  // is to be drawn as known), the last state's `sym`, `host` (bytes) and `light` (16 per
+  // patch); per colony, in the order of the rows, `colonyFlow` = [vx, vy, ...] in m/s,
+  // eased. The arrays are reused by the next call.
+  at(nowMs) {
+    const o = this._out;
+    const dt = this._lastAt === null ? 0 : Math.max(0, nowMs - this._lastAt);
+    this._lastAt = nowMs;
+    for (let p = 0; p < this.n; p++) {
+      if (!this._has[p]) continue;
+      const t = nowMs - this._since[p];
+      const before = o.pulse[p];
+      o.ext[p] = ease(this._extFrom[p], this._extTo[p], t, EASE_MS);
+      o.pulse[p] = ease(this._pulseFrom[p], this._pulseTo[p], t, EASE_MS);
+      this._beat[p] += (dt * (before + o.pulse[p])) / 2;
+      o.beatMs[p] = this._beat[p];
+    }
+    this._flowAtNow(nowMs);
+    return o;
+  }
+}

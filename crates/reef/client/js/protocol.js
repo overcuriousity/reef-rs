@@ -1,6 +1,8 @@
 // Reading the stream (pure: no DOM, no network). The wire format is described in the module
 // docs of crates/reef/src/serve/wire.rs; this page reads protocol 4 only.
 
+import { parseShapes, parseState, parseFlow } from "./corals.js";
+
 export const PROTOCOL = 4;
 
 // Hello named a protocol this page does not read. `got` is the number the server sent.
@@ -29,7 +31,7 @@ export function parsePictureHeader(buf) {
 }
 
 // The latest state the stream has sent: hello, the newest frame, and the newest kinds, films
-// and light pictures (inflated). Pictures are kept whatever step their header holds: the wire
+// and light pictures (inflated), and the parsed coral pictures. Pictures are kept whatever step their header holds: the wire
 // says the newest picture is the one to show.
 export class Tank {
   constructor() {
@@ -41,6 +43,13 @@ export class Tank {
     this.frontKinds = null;
     this.films = null;
     this.light = null;
+    // the coral pictures, parsed (see corals.js): the shapes, the state that fits them (null
+    // until one comes; a tank without patches needs none) and the flow
+    this.shapes = null;
+    this.coralState = null;
+    this.flow = null;
+    // true for the first frame after one of a larger step (a rollback)
+    this.wentBack = false;
     // per cell of the rock layer, row-major: the cell's slot in the films picture, -1 for
     // water; worked out from each kinds picture
     this.slotOfCell = new Int32Array(0);
@@ -78,10 +87,15 @@ export class Tank {
         this.slots = 0;
         this.films = null;
         this.light = null;
+        this.shapes = null;
+        this.coralState = null;
+        this.flow = null;
+        this.wentBack = false;
       }
       return "hello";
     }
     if (m.t === "frame") {
+      this.wentBack = this.frame !== null && m.step < this.frame.step;
       this.frame = m;
       return "frame";
     }
@@ -119,6 +133,32 @@ export class Tank {
     if (tag === LIGHT) {
       if (bytes.length !== cells * bands) return false;
       this.light = bytes;
+      return true;
+    }
+    if (tag === SHAPES) {
+      let shapes;
+      try {
+        shapes = parseShapes(bytes);
+      } catch (err) {
+        if (err instanceof RangeError) return false;
+        throw err;
+      }
+      this.shapes = shapes;
+      // the state of the shapes before is not of these; the server sends theirs after them
+      this.coralState = null;
+      return true;
+    }
+    if (tag === CORAL_STATE) {
+      if (this.shapes === null) return false;
+      const state = parseState(bytes, this.shapes);
+      if (state === null) return false;
+      this.coralState = state;
+      return true;
+    }
+    if (tag === FLOW) {
+      const flow = parseFlow(bytes, this.hello.width, this.hello.height);
+      if (flow === null) return false;
+      this.flow = flow;
       return true;
     }
     return false;
