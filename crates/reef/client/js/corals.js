@@ -115,6 +115,8 @@ export class Corals {
 
   // Drops everything (the step went back, another tank).
   reset() {
+    // counts the resets: what the scene keeps of the tank's past (its motes) goes with them
+    this.epoch = (this.epoch || 0) + 1;
     this.shapes = null;
     this.state = null;
     this.flow = null;

@@ -1221,3 +1221,21 @@ stalks lean and flutter with the colony's current. Three more constants in `pale
   beat time and the polyp's phase, or from the bud strip at `polypFrame` of the top row's mean `ext` below
   `BUD_BELOW`; coloured by the top row's mean `sym` and light.
 - Skeleton, tissue, tips and dead cells never move. No current: upright, no flutter; no pulse: no beat.
+
+Stage 2 Plan C1, Task 11, 2026-12-06: motes, small things drifting in the water. Three more constants in
+`palette.js`, display only.
+
+| Name | Value | Unit | What it does | Source |
+|---|---|---|---|---|
+| `MOTES_PER_MOL_C_M3` | 4000 | motes per mol C/m3 | motes of each kind per mol C per m3 of open water: `floor(reading × this)`, snow from `pom_c`, cells from `drift_c`; no floor above zero, so clear water has none (0.01 mol C/m3 shows 40 flakes in the whole tank) | display choice |
+| `MOTES_MOST` | 400 | motes | the most motes of each kind | display choice |
+| `MOTE_PX_PER_M` | 1 / 0.0015 | art px per m | how far a mote moves per metre the water moves (one art pixel is 1.5 mm) | display choice |
+
+- A mote has a place in art pixels and one of the four sprites of its kind (`mote_snow1..4`, `mote_cell1..4`,
+  1 to 3 px). It moves only with the flow picture's vector of its cell times `MOTE_PX_PER_M` and the real time
+  since the last draw (at most 1 s, so a hidden tab does not make it jump): no motion of its own, none in still
+  water. A mote that leaves the water or the tank is put at a random open water cell (a generator with a fixed
+  seed). When the count falls the newest motes go; when it rises new ones appear at random open water cells.
+  A frame without the readings, or a tank without open water, has none. A step back or another tank drops them.
+- Drawn after the rock layer's corals and before the front layer, each sprite pixel lit by the light picture's
+  bytes of the mote's cell as a reflectance (black in the dark). The front layer has no motes.

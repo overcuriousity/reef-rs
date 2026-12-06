@@ -188,3 +188,18 @@ export const SYMBIONT_COVER = 0.6;
 export const BUD_BELOW = 0.3;
 export const STALK_LEAN_SLIGHT = 0.1;
 export const STALK_LEAN_STRONG = 0.25;
+
+// Motes: the small things drifting in the water (motes.js). Display choices, not simulation
+// values.
+// - MOTES_PER_MOL_C_M3: motes per mol C per m3 of open water, for flakes (the `pom_c`
+//   reading) and for drifting cells (`drift_c`) alike: floor(reading x this), no floor above
+//   zero, so clear water has none (0.01 mol C/m3 of particles shows 40 flakes in the whole
+//   tank).
+// - MOTES_MOST: the most motes of each kind, however much the water holds.
+// - MOTE_PX_PER_M: art pixels a mote moves per metre the water moves (one art pixel is
+//   1.5 mm); a mote is carried by the flow picture's vector of its cell and has no motion of
+//   its own.
+// Source: display choice, set by eye for a tank that reads clear to cloudy.
+export const MOTES_PER_MOL_C_M3 = 4000;
+export const MOTES_MOST = 400;
+export const MOTE_PX_PER_M = 1 / 0.0015;

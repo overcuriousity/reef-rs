@@ -27,9 +27,9 @@
 //
 // The canvas is painted only when something on it changed (the drift counts), from
 // requestAnimationFrame, which a hidden tab does not get. While the tank holds a living
-// colony (Corals: `moving`) the coral scene draws its picture anew on every animation frame,
-// since its polyps and stalks move on the browser's clock; otherwise only when the pictures
-// changed.
+// colony (Corals: `moving`) or motes in the water (CoralScene: `moving`) the coral scene
+// draws its picture anew on every animation frame, since its polyps, stalks and motes move
+// on the browser's clock; otherwise only when the pictures changed.
 
 import { fit, Pan } from "./fit.js";
 import { CABINET_FRONT } from "./palette.js";
@@ -136,7 +136,7 @@ export class View {
   // corals move; `ms` is the animation frame's time (the clock of performance.now).
   putPicture(ms) {
     if (!this.image) return;
-    const moving = this.coralScene !== null && this.corals.moving;
+    const moving = this.coralScene !== null && (this.corals.moving || this.coralScene.moving);
     if (!this.pictureChanged && !moving) return;
     if (this.coralScene) this.coralScene.draw(this.tank, this.corals, ms);
     this.pictureCtx.putImageData(this.image, 0, 0);
