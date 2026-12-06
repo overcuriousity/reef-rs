@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { strainColour, regionFor, paintRegion, strainsInView, LENS_CELLS, EMPTY_GREY } from "../client/js/lens.js";
+import { strainColour, regionFor, paintRegion, strainsInView, lensCellPx, LENS_CELLS, LENS_MAGNIFIED, EMPTY_GREY } from "../client/js/lens.js";
 
 test("a_strain_keeps_its_colour", () => {
   assert.deepEqual(strainColour(7), strainColour(7));
@@ -49,4 +49,10 @@ test("the_densest_strain_colours_the_cell", () => {
   assert.ok(dim.some((v) => v > EMPTY_GREY[0]), "still told from empty rock");
   // the strains in view, by their carbon there
   assert.deepEqual(strainsInView({ cells: [[[7, 1e-4], [3, 1e-6]], null, [[3, 1e-3]]] }).map((s) => s.id), [3, 7]);
+});
+
+test("the_glass_keeps_its_size_when_zoomed", () => {
+  // 4 art pixels a cell, 2 device pixels an art pixel at the fitted size
+  assert.equal(lensCellPx(4, { base: 2, zoom: 1, scale: 2 }), 4 * 2 * LENS_MAGNIFIED);
+  assert.equal(lensCellPx(4, { base: 2, zoom: 6, scale: 12 }), 4 * 2 * LENS_MAGNIFIED);
 });

@@ -18,6 +18,13 @@ const AGAIN_MS = 1000;
 // the tank's height in cells (the wire's fixed height)
 const TANK_H_CELLS = 90;
 
+// Device pixels per cell in the glass, for cells of `cellPx` art pixels and the view's
+// `layout` (fit.js): LENS_MAGNIFIED times a cell at the fitted size (`base`), so the glass
+// keeps its size when the tank is zoomed.
+export function lensCellPx(cellPx, layout) {
+  return cellPx * layout.base * LENS_MAGNIFIED;
+}
+
 // A sand cell or rock surface where nothing lives. A display choice.
 export const EMPTY_GREY = [38, 38, 38];
 
@@ -219,10 +226,10 @@ export class Lens {
     this.schedule(answer && !stayed ? REST_MS : wait);
   }
 
-  // The glass beside the pointer, each cell LENS_MAGNIFIED times as large as on the tank, in
-  // whole device pixels.
+  // The glass beside the pointer, each cell LENS_MAGNIFIED times as large as on the tank at
+  // the fitted size, in whole device pixels.
   place() {
-    const perCell = this.view.scene.cellPx * this.view.layout.scale * LENS_MAGNIFIED;
+    const perCell = lensCellPx(this.view.scene.cellPx, this.view.layout);
     const size = LENS_CELLS * perCell;
     const css = size / this.view.dpr;
     if (this.glass.width !== size) {

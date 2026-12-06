@@ -4,7 +4,7 @@ body {
   margin: 0;
   height: 100%;
   overflow: hidden;
-  background: #000;
+  background: #05090a;
 }
 
 /* view.js sizes it to the window in whole device pixels */
@@ -549,6 +549,14 @@ button:disabled {
 #controls form .title {
   flex: 1 0 100%;
   color: #b8b8b8;
+}
+
+/* a lamp channel's colour at full level, in front of its name (controls.js) */
+#controls .swatch.channel {
+  display: inline-block;
+  margin-right: 6px;
+  border-radius: 0;
+  outline: 1px solid #3b4548;
 }
 
 #controls input[type="number"] {

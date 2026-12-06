@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { commandFor, explain } from "../client/js/controls.js";
+import { commandFor, explain, channelSwatches } from "../client/js/controls.js";
 
 test("feeding_builds_the_feed_command", () => {
   assert.deepEqual(commandFor("Feed", { grams: "1.5" }), { Feed: { grams: 1.5 } });
@@ -46,4 +46,13 @@ test("a_refusal_is_explained", () => {
   assert.equal(explain(503, ""), "the tank is busy; try again");
   assert.equal(explain(0, "network down"), "the server did not answer (network down)");
   assert.equal(explain(500, "oops"), "the server answered 500: oops");
+});
+
+test("each_channel_row_shows_its_colour", () => {
+  // R, G, B per channel at full level, as the lamp's colours come
+  const colours = new Uint8ClampedArray([10, 40, 200, 120, 130, 110, 255, 0, 0]);
+  assert.deepEqual(channelSwatches(colours, 3), ["rgb(10, 40, 200)", "rgb(120, 130, 110)", "rgb(255, 0, 0)"]);
+  // not yet known, or not one colour per row: no colour
+  assert.deepEqual(channelSwatches(null, 2), ["", ""]);
+  assert.deepEqual(channelSwatches(colours, 2), ["", ""]);
 });

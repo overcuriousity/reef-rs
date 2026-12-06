@@ -220,11 +220,14 @@ async function askForLamp() {
   lampTimer = setTimeout(askForLamp, waitS * 1000 + 50);
 }
 
-// The lamp's segments at the levels of the newest frame.
+// The lamp's glow at the levels of the newest frame, from the channels' colours at full level,
+// which the Controls panel shows beside each channel too.
 function showLamp() {
   if (!shown || !shown.lampChannels || !tank.frame) return;
   const full = shown.hello.band_full_umol;
-  view.setLamp(lampColours(shown.scene.converter, shown.lampChannels, tank.frame.lamp, full));
+  const colours = lampColours(shown.scene.converter, shown.lampChannels, shown.lampChannels.map(() => 1), full);
+  view.setLamp(colours, tank.frame.lamp);
+  controls.setChannelColours(colours);
 }
 
 // A sprite file decoded by the browser: drawn to a canvas and read back.

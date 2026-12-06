@@ -1,5 +1,5 @@
-// The canvas: the whole window in device pixels, and on it, in this order, the room (black),
-// the lamp above the tank, the tank, the cabinet below.
+// The canvas: the whole window in device pixels, and on it, in this order, the room, the lamp
+// above the tank, the glass rim and the cabinet below (surround.js), then the tank.
 //
 // The canvas's backing store is the window in DEVICE pixels (CSS pixels times the device pixel
 // ratio, whole or not), so one art pixel is drawn as `scale` × `scale` device pixels with
@@ -17,17 +17,15 @@
 //   The picture's frame is the tank's front glass (projection.js): `artAt` gives places in
 //   the picture, and whoever needs a cell turns them into one with `unproject` at the depth
 //   of the layer meant.
-// - The lamp: a bar the length of the tank lying directly on it, at most LAMP_BAR_ART_PX art
-//   pixels high (fit: `lampH`; the rest of the height above the tank is room), one
-//   segment per lamp channel in the order of hello's `lamp_channels`, each in the colour
-//   `setLamp` was given (scene.js: lampColours, from the simulation's lamp levels). It moves
-//   with the tank. Without colours (the lamp's channels not yet known) nothing is drawn.
-// - The cabinet: the height below the tank (fit: `below`), a flat front in CABINET_FRONT
-//   (palette.js), the only colour on the page that is not computed from the simulation.
+// - The surroundings (surround.js: drawSurround): the lamp's fixture hanging above the tank
+//   where there is room for it (fit: `lampH`), its glow in the mix of the channels' colours
+//   at the simulation's lamp levels (`setLamp`; dark while the lamp's channels are not yet
+//   known), the glass rim, and the cabinet in the height below the tank (fit: `below`). They
+//   move with the tank.
 //
 // The layout as drawn is written to the canvas's `data-` attributes (`scale`, `zoom`, `pan`,
-// `panY`, `viewW`, `viewH`, `tankLeft`, `tankTop`, `above`, `below`, `lampH`, `lamp`: the
-// number of segments drawn; `paintMs`: how long the last redraw took):
+// `panY`, `viewW`, `viewH`, `tankLeft`, `tankTop`, `above`, `below`, `lampH`, `lamp`: 1 when
+// the fixture was drawn, else 0; `paintMs`: how long the last redraw took):
 // the browser test reads them.
 //
 // The canvas is painted only when something on it changed (the drift counts), from
@@ -37,7 +35,7 @@
 // on the browser's clock; otherwise only when the pictures changed.
 
 import { fit, Pan, wheelSteps, wholeZoom } from "./fit.js";
-import { CABINET_FRONT } from "./palette.js";
+import { drawSurround } from "./surround.js";
 
 // The longest time one animation frame may stand for, seconds: a tab that was hidden does
 // not jump along the tank when it is shown again.
@@ -58,7 +56,8 @@ export class View {
     this.corals = null;
     // the pictures changed since they were last put on the off-screen canvas
     this.pictureChanged = false;
-    // R, G, B per lamp channel, or null
+    // the lamp channels' colours at full level and their levels (surround.js: `{ colours,
+    // levels }`), or null
     this.lamp = null;
     this.layout = null;
     this.dpr = 1;
@@ -117,11 +116,13 @@ export class View {
     query.addEventListener("change", changed, { once: true });
   }
 
-  // The colour of each lamp channel (R, G, B per channel, as scene.js's lampColours gives
-  // them), or null for no lamp.
-  setLamp(colours) {
-    if (same(colours, this.lamp)) return;
-    this.lamp = colours;
+  // The colour of each lamp channel at its full level (R, G, B per channel, as scene.js's
+  // lampColours gives them for levels of 1) and the channels' `levels` now (0 to 1, a frame's
+  // `lamp`); null colours for a lamp not yet known.
+  setLamp(colours, levels) {
+    const was = this.lamp;
+    if (was ? same(colours, was.colours) && same(levels, was.levels) : !colours) return;
+    this.lamp = colours ? { colours, levels } : null;
     this.dirty = true;
   }
 
@@ -256,42 +257,24 @@ export class View {
 
   paint() {
     const { scale, zoom, tankTop, above, below, lampH, viewW, viewH, tankLeft } = this.layout;
+    const { width, height } = this.canvas;
     const ctx = this.ctx;
     const offset = this.pan.offset;
     const offsetY = this.pan.offsetY;
     const began = performance.now();
     const shownW = viewW * scale;
     const tankH = viewH * scale;
-    // the room
-    ctx.fillStyle = "#000";
-    ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
-    // the lamp
-    let segments = 0;
-    if (lampH > 0 && this.lamp) {
-      segments = this.lamp.length / 3;
-      const tankW = this.scene.width;
-      for (let c = 0; c < segments; c++) {
-        // the segment's art pixels along the tank, cut to what is shown
-        const from = Math.max(Math.round((c * tankW) / segments), offset);
-        const to = Math.min(Math.round(((c + 1) * tankW) / segments), offset + viewW);
-        if (to <= from) continue;
-        ctx.fillStyle = rgb(this.lamp, 3 * c);
-        ctx.fillRect(tankLeft + (from - offset) * scale, tankTop - lampH, (to - from) * scale, lampH);
-      }
-    }
+    // the room, the lamp, the rim, the cabinet
+    const tank = { tankW: this.scene.width, tankH: this.scene.height };
+    const lamp = drawSurround(ctx, { ...this.layout, ...tank, width, height, offset, offsetY }, this.lamp) ? 1 : 0;
     // the tank; the context forgets this setting whenever the canvas is resized
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(this.picture, offset, offsetY, viewW, viewH, tankLeft, tankTop, shownW, tankH);
-    // the cabinet
-    if (below > 0) {
-      ctx.fillStyle = rgb(CABINET_FRONT, 0);
-      ctx.fillRect(tankLeft, tankTop + tankH, shownW, below);
-    }
     this.dirty = false;
     this.paintedOffset = offset;
     this.paintedOffsetY = offsetY;
     Object.assign(this.canvas.dataset, {
-      scale, zoom, pan: offset, panY: offsetY, viewW, viewH, tankLeft, tankTop, above, below, lampH, lamp: segments,
+      scale, zoom, pan: offset, panY: offsetY, viewW, viewH, tankLeft, tankTop, above, below, lampH, lamp,
       // how long this redraw took, milliseconds
       paintMs: (performance.now() - began).toFixed(2),
     });
@@ -347,10 +330,6 @@ export class View {
     // the capture can end without either (the browser takes the pointer away)
     c.addEventListener("lostpointercapture", end);
   }
-}
-
-function rgb(bytes, at) {
-  return `rgb(${bytes[at]}, ${bytes[at + 1]}, ${bytes[at + 2]})`;
 }
 
 function same(a, b) {
