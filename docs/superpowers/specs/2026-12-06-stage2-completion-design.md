@@ -48,8 +48,8 @@ in this round and wants everything finished together.
 - A real fluid computation; stalk cells that move in the simulation (owner chose against both).
 - A view into the sand (owner: "i dont need the ant-farm effect"). Sand-dwelling animals
   come in a later stage; nothing is prepared for them beyond the one sand bed.
-- Moving dissolved matter along the current: the open water stays one mixed pool
-  **(author's call)**.
+- Moving all dissolved matter along the current cell by cell. The open water stays one mixed
+  pool (owner: "everything stays like it is"), with the corals' plumes of 4.5 laid over it.
 - Changing the six menu buttons (owner: "the buttons were okay as they are").
 
 **Anti-goals** (it has failed if any of these is true, even if everything works)
@@ -143,8 +143,8 @@ Decided by the owner on 2026-12-06 (spec 6.3); its open points were settled in t
     same places.
   - Particles land by the speed at the landing place, as today.
   - A drifting xenia piece (4.2) and the view's motes (5.5) follow the vectors.
-- **The open water stays one mixed pool (author's call).** Nothing dissolved is moved along
-  the field.
+- **The open water stays one mixed pool (owner).** What corals give off and take up is laid
+  over it as plumes (4.5).
 - **Re-fit.** The field changes what every surface meets, so the run-in gate and the dose
   test are run once after it (the spec's re-fit rule: if they fail, the two nitrifier rates
   are calibrated, at most three runs, with a changelog entry).
@@ -226,11 +226,44 @@ Decided by the owner; noted in the spec's section 6.5 on 2026-12-06.
 - The films' nitrate cycling (a third of the tank's nitrate a day, nitrite 0.5 to 0.7
   µmol/L) stays, and the stage 2 report names it as an assumption without a source.
 
-### 4.5 Save format and migration
+### 4.5 Plumes from corals
+
+**(owner, 2026-12-06: "coral would indeed be a plume which affects other organisms. This is
+needed, but computing it once a day when corals exist would be enough.")**
+
+- **What it is.** Water that has passed a coral differs from the tank's mixed water: it holds
+  more of what the coral gives off and less of what it takes up. Organisms downstream meet
+  that water. The pool and its books stay as they are; the plume is a difference laid over
+  the pool's value at each place.
+- **When.** At the end of every tank day in which living corals exist, once. The result
+  holds for the next day. Without corals nothing is computed and nothing changes.
+- **How it is worked out (author's call; the method is the builder's).** From the aquarium's
+  fixed current and a set small spreading, the footprint of each colony is found: how much
+  of what it releases passes each other place, compared with the same amount mixed evenly
+  into the tank. Following seeded tracer points from each colony through the field, as the
+  view's motes go, is one way. Each colony's footprint is weighted by what that colony gave
+  off and took up on average over the day just ended, per substance, and the footprints are
+  added up to one difference per substance and place.
+- **Which substances (author's call).** Everything dissolved that a coral exchanges with the
+  water: oxygen, inorganic carbon and alkalinity (so pH), calcium, ammonia, nitrate,
+  phosphate, and the dissolved organic matter (mucus; and xenia's uptake of it).
+- **Who meets it (author's call).** Other corals' patches and the films on rock and sand
+  surfaces, at their place: each sees the pool's value plus the difference there, never
+  below zero. A colony does not meet its own plume (its boundary layer already stands for
+  its own nearness). Later animals are to use the same field.
+- **Books.** Everything taken up or given off is still booked against the pool, so the
+  inventory closes as before.
+- **Time (author's call).** At most 1 s for the reference tank with 50 colonies and at most
+  50 ms for the hatchery's side world, in release on the desktop. The same result on every
+  run and thread count.
+- **The picture** shows nothing of it.
+- The run-in gate is not touched by it (no corals). The hatch and the long check run with it.
+
+### 4.6 Save format and migration
 
 Format 8. `reef migrate` takes a format 7 tank to it: each xenia stalk becomes a straight
 upright path with the same cells; the saved flat speeds are dropped and the field is computed;
-the feeding share as in 4.4. The migrated reference tank passes the "migration settled" gate.
+the feeding share as in 4.4; the plume differences start at zero. The migrated reference tank passes the "migration settled" gate.
 
 ## 5. The picture
 
@@ -412,7 +445,7 @@ colony view in the inspector stays.
 
 1. Parameters and small server changes (4.4, 6.4).
 2. The current (4.1).
-3. Xenia (4.2) and the shop frags (4.3); format 8 and migration (4.5).
+3. Xenia (4.2), the shop frags (4.3) and the plumes (4.5); format 8 and migration (4.6).
 4. The wire, version 6.
 5. The picture (section 5).
 6. Placing, removing, cutting, panels (section 6).
