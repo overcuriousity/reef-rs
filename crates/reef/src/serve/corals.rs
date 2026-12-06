@@ -145,7 +145,9 @@ pub fn shapes(world: &World) -> Vec<u8> {
     stalks.truncate(MOST_SENT);
     out.extend_from_slice(&u16_of(stalks.len()));
     for (i, s, polyps) in stalks {
-        for v in [i as u16, s.x, s.base_y, s.height] {
+        // until protocol 6 sends the path: the stalk as the upright column it starts as
+        let (foot, w) = (s.foot(), 3u16);
+        for v in [i as u16, foot.0.saturating_sub(w / 2), foot.1, s.height() as u16] {
             out.extend_from_slice(&v.to_le_bytes());
         }
         out.push(polyps);

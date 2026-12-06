@@ -1364,3 +1364,9 @@ place, seed against stock against fixed behaviours, with and without touches.
 - **The films' nitrate cycling stays** (the owner, 2026-12-06): a third of the tank's nitrate a day,
   with nitrite at 0.5 to 0.7 µmol/L as its by-product. No source for the films' turnover was found;
   the stage 2 report names it as an assumption.
+- **Xenia's stalks are paths** (the owner, 2026-12-06: any rock surface; the grown shape is real). Two
+  new numbers of the species, both assumptions: `soft.straight_steps` 3 (a stalk grows straight out
+  of the surface it stands on for about a centimetre before it turns) and `soft.steer_deg_per_step`
+  10 (it then turns towards the brighter side by up to 10° a step, as Pocillopora's tips do by
+  `phototropism_deg`). A stalk holds on rock only; in the front layer also in front of rock. New
+  stalks start at the nearest free foot along the rock surface within `spread_cells`.

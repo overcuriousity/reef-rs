@@ -1433,7 +1433,7 @@ impl World {
             let occ = &mut occ[layer as usize];
             let mut new_stalk = None;
             let cells = if sp.soft.is_some() {
-                match reshape(c, occ, grid, behind, &self.cfg, sp, seed, step, room) {
+                match reshape(c, occ, grid, behind, &self.cfg, light, sp, seed, step, room) {
                     Reshaped::Same => Vec::new(),
                     Reshaped::Grew(cells, stalk) => {
                         self.events.push(Event::CoralGrew { id, step, cells: cells.len() as u32 });
@@ -3438,7 +3438,7 @@ mod tests {
         let id = w.corals.colonies[1].id;
         assert!(w.events.contains(&Event::CoralGrew { id, step: w.step, cells: 3 }), "{:?}", w.events);
         assert_eq!(cells(&w, 1).len(), before.len() + 3);
-        assert_eq!(w.corals.colonies[1].stalks[0].height, 5);
+        assert_eq!(w.corals.colonies[1].stalks[0].height(), 5);
         w.check_shape().unwrap();
         for _ in 0..13 {
             w.step();

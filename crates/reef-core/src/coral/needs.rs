@@ -92,7 +92,7 @@ fn piece(sp: &SpeciesDef) -> (Colony, Vec<(f64, f64)>) {
     let mut areas = Vec::new();
     match &sp.soft {
         Some(so) => {
-            let stalk = Stalk { x: 0, base_y: 3, height: 4 };
+            let stalk = Stalk::upright(0, 3, 4, 3);
             let width = so.stalk_width_cells.round().max(1.0);
             let crown = soft::polyps(&stalk, so) as f64 * so.polyp_area_m2 / width;
             for y in 0..4 {

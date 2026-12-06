@@ -227,8 +227,9 @@ fn place_frag(w: &mut World, species: usize, form: usize, still: bool) {
             }
             let c = probe.corals.colonies.last().unwrap();
             let s = &c.stalks[0];
-            let top = s.base_y + 1 - s.height;
-            c.cells.iter().any(|cell| cell.x == s.x && cell.y == top && cell.pulse > 0.0)
+            // (the left cell of the stalk's far end)
+            let end = s.far_end();
+            c.cells.iter().any(|cell| cell.x == end.0 - 1 && cell.y == end.1 && cell.pulse > 0.0)
         };
         sites = sites.into_iter().filter(pulses).take(1).collect();
     }
@@ -254,7 +255,7 @@ fn colonies_json(w: &World) -> String {
                 .map(|cell| format!("[{},{}]", cell.x, cell.y))
                 .collect();
             let stalks: Vec<String> =
-                c.stalks.iter().map(|s| format!("[{},{},{},{width}]", s.x, s.base_y, s.height)).collect();
+                c.stalks.iter().map(|s| format!("[{},{},{},{width}]", s.foot().0 - 1, s.foot().1, s.height())).collect();
             format!(
                 r#"{{"id":{},"species":"{}","latin":"{}","layer":{},"cells":[{}],"patches":[{}],"stalks":[{}]}}"#,
                 c.id,

@@ -639,13 +639,13 @@ mod tests {
             for c in cs.colonies.iter_mut() {
                 let sp = &cs.species[c.species as usize];
                 let Some(so) = &sp.soft else { continue };
-                let (grid, behind) = match c.layer {
-                    Layer::Rock => (&w.grid, None),
-                    Layer::Front => (&w.front, Some(&w.grid)),
+                let (grid, behind, light) = match c.layer {
+                    Layer::Rock => (&w.grid, None, &w.light),
+                    Layer::Front => (&w.front, Some(&w.grid), &w.light_front),
                 };
                 c.cells[0].host_c += 1e3;
                 let occ = &mut cs.occ[c.layer as usize];
-                let _ = reef_core::coral::soft::reshape(c, occ, grid, behind, &w.cfg, sp, 1, round, 3);
+                let _ = reef_core::coral::soft::reshape(c, occ, grid, behind, &w.cfg, light, sp, 1, round, 3);
                 let full = reef_core::coral::soft::cell_c(c.depth_m, so);
                 c.cells.iter_mut().for_each(|cell| cell.host_c = full);
             }

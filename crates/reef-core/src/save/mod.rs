@@ -447,6 +447,19 @@ mod tests {
         assert!(w.current.v.iter().any(|v| *v != [0.0; 3]));
         assert_eq!(w.corals.colonies.len(), 3);
         w.corals.check([&w.grid, &w.front]).unwrap();
+        // a xenia's stalks are paths now, and hold exactly the cells the colony held
+        let mut soft = 0;
+        for c in &w.corals.colonies {
+            let Some(so) = &w.corals.species[c.species as usize].soft else { continue };
+            soft += 1;
+            let held: std::collections::BTreeSet<(usize, usize)> =
+                c.stalks.iter().flat_map(|k| crate::coral::soft::stalk_cells(k, so)).collect();
+            let cells: std::collections::BTreeSet<(usize, usize)> =
+                c.cells.iter().map(|k| (k.x as usize, k.y as usize)).collect();
+            assert_eq!(held, cells, "colony {}", c.id);
+            assert!(c.stalks.iter().all(|k| k.angle == 0.0 && k.steps.iter().all(|st| st.upright)));
+        }
+        assert_eq!(soft, 2);
         let start = w.inventory();
         for _ in 0..5 {
             w.step();

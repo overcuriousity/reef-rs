@@ -2,15 +2,18 @@
 //!
 //! Format 7 is the tank before the completion of stage 2: a flat current kept as a speed per
 //! cell of the slice, recomputed at the end of a day in which a coral's shape changed. Format
-//! 8 holds the current in three dimensions, computed once (`crate::current`). The field
+//! 8 holds the current in three dimensions, computed once (`crate::current`), and a soft
+//! coral's stalk as a path of steps where format 7 had an upright column. The field
 //! order here is the order of the file: do not change it. Types that are stored today as they
 //! were then are reused; a type that changes its stored form gets its format 7 copy here.
 
 use serde::{Deserialize, Serialize};
 
 use crate::config::WorldConfig;
-use crate::coral::species::SpeciesDef;
-use crate::coral::{Colony, DayTotals, Occupancy};
+use crate::config::Layer;
+use crate::coral::species::{Body, BodyPlan, ColourForm, Stony, built_in};
+use crate::coral::{CoralCell, DayTotals, Occupancy, Tip};
+use crate::net::Net;
 use crate::current::compute_current;
 use crate::dynamics::Event;
 use crate::equipment::Equipment;
@@ -22,7 +25,186 @@ use crate::params::Params;
 use crate::strain::Registry;
 
 /// What the upgrade says it changed, for `reef migrate`.
-pub const NOTE: &str = "format 7 upgraded to 8: the current computed in three dimensions, once";
+pub const NOTE: &str = "format 7 upgraded to 8: the current computed in three dimensions, once; xenia's stalks as paths";
+
+/// What a soft species saved before format 8 gets for the values format 8 added, unless the
+/// program knows a species of its name: the values frozen for the built-in xenia (changelog,
+/// 2026-12-06, the completion of stage 2).
+pub const STRAIGHT_STEPS: f64 = 3.0;
+pub const STEER_DEG_PER_STEP: f64 = 10.0;
+
+/// A soft coral's stalk as format 7 held it: its left fine cell, the fine row it stands on,
+/// and its height in rows; always an upright column.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Stalk {
+    pub x: u16,
+    pub base_y: u16,
+    pub height: u16,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Colony {
+    pub id: u32,
+    pub species: u16,
+    pub form: u8,
+    pub parent: Option<u32>,
+    pub born_step: u64,
+    pub layer: Layer,
+    pub net: Net,
+    pub cells: Vec<CoralCell>,
+    pub tips: Vec<Tip>,
+    pub stalks: Vec<Stalk>,
+    pub depth_m: f64,
+    pub reserve_c: f64,
+    pub skeleton_mol: f64,
+    pub alive: bool,
+}
+
+impl Colony {
+    /// The colony in the current format: every cell as it was, each stalk as the path of the
+    /// same upright column, `width` cells wide.
+    fn upgrade(self, width: usize) -> crate::coral::Colony {
+        crate::coral::Colony {
+            id: self.id,
+            species: self.species,
+            form: self.form,
+            parent: self.parent,
+            born_step: self.born_step,
+            layer: self.layer,
+            net: self.net,
+            cells: self.cells,
+            tips: self.tips,
+            stalks: self
+                .stalks
+                .into_iter()
+                .map(|s| crate::coral::Stalk::upright(s.x, s.base_y, s.height, width))
+                .collect(),
+            depth_m: self.depth_m,
+            reserve_c: self.reserve_c,
+            skeleton_mol: self.skeleton_mol,
+            alive: self.alive,
+        }
+    }
+
+    #[cfg(test)]
+    fn from_current(c: &crate::coral::Colony, width: usize) -> Colony {
+        Colony {
+            id: c.id,
+            species: c.species,
+            form: c.form,
+            parent: c.parent,
+            born_step: c.born_step,
+            layer: c.layer,
+            net: c.net.clone(),
+            cells: c.cells.clone(),
+            tips: c.tips.clone(),
+            stalks: c
+                .stalks
+                .iter()
+                .map(|s| {
+                    assert!(s.steps.iter().all(|step| step.upright && step.x == s.foot().0), "format 7 knows upright stalks only");
+                    Stalk { x: s.foot().0 - (width / 2) as u16, base_y: s.foot().1, height: s.height() as u16 }
+                })
+                .collect(),
+            depth_m: c.depth_m,
+            reserve_c: c.reserve_c,
+            skeleton_mol: c.skeleton_mol,
+            alive: c.alive,
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Soft {
+    pub c_per_m3: f64,
+    pub stalk_width_cells: f64,
+    pub stalk_max_cells: f64,
+    pub polyps_max: f64,
+    pub polyp_area_m2: f64,
+    pub grow_margin: f64,
+    pub shrink_at: f64,
+    pub spread_cells: f64,
+    pub pulse_gain: f64,
+    pub pulse_cost: f64,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct SpeciesDef {
+    pub name: String,
+    pub latin: String,
+    pub origin: String,
+    pub plan: BodyPlan,
+    pub forms: Vec<ColourForm>,
+    pub body: Body,
+    pub stony: Option<Stony>,
+    pub soft: Option<Soft>,
+    pub stock: Vec<Net>,
+}
+
+impl SpeciesDef {
+    /// The species as format 8 holds it: every value as the tank held it, and what format 8
+    /// added from the built-in species of the same name, or the frozen values.
+    fn upgrade(self, built_in: &[crate::coral::species::SpeciesDef]) -> crate::coral::species::SpeciesDef {
+        let known = built_in.iter().find(|b| b.name == self.name).and_then(|b| b.soft.as_ref());
+        crate::coral::species::SpeciesDef {
+            name: self.name,
+            latin: self.latin,
+            origin: self.origin,
+            plan: self.plan,
+            forms: self.forms,
+            body: self.body,
+            stony: self.stony,
+            soft: self.soft.map(|s| crate::coral::species::Soft {
+                c_per_m3: s.c_per_m3,
+                stalk_width_cells: s.stalk_width_cells,
+                stalk_max_cells: s.stalk_max_cells,
+                polyps_max: s.polyps_max,
+                polyp_area_m2: s.polyp_area_m2,
+                grow_margin: s.grow_margin,
+                shrink_at: s.shrink_at,
+                spread_cells: s.spread_cells,
+                pulse_gain: s.pulse_gain,
+                pulse_cost: s.pulse_cost,
+                straight_steps: known.map_or(STRAIGHT_STEPS, |k| k.straight_steps),
+                steer_deg_per_step: known.map_or(STEER_DEG_PER_STEP, |k| k.steer_deg_per_step),
+            }),
+            stock: self.stock,
+            // not saved: the program's sheet comes when the tank is read
+            sheet: Default::default(),
+        }
+    }
+
+    #[cfg(test)]
+    fn from_current(d: &crate::coral::species::SpeciesDef) -> SpeciesDef {
+        SpeciesDef {
+            name: d.name.clone(),
+            latin: d.latin.clone(),
+            origin: d.origin.clone(),
+            plan: d.plan,
+            forms: d.forms.clone(),
+            body: d.body.clone(),
+            stony: d.stony.clone(),
+            soft: d.soft.as_ref().map(|s| Soft {
+                c_per_m3: s.c_per_m3,
+                stalk_width_cells: s.stalk_width_cells,
+                stalk_max_cells: s.stalk_max_cells,
+                polyps_max: s.polyps_max,
+                polyp_area_m2: s.polyp_area_m2,
+                grow_margin: s.grow_margin,
+                shrink_at: s.shrink_at,
+                spread_cells: s.spread_cells,
+                pulse_gain: s.pulse_gain,
+                pulse_cost: s.pulse_cost,
+            }),
+            stock: d.stock.clone(),
+        }
+    }
+}
+
+/// How wide the stalks of species `i` are, fine cells (3 for a species without stalks).
+fn stalk_width(species: &[SpeciesDef], i: u16) -> usize {
+    species.get(i as usize).and_then(|s| s.soft.as_ref()).map_or(3, |s| s.stalk_width_cells.round() as usize)
+}
 
 /// The flat current of format 7: the speed in m/s of every cell of the slice.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -93,6 +275,8 @@ impl World {
         let current =
             compute_current(&self.grid, &self.front, self.cfg.depth_m, &self.equip.pumps, ph.return_flow, ph.mean_flow);
         let c = self.corals;
+        let known = built_in();
+        let widths: Vec<usize> = c.colonies.iter().map(|k| stalk_width(&c.species, k.species)).collect();
         crate::world::World {
             cfg: self.cfg,
             step: self.step,
@@ -116,8 +300,8 @@ impl World {
             best_slot: self.best_slot,
             events: self.events,
             corals: crate::coral::Corals {
-                species: c.species,
-                colonies: c.colonies,
+                species: c.species.into_iter().map(|s| s.upgrade(&known)).collect(),
+                colonies: c.colonies.into_iter().zip(widths).map(|(k, w)| k.upgrade(w)).collect(),
                 next_id: c.next_id,
                 occ: c.occ,
                 today: c.today,
@@ -152,8 +336,16 @@ impl World {
             best_slot: w.best_slot.clone(),
             events: w.events.clone(),
             corals: Corals {
-                species: w.corals.species.clone(),
-                colonies: w.corals.colonies.clone(),
+                species: w.corals.species.iter().map(SpeciesDef::from_current).collect(),
+                colonies: w
+                    .corals
+                    .colonies
+                    .iter()
+                    .map(|k| {
+                        let width = w.corals.species[k.species as usize].soft.as_ref().map_or(3, |s| s.stalk_width_cells.round() as usize);
+                        Colony::from_current(k, width)
+                    })
+                    .collect(),
                 next_id: w.corals.next_id,
                 flow_stale: false,
                 occ: w.corals.occ.clone(),

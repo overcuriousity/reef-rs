@@ -152,6 +152,11 @@ pub struct Soft {
     pub spread_cells: f64,
     pub pulse_gain: f64,
     pub pulse_cost: f64,
+    /// How many steps a stalk grows straight out of the surface it stands on before it turns
+    /// towards the light.
+    pub straight_steps: f64,
+    /// The most a stalk turns towards the light in one step, degrees.
+    pub steer_deg_per_step: f64,
 }
 
 /// The table `key` of `t` with every `{ value, unit, source }` entry replaced by its value.
@@ -329,6 +334,8 @@ impl SpeciesDef {
                 }
                 number("soft.pulse_gain", s.pulse_gain)?;
                 number("soft.pulse_cost", s.pulse_cost)?;
+                number("soft.straight_steps", s.straight_steps)?;
+                number("soft.steer_deg_per_step", s.steer_deg_per_step)?;
                 share("soft.grow_margin", s.grow_margin)?;
                 share("soft.shrink_at", s.shrink_at)
             }

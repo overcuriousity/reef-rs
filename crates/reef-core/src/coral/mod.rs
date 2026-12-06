@@ -185,12 +185,51 @@ pub struct Tip {
     pub live: bool,
 }
 
-/// A soft coral's stalk: its left fine cell, the fine row it stands on, and its height in rows.
+/// One step of a soft coral's stalk: its centre fine cell, and whether its side cells lie
+/// left and right of it (the stalk runs up or down there) or above and below (it runs
+/// sideways).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StalkStep {
+    pub x: u16,
+    pub y: u16,
+    pub upright: bool,
+}
+
+/// A soft coral's stalk: a path of steps from its foot on the rock to its far end, where the
+/// polyps sit. It grows at the far end and shrinks from there; its cells do not move.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Stalk {
-    pub x: u16,
-    pub base_y: u16,
-    pub height: u16,
+    /// From the foot outward; never empty while the stalk exists.
+    pub steps: Vec<StalkStep>,
+    /// The far end's place in fine cells, not rounded: the next step starts from it.
+    pub tip: (f32, f32),
+    /// The direction of the next step, radians, 0 = straight up, positive to the right.
+    pub angle: f32,
+}
+
+impl Stalk {
+    /// How many steps the stalk is long.
+    pub fn height(&self) -> usize {
+        self.steps.len()
+    }
+
+    /// The centre of the stalk's foot.
+    pub fn foot(&self) -> (u16, u16) {
+        self.steps.first().map_or((0, 0), |s| (s.x, s.y))
+    }
+
+    /// The centre of the stalk's far end.
+    pub fn far_end(&self) -> (u16, u16) {
+        self.steps.last().map_or((0, 0), |s| (s.x, s.y))
+    }
+
+    /// A stalk straight up, `height` steps high, `width` cells wide with its left foot cell at
+    /// (x, base_y): the only shape stalks had before format 8, and the shape of a frag's.
+    pub fn upright(x: u16, base_y: u16, height: u16, width: usize) -> Stalk {
+        let cx = x + (width / 2) as u16;
+        let steps = (0..height).map(|i| StalkStep { x: cx, y: base_y - i, upright: true }).collect();
+        Stalk { steps, tip: (cx as f32, (base_y + 1 - height.max(1)) as f32), angle: 0.0 }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -395,7 +434,7 @@ impl Corals {
                     }
                 }
                 let footed = (0..width).any(|dx| solid(x + dx, y + 1));
-                let stalk = Stalk { x: x.max(0) as u16, base_y: y.max(0) as u16, height: height as u16 };
+                let stalk = Stalk::upright(x.max(0) as u16, y.max(0) as u16, height as u16, width as usize);
                 (Vec::new(), vec![stalk], footed)
             }
             (None, None) => return Err(format!("{} has no body plan to build a frag from", sp.name)),
