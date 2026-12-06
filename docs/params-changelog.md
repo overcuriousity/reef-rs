@@ -1400,3 +1400,28 @@ place, seed against stock against fixed behaviours, with and without touches.
   set this frag; a recruit stays the small one. A xenia frag holds on rock only (in the front layer
   also in front of rock), no longer on the front bed's sand. In the smallest tank one whole frag's
   ration at the feeding share of 0.3 can come up against the feeder's daily limit.
+- **The corals reach three times as far for phosphate** (the owner, 2026-12-06: growth close to
+  full at 0.3 µmol/L phosphate, the tank's water as it is). New number of both species,
+  `body.po4_reach` 3.0: the tissue takes up phosphate as if the boundary layer brought three times
+  what molecular diffusion through it brings. **Author's call until Godinot et al. 2009 is read; an
+  assumption.** It is the smallest round value at which a patch in bright, moving water with food
+  and nitrogen to spare gains at 0.3 µmol/L at least 0.8 of the tissue it gains at 2 µmol/L
+  (`body.rs`, `growth_at_0_3_umol_phosphate_is_at_least_four_fifths_of_full`): Pocillopora 0.96
+  (0.67 before), xenia 0.87 (0.30 before). At 2 µmol/L neither grows faster with it: there growth
+  was not limited by phosphate before either. Why the reach and not the other two levers:
+  `k_po4` (0.1 µmol/L) stays, because at these levels the uptake is nearly the diffusion's reach
+  times the concentration, and even a half-saturation of zero gained only 1.07 (Pocillopora) and
+  1.3 (xenia) times; the phosphorus per carbon grown stays Redfield's 1/106, because coral tissue
+  is booked at that ratio throughout the books (`inventory::biomass_elements`), and no opened
+  source gave a coral ratio. What was read on 2026-12-06: the phosphate uptake of *Stylophora
+  pistillata* saturates in the Michaelis-Menten form and is greatest at 3 µmol/L, tested from 0 to
+  4; its half-saturation for phosphate is twice that for ammonium, its greatest rate half
+  (Godinot et al. 2011, J. Exp. Biol. 214:2749, results text; the table of the constants did not
+  open); 3 µmol/L "corresponded to the plateau" of Godinot et al. 2009 (Godinot et al. 2011, PLoS
+  One 6:e25024); corals of five species, *P. damicornis* and the xeniid *Heteroxenia* among them,
+  were kept for weeks at under 0.1 µmol/L phosphate, and *P. damicornis* took up nitrogen and
+  phosphorus in a ratio of about 9 (Ezzat et al. 2016, Sci. Rep. 6:31768). Did not open: Godinot et
+  al. 2009 (Limnol. Oceanogr. 54:1627; the publisher refused), Ferrier-Pagès et al. 2016 (Ecol.
+  Monogr. 86:262). Note: the sources' uptake keeps rising to 3 µmol/L; the model's now meets the
+  need of full growth below 1 µmol/L. A format 7 tank takes the program's value for a known
+  species, 1.0 (diffusion alone) for an unknown one.

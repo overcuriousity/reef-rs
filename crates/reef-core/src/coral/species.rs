@@ -116,6 +116,9 @@ pub struct Body {
     /// How fast the tissue takes up the water's labile dissolved organic matter, as the speed
     /// of a piston through the water at the tissue, m per day; 0 for a coral that takes none.
     pub dom_uptake_m_per_day: f64,
+    /// How many times the reach of molecular diffusion through the boundary layer the
+    /// tissue's uptake of phosphate has.
+    pub po4_reach: f64,
 }
 
 /// What a stony coral has besides: calcification and the shape of its branches. Lengths in
@@ -264,6 +267,7 @@ impl SpeciesDef {
             ("body.ros_k", b.ros_k),
             ("body.bleach_at", b.bleach_at),
             ("body.cost_tissue_kj", b.cost_tissue_kj),
+            ("body.po4_reach", b.po4_reach),
         ] {
             above_zero(what, v)?;
         }

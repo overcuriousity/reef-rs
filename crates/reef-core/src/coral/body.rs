@@ -240,7 +240,8 @@ fn prepare(
             let c = env.conc[f as usize].max(0.0);
             reach * c * c / (c + k)
         };
-        let reach3 = [via(Field::Tan, b.k_tan), via(Field::No3, b.k_no3), via(Field::Po4, b.k_po4)];
+        // The tissue reaches `po4_reach` times as far for phosphate as diffusion alone brings.
+        let reach3 = [via(Field::Tan, b.k_tan), via(Field::No3, b.k_no3), b.po4_reach * via(Field::Po4, b.k_po4)];
         // 6. Feeding.
         let feed = level(expr, COUT_FEED);
         let cleared_m3 = b.clearance * a * e * feed * dt_s;
@@ -1126,6 +1127,44 @@ mod tests {
         // a colony with a thin reserve does not build
         colony.reserve_c = 0.0;
         assert!(run(&colony, &sp, &env(0.0, 0.1), NAIVE).cells[0].d_host <= 0.0);
+    }
+
+    /// The tissue a colony of one patch gains in 200 coral steps in bright, moving water with
+    /// food and nitrogen to spare and `po4` mol/m3 of phosphate. Its tissue starts at half and
+    /// its reserve near its limit, so that it has room and carbon to grow.
+    fn tissue_gained_at(mut colony: Colony, sp: &SpeciesDef, mut e: PatchEnv, po4: f64) -> f64 {
+        e.light = [40.0; N_BANDS];
+        e.flow_m_s = 0.1;
+        e.conc[Field::Tan as usize] = 5e-3;
+        e.conc[Field::No3 as usize] = 10e-3;
+        e.conc[Field::Po4 as usize] = po4;
+        colony.cells[0].host_c *= 0.5;
+        colony.cells[0].sym_c *= 0.5;
+        colony.reserve_c = 0.8 * sp.body.reserve_max * colony.tissue_c();
+        let start = colony.tissue_c();
+        for _ in 0..200 {
+            let out = run(&colony, sp, &e, no_expulsion());
+            assert!(out.died.is_none());
+            assert_balanced(&out);
+            let (cell, d) = (&mut colony.cells[0], &out.cells[0]);
+            cell.host_c += d.d_host;
+            cell.sym_c += d.d_sym;
+            cell.stress = d.stress;
+            colony.reserve_c += out.d_reserve;
+        }
+        colony.tissue_c() - start
+    }
+
+    #[test]
+    fn growth_at_0_3_umol_phosphate_is_at_least_four_fifths_of_full() {
+        let (stony, pocillopora) = one_patch();
+        let (soft, xenia, crown) = crown_patch(40.0, 0.1);
+        for (colony, sp, e) in [(stony, pocillopora, env(40.0, 0.1)), (soft, xenia, crown)] {
+            let low = tissue_gained_at(colony.clone(), &sp, e.clone(), 0.3e-3);
+            let full = tissue_gained_at(colony, &sp, e, 2e-3);
+            assert!(full > 0.0, "{}: no growth at 2 µmol/L", sp.name);
+            assert!(low >= 0.8 * full, "{}: {low:e} at 0.3 µmol/L against {full:e} at 2", sp.name);
+        }
     }
 
     #[test]

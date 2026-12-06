@@ -162,8 +162,9 @@ pub struct Body {
 
 impl Body {
     /// The body as format 8 holds it: every value as the tank held it, and the uptake of
-    /// dissolved organic matter `dom_uptake_m_per_day` added.
-    fn upgrade(self, dom_uptake_m_per_day: f64) -> crate::coral::species::Body {
+    /// dissolved organic matter `dom_uptake_m_per_day` and the reach of phosphate uptake
+    /// `po4_reach` added.
+    fn upgrade(self, dom_uptake_m_per_day: f64, po4_reach: f64) -> crate::coral::species::Body {
         crate::coral::species::Body {
             host_c_m2: self.host_c_m2,
             sym_c_m2: self.sym_c_m2,
@@ -205,6 +206,7 @@ impl Body {
             reserve_max: self.reserve_max,
             sym_remnant: self.sym_remnant,
             dom_uptake_m_per_day,
+            po4_reach,
         }
     }
 
@@ -289,13 +291,15 @@ impl SpeciesDef {
         let known = program.and_then(|b| b.soft.as_ref());
         // a species the program does not know takes up no dissolved organic matter
         let dom_uptake = program.map_or(0.0, |b| b.body.dom_uptake_m_per_day);
+        // nor reaches further for phosphate than diffusion brings
+        let po4_reach = program.map_or(1.0, |b| b.body.po4_reach);
         crate::coral::species::SpeciesDef {
             name: self.name,
             latin: self.latin,
             origin: self.origin,
             plan: self.plan,
             forms: self.forms,
-            body: self.body.upgrade(dom_uptake),
+            body: self.body.upgrade(dom_uptake, po4_reach),
             stony: self.stony,
             soft: self.soft.map(|s| crate::coral::species::Soft {
                 c_per_m3: s.c_per_m3,
