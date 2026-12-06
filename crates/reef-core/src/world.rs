@@ -140,6 +140,15 @@ impl CurrentTables {
     }
 }
 
+/// What one coral patch senses and answers (`World::colony_views`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PatchView {
+    /// The light on the patch's face, µmol photons per m² per s per band.
+    pub light: [f32; N_BANDS],
+    pub inputs: [f32; N_IN],
+    pub outputs: [f32; N_OUT],
+}
+
 /// The open water's concentrations (mol per m³), its drifting microbes (mol C per m³) and
 /// its temperature, to hold a side world at.
 #[derive(Clone, Debug, PartialEq)]
@@ -1276,20 +1285,39 @@ impl World {
         Some(Sensed { envs, exprs })
     }
 
+    /// What every cell of colony `colony` (an index into `corals.colonies`) senses and answers
+    /// now, in cell order, built as the step builds them: the light on its face, and the
+    /// inputs and outputs of its network. Empty for a dead colony. The water, the
+    /// light and the colony's reach are worked out once for all its cells.
+    pub fn colony_views(&self, colony: usize) -> Vec<PatchView> {
+        let c = &self.corals.colonies[colony];
+        if !c.alive {
+            return Vec::new();
+        }
+        let pool_m3 = self.volumes().pool_m3;
+        let water = self.coral_water(pool_m3, None);
+        let light = self.face_light(colony);
+        let envs = self.patch_envs(colony, &light, &water);
+        let food = water.0[Field::PomC as usize] + water.1;
+        let foreign = self.corals.foreign();
+        c.cells
+            .iter()
+            .enumerate()
+            .map(|(k, cell)| {
+                let inputs = patch_inputs(cell, c, &envs[k], food, foreign[colony][k]);
+                PatchView { light: light[k], inputs, outputs: c.net.eval(&inputs) }
+            })
+            .collect()
+    }
+
     /// What the patch of colony `colony_id` at fine cell (x, y) of its layer senses and
-    /// answers now: the inputs and outputs of its network, built as the step builds them.
+    /// answers now: the inputs and outputs of its network (see `colony_views`).
     /// `None` if there is no such patch or the colony is dead.
     pub fn patch_view(&self, colony_id: u32, x: usize, y: usize) -> Option<([f32; N_IN], [f32; N_OUT])> {
         let i = self.corals.colonies.iter().position(|c| c.id == colony_id && c.alive)?;
-        let c = &self.corals.colonies[i];
-        let k = c.cells.iter().position(|cell| (cell.x as usize, cell.y as usize) == (x, y))?;
-        let pool_m3 = self.volumes().pool_m3;
-        let water = self.coral_water(pool_m3, None);
-        let envs = self.patch_envs(i, &self.face_light(i), &water);
-        let food = water.0[Field::PomC as usize] + water.1;
-        let foreign = self.corals.foreign();
-        let inputs = patch_inputs(&c.cells[k], c, &envs[k], food, foreign[i][k]);
-        Some((inputs, c.net.eval(&inputs)))
+        let k = self.corals.colonies[i].cells.iter().position(|cell| (cell.x as usize, cell.y as usize) == (x, y))?;
+        let v = self.colony_views(i).swap_remove(k);
+        Some((v.inputs, v.outputs))
     }
 
     /// One coral step: every living colony's body (`coral::body::budget`) with what
@@ -3411,6 +3439,26 @@ mod tests {
         let id = c.id;
         w.corals.colonies[0].alive = false;
         assert!(w.patch_view(id, x, y).is_none());
+        assert!(w.colony_views(0).is_empty());
+    }
+
+    #[test]
+    fn a_colonys_views_are_its_patch_views() {
+        let mut w = crate::testutil::coral_world(5);
+        w.shift_clock(12 * 3600);
+        random_brains(&mut w, 11);
+        for _ in 0..2 {
+            w.step();
+        }
+        for (i, c) in w.corals.colonies.iter().enumerate() {
+            let views = w.colony_views(i);
+            assert_eq!(views.len(), c.cells.len());
+            for (cell, v) in c.cells.iter().zip(&views) {
+                let one = w.patch_view(c.id, cell.x as usize, cell.y as usize).unwrap();
+                assert_eq!((v.inputs, v.outputs), one);
+            }
+            assert_eq!(views.iter().map(|v| v.light).collect::<Vec<_>>(), w.face_light(i));
+        }
     }
 
     #[test]
