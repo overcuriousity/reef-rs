@@ -1409,3 +1409,6 @@ place, seed against stock against fixed behaviours, with and without touches.
   (both assumptions, in the code). A tank of format 7 gets 1e-4 when it is carried to format 8.
   In the smallest tank with three naive frags at night the plume's largest oxygen excess is about
   0.02 % of the pool's oxygen. Everything taken up or given off is still booked against the pool.
+- **The feeding share in migrated tanks** (spec 4.4; the author's call that the migration does it): a
+  format 7 tank whose `equipment.feed_share_per_day` is still the old default 0.02 gets 0.3 when it is
+  carried to format 8, and the upgrade says so in its notes. A tank that holds any other share keeps it.

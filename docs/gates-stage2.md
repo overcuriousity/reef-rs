@@ -570,3 +570,42 @@ lamp on from about hour 13 to 23 of the log's day), µmol/L:
   night nutrient swings in a tank was found, nor one of how fast the films on live rock turn over.
   Hobby test kits resolve 0.4 to 1.1 µmol/L nitrite, so 0.5 to 0.7 reads as nothing or a trace.
 - Open: the films' turnover (stage 1 values) is the number behind it, and it has no source.
+
+## The completion of stage 2: the reference tank carried to format 8 (to be run)
+
+Format 8 (`docs/superpowers/specs/2026-12-06-stage2-completion-design.md`, section 4.6): the
+current in three dimensions, computed once, by `reef migrate` for a format 7 tank; a xenia's
+stalks as straight upright paths over the same cells; the corals' feeding share 0.02 becomes 0.3
+(a tank that holds another share keeps it); the plumes start at nothing and are worked out at
+the end of the first tank day with living corals. The hatchery's side worlds have plumes off.
+
+What the normal suites show (no run of a tank day):
+
+- `reef_core::save`: a format 7 tank with a Pocillopora and a xenia of two stalks keeps every
+  colony's cells and stalks, its inventory to 1e-12, passes `Corals::check` and steps 5 times with
+  closed books; the feeding share 0.02 becomes 0.3, 0.1 and 0.3 stay; a migrated tank has a current
+  and no plume.
+- `crates/reef/tests/migrate.rs`: `reef migrate` through the program on a format 7 file written by
+  the previous release (`crates/reef/tests/fixtures/tiny-v7.reef`, master at e361680), with its own
+  parameters and no settle days: the notes name the upgrade and the feeding share, exit code 2
+  ("not settled", as no day was run), and the output is format 8.
+
+The "migration settled" gate on the reference tank, run once by the controller when stage 2's
+simulation is complete (not run while it is built):
+
+    reef migrate worlds/reference-seed7-stage2b.reef --out worlds/reference-seed7-format8.reef --threads 6
+
+Record the table (ammonia, nitrite, nitrate, pH, strains, colonies before and after), phosphate
+from `reef info` before and after, the program's verdict and exit code, its notes and the wall
+time. The plume's bench (`cargo test -p reef-core --release long_plume_of_the_reference_tank_is_timed
+-- --ignored --nocapture`, under 1,000 ms) is recorded with it.
+
+| | before | after |
+|---|---|---|
+| Ammonia, µmol/L | | |
+| Nitrite, µmol/L | | |
+| Nitrate, µmol/L | | |
+| Phosphate, µmol/L (`reef info`) | | |
+| pH | | |
+| Living strains | | |
+| Colonies | | |

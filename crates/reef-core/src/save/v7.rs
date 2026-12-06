@@ -38,6 +38,13 @@ pub const ADRIFT_MAX_DAYS: f64 = 2.0;
 
 /// The plumes' spreading a tank of format 7 gets (changelog, 2026-12-06, plumes from corals).
 pub const PLUME_SPREAD_M2_S: f64 = 1e-4;
+/// The corals' feeding share format 7 tanks were made with, and the share a tank that still
+/// holds it gets (spec 4.4 of the completion of stage 2: the owner set 0.3; the author's call
+/// that the migration sets it). A tank whose keeper chose another share keeps it.
+pub const OLD_FEED_SHARE: f64 = 0.02;
+pub const FEED_SHARE: f64 = 0.3;
+/// What the upgrade says when it sets the feeding share.
+pub const FEED_NOTE: &str = "the corals' feeding share set from 0.02 to 0.3 of their tissue carbon a day";
 
 /// The parameters as format 7 held them: every section of today but the plumes'.
 #[derive(Clone, Serialize, Deserialize)]
@@ -53,10 +60,15 @@ pub struct Params {
 }
 
 impl Params {
-    /// The parameters as format 8 holds them: every value as the tank held it, and the
-    /// plumes' spreading.
-    fn upgrade(self) -> crate::params::Params {
-        crate::params::Params {
+    /// The parameters as format 8 holds them: every value as the tank held it, the feeding
+    /// share 0.3 where it was the old 0.02, and the plumes' spreading. Says whether the
+    /// feeding share was set.
+    fn upgrade(mut self) -> (crate::params::Params, bool) {
+        let fed = self.equipment.feed_share_per_day == OLD_FEED_SHARE;
+        if fed {
+            self.equipment.feed_share_per_day = FEED_SHARE;
+        }
+        let params = crate::params::Params {
             physics: self.physics,
             organic: self.organic,
             microbe: self.microbe,
@@ -66,7 +78,8 @@ impl Params {
             equipment: self.equipment,
             coral: self.coral,
             plume: PlumeParams { spread_m2_s: PLUME_SPREAD_M2_S },
-        }
+        };
+        (params, fed)
     }
 
     #[cfg(test)]
@@ -461,17 +474,23 @@ impl World {
         Ok(())
     }
 
-    /// The tank in the current format: everything as it is, and the current computed from
-    /// rock and sand alone. The light is not set: `World::from_bytes` rebuilds it from the row
-    /// profile.
-    pub(crate) fn upgrade(self) -> crate::world::World {
+    /// The tank in the current format: everything as it is, the current computed from rock
+    /// and sand alone, the feeding share as `Params::upgrade` sets it, no plumes yet; with what
+    /// the upgrade says it changed (`NOTE`, and `FEED_NOTE` if the feeding share was set). The
+    /// light is not set: `World::from_bytes` rebuilds it from the row profile.
+    pub(crate) fn upgrade(self) -> (crate::world::World, Vec<String>) {
         let ph = &self.params.physics;
         let current =
             compute_current(&self.grid, &self.front, self.cfg.depth_m, &self.equip.pumps, ph.return_flow, ph.mean_flow);
         let c = self.corals;
         let known = built_in();
         let widths: Vec<usize> = c.colonies.iter().map(|k| stalk_width(&c.species, k.species)).collect();
-        crate::world::World {
+        let (params, fed) = self.params.upgrade();
+        let mut notes = vec![NOTE.to_string()];
+        if fed {
+            notes.push(FEED_NOTE.to_string());
+        }
+        let world = crate::world::World {
             cfg: self.cfg,
             step: self.step,
             clock: self.clock,
@@ -488,7 +507,7 @@ impl World {
             light: LightField::default(),
             light_front: LightField::default(),
             light_profile: self.light_profile,
-            params: self.params.upgrade(),
+            params,
             growth_c: self.growth_c,
             best_amount: self.best_amount,
             best_slot: self.best_slot,
@@ -508,7 +527,8 @@ impl World {
             plume: Default::default(),
             plume_day: Default::default(),
             cache: None,
-        }
+        };
+        (world, notes)
     }
 
     /// A current tank as format 7 stored it, for tests of the upgrade: the flat speeds are
