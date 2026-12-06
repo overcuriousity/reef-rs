@@ -233,9 +233,10 @@ impl Flow {
     }
 }
 
-/// The mean current of every row of the slice, over its water cells. A row without water
+/// The fastest current of every row of the slice, over its water cells. A row without water
 /// takes the value of the nearest row above that has water (0 if there is none). The front
-/// layer has no flow field of its own: its water moves as the slice's water of the same row.
+/// layer has no flow field of its own: its water is open water, and it moves as the fastest
+/// of the slice's water of the same row.
 pub fn row_speed(grid: &Grid, flow: &Flow) -> Vec<f64> {
     row_speed_open(grid, flow, &[])
 }
@@ -245,15 +246,14 @@ pub fn row_speed_open(grid: &Grid, flow: &Flow, filled: &[bool]) -> Vec<f64> {
     let mut out = Vec::with_capacity(grid.h);
     let mut above = 0.0;
     for y in 0..grid.h {
-        let (mut sum, mut count) = (0.0, 0usize);
+        let mut fastest: Option<f64> = None;
         for x in 0..grid.w {
             if grid.is_open(x, y, filled) {
-                sum += flow.speed[y * grid.w + x] as f64;
-                count += 1;
+                fastest = Some(fastest.unwrap_or(0.0).max(flow.speed[y * grid.w + x] as f64));
             }
         }
-        if count > 0 {
-            above = sum / count as f64;
+        if let Some(v) = fastest {
+            above = v;
         }
         out.push(above);
     }
@@ -261,7 +261,7 @@ pub fn row_speed_open(grid: &Grid, flow: &Flow, filled: &[bool]) -> Vec<f64> {
 }
 
 /// The current of the front layer `front` as a flow field: every water cell moves with the
-/// mean current of its row in the slice (`row_speed`).
+/// fastest current of its row in the slice (`row_speed`).
 pub fn front_flow(front: &Grid, rows: &[f64]) -> Flow {
     front_flow_open(front, rows, &[])
 }
@@ -326,7 +326,7 @@ mod tests {
         let pumped = compute_flow_open(&g, &at_pump, &pumps, 0.01, 0.10);
         assert!(pumped.speed.iter().all(|v| v.is_finite()));
         assert!(pumped.speed.iter().any(|v| *v > 0.0));
-        // exposure and the row means leave filled cells out
+        // exposure and the rows' speeds leave filled cells out
         let slot = (0..g.n_porous()).find(|s| g.water_faces(*s) == 1 && g.open_above(*s)).unwrap();
         let (x, y) = g.slot_xy(slot);
         let mut above = vec![false; g.w * g.h];
@@ -337,10 +337,11 @@ mod tests {
         assert!(!g.open_above_open(slot, &above));
         let rows = row_speed_open(&g, &around, &filled);
         let row = i / g.w;
-        let n = (0..g.w).filter(|x| g.is_open(*x, row, &filled)).count() as f64;
-        let sum: f64 =
-            (0..g.w).filter(|x| g.is_open(*x, row, &filled)).map(|x| around.speed[row * g.w + x] as f64).sum();
-        assert!((rows[row] - sum / n).abs() < 1e-15);
+        let fastest = (0..g.w)
+            .filter(|x| g.is_open(*x, row, &filled))
+            .map(|x| around.speed[row * g.w + x] as f64)
+            .fold(0.0, f64::max);
+        assert_eq!(rows[row], fastest);
     }
 
     #[test]
@@ -426,7 +427,8 @@ mod tests {
         let g = Grid::new(2, 4, vec![W, W, R, R, W, R, S, S]);
         let f = Flow { speed: vec![0.2, 0.4, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0] };
         let rows = row_speed(&g, &f);
-        let want = [0.3, 0.3, 0.1, 0.1];
+        // the fastest of a row's water, not its mean
+        let want = [0.4, 0.4, 0.1, 0.1];
         for (got, want) in rows.iter().zip(want) {
             assert!((got - want).abs() < 1e-7, "{rows:?}");
         }
@@ -436,7 +438,7 @@ mod tests {
         // the front layer's water takes its row's value, its sand none
         let front = Grid::new(2, 4, vec![W, W, W, W, W, W, S, S]);
         let ff = front_flow(&front, &rows);
-        assert_eq!(ff.speed, vec![0.3f32, 0.3, 0.3, 0.3, 0.1, 0.1, 0.0, 0.0]);
+        assert_eq!(ff.speed, vec![0.4f32, 0.4, 0.4, 0.4, 0.1, 0.1, 0.0, 0.0]);
     }
 
     #[test]

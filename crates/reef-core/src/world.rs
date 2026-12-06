@@ -905,7 +905,7 @@ impl World {
     }
 
     /// The open water as the corals meet it now: concentrations, drifting cells (mol C per
-    /// m³), the aragonite saturation, and the mean speed of every row of the slice.
+    /// m³), the aragonite saturation, and the fastest speed of every row of the slice.
     /// `drift_c` replaces the tank's own drifting cells where the water is held
     /// (`step_corals_only`).
     fn coral_water(&self, pool_m3: f64, drift_c: Option<f64>) -> ([f64; N_FIELDS], f64, f64, Vec<f64>) {
@@ -924,7 +924,7 @@ impl World {
             ph.rho_sw,
         )
         .omega_arag;
-        // the front layer's water moves with the slice's row means
+        // the front layer's water moves with the fastest open water of the slice's row
         let rows = row_speed_open(&self.grid, &self.flow, &self.filled(Layer::Rock));
         (conc, drifting / pool_m3, omega, rows)
     }
@@ -2016,6 +2016,10 @@ mod tests {
     /// Re-pinned in stage 2 Task 6: the front layer's sand bed (more slots, a second light field).
     /// Re-pinned in stage 2 Task 7: fine light; shadowed water is lit from the front; the light fields are no longer saved.
     /// Re-pinned in stage 2 Task 8: the evening's moonlight follows the moon (and the world holds the moonlight's settings).
+    /// Re-pinned in stage 2 Plan B2 Task 1: the parameters hold the lamp's height (8 bytes more) and the default lamp gives 500 at the surface.
+    /// Re-pinned in stage 2 Plan B2 Task 2: the lamp's light, the night's moonlight included, thins with the distance from the lamp.
+    /// Re-pinned in stage 2 Plan B2 Task 4: the front layer (its sand bed here) moves with the fastest open water of its row.
+    /// Re-pinned in stage 2 Plan B2 (feeding scaled to the corals): the parameters hold the corals' feeding share (8 bytes more); what the world does is unchanged.
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -2023,7 +2027,7 @@ mod tests {
             w.step();
         }
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (942_273, 493_909_097));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (942_289, 3_810_217_442));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -2050,6 +2054,10 @@ mod tests {
     /// Re-pinned in stage 2 Task 6: the front layer's sand bed (more slots, a second light field).
     /// Re-pinned in stage 2 Task 7: fine light; shadowed water is lit from the front; the light fields are no longer saved.
     /// Re-pinned in stage 2 Task 8: the evening's moonlight follows the moon (and the world holds the moonlight's settings).
+    /// Re-pinned in stage 2 Plan B2 Task 1: the parameters hold the lamp's height (8 bytes more) and the default lamp gives 500 at the surface.
+    /// Re-pinned in stage 2 Plan B2 Task 2: the lamp's light, the night's moonlight included, thins with the distance from the lamp.
+    /// Re-pinned in stage 2 Plan B2 Task 4: the front layer (its sand bed here) moves with the fastest open water of its row.
+    /// Re-pinned in stage 2 Plan B2 (feeding scaled to the corals): the parameters hold the corals' feeding share (8 bytes more); what the world does is unchanged.
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -2062,7 +2070,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (942_297, 727_801_073));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (942_313, 3_584_929_241));
     }
 
     /// The small world by day, fed, after 30 steps: made once per test run, handed out as clones.
@@ -4463,6 +4471,30 @@ mod tests {
         let ff = front_flow_open(&w.front, &row_speed_open(&w.grid, &w.flow, &[]), &filled);
         assert_eq!(ff.speed[10 * w.front.w + 20], 0.0);
         assert!(ff.speed[10 * w.front.w + 21] > 0.0);
+    }
+
+    #[test]
+    fn the_front_layer_moves_with_the_fastest_open_water_of_its_row() {
+        let mut w = new_world(2);
+        let (gw, gh) = (w.grid.w, w.grid.h);
+        let open = |w: &World, y: usize| (0..gw).filter(|x| w.grid.is_open(*x, y, &[])).collect::<Vec<_>>();
+        // a row of open water under the surface row, with unequal speeds
+        let y = (1..gh).find(|y| open(&w, *y).len() >= 3).unwrap();
+        for (k, x) in open(&w, y).into_iter().enumerate() {
+            w.flow.speed[y * gw + x] = [0.05, 0.20, 0.10][k % 3];
+        }
+        let pool_m3 = w.volumes().pool_m3;
+        let rows = w.coral_water(pool_m3, None).3;
+        assert_eq!(rows.len(), gh);
+        assert!((rows[y] - 0.20).abs() < 1e-7, "the fastest, not the mean: {}", rows[y]);
+        // a row without open water moves as the row above it
+        let buried = (1..gh).find(|y| open(&w, *y).is_empty()).expect("the sand bed has no open water");
+        assert_eq!(rows[buried], rows[buried - 1]);
+        assert!(rows.iter().all(|v| v.is_finite() && *v >= 0.0), "{rows:?}");
+        // a front coral patch in that row meets that speed, and so does the front bed's water
+        let front = crate::flow::front_flow_open(&w.front, &rows, &[]);
+        let x = (0..w.front.w).find(|x| w.front.is_open(*x, y, &[])).unwrap();
+        assert!((front.speed[y * w.front.w + x] - 0.20).abs() < 1e-7);
     }
 
     #[test]

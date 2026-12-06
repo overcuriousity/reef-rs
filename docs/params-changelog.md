@@ -1004,3 +1004,125 @@ one more rule (`serve::maintenance`):
   step of every tank day (a step number divisible by 8,640); it is set directly, not by command, so
   no action the key holder never took is recorded. A tank's first day with corals has no "yesterday":
   it is fed nothing that day.
+
+## 2026-12-05: Stage 2 Plan B2: values frozen
+
+Frozen in Task 1's commit, before any outcome under them was seen. World files are format 6.
+
+| Name | Value | Unit | Source |
+|---|---|---|---|
+| `equipment.lamp_height_m` (new) | 0.21 | m above the water | Red Sea's PAR map of the ReefLED 90 is taken with the fixture 21 cm above the water. Read 2026-12-05 as a search result's summary of Red Sea's product page; the page itself was not opened |
+| `equipment.surface_par` | 500.0 (was 300.0) | µmol photons/m²/s at full power | Red Sea lists the ReefLED 90 at about 500 at the surface and 150 at 50 cm (same reading: a search result's summary, page not opened). Decided by the owner 2026-12-05: the default lamp is as strong as a high-end fixture |
+| `body.sym_loss` (new, both species) | 0.01 | share of the symbionts per day | assumption. Cunning et al. 2017's coRal has a symbiont turnover of 0.03 per day with 90 % recycled (0.003 net); taken higher so that water without nutrients shows within weeks |
+
+- No rule reads `lamp_height_m` or `sym_loss` in this commit: Task 2 (the lamp's light thins with the
+  distance from it) and Task 3 (symbionts are lost a little every day) do.
+- A tank saved before (format 5 or older) loads and keeps running: the upgrade adds the lamp's height
+  (0.21 m) and gives every species the built-in species' `sym_loss` of the same name (0.01 for a species
+  the program does not know). It keeps the tank's own `surface_par` and its lamp: loading never changes
+  a tank's light.
+- Ruling while building: the lamp is equipment, sized from `surface_par` when a tank is made, so
+  replacing the parameters alone would leave an old tank at 300. `reef migrate` without `--keep-params`
+  therefore also replaces the lamp by the default one of the new parameters, if the tank's lamp is still
+  the default one of its own parameters; caps, schedule and moonlight stay. A lamp that is not the
+  default one is kept, with a note. `reef migrate --keep-params` keeps both.
+
+## 2026-12-05: Stage 2 Plan B2, Task 2: the lamp's light thins with the distance from it
+
+No parameter value changed; `equipment.lamp_height_m` (0.21 m, frozen in Task 1) is now read by a rule
+(`light::row_profile`):
+
+- The unshadowed light of the fine row whose lower edge lies `d` m under the surface is
+  `top · through^rows · H / (H + d)`, with `H = lamp_height_m`. Before, the lamp's light was parallel
+  and only the water took its share (2 % over 51 cm). In water that takes nothing, a lamp 0.21 m above
+  the water leaves 0.21 / 0.708 = 30 % at 0.498 m: the 500 at the surface become about 150 at 50 cm,
+  as the fixture's map says.
+- The form is an assumption: the thinning of a strip of light over a long tank (one over the
+  distance), not of a point (one over its square). With several fixtures side by side the fall is
+  gentler than this.
+- The moonlight is the lamp's own blue channels at a low level and reaches the water through the same
+  rule, so it thins by the same factor.
+- Everything lit from the row profile follows: shadowed water, rock surfaces, the front layer, corals.
+
+## 2026-12-05: Stage 2 Plan B2, Task 3: symbionts are lost a little every day
+
+No parameter value changed; `body.sym_loss` (0.01 per day, both species, frozen in Task 1) is now read
+by a rule (`coral::body::budget`):
+
+- Every patch loses `sym_loss` × its symbionts per day, on top of bleaching and expulsion and capped
+  at what it has. The lost symbionts become particles in the open water, as shed ones do.
+- They come back only by growing (rule 5), which takes nitrogen and phosphorus: in water without
+  nutrients a coral now pales, by about 1 % a day.
+
+## 2026-12-05: Stage 2 Plan B2, Task 4: the front layer moves with the fastest open water of its row
+
+No parameter value changed. The rule of spec 6.3 as changed on 2026-12-05 (`flow::row_speed_open`):
+
+- The front layer's water in row y moves with the **fastest** speed among the rock layer's open-water
+  cells of that row, instead of their mean. A row without open water takes the nearest row above that
+  has some, as before (0 if there is none).
+- Front coral patches and the front bed's sand tops take their boundary layer from that speed.
+- The short diagnostic, run once after the change on 2026-12-05
+  (`cargo test -p reef-core --release long_daily_budget_of_a_frag -- --ignored --nocapture`, 14 s on a
+  Ryzen 5 7600), under the new lamp with its thinning and with the symbionts' daily loss. Before this
+  plan Pocillopora's daily ratio of fixed to burnt carbon in the front layer was 0.79 naive, against
+  1.12 on rock; it is now 1.16 against 1.14. The test prints twelve lines:
+
+```
+pocillopora_damicornis Rock naive        : noon PAR on faces  236, fixes 2.58, burns 0.99 umol C per m2 tissue per s; a day: fixes 0.094, burns 0.082 mol C per m2 tissue, ratio 1.14
+pocillopora_damicornis Rock out, pulsing : noon PAR on faces  236, fixes 2.87, burns 1.06 umol C per m2 tissue per s; a day: fixes 0.106, burns 0.088 mol C per m2 tissue, ratio 1.20
+pocillopora_damicornis Rock out, still   : noon PAR on faces  236, fixes 2.87, burns 1.06 umol C per m2 tissue per s; a day: fixes 0.106, burns 0.088 mol C per m2 tissue, ratio 1.20
+pocillopora_damicornis Front naive        : noon PAR on faces  234, fixes 2.65, burns 0.99 umol C per m2 tissue per s; a day: fixes 0.096, burns 0.082 mol C per m2 tissue, ratio 1.16
+pocillopora_damicornis Front out, pulsing : noon PAR on faces  234, fixes 2.93, burns 1.06 umol C per m2 tissue per s; a day: fixes 0.108, burns 0.088 mol C per m2 tissue, ratio 1.22
+pocillopora_damicornis Front out, still   : noon PAR on faces  234, fixes 2.93, burns 1.06 umol C per m2 tissue per s; a day: fixes 0.108, burns 0.088 mol C per m2 tissue, ratio 1.22
+pulsing_xenia Rock naive        : noon PAR on faces  222, fixes 2.94, burns 1.06 umol C per m2 tissue per s; a day: fixes 0.102, burns 0.090 mol C per m2 tissue, ratio 1.14
+pulsing_xenia Rock out, pulsing : noon PAR on faces  222, fixes 4.52, burns 1.50 umol C per m2 tissue per s; a day: fixes 0.157, burns 0.128 mol C per m2 tissue, ratio 1.23
+pulsing_xenia Rock out, still   : noon PAR on faces  222, fixes 2.56, burns 0.75 umol C per m2 tissue per s; a day: fixes 0.094, burns 0.063 mol C per m2 tissue, ratio 1.48
+pulsing_xenia Front naive        : noon PAR on faces  220, fixes 2.91, burns 1.06 umol C per m2 tissue per s; a day: fixes 0.101, burns 0.090 mol C per m2 tissue, ratio 1.13
+pulsing_xenia Front out, pulsing : noon PAR on faces  220, fixes 4.47, burns 1.50 umol C per m2 tissue per s; a day: fixes 0.156, burns 0.128 mol C per m2 tissue, ratio 1.22
+pulsing_xenia Front out, still   : noon PAR on faces  220, fixes 2.63, burns 0.75 umol C per m2 tissue per s; a day: fixes 0.096, burns 0.063 mol C per m2 tissue, ratio 1.52
+```
+
+## 2026-12-05: Stage 2 Plan B2, Task 5: `reef run` feeds a tank that holds living coral
+
+No parameter value changed; `equipment.feed_g_per_100l_day` (0.5 g) is read by one more rule
+(`serve::maintenance::evaluation_meal`):
+
+- `reef run` gives a tank that holds at least one living colony, and whose feeder has no meal times,
+  one meal a day at 12:00 of `feed_g_per_100l_day` for the tank's gross litres (2.27 g for the
+  reference tank's 455 L). It is set before the first step and looked at again at the first step of
+  every tank day. `reef run --no-feed` leaves it out.
+- A feeder that has meal times is the key holder's setting and is left alone; a tank without living
+  coral is not fed. With feeding on, the run says at its start which of the three holds.
+- Fast forward and the settling days of `reef migrate` keep Plan B's rule (what the corals ate and
+  lacked the day before).
+- Ruling while building: the meal is the run's, not the tank's. The feeder is set directly (no
+  command is recorded) and comes back as the tank had it before the result is saved, as after a fast
+  forward; otherwise a later `reef run --no-feed` on that result would still feed.
+
+## 2026-12-05: Stage 2 Plan B2: automatic feeding is scaled to the corals
+
+Decided by the owner on 2026-12-05 after Task 7's first fed run (naive frags, 10 tank days,
+`reef run` feeding the feeder's full daily amount of 2.27 g): two frags ate 0.035 mmol C of an 85 mmol C
+meal a day, nitrate rose from 0.1 to 58 µmol/L, phosphate from 0.004 to 3.5, nitrite stood at about 2.
+"Feeding should always be scaled to what actually lives in the tank, so that overfeeding is practically
+not possible."
+
+| Name | Value | Unit | Source |
+|---|---|---|---|
+| `equipment.feed_share_per_day` (new) | 0.02 | mol food C per mol C of living coral tissue per day | assumption. Not frozen blind: chosen with the overfed run seen, in which the frags burnt about 3.6 % of their tissue carbon a day |
+
+- One rule for all automatic feeding (`serve::maintenance::coral_feed_g`): the day's food is
+  `feed_share_per_day` × the carbon in the tissue (host and symbionts) of all living colonies, as grams of
+  food of `food_c`; at most `feed_g_per_100l_day` for the tank's gross litres; none without a living
+  colony. One meal at 12:00, set anew at the first step of every tank day.
+- It replaces Task 5's amount for `reef run` (the feeder's full daily amount) and Plan B Task 10's rule for
+  fast forward and the settling days of `reef migrate` (what the corals ate and lacked the day before).
+  The day's totals are still added up and logged; feeding no longer reads them.
+- `reef run` still leaves a feeder with the key holder's own meal times alone, still hands the feeder back
+  before it saves, and `--no-feed` still leaves the meal out. Live running is unchanged: the key holder
+  feeds.
+- Format 6 gains the value without a new number: no format 6 tank had been published. The upgrade from
+  format 5 adds 0.02. The first `worlds/reference-seed7-stage2b.reef` (never committed) was made again.
+- Known: two frags' ration is a few milligrams in 386 L of open water. It changes the water little, and
+  the corals catch a small part of it.

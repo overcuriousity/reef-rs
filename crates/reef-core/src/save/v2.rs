@@ -8,13 +8,14 @@
 use serde::{Deserialize, Serialize};
 
 use super::v3::Equipment;
+use super::v5::EquipmentParams;
 use crate::config::WorldConfig;
 use crate::dynamics::Event;
 use crate::fields::{N_FIELDS, PoreFields};
 use crate::flow::Flow;
 use crate::inventory::Ledger;
 use crate::light::{LightField, TankClock};
-use crate::params::{EquipmentParams, LightParams, LiveRock, Microbe, Start};
+use crate::params::{LightParams, LiveRock, Microbe, Start};
 use crate::strain::Registry;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -168,7 +169,7 @@ impl Params {
             live_rock: self.live_rock,
             start: self.start,
             light: self.light,
-            equipment: self.equipment,
+            equipment: self.equipment.upgrade(),
             coral: d.coral,
         }
     }
@@ -216,7 +217,7 @@ impl From<&crate::params::Params> for Params {
             live_rock: n.live_rock.clone(),
             start: n.start.clone(),
             light: n.light.clone(),
-            equipment: n.equipment.clone(),
+            equipment: EquipmentParams::from_current(&n.equipment),
         }
     }
 }

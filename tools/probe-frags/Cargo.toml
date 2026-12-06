@@ -1,0 +1,12 @@
+[package]
+name = "probe-frags"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+reef-core = { path = "../../crates/reef-core" }
+reef = { path = "../../crates/reef" }
+
+# not part of the reef workspace: built on demand, never by the normal suites
+[workspace]

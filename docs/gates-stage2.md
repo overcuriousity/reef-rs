@@ -154,3 +154,249 @@ empties the stock itself.
 Not run: the stage gates (`gate_conservation_30_days`, `gate_repeatable`) and the long
 fast-forward tests; a run of fast forward across a day boundary with corals, which is where the
 daily meal is set.
+
+## Plan B2: the tank under the new lamp, fed
+
+All runs on 2026-12-05 and the night to 2026-12-06 on one desktop machine: AMD Ryzen 5 7600 (6 cores,
+12 threads), 30 GB, Fedora 44, release build, each run on 6 threads pinned to 3 cores and their
+siblings, two runs side by side. **The machine was in power-saving mode until about 00:15**, so the
+wall times and step times below are not this machine's speed; the results do not depend on speed or
+threads. Each run once, except where a rule changed in between (said below). The rules are those of
+`docs/params-changelog.md`, "Stage 2 Plan B2": the lamp gives 500 at the surface and thins with the
+distance from it, symbionts are lost 1 % a day, the front layer moves with the fastest open water of
+its row, and automatic feeding gives 2 % of the living corals' tissue carbon a day.
+
+### The reference tank carried to format 6
+
+**Settled**, 14 settling days, 13.9 minutes:
+
+    reef migrate worlds/reference-seed7-stage2-day110.reef --out worlds/reference-seed7-stage2b.reef --threads 6
+
+| | before | after |
+|---|---|---|
+| Ammonia, µmol/L | 0.04 | 0.05 |
+| Nitrite, µmol/L | 0.05 | 0.13 |
+| Nitrate, µmol/L | 0.06 | 0.11 |
+| Phosphate, µmol/L (`reef info`) | 1.277 | 0.004 |
+| pH | 8.09 | 8.01 |
+| Living strains | 12 | 12 |
+| Colonies | 0 | 0 |
+
+The program's verdict: "settled: the tank recovered under the current rules". Its notes: format 5
+upgraded to 6 (the lamp's height, the symbionts' daily loss and the corals' feeding share added); the
+stock replaced by the program's; parameters replaced by the defaults; **lamp replaced by the default
+one: 500 µmol photons at the surface, was 300**; clock moved back 14 days. The file is tank day 124,
+3,109,288 bytes.
+
+- Made twice: the first file was made before the feeding share joined format 6 and no longer loaded.
+  Same verdict and the same numbers both times.
+- Noted, not judged: phosphate fell from 1.28 to 0.004 during the settling. The verdict looks at ammonia
+  and nitrite only. The tank was not at rest in phosphate and dissolved organic carbon when it was
+  saved; see "What the water does by itself" below.
+
+### The stage gates
+
+    cargo test -p reef-core --release --test gates -- --ignored gate_run_in gate_conservation_30_days gate_repeatable --nocapture
+
+All three **passed**, 15.5 minutes for the three together (6 threads, the migration beside them).
+
+| | Plan B2 | before (this file, top) | limit |
+|---|---|---|---|
+| Die-off peak, ammonia | 0.73 µmol/L on day 1.7 | 0.74 on day 1.7 | |
+| Die-off peak, nitrite | 3.74 µmol/L on day 2.4 | 3.74 on day 2.4 | first week |
+| Below detection from | day 6.5 | day 6.5 | |
+| Run in on | day 11.5 | day 11.5 | day 22; 8 weeks |
+| Ammonia 24 h after the dose | 0.96 µmol/L | 1.02 | below 3 |
+| Nitrite 36 h after the dose | 0.39 µmol/L | 0.43 | below 1 |
+| Nitrite's peak after the dose | 9.78 µmol/L (sampled every 6 h) | 9.72 | below a quarter of the dose |
+| Strains alive at the end | 8 | 8 | |
+
+- `gate_repeatable`: 5 tank days give identical worlds, run twice and with 1 or 6 threads (983,384
+  bytes).
+- `gate_conservation_30_days`: largest drift over 30 tank days 1.796e-13; 8 strains alive.
+
+### Needs under the new lamp
+
+`reef info worlds/reference-seed7-stage2b.reef`:
+
+- Pocillopora: light from 104 µmol photons (stress above 314), current from 0.12 m/s, up to 30 °C,
+  saturation above 1.0.
+- Xenia: light from 124 µmol photons (stress above 628), current from 0.02 m/s, up to 30 °C.
+
+These lines are the same as before the plan: they are worked out from the species and the lamp's
+spectrum, not from the light at a depth.
+
+Noon light on the faces of naive frags set by `place-frags … 0:naive 1:naive`:
+
+| Colony | Place (fine cells), flow | Noon PAR on its faces, mean | max |
+|---|---|---|---|
+| Pocillopora | (326,47), 0.334 m/s | 135 | 302 |
+| Xenia | (316,55), 0.259 m/s | 120 | 284 |
+
+- **The frags get the light they got before the plan** (126 to 135 on average, up to 298): they stand
+  about 14 cm down, where a lamp of 500 that thins with distance gives what a parallel lamp of 300 gave.
+- The brightest face of the Pocillopora frag gets 302, under the species' stated stress light of 314.
+  Rock higher up would exceed it. For the owner.
+
+### Naive frags, fed, 10 tank days
+
+    reef run <tank with the two naive frags> --days 10 --threads 6 --log <dir> --out <file>
+
+Run twice, because the feeding rule changed between the runs by the owner's decision.
+
+| | fed 2 % of tissue a day (the rule now) | fed the feeder's daily amount (first rule, dropped) | unfed, Plan B |
+|---|---|---|---|
+| Food a day | 5.4 mg | 2.27 g | none |
+| Particles' carbon, µmol/L | 0.01 to 0.43 | 1.35 between meals, 177 at the meal | 0.01 |
+| Phosphate, µmol/L | 0.004 → 0.07 to 0.20 | 0.004 → 3.5 | 1.3 → 0.003 |
+| Nitrate, µmol/L, at the end | 2.1 to 4.2 | 58 | below 0.2 |
+| Nitrite, µmol/L | up to 1.2; 0.5 to 1.1 at the end | up to 6.1; 1.7 to 2.2 at the end | below 0.25 |
+| Ammonia, µmol/L | below 0.11 | up to 1.26 | below 0.25 |
+| Eaten carbon, of what was burnt | 0.7 % | 9 % | 0.5 % |
+| Fixed over burnt, whole tank | 1.04 → 1.15 | 1.05 → 1.35 | 1.07 to 1.18 |
+| Symbionts per host carbon, Pocillopora | 0.066 → 0.067 | 0.069 → 0.167 | |
+| Symbionts per host carbon, xenia | 0.033 → 0.035 | 0.035 → 0.075 | 0.033 → 0.031 |
+| Reserve, Pocillopora, mmol C | 0.70 → 0.98 | 0.70 → 0.72 | |
+| Reserve, xenia, mmol C | 1.33 → 1.25 | 1.33 → 1.68 | |
+| Cells gained | none | none | none |
+
+- Both colonies alive in both runs; the books of C, N, P and Ca closed. 10.6 minutes each, 7.3 ms per
+  step (power-saving mode).
+- **The first rule overfed.** 2.27 g a day for two frags that ate 0.035 mmol C of it filled the water
+  with nitrate and phosphate within days. The owner decided on 2026-12-05 that automatic feeding is
+  always scaled to what lives in the tank; the rule now is 2 % of the living corals' tissue carbon a day
+  (changelog, "automatic feeding is scaled to the corals").
+- Under the rule now the water stays where a reef keeper would want it, and the symbionts hold against
+  their daily loss. The corals catch almost nothing of the meal: two frags clear a tiny part of 386 L.
+- Other water values over the 10 days under the rule now: pH 7.92 to 8.01, oxygen 206 to 219 µmol/L,
+  alkalinity 2.51 to 2.53, calcium 10.48 to 10.55 mmol/L, temperature 24.8.
+
+### The hatchery, full size
+
+    reef hatch --species <name> --generations 50 --population 32 --days 10 --seed 1 --threads 6 \
+      --water <day-10 file of the fed run> --water-log <log of the fed run> --out <dir>
+
+In the day-mean water of the fed run above (2 % rule): particles' carbon 0.12, phosphate 0.147, nitrate
+3.77, nitrite 0.79, ammonia 0.07 µmol/L.
+
+| | Pocillopora | Xenia |
+|---|---|---|
+| Best, generation 1 → 50, mol C | 3.755e-3 → 4.076e-3 | 6.537e-3 → 7.989e-3 |
+| Median, generation 1 → 50, mol C | 3.707e-3 → 4.067e-3 | 6.477e-3 → 7.945e-3 |
+| Alive in every generation | 32 of 32 | 32 of 32 |
+| Wall time, 6 threads | 2 h 3 min | 1 h 51 min |
+
+Both stocks are built in (`crates/reef-core/species/<name>/stock.bin`); logs in
+`docs/hatch/<name>/hatch-log.jsonl`. A first Pocillopora run in the overfed water of the dropped rule
+was stopped in generation 1 and left nothing.
+
+### Stock against naive, fed, 10 tank days, places swapped
+
+The tank got the new stock by `reef migrate worlds/reference-seed7-stage2b.reef --out <tmp>
+--settle-days 0 --keep-params`; frags by `place-frags <tmp> <out> 0:naive 0:stock0 1:naive 1:stock0`
+and `… 0:stock0 0:naive 1:stock0 1:naive`; then `reef run … --days 10 --log <dir>`. 8.2 minutes each.
+Fed 10.8 mg on the first day (four frags). Every colony alive, none gained a cell, the books closed.
+
+Reserve gained in 10 days, mmol C:
+
+| Place (flow, noon PAR mean) | Pocillopora naive | Pocillopora stock 0 |
+|---|---|---|
+| (326,47), 0.334 m/s, 135 | +0.245 | +0.275 |
+| (336,54), 0.276 m/s, 127 | +0.058 | +0.087 |
+
+| Place (flow, noon PAR mean) | Xenia naive | Xenia stock 0 |
+|---|---|---|
+| (316,55), 0.259 m/s, 120 | −0.090 | +0.788 |
+| (312,69), 0.172 m/s, 107 | −0.281 | +0.562 |
+
+By tank hour on the last day (means over the dark hours and over the hours with the lamp above 200):
+
+| | extension, dark | extension, lamp | pulsing, dark | pulsing, lamp |
+|---|---|---|---|---|
+| Pocillopora naive | 0.50 | 0.50 | | |
+| Pocillopora stock 0 | 0.13 | 0.31 to 0.32 | | |
+| Xenia naive | 0.50 | 0.50 | 0.12 | 0.12 |
+| Xenia stock 0 | 0.15 to 0.16 | 0.46 to 0.48 | 0.04 | 0.05 |
+
+Symbionts per host carbon ended between 0.066 and 0.067 (Pocillopora, from 0.067) and between 0.031
+and 0.035 (xenia, from 0.033), stock and naive alike. Skeleton of every Pocillopora colony: 35.07 →
+35.65 mmol, the same whatever the network.
+
+The plan's three questions:
+
+- **Does Pocillopora's stock now beat naive at both places?** Yes: by 0.03 mmol C at either place (12 %
+  more at the better place, 50 % more at the poorer one). The place still decides more than the network.
+- **Does xenia's stock pulse by day and rest at night?** No. It pulses weakly at all hours (0.05 under
+  the lamp, 0.04 in the dark, against the naive 0.12) and gains by it: +0.56 to +0.79 where the naive
+  frag loses reserve. It does hold its polyps out by day (0.47) and in at night (0.15).
+- **Do polyps come out at night when there is food?** Not shown. Both stocks draw their polyps in at
+  night. The one meal comes at noon and the water holds next to nothing at night, so the run does not
+  test it.
+
+### Nutrient starvation: naive frags, not fed, 60 tank days
+
+    reef run <tank with the two naive frags> --no-feed --days 60 --threads 6 --log <dir> --out <file>
+
+72 minutes. Both colonies alive throughout; the books closed.
+
+| Tank day | Phosphate, µmol/L | Nitrate | Nitrite | Pocillopora: symbionts / host, reserve mmol C | Xenia: symbionts / host, reserve | Fixed over burnt |
+|---|---|---|---|---|---|---|
+| 0 | 0.004 | 0.1 | 0.10 to 0.13 | 0.066, 0.70 | 0.033, 1.33 | 1.04 |
+| 10 | 0.07 to 0.19 | 2.1 to 4.2 | 0.5 to 1.1 | 0.067, 0.98 | 0.035, 1.25 | 1.16 |
+| 20 | 0.05 to 0.15 | 3.9 to 4.9 | 0.4 to 0.8 | 0.072, 1.28 | 0.045, 1.48 | 1.26 |
+| 30 | 0.05 to 0.14 | 4.5 to 5.5 | 0.3 to 0.7 | 0.076, 1.56 | 0.053, 2.00 | 1.31 |
+| 40 | 0.05 to 0.16 | 5.3 to 6.5 | 0.3 to 0.6 | 0.079, 1.85 | 0.060, 2.63 | 1.37 |
+| 50 | 0.05 to 0.14 | 5.2 to 6.3 | 0.25 to 0.5 | 0.081, 2.15 | 0.065, 3.43 | 1.39 |
+| 60 | 0.06 to 0.17 | 5.8 to 7.1 | 0.2 to 0.5 | 0.084, 2.41 | 0.070, 4.28 | |
+
+- **Expected by the rule: symbionts dwindle once phosphate is gone. Not seen, because phosphate did not
+  go.** It rose from 0.004 to about 0.1 µmol/L within ten days without any food and stayed there. The
+  symbionts grew faster than they were lost, and the surplus widened to the end.
+- Neither colony gained a cell in 60 days. By the rules neither was due: a Pocillopora tip advances
+  when the skeleton has grown by about 13.5 mmol and the frag laid down 3.5 (0.06 a day, so about 225
+  days to the first advance); xenia adds a row above 7.8 mmol C of tissue and stood at 7.25. Real
+  colonies grow several times faster. Calcification was not part of this plan. For the owner.
+
+### What the water does by itself
+
+Seen in every run on the migrated tank, fed or not, and not traced in the code:
+
+- A weekly change of 10 % brings 0.05 µmol/L phosphate and 1.6 µmol/L nitrate (the salt mix's assumed
+  0.5 and 16). Both steps show in the logs on days 2 and 9; nitrate's climb to 6 or 7 over 60 days is
+  mostly this.
+- The tank was saved with 125 µmol/L of labile dissolved organic carbon and phosphate at 0.004. After
+  the first water change that carbon fell under 10 µmol/L within two days, and from then on phosphate
+  swings daily between about 0.06 by day and 0.14 at night, nitrite between 0.5 and 1.1 (falling to 0.2
+  to 0.5 by day 60). A reading, not a finding: the bacteria on that carbon were short of nutrients, the
+  water change supplied some, they finished the carbon and stopped scavenging phosphate.
+- So a migrated tank judged "settled" after 14 days is not at rest in phosphate and dissolved carbon.
+
+### Fast forward's own feeding
+
+    reef migrate <tank with the two naive frags> --out <file> --settle-days 10 --keep-params --threads 6
+
+9.7 minutes. Fast forward feeds by the same rule as `reef run` now, and the tank ends where the fed run
+above ended: nitrate 3.36, phosphate 0.099, nitrite 0.57, ammonia 0.06 µmol/L, both colonies alive. The
+daily meal is not logged in a fast forward; by the rule it is 5.4 mg for these frags. The question of
+Plan B (does "what the corals ate and lacked" feed nothing in empty water) is gone with that rule.
+
+- **The verdict was "NOT SETTLED"**: nitrite reached 1.16 µmol/L in the last two days, over the limit
+  of 1. That is the nightly peak described above, which the unfed tank shows too. A healthy stocked
+  tank can fail the migration's test by it. For the owner: judge a daily mean, or settle longer.
+
+### Normal suites
+
+With the new stock built in: 10 of 10 test binaries pass, 748 tests, 25 ignored; 36 s for both with a
+rebuild of `reef-core` (limit: 8 minutes).
+
+### For the owner
+
+1. Pocillopora's stated stress light (314) against a lamp that puts about 300 on the brightest face of
+   a frag 14 cm down and more above it.
+2. The frags get no more light than before the plan; a stronger lamp that thins with distance changes
+   the upper tank, not the places the frags were set at.
+3. Growth in size: no new cell in 60 days, by the rules as they are.
+4. Xenia's stock barely pulses, at any hour, and does much better than the naive network that does.
+   The owner kept the pulsing numbers on 2026-12-05 pending this re-test.
+5. The symbionts' daily loss never bit: the tank's phosphate does not run out.
+6. `reef migrate`'s limit of 1 µmol/L nitrite against the tank's nightly peak of 1.1 to 1.2.

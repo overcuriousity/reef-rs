@@ -2,7 +2,8 @@
 //!
 //! Live, nothing is fed and no water is changed unless the key holder does it or sets the
 //! equipment to. Fast forward does the maintenance itself and then hands the equipment back
-//! as the key holder left it.
+//! as the key holder left it. A run for evaluation (`reef run`) feeds a tank that holds living
+//! coral and hands the feeder back likewise.
 
 use reef_core::config::STEPS_PER_DAY;
 use reef_core::equipment::{Feeder, WaterChanger};
@@ -65,21 +66,17 @@ pub fn fast_forward_rules(world: &mut World) -> Saved {
     saved
 }
 
-/// The food fast forward gives the corals for a tank day, g: the carbon they ate the day
-/// before plus the carbon they burnt beyond what their symbionts fixed
-/// (`Corals::yesterday`), as food of `equipment.food_c`; at most `feed_g_per_100l_day` for
-/// the tank's litres, and none without a living colony.
+/// The food automatic feeding gives the corals for a tank day, g: `feed_share_per_day` of the
+/// carbon in the living colonies' tissue, as food of `equipment.food_c`; at most
+/// `feed_g_per_100l_day` for the tank's litres, and none without a living colony. Scaled to
+/// what lives in the tank, so that a few frags cannot be overfed.
 pub fn coral_feed_g(world: &World) -> f64 {
-    if !world.corals.colonies.iter().any(|c| c.alive) {
-        return 0.0;
-    }
+    let tissue_c: f64 = world.corals.colonies.iter().filter(|c| c.alive).map(|c| c.tissue_c()).sum();
     let p = &world.params.equipment;
-    let day = &world.corals.yesterday;
-    let wanted_c = day.eaten_c + (day.burnt_c - day.fixed_c).max(0.0);
     let limit = p.feed_g_per_100l_day * world.cfg.gross_litres() / 100.0;
-    let grams = (wanted_c / p.food_c).min(limit);
+    let ration = p.feed_share_per_day * tissue_c / p.food_c;
     // anything that is no amount of food feeds nothing
-    if grams.is_finite() && grams > 0.0 { grams } else { 0.0 }
+    if ration.is_finite() && ration > 0.0 && limit > 0.0 { ration.min(limit) } else { 0.0 }
 }
 
 /// Sets the feeder to one meal of `coral_feed_g` grams at noon, or to no meal when that is
@@ -91,10 +88,39 @@ pub fn feed_for_the_day(world: &mut World) {
 }
 
 /// What fast forward does before every step: at the first step of a tank day the day's meal
-/// is set from the day before (`feed_for_the_day`).
+/// is set anew (`feed_for_the_day`).
 pub fn before_step(world: &mut World) {
     if world.step.is_multiple_of(STEPS_PER_DAY) {
         feed_for_the_day(world);
+    }
+}
+
+/// The meal of a run for evaluation or development (`reef run`), set before its first step
+/// and at the first step of every tank day: as fast forward's (`feed_for_the_day`), unless
+/// the tank's own feeder `own` has meal times. Those are the key holder's setting, and the
+/// feeder is then left alone.
+pub fn evaluation_meal(world: &mut World, own: &Feeder) {
+    if own.times_s.is_empty() {
+        feed_for_the_day(world);
+    }
+}
+
+/// What `evaluation_meal` will do with this tank, as the line `reef run` prints at its start.
+pub fn evaluation_line(world: &World) -> String {
+    let feeder = &world.equip.feeder;
+    let grams = coral_feed_g(world);
+    match feeder.times_s.len() {
+        0 if grams > 0.0 => format!(
+            "feeding: {:.2} mg today at noon, {} % of the living corals' tissue carbon a day",
+            grams * 1e3,
+            world.params.equipment.feed_share_per_day * 100.0
+        ),
+        0 => "feeding: none (no living coral)".into(),
+        n => format!(
+            "feeding: as the tank's feeder is set, {n} meal{} of {:.2} g a day",
+            if n == 1 { "" } else { "s" },
+            feeder.grams
+        ),
     }
 }
 
@@ -181,59 +207,65 @@ mod tests {
         w
     }
 
-    fn day(fixed_c: f64, burnt_c: f64, eaten_c: f64) -> DayTotals {
-        DayTotals { fixed_c, burnt_c, eaten_c }
-    }
-
     fn limit_g(w: &World) -> f64 {
         w.params.equipment.feed_g_per_100l_day * w.cfg.gross_litres() / 100.0
     }
 
+    /// The day's food for the tissue the living colonies of `w` hold, g, by the rule.
+    fn ration_g(w: &World) -> f64 {
+        let tissue: f64 = w.corals.colonies.iter().filter(|c| c.alive).map(|c| c.tissue_c()).sum();
+        w.params.equipment.feed_share_per_day * tissue / w.params.equipment.food_c
+    }
+
     #[test]
-    fn corals_are_fed_what_they_ate_and_lacked() {
+    fn corals_are_fed_a_share_of_their_tissue() {
         let mut w = reef();
-        let food_c = w.params.equipment.food_c;
-        w.corals.yesterday = day(1e-3, 3e-3, 0.5e-3);
+        assert_eq!(w.params.equipment.feed_share_per_day, 0.02);
         let grams = coral_feed_g(&w);
-        assert!((grams / (2.5e-3 / food_c) - 1.0).abs() < 1e-12, "{grams}");
-        assert!(grams < limit_g(&w));
+        assert!(grams > 0.0 && grams == ration_g(&w), "{grams}");
+        assert!(grams < 0.01 * limit_g(&w), "a frag's ration is far below the feeder's daily amount");
         feed_for_the_day(&mut w);
         assert_eq!(w.equip.feeder, Feeder { times_s: vec![12 * 3600], grams });
         assert!(w.drain_events().iter().all(|e| !matches!(e, Event::Command { .. })), "set, not commanded");
-        // a day with carbon to spare: what they ate, no more
-        w.corals.yesterday = day(3e-3, 1e-3, 0.5e-3);
-        assert!((coral_feed_g(&w) / (0.5e-3 / food_c) - 1.0).abs() < 1e-12);
-        // a day on which they ate nothing and lacked nothing: no meal
-        w.corals.yesterday = day(3e-3, 1e-3, 0.0);
+        // what the corals did the day before does not count: the ration follows the tissue
+        w.corals.yesterday = DayTotals { fixed_c: 1e-3, burnt_c: 3.0, eaten_c: 0.5 };
+        assert_eq!(coral_feed_g(&w), grams);
+        // twice the tissue, twice the food
+        for cell in &mut w.corals.colonies[0].cells {
+            cell.host_c *= 2.0;
+            cell.sym_c *= 2.0;
+        }
+        assert!((coral_feed_g(&w) / grams - 2.0).abs() < 1e-12);
+        // a second colony adds its own
+        let before = coral_feed_g(&w);
+        crate::hatch::side_world::place(&mut w, 1, &reef_core::coral::brain::naive_net()).unwrap();
+        assert!(coral_feed_g(&w) > before && coral_feed_g(&w) == ration_g(&w));
+    }
+
+    #[test]
+    fn the_ration_never_exceeds_the_feeders_daily_amount() {
+        let mut w = reef();
+        w.params.equipment.feed_share_per_day = 1.0e9;
+        assert_eq!(coral_feed_g(&w), limit_g(&w));
+        feed_for_the_day(&mut w);
+        assert_eq!(w.equip.feeder, Feeder { times_s: vec![12 * 3600], grams: limit_g(&w) });
+        // numbers that are no numbers feed nothing
+        w.params.equipment.feed_share_per_day = f64::NAN;
         assert_eq!(coral_feed_g(&w), 0.0);
+        w.params.equipment.feed_share_per_day = 0.0;
         feed_for_the_day(&mut w);
         assert!(w.equip.feeder.times_s.is_empty());
     }
 
     #[test]
-    fn a_hungry_tank_is_fed_up_to_the_limit() {
-        let mut w = reef();
-        w.corals.yesterday = day(0.0, 1.0, 0.0); // a mole short: far more than any feeder gives
-        assert!(1.0 / w.params.equipment.food_c > limit_g(&w));
-        assert_eq!(coral_feed_g(&w), limit_g(&w));
-        feed_for_the_day(&mut w);
-        assert_eq!(w.equip.feeder, Feeder { times_s: vec![12 * 3600], grams: limit_g(&w) });
-        // numbers that are no numbers feed nothing
-        w.corals.yesterday = day(0.0, f64::NAN, 0.0);
-        assert_eq!(coral_feed_g(&w), 0.0);
-    }
-
-    #[test]
     fn no_corals_no_food() {
         let mut w = world();
-        w.corals.yesterday = day(1e-3, 3e-3, 0.5e-3);
         w.equip.feeder.times_s = vec![600];
         assert_eq!(coral_feed_g(&w), 0.0);
         feed_for_the_day(&mut w);
         assert!(w.equip.feeder.times_s.is_empty());
         // nor for the dead
         let mut w = reef();
-        w.corals.yesterday = day(1e-3, 3e-3, 0.5e-3);
         assert!(coral_feed_g(&w) > 0.0);
         w.corals.colonies[0].alive = false;
         assert_eq!(coral_feed_g(&w), 0.0);
@@ -242,7 +274,6 @@ mod tests {
     #[test]
     fn the_key_holders_feeder_comes_back() {
         let mut w = reef();
-        w.corals.yesterday = day(1e-3, 3e-3, 0.5e-3);
         w.apply(Command::SetFeeder { times_s: vec![600, 7200], grams: 0.2 }).unwrap();
         let before = w.to_bytes();
         let saved = fast_forward_rules(&mut w);
@@ -256,23 +287,79 @@ mod tests {
     #[test]
     fn the_meal_is_set_anew_at_the_first_step_of_a_tank_day() {
         let mut w = reef();
-        w.corals.yesterday = day(1e-3, 3e-3, 0.5e-3);
         let saved = fast_forward_rules(&mut w);
         let first = w.equip.feeder.clone();
-        w.corals.yesterday = day(1e-3, 2e-3, 0.0);
+        // the colony grew since
+        for cell in &mut w.corals.colonies[0].cells {
+            cell.host_c *= 3.0;
+        }
         w.step = STEPS_PER_DAY - 1;
         before_step(&mut w);
         assert_eq!(w.equip.feeder, first, "not within a day");
         w.step = STEPS_PER_DAY;
         before_step(&mut w);
-        assert_eq!(w.equip.feeder, Feeder { times_s: vec![12 * 3600], grams: 1e-3 / w.params.equipment.food_c });
+        assert!(w.equip.feeder.grams > first.grams);
+        assert_eq!(w.equip.feeder, Feeder { times_s: vec![12 * 3600], grams: ration_g(&w) });
         restore(&mut w, saved);
+    }
+
+    #[test]
+    fn an_evaluation_run_feeds_a_tank_with_coral() {
+        let mut w = reef();
+        let own = w.equip.feeder.clone();
+        assert!(own.times_s.is_empty());
+        let grams = ration_g(&w);
+        assert_eq!(
+            evaluation_line(&w),
+            format!("feeding: {:.2} mg today at noon, 2 % of the living corals' tissue carbon a day", grams * 1e3)
+        );
+        evaluation_meal(&mut w, &own);
+        assert_eq!(w.equip.feeder, Feeder { times_s: vec![12 * 3600], grams });
+        assert!(w.drain_events().iter().all(|e| !matches!(e, Event::Command { .. })), "set, not commanded");
+        // the next day's call follows the tissue, and stops when nothing lives
+        for cell in &mut w.corals.colonies[0].cells {
+            cell.host_c *= 2.0;
+        }
+        evaluation_meal(&mut w, &own);
+        assert_eq!(w.equip.feeder, Feeder { times_s: vec![12 * 3600], grams: ration_g(&w) });
+        assert!(ration_g(&w) > grams);
+        w.corals.colonies[0].alive = false;
+        evaluation_meal(&mut w, &own);
+        assert!(w.equip.feeder.times_s.is_empty());
+    }
+
+    #[test]
+    fn no_coral_no_evaluation_meal() {
+        let mut w = world();
+        let own = w.equip.feeder.clone();
+        assert_eq!(evaluation_line(&w), "feeding: none (no living coral)");
+        evaluation_meal(&mut w, &own);
+        assert!(w.equip.feeder.times_s.is_empty());
+        // nor for the dead
+        let mut w = reef();
+        w.corals.colonies[0].alive = false;
+        assert_eq!(evaluation_line(&w), "feeding: none (no living coral)");
+        evaluation_meal(&mut w, &own);
+        assert!(w.equip.feeder.times_s.is_empty());
+    }
+
+    #[test]
+    fn a_key_holders_meal_times_are_left_alone() {
+        for mut w in [reef(), world()] {
+            w.equip.feeder = Feeder { times_s: vec![3600], grams: 0.1 };
+            let own = w.equip.feeder.clone();
+            assert_eq!(evaluation_line(&w), "feeding: as the tank's feeder is set, 1 meal of 0.10 g a day");
+            evaluation_meal(&mut w, &own);
+            assert_eq!(w.equip.feeder, own);
+        }
+        let mut w = reef();
+        w.equip.feeder = Feeder { times_s: vec![3600, 7200], grams: 0.1 };
+        assert_eq!(evaluation_line(&w), "feeding: as the tank's feeder is set, 2 meals of 0.10 g a day");
     }
 
     #[test]
     fn fast_forward_leaves_the_dosers() {
         let mut w = reef();
-        w.corals.yesterday = day(1e-3, 3e-3, 0.5e-3);
         let doser = w.equip.doser.clone();
         assert!(doser.alk_target > 0.0 && doser.ca_target > 0.0, "the tank doses");
         let saved = fast_forward_rules(&mut w);

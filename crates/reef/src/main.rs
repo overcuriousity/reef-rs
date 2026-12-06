@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use clap::{Parser, Subcommand};
+use reef::serve::maintenance;
 use reef_core::config::{BACK_SHARE, CELL_M, FRONT_SHARE, HEIGHT_CELLS, ROCK_SHARE, STEPS_PER_DAY};
 use reef_core::fields::Field;
 use reef_core::strain::{Ability, N_ABILITIES};
@@ -59,6 +60,10 @@ enum Cmd {
         /// Directory for the measurement log; no log if omitted
         #[arg(long)]
         log: Option<PathBuf>,
+        /// Do not feed: by default a tank that holds living coral and has no meal times of
+        /// its own gets one meal a day at noon for the run, sized to the corals' tissue
+        #[arg(long)]
+        no_feed: bool,
         #[arg(long)]
         out: PathBuf,
     },
@@ -135,6 +140,10 @@ enum Cmd {
         /// A world file whose open water the frags are kept in; a new small tank's water if omitted
         #[arg(long)]
         water: Option<PathBuf>,
+        /// A measurement log (of `reef run --log`) whose last full tank day gives the held
+        /// water's concentrations, as that day's mean, instead of those of the `--water` file
+        #[arg(long, requires = "water")]
+        water_log: Option<PathBuf>,
         /// Steps a frag lives, instead of whole days
         #[arg(long, hide = true)]
         steps: Option<u64>,
@@ -260,8 +269,10 @@ fn run(cli: Cli) -> Result<(), String> {
             println!("created {} ({:.1} L)", out.display(), world.cfg.gross_litres());
             Ok(())
         }
-        Cmd::Run { file, days, threads, log, out } => run_forward(&file, days, threads, log.as_deref(), &out),
-        Cmd::Hatch { species, generations, population, days, seed, threads, water, steps, out } => {
+        Cmd::Run { file, days, threads, log, no_feed, out } => {
+            run_forward(&file, days, threads, log.as_deref(), !no_feed, &out)
+        }
+        Cmd::Hatch { species, generations, population, days, seed, threads, water, water_log, steps, out } => {
             let threads = match threads {
                 Some(n) => n,
                 None => std::thread::available_parallelism().map_or(1, |n| n.get()),
@@ -270,7 +281,15 @@ fn run(cli: Cli) -> Result<(), String> {
                 return Err(format!("there is no coral species {species:?}"));
             }
             let (held, water_from) = match &water {
-                Some(path) => (open_world(path)?.held_water(), format!("the open water of {}", path.display())),
+                Some(path) => {
+                    let held = reef::hatch::side_world::held_water_of(&open_world(path)?, water_log.as_deref())?;
+                    let mut from = format!("the open water of {}", path.display());
+                    if let Some(dir) = &water_log {
+                        from +=
+                            &format!(", its concentrations the mean of the last full tank day in {}", dir.display());
+                    }
+                    (held, from)
+                }
                 None => {
                     let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed };
                     let fresh = World::create(cfg, Params::default_params(), 0).map_err(|e| e.to_string())?;
@@ -367,6 +386,7 @@ fn run_forward(
     days: f64,
     threads: Option<usize>,
     log_dir: Option<&Path>,
+    feed: bool,
     out: &Path,
 ) -> Result<(), String> {
     if !(days.is_finite() && (0.0..=MAX_RUN_DAYS).contains(&days)) {
@@ -389,10 +409,20 @@ fn run_forward(
         None => None,
     };
     let pool = thread_pool(threads)?;
+    // The run feeds a tank that holds living coral (`maintenance::evaluation_meal`); the
+    // feeder comes back as the tank had it before the result is saved.
+    let own_feeder = world.equip.feeder.clone();
+    if feed {
+        println!("{}", maintenance::evaluation_line(&world));
+        maintenance::evaluation_meal(&mut world, &own_feeder);
+    }
     let mut day_started = Instant::now();
     let mut steps_today = 0u64;
     pool.install(|| -> Result<(), String> {
         for _ in 0..steps {
+            if feed && world.step.is_multiple_of(STEPS_PER_DAY) {
+                maintenance::evaluation_meal(&mut world, &own_feeder);
+            }
             let events = world.drain_events();
             if let Some(writer) = log.as_mut() {
                 writer.record(&world, &events).map_err(|e| format!("writing the log failed: {e}"))?;
@@ -410,6 +440,7 @@ fn run_forward(
         Ok(())
     })?;
     check(&world)?;
+    world.equip.feeder = own_feeder;
     save(&world, out).map_err(|e| format!("{}: {e}", out.display()))?;
     println!("saved {} at step {}", out.display(), world.step);
     Ok(())

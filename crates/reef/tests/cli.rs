@@ -169,6 +169,36 @@ fn run_prints_one_line_per_tank_day() {
 }
 
 #[test]
+fn run_feeds_a_tank_with_coral_and_hands_the_feeder_back() {
+    let dir = temp_dir("run-feeds");
+    small_world(&dir);
+    let feeding =
+        |o: &Output| stdout(o).lines().filter(|l| l.starts_with("feeding: ")).map(String::from).collect::<Vec<_>>();
+    // no coral: nothing to feed
+    let o = reef(&dir, &["run", "a.reef", "--days", "0.0005", "--out", "b.reef"]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert_eq!(feeding(&o), ["feeding: none (no living coral)"]);
+    // a frag: fed for the run (four steps), and the tank's feeder comes back as it was
+    let mut w = reef_core::load(&dir.join("a.reef")).unwrap();
+    reef::hatch::side_world::place(&mut w, 0, &reef_core::coral::brain::naive_net()).unwrap();
+    reef_core::save(&w, &dir.join("frag.reef")).unwrap();
+    let o = reef(&dir, &["run", "frag.reef", "--days", "0.0005", "--out", "c.reef"]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    let lines = feeding(&o);
+    assert!(
+        lines.len() == 1 && lines[0].ends_with("mg today at noon, 2 % of the living corals' tissue carbon a day"),
+        "{lines:?}"
+    );
+    assert_eq!(reef_core::load(&dir.join("c.reef")).unwrap().equip.feeder, w.equip.feeder);
+    // --no-feed: the run says nothing about feeding and sets nothing
+    let o = reef(&dir, &["run", "frag.reef", "--days", "0.0005", "--no-feed", "--out", "d.reef"]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert!(feeding(&o).is_empty(), "{}", stdout(&o));
+    assert_eq!(reef_core::load(&dir.join("d.reef")).unwrap().equip.feeder, w.equip.feeder);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_world_gone_wrong_is_not_saved() {
     use reef_core::fields::Field;
     let dir = temp_dir("gone-wrong");

@@ -1,6 +1,6 @@
 # Sprite iteration: naturalism, detail and animation
 
-Date: 2026-12-03. Status: required visual refinement before the artwork is final.
+Date: 2026-12-03. Status: second-pass artwork delivered and audited on 2026-12-06; final real-renderer acceptance remains pending.
 
 ## Quality bar
 
@@ -74,3 +74,12 @@ on their orange-and-white colour pattern, the detail artwork holds up in
 close-up, all seven animations read clearly, and representative assets look
 cohesive under the actual renderer. Regenerate all files and rerun the complete
 87-file technical and glow-alignment audit after the visual changes.
+
+
+## Second-pass delivery (2026-12-06)
+
+The replacement drawing sources use reference-led anatomy, independently authored base/detail geometry, organic bar edges, clustered colour and coordinated body/fin poses. Female and juvenile prototypes were visually approved before the full set was propagated. All 42 clownfish, six Trochus and one copepod PNGs were regenerated and checked byte-for-byte against their sources.
+
+Review material includes the source-attributed species boards, colour and silhouette prototypes, base/detail contact sheets, animation GIFs, before/after sheets and review-only blue/moon RGB multiplication. The lighting derivatives are explicitly approximations and are not runtime assets.
+
+The remaining acceptance item is inspection of representative animal sprites under the real animal renderer when that renderer exists. The current review-only lighting previews do not claim to satisfy that final in-tank check.

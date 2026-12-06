@@ -155,7 +155,8 @@ photoinhib_beta = { value = 0.02, unit = "relative to the initial slope", source
 [equipment]
 change_every_days = { value = 7.0, unit = "days between automatic water changes; 0 for none", source = "assumption (common practice)" }
 change_fraction = { value = 0.10, unit = "share of the open water replaced", source = "assumption (common practice)" }
-surface_par = { value = 300.0, unit = "umol photons per m2 per s at full power", source = "assumption" }
+surface_par = { value = 500.0, unit = "umol photons per m2 per s at full power", source = "decided by the owner 2026-12-05: as strong as a high-end fixture (was 300.0, an assumption). Red Sea lists the ReefLED 90 at about 500 at the surface and 150 at 50 cm (read 2026-12-05 as a search result's summary of the product page; the page itself was not opened)" }
+lamp_height_m = { value = 0.21, unit = "m above the water", source = "Red Sea's PAR map of the ReefLED 90 is taken with the fixture 21 cm above the water (read 2026-12-05 as a search result's summary of the product page; the page itself was not opened)" }
 skim_pom = { value = 0.5, unit = "1/day", source = "assumption" }
 skim_dom = { value = 0.05, unit = "1/day", source = "assumption" }
 skim_cells = { value = 0.2, unit = "1/day", source = "assumption" }
@@ -163,6 +164,7 @@ alk_target = { value = 2.5, unit = "eq/m3", source = "assumption (7 dKH)" }
 ca_target = { value = 10.5, unit = "mol/m3", source = "assumption (420 ppm)" }
 temp_target = { value = 25.0, unit = "degC", source = "assumption" }
 feed_g_per_100l_day = { value = 0.5, unit = "g dry food", source = "assumption" }
+feed_share_per_day = { value = 0.02, unit = "mol food C per mol C of living coral tissue per day", source = "assumption. Decided by the owner 2026-12-05: automatic feeding is scaled to what lives in the tank (a fixed share of the corals' tissue carbon a day), after a run fed the feeder's full daily amount to two frags and the water filled with nitrate and phosphate. The share was chosen with that run seen: its frags burnt about 3.6 % of their tissue carbon a day" }
 food_c = { value = 0.0375, unit = "mol per g", source = "assumption (45% carbon by mass)" }
 food_n = { value = 0.0057, unit = "mol per g", source = "assumption (8% nitrogen by mass)" }
 food_p = { value = 0.00032, unit = "mol per g", source = "assumption (1% phosphorus by mass)" }

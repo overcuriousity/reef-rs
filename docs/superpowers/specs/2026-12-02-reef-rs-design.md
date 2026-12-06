@@ -413,6 +413,26 @@ nearly still. This is a rule of thumb, not a result of three-dimensional flow.
   reaching the eyes, plus touch and flow. Every individual gives off a slightly
   different signature, so recognising a particular neighbour is possible but
   must be learned. **(author's call)**
+- **The keeper at the glass (the owner's idea, recorded 2026-12-06; for the
+  stage with the fish).** Fish in a real tank come to know their keeper passing
+  by. The equivalent here: while someone who has entered the access key has the
+  pointer over the tank, a presence stands in front of the glass at that place,
+  and animals whose eyes face the front glass can see it, as one more thing in
+  their sight. Nothing tells a fish what it means. That this presence is
+  followed by food (the key holder feeds) is for the fish to learn in its life,
+  like the recognising of a neighbour above; a fish that never was fed after it
+  has no reason to come. Visitors without the key are not seen: they cannot act
+  on the tank. To settle when that stage is designed:
+  - It is an input to the simulation from outside, like a command: it is taken
+    in at a step, recorded with the events, and a replay with the same record
+    gives the same tank (section 13, repeatability). It is not the picture
+    acting back on the simulation (section 10): the pointer's place is sent by
+    the key holder's browser as a control, not read off anyone's view.
+  - What the animal senses: where along the glass, and that something is there;
+    whether also how it moves. One keeper, or several key holders at once.
+  - A phone has no pointer: a touch, or the finger's last place for a while.
+  - Fast forward and runs for evaluation have no keeper; the hatchery needs a
+    stand-in if recognising the keeper is to be bred rather than learned.
 
 ### 6.7 Equipment and control
 
@@ -434,9 +454,18 @@ nearly still. This is a rule of thumb, not a result of three-dimensional flow.
     way.
   - **Runs for evaluation and development are fed (decided by the owner on
     2026-12-05).** `reef run` and the long checks feed a tank that holds living
-    coral by themselves: the feeder's daily amount, once a day. The hatchery
-    keeps its frags in the water of such a fed tank, averaged over a day.
-    Live running stays as above. **(author's call on the amount)**
+    coral by themselves, once a day. The hatchery keeps its frags in the water
+    of such a fed tank, averaged over a day. Live running stays as above.
+  - **Automatic feeding is scaled to what lives in the tank (decided by the
+    owner on 2026-12-05, later the same day).** Wherever the program feeds by
+    itself (fast forward, the settling days of a migration, `reef run`) the
+    day's food is a fixed share of the carbon in the living corals' tissue
+    (`equipment.feed_share_per_day`, 2 % a day), never more than the feeder's
+    daily amount for the tank's size, so that overfeeding is practically not
+    possible. This replaces both earlier amounts: the feeder's full daily
+    amount in `reef run` (two frags in 455 L got 2.27 g a day and the water
+    filled with nitrate and phosphate) and fast forward's "what the corals ate
+    and lacked the day before". **(author's call on the share)**
 - **Minerals are always ideal (owner's decision).** The mineral make-up of the
   water (salinity, calcium, magnesium, alkalinity) is taken to be at its best
   at all times, and any water that enters the tank is ideal seawater. Mineral

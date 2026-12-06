@@ -246,17 +246,22 @@ fn through_one_cell(pool_conc: &[f64; N_FIELDS], p: &Params) -> [f64; N_BANDS] {
 }
 
 /// The light of every row of a tank `h` fine cells high in a column of water only, with
-/// nothing shading it: row `y` gets `top · through^(y + 1)`. It is the light of the open water
-/// in front of and behind the rock at that depth.
+/// nothing shading it: row `y` gets `top · through^(y + 1) · H / (H + d)`, where `d` is the
+/// depth of the row's lower edge and `H` the lamp's height above the water
+/// (`equipment.lamp_height_m`): the water takes its share, and the lamp's light thins with the
+/// distance from the lamp. It is the light of the open water in front of and behind the rock
+/// at that depth, never more than the light at the surface.
 pub fn row_profile(h: usize, top: &[f64; N_BANDS], pool_conc: &[f64; N_FIELDS], p: &Params) -> Vec<[f32; N_BANDS]> {
     let through = through_one_cell(pool_conc, p);
+    let height = p.equipment.lamp_height_m;
     let mut beam = *top;
     (0..h)
-        .map(|_| {
+        .map(|y| {
             for b in 0..N_BANDS {
                 beam[b] *= through[b];
             }
-            beam.map(|v| v as f32)
+            let thinned = height / (height + (y + 1) as f64 * FINE_M);
+            beam.map(|v| (v * thinned) as f32)
         })
         .collect()
 }
@@ -515,8 +520,11 @@ mod tests {
         let p = Params::default_params();
         let l = compute_light(&FineOf(&g), &TOP, &CLEAN, &p);
         let bottom = fine(&l, &g, 30, 160);
-        assert!(bottom[3] / 100.0 > 0.97, "450 nm: {}", bottom[3]);
-        assert!((0.60..0.90).contains(&(bottom[15] / 100.0)), "690 nm: {}", bottom[15]);
+        // what the water took, with the lamp's thinning over the 161 fine rows taken out
+        let height = p.equipment.lamp_height_m;
+        let thinned = 100.0 * (height / (height + 161.0 * FINE_M)) as f32;
+        assert!(bottom[3] / thinned > 0.97, "450 nm: {}", bottom[3]);
+        assert!((0.60..0.90).contains(&(bottom[15] / thinned)), "690 nm: {}", bottom[15]);
         assert!(fine(&l, &g, 30, 10)[15] > bottom[15]);
     }
 
@@ -664,6 +672,72 @@ mod tests {
         assert!(sum[3] > 0.0);
     }
 
+    /// Parameters whose water takes no light at all, with the lamp `height` m above it.
+    fn clear_water(height: f64) -> Params {
+        let mut p = Params::default_params();
+        p.light.water_abs = [0.0; N_BANDS];
+        p.light.cdom_a440 = 0.0;
+        p.light.pom_atten = 0.0;
+        p.equipment.lamp_height_m = height;
+        p
+    }
+
+    #[test]
+    fn the_lamps_light_thins_with_depth() {
+        let mut conc = CLEAN;
+        conc[Field::DomRC as usize] = 0.2;
+        conc[Field::PomC as usize] = 0.3;
+        // fine row 165 ends 0.498 m under the surface, 0.708 m from a lamp 0.21 m above it
+        let profile = row_profile(180, &TOP, &conc, &clear_water(0.21));
+        assert!(((165 + 1) as f64 * FINE_M - 0.498).abs() < 1e-12);
+        for b in 0..N_BANDS {
+            let (got, want) = (profile[165][b] as f64, TOP[b] * 0.21 / 0.708);
+            assert!((got / want - 1.0).abs() < 1e-6, "band {b}: {got} vs {want}");
+        }
+    }
+
+    #[test]
+    fn light_never_exceeds_the_surface() {
+        for (height, water) in [(0.001, true), (0.21, true), (5.0, true), (0.001, false), (0.21, false), (5.0, false)] {
+            let mut p = clear_water(height);
+            if water {
+                p.light = Params::default_params().light;
+            }
+            // a tank shallower and one deeper than the reference tank's 180 fine rows
+            for h in [40, 180, 400] {
+                let profile = row_profile(h, &TOP, &CLEAN, &p);
+                assert_eq!(profile.len(), h);
+                for b in 0..N_BANDS {
+                    let mut above = TOP[b];
+                    for (y, row) in profile.iter().enumerate() {
+                        let v = row[b] as f64;
+                        assert!(v.is_finite() && v > 0.0, "height {height}, row {y}, band {b}: {v}");
+                        assert!(v < above, "height {height}, row {y}, band {b}: {v} is not under {above}");
+                        above = v;
+                    }
+                }
+            }
+        }
+    }
+
+    /// The moonlight is the lamp's own blue channels at a low level, so it reaches the water
+    /// through `row_profile` like the day's light and thins by the same factor.
+    #[test]
+    fn moonlight_spreads_like_the_lamp() {
+        let p = clear_water(0.21);
+        let equip = crate::testutil::small_world(1).equip;
+        // two in the morning under a full moon: the schedule is dark, the moonlight is on
+        let full_moon = NEW_MOON_UNIX_S + (SYNODIC_DAYS * 86400.0 / 2.0) as i64;
+        let moon = equip.lamp_output(2 * 3600, full_moon);
+        let noon = equip.lamp_output(12 * 3600, full_moon);
+        assert!(moon.iter().sum::<f64>() > 0.0 && moon.iter().sum::<f64>() < 0.05 * noon.iter().sum::<f64>());
+        let profile = row_profile(180, &moon, &CLEAN, &p);
+        for b in (0..N_BANDS).filter(|b| moon[*b] > 1e-6) {
+            let (got, want) = (profile[165][b] as f64, moon[b] * 0.21 / 0.708);
+            assert!((got / want - 1.0).abs() < 1e-6, "band {b}: {got} vs {want}");
+        }
+    }
+
     #[test]
     fn a_fine_column_matches_two_coarse_rows() {
         // two fine rows weaken the light as one 6 mm row did: exp(-k · 6 mm)
@@ -677,7 +751,9 @@ mod tests {
             let yellow = lp.cdom_a440 * 0.2 * (-lp.cdom_slope * (band_centre_nm(b) - 440.0)).exp();
             let k = lp.water_abs[b] + yellow + lp.pom_atten * 0.3;
             for row in [0usize, 9, 89] {
-                let want = 100.0 * (-k * crate::config::CELL_M * (row + 1) as f64).exp();
+                let depth = crate::config::CELL_M * (row + 1) as f64;
+                let height = p.equipment.lamp_height_m;
+                let want = 100.0 * (-k * depth).exp() * height / (height + depth);
                 let got = profile[2 * row + 1][b] as f64;
                 assert!((got / want - 1.0).abs() < 1e-5, "band {b}, 6 mm row {row}: {got} vs {want}");
             }
