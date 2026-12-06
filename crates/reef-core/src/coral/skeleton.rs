@@ -187,6 +187,8 @@ pub fn grow(
                 colony.cells[nearest].sym_c += sym;
             }
         }
+        // new surface that got none of it takes symbionts from the tissue beside it
+        colony.seed_symbionts(first_new, |c| touches_water(&fine, c.x as usize, c.y as usize));
         let t = &mut colony.tips[i];
         (t.x, t.y, t.angle) = (next.0, next.1, angle);
         t.since_fork += 1.0;
@@ -500,6 +502,8 @@ mod tests {
             for k in &c.cells {
                 if !touches_water(&fine, k.x as usize, k.y as usize) {
                     assert_eq!((k.host_c, k.sym_c), (0.0, 0.0), "({}, {})", k.x, k.y);
+                } else {
+                    assert!(k.sym_c > 0.0, "no surface is left without symbionts: ({}, {})", k.x, k.y);
                 }
             }
         }
