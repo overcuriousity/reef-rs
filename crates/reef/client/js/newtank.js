@@ -3,6 +3,8 @@
 // The first part is pure; `NewTank` is the page's. The server draws the rockscapes
 // (`api/layout`) and makes the tank (`api/tank/new`); both need the key.
 
+import { failureText } from "./api.js";
+
 // A cell is 0.6 cm; the tank is 54 cm high; what `WorldConfig::validate` takes.
 const CELL_CM = 0.6;
 const HEIGHT_M = 0.54;
@@ -144,7 +146,8 @@ export class NewTank {
       this.seeds = [];
       this.onStarted(answer);
     } catch (err) {
-      this.say(`${err.text || err.message}; nothing was changed`, true);
+      this.say(failureText(err), true);
+      this.onStarted(null);
     } finally {
       this.busy = false;
       this.render();

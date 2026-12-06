@@ -199,7 +199,7 @@ only from some addresses as well, add this to the nginx site below, before `loca
 see "TLS in front: Caddy"):
 
 ```nginx
-location ~ ^/api/(command|fast-forward|rollback|copies)$ {
+location ~ ^/api/(command|fast-forward|rollback|copies|layout|tank/new|export|import|restore|run-in/abandon|run-in/go-live)$ {
     allow 192.0.2.10;      # the key holder's address
     deny all;
     proxy_pass http://127.0.0.1:8080;
@@ -318,7 +318,7 @@ inside the site block, before `reverse_proxy`:
 
 ```
 	@controls {
-		path /api/command /api/fast-forward /api/rollback /api/copies
+		path /api/command /api/fast-forward /api/rollback /api/copies /api/layout /api/tank/new /api/export /api/import /api/restore /api/run-in/*
 		not remote_ip 192.0.2.10
 	}
 	respond @controls 403

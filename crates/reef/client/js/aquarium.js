@@ -5,6 +5,7 @@
 // The first part is pure; `Aquarium` is the page's. Everything is the server's: `api/restore`,
 // `api/export`, `api/import`, `api/run-in/abandon`, `api/run-in/go-live`.
 
+import { failureText } from "./api.js";
 import { NewTank } from "./newtank.js";
 import { Pace, modeOf, progressLines, progressOf } from "./runin.js";
 import { STEPS_PER_DAY } from "./readouts.js";
@@ -187,7 +188,9 @@ export class Aquarium {
     try {
       return await request(this.keyNow());
     } catch (err) {
-      this.say(`${err.text || err.message}; nothing was changed`, true);
+      this.say(failureText(err), true);
+      // what the server holds now is read again: it may have been done in part
+      this.changed();
       return null;
     } finally {
       this.busy = false;

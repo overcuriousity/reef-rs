@@ -108,6 +108,17 @@ fn io(what: &str, path: &Path) -> impl Fn(std::io::Error) -> String {
     move |e| format!("cannot {what} {path}: {e}")
 }
 
+/// What moves into an archive entry beside the tank while it is made: the log, which stays,
+/// and the daily copies and the server's record, which are cleared from the finished entry.
+const STAGED: [&str; 3] = ["log", "copies", SERVER_JSON];
+
+/// Clears a finished entry of what only travelled in it: the tank's daily copies and the
+/// server's record.
+fn clear_entry(entry: &Path) -> Result<(), String> {
+    remove(&entry.join("copies"))?;
+    remove(&entry.join(SERVER_JSON))
+}
+
 /// Removes a file or directory tree; a missing one is fine.
 fn remove(path: &Path) -> Result<(), String> {
     let done = if path.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
@@ -152,8 +163,13 @@ pub fn archive_live(dir: &Path, why: Why, now_unix_s: i64) -> Result<Option<Arch
             let text = serde_json::to_string(&state).expect("the state is plain data");
             std::fs::write(tmp.join(RUN_IN), text).map_err(io("write", &tmp.join(RUN_IN)))?;
         }
-        if dir.join("log").exists() {
-            std::fs::rename(dir.join("log"), tmp.join("log")).map_err(io("move the log to", &tmp))?;
+        // The copies and the record go into the entry with the tank and are cleared from it
+        // once it is finished: a kill at any moment leaves the old tank whole (`recover` puts
+        // it all back) or none, never a daily copy for a start to fall back to.
+        for part in STAGED {
+            if dir.join(part).exists() {
+                std::fs::rename(dir.join(part), tmp.join(part)).map_err(io("move the tank's files to", &tmp))?;
+            }
         }
         std::fs::rename(&live, tmp.join("world.reef")).map_err(io("move the tank to", &tmp))?;
         std::fs::rename(&tmp, archive_dir(dir).join(&id)).map_err(io("finish", &tmp))
@@ -162,28 +178,36 @@ pub fn archive_live(dir: &Path, why: Why, now_unix_s: i64) -> Result<Option<Arch
         recover(dir)?;
         return Err(e);
     }
-    remove(&dir.join("copies"))?;
-    remove(&dir.join(SERVER_JSON))?;
+    clear_entry(&archive_dir(dir).join(&id))?;
     Ok(Some(note))
 }
 
-/// Undoes what a kill left half done: an archive entry still named `.tmp` gives its tank and
-/// log back if `dir` has no live file, and is removed. Run at every start.
+/// Undoes what a kill left half done: an archive entry still named `.tmp` gives its tank, log,
+/// copies and record back if `dir` has no live file, and is removed; a finished entry that
+/// still holds copies or a record (the kill came before they were cleared) is cleared. Run at
+/// every start.
 pub fn recover(dir: &Path) -> Result<(), String> {
     let Ok(entries) = std::fs::read_dir(archive_dir(dir)) else { return Ok(()) };
     for entry in entries.flatten() {
-        let tmp = entry.path();
-        if tmp.extension().and_then(|e| e.to_str()) != Some("tmp") || !tmp.is_dir() {
+        let path = entry.path();
+        if !path.is_dir() {
             continue;
         }
+        if path.extension().and_then(|e| e.to_str()) != Some("tmp") {
+            clear_entry(&path)?;
+            continue;
+        }
+        // the tank's files moved in before the tank did: they go back whether or not it had
         let live = live_file_in(dir);
-        if tmp.join("world.reef").exists() && !live.exists() {
-            std::fs::rename(tmp.join("world.reef"), &live).map_err(io("put back", &live))?;
+        if path.join("world.reef").exists() && !live.exists() {
+            std::fs::rename(path.join("world.reef"), &live).map_err(io("put back", &live))?;
         }
-        if tmp.join("log").exists() && !dir.join("log").exists() {
-            std::fs::rename(tmp.join("log"), dir.join("log")).map_err(io("put back", &dir.join("log")))?;
+        for part in STAGED {
+            if path.join(part).exists() && !dir.join(part).exists() {
+                std::fs::rename(path.join(part), dir.join(part)).map_err(io("put back", &dir.join(part)))?;
+            }
         }
-        remove(&tmp)?;
+        remove(&path)?;
     }
     Ok(())
 }
@@ -400,6 +424,62 @@ mod tests {
         assert!(holds_tank(&dir) && dir.join("log/a.jsonl").exists());
         assert!(!tmp.exists() && list_archive(&dir).is_empty());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A kill at any moment of archiving leaves the old tank whole or none: its daily copies and
+    /// the server's record travel inside the entry until it is finished, so a start never finds
+    /// copies of a tank that is already in the archive.
+    #[test]
+    fn a_kill_while_archiving_leaves_the_old_tank_whole_or_none() {
+        // killed before the entry was finished: everything comes back
+        let dir = with_tank("kill-before", 3);
+        write_server_json(&dir, &ServerJson { adopted: true, run_in: None }).unwrap();
+        let tmp = dir.join("archive/x.tmp");
+        std::fs::create_dir_all(&tmp).unwrap();
+        for part in ["log", "copies", "server.json", "world.reef"] {
+            std::fs::rename(dir.join(part), tmp.join(part)).unwrap();
+        }
+        assert!(!holds_tank(&dir));
+        recover(&dir).unwrap();
+        assert!(dir.join("copies/day-000001.reef").exists(), "its copies are back");
+        assert!(read_server_json(&dir).adopted, "its record is back");
+        assert!(live_file_in(&dir).exists() && dir.join("log/a.jsonl").exists() && !tmp.exists());
+
+        // killed when the log and the copies had moved and the tank had not yet
+        let dir4 = with_tank("kill-early", 3);
+        let tmp = dir4.join("archive/y.tmp");
+        std::fs::create_dir_all(&tmp).unwrap();
+        for part in ["log", "copies"] {
+            std::fs::rename(dir4.join(part), tmp.join(part)).unwrap();
+        }
+        recover(&dir4).unwrap();
+        assert!(dir4.join("copies/day-000001.reef").exists() && dir4.join("log/a.jsonl").exists());
+        assert!(live_file_in(&dir4).exists() && !tmp.exists());
+        std::fs::remove_dir_all(dir4).unwrap();
+
+        // killed after the entry was finished, before its copies and record were cleared away
+        let dir2 = with_tank("kill-after", 3);
+        let entry = dir2.join("archive/20270115T080000Z-day0");
+        std::fs::create_dir_all(&entry).unwrap();
+        for part in ["log", "copies", "server.json", "world.reef"] {
+            std::fs::rename(dir2.join(part), entry.join(part)).unwrap();
+        }
+        std::fs::write(entry.join("note.json"), "{}").unwrap();
+        recover(&dir2).unwrap();
+        assert!(!holds_tank(&dir2), "no copy of the archived tank is left to fall back to");
+        assert!(!dir2.join("server.json").exists());
+        assert!(!entry.join("copies").exists() && !entry.join("server.json").exists(), "cleared from the entry");
+        assert!(entry.join("world.reef").exists() && entry.join("log/a.jsonl").exists());
+
+        // and archiving itself leaves neither in the entry nor in the directory
+        let dir3 = with_tank("kill-none", 3);
+        let note = archive_live(&dir3, Why::Import, 1_800_000_000).unwrap().unwrap();
+        let entry = dir3.join("archive").join(&note.id);
+        assert!(!entry.join("copies").exists() && !entry.join("server.json").exists());
+        assert!(!dir3.join("copies").exists() && !dir3.join("server.json").exists());
+        for d in [dir, dir2, dir3] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
     }
 
     #[test]

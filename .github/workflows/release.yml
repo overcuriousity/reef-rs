@@ -25,6 +25,17 @@ jobs:
           cargo test -p reef --release
       - name: Build
         run: cargo build --release -p reef --target x86_64-unknown-linux-musl
+      - name: The built binary runs, and how fast it steps beside the normal build
+        run: |
+          static=target/x86_64-unknown-linux-musl/release/reef
+          mkdir -p smoke/data
+          $static check-data smoke/data
+          $static new --seed 3 --length-cells 150 --depth-m 0.3 --out smoke/small.reef
+          cargo build --release -p reef
+          echo "static build:" && $static bench smoke/small.reef --threads 2
+          echo "normal build:" && target/release/reef bench smoke/small.reef --threads 2
+          # The design allows the static build to be a tenth slower at most. Read the two
+          # lines above after the first release; if it is slower, build against an old glibc.
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}

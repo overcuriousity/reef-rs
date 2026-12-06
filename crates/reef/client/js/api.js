@@ -32,6 +32,15 @@ export class ApiError extends Error {
   }
 }
 
+// What to say when a request that replaces or changes the aquarium failed. A refusal (status
+// 400 to 499) changed nothing. Without an answer, or with the server's own failure (500 and
+// above), it may have been carried out in part: an aquarium may already be in the archive.
+export function failureText(err) {
+  const text = (err && (err.text || err.message)) || "it failed";
+  const refused = err && err.status >= 400 && err.status < 500;
+  return refused ? `${text}; nothing was changed` : `${text}; it may have been done in part: see the state and the list`;
+}
+
 // The longest wait between two tries of a question that is asked again and again.
 export const LONGEST_RETRY_MS = 30000;
 
