@@ -464,8 +464,13 @@ restore a backup of the data directory (above).
 
 ## Moving to a new build
 
+For the step from the previous release (format 7) to this one (format 8) on a server set up as
+this document says, follow "Updating a server from the previous release to this one" below
+instead: it migrates the tank in its own data directory and keeps the log, the marker and the
+archive where they are.
+
 1. Build the new binary and note whether the world file format changed (`save::VERSION` in
-   `crates/reef-core/src/save.rs`).
+   `crates/reef-core/src/save/mod.rs`).
 2. Stop the server and back up the data directory (above).
 3. If the format did not change, install the new binary over the old one
    (`install -m 755 target/release/reef /usr/local/bin/reef`) and start the service.
@@ -505,3 +510,188 @@ small tank did not settle in a day), the `mv`, `install -d` and `cp -a` with scr
 directories, and the `serve --world` of its output into the new directory, which kept the old
 log and did not set the equipment again. A migration between two real format versions was not
 run, because only one format exists so far.
+
+## Updating a server from the previous release to this one (format 7 to format 8)
+
+This release writes world file format 8; the previous release (master at commit e361680) wrote
+format 7. The new binary refuses a format 7 data directory until the tank in it is carried over
+with `reef migrate`, so `install.sh` changes nothing on such a server (it says the new version
+cannot read the data) and the update is made by hand, with the commands below, in this order.
+They are run on the server as a user with `sudo`.
+
+**A tank file of formats 2 to 6 can no longer be read** by this release: `reef migrate` answers
+`no upgrade from format N to format 8`. Carry such a file to format 7 first with `reef migrate`
+of the program at commit e361680, then follow this section.
+
+**Placeholder** (not recorded in this repository; put in the real value):
+
+- `<NEW_BINARY>`: the path on the server of the new `reef` binary, copied there from a release
+  build (the release asset `reef-x86_64-linux`, or `target/release/reef` of a desktop build).
+
+The other paths are those of this document and of `install.sh`: the binary
+`/usr/local/bin/reef`, the data directory `/var/lib/reef`, the key `/etc/reef/key`, the
+service `reef` (`/etc/systemd/system/reef.service`). The copies are put in `/var/backups`. Step 0
+checks the data directory on the server; if the service names another one, use that one in
+every command below.
+
+0. Set the date used in the names of the copies, and look at the service's command line:
+
+   ```sh
+   D=$(date +%F)
+   systemctl cat reef
+   ```
+
+   The first line keeps today's date in `$D` for the commands below (in this shell only; in a
+   new shell set it again to the same date, which `ls /var/backups` shows). The second prints
+   the unit; its `ExecStart` line should read `/usr/local/bin/reef serve --data /var/lib/reef
+   --key-file /etc/reef/key ...`.
+
+1. Stop the service:
+
+   ```sh
+   sudo systemctl stop reef
+   ```
+
+   The server saves the tank and exits; the command prints nothing. `systemctl is-active reef`
+   then prints `inactive`.
+
+2. Copy the whole data directory aside, and the old binary beside it, before anything else:
+
+   ```sh
+   sudo cp -a /var/lib/reef /var/backups/reef-$D
+   sudo cp -a /usr/local/bin/reef /var/backups/reef-$D.bin
+   ```
+
+   This keeps the format 7 tank with its daily copies, log, marker and archive, and the program
+   that reads it, for the way back (step 9). Both print nothing; `sudo du -sh /var/backups/reef-$D`
+   then shows about the size of `/var/lib/reef`.
+
+3. Install the new binary and ask it about the data directory:
+
+   ```sh
+   sudo install -m 755 <NEW_BINARY> /usr/local/bin/reef
+   sudo /usr/local/bin/reef check-data /var/lib/reef
+   ```
+
+   The first puts the new program in the old one's place and prints nothing. The second is
+   expected to fail here, with exit status 1 and a line that says `world file format 7 is older
+   than this program's format 8` and names `reef migrate`. If it names
+   a format below 7, stop and go back (step 9): that file must first be migrated with the
+   program at commit e361680.
+
+4. Carry the tank to format 8, into a new file (the input is never changed):
+
+   ```sh
+   sudo /usr/local/bin/reef migrate /var/lib/reef/world.reef --out /var/backups/reef-$D-format8.reef
+   ```
+
+   It upgrades the file, computes the aquarium's current in three dimensions once, replaces the
+   parameters by this program's, lets the tank settle for 14 tank days under the new rules
+   (`--settle-days`, 14 by default) and saves the result. This takes minutes to an hour,
+   depending on the tank and the server's cores; in `docs/gates-stage2.md` a migration of the
+   reference tank over 14 days took 13.9 minutes on 6 threads of a desktop. If the connection to
+   the server drops, the migration stops with it; nothing is lost, and it can be run again. It
+   prints a table of ammonia, nitrite, nitrate (µmol/L), pH, strains and colonies before and
+   after, then lines beginning `note:`, among them `file format 7 upgraded to 8`, `format 7
+   upgraded to 8: the current computed in three dimensions, once; ...`, `parameters replaced by
+   the current defaults`, and `14 settle days run under the fast-forward rules, not logged;
+   clock moved back 14 days`; then the verdict, and last `saved
+   /var/backups/reef-<date>-format8.reef`.
+
+   - `settled: the tank recovered under the current rules`, exit status 0: go on.
+   - `NOT SETTLED: the tank is lost or still unsettled`, exit status 2: the file is saved all
+     the same, and the `note:` lines before it say why. It is expected when the daily mean of
+     ammonia (limit 3 µmol/L) or of nitrite (limit 1 µmol/L) in either of the last two settle
+     days was at or over its limit: a tank with corals fed at this release's feeding share can
+     come close to the nitrite limit (`docs/gates-stage2.md`: a day's mean of 0.92 µmol/L at the
+     share of 0.3). With only such a note, and strains and colonies after about as before, the
+     file may be used. With a note `not finite`, `matter drifted` or `no strain is alive`, do
+     not use it: go back (step 9). It is always the verdict with `--settle-days 0`, as no day
+     was run.
+
+   **Without `--keep-params`, which is what this section uses.** Without it, `reef migrate`
+   replaces the tank's parameters and its species' values by this program's; with it, it keeps
+   the file's own. Neither touches the equipment: the lamp, its schedule, caps and moonlight,
+   the heater, the doser, the pumps, the feeder's meal times and the automatic water changes
+   are kept as saved (the settling runs under the fast-forward rules and the key holder's own
+   settings are put back after it). The one exception is a lamp that is still the default lamp of the tank's
+   old parameters, which gets the new default lamp; the lamp's default did not change between
+   the previous release and this one. The keeper's page offers no way to change the parameters,
+   so a production tank holds the parameters of the build it was made with. Without
+   `--keep-params` every settled change of this release reaches the tank whatever those were:
+   the feeding share 0.3, the plumes' spreading, the corals' threefold reach for phosphate,
+   xenia's uptake of dissolved organic carbon, its stalk and drifting values, and any change
+   to the parameters or species made since the tank's build. With `--keep-params`, the
+   format 7 upgrade still sets the values format 8 added, but the feeding share becomes 0.3
+   only when the file holds exactly 0.02, and older parameter and species values stay as the
+   tank's build had them. The settled tank lives 14 tank days further (its corals grow in
+   them) while its clock is moved back, so it stands at the tank time at which it was stopped.
+
+5. Put the migrated tank in place of the old live file:
+
+   ```sh
+   sudo rm -r /var/lib/reef/copies
+   sudo install -m 600 -o reef -g reef /var/backups/reef-$D-format8.reef /var/lib/reef/world.reef
+   ```
+
+   The daily copies are format 7 and could not be rolled back to (the copy of step 2 keeps
+   them); the server makes the folder again at its start, and the first copy at the next tank
+   day boundary. The second line replaces `world.reef` with the migrated file, owned by the
+   service's account. Both print nothing. The log, `server.json` (so the equipment is not set
+   for live running a second time) and the archive stay; an archived aquarium of format 7 is
+   carried over when it is restored, as an import is.
+
+6. Ask the new binary again:
+
+   ```sh
+   sudo /usr/local/bin/reef check-data /var/lib/reef
+   ```
+
+   It prints `readable: /var/lib/reef/world.reef is of this program's file format` and exits 0.
+
+7. Start the service:
+
+   ```sh
+   sudo systemctl start reef
+   ```
+
+   It prints nothing. The tank is behind real time by the time it was stopped, which the start
+   catches up step by step (see "First start").
+
+8. Check that it runs:
+
+   ```sh
+   sudo journalctl -u reef -n 20 --no-pager
+   curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/
+   sudo /usr/local/bin/reef info /var/lib/reef/world.reef
+   ```
+
+   The log of the start ends with `listening on http://127.0.0.1:8080, tank day N, step S,
+   controls on`, with the tank's day and step; lines beginning `reef: ` before it are notes (a
+   moved clock, a copy used), and one that says the service stopped is a failure: go back. The
+   `curl` line prints `200`. `reef info` shows the tank as saved: its size, `time` with the step
+   and tank day of the journal's line or a little later, the water and nutrients near the
+   `after` column of step 4, the strains and the species. Then open the site in a browser, and
+   reload any tab that was open before the update: the page of the previous release does not
+   understand the new server's stream.
+
+9. To go back if something is wrong, at any step:
+
+   ```sh
+   sudo systemctl stop reef
+   sudo install -m 755 /var/backups/reef-$D.bin /usr/local/bin/reef
+   sudo mv /var/lib/reef /var/backups/reef-$D-failed
+   sudo cp -a /var/backups/reef-$D /var/lib/reef
+   sudo systemctl start reef
+   ```
+
+   This stops the service, puts the old binary back, moves the changed data directory aside
+   (to look at later), puts the copy of step 2 back with its owner and modes, and starts the old
+   program on the old tank. Only the third line prints anything if it fails; the journal then
+   shows the old start line `listening on ...` with the day and step before the update. The
+   tank catches up the time it was stopped.
+
+Not run: none of these commands has been run on a server, nor a migration between the two
+releases with settle days (the normal suite runs `reef migrate` on a format 7 file of the
+previous release with `--settle-days 0 --keep-params`, `crates/reef/tests/migrate.rs`). The
+release asset `reef-x86_64-linux` of this release did not exist when this was written.

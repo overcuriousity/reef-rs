@@ -571,6 +571,47 @@ lamp on from about hour 13 to 23 of the log's day), µmol/L:
   Hobby test kits resolve 0.4 to 1.1 µmol/L nitrite, so 0.5 to 0.7 reads as nothing or a trace.
 - Open: the films' turnover (stage 1 values) is the number behind it, and it has no source.
 
+## At the completion of stage 2 (2026-12-06)
+
+Measured on 2026-12-06 at commit df4b667 (branch `stage2-completion-design`), after the current
+in three dimensions, xenia's stalks as paths, the shop frags, the plumes and format 8 were built.
+Each run once. The machine was not recorded.
+
+### The run-in gate with the dose test
+
+**Passed**, no calibration needed
+(`cargo test -p reef-core --release --test gates -- --ignored gate_run_in --nocapture`, 260 s
+wall). The current is now computed once in three dimensions, so every surface meets other water
+than before; the spec's re-fit rule asked for this run.
+
+| | completion of stage 2 | Plan B2 (above) | stage 2, 2026-12-05 (top) | limit |
+|---|---|---|---|---|
+| Die-off peak, ammonia | not recorded | 0.73 µmol/L on day 1.7 | 0.74 on day 1.7 | |
+| Die-off peak, nitrite | not recorded | 3.74 µmol/L on day 2.4 | 3.74 on day 2.4 | first week |
+| Run in on | day 11.5 | day 11.5 | day 11.5 | day 22; 8 weeks |
+| Ammonia 24 h after the dose of 1 mg/L | 2.17 µmol/L | 0.96 | 1.02 | below 3 |
+| Nitrite 36 h after the dose | 0.79 µmol/L | 0.39 | 0.43 | below 1 |
+| Nitrite's peak after the dose | 8.22 µmol/L | 9.78 | 9.72 | below a quarter of the dose |
+| Strains alive at the end | 8 | 8 | 8 | |
+| Wall time | 260 s | 15.5 min, three gates together | 827 s | |
+
+The tank still runs in on the same day, but it works off the dose more slowly than before:
+ammonia after 24 h is about twice the earlier value and nitrite after 36 h about twice, both
+inside their limits, nitrite at 0.79 against 1.
+
+### The plume's time
+
+The plume of 50 colonies on the reference tank: 18 ms (budget 1 s, the design's section 4.5).
+
+### What moved out of stage 2, and what is still to run
+
+- The full hatch of both species is no longer part of stage 2 (the owner's decision of
+  2026-12-06). It runs from the branch `stage2-hatch`; taking its stocks into the program is
+  stage 3. Stage 2 is finished and released with the present stocks.
+- The 100-day check ("The check: a grown xenia" above) is still to be run, with the present
+  stocks.
+- The "migration settled" gate on the reference tank (next section) has not yet been run.
+
 ## The completion of stage 2: the reference tank carried to format 8 (to be run)
 
 Format 8 (`docs/superpowers/specs/2026-12-06-stage2-completion-design.md`, section 4.6): the
@@ -599,6 +640,8 @@ Record the table (ammonia, nitrite, nitrate, pH, strains, colonies before and af
 from `reef info` before and after, the program's verdict and exit code, its notes and the wall
 time. The plume's bench (`cargo test -p reef-core --release long_plume_of_the_reference_tank_is_timed
 -- --ignored --nocapture`, under 1,000 ms) is recorded with it.
+
+**Not yet run.** The table below is empty until it is.
 
 | | before | after |
 |---|---|---|
