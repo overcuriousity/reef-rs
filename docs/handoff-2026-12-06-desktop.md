@@ -84,6 +84,37 @@ holds the simulation track's detail. Plan C1 (corals in the view) is built and d
   laws it pays xenia to hold its polyps mostly in and pulse little, and Pocillopora to draw in at
   night and partly by day. By the spec that is a finding about the body or the world, not yet traced.
 
+## The trace, the owner's two decisions and the second short hatch (2026-12-06, night)
+
+- **Why the stocks left the seed** (`docs/params-changelog.md`, last section): a touch took 2 % of a
+  patch's tissue times its extension, which no reflex avoids; and feeding brought 1 % of the carbon
+  budget, so nothing paid for polyps out at night.
+- **Decided by the owner:** a touch in the hatchery takes no tissue until stage 3 (spec section 8);
+  Pocillopora's `clearance` is 1.0e-4 (was 1.0e-5), xenia's stays; night pulsing is left as it is; the
+  seed follows the animal (spec section 7, which closes open point 5 above).
+- **Second short hatch** of both species under these (20 generations, 24 networks, 5 days, seed 1, same
+  water). Logs: `docs/hatch/<species>/hatch-log-seeded-short-2.jsonl`. The stocks are not in the program.
+
+  | | Seeded network | Stock's best after 20 generations |
+  |---|---|---|
+  | Xenia, polyps out, lit / dark | 0.95 / 0.91 | 0.98 / 0.97 |
+  | Xenia, pulsing (mean over all patches), lit / dark | 0.24 / 0.24 | 0.24 / 0.24 |
+  | Xenia, score, mmol C | 8.23 | 8.29 |
+  | Pocillopora, polyps out, lit / dark | 0.95 / 0.91 | 0.98 / 0.97 |
+  | Pocillopora, score, mmol C | 4.79 | 4.85 |
+
+  **Both stocks kept the seeded behaviour.** Two things the short run does not settle:
+  - The 5-day probe scored xenia with half pulsing above full pulsing (8.51 against 8.27 without
+    touches). 20 generations did not move the pulsing; a full hatch may.
+  - The dark extension rose from 0.91 to 0.97: the stocks draw in less at a touch than the seed. A touch
+    that costs nothing selects against the reflex, as expected until stage 3.
+- **Still to do:** the full hatch of both species (50 generations, 32 networks, 10 days: about 1.1
+  hours a species alone on the desktop's 12 threads), the stocks into the program, then the long
+  check. The long check also has to show what a Pocillopora that catches ten times as much does to the
+  tank's particles and drifting cells.
+- **Not simulated, found on the way:** xenia takes up dissolved organic carbon, 15 times its particle
+  uptake (Bednarz et al. 2012).
+
 ## Commands (tried on 2026-12-06 from a clean directory, up to the first steps of the run)
 
     cargo build --release

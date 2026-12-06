@@ -487,8 +487,11 @@ nearly still. This is a rule of thumb, not a result of three-dimensional flow.
 - **Starter brains are seeded, then selected (decided by the owner on
   2026-12-06).** For every species the hatchery's first generation holds,
   beside the naive network, a seeded network that is made to show the species'
-  known behaviour (for pulsing xenia: polyps out and pulsing by day, in and
-  still at night). The hatchery then selects as before. Reasons: breeding from
+  known behaviour. The seed follows the animal, not what pays (decided by the
+  owner on 2026-12-06: a sound simulation settles with the real behaviour): for
+  pulsing xenia, polyps out and pulsing at all hours (Kremien et al. 2013: over
+  95 % of the time, night included); for Pocillopora, polyps out at all hours;
+  both draw in on touch. The hatchery then selects as before. Reasons: breeding from
   a naive network alone is too slow (after 50 generations xenia had not found
   a day and night rhythm that pays about 1.5 times better), it finds what pays
   in the hatchery and not what the animal does, and it will not reach the
@@ -515,6 +518,13 @@ One simulation core, used by three modes of the one `reef` program (section 3):
   day's mean of a fed run, as since Plan B2). Before, the hatchery's frag stood
   in faster water (0.39 m/s against 0.17 to 0.33) and brighter light than the
   tank's places, so what paid in the hatchery was not what pays in the tank.
+  **A touch in the hatchery takes no tissue (decided by the owner on
+  2026-12-06), until stage 3 brings animals that nip.** The frag is still
+  touched a few times a day and feels it. Before, every touch took 2 % of a
+  patch's tissue times its extension at that instant, which no reflex could
+  avoid: a frag with its polyps out lost more to the touches than it fixed, and
+  the hatchery bred polyps held in. With stage 3 the loss comes back in a form
+  that a withdrawal can protect against, in that stage's design round.
 - **Warm-up** (offline, desktop). Creates a world and runs it fast until it is
   ready for what comes next: through the run-in (2 to 8 weeks with live rock),
   or on through months of maturing before demanding species go in. Produces a

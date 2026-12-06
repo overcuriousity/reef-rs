@@ -789,7 +789,12 @@ mod tests {
     #[test]
     fn too_much_light_raises_stress_and_sheds_symbionts() {
         let (mut colony, sp) = one_patch();
-        let bright = env(400.0, 0.1);
+        // without food: what the symbionts build from a catch is not this test's matter
+        let mut bright = env(400.0, 0.1);
+        for f in [Field::PomC, Field::PomN, Field::PomP] {
+            bright.conc[f as usize] = 0.0;
+        }
+        bright.drift_c = 0.0;
         let out = run(&colony, &sp, &bright, NAIVE);
         assert!(out.cells[0].stress > 0.0, "more photons than the symbionts can use");
         let calm = run(&colony, &sp, &env(5.0, 0.1), NAIVE);
@@ -956,7 +961,10 @@ mod tests {
         let out = run(&colony, &sp, &lit, all);
         assert!(out.eaten_c > 0.0);
         assert!(out.d_pool[Field::DomLC as usize] > 0.0);
-        assert!(out.cells[0].d_sym < 0.0, "expelled");
+        // expelled: fewer symbionts than with the same feeding and mucus and no expulsion
+        let mut kept = all;
+        kept[COUT_EXPEL] = 0.0;
+        assert!(out.cells[0].d_sym < run(&colony, &sp, &lit, kept).cells[0].d_sym, "expelled");
         // further out, the polyps catch more
         colony.cells[0].ext = 1.0;
         assert!(run(&colony, &sp, &lit, all).eaten_c > out.eaten_c);

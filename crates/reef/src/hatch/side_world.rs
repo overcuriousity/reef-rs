@@ -204,10 +204,14 @@ pub fn side_world(seed: u64, water: &HeldWater) -> World {
 }
 
 /// As `side_world`, with the parameters and the lamp (its channels, caps, schedule and
-/// moonlight) of `tank` if one is given.
+/// moonlight) of `tank` if one is given. In either, a touch takes no tissue
+/// (`coral.disturb_loss` is 0).
 pub fn side_world_of(seed: u64, water: &HeldWater, tank: Option<&Tank>) -> World {
     let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed };
-    let params = tank.map_or_else(Params::default_params, |t| t.params.clone());
+    let mut params = tank.map_or_else(Params::default_params, |t| t.params.clone());
+    // No tissue is lost to a touch in the hatchery (spec section 8, decided 2026-12-06):
+    // nothing in the tank nips before stage 3 brings animals that do. The touch is still felt.
+    params.coral.disturb_loss = 0.0;
     let mut world = World::create(cfg, params, 0).expect("the smallest tank can be made");
     if let Some(t) = tank {
         world.equip.lamp = t.equip.lamp.clone();
@@ -430,6 +434,11 @@ pub(crate) mod tests {
         let c = w.corals.colonies.iter().find(|c| c.id == id).unwrap();
         assert!(c.alive && score > 0.0);
         assert!(c.cells.iter().any(|k| k.touch > 0.0), "it was disturbed");
+        // a touch is felt and takes no tissue in the hatchery
+        assert_eq!(w.params.coral.disturb_loss, 0.0);
+        let before = w.corals.colonies[0].tissue_c();
+        w.apply(Command::Disturb { layer: Layer::Rock, x: site.0, y: site.1, radius_cells: DISTURB_RADIUS }).unwrap();
+        assert_eq!(w.corals.colonies[0].tissue_c(), before);
         w.check_shape().unwrap();
         w.check_finite().unwrap();
     }

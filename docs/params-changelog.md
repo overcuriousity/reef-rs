@@ -1317,3 +1317,39 @@ opened and what did not is in `docs/handoff-2026-12-06-desktop.md`). The owner a
   of what it could fix. Both stocks must be hatched again; the hatchery's score (tissue plus reserve)
   now stops rising at the reserve's limit, which the hatchery's rework has to take into account.
 - `tools/probe-frags`: `PROBE_N` and `PROBE_P` multiply the held water's nitrogen and phosphate.
+
+## 2026-12-06: the hatchery takes no tissue at a touch; Pocillopora catches ten times as much
+
+Decided by the owner on 2026-12-06, after a short seeded hatch of both species left the seeded
+behaviour (`docs/handoff-2026-12-06-desktop.md`) and the cause was traced: 5 days at the hatchery's
+place, seed against stock against fixed behaviours, with and without touches.
+
+- **The hatchery's side world has `coral.disturb_loss` 0** (the tank's value stays 0.02). With it the
+  seeded xenia lost 1.60 mmol C to 15 touches and fixed 1.17; without touches the seed scored 8.24
+  against the stock's 8.14. Pocillopora the same: 0.82 lost by the seed, 0.39 by the stock.
+- **Pocillopora's `clearance` 1.0e-5 → 1.0e-4** m³ water per m² tissue per s. Before, a frag ate
+  0.010 mmol C in 5 days and fixed 1.2, and feeding cost more than it caught, so nothing paid for
+  polyps out at night. Measured (read 2026-12-06): 188 ± 16 Artemia nauplii per cm² per h from about
+  1000 per litre, which met 159 ± 39 % of respiration, the most of five species (Hoogenboom et al.
+  2015, J. Exp. Biol. 218:3866); that is 5.2e-4 for large prey. A fifth of it for the tank's fine
+  particles and drifting cells is the author's guess, an assumption. With it the frag eats 0.10 mmol C
+  in 5 days at half feeding strength, about a quarter of its burning at full strength.
+- **Xenia's `clearance` stays 1.0e-5.** Checked on the owner's question. Measured (results read
+  2026-12-06): Xenia without added food took up 0.315 ± 0.161 mg particulate carbon per m² per h and
+  4.8 ± 2.1 mg dissolved organic carbon, 15 times as much (Bednarz et al. 2012, J. Exp. Biol.
+  215:3672). The particle uptake is 7.3e-9 mol C per m² per s; the model's xenia, feeding fully in the
+  fed tank's water, takes about 2.5e-8. So xenia does take particles, little, and the value is not too
+  low; the particle concentration of the measurement was not read, so no clearance follows from it.
+  **Not simulated: xenia's uptake of dissolved organic carbon** (1.1e-7 mol C per m² per s, about a
+  seventh of the model xenia's resting burn). Did not open: Schlichter 1982 and 1983 (Heteroxenia,
+  dissolved matter before particles), the 2023 and 2024 studies of Xenia umbellata fed particles
+  (search results: particles raised its carbon and nitrogen content; it is called mixotrophic).
+- **Not changed: pulsing.** Full pulsing at 0.33 m/s adds little fixation over half pulsing and doubles
+  the burning, and in the dark it only costs. The model has no gain from pulsing at night and the
+  source names none; a stock that leaves night pulsing is reported as that.
+- Two tests of the body no longer assume that a fed patch loses symbionts (`body.rs`: the one on
+  shedding runs without food, the one on expulsion compares with a run without expulsion).
+- Did not open: Houlbrèque and Ferrier-Pagès 2009 (Biol. Rev. 84:1), whose figure of 15 to 35 % of the
+  daily need met by feeding is known from search results only.
+- **Not yet checked in the tank:** a Pocillopora that catches ten times as much takes ten times as
+  many particles and drifting cells from the water. The long check has to show what that does.
