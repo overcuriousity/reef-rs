@@ -303,6 +303,18 @@ The slice has no depth, so a hole seen in a rock is taken to go through it front
 to back: water moves in it, faster the wider it is. Only narrow cracks stay
 nearly still. This is a rule of thumb, not a result of three-dimensional flow.
 
+**A three-dimensional current (decided by the owner on 2026-12-06; not built).** The
+current is to be computed in detail in three dimensions once a tank day, and that day's
+field is then used until the next one: by the transport of water and particles, by what
+corals and films meet, and by what the view shows drifting. What prompted it: in the view a
+mote caught in the eddy of a rock hole circles there for ever, where real water would carry
+it out across the tank's depth. Today the field is flat (one slice, the rock layer), the
+front layer borrows its row's fastest speed, and the motes follow that flat field with no
+motion of their own. Open, for the design round of the stage that builds it: how the depth
+is divided (the tank has a front layer, the rock layer and the water behind it), how
+detailed "in detail" is against the time a daily computation may take, whether the field is
+also recomputed when shapes change within a day, and how the view shows depth.
+
 ### 6.4 Microbes
 
 - A **strain** is: one small network, a set of abilities, a pigment, and a
