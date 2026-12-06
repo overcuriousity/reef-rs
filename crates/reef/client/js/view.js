@@ -67,6 +67,8 @@ export class View {
     this.onPlace = null;
     // the drift stands still while this is set (lens.js); a drag still pans
     this.driftHeld = false;
+    // the shop holds the drift too, while a frag is being placed (the lens sets `driftHeld`)
+    this.placing = false;
     window.addEventListener("resize", () => this.fit());
     this.watchRatio();
     this.listenForDrags();
@@ -207,7 +209,7 @@ export class View {
     if (!this.layout) return;
     this.putPicture(ms);
     // (the lens holds the drift: what it shows stays under the pointer)
-    if (!this.driftHeld) this.pan.tick(dt);
+    if (!this.driftHeld && !this.placing) this.pan.tick(dt);
     if (this.dirty || this.pan.offset !== this.paintedOffset) this.paint();
   }
 

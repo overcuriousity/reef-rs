@@ -65,6 +65,9 @@ const shop = new Shop(document.getElementById("shop"), api, new URL("shop/", loc
   () => (shown && !tank.none ? {
     artAt: (x, y) => view.artAt(x, y),
     placeOf: (art) => fitPlace(tank.frontKinds, shown.hello.width, shown.hello.height, shown.scene.cellPx, art.x, art.y),
+    // while a frag is dragged or a tapped card waits for its place, the tank does not drift:
+    // the place judged is the place the frag is set at
+    hold: (on) => (view.placing = on),
     live,
   } : null));
 controls.onKey = () => {

@@ -127,7 +127,8 @@ export class DragFit {
 
 // `root`: the panel (index.html; parts by `data-shop`). `api`: the page's Api. `shop`: the
 // URL of the shop's pictures. `keyNow()`: the key or null. `tankNow()`: what the page shows:
-// `{ artAt(clientX, clientY), placeOf(art), live }`, or null without a tank.
+// `{ artAt(clientX, clientY), placeOf(art), hold(on), live }`, or null without a tank;
+// `hold` keeps the view from drifting while a frag is being placed.
 export class Shop {
   constructor(root, api, shop, keyNow, tankNow) {
     this.root = root;
@@ -144,6 +145,8 @@ export class Shop {
     this.armed = null;
     // the frag being dragged: its card and the element that follows the pointer
     this.drag = null;
+    // a drag has just ended: the click that follows it is not a tap
+    this.dragged = false;
     this.fit = new DragFit(
       (p) => this.api.get(`api/species/${encodeURIComponent(p.species)}/fit?layer=${p.layer}&x=${p.x}&y=${p.y}`),
       (place, fit) => {
@@ -166,8 +169,20 @@ export class Shop {
 
   setOpen(open) {
     this.open = open;
-    if (!open) this.armed = null;
+    if (!open) this.arm(null);
     if (open) this.read();
+  }
+
+  // The view stands still while a frag is dragged or a tapped card waits for its place.
+  hold(on) {
+    const tank = this.tankNow();
+    if (tank) tank.hold(on);
+  }
+
+  // `card` waits for a tap on the tank (null: none does).
+  arm(card) {
+    this.armed = card;
+    this.hold(card !== null);
   }
 
   // The key was accepted or forgotten: the frags can or cannot be taken.
@@ -196,9 +211,7 @@ export class Shop {
 
   render() {
     const keyed = this.keyNow() !== null;
-    this.part("note").textContent = keyed ?
-      "Drag a frag onto the tank, or tap its card and then the place. Nothing costs anything." :
-      "With the tank's key (under Controls) a frag can be dragged onto the tank.";
+    this.part("note").textContent = keyed ? "Drag a frag onto the tank." : "Placing needs the key (Controls).";
     this.part("cards").replaceChildren(...this.cards.map((card) => {
       const article = this.el("article", undefined, { class: "card", "data-species": card.species, "data-form": card.form });
       if (card.portrait) {
@@ -213,8 +226,13 @@ export class Shop {
         const frag = this.el("button", "Take a frag", { type: "button", class: "frag" });
         frag.addEventListener("pointerdown", (e) => this.startDrag(card, frag, e));
         frag.addEventListener("click", () => {
+          // the click that ends a drag is not a tap
+          if (this.dragged) {
+            this.dragged = false;
+            return;
+          }
           // a tap, not a drag: the next tap on the tank sets it
-          this.armed = card;
+          this.arm(card);
           this.say(`${card.title}: now tap the place in the tank`);
         });
         article.append(frag);
@@ -236,6 +254,7 @@ export class Shop {
     ghost.append(this.el("strong", card.title), words);
     this.doc.body.append(ghost);
     this.drag = { card, ghost, words, moved: false };
+    this.hold(true);
     frag.setPointerCapture(down.pointerId);
     const move = (e) => {
       this.drag.moved = true;
@@ -250,7 +269,10 @@ export class Shop {
       frag.removeEventListener("pointerup", end);
       frag.removeEventListener("pointercancel", end);
       const moved = this.drag.moved;
+      // (the browser sends a click to the frag after the pointer is let go)
+      this.dragged = moved;
       this.drag = null;
+      this.hold(this.armed !== null);
       this.fit.at(null);
       ghost.remove();
       // a press without a movement is a tap: the click arms the card instead
@@ -265,7 +287,7 @@ export class Shop {
   tap(clientX, clientY) {
     if (!this.armed) return false;
     const card = this.armed;
-    this.armed = null;
+    this.arm(null);
     this.placeAt(card, clientX, clientY);
     return true;
   }

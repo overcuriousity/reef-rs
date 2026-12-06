@@ -45,10 +45,15 @@ test("a_run_ins_progress_is_its_readings_and_its_ends", () => {
 
 test("the_progress_reads_as_sentences", () => {
   const lines = progressLines(progressOf(runIn(), 0.01));
-  assert.equal(lines[0], "Day 9. It can end on day 14 at the earliest and ends on day 56 at the latest.");
-  assert.ok(lines[1].includes("5 days running: 2 so far"));
-  assert.equal(lines[2], "Ammonia, the last day's mean: 2.10 µmol/L, below 3");
-  assert.equal(lines[4], "The earliest end is in about 8 minutes, the latest in about 78 minutes.");
+  assert.deepEqual(lines, [
+    "Run-in day 9; ends between day 14 and day 56",
+    "Clear days: 2 of 5",
+    "Ammonia: 2.10 µmol/L (below 3)",
+    "Nitrite: 0.40 µmol/L (below 1)",
+    "Ends in about 8 minutes to about 78 minutes",
+  ]);
+  assert.equal(progressLines(progressOf(runIn({ day: 20, no2: 0.002 }), 0.01))[4], "Ends within about 60 minutes");
+  assert.equal(progressLines(progressOf(runIn({ no2: 0.002 }), 0.01))[3], "Nitrite: 2.00 µmol/L (not below 1)");
   assert.ok(progressLines(progressOf(runIn({ tan: null }), null))[2].includes("no reading yet"));
   assert.equal(durationText(null), "not known yet");
   assert.equal(durationText(30), "about a minute");

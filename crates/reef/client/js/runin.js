@@ -67,19 +67,20 @@ export function durationText(seconds) {
   return `about ${(seconds / 3600).toFixed(1)} hours`;
 }
 
-// The progress in sentences, one per line.
+// The progress as short lines (the owner wants no prose in the panels): the day and the days
+// it can end between, the clear days of those needed, the last ended day's mean of ammonia
+// and of nitrite against its limit, and when it ends.
 export function progressLines(p) {
   const reading = (name, r) =>
-    r.value === null ? `${name}: no reading yet (must stay below ${r.limit} µmol/L)` :
-      `${name}: ${r.value.toFixed(2)} µmol/L, ${r.ok ? "below" : "not below"} ${r.limit}`;
+    r.value === null ? `${name}: no reading yet (limit ${r.limit} µmol/L)` :
+      `${name}: ${r.value.toFixed(2)} µmol/L (${r.ok ? "below" : "not below"} ${r.limit})`;
   return [
-    `Day ${p.day}. It can end on day ${p.earliest} at the earliest and ends on day ${p.latest} at the latest.`,
-    `It is run in once ammonia and nitrite have stayed below what a test kit detects for ${p.needClearDays} days ` +
-      `running: ${p.clearDays} so far.`,
-    reading("Ammonia, the last day's mean", p.ammonia),
-    reading("Nitrite, the last day's mean", p.nitrite),
-    p.etaEarliestS === 0 ? `The latest end is in ${durationText(p.etaLatestS)}.` :
-      `The earliest end is in ${durationText(p.etaEarliestS)}, the latest in ${durationText(p.etaLatestS)}.`,
+    `Run-in day ${p.day}; ends between day ${p.earliest} and day ${p.latest}`,
+    `Clear days: ${p.clearDays} of ${p.needClearDays}`,
+    reading("Ammonia", p.ammonia),
+    reading("Nitrite", p.nitrite),
+    p.etaEarliestS === 0 ? `Ends within ${durationText(p.etaLatestS)}` :
+      `Ends in ${durationText(p.etaEarliestS)} to ${durationText(p.etaLatestS)}`,
   ];
 }
 

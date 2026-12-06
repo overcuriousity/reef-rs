@@ -675,3 +675,14 @@ body.no-tank #caption {
 .frag-ghost p {
   margin: 2px 0 0;
 }
+
+/* The new aquarium's sliders: one per line, the slider as wide as the panel. */
+[data-a="new"] label.row {
+  display: block;
+  margin: 4px 0;
+}
+
+[data-a="new"] label.row input {
+  display: block;
+  width: 100%;
+}

@@ -14,7 +14,8 @@ const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
 
 const [url, outdir] = process.argv.slice(2);
-const browser = await chromium.launch();
+// REEF_CHROMIUM: a Chromium to use in place of the one Playwright installs.
+const browser = await chromium.launch(process.env.REEF_CHROMIUM ? { executablePath: process.env.REEF_CHROMIUM } : {});
 let failed = false;
 try {
   const first = await browser.newPage();

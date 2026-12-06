@@ -30,19 +30,28 @@ export function fourSeeds(random = Math.random) {
   return seeds;
 }
 
-// The sentences before the start: the tank, what happens next, and, with a tank living (its
-// tank day `liveDay`, else null), that it is archived first.
+// The lines before the start: the tank, and, with a tank living (its tank day `liveDay`,
+// else null), that it is archived first.
 export function summaryOf(size, liveDay) {
   const lines = [
     `${(size.length_cells * CELL_CM).toFixed(0)} cm long, ${(size.depth_m * 100).toFixed(0)} cm deep, 54 cm high: ` +
       `${size.litres.toFixed(0)} litres.`,
-    "The run-in starts at once and takes two to eight tank weeks, which the server runs as fast as it can. " +
-      "Nothing is fed and a tenth of the water is changed every week. Corals go in after it.",
   ];
   if (liveDay !== null && liveDay !== undefined) {
     lines.push(`Your aquarium of tank day ${liveDay} will be archived first.`);
   }
   return lines;
+}
+
+// Width to height as "1.78 : 1".
+export function ratioText(width, height) {
+  return height > 0 ? `${(width / height).toFixed(2)} : 1` : "?";
+}
+
+// The front of the tank as it is seen (its length to its 54 cm of height) beside the window's
+// own shape (`windowW` × `windowH`), to choose a length that fills the screen.
+export function shapeLine(size, windowW, windowH) {
+  return `Front ${ratioText(size.length_cells * CELL_CM, HEIGHT_M * 100)}, this window ${ratioText(windowW, windowH)}`;
 }
 
 // ---- the page's part ----
@@ -147,15 +156,18 @@ export class NewTank {
     if (this.step === 0) {
       parts.push(this.button("New aquarium...", () => this.go(1), this.keyNow() === null));
     } else if (this.step === 1) {
-      parts.push(this.el("p", "New aquarium, step 1 of 3: its size", { class: "note" }));
+      parts.push(this.el("p", "Size (1 of 3)", { class: "note" }));
+      const win = this.doc.defaultView;
+      const shapeNow = () => shapeLine(this.size, win.innerWidth, win.innerHeight);
       const slider = (label, range, value, set) => {
-        const row = this.el("label", `${label} `);
+        const row = this.el("label", `${label} `, { class: "row" });
         const input = this.el("input", undefined, { type: "range", min: range[0], max: range[1], step: 1, value, "aria-label": label });
         input.addEventListener("input", () => {
           set(Number(input.value));
           // the size changed: rockscapes drawn before are of another tank
           this.seeds = [];
           text.textContent = summaryOf(this.size, null)[0];
+          shape.textContent = shapeNow();
           outline.style.width = `${this.length * 0.6}px`;
           outline.style.height = `${54 * 0.6}px`;
         });
@@ -163,17 +175,17 @@ export class NewTank {
         return row;
       };
       const text = this.el("p", summaryOf(this.size, null)[0]);
+      const shape = this.el("p", shapeNow(), { "data-new": "shape" });
       const outline = this.el("div", undefined, { class: "tank-outline", "aria-hidden": "true" });
       outline.style.width = `${this.length * 0.6}px`;
       outline.style.height = `${54 * 0.6}px`;
       parts.push(
         slider("Length in cm", LENGTH_CM, this.length, (v) => (this.length = v)),
         slider("Depth in cm", DEPTH_CM, this.depth, (v) => (this.depth = v)),
-        text, outline,
-        this.el("p", "The height is always 54 cm.", { class: "note" }),
+        text, shape, outline,
         this.button("Cancel", () => this.go(0)), this.button("Next", () => this.go(2)));
     } else if (this.step === 2) {
-      parts.push(this.el("p", "New aquarium, step 2 of 3: choose a rockscape", { class: "note" }));
+      parts.push(this.el("p", "Rockscape (2 of 3)", { class: "note" }));
       const row = this.el("div", undefined, { class: "rockscapes", role: "radiogroup", "aria-label": "Rockscape" });
       this.seeds.forEach((seed, i) => {
         const pick = this.el("button", undefined, { type: "button", role: "radio", "aria-checked": String(this.chosen === i), "data-seed": seed });
@@ -188,7 +200,7 @@ export class NewTank {
       parts.push(row, this.button("Four others", () => this.draw()), this.button("Back", () => this.go(1)),
         this.button("Next", () => this.go(3), this.chosen === null));
     } else {
-      parts.push(this.el("p", "New aquarium, step 3 of 3", { class: "note" }));
+      parts.push(this.el("p", "Start (3 of 3)", { class: "note" }));
       for (const line of summaryOf(this.size, this.liveDayNow())) parts.push(this.el("p", line));
       parts.push(this.button("Back", () => this.go(2)), this.button("Start the run-in", () => this.start(), this.busy));
     }

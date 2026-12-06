@@ -368,3 +368,54 @@ async fn run_in_browser(world: World, out: &Path, pages: &[Page], scene: &str, f
     server.shutdown().await;
     means
 }
+
+/// The keeper's app in Chromium (`client-tests/keeper-browser.mjs`): on a server without a
+/// tank the page says so; with the key a new aquarium is chosen from four rockscapes and runs
+/// in; live, a frag from the shop is set by dragging and taken out again, and the aquarium is
+/// saved to a file and loaded. On a second server, whose run-in cannot end, the run-in's
+/// caption and progress show and abandoning it leaves no aquarium. The run-in's days are six
+/// steps long here.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs Chromium and Playwright"]
+async fn the_keepers_app_in_a_browser() {
+    use reef::serve::runin::Rule;
+    use reef::serve::start_rounds_for_test;
+    let rule = |min_days: u32| Rule {
+        steps_per_day: 6,
+        min_days,
+        max_days: min_days.saturating_mul(2).max(4),
+        need_clear_days: 1,
+        tan_limit: f64::INFINITY,
+        no2_limit: f64::INFINITY,
+    };
+    let key = || Some(reef::serve::auth::Key::parse(KEY).unwrap());
+    let options = |min_days| TestOptions { key: key(), run_in_rule: rule(min_days), ..TestOptions::default() };
+    let quick = start_rounds_for_test(None, options(2)).await;
+    let stuck = start_rounds_for_test(None, options(1_000_000)).await;
+    // the tanks' clocks stand still in tests: here they run, a step every 100 ms
+    let clocks = [quick.clock.clone(), stuck.clock.clone()];
+    let ticking = tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            for clock in &clocks {
+                clock.advance(10);
+            }
+        }
+    });
+    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/client-screenshots");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("client-tests/keeper-browser.mjs");
+    let args = [
+        script.display().to_string(),
+        format!("http://{}/", quick.addr),
+        format!("http://{}/", stuck.addr),
+        out.display().to_string(),
+        KEY.to_string(),
+    ];
+    // its lines come as it runs (seen with --nocapture): each check says ok or FAILED
+    let run = tokio::task::spawn_blocking(move || Command::new("node").args(&args).status()).await.unwrap();
+    let status = run.expect("node runs");
+    ticking.abort();
+    quick.shutdown().await.unwrap();
+    stuck.shutdown().await.unwrap();
+    assert!(status.success(), "the keeper's app in a browser: checks failed (run with --nocapture to see which)");
+}

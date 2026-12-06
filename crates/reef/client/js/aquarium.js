@@ -130,16 +130,14 @@ export class Aquarium {
     this.part("no-key").hidden = keyed;
     this.part("with-key").hidden = !keyed;
     const lines = {
-      none: ["There is no aquarium yet. Start one below."],
+      none: ["No aquarium yet."],
       runin: state && state.mode.RunIn ? progressLines(progressOf(state, this.pace.value)) : [],
       failed: state && state.mode.RunIn ? [
-        "The run-in did not finish: ammonia and nitrite did not stay below what a test kit detects for " +
-          `${state.mode.RunIn.need_clear_days} days running by day ${state.mode.RunIn.max_days}.`,
-        ...progressLines(progressOf(state, null)).slice(2, 4),
-        "The tank stands still. Start a new aquarium, or go live with this one as it is.",
+        `Run-in not finished by day ${state.mode.RunIn.max_days}. The tank stands still.`,
+        ...progressLines(progressOf(state, null)).slice(1, 4),
       ] : [],
-      ff: ["A fast forward is running; the aquarium cannot be replaced until it ends."],
-      live: [`The aquarium is live, at tank day ${this.liveDay() ?? "?"}.`],
+      ff: ["Fast forward running."],
+      live: [`Live, tank day ${this.liveDay() ?? "?"}.`],
     }[mode];
     this.part("state").replaceChildren(...lines.map((l) => this.el("p", l)));
     this.part("abandon").hidden = mode !== "runin";
@@ -169,7 +167,7 @@ export class Aquarium {
   showList(rows) {
     const list = this.part("list");
     if (rows.length === 0) {
-      list.replaceChildren(this.el("li", "Nothing to go back to yet: a daily copy is made at each tank midnight."));
+      list.replaceChildren(this.el("li", "Nothing yet."));
       return;
     }
     list.replaceChildren(...rows.map((row) => {

@@ -94,7 +94,8 @@ const settle = (page) =>
 // the middle art pixel of each fine cell of a colony
 const cellPoints = (col) => col.cells.map(([x, y]) => [2 * x, 2 * y]);
 
-const browser = await chromium.launch();
+// REEF_CHROMIUM: a Chromium to use in place of the one Playwright installs.
+const browser = await chromium.launch(process.env.REEF_CHROMIUM ? { executablePath: process.env.REEF_CHROMIUM } : {});
 const errors = [];
 try {
   mkdirSync(outdir, { recursive: true });

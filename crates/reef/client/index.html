@@ -70,21 +70,19 @@
 <section id="aquarium" class="panel" aria-label="Aquarium" hidden>
 <h2>Aquarium</h2>
 <p data-a="result" class="result" role="status"></p>
-<p data-a="no-key" class="note">Starting, replacing, saving and restoring the aquarium need the tank's key: type it under Controls.</p>
+<p data-a="no-key" class="note">Needs the key (Controls).</p>
 <div data-a="with-key" hidden>
 <div data-a="state"></div>
 <p><button type="button" data-a="abandon" hidden>Abandon the run-in</button>
 <button type="button" data-a="go-live" hidden>Go live anyway</button></p>
 <div data-a="new"></div>
 <div data-a="files">
-<h3>Save and load</h3>
-<p><button type="button" data-a="export">Save the aquarium to a file</button></p>
-<p><label>Load an aquarium from a file <input data-a="import" type="file" accept=".reef"></label></p>
-<p class="note">A loaded aquarium replaces this one, which is archived first. Files up to 64 MB.</p>
+<h3>File</h3>
+<p><button type="button" data-a="export">Save to file</button></p>
+<p><label>Load from file <input data-a="import" type="file" accept=".reef"></label></p>
 </div>
-<h3>Go back</h3>
+<h3>Restore</h3>
 <ul data-a="list"></ul>
-<p class="note">Daily copies are kept for 30 tank days. Archived aquariums are kept until they are restored.</p>
 </div>
 </section>
 <section id="controls" class="panel" aria-label="Controls" hidden>

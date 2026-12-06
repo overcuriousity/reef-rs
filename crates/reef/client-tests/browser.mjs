@@ -153,7 +153,8 @@ function measure() {
   };
 }
 
-const browser = await chromium.launch();
+// REEF_CHROMIUM: a Chromium to use in place of the one Playwright installs.
+const browser = await chromium.launch(process.env.REEF_CHROMIUM ? { executablePath: process.env.REEF_CHROMIUM } : {});
 try {
   const page = await browser.newPage({ viewport: VIEWPORT, deviceScaleFactor: DPR });
   const host = new URL(url).host;
