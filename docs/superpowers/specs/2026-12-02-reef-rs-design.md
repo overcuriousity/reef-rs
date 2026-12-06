@@ -484,6 +484,22 @@ nearly still. This is a rule of thumb, not a result of three-dimensional flow.
   slowly to evolve one in the tank. Starter brains for corals and animals
   therefore come from the hatchery (section 8). Microbes are the exception
   (section 6.4).
+- **Starter brains are seeded, then selected (decided by the owner on
+  2026-12-06).** For every species the hatchery's first generation holds,
+  beside the naive network, a seeded network that is made to show the species'
+  known behaviour (for pulsing xenia: polyps out and pulsing by day, in and
+  still at night). The hatchery then selects as before. Reasons: breeding from
+  a naive network alone is too slow (after 50 generations xenia had not found
+  a day and night rhythm that pays about 1.5 times better), it finds what pays
+  in the hatchery and not what the animal does, and it will not reach the
+  behaviour of animals that move. Selection stays on top because a seeded
+  behaviour that does not pay under the simulation's laws must show: the
+  hatchery's record states for every species whether its stock kept the seeded
+  behaviour or left it, and a stock that left it is a finding about the body
+  or the world, reported and not tuned away. A seeded network is made by hand
+  where the behaviour is a simple reflex; how the seed of an animal that moves
+  is made (for instance by training offline to follow a scripted behaviour,
+  never on the server) is settled in that stage's design round.
 
 ## 8. Programs
 
@@ -492,7 +508,13 @@ One simulation core, used by three modes of the one `reef` program (section 3):
 - **Hatchery** (offline, desktop). Breeds each species in a stripped-down side
   world for many generations at high speed until its network keeps it alive.
   The survivors are the stock. For species that do not breed in the tank, the
-  hatchery is the only source of new individuals.
+  hatchery is the only source of new individuals. **The side world's conditions
+  are those of the reference tank (decided by the owner on 2026-12-06):** a
+  frag in the hatchery stands in the current and under the light that the
+  places frags are set at in the reference tank have, and in its water (the
+  day's mean of a fed run, as since Plan B2). Before, the hatchery's frag stood
+  in faster water (0.39 m/s against 0.17 to 0.33) and brighter light than the
+  tank's places, so what paid in the hatchery was not what pays in the tank.
 - **Warm-up** (offline, desktop). Creates a world and runs it fast until it is
   ready for what comes next: through the run-in (2 to 8 weeks with live rock),
   or on through months of maturing before demanding species go in. Produces a
