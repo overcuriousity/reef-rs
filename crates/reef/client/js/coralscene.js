@@ -1,8 +1,27 @@
-// Corals in the tank's picture (pure: no DOM). Fine cells of 3 mm become rounded, shaded
-// bodies at the 1.5 mm art grain. A colony's body is rebuilt only when its shapes change;
-// colour and face light are sampled smoothly from its patches. Living stony tissue also
-// paints a thin crust on adjoining rock. Soft stalks follow their grown paths, lean with the
-// colony's current and droop as their polyps withdraw. Crowns keep the simulated pulse.
+// Corals in the tank's picture (pure: no DOM). The measure for how a coral looks is a picture of
+// the real species, replicated as detailed pixel art at the 1.5 mm art grain; the colours are
+// the simulated ones, and structure is added only as small local changes of brightness around
+// them.
+//
+// - A stony colony (Pocillopora) is drawn from its fine cells of 3 mm by stony.js: a knobbly
+//   bush with verrucae, corallites, paler blunt tips and branches shaded as cylinders. Its
+//   colour per pixel is sampled smoothly from its patches (host over skeleton, symbiont
+//   cover), lit by the patches' face light. With polyps out, the corallites hold pale polyps
+//   and the outline a fine fuzz of tentacles. Living tissue paints a thin crust on the rock
+//   around it.
+// - A soft colony (xenia) is drawn by xenia.js: each stalk one rounded fleshy body along its
+//   grown path, bent smoothly by the current and drooping as its polyps withdraw, the stalks
+//   of a colony merged at their feet, and a bouquet of polyps at each far end, each with eight
+//   feathered tentacles opening and closing with the simulated pulse, not in unison.
+// - No coral floats: where a colony's cell sits on rock or sand, a foot reaches from it to the
+//   drawn rock or bed (whose rounded outline can lie up to half a cell inside the cells). A
+//   front layer colony whose cells lie over the rock holds on to it: it is drawn on the rock
+//   face where its cells are, in front of the rock layer's corals.
+//
+// Everything that depends only on the shapes (outlines, factors, stalk lines, the polyps'
+// layout, feet, the crust's pixels) is worked out when the shapes or the rock change, the
+// colours when the coral state or the light changes; a frame copies the stony pixels, bends
+// the stalks and draws the crowns and polyps.
 //
 // The page's draw(tank, corals, nowMs) remains accepted and drives the motes. The pure form is
 // draw(scene, shapes, state, frame, timeS), where state is Corals.at(timeS × 1000). Both return
@@ -12,12 +31,17 @@ import { SPRITES } from "./sprites.js";
 import { Motes } from "./motes.js";
 import {
   REFLECTANCE, GRAIN, ROCK_TEXTURE, HOST_OVER_SKELETON, SYMBIONT_COVER,
-  FLUTTER_SHARE, BUD_BELOW, STALK_LEAN_SLIGHT, STALK_LEAN_STRONG,
+  FLUTTER_SHARE, BUD_BELOW, STALK_LEAN_SLIGHT, STALK_LEAN_STRONG, LEAN_SLIGHT_M_S, LEAN_STRONG_M_S,
+  XENIA_BEATS_PER_MIN,
 } from "./palette.js";
 import { grainFactor, rockFactor, linearToBytes } from "./scene.js";
-import { bodyOf, shadeOf, sampleCells } from "./body.js";
+import { sampleCells } from "./body.js";
+import { stonyBody } from "./stony.js";
+import {
+  stalkLine, bendOf, bent, lineBuffers, drawTube, drawKnob, crownLayout, openness, drawPolyp, hash,
+} from "./xenia.js";
 import { DEPTH, project, scaleAt } from "./projection.js";
-import { leanOf, phaseOf, flutter, polypFrame, beatFrame } from "./motion.js";
+import { phaseOf, flutter } from "./motion.js";
 import { formPigments, hostReflectance, emitted } from "./fluorescence.js";
 
 const NB = 16;
@@ -33,10 +57,6 @@ const POLYP_FRAMES = 4;
 const PULSE_FRAMES = 6;
 const BUD_FRAMES = 3;
 const STRIPS = ["upright", "slight", "strong"];
-const STRIP_OF = { upright: 0, slight: 1, strong: 2 };
-const STALK_PX = 6;
-const CROWN_OVER = 3;
-const FLUTTER_ABOVE = Math.cos(Math.PI * FLUTTER_SHARE);
 const CLEAR = 255;
 const CRUST_PX = 3;
 const CRUST_SHARE = 0.6;
@@ -46,6 +66,23 @@ const LIGHT_AT = 16;
 const HOST_AT = 32;
 const KNOWN_AT = 33;
 const LIVING_AT = 34;
+// A soft stalk is this many fine cells across (the species' stalk width when hello has none).
+const STALK_CELLS = 3;
+const STALK_FILL = 1.1;
+// Feet: how far (picture pixels) a foot reaches for the drawn rock or bed, and its radius (fine
+// cells) where it leaves the coral and where it meets the ground, spreading on it.
+const FOOT_REACH = 8;
+const FOOT_FROM = 0.9;
+const FOOT_ON = 1.6;
+// The faces a foot stands on (Scene.face codes): the bed, the cut, the rock.
+const GROUND = new Set([3, 4, 5]);
+// Polyps of a stony colony: share of its corallites that hold a polyp at full extension; the
+// polyp's brightness on the corallite and of its tentacles beyond the outline.
+const POLYP_PALE = 1.3;
+const FUZZ_PALE = 1.3;
+const FUZZ_SHARE = 0.75;
+// How far the tissue's colour at a growing tip's end goes toward grey (paler tips).
+const TIP_GREY = 0.45;
 
 export const ART_OF_SPECIES = { pocillopora_damicornis: "pocillopora", pulsing_xenia: "xenia" };
 
@@ -75,6 +112,31 @@ export function polypCount(stalk, species) {
   const cap = species && (species.soft?.polyps_max ?? species.polyps_max);
   const n = 2 + Math.floor(steps.length / 2);
   return Math.max(0, Math.min(n, cap === undefined ? n : Math.floor(cap)));
+}
+
+// The factor that, put on the linear colour `lin`, rolls its highlights off softly instead of
+// clipping them: below ROLL_KNEE (of the brightest channel) the factor is kept; above it the
+// brightest channel approaches 1 without reaching it. The coral's colour is often bright at
+// the simulated light already, and its structure (a verruca's lit side, a polyp's tentacles)
+// shows as small steps above it, which clipping would flatten into one colour.
+export function rolled(lin, f) {
+  const high = Math.max(lin[0], lin[1], lin[2]) * f;
+  if (high <= ROLL_KNEE || high <= 0) return f;
+  const over = (high - ROLL_KNEE) / (1 - ROLL_KNEE);
+  return (f * (ROLL_KNEE + (1 - ROLL_KNEE) * (1 - Math.exp(-over)))) / high;
+}
+const ROLL_KNEE = 0.8;
+
+// How far a stalk of length `length` leans (picture pixels, signed, right positive) in a current
+// `vx` (m/s): none below LEAN_SLIGHT_M_S, then from STALK_LEAN_SLIGHT to STALK_LEAN_STRONG of
+// its length at LEAN_STRONG_M_S and beyond; flutter (-1 to 1) takes up to FLUTTER_SHARE of it
+// back and forth.
+export function leanPx(vx, length, flutterNow) {
+  const a = Math.abs(vx);
+  if (a < LEAN_SLIGHT_M_S) return 0;
+  const t = Math.min(1, (a - LEAN_SLIGHT_M_S) / (LEAN_STRONG_M_S - LEAN_SLIGHT_M_S));
+  const share = STALK_LEAN_SLIGHT + (STALK_LEAN_STRONG - STALK_LEAN_SLIGHT) * t;
+  return Math.sign(vx) * share * length * (1 - FLUTTER_SHARE * 0.5 * (1 + flutterNow));
 }
 
 export function coralSceneOf(current, scene, hello, materials) {
@@ -108,19 +170,24 @@ export class CoralScene {
     this.frontGrain = new Float32Array(n);
     this.hitColony = [new Int32Array(n), new Int32Array(n)];
     this.hitStalk = [new Int32Array(n), new Int32Array(n)];
+    // the nearest surface drawn per pixel by the soft corals of the layer being drawn
+    this.zbuf = new Float32Array(n).fill(-Infinity);
+    this.touched = [];
     this.refl = new Float32Array(NB);
     this.host = new Float32Array(NB);
     this.light = new Float32Array(NB);
     this.sample = new Float32Array(CHANNELS);
     this.glow = new Float64Array(NB);
     this.lin = new Float64Array(4);
-    this.rgb = new Uint8Array(3);
+    this.lin2 = new Float64Array(4);
+    this.rgb = new Uint8Array(4);
     this.materials = materials;
     this.motes = new Motes();
     this.moteMs = null;
     this.moteEpoch = 0;
     this.moteLight = null;
     this.moteColours = new Map();
+    this.painter = this.makePainter();
     this.forget();
   }
 
@@ -136,7 +203,7 @@ export class CoralScene {
 
   forget() {
     this.seenShapes = null;
-    this.seenFrame = null;
+    this.seenRockKinds = null;
     this.seenState = undefined;
     this.seenSceneLight = null;
     this.seenSceneKinds = null;
@@ -148,6 +215,7 @@ export class CoralScene {
     this.shapes = null;
     this.bodies = [];
     this.stalkBodies = [];
+    this.colonyFeet = [];
   }
 
   // Both the page's old call and the pure five-argument interface draw into the same pixels.
@@ -185,9 +253,11 @@ export class CoralScene {
     this.hitStalk[1].fill(0);
     const rows = frame?.colonies || [];
     this.resolveArt(rows);
-    if (shapes !== this.seenShapes) {
+    this.frontKinds = tank?.frontKinds ?? null;
+    if (shapes !== this.seenShapes || scene.kinds !== this.seenRockKinds) {
       if (shapes) this.index(shapes);
       this.seenShapes = shapes;
+      this.seenRockKinds = scene.kinds;
       this.seenState = undefined;
     }
     this.state = state;
@@ -279,7 +349,7 @@ export class CoralScene {
     const out = new Uint8Array(3 * mat.width * mat.height);
     for (let i = 0; i < mat.width * mat.height; i++) {
       this.lit(spectrum, mat.refl.subarray(NB * i, NB * i + NB), 1, null);
-      out.set(this.rgb, 3 * i);
+      out.set(this.rgb.subarray(0, 3), 3 * i);
     }
     return out;
   }
@@ -292,6 +362,8 @@ export class CoralScene {
     this.artOf = rows.map((r) => artFor(this.hello, this.materials, r.species, r.form));
     this.valuesDirty = true;
   }
+
+  // ---- shapes: worked out when the shapes or the rock change ----
 
   index(shapes) {
     this.shapes = shapes;
@@ -307,9 +379,10 @@ export class CoralScene {
       this.colonyLayer[col] = c.layer[i];
       byColony[col].push(i);
     }
+    this.colonyDepth = byColony.map((list, col) => this.depthOf(list, this.colonyLayer[col]));
     this.bodies = byColony.map((list, col) => {
       const stony = list.filter((i) => !(c.flags[i] & FLAG_SOFT));
-      return stony.length ? this.makeBody(col, null, stony, this.colonyLayer[col]) : null;
+      return stony.length ? this.makeStony(col, stony) : null;
     });
     const groups = shapes.stalks.map(() => []);
     for (let i = 0; i < c.n; i++) {
@@ -325,59 +398,204 @@ export class CoralScene {
       }
       if (best >= 0) groups[best].push(i);
     }
-    this.stalkBodies = shapes.stalks.map((st, k) => groups[k].length ?
-      this.makeBody(st.colony, k, groups[k], this.colonyLayer[st.colony]) : null);
+    this.stalkBodies = shapes.stalks.map((st, k) => this.makeStalk(st, k, groups[k]));
+    this.colonyFeet = byColony.map((_, col) => this.makeFeet(col));
     this.valuesDirty = true;
   }
 
-  makeBody(colony, stalk, cellIndices, layer) {
+  // The depth a colony is drawn at: the front layer's, or the rock's for a rock layer colony
+  // and for a front layer colony holding on to the rock (one of its cells over rock).
+  depthOf(cellIndices, layer) {
+    if (layer !== 1) return DEPTH.rock;
+    const c = this.shapes.cells, kinds = this.scene.kinds, cw = this.scene.cellsWide;
+    const per = this.scene.cellPx / CORAL_PX;
+    for (const i of cellIndices) {
+      const ex = Math.floor(c.x[i] / per), ey = Math.floor(c.y[i] / per);
+      if (kinds && kinds[ey * cw + ex] === ROCK) return DEPTH.rock;
+    }
+    return DEPTH.front;
+  }
+
+  layerOf(colony) {
+    return this.colonyLayer[colony] === 1 ? 1 : 0;
+  }
+
+  // Whether the environment cell under fine cell (x, y) of a colony in `layer` is solid ground.
+  groundAt(layer, x, y) {
+    const per = this.scene.cellPx / CORAL_PX, cw = this.scene.cellsWide;
+    const ex = Math.floor(x / per), ey = Math.floor(y / per);
+    if (ex < 0 || ex >= cw || ey < 0 || ey >= this.scene.cellsHigh) return false;
+    const kinds = layer === 1 && this.frontKinds ? this.frontKinds : this.scene.kinds;
+    const k = kinds ? kinds[ey * cw + ex] : 0;
+    return k === ROCK || k === SAND;
+  }
+
+  // From the picture point (x, y) along (dx, dy): the first point the scene draws as ground,
+  // within FOOT_REACH, or null.
+  groundAlong(x, y, dx, dy) {
+    const face = this.scene.face;
+    if (!face) return null;
+    for (let t = 0; t <= FOOT_REACH; t += 0.5) {
+      const px = Math.floor(x + dx * t), py = Math.floor(y + dy * t);
+      if (px < 0 || py < 0 || px >= this.width || py >= this.height) return null;
+      if (GROUND.has(face[py * this.width + px])) return [x + dx * t, y + dy * t, t];
+    }
+    return null;
+  }
+
+  makeStony(colony, cellIndices) {
     const c = this.shapes.cells;
+    const layer = this.layerOf(colony);
+    const depth = this.colonyDepth[colony];
+    const M = 5;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const i of cellIndices) {
       minX = Math.min(minX, c.x[i]); maxX = Math.max(maxX, c.x[i]);
       minY = Math.min(minY, c.y[i]); maxY = Math.max(maxY, c.y[i]);
     }
-    minX = Math.max(0, minX - 1); minY = Math.max(0, minY - 1);
-    maxX += 1; maxY += 1;
+    minX -= M; minY -= M; maxX += M; maxY += M;
     const cw = maxX - minX + 1, ch = maxY - minY + 1;
     const mask = new Uint8Array(cw * ch);
-    for (const i of cellIndices) mask[(c.y[i] - minY) * cw + c.x[i] - minX] = 1;
-    const depth = layer === 1 ? DEPTH.front : DEPTH.rock;
+    const own = new Set();
+    for (const i of cellIndices) {
+      mask[(c.y[i] - minY) * cw + c.x[i] - minX] = 1;
+      own.add(`${c.x[i]},${c.y[i]}`);
+    }
     const pxPerCell = CORAL_PX * scaleAt(depth);
-    const body = bodyOf(mask, cw, ch, pxPerCell, { below: 0, seed: this.seed + colony * 131 + (stalk ?? 0) });
     const [left, top] = project(this.width, minX * CORAL_PX, minY * CORAL_PX, depth).map(Math.round);
-    const out = {
-      colony, stalk, layer, depth, minX, minY, cw, ch, mask, body, pxPerCell,
-      shade: shadeOf(body, { strength: this.shading }), left, top, cellIndices,
+    // feet: from a cell whose next cell down or to a side is ground and not its own, to the
+    // ground as drawn
+    const feet = [];
+    for (const i of cellIndices) {
+      for (const [dx, dy] of [[0, 1], [-1, 0], [1, 0]]) {
+        const nx = c.x[i] + dx, ny = c.y[i] + dy;
+        if (own.has(`${nx},${ny}`) || !this.groundAt(layer, nx, ny)) continue;
+        const [sx, sy] = project(this.width, CORAL_PX * (c.x[i] + 0.5), CORAL_PX * (c.y[i] + 0.5), depth);
+        const hit = this.groundAlong(sx, sy, dx, dy);
+        if (!hit) continue;
+        const ex = hit[0] + dx * 0.8, ey = hit[1] + dy * 0.8;
+        feet.push({ x0: sx - left, y0: sy - top, x1: ex - left, y1: ey - top, r: FOOT_FROM * pxPerCell });
+        feet.push({ x0: ex - left - dy * 0.6 * pxPerCell, y0: ey - top, x1: ex - left + dy * 0.6 * pxPerCell, y1: ey - top, r: FOOT_ON * pxPerCell * 0.6 });
+      }
+    }
+    const tips = this.shapes.tips.filter((t) => t.colony === colony).map((t) => ({ x: t.x - minX, y: t.y - minY, dir: t.dir }));
+    const living = cellIndices.some((i) => !(c.flags[i] & FLAG_DEAD));
+    const look = stonyBody(mask, cw, ch, pxPerCell, { tips, feet, seed: this.seed + colony * 131, living, strength: this.shading });
+    // the picture pixels of the body and of its crust on the rock
+    const at = [], from = [];
+    for (let y = 0; y < look.h; y++) for (let x = 0; x < look.w; x++) {
+      const o = y * look.w + x;
+      if (!look.inside[o]) continue;
+      const px = left + x, py = top + y;
+      if (px < 0 || py < 0 || px >= this.width || py >= this.height) continue;
+      at.push(py * this.width + px);
+      from.push(o);
+    }
+    const crustAt = [], crustFrom = [];
+    if (living) {
+      for (let py = Math.max(0, top - CRUST_PX); py < Math.min(this.height, top + look.h + CRUST_PX); py++) {
+        for (let px = Math.max(0, left - CRUST_PX); px < Math.min(this.width, left + look.w + CRUST_PX); px++) {
+          if (this.scene.faceAt(px, py) !== "rockface") continue;
+          const bx0 = px - left, by0 = py - top;
+          if (bx0 >= 0 && by0 >= 0 && bx0 < look.w && by0 < look.h && look.inside[by0 * look.w + bx0]) continue;
+          let best = -1, bestD = Infinity;
+          for (let y = Math.max(0, by0 - CRUST_PX); y <= Math.min(look.h - 1, by0 + CRUST_PX); y++) {
+            for (let x = Math.max(0, bx0 - CRUST_PX); x <= Math.min(look.w - 1, bx0 + CRUST_PX); x++) {
+              if (!look.inside[y * look.w + x]) continue;
+              const d = (x - bx0) ** 2 + (y - by0) ** 2;
+              if (d < bestD) { bestD = d; best = y * look.w + x; }
+            }
+          }
+          if (best < 0 || bestD > CRUST_PX * CRUST_PX) continue;
+          crustAt.push(py * this.width + px);
+          crustFrom.push(best);
+        }
+      }
+    }
+    // the polyps' places, each with its patch
+    const patchCells = cellIndices.filter((i) => c.flags[i] & FLAG_PATCH);
+    const sites = look.sites.map((s) => {
+      const gx = minX + (s.x + 0.5) / pxPerCell, gy = minY + (s.y + 0.5) / pxPerCell;
+      let best = -1, bestD = Infinity;
+      for (const i of patchCells) {
+        const d = (c.x[i] + 0.5 - gx) ** 2 + (c.y[i] + 0.5 - gy) ** 2;
+        if (d < bestD) { bestD = d; best = i; }
+      }
+      return { ...s, patch: best >= 0 ? this.shapes.patchOfCell[best] : -1, chance: hash(s.x, s.y, this.seed + 17) };
+    });
+    return {
+      colony, stalk: null, layer, depth, minX, minY, cw, ch, mask, body: look, pxPerCell, left, top,
+      cellIndices, shade: look.factor, at: Int32Array.from(at), from: Int32Array.from(from),
+      rgb: new Uint8Array(3 * at.length), known: new Uint8Array(at.length),
+      crustAt: Int32Array.from(crustAt), crustFrom: Int32Array.from(crustFrom), crustRgb: new Uint8Array(3 * crustAt.length),
+      crustOk: new Uint8Array(crustAt.length), sites, siteLin: new Float32Array(3 * sites.length),
       values: new Float32Array(cw * ch * CHANNELS), living: 0,
     };
-    if (stalk !== null) this.layoutStalk(out, this.shapes.stalks[stalk]);
-    return out;
   }
 
-  layoutStalk(out, st) {
+  makeStalk(st, k, cellIndices) {
+    if (!cellIndices.length || !st.steps.length) return null;
     const c = this.shapes.cells;
-    out.steps = st.steps;
-    out.progress = new Float32Array(out.body.inside.length);
-    for (let y = 0; y < out.body.h; y++) for (let x = 0; x < out.body.w; x++) {
-      const o = y * out.body.w + x;
-      if (!out.body.inside[o]) continue;
-      const gx = out.minX + (x + 0.5) / out.pxPerCell;
-      const gy = out.minY + (y + 0.5) / out.pxPerCell;
+    const colony = st.colony;
+    const depth = this.colonyDepth[colony];
+    const scale = scaleAt(depth);
+    const points = st.steps.map(([x, y]) => project(this.width, CORAL_PX * (x + 0.5), CORAL_PX * (y + 0.5), depth));
+    const line = stalkLine(points);
+    const species = this.hello.species?.[this.rows[colony]?.species];
+    const across = species?.soft?.stalk_width_cells ?? STALK_CELLS;
+    // (a little over half its cells' width, so neighbouring stalks touch without a seam)
+    const radius = (STALK_FILL * across * CORAL_PX * scale) / 2;
+    // the cells of each step: those nearest it
+    const stepCells = st.steps.map(() => []);
+    for (const i of cellIndices) {
       let best = 0, bestD = Infinity;
-      for (let k = 0; k < st.steps.length; k++) {
-        const d = (gx - st.steps[k][0] - 0.5) ** 2 + (gy - st.steps[k][1] - 0.5) ** 2;
-        if (d < bestD) { bestD = d; best = k; }
-      }
-      out.progress[o] = st.steps.length <= 1 ? 1 : best / (st.steps.length - 1);
+      st.steps.forEach(([x, y], s) => {
+        const d = (c.x[i] - x) ** 2 + (c.y[i] - y) ** 2;
+        if (d < bestD) { bestD = d; best = s; }
+      });
+      stepCells[best].push(i);
     }
-    out.patches = out.cellIndices.filter((i) => (c.flags[i] & FLAG_PATCH) !== 0).map((i) => this.shapes.patchOfCell[i]);
-    const end = st.steps[st.steps.length - 1];
-    out.topPatches = out.cellIndices.filter((i) => c.x[i] === end[0] && c.y[i] === end[1] && (c.flags[i] & FLAG_PATCH)).map((i) => this.shapes.patchOfCell[i]);
-    if (out.topPatches.length === 0) out.topPatches = out.patches.slice(-1);
-    out.phase = phaseOf(st.steps[0][0], st.steps[0][1]);
-    out.pathLength = 0;
-    for (let k = 1; k < st.steps.length; k++) out.pathLength += Math.hypot(st.steps[k][0] - st.steps[k - 1][0], st.steps[k][1] - st.steps[k - 1][1]);
+    const patches = cellIndices.filter((i) => c.flags[i] & FLAG_PATCH).map((i) => this.shapes.patchOfCell[i]);
+    const count = polypCount(st, species);
+    const seed = this.seed + 977 * k + 31 * colony;
+    return {
+      colony, stalk: k, layer: this.layerOf(colony), depth, steps: st.steps, line, radius, stepCells, patches,
+      cellIndices, crown: crownLayout(count, seed), seed, phase: phaseOf(st.steps[0][0], st.steps[0][1]),
+      bentLine: lineBuffers(line.n), toneLin: new Float32Array(3 * st.steps.length), toneOk: false,
+      side: phaseOf(st.steps[0][1], st.steps[0][0]) < 0.5 ? -1 : 1,
+    };
+  }
+
+  // The clump at the feet of a soft colony's stalks and their feet on the rock: pieces drawn as
+  // short tubes and knobs, in picture pixels.
+  makeFeet(colony) {
+    const stalks = this.stalkBodies.filter((s) => s && s.colony === colony);
+    if (!stalks.length) return null;
+    const pieces = [];
+    for (const s of stalks) {
+      const { line, radius } = s;
+      const x = line.x[0], y = line.y[0];
+      // toward the rock: back along the stalk's first way, else down
+      let hit = this.groundAlong(x, y, -line.tx[0], -line.ty[0]);
+      if (!hit) hit = this.groundAlong(x, y, 0, 1);
+      if (hit && hit[2] > 0) {
+        const len = Math.hypot(hit[0] - x, hit[1] - y) || 1;
+        const ux = (hit[0] - x) / len, uy = (hit[1] - y) / len;
+        pieces.push({ x0: x, y0: y, x1: hit[0] + ux, y1: hit[1] + uy, r: radius * 1.3, stalk: s.stalk });
+      }
+      pieces.push({ x0: x, y0: y, x1: x, y1: y, r: radius * 1.35, stalk: s.stalk });
+    }
+    // neighbouring feet merge into one clump
+    for (let a = 0; a < stalks.length; a++) for (let b = a + 1; b < stalks.length; b++) {
+      const p = stalks[a].line, q = stalks[b].line;
+      const d = Math.hypot(p.x[0] - q.x[0], p.y[0] - q.y[0]);
+      if (d >= 5 * stalks[a].radius) continue;
+      // each half belongs to the stalk whose foot it leaves
+      const mx = (p.x[0] + q.x[0]) / 2, my = (p.y[0] + q.y[0]) / 2;
+      pieces.push({ x0: p.x[0], y0: p.y[0], x1: mx, y1: my, r: stalks[a].radius * 1.15, stalk: stalks[a].stalk });
+      pieces.push({ x0: q.x[0], y0: q.y[0], x1: mx, y1: my, r: stalks[b].radius * 1.15, stalk: stalks[b].stalk });
+    }
+    return pieces;
   }
 
   hasPatch(p) {
@@ -407,118 +625,368 @@ export class CoralScene {
     return { sym: sym / n, host: host / n, light };
   }
 
+  // ---- colours: worked out when the coral state or the light changes ----
+
   colourBodies() {
     if (!this.shapes) return;
-    for (const body of [...this.bodies, ...this.stalkBodies]) {
-      if (!body) continue;
-      body.values.fill(0);
-      body.living = 0;
-      const art = this.artOf[body.colony];
-      if (!art) continue;
-      const c = this.shapes.cells;
-      const mean = this.meanPatches(Array.from({ length: this.shapes.nPatches }, (_, p) => p).filter((p) => {
-        const i = this.shapes.patchCells[p];
-        return c.colony[i] === body.colony;
-      }), -1);
-      for (const i of body.cellIndices) {
-        const x = c.x[i] - body.minX, y = c.y[i] - body.minY;
-        const at = (y * body.cw + x) * CHANNELS;
-        const dead = (c.flags[i] & FLAG_DEAD) !== 0;
-        let info;
-        if (dead) {
-          info = { sym: 0, host: 0, light: this.placeLight(c.layer[i], c.x[i], c.y[i]) };
-        } else {
-          const p = this.shapes.patchOfCell[i];
-          info = (c.flags[i] & FLAG_PATCH) && this.hasPatch(p) ? {
-            sym: this.state.sym[p], host: this.state.host[p],
-            light: this.state.light.subarray(NB * p, NB * p + NB),
-          } : mean;
-        }
-        if (!info) continue;
-        const hostCm2 = dead ? 0 : (info.host / 127) * art.hostCm2;
-        const skel = art.kind === "pocillopora" ? REFLECTANCE.sand : WHITE;
-        if (dead) body.values.set(skel, at);
-        else {
-          hostReflectance(art.pigments, hostCm2, this.host);
-          tissueReflectance(skel, 0, this.host, 0, art.swatch, info.sym, this.refl);
-          body.values.set(this.refl, at);
-          body.living++;
-        }
-        for (let b = 0; b < NB; b++) body.values[at + LIGHT_AT + b] = info.light[b];
-        body.values[at + HOST_AT] = hostCm2;
-        body.values[at + KNOWN_AT] = 1;
-        body.values[at + LIVING_AT] = dead ? 0 : 1;
-      }
-    }
+    for (const body of this.bodies) if (body) this.colourStony(body);
+    for (const s of this.stalkBodies) if (s) this.colourStalk(s);
   }
+
+  colourStony(body) {
+    body.values.fill(0);
+    body.living = 0;
+    body.known.fill(0);
+    body.crustOk.fill(0);
+    const art = this.artOf[body.colony];
+    if (!art) return;
+    const c = this.shapes.cells;
+    const mean = this.meanPatches(Array.from({ length: this.shapes.nPatches }, (_, p) => p).filter((p) => {
+      const i = this.shapes.patchCells[p];
+      return c.colony[i] === body.colony;
+    }), -1);
+    for (const i of body.cellIndices) {
+      const x = c.x[i] - body.minX, y = c.y[i] - body.minY;
+      const at = (y * body.cw + x) * CHANNELS;
+      const dead = (c.flags[i] & FLAG_DEAD) !== 0;
+      let info;
+      if (dead) {
+        info = { sym: 0, host: 0, light: this.placeLight(c.layer[i], c.x[i], c.y[i]) };
+      } else {
+        const p = this.shapes.patchOfCell[i];
+        info = (c.flags[i] & FLAG_PATCH) && this.hasPatch(p) ? {
+          sym: this.state.sym[p], host: this.state.host[p],
+          light: this.state.light.subarray(NB * p, NB * p + NB),
+        } : mean;
+      }
+      if (!info) continue;
+      const hostCm2 = dead ? 0 : (info.host / 127) * art.hostCm2;
+      const skel = art.kind === "pocillopora" ? REFLECTANCE.sand : WHITE;
+      if (dead) body.values.set(skel, at);
+      else {
+        hostReflectance(art.pigments, hostCm2, this.host);
+        tissueReflectance(skel, 0, this.host, 0, art.swatch, info.sym, this.refl);
+        body.values.set(this.refl, at);
+        body.living++;
+      }
+      for (let b = 0; b < NB; b++) body.values[at + LIGHT_AT + b] = info.light[b];
+      body.values[at + HOST_AT] = hostCm2;
+      body.values[at + KNOWN_AT] = 1;
+      body.values[at + LIVING_AT] = dead ? 0 : 1;
+    }
+    const look = body.body;
+    // the body's pixels
+    for (let k = 0; k < body.at.length; k++) {
+      const o = body.from[k];
+      const x = o % look.w, y = (o - x) / look.w;
+      sampleCells(body.values, CHANNELS, body.mask, body.cw, body.ch, body.pxPerCell, x, y, this.sample);
+      if (this.sample[KNOWN_AT] < 0.5) continue;
+      const p = body.at[k], px = p % this.width, py = (p - px) / this.width;
+      this.currentColony = body.colony;
+      this.fillLightRefl();
+      // near a growing tip the tissue is thinner and its symbionts fewer: paler, its colour
+      // nearer grey (its hue kept; it is lighter by the factor's tip share)
+      const pale = look.pale[o] * TIP_GREY * this.sample[LIVING_AT];
+      if (pale > 0) {
+        let mean = 0;
+        for (let b = 0; b < NB; b++) mean += this.refl[b] / NB;
+        for (let b = 0; b < NB; b++) this.refl[b] += (mean - this.refl[b]) * pale;
+      }
+      const glow = this.sample[LIVING_AT] >= 0.5 && (px * 3 + py * 5) % 7 === 0 ? this.sampleGlow() : null;
+      this.lit(this.light, this.refl, look.factor[o], glow);
+      const h = this.scene.hazed(this.rgb[0], this.rgb[1], this.rgb[2], py, body.depth);
+      body.rgb[3 * k] = Math.round(h[0]); body.rgb[3 * k + 1] = Math.round(h[1]); body.rgb[3 * k + 2] = Math.round(h[2]);
+      body.known[k] = 1;
+    }
+    // the crust's colour (mixed over the rock each frame)
+    for (let k = 0; k < body.crustAt.length; k++) {
+      const o = body.crustFrom[k];
+      const x = o % look.w, y = (o - x) / look.w;
+      sampleCells(body.values, CHANNELS, body.mask, body.cw, body.ch, body.pxPerCell, x, y, this.sample);
+      if (this.sample[KNOWN_AT] < 0.5 || this.sample[LIVING_AT] < 0.5) continue;
+      this.fillLightRefl();
+      this.lit(this.light, this.refl, 1, null);
+      const py = Math.floor(body.crustAt[k] / this.width);
+      const h = this.scene.hazed(this.rgb[0], this.rgb[1], this.rgb[2], py, body.depth);
+      body.crustRgb[3 * k] = Math.round(h[0]); body.crustRgb[3 * k + 1] = Math.round(h[1]); body.crustRgb[3 * k + 2] = Math.round(h[2]);
+      body.crustOk[k] = 1;
+    }
+    // the polyps' colour: the tissue at their place, unshaded
+    body.sites.forEach((s, k) => {
+      sampleCells(body.values, CHANNELS, body.mask, body.cw, body.ch, body.pxPerCell, s.x, s.y, this.sample);
+      if (this.sample[KNOWN_AT] < 0.5 || this.sample[LIVING_AT] < 0.5) { body.siteLin[3 * k] = -1; return; }
+      this.fillLightRefl();
+      this.scene.converter.shown(this.light, this.refl, this.lin, 0, null);
+      body.siteLin[3 * k] = this.lin[0]; body.siteLin[3 * k + 1] = this.lin[1]; body.siteLin[3 * k + 2] = this.lin[2];
+    });
+  }
+
+  // A stalk's colour along it, per step: its cells' tissue, lit by the stalk's lit face (the
+  // brightest light among its cells: the simulation shadows the cells inside and under a stalk,
+  // which are no surface of the drawn body).
+  colourStalk(s) {
+    s.toneOk = false;
+    const art = this.artOf[s.colony];
+    if (!art) return;
+    const c = this.shapes.cells;
+    let bestP = -1, bestSum = -1;
+    for (const p of s.patches) {
+      if (!this.hasPatch(p)) continue;
+      let sum = 0;
+      for (let b = 0; b < NB; b++) sum += this.state.light[NB * p + b];
+      if (sum > bestSum) { bestSum = sum; bestP = p; }
+    }
+    const fallback = this.meanPatches(s.patches, s.colony);
+    if (!fallback) return;
+    const light = bestP >= 0 ? this.state.light.subarray(NB * bestP, NB * bestP + NB) : fallback.light;
+    s.light = Float32Array.from(light);
+    const hostOf = (sym, host) => {
+      const hostCm2 = (host / 127) * art.hostCm2;
+      hostReflectance(art.pigments, hostCm2, this.host);
+      return tissueReflectance(WHITE, 0, this.host, 0, art.swatch, sym, new Float32Array(NB));
+    };
+    s.stepCells.forEach((cells, k) => {
+      const ps = cells.filter((i) => c.flags[i] & FLAG_PATCH).map((i) => this.shapes.patchOfCell[i]);
+      const info = this.meanPatches(ps, -1) || fallback;
+      this.scene.converter.shown(light, hostOf(info.sym, info.host), this.lin, 0, null);
+      s.toneLin[3 * k] = this.lin[0]; s.toneLin[3 * k + 1] = this.lin[1]; s.toneLin[3 * k + 2] = this.lin[2];
+    });
+    s.toneOk = true;
+  }
+
+  // ---- a frame ----
 
   drawLayer(layer) {
     if (!this.shapes) return;
     for (const body of this.bodies) {
       if (!body || body.layer !== layer || !this.artOf[body.colony]) continue;
-      if (layer === 0 && body.living > 0) this.drawCrust(body);
-      this.drawBody(body, null);
+      this.drawCrust(body);
+      this.drawStony(body);
     }
-    for (const body of this.stalkBodies) {
-      if (!body || body.layer !== layer || !this.artOf[body.colony]) continue;
-      const motion = this.stalkMotion(body);
-      this.drawBody(body, motion);
-      this.drawCrown(body, motion);
+    for (let col = 0; col < this.colonyFeet.length; col++) {
+      if (this.layerOf(col) !== layer || !this.artOf[col]) continue;
+      this.drawSoftColony(col);
     }
-    this.drawPolyps(layer);
+    this.closePinholes(layer);
+    for (const p of this.touched) this.zbuf[p] = -Infinity;
+    this.touched.length = 0;
   }
 
-  drawBody(body, motion) {
-    for (let y = 0; y < body.body.h; y++) for (let x = 0; x < body.body.w; x++) {
-      const o = y * body.body.w + x;
-      if (!body.body.inside[o]) continue;
-      sampleCells(body.values, CHANNELS, body.mask, body.cw, body.ch, body.pxPerCell, x, y, this.sample);
-      if (this.sample[KNOWN_AT] < 0.5) continue;
-      const progress = motion ? body.progress[o] : 0;
-      const px = body.left + x + (motion ? Math.round(motion.lean * progress) : 0);
-      const py = body.top + y + (motion ? Math.round(motion.droop * progress * progress) : 0);
-      this.currentColony = body.colony;
-      this.fillLightRefl();
-      const glow = this.sample[LIVING_AT] >= 0.5 && (px * 3 + py * 5) % 7 === 0 ? this.sampleGlow() : null;
-      this.writeSample(px, py, body.depth, body.shade[o], glow, body.colony, body.stalk);
+  // A soft body is drawn by sampling its surface every half pixel; where two tubes' edges meet,
+  // a pixel can fall between the samples of both. Such a pinhole (a pixel no sample hit, with
+  // three or four of its four neighbours drawn) takes the mean of those neighbours.
+  closePinholes(layer) {
+    const W = this.width, H = this.height, z = this.zbuf, px = this.pixels;
+    const hit = this.hitColony[layer], hs = this.hitStalk[layer];
+    const n = this.touched.length;
+    for (let k = 0; k < n; k++) {
+      const p0 = this.touched[k];
+      for (const d of [1, -1, W, -W]) {
+        const p = p0 + d;
+        if (p < W || p >= W * (H - 1) || p % W === 0 || p % W === W - 1 || z[p] !== -Infinity) continue;
+        let m = 0, r = 0, g = 0, b = 0, top = -Infinity, from = p0;
+        for (const e of [1, -1, W, -W]) {
+          const q = p + e;
+          if (z[q] === -Infinity) continue;
+          m++;
+          r += px[4 * q]; g += px[4 * q + 1]; b += px[4 * q + 2];
+          if (z[q] > top) { top = z[q]; from = q; }
+        }
+        if (m < 3) continue;
+        px[4 * p] = Math.round(r / m); px[4 * p + 1] = Math.round(g / m); px[4 * p + 2] = Math.round(b / m);
+        z[p] = top;
+        this.touched.push(p);
+        hit[p] = hit[from];
+        hs[p] = hs[from];
+      }
+    }
+  }
+
+  drawCrust(body) {
+    const px = this.pixels, hit = this.hitColony[body.layer], hs = this.hitStalk[body.layer];
+    for (let k = 0; k < body.crustAt.length; k++) {
+      if (!body.crustOk[k]) continue;
+      const p = body.crustAt[k], at = 4 * p;
+      for (let ch = 0; ch < 3; ch++) px[at + ch] = Math.round((1 - CRUST_SHARE) * px[at + ch] + CRUST_SHARE * body.crustRgb[3 * k + ch]);
+      hit[p] = body.colony + 1;
+      hs[p] = 0;
+    }
+  }
+
+  drawStony(body) {
+    const px = this.pixels, hit = this.hitColony[body.layer], hs = this.hitStalk[body.layer];
+    for (let k = 0; k < body.at.length; k++) {
+      if (!body.known[k]) continue;
+      const p = body.at[k], at = 4 * p;
+      px[at] = body.rgb[3 * k]; px[at + 1] = body.rgb[3 * k + 1]; px[at + 2] = body.rgb[3 * k + 2];
+      hit[p] = body.colony + 1;
+      hs[p] = 0;
+    }
+    this.drawStonyPolyps(body);
+  }
+
+  // Polyps out of the corallites: a pale speck in the corallite and, at the outline, a fuzz of
+  // tentacles a pixel or two beyond it. A corallite holds a polyp while the patch's extension
+  // is above its own seeded share.
+  drawStonyPolyps(body) {
+    if (!this.state || !this.state.ext) return;
+    const look = body.body;
+    for (let k = 0; k < body.sites.length; k++) {
+      const s = body.sites[k];
+      if (body.siteLin[3 * k] < 0 || !this.hasPatch(s.patch)) continue;
+      const ext = this.state.ext[s.patch];
+      if (!(s.chance < ext)) continue;
+      this.lin2[0] = body.siteLin[3 * k]; this.lin2[1] = body.siteLin[3 * k + 1]; this.lin2[2] = body.siteLin[3 * k + 2];
+      this.putLin(body.left + s.x, body.top + s.y, this.lin2, POLYP_PALE, 1, body);
+      if (!s.edge) continue;
+      // out along the surface's way to the first pixel outside, then one more at full extension
+      let drawn = 0, lastX = -1, lastY = -1;
+      const reach = ext > 0.6 ? 2 : 1;
+      for (let t = 0.5; t < 5 && drawn < reach; t += 0.5) {
+        const bx = Math.floor(s.x + 0.5 + s.nx * t), by = Math.floor(s.y + 0.5 + s.ny * t);
+        if (bx === lastX && by === lastY) continue;
+        lastX = bx; lastY = by;
+        if (bx >= 0 && by >= 0 && bx < look.w && by < look.h && look.inside[by * look.w + bx]) {
+          if (drawn > 0) break;
+          continue;
+        }
+        drawn++;
+        this.putLin(body.left + bx, body.top + by, this.lin2, FUZZ_PALE, FUZZ_SHARE / drawn, body);
+      }
+    }
+  }
+
+  // Writes the linear colour `lin` × `factor` at picture pixel (x, y), mixed in by `share`, for
+  // a stony body.
+  putLin(x, y, lin, factor, share, body) {
+    if (x < 0 || y < 0 || x >= this.width || y >= this.height) return;
+    linearToBytes(lin, rolled(lin, factor), this.rgb, 0);
+    const c = this.scene.hazed(this.rgb[0], this.rgb[1], this.rgb[2], y, body.depth);
+    const p = y * this.width + x, at = 4 * p, px = this.pixels;
+    for (let ch = 0; ch < 3; ch++) px[at + ch] = Math.round(px[at + ch] + (c[ch] - px[at + ch]) * share);
+    this.hitColony[body.layer][p] = body.colony + 1;
+    this.hitStalk[body.layer][p] = 0;
+  }
+
+  // The painter xenia.js draws through: the current stalk's colours, a depth per pixel.
+  makePainter() {
+    const self = this;
+    return {
+      stalk: null,
+      put(x, y, z, tone, factor, blend) {
+        const s = this.stalk;
+        const px = Math.floor(x), py = Math.floor(y);
+        if (px < 0 || py < 0 || px >= self.width || py >= self.height) return;
+        const p = py * self.width + px;
+        if (blend < 0) {
+          // an outline: only over what is drawn further back
+          if (self.zbuf[p] === -Infinity || self.zbuf[p] >= z) return;
+          self.zbuf[p] = z;
+          blend = 1;
+        } else if (blend >= 1) {
+          if (z <= self.zbuf[p]) return;
+          if (self.zbuf[p] === -Infinity) self.touched.push(p);
+          self.zbuf[p] = z;
+        } else if (self.zbuf[p] > z + 1) return;
+        const n = s.steps.length;
+        const f = Math.min(n - 1, Math.max(0, tone * (n - 1)));
+        const i = Math.floor(f), t = f - i, j = Math.min(n - 1, i + 1);
+        const lin = self.lin2;
+        for (let ch = 0; ch < 3; ch++) lin[ch] = s.toneLin[3 * i + ch] * (1 - t) + s.toneLin[3 * j + ch] * t;
+        linearToBytes(lin, rolled(lin, factor), self.rgb, 0);
+        const c = self.scene.hazed(self.rgb[0], self.rgb[1], self.rgb[2], py, s.depth);
+        const at = 4 * p, out = self.pixels;
+        if (blend >= 1) {
+          out[at] = Math.round(c[0]); out[at + 1] = Math.round(c[1]); out[at + 2] = Math.round(c[2]);
+        } else {
+          for (let ch = 0; ch < 3; ch++) out[at + ch] = Math.round(out[at + ch] + (c[ch] - out[at + ch]) * blend);
+        }
+        self.hitColony[s.layer][p] = s.colony + 1;
+        self.hitStalk[s.layer][p] = s.stalk + 1;
+      },
+    };
+  }
+
+  // How far a stalk leans and droops now (picture pixels).
+  stalkMotion(s) {
+    const flow = this.state?.colonyFlow || [];
+    const vx = 2 * s.colony < flow.length ? flow[2 * s.colony] : 0;
+    const fl = flutter(s.phase, this.state?.flutterMs?.[s.colony] ?? 0, vx);
+    const length = s.line.length;
+    let ext = 0, n = 0;
+    for (const p of s.patches) if (this.hasPatch(p)) { ext += this.state.ext[p]; n++; }
+    ext = n ? ext / n : 1;
+    return { lean: leanPx(vx, length, fl), droop: DROOP * length * (1 - ext), ext };
+  }
+
+  drawSoftColony(col) {
+    const stalks = this.stalkBodies.filter((s) => s && s.colony === col && s.toneOk);
+    if (!stalks.length) return;
+    const painter = this.painter;
+    // the clump at the feet, below the stalks
+    for (const piece of this.colonyFeet[col] || []) {
+      const s = this.stalkBodies[piece.stalk];
+      if (!s || !s.toneOk) continue;
+      painter.stalk = s;
+      const len = Math.hypot(piece.x1 - piece.x0, piece.y1 - piece.y0);
+      if (len < 0.5) { drawKnob(painter, piece.x0, piece.y0, piece.r, -piece.r, 0); continue; }
+      const line = stalkLine([[piece.x0, piece.y0], [piece.x1, piece.y1]]);
+      for (let i = 0; i < line.n; i++) { line.tx[i] = (piece.x1 - piece.x0) / len; line.ty[i] = (piece.y1 - piece.y0) / len; }
+      drawTube(painter, line, line.n, piece.r / 1.35, -piece.r, s.seed + 5);
+    }
+    for (const s of stalks) {
+      const m = this.stalkMotion(s);
+      const bend = bendOf(s.line, m.lean, m.droop, s.side);
+      const b = bent(s.line, bend, s.bentLine);
+      painter.stalk = s;
+      drawTube(painter, b, s.line.n, s.radius, 0, s.seed);
+      this.drawCrown(s, b, m.ext);
+    }
+  }
+
+  drawCrown(s, b, ext) {
+    const n = s.line.n;
+    const ex = b.x[n - 1], ey = b.y[n - 1], wx = b.tx[n - 1], wy = b.ty[n - 1];
+    const beatAt = s.patches.find((p) => this.hasPatch(p)) ?? -1;
+    const beatMs = beatAt >= 0 && this.state.beatMs ? this.state.beatMs[beatAt] : 0;
+    const turn = (beatMs * XENIA_BEATS_PER_MIN) / 60000;
+    const scale = scaleAt(s.depth);
+    for (const p of s.crown) {
+      const open = openness(p.phase + turn);
+      drawPolyp(this.painter, ex, ey, wx, wy, s.radius, { ...p, size: p.size * scale }, open, ext, BUD_BELOW, 0);
+    }
+  }
+
+  // A piece adrift: a small closed xenia at its place and depth.
+  drawAdrift(rows, front) {
+    for (let col = 0; col < rows.length; col++) {
+      const row = rows[col], drift = row.adrift;
+      if (!drift || (drift.depth < 0.3) !== front) continue;
+      const art = this.artOf[col];
+      if (!art || art.kind !== "xenia") continue;
+      const scale = scaleAt(drift.depth);
+      const [x, y] = project(this.width, drift.x * this.scene.cellPx, drift.y * this.scene.cellPx, drift.depth);
+      const light = this.placeLight(drift.depth < 0.3 ? 1 : 0, Math.floor(2 * drift.x), Math.floor(2 * drift.y));
+      hostReflectance(art.pigments, art.hostCm2, this.host);
+      const refl = tissueReflectance(WHITE, 0, this.host, 0, art.swatch, 255, new Float32Array(NB));
+      this.scene.converter.shown(light, refl, this.lin, 0, null);
+      const piece = { colony: col, stalk: -1, layer: front ? 1 : 0, depth: drift.depth, steps: [0], toneLin: Float32Array.from(this.lin.subarray(0, 3)) };
+      const painter = this.painter;
+      painter.stalk = piece;
+      const r = 2.6 * scale;
+      drawKnob(painter, x, y, r, 0, 0);
+      for (let q = 0; q < 4; q++) {
+        const a = -Math.PI / 2 + (q - 1.5) * 0.6;
+        drawKnob(painter, x + Math.cos(a) * r, y + Math.sin(a) * r, 1.1 * scale, r, 0, 1.05);
+      }
+      for (const p of this.touched) this.zbuf[p] = -Infinity;
+      this.touched.length = 0;
     }
   }
 
   sampleGlow() {
     const art = this.artOf[this.currentColony];
     return art && art.glowing ? emitted(this.light, art.pigments, this.sample[HOST_AT], this.glow, this.hello.band_full_umol) : null;
-  }
-
-  writeSample(px, py, depth, shade, glow, colony, stalk) {
-    this.writeLit(px, py, depth, shade, glow, colony, stalk);
-  }
-
-  drawCrust(body) {
-    const scene = this.scene;
-    for (let py = Math.max(0, body.top - CRUST_PX); py < Math.min(this.height, body.top + body.body.h + CRUST_PX); py++) {
-      for (let px = Math.max(0, body.left - CRUST_PX); px < Math.min(this.width, body.left + body.body.w + CRUST_PX); px++) {
-        if (scene.faceAt(px, py) !== "rockface") continue;
-        let best = -1, bestD = Infinity, bx = 0, by = 0;
-        for (let y = Math.max(0, py - body.top - CRUST_PX); y <= Math.min(body.body.h - 1, py - body.top + CRUST_PX); y++) {
-          for (let x = Math.max(0, px - body.left - CRUST_PX); x <= Math.min(body.body.w - 1, px - body.left + CRUST_PX); x++) {
-            if (!body.body.inside[y * body.body.w + x]) continue;
-            const d = (body.left + x - px) ** 2 + (body.top + y - py) ** 2;
-            if (d < bestD) { bestD = d; best = y * body.body.w + x; bx = x; by = y; }
-          }
-        }
-        if (best < 0 || bestD > CRUST_PX * CRUST_PX) continue;
-        sampleCells(body.values, CHANNELS, body.mask, body.cw, body.ch, body.pxPerCell, bx, by, this.sample);
-        if (this.sample[KNOWN_AT] < 0.5 || this.sample[LIVING_AT] < 0.5) continue;
-        this.currentColony = body.colony;
-        this.fillLightRefl();
-        this.lit(this.light, this.refl, 1, null);
-        const colour = scene.hazed(this.rgb[0], this.rgb[1], this.rgb[2], py, body.depth);
-        const at = 4 * (py * this.width + px);
-        for (let k = 0; k < 3; k++) this.pixels[at + k] = Math.round((1 - CRUST_SHARE) * this.pixels[at + k] + CRUST_SHARE * colour[k]);
-        this.hitColony[body.layer][py * this.width + px] = body.colony + 1;
-        this.hitStalk[body.layer][py * this.width + px] = 0;
-      }
-    }
   }
 
   fillLightRefl() {
@@ -530,138 +998,7 @@ export class CoralScene {
 
   lit(light, refl, shade, glow) {
     this.scene.converter.shown(light, refl, this.lin, 0, glow);
-    linearToBytes(this.lin, shade, this.rgb, 0);
-  }
-
-  writeLit(px, py, depth, shade, glow, colony, stalk) {
-    if (px < 0 || py < 0 || px >= this.width || py >= this.height) return;
-    this.currentColony = colony;
-    this.fillLightRefl();
-    this.lit(this.light, this.refl, shade, glow);
-    const c = this.scene.hazed(this.rgb[0], this.rgb[1], this.rgb[2], py, depth);
-    const at = 4 * (py * this.width + px);
-    this.pixels[at] = Math.round(c[0]); this.pixels[at + 1] = Math.round(c[1]); this.pixels[at + 2] = Math.round(c[2]);
-    const layer = depth === DEPTH.front ? 1 : 0;
-    this.hitColony[layer][py * this.width + px] = colony + 1;
-    this.hitStalk[layer][py * this.width + px] = stalk === null ? 0 : stalk + 1;
-  }
-
-  stripOf(col, phase) {
-    const flow = this.state?.colonyFlow || [];
-    const vx = 2 * col < flow.length ? flow[2 * col] : 0;
-    const lean = leanOf(vx);
-    let strip = STRIP_OF[lean.strip];
-    if (strip > 0 && flutter(phase, this.state.flutterMs[col], vx) > FLUTTER_ABOVE) strip--;
-    return { strip, sign: lean.mirrored ? -1 : 1, vx };
-  }
-
-  stalkMotion(body) {
-    const { strip, sign } = this.stripOf(body.colony, body.phase);
-    const length = Math.max(1, body.pathLength * CORAL_PX * scaleAt(body.depth));
-    const lean = strip === 0 ? 0 : sign * (strip === 1 ? STALK_LEAN_SLIGHT : STALK_LEAN_STRONG) * length;
-    let ext = 0, n = 0;
-    for (const p of body.patches) if (this.hasPatch(p)) { ext += this.state.ext[p]; n++; }
-    ext = n ? ext / n : 1;
-    return { lean, droop: DROOP * length * (1 - ext), strip, sign, length };
-  }
-
-  drawCrown(body, motion) {
-    const art = this.artOf[body.colony];
-    const info = this.meanPatches(body.topPatches, body.colony);
-    if (!info || body.topPatches.length === 0) return;
-    const rgb = new Uint8Array(3 * art.crown.k);
-    this.colourPalette(art.crown, art, info, rgb);
-    let ext = 0, n = 0;
-    for (const p of body.topPatches) if (this.hasPatch(p)) { ext += this.state.ext[p]; n++; }
-    ext = n ? ext / n : 1;
-    const beatPatch = body.topPatches.find((p) => this.hasPatch(p)) ?? -1;
-    if (beatPatch < 0) return;
-    const bud = ext < BUD_BELOW;
-    const mirror = !bud && motion.strip > 0 && motion.sign < 0;
-    const end = body.steps[body.steps.length - 1];
-    const [ex, ey0] = project(this.width, CORAL_PX * end[0] + 1, CORAL_PX * end[1], body.depth);
-    const exShift = Math.round(ex + motion.lean), ey = Math.round(ey0 + motion.droop);
-    const count = polypCount({ steps: body.steps }, this.hello.species[this.rows[body.colony].species]);
-    const span = STALK_PX + 2 * CROWN_OVER;
-    for (let q = 0; q < count; q++) {
-      const phase = phaseOf(32 * body.steps[0][0] + q, body.steps[0][1]);
-      const fr = bud ? art.crown.frames[STRIPS.length * PULSE_FRAMES + polypFrame(ext, BUD_FRAMES)] :
-        art.crown.frames[motion.strip * PULSE_FRAMES + beatFrame(this.state.beatMs[beatPatch], phase, PULSE_FRAMES)];
-      const anchor = -CROWN_OVER + Math.floor(((q + 0.5) * span) / count);
-      const attach = fr.w >> 1;
-      const left = exShift + Math.round((anchor - (mirror ? fr.w - 1 - attach : attach)) * scaleAt(body.depth));
-      const top = ey - Math.round((fr.h - 1) * scaleAt(body.depth));
-      this.blit(fr, left, top, mirror, rgb, 0, scaleAt(body.depth), body.colony, body.stalk, body.depth);
-    }
-  }
-
-  drawPolyps(layer) {
-    const c = this.shapes.cells;
-    for (let p = 0; p < this.shapes.nPatches; p++) {
-      const i = this.shapes.patchCells[p];
-      if (c.layer[i] !== layer || (c.flags[i] & FLAG_SOFT) || (c.flags[i] & FLAG_DEAD) || !this.hasPatch(p)) continue;
-      const col = c.colony[i], art = this.artOf[col];
-      if (!art || art.kind !== "pocillopora") continue;
-      const { strip, sign } = this.stripOf(col, phaseOf(c.x[i], c.y[i]));
-      const mirror = strip > 0 && sign < 0;
-      const fr = art.polyps.frames[strip * POLYP_FRAMES + polypFrame(this.state.ext[p], POLYP_FRAMES)];
-      const info = { sym: this.state.sym[p], host: this.state.host[p], light: this.state.light.subarray(NB * p, NB * p + NB) };
-      const rgb = new Uint8Array(3 * art.polyps.k);
-      this.colourPalette(art.polyps, art, info, rgb);
-      const [x, y] = project(this.width, CORAL_PX * c.x[i] + 1, CORAL_PX * c.y[i] + 1, layer === 1 ? DEPTH.front : DEPTH.rock);
-      const scale = scaleAt(layer === 1 ? DEPTH.front : DEPTH.rock);
-      this.blit(fr, Math.round(x - (fr.w >> 1) * scale), Math.round(y - (fr.h >> 1) * scale), mirror,
-        rgb, 0, scale, col, null, layer === 1 ? DEPTH.front : DEPTH.rock);
-    }
-  }
-
-  colourPalette(pal, art, info, out) {
-    const hostCm2 = (info.host / 127) * art.hostCm2;
-    hostReflectance(art.pigments, hostCm2, this.host);
-    const skel = art.kind === "pocillopora" ? REFLECTANCE.sand : WHITE;
-    const glow = art.glowing ? emitted(info.light, art.pigments, hostCm2, this.glow, this.hello.band_full_umol) : null;
-    for (let k = 0; k < pal.k; k++) {
-      const refl = tissueReflectance(skel, 0, pal.refl, k * NB, art.swatch, info.sym, new Float32Array(NB));
-      this.lit(info.light, refl, 1, glow);
-      out.set(this.rgb, 3 * k);
-    }
-  }
-
-  blit(fr, x0, y0, mirror, rgb, base, scale, colony, stalk, depth) {
-    const w = Math.max(1, Math.round(fr.w * scale)), h = Math.max(1, Math.round(fr.h * scale));
-    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
-      const sx = Math.min(fr.w - 1, Math.floor(i / scale)), sy = Math.min(fr.h - 1, Math.floor(j / scale));
-      const idx = fr.idx[sy * fr.w + (mirror ? fr.w - 1 - sx : sx)];
-      if (idx === CLEAR) continue;
-      this.pixelsAtBlit(x0 + i, y0 + j, rgb, base + 3 * idx, depth, colony, stalk);
-    }
-  }
-
-  pixelsAtBlit(x, y, rgb, from, depth, colony, stalk) {
-    if (x < 0 || y < 0 || x >= this.width || y >= this.height) return;
-    const c = this.scene.hazed(rgb[from], rgb[from + 1], rgb[from + 2], y, depth);
-    const at = 4 * (y * this.width + x);
-    this.pixels[at] = Math.round(c[0]); this.pixels[at + 1] = Math.round(c[1]); this.pixels[at + 2] = Math.round(c[2]);
-    const layer = depth === DEPTH.front ? 1 : 0;
-    this.hitColony[layer][y * this.width + x] = colony + 1;
-    this.hitStalk[layer][y * this.width + x] = stalk === null ? 0 : stalk + 1;
-  }
-
-  drawAdrift(rows, front) {
-    for (let col = 0; col < rows.length; col++) {
-      const row = rows[col], drift = row.adrift;
-      if (!drift || (drift.depth < 0.3) !== front) continue;
-      const art = this.artOf[col];
-      if (!art || art.kind !== "xenia") continue;
-      const fr = art.crown.frames[STRIPS.length * PULSE_FRAMES];
-      const scale = scaleAt(drift.depth);
-      const [x, y] = project(this.width, drift.x * this.scene.cellPx, drift.y * this.scene.cellPx, drift.depth);
-      const light = this.placeLight(drift.depth < 0.3 ? 1 : 0, Math.floor(2 * drift.x), Math.floor(2 * drift.y));
-      const rgb = new Uint8Array(3 * art.crown.k);
-      this.colourPalette(art.crown, art, { sym: 255, host: 127, light }, rgb);
-      this.blit(fr, Math.round(x - (fr.w >> 1) * scale), Math.round(y - (fr.h >> 1) * scale), false,
-        rgb, 0, scale, col, null, drift.depth);
-    }
+    linearToBytes(this.lin, rolled(this.lin, shade), this.rgb, 0);
   }
 
   placeLight(layer, x, y) {

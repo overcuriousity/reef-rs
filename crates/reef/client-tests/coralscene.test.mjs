@@ -155,7 +155,9 @@ test("a_stony_coral_has_no_cell_stairs", () => {
   assert.ok(bounds(set).n > 0, "the coral body is drawn");
   const made = set.cs.bodies[0];
   const at = (x, y) => x < 0 || y < 0 || x >= made.body.w || y >= made.body.h ? 0 : made.body.inside[y * made.body.w + x];
-  const limit = Math.ceil(made.pxPerCell / 2 + 1);
+  // (two verrucae side by side on the outline make a level run of up to four pixels; a stair
+  // of the cells, over several cells, is longer)
+  const limit = Math.ceil(made.pxPerCell + 2);
   let checked = 0;
   for (let y = 2; y < made.body.h - 2; y++) {
     let run = 0;
@@ -297,7 +299,8 @@ test("it_leans_with_the_current_and_droops_with_its_polyps_in", () => {
   assert.ok(leaning.x1 > still.x1, `${JSON.stringify(leaning)} against ${JSON.stringify(still)}`);
   assert.ok(drooping.y0 > still.y0, `${JSON.stringify(drooping)} against ${JSON.stringify(still)}`);
   const length = 2 * scaleAt(DEPTH.rock) * (steps.length - 1);
-  assert.ok(drooping.y0 - still.y0 <= Math.ceil(0.3 * length) + 2);
+  // (and the crown folds in by the tentacles' length, about two pixels more)
+  assert.ok(drooping.y0 - still.y0 <= Math.ceil(0.3 * length) + 4, `${drooping.y0 - still.y0} over ${length}: ${JSON.stringify(drooping)} against ${JSON.stringify(still)}`);
 });
 
 test("nothing_moves_in_still_water_with_polyps_out", () => {
@@ -341,7 +344,7 @@ test("colonyAt_finds_the_front_coral_first_and_the_stalk", () => {
   const softCells = [...stalkCells(steps0), ...stalkCells(steps1)];
   const soft = setUp({ cells: softCells, stalks: [{ colony: 0, steps: steps0 }, { colony: 0, steps: steps1 }],
     patches: softCells.map(() => ({})), colonies: [colony(3, 1)] });
-  const [sx, sy] = project(PW, 29, 233, DEPTH.rock).map(Math.round);
+  const [sx, sy] = project(PW, 29, 237, DEPTH.rock).map(Math.round);
   assert.deepEqual(soft.cs.colonyAt(sx, sy), { colony: 0, stalk: 1 });
 });
 
@@ -383,4 +386,319 @@ test("a_coral_scene_is_made_before_the_art_and_given_it_when_it_comes", () => {
   assert.equal(second.coralScene, first.coralScene);
   assert.equal(second.gotArt, true);
   assert.equal(second.coralScene.materials, art);
+});
+
+// ---- The look, as seen on the screen of 2026-12-06 (task 16b) ----
+
+// Pixels where the coral scene drew colony `col` (any stalk), from colonyAt.
+function drawnOf(set, col) {
+  const out = [];
+  for (let y = 0; y < set.scene.height; y++) for (let x = 0; x < PW; x++) {
+    const hit = set.cs.colonyAt(x, y);
+    if (hit && hit.colony === col && changed(set, x, y)) out.push([x, y]);
+  }
+  return out;
+}
+// The number of 8-connected regions of a list of pixels.
+function regions(list) {
+  const key = (x, y) => y * 100000 + x;
+  const left = new Set(list.map(([x, y]) => key(x, y)));
+  let n = 0;
+  for (const [x0, y0] of list) {
+    if (!left.has(key(x0, y0))) continue;
+    n++;
+    const stack = [[x0, y0]];
+    left.delete(key(x0, y0));
+    while (stack.length) {
+      const [x, y] = stack.pop();
+      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+        const k = key(x + i, y + j);
+        if (left.has(k)) { left.delete(k); stack.push([x + i, y + j]); }
+      }
+    }
+  }
+  return n;
+}
+
+// A stalk grown sideways out of a rock face to the left, as the shop frag on the screen: 17
+// steps, three fine cells across (above and below its steps), lit by the simulation on its top
+// side only (the cells inside and under it shadowed), its polyps half in, in a current.
+function sidewaysXenia({ ext = 128, vx = -0.07, pulse = 0 } = {}) {
+  const steps = Array.from({ length: 17 }, (_, i) => [30 - i, 100]);
+  const cells = [];
+  for (const [x, y] of steps) for (const dy of [-1, 0, 1]) cells.push({ x, y: y + dy, colony: 0, flags: PATCH | SOFT });
+  const light = (c) => (c.y === 99 ? 145 : c.y === 101 ? 40 : 0);
+  const kinds = new Uint8Array(W * H);
+  for (let y = 45; y < 56; y++) for (let x = 16; x < 20; x++) kinds[y * W + x] = 1;
+  return setUp({ cells, stalks: [{ colony: 0, steps, angle: -Math.PI / 2 }], kinds,
+    patches: cells.map((c) => ({ ext, pulse, light: light(c) })),
+    colonies: [colony(1, 1, 0, 0, true, vx)] });
+}
+
+test("a_sideways_stalk_is_one_body_and_never_black", () => {
+  const set = sidewaysXenia();
+  const drawn = drawnOf(set, 0);
+  assert.ok(drawn.length > 60, `${drawn.length} pixels drawn`);
+  assert.equal(regions(drawn), 1, "the stalk and its crown are one connected body");
+  const b = drawn.map(([x, y]) => brightness(px(set.cs.pixels, x, y)));
+  const top = Math.max(...b);
+  const low = Math.min(...b);
+  assert.ok(low >= 0.2 * top, `its darkest pixel ${low} against its brightest ${top}`);
+});
+
+test("a_stalks_sway_bends_it_without_tearing", () => {
+  // In a strong current and with the polyps in, the stalk bends; it stays one body, its foot
+  // stays where it was, and it is no thinner anywhere than three pixels across.
+  const still = sidewaysXenia({ ext: 255, vx: 0 });
+  const bentSet = sidewaysXenia({ ext: 0, vx: -0.5 });
+  const a = drawnOf(still, 0), b = drawnOf(bentSet, 0);
+  assert.equal(regions(b), 1);
+  const [fx, fy] = project(PW, 59, 201, DEPTH.rock).map(Math.round);
+  assert.ok(bentSet.cs.colonyAt(fx, fy)?.colony === 0, "the foot stays");
+  const far = (list) => list.reduce((m, [x, y]) => (x < m[0] ? [x, y] : m), [1e9, 0]);
+  assert.notDeepEqual(far(a), far(b), "the far end moved");
+  // across the stalk (upright columns here) at least three pixels in the middle third
+  const cols = new Map();
+  for (const [x] of b) cols.set(x, (cols.get(x) || 0) + 1);
+  const xs = [...cols.keys()].sort((p, q) => p - q);
+  const mid = xs.slice(Math.floor(xs.length / 3), Math.floor((2 * xs.length) / 3));
+  for (const x of mid) assert.ok(cols.get(x) >= 3, `column ${x} holds ${cols.get(x)} pixels`);
+});
+
+test("neighbouring_stalks_merge_into_one_clump_at_their_feet", () => {
+  const s0 = Array.from({ length: 10 }, (_, i) => [12, 120 - i]);
+  const s1 = Array.from({ length: 10 }, (_, i) => [16, 120 - i]);
+  const cells = [...stalkCells(s0), ...stalkCells(s1)];
+  const set = setUp({ cells, stalks: [{ colony: 0, steps: s0 }, { colony: 0, steps: s1 }],
+    patches: cells.map(() => ({ light: 200 })), colonies: [colony(3, 1)] });
+  // the row at the feet is filled between the two stalks
+  const [x0, y] = project(PW, 2 * 12 + 1, 2 * 120 + 1, DEPTH.rock).map(Math.round);
+  const [x1] = project(PW, 2 * 16 + 1, 2 * 120 + 1, DEPTH.rock).map(Math.round);
+  for (let x = x0; x <= x1; x++) assert.ok(set.cs.colonyAt(x, y)?.colony === 0, `the clump at ${x}, ${y}`);
+});
+
+// A crown at the top of an upright stalk, sampled on rings around the middle of the crown: how
+// many separate arms cross a ring.
+function armsOnRing(set, endY) {
+  const crown = drawnOf(set, 0).filter(([, y]) => y < endY - 1);
+  if (crown.length === 0) return { arms: 0, crown };
+  const cx = crown.reduce((s, p) => s + p[0], 0) / crown.length + 0.5;
+  const cy = crown.reduce((s, p) => s + p[1], 0) / crown.length + 0.5;
+  const isCrown = new Set(crown.map(([x, y]) => `${x},${y}`));
+  let best = 0;
+  for (const r of [2, 2.5, 3]) {
+    const ring = [];
+    for (let a = 0; a < 360; a += 4) {
+      const x = Math.floor(cx + r * Math.cos((a * Math.PI) / 180)), y = Math.floor(cy + r * Math.sin((a * Math.PI) / 180));
+      ring.push(isCrown.has(`${x},${y}`));
+    }
+    let runs = 0;
+    for (let i = 0; i < ring.length; i++) if (ring[i] && !ring[(i + ring.length - 1) % ring.length]) runs++;
+    best = Math.max(best, runs);
+  }
+  return { arms: best, crown };
+}
+
+test("a_xenia_polyp_opens_eight_feathered_arms_and_closes_to_a_fist", () => {
+  const species = baseSpecies();
+  species[1].soft.polyps_max = 1;
+  // crown sprites as round blobs, the shape the present art shows
+  const blob = (n) => strip(12, 12, n, CREAM, (_f, x, y) => (x - 5.5) ** 2 + (y - 5.5) ** 2 < 16);
+  const mats = materials({ [XENIA.pulse.upright]: blob(6), [XENIA.pulse.slight]: blob(6), [XENIA.pulse.strong]: blob(6), [XENIA.bud]: blob(3) });
+  const steps = Array.from({ length: 10 }, (_, i) => [10, 120 - i]);
+  const set = xeniaSet({ steps, ext: 255, pulse: 255, mats, species });
+  const [, endY] = project(PW, 21, 2 * 111, DEPTH.rock).map(Math.round);
+  // over a beat: the most open and the most closed look
+  let open = null, shut = null;
+  for (let ms = 0; ms < 2000; ms += 50) {
+    set.cs.draw(set.tank, set.corals, ms);
+    const got = armsOnRing(set, endY);
+    if (!open || got.crown.length > open.crown.length) open = got;
+    if (!shut || got.crown.length < shut.crown.length) shut = got;
+  }
+  assert.ok(open.arms >= 6, `the open crown shows ${open.arms} arms`);
+  const span = (list) => Math.max(...list.map((p) => p[0])) - Math.min(...list.map((p) => p[0])) + 1;
+  assert.ok(span(open.crown) >= 6 && span(open.crown) <= 10, `the open crown is ${span(open.crown)} pixels across`);
+  assert.ok(shut.crown.length < 0.6 * open.crown.length, `closed ${shut.crown.length} against open ${open.crown.length}`);
+});
+
+test("a_crown_holds_its_polyps_as_distinct_bodies_not_in_unison", () => {
+  // Ten polyps (a stalk of 17 steps): over a beat the crown's size changes, but never all of
+  // it at once: some polyps open while others close.
+  const steps = Array.from({ length: 17 }, (_, i) => [10, 130 - i]);
+  const set = xeniaSet({ steps, ext: 255, pulse: 255 });
+  const sizes = [];
+  for (let ms = 0; ms < 1700; ms += 100) {
+    set.cs.draw(set.tank, set.corals, ms);
+    sizes.push(drawnOf(set, 0).length);
+  }
+  const lo = Math.min(...sizes), hi = Math.max(...sizes);
+  assert.ok(hi > lo, "the crown moves with the pulse");
+  assert.ok(lo > 0.75 * hi, `not in unison: ${lo} to ${hi} pixels`);
+});
+
+// The shop frag of Pocillopora as the tank on the screen holds it: a trunk forking into two
+// lobes with two growing tips each (the server's cells, moved), on a rock with a one-cell knob
+// under the frag's foot.
+const FRAG_ROWS = [
+  "....#.....#....",
+  "...#o#...#o#...",
+  "..#ooo#.#ooo#..",
+  ".#oooo#.#oooo#.",
+  "..#ooo#.#ooo#..",
+  "...#ooo#ooo#...",
+  "...#ooooooo#...",
+  "....#ooooo#....",
+  ".....#ooo#.....",
+  ".....#ooo#.....",
+  ".....#ooo#.....",
+  ".....#ooo#.....",
+  ".....#ooo#.....",
+  ".....#ooo#.....",
+  ".....#ooo#.....",
+  "......#o#......",
+  ".......#.......",
+];
+const FRAG_TIPS = [[3, 3, 1], [4, 2, 0], [10, 2, 0], [11, 3, 2]];
+function pocilloporaFrag({ x0 = 13, y0 = 83, layer = 0, rock = true, behind = false, shading = 1, light = 120, ext = 255 } = {}) {
+  const cells = [];
+  FRAG_ROWS.forEach((row, j) => [...row].forEach((ch, i) => {
+    if (ch === ".") return;
+    cells.push({ x: x0 + i, y: y0 + j, layer, flags: ch === "#" ? PATCH : 0 });
+  }));
+  const tips = FRAG_TIPS.map(([i, j, dir]) => ({ colony: 0, x: x0 + i, y: y0 + j, dir }));
+  // the foot (fine cell x0 + 7, y0 + 16) stands in one environment cell; the rock's knob is
+  // the one cell under it, with wider rock below
+  const kinds = new Uint8Array(W * H);
+  if (rock) {
+    const fx = (x0 + 7) >> 1, fy = (y0 + 16) >> 1;
+    kinds[(fy + 1) * W + fx] = 1;
+    for (let y = fy + 2; y < fy + 12; y++) for (let x = fx - 3; x <= fx + 3; x++) kinds[y * W + x] = 1;
+  }
+  // a broad rock behind the whole frag
+  if (behind) for (let y = (y0 >> 1) - 3; y < (y0 >> 1) + 16; y++) for (let x = (x0 >> 1) - 3; x < (x0 >> 1) + 12; x++) kinds[y * W + x] = 1;
+  const patches = cells.filter((c) => c.flags & PATCH).map(() => ({ light, ext }));
+  return setUp({ cells, tips, patches, kinds, colonies: [colony(1, 0, 0, layer)], options: { shading } });
+}
+
+test("a_stony_colony_has_a_knobbly_outline", () => {
+  const set = pocilloporaFrag({ rock: false });
+  const drawn = new Set(drawnOf(set, 0).map(([x, y]) => `${x},${y}`));
+  const has = (x, y) => drawn.has(`${x},${y}`);
+  // knobs: outline pixels that stick out, with at least five of their eight neighbours outside
+  let knobs = 0, outline = 0;
+  for (const k of drawn) {
+    const [x, y] = k.split(",").map(Number);
+    let outside = 0;
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) if ((i || j) && !has(x + i, y + j)) outside++;
+    if (outside > 0) outline++;
+    if (outside >= 5) knobs++;
+  }
+  assert.ok(outline > 40, `${outline} outline pixels`);
+  assert.ok(knobs >= 0.12 * outline, `${knobs} knobs on an outline of ${outline}`);
+});
+
+test("a_stony_colony_is_dotted_with_corallites", () => {
+  // (the polyps in: out, they cover the corallites)
+  const set = pocilloporaFrag({ rock: false, ext: 0 });
+  const drawn = drawnOf(set, 0);
+  const isIn = new Set(drawn.map(([x, y]) => `${x},${y}`));
+  let dots = 0;
+  for (const [x, y] of drawn) {
+    const v = brightness(px(set.cs.pixels, x, y));
+    const around = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    if (!around.every(([i, j]) => isIn.has(`${x + i},${y + j}`))) continue;
+    if (around.every(([i, j]) => brightness(px(set.cs.pixels, x + i, y + j)) > 1.12 * v)) dots++;
+  }
+  assert.ok(dots >= drawn.length / 14, `${dots} dark points on ${drawn.length} pixels`);
+});
+
+test("every_growing_tip_shows_as_a_blunt_paler_branch_end", () => {
+  // (without the shade, which lights the tops of the branches anyway, and with the polyps in)
+  const set = pocilloporaFrag({ rock: false, shading: 0, ext: 0 });
+  const drawn = drawnOf(set, 0);
+  const mean = drawn.reduce((s, [x, y]) => s + brightness(px(set.cs.pixels, x, y)), 0) / drawn.length;
+  const ways = [[0, -1], [-Math.SQRT1_2, -Math.SQRT1_2], [Math.SQRT1_2, -Math.SQRT1_2]];
+  for (const [i, j, dir] of FRAG_TIPS) {
+    // the branch reaches a cell beyond its tip cell's middle, in the tip's way
+    const tx = 2 * (13 + i + 0.5) + 2 * ways[dir][0], ty = 2 * (83 + j + 0.5) + 2 * ways[dir][1];
+    const [ex, ey] = project(PW, tx, ty, DEPTH.rock);
+    const near = drawn.filter(([x, y]) => Math.hypot(x + 0.5 - ex, y + 0.5 - ey) <= 1.5);
+    assert.ok(near.length > 0, `tip ${i}, ${j} reaches ${ex.toFixed(1)}, ${ey.toFixed(1)}`);
+    const there = near.reduce((s, [x, y]) => s + brightness(px(set.cs.pixels, x, y)), 0) / near.length;
+    assert.ok(there > 1.12 * mean, `tip ${i}, ${j}: ${there.toFixed(0)} against the colony's ${mean.toFixed(0)}`);
+  }
+});
+
+test("every_cell_of_a_stony_colony_is_drawn", () => {
+  const set = pocilloporaFrag({ rock: false });
+  FRAG_ROWS.forEach((row, j) => [...row].forEach((ch, i) => {
+    if (ch === ".") return;
+    const [x, y] = project(PW, 2 * (13 + i) + 1, 2 * (83 + j) + 1, DEPTH.rock).map(Math.floor);
+    let hit = false;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (set.cs.colonyAt(x + dx, y + dy)?.colony === 0) hit = true;
+    assert.ok(hit, `cell ${i}, ${j} is drawn`);
+  }));
+});
+
+// Whether a pixel of colony 0's body drawn over water (not its crust on the rock) touches (8
+// neighbours) a pixel the scene draws as rock face: no water lies between them.
+function touchesRock(set) {
+  for (const [x, y] of drawnOf(set, 0)) {
+    if (set.scene.faceAt(x, y) === "rockface") continue;
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) if (set.scene.faceAt(x + i, y + j) === "rockface") return true;
+  }
+  return false;
+}
+// A map of the picture around colony 0 for messages: # its pixels over water, + over rock
+// face, r rock face, . water.
+function mapOf(set) {
+  const drawn = drawnOf(set, 0);
+  const x0 = Math.min(...drawn.map((p) => p[0])) - 3, x1 = Math.max(...drawn.map((p) => p[0])) + 3;
+  const y0 = Math.min(...drawn.map((p) => p[1])) - 3, y1 = Math.max(...drawn.map((p) => p[1])) + 6;
+  const lines = [];
+  for (let y = y0; y <= y1; y++) {
+    let s = "";
+    for (let x = x0; x <= x1; x++) {
+      const rock = set.scene.faceAt(x, y) === "rockface";
+      const hit = set.cs.colonyAt(x, y)?.colony === 0 && changed(set, x, y);
+      s += hit ? (rock ? "+" : "#") : rock ? "r" : ".";
+    }
+    lines.push(s);
+  }
+  return "\n" + lines.join("\n");
+}
+
+test("a_coral_on_the_rock_stands_on_the_drawn_rock_with_a_foot", () => {
+  // The frag's one foot cell sits on a one-cell knob of rock. On the screen the trunk ran out
+  // into a neck two pixels wide over the knob, and the frag seemed to stand in the water. Its
+  // foot must spread on the rock: each of the last three rows that reach over the water is at
+  // least four pixels wide (counting its pixels over the rock face too).
+  const set = pocilloporaFrag({ rock: true });
+  assert.ok(touchesRock(set), `the frag stands on the rock, not in the water above it:${mapOf(set)}`);
+  assert.equal(regions(drawnOf(set, 0)), 1, `and is one body with its foot:${mapOf(set)}`);
+  const all = drawnOf(set, 0);
+  const body = all.filter(([x, y]) => set.scene.faceAt(x, y) !== "rockface");
+  const lowest = Math.max(...body.map((p) => p[1]));
+  for (let y = lowest - 2; y <= lowest; y++) {
+    const n = all.filter((p) => p[1] === y).length;
+    assert.ok(n >= 4, `row ${y} of the foot is ${n} pixels wide:${mapOf(set)}`);
+  }
+});
+
+test("a_front_coral_holding_the_rock_is_drawn_on_the_rock_face", () => {
+  // A front layer frag whose cells lie over rock: drawn in front of the rock face where its
+  // cells are.
+  const set = pocilloporaFrag({ layer: 1, rock: false, behind: true });
+  for (const [i, j] of [[7, 12], [4, 3], [10, 3]]) {
+    const [x, y] = project(PW, 2 * (13 + i) + 1, 2 * (83 + j) + 1, DEPTH.rock).map(Math.floor);
+    assert.equal(set.scene.faceAt(x, y), "rockface");
+    assert.equal(set.cs.colonyAt(x, y)?.colony, 0, `cell ${i}, ${j} is drawn over the rock face where it is`);
+  }
+  // where the same frag in the rock layer is drawn, not where the front layer would put it
+  const rockLayer = pocilloporaFrag({ layer: 0, rock: false, behind: true });
+  const box = (list) => [Math.min(...list.map((p) => p[0])), Math.min(...list.map((p) => p[1])),
+    Math.max(...list.map((p) => p[0])), Math.max(...list.map((p) => p[1]))];
+  const a = box(drawnOf(set, 0)), b = box(drawnOf(rockLayer, 0));
+  for (let k = 0; k < 4; k++) assert.ok(Math.abs(a[k] - b[k]) <= 1, `drawn at ${a}, in the rock layer at ${b}`);
 });

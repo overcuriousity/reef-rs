@@ -95,6 +95,74 @@ function rockCentre(s, i, j) {
   return [Math.floor(L.left + (i + 0.5) * s.rockPxPerCell), Math.floor(L.top + (j + 0.5) * s.rockPxPerCell)];
 }
 
+// The bed's top under a smooth lamp: the water's light the same everywhere, the top sand cells'
+// own light rising and falling gently along the tank, a few columns shadowed by a rock above
+// them (as on the screen of 2026-12-06, where it showed as blocks and bands).
+function smoothBed() {
+  const k = kindsOf((x, y) => x >= 24 && x < 28 && y >= 60 && y < 70);
+  const light = new Uint8Array(W * H * B);
+  for (let c = 0; c < W * H; c++) if (k[c] === 0) light.fill(100, c * B, (c + 1) * B);
+  for (let x = 0; x < W; x++) {
+    const own = Math.round(160 + 50 * Math.sin(x / 5)) * (x >= 23 && x < 29 ? 0.6 : 1);
+    light.fill(Math.round(own), ((H - BED) * W + x) * B, ((H - BED) * W + x + 1) * B);
+  }
+  const s = sceneOf(k, { ...PLAIN, haze: 0 });
+  s.update(light, clearFilms(k));
+  return s;
+}
+
+test("the_beds_top_shows_no_cell_edge_and_no_layer_border", () => {
+  const s = smoothBed();
+  let worst = 0;
+  let where = "";
+  let pairs = 0;
+  for (let y = 0; y < s.height - 1; y++) {
+    for (let x = 0; x < s.width - 1; x++) {
+      if (s.face[y * s.width + x] !== FACE.bed) continue;
+      for (const [nx, ny] of [[x + 1, y], [x, y + 1]]) {
+        if (s.face[ny * s.width + nx] !== FACE.bed) continue;
+        const a = px(s, x, y);
+        const b = px(s, nx, ny);
+        pairs++;
+        for (let c = 0; c < 3; c++) {
+          if (Math.abs(a[c] - b[c]) > worst) {
+            worst = Math.abs(a[c] - b[c]);
+            where = `${x}, ${y} (depth ${s.depth[y * s.width + x].toFixed(2)}): ${a} against ${nx}, ${ny}: ${b}`;
+          }
+        }
+      }
+    }
+  }
+  assert.ok(pairs > 500, `${pairs} pairs of bed pixels`);
+  assert.ok(worst <= 8, `a step of ${worst} between neighbours at ${where}`);
+});
+
+test("the_beds_top_keeps_the_simulations_brightness_along_the_tank", () => {
+  // The mean over the rock layer's depth equals the mean of the cells' own colours: smoothing
+  // only spreads the light.
+  const s = smoothBed();
+  let got = 0;
+  let n = 0;
+  for (let y = 0; y < s.height; y++) {
+    for (let x = 8; x < s.width - 8; x++) {
+      const p = y * s.width + x;
+      if (s.face[p] !== FACE.bed || s.depth[p] < 0.5 || s.depth[p] > 0.6) continue;
+      got += linearOf(px(s, x, y)[1]);
+      n++;
+    }
+  }
+  assert.ok(n > 50);
+  let want = 0;
+  let m = 0;
+  for (let x = 2; x < W - 2; x++) {
+    const own = Math.round(Math.round(160 + 50 * Math.sin(x / 5)) * (x >= 23 && x < 29 ? 0.6 : 1));
+    want += linearOf(pixelOf(own, REFLECTANCE.sand)[1]);
+    m++;
+  }
+  const ratio = got / n / (want / m);
+  assert.ok(Math.abs(ratio - 1) < 0.05, `the bed shows ${ratio.toFixed(3)} of the cells' light`);
+});
+
 test("a_cell_of_6_mm_is_four_art_pixels_each_way", () => {
   const s = new Scene(hello({ width: 4 }));
   assert.equal(s.cellPx, 4);
@@ -473,16 +541,16 @@ test("the_cut_is_lit_evenly_by_the_front_share", () => {
   for (const [x, y] of cut) assert.deepEqual(px(s, x, y), want, `cut ${x}, ${y}`);
 });
 
-test("the_bed_at_the_rocks_depth_takes_the_slices_sand_light_and_film", () => {
-  // Columns 2 to 8: the rock layer's top sand cell lit 250, its film taking the blue out in
-  // columns 2 to 8 of a second tank. Elsewhere the bed's top cells are dark.
+test("the_beds_top_takes_the_slices_sand_light_and_film", () => {
+  // Columns 2 to 16: the rock layer's top sand cell lit 250, its film taking the blue out in
+  // a second tank. Elsewhere the bed's top cells are dark (the front share only).
   const k = kindsOf(block);
   const light = new Uint8Array(W * H * B);
   for (let c = 0; c < W * H; c++) if (k[c] === 0) light.fill(100, c * B, (c + 1) * B);
-  for (let x = 2; x <= 8; x++) light.fill(250, ((H - BED) * W + x) * B, ((H - BED) * W + x + 1) * B);
+  for (let x = 2; x <= 16; x++) light.fill(250, ((H - BED) * W + x) * B, ((H - BED) * W + x + 1) * B);
   const films = clearFilms(k);
   const brown = clearFilms(k);
-  for (let x = 2; x <= 8; x++) {
+  for (let x = 2; x <= 16; x++) {
     const at = slotOf(k, x, H - BED) * B;
     for (let b = 0; b < B; b++) if (BAND_NM[b] < 500) brown[at + b] = 100;
   }
@@ -490,28 +558,34 @@ test("the_bed_at_the_rocks_depth_takes_the_slices_sand_light_and_film", () => {
   const f = sceneOf(k, { ...PLAIN, haze: 0 });
   s.update(light, films);
   f.update(light, brown);
-  // picture column 25 lies over tank column 5 at the rock's depth
-  const x = 25;
+  // picture column 41 lies over tank column 9 at the rock's depth
+  const x = 41;
   const lit = pixelOf(250, REFLECTANCE.sand);
   const front = pixelOf(100 * SCATTER, REFLECTANCE.sand);
   let inStrip = 0;
   let inFront = 0;
+  let inCut = 0;
   for (let y = 0; y < s.height; y++) {
     const p = y * s.width + x;
+    const a = px(s, x, y);
+    if (s.face[p] === FACE.cut) {
+      near(a, front, 1, `cut ${x}, ${y}`);
+      inCut++;
+    }
     if (s.face[p] !== FACE.bed) continue;
     const d = s.depth[p];
-    if (d > 0.4 && d < 0.7) {
-      near(px(s, x, y), lit, 1, `strip ${x}, ${y}`);
-      const a = px(s, x, y);
+    if (d > 0.5 && d < 0.7) {
+      near(a, lit, 2, `strip ${x}, ${y}`);
       const b = px(f, x, y);
       assert.ok((a[2] - b[2]) / a[2] > (a[0] - b[0]) / a[0] + 0.1, `the film: ${a} against ${b}`);
       inStrip++;
-    } else if (d < 0.2) {
-      near(px(s, x, y), front, 1, `front ${x}, ${y}`);
+    } else if (d < 0.1) {
+      // lit from above by the same sand, smoothed more widely along the tank
+      assert.ok(sum(a) > sum(front) + 30 && sum(a) <= sum(lit) + 3, `front ${x}, ${y}: ${a}`);
       inFront++;
     }
   }
-  assert.ok(inStrip > 2 && inFront > 2, `${inStrip} in the strip, ${inFront} in front`);
+  assert.ok(inStrip > 2 && inFront > 0 && inCut > 2, `${inStrip} in the strip, ${inFront} in front, ${inCut} in the cut`);
 });
 
 test("a_brown_film_darkens_blue_more_than_red", () => {
