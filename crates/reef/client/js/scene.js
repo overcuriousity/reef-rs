@@ -22,12 +22,13 @@
 // - The back wall shows the back pane (REFLECTANCE.backWall) under `scatter × rowLight` of the
 //   tank row it stands at, the side glass SIDE_GLASS times that, the surface band
 //   SURFACE_SHOWS of the top row's unshadowed light. A hole in the rock shows what is behind.
-// - The cut and the bed's top in front of and behind the rock layer are sand under the front
-//   share `scatter × rowLight` of the row of the bed's top (the cut: of its own row), as the
-//   front layer's sand is lit. Where the bed's top lies in the rock layer's depth (30 to 80 %
-//   of the depth, blended over BED_BLEND either side), it takes the rock layer's top sand cell
-//   of its column: per band the larger of that cell's own light and the front share, through
-//   that cell's film. Columns are blended between their centres, so no cell border shows.
+// - The cut is sand under the front share `scatter × rowLight` of its own row, as the front
+//   layer's sand is lit. The bed's top is one surface lit from above by the bed's own light,
+//   the rock layer's top sand cell of its column (per band the larger of that cell's own light
+//   and the front share, through that cell's film; a column whose bed lies under rock takes
+//   its neighbours' light), smoothed along the tank, more widely toward the front glass
+//   (BED_SMOOTH_CELLS, BED_WIDE_CELLS), and blended between column centres, so neither a cell
+//   edge nor a layer border shows.
 // - The rock: at each art pixel the light and the film of the rock cells around are taken
 //   smoothly between cell centres (body.js: sampleCells), the reflectance REFLECTANCE.rock is
 //   tinted by the film squared (the light passes it twice), the converter gives the colour,
@@ -67,11 +68,16 @@ const SAND = 2;
 export const FACE = Object.freeze({ back: 0, side: 1, surface: 2, bed: 3, cut: 4, rock: 5 });
 const FACE_NAME = ["water", "water", "water", "bed", "bed", "rockface"];
 
-// The rock layer's share of the depth (spec 5.1: 30 to 80 %), and the depth over which the bed's
-// light passes from the front share to the rock layer's sand cells at either end.
-const ROCK_LAYER_FROM = 0.3;
-const ROCK_LAYER_TO = 0.8;
-const BED_BLEND = 0.05;
+// The bed's top is lit by the rock layer's top sand cells, the bed's own simulated light. Along
+// the tank that light is smoothed by a Gaussian of BED_SMOOTH_CELLS cells (its standard
+// deviation) at the rock layer's depth and on, and of BED_WIDE_CELLS cells at the front glass,
+// where the rock's shadows on the slice no longer fall; between BED_FRONT_TO and BED_ROCK_FROM
+// of the depth one passes smoothly into the other (a smoothstep). Smoothing spreads the light
+// and keeps its mean, so the bed's brightness stays the simulation's.
+const BED_FRONT_TO = 0.0;
+const BED_ROCK_FROM = 0.5;
+const BED_SMOOTH_CELLS = 1.5;
+const BED_WIDE_CELLS = 5;
 // Steps of depth from the front glass to the back wall in which the bed's top is laid out.
 const BED_STEPS = 256;
 
@@ -291,6 +297,13 @@ export class Scene {
     this.rowSand = new Float64Array(this.cellsHigh * 3);
     // per column, linear R, G, B of the rock layer's top sand cell, lit and filmed
     this.columnSand = new Float64Array(this.cellsWide * 3);
+    // per column, linear R, G, B of the bed's top at the front glass and from the rock layer
+    // back, smoothed along the tank
+    this.bedFront = new Float64Array(this.cellsWide * 3);
+    this.bedBack = new Float64Array(this.cellsWide * 3);
+    this.bedKnown = new Uint8Array(this.cellsWide);
+    this.bedKernel = gaussianKernel(BED_SMOOTH_CELLS);
+    this.bedWideKernel = gaussianKernel(BED_WIDE_CELLS);
     // per picture row, the back pane's colour as bytes (the haze's target)
     this.paneBytes = new Float64Array(this.height * 3);
     this.bytes = new Uint8ClampedArray(4);
@@ -576,9 +589,11 @@ export class Scene {
     // per column: the rock layer's top sand cell, lit and filmed
     for (let x = 0; x < cw; x++) {
       const y = this.topSand[x];
-      if (y < 0) {
-        this.rowMix(this.rowSand, this.bedY((x + 0.5) * this.cellPx), lin);
-      } else {
+      this.bedKnown[x] = y >= 0 ? 1 : 0;
+      // (a column with no sand of its own is taken from its neighbours; with none anywhere,
+      // the bed shows the front share)
+      if (y < 0) this.rowMix(this.rowSand, this.bedY((x + 0.5) * this.cellPx), lin);
+      else {
         const c = y * cw + x;
         for (let b = 0; b < nb; b++) {
           const own = cellLight[c * nb + b];
@@ -590,6 +605,8 @@ export class Scene {
       }
       this.columnSand.set(lin.subarray(0, 3), 3 * x);
     }
+    smoothColumns(this.columnSand, this.bedKnown, this.bedWideKernel, this.bedFront);
+    smoothColumns(this.columnSand, this.bedKnown, this.bedKernel, this.bedBack);
     // per picture row, the back pane's colour as bytes, for the haze
     const bytes = this.bytes;
     for (let py = 0; py < this.height; py++) {
@@ -628,9 +645,9 @@ export class Scene {
     }
   }
 
-  // Linear R, G, B of the rock layer's sand along the bed at the tank's x, blended between
+  // Linear R, G, B of a per-column array (3 per column) at the tank's x, blended between
   // column centres, into `out[0..2]`.
-  columnMix(x, out) {
+  columnMix(s, x, out) {
     const cw = this.cellsWide;
     const f = x / this.cellPx - 0.5;
     let i = Math.floor(f);
@@ -642,7 +659,6 @@ export class Scene {
       i = cw - 1;
       t = 0;
     }
-    const s = this.columnSand;
     const a = 3 * i;
     const b = t === 0 ? a : a + 3;
     out[0] = s[a] + (s[b] - s[a]) * t;
@@ -680,10 +696,10 @@ export class Scene {
           lin[2] = this.surfaceLin[2];
         } else if (f === FACE.cut) this.rowMix(this.rowSand, this.litY[p], lin);
         else if (f === FACE.bed) {
-          this.rowMix(this.rowSand, this.litY[p], lin);
-          const s = stripShare(d);
+          const s = backShare(d);
+          this.columnMix(this.bedFront, this.litX[p], lin);
           if (s > 0) {
-            this.columnMix(this.litX[p], other);
+            this.columnMix(this.bedBack, this.litX[p], other);
             for (let c = 0; c < 3; c++) lin[c] += (other[c] - lin[c]) * s;
           }
         } else {
@@ -720,13 +736,70 @@ function toward(v, pane, s) {
   return v + (pane - v) * s;
 }
 
-// How much of the bed's light at depth `d` comes from the rock layer's sand cells (0 to 1):
-// 1 within the rock layer's depth, 0 outside, blended over BED_BLEND either side of its ends.
-function stripShare(d) {
-  const lo = (d - (ROCK_LAYER_FROM - BED_BLEND)) / (2 * BED_BLEND);
-  const hi = ((ROCK_LAYER_TO + BED_BLEND) - d) / (2 * BED_BLEND);
-  const s = Math.min(lo, hi);
-  return s <= 0 ? 0 : s >= 1 ? 1 : s;
+// How much of the bed's light at depth `d` comes from the rock layer's sand cells (0 to 1): 0 at
+// the front glass up to BED_FRONT_TO, 1 from BED_ROCK_FROM back, a smoothstep between.
+function backShare(d) {
+  const t = (d - BED_FRONT_TO) / (BED_ROCK_FROM - BED_FRONT_TO);
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  return t * t * (3 - 2 * t);
+}
+
+// A normalised Gaussian of standard deviation `sigma` (in columns), out to 3 sigma.
+function gaussianKernel(sigma) {
+  const r = Math.max(1, Math.ceil(3 * sigma));
+  const k = new Float64Array(2 * r + 1);
+  let sum = 0;
+  for (let i = -r; i <= r; i++) {
+    k[i + r] = Math.exp(-(i * i) / (2 * sigma * sigma));
+    sum += k[i + r];
+  }
+  for (let i = 0; i < k.length; i++) k[i] /= sum;
+  return k;
+}
+
+// Smooths a per-column array of linear R, G, B along the tank into `out`. Where `known` is
+// given, only its marked columns count (the weights renormalised); a column with no marked
+// column within the kernel takes the nearest marked one's value. With none marked the input is
+// copied. The ends are held.
+function smoothColumns(values, known, kernel, out) {
+  const n = values.length / 3;
+  const r = (kernel.length - 1) / 2;
+  let any = !known;
+  if (known) for (let x = 0; x < n && !any; x++) if (known[x]) any = true;
+  if (!any) {
+    out.set(values);
+    return;
+  }
+  for (let x = 0; x < n; x++) {
+    let w = 0;
+    let s0 = 0;
+    let s1 = 0;
+    let s2 = 0;
+    for (let i = -r; i <= r; i++) {
+      const j = Math.min(n - 1, Math.max(0, x + i));
+      if (known && !known[j]) continue;
+      const k = kernel[i + r];
+      w += k;
+      s0 += k * values[3 * j];
+      s1 += k * values[3 * j + 1];
+      s2 += k * values[3 * j + 2];
+    }
+    if (w === 0) {
+      let best = -1;
+      for (let d = 1; d < n && best < 0; d++) {
+        if (x - d >= 0 && known[x - d]) best = x - d;
+        else if (x + d < n && known[x + d]) best = x + d;
+      }
+      out[3 * x] = values[3 * best];
+      out[3 * x + 1] = values[3 * best + 1];
+      out[3 * x + 2] = values[3 * best + 2];
+    } else {
+      out[3 * x] = s0 / w;
+      out[3 * x + 1] = s1 / w;
+      out[3 * x + 2] = s2 / w;
+    }
+  }
 }
 
 // The lamp above the tank, one colour per channel.
