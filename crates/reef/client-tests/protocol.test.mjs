@@ -270,3 +270,18 @@ test("another_seed_or_lamp_drops_the_pictures_too", () => {
   tank.onText(hello({ lamp_channels: ["blue", "white"] }));
   assert.equal(tank.ready, true);
 });
+
+test("a_server_without_a_tank_is_none", () => {
+  const tank = new Tank();
+  tank.onText(hello());
+  assert.equal(tank.none, false);
+  assert.equal(tank.onText(JSON.stringify({ t: "hello", protocol: 5, mode: "NoTank" })), "none");
+  assert.equal(tank.none, true);
+  assert.equal(tank.hello, null, "nothing of the tank before is held");
+  assert.equal(tank.ready, false);
+  // a tank has come
+  assert.equal(tank.onText(hello()), "hello");
+  assert.equal(tank.none, false);
+  // another protocol is refused before anything else is read
+  assert.throws(() => tank.onText(JSON.stringify({ t: "hello", protocol: 4, mode: "NoTank" })), ProtocolMismatch);
+});

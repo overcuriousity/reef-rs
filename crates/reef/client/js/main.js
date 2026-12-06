@@ -25,6 +25,9 @@
 // can be compared. Nothing else reads the query.
 
 import { Api } from "./api.js";
+import { Aquarium } from "./aquarium.js";
+import { captionOf } from "./runin.js";
+import { Shop } from "./shop.js";
 import { makeReflectance } from "./colour.js";
 import { Controls } from "./controls.js";
 import { coralSceneOf, materialsOf } from "./coralscene.js";
@@ -53,6 +56,22 @@ const controls = new Controls(document.getElementById("controls"), api);
 const inspector = new Inspector(document.getElementById("inspector"), api, () => tank.frame, () => live,
   () => (shown ? shown.hello : null));
 const sheets = new Sheets(document.getElementById("species"), api, new URL("shop/", location.href).href);
+const caption = document.getElementById("caption");
+// what the life cycle's panel judges by: the newest frame, or that the server has no tank
+const stateNow = () => (tank.none ? { mode: "NoTank" } : tank.frame);
+const aquarium = new Aquarium(document.getElementById("aquarium"), api, () => controls.key, stateNow);
+// what the shop sets frags into: the tank now shown, its places, and whether the stream is live
+const shop = new Shop(document.getElementById("shop"), api, new URL("shop/", location.href).href, () => controls.key,
+  () => (shown && !tank.none ? {
+    artAt: (x, y) => view.artAt(x, y),
+    placeOf: (art) => fitPlace(tank.frontKinds, shown.hello.width, shown.hello.height, shown.scene.cellPx, art.x, art.y),
+    live,
+  } : null));
+controls.onKey = () => {
+  aquarium.keyChanged();
+  shop.keyChanged();
+};
+inspector.keyNow = () => controls.key;
 const lens = new Lens({
   canvas,
   view,
@@ -77,6 +96,8 @@ new Menu(document, document.getElementById("menu"), {
     if (name === "lens") lens.setOn(open);
     if (name === "controls") controls.setOpen(open);
     if (name === "species") sheets.setOpen(open);
+    if (name === "shop") shop.setOpen(open);
+    if (name === "aquarium") aquarium.setOpen(open);
   },
 });
 // A click on the tank (not a drag) while the lens is off: with a species sheet open, the fit
@@ -86,6 +107,8 @@ let downAt = null;
 canvas.addEventListener("pointerdown", (e) => (downAt = [e.clientX, e.clientY]));
 canvas.addEventListener("click", (e) => {
   if (lens.on || !shown || !isClick(downAt, e.clientX, e.clientY)) return;
+  // a card tapped in the shop: this tap sets its frag
+  if (shop.tap(e.clientX, e.clientY)) return;
   const art = view.artAt(e.clientX, e.clientY);
   if (!art) return;
   if (sheets.sheetOpen) {
@@ -144,6 +167,7 @@ function streamUrl() {
 function statusText(status, d) {
   switch (status) {
     case "live":
+    case "none":
       return "";
     case "connecting":
       return "connecting...";
@@ -299,6 +323,8 @@ connect(streamUrl(), tank, {
       storageError.textContent = t.frame.storage_error ? `the tank could not save: ${t.frame.storage_error}` : "";
       readouts.frame(t.frame);
       controls.frame(t.frame);
+      caption.textContent = captionOf(t.frame);
+      aquarium.frame(t.frame, performance.now() / 1000);
     }
   },
   onStatus(status, detail) {
@@ -307,6 +333,15 @@ connect(streamUrl(), tank, {
     live = status === "live";
     canvas.classList.toggle("stale", !live);
     document.body.classList.toggle("stale", !live);
+    // a server without a tank: the empty glass and one line; the key holder starts one
+    const none = status === "none";
+    document.body.classList.toggle("no-tank", none);
+    if (none) {
+      caption.textContent = captionOf({ mode: "NoTank" });
+      controls.setNoTank(true);
+      aquarium.frame(null, performance.now() / 1000);
+      inspector.close();
+    }
     // another protocol: nothing is asked again
     if (status === "mismatch") clearTimeout(lampTimer);
     if (live) {

@@ -219,6 +219,8 @@ fn species(world: &World, known: &Known, name: &str) -> Result<Value, InspectErr
         },
         "checks": checks,
         "places": { "standable": places.standable, "lit": places.lit, "swept": places.swept, "both": places.both },
+        // how many starter networks the species' stock holds: a frag from the shop takes one
+        "stock": sp.stock.len(),
         "stress_light_conditions": STRESS_LIGHT_CONDITIONS,
     }))
 }
@@ -1181,6 +1183,8 @@ mod tests {
         assert!(known.places[0].par_most > 0.0 && known.places[0].flow_most > 0.0);
         assert!(poc["places"]["standable"].as_u64().unwrap() > 0);
         assert_eq!(poc["needs"]["omega_min"], 1.0);
+        assert_eq!(poc["stock"].as_u64(), Some(w.corals.species[0].stock.len() as u64), "the stock is counted");
+        assert!(poc["stock"].as_u64().unwrap() > 0 && poc["places"]["both"].is_number());
         // a soft coral lays down no skeleton: nothing to check against the saturation
         let xenia = sheet(&w, &known, "pulsing_xenia");
         assert_eq!(needs(&xenia), ["light", "current", "temperature", "food"]);

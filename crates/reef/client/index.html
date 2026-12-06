@@ -16,7 +16,10 @@
 <button type="button" data-panel="lens">Lens</button>
 <button type="button" data-panel="controls">Controls</button>
 <button type="button" data-panel="species">Species</button>
+<button type="button" data-panel="shop">Shop</button>
+<button type="button" data-panel="aquarium">Aquarium</button>
 </nav>
+<p id="caption" role="status"></p>
 <section id="readouts" class="panel" aria-label="Readouts" hidden>
 <h2>Readouts</h2>
 <p><span data-r="time"></span><br><span data-r="mode"></span></p>
@@ -57,6 +60,32 @@
 <h2><button type="button" data-s="back" hidden>All species</button><span data-s="title">Species</span></h2>
 <p data-s="note" class="note"></p>
 <div data-s="body"></div>
+</section>
+<section id="shop" class="panel quiet" aria-label="Shop" hidden>
+<h2>Shop</h2>
+<p data-shop="result" class="result" role="status"></p>
+<p data-shop="note" class="note"></p>
+<div data-shop="cards" class="cards"></div>
+</section>
+<section id="aquarium" class="panel" aria-label="Aquarium" hidden>
+<h2>Aquarium</h2>
+<p data-a="result" class="result" role="status"></p>
+<p data-a="no-key" class="note">Starting, replacing, saving and restoring the aquarium need the tank's key: type it under Controls.</p>
+<div data-a="with-key" hidden>
+<div data-a="state"></div>
+<p><button type="button" data-a="abandon" hidden>Abandon the run-in</button>
+<button type="button" data-a="go-live" hidden>Go live anyway</button></p>
+<div data-a="new"></div>
+<div data-a="files">
+<h3>Save and load</h3>
+<p><button type="button" data-a="export">Save the aquarium to a file</button></p>
+<p><label>Load an aquarium from a file <input data-a="import" type="file" accept=".reef"></label></p>
+<p class="note">A loaded aquarium replaces this one, which is archived first. Files up to 64 MB.</p>
+</div>
+<h3>Go back</h3>
+<ul data-a="list"></ul>
+<p class="note">Daily copies are kept for 30 tank days. Archived aquariums are kept until they are restored.</p>
+</div>
 </section>
 <section id="controls" class="panel" aria-label="Controls" hidden>
 <h2>Controls</h2>

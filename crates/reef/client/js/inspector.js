@@ -45,6 +45,10 @@ export class Inspector {
     this.api = api;
     this.frameNow = frameNow;
     this.part = (name) => root.querySelector(`[data-i="${name}"]`);
+    // the key holder's key or null (main.js sets it): with it a colony can be taken out
+    this.keyNow = () => null;
+    // the colony shown, if one is
+    this.colonyId = null;
     // what is asked again every second: `{ path, render(answer), gone }` (`gone` the note
     // when the answer is 404: it is shown and asking stops), or null
     this.asking = null;
@@ -131,6 +135,7 @@ export class Inspector {
 
   // A coral colony, asked again every second.
   showColony(id) {
+    this.colonyId = id;
     this.begin(`Colony ${id}`);
     this.asking = {
       path: `api/colony/${id}`,
@@ -274,7 +279,30 @@ export class Inspector {
       );
     }
     parts.push(this.stamp());
+    if (this.keyNow() !== null && this.colonyId !== null) {
+      const out = this.el("button", "Take out");
+      out.type = "button";
+      out.dataset.i = "take-out";
+      const id = this.colonyId;
+      out.addEventListener("click", () => this.takeOut(id));
+      parts.push(out);
+    }
     this.part("body").replaceChildren(...parts);
+  }
+
+  // Takes colony `id` out of the tank, after a confirmation; the refusal in the server's words.
+  async takeOut(id) {
+    const key = this.keyNow();
+    if (key === null) return;
+    const sure = this.doc.defaultView.confirm(
+      `Take colony ${id} out of the tank?\n\nAll it is made of leaves the tank. This cannot be undone except by ` +
+      "going back to a daily copy.");
+    if (!sure) return;
+    try {
+      await this.api.post("api/command", { RemoveCoral: { id } }, key);
+    } catch (err) {
+      this.part("note").textContent = `not taken out: ${err.text || err.message}`;
+    }
   }
 
   // Light per band as bars, the tallest full height; each bar's title gives its band and value.

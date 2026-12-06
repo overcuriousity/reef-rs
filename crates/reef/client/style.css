@@ -575,3 +575,103 @@ button:disabled {
 [hidden] {
   display: none !important;
 }
+
+/* What everyone is told on the tank: no aquarium yet, the run-in's day. */
+#caption {
+  position: fixed;
+  left: 50%;
+  top: 44px;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 4px 10px;
+  background: rgba(13, 20, 22, 0.8);
+  color: #e5eceb;
+  font-size: 15px;
+  pointer-events: none;
+}
+
+#caption:empty {
+  display: none;
+}
+
+/* Without a tank: the empty glass, dark, and the one line in its middle. */
+body.no-tank #tank,
+body.no-tank #hover {
+  visibility: hidden;
+}
+
+body.no-tank #caption {
+  top: 45%;
+  font-size: 20px;
+}
+
+/* The new aquarium's steps. */
+.tank-outline {
+  box-sizing: border-box;
+  margin: 6px 0;
+  border: 1px solid #a7d9cd;
+  border-top: 0;
+}
+
+.rockscapes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin: 6px 0;
+}
+
+.rockscapes button {
+  padding: 2px;
+  min-height: 48px;
+}
+
+.rockscapes button[aria-checked="true"] {
+  outline: 2px solid #a7d9cd;
+}
+
+.rockscapes img {
+  display: block;
+  width: 100%;
+  image-rendering: pixelated;
+}
+
+/* The shop's cards and the frag that follows the pointer. */
+.cards .card {
+  margin: 0 0 12px;
+  padding: 8px;
+  border: 1px solid #536166;
+}
+
+.cards .card h3 {
+  margin: 6px 0 2px;
+}
+
+.cards .card ul {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+
+.cards .card .fit {
+  font-weight: bold;
+}
+
+.cards .card .frag {
+  touch-action: none;
+  cursor: grab;
+}
+
+.frag-ghost {
+  position: fixed;
+  z-index: 10;
+  max-width: 240px;
+  padding: 4px 8px;
+  border: 1px solid #a7d9cd;
+  background: #0d1416;
+  color: #e5eceb;
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.frag-ghost p {
+  margin: 2px 0 0;
+}

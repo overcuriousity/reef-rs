@@ -138,6 +138,10 @@ export class Controls {
     this.busy = false;
     this.open = false;
     this.fastForward = false;
+    // the server has no tank: the key is taken, the tank's own controls are not shown
+    this.noTank = false;
+    // told when the key is accepted or forgotten
+    this.onKey = () => {};
     // lamp channel names, from the equipment
     this.build();
     this.part("key-form").addEventListener("submit", (e) => {
@@ -198,7 +202,7 @@ export class Controls {
   show() {
     const keyed = this.key !== null;
     this.part("key-form").hidden = keyed;
-    this.part("with-key").hidden = !keyed;
+    this.part("with-key").hidden = !keyed || this.noTank;
     this.part("with-key").disabled = this.fastForward;
     this.part("forget-row").hidden = !keyed;
   }
@@ -208,6 +212,7 @@ export class Controls {
     this.key = null;
     this.say(why, true);
     this.show();
+    this.onKey();
   }
 
   // A refusal: said in words; a key that was not accepted is forgotten.
@@ -227,7 +232,8 @@ export class Controls {
     this.say("trying the key...");
     let copies;
     try {
-      copies = await this.api.get("api/copies", candidate);
+      // (a question that needs the key and is answered with or without a tank)
+      copies = (await this.api.get("api/restore", candidate)).copies || [];
     } catch (err) {
       if (attempt !== this.attempt) return;
       const text = explain(err.status, err.text);
@@ -237,9 +243,10 @@ export class Controls {
     if (attempt !== this.attempt) return;
     this.key = candidate;
     this.showCopies(copies);
-    this.say("the key was accepted");
+    this.say(this.noTank ? "the key was accepted; start an aquarium under Aquarium" : "the key was accepted");
     this.show();
-    this.readEquipment();
+    this.onKey();
+    if (!this.noTank) this.readEquipment();
   }
 
   async readCopies() {
@@ -372,13 +379,26 @@ export class Controls {
     }
   }
 
-  // Every frame: a fast forward's progress, and its end.
+  // The server has a tank or has none.
+  setNoTank(none) {
+    if (this.noTank === none) return;
+    this.noTank = none;
+    if (none) this.part("progress").textContent = "there is no aquarium yet: see Aquarium";
+    this.show();
+  }
+
+  // Every frame: a fast forward's or a run-in's progress, and its end. The tank's controls
+  // wait for both.
   frame(frame) {
+    this.setNoTank(false);
     const ff = frame.mode && frame.mode.FastForward;
+    const runIn = frame.mode && frame.mode.RunIn;
     const was = this.fastForward;
-    this.fastForward = Boolean(ff);
+    this.fastForward = Boolean(ff || runIn);
     this.part("progress").textContent = ff ?
-      `a fast forward is running: ${figure(ff.done / STEPS_PER_DAY) ?? "0"} of ${figure(ff.total / STEPS_PER_DAY)} days done; the controls wait for it` : "";
+      `a fast forward is running: ${figure(ff.done / STEPS_PER_DAY) ?? "0"} of ${figure(ff.total / STEPS_PER_DAY)} days done; the controls wait for it` :
+      runIn ? (runIn.failed ? "the run-in did not finish: see Aquarium" :
+        `the run-in is under way, day ${runIn.day}: see Aquarium; the controls wait for it`) : "";
     if (was === this.fastForward) return;
     this.part("with-key").disabled = this.fastForward;
     // it ended: the key holder's own settings are back, and there are new copies

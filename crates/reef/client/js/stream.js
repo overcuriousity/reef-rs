@@ -88,6 +88,11 @@ export function connect(url, tank, options = {}) {
           if (err instanceof SyntaxError) return;
           throw err;
         }
+        if (kind === "none") {
+          // the server has no tank: the connection stays, and closes when one has come
+          delayS = FIRST_DELAY_S;
+          onStatus("none", {});
+        }
         if (kind === "other" && tank.other && tank.other.t === "full") {
           const s = Number(tank.other.retry_after_s);
           fullRetryS = s > 0 ? s : FULL_RETRY_S;

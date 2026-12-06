@@ -108,4 +108,38 @@ export class Api {
     if (!readable) throw new ApiError(answer.status, "the answer is not JSON");
     return parsed;
   }
+
+  // A file a key holder asks for (a rockscape's picture, the exported tank): its bytes as a
+  // Blob and the name the server gives it (null without one). Rejects with ApiError.
+  async getFile(path, key) {
+    let answer;
+    try {
+      answer = await this.fetch(new URL(path, this.base), { headers: { Authorization: `Bearer ${key}` } });
+    } catch (err) {
+      throw new ApiError(0, err && err.message ? err.message : "no answer");
+    }
+    if (!answer.ok) {
+      let text = "";
+      try {
+        text = await answer.text();
+        const parsed = JSON.parse(text);
+        if (parsed && typeof parsed.error === "string") text = parsed.error;
+      } catch {
+        // the body as it came
+      }
+      throw new ApiError(answer.status, text || "refused");
+    }
+    const named = /filename="([^"]+)"/.exec((answer.headers && answer.headers.get("Content-Disposition")) || "");
+    return { blob: await answer.blob(), name: named ? named[1] : null };
+  }
+
+  async getBlob(path, key) {
+    return (await this.getFile(path, key)).blob;
+  }
+
+  // A file sent as the body of a key holder's request (an import). The answer, parsed.
+  postFile(path, file, key) {
+    const headers = { "Content-Type": "application/octet-stream", Authorization: `Bearer ${key}` };
+    return this.ask(path, { method: "POST", headers, body: file });
+  }
 }

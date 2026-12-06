@@ -36,6 +36,8 @@ export function parsePictureHeader(buf) {
 export class Tank {
   constructor() {
     this.hello = null;
+    // the server said it has no tank (its hello's mode is "NoTank")
+    this.none = false;
     this.frame = null;
     // the kinds picture's two halves: the rock layer's cells, then the front layer's (views
     // on the one picture)
@@ -70,6 +72,20 @@ export class Tank {
     const m = JSON.parse(json);
     if (m.t === "hello") {
       if (m.protocol !== PROTOCOL) throw new ProtocolMismatch(m.protocol);
+      // a server without a tank: nothing is held, and nothing more comes on this connection
+      this.none = m.mode === "NoTank";
+      if (this.none) {
+        this.hello = null;
+        this.frame = null;
+        this.kinds = null;
+        this.frontKinds = null;
+        this.films = null;
+        this.light = null;
+        this.shapes = null;
+        this.coralState = null;
+        this.flow = null;
+        return "none";
+      }
       // checked before anything is kept, so that a malformed hello changes nothing
       if (!(m.width > 0 && m.height > 0 && Array.isArray(m.band_centres_nm))) {
         throw new TypeError("a hello without the tank's size or bands");
