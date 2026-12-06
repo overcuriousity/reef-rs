@@ -705,6 +705,19 @@ They are not simulation parameters; changes to them are listed here all the same
     `CABINET_DOOR` = #1c2022 parted by a seam `CABINET_SEAM_ART_PX` = 1, and a plinth
     `CABINET_PLINTH_ART_PX` = 8 in `CABINET_PLINTH` = #101315.
   - No simulation outcome is involved.
+- 2026-12-06: the scene as a box with depth, the rock as one rounded body and one sand bed
+  (`scene.js`; stage 2 completion, Task 15), display choices, picture only. New in `palette.js`:
+  - `HAZE` = 0.25: a thing at depth d is drawn mixed toward the back pane's colour of its picture
+    row by HAZE × d. Source: the brief of Task 15.
+  - `SHAFTS` = 0.08: the light shafts' strength in linear screen colour at the full lamp, times the
+    lamp's level, none when it is off. Source: the brief of Task 15.
+  - `SIDE_GLASS` = 1.5: the side glass shows 1.5 times the back pane's light, so the box reads.
+    Source: display choice.
+  - `SURFACE_SHOWS` = 0.3: the underside of the water surface shows 0.3 of the top row's
+    unshadowed light per band. Source: display choice.
+  - `ROCK_TEXTURE`, `ROCK_PIT` and `ROCK_PIT_BELOW` no longer touch the scene's rock, whose surface
+    is now its body's (body.js); the front layer's rock in the coral scene keeps them for now.
+  - No simulation outcome is involved.
 
 ## 2026-12-05: Stage 2 Plan A, Task 14: calcification and growing branches
 

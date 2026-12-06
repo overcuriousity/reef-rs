@@ -1,57 +1,79 @@
-// The lit picture of the tank in art pixels (pure: no DOM). One cell is 4 × 4 art pixels.
+// The lit picture of the tank in art pixels (pure: no DOM): a box seen through its front glass,
+// with the sand bed and the rock in it (stage 2 completion design, 5.1 to 5.3).
 //
-// Rock is drawn with the light picture's own value for its cell: the simulation lights rock
-// surfaces itself. Two things seen through the front glass are not behind this slice's rock
-// and are lit for the picture only, from the unshadowed light of their row:
-// - `rowLight[y]`, per band: the largest value any water cell of row y has in the light
-//   picture (a directly lit cell carries the unshadowed beam). A row with no lit water (all
-//   bands 0: a row inside the bed, a fully shadowed row) takes the value of the row above, with
-//   no further fall-off; above the first lit row it is 0.
-// - The back pane is behind everything and is lit by its own share of the lamp, not through
-//   the rock of this slice: every water cell of row y shows the back pane under
-//   `scatter × rowLight[y]`, whatever its own light. A cave shows the same dim back as open
-//   water at that depth, not a black hole.
-// - The sand bed seen through the glass is a front face, like the rock's front faces, in
-//   front of whatever stands on it: a sand cell's light is, per band, the larger of its own
-//   light in the picture and the front share `scatter × rowLight[y]` (the per-band maximum,
-//   as the simulation takes it for rock faces). So sand the picture leaves dark (the
-//   simulation lights no sand without water beside or above it) is lit evenly along the bed,
-//   under rocks and caves alike, and lit sand at the bed's surface is never dimmed.
-// This is picture only. The simulation gives deep sand no light and the water in a cave only
-// what reaches it; films do not grow by what is drawn here. The lens and the inspector must
-// read the light picture, never these pixels or `rowLight`. At night `rowLight` is 0 and
-// everything is black. The coral scene (coralscene.js) lights the front layer's sand and rock
-// by the same front share, from this `rowLight`.
+// The picture is the front glass: `width` × `height` art pixels of 1.5 mm, as many as the tank
+// has (one cell of 6 mm is 4 × 4 of them). Behind the glass everything is drawn smaller toward
+// the eye's point (projection.js). Back to front:
+// - The box: the back wall at depth 1, the side glass and the underside of the water surface
+//   (the surface band) running back to it.
+// - The sand bed's top, from the back wall forward to the rock's depth.
+// - The rock, one body at DEPTH.rock: its outline and its shape are worked out from the rock
+//   layer's cells (body.js) when the kinds change, not on every picture.
+// - The bed's top from the rock's depth to the front glass, and at the front glass the cut: a
+//   plain face of sand as high as the bed, with grain and nothing inside.
+// Each art pixel holds the front-most of these; `face`, `depth`, `faceAt` and `depthAt` say
+// which and how deep, for whoever draws in front of or behind it.
 //
-// A pixel: water shows the back pane (REFLECTANCE.backWall) under its row's light times
-// `scatter`: the pane is a face lit from the side, like a rock's front face, and gets the
-// simulation's share for such a face, not the water's full downward light. Rock and sand show
-// their reflectance times the film's transmission squared (the light passes the film twice),
-// times a grain factor per art pixel, 1 + GRAIN * (hash(seed, px, py) - 0.5) * 2, with hash a
-// fixed integer hash of the tank's seed and the pixel. Rock has a texture besides
-// (`rockFactor`, a display choice: palette.js): a factor per art pixel that varies smoothly
-// over several pixels and drops in pits, fixed per tank by its seed like the grain. Both are
-// worked out once per scene and scale the reflectance only: no light, no colour of their own.
-// The cell kinds come as a picture of their own and can change (dead skeleton becomes rock):
-// `setKinds` takes new ones, and the rock texture follows them. Until then every cell is water.
+// Light. Everything is lit by the simulated light picture, never by a light of its own; the
+// colours are the converter's (colour.js) as before:
+// - `rowLight[y]`, per band: the unshadowed light of tank row y, the largest value any water
+//   cell of the row has in the light picture; a row with no lit water takes the value of the
+//   row above, with no further fall-off; above the first lit row it is 0.
+// - The back wall shows the back pane (REFLECTANCE.backWall) under `scatter × rowLight` of the
+//   tank row it stands at, the side glass SIDE_GLASS times that, the surface band
+//   SURFACE_SHOWS of the top row's unshadowed light. A hole in the rock shows what is behind.
+// - The cut and the bed's top in front of and behind the rock layer are sand under the front
+//   share `scatter × rowLight` of the row of the bed's top (the cut: of its own row), as the
+//   front layer's sand is lit. Where the bed's top lies in the rock layer's depth (30 to 80 %
+//   of the depth, blended over BED_BLEND either side), it takes the rock layer's top sand cell
+//   of its column: per band the larger of that cell's own light and the front share, through
+//   that cell's film. Columns are blended between their centres, so no cell border shows.
+// - The rock: at each art pixel the light and the film of the rock cells around are taken
+//   smoothly between cell centres (body.js: sampleCells), the reflectance REFLECTANCE.rock is
+//   tinted by the film squared (the light passes it twice), the converter gives the colour,
+//   and the body's shade (body.js: shadeOf, averaging 1 over the rock) scales it. The rock's
+//   brightness and colour stay the simulation's.
+// - Grain: rock and sand take a factor per art pixel, 1 + GRAIN × (hash − ½) × 2, seeded by
+//   the tank's seed.
+// - Shafts: SHAFTS × the lamp's level (the largest of `rowLight` over 255) times a fixed
+//   pattern of slanting bands (0 to 1, fading downward) times the lamp's colour (the
+//   converter's colour of white under the brightest row's light, its largest channel 1) are
+//   added to the linear colour before the transfer curve. None when the lamp is off.
+// - Haze: each art pixel at depth d is mixed toward the back pane's colour of its picture row
+//   by HAZE × d, on the sRGB bytes (`hazed`, one rule for everything drawn in the tank).
+// This is picture only: films do not grow by what is drawn here; the lens and the inspector
+// read the light picture, never these pixels or `rowLight`. With no light everything is black.
+// The coral scene (coralscene.js) lights the front layer's sand and rock by the same front
+// share, from this `rowLight`.
 //
-// The colour of a cell is worked out once (colour.js, steps 1 to 8); the grain then scales
-// the cell's linear colour per art pixel, and a table gives the sRGB byte. A colour brighter
-// than the screen has already been divided down to full scale by colour.js (step 8); the
-// grain then darkens it where it is below 1 and leaves it at full scale where it is above
-// (divided down again), so on such a cell the grain shows only half its range. With the
-// palette's exposure this happens only to surfaces brighter than lit sand. A cell with no
-// light at all is written black without the conversion. `update` allocates nothing and does
-// not change the pictures it is given.
+// The light picture comes with its gain (protocol 6: `light_gain`): the bytes are the light
+// times the gain, and the scene divides it out, so a dim picture keeps its finer steps.
+// `update` allocates nothing of the picture's size and does not change the pictures it is
+// given.
 
 import { makeConverter, srgbByte } from "./colour.js";
-import { REFLECTANCE, GRAIN, ROCK_TEXTURE, ROCK_PIT, ROCK_PIT_BELOW } from "./palette.js";
+import { REFLECTANCE, GRAIN, ROCK_TEXTURE, ROCK_PIT, ROCK_PIT_BELOW, HAZE, SHAFTS, SIDE_GLASS, SURFACE_SHOWS } from "./palette.js";
+import { BACK_SCALE, EYE_Y, DEPTH, layerSize } from "./projection.js";
+import { bodyOf, shadeOf, sampleCells } from "./body.js";
 
 // An art pixel is 1.5 mm of the tank; hello's `cell_mm` gives the cell's size.
 const ART_PX_MM = 1.5;
 const WATER = 0;
 const ROCK = 1;
 const SAND = 2;
+
+// What an art pixel shows (`Scene.face`): the back wall, the side glass, the surface band, the
+// bed's top, the cut at the front glass, the rock.
+export const FACE = Object.freeze({ back: 0, side: 1, surface: 2, bed: 3, cut: 4, rock: 5 });
+const FACE_NAME = ["water", "water", "water", "bed", "bed", "rockface"];
+
+// The rock layer's share of the depth (spec 5.1: 30 to 80 %), and the depth over which the bed's
+// light passes from the front share to the rock layer's sand cells at either end.
+const ROCK_LAYER_FROM = 0.3;
+const ROCK_LAYER_TO = 0.8;
+const BED_BLEND = 0.05;
+// Steps of depth from the front glass to the back wall in which the bed's top is laid out.
+const BED_STEPS = 256;
 
 // Linear values 0..1 in this many steps for the sRGB transfer curve. At 16384 steps a step is
 // at most 0.2 of a byte (near black, where the curve is steepest).
@@ -122,9 +144,10 @@ function valueNoise(seed, x, y, size, salt) {
   return (a + (b - a) * sx) * (1 - sy) + (c + (d - c) * sx) * sy;
 }
 
-// The rock texture's factor on the reflectance at an art pixel: 1 ± `amount` (ROCK_TEXTURE)
-// from the two noises, and in the pits (the coarse noise below ROCK_PIT_BELOW) lower by the
-// share ROCK_PIT.
+// The old rock texture's factor on the reflectance at an art pixel: 1 ± `amount`
+// (ROCK_TEXTURE) from the two noises, and in the pits (the coarse noise below ROCK_PIT_BELOW)
+// lower by the share ROCK_PIT. The scene's rock no longer uses it (its surface is the body's);
+// the coral scene's front layer still does.
 export function rockFactor(seed, px, py, amount = ROCK_TEXTURE) {
   const fine = valueNoise(seed, px, py, FINE_ART_PX, 1000003);
   const coarse = valueNoise(seed, px, py, COARSE_ART_PX, 2000003);
@@ -137,12 +160,82 @@ export function rockPit(seed, px, py) {
   return valueNoise(seed, px, py, COARSE_ART_PX, 2000003) < ROCK_PIT_BELOW;
 }
 
+// The bed's height in each column, cells: the run of sand from the bottom up. A column whose
+// bottom cell is not sand (rock sunk to the floor) takes the height of its nearest columns that
+// have one, blended linearly between them; with none at all the bed is 0 high.
+export function bedHeights(kinds, cw, ch) {
+  const out = new Float32Array(cw);
+  const known = new Int8Array(cw);
+  for (let x = 0; x < cw; x++) {
+    let n = 0;
+    while (n < ch && kinds[(ch - 1 - n) * cw + x] === SAND) n++;
+    if (n > 0) {
+      out[x] = n;
+      known[x] = 1;
+    }
+  }
+  let last = -1;
+  for (let x = 0; x <= cw; x++) {
+    if (x < cw && !known[x]) continue;
+    // columns last+1 .. x-1 have no bed of their own
+    for (let i = last + 1; i < x; i++) {
+      if (last < 0 && x >= cw) out[i] = 0;
+      else if (last < 0) out[i] = out[x];
+      else if (x >= cw) out[i] = out[last];
+      else out[i] = out[last] + ((out[x] - out[last]) * (i - last)) / (x - last);
+    }
+    last = x;
+  }
+  return out;
+}
+
+// The shafts' pattern at each art pixel, 0 to 1: a few slanting bands of light from the
+// surface, widening and fading downward, fixed by the seed. Picture only.
+function shaftPattern(seed, w, h) {
+  const out = new Float32Array(w * h);
+  const n = Math.max(2, Math.round(w / 160));
+  const bands = [];
+  for (let i = 0; i < n; i++) {
+    bands.push({
+      x: ((i + 0.3 + 0.4 * hash01(seed, 7001, i)) * w) / n,
+      lean: 0.15 + 0.15 * hash01(seed, 7002, i),
+      width: 6 + 8 * hash01(seed, 7003, i),
+      strength: 0.6 + 0.4 * hash01(seed, 7004, i),
+    });
+  }
+  for (let py = 0; py < h; py++) {
+    const fade = 1 - py / h;
+    for (const b of bands) {
+      const half = b.width * (1 + (1.4 * py) / h);
+      const centre = b.x + b.lean * py;
+      const from = Math.max(0, Math.floor(centre - half));
+      const to = Math.min(w - 1, Math.ceil(centre + half));
+      for (let px = from; px <= to; px++) {
+        const t = 1 - Math.abs(px + 0.5 - centre) / half;
+        if (t > 0) out[py * w + px] += b.strength * fade * t * t * (3 - 2 * t);
+      }
+    }
+  }
+  for (let i = 0; i < out.length; i++) if (out[i] > 1) out[i] = 1;
+  return out;
+}
+
+// Whether `x` is a picture of kinds (anything with a length) rather than options.
+const isKinds = (x) => x != null && typeof x === "object" && typeof x.length === "number";
+
 export class Scene {
+  // `kinds`: the rock layer's cell kinds (see setKinds); left out (or null), every cell is
+  // water until `setKinds`. The options may come in its place (`new Scene(hello, options)`).
   // `options.adaptation`: the degree of the eye's adaptation to the lamp (colour.js); the
   // palette's ADAPTATION when not given. `options.grain`: the grain, GRAIN when not given (0
-  // in tests that compare light levels). `options.rockTexture`: the rock texture's amount,
-  // ROCK_TEXTURE when not given (0: none, no pits either).
-  constructor(hello, options = {}) {
+  // in tests that compare light levels). `options.haze`, `options.shafts`: HAZE and SHAFTS
+  // when not given. `options.shading`: how much of the body's shade the rock shows, 0 (flat)
+  // to 1 (all, the default). `options.rockTexture` is accepted and not used.
+  constructor(hello, kinds = null, options = {}) {
+    if (!isKinds(kinds) && kinds !== null) {
+      options = kinds ?? {};
+      kinds = null;
+    }
     this.cellsWide = hello.width;
     this.cellsHigh = hello.height;
     // art pixels per cell, across and down: an art pixel is 1.5 mm
@@ -156,64 +249,287 @@ export class Scene {
     this.scatter = hello.scatter;
     this.converter = makeConverter(hello.band_centres_nm, hello.band_full_umol, options.adaptation);
     this.backPane = Float64Array.from(REFLECTANCE.backWall, (r) => r * hello.scatter);
+    this.sideGlass = Float64Array.from(this.backPane, (r) => r * SIDE_GLASS);
+    this.surface = new Float64Array(this.bands).fill(SURFACE_SHOWS);
+    this.white = new Float64Array(this.bands).fill(1);
     this.pixels = new Uint8ClampedArray(this.width * this.height * 4);
     for (let i = 3; i < this.pixels.length; i += 4) this.pixels[i] = 255;
     this.seed = Number(hello.cfg.seed);
     this.grainAmount = options.grain ?? GRAIN;
-    this.texture = options.rockTexture ?? ROCK_TEXTURE;
-    this.grain = new Float32Array(this.width * this.height);
-    this.setKinds(new Uint8Array(this.cellsWide * this.cellsHigh));
+    this.haze = options.haze ?? HAZE;
+    this.shafts = options.shafts ?? SHAFTS;
+    this.shading = options.shading ?? 1;
+    const n = this.width * this.height;
+    const cells = this.cellsWide * this.cellsHigh;
+    // per art pixel: what it shows (FACE), how deep (0 front glass, 1 back wall), the tank's
+    // y (art pixels) whose row lights it, the tank's x (bed: for its column), the rock body's
+    // pixel (rock only, else -1), and its factor on the colour (grain, for rock times shade)
+    this.face = new Uint8Array(n);
+    this.depth = new Float64Array(n);
+    this.litY = new Float32Array(n);
+    this.litX = new Float32Array(n);
+    this.rockAt = new Int32Array(n);
+    this.factor = new Float32Array(n);
+    this.grain = new Float32Array(n);
+    for (let py = 0; py < this.height; py++) {
+      for (let px = 0; px < this.width; px++) this.grain[py * this.width + px] = grainFactor(this.seed, px, py, this.grainAmount);
+    }
+    this.shaft = shaftPattern(this.seed, this.width, this.height);
     // reused by update
+    this.cellLight = new Float32Array(cells * this.bands);
+    this.cellFilm = new Float32Array(cells * this.bands);
     this.spectrum = new Float64Array(this.bands);
     this.reflectance = new Float64Array(this.bands);
+    this.sampled = new Float64Array(this.bands);
     this.linear = new Float64Array(4);
+    this.lin2 = new Float64Array(4);
     // per row and band, the unshadowed light of the row (see the header)
     this.rowLight = new Float32Array(this.cellsHigh * this.bands);
+    // per tank row, linear R, G, B: the back pane, the side glass, sand under the front share
+    this.rowPane = new Float64Array(this.cellsHigh * 3);
+    this.rowSide = new Float64Array(this.cellsHigh * 3);
+    this.rowSand = new Float64Array(this.cellsHigh * 3);
+    // per column, linear R, G, B of the rock layer's top sand cell, lit and filmed
+    this.columnSand = new Float64Array(this.cellsWide * 3);
+    // per picture row, the back pane's colour as bytes (the haze's target)
+    this.paneBytes = new Float64Array(this.height * 3);
+    this.bytes = new Uint8ClampedArray(4);
+    this.surfaceLin = new Float64Array(4);
+    this.lampLin = new Float64Array(4);
+    this.lampLevel = 0;
     this.seenLight = null;
     this.seenFilms = null;
+    this.seenGain = 1;
+    this.setKinds(kinds ?? new Uint8Array(cells));
   }
 
   // Takes the rock layer's cell kinds (one byte per cell, row-major: 0 water, 1 rock, 2 sand;
-  // copied): the cells' slots in the films picture and the grain with the rock's texture are
-  // worked out anew, and the next `update` redraws whatever pictures it is given.
-  setKinds(kinds) {
-    if (kinds.length !== this.cellsWide * this.cellsHigh) {
-      throw new Error(`${kinds.length} kinds for a tank of ${this.cellsWide} x ${this.cellsHigh} cells`);
+  // copied) and, where given, the front layer's (the bed's height is taken from them; else from
+  // the rock layer's sand). The rock's body, the bed and the box are laid out anew, and the
+  // next `update` redraws whatever pictures it is given.
+  setKinds(kinds, frontKinds = null) {
+    const cw = this.cellsWide;
+    const ch = this.cellsHigh;
+    if (kinds.length !== cw * ch) {
+      throw new Error(`${kinds.length} kinds for a tank of ${cw} x ${ch} cells`);
+    }
+    if (frontKinds && frontKinds.length !== cw * ch) {
+      throw new Error(`${frontKinds.length} front kinds for a tank of ${cw} x ${ch} cells`);
     }
     this.kinds = Uint8Array.from(kinds);
     // per cell, its slot in the films picture (-1 for water)
     this.slotOfCell = new Int32Array(this.kinds.length);
     let next = 0;
     for (let i = 0; i < this.kinds.length; i++) this.slotOfCell[i] = this.kinds[i] !== WATER ? next++ : -1;
-    // per art pixel, the grain factor, for rock times its texture
-    const seed = this.seed;
-    const grain = this.grainAmount;
-    for (let py = 0; py < this.height; py++) {
-      for (let px = 0; px < this.width; px++) {
-        const rock = this.kinds[Math.floor(py / this.cellPx) * this.cellsWide + Math.floor(px / this.cellPx)] === ROCK;
-        this.grain[py * this.width + px] =
-          grainFactor(seed, px, py, grain) * (rock ? rockFactor(seed, px, py, this.texture) : 1);
-      }
+    this.rockMask = Uint8Array.from(this.kinds, (k) => (k === ROCK ? 1 : 0));
+    // per column, the rock layer's top sand cell's row (-1: none)
+    this.topSand = new Int32Array(cw).fill(-1);
+    for (let x = 0; x < cw; x++) {
+      for (let y = ch - 1; y >= 0 && this.kinds[y * cw + x] === SAND; y--) this.topSand[x] = y;
     }
+    this.bedCells = bedHeights(frontKinds ?? this.kinds, cw, ch);
+    const seed = Math.abs(Math.floor(this.seed)) % 2147483647;
+    this.rockPxPerCell = this.cellPx * (1 - (1 - BACK_SCALE) * DEPTH.rock);
+    this.rockBody = bodyOf(this.rockMask, cw, ch, this.rockPxPerCell, { seed, below: 1 });
+    this.rockShade = shadeOf(this.rockBody, { strength: this.shading });
+    this.rockLayer = layerSize(this.width, this.height, DEPTH.rock);
+    this.layOut();
     this.seenLight = null;
     this.seenFilms = null;
   }
 
-  // Redraws `pixels` from a light picture (16 bytes per cell) and a films picture (16 bytes
-  // per slot), both inflated. Does nothing when given the same two arrays as last time, unless
-  // new kinds came between.
-  update(light, films) {
-    if (light === this.seenLight && films === this.seenFilms) return;
+  // The bed's top at the tank's x (art pixels from the left end), the tank's y in art pixels:
+  // the columns' heights blended linearly between their centres.
+  bedY(x) {
+    const cw = this.cellsWide;
+    const f = x / this.cellPx - 0.5;
+    let i = Math.floor(f);
+    let t = f - i;
+    if (i < 0) {
+      i = 0;
+      t = 0;
+    } else if (i >= cw - 1) {
+      i = cw - 1;
+      t = 0;
+    }
+    const h = t === 0 ? this.bedCells[i] : this.bedCells[i] * (1 - t) + this.bedCells[i + 1] * t;
+    return this.height - h * this.cellPx;
+  }
+
+  // The picture's y of the bed's top at the front glass in picture column `px` (art pixels,
+  // fractional): the simulation's bed height, blended between column centres.
+  bedTopAt(px) {
+    return this.bedY(px + 0.5);
+  }
+
+  // What the front-most thing drawn at the art pixel (px, py) is: "bed" (its top or the cut),
+  // "rockface" or "water" (the box seen through the water); null outside the picture.
+  faceAt(px, py) {
+    const x = Math.floor(px);
+    const y = Math.floor(py);
+    if (!(x >= 0 && x < this.width && y >= 0 && y < this.height)) return null;
+    return FACE_NAME[this.face[y * this.width + x]];
+  }
+
+  // The depth (0 front glass to 1 back wall) of what is drawn at the art pixel (px, py); null
+  // outside the picture.
+  depthAt(px, py) {
+    const x = Math.floor(px);
+    const y = Math.floor(py);
+    if (!(x >= 0 && x < this.width && y >= 0 && y < this.height)) return null;
+    return this.depth[y * this.width + x];
+  }
+
+  // Lays out, per art pixel, what is seen: front to back, the cut and the bed's top in front
+  // of the rock, the rock, the bed's top behind it, then the box.
+  layOut() {
+    const w = this.width;
+    const h = this.height;
+    const cx = w / 2;
+    const face = this.face;
+    const depth = this.depth;
+    const litY = this.litY;
+    const litX = this.litX;
+    const factor = this.factor;
+    const covered = new Uint8Array(w * h);
+    this.rockAt.fill(-1);
+    const put = (p, f, d, y, x, g) => {
+      covered[p] = 1;
+      face[p] = f;
+      depth[p] = d;
+      litY[p] = y;
+      litX[p] = x;
+      factor[p] = g;
+    };
+    // The bed's top from depth step `from` (exclusive) to `to` (inclusive) in column px: rows
+    // from the top at that depth down to the highest row covered so far, where nothing nearer
+    // covers them. Returns the new highest covered row.
+    const sweep = (px, from, to, top) => {
+      for (let j = from + 1; j <= to; j++) {
+        const d = j / BED_STEPS;
+        const k = 1 - (1 - BACK_SCALE) * d;
+        const x = cx + (px + 0.5 - cx) / k;
+        if (!(x >= 0 && x < w)) continue;
+        const y = this.bedY(x);
+        const r = Math.min(h, Math.max(0, Math.ceil(EYE_Y + (y - EYE_Y) * k - 0.5)));
+        for (let row = r; row < top; row++) {
+          const p = row * w + px;
+          if (!covered[p]) put(p, FACE.bed, d, y, x, this.grain[p]);
+        }
+        if (r < top) top = r;
+      }
+      return top;
+    };
+    const rockStep = Math.round(DEPTH.rock * BED_STEPS);
+    const tops = new Int32Array(w);
+    for (let px = 0; px < w; px++) {
+      // the cut at the front glass
+      const start = Math.min(h, Math.max(0, Math.ceil(this.bedY(px + 0.5) - 0.5)));
+      for (let row = start; row < h; row++) {
+        const p = row * w + px;
+        put(p, FACE.cut, 0, row + 0.5, px + 0.5, this.grain[p]);
+      }
+      tops[px] = sweep(px, 0, rockStep - 1, start);
+    }
+    // the rock
+    const body = this.rockBody;
+    const shade = this.rockShade;
+    const L = this.rockLayer;
+    for (let by = 0; by < body.h; by++) {
+      const py = L.top + by;
+      if (py < 0 || py >= h) continue;
+      for (let bx = 0; bx < body.w; bx++) {
+        const px = L.left + bx;
+        const o = by * body.w + bx;
+        if (px < 0 || px >= w || !body.inside[o]) continue;
+        const p = py * w + px;
+        if (covered[p]) continue;
+        put(p, FACE.rock, DEPTH.rock, 0, 0, shade[o] * this.grain[p]);
+        this.rockAt[p] = o;
+      }
+    }
+    // the bed's top behind the rock
+    for (let px = 0; px < w; px++) sweep(px, rockStep - 1, BED_STEPS, tops[px]);
+    // The box: for each pixel left, the nearest of the side glass, the surface and the floor
+    // the eye's ray leaves the tank through, else the back wall.
+    for (let py = 0; py < h; py++) {
+      const yc = py + 0.5;
+      for (let px = 0; px < w; px++) {
+        const p = py * w + px;
+        if (covered[p]) continue;
+        const xc = px + 0.5;
+        let k = BACK_SCALE;
+        let f = FACE.back;
+        const side = Math.abs(xc - cx) / cx;
+        if (side > k) {
+          k = side;
+          f = FACE.side;
+        }
+        const up = EYE_Y > 0 && yc < EYE_Y ? (EYE_Y - yc) / EYE_Y : 0;
+        if (up > k) {
+          k = up;
+          f = FACE.surface;
+        }
+        const down = h > EYE_Y && yc > EYE_Y ? (yc - EYE_Y) / (h - EYE_Y) : 0;
+        if (down > k) {
+          k = down;
+          f = FACE.bed;
+        }
+        k = Math.min(1, k);
+        const d = (1 - k) / (1 - BACK_SCALE);
+        const x = cx + (xc - cx) / k;
+        const y = f === FACE.surface ? 0 : f === FACE.bed ? h : EYE_Y + (yc - EYE_Y) / k;
+        put(p, f, d, y, x, f === FACE.bed ? this.grain[p] : 1);
+      }
+    }
+  }
+
+  // The colour (R, G, B, sRGB bytes 0 to 255) mixed toward the back pane's colour of picture
+  // row `py` by HAZE × `d` (d: depth, 0 front glass to 1 back wall): how a thing at that depth
+  // is seen through the water. As of the last `update`. Returns a new [r, g, b] (not rounded).
+  hazed(r, g, b, py, d) {
+    const row = Math.min(this.height - 1, Math.max(0, Math.floor(py)));
+    const s = this.haze * d;
+    const at = 3 * row;
+    const pane = this.paneBytes;
+    return [toward(r, pane[at], s), toward(g, pane[at + 1], s), toward(b, pane[at + 2], s)];
+  }
+
+  // Redraws `pixels` from a light picture (16 bytes per cell, the light times `lightGain`) and
+  // a films picture (16 bytes per slot), both inflated. Does nothing when given the same two
+  // arrays and gain as last time, unless new kinds came between.
+  update(light, films, lightGain = 1) {
+    const gain = lightGain > 0 ? lightGain : 1;
+    if (light === this.seenLight && films === this.seenFilms && gain === this.seenGain) return;
     this.seenLight = light;
     this.seenFilms = films;
+    this.seenGain = gain;
     const nb = this.bands;
     const cw = this.cellsWide;
+    const ch = this.cellsHigh;
+    const cells = cw * ch;
+    const scatter = this.scatter;
+    const conv = this.converter;
     const spectrum = this.spectrum;
     const refl = this.reflectance;
     const lin = this.linear;
     const rowLight = this.rowLight;
-    const scatter = this.scatter;
-    for (let y = 0; y < this.cellsHigh; y++) {
+    const cellLight = this.cellLight;
+    const cellFilm = this.cellFilm;
+    // the light without its gain, and per cell the film's transmission squared
+    for (let i = 0; i < cells * nb; i++) cellLight[i] = light[i] / gain;
+    for (let c = 0; c < cells; c++) {
+      const at = this.slotOfCell[c] * nb;
+      for (let b = 0; b < nb; b++) {
+        const t = at >= 0 && at + b < films.length ? films[at + b] / 255 : 1;
+        cellFilm[c * nb + b] = t * t;
+      }
+    }
+    // the rows' unshadowed light, and the lamp's level
+    let level = 0;
+    let brightest = 0;
+    let brightestSum = 0;
+    for (let y = 0; y < ch; y++) {
       const row = y * nb;
       let lit = false;
       for (let b = 0; b < nb; b++) rowLight[row + b] = 0;
@@ -221,7 +537,7 @@ export class Scene {
         const c = y * cw + x;
         if (this.kinds[c] !== WATER) continue;
         for (let b = 0; b < nb; b++) {
-          const v = light[c * nb + b];
+          const v = cellLight[c * nb + b];
           if (v > rowLight[row + b]) {
             rowLight[row + b] = v;
             lit = true;
@@ -229,54 +545,188 @@ export class Scene {
         }
       }
       if (!lit && y > 0) for (let b = 0; b < nb; b++) rowLight[row + b] = rowLight[row - nb + b];
-    }
-    for (let y = 0; y < this.cellsHigh; y++) {
-      const row = y * nb;
-      for (let x = 0; x < cw; x++) {
-        const c = y * cw + x;
-        const kind = this.kinds[c];
-        // whether this cell gets any light at all
-        let any = false;
-        for (let b = 0; b < nb; b++) {
-          const own = light[c * nb + b];
-          // Water: the back pane under the row's light (its reflectance holds the scatter
-          // share). Sand: a front face. Neither is simulated light.
-          const v = kind === WATER ? rowLight[row + b] : kind === SAND ? Math.max(own, scatter * rowLight[row + b]) : own;
-          spectrum[b] = v;
-          if (v !== 0) any = true;
-        }
-        if (!any) {
-          lin[0] = lin[1] = lin[2] = 0;
-          this.paint(x, y, lin, false);
-        } else if (kind === WATER) {
-          this.converter.shown(spectrum, this.backPane, lin, 0);
-          this.paint(x, y, lin, false);
-        } else {
-          const own = kind === ROCK ? REFLECTANCE.rock : REFLECTANCE.sand;
-          const at = this.slotOfCell[c] * nb;
-          for (let b = 0; b < nb; b++) {
-            const t = films[at + b] / 255;
-            refl[b] = own[b] * t * t;
-          }
-          this.converter.shown(spectrum, refl, lin, 0);
-          this.paint(x, y, lin, true);
-        }
+      let s = 0;
+      for (let b = 0; b < nb; b++) {
+        s += rowLight[row + b];
+        if (rowLight[row + b] / 255 > level) level = rowLight[row + b] / 255;
       }
+      if (s > brightestSum) {
+        brightestSum = s;
+        brightest = y;
+      }
+    }
+    this.lampLevel = Math.min(1, level);
+    // per row: the back pane, the side glass and sand under the front share
+    for (let y = 0; y < ch; y++) {
+      const L = rowLight.subarray(y * nb, y * nb + nb);
+      conv.shown(L, this.backPane, lin, 0);
+      this.rowPane.set(lin.subarray(0, 3), 3 * y);
+      conv.shown(L, this.sideGlass, lin, 0);
+      this.rowSide.set(lin.subarray(0, 3), 3 * y);
+      for (let b = 0; b < nb; b++) spectrum[b] = scatter * L[b];
+      conv.shown(spectrum, REFLECTANCE.sand, lin, 0);
+      this.rowSand.set(lin.subarray(0, 3), 3 * y);
+    }
+    // the surface band, under the top row's light
+    conv.shown(rowLight.subarray(0, nb), this.surface, this.surfaceLin, 0);
+    // the lamp's colour for the shafts, its largest channel 1
+    conv.shown(rowLight.subarray(brightest * nb, brightest * nb + nb), this.white, this.lampLin, 0);
+    const lampTop = Math.max(this.lampLin[0], this.lampLin[1], this.lampLin[2]);
+    for (let c = 0; c < 3; c++) this.lampLin[c] = lampTop > 0 ? this.lampLin[c] / lampTop : 0;
+    // per column: the rock layer's top sand cell, lit and filmed
+    for (let x = 0; x < cw; x++) {
+      const y = this.topSand[x];
+      if (y < 0) {
+        this.rowMix(this.rowSand, this.bedY((x + 0.5) * this.cellPx), lin);
+      } else {
+        const c = y * cw + x;
+        for (let b = 0; b < nb; b++) {
+          const own = cellLight[c * nb + b];
+          const front = scatter * rowLight[y * nb + b];
+          spectrum[b] = own > front ? own : front;
+          refl[b] = REFLECTANCE.sand[b] * cellFilm[c * nb + b];
+        }
+        conv.shown(spectrum, refl, lin, 0);
+      }
+      this.columnSand.set(lin.subarray(0, 3), 3 * x);
+    }
+    // per picture row, the back pane's colour as bytes, for the haze
+    const bytes = this.bytes;
+    for (let py = 0; py < this.height; py++) {
+      this.rowMix(this.rowPane, EYE_Y + (py + 0.5 - EYE_Y) / BACK_SCALE, lin);
+      linearToBytes(lin, 1, bytes, 0);
+      this.paneBytes[3 * py] = bytes[0];
+      this.paneBytes[3 * py + 1] = bytes[1];
+      this.paneBytes[3 * py + 2] = bytes[2];
+    }
+    this.paint();
+  }
+
+  // Linear R, G, B at the tank's y (art pixels) from a per-row array, blended between row
+  // centres, into `out[0..2]`.
+  rowMix(rows, y, out) {
+    const ch = this.cellsHigh;
+    const f = y / this.cellPx - 0.5;
+    let i = Math.floor(f);
+    let t = f - i;
+    if (i < 0) {
+      i = 0;
+      t = 0;
+    } else if (i >= ch - 1) {
+      i = ch - 1;
+      t = 0;
+    }
+    const a = 3 * i;
+    if (t === 0) {
+      out[0] = rows[a];
+      out[1] = rows[a + 1];
+      out[2] = rows[a + 2];
+    } else {
+      out[0] = rows[a] + (rows[a + 3] - rows[a]) * t;
+      out[1] = rows[a + 1] + (rows[a + 4] - rows[a + 1]) * t;
+      out[2] = rows[a + 2] + (rows[a + 5] - rows[a + 2]) * t;
     }
   }
 
-  // Writes the art pixels of cell (x, y) from linear R, G, B (0 to 1), with grain or not.
-  paint(x, y, lin, grained) {
+  // Linear R, G, B of the rock layer's sand along the bed at the tank's x, blended between
+  // column centres, into `out[0..2]`.
+  columnMix(x, out) {
+    const cw = this.cellsWide;
+    const f = x / this.cellPx - 0.5;
+    let i = Math.floor(f);
+    let t = f - i;
+    if (i < 0) {
+      i = 0;
+      t = 0;
+    } else if (i >= cw - 1) {
+      i = cw - 1;
+      t = 0;
+    }
+    const s = this.columnSand;
+    const a = 3 * i;
+    const b = t === 0 ? a : a + 3;
+    out[0] = s[a] + (s[b] - s[a]) * t;
+    out[1] = s[a + 1] + (s[b + 1] - s[a + 1]) * t;
+    out[2] = s[a + 2] + (s[b + 2] - s[a + 2]) * t;
+  }
+
+  // Every art pixel from the laid-out picture and the colours of this update.
+  paint() {
     const w = this.width;
-    const cp = this.cellPx;
-    for (let j = 0; j < cp; j++) {
-      const py = cp * y + j;
-      for (let i = 0; i < cp; i++) {
-        const p = py * w + cp * x + i;
-        linearToBytes(lin, grained ? this.grain[p] : 1, this.pixels, p * 4);
+    const h = this.height;
+    const nb = this.bands;
+    const lin = this.linear;
+    const other = this.lin2;
+    const out = this.pixels;
+    const spectrum = this.sampled;
+    const film = this.spectrum;
+    const refl = this.reflectance;
+    const rock = REFLECTANCE.rock;
+    const body = this.rockBody;
+    const shafts = this.shafts * this.lampLevel;
+    const lamp = this.lampLin;
+    const haze = this.haze;
+    const pane = this.paneBytes;
+    for (let py = 0; py < h; py++) {
+      for (let px = 0; px < w; px++) {
+        const p = py * w + px;
+        const f = this.face[p];
+        const d = this.depth[p];
+        if (f === FACE.back) this.rowMix(this.rowPane, this.litY[p], lin);
+        else if (f === FACE.side) this.rowMix(this.rowSide, this.litY[p], lin);
+        else if (f === FACE.surface) {
+          lin[0] = this.surfaceLin[0];
+          lin[1] = this.surfaceLin[1];
+          lin[2] = this.surfaceLin[2];
+        } else if (f === FACE.cut) this.rowMix(this.rowSand, this.litY[p], lin);
+        else if (f === FACE.bed) {
+          this.rowMix(this.rowSand, this.litY[p], lin);
+          const s = stripShare(d);
+          if (s > 0) {
+            this.columnMix(this.litX[p], other);
+            for (let c = 0; c < 3; c++) lin[c] += (other[c] - lin[c]) * s;
+          }
+        } else {
+          const o = this.rockAt[p];
+          const bx = o % body.w;
+          const by = (o - bx) / body.w;
+          sampleCells(this.cellLight, nb, this.rockMask, this.cellsWide, this.cellsHigh, this.rockPxPerCell, bx, by, spectrum);
+          sampleCells(this.cellFilm, nb, this.rockMask, this.cellsWide, this.cellsHigh, this.rockPxPerCell, bx, by, film);
+          for (let b = 0; b < nb; b++) refl[b] = rock[b] * film[b];
+          this.converter.shown(spectrum, refl, lin, 0);
+        }
+        const g = f === FACE.back || f === FACE.side || f === FACE.surface ? 1 : this.factor[p];
+        if (shafts > 0) {
+          const s = (shafts * this.shaft[p]) / g;
+          lin[0] += s * lamp[0];
+          lin[1] += s * lamp[1];
+          lin[2] += s * lamp[2];
+        }
+        linearToBytes(lin, g, out, 4 * p);
+        if (d > 0 && haze > 0) {
+          const s = haze * d;
+          const a = 3 * py;
+          out[4 * p] = toward(out[4 * p], pane[a], s);
+          out[4 * p + 1] = toward(out[4 * p + 1], pane[a + 1], s);
+          out[4 * p + 2] = toward(out[4 * p + 2], pane[a + 2], s);
+        }
       }
     }
   }
+}
+
+// The haze's one rule: a byte `v` mixed toward the back pane's byte `pane` by the share `s`.
+function toward(v, pane, s) {
+  return v + (pane - v) * s;
+}
+
+// How much of the bed's light at depth `d` comes from the rock layer's sand cells (0 to 1):
+// 1 within the rock layer's depth, 0 outside, blended over BED_BLEND either side of its ends.
+function stripShare(d) {
+  const lo = (d - (ROCK_LAYER_FROM - BED_BLEND)) / (2 * BED_BLEND);
+  const hi = ((ROCK_LAYER_TO + BED_BLEND) - d) / (2 * BED_BLEND);
+  const s = Math.min(lo, hi);
+  return s <= 0 ? 0 : s >= 1 ? 1 : s;
 }
 
 // The lamp above the tank, one colour per channel.
