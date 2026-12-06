@@ -270,6 +270,8 @@ pub struct ServeOptions {
     pub max_viewers: usize,
     pub threads: usize,
     pub keep_copies: usize,
+    /// Tank days of the measurement log that are kept.
+    pub keep_log_days: u64,
     pub catch_up_hours: u32,
     pub save_every_s: u32,
     pub behind_proxy: bool,
@@ -317,7 +319,7 @@ async fn run_server(opts: ServeOptions, key: Option<auth::Key>, first_world: Opt
     let mut interrupt = signal(SignalKind::interrupt()).map_err(|e| format!("cannot watch for SIGINT: {e}"))?;
     let mut terminate = signal(SignalKind::terminate()).map_err(|e| format!("cannot watch for SIGTERM: {e}"))?;
 
-    let store = Store::open(&opts.data, opts.keep_copies)?;
+    let store = Store::open(&opts.data, opts.keep_copies)?.with_keep_log_days(opts.keep_log_days);
     if let Some(world) = &first_world {
         store.save_live(world).map_err(|e| {
             format!(

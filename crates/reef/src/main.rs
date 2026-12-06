@@ -109,6 +109,9 @@ enum Cmd {
         /// Daily copies to keep
         #[arg(long, default_value_t = 30)]
         keep_copies: usize,
+        /// Tank days of the measurement log to keep; older day files are deleted
+        #[arg(long, default_value_t = 30)]
+        keep_log_days: u64,
         /// Outages up to this many hours are caught up step by step. After a longer one the clock moves on by whole days and the rest, under a day, is caught up: gaps under a day are always caught up
         #[arg(long, default_value_t = 48)]
         catch_up_hours: u32,
@@ -372,6 +375,7 @@ fn run(cli: Cli) -> Result<(), String> {
             max_viewers,
             threads,
             keep_copies,
+            keep_log_days,
             catch_up_hours,
             save_every_s,
             behind_proxy,
@@ -383,6 +387,7 @@ fn run(cli: Cli) -> Result<(), String> {
             max_viewers,
             threads,
             keep_copies,
+            keep_log_days,
             catch_up_hours,
             save_every_s,
             behind_proxy,

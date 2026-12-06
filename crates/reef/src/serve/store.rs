@@ -9,6 +9,8 @@ use reef_core::save::{self, VERSION};
 use reef_core::{SaveError, World};
 
 const LIVE: &str = "world.reef";
+/// Tank days of the measurement log kept unless `--keep-log-days` says otherwise.
+pub const KEEP_LOG_DAYS: u64 = 30;
 /// Under `copies/`: the copies of the timeline abandoned by the last rollback that had any.
 const ABANDONED: &str = "abandoned";
 
@@ -52,6 +54,8 @@ pub struct CopyInfo {
 pub struct Store {
     dir: PathBuf,
     keep_copies: usize,
+    /// Tank days of the measurement log that are kept (`prune_log`).
+    keep_log_days: u64,
     /// Live files written by this store and its clones.
     live_saves: Arc<AtomicU64>,
 }
@@ -90,7 +94,29 @@ impl Store {
         for sub in [dir.to_path_buf(), dir.join("copies"), dir.join("log")] {
             std::fs::create_dir_all(&sub).map_err(|e| format!("cannot create {}: {e}", sub.display()))?;
         }
-        Ok(Store { dir: dir.to_path_buf(), keep_copies, live_saves: Arc::default() })
+        Ok(Store { dir: dir.to_path_buf(), keep_copies, keep_log_days: KEEP_LOG_DAYS, live_saves: Arc::default() })
+    }
+
+    /// The store keeping this many tank days of the measurement log.
+    pub fn with_keep_log_days(mut self, days: u64) -> Store {
+        self.keep_log_days = days;
+        self
+    }
+
+    /// Deletes the measurement log's day files `log/measurements-day-N.jsonl` with
+    /// `N + keep_days <= today`; other files stay. Returns how many went. A file that cannot
+    /// be removed is left for the next time.
+    pub fn prune_log(&self, today: u64, keep_days: u64) -> usize {
+        let Ok(entries) = std::fs::read_dir(self.log_dir()) else { return 0 };
+        let day_of = |name: &str| -> Option<u64> {
+            let digits = name.strip_prefix("measurements-day-")?.strip_suffix(".jsonl")?;
+            (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())).then(|| digits.parse().ok())?
+        };
+        entries
+            .flatten()
+            .filter(|e| e.file_name().to_str().and_then(day_of).is_some_and(|n| n.saturating_add(keep_days) <= today))
+            .filter(|e| std::fs::remove_file(e.path()).is_ok())
+            .count()
     }
 
     fn live_path(&self) -> PathBuf {
@@ -158,8 +184,8 @@ impl Store {
         self.live_saves.load(Ordering::Relaxed)
     }
 
-    /// Saves the copy for the world's tank day, then prunes to the newest `keep_copies`.
-    /// Returns the day.
+    /// Saves the copy for the world's tank day, then prunes to the newest `keep_copies`, and
+    /// the measurement log to its days. Returns the day.
     pub fn save_copy(&self, world: &World) -> Result<u64, String> {
         let day = world.step / STEPS_PER_DAY;
         let path = self.copy_path(day);
@@ -170,6 +196,7 @@ impl Store {
             // A copy that cannot be removed is left for the next pruning.
             let _ = std::fs::remove_file(self.copy_path(info.day));
         }
+        self.prune_log(day, self.keep_log_days);
         Ok(day)
     }
 
@@ -456,5 +483,29 @@ mod tests {
         }
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn the_log_keeps_the_last_days() {
+        let dir = temp_dir("log-days");
+        let store = Store::open(&dir, 3).unwrap();
+        let log = store.log_dir();
+        for day in [0u64, 9, 10, 11, 40] {
+            std::fs::write(log.join(format!("measurements-day-{day:06}.jsonl")), "{}\n").unwrap();
+        }
+        std::fs::write(log.join("notes.txt"), "kept").unwrap();
+        assert_eq!(store.prune_log(40, 30), 3);
+        let mut left: Vec<String> =
+            std::fs::read_dir(&log).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        assert_eq!(left, ["measurements-day-000011.jsonl", "measurements-day-000040.jsonl", "notes.txt"]);
+        assert_eq!(store.prune_log(40, 30), 0);
+        // a daily copy prunes the log to the store's days
+        let store = store.with_keep_log_days(1);
+        let mut world = crate::test_world::small(3, 0);
+        world.step = 41 * STEPS_PER_DAY;
+        store.save_copy(&world).unwrap();
+        assert!(!log.join("measurements-day-000011.jsonl").exists());
+        assert!(!log.join("measurements-day-000040.jsonl").exists(), "day 40 + 1 <= 41");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
