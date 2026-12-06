@@ -165,6 +165,8 @@ enum Cmd {
     },
     /// Show what a world file holds
     Info { file: PathBuf },
+    /// Say whether this program can serve a data directory: exit 0 if it holds no tank or one of this program's file format, 1 otherwise
+    CheckData { dir: PathBuf },
     /// Time the simulation step on a copy of a tank
     Bench {
         file: PathBuf,
@@ -420,7 +422,27 @@ fn run(cli: Cli) -> Result<(), String> {
             Ok(())
         }
         Cmd::Info { file } => info(&file),
+        Cmd::CheckData { dir } => check_data(&dir),
         Cmd::Bench { file, steps, threads } => bench(&file, steps, threads),
+    }
+}
+
+/// Whether this program can serve the data directory `dir`: readable if it holds no live
+/// file, or one of this program's file format. The installer asks this of a new version
+/// before it replaces the old one.
+fn check_data(dir: &Path) -> Result<(), String> {
+    std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let live = reef::serve::store::live_file_in(dir);
+    if !live.exists() {
+        println!("readable: {} holds no tank", dir.display());
+        return Ok(());
+    }
+    match reef::serve::store::load_current(&live) {
+        Ok(_) => {
+            println!("readable: {} is of this program's file format", live.display());
+            Ok(())
+        }
+        Err(e) => Err(format!("this program cannot serve {}", reef::serve::store::load_error(&live, &e))),
     }
 }
 

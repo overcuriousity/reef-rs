@@ -1,0 +1,35 @@
+# Builds the binary the installer downloads. Runs when a tag `v*` is pushed.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust with the static target
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add x86_64-unknown-linux-musl
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq musl-tools
+      - name: The normal suites
+        run: |
+          cargo test -p reef-core --release
+          cargo test -p reef --release
+      - name: Build
+        run: cargo build --release -p reef --target x86_64-unknown-linux-musl
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp target/x86_64-unknown-linux-musl/release/reef reef-x86_64-linux
+          sha256sum reef-x86_64-linux > reef-x86_64-linux.sha256
+          gh release create "$GITHUB_REF_NAME" reef-x86_64-linux reef-x86_64-linux.sha256 \
+            --title "$GITHUB_REF_NAME" --notes "Install or update: curl -fsSL https://raw.githubusercontent.com/overcuriousity/reef-rs/master/install.sh | sudo sh"

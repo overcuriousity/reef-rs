@@ -525,6 +525,11 @@ One simulation core, used by three modes of the one `reef` program (section 3):
   avoid: a frag with its polyps out lost more to the touches than it fixed, and
   the hatchery bred polyps held in. With stage 3 the loss comes back in a form
   that a withdrawal can protect against, in that stage's design round.
+- **In the browser since stage 2's Plan C2 (decided by the owner on 2026-12-05 and 06):** the
+  server also runs without a tank; a key holder makes one in the browser, and its run-in runs
+  inside the server (the stage 1 gate's rule without its dose test: run in from day 14 after
+  five clear days, failed at day 56). Replacing a tank archives it first. Design:
+  `2026-12-06-stage2-plan-c2-keepers-app-design.md`.
 - **Warm-up** (offline, desktop). Creates a world and runs it fast until it is
   ready for what comes next: through the run-in (2 to 8 weeks with live rock),
   or on through months of maturing before demanding species go in. Produces a

@@ -10,7 +10,26 @@ names, given there), or "not run:" and why.
 
 ## Install
 
-Build and put the binary where the service will find it:
+On an x86-64 Linux server with systemd, one line installs the latest release and starts it as
+the service `reef` on 127.0.0.1:8080; the same line updates it later:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/overcuriousity/reef-rs/master/install.sh | sudo sh
+```
+
+It makes the account `reef`, `/var/lib/reef` and an access key in `/etc/reef/key`, which it
+shows once. On an update it touches neither the key nor the data, and it first asks the new
+binary whether it can read the data (`reef check-data`): if the file format changed, it
+changes nothing and points to "Moving to a new build" below. The web server in front, with
+TLS, is yours to set up: "TLS in front: nginx" below. The aquarium itself is then made in the
+browser, with the key: Controls, then Aquarium.
+
+Run: `install.sh` in this form against a scratch root (`REEF_PREFIX`, `REEF_NO_SYSTEMD=1`,
+`REEF_BINARY`), by the program's tests. Not run: the download of a release (none exists
+until a tag `v*` is pushed and `.github/workflows/release.yml` has built it), nor the
+workflow itself, nor a comparison of the static build's speed with a normal build.
+
+The same by hand. Build and put the binary where the service will find it:
 
 ```sh
 cargo build --release -p reef
@@ -55,24 +74,27 @@ of that start in the log. A live file of another file format is refused instead,
 not replaced by an older copy: an older format names `reef migrate` (see "Moving to a new
 build").
 
-### The log grows
+### The log keeps 30 tank days
 
-The log is never pruned. A tank day writes 1440 chemistry rows, 144 strain rows and 24
-inventory rows: about 1.2 MB a day with 8 strains (the reference tank's days 19 to 21), and
-about 120 bytes more per strain in each strain row, so about 4.7 MB a day with 200 strains.
-That is 0.4 to 1.7 GB a year, plus a little for events and notes.
+The server deletes the measurement log's day files older than 30 tank days
+(`--keep-log-days`, 30) whenever it writes a daily copy. A tank day writes about 1.2 MB with 8
+strains and about 4.7 MB with 200, so the log stays under about 150 MB. To keep more, raise
+the number or copy day files elsewhere before they go.
 
-What is safe to delete: whole day files `log/measurements-day-NNNNNN.jsonl` of days you no
-longer want to chart; `/api/history` then answers those days with no points. Do not delete
-the file of the current tank day (`step / 8640`, shown at start) while the server runs, and do
-not edit files: the server appends, and the history reads them in the order written. Better
-still, move old day files to an archive instead of deleting them: they are the record of what
-the tank did.
+### The archive
+
+`archive/<UTC time>-day<N>/` holds an aquarium that was replaced in the browser (by a new
+one, an import or a restore) or whose run-in was abandoned: its `world.reef`, its `log/` and
+a `note.json`. Its daily copies are deleted when it is archived. **The server never prunes
+the archive.** An entry leaves it when it is restored; to delete one by hand, remove its
+directory while the server is stopped or running, it is not read except on request.
 
 ## First start
 
-The first start gives a world file with `--world`, into a data directory that holds no tank.
-This makes a small tank to try things on; use your own world file for the real one:
+Started on a data directory that holds no tank, the server serves the page all the same and
+says "No aquarium yet."; a key holder makes one in the browser (Aquarium, New aquarium), and
+it runs in there. `--world` is the other way: it gives the first start a world file, into a
+data directory that holds no tank. This makes a small tank to try things on:
 
 ```sh
 reef new --seed 3 --length-cells 150 --depth-m 0.3 --out small.reef
@@ -338,6 +360,9 @@ server {
     listen 443 ssl;
     server_name reef.example.org;
 
+    # an aquarium loaded from a file may be up to 64 MB
+    client_max_body_size 64m;
+
     ssl_certificate     /etc/ssl/reef/cert.pem;
     ssl_certificate_key /etc/ssl/reef/key.pem;
 
@@ -380,7 +405,7 @@ reload` with that main configuration (`-c`). Not run: certbot.
 
 ## What to back up
 
-The data directory, all of it. Stop the server (or take the copy from a filesystem snapshot)
+The data directory, all of it (the archive included). Stop the server (or take the copy from a filesystem snapshot)
 so that the live file is not caught half way through a save; the daily copies and the log are
 written the same way and a copy of the directory taken while the server runs is usable but
 may be a few minutes behind. To restore, put the directory back and start the server: it

@@ -725,3 +725,95 @@ fn serve_keeps_an_accepted_command_through_a_kill() {
     assert_eq!(saved.equip.heater.target_c, 27.0);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn check_data_says_whether_the_program_reads_a_directory() {
+    let dir = temp_dir("check-data");
+    // an empty directory: no tank, readable
+    std::fs::create_dir_all(dir.join("empty")).unwrap();
+    let o = reef(&dir, &["check-data", "empty"]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert!(stdout(&o).contains("holds no tank"), "{}", stdout(&o));
+    // a tank this program saved
+    small_world(&dir);
+    std::fs::create_dir_all(dir.join("good")).unwrap();
+    std::fs::copy(dir.join("a.reef"), dir.join("good/world.reef")).unwrap();
+    let o = reef(&dir, &["check-data", "good"]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert!(stdout(&o).starts_with("readable"), "{}", stdout(&o));
+    // a live file that is no tank, and one of an older format
+    std::fs::create_dir_all(dir.join("bad")).unwrap();
+    std::fs::write(dir.join("bad/world.reef"), "not a tank").unwrap();
+    let o = reef(&dir, &["check-data", "bad"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("world.reef"), "{}", stderr(&o));
+    let old = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../worlds/reference-seed7-stage2b.reef");
+    std::fs::create_dir_all(dir.join("old")).unwrap();
+    std::fs::copy(old, dir.join("old/world.reef")).unwrap();
+    let o = reef(&dir, &["check-data", "old"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("reef migrate"), "an older format names the way over: {}", stderr(&o));
+    // a directory that is not there
+    let o = reef(&dir, &["check-data", "missing"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("missing"), "{}", stderr(&o));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// `install.sh` against a scratch root: it refuses what it cannot serve, and on a system it can
+/// serve it installs the binary, the key and the unit, and leaves key and data alone when run
+/// again. Nothing is downloaded: `REEF_BINARY` names the binary to install.
+#[test]
+fn the_installer_installs_into_a_scratch_root() {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../install.sh");
+    let checked = Command::new("sh").arg("-n").arg(&script).output().expect("sh runs");
+    assert!(checked.status.success(), "install.sh is not valid sh: {}", stderr(&checked));
+    let dir = temp_dir("installer");
+    let run = |envs: &[(&str, &str)]| {
+        let mut c = Command::new("sh");
+        c.arg(&script).current_dir(&dir);
+        c.env("REEF_PREFIX", dir.join("root"))
+            .env("REEF_NO_SYSTEMD", "1")
+            .env("REEF_BINARY", env!("CARGO_BIN_EXE_reef"));
+        for (k, v) in envs {
+            c.env(k, v);
+        }
+        c.output().expect("sh runs")
+    };
+    // another system is refused before anything is made
+    let o = run(&[("REEF_UNAME_S", "Darwin")]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("Linux"), "{}", stderr(&o));
+    assert!(!dir.join("root").exists(), "nothing was made");
+    let o = run(&[("REEF_UNAME_M", "aarch64")]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("x86_64"), "{}", stderr(&o));
+
+    let o = run(&[]);
+    assert!(o.status.success(), "{}{}", stdout(&o), stderr(&o));
+    let root = dir.join("root");
+    assert!(root.join("usr/local/bin/reef").exists());
+    let key = std::fs::read_to_string(root.join("etc/reef/key")).unwrap();
+    assert!(key.trim().len() >= 32 && key.trim().chars().all(|c| c.is_ascii_alphanumeric()), "{key:?}");
+    assert!(stdout(&o).contains(key.trim()), "the new key is shown once");
+    let unit = std::fs::read_to_string(root.join("etc/systemd/system/reef.service")).unwrap();
+    assert!(unit.contains("--listen 127.0.0.1:8080 --behind-proxy") && unit.contains("User=reef"), "{unit}");
+    assert!(root.join("var/lib/reef").is_dir());
+
+    // run again: the key stays and is not shown, the data stays
+    std::fs::write(root.join("var/lib/reef/keep.txt"), "data").unwrap();
+    let o = run(&[]);
+    assert!(o.status.success(), "{}{}", stdout(&o), stderr(&o));
+    assert_eq!(std::fs::read_to_string(root.join("etc/reef/key")).unwrap(), key);
+    assert!(!stdout(&o).contains(key.trim()), "an old key is not shown again");
+    assert_eq!(std::fs::read_to_string(root.join("var/lib/reef/keep.txt")).unwrap(), "data");
+
+    // a new version that cannot read the data is not installed
+    std::fs::write(root.join("var/lib/reef/world.reef"), "not a tank").unwrap();
+    let before = std::fs::metadata(root.join("usr/local/bin/reef")).unwrap().modified().unwrap();
+    let o = run(&[]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("Moving to a new build"), "{}", stderr(&o));
+    assert_eq!(std::fs::metadata(root.join("usr/local/bin/reef")).unwrap().modified().unwrap(), before);
+    std::fs::remove_dir_all(dir).unwrap();
+}

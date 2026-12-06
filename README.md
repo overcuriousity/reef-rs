@@ -5,6 +5,12 @@ community whose strains are each driven by a small neural network. The aim is to
 how accurately a reef microbiome can be simulated this way. Corals and animals are planned
 for later stages, together with a server that streams the tank to a browser as pixel art.
 
+**Install or update** (x86-64 Linux with systemd; see [docs/deploy.md](docs/deploy.md)):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/overcuriousity/reef-rs/master/install.sh | sudo sh
+```
+
 **Status: early and unproven.** The simulation core and a command-line program exist and
 their 148 unit and integration tests pass. The long runs that decide whether the tank
 behaves like a real one (the "gates") have not been run yet. See
