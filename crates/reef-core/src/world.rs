@@ -555,7 +555,7 @@ impl World {
         replaced
     }
 
-    /// Gives every species the program knows by name the program's values and stock
+    /// Gives every species the program knows by name the program's values, stock and sheet
     /// (`coral::species::built_in`), where the tank's differ. Colonies keep what they hold
     /// and their networks. Returns the names of the species replaced.
     pub fn refresh_species(&mut self) -> Vec<String> {
@@ -887,10 +887,14 @@ impl World {
     }
 
     /// A world from the bytes `to_bytes` gave, with the light of both layers rebuilt from the
-    /// saved row profile. The world is as the file had it: check it (`check_shape`,
+    /// saved row profile, and every species the program knows by name given the program's
+    /// sheet (which is not saved). The world is as the file had it: check it (`check_shape`,
     /// `check_finite`) before use if the bytes are not trusted.
     pub fn from_bytes(bytes: &[u8]) -> Result<World, postcard::Error> {
         let mut world: World = postcard::from_bytes(bytes)?;
+        for sp in &mut world.corals.species {
+            sp.sheet = crate::coral::sheet::built_in(&sp.name).unwrap_or_default();
+        }
         // a grid that does not fit its own size cannot be lit; `check_shape` will refuse it
         if world.grid.check().is_ok() && world.front.check().is_ok() {
             world.light_from_profile();

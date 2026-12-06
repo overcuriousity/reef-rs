@@ -1,0 +1,25 @@
+# The sheet of pulsing xenia: what a keeper reads about it.
+#
+# Every care statement names its source: a citation with the date it was read, or "recalled"
+# (known, but no source was opened when it was written). Written on 2026-12-06 without access
+# to sources: every statement is recalled. The owner reads it before it ships.
+
+summary = "A soft coral of short, fleshy stalks, each crowned with feathery polyps that open and close in rhythm, cream in this tank. It lays down no stony skeleton. Here each polyp's network decides how far it opens and how hard it pulses: pulsing lifts its photosynthesis under the lamp and only costs in the dark."
+
+origin = "Shallow reefs of the Red Sea and the Indo-Pacific, on sunlit rock. Xenia is a genus of many similar species, and the pulsing ones kept in aquaria are seldom named to species. Common in aquarium culture, where it spreads by itself."
+
+[[care]]
+text = "It wants moderate to bright light and a moderate current."
+source = "recalled"
+
+[[care]]
+text = "Its pulsing stirs the water at the polyps and carries away the oxygen they make, which lets its symbionts fix more carbon."
+source = "recalled"
+
+[[care]]
+text = "It grows fast and spreads over rock by creeping and by dropping pieces, and can crowd out slower neighbours."
+source = "recalled"
+
+[[care]]
+text = "Keepers watch its pulsing: it often slows or stops when the water changes."
+source = "recalled"

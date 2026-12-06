@@ -1,0 +1,29 @@
+# The sheet of Pocillopora damicornis: what a keeper reads about it.
+#
+# Every care statement names its source: a citation with the date it was read, or "recalled"
+# (known, but no source was opened when it was written). Written on 2026-12-06 without access
+# to sources: every statement is recalled. The owner reads it before it ships.
+
+summary = "The cauliflower coral: a stony coral that builds a bushy colony of short, knobbly branches under a thin living tissue, pink or green in this tank. Here its branches grow at their tips, leaning towards the light, and it lays down skeleton from the calcium and alkalinity of the water. How far its polyps are out is up to each patch's network."
+
+origin = "Shallow reefs across the Indo-Pacific, from the Red Sea and East Africa to the eastern Pacific, on reef flats, slopes and in lagoons. Common in aquarium culture, where colonies are grown from fragments."
+
+[[care]]
+text = "It wants bright light and a strong, changing current over its branches."
+source = "recalled"
+
+[[care]]
+text = "It needs steady calcium and alkalinity to build its skeleton; where the water is short of them, it stops growing first."
+source = "recalled"
+
+[[care]]
+text = "It is sensitive to heat: water that stays a degree or two above its usual summer warmth makes it bleach, losing its symbionts and its colour."
+source = "recalled"
+
+[[care]]
+text = "On reefs its polyps are mostly out at night, to catch food from the water; this is an observation of real colonies, not a rule of this tank."
+source = "recalled"
+
+[[care]]
+text = "It broods its larvae, and a broken branch that lands on rock can grow into a new colony."
+source = "recalled"

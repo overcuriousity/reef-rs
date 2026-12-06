@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::coral::sheet::{self, Sheet};
 use crate::net::Net;
 use crate::params::strip_annotations;
 
@@ -33,6 +34,11 @@ pub struct SpeciesDef {
     /// world file carries the stock it was stocked from.
     #[serde(default)]
     pub stock: Vec<Net>,
+    /// What a keeper reads about the species (`species/<name>/sheet.toml`). The program's own
+    /// text: never in a species file nor saved with a tank; a tank's species of a known name
+    /// get the program's sheet when the tank is read (`World::from_bytes`).
+    #[serde(skip)]
+    pub sheet: Sheet,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -340,8 +346,8 @@ pub fn write_stock(nets: &[Net]) -> Vec<u8> {
 }
 
 /// The species compiled into the program: Pocillopora damicornis, then pulsing xenia, each
-/// with its stock. A species file or a stock that does not fit the program stops it here,
-/// named.
+/// with its stock and its sheet. A species file, a stock or a sheet that does not fit the
+/// program stops it here, named.
 pub fn built_in() -> Vec<SpeciesDef> {
     let files: [(&str, &[u8]); 2] = [
         (
@@ -358,6 +364,7 @@ pub fn built_in() -> Vec<SpeciesDef> {
         .map(|(text, stock)| {
             let mut def = SpeciesDef::from_toml(text).expect("a built-in species file is valid");
             def.stock = read_stock(&def.name, stock).unwrap_or_else(|e| panic!("{e}"));
+            def.sheet = sheet::built_in(&def.name).unwrap_or_else(|| panic!("{}: no sheet", def.name));
             def
         })
         .collect()

@@ -888,6 +888,9 @@ async fn malformed_questions_are_400() {
         "/api/patch?layer=sideways&x=1&y=1",
         "/api/patch?layer=rock&x=1",
         "/api/patch?x=1&y=1",
+        "/api/species/pulsing_xenia/fit?layer=sideways&x=1&y=1",
+        "/api/species/pulsing_xenia/fit?layer=rock&x=a&y=1",
+        "/api/species/pulsing_xenia/fit?layer=rock&x=1",
         "/api/history?field=ph",
         "/api/history?field=ph&from_day=x&to_day=1",
         "/api/history?field=ph&from_day=-1&to_day=1",
@@ -895,6 +898,25 @@ async fn malformed_questions_are_400() {
         let (status, body) = get(&server, path).await;
         assert_eq!(status, 400, "{path}: {body}");
     }
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn species_sheets_and_fits_are_answered() {
+    let server = start(many_questions()).await;
+    let (status, list) = get(&server, "/api/species").await;
+    assert_eq!(status, 200, "{list}");
+    assert_eq!(list[1]["name"], "pulsing_xenia");
+    let (status, sheet) = get(&server, "/api/species/pulsing_xenia").await;
+    assert_eq!(status, 200, "{sheet}");
+    assert!(sheet["checks"].is_array() && sheet["places"]["standable"].is_number(), "{sheet}");
+    let (status, fit) = get(&server, "/api/species/pulsing_xenia/fit?layer=front&x=3&y=1").await;
+    assert_eq!(status, 200, "{fit}");
+    assert_eq!(fit["can_place"], false);
+    assert!(fit["reason"].is_string(), "{fit}");
+    assert_eq!(get(&server, "/api/species/a_stranger").await.0, 404);
+    assert_eq!(get(&server, "/api/species/a_stranger/fit?layer=rock&x=1&y=1").await.0, 404);
+    assert_eq!(get(&server, "/api/species/pulsing_xenia/fit?layer=rock&x=100000&y=1").await.0, 404);
     server.shutdown().await;
 }
 

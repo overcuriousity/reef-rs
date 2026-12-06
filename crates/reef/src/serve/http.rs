@@ -168,6 +168,9 @@ pub fn router(app: AppState) -> Router {
         .route("/api/strain/{id}", get(strain))
         .route("/api/colony/{id}", get(colony))
         .route("/api/patch", get(patch))
+        .route("/api/species", get(species_list))
+        .route("/api/species/{name}", get(species))
+        .route("/api/species/{name}/fit", get(fit))
         .route("/api/history", get(history))
         .route("/api/lens", get(lens))
         .route("/api/equipment", get(equipment))
@@ -825,12 +828,50 @@ async fn patch(State(app): State<AppState>, query: Result<Query<PatchQuery>, Que
         Ok(q) => q,
         Err(e) => return error(StatusCode::BAD_REQUEST, &e.to_string()),
     };
-    let layer = match layer.as_str() {
-        "rock" => Layer::Rock,
-        "front" => Layer::Front,
-        _ => return error(StatusCode::BAD_REQUEST, "layer must be rock or front"),
+    let layer = match layer_of(&layer) {
+        Ok(layer) => layer,
+        Err(response) => return response,
     };
     inspect_reply(&app, Question::Patch { layer, x, y }).await
+}
+
+/// A layer by its name in a query, or the 400 answer.
+fn layer_of(name: &str) -> Result<Layer, Response> {
+    match name {
+        "rock" => Ok(Layer::Rock),
+        "front" => Ok(Layer::Front),
+        _ => Err(error(StatusCode::BAD_REQUEST, "layer must be rock or front")),
+    }
+}
+
+/// `GET /api/species`: every species of the tank, its name, plan and colour forms.
+async fn species_list(State(app): State<AppState>) -> Response {
+    inspect_reply(&app, Question::SpeciesList).await
+}
+
+/// `GET /api/species/{name}`: the species' sheet, needs and each need checked against the
+/// tank now; 404 for a species the tank does not have.
+async fn species(State(app): State<AppState>, Path(name): Path<String>) -> Response {
+    inspect_reply(&app, Question::Species { name }).await
+}
+
+/// `GET /api/species/{name}/fit?layer=rock|front&x=&y=`: whether a frag can stand at the fine
+/// cell and how its noon light and current compare with the species' needs; 404 for an unknown
+/// species or outside the tank, 400 for a missing or malformed number or layer.
+async fn fit(
+    State(app): State<AppState>,
+    Path(name): Path<String>,
+    query: Result<Query<PatchQuery>, QueryRejection>,
+) -> Response {
+    let Query(PatchQuery { layer, x, y }) = match query {
+        Ok(q) => q,
+        Err(e) => return error(StatusCode::BAD_REQUEST, &e.to_string()),
+    };
+    let layer = match layer_of(&layer) {
+        Ok(layer) => layer,
+        Err(response) => return response,
+    };
+    inspect_reply(&app, Question::Fit { name, layer, x, y }).await
 }
 
 #[derive(Deserialize)]

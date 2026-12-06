@@ -248,6 +248,8 @@ impl SpeciesDef {
             stony: self.stony,
             soft: self.soft,
             stock: self.stock,
+            // not saved: the program's sheet comes when the tank is read
+            sheet: Default::default(),
         }
     }
 

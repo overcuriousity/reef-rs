@@ -231,6 +231,40 @@
 //!   tissue (inside a branch, of a dead colony) has `inputs` and `outputs` empty and its tissue
 //!   values 0. 404 where no coral cell is or outside the tank, 400 for a missing or malformed
 //!   number or layer.
+//! - `GET /api/species` (public): every species of the tank, `[{"name","latin","plan"
+//!   ("StonyBranching" or "SoftStalked"),"forms":[names]}]`.
+//! - `GET /api/species/{name}` (public): a species sheet, `{"name","latin","origin","plan",
+//!   "forms":[{"name","pigments":[{"absorb_nm","absorb_width_nm","emit_nm","emit_width_nm",
+//!   "quantum_yield","peak_m2_per_mol_c"}]}],"sheet":{"summary","origin","care":[{"text",
+//!   "source"}]},"needs":{"par_min","par_stress","flow_min","temp_max_c","omega_min",
+//!   "feeds_on":[names]},"checks":[{"need","met","value","places"}],"places":{"standable",
+//!   "lit","swept","both"},"stress_light_conditions"}`. `sheet` is prose for a keeper; a
+//!   statement's `source` is a citation with the date it was read, or `"recalled"`. `needs`
+//!   come from the numbers that run the body: `par_min` the PAR on the face (µmol photons/m²/s)
+//!   at which it breaks even over a day, `par_stress` the PAR above which it bleaches, both for
+//!   the conditions in `stress_light_conditions`, `flow_min` the slowest current in m/s,
+//!   `temp_max_c` in °C, `omega_min` the aragonite saturation below which it lays down nothing;
+//!   each `null` where none exists (no light is enough, no light is too much, a soft coral).
+//!   `checks` holds, in this order, `light`, `current`, `temperature`, `saturation` (stony
+//!   corals only) and `food`, each `met` now or not. Temperature (`value` the tank's °C, met at
+//!   or below `temp_max_c`), saturation (`value` the open water's aragonite saturation, met at
+//!   or above `omega_min`) and food (`value` particles plus drifting microbes, mol C per m³, met
+//!   above 0) are the tank's, with `places` null. Light and current belong to a place: `places`
+//!   (and `value`) count the places where a frag can stand and has light enough and not too
+//!   much (`places.lit`) or current enough (`places.swept`); met when there is one. The light
+//!   at a place is the largest over the fine cells the frag would take, at the brightest step
+//!   of the tank's own lamp schedule (caps applied, no moonlight); the current is the speed at
+//!   its cell (front layer: its row's). `places` counts every fine cell of both layers where a
+//!   frag can stand. Made anew when the tank day, the shapes, the cell kinds or the lamp's
+//!   settings have changed since; otherwise as last made. 404 for a species the tank does not
+//!   have.
+//! - `GET /api/species/{name}/fit?layer=rock|front&x=X&y=Y` (public): a frag of the species
+//!   at fine cell (X, Y), `{"can_place","reason" (why it cannot stand there, or null),
+//!   "par_noon" (the place's light as for `places`, null where the frag has no shape),
+//!   "par_min","par_stress","light" ("too little", "ok" or "too much"; ok from `par_min` to
+//!   `par_stress` inclusive),"flow_m_s","flow_min","flow" ("too little" or "ok"; ok at or above
+//!   `flow_min`)}`. 404 for an unknown species or outside the tank, 400 for a missing or
+//!   malformed number or layer.
 //! - `GET /api/lens?x=X&y=Y&w=W&h=H` (public): a rectangle of cells, W wide and H tall from
 //!   (X, Y), for the lens. W and H are 1 to 48; the rectangle is clipped to the tank.
 //!   `{"x","y","w","h","cells":[...]}` gives the rectangle as clipped and one entry per cell

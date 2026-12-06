@@ -165,6 +165,8 @@ impl SpeciesDef {
             }),
             soft: self.soft,
             stock: Vec::new(),
+            // not saved: the program's sheet comes when the tank is read
+            sheet: Default::default(),
         }
     }
 

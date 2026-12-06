@@ -17,8 +17,9 @@ use serde_json::{Value, json};
 use tokio::sync::{oneshot, watch};
 
 use super::frame::{Frame, Mode};
-use super::inspect::{self, InspectError, Question};
+use super::inspect::{self, InspectError, Known, Question};
 use super::maintenance::{self, Saved};
+use super::pictures::{TAG_KINDS, TAG_SHAPES};
 use super::store::Store;
 
 /// Requests waiting for the thread; more are answered `Busy` at once.
@@ -382,6 +383,18 @@ struct Sim<C: WallClock> {
     adoption_pending: bool,
     /// After an outage: the step at which it is caught up, and the note to log then.
     catch_up: Option<(u64, String)>,
+    /// What the species questions were last judged by (`Known`), and when it was made.
+    known: Option<Kept>,
+}
+
+/// A `Known` and what it was made of: the tank day, the shapes and kinds pictures of the
+/// frame then (held, so that their allocations stay theirs), and the lamp's settings.
+struct Kept {
+    day: u64,
+    shapes: Arc<Vec<u8>>,
+    kinds: Arc<Vec<u8>>,
+    lamp: (reef_core::light::Lamp, Vec<f64>, reef_core::light::Schedule),
+    known: Known,
 }
 
 impl<C: WallClock> Sim<C> {
@@ -427,6 +440,7 @@ impl<C: WallClock> Sim<C> {
             copy_pending: false,
             adoption_pending: false,
             catch_up: None,
+            known: None,
         }
     }
 
@@ -833,13 +847,45 @@ impl<C: WallClock> Sim<C> {
         Ok(json!({ "step": self.world.step }))
     }
 
-    /// Answers a question; `fast_forward` says whether one is running.
-    fn inspect(&self, q: &Question, fast_forward: bool) -> Reply {
-        inspect::answer(&self.world, q, fast_forward).map_err(|e| match e {
+    /// Answers a question; `fast_forward` says whether one is running. A species question is
+    /// judged by the kept `Known`, made anew first if it is out of date (`renew_known`).
+    fn inspect(&mut self, q: &Question, fast_forward: bool) -> Reply {
+        let answer = if q.needs_known() {
+            self.renew_known();
+            let known = &self.known.as_ref().expect("renewed").known;
+            inspect::answer_known(&self.world, known, q)
+        } else {
+            inspect::answer(&self.world, q, fast_forward)
+        };
+        answer.map_err(|e| match e {
             InspectError::NotFound(m) => ReplyError::NotFound(m),
             InspectError::BadRequest(m) => ReplyError::BadRequest(m),
             InspectError::Internal(m) => ReplyError::Failed(m),
         })
+    }
+
+    /// Makes the kept `Known` anew unless the tank day, the newest frame's shapes and kinds
+    /// pictures (by allocation) and the lamp's settings are what it was made of.
+    fn renew_known(&mut self) {
+        let day = self.world.step / STEPS_PER_DAY;
+        let pictures = &self.last_frame.pictures;
+        let (shapes, kinds) = (pictures.held(TAG_SHAPES), pictures.held(TAG_KINDS));
+        let e = &self.world.equip;
+        let fresh = self.known.as_ref().is_some_and(|k| {
+            k.day == day
+                && Arc::ptr_eq(&k.shapes, shapes)
+                && Arc::ptr_eq(&k.kinds, kinds)
+                && (&k.lamp.0, &k.lamp.1, &k.lamp.2) == (&e.lamp, &e.lamp_caps, &e.schedule)
+        });
+        if !fresh {
+            self.known = Some(Kept {
+                day,
+                shapes: shapes.clone(),
+                kinds: kinds.clone(),
+                lamp: (e.lamp.clone(), e.lamp_caps.clone(), e.schedule.clone()),
+                known: Known::of(&self.world),
+            });
+        }
     }
 
     fn rollback(&mut self, day: u64) -> Reply {
@@ -2135,6 +2181,47 @@ mod tests {
         assert!(ask(&h, Request::Inspect(Question::Cell { x: 3, y: 3 })).is_ok());
         assert!(matches!(ask(&h, Request::Inspect(Question::Strain { id: 99_999 })), Err(ReplyError::NotFound(_))));
         stop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_species_are_judged_by_is_kept_until_the_tank_changes() {
+        let dir = temp_dir("known");
+        let store = Store::open(&dir, 10).unwrap();
+        let world = small_world();
+        let first = Arc::new(Frame::of(&world, None, Mode::Live, Vec::new()));
+        let (frames_tx, _frames) = watch::channel(first.clone());
+        let (_requests, queue) = mpsc::sync_channel(QUEUE);
+        let mut sim = Sim::new(
+            world,
+            store,
+            TestClock::new(0),
+            opts(),
+            queue,
+            frames_tx,
+            first,
+            Arc::default(),
+            Finished::default(),
+        );
+        let q = Question::Species { name: "pulsing_xenia".into() };
+        let standable = |sim: &mut Sim<TestClock>| sim.inspect(&q, false).unwrap()["places"]["standable"].clone();
+        let made = standable(&mut sim);
+        // a mark in the kept counts shows whether the next answer is judged by them
+        sim.known.as_mut().unwrap().known.places[1].standable = 777_777;
+        assert_eq!(standable(&mut sim), 777_777);
+        // a step with the shapes and kinds as they were keeps them
+        sim.step_once();
+        sim.publish(Mode::Live, false);
+        assert_eq!(standable(&mut sim), 777_777);
+        // the lamp's settings change the noon light
+        sim.command(Command::SetLampLevelCap { channel: 0, cap: 0.5 }).unwrap();
+        assert_eq!(standable(&mut sim), made);
+        sim.known.as_mut().unwrap().known.places[1].standable = 777_777;
+        // new shapes: the frame's picture is another allocation
+        let mut frame = (*sim.last_frame).clone();
+        frame.pictures.set(TAG_SHAPES, Arc::new(Vec::new()));
+        sim.last_frame = Arc::new(frame);
+        assert_eq!(standable(&mut sim), made);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
