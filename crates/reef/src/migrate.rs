@@ -626,7 +626,11 @@ mod tests {
         assert_eq!(load(&dir.join("b.reef")).unwrap().corals.species[0], w.corals.species[0]);
         let v = migrate(&dir.join("a.reef"), &dir.join("c.reef"), opts(0, false)).unwrap();
         let name = &w.corals.species[0].name;
-        assert!(table(&v).contains(&format!("note: species values replaced by the program's: {name}")), "{}", table(&v));
+        assert!(
+            table(&v).contains(&format!("note: species values replaced by the program's: {name}")),
+            "{}",
+            table(&v)
+        );
         assert_eq!(load(&dir.join("c.reef")).unwrap().corals.species, reef_core::coral::species::built_in());
         std::fs::remove_dir_all(dir).unwrap();
     }
