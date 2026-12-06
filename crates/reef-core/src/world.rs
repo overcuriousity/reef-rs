@@ -34,10 +34,11 @@ use crate::light::{
 use crate::metabolism::{Bounds, CellEnv, Rates, bound_from, budget_from, rates};
 use crate::net::{BLOCK, IN_OWN, N_IN, N_OUT, Net, OUT_ATTACH, inputs, own_density_input, shared_inputs};
 use crate::params::Params;
+use crate::plume::{ColonyPlace, Geometry, N_PLUME, Plume, PlumeDay, compute_plume, over_pool};
 use crate::pool::{gas_exchange, initial_pool};
 use crate::strain::{Ability, Registry, Strain, pigment_absorption, place_live_rock, seed_registry};
 use crate::transport::{
-    diffuse_with, exchange_with, hydrolyse, landing_sites_open, mix_particles_with, pore_pairs_open, sand_mix_pairs,
+    diffuse_with, exchange_with_plume, hydrolyse, landing_sites_open, mix_particles_with, pore_pairs_open, sand_mix_pairs,
     settle_with, surface_contacts_open, trap_with,
 };
 
@@ -116,9 +117,18 @@ pub struct World {
     pub(crate) best_amount: Vec<f64>,
     pub(crate) best_slot: Vec<Option<usize>>,
     pub(crate) events: Vec<Event>,
-    /// The corals: species, colonies, and where they stand in each layer's water. The last
-    /// saved field.
+    /// The corals: species, colonies, and where they stand in each layer's water.
     pub corals: Corals,
+    /// Whether the corals' plumes are worked out: on for an aquarium, off for the hatchery's
+    /// side worlds (spec 4.5 of the completion of stage 2).
+    pub plumes: bool,
+    /// The corals' plumes, laid over the open water where corals and films meet it: worked
+    /// out at the end of every tank day in which a living colony stands (`crate::plume`), and
+    /// held for the next day; nothing before the first such day.
+    pub plume: Plume,
+    /// What every colony exchanged with the water so far today, for the plumes. The last
+    /// saved field.
+    pub(crate) plume_day: PlumeDay,
     /// Values derived from the state above; rebuilt whenever missing.
     #[serde(skip)]
     pub(crate) cache: Option<Box<Cache>>,
@@ -169,6 +179,9 @@ pub(crate) struct Cache {
     /// and then each rock's (surface, inside) pair; `mix` the sand pairs particles mix over.
     diffusion: Vec<(u32, u32, f64)>,
     contacts: Vec<(u32, f64)>,
+    /// What the films of each contact meet of the plumes (`World::film_excess`), in the
+    /// order of `contacts`; empty while there is no plume.
+    contact_excess: Vec<[f64; N_PLUME]>,
     landing: Vec<(u32, f64)>,
     mix: Vec<(u32, u32, f64)>,
     surface: Vec<(usize, f64)>,
@@ -393,6 +406,9 @@ impl World {
             best_slot: vec![None; n],
             events: Vec::new(),
             corals,
+            plumes: true,
+            plume: Plume::default(),
+            plume_day: PlumeDay::default(),
             cache: None,
         })
     }
@@ -608,6 +624,9 @@ impl World {
         if let Some(v) = growth.copied().find(|v| !v.is_finite()) {
             return Err(format!("growth since the last mutation is {v}"));
         }
+        if !self.plume_day.is_finite() {
+            return Err("the corals' exchange with the water today is not a number".into());
+        }
         // the corals' amounts, states and network weights
         self.corals.check([&self.grid, &self.front])?;
         Ok(())
@@ -643,6 +662,9 @@ impl World {
         };
         if !self.current.fits(g.w, g.h) {
             return Err(format!("the current does not fit a tank of {cells} cells, or holds numbers that are not finite"));
+        }
+        if !self.plume.fits(g.w, g.h) {
+            return Err(format!("the plumes do not fit a tank of {cells} cells, or hold numbers that are not finite"));
         }
         // the light fields are rebuilt from the profile, not read: nothing to check in a file
         wrong("the light profile", self.light_profile.len(), HEIGHT_FINE)?;
@@ -773,6 +795,12 @@ impl World {
                 .into_iter()
                 .map(|(s, k)| (s + base, k)),
         );
+        let contact_excess = if self.plume.is_empty() {
+            Vec::new()
+        } else {
+            let masks = [filled.clone(), filled_front.clone()];
+            contacts.iter().map(|(slot, _)| self.film_excess(*slot as usize, &masks)).collect()
+        };
         let mut landing = landing_sites_open(&self.grid, &filled, &flow, &vol, p);
         landing.extend(
             landing_sites_open(front, &filled_front, &front_flow, &front_vol, p)
@@ -795,6 +823,7 @@ impl World {
             pairs,
             diffusion,
             contacts,
+            contact_excess,
             landing,
             mix,
             surface,
@@ -1085,6 +1114,12 @@ impl World {
                 let crown_m2 = crowns.as_ref().map_or(0.0, |areas| areas[k]);
                 let (x, y) = (cell.x as usize, cell.y as usize);
                 let (ex, ey) = (x / FINE, y / FINE);
+                // the open water with the other colonies' plumes at the cell, never its own
+                let conc = if self.plume.is_empty() {
+                    *conc
+                } else {
+                    over_pool(conc, &self.plume.excess(c.layer, ex, ey, Some(c.id)))
+                };
                 // the fastest water at the cell or beside it, in the colony's layer
                 let flow_m_s = self
                     .grid
@@ -1095,7 +1130,7 @@ impl World {
                 PatchEnv {
                     light: *light,
                     flow_m_s,
-                    conc: *conc,
+                    conc,
                     drift_c: *drift_c,
                     temp_c: self.temp_c,
                     omega: *omega,
@@ -1248,7 +1283,9 @@ impl World {
         if shapes_changed || (self.step % STEPS_PER_DAY == FLOW_AT && self.skeleton_to_rock()) {
             cache = None;
         }
-        self.end_corals_day();
+        if self.end_corals_day() {
+            cache = None;
+        }
         self.step += 1;
         self.cache = cache;
     }
@@ -1366,6 +1403,9 @@ impl World {
             for f in 0..N_FIELDS {
                 self.pool[f] += out.d_pool[f];
             }
+            if self.plumes {
+                self.plume_day.add(self.corals.colonies[i].id, &out.d_pool);
+            }
             self.ledger.water_o += out.d_h2o;
             eaten += out.eaten_c;
             let today = &mut self.corals.today;
@@ -1404,6 +1444,9 @@ impl World {
                 self.events.push(Event::CoralDied { id, step: self.step, cause: cause.to_string() });
                 freed.push((layer, cells));
             }
+        }
+        if self.plumes {
+            self.plume_day.secs += dt_s;
         }
         // The attacks. A colony that died in this step neither attacks nor is attacked.
         let dt_day = dt_s / 86400.0;
@@ -1453,11 +1496,92 @@ impl World {
     }
 
     /// At the last step of a tank day (`FLOW_AT`): the day's totals become yesterday's and
-    /// the count starts anew.
-    fn end_corals_day(&mut self) {
+    /// the count starts anew, and the plumes follow the day just ended (`end_plume_day`).
+    /// Returns whether the plumes changed.
+    fn end_corals_day(&mut self) -> bool {
         if self.step % STEPS_PER_DAY == FLOW_AT {
             self.corals.yesterday = std::mem::take(&mut self.corals.today);
+            return self.end_plume_day();
         }
+        false
+    }
+
+    /// The plumes of the next day: in an aquarium (`plumes`) with a living colony that
+    /// exchanged something with the water today, worked out from what each did on average
+    /// (`plume::compute_plume`); otherwise none. A side world with plumes off works out
+    /// nothing and keeps what it holds. The day's sums start anew. Returns whether the
+    /// plumes changed.
+    pub(crate) fn end_plume_day(&mut self) -> bool {
+        let day = std::mem::take(&mut self.plume_day);
+        if !self.plumes {
+            return false;
+        }
+        let living: Vec<&Colony> = self.corals.colonies.iter().filter(|c| c.alive && !c.cells.is_empty()).collect();
+        let ids: Vec<u32> = living.iter().map(|c| c.id).collect();
+        let exchanges = day.exchanges(&ids);
+        let next = if exchanges.is_empty() {
+            Plume::default()
+        } else {
+            let places: Vec<ColonyPlace> = living
+                .iter()
+                .map(|c| {
+                    let mut cells: Vec<(usize, usize)> =
+                        c.cells.iter().map(|k| (k.x as usize / FINE, k.y as usize / FINE)).collect();
+                    cells.sort_unstable();
+                    cells.dedup();
+                    ColonyPlace { colony: c.id, layer: c.layer, cells }
+                })
+                .collect();
+            let geometry = Geometry {
+                rock: &self.grid,
+                front: &self.front,
+                depth_m: self.cfg.depth_m,
+                overflow: self.equip.pumps.iter().find(|p| p.strength < 0.0).map(|p| (p.x, p.y)),
+                spread_m2_s: self.params.plume.spread_m2_s,
+            };
+            compute_plume(&self.current, &geometry, &places, &exchanges, self.cfg.seed)
+        };
+        let changed = next != self.plume;
+        self.plume = next;
+        changed
+    }
+
+    /// What the films of `slot` meet of the plumes, per plume field: the mean over the faces
+    /// the slot has to open water of its layer (`Grid::is_open`), a rock surface of the slice
+    /// also its face to the front layer's water. Nothing where there is no plume or no face.
+    fn film_excess(&self, slot: usize, filled: &[Vec<bool>; 2]) -> [f64; N_PLUME] {
+        let mut sum = [0.0; N_PLUME];
+        if self.plume.is_empty() {
+            return sum;
+        }
+        let (layer, local) = self.place_of(slot);
+        let grid = self.layer_grid(layer);
+        let (x, y) = grid.slot_xy(local);
+        let mut faces = 0usize;
+        let mut add = |layer: Layer, x: usize, y: usize| {
+            let e = self.plume.excess(layer, x, y, None);
+            for k in 0..N_PLUME {
+                sum[k] += e[k];
+            }
+            faces += 1;
+        };
+        for (nx, ny) in grid.neighbours(x, y) {
+            if grid.is_open(nx, ny, &filled[layer as usize]) {
+                add(layer, nx, ny);
+            }
+        }
+        if layer == Layer::Rock
+            && grid.kind(x, y) == CellKind::Rock
+            && self.front.is_open(x, y, &filled[Layer::Front as usize])
+        {
+            add(Layer::Front, x, y);
+        }
+        if faces > 0 {
+            for v in &mut sum {
+                *v /= faces as f64;
+            }
+        }
+        sum
     }
 
     /// Once an hour, in colony order: every living stony colony tries its tips
@@ -2090,7 +2214,7 @@ impl World {
 
         // 7. Water moves matter.
         diffuse_with(&cache.diffusion, &cache.vol.pore_water_m3, &mut self.pore);
-        exchange_with(&cache.contacts, &cache.vol, &mut self.pore, &mut self.pool);
+        exchange_with_plume(&cache.contacts, &cache.contact_excess, &cache.vol, &mut self.pore, &mut self.pool);
         settle_with(&cache.landing, cache.vol.pool_m3, &mut self.pore, &mut self.pool);
         trap_with(&self.grid, self.params.organic.k_trap * DT_S / 86400.0, &mut self.pore);
         mix_particles_with(&cache.mix, &cache.vol.pore_water_m3, &mut self.pore);
@@ -2113,11 +2237,12 @@ impl World {
             cache.attach_slot.clear(); // rebuilt at the start of the next step
         }
 
-        // 10. At the day's end the corals' totals of the day are set aside and dead skeleton
-        // becomes rock.
-        self.end_corals_day();
+        // 10. At the day's end the corals' totals of the day are set aside, the plumes follow
+        // the day just ended, and dead skeleton becomes rock.
+        let plume_changed = self.end_corals_day();
+        let rock_changed = self.step % STEPS_PER_DAY == FLOW_AT && self.skeleton_to_rock();
         let mut cache = Some(cache);
-        if self.step % STEPS_PER_DAY == FLOW_AT && self.skeleton_to_rock() {
+        if plume_changed || rock_changed {
             cache = None;
         }
         if shapes_changed {
@@ -2593,16 +2718,19 @@ mod tests {
     }
 
     /// The saved bytes of a world that holds no colony, without what stage 2 Task 10 added to
-    /// the file: the corals (the last saved field) and the corals' parameters (the last of the
-    /// parameters). The pinned step tests hash these bytes, so their constants show that a
-    /// tank without corals steps exactly as it did before corals existed.
+    /// the file: the corals and what follows them (the plumes, last), and the corals' and the
+    /// plumes' parameters (the last of the parameters). The pinned step tests hash these
+    /// bytes, so their constants show that a tank without corals steps exactly as it did
+    /// before corals existed.
     fn bytes_without_corals(w: &World) -> Vec<u8> {
         assert!(w.corals.colonies.is_empty(), "the pinned tests run without corals");
         let mut bytes = w.to_bytes();
-        let corals = postcard::to_allocvec(&w.corals).unwrap();
-        assert!(bytes.ends_with(&corals), "the corals are the last saved field");
-        bytes.truncate(bytes.len() - corals.len());
-        let params = postcard::to_allocvec(&w.params.coral).unwrap();
+        let mut tail = postcard::to_allocvec(&w.corals).unwrap();
+        tail.extend(postcard::to_allocvec(&(w.plumes, &w.plume, &w.plume_day)).unwrap());
+        assert!(bytes.ends_with(&tail), "the corals and the plumes are the last saved fields");
+        bytes.truncate(bytes.len() - tail.len());
+        let mut params = postcard::to_allocvec(&w.params.coral).unwrap();
+        params.extend(postcard::to_allocvec(&w.params.plume).unwrap());
         let at: Vec<usize> = (0..=bytes.len() - params.len()).filter(|i| bytes[*i..].starts_with(&params)).collect();
         assert_eq!(at.len(), 1, "the corals' parameters are found once");
         bytes.drain(at[0]..at[0] + params.len());
@@ -5454,7 +5582,7 @@ mod tests {
         let cache = w.build_cache();
         let pool_before = w.pool[o2];
         let rock_before: f64 = w.pore.f[o2][..base].iter().sum();
-        exchange_with(&cache.contacts, &cache.vol, &mut w.pore, &mut w.pool);
+        crate::transport::exchange_with(&cache.contacts, &cache.vol, &mut w.pore, &mut w.pool);
         let gained: f64 = w.pore.f[o2][base..].iter().sum();
         let rock_gained = w.pore.f[o2][..base].iter().sum::<f64>() - rock_before;
         assert!(w.pore.f[o2][top] > 0.0, "the bed's top takes oxygen from the water");
@@ -5938,5 +6066,238 @@ mod tests {
         let mut inside_best = good.clone();
         inside_best.best_slot[0] = Some(slots - 1);
         inside_best.check_shape().unwrap();
+    }
+
+    mod plumes {
+        use super::*;
+        use crate::plume::{CALLS, Own, PLUME_FIELDS, plume_index};
+
+        fn calls() -> usize {
+            CALLS.with(|c| c.get())
+        }
+
+        /// A plume of `values` (per plume field) everywhere in both bands, of which colony
+        /// `own` (if any) gave all at its own cells.
+        fn uniform_plume(w: &World, values: [f32; N_PLUME], own: Option<u32>) -> Plume {
+            let (gw, gh) = (w.grid.w, w.grid.h);
+            let diff = (0..2 * gw * gh).flat_map(|_| values).collect();
+            let own = own
+                .map(|id| {
+                    let c = w.corals.colonies.iter().find(|c| c.id == id).unwrap();
+                    let band = c.layer as usize;
+                    let mut cells: Vec<u32> = c
+                        .cells
+                        .iter()
+                        .map(|k| ((band * gh + k.y as usize / FINE) * gw + k.x as usize / FINE) as u32)
+                        .collect();
+                    cells.sort_unstable();
+                    cells.dedup();
+                    vec![Own { colony: id, cells: cells.into_iter().map(|c| (c, values)).collect() }]
+                })
+                .unwrap_or_default();
+            Plume { w: gw, h: gh, diff, own }
+        }
+
+        /// The plume field values for the pool fields given, 0 elsewhere.
+        fn values(of: &[(Field, f32)]) -> [f32; N_PLUME] {
+            let mut v = [0.0; N_PLUME];
+            for (f, x) in of {
+                v[plume_index(*f as usize).unwrap()] = *x;
+            }
+            v
+        }
+
+        /// What every patch of colony `i` meets in the water now.
+        fn met(w: &World, i: usize) -> Vec<[f64; N_FIELDS]> {
+            let pool_m3 = w.volumes().pool_m3;
+            let water = w.coral_water(pool_m3, None);
+            w.patch_envs(i, &w.face_light(i), &water).iter().map(|e| e.conc).collect()
+        }
+
+        /// `coral_world` at the fourth step before the end of its first day, a step of the
+        /// bodies (`step % COR_EVERY == 2`).
+        fn before_the_days_end() -> World {
+            let mut w = crate::testutil::coral_world(5);
+            w.step = STEPS_PER_DAY - 4;
+            assert_eq!(w.step % COR_EVERY, 2);
+            w
+        }
+
+        #[test]
+        fn an_aquarium_with_corals_has_a_plume_after_its_day() {
+            let mut w = before_the_days_end();
+            assert!(w.plume.is_empty(), "nothing before the first day's end");
+            let start = calls();
+            for _ in 0..3 {
+                w.step();
+            }
+            assert!(!w.plume_day.sums.is_empty() && w.plume_day.secs > 0.0, "the day is counted");
+            assert!(w.plume.is_empty());
+            w.step(); // the day's last step
+            assert_eq!(calls(), start + 1, "worked out once");
+            assert!(!w.plume.is_empty());
+            assert!(w.plume.fits(w.grid.w, w.grid.h));
+            assert_eq!(w.plume_day, PlumeDay::default(), "the next day counts anew");
+            // where the colonies stand their plume differs from the pool's water
+            let c = &w.corals.colonies[0];
+            let (x, y) = (c.cells[0].x as usize / FINE, c.cells[0].y as usize / FINE);
+            assert!(PLUME_FIELDS.iter().any(|f| w.plume.at(c.layer, x, y, *f) != 0.0));
+            w.check_shape().unwrap();
+            w.check_finite().unwrap();
+            // and the plumes are saved
+            let back = World::from_bytes(&w.to_bytes()).unwrap();
+            assert_eq!(back.plume, w.plume);
+        }
+
+        #[test]
+        fn no_corals_no_plume() {
+            let mut w = crate::testutil::small_world(5);
+            w.step = STEPS_PER_DAY - 2;
+            let start = calls();
+            w.step();
+            w.step();
+            assert!(w.plume.is_empty());
+            assert_eq!(calls(), start, "nothing is worked out");
+            // corals that are all dead give none either
+            let mut w = before_the_days_end();
+            for c in &mut w.corals.colonies {
+                c.alive = false;
+            }
+            w.plume = uniform_plume(&w, values(&[(Field::O2, 1e-3)]), None);
+            w.step = STEPS_PER_DAY - 1;
+            w.step();
+            assert!(w.plume.is_empty(), "yesterday's plume does not outlive its corals");
+            assert_eq!(calls(), start);
+        }
+
+        #[test]
+        fn off_in_the_hatchery() {
+            let mut w = before_the_days_end();
+            w.plumes = false;
+            let water = w.held_water();
+            let start = calls();
+            for _ in 0..4 {
+                w.step_corals_only(&water);
+            }
+            assert_eq!(w.step % STEPS_PER_DAY, 0, "the day has ended");
+            assert!(w.plume.is_empty());
+            assert_eq!(w.plume_day, PlumeDay::default(), "nothing is even counted");
+            assert_eq!(calls(), start, "nothing is worked out");
+        }
+
+        #[test]
+        fn a_colony_does_not_meet_its_own_plume() {
+            let mut w = crate::testutil::coral_world(5);
+            let pool = w.conc_pool();
+            let id = w.corals.colonies[0].id;
+            w.plume = uniform_plume(&w, values(&[(Field::O2, 1e-2), (Field::Tan, 1e-4)]), Some(id));
+            for conc in met(&w, 0) {
+                assert_eq!(conc, pool, "colony {id} meets the pool's water only");
+            }
+            let other = met(&w, 1);
+            assert!(!other.is_empty());
+            for conc in other {
+                assert!((conc[Field::O2 as usize] - pool[Field::O2 as usize] - 1e-2).abs() < 1e-9);
+                assert!((conc[Field::Tan as usize] - pool[Field::Tan as usize] - 1e-4).abs() < 1e-9);
+                assert_eq!(conc[Field::No2 as usize], pool[Field::No2 as usize]);
+            }
+        }
+
+        #[test]
+        fn films_meet_it() {
+            let mut w = crate::testutil::coral_world(5);
+            let (o2, po4) = (plume_index(Field::O2 as usize).unwrap(), plume_index(Field::Po4 as usize).unwrap());
+            w.plume = uniform_plume(&w, values(&[(Field::O2, 2e-3), (Field::Po4, -1e-5)]), None);
+            let cache = w.build_cache();
+            assert_eq!(cache.contact_excess.len(), cache.contacts.len());
+            // a uniform plume is met as it is by every film that faces water
+            let mut faced = 0;
+            for e in &cache.contact_excess {
+                if e[o2] != 0.0 {
+                    faced += 1;
+                    assert!((e[o2] - 2e-3).abs() < 1e-9 && (e[po4] + 1e-5).abs() < 1e-12, "{e:?}");
+                }
+            }
+            assert!(faced > cache.contacts.len() / 2, "{faced} of {}", cache.contacts.len());
+            // without a plume nothing is laid over the water
+            w.plume = Plume::default();
+            assert!(w.build_cache().contact_excess.is_empty());
+        }
+
+        #[test]
+        fn it_never_makes_a_concentration_negative() {
+            let mut w = crate::testutil::coral_world(5);
+            let pool = w.conc_pool();
+            let po4 = pool[Field::Po4 as usize] as f32;
+            w.plume = uniform_plume(&w, values(&[(Field::Po4, -10.0 * po4), (Field::Tan, -1.0)]), None);
+            for i in 0..w.corals.colonies.len() {
+                for conc in met(&w, i) {
+                    assert_eq!(conc[Field::Po4 as usize], 0.0);
+                    assert_eq!(conc[Field::Tan as usize], 0.0);
+                    assert!(conc.iter().all(|c| *c >= 0.0));
+                }
+            }
+            for _ in 0..12 {
+                w.step();
+            }
+            w.check_finite().unwrap();
+        }
+
+        /// 30 steps with a strong plume close the books as well as without one.
+        #[test]
+        fn the_books_do_not_notice() {
+            let plain = crate::testutil::coral_world(5);
+            let pool = plain.conc_pool();
+            let strong = values(&[
+                (Field::O2, 0.5 * pool[Field::O2 as usize] as f32),
+                (Field::Dic, 0.1 * pool[Field::Dic as usize] as f32),
+                (Field::Tan, 3.0 * pool[Field::Tan as usize] as f32),
+                (Field::Po4, -0.9 * pool[Field::Po4 as usize] as f32),
+                (Field::DomLC, 2.0 * pool[Field::DomLC as usize] as f32),
+            ]);
+            let drift = |mut w: World| {
+                let start = w.inventory();
+                for _ in 0..30 {
+                    w.step();
+                }
+                (w.drift_since(start), w)
+            };
+            let mut with = plain.clone();
+            with.plume = uniform_plume(&with, strong, Some(with.corals.colonies[0].id));
+            let (d_plain, plain) = drift(plain);
+            let (d_with, with) = drift(with);
+            assert!(d_plain < 1e-12 && d_with < 1e-12, "drift {d_plain} without, {d_with} with");
+            assert_ne!(plain.pool, with.pool, "the plume changed what was exchanged");
+        }
+
+        #[test]
+        fn a_saved_tank_ends_its_day_as_an_unbroken_run() {
+            let mut w = before_the_days_end();
+            for _ in 0..2 {
+                w.step();
+            }
+            let mut back = World::from_bytes(&w.to_bytes()).unwrap();
+            assert_eq!(back.plume_day, w.plume_day);
+            for _ in 0..2 {
+                w.step();
+                back.step();
+            }
+            assert!(!w.plume.is_empty());
+            assert!(back.to_bytes() == w.to_bytes());
+        }
+
+        #[test]
+        fn a_plume_that_does_not_fit_is_refused() {
+            let mut w = crate::testutil::coral_world(5);
+            w.plume = uniform_plume(&w, values(&[(Field::O2, 1e-3)]), None);
+            w.check_shape().unwrap();
+            w.plume.diff.pop();
+            assert!(w.check_shape().unwrap_err().contains("plumes"));
+            w.plume = uniform_plume(&w, values(&[(Field::O2, f32::NAN)]), None);
+            assert!(w.check_shape().is_err());
+            w.plume = Plume::default();
+            w.plume_day.secs = f64::NAN;
+            assert!(w.check_finite().is_err());
+        }
     }
 }

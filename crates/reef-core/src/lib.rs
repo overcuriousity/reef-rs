@@ -20,6 +20,7 @@ pub mod measure;
 pub mod metabolism;
 pub mod net;
 pub mod params;
+pub mod plume;
 pub mod pool;
 pub mod reactions;
 pub mod rng;

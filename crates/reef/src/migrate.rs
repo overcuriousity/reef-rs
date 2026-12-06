@@ -554,7 +554,14 @@ mod tests {
         assert_eq!(v.from_version, 7);
         assert!(text.contains("file format 7 upgraded to 8"), "{text}");
         assert!(text.contains("note: format 7 upgraded to 8: the current computed in three dimensions, once"), "{text}");
-        assert_eq!(load(&dir.join("b.reef")).unwrap().corals.colonies.len(), 3);
+        let b = load(&dir.join("b.reef")).unwrap();
+        assert_eq!(b.corals.colonies.len(), 3);
+        // the fixture was written after the default became 0.3: with its own parameters kept,
+        // the upgrade leaves the share as it was and says nothing of it (the step from 0.02 is
+        // tested in `reef_core::save`)
+        assert_eq!(b.params.equipment.feed_share_per_day, 0.3);
+        assert!(!text.contains(save::v7::FEED_NOTE), "{text}");
+        assert!(b.plume.is_empty() && b.plumes, "plumes start at nothing");
         // a current file gets no such note
         save::save(&calm(), &dir.join("c.reef")).unwrap();
         let v = migrate(&dir.join("c.reef"), &dir.join("d.reef"), opts(0, true)).unwrap();

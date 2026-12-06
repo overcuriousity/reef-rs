@@ -111,11 +111,13 @@ pub type Upgrade = fn(&[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError>;
 pub const UPGRADES: &[(u32, Upgrade)] = &[(7, upgrade_v7_to_v8)];
 
 /// Format 7 to 8: the tank stays as it is; its current is computed in three dimensions from
-/// rock and sand; see `v7::World::upgrade`.
+/// rock and sand, a xenia's stalks become paths, the feeding share 0.02 becomes 0.3, and the
+/// plumes start at nothing; see `v7::World::upgrade`.
 fn upgrade_v7_to_v8(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {
     let old: v7::World = postcard::from_bytes(payload).map_err(|_| SaveError::Corrupt)?;
     old.check().map_err(SaveError::Invalid)?;
-    Ok((old.upgrade().to_bytes(), vec![v7::NOTE.to_string()]))
+    let (world, notes) = old.upgrade();
+    Ok((world.to_bytes(), notes))
 }
 
 /// Reads a world from `path`, or says why it cannot be trusted.
@@ -442,7 +444,7 @@ mod tests {
     fn a_format_7_file_loads_as_format_8() {
         let (mut w, from, notes) = load_noted(&tiny_v7()).unwrap();
         assert_eq!(from, 7);
-        assert_eq!(notes, [v7::NOTE]);
+        assert_eq!(notes[0], v7::NOTE);
         assert!(w.current.fits(w.grid.w, w.grid.h), "it has a current");
         assert!(w.current.v.iter().any(|v| *v != [0.0; 3]));
         assert_eq!(w.corals.colonies.len(), 3);
@@ -509,5 +511,104 @@ mod tests {
         std::fs::write(&path, bytes).unwrap();
         assert!(matches!(load(&path), Err(SaveError::UnsupportedVersion(9))));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Gives colony `i` (a xenia) a second upright stalk of three steps on free water beside
+    /// its first, standing on rock if there is such a place, as format 7 would have held it.
+    fn second_upright_stalk(w: &mut World, i: usize) {
+        use crate::config::Layer;
+        use crate::coral::soft::stalk_cells;
+        use crate::coral::{FREE, SOFT, Stalk};
+        let c = &w.corals.colonies[i];
+        let so = w.corals.species[c.species as usize].soft.clone().unwrap();
+        let width = so.stalk_width_cells.round() as usize;
+        let (fx, fy) = c.stalks[0].foot();
+        let fine = w.fine(Layer::Rock);
+        let occ = &w.corals.occ[0];
+        let fits = |stalk: &Stalk, standing: bool| {
+            stalk_cells(stalk, &so).iter().all(|&(x, y)| fine.is_water(x, y) && occ.get(x, y) == FREE)
+                && (!standing || {
+                    let base = stalk.foot().1 as usize + 1;
+                    let left = stalk.foot().0 as usize - width / 2;
+                    (left..left + width).all(|x| fine.is_rock(x, base))
+                })
+        };
+        let candidates = |standing: bool| {
+            (width as i64 + 1..40)
+                .flat_map(|d| [d, -d])
+                .flat_map(|d| (-8i64..=8).map(move |dy| (d, dy)))
+                .filter_map(|(d, dy)| {
+                    let (x, y) = (fx as i64 - (width / 2) as i64 + d, fy as i64 + dy);
+                    (x >= 0 && y >= 3).then(|| Stalk::upright(x as u16, y as u16, 3, width))
+                })
+                .find(|s| fits(s, standing))
+        };
+        let stalk = candidates(true).or_else(|| candidates(false)).expect("room for a second stalk");
+        let cells = stalk_cells(&stalk, &so);
+        let like = w.corals.colonies[i].cells[0].clone();
+        for &(x, y) in &cells {
+            w.corals.occ[0].set(&w.grid, x, y, SOFT);
+            w.corals.colonies[i].cells.push(crate::coral::CoralCell { x: x as u16, y: y as u16, ..like.clone() });
+        }
+        w.corals.colonies[i].stalks.push(stalk);
+        w.shape_changed(Layer::Rock, &cells);
+    }
+
+    fn cell_set(c: &crate::coral::Colony) -> std::collections::BTreeSet<(u16, u16)> {
+        c.cells.iter().map(|k| (k.x, k.y)).collect()
+    }
+
+    #[test]
+    fn a_format_7_tank_with_corals_migrates_without_gain_or_loss() {
+        use crate::config::Layer;
+        use crate::testutil::frag_site;
+        let mut w = small_world(6);
+        let (x, y) = frag_site(&w, 0, Layer::Rock, 0, 0);
+        w.add_frag(0, 0, Layer::Rock, x, y).unwrap();
+        let (x2, y2) = frag_site(&w, 1, Layer::Rock, x, 12);
+        w.add_frag(1, 0, Layer::Rock, x2, y2).unwrap();
+        second_upright_stalk(&mut w, 1);
+        w.check_shape().unwrap();
+        assert_eq!(w.corals.colonies[1].stalks.len(), 2, "a xenia of two stalks");
+        let payload = postcard::to_allocvec(&v7::World::from_current(&w)).unwrap();
+        let (mut back, from, _) = loaded(7, &payload, "v7-corals").unwrap();
+        assert_eq!(from, 7);
+        assert_eq!(back.corals.colonies.len(), 2);
+        for (a, b) in w.corals.colonies.iter().zip(&back.corals.colonies) {
+            assert_eq!(cell_set(a), cell_set(b), "colony {}", a.id);
+            assert_eq!(a.stalks, b.stalks);
+        }
+        same_inventory(w.inventory(), back.inventory());
+        back.corals.check([&back.grid, &back.front]).unwrap();
+        let start = back.inventory();
+        for _ in 0..5 {
+            back.step();
+        }
+        assert!(back.drift_since(start) < 1e-12, "{}", back.drift_since(start));
+    }
+
+    #[test]
+    fn the_feeding_share_of_an_old_tank_becomes_0_3() {
+        for (held, want) in [(v7::OLD_FEED_SHARE, 0.3), (0.1, 0.1), (0.3, 0.3)] {
+            let mut w = small_world(1);
+            w.params.equipment.feed_share_per_day = held;
+            let payload = postcard::to_allocvec(&v7::World::from_current(&w)).unwrap();
+            let (back, _, notes) = loaded(7, &payload, "v7-feed").unwrap();
+            assert_eq!(back.params.equipment.feed_share_per_day, want, "a tank that held {held}");
+            assert_eq!(notes.contains(&v7::FEED_NOTE.to_string()), held != want, "{notes:?}");
+            assert_eq!(notes[0], v7::NOTE);
+        }
+    }
+
+    #[test]
+    fn the_migrated_tank_has_a_current_and_no_plume() {
+        let (w, from, _) = load_noted(&tiny_v7()).unwrap();
+        assert_eq!(from, 7);
+        assert!(w.current.fits(w.grid.w, w.grid.h));
+        assert!(w.current.v.iter().any(|v| *v != [0.0; 3]), "the current moves");
+        assert!(w.plumes, "a tank is an aquarium: its plumes are worked out");
+        assert!(w.plume.is_empty(), "and start at nothing");
+        assert_eq!(w.plume_day, crate::plume::PlumeDay::default());
+        assert_eq!(w.params.plume.spread_m2_s, v7::PLUME_SPREAD_M2_S);
     }
 }

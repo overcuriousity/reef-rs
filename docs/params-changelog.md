@@ -1440,3 +1440,16 @@ place, seed against stock against fixed behaviours, with and without touches.
   Monogr. 86:262). Note: the sources' uptake keeps rising to 3 µmol/L; the model's now meets the
   need of full growth below 1 µmol/L. A format 7 tank takes the program's value for a known
   species, 1.0 (diffusion alone) for an unknown one.
+
+- **Plumes from corals** (the owner, 2026-12-06: "computing it once a day when corals exist would be
+  enough"). New section `[plume]` with one number: `plume.spread_m2_s` 1e-4 m²/s, the random
+  spreading of the water that has passed a coral while it is followed through the current (an
+  assumption: well above molecular diffusion, about 1e-9, as small eddies stir; no measured value for
+  a reef tank was found). The footprint of each colony is followed by 128 tracer points for one tank
+  length, or at most the time to cross the tank at 1 cm/s, or until they leave through the overflow
+  (both assumptions, in the code). A tank of format 7 gets 1e-4 when it is carried to format 8.
+  In the smallest tank with three naive frags at night the plume's largest oxygen excess is about
+  0.02 % of the pool's oxygen. Everything taken up or given off is still booked against the pool.
+- **The feeding share in migrated tanks** (spec 4.4; the author's call that the migration does it): a
+  format 7 tank whose `equipment.feed_share_per_day` is still the old default 0.02 gets 0.3 when it is
+  carried to format 8, and the upgrade says so in its notes. A tank that holds any other share keeps it.

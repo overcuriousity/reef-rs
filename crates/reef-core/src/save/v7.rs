@@ -21,11 +21,11 @@ use crate::fields::{N_FIELDS, PoreFields};
 use crate::grid::Grid;
 use crate::inventory::Ledger;
 use crate::light::{LightField, N_BANDS, TankClock};
-use crate::params::Params;
+use crate::params::{CoralParams, EquipmentParams, LightParams, LiveRock, Microbe, Organic, Physics, PlumeParams, Start};
 use crate::strain::Registry;
 
 /// What the upgrade says it changed, for `reef migrate`.
-pub const NOTE: &str = "format 7 upgraded to 8: the current computed in three dimensions, once; xenia's stalks as paths; the species' new values";
+pub const NOTE: &str = "format 7 upgraded to 8: the current computed in three dimensions, once; xenia's stalks as paths; the species' new values; plumes from corals, none yet";
 
 /// What a soft species saved before format 8 gets for the values format 8 added, unless the
 /// program knows a species of its name: the values frozen for the built-in xenia (changelog,
@@ -35,6 +35,67 @@ pub const STEER_DEG_PER_STEP: f64 = 10.0;
 pub const LET_GO_PER_DAY: f64 = 0.1;
 pub const ATTACH_PER_HOUR: f64 = 0.5;
 pub const ADRIFT_MAX_DAYS: f64 = 2.0;
+
+/// The plumes' spreading a tank of format 7 gets (changelog, 2026-12-06, plumes from corals).
+pub const PLUME_SPREAD_M2_S: f64 = 1e-4;
+/// The corals' feeding share format 7 tanks were made with, and the share a tank that still
+/// holds it gets (spec 4.4 of the completion of stage 2: the owner set 0.3; the author's call
+/// that the migration sets it). A tank whose keeper chose another share keeps it.
+pub const OLD_FEED_SHARE: f64 = 0.02;
+pub const FEED_SHARE: f64 = 0.3;
+/// What the upgrade says when it sets the feeding share.
+pub const FEED_NOTE: &str = "the corals' feeding share set from 0.02 to 0.3 of their tissue carbon a day";
+
+/// The parameters as format 7 held them: every section of today but the plumes'.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Params {
+    pub physics: Physics,
+    pub organic: Organic,
+    pub microbe: Microbe,
+    pub live_rock: LiveRock,
+    pub start: Start,
+    pub light: LightParams,
+    pub equipment: EquipmentParams,
+    pub coral: CoralParams,
+}
+
+impl Params {
+    /// The parameters as format 8 holds them: every value as the tank held it, the feeding
+    /// share 0.3 where it was the old 0.02, and the plumes' spreading. Says whether the
+    /// feeding share was set.
+    fn upgrade(mut self) -> (crate::params::Params, bool) {
+        let fed = self.equipment.feed_share_per_day == OLD_FEED_SHARE;
+        if fed {
+            self.equipment.feed_share_per_day = FEED_SHARE;
+        }
+        let params = crate::params::Params {
+            physics: self.physics,
+            organic: self.organic,
+            microbe: self.microbe,
+            live_rock: self.live_rock,
+            start: self.start,
+            light: self.light,
+            equipment: self.equipment,
+            coral: self.coral,
+            plume: PlumeParams { spread_m2_s: PLUME_SPREAD_M2_S },
+        };
+        (params, fed)
+    }
+
+    #[cfg(test)]
+    fn from_current(p: &crate::params::Params) -> Params {
+        Params {
+            physics: p.physics.clone(),
+            organic: p.organic.clone(),
+            microbe: p.microbe.clone(),
+            live_rock: p.live_rock.clone(),
+            start: p.start.clone(),
+            light: p.light.clone(),
+            equipment: p.equipment.clone(),
+            coral: p.coral.clone(),
+        }
+    }
+}
 
 /// A soft coral's stalk as format 7 held it: its left fine cell, the fine row it stands on,
 /// and its height in rows; always an upright column.
@@ -417,17 +478,23 @@ impl World {
         Ok(())
     }
 
-    /// The tank in the current format: everything as it is, and the current computed from
-    /// rock and sand alone. The light is not set: `World::from_bytes` rebuilds it from the row
-    /// profile.
-    pub(crate) fn upgrade(self) -> crate::world::World {
+    /// The tank in the current format: everything as it is, the current computed from rock
+    /// and sand alone, the feeding share as `Params::upgrade` sets it, no plumes yet; with what
+    /// the upgrade says it changed (`NOTE`, and `FEED_NOTE` if the feeding share was set). The
+    /// light is not set: `World::from_bytes` rebuilds it from the row profile.
+    pub(crate) fn upgrade(self) -> (crate::world::World, Vec<String>) {
         let ph = &self.params.physics;
         let current =
             compute_current(&self.grid, &self.front, self.cfg.depth_m, &self.equip.pumps, ph.return_flow, ph.mean_flow);
         let c = self.corals;
         let known = built_in();
         let widths: Vec<usize> = c.colonies.iter().map(|k| stalk_width(&c.species, k.species)).collect();
-        crate::world::World {
+        let (params, fed) = self.params.upgrade();
+        let mut notes = vec![NOTE.to_string()];
+        if fed {
+            notes.push(FEED_NOTE.to_string());
+        }
+        let world = crate::world::World {
             cfg: self.cfg,
             step: self.step,
             clock: self.clock,
@@ -444,7 +511,7 @@ impl World {
             light: LightField::default(),
             light_front: LightField::default(),
             light_profile: self.light_profile,
-            params: self.params,
+            params,
             growth_c: self.growth_c,
             best_amount: self.best_amount,
             best_slot: self.best_slot,
@@ -458,8 +525,14 @@ impl World {
                 today: c.today,
                 yesterday: c.yesterday,
             },
+            // a tank is an aquarium, whose plumes start at nothing and are worked out at the
+            // end of its first day with corals
+            plumes: true,
+            plume: Default::default(),
+            plume_day: Default::default(),
             cache: None,
-        }
+        };
+        (world, notes)
     }
 
     /// A current tank as format 7 stored it, for tests of the upgrade: the flat speeds are
@@ -481,7 +554,7 @@ impl World {
             equip: w.equip.clone(),
             ledger: w.ledger,
             light_profile: w.light_profile.clone(),
-            params: w.params.clone(),
+            params: Params::from_current(&w.params),
             growth_c: w.growth_c.clone(),
             best_amount: w.best_amount.clone(),
             best_slot: w.best_slot.clone(),

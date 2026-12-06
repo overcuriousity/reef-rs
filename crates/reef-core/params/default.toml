@@ -176,3 +176,7 @@ uptake_share = { value = 0.25, unit = "share of an open-water field per coral st
 touch_fade_s = { value = 300.0, unit = "s", source = "assumption" }
 light_memory_h = { value = 24.0, unit = "h", source = "assumption" }
 disturb_loss = { value = 0.02, unit = "share of the tissue of a fully extended patch", source = "assumption" }
+
+# The water that has passed a coral, laid over the mixed open water (spec 4.5 of the completion of stage 2).
+[plume]
+spread_m2_s = { value = 1e-4, unit = "m2/s, random spreading of the water that has passed a coral", source = "assumption" }
