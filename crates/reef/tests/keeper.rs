@@ -161,6 +161,19 @@ async fn a_new_tank_starts_its_run_in_and_goes_live() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_aquarium_during_a_fast_forward_is_refused() {
+    let s = server(Some(small_world()), rule(1)).await;
+    let started = post(s.addr, "/api/fast-forward", json!({ "days": 9 })).await;
+    assert_eq!(started.status, 202, "{}", started.json());
+    let made = post(s.addr, "/api/tank/new", NEW_TANK(4)).await;
+    assert_eq!(made.status, 409, "{}", made.json());
+    assert_eq!(made.json()["error"], "fast forward in progress");
+    assert!(archive(s.addr).await.is_empty(), "the tank under fast forward was not archived");
+    assert_eq!(seed_of(&s), 7, "it is still the server's tank");
+    s.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_second_operation_is_refused_while_one_runs() {
     let s = server(Some(small_world()), rule(2)).await;
     live(s.addr).await;

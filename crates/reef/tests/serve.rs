@@ -740,20 +740,6 @@ async fn a_fast_forward_longer_than_the_copies_kept_is_422() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_new_aquarium_during_a_fast_forward_is_refused() {
-    let server = start(keyed()).await;
-    let (status, _) = post(&server, "/api/fast-forward", Some(KEY), json!({ "days": 9 })).await;
-    assert_eq!(status, 202);
-    let size = json!({ "length_cells": 75, "depth_m": 0.3, "seed": 4 });
-    let (status, body) = post(&server, "/api/tank/new", Some(KEY), size).await;
-    assert_eq!(status, 409, "{body}");
-    assert_eq!(body["error"], "fast forward in progress");
-    // the tank under fast forward is still the server's
-    assert!(state(&server).await["mode"].get("FastForward").is_some());
-    server.shutdown().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_second_fast_forward_is_409() {
     let server = start(keyed()).await;
     let (status, _) = post(&server, "/api/fast-forward", Some(KEY), json!({ "days": 9 })).await;
