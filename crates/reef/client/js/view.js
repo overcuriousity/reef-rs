@@ -9,9 +9,14 @@
 //
 // - The tank: the scene's picture, or once a coral scene is set (coralscene.js) its picture,
 //   the scene's with the corals and the front layer over it (one canvas pixel per art pixel,
-//   kept off screen), the part from the pan's offset on. A tank longer than the screen
+//   kept off screen), the part from the pan's offsets on. A tank longer than the screen
 //   drifts by (fit.js: Pan) and is dragged with a mouse, pen or finger; a shorter one stands
-//   in the middle of the room.
+//   in the middle of the room. The mouse wheel zooms in whole steps from the fitted size to
+//   ZOOM_MAX times it, about the pointer; zoomed, the picture is dragged along and up and
+//   down, and the drift stands still (as it does while placing and in the Lens).
+//   The picture's frame is the tank's front glass (projection.js): `artAt` gives places in
+//   the picture, and whoever needs a cell turns them into one with `unproject` at the depth
+//   of the layer meant.
 // - The lamp: a bar the length of the tank lying directly on it, at most LAMP_BAR_ART_PX art
 //   pixels high (fit: `lampH`; the rest of the height above the tank is room), one
 //   segment per lamp channel in the order of hello's `lamp_channels`, each in the colour
@@ -20,9 +25,9 @@
 // - The cabinet: the height below the tank (fit: `below`), a flat front in CABINET_FRONT
 //   (palette.js), the only colour on the page that is not computed from the simulation.
 //
-// The layout as drawn is written to the canvas's `data-` attributes (`scale`, `pan`,
-// `viewW`, `tankLeft`, `tankTop`, `above`, `below`, `lampH`, `lamp`: the number of segments
-// drawn; `paintMs`: how long the last redraw took):
+// The layout as drawn is written to the canvas's `data-` attributes (`scale`, `zoom`, `pan`,
+// `panY`, `viewW`, `viewH`, `tankLeft`, `tankTop`, `above`, `below`, `lampH`, `lamp`: the
+// number of segments drawn; `paintMs`: how long the last redraw took):
 // the browser test reads them.
 //
 // The canvas is painted only when something on it changed (the drift counts), from
@@ -31,7 +36,7 @@
 // draws its picture anew on every animation frame, since its polyps, stalks and motes move
 // on the browser's clock; otherwise only when the pictures changed.
 
-import { fit, Pan } from "./fit.js";
+import { fit, Pan, wheelSteps, wholeZoom } from "./fit.js";
 import { CABINET_FRONT } from "./palette.js";
 
 // The longest time one animation frame may stand for, seconds: a tab that was hidden does
@@ -61,6 +66,7 @@ export class View {
     // something other than the pan's offset changed since the last paint
     this.dirty = false;
     this.paintedOffset = -1;
+    this.paintedOffsetY = -1;
     this.lastMs = null;
     // told where the tank lies after every fit: `{ left, top, width, height }` of what is
     // shown of it, in CSS pixels (the page's text over the tank is placed by it)
@@ -69,9 +75,12 @@ export class View {
     this.driftHeld = false;
     // the shop holds the drift too, while a frag is being placed (the lens sets `driftHeld`)
     this.placing = false;
+    // the wheel's turn not yet made into a step of zoom, CSS pixels (fit.js: wheelSteps)
+    this.wheelRest = 0;
     window.addEventListener("resize", () => this.fit());
     this.watchRatio();
     this.listenForDrags();
+    this.listenForWheel();
     // the next frame is asked for first: a throw in one frame does not end the drawing
     const frame = (ms) => {
       requestAnimationFrame(frame);
@@ -156,44 +165,76 @@ export class View {
     const w = Math.max(1, Math.round(window.innerWidth * dpr));
     const h = Math.max(1, Math.round(window.innerHeight * dpr));
     this.dpr = dpr;
-    this.layout = fit(window.innerWidth, window.innerHeight, this.scene.width, dpr, this.scene.height);
+    const zoom = first ? 1 : this.pan.zoom;
+    this.layout = fit(window.innerWidth, window.innerHeight, this.scene.width, dpr, this.scene.height, zoom);
     if (first) this.pan = new Pan(this.layout.maxPan);
-    else this.pan.resize(this.layout.maxPan);
+    else this.pan.resize(this.layout.maxPan, this.layout.maxPanY);
     // setting a canvas's size clears it, also to the same size
     if (this.canvas.width !== w) this.canvas.width = w;
     if (this.canvas.height !== h) this.canvas.height = h;
     this.canvas.style.width = w / dpr + "px";
     this.canvas.style.height = h / dpr + "px";
-    this.canvas.classList.toggle("pannable", this.layout.maxPan > 0);
+    this.placed();
+  }
+
+  // The layout or the zoom changed: the canvas is painted anew and the page's text over the
+  // tank is placed again.
+  placed() {
+    this.canvas.classList.toggle("pannable", this.layout.maxPan > 0 || this.layout.maxPanY > 0);
     this.dirty = true;
     if (this.onPlace) this.onPlace(this.place());
+  }
+
+  // Zooms to `zoom` (made whole, 1 to ZOOM_MAX) about the point of the window (CSS pixels)
+  // `clientX`, `clientY`: the picture's art pixel under it stays there as far as the tank's
+  // ends allow. A point outside the tank zooms about the middle of what is shown.
+  zoomTo(zoom, clientX, clientY) {
+    if (!this.layout) return;
+    const z = wholeZoom(zoom);
+    if (z === this.pan.zoom) return;
+    const was = this.layout;
+    let [sx, sy] = [clientX * this.dpr, clientY * this.dpr];
+    if (!this.artAt(clientX, clientY)) {
+      sx = was.tankLeft + (was.viewW * was.scale) / 2;
+      sy = Math.max(0, was.tankTop) + (Math.min(was.viewH * was.scale, this.canvas.height) / 2);
+    }
+    const ax = (sx - was.tankLeft) / was.scale + this.pan.offset;
+    const ay = (sy - was.tankTop) / was.scale + this.pan.offsetY;
+    const next = fit(window.innerWidth, window.innerHeight, this.scene.width, this.dpr, this.scene.height, z);
+    this.layout = next;
+    const fromLeft = (sx - next.tankLeft) / next.scale;
+    const fromTop = (sy - next.tankTop) / next.scale;
+    this.pan.zoomAt(z, ax, ay, fromLeft, fromTop, next.maxPan, next.maxPanY);
+    this.placed();
   }
 
   // Where the shown part of the tank lies in the window, CSS pixels; null before the first fit.
   place() {
     if (!this.layout) return null;
-    const { tankLeft, tankTop, viewW, scale } = this.layout;
+    const { tankLeft, tankTop, viewW, viewH, scale } = this.layout;
     return {
       left: tankLeft / this.dpr,
       top: tankTop / this.dpr,
       width: (viewW * scale) / this.dpr,
-      height: (this.scene.height * scale) / this.dpr,
+      height: (viewH * scale) / this.dpr,
     };
   }
 
-  // The tank's art pixel under a point of the window (CSS pixels): `{ x, y }` from the tank's
-  // left end and its top, or null outside the tank.
+  // The picture's art pixel under a point of the window (CSS pixels): `{ x, y }` from the
+  // frame's left and top edges (the front glass's: at depth 0 these are the tank's own art
+  // pixels; projection.js: `unproject` gives them at another depth), not rounded, or null
+  // outside what is shown of the tank.
   artAt(clientX, clientY) {
     if (!this.layout) return null;
-    const { scale, tankLeft, tankTop, viewW } = this.layout;
-    const ax = Math.floor((clientX * this.dpr - tankLeft) / scale);
-    const ay = Math.floor((clientY * this.dpr - tankTop) / scale);
-    if (ax < 0 || ax >= viewW || ay < 0 || ay >= this.scene.height) return null;
-    return { x: ax + this.pan.offset, y: ay };
+    const { scale, tankLeft, tankTop, viewW, viewH } = this.layout;
+    const ax = (clientX * this.dpr - tankLeft) / scale;
+    const ay = (clientY * this.dpr - tankTop) / scale;
+    if (!(ax >= 0 && ax < viewW && ay >= 0 && ay < viewH)) return null;
+    return { x: ax + this.pan.offset, y: ay + this.pan.offsetY };
   }
 
-  // The tank's cell under a point of the window (CSS pixels): `{ x, y, tankW }` in cells, or
-  // null outside the tank.
+  // The tank's cell at the front glass under a point of the window (CSS pixels): `{ x, y,
+  // tankW }` in cells, or null outside the tank.
   cellAt(clientX, clientY) {
     const art = this.artAt(clientX, clientY);
     if (!art) return null;
@@ -210,16 +251,17 @@ export class View {
     this.putPicture(ms);
     // (the lens holds the drift: what it shows stays under the pointer)
     if (!this.driftHeld && !this.placing) this.pan.tick(dt);
-    if (this.dirty || this.pan.offset !== this.paintedOffset) this.paint();
+    if (this.dirty || this.pan.offset !== this.paintedOffset || this.pan.offsetY !== this.paintedOffsetY) this.paint();
   }
 
   paint() {
-    const { scale, tankTop, above, below, lampH, viewW, tankLeft } = this.layout;
+    const { scale, zoom, tankTop, above, below, lampH, viewW, viewH, tankLeft } = this.layout;
     const ctx = this.ctx;
     const offset = this.pan.offset;
+    const offsetY = this.pan.offsetY;
     const began = performance.now();
     const shownW = viewW * scale;
-    const tankH = this.scene.height * scale;
+    const tankH = viewH * scale;
     // the room
     ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
@@ -239,7 +281,7 @@ export class View {
     }
     // the tank; the context forgets this setting whenever the canvas is resized
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(this.picture, offset, 0, viewW, this.scene.height, tankLeft, tankTop, shownW, tankH);
+    ctx.drawImage(this.picture, offset, offsetY, viewW, viewH, tankLeft, tankTop, shownW, tankH);
     // the cabinet
     if (below > 0) {
       ctx.fillStyle = rgb(CABINET_FRONT, 0);
@@ -247,23 +289,39 @@ export class View {
     }
     this.dirty = false;
     this.paintedOffset = offset;
+    this.paintedOffsetY = offsetY;
     Object.assign(this.canvas.dataset, {
-      scale, pan: offset, viewW, tankLeft, tankTop, above, below, lampH, lamp: segments,
+      scale, zoom, pan: offset, panY: offsetY, viewW, viewH, tankLeft, tankTop, above, below, lampH, lamp: segments,
       // how long this redraw took, milliseconds
       paintMs: (performance.now() - began).toFixed(2),
     });
   }
 
-  // A drag with a mouse, a pen or a finger moves the view along the tank (pointer events
-  // cover all three; `touch-action: none` in style.css keeps the browser from scrolling).
+  // A turn of the mouse wheel over the tank zooms in or out by whole steps about the pointer
+  // (fit.js: wheelSteps); the page does not scroll.
+  listenForWheel() {
+    this.canvas.addEventListener("wheel", (e) => {
+      if (!this.layout) return;
+      e.preventDefault();
+      let steps;
+      [steps, this.wheelRest] = wheelSteps(this.wheelRest, e.deltaY, e.deltaMode);
+      if (steps !== 0) this.zoomTo(this.pan.zoom + steps, e.clientX, e.clientY);
+    }, { passive: false });
+  }
+
+  // A drag with a mouse, a pen or a finger moves the view along the tank, and when zoomed up
+  // and down (pointer events cover all three; `touch-action: none` in style.css keeps the
+  // browser from scrolling).
   listenForDrags() {
     const c = this.canvas;
     let pointer = null;
     let lastX = 0;
+    let lastY = 0;
     c.addEventListener("pointerdown", (e) => {
       if (pointer !== null || !e.isPrimary || e.button !== 0 || !this.layout) return;
       pointer = e.pointerId;
       lastX = e.clientX;
+      lastY = e.clientY;
       c.setPointerCapture(pointer);
       c.classList.add("dragging");
       // the drift stands still from the moment the tank is touched until it is let go, and
@@ -273,8 +331,10 @@ export class View {
     c.addEventListener("pointermove", (e) => {
       if (e.pointerId !== pointer) return;
       // CSS pixels to art pixels
-      this.pan.drag(((e.clientX - lastX) * this.dpr) / this.layout.scale);
+      const perArtPx = this.dpr / this.layout.scale;
+      this.pan.drag((e.clientX - lastX) * perArtPx, (e.clientY - lastY) * perArtPx);
       lastX = e.clientX;
+      lastY = e.clientY;
     });
     const end = (e) => {
       if (e.pointerId !== pointer) return;
