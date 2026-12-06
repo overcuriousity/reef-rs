@@ -400,3 +400,47 @@ rebuild of `reef-core` (limit: 8 minutes).
    The owner kept the pulsing numbers on 2026-12-05 pending this re-test.
 5. The symbionts' daily loss never bit: the tank's phosphate does not run out.
 6. `reef migrate`'s limit of 1 µmol/L nitrite against the tank's nightly peak of 1.1 to 1.2.
+
+## After Plan B2: the owner's decisions, and the runs that follow (2026-12-06 and the night after)
+
+All runs in a cloud container with 4 cores (release build; a tank step takes 28 ms on one thread and
+10.7 ms on four). Each run once. Rules: `docs/params-changelog.md`, "after Plan B2" (`skel_fill` 0.17;
+`reef migrate` judges a day's mean and brings species values).
+
+### A higher feeding share: naive frags, 10 tank days, four shares
+
+The reference tank with the program's species values (`reef migrate worlds/reference-seed7-stage2b.reef
+--out <base> --settle-days 0`), two naive frags (`place-frags <base> <tank> 0:naive 1:naive`), then four
+runs side by side, one thread each, 47 minutes:
+
+    reef run <tank> --days 10 --threads 1 --feed-share <share> --log <dir> --out <file>
+
+| Share of tissue carbon a day | 2 % (the rule) | 10 % | 30 % | 100 % |
+|---|---|---|---|---|
+| Food on the first day | 5.4 mg | 27 mg | 81 mg | 271 mg |
+| Symbiont carbon gained in 10 days, Pocillopora | +0.6 % | +1.9 % | +5.6 % | +21 % |
+| Symbiont carbon gained in 10 days, xenia | +5.4 % | +8.1 % | +15.5 % | +48 % |
+| Reserve, Pocillopora, mmol C | 0.69 → 0.98 | 0.98 | 0.97 | 0.95 |
+| Reserve, xenia, mmol C | 1.34 → 1.25 | 1.25 | 1.27 | 1.32 |
+| Eaten carbon on the last day, mmol | 0.0026 | 0.0029 | 0.0037 | 0.0065 |
+| Fixed over burnt on the last day | 1.15 | 1.15 | 1.17 | 1.24 |
+| Last day's mean: phosphate, µmol/L | 0.147 | 0.156 | 0.181 | 0.282 |
+| Last day's mean: nitrate | 3.77 | 3.98 | 4.52 | 6.53 |
+| Last day's mean: nitrite (peak) | 0.79 (1.07) | 0.83 (1.13) | 0.92 (1.25) | 1.15 (1.56) |
+| Last day's mean: ammonia | 0.07 | 0.08 | 0.10 | 0.15 |
+| Particles' carbon, µmol/L, lowest to highest | 0.01 to 0.43 | 0.03 to 2.1 | 0.05 to 6.3 | 0.16 to 21 |
+
+- No colony gained a cell; every colony alive; host carbon unchanged in all four (it grows only with new
+  cells), so "tissue growth" in ten days is the symbionts' growth.
+- **Between 2 % and 30 % very little changes.** The frags catch next to nothing of a meal in 386 L; the
+  food acts through the nutrients it leaves in the water, and those come mostly from the films' own
+  turnover (Plan B2, "What the water does by itself").
+- At 100 % the symbionts gain clearly, and the day's mean nitrite (1.15) is over `reef migrate`'s limit
+  of 1. Phosphate at 0.28 µmol/L is 0.027 mg/L, still under what reef keepers aim for (0.03 to 0.1).
+- The frags' skeleton: 11.92 → 12.50 mmol in 10 days whatever the share (0.058 a day, as before; the
+  frag now starts with 11.9, not 35.1).
+- **Author's call for the night's runs, to be confirmed by the owner:** 30 %, the highest share tried
+  that keeps the day's mean nitrite under the limit. The parameter `feed_share_per_day` is **not
+  changed** (still 0.02); the runs below use `--feed-share 0.3` and the 30 % run's water. The rule
+  scales with tissue, so the load per litre grows as the tank fills; whether 30 % holds in a fuller tank
+  is not shown by two frags.
