@@ -46,11 +46,12 @@
 // tissue with its pigments. A dead cell has no tissue and does not glow.
 // Without materials (the art not loaded) no coral is drawn; the front layer is.
 //
-// Motes (motes.js) are drawn after the rock layer's corals and before the front layer, each
-// sprite pixel lit by the light picture's bytes of the mote's cell (black in the dark). They
-// are stepped by the real time between draws (at most one second), carried by the flow
-// picture of Corals, and their number follows the frame's `pom_c` and `drift_c` readings;
-// `moving` is true while there are any. Corals.reset drops them.
+// Motes (motes.js) are drawn after the rock layer's corals and before the front layer, each in
+// the mean colour of its sprite's pixels lit by the light picture's bytes of the mote's cell
+// (black in the dark). They are stepped by the real time between draws (at most one second),
+// carried by the tank's current through its depth, and their number follows the frame's
+// `pom_c` and `drift_c` readings; `moving` is true while there are any. Corals.reset drops
+// them.
 //
 // The front layer's solid cells (4 x 4 art pixels, kinds from the second half of the kinds
 // picture) are sand or rock reflectance with the scene's grain (and the rock's texture),
@@ -253,13 +254,12 @@ export class CoralScene {
     this.moteMs = nowMs;
     const readings = tank.frame && tank.frame.readings;
     motes.setReadings(readings ? readings.pom_c : null, readings ? readings.drift_c : null);
-    const scene = this.scene;
-    const full = this.hello.flow_full_m_s > 0 ? this.hello.flow_full_m_s : 1;
-    motes.step(dt, corals.flow, scene.kinds, scene.cellsWide, scene.cellsHigh, scene.cellPx, full);
+    motes.setWater(tank);
+    motes.step(dt);
   }
 
-  // The motes, each pixel of their sprite lit by the light picture's bytes of the mote's cell
-  // (black in the dark), over what is drawn so far.
+  // The motes, each in the mean colour of its sprite lit by the light picture's bytes of the
+  // mote's cell (black in the dark), over what is drawn so far.
   drawMotes(tank) {
     const mats = this.materials;
     if (!mats || !tank.light || this.motes.count === 0) return;
@@ -267,36 +267,26 @@ export class CoralScene {
       this.moteLight = tank.light;
       this.moteColours.clear();
     }
-    const scene = this.scene;
-    const names = SPRITES.motes;
-    for (const [kind, list] of [["snow", this.motes.snow], ["cell", this.motes.cell]]) {
-      for (const m of list) {
-        const mat = mats[names[kind][m.sprite]];
-        if (!mat) continue;
-        const x0 = Math.floor(m.x);
-        const y0 = Math.floor(m.y);
-        const cell = Math.floor(y0 / scene.cellPx) * scene.cellsWide + Math.floor(x0 / scene.cellPx);
-        const key = cell * 8 + (kind === "cell" ? 4 : 0) + m.sprite;
-        let rgb = this.moteColours.get(key);
-        if (!rgb) {
-          rgb = this.moteRgb(mat, tank.light, cell);
-          this.moteColours.set(key, rgb);
+    this.motes.draw(this.pixels, this.scene, (m, kind) => {
+      const mat = mats[SPRITES.motes[kind][m.sprite]];
+      if (!mat) return null;
+      const cell = Math.floor(m.y) * this.hello.width + Math.floor(m.x);
+      const key = cell * 8 + (kind === "cell" ? 4 : 0) + m.sprite;
+      let rgb = this.moteColours.get(key);
+      if (!rgb) {
+        const lit = this.moteRgb(mat, tank.light, cell);
+        const sum = [0, 0, 0];
+        let n = 0;
+        for (let i = 0; i < mat.width * mat.height; i++) {
+          if (mat.alpha[i] < 128) continue;
+          for (let k = 0; k < 3; k++) sum[k] += lit[3 * i + k];
+          n++;
         }
-        for (let j = 0; j < mat.height; j++) {
-          const y = y0 + j;
-          if (y >= this.height) break;
-          for (let i = 0; i < mat.width; i++) {
-            const x = x0 + i;
-            if (x >= this.width || mat.alpha[j * mat.width + i] < 128) continue;
-            const at = (y * this.width + x) * 4;
-            const k = 3 * (j * mat.width + i);
-            this.pixels[at] = rgb[k];
-            this.pixels[at + 1] = rgb[k + 1];
-            this.pixels[at + 2] = rgb[k + 2];
-          }
-        }
+        rgb = n > 0 ? sum.map((v) => Math.round(v / n)) : null;
+        this.moteColours.set(key, rgb);
       }
-    }
+      return rgb;
+    });
   }
 
   // The screen bytes of each pixel of a mote sprite `mat` under the light of `cell`.

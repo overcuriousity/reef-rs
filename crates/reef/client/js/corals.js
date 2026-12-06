@@ -8,8 +8,6 @@ import { ease } from "./motion.js";
 const FLAG_PATCH = 1;
 const BYTES_PER_PATCH = 20;
 const LIGHT_AT = 4;
-// The rock layer's slabs of the current, [first, end) (the wire's slabs 3 to 5).
-const ROCK_SLABS = [3, 6];
 // What the drawing of stalks until Task 16 is given as a stalk's polyps, the server's rule
 // (`soft::polyps`): 2, and one more for every two steps, at most pulsing_xenia's `polyps_max`.
 const POLYPS_MAX = 12;
@@ -134,27 +132,6 @@ export function parseCurrent(bytes, hello) {
   return { slabs, w, h, v: new Int8Array(bytes.buffer, bytes.byteOffset, bytes.length) };
 }
 
-// The current of the rock layer as the motes take it until Task 17 moves them through the
-// slabs: per cell, row-major, `vx, vy` as signed bytes, the mean over the rock layer's slabs
-// (which are equally thick), rounded.
-export function rockBandFlow(current) {
-  const { w, h, v } = current;
-  const [first, end] = ROCK_SLABS;
-  const n = end - first;
-  const out = new Int8Array(2 * w * h);
-  for (let c = 0; c < w * h; c++) {
-    let vx = 0;
-    let vy = 0;
-    for (let s = first; s < end; s++) {
-      vx += v[3 * (s * w * h + c)];
-      vy += v[3 * (s * w * h + c) + 1];
-    }
-    out[2 * c] = Math.round(vx / n);
-    out[2 * c + 1] = Math.round(vy / n);
-  }
-  return out;
-}
-
 // The coral cell under art pixel (artX, artY) of the tank (a fine cell is 2 x 2 art pixels):
 // `{ layer, x, y, colony }` (fine cell, `colony` the index into the frame's colony rows), the
 // front layer's before the rock layer's, as the front one is drawn over it; null where no
@@ -201,7 +178,6 @@ export class Corals {
     this.epoch = (this.epoch || 0) + 1;
     this.shapes = null;
     this.state = null;
-    this.flow = null;
     this.colonyIds = [];
     // whether the last colony rows hold a living colony (see `moving`)
     this._alive = false;
@@ -297,11 +273,6 @@ export class Corals {
     this._out.light = state.light;
   }
 
-  // The rock layer's flow (from rockBandFlow, or null): held as given, not eased.
-  setFlow(flow) {
-    this.flow = flow;
-  }
-
   // The frame's colony rows. A colony's current is eased from what it was (by id) to the
   // row's `flow` along and down ([0, 0] when a row has none; its part toward the back is not
   // kept here); one not seen before starts at its row's value.
@@ -387,7 +358,7 @@ export class CoralFeed {
   constructor(corals) {
     this.corals = corals;
     // the pictures last given to the corals
-    this.fed = { shapes: null, state: null, flow: null };
+    this.fed = { shapes: null, state: null };
   }
 
   // After each message: the Tank's pictures not given yet.
@@ -397,7 +368,7 @@ export class CoralFeed {
     if (tank.shapes !== fed.shapes) {
       if (tank.shapes === null) {
         c.reset();
-        this.fed = { shapes: null, state: null, flow: null };
+        this.fed = { shapes: null, state: null };
         if (tank.frame) c.setColonies(tank.frame.colonies, nowMs);
       } else if (tank.shapes.nPatches === 0 || tank.coralState !== null) {
         fed.shapes = tank.shapes;
@@ -410,10 +381,6 @@ export class CoralFeed {
       this.fed.state = tank.coralState;
       if (tank.coralState) c.setState(tank.coralState, nowMs);
     }
-    if (tank.flow !== this.fed.flow) {
-      this.fed.flow = tank.flow;
-      c.setFlow(tank.flow);
-    }
   }
 
   // After a frame. On a rollback the eased values and beats go (Corals: reset), the pictures
@@ -424,7 +391,7 @@ export class CoralFeed {
   frame(tank, nowMs) {
     if (tank.wentBack) {
       this.corals.reset();
-      this.fed = { shapes: null, state: null, flow: null };
+      this.fed = { shapes: null, state: null };
       this.pictures(tank, nowMs);
     } else if (tank.shapes === this.fed.shapes && tank.coralState === this.fed.state) {
       this.corals.settle();

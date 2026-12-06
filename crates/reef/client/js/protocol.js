@@ -1,7 +1,7 @@
 // Reading the stream (pure: no DOM, no network). The wire format is described in the module
 // docs of crates/reef/src/serve/wire.rs; this page reads protocol 6 only.
 
-import { parseShapes, parseState, parseCurrent, rockBandFlow } from "./corals.js";
+import { parseShapes, parseState, parseCurrent } from "./corals.js";
 
 export const PROTOCOL = 6;
 
@@ -52,13 +52,11 @@ export class Tank {
     this.lightSent = null;
     this.lightGain = 1;
     // the coral pictures and the current, parsed (see corals.js): the shapes, the state that
-    // fits them (null until one comes; a tank without patches needs none), the current
-    // (parseCurrent) and the rock layer's flow worked out from it (rockBandFlow; for the
-    // motes until they move through the slabs)
+    // fits them (null until one comes; a tank without patches needs none) and the current
+    // (parseCurrent)
     this.shapes = null;
     this.coralState = null;
     this.current = null;
-    this.flow = null;
     // true for the first frame after one of a larger step (a rollback)
     this.wentBack = false;
     // per cell of the rock layer, row-major: the cell's slot in the films picture, -1 for
@@ -93,7 +91,6 @@ export class Tank {
         this.shapes = null;
         this.coralState = null;
         this.current = null;
-        this.flow = null;
         return "none";
       }
       // checked before anything is kept, so that a malformed hello changes nothing
@@ -116,7 +113,6 @@ export class Tank {
         this.shapes = null;
         this.coralState = null;
         this.current = null;
-        this.flow = null;
         this.wentBack = false;
       }
       return "hello";
@@ -197,7 +193,6 @@ export class Tank {
       const current = parseCurrent(bytes, this.hello);
       if (current === null) return false;
       this.current = current;
-      this.flow = rockBandFlow(current);
       return true;
     }
     return false;
