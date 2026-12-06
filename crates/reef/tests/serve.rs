@@ -122,12 +122,12 @@ async fn the_page_is_served() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn hello_says_protocol_4() {
+async fn hello_says_protocol_5() {
     let server = start(TestOptions::default()).await;
     let mut ws = connect(&server).await;
     let hello = next_text(&mut ws).await;
     assert_eq!(hello["t"], "hello");
-    assert_eq!(hello["protocol"], 4);
+    assert_eq!(hello["protocol"], 5);
     server.shutdown().await;
 }
 
@@ -137,7 +137,7 @@ async fn a_viewer_gets_hello_then_full_state() {
     let mut ws = connect(&server).await;
     let hello = next_text(&mut ws).await;
     assert_eq!(hello["t"], "hello");
-    assert_eq!(hello["protocol"], 4);
+    assert_eq!(hello["protocol"], 5);
     assert_eq!(hello["max_viewers"], 7);
     let frame = next_text(&mut ws).await;
     assert_eq!(frame["t"], "frame");

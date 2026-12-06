@@ -48,7 +48,7 @@ async function until(done) {
   assert.ok(done(), "timed out");
 }
 
-const hello = (protocol = 4) =>
+const hello = (protocol = 5) =>
   JSON.stringify({
     t: "hello",
     protocol,

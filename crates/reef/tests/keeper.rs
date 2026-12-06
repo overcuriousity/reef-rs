@@ -227,8 +227,10 @@ async fn an_abandoned_run_in_leaves_no_tank_and_can_be_restored_into_its_run_in(
     let s = server(None, rule(1_000_000)).await;
     assert_eq!(post(s.addr, "/api/run-in/abandon", json!({})).await.status, 409, "nothing to abandon yet");
     assert_eq!(post(s.addr, "/api/tank/new", NEW_TANK(4)).await.status, 200);
-    let running = state_where(s.addr, "a run-in", |st| st["mode"]["RunIn"]["failed"] == false).await;
-    assert!(running["mode"]["RunIn"]["day"].as_u64().unwrap() >= 1);
+    // until it has a whole day behind it: a stopped run-in keeps whole days only
+    let in_run_in = |st: &Value| st["mode"]["RunIn"]["failed"] == false && st["step"].as_u64() >= Some(12);
+    let running = state_where(s.addr, "a run-in past its first day", in_run_in).await;
+    assert!(running["mode"]["RunIn"]["day"].as_u64().unwrap() >= 2);
     // no file leaves during a run-in, no command is taken, and it cannot go live by request
     assert_eq!(get(s.addr, "/api/export", true).await.status, 409);
     assert_eq!(post(s.addr, "/api/command", json!({ "Feed": { "grams": 0.1 } })).await.status, 409);
