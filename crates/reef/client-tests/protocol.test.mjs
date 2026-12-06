@@ -9,7 +9,7 @@ import { Pan } from "../client/js/fit.js";
 function hello(over = {}) {
   return JSON.stringify({
     t: "hello",
-    protocol: 4,
+    protocol: 5,
     cell_mm: 6,
     cfg: { length_cells: 2, depth_m: 0.3, seed: 7 },
     width: 2,

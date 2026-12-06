@@ -124,7 +124,17 @@ pub fn evaluation_line(world: &World) -> String {
     }
 }
 
-/// Puts back the key holder's settings taken by `fast_forward_rules`.
+/// Sets the equipment for a run-in: nothing is fed, and a tenth of the water is changed every
+/// week. The dosers of alkalinity and calcium stay as a new tank has them (the run-in doses
+/// no ammonia; there is no such doser). Returns what to put back.
+pub fn run_in_rules(world: &mut World) -> Saved {
+    let saved = Saved { changer: world.equip.changer.clone(), feeder: world.equip.feeder.clone() };
+    world.equip.changer = WaterChanger { every_days: 7.0, fraction: 0.1 };
+    world.equip.feeder.times_s = Vec::new();
+    saved
+}
+
+/// Puts back the key holder's settings taken by `fast_forward_rules` or `run_in_rules`.
 pub fn restore(world: &mut World, saved: Saved) {
     world.equip.changer = saved.changer;
     world.equip.feeder = saved.feeder;
@@ -136,6 +146,20 @@ mod tests {
     use reef_core::Event;
     use reef_core::config::STEPS_PER_DAY;
     use reef_core::coral::DayTotals;
+
+    #[test]
+    fn a_run_in_feeds_nothing_and_changes_water_weekly() {
+        let mut w = world();
+        w.equip.feeder = Feeder { times_s: vec![3600], grams: 0.5 };
+        w.equip.changer = WaterChanger { every_days: 3.0, fraction: 0.25 };
+        let before = (w.equip.changer.clone(), w.equip.feeder.clone(), w.equip.doser.clone());
+        let saved = run_in_rules(&mut w);
+        assert!(w.equip.feeder.times_s.is_empty());
+        assert_eq!(w.equip.changer, WaterChanger { every_days: 7.0, fraction: 0.1 });
+        assert_eq!(w.equip.doser, before.2, "the dosers stay");
+        restore(&mut w, saved);
+        assert_eq!((w.equip.changer.clone(), w.equip.feeder.clone()), (before.0, before.1));
+    }
 
     fn world() -> World {
         crate::test_world::small(3, 0)

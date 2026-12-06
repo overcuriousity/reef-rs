@@ -1,10 +1,16 @@
 //! Frames as messages on the wire, the protocol version, and the HTTP API.
 //!
-//! Protocol 4. Fields and routes may be added under the same protocol number; the number
+//! Protocol 5. Fields and routes may be added under the same protocol number; the number
 //! rises when a field changes meaning or goes away; clients ignore fields they do not know.
 //! (Messages too may be added, and are ignored the same way.)
 //!
-//! What changed from protocol 3 (the ground can change: dead coral skeleton becomes rock, and a
+//! What changed from protocol 4 (a server can be without a tank, and a new tank runs in):
+//! - `mode` has a third form, `{"RunIn":{...}}`, during a new tank's run-in and after one that
+//!   failed. A client that takes every mode but `"Live"` for a fast forward would show it wrongly.
+//! - A server without a tank sends `{"protocol":5,"mode":"NoTank"}` as its hello and as
+//!   `api/state`, and nothing more; its tank questions answer 404 `no aquarium`.
+//!
+//! Protocol 4 against protocol 3 (the ground can change: dead coral skeleton becomes rock, and a
 //! rollback can undo that, so the cell kinds are no longer told once):
 //! - Hello's `kinds` is gone. The cell kinds are a picture of their own (tag 6), sent to a new
 //!   viewer and whenever they change, before the films that are numbered by them; it holds the
@@ -138,7 +144,12 @@
 //! - `utc_offset_minutes`: the tank's local time at this step, minutes east of UTC; the
 //!   lamp's schedule and the feeder's times are seconds of this local day.
 //! - `mode`: `"Live"` or `{"FastForward":{"done":4320,"total":17280}}`: STEPS done of steps
-//!   asked (`total` = days asked × 8640).
+//!   asked (`total` = days asked × 8640); or `{"RunIn":{"day","min_days","max_days","tan",
+//!   "no2","clear_days","need_clear_days","failed"}}`: the run-in's day (1 is the first), the
+//!   earliest and the last day it can end on, the last ended day's means of ammonia and nitrite
+//!   in mol/m³ (`null` before the first day has ended), the days in a row both were below
+//!   their limits and how many are needed, and whether it ended without success (the tank
+//!   then stands still).
 //! - `behind_s`: whole seconds the tank is behind real time while it catches up after an
 //!   outage, a fast forward or a start, in mode `Live`; 0 when on pace (less than one step
 //!   behind) and during a fast forward. A client shows "catching up" while it is above 0.
@@ -377,7 +388,7 @@ use super::corals::ColonyRow;
 use super::frame::{Frame, Hello, Mode, Readings, StrainRow};
 use super::pictures::WIRE_ORDER;
 
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 5;
 
 /// One frame, ready to send to every viewer.
 pub struct Encoded {
@@ -599,10 +610,32 @@ mod tests {
     }
 
     #[test]
-    fn protocol_is_4() {
-        assert_eq!(PROTOCOL, 4);
+    fn protocol_is_5() {
+        assert_eq!(PROTOCOL, 5);
         let v: Value = serde_json::from_str(&encode_hello(&hello(&world(), 20))).unwrap();
-        assert_eq!(v["protocol"], 4);
+        assert_eq!(v["protocol"], 5);
+    }
+
+    #[test]
+    fn the_run_in_mode_is_encoded() {
+        let w = world();
+        let mode = Mode::RunIn {
+            day: 3,
+            min_days: 14,
+            max_days: 56,
+            tan: f64::NAN,
+            no2: 0.0004,
+            clear_days: 2,
+            need_clear_days: 5,
+            failed: false,
+        };
+        let v: Value = serde_json::from_str(&encode(&Frame::of(&w, None, mode, Vec::new())).text).unwrap();
+        let m = &v["mode"]["RunIn"];
+        assert_eq!((m["day"].as_u64(), m["min_days"].as_u64(), m["max_days"].as_u64()), (Some(3), Some(14), Some(56)));
+        assert!(m["tan"].is_null(), "no number yet: {m}");
+        assert_eq!(m["no2"], 0.0004);
+        assert_eq!((m["clear_days"].as_u64(), m["need_clear_days"].as_u64()), (Some(2), Some(5)));
+        assert_eq!(m["failed"], false);
     }
 
     #[test]

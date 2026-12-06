@@ -16,10 +16,14 @@ use reef_core::{Command, Event, LogWriter, World};
 use serde_json::{Value, json};
 use tokio::sync::{oneshot, watch};
 
+use reef_core::fields::Field;
+
 use super::frame::{Frame, Mode};
 use super::inspect::{self, InspectError, Known, Question};
+use super::lifecycle::{RunInState, read_server_json, write_server_json};
 use super::maintenance::{self, Saved};
 use super::pictures::{TAG_KINDS, TAG_SHAPES};
+use super::runin::{DayMean, Rule, Verdict, day_ended};
 use super::store::Store;
 
 /// Requests waiting for the thread; more are answered `Busy` at once.
@@ -102,6 +106,10 @@ pub enum Request {
         day: u64,
     },
     Inspect(Question),
+    /// Write the live file now.
+    Save,
+    /// After a failed run-in: go live with the tank as it is.
+    GoLive,
     Shutdown,
 }
 
@@ -145,6 +153,8 @@ pub struct SimOptions {
     pub picture_gap: Duration,
     /// For tests only: the thread panics when the tank is about to step from this step.
     pub panic_at_step: Option<u64>,
+    /// When a run-in ends (`runin::Rule::STANDARD`; tests use short days).
+    pub run_in_rule: Rule,
 }
 
 /// The web side's end: requests in, frames out.
@@ -300,7 +310,12 @@ fn spawn_on(
 ) -> SimHandle {
     // a loaded world has no direction of the current yet
     world.fill_current();
-    let first = Arc::new(Frame::of(&world, None, Mode::Live, Vec::new()));
+    // a tank in its run-in never shows as live, not even in its first frame
+    let first_mode = match read_server_json(store.dir()).run_in {
+        Some(state) => run_in_mode(&opts.run_in_rule, &state, world.step, (f64::NAN, f64::NAN)),
+        None => Mode::Live,
+    };
+    let first = Arc::new(Frame::of(&world, None, first_mode, Vec::new()));
     let (frames_tx, frames) = watch::channel(first.clone());
     let finished = Finished::default();
     let stop = Arc::new(AtomicBool::new(false));
@@ -340,6 +355,33 @@ fn spawn_on(
 enum Flow {
     Go,
     Stop,
+}
+
+/// How a run-in's loop ended.
+enum RunInEnd {
+    RunIn,
+    Failed(RunInState),
+    Stop,
+}
+
+/// The day a run-in is in at `step` (1 is the first), at most the rule's last.
+fn run_in_day(rule: &Rule, state: &RunInState, step: u64) -> u32 {
+    let day = step.saturating_sub(state.started_step) / rule.steps_per_day.max(1) + 1;
+    day.min(rule.max_days as u64) as u32
+}
+
+/// The mode frames carry during a run-in; `means` are the last ended day's.
+fn run_in_mode(rule: &Rule, state: &RunInState, step: u64, means: (f64, f64)) -> Mode {
+    Mode::RunIn {
+        day: run_in_day(rule, state, step),
+        min_days: rule.min_days,
+        max_days: rule.max_days,
+        tan: means.0,
+        no2: means.1,
+        clear_days: state.clear_days,
+        need_clear_days: rule.need_clear_days,
+        failed: state.failed,
+    }
 }
 
 struct Sim<C: WallClock> {
@@ -447,6 +489,18 @@ impl<C: WallClock> Sim<C> {
     fn run(mut self) {
         // Steps after the last save are run again, and logged again: mark where that starts.
         self.note(&format!("resumed at step {}", self.world.step));
+        // A new tank runs in first; one whose run-in failed stands still until told otherwise.
+        if let Some(state) = read_server_json(self.store.dir()).run_in {
+            let ended = if state.failed { RunInEnd::Failed(state) } else { self.run_in(state) };
+            let flow = match ended {
+                RunInEnd::RunIn => Flow::Go,
+                RunInEnd::Failed(state) => self.failed_run_in(state),
+                RunInEnd::Stop => Flow::Stop,
+            };
+            if let Flow::Stop = flow {
+                return;
+            }
+        }
         // The clock is moved first and saved at once, with the adoption if that is still to
         // come: a start that is cut short and repeated decides the same way.
         self.anchor();
@@ -582,12 +636,178 @@ impl<C: WallClock> Sim<C> {
     }
 
     fn write_adoption(&self) -> Result<(), String> {
-        let path = self.adoption_path();
-        let tmp = path.with_extension("json.tmp");
-        let text = json!({ "adopted": true }).to_string();
-        std::fs::write(&tmp, text)
-            .and_then(|()| std::fs::rename(&tmp, &path))
-            .map_err(|e| format!("cannot write {}: {e}", path.display()))
+        let mut record = read_server_json(self.store.dir());
+        record.adopted = true;
+        write_server_json(self.store.dir(), &record)
+    }
+
+    /// Writes the run-in's state (`None`: it is over) into `server.json`.
+    fn write_run_in(&mut self, state: Option<RunInState>) {
+        let mut record = read_server_json(self.store.dir());
+        record.run_in = state;
+        if let Err(e) = write_server_json(self.store.dir(), &record) {
+            self.storage_error = Some(e);
+        }
+    }
+
+    /// The open water's ammonia and nitrite now, mol/m³.
+    fn tan_no2(&self) -> (f64, f64) {
+        let conc = self.world.held_water().conc;
+        (conc[Field::Tan as usize], conc[Field::No2 as usize])
+    }
+
+    /// Runs the tank's run-in from `state` as fast as possible: nothing fed, a tenth of the
+    /// water changed weekly (`maintenance::run_in_rules`), until the rule says it is run in or
+    /// has failed (`runin::day_ended`, at the end of each of its days). As in a fast forward,
+    /// every file written meanwhile holds the equipment as it was and a clock moved back by the
+    /// time run so far, only whole days are kept when it is stopped, and other requests than
+    /// questions are refused. `server.json` holds the state after every day, so a restart goes
+    /// on from the last whole day.
+    fn run_in(&mut self, mut state: RunInState) -> RunInEnd {
+        let rule = self.opts.run_in_rule;
+        let per_day = rule.steps_per_day.max(1);
+        self.save_now();
+        let mut whole = self.world.clone();
+        let saved = maintenance::run_in_rules(&mut self.world);
+        let from_step = self.world.step;
+        self.note(&format!("run-in under way at its day {}", run_in_day(&rule, &state, from_step)));
+        let mut means = (f64::NAN, f64::NAN);
+        let mut mean = DayMean::new();
+        let mut done = 0u64;
+        let mut whole_done = 0u64;
+        let mut verdict = Verdict::GoOn;
+        self.publish(run_in_mode(&rule, &state, self.world.step, means), false);
+        // Set when the thread is to stop: the asker to answer, if any.
+        let mut stop: Option<Option<oneshot::Sender<Reply>>> = None;
+        while verdict == Verdict::GoOn {
+            stop = self.requests_while_busy("the run-in is under way");
+            if stop.is_some() {
+                break;
+            }
+            maintenance::before_step(&mut self.world);
+            self.step_once();
+            done += 1;
+            let (tan, no2) = self.tan_no2();
+            mean.add(tan, no2);
+            let run = self.world.step - state.started_step;
+            if run % per_day == 0 {
+                means = mean.take();
+                verdict = day_ended(&rule, &mut state, (run / per_day) as u32, means.0, means.1);
+                whole_done = done;
+                whole = self.checkpoint_back(&saved, done as i64 * STEP_S);
+                // the state after the files: a kill between the two repeats the day's verdict
+                // from the same tank
+                self.write_run_in(Some(state.clone()));
+            }
+            if self.last_sent.elapsed() >= FRAME_GAP {
+                self.publish(run_in_mode(&rule, &state, self.world.step, means), false);
+            }
+        }
+        if stop.is_none() {
+            maintenance::restore(&mut self.world, saved);
+            self.world.fill_current();
+            self.world.shift_clock(-(done as i64) * STEP_S);
+            let day = run_in_day(&rule, &state, self.world.step.saturating_sub(1));
+            if verdict == Verdict::RunIn {
+                self.note(&format!("run in on day {day}"));
+                self.write_run_in(None);
+            } else {
+                self.note(&format!("the run-in did not finish by day {day}"));
+                self.write_run_in(Some(state.clone()));
+            }
+        } else {
+            // Only whole days are kept, as in a fast forward.
+            if done > whole_done {
+                whole.drain_events();
+                self.note(&format!(
+                    "run-in stopped; the log's rows of steps {} to {} are void",
+                    from_step + whole_done,
+                    from_step + done - 1
+                ));
+            }
+            self.world = whole;
+            self.world.fill_current();
+        }
+        self.copy_day = self.world.step / STEPS_PER_DAY;
+        self.copy_pending = true;
+        let failure = self.save_now();
+        match stop {
+            None if verdict == Verdict::RunIn => RunInEnd::RunIn,
+            None => RunInEnd::Failed(state),
+            Some(reply) => {
+                self.exit.record_exit(failure.clone());
+                if let Some(reply) = reply {
+                    let _ = reply.send(match failure {
+                        None => Ok(json!({ "step": self.world.step })),
+                        Some(e) => Err(ReplyError::Failed(e)),
+                    });
+                }
+                RunInEnd::Stop
+            }
+        }
+    }
+
+    /// After a failed run-in the tank stands still: frames say so, questions are answered, and
+    /// `GoLive` lets it go live as it is. Everything else is refused.
+    fn failed_run_in(&mut self, state: RunInState) -> Flow {
+        let rule = self.opts.run_in_rule;
+        let mode = run_in_mode(&rule, &state, self.world.step.saturating_sub(1), self.tan_no2());
+        self.note("the run-in did not finish; the tank stands still");
+        self.publish(mode, true);
+        loop {
+            if self.stop.load(Ordering::SeqCst) {
+                return self.closed();
+            }
+            match self.requests.recv_timeout(FRAME_GAP) {
+                Ok((Request::Inspect(q), reply)) => {
+                    let _ = reply.send(self.inspect(&q, true));
+                }
+                Ok((Request::Save, reply)) => {
+                    let _ = reply.send(match self.save_now() {
+                        None => Ok(json!({ "step": self.world.step })),
+                        Some(e) => Err(ReplyError::Failed(e)),
+                    });
+                }
+                Ok((Request::GoLive, reply)) => {
+                    self.write_run_in(None);
+                    self.note("live after a run-in that did not finish, as the key holder asked");
+                    let _ = reply.send(Ok(json!({ "step": self.world.step })));
+                    return Flow::Go;
+                }
+                Ok((Request::Shutdown, reply)) => {
+                    let _ = reply.send(self.shutdown());
+                    return Flow::Stop;
+                }
+                Ok((_, reply)) => {
+                    let _ = reply.send(Err(ReplyError::Conflict("the run-in did not finish".into())));
+                }
+                Err(RecvTimeoutError::Timeout) => self.publish(mode, false),
+                Err(RecvTimeoutError::Disconnected) => return self.closed(),
+            }
+        }
+    }
+
+    /// While a fast forward or a run-in runs: answers the questions waiting, at most a queue's
+    /// worth, and refuses everything else with `busy`. `Some` when the thread is to stop, with
+    /// the asker to answer, if any.
+    fn requests_while_busy(&mut self, busy: &str) -> Option<Option<oneshot::Sender<Reply>>> {
+        if self.stop.load(Ordering::SeqCst) {
+            return Some(None);
+        }
+        for _ in 0..QUEUE {
+            match self.requests.try_recv() {
+                Ok((Request::Inspect(q), reply)) => {
+                    let _ = reply.send(self.inspect(&q, true));
+                }
+                Ok((Request::Shutdown, reply)) => return Some(Some(reply)),
+                Ok((_, reply)) => {
+                    let _ = reply.send(Err(ReplyError::Conflict(busy.into())));
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => return Some(None),
+            }
+        }
+        None
     }
 
     /// Ties tank time to the clock after a start, a rollback, a fast forward or a jump of the
@@ -821,6 +1041,11 @@ impl<C: WallClock> Sim<C> {
             }
             Request::Rollback { day } => self.rollback(day),
             Request::Inspect(q) => self.inspect(&q, false),
+            Request::Save => match self.save_now() {
+                None => Ok(json!({ "step": self.world.step })),
+                Some(e) => Err(ReplyError::Failed(e)),
+            },
+            Request::GoLive => Err(ReplyError::Conflict("no run-in has failed: the tank is live".into())),
             Request::Shutdown => {
                 let _ = reply.send(self.shutdown());
                 return Flow::Stop;
@@ -958,30 +1183,8 @@ impl<C: WallClock> Sim<C> {
         // Set when the thread is to stop: the asker to answer, if any.
         let mut stop: Option<Option<oneshot::Sender<Reply>>> = None;
         while done < total {
-            if self.stop.load(Ordering::SeqCst) {
-                stop = Some(None);
-                break;
-            }
             // At most a queue's worth of requests before each step, as live.
-            for _ in 0..QUEUE {
-                match self.requests.try_recv() {
-                    Ok((Request::Inspect(q), reply)) => {
-                        let _ = reply.send(self.inspect(&q, true));
-                    }
-                    Ok((Request::Shutdown, reply)) => {
-                        stop = Some(Some(reply));
-                        break;
-                    }
-                    Ok((_, reply)) => {
-                        let _ = reply.send(Err(ReplyError::Conflict("fast forward in progress".into())));
-                    }
-                    Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => {
-                        stop = Some(None);
-                        break;
-                    }
-                }
-            }
+            stop = self.requests_while_busy("fast forward in progress");
             if stop.is_some() {
                 break;
             }
@@ -1046,9 +1249,14 @@ impl<C: WallClock> Sim<C> {
     /// holder's settings and the clock as they will be when it ends after that many days.
     /// Returns that tank.
     fn checkpoint(&mut self, saved: &Saved, days: u64) -> World {
+        self.checkpoint_back(saved, days as i64 * DAY_S)
+    }
+
+    /// As `checkpoint`, with the clock moved back by `back_s` seconds.
+    fn checkpoint_back(&mut self, saved: &Saved, back_s: i64) -> World {
         let mut world = self.world.clone();
         maintenance::restore(&mut world, saved.clone());
-        world.shift_clock(-(days as i64) * DAY_S);
+        world.shift_clock(-back_s);
         let live = self.store.save_live(&world).err();
         // a copy waiting from before is of an earlier day; this one takes its place
         let copy = self.store.save_copy(&world).map(|_| ());
@@ -1080,7 +1288,14 @@ mod tests {
     }
 
     fn opts() -> SimOptions {
-        SimOptions { threads: 2, catch_up_hours: 48, save_every_s: 600, picture_gap: PICTURE_GAP, panic_at_step: None }
+        SimOptions {
+            threads: 2,
+            catch_up_hours: 48,
+            save_every_s: 600,
+            picture_gap: PICTURE_GAP,
+            panic_at_step: None,
+            run_in_rule: Rule::STANDARD,
+        }
     }
 
     /// A data directory holding `world` as its live file, and the thread started on it.
@@ -1166,6 +1381,112 @@ mod tests {
 
     fn has_note(store: &Store, part: &str) -> bool {
         log_rows(store).iter().any(|r| r["kind"] == "note" && r["text"].as_str().is_some_and(|t| t.contains(part)))
+    }
+
+    /// A rule with days of 6 steps; `clear` says whether every day counts as clear.
+    fn short_rule(min_days: u32, max_days: u32, need_clear_days: u32, clear: bool) -> Rule {
+        let limit = if clear { f64::INFINITY } else { 0.0 };
+        Rule { steps_per_day: 6, min_days, max_days, need_clear_days, tan_limit: limit, no2_limit: limit }
+    }
+
+    /// A data directory holding `world` in its run-in, and the thread started on it.
+    fn start_run_in(dir: &Path, world: World, clock: &TestClock, rule: Rule) -> (Store, SimHandle) {
+        let store = Store::open(dir, 10).unwrap();
+        store.save_live(&world).unwrap();
+        let state = RunInState { started_step: world.step, clear_days: 0, failed: false };
+        write_server_json(dir, &super::super::lifecycle::ServerJson { adopted: false, run_in: Some(state) }).unwrap();
+        let handle = spawn(world, store.clone(), clock.clone(), SimOptions { run_in_rule: rule, ..opts() });
+        (store, handle)
+    }
+
+    fn feed() -> Request {
+        Request::Command(Command::Feed { grams: 0.1 })
+    }
+
+    #[test]
+    fn a_run_in_ends_live_on_the_first_clear_day_from_the_least() {
+        let dir = temp_dir("run-in-ends");
+        let clock = TestClock::new(0);
+        let (store, h) = start_run_in(&dir, small_world(), &clock, short_rule(2, 4, 1, true));
+        let live = wait_for(&h, 60, |f| f.mode == Mode::Live);
+        assert_eq!(live.step, 12, "two days of six steps, and on pace after them");
+        settled(&h);
+        let record = read_server_json(&dir);
+        assert_eq!(record.run_in, None);
+        assert!(record.adopted, "set for live running after the run-in");
+        assert!(has_note(&store, "run in on day 2"));
+        assert!(ask(&h, feed()).is_ok(), "live: commands are taken");
+        assert!(matches!(ask(&h, Request::GoLive), Err(ReplyError::Conflict(_))));
+        stop(h);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_run_in_that_never_clears_fails_and_stays_stopped() {
+        let dir = temp_dir("run-in-fails");
+        let clock = TestClock::new(0);
+        let (store, h) = start_run_in(&dir, small_world(), &clock, short_rule(2, 4, 1, false));
+        let failed = wait_for(&h, 60, |f| matches!(f.mode, Mode::RunIn { failed: true, .. }));
+        assert_eq!(failed.step, 24, "four days of six steps");
+        assert!(matches!(failed.mode, Mode::RunIn { day: 4, max_days: 4, clear_days: 0, .. }), "{:?}", failed.mode);
+        stays_at(&h, 24);
+        assert_eq!(read_server_json(&dir).run_in.map(|s| s.failed), Some(true));
+        match ask(&h, feed()) {
+            Err(ReplyError::Conflict(why)) => assert_eq!(why, "the run-in did not finish"),
+            other => panic!("{other:?}"),
+        }
+        assert!(ask(&h, Request::Save).is_ok());
+        assert!(ask(&h, Request::GoLive).is_ok());
+        wait_for(&h, 60, |f| f.mode == Mode::Live);
+        settled(&h);
+        assert_eq!(read_server_json(&dir).run_in, None);
+        assert!(has_note(&store, "did not finish by day 4"));
+        stop(h);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_failed_run_in_is_still_failed_after_a_restart() {
+        let dir = temp_dir("run-in-failed-restart");
+        let clock = TestClock::new(0);
+        let (store, h) = start_run_in(&dir, small_world(), &clock, short_rule(2, 4, 1, false));
+        wait_for(&h, 60, |f| matches!(f.mode, Mode::RunIn { failed: true, .. }));
+        stop(h);
+        let (world, _) = store.load_live().unwrap();
+        assert_eq!(world.step, 24);
+        let h = spawn(world, store, clock.clone(), SimOptions { run_in_rule: short_rule(2, 4, 1, true), ..opts() });
+        assert!(matches!(h.frames().borrow().mode, Mode::RunIn { failed: true, .. }), "from its first frame");
+        stays_at(&h, 24);
+        stop(h);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_run_in_taken_up_again_keeps_its_day_and_its_clear_days() {
+        let dir = temp_dir("run-in-resumes");
+        let clock = TestClock::new(0);
+        // every day is clear, but it may not end before a day far off
+        let (store, h) = start_run_in(&dir, small_world(), &clock, short_rule(1_000_000, 2_000_000, 1, true));
+        wait_for(&h, 60, |f| f.step >= 6);
+        match ask(&h, feed()) {
+            Err(ReplyError::Conflict(why)) => assert_eq!(why, "the run-in is under way"),
+            other => panic!("{other:?}"),
+        }
+        stop(h);
+        let (world, _) = store.load_live().unwrap();
+        let days = world.step / 6;
+        assert!(days >= 1 && world.step % 6 == 0, "only whole days are kept: step {}", world.step);
+        let state = read_server_json(&dir).run_in.expect("still in its run-in");
+        assert_eq!((state.started_step, state.clear_days as u64, state.failed), (0, days, false));
+        // taken up again under a rule that needs one clear day more than it has: one more day
+        let rule = short_rule(1, 2_000_000, days as u32 + 1, true);
+        let from = world.step;
+        let h = spawn(world, store.clone(), clock.clone(), SimOptions { run_in_rule: rule, ..opts() });
+        let live = wait_for(&h, 60, |f| f.mode == Mode::Live);
+        assert_eq!(live.step, from + 6, "one day more, not a new run-in");
+        assert!(has_note(&store, &format!("run in on day {}", days + 1)));
+        stop(h);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

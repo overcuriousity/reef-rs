@@ -246,6 +246,11 @@ impl Store {
         Ok(later.len())
     }
 
+    /// The data directory.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     pub fn log_dir(&self) -> PathBuf {
         self.dir.join("log")
     }

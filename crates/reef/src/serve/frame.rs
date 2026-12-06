@@ -24,7 +24,24 @@ const LIGHT_MOVED: u8 = 2;
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub enum Mode {
     Live,
-    FastForward { done: u32, total: u32 },
+    FastForward {
+        done: u32,
+        total: u32,
+    },
+    /// A new tank's run-in (`serve::runin`): the day it is in, the rule's days, the last ended
+    /// day's means of ammonia and nitrite in mol/m³ (not a number before the first day ends,
+    /// `null` on the wire), the clear days in a row so far and those needed, and whether it
+    /// ended without success (the tank then stands still).
+    RunIn {
+        day: u32,
+        min_days: u32,
+        max_days: u32,
+        tan: f64,
+        no2: f64,
+        clear_days: u32,
+        need_clear_days: u32,
+        failed: bool,
+    },
 }
 
 /// The state of the tank after one step, as viewers see it.

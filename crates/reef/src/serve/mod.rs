@@ -47,6 +47,8 @@ pub struct TestOptions {
     pub questions_per_s: usize,
     /// Name clients by `X-Forwarded-For`, as behind the reverse proxy.
     pub behind_proxy: bool,
+    /// When a run-in ends; tests use days of a few steps.
+    pub run_in_rule: runin::Rule,
 }
 
 impl Default for TestOptions {
@@ -61,6 +63,7 @@ impl Default for TestOptions {
             save_every_s: 600,
             questions_per_s: http::QUESTIONS_PER_S,
             behind_proxy: false,
+            run_in_rule: runin::Rule::STANDARD,
         }
     }
 }
@@ -351,6 +354,7 @@ async fn run_server(opts: ServeOptions, key: Option<auth::Key>, first_world: Opt
             picture_gap: sim::PICTURE_GAP,
             // for the tests of a simulation that dies: the program's own tests set it
             panic_at_step: std::env::var("REEF_TEST_PANIC_AT_STEP").ok().and_then(|v| v.parse().ok()),
+            run_in_rule: runin::Rule::STANDARD,
         },
         stream: StreamOptions::default(),
     };
@@ -473,6 +477,7 @@ pub async fn start_for_test(world: World, opts: TestOptions) -> TestServer {
             save_every_s: opts.save_every_s,
             picture_gap: sim::PICTURE_GAP,
             panic_at_step: None,
+            run_in_rule: opts.run_in_rule,
         },
         stream: StreamOptions { broadcast_capacity: opts.broadcast_capacity, send_timeout: opts.send_timeout },
     };
