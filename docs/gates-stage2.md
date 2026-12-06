@@ -505,7 +505,7 @@ fault. Fix: a new cell takes half the symbionts of the nearest cell that has som
 - The xenia stay at 15 cells from day 62 to day 90. Fixed carbon stands still from day 80 while the
   burning rises with the tissue: the margin narrows (1.27 → 1.23).
 - Water, day means, day 60 → 90: nitrite 0.45 → 0.48, nitrate 6.6 → 7.8, ammonia 0.11 → 0.15 µmol/L,
-  pH 8.01. Books closed to 12 figures in every piece.
+  pH 8.01. Books closed to 11 figures in every piece.
 - Run on the cloud session; the files were not kept. The commands above rebuild it from the repository.
 - Not shown by it: whether the stock beats naive over growth (one colony each), and anything about
   the body changes still to be decided from the literature.
