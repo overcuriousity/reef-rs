@@ -126,14 +126,15 @@ export function makeConverter(bandNm, bandFullUmol, adaptation = ADAPTATION, exp
   }
 
   // Steps 1 to 6 for one pixel: linear R, G, B and Y into `out[at]` to `out[at + 3]`. The one
-  // place the sum is made; toRgb and linear both call it.
-  function sum(spectrum, reflectance, out, at) {
+  // place the sum is made; toRgb and linear both call it. `emitted` (or null): light the
+  // surface gives back by fluorescence, light bytes per band, added to the reflected light.
+  function sum(spectrum, reflectance, out, at, emitted) {
     let r = 0;
     let g = 0;
     let bl = 0;
     let y = 0;
     for (let b = 0; b < N_BANDS; b++) {
-      const s = spectrum[b] * reflectance[b]; // step 2
+      const s = spectrum[b] * reflectance[b] + (emitted ? emitted[b] : 0); // step 2
       r += wr[b] * s;
       g += wg[b] * s;
       bl += wb[b] * s;
@@ -180,9 +181,11 @@ export function makeConverter(bandNm, bandFullUmol, adaptation = ADAPTATION, exp
       sum(spectrum, reflectance, out, at);
     },
     // Writes the linear sRGB values the screen shows (steps 1 to 8, each 0 to 1) at `out[at]`
-    // to `out[at + 2]`; `out` needs room for four values (`out[at + 3]` gets Y). For tests.
-    shown(spectrum, reflectance, out, at) {
-      sum(spectrum, reflectance, out, at);
+    // to `out[at + 2]`; `out` needs room for four values (`out[at + 3]` gets Y). `emitted`
+    // (optional): light bytes per band the surface gives back by fluorescence, added to the
+    // reflected light before step 3.
+    shown(spectrum, reflectance, out, at, emitted = null) {
+      sum(spectrum, reflectance, out, at, emitted);
       gamut(out, at);
     },
     // Writes the screen colour of a surface of `reflectance` lit by `spectrum` (light bytes,

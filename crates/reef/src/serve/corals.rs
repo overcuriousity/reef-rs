@@ -418,4 +418,54 @@ mod tests {
         assert_eq!(&s[4..20], &expected[..]);
         assert!(s.chunks(20).any(|p| p[4..].iter().any(|b| *b > 0)));
     }
+
+    #[test]
+    fn the_pages_pigment_bands_are_the_simulations() {
+        // client-tests/fluorescence.test.mjs (`pigment_bands_match_the_simulation`) holds the
+        // same numbers for its port of `pigment_bands` (fluorescence.js)
+        let poc =
+            reef_core::coral::species::built_in().into_iter().find(|s| s.name == "pocillopora_damicornis").unwrap();
+        let green = poc.forms.iter().find(|f| f.name == "green").unwrap();
+        let (absorb, emit) = reef_core::coral::pigment_bands(&green.pigments[0]);
+        let want_absorb = [
+            9.879369e-5,
+            0.0015406725,
+            0.012989176,
+            0.059390254,
+            0.14766261,
+            0.2,
+            0.14766261,
+            0.059390254,
+            0.012989176,
+            0.0015406725,
+            9.879369e-5,
+            3.413576e-6,
+            6.335551e-8,
+            6.298248e-10,
+            3.3453834e-12,
+            9.474586e-15,
+        ];
+        let want_emit = [
+            4.4390425e-9,
+            1.0101518e-6,
+            8.726506e-5,
+            0.0028888795,
+            0.03706627,
+            0.18656039,
+            0.37211257,
+            0.2956576,
+            0.09340896,
+            0.011640696,
+            0.0005656711,
+            1.05916e-5,
+            7.561986e-8,
+            2.0416589e-10,
+            2.0714946e-13,
+            7.861931e-17,
+        ];
+        for b in 0..N_BANDS {
+            assert!((absorb[b] as f64 - want_absorb[b]).abs() < 1e-6, "absorb, band {b}: {}", absorb[b]);
+            assert!((emit[b] as f64 - want_emit[b]).abs() < 1e-6, "emit, band {b}: {}", emit[b]);
+        }
+    }
 }

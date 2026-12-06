@@ -32,6 +32,18 @@
 //   rock layer by the light picture's value of its cell, in the front layer like the front
 //   bed (below). This is picture only.
 // A patch the page has no state for yet is not drawn.
+//
+// Fluorescence (fluorescence.js): the light a living patch's host pigments give back, worked
+// out from the same light and the patch's `host` byte (127 = the species' `host_c_m2`) as
+// the simulation works out what they absorb, is added to the reflected light before the
+// converter, on the pixels the form's glow masks cover (a mask pixel counts where its alpha
+// is above 0): the tissue tile's mask at the same tile pixel, the tip's mask at the same
+// sprite pixel, the polyp strips' masks at the same frame pixel. A form without masks (the
+// pink Pocillopora) glows over all its tissue, tips and polyps; a form without a pigment that
+// glows (xenia) shows none. Cells inside a branch, tips and crowns glow by the same light and
+// `host` they are lit with (a colony's mean, the nearest patch's, the top row's mean). The
+// absorption is not taken out of the reflected light: the sprite's colour already is the
+// tissue with its pigments. A dead cell has no tissue and does not glow.
 // Without materials (the art not loaded) no coral is drawn; the front layer is.
 //
 // Motes (motes.js) are drawn after the rock layer's corals and before the front layer, each
@@ -46,8 +58,8 @@
 // (the front layer's are not streamed). Picture only, as `rowLight` is.
 //
 // Cost: the lit colour of a cell's pixels changes only when its patch's state bytes (`sym`,
-// light) change, so it is worked out then and kept (`cellRgb`, `tipRgb`); a frame copies the
-// scene's pixels and writes the kept colours. The moving pieces are cut once into frames of
+// `host`, light) change, so it is worked out then and kept (`cellRgb`, `tipRgb`); a frame
+// copies the scene's pixels and writes the kept colours. The moving pieces are cut once into frames of
 // palette indices (each art has a few colours); per patch (and per crown) the lit colour of
 // each palette colour is kept the same way (`patchRgb`, `crownRgb`), and a frame picks the
 // frames and places their pixels. The front layer's pixels are worked out again
@@ -69,6 +81,7 @@ import {
 } from "./palette.js";
 import { grainFactor, rockFactor, linearToBytes } from "./scene.js";
 import { leanOf, phaseOf, flutter, polypFrame, beatFrame, rowShift } from "./motion.js";
+import { formPigments, emitted } from "./fluorescence.js";
 
 const NB = 16;
 // the longest real time a draw moves the motes by (a hidden tab comes back with a long gap)
@@ -168,6 +181,7 @@ export class CoralScene {
     // reused
     this.refl = new Float32Array(NB);
     this.spectrum = new Float32Array(NB);
+    this.glow = new Float64Array(NB);
     this.lin = new Float64Array(4);
     this.rgb = new Uint8Array(3);
     this.materials = materials;
@@ -525,7 +539,7 @@ export class CoralScene {
       dirty.fill(0);
       for (let p = 0; p < n; p++) {
         const has = state && at.has[p] ? 1 : 0;
-        let same = has === this.lastHas[p] && (!has || at.sym[p] === this.lastSym[p]);
+        let same = has === this.lastHas[p] && (!has || (at.sym[p] === this.lastSym[p] && at.host[p] === this.lastHost[p]));
         if (same && has) {
           for (let b = 0; b < NB; b++) {
             if (at.light[NB * p + b] !== this.lastLight[NB * p + b]) {
@@ -553,6 +567,7 @@ export class CoralScene {
         const has = state && at.has[p] ? 1 : 0;
         this.lastHas[p] = has;
         this.lastSym[p] = has ? at.sym[p] : 0;
+        this.lastHost[p] = has ? at.host[p] : 0;
         for (let b = 0; b < NB; b++) this.lastLight[NB * p + b] = has ? at.light[NB * p + b] : 0;
       }
       this.seenState = state;
@@ -636,11 +651,12 @@ export class CoralScene {
       skelAt = ((y % TILE) * TILE + (x % TILE)) * NB;
     }
     this.patchShown[p] = 1;
-    this.colourPalette(pal, skel, skelAt, art.swatch, this.at.sym[p], light, this.patchRgb, this.patchPal[p]);
+    const glow = this.glowOf(art, light, this.at.host[p]);
+    this.colourPalette(pal, skel, skelAt, art.swatch, this.at.sym[p], light, this.patchRgb, this.patchPal[p], glow);
   }
 
-  // Works out the lit palette of stalk `st`'s crown: under the mean light and `sym` of its
-  // top row's patches that have a state.
+  // Works out the lit palette of stalk `st`'s crown: under the mean light, `sym` and `host` of
+  // its top row's patches that have a state.
   colourCrown(st) {
     st.crownOk = 1;
     st.crownShown = 0;
@@ -648,26 +664,38 @@ export class CoralScene {
     const light = this.spectrum;
     light.fill(0);
     let sym = 0;
+    let host = 0;
     let n = 0;
     for (const p of st.top) {
       if (p < 0 || !this.at.has[p]) continue;
       n++;
       sym += this.at.sym[p];
+      host += this.at.host[p];
       for (let b = 0; b < NB; b++) light[b] += this.at.light[NB * p + b];
     }
     if (n === 0) return;
     for (let b = 0; b < NB; b++) light[b] /= n;
     st.crownShown = 1;
-    this.colourPalette(st.art.crown, WHITE, 0, st.art.swatch, sym / n, light, st.crownRgb, 0);
+    const glow = this.glowOf(st.art, light, host / n);
+    this.colourPalette(st.art.crown, WHITE, 0, st.art.swatch, sym / n, light, st.crownRgb, 0, glow);
   }
 
   // The screen bytes of every colour of palette `pal` as tissue over `skel` (at `skelAt`)
-  // with `sym`, under `light`, into `out` from `base` on.
-  colourPalette(pal, skel, skelAt, swatch, sym, light, out, base) {
+  // with `sym`, under `light`, into `out` from `base` on; with the emitted light `glow` (or
+  // null) on the colours its mask covers (`pal.glow`, or all of them without a mask).
+  colourPalette(pal, skel, skelAt, swatch, sym, light, out, base, glow) {
     for (let k = 0; k < pal.k; k++) {
       const refl = tissueReflectance(skel, skelAt, pal.refl, k * NB, swatch, sym, this.refl);
-      this.lit(light, refl, out, base + 3 * k);
+      this.lit(light, refl, out, base + 3 * k, glow && (!pal.glow || pal.glow[k]) ? glow : null);
     }
+  }
+
+  // The light the pigments of `art`'s form give back under `light` (light bytes) with the
+  // host byte `host`, into `this.glow`; null when the form has no pigment that glows.
+  glowOf(art, light, host) {
+    if (!art.pigments) return null;
+    const hostCm2 = (host / 127) * art.hostCm2;
+    return emitted(light, art.pigments, hostCm2, this.glow, this.hello.band_full_umol);
   }
 
   // What is worked out once per shapes picture.
@@ -698,11 +726,13 @@ export class CoralScene {
     }
     this.colonyDirty = new Uint8Array(nColonies);
     this.colonySym = new Float32Array(nColonies);
+    this.colonyHost = new Float32Array(nColonies);
     this.colonyLight = new Float32Array(NB * nColonies);
     this.colonyCount = new Int32Array(nColonies);
     const np = shapes.nPatches;
     this.lastHas = new Uint8Array(np);
     this.lastSym = new Uint8Array(np);
+    this.lastHost = new Uint8Array(np);
     this.lastLight = new Uint8Array(NB * np);
     // per tip: the nearest patch of its colony (-1 none) and its kept colours
     const nt = shapes.tips.length;
@@ -736,11 +766,12 @@ export class CoralScene {
     return true;
   }
 
-  // Per colony, the mean `sym` and light of its patches that have a state.
+  // Per colony, the mean `sym`, `host` and light of its patches that have a state.
   colonyMeans(at, state) {
     const shapes = this.shapes;
     const c = shapes.cells;
     this.colonySym.fill(0);
+    this.colonyHost.fill(0);
     this.colonyLight.fill(0);
     this.colonyCount.fill(0);
     if (!state) return;
@@ -749,12 +780,14 @@ export class CoralScene {
       const col = c.colony[shapes.patchCells[p]];
       this.colonyCount[col]++;
       this.colonySym[col] += at.sym[p];
+      this.colonyHost[col] += at.host[p];
       for (let b = 0; b < NB; b++) this.colonyLight[NB * col + b] += at.light[NB * p + b];
     }
     for (let col = 0; col < this.colonyCount.length; col++) {
       const k = this.colonyCount[col];
       if (k === 0) continue;
       this.colonySym[col] /= k;
+      this.colonyHost[col] /= k;
       for (let b = 0; b < NB; b++) this.colonyLight[NB * col + b] /= k;
     }
   }
@@ -770,6 +803,7 @@ export class CoralScene {
     if (!art || !art.skeleton) return;
     const light = this.spectrum;
     let sym = 0;
+    let host = 0;
     const dead = (flags & FLAG_DEAD) !== 0;
     if (dead) {
       this.placeLight(c.layer[i], c.x[i], c.y[i], light);
@@ -777,21 +811,27 @@ export class CoralScene {
       const p = this.shapes.patchOfCell[i];
       if (!this.state || !this.at.has[p]) return;
       sym = this.at.sym[p];
+      host = this.at.host[p];
       for (let b = 0; b < NB; b++) light[b] = this.at.light[NB * p + b];
     } else {
       const col = c.colony[i];
       if (this.colonyCount[col] === 0) return;
       sym = this.colonySym[col];
+      host = this.colonyHost[col];
       for (let b = 0; b < NB; b++) light[b] = this.colonyLight[NB * col + b];
     }
+    const glow = dead ? null : this.glowOf(art, light, host);
+    const mask = art.tissueGlow;
     this.cellShown[i] = 1;
     const x0 = CORAL_PX * c.x[i];
     const y0 = CORAL_PX * c.y[i];
     for (let j = 0; j < CORAL_PX; j++) {
       for (let k = 0; k < CORAL_PX; k++) {
-        const t = (((y0 + j) % TILE) * TILE + ((x0 + k) % TILE)) * NB;
+        const tp = ((y0 + j) % TILE) * TILE + ((x0 + k) % TILE);
+        const t = tp * NB;
         const refl = dead ? art.skeleton.refl.subarray(t, t + NB) : tissueReflectance(art.skeleton.refl, t, art.tissue.refl, t, art.swatch, sym, this.refl);
-        this.lit(light, refl, this.cellRgb, 12 * i + 3 * (j * CORAL_PX + k));
+        const g = glow && (!mask || mask.alpha[tp] > 0) ? glow : null;
+        this.lit(light, refl, this.cellRgb, 12 * i + 3 * (j * CORAL_PX + k), g);
       }
     }
   }
@@ -808,7 +848,10 @@ export class CoralScene {
     const light = this.spectrum;
     for (let b = 0; b < NB; b++) light[b] = this.at.light[NB * p + b];
     const sym = this.at.sym[p];
-    const sprite = tip.dir === 1 || tip.dir === 2 ? art.tip45 : art.tip;
+    const glow = this.glowOf(art, light, this.at.host[p]);
+    const diagonal = tip.dir === 1 || tip.dir === 2;
+    const sprite = diagonal ? art.tip45 : art.tip;
+    const mask = diagonal ? art.tip45Glow : art.tipGlow;
     const left = tip.dir === 2 ? TIP : 0;
     const x0 = CORAL_PX * tip.x + CORAL_PX / 2 - TIP / 2;
     const y0 = CORAL_PX * tip.y + CORAL_PX / 2 - TIP / 2;
@@ -823,7 +866,7 @@ export class CoralScene {
         if (!this.tipMask[s]) continue;
         const k = ((py % TILE) * TILE + (px % TILE)) * NB;
         const refl = tissueReflectance(art.skeleton.refl, k, sprite.refl, a * NB, art.swatch, sym, this.refl);
-        this.lit(light, refl, this.tipRgb, 3 * s);
+        this.lit(light, refl, this.tipRgb, 3 * s, glow && (!mask || mask.alpha[a] > 0) ? glow : null);
       }
     }
   }
@@ -843,15 +886,16 @@ export class CoralScene {
     }
   }
 
-  // The screen bytes of `refl` under `light` at out[at..at+2]; black without light.
-  lit(light, refl, out, at) {
+  // The screen bytes of `refl` under `light` at out[at..at+2], with the emitted light `glow`
+  // (light bytes per band, or null) added to the reflected; black without light.
+  lit(light, refl, out, at, glow = null) {
     let any = false;
     for (let b = 0; b < NB; b++) if (light[b] !== 0) any = true;
     if (!any) {
       out[at] = out[at + 1] = out[at + 2] = 0;
       return;
     }
-    this.scene.converter.shown(light, refl, this.lin, 0);
+    this.scene.converter.shown(light, refl, this.lin, 0, glow);
     linearToBytes(this.lin, 1, out, at);
   }
 
@@ -904,6 +948,11 @@ export class CoralScene {
 // The art of a colony of species `s`, form `f` (indices into hello's species): the materials
 // of its pieces and its swatch's mean reflectance, or null when hello, SPRITES or the
 // materials do not have them all. `skeleton` is null for a soft coral (plain white shows).
+// `pigments` (fluorescence.js: formPigments) is null when no pigment of the form glows;
+// `hostCm2` is the species' host carbon per m² of tissue at a host byte of 127. When a pigment
+// glows, the glow masks SPRITES names for the form (`tissueGlow`, `tipGlow`, `tip45Glow`, and
+// the polyp strips', cut with the strips into `polyps.glow`) must be there; null where it
+// names none, and when nothing glows.
 function artFor(hello, materials, s, f) {
   const species = hello.species && hello.species[s];
   const form = species && species.forms && species.forms[f];
@@ -912,16 +961,36 @@ function artFor(hello, materials, s, f) {
   if (!names || !materials) return null;
   const swatch = materials[names.swatch];
   if (!swatch) return null;
-  const art = { kind, names, swatch: meanReflectance(swatch), skeleton: null, tissue: null, tip: null, tip45: null };
+  const glowing = (form.pigments || []).some((p) => p.quantum_yield > 0);
+  const art = {
+    kind,
+    names,
+    swatch: meanReflectance(swatch),
+    skeleton: null,
+    tissue: null,
+    tip: null,
+    tip45: null,
+    pigments: glowing ? formPigments(form.pigments, hello.band_centres_nm) : null,
+    hostCm2: species.host_c_m2,
+    tissueGlow: null,
+    tipGlow: null,
+    tip45Glow: null,
+  };
   const all = (list) => list.every((m) => m);
   if (kind === "pocillopora") {
     for (const piece of ["skeleton", "tissue", "tip", "tip45"]) {
       art[piece] = materials[names[piece]] || null;
       if (!art[piece]) return null;
     }
+    for (const piece of ["tissueGlow", "tipGlow", "tip45Glow"]) {
+      if (!glowing || !names[piece]) continue;
+      art[piece] = materials[names[piece]] || null;
+      if (!art[piece]) return null;
+    }
     const strips = STRIPS.map((lean) => materials[names.polyp[lean]]);
-    if (!all(strips)) return null;
-    art.polyps = cut(strips.map((m) => [m, POLYP_FRAMES]));
+    const masks = glowing && names.polypGlow ? STRIPS.map((lean) => materials[names.polypGlow[lean]]) : null;
+    if (!all(strips) || (masks && !all(masks))) return null;
+    art.polyps = cut(strips.map((m, k) => [m, POLYP_FRAMES, masks ? masks[k] : null]));
   } else {
     art.white = WHITE;
     const stalk = [materials[names.stalk], materials[names.stalkBase], materials[names.stalkTop]];
@@ -935,15 +1004,20 @@ function artFor(hello, materials, s, f) {
   return art;
 }
 
-// Strips (`[material, frames]`, side by side) cut into frames of palette indices: `refl`
+// Strips (`[material, frames, mask]`, side by side) cut into frames of palette indices: `refl`
 // holds the `k` distinct reflectances of their opaque pixels (16 each), `frames` per frame in
 // order { w, h, idx } with idx the palette index of each pixel (row by row; CLEAR where
-// transparent). `frames` is null when there are more colours than an index holds.
+// transparent). `frames` is null when there are more colours than an index holds. With glow
+// masks (a material of the strip's size, or null: none) a palette colour is also told apart
+// by whether the mask covers its pixel (alpha above 0), and `glow` holds 1 per colour it
+// covers; without a mask on any strip `glow` is null (the colours glow alike).
 function cut(strips) {
   const seen = new Map();
   const refl = [];
+  const glow = [];
   const frames = [];
-  for (const [m, n] of strips) {
+  const masked = strips.some((s) => s[2]);
+  for (const [m, n, mask] of strips) {
     const w = m.width / n;
     for (let f = 0; f < n; f++) {
       const idx = new Uint8Array(w * m.height).fill(CLEAR);
@@ -952,12 +1026,14 @@ function cut(strips) {
           const at = j * m.width + f * w + i;
           if (m.alpha[at] === 0) continue;
           const bands = m.refl.subarray(at * NB, at * NB + NB);
-          const key = bands.join(",");
+          const g = mask && mask.alpha[at] > 0 ? 1 : 0;
+          const key = `${bands.join(",")}/${g}`;
           let k = seen.get(key);
           if (k === undefined) {
             k = refl.length;
             seen.set(key, k);
             refl.push(bands);
+            glow.push(g);
           }
           idx[j * w + i] = k;
         }
@@ -967,7 +1043,12 @@ function cut(strips) {
   }
   const out = new Float32Array(NB * refl.length);
   refl.forEach((r, k) => out.set(r, k * NB));
-  return { k: refl.length, refl: out, frames: refl.length < CLEAR ? frames : null };
+  return {
+    k: refl.length,
+    refl: out,
+    glow: masked ? Uint8Array.from(glow) : null,
+    frames: refl.length < CLEAR ? frames : null,
+  };
 }
 
 // A stalk's layout: `x0` its left art pixel, `footY` its lowest pixel row, `topY` its

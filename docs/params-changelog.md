@@ -1239,3 +1239,20 @@ Stage 2 Plan C1, Task 11, 2026-12-06: motes, small things drifting in the water.
   A frame without the readings, or a tank without open water, has none. A step back or another tank drops them.
 - Drawn after the rock layer's corals and before the front layer, each sprite pixel lit by the light picture's
   bytes of the mote's cell as a reflectance (black in the dark). The front layer has no motes.
+
+Stage 2 Plan C1, Task 12, 2026-12-06: the corals glow by the light their host pigments absorb. No new
+constant: the numbers are the species' pigments (hello) and the simulation's bands.
+
+- Per patch the view computes what the simulation computes (`coral::pigment_bands`, `coral::screen`): each
+  pigment's absorption bell over the 16 bands, the light absorbed per band (1 − exp(−depth), the depth all
+  pigments' absorption times the host carbon per m² from the `host` byte), shared among the pigments by
+  their share of the depth. A pigment gives back its absorbed photons times its `quantum_yield`, spread by
+  its emission bell, counted in photons (light bytes × `band_full_umol` / 255) and turned back into each
+  band's light bytes; a band whose full value is 0 can show nothing and gets none. The emitted light is
+  added to the reflected light before the colour conversion. The absorption is not taken out of the
+  reflected light: the sprite's colour already is the tissue with its pigments.
+- Only where the form's glow mask covers the pixel (alpha above 0): the green Pocillopora's tissue, tip
+  and polyp masks. A form without masks glows over all its tissue, tips and polyps (the pink form's red
+  protein); xenia has no pigment and does not glow. A dead cell does not glow.
+- A crate test (`the_pages_pigment_bands_are_the_simulations`) and a client test
+  (`pigment_bands_match_the_simulation`) hold the same 32 numbers, so the two sides cannot drift apart.
