@@ -24,9 +24,10 @@ container; known deviation, not optimised further by the owner's decision); the 
 plan 5 is not yet measurable; the migrated tank is in a bloom on day 96; every timing is to be
 confirmed on the owner's machine.
 
-**Formats:** world file format 3 (`save::VERSION`), format 2 files are upgraded by `reef migrate`.
-Wire protocol 2; `serve/wire.rs` is the reference. The old tanks
-(`worlds/reference-seed7-run-in-day22.reef`, `...-matured-day82.reef`) are format 2 and are kept.
+**Formats:** as of stage 1 these were world file format 3 and wire protocol 2. Now: world file
+format 6 (`save::VERSION`), older files are upgraded by `reef migrate`; wire protocol 4 (below;
+`serve/wire.rs` is the reference). The old tanks (`worlds/reference-seed7-run-in-day22.reef`,
+`...-matured-day82.reef`) are format 2 and are kept.
 
 **The 6 mm experiment** was never merged. Its patch is `experiments/stage1/plan5/cell6mm.patch`
 (on commit 5ef6887).

@@ -58,8 +58,9 @@ fn the_summary_is_read() {
 /// several sizes (`VIEWPORTS`) and at 02:00: `client-tests/browser.mjs` checks the canvas, the
 /// whole-number scale, the lamp and the cabinet, the menu, the readouts, the lens, the controls, the drag, the
 /// requests and the console, and
-/// saves a screenshot of each in `target/client-screenshots/`. Ignored: it needs Chromium
-/// and Playwright, and making the full-size tank takes about half a minute.
+/// saves a screenshot of each in `target/client-screenshots/`. Every window is shown, also
+/// after one failed: the failures of all are reported together at the end. Ignored: it needs
+/// Chromium and Playwright, and making the full-size tank takes about half a minute.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "needs Chromium and Playwright; makes a full-size tank"]
 async fn the_view_in_a_browser() {
@@ -84,11 +85,15 @@ async fn the_view_in_a_browser() {
         let tenths = (d.trim().parse::<f64>().expect("a degree is a number") * 10.0).round() as u32;
         pages.push((format!("noon-d{tenths:02}.png"), format!("?adapt={}", d.trim()), 0.0, DEFAULT_VIEWPORT));
     }
-    let lit = run_in_browser(noon, &out, &pages, &scene).await[0];
+    let mut failures = Vec::new();
+    let lit = run_in_browser(noon, &out, &pages, &scene, &mut failures).await[0];
     let at_night = [("tank-night.png".to_string(), String::new(), 0.0, DEFAULT_VIEWPORT)];
-    let dark = run_in_browser(night, &out, &at_night, &scene).await[0];
+    let dark = run_in_browser(night, &out, &at_night, &scene, &mut failures).await[0];
     eprintln!("mean brightness: noon {lit:.2}, 02:00 {dark:.2}");
-    assert!(dark < lit / 5.0, "night {dark} is not below a fifth of noon {lit}");
+    if dark.is_nan() || lit.is_nan() || dark >= lit / 5.0 {
+        failures.push(format!("night {dark} is not below a fifth of noon {lit}"));
+    }
+    assert!(failures.is_empty(), "{} of the checks failed:\n{}", failures.len(), failures.join("\n"));
 }
 
 /// A server with one seat: the second page says the tank has all the viewers it can take and
@@ -112,8 +117,9 @@ async fn a_full_server_is_explained() {
 
 /// The corals in Chromium (`client-tests/corals-browser.mjs`): the smallest tank at its noon
 /// with one frag of each species and a frag of Pocillopora's green form beside them (for the
-/// glow), set where `tools/place-frags` sets them, next to the same tank without corals. The
-/// canvas shows coral at each colony's cells, xenia's crown moves only while it pulses, a click
+/// glow), the Pocillopora frags set where `tools/place-frags` sets them, xenia in still water
+/// (so that nothing but its beat moves its crown), next to the same tank without corals. The
+/// canvas shows coral at each colony's cells, xenia's crown moves while it pulses, a click
 /// on a coral opens the inspector with its species, and the Species panel lists two species.
 /// Screenshots at noon and at night under a full moon go to `target/client-screenshots/`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -122,9 +128,18 @@ async fn corals_in_a_browser() {
     let small = WorldConfig { length_cells: 75, depth_m: 0.3, seed: 1 };
     let bare = World::create(small, Params::default_params(), 12 * 3600).unwrap();
     let mut noon = bare.clone();
-    // Pocillopora pink, xenia, Pocillopora green
-    for (species, form) in [(0, 0), (1, 0), (0, 1)] {
-        place_frag(&mut noon, species, form);
+    // Pocillopora pink, xenia (in still water), Pocillopora green
+    for (species, form, still) in [(0, 0, false), (1, 0, true), (0, 1, false)] {
+        place_frag(&mut noon, species, form, still);
+    }
+    // Xenia's polyps out as far as a frag's network asks (half), where the simulation brings
+    // them by itself in 300 s (out from 0 at `extend_s` = 600 s); the six steps served before
+    // the page opens bring them only to 0.1, under the extension where the crown is drawn as
+    // buds. Out and pulsing at half strength, its crown beats on the screen.
+    for colony in noon.corals.colonies.iter_mut().filter(|c| c.species == 1) {
+        for cell in &mut colony.cells {
+            cell.ext = 0.5;
+        }
     }
     // 02:00 of the night of a full moon (the moonlight shines then, at full strength)
     let mut night = noon.clone();
@@ -163,8 +178,10 @@ async fn corals_in_a_browser() {
 /// Sets a frag of `species` in colour form `form` as `tools/place-frags` does: on rock-layer
 /// sites where it can stand, at least 16 fine cells (along and down) from the frags set before,
 /// in water of 0.15 m/s or more where there is such a site, the highest of them, among equals
-/// the fastest water.
-fn place_frag(w: &mut World, species: usize, form: usize) {
+/// the fastest water. With `still`, in water under 0.05 m/s (the page's `LEAN_SLIGHT_M_S`: no
+/// lean, no flutter) in place of the fast water, among equals the slowest, and where the top
+/// of its stalk pulses.
+fn place_frag(w: &mut World, species: usize, form: usize, still: bool) {
     use reef_core::config::{FINE, Layer};
     let placed: Vec<(usize, usize)> =
         w.corals.colonies.iter().map(|c| (c.cells[0].x as usize, c.cells[0].y as usize)).collect();
@@ -187,11 +204,33 @@ fn place_frag(w: &mut World, species: usize, form: usize) {
         .filter(|(x, y)| w.corals.can_place([&w.grid, &w.front], species, Layer::Rock, *x, *y, &w.params).is_ok())
         .map(|(x, y)| (x, y, flow_at(x, y)))
         .collect();
-    let fast: Vec<_> = sites.iter().filter(|s| s.2 >= 0.15).cloned().collect();
-    if !fast.is_empty() {
-        sites = fast;
+    if still {
+        sites.retain(|s| s.2 < 0.05);
+        sites.sort_by(|p, q| p.1.cmp(&q.1).then(p.2.total_cmp(&q.2)));
+    } else {
+        let fast: Vec<_> = sites.iter().filter(|s| s.2 >= 0.15).cloned().collect();
+        if !fast.is_empty() {
+            sites = fast;
+        }
+        sites.sort_by(|p, q| p.1.cmp(&q.1).then(q.2.total_cmp(&p.2)));
     }
-    sites.sort_by(|p, q| p.1.cmp(&q.1).then(q.2.total_cmp(&p.2)));
+    if still {
+        // a sheltered site can hold a crown that touches no water, and does not pulse: the
+        // first site whose crown pulses after the first six steps (one step of the bodies) of a
+        // copy of the tank
+        let pulses = |&(x, y, _): &(usize, usize, f32)| {
+            let mut probe = w.clone();
+            probe.add_frag(species, form, Layer::Rock, x, y).unwrap();
+            for _ in 0..6 {
+                probe.step();
+            }
+            let c = probe.corals.colonies.last().unwrap();
+            let s = &c.stalks[0];
+            let top = s.base_y + 1 - s.height;
+            c.cells.iter().any(|cell| cell.x == s.x && cell.y == top && cell.pulse > 0.0)
+        };
+        sites = sites.into_iter().filter(pulses).take(1).collect();
+    }
     let (x, y, _) = *sites.first().expect("a site where the frag can stand");
     w.add_frag(species, form, Layer::Rock, x, y).unwrap();
 }
@@ -276,8 +315,9 @@ type Page = (String, String, f64, &'static str);
 /// Serves `world`, lets the server run its first six steps (one light step: the light field is
 /// recomputed for the world's own time of day, and the frame of step 6 compares and resends the
 /// light), then runs `browser.mjs` on the page once per entry of `pages` (screenshot name,
-/// query, least mean brightness, viewport); returns the mean brightness measured on each.
-async fn run_in_browser(world: World, out: &Path, pages: &[Page], scene: &str) -> Vec<f64> {
+/// query, least mean brightness, viewport); returns the mean brightness measured on each (NaN
+/// where none was printed). A page that failed adds its failed checks to `failures`.
+async fn run_in_browser(world: World, out: &Path, pages: &[Page], scene: &str, failures: &mut Vec<String>) -> Vec<f64> {
     let options = TestOptions { key: Some(reef::serve::auth::Key::parse(KEY).unwrap()), ..TestOptions::default() };
     let server = start_for_test(world, options).await;
     server.clock.advance(60);
@@ -312,12 +352,17 @@ async fn run_in_browser(world: World, out: &Path, pages: &[Page], scene: &str) -
         let output = run.expect("node runs");
         let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
         eprintln!("{name}:\n{text}");
-        assert!(output.status.success(), "the browser test failed for {name}:\n{text}");
-        means.push(
-            text.lines()
-                .find_map(|l| l.strip_prefix("mean_brightness=")?.trim().parse().ok())
-                .unwrap_or_else(|| panic!("no mean brightness in:\n{text}")),
-        );
+        let mean = text.lines().find_map(|l| l.strip_prefix("mean_brightness=")?.trim().parse().ok());
+        if !output.status.success() {
+            let failed: Vec<&str> = text.lines().filter(|l| l.starts_with("FAILED: ")).collect();
+            if failed.is_empty() {
+                failures.push(format!("{name} ({viewport}): the browser test failed:\n{text}"));
+            }
+            failures.extend(failed.iter().map(|l| format!("{name} ({viewport}): {}", &l["FAILED: ".len()..])));
+        } else if mean.is_none() {
+            failures.push(format!("{name} ({viewport}): no mean brightness in:\n{text}"));
+        }
+        means.push(mean.unwrap_or(f64::NAN));
     }
     ticking.abort();
     server.shutdown().await;

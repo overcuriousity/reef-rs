@@ -9,11 +9,13 @@
 // shorter than the window), with the corals' art loaded, checks:
 // - at most of each colony's cells the canvas shows other pixels than the tank without
 //   corals at the same place;
-// - two readings of the canvas a second apart differ inside xenia's crown when its pulse is
-//   above CROWN_BEATS (the frame then must change within the second) with its polyps out, and
-//   do not differ there when it does not pulse (pulse 0 or polyps in, drawn as buds) and its
-//   current is too slow to lean it (screenshots
-//   `corals-crown-1.png`, `corals-crown-2.png`);
+// - xenia's polyps are out (at least BUD_BELOW) and pulse at CROWN_BEATS or more (the test
+//   tank sets them out: tests/client.rs), its current is under LEAN_SLIGHT_M_S (no lean, no
+//   flutter: only the beat can move the crown), and two readings of the canvas a second apart differ
+//   inside its crown (the frame must change within the second; screenshots
+//   `corals-crown-1.png`, `corals-crown-2.png`). That a crown stands still at pulse 0 or with
+//   its polyps in is not seen here (the tank's xenia pulses throughout): the node test
+//   `still_xenia_shows_one_pulse_frame` (coralscene.test.mjs) checks it on the coral scene;
 // - a click on each colony opens the inspector naming its species (screenshot
 //   `corals-inspector.png`);
 // - the Species panel lists two species; a sheet opens with its needs, and a click on the tank
@@ -143,8 +145,11 @@ try {
     const vx = colony.flow ? colony.flow[0] : 0;
     console.log(`xenia: pulse ${patch.pulse}, polyps out ${patch.ext}, current ${vx.toFixed(3)} m/s along; ` +
       `${changed} of ${box.length} crown pixels changed in a second`);
-    // (a crown whose polyps are in is drawn as buds, which do not beat)
-    if (patch.pulse >= CROWN_BEATS && patch.ext >= BUD_BELOW) {
+    // (a crown whose polyps are in is drawn as buds, which do not beat: the beat would go unchecked)
+    const beats = patch.pulse >= CROWN_BEATS && patch.ext >= BUD_BELOW;
+    check(beats, `xenia's polyps are out ${patch.ext} and pulse ${patch.pulse}: the crown's beat is not checked`);
+    check(Math.abs(vx) < LEAN_SLIGHT_M_S, `xenia stands in a current of ${vx} m/s: its crown may move by its flutter`);
+    if (beats) {
       check(changed > CROWN_STILL_PX, `xenia pulses (${patch.pulse}) but its crown changed at ${changed} pixels`);
     }
     if ((patch.pulse === 0 || patch.ext < BUD_BELOW) && Math.abs(vx) < LEAN_SLIGHT_M_S) {
