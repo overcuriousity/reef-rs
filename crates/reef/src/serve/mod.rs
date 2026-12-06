@@ -5,6 +5,7 @@ pub mod corals;
 pub mod frame;
 pub mod http;
 pub mod inspect;
+pub mod lifecycle;
 pub mod maintenance;
 pub mod pictures;
 pub mod sim;
