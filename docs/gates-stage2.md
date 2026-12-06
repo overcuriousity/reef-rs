@@ -444,3 +444,24 @@ runs side by side, one thread each, 47 minutes:
   changed** (still 0.02); the runs below use `--feed-share 0.3` and the 30 % run's water. The rule
   scales with tissue, so the load per litre grows as the tank fills; whether 30 % holds in a fuller tank
   is not shown by two frags.
+
+### The hatchery again, Pocillopora, under `skel_fill` 0.17
+
+    reef hatch --species pocillopora_damicornis --generations 50 --population 32 --days 10 --seed 1 \
+      --threads 3 --water <day-10 file of the 30 % run> --water-log <log of the 30 % run> --out <dir>
+
+In the day-mean water of the 30 % run above. 3 threads beside the check below, 2 h 59 min (about 212 s
+a generation).
+
+| | this run | Plan B2's (fill 0.5, water of the 2 % run) |
+|---|---|---|
+| Best, generation 1 → 50, mol C | 3.753e-3 → 4.075e-3 | 3.755e-3 → 4.076e-3 |
+| Median, generation 1 → 50, mol C | 3.704e-3 → 4.067e-3 | 3.707e-3 → 4.067e-3 |
+| Alive in every generation | 32 of 32 | 32 of 32 |
+
+- The same to three figures: the hatchery scores tissue and reserve, and neither the skeleton's fill nor
+  the little more food changes them over 10 days. The best stopped improving at generation 33.
+- The stock is built in (`crates/reef-core/species/pocillopora_damicornis/stock.bin`); log in
+  `docs/hatch/pocillopora_damicornis/hatch-log.jsonl` (it names the cloud session's scratch directory as
+  the water's source). Not yet compared with naive in a tank.
+- Normal suites with it: 750 tests pass.

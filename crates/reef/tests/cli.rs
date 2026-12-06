@@ -190,10 +190,10 @@ fn run_feeds_a_tank_with_coral_and_hands_the_feeder_back() {
         "{lines:?}"
     );
     assert_eq!(reef_core::load(&dir.join("c.reef")).unwrap().equip.feeder, w.equip.feeder);
-    // --no-feed: the run says nothing about feeding and sets nothing
+    // --no-feed: the run says so and the feeder comes back as it was
     let o = reef(&dir, &["run", "frag.reef", "--days", "0.0005", "--no-feed", "--out", "d.reef"]);
     assert!(o.status.success(), "{}", stderr(&o));
-    assert!(feeding(&o).is_empty(), "{}", stdout(&o));
+    assert_eq!(feeding(&o), ["feeding: none (--no-feed)"]);
     assert_eq!(reef_core::load(&dir.join("d.reef")).unwrap().equip.feeder, w.equip.feeder);
     std::fs::remove_dir_all(dir).unwrap();
 }
