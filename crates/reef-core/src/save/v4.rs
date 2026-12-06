@@ -147,6 +147,8 @@ impl SpeciesDef {
                 attack_rate: ATTACK_RATE,
                 attack_cost: ATTACK_COST,
                 sym_loss: SYM_LOSS,
+                reserve_max: super::v6::RESERVE_MAX,
+                sym_remnant: super::v6::SYM_REMNANT,
             },
             stony: self.stony.map(|s| crate::coral::species::Stony {
                 calc_k: s.calc_k,

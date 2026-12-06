@@ -238,10 +238,13 @@ pub fn reshape(
     if tissue / cell_c(wider.depth_m, so) <= (1.0 + so.grow_margin) * cells as f64 || new.len() > room {
         return Reshaped::Same;
     }
+    let first_new = colony.cells.len();
     for (x, y) in &new {
         occ.set(grid, *x, *y, SOFT);
         colony.cells.push(blank(*x, *y));
     }
+    // the new cells are grown by the tissue beside them and take symbionts with them
+    colony.seed_symbionts(first_new, |_| true);
     let new_stalk = match stalk {
         Some(i) => {
             colony.stalks[i].height += 1;
@@ -425,6 +428,27 @@ mod tests {
         assert_eq!(s.corals.colonies[0].stalks[1].height, 3);
         assert_eq!(s.corals.colonies[0].stalks[0].height, full);
         s.check();
+    }
+
+    #[test]
+    fn a_new_row_takes_symbionts_from_the_row_under_it() {
+        // Symbionts multiply only where there are some, and the new row takes over the
+        // crown and the light: left without any it could fix nothing, with the old top row
+        // shaded under it (the tank of 2026-12-06: fixation fell by 60 % at the new row).
+        let mut s = stage(Layer::Rock);
+        s.feed(0, 1.21);
+        for cell in &mut s.corals.colonies[0].cells {
+            cell.sym_c = 1e-9;
+        }
+        let before: f64 = s.corals.colonies[0].cells.iter().map(|k| k.sym_c).sum();
+        let Reshaped::Grew(new, None) = s.reshape(0, 2) else { panic!("it grows a row") };
+        let c = &s.corals.colonies[0];
+        for (x, y) in &new {
+            let at = |x: usize, y: usize| c.cells.iter().find(|k| (k.x as usize, k.y as usize) == (x, y)).unwrap();
+            assert_eq!((at(*x, *y).sym_c, at(*x, y + 1).sym_c), (0.5e-9, 0.5e-9), "({x}, {y})");
+        }
+        let after: f64 = c.cells.iter().map(|k| k.sym_c).sum();
+        assert!((after / before - 1.0).abs() < 1e-14, "they move, none are made");
     }
 
     #[test]

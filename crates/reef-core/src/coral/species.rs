@@ -107,6 +107,12 @@ pub struct Body {
     pub attack_cost: f64,
     /// Share of a patch's symbionts lost per day, whatever the conditions.
     pub sym_loss: f64,
+    /// The most reserve a colony holds, mol C per mol C of its tissue (host and symbionts).
+    /// What comes in beyond it leaves as dissolved organic carbon.
+    pub reserve_max: f64,
+    /// The symbionts a patch always keeps, as a share of `sym_c_m2`: bleaching, expelling and
+    /// the daily loss do not take a patch below it, so a bleached patch can recover.
+    pub sym_remnant: f64,
 }
 
 /// What a stony coral has besides: calcification and the shape of its branches. Lengths in
@@ -266,6 +272,7 @@ impl SpeciesDef {
             ("body.attack_rate", b.attack_rate),
             ("body.attack_cost", b.attack_cost),
             ("body.sym_loss", b.sym_loss),
+            ("body.reserve_max", b.reserve_max),
         ] {
             number(what, v)?;
         }
@@ -274,8 +281,12 @@ impl SpeciesDef {
             ("body.assim", b.assim),
             ("body.mucus_max", b.mucus_max),
             ("body.dead_below", b.dead_below),
+            ("body.sym_remnant", b.sym_remnant),
         ] {
             share(what, v)?;
+        }
+        if b.reserve_max < b.reserve_keep.max(b.reserve_start) {
+            return Err("body.reserve_max is below body.reserve_keep or body.reserve_start".into());
         }
         if b.sym_c_m2_max < b.sym_c_m2 {
             return Err("body.sym_c_m2_max is below body.sym_c_m2".into());
@@ -398,7 +409,7 @@ mod tests {
         assert!(xen.forms[0].pigments.is_empty(), "no glow is simulated for xenia");
         // the two species differ in the tissue a face carries
         assert_eq!((poc.body.area_factor, xen.body.area_factor), (3.0, 1.5));
-        assert_eq!(poc.stony.as_ref().unwrap().calc_n, 1.0, "the owner's first-order law");
+        assert_eq!(poc.stony.as_ref().unwrap().calc_n, 0.3, "weakly dependent on the saturation (2026-12-06)");
         for d in &all {
             d.validate().unwrap();
         }

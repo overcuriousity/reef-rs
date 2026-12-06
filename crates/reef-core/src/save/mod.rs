@@ -12,6 +12,7 @@ pub mod v2;
 pub mod v3;
 pub mod v4;
 pub mod v5;
+pub mod v6;
 
 pub const MAGIC: [u8; 8] = *b"REEFWRLD";
 /// Raise this whenever the serialised world changes shape, parameters included, so that an
@@ -29,7 +30,9 @@ pub const MAGIC: [u8; 8] = *b"REEFWRLD";
 /// (2026-12-05, stage 2's plan B2). Format 6 is defined by the tasks of that plan together:
 /// the feeding share came after Task 1 without raising the number, as no format 6 tank had
 /// been published.
-pub const VERSION: u32 = 6;
+/// 7: a species' body holds the upper limit of its reserve and the remnant of symbionts a
+/// patch keeps (2026-12-06, coral physiology against the sources).
+pub const VERSION: u32 = 7;
 const HEADER_LEN: usize = 8 + 4 + 8 + 4;
 
 #[derive(Debug)]
@@ -101,8 +104,13 @@ pub type Upgrade = fn(&[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError>;
 
 /// Upgrades from older formats: the format each applies to, and the function. There is no way
 /// to carry a format 1 file over.
-pub const UPGRADES: &[(u32, Upgrade)] =
-    &[(2, upgrade_v2_to_v3), (3, upgrade_v3_to_v4), (4, upgrade_v4_to_v5), (5, upgrade_v5_to_v6)];
+pub const UPGRADES: &[(u32, Upgrade)] = &[
+    (2, upgrade_v2_to_v3),
+    (3, upgrade_v3_to_v4),
+    (4, upgrade_v4_to_v5),
+    (5, upgrade_v5_to_v6),
+    (6, upgrade_v6_to_v7),
+];
 
 /// Format 2 to 3: every rock cell gets its inside; see `World::from_v2`.
 fn upgrade_v2_to_v3(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {
@@ -167,7 +175,31 @@ pub fn format_5_file(world: &World) -> Vec<u8> {
 /// `v5::World::upgrade`.
 fn upgrade_v5_to_v6(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {
     let old: v5::World = postcard::from_bytes(payload).map_err(|_| SaveError::Corrupt)?;
-    Ok((old.upgrade().to_bytes(), vec![v5::NOTE.to_string()]))
+    Ok((format_6_payload(&old.upgrade()), vec![v5::NOTE.to_string()]))
+}
+
+fn format_6_payload(world: &World) -> Vec<u8> {
+    postcard::to_allocvec(&v6::World::from_current(world)).expect("serialising to memory cannot fail")
+}
+
+/// The bytes of a format 6 world file holding `world`, without what format 7 added (the
+/// reserve's upper limit, the symbionts' remnant). Format 6 is otherwise only read; this
+/// writes it for the step from format 5 and for tests of the upgrade.
+pub fn format_6_file(world: &World) -> Vec<u8> {
+    let payload = format_6_payload(world);
+    let mut bytes = MAGIC.to_vec();
+    bytes.extend_from_slice(&6u32.to_le_bytes());
+    bytes.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+    bytes.extend_from_slice(&crc32fast::hash(&payload).to_le_bytes());
+    bytes.extend_from_slice(&payload);
+    bytes
+}
+
+/// Format 6 to 7: the tank stays as it is; every species gets the upper limit of its reserve
+/// and the remnant of its symbionts; see `v6::World::upgrade`.
+fn upgrade_v6_to_v7(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {
+    let old: v6::World = postcard::from_bytes(payload).map_err(|_| SaveError::Corrupt)?;
+    Ok((old.upgrade().to_bytes(), vec![v6::NOTE.to_string()]))
 }
 
 /// Reads a world from `path`, or says why it cannot be trusted.
@@ -1049,7 +1081,8 @@ mod tests {
             notes,
             [
                 "species values replaced by the program's; the stock of starter networks added",
-                "format 5 upgraded to 6: the lamp's height, the symbionts' daily loss and the corals' feeding share added"
+                "format 5 upgraded to 6: the lamp's height, the symbionts' daily loss and the corals' feeding share added",
+                "format 6 upgraded to 7: the reserve's upper limit and the symbionts' remnant added"
             ]
         );
         assert!(back.step == w.step && back.pool == w.pool && back.equip == w.equip);
@@ -1101,7 +1134,8 @@ mod tests {
         assert_eq!(
             notes,
             [
-                "format 5 upgraded to 6: the lamp's height, the symbionts' daily loss and the corals' feeding share added"
+                "format 5 upgraded to 6: the lamp's height, the symbionts' daily loss and the corals' feeding share added",
+                "format 6 upgraded to 7: the reserve's upper limit and the symbionts' remnant added"
             ]
         );
         assert!(back.step == w.step && back.clock == w.clock && back.pool == w.pool && back.equip == w.equip);
@@ -1130,10 +1164,10 @@ mod tests {
     }
 
     #[test]
-    fn the_upgrade_chain_reaches_6_from_3() {
+    fn the_upgrade_chain_reaches_7_from_3() {
         let w = lived_in(4);
         let (back, from, notes) = upgraded_v3(&v3::World::split_from(&w), "v3-to-6").unwrap();
-        assert_eq!((from, VERSION), (3, 6));
+        assert_eq!((from, VERSION), (3, 7));
         assert!(notes.iter().any(|n| n.contains("format 5 upgraded to 6")), "{notes:?}");
         assert_eq!(back.params.equipment.lamp_height_m, 0.21);
         assert_eq!(back.params.equipment.surface_par, w.params.equipment.surface_par);
@@ -1141,14 +1175,41 @@ mod tests {
     }
 
     #[test]
-    fn format_7_is_refused() {
-        let dir = temp_dir("format7");
+    fn a_format_6_tank_becomes_format_7() {
+        let mut w = crate::testutil::coral_world(3);
+        w.corals.today.fixed_c = 1.0;
+        let dir = temp_dir("v6-file");
+        std::fs::write(dir.join("w.reef"), format_6_file(&w)).unwrap();
+        let (back, from, notes) = load_noted(&dir.join("w.reef")).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(from, 6);
+        assert_eq!(notes, ["format 6 upgraded to 7: the reserve's upper limit and the symbionts' remnant added"]);
+        assert!(back.corals.species.iter().all(|s| s.body.reserve_max == 1.0 && s.body.sym_remnant == 0.02));
+        // everything of the tank is as it was
+        assert!(back.to_bytes() == w.to_bytes());
+    }
+
+    #[test]
+    fn a_format_6_species_the_program_does_not_know_gets_the_frozen_values() {
+        let w = crate::testutil::coral_world(3);
+        let mut old = v6::World::from_current(&w);
+        old.corals.species[0].name = "mine".into();
+        old.corals.species[0].body.pmax *= 2.0;
+        let (back, _, _) = loaded(6, &postcard::to_allocvec(&old).unwrap(), "upgrade-v6-mine").unwrap();
+        let mine = &back.corals.species[0];
+        assert_eq!((mine.name.as_str(), mine.body.reserve_max, mine.body.sym_remnant), ("mine", 1.0, 0.02));
+        assert_eq!(mine.body.pmax, 2.0 * w.corals.species[0].body.pmax);
+    }
+
+    #[test]
+    fn format_8_is_refused() {
+        let dir = temp_dir("format8");
         let path = dir.join("w.reef");
         save(&small_world(1), &path).unwrap();
         let mut bytes = std::fs::read(&path).unwrap();
-        bytes[8..12].copy_from_slice(&7u32.to_le_bytes());
+        bytes[8..12].copy_from_slice(&8u32.to_le_bytes());
         std::fs::write(&path, bytes).unwrap();
-        assert!(matches!(load(&path), Err(SaveError::UnsupportedVersion(7))));
+        assert!(matches!(load(&path), Err(SaveError::UnsupportedVersion(8))));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

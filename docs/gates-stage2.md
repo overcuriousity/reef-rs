@@ -465,3 +465,108 @@ a generation).
   `docs/hatch/pocillopora_damicornis/hatch-log.jsonl` (it names the cloud session's scratch directory as
   the water's source). Not yet compared with naive in a tank.
 - Normal suites with it: 750 tests pass.
+
+### The check: a grown xenia
+
+A stocked tank for 100 tank days, to see what the 10-day runs cannot: growth, and what follows it.
+
+    reef migrate worlds/reference-seed7-stage2b.reef --out base.reef --settle-days 0
+    cargo run --release --manifest-path tools/place-frags/Cargo.toml -- base.reef check.reef 0:stock0 1:stock0 1:naive
+    reef run check.reef --days 10 --threads 4 --feed-share 0.3 --log log-01 --out c01.reef
+    reef run c01.reef  --days 10 --threads 4 --feed-share 0.3 --log log-02 --out c02.reef      (and so on)
+    python3 tools/coral_readout.py log-07
+
+One Pocillopora with the hatched stock, one xenia with it, one naive xenia. In pieces of 10 tank days
+(about 20 minutes each at 13 ms a step), each saved: the first attempt, in one piece, was lost at tank
+day 60 when the cloud container was suspended.
+
+**The fault (pieces 1 to 7, program before commit 5845bdc).** Until tank day 62 the tank fixed about
+0.80 mmol C a day against 0.58 burnt. Both xenia added a row of cells on tank day 62.3 and 62.8
+(12 → 15 cells), and the tank's fixed carbon fell to 0.31 mmol C a day and stayed there to day 75,
+under what the corals burn. The new cells had no symbionts and no way to get any (symbionts only
+multiply), and they took the crown and with it the light. A grown xenia starved: the handoff's open
+fault. Fix: a new cell takes half the symbionts of the nearest cell that has some
+(`docs/params-changelog.md`, "new coral cells take symbionts from the tissue beside them").
+
+**The rerun from tank day 60 with the fix** (file of piece 6, program of commit 5845bdc):
+
+| Tank day | Fixed, mmol C a day | Burnt | Fixed / burnt |
+|---|---|---|---|
+| 60 | 0.800 | 0.581 | 1.38 |
+| 62 (both xenia grow) | 0.677 | 0.581 | 1.17 |
+| 63 | 0.640 | 0.585 | 1.09 |
+| 68 | 0.748 | 0.605 | 1.24 |
+| 80 | 0.834 | 0.657 | 1.27 |
+| 90 | 0.836 | 0.679 | 1.23 |
+
+- The dip after growth lasts about ten days and stays above what is burnt; reserves rise throughout.
+- **Pocillopora extends:** the first tip advance on tank day 77.5 (13 → 18 cells), the first in any
+  run, under `skel_fill` 0.17.
+- The xenia stay at 15 cells from day 62 to day 90. Fixed carbon stands still from day 80 while the
+  burning rises with the tissue: the margin narrows (1.27 → 1.23).
+- Water, day means, day 60 → 90: nitrite 0.45 → 0.48, nitrate 6.6 → 7.8, ammonia 0.11 → 0.15 µmol/L,
+  pH 8.01. Books closed to 11 figures in every piece.
+- Run on the cloud session; the files were not kept. The commands above rebuild it from the repository.
+- Not shown by it: whether the stock beats naive over growth (one colony each), and anything about
+  the body changes still to be decided from the literature.
+
+**To tank day 100** (last piece, read after the section above was written): fixed 0.852, burnt 0.707
+(1.21); Pocillopora 18 cells, skeleton 17.9 mmol; nitrite's day mean 0.50, nitrate 7.9 µmol/L.
+
+### After the changes of "coral physiology against the sources": two tank days, and two investigations
+
+The day-100 tank carried to format 7 (`reef migrate <day 100> --out <file> --settle-days 0`), then
+`reef run … --days 2 --feed-share 0.3`, then `tools/probe-frags run <tank> <tank> 1 1.0 <own|out>`
+(the corals alone in the held water for one day). Short runs for calibration, not a gate.
+
+| | Fixed, mmol C a day | Burnt | Pocillopora's reserve in the day |
+|---|---|---|---|
+| Old values, day 100 | 0.852 | 0.707 | rising |
+| New values with `maint_host` 0.08, own behaviour | 0.862 | 0.898 | 1.39 → 1.29 |
+| The same, polyps fully out (probe) | 1.400 | 0.997 | 1.29 → 1.26 |
+| `maint_host` 0.045, own behaviour (probe) | 0.896 | 0.747 | 1.29 → 1.32 |
+| `maint_host` 0.045, polyps fully out (probe) | 1.400 | 0.869 | 1.29 → 1.38 |
+
+- Noon light on the colonies' faces: Pocillopora mean 194 (most 304), the xenia 134 and 148 µmol photons.
+- With the stocks' own behaviour the higher ceiling brings 5 % more; with polyps out 64 % more. The
+  stocks hold their polyps in because under the old ceiling more light was worth nothing. They are stale.
+
+**Why xenia grows slowly (the "stall" after day 62).** The row rule is sound: a row is added when the
+tissue exceeds 1.2 times the cells' worth, which is what happened on day 62 (7.78 mmol C for 12 cells).
+After that the tissue grows 0.5 % a day while the reserve stands at about as much as the tissue: carbon
+is not short. Probe, one day, the stock xenia's tissue gain in mmol C:
+
+| Water | Gain | Against the tank's water |
+|---|---|---|
+| The tank's (phosphate 0.19, nitrate 7.9, ammonia 0.16 µmol/L at midnight) | 0.022 | 1 |
+| Nitrogen × 4 | 0.022 | 1.0 |
+| Phosphate × 4 | 0.075 | 3.4 |
+| Both × 4 | 0.138 | 6.3 |
+
+Phosphate limits it, nitrogen next. Uptake is what diffuses through the boundary layer times
+c / (c + k) (`body.rs`, rule 5), so at these concentrations it follows the concentration almost
+linearly. Measured corals are healthy at 0.3 µmol/L phosphate (Rosset et al. 2017); reef keepers hold
+0.2 to 1. The tank's 0.15 to 0.45 is at the lower edge of that. Not changed: the half-saturation
+constants are assumptions, and the paper that would give them (Godinot et al. 2009) did not open.
+
+**The nightly nitrite peak.** One tank day, hour by hour (day 100, 30 % feeding share, fed at noon,
+lamp on from about hour 13 to 23 of the log's day), µmol/L:
+
+| | Lowest (evening, lit) | Highest (end of night) |
+|---|---|---|
+| Ammonia | 0.13 | 0.23 |
+| Nitrite | 0.46 | 0.71 |
+| Nitrate | 7.7 | 11.7 |
+| Phosphate | 0.17 | 0.45 |
+| Labile dissolved organic carbon | 0.7 (end of night) | 15.9 (evening) |
+
+- The nitrite is not a fault of the nitrifiers. All of the tank's nutrients cycle once a day: in the
+  dark about 4 µmol/L of nitrogen is set free and nitrified, in the light the films take it up again.
+  Nitrite is the step in between and stays near 6 % of the nitrate throughout.
+- Of the 4 µmol/L, about 1.5 is the day's food at the 30 % share (particle nitrogen 1.55 after the
+  meal, 0.03 a day later); the rest is the films' own turnover. With the parameter's 2 % share the
+  food's part is a fifteenth of that.
+- Whether a real tank cycles a third of its nitrate every day is not known: no measurement of day and
+  night nutrient swings in a tank was found, nor one of how fast the films on live rock turn over.
+  Hobby test kits resolve 0.4 to 1.1 µmol/L nitrite, so 0.5 to 0.7 reads as nothing or a trace.
+- Open: the films' turnover (stage 1 values) is the number behind it, and it has no source.

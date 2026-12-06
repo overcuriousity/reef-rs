@@ -244,7 +244,7 @@ impl SpeciesDef {
             origin: self.origin,
             plan: self.plan,
             forms: self.forms,
-            body: body!(CurrentBody, b, { sym_loss }),
+            body: body!(CurrentBody, b, { sym_loss, reserve_max: super::v6::RESERVE_MAX, sym_remnant: super::v6::SYM_REMNANT }),
             stony: self.stony,
             soft: self.soft,
             stock: self.stock,

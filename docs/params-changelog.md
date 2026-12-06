@@ -1256,3 +1256,64 @@ constant: the numbers are the species' pigments (hello) and the simulation's ban
   protein); xenia has no pigment and does not glow. A dead cell does not glow.
 - A crate test (`the_pages_pigment_bands_are_the_simulations`) and a client test
   (`pigment_bands_match_the_simulation`) hold the same 32 numbers, so the two sides cannot drift apart.
+
+## 2026-12-06: new coral cells take symbionts from the tissue beside them
+
+A fault, found by the long check of a stocked tank (`docs/gates-stage2.md`, "The check: a grown xenia").
+No number changes.
+
+- **The fault.** A colony's new cells were made without host tissue and without symbionts
+  (`soft::reshape`, `skeleton::grow`). The body's tissue rule fills in the host, but symbionts multiply
+  only where there are some (`sym_growth_max` × the cell's own symbionts), so a new cell stayed without
+  for ever. For xenia the new top row takes over the crown and the light and shades the old one: on the
+  day both xenia colonies of the check gained a row, the tank's fixed carbon fell from 0.80 to 0.31 mmol
+  a day and stayed there, and both colonies lost reserve from then on. Pocillopora's new surface cells
+  had the same fault wherever no buried tissue moved into them.
+- **The rule now** (`Colony::seed_symbionts`): a new cell without symbionts takes half the symbionts of
+  the nearest cell of its colony that has some (the lower index among equals); for a stony coral only
+  new cells that touch water, since inner cells hold no tissue. Symbionts move, none are made. Reason:
+  new tissue is grown by the tissue beside it and carries its symbionts along. **(author's call on the
+  rule; the alternative, symbionts spreading into empty tissue at a rate, needs a new number)**
+- **Checked in the tank:** the same run from tank day 60 with the rule. After the new rows the tank's
+  fixed carbon dipped to 0.64 for two days and was back above 0.80 ten days later; both xenia colonies
+  kept gaining reserve.
+- Not changed: a patch that sheds symbionts under stress never reaches none (the loss is a share of what
+  is there), so it can recover; after a very long bleaching the remnant is tiny and recovery takes
+  months. The owner wants bleaching recoverable (2026-12-06); whether a guaranteed remnant is needed is
+  part of the review of the corals' numbers against opened sources.
+
+## 2026-12-06: coral physiology against the sources
+
+The corals' numbers that rested on memory were checked against opened papers (five searches; what
+opened and what did not is in `docs/handoff-2026-12-06-desktop.md`). The owner approved changes 1 to
+5 and 7 on 2026-12-06. Every source is in the species files.
+
+- **File format 7.** A species' body gains `reserve_max` and `sym_remnant`. A format 6 tank is carried
+  over by `reef migrate` (or on loading by the tools): known species get the program's values, unknown
+  ones 1.0 and 0.02.
+- **1. Pocillopora's ceiling of fixation:** `o2_excess_max` 0.5 → 0.86. The most a patch fixes is then
+  about 4.4 µmol C per m² tissue per s instead of 2.56. Reason: 2.56 was a rate measured at 200 µmol
+  photons, mid-curve; measured maxima are about 4.4, reached at 200 to 400.
+- **2. Pocillopora's upkeep:** `maint_host` 0.035 → **0.045**. **Not the approved number.** The owner
+  approved 0.08 on the author's comparison of the host's upkeep alone (52 mmol C per m² a day) with the
+  measured whole respiration (95 to 145). That comparison was wrong: with the symbionts' upkeep,
+  extension and feeding the frag already burnt about 1.1 µmol C per m² per s, and with 0.08 it burns
+  1.9, above the 1.33 measured on fed corals (Lyndby et al. 2020). In the stocked tank 0.08 put the
+  Pocillopora into deficit even with polyps fully out. 0.045 gives 1.3. To be confirmed by the owner.
+- **3. The reserve has a limit:** `reserve_max` 1.0 mol C per mol tissue C, both species. What is beyond
+  it leaves as labile dissolved organic carbon (as mucus does). The limit's number is weakly sourced.
+- **4. Skeleton and saturation:** `calc_n` 1.0 → 0.3, `calc_k` 0.024 → 0.042, so that the rate at the
+  reference tank's saturation (3.2) is unchanged. This replaces the owner's first-order law of
+  2026-12-05.
+- **5. `sym_loss` stays 0.01**; its source text now names the opened papers.
+- **7. A remnant of symbionts:** `sym_remnant` 0.02 of `sym_c_m2`, both species. Bleaching, expelling
+  and the daily loss do not take a patch below it; a patch at or under it loses none. A colony that dies
+  still loses all.
+- **Not changed, and why:** xenia's `o2_excess_max` and `maint_host` (no measurement of xenia's rates
+  was read); `calc_dark`, `calc_light_half`, `cost_calc_kj`, `skel_density` (within what was read, or
+  unknown in the literature); `sym_growth_max`.
+- **What follows from it:** the Pocillopora stock in the program was hatched under the old ceiling and
+  holds its polyps mostly in (extension 0.15 to 0.3). Under the new values that costs it about a third
+  of what it could fix. Both stocks must be hatched again; the hatchery's score (tissue plus reserve)
+  now stops rising at the reserve's limit, which the hatchery's rework has to take into account.
+- `tools/probe-frags`: `PROBE_N` and `PROBE_P` multiply the held water's nitrogen and phosphate.
