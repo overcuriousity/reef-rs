@@ -54,6 +54,36 @@ holds the simulation track's detail. Plan C1 (corals in the view) is built and d
    what the released carbon does to the water, nitrite's daily mean, and stock against naive.
 4. Then Plan C3: the stage 2 gates and report.
 
+## The hatchery rework, built on the desktop (2026-12-06, late)
+
+- Built, both normal suites pass. `reef hatch --water <tank>` now gives the side world the tank's
+  parameters and lamp and sets the frag where the small tank's current and noon light are nearest
+  those of the tank's frag place (the tank: 0.334 m/s, noon light 297 to 299 as the largest on the
+  frag's cells; the hatchery's place: 0.334 m/s, 273). The side world is still the small tank, not
+  the reference tank itself: hatching in the reference tank was timed at about 5 hours a species.
+- The first generation holds a seeded network (`coral::brain::seeded_net`): polyps out at all hours,
+  pulsing at all hours for xenia, drawn in on touch. Pocillopora's "out at all hours" is from memory,
+  no source was opened.
+- The log's lines hold the best frag's extension and pulsing, lit and dark; the last line compares
+  the seeded network with the stock ("kept" is within a quarter of the seeded network's value).
+- The score is unchanged (tissue plus reserve).
+- **One short hatch of each species** (20 generations, 24 networks, 5 days, seed 1, 20 minutes for
+  both; water: the fed day's mean recorded in the earlier Pocillopora hatch log, drifting cells and
+  temperature of the migrated reference tank). Logs: `docs/hatch/<species>/hatch-log-seeded-short.jsonl`.
+  The stocks are not in the program.
+
+  | | Seeded network | Stock's best after 20 generations |
+  |---|---|---|
+  | Xenia, polyps out, lit / dark | 0.95 / 0.91 | 0.37 / 0.27 |
+  | Xenia, pulsing (mean over all patches), lit / dark | 0.24 / 0.24 | 0.06 / 0.07 |
+  | Xenia, score, mmol C | 6.55 | 7.53 |
+  | Pocillopora, polyps out, lit / dark | 0.95 / 0.91 | 0.61 / 0.11 |
+  | Pocillopora, score, mmol C | 3.90 | 4.39 |
+
+  **Both stocks left the seeded behaviour**, and the scores were still rising. Under the simulation's
+  laws it pays xenia to hold its polyps mostly in and pulse little, and Pocillopora to draw in at
+  night and partly by day. By the spec that is a finding about the body or the world, not yet traced.
+
 ## Commands (tried on 2026-12-06 from a clean directory, up to the first steps of the run)
 
     cargo build --release
