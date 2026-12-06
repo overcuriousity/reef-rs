@@ -1,6 +1,6 @@
 # First-cast sprite assets: design
 
-Date: 2026-12-02. Status: implemented as a technical first pass; visual refinement is required by `docs/art/sprite-iteration-plan.md`.
+Date: 2026-12-02. Status: coral second pass implemented; remaining refinements and final inventory are governed by `docs/superpowers/specs/2026-12-05-sprite-refinement-stage2-design.md`.
 
 ## Purpose
 
@@ -174,3 +174,21 @@ Verification has two required parts:
    output images, revise weak artwork and regenerate until these checks pass.
 
 No runtime renderer or game-code integration is part of this task.
+
+
+---
+
+## Stage 2 coral revision (2026-12-05)
+
+The newer art brief and `2026-12-05-sprite-refinement-stage2-design.md` override the original coral and glow rules above. The delivered Pocillopora group has 38 files: six tissue files, six vertical-tip files, six two-frame `tip45` files, 18 four-stage polyp strips and two skeleton tiles. `tip45` frame order is up-left then up-right. Polyps have upright, slight and strong strips with frames fully withdrawn, one-third extended, two-thirds extended and fully extended. Only the green form has glow masks; pink glow is dropped.
+
+Xenia has 14 files: stalk tile, stalk base and stalk top at both sizes; six-frame upright/slight/strong pulse strips at both sizes; and a three-frame bud strip at both sizes. Pulse and bud anchors are bottom-centre, and polyp frames contain no repeating stalk tile. Xenia glow is dropped.
+
+The Stage 2 set also adds 16 mote PNGs and three flat symbiont swatches. The final complete target is 130 files in `assets/sprites/`, plus 12 shop PNGs and the separately counted UI design PNGs. Review-only blue `(0.42, 0.68, 1.00)` and moon `(0.10, 0.15, 0.28)` RGB multiplications are approximations below `docs/art/review/`; they are not runtime variants and do not replace the pending Plan C real-light acceptance.
+
+
+### Shop and surroundings additions
+
+The surroundings group contains ten PNGs: the original lamp, rim and cabinet at both sizes, plus `surroundings_lamp_lit_mask_{size}.png` and `surroundings_empty_stand_{size}.png`. The empty stand uses 120 x 240 base and 480 x 960 detail cells. Lamp masks match the lamp dimensions and contain white binary-alpha pixels only over opaque LED-window interiors; they are masks, not pre-lit lamp art.
+
+`assets/shop/` contains 12 PNGs: three 96 x 96 neutral portraits with at most 32 colours; three frag designs at 16 x 16 base and 64 x 64 detail; the 8 x 8 `frag_cannot_stand.png`; and two 48 x 32 origin vignettes. Frag detail art is independently drawn. Shop, review and UI files are not included in the 130-file `assets/sprites/` total.
