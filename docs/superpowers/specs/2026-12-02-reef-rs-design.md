@@ -391,6 +391,12 @@ also recomputed when shapes change within a day, and how the view shows depth.
   cells of its own; branches grow from tips that fork; xenia has a stalk of
   cells; cells are opaque and a crown casts no shade; a coral displaces no
   water in the pool's volume. Living coral holds no pore water and no films.
+- **Xenia is to behave and look like the real one (decided by the owner on
+  2026-12-06; not built).** Today a xenia stalk is a straight vertical column of
+  cells that needs rock directly under its foot: it cannot sit on a rock wall,
+  hang or droop, and it leans only in the view. The real animal attaches to any
+  surface and its stalks lean and droop. How the stalks are to be simulated is
+  open.
 - **Symbionts need nutrients to last (decided by the owner on 2026-12-05).**
   A coral loses a small share of its symbionts every day and must regrow them,
   which takes nitrogen and phosphorus. In water without nutrients a coral pales
