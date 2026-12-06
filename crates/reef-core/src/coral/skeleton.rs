@@ -242,9 +242,11 @@ mod tests {
         // in saturating light at omega 2 the rate is calc_k
         let bright = 1e12;
         assert!((calcify_rate(2.0, bright, &st) / st.calc_k - 1.0).abs() < 1e-9);
-        // first order: twice as far above saturation, twice the rate
-        assert_eq!(st.calc_n, 1.0);
-        assert!((calcify_rate(3.0, 200.0, &st) / calcify_rate(2.0, 200.0, &st) - 2.0).abs() < 1e-12);
+        // twice as far above saturation: 2^calc_n times the rate, far less than twice
+        assert_eq!(st.calc_n, 0.3);
+        assert!((calcify_rate(3.0, 200.0, &st) / calcify_rate(2.0, 200.0, &st) - 2f64.powf(0.3)).abs() < 1e-12);
+        let first = Stony { calc_n: 1.0, ..st.clone() };
+        assert!((calcify_rate(3.0, 200.0, &first) / calcify_rate(2.0, 200.0, &first) - 2.0).abs() < 1e-12);
         let steep = Stony { calc_n: 1.7, ..st.clone() };
         assert!((calcify_rate(3.0, 200.0, &steep) / calcify_rate(2.0, 200.0, &steep) - 2f64.powf(1.7)).abs() < 1e-12);
         // at the half-saturating light: the dark share and half the rest

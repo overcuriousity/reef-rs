@@ -570,7 +570,7 @@ mod tests {
         // no settle days: the tank is loaded, upgraded and saved, never stepped
         let v = migrate(&input, &dir.join("b.reef"), opts(0, true)).unwrap();
         let text = table(&v);
-        assert!(text.contains("file format 3 upgraded to 6"), "{text}");
+        assert!(text.contains("file format 3 upgraded to 7"), "{text}");
         assert!(text.contains("cells of 3 mm merged into cells of 6 mm"), "{text}");
         assert!(text.contains("the tank's depth is now divided"), "{text}");
         assert!(
@@ -598,7 +598,7 @@ mod tests {
         let v = migrate(&dir.join("a.reef"), &dir.join("b.reef"), opts(0, true)).unwrap();
         let text = table(&v);
         assert_eq!(v.from_version, 4);
-        assert!(text.contains("file format 4 upgraded to 6"), "{text}");
+        assert!(text.contains("file format 4 upgraded to 7"), "{text}");
         assert!(
             text.contains("note: species values replaced by the program's; the stock of starter networks added"),
             "{text}"
@@ -658,7 +658,7 @@ mod tests {
         let v = migrate(&input, &dir.join("b.reef"), opts(0, false)).unwrap();
         assert!(!v.settled);
         let text = table(&v);
-        assert!(text.contains("file format 2 upgraded to 6"), "{text}");
+        assert!(text.contains("file format 2 upgraded to 7"), "{text}");
         assert!(text.to_lowercase().contains("rock surfaces start clean"), "{text}");
         assert!(text.contains("ammonia and nitrite to rise"), "{text}");
         let b = load(&dir.join("b.reef")).unwrap();
