@@ -1202,3 +1202,28 @@ mod tests {
         assert!(stream.take_seat(2).is_some());
     }
 }
+
+    /// Every sprite and shop picture the client embeds is byte for byte the delivered one
+    /// in `assets/`.
+    #[test]
+    fn the_embedded_sprites_are_the_delivered_ones() {
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let mut checked = 0;
+        for (folder, from) in [("sprites", "sprites"), ("shop", "shop")] {
+            let dir = CLIENT.get_dir(folder).unwrap_or_else(|| panic!("no embedded {folder}"));
+            for f in dir.files() {
+                let name = f.path().file_name().unwrap();
+                let delivered = std::fs::read(assets.join(from).join(name)).unwrap_or_else(|e| panic!("{name:?}: {e}"));
+                assert_eq!(f.contents(), delivered.as_slice(), "{name:?} differs from assets/");
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 37 + 5);
+    }
+
+    #[tokio::test]
+    async fn a_sprite_is_served_as_a_png() {
+        let r = file("/sprites/pocillopora_pink_tissue_base.png".parse().unwrap()).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(r.headers()[header::CONTENT_TYPE], "image/png");
+    }
