@@ -104,6 +104,24 @@ export function parseFlow(bytes, width, height) {
   return new Int8Array(bytes.buffer, bytes.byteOffset, bytes.length);
 }
 
+// The coral cell under art pixel (artX, artY) of the tank (a fine cell is 2 x 2 art pixels):
+// `{ layer, x, y, colony }` (fine cell, `colony` the index into the frame's colony rows), the
+// front layer's before the rock layer's, as the front one is drawn over it; null where no
+// coral cell is. Polyps and tips that reach past their cell are not counted.
+export function cellAt(shapes, artX, artY) {
+  if (!shapes || artX < 0 || artY < 0) return null;
+  const x = Math.floor(artX / 2);
+  const y = Math.floor(artY / 2);
+  const c = shapes.cells;
+  let found = null;
+  for (let i = 0; i < c.n; i++) {
+    if (c.x[i] !== x || c.y[i] !== y) continue;
+    found = { layer: c.layer[i], x, y, colony: c.colony[i] };
+    if (c.layer[i] === 1) break;
+  }
+  return found;
+}
+
 const cellKey = (layer, x, y) => (layer * 65536 + y) * 65536 + x;
 
 // The shapes, the state and the colonies' currents the stream has brought, with the values

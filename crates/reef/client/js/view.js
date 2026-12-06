@@ -179,16 +179,24 @@ export class View {
     };
   }
 
-  // The tank's cell under a point of the window (CSS pixels): `{ x, y, tankW }` in cells, or
-  // null outside the tank.
-  cellAt(clientX, clientY) {
+  // The tank's art pixel under a point of the window (CSS pixels): `{ x, y }` from the tank's
+  // left end and its top, or null outside the tank.
+  artAt(clientX, clientY) {
     if (!this.layout) return null;
     const { scale, tankLeft, tankTop, viewW } = this.layout;
     const ax = Math.floor((clientX * this.dpr - tankLeft) / scale);
     const ay = Math.floor((clientY * this.dpr - tankTop) / scale);
     if (ax < 0 || ax >= viewW || ay < 0 || ay >= this.scene.height) return null;
+    return { x: ax + this.pan.offset, y: ay };
+  }
+
+  // The tank's cell under a point of the window (CSS pixels): `{ x, y, tankW }` in cells, or
+  // null outside the tank.
+  cellAt(clientX, clientY) {
+    const art = this.artAt(clientX, clientY);
+    if (!art) return null;
     const cp = this.scene.cellPx;
-    return { x: Math.floor((ax + this.pan.offset) / cp), y: Math.floor(ay / cp), tankW: this.scene.cellsWide };
+    return { x: Math.floor(art.x / cp), y: Math.floor(art.y / cp), tankW: this.scene.cellsWide };
   }
 
   // One animation frame at `ms` (milliseconds, as requestAnimationFrame gives them): the

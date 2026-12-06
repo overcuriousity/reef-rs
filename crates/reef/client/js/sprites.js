@@ -10,10 +10,11 @@
 // 3 x 3 px, a pulse strip 6 frames and a bud 3 frames of 12 x 12 px (frames below).
 function pocillopora(form, glow) {
   const piece = (name) => `pocillopora_${form}_${name}_base.png`;
-  const lean = (name) => ({
-    upright: piece(`${name}_upright`),
-    slight: piece(`${name}_slight`),
-    strong: piece(`${name}_strong`),
+  // (a glow mask's name ends in `_glow` after its lean: `polyp_upright_glow`)
+  const lean = (name, end = "") => ({
+    upright: piece(`${name}_upright${end}`),
+    slight: piece(`${name}_slight${end}`),
+    strong: piece(`${name}_strong${end}`),
   });
   const maybe = (f) => (glow ? f : null);
   return {
@@ -24,7 +25,7 @@ function pocillopora(form, glow) {
     tip45: piece("tip45"),
     tip45Glow: maybe(piece("tip45_glow")),
     polyp: lean("polyp"),
-    polypGlow: glow ? lean("polyp_glow") : null,
+    polypGlow: glow ? lean("polyp", "_glow") : null,
     skeleton: "pocillopora_skeleton_tile_base.png",
     swatch: `pocillopora_${form}_symbiont_swatch.png`,
   };

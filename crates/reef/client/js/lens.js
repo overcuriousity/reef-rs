@@ -87,6 +87,13 @@ export function strainsInView(answer) {
   return [...sum].map(([id, molC]) => ({ id, molC })).sort((a, b) => b.molC - a.molC || a.id - b.id);
 }
 
+// Whether a pointer let go at (x, y), client pixels, after going down at `down` ([x, y] or
+// null) is a click, not a drag: a drag pans the tank, only a click picks.
+export const CLICK_SLOP_PX = 4;
+export function isClick(down, x, y) {
+  return Boolean(down) && Math.hypot(x - down[0], y - down[1]) <= CLICK_SLOP_PX;
+}
+
 // ---- the page's part ----
 
 function sameCell(a, b) {
@@ -282,9 +289,7 @@ export class Lens {
   }
 
   clicked(e) {
-    if (!this.on || !this.down) return;
-    // a drag pans the tank; only a click picks
-    if (Math.hypot(e.clientX - this.down[0], e.clientY - this.down[1]) > 4) return;
+    if (!this.on || !isClick(this.down, e.clientX, e.clientY)) return;
     const cell = this.view.cellAt(e.clientX, e.clientY);
     if (!cell) return;
     let strain = null;

@@ -95,3 +95,14 @@ test("every_listed_file_is_asked_for_once_under_the_folder", async () => {
   assert.ok(!asked.some((u) => u.includes("null")));
   assert.equal(Object.keys(loaded).length, asked.length);
 });
+
+test("every_listed_file_is_delivered", async () => {
+  const { readdirSync } = await import("node:fs");
+  const delivered = new Set(readdirSync(new URL("../client/sprites/", import.meta.url)));
+  const asked = [];
+  await loadSprites("sprites", async (url) => {
+    asked.push(url.slice("sprites/".length));
+    return new Sprite(1, 1, new Uint8Array(4));
+  });
+  assert.deepEqual(asked.filter((f) => !delivered.has(f)), []);
+});

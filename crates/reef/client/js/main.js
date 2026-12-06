@@ -15,8 +15,9 @@
 // loaded, and while it fails to load (asked for again after lampRetryS, as the lamp is), the
 // coral scene draws no corals; the front layer is drawn all the same.
 //
-// Over the canvas lies page text: the menu and its panels (menu.js, readouts.js), the quick
-// readings on the tank's top left corner (seen with the menu), the storage error's red line.
+// Over the canvas lies page text: the menu and its panels (menu.js, readouts.js, sheets.js),
+// the inspector (opened from the lens or by a click on a coral), the quick readings on the
+// tank's top left corner (seen with the menu), the storage error's red line.
 //
 // Test hook: `?adapt=D` (a number from 0 to 1) sets the degree of the eye's adaptation to the
 // lamp for this page in place of the palette's ADAPTATION, so screenshots at several degrees
@@ -26,13 +27,14 @@ import { Api } from "./api.js";
 import { makeReflectance } from "./colour.js";
 import { Controls } from "./controls.js";
 import { coralSceneOf, materialsOf } from "./coralscene.js";
-import { Corals } from "./corals.js";
+import { Corals, cellAt } from "./corals.js";
 import { Inspector } from "./inspector.js";
-import { Lens } from "./lens.js";
+import { Lens, isClick } from "./lens.js";
 import { Menu } from "./menu.js";
 import { PROTOCOL, Tank, PerTank } from "./protocol.js";
 import { Readouts, showQuick, groupName } from "./readouts.js";
 import { Scene, lampColours, lampChannelsOf, lampRetryS } from "./scene.js";
+import { Sheets, fitPlace } from "./sheets.js";
 import { Sprite, loadSprites, materialOf } from "./sprites.js";
 import { connect } from "./stream.js";
 import { View } from "./view.js";
@@ -47,7 +49,9 @@ const tank = new Tank();
 const api = new Api(location.href);
 const readouts = new Readouts(document.getElementById("readouts"), api);
 const controls = new Controls(document.getElementById("controls"), api);
-const inspector = new Inspector(document.getElementById("inspector"), api, () => tank.frame, () => live);
+const inspector = new Inspector(document.getElementById("inspector"), api, () => tank.frame, () => live,
+  () => (shown ? shown.hello : null));
+const sheets = new Sheets(document.getElementById("species"), api, new URL("shop/", location.href).href);
 const lens = new Lens({
   canvas,
   view,
@@ -71,7 +75,25 @@ new Menu(document, document.getElementById("menu"), {
     if (name === "readouts") readouts.setOpen(open);
     if (name === "lens") lens.setOn(open);
     if (name === "controls") controls.setOpen(open);
+    if (name === "species") sheets.setOpen(open);
   },
+});
+// A click on the tank (not a drag) while the lens is off: with a species sheet open, the fit
+// of a frag at that place (sheets.js: fitPlace); otherwise the coral cell under it, the front
+// layer's first, opens the inspector on its patch. (In lens mode the lens takes the click.)
+let downAt = null;
+canvas.addEventListener("pointerdown", (e) => (downAt = [e.clientX, e.clientY]));
+canvas.addEventListener("click", (e) => {
+  if (lens.on || !shown || !isClick(downAt, e.clientX, e.clientY)) return;
+  const art = view.artAt(e.clientX, e.clientY);
+  if (!art) return;
+  if (sheets.sheetOpen) {
+    const at = fitPlace(tank.frontKinds, shown.hello.width, shown.hello.height, shown.scene.cellPx, art.x, art.y);
+    sheets.fitAt(at.layer, at.x, at.y);
+    return;
+  }
+  const coral = cellAt(shown.corals.shapes, art.x, art.y);
+  if (coral) inspector.showPatch(coral.layer === 1 ? "front" : "rock", coral.x, coral.y);
 });
 // the quick readings lie on the top left corner of what is shown of the tank
 view.onPlace = (place) => {
