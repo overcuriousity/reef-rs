@@ -129,11 +129,13 @@ try {
   const xenia = colonies.find((c) => c.stalks.length > 0);
   check(xenia !== undefined, "no colony has a stalk");
   if (xenia) {
-    const [sx, baseY, height, width] = xenia.stalks[0];
-    const topY = baseY + 1 - height;
+    const stalk = xenia.stalks[0];
+    const [sx, topY] = stalk.steps[stalk.steps.length - 1];
+    const width = 3;
+    const left = sx - 1;
     const box = [];
     for (let ay = 2 * topY - 12; ay <= 2 * topY + 1; ay++) {
-      for (let ax = 2 * sx - 12; ax < 2 * (sx + width) + 12; ax++) if (ay >= 0) box.push([ax, ay]);
+      for (let ax = 2 * left - 12; ax < 2 * (left + width) + 12; ax++) if (ay >= 0) box.push([ax, ay]);
     }
     const patch = await page.evaluate(async (q) => (await fetch(q)).json(), `api/patch?layer=rock&x=${sx}&y=${topY}`);
     const colony = await page.evaluate(async (q) => (await fetch(q)).json(), `api/colony/${xenia.id}`);

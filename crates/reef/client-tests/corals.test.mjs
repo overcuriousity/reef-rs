@@ -49,7 +49,7 @@ test("the_bytes_of_one_xenia_frag_parse", () => {
   assert.ok(s.cells.flags.every((f) => f === 3));
   assert.deepEqual([...s.patchOfCell], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   assert.deepEqual(s.stalks, [
-    { colony: 0, steps: [[53, 45], [53, 44], [53, 43], [53, 42]], angle: 0, x: 52, baseY: 45, height: 4, polyps: 4 },
+    { colony: 0, steps: [[53, 45], [53, 44], [53, 43], [53, 42]], angle: 0 },
   ]);
   assert.deepEqual(s.tips, []);
   // a view into a larger buffer reads the same
@@ -109,8 +109,9 @@ test("a_stalk_parses_as_its_path", () => {
   assert.ok(Math.abs(bent.angle - (95 * Math.PI) / 127) < 1e-12);
   assert.deepEqual([short.colony, short.steps], [0, [[296, 30]]]);
   assert.ok(Math.abs(short.angle + (32 * Math.PI) / 127) < 1e-12);
-  // what the drawing before Task 16 takes: the foot's left column and row, the steps, the polyps
-  assert.deepEqual([bent.x, bent.baseY, bent.height, bent.polyps], [52, 45, 4, 4]);
+  // The drawing derives its crown from the path and species, not parser fields with a fixed cap.
+  assert.equal(bent.polyps, undefined);
+  assert.equal(bent.x, undefined);
   assert.deepEqual(s.tips, [{ colony: 3, x: 9, y: 8, dir: 2 }]);
   // straight down is π; a stalk cut short in its steps or its angle throws
   b[6 + 4 + 16] = 127;

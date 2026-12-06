@@ -138,29 +138,17 @@ test("a_pigment_without_yield_does_not_glow", () => {
 
 // --- in the coral scene ---
 
-const PX = 16; // a tank of 4 x 4 cells of 6 mm: 16 x 16 art pixels, 8 x 8 coral cells
+const W = 20, H = 90, PW = 80;
 const PATCH = 1;
-const species = (pink, green) => [
-  {
-    name: "pocillopora_damicornis",
-    plan: "StonyBranching",
-    host_c_m2: HOST_C_M2,
-    sym_c_m2_max: 0.4,
-    forms: [{ name: "pink", pigments: pink }, { name: "green", pigments: green }],
-  },
-];
+const species = (pink, green) => [{
+  name: "pocillopora_damicornis", plan: "StonyBranching", host_c_m2: HOST_C_M2,
+  sym_c_m2_max: 0.4, forms: [{ name: "pink", pigments: pink }, { name: "green", pigments: green }],
+}];
 function hello(pigments, full) {
   return {
-    protocol: 6,
-    cell_mm: 6,
-    cfg: { length_cells: 4, depth_m: 0.3, seed: 7 },
-    width: 4,
-    height: 4,
-    band_centres_nm: BAND_NM,
-    band_full_umol: full,
-    scatter: 0.3,
-    scatter_reach: 3,
-    species: species(pigments.pink, pigments.green),
+    protocol: 6, cell_mm: 6, cfg: { length_cells: W, depth_m: 0.3, seed: 7 },
+    width: W, height: H, band_centres_nm: BAND_NM, band_full_umol: full,
+    scatter: 0.3, scatter_reach: 3, species: species(pigments.pink, pigments.green),
   };
 }
 function flat(w, h, refl, alpha = 255) {
@@ -168,68 +156,42 @@ function flat(w, h, refl, alpha = 255) {
   for (let i = 0; i < w * h; i++) m.refl.set(typeof refl === "number" ? new Array(B).fill(refl) : refl, i * B);
   return m;
 }
-// a mask of w x h opaque where `on(i, j)`
-function mask(w, h, on) {
-  const m = flat(w, h, 1, 0);
-  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) m.alpha[j * w + i] = on(i, j) ? 255 : 0;
+function materials() {
+  const p = SPRITES.pocillopora;
+  const m = { [p.pink.swatch]: flat(8, 8, 0.4), [p.green.swatch]: flat(8, 8, 0.4) };
+  for (const form of ["pink", "green"]) for (const lean of ["upright", "slight", "strong"]) {
+    m[p[form].polyp[lean]] = flat(12, 3, 0.5, 0);
+  }
   return m;
 }
-const DARK_GREEN = BAND_NM.map((nm) => (nm > 490 && nm < 580 ? 0.3 : 0.05));
-const PINKISH = BAND_NM.map((nm) => (nm > 580 ? 0.6 : 0.2));
-// one polyp frame: its centre pixel and the one right of it opaque, in every frame
-const polypOpaque = (i, j) => j === 1 && i % 3 >= 1;
-function materials(over = {}) {
-  const p = SPRITES.pocillopora;
-  const m = {
-    [p.pink.tissue]: flat(16, 16, PINKISH),
-    [p.green.tissue]: flat(16, 16, DARK_GREEN),
-    [p.pink.skeleton]: flat(16, 16, 0.9),
-    [p.pink.swatch]: flat(8, 8, 0.4),
-    [p.green.swatch]: flat(8, 8, 0.4),
-    [p.pink.tip]: flat(8, 8, PINKISH),
-    [p.green.tip]: flat(8, 8, DARK_GREEN),
-    [p.pink.tip45]: flat(16, 8, PINKISH),
-    [p.green.tip45]: flat(16, 8, DARK_GREEN),
-    [p.green.tissueGlow]: mask(16, 16, () => false),
-    [p.green.tipGlow]: mask(8, 8, () => false),
-    [p.green.tip45Glow]: mask(16, 8, () => false),
-  };
-  for (const lean of ["upright", "slight", "strong"]) {
-    m[p.pink.polyp[lean]] = mask(12, 3, polypOpaque);
-    m[p.pink.polyp[lean]].refl = flat(12, 3, PINKISH).refl;
-    m[p.green.polyp[lean]] = mask(12, 3, polypOpaque);
-    m[p.green.polyp[lean]].refl = flat(12, 3, DARK_GREEN).refl;
-    m[p.green.polypGlow[lean]] = mask(12, 3, () => false);
-  }
-  return Object.assign(m, over);
-}
-// The coral scene of a tank with one stony colony of form `form` (0 pink, 1 green): the patch
-// cell (1, 1) with a tip on it pointing up, under `light` (16 bytes) on the patch, host byte
-// 127, drawn. `withHost(host)` draws it again after a state of the same light with that host byte.
 function drawn({ form, light, pigments = { pink: [], green: [] }, full = new Array(B).fill(100), mats = materials() }) {
   const h = hello(pigments, full);
-  const scene = new Scene(h, { grain: 0, rockTexture: 0 });
-  const lightPic = new Uint8Array(16 * B);
+  const scene = new Scene(h, { grain: 0, rockTexture: 0, shafts: 0, shading: 0 });
+  const lightPic = new Uint8Array(W * H * B).fill(120);
   scene.update(lightPic, new Uint8Array(0));
-  // shapes: one cell, no stalks, one tip
-  const sb = [1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, PATCH, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0];
+  const cells = [];
+  for (let y = 98; y < 102; y++) for (let x = 8; x < 12; x++) cells.push({ x, y });
+  const sb = [];
+  const u16 = (v) => sb.push(v & 255, v >> 8);
+  sb.push(cells.length, 0, 0, 0);
+  for (const c of cells) { u16(c.x); u16(c.y); u16(0); sb.push(0, PATCH); }
+  sb.push(0, 0, 0, 0);
   const shapes = parseShapes(Uint8Array.from(sb));
-  const st = new Uint8Array(20);
-  st[0] = 255; // polyps out
-  st[2] = 255;
-  st[3] = 127;
-  st.set(light, 4);
-  const colonies = [{ id: 1, species: 0, form, layer: 0, cells: 1, alive: true, flow: [0, 0] }];
-  const tank = { hello: h, frame: { step: 1, colonies }, light: lightPic, frontKinds: null, shapes, coralState: parseState(st, shapes) };
+  const st = new Uint8Array(20 * cells.length);
+  for (let p = 0; p < cells.length; p++) {
+    st[20 * p] = 255; st[20 * p + 2] = 255; st[20 * p + 3] = 127;
+    st.set(light, 20 * p + 4);
+  }
+  const colonies = [{ id: 1, species: 0, form, layer: 0, cells: cells.length, alive: true, flow: [0, 0, 0] }];
+  const tank = { hello: h, frame: { step: 1, colonies, readings: {} }, light: lightPic, frontKinds: null,
+    current: null, kinds: scene.kinds, shapes, coralState: parseState(st, shapes) };
   const corals = new Corals();
-  corals.setShapes(shapes, 0);
-  corals.setState(tank.coralState, 0);
-  corals.setColonies(colonies, 0);
-  const cs = new CoralScene(scene, h, mats, { grain: 0, rockTexture: 0 });
+  corals.setShapes(shapes, 0); corals.setState(tank.coralState, 0); corals.setColonies(colonies, 0);
+  const cs = new CoralScene(scene, h, mats, { grain: 0, rockTexture: 0, shading: 0 });
   cs.draw(tank, corals, 0);
   cs.withHost = (host) => {
     const next = Uint8Array.from(st);
-    next[3] = host;
+    for (let p = 0; p < cells.length; p++) next[20 * p + 3] = host;
     tank.coralState = parseState(next, shapes);
     corals.setState(tank.coralState, 1);
     cs.draw(tank, corals, 1);
@@ -237,28 +199,21 @@ function drawn({ form, light, pigments = { pink: [], green: [] }, full = new Arr
   };
   return cs;
 }
-// its picture
-const draw = (o) => drawn(o).pixels;
-const px = (pixels, x, y) => Array.from(pixels.subarray((y * PX + x) * 4, (y * PX + x) * 4 + 3));
-// the cell's four pixels (2, 2) to (3, 3); the tip's 8 x 8 sprite from (-1, -1), cut at the
-// picture's edge, covers the cell and the polyp covers (3, 3), so each is drawn without the other
-const CELL = [[2, 2], [3, 2], [2, 3], [3, 3]];
-const TIP_PX = [[0, 0], [5, 5], [6, 1]];
-// the polyp: its frame's centre at the cell's lower right pixel (3, 3) and the pixel right of it
-const POLYP_PX = [[3, 3], [4, 3]];
-const noTip = (m) => {
-  const p = SPRITES.pocillopora;
-  for (const f of ["pink", "green"]) {
-    m[p[f].tip] = flat(8, 8, 0, 0);
-    m[p[f].tip45] = flat(16, 8, 0, 0);
+function patterned(cs, pattern = true) {
+  const out = [];
+  for (let y = 0; y < cs.scene.height; y++) for (let x = 0; x < PW; x++) {
+    if (cs.colonyAt(x, y) && ((x * 3 + y * 5) % 7 === 0) === pattern) {
+      const at = 4 * (y * PW + x);
+      out.push(Array.from(cs.pixels.subarray(at, at + 3)));
+    }
   }
-  return m;
-};
-const noPolyp = (m) => {
-  const p = SPRITES.pocillopora;
-  for (const f of ["pink", "green"]) for (const lean of ["upright", "slight", "strong"]) m[p[f].polyp[lean]] = flat(12, 3, 0, 0);
-  return m;
-};
+  return out;
+}
+function meanChannel(cs, channel, pattern = true) {
+  const values = patterned(cs, pattern);
+  assert.ok(values.length > 0);
+  return values.reduce((s, c) => s + c[channel], 0) / values.length;
+}
 
 test("greener_under_blue_than_under_white_at_equal_par", () => {
   // the default reef lamp's channels (crates/reef-core/src/light.rs: Lamp::default_lamp)
@@ -268,72 +223,42 @@ test("greener_under_blue_than_under_white_at_equal_par", () => {
   const hump = norm(Array.from(gaussianBands(570, 60, BAND_NM)));
   const white = b450.map((v, b) => 0.35 * v + 0.65 * hump[b]);
   const full = new Array(B).fill(400);
-  // 150 µmol/m²/s of PAR (400 to 700 nm, bands 1 to 15) as light bytes
   const atPar = (s) => {
     const par = sum(s.slice(1));
     return s.map((v) => Math.round(((150 * v) / par / full[0]) * 255));
   };
-  const green = (light, pigments) => {
-    const m = noPolyp(noTip(materials()));
-    m[SPRITES.pocillopora.green.tissueGlow] = mask(16, 16, () => true);
-    return px(draw({ form: 1, light, pigments: { pink: [], green: pigments }, full, mats: m }), 2, 2)[1];
-  };
+  const green = (light, pigments) => meanChannel(drawn({ form: 1, light, pigments: { pink: [], green: pigments }, full }), 1);
   const underBlue = green(atPar(blue), [GREEN]);
   const underWhite = green(atPar(white), [GREEN]);
   assert.ok(underBlue > underWhite, `green ${underBlue} under blue, ${underWhite} under white`);
-  // and it is the glow that does it: without the pigment the white light gives the greener tissue
   assert.ok(green(atPar(blue), []) < green(atPar(white), []));
 });
 
-test("the_pink_form_glows_over_its_whole_tile", () => {
-  const light = new Array(B).fill(200);
-  const pigments = { pink: [POCILLOPORIN, RED], green: [] };
-  const lit = draw({ form: 0, light, pigments, mats: noTip(materials()) });
-  const plain = draw({ form: 0, light, mats: noTip(materials()) });
-  for (const [x, y] of CELL) assert.ok(px(lit, x, y)[0] > px(plain, x, y)[0], `tissue (${x}, ${y})`);
-  for (const [x, y] of POLYP_PX) assert.ok(px(lit, x, y)[0] > px(plain, x, y)[0], `polyp (${x}, ${y})`);
-  const litTip = draw({ form: 0, light, pigments, mats: noPolyp(materials()) });
-  const plainTip = draw({ form: 0, light, mats: noPolyp(materials()) });
-  for (const [x, y] of TIP_PX) assert.ok(px(litTip, x, y)[0] > px(plainTip, x, y)[0], `tip (${x}, ${y})`);
-  // the chromoprotein alone does not glow
-  assert.deepEqual(draw({ form: 0, light, pigments: { pink: [POCILLOPORIN], green: [] }, mats: noTip(materials()) }), plain);
+test("the_pink_form_glows_on_the_corallite_pattern", () => {
+  const light = new Array(B).fill(50);
+  const lit = drawn({ form: 0, light, pigments: { pink: [POCILLOPORIN, RED], green: [] } });
+  const plain = drawn({ form: 0, light, pigments: { pink: [POCILLOPORIN, { ...RED, quantum_yield: 0 }], green: [] } });
+  assert.ok(meanChannel(lit, 0) > meanChannel(plain, 0));
+  assert.deepEqual(patterned(lit, false), patterned(plain, false));
 });
 
-test("the_green_glow_stays_inside_its_mask", () => {
-  const light = new Array(B).fill(200);
-  const pigments = { pink: [], green: [GREEN] };
-  const p = SPRITES.pocillopora.green;
-  // the tissue mask on the cell's pixels (2, 2) and (3, 3) only; the polyps' on their centre
-  // pixel only; the tip's on its pixel (1, 1) only
-  const masked = (m) => {
-    m[p.tissueGlow] = mask(16, 16, (i, j) => (i === 2 && j === 2) || (i === 3 && j === 3));
-    for (const lean of ["upright", "slight", "strong"]) m[p.polypGlow[lean]] = mask(12, 3, (i, j) => j === 1 && i % 3 === 1);
-    m[p.tipGlow] = mask(8, 8, (i, j) => i === 1 && j === 1);
-    return m;
-  };
-  const lit = draw({ form: 1, light, pigments, mats: masked(noTip(materials())) });
-  const plain = draw({ form: 1, light, mats: masked(noTip(materials())) });
-  const brighter = (a, b, x, y) => px(a, x, y)[1] > px(b, x, y)[1];
-  assert.ok(brighter(lit, plain, 2, 2), "tissue inside the mask");
-  assert.deepEqual(px(lit, 3, 2), px(plain, 3, 2), "tissue outside the mask");
-  assert.deepEqual(px(lit, 2, 3), px(plain, 2, 3), "tissue outside the mask");
-  // (3, 3) is the polyp's centre pixel, inside the polyp's mask; (4, 3) is outside
-  assert.ok(brighter(lit, plain, 3, 3), "polyp inside the mask");
-  assert.deepEqual(px(lit, 4, 3), px(plain, 4, 3), "polyp outside the mask");
-  const litTip = draw({ form: 1, light, pigments, mats: masked(noPolyp(materials())) });
-  const plainTip = draw({ form: 1, light, mats: masked(noPolyp(materials())) });
-  // the tip sprite's pixel (1, 1) is art pixel (0, 0)
-  assert.ok(brighter(litTip, plainTip, 0, 0), "tip inside the mask");
-  for (const [x, y] of [[5, 5], [6, 1]]) assert.deepEqual(px(litTip, x, y), px(plainTip, x, y), "tip outside the mask");
+test("the_green_glow_follows_the_corallite_pattern", () => {
+  const light = new Array(B).fill(50);
+  const noYield = [{ ...GREEN, quantum_yield: 0 }];
+  const lit = drawn({ form: 1, light, pigments: { pink: [], green: [GREEN] } });
+  const plain = drawn({ form: 1, light, pigments: { pink: [], green: noYield } });
+  assert.ok(meanChannel(lit, 1) > meanChannel(plain, 1));
+  assert.deepEqual(patterned(lit, false), patterned(plain, false));
 });
 
-test("a_new_host_byte_changes_the_glow", () => {
-  // the light stays, the tissue thins: the patch is coloured again, with less glow
-  const light = new Array(B).fill(200);
-  const cs = drawn({ form: 0, light, pigments: { pink: [RED], green: [] }, mats: noPolyp(noTip(materials())) });
-  const thick = px(cs.pixels, 2, 2);
-  const thin = px(cs.withHost(20), 2, 2);
-  assert.ok(thin[0] < thick[0], `red ${thin[0]} with less tissue, ${thick[0]} before`);
-  const plain = px(draw({ form: 0, light, mats: noPolyp(noTip(materials())) }), 2, 2);
-  assert.deepEqual(px(cs.withHost(0), 2, 2), plain, "no tissue carbon, no glow");
+test("a_new_host_byte_changes_transmission_and_glow", () => {
+  const light = new Array(B).fill(50);
+  const cs = drawn({ form: 0, light, pigments: { pink: [RED], green: [] } });
+  const thick = meanChannel(cs, 0);
+  cs.withHost(20);
+  const thin = meanChannel(cs, 0);
+  assert.ok(thin > thick, `red ${thin} with less absorbing tissue, ${thick} before`);
+  cs.withHost(0);
+  const plain = drawn({ form: 0, light });
+  assert.deepEqual(cs.pixels, plain.pixels, "no tissue carbon, no glow");
 });
