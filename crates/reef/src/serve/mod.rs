@@ -8,6 +8,7 @@ pub mod inspect;
 pub mod lifecycle;
 pub mod maintenance;
 pub mod pictures;
+pub mod runin;
 pub mod sim;
 pub mod store;
 pub mod wire;
