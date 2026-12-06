@@ -49,6 +49,7 @@ use tokio::sync::{broadcast, watch};
 use super::auth::{Key, Throttle};
 use super::frame::Frame;
 use super::inspect::{self, InspectError, Question};
+use super::pictures::WIRE_ORDER;
 use super::sim::{MAX_FAST_FORWARD_DAYS, ReplyError, Request, SimHandle, WallClock};
 use super::store::Store;
 use super::wire;
@@ -196,9 +197,8 @@ struct Latest {
     frame: Arc<Frame>,
     /// The frame's text for `/api/state`: no pictures follow it.
     state: Utf8Bytes,
-    /// The newest films and light pictures sent, as messages.
-    films: Option<Bytes>,
-    light: Option<Bytes>,
+    /// The newest picture sent per tag (indexed by `tag - 1`), as messages.
+    pictures: [Option<Bytes>; 6],
     /// Taken away when the frames end, which closes the channel.
     tx: Option<broadcast::Sender<Arc<Vec<Message>>>>,
 }
@@ -209,51 +209,52 @@ impl Inner {
     }
 }
 
-/// The pictures viewers hold: those last sent to them.
+/// The pictures viewers hold: those last sent to them, one per tag (indexed by `tag - 1`).
 struct Held {
-    films: Arc<Vec<u8>>,
-    light: Arc<Vec<u8>>,
+    pictures: [Arc<Vec<u8>>; 6],
 }
 
 impl Held {
     /// Nothing sent yet.
     fn none() -> Held {
-        Held { films: Arc::new(Vec::new()), light: Arc::new(Vec::new()) }
+        Held { pictures: std::array::from_fn(|_| Arc::new(Vec::new())) }
     }
 
-    /// `frame`, with the pictures it names as held (`films_held`, `light_held`) added where it
-    /// does not carry them and viewers hold something else, as when the frame that carried them
-    /// was skipped. Viewers then hold what the frame names.
+    /// `frame`, with the pictures it names as held added where it does not carry them and
+    /// viewers hold something else, as when the frame that carried them was skipped. Viewers
+    /// then hold what the frame names.
     fn complete(&mut self, frame: Arc<Frame>) -> Arc<Frame> {
         let differs = |sent: &Arc<Vec<u8>>, held: &Arc<Vec<u8>>| !Arc::ptr_eq(sent, held) && **sent != **held;
-        let films = frame.films.is_none() && differs(&self.films, &frame.films_held);
-        let light = frame.light.is_none() && differs(&self.light, &frame.light_held);
-        self.films = frame.films_held.clone();
-        self.light = frame.light_held.clone();
-        if !films && !light {
+        let owed: Vec<u8> = WIRE_ORDER
+            .into_iter()
+            .filter(|t| {
+                frame.pictures.sent(*t).is_none()
+                    && differs(&self.pictures[usize::from(*t) - 1], frame.pictures.held(*t))
+            })
+            .collect();
+        for tag in WIRE_ORDER {
+            self.pictures[usize::from(tag) - 1] = frame.pictures.held(tag).clone();
+        }
+        if owed.is_empty() {
             return frame;
         }
         let mut f = (*frame).clone();
-        if films {
-            f.films = Some(f.films_held.clone());
-        }
-        if light {
-            f.light = Some(f.light_held.clone());
+        for tag in owed {
+            let bytes = f.pictures.held(tag).clone();
+            f.pictures.set(tag, bytes);
         }
         Arc::new(f)
     }
 }
 
-/// A frame as messages to viewers, and its text for `/api/state`.
-fn encode(frame: &Frame) -> (Vec<Message>, Utf8Bytes, Option<Bytes>, Option<Bytes>) {
+/// A frame as messages to viewers, its text for `/api/state`, and the pictures it carries.
+fn encode(frame: &Frame) -> (Vec<Message>, Utf8Bytes, Vec<(u8, Bytes)>) {
     let encoded = wire::encode(frame);
-    let films = encoded.films.map(Bytes::from);
-    let light = encoded.light.map(Bytes::from);
+    let pictures: Vec<(u8, Bytes)> = encoded.pictures.into_iter().map(|(t, b)| (t, Bytes::from(b))).collect();
     let mut msgs = vec![Message::Text(encoded.text.into())];
-    msgs.extend(films.clone().map(Message::Binary));
-    msgs.extend(light.clone().map(Message::Binary));
-    let state = wire::encode_text(frame, false, false).into();
-    (msgs, state, films, light)
+    msgs.extend(pictures.iter().map(|(_, b)| Message::Binary(b.clone())));
+    let state = wire::encode_text(frame, &[]).into();
+    (msgs, state, pictures)
 }
 
 impl Stream {
@@ -262,10 +263,14 @@ impl Stream {
     fn start(mut frames: watch::Receiver<Arc<Frame>>, opts: StreamOptions) -> Stream {
         let mut held = Held::none();
         let first = held.complete(frames.borrow_and_update().clone());
-        let (_, state, films, light) = encode(&first);
+        let (_, state, carried) = encode(&first);
+        let mut pictures: [Option<Bytes>; 6] = Default::default();
+        for (tag, bytes) in carried {
+            pictures[usize::from(tag) - 1] = Some(bytes);
+        }
         let (tx, _) = broadcast::channel(opts.broadcast_capacity.max(1));
         let inner = Arc::new(Inner {
-            latest: Mutex::new(Latest { frame: first, state, films, light, tx: Some(tx) }),
+            latest: Mutex::new(Latest { frame: first, state, pictures, tx: Some(tx) }),
             viewers: AtomicUsize::new(0),
             opts,
         });
@@ -290,16 +295,16 @@ impl Stream {
     /// The messages of the latest full state, and the channel that follows them; `None` once
     /// the frames have ended. The pictures may be older than the frame (see `wire`).
     fn join(&self) -> Option<(Vec<Message>, broadcast::Receiver<Arc<Vec<Message>>>)> {
-        let (frame, films, light, rx) = {
+        let (frame, pictures, rx) = {
             let latest = self.inner.latest();
             let rx = latest.tx.as_ref()?.subscribe();
-            (latest.frame.clone(), latest.films.clone(), latest.light.clone(), rx)
+            (latest.frame.clone(), latest.pictures.clone(), rx)
         };
         // the frame's text again, saying that the pictures follow; small, once per viewer
-        let text = wire::encode_text(&frame, films.is_some(), light.is_some());
+        let follow: Vec<u8> = WIRE_ORDER.into_iter().filter(|t| pictures[usize::from(*t) - 1].is_some()).collect();
+        let text = wire::encode_text(&frame, &follow);
         let mut msgs = vec![Message::Text(text.into())];
-        msgs.extend(films.map(Message::Binary));
-        msgs.extend(light.map(Message::Binary));
+        msgs.extend(follow.iter().filter_map(|t| pictures[usize::from(*t) - 1].clone()).map(Message::Binary));
         Some((msgs, rx))
     }
 
@@ -321,9 +326,9 @@ impl Drop for Seat {
 ///
 /// The simulation replaces the frame it published, so frames can pass unseen here when they
 /// come faster than they are encoded. The events of such a frame are lost to viewers; the
-/// measurement log is their record. Its pictures are not lost: every frame names the films and
-/// the light viewers should hold (`films_held`, `light_held`, the same allocation from one
-/// frame carrying the picture to the next), so whenever that is not the picture last sent
+/// measurement log is their record. Its pictures are not lost: every frame names the pictures
+/// viewers should hold (`Pictures::held`, the same allocation from one frame carrying the
+/// picture to the next), so whenever that is not the picture last sent
 /// here, it is sent with the frame seen (`Held::complete`). This needs no comparison of steps:
 /// it holds after skipped frames, a rollback, or a fan-out started late.
 async fn fan_out(mut frames: watch::Receiver<Arc<Frame>>, mut held: Held, inner: Arc<Inner>) {
@@ -331,17 +336,14 @@ async fn fan_out(mut frames: watch::Receiver<Arc<Frame>>, mut held: Held, inner:
         let frame = held.complete(frames.borrow_and_update().clone());
         // compressing the pictures takes a while; keep it off the runtime's thread
         let to_encode = frame.clone();
-        let Ok((msgs, state, films, light)) = tokio::task::spawn_blocking(move || encode(&to_encode)).await else {
+        let Ok((msgs, state, carried)) = tokio::task::spawn_blocking(move || encode(&to_encode)).await else {
             break;
         };
         let mut latest = inner.latest();
         latest.frame = frame;
         latest.state = state;
-        if films.is_some() {
-            latest.films = films;
-        }
-        if light.is_some() {
-            latest.light = light;
+        for (tag, bytes) in carried {
+            latest.pictures[usize::from(tag) - 1] = Some(bytes);
         }
         if let Some(tx) = &latest.tx {
             // no viewers is not an error
@@ -890,6 +892,7 @@ async fn file(uri: Uri) -> Response {
 mod tests {
     use super::*;
     use crate::serve::frame::Mode;
+    use crate::serve::pictures::{Pictures, TAG_FILMS, TAG_LIGHT};
     use serde_json::Value;
     use std::io::Read;
 
@@ -897,27 +900,21 @@ mod tests {
     fn first_frame() -> Frame {
         let w = crate::test_world::small(3, 0);
         let f = Frame::of(&w, None, Mode::Live, Vec::new());
-        assert!(f.films.is_some() && f.light.is_some());
+        assert!(f.pictures.sent(TAG_FILMS).is_some() && f.pictures.sent(TAG_LIGHT).is_some());
         f
     }
 
     /// The frame after `previous`, with new films and light where given (each byte that
     /// value), the held ones otherwise.
     fn next_with(previous: &Frame, films: Option<u8>, light: Option<u8>) -> Arc<Frame> {
-        let new = |v: Option<u8>, held: &Arc<Vec<u8>>| match v {
-            Some(v) => (true, Arc::new(vec![v; held.len()])),
-            None => (false, held.clone()),
-        };
-        let (films_new, films_held) = new(films, &previous.films_held);
-        let (light_new, light_held) = new(light, &previous.light_held);
-        Arc::new(Frame {
-            step: previous.step + 1,
-            films: films_new.then(|| films_held.clone()),
-            light: light_new.then(|| light_held.clone()),
-            films_held,
-            light_held,
-            ..previous.clone()
-        })
+        let mut pictures = Pictures::none();
+        for (tag, v) in [(TAG_FILMS, films), (TAG_LIGHT, light)] {
+            match v {
+                Some(v) => pictures.set(tag, Arc::new(vec![v; previous.pictures.held(tag).len()])),
+                None => pictures.keep(tag, &previous.pictures),
+            }
+        }
+        Arc::new(Frame { step: previous.step + 1, pictures, ..previous.clone() })
     }
 
     /// The frame after `previous`, without films, and with `light` if it carries a new one.
@@ -957,8 +954,8 @@ mod tests {
         assert_eq!((t["films"].as_bool(), t["light"].as_bool()), (Some(false), Some(true)));
         assert_eq!(msgs.len(), 2);
         let (tag, step, light) = picture(&msgs[1]);
-        assert_eq!((tag, step), (wire::TAG_LIGHT, 2));
-        assert_eq!(light, *f2.light_held);
+        assert_eq!((tag, step), (TAG_LIGHT, 2));
+        assert_eq!(light, **f2.pictures.held(TAG_LIGHT));
         // the light is not sent again while it stays what viewers hold
         let f3 = next(&f2, None);
         tx.send_replace(f3);
@@ -986,11 +983,11 @@ mod tests {
         assert_eq!((t["films"].as_bool(), t["light"].as_bool()), (Some(true), Some(false)));
         assert_eq!(msgs.len(), 2);
         let (tag, step, films) = picture(&msgs[1]);
-        assert_eq!((tag, step), (wire::TAG_FILMS, 2));
-        assert_eq!(films, *f2.films_held);
+        assert_eq!((tag, step), (TAG_FILMS, 2));
+        assert_eq!(films, **f2.pictures.held(TAG_FILMS));
         // a joining viewer gets them too
         let (msgs, _) = stream.join().unwrap();
-        assert_eq!(picture(&msgs[1]).2, *f2.films_held);
+        assert_eq!(picture(&msgs[1]).2, **f2.pictures.held(TAG_FILMS));
         // and they are not sent again while they stay what viewers hold
         tx.send_replace(next(&f2, None));
         let msgs = viewer.recv().await.unwrap();
@@ -1029,11 +1026,11 @@ mod tests {
         assert_eq!(t["step"], 3);
         assert_eq!((t["films"].as_bool(), t["light"].as_bool()), (Some(true), Some(true)));
         let (tag, step, films) = picture(&msgs[1]);
-        assert_eq!((tag, step), (wire::TAG_FILMS, 0));
-        assert_eq!(films, **f0.films.as_ref().unwrap());
+        assert_eq!((tag, step), (TAG_FILMS, 0));
+        assert_eq!(films, **f0.pictures.sent(TAG_FILMS).unwrap());
         let (tag, _, light) = picture(&msgs[2]);
-        assert_eq!(tag, wire::TAG_LIGHT);
-        assert_eq!(light, *f2.light_held);
+        assert_eq!(tag, TAG_LIGHT);
+        assert_eq!(light, **f2.pictures.held(TAG_LIGHT));
     }
 
     #[tokio::test]
@@ -1049,8 +1046,8 @@ mod tests {
         assert_eq!(t["step"], 2);
         assert_eq!(t["light"], true);
         let (tag, _, light) = picture(msgs.last().unwrap());
-        assert_eq!(tag, wire::TAG_LIGHT);
-        assert_eq!(light, *f2.light_held);
+        assert_eq!(tag, TAG_LIGHT);
+        assert_eq!(light, **f2.pictures.held(TAG_LIGHT));
     }
 
     #[tokio::test]

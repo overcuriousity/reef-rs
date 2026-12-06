@@ -5,6 +5,7 @@ pub mod frame;
 pub mod http;
 pub mod inspect;
 pub mod maintenance;
+pub mod pictures;
 pub mod sim;
 pub mod store;
 pub mod wire;

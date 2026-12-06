@@ -21,11 +21,11 @@
 //! A viewer is first sent `{"t":"hello",...}` with the fields of `Hello`, once; hello does not
 //! change during a connection (it is made once when the server starts). Then each frame is
 //! one text message, `{"t":"frame",...}`, with the fields of `Frame` under their Rust names
-//! (not `light_checked`, `light_held` and `films_held`, which are not sent); `films` and
+//! (not `light_checked` and `pictures`, which are not sent); `films` and
 //! `light` there are true when a binary message with that picture follows. A binary message
 //! is a tag byte (1 films, 2 light), a step as a little-endian u64, then the bytes in zlib
 //! format (what a browser's `DecompressionStream("deflate")` reads). The order of the bytes is
-//! given at `Frame::films` and `Frame::light`: 16 bands per slot or cell, slots and cells in
+//! given at `Frame::pictures`: 16 bands per slot or cell, slots and cells in
 //! row-major order.
 //!
 //! Order: a frame's pictures come straight after its text, films before light, and never
@@ -268,17 +268,15 @@ use reef_core::Event;
 use serde::Serialize;
 
 use super::frame::{Frame, Hello, Mode, Readings, StrainRow};
+use super::pictures::{TAG_FILMS, TAG_LIGHT, WIRE_ORDER};
 
 pub const PROTOCOL: u32 = 3;
-
-pub const TAG_FILMS: u8 = 1;
-pub const TAG_LIGHT: u8 = 2;
 
 /// One frame, ready to send to every viewer.
 pub struct Encoded {
     pub text: String,
-    pub films: Option<Vec<u8>>,
-    pub light: Option<Vec<u8>>,
+    /// The binary messages after the text: tag and message, in wire order.
+    pub pictures: Vec<(u8, Vec<u8>)>,
 }
 
 #[derive(Serialize)]
@@ -310,15 +308,16 @@ pub fn encode_hello(h: &Hello) -> String {
 }
 
 pub fn encode(frame: &Frame) -> Encoded {
-    Encoded {
-        text: encode_text(frame, frame.films.is_some(), frame.light.is_some()),
-        films: frame.films.as_ref().map(|b| binary(TAG_FILMS, frame.step, b)),
-        light: frame.light.as_ref().map(|b| binary(TAG_LIGHT, frame.step, b)),
-    }
+    let pictures: Vec<(u8, Vec<u8>)> = WIRE_ORDER
+        .into_iter()
+        .filter_map(|tag| frame.pictures.sent(tag).map(|b| (tag, binary(tag, frame.step, b))))
+        .collect();
+    let tags: Vec<u8> = pictures.iter().map(|(t, _)| *t).collect();
+    Encoded { text: encode_text(frame, &tags), pictures }
 }
 
-/// The text of a frame, saying whether a films and a light message follow it.
-pub fn encode_text(frame: &Frame, films: bool, light: bool) -> String {
+/// The text of a frame, saying which pictures (by tag) follow it.
+pub fn encode_text(frame: &Frame, follow: &[u8]) -> String {
     let text = FrameText {
         t: "frame",
         step: frame.step,
@@ -328,8 +327,8 @@ pub fn encode_text(frame: &Frame, films: bool, light: bool) -> String {
         strains: &frame.strains,
         lamp: &frame.lamp,
         events: &frame.events,
-        films,
-        light,
+        films: follow.contains(&TAG_FILMS),
+        light: follow.contains(&TAG_LIGHT),
         storage_error: &frame.storage_error,
         behind_s: frame.behind_s,
         utc_offset_minutes: frame.utc_offset_minutes,
@@ -338,7 +337,7 @@ pub fn encode_text(frame: &Frame, films: bool, light: bool) -> String {
 }
 
 /// Tag, step, then the bytes compressed.
-fn binary(tag: u8, step: u64, bytes: &[u8]) -> Vec<u8> {
+pub fn binary(tag: u8, step: u64, bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(9 + bytes.len() / 4);
     out.push(tag);
     out.extend_from_slice(&step.to_le_bytes());
@@ -425,10 +424,12 @@ mod tests {
         let lamp: Vec<f64> = v["lamp"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
         assert_eq!(lamp.len(), f.lamp.len());
         assert!(lamp.iter().zip(&f.lamp).all(|(a, b)| (a - b).abs() <= 1e-12));
-        assert!(["light_checked", "light_held", "films_held"].iter().all(|k| v.get(k).is_none()));
+        assert!(["light_checked", "pictures"].iter().all(|k| v.get(k).is_none()));
 
-        assert_eq!(inflate(e.films.as_ref().unwrap(), TAG_FILMS, 4321), **f.films.as_ref().unwrap());
-        assert_eq!(inflate(e.light.as_ref().unwrap(), TAG_LIGHT, 4321), **f.light.as_ref().unwrap());
+        let tags: Vec<u8> = e.pictures.iter().map(|(t, _)| *t).collect();
+        assert_eq!(tags, vec![TAG_FILMS, TAG_LIGHT]);
+        assert_eq!(inflate(&e.pictures[0].1, TAG_FILMS, 4321), **f.pictures.sent(TAG_FILMS).unwrap());
+        assert_eq!(inflate(&e.pictures[1].1, TAG_LIGHT, 4321), **f.pictures.sent(TAG_LIGHT).unwrap());
 
         // without pictures there are no binary messages
         w.step = 4322;
@@ -440,7 +441,7 @@ mod tests {
         assert_eq!(v["light"], false);
         assert_eq!(v["storage_error"], Value::Null);
         assert_eq!(v["behind_s"], 0);
-        assert!(e.films.is_none() && e.light.is_none());
+        assert!(e.pictures.is_empty());
     }
 
     #[test]
@@ -485,7 +486,7 @@ mod tests {
         let mut f = Frame::of(&world(), None, Mode::Live, Vec::new());
         f.readings.ph = f64::NAN;
         f.readings.o2 = f64::INFINITY;
-        let v: Value = serde_json::from_str(&encode_text(&f, false, false)).unwrap();
+        let v: Value = serde_json::from_str(&encode_text(&f, &[])).unwrap();
         assert_eq!(v["readings"]["ph"], Value::Null);
         assert_eq!(v["readings"]["o2"], Value::Null);
     }

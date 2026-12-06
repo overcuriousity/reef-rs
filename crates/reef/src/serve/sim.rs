@@ -672,7 +672,7 @@ impl<C: WallClock> Sim<C> {
             let previous = if fresh || resumed { None } else { Some(&*self.picture_base) };
             Frame::of(&self.world, previous, mode, events)
         };
-        if frame.films.is_some() || frame.light.is_some() {
+        if frame.pictures.any_sent() {
             self.last_pictures = Instant::now();
         }
         frame.storage_error = self.storage_error.clone();
@@ -1001,6 +1001,7 @@ mod tests {
     use super::*;
     use crate::serve::frame::Mode;
     use crate::serve::maintenance;
+    use crate::serve::pictures::{TAG_FILMS, TAG_LIGHT};
     use reef_core::config::STEPS_PER_DAY;
     use serde_json::{Value, json};
     use std::path::{Path, PathBuf};
@@ -1481,14 +1482,24 @@ mod tests {
             sim.publish(Mode::Live, false);
             let f = &sim.last_frame;
             assert!(f.behind_s > 0, "step {}", f.step);
-            assert!(f.films.is_none() && f.light.is_none(), "pictures at step {} during the catch-up", f.step);
-            assert!(Arc::ptr_eq(&f.films_held, &first.films_held) && Arc::ptr_eq(&f.light_held, &first.light_held));
+            assert!(
+                f.pictures.sent(TAG_FILMS).is_none() && f.pictures.sent(TAG_LIGHT).is_none(),
+                "pictures at step {} during the catch-up",
+                f.step
+            );
+            assert!(
+                Arc::ptr_eq(f.pictures.held(TAG_FILMS), first.pictures.held(TAG_FILMS))
+                    && Arc::ptr_eq(f.pictures.held(TAG_LIGHT), first.pictures.held(TAG_LIGHT))
+            );
         }
         sim.step_once();
         sim.publish(Mode::Live, false);
         let last = &sim.last_frame;
         assert_eq!((last.step, last.behind_s), (70, 0));
-        assert!(last.films.is_some() && last.light.is_some(), "the first frame on pace carries the pictures");
+        assert!(
+            last.pictures.sent(TAG_FILMS).is_some() && last.pictures.sent(TAG_LIGHT).is_some(),
+            "the first frame on pace carries the pictures"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1518,22 +1529,22 @@ mod tests {
             sim.step_once();
         }
         sim.publish(ff, false);
-        let held = sim.last_frame.films_held.clone();
+        let held = sim.last_frame.pictures.held(TAG_FILMS).clone();
         // step 65: a multiple of sixty was crossed on a frame that may not carry pictures
         sim.opts.picture_gap = Duration::from_secs(3600);
         for _ in 0..15 {
             sim.step_once();
         }
         sim.publish(ff, false);
-        assert!(sim.last_frame.films.is_none() && sim.last_frame.light.is_none());
-        assert!(Arc::ptr_eq(&sim.last_frame.films_held, &held));
+        assert!(sim.last_frame.pictures.sent(TAG_FILMS).is_none() && sim.last_frame.pictures.sent(TAG_LIGHT).is_none());
+        assert!(Arc::ptr_eq(sim.last_frame.pictures.held(TAG_FILMS), &held));
         // step 70, no further crossing: the next frame that may carry pictures carries the films
         for _ in 0..5 {
             sim.step_once();
         }
         sim.opts.picture_gap = Duration::ZERO;
         sim.publish(ff, false);
-        assert!(sim.last_frame.films.is_some(), "the films owed since step 60 were not sent");
+        assert!(sim.last_frame.pictures.sent(TAG_FILMS).is_some(), "the films owed since step 60 were not sent");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
