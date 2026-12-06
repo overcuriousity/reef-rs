@@ -108,6 +108,14 @@ export function valuesOf(equipment) {
   };
 }
 
+// The swatch colour of each of `count` lamp channel rows: CSS `rgb(r, g, b)` from `colours`
+// (R, G, B per channel at its full level, as scene.js's lampColours gives them), or "" for
+// every row while the colours are not known or are not one per row.
+export function channelSwatches(colours, count) {
+  if (!colours || colours.length !== 3 * count) return new Array(count).fill("");
+  return Array.from({ length: count }, (_, c) => `rgb(${colours[3 * c]}, ${colours[3 * c + 1]}, ${colours[3 * c + 2]})`);
+}
+
 // ---- the page's part ----
 
 // The forms: the command, what it is called, its fields (name, label, unit) and its button.
@@ -142,7 +150,8 @@ export class Controls {
     this.noTank = false;
     // told when the key is accepted or forgotten
     this.onKey = () => {};
-    // lamp channel names, from the equipment
+    // the lamp channels' screen colours at full level (channelSwatches), or null
+    this.channelColours = null;
     this.build();
     this.part("key-form").addEventListener("submit", (e) => {
       e.preventDefault();
@@ -300,20 +309,40 @@ export class Controls {
         else input.value = value;
       }
     }
-    // the lamp's caps, a form per channel
+    // the lamp's caps, a form per channel, each with a swatch of the channel's colour
     this.part("caps").replaceChildren(...e.lamp.channels.map((channel, i) => {
       const form = this.el("form", "", { "data-form": "SetLampLevelCap" });
       const input = this.el("input", "", { name: "percent", type: "number", step: "any", "aria-label": `${channel.name} cap` });
       input.value = shown(e.lamp_caps[i] * 100);
       const label = this.el("label");
       label.append(input, " %");
-      form.append(this.el("span", channel.name, { class: "title" }), label, this.el("button", "Set", { type: "submit" }));
+      const title = this.el("span", "", { class: "title" });
+      title.append(this.el("span", "", { class: "swatch channel", "aria-hidden": "true" }), channel.name);
+      form.append(title, label, this.el("button", "Set", { type: "submit" }));
       form.addEventListener("submit", (ev) => {
         ev.preventDefault();
         this.command("SetLampLevelCap", { channel: i, percent: input.value });
       });
       return form;
     }));
+    this.paintSwatches();
+  }
+
+  // The lamp channels' screen colours at full level (R, G, B per channel), or null.
+  setChannelColours(colours) {
+    const was = this.channelColours;
+    const same = colours === was || (colours && was && colours.length === was.length && was.every((v, i) => v === colours[i]));
+    if (same) return;
+    this.channelColours = colours ? Array.from(colours) : null;
+    this.paintSwatches();
+  }
+
+  paintSwatches() {
+    const swatches = this.part("caps").querySelectorAll(".swatch.channel");
+    const css = channelSwatches(this.channelColours, swatches.length);
+    swatches.forEach((s, i) => {
+      s.style.background = css[i];
+    });
   }
 
   // One request of the key holder's at a time: from "sending..." until the answer, further

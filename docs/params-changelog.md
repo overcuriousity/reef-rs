@@ -690,6 +690,21 @@ They are not simulation parameters; changes to them are listed here all the same
 - 2026-12-06: the tissue blend in `palette.js` (Stage 2 Plan C1, Task 9), display choices:
   `HOST_OVER_SKELETON = 0.35` and `SYMBIONT_COVER = 0.6`; see the section "Display: corals in the view"
   at the end.
+- 2026-12-06: the lamp's fixture, the glass rim, the cabinet and the room (`surround.js`; stage 2
+  completion, Task 19), all display choices. The bar of one segment per channel and
+  `LAMP_BAR_ART_PX` (fit.js) go; `CABINET_FRONT` (palette.js) is no longer drawn.
+  - The room `ROOM` = #05090A (it was black), as in the mock-ups the owner accepted.
+  - The fixture: a housing `LAMP_HOUSING_ART_PX` = 10 art pixels high in `LAMP_HOUSING` = #15191b,
+    `LAMP_LENGTH_SHARE` = 0.8 of the tank's length, hanging `LAMP_GAP_ART_PX` = 8 art pixels above
+    the tank's rim, with a glow strip `LAMP_GLOW_ART_PX` = 2 art pixels high under it. It is drawn
+    only with `LAMP_ROOM_ART_PX` = 20 art pixels or more above the tank. The glow's colour is the
+    channels' screen colours at full level (as before: the tank's converter on a perfect white under
+    the channel's light alone) times their levels, added and clipped; black when all are off.
+  - The glass rim: `RIM_ART_PX` = 2 art pixels in `RIM` = #3b4548.
+  - The cabinet: a top edge `CABINET_TOP_ART_PX` = 4 in `CABINET_TOP` = #2b3033, two doors in
+    `CABINET_DOOR` = #1c2022 parted by a seam `CABINET_SEAM_ART_PX` = 1, and a plinth
+    `CABINET_PLINTH_ART_PX` = 8 in `CABINET_PLINTH` = #101315.
+  - No simulation outcome is involved.
 
 ## 2026-12-05: Stage 2 Plan A, Task 14: calcification and growing branches
 

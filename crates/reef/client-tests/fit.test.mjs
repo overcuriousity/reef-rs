@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  fit, Pan, DRIFT_ART_PX_PER_S, DRAG_PAUSE_S, MIN_DRIFT_ART_PX, LAMP_BAR_ART_PX, ZOOM_MAX, wholeZoom, wheelSteps,
+  fit, Pan, DRIFT_ART_PX_PER_S, DRAG_PAUSE_S, MIN_DRIFT_ART_PX, ZOOM_MAX, wholeZoom, wheelSteps,
   WHEEL_STEP_PX,
 } from "../client/js/fit.js";
 
@@ -223,15 +223,14 @@ test("a_few_pixels_are_not_worth_a_drift", () => {
   assert.equal(at.offset, 8 + DRIFT_ART_PX_PER_S);
 });
 
-test("the_lamps_bar_is_slim_and_lies_on_the_tank", () => {
-  assert.equal(LAMP_BAR_ART_PX, 6);
-  // 900 high: 60 above at scale 2, the bar takes 12 of them
-  assert.equal(fit(1600, 900, TANK_W, 1).lampH, 12);
-  // 1366 × 768: 16 above, 12 for the bar
-  assert.equal(fit(1366, 768, TANK_W, 1).lampH, 12);
-  // the phone: only 4 device pixels above, all the bar's
-  assert.equal(fit(390, 844, TANK_W, 3).lampH, 4);
-  // nothing above: no bar
+test("the_lamps_fixture_takes_its_height_or_none", () => {
+  // 900 high: 60 above at scale 2 (30 art pixels): the housing and its gap, 18 art pixels
+  assert.equal(fit(1600, 900, TANK_W, 1).lampH, 36);
+  // 1366 × 768: 16 above (8 art pixels), less than 20 art pixels: no fixture
+  assert.equal(fit(1366, 768, TANK_W, 1).lampH, 0);
+  // the phone: only 4 device pixels above
+  assert.equal(fit(390, 844, TANK_W, 3).lampH, 0);
+  // nothing above: none
   assert.equal(fit(1920, 1080, TANK_W, 1).lampH, 0);
   assert.equal(fit(400, 300, TANK_W, 1).lampH, 0);
 });

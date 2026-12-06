@@ -15,11 +15,11 @@
 //   pixels (nothing smoothed, nothing stretched), read from the canvas's own pixels;
 // - `image-rendering` is `pixelated`;
 // - the mean brightness of the tank as shown, 0 to 255, is at least the given least;
-// - where there is room above the tank, the lamp's bar lies on the tank, at most 6 art pixels
-//   high, with one segment per channel, as many colours in view as segments and none black
-//   when a least brightness above 0 is asked (the tank is lit), and the room over it is black;
+// - the room is ROOM (surround.js) all over above the lamp; where there are 20 art pixels
+//   above the tank the lamp's fixture hangs there, its glow one colour along its length, not
+//   black when a least brightness above 0 is asked (the tank is lit);
 // - a view with fewer than 16 art pixels to pan over stands in the middle;
-// - below the tank the cabinet is flat CABINET_FRONT (palette.js);
+// - below the tank the cabinet shows only its greys (surround.js);
 // - where the tank is longer than the window, a drag of 100 CSS pixels moves the view
 //   100 × R / scale art pixels the other way (or to the tank's end), and the picture changes;
 // - the menu and the hover text on the tank are not seen at rest and are seen after the
@@ -40,7 +40,9 @@ import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-import { CABINET_FRONT } from "../client/js/palette.js";
+import {
+  lampHeight, ROOM, LAMP_GAP_ART_PX, LAMP_GLOW_ART_PX, CABINET_TOP, CABINET_DOOR, CABINET_PLINTH,
+} from "../client/js/surround.js";
 
 // Playwright is installed globally; `require` finds it through NODE_PATH, `import` would not.
 const require = createRequire(import.meta.url);
@@ -58,9 +60,12 @@ const least = Number(leastArg);
 const VIEWPORT = { width: Number(viewportParts[1]), height: Number(viewportParts[2]) };
 const DPR = Number(viewportParts[3]);
 const DRAG_CSS_PX = 100;
-// fit.js: LAMP_BAR_ART_PX and MIN_DRIFT_ART_PX
-const LAMP_BAR_ART_PX = 6;
+// fit.js: MIN_DRIFT_ART_PX
 const MIN_DRIFT_ART_PX = 16;
+// what measure needs of surround.js in the page: where the glow strip lies
+const SURROUND = { gapArtPx: LAMP_GAP_ART_PX, glowArtPx: LAMP_GLOW_ART_PX };
+// "#rrggbb" as the canvas's bytes "r,g,b"
+const bytes = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(",");
 
 const failures = [];
 const check = (ok, what) => {
@@ -68,7 +73,7 @@ const check = (ok, what) => {
 };
 
 // In the page: the layout the view wrote down, the page's sizes, and what the canvas holds.
-function measure() {
+function measure({ gapArtPx, glowArtPx }) {
   const c = document.getElementById("tank");
   const box = c.getBoundingClientRect();
   const n = (key) => Number(c.dataset[key]);
@@ -106,32 +111,27 @@ function measure() {
       if (!flat) ragged++;
     }
   }
-  // the lamp: the mean brightness of its bar, and of the room over it
-  let lampSum = 0;
-  const lampPixels = lay.lampH * lay.viewW * lay.scale;
-  let roomSum = 0;
+  // the room: the colour of the canvas's corner, and the pixels over the lamp not in it
+  const roomColour = `${d[0]},${d[1]},${d[2]}`;
+  let roomOff = 0;
   for (let y = 0; y < lay.tankTop - lay.lampH; y++) {
     for (let x = 0; x < c.width; x++) {
       const at = (y * c.width + x) * 4;
-      roomSum += d[at] + d[at + 1] + d[at + 2];
+      if (`${d[at]},${d[at + 1]},${d[at + 2]}` !== roomColour) roomOff++;
     }
   }
-  for (let y = lay.tankTop - lay.lampH; y < lay.tankTop; y++) {
-    for (let x = lay.tankLeft; x < lay.tankLeft + lay.viewW * lay.scale; x++) {
-      const at = (y * c.width + x) * 4;
-      lampSum += (d[at] + d[at + 1] + d[at + 2]) / 3;
-    }
-  }
-  // the colours along the lamp's middle row and the cabinet's
+  // the colours along a row over the tank's length, the room's left out
   const rowColours = (y) => {
     const seen = [];
     for (let x = lay.tankLeft; x < lay.tankLeft + lay.viewW * lay.scale; x++) {
       const at = (y * c.width + x) * 4;
       const colour = `${d[at]},${d[at + 1]},${d[at + 2]}`;
-      if (seen[seen.length - 1] !== colour) seen.push(colour);
+      if (colour !== roomColour && seen[seen.length - 1] !== colour) seen.push(colour);
     }
     return seen;
   };
+  // the glow's middle row
+  const glowY = lay.tankTop - gapArtPx * lay.scale + Math.floor((glowArtPx * lay.scale) / 2);
   const root = document.documentElement;
   return {
     ...lay,
@@ -146,9 +146,9 @@ function measure() {
     tankH,
     ragged,
     hash,
-    lampMean: lampPixels > 0 ? lampSum / lampPixels : 0,
-    roomSum,
-    lampColours: lay.lampH > 0 ? rowColours(lay.tankTop - Math.ceil(lay.lampH / 2)) : [],
+    roomColour,
+    roomOff,
+    lampColours: lay.lampH > 0 ? rowColours(glowY) : [],
     cabinetColours: lay.below > 0 ? rowColours(c.height - Math.ceil(lay.below / 2)) : [],
   };
 }
@@ -212,7 +212,7 @@ try {
     const box = document.getElementById("hover").getBoundingClientRect();
     return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2).id === "tank";
   }), "the hover text takes the pointer from the tank");
-  const m = await page.evaluate(measure);
+  const m = await page.evaluate(measure, SURROUND);
   const { hash, ...shown } = m;
   console.log(JSON.stringify(shown));
   console.log(`mean_brightness=${m.mean.toFixed(3)}`);
@@ -244,31 +244,19 @@ try {
   check(m.ragged === 0, `${m.ragged} art pixels are not flat squares of ${m.scale} device pixels`);
   check(m.rendering === "pixelated", `image-rendering is ${m.rendering}`);
   check(m.mean >= least, `mean brightness ${m.mean.toFixed(2)} is below ${least}`);
-  check(m.lampH === Math.min(m.above, LAMP_BAR_ART_PX * m.scale), `the lamp's bar is ${m.lampH} device pixels high`);
-  check(m.roomSum === 0, "the room over the lamp is not black");
-  if (m.above > 0) {
-    const channels = (await (await equipment).json()).lamp.channels.length;
-    check(m.lamp === channels, `the lamp has ${m.lamp} segments for ${channels} channels`);
-    // the segments in view: segment c spans the tank's art pixels round(c W / n) to
-    // round((c + 1) W / n)
-    let inView = 0;
-    for (let c = 0; c < channels; c++) {
-      const from = Math.max(Math.round((c * sceneW) / channels), m.pan);
-      const to = Math.min(Math.round(((c + 1) * sceneW) / channels), m.pan + m.viewW);
-      if (to > from) inView++;
-    }
-    if (least > 0) {
-      // a lit tank: every channel is on and has its own colour
-      check(m.lampColours.length === inView, `the lamp shows ${m.lampColours.length} colours, ${inView} segments are in view`);
-      check(m.lampMean > 0 && !m.lampColours.includes("0,0,0"), `the lamp over a lit tank: ${m.lampColours.join(" ")}`);
-    } else {
-      check(m.lampColours.length >= 1 && m.lampColours.length <= inView,
-        `the lamp shows ${m.lampColours.length} colours, ${inView} segments are in view`);
-    }
+  check(m.lampH === lampHeight(m.above, m.scale), `the lamp's fixture takes ${m.lampH} device pixels`);
+  check(m.roomColour === bytes(ROOM) && m.roomOff === 0,
+    `the room is ${m.roomColour} with ${m.roomOff} pixels over the lamp in other colours`);
+  check(m.lamp === (m.lampH > 0 ? 1 : 0), `the lamp is drawn: ${m.lamp}, its height ${m.lampH}`);
+  if (m.lampH > 0) {
+    // one glow along the fixture, no segment per channel
+    check(m.lampColours.length === 1, `the lamp's glow shows ${m.lampColours.length} colours: ${m.lampColours.join(" ")}`);
+    if (least > 0) check(!m.lampColours.includes("0,0,0"), `the lamp over a lit tank: ${m.lampColours.join(" ")}`);
   }
   if (m.below > 0) {
-    check(m.cabinetColours.length === 1 && m.cabinetColours[0] === CABINET_FRONT.join(","),
-      `the cabinet is not flat ${CABINET_FRONT.join(",")}: ${m.cabinetColours.join(" ")}`);
+    const greys = [CABINET_TOP, CABINET_DOOR, CABINET_PLINTH].map(bytes);
+    check(m.cabinetColours.length >= 1 && m.cabinetColours.every((c) => greys.includes(c)),
+      `the cabinet shows colours other than its greys: ${m.cabinetColours.join(" ")}`);
   }
   check(foreign.length === 0, `requests to other hosts: ${foreign.join(", ")}`);
 
@@ -354,7 +342,7 @@ try {
     await page.mouse.move(middle.x + (toLeft ? -DRAG_CSS_PX : DRAG_CSS_PX), middle.y, { steps: 10 });
     await page.mouse.up();
     await settle();
-    const after = await page.evaluate(measure);
+    const after = await page.evaluate(measure, SURROUND);
     console.log(`drag: pan ${m.pan} -> ${after.pan} of ${maxPan}`);
     check(after.pan !== m.pan && Math.abs(after.pan - want) <= 1,
       `a drag of ${DRAG_CSS_PX} px moved the view from ${m.pan} to ${after.pan}, not to ${want}`);

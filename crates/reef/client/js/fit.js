@@ -6,6 +6,8 @@
 // by a whole number from 1 to ZOOM_MAX. What does not fit sideways, and when zoomed up and
 // down, is reached by panning.
 
+import { lampHeight } from "./surround.js";
+
 // The tank's height in art pixels: 54 cm at 1.5 mm per art pixel (90 cells of 4 art pixels).
 export const TANK_H = 360;
 
@@ -22,10 +24,6 @@ export const DRAG_PAUSE_S = 20;
 // this many art pixels of the tank the view stands still in the middle (a drift would turn
 // round every few seconds); it can still be dragged. Source: display choice.
 export const MIN_DRIFT_ART_PX = 16;
-
-// The most the lamp's bar is high, art pixels (times the scale, in device pixels). Source:
-// display choice: a slim fixture lying on the tank, whatever height is left above it.
-export const LAMP_BAR_ART_PX = 6;
 
 // The largest zoom: six times the fitted size. Source: the owner (stage 2 completion design,
 // 5.8: "1 to 6 times the fitted size").
@@ -67,8 +65,9 @@ export function wheelSteps(rest, deltaY, deltaMode) {
 // - `above`, `below`: at zoom 1 the height left over, one third above the tank (the lamp) and
 //   the rest below (the cabinet). Both 0 when the tank is taller than the screen, and when
 //   zoomed.
-// - `lampH`: the height of the lamp's bar, which lies directly on the tank: LAMP_BAR_ART_PX
-//   art pixels, or all of `above` when that is less. The rest of `above` is room.
+// - `lampH`: the height the lamp's fixture takes above the tank (surround.js: lampHeight): its
+//   housing and the gap under it, or 0 when `above` holds less than LAMP_ROOM_ART_PX art
+//   pixels. The rest of `above` is room.
 // - `viewW`, `viewH`: how many art pixels of the picture's length and height are shown, whole
 //   ones only; at zoom 1 `viewH` is the tank's whole height, also on a screen lower than it.
 // - `maxPan`, `maxPanY`: the largest offsets of the view along the tank and down from its top,
@@ -100,7 +99,7 @@ export function fit(screenW, screenH, tankW, dpr, tankH = TANK_H, zoom = 1) {
   const above = leftover > 0 ? Math.floor(leftover / 3) : 0;
   const below = leftover > 0 ? leftover - above : 0;
   const tankTop = leftover >= 0 ? above : Math.floor(leftover / 2);
-  const lampH = Math.min(above, LAMP_BAR_ART_PX * scale);
+  const lampH = lampHeight(above, scale);
   return { base, zoom: 1, scale, tankTop, above, below, lampH, viewW, viewH: tankH, maxPan, maxPanY: 0, tankLeft };
 }
 
