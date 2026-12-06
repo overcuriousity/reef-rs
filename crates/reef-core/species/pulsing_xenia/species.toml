@@ -64,6 +64,9 @@ pulse_gain = { value = 6.1, unit = "- (the boundary layer is divided by 1 + gain
 pulse_cost = { value = 2.0e-6, unit = "mol C per m2 crown per s", source = "calibrated 2026-12-05 (was 5.0e-7): a fully pulsing frag then burns twice what a resting one does; Kremien et al. 2013 (PNAS 110:8978, read 2026-12-05) measured respiration 2.06 times higher in pulsing than in resting Heteroxenia fuscescens" }
 straight_steps = { value = 3.0, unit = "steps of one fine cell", source = "assumption (the completion of stage 2, 2026-12-06): a stalk grows straight out of the surface it stands on for about a centimetre before it turns" }
 steer_deg_per_step = { value = 10.0, unit = "degrees per step", source = "assumption (the completion of stage 2, 2026-12-06): the stalk turns towards the brighter side as a stony tip does (Pocillopora's phototropism_deg), a stalk hanging from an overhang comes round to upright in about 18 steps (5 cm)" }
+let_go_per_day = { value = 0.1, unit = "chance per day", source = "assumption (the completion of stage 2, 2026-12-06): a crowded, well-fed colony lets an outer stalk go about once in ten days. Real xenia releases pieces; no rate was found" }
+attach_per_hour = { value = 0.5, unit = "chance per tank hour while touching rock with room", source = "assumption (2026-12-06): a piece usually drifts for hours, not seconds, before it holds" }
+adrift_max_days = { value = 2.0, unit = "days", source = "assumption (2026-12-06, the design's section 4.2): a piece not attached after two tank days dies" }
 
 # No source for xenia pigments was found 2026-12-05, so no pigment and no glow is simulated.
 [[form]]

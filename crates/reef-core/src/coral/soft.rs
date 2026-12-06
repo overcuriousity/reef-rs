@@ -83,6 +83,9 @@ pub fn crown_areas(colony: &Colony, so: &Soft) -> Vec<f64> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reshaped {
     Same,
+    /// Nothing changed, though the colony has tissue to grow with: no stalk can take a step
+    /// and no free foot is within reach.
+    Crowded,
     /// These fine cells were claimed; the index of the stalk they started, if they are a
     /// new stalk and not a step on an old one.
     Grew(Vec<(usize, usize)>, Option<usize>),
@@ -90,7 +93,7 @@ pub enum Reshaped {
     Shrank(Vec<(usize, usize)>),
 }
 
-fn blank(x: usize, y: usize) -> CoralCell {
+pub(crate) fn blank(x: usize, y: usize) -> CoralCell {
     CoralCell {
         x: x as u16,
         y: y as u16,
@@ -298,7 +301,7 @@ fn next_step(
 
 /// A new stalk of two steps on the foot `foot`, straight along its way out `angle`: the
 /// stalk and its cells, if all of them are clear.
-fn start_stalk(
+pub(crate) fn start_stalk(
     foot: (usize, usize),
     angle: f32,
     so: &Soft,
@@ -447,7 +450,10 @@ pub fn reshape(
             best.map(|(_, stalk, new)| (Claim::Stalk(stalk), new))
         }
     };
-    let Some((claim, new)) = claim else { return Reshaped::Same };
+    let Some((claim, new)) = claim else {
+        let fed = tissue / cell_c(colony.depth_m, so) > (1.0 + so.grow_margin) * cells as f64;
+        return if fed { Reshaped::Crowded } else { Reshaped::Same };
+    };
     // is there tissue for it, at the depth the colony would then have?
     let mut wider = colony.clone();
     wider.cells.extend(new.iter().map(|(x, y)| blank(*x, *y)));
@@ -556,6 +562,7 @@ mod tests {
             species: built_in(),
             colonies: Vec::new(),
             next_id: 1,
+            adrift: Vec::new(),
             occ: [Occupancy::new(fw, fh), Occupancy::new(fw, fh)],
             today: Default::default(),
             yesterday: Default::default(),

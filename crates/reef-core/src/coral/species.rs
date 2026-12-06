@@ -157,6 +157,12 @@ pub struct Soft {
     pub straight_steps: f64,
     /// The most a stalk turns towards the light in one step, degrees.
     pub steer_deg_per_step: f64,
+    /// The chance per day that a well-fed colony with no room to grow lets an outer stalk go.
+    pub let_go_per_day: f64,
+    /// The chance per tank hour that a piece adrift attaches while it touches rock with room.
+    pub attach_per_hour: f64,
+    /// How long a piece lives adrift, days.
+    pub adrift_max_days: f64,
 }
 
 /// The table `key` of `t` with every `{ value, unit, source }` entry replaced by its value.
@@ -336,6 +342,9 @@ impl SpeciesDef {
                 number("soft.pulse_cost", s.pulse_cost)?;
                 number("soft.straight_steps", s.straight_steps)?;
                 number("soft.steer_deg_per_step", s.steer_deg_per_step)?;
+                share("soft.let_go_per_day", s.let_go_per_day)?;
+                share("soft.attach_per_hour", s.attach_per_hour)?;
+                above_zero("soft.adrift_max_days", s.adrift_max_days)?;
                 share("soft.grow_margin", s.grow_margin)?;
                 share("soft.shrink_at", s.shrink_at)
             }

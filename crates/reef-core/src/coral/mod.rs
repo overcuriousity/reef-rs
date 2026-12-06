@@ -12,6 +12,7 @@ pub mod place;
 pub mod reef_rock;
 pub mod sheet;
 pub mod skeleton;
+pub mod drift;
 pub mod soft;
 pub mod species;
 
@@ -335,6 +336,9 @@ pub struct Corals {
     pub species: Vec<SpeciesDef>,
     pub colonies: Vec<Colony>,
     pub next_id: u32,
+    /// Pieces of soft coral that let go of their colony and are carried by the current until
+    /// they attach, leave through the overflow or die (`drift`).
+    pub adrift: Vec<drift::Piece>,
     /// What stands in each layer's water; the index is `Layer as usize`.
     pub occ: [Occupancy; 2],
     /// What all colonies fixed, burnt and ate since the tank day began, and over the whole
@@ -360,6 +364,7 @@ impl Corals {
             species: species::built_in(),
             colonies: Vec::new(),
             next_id: 1,
+            adrift: Vec::new(),
             occ: [Occupancy::new(w, h), Occupancy::new(w, h)],
             today: DayTotals::default(),
             yesterday: DayTotals::default(),
@@ -377,6 +382,9 @@ impl Corals {
         let mut e = Elements::default();
         for c in &self.colonies {
             e.add(c.elements());
+        }
+        for piece in &self.adrift {
+            e.add(piece.elements());
         }
         e
     }
@@ -665,12 +673,15 @@ impl Corals {
                 }
             }
         }
+        for piece in &self.adrift {
+            piece.check(self).map_err(|e| format!("the piece adrift {}: {e}", piece.id))?;
+        }
         // how many colonies claim each fine cell
         let mut claims: [Vec<u8>; 2] = [vec![0; self.occ[0].kind.len()], vec![0; self.occ[1].kind.len()]];
         let mut ids = std::collections::HashSet::new();
         for c in &self.colonies {
             let id = c.id;
-            if !ids.insert(id) || id >= self.next_id {
+            if !ids.insert(id) || id >= self.next_id || self.adrift.iter().any(|p| p.id == id) {
                 return Err(format!("colony {id} has an id that is taken or was never given"));
             }
             let Some(def) = self.species.get(c.species as usize) else {

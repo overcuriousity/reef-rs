@@ -32,6 +32,9 @@ pub const NOTE: &str = "format 7 upgraded to 8: the current computed in three di
 /// 2026-12-06, the completion of stage 2).
 pub const STRAIGHT_STEPS: f64 = 3.0;
 pub const STEER_DEG_PER_STEP: f64 = 10.0;
+pub const LET_GO_PER_DAY: f64 = 0.1;
+pub const ATTACH_PER_HOUR: f64 = 0.5;
+pub const ADRIFT_MAX_DAYS: f64 = 2.0;
 
 /// A soft coral's stalk as format 7 held it: its left fine cell, the fine row it stands on,
 /// and its height in rows; always an upright column.
@@ -167,6 +170,9 @@ impl SpeciesDef {
                 pulse_cost: s.pulse_cost,
                 straight_steps: known.map_or(STRAIGHT_STEPS, |k| k.straight_steps),
                 steer_deg_per_step: known.map_or(STEER_DEG_PER_STEP, |k| k.steer_deg_per_step),
+                let_go_per_day: known.map_or(LET_GO_PER_DAY, |k| k.let_go_per_day),
+                attach_per_hour: known.map_or(ATTACH_PER_HOUR, |k| k.attach_per_hour),
+                adrift_max_days: known.map_or(ADRIFT_MAX_DAYS, |k| k.adrift_max_days),
             }),
             stock: self.stock,
             // not saved: the program's sheet comes when the tank is read
@@ -303,6 +309,7 @@ impl World {
                 species: c.species.into_iter().map(|s| s.upgrade(&known)).collect(),
                 colonies: c.colonies.into_iter().zip(widths).map(|(k, w)| k.upgrade(w)).collect(),
                 next_id: c.next_id,
+                adrift: Vec::new(),
                 occ: c.occ,
                 today: c.today,
                 yesterday: c.yesterday,

@@ -645,6 +645,7 @@ mod tests {
             species: vec![],
             colonies: vec![],
             next_id: 1,
+            adrift: Vec::new(),
             occ: [Occupancy::new(1, 1), Occupancy::new(1, 1)],
             today: Default::default(),
             yesterday: Default::default(),

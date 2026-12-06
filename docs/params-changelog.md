@@ -1370,3 +1370,11 @@ place, seed against stock against fixed behaviours, with and without touches.
   10 (it then turns towards the brighter side by up to 10° a step, as Pocillopora's tips do by
   `phototropism_deg`). A stalk holds on rock only; in the front layer also in front of rock. New
   stalks start at the nearest free foot along the rock surface within `spread_cells`.
+- **Xenia lets pieces go** (the owner, 2026-12-06). Three new numbers of the species, all
+  assumptions: `soft.let_go_per_day` 0.1 (a well-fed colony that can neither lengthen a stalk nor
+  find a free foot within reach lets its outer stalk go about once in ten days),
+  `soft.attach_per_hour` 0.5 (a piece adrift that touches rock with room holds on with this chance
+  per tank hour), `soft.adrift_max_days` 2 (after that it dies; its tissue goes to particles and its
+  reserve to dissolved organic carbon, as any coral's). A piece adrift is dormant: it neither
+  fixes nor burns nor catches. One that comes to the overflow leaves the tank and is booked as
+  exported. No measured rate of release or settlement was found.

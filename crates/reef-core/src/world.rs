@@ -1108,6 +1108,13 @@ impl World {
                 shapes_changed |= self.spawn_corals(sensed);
             }
         }
+        // 5d. Pieces of soft coral adrift, every step.
+        if !self.corals.adrift.is_empty() {
+            for (layer, cells) in crate::coral::drift::drift_step(self) {
+                self.shape_changed(layer, &cells);
+                shapes_changed = true;
+            }
+        }
         shapes_changed
     }
 
@@ -1432,9 +1439,15 @@ impl World {
             let (seed, step, id) = (self.cfg.seed, self.step, c.id);
             let occ = &mut occ[layer as usize];
             let mut new_stalk = None;
+            let mut crowded = false;
             let cells = if sp.soft.is_some() {
                 match reshape(c, occ, grid, behind, &self.cfg, light, sp, seed, step, room) {
                     Reshaped::Same => Vec::new(),
+                    Reshaped::Crowded => {
+                        let per_day = sp.soft.as_ref().map_or(0.0, |so| so.let_go_per_day);
+                        crowded = crate::coral::drift::lets_go(per_day, seed, id, step);
+                        Vec::new()
+                    }
                     Reshaped::Grew(cells, stalk) => {
                         self.events.push(Event::CoralGrew { id, step, cells: cells.len() as u32 });
                         new_stalk = stalk;
@@ -1459,6 +1472,19 @@ impl World {
             {
                 self.events.push(Event::CoralSplit { parent: id, child, step });
             }
+            // a well-fed colony with no room to grow may let an outer stalk go
+            let cells = if crowded {
+                let grids = [&self.grid, &self.front];
+                match crate::coral::drift::let_go(&mut self.corals, i, grids, &self.cfg, seed, step, &self.params) {
+                    Some((piece, _, freed)) => {
+                        self.events.push(Event::PieceLetGo { parent: id, piece, step });
+                        freed
+                    }
+                    None => cells,
+                }
+            } else {
+                cells
+            };
             if !cells.is_empty() {
                 self.shape_changed(layer, &cells);
                 changed = true;
