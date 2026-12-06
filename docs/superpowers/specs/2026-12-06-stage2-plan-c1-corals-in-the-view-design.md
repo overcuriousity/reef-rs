@@ -1,6 +1,7 @@
 # Stage 2 Plan C1: corals in the view (design)
 
-Written 2026-12-06. **Not yet approved by the owner.** Nothing of it is built.
+Written 2026-12-06. **Approved by the owner on 2026-12-06**, with the eight author's calls listed at
+its end. Nothing of it is built; the next step is the plan.
 
 Plan C is three projects, in this order (the owner agreed to the split on 2026-12-06):
 
@@ -202,7 +203,7 @@ for Kimi. The view must work with the art as it is.
 - Whether the pictures are sent whole or as differences.
 - The look of the inspector and the sheet, within the style guide of `docs/art/ui/`.
 
-## Calls made after the builder's check (2026-12-06), for the owner to confirm
+## Calls made after the builder's check (2026-12-06), approved with the design
 
 A reviewer read this document as a builder would. What it found, and what was settled here
 without the owner (each marked "author's call" above):
