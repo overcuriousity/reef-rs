@@ -89,7 +89,7 @@ fn sites(world: &World, noon: &NoonLight, species: usize) -> Vec<Site> {
     (0..fw * fh)
         .map(|i| (i % fw, i / fw))
         .filter(|(x, y)| {
-            world.corals.can_place([&world.grid, &world.front], species, Layer::Rock, *x, *y, &world.params).is_ok()
+            world.corals.can_place_shop([&world.grid, &world.front], species, Layer::Rock, *x, *y, &world.params).is_ok()
         })
         .map(|(x, y)| Site {
             at: (x, y),
@@ -310,19 +310,19 @@ pub fn place(world: &mut World, species: usize, net: &Net) -> Result<(u32, (usiz
     let occ = &world.corals.occ[Layer::Rock as usize];
     let (fw, fh) = (occ.w, occ.h);
     let site = (0..fw * fh).map(|i| (i % fw, i / fw)).find(|(x, y)| {
-        world.corals.can_place([&world.grid, &world.front], species, Layer::Rock, *x, *y, &world.params).is_ok()
+        world.corals.can_place_shop([&world.grid, &world.front], species, Layer::Rock, *x, *y, &world.params).is_ok()
     });
     let Some((x, y)) = site else {
         return Err("the side world has no place for a frag of this species".into());
     };
-    let id = world.add_frag_with(species, 0, net.clone(), Layer::Rock, x, y)?;
+    let id = world.add_shop_frag_with(species, 0, net.clone(), Layer::Rock, x, y)?;
     Ok((id, (x, y)))
 }
 
 /// Sets a frag of `species` (its first colour form) with `net` at the fine cell `at` of the
 /// rock layer. Returns the colony's id.
 pub fn place_at(world: &mut World, species: usize, net: &Net, at: (usize, usize)) -> Result<u32, String> {
-    world.add_frag_with(species, 0, net.clone(), Layer::Rock, at.0, at.1)
+    world.add_shop_frag_with(species, 0, net.clone(), Layer::Rock, at.0, at.1)
 }
 
 /// Runs `steps` with the corals alone in the held water, the frag at `site` disturbed at the

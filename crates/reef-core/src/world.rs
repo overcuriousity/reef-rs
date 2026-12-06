@@ -713,7 +713,7 @@ impl World {
                         net.clone()
                     }
                 };
-                let id = self.add_frag_with(sp, colour, net, layer, x, y).map_err(refused)?;
+                let id = self.add_shop_frag_with(sp, colour, net, layer, x, y).map_err(refused)?;
                 self.events.push(Event::CoralAdded { id, step: self.step, species });
             }
             Command::RemoveCoral { id } => {
@@ -994,7 +994,35 @@ impl World {
         x: usize,
         y: usize,
     ) -> Result<u32, String> {
-        let (id, cells) = self.corals.add_frag(
+        self.add_frag_of(species, form, net, layer, x, y, crate::coral::frag::Frag::Small)
+    }
+
+    /// Sets the 5 cm frag a keeper sets (`coral::frag::shop_frag`), with the network it comes
+    /// with: what `Command::AddCoral`, the hatchery and the placing tool set.
+    pub fn add_shop_frag_with(
+        &mut self,
+        species: usize,
+        form: usize,
+        net: Net,
+        layer: Layer,
+        x: usize,
+        y: usize,
+    ) -> Result<u32, String> {
+        self.add_frag_of(species, form, net, layer, x, y, crate::coral::frag::Frag::Shop)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn add_frag_of(
+        &mut self,
+        species: usize,
+        form: usize,
+        net: Net,
+        layer: Layer,
+        x: usize,
+        y: usize,
+        frag: crate::coral::frag::Frag,
+    ) -> Result<u32, String> {
+        let (id, cells) = self.corals.add_frag_of(
             &self.cfg,
             [&self.grid, &self.front],
             &mut self.ledger,
@@ -1006,6 +1034,7 @@ impl World {
             y,
             self.step,
             &self.params,
+            frag,
         )?;
         self.shape_changed(layer, &cells);
         Ok(id)
@@ -4023,7 +4052,7 @@ mod tests {
         };
         let kind = |g: &Grid, x: usize, y: usize| g.kind(x / FINE, y / FINE);
         let can = |w: &World, species: usize, layer: Layer, x: usize, y: usize| {
-            w.corals.can_place([&w.grid, &w.front], species, layer, x, y, &w.params).is_ok()
+            w.corals.can_place_shop([&w.grid, &w.front], species, layer, x, y, &w.params).is_ok()
         };
         for species in [0, 1] {
             // in open water: nothing to stand on
@@ -4033,35 +4062,38 @@ mod tests {
                     && (0..12).all(|dy| (0..9).all(|dx| kind(&w.grid, x + dx - 4, y + dy - 6) == CellKind::Water))
             });
             let why = refusal(w.apply(add_coral(species, &w, Layer::Rock, open.0, open.1)));
-            assert!(why.contains("needs rock to stand on"), "{why}");
+            assert!(why.contains("needs rock to stand on") || why.contains("needs rock to hold on to"), "{why}");
             // inside rock
             let rock = place(&|x, y| kind(&w.grid, x, y) == CellKind::Rock);
             let why = refusal(w.apply(add_coral(species, &w, Layer::Rock, rock.0, rock.1)));
             assert!(why.contains("is not open water"), "{why}");
             assert!(w.to_bytes() == bytes, "a refused frag changes nothing");
         }
-        // on the front bed, with no rock behind it: accepted
+        // on the front bed, with no rock behind it: a stony frag is accepted, a xenia is not
+        // (it holds on rock only)
         let bed = place(&|x, y| {
-            y + 1 < fh
-                && kind(&w.front, x, y + 1) == CellKind::Sand
-                && (0..3).all(|dx| (0..4).all(|dy| kind(&w.grid, x + dx, y - dy) != CellKind::Rock))
-                && can(&w, 1, Layer::Front, x, y)
+            y + 3 < fh
+                && kind(&w.front, x, y + 3) == CellKind::Sand
+                && (0..12).all(|dx| (0..20).all(|dy| kind(&w.grid, (x + dx).saturating_sub(6), y.saturating_sub(dy)) != CellKind::Rock))
+                && can(&w, 0, Layer::Front, x, y)
         });
-        w.apply(add_coral(1, &w, Layer::Front, bed.0, bed.1)).unwrap();
-        // in front of rock, with open water under it: accepted
+        let why = refusal(w.apply(add_coral(1, &w, Layer::Front, bed.0, bed.1)));
+        assert!(why.contains("needs rock to hold on to, or rock behind it"), "{why}");
+        w.apply(add_coral(0, &w, Layer::Front, bed.0, bed.1)).unwrap();
+        // in front of rock, with open water under it: a xenia is accepted
         let wall = place(&|x, y| {
             kind(&w.grid, x, y) == CellKind::Rock
                 && (x as i64 - bed.0 as i64).abs() > 20
                 && (0..8).all(|dy| kind(&w.front, x, y + dy) == CellKind::Water)
-                && can(&w, 0, Layer::Front, x, y)
+                && can(&w, 1, Layer::Front, x, y)
         });
-        w.apply(add_coral(0, &w, Layer::Front, wall.0, wall.1)).unwrap();
+        w.apply(add_coral(1, &w, Layer::Front, wall.0, wall.1)).unwrap();
         // and on rock in the rock layer
-        let on_rock = crate::testutil::frag_site(&w, 0, Layer::Rock, 0, 0);
+        let on_rock = crate::testutil::shop_site(&w, 0, Layer::Rock, 0, 0);
         w.apply(add_coral(0, &w, Layer::Rock, on_rock.0, on_rock.1)).unwrap();
         assert_eq!(w.corals.colonies.len(), 3);
         assert_eq!(w.events.iter().filter(|e| matches!(e, Event::CoralAdded { .. })).count(), 3);
-        assert!(w.events.contains(&Event::CoralAdded { id: 1, step: 0, species: "pulsing_xenia".into() }));
+        assert!(w.events.contains(&Event::CoralAdded { id: 1, step: 0, species: "pocillopora_damicornis".into() }));
         assert_eq!(
             w.corals.colonies.iter().map(|c| c.layer).collect::<Vec<_>>(),
             [Layer::Front, Layer::Front, Layer::Rock]
@@ -4070,7 +4102,7 @@ mod tests {
         // beside another colony: refused, and nothing changes (the rule's distances are
         // tested on a level floor in `no_frag_within_two_cells_of_another_colony`)
         let bytes = w.to_bytes();
-        let why = refusal(w.apply(add_coral(1, &w, Layer::Front, bed.0 + 4, bed.1)));
+        let why = refusal(w.apply(add_coral(0, &w, Layer::Front, bed.0 + 4, bed.1)));
         assert!(
             why.contains("within 2 cells") || why.contains("to stand on") || why.contains("not open water"),
             "{why}"
@@ -4341,9 +4373,9 @@ mod tests {
         let mut w = crate::testutil::small_world(4);
         w.shift_clock(12 * 3600);
         // one frag in each layer
-        let (x, y) = crate::testutil::frag_site(&w, 0, Layer::Rock, 0, 0);
+        let (x, y) = crate::testutil::shop_site(&w, 0, Layer::Rock, 0, 0);
         w.apply(add_coral(0, &w, Layer::Rock, x, y)).unwrap();
-        let (x, y) = crate::testutil::frag_site(&w, 1, Layer::Front, 0, 0);
+        let (x, y) = crate::testutil::shop_site(&w, 1, Layer::Front, 0, 0);
         w.apply(add_coral(1, &w, Layer::Front, x, y)).unwrap();
         let tissue: Vec<f64> = w.corals.colonies.iter().map(|c| c.tissue_c()).collect();
         let start = w.inventory();

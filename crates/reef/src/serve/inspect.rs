@@ -1204,13 +1204,13 @@ mod tests {
         // the top row: no rock to stand on, and the surface row besides
         let v = fit(Layer::Rock, 10, 1).unwrap();
         assert_eq!(v["can_place"], false);
-        let why = w.corals.can_place([&w.grid, &w.front], 1, Layer::Rock, 10, 1, &w.params).unwrap_err();
+        let why = w.corals.can_place_shop([&w.grid, &w.front], 1, Layer::Rock, 10, 1, &w.params).unwrap_err();
         assert_eq!(v["reason"], why);
         for key in ["par_noon", "par_min", "par_stress", "flow_m_s", "flow_min"] {
             assert!(v.get(key).is_some(), "{key}");
         }
         // where a frag can stand
-        let (x, y) = crate::test_world::frag_site(&w, 1, Layer::Rock, 0, 0);
+        let (x, y) = crate::test_world::shop_site(&w, 1, Layer::Rock);
         let v = fit(Layer::Rock, x, y).unwrap();
         assert_eq!((v["can_place"].as_bool(), v["reason"].is_null()), (Some(true), true));
         assert!(v["par_noon"].as_f64().unwrap() > 0.0);

@@ -326,6 +326,31 @@ pub(crate) fn start_stalk(
     whole.then_some((Stalk { steps: vec![first, second], tip: end, angle }, new))
 }
 
+/// A stalk of `steps` steps on the foot `foot`, straight along `angle`, with its cells: if
+/// every step may be built and none of its cells is in `taken`.
+pub fn straight_stalk(
+    foot: (usize, usize),
+    angle: f32,
+    steps: usize,
+    so: &Soft,
+    occ: &Occupancy,
+    grid: &Grid,
+    taken: &HashSet<(usize, usize)>,
+) -> Option<(Stalk, Vec<(usize, usize)>)> {
+    let none = HashSet::new();
+    let (mut stalk, mut cells) = start_stalk(foot, angle, so, occ, grid, &none)?;
+    while stalk.height() < steps {
+        let own: HashSet<(usize, usize)> = cells.iter().copied().collect();
+        let (step, end) = step_from(stalk.tip, angle, Some(stalk.far_end()))?;
+        let new = step_claim(&step, width(so), occ, grid, &own)?;
+        cells.extend(new);
+        stalk.steps.push(step);
+        stalk.tip = end;
+    }
+    stalk.steps.truncate(steps.max(1));
+    cells.iter().all(|cell| !taken.contains(cell)).then_some((stalk, cells))
+}
+
 /// Once an hour: lets a living soft colony fit its shape to its tissue.
 ///
 /// 1. Tissue for more than `1 + grow_margin` times its cells: the shortest stalk below

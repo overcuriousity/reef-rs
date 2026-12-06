@@ -43,6 +43,16 @@ pub(crate) mod test_world {
             .expect("the small tank has room for a frag")
     }
 
+    /// The first fine cell of `layer`, row by row from the top, where the 5 cm frag a keeper
+    /// sets of species `species` can stand.
+    pub fn shop_site(w: &World, species: usize, layer: Layer) -> (usize, usize) {
+        let occ = &w.corals.occ[layer as usize];
+        (0..occ.w * occ.h)
+            .map(|i| (i % occ.w, i / occ.w))
+            .find(|(x, y)| w.corals.can_place_shop([&w.grid, &w.front], species, layer, *x, *y, &w.params).is_ok())
+            .expect("the small tank has room for a shop frag")
+    }
+
     /// The small tank of `seed` at midnight with a naive frag of each species on rock in the
     /// rock layer (colonies 0 and 1: Pocillopora, xenia), and a xenia frag on the front layer's
     /// bed (colony 2), as `reef_core`'s own test tank with corals.

@@ -36,14 +36,14 @@ fn main() {
         };
         let mut sites: Vec<(usize, usize, f32)> = (0..fw * fh).map(|i| (i % fw, i / fw))
             .filter(|(x, y)| placed.iter().all(|(px, py)| (*px as i64 - *x as i64).abs() + (*py as i64 - *y as i64).abs() >= 16))
-            .filter(|(x, y)| w.corals.can_place([&w.grid, &w.front], sp, Layer::Rock, *x, *y, &w.params).is_ok())
+            .filter(|(x, y)| w.corals.can_place_shop([&w.grid, &w.front], sp, Layer::Rock, *x, *y, &w.params).is_ok())
             .map(|(x, y)| (x, y, flow_at(x, y))).collect();
         let fast: Vec<_> = sites.iter().filter(|s| s.2 >= 0.15).cloned().collect();
         if !fast.is_empty() { sites = fast; }
         // the highest of them; among equals the fastest water
         sites.sort_by(|p, q| p.1.cmp(&q.1).then(q.2.partial_cmp(&p.2).unwrap()));
         let (x, y, flow) = sites[0];
-        let id = w.add_frag_with(sp, 0, net, Layer::Rock, x, y).unwrap();
+        let id = w.add_shop_frag_with(sp, 0, net, Layer::Rock, x, y).unwrap();
         placed.push((x, y));
         let mut lit = w.clone();
         lit.relight(&lit.lamp_at(noon));

@@ -89,7 +89,7 @@ fn info_lists_the_colonies() {
     let (fw, fh) = (w.grid.w * FINE, w.grid.h * FINE);
     let (x, y) = (0..fw * fh)
         .map(|i| (i % fw, i / fw))
-        .find(|(x, y)| w.corals.can_place([&w.grid, &w.front], 1, Layer::Front, *x, *y, &w.params).is_ok())
+        .find(|(x, y)| w.corals.can_place_shop([&w.grid, &w.front], 1, Layer::Front, *x, *y, &w.params).is_ok())
         .expect("room for a frag");
     w.apply(TankCommand::AddCoral {
         species: "pulsing_xenia".into(),
@@ -104,10 +104,13 @@ fn info_lists_the_colonies() {
     let o = reef(&dir, &["info", "c.reef"]);
     assert!(o.status.success(), "{}", stderr(&o));
     let text = stdout(&o);
-    assert!(text.contains("corals    1 colonies, 1 alive, 12 patches"), "{text}");
+    // (a 5 cm frag: as many patches as it has cells, a stalk being tissue throughout)
+    let cells = w.corals.colonies[0].cells.len();
+    assert!(cells > 12);
+    assert!(text.contains(&format!("corals    1 colonies, 1 alive, {cells} patches")), "{text}");
     let line = text.lines().find(|l| l.contains("pulsing_xenia")).unwrap_or_else(|| panic!("no colony line:\n{text}"));
     assert!(
-        line.contains("#1") && line.contains("front") && line.contains("alive") && line.contains("12 cells"),
+        line.contains("#1") && line.contains("front") && line.contains("alive") && line.contains(&format!("{cells} cells")),
         "{line}"
     );
     assert!(text.contains("rock layer:") && text.contains("front layer: 0 rock and"), "{text}");

@@ -13,6 +13,7 @@ pub mod reef_rock;
 pub mod sheet;
 pub mod skeleton;
 pub mod drift;
+pub mod frag;
 pub mod soft;
 pub mod species;
 
@@ -486,13 +487,44 @@ impl Corals {
         y: usize,
         p: &Params,
     ) -> Result<(), String> {
-        self.can_place_beside(grids, species, layer, x, y, p, self.n_patches())
+        self.can_place_beside(grids, species, layer, x, y, p, self.n_patches(), frag::Frag::Small)
+    }
+
+    /// `can_place` for the 5 cm frag a keeper sets (`frag::shop_frag`).
+    pub fn can_place_shop(
+        &self,
+        grids: [&Grid; 2],
+        species: usize,
+        layer: Layer,
+        x: usize,
+        y: usize,
+        p: &Params,
+    ) -> Result<(), String> {
+        self.can_place_beside(grids, species, layer, x, y, p, self.n_patches(), frag::Frag::Shop)
+    }
+
+    /// The cells, tips and stalks of a frag of `sp` at (x, y) of the layer `fine`: the small
+    /// one (`frag_shape`) or the shop's (`frag::shop_frag`).
+    pub fn shape_of(
+        fine: &Fine,
+        behind: Option<&Grid>,
+        sp: &SpeciesDef,
+        x: usize,
+        y: usize,
+        frag: frag::Frag,
+    ) -> Result<frag::FragShape, String> {
+        match frag {
+            frag::Frag::Small => {
+                Corals::frag_shape(fine, behind, sp, x, y).map(|(cells, tips, stalks)| frag::FragShape { cells, tips, stalks })
+            }
+            frag::Frag::Shop => frag::shop_frag(fine, behind, sp, x, y),
+        }
     }
 
     /// `can_place` with the tank's patches counted beforehand (`n_patches`), for a caller
-    /// that asks of many places.
+    /// that asks of many places, and for either frag.
     #[allow(clippy::too_many_arguments)]
-    fn can_place_beside(
+    pub(crate) fn can_place_beside(
         &self,
         grids: [&Grid; 2],
         species: usize,
@@ -501,13 +533,17 @@ impl Corals {
         y: usize,
         p: &Params,
         n_patches: usize,
+        frag: frag::Frag,
     ) -> Result<(), String> {
         let Some(sp) = self.species.get(species) else {
             return Err(format!("there is no coral species {species}"));
         };
         let fine = self.fine(layer, grids[layer as usize]);
         let behind = (layer == Layer::Front).then_some(grids[Layer::Rock as usize]);
-        let (cells, _, _) = Corals::frag_shape(&fine, behind, sp, x, y)?;
+        if !fine.in_bounds(x as i64, y as i64) {
+            return Err(format!("fine cell ({x}, {y}) lies outside the tank"));
+        }
+        let cells = Corals::shape_of(&fine, behind, sp, x, y, frag)?.cells;
         if cells.iter().any(|(_, cy)| *cy == 0) {
             return Err("a frag may not reach the surface row".into());
         }
@@ -627,6 +663,27 @@ impl Corals {
         step: u64,
         p: &Params,
     ) -> Result<(u32, Vec<(usize, usize)>), String> {
+        self.add_frag_of(cfg, grids, ledger, species, form, net, layer, x, y, step, p, frag::Frag::Small)
+    }
+
+    /// `add_frag` for either frag: the small one, or the 5 cm one a keeper sets
+    /// (`frag::shop_frag`), filled in the same way, cell by cell.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_frag_of(
+        &mut self,
+        cfg: &WorldConfig,
+        grids: [&Grid; 2],
+        ledger: &mut Ledger,
+        species: usize,
+        form: usize,
+        net: Net,
+        layer: Layer,
+        x: usize,
+        y: usize,
+        step: u64,
+        p: &Params,
+        frag: frag::Frag,
+    ) -> Result<(u32, Vec<(usize, usize)>), String> {
         let grid = grids[layer as usize];
         let behind = (layer == Layer::Front).then_some(grids[Layer::Rock as usize]);
         let max_patches = p.coral.max_patches;
@@ -636,8 +693,9 @@ impl Corals {
         if form >= sp.forms.len() {
             return Err(format!("{} has no colour form {form}", sp.name));
         }
-        self.can_place(grids, species, layer, x, y, p)?;
-        let (taken, tips, stalks) = Corals::frag_shape(&self.fine(layer, grid), behind, &sp, x, y)?;
+        self.can_place_beside(grids, species, layer, x, y, p, self.n_patches(), frag)?;
+        let frag::FragShape { cells: taken, tips, stalks } =
+            Corals::shape_of(&self.fine(layer, grid), behind, &sp, x, y, frag)?;
         let kind = if sp.stony.is_some() { CORAL } else { SOFT };
         for (cx, cy) in &taken {
             self.occ[layer as usize].set(grid, *cx, *cy, kind);

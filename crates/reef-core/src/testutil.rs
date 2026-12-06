@@ -131,6 +131,24 @@ pub fn frag_site(
         .expect("the small world has room for a frag")
 }
 
+/// `frag_site` for the 5 cm frag a keeper sets (`Corals::can_place_shop`).
+pub fn shop_site(
+    w: &crate::world::World,
+    species: usize,
+    layer: crate::config::Layer,
+    after: usize,
+    clear: usize,
+) -> (usize, usize) {
+    let (fw, fh) = (w.corals.occ[layer as usize].w, w.corals.occ[layer as usize].h);
+    (0..fw * fh)
+        .map(|i| (i % fw, i / fw))
+        .find(|(x, y)| {
+            *x >= after + clear
+                && w.corals.can_place_shop([&w.grid, &w.front], species, layer, *x, *y, &w.params).is_ok()
+        })
+        .expect("the small world has room for a shop frag")
+}
+
 /// The small world with a naive frag of each species on rock in the rock layer (colonies 0
 /// and 1: Pocillopora, xenia), and a xenia frag on the front layer's bed (colony 2).
 pub fn coral_world(seed: u64) -> crate::world::World {

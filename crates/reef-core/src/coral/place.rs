@@ -6,6 +6,7 @@
 use crate::config::{FINE, HEIGHT_FINE, Layer};
 use crate::coral::Corals;
 use crate::coral::needs::Needs;
+use crate::coral::frag::Frag;
 use crate::flow::Flow;
 use crate::light::{LightField, N_BANDS, light_from_profile, row_profile};
 use crate::world::World;
@@ -51,13 +52,13 @@ impl NoonLight {
     }
 
     /// The largest PAR (µmol photons per m² per s, from 400 nm) over the fine cells a frag of
-    /// `species` set at (x, y) of `layer` would take (`Corals::frag_shape`); `None` if the
+    /// `species` set at (x, y) of `layer` would take (the 5 cm frag, `frag::shop_frag`); `None` if the
     /// frag has no shape there.
     pub fn par_at(&self, world: &World, species: usize, layer: Layer, x: usize, y: usize) -> Option<f64> {
         let sp = world.corals.species.get(species)?;
         let fine = world.fine(layer);
         let behind = (layer == Layer::Front).then_some(&world.grid);
-        let (cells, _, _) = Corals::frag_shape(&fine, behind, sp, x, y).ok()?;
+        let cells = Corals::shape_of(&fine, behind, sp, x, y, Frag::Shop).ok()?.cells;
         let field = &self.light[layer as usize];
         cells.iter().map(|(cx, cy)| LightField::par(&field.cell[cy * fine.occ.w + cx])).reduce(f64::max)
     }
@@ -114,7 +115,7 @@ fn speed(world: &World, speeds: &[Flow; 2], layer: Layer, x: usize, y: usize) ->
 
 /// A frag of `species` (whose needs are `needs`) at fine cell (x, y) of `layer`. Reads only.
 pub fn fit(world: &World, noon: &NoonLight, needs: &Needs, species: usize, layer: Layer, x: usize, y: usize) -> Fit {
-    let can_place = world.corals.can_place([&world.grid, &world.front], species, layer, x, y, &world.params);
+    let can_place = world.corals.can_place_shop([&world.grid, &world.front], species, layer, x, y, &world.params);
     let par_noon = noon.par_at(world, species, layer, x, y);
     let flow_m_s = speed(world, &world.speeds(), layer, x, y);
     Fit { can_place, par_noon, flow_m_s, light: light_level(par_noon, needs), flow: flow_level(flow_m_s, needs) }
@@ -150,7 +151,7 @@ pub fn places(world: &World, noon: &NoonLight, needs: &Needs, species: usize) ->
             for x in 0..w {
                 // a frag takes its own cell: most cells fail here, before its shape is made
                 if !fine.is_water(x, y)
-                    || world.corals.can_place_beside(grids, species, layer, x, y, &world.params, n_patches).is_err()
+                    || world.corals.can_place_beside(grids, species, layer, x, y, &world.params, n_patches, Frag::Shop).is_err()
                 {
                     continue;
                 }
@@ -190,7 +191,7 @@ mod tests {
 
     /// A place of the rock layer where a xenia frag can stand.
     fn standable(w: &World) -> (usize, usize) {
-        frag_site(w, 1, Layer::Rock, 0, 0)
+        crate::testutil::shop_site(w, 1, Layer::Rock, 0, 0)
     }
 
     #[test]
@@ -204,7 +205,7 @@ mod tests {
             .unwrap();
         let f = fit(&w, &noon, &needs(Some(1.0), None, Some(0.0)), 0, Layer::Rock, x, y);
         let sp = &w.corals.species[0];
-        let why = Corals::frag_shape(&w.fine(Layer::Rock), None, sp, x, y).unwrap_err();
+        let why = Corals::shape_of(&w.fine(Layer::Rock), None, sp, x, y, Frag::Shop).unwrap_err();
         assert_eq!(f.can_place, Err(why));
         assert_eq!(f.par_noon, None);
         assert_eq!(f.light, Level::TooLittle);
@@ -276,7 +277,7 @@ mod tests {
             for layer in [Layer::Rock, Layer::Front] {
                 let occ = &w.corals.occ[layer as usize];
                 for (x, y) in (0..occ.w * occ.h).map(|i| (i % occ.w, i / occ.w)) {
-                    if w.corals.can_place([&w.grid, &w.front], species, layer, x, y, &w.params).is_ok() {
+                    if w.corals.can_place_shop([&w.grid, &w.front], species, layer, x, y, &w.params).is_ok() {
                         standable += 1;
                         let f = fit(&w, &noon, &n, species, layer, x, y);
                         par_most = par_most.max(f.par_noon.unwrap());

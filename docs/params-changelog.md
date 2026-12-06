@@ -1391,3 +1391,12 @@ place, seed against stock against fixed behaviours, with and without touches.
   nor `maint_host` was changed. The ratio of 15 to the particle catch does not hold in the model,
   whose xenia catches more particles and drifting cells (about 2.5e-8) than the measured animal.
   Pocillopora takes none for want of a measurement.
+- **A frag from the shop is a small grown coral of about 5 cm** (the owner, 2026-12-06). Pocillopora: a
+  piece laid out by the species' own growth geometry (`branch_radius_cells`, `fork_half_angle_deg`),
+  forking after 0.7 of `fork_every_cells` (the shortest way a growing branch goes before it forks),
+  until it stands 5 cm high: 17 or 18 fine cells, four live tips. Xenia: a stalk of 17 steps straight
+  out of the rock and up to two more of 14 steps on the nearest free feet. Filled cell by cell as the
+  small frag was. `AddCoral`, the fit and the count of places, the hatchery and `tools/place-frags`
+  set this frag; a recruit stays the small one. A xenia frag holds on rock only (in the front layer
+  also in front of rock), no longer on the front bed's sand. In the smallest tank one whole frag's
+  ration at the feeding share of 0.3 can come up against the feeder's daily limit.
