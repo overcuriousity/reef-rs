@@ -73,20 +73,32 @@ art is used. C1 comes first because the shop and stocking of C2 need corals that
 - `hello` gains `species: [{name, latin, plan, forms: [{name, pigments}]}]` and the symbionts'
   full density (`sym_c_m2_max`) per species. A protocol 3 client is refused with the existing
   version message.
-- **Coral picture** (binary, tag 3), sent when a multiple of 60 steps is crossed, at once after a
-  colony's shape changes, after a `Disturb`, and when the step goes back (rollback), as the films
-  are. Per coral cell: `x, y: u16` (fine cells), `layer: u8`, colony index `u16`, flags `u8`
-  (patch, soft, tip, dead), `ext: u8`, `sym: u8` (255 = full density), and for a patch the 16
-  bands of the light on its face (`World::face_light`, scaled as the light picture). Per xenia
-  stalk: `x, base_y, height, polyps`, `pulse: u8`. Per tip its direction, for the 45° caps.
-- **Frame text** gains `colonies: [{id, species, form, layer, cells, alive, ext, pulse, flow: [vx, vy]}]`
-  (the colony's mean extension and pulsing and the current at its place, every frame, so the
-  browser can ease them between coral pictures) and, in `readings`, the water's particle and
-  drifting-cell carbon, `omega_arag` and `moon_lit`.
-- **Flow picture** (binary, tag 4), sent after each flow refresh (once a tank day) and to a new
-  viewer: the current of the rock layer's open water per environment cell, two signed bytes. The
-  front layer has no flow field; motes there move with the fastest open water of their row, as
-  the simulation's rule says.
+- **Coral shapes** (binary, tag 3), sent to a new viewer, at once after a colony's shape changes
+  (growth, death, a frag added or removed) and when the step goes back (rollback). Per coral
+  cell: `x, y: u16` (fine cells), `layer: u8`, colony index `u16`, flags `u8` (patch, soft, tip,
+  dead). Per xenia stalk: `x, base_y, height, polyps`. Per tip its direction, for the 45° caps.
+- **Coral state** (binary, tag 4), in the order of the shapes' patches: `ext: u8`, `pulse: u8`,
+  `sym: u8` (255 = full density), the host's carbon per area as a byte (the pigments' absorption
+  depends on it), and the 16 bands of the light on the patch's face (`World::face_light`, scaled
+  as the light picture). Sent with every live frame in which any byte changed, so a polyp that
+  draws in is seen within a step; during a fast forward at the pictures' rhythm.
+  **(author's call: a picture only every 60 steps would show a withdrawal up to ten minutes late)**
+- **Frame text** gains `colonies: [{id, species, form, layer, cells, alive, flow: [vx, vy]}]` (the
+  current at the colony's place) and, in `readings`, the water's particle and drifting-cell
+  carbon, `omega_arag` and `moon_lit`.
+- **Flow picture** (binary, tag 5), sent after each flow refresh (once a tank day) and to a new
+  viewer: the current of the rock layer's open water per environment cell, two signed bytes.
+- **The current's direction.** The simulation keeps only the speed today; the flow solver's
+  vectors are thrown away. C1 keeps them in the world beside the speed: filled at every flow
+  refresh and after loading, not saved (the file format does not change), read by nothing in the
+  simulation. The front layer has no flow field: its corals and motes lean and drift with the
+  rock layer's fastest open water of their row, speed and direction, as the simulation's rule
+  for the front layer says. **(author's call)**
+- **The ground can change.** Dead skeleton becomes rock at a day's end, and a rollback can undo
+  it, but `hello` carries the cell kinds once. C1 sends the kinds as a picture of their own
+  (tag 6) to a new viewer and whenever they change, before the films that are numbered by them;
+  it carries the front layer's kinds too (front bed and front rock), on which front corals
+  stand. The films of the front layer are not streamed in C1. **(author's call)**
 - Each picture is built once per sending and shared by all viewers.
 
 ### Drawing
@@ -103,9 +115,15 @@ art is used. C1 comes first because the shop and stocking of C2 need corals that
   fewer symbionts the brown thins and the bare skeleton tile shows through the tissue. Dead cells
   are the bare skeleton tile. The blend's constants are display constants, listed under "Display"
   in `docs/params-changelog.md`. **(author's call on the blend)**
+- Xenia has no skeleton: where its symbionts are gone, plain white shows through the stalk tile.
+  No new art.
 - Polyps: per patch one polyp, its strip frame chosen by the eased `ext`. Xenia: stalk tile with
-  base and top piece, a crown of `polyps` per stalk from the pulse strip, the frame advanced on
-  the browser's clock at the rate `pulse` gives; the bud strip when the polyps are in.
+  base and top piece, a crown of `polyps` per stalk from the pulse strip; the bud strip when the
+  polyps are in.
+- **Xenia's beat.** The simulation holds how strongly a stalk pulses (0 to 1), not how often. The
+  view beats at a rate proportional to it: full pulsing is 36 beats a minute (assumption: real
+  pulsing xenia beat about 30 to 45 times a minute; recalled, no source opened), none is still.
+  A display constant. **(author's call)**
 
 ### Motion
 
@@ -125,7 +143,14 @@ art is used. C1 comes first because the shop and stocking of C2 need corals that
 Per patch the browser computes, with the species' pigments, what the simulation computes: the
 light each pigment absorbs per band; emitted photons are absorbed photons times the quantum
 yield, spread over the emission band and added to the reflected spectrum before the converter.
-The glow layers are masks only. Only Pocillopora's green form has a pigment.
+The glow layers are masks only.
+
+- A pigment without a glow mask glows over the whole tissue tile. The species file gives the pink
+  form a red fluorescent protein (yield 0.1) besides its non-glowing pocilloporin, and no pink
+  mask was drawn (the brief told the artist the pink form has no glow, which was wrong). The view
+  shows what the simulation holds. **(author's call)**
+- A pigment's absorption is not taken out of the reflected light a second time: the sprite's
+  colour already is the tissue with its pigments. **(author's call)**
 
 ### Inspector and species sheets
 
@@ -134,7 +159,15 @@ The glow layers are masks only. Only Pocillopora's green form has a pigment.
 - `GET /api/cell` for a coral cell: the patch (light, extension, symbionts, stress, what the
   network senses and answers, `World::patch_view`) and its colony's id.
 - `GET /api/species` and `GET /api/species/{name}`: the definition, the prose and origin, `needs`,
-  and per need "met now" or "not met now" for the tank as a whole.
+  and per need "met now" or "not met now" for the tank as a whole. Temperature, saturation and
+  food are the tank's values. Light and current belong to a place: the need is met when at least
+  one place where a frag can stand has enough of it (light: between the need and the stress
+  light at the tank's own lamp at the brightest step of its day), and the sheet says how many
+  such places there are. Space, tank length and companions (spec 10) have nothing to check
+  against before animals exist and are left out. **(author's call)**
+- The sheet's prose lives in `species/<name>/sheet.toml` beside the definition (the master plan's
+  name for it). The builder writes it, each statement with its source or marked as recalled;
+  the owner reads it before it ships.
 - `GET /api/species/{name}/fit?layer&x&y`: whether a frag can stand there (`can_place`, with its
   reason) and how the place's noon light and current compare with the species' needs and stress
   light. This is the owner's decision of 2026-12-06 on the stress light: the sheet's figure keeps
@@ -168,3 +201,18 @@ for Kimi. The view must work with the art as it is.
   display constants).
 - Whether the pictures are sent whole or as differences.
 - The look of the inspector and the sheet, within the style guide of `docs/art/ui/`.
+
+## Calls made after the builder's check (2026-12-06), for the owner to confirm
+
+A reviewer read this document as a builder would. What it found, and what was settled here
+without the owner (each marked "author's call" above):
+
+1. The current's direction is kept beside the speed, unsaved.
+2. Cell kinds are streamed as a picture, because dead skeleton becomes rock; the front layer's
+   kinds are streamed, its films are not.
+3. The pink form glows red over its whole tissue, as the species file has it.
+4. "Met now" for light and current means: at least one standable place has it.
+5. The builder writes the sheets' prose; the owner reads it.
+6. Xenia beats up to 36 times a minute, in proportion to its pulsing.
+7. Bleached xenia shows white.
+8. Per-patch state travels with every live frame in which it changed.
