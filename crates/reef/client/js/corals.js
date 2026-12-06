@@ -119,6 +119,8 @@ export class Corals {
     this.state = null;
     this.flow = null;
     this.colonyIds = [];
+    // whether the last colony rows hold a living colony (see `moving`)
+    this._alive = false;
     this._flowFrom = new Float32Array(0);
     this._flowTo = new Float32Array(0);
     this._flowAt = 0;
@@ -225,6 +227,7 @@ export class Corals {
     });
     const n = rows.length;
     this.colonyIds = rows.map((r) => r.id);
+    this._alive = rows.some((r) => r.alive);
     this._flowFrom = new Float32Array(2 * n);
     this._flowTo = new Float32Array(2 * n);
     this._flowOut = new Float32Array(2 * n);
@@ -241,6 +244,12 @@ export class Corals {
     this._flowAt = nowMs;
     this._out.colonyFlow = this._flowOut;
     this._out.flutterMs = this._flutter;
+  }
+
+  // True while the tank holds a living colony (by the last colony rows): its picture is to be
+  // drawn on every animation frame, since its polyps and stalks move.
+  get moving() {
+    return this._alive;
   }
 
   _flowAtNow(nowMs) {

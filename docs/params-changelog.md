@@ -687,6 +687,9 @@ They are not simulation parameters; changes to them are listed here all the same
   weaker lean strip), `FLUTTER_HZ_PER_M_S = 4` (flutter cycles a second per m/s of current) and
   `XENIA_BEATS_PER_MIN = 36` (a fully pulsing xenia; an assumption, real ones beat about 30 to 45 a
   minute, recalled, no source opened).
+- 2026-12-06: the tissue blend in `palette.js` (Stage 2 Plan C1, Task 9), display choices:
+  `HOST_OVER_SKELETON = 0.35` and `SYMBIONT_COVER = 0.6`; see the section "Display: corals in the view"
+  at the end.
 
 ## 2026-12-05: Stage 2 Plan A, Task 14: calcification and growing branches
 
@@ -1172,3 +1175,24 @@ Decided by the owner on 2026-12-06 on the proposals of `docs/handoff-2026-12-06.
   settings; more generations may be asked for. A generation passes on only its best `keep` networks,
   so the result is that of a run that never stopped (unit test). Reason: a cloud session's container
   is suspended when the session idles, which killed a hatch at generation 35 of 200 on 2026-12-06.
+
+## Display: corals in the view
+
+Stage 2 Plan C1, Task 9, 2026-12-06: the view draws coral skeleton, tissue and tips, lit by the light
+on each patch's face, and the front layer's sand and rock over the rock layer. Two constants in
+`crates/reef/client/js/palette.js`, both display only: no simulation value or outcome is involved.
+
+| Name | Value | Unit | What it does | Source |
+|---|---|---|---|---|
+| `HOST_OVER_SKELETON` | 0.35 | share | how much of the host's colour a patch without symbionts shows over its skeleton tile | display choice |
+| `SYMBIONT_COVER` | 0.6 | share | how far a patch at full symbiont density takes on its symbiont swatch's colour | display choice |
+
+- **The tissue blend.** Per art pixel, with s = sym / 255: reflectance = lerp(skeleton, host,
+  `HOST_OVER_SKELETON` + (1 − `HOST_OVER_SKELETON`) × s), then times lerp(1, swatch, `SYMBIONT_COVER` × s)
+  band by band. Full density is brownish over the host's colour, a pale patch shows the host colour, a
+  bleached one is mostly the skeleton seen through the tissue. A dead cell is the skeleton tile alone.
+- **Light, picture only.** A patch is lit by its face's light from the coral state picture; a cell inside a
+  branch (no patch flag) by its colony's mean; a tip by its colony's nearest patch. A dead cell has no face
+  light: in the rock layer it takes the light picture's value of its cell, in the front layer the front
+  face's light of its row (`scatter` × the row's unshadowed light), as the front layer's sand and rock do.
+  The front layer's films are not streamed, so its sand and rock show none.

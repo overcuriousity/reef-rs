@@ -7,9 +7,11 @@
 // pixel is ever smoothed or stretched. `image-rendering: pixelated` (style.css) covers the
 // case where the browser's own mapping of the canvas to the screen is not one to one.
 //
-// - The tank: the scene's picture (one canvas pixel per art pixel, kept off screen), the part
-//   from the pan's offset on. A tank longer than the screen drifts by (fit.js: Pan) and is
-//   dragged with a mouse, pen or finger; a shorter one stands in the middle of the room.
+// - The tank: the scene's picture, or once a coral scene is set (coralscene.js) its picture,
+//   the scene's with the corals and the front layer over it (one canvas pixel per art pixel,
+//   kept off screen), the part from the pan's offset on. A tank longer than the screen
+//   drifts by (fit.js: Pan) and is dragged with a mouse, pen or finger; a shorter one stands
+//   in the middle of the room.
 // - The lamp: a bar the length of the tank lying directly on it, at most LAMP_BAR_ART_PX art
 //   pixels high (fit: `lampH`; the rest of the height above the tank is room), one
 //   segment per lamp channel in the order of hello's `lamp_channels`, each in the colour
@@ -24,7 +26,10 @@
 // the browser test reads them.
 //
 // The canvas is painted only when something on it changed (the drift counts), from
-// requestAnimationFrame, which a hidden tab does not get.
+// requestAnimationFrame, which a hidden tab does not get. While the tank holds a living
+// colony (Corals: `moving`) the coral scene draws its picture anew on every animation frame,
+// since its polyps and stalks move on the browser's clock; otherwise only when the pictures
+// changed.
 
 import { fit, Pan } from "./fit.js";
 import { CABINET_FRONT } from "./palette.js";
@@ -42,6 +47,12 @@ export class View {
     this.pictureCtx = this.picture.getContext("2d", { alpha: false });
     this.scene = null;
     this.image = null;
+    // the coral scene with the tank and the corals it draws from, or null
+    this.coralScene = null;
+    this.tank = null;
+    this.corals = null;
+    // the pictures changed since they were last put on the off-screen canvas
+    this.pictureChanged = false;
     // R, G, B per lamp channel, or null
     this.lamp = null;
     this.layout = null;
@@ -73,6 +84,9 @@ export class View {
     this.picture.height = scene.height;
     // shares the scene's pixels: no copy is made when the scene changes
     this.image = new ImageData(scene.pixels, scene.width, scene.height);
+    this.coralScene = null;
+    this.tank = null;
+    this.corals = null;
     this.lamp = null;
     this.pan = new Pan(0);
     this.layout = null;
@@ -100,10 +114,33 @@ export class View {
     this.dirty = true;
   }
 
-  // The scene's pixels changed: they are on the screen with the next animation frame.
+  // Draws the coral scene's picture (of the scene set last) in place of the scene's, from
+  // `tank` and `corals` (corals.js: Corals). Null goes back to the scene's own picture.
+  setCoralScene(coralScene, tank, corals) {
+    if (!this.scene) return;
+    this.coralScene = coralScene;
+    this.tank = coralScene ? tank : null;
+    this.corals = coralScene ? corals : null;
+    const pixels = coralScene ? coralScene.pixels : this.scene.pixels;
+    this.image = new ImageData(pixels, this.scene.width, this.scene.height);
+    this.draw();
+  }
+
+  // The pictures changed: they are on the screen with the next animation frame.
   draw() {
     if (!this.image) return;
+    this.pictureChanged = true;
+  }
+
+  // Puts the picture on the off-screen canvas when it changed, or on every frame while the
+  // corals move; `ms` is the animation frame's time (the clock of performance.now).
+  putPicture(ms) {
+    if (!this.image) return;
+    const moving = this.coralScene !== null && this.corals.moving;
+    if (!this.pictureChanged && !moving) return;
+    if (this.coralScene) this.coralScene.draw(this.tank, this.corals, ms);
     this.pictureCtx.putImageData(this.image, 0, 0);
+    this.pictureChanged = false;
     this.dirty = true;
   }
 
@@ -160,6 +197,7 @@ export class View {
     const dt = this.lastMs === null ? 0 : Math.min((ms - this.lastMs) / 1000, LONGEST_TICK_S);
     this.lastMs = ms;
     if (!this.layout) return;
+    this.putPicture(ms);
     // (the lens holds the drift: what it shows stays under the pointer)
     if (!this.driftHeld) this.pan.tick(dt);
     if (this.dirty || this.pan.offset !== this.paintedOffset) this.paint();

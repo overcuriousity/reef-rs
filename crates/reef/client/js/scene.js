@@ -1,4 +1,4 @@
-// The lit picture of the tank in art pixels (pure: no DOM). One cell is 2 × 2 art pixels.
+// The lit picture of the tank in art pixels (pure: no DOM). One cell is 4 × 4 art pixels.
 //
 // Rock is drawn with the light picture's own value for its cell: the simulation lights rock
 // surfaces itself. Two things seen through the front glass are not behind this slice's rock
@@ -20,7 +20,8 @@
 // This is picture only. The simulation gives deep sand no light and the water in a cave only
 // what reaches it; films do not grow by what is drawn here. The lens and the inspector must
 // read the light picture, never these pixels or `rowLight`. At night `rowLight` is 0 and
-// everything is black.
+// everything is black. The coral scene (coralscene.js) lights the front layer's sand and rock
+// by the same front share, from this `rowLight`.
 //
 // A pixel: water shows the back pane (REFLECTANCE.backWall) under its row's light times
 // `scatter`: the pane is a face lit from the side, like a rock's front face, and gets the
@@ -75,6 +76,30 @@ function hash01(seed, x, y) {
   h = Math.imul(h, 0x846ca68b);
   h ^= h >>> 16;
   return (h >>> 0) / 4294967296;
+}
+
+// The grain's factor on the reflectance at an art pixel: 1 + amount * (hash - 0.5) * 2.
+export function grainFactor(seed, px, py, amount = GRAIN) {
+  return 1 + amount * (hash01(seed, px, py) - 0.5) * 2;
+}
+
+// Writes linear R, G, B (`lin[0..2]`, 0 to 1) times the factor `g` as sRGB bytes at
+// `out[at]` to `out[at + 2]`: a colour above full scale after the factor is divided by its
+// largest channel (it keeps its hue), then the transfer curve by table.
+export function linearToBytes(lin, g, out, at) {
+  const top = CURVE_STEPS - 1;
+  let r = lin[0] * g;
+  let gr = lin[1] * g;
+  let bl = lin[2] * g;
+  const high = r > gr ? (r > bl ? r : bl) : gr > bl ? gr : bl;
+  if (high > 1) {
+    r /= high;
+    gr /= high;
+    bl /= high;
+  }
+  out[at] = CURVE[(r * top + 0.5) | 0];
+  out[at + 1] = CURVE[(gr * top + 0.5) | 0];
+  out[at + 2] = CURVE[(bl * top + 0.5) | 0];
 }
 
 // The widths of the rock texture's two noises, art pixels.
@@ -167,7 +192,7 @@ export class Scene {
       for (let px = 0; px < this.width; px++) {
         const rock = this.kinds[Math.floor(py / this.cellPx) * this.cellsWide + Math.floor(px / this.cellPx)] === ROCK;
         this.grain[py * this.width + px] =
-          (1 + grain * (hash01(seed, px, py) - 0.5) * 2) * (rock ? rockFactor(seed, px, py, this.texture) : 1);
+          grainFactor(seed, px, py, grain) * (rock ? rockFactor(seed, px, py, this.texture) : 1);
       }
     }
     this.seenLight = null;
@@ -244,25 +269,11 @@ export class Scene {
   paint(x, y, lin, grained) {
     const w = this.width;
     const cp = this.cellPx;
-    const top = CURVE_STEPS - 1;
     for (let j = 0; j < cp; j++) {
       const py = cp * y + j;
       for (let i = 0; i < cp; i++) {
         const p = py * w + cp * x + i;
-        const g = grained ? this.grain[p] : 1;
-        let r = lin[0] * g;
-        let gr = lin[1] * g;
-        let bl = lin[2] * g;
-        const high = r > gr ? (r > bl ? r : bl) : gr > bl ? gr : bl;
-        if (high > 1) {
-          r /= high;
-          gr /= high;
-          bl /= high;
-        }
-        const at = p * 4;
-        this.pixels[at] = CURVE[(r * top + 0.5) | 0];
-        this.pixels[at + 1] = CURVE[(gr * top + 0.5) | 0];
-        this.pixels[at + 2] = CURVE[(bl * top + 0.5) | 0];
+        linearToBytes(lin, grained ? this.grain[p] : 1, this.pixels, p * 4);
       }
     }
   }

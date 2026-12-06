@@ -160,3 +160,17 @@ export const FLUTTER_HZ_PER_M_S = 4;
 // Source: assumption, real pulsing xenia beat about 30 to 45 times a minute (recalled, no
 // source opened).
 export const XENIA_BEATS_PER_MIN = 36;
+
+// Corals: how the page colours their tissue (coralscene.js). Display choices, not simulation
+// values; both dimensionless. Per art pixel, with s = sym / 255 (the patch's symbionts as a
+// share of the species' full density), the tissue's reflectance is
+// lerp(skeleton, host, HOST_OVER_SKELETON + (1 - HOST_OVER_SKELETON) × s), then, band by band,
+// times lerp(1, swatch, SYMBIONT_COVER × s): `host` is the form's tissue tile, `skeleton` the
+// skeleton tile at the same pixel (plain white for xenia), `swatch` the symbiont swatch.
+// - HOST_OVER_SKELETON: how much of the host's colour a patch without symbionts still shows
+//   over its skeleton (a bleached patch is mostly the white skeleton seen through the tissue).
+// - SYMBIONT_COVER: how far a patch at full density takes on the swatch's brown.
+// Source: display choice, set by eye against the sprite brief's "healthy is brownish over its
+// own colour, pale shows the host colour, bleached is white over the skeleton".
+export const HOST_OVER_SKELETON = 0.35;
+export const SYMBIONT_COVER = 0.6;
