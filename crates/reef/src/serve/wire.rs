@@ -1,40 +1,78 @@
 //! Frames as messages on the wire, the protocol version, and the HTTP API.
 //!
-//! Protocol 2. Fields and routes may be added under the same protocol number; the number
+//! Protocol 4. Fields and routes may be added under the same protocol number; the number
 //! rises when a field changes meaning or goes away; clients ignore fields they do not know.
 //! (Messages too may be added, and are ignored the same way.)
 //!
-//! What changed from protocol 1 (the rock now has a lit surface and a hidden inside: a rock
-//! cell is two slots in the simulation, a sand cell one):
-//! - The light picture: a rock cell carries the light its surface receives
-//!   (`World::surface_light`, lit from the water in front of and behind the rock as well as from
-//!   the water beside it), where it was 0; a sand cell carries the light its film receives
-//!   (`LightField::at_slot`; 0 for sand with no water beside or above it), where it was 0. Water
-//!   is unchanged.
-//! - `/api/cell` for a rock cell: `pore` and `strains` are the surface's (as before: the one slot
-//!   a rock cell had); the new object `inside` holds the inside's. Sand and water are unchanged.
-//! - `/api/lens` and the films picture: the rock surface's strains only, as before (one entry per
-//!   rock or sand cell); what lives in a rock's inside shows only in `/api/cell`'s `inside`.
+//! What changed from protocol 3 (the ground can change: dead coral skeleton becomes rock, and a
+//! rollback can undo that, so the cell kinds are no longer told once):
+//! - Hello's `kinds` is gone. The cell kinds are a picture of their own (tag 6), sent to a new
+//!   viewer and whenever they change, before the films that are numbered by them; it holds the
+//!   front layer's kinds too.
+//! - The frame's booleans `films` and `light` are gone; `pictures` lists the tags of the
+//!   pictures that follow, in the order they come.
+//! - Hello gains `species` and `flow_full_m_s`.
+//! - The corals come: pictures 3 coral shapes, 4 coral state and 5 flow; the frame gains
+//!   `colonies`, and `readings` gains `pom_c`, `drift_c`, `omega_arag` and `moon_lit`.
+//!
+//! Earlier: protocol 3 made the cells 6 mm and named their size in `cell_mm` (protocol 2 had
+//! cells of 3 mm and 180 rows); protocol 2 gave the rock a lit surface and a hidden inside (a
+//! rock cell's light is its surface's, and `/api/cell` holds the inside under `inside`).
 //!
 //! # The stream: `GET /stream` (websocket)
 //!
 //! A viewer is first sent `{"t":"hello",...}` with the fields of `Hello`, once; hello does not
 //! change during a connection (it is made once when the server starts). Then each frame is
 //! one text message, `{"t":"frame",...}`, with the fields of `Frame` under their Rust names
-//! (not `light_checked`, `light_held` and `films_held`, which are not sent); `films` and
-//! `light` there are true when a binary message with that picture follows. A binary message
-//! is a tag byte (1 films, 2 light), a step as a little-endian u64, then the bytes in zlib
-//! format (what a browser's `DecompressionStream("deflate")` reads). The order of the bytes is
-//! given at `Frame::films` and `Frame::light`: 16 bands per slot or cell, slots and cells in
-//! row-major order.
+//! (not `light_checked`; `pictures` is the list of the tags of the pictures that follow, in
+//! the order they follow). A picture is one binary message: a tag byte, a step as a
+//! little-endian u64, then the bytes in zlib format (what a browser's
+//! `DecompressionStream("deflate")` reads). The tags:
+//! - 6 kinds: one byte per cell (0 water, 1 rock, 2 sand), row-major from the surface down,
+//!   the rock layer's `width × height` cells, then the front layer's as many (its sand bed
+//!   and the rock before it, on which front corals stand). The films are numbered by the rock
+//!   layer's half.
+//! - 1 films and 2 light: see Frame below; 16 bands per slot or cell, slots and cells in
+//!   row-major order.
+//! - 3 coral shapes, all little-endian. `u32 n_cells`, then per coral cell 8 bytes: `x: u16`,
+//!   `y: u16` (fine cells of 3 mm, x to the right, y from the surface down), `colony: u16` (the
+//!   index of its colony in the frame's `colonies`), `layer: u8` (0 rock, 1 front), `flags: u8`
+//!   (bit 0 patch: the colony lives and the cell carries tissue; bit 1 soft coral; bit 3 dead:
+//!   the colony is dead; the other bits 0). Colonies in the order of `colonies`, each colony's
+//!   cells in the order the tank keeps them. Then `u16 n_stalks`, per soft coral stalk 9 bytes:
+//!   `colony: u16`, `x: u16` (its left fine column), `base_y: u16` (the fine row it stands
+//!   on), `height: u16` (rows; its top row is `base_y + 1 - height`), `polyps: u8`. Then
+//!   `u16 n_tips`, per growing tip of a living stony colony 7 bytes: `colony: u16`, `x: u16`,
+//!   `y: u16` (fine cells, rounded), `dir: u8` (0 up, within 22.5° of straight up; 1 up-left;
+//!   2 up-right; a tip pointing below the horizontal is sent as its side).
+//! - 4 coral state: per cell of the shapes with the patch flag, in the shapes' order, 20
+//!   bytes: `ext` (how far the polyps are out, 0..1 as 0..255), `pulse` (0..1 as 0..255),
+//!   `sym` (the symbionts' carbon per m² of tissue, 255 = the species' `sym_c_m2_max`,
+//!   capped), `host` (the host's carbon per m² of tissue, 127 = the species' `host_c_m2`,
+//!   capped at 255), then the light on the cell's face in the 16 bands, scaled as the light
+//!   picture (255 = that band at the surface under the full lamp). A state whose length is
+//!   not 20 times the patches of the shapes a client holds is to be ignored.
+//! - 5 flow: per cell of the rock layer, row-major from the surface down, the current `vx,
+//!   vy` as two signed bytes (i8), 127 = hello's `flow_full_m_s` (clamped to -127..127; x to
+//!   the right, y down); 0 where the cell is not open water. The front layer has none: its
+//!   water moves as the fastest open water of its row in the rock layer.
 //!
-//! Order: a frame's pictures come straight after its text, films before light, and never
-//! before the text that announces them; nothing else comes between. The step in a picture's
+//! Order: a frame's pictures come straight after its text, in the order kinds, films, light,
+//! shapes, coral state, flow (those it carries), and never before the text that announces
+//! them; nothing else comes between. The step in a picture's
 //! header is the step of some earlier or equal frame (where the picture was made, not
 //! necessarily the frame it comes with); clients must not interpret it. A
-//! joining viewer is sent the newest frame with the newest films and light, which may have been
+//! joining viewer is sent the newest frame with every newest picture, which may have been
 //! made at an earlier step; a picture whose frame was skipped is sent again with a later frame.
-//! Either way it is the picture to show now, whatever step its header holds.
+//! Either way it is the picture to show now, whatever step its header holds. The kinds are
+//! compared with the ones viewers hold on every frame that may carry pictures, and sent when
+//! they differ, with films numbered by them; also on the first frame and when the step went
+//! back (a rollback). A films picture whose length does not fit the kinds a client holds is
+//! to be ignored. The shapes, the coral state and the flow are compared the same way, on
+//! every frame that may carry pictures, and sent when they differ (a polyp drawing in shows
+//! within a step); the coral state comes with every new shapes, after them. A viewer holds
+//! every picture empty until one comes, and an empty picture (the coral state of a tank
+//! without living corals) need not be sent to a joining viewer.
 //!
 //! Pictures come at most every 5 s of real time while the tank is not on live pace (catching
 //! up or fast forwarding); the frames between carry none, and a picture that came due on one
@@ -57,14 +95,20 @@
 //!
 //! # Hello
 //!
-//! - `protocol`: 3. A client that does not know the number must not go on. (3 since the cells
-//!   are 6 mm and `cell_mm` says so; protocol 2 had cells of 3 mm and 180 rows.)
+//! - `protocol`: 4. A client that does not know the number must not go on.
 //! - `cfg`: `{"length_cells":216,"depth_m":0.65,"seed":7}`; tank length in cells of 6 mm,
 //!   distance front to back glass in metres, and the seed the tank was made with.
 //! - `width` (= `cfg.length_cells`) and `height` (always 90): cells.
 //! - `cell_mm`: the edge of a cell in millimetres (6). An art pixel is 1.5 mm, so a cell is
 //!   drawn as `cell_mm / 1.5` art pixels across and down.
-//! - `kinds`: one number per cell, row-major from the surface down: 0 water, 1 rock, 2 sand.
+//! - `species`: the coral species of the tank, in the order the tank keeps them, each
+//!   `{"name","latin","plan","host_c_m2","sym_c_m2_max","forms":[{"name","pigments":[...]}]}`:
+//!   `plan` `"StonyBranching"` or `"SoftStalked"`; `host_c_m2` the host's full tissue and
+//!   `sym_c_m2_max` the symbionts' full density, mol C per m² of tissue; a form's pigments
+//!   those of its host's tissue, each `{"absorb_nm","absorb_width_nm","emit_nm",
+//!   "emit_width_nm","quantum_yield","peak_m2_per_mol_c"}` (nm; photons given back per photon
+//!   taken; m² per mol host C at the peak), as the species file gives them.
+//! - `flow_full_m_s`: what a flow byte of 127 stands for, m/s (1.0).
 //! - `band_centres_nm`: the centre of each of the 16 light bands, in nm.
 //! - `lamp_channels`: the names of the lamp's channels, in the order of a frame's `lamp`.
 //! - `max_viewers`: the most viewers at once.
@@ -102,7 +146,16 @@
 //! - `readings`, of the open water: `temp_c` the water temperature in °C, as the simulated
 //!   heater and room make it; `ph` on the total scale; `alk` total alkalinity in eq/m³;
 //!   `o2`, `tan` (total ammonia), `no2`, `no3`, `po4`, `si`, `ca`, `mg` in mol/m³ (× 1000 for
-//!   µmol/L); `salinity` in PSU (a fixed parameter of the tank).
+//!   µmol/L); `salinity` in PSU (a fixed parameter of the tank); `pom_c` (particles) and
+//!   `drift_c` (drifting microbes, as the corals' food counts them) in mol C per m³;
+//!   `omega_arag` the aragonite saturation of the open water; `moon_lit` the lit share of the
+//!   moon's disc at the tank's time, 0 (new moon) to 1 (full moon).
+//! - `colonies`: the coral colonies, in the order the tank keeps them (the shapes picture's
+//!   colony indices point into it), each `{"id","species","form","layer","cells","alive",
+//!   "flow"}`: `species` the index into hello's `species`, `form` into that species' `forms`,
+//!   `layer` 0 rock or 1 front, `cells` how many fine cells it takes, `alive` false for a
+//!   dead colony (its skeleton stands), `flow` `[vx, vy]` in m/s, the mean current of the open
+//!   water at and beside the colony's cells (x to the right, y down).
 //! - `strains`: the living strains, in the order the tank keeps them (oldest first; a new
 //!   strain is added at the end). An id names one strain and is not given again within one
 //!   timeline; after a rollback, ids of the abandoned timeline can be given to other strains.
@@ -126,7 +179,7 @@
 //!   events of a frame that was skipped never arrive, and a joining viewer gets only those of
 //!   the newest frame. A rollback's event arrives one frame late, with the first frame after
 //!   the rolled-back tank's next step. The measurement log is the full record.
-//! - `films` / `light`: whether a picture of that kind follows (see above). Films:
+//! - `pictures`: the tags of the pictures that follow (see above). Films:
 //!   transmission of the film per band, 255 = clear, one entry per rock or sand cell: for rock,
 //!   the film on its surface (what lives in the inside is not in it). Light: the photon flux
 //!   per band, linear, 255 = that band's value at the surface under the full lamp (all
@@ -143,8 +196,8 @@
 //!
 //! Every error is `{"error":"why"}` with the status. Day numbers are step days, `step / 8640`.
 //!
-//! - `GET /api/state`: the newest frame's text, as on the stream, with `films` and `light`
-//!   false: no pictures come with it.
+//! - `GET /api/state`: the newest frame's text, as on the stream, with `pictures` empty: no
+//!   pictures come with it.
 //! - `GET /api/cell?x=X&y=Y` (public): for water `{"x","y","kind":"water","light":[16],
 //!   "band_nm":[16],"par"}`, light in µmol photons/m²/s per band and `par` their sum from
 //!   400 nm; for sand `{"x","y","kind":"sand","pore":{FIELD: mol/m³},"strains":[{"id",
@@ -164,6 +217,59 @@
 //!   and left so: `abilities` is a list of names here (`AerobicHet`, `AmmOx`, `NitOx`,
 //!   `Denit`, `Photo`, `NFix`, `Graze`, `Shell`, in bit order) but a bit set in `descent`, in
 //!   frames and in events. 404 when no living strain has the id.
+//! - `GET /api/colony/{id}` (public): a coral colony, `{"id","species","latin","form","layer"
+//!   ("rock" or "front"),"alive","cells","patches" (cells with tissue),"born_step","age_days",
+//!   "parent" (id or null),"depth_m","tissue_c","reserve_c" (mol C),"skeleton_mol","sym_per_host"
+//!   (symbiont over host carbon),"flow":[vx,vy] (m/s),"mean_inputs":[12],"mean_outputs":[10],
+//!   "input_names":[12],"output_names":[10]}`; the means are over the living patches of the
+//!   colony's network (what each senses and asks for) and empty for a dead colony. 404 when no
+//!   colony has the id.
+//! - `GET /api/patch?layer=rock|front&x=X&y=Y` (public): a coral patch at fine cell (X, Y) of the
+//!   layer, `{"layer","x","y","colony","alive","light":[16] (µmol photons/m²/s per band on its
+//!   face),"par","ext","pulse","sym_c_m2","host_c_m2" (mol C per m² of tissue),"stress","touch",
+//!   "light_mean","inputs":[12],"outputs":[10]}` (names as in `/api/colony`). A cell without
+//!   tissue (inside a branch, of a dead colony) has `inputs` and `outputs` empty and its tissue
+//!   values 0. 404 where no coral cell is or outside the tank, 400 for a missing or malformed
+//!   number or layer.
+//! - `GET /api/species` (public): every species of the tank, `[{"name","latin","plan"
+//!   ("StonyBranching" or "SoftStalked"),"forms":[names]}]`.
+//! - `GET /api/species/{name}` (public): a species sheet, `{"name","latin","origin","plan",
+//!   "forms":[{"name","pigments":[{"absorb_nm","absorb_width_nm","emit_nm","emit_width_nm",
+//!   "quantum_yield","peak_m2_per_mol_c"}]}],"sheet":{"summary","origin","care":[{"text",
+//!   "source"}]},"needs":{"par_min","par_stress","flow_min","temp_max_c","omega_min",
+//!   "feeds_on":[names]},"checks":[{"need","met","value","places"}],"places":{"standable",
+//!   "lit","swept","both"},"stress_light_conditions"}`. `sheet` is prose for a keeper; a
+//!   statement's `source` is a citation with the date it was read, or `"recalled"`. `needs`
+//!   come from the numbers that run the body: `par_min` the PAR on the face (µmol photons/m²/s)
+//!   at which it breaks even over a day, `par_stress` the PAR above which it bleaches, both for
+//!   the conditions in `stress_light_conditions`, `flow_min` the slowest current in m/s,
+//!   `temp_max_c` in °C, `omega_min` the aragonite saturation below which it lays down nothing;
+//!   each `null` where none exists (no light is enough, no light is too much, a soft coral).
+//!   `checks` holds, in this order, `light`, `current`, `temperature`, `saturation` (stony
+//!   corals only) and `food`, each `met` now or not. Temperature (`value` the tank's °C, met at
+//!   or below `temp_max_c`), saturation (`value` the open water's aragonite saturation, met at
+//!   or above `omega_min`) and food (`value` particles plus drifting microbes, mol C per m³, met
+//!   above 0) are the tank's, with `places` null. Light and current belong to a place: `places`
+//!   counts the places where a frag can stand and has light enough and not too much
+//!   (`places.lit`) or current enough (`places.swept`), met when there is one; `value` is the
+//!   brightest noon PAR (light) or the fastest current in m/s (current) over all the places
+//!   where a frag can stand, whether or not they meet the need (0 where there is none). The
+//!   light at a place is the largest over the fine cells the frag would take, at the brightest
+//!   step of the tank's own lamp schedule (caps applied, no moonlight), through the open water
+//!   as it was when the needs and places were last made; the current is the speed at its cell
+//!   (front layer: its row's). `places` counts every fine cell of both layers where a frag can
+//!   stand. The noon light, needs and places are made anew when the tank day, the shapes, the
+//!   cell kinds or the lamp's settings have changed since; otherwise they are as last made.
+//!   During a fast forward they are not made anew (only once if none were made yet): the light
+//!   and current checks, `places` and the fit can lag the tank until it ends. 404 for a species
+//!   the tank does not have.
+//! - `GET /api/species/{name}/fit?layer=rock|front&x=X&y=Y` (public): a frag of the species
+//!   at fine cell (X, Y), `{"can_place","reason" (why it cannot stand there, or null),
+//!   "par_noon" (the place's light as for `places`, null where the frag has no shape),
+//!   "par_min","par_stress","light" ("too little", "ok" or "too much"; ok from `par_min` to
+//!   `par_stress` inclusive),"flow_m_s","flow_min","flow" ("too little" or "ok"; ok at or above
+//!   `flow_min`)}`. 404 for an unknown species or outside the tank, 400 for a missing or
+//!   malformed number or layer.
 //! - `GET /api/lens?x=X&y=Y&w=W&h=H` (public): a rectangle of cells, W wide and H tall from
 //!   (X, Y), for the lens. W and H are 1 to 48; the rectangle is clipped to the tank.
 //!   `{"x","y","w","h","cells":[...]}` gives the rectangle as clipped and one entry per cell
@@ -267,18 +373,17 @@ use flate2::write::ZlibEncoder;
 use reef_core::Event;
 use serde::Serialize;
 
+use super::corals::ColonyRow;
 use super::frame::{Frame, Hello, Mode, Readings, StrainRow};
+use super::pictures::WIRE_ORDER;
 
-pub const PROTOCOL: u32 = 3;
-
-pub const TAG_FILMS: u8 = 1;
-pub const TAG_LIGHT: u8 = 2;
+pub const PROTOCOL: u32 = 4;
 
 /// One frame, ready to send to every viewer.
 pub struct Encoded {
     pub text: String,
-    pub films: Option<Vec<u8>>,
-    pub light: Option<Vec<u8>>,
+    /// The binary messages after the text: tag and message, in wire order.
+    pub pictures: Vec<(u8, Vec<u8>)>,
 }
 
 #[derive(Serialize)]
@@ -296,10 +401,11 @@ struct FrameText<'a> {
     mode: &'a Mode,
     readings: &'a Readings,
     strains: &'a [StrainRow],
+    colonies: &'a [ColonyRow],
     lamp: &'a [f64],
     events: &'a [Event],
-    films: bool,
-    light: bool,
+    /// The tags of the pictures that follow, in wire order.
+    pictures: &'a [u8],
     storage_error: &'a Option<String>,
     behind_s: u64,
     utc_offset_minutes: i32,
@@ -310,15 +416,16 @@ pub fn encode_hello(h: &Hello) -> String {
 }
 
 pub fn encode(frame: &Frame) -> Encoded {
-    Encoded {
-        text: encode_text(frame, frame.films.is_some(), frame.light.is_some()),
-        films: frame.films.as_ref().map(|b| binary(TAG_FILMS, frame.step, b)),
-        light: frame.light.as_ref().map(|b| binary(TAG_LIGHT, frame.step, b)),
-    }
+    let pictures: Vec<(u8, Vec<u8>)> = WIRE_ORDER
+        .into_iter()
+        .filter_map(|tag| frame.pictures.sent(tag).map(|b| (tag, binary(tag, frame.step, b))))
+        .collect();
+    let tags: Vec<u8> = pictures.iter().map(|(t, _)| *t).collect();
+    Encoded { text: encode_text(frame, &tags), pictures }
 }
 
-/// The text of a frame, saying whether a films and a light message follow it.
-pub fn encode_text(frame: &Frame, films: bool, light: bool) -> String {
+/// The text of a frame, saying which pictures (by tag, in wire order) follow it.
+pub fn encode_text(frame: &Frame, follow: &[u8]) -> String {
     let text = FrameText {
         t: "frame",
         step: frame.step,
@@ -326,10 +433,10 @@ pub fn encode_text(frame: &Frame, films: bool, light: bool) -> String {
         mode: &frame.mode,
         readings: &frame.readings,
         strains: &frame.strains,
+        colonies: &frame.colonies,
         lamp: &frame.lamp,
         events: &frame.events,
-        films,
-        light,
+        pictures: follow,
         storage_error: &frame.storage_error,
         behind_s: frame.behind_s,
         utc_offset_minutes: frame.utc_offset_minutes,
@@ -338,7 +445,7 @@ pub fn encode_text(frame: &Frame, films: bool, light: bool) -> String {
 }
 
 /// Tag, step, then the bytes compressed.
-fn binary(tag: u8, step: u64, bytes: &[u8]) -> Vec<u8> {
+pub fn binary(tag: u8, step: u64, bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(9 + bytes.len() / 4);
     out.push(tag);
     out.extend_from_slice(&step.to_le_bytes());
@@ -391,8 +498,8 @@ mod tests {
         assert_eq!(v["storage_error"], "disk full");
         assert_eq!(v["behind_s"], 4200);
         assert_eq!(v["utc_offset_minutes"], -90);
-        assert_eq!(v["films"], true);
-        assert_eq!(v["light"], true);
+        assert_eq!(v["pictures"], serde_json::json!(WIRE_ORDER));
+        assert!(["films", "light"].iter().all(|k| v.get(k).is_none()));
         assert_eq!(v["events"][0]["Extinct"]["id"], 3);
         assert_eq!(v["events"][1]["Command"]["text"], "Feed");
         let r = &f.readings;
@@ -409,6 +516,10 @@ mod tests {
             ("ca", r.ca),
             ("mg", r.mg),
             ("salinity", r.salinity),
+            ("pom_c", r.pom_c),
+            ("drift_c", r.drift_c),
+            ("omega_arag", r.omega_arag),
+            ("moon_lit", r.moon_lit),
         ] {
             assert!(close(&v["readings"][name], x), "{name}: {} vs {x}", v["readings"][name]);
         }
@@ -425,10 +536,13 @@ mod tests {
         let lamp: Vec<f64> = v["lamp"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
         assert_eq!(lamp.len(), f.lamp.len());
         assert!(lamp.iter().zip(&f.lamp).all(|(a, b)| (a - b).abs() <= 1e-12));
-        assert!(["light_checked", "light_held", "films_held"].iter().all(|k| v.get(k).is_none()));
+        assert!(v.get("light_checked").is_none());
 
-        assert_eq!(inflate(e.films.as_ref().unwrap(), TAG_FILMS, 4321), **f.films.as_ref().unwrap());
-        assert_eq!(inflate(e.light.as_ref().unwrap(), TAG_LIGHT, 4321), **f.light.as_ref().unwrap());
+        let tags: Vec<u8> = e.pictures.iter().map(|(t, _)| *t).collect();
+        assert_eq!(tags, WIRE_ORDER.to_vec());
+        for (tag, msg) in &e.pictures {
+            assert_eq!(inflate(msg, *tag, 4321), **f.pictures.sent(*tag).unwrap());
+        }
 
         // without pictures there are no binary messages
         w.step = 4322;
@@ -436,11 +550,29 @@ mod tests {
         let e = encode(&next);
         let v: Value = serde_json::from_str(&e.text).unwrap();
         assert_eq!(v["mode"], "Live");
-        assert_eq!(v["films"], false);
-        assert_eq!(v["light"], false);
+        assert_eq!(v["pictures"], serde_json::json!([]));
         assert_eq!(v["storage_error"], Value::Null);
         assert_eq!(v["behind_s"], 0);
-        assert!(e.films.is_none() && e.light.is_none());
+        assert!(e.pictures.is_empty());
+    }
+
+    #[test]
+    fn the_frame_text_lists_the_colonies() {
+        let w = crate::test_world::corals(3);
+        let f = Frame::of(&w, None, Mode::Live, Vec::new());
+        let v: Value = serde_json::from_str(&encode(&f).text).unwrap();
+        let rows = v["colonies"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        for (j, c) in rows.iter().zip(&f.colonies) {
+            let mut keys: Vec<&str> = j.as_object().unwrap().keys().map(String::as_str).collect();
+            keys.sort();
+            assert_eq!(keys, ["alive", "cells", "flow", "form", "id", "layer", "species"]);
+            assert_eq!((j["id"].as_u64(), j["cells"].as_u64()), (Some(c.id as u64), Some(c.cells as u64)));
+            assert_eq!((j["species"].as_u64(), j["layer"].as_u64()), (Some(c.species as u64), Some(c.layer as u64)));
+            assert_eq!(j["alive"], true);
+            assert_eq!(j["flow"].as_array().unwrap().len(), 2);
+            assert!((j["flow"][0].as_f64().unwrap() - c.flow[0] as f64).abs() < 1e-6);
+        }
     }
 
     #[test]
@@ -452,7 +584,8 @@ mod tests {
         assert_eq!(v["protocol"], PROTOCOL);
         assert_eq!(v["width"], 75);
         assert_eq!(v["height"], 90);
-        assert_eq!(v["kinds"].as_array().unwrap().len(), 6750);
+        assert!(v.get("kinds").is_none(), "the kinds are a picture");
+        assert_eq!(v["flow_full_m_s"], 1.0);
         assert_eq!(v["cfg"]["length_cells"], 75);
         assert_eq!(v["lamp_channels"][3], "white");
         assert_eq!(v["band_centres_nm"][15], 690.0);
@@ -466,10 +599,37 @@ mod tests {
     }
 
     #[test]
-    fn protocol_is_3() {
-        assert_eq!(PROTOCOL, 3);
+    fn protocol_is_4() {
+        assert_eq!(PROTOCOL, 4);
         let v: Value = serde_json::from_str(&encode_hello(&hello(&world(), 20))).unwrap();
-        assert_eq!(v["protocol"], 3);
+        assert_eq!(v["protocol"], 4);
+    }
+
+    #[test]
+    fn hello_gives_the_species_under_their_rust_names() {
+        let w = world();
+        let v: Value = serde_json::from_str(&encode_hello(&hello(&w, 20))).unwrap();
+        let poc = &v["species"][0];
+        let def = &w.corals.species[0];
+        assert_eq!(poc["name"], def.name.as_str());
+        assert_eq!(poc["latin"], def.latin.as_str());
+        assert_eq!(poc["plan"], "StonyBranching");
+        assert_eq!(poc["host_c_m2"], def.body.host_c_m2);
+        assert_eq!(poc["sym_c_m2_max"], def.body.sym_c_m2_max);
+        assert_eq!(poc["forms"][1]["name"], "green");
+        let p = &def.forms[0].pigments[0];
+        let j = &poc["forms"][0]["pigments"][0];
+        for (name, x) in [
+            ("absorb_nm", p.absorb_nm),
+            ("absorb_width_nm", p.absorb_width_nm),
+            ("emit_nm", p.emit_nm),
+            ("emit_width_nm", p.emit_width_nm),
+            ("quantum_yield", p.quantum_yield),
+            ("peak_m2_per_mol_c", p.peak_m2_per_mol_c),
+        ] {
+            assert_eq!(j[name], x, "{name}");
+        }
+        assert_eq!(v["species"][1]["plan"], "SoftStalked");
     }
 
     #[test]
@@ -485,7 +645,8 @@ mod tests {
         let mut f = Frame::of(&world(), None, Mode::Live, Vec::new());
         f.readings.ph = f64::NAN;
         f.readings.o2 = f64::INFINITY;
-        let v: Value = serde_json::from_str(&encode_text(&f, false, false)).unwrap();
+        let v: Value = serde_json::from_str(&encode_text(&f, &[])).unwrap();
+        assert_eq!(v["pictures"], serde_json::json!([]));
         assert_eq!(v["readings"]["ph"], Value::Null);
         assert_eq!(v["readings"]["o2"], Value::Null);
     }

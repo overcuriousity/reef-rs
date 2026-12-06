@@ -264,7 +264,10 @@ mod tests {
         assert_eq!(again, whole);
         assert_eq!(seen, [2, 3]);
         let log = |d: &Path| std::fs::read_to_string(d.join("hatch-log.jsonl")).unwrap();
-        assert_eq!(log(&part).lines().skip(1).collect::<Vec<_>>(), log(&dir.join("whole")).lines().skip(1).collect::<Vec<_>>());
+        assert_eq!(
+            log(&part).lines().skip(1).collect::<Vec<_>>(),
+            log(&dir.join("whole")).lines().skip(1).collect::<Vec<_>>()
+        );
         // another seed is another run
         s.seed += 1;
         assert!(stopped_at(&s, &part).unwrap_err().contains("another seed"));

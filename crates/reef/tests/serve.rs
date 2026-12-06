@@ -31,6 +31,23 @@ fn small_world() -> World {
     .clone()
 }
 
+/// The smallest tank with a dense film of uneven thickness on every rock surface and sand cell:
+/// its films picture hardly compresses, so that the full state is some 25 kB and a viewer with
+/// small socket buffers stalls on it.
+fn filmed_world() -> World {
+    let mut w = small_world();
+    let n = w.grid.n_porous();
+    let area = w.cfg.face_m2_of(reef_core::config::Layer::Rock);
+    let mut x: u64 = 1;
+    for s in w.reg.strains.iter_mut().filter(|s| s.pigment != reef_core::strain::Pigment::None) {
+        for c in &mut s.pore_c[..n] {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            *c = (x >> 40) as f64 / (1u64 << 24) as f64 * 0.05 * area;
+        }
+    }
+    w
+}
+
 async fn start(opts: TestOptions) -> TestServer {
     start_for_test(small_world(), opts).await
 }
@@ -64,7 +81,7 @@ async fn joined(ws: &mut Ws) -> u64 {
     assert_eq!(hello["t"], "hello");
     let frame = next_text(ws).await;
     assert_eq!(frame["t"], "frame");
-    for _ in 0..2 {
+    for _ in 0..frame["pictures"].as_array().unwrap().len() {
         assert!(matches!(next_msg(ws).await, Message::Binary(_)));
     }
     frame["step"].as_u64().unwrap()
@@ -92,12 +109,12 @@ async fn the_page_is_served() {
     let page = r.text().await.unwrap();
     assert!(page.contains(r#"<canvas id="tank">"#), "the view is the main page");
     assert!(page.contains(r#"src="js/main.js""#));
-    // the diagnostic page, under its own name, reads protocol 3 and shows a rock cell's inside
+    // the diagnostic page, under its own name, reads protocol 4 and shows a rock cell's inside
     let r = reqwest::get(format!("http://{}/diag.html", server.addr)).await.unwrap();
     assert_eq!(r.status(), 200);
     let page = r.text().await.unwrap();
     assert!(page.contains("stream"));
-    assert!(page.contains("const PROTOCOL = 3;"), "the page checks for protocol 3");
+    assert!(page.contains("const PROTOCOL = 4;"), "the page checks for protocol 4");
     assert!(page.contains("c.inside"), "the page shows the inside");
     let r = reqwest::get(format!("http://{}/no-such-file.js", server.addr)).await.unwrap();
     assert_eq!(r.status(), 404);
@@ -105,12 +122,12 @@ async fn the_page_is_served() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn hello_says_protocol_3() {
+async fn hello_says_protocol_4() {
     let server = start(TestOptions::default()).await;
     let mut ws = connect(&server).await;
     let hello = next_text(&mut ws).await;
     assert_eq!(hello["t"], "hello");
-    assert_eq!(hello["protocol"], 3);
+    assert_eq!(hello["protocol"], 4);
     server.shutdown().await;
 }
 
@@ -120,28 +137,27 @@ async fn a_viewer_gets_hello_then_full_state() {
     let mut ws = connect(&server).await;
     let hello = next_text(&mut ws).await;
     assert_eq!(hello["t"], "hello");
-    assert_eq!(hello["protocol"], 3);
+    assert_eq!(hello["protocol"], 4);
     assert_eq!(hello["max_viewers"], 7);
     let frame = next_text(&mut ws).await;
     assert_eq!(frame["t"], "frame");
     assert_eq!(frame["step"], 0);
-    // the frame says which pictures follow, and both do
-    assert_eq!(frame["films"], true);
-    assert_eq!(frame["light"], true);
+    // the frame says which pictures follow, kinds, films, light, coral shapes, coral state and
+    // flow, and they do, in that order
+    assert_eq!(frame["pictures"], json!([6, 1, 2, 3, 4, 5]));
     let mut tags = Vec::new();
-    for _ in 0..2 {
+    for _ in 0..6 {
         match next_msg(&mut ws).await {
             Message::Binary(b) => tags.push(b[0]),
             other => panic!("expected a picture, got {other:?}"),
         }
     }
-    tags.sort();
-    assert_eq!(tags, [1, 2]);
+    assert_eq!(tags, [6, 1, 2, 3, 4, 5]);
     server.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_viewer_joining_later_still_gets_films_and_light() {
+async fn a_viewer_joining_later_still_gets_the_pictures() {
     let server = start(TestOptions::default()).await;
     let mut first = connect(&server).await;
     let mut step = joined(&mut first).await;
@@ -151,7 +167,7 @@ async fn a_viewer_joining_later_still_gets_films_and_light() {
         server.clock.advance(10);
         let frame = next_text(&mut first).await;
         assert_eq!(frame["step"].as_u64().unwrap(), step + 1);
-        assert_eq!((frame["films"].as_bool(), frame["light"].as_bool()), (Some(false), Some(false)));
+        assert_eq!(frame["pictures"], json!([]));
         step += 1;
     }
     let mut late = connect(&server).await;
@@ -159,16 +175,15 @@ async fn a_viewer_joining_later_still_gets_films_and_light() {
     assert_eq!(hello["t"], "hello");
     let frame = next_text(&mut late).await;
     assert_eq!(frame["step"].as_u64().unwrap(), step);
-    assert_eq!((frame["films"].as_bool(), frame["light"].as_bool()), (Some(true), Some(true)));
+    assert_eq!(frame["pictures"], json!([6, 1, 2, 3, 4, 5]));
     let mut tags = Vec::new();
-    for _ in 0..2 {
+    for _ in 0..6 {
         match next_msg(&mut late).await {
             Message::Binary(b) => tags.push(b[0]),
             other => panic!("expected a picture, got {other:?}"),
         }
     }
-    tags.sort();
-    assert_eq!(tags, [1, 2]);
+    assert_eq!(tags, [6, 1, 2, 3, 4, 5]);
     server.shutdown().await;
 }
 
@@ -250,14 +265,17 @@ async fn a_request_for_the_stream_that_is_no_upgrade_is_refused_but_not_503_whil
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_lagging_viewer_is_closed_with_4001() {
-    // A viewer stuck in sending hello, with a long send timeout so that only lagging can end it,
+    // A viewer stuck in sending the full state, with a long send timeout so that only lagging can end it,
     // and room for one frame in the channel.
-    let server = start(TestOptions {
-        send_timeout: Duration::from_secs(120),
-        broadcast_capacity: 1,
-        send_buffer: Some(4096),
-        ..TestOptions::default()
-    })
+    let server = start_for_test(
+        filmed_world(),
+        TestOptions {
+            send_timeout: Duration::from_secs(120),
+            broadcast_capacity: 1,
+            send_buffer: Some(4096),
+            ..TestOptions::default()
+        },
+    )
     .await;
     let mut slow = connect_stalled(&server).await;
     // frames go out to the reading viewer meanwhile, more than the channel holds for the slow one
@@ -287,13 +305,26 @@ async fn viewers_are_closed_with_1001_when_the_simulation_stops() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_viewer_that_never_reads_is_dropped_and_harms_nobody() {
-    // Small socket buffers on both ends, so that hello alone fills them, and a shorter time to
+    // the stall depends on a full state far larger than the small buffers: the films of the
+    // filmed tank compress badly
+    let full = filmed_world();
+    let encoded = reef::serve::wire::encode(&reef::serve::frame::Frame::of(
+        &full,
+        None,
+        reef::serve::frame::Mode::Live,
+        Vec::new(),
+    ));
+    let bytes = encoded.text.len() + encoded.pictures.iter().map(|(_, b)| b.len()).sum::<usize>();
+    assert!(bytes > 16 * 1024, "the full state of the filmed tank is only {bytes} bytes");
+    // Small socket buffers on both ends, so that the full state of a filmed tank fills them, and a shorter time to
     // wait for a send: the viewer that never reads stalls at once instead of after megabytes,
     // and is closed after two seconds instead of ten. Two seconds leave the reading viewer,
     // which shares the small send buffer, a wide margin on a busy machine.
-    let server =
-        start(TestOptions { send_timeout: Duration::from_secs(2), send_buffer: Some(4096), ..TestOptions::default() })
-            .await;
+    let server = start_for_test(
+        filmed_world(),
+        TestOptions { send_timeout: Duration::from_secs(2), send_buffer: Some(4096), ..TestOptions::default() },
+    )
+    .await;
     let mut stalled = connect_stalled(&server).await;
 
     let mut ws = connect(&server).await;
@@ -325,7 +356,8 @@ async fn a_viewer_that_never_reads_is_dropped_and_harms_nobody() {
     server.shutdown().await;
 }
 
-/// A viewer whose socket takes nothing, with buffers so small that hello alone fills them.
+/// A viewer whose socket takes nothing, with buffers so small that the full state of a filmed
+/// tank fills them.
 async fn connect_stalled(server: &TestServer) -> WebSocketStream<TcpStream> {
     let socket = tokio::net::TcpSocket::new_v4().unwrap();
     socket.set_recv_buffer_size(4096).unwrap();
@@ -339,14 +371,12 @@ async fn connect_stalled(server: &TestServer) -> WebSocketStream<TcpStream> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_send_that_does_not_finish_in_time_closes_the_viewer() {
     // The clock does not move, so no frame is published and the channel cannot lag: only the
-    // send timeout can close this viewer, stuck in sending hello.
+    // send timeout can close this viewer, stuck in sending the full state.
     let wait = Duration::from_secs(1);
-    let server = start(TestOptions {
-        send_timeout: wait,
-        broadcast_capacity: 1000,
-        send_buffer: Some(4096),
-        ..TestOptions::default()
-    })
+    let server = start_for_test(
+        filmed_world(),
+        TestOptions { send_timeout: wait, broadcast_capacity: 1000, send_buffer: Some(4096), ..TestOptions::default() },
+    )
     .await;
     let began = Instant::now();
     let _stalled = connect_stalled(&server).await;
@@ -382,7 +412,7 @@ async fn state_is_available_without_a_socket() {
     assert_eq!(v["step"], 0);
     assert!(v["readings"]["ph"].is_number());
     // no pictures come with it
-    assert_eq!((v["films"].as_bool(), v["light"].as_bool()), (Some(false), Some(false)));
+    assert_eq!(v["pictures"], json!([]));
     server.shutdown().await;
 }
 
@@ -865,6 +895,13 @@ async fn malformed_questions_are_400() {
         "/api/cell?x=-1&y=1",
         "/api/strain/abc",
         "/api/strain/-3",
+        "/api/colony/abc",
+        "/api/patch?layer=sideways&x=1&y=1",
+        "/api/patch?layer=rock&x=1",
+        "/api/patch?x=1&y=1",
+        "/api/species/pulsing_xenia/fit?layer=sideways&x=1&y=1",
+        "/api/species/pulsing_xenia/fit?layer=rock&x=a&y=1",
+        "/api/species/pulsing_xenia/fit?layer=rock&x=1",
         "/api/history?field=ph",
         "/api/history?field=ph&from_day=x&to_day=1",
         "/api/history?field=ph&from_day=-1&to_day=1",
@@ -872,6 +909,25 @@ async fn malformed_questions_are_400() {
         let (status, body) = get(&server, path).await;
         assert_eq!(status, 400, "{path}: {body}");
     }
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn species_sheets_and_fits_are_answered() {
+    let server = start(many_questions()).await;
+    let (status, list) = get(&server, "/api/species").await;
+    assert_eq!(status, 200, "{list}");
+    assert_eq!(list[1]["name"], "pulsing_xenia");
+    let (status, sheet) = get(&server, "/api/species/pulsing_xenia").await;
+    assert_eq!(status, 200, "{sheet}");
+    assert!(sheet["checks"].is_array() && sheet["places"]["standable"].is_number(), "{sheet}");
+    let (status, fit) = get(&server, "/api/species/pulsing_xenia/fit?layer=front&x=3&y=1").await;
+    assert_eq!(status, 200, "{fit}");
+    assert_eq!(fit["can_place"], false);
+    assert!(fit["reason"].is_string(), "{fit}");
+    assert_eq!(get(&server, "/api/species/a_stranger").await.0, 404);
+    assert_eq!(get(&server, "/api/species/a_stranger/fit?layer=rock&x=1&y=1").await.0, 404);
+    assert_eq!(get(&server, "/api/species/pulsing_xenia/fit?layer=rock&x=100000&y=1").await.0, 404);
     server.shutdown().await;
 }
 

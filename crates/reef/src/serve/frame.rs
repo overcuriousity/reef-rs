@@ -5,11 +5,13 @@ use std::sync::Arc;
 use reef_core::carbonate::solve;
 use reef_core::config::{DT_S, Layer, STEPS_PER_DAY};
 use reef_core::fields::Field;
-use reef_core::light::{N_BANDS, band_centre_nm};
+use reef_core::light::{N_BANDS, band_centre_nm, moon_lit};
 use reef_core::strain::{Pigment, pigment_absorption};
 use reef_core::{Event, World, WorldConfig};
 use serde::Serialize;
 
+use super::corals::{self, ColonyRow, FLOW_FULL_M_S, SpeciesRow};
+use super::pictures::{Pictures, TAG_CORAL_STATE, TAG_FILMS, TAG_FLOW, TAG_KINDS, TAG_LIGHT, TAG_SHAPES, WIRE_ORDER};
 use super::wire::PROTOCOL;
 
 /// Films are sent every ten minutes of tank time: when a multiple of this many steps is crossed.
@@ -34,46 +36,37 @@ pub struct Frame {
     pub mode: Mode,
     pub readings: Readings,
     pub strains: Vec<StrainRow>,
+    /// The coral colonies, in the order the tank keeps them; the shapes picture's colony
+    /// indices point into this list.
+    pub colonies: Vec<ColonyRow>,
     /// Channel levels 0..1, after the caps, at `step`: the levels the next step runs with.
     pub lamp: Vec<f64>,
     /// Since the previous frame.
     pub events: Vec<Event>,
-    /// Transmission of the film per band, 255 = clear. Slot-major: the 16 bands of slot 0 in
-    /// the order of `Hello::band_centres_nm`, then slot 1, and so on; slot `i` is the `i`-th
-    /// cell of `Hello::kinds` that is not water (0), counted in row-major order.
-    pub films: Option<Arc<Vec<u8>>>,
-    /// Photon flux per band, 255 = that band's value at the surface under full lamp. Water: the
-    /// light in the cell; rock: the light its surface receives (`World::surface_light`); sand:
-    /// the light its film receives (`LightField::at_slot`, 0 with no water beside or above).
-    /// Cell-major: the 16 bands of cell 0, then cell 1, ...; cell `y * width + x`, with `y` from
-    /// the surface (0) down.
-    pub light: Option<Arc<Vec<u8>>>,
+    /// The pictures this frame carries and those viewers hold. Kinds: `corals::kinds`. Films:
+    /// transmission of the film per band, 255 = clear, slot-major: the 16 bands of slot 0 in the
+    /// order of `Hello::band_centres_nm`, then slot 1, and so on; slot `i` is the `i`-th cell of
+    /// the rock layer's kinds that is not water (0), counted in row-major order. Light: photon
+    /// flux per band, 255 = that band's value at the surface under full lamp. Water: the light in
+    /// the cell; rock: the light its surface receives (`World::surface_light`); sand: the light
+    /// its film receives (`LightField::at_slot`, 0 with no water beside or above). Cell-major: the
+    /// 16 bands of cell 0, then cell 1, ...; cell `y * width + x`, with `y` from the surface (0)
+    /// down. Shapes, coral state and flow: `corals::shapes`, `corals::state`, `corals::flow`.
+    pub pictures: Pictures,
     pub storage_error: Option<String>,
     /// Whole seconds the tank is behind real time while it catches up in mode `Live`; 0 on
     /// pace (less than a step behind) and during a fast forward. Set by the simulation thread.
     pub behind_s: u64,
     /// The tank's local time, minutes east of UTC, at this step.
     pub utc_offset_minutes: i32,
-    /// When the light was last compared with what viewers hold, and what they hold: the light
-    /// of the last frame that carried it.
+    /// When the light was last compared with what viewers hold.
     pub light_checked: u64,
-    pub light_held: Arc<Vec<u8>>,
-    /// What viewers hold of the films: the films of the last frame that carried them, the
-    /// same allocation until the next one. Not sent.
-    pub films_held: Arc<Vec<u8>>,
-}
-
-/// The pictures part of a frame.
-struct Pictures {
-    films: Option<Arc<Vec<u8>>>,
-    films_held: Arc<Vec<u8>>,
-    light: Option<Arc<Vec<u8>>>,
-    light_checked: u64,
-    light_held: Arc<Vec<u8>>,
 }
 
 /// Open water readings: `alk` (total alkalinity) in eq/m³, the other dissolved fields in
-/// mol/m³, `temp_c` in °C, `ph` on the total scale, `salinity` in PSU.
+/// mol/m³, `temp_c` in °C, `ph` on the total scale, `salinity` in PSU. `pom_c` (particles) and
+/// `drift_c` (drifting microbes, as the corals' food counts them) in mol C per m³,
+/// `omega_arag` the aragonite saturation, `moon_lit` the lit share of the moon's disc, 0 to 1.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Readings {
     pub temp_c: f64,
@@ -88,6 +81,10 @@ pub struct Readings {
     pub ca: f64,
     pub mg: f64,
     pub salinity: f64,
+    pub pom_c: f64,
+    pub drift_c: f64,
+    pub omega_arag: f64,
+    pub moon_lit: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -110,8 +107,10 @@ pub struct Hello {
     pub height: usize,
     /// The edge of a cell in millimetres.
     pub cell_mm: u32,
-    /// One byte per cell, row-major: 0 water, 1 rock, 2 sand.
-    pub kinds: Vec<u8>,
+    /// The coral species of the tank, in the order the tank keeps them.
+    pub species: Vec<SpeciesRow>,
+    /// What a flow byte of 127 stands for, m/s.
+    pub flow_full_m_s: f64,
     pub band_centres_nm: [f64; N_BANDS],
     pub lamp_channels: Vec<String>,
     pub max_viewers: usize,
@@ -135,59 +134,84 @@ impl Frame {
     /// The frame for the world as it is now. `previous` is the last frame built, if any.
     pub fn of(world: &World, previous: Option<&Frame>, mode: Mode, events: Vec<Event>) -> Frame {
         let step = world.step;
+        let mut pictures = Pictures::none();
+        // a step before the previous frame's means a different run, as after a rollback
+        let previous = previous.filter(|p| step >= p.step);
+        // Pictures this function does not build are held as before.
+        if let Some(p) = previous {
+            for tag in WIRE_ORDER {
+                pictures.keep(tag, &p.pictures);
+            }
+        }
+        // The kinds change seldom (dead skeleton becoming rock), so they are compared with what
+        // viewers hold on every frame that may carry pictures.
+        let kinds = corals::kinds(world);
+        let kinds_changed = previous.is_none_or(|p| **p.pictures.held(TAG_KINDS) != kinds);
+        if kinds_changed {
+            pictures.set(TAG_KINDS, Arc::new(kinds));
+        }
         // Frames may come at any step (a fast forward, a catch-up), so films come whenever a
         // multiple of sixty was crossed since the previous frame, and again when the step went
-        // back, as after a stopped fast forward.
-        let (films, films_held) = match previous {
-            Some(p) if step >= p.step && step / FILMS_EVERY == p.step / FILMS_EVERY => (None, p.films_held.clone()),
-            _ => {
-                let now = Arc::new(films(world));
-                (Some(now.clone()), now)
-            }
-        };
+        // back, as after a stopped fast forward, and with new kinds, which number them.
+        let films_due = previous.is_none_or(|p| step / FILMS_EVERY != p.step / FILMS_EVERY);
+        if films_due || kinds_changed {
+            pictures.set(TAG_FILMS, Arc::new(films(world)));
+        }
         // The world recomputes its light field only now and then, and a command may change the
         // lamp in between, so the light is judged by what it is, not by the lamp's levels.
-        let (light, light_checked, light_held) = match previous {
-            // a step before the previous frame's means a different run, as after a rollback
-            Some(p) if step >= p.step => {
+        let light_checked = match previous {
+            Some(p) => {
                 if step < p.light_checked + LIGHT_EVERY {
-                    (None, p.light_checked, p.light_held.clone())
+                    p.light_checked
                 } else {
                     let now = light(world);
-                    let moved = now.len() != p.light_held.len()
-                        || now.iter().zip(p.light_held.iter()).any(|(a, b)| a.abs_diff(*b) >= LIGHT_MOVED);
+                    let held = p.pictures.held(TAG_LIGHT);
+                    let moved = now.len() != held.len()
+                        || now.iter().zip(held.iter()).any(|(a, b)| a.abs_diff(*b) >= LIGHT_MOVED);
                     if moved {
-                        let now = Arc::new(now);
-                        (Some(now.clone()), step, now)
-                    } else {
-                        (None, step, p.light_held.clone())
+                        pictures.set(TAG_LIGHT, Arc::new(now));
                     }
+                    step
                 }
             }
-            _ => {
-                let now = Arc::new(light(world));
-                (Some(now.clone()), step, now)
+            None => {
+                pictures.set(TAG_LIGHT, Arc::new(light(world)));
+                step
             }
         };
-        Frame::assemble(world, mode, events, Pictures { films, films_held, light, light_checked, light_held })
+        // The corals' pictures are compared with what viewers hold on every frame that may
+        // carry pictures, so that a polyp that draws in is seen within a step. The state is
+        // read in the order of the shapes, so it comes with new shapes.
+        let differs = |tag: u8, bytes: &Vec<u8>| previous.is_none_or(|p| **p.pictures.held(tag) != *bytes);
+        let shapes = corals::shapes(world);
+        let shapes_changed = differs(TAG_SHAPES, &shapes);
+        if shapes_changed {
+            pictures.set(TAG_SHAPES, Arc::new(shapes));
+        }
+        let state = corals::state(world, &full_lamp(world));
+        if shapes_changed || differs(TAG_CORAL_STATE, &state) {
+            pictures.set(TAG_CORAL_STATE, Arc::new(state));
+        }
+        let flow = corals::flow(world);
+        if differs(TAG_FLOW, &flow) {
+            pictures.set(TAG_FLOW, Arc::new(flow));
+        }
+        Frame::assemble(world, mode, events, pictures, light_checked)
     }
 
     /// The frame for the world as it is now, carrying no pictures and computing none: viewers
-    /// keep what `held` says they hold (its `films_held`, `light_held` and `light_checked`).
+    /// keep what `held` says they hold (its held pictures and `light_checked`).
     /// The next frame with pictures is to be built against `held`, so that a films boundary
     /// crossed meanwhile is still sent.
     pub fn without_pictures(world: &World, mode: Mode, events: Vec<Event>, held: &Frame) -> Frame {
-        let pictures = Pictures {
-            films: None,
-            films_held: held.films_held.clone(),
-            light: None,
-            light_checked: held.light_checked,
-            light_held: held.light_held.clone(),
-        };
-        Frame::assemble(world, mode, events, pictures)
+        let mut pictures = Pictures::none();
+        for tag in WIRE_ORDER {
+            pictures.keep(tag, &held.pictures);
+        }
+        Frame::assemble(world, mode, events, pictures, held.light_checked)
     }
 
-    fn assemble(world: &World, mode: Mode, events: Vec<Event>, pictures: Pictures) -> Frame {
+    fn assemble(world: &World, mode: Mode, events: Vec<Event>, pictures: Pictures, light_checked: u64) -> Frame {
         let step = world.step;
         let equip = &world.equip;
         let lamp = equip.lamp_levels(world.clock.second_of_day(step), world.clock.unix_s(step));
@@ -209,16 +233,14 @@ impl Frame {
                     born_step: s.born_step,
                 })
                 .collect(),
+            colonies: corals::colonies(world),
             lamp,
             events,
-            films: pictures.films,
-            light: pictures.light,
+            pictures,
             storage_error: None,
             behind_s: 0,
             utc_offset_minutes: world.clock.utc_offset_min,
-            light_checked: pictures.light_checked,
-            light_held: pictures.light_held,
-            films_held: pictures.films_held,
+            light_checked,
         }
     }
 }
@@ -227,9 +249,10 @@ fn readings(world: &World) -> Readings {
     let c = world.conc_pool();
     let p = &world.params.physics;
     let at = |f: Field| c[f as usize];
+    let carbonate = solve(at(Field::Dic), at(Field::Alk), at(Field::Ca), world.temp_c, p.salinity, p.rho_sw);
     Readings {
         temp_c: world.temp_c,
-        ph: solve(at(Field::Dic), at(Field::Alk), at(Field::Ca), world.temp_c, p.salinity, p.rho_sw).ph_total,
+        ph: carbonate.ph_total,
         o2: at(Field::O2),
         tan: at(Field::Tan),
         no2: at(Field::No2),
@@ -240,6 +263,10 @@ fn readings(world: &World) -> Readings {
         ca: at(Field::Ca),
         mg: at(Field::Mg),
         salinity: p.salinity,
+        pom_c: at(Field::PomC),
+        drift_c: world.held_water().drift_c,
+        omega_arag: carbonate.omega_arag,
+        moon_lit: moon_lit(world.clock.unix_s(world.step)),
     }
 }
 
@@ -292,7 +319,7 @@ fn light(world: &World) -> Vec<u8> {
 }
 
 /// 0..1 as 0..255.
-fn to_byte(v: f64) -> u8 {
+pub(super) fn to_byte(v: f64) -> u8 {
     (v * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
@@ -303,7 +330,8 @@ pub fn hello(world: &World, max_viewers: usize) -> Hello {
         width: world.grid.w,
         height: world.grid.h,
         cell_mm: (reef_core::config::CELL_M * 1000.0).round() as u32,
-        kinds: world.grid.kinds_bytes().to_vec(),
+        species: corals::species(world),
+        flow_full_m_s: FLOW_FULL_M_S,
         band_centres_nm: std::array::from_fn(band_centre_nm),
         lamp_channels: world.equip.lamp.channels.iter().map(|c| c.name.clone()).collect(),
         max_viewers,
@@ -319,6 +347,7 @@ pub fn hello(world: &World, max_viewers: usize) -> Hello {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::serve::pictures::{TAG_CORAL_STATE, TAG_FLOW, TAG_SHAPES};
 
     fn world() -> World {
         crate::test_world::small(3, 0)
@@ -360,7 +389,7 @@ mod tests {
 
     #[test]
     fn building_a_frame_does_not_change_the_world() {
-        let mut w = world();
+        let mut w = crate::test_world::corals(3);
         w.step();
         let before = w.to_bytes();
         let first = Frame::of(&w, None, Mode::Live, Vec::new());
@@ -383,19 +412,25 @@ mod tests {
         assert_eq!(r.salinity, w.params.physics.salinity);
         assert_eq!(r.o2, w.conc_pool()[Field::O2 as usize]);
         assert_eq!(r.temp_c, w.temp_c);
+        assert_eq!(r.pom_c, w.conc_pool()[Field::PomC as usize]);
+        assert!(r.drift_c > 0.0);
+        assert_eq!(r.drift_c, w.held_water().drift_c);
+        assert!((2.0..6.0).contains(&r.omega_arag), "omega {}", r.omega_arag);
+        assert_eq!(r.moon_lit, moon_lit(0));
+        assert!((0.0..=1.0).contains(&r.moon_lit));
     }
 
     #[test]
     fn films_come_with_the_first_frame_and_every_sixty_steps() {
         let mut w = world();
         let frames = chain(&mut w, 5..=130);
-        let with: Vec<u64> = frames.iter().filter(|f| f.films.is_some()).map(|f| f.step).collect();
+        let with: Vec<u64> = frames.iter().filter(|f| f.pictures.sent(TAG_FILMS).is_some()).map(|f| f.step).collect();
         assert_eq!(with, vec![5, 60, 120]);
-        assert_eq!(frames[0].films.as_ref().unwrap().len(), w.grid.n_porous() * N_BANDS);
+        assert_eq!(frames[0].pictures.sent(TAG_FILMS).unwrap().len(), w.grid.n_porous() * N_BANDS);
     }
 
     fn with_films(frames: &[Frame]) -> Vec<u64> {
-        frames.iter().filter(|f| f.films.is_some()).map(|f| f.step).collect()
+        frames.iter().filter(|f| f.pictures.sent(TAG_FILMS).is_some()).map(|f| f.step).collect()
     }
 
     #[test]
@@ -406,8 +441,9 @@ mod tests {
         assert_eq!(with_films(&frames), vec![0, 61, 400]);
         // what viewers hold is the films of the last frame that carried them
         for f in &frames {
-            let last = frames.iter().filter(|g| g.step <= f.step && g.films.is_some()).last().unwrap();
-            assert!(Arc::ptr_eq(&f.films_held, last.films.as_ref().unwrap()), "step {}", f.step);
+            let last =
+                frames.iter().filter(|g| g.step <= f.step && g.pictures.sent(TAG_FILMS).is_some()).last().unwrap();
+            assert!(Arc::ptr_eq(f.pictures.held(TAG_FILMS), last.pictures.sent(TAG_FILMS).unwrap()), "step {}", f.step);
         }
     }
 
@@ -419,7 +455,231 @@ mod tests {
         w.step = 70;
         frames.push(Frame::of(&w, frames.last(), Mode::Live, Vec::new()));
         assert_eq!(with_films(&frames), vec![0, 61, 70]);
-        assert!(Arc::ptr_eq(&frames[3].films_held, frames[3].films.as_ref().unwrap()));
+        assert!(Arc::ptr_eq(frames[3].pictures.held(TAG_FILMS), frames[3].pictures.sent(TAG_FILMS).unwrap()));
+    }
+
+    fn with_kinds(frames: &[Frame]) -> Vec<u64> {
+        frames.iter().filter(|f| f.pictures.sent(TAG_KINDS).is_some()).map(|f| f.step).collect()
+    }
+
+    #[test]
+    fn kinds_come_with_the_first_frame_and_not_again() {
+        let mut w = world();
+        let frames = chain(&mut w, [0, 1, 59, 61, 130]);
+        assert_eq!(with_kinds(&frames), vec![0]);
+        assert_eq!(**frames[0].pictures.sent(TAG_KINDS).unwrap(), corals::kinds(&w));
+        // what viewers hold is the first frame's, the same allocation
+        for f in &frames {
+            assert!(Arc::ptr_eq(f.pictures.held(TAG_KINDS), frames[0].pictures.held(TAG_KINDS)), "step {}", f.step);
+        }
+        let bare = Frame::without_pictures(&w, Mode::Live, Vec::new(), &frames[4]);
+        assert!(Arc::ptr_eq(bare.pictures.held(TAG_KINDS), frames[0].pictures.held(TAG_KINDS)));
+    }
+
+    #[test]
+    fn kinds_are_resent_when_the_step_goes_back() {
+        let mut w = world();
+        let mut frames = chain(&mut w, [0, 61, 100]);
+        w.step = 70;
+        frames.push(Frame::of(&w, frames.last(), Mode::Live, Vec::new()));
+        assert_eq!(with_kinds(&frames), vec![0, 70]);
+    }
+
+    #[test]
+    fn kinds_follow_skeleton_that_became_rock() {
+        use reef_core::grid::CellKind;
+        let mut w = world();
+        let first = Frame::of(&w, None, Mode::Live, Vec::new());
+        let g = &w.grid;
+        let water = (0..g.w * g.h).map(|i| (i % g.w, i / g.w)).find(|&(x, y)| g.kind(x, y) == CellKind::Water).unwrap();
+        w.grid = w.grid.with_rock_at(&[water]).0;
+        w.step = 1;
+        let next = Frame::of(&w, Some(&first), Mode::Live, Vec::new());
+        let kinds = next.pictures.sent(TAG_KINDS).expect("the new kinds are sent");
+        assert_eq!(kinds[water.1 * w.grid.w + water.0], 1);
+        assert_eq!(**kinds, corals::kinds(&w));
+        // the films, numbered by the kinds, come with them
+        assert_eq!(next.pictures.sent(TAG_FILMS).unwrap().len(), w.grid.n_porous() * N_BANDS);
+        // unchanged again: not sent
+        w.step = 2;
+        let after = Frame::of(&w, Some(&next), Mode::Live, Vec::new());
+        assert!(after.pictures.sent(TAG_KINDS).is_none());
+        assert!(Arc::ptr_eq(after.pictures.held(TAG_KINDS), kinds));
+    }
+
+    #[test]
+    fn frames_without_pictures_keep_every_picture_held() {
+        let w = world();
+        let mut held = Frame::of(&w, None, Mode::Live, Vec::new());
+        for tag in WIRE_ORDER {
+            held.pictures.set(tag, Arc::new(vec![tag]));
+        }
+        let bare = Frame::without_pictures(&w, Mode::Live, Vec::new(), &held);
+        assert!(!bare.pictures.any_sent());
+        for tag in WIRE_ORDER {
+            assert!(Arc::ptr_eq(bare.pictures.held(tag), held.pictures.held(tag)), "tag {tag}");
+        }
+    }
+
+    #[test]
+    fn coral_state_comes_only_when_it_changed() {
+        let mut w = crate::test_world::corals(3);
+        let first = Frame::of(&w, None, Mode::Live, Vec::new());
+        for tag in [TAG_SHAPES, TAG_CORAL_STATE, TAG_FLOW] {
+            assert!(first.pictures.sent(tag).is_some(), "the first frame carries tag {tag}");
+        }
+        w.step = 1;
+        let same = Frame::of(&w, Some(&first), Mode::Live, Vec::new());
+        for tag in [TAG_SHAPES, TAG_CORAL_STATE, TAG_FLOW] {
+            assert!(same.pictures.sent(tag).is_none(), "tag {tag} unchanged");
+            assert!(Arc::ptr_eq(same.pictures.held(tag), first.pictures.held(tag)), "tag {tag}");
+        }
+        // polyps that draw in
+        let k = w.corals.colonies[1].cells.iter().position(|c| c.host_c > 0.0).unwrap();
+        w.corals.colonies[1].cells[k].ext = 0.5;
+        w.step = 2;
+        let moved = Frame::of(&w, Some(&same), Mode::Live, Vec::new());
+        assert!(moved.pictures.sent(TAG_SHAPES).is_none());
+        assert!(moved.pictures.sent(TAG_FLOW).is_none());
+        assert_eq!(**moved.pictures.sent(TAG_CORAL_STATE).unwrap(), corals::state(&w, &full_lamp(&w)));
+        assert_eq!(moved.pictures.sent_tags(), vec![TAG_CORAL_STATE]);
+        // a frame without pictures keeps them held
+        let bare = Frame::without_pictures(&w, Mode::Live, Vec::new(), &moved);
+        assert!(Arc::ptr_eq(bare.pictures.held(TAG_CORAL_STATE), moved.pictures.held(TAG_CORAL_STATE)));
+    }
+
+    #[test]
+    fn shapes_come_before_state() {
+        let mut w = crate::test_world::corals(3);
+        let first = Frame::of(&w, None, Mode::Live, Vec::new());
+        assert_eq!(first.pictures.sent_tags(), WIRE_ORDER.to_vec());
+        // a new frag: new shapes, and the state that is read in their order
+        let (x, y) = crate::test_world::frag_site(&w, 0, Layer::Rock, 0, 0);
+        w.add_frag(0, 1, Layer::Rock, x, y).unwrap();
+        w.step = 1;
+        let next = Frame::of(&w, Some(&first), Mode::Live, Vec::new());
+        let tags = next.pictures.sent_tags();
+        let at = |t: u8| tags.iter().position(|x| *x == t).unwrap_or_else(|| panic!("tag {t} in {tags:?}"));
+        assert!(at(TAG_SHAPES) < at(TAG_CORAL_STATE), "{tags:?}");
+        assert_eq!(**next.pictures.sent(TAG_SHAPES).unwrap(), corals::shapes(&w));
+        assert_eq!(next.colonies.len(), 4);
+    }
+
+    #[test]
+    fn every_picture_is_resent_when_the_step_goes_back() {
+        let mut w = crate::test_world::corals(3);
+        let mut frames = chain(&mut w, [0, 61, 100]);
+        assert!(frames[2].pictures.sent_tags().is_empty());
+        w.step = 70;
+        frames.push(Frame::of(&w, frames.last(), Mode::Live, Vec::new()));
+        assert_eq!(frames[3].pictures.sent_tags(), WIRE_ORDER.to_vec());
+    }
+
+    #[test]
+    fn a_frame_lists_the_colonies() {
+        let w = crate::test_world::corals(3);
+        let f = Frame::of(&w, None, Mode::Live, Vec::new());
+        assert_eq!(f.colonies, corals::colonies(&w));
+        let bare = Frame::without_pictures(&w, Mode::Live, Vec::new(), &f);
+        assert_eq!(bare.colonies, f.colonies);
+        assert!(Frame::of(&world(), None, Mode::Live, Vec::new()).colonies.is_empty());
+    }
+
+    /// Measures, by hand, the time of a frame on a tank filled with corals up to
+    /// `coral.max_patches`: `cargo test --release -p reef frame_time_at_the_cap -- --ignored
+    /// --nocapture`.
+    #[test]
+    #[ignore = "a measurement: fills a tank with corals (about ten seconds) and times frames"]
+    fn frame_time_at_the_cap() {
+        use std::time::Instant;
+        // longer than the reference tank (216 cells), whose rock holds about 17,000 patches
+        let cfg = WorldConfig { length_cells: 300, ..WorldConfig::reference(7) };
+        let mut w = World::create(cfg, reef_core::Params::default_params(), 12 * 3600).unwrap();
+        let cap = w.params.coral.max_patches;
+        let t0 = Instant::now();
+        'fill: for layer in [Layer::Front, Layer::Rock] {
+            let (fw, fh) = (w.corals.occ[layer as usize].w, w.corals.occ[layer as usize].h);
+            for species in [1, 0] {
+                for y in 1..fh {
+                    for x in 0..fw {
+                        if w.corals.can_place([&w.grid, &w.front], species, layer, x, y, &w.params).is_ok() {
+                            w.add_frag(species, 0, layer, x, y).unwrap();
+                            if w.corals.n_patches() + 12 > cap {
+                                break 'fill;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // The frags alone do not reach the cap: the soft ones grow, as well fed, until it is
+        // reached (rows and new stalks, `soft::reshape`), all their cells full of tissue.
+        for round in 0..400u64 {
+            if w.corals.n_patches() >= cap {
+                break;
+            }
+            let cs = &mut w.corals;
+            for c in cs.colonies.iter_mut() {
+                let sp = &cs.species[c.species as usize];
+                let Some(so) = &sp.soft else { continue };
+                let (grid, behind) = match c.layer {
+                    Layer::Rock => (&w.grid, None),
+                    Layer::Front => (&w.front, Some(&w.grid)),
+                };
+                c.cells[0].host_c += 1e3;
+                let occ = &mut cs.occ[c.layer as usize];
+                let _ = reef_core::coral::soft::reshape(c, occ, grid, behind, &w.cfg, sp, 1, round, 3);
+                let full = reef_core::coral::soft::cell_c(c.depth_m, so);
+                c.cells.iter_mut().for_each(|cell| cell.host_c = full);
+            }
+        }
+        w.shape_changed(Layer::Rock, &[]);
+        w.shape_changed(Layer::Front, &[]);
+        let top = w.lamp_at(w.step);
+        w.relight(&top);
+        let (patches, colonies) = (w.corals.n_patches(), w.corals.colonies.len());
+        println!("{patches} patches in {colonies} colonies, placed in {:?}", t0.elapsed());
+        let t = Instant::now();
+        let mut prev = Frame::of(&w, None, Mode::Live, Vec::new());
+        println!("first frame {:?}", t.elapsed());
+        let n = 20;
+        let mut total = std::time::Duration::ZERO;
+        let mut bare = std::time::Duration::ZERO;
+        for i in 0..n {
+            w.step += 1;
+            // polyps that move, so that the state is sent
+            w.corals.colonies[i].cells[0].ext = 0.5;
+            let t = Instant::now();
+            let f = Frame::of(&w, Some(&prev), Mode::Live, Vec::new());
+            total += t.elapsed();
+            let t = Instant::now();
+            let _ = Frame::without_pictures(&w, Mode::Live, Vec::new(), &f);
+            bare += t.elapsed();
+            prev = f;
+        }
+        println!("Frame::of mean {:?}, without_pictures mean {:?}", total / n as u32, bare / n as u32);
+        let t = Instant::now();
+        let _ = corals::colonies(&w);
+        println!("colony rows {:?}", t.elapsed());
+        let t = Instant::now();
+        let _ = corals::state(&w, &full_lamp(&w));
+        println!("coral state {:?}", t.elapsed());
+    }
+
+    #[test]
+    fn hello_names_the_species() {
+        let w = world();
+        let h = hello(&w, 20);
+        assert_eq!(h.species.len(), 2);
+        let poc = h.species.iter().find(|s| s.name == "pocillopora_damicornis").expect("Pocillopora");
+        assert_eq!(poc.latin, "Pocillopora damicornis");
+        assert_eq!(poc.plan, reef_core::coral::species::BodyPlan::StonyBranching);
+        assert_eq!(poc.forms.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), vec!["pink", "green"]);
+        assert_eq!(poc.sym_c_m2_max, 0.25);
+        let def = w.corals.species.iter().find(|s| s.name == poc.name).unwrap();
+        assert_eq!(poc.host_c_m2, def.body.host_c_m2);
+        assert_eq!(poc.forms[0].pigments, def.forms[0].pigments);
+        assert_eq!(h.flow_full_m_s, 1.0);
     }
 
     #[test]
@@ -427,14 +687,14 @@ mod tests {
         let mut w = world();
         // dawn: the lamp ramps up from eight to ten
         let dawn = chain_lit(&mut w, 2880..=3600);
-        let lit: Vec<u64> = dawn.iter().filter(|f| f.light.is_some()).map(|f| f.step).collect();
+        let lit: Vec<u64> = dawn.iter().filter(|f| f.pictures.sent(TAG_LIGHT).is_some()).map(|f| f.step).collect();
         assert!(lit.len() > 10, "{lit:?}");
         assert!(lit.windows(2).all(|p| p[1] - p[0] >= LIGHT_EVERY), "{lit:?}");
-        assert_eq!(dawn[0].light.as_ref().unwrap().len(), w.grid.w * w.grid.h * N_BANDS);
+        assert_eq!(dawn[0].pictures.sent(TAG_LIGHT).unwrap().len(), w.grid.w * w.grid.h * N_BANDS);
         // steady noon, once the light field has caught up with the full lamp: only the first frame
         chain_lit(&mut w, 4300..4320);
         let noon = chain_lit(&mut w, 4320..=4500);
-        let lit: Vec<u64> = noon.iter().filter(|f| f.light.is_some()).map(|f| f.step).collect();
+        let lit: Vec<u64> = noon.iter().filter(|f| f.pictures.sent(TAG_LIGHT).is_some()).map(|f| f.step).collect();
         assert_eq!(lit, vec![4320]);
     }
 
@@ -445,14 +705,14 @@ mod tests {
         // the same lamp, earlier: as after a rollback
         let back = chain_lit(&mut w, [4390]);
         let f = Frame::of(&w, noon.last(), Mode::Live, Vec::new());
-        assert!(f.light.is_some());
-        assert_eq!(f.light, back[0].light);
+        assert!(f.pictures.sent(TAG_LIGHT).is_some());
+        assert_eq!(f.pictures.sent(TAG_LIGHT), back[0].pictures.sent(TAG_LIGHT));
         assert_eq!(f.light_checked, 4390);
     }
 
     /// The light a viewer holds after these frames: the last one sent.
     fn held(frames: &[Frame]) -> Arc<Vec<u8>> {
-        frames.iter().rev().find_map(|f| f.light.clone()).expect("the first frame carries light")
+        frames.iter().rev().find_map(|f| f.pictures.sent(TAG_LIGHT).cloned()).expect("the first frame carries light")
     }
 
     #[test]
@@ -474,7 +734,8 @@ mod tests {
             w.step();
             frames.push(Frame::of(&w, frames.last(), Mode::Live, Vec::new()));
         }
-        let new_light: Vec<&Frame> = frames.iter().filter(|f| f.light.is_some() && f.step > changed + 3).collect();
+        let new_light: Vec<&Frame> =
+            frames.iter().filter(|f| f.pictures.sent(TAG_LIGHT).is_some() && f.step > changed + 3).collect();
         assert!(!new_light.is_empty(), "no light sent after the next recompute");
         // what the viewer holds is the light as it is now
         assert_eq!(*held(&frames), light(&w));
@@ -484,12 +745,12 @@ mod tests {
     fn light_is_scaled_to_the_full_lamp_at_the_surface() {
         let mut w = world();
         let noon = chain(&mut w, [4320]);
-        let light = noon[0].light.as_ref().unwrap();
+        let light = noon[0].pictures.sent(TAG_LIGHT).unwrap();
         // the light field is still that of midnight: at most the moon's 2% of the blue channels
         assert!(light.iter().all(|b| *b <= 5), "{:?}", light.iter().max());
         w.relight(&w.equip.lamp.output(&[1.0; 4]));
         let full = Frame::of(&w, None, Mode::Live, Vec::new());
-        let light = full.light.as_ref().unwrap();
+        let light = full.pictures.sent(TAG_LIGHT).unwrap();
         // top row of water: one cell below the surface, nearly all of it
         let top = &light[..N_BANDS];
         assert!(top[5..].iter().all(|b| *b > 240), "{top:?}");
@@ -510,7 +771,7 @@ mod tests {
         let slot = 7;
         w.reg.strains[i].pore_c[slot] = 3.0 * w.cfg.face_m2_of(Layer::Rock) / a[peak] as f64;
         let f = Frame::of(&w, None, Mode::Live, Vec::new());
-        let films = f.films.as_ref().unwrap();
+        let films = f.pictures.sent(TAG_FILMS).unwrap();
         let px = &films[slot * N_BANDS..(slot + 1) * N_BANDS];
         assert!(px[peak] < 20 && px[peak] < px[low], "{px:?}");
         assert!(px[low] > 200, "{px:?}");
@@ -526,8 +787,6 @@ mod tests {
         let w = world();
         let h = hello(&w, 20);
         assert_eq!((h.width, h.height), (75, 90));
-        assert_eq!(h.kinds.len(), 6750);
-        assert_eq!(h.kinds, w.grid.kinds_bytes());
         assert_eq!(h.band_centres_nm[0], 390.0);
         assert_eq!(h.lamp_channels, vec!["violet", "royal blue", "blue", "white"]);
         assert_eq!(h.max_viewers, 20);
@@ -586,7 +845,7 @@ mod tests {
         use reef_core::grid::CellKind;
         let w = noon_world();
         let f = Frame::of(&w, None, Mode::Live, Vec::new());
-        let light = f.light.as_ref().unwrap();
+        let light = f.pictures.sent(TAG_LIGHT).unwrap();
         let surface = w.surface_light();
         let hidden: Vec<usize> = (0..w.grid.n_porous())
             .filter(|&s| kind_of(&w, s) == CellKind::Rock && w.grid.water_faces(s) == 0)
@@ -614,7 +873,7 @@ mod tests {
         use reef_core::grid::CellKind;
         let w = noon_world();
         let f = Frame::of(&w, None, Mode::Live, Vec::new());
-        let light = f.light.as_ref().unwrap();
+        let light = f.pictures.sent(TAG_LIGHT).unwrap();
         let sand: Vec<usize> = (0..w.grid.n_porous()).filter(|&s| kind_of(&w, s) == CellKind::Sand).collect();
         let cells = w.light_cells();
         let (mut deep, mut bed) = (0, 0);
@@ -645,14 +904,14 @@ mod tests {
         // a film so dense it would stop all light, but inside the rock: it is not seen
         w.reg.strains[i].pore_c[inside as usize] = 1e3;
         let f = Frame::of(&w, None, Mode::Live, Vec::new());
-        let films = f.films.as_ref().unwrap();
+        let films = f.pictures.sent(TAG_FILMS).unwrap();
         assert!(w.grid.n_slots() > w.grid.n_porous());
         assert_eq!(films.len(), w.grid.n_porous() * N_BANDS);
         assert!(films.iter().all(|b| *b == 255), "an inside's film shows");
         // the same film on the surface shows on the surface's cell, slot `surface`
         w.reg.strains[i].pore_c[surface as usize] = 1e3;
         let f = Frame::of(&w, None, Mode::Live, Vec::new());
-        let films = f.films.as_ref().unwrap();
+        let films = f.pictures.sent(TAG_FILMS).unwrap();
         let s = surface as usize;
         assert!(films[s * N_BANDS..(s + 1) * N_BANDS].iter().any(|b| *b < 255));
     }

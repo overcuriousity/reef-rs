@@ -3,6 +3,11 @@
 use std::path::Path;
 
 use reef_core::World;
+use reef_core::carbonate::solve;
+use reef_core::config::{Layer, STEPS_PER_DAY};
+use reef_core::coral::brain::{INPUT_NAMES, OUTPUT_NAMES};
+use reef_core::coral::needs::Needs;
+use reef_core::coral::place::{self, Level, NoonLight, Places};
 use reef_core::fields::Field;
 use reef_core::grid::CellKind;
 use reef_core::light::{LightField, N_BANDS, band_centre_nm};
@@ -19,6 +24,16 @@ pub enum Question {
     Strain {
         id: u32,
     },
+    /// A coral colony by id.
+    Colony {
+        id: u32,
+    },
+    /// A coral patch: a fine cell of a layer.
+    Patch {
+        layer: Layer,
+        x: usize,
+        y: usize,
+    },
     /// A rectangle of cells for the lens: `w` and `h` from 1 to `MAX_REGION`.
     Region {
         x: usize,
@@ -28,7 +43,51 @@ pub enum Question {
     },
     /// The equipment's settings.
     Equipment,
+    /// Every species the tank knows.
+    SpeciesList,
+    /// A species' sheet, by name.
+    Species {
+        name: String,
+    },
+    /// How a frag of a species, by name, would fit fine cell (x, y) of a layer.
+    Fit {
+        name: String,
+        layer: Layer,
+        x: usize,
+        y: usize,
+    },
 }
+
+impl Question {
+    /// Whether the answer is judged by a `Known`.
+    pub fn needs_known(&self) -> bool {
+        matches!(self, Question::Species { .. } | Question::Fit { .. })
+    }
+}
+
+/// What the species questions are judged by: the noon light (`NoonLight`), every species'
+/// needs and its places, in the order of the tank's species. Costly to make (a search per
+/// species and a look at every fine cell), so the simulation keeps one while the tank day and
+/// the shapes stay.
+#[derive(Clone, Debug)]
+pub struct Known {
+    pub noon: NoonLight,
+    pub needs: Vec<Needs>,
+    pub places: Vec<Places>,
+}
+
+impl Known {
+    pub fn of(world: &World) -> Known {
+        let noon = NoonLight::of(world);
+        let needs: Vec<Needs> = world.corals.species.iter().map(|sp| sp.needs(&world.params)).collect();
+        let places = needs.iter().enumerate().map(|(i, n)| place::places(world, &noon, n, i)).collect();
+        Known { noon, needs, places }
+    }
+}
+
+/// The conditions the stress light of `needs` holds for (`SpeciesDef::needs`): at a place
+/// the fit judges the light as it falls there.
+const STRESS_LIGHT_CONDITIONS: &str = "a fully extended patch in even light at 0.18 m/s";
 
 /// The widest and tallest region one question may ask for, in cells.
 pub const MAX_REGION: usize = 48;
@@ -58,9 +117,141 @@ pub fn answer(world: &World, q: &Question, fast_forward: bool) -> Result<Value, 
     match *q {
         Question::Cell { x, y } => cell(world, x, y),
         Question::Strain { id } => strain(world, id),
+        Question::Colony { id } => colony(world, id),
+        Question::Patch { layer, x, y } => patch(world, layer, x, y),
         Question::Region { x, y, w, h } => region(world, x, y, w, h),
         Question::Equipment => equipment(world, fast_forward),
+        Question::SpeciesList => Ok(species_list(world)),
+        Question::Species { .. } | Question::Fit { .. } => answer_known(world, &Known::of(world), q),
     }
+}
+
+/// Answers a species question (`Question::needs_known`) by `known`, made of this world as
+/// it stands or of one with the same day and shapes. Reads only.
+pub fn answer_known(world: &World, known: &Known, q: &Question) -> Result<Value, InspectError> {
+    match q {
+        Question::Species { name } => species(world, known, name),
+        Question::Fit { name, layer, x, y } => fit(world, known, name, *layer, *x, *y),
+        _ => Err(InspectError::Internal("not a species question".into())),
+    }
+}
+
+/// The kept needs and places of species `i`; `Internal` if the `Known` was made of a tank with
+/// fewer species.
+fn kept(known: &Known, i: usize) -> Result<(&Needs, Places), InspectError> {
+    match (known.needs.get(i), known.places.get(i)) {
+        (Some(needs), Some(places)) => Ok((needs, *places)),
+        _ => Err(InspectError::Internal(format!("nothing is known of species {i}"))),
+    }
+}
+
+/// Whether the species a species question names is one of the tank's: `NotFound` if not.
+/// Cheap: the simulation asks it before it makes a `Known`.
+pub fn species_known(world: &World, q: &Question) -> Result<(), InspectError> {
+    match q {
+        Question::Species { name } | Question::Fit { name, .. } => species_index(world, name).map(|_| ()),
+        _ => Ok(()),
+    }
+}
+
+/// The index of the tank's species `name`.
+fn species_index(world: &World, name: &str) -> Result<usize, InspectError> {
+    world
+        .corals
+        .species
+        .iter()
+        .position(|sp| sp.name == name)
+        .ok_or_else(|| InspectError::NotFound(format!("no species {name}")))
+}
+
+fn species_list(world: &World) -> Value {
+    json!(
+        world
+            .corals
+            .species
+            .iter()
+            .map(|sp| json!({
+                "name": sp.name,
+                "latin": sp.latin,
+                "plan": format!("{:?}", sp.plan),
+                "forms": sp.forms.iter().map(|f| &f.name).collect::<Vec<_>>(),
+            }))
+            .collect::<Vec<_>>()
+    )
+}
+
+/// A species' sheet: its definition, prose and needs, and each need checked against the tank
+/// now. Temperature, saturation (stony corals only) and food are the tank's; light and current
+/// belong to a place, and are met where at least one place a frag can stand has them.
+fn species(world: &World, known: &Known, name: &str) -> Result<Value, InspectError> {
+    let i = species_index(world, name)?;
+    let sp = &world.corals.species[i];
+    let (needs, places) = kept(known, i)?;
+    let conc = world.conc_pool();
+    let at = |f: Field| conc[f as usize];
+    let ph = &world.params.physics;
+    let omega = solve(at(Field::Dic), at(Field::Alk), at(Field::Ca), world.temp_c, ph.salinity, ph.rho_sw).omega_arag;
+    let food = at(Field::PomC) + world.held_water().drift_c;
+    let check = |need: &str, met: bool, value: f64, places: Option<u32>| json!({ "need": need, "met": met, "value": value, "places": places });
+    let mut checks = vec![
+        check("light", places.lit > 0, places.par_most, Some(places.lit)),
+        check("current", places.swept > 0, places.flow_most, Some(places.swept)),
+        check("temperature", world.temp_c <= needs.temp_max_c, world.temp_c, None),
+    ];
+    if let Some(least) = needs.omega_min {
+        checks.push(check("saturation", omega >= least, omega, None));
+    }
+    checks.push(check("food", food > 0.0, food, None));
+    Ok(json!({
+        "name": sp.name,
+        "latin": sp.latin,
+        "origin": sp.origin,
+        "plan": format!("{:?}", sp.plan),
+        "forms": sp.forms.iter().map(|f| json!({ "name": f.name, "pigments": f.pigments })).collect::<Vec<_>>(),
+        "sheet": sp.sheet,
+        "needs": {
+            "par_min": needs.par_min,
+            "par_stress": needs.par_stress,
+            "flow_min": needs.flow_min,
+            "temp_max_c": needs.temp_max_c,
+            "omega_min": needs.omega_min,
+            "feeds_on": needs.feeds_on,
+        },
+        "checks": checks,
+        "places": { "standable": places.standable, "lit": places.lit, "swept": places.swept, "both": places.both },
+        "stress_light_conditions": STRESS_LIGHT_CONDITIONS,
+    }))
+}
+
+fn level_name(level: Level) -> &'static str {
+    match level {
+        Level::TooLittle => "too little",
+        Level::Ok => "ok",
+        Level::TooMuch => "too much",
+    }
+}
+
+/// How a frag of species `name` would fit fine cell (x, y) of `layer`: whether it can stand
+/// there and why not, and the place's noon light and current against the species' needs.
+fn fit(world: &World, known: &Known, name: &str, layer: Layer, x: usize, y: usize) -> Result<Value, InspectError> {
+    let i = species_index(world, name)?;
+    let occ = &world.corals.occ[layer as usize];
+    if x >= occ.w || y >= occ.h {
+        return Err(InspectError::NotFound(format!("no cell at ({x}, {y})")));
+    }
+    let (needs, _) = kept(known, i)?;
+    let f = place::fit(world, &known.noon, needs, i, layer, x, y);
+    Ok(json!({
+        "can_place": f.can_place.is_ok(),
+        "reason": f.can_place.err(),
+        "par_noon": f.par_noon,
+        "par_min": needs.par_min,
+        "par_stress": needs.par_stress,
+        "light": level_name(f.light),
+        "flow_m_s": f.flow_m_s,
+        "flow_min": needs.flow_min,
+        "flow": level_name(f.flow),
+    }))
 }
 
 /// The densest living strains of each cell of a rectangle, clipped to the tank: `null` for
@@ -143,6 +334,117 @@ fn slot_readings(world: &World, slot: usize, water_m3: f64) -> (Value, Value) {
     strains.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
     let strains: Vec<Value> = strains.iter().map(|(id, c)| json!({ "id": id, "mol_c": c })).collect();
     (Value::Object(pore), json!(strains))
+}
+
+fn layer_name(layer: Layer) -> &'static str {
+    match layer {
+        Layer::Rock => "rock",
+        Layer::Front => "front",
+    }
+}
+
+/// A coral colony: what it is, its stores, the flow round it and the mean of what its living
+/// patches sense and answer (empty for a dead colony).
+fn colony(world: &World, id: u32) -> Result<Value, InspectError> {
+    let i = world
+        .corals
+        .colonies
+        .iter()
+        .position(|c| c.id == id)
+        .ok_or_else(|| InspectError::NotFound(format!("no colony {id}")))?;
+    let c = &world.corals.colonies[i];
+    let sp = &world.corals.species[c.species as usize];
+    let patches = c.cells.iter().filter(|cell| cell.host_c > 0.0).count();
+    let (mut mean_in, mut mean_out) = (Vec::new(), Vec::new());
+    // one pass over the colony; the means are over its patches that hold tissue
+    let views: Vec<_> =
+        world.colony_views(i).into_iter().zip(&c.cells).filter(|(_, cell)| cell.host_c > 0.0).map(|(v, _)| v).collect();
+    if !views.is_empty() {
+        let n = views.len() as f32;
+        mean_in = (0..INPUT_NAMES.len()).map(|k| views.iter().map(|v| v.inputs[k]).sum::<f32>() / n).collect();
+        mean_out = (0..OUTPUT_NAMES.len()).map(|k| views.iter().map(|v| v.outputs[k]).sum::<f32>() / n).collect();
+    }
+    let host: f64 = c.cells.iter().map(|cell| cell.host_c).sum();
+    let sym: f64 = c.cells.iter().map(|cell| cell.sym_c).sum();
+    let flow = world.colony_current(i);
+    Ok(json!({
+        "id": c.id,
+        "species": sp.name,
+        "latin": sp.latin,
+        "form": c.form,
+        "layer": layer_name(c.layer),
+        "alive": c.alive,
+        "cells": c.cells.len(),
+        "patches": patches,
+        "born_step": c.born_step,
+        "age_days": world.step.saturating_sub(c.born_step) as f64 / STEPS_PER_DAY as f64,
+        "parent": c.parent,
+        "depth_m": c.depth_m,
+        "tissue_c": c.tissue_c(),
+        "reserve_c": c.reserve_c,
+        "skeleton_mol": c.skeleton_mol,
+        "sym_per_host": if host > 0.0 { sym / host } else { 0.0 },
+        "flow": flow,
+        "mean_inputs": mean_in,
+        "mean_outputs": mean_out,
+        "input_names": INPUT_NAMES,
+        "output_names": OUTPUT_NAMES,
+    }))
+}
+
+/// One coral patch (a fine cell of a layer): its light, its tissue per m² of its face and
+/// what its network senses and answers. A cell inside a branch or of a dead colony has no
+/// tissue: its tissue values are 0 and `inputs` and `outputs` are empty.
+fn patch(world: &World, layer: Layer, x: usize, y: usize) -> Result<Value, InspectError> {
+    let occ = &world.corals.occ[layer as usize];
+    if x >= occ.w || y >= occ.h {
+        return Err(InspectError::NotFound(format!("no cell at ({x}, {y})")));
+    }
+    if occ.get(x, y) == reef_core::coral::FREE {
+        return Err(InspectError::NotFound(format!("no coral at ({x}, {y})")));
+    }
+    let found = world.corals.colonies.iter().enumerate().find_map(|(i, c)| {
+        if c.layer != layer {
+            return None;
+        }
+        let k = c.cells.iter().position(|cell| (cell.x as usize, cell.y as usize) == (x, y))?;
+        Some((i, k))
+    });
+    let Some((i, k)) = found else {
+        return Err(InspectError::NotFound(format!("no coral at ({x}, {y})")));
+    };
+    let c = &world.corals.colonies[i];
+    let cell = &c.cells[k];
+    let area = c.patch_area_m2(&world.corals.species[c.species as usize]);
+    // one pass over the colony gives the light and the network's view of every cell
+    let mut views = world.colony_views(i);
+    // a dead colony has no views, but its cells still have light
+    let (light, view) = if k < views.len() {
+        let v = views.swap_remove(k);
+        (v.light, if cell.host_c > 0.0 { Some(v) } else { None })
+    } else {
+        (world.face_light(i)[k], None)
+    };
+    let live = view.is_some();
+    let tissue = |v: f64| if live && area > 0.0 { v / area } else { 0.0 };
+    Ok(json!({
+        "layer": layer_name(layer),
+        "x": x,
+        "y": y,
+        "colony": c.id,
+        "alive": c.alive,
+        "light": light.iter().map(|v| *v as f64).collect::<Vec<_>>(),
+        "par": LightField::par(&light),
+        "ext": cell.ext,
+        "pulse": cell.pulse,
+        "sym_c_m2": tissue(cell.sym_c),
+        "host_c_m2": tissue(cell.host_c),
+        "stress": if live { cell.stress } else { 0.0 },
+        "touch": if live { cell.touch } else { 0.0 },
+        "light_mean": if live { cell.light_mean } else { 0.0 },
+        "inputs": view.as_ref().map(|v| v.inputs.to_vec()).unwrap_or_default(),
+        "outputs": view.as_ref().map(|v| v.outputs.to_vec()).unwrap_or_default(),
+    }))
 }
 
 fn strain(world: &World, id: u32) -> Result<Value, InspectError> {
@@ -745,5 +1047,267 @@ mod tests {
         let dir = temp_dir("unreadable");
         std::fs::create_dir(dir.join("measurements-day-000000.jsonl")).unwrap();
         assert!(matches!(history(&dir, "O2", 0, 0, u64::MAX), Err(InspectError::Internal(_))));
+    }
+
+    fn coral_tank() -> World {
+        crate::test_world::corals(3)
+    }
+
+    fn a_patch_of(w: &World, colony: usize) -> (Layer, usize, usize) {
+        let c = &w.corals.colonies[colony];
+        let cell = c.cells.iter().find(|cell| cell.host_c > 0.0).expect("a frag has a patch");
+        (c.layer, cell.x as usize, cell.y as usize)
+    }
+
+    #[test]
+    fn a_colony_reports_its_stores() {
+        let w = coral_tank();
+        let c = &w.corals.colonies[1];
+        let v = answer(&w, &Question::Colony { id: c.id }, false).unwrap();
+        assert_eq!(v["id"], c.id);
+        assert_eq!(v["species"], w.corals.species[c.species as usize].name);
+        assert_eq!(v["cells"], c.cells.len());
+        assert_eq!(v["tissue_c"].as_f64().unwrap(), c.tissue_c());
+        assert_eq!(v["layer"], "rock");
+        assert_eq!(v["mean_inputs"].as_array().unwrap().len(), INPUT_NAMES.len());
+        assert_eq!(v["mean_outputs"].as_array().unwrap().len(), OUTPUT_NAMES.len());
+        assert_eq!(v["input_names"].as_array().unwrap().len(), INPUT_NAMES.len());
+        assert_eq!(answer(&w, &Question::Colony { id: w.corals.colonies[2].id }, false).unwrap()["layer"], "front");
+    }
+
+    #[test]
+    fn a_patch_reports_what_its_network_senses() {
+        let w = coral_tank();
+        let (layer, x, y) = a_patch_of(&w, 0);
+        let v = answer(&w, &Question::Patch { layer, x, y }, false).unwrap();
+        let (inputs, outputs) = w.patch_view(w.corals.colonies[0].id, x, y).unwrap();
+        let got =
+            |key: &str| -> Vec<f32> { v[key].as_array().unwrap().iter().map(|n| n.as_f64().unwrap() as f32).collect() };
+        assert_eq!(got("inputs"), inputs.to_vec());
+        assert_eq!(got("outputs"), outputs.to_vec());
+        assert_eq!(v["colony"], w.corals.colonies[0].id);
+        assert_eq!(v["light"].as_array().unwrap().len(), N_BANDS);
+        assert!(v["host_c_m2"].as_f64().unwrap() > 0.0);
+    }
+
+    #[test]
+    fn a_place_without_coral_is_not_found() {
+        let w = coral_tank();
+        // the top row of the tank holds no colony
+        let r = answer(&w, &Question::Patch { layer: Layer::Rock, x: 0, y: 0 }, false);
+        assert!(matches!(r, Err(InspectError::NotFound(_))), "{r:?}");
+    }
+
+    #[test]
+    fn a_place_outside_the_tank_is_not_found() {
+        let w = coral_tank();
+        for (x, y) in [(100_000, 0), (0, 100_000)] {
+            let r = answer(&w, &Question::Patch { layer: Layer::Rock, x, y }, false);
+            assert!(matches!(r, Err(InspectError::NotFound(_))), "{r:?}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_colony_is_not_found() {
+        let w = coral_tank();
+        let r = answer(&w, &Question::Colony { id: 987_654 }, false);
+        assert!(matches!(r, Err(InspectError::NotFound(_))), "{r:?}");
+    }
+
+    #[test]
+    fn a_dead_colony_answers_without_means() {
+        let mut w = coral_tank();
+        let (layer, x, y) = a_patch_of(&w, 0);
+        w.corals.colonies[0].alive = false;
+        let id = w.corals.colonies[0].id;
+        let v = answer(&w, &Question::Colony { id }, false).unwrap();
+        assert_eq!(v["alive"], false);
+        assert!(v["mean_inputs"].as_array().unwrap().is_empty());
+        assert!(v["mean_outputs"].as_array().unwrap().is_empty());
+        let p = answer(&w, &Question::Patch { layer, x, y }, false).unwrap();
+        assert!(p["inputs"].as_array().unwrap().is_empty());
+        assert_eq!(p["host_c_m2"].as_f64().unwrap(), 0.0);
+    }
+
+    #[test]
+    fn inspecting_corals_does_not_change_the_tank() {
+        let w = coral_tank();
+        let before = w.clone();
+        let (layer, x, y) = a_patch_of(&w, 0);
+        answer(&w, &Question::Colony { id: w.corals.colonies[0].id }, false).unwrap();
+        answer(&w, &Question::Patch { layer, x, y }, false).unwrap();
+        assert_eq!(w.corals, before.corals);
+        assert_eq!(w.step, before.step);
+    }
+
+    fn sheet(w: &World, known: &Known, name: &str) -> Value {
+        answer_known(w, known, &Question::Species { name: name.into() }).unwrap()
+    }
+
+    fn checks(v: &Value) -> Vec<(String, bool)> {
+        v["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| (c["need"].as_str().unwrap().to_string(), c["met"].as_bool().unwrap()))
+            .collect()
+    }
+
+    #[test]
+    fn a_sheet_checks_each_need() {
+        let mut w = coral_tank();
+        // so little alkalinity that aragonite is undersaturated
+        w.pool[Field::Alk as usize] *= 0.2;
+        let known = Known::of(&w);
+        let poc = sheet(&w, &known, "pocillopora_damicornis");
+        assert!(poc["sheet"]["summary"].as_str().unwrap().contains("cauliflower coral"));
+        assert!(!poc["sheet"]["care"].as_array().unwrap().is_empty());
+        assert_eq!(poc["stress_light_conditions"], STRESS_LIGHT_CONDITIONS);
+        assert_eq!(poc["forms"][0]["name"], "pink");
+        let needs = |v: &Value| checks(v).into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+        assert_eq!(needs(&poc), ["light", "current", "temperature", "saturation", "food"]);
+        let met = |v: &Value, need: &str| checks(v).into_iter().find(|(n, _)| n == need).unwrap().1;
+        assert!(!met(&poc, "saturation"));
+        assert!(met(&poc, "temperature") && met(&poc, "food"));
+        let saturation = &poc["checks"][3];
+        assert!(saturation["value"].as_f64().unwrap() < 1.0 && saturation["places"].is_null());
+        // light and current count the places where a frag can stand and has them
+        assert_eq!(poc["checks"][0]["places"], poc["places"]["lit"]);
+        assert_eq!(poc["checks"][1]["places"], poc["places"]["swept"]);
+        assert_eq!(met(&poc, "light"), known.places[0].lit > 0);
+        // their values are the brightest noon light and the fastest current where a frag can stand
+        assert_eq!(poc["checks"][0]["value"].as_f64().unwrap(), known.places[0].par_most);
+        assert_eq!(poc["checks"][1]["value"].as_f64().unwrap(), known.places[0].flow_most);
+        assert!(known.places[0].par_most > 0.0 && known.places[0].flow_most > 0.0);
+        assert!(poc["places"]["standable"].as_u64().unwrap() > 0);
+        assert_eq!(poc["needs"]["omega_min"], 1.0);
+        // a soft coral lays down no skeleton: nothing to check against the saturation
+        let xenia = sheet(&w, &known, "pulsing_xenia");
+        assert_eq!(needs(&xenia), ["light", "current", "temperature", "food"]);
+        assert!(xenia["needs"]["omega_min"].is_null());
+        // the list names both
+        let list = answer(&w, &Question::SpeciesList, false).unwrap();
+        assert_eq!(list[0]["name"], "pocillopora_damicornis");
+        assert_eq!(list[1]["plan"], "SoftStalked");
+        assert_eq!(list[0]["forms"], json!(["pink", "green"]));
+    }
+
+    #[test]
+    fn the_fit_names_why_a_frag_cannot_stand() {
+        let w = coral_tank();
+        let known = Known::of(&w);
+        let fit = |layer, x, y| answer_known(&w, &known, &Question::Fit { name: "pulsing_xenia".into(), layer, x, y });
+        // the top row: no rock to stand on, and the surface row besides
+        let v = fit(Layer::Rock, 10, 1).unwrap();
+        assert_eq!(v["can_place"], false);
+        let why = w.corals.can_place([&w.grid, &w.front], 1, Layer::Rock, 10, 1, &w.params).unwrap_err();
+        assert_eq!(v["reason"], why);
+        for key in ["par_noon", "par_min", "par_stress", "flow_m_s", "flow_min"] {
+            assert!(v.get(key).is_some(), "{key}");
+        }
+        // where a frag can stand
+        let (x, y) = crate::test_world::frag_site(&w, 1, Layer::Rock, 0, 0);
+        let v = fit(Layer::Rock, x, y).unwrap();
+        assert_eq!((v["can_place"].as_bool(), v["reason"].is_null()), (Some(true), true));
+        assert!(v["par_noon"].as_f64().unwrap() > 0.0);
+        assert!(["too little", "ok", "too much"].contains(&v["light"].as_str().unwrap()));
+        assert!(matches!(fit(Layer::Front, 100_000, 3), Err(InspectError::NotFound(_))));
+    }
+
+    #[test]
+    fn a_known_of_fewer_species_is_an_internal_error() {
+        let w = coral_tank();
+        let mut known = Known::of(&w);
+        known.needs.truncate(1);
+        known.places.truncate(1);
+        for q in [
+            Question::Species { name: "pulsing_xenia".into() },
+            Question::Fit { name: "pulsing_xenia".into(), layer: Layer::Rock, x: 3, y: 3 },
+        ] {
+            let r = answer_known(&w, &known, &q);
+            assert!(matches!(r, Err(InspectError::Internal(_))), "{r:?}");
+        }
+        assert!(answer_known(&w, &known, &Question::Species { name: "pocillopora_damicornis".into() }).is_ok());
+    }
+
+    #[test]
+    fn an_unknown_species_is_not_found() {
+        let w = coral_tank();
+        for q in [
+            Question::Species { name: "a_stranger".into() },
+            Question::Fit { name: "a_stranger".into(), layer: Layer::Rock, x: 3, y: 3 },
+        ] {
+            let r = answer(&w, &q, false);
+            assert!(matches!(r, Err(InspectError::NotFound(_))), "{r:?}");
+            assert_eq!(species_known(&w, &q), r.map(|_| ()));
+        }
+        assert_eq!(species_known(&w, &Question::Species { name: "pulsing_xenia".into() }), Ok(()));
+    }
+
+    #[test]
+    fn a_front_layer_patch_is_answered() {
+        let w = coral_tank();
+        let (layer, x, y) = a_patch_of(&w, 2);
+        assert_eq!(layer, Layer::Front);
+        let v = answer(&w, &Question::Patch { layer, x, y }, false).unwrap();
+        assert_eq!(v["layer"], "front");
+        assert_eq!(v["colony"], w.corals.colonies[2].id);
+        assert_eq!(v["inputs"].as_array().unwrap().len(), INPUT_NAMES.len());
+        // the same place in the rock layer holds no colony of the front layer
+        let r = answer(&w, &Question::Patch { layer: Layer::Rock, x, y }, false);
+        assert!(r.is_err() || r.unwrap()["colony"] != w.corals.colonies[2].id);
+    }
+
+    #[test]
+    fn a_cell_without_tissue_still_reports_its_light() {
+        let mut w = coral_tank();
+        let (layer, x, y) = a_patch_of(&w, 0);
+        let cell = w.corals.colonies[0].cells.iter_mut().find(|c| (c.x as usize, c.y as usize) == (x, y)).unwrap();
+        cell.host_c = 0.0;
+        cell.sym_c = 0.0;
+        let v = answer(&w, &Question::Patch { layer, x, y }, false).unwrap();
+        assert!(v["inputs"].as_array().unwrap().is_empty());
+        assert!(v["outputs"].as_array().unwrap().is_empty());
+        for key in ["host_c_m2", "sym_c_m2", "stress", "touch", "light_mean"] {
+            assert_eq!(v[key].as_f64().unwrap(), 0.0, "{key}");
+        }
+        assert_eq!(v["light"].as_array().unwrap().len(), N_BANDS);
+        assert_eq!(
+            v["light"],
+            json!(
+                w.face_light(0)
+                    [w.corals.colonies[0].cells.iter().position(|c| (c.x as usize, c.y as usize) == (x, y)).unwrap()]
+                .iter()
+                .map(|v| *v as f64)
+                .collect::<Vec<_>>()
+            )
+        );
+    }
+
+    /// Prints how long one colony answer and one patch answer take for a colony made big by
+    /// copying its cells along the layer (not a valid colony, only a size for timing).
+    #[test]
+    #[ignore = "timing only"]
+    fn timing_of_the_coral_answers() {
+        let mut w = coral_tank();
+        let (layer, x, y) = a_patch_of(&w, 0);
+        let c = &mut w.corals.colonies[0];
+        let base = c.cells.clone();
+        let width = w.corals.occ[layer as usize].w;
+        for dx in 1..width / 14 {
+            for cell in &base {
+                let mut cell = cell.clone();
+                cell.x = (cell.x as usize + dx * 14).min(width - 1) as u16;
+                w.corals.colonies[0].cells.push(cell);
+            }
+        }
+        let id = w.corals.colonies[0].id;
+        let n = w.corals.colonies[0].cells.len();
+        let t = std::time::Instant::now();
+        answer(&w, &Question::Colony { id }, false).unwrap();
+        let colony_ms = t.elapsed().as_secs_f64() * 1e3;
+        let t = std::time::Instant::now();
+        answer(&w, &Question::Patch { layer, x, y }, false).unwrap();
+        println!("TIMING cells {n}: colony {colony_ms:.1} ms, patch {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
     }
 }

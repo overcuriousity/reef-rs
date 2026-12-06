@@ -401,6 +401,134 @@ button:disabled {
   fill: #338ced;
 }
 
+/* ---- the species sheets: docs/art/ui/style-guide.md (square panel, one-pixel frame; met and
+   not met said in words, in the active and the warning colour) ---- */
+
+.panel.quiet {
+  border: 1px solid #536166;
+  border-radius: 0;
+  background: #0d1416;
+  color: #e5eceb;
+}
+
+.panel.quiet button {
+  border-radius: 0;
+  border-color: #536166;
+  background: #0d1416;
+}
+
+.panel.quiet button:hover {
+  border-color: #a7d9cd;
+  background: #28473f;
+}
+
+.panel.quiet .note,
+.panel.quiet .none {
+  color: #93a3a6;
+}
+
+.panel.quiet h2 button {
+  float: none;
+  margin-right: 8px;
+}
+
+.species-list button {
+  display: block;
+  width: 100%;
+  margin: 2px 0;
+  text-align: left;
+}
+
+.species-list .latin {
+  font-style: italic;
+}
+
+.species-list .forms {
+  float: right;
+  color: #93a3a6;
+}
+
+.panel .portraits {
+  display: flex;
+  gap: 8px;
+}
+
+.panel figure {
+  margin: 0;
+  text-align: center;
+  color: #93a3a6;
+  font-size: 11px;
+}
+
+/* the shop's pictures in whole pixels: portraits 96 px, origins 48 x 32 shown twice as large */
+.panel.quiet img {
+  display: block;
+  image-rendering: pixelated;
+}
+
+.panel .origin {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.panel .origin img {
+  width: 96px;
+  height: 64px;
+  flex: none;
+}
+
+.panel .care li {
+  margin: 4px 0;
+}
+
+.panel .care .source {
+  display: block;
+  color: #93a3a6;
+  font-size: 11px;
+}
+
+.panel .needs li {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0 8px;
+  margin: 6px 0;
+}
+
+.panel .needs .label {
+  text-transform: capitalize;
+}
+
+.panel .needs .mark {
+  text-align: right;
+}
+
+.panel .needs .value,
+.panel .needs .note {
+  grid-column: 1 / -1;
+}
+
+.panel .needs .note {
+  font-size: 11px;
+}
+
+.panel .met-true {
+  color: #a7d9cd;
+}
+
+.panel .met-false {
+  color: #d7b77a;
+}
+
+.panel .met-null {
+  color: #93a3a6;
+}
+
+.panel .colony-line button {
+  width: 100%;
+  text-align: left;
+}
+
 /* ---- the controls ---- */
 
 #controls fieldset {

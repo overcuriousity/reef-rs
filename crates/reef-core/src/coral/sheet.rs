@@ -1,0 +1,79 @@
+//! A species sheet: the prose a keeper reads about a species, beside its definition
+//! (`species/<name>/sheet.toml`). The program's own text, never saved with a tank: a tank's
+//! species of a known name carry the program's sheet, a stranger none.
+
+use serde::{Deserialize, Serialize};
+
+/// What a keeper reads about a species.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sheet {
+    /// Two or three sentences: what it is, how it looks, how it behaves in this tank.
+    pub summary: String,
+    /// Where it comes from.
+    pub origin: String,
+    /// What it wants, one statement each.
+    pub care: Vec<Statement>,
+}
+
+/// One statement of a sheet and where it comes from.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Statement {
+    pub text: String,
+    /// A citation with the date it was read, or "recalled": known, but no source opened.
+    pub source: String,
+}
+
+impl Sheet {
+    /// A sheet from the text of its file. Every part must be there and say something, and
+    /// every statement must name its source.
+    pub fn from_toml(s: &str) -> Result<Sheet, String> {
+        let sheet: Sheet = toml::from_str(s).map_err(|e| e.to_string())?;
+        if sheet.summary.trim().is_empty() || sheet.origin.trim().is_empty() || sheet.care.is_empty() {
+            return Err("a sheet needs a summary, an origin and at least one care statement".into());
+        }
+        if let Some(i) = sheet.care.iter().position(|c| c.text.trim().is_empty() || c.source.trim().is_empty()) {
+            return Err(format!("care statement {i} has no text or no source"));
+        }
+        Ok(sheet)
+    }
+}
+
+/// The sheet of the built-in species `name`, or `None` for a species the program does not
+/// know. A sheet file that does not read stops the program here, named.
+pub fn built_in(name: &str) -> Option<Sheet> {
+    let text = match name {
+        "pocillopora_damicornis" => include_str!("../../species/pocillopora_damicornis/sheet.toml"),
+        "pulsing_xenia" => include_str!("../../species/pulsing_xenia/sheet.toml"),
+        _ => return None,
+    };
+    Some(Sheet::from_toml(text).unwrap_or_else(|e| panic!("{name}: sheet.toml: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_built_in_species_has_a_sheet() {
+        for sp in crate::coral::species::built_in() {
+            let sheet = &sp.sheet;
+            assert!(!sheet.summary.trim().is_empty(), "{}", sp.name);
+            assert!(!sheet.origin.trim().is_empty(), "{}", sp.name);
+            assert!((4..=6).contains(&sheet.care.len()), "{}: {} statements", sp.name, sheet.care.len());
+            for c in &sheet.care {
+                assert!(!c.text.trim().is_empty() && !c.source.trim().is_empty(), "{}: {c:?}", sp.name);
+            }
+            assert_eq!(Some(sheet.clone()), built_in(&sp.name));
+        }
+        assert_eq!(built_in("a_stranger"), None);
+    }
+
+    #[test]
+    fn a_statement_without_a_source_is_refused() {
+        let text = "summary = \"s\"\norigin = \"o\"\n[[care]]\ntext = \"t\"\nsource = \" \"\n";
+        assert!(Sheet::from_toml(text).unwrap_err().contains("no source"));
+        assert!(Sheet::from_toml("summary = \"s\"\norigin = \"o\"\ncare = []\n").is_err());
+    }
+}

@@ -680,6 +680,16 @@ They are not simulation parameters; changes to them are listed here all the same
     (light per tissue area through `area_factor`, the symbionts' absorption, `maint_host`,
     `sym_c_m2`, `pmax`) is a calibration against measured coral production and respiration,
     which no opened source supports yet. Open for the owner.
+- 2026-12-06: the corals' motion in `palette.js` (Stage 2 Plan C1, Task 8), all display choices:
+  `EASE_MS = 10000` (a value from the stream eases to the next over one step of tank time on live
+  pace), `LEAN_SLIGHT_M_S = 0.05` and `LEAN_STRONG_M_S = 0.2` (the colony current from which a coral
+  leans slightly and strongly), `FLUTTER_SHARE = 0.25` (share of the time a polyp shows the next
+  weaker lean strip), `FLUTTER_HZ_PER_M_S = 4` (flutter cycles a second per m/s of current) and
+  `XENIA_BEATS_PER_MIN = 36` (a fully pulsing xenia; an assumption, real ones beat about 30 to 45 a
+  minute, recalled, no source opened).
+- 2026-12-06: the tissue blend in `palette.js` (Stage 2 Plan C1, Task 9), display choices:
+  `HOST_OVER_SKELETON = 0.35` and `SYMBIONT_COVER = 0.6`; see the section "Display: corals in the view"
+  at the end.
 
 ## 2026-12-05: Stage 2 Plan A, Task 14: calcification and growing branches
 
@@ -1165,6 +1175,87 @@ Decided by the owner on 2026-12-06 on the proposals of `docs/handoff-2026-12-06.
   settings; more generations may be asked for. A generation passes on only its best `keep` networks,
   so the result is that of a run that never stopped (unit test). Reason: a cloud session's container
   is suspended when the session idles, which killed a hatch at generation 35 of 200 on 2026-12-06.
+
+## Display: corals in the view
+
+Stage 2 Plan C1, Task 9, 2026-12-06: the view draws coral skeleton, tissue and tips, lit by the light
+on each patch's face, and the front layer's sand and rock over the rock layer. Two constants in
+`crates/reef/client/js/palette.js`, both display only: no simulation value or outcome is involved.
+
+| Name | Value | Unit | What it does | Source |
+|---|---|---|---|---|
+| `HOST_OVER_SKELETON` | 0.35 | share | how much of the host's colour a patch without symbionts shows over its skeleton tile | display choice |
+| `SYMBIONT_COVER` | 0.6 | share | how far a patch at full symbiont density takes on its symbiont swatch's colour | display choice |
+
+- **The tissue blend.** Per art pixel, with s = sym / 255: reflectance = lerp(skeleton, host,
+  `HOST_OVER_SKELETON` + (1 − `HOST_OVER_SKELETON`) × s), then times lerp(1, swatch, `SYMBIONT_COVER` × s)
+  band by band. Full density is brownish over the host's colour, a pale patch shows the host colour, a
+  bleached one is mostly the skeleton seen through the tissue. A dead cell is the skeleton tile alone.
+- **Light, picture only.** A patch is lit by its face's light from the coral state picture; a cell inside a
+  branch (no patch flag) by its colony's mean; a tip by its colony's nearest patch. A dead cell has no face
+  light: in the rock layer it takes the light picture's value of its cell, in the front layer the front
+  face's light of its row (`scatter` × the row's unshadowed light), as the front layer's sand and rock do.
+  The front layer's films are not streamed, so its sand and rock show none.
+
+Stage 2 Plan C1, Task 10, 2026-12-06: polyps come out and go in, xenia's crowns pulse, and polyps and
+stalks lean and flutter with the colony's current. Three more constants in `palette.js`, display only.
+
+| Name | Value | Unit | What it does | Source |
+|---|---|---|---|---|
+| `BUD_BELOW` | 0.3 | share | a xenia crown shows closed buds while the mean `ext` of its stalk's top row of patches is below this | display choice |
+| `STALK_LEAN_SLIGHT` | 0.1 | px per px | how far a xenia stalk's top moves sideways per pixel of its height where the polyps show the slight lean | display choice, not yet checked in a browser |
+| `STALK_LEAN_STRONG` | 0.25 | px per px | the same where they show the strong lean | display choice, not yet checked in a browser |
+
+- **Polyps.** One per stony patch, the 3 × 3 frame's centre on the cell's lower right pixel (it reaches one
+  pixel over the right and lower neighbours). Its frame by the eased `ext` (`polypFrame`), its strip by
+  `leanOf` of the colony's current, mirrored for a current to the left. Flutter: while `flutter` of the
+  cell's phase is above cos(π × `FLUTTER_SHARE`), which is `FLUTTER_SHARE` of each swing, the polyp shows the
+  next weaker strip. It is tissue over the skeleton tile at the cell's lower right pixel.
+- **Xenia.** Per stalk the stalk tile repeated from the foot up, the base piece on the lowest 4 pixel rows
+  and the top piece on the highest 4 (the top piece wins on a stalk of fewer than 8 rows); each pixel by the
+  patch of its cell, over plain white. Rows shift sideways by `rowShift` towards a top shift of the stalk's
+  lean (`STALK_LEAN_*` × its height in pixels; the next weaker lean while its flutter is up, by the same
+  rule as polyps). The crown: `polyps` polyps anchored (the frame's bottom centre pixel on the stalk's top
+  pixel row, shifted with it) at even spacing over the stalk's 6 pixels and 3 either side, drawn back to
+  front in a fixed order per stalk, from the pulse strip of the lean at `beatFrame` of the top row's mean
+  beat time and the polyp's phase, or from the bud strip at `polypFrame` of the top row's mean `ext` below
+  `BUD_BELOW`; coloured by the top row's mean `sym` and light.
+- Skeleton, tissue, tips and dead cells never move. No current: upright, no flutter; no pulse: no beat.
+
+Stage 2 Plan C1, Task 11, 2026-12-06: motes, small things drifting in the water. Three more constants in
+`palette.js`, display only.
+
+| Name | Value | Unit | What it does | Source |
+|---|---|---|---|---|
+| `MOTES_PER_MOL_C_M3` | 4000 | motes per mol C/m3 | motes of each kind per mol C per m3 of open water: `floor(reading × this)`, snow from `pom_c`, cells from `drift_c`; no floor above zero, so clear water has none (0.01 mol C/m3 shows 40 flakes in the whole tank) | display choice |
+| `MOTES_MOST` | 400 | motes | the most motes of each kind | display choice |
+| `MOTE_PX_PER_M` | 1 / 0.0015 | art px per m | how far a mote moves per metre the water moves (one art pixel is 1.5 mm) | display choice |
+
+- A mote has a place in art pixels and one of the four sprites of its kind (`mote_snow1..4`, `mote_cell1..4`,
+  1 to 3 px). It moves only with the flow picture's vector of its cell times `MOTE_PX_PER_M` and the real time
+  since the last draw (at most 1 s, so a hidden tab does not make it jump): no motion of its own, none in still
+  water. A mote that leaves the water or the tank is put at a random open water cell (a generator with a fixed
+  seed). When the count falls the newest motes go; when it rises new ones appear at random open water cells.
+  A frame without the readings, or a tank without open water, has none. A step back or another tank drops them.
+- Drawn after the rock layer's corals and before the front layer, each sprite pixel lit by the light picture's
+  bytes of the mote's cell as a reflectance (black in the dark). The front layer has no motes.
+
+Stage 2 Plan C1, Task 12, 2026-12-06: the corals glow by the light their host pigments absorb. No new
+constant: the numbers are the species' pigments (hello) and the simulation's bands.
+
+- Per patch the view computes what the simulation computes (`coral::pigment_bands`, `coral::screen`): each
+  pigment's absorption bell over the 16 bands, the light absorbed per band (1 − exp(−depth), the depth all
+  pigments' absorption times the host carbon per m² from the `host` byte), shared among the pigments by
+  their share of the depth. A pigment gives back its absorbed photons times its `quantum_yield`, spread by
+  its emission bell, counted in photons (light bytes × `band_full_umol` / 255) and turned back into each
+  band's light bytes; a band whose full value is 0 can show nothing and gets none. The emitted light is
+  added to the reflected light before the colour conversion. The absorption is not taken out of the
+  reflected light: the sprite's colour already is the tissue with its pigments.
+- Only where the form's glow mask covers the pixel (alpha above 0): the green Pocillopora's tissue, tip
+  and polyp masks. A form without masks glows over all its tissue, tips and polyps (the pink form's red
+  protein); xenia has no pigment and does not glow. A dead cell does not glow.
+- A crate test (`the_pages_pigment_bands_are_the_simulations`) and a client test
+  (`pigment_bands_match_the_simulation`) hold the same 32 numbers, so the two sides cannot drift apart.
 
 ## 2026-12-06: new coral cells take symbionts from the tissue beside them
 

@@ -1,7 +1,9 @@
 // Reading the stream (pure: no DOM, no network). The wire format is described in the module
-// docs of crates/reef/src/serve/wire.rs; this page reads protocol 3 only.
+// docs of crates/reef/src/serve/wire.rs; this page reads protocol 4 only.
 
-export const PROTOCOL = 3;
+import { parseShapes, parseState, parseFlow } from "./corals.js";
+
+export const PROTOCOL = 4;
 
 // Hello named a protocol this page does not read. `got` is the number the server sent.
 export class ProtocolMismatch extends Error {
@@ -15,6 +17,10 @@ export class ProtocolMismatch extends Error {
 // Picture tags (the first byte of a binary message).
 export const FILMS = 1;
 export const LIGHT = 2;
+export const SHAPES = 3;
+export const CORAL_STATE = 4;
+export const FLOW = 5;
+export const KINDS = 6;
 
 // A binary message: a tag byte, the step as a little-endian u64, then the picture in zlib
 // format, left compressed in `body` (a view on `buf`, not a copy).
@@ -24,25 +30,38 @@ export function parsePictureHeader(buf) {
   return { tag: dv.getUint8(0), step: dv.getBigUint64(1, true), body: new Uint8Array(buf, 9) };
 }
 
-// The latest state the stream has sent: hello, the newest frame, and the newest films and
-// light pictures (inflated). Pictures are kept whatever step their header holds: the wire
+// The latest state the stream has sent: hello, the newest frame, and the newest kinds, films
+// and light pictures (inflated), and the parsed coral pictures. Pictures are kept whatever step their header holds: the wire
 // says the newest picture is the one to show.
 export class Tank {
   constructor() {
     this.hello = null;
     this.frame = null;
+    // the kinds picture's two halves: the rock layer's cells, then the front layer's (views
+    // on the one picture)
+    this.kinds = null;
+    this.frontKinds = null;
     this.films = null;
     this.light = null;
-    // per cell, row-major: the cell's slot in the films picture, -1 for water
+    // the coral pictures, parsed (see corals.js): the shapes, the state that fits them
+    // (null until one comes; a tank without patches needs none) and the flow
+    this.shapes = null;
+    this.coralState = null;
+    this.flow = null;
+    // true for the first frame after one of a larger step (a rollback)
+    this.wentBack = false;
+    // per cell of the rock layer, row-major: the cell's slot in the films picture, -1 for
+    // water; worked out from each kinds picture
     this.slotOfCell = new Int32Array(0);
     this.slots = 0;
     // the last text message that was neither hello nor frame (e.g. `full`), parsed
     this.other = null;
   }
 
-  // Hello, a frame, films and light all present: there is something to draw.
+  // Hello, a frame, the kinds, films and light all present: there is something to draw.
   get ready() {
-    return this.hello !== null && this.frame !== null && this.films !== null && this.light !== null;
+    return this.hello !== null && this.frame !== null && this.kinds !== null && this.films !== null &&
+      this.light !== null;
   }
 
   // One text message. Throws ProtocolMismatch when hello names another protocol (and keeps
@@ -51,24 +70,32 @@ export class Tank {
     const m = JSON.parse(json);
     if (m.t === "hello") {
       if (m.protocol !== PROTOCOL) throw new ProtocolMismatch(m.protocol);
-      // worked out before anything is kept, so that a malformed hello changes nothing
-      const slotOfCell = slotsOf(m.kinds);
-      const slots = m.kinds.reduce((n, k) => (k !== 0 ? n + 1 : n), 0);
+      // checked before anything is kept, so that a malformed hello changes nothing
+      if (!(m.width > 0 && m.height > 0 && Array.isArray(m.band_centres_nm))) {
+        throw new TypeError("a hello without the tank's size or bands");
+      }
       const old = this.hello;
       this.hello = m;
-      this.slotOfCell = slotOfCell;
-      this.slots = slots;
       // A reconnect to the same tank keeps the last pictures on screen until new ones come;
-      // a different tank (a restarted server with another layout, seed, lamp or light
+      // a different tank (a restarted server with another size, seed, lamp or light
       // parameters) drops them, as PerTank drops the scene they were drawn in.
       if (!old || !sameTank(old, m)) {
         this.frame = null;
+        this.kinds = null;
+        this.frontKinds = null;
+        this.slotOfCell = new Int32Array(0);
+        this.slots = 0;
         this.films = null;
         this.light = null;
+        this.shapes = null;
+        this.coralState = null;
+        this.flow = null;
+        this.wentBack = false;
       }
       return "hello";
     }
     if (m.t === "frame") {
+      this.wentBack = this.frame !== null && m.step < this.frame.step;
       this.frame = m;
       return "frame";
     }
@@ -77,18 +104,61 @@ export class Tank {
   }
 
   // An inflated picture. False, and ignored, without hello, for an unknown tag, or when the
-  // length does not fit the tank (16 bands per slot for films, per cell for light).
+  // length does not fit the tank (two bytes per cell for the kinds, 16 bands per slot of the
+  // kinds now held for films, per cell for light). Kinds that differ from those held number
+  // the slots anew, and the films held from before them are dropped.
   onPicture(tag, step, bytes) {
     if (!this.hello) return false;
     const bands = this.hello.band_centres_nm.length;
+    const cells = this.hello.width * this.hello.height;
+    if (tag === KINDS) {
+      if (bytes.length !== 2 * cells) return false;
+      const kinds = bytes.subarray(0, cells);
+      this.frontKinds = bytes.subarray(cells);
+      // the rock layer's kinds as before keep their array, so that what was worked out from
+      // them (here and in the scene) stands
+      if (this.kinds === null || !sameList(this.kinds, kinds)) {
+        this.kinds = kinds;
+        this.slotOfCell = slotsOf(kinds);
+        this.slots = kinds.reduce((n, k) => (k !== 0 ? n + 1 : n), 0);
+        this.films = null;
+      }
+      return true;
+    }
     if (tag === FILMS) {
-      if (bytes.length !== this.slots * bands) return false;
+      if (this.kinds === null || bytes.length !== this.slots * bands) return false;
       this.films = bytes;
       return true;
     }
     if (tag === LIGHT) {
-      if (bytes.length !== this.hello.width * this.hello.height * bands) return false;
+      if (bytes.length !== cells * bands) return false;
       this.light = bytes;
+      return true;
+    }
+    if (tag === SHAPES) {
+      let shapes;
+      try {
+        shapes = parseShapes(bytes);
+      } catch (err) {
+        if (err instanceof RangeError) return false;
+        throw err;
+      }
+      this.shapes = shapes;
+      // the state of the shapes before is not of these; the server sends theirs after them
+      this.coralState = null;
+      return true;
+    }
+    if (tag === CORAL_STATE) {
+      if (this.shapes === null) return false;
+      const state = parseState(bytes, this.shapes);
+      if (state === null) return false;
+      this.coralState = state;
+      return true;
+    }
+    if (tag === FLOW) {
+      const flow = parseFlow(bytes, this.hello.width, this.hello.height);
+      if (flow === null) return false;
+      this.flow = flow;
       return true;
     }
     return false;
@@ -123,15 +193,15 @@ function slotsOf(kinds) {
   return out;
 }
 
-// The same layout, the same values the picture's colours are worked out from, the same seed
-// (the scene's grain) and the same lamp channel names.
+// The same size, the same values the picture's colours are worked out from, the same seed
+// (the scene's grain) and the same lamp channel names. The kinds are not compared: they come
+// as a picture, and can change.
 function sameTank(a, b) {
   if (a.width !== b.width || a.height !== b.height) return false;
   if ((a.cfg && a.cfg.seed) !== (b.cfg && b.cfg.seed)) return false;
   if (!sameList(a.lamp_channels || [], b.lamp_channels || [])) return false;
   if (a.scatter !== b.scatter || a.scatter_reach !== b.scatter_reach) return false;
-  return sameList(a.kinds, b.kinds) && sameList(a.band_full_umol, b.band_full_umol) &&
-    sameList(a.band_centres_nm, b.band_centres_nm);
+  return sameList(a.band_full_umol, b.band_full_umol) && sameList(a.band_centres_nm, b.band_centres_nm);
 }
 
 function sameList(a, b) {

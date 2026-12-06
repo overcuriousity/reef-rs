@@ -17,8 +17,9 @@ use serde_json::{Value, json};
 use tokio::sync::{oneshot, watch};
 
 use super::frame::{Frame, Mode};
-use super::inspect::{self, InspectError, Question};
+use super::inspect::{self, InspectError, Known, Question};
 use super::maintenance::{self, Saved};
+use super::pictures::{TAG_KINDS, TAG_SHAPES};
 use super::store::Store;
 
 /// Requests waiting for the thread; more are answered `Busy` at once.
@@ -291,12 +292,14 @@ pub fn spawn(world: World, store: Store, clock: impl WallClock, opts: SimOptions
 
 /// `spawn` with the request queue given, which may already hold requests.
 fn spawn_on(
-    world: World,
+    mut world: World,
     store: Store,
     clock: impl WallClock,
     opts: SimOptions,
     (requests, queue): (SyncSender<Msg>, Receiver<Msg>),
 ) -> SimHandle {
+    // a loaded world has no direction of the current yet
+    world.fill_current();
     let first = Arc::new(Frame::of(&world, None, Mode::Live, Vec::new()));
     let (frames_tx, frames) = watch::channel(first.clone());
     let finished = Finished::default();
@@ -380,6 +383,18 @@ struct Sim<C: WallClock> {
     adoption_pending: bool,
     /// After an outage: the step at which it is caught up, and the note to log then.
     catch_up: Option<(u64, String)>,
+    /// What the species questions were last judged by (`Known`), and when it was made.
+    known: Option<Kept>,
+}
+
+/// A `Known` and what it was made of: the tank day, the shapes and kinds pictures of the
+/// frame then (held, so that their allocations stay theirs), and the lamp's settings.
+struct Kept {
+    day: u64,
+    shapes: Arc<Vec<u8>>,
+    kinds: Arc<Vec<u8>>,
+    lamp: (reef_core::light::Lamp, Vec<f64>, reef_core::light::Schedule),
+    known: Known,
 }
 
 impl<C: WallClock> Sim<C> {
@@ -425,6 +440,7 @@ impl<C: WallClock> Sim<C> {
             copy_pending: false,
             adoption_pending: false,
             catch_up: None,
+            known: None,
         }
     }
 
@@ -672,7 +688,7 @@ impl<C: WallClock> Sim<C> {
             let previous = if fresh || resumed { None } else { Some(&*self.picture_base) };
             Frame::of(&self.world, previous, mode, events)
         };
-        if frame.films.is_some() || frame.light.is_some() {
+        if frame.pictures.any_sent() {
             self.last_pictures = Instant::now();
         }
         frame.storage_error = self.storage_error.clone();
@@ -831,18 +847,61 @@ impl<C: WallClock> Sim<C> {
         Ok(json!({ "step": self.world.step }))
     }
 
-    /// Answers a question; `fast_forward` says whether one is running.
-    fn inspect(&self, q: &Question, fast_forward: bool) -> Reply {
-        inspect::answer(&self.world, q, fast_forward).map_err(|e| match e {
+    /// Answers a question; `fast_forward` says whether one is running. A species question names
+    /// a species the tank has, or is not found before anything is made; it is judged by the
+    /// kept `Known`, made anew first if it is out of date (`renew_known`). During a fast forward
+    /// the kept one answers whatever has changed (made once if there is none), so that viewers
+    /// asking do not slow the fast forward.
+    fn inspect(&mut self, q: &Question, fast_forward: bool) -> Reply {
+        let answer = if q.needs_known() {
+            match inspect::species_known(&self.world, q) {
+                Ok(()) => {
+                    if !(fast_forward && self.known.is_some()) {
+                        self.renew_known();
+                    }
+                    let known = &self.known.as_ref().expect("renewed").known;
+                    inspect::answer_known(&self.world, known, q)
+                }
+                Err(e) => Err(e),
+            }
+        } else {
+            inspect::answer(&self.world, q, fast_forward)
+        };
+        answer.map_err(|e| match e {
             InspectError::NotFound(m) => ReplyError::NotFound(m),
             InspectError::BadRequest(m) => ReplyError::BadRequest(m),
             InspectError::Internal(m) => ReplyError::Failed(m),
         })
     }
 
+    /// Makes the kept `Known` anew unless the tank day, the newest frame's shapes and kinds
+    /// pictures (by allocation) and the lamp's settings are what it was made of.
+    fn renew_known(&mut self) {
+        let day = self.world.step / STEPS_PER_DAY;
+        let pictures = &self.last_frame.pictures;
+        let (shapes, kinds) = (pictures.held(TAG_SHAPES), pictures.held(TAG_KINDS));
+        let e = &self.world.equip;
+        let fresh = self.known.as_ref().is_some_and(|k| {
+            k.day == day
+                && Arc::ptr_eq(&k.shapes, shapes)
+                && Arc::ptr_eq(&k.kinds, kinds)
+                && (&k.lamp.0, &k.lamp.1, &k.lamp.2) == (&e.lamp, &e.lamp_caps, &e.schedule)
+        });
+        if !fresh {
+            self.known = Some(Kept {
+                day,
+                shapes: shapes.clone(),
+                kinds: kinds.clone(),
+                lamp: (e.lamp.clone(), e.lamp_caps.clone(), e.schedule.clone()),
+                known: Known::of(&self.world),
+            });
+        }
+    }
+
     fn rollback(&mut self, day: u64) -> Reply {
         let world = self.store.load_copy(day).map_err(ReplyError::Failed)?;
         let mut old = std::mem::replace(&mut self.world, world);
+        self.world.fill_current();
         let step = self.world.step;
         // what the old world did since its last step is still logged
         self.extra_events.extend(old.drain_events());
@@ -939,6 +998,7 @@ impl<C: WallClock> Sim<C> {
         let whole_days = done / STEPS_PER_DAY;
         if done == total {
             maintenance::restore(&mut self.world, saved);
+            self.world.fill_current();
             self.world.shift_clock(-(whole_days as i64) * DAY_S);
             self.note(&format!("fast forward of {days} days finished"));
         } else {
@@ -948,6 +1008,7 @@ impl<C: WallClock> Sim<C> {
                 whole.drain_events();
             }
             self.world = whole;
+            self.world.fill_current();
             let void_from = from_step + whole_days * STEPS_PER_DAY;
             let void = if done > whole_days * STEPS_PER_DAY {
                 format!("; the log's rows of steps {void_from} to {} are void", from_step + done - 1)
@@ -1001,6 +1062,7 @@ mod tests {
     use super::*;
     use crate::serve::frame::Mode;
     use crate::serve::maintenance;
+    use crate::serve::pictures::{TAG_FILMS, TAG_LIGHT};
     use reef_core::config::STEPS_PER_DAY;
     use serde_json::{Value, json};
     use std::path::{Path, PathBuf};
@@ -1481,14 +1543,24 @@ mod tests {
             sim.publish(Mode::Live, false);
             let f = &sim.last_frame;
             assert!(f.behind_s > 0, "step {}", f.step);
-            assert!(f.films.is_none() && f.light.is_none(), "pictures at step {} during the catch-up", f.step);
-            assert!(Arc::ptr_eq(&f.films_held, &first.films_held) && Arc::ptr_eq(&f.light_held, &first.light_held));
+            assert!(
+                f.pictures.sent(TAG_FILMS).is_none() && f.pictures.sent(TAG_LIGHT).is_none(),
+                "pictures at step {} during the catch-up",
+                f.step
+            );
+            assert!(
+                Arc::ptr_eq(f.pictures.held(TAG_FILMS), first.pictures.held(TAG_FILMS))
+                    && Arc::ptr_eq(f.pictures.held(TAG_LIGHT), first.pictures.held(TAG_LIGHT))
+            );
         }
         sim.step_once();
         sim.publish(Mode::Live, false);
         let last = &sim.last_frame;
         assert_eq!((last.step, last.behind_s), (70, 0));
-        assert!(last.films.is_some() && last.light.is_some(), "the first frame on pace carries the pictures");
+        assert!(
+            last.pictures.sent(TAG_FILMS).is_some() && last.pictures.sent(TAG_LIGHT).is_some(),
+            "the first frame on pace carries the pictures"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1518,22 +1590,22 @@ mod tests {
             sim.step_once();
         }
         sim.publish(ff, false);
-        let held = sim.last_frame.films_held.clone();
+        let held = sim.last_frame.pictures.held(TAG_FILMS).clone();
         // step 65: a multiple of sixty was crossed on a frame that may not carry pictures
         sim.opts.picture_gap = Duration::from_secs(3600);
         for _ in 0..15 {
             sim.step_once();
         }
         sim.publish(ff, false);
-        assert!(sim.last_frame.films.is_none() && sim.last_frame.light.is_none());
-        assert!(Arc::ptr_eq(&sim.last_frame.films_held, &held));
+        assert!(sim.last_frame.pictures.sent(TAG_FILMS).is_none() && sim.last_frame.pictures.sent(TAG_LIGHT).is_none());
+        assert!(Arc::ptr_eq(sim.last_frame.pictures.held(TAG_FILMS), &held));
         // step 70, no further crossing: the next frame that may carry pictures carries the films
         for _ in 0..5 {
             sim.step_once();
         }
         sim.opts.picture_gap = Duration::ZERO;
         sim.publish(ff, false);
-        assert!(sim.last_frame.films.is_some(), "the films owed since step 60 were not sent");
+        assert!(sim.last_frame.pictures.sent(TAG_FILMS).is_some(), "the films owed since step 60 were not sent");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2119,6 +2191,59 @@ mod tests {
         assert!(ask(&h, Request::Inspect(Question::Cell { x: 3, y: 3 })).is_ok());
         assert!(matches!(ask(&h, Request::Inspect(Question::Strain { id: 99_999 })), Err(ReplyError::NotFound(_))));
         stop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_species_are_judged_by_is_kept_until_the_tank_changes() {
+        let dir = temp_dir("known");
+        let store = Store::open(&dir, 10).unwrap();
+        let world = small_world();
+        let first = Arc::new(Frame::of(&world, None, Mode::Live, Vec::new()));
+        let (frames_tx, _frames) = watch::channel(first.clone());
+        let (_requests, queue) = mpsc::sync_channel(QUEUE);
+        let mut sim = Sim::new(
+            world,
+            store,
+            TestClock::new(0),
+            opts(),
+            queue,
+            frames_tx,
+            first,
+            Arc::default(),
+            Finished::default(),
+        );
+        let q = Question::Species { name: "pulsing_xenia".into() };
+        let standable = |sim: &mut Sim<TestClock>| sim.inspect(&q, false).unwrap()["places"]["standable"].clone();
+        let made = standable(&mut sim);
+        // a mark in the kept counts shows whether the next answer is judged by them
+        sim.known.as_mut().unwrap().known.places[1].standable = 777_777;
+        assert_eq!(standable(&mut sim), 777_777);
+        // a step with the shapes and kinds as they were keeps them
+        sim.step_once();
+        sim.publish(Mode::Live, false);
+        assert_eq!(standable(&mut sim), 777_777);
+        // the lamp's settings change the noon light
+        sim.command(Command::SetLampLevelCap { channel: 0, cap: 0.5 }).unwrap();
+        assert_eq!(standable(&mut sim), made);
+        sim.known.as_mut().unwrap().known.places[1].standable = 777_777;
+        // new shapes: the frame's picture is another allocation
+        let mut frame = (*sim.last_frame).clone();
+        frame.pictures.set(TAG_SHAPES, Arc::new(Vec::new()));
+        sim.last_frame = Arc::new(frame);
+        assert_eq!(standable(&mut sim), made);
+        // during a fast forward the kept values answer, whatever changed
+        sim.known.as_mut().unwrap().known.places[1].standable = 777_777;
+        sim.command(Command::SetLampLevelCap { channel: 0, cap: 0.25 }).unwrap();
+        assert_eq!(sim.inspect(&q, true).unwrap()["places"]["standable"], 777_777);
+        // unless nothing is kept yet
+        sim.known = None;
+        assert_eq!(sim.inspect(&q, true).unwrap()["places"]["standable"], made);
+        // a species the tank does not have is not found before anything is made
+        sim.known = None;
+        let stranger = Question::Fit { name: "a_stranger".into(), layer: reef_core::config::Layer::Rock, x: 3, y: 3 };
+        assert!(matches!(sim.inspect(&stranger, false), Err(ReplyError::NotFound(_))));
+        assert!(sim.known.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

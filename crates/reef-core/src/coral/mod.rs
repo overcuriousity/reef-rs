@@ -8,7 +8,9 @@ pub mod body;
 pub mod brain;
 pub mod breed;
 pub mod needs;
+pub mod place;
 pub mod reef_rock;
+pub mod sheet;
 pub mod skeleton;
 pub mod soft;
 pub mod species;
@@ -430,6 +432,22 @@ impl Corals {
         y: usize,
         p: &Params,
     ) -> Result<(), String> {
+        self.can_place_beside(grids, species, layer, x, y, p, self.n_patches())
+    }
+
+    /// `can_place` with the tank's patches counted beforehand (`n_patches`), for a caller
+    /// that asks of many places.
+    #[allow(clippy::too_many_arguments)]
+    fn can_place_beside(
+        &self,
+        grids: [&Grid; 2],
+        species: usize,
+        layer: Layer,
+        x: usize,
+        y: usize,
+        p: &Params,
+        n_patches: usize,
+    ) -> Result<(), String> {
         let Some(sp) = self.species.get(species) else {
             return Err(format!("there is no coral species {species}"));
         };
@@ -466,7 +484,7 @@ impl Corals {
                 })
                 .count()
         };
-        if self.n_patches() + patches > p.coral.max_patches {
+        if n_patches + patches > p.coral.max_patches {
             return Err(format!("the tank holds as many coral patches as it may ({})", p.coral.max_patches));
         }
         Ok(())

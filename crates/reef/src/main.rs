@@ -445,9 +445,7 @@ fn run_forward(
     };
     println!("{feeding}");
     if let (Some(writer), Some(dir)) = (log.as_mut(), log_dir) {
-        writer
-            .note(world.step, &feeding)
-            .map_err(|e| format!("cannot write the log in {}: {e}", dir.display()))?;
+        writer.note(world.step, &feeding).map_err(|e| format!("cannot write the log in {}: {e}", dir.display()))?;
     }
     let mut day_started = Instant::now();
     let mut steps_today = 0u64;

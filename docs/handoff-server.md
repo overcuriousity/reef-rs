@@ -24,12 +24,33 @@ container; known deviation, not optimised further by the owner's decision); the 
 plan 5 is not yet measurable; the migrated tank is in a bloom on day 96; every timing is to be
 confirmed on the owner's machine.
 
-**Formats:** world file format 3 (`save::VERSION`), format 2 files are upgraded by `reef migrate`.
-Wire protocol 2; `serve/wire.rs` is the reference. The old tanks
-(`worlds/reference-seed7-run-in-day22.reef`, `...-matured-day82.reef`) are format 2 and are kept.
+**Formats:** as of stage 1 these were world file format 3 and wire protocol 2. Now: world file
+format 6 (`save::VERSION`), older files are upgraded by `reef migrate`; wire protocol 4 (below;
+`serve/wire.rs` is the reference). The old tanks (`worlds/reference-seed7-run-in-day22.reef`,
+`...-matured-day82.reef`) are format 2 and are kept.
 
 **The 6 mm experiment** was never merged. Its patch is `experiments/stage1/plan5/cell6mm.patch`
 (on commit 5ef6887).
+
+## Protocol 4 and the coral routes (stage 2 Plan C1, 2026-12-06)
+
+`serve/wire.rs` is the reference; this is the summary. World files stay format 6.
+
+- **Protocol 4.** Hello gains `species` (forms and pigments, `host_c_m2`, `sym_c_m2_max`) and
+  `flow_full_m_s`, and loses `kinds`: the cell kinds are a picture (tag 6, both layers; dead skeleton
+  becomes rock). The frame's `films` and `light` booleans are replaced by `pictures`, the tags that
+  follow. New pictures: 3 coral shapes, 4 coral state (20 bytes per patch: ext, pulse, sym, host and
+  the 16 bands of light on its face) and 5 flow (vx, vy per rock-layer cell); the frame gains
+  `colonies` and the readings `pom_c`, `drift_c`, `omega_arag`, `moon_lit`. A viewer that skipped
+  shapes is sent the state with them, and the films with skipped kinds. A protocol 3 page stops.
+- **New public routes**, under the same limit of questions per client: `GET /api/colony/{id}`,
+  `GET /api/patch?layer&x&y`, `GET /api/species`, `GET /api/species/{name}` (the sheet, needs and each
+  need checked now) and `GET /api/species/{name}/fit?layer&x&y`. The species and fit answers use a
+  noon light, needs and places kept by the simulation thread and made again on a new tank day, new
+  shapes or kinds, or a lamp change (about 0.4 s on the reference tank); during a fast forward they
+  are not made again.
+- Corals are set, removed and brushed by `POST /api/command` (`AddCoral`, `RemoveCoral`, `Disturb`), as
+  before C1.
 
 ## Decisions that differ from the plan's text
 

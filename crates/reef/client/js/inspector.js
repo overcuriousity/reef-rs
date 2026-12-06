@@ -1,10 +1,13 @@
 // The inspector: one strain looked at closely (who it is, where it comes from, what its
-// network senses and says now, asked again every second while the panel is open), or, for a
-// water cell, the light in it. Everything shown is the server's answer to `api/strain/ID` or
-// `api/cell`; nothing is read from the tank's picture.
+// network senses and says now), a coral patch (its light, polyps, symbionts, stress and what
+// its network senses and answers) or a coral colony (species, form, age, parent, stores,
+// symbionts, current), each asked again every second while the panel is open; or, for a
+// water cell, the light in it. Everything shown is the server's answer to `api/strain/ID`,
+// `api/patch`, `api/colony/ID` or `api/cell`; nothing is read from the tank's picture.
 //
-// The server's answer does not name the network's inputs and outputs, so they are numbered
-// here in the order the simulation holds them.
+// The strain's answer does not name the network's inputs and outputs, so they are numbered
+// here in the order the simulation holds them. A patch's are named by its colony's answer,
+// asked once when the patch is opened.
 
 import { retryDelayMs } from "./api.js";
 import { figure, groupName, tankDay, STEPS_PER_DAY } from "./readouts.js";
@@ -26,11 +29,14 @@ export function abilitiesOf(names) {
 }
 
 // `root`: the panel (index.html; parts by `data-i`), `api` the page's Api, `frameNow()` the
-// newest frame or null, `isLive()` whether the stream is live. A strain is not asked for
+// newest frame or null, `isLive()` whether the stream is live. Nothing is asked again
 // while the tab is hidden or the stream is not live (`wake` takes it up again); after a
-// failure the wait doubles up to 30 s (api.js: retryDelayMs).
+// failure the wait doubles up to 30 s (api.js: retryDelayMs). A strain, patch or colony
+// that is gone (404) says so and is not asked for again.
 export class Inspector {
-  constructor(root, api, frameNow, isLive = () => true) {
+  // `helloNow()` gives the tank's hello or null (the coral forms' names and the light's bands).
+  constructor(root, api, frameNow, isLive = () => true, helloNow = () => null) {
+    this.helloNow = helloNow;
     this.isLive = isLive;
     this.failures = 0;
     this.sleeping = false;
@@ -39,8 +45,9 @@ export class Inspector {
     this.api = api;
     this.frameNow = frameNow;
     this.part = (name) => root.querySelector(`[data-i="${name}"]`);
-    // what is shown: a strain's id, or null
-    this.strain = null;
+    // what is asked again every second: `{ path, render(answer), gone }` (`gone` the note
+    // when the answer is 404: it is shown and asking stops), or null
+    this.asking = null;
     this.timer = null;
     // counts what was opened, so that a late answer for something else is dropped
     this.opened = 0;
@@ -52,7 +59,7 @@ export class Inspector {
 
   close() {
     this.opened++;
-    this.strain = null;
+    this.asking = null;
     clearTimeout(this.timer);
     this.root.hidden = true;
   }
@@ -68,14 +75,14 @@ export class Inspector {
   wake() {
     if (!this.sleeping) return;
     this.sleeping = false;
-    if (this.strain !== null) this.refresh();
+    if (this.asking !== null) this.refresh();
   }
 
   begin(title) {
     clearTimeout(this.timer);
     this.failures = 0;
     this.sleeping = false;
-    this.strain = null;
+    this.asking = null;
     this.root.hidden = false;
     this.part("title").textContent = title;
     this.part("note").textContent = "";
@@ -86,13 +93,57 @@ export class Inspector {
   // A strain, asked again every second while it is shown.
   showStrain(id) {
     this.begin(`Strain ${id}`);
-    this.strain = id;
+    this.asking = {
+      path: `api/strain/${id}`,
+      what: "strain",
+      render: (a) => this.renderStrain(a),
+      gone: `strain ${id} is extinct: it died out or was removed`,
+    };
+    this.refresh();
+  }
+
+  // A coral patch: fine cell (x, y) of `layer` ("rock" or "front"), asked again every second.
+  showPatch(layer, x, y) {
+    const opened = this.begin(`Coral at ${x}, ${y} (${layer === "front" ? "front layer" : "rock layer"})`);
+    // its colony's answer, asked once: the species and the names of the network's values
+    let colony = null;
+    let asked = false;
+    const askColony = async (id) => {
+      asked = true;
+      try {
+        const c = await this.api.get(`api/colony/${id}`);
+        if (opened === this.opened) colony = c;
+      } catch {
+        // the patch is shown without it: numbered values and the colony's id
+      }
+    };
+    this.asking = {
+      path: `api/patch?layer=${layer}&x=${x}&y=${y}`,
+      what: "patch",
+      render: (a) => {
+        if (!asked && typeof a.colony === "number") askColony(a.colony).then(() => opened === this.opened && this.renderPatch(a, colony));
+        this.renderPatch(a, colony);
+      },
+      gone: "no coral is at this cell any more",
+    };
+    this.refresh();
+  }
+
+  // A coral colony, asked again every second.
+  showColony(id) {
+    this.begin(`Colony ${id}`);
+    this.asking = {
+      path: `api/colony/${id}`,
+      what: "colony",
+      render: (a) => this.renderColony(a),
+      gone: `colony ${id} is gone: it was taken out of the tank`,
+    };
     this.refresh();
   }
 
   async refresh() {
     const opened = this.opened;
-    const id = this.strain;
+    const asking = this.asking;
     if (this.doc.hidden || !this.isLive()) {
       this.sleeping = true;
       return;
@@ -100,7 +151,7 @@ export class Inspector {
     let answer = null;
     let err = null;
     try {
-      answer = await this.api.get(`api/strain/${id}`);
+      answer = await this.api.get(asking.path);
     } catch (e) {
       err = e;
     }
@@ -110,20 +161,142 @@ export class Inspector {
       this.failures = 0;
       this.part("note").textContent = "";
       try {
-        this.renderStrain(answer);
+        asking.render(answer);
       } catch (e) {
-        this.part("note").textContent = `the strain's answer could not be shown: ${e.message}`;
+        this.part("note").textContent = `the ${asking.what}'s answer could not be shown: ${e.message}`;
       }
     } else if (err.status === 404) {
       // it stays as it was last seen
-      this.part("note").textContent = `strain ${id} is extinct: it died out or was removed`;
+      this.part("note").textContent = asking.gone;
       return;
     } else {
       this.failures++;
       wait = retryDelayMs(REFRESH_MS, this.failures, err.retryAfterS);
-      this.part("note").textContent = `the strain could not be read: ${err.message}`;
+      this.part("note").textContent = `the ${asking.what} could not be read: ${err.message}`;
     }
     this.timer = setTimeout(() => this.refresh(), wait);
+  }
+
+  // The species and form of a colony's answer: "Pocillopora damicornis, pink".
+  speciesOf(c) {
+    const hello = this.helloNow();
+    const sp = hello && (hello.species || []).find((s) => s.name === c.species);
+    const form = sp && sp.forms && sp.forms[c.form];
+    return form ? `${c.latin}, ${form.name}` : c.latin;
+  }
+
+  // A facts list from [name, value] pairs.
+  facts(pairs) {
+    const dl = this.el("dl");
+    for (const [name, value] of pairs) dl.append(this.el("dt", name), this.el("dd", value));
+    return dl;
+  }
+
+  // Named values (`names[i]`: `values[i]`), or numbered where no names are known.
+  named(names, values) {
+    if (!names || names.length !== (values || []).length) return this.numbers(values);
+    return this.facts(values.map((v, i) => [names[i], figure(v) ?? "none"]));
+  }
+
+  numbers(values) {
+    const ol = this.el("ol", undefined, "numbers");
+    for (const v of values || []) ol.append(this.el("li", figure(v) ?? "none"));
+    return ol;
+  }
+
+  // "as of the tank's step N", with the time it was shown (the browser test reads it)
+  stamp() {
+    const frame = this.frameNow();
+    const stamp = this.el("p", `as of the tank's step ${frame ? frame.step : "?"}`, "note");
+    stamp.dataset.i = "stamp";
+    stamp.dataset.at = String(Date.now());
+    return stamp;
+  }
+
+  renderPatch(a, colony) {
+    const hello = this.helloNow();
+    const bands = hello && hello.band_centres_nm;
+    const pct = (v) => `${figure(100 * v) ?? "?"} %`;
+    const line = this.el("p", undefined, "colony-line");
+    line.dataset.i = "colony";
+    const button = this.el("button", colony ? `colony ${a.colony}: ${this.speciesOf(colony)}` : `colony ${a.colony}`);
+    button.type = "button";
+    button.addEventListener("click", () => this.showColony(a.colony));
+    line.append(button);
+    const tissue = (a.inputs || []).length > 0;
+    const parts = [
+      line,
+      this.el("h3", `Light on its face: PAR ${figure(a.par) ?? "no reading"} µmol photons/m²/s`),
+      this.spectrum(a.light || [], bands),
+      this.facts([
+        ["polyps out", pct(a.ext)],
+        ["pulsing", pct(a.pulse)],
+        ["symbionts", `${figure(a.sym_c_m2) ?? "?"} mol C/m²`],
+        ["host tissue", `${figure(a.host_c_m2) ?? "?"} mol C/m²`],
+        ["stress", figure(a.stress) ?? "?"],
+      ]),
+    ];
+    if (!a.alive) parts.push(this.el("p", "the colony is dead: its skeleton stands", "note"));
+    else if (!tissue) parts.push(this.el("p", "no tissue here: a cell inside a branch", "note"));
+    if (tissue) {
+      parts.push(
+        this.el("h3", "What its network senses"), this.named(colony && colony.input_names, a.inputs),
+        this.el("h3", "What it answers"), this.named(colony && colony.output_names, a.outputs),
+      );
+    }
+    parts.push(this.stamp());
+    this.part("body").replaceChildren(...parts);
+  }
+
+  renderColony(c) {
+    const [vx, vy] = Array.isArray(c.flow) ? c.flow : [0, 0];
+    const sp = this.el("p", this.speciesOf(c), "species");
+    sp.dataset.i = "species";
+    const parts = [
+      sp,
+      this.facts([
+        ["layer", c.layer],
+        ["state", c.alive ? "alive" : "dead: its skeleton stands"],
+        ["age", `${figure(c.age_days) ?? "?"} tank days`],
+        ["parent", c.parent === null || c.parent === undefined ? "none: set in as a frag" : `colony ${c.parent}`],
+        ["cells", `${c.cells}, ${c.patches} with tissue`],
+        ["tissue", `${figure(c.tissue_c) ?? "?"} mol C`],
+        ["reserve", `${figure(c.reserve_c) ?? "?"} mol C`],
+        ["skeleton", `${figure(c.skeleton_mol) ?? "?"} mol CaCO₃`],
+        ["symbionts per host", figure(c.sym_per_host) ?? "?"],
+        ["current", `${figure(Math.hypot(vx, vy)) ?? "?"} m/s${vx > 0 ? ", to the right" : vx < 0 ? ", to the left" : ""}`],
+      ]),
+    ];
+    if ((c.mean_inputs || []).length > 0) {
+      parts.push(
+        this.el("h3", "What its patches sense, on average"), this.named(c.input_names, c.mean_inputs),
+        this.el("h3", "What they answer, on average"), this.named(c.output_names, c.mean_outputs),
+      );
+    }
+    parts.push(this.stamp());
+    this.part("body").replaceChildren(...parts);
+  }
+
+  // Light per band as bars, the tallest full height; each bar's title gives its band and value.
+  spectrum(light, bandNm) {
+    const svg = this.doc.createElementNS(SVG, "svg");
+    const n = light.length;
+    svg.setAttribute("viewBox", `0 0 ${n * 10} 60`);
+    svg.setAttribute("class", "spectrum");
+    const most = Math.max(...light, 0);
+    light.forEach((v, b) => {
+      const bar = this.doc.createElementNS(SVG, "rect");
+      const h = most > 0 ? (v / most) * 58 : 0;
+      bar.setAttribute("x", String(b * 10 + 1));
+      bar.setAttribute("y", String(60 - h));
+      bar.setAttribute("width", "8");
+      bar.setAttribute("height", String(h));
+      const title = this.doc.createElementNS(SVG, "title");
+      title.textContent = `${bandNm ? `${bandNm[b]} nm` : `band ${b + 1}`}: ${figure(v)} µmol photons/m²/s`;
+      bar.append(title);
+      svg.append(bar);
+    });
+    return svg;
   }
 
   renderStrain(a) {
@@ -144,16 +317,10 @@ export class Inspector {
     descent.append(this.el("li", (a.descent || []).length > 0 ? "a seed strain, there from the start" :
       "this is a seed strain, there from the start"));
 
-    const list = (values) => {
-      const ol = this.el("ol", undefined, "numbers");
-      for (const v of values || []) ol.append(this.el("li", figure(v) ?? "none"));
-      return ol;
-    };
+    const list = (values) => this.numbers(values);
     const weights = a.weights || {};
     const flat = [...(weights.w1 || []), ...(weights.w2 || [])].every((row) => row.every((v) => v === 0));
-    const stamp = this.el("p", `as of the tank's step ${frame ? frame.step : "?"}`, "note");
-    stamp.dataset.i = "stamp";
-    stamp.dataset.at = String(Date.now());
+    const stamp = this.stamp();
     this.part("body").replaceChildren(
       facts,
       this.el("h3", "Line of descent"), descent,
@@ -243,23 +410,9 @@ export class Inspector {
       this.part("body").replaceChildren(...parts);
       return;
     }
-    const svg = this.doc.createElementNS(SVG, "svg");
     const n = a.light.length;
-    svg.setAttribute("viewBox", `0 0 ${n * 10} 60`);
-    svg.setAttribute("class", "spectrum");
     const most = Math.max(...a.light, 0);
-    a.light.forEach((v, b) => {
-      const bar = this.doc.createElementNS(SVG, "rect");
-      const h = most > 0 ? (v / most) * 58 : 0;
-      bar.setAttribute("x", String(b * 10 + 1));
-      bar.setAttribute("y", String(60 - h));
-      bar.setAttribute("width", "8");
-      bar.setAttribute("height", String(h));
-      const title = this.doc.createElementNS(SVG, "title");
-      title.textContent = `${a.band_nm[b]} nm: ${figure(v)} µmol photons/m²/s`;
-      bar.append(title);
-      svg.append(bar);
-    });
+    const svg = this.spectrum(a.light, a.band_nm);
     this.part("body").replaceChildren(
       this.el("p", "open water"),
       this.el("h3", `Light per band, ${a.band_nm[0]} to ${a.band_nm[n - 1]} nm`), svg,

@@ -8,21 +8,35 @@
 // goes through the page's one Api (its budget of questions) and is not asked while the stream
 // is not live.
 //
-// Over the canvas lies page text: the menu and its panels (menu.js, readouts.js), the quick
-// readings on the tank's top left corner (seen with the menu), the storage error's red line.
+// Each tank gets a coral scene (coralscene.js): the scene's picture with the front layer's
+// sand and rock and the corals, fed from the Tank's coral pictures and colony rows through a
+// Corals (corals.js) by a CoralFeed, which holds new shapes back until their state has come
+// and resets the corals when the step went back. The corals are drawn from the
+// coral art (sprites.js), loaded once for the page from `sprites/` beside it. Until it has
+// loaded, and while it fails to load (asked for again after lampRetryS, as the lamp is), the
+// coral scene draws no corals; the front layer is drawn all the same.
+//
+// Over the canvas lies page text: the menu and its panels (menu.js, readouts.js, sheets.js),
+// the inspector (opened from the lens or by a click on a coral), the quick readings on the
+// tank's top left corner (seen with the menu), the storage error's red line.
 //
 // Test hook: `?adapt=D` (a number from 0 to 1) sets the degree of the eye's adaptation to the
 // lamp for this page in place of the palette's ADAPTATION, so screenshots at several degrees
 // can be compared. Nothing else reads the query.
 
 import { Api } from "./api.js";
+import { makeReflectance } from "./colour.js";
 import { Controls } from "./controls.js";
+import { coralSceneOf, materialsOf } from "./coralscene.js";
+import { CoralFeed, Corals, cellAt } from "./corals.js";
 import { Inspector } from "./inspector.js";
-import { Lens } from "./lens.js";
+import { Lens, isClick } from "./lens.js";
 import { Menu } from "./menu.js";
 import { PROTOCOL, Tank, PerTank } from "./protocol.js";
 import { Readouts, showQuick, groupName } from "./readouts.js";
 import { Scene, lampColours, lampChannelsOf, lampRetryS } from "./scene.js";
+import { Sheets, fitPlace } from "./sheets.js";
+import { Sprite, loadSprites, materialOf } from "./sprites.js";
 import { connect } from "./stream.js";
 import { View } from "./view.js";
 
@@ -36,7 +50,9 @@ const tank = new Tank();
 const api = new Api(location.href);
 const readouts = new Readouts(document.getElementById("readouts"), api);
 const controls = new Controls(document.getElementById("controls"), api);
-const inspector = new Inspector(document.getElementById("inspector"), api, () => tank.frame, () => live);
+const inspector = new Inspector(document.getElementById("inspector"), api, () => tank.frame, () => live,
+  () => (shown ? shown.hello : null));
+const sheets = new Sheets(document.getElementById("species"), api, new URL("shop/", location.href).href);
 const lens = new Lens({
   canvas,
   view,
@@ -60,7 +76,25 @@ new Menu(document, document.getElementById("menu"), {
     if (name === "readouts") readouts.setOpen(open);
     if (name === "lens") lens.setOn(open);
     if (name === "controls") controls.setOpen(open);
+    if (name === "species") sheets.setOpen(open);
   },
+});
+// A click on the tank (not a drag) while the lens is off: with a species sheet open, the fit
+// of a frag at that place (sheets.js: fitPlace); otherwise the coral cell under it, the front
+// layer's first, opens the inspector on its patch. (In lens mode the lens takes the click.)
+let downAt = null;
+canvas.addEventListener("pointerdown", (e) => (downAt = [e.clientX, e.clientY]));
+canvas.addEventListener("click", (e) => {
+  if (lens.on || !shown || !isClick(downAt, e.clientX, e.clientY)) return;
+  const art = view.artAt(e.clientX, e.clientY);
+  if (!art) return;
+  if (sheets.sheetOpen) {
+    const at = fitPlace(tank.frontKinds, shown.hello.width, shown.hello.height, shown.scene.cellPx, art.x, art.y);
+    sheets.fitAt(at.layer, at.x, at.y);
+    return;
+  }
+  const coral = cellAt(shown.corals.shapes, art.x, art.y);
+  if (coral) inspector.showPatch(coral.layer === 1 ? "front" : "rock", coral.x, coral.y);
 });
 // the quick readings lie on the top left corner of what is shown of the tank
 view.onPlace = (place) => {
@@ -73,17 +107,30 @@ let live = false;
 let lampTimer = null;
 const adaptParam = Number.parseFloat(new URLSearchParams(location.search).get("adapt"));
 const sceneOptions = adaptParam >= 0 && adaptParam <= 1 ? { adaptation: adaptParam } : {};
-// What is held for one tank: hello as it first came, the scene, the lamp's channels (`name`,
-// `spectrum`, `max_umol`; null until known), whether they are being asked for, how often
-// in a row that failed, and when (performance.now) they may be asked for again.
-const perTank = new PerTank((hello) => ({
-  hello,
-  scene: new Scene(hello, sceneOptions),
-  lampChannels: null,
-  asking: false,
-  lampFailures: 0,
-  lampNotBefore: 0,
-}));
+// the coral art, file name to Sprite, once loaded (null before); how often in a row loading it
+// failed
+let sprites = null;
+let spriteFailures = 0;
+// What is held for one tank: hello as it first came, the scene, the kinds picture last given
+// to the scene, the corals and what feeds them the coral pictures, the coral scene (made
+// with the tank's first state, given the art once it is there), the lamp's channels (`name`, `spectrum`, `max_umol`; null until
+// known), whether they are being asked for, how often in a row that failed, and when
+// (performance.now) they may be asked for again.
+const perTank = new PerTank((hello) => {
+  const corals = new Corals();
+  return {
+    hello,
+    scene: new Scene(hello, sceneOptions),
+    kinds: null,
+    corals,
+    feed: new CoralFeed(corals),
+    coralScene: null,
+    lampChannels: null,
+    asking: false,
+    lampFailures: 0,
+    lampNotBefore: 0,
+  };
+});
 // for the tank now shown
 let shown = null;
 
@@ -153,6 +200,46 @@ function showLamp() {
   view.setLamp(lampColours(shown.scene.converter, shown.lampChannels, tank.frame.lamp, full));
 }
 
+// A sprite file decoded by the browser: drawn to a canvas and read back.
+async function decodeSprite(url) {
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  const c = document.createElement("canvas");
+  c.width = img.naturalWidth;
+  c.height = img.naturalHeight;
+  const ctx = c.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0);
+  const data = ctx.getImageData(0, 0, c.width, c.height).data;
+  return new Sprite(c.width, c.height, new Uint8Array(data.buffer, data.byteOffset, data.length));
+}
+
+// Loads the coral art; a failure is tried again after lampRetryS (only the first is written
+// to the console). The view shows the scene without corals meanwhile.
+async function loadArt() {
+  try {
+    sprites = await loadSprites(new URL("sprites/", location.href).href, decodeSprite);
+  } catch (err) {
+    spriteFailures++;
+    const waitS = lampRetryS(spriteFailures);
+    if (spriteFailures === 1) console.warn(`the coral art could not be loaded (${err.message}); trying again, first in ${waitS} s`);
+    setTimeout(loadArt, waitS * 1000);
+    return;
+  }
+  showCorals();
+}
+
+// The coral scene of the tank now shown onto the view, with the art's materials once it is
+// there (null before: no corals are drawn).
+function showCorals() {
+  if (!shown) return;
+  const materials = () => (sprites ? materialsOf(sprites, materialOf, makeReflectance(shown.hello.band_centres_nm)) : null);
+  const made = coralSceneOf(shown.coralScene, shown.scene, shown.hello, materials);
+  shown.coralScene = made.coralScene;
+  if (made.gotArt) view.draw();
+  if (view.coralScene !== shown.coralScene) view.setCoralScene(shown.coralScene, tank, shown.corals);
+}
+
 // The newest pictures into the scene and onto the canvas. How long the scene took is written
 // to the canvas's `data-scene-ms` (the browser test reads it).
 let pictureWaits = false;
@@ -160,8 +247,14 @@ function drawPicture() {
   pictureWaits = false;
   if (!shown || !tank.ready) return;
   const before = performance.now();
+  // new kinds (the Tank keeps the array while they stay the same)
+  if (shown.kinds !== tank.kinds) {
+    shown.scene.setKinds(tank.kinds);
+    shown.kinds = tank.kinds;
+  }
   shown.scene.update(tank.light, tank.films);
   canvas.dataset.sceneMs = (performance.now() - before).toFixed(1);
+  shown.feed.pictures(tank, performance.now());
   view.draw();
 }
 document.addEventListener("visibilitychange", () => {
@@ -171,6 +264,8 @@ document.addEventListener("visibilitychange", () => {
   lens.wake();
   inspector.wake();
 });
+
+loadArt();
 
 connect(streamUrl(), tank, {
   onState(t, kind) {
@@ -185,6 +280,7 @@ connect(streamUrl(), tank, {
       readouts.reset();
       inspector.close();
     }
+    showCorals();
     // (asks only when live, not known, not being asked and not waiting after a failure)
     askForLamp();
     // frames without pictures change nothing in the tank's picture; a hidden tab draws
@@ -194,6 +290,10 @@ connect(streamUrl(), tank, {
       else drawPicture();
     }
     if (fresh || kind === "frame") {
+      // (a rollback: the eased values and beats start again from what the stream sends now)
+      shown.feed.frame(t, performance.now());
+      // the colonies' art can change with their rows
+      if (shown.coralScene) view.draw();
       showLamp();
       showQuick(hover, t.frame.readings);
       storageError.textContent = t.frame.storage_error ? `the tank could not save: ${t.frame.storage_error}` : "";

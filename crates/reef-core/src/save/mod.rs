@@ -104,8 +104,13 @@ pub type Upgrade = fn(&[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError>;
 
 /// Upgrades from older formats: the format each applies to, and the function. There is no way
 /// to carry a format 1 file over.
-pub const UPGRADES: &[(u32, Upgrade)] =
-    &[(2, upgrade_v2_to_v3), (3, upgrade_v3_to_v4), (4, upgrade_v4_to_v5), (5, upgrade_v5_to_v6), (6, upgrade_v6_to_v7)];
+pub const UPGRADES: &[(u32, Upgrade)] = &[
+    (2, upgrade_v2_to_v3),
+    (3, upgrade_v3_to_v4),
+    (4, upgrade_v4_to_v5),
+    (5, upgrade_v5_to_v6),
+    (6, upgrade_v6_to_v7),
+];
 
 /// Format 2 to 3: every rock cell gets its inside; see `World::from_v2`.
 fn upgrade_v2_to_v3(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {

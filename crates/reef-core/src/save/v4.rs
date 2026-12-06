@@ -167,6 +167,8 @@ impl SpeciesDef {
             }),
             soft: self.soft,
             stock: Vec::new(),
+            // not saved: the program's sheet comes when the tank is read
+            sheet: Default::default(),
         }
     }
 
@@ -283,6 +285,7 @@ impl World {
             grid: self.grid,
             front: self.front,
             flow: self.flow,
+            current: Vec::new(),
             pool: self.pool,
             pore: self.pore,
             temp_c: self.temp_c,

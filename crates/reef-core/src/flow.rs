@@ -199,14 +199,28 @@ pub fn compute_flow(grid: &Grid, pumps: &[Pump], return_flow: f64, wave_flow: f6
 /// `compute_flow` around corals: the water cells that `filled` marks (per cell; an empty slice
 /// marks none) are obstacles like rock, and hold no current.
 pub fn compute_flow_open(grid: &Grid, filled: &[bool], pumps: &[Pump], return_flow: f64, wave_flow: f64) -> Flow {
+    compute_current_open(grid, filled, pumps, return_flow, wave_flow).0
+}
+
+/// `compute_flow_open` with the direction too: the speed, and for every cell the vector
+/// `[vx, vy]` in m/s (x to the right, y down) that the speed is the length of. A cell outside
+/// open water holds `[0, 0]`.
+pub fn compute_current_open(
+    grid: &Grid,
+    filled: &[bool],
+    pumps: &[Pump],
+    return_flow: f64,
+    wave_flow: f64,
+) -> (Flow, Vec<[f32; 2]>) {
     let water = water_cells(grid, filled, pumps);
     let mut through = through_flow(grid, &water, pumps);
     scale_to_mean(&mut through, &water, return_flow);
     let mut rolling = roll(grid, &water);
     scale_to_mean(&mut rolling, &water, wave_flow);
-    let speed =
-        through.iter().zip(&rolling).map(|(a, b)| ((a.0 + b.0).powi(2) + (a.1 + b.1).powi(2)).sqrt() as f32).collect();
-    Flow { speed }
+    let sum: Vec<(f64, f64)> = through.iter().zip(&rolling).map(|(a, b)| (a.0 + b.0, a.1 + b.1)).collect();
+    let speed = sum.iter().map(|v| (v.0 * v.0 + v.1 * v.1).sqrt() as f32).collect();
+    let vectors = sum.iter().map(|v| [v.0 as f32, v.1 as f32]).collect();
+    (Flow { speed }, vectors)
 }
 
 impl Flow {
@@ -260,6 +274,28 @@ pub fn row_speed_open(grid: &Grid, flow: &Flow, filled: &[bool]) -> Vec<f64> {
     out
 }
 
+/// The vector of the fastest open water cell of every row of the slice (by `flow.speed`), as
+/// `row_speed_open` takes the speed. A row without water takes the value of the nearest row
+/// above that has water (`[0, 0]` if there is none).
+pub fn row_current_open(grid: &Grid, flow: &Flow, current: &[[f32; 2]], filled: &[bool]) -> Vec<[f32; 2]> {
+    let mut out = Vec::with_capacity(grid.h);
+    let mut above = [0.0; 2];
+    for y in 0..grid.h {
+        let mut fastest: Option<(f32, usize)> = None;
+        for x in 0..grid.w {
+            let i = y * grid.w + x;
+            if grid.is_open(x, y, filled) && fastest.is_none_or(|(s, _)| flow.speed[i] > s) {
+                fastest = Some((flow.speed[i], i));
+            }
+        }
+        if let Some((_, i)) = fastest {
+            above = current[i];
+        }
+        out.push(above);
+    }
+    out
+}
+
 /// The current of the front layer `front` as a flow field: every water cell moves with the
 /// fastest current of its row in the slice (`row_speed`).
 pub fn front_flow(front: &Grid, rows: &[f64]) -> Flow {
@@ -294,6 +330,25 @@ mod tests {
         let f = compute_flow(&g, &default_pumps(&g), 0.01, 0.10);
         println!("compute_flow, reference tank {} x {}: {:.0} ms", g.w, g.h, started.elapsed().as_secs_f64() * 1e3);
         assert!(f.speed.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn the_vectors_have_the_speeds_length() {
+        let g = pocket_grid();
+        let (f, v) = compute_current_open(&g, &[], &default_pumps(&g), 0.01, 0.10);
+        assert_eq!(v.len(), g.w * g.h);
+        assert_eq!(f, compute_flow_open(&g, &[], &default_pumps(&g), 0.01, 0.10));
+        let mut moving = 0;
+        for i in 0..g.w * g.h {
+            let length = ((v[i][0] as f64).powi(2) + (v[i][1] as f64).powi(2)).sqrt();
+            assert!((length - f.speed[i] as f64).abs() < 1e-6, "cell {i}");
+            if g.kind(i % g.w, i / g.w) != CellKind::Water {
+                assert_eq!(v[i], [0.0, 0.0]);
+            } else if f.speed[i] > 0.0 {
+                moving += 1;
+            }
+        }
+        assert!(moving > 0);
     }
 
     #[test]

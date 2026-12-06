@@ -415,6 +415,7 @@ impl World {
             grid,
             front,
             flow,
+            current: Vec::new(),
             pool,
             pore,
             temp_c: self.temp_c,

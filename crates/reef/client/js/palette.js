@@ -136,3 +136,69 @@ export const ADAPTATION_GAIN_CAP = 8;
 // below the tank's own picture at night, light enough to be told from the room on a good
 // screen. Source: display choice.
 export const CABINET_FRONT = [12, 12, 13];
+
+// Corals: how the page moves them. Display choices, not simulation values.
+
+// Time over which a value from the stream is eased to the next one, ms: one step of tank time
+// (10 s) on live pace of real time.
+export const EASE_MS = 10000;
+
+// A colony's current (m/s, the sign dropped) from which it leans slightly, and strongly.
+// Source: display choice; the stream's colony currents run from 0 to a few cm/s in a calm
+// tank and to 0.3 m/s or more in a strong one.
+export const LEAN_SLIGHT_M_S = 0.05;
+export const LEAN_STRONG_M_S = 0.2;
+
+// The share of the time a polyp shows the next weaker lean strip than the current gives
+// (0 to 1): its flutter. Source: display choice.
+export const FLUTTER_SHARE = 0.25;
+
+// How fast flutter goes: cycles a second for each m/s of current. Source: display choice.
+export const FLUTTER_HZ_PER_M_S = 4;
+
+// Beats a minute of a pulsing xenia whose pulse is 1; fewer in proportion to its pulse.
+// Source: assumption, real pulsing xenia beat about 30 to 45 times a minute (recalled, no
+// source opened).
+export const XENIA_BEATS_PER_MIN = 36;
+
+// Corals: how the page colours their tissue (coralscene.js). Display choices, not simulation
+// values; both dimensionless. Per art pixel, with s = sym / 255 (the patch's symbionts as a
+// share of the species' full density), the tissue's reflectance is
+// lerp(skeleton, host, HOST_OVER_SKELETON + (1 - HOST_OVER_SKELETON) × s), then, band by band,
+// times lerp(1, swatch, SYMBIONT_COVER × s): `host` is the form's tissue tile, `skeleton` the
+// skeleton tile at the same pixel (plain white for xenia), `swatch` the symbiont swatch.
+// - HOST_OVER_SKELETON: how much of the host's colour a patch without symbionts still shows
+//   over its skeleton (a bleached patch is mostly the white skeleton seen through the tissue).
+// - SYMBIONT_COVER: how far a patch at full density takes on the swatch's brown.
+// Source: display choice, set by eye against the sprite brief's "healthy is brownish over its
+// own colour, pale shows the host colour, bleached is white over the skeleton".
+export const HOST_OVER_SKELETON = 0.35;
+export const SYMBIONT_COVER = 0.6;
+
+// Corals: how the page draws their moving parts (coralscene.js). Display choices, not
+// simulation values.
+// - BUD_BELOW: a xenia stalk's crown shows closed buds (the bud strip) in place of pulsing
+//   polyps while its polyps are out less than this (0 to 1, the mean `ext` of the stalk's top
+//   row of patches).
+// - STALK_LEAN_SLIGHT, STALK_LEAN_STRONG: how far a xenia stalk leans with the current, art
+//   pixels sideways per pixel of its height, at its top (rows below in proportion, coral
+//   rows shifted by whole pixels), where the polyps show the slight and the strong lean strip.
+// Source: display choice, not yet checked in a browser; BUD_BELOW from the brief.
+export const BUD_BELOW = 0.3;
+export const STALK_LEAN_SLIGHT = 0.1;
+export const STALK_LEAN_STRONG = 0.25;
+
+// Motes: the small things drifting in the water (motes.js). Display choices, not simulation
+// values.
+// - MOTES_PER_MOL_C_M3: motes per mol C per m3 of open water, for flakes (the `pom_c`
+//   reading) and for drifting cells (`drift_c`) alike: floor(reading x this), no floor above
+//   zero, so clear water has none (0.01 mol C/m3 of particles shows 40 flakes in the whole
+//   tank).
+// - MOTES_MOST: the most motes of each kind, however much the water holds.
+// - MOTE_PX_PER_M: art pixels a mote moves per metre the water moves (one art pixel is
+//   1.5 mm); a mote is carried by the flow picture's vector of its cell and has no motion of
+//   its own.
+// Source: display choice, set by eye for a tank that reads clear to cloudy.
+export const MOTES_PER_MOL_C_M3 = 4000;
+export const MOTES_MOST = 400;
+export const MOTE_PX_PER_M = 1 / 0.0015;

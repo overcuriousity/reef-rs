@@ -126,14 +126,15 @@ export function makeConverter(bandNm, bandFullUmol, adaptation = ADAPTATION, exp
   }
 
   // Steps 1 to 6 for one pixel: linear R, G, B and Y into `out[at]` to `out[at + 3]`. The one
-  // place the sum is made; toRgb and linear both call it.
-  function sum(spectrum, reflectance, out, at) {
+  // place the sum is made; toRgb and linear both call it. `emitted` (or null): light the
+  // surface gives back by fluorescence, light bytes per band, added to the reflected light.
+  function sum(spectrum, reflectance, out, at, emitted) {
     let r = 0;
     let g = 0;
     let bl = 0;
     let y = 0;
     for (let b = 0; b < N_BANDS; b++) {
-      const s = spectrum[b] * reflectance[b]; // step 2
+      const s = spectrum[b] * reflectance[b] + (emitted ? emitted[b] : 0); // step 2
       r += wr[b] * s;
       g += wg[b] * s;
       bl += wb[b] * s;
@@ -180,9 +181,11 @@ export function makeConverter(bandNm, bandFullUmol, adaptation = ADAPTATION, exp
       sum(spectrum, reflectance, out, at);
     },
     // Writes the linear sRGB values the screen shows (steps 1 to 8, each 0 to 1) at `out[at]`
-    // to `out[at + 2]`; `out` needs room for four values (`out[at + 3]` gets Y). For tests.
-    shown(spectrum, reflectance, out, at) {
-      sum(spectrum, reflectance, out, at);
+    // to `out[at + 2]`; `out` needs room for four values (`out[at + 3]` gets Y). `emitted`
+    // (optional): light bytes per band the surface gives back by fluorescence, added to the
+    // reflected light before step 3.
+    shown(spectrum, reflectance, out, at, emitted = null) {
+      sum(spectrum, reflectance, out, at, emitted);
       gamut(out, at);
     },
     // Writes the screen colour of a surface of `reflectance` lit by `spectrum` (light bytes,
@@ -244,4 +247,160 @@ function inverse(a) {
   ];
   const det = p * c[0][0] + q * c[1][0] + r * c[2][0];
   return c.map((row) => row.map((e) => e / det));
+}
+
+// Sprite colours as material.
+//
+// `makeReflectance(bandNm)` returns `reflectanceOf(r, g, b, out)`: from an sRGB byte triple a
+// smooth 16-band reflectance (each band 0 to 1) written to `out` (a 16-long array, also
+// returned), such that the colour pipeline of `makeConverter` (steps 1 to 5, adaptation 0)
+// under equal-energy white light gives the triple back. Precisely: let the white light carry
+// the photon flux ∝ `bandNm[b]` per band (equal energy per band), let L(ρ) be the linear sRGB
+// the converter's `linear` gives for a reflectance ρ, and L1 = L(all ones). Then
+// srgbByte(L(reflectanceOf(r, g, b))[c] / L1[c]) is the byte c of the triple, within 2 of 255,
+// per channel; white gives 1 in every band and black 0. (The division by L1 is the white
+// balance of the sprite's own colour space: the picture's white is the lamp's white.)
+//
+// The method is that of Smits (1999), "An RGB-to-spectrum conversion for reflectances": seven
+// basis reflectances (white, cyan, magenta, yellow, red, green, blue) are mixed by the linear
+// RGB of the triple. The mix is convex, so each band stays within 0 and 1, and linear, so the
+// triple comes back exactly when each basis reflectance gives its own colour. Smits' published
+// bases are fitted to other matching functions and to 10 bins, so here each basis is solved
+// for the converter at hand: the smoothest 16-band reflectance within 0 and 1 (least squared
+// second difference, a small ridge for uniqueness) whose colour is exactly the basis colour,
+// found by an active-set solve (the bands at 0 or 1 are held, the rest solved with the
+// colour as the constraint, until none leaves the range). The pure primaries are saturated:
+// the red basis, for one, reflects some violet to reach the sRGB red, which the sprites'
+// ordinary colours do not need as much of.
+export function makeReflectance(bandNm) {
+  const conv = makeConverter(bandNm, bandNm, 0, 1);
+  const flat = new Array(N_BANDS).fill(1);
+  const white = new Float64Array(4);
+  conv.linear(bandNm, flat, white, 0);
+  // m[c][b]: what band b adds to linear channel c (c = R, G, B) of a white-balanced colour.
+  const m = [new Float64Array(N_BANDS), new Float64Array(N_BANDS), new Float64Array(N_BANDS)];
+  const unit = new Float64Array(4);
+  for (let b = 0; b < N_BANDS; b++) {
+    const e = new Array(N_BANDS).fill(0);
+    e[b] = 1;
+    conv.linear(bandNm, e, unit, 0);
+    for (let c = 0; c < 3; c++) m[c][b] = unit[c] / white[c];
+  }
+  const basis = {
+    white: smoothest(m, [1, 1, 1]),
+    cyan: smoothest(m, [0, 1, 1]),
+    magenta: smoothest(m, [1, 0, 1]),
+    yellow: smoothest(m, [1, 1, 0]),
+    red: smoothest(m, [1, 0, 0]),
+    green: smoothest(m, [0, 1, 0]),
+    blue: smoothest(m, [0, 0, 1]),
+  };
+  const mix = (out, parts) => {
+    out.fill(0);
+    for (const [weight, s] of parts) {
+      if (weight > 0) for (let b = 0; b < N_BANDS; b++) out[b] += weight * s[b];
+    }
+    for (let b = 0; b < N_BANDS; b++) out[b] = out[b] < 0 ? 0 : out[b] > 1 ? 1 : out[b];
+    return out;
+  };
+  return function reflectanceOf(r, g, bl, out) {
+    const lin = [r, g, bl].map((v) => {
+      const e = v / 255;
+      return e <= 0.04045 ? e / 12.92 : Math.pow((e + 0.055) / 1.055, 2.4);
+    });
+    const [lr, lg, lb] = lin;
+    // Smits' decomposition: the smallest channel is white; of the other two, the smaller makes
+    // the secondary (cyan, magenta or yellow) and the rest the primary.
+    if (lr <= lg && lr <= lb) {
+      return lg <= lb
+        ? mix(out, [[lr, basis.white], [lg - lr, basis.cyan], [lb - lg, basis.blue]])
+        : mix(out, [[lr, basis.white], [lb - lr, basis.cyan], [lg - lb, basis.green]]);
+    }
+    if (lg <= lr && lg <= lb) {
+      return lr <= lb
+        ? mix(out, [[lg, basis.white], [lr - lg, basis.magenta], [lb - lr, basis.blue]])
+        : mix(out, [[lg, basis.white], [lb - lg, basis.magenta], [lr - lb, basis.red]]);
+    }
+    return lr <= lg
+      ? mix(out, [[lb, basis.white], [lr - lb, basis.yellow], [lg - lr, basis.green]])
+      : mix(out, [[lb, basis.white], [lg - lb, basis.yellow], [lr - lg, basis.red]]);
+  };
+}
+
+// The smoothest reflectance s in [0, 1]^16 with m s = target (see makeReflectance).
+function smoothest(m, target) {
+  const n = N_BANDS;
+  const ridge = 1e-4;
+  // h = DᵀD + ridge I, D the second difference.
+  const h = Array.from({ length: n }, () => new Float64Array(n));
+  for (let i = 0; i < n - 2; i++) {
+    const d = [1, -2, 1];
+    for (let a = 0; a < 3; a++) for (let c = 0; c < 3; c++) h[i + a][i + c] += d[a] * d[c];
+  }
+  for (let i = 0; i < n; i++) h[i][i] += ridge;
+  const state = new Int8Array(n); // 0 free, -1 held at 0, 1 held at 1
+  let s = new Float64Array(n);
+  for (let round = 0; round < 10 * n; round++) {
+    const free = [];
+    for (let i = 0; i < n; i++) if (state[i] === 0) free.push(i);
+    const k = free.length;
+    // KKT system for the free bands: [H Mᵀ; M 0] [s; λ] = [-H_fh s_held; target - M_h s_held].
+    const size = k + 3;
+    const a = Array.from({ length: size }, () => new Float64Array(size + 1));
+    for (let i = 0; i < k; i++) {
+      for (let j = 0; j < k; j++) a[i][j] = h[free[i]][free[j]];
+      for (let c = 0; c < 3; c++) {
+        a[i][k + c] = m[c][free[i]];
+        a[k + c][i] = m[c][free[i]];
+      }
+      let rhs = 0;
+      for (let j = 0; j < n; j++) if (state[j] === 1) rhs -= h[free[i]][j];
+      a[i][size] = rhs;
+    }
+    for (let c = 0; c < 3; c++) {
+      let rhs = target[c];
+      for (let j = 0; j < n; j++) if (state[j] === 1) rhs -= m[c][j];
+      a[k + c][size] = rhs;
+    }
+    const x = solveLinear(a, size);
+    s = new Float64Array(n);
+    for (let i = 0; i < n; i++) if (state[i] === 1) s[i] = 1;
+    for (let i = 0; i < k; i++) s[free[i]] = x[i];
+    // Hold the band that is furthest out of range, one at a time.
+    let worst = -1;
+    let excess = 1e-9;
+    for (let i = 0; i < n; i++) {
+      const out = Math.max(-s[i], s[i] - 1);
+      if (state[i] === 0 && out > excess) {
+        excess = out;
+        worst = i;
+      }
+    }
+    if (worst < 0) return Float64Array.from(s, (v) => (v < 0 ? 0 : v > 1 ? 1 : v));
+    state[worst] = s[worst] < 0 ? -1 : 1;
+  }
+  throw new Error(`no reflectance in range for ${target}`);
+}
+
+// Gauss elimination with partial pivoting on the augmented matrix `a` (size rows, size + 1
+// columns); a singular pivot (a held-out system with fewer free bands than constraints) is
+// solved in the least-squares sense by the ridge of the caller, so a tiny pivot is nudged.
+function solveLinear(a, size) {
+  for (let col = 0; col < size; col++) {
+    let p = col;
+    for (let r = col + 1; r < size; r++) if (Math.abs(a[r][col]) > Math.abs(a[p][col])) p = r;
+    [a[col], a[p]] = [a[p], a[col]];
+    if (Math.abs(a[col][col]) < 1e-12) a[col][col] = 1e-12;
+    for (let r = col + 1; r < size; r++) {
+      const f = a[r][col] / a[col][col];
+      if (f !== 0) for (let c = col; c <= size; c++) a[r][c] -= f * a[col][c];
+    }
+  }
+  const x = new Float64Array(size);
+  for (let r = size - 1; r >= 0; r--) {
+    let v = a[r][size];
+    for (let c = r + 1; c < size; c++) v -= a[r][c] * x[c];
+    x[r] = v / a[r][r];
+  }
+  return x;
 }

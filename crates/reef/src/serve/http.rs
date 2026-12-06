@@ -12,16 +12,17 @@
 //! and 401 (see `auth`). A body of no stated length is cut off at `MAX_BODY` while it is read
 //! (413).
 //!
-//! The public questions (`/api/cell`, `/api/strain/{id}`, `/api/lens`, `/api/equipment`,
-//! `/api/history`) need no key. Each client may ask `QUESTIONS_PER_S` a second. A client is its
-//! peer address, an IPv6 one by its /64. Behind a reverse proxy every peer is the proxy, so
-//! with `behind_proxy` the client is the last entry of `X-Forwarded-For`: the entry the
-//! fronting proxy appended itself. Earlier entries are whatever the client sent and could be
-//! forged to buy a new budget with every request, so they are ignored. A missing or unparsable
-//! header falls back to the peer. Set `behind_proxy` only when the server is reachable through
-//! the proxy alone: otherwise anyone could name their own address in the header. Questions
-//! waiting for the simulation are capped at `MAX_ASKING` and history reads at `MAX_READING`, so
-//! that questions leave room in the simulation's request queue for the key holder's commands.
+//! The public questions (`/api/cell`, `/api/strain/{id}`, `/api/colony/{id}`, `/api/patch`,
+//! `/api/lens`, `/api/equipment`, `/api/history`) need no key. Each client may ask
+//! `QUESTIONS_PER_S` a second. A client is its peer address, an IPv6 one by its /64. Behind a
+//! reverse proxy every peer is the proxy, so with `behind_proxy` the client is the last entry of
+//! `X-Forwarded-For`: the entry the fronting proxy appended itself. Earlier entries are whatever
+//! the client sent and could be forged to buy a new budget with every request, so they are ignored.
+//! A missing or unparsable header falls back to the peer. Set `behind_proxy` only when the server
+//! is reachable through the proxy alone: otherwise anyone could name their own address in the
+//! header. Questions waiting for the simulation are capped at `MAX_ASKING` and history reads at
+//! `MAX_READING`, so that questions leave room in the simulation's request queue for the key
+//! holder's commands.
 
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
@@ -42,6 +43,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use include_dir::{Dir, include_dir};
 use reef_core::Command;
+use reef_core::config::Layer;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, watch};
@@ -49,6 +51,7 @@ use tokio::sync::{broadcast, watch};
 use super::auth::{Key, Throttle};
 use super::frame::Frame;
 use super::inspect::{self, InspectError, Question};
+use super::pictures::{self, TAG_CORAL_STATE, TAG_FILMS, TAG_KINDS, TAG_SHAPES, WIRE_ORDER};
 use super::sim::{MAX_FAST_FORWARD_DAYS, ReplyError, Request, SimHandle, WallClock};
 use super::store::Store;
 use super::wire;
@@ -164,6 +167,11 @@ pub fn router(app: AppState) -> Router {
     let questions = Router::new()
         .route("/api/cell", get(cell))
         .route("/api/strain/{id}", get(strain))
+        .route("/api/colony/{id}", get(colony))
+        .route("/api/patch", get(patch))
+        .route("/api/species", get(species_list))
+        .route("/api/species/{name}", get(species))
+        .route("/api/species/{name}/fit", get(fit))
         .route("/api/history", get(history))
         .route("/api/lens", get(lens))
         .route("/api/equipment", get(equipment))
@@ -196,9 +204,8 @@ struct Latest {
     frame: Arc<Frame>,
     /// The frame's text for `/api/state`: no pictures follow it.
     state: Utf8Bytes,
-    /// The newest films and light pictures sent, as messages.
-    films: Option<Bytes>,
-    light: Option<Bytes>,
+    /// The newest picture sent per tag (indexed by `tag - 1`), as messages.
+    pictures: [Option<Bytes>; 6],
     /// Taken away when the frames end, which closes the channel.
     tx: Option<broadcast::Sender<Arc<Vec<Message>>>>,
 }
@@ -209,51 +216,61 @@ impl Inner {
     }
 }
 
-/// The pictures viewers hold: those last sent to them.
+/// The pictures viewers hold: those last sent to them, one per tag (indexed by `tag - 1`).
 struct Held {
-    films: Arc<Vec<u8>>,
-    light: Arc<Vec<u8>>,
+    pictures: [Arc<Vec<u8>>; 6],
 }
 
 impl Held {
     /// Nothing sent yet.
     fn none() -> Held {
-        Held { films: Arc::new(Vec::new()), light: Arc::new(Vec::new()) }
+        Held { pictures: std::array::from_fn(|_| Arc::new(Vec::new())) }
     }
 
-    /// `frame`, with the pictures it names as held (`films_held`, `light_held`) added where it
-    /// does not carry them and viewers hold something else, as when the frame that carried them
-    /// was skipped. Viewers then hold what the frame names.
+    /// `frame`, with the pictures it names as held added where it does not carry them and
+    /// viewers hold something else, as when the frame that carried them was skipped. Owed shapes
+    /// bring the coral state with them, and owed kinds the films, even where viewers hold the
+    /// same bytes: a client drops its state with new shapes and its films with new kinds (an
+    /// empty one is what the client then holds, and need not be sent).
+    /// Viewers then hold what the frame names.
     fn complete(&mut self, frame: Arc<Frame>) -> Arc<Frame> {
         let differs = |sent: &Arc<Vec<u8>>, held: &Arc<Vec<u8>>| !Arc::ptr_eq(sent, held) && **sent != **held;
-        let films = frame.films.is_none() && differs(&self.films, &frame.films_held);
-        let light = frame.light.is_none() && differs(&self.light, &frame.light_held);
-        self.films = frame.films_held.clone();
-        self.light = frame.light_held.clone();
-        if !films && !light {
+        let owes = |t: u8| {
+            frame.pictures.sent(t).is_none() && differs(&self.pictures[pictures::index(t)], frame.pictures.held(t))
+        };
+        let (shapes_owed, kinds_owed) = (owes(TAG_SHAPES), owes(TAG_KINDS));
+        let owed: Vec<u8> = WIRE_ORDER
+            .into_iter()
+            .filter(|t| {
+                owes(*t)
+                    || (frame.pictures.sent(*t).is_none()
+                        && !frame.pictures.held(*t).is_empty()
+                        && ((*t == TAG_CORAL_STATE && shapes_owed) || (*t == TAG_FILMS && kinds_owed)))
+            })
+            .collect();
+        for tag in WIRE_ORDER {
+            self.pictures[pictures::index(tag)] = frame.pictures.held(tag).clone();
+        }
+        if owed.is_empty() {
             return frame;
         }
         let mut f = (*frame).clone();
-        if films {
-            f.films = Some(f.films_held.clone());
-        }
-        if light {
-            f.light = Some(f.light_held.clone());
+        for tag in owed {
+            let bytes = f.pictures.held(tag).clone();
+            f.pictures.set(tag, bytes);
         }
         Arc::new(f)
     }
 }
 
-/// A frame as messages to viewers, and its text for `/api/state`.
-fn encode(frame: &Frame) -> (Vec<Message>, Utf8Bytes, Option<Bytes>, Option<Bytes>) {
+/// A frame as messages to viewers, its text for `/api/state`, and the pictures it carries.
+fn encode(frame: &Frame) -> (Vec<Message>, Utf8Bytes, Vec<(u8, Bytes)>) {
     let encoded = wire::encode(frame);
-    let films = encoded.films.map(Bytes::from);
-    let light = encoded.light.map(Bytes::from);
+    let pictures: Vec<(u8, Bytes)> = encoded.pictures.into_iter().map(|(t, b)| (t, Bytes::from(b))).collect();
     let mut msgs = vec![Message::Text(encoded.text.into())];
-    msgs.extend(films.clone().map(Message::Binary));
-    msgs.extend(light.clone().map(Message::Binary));
-    let state = wire::encode_text(frame, false, false).into();
-    (msgs, state, films, light)
+    msgs.extend(pictures.iter().map(|(_, b)| Message::Binary(b.clone())));
+    let state = wire::encode_text(frame, &[]).into();
+    (msgs, state, pictures)
 }
 
 impl Stream {
@@ -262,10 +279,14 @@ impl Stream {
     fn start(mut frames: watch::Receiver<Arc<Frame>>, opts: StreamOptions) -> Stream {
         let mut held = Held::none();
         let first = held.complete(frames.borrow_and_update().clone());
-        let (_, state, films, light) = encode(&first);
+        let (_, state, carried) = encode(&first);
+        let mut pictures: [Option<Bytes>; 6] = Default::default();
+        for (tag, bytes) in carried {
+            pictures[pictures::index(tag)] = Some(bytes);
+        }
         let (tx, _) = broadcast::channel(opts.broadcast_capacity.max(1));
         let inner = Arc::new(Inner {
-            latest: Mutex::new(Latest { frame: first, state, films, light, tx: Some(tx) }),
+            latest: Mutex::new(Latest { frame: first, state, pictures, tx: Some(tx) }),
             viewers: AtomicUsize::new(0),
             opts,
         });
@@ -290,16 +311,16 @@ impl Stream {
     /// The messages of the latest full state, and the channel that follows them; `None` once
     /// the frames have ended. The pictures may be older than the frame (see `wire`).
     fn join(&self) -> Option<(Vec<Message>, broadcast::Receiver<Arc<Vec<Message>>>)> {
-        let (frame, films, light, rx) = {
+        let (frame, pictures, rx) = {
             let latest = self.inner.latest();
             let rx = latest.tx.as_ref()?.subscribe();
-            (latest.frame.clone(), latest.films.clone(), latest.light.clone(), rx)
+            (latest.frame.clone(), latest.pictures.clone(), rx)
         };
         // the frame's text again, saying that the pictures follow; small, once per viewer
-        let text = wire::encode_text(&frame, films.is_some(), light.is_some());
+        let follow: Vec<u8> = WIRE_ORDER.into_iter().filter(|t| pictures[pictures::index(*t)].is_some()).collect();
+        let text = wire::encode_text(&frame, &follow);
         let mut msgs = vec![Message::Text(text.into())];
-        msgs.extend(films.map(Message::Binary));
-        msgs.extend(light.map(Message::Binary));
+        msgs.extend(follow.iter().filter_map(|t| pictures[pictures::index(*t)].clone()).map(Message::Binary));
         Some((msgs, rx))
     }
 
@@ -321,9 +342,9 @@ impl Drop for Seat {
 ///
 /// The simulation replaces the frame it published, so frames can pass unseen here when they
 /// come faster than they are encoded. The events of such a frame are lost to viewers; the
-/// measurement log is their record. Its pictures are not lost: every frame names the films and
-/// the light viewers should hold (`films_held`, `light_held`, the same allocation from one
-/// frame carrying the picture to the next), so whenever that is not the picture last sent
+/// measurement log is their record. Its pictures are not lost: every frame names the pictures
+/// viewers should hold (`Pictures::held`, the same allocation from one frame carrying the
+/// picture to the next), so whenever that is not the picture last sent
 /// here, it is sent with the frame seen (`Held::complete`). This needs no comparison of steps:
 /// it holds after skipped frames, a rollback, or a fan-out started late.
 async fn fan_out(mut frames: watch::Receiver<Arc<Frame>>, mut held: Held, inner: Arc<Inner>) {
@@ -331,17 +352,14 @@ async fn fan_out(mut frames: watch::Receiver<Arc<Frame>>, mut held: Held, inner:
         let frame = held.complete(frames.borrow_and_update().clone());
         // compressing the pictures takes a while; keep it off the runtime's thread
         let to_encode = frame.clone();
-        let Ok((msgs, state, films, light)) = tokio::task::spawn_blocking(move || encode(&to_encode)).await else {
+        let Ok((msgs, state, carried)) = tokio::task::spawn_blocking(move || encode(&to_encode)).await else {
             break;
         };
         let mut latest = inner.latest();
         latest.frame = frame;
         latest.state = state;
-        if films.is_some() {
-            latest.films = films;
-        }
-        if light.is_some() {
-            latest.light = light;
+        for (tag, bytes) in carried {
+            latest.pictures[pictures::index(tag)] = Some(bytes);
         }
         if let Some(tx) = &latest.tx {
             // no viewers is not an error
@@ -796,6 +814,76 @@ async fn strain(State(app): State<AppState>, id: Result<Path<u32>, PathRejection
     }
 }
 
+/// `GET /api/colony/{id}`: a coral colony's stores and its patches' mean senses and answers;
+/// 404 when no colony has the id.
+async fn colony(State(app): State<AppState>, id: Result<Path<u32>, PathRejection>) -> Response {
+    match id {
+        Ok(Path(id)) => inspect_reply(&app, Question::Colony { id }).await,
+        Err(e) => error(StatusCode::BAD_REQUEST, &e.to_string()),
+    }
+}
+
+#[derive(Deserialize)]
+struct PatchQuery {
+    layer: String,
+    x: usize,
+    y: usize,
+}
+
+/// `GET /api/patch?layer=rock|front&x=&y=`: a coral patch (a fine cell) with its light and what
+/// its network senses and answers; 404 where no coral stands or outside the tank, 400 for a
+/// missing or malformed number or layer.
+async fn patch(State(app): State<AppState>, query: Result<Query<PatchQuery>, QueryRejection>) -> Response {
+    let Query(PatchQuery { layer, x, y }) = match query {
+        Ok(q) => q,
+        Err(e) => return error(StatusCode::BAD_REQUEST, &e.to_string()),
+    };
+    let layer = match layer_of(&layer) {
+        Ok(layer) => layer,
+        Err(response) => return response,
+    };
+    inspect_reply(&app, Question::Patch { layer, x, y }).await
+}
+
+/// A layer by its name in a query, or the 400 answer.
+fn layer_of(name: &str) -> Result<Layer, Response> {
+    match name {
+        "rock" => Ok(Layer::Rock),
+        "front" => Ok(Layer::Front),
+        _ => Err(error(StatusCode::BAD_REQUEST, "layer must be rock or front")),
+    }
+}
+
+/// `GET /api/species`: every species of the tank, its name, plan and colour forms.
+async fn species_list(State(app): State<AppState>) -> Response {
+    inspect_reply(&app, Question::SpeciesList).await
+}
+
+/// `GET /api/species/{name}`: the species' sheet, needs and each need checked against the
+/// tank now; 404 for a species the tank does not have.
+async fn species(State(app): State<AppState>, Path(name): Path<String>) -> Response {
+    inspect_reply(&app, Question::Species { name }).await
+}
+
+/// `GET /api/species/{name}/fit?layer=rock|front&x=&y=`: whether a frag can stand at the fine
+/// cell and how its noon light and current compare with the species' needs; 404 for an unknown
+/// species or outside the tank, 400 for a missing or malformed number or layer.
+async fn fit(
+    State(app): State<AppState>,
+    Path(name): Path<String>,
+    query: Result<Query<PatchQuery>, QueryRejection>,
+) -> Response {
+    let Query(PatchQuery { layer, x, y }) = match query {
+        Ok(q) => q,
+        Err(e) => return error(StatusCode::BAD_REQUEST, &e.to_string()),
+    };
+    let layer = match layer_of(&layer) {
+        Ok(layer) => layer,
+        Err(response) => return response,
+    };
+    inspect_reply(&app, Question::Fit { name, layer, x, y }).await
+}
+
 #[derive(Deserialize)]
 struct LensQuery {
     x: usize,
@@ -890,34 +978,31 @@ async fn file(uri: Uri) -> Response {
 mod tests {
     use super::*;
     use crate::serve::frame::Mode;
+    use crate::serve::pictures::{Pictures, TAG_CORAL_STATE, TAG_FILMS, TAG_FLOW, TAG_KINDS, TAG_LIGHT, TAG_SHAPES};
     use serde_json::Value;
     use std::io::Read;
 
-    /// The first frame of a tank, which carries films and light, and the light it carries.
+    /// The first frame of a tank, which carries the kinds, films and light.
     fn first_frame() -> Frame {
         let w = crate::test_world::small(3, 0);
         let f = Frame::of(&w, None, Mode::Live, Vec::new());
-        assert!(f.films.is_some() && f.light.is_some());
+        assert!([TAG_KINDS, TAG_FILMS, TAG_LIGHT].iter().all(|t| f.pictures.sent(*t).is_some()));
         f
     }
 
     /// The frame after `previous`, with new films and light where given (each byte that
-    /// value), the held ones otherwise.
+    /// value), the held pictures otherwise.
     fn next_with(previous: &Frame, films: Option<u8>, light: Option<u8>) -> Arc<Frame> {
-        let new = |v: Option<u8>, held: &Arc<Vec<u8>>| match v {
-            Some(v) => (true, Arc::new(vec![v; held.len()])),
-            None => (false, held.clone()),
-        };
-        let (films_new, films_held) = new(films, &previous.films_held);
-        let (light_new, light_held) = new(light, &previous.light_held);
-        Arc::new(Frame {
-            step: previous.step + 1,
-            films: films_new.then(|| films_held.clone()),
-            light: light_new.then(|| light_held.clone()),
-            films_held,
-            light_held,
-            ..previous.clone()
-        })
+        let mut pictures = Pictures::none();
+        for tag in WIRE_ORDER {
+            pictures.keep(tag, &previous.pictures);
+        }
+        for (tag, v) in [(TAG_FILMS, films), (TAG_LIGHT, light)] {
+            if let Some(v) = v {
+                pictures.set(tag, Arc::new(vec![v; previous.pictures.held(tag).len()]));
+            }
+        }
+        Arc::new(Frame { step: previous.step + 1, pictures, ..previous.clone() })
     }
 
     /// The frame after `previous`, without films, and with `light` if it carries a new one.
@@ -954,11 +1039,11 @@ mod tests {
         let msgs = viewer.recv().await.unwrap();
         let t = text(&msgs[0]);
         assert_eq!(t["step"], 2);
-        assert_eq!((t["films"].as_bool(), t["light"].as_bool()), (Some(false), Some(true)));
+        assert_eq!(t["pictures"], serde_json::json!([TAG_LIGHT]));
         assert_eq!(msgs.len(), 2);
         let (tag, step, light) = picture(&msgs[1]);
-        assert_eq!((tag, step), (wire::TAG_LIGHT, 2));
-        assert_eq!(light, *f2.light_held);
+        assert_eq!((tag, step), (TAG_LIGHT, 2));
+        assert_eq!(light, **f2.pictures.held(TAG_LIGHT));
         // the light is not sent again while it stays what viewers hold
         let f3 = next(&f2, None);
         tx.send_replace(f3);
@@ -966,7 +1051,7 @@ mod tests {
         assert_eq!(msgs.len(), 1);
         let t = text(&msgs[0]);
         assert_eq!(t["step"], 3);
-        assert_eq!(t["light"], false);
+        assert_eq!(t["pictures"], serde_json::json!([]));
     }
 
     #[tokio::test]
@@ -983,19 +1068,59 @@ mod tests {
         let msgs = viewer.recv().await.unwrap();
         let t = text(&msgs[0]);
         assert_eq!(t["step"], 2);
-        assert_eq!((t["films"].as_bool(), t["light"].as_bool()), (Some(true), Some(false)));
+        assert_eq!(t["pictures"], serde_json::json!([TAG_FILMS]));
         assert_eq!(msgs.len(), 2);
         let (tag, step, films) = picture(&msgs[1]);
-        assert_eq!((tag, step), (wire::TAG_FILMS, 2));
-        assert_eq!(films, *f2.films_held);
-        // a joining viewer gets them too
+        assert_eq!((tag, step), (TAG_FILMS, 2));
+        assert_eq!(films, **f2.pictures.held(TAG_FILMS));
+        // a joining viewer gets them too, after the kinds
         let (msgs, _) = stream.join().unwrap();
-        assert_eq!(picture(&msgs[1]).2, *f2.films_held);
+        assert_eq!(picture(&msgs[2]).2, **f2.pictures.held(TAG_FILMS));
         // and they are not sent again while they stay what viewers hold
         tx.send_replace(next(&f2, None));
         let msgs = viewer.recv().await.unwrap();
         assert_eq!(msgs.len(), 1);
-        assert_eq!(text(&msgs[0])["films"], false);
+        assert_eq!(text(&msgs[0])["pictures"], serde_json::json!([]));
+    }
+
+    /// A frame that viewers receive carrying `same`; then one that carries `new` with bytes of
+    /// its own and `same` with the bytes viewers already hold (another allocation), as a frame
+    /// does that carries new shapes or new kinds; then the frame after it, carrying nothing,
+    /// which is all the fan-out sees of the two. Returns what the viewer is sent for it.
+    async fn skipped_carrying(new: u8, same: u8) -> Arc<Vec<Message>> {
+        let f0 = Arc::new(first_frame());
+        let (tx, rx) = watch::channel(f0.clone());
+        let stream = Stream::start(rx, StreamOptions::default());
+        let (_, mut viewer) = stream.join().unwrap();
+        let mut fa = (*next(&f0, None)).clone();
+        fa.pictures.set(same, Arc::new(vec![3; 20]));
+        let fa = Arc::new(fa);
+        tx.send_replace(fa.clone());
+        assert_eq!(text(&viewer.recv().await.unwrap()[0])["pictures"], serde_json::json!([same]));
+        let mut f1 = (*next(&fa, None)).clone();
+        f1.pictures.set(new, Arc::new(vec![7; 12]));
+        f1.pictures.set(same, Arc::new(vec![3; 20]));
+        let f1 = Arc::new(f1);
+        let f2 = next(&f1, None);
+        tx.send_replace(f1);
+        tx.send_replace(f2);
+        viewer.recv().await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn skipped_shapes_bring_the_coral_state_with_them() {
+        let msgs = skipped_carrying(TAG_SHAPES, TAG_CORAL_STATE).await;
+        assert_eq!(text(&msgs[0])["pictures"], serde_json::json!([TAG_SHAPES, TAG_CORAL_STATE]));
+        assert_eq!(msgs.len(), 3);
+        assert_eq!(picture(&msgs[1]).0, TAG_SHAPES);
+        assert_eq!(picture(&msgs[2]).0, TAG_CORAL_STATE);
+    }
+
+    #[tokio::test]
+    async fn skipped_kinds_bring_the_films_with_them() {
+        let msgs = skipped_carrying(TAG_KINDS, TAG_FILMS).await;
+        assert_eq!(text(&msgs[0])["pictures"], serde_json::json!([TAG_KINDS, TAG_FILMS]));
+        assert_eq!(msgs.len(), 3);
     }
 
     #[tokio::test]
@@ -1004,11 +1129,11 @@ mod tests {
         let stream = Stream::start(rx, StreamOptions::default());
         let v: Value = serde_json::from_str(stream.state_text().as_str()).unwrap();
         assert_eq!(v["t"], "frame");
-        assert_eq!((v["films"].as_bool(), v["light"].as_bool()), (Some(false), Some(false)));
+        assert_eq!(v["pictures"], serde_json::json!([]));
     }
 
     #[tokio::test]
-    async fn a_joining_viewer_gets_films_and_light_when_the_newest_frame_has_neither() {
+    async fn a_joining_viewer_gets_every_picture_when_the_newest_frame_has_none() {
         let f0 = Arc::new(first_frame());
         let (tx, rx) = watch::channel(f0.clone());
         let stream = Stream::start(rx, StreamOptions::default());
@@ -1024,16 +1149,20 @@ mod tests {
         watcher.recv().await.unwrap();
 
         let (msgs, _) = stream.join().unwrap();
-        assert_eq!(msgs.len(), 3);
+        // the first frame carried every picture, the corals' too (an empty state: no corals)
+        assert_eq!(msgs.len(), 1 + WIRE_ORDER.len());
         let t = text(&msgs[0]);
         assert_eq!(t["step"], 3);
-        assert_eq!((t["films"].as_bool(), t["light"].as_bool()), (Some(true), Some(true)));
-        let (tag, step, films) = picture(&msgs[1]);
-        assert_eq!((tag, step), (wire::TAG_FILMS, 0));
-        assert_eq!(films, **f0.films.as_ref().unwrap());
-        let (tag, _, light) = picture(&msgs[2]);
-        assert_eq!(tag, wire::TAG_LIGHT);
-        assert_eq!(light, *f2.light_held);
+        assert_eq!(t["pictures"], serde_json::json!(WIRE_ORDER));
+        let (tag, step, kinds) = picture(&msgs[1]);
+        assert_eq!((tag, step), (TAG_KINDS, 0));
+        assert_eq!(kinds, **f0.pictures.sent(TAG_KINDS).unwrap());
+        let (tag, step, films) = picture(&msgs[2]);
+        assert_eq!((tag, step), (TAG_FILMS, 0));
+        assert_eq!(films, **f0.pictures.sent(TAG_FILMS).unwrap());
+        let (tag, _, light) = picture(&msgs[3]);
+        assert_eq!(tag, TAG_LIGHT);
+        assert_eq!(light, **f2.pictures.held(TAG_LIGHT));
     }
 
     #[tokio::test]
@@ -1047,10 +1176,11 @@ mod tests {
         let (msgs, _) = stream.join().unwrap();
         let t = text(&msgs[0]);
         assert_eq!(t["step"], 2);
-        assert_eq!(t["light"], true);
-        let (tag, _, light) = picture(msgs.last().unwrap());
-        assert_eq!(tag, wire::TAG_LIGHT);
-        assert_eq!(light, *f2.light_held);
+        // the coral state of a tank without corals is empty, as viewers hold it from the start
+        assert_eq!(t["pictures"], serde_json::json!([TAG_KINDS, TAG_FILMS, TAG_LIGHT, TAG_SHAPES, TAG_FLOW]));
+        let (tag, _, light) = picture(&msgs[3]);
+        assert_eq!(tag, TAG_LIGHT);
+        assert_eq!(light, **f2.pictures.held(TAG_LIGHT));
     }
 
     #[tokio::test]
@@ -1203,5 +1333,30 @@ mod tests {
         drop(a);
         assert_eq!(stream.viewers(), 1);
         assert!(stream.take_seat(2).is_some());
+    }
+
+    /// Every sprite and shop picture the client embeds is byte for byte the delivered one
+    /// in `assets/`.
+    #[test]
+    fn the_embedded_sprites_are_the_delivered_ones() {
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let mut checked = 0;
+        for (folder, from) in [("sprites", "sprites"), ("shop", "shop")] {
+            let dir = CLIENT.get_dir(folder).unwrap_or_else(|| panic!("no embedded {folder}"));
+            for f in dir.files() {
+                let name = f.path().file_name().unwrap();
+                let delivered = std::fs::read(assets.join(from).join(name)).unwrap_or_else(|e| panic!("{name:?}: {e}"));
+                assert_eq!(f.contents(), delivered.as_slice(), "{name:?} differs from assets/");
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 37 + 5);
+    }
+
+    #[tokio::test]
+    async fn a_sprite_is_served_as_a_png() {
+        let r = file("/sprites/pocillopora_pink_tissue_base.png".parse().unwrap()).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(r.headers()[header::CONTENT_TYPE], "image/png");
     }
 }

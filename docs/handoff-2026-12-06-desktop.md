@@ -1,13 +1,13 @@
 # Handoff to the desktop, 2026-12-06 (evening)
 
-For the session that continues stage 2 on the owner's desktop. It replaces the "suggested order" of
-`docs/handoff-2026-12-06.md`; that document's rules and the owner's goal still hold. Plan C1 (corals in
-the view) is built by another session and is not part of this.
+For the session that continues stage 2's simulation track on the owner's desktop. The place to start
+is `docs/handoff-2026-12-06.md` (state of the whole, the owner's goal, the order of work); this file
+holds the simulation track's detail. Plan C1 (corals in the view) is built and described there.
 
 ## State
 
-- Branch `claude/cool-ritchie-xwznbk`, everything pushed. Both normal suites pass: 756 tests, 1 min 43 s
-  on the cloud machine (`cargo test -p reef-core --release`, `cargo test -p reef --release`).
+- This work (branch `claude/cool-ritchie-xwznbk`) is merged into `master` and into the C1 branch.
+  Both normal suites passed there: 756 tests, 1 min 43 s on the cloud machine (`cargo test -p reef-core --release`, `cargo test -p reef --release`).
 - **World files are format 7.** `worlds/reference-seed7-stage2b.reef` is still format 6 and is carried
   over by the first command below; nothing in `worlds/` was replaced.
 - **The corals' body changed today** (`docs/params-changelog.md`, "coral physiology against the

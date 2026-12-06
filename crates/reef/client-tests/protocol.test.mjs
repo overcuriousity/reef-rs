@@ -2,19 +2,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { Tank, PerTank, ProtocolMismatch, parsePictureHeader, FILMS, LIGHT } from "../client/js/protocol.js";
+import { Tank, PerTank, ProtocolMismatch, parsePictureHeader, KINDS, FILMS, LIGHT } from "../client/js/protocol.js";
 import { Pan } from "../client/js/fit.js";
 
-// A tank of 2 × 2 cells: water, rock / water, sand.
+// A tank of 2 × 2 cells: water, rock / water, sand (its kinds come as a picture).
 function hello(over = {}) {
   return JSON.stringify({
     t: "hello",
-    protocol: 3,
+    protocol: 4,
     cell_mm: 6,
     cfg: { length_cells: 2, depth_m: 0.3, seed: 7 },
     width: 2,
     height: 2,
-    kinds: [0, 1, 0, 2],
+    species: [],
+    flow_full_m_s: 1,
     band_centres_nm: Array.from({ length: 16 }, (_, b) => 390 + 20 * b),
     band_full_umol: new Array(16).fill(10),
     scatter: 0.1,
@@ -22,8 +23,10 @@ function hello(over = {}) {
     ...over,
   });
 }
-const frame = (step) => JSON.stringify({ t: "frame", step, films: true, light: true });
-const films = () => new Uint8Array(2 * 16).fill(255);
+const frame = (step) => JSON.stringify({ t: "frame", step, pictures: [KINDS, FILMS, LIGHT] });
+// the rock layer's kinds, then the front layer's (water over a bed)
+const kinds = (rock = [0, 1, 0, 2]) => Uint8Array.from([...rock, 0, 0, 2, 2]);
+const films = (slots = 2) => new Uint8Array(slots * 16).fill(255);
 const light = () => new Uint8Array(4 * 16).fill(100);
 
 test("hello_then_frame_then_pictures_make_it_ready", () => {
@@ -33,6 +36,8 @@ test("hello_then_frame_then_pictures_make_it_ready", () => {
   assert.equal(tank.ready, false);
   assert.equal(tank.onText(frame(5)), "frame");
   assert.equal(tank.frame.step, 5);
+  assert.equal(tank.onPicture(KINDS, 5n, kinds()), true);
+  assert.equal(tank.ready, false);
   assert.equal(tank.onPicture(FILMS, 5n, films()), true);
   assert.equal(tank.ready, false);
   assert.equal(tank.onPicture(LIGHT, 5n, light()), true);
@@ -43,9 +48,17 @@ test("hello_then_frame_then_pictures_make_it_ready", () => {
 
 test("another_protocol_is_refused", () => {
   const tank = new Tank();
-  assert.throws(() => tank.onText(hello({ protocol: 4 })), (e) => e instanceof ProtocolMismatch && e.got === 4);
+  assert.throws(() => tank.onText(hello({ protocol: 5 })), (e) => e instanceof ProtocolMismatch && e.got === 5);
   // protocol 2 had cells of 3 mm and no `cell_mm`
   assert.throws(() => tank.onText(hello({ protocol: 2 })), (e) => e instanceof ProtocolMismatch && e.got === 2);
+  assert.equal(tank.hello, null);
+});
+
+test("a_protocol_3_hello_is_refused", () => {
+  // protocol 3 carried the kinds in hello and said `films` and `light` in each frame
+  const tank = new Tank();
+  const old = hello({ protocol: 3, kinds: [0, 1, 0, 2] });
+  assert.throws(() => tank.onText(old), (e) => e instanceof ProtocolMismatch && e.got === 3);
   assert.equal(tank.hello, null);
 });
 
@@ -53,8 +66,15 @@ test("a_picture_of_the_wrong_size_is_ignored", () => {
   const tank = new Tank();
   // before hello nothing fits
   assert.equal(tank.onPicture(LIGHT, 0n, light()), false);
+  assert.equal(tank.onPicture(KINDS, 0n, kinds()), false);
   tank.onText(hello());
   tank.onText(frame(0));
+  // the kinds of one layer only
+  assert.equal(tank.onPicture(KINDS, 0n, Uint8Array.from([0, 1, 0, 2])), false);
+  assert.equal(tank.kinds, null);
+  // films before any kinds fit nothing
+  assert.equal(tank.onPicture(FILMS, 0n, films()), false);
+  tank.onPicture(KINDS, 0n, kinds());
   assert.equal(tank.onPicture(FILMS, 0n, new Uint8Array(3 * 16)), false);
   assert.equal(tank.onPicture(LIGHT, 0n, new Uint8Array(4 * 16 - 1)), false);
   assert.equal(tank.onPicture(9, 0n, light()), false);
@@ -90,21 +110,66 @@ test("the_header_is_read_little_endian", () => {
 test("slots_count_the_cells_that_are_not_water", () => {
   const tank = new Tank();
   tank.onText(hello());
+  tank.onPicture(KINDS, 0n, kinds());
   assert.deepEqual([...tank.slotOfCell], [-1, 0, -1, 1]);
+  assert.deepEqual([...tank.kinds], [0, 1, 0, 2]);
+  assert.deepEqual([...tank.frontKinds], [0, 0, 2, 2]);
+});
+
+test("kinds_renumber_the_films_slots", () => {
+  const tank = new Tank();
+  tank.onText(hello());
+  tank.onText(frame(1));
+  tank.onPicture(KINDS, 1n, kinds());
+  tank.onPicture(FILMS, 1n, films());
+  tank.onPicture(LIGHT, 1n, light());
+  assert.equal(tank.ready, true);
+  // the same kinds again (as after a reconnect): the same array, the films stay
+  const held = tank.kinds;
+  tank.onPicture(KINDS, 2n, kinds());
+  assert.equal(tank.kinds, held);
+  assert.equal(tank.ready, true);
+  // the water cell at (0, 0) became rock: three slots, numbered anew; the old films no
+  // longer fit and are dropped until films of three slots come
+  assert.equal(tank.onPicture(KINDS, 3n, kinds([1, 1, 0, 2])), true);
+  assert.deepEqual([...tank.slotOfCell], [0, 1, -1, 2]);
+  assert.equal(tank.slots, 3);
+  assert.equal(tank.films, null);
+  assert.equal(tank.ready, false);
+  assert.equal(tank.onPicture(FILMS, 3n, films(3)), true);
+  assert.equal(tank.ready, true);
+});
+
+test("films_that_do_not_fit_the_kinds_are_ignored", () => {
+  const tank = new Tank();
+  tank.onText(hello());
+  tank.onPicture(KINDS, 1n, kinds([1, 1, 0, 2]));
+  // films of two slots for kinds of three
+  assert.equal(tank.onPicture(FILMS, 1n, films(2)), false);
+  assert.equal(tank.films, null);
+  const f = films(3);
+  assert.equal(tank.onPicture(FILMS, 1n, f), true);
+  assert.equal(tank.films, f);
+  // fewer slots again: the three-slot films go, and do not come back
+  tank.onPicture(KINDS, 2n, kinds());
+  assert.equal(tank.onPicture(FILMS, 2n, films(3)), false);
+  assert.equal(tank.films, null);
 });
 
 test("a_reconnect_to_the_same_tank_keeps_the_pictures", () => {
   const tank = new Tank();
   tank.onText(hello());
   tank.onText(frame(1));
+  tank.onPicture(KINDS, 1n, kinds());
   tank.onPicture(FILMS, 1n, films());
   tank.onPicture(LIGHT, 1n, light());
   tank.onText(hello());
   assert.equal(tank.ready, true);
-  // another layout drops them
-  tank.onText(hello({ kinds: [0, 0, 1, 2] }));
+  // another size drops them
+  tank.onText(hello({ width: 4, height: 1 }));
   assert.equal(tank.ready, false);
   assert.equal(tank.light, null);
+  assert.equal(tank.kinds, null);
 });
 
 test("another_lamp_or_light_parameters_drop_the_pictures", () => {
@@ -118,6 +183,7 @@ test("another_lamp_or_light_parameters_drop_the_pictures", () => {
     const tank = new Tank();
     tank.onText(hello());
     tank.onText(frame(1));
+    tank.onPicture(KINDS, 1n, kinds());
     tank.onPicture(FILMS, 1n, films());
     tank.onPicture(LIGHT, 1n, light());
     tank.onText(hello(change));
@@ -130,7 +196,7 @@ test("a_malformed_hello_changes_nothing", () => {
   tank.onText(hello());
   const before = tank.hello;
   const bad = JSON.parse(hello());
-  delete bad.kinds;
+  delete bad.width;
   assert.throws(() => tank.onText(JSON.stringify(bad)), TypeError);
   assert.equal(tank.hello, before);
 });
@@ -158,7 +224,7 @@ test("what_is_shown_of_a_tank_is_kept_over_a_reconnect_and_dropped_for_another_t
   assert.deepEqual(again.lamp, ["violet", "white"]);
   // another tank, each way a tank can differ: everything anew
   const others = [
-    { kinds: [0, 0, 1, 2] },
+    { width: 4, height: 1 },
     { band_full_umol: new Array(16).fill(11) },
     { band_centres_nm: Array.from({ length: 16 }, (_, b) => 395 + 20 * b) },
     { scatter: 0.2 },
@@ -187,6 +253,7 @@ test("another_seed_or_lamp_drops_the_pictures_too", () => {
     const tank = new Tank();
     tank.onText(hello());
     tank.onText(frame(1));
+    tank.onPicture(KINDS, 1n, kinds());
     tank.onPicture(FILMS, 1n, films());
     tank.onPicture(LIGHT, 1n, light());
     tank.onText(hello(change));
@@ -197,6 +264,7 @@ test("another_seed_or_lamp_drops_the_pictures_too", () => {
   const tank = new Tank();
   tank.onText(hello({ lamp_channels: ["blue", "white"] }));
   tank.onText(frame(1));
+  tank.onPicture(KINDS, 1n, kinds());
   tank.onPicture(FILMS, 1n, films());
   tank.onPicture(LIGHT, 1n, light());
   tank.onText(hello({ lamp_channels: ["blue", "white"] }));

@@ -43,7 +43,9 @@ pub fn next_generation(nets: &[Net], fitness: &[f64], keep: usize, seed: u64, ge
 /// passes on, so a run can be taken up again from them.
 pub fn from_kept(kept: &[Net], n: usize, seed: u64, generation: u64, p: &Params) -> Vec<Net> {
     let keep = kept.len();
-    (0..n).map(|i| if i < keep { kept[i].clone() } else { mutant(&kept[(i - keep) % keep], seed, generation, i, p) }).collect()
+    (0..n)
+        .map(|i| if i < keep { kept[i].clone() } else { mutant(&kept[(i - keep) % keep], seed, generation, i, p) })
+        .collect()
 }
 
 #[cfg(test)]
