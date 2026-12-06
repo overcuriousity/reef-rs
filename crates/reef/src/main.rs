@@ -64,6 +64,11 @@ enum Cmd {
         /// its own gets one meal a day at noon for the run, sized to the corals' tissue
         #[arg(long)]
         no_feed: bool,
+        /// For this run only, feed this share of the living corals' tissue carbon a day
+        /// instead of the tank's own (`equipment.feed_share_per_day`); the result keeps the
+        /// tank's own
+        #[arg(long, conflicts_with = "no_feed")]
+        feed_share: Option<f64>,
         #[arg(long)]
         out: PathBuf,
     },
@@ -150,6 +155,10 @@ enum Cmd {
         /// Directory for stock.bin and hatch-log.jsonl
         #[arg(long)]
         out: PathBuf,
+        /// Take up a run that stopped, from what it left in `--out`; every other setting as
+        /// it was (more generations are allowed). The result is that of a run never stopped
+        #[arg(long)]
+        resume: bool,
     },
     /// Show what a world file holds
     Info { file: PathBuf },
@@ -269,10 +278,10 @@ fn run(cli: Cli) -> Result<(), String> {
             println!("created {} ({:.1} L)", out.display(), world.cfg.gross_litres());
             Ok(())
         }
-        Cmd::Run { file, days, threads, log, no_feed, out } => {
-            run_forward(&file, days, threads, log.as_deref(), !no_feed, &out)
+        Cmd::Run { file, days, threads, log, no_feed, feed_share, out } => {
+            run_forward(&file, days, threads, log.as_deref(), !no_feed, feed_share, &out)
         }
-        Cmd::Hatch { species, generations, population, days, seed, threads, water, water_log, steps, out } => {
+        Cmd::Hatch { species, generations, population, days, seed, threads, water, water_log, steps, out, resume } => {
             let threads = match threads {
                 Some(n) => n,
                 None => std::thread::available_parallelism().map_or(1, |n| n.get()),
@@ -298,6 +307,11 @@ fn run(cli: Cli) -> Result<(), String> {
             };
             let mut settings = reef::hatch::Settings::new(species, generations, population, days, seed, threads, held);
             settings.steps = steps;
+            if resume {
+                let (done, best) = reef::hatch::stopped_at(&settings, &out)?;
+                println!("taken up after generation {done}");
+                settings.resume = Some((done, best));
+            }
             let started = Instant::now();
             let stock = reef::hatch::hatch(&settings, &water_from, &out, &mut |g| {
                 println!(
@@ -387,8 +401,12 @@ fn run_forward(
     threads: Option<usize>,
     log_dir: Option<&Path>,
     feed: bool,
+    feed_share: Option<f64>,
     out: &Path,
 ) -> Result<(), String> {
+    if feed_share.is_some_and(|s| !(s.is_finite() && s >= 0.0)) {
+        return Err("--feed-share must be a share of 0 or more".into());
+    }
     if !(days.is_finite() && (0.0..=MAX_RUN_DAYS).contains(&days)) {
         return Err(format!("--days must be between 0 and {MAX_RUN_DAYS}"));
     }
@@ -412,9 +430,24 @@ fn run_forward(
     // The run feeds a tank that holds living coral (`maintenance::evaluation_meal`); the
     // feeder comes back as the tank had it before the result is saved.
     let own_feeder = world.equip.feeder.clone();
-    if feed {
-        println!("{}", maintenance::evaluation_line(&world));
+    let own_share = world.params.equipment.feed_share_per_day;
+    if let Some(share) = feed_share {
+        world.params.equipment.feed_share_per_day = share;
+    }
+    let feeding = if feed {
+        let line = maintenance::evaluation_line(&world);
         maintenance::evaluation_meal(&mut world, &own_feeder);
+        line
+    } else {
+        // not fed means not fed: the tank's own meal times rest for the run too
+        world.equip.feeder.times_s.clear();
+        "feeding: none (--no-feed)".to_string()
+    };
+    println!("{feeding}");
+    if let (Some(writer), Some(dir)) = (log.as_mut(), log_dir) {
+        writer
+            .note(world.step, &feeding)
+            .map_err(|e| format!("cannot write the log in {}: {e}", dir.display()))?;
     }
     let mut day_started = Instant::now();
     let mut steps_today = 0u64;
@@ -441,6 +474,7 @@ fn run_forward(
     })?;
     check(&world)?;
     world.equip.feeder = own_feeder;
+    world.params.equipment.feed_share_per_day = own_share;
     save(&world, out).map_err(|e| format!("{}: {e}", out.display()))?;
     println!("saved {} at step {}", out.display(), world.step);
     Ok(())

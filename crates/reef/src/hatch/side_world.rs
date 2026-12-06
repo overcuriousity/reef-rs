@@ -35,6 +35,9 @@ pub struct Settings {
     pub stock: usize,
     pub disturb_per_day: u32,
     pub water: HeldWater,
+    /// A run taken up again: the generations already done and the best networks of the last
+    /// of them, best first (at least `keep`); the run goes on as if it had never stopped.
+    pub resume: Option<(u32, Vec<Net>)>,
 }
 
 impl Settings {
@@ -61,6 +64,7 @@ impl Settings {
             stock: population.min(16),
             disturb_per_day: 3,
             water,
+            resume: None,
         }
     }
 
@@ -230,6 +234,7 @@ pub(crate) mod tests {
             stock: 2,
             disturb_per_day: 3,
             water: w.held_water(),
+            resume: None,
         };
         (w.clone(), s)
     }

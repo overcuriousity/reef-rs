@@ -187,6 +187,8 @@ pub fn grow(
                 colony.cells[nearest].sym_c += sym;
             }
         }
+        // new surface that got none of it takes symbionts from the tissue beside it
+        colony.seed_symbionts(first_new, |c| touches_water(&fine, c.x as usize, c.y as usize));
         let t = &mut colony.tips[i];
         (t.x, t.y, t.angle) = (next.0, next.1, angle);
         t.since_fork += 1.0;
@@ -240,9 +242,11 @@ mod tests {
         // in saturating light at omega 2 the rate is calc_k
         let bright = 1e12;
         assert!((calcify_rate(2.0, bright, &st) / st.calc_k - 1.0).abs() < 1e-9);
-        // first order: twice as far above saturation, twice the rate
-        assert_eq!(st.calc_n, 1.0);
-        assert!((calcify_rate(3.0, 200.0, &st) / calcify_rate(2.0, 200.0, &st) - 2.0).abs() < 1e-12);
+        // twice as far above saturation: 2^calc_n times the rate, far less than twice
+        assert_eq!(st.calc_n, 0.3);
+        assert!((calcify_rate(3.0, 200.0, &st) / calcify_rate(2.0, 200.0, &st) - 2f64.powf(0.3)).abs() < 1e-12);
+        let first = Stony { calc_n: 1.0, ..st.clone() };
+        assert!((calcify_rate(3.0, 200.0, &first) / calcify_rate(2.0, 200.0, &first) - 2.0).abs() < 1e-12);
         let steep = Stony { calc_n: 1.7, ..st.clone() };
         assert!((calcify_rate(3.0, 200.0, &steep) / calcify_rate(2.0, 200.0, &steep) - 2f64.powf(1.7)).abs() < 1e-12);
         // at the half-saturating light: the dark share and half the rest
@@ -261,10 +265,10 @@ mod tests {
 
     #[test]
     fn a_cell_of_skeleton_by_hand() {
-        // 3 mm x 3 mm x 3 cm, half filled, 2 g per cm3: 0.27 g = 2.7 mmol
+        // 3 mm x 3 mm x 3 cm, filled to 0.17, 2 g per cm3: 0.092 g = 0.92 mmol
         let mol = cell_mol(0.03, &stony());
-        assert!((mol - 9e-6 * 0.03 * 0.5 * 2.0e6 / 100.0869).abs() < 1e-18);
-        assert!((mol - 2.6977e-3).abs() < 1e-6);
+        assert!((mol - 9e-6 * 0.03 * 0.17 * 2.0e6 / 100.0869).abs() < 1e-18);
+        assert!((mol - 0.9172e-3).abs() < 1e-6);
     }
 
     /// A tank of 40 x 30 cells (240 x 180 mm) of water over a floor of rock 2 cells thick,
@@ -500,6 +504,8 @@ mod tests {
             for k in &c.cells {
                 if !touches_water(&fine, k.x as usize, k.y as usize) {
                     assert_eq!((k.host_c, k.sym_c), (0.0, 0.0), "({}, {})", k.x, k.y);
+                } else {
+                    assert!(k.sym_c > 0.0, "no surface is left without symbionts: ({}, {})", k.x, k.y);
                 }
             }
         }

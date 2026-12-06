@@ -527,6 +527,23 @@ impl World {
         replaced
     }
 
+    /// Gives every species the program knows by name the program's values and stock
+    /// (`coral::species::built_in`), where the tank's differ. Colonies keep what they hold
+    /// and their networks. Returns the names of the species replaced.
+    pub fn refresh_species(&mut self) -> Vec<String> {
+        let program = crate::coral::species::built_in();
+        let mut replaced = Vec::new();
+        for sp in &mut self.corals.species {
+            if let Some(ours) = program.iter().find(|o| o.name == sp.name)
+                && ours != sp
+            {
+                *sp = ours.clone();
+                replaced.push(sp.name.clone());
+            }
+        }
+        replaced
+    }
+
     /// Moves the wall clock by whole seconds without touching the state of the world.
     pub fn shift_clock(&mut self, seconds: i64) {
         self.clock.start_unix_s += seconds;
@@ -2769,8 +2786,8 @@ mod tests {
         let tissue = patches as f64 * area * (sp.body.host_c_m2 + sp.body.sym_c_m2);
         assert!((c.tissue_c() / tissue - 1.0).abs() < 1e-12);
         assert!((c.reserve_c / (sp.body.reserve_start * tissue) - 1.0).abs() < 1e-12);
-        // 13 cells of 3 mm x 3 mm x 3 cm, half filled with skeleton of 2 g per cm3
-        let skeleton = 13.0 * FINE_M * FINE_M * 0.03 * 0.5 * 2.0e6 / 100.0869;
+        // 13 cells of 3 mm x 3 mm x 3 cm, filled to 0.17 with skeleton of 2 g per cm3
+        let skeleton = 13.0 * FINE_M * FINE_M * 0.03 * 0.17 * 2.0e6 / 100.0869;
         assert!((c.skeleton_mol / skeleton - 1.0).abs() < 1e-12);
         assert_eq!((c.form, c.alive, c.tips.len(), c.stalks.len()), (1, true, 1, 0));
         // everything it is made of came through the ledger

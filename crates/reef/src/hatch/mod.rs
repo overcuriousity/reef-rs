@@ -16,13 +16,15 @@ use reef_core::net::Net;
 pub use side_world::{Settings, disturbances, evaluate, side_world};
 
 /// What one generation came to: the best and the median fitness (mol C of tissue and
-/// reserve), and how many frags were alive at the end.
+/// reserve), how many frags were alive at the end, and the stock a run ending with this
+/// generation gives (its best networks, best first).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Generation {
     pub generation: u32,
     pub best: f64,
     pub median: f64,
     pub alive: usize,
+    pub stock: Vec<Net>,
 }
 
 /// Why these settings cannot run, if they cannot. `species` are the names the side world
@@ -62,8 +64,21 @@ pub fn run_from(base: &World, s: &Settings, report: &mut dyn FnMut(&Generation))
         .build()
         .map_err(|e| format!("cannot start worker threads: {e}"))?;
     let steps = s.frag_steps();
-    let mut nets = select::first_generation(s.population, s.seed, &base.params);
-    for generation in 1..=s.generations {
+    let keep = s.keep.clamp(1, s.population.max(1));
+    let (done, mut nets) = match &s.resume {
+        None => (0, select::first_generation(s.population, s.seed, &base.params)),
+        Some((done, best)) => {
+            if best.len() < keep || *done == 0 || *done >= s.generations {
+                return Err(format!(
+                    "cannot take the run up after generation {done} of {} with {} networks ({keep} are kept)",
+                    s.generations,
+                    best.len()
+                ));
+            }
+            (*done, select::from_kept(&best[..keep], s.population, s.seed, *done as u64, &base.params))
+        }
+    };
+    for generation in done + 1..=s.generations {
         // every frag in its own copy of the side world; the order of the results is the
         // order of the networks, whatever thread ran which
         let fitness: Vec<f64> =
@@ -71,14 +86,16 @@ pub fn run_from(base: &World, s: &Settings, report: &mut dyn FnMut(&Generation))
         let order = select::ranking(&fitness);
         let ranked: Vec<f64> = order.iter().map(|i| if fitness[*i].is_finite() { fitness[*i] } else { 0.0 }).collect();
         let n = ranked.len();
+        let stock: Vec<Net> = order.iter().take(s.stock.max(1)).map(|i| nets[*i].clone()).collect();
         report(&Generation {
             generation,
             best: ranked[0],
             median: 0.5 * (ranked[(n - 1) / 2] + ranked[n / 2]),
             alive: ranked.iter().filter(|f| **f > 0.0).count(),
+            stock: stock.clone(),
         });
         if generation == s.generations {
-            return Ok(order.iter().take(s.stock.max(1)).map(|i| nets[*i].clone()).collect());
+            return Ok(stock);
         }
         nets = select::next_generation(&nets, &fitness, s.keep, s.seed, generation as u64, &base.params);
     }
@@ -89,6 +106,8 @@ pub fn run_from(base: &World, s: &Settings, report: &mut dyn FnMut(&Generation))
 /// it) and `out/hatch-log.jsonl` (a first line with every setting and the program's
 /// version, then one line per generation). `water_from` says in words where the held water
 /// comes from. The stock is read back before it counts as written. Returns the stock.
+/// After every generation `out/stock-so-far.bin` holds the stock a run ending there would
+/// give, so a run that is killed (the hatchery cannot resume) leaves what it had reached.
 pub fn hatch(
     s: &Settings,
     water_from: &str,
@@ -99,7 +118,12 @@ pub fn hatch(
     let at = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
     std::fs::create_dir_all(out).map_err(|e| at(out, e))?;
     let log_path = out.join("hatch-log.jsonl");
-    let mut log = std::fs::File::create(&log_path).map_err(|e| at(&log_path, e))?;
+    // a run taken up again goes on in its log, which then reads as if it had never stopped
+    let mut log = if s.resume.is_some() {
+        std::fs::OpenOptions::new().append(true).open(&log_path).map_err(|e| at(&log_path, e))?
+    } else {
+        std::fs::File::create(&log_path).map_err(|e| at(&log_path, e))?
+    };
     let settings = serde_json::json!({
         "species": s.species,
         "generations": s.generations,
@@ -117,13 +141,18 @@ pub fn hatch(
         "temp_c": s.water.temp_c,
         "version": env!("CARGO_PKG_VERSION"),
     });
-    writeln!(log, "{settings}").map_err(|e| at(&log_path, e))?;
+    if s.resume.is_none() {
+        writeln!(log, "{settings}").map_err(|e| at(&log_path, e))?;
+    }
     let mut failed = None;
     let nets = run(s, &mut |g| {
         let line = serde_json::json!({
             "generation": g.generation, "best": g.best, "median": g.median, "alive": g.alive,
         });
         if let Err(e) = writeln!(log, "{line}").and_then(|_| log.flush()) {
+            failed.get_or_insert(e);
+        }
+        if let Err(e) = write_whole(&out.join("stock-so-far.bin"), &write_stock(&g.stock)) {
             failed.get_or_insert(e);
         }
         report(g);
@@ -143,6 +172,51 @@ pub fn hatch(
         return Err(format!("{}: the file does not read back as the stock written", stock_path.display()));
     }
     Ok(nets)
+}
+
+/// Where a run that wrote to `out` stopped: the generations its log holds and the stock it
+/// had reached (`stock-so-far.bin`), to go on from (`Settings::resume`). The log's settings
+/// must be those of `s`, apart from the number of generations and the threads.
+pub fn stopped_at(s: &Settings, out: &Path) -> Result<(u32, Vec<Net>), String> {
+    let log_path = out.join("hatch-log.jsonl");
+    let text = std::fs::read_to_string(&log_path).map_err(|e| format!("{}: {e}", log_path.display()))?;
+    let rows: Vec<serde_json::Value> = text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    let first = rows.first().ok_or_else(|| format!("{}: no settings line", log_path.display()))?;
+    let ours = serde_json::json!({
+        "species": s.species, "population": s.population, "steps": s.frag_steps(), "seed": s.seed,
+        "keep": s.keep, "stock": s.stock, "disturb_per_day": s.disturb_per_day,
+        "conc": s.water.conc.to_vec(), "drift_c": s.water.drift_c, "temp_c": s.water.temp_c,
+    });
+    for (key, value) in ours.as_object().expect("an object") {
+        if !same_setting(&first[key], value) {
+            return Err(format!("{}: the run there had another {key}", log_path.display()));
+        }
+    }
+    let done = rows.iter().filter_map(|r| r["generation"].as_u64()).max().unwrap_or(0) as u32;
+    let stock_path = out.join("stock-so-far.bin");
+    let bytes = std::fs::read(&stock_path).map_err(|e| format!("{}: {e}", stock_path.display()))?;
+    Ok((done, read_stock(&s.species, &bytes)?))
+}
+
+/// Whether a setting read back from a log is the one given: numbers to 12 figures (a number
+/// read back from text may differ in its last digit).
+fn same_setting(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    match (a, b) {
+        (serde_json::Value::Array(x), serde_json::Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(p, q)| same_setting(p, q))
+        }
+        _ => match (a.as_f64(), b.as_f64()) {
+            (Some(x), Some(y)) => (x - y).abs() <= 1e-12 * x.abs().max(y.abs()),
+            _ => a == b,
+        },
+    }
+}
+
+/// Writes a file through a temporary one beside it, so a kill leaves the old or the new.
+fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path)
 }
 
 #[cfg(test)]
@@ -170,6 +244,34 @@ mod tests {
     }
 
     #[test]
+    fn a_run_taken_up_again_ends_as_one_that_never_stopped() {
+        let dir = std::env::temp_dir().join(format!("reef-hatch-resume-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (_, mut s) = base();
+        s.threads = 2;
+        s.generations = 3;
+        let whole = hatch(&s, "w", &dir.join("whole"), &mut |_| {}).unwrap();
+        // the same run stopped after its first generation
+        let part = dir.join("part");
+        s.generations = 1;
+        hatch(&s, "w", &part, &mut |_| {}).unwrap();
+        std::fs::remove_file(part.join("stock.bin")).unwrap();
+        s.generations = 3;
+        s.resume = Some(stopped_at(&s, &part).unwrap());
+        assert_eq!(s.resume.as_ref().unwrap().0, 1);
+        let mut seen = Vec::new();
+        let again = hatch(&s, "w", &part, &mut |g| seen.push(g.generation)).unwrap();
+        assert_eq!(again, whole);
+        assert_eq!(seen, [2, 3]);
+        let log = |d: &Path| std::fs::read_to_string(d.join("hatch-log.jsonl")).unwrap();
+        assert_eq!(log(&part).lines().skip(1).collect::<Vec<_>>(), log(&dir.join("whole")).lines().skip(1).collect::<Vec<_>>());
+        // another seed is another run
+        s.seed += 1;
+        assert!(stopped_at(&s, &part).unwrap_err().contains("another seed"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn the_best_never_gets_worse() {
         let (_, log) = run_on(2);
         assert!(log[1].best >= log[0].best, "{log:?}");
@@ -190,6 +292,7 @@ mod tests {
         let bytes = std::fs::read(dir.join("stock.bin")).unwrap();
         assert_eq!(bytes, write_stock(&nets));
         assert_eq!(read_stock("x", &bytes).unwrap(), nets);
+        assert_eq!(std::fs::read(dir.join("stock-so-far.bin")).unwrap(), bytes, "the last generation's");
         let log = std::fs::read_to_string(dir.join("hatch-log.jsonl")).unwrap();
         let rows: Vec<serde_json::Value> = log.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         assert_eq!(rows.len(), 3, "the settings, then one line per generation");

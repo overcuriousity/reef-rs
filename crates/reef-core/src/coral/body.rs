@@ -426,7 +426,9 @@ pub fn budget(
         // nitrogen and phosphorus (rule 5).
         let rate =
             if stress > b.bleach_at { b.bleach_rate } else { 0.0 } + b.expel_max * level(expr, COUT_EXPEL) + b.sym_loss;
-        let shed = (cell.sym_c * rate * dt_day).min(cell.sym_c);
+        // A remnant stays whatever happens (`sym_remnant`): from it a bleached patch recovers.
+        let remnant = b.sym_remnant * b.sym_c_m2 * env.area_m2;
+        let shed = (cell.sym_c * rate * dt_day).min((cell.sym_c - remnant).max(0.0));
         t.shed += shed;
         cells.push(CellOut { d_host: 0.0, d_sym: -shed, stress: stress as f32, pulse: patch.pulse });
     }
@@ -556,6 +558,14 @@ pub fn budget(
             t.burn += t.calcify * per_mol;
             reserve -= t.calcify * per_mol;
         }
+    }
+
+    // 14. The reserve has an upper limit (`reserve_max`): what is beyond it leaves as
+    // dissolved organic carbon, as mucus does.
+    let most = b.reserve_max * (pre.host_c + pre.sym_c);
+    if died.is_none() && reserve > most {
+        t.mucus += reserve - most;
+        reserve = most;
     }
 
     if died.is_some() {
@@ -889,9 +899,41 @@ mod tests {
     fn the_daily_loss_never_takes_more_than_there_is() {
         let (colony, mut sp) = one_patch();
         sp.body.sym_loss = 1.0e6;
+        sp.body.sym_remnant = 0.0;
         let out = run(&colony, &sp, &bare_water(), no_expulsion());
         assert_eq!(out.cells[0].d_sym, -colony.cells[0].sym_c);
         assert_balanced(&out);
+    }
+
+    #[test]
+    fn a_remnant_of_symbionts_stays_whatever_is_lost() {
+        let (mut colony, mut sp) = one_patch();
+        sp.body.sym_loss = 1.0e6;
+        let remnant = sp.body.sym_remnant * sp.body.sym_c_m2 * AREA;
+        assert!(remnant > 0.0 && remnant < colony.cells[0].sym_c);
+        let out = run(&colony, &sp, &bare_water(), no_expulsion());
+        assert!(((colony.cells[0].sym_c + out.cells[0].d_sym) / remnant - 1.0).abs() < 1e-12);
+        assert_balanced(&out);
+        // a patch at or under the remnant loses nothing
+        colony.cells[0].sym_c = 0.5 * remnant;
+        let out = run(&colony, &sp, &bare_water(), no_expulsion());
+        assert_eq!(out.cells[0].d_sym, 0.0);
+    }
+
+    #[test]
+    fn a_reserve_over_its_limit_leaves_as_dissolved_carbon() {
+        let (mut colony, sp) = one_patch();
+        let tissue = colony.cells[0].host_c + colony.cells[0].sym_c;
+        colony.reserve_c = 3.0 * sp.body.reserve_max * tissue;
+        let out = run(&colony, &sp, &bare_water(), no_expulsion());
+        let after = colony.reserve_c + out.d_reserve;
+        assert!((after / (sp.body.reserve_max * tissue) - 1.0).abs() < 1e-9, "{after}");
+        assert!(out.d_pool[Field::DomLC as usize] > 1.9 * sp.body.reserve_max * tissue);
+        assert_balanced(&out);
+        // under the limit nothing leaves that way
+        colony.reserve_c = 0.5 * sp.body.reserve_max * tissue;
+        let calm = run(&colony, &sp, &bare_water(), no_expulsion());
+        assert!(calm.d_pool[Field::DomLC as usize] < 1e-3 * tissue);
     }
 
     #[test]
@@ -1002,8 +1044,8 @@ mod tests {
         let reef = PatchEnv { omega: 3.5, ..env(0.0, 0.1) };
         let without = run(&colony, &sp, &env(0.0, 0.1), NAIVE);
         let with = run(&colony, &sp, &reef, NAIVE);
-        // in the dark: the dark share of calc_k x (omega - 1) per m2 per day
-        let g = st.calc_k * 2.5 * st.calc_dark * AREA * DT / 86400.0;
+        // in the dark: the dark share of calc_k x (omega - 1)^calc_n per m2 per day
+        let g = st.calc_k * 2.5f64.powf(st.calc_n) * st.calc_dark * AREA * DT / 86400.0;
         assert!(g > 0.0);
         assert!((with.d_skeleton / g - 1.0).abs() < 1e-12, "{} vs {g}", with.d_skeleton);
         assert_eq!(without.d_skeleton, 0.0);

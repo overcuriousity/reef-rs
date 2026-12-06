@@ -34,15 +34,16 @@ pub fn ranking(fitness: &[f64]) -> Vec<usize> {
 pub fn next_generation(nets: &[Net], fitness: &[f64], keep: usize, seed: u64, generation: u64, p: &Params) -> Vec<Net> {
     let order = ranking(&fitness[..nets.len().min(fitness.len())]);
     let keep = keep.clamp(1, order.len().max(1)).min(order.len());
-    (0..order.len())
-        .map(|i| {
-            if i < keep {
-                nets[order[i]].clone()
-            } else {
-                mutant(&nets[order[(i - keep) % keep]], seed, generation, i, p)
-            }
-        })
-        .collect()
+    let kept: Vec<Net> = order[..keep].iter().map(|i| nets[*i].clone()).collect();
+    from_kept(&kept, order.len(), seed, generation, p)
+}
+
+/// A generation of `n` from the networks `kept` of the generation before it (`generation`),
+/// best first: those unchanged, then mutants of them, taken in turn. It is all a generation
+/// passes on, so a run can be taken up again from them.
+pub fn from_kept(kept: &[Net], n: usize, seed: u64, generation: u64, p: &Params) -> Vec<Net> {
+    let keep = kept.len();
+    (0..n).map(|i| if i < keep { kept[i].clone() } else { mutant(&kept[(i - keep) % keep], seed, generation, i, p) }).collect()
 }
 
 #[cfg(test)]
