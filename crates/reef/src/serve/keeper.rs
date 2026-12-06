@@ -90,6 +90,9 @@ pub fn apply(dir: &Path, op: Op, now_unix_s: i64) -> OpReply {
         Op::Import { world, from_format } => {
             let old = lifecycle::archive_live(dir, Why::Import, now_unix_s).map_err(failed)?;
             lifecycle::install(dir, &world, None, false).map_err(failed)?;
+            if let Some(from) = from_format {
+                lifecycle::note_carried_over(dir, &world, from);
+            }
             Ok(json!({ "archived": archived(old), "carried_over_from": from_format }))
         }
         Op::RestoreArchive { id } => {
@@ -480,6 +483,33 @@ mod tests {
         assert!(!read_server_json(&dir).adopted, "an imported tank is still set for live running at the start");
         assert_eq!(list_archive(&dir)[0].why, Why::Import);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// An import of an older format is in the current format on disk before the tank runs a
+    /// step, and its log says that it was carried over.
+    #[test]
+    fn an_import_of_an_older_format_is_saved_in_the_current_one_and_noted() {
+        let dir = temp("import-v7");
+        install(&dir, &small(3, 0), None, false).unwrap();
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tiny-v7.reef");
+        let (world, from_format) = crate::serve::lifecycle::read_import(&std::fs::read(fixture).unwrap()).unwrap();
+        assert_eq!(from_format, Some(7));
+        let step = world.step;
+        apply(&dir, Op::Import { world: Box::new(world), from_format }, 1000).unwrap();
+        let (live, format) = reef_core::save::load_any(&dir.join("world.reef")).unwrap();
+        assert_eq!((format, live.step), (reef_core::save::VERSION, step));
+        let log = log_text(&dir);
+        assert!(log.contains("file format 7 upgraded to 8"), "{log}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Everything in the log files of `dir`.
+    fn log_text(dir: &std::path::Path) -> String {
+        let mut text = String::new();
+        for entry in std::fs::read_dir(dir.join("log")).into_iter().flatten().flatten() {
+            text.push_str(&std::fs::read_to_string(entry.path()).unwrap_or_default());
+        }
+        text
     }
 
     #[test]

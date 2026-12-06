@@ -886,7 +886,8 @@ impl<C: WallClock> Sim<C> {
     ///
     /// Outside live pacing (a catch-up, a fast forward) frames carry pictures at most once per
     /// `picture_gap`; a frame that would carry them in between does not, and names the pictures
-    /// viewers already hold. The first frame on pace after that carries the current pictures.
+    /// viewers already hold. The first frame on pace after that carries the pictures as they
+    /// are now, but for the current, which viewers hold already (`Frame::anew`).
     fn publish(&mut self, mode: Mode, fresh: bool) {
         let events = std::mem::take(&mut self.frame_events);
         let behind_s = self.behind_s(mode);
@@ -901,8 +902,11 @@ impl<C: WallClock> Sim<C> {
             // may carry pictures, which is built against the same base
             Frame::without_pictures(&self.world, mode, events, &self.picture_base)
         } else {
-            let previous = if fresh || resumed { None } else { Some(&*self.picture_base) };
-            Frame::of(&self.world, previous, mode, events)
+            if fresh || resumed {
+                Frame::anew(&self.world, &self.picture_base, mode, events)
+            } else {
+                Frame::of(&self.world, Some(&*self.picture_base), mode, events)
+            }
         };
         if frame.pictures.any_sent() {
             self.last_pictures = Instant::now();
@@ -1263,7 +1267,7 @@ mod tests {
     use super::*;
     use crate::serve::frame::Mode;
     use crate::serve::maintenance;
-    use crate::serve::pictures::{TAG_FILMS, TAG_LIGHT};
+    use crate::serve::pictures::{TAG_CURRENT, TAG_FILMS, TAG_LIGHT};
     use reef_core::config::STEPS_PER_DAY;
     use serde_json::{Value, json};
     use std::path::{Path, PathBuf};
@@ -1875,6 +1879,50 @@ mod tests {
             last.pictures.sent(TAG_FILMS).is_some() && last.pictures.sent(TAG_LIGHT).is_some(),
             "the first frame on pace carries the pictures"
         );
+        // but not the current: it comes with the aquarium, and viewers hold it already
+        assert!(last.pictures.sent(TAG_CURRENT).is_none(), "the current was sent again after the catch-up");
+        assert!(Arc::ptr_eq(last.pictures.held(TAG_CURRENT), first.pictures.held(TAG_CURRENT)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn frames_that_start_over_send_the_current_only_if_it_changed() {
+        let dir = temp_dir("current-once");
+        let store = Store::open(&dir, 10).unwrap();
+        let world = small_world();
+        let first = Arc::new(Frame::of(&world, None, Mode::Live, Vec::new()));
+        assert!(first.pictures.sent(TAG_CURRENT).is_some(), "the first frame carries the current");
+        let (frames_tx, _frames) = watch::channel(first.clone());
+        let (_requests, queue) = mpsc::sync_channel(QUEUE);
+        let opts = SimOptions { picture_gap: Duration::ZERO, ..opts() };
+        let mut sim = Sim::new(
+            world,
+            store,
+            TestClock::new(0),
+            opts,
+            queue,
+            frames_tx,
+            first.clone(),
+            Arc::default(),
+            Finished::default(),
+        );
+        // a fast forward, then the first frame on pace after it
+        sim.step_once();
+        sim.publish(Mode::FastForward { done: 1, total: STEPS_PER_DAY as u32 }, false);
+        sim.publish(Mode::Live, false);
+        assert!(sim.last_frame.pictures.sent(TAG_LIGHT).is_some(), "the first frame on pace starts the pictures over");
+        assert!(
+            sim.last_frame.pictures.sent(TAG_CURRENT).is_none(),
+            "the current was sent again after the fast forward"
+        );
+        // frames started over, as after a rollback, with the same current
+        sim.publish(Mode::Live, true);
+        assert!(sim.last_frame.pictures.sent(TAG_CURRENT).is_none(), "the same current was sent again");
+        assert!(Arc::ptr_eq(sim.last_frame.pictures.held(TAG_CURRENT), first.pictures.held(TAG_CURRENT)));
+        // and with another
+        sim.world.current.v[0][0] += 0.5;
+        sim.publish(Mode::Live, true);
+        assert!(sim.last_frame.pictures.sent(TAG_CURRENT).is_some(), "a changed current was not sent");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
