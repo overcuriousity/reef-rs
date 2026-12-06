@@ -21,7 +21,7 @@ use crate::equipment::{
     BrainChoice, Command, CommandError, Equipment, Feeder, WaterChanger, feed, run_devices, validate, water_change,
 };
 use crate::fields::{Field, N_DISSOLVED, N_FIELDS, PoreFields, Volumes};
-use crate::flow::{Flow, compute_flow, compute_flow_open, default_pumps, front_flow_open, row_speed_open};
+use crate::flow::{Flow, compute_current_open, default_pumps, front_flow_open, row_current_open, row_speed_open};
 use crate::grid::{CellKind, Grid};
 use crate::inventory::{
     BIOMASS_N_PER_C, BIOMASS_P_PER_C, Elements, Ledger, amounts_elements, biomass_elements, field_elements,
@@ -80,6 +80,12 @@ pub struct World {
     /// follow the slice's in every vector indexed by slot.
     pub front: Grid,
     pub flow: Flow,
+    /// The direction of the current: per environment cell the vector `[vx, vy]` in m/s (x to the
+    /// right, y down) whose length is `flow.speed`. Not saved: it follows from the shapes, and is
+    /// empty until `create`, the flow refresh or `fill_current` fills it (the solve takes long,
+    /// so `from_bytes` leaves it).
+    #[serde(skip)]
+    pub current: Vec<[f32; 2]>,
     /// Amounts in the open water, mol.
     pub pool: [f64; N_FIELDS],
     /// Amounts in the pore water of rock and sand, mol.
@@ -301,7 +307,13 @@ impl World {
         cfg.validate()?;
         params.validate().map_err(ConfigError::Params)?;
         let grid = generate_layout(&cfg);
-        let flow = compute_flow(&grid, &default_pumps(&grid), params.physics.return_flow, params.physics.mean_flow);
+        let (flow, current) = compute_current_open(
+            &grid,
+            &[],
+            &default_pumps(&grid),
+            params.physics.return_flow,
+            params.physics.mean_flow,
+        );
         let front = front_bed(&grid);
         let vol = Volumes::with_front(&cfg, &grid, &front, &params, 1.0);
         let n_slots = grid.n_slots() + front.n_slots();
@@ -346,6 +358,7 @@ impl World {
             grid,
             front,
             flow,
+            current,
             pool,
             pore,
             volume_factor: 1.0,
@@ -868,6 +881,79 @@ impl World {
             world.light_from_profile();
         }
         Ok(world)
+    }
+
+    /// Fills `current` if it is empty, by solving the flow with the shapes as they are (about
+    /// a second and a half on the full-size tank). The speed in `flow` is left as it is.
+    pub fn fill_current(&mut self) {
+        if self.current.len() == self.grid.w * self.grid.h {
+            return;
+        }
+        let ph = &self.params.physics;
+        self.current = compute_current_open(
+            &self.grid,
+            &self.filled(Layer::Rock),
+            &self.equip.pumps,
+            ph.return_flow,
+            ph.mean_flow,
+        )
+        .1;
+    }
+
+    /// The current's vector `[vx, vy]` in m/s at an environment cell (x to the right, y down).
+    /// The front layer has no field: an open front cell moves as the fastest open water of its
+    /// row in the rock layer (`row_current_open`). `[0, 0]` where the cell is not open water, and
+    /// while `current` is empty.
+    pub fn current_at(&self, layer: Layer, ex: usize, ey: usize) -> [f32; 2] {
+        let w = self.grid.w;
+        if self.current.len() != w * self.grid.h {
+            return [0.0; 2];
+        }
+        match layer {
+            Layer::Rock => self.current[ey * w + ex],
+            Layer::Front => {
+                if !self.front.is_open(ex, ey, &self.filled(Layer::Front)) {
+                    return [0.0; 2];
+                }
+                row_current_open(&self.grid, &self.flow, &self.current, &self.filled(Layer::Rock))[ey]
+            }
+        }
+    }
+
+    /// The mean of `current_at` over the distinct open environment cells that hold or touch (4
+    /// neighbours) a cell of the colony; `[0, 0]` if there is none.
+    pub fn colony_current(&self, colony: usize) -> [f32; 2] {
+        let c = &self.corals.colonies[colony];
+        let (grid, filled) = match c.layer {
+            Layer::Rock => (&self.grid, self.filled(Layer::Rock)),
+            Layer::Front => (&self.front, self.filled(Layer::Front)),
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        for cell in &c.cells {
+            let (ex, ey) = (cell.x as usize / FINE, cell.y as usize / FINE);
+            seen.insert((ex, ey));
+            for n in grid.neighbours(ex, ey) {
+                seen.insert(n);
+            }
+        }
+        let open: Vec<_> = seen.into_iter().filter(|(x, y)| grid.is_open(*x, *y, &filled)).collect();
+        if open.is_empty() {
+            return [0.0; 2];
+        }
+        let rows = (c.layer == Layer::Front)
+            .then(|| row_current_open(&self.grid, &self.flow, &self.current, &self.filled(Layer::Rock)));
+        let mut sum = [0.0f64; 2];
+        for (x, y) in &open {
+            let v = match &rows {
+                Some(rows) if self.current.len() == self.grid.w * self.grid.h => rows[*y],
+                Some(_) => [0.0; 2],
+                None => self.current_at(Layer::Rock, *x, *y),
+            };
+            sum[0] += v[0] as f64;
+            sum[1] += v[1] as f64;
+        }
+        let n = open.len() as f64;
+        [(sum[0] / n) as f32, (sum[1] / n) as f32]
     }
 
     /// The lamp's photon flux per band at the water surface at a step: the day's programme
@@ -1445,6 +1531,9 @@ impl World {
             if layer == Layer::Rock {
                 for (x, y) in &cells {
                     self.flow.speed[y * self.grid.w + x] = 0.0;
+                    if let Some(v) = self.current.get_mut(y * self.grid.w + x) {
+                        *v = [0.0; 2];
+                    }
                 }
             }
             self.events.push(Event::SkeletonBecameRock { step: self.step, layer, cells: cells.len() as u32 });
@@ -1501,6 +1590,9 @@ impl World {
                 let (ex, ey) = (x / FINE, y / FINE);
                 if occ.filled(ex, ey) {
                     self.flow.speed[ey * self.grid.w + ex] = 0.0;
+                    if let Some(v) = self.current.get_mut(ey * self.grid.w + ex) {
+                        *v = [0.0; 2];
+                    }
                 }
             }
         }
@@ -1978,7 +2070,7 @@ impl World {
         }
         if self.step % STEPS_PER_DAY == FLOW_AT && self.corals.flow_stale {
             let ph = &self.params.physics;
-            self.flow = compute_flow_open(
+            (self.flow, self.current) = compute_current_open(
                 &self.grid,
                 &self.filled(Layer::Rock),
                 &self.equip.pumps,
@@ -4392,8 +4484,98 @@ mod tests {
         assert_eq!(refreshed(&w), 1);
         // the refreshed flow is the flow of the shapes
         let ph = &w.params.physics;
+        use crate::flow::compute_flow_open;
         let want = compute_flow_open(&w.grid, &w.filled(Layer::Rock), &w.equip.pumps, ph.return_flow, ph.mean_flow);
         assert_eq!(w.flow.speed, want.speed);
+    }
+
+    #[test]
+    fn a_new_world_knows_its_currents_direction() {
+        let w = new_world(2);
+        assert_eq!(w.current.len(), w.grid.w * w.grid.h);
+        assert!(w.current.iter().any(|v| *v != [0.0; 2]));
+        let i = (0..w.current.len()).find(|i| w.flow.speed[*i] > 0.0).unwrap();
+        let v = w.current[i];
+        assert!((((v[0] * v[0] + v[1] * v[1]) as f64).sqrt() - w.flow.speed[i] as f64).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_loaded_world_fills_the_direction_on_demand() {
+        let w = new_world(2);
+        let mut loaded = World::from_bytes(&w.to_bytes()).unwrap();
+        assert!(loaded.current.is_empty());
+        assert_eq!(loaded.current_at(Layer::Rock, 5, 5), [0.0; 2], "nothing before it is filled");
+        loaded.fill_current();
+        assert_eq!(loaded.current, w.current);
+        loaded.fill_current();
+        assert_eq!(loaded.current, w.current);
+    }
+
+    #[test]
+    fn the_direction_is_not_saved() {
+        let mut w = new_world(2);
+        let before = w.to_bytes();
+        w.current.clear();
+        w.fill_current();
+        assert_eq!(w.to_bytes(), before);
+    }
+
+    #[test]
+    fn the_front_layer_moves_with_its_rows_fastest_water() {
+        let w = new_world(2);
+        let g = &w.grid;
+        let mut checked = 0;
+        for ey in 0..g.h {
+            let fastest = (0..g.w).filter(|x| g.kind(*x, ey) == CellKind::Water).map(|x| ey * g.w + x).fold(
+                None,
+                |best: Option<usize>, i| match best {
+                    Some(b) if w.flow.speed[b] >= w.flow.speed[i] => Some(b),
+                    _ => Some(i),
+                },
+            );
+            let Some(i) = fastest else { continue };
+            for ex in 0..w.front.w {
+                if w.front.kind(ex, ey) == CellKind::Water {
+                    assert_eq!(w.current_at(Layer::Front, ex, ey), w.current[i]);
+                    checked += 1;
+                } else {
+                    assert_eq!(w.current_at(Layer::Front, ex, ey), [0.0; 2]);
+                }
+            }
+        }
+        assert!(checked > 0);
+        assert_eq!(w.current_at(Layer::Rock, 3, 4), w.current[4 * g.w + 3]);
+    }
+
+    #[test]
+    fn a_colony_feels_the_mean_of_the_water_around_it() {
+        let mut w = crate::testutil::coral_world(2);
+        let v = w.colony_current(0);
+        assert!(v != [0.0; 2]);
+        let back = w.colony_current(2);
+        assert!(back.iter().all(|c| c.is_finite()));
+        w.current.clear();
+        assert_eq!(w.colony_current(0), [0.0; 2]);
+    }
+
+    #[test]
+    fn a_flow_refresh_refills_the_direction() {
+        let mut w = new_world(2);
+        let (ex, ey) = flowing_cell(&w);
+        let i = ey * w.grid.w + ex;
+        let before = w.current.clone();
+        w.step = FLOW_AT;
+        stand_coral(&mut w, Layer::Rock, ex * FINE, ey * FINE, FINE);
+        assert_eq!(w.current[i], [0.0; 2], "the filled cell holds no current, on the same step");
+        assert!((0..before.len()).all(|j| j == i || w.current[j] == before[j]));
+        assert!(w.corals.flow_stale);
+        w.step();
+        assert!(!w.corals.flow_stale);
+        assert_ne!(w.current, before);
+        let ph = &w.params.physics;
+        let want = compute_current_open(&w.grid, &w.filled(Layer::Rock), &w.equip.pumps, ph.return_flow, ph.mean_flow);
+        assert_eq!(w.current, want.1);
+        assert_eq!(w.flow, want.0);
     }
 
     #[test]
