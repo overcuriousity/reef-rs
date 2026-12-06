@@ -2,14 +2,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { Tank, PerTank, ProtocolMismatch, parsePictureHeader, KINDS, FILMS, LIGHT } from "../client/js/protocol.js";
+import { Tank, PerTank, ProtocolMismatch, parsePictureHeader, withoutGain, KINDS, FILMS, LIGHT } from "../client/js/protocol.js";
 import { Pan } from "../client/js/fit.js";
 
 // A tank of 2 × 2 cells: water, rock / water, sand (its kinds come as a picture).
 function hello(over = {}) {
   return JSON.stringify({
     t: "hello",
-    protocol: 5,
+    protocol: 6,
     cell_mm: 6,
     cfg: { length_cells: 2, depth_m: 0.3, seed: 7 },
     width: 2,
@@ -275,7 +275,7 @@ test("a_server_without_a_tank_is_none", () => {
   const tank = new Tank();
   tank.onText(hello());
   assert.equal(tank.none, false);
-  assert.equal(tank.onText(JSON.stringify({ t: "hello", protocol: 5, mode: "NoTank" })), "none");
+  assert.equal(tank.onText(JSON.stringify({ t: "hello", protocol: 6, mode: "NoTank" })), "none");
   assert.equal(tank.none, true);
   assert.equal(tank.hello, null, "nothing of the tank before is held");
   assert.equal(tank.ready, false);
@@ -284,4 +284,40 @@ test("a_server_without_a_tank_is_none", () => {
   assert.equal(tank.none, false);
   // another protocol is refused before anything else is read
   assert.throws(() => tank.onText(JSON.stringify({ t: "hello", protocol: 4, mode: "NoTank" })), ProtocolMismatch);
+});
+
+test("a_protocol_5_hello_is_refused", () => {
+  // protocol 5 sent the flow of the rock layer in two dimensions and stalks as columns
+  const tank = new Tank();
+  assert.throws(() => tank.onText(hello({ protocol: 5 })), (e) => e instanceof ProtocolMismatch && e.got === 5);
+  assert.equal(tank.hello, null);
+});
+
+test("a_light_picture_is_read_with_the_gain_of_its_frame", () => {
+  const tank = new Tank();
+  tank.onText(hello());
+  // a dim picture at gain 50: the bytes as sent are kept, and the light without the gain
+  tank.onText(JSON.stringify({ t: "frame", step: 1, pictures: [LIGHT], light_gain: 50 }));
+  const sent = new Uint8Array(4 * 16).fill(100);
+  sent[0] = 255;
+  sent[1] = 0;
+  assert.equal(tank.onPicture(LIGHT, 1n, sent), true);
+  assert.equal(tank.lightSent, sent);
+  assert.equal(tank.lightGain, 50);
+  assert.deepEqual([tank.light[0], tank.light[1], tank.light[2]], [5, 0, 2]);
+  // a later frame without a light keeps both
+  tank.onText(JSON.stringify({ t: "frame", step: 2, pictures: [], light_gain: 50 }));
+  assert.equal(tank.lightGain, 50);
+  assert.equal(tank.lightSent, sent);
+  // by day, gain 1: the light is the picture itself
+  tank.onText(JSON.stringify({ t: "frame", step: 3, pictures: [LIGHT], light_gain: 1 }));
+  const day = new Uint8Array(4 * 16).fill(200);
+  tank.onPicture(LIGHT, 3n, day);
+  assert.equal(tank.light, day);
+  assert.equal(tank.lightGain, 1);
+  // a frame without the field counts as gain 1
+  tank.onText(JSON.stringify({ t: "frame", step: 4, pictures: [LIGHT] }));
+  tank.onPicture(LIGHT, 4n, sent);
+  assert.equal(tank.light, sent);
+  assert.deepEqual([...withoutGain(Uint8Array.from([255, 128, 3]), 2.5)], [102, 51, 1]);
 });

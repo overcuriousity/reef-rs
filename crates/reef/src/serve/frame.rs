@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use reef_core::carbonate::solve;
 use reef_core::config::{DT_S, Layer, STEPS_PER_DAY};
+use reef_core::current::{SLABS, slab_shares};
 use reef_core::fields::Field;
 use reef_core::light::{N_BANDS, band_centre_nm, moon_lit};
 use reef_core::strain::{Pigment, pigment_absorption};
@@ -11,7 +12,9 @@ use reef_core::{Event, World, WorldConfig};
 use serde::Serialize;
 
 use super::corals::{self, ColonyRow, FLOW_FULL_M_S, SpeciesRow};
-use super::pictures::{Pictures, TAG_CORAL_STATE, TAG_FILMS, TAG_FLOW, TAG_KINDS, TAG_LIGHT, TAG_SHAPES, WIRE_ORDER};
+use super::pictures::{
+    Pictures, TAG_CORAL_STATE, TAG_CURRENT, TAG_FILMS, TAG_KINDS, TAG_LIGHT, TAG_SHAPES, WIRE_ORDER,
+};
 use super::wire::PROTOCOL;
 
 /// Films are sent every ten minutes of tank time: when a multiple of this many steps is crossed.
@@ -20,6 +23,9 @@ const FILMS_EVERY: u64 = 60;
 const LIGHT_EVERY: u64 = 6;
 /// How far one byte of the light must move before the light is sent again (about 1%).
 const LIGHT_MOVED: u8 = 2;
+/// The largest gain of the light picture: moonlight's brightest bytes (about 5 of 255) are
+/// lifted to the top of the range, the darkest night stays dark.
+const LIGHT_GAIN_MOST: f64 = 64.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub enum Mode {
@@ -66,9 +72,10 @@ pub struct Frame {
     /// the rock layer's kinds that is not water (0), counted in row-major order. Light: photon
     /// flux per band, 255 = that band's value at the surface under full lamp. Water: the light in
     /// the cell; rock: the light its surface receives (`World::surface_light`); sand: the light
-    /// its film receives (`LightField::at_slot`, 0 with no water beside or above). Cell-major: the
-    /// 16 bands of cell 0, then cell 1, ...; cell `y * width + x`, with `y` from the surface (0)
-    /// down. Shapes, coral state and flow: `corals::shapes`, `corals::state`, `corals::flow`.
+    /// its film receives (`LightField::at_slot`, 0 with no water beside or above); every byte
+    /// times `light_gain`. Cell-major: the 16 bands of cell 0, then cell 1, ...; cell
+    /// `y * width + x`, with `y` from the surface (0) down. Shapes, coral state and current:
+    /// `corals::shapes`, `corals::state`, `corals::current`.
     pub pictures: Pictures,
     pub storage_error: Option<String>,
     /// Whole seconds the tank is behind real time while it catches up in mode `Live`; 0 on
@@ -78,6 +85,9 @@ pub struct Frame {
     pub utc_offset_minutes: i32,
     /// When the light was last compared with what viewers hold.
     pub light_checked: u64,
+    /// The gain of the light picture viewers hold (`light`): its bytes are the light against
+    /// the full lamp times this, so that byte / gain is the light on the 0..255 scale.
+    pub light_gain: f32,
 }
 
 /// Open water readings: `alk` (total alkalinity) in eq/m³, the other dissolved fields in
@@ -126,8 +136,12 @@ pub struct Hello {
     pub cell_mm: u32,
     /// The coral species of the tank, in the order the tank keeps them.
     pub species: Vec<SpeciesRow>,
-    /// What a flow byte of 127 stands for, m/s.
+    /// What a current byte of 127 stands for, m/s.
     pub flow_full_m_s: f64,
+    /// The slabs the depth is cut into for the current (`reef_core::current::SLABS`).
+    pub slabs: usize,
+    /// Each slab's share of the depth, from the front glass back; they sum to 1.
+    pub slab_share: [f32; SLABS],
     pub band_centres_nm: [f64; N_BANDS],
     pub lamp_channels: Vec<String>,
     pub max_viewers: usize,
@@ -176,24 +190,31 @@ impl Frame {
         }
         // The world recomputes its light field only now and then, and a command may change the
         // lamp in between, so the light is judged by what it is, not by the lamp's levels.
-        let light_checked = match previous {
+        // The gain is that of the light viewers hold, and changes only with a light sent; a
+        // gain that moved as much as a byte would (the lamp halved: the same bytes at twice the
+        // gain) is a moved light too.
+        let (light_checked, light_gain) = match previous {
             Some(p) => {
                 if step < p.light_checked + LIGHT_EVERY {
-                    p.light_checked
+                    (p.light_checked, p.light_gain)
                 } else {
-                    let now = light(world);
+                    let (now, gain) = light(world);
                     let held = p.pictures.held(TAG_LIGHT);
                     let moved = now.len() != held.len()
-                        || now.iter().zip(held.iter()).any(|(a, b)| a.abs_diff(*b) >= LIGHT_MOVED);
+                        || now.iter().zip(held.iter()).any(|(a, b)| a.abs_diff(*b) >= LIGHT_MOVED)
+                        || (gain / p.light_gain - 1.0).abs() >= f32::from(LIGHT_MOVED) / 255.0;
                     if moved {
                         pictures.set(TAG_LIGHT, Arc::new(now));
+                        (step, gain)
+                    } else {
+                        (step, p.light_gain)
                     }
-                    step
                 }
             }
             None => {
-                pictures.set(TAG_LIGHT, Arc::new(light(world)));
-                step
+                let (now, gain) = light(world);
+                pictures.set(TAG_LIGHT, Arc::new(now));
+                (step, gain)
             }
         };
         // The corals' pictures are compared with what viewers hold on every frame that may
@@ -209,15 +230,18 @@ impl Frame {
         if shapes_changed || differs(TAG_CORAL_STATE, &state) {
             pictures.set(TAG_CORAL_STATE, Arc::new(state));
         }
-        let flow = corals::flow(world);
-        if differs(TAG_FLOW, &flow) {
-            pictures.set(TAG_FLOW, Arc::new(flow));
+        // The current is computed once for an aquarium and never changes while it runs: it is
+        // made for the first frame and after the step went back, and held otherwise. (A new
+        // aquarium, an import or a restore build the server's inner parts anew, so their first
+        // frame has no previous.)
+        if previous.is_none() {
+            pictures.set(TAG_CURRENT, Arc::new(corals::current(world)));
         }
-        Frame::assemble(world, mode, events, pictures, light_checked)
+        Frame::assemble(world, mode, events, pictures, light_checked, light_gain)
     }
 
     /// The frame for the world as it is now, carrying no pictures and computing none: viewers
-    /// keep what `held` says they hold (its held pictures and `light_checked`).
+    /// keep what `held` says they hold (its held pictures, `light_checked` and `light_gain`).
     /// The next frame with pictures is to be built against `held`, so that a films boundary
     /// crossed meanwhile is still sent.
     pub fn without_pictures(world: &World, mode: Mode, events: Vec<Event>, held: &Frame) -> Frame {
@@ -225,10 +249,17 @@ impl Frame {
         for tag in WIRE_ORDER {
             pictures.keep(tag, &held.pictures);
         }
-        Frame::assemble(world, mode, events, pictures, held.light_checked)
+        Frame::assemble(world, mode, events, pictures, held.light_checked, held.light_gain)
     }
 
-    fn assemble(world: &World, mode: Mode, events: Vec<Event>, pictures: Pictures, light_checked: u64) -> Frame {
+    fn assemble(
+        world: &World,
+        mode: Mode,
+        events: Vec<Event>,
+        pictures: Pictures,
+        light_checked: u64,
+        light_gain: f32,
+    ) -> Frame {
         let step = world.step;
         let equip = &world.equip;
         let lamp = equip.lamp_levels(world.clock.second_of_day(step), world.clock.unix_s(step));
@@ -258,6 +289,7 @@ impl Frame {
             behind_s: 0,
             utc_offset_minutes: world.clock.utc_offset_min,
             light_checked,
+            light_gain,
         }
     }
 }
@@ -316,8 +348,20 @@ fn full_lamp(world: &World) -> [f64; N_BANDS] {
 /// lamp: for water the mean of the light field's fine cells in it (`World::light_cells`), for
 /// rock and sand the light its films receive
 /// (`World::surface_light`: a rock cell's surface, lit from the front and back water as well;
-/// sand as `LightField::at_slot`, none where no water touches it).
-fn light(world: &World) -> Vec<u8> {
+/// sand as `LightField::at_slot`, none where no water touches it). Times a gain, which is
+/// returned with the bytes: the one that makes the largest value 255, at least 1 (light at or
+/// above the full lamp's somewhere, and a dark picture) and at most `LIGHT_GAIN_MOST`, so that
+/// moonlight uses the whole byte range.
+fn light(world: &World) -> (Vec<u8>, f32) {
+    let relative = relative_light(world);
+    let most = relative.iter().fold(0.0f64, |m, v| m.max(*v));
+    let gain = if most > 0.0 { (1.0 / most).clamp(1.0, LIGHT_GAIN_MOST) as f32 } else { 1.0 };
+    (relative.iter().map(|v| to_byte(v * gain as f64)).collect(), gain)
+}
+
+/// The light of the light picture before its gain: per cell and band, against that band at
+/// the surface under the full lamp (1 = full).
+fn relative_light(world: &World) -> Vec<f64> {
     let full = full_lamp(world);
     let scale = full.map(|v| if v > 0.0 { 1.0 / v } else { 0.0 });
     let surface = world.surface_light();
@@ -330,7 +374,7 @@ fn light(world: &World) -> Vec<u8> {
         .enumerate()
         .flat_map(|(cell, c)| {
             let c = grid.slot(cell % w, cell / w).map_or(c, |slot| &surface[slot]);
-            std::array::from_fn::<u8, N_BANDS, _>(|b| to_byte(c[b] as f64 * scale[b]))
+            std::array::from_fn::<f64, N_BANDS, _>(|b| c[b] as f64 * scale[b])
         })
         .collect()
 }
@@ -349,6 +393,8 @@ pub fn hello(world: &World, max_viewers: usize) -> Hello {
         cell_mm: (reef_core::config::CELL_M * 1000.0).round() as u32,
         species: corals::species(world),
         flow_full_m_s: FLOW_FULL_M_S,
+        slabs: SLABS,
+        slab_share: slab_shares().map(|s| s as f32),
         band_centres_nm: std::array::from_fn(band_centre_nm),
         lamp_channels: world.equip.lamp.channels.iter().map(|c| c.name.clone()).collect(),
         max_viewers,
@@ -364,7 +410,7 @@ pub fn hello(world: &World, max_viewers: usize) -> Hello {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::serve::pictures::{TAG_CORAL_STATE, TAG_FLOW, TAG_SHAPES};
+    use crate::serve::pictures::{TAG_CORAL_STATE, TAG_CURRENT, TAG_SHAPES};
 
     fn world() -> World {
         crate::test_world::small(3, 0)
@@ -542,12 +588,12 @@ mod tests {
     fn coral_state_comes_only_when_it_changed() {
         let mut w = crate::test_world::corals(3);
         let first = Frame::of(&w, None, Mode::Live, Vec::new());
-        for tag in [TAG_SHAPES, TAG_CORAL_STATE, TAG_FLOW] {
+        for tag in [TAG_SHAPES, TAG_CORAL_STATE, TAG_CURRENT] {
             assert!(first.pictures.sent(tag).is_some(), "the first frame carries tag {tag}");
         }
         w.step = 1;
         let same = Frame::of(&w, Some(&first), Mode::Live, Vec::new());
-        for tag in [TAG_SHAPES, TAG_CORAL_STATE, TAG_FLOW] {
+        for tag in [TAG_SHAPES, TAG_CORAL_STATE, TAG_CURRENT] {
             assert!(same.pictures.sent(tag).is_none(), "tag {tag} unchanged");
             assert!(Arc::ptr_eq(same.pictures.held(tag), first.pictures.held(tag)), "tag {tag}");
         }
@@ -557,7 +603,7 @@ mod tests {
         w.step = 2;
         let moved = Frame::of(&w, Some(&same), Mode::Live, Vec::new());
         assert!(moved.pictures.sent(TAG_SHAPES).is_none());
-        assert!(moved.pictures.sent(TAG_FLOW).is_none());
+        assert!(moved.pictures.sent(TAG_CURRENT).is_none());
         assert_eq!(**moved.pictures.sent(TAG_CORAL_STATE).unwrap(), corals::state(&w, &full_lamp(&w)));
         assert_eq!(moved.pictures.sent_tags(), vec![TAG_CORAL_STATE]);
         // a frame without pictures keeps them held
@@ -754,24 +800,76 @@ mod tests {
         let new_light: Vec<&Frame> =
             frames.iter().filter(|f| f.pictures.sent(TAG_LIGHT).is_some() && f.step > changed + 3).collect();
         assert!(!new_light.is_empty(), "no light sent after the next recompute");
-        // what the viewer holds is the light as it is now
-        assert_eq!(*held(&frames), light(&w));
+        // what the viewer holds is the light as it is now, with its gain
+        let last = frames.last().unwrap();
+        assert_eq!(((*held(&frames)).clone(), last.light_gain), light(&w));
     }
 
     #[test]
     fn light_is_scaled_to_the_full_lamp_at_the_surface() {
         let mut w = world();
-        let noon = chain(&mut w, [4320]);
-        let light = noon[0].pictures.sent(TAG_LIGHT).unwrap();
-        // the light field is still that of midnight: at most the moon's 2% of the blue channels
-        assert!(light.iter().all(|b| *b <= 5), "{:?}", light.iter().max());
         w.relight(&w.equip.lamp.output(&[1.0; 4]));
         let full = Frame::of(&w, None, Mode::Live, Vec::new());
         let light = full.pictures.sent(TAG_LIGHT).unwrap();
+        // the full lamp: the gain is about 1, the largest byte 255
+        assert!((1.0..1.2).contains(&full.light_gain), "gain {}", full.light_gain);
+        assert_eq!(light.iter().max(), Some(&255));
         // top row of water: one cell below the surface, nearly all of it
         let top = &light[..N_BANDS];
         assert!(top[5..].iter().all(|b| *b > 240), "{top:?}");
         assert!(light.iter().any(|b| *b < 128));
+    }
+
+    #[test]
+    fn a_dim_light_picture_uses_the_whole_byte_range() {
+        // the lamp at a fortieth of full, as dim as a bright moon
+        let mut w = world();
+        w.relight(&w.equip.lamp.output(&[1.0; 4]).map(|v| v / 40.0));
+        let old: Vec<u8> = relative_light(&w).iter().map(|v| to_byte(*v)).collect();
+        assert!(old.iter().all(|b| *b <= 8) && old.iter().any(|b| *b > 0), "{:?}", old.iter().max());
+        let f = Frame::of(&w, None, Mode::Live, Vec::new());
+        let light = f.pictures.sent(TAG_LIGHT).unwrap();
+        assert_eq!(light.iter().max(), Some(&255));
+        let gain = f.light_gain;
+        assert!(gain > 30.0 && gain < 64.0, "gain {gain}");
+        // byte / gain gives back the byte of the light against the full lamp
+        for (b, o) in light.iter().zip(&old) {
+            assert!((*b as f32 / gain - *o as f32).abs() <= 1.0, "{b} / {gain} against {o}");
+        }
+        // and it is on the frame's text
+        let v: serde_json::Value = serde_json::from_str(&crate::serve::wire::encode(&f).text).unwrap();
+        assert_eq!(v["light_gain"].as_f64().unwrap() as f32, gain);
+        // a frame without pictures and one that does not resend the light keep the gain
+        assert_eq!(Frame::without_pictures(&w, Mode::Live, Vec::new(), &f).light_gain, gain);
+        let mut w2 = w.clone();
+        w2.step = 1;
+        assert_eq!(Frame::of(&w2, Some(&f), Mode::Live, Vec::new()).light_gain, gain);
+        // midnight under a moon dimmer than that: the gain stops at its most
+        let night = Frame::of(&world(), None, Mode::Live, Vec::new());
+        assert_eq!(night.light_gain, LIGHT_GAIN_MOST as f32);
+        assert!(night.pictures.sent(TAG_LIGHT).unwrap().iter().any(|b| *b > 0));
+    }
+
+    #[test]
+    fn a_dark_picture_has_gain_1_and_zeros() {
+        let mut w = world();
+        w.relight(&[0.0; N_BANDS]);
+        let f = Frame::of(&w, None, Mode::Live, Vec::new());
+        assert_eq!(f.light_gain, 1.0);
+        assert!(f.pictures.sent(TAG_LIGHT).unwrap().iter().all(|b| *b == 0));
+    }
+
+    #[test]
+    fn the_current_comes_with_the_first_frame_and_after_the_step_went_back() {
+        let mut w = crate::test_world::corals(3);
+        let frames = chain(&mut w, [0, 1, 2, 61]);
+        let with: Vec<u64> = frames.iter().filter(|f| f.pictures.sent(TAG_CURRENT).is_some()).map(|f| f.step).collect();
+        assert_eq!(with, vec![0]);
+        assert_eq!(**frames[0].pictures.sent(TAG_CURRENT).unwrap(), corals::current(&w));
+        assert!(frames.iter().all(|f| Arc::ptr_eq(f.pictures.held(TAG_CURRENT), frames[0].pictures.held(TAG_CURRENT))));
+        w.step = 30;
+        let back = Frame::of(&w, frames.last(), Mode::Live, Vec::new());
+        assert!(back.pictures.sent(TAG_CURRENT).is_some());
     }
 
     #[test]
@@ -846,10 +944,11 @@ mod tests {
         light[cell * N_BANDS..(cell + 1) * N_BANDS].to_vec()
     }
 
-    /// What the light picture should hold for these photon fluxes.
-    fn as_bytes(w: &World, flux: &[f32; N_BANDS]) -> Vec<u8> {
+    /// What the light picture of `f` should hold for these photon fluxes.
+    fn as_bytes(w: &World, f: &Frame, flux: &[f32; N_BANDS]) -> Vec<u8> {
         let full = full_lamp(w);
-        (0..N_BANDS).map(|b| if full[b] > 0.0 { to_byte(flux[b] as f64 / full[b]) } else { 0 }).collect()
+        let gain = f.light_gain as f64;
+        (0..N_BANDS).map(|b| if full[b] > 0.0 { to_byte(flux[b] as f64 / full[b] * gain) } else { 0 }).collect()
     }
 
     fn kind_of(w: &World, slot: usize) -> reef_core::grid::CellKind {
@@ -872,17 +971,17 @@ mod tests {
             let (x, y) = w.grid.slot_xy(s);
             let px = bytes_at(light, &w, x, y);
             assert!(px.iter().any(|b| *b > 0), "hidden rock at ({x}, {y}) is dark: {px:?}");
-            assert_eq!(px, as_bytes(&w, &surface[s]), "({x}, {y})");
+            assert_eq!(px, as_bytes(&w, &f, &surface[s]), "({x}, {y})");
         }
         // every rock cell, hidden or not, carries its surface's light
         for s in (0..w.grid.n_porous()).filter(|&s| kind_of(&w, s) == CellKind::Rock) {
             let (x, y) = w.grid.slot_xy(s);
-            assert_eq!(bytes_at(light, &w, x, y), as_bytes(&w, &surface[s]), "({x}, {y})");
+            assert_eq!(bytes_at(light, &w, x, y), as_bytes(&w, &f, &surface[s]), "({x}, {y})");
         }
         // water is as before: the light field's own cells
         let (x, y) = (5, 0);
         assert!(w.grid.slot(x, y).is_none());
-        assert_eq!(bytes_at(light, &w, x, y), as_bytes(&w, &w.light_cells().cell[y * w.grid.w + x]));
+        assert_eq!(bytes_at(light, &w, x, y), as_bytes(&w, &f, &w.light_cells().cell[y * w.grid.w + x]));
     }
 
     #[test]
@@ -898,7 +997,7 @@ mod tests {
             let (x, y) = w.grid.slot_xy(s);
             let px = bytes_at(light, &w, x, y);
             let at_slot = cells.at_slot(&w.grid, s, &w.params);
-            assert_eq!(px, as_bytes(&w, &at_slot), "sand at ({x}, {y}) carries at_slot");
+            assert_eq!(px, as_bytes(&w, &f, &at_slot), "sand at ({x}, {y}) carries at_slot");
             if w.grid.water_faces(s) == 0 {
                 assert!(px.iter().all(|b| *b == 0), "deep sand at ({x}, {y}) is lit: {px:?}");
                 deep += 1;

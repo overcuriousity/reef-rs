@@ -5,7 +5,9 @@ use std::path::Path;
 use reef_core::World;
 use reef_core::carbonate::solve;
 use reef_core::config::{Layer, STEPS_PER_DAY};
+use reef_core::coral::Corals;
 use reef_core::coral::brain::{INPUT_NAMES, OUTPUT_NAMES};
+use reef_core::coral::frag::{self, Frag};
 use reef_core::coral::needs::Needs;
 use reef_core::coral::place::{self, Level, NoonLight, Places};
 use reef_core::fields::Field;
@@ -13,6 +15,8 @@ use reef_core::grid::CellKind;
 use reef_core::light::{LightField, N_BANDS, band_centre_nm};
 use reef_core::strain::{Ability, Strain};
 use serde_json::{Value, json};
+
+use super::corals::tip_dir;
 
 /// What a viewer can ask about.
 #[derive(Clone, Debug)]
@@ -233,8 +237,15 @@ fn level_name(level: Level) -> &'static str {
     }
 }
 
-/// How a frag of species `name` would fit fine cell (x, y) of `layer`: whether it can stand
-/// there and why not, and the place's noon light and current against the species' needs.
+/// How far from the asked place the fit looks for a place a shop frag can stand, in fine
+/// cells (10 × 3 mm = 3 cm; spec of stage 2's completion, 6.1).
+pub const SNAP_CELLS: usize = 10;
+
+/// How a frag of species `name` would fit near fine cell (x, y) of `layer`: the nearest place
+/// within `SNAP_CELLS` where a shop frag can stand (`snapped`, null without one), the frag's
+/// cells, stalks and tips there, whether it can stand and why not, and the place's noon light
+/// and current against the species' needs, all for the snapped place (for the asked one
+/// without a snap).
 fn fit(world: &World, known: &Known, name: &str, layer: Layer, x: usize, y: usize) -> Result<Value, InspectError> {
     let i = species_index(world, name)?;
     let occ = &world.corals.occ[layer as usize];
@@ -242,8 +253,33 @@ fn fit(world: &World, known: &Known, name: &str, layer: Layer, x: usize, y: usiz
         return Err(InspectError::NotFound(format!("no cell at ({x}, {y})")));
     }
     let (needs, _) = kept(known, i)?;
-    let f = place::fit(world, &known.noon, needs, i, layer, x, y);
+    let snapped =
+        frag::nearest_place(&world.corals, [&world.grid, &world.front], i, layer, x, y, SNAP_CELLS, &world.params);
+    let (px, py) = snapped.unwrap_or((x, y));
+    let f = place::fit(world, &known.noon, needs, i, layer, px, py);
+    let behind = (layer == Layer::Front).then_some(&world.grid);
+    let shape = snapped.and_then(|(sx, sy)| {
+        Corals::shape_of(&world.fine(layer), behind, &world.corals.species[i], sx, sy, Frag::Shop).ok()
+    });
+    let (cells, stalks, tips) = match &shape {
+        Some(s) => (
+            s.cells.iter().map(|(cx, cy)| json!([cx, cy])).collect::<Vec<_>>(),
+            s.stalks
+                .iter()
+                .map(|st| json!({ "steps": st.steps.iter().map(|p| json!([p.x, p.y])).collect::<Vec<_>>(), "angle": st.angle }))
+                .collect::<Vec<_>>(),
+            s.tips
+                .iter()
+                .map(|t| json!({ "x": t.x.round().max(0.0) as u16, "y": t.y.round().max(0.0) as u16, "dir": tip_dir(t.angle) }))
+                .collect::<Vec<_>>(),
+        ),
+        None => (Vec::new(), Vec::new(), Vec::new()),
+    };
     Ok(json!({
+        "snapped": snapped.map(|(sx, sy)| json!({ "layer": layer_name(layer), "x": sx, "y": sy })),
+        "cells": cells,
+        "stalks": stalks,
+        "tips": tips,
         "can_place": f.can_place.is_ok(),
         "reason": f.can_place.err(),
         "par_noon": f.par_noon,
@@ -1201,10 +1237,11 @@ mod tests {
         let w = coral_tank();
         let known = Known::of(&w);
         let fit = |layer, x, y| answer_known(&w, &known, &Question::Fit { name: "pulsing_xenia".into(), layer, x, y });
-        // the top row: no rock to stand on, and the surface row besides
-        let v = fit(Layer::Rock, 10, 1).unwrap();
+        // a place with nothing to stand on near it
+        let (x, y) = nowhere_near(&w, 1, Layer::Rock);
+        let v = fit(Layer::Rock, x, y).unwrap();
         assert_eq!(v["can_place"], false);
-        let why = w.corals.can_place_shop([&w.grid, &w.front], 1, Layer::Rock, 10, 1, &w.params).unwrap_err();
+        let why = w.corals.can_place_shop([&w.grid, &w.front], 1, Layer::Rock, x, y, &w.params).unwrap_err();
         assert_eq!(v["reason"], why);
         for key in ["par_noon", "par_min", "par_stress", "flow_m_s", "flow_min"] {
             assert!(v.get(key).is_some(), "{key}");
@@ -1216,6 +1253,100 @@ mod tests {
         assert!(v["par_noon"].as_f64().unwrap() > 0.0);
         assert!(["too little", "ok", "too much"].contains(&v["light"].as_str().unwrap()));
         assert!(matches!(fit(Layer::Front, 100_000, 3), Err(InspectError::NotFound(_))));
+    }
+
+    /// A fine cell of `layer` with no place for a shop frag of `species` within `SNAP_CELLS`:
+    /// near the surface, where the water is open.
+    fn nowhere_near(w: &World, species: usize, layer: Layer) -> (usize, usize) {
+        let occ = &w.corals.occ[layer as usize];
+        (0..occ.w)
+            .map(|x| (x, 1))
+            .find(|&(x, y)| {
+                frag::nearest_place(&w.corals, [&w.grid, &w.front], species, layer, x, y, SNAP_CELLS, &w.params)
+                    .is_none()
+            })
+            .expect("open water below the surface")
+    }
+
+    #[test]
+    fn the_fit_answers_with_the_snapped_place_and_the_frags_cells() {
+        let w = coral_tank();
+        let known = Known::of(&w);
+        for (species, name) in [(1, "pulsing_xenia"), (0, "pocillopora_damicornis")] {
+            let (sx, sy) = crate::test_world::shop_site(&w, species, Layer::Rock);
+            // asked a little above a place where a frag can stand: in the water
+            let (ax, ay) = (sx, sy.saturating_sub(4));
+            let v = answer_known(&w, &known, &Question::Fit { name: name.into(), layer: Layer::Rock, x: ax, y: ay })
+                .unwrap();
+            let (px, py) = frag::nearest_place(
+                &w.corals,
+                [&w.grid, &w.front],
+                species,
+                Layer::Rock,
+                ax,
+                ay,
+                SNAP_CELLS,
+                &w.params,
+            )
+            .expect("a place within reach");
+            assert!(px.abs_diff(ax) <= SNAP_CELLS && py.abs_diff(ay) <= SNAP_CELLS);
+            assert_eq!(v["snapped"], json!({ "layer": "rock", "x": px, "y": py }), "{name}");
+            // the frag's cells there, as the tank would set them
+            let shape =
+                Corals::shape_of(&w.fine(Layer::Rock), None, &w.corals.species[species], px, py, Frag::Shop).unwrap();
+            let cells: Vec<(usize, usize)> = v["cells"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| (c[0].as_u64().unwrap() as usize, c[1].as_u64().unwrap() as usize))
+                .collect();
+            assert_eq!(cells, shape.cells);
+            assert_eq!(v["stalks"].as_array().unwrap().len(), shape.stalks.len());
+            assert_eq!(v["tips"].as_array().unwrap().len(), shape.tips.len());
+            if species == 1 {
+                assert!(!shape.stalks.is_empty() && shape.tips.is_empty());
+                let st = &shape.stalks[0];
+                let steps = &v["stalks"][0]["steps"];
+                assert_eq!(steps.as_array().unwrap().len(), st.steps.len());
+                assert_eq!(
+                    (steps[0][0].as_u64(), steps[0][1].as_u64()),
+                    (Some(st.steps[0].x as u64), Some(st.steps[0].y as u64))
+                );
+                assert!((v["stalks"][0]["angle"].as_f64().unwrap() - st.angle as f64).abs() < 1e-6);
+            } else {
+                assert!(!shape.tips.is_empty() && shape.stalks.is_empty());
+                let t = &shape.tips[0];
+                assert_eq!(
+                    v["tips"][0],
+                    json!({ "x": t.x.round() as u16, "y": t.y.round() as u16, "dir": tip_dir(t.angle) })
+                );
+            }
+            // the verdict is the snapped place's
+            let f = place::fit(&w, &known.noon, &known.needs[species], species, Layer::Rock, px, py);
+            assert_eq!((v["can_place"].as_bool(), v["reason"].is_null()), (Some(true), true));
+            assert_eq!(v["par_noon"], json!(f.par_noon));
+            assert_eq!(v["flow_m_s"], json!(f.flow_m_s));
+        }
+        // asked where a frag can stand, the place is its own snap
+        let (sx, sy) = crate::test_world::shop_site(&w, 1, Layer::Rock);
+        let v =
+            answer_known(&w, &known, &Question::Fit { name: "pulsing_xenia".into(), layer: Layer::Rock, x: sx, y: sy })
+                .unwrap();
+        assert_eq!(v["snapped"], json!({ "layer": "rock", "x": sx, "y": sy }));
+    }
+
+    #[test]
+    fn the_fit_of_a_place_with_nothing_near_has_no_snap() {
+        let w = coral_tank();
+        let known = Known::of(&w);
+        let (x, y) = nowhere_near(&w, 1, Layer::Front);
+        let v = answer_known(&w, &known, &Question::Fit { name: "pulsing_xenia".into(), layer: Layer::Front, x, y })
+            .unwrap();
+        assert_eq!(v["snapped"], Value::Null);
+        assert_eq!((v["cells"].clone(), v["stalks"].clone(), v["tips"].clone()), (json!([]), json!([]), json!([])));
+        assert_eq!(v["can_place"], false);
+        let why = w.corals.can_place_shop([&w.grid, &w.front], 1, Layer::Front, x, y, &w.params).unwrap_err();
+        assert_eq!(v["reason"], why);
     }
 
     #[test]

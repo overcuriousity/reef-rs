@@ -25,7 +25,7 @@ const SPECIES = [
 ];
 function hello() {
   return {
-    protocol: 5,
+    protocol: 6,
     cell_mm: 6,
     cfg: { length_cells: W, depth_m: 0.3, seed: 7 },
     width: W,
@@ -106,7 +106,8 @@ function materials(over = {}) {
 }
 
 // The bytes of a shapes picture: cells {x, y, colony, layer, flags}, tips {colony, x, y, dir},
-// stalks {colony, x, baseY, height, polyps}.
+// stalks {colony, x, baseY, height}, each sent as the upright path of `height` steps from
+// (x + 1, baseY) up (protocol 6; the stalk drawing reads `x`, `baseY` and `height` back).
 function shapesBytes(cells, tips = [], stalks = []) {
   const b = [];
   const u16 = (v) => b.push(v & 255, v >> 8);
@@ -121,10 +122,12 @@ function shapesBytes(cells, tips = [], stalks = []) {
   u16(stalks.length);
   for (const k of stalks) {
     u16(k.colony ?? 0);
-    u16(k.x);
-    u16(k.baseY);
     u16(k.height);
-    b.push(k.polyps ?? 0);
+    for (let s = 0; s < k.height; s++) {
+      u16(k.x + 1);
+      u16(k.baseY - s);
+    }
+    b.push(0);
   }
   u16(tips.length);
   for (const t of tips) {
@@ -161,6 +164,8 @@ function setUp({ cells = [], tips = [], stalks = [], patches = [], colonies = [c
   const corals = new Corals();
   if (cells.length > 0) {
     tank.shapes = parseShapes(shapesBytes(cells, tips, stalks));
+    // the polyps the stalk drawing is to give each stalk (the page counts them from the steps)
+    tank.shapes.stalks.forEach((st, i) => (st.polyps = stalks[i].polyps ?? 0));
     tank.coralState = parseState(stateBytes(patches), tank.shapes);
     corals.setShapes(tank.shapes, 0);
     corals.setState(tank.coralState, 0);

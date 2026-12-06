@@ -103,6 +103,45 @@ test("a_command_carries_the_key_as_bearer", async () => {
   assert.equal(h.calls[1].init.headers, undefined);
 });
 
+test("the_fit_brings_the_snapped_place_and_the_frags_cells", async () => {
+  const answer = {
+    snapped: { layer: "front", x: 40, y: 80 },
+    cells: [[40, 80], [41, 80]],
+    stalks: [{ steps: [[41, 80], [41, 79]], angle: 0.1 }],
+    tips: [],
+    can_place: true,
+    reason: null,
+    light: "ok",
+    flow: "too little",
+  };
+  const h = harness(() => ({ ok: true, status: 200, text: async () => JSON.stringify(answer) }));
+  const fit = await h.api.fit("pulsing_xenia", 1, 38, 77);
+  assert.equal(h.calls[0].url, "http://tank/sub/api/species/pulsing_xenia/fit?layer=front&x=38&y=77");
+  assert.deepEqual(fit, answer);
+  await h.api.fit("pocillopora_damicornis", "rock", 3, 4);
+  assert.equal(h.calls[1].url, "http://tank/sub/api/species/pocillopora_damicornis/fit?layer=rock&x=3&y=4");
+  // nothing near: no snap, and empty lists
+  const none = harness(() => ({
+    ok: true,
+    status: 200,
+    text: async () => '{"snapped":null,"cells":[],"stalks":[],"tips":[],"can_place":false,"reason":"no rock"}',
+  }));
+  const f = await none.api.fit("pulsing_xenia", 0, 1, 1);
+  assert.deepEqual([f.snapped, f.cells, f.stalks, f.tips, f.can_place, f.reason], [null, [], [], [], false, "no rock"]);
+});
+
+test("cutting_a_stalk_is_a_key_holders_command", async () => {
+  const h = harness(() => ({ ok: true, status: 200, text: async () => '{"step":7,"saved":true}' }));
+  assert.deepEqual(await h.api.cutStalk(12, 2, "s3cret"), { step: 7, saved: true });
+  const { url, init } = h.calls[0];
+  assert.equal(url, "http://tank/sub/api/command");
+  assert.equal(init.method, "POST");
+  assert.equal(init.headers.Authorization, "Bearer s3cret");
+  assert.deepEqual(JSON.parse(init.body), { CutStalk: { id: 12, stalk: 2 } });
+  const refused = harness(() => ({ ok: false, status: 422, text: async () => '{"error":"colony 12 has no stalk 2"}' }));
+  await assert.rejects(refused.api.cutStalk(12, 2, "s3cret"), (e) => e instanceof ApiError && e.status === 422);
+});
+
 test("a_failed_change_says_whether_anything_was_changed", async () => {
   const { failureText } = await import("../client/js/api.js");
   // the server refused: nothing was touched

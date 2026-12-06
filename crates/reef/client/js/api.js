@@ -146,6 +146,32 @@ export class Api {
     return (await this.getFile(path, key)).blob;
   }
 
+  // How a frag from the shop of species `name` fits near fine cell (x, y) of `layer` (0 or
+  // "rock", 1 or "front"): the server's answer (`api/species/NAME/fit`), with `snapped` (null
+  // or `{ layer, x, y }`, the nearest place within 3 cm where it can stand), `cells`
+  // (`[[x, y], ...]`, the frag's fine cells there), `stalks` (`[{ steps: [[x, y], ...],
+  // angle }]`, angle in radians) and `tips` (`[{ x, y, dir }]`) present (null and empty lists
+  // without a snap), and the verdict (`can_place`, `reason`, `par_noon`, `light`, `flow_m_s`,
+  // `flow`, ...) for the snapped place. Waits its turn in the budget. Rejects with ApiError.
+  async fit(name, layer, x, y) {
+    const which = layer === 1 || layer === "front" ? "front" : "rock";
+    const a = await this.get(`api/species/${encodeURIComponent(name)}/fit?layer=${which}&x=${x}&y=${y}`);
+    return {
+      ...a,
+      snapped: a.snapped || null,
+      cells: Array.isArray(a.cells) ? a.cells : [],
+      stalks: Array.isArray(a.stalks) ? a.stalks : [],
+      tips: Array.isArray(a.tips) ? a.tips : [],
+    };
+  }
+
+  // Cuts stalk `stalk` (its index among the colony's stalks, in the order of the shapes
+  // picture) off the soft colony `id`; a key holder's command. The answer (`{ step, saved }`).
+  // Rejects with ApiError (422 with the tank's reason).
+  cutStalk(id, stalk, key) {
+    return this.post("api/command", { CutStalk: { id, stalk } }, key);
+  }
+
   // A file sent as the body of a key holder's request (an import). The answer, parsed.
   postFile(path, file, key) {
     const headers = { "Content-Type": "application/octet-stream", Authorization: `Bearer ${key}` };

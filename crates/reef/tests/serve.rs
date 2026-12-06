@@ -122,12 +122,12 @@ async fn the_page_is_served() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn hello_says_protocol_5() {
+async fn hello_says_protocol_6() {
     let server = start(TestOptions::default()).await;
     let mut ws = connect(&server).await;
     let hello = next_text(&mut ws).await;
     assert_eq!(hello["t"], "hello");
-    assert_eq!(hello["protocol"], 5);
+    assert_eq!(hello["protocol"], 6);
     server.shutdown().await;
 }
 
@@ -137,13 +137,13 @@ async fn a_viewer_gets_hello_then_full_state() {
     let mut ws = connect(&server).await;
     let hello = next_text(&mut ws).await;
     assert_eq!(hello["t"], "hello");
-    assert_eq!(hello["protocol"], 5);
+    assert_eq!(hello["protocol"], 6);
     assert_eq!(hello["max_viewers"], 7);
     let frame = next_text(&mut ws).await;
     assert_eq!(frame["t"], "frame");
     assert_eq!(frame["step"], 0);
     // the frame says which pictures follow, kinds, films, light, coral shapes, coral state and
-    // flow, and they do, in that order
+    // current, and they do, in that order
     assert_eq!(frame["pictures"], json!([6, 1, 2, 3, 4, 5]));
     let mut tags = Vec::new();
     for _ in 0..6 {
@@ -521,6 +521,19 @@ async fn controls_need_the_key() {
     let (a, b) = (server.shutdown_and_load().await, twin.shutdown_and_load().await);
     assert_eq!(a.step, 0);
     assert!(a.to_bytes() == b.to_bytes(), "the tank changed");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cut_stalk_needs_the_key() {
+    let server = start(keyed()).await;
+    let cut = json!({ "CutStalk": { "id": 0, "stalk": 0 } });
+    let (status, body) = post(&server, "/api/command", None, cut.clone()).await;
+    assert_eq!(status, 401, "{body}");
+    // with the key it reaches the tank, which has no colony 0 to cut
+    let (status, body) = post(&server, "/api/command", Some(KEY), cut).await;
+    assert_eq!(status, 422, "{body}");
+    assert_eq!(body["error"], "refused: there is no colony 0", "{body}");
+    server.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -925,6 +938,7 @@ async fn species_sheets_and_fits_are_answered() {
     assert_eq!(status, 200, "{fit}");
     assert_eq!(fit["can_place"], false);
     assert!(fit["reason"].is_string(), "{fit}");
+    assert!(fit["snapped"].is_null() && fit["cells"] == json!([]), "{fit}");
     assert_eq!(get(&server, "/api/species/a_stranger").await.0, 404);
     assert_eq!(get(&server, "/api/species/a_stranger/fit?layer=rock&x=1&y=1").await.0, 404);
     assert_eq!(get(&server, "/api/species/pulsing_xenia/fit?layer=rock&x=100000&y=1").await.0, 404);
