@@ -1359,12 +1359,12 @@ mod tests {
                 checked += 1;
             }
         }
-        assert_eq!(checked, 37 + 5);
+        assert_eq!(checked, 27 + 5);
     }
 
     #[tokio::test]
     async fn a_sprite_is_served_as_a_png() {
-        let r = file("/sprites/pocillopora_pink_tissue_base.png".parse().unwrap()).await;
+        let r = file("/sprites/pocillopora_pink_polyp_upright_base.png".parse().unwrap()).await;
         assert_eq!(r.status(), StatusCode::OK);
         assert_eq!(r.headers()[header::CONTENT_TYPE], "image/png");
     }

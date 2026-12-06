@@ -182,8 +182,8 @@ export const XENIA_BEATS_PER_MIN = 36;
 // values; both dimensionless. Per art pixel, with s = sym / 255 (the patch's symbionts as a
 // share of the species' full density), the tissue's reflectance is
 // lerp(skeleton, host, HOST_OVER_SKELETON + (1 - HOST_OVER_SKELETON) × s), then, band by band,
-// times lerp(1, swatch, SYMBIONT_COVER × s): `host` is the form's tissue tile, `skeleton` the
-// skeleton tile at the same pixel (plain white for xenia), `swatch` the symbiont swatch.
+// times lerp(1, swatch, SYMBIONT_COVER × s): `host` is the transmission through the form's
+// pigments, `skeleton` bare carbonate (plain white for xenia), `swatch` the symbiont swatch.
 // - HOST_OVER_SKELETON: how much of the host's colour a patch without symbionts still shows
 //   over its skeleton (a bleached patch is mostly the white skeleton seen through the tissue).
 // - SYMBIONT_COVER: how far a patch at full density takes on the swatch's brown.

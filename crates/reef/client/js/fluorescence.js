@@ -53,6 +53,19 @@ export function formPigments(pigments, bandNm) {
   return (pigments || []).map((p) => ({ ...pigmentBands(p, bandNm), quantum_yield: p.quantum_yield }));
 }
 
+// White light's transmission through the host's tissue is its reflectance over the pale
+// skeleton. `pigments` comes from `formPigments`; `hostCm2` is the tissue's carbon per m².
+// The same absorption law as the simulation and `emitted` gives the host colour without a
+// painted tissue tile. Writes 16 bands into `out` and returns it.
+export function hostReflectance(pigments, hostCm2, out) {
+  for (let b = 0; b < N_BANDS; b++) {
+    let depth = 0;
+    for (const p of pigments) depth += p.absorb[b] * hostCm2;
+    out[b] = Math.exp(-depth);
+  }
+  return out;
+}
+
 // The light the pigments give back, per band, into `out` (also returned). `light16` is the
 // light on the tissue as light bytes and `bandFull` what a byte of 255 is per band (hello's
 // `band_full_umol`), so the photons are counted as photons: band b's byte s is

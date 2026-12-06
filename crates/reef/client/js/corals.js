@@ -8,17 +8,11 @@ import { ease } from "./motion.js";
 const FLAG_PATCH = 1;
 const BYTES_PER_PATCH = 20;
 const LIGHT_AT = 4;
-// What the drawing of stalks until Task 16 is given as a stalk's polyps, the server's rule
-// (`soft::polyps`): 2, and one more for every two steps, at most pulsing_xenia's `polyps_max`.
-const POLYPS_MAX = 12;
 
 // The shapes picture: `{ cells, nPatches, patchOfCell, patchCells, stalks, tips }`. A stalk is
 // `{ colony, steps: [[x, y], ...], angle }`: the centres of its steps in fine cells from the
 // foot outward, and the way its far end points in radians (0 up, positive to the right, π
-// down). For the stalk drawing that has not moved to the paths yet (until Task 16) it also
-// carries `x` (its left fine column at the foot), `baseY` (the foot's row), `height` (its
-// steps) and `polyps` (as the server counts them for a stalk of that many steps). Throws when
-// the length does not fit its own counts.
+// down). Throws when the length does not fit its own counts.
 export function parseShapes(bytes) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const need = (n) => {
@@ -60,16 +54,7 @@ export function parseShapes(bytes) {
     for (let k = 0; k < n; k++, at += 4) steps.push([dv.getUint16(at, true), dv.getUint16(at + 2, true)]);
     const angle = (dv.getInt8(at) * Math.PI) / 127;
     at += 1;
-    const foot = steps.length > 0 ? steps[0] : [0, 0];
-    stalks.push({
-      colony,
-      steps,
-      angle,
-      x: Math.max(0, foot[0] - 1),
-      baseY: foot[1],
-      height: n,
-      polyps: Math.min(2 + (n >> 1), POLYPS_MAX),
-    });
+    stalks.push({ colony, steps, angle });
   }
   need(at + 2);
   const nTips = dv.getUint16(at, true);

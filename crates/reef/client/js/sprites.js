@@ -3,41 +3,28 @@
 //
 // A sprite's pixel is not a finished colour: `materialOf` turns it into the 16-band
 // reflectance of that spot (colour.js: makeReflectance), which the scene lights with the
-// simulated light. Glow masks (the green Pocillopora's `*_glow_base.png`) say only where a
-// pigment sits; their colour is not used, so they are loaded as sprites and read for alpha.
+// simulated light. Coral bodies and their host colour come from the simulated cells and
+// pigments; only the moving polyps, crowns, symbiont swatches and motes use sprite material.
 
 // The delivered files by species and form. Strips are horizontal: a polyp strip is 4 frames of
 // 3 x 3 px, a pulse strip 6 frames and a bud 3 frames of 12 x 12 px (frames below).
-function pocillopora(form, glow) {
+function pocillopora(form) {
   const piece = (name) => `pocillopora_${form}_${name}_base.png`;
-  // (a glow mask's name ends in `_glow` after its lean: `polyp_upright_glow`)
-  const lean = (name, end = "") => ({
-    upright: piece(`${name}_upright${end}`),
-    slight: piece(`${name}_slight${end}`),
-    strong: piece(`${name}_strong${end}`),
+  const lean = (name) => ({
+    upright: piece(`${name}_upright`),
+    slight: piece(`${name}_slight`),
+    strong: piece(`${name}_strong`),
   });
-  const maybe = (f) => (glow ? f : null);
   return {
-    tissue: piece("tissue"),
-    tissueGlow: maybe(piece("tissue_glow")),
-    tip: piece("tip"),
-    tipGlow: maybe(piece("tip_glow")),
-    tip45: piece("tip45"),
-    tip45Glow: maybe(piece("tip45_glow")),
     polyp: lean("polyp"),
-    polypGlow: glow ? lean("polyp", "_glow") : null,
-    skeleton: "pocillopora_skeleton_tile_base.png",
     swatch: `pocillopora_${form}_symbiont_swatch.png`,
   };
 }
 
 export const SPRITES = {
-  pocillopora: { pink: pocillopora("pink", false), green: pocillopora("green", true) },
+  pocillopora: { pink: pocillopora("pink"), green: pocillopora("green") },
   xenia: {
     cream: {
-      stalk: "xenia_cream_stalk_base.png",
-      stalkBase: "xenia_cream_stalk_base_base.png",
-      stalkTop: "xenia_cream_stalk_top_base.png",
       pulse: {
         upright: "xenia_cream_pulse_upright_base.png",
         slight: "xenia_cream_pulse_slight_base.png",

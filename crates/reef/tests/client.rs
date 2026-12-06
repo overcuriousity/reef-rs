@@ -238,7 +238,7 @@ fn place_frag(w: &mut World, species: usize, form: usize, still: bool) {
 }
 
 /// The colonies for the browser script: id, species name, Latin name, layer (0 rock, 1 front),
-/// fine cells, those of them with tissue, and for a soft coral its stalks `[x, base_y, height, width]` (fine cells).
+/// fine cells, those of them with tissue, and for a soft coral its stalks as `{steps, angle}`.
 fn colonies_json(w: &World) -> String {
     let rows: Vec<String> = w
         .corals
@@ -246,7 +246,6 @@ fn colonies_json(w: &World) -> String {
         .iter()
         .map(|c| {
             let sp = &w.corals.species[c.species as usize];
-            let width = sp.soft.as_ref().map_or(0.0, |s| s.stalk_width_cells.round());
             let cells: Vec<String> = c.cells.iter().map(|cell| format!("[{},{}]", cell.x, cell.y)).collect();
             let patches: Vec<String> = c
                 .cells
@@ -254,8 +253,14 @@ fn colonies_json(w: &World) -> String {
                 .filter(|cell| cell.host_c > 0.0)
                 .map(|cell| format!("[{},{}]", cell.x, cell.y))
                 .collect();
-            let stalks: Vec<String> =
-                c.stalks.iter().map(|s| format!("[{},{},{},{width}]", s.foot().0 - 1, s.foot().1, s.height())).collect();
+            let stalks: Vec<String> = c
+                .stalks
+                .iter()
+                .map(|s| {
+                    let steps: Vec<String> = s.steps.iter().map(|p| format!("[{},{}]", p.x, p.y)).collect();
+                    format!(r#"{{"steps":[{}],"angle":{}}}"#, steps.join(","), s.angle)
+                })
+                .collect();
             format!(
                 r#"{{"id":{},"species":"{}","latin":"{}","layer":{},"cells":[{}],"patches":[{}],"stalks":[{}]}}"#,
                 c.id,
