@@ -122,6 +122,9 @@ pub const BUILD_TISSUE: Reaction =
 /// A coral's reserve given off as mucus.
 pub const MUCUS: Reaction = Reaction { reserve_c: -1.0, ..reaction("mucus", &[(DomLC, 1.0)], 0.0, 0.0) };
 
+/// Dissolved organic carbon a coral took up through its tissue, into its reserve.
+pub const ABSORB_C: Reaction = Reaction { reserve_c: 1.0, ..reaction("absorb_c", &[(DomLC, -1.0)], 0.0, 0.0) };
+
 /// Particles a coral caught, digested into its reserve.
 pub const DIGEST_C: Reaction = Reaction { reserve_c: 1.0, ..reaction("digest_c", &[(PomC, -1.0)], 0.0, 0.0) };
 

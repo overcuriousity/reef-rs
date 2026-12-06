@@ -1378,3 +1378,16 @@ place, seed against stock against fixed behaviours, with and without touches.
   reserve to dissolved organic carbon, as any coral's). A piece adrift is dormant: it neither
   fixes nor burns nor catches. One that comes to the overflow leaves the tank and is booked as
   exported. No measured rate of release or settlement was found.
+- **Xenia takes up dissolved organic carbon** (the owner, 2026-12-06): `body.dom_uptake_m_per_day`
+  0.13 for xenia, 0 for Pocillopora. The measured uptake is 4.8 ± 2.1 mg C per m² per h, 15 times
+  the particulate uptake (Bednarz et al. 2012, J. Exp. Biol. 215:3672, results read 2026-12-06), which
+  is 1.1e-7 mol C per m² per s. The model takes up what a piston of this speed passes of the water's
+  labile dissolved organic matter, through polyps that are out; the speed is the measured uptake over
+  an assumed 75 µmol/L of dissolved organic carbon (the measurement's concentration was not read: an
+  assumption). The carbon goes to the reserve; the nitrogen and phosphorus that come with it are
+  given off as ammonia and phosphate at the tissue. In the reference tank's water (30 to 125 µmol/L
+  labile dissolved organic carbon) that is 0.5e-7 to 1.8e-7 mol C per m² per s, a tenth to a quarter
+  of the model xenia's resting burn (about 8e-7): the budget stays as it is, and neither `clearance`
+  nor `maint_host` was changed. The ratio of 15 to the particle catch does not hold in the model,
+  whose xenia catches more particles and drifting cells (about 2.5e-8) than the measured animal.
+  Pocillopora takes none for want of a measurement.

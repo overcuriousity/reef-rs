@@ -21,7 +21,8 @@ use crate::light::{LightField, N_BANDS};
 use crate::net::N_OUT;
 use crate::params::Params;
 use crate::reactions::{
-    BUILD_TISSUE, BURN_RESERVE, CALCIFY, DIGEST_C, DIGEST_N, DIGEST_P, FIX_C, MUCUS, N_FROM_NO3, N_FROM_TAN,
+    ABSORB_C, BUILD_TISSUE, BURN_RESERVE, CALCIFY, DIGEST_C, DIGEST_N, DIGEST_P, FIX_C, MINERALISE_N, MINERALISE_P,
+    MUCUS, N_FROM_NO3, N_FROM_TAN,
     P_FROM_PO4, Reaction, STORE_C,
 };
 use crate::strain::{Pigment, pigment_absorption};
@@ -104,6 +105,8 @@ pub struct ColonyOut {
     pub eaten_c: f64,
     /// Carbon of particles taken in, mol: for the day's totals.
     pub eaten_pom_c: f64,
+    /// Dissolved organic carbon taken up through the tissue, mol: for the day's totals.
+    pub absorbed_c: f64,
     pub cells: Vec<CellOut>,
     pub d_reserve: f64,
     pub d_skeleton: f64,
@@ -270,6 +273,12 @@ fn prepare(
         bound.fields[Field::PomN as usize] += b.assim * cleared_m3 * env.conc[Field::PomN as usize].max(0.0);
         bound.fields[Field::PomP as usize] += b.assim * cleared_m3 * env.conc[Field::PomP as usize].max(0.0);
         bound.drift_c += cleared_m3 * env.drift_c.max(0.0);
+        // 6b. Dissolved organic matter, through the tissue of polyps that are out: the water
+        // a piston of the species' speed passes in the step, with all it holds.
+        let passed_m3 = b.dom_uptake_m_per_day * a * cell.ext as f64 * dt_day;
+        for f in [Field::DomLC, Field::DomLN, Field::DomLP] {
+            bound.fields[f as usize] += passed_m3 * env.conc[f as usize].max(0.0);
+        }
         patches.push(Patch {
             absorbed,
             fix_max,
@@ -322,6 +331,11 @@ struct Tally {
     n_from_no3: f64,
     p_from_po4: f64,
     calcify: f64,
+    /// Dissolved organic carbon taken up, and the nitrogen and phosphorus that came with it
+    /// and are given off as ammonia and phosphate.
+    absorb_c: f64,
+    mineralise_n: f64,
+    mineralise_p: f64,
     /// Tissue lost to particles, mol C (with its nitrogen and phosphorus).
     shed: f64,
     /// Drifting cells caught, mol C: they become particles before they are digested.
@@ -332,7 +346,7 @@ struct Tally {
 }
 
 impl Tally {
-    fn reactions(&self) -> [(&'static Reaction, f64); 12] {
+    fn reactions(&self) -> [(&'static Reaction, f64); 15] {
         [
             (&STORE_C, self.store_c),
             (&FIX_C, self.fix_c),
@@ -346,6 +360,9 @@ impl Tally {
             (&N_FROM_NO3, self.n_from_no3),
             (&P_FROM_PO4, self.p_from_po4),
             (&CALCIFY, self.calcify),
+            (&ABSORB_C, self.absorb_c),
+            (&MINERALISE_N, self.mineralise_n),
+            (&MINERALISE_P, self.mineralise_p),
         ]
     }
 
@@ -444,6 +461,14 @@ pub fn budget(
     let mut food_n = assim(Field::PomN) + b.assim * t.caught * BIOMASS_N_PER_C;
     let mut food_p = assim(Field::PomP) + b.assim * t.caught * BIOMASS_P_PER_C;
     t.digest_c = food_c;
+    // 6b. Dissolved organic matter taken up: its carbon goes to the reserve; the nitrogen and
+    // phosphorus that came with it are given off as ammonia and phosphate, where the tissue
+    // takes what it needs as it takes them from the water.
+    let dissolved =
+        [Field::DomLC, Field::DomLN, Field::DomLP].iter().map(|f| share.fields[*f as usize]).fold(1.0, f64::min);
+    t.absorb_c = dissolved * pre.bound.fields[Field::DomLC as usize];
+    t.mineralise_n = dissolved * pre.bound.fields[Field::DomLN as usize];
+    t.mineralise_p = dissolved * pre.bound.fields[Field::DomLP as usize];
 
     // 5. The symbionts grow on the carbon they fixed beyond their own upkeep, as far as
     // nitrogen and phosphorus allow: from the food first, then ammonia, then nitrate.
@@ -461,7 +486,7 @@ pub fn budget(
     t.store_c = fixed - grow_sym;
 
     // 9. Mucus: a share of the carbon that reached the reserve.
-    let income = t.store_c + food_c;
+    let income = t.store_c + food_c + t.absorb_c;
     t.mucus = b.mucus_max * pre.mean_mucus * income;
     let mut reserve = colony.reserve_c + income - t.mucus;
 
@@ -583,6 +608,7 @@ pub fn budget(
         d_h2o,
         eaten_c: t.caught,
         eaten_pom_c,
+        absorbed_c: t.absorb_c,
         cells,
         d_reserve,
         d_skeleton,
@@ -839,6 +865,63 @@ mod tests {
         empty.drift_c = 0.0;
         assert!(out.d_reserve > run(&colony, &sp, &empty, NAIVE).d_reserve);
         assert_balanced(&out);
+    }
+
+    /// Water as `env` gives it, with dissolved organic matter: 75 µmol/L of carbon (the
+    /// reef water assumed for the measured uptake), and nitrogen and phosphorus with it.
+    fn with_dissolved(mut e: PatchEnv) -> PatchEnv {
+        e.conc[Field::DomLC as usize] = 0.075;
+        e.conc[Field::DomLN as usize] = 0.004;
+        e.conc[Field::DomLP as usize] = 0.0003;
+        e
+    }
+
+    #[test]
+    fn xenia_takes_dissolved_carbon_into_its_reserve() {
+        let (mut colony, sp, e) = crown_patch(0.0, 0.1);
+        colony.cells[0].ext = 1.0;
+        let (plain, rich) = (run(&colony, &sp, &e, NAIVE), run(&colony, &sp, &with_dissolved(e.clone()), NAIVE));
+        assert_eq!(plain.absorbed_c, 0.0, "nothing to take from water without any");
+        // the measured rate: 1.1e-7 mol C per m2 per s from 75 µmol/L, polyps fully out
+        let per_m2_s = rich.absorbed_c / e.area_m2 / DT;
+        assert!((per_m2_s / 1.1e-7 - 1.0).abs() < 0.05, "{per_m2_s:e}");
+        // the water loses it (less the mucus the coral gives off from that income)
+        assert!(rich.d_pool[Field::DomLC as usize] < plain.d_pool[Field::DomLC as usize] - 0.5 * rich.absorbed_c);
+        // the reserve gains what was taken, less the mucus share of it
+        let gain = rich.d_reserve - plain.d_reserve;
+        assert!(gain > 0.5 * rich.absorbed_c && gain <= rich.absorbed_c + 1e-18, "{gain:e} of {:e}", rich.absorbed_c);
+        // its nitrogen and phosphorus come out of the dissolved organic matter in the water's ratio
+        let (dn, dp) = (rich.d_pool[Field::DomLN as usize], rich.d_pool[Field::DomLP as usize]);
+        assert!((dn / -rich.absorbed_c - 0.004 / 0.075).abs() < 1e-12);
+        assert!((dp / -rich.absorbed_c - 0.0003 / 0.075).abs() < 1e-12);
+        assert_balanced(&rich);
+        assert_balanced(&plain);
+    }
+
+    #[test]
+    fn no_dissolved_uptake_with_polyps_in_and_none_by_pocillopora() {
+        let (mut colony, sp, e) = crown_patch(0.0, 0.1);
+        colony.cells[0].ext = 0.0;
+        assert_eq!(run(&colony, &sp, &with_dissolved(e), NAIVE).absorbed_c, 0.0);
+        let (mut colony, sp) = one_patch();
+        colony.cells[0].ext = 1.0;
+        let out = run(&colony, &sp, &with_dissolved(env(0.0, 0.1)), NAIVE);
+        assert_eq!(sp.body.dom_uptake_m_per_day, 0.0);
+        assert_eq!(out.absorbed_c, 0.0);
+        assert_balanced(&out);
+    }
+
+    #[test]
+    fn dissolved_uptake_keeps_to_the_colonys_share() {
+        let (mut colony, sp, e) = crown_patch(0.0, 0.1);
+        colony.cells[0].ext = 1.0;
+        let e = with_dissolved(e);
+        let all = run(&colony, &sp, &e, NAIVE).absorbed_c;
+        let mut share = Share::all();
+        share.fields[Field::DomLC as usize] = 0.25;
+        let part = budget(&colony, &sp, std::slice::from_ref(&e), &[NAIVE], &share, DT, &params());
+        assert!((part.absorbed_c / all - 0.25).abs() < 1e-12);
+        assert_balanced(&part);
     }
 
     /// The naive outputs without the trace of expulsion `Net::flat` leaves.

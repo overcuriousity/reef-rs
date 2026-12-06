@@ -1330,7 +1330,7 @@ impl World {
             let today = &mut self.corals.today;
             today.fixed_c += out.fixed_c;
             today.burnt_c += out.burnt_c;
-            today.eaten_c += out.eaten_c + out.eaten_pom_c;
+            today.eaten_c += out.eaten_c + out.eaten_pom_c + out.absorbed_c;
             let stony = self.corals.species[self.corals.colonies[i].species as usize].plan == BodyPlan::StonyBranching;
             let c = &mut self.corals.colonies[i];
             c.reserve_c = (c.reserve_c + out.d_reserve).max(0.0);
@@ -2736,7 +2736,7 @@ mod tests {
             let out = budget(of(i).0, of(i).1, &sensed.envs[i], &sensed.exprs[i], &share, dt_s, &w.params);
             want.fixed_c += out.fixed_c;
             want.burnt_c += out.burnt_c;
-            want.eaten_c += out.eaten_c + out.eaten_pom_c;
+            want.eaten_c += out.eaten_c + out.eaten_pom_c + out.absorbed_c;
             assert!(out.eaten_pom_c > 0.0, "particles are eaten too");
         }
         assert!(want.fixed_c > 0.0 && want.burnt_c > 0.0 && want.eaten_c > 0.0);

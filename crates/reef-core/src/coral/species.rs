@@ -113,6 +113,9 @@ pub struct Body {
     /// The symbionts a patch always keeps, as a share of `sym_c_m2`: bleaching, expelling and
     /// the daily loss do not take a patch below it, so a bleached patch can recover.
     pub sym_remnant: f64,
+    /// How fast the tissue takes up the water's labile dissolved organic matter, as the speed
+    /// of a piston through the water at the tissue, m per day; 0 for a coral that takes none.
+    pub dom_uptake_m_per_day: f64,
 }
 
 /// What a stony coral has besides: calcification and the shape of its branches. Lengths in
@@ -284,6 +287,7 @@ impl SpeciesDef {
             ("body.attack_cost", b.attack_cost),
             ("body.sym_loss", b.sym_loss),
             ("body.reserve_max", b.reserve_max),
+            ("body.dom_uptake_m_per_day", b.dom_uptake_m_per_day),
         ] {
             number(what, v)?;
         }

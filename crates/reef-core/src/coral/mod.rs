@@ -347,8 +347,8 @@ pub struct Corals {
     pub yesterday: DayTotals,
 }
 
-/// Carbon all colonies together fixed, burnt and ate (drifting microbes and particles) in a
-/// tank day, mol C.
+/// Carbon all colonies together fixed, burnt and ate (drifting microbes, particles and
+/// dissolved organic carbon) in a tank day, mol C.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct DayTotals {
     pub fixed_c: f64,

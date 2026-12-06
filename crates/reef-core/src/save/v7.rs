@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::WorldConfig;
 use crate::config::Layer;
-use crate::coral::species::{Body, BodyPlan, ColourForm, Stony, built_in};
+use crate::coral::species::{BodyPlan, ColourForm, Stony, built_in};
 use crate::coral::{CoralCell, DayTotals, Occupancy, Tip};
 use crate::net::Net;
 use crate::current::compute_current;
@@ -25,7 +25,7 @@ use crate::params::Params;
 use crate::strain::Registry;
 
 /// What the upgrade says it changed, for `reef migrate`.
-pub const NOTE: &str = "format 7 upgraded to 8: the current computed in three dimensions, once; xenia's stalks as paths";
+pub const NOTE: &str = "format 7 upgraded to 8: the current computed in three dimensions, once; xenia's stalks as paths; the species' new values";
 
 /// What a soft species saved before format 8 gets for the values format 8 added, unless the
 /// program knows a species of its name: the values frozen for the built-in xenia (changelog,
@@ -118,6 +118,143 @@ impl Colony {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
+pub struct Body {
+    pub host_c_m2: f64,
+    pub sym_c_m2: f64,
+    pub sym_c_m2_max: f64,
+    pub area_factor: f64,
+    pub depth_min_m: f64,
+    pub ext_floor: f64,
+    pub extend_s: f64,
+    pub retract_s: f64,
+    pub ext_cost: f64,
+    pub pmax: f64,
+    pub o2_excess_max: f64,
+    pub maint_sym: f64,
+    pub sym_growth_max: f64,
+    pub k_tan: f64,
+    pub k_no3: f64,
+    pub k_po4: f64,
+    pub ros_k: f64,
+    pub repair: f64,
+    pub bleach_at: f64,
+    pub bleach_rate: f64,
+    pub temp_max: f64,
+    pub heat_k: f64,
+    pub expel_max: f64,
+    pub maint_host: f64,
+    pub clearance: f64,
+    pub assim: f64,
+    pub feed_cost: f64,
+    pub mucus_max: f64,
+    pub reserve_start: f64,
+    pub reserve_keep: f64,
+    pub cost_tissue_kj: f64,
+    pub starve_rate: f64,
+    pub dead_below: f64,
+    pub reach_cells: f64,
+    pub attack_rate: f64,
+    pub attack_cost: f64,
+    pub sym_loss: f64,
+    pub reserve_max: f64,
+    pub sym_remnant: f64,
+}
+
+impl Body {
+    /// The body as format 8 holds it: every value as the tank held it, and the uptake of
+    /// dissolved organic matter `dom_uptake_m_per_day` added.
+    fn upgrade(self, dom_uptake_m_per_day: f64) -> crate::coral::species::Body {
+        crate::coral::species::Body {
+            host_c_m2: self.host_c_m2,
+            sym_c_m2: self.sym_c_m2,
+            sym_c_m2_max: self.sym_c_m2_max,
+            area_factor: self.area_factor,
+            depth_min_m: self.depth_min_m,
+            ext_floor: self.ext_floor,
+            extend_s: self.extend_s,
+            retract_s: self.retract_s,
+            ext_cost: self.ext_cost,
+            pmax: self.pmax,
+            o2_excess_max: self.o2_excess_max,
+            maint_sym: self.maint_sym,
+            sym_growth_max: self.sym_growth_max,
+            k_tan: self.k_tan,
+            k_no3: self.k_no3,
+            k_po4: self.k_po4,
+            ros_k: self.ros_k,
+            repair: self.repair,
+            bleach_at: self.bleach_at,
+            bleach_rate: self.bleach_rate,
+            temp_max: self.temp_max,
+            heat_k: self.heat_k,
+            expel_max: self.expel_max,
+            maint_host: self.maint_host,
+            clearance: self.clearance,
+            assim: self.assim,
+            feed_cost: self.feed_cost,
+            mucus_max: self.mucus_max,
+            reserve_start: self.reserve_start,
+            reserve_keep: self.reserve_keep,
+            cost_tissue_kj: self.cost_tissue_kj,
+            starve_rate: self.starve_rate,
+            dead_below: self.dead_below,
+            reach_cells: self.reach_cells,
+            attack_rate: self.attack_rate,
+            attack_cost: self.attack_cost,
+            sym_loss: self.sym_loss,
+            reserve_max: self.reserve_max,
+            sym_remnant: self.sym_remnant,
+            dom_uptake_m_per_day,
+        }
+    }
+
+    #[cfg(test)]
+    fn from_current(b: &crate::coral::species::Body) -> Body {
+        Body {
+            host_c_m2: b.host_c_m2,
+            sym_c_m2: b.sym_c_m2,
+            sym_c_m2_max: b.sym_c_m2_max,
+            area_factor: b.area_factor,
+            depth_min_m: b.depth_min_m,
+            ext_floor: b.ext_floor,
+            extend_s: b.extend_s,
+            retract_s: b.retract_s,
+            ext_cost: b.ext_cost,
+            pmax: b.pmax,
+            o2_excess_max: b.o2_excess_max,
+            maint_sym: b.maint_sym,
+            sym_growth_max: b.sym_growth_max,
+            k_tan: b.k_tan,
+            k_no3: b.k_no3,
+            k_po4: b.k_po4,
+            ros_k: b.ros_k,
+            repair: b.repair,
+            bleach_at: b.bleach_at,
+            bleach_rate: b.bleach_rate,
+            temp_max: b.temp_max,
+            heat_k: b.heat_k,
+            expel_max: b.expel_max,
+            maint_host: b.maint_host,
+            clearance: b.clearance,
+            assim: b.assim,
+            feed_cost: b.feed_cost,
+            mucus_max: b.mucus_max,
+            reserve_start: b.reserve_start,
+            reserve_keep: b.reserve_keep,
+            cost_tissue_kj: b.cost_tissue_kj,
+            starve_rate: b.starve_rate,
+            dead_below: b.dead_below,
+            reach_cells: b.reach_cells,
+            attack_rate: b.attack_rate,
+            attack_cost: b.attack_cost,
+            sym_loss: b.sym_loss,
+            reserve_max: b.reserve_max,
+            sym_remnant: b.sym_remnant,
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Soft {
     pub c_per_m3: f64,
     pub stalk_width_cells: f64,
@@ -148,14 +285,17 @@ impl SpeciesDef {
     /// The species as format 8 holds it: every value as the tank held it, and what format 8
     /// added from the built-in species of the same name, or the frozen values.
     fn upgrade(self, built_in: &[crate::coral::species::SpeciesDef]) -> crate::coral::species::SpeciesDef {
-        let known = built_in.iter().find(|b| b.name == self.name).and_then(|b| b.soft.as_ref());
+        let program = built_in.iter().find(|b| b.name == self.name);
+        let known = program.and_then(|b| b.soft.as_ref());
+        // a species the program does not know takes up no dissolved organic matter
+        let dom_uptake = program.map_or(0.0, |b| b.body.dom_uptake_m_per_day);
         crate::coral::species::SpeciesDef {
             name: self.name,
             latin: self.latin,
             origin: self.origin,
             plan: self.plan,
             forms: self.forms,
-            body: self.body,
+            body: self.body.upgrade(dom_uptake),
             stony: self.stony,
             soft: self.soft.map(|s| crate::coral::species::Soft {
                 c_per_m3: s.c_per_m3,
@@ -188,7 +328,7 @@ impl SpeciesDef {
             origin: d.origin.clone(),
             plan: d.plan,
             forms: d.forms.clone(),
-            body: d.body.clone(),
+            body: Body::from_current(&d.body),
             stony: d.stony.clone(),
             soft: d.soft.as_ref().map(|s| Soft {
                 c_per_m3: s.c_per_m3,
