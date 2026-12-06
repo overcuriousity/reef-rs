@@ -1165,3 +1165,28 @@ Decided by the owner on 2026-12-06 on the proposals of `docs/handoff-2026-12-06.
   settings; more generations may be asked for. A generation passes on only its best `keep` networks,
   so the result is that of a run that never stopped (unit test). Reason: a cloud session's container
   is suspended when the session idles, which killed a hatch at generation 35 of 200 on 2026-12-06.
+
+## 2026-12-06: new coral cells take symbionts from the tissue beside them
+
+A fault, found by the long check of a stocked tank (`docs/gates-stage2.md`, "The check: a grown xenia").
+No number changes.
+
+- **The fault.** A colony's new cells were made without host tissue and without symbionts
+  (`soft::reshape`, `skeleton::grow`). The body's tissue rule fills in the host, but symbionts multiply
+  only where there are some (`sym_growth_max` × the cell's own symbionts), so a new cell stayed without
+  for ever. For xenia the new top row takes over the crown and the light and shades the old one: on the
+  day both xenia colonies of the check gained a row, the tank's fixed carbon fell from 0.80 to 0.31 mmol
+  a day and stayed there, and both colonies lost reserve from then on. Pocillopora's new surface cells
+  had the same fault wherever no buried tissue moved into them.
+- **The rule now** (`Colony::seed_symbionts`): a new cell without symbionts takes half the symbionts of
+  the nearest cell of its colony that has some (the lower index among equals); for a stony coral only
+  new cells that touch water, since inner cells hold no tissue. Symbionts move, none are made. Reason:
+  new tissue is grown by the tissue beside it and carries its symbionts along. **(author's call on the
+  rule; the alternative, symbionts spreading into empty tissue at a rate, needs a new number)**
+- **Checked in the tank:** the same run from tank day 60 with the rule. After the new rows the tank's
+  fixed carbon dipped to 0.64 for two days and was back above 0.80 ten days later; both xenia colonies
+  kept gaining reserve.
+- Not changed: a patch that sheds symbionts under stress never reaches none (the loss is a share of what
+  is there), so it can recover; after a very long bleaching the remnant is tiny and recovery takes
+  months. The owner wants bleaching recoverable (2026-12-06); whether a guaranteed remnant is needed is
+  part of the review of the corals' numbers against opened sources.
