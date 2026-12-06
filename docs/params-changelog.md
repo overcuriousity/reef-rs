@@ -1156,3 +1156,7 @@ Decided by the owner on 2026-12-06 on the proposals of `docs/handoff-2026-12-06.
 - **Feeding.** The owner wants a higher share than 2 % tried. `reef run --feed-share <share>` feeds a
   run by another share than the tank's; the result keeps the tank's own. The number is not changed
   yet.
+- **`reef run` and its feeding (two minors deferred from the Plan B2 review).** `--no-feed` now rests the
+  tank's own meal times for the run as well (before, a tank with meal times was still fed, without a
+  line); the feeder comes back before the result is saved, as always. The line the run prints about its
+  feeding is also written to the measurement log as a note.

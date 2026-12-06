@@ -425,9 +425,20 @@ fn run_forward(
     if let Some(share) = feed_share {
         world.params.equipment.feed_share_per_day = share;
     }
-    if feed {
-        println!("{}", maintenance::evaluation_line(&world));
+    let feeding = if feed {
+        let line = maintenance::evaluation_line(&world);
         maintenance::evaluation_meal(&mut world, &own_feeder);
+        line
+    } else {
+        // not fed means not fed: the tank's own meal times rest for the run too
+        world.equip.feeder.times_s.clear();
+        "feeding: none (--no-feed)".to_string()
+    };
+    println!("{feeding}");
+    if let (Some(writer), Some(dir)) = (log.as_mut(), log_dir) {
+        writer
+            .note(world.step, &feeding)
+            .map_err(|e| format!("cannot write the log in {}: {e}", dir.display()))?;
     }
     let mut day_started = Instant::now();
     let mut steps_today = 0u64;
