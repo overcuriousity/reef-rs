@@ -51,7 +51,13 @@ fn flow_at(w: &World, k: usize) -> f64 {
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
-    let water = save::load(Path::new(&a[if a[1] == "site" { 2 } else { 3 }])).unwrap().held_water();
+    let mut water = save::load(Path::new(&a[if a[1] == "site" { 2 } else { 3 }])).unwrap().held_water();
+    // PROBE_N and PROBE_P multiply the held water's nitrogen (ammonia, nitrate) and phosphate
+    let times = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(1.0);
+    for f in [reef_core::fields::Field::Tan, reef_core::fields::Field::No3] {
+        water.conc[f as usize] *= times("PROBE_N");
+    }
+    water.conc[reef_core::fields::Field::Po4 as usize] *= times("PROBE_P");
     if a[1] == "site" {
         let sp: usize = a[3].parse().unwrap();
         let mut w = reef::hatch::side_world(1, &water);
