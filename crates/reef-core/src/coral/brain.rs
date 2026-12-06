@@ -35,6 +35,28 @@ pub fn naive_net() -> Net {
     Net::flat(NAIVE)
 }
 
+/// The level a seeded network holds a behaviour at: nearly full, and near enough to the
+/// middle of the output's range that mutation can still move it.
+pub const SEEDED_LEVEL: f32 = 0.95;
+
+/// The network a species' hatchery starts from beside the naive one (spec section 7): made
+/// by hand to show what the animal does. Polyps out at all hours, and pulsing at all hours if
+/// the species pulses (`pulses`; Kremien et al. 2013: over 95 % of the time, night included);
+/// a touch draws the polyps in (hidden unit 0 reads the touch and pulls the extension from
+/// `SEEDED_LEVEL` down to `1 - SEEDED_LEVEL` at a full touch). Everything else is `NAIVE`.
+pub fn seeded_net(pulses: bool) -> Net {
+    let mut levels = NAIVE;
+    levels[COUT_EXTEND] = SEEDED_LEVEL;
+    if pulses {
+        levels[COUT_PULSE] = SEEDED_LEVEL;
+    }
+    let mut net = Net::flat(levels);
+    // a full touch drives the unit to 4 / (1 + 4) = 0.8
+    net.w1[0][CIN_TOUCH] = 4.0;
+    net.w2[COUT_EXTEND][0] = -2.0 * net.b2[COUT_EXTEND] / 0.8;
+    net
+}
+
 /// What a patch senses, in the order of the network's inputs.
 pub const CIN_LIGHT: usize = 0;
 pub const CIN_LIGHT_MEAN: usize = 1;
@@ -274,6 +296,26 @@ mod tests {
     use crate::inventory::amounts_elements;
     use crate::light::N_BANDS;
     use crate::rng::{hash64, unit};
+
+    #[test]
+    fn a_seeded_network_holds_its_polyps_out_and_draws_them_in_on_touch() {
+        let mut x = [0.0f32; N_IN];
+        x[CIN_ONE] = 1.0;
+        for light in [0.0, 3.0] {
+            x[CIN_LIGHT] = light;
+            x[CIN_TOUCH] = 0.0;
+            let (pulsing, still) = (seeded_net(true).eval(&x), seeded_net(false).eval(&x));
+            assert!((pulsing[COUT_EXTEND] - SEEDED_LEVEL).abs() < 1e-4, "{pulsing:?}");
+            assert!((pulsing[COUT_PULSE] - SEEDED_LEVEL).abs() < 1e-4);
+            assert!((still[COUT_EXTEND] - SEEDED_LEVEL).abs() < 1e-4);
+            assert!((still[COUT_PULSE] - NAIVE[COUT_PULSE]).abs() < 1e-4);
+            assert!((pulsing[COUT_FEED] - NAIVE[COUT_FEED]).abs() < 1e-4);
+            x[CIN_TOUCH] = 1.0;
+            let touched = seeded_net(true).eval(&x);
+            assert!((touched[COUT_EXTEND] - (1.0 - SEEDED_LEVEL)).abs() < 1e-3, "{touched:?}");
+            assert!((touched[COUT_PULSE] - SEEDED_LEVEL).abs() < 1e-4, "the touch moves the extension only");
+        }
+    }
 
     fn corals() -> Corals {
         Corals {

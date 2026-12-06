@@ -4,7 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use reef_core::config::{Layer, STEPS_PER_DAY};
+use reef_core::config::{FINE, Layer, STEPS_PER_DAY};
+use reef_core::coral::place::NoonLight;
+use reef_core::equipment::Equipment;
 use reef_core::fields::{Field, N_FIELDS};
 use reef_core::net::Net;
 use reef_core::rng::hash64;
@@ -14,6 +16,124 @@ use reef_core::{Command, Params, World, WorldConfig};
 /// A disturbance reaches the patches within this many fine cells of the frag's place.
 pub const DISTURB_RADIUS: u8 = 6;
 const SALT_DISTURB: u64 = 0x4A7C_0001;
+
+/// The lamp counts as lit above this PAR at the surface (moonlight stays below it).
+const LIT_ABOVE: f64 = 10.0;
+/// A frag's behaviour is read this often over its last day.
+const READ_EVERY: u64 = 60;
+
+/// What the hatchery takes from the tank its frags are bred for (spec section 8): the tank's
+/// parameters and lamp, and the current and noon light of the place a frag is set at there.
+#[derive(Clone, Debug)]
+pub struct Tank {
+    pub params: Params,
+    /// The tank's equipment; the side world takes its lamp, caps, schedule and moonlight.
+    pub equip: Equipment,
+    /// The fine cell of the rock layer a frag of the species is set at in the tank.
+    pub at: (usize, usize),
+    pub flow_m_s: f64,
+    pub noon_par: f64,
+}
+
+impl Tank {
+    /// The conditions of `world` for a frag of `species`: at the highest place of the rock
+    /// layer that takes one in a current of at least 0.15 m/s (any current if there is none
+    /// such), among equals the fastest water. That is where frags are set for the checks
+    /// (`tools/place-frags`).
+    pub fn of(world: &World, species: usize) -> Result<Tank, String> {
+        let noon = NoonLight::of(world);
+        let mut sites: Vec<Site> = sites(world, &noon, species);
+        if sites.iter().any(|s| s.flow_m_s >= 0.15) {
+            sites.retain(|s| s.flow_m_s >= 0.15);
+        }
+        sites.sort_by(|p, q| p.at.1.cmp(&q.at.1).then(q.flow_m_s.total_cmp(&p.flow_m_s)));
+        let Some(site) = sites.first() else {
+            return Err("the tank has no place for a frag of this species".into());
+        };
+        Ok(Tank {
+            params: world.params.clone(),
+            equip: world.equip.clone(),
+            at: site.at,
+            flow_m_s: site.flow_m_s,
+            noon_par: site.noon_par,
+        })
+    }
+}
+
+/// A place for a frag: its fine cell of the rock layer, the fastest current at its
+/// environment cell or beside it (what a patch there meets), and the noon light on the cells
+/// a frag would take (`NoonLight::par_at`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Site {
+    pub at: (usize, usize),
+    pub flow_m_s: f64,
+    pub noon_par: f64,
+}
+
+/// Every place of the rock layer that takes a frag of `species`, row by row from the top.
+fn sites(world: &World, noon: &NoonLight, species: usize) -> Vec<Site> {
+    let occ = &world.corals.occ[Layer::Rock as usize];
+    let (fw, fh) = (occ.w, occ.h);
+    let (gw, gh) = (world.grid.w, world.grid.h);
+    let flow_at = |x: usize, y: usize| {
+        let (ex, ey) = (x / FINE, y / FINE);
+        let mut best = 0.0f32;
+        for ny in ey.saturating_sub(1)..=(ey + 1).min(gh - 1) {
+            for nx in ex.saturating_sub(1)..=(ex + 1).min(gw - 1) {
+                best = best.max(world.flow.speed[ny * gw + nx]);
+            }
+        }
+        best as f64
+    };
+    (0..fw * fh)
+        .map(|i| (i % fw, i / fw))
+        .filter(|(x, y)| {
+            world.corals.can_place([&world.grid, &world.front], species, Layer::Rock, *x, *y, &world.params).is_ok()
+        })
+        .map(|(x, y)| Site {
+            at: (x, y),
+            flow_m_s: flow_at(x, y),
+            noon_par: noon.par_at(world, species, Layer::Rock, x, y).unwrap_or(0.0),
+        })
+        .collect()
+}
+
+/// Where the hatchery's frags stand in the side world `base`: without a tank the first place
+/// from the top; with one, the place whose current and noon light are nearest the tank's
+/// place (the sum of the two ratios' logarithms, the first of equals).
+pub fn site_for(base: &World, species: usize, tank: Option<&Tank>) -> Result<Site, String> {
+    let all = sites(base, &NoonLight::of(base), species);
+    let far = |s: &Site, t: &Tank| {
+        if s.flow_m_s <= 0.0 || s.noon_par <= 0.0 {
+            return f64::INFINITY;
+        }
+        (s.flow_m_s / t.flow_m_s).ln().abs() + (s.noon_par / t.noon_par).ln().abs()
+    };
+    let best = match tank {
+        None => all.first(),
+        Some(t) => all.iter().min_by(|p, q| far(p, t).total_cmp(&far(q, t))),
+    };
+    best.copied().ok_or_else(|| "the side world has no place for a frag of this species".into())
+}
+
+/// What a frag did over its last day: how far its polyps were out and how strongly it
+/// pulsed, each a mean over its patches, under the lamp and in the dark. 0 where there was
+/// no such hour or nothing lived.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Behaviour {
+    pub ext_lit: f64,
+    pub ext_dark: f64,
+    pub pulse_lit: f64,
+    pub pulse_dark: f64,
+}
+
+impl Behaviour {
+    pub const NAMES: [&'static str; 4] = ["ext_lit", "ext_dark", "pulse_lit", "pulse_dark"];
+
+    pub fn values(&self) -> [f64; 4] {
+        [self.ext_lit, self.ext_dark, self.pulse_lit, self.pulse_dark]
+    }
+}
 
 /// What a hatchery run is made of.
 #[derive(Clone, Debug)]
@@ -38,6 +158,8 @@ pub struct Settings {
     /// A run taken up again: the generations already done and the best networks of the last
     /// of them, best first (at least `keep`); the run goes on as if it had never stopped.
     pub resume: Option<(u32, Vec<Net>)>,
+    /// The tank the frags are bred for; without one the side world is a new small tank's.
+    pub tank: Option<Tank>,
 }
 
 impl Settings {
@@ -65,6 +187,7 @@ impl Settings {
             disturb_per_day: 3,
             water,
             resume: None,
+            tank: None,
         }
     }
 
@@ -77,8 +200,21 @@ impl Settings {
 /// The side world all evaluations start from: the smallest tank of `seed` at midnight of
 /// its first day, no colony, its water set to `water`.
 pub fn side_world(seed: u64, water: &HeldWater) -> World {
+    side_world_of(seed, water, None)
+}
+
+/// As `side_world`, with the parameters and the lamp (its channels, caps, schedule and
+/// moonlight) of `tank` if one is given.
+pub fn side_world_of(seed: u64, water: &HeldWater, tank: Option<&Tank>) -> World {
     let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed };
-    let mut world = World::create(cfg, Params::default_params(), 0).expect("the smallest tank can be made");
+    let params = tank.map_or_else(Params::default_params, |t| t.params.clone());
+    let mut world = World::create(cfg, params, 0).expect("the smallest tank can be made");
+    if let Some(t) = tank {
+        world.equip.lamp = t.equip.lamp.clone();
+        world.equip.lamp_caps = t.equip.lamp_caps.clone();
+        world.equip.schedule = t.equip.schedule.clone();
+        world.equip.moon = t.equip.moon.clone();
+    }
     world.hold_water(water);
     world
 }
@@ -178,12 +314,21 @@ pub fn place(world: &mut World, species: usize, net: &Net) -> Result<(u32, (usiz
     Ok((id, (x, y)))
 }
 
+/// Sets a frag of `species` (its first colour form) with `net` at the fine cell `at` of the
+/// rock layer. Returns the colony's id.
+pub fn place_at(world: &mut World, species: usize, net: &Net, at: (usize, usize)) -> Result<u32, String> {
+    world.add_frag_with(species, 0, net.clone(), Layer::Rock, at.0, at.1)
+}
+
 /// Runs `steps` with the corals alone in the held water, the frag at `site` disturbed at the
 /// day's disturbances, and returns the tissue carbon plus reserve, in mol C, of all that
-/// lives in the side world then (the frag, and whatever it bred); 0 if nothing does.
-pub fn run_frag(world: &mut World, site: (usize, usize), steps: u64, s: &Settings) -> f64 {
+/// lives in the side world then (the frag, and whatever it bred), 0 if nothing does; and
+/// what the living did over the last day of the run (`Behaviour`, read every minute).
+pub fn run_frag(world: &mut World, site: (usize, usize), steps: u64, s: &Settings) -> (f64, Behaviour) {
     let mut today: (u64, Vec<u64>) = (u64::MAX, Vec::new());
-    for _ in 0..steps {
+    // sums of extension and pulsing and the count of patches read: lit, dark
+    let mut read = [[0.0f64; 3]; 2];
+    for done in 0..steps {
         let (day, of_day) = (world.step / STEPS_PER_DAY, world.step % STEPS_PER_DAY);
         if today.0 != day {
             today = (day, disturbances(s.seed, day as u32, s.disturb_per_day));
@@ -195,18 +340,41 @@ pub fn run_frag(world: &mut World, site: (usize, usize), steps: u64, s: &Setting
             world.drain_events();
         }
         world.step_corals_only(&s.water);
+        if steps - done <= STEPS_PER_DAY && done % READ_EVERY == 0 {
+            let lit = world.lamp_at(world.step).iter().sum::<f64>() > LIT_ABOVE;
+            let sums = &mut read[if lit { 0 } else { 1 }];
+            for cell in world.corals.colonies.iter().filter(|c| c.alive).flat_map(|c| &c.cells) {
+                sums[0] += cell.ext as f64;
+                sums[1] += cell.pulse as f64;
+                sums[2] += 1.0;
+            }
+        }
     }
-    world.corals.colonies.iter().filter(|c| c.alive).map(|c| c.tissue_c() + c.reserve_c).sum()
+    let mean = |sums: [f64; 3], k: usize| if sums[2] > 0.0 { sums[k] / sums[2] } else { 0.0 };
+    let did = Behaviour {
+        ext_lit: mean(read[0], 0),
+        ext_dark: mean(read[1], 0),
+        pulse_lit: mean(read[0], 1),
+        pulse_dark: mean(read[1], 1),
+    };
+    (world.corals.colonies.iter().filter(|c| c.alive).map(|c| c.tissue_c() + c.reserve_c).sum(), did)
 }
 
-/// Puts one frag with `net` into a copy of `base`, runs `steps` with the corals alone and
-/// the day's disturbances (radius 6 fine cells, at the frag), and returns its tissue
-/// carbon plus reserve in mol C (`run_frag`); 0 if it died or found no place.
-pub fn evaluate(base: &World, species: usize, net: &Net, steps: u64, s: &Settings) -> f64 {
+/// Puts one frag with `net` at `at` into a copy of `base`, runs `steps` with the corals alone
+/// and the day's disturbances (radius 6 fine cells, at the frag), and returns its tissue
+/// carbon plus reserve in mol C and what it did (`run_frag`); 0 if it died or could not stand.
+pub fn evaluate(
+    base: &World,
+    species: usize,
+    net: &Net,
+    steps: u64,
+    s: &Settings,
+    at: (usize, usize),
+) -> (f64, Behaviour) {
     let mut world = base.clone();
-    match place(&mut world, species, net) {
-        Ok((_, site)) => run_frag(&mut world, site, steps, s),
-        Err(_) => 0.0,
+    match place_at(&mut world, species, net, at) {
+        Ok(_) => run_frag(&mut world, at, steps, s),
+        Err(_) => (0.0, Behaviour::default()),
     }
 }
 
@@ -235,6 +403,7 @@ pub(crate) mod tests {
             disturb_per_day: 3,
             water: w.held_water(),
             resume: None,
+            tank: None,
         };
         (w.clone(), s)
     }
@@ -256,7 +425,7 @@ pub(crate) mod tests {
         s.disturb_per_day = 2000;
         let (id, site) = place(&mut w, 0, &naive_net()).unwrap();
         let start = w.inventory();
-        let score = run_frag(&mut w, site, 200, &s);
+        let (score, _) = run_frag(&mut w, site, 200, &s);
         assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
         let c = w.corals.colonies.iter().find(|c| c.id == id).unwrap();
         assert!(c.alive && score > 0.0);
@@ -387,7 +556,7 @@ pub(crate) mod tests {
             cell.host_c = 0.0;
             cell.sym_c = 0.0;
         }
-        assert_eq!(run_frag(&mut w, site, 12, &s), 0.0);
+        assert_eq!(run_frag(&mut w, site, 12, &s).0, 0.0);
         assert!(!w.corals.colonies[0].alive);
     }
 
@@ -395,10 +564,15 @@ pub(crate) mod tests {
     fn a_frag_scores_its_tissue_and_reserve() {
         let (base, s) = base();
         for species in [0, 1] {
-            let score = evaluate(&base, species, &naive_net(), 12, &s);
+            let at = site_for(&base, species, None).unwrap().at;
+            let (score, did) = evaluate(&base, species, &naive_net(), 12, &s, at);
+            // 12 steps from midnight: all dark, the polyps where the frag came with them
+            assert_eq!((did.ext_lit, did.pulse_lit), (0.0, 0.0));
+            assert!(did.ext_dark > 0.0 && did.ext_dark <= 1.0, "{did:?}");
             // the same by hand
             let mut w = base.clone();
             let (_, site) = place(&mut w, species, &naive_net()).unwrap();
+            assert_eq!(site, at, "without a tank the frag stands on the first place from the top");
             let before = w.corals.colonies[0].tissue_c() + w.corals.colonies[0].reserve_c;
             run_frag(&mut w, site, 12, &s);
             let c = &w.corals.colonies[0];
@@ -407,6 +581,45 @@ pub(crate) mod tests {
             assert_eq!(w.step, 12);
         }
         assert_eq!(base.step, 0, "the base is not changed");
+    }
+
+    /// With a tank the side world has its lamp and parameters, and the frag stands where the
+    /// current and the noon light are nearest those of the tank's place.
+    #[test]
+    fn with_a_tank_the_frag_stands_in_its_current_and_light() {
+        let (w, s) = base();
+        let noon = NoonLight::of(&w);
+        let all = sites(&w, &noon, 1);
+        // a "tank" whose place is one of the side world's own, far down the list
+        let wanted = all[all.len() * 2 / 3];
+        let mut tank = Tank::of(&w, 1).unwrap();
+        assert!(tank.flow_m_s > 0.0 && tank.noon_par > 0.0, "{tank:?}");
+        (tank.flow_m_s, tank.noon_par) = (wanted.flow_m_s, wanted.noon_par);
+        let found = site_for(&w, 1, Some(&tank)).unwrap();
+        assert_eq!((found.flow_m_s, found.noon_par), (wanted.flow_m_s, wanted.noon_par));
+        // the lamp and the parameters are the tank's
+        tank.equip.lamp.channels[0].max_umol *= 0.5;
+        tank.params.coral.touch_fade_s *= 2.0;
+        let side = side_world_of(3, &s.water, Some(&tank));
+        assert_eq!(side.equip.lamp, tank.equip.lamp);
+        assert_eq!(side.params.coral.touch_fade_s, tank.params.coral.touch_fade_s);
+        assert_ne!(side.equip.lamp, w.equip.lamp);
+    }
+
+    /// A frag's behaviour is the mean of its patches over the last day, lit and dark apart.
+    #[test]
+    fn a_frags_behaviour_is_read_lit_and_dark() {
+        let (mut w, s) = base();
+        // an hour before the lamp's brightest step, for 10 minutes; then at midnight
+        let at = site_for(&w, 1, None).unwrap().at;
+        let seeded = reef_core::coral::brain::seeded_net(true);
+        let dark = evaluate(&w, 1, &seeded, 100, &s, at).1;
+        assert_eq!((dark.ext_lit, dark.pulse_lit), (0.0, 0.0));
+        assert!(dark.pulse_dark > 0.0, "{dark:?}");
+        w.shift_clock(12 * 3600);
+        let lit = evaluate(&w, 1, &seeded, 100, &s, at).1;
+        assert_eq!((lit.ext_dark, lit.pulse_dark), (0.0, 0.0));
+        assert!(lit.ext_lit > 0.0 && lit.pulse_lit > 0.0, "{lit:?}");
     }
 
     #[test]

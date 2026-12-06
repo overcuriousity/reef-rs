@@ -289,9 +289,19 @@ fn run(cli: Cli) -> Result<(), String> {
             if !reef_core::coral::species::built_in().iter().any(|d| d.name == species) {
                 return Err(format!("there is no coral species {species:?}"));
             }
+            let mut tank = None;
             let (held, water_from) = match &water {
                 Some(path) => {
-                    let held = reef::hatch::side_world::held_water_of(&open_world(path)?, water_log.as_deref())?;
+                    let world = open_world(path)?;
+                    let held = reef::hatch::side_world::held_water_of(&world, water_log.as_deref())?;
+                    let index = world.corals.species.iter().position(|d| d.name == species);
+                    let index = index.ok_or_else(|| format!("{} has no species {species:?}", path.display()))?;
+                    let found = reef::hatch::Tank::of(&world, index)?;
+                    println!(
+                        "the tank's place for a frag: fine ({}, {}), {:.3} m/s, noon light {:.0}",
+                        found.at.0, found.at.1, found.flow_m_s, found.noon_par
+                    );
+                    tank = Some(found);
                     let mut from = format!("the open water of {}", path.display());
                     if let Some(dir) = &water_log {
                         from +=
@@ -307,6 +317,16 @@ fn run(cli: Cli) -> Result<(), String> {
             };
             let mut settings = reef::hatch::Settings::new(species, generations, population, days, seed, threads, held);
             settings.steps = steps;
+            settings.tank = tank;
+            {
+                let base = reef::hatch::base_world(&settings);
+                let index = base.corals.species.iter().position(|d| d.name == settings.species);
+                let site = reef::hatch::side_world::site_for(&base, index.unwrap_or(0), settings.tank.as_ref())?;
+                println!(
+                    "the hatchery's place: fine ({}, {}), {:.3} m/s, noon light {:.0}",
+                    site.at.0, site.at.1, site.flow_m_s, site.noon_par
+                );
+            }
             if resume {
                 let (done, best) = reef::hatch::stopped_at(&settings, &out)?;
                 println!("taken up after generation {done}");
@@ -315,11 +335,15 @@ fn run(cli: Cli) -> Result<(), String> {
             let started = Instant::now();
             let stock = reef::hatch::hatch(&settings, &water_from, &out, &mut |g| {
                 println!(
-                    "generation {} of {generations}: best {:.4e}, median {:.4e} mol C, {} of {population} alive ({:.0} s)",
+                    "generation {} of {generations}: best {:.4e}, median {:.4e} mol C, {} of {population} alive; polyps out {:.2} lit {:.2} dark, pulsing {:.2} lit {:.2} dark ({:.0} s)",
                     g.generation,
                     g.best,
                     g.median,
                     g.alive,
+                    g.behaviour.ext_lit,
+                    g.behaviour.ext_dark,
+                    g.behaviour.pulse_lit,
+                    g.behaviour.pulse_dark,
                     started.elapsed().as_secs_f64()
                 );
             })?;

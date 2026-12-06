@@ -14,10 +14,17 @@ fn mutant(parent: &Net, seed: u64, generation: u64, index: usize, p: &Params) ->
     net
 }
 
-/// The first generation: the naive network, then `n - 1` mutants of it.
-pub fn first_generation(n: usize, seed: u64, p: &Params) -> Vec<Net> {
+/// The first generation: the naive network, the seeded network `seeded` (spec section 7),
+/// then mutants of the two in turn, the seeded one's first.
+pub fn first_generation(n: usize, seed: u64, p: &Params, seeded: &Net) -> Vec<Net> {
     let naive = naive_net();
-    (0..n).map(|i| if i == 0 { naive.clone() } else { mutant(&naive, seed, 0, i, p) }).collect()
+    (0..n)
+        .map(|i| match i {
+            0 => naive.clone(),
+            1 => seeded.clone(),
+            _ => mutant(if i % 2 == 0 { seeded } else { &naive }, seed, 0, i, p),
+        })
+        .collect()
 }
 
 /// Indices of `fitness` from best to worst; equal fitness keeps the lower index first.
@@ -51,6 +58,12 @@ pub fn from_kept(kept: &[Net], n: usize, seed: u64, generation: u64, p: &Params)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use reef_core::coral::brain::seeded_net;
+
+    /// The first generation with a pulsing species' seed.
+    fn first_generation(n: usize, seed: u64, p: &Params) -> Vec<Net> {
+        super::first_generation(n, seed, p, &seeded_net(true))
+    }
 
     fn weights(n: &Net) -> Vec<f32> {
         n.w1.iter().flatten().chain(&n.b1).chain(n.w2.iter().flatten()).chain(&n.b2).copied().collect()
@@ -112,14 +125,17 @@ mod tests {
     }
 
     #[test]
-    fn the_first_generation_starts_from_the_naive_network() {
-        let nets = first_generation(5, 1, &params());
-        assert_eq!(nets.len(), 5);
-        assert_eq!(nets[0], naive_net());
-        for (i, n) in nets.iter().enumerate().skip(1) {
-            assert!(shared(n, &naive_net()) >= 0.5 && *n != naive_net(), "network {i}");
+    fn the_first_generation_starts_from_the_naive_and_the_seeded_network() {
+        let nets = first_generation(6, 1, &params());
+        assert_eq!(nets.len(), 6);
+        assert_eq!((&nets[0], &nets[1]), (&naive_net(), &seeded_net(true)));
+        for (i, n) in nets.iter().enumerate().skip(2) {
+            // mutants of the two in turn, the seeded one's first
+            let parent = if i % 2 == 0 { seeded_net(true) } else { naive_net() };
+            assert!(shared(n, &parent) >= 0.5 && *n != parent, "network {i}");
             assert!(nets[..i].iter().all(|other| other != n), "network {i} is a copy");
         }
+        assert_eq!(first_generation(1, 1, &params()), [naive_net()]);
         assert!(first_generation(0, 1, &params()).is_empty());
     }
 }

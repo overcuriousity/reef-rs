@@ -137,7 +137,8 @@ fn hatch_writes_a_stock() {
     let stock = std::fs::read(dir.join("stock/stock.bin")).unwrap();
     assert_eq!(reef_core::coral::species::read_stock("pulsing_xenia", &stock).unwrap().len(), 2);
     let log = std::fs::read_to_string(dir.join("stock/hatch-log.jsonl")).unwrap();
-    assert_eq!(log.lines().count(), 2, "{log}");
+    assert_eq!(log.lines().count(), 3, "{log}");
+    assert!(log.lines().last().unwrap().contains("\"seeded\""), "{log}");
     // an unknown species is an error, and nothing is written
     let o = reef(&dir, &["hatch", "--species", "acropora", "--out", "none"]);
     assert!(!o.status.success());
