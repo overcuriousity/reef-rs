@@ -8,12 +8,12 @@
 // goes through the page's one Api (its budget of questions) and is not asked while the stream
 // is not live.
 //
-// The corals are drawn from the coral art (sprites.js), loaded once for the page from
-// `sprites/` beside it. Until it has loaded, and while it fails to load (asked for again after
-// lampRetryS, as the lamp is), the view shows the scene without corals, as before the corals
-// came; once it is there, each tank gets a coral scene (coralscene.js), fed from the Tank's
-// coral pictures and colony rows through a Corals (corals.js), which is reset when the step
-// went back.
+// Each tank gets a coral scene (coralscene.js): the scene's picture with the front layer's
+// sand and rock and the corals, fed from the Tank's coral pictures and colony rows through a
+// Corals (corals.js), which is reset when the step went back. The corals are drawn from the
+// coral art (sprites.js), loaded once for the page from `sprites/` beside it. Until it has
+// loaded, and while it fails to load (asked for again after lampRetryS, as the lamp is), the
+// coral scene draws no corals; the front layer is drawn all the same.
 //
 // Over the canvas lies page text: the menu and its panels (menu.js, readouts.js), the quick
 // readings on the tank's top left corner (seen with the menu), the storage error's red line.
@@ -84,12 +84,13 @@ let live = false;
 let lampTimer = null;
 const adaptParam = Number.parseFloat(new URLSearchParams(location.search).get("adapt"));
 const sceneOptions = adaptParam >= 0 && adaptParam <= 1 ? { adaptation: adaptParam } : {};
-// the coral art, file name to Sprite, once loaded; how often in a row loading it failed
+// the coral art, file name to Sprite, once loaded (null before); how often in a row loading it
+// failed
 let sprites = null;
 let spriteFailures = 0;
 // What is held for one tank: hello as it first came, the scene, the kinds picture last given
-// to the scene, the corals with the coral pictures last given to them, the coral scene (null
-// until the art is there), the lamp's channels (`name`, `spectrum`, `max_umol`; null until
+// to the scene, the corals with the coral pictures last given to them, the coral scene (made
+// with the tank's first state, given the art once it is there), the lamp's channels (`name`, `spectrum`, `max_umol`; null until
 // known), whether they are being asked for, how often in a row that failed, and when
 // (performance.now) they may be asked for again.
 const perTank = new PerTank((hello) => ({
@@ -202,13 +203,15 @@ async function loadArt() {
   showCorals();
 }
 
-// The coral scene of the tank now shown, made once the art is there, onto the view.
+// The coral scene of the tank now shown onto the view, with the art's materials once it is
+// there (null before: no corals are drawn).
 function showCorals() {
-  if (!shown || !sprites) return;
-  if (!shown.coralScene) {
-    const h = shown.hello;
-    const materials = materialsOf(sprites, materialOf, makeReflectance(h.band_centres_nm));
-    shown.coralScene = new CoralScene(shown.scene, h, materials);
+  if (!shown) return;
+  const materials = () => materialsOf(sprites, materialOf, makeReflectance(shown.hello.band_centres_nm));
+  if (!shown.coralScene) shown.coralScene = new CoralScene(shown.scene, shown.hello, sprites ? materials() : null);
+  else if (sprites && !shown.coralScene.materials) {
+    shown.coralScene.setMaterials(materials());
+    view.draw();
   }
   if (view.coralScene !== shown.coralScene) view.setCoralScene(shown.coralScene, tank, shown.corals);
 }

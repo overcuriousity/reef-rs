@@ -174,3 +174,17 @@ export const XENIA_BEATS_PER_MIN = 36;
 // own colour, pale shows the host colour, bleached is white over the skeleton".
 export const HOST_OVER_SKELETON = 0.35;
 export const SYMBIONT_COVER = 0.6;
+
+// Corals: how the page draws their moving parts (coralscene.js). Display choices, not
+// simulation values.
+// - BUD_BELOW: a xenia stalk's crown shows closed buds (the bud strip) in place of pulsing
+//   polyps while its polyps are out less than this (0 to 1, the mean `ext` of the stalk's top
+//   row of patches).
+// - STALK_LEAN_SLIGHT, STALK_LEAN_STRONG: how far a xenia stalk leans with the current, art
+//   pixels sideways per pixel of its height, at its top (rows below in proportion, coral
+//   rows shifted by whole pixels), where the polyps show the slight and the strong lean strip.
+// Source: display choice; BUD_BELOW from the brief, the leans set by eye to match the lean
+// drawn in the pulse strips.
+export const BUD_BELOW = 0.3;
+export const STALK_LEAN_SLIGHT = 0.1;
+export const STALK_LEAN_STRONG = 0.25;

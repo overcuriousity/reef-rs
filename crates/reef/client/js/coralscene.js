@@ -3,8 +3,17 @@
 //
 // A coral cell (3 mm) is 2 x 2 art pixels at (2x, 2y). Within a layer the order is: skeleton
 // and tissue, then the tips, then polyps and stalks with their crowns, which reach over
-// neighbouring cells (`drawPolyps` and `drawStalks` do nothing yet). Soft coral cells (flag
-// bit 1) are left out of the tissue pass: the stalks draw them.
+// neighbouring cells. Soft coral cells (flag bit 1) are left out of the tissue pass: the
+// stalks draw them.
+//
+// Motion (motion.js; the values from Corals.at): a stony patch's polyp shows the frame of its
+// eased `ext` from the strip of its colony's lean (mirrored for a current to the left), the
+// next weaker strip while its flutter is up. A xenia stalk's pixel rows are shifted sideways,
+// more towards the top; its crown beats by the beat time of its top row of patches, or shows
+// buds while their polyps are in. Skeleton, tissue, tips and dead cells never move. Nothing
+// moves that the simulation does not move: still water, no lean and no flutter; no pulse, no
+// beat. The page's reduced-motion setting changes nothing here, as all the motion is the
+// simulation's.
 //
 // Sprites are material, not finished pixels (sprites.js: materialOf): each pixel's
 // reflectance is lit with the light on the patch's face, from the coral state picture,
@@ -15,10 +24,15 @@
 // - a cell of a living stony colony without the patch flag (inside a branch): as tissue with
 //   the mean `sym` and light of its colony's patches;
 // - a tip: as tissue of its sprite, with the `sym` and light of the colony's nearest patch;
+// - a polyp: as tissue of its frame over the skeleton tile at the cell's lower right pixel,
+//   with its patch's `sym` and light;
+// - a xenia stalk's pixel: as tissue over plain white (no skeleton), by the patch of its cell;
+//   a crown: the same with the mean `sym` and light of the stalk's top row of patches;
 // - a dead cell: the colony has no patches, so it is lit as the place it stands in: in the
 //   rock layer by the light picture's value of its cell, in the front layer like the front
 //   bed (below). This is picture only.
 // A patch the page has no state for yet is not drawn.
+// Without materials (the art not loaded) no coral is drawn; the front layer is.
 //
 // The front layer's solid cells (4 x 4 art pixels, kinds from the second half of the kinds
 // picture) are sand or rock reflectance with the scene's grain (and the rock's texture),
@@ -27,13 +41,27 @@
 //
 // Cost: the lit colour of a cell's pixels changes only when its patch's state bytes (`sym`,
 // light) change, so it is worked out then and kept (`cellRgb`, `tipRgb`); a frame copies the
-// scene's pixels and writes the kept colours. The front layer's pixels are worked out again
+// scene's pixels and writes the kept colours. The moving pieces are cut once into frames of
+// palette indices (each art has a few colours); per patch (and per crown) the lit colour of
+// each palette colour is kept the same way (`patchRgb`, `crownRgb`), and a frame picks the
+// frames and places their pixels. The front layer's pixels are worked out again
 // only when the light picture or the kinds change. `draw` allocates nothing once the shapes
 // are known.
 
 import { SPRITES } from "./sprites.js";
-import { REFLECTANCE, GRAIN, ROCK_TEXTURE, HOST_OVER_SKELETON, SYMBIONT_COVER } from "./palette.js";
+import {
+  REFLECTANCE,
+  GRAIN,
+  ROCK_TEXTURE,
+  HOST_OVER_SKELETON,
+  SYMBIONT_COVER,
+  FLUTTER_SHARE,
+  BUD_BELOW,
+  STALK_LEAN_SLIGHT,
+  STALK_LEAN_STRONG,
+} from "./palette.js";
 import { grainFactor, rockFactor, linearToBytes } from "./scene.js";
+import { leanOf, phaseOf, flutter, polypFrame, beatFrame, rowShift } from "./motion.js";
 
 const NB = 16;
 const FLAG_PATCH = 1;
@@ -50,6 +78,21 @@ const TIP_REACH = 8;
 const ROCK = 1;
 const SAND = 2;
 const WHITE = new Float32Array(NB).fill(1);
+// frames per strip: polyp, pulse, bud
+const POLYP_FRAMES = 4;
+const PULSE_FRAMES = 6;
+const BUD_FRAMES = 3;
+// the lean strips in order: upright, slight, strong (index 0, 1, 2)
+const STRIPS = ["upright", "slight", "strong"];
+const STRIP_OF = { upright: 0, slight: 1, strong: 2 };
+// a soft coral stalk's width, art pixels (stalk_width_cells of 3 fine cells, the tile's width)
+const STALK_PX = 6;
+// the crown spreads over the stalk's width and this many art pixels either side
+const CROWN_OVER = 3;
+// flutter above this shows the next weaker lean: the share FLUTTER_SHARE of a swing
+const FLUTTER_ABOVE = Math.cos(Math.PI * FLUTTER_SHARE);
+// a palette index of a transparent pixel
+const CLEAR = 255;
 
 // The art of a species by its name in hello (sprites.js: SPRITES).
 export const ART_OF_SPECIES = { pocillopora_damicornis: "pocillopora", pulsing_xenia: "xenia" };
@@ -132,13 +175,14 @@ export class CoralScene {
     const shapes = corals.shapes;
     const at = shapes ? corals.at(nowMs) : null;
     this.refresh(tank, corals, at);
+    if (shapes) this.leanColonies(at);
     for (let layer = 0; layer < 2; layer++) {
       if (layer === 1) this.drawFront();
       if (!shapes) continue;
       this.drawCells(layer);
       this.drawTips(layer);
-      this.drawPolyps(layer, at, nowMs);
-      this.drawStalks(layer, at, nowMs);
+      this.drawPolyps(layer, at);
+      this.drawStalks(layer, at);
     }
   }
 
@@ -189,11 +233,134 @@ export class CoralScene {
     }
   }
 
-  // Polyps of the layer's stony patches (Task 10).
-  drawPolyps(_layer, _at, _nowMs) {}
+  // Per colony, the lean strip its current calls for (`colStrip`, 0 upright, 1 slight, 2
+  // strong) and whether it is mirrored (`colMirror`, a current to the left).
+  leanColonies(at) {
+    const flow = at.colonyFlow;
+    for (let col = 0; col < this.colStrip.length; col++) {
+      const vx = 2 * col < flow.length ? flow[2 * col] : 0;
+      const lean = leanOf(vx);
+      this.colStrip[col] = STRIP_OF[lean.strip];
+      this.colMirror[col] = lean.mirrored ? 1 : 0;
+    }
+  }
 
-  // Soft coral stalks with their crowns (Task 10).
-  drawStalks(_layer, _at, _nowMs) {}
+  // The lean strip of colony `col` for a part of phase `phase` at this draw: the colony's,
+  // or the next weaker one while the part's flutter is up (FLUTTER_SHARE of the time).
+  stripOf(col, phase, at) {
+    const strip = this.colStrip[col];
+    if (strip > 0 && flutter(phase, at.flutterMs[col], at.colonyFlow[2 * col]) > FLUTTER_ABOVE) return strip - 1;
+    return strip;
+  }
+
+  // The polyps of the layer's stony patches: one per patch, its frame by the patch's eased
+  // `ext`, its strip by the colony's lean and the patch's flutter; the 3 x 3 frame's centre
+  // pixel on the cell's lower right pixel, so it reaches one pixel over the right and lower
+  // neighbours. From the patch's kept palette colours.
+  drawPolyps(layer, at) {
+    const list = this.polypList[layer];
+    const rgb = this.patchRgb;
+    const cells = this.shapes.cells;
+    for (let k = 0; k < list.length; k++) {
+      const p = list[k];
+      if (!this.patchShown[p]) continue;
+      const col = this.patchColony[p];
+      const strip = this.stripOf(col, this.patchPhase[p], at);
+      const mirror = strip > 0 && this.colMirror[col] === 1;
+      const fr = this.artOf[col].polyps.frames[strip * POLYP_FRAMES + polypFrame(at.ext[p], POLYP_FRAMES)];
+      const i = this.shapes.patchCells[p];
+      const ax = CORAL_PX * cells.x[i] + CORAL_PX / 2 - (fr.w >> 1);
+      const ay = CORAL_PX * cells.y[i] + CORAL_PX / 2 - (fr.h >> 1);
+      this.blit(fr, ax, ay, mirror, rgb, this.patchPal[p]);
+    }
+  }
+
+  // The layer's soft coral stalks with their crowns. A stalk's pixel rows are shifted
+  // sideways by `rowShift` of its lean (STALK_LEAN_SLIGHT or _STRONG per pixel of height, by
+  // the colony's lean and the stalk's flutter), each pixel coloured by the patch of its cell;
+  // the crown's polyps stand on its top row (shifted with it), drawn back to front in a fixed
+  // order per stalk, from the pulse strip of the lean at their beat's frame, or from the bud
+  // strip while the top row's polyps are out less than BUD_BELOW.
+  drawStalks(layer, at) {
+    const list = this.stalkList[layer];
+    const px = this.pixels;
+    const rgb = this.patchRgb;
+    const w = this.width;
+    for (let k = 0; k < list.length; k++) {
+      const st = list[k];
+      const col = st.colony;
+      const strip = this.stripOf(col, st.phase, at);
+      const sign = this.colMirror[col] === 1 ? -1 : 1;
+      const rows = st.rows;
+      const lean = strip === 0 ? 0 : sign * (strip === 1 ? STALK_LEAN_SLIGHT : STALK_LEAN_STRONG) * rows;
+      for (let r = 0; r < rows; r++) {
+        const y = st.footY - r;
+        if (y < 0 || y >= this.height) continue;
+        const sh = rowShift(r, rows, lean);
+        for (let c = 0; c < STALK_PX; c++) {
+          const s = r * STALK_PX + c;
+          const idx = st.idx[s];
+          const p = st.patch[s];
+          if (idx === CLEAR || p < 0 || !this.patchShown[p]) continue;
+          const x = st.x0 + c + sh;
+          if (x < 0 || x >= w) continue;
+          const o = (y * w + x) * 4;
+          const from = this.patchPal[p] + 3 * idx;
+          px[o] = rgb[from];
+          px[o + 1] = rgb[from + 1];
+          px[o + 2] = rgb[from + 2];
+        }
+      }
+      if (st.anchor.length === 0 || !st.crownShown) continue;
+      let ext = 0;
+      let beat = 0;
+      let n = 0;
+      for (const p of st.top) {
+        if (p < 0 || !at.has[p]) continue;
+        ext += at.ext[p];
+        beat += at.beatMs[p];
+        n++;
+      }
+      if (n === 0) continue;
+      ext /= n;
+      beat /= n;
+      const bud = ext < BUD_BELOW;
+      const mirror = !bud && strip > 0 && sign < 0;
+      const topShift = rowShift(rows - 1, rows, lean);
+      const frames = st.art.crown.frames;
+      for (const q of st.order) {
+        const fr = bud
+          ? frames[STRIPS.length * PULSE_FRAMES + polypFrame(ext, BUD_FRAMES)]
+          : frames[strip * PULSE_FRAMES + beatFrame(beat, st.phases[q], PULSE_FRAMES)];
+        const attach = fr.w >> 1;
+        const left = st.x0 + st.anchor[q] + topShift - (mirror ? fr.w - 1 - attach : attach);
+        this.blit(fr, left, st.topY - (fr.h - 1), mirror, st.crownRgb, 0);
+      }
+    }
+  }
+
+  // Frame `fr` (its palette indices) with its top left pixel at art pixel (x0, y0), mirrored
+  // or not, coloured from `rgb` at `base` (3 bytes per palette index); clear pixels and
+  // pixels outside the picture left alone.
+  blit(fr, x0, y0, mirror, rgb, base) {
+    const px = this.pixels;
+    const w = this.width;
+    for (let j = 0; j < fr.h; j++) {
+      const y = y0 + j;
+      if (y < 0 || y >= this.height) continue;
+      for (let i = 0; i < fr.w; i++) {
+        const x = x0 + i;
+        if (x < 0 || x >= w) continue;
+        const idx = fr.idx[j * fr.w + (mirror ? fr.w - 1 - i : i)];
+        if (idx === CLEAR) continue;
+        const o = (y * w + x) * 4;
+        const from = base + 3 * idx;
+        px[o] = rgb[from];
+        px[o + 1] = rgb[from + 1];
+        px[o + 2] = rgb[from + 2];
+      }
+    }
+  }
 
   // The front layer's solid cells, from their kept colours.
   drawFront() {
@@ -242,9 +409,7 @@ export class CoralScene {
     if (all) {
       this.cellOk.fill(0);
       this.tipOk.fill(0);
-      this.lastSym.fill(0);
-      this.lastLight.fill(0);
-      this.lastHas.fill(0);
+      this.layoutMoving();
       this.colonyMeans(at, state);
     } else if (state !== this.seenState) {
       // the patches whose bytes changed, and the colonies they belong to
@@ -264,6 +429,7 @@ export class CoralScene {
         if (same) continue;
         const i = shapes.patchCells[p];
         this.cellOk[i] = 0;
+        this.patchOk[p] = 0;
         dirty[cells.colony[i]] = 1;
       }
       this.colonyMeans(at, state);
@@ -271,8 +437,10 @@ export class CoralScene {
         if (dirty[cells.colony[i]] && !(cells.flags[i] & FLAG_PATCH)) this.cellOk[i] = 0;
       }
       for (let t = 0; t < shapes.tips.length; t++) if (dirty[shapes.tips[t].colony]) this.tipOk[t] = 0;
+      for (const st of this.stalkInfo) if (st && dirty[st.colony]) st.crownOk = 0;
     }
-    if (state !== this.seenState) {
+    // the bytes the next state is compared with (also after `all`, which recoloured all)
+    if (all || state !== this.seenState) {
       for (let p = 0; p < n; p++) {
         const has = state && at.has[p] ? 1 : 0;
         this.lastHas[p] = has;
@@ -286,6 +454,112 @@ export class CoralScene {
     this.at = at;
     for (let i = 0; i < cells.n; i++) if (!this.cellOk[i]) this.colourCell(i);
     for (let t = 0; t < shapes.tips.length; t++) if (!this.tipOk[t]) this.colourTip(t);
+    for (let p = 0; p < n; p++) if (!this.patchOk[p]) this.colourPatch(p);
+    for (const st of this.stalkInfo) if (st && !st.crownOk) this.colourCrown(st);
+  }
+
+  // What is worked out once per shapes picture and colonies' art for the parts that move:
+  // which patches have polyps (per layer) or belong to a stalk, each such patch's place in
+  // `patchRgb` (its lit palette: 3 bytes per colour of its art's moving pieces) and its phase,
+  // and per stalk its pixels' patches and palette indices, its top row's patches and its crown.
+  layoutMoving() {
+    const shapes = this.shapes;
+    const c = shapes.cells;
+    const np = shapes.nPatches;
+    const nColonies = this.colonyLayer.length;
+    this.colStrip = new Uint8Array(nColonies);
+    this.colMirror = new Uint8Array(nColonies);
+    this.patchColony = new Int32Array(np);
+    this.patchPhase = new Float32Array(np);
+    this.patchPal = new Int32Array(np).fill(-1);
+    this.patchOk = new Uint8Array(np).fill(1);
+    this.patchShown = new Uint8Array(np);
+    const polyps = [[], []];
+    const byPlace = new Map();
+    let size = 0;
+    for (let p = 0; p < np; p++) {
+      const i = shapes.patchCells[p];
+      const col = c.colony[i];
+      this.patchColony[p] = col;
+      const art = this.artOf[col];
+      const soft = (c.flags[i] & FLAG_SOFT) !== 0;
+      const pal = !art ? null : art.kind === "pocillopora" && !soft ? art.polyps : art.kind === "xenia" && soft ? art.stalk : null;
+      if (!pal || c.layer[i] > 1) continue;
+      this.patchPal[p] = size;
+      this.patchOk[p] = 0;
+      size += 3 * pal.k;
+      this.patchPhase[p] = phaseOf(c.x[i], c.y[i]);
+      if (soft) byPlace.set((col * 65536 + c.y[i]) * 65536 + c.x[i], p);
+      else polyps[c.layer[i]].push(p);
+    }
+    this.patchRgb = new Uint8Array(size);
+    this.polypList = polyps.map((l) => Int32Array.from(l));
+    this.stalkList = [[], []];
+    this.stalkInfo = shapes.stalks.map((st) => {
+      const art = this.artOf[st.colony];
+      const layer = this.colonyLayer[st.colony];
+      if (!art || art.kind !== "xenia" || layer > 1 || st.height === 0) return null;
+      const info = stalkLayout(st, art, (x, y) => byPlace.get((st.colony * 65536 + y) * 65536 + x) ?? -1);
+      this.stalkList[layer].push(info);
+      return info;
+    });
+  }
+
+  // Works out the lit palette of patch p's moving pieces (the polyp strips, or a stalk's
+  // tile, base and top) under its light and `sym`.
+  colourPatch(p) {
+    this.patchOk[p] = 1;
+    this.patchShown[p] = 0;
+    if (this.patchPal[p] < 0 || !this.state || !this.at.has[p]) return;
+    const i = this.shapes.patchCells[p];
+    const c = this.shapes.cells;
+    const art = this.artOf[c.colony[i]];
+    const light = this.spectrum;
+    for (let b = 0; b < NB; b++) light[b] = this.at.light[NB * p + b];
+    let pal = art.stalk;
+    let skel = WHITE;
+    let skelAt = 0;
+    if (art.kind === "pocillopora") {
+      // under the polyp, the skeleton tile at the cell's lower right pixel
+      pal = art.polyps;
+      skel = art.skeleton.refl;
+      const x = CORAL_PX * c.x[i] + CORAL_PX / 2;
+      const y = CORAL_PX * c.y[i] + CORAL_PX / 2;
+      skelAt = ((y % TILE) * TILE + (x % TILE)) * NB;
+    }
+    this.patchShown[p] = 1;
+    this.colourPalette(pal, skel, skelAt, art.swatch, this.at.sym[p], light, this.patchRgb, this.patchPal[p]);
+  }
+
+  // Works out the lit palette of stalk `st`'s crown: under the mean light and `sym` of its
+  // top row's patches that have a state.
+  colourCrown(st) {
+    st.crownOk = 1;
+    st.crownShown = 0;
+    if (!this.state) return;
+    const light = this.spectrum;
+    light.fill(0);
+    let sym = 0;
+    let n = 0;
+    for (const p of st.top) {
+      if (p < 0 || !this.at.has[p]) continue;
+      n++;
+      sym += this.at.sym[p];
+      for (let b = 0; b < NB; b++) light[b] += this.at.light[NB * p + b];
+    }
+    if (n === 0) return;
+    for (let b = 0; b < NB; b++) light[b] /= n;
+    st.crownShown = 1;
+    this.colourPalette(st.art.crown, WHITE, 0, st.art.swatch, sym / n, light, st.crownRgb, 0);
+  }
+
+  // The screen bytes of every colour of palette `pal` as tissue over `skel` (at `skelAt`)
+  // with `sym`, under `light`, into `out` from `base` on.
+  colourPalette(pal, skel, skelAt, swatch, sym, light, out, base) {
+    for (let k = 0; k < pal.k; k++) {
+      const refl = tissueReflectance(skel, skelAt, pal.refl, k * NB, swatch, sym, this.refl);
+      this.lit(light, refl, out, base + 3 * k);
+    }
   }
 
   // What is worked out once per shapes picture.
@@ -531,15 +805,124 @@ function artFor(hello, materials, s, f) {
   const swatch = materials[names.swatch];
   if (!swatch) return null;
   const art = { kind, names, swatch: meanReflectance(swatch), skeleton: null, tissue: null, tip: null, tip45: null };
+  const all = (list) => list.every((m) => m);
   if (kind === "pocillopora") {
     for (const piece of ["skeleton", "tissue", "tip", "tip45"]) {
       art[piece] = materials[names[piece]] || null;
       if (!art[piece]) return null;
     }
+    const strips = STRIPS.map((lean) => materials[names.polyp[lean]]);
+    if (!all(strips)) return null;
+    art.polyps = cut(strips.map((m) => [m, POLYP_FRAMES]));
   } else {
     art.white = WHITE;
+    const stalk = [materials[names.stalk], materials[names.stalkBase], materials[names.stalkTop]];
+    const pulse = STRIPS.map((lean) => materials[names.pulse[lean]]);
+    const bud = materials[names.bud];
+    if (!all(stalk) || !all(pulse) || !bud) return null;
+    art.stalk = cut(stalk.map((m) => [m, 1]));
+    art.crown = cut([...pulse.map((m) => [m, PULSE_FRAMES]), [bud, BUD_FRAMES]]);
   }
+  if ((art.polyps && !art.polyps.frames) || (art.stalk && (!art.stalk.frames || !art.crown.frames))) return null;
   return art;
+}
+
+// Strips (`[material, frames]`, side by side) cut into frames of palette indices: `refl`
+// holds the `k` distinct reflectances of their opaque pixels (16 each), `frames` per frame in
+// order { w, h, idx } with idx the palette index of each pixel (row by row; CLEAR where
+// transparent). `frames` is null when there are more colours than an index holds.
+function cut(strips) {
+  const seen = new Map();
+  const refl = [];
+  const frames = [];
+  for (const [m, n] of strips) {
+    const w = m.width / n;
+    for (let f = 0; f < n; f++) {
+      const idx = new Uint8Array(w * m.height).fill(CLEAR);
+      for (let j = 0; j < m.height; j++) {
+        for (let i = 0; i < w; i++) {
+          const at = j * m.width + f * w + i;
+          if (m.alpha[at] === 0) continue;
+          const bands = m.refl.subarray(at * NB, at * NB + NB);
+          const key = bands.join(",");
+          let k = seen.get(key);
+          if (k === undefined) {
+            k = refl.length;
+            seen.set(key, k);
+            refl.push(bands);
+          }
+          idx[j * w + i] = k;
+        }
+      }
+      frames.push({ w, h: m.height, idx });
+    }
+  }
+  const out = new Float32Array(NB * refl.length);
+  refl.forEach((r, k) => out.set(r, k * NB));
+  return { k: refl.length, refl: out, frames: refl.length < CLEAR ? frames : null };
+}
+
+// A stalk's layout: `x0` its left art pixel, `footY` its lowest pixel row, `topY` its
+// highest, `rows` its height in pixel rows; per pixel (row r from the foot up, then column)
+// the palette index of the stalk's pieces (`idx`: tile repeated from the foot up, base piece
+// on the lowest 4 rows, top piece on the highest 4, which wins on a short stalk) and the
+// patch of its cell (`patch`, -1 none; `patchAt(x, y)` finds it); the patches of its top
+// row (`top`); its flutter phase; per crown polyp its anchor (art pixels from `x0`, spread
+// evenly over the stalk's width and CROWN_OVER either side) and beat phase, and the order
+// they are drawn in (back to front, fixed per stalk).
+function stalkLayout(st, art, patchAt) {
+  const rows = CORAL_PX * st.height;
+  const [tile, base, topPiece] = art.stalk.frames;
+  const idx = new Uint8Array(rows * STALK_PX).fill(CLEAR);
+  const patch = new Int32Array(rows * STALK_PX).fill(-1);
+  for (let r = 0; r < rows; r++) {
+    const cellY = st.baseY - Math.floor(r / CORAL_PX);
+    let piece = tile;
+    let j = tile.h - 1 - (r % tile.h);
+    if (r >= rows - topPiece.h) {
+      piece = topPiece;
+      j = rows - 1 - r;
+    } else if (r < base.h) {
+      piece = base;
+      j = base.h - 1 - r;
+    }
+    for (let c = 0; c < STALK_PX; c++) {
+      if (c < piece.w) idx[r * STALK_PX + c] = piece.idx[j * piece.w + c];
+      patch[r * STALK_PX + c] = patchAt(st.x + Math.floor(c / CORAL_PX), cellY);
+    }
+  }
+  const topRow = st.baseY + 1 - st.height;
+  const top = [];
+  for (let c = 0; c < STALK_PX / CORAL_PX; c++) top.push(patchAt(st.x + c, topRow));
+  const n = st.polyps;
+  const span = STALK_PX + 2 * CROWN_OVER;
+  const anchor = new Int16Array(n);
+  const phases = new Float32Array(n);
+  const depth = new Float32Array(n);
+  for (let k = 0; k < n; k++) {
+    anchor[k] = -CROWN_OVER + Math.floor(((k + 0.5) * span) / n);
+    phases[k] = phaseOf(32 * st.x + k, st.baseY);
+    depth[k] = phaseOf(32 * st.x + k, st.baseY + 65536);
+  }
+  const order = Array.from({ length: n }, (_, k) => k).sort((a, b) => depth[a] - depth[b]);
+  return {
+    colony: st.colony,
+    art,
+    x0: CORAL_PX * st.x,
+    footY: CORAL_PX * st.baseY + CORAL_PX - 1,
+    topY: CORAL_PX * topRow,
+    rows,
+    idx,
+    patch,
+    top,
+    phase: phaseOf(st.x, st.baseY),
+    anchor,
+    phases,
+    order,
+    crownRgb: new Uint8Array(3 * art.crown.k),
+    crownOk: 0,
+    crownShown: 0,
+  };
 }
 
 // The mean reflectance of a material's opaque pixels.

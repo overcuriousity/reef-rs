@@ -1196,3 +1196,28 @@ on each patch's face, and the front layer's sand and rock over the rock layer. T
   light: in the rock layer it takes the light picture's value of its cell, in the front layer the front
   face's light of its row (`scatter` × the row's unshadowed light), as the front layer's sand and rock do.
   The front layer's films are not streamed, so its sand and rock show none.
+
+Stage 2 Plan C1, Task 10, 2026-12-06: polyps come out and go in, xenia's crowns pulse, and polyps and
+stalks lean and flutter with the colony's current. Three more constants in `palette.js`, display only.
+
+| Name | Value | Unit | What it does | Source |
+|---|---|---|---|---|
+| `BUD_BELOW` | 0.3 | share | a xenia crown shows closed buds while the mean `ext` of its stalk's top row of patches is below this | display choice |
+| `STALK_LEAN_SLIGHT` | 0.1 | px per px | how far a xenia stalk's top moves sideways per pixel of its height where the polyps show the slight lean | display choice |
+| `STALK_LEAN_STRONG` | 0.25 | px per px | the same where they show the strong lean | display choice |
+
+- **Polyps.** One per stony patch, the 3 × 3 frame's centre on the cell's lower right pixel (it reaches one
+  pixel over the right and lower neighbours). Its frame by the eased `ext` (`polypFrame`), its strip by
+  `leanOf` of the colony's current, mirrored for a current to the left. Flutter: while `flutter` of the
+  cell's phase is above cos(π × `FLUTTER_SHARE`), which is `FLUTTER_SHARE` of each swing, the polyp shows the
+  next weaker strip. It is tissue over the skeleton tile at the cell's lower right pixel.
+- **Xenia.** Per stalk the stalk tile repeated from the foot up, the base piece on the lowest 4 pixel rows
+  and the top piece on the highest 4 (the top piece wins on a stalk of fewer than 8 rows); each pixel by the
+  patch of its cell, over plain white. Rows shift sideways by `rowShift` towards a top shift of the stalk's
+  lean (`STALK_LEAN_*` × its height in pixels; the next weaker lean while its flutter is up, by the same
+  rule as polyps). The crown: `polyps` polyps anchored (the frame's bottom centre pixel on the stalk's top
+  pixel row, shifted with it) at even spacing over the stalk's 6 pixels and 3 either side, drawn back to
+  front in a fixed order per stalk, from the pulse strip of the lean at `beatFrame` of the top row's mean
+  beat time and the polyp's phase, or from the bud strip at `polypFrame` of the top row's mean `ext` below
+  `BUD_BELOW`; coloured by the top row's mean `sym` and light.
+- Skeleton, tissue, tips and dead cells never move. No current: upright, no flutter; no pulse: no beat.

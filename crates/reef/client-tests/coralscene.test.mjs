@@ -9,9 +9,9 @@ import { SPRITES } from "../client/js/sprites.js";
 import { srgbByte } from "../client/js/colour.js";
 import { HOST_OVER_SKELETON, SYMBIONT_COVER, REFLECTANCE } from "../client/js/palette.js";
 
-const W = 4; // cells of 6 mm: 16 x 16 art pixels, 8 x 8 coral cells
-const H = 4;
-const PX = 16;
+let W = 4; // cells of 6 mm: 16 x 16 art pixels, 8 x 8 coral cells (wider tanks: `big`)
+let H = 4;
+let PX = 16;
 const B = 16;
 const BAND_NM = Array.from({ length: B }, (_, b) => 390 + 20 * b);
 const FULL = new Array(B).fill(100);
@@ -58,9 +58,29 @@ const GREENISH = BAND_NM.map((nm) => (nm > 490 && nm < 580 ? 0.8 : 0.2));
 const BROWN = BAND_NM.map((nm) => 0.15 + (0.45 * (nm - 390)) / 300);
 const BONE = 0.9;
 
-// The materials by file name, all one-colour unless replaced in `over`.
+// A strip of `n` frames of fw x fh: frame f's pixel (i, j) has the reflectance `colourOf(f)`
+// and is opaque where `opaque(f, i, j)`.
+function strip(fw, fh, n, colourOf, opaque = () => true) {
+  const m = flat(fw * n, fh, 0, 0);
+  for (let f = 0; f < n; f++) {
+    for (let j = 0; j < fh; j++) {
+      for (let i = 0; i < fw; i++) {
+        const k = j * fw * n + f * fw + i;
+        m.refl.set(bands(colourOf(f)), k * B);
+        m.alpha[k] = opaque(f, i, j) ? 255 : 0;
+      }
+    }
+  }
+  return m;
+}
+const none = () => false;
+const CREAM = BAND_NM.map((nm) => 0.6 + nm / 3000);
+
+// The materials by file name, all one-colour unless replaced in `over`; the pieces that move
+// (polyps, stalks, crowns) are transparent unless replaced.
 function materials(over = {}) {
   const p = SPRITES.pocillopora;
+  const x = SPRITES.xenia.cream;
   const m = {
     [p.pink.tissue]: flat(16, 16, REDDISH),
     [p.green.tissue]: flat(16, 16, GREENISH),
@@ -71,12 +91,23 @@ function materials(over = {}) {
     [p.green.tip]: flat(8, 8, GREENISH),
     [p.pink.tip45]: flat(16, 8, REDDISH),
     [p.green.tip45]: flat(16, 8, GREENISH),
+    [x.stalk]: flat(6, 12, CREAM, 0),
+    [x.stalkBase]: flat(6, 4, CREAM, 0),
+    [x.stalkTop]: flat(6, 4, CREAM, 0),
+    [x.bud]: flat(36, 12, CREAM, 0),
+    [x.swatch]: flat(8, 8, BROWN),
   };
+  for (const lean of ["upright", "slight", "strong"]) {
+    m[p.pink.polyp[lean]] = flat(12, 3, REDDISH, 0);
+    m[p.green.polyp[lean]] = flat(12, 3, GREENISH, 0);
+    m[x.pulse[lean]] = flat(72, 12, CREAM, 0);
+  }
   return Object.assign(m, over);
 }
 
-// The bytes of a shapes picture: cells {x, y, colony, layer, flags}, tips {colony, x, y, dir}.
-function shapesBytes(cells, tips = []) {
+// The bytes of a shapes picture: cells {x, y, colony, layer, flags}, tips {colony, x, y, dir},
+// stalks {colony, x, baseY, height, polyps}.
+function shapesBytes(cells, tips = [], stalks = []) {
   const b = [];
   const u16 = (v) => b.push(v & 255, v >> 8);
   u16(cells.length);
@@ -87,7 +118,14 @@ function shapesBytes(cells, tips = []) {
     u16(c.colony ?? 0);
     b.push(c.layer ?? 0, c.flags ?? PATCH);
   }
-  u16(0); // stalks
+  u16(stalks.length);
+  for (const k of stalks) {
+    u16(k.colony ?? 0);
+    u16(k.x);
+    u16(k.baseY);
+    u16(k.height);
+    b.push(k.polyps ?? 0);
+  }
   u16(tips.length);
   for (const t of tips) {
     u16(t.colony ?? 0);
@@ -97,10 +135,12 @@ function shapesBytes(cells, tips = []) {
   }
   return Uint8Array.from(b);
 }
-// The state bytes: per patch {sym, light (a number or 16 values)}.
+// The state bytes: per patch {ext, pulse, sym, light (a number or 16 values)}.
 function stateBytes(patches) {
   const b = new Uint8Array(20 * patches.length);
   patches.forEach((p, i) => {
+    b[20 * i] = p.ext ?? 0;
+    b[20 * i + 1] = p.pulse ?? 0;
     b[20 * i + 2] = p.sym ?? 255;
     b[20 * i + 3] = 127;
     b.set(bands(p.light ?? 200), 20 * i + 4);
@@ -108,11 +148,11 @@ function stateBytes(patches) {
   return b;
 }
 
-const colony = (id, species, form, layer = 0, alive = true) => ({ id, species, form, layer, cells: 1, alive, flow: [0, 0] });
+const colony = (id, species, form, layer = 0, alive = true, vx = 0) => ({ id, species, form, layer, cells: 1, alive, flow: [vx, 0] });
 
 // A tank with water everywhere in the rock layer, its light picture at `light`, the front
 // layer's kinds `front` (null: none), and the given corals. Returns what is needed to draw.
-function setUp({ cells = [], tips = [], patches = [], colonies = [colony(1, 0, 0)], front = null, light = 120, mats = materials() } = {}) {
+function setUp({ cells = [], tips = [], stalks = [], patches = [], colonies = [colony(1, 0, 0)], front = null, light = 120, mats = materials() } = {}) {
   const h = hello();
   const scene = new Scene(h, { grain: 0, rockTexture: 0 });
   const lightPic = new Uint8Array(W * H * B).fill(light);
@@ -120,7 +160,7 @@ function setUp({ cells = [], tips = [], patches = [], colonies = [colony(1, 0, 0
   const tank = { hello: h, frame: { step: 1, colonies }, light: lightPic, frontKinds: front, shapes: null, coralState: null };
   const corals = new Corals();
   if (cells.length > 0) {
-    tank.shapes = parseShapes(shapesBytes(cells, tips));
+    tank.shapes = parseShapes(shapesBytes(cells, tips, stalks));
     tank.coralState = parseState(stateBytes(patches), tank.shapes);
     corals.setShapes(tank.shapes, 0);
     corals.setState(tank.coralState, 0);
@@ -324,3 +364,238 @@ test("corals_move_while_a_colony_lives", () => {
   corals.reset();
   assert.equal(corals.moving, false);
 });
+
+// ---- polyps, xenia and motion ----
+
+// Runs `fn` in a tank of 8 x 8 cells of 6 mm (32 x 32 art pixels, 16 x 16 coral cells).
+function big(fn) {
+  [W, H, PX] = [8, 8, 32];
+  try {
+    return fn();
+  } finally {
+    [W, H, PX] = [4, 4, 16];
+  }
+}
+// Draws at each of `times` (ms) and gives `look(cs)` of each.
+function over(times, { tank, corals, cs }, look) {
+  return times.map((t) => {
+    cs.draw(tank, corals, t);
+    return look(cs);
+  });
+}
+const TIMES = Array.from({ length: 60 }, (_, k) => 37 * k + 1);
+const same = (a, b) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+// flat colours told apart on the screen
+const C0 = BAND_NM.map((nm) => (nm < 470 ? 0.9 : 0.1));
+const C1 = BAND_NM.map((nm) => (nm >= 470 && nm < 560 ? 0.9 : 0.1));
+const C2 = BAND_NM.map((nm) => (nm >= 560 && nm < 620 ? 0.9 : 0.1));
+const C3 = BAND_NM.map((nm) => (nm >= 620 ? 0.9 : 0.1));
+const C4 = BAND_NM.map(() => 0.05);
+const C5 = BAND_NM.map(() => 0.5);
+const COLOURS = [C0, C1, C2, C3, C4, C5];
+const PINK = SPRITES.pocillopora.pink;
+const XENIA = SPRITES.xenia.cream;
+// a polyp of a stony patch (sym 255, light 200) of reflectance `refl`, on the screen
+const polypColour = (scene, refl) => shownBytes(scene, 200, blend(BONE, refl, BROWN, 255));
+// a xenia pixel (no skeleton: white under the tissue)
+const xeniaColour = (scene, refl, light = 200) => shownBytes(scene, light, blend(1, refl, BROWN, 255));
+
+test("a_withdrawn_polyp_shows_the_first_frame_and_an_extended_one_the_last", () => {
+  const mats = materials({ [PINK.polyp.upright]: strip(3, 3, 4, (f) => COLOURS[f]) });
+  const { scene, cs } = setUp({
+    cells: [{ x: 1, y: 1 }, { x: 5, y: 1 }],
+    patches: [{ ext: 0, light: 200 }, { ext: 255, light: 200 }],
+    mats,
+  });
+  // the polyp's centre pixel on the cell's lower right pixel; it reaches one pixel over
+  near(px(cs.pixels, 3, 3), polypColour(scene, C0), "withdrawn");
+  near(px(cs.pixels, 4, 4), polypColour(scene, C0), "withdrawn, reaching over");
+  near(px(cs.pixels, 11, 3), polypColour(scene, C3), "extended");
+});
+
+test("no_current_draws_the_upright_strip_at_every_time", () => {
+  const mats = materials({
+    [PINK.polyp.upright]: strip(3, 3, 4, () => C0),
+    [PINK.polyp.slight]: strip(3, 3, 4, () => C1),
+    [PINK.polyp.strong]: strip(3, 3, 4, () => C2),
+  });
+  const set = setUp({ cells: [{ x: 1, y: 1 }], patches: [{ ext: 255, light: 200 }], mats });
+  const want = polypColour(set.scene, C0);
+  for (const got of over(TIMES, set, (cs) => px(cs.pixels, 3, 3))) near(got, want, "upright");
+});
+
+test("a_current_to_the_left_draws_the_mirrored_strong_strip", () => {
+  // the strong strip has only its left column; the slight one (flutter) another colour
+  const mats = materials({
+    [PINK.polyp.slight]: strip(3, 3, 4, () => C1),
+    [PINK.polyp.strong]: strip(3, 3, 4, () => C2, (_f, i) => i === 0),
+  });
+  const set = setUp({
+    cells: [{ x: 1, y: 1 }],
+    patches: [{ ext: 255, light: 200 }],
+    colonies: [colony(1, 0, 0, 0, true, -0.5)],
+    mats,
+  });
+  const strong = polypColour(set.scene, C2);
+  const looks = over(TIMES, set, (cs) => [px(cs.pixels, 2, 3), px(cs.pixels, 4, 3)]);
+  // mirrored: the strong colour only ever in the right column
+  assert.ok(looks.every(([left]) => !same(left, strong)));
+  assert.ok(looks.filter(([, right]) => same(right, strong)).length > TIMES.length / 2);
+});
+
+test("a_stalk_in_still_water_is_straight", () => {
+  big(() => {
+    // stalk, base and top drawn only in their left column
+    const left = (w, h) => strip(w, h, 1, () => CREAM, (_f, i) => i === 0);
+    const mats = materials({ [XENIA.stalk]: left(6, 12), [XENIA.stalkBase]: left(6, 4), [XENIA.stalkTop]: left(6, 4) });
+    const set = stalkSetUp({ x: 4, baseY: 13, height: 6, mats });
+    const want = xeniaColour(set.scene, CREAM);
+    for (const rows of over(TIMES, set, (cs) => stalkColumns(cs, 4, 13, 6, want))) {
+      assert.deepEqual(rows, new Array(12).fill(8));
+    }
+  });
+});
+
+test("a_stalk_in_a_current_leans_more_at_the_top", () => {
+  big(() => {
+    const left = (w, h) => strip(w, h, 1, () => CREAM, (_f, i) => i === 0);
+    const mats = materials({ [XENIA.stalk]: left(6, 12), [XENIA.stalkBase]: left(6, 4), [XENIA.stalkTop]: left(6, 4) });
+    const set = stalkSetUp({ x: 2, baseY: 14, height: 8, vx: 0.5, mats });
+    const want = xeniaColour(set.scene, CREAM);
+    for (const rows of over(TIMES, set, (cs) => stalkColumns(cs, 2, 14, 8, want))) {
+      // rows from the foot up: never back, at the foot where it stands, to the right at the top
+      assert.equal(rows[0], 4);
+      for (let r = 1; r < rows.length; r++) assert.ok(rows[r] >= rows[r - 1], `rows ${rows}`);
+      assert.ok(rows[rows.length - 1] > 4, `rows ${rows}`);
+    }
+  });
+});
+
+test("still_xenia_shows_one_pulse_frame", () => {
+  big(() => {
+    const mats = materials({ [XENIA.pulse.upright]: strip(12, 12, 6, (f) => COLOURS[f]) });
+    const look = (cs) => px(cs.pixels, 8 + 3, 24 - 6);
+    const still = stalkSetUp({ x: 4, baseY: 13, height: 2, polyps: 1, ext: 255, pulse: 0, mats });
+    const seen = new Set(over(TIMES, still, look).map(String));
+    assert.equal(seen.size, 1);
+    const frames = COLOURS.map((c) => String(xeniaColour(still.scene, c)));
+    assert.ok(frames.includes([...seen][0]), `${[...seen][0]} is a pulse frame`);
+    // a pulsing one beats through its frames (36 a minute: one beat in 1.7 s)
+    const pulsing = stalkSetUp({ x: 4, baseY: 13, height: 2, polyps: 1, ext: 255, pulse: 255, mats });
+    const times = Array.from({ length: 40 }, (_, k) => 50 * k + 1);
+    assert.ok(new Set(over(times, pulsing, look).map(String)).size >= 4);
+  });
+});
+
+test("a_stalk_with_polyps_drawn_in_shows_buds", () => {
+  big(() => {
+    const mats = materials({
+      [XENIA.pulse.upright]: strip(12, 12, 6, () => C1),
+      [XENIA.bud]: strip(12, 12, 3, () => C2),
+    });
+    const look = (set) => px(set.cs.pixels, 8 + 3, 24 - 6);
+    const shut = stalkSetUp({ x: 4, baseY: 13, height: 2, polyps: 1, ext: 20, mats });
+    near(look(shut), xeniaColour(shut.scene, C2), "bud");
+    const open = stalkSetUp({ x: 4, baseY: 13, height: 2, polyps: 1, ext: 255, mats });
+    near(look(open), xeniaColour(open.scene, C1), "open");
+  });
+});
+
+test("the_crown_has_as_many_polyps_as_the_stalk_has", () => {
+  big(() => {
+    // each polyp frame: one pixel, top row, at the attachment's column
+    const mats = materials({ [XENIA.pulse.upright]: strip(12, 12, 6, () => C3, (_f, i, j) => i === 6 && j === 0) });
+    for (const polyps of [1, 5, 12]) {
+      const set = stalkSetUp({ x: 4, baseY: 14, height: 2, polyps, ext: 255, mats });
+      // the stalk's top pixel row is 26; a frame's top row lies 11 above
+      const want = xeniaColour(set.scene, C3);
+      let n = 0;
+      for (let x = 0; x < 32; x++) if (same(px(set.cs.pixels, x, 15), want)) n++;
+      assert.equal(n, polyps, `${polyps} polyps`);
+    }
+  });
+});
+
+test("skeleton_pixels_are_the_same_at_every_time", () => {
+  big(() => {
+    const mats = materials({
+      [PINK.polyp.slight]: strip(3, 3, 4, () => C1),
+      [PINK.polyp.strong]: strip(3, 3, 4, () => C2),
+    });
+    // a dead colony, and a living one in a strong current: patches in row 2, a cell inside
+    // the branch in row 1 that no polyp reaches
+    const set = setUp({
+      cells: [
+        { x: 8, y: 8, colony: 0, flags: DEAD },
+        { x: 9, y: 8, colony: 0, flags: DEAD },
+        { x: 1, y: 2, colony: 1 },
+        { x: 2, y: 2, colony: 1 },
+        { x: 1, y: 1, colony: 1, flags: 0 },
+      ],
+      patches: [{ ext: 255 }, { ext: 255 }],
+      colonies: [colony(1, 0, 0, 0, false), colony(2, 0, 0, 0, true, 0.5)],
+      mats,
+    });
+    const still = [[16, 16], [17, 17], [19, 16], [2, 2], [3, 3]];
+    const looks = over(TIMES, set, (cs) => still.map(([x, y]) => String(px(cs.pixels, x, y))));
+    for (const l of looks) assert.deepEqual(l, looks[0]);
+    // while the polyps do move: both strips are seen
+    const polyps = new Set(over(TIMES, set, (cs) => String(px(cs.pixels, 3, 5))));
+    assert.ok(polyps.has(String(polypColour(set.scene, C1))) && polyps.has(String(polypColour(set.scene, C2))));
+  });
+});
+
+test("the_front_bed_is_drawn_without_the_coral_art", () => {
+  const front = new Uint8Array(W * H);
+  front.fill(2, (H - 1) * W);
+  const withArt = setUp({ front });
+  const without = setUp({ front, mats: null });
+  assert.deepEqual(without.cs.pixels, withArt.cs.pixels);
+  assert.notDeepEqual(px(without.cs.pixels, 4, 12), px(without.scene.pixels, 4, 12));
+});
+
+test("a_state_after_new_art_recolours_only_what_changed", () => {
+  const { tank, corals, cs } = setUp({ cells: [{ x: 1, y: 1 }, { x: 5, y: 1 }], patches: [{}, {}] });
+  // another form: everything coloured anew once
+  tank.frame = { step: 2, colonies: [colony(1, 0, 1)] };
+  cs.draw(tank, corals, 10);
+  let coloured = 0;
+  const colourCell = cs.colourCell.bind(cs);
+  cs.colourCell = (i) => {
+    coloured++;
+    colourCell(i);
+  };
+  // the same bytes again, then one patch changed
+  corals.setState(parseState(stateBytes([{}, {}]), corals.shapes), 20);
+  cs.draw(tank, corals, 30);
+  assert.equal(coloured, 0);
+  corals.setState(parseState(stateBytes([{}, { light: 50 }]), corals.shapes), 40);
+  cs.draw(tank, corals, 50);
+  assert.equal(coloured, 1);
+});
+
+// A xenia colony (colony row 0, species 1) of one stalk at fine column x, standing on fine
+// row baseY, `height` rows: every cell of it a patch with ext, pulse, sym 255 and light 200.
+function stalkSetUp({ x, baseY, height, polyps = 0, ext = 255, pulse = 0, vx = 0, mats }) {
+  const cells = [];
+  for (let y = baseY + 1 - height; y <= baseY; y++) for (let i = 0; i < 3; i++) cells.push({ x: x + i, y, flags: PATCH | SOFT });
+  return setUp({
+    cells,
+    stalks: [{ x, baseY, height, polyps }],
+    patches: cells.map(() => ({ ext, pulse, light: 200 })),
+    colonies: [colony(1, 1, 0, 0, true, vx)],
+    mats,
+  });
+}
+// Per pixel row of the stalk from its foot up, the column where the colour `want` is (the
+// leftmost; -1 none).
+function stalkColumns(cs, x, baseY, height, want) {
+  const out = [];
+  for (let r = 0; r < 2 * height; r++) {
+    const y = 2 * baseY + 1 - r;
+    let at = -1;
+    for (let c = 0; c < PX && at < 0; c++) if (same(px(cs.pixels, c, y), want)) at = c;
+    out.push(at);
+  }
+  return out;
+}
