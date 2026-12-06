@@ -84,12 +84,12 @@ pub fn apply(dir: &Path, op: Op, now_unix_s: i64) -> OpReply {
                 .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
             let old = lifecycle::archive_live(dir, Why::NewAquarium, now_unix_s).map_err(failed)?;
             let run_in = RunInState { started_step: world.step, clear_days: 0, failed: false };
-            lifecycle::install(dir, &world, Some(run_in)).map_err(failed)?;
+            lifecycle::install(dir, &world, Some(run_in), false).map_err(failed)?;
             Ok(json!({ "archived": archived(old) }))
         }
         Op::Import { world, from_format } => {
             let old = lifecycle::archive_live(dir, Why::Import, now_unix_s).map_err(failed)?;
-            lifecycle::install(dir, &world, None).map_err(failed)?;
+            lifecycle::install(dir, &world, None, false).map_err(failed)?;
             Ok(json!({ "archived": archived(old), "carried_over_from": from_format }))
         }
         Op::RestoreArchive { id } => {
@@ -267,6 +267,13 @@ async fn new_tank(State(k): State<Keeper>, body: Bytes) -> Response {
     if let Err(refused) = size.cfg() {
         return refused;
     }
+    // a fast forward refuses the save, and with it the new aquarium
+    if let Some((sim, _)) = &k.tank
+        && !run_in_under_way(&k)
+        && let Err(refused) = ask_sim(sim, Request::Save).await
+    {
+        return refused;
+    }
     answer(k.ops.ask(Op::New { length_cells: size.length_cells, depth_m: size.depth_m, seed: size.seed }).await)
 }
 
@@ -408,7 +415,7 @@ mod tests {
     #[test]
     fn a_new_tank_archives_the_old_and_starts_a_run_in() {
         let dir = temp("new");
-        install(&dir, &small(3, 0), None).unwrap();
+        install(&dir, &small(3, 0), None, false).unwrap();
         let reply = apply(&dir, Op::New { length_cells: 75, depth_m: 0.3, seed: 4 }, 1000).unwrap();
         let archive = list_archive(&dir);
         assert_eq!(archive.len(), 1);
@@ -430,7 +437,7 @@ mod tests {
     #[test]
     fn a_new_tank_of_a_wrong_size_changes_nothing() {
         let dir = temp("wrong-size");
-        install(&dir, &small(3, 0), None).unwrap();
+        install(&dir, &small(3, 0), None, false).unwrap();
         let (status, _) = apply(&dir, Op::New { length_cells: 10, depth_m: 0.3, seed: 4 }, 1000).unwrap_err();
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert!(list_archive(&dir).is_empty());
@@ -441,7 +448,7 @@ mod tests {
     #[test]
     fn abandoning_without_a_run_in_is_a_conflict() {
         let dir = temp("abandon");
-        install(&dir, &small(3, 0), None).unwrap();
+        install(&dir, &small(3, 0), None, false).unwrap();
         assert_eq!(apply(&dir, Op::AbandonRunIn, 1000).unwrap_err().0, StatusCode::CONFLICT);
         assert_eq!(seed_of(&dir), 3);
         // with one: the tank goes to the archive and none is left
@@ -456,7 +463,7 @@ mod tests {
     #[test]
     fn restoring_an_unknown_entry_is_not_found() {
         let dir = temp("unknown");
-        install(&dir, &small(3, 0), None).unwrap();
+        install(&dir, &small(3, 0), None, false).unwrap();
         assert_eq!(apply(&dir, Op::RestoreArchive { id: "none".into() }, 1000).unwrap_err().0, StatusCode::NOT_FOUND);
         assert!(list_archive(&dir).is_empty(), "the live tank was not archived for it");
         std::fs::remove_dir_all(dir).unwrap();
@@ -465,11 +472,12 @@ mod tests {
     #[test]
     fn an_import_replaces_the_tank_and_says_where_it_came_from() {
         let dir = temp("import");
-        install(&dir, &small(3, 0), None).unwrap();
+        install(&dir, &small(3, 0), None, false).unwrap();
         let reply = apply(&dir, Op::Import { world: Box::new(small(5, 0)), from_format: Some(6) }, 1000).unwrap();
         assert_eq!(reply["carried_over_from"], 6);
         assert_eq!(seed_of(&dir), 5);
         assert_eq!(read_server_json(&dir).run_in, None);
+        assert!(!read_server_json(&dir).adopted, "an imported tank is still set for live running at the start");
         assert_eq!(list_archive(&dir)[0].why, Why::Import);
         std::fs::remove_dir_all(dir).unwrap();
     }

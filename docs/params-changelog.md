@@ -1353,3 +1353,14 @@ place, seed against stock against fixed behaviours, with and without touches.
   daily need met by feeding is known from search results only.
 - **Not yet checked in the tank:** a Pocillopora that catches ten times as much takes ten times as
   many particles and drifting cells from the water. The long check has to show what that does.
+
+## 2026-12-06: the completion of stage 2 (design `docs/superpowers/specs/2026-12-06-stage2-completion-design.md`)
+
+- **`equipment.feed_share_per_day` 0.02 → 0.3** (the owner, 2026-12-06). All coral runs since the
+  parameter exists used `--feed-share 0.3`; the day's food is then about a third of the tank's daily
+  nitrogen cycle. The corals were hatched and checked at this value. An assumption, as before.
+- **Pocillopora's `maint_host` stays 0.045** (confirmed by the owner, 2026-12-06). The comparison
+  behind the 0.08 approved earlier was wrong (point 2 of the entry that set 0.045).
+- **The films' nitrate cycling stays** (the owner, 2026-12-06): a third of the tank's nitrate a day,
+  with nitrite at 0.5 to 0.7 µmol/L as its by-product. No source for the films' turnover was found;
+  the stage 2 report names it as an assumption.

@@ -565,10 +565,8 @@ pub async fn start_rounds_for_test(world: Option<World>, opts: TestOptions) -> R
     let _ = std::fs::remove_dir_all(&data_dir);
     let mut start_s = 0;
     if let Some(world) = &world {
-        lifecycle::install(&data_dir, world, None).expect("the tank can be put there");
         // set for live running already, so that the tests see the tank as they made it
-        let adopted = lifecycle::ServerJson { adopted: true, run_in: None };
-        lifecycle::write_server_json(&data_dir, &adopted).expect("the record can be written");
+        lifecycle::install(&data_dir, world, None, true).expect("the tank can be put there");
         start_s = world.clock.start_unix_s + world.step as i64 * DT_S as i64;
     } else {
         std::fs::create_dir_all(&data_dir).expect("the data directory can be made");

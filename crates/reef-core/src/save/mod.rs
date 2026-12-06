@@ -940,7 +940,9 @@ mod tests {
         assert_eq!(*g, w.grid);
         assert!(g.n_inside() > 100);
         same_inventory(books(&old.pool, &old.pore, &old.reg, &old.ledger), back.inventory());
-        assert_eq!(back.params, Params::default_params());
+        let mut carried = Params::default_params();
+        carried.equipment.feed_share_per_day = 0.02;
+        assert_eq!(back.params, carried, "today's defaults, with the feeding share format 6 was given");
         // saved by moonlight: the profile is computed anew for the lamp's moon at the last
         // light step, close to what the run held
         assert_eq!(back.light_profile.len(), crate::config::HEIGHT_FINE);
@@ -1146,7 +1148,9 @@ mod tests {
         assert_eq!(back.params.equipment.lamp_height_m, 0.21);
         assert_eq!(back.params.equipment.surface_par, 280.0, "what the file held, not the new default");
         assert!(back.corals.species.len() == 2 && back.corals.species.iter().all(|s| s.body.sym_loss == 0.01));
-        // everything else of the tank is as it was
+        // everything else of the tank is as it was (the file's feeding share is the one format 6
+        // was given, not today's default)
+        w.params.equipment.feed_share_per_day = 0.02;
         assert!(back.to_bytes() == w.to_bytes());
     }
 

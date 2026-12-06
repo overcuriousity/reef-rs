@@ -590,6 +590,12 @@ mod tests {
         assert!(Params::from_toml(&s).unwrap_err().contains("source"));
     }
 
+    /// Decided by the owner on 2026-12-06: the corals were hatched and checked at this share.
+    #[test]
+    fn default_feed_share_is_three_tenths() {
+        assert_eq!(Params::default_params().equipment.feed_share_per_day, 0.3);
+    }
+
     #[test]
     fn the_defaults_are_valid() {
         Params::default_params().validate().unwrap();

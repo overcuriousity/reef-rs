@@ -224,14 +224,16 @@ pub fn list_archive(dir: &Path) -> Vec<ArchiveNote> {
     notes
 }
 
-/// Makes `world` the tank of `dir`, which must hold none, with the server's record: not yet
-/// set for live running, and in its run-in if `run_in` says so.
-pub fn install(dir: &Path, world: &World, run_in: Option<RunInState>) -> Result<(), String> {
+/// Makes `world` the tank of `dir`, which must hold none, with the server's record: in its
+/// run-in if `run_in` says so, and `adopted` (already set for live running, so the start
+/// leaves its equipment as it is) or not (the start switches the feeder's times and the
+/// automatic water changes off).
+pub fn install(dir: &Path, world: &World, run_in: Option<RunInState>, adopted: bool) -> Result<(), String> {
     if holds_tank(dir) {
         return Err(format!("{} already holds a tank", dir.display()));
     }
     std::fs::create_dir_all(dir).map_err(io("create", dir))?;
-    write_server_json(dir, &ServerJson { adopted: false, run_in })?;
+    write_server_json(dir, &ServerJson { adopted, run_in })?;
     let live = live_file_in(dir);
     reef_core::save(world, &live).map_err(|e| format!("cannot save {}: {e}", live.display()))
 }
@@ -272,7 +274,8 @@ fn read_import_in(tmp: &Path, bytes: &[u8]) -> Result<(World, Option<u32>), Stri
 }
 
 /// Puts the archived tank `id` in the live tank's place, with its log; the live tank is
-/// archived first (`Why::Restore`). The entry leaves the archive. A tank whose run-in was
+/// archived first (`Why::Restore`). The entry leaves the archive. Its equipment stays as it
+/// was saved, feeder times and automatic water changes included. A tank whose run-in was
 /// unfinished takes it up again from where it stopped; an entry of an older file format is
 /// carried over as an import is. Returns the entry's note.
 pub fn restore_archive(dir: &Path, id: &str, now_unix_s: i64) -> Result<ArchiveNote, String> {
@@ -290,7 +293,10 @@ pub fn restore_archive(dir: &Path, id: &str, now_unix_s: i64) -> Result<ArchiveN
     });
     archive_live(dir, Why::Restore, now_unix_s)?;
     remove(&dir.join("log"))?;
-    install(dir, &world, run_in)?;
+    // a restored tank keeps its equipment exactly as it was saved (the owner, 2026-12-06);
+    // one whose run-in is unfinished is set for live running when the run-in ends
+    let adopted = run_in.is_none();
+    install(dir, &world, run_in, adopted)?;
     if entry.join("log").exists() {
         std::fs::rename(entry.join("log"), dir.join("log")).map_err(io("move the log from", &entry))?;
     }
@@ -313,7 +319,7 @@ mod tests {
     /// A data directory with the small tank of `seed`, a log file and a daily copy.
     fn with_tank(name: &str, seed: u64) -> PathBuf {
         let dir = temp(name);
-        install(&dir, &small(seed, 0), None).unwrap();
+        install(&dir, &small(seed, 0), None, false).unwrap();
         std::fs::create_dir_all(dir.join("log")).unwrap();
         std::fs::write(dir.join("log/a.jsonl"), "{}\n").unwrap();
         std::fs::create_dir_all(dir.join("copies")).unwrap();
@@ -367,11 +373,36 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A restored tank keeps its equipment as it was saved: its record says it is already set
+    /// for live running, so the start does not switch its feeder times and water changes off.
+    #[test]
+    fn a_restored_archive_keeps_its_feeder_times_and_water_changes() {
+        let dir = with_tank("restore-keeps", 3);
+        let old = archive_live(&dir, Why::NewAquarium, 10).unwrap().unwrap();
+        install(&dir, &small(5, 0), None, false).unwrap();
+        restore_archive(&dir, &old.id, 20).unwrap();
+        assert!(read_server_json(&dir).adopted, "the start leaves its equipment alone");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A restored tank whose run-in was unfinished is set for live running when the run-in ends.
+    #[test]
+    fn a_restored_run_in_is_not_yet_set_for_live_running() {
+        let dir = with_tank("restore-run-in", 3);
+        let state = RunInState { started_step: 0, clear_days: 1, failed: false };
+        write_server_json(&dir, &ServerJson { adopted: false, run_in: Some(state) }).unwrap();
+        let old = archive_live(&dir, Why::NewAquarium, 10).unwrap().unwrap();
+        restore_archive(&dir, &old.id, 20).unwrap();
+        let record = read_server_json(&dir);
+        assert!(record.run_in.is_some() && !record.adopted);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn restoring_archives_the_live_tank_first() {
         let dir = with_tank("restore", 3);
         let old = archive_live(&dir, Why::NewAquarium, 10).unwrap().unwrap();
-        install(&dir, &small(5, 0), None).unwrap();
+        install(&dir, &small(5, 0), None, false).unwrap();
         restore_archive(&dir, &old.id, 20).unwrap();
         assert_eq!(seed_of(&dir), 3);
         let listed = list_archive(&dir);
@@ -406,7 +437,7 @@ mod tests {
     #[test]
     fn install_refuses_a_directory_with_a_tank() {
         let dir = with_tank("install", 3);
-        assert!(install(&dir, &small(5, 0), None).unwrap_err().contains("already holds a tank"));
+        assert!(install(&dir, &small(5, 0), None, false).unwrap_err().contains("already holds a tank"));
         assert_eq!(seed_of(&dir), 3);
         std::fs::remove_dir_all(dir).unwrap();
     }
