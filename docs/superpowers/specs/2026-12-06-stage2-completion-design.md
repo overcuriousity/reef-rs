@@ -253,11 +253,14 @@ needed, but computing it once a day when corals exist would be enough.")**
   its own nearness). Later animals are to use the same field.
 - **Books.** Everything taken up or given off is still booked against the pool, so the
   inventory closes as before.
-- **Time (author's call).** At most 1 s for the reference tank with 50 colonies and at most
-  50 ms for the hatchery's side world, in release on the desktop. The same result on every
-  run and thread count.
+- **Not in the hatchery (owner: "also in the hatchery its not needed").** The hatchery's side
+  world runs without plumes: its corals meet the pool's values only. A world carries a switch
+  for it, on for aquariums and off for side worlds.
+- **Time (author's call).** At most 1 s for the reference tank with 50 colonies, in release on
+  the desktop. The same result on every run and thread count.
 - **The picture** shows nothing of it.
-- The run-in gate is not touched by it (no corals). The hatch and the long check run with it.
+- The run-in gate is not touched by it (no corals). The hatch runs without it, the long check
+  with it; the report says whether the hatched stocks hold up under plumes.
 
 ### 4.6 Save format and migration
 
