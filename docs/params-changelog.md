@@ -1400,3 +1400,12 @@ place, seed against stock against fixed behaviours, with and without touches.
   set this frag; a recruit stays the small one. A xenia frag holds on rock only (in the front layer
   also in front of rock), no longer on the front bed's sand. In the smallest tank one whole frag's
   ration at the feeding share of 0.3 can come up against the feeder's daily limit.
+- **Plumes from corals** (the owner, 2026-12-06: "computing it once a day when corals exist would be
+  enough"). New section `[plume]` with one number: `plume.spread_m2_s` 1e-4 m²/s, the random
+  spreading of the water that has passed a coral while it is followed through the current (an
+  assumption: well above molecular diffusion, about 1e-9, as small eddies stir; no measured value for
+  a reef tank was found). The footprint of each colony is followed by 128 tracer points for one tank
+  length, or at most the time to cross the tank at 1 cm/s, or until they leave through the overflow
+  (both assumptions, in the code). A tank of format 7 gets 1e-4 when it is carried to format 8.
+  In the smallest tank with three naive frags at night the plume's largest oxygen excess is about
+  0.02 % of the pool's oxygen. Everything taken up or given off is still booked against the pool.

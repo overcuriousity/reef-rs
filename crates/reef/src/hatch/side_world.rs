@@ -206,7 +206,7 @@ pub fn side_world(seed: u64, water: &HeldWater) -> World {
 
 /// As `side_world`, with the parameters and the lamp (its channels, caps, schedule and
 /// moonlight) of `tank` if one is given. In either, a touch takes no tissue
-/// (`coral.disturb_loss` is 0).
+/// (`coral.disturb_loss` is 0), and the corals meet the open water without plumes.
 pub fn side_world_of(seed: u64, water: &HeldWater, tank: Option<&Tank>) -> World {
     let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed };
     let mut params = tank.map_or_else(Params::default_params, |t| t.params.clone());
@@ -220,6 +220,8 @@ pub fn side_world_of(seed: u64, water: &HeldWater, tank: Option<&Tank>) -> World
         world.equip.schedule = t.equip.schedule.clone();
         world.equip.moon = t.equip.moon.clone();
     }
+    // The hatchery works out no plumes (spec 4.5 of the completion of stage 2, the owner).
+    world.plumes = false;
     world.hold_water(water);
     world
 }
@@ -417,6 +419,7 @@ pub(crate) mod tests {
     fn a_side_world_is_the_small_tank_at_midnight_without_a_colony() {
         let (w, s) = base();
         assert_eq!((w.cfg.length_cells, w.cfg.seed, w.step), (75, 3, 0));
+        assert!(!w.plumes, "the hatchery works out no plumes");
         assert_eq!(w.clock.second_of_day(0), 0);
         assert!(w.corals.colonies.is_empty());
         assert_eq!(w.held_water().conc, s.water.conc);
