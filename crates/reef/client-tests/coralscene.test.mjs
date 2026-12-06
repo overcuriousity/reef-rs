@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { CoralScene } from "../client/js/coralscene.js";
+import { CoralScene, coralSceneOf } from "../client/js/coralscene.js";
 import { Corals, parseShapes, parseState } from "../client/js/corals.js";
 import { Scene } from "../client/js/scene.js";
 import { SPRITES } from "../client/js/sprites.js";
@@ -545,13 +545,117 @@ test("skeleton_pixels_are_the_same_at_every_time", () => {
   });
 });
 
-test("the_front_bed_is_drawn_without_the_coral_art", () => {
+test("the_front_bed_is_drawn_without_the_coral_art_and_the_corals_come_with_it", () => {
+  // front sand in the bottom row of cells (art rows 12 to 15); a stony patch at cell (1, 1)
+  // and a xenia stalk at fine column 4, rows 4 and 5, in the rock layer
   const front = new Uint8Array(W * H);
   front.fill(2, (H - 1) * W);
-  const withArt = setUp({ front });
-  const without = setUp({ front, mats: null });
-  assert.deepEqual(without.cs.pixels, withArt.cs.pixels);
+  const opaque = (m) => strip(m.width, m.height, 1, () => CREAM);
+  const art = () => materials({
+    [PINK.polyp.upright]: strip(3, 3, 4, () => C1),
+    [XENIA.stalk]: opaque({ width: 6, height: 12 }),
+    [XENIA.stalkBase]: opaque({ width: 6, height: 4 }),
+    [XENIA.stalkTop]: opaque({ width: 6, height: 4 }),
+  });
+  const cells = [{ x: 1, y: 1, colony: 0 }];
+  for (const y of [4, 5]) for (const x of [4, 5, 6]) cells.push({ x, y, colony: 1, flags: PATCH | SOFT });
+  const tank = (mats) => setUp({
+    cells,
+    stalks: [{ colony: 1, x: 4, baseY: 5, height: 2 }],
+    patches: cells.map(() => ({ ext: 255, light: 200 })),
+    colonies: [colony(1, 0, 0), colony(2, 1, 0)],
+    front,
+    mats,
+  });
+  const withArt = tank(art());
+  const without = tank(null);
+  const bed = [];
+  for (let y = 12; y < 16; y++) for (let x = 0; x < 16; x++) bed.push([x, y]);
+  const coral = [[2, 2], [3, 3], [8, 8], [12, 11]];
+  for (const [x, y] of bed) assert.deepEqual(px(without.cs.pixels, x, y), px(withArt.cs.pixels, x, y), `bed ${x}, ${y}`);
   assert.notDeepEqual(px(without.cs.pixels, 4, 12), px(without.scene.pixels, 4, 12));
+  for (const [x, y] of coral) {
+    assert.deepEqual(px(without.cs.pixels, x, y), px(without.scene.pixels, x, y), `no coral at ${x}, ${y}`);
+    assert.notDeepEqual(px(withArt.cs.pixels, x, y), px(withArt.scene.pixels, x, y), `coral at ${x}, ${y}`);
+  }
+  // the art arrives: the next draw shows the corals as the tank drawn with art from the start
+  without.cs.setMaterials(art());
+  without.cs.draw(without.tank, without.corals, 0);
+  assert.deepEqual(without.cs.pixels, withArt.cs.pixels);
+});
+
+test("a_coral_scene_is_made_before_the_art_and_given_it_when_it_comes", () => {
+  const { scene, tank } = setUp();
+  let art = null;
+  const first = coralSceneOf(null, scene, tank.hello, () => art);
+  assert.ok(first.coralScene instanceof CoralScene);
+  assert.equal(first.coralScene.materials, null);
+  assert.equal(first.gotArt, false);
+  assert.equal(coralSceneOf(first.coralScene, scene, tank.hello, () => art).gotArt, false);
+  art = materials();
+  const second = coralSceneOf(first.coralScene, scene, tank.hello, () => art);
+  assert.equal(second.coralScene, first.coralScene);
+  assert.equal(second.gotArt, true);
+  assert.equal(second.coralScene.materials, art);
+  const third = coralSceneOf(second.coralScene, scene, tank.hello, () => materials());
+  assert.equal(third.gotArt, false);
+  assert.equal(third.coralScene.materials, art);
+});
+
+test("a_still_crown_keeps_its_frame_while_another_top_patch_comes_and_goes", () => {
+  big(() => {
+    const mats = materials({ [XENIA.pulse.upright]: strip(12, 12, 6, (f) => COLOURS[f]) });
+    const set = stalkSetUp({ x: 4, baseY: 13, height: 2, polyps: 1, ext: 255, pulse: 255, mats });
+    // the crown follows the first top patch (patch 0): it stands still, the others pulse
+    const still = stateBytes([0, 1, 2, 3, 4, 5].map((p) => ({ ext: 255, pulse: p === 0 ? 0 : 255, light: 200 })));
+    set.corals.setState(parseState(still, set.corals.shapes), 0);
+    // patch 2 of the top row drops out of the state on every other draw
+    const at = set.corals.at.bind(set.corals);
+    let k = 0;
+    set.corals.at = (ms) => {
+      const o = at(ms);
+      o.has[2] = k++ % 2;
+      return o;
+    };
+    const seen = new Set(over(TIMES.map((t) => t + 20000), set, (cs) => String(px(cs.pixels, 8 + 3, 24 - 6))));
+    assert.equal(seen.size, 1);
+  });
+});
+
+test("parts_at_the_picture_edges_are_cut_off_not_wrapped", () => {
+  const opaque = (w, h, n = 1) => strip(w, h, n, () => C1);
+  const mats = materials({
+    [PINK.polyp.upright]: opaque(3, 3, 4),
+    [PINK.polyp.strong]: opaque(3, 3, 4),
+    [PINK.polyp.slight]: opaque(3, 3, 4),
+    [XENIA.stalk]: opaque(6, 12),
+    [XENIA.stalkBase]: opaque(6, 4),
+    [XENIA.stalkTop]: opaque(6, 4),
+    [XENIA.pulse.upright]: opaque(12, 12, 6),
+    [XENIA.pulse.slight]: opaque(12, 12, 6),
+    [XENIA.pulse.strong]: opaque(12, 12, 6),
+  });
+  const untouched = (set, spots, what) => {
+    for (const [x, y] of spots) assert.deepEqual(px(set.cs.pixels, x, y), px(set.scene.pixels, x, y), `${what}: ${x}, ${y}`);
+  };
+  // a polyp on the last cell reaches past the right and lower edges: nothing on row 15's left
+  const polyp = setUp({ cells: [{ x: 7, y: 7 }], patches: [{ ext: 255 }], mats });
+  untouched(polyp, [[0, 15], [0, 14], [1, 15]], "polyp");
+  // a crown above row 0 (a stalk whose top row is fine row 0)
+  const crown = stalkSetUp({ x: 3, baseY: 1, height: 2, polyps: 5, mats });
+  untouched(crown, [[0, 15], [15, 15], [8, 15]], "crown");
+  // stalks leaning strongly out of the picture at either side, in a strong current
+  big(() => {
+    const left = stalkSetUp({ x: 0, baseY: 15, height: 12, vx: -0.5, mats });
+    const right = stalkSetUp({ x: 13, baseY: 15, height: 12, vx: 0.5, mats });
+    for (const t of TIMES) {
+      left.cs.draw(left.tank, left.corals, t);
+      right.cs.draw(right.tank, right.corals, t);
+      const rows = Array.from({ length: 24 }, (_, r) => 31 - r);
+      untouched(left, rows.map((y) => [31, y]).concat(rows.map((y) => [28, y])), "left stalk");
+      untouched(right, rows.map((y) => [0, y]).concat(rows.map((y) => [3, y])), "right stalk");
+    }
+  });
 });
 
 test("a_state_after_new_art_recolours_only_what_changed", () => {

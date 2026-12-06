@@ -183,8 +183,7 @@ export const SYMBIONT_COVER = 0.6;
 // - STALK_LEAN_SLIGHT, STALK_LEAN_STRONG: how far a xenia stalk leans with the current, art
 //   pixels sideways per pixel of its height, at its top (rows below in proportion, coral
 //   rows shifted by whole pixels), where the polyps show the slight and the strong lean strip.
-// Source: display choice; BUD_BELOW from the brief, the leans set by eye to match the lean
-// drawn in the pulse strips.
+// Source: display choice, not yet checked in a browser; BUD_BELOW from the brief.
 export const BUD_BELOW = 0.3;
 export const STALK_LEAN_SLIGHT = 0.1;
 export const STALK_LEAN_STRONG = 0.25;

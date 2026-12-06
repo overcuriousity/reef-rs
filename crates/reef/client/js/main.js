@@ -25,7 +25,7 @@
 import { Api } from "./api.js";
 import { makeReflectance } from "./colour.js";
 import { Controls } from "./controls.js";
-import { CoralScene, materialsOf } from "./coralscene.js";
+import { coralSceneOf, materialsOf } from "./coralscene.js";
 import { Corals } from "./corals.js";
 import { Inspector } from "./inspector.js";
 import { Lens } from "./lens.js";
@@ -207,12 +207,10 @@ async function loadArt() {
 // there (null before: no corals are drawn).
 function showCorals() {
   if (!shown) return;
-  const materials = () => materialsOf(sprites, materialOf, makeReflectance(shown.hello.band_centres_nm));
-  if (!shown.coralScene) shown.coralScene = new CoralScene(shown.scene, shown.hello, sprites ? materials() : null);
-  else if (sprites && !shown.coralScene.materials) {
-    shown.coralScene.setMaterials(materials());
-    view.draw();
-  }
+  const materials = () => (sprites ? materialsOf(sprites, materialOf, makeReflectance(shown.hello.band_centres_nm)) : null);
+  const made = coralSceneOf(shown.coralScene, shown.scene, shown.hello, materials);
+  shown.coralScene = made.coralScene;
+  if (made.gotArt) view.draw();
   if (view.coralScene !== shown.coralScene) view.setCoralScene(shown.coralScene, tank, shown.corals);
 }
 

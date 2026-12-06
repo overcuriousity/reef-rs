@@ -1203,8 +1203,8 @@ stalks lean and flutter with the colony's current. Three more constants in `pale
 | Name | Value | Unit | What it does | Source |
 |---|---|---|---|---|
 | `BUD_BELOW` | 0.3 | share | a xenia crown shows closed buds while the mean `ext` of its stalk's top row of patches is below this | display choice |
-| `STALK_LEAN_SLIGHT` | 0.1 | px per px | how far a xenia stalk's top moves sideways per pixel of its height where the polyps show the slight lean | display choice |
-| `STALK_LEAN_STRONG` | 0.25 | px per px | the same where they show the strong lean | display choice |
+| `STALK_LEAN_SLIGHT` | 0.1 | px per px | how far a xenia stalk's top moves sideways per pixel of its height where the polyps show the slight lean | display choice, not yet checked in a browser |
+| `STALK_LEAN_STRONG` | 0.25 | px per px | the same where they show the strong lean | display choice, not yet checked in a browser |
 
 - **Polyps.** One per stony patch, the 3 × 3 frame's centre on the cell's lower right pixel (it reaches one
   pixel over the right and lower neighbours). Its frame by the eased `ext` (`polypFrame`), its strip by

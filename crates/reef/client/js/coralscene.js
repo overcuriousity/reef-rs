@@ -129,6 +129,22 @@ export function tissueReflectance(skel, skelAt, host, hostAt, swatch, sym, out) 
   return out;
 }
 
+// The coral scene of a tank as the art allows: `current` (null: none yet) or a new one, made
+// without materials while the art is missing (`materials()` gives null) so the front layer is
+// drawn all the same, and given the materials once `materials()` has them. `gotArt` is true
+// when this call gave them (the picture is to be drawn again).
+export function coralSceneOf(current, scene, hello, materials) {
+  if (!current) return { coralScene: new CoralScene(scene, hello, materials()), gotArt: false };
+  if (!current.materials) {
+    const m = materials();
+    if (m) {
+      current.setMaterials(m);
+      return { coralScene: current, gotArt: true };
+    }
+  }
+  return { coralScene: current, gotArt: false };
+}
+
 export class CoralScene {
   // `scene`: the tank's Scene (its converter, rowLight and pixels are used, never changed).
   // `materials`: file name to material (materialsOf). `options.grain` and
@@ -372,8 +388,10 @@ export class CoralScene {
   // sideways by `rowShift` of its lean (STALK_LEAN_SLIGHT or _STRONG per pixel of height, by
   // the colony's lean and the stalk's flutter), each pixel coloured by the patch of its cell;
   // the crown's polyps stand on its top row (shifted with it), drawn back to front in a fixed
-  // order per stalk, from the pulse strip of the lean at their beat's frame, or from the bud
-  // strip while the top row's polyps are out less than BUD_BELOW.
+  // order per stalk, from the pulse strip of the lean at their beat's frame (by the beat time
+  // of one fixed patch of the top row: a mean over the patches that have a state would jump
+  // when that set changes), or from the bud strip while the top row's polyps are out less
+  // than BUD_BELOW (their mean).
   drawStalks(layer, at) {
     const list = this.stalkList[layer];
     const px = this.pixels;
@@ -404,19 +422,16 @@ export class CoralScene {
           px[o + 2] = rgb[from + 2];
         }
       }
-      if (st.anchor.length === 0 || !st.crownShown) continue;
+      if (st.anchor.length === 0 || !st.crownShown || st.beatPatch < 0 || !at.has[st.beatPatch]) continue;
       let ext = 0;
-      let beat = 0;
       let n = 0;
       for (const p of st.top) {
         if (p < 0 || !at.has[p]) continue;
         ext += at.ext[p];
-        beat += at.beatMs[p];
         n++;
       }
-      if (n === 0) continue;
       ext /= n;
-      beat /= n;
+      const beat = at.beatMs[st.beatPatch];
       const bud = ext < BUD_BELOW;
       const mirror = !bud && strip > 0 && sign < 0;
       const topShift = rowShift(rows - 1, rows, lean);
@@ -960,7 +975,8 @@ function cut(strips) {
 // the palette index of the stalk's pieces (`idx`: tile repeated from the foot up, base piece
 // on the lowest 4 rows, top piece on the highest 4, which wins on a short stalk) and the
 // patch of its cell (`patch`, -1 none; `patchAt(x, y)` finds it); the patches of its top
-// row (`top`); its flutter phase; per crown polyp its anchor (art pixels from `x0`, spread
+// row (`top`) and the one whose beat the crown follows (`beatPatch`, the first there, -1
+// none); its flutter phase; per crown polyp its anchor (art pixels from `x0`, spread
 // evenly over the stalk's width and CROWN_OVER either side) and beat phase, and the order
 // they are drawn in (back to front, fixed per stalk).
 function stalkLayout(st, art, patchAt) {
@@ -1008,6 +1024,7 @@ function stalkLayout(st, art, patchAt) {
     idx,
     patch,
     top,
+    beatPatch: top.find((p) => p >= 0) ?? -1,
     phase: phaseOf(st.x, st.baseY),
     anchor,
     phases,
