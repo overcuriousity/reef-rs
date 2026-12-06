@@ -330,6 +330,16 @@ pub fn touches_water(fine: &Fine, x: usize, y: usize) -> bool {
     })
 }
 
+/// What `Corals::cut_stalk` took: the layer, the fine cells that are water again, all that
+/// left the tank, and whether the colony went with its last stalk.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cut {
+    pub layer: Layer,
+    pub cells: Vec<(usize, usize)>,
+    pub elements: Elements,
+    pub colony_gone: bool,
+}
+
 /// Every coral of a tank, and the species they are of.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Corals {
@@ -545,6 +555,55 @@ impl Corals {
             self.occ[colony.layer as usize].set(grids[colony.layer as usize], *x, *y, FREE);
         }
         Some((colony.layer, cells, colony.elements()))
+    }
+
+    /// Cuts stalk `stalk` off the soft colony `id`: its cells that no other stalk holds are
+    /// water again, and their tissue, with the same share of the colony's reserve, is what
+    /// `Cut::elements` says left. Cutting the last stalk takes the whole colony, as `remove`
+    /// does. Refused, with nothing changed, for an unknown colony or stalk and for a colony
+    /// without stalks.
+    pub fn cut_stalk(&mut self, grids: [&Grid; 2], cfg: &WorldConfig, id: u32, stalk: usize) -> Result<Cut, String> {
+        let Some(i) = self.colonies.iter().position(|c| c.id == id) else {
+            return Err(format!("there is no colony {id}"));
+        };
+        let c = &self.colonies[i];
+        if c.stalks.is_empty() {
+            return Err(format!("colony {id} has no stalks to cut"));
+        }
+        if stalk >= c.stalks.len() {
+            return Err(format!("colony {id} has no stalk {stalk}"));
+        }
+        if c.stalks.len() == 1 {
+            let (layer, cells, elements) = self.remove(grids, id).expect("the colony is there");
+            return Ok(Cut { layer, cells, elements, colony_gone: true });
+        }
+        let sp = self.species[c.species as usize].clone();
+        let so = sp.soft.as_ref().ok_or_else(|| format!("colony {id} has no stalks to cut"))?;
+        let its = soft::stalk_cells(&c.stalks[stalk], so);
+        let others: std::collections::HashSet<(usize, usize)> =
+            c.stalks.iter().enumerate().filter(|(k, _)| *k != stalk).flat_map(|(_, s)| soft::stalk_cells(s, so)).collect();
+        let layer = c.layer;
+        let tissue = c.tissue_c();
+        let c = &mut self.colonies[i];
+        let (gone, stay): (Vec<CoralCell>, Vec<CoralCell>) = c.cells.iter().cloned().partition(|k| {
+            let at = (k.x as usize, k.y as usize);
+            its.contains(&at) && !others.contains(&at)
+        });
+        let cut_c: f64 = gone.iter().map(|k| k.host_c + k.sym_c).sum();
+        // the reserve goes with the tissue; a stalk without tissue takes its share by cells
+        let share = if tissue > 0.0 { cut_c / tissue } else { gone.len() as f64 / c.cells.len() as f64 };
+        let reserve = c.reserve_c * share;
+        c.reserve_c -= reserve;
+        c.cells = stay;
+        c.stalks.remove(stalk);
+        c.set_depth(cfg, &sp);
+        let cells: Vec<(usize, usize)> = gone.iter().map(|k| (k.x as usize, k.y as usize)).collect();
+        for (x, y) in &cells {
+            self.occ[layer as usize].set(grids[layer as usize], *x, *y, FREE);
+        }
+        let mut elements = biomass_elements().scaled(cut_c);
+        elements.add(Elements { c: 1.0, o: 1.0, ..Elements::default() }.scaled(reserve));
+        Ok(Cut { layer, cells, elements, colony_gone: false })
     }
 
     /// Sets a frag of species `species` in colour form `form` at the fine cell (x, y) of

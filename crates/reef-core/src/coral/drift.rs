@@ -349,32 +349,7 @@ mod tests {
     use super::*;
     use crate::current::Current;
     use crate::grid::CellKind;
-    use crate::testutil::{frag_site, small_world};
-
-    /// The small world with one xenia of two stalks on rock in the rock layer (colony 0): a
-    /// frag, and a second stalk on the nearest free foot along the rock.
-    fn two_stalks() -> World {
-        let mut w = small_world(3);
-        let (x, y) = frag_site(&w, 1, Layer::Rock, 0, 0);
-        w.add_frag(1, 0, Layer::Rock, x, y).unwrap();
-        let so = w.corals.species[1].soft.clone().unwrap();
-        let foot = w.corals.colonies[0].stalks[0].foot();
-        let own: HashSet<(usize, usize)> = w.corals.colonies[0].cells.iter().map(|k| (k.x as usize, k.y as usize)).collect();
-        let occ = &w.corals.occ[0];
-        let (stalk, cells) = feet_along_surface(occ, &w.grid, None, (foot.0 as usize, foot.1 as usize), 12)
-            .into_iter()
-            .find_map(|(cell, angle, _)| start_stalk(cell, angle, &so, occ, &w.grid, &own))
-            .expect("a second foot beside the frag");
-        let per_cell = w.corals.colonies[0].cells[0].clone();
-        for (x, y) in &cells {
-            w.corals.occ[0].set(&w.grid, *x, *y, SOFT);
-            w.corals.colonies[0].cells.push(CoralCell { x: *x as u16, y: *y as u16, ..per_cell.clone() });
-        }
-        w.corals.colonies[0].stalks.push(stalk);
-        w.shape_changed(Layer::Rock, &cells);
-        w.check_shape().unwrap();
-        w
-    }
+    use crate::testutil::{frag_site, small_world, two_stalks};
 
     /// A piece of xenia with some tissue and reserve at a place.
     fn piece_at(w: &mut World, x: f32, y: f32, depth: f32) -> u32 {

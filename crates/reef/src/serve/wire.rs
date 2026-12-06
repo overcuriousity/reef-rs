@@ -382,6 +382,9 @@
 //!   patches as it may. `brain` `{"Stock":n}` gives the frag network n of its species' stock
 //!   (best first); refused if the stock holds no such network;
 //!   `{"RemoveCoral":{"id":n}}` takes a colony out, living or dead;
+//!   `{"CutStalk":{"id":n,"stalk":k}}` cuts stalk k (the index into the colony's stalks, in
+//!   the order the shapes picture sends them) off the soft colony n; the last stalk takes the
+//!   colony with it. Refused (422) for an unknown colony or stalk and for a stony colony;
 //!   `{"Disturb":{"layer":"Rock","x":x,"y":y,"radius_cells":r}}` brushes the corals of a layer
 //!   within r fine cells (1..20) of (x, y): they feel the touch and lose a little tissue.
 //! - `POST /api/fast-forward` `{"days":n}`: 202 `{"days":n}` as soon as it starts; frames show

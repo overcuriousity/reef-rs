@@ -215,6 +215,12 @@ pub enum Command {
         y: usize,
         radius_cells: u8,
     },
+    /// Cut one stalk off a soft colony (the index into its stalks): what the stalk is made of
+    /// leaves the tank. Cutting a colony's last stalk takes the colony out.
+    CutStalk {
+        id: u32,
+        stalk: u16,
+    },
 }
 
 /// The network a new frag comes with.
@@ -354,7 +360,7 @@ pub fn validate(cmd: &Command, cfg: &WorldConfig, n_channels: usize) -> Result<(
             check("moonlight end", *end_s as f64, 0.0, 86399.0, false)
         }
         Command::AddCoral { x, y, .. } => in_fine_grid(cfg, *x, *y),
-        Command::RemoveCoral { .. } => Ok(()),
+        Command::RemoveCoral { .. } | Command::CutStalk { .. } => Ok(()),
         Command::Disturb { x, y, radius_cells, .. } => {
             in_fine_grid(cfg, *x, *y)?;
             check("disturbance radius in fine cells", *radius_cells as f64, 1.0, 20.0, false)
@@ -656,6 +662,7 @@ mod tests {
             },
             Command::RemoveCoral { id: 3 },
             Command::Disturb { layer: Layer::Rock, x: 12, y: 40, radius_cells: 5 },
+            Command::CutStalk { id: 3, stalk: 1 },
         ];
         for c in all {
             let text = serde_json::to_string(&c).unwrap();

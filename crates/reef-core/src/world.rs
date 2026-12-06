@@ -724,6 +724,18 @@ impl World {
                 self.shape_changed(layer, &cells);
                 self.events.push(Event::CoralRemoved { id, step: self.step });
             }
+            Command::CutStalk { id, stalk } => {
+                let grids = [&self.grid, &self.front];
+                let cut = self.corals.cut_stalk(grids, &self.cfg, id, stalk as usize).map_err(CommandError::Refused)?;
+                self.ledger.exported.add(cut.elements);
+                self.shape_changed(cut.layer, &cut.cells);
+                let step = self.step;
+                self.events.push(if cut.colony_gone {
+                    Event::CoralRemoved { id, step }
+                } else {
+                    Event::CoralShrank { id, step, cells: cut.cells.len() as u32 }
+                });
+            }
             Command::Disturb { layer, x, y, radius_cells } => {
                 self.corals.disturb(&mut self.pool, layer, x, y, radius_cells, &self.params);
             }
@@ -4198,6 +4210,67 @@ mod tests {
         // a naive frag carries the naive network
         w.apply(add_coral(0, &w, Layer::Rock, x, y)).unwrap();
         assert_eq!(w.corals.colonies[0].net, crate::coral::brain::naive_net());
+    }
+
+    #[test]
+    fn cutting_a_stalk_takes_its_share_out_of_the_tank() {
+        let mut w = crate::testutil::two_stalks();
+        let start = w.inventory();
+        let exported = w.ledger.exported;
+        let before = w.corals.colonies[0].clone();
+        let so = w.corals.species[1].soft.clone().unwrap();
+        let cut = crate::coral::soft::stalk_cells(&before.stalks[1], &so);
+        w.apply(Command::CutStalk { id: before.id, stalk: 1 }).unwrap();
+        let c = &w.corals.colonies[0];
+        assert_eq!((c.stalks.len(), c.cells.len()), (1, before.cells.len() - cut.len()));
+        assert_eq!(c.stalks[0], before.stalks[0], "the other stalk is untouched");
+        assert!(cut.iter().all(|(x, y)| w.fine(Layer::Rock).is_water(*x, *y)), "water again");
+        // its tissue, and the same share of the reserve, left the tank
+        let cut_c: f64 = before
+            .cells
+            .iter()
+            .filter(|k| cut.contains(&(k.x as usize, k.y as usize)))
+            .map(|k| k.host_c + k.sym_c)
+            .sum();
+        let share = cut_c / before.tissue_c();
+        assert!(share > 0.0 && share < 1.0);
+        assert!((c.tissue_c() / before.tissue_c() - (1.0 - share)).abs() < 1e-12);
+        assert!((c.reserve_c / before.reserve_c - (1.0 - share)).abs() < 1e-12);
+        let gone = w.ledger.exported.c - exported.c;
+        assert!((gone - (before.tissue_c() + before.reserve_c) * share).abs() < 1e-12 * gone);
+        assert!(w.drift_since(start) < 1e-13, "the inventory counts what was exported");
+        assert!(w.events.contains(&Event::CoralShrank { id: before.id, step: w.step, cells: cut.len() as u32 }));
+        w.check_shape().unwrap();
+    }
+
+    #[test]
+    fn cutting_the_last_stalk_removes_the_colony() {
+        let mut w = crate::testutil::two_stalks();
+        let start = w.inventory();
+        let id = w.corals.colonies[0].id;
+        w.apply(Command::CutStalk { id, stalk: 0 }).unwrap();
+        w.apply(Command::CutStalk { id, stalk: 0 }).unwrap();
+        assert!(w.corals.colonies.is_empty());
+        assert!(w.events.contains(&Event::CoralRemoved { id, step: w.step }));
+        assert!(w.corals.occ[0].is_empty());
+        assert!(w.drift_since(start) < 1e-13);
+        w.check_shape().unwrap();
+    }
+
+    #[test]
+    fn what_cannot_be_cut_is_refused_and_nothing_changes() {
+        let mut w = crate::testutil::coral_world(5);
+        let bytes = w.to_bytes();
+        let refusal = |r: Result<(), CommandError>| match r {
+            Err(CommandError::Refused(why)) => why,
+            other => panic!("{other:?}"),
+        };
+        let stony = w.corals.colonies[0].id;
+        assert!(refusal(w.apply(Command::CutStalk { id: stony, stalk: 0 })).contains("has no stalks"));
+        let xenia = w.corals.colonies[1].id;
+        assert!(refusal(w.apply(Command::CutStalk { id: xenia, stalk: 7 })).contains("has no stalk 7"));
+        assert!(refusal(w.apply(Command::CutStalk { id: 99, stalk: 0 })).contains("no colony 99"));
+        assert!(w.to_bytes() == bytes);
     }
 
     #[test]
