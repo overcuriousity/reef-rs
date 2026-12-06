@@ -15,7 +15,7 @@ use crate::coral::body::{COR_EVERY, ColonyOut, Demand, PatchEnv, Share, budget, 
 use crate::coral::brain::{COUT_ATTACK, Contact, patch_inputs};
 use crate::coral::skeleton::{GROW_EVERY, grow};
 use crate::coral::soft::{Reshaped, crown_areas, reshape};
-use crate::coral::{BodyPlan, Corals, Fine, touches_water};
+use crate::coral::{BodyPlan, Colony, Corals, Fine, touches_water};
 use crate::dynamics::{Event, attach_detach_with, enforce_limits, mutate, refresh_active, spread, surface_slots_open};
 use crate::equipment::{
     BrainChoice, Command, CommandError, Equipment, Feeder, WaterChanger, feed, run_devices, validate, water_change,
@@ -123,6 +123,21 @@ pub struct World {
     /// Values derived from the state above; rebuilt whenever missing.
     #[serde(skip)]
     pub(crate) cache: Option<Box<Cache>>,
+}
+
+/// What `colony_current` reads for every colony: each layer's filled cells and the front
+/// layer's current per row (`row_current_open`).
+struct CurrentTables {
+    filled: [Vec<bool>; 2],
+    rows: Vec<[f32; 2]>,
+}
+
+impl CurrentTables {
+    fn new(w: &World) -> CurrentTables {
+        let rock = w.filled(Layer::Rock);
+        let rows = row_current_open(&w.grid, &w.flow, &w.current, &rock);
+        CurrentTables { filled: [rock, w.filled(Layer::Front)], rows }
+    }
 }
 
 /// The open water's concentrations (mol per m³), its drifting microbes (mol C per m³) and
@@ -928,10 +943,23 @@ impl World {
         if self.current.len() != self.grid.w * self.grid.h {
             return [0.0; 2];
         }
-        let c = &self.corals.colonies[colony];
+        self.colony_current_in(&self.corals.colonies[colony], &CurrentTables::new(self))
+    }
+
+    /// `colony_current` of every colony, in the order of `corals.colonies`, with the tables
+    /// they share made once.
+    pub fn colony_currents(&self) -> Vec<[f32; 2]> {
+        if self.current.len() != self.grid.w * self.grid.h {
+            return vec![[0.0; 2]; self.corals.colonies.len()];
+        }
+        let tables = CurrentTables::new(self);
+        self.corals.colonies.iter().map(|c| self.colony_current_in(c, &tables)).collect()
+    }
+
+    fn colony_current_in(&self, c: &Colony, tables: &CurrentTables) -> [f32; 2] {
         let (grid, filled) = match c.layer {
-            Layer::Rock => (&self.grid, self.filled(Layer::Rock)),
-            Layer::Front => (&self.front, self.filled(Layer::Front)),
+            Layer::Rock => (&self.grid, &tables.filled[0]),
+            Layer::Front => (&self.front, &tables.filled[1]),
         };
         let mut seen = std::collections::BTreeSet::new();
         for cell in &c.cells {
@@ -941,17 +969,15 @@ impl World {
                 seen.insert(n);
             }
         }
-        let open: Vec<_> = seen.into_iter().filter(|(x, y)| grid.is_open(*x, *y, &filled)).collect();
+        let open: Vec<_> = seen.into_iter().filter(|(x, y)| grid.is_open(*x, *y, filled)).collect();
         if open.is_empty() {
             return [0.0; 2];
         }
-        let rows = (c.layer == Layer::Front)
-            .then(|| row_current_open(&self.grid, &self.flow, &self.current, &self.filled(Layer::Rock)));
         let mut sum = [0.0f64; 2];
         for (x, y) in &open {
-            let v = match &rows {
-                Some(rows) => rows[*y],
-                None => self.current_at(Layer::Rock, *x, *y),
+            let v = match c.layer {
+                Layer::Front => tables.rows[*y],
+                Layer::Rock => self.current_at(Layer::Rock, *x, *y),
             };
             sum[0] += v[0] as f64;
             sum[1] += v[1] as f64;
@@ -4558,10 +4584,14 @@ mod tests {
         assert!(v != [0.0; 2]);
         let back = w.colony_current(2);
         assert!(back.iter().all(|c| c.is_finite()));
+        // all at once, as one by one
+        let all: Vec<[f32; 2]> = (0..w.corals.colonies.len()).map(|i| w.colony_current(i)).collect();
+        assert_eq!(w.colony_currents(), all);
         w.current.clear();
         for colony in 0..w.corals.colonies.len() {
             assert_eq!(w.colony_current(colony), [0.0; 2], "colony {colony} while the direction is empty");
         }
+        assert_eq!(w.colony_currents(), vec![[0.0; 2]; w.corals.colonies.len()]);
         assert!(w.corals.colonies.iter().any(|c| c.layer == Layer::Front));
         assert!(w.corals.colonies.iter().any(|c| c.layer == Layer::Rock));
     }

@@ -12,6 +12,8 @@
 //! - The frame's booleans `films` and `light` are gone; `pictures` lists the tags of the
 //!   pictures that follow, in the order they come.
 //! - Hello gains `species` and `flow_full_m_s`.
+//! - The corals come: pictures 3 coral shapes, 4 coral state and 5 flow; the frame gains
+//!   `colonies`, and `readings` gains `pom_c`, `drift_c`, `omega_arag` and `moon_lit`.
 //!
 //! Earlier: protocol 3 made the cells 6 mm and named their size in `cell_mm` (protocol 2 had
 //! cells of 3 mm and 180 rows); protocol 2 gave the rock a lit surface and a hidden inside (a
@@ -32,7 +34,28 @@
 //!   layer's half.
 //! - 1 films and 2 light: see Frame below; 16 bands per slot or cell, slots and cells in
 //!   row-major order.
-//! - 3 coral shapes, 4 coral state and 5 flow are reserved for the corals; not sent yet.
+//! - 3 coral shapes, all little-endian. `u32 n_cells`, then per coral cell 8 bytes: `x: u16`,
+//!   `y: u16` (fine cells of 3 mm, x to the right, y from the surface down), `colony: u16` (the
+//!   index of its colony in the frame's `colonies`), `layer: u8` (0 rock, 1 front), `flags: u8`
+//!   (bit 0 patch: the colony lives and the cell carries tissue; bit 1 soft coral; bit 3 dead:
+//!   the colony is dead; the other bits 0). Colonies in the order of `colonies`, each colony's
+//!   cells in the order the tank keeps them. Then `u16 n_stalks`, per soft coral stalk 9 bytes:
+//!   `colony: u16`, `x: u16` (its left fine column), `base_y: u16` (the fine row it stands
+//!   on), `height: u16` (rows; its top row is `base_y + 1 - height`), `polyps: u8`. Then
+//!   `u16 n_tips`, per growing tip of a living stony colony 7 bytes: `colony: u16`, `x: u16`,
+//!   `y: u16` (fine cells, rounded), `dir: u8` (0 up, within 22.5° of straight up; 1 up-left;
+//!   2 up-right; a tip pointing below the horizontal is sent as its side).
+//! - 4 coral state: per cell of the shapes with the patch flag, in the shapes' order, 20
+//!   bytes: `ext` (how far the polyps are out, 0..1 as 0..255), `pulse` (0..1 as 0..255),
+//!   `sym` (the symbionts' carbon per m² of tissue, 255 = the species' `sym_c_m2_max`,
+//!   capped), `host` (the host's carbon per m² of tissue, 127 = the species' `host_c_m2`,
+//!   capped at 255), then the light on the cell's face in the 16 bands, scaled as the light
+//!   picture (255 = that band at the surface under the full lamp). A state whose length is
+//!   not 20 times the patches of the shapes a client holds is to be ignored.
+//! - 5 flow: per cell of the rock layer, row-major from the surface down, the current `vx,
+//!   vy` as two signed bytes (i8), 127 = hello's `flow_full_m_s` (clamped to -127..127; x to
+//!   the right, y down); 0 where the cell is not open water. The front layer has none: its
+//!   water moves as the fastest open water of its row in the rock layer.
 //!
 //! Order: a frame's pictures come straight after its text, in the order kinds, films, light,
 //! shapes, coral state, flow (those it carries), and never before the text that announces
@@ -45,7 +68,11 @@
 //! compared with the ones viewers hold on every frame that may carry pictures, and sent when
 //! they differ, with films numbered by them; also on the first frame and when the step went
 //! back (a rollback). A films picture whose length does not fit the kinds a client holds is
-//! to be ignored.
+//! to be ignored. The shapes, the coral state and the flow are compared the same way, on
+//! every frame that may carry pictures, and sent when they differ (a polyp drawing in shows
+//! within a step); the coral state comes with every new shapes, after them. A viewer holds
+//! every picture empty until one comes, and an empty picture (the coral state of a tank
+//! without living corals) need not be sent to a joining viewer.
 //!
 //! Pictures come at most every 5 s of real time while the tank is not on live pace (catching
 //! up or fast forwarding); the frames between carry none, and a picture that came due on one
@@ -119,7 +146,16 @@
 //! - `readings`, of the open water: `temp_c` the water temperature in °C, as the simulated
 //!   heater and room make it; `ph` on the total scale; `alk` total alkalinity in eq/m³;
 //!   `o2`, `tan` (total ammonia), `no2`, `no3`, `po4`, `si`, `ca`, `mg` in mol/m³ (× 1000 for
-//!   µmol/L); `salinity` in PSU (a fixed parameter of the tank).
+//!   µmol/L); `salinity` in PSU (a fixed parameter of the tank); `pom_c` (particles) and
+//!   `drift_c` (drifting microbes, as the corals' food counts them) in mol C per m³;
+//!   `omega_arag` the aragonite saturation of the open water; `moon_lit` the lit share of the
+//!   moon's disc at the tank's time, 0 (new moon) to 1 (full moon).
+//! - `colonies`: the coral colonies, in the order the tank keeps them (the shapes picture's
+//!   colony indices point into it), each `{"id","species","form","layer","cells","alive",
+//!   "flow"}`: `species` the index into hello's `species`, `form` into that species' `forms`,
+//!   `layer` 0 rock or 1 front, `cells` how many fine cells it takes, `alive` false for a
+//!   dead colony (its skeleton stands), `flow` `[vx, vy]` in m/s, the mean current of the open
+//!   water at and beside the colony's cells (x to the right, y down).
 //! - `strains`: the living strains, in the order the tank keeps them (oldest first; a new
 //!   strain is added at the end). An id names one strain and is not given again within one
 //!   timeline; after a rollback, ids of the abandoned timeline can be given to other strains.
@@ -284,6 +320,7 @@ use flate2::write::ZlibEncoder;
 use reef_core::Event;
 use serde::Serialize;
 
+use super::corals::ColonyRow;
 use super::frame::{Frame, Hello, Mode, Readings, StrainRow};
 use super::pictures::WIRE_ORDER;
 
@@ -311,6 +348,7 @@ struct FrameText<'a> {
     mode: &'a Mode,
     readings: &'a Readings,
     strains: &'a [StrainRow],
+    colonies: &'a [ColonyRow],
     lamp: &'a [f64],
     events: &'a [Event],
     /// The tags of the pictures that follow, in wire order.
@@ -342,6 +380,7 @@ pub fn encode_text(frame: &Frame, follow: &[u8]) -> String {
         mode: &frame.mode,
         readings: &frame.readings,
         strains: &frame.strains,
+        colonies: &frame.colonies,
         lamp: &frame.lamp,
         events: &frame.events,
         pictures: follow,
@@ -366,7 +405,6 @@ pub fn binary(tag: u8, step: u64, bytes: &[u8]) -> Vec<u8> {
 mod tests {
     use super::*;
     use crate::serve::frame::hello;
-    use crate::serve::pictures::{TAG_FILMS, TAG_KINDS, TAG_LIGHT};
     use reef_core::World;
     use serde_json::Value;
     use std::io::Read;
@@ -407,7 +445,7 @@ mod tests {
         assert_eq!(v["storage_error"], "disk full");
         assert_eq!(v["behind_s"], 4200);
         assert_eq!(v["utc_offset_minutes"], -90);
-        assert_eq!(v["pictures"], serde_json::json!([TAG_KINDS, TAG_FILMS, TAG_LIGHT]));
+        assert_eq!(v["pictures"], serde_json::json!(WIRE_ORDER));
         assert!(["films", "light"].iter().all(|k| v.get(k).is_none()));
         assert_eq!(v["events"][0]["Extinct"]["id"], 3);
         assert_eq!(v["events"][1]["Command"]["text"], "Feed");
@@ -425,6 +463,10 @@ mod tests {
             ("ca", r.ca),
             ("mg", r.mg),
             ("salinity", r.salinity),
+            ("pom_c", r.pom_c),
+            ("drift_c", r.drift_c),
+            ("omega_arag", r.omega_arag),
+            ("moon_lit", r.moon_lit),
         ] {
             assert!(close(&v["readings"][name], x), "{name}: {} vs {x}", v["readings"][name]);
         }
@@ -444,7 +486,7 @@ mod tests {
         assert!(v.get("light_checked").is_none());
 
         let tags: Vec<u8> = e.pictures.iter().map(|(t, _)| *t).collect();
-        assert_eq!(tags, vec![TAG_KINDS, TAG_FILMS, TAG_LIGHT]);
+        assert_eq!(tags, WIRE_ORDER.to_vec());
         for (tag, msg) in &e.pictures {
             assert_eq!(inflate(msg, *tag, 4321), **f.pictures.sent(*tag).unwrap());
         }
@@ -459,6 +501,25 @@ mod tests {
         assert_eq!(v["storage_error"], Value::Null);
         assert_eq!(v["behind_s"], 0);
         assert!(e.pictures.is_empty());
+    }
+
+    #[test]
+    fn the_frame_text_lists_the_colonies() {
+        let w = crate::test_world::corals(3);
+        let f = Frame::of(&w, None, Mode::Live, Vec::new());
+        let v: Value = serde_json::from_str(&encode(&f).text).unwrap();
+        let rows = v["colonies"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        for (j, c) in rows.iter().zip(&f.colonies) {
+            let mut keys: Vec<&str> = j.as_object().unwrap().keys().map(String::as_str).collect();
+            keys.sort();
+            assert_eq!(keys, ["alive", "cells", "flow", "form", "id", "layer", "species"]);
+            assert_eq!((j["id"].as_u64(), j["cells"].as_u64()), (Some(c.id as u64), Some(c.cells as u64)));
+            assert_eq!((j["species"].as_u64(), j["layer"].as_u64()), (Some(c.species as u64), Some(c.layer as u64)));
+            assert_eq!(j["alive"], true);
+            assert_eq!(j["flow"].as_array().unwrap().len(), 2);
+            assert!((j["flow"][0].as_f64().unwrap() - c.flow[0] as f64).abs() < 1e-6);
+        }
     }
 
     #[test]

@@ -892,7 +892,7 @@ async fn file(uri: Uri) -> Response {
 mod tests {
     use super::*;
     use crate::serve::frame::Mode;
-    use crate::serve::pictures::{Pictures, TAG_FILMS, TAG_KINDS, TAG_LIGHT};
+    use crate::serve::pictures::{Pictures, TAG_FILMS, TAG_FLOW, TAG_KINDS, TAG_LIGHT, TAG_SHAPES};
     use serde_json::Value;
     use std::io::Read;
 
@@ -1023,10 +1023,11 @@ mod tests {
         watcher.recv().await.unwrap();
 
         let (msgs, _) = stream.join().unwrap();
-        assert_eq!(msgs.len(), 4);
+        // the first frame carried every picture, the corals' too (an empty state: no corals)
+        assert_eq!(msgs.len(), 1 + WIRE_ORDER.len());
         let t = text(&msgs[0]);
         assert_eq!(t["step"], 3);
-        assert_eq!(t["pictures"], serde_json::json!([TAG_KINDS, TAG_FILMS, TAG_LIGHT]));
+        assert_eq!(t["pictures"], serde_json::json!(WIRE_ORDER));
         let (tag, step, kinds) = picture(&msgs[1]);
         assert_eq!((tag, step), (TAG_KINDS, 0));
         assert_eq!(kinds, **f0.pictures.sent(TAG_KINDS).unwrap());
@@ -1049,8 +1050,9 @@ mod tests {
         let (msgs, _) = stream.join().unwrap();
         let t = text(&msgs[0]);
         assert_eq!(t["step"], 2);
-        assert_eq!(t["pictures"], serde_json::json!([TAG_KINDS, TAG_FILMS, TAG_LIGHT]));
-        let (tag, _, light) = picture(msgs.last().unwrap());
+        // the coral state of a tank without corals is empty, as viewers hold it from the start
+        assert_eq!(t["pictures"], serde_json::json!([TAG_KINDS, TAG_FILMS, TAG_LIGHT, TAG_SHAPES, TAG_FLOW]));
+        let (tag, _, light) = picture(&msgs[3]);
         assert_eq!(tag, TAG_LIGHT);
         assert_eq!(light, **f2.pictures.held(TAG_LIGHT));
     }

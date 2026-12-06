@@ -142,16 +142,17 @@ async fn a_viewer_gets_hello_then_full_state() {
     let frame = next_text(&mut ws).await;
     assert_eq!(frame["t"], "frame");
     assert_eq!(frame["step"], 0);
-    // the frame says which pictures follow, kinds, films and light, and they do, in that order
-    assert_eq!(frame["pictures"], json!([6, 1, 2]));
+    // the frame says which pictures follow, kinds, films, light, coral shapes, coral state and
+    // flow, and they do, in that order
+    assert_eq!(frame["pictures"], json!([6, 1, 2, 3, 4, 5]));
     let mut tags = Vec::new();
-    for _ in 0..3 {
+    for _ in 0..6 {
         match next_msg(&mut ws).await {
             Message::Binary(b) => tags.push(b[0]),
             other => panic!("expected a picture, got {other:?}"),
         }
     }
-    assert_eq!(tags, [6, 1, 2]);
+    assert_eq!(tags, [6, 1, 2, 3, 4, 5]);
     server.shutdown().await;
 }
 
@@ -174,15 +175,15 @@ async fn a_viewer_joining_later_still_gets_the_pictures() {
     assert_eq!(hello["t"], "hello");
     let frame = next_text(&mut late).await;
     assert_eq!(frame["step"].as_u64().unwrap(), step);
-    assert_eq!(frame["pictures"], json!([6, 1, 2]));
+    assert_eq!(frame["pictures"], json!([6, 1, 2, 3, 4, 5]));
     let mut tags = Vec::new();
-    for _ in 0..3 {
+    for _ in 0..6 {
         match next_msg(&mut late).await {
             Message::Binary(b) => tags.push(b[0]),
             other => panic!("expected a picture, got {other:?}"),
         }
     }
-    assert_eq!(tags, [6, 1, 2]);
+    assert_eq!(tags, [6, 1, 2, 3, 4, 5]);
     server.shutdown().await;
 }
 
