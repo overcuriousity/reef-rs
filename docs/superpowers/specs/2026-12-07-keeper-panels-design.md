@@ -136,7 +136,10 @@ feeding: {
 
 ### 5. Water advice
 
-New parameter section `[advice]` in `crates/reef-core/params/default.toml`:
+New parameters in their own file `crates/reef/params/advice.toml` (changed while planning: the
+spec first named an `[advice]` section of `crates/reef-core/params/default.toml`, but that file's
+parameters are saved inside every tank, so a new section would have forced a new save format for
+a rule the simulation never reads):
 
 - an upper limit for nitrate, phosphate, ammonia (total ammonia nitrogen as the readings have it)
   and nitrite, in the readings' units (mol/m³ on the wire, µmol/L on the page);

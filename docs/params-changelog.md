@@ -1593,3 +1593,16 @@ Display choices, in `crates/reef/client/js/night.js`; nothing in the simulation 
   for a plume that took 2 % of the alkalinity it is within 2 % of the full solve's change
   (`a_patch_in_a_calcifying_neighbours_plume_meets_a_lower_saturation`). No new parameter.
 - Not measured: how large the effect is in a stocked tank over days (no long run was made for it).
+
+## 2026-12-07: the keeper's advice (new file `crates/reef/params/advice.toml`)
+
+New parameters for the server's advice (keeper panels design), in their own file: the
+simulation never reads them, and `default.toml`'s parameters are saved inside every tank, so a
+new section there would have needed a new save format. Entered before any advice was seen.
+
+- `limits.no3` 0.16 mol/m³ (10 mg/L NO₃⁻), `limits.po4` 0.00105 (0.1 mg/L PO₄³⁻),
+  `limits.tan` 0.0118 (0.2 mg/L as NH₃), `limits.no2` 0.0043 (0.2 mg/L NO₂⁻): from hobby
+  guidance (LiveAquaria, Reef Builders, a reef parameter table, Borneman as quoted), read on
+  2026-12-07 as search-result summaries; the pages were not opened. Cited but not checked.
+- `change.target_share` 0.8, `change.min` 0.05, `change.max` 0.25, `trend.days` 3: the
+  design's own choices.

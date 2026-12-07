@@ -17,6 +17,7 @@ reef-core = { path = "../reef-core" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = "1.0.154"
 subtle = "2.6.1"
+toml = "0.8"
 tokio = { version = "1.54.1", features = ["rt", "macros", "signal", "sync", "time", "net"] }
 
 [dev-dependencies]

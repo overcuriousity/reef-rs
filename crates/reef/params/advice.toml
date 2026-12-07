@@ -1,0 +1,17 @@
+# The keeper's advice (`serve::advice`): when a water change is due and how much. Read by the
+# server only; not saved with tanks. Every entry is `{ value, unit, source }`, as in
+# reef-core's `params/default.toml`. Concentrations in mol/m³ (= mmol/L), as on the wire.
+
+[limits]
+no3 = { value = 0.16, unit = "mol/m3 nitrate, above which a water change is due", source = "10 mg/L NO3- (0.161 mol/m3), the upper end of the 1-10 ppm commonly recommended for reef aquaria (LiveAquaria 'Proper Water Parameters for Home Aquariums', Reef Builders 'water parameters test saltwater aquarium'; read 2026-12-07 as search-result summaries, the pages themselves not opened). Many keepers run higher; an assumption in that sense" }
+po4 = { value = 0.00105, unit = "mol/m3 phosphate, above which a water change is due", source = "0.1 mg/L PO4(3-) (0.00105 mol/m3), the loose end of published ranges; the strict ones are 0.01-0.03 ppm (LiveAquaria, Reef Builders; read 2026-12-07 as search-result summaries, the pages not opened). The loose end is taken so that advice is not due all the time; an assumption in that sense" }
+tan = { value = 0.0118, unit = "mol/m3 total ammonia nitrogen, above which a water change is due", source = "0.2 mg/L total ammonia as NH3 (0.0118 mol/m3): a reef parameter table lists ammonia below 0.2 ppm; Borneman ('effectively undetectable or near zero') via the same search, read 2026-12-07 as search-result summaries, the pages not opened. Assumption on the unit the table meant (taken as NH3)" }
+no2 = { value = 0.0043, unit = "mol/m3 nitrite, above which a water change is due", source = "0.2 mg/L NO2- (0.0043 mol/m3): the same reef parameter table lists nitrite below 0.2 ppm; read 2026-12-07 as a search-result summary, the page not opened" }
+
+[change]
+target_share = { value = 0.8, unit = "share of a limit a suggested change brings the worst reading back to", source = "decided in the keeper panels design, 2026-12-07 (author's call)" }
+min = { value = 0.05, unit = "least share of the open water a suggested change replaces", source = "decided in the keeper panels design, 2026-12-07 (author's call)" }
+max = { value = 0.25, unit = "largest share of the open water a suggested change replaces", source = "decided in the keeper panels design, 2026-12-07 (author's call)" }
+
+[trend]
+days = { value = 3, unit = "tank days over which a reading's trend is taken", source = "decided in the keeper panels design, 2026-12-07 (the mockup's 3 d)" }
