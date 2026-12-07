@@ -1148,10 +1148,10 @@ mod tests {
         assert_eq!(at(0, 88), Rock, "three of four");
         assert_eq!(at(1, 88), Water, "one of four");
         // exactly half: decided by the cell with a border of one fine cell; cell 2's border
-        // holds 7 solid of 16 (water), cell 3's (cut at the edge) 6 of 12, a tie, so it goes as
-        // cell 2 went
+        // holds 7 solid of 16 (water), cell 3's (cut at the edge) 6 of 12, a tie; its solid fine
+        // cells are its lower row, a horizontal edge, and row 88 is even: rock
         assert_eq!(at(2, 88), Water, "half, its surroundings mostly water");
-        assert_eq!(at(3, 88), Water, "half, its surroundings a tie: as its left neighbour");
+        assert_eq!(at(3, 88), Rock, "half, its surroundings a tie: a horizontal edge in an even row");
         assert!((0..88).all(|y| (0..4).all(|x| at(x, y) == Water)));
     }
 

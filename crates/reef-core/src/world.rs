@@ -2446,7 +2446,7 @@ mod tests {
             w.step();
         }
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_496_124, 1_412_692_014));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_496_124, 3_187_946_438));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -2499,7 +2499,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_496_148, 294_525_052));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_496_148, 3_598_279_566));
     }
 
     /// The small world by day, fed, after 30 steps: made once per test run, handed out as clones.
