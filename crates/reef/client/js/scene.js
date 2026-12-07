@@ -32,8 +32,10 @@
 // - The rock: at each art pixel the light and the film of the rock cells around are taken
 //   smoothly between cell centres (body.js: sampleCells), the reflectance REFLECTANCE.rock is
 //   tinted by the film squared (the light passes it twice), the converter gives the colour,
-//   and the body's shade (body.js: shadeOf, averaging 1 over the rock) scales it. The rock's
-//   brightness and colour stay the simulation's.
+//   and the body's fine relief (body.js: shadeOf with `detail` ROCK_DETAIL_CELLS, averaging 1
+//   over the rock) scales it. The cells' light already follows the tilt of the rock's faces and
+//   what shades them, so the body adds no tilt of its own. The rock's brightness and colour stay
+//   the simulation's.
 // - Grain: rock and sand take a factor per art pixel, 1 + GRAIN × (hash − ½) × 2, seeded by
 //   the tank's seed.
 // - Shafts: SHAFTS × the lamp's level (the largest of `rowLight` over 255) times a fixed
@@ -53,7 +55,7 @@
 // given.
 
 import { makeConverter, srgbByte } from "./colour.js";
-import { REFLECTANCE, GRAIN, ROCK_TEXTURE, ROCK_PIT, ROCK_PIT_BELOW, HAZE, SHAFTS, SIDE_GLASS, SURFACE_SHOWS } from "./palette.js";
+import { REFLECTANCE, GRAIN, ROCK_DETAIL_CELLS, ROCK_TEXTURE, ROCK_PIT, ROCK_PIT_BELOW, HAZE, SHAFTS, SIDE_GLASS, SURFACE_SHOWS } from "./palette.js";
 import { BACK_SCALE, EYE_Y, DEPTH, layerSize } from "./projection.js";
 import { bodyOf, shadeOf, sampleCells } from "./body.js";
 import { lifted, nightReflect, ungained } from "./night.js";
@@ -349,7 +351,7 @@ export class Scene {
     const seed = Math.abs(Math.floor(this.seed)) % 2147483647;
     this.rockPxPerCell = this.cellPx * (1 - (1 - BACK_SCALE) * DEPTH.rock);
     this.rockBody = bodyOf(this.rockMask, cw, ch, this.rockPxPerCell, { seed, below: 1 });
-    this.rockShade = shadeOf(this.rockBody, { strength: this.shading });
+    this.rockShade = shadeOf(this.rockBody, { strength: this.shading, detail: ROCK_DETAIL_CELLS * this.rockPxPerCell });
     this.rockLayer = layerSize(this.width, this.height, DEPTH.rock);
     this.layOut();
     this.seenLight = null;

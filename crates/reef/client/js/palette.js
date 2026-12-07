@@ -102,6 +102,13 @@ export const ROCK_TEXTURE = 0.25;
 export const ROCK_PIT = 0.35;
 export const ROCK_PIT_BELOW = 0.35;
 
+// How wide the rock body's shade looks around each pixel, in cells: the scene's rock keeps only
+// the relief finer than this (body.js: shadeOf, `detail`), because the light of its cells already
+// follows the tilt of the rock's faces and what shades them (the simulation's face shares). Source:
+// display choice: wide enough to keep the bumps, the pits and the fall at the outline, narrow
+// enough that a rock's top is not lit twice.
+export const ROCK_DETAIL_CELLS = 1.5;
+
 // The tank's depth in the picture (scene.js; stage 2 completion design, 5.1). All
 // dimensionless, display choices, picture only.
 // - HAZE: a thing at depth d (0 at the front glass, 1 at the back wall) is drawn mixed toward
