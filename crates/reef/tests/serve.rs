@@ -1114,6 +1114,11 @@ async fn questions_pass_neither_key_nor_throttle() {
     assert_eq!(status, 200);
     assert_eq!(get(&server, "/api/layer/light").await.0, 200);
     assert_eq!(get(&server, "/api/equipment").await.0, 200);
+    // the keeper's advice is public too
+    let (status, advice) = get(&server, "/api/advice").await;
+    assert_eq!(status, 200);
+    assert_eq!(advice["water"]["readings"].as_array().map(Vec::len), Some(4), "{advice}");
+    assert!(advice["feeding"]["groups"].is_array(), "{advice}");
     server.shutdown().await;
 }
 

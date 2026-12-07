@@ -13,7 +13,7 @@ use reef_core::World;
 use reef_core::config::{DT_S, STEPS_PER_DAY};
 use reef_core::fields::Field;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const DAY_S: f64 = 86_400.0;
 
@@ -227,6 +227,46 @@ pub fn next_change_step(world: &World) -> Option<u64> {
     Some((world.step / every + 1) * every)
 }
 
+/// The advice as the tank stands, without the trends (they come from the log, `with_trends`):
+/// the feeding groups and their sum, and the water against its limits.
+pub fn world_part(world: &World) -> Value {
+    let p = AdviceParams::builtin();
+    let groups: Vec<Value> = crate::serve::maintenance::feeding_groups(world)
+        .into_iter()
+        .map(|g| {
+            json!({ "group": g.group, "count": g.count, "suggested_g_day": g.suggested_g_day,
+                    "eaten_yesterday_g": g.eaten_yesterday_g })
+        })
+        .collect();
+    let readings = readings_now(world, p);
+    let fraction = suggested_fraction(&readings, p);
+    json!({
+        "feeding": {
+            "suggested_g_day": crate::serve::maintenance::suggested_feed_g(world),
+            "cap_g_day": crate::serve::maintenance::feed_cap_g(world),
+            "groups": groups,
+        },
+        "water": {
+            "due": fraction.is_some(),
+            "suggested_fraction": fraction,
+            "next_change_step": next_change_step(world),
+            "readings": readings,
+        },
+        "step": world.step,
+    })
+}
+
+/// Puts the trends of the `WATCHED` readings (or null for each when the log could not be read)
+/// into an answer of `world_part`.
+pub fn with_trends(mut advice: Value, trends: Option<[Option<f64>; 4]>) -> Value {
+    if let Some(readings) = advice["water"]["readings"].as_array_mut() {
+        for (i, r) in readings.iter_mut().enumerate() {
+            r["trend_per_day"] = json!(trends.and_then(|t| t.get(i).copied().flatten()));
+        }
+    }
+    advice
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -377,5 +417,16 @@ mod tests {
         assert_eq!(next_change_step(&w), None);
         w.equip.changer = WaterChanger { every_days: 7.0, fraction: 0.0 };
         assert_eq!(next_change_step(&w), None);
+    }
+
+    #[test]
+    fn trends_go_into_the_readings_or_null() {
+        let w = crate::test_world::small(3, 0);
+        let v = with_trends(world_part(&w), Some([Some(0.5), None, Some(-1.0), None]));
+        let r = &v["water"]["readings"];
+        assert_eq!((r[0]["trend_per_day"].as_f64(), r[1]["trend_per_day"].is_null()), (Some(0.5), true));
+        assert_eq!(r[2]["trend_per_day"].as_f64(), Some(-1.0));
+        let v = with_trends(world_part(&w), None);
+        assert!(v["water"]["readings"].as_array().unwrap().iter().all(|r| r["trend_per_day"].is_null()));
     }
 }

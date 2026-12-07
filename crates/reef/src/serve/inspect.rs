@@ -44,6 +44,8 @@ pub enum Question {
     },
     /// The equipment's settings.
     Equipment,
+    /// The keeper's advice, without the trends from the log (`advice::world_part`).
+    Advice,
     /// Every species the tank knows.
     SpeciesList,
     /// A species' sheet, by name.
@@ -117,6 +119,7 @@ pub fn answer(world: &World, q: &Question, fast_forward: bool) -> Result<Value, 
         Question::Patch { layer, x, y } => patch(world, layer, x, y),
         Question::Layer { ref name } => layer(world, name),
         Question::Equipment => equipment(world, fast_forward),
+        Question::Advice => Ok(crate::serve::advice::world_part(world)),
         Question::SpeciesList => Ok(species_list(world)),
         Question::Species { .. } | Question::Fit { .. } => answer_known(world, &Known::of(world), q),
     }
@@ -1457,5 +1460,32 @@ mod tests {
         let t = std::time::Instant::now();
         answer(&w, &Question::Patch { layer, x, y }, false).unwrap();
         println!("TIMING cells {n}: colony {colony_ms:.1} ms, patch {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
+    }
+
+    #[test]
+    fn advice_answers_feeding_and_water() {
+        let w = crate::test_world::small(3, 0);
+        let v = answer(&w, &Question::Advice, false).unwrap();
+        assert_eq!(v["feeding"]["groups"][0]["group"], "corals", "{v}");
+        assert_eq!(v["feeding"]["groups"][0]["count"], 0);
+        assert_eq!(v["feeding"]["suggested_g_day"], 0.0);
+        assert!(v["feeding"]["cap_g_day"].as_f64().unwrap() > 0.0);
+        assert_eq!(v["water"]["readings"].as_array().unwrap().len(), 4);
+        assert_eq!(v["water"]["readings"][0]["field"], "No3");
+        assert_eq!(v["water"]["due"], false);
+        assert!(v["water"]["suggested_fraction"].is_null());
+        assert_eq!(v["step"], w.step);
+    }
+
+    #[test]
+    fn advice_is_due_when_nitrate_is_over() {
+        let mut w = crate::test_world::small(3, 0);
+        let limit = crate::serve::advice::AdviceParams::builtin().no3_limit;
+        let f = reef_core::fields::Field::No3 as usize;
+        w.pool[f] *= 2.0 * limit / w.conc_pool()[f];
+        let v = answer(&w, &Question::Advice, false).unwrap();
+        assert_eq!(v["water"]["due"], true);
+        assert_eq!(v["water"]["suggested_fraction"], 0.25);
+        assert_eq!(v["water"]["readings"][0]["over"], true);
     }
 }

@@ -13,7 +13,7 @@
 //! (413).
 //!
 //! The public questions (`/api/cell`, `/api/strain/{id}`, `/api/colony/{id}`, `/api/patch`,
-//! `/api/layer/NAME`, `/api/equipment`, `/api/history`) need no key. Each client may ask
+//! `/api/layer/NAME`, `/api/equipment`, `/api/advice`, `/api/history`) need no key. Each client may ask
 //! `QUESTIONS_PER_S` a second. A client is its peer address, an IPv6 one by its /64. Behind a
 //! reverse proxy every peer is the proxy, so with `behind_proxy` the client is the last entry of
 //! `X-Forwarded-For`: the entry the fronting proxy appended itself. Earlier entries are whatever
@@ -175,6 +175,7 @@ pub fn router(app: AppState) -> Router {
         .route("/api/history", get(history))
         .route("/api/layer/{name}", get(layer))
         .route("/api/equipment", get(equipment))
+        .route("/api/advice", get(advice))
         .route_layer(middleware::from_fn_with_state(app.clone(), limit_questions));
     Router::new()
         .merge(controls)
@@ -912,6 +913,44 @@ async fn inspect_reply(app: &AppState, q: Question) -> Response {
         return busy();
     };
     ask(app, Request::Inspect(q), StatusCode::OK, StatusCode::INTERNAL_SERVER_ERROR, StatusCode::BAD_REQUEST).await
+}
+
+/// `GET /api/advice`: the keeper's advice (`advice::world_part`) from the simulation, with the
+/// trends read from the log files off the runtime's threads. A log that cannot be read gives
+/// no trends, not an error.
+async fn advice(State(app): State<AppState>) -> Response {
+    let world_part = {
+        let Some(_place) = app.asking.enter() else {
+            return busy();
+        };
+        let Ok(reply) = app.sim.ask(Request::Inspect(Question::Advice)).await else {
+            return error(StatusCode::INTERNAL_SERVER_ERROR, "the simulation has stopped");
+        };
+        match reply {
+            Ok(v) => v,
+            Err(e) => return reply_error(&e, StatusCode::INTERNAL_SERVER_ERROR, StatusCode::BAD_REQUEST),
+        }
+    };
+    let Some(place) = app.reading.enter() else {
+        return busy();
+    };
+    let dir = app.store_log_dir.clone();
+    let step = world_part["step"].as_u64().unwrap_or(0);
+    let days = crate::serve::advice::AdviceParams::builtin().trend_days;
+    let read = tokio::task::spawn_blocking(move || {
+        let _place = place;
+        crate::serve::advice::trends(&dir, step, days)
+    })
+    .await;
+    let trends = match read {
+        Ok(Ok(t)) => Some(t),
+        Ok(Err(why)) => {
+            eprintln!("advice: the trends could not be read: {why}");
+            None
+        }
+        Err(_) => None,
+    };
+    axum::Json(crate::serve::advice::with_trends(world_part, trends)).into_response()
 }
 
 #[derive(Deserialize)]
