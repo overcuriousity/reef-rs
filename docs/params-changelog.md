@@ -1548,3 +1548,19 @@ Display choices, in `crates/reef/client/js/night.js`; nothing in the simulation 
   was 0 to 5 of 255 and showed as bands. The page takes the light picture without rounding it back
   to bytes.
 
+
+## 2026-12-07: xenia's shop frag is a short stalk
+
+- `coral::frag::SOFT_FRAG_M` = 0.015 m, new (the owner, 2026-12-07: the frag as the animal is; a
+  frag that runs at a loss is not realistic). A xenia shop frag's first stalk stood 5 cm
+  (`SHOP_FRAG_M`, which Pocillopora keeps); it is 15 mm now, the others four fifths of that. Source:
+  Halász, McFadden, Toonen and Benayahu 2019, Zootaxa 4652:201 (read 2026-12-07), the neotype and
+  further colonies of Xenia umbellata: 15 to 22 mm high in all, the stalk 5 mm long and 8 mm wide or
+  branches of 7 to 15 mm, polyps of 4 mm with tentacles of 3.5 to 5 mm (preserved, so contracted).
+  15 mm is the longest branch measured. No other value was changed: a stalk still carries two
+  polyps and one more for every two steps (four on the first stalk now, ten before).
+- Looked at with `tools/probe-frags` (the corals alone in the live tank's water of day 38, three
+  days): a 5 cm frag lost 1.2 to 1.4 mmol C of reserve a day out of 24 to 30. The 15 mm frag with
+  the stock network gains 0.06 mmol a day on 4.4 and its tissue and symbionts grow; with the naive
+  network and its polyps half out it loses 0.24 a day, fully out 0.08 a day, less each day as its
+  symbionts grow (0.028 to 0.034 per host carbon in three days). Not looked at over more days.

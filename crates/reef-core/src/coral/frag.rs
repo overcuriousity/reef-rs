@@ -13,6 +13,14 @@ use crate::params::Params;
 
 /// How high a shop frag stands, m.
 pub const SHOP_FRAG_M: f64 = 0.05;
+/// How long the first stalk of a xenia shop frag is, m: a short stalk under a crown about as
+/// high as itself, as the animal is. Halász, McFadden, Toonen and Benayahu 2019 (Zootaxa
+/// 4652:201, the re-description of Xenia umbellata, read 2026-12-07) measured colonies 15 to
+/// 22 mm high in all, with stalks 5 mm long and 8 mm wide, or branches of 7 to 15 mm, and on
+/// them polyps of 4 mm with tentacles of 3.5 to 5 mm (preserved material, which is contracted).
+/// 15 mm is the longest branch measured. It was 5 cm (`SHOP_FRAG_M`) until 2026-12-07: a stalk
+/// is tissue throughout, and one that long with a crown no larger burnt more than it fixed.
+pub const SOFT_FRAG_M: f64 = 0.015;
 /// A xenia frag's stalks: how many, and how long the later ones are against the first.
 const SOFT_STALKS: usize = 3;
 const LATER_STALKS: f64 = 0.8;
@@ -65,7 +73,7 @@ fn disc(cx: i64, cy: i64, r: f64) -> Vec<(i64, i64)> {
 /// and its tips are live. Its first disc must touch what it stands on (rock; in the front
 /// layer also the bed, or rock behind it).
 ///
-/// Soft: a stalk of `SHOP_FRAG_M` straight out of the rock at the foot (x, y), which must
+/// Soft: a stalk of `SOFT_FRAG_M` straight out of the rock at the foot (x, y), which must
 /// touch rock (in the front layer it may also stand in front of rock), and beside it, on the
 /// nearest free feet along the rock within `spread_cells`, up to two more stalks of four
 /// fifths of that length, as many as fit.
@@ -156,8 +164,9 @@ pub fn shop_frag(fine: &Fine, behind: Option<&Grid>, sp: &SpeciesDef, x: usize, 
                 });
             };
             let mut taken: HashSet<(usize, usize)> = HashSet::new();
+            let high = (SOFT_FRAG_M / FINE_M).round() as usize;
             let Some((first, cells)) = soft::straight_stalk((x, y), angle, high, so, fine.occ, fine.grid, &taken) else {
-                return Err("the frag does not fit: its stalk has no room to stand 5 cm out of the rock".into());
+                return Err("the frag does not fit: its stalk has no room to stand out of the rock".into());
             };
             taken.extend(cells.iter().copied());
             let mut shape = FragShape { cells, tips: Vec::new(), stalks: vec![first] };
@@ -247,8 +256,9 @@ mod tests {
         assert!(frag.tips.is_empty());
         assert!((1..=3).contains(&frag.stalks.len()));
         assert_eq!(frag.stalks[0].foot(), (x as u16, y as u16));
-        assert_eq!(frag.stalks[0].height(), 17, "5 cm of 3 mm steps");
-        assert!(frag.stalks[1..].iter().all(|s| s.height() == 14), "the others four fifths of it");
+        assert_eq!(SOFT_FRAG_M, 0.015);
+        assert_eq!(frag.stalks[0].height(), 5, "15 mm of 3 mm steps");
+        assert!(frag.stalks[1..].iter().all(|s| s.height() == 4), "the others four fifths of it");
         let so = w.corals.species[1].soft.clone().unwrap();
         let held: HashSet<(usize, usize)> = frag.stalks.iter().flat_map(|s| soft::stalk_cells(s, &so)).collect();
         assert_eq!(held, frag.cells.iter().copied().collect::<HashSet<_>>());
