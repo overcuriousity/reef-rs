@@ -2,9 +2,17 @@
 //! water, crawling along a surface it holds, crossing layers in open water, leaving through
 //! the overflow.
 
-use crate::animal::Animal;
-use crate::animal::brain::S_OUT;
+use crate::animal::brain::{S_OUT, SOUT_CROSS, SOUT_DIR_X, SOUT_DIR_Y, SOUT_HOLD, SOUT_SPEED};
+use crate::animal::senses::{Spot, current_of, where_is};
+use crate::animal::{Animal, Layer3};
+use crate::config::{FINE, FINE_M};
 use crate::world::World;
+
+/// The longest part of a move, fine cells: a move is taken in parts so it cannot pass
+/// through a thin wall.
+const PART_CELLS: f64 = 0.5;
+/// The most parts a move is taken in.
+const MOST_PARTS: usize = 1000;
 
 /// What a move came to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,16 +23,115 @@ pub enum Moved {
     Exported,
 }
 
+/// The spot of the fine cell a place lies in, `Outside` beyond the tank.
+fn spot_at(w: &World, layer: Layer3, x: f64, y: f64) -> Spot {
+    if x < 0.0 || y < 0.0 {
+        return Spot::Outside;
+    }
+    where_is(w, layer, x as usize, y as usize)
+}
+
+/// Moves an animal through one step of `dt_s` seconds by its network's outputs `out`.
+///
+/// - Crossing (output 6 above 0.75 frontwards, below 0.25 backwards) is taken first, only by
+///   an animal that does not hold a surface, and only into free water of the next layer.
+/// - An animal holding a surface (output 4 above 0.5 on a surface; never in the back layer)
+///   crawls at output 2 times its species' crawling speed, in the direction of outputs 0 and
+///   1 (each from 0 to 1, 0.5 = none), staying on surfaces, with no drift.
+/// - Otherwise it is carried by the current of its layer at its cell plus its own swimming at
+///   output 2 times its swimming speed.
+/// - A move is taken in parts of at most half a fine cell and stops before rock, sand, coral,
+///   the glass and the water's surface.
+/// - An animal in the back layer within one environment cell of the overflow leaves the tank.
 pub fn move_animal(w: &World, g: &mut Animal, out: &[f32; S_OUT], dt_s: f64) -> Moved {
-    let _ = (w, g, out, dt_s);
-    unimplemented!()
+    let Some(def) = w.animals.defs.get(g.species as usize) else { return Moved::Stayed };
+    let before = (g.x, g.y, g.layer);
+    let (x0, y0) = (g.x as f64, g.y as f64);
+    let wants_hold = out[SOUT_HOLD] > 0.5;
+    let holds = |layer: Layer3| {
+        wants_hold && layer != Layer3::Back && matches!(spot_at(w, layer, x0, y0), Spot::Surface { .. })
+    };
+
+    // crossing, in open water only
+    if !holds(g.layer) {
+        let cross = out[SOUT_CROSS];
+        let to = if cross > 0.75 {
+            match g.layer {
+                Layer3::Back => Some(Layer3::Rock),
+                Layer3::Rock => Some(Layer3::Front),
+                Layer3::Front => None,
+            }
+        } else if cross < 0.25 {
+            match g.layer {
+                Layer3::Front => Some(Layer3::Rock),
+                Layer3::Rock => Some(Layer3::Back),
+                Layer3::Back => None,
+            }
+        } else {
+            None
+        };
+        if let Some(to) = to
+            && matches!(spot_at(w, to, x0, y0), Spot::Water | Spot::Surface { .. })
+        {
+            g.layer = to;
+        }
+    }
+
+    // the move
+    let crawling = holds(g.layer);
+    let mut dir = [2.0 * out[SOUT_DIR_X] as f64 - 1.0, 2.0 * out[SOUT_DIR_Y] as f64 - 1.0];
+    let len = (dir[0] * dir[0] + dir[1] * dir[1]).sqrt();
+    if len > 1.0 {
+        dir = [dir[0] / len, dir[1] / len];
+    }
+    let speed = out[SOUT_SPEED].clamp(0.0, 1.0) as f64 * if crawling { def.body.speed_crawl } else { def.body.speed_swim };
+    let mut v = [dir[0] * speed, dir[1] * speed];
+    if speed > 0.0 && len > 0.0 {
+        g.heading = dir[1].atan2(dir[0]) as f32;
+    }
+    if !crawling {
+        let c = current_of(w, g.layer, x0 as usize / FINE, y0 as usize / FINE);
+        v[0] += c[0] as f64;
+        v[1] += c[1] as f64;
+    }
+    let (dx, dy) = (v[0] * dt_s / FINE_M, v[1] * dt_s / FINE_M);
+    let parts = ((dx.abs().max(dy.abs()) / PART_CELLS).ceil() as usize).clamp(1, MOST_PARTS);
+    let (mut x, mut y) = (x0, y0);
+    for i in 1..=parts {
+        let (nx, ny) = (x0 + dx * i as f64 / parts as f64, y0 + dy * i as f64 / parts as f64);
+        let ok = match spot_at(w, g.layer, nx, ny) {
+            Spot::Surface { .. } => true,
+            Spot::Water => !crawling,
+            Spot::Solid | Spot::Coral | Spot::Outside => false,
+        };
+        if !ok {
+            break;
+        }
+        (x, y) = (nx, ny);
+    }
+    // (kept as f32: a place that rounds into rock or beyond the glass is not taken)
+    if matches!(spot_at(w, g.layer, x as f32 as f64, y as f32 as f64), Spot::Water | Spot::Surface { .. }) {
+        (g.x, g.y) = (x as f32, y as f32);
+    }
+    g.on_surface = wants_hold
+        && g.layer != Layer3::Back
+        && matches!(spot_at(w, g.layer, g.x as f64, g.y as f64), Spot::Surface { .. });
+
+    if g.layer == Layer3::Back
+        && let Some(o) = w.equip.pumps.iter().find(|p| p.kind == crate::flow::PumpKind::Overflow)
+    {
+        let (ex, ey) = (g.x as f64 / FINE as f64, g.y as f64 / FINE as f64);
+        if (ex - (o.x as f64 + 0.5)).abs() <= 1.0 && (ey - (o.y as f64 + 0.5)).abs() <= 1.0 {
+            return Moved::Exported;
+        }
+    }
+    if (g.x, g.y, g.layer) == before { Moved::Stayed } else { Moved::Moved }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::animal::Layer3;
-    use crate::animal::brain::*;
     use crate::animal::senses::tests::{above_rock, open_water};
     use crate::animal::senses::{Spot, where_is};
     use crate::animal::tests::animal;
