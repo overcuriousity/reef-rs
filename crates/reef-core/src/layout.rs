@@ -39,6 +39,11 @@ const PIECE_FILL: f64 = 0.68;
 const MAX_ASPECT: f64 = 2.6;
 /// A piece's depth, front to back, as a share of its longest side at the least.
 const LEAST_DEPTH: f64 = 0.5;
+/// How far a piece's centre of mass must lie inside the outermost of its contacts, with what
+/// rests on it, for it to stand: a piece balanced on an edge would tip over.
+const BALANCE_MARGIN: f64 = 1.5;
+/// Ways a piece is turned to find one in which it stands, as a keeper turns a rock in hand.
+const TURNS: u64 = 4;
 /// How far a piece settles into what it rests on, so that the contact holds after merging.
 const SINK: i64 = 2;
 
@@ -60,8 +65,9 @@ const TAG_NOISE_2D: u64 = 4;
 pub struct Rockwork {
     /// Pieces of rock, `MIN_ROCKS..=MAX_ROCKS`.
     pub rocks: usize,
-    /// The share of the water above the sand that the highest rock reaches,
-    /// `MIN_ROCK_HEIGHT..=MAX_ROCK_HEIGHT`. The top `MIN_OPEN_ROWS` stay water in any case.
+    /// The share of the water above the sand that the highest rock may reach,
+    /// `MIN_ROCK_HEIGHT..=MAX_ROCK_HEIGHT`. The pieces are stacked to reach it, as far as the
+    /// stacks still stand. The top `MIN_OPEN_ROWS` stay water in any case.
     pub height: f64,
 }
 
@@ -139,6 +145,21 @@ fn biggest_group(w: usize, mask: &[bool]) -> Vec<bool> {
     group.iter().map(|&g| g == best && best != usize::MAX).collect()
 }
 
+/// `mask` (`w` wide) with every cell taken away that does not lie in a full 3 x 3 block of
+/// cells: what is thinner than three cells goes, the rest keeps its shape.
+fn open(w: usize, mask: &[bool]) -> Vec<bool> {
+    let h = mask.len() / w;
+    let at =
+        |x: i64, y: i64| x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h && mask[y as usize * w + x as usize];
+    let block = |x: i64, y: i64| (-1..=1).all(|dy| (-1..=1).all(|dx| at(x + dx, y + dy)));
+    (0..mask.len())
+        .map(|i| {
+            let (x, y) = ((i % w) as i64, (i / w) as i64);
+            mask[i] && (-1..=1).any(|dy| (-1..=1).any(|dx| block(x + dx, y + dy)))
+        })
+        .collect()
+}
+
 /// A piece of rock as it is bought: the cells it fills in a box `w` x `h`, row by row.
 struct Piece {
     w: usize,
@@ -149,11 +170,12 @@ struct Piece {
 impl Piece {
     /// A craggy lump about `width` x `height`: a tilted oval whose outline wanders, with notches
     /// bitten out of it, a hole through a big one now and then, and an underside flat enough to
-    /// lie on. `id` makes each piece of a seed its own.
-    fn new(seed: u64, id: u64, width: f64, height: f64) -> Piece {
+    /// lie on. `id` makes each piece of a seed its own; `turn` turns the same rock another way
+    /// up (its underside stays flat).
+    fn new(seed: u64, id: u64, width: f64, height: f64, turn: u64) -> Piece {
         let r = |k: u64| unit(hash64(seed, TAG_PIECE, id, k));
         let (a, b) = (width / 2.0, height / 2.0);
-        let tilt = (r(0) - 0.5) * 0.5;
+        let tilt = (r(0) - 0.5) * 0.5 + turn as f64 * 0.9;
         let (cos, sin) = (tilt.cos(), tilt.sin());
         // the noise is read around a circle, so the outline closes on itself
         let (ox, oy) = (r(1) * 4096.0, r(2) * 4096.0);
@@ -205,7 +227,8 @@ impl Piece {
             let bitten = |&(cu, cv, cr): &(f64, f64, f64)| within(&(cu, cv, (cr - crag).max(0.0)));
             *cell = inside && !notches.iter().any(bitten) && !hole.iter().any(bitten);
         }
-        let cells = biggest_group(side, &cells);
+        // no necks a cell thin and no loose crumbs: real rock that thin would have broken
+        let cells = biggest_group(side, &open(side, &cells));
         // cut the box down to the rock
         let rows: Vec<usize> = (0..side).filter(|&y| (0..side).any(|x| cells[y * side + x])).collect();
         let cols: Vec<usize> = (0..side).filter(|&x| (0..side).any(|y| cells[y * side + x])).collect();
@@ -215,18 +238,75 @@ impl Piece {
         Piece { w, h, cells }
     }
 
+    /// How many cells it fills, and the column of its centre of mass from its left edge.
+    fn mass(&self) -> (f64, f64) {
+        let (mut n, mut sum) = (0.0, 0.0);
+        for (i, _) in self.cells.iter().enumerate().filter(|(_, c)| **c) {
+            n += 1.0;
+            sum += (i % self.w) as f64;
+        }
+        (n, sum / n)
+    }
+
     /// The lowest filled row of every column, if it has one.
     fn underside(&self) -> Vec<Option<usize>> {
         (0..self.w).map(|x| (0..self.h).rev().find(|&y| self.cells[y * self.w + x])).collect()
     }
 }
 
-/// The rock and sand being built, and the first solid row of every column: what a piece set
-/// down from above comes to rest on.
+/// The rock and sand being built, the first solid row of every column (what a piece set down
+/// from above comes to rest on) and which piece every rock cell belongs to.
 struct Scene {
     w: usize,
     kinds: Vec<CellKind>,
     top: Vec<i64>,
+    owner: Vec<usize>,
+}
+
+/// Where a piece bears on what holds it: the column, and the piece below there (`None`: sand).
+#[derive(Clone, Copy, Debug)]
+struct Contact {
+    on: Option<usize>,
+    x: f64,
+}
+
+/// A piece as it lies: its weight (cells), the column of its centre of mass, and its contacts.
+#[derive(Clone, Debug)]
+struct Placed {
+    mass: f64,
+    com: f64,
+    contacts: Vec<Contact>,
+}
+
+/// Whether every piece stands: in the order they were set down, each one's centre of mass,
+/// taken together with the weight of everything resting on it, lies inside its outermost
+/// contacts by `BALANCE_MARGIN`. A piece's weight with its load goes to what holds it, shared
+/// out evenly over its contacts and pressing where they are, so a heavy rock on the
+/// overhanging end of another tips that one over too.
+fn stands(placed: &[Placed]) -> bool {
+    let n = placed.len();
+    let (mut load, mut moment) = (vec![0.0; n], vec![0.0; n]);
+    for i in (0..n).rev() {
+        let p = &placed[i];
+        if p.contacts.is_empty() {
+            return false;
+        }
+        let mass = p.mass + load[i];
+        let centre = (p.mass * p.com + moment[i]) / mass;
+        let lo = p.contacts.iter().map(|c| c.x).fold(f64::INFINITY, f64::min);
+        let hi = p.contacts.iter().map(|c| c.x).fold(f64::NEG_INFINITY, f64::max);
+        if centre < lo + BALANCE_MARGIN || centre > hi - BALANCE_MARGIN {
+            return false;
+        }
+        let share = mass / p.contacts.len() as f64;
+        for c in &p.contacts {
+            if let Some(j) = c.on {
+                load[j] += share;
+                moment[j] += share * c.x;
+            }
+        }
+    }
+    true
 }
 
 impl Scene {
@@ -242,12 +322,31 @@ impl Scene {
         lowest + SINK
     }
 
-    /// Lays the piece with its top left corner at (`x0`, `y0`): water it covers becomes rock.
-    fn lay(&mut self, piece: &Piece, x0: usize, y0: i64) {
+    /// Where the piece, its top left corner at (`x0`, `y0`), bears on what is below: every
+    /// column whose lowest cell reaches into the first solid row there.
+    fn contacts(&self, underside: &[Option<usize>], x0: usize, y0: i64) -> Vec<Contact> {
+        underside
+            .iter()
+            .enumerate()
+            .filter_map(|(c, under)| {
+                let x = x0 + c;
+                let reaches = under.is_some_and(|u| y0 + u as i64 >= self.top[x]);
+                reaches.then(|| {
+                    let owner = self.owner[self.top[x] as usize * self.w + x];
+                    Contact { on: (owner != usize::MAX).then_some(owner), x: x as f64 }
+                })
+            })
+            .collect()
+    }
+
+    /// Lays the piece numbered `id` with its top left corner at (`x0`, `y0`): water it covers
+    /// becomes rock.
+    fn lay(&mut self, piece: &Piece, id: usize, x0: usize, y0: i64) {
         for (i, _) in piece.cells.iter().enumerate().filter(|(_, c)| **c) {
             let (x, y) = (x0 + i % piece.w, y0 + (i / piece.w) as i64);
             if y >= 0 && self.kinds[y as usize * self.w + x] == CellKind::Water {
                 self.kinds[y as usize * self.w + x] = CellKind::Rock;
+                self.owner[y as usize * self.w + x] = id;
                 self.top[x] = self.top[x].min(y);
             }
         }
@@ -405,11 +504,20 @@ fn top_row(rocks: &Rockwork, floor: f64) -> i64 {
     ((floor * (1.0 - rocks.height)).round() as i64).max(MIN_OPEN_ROWS as i64)
 }
 
-/// The layout on the grid of 3 mm cells: `cfg.length_cells` and `FINE_H` count 3 mm cells here.
-fn generate_fine(cfg: &WorldConfig, rocks: &Rockwork) -> Vec<CellKind> {
+/// The rock laid on the sand, piece by piece, on the grid of 3 mm cells (`cfg.length_cells`
+/// and `FINE_H` count 3 mm cells here), and the pieces as they lie. A piece goes where it was
+/// meant to, turned whichever way makes it stand there, else to the nearest place where it
+/// stays below the height chosen and everything still stands (`stands`); if there is none it is
+/// made a little smaller.
+fn settle(cfg: &WorldConfig, rocks: &Rockwork) -> (Scene, Vec<Placed>) {
     let (w, h) = (cfg.length_cells, FINE_H);
     let sand = sand_profile(cfg);
-    let mut scene = Scene { w, kinds: vec![CellKind::Water; w * h], top: sand.iter().map(|s| h as i64 - s).collect() };
+    let mut scene = Scene {
+        w,
+        kinds: vec![CellKind::Water; w * h],
+        top: sand.iter().map(|s| h as i64 - s).collect(),
+        owner: vec![usize::MAX; w * h],
+    };
     for x in 0..w {
         for y in scene.top[x] as usize..h {
             scene.kinds[y * w + x] = CellKind::Sand;
@@ -418,28 +526,48 @@ fn generate_fine(cfg: &WorldConfig, rocks: &Rockwork) -> Vec<CellKind> {
     let floor = scene.top.iter().sum::<i64>() as f64 / w as f64;
     let limit = top_row(rocks, floor);
     let (lo, hi) = (SIDE_MARGIN, w - SIDE_MARGIN);
+    let mut placed: Vec<Placed> = Vec::new();
     for p in plan(cfg, rocks, floor - limit as f64) {
-        // a piece that fits nowhere below the limit is tried again a little smaller
         let mut scale = 1.0;
-        for _ in 0..6 {
-            let piece = Piece::new(cfg.seed, p.id, p.width * scale, p.height * scale);
-            if piece.w < hi - lo {
-                let wanted = ((p.centre - piece.w as f64 / 2.0).round() as i64).clamp(lo as i64, (hi - piece.w) as i64);
-                // where it was meant to go, else the nearest place where it stays below the limit
-                let under = piece.underside();
-                let spot = (lo..=hi - piece.w)
-                    .map(|x0| (x0, scene.rest(&under, x0)))
-                    .filter(|&(_, y0)| y0 >= limit)
-                    .min_by_key(|&(x0, _)| ((x0 as i64 - wanted).abs(), x0));
-                if let Some((x0, y0)) = spot {
-                    scene.lay(&piece, x0, y0);
-                    break;
+        // turned every way near where it was meant to go before it is taken further away
+        'piece: for _ in 0..6 {
+            for far in [false, true] {
+                for turn in 0..TURNS {
+                    let piece = Piece::new(cfg.seed, p.id, p.width * scale, p.height * scale, turn);
+                    if piece.w >= hi - lo {
+                        continue;
+                    }
+                    let (mass, com) = piece.mass();
+                    let wanted =
+                        ((p.centre - piece.w as f64 / 2.0).round() as i64).clamp(lo as i64, (hi - piece.w) as i64);
+                    let under = piece.underside();
+                    let near = |x0: usize| (x0 as i64 - wanted).abs() <= piece.w as i64 / 2;
+                    let mut spots: Vec<usize> = (lo..=hi - piece.w).filter(|&x0| far != near(x0)).collect();
+                    spots.sort_by_key(|&x0| ((x0 as i64 - wanted).abs(), x0));
+                    for x0 in spots {
+                        let y0 = scene.rest(&under, x0);
+                        if y0 < limit {
+                            continue;
+                        }
+                        placed.push(Placed { mass, com: x0 as f64 + com, contacts: scene.contacts(&under, x0, y0) });
+                        if stands(&placed) {
+                            scene.lay(&piece, placed.len() - 1, x0, y0);
+                            break 'piece;
+                        }
+                        placed.pop();
+                    }
                 }
             }
             scale *= 0.8;
         }
     }
-    let mut kinds = scene.kinds;
+    (scene, placed)
+}
+
+/// The layout on the grid of 3 mm cells: `cfg.length_cells` and `FINE_H` count 3 mm cells here.
+fn generate_fine(cfg: &WorldConfig, rocks: &Rockwork) -> Vec<CellKind> {
+    let (w, h) = (cfg.length_cells, FINE_H);
+    let mut kinds = settle(cfg, rocks).0.kinds;
     drop_floating(w, h, &mut kinds);
     kinds
 }
@@ -621,9 +749,9 @@ mod tests {
                     let g = generate_layout_with(&cfg, &Rockwork { rocks, height });
                     let r = reach(&g);
                     // a little above what is asked at most (merging rounds to whole cells), and
-                    // not far below it
+                    // not far below it: a stack that would not stand is built lower
                     assert!(
-                        r <= height + 0.02 && r >= 0.7 * height,
+                        r <= height + 0.02 && r >= 0.6 * height,
                         "len {len} rocks {rocks} height {height}: reach {r}"
                     );
                     assert!(all_rock_reaches_sand(&g), "len {len} rocks {rocks} height {height}: floating rock");
@@ -655,6 +783,68 @@ mod tests {
             // the biggest go down first
             assert!(pieces.windows(2).all(|p| p[0].width * p[0].height >= p[1].width * p[1].height));
         }
+    }
+
+    /// A piece of `mass` cells, its centre of mass in column `com`, bearing on the columns
+    /// `xs` of what `on` names.
+    fn lying(mass: f64, com: f64, on: Option<usize>, xs: std::ops::RangeInclusive<usize>) -> Placed {
+        Placed { mass, com, contacts: xs.map(|x| Contact { on, x: x as f64 }).collect() }
+    }
+
+    #[test]
+    fn a_piece_stands_only_over_what_holds_it() {
+        // on the sand, its centre of mass over its foot
+        assert!(stands(&[lying(100.0, 15.0, None, 10..=20)]));
+        // its centre past the edge of its foot, or too close to it: it tips over
+        assert!(!stands(&[lying(100.0, 25.0, None, 10..=20)]));
+        assert!(!stands(&[lying(100.0, 19.8, None, 10..=20)]));
+        // balanced on a point
+        assert!(!stands(&[lying(100.0, 15.0, None, 15..=15)]));
+        // nothing below it
+        assert!(!stands(&[Placed { mass: 1.0, com: 0.0, contacts: vec![] }]));
+        // a small rock on a big one's middle stands; on its overhanging end, heavy enough, it
+        // tips the big one over though it lies well on it itself
+        let base = lying(100.0, 15.0, None, 10..=20);
+        assert!(stands(&[base.clone(), lying(10.0, 15.0, Some(0), 13..=17)]));
+        assert!(stands(&[base.clone(), lying(10.0, 21.0, Some(0), 19..=23)]));
+        assert!(!stands(&[base.clone(), lying(200.0, 25.0, Some(0), 22..=28)]));
+        // a slab across two pieces, its centre between them, stands on both
+        let two = [lying(100.0, 15.0, None, 10..=20), lying(100.0, 45.0, None, 40..=50)];
+        let mut bridge = lying(80.0, 30.0, Some(0), 15..=19);
+        bridge.contacts.extend(lying(0.0, 0.0, Some(1), 41..=45).contacts);
+        assert!(stands(&[two[0].clone(), two[1].clone(), bridge]));
+    }
+
+    #[test]
+    fn every_laid_piece_stands() {
+        for (len, seed) in [(150usize, 1u64), (432, 4), (834, 9)] {
+            let cfg = WorldConfig { length_cells: len, depth_m: 0.5, seed };
+            for rocks in [Rockwork { rocks: 3, height: 0.6 }, Rockwork { rocks: 16, height: 0.9 }] {
+                let (_, placed) = settle(&cfg, &rocks);
+                assert!(stands(&placed), "len {len} {rocks:?}");
+                assert!(placed.len() + 1 >= rocks.rocks, "len {len} {rocks:?}: {} laid", placed.len());
+            }
+        }
+    }
+
+    #[test]
+    fn opening_takes_away_what_is_thinner_than_three_cells() {
+        // two 4 x 4 blocks joined by a neck one cell thin, and a crumb
+        let w = 12;
+        let mut m = vec![false; w * 6];
+        for y in 1..5 {
+            for x in (0..4).chain(7..11) {
+                m[y * w + x] = true;
+            }
+        }
+        for x in 4..7 {
+            m[2 * w + x] = true;
+        }
+        m[5 * w + 11] = true;
+        let opened = open(w, &m);
+        assert!((4..7).all(|x| !opened[2 * w + x]), "the neck goes");
+        assert!(!opened[5 * w + 11], "the crumb goes");
+        assert!((1..5).all(|y| (0..4).chain(7..11).all(|x| opened[y * w + x])), "the blocks stay");
     }
 
     #[test]
@@ -699,7 +889,7 @@ mod tests {
     #[test]
     fn a_piece_is_one_craggy_lump() {
         for id in 0..8 {
-            let p = Piece::new(7, id, 60.0, 36.0);
+            let p = Piece::new(7, id, 60.0, 36.0, 0);
             assert_eq!(biggest_group(p.w, &p.cells), p.cells, "piece {id} is in parts");
             // about as big as asked
             assert!((40..=90).contains(&p.w) && (22..=50).contains(&p.h), "piece {id}: {} x {}", p.w, p.h);
