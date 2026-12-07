@@ -1,8 +1,16 @@
 //! Frames as messages on the wire, the protocol version, and the HTTP API.
 //!
-//! Protocol 7. Fields and routes may be added under the same protocol number; the number
+//! Protocol 8. Fields and routes may be added under the same protocol number; the number
 //! rises when a field changes meaning or goes away; clients ignore fields they do not know.
 //! (Messages too may be added, and are ignored the same way.)
+//!
+//! What changed from protocol 7 (the tank holds animals; stage 3):
+//! - Picture 7 is the animals: where every animal is (see the tags below). Every change here
+//!   is an addition a client of protocol 7 ignores; the number rises all the same, so that a
+//!   page that cannot show the animals says so instead of showing a tank without them.
+//! - Hello gains `animal_species`.
+//! - `GET api/animal/{id}` answers an animal; the layers gain `animals`.
+//! - Automatic feeding and the advice's feeding groups gain one group per animal species.
 //!
 //! What changed from protocol 6 (the sand in front of the rock is the front layer's):
 //! - The films picture holds, after the rock layer's slots, one entry per porous slot of the
@@ -31,7 +39,7 @@
 //! What changed from protocol 4 (a server can be without a tank, and a new tank runs in):
 //! - `mode` has a third form, `{"RunIn":{...}}`, during a new tank's run-in and after one that
 //!   failed. A client that takes every mode but `"Live"` for a fast forward would show it wrongly.
-//! - A server without a tank sends `{"protocol":5,"mode":"NoTank"}` (now 7) as its hello and as
+//! - A server without a tank sends `{"protocol":5,"mode":"NoTank"}` (now 8) as its hello and as
 //!   `api/state`, and nothing more; its tank questions answer 404 `no aquarium`.
 //!
 //! The tank's life cycle (`serve::keeper`; all need the key, and all exist without a tank):
@@ -160,7 +168,7 @@
 //!
 //! # Hello
 //!
-//! - `protocol`: 6. A client that does not know the number must not go on.
+//! - `protocol`: 8. A client that does not know the number must not go on.
 //! - `cfg`: `{"length_cells":216,"depth_m":0.65,"seed":7}`; tank length in cells of 6 mm,
 //!   distance front to back glass in metres, and the seed the tank was made with.
 //! - `width` (= `cfg.length_cells`) and `height` (always 90): cells.
@@ -173,6 +181,9 @@
 //!   those of its host's tissue, each `{"absorb_nm","absorb_width_nm","emit_nm",
 //!   "emit_width_nm","quantum_yield","peak_m2_per_mol_c"}` (nm; photons given back per photon
 //!   taken; m² per mol host C at the peak), as the species file gives them.
+//! - `animal_species`: the animal species of the tank, in the order the tank keeps them, each
+//!   `{"name","latin","plan","stages":[...]}`: `plan` `"Swarm"`; `stages` the names of its life
+//!   stages, in the order of the animals picture's `stage`.
 //! - `flow_full_m_s`: what a current byte of 127 stands for, m/s (1.0).
 //! - `slabs`: the slabs the depth is cut into for the current (8).
 //! - `slab_share`: each slab's share of the depth from the front glass back, 8 numbers that
@@ -316,6 +327,11 @@
 //!   "input_names":[12],"output_names":[10]}`; the means are over the living patches of the
 //!   colony's network (what each senses and asks for) and empty for a dead colony. 404 when no
 //!   colony has the id.
+//! - `GET /api/animal/{id}` (public): an animal by the low 32 bits of its id, as the animals
+//!   picture gives it: `{"id","species","latin","stage" (its name),"layer" ("rock", "front" or
+//!   "back"),"x","y" (fine cells, as in the picture but not rounded),"on_surface","c" (its
+//!   structure, mol C),"reserve_c" (mol C),"reserve_share" (of the most it can hold),
+//!   "age_days","since_meal_h","brooding","harm" (0 to 1)}`. 404 when no animal has the id.
 //! - `GET /api/patch?layer=rock|front&x=X&y=Y` (public): a coral patch at fine cell (X, Y) of the
 //!   layer, `{"layer","x","y","colony","alive","light":[16] (µmol photons/m²/s per band on its
 //!   face),"par","ext","pulse","sym_c_m2","host_c_m2" (mol C per m² of tissue),"stress","touch",
@@ -381,8 +397,12 @@
 //!   where the layer has nothing (the current in rock and sand, the microbes in open water),
 //!   else 0 for `lo` to 254 for `hi`, evenly, or along the logarithm where `log` is true (the
 //!   microbes: `hi` is the largest value in the tank, `lo` a ten-thousandth of it). The last
-//!   two answer `{"name","unit","lo","hi","log","colonies":[[id, n], ...]}`, n as above, for
-//!   every living colony. 404 for any other name.
+//!   two of those answer `{"name","unit","lo","hi","log","colonies":[[id, n], ...]}`, n as
+//!   above, for every living colony. `animals` (the heads of every animal species in an
+//!   environment cell, of all three layers, the back layer's by its place in the rock layer's
+//!   coordinates) answers as the first six, never 255, evenly from `lo` 0, and adds
+//!   `"species":[{"name","heads":[...]}]`: each species' heads per cell, row-major, in the
+//!   order of hello's `animal_species`. 404 for any other name.
 //! - `GET /api/equipment` (public): the settings the controls change, as the tank holds them
 //!   now: `{"lamp":{"channels":[{"name","spectrum":[16],"max_umol"}]},"lamp_caps":[per
 //!   channel],"schedule":{"points":[[second_of_day,[level per channel]],...]},
@@ -396,8 +416,10 @@
 //!   `{"step","feeding":{"suggested_g_day","cap_g_day","groups":[{"group","count",
 //!   "suggested_g_day","eaten_yesterday_g"}]},"water":{"due","suggested_fraction",
 //!   "next_change_step","trend_days","readings":[{"field","now","limit","over",
-//!   "trend_per_day"}]}}`, the
-//!   readings being nitrate, phosphate, ammonia and nitrite in mol/m³, their limits from
+//!   "trend_per_day"}]}}`: the groups `corals`, then one per animal species by its name
+//!   (its `feed_share` of its animals' carbon; what its animals ate the day before, of all
+//!   food). The
+//!   readings are nitrate, phosphate, ammonia and nitrite in mol/m³, their limits from
 //!   `params/advice.toml`, the trend in mol/m³ per tank day over its last days from the
 //!   measurement log (null where the log holds too little). `suggested_fraction` is null when
 //!   nothing is due; `next_change_step` is null with no automatic change, and during a fast
@@ -513,7 +535,7 @@ use super::corals::ColonyRow;
 use super::frame::{Frame, Hello, Mode, Readings, StrainRow};
 use super::pictures::WIRE_ORDER;
 
-pub const PROTOCOL: u32 = 7;
+pub const PROTOCOL: u32 = 8;
 
 /// One frame, ready to send to every viewer.
 pub struct Encoded {
@@ -742,9 +764,11 @@ mod tests {
 
     #[test]
     fn protocol_is_7() {
-        assert_eq!(PROTOCOL, 7);
+        assert_eq!(PROTOCOL, 8);
         let v: Value = serde_json::from_str(&encode_hello(&hello(&world(), 20))).unwrap();
-        assert_eq!(v["protocol"], 7);
+        assert_eq!(v["protocol"], 8);
+        assert_eq!(v["animal_species"][0]["name"], "tisbe");
+        assert_eq!(v["animal_species"][0]["plan"], "Swarm");
     }
 
     #[test]

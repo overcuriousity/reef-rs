@@ -13,7 +13,7 @@ use serde::Serialize;
 
 use super::corals::{self, ColonyRow, FLOW_FULL_M_S, SpeciesRow};
 use super::pictures::{
-    Pictures, TAG_CORAL_STATE, TAG_CURRENT, TAG_FILMS, TAG_KINDS, TAG_LIGHT, TAG_SHAPES, WIRE_ORDER,
+    Pictures, TAG_ANIMALS, TAG_CORAL_STATE, TAG_CURRENT, TAG_FILMS, TAG_KINDS, TAG_LIGHT, TAG_SHAPES, WIRE_ORDER,
 };
 use super::wire::PROTOCOL;
 
@@ -134,6 +134,17 @@ pub struct StrainRow {
     pub born_step: u64,
 }
 
+/// An animal species as hello tells it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AnimalSpeciesRow {
+    pub name: String,
+    pub latin: String,
+    /// The body plan's name (`"Swarm"`).
+    pub plan: String,
+    /// The life stages' names, in the order of the animals picture's `stage`.
+    pub stages: Vec<String>,
+}
+
 /// What a viewer is told once, on connecting.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Hello {
@@ -145,6 +156,9 @@ pub struct Hello {
     pub cell_mm: u32,
     /// The coral species of the tank, in the order the tank keeps them.
     pub species: Vec<SpeciesRow>,
+    /// The animal species of the tank, in the order the tank keeps them (the animals picture's
+    /// `species`).
+    pub animal_species: Vec<AnimalSpeciesRow>,
     /// What a current byte of 127 stands for, m/s.
     pub flow_full_m_s: f64,
     /// The slabs the depth is cut into for the current (`reef_core::current::SLABS`).
@@ -253,6 +267,11 @@ impl Frame {
         let state = corals::state(world, &full_lamp(world));
         if shapes_changed || differs(TAG_CORAL_STATE, &state) {
             pictures.set(TAG_CORAL_STATE, Arc::new(state));
+        }
+        // The animals move every step; their picture is compared like the corals'.
+        let animals = super::animals::picture(world);
+        if differs(TAG_ANIMALS, &animals) {
+            pictures.set(TAG_ANIMALS, Arc::new(animals));
         }
         // The current changes once a tank day, when the day's solve of the water takes effect
         // (`World::pending_flow`). It is compared with what viewers hold on every frame that may
@@ -445,6 +464,17 @@ pub fn hello(world: &World, max_viewers: usize) -> Hello {
         height: world.grid.h,
         cell_mm: (reef_core::config::CELL_M * 1000.0).round() as u32,
         species: corals::species(world),
+        animal_species: world
+            .animals
+            .defs
+            .iter()
+            .map(|d| AnimalSpeciesRow {
+                name: d.name.clone(),
+                latin: d.latin.clone(),
+                plan: format!("{:?}", d.plan),
+                stages: d.stages.iter().map(|s| s.name.clone()).collect(),
+            })
+            .collect(),
         flow_full_m_s: FLOW_FULL_M_S,
         slabs: SLABS,
         slab_share: slab_shares().map(|s| s as f32),
@@ -667,6 +697,21 @@ mod tests {
         // a frame without pictures keeps them held
         let bare = Frame::without_pictures(&w, Mode::Live, Vec::new(), &moved);
         assert!(Arc::ptr_eq(bare.pictures.held(TAG_CORAL_STATE), moved.pictures.held(TAG_CORAL_STATE)));
+    }
+
+    #[test]
+    fn the_animals_come_when_they_moved() {
+        let mut w = world();
+        let first = Frame::of(&w, None, Mode::Live, Vec::new());
+        assert_eq!(**first.pictures.sent(TAG_ANIMALS).unwrap(), super::super::animals::picture(&w));
+        w.step = 1;
+        let same = Frame::of(&w, Some(&first), Mode::Live, Vec::new());
+        assert!(same.pictures.sent(TAG_ANIMALS).is_none());
+        assert!(Arc::ptr_eq(same.pictures.held(TAG_ANIMALS), first.pictures.held(TAG_ANIMALS)));
+        w.animals.list[0].x += 1.0;
+        w.step = 2;
+        let moved = Frame::of(&w, Some(&same), Mode::Live, Vec::new());
+        assert_eq!(moved.pictures.sent_tags(), vec![TAG_ANIMALS]);
     }
 
     #[test]

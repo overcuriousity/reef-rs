@@ -127,7 +127,7 @@ async fn hello_says_protocol_6() {
     let mut ws = connect(&server).await;
     let hello = next_text(&mut ws).await;
     assert_eq!(hello["t"], "hello");
-    assert_eq!(hello["protocol"], 7);
+    assert_eq!(hello["protocol"], 8);
     server.shutdown().await;
 }
 
@@ -137,22 +137,22 @@ async fn a_viewer_gets_hello_then_full_state() {
     let mut ws = connect(&server).await;
     let hello = next_text(&mut ws).await;
     assert_eq!(hello["t"], "hello");
-    assert_eq!(hello["protocol"], 7);
+    assert_eq!(hello["protocol"], 8);
     assert_eq!(hello["max_viewers"], 7);
     let frame = next_text(&mut ws).await;
     assert_eq!(frame["t"], "frame");
     assert_eq!(frame["step"], 0);
-    // the frame says which pictures follow, kinds, films, light, coral shapes, coral state and
-    // current, and they do, in that order
-    assert_eq!(frame["pictures"], json!([6, 1, 2, 3, 4, 5]));
+    // the frame says which pictures follow, kinds, films, light, coral shapes, coral state,
+    // current and animals, and they do, in that order
+    assert_eq!(frame["pictures"], json!([6, 1, 2, 3, 4, 5, 7]));
     let mut tags = Vec::new();
-    for _ in 0..6 {
+    for _ in 0..7 {
         match next_msg(&mut ws).await {
             Message::Binary(b) => tags.push(b[0]),
             other => panic!("expected a picture, got {other:?}"),
         }
     }
-    assert_eq!(tags, [6, 1, 2, 3, 4, 5]);
+    assert_eq!(tags, [6, 1, 2, 3, 4, 5, 7]);
     server.shutdown().await;
 }
 
@@ -175,15 +175,15 @@ async fn a_viewer_joining_later_still_gets_the_pictures() {
     assert_eq!(hello["t"], "hello");
     let frame = next_text(&mut late).await;
     assert_eq!(frame["step"].as_u64().unwrap(), step);
-    assert_eq!(frame["pictures"], json!([6, 1, 2, 3, 4, 5]));
+    assert_eq!(frame["pictures"], json!([6, 1, 2, 3, 4, 5, 7]));
     let mut tags = Vec::new();
-    for _ in 0..6 {
+    for _ in 0..7 {
         match next_msg(&mut late).await {
             Message::Binary(b) => tags.push(b[0]),
             other => panic!("expected a picture, got {other:?}"),
         }
     }
-    assert_eq!(tags, [6, 1, 2, 3, 4, 5]);
+    assert_eq!(tags, [6, 1, 2, 3, 4, 5, 7]);
     server.shutdown().await;
 }
 

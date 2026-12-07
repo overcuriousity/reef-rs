@@ -72,10 +72,13 @@ pub struct Animals {
 }
 
 /// What happened to the animals of all species in a tank day.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct AnimalDay {
     /// Carbon eaten (films, drifting cells, particles and keeper food), mol C.
     pub eaten_c: f64,
+    /// The same per species, in the order of `Animals::defs` (shorter when the last species ate
+    /// nothing).
+    pub eaten_c_by_species: Vec<f64>,
     /// Young released.
     pub born: u64,
     /// Animals that died of their body (starvation, harm, age, suffocation).
@@ -85,6 +88,23 @@ pub struct AnimalDay {
     pub caught_c: f64,
     /// Animals that left through the overflow.
     pub exported: u64,
+}
+
+impl AnimalDay {
+    /// Counts `c` mol C eaten by an animal of `species`.
+    pub fn ate(&mut self, species: u16, c: f64) {
+        self.eaten_c += c;
+        let i = usize::from(species);
+        if self.eaten_c_by_species.len() <= i {
+            self.eaten_c_by_species.resize(i + 1, 0.0);
+        }
+        self.eaten_c_by_species[i] += c;
+    }
+
+    /// Carbon eaten by animals of `species`, mol C.
+    pub fn eaten_c_of(&self, species: u16) -> f64 {
+        self.eaten_c_by_species.get(usize::from(species)).copied().unwrap_or(0.0)
+    }
 }
 
 impl Animal {
@@ -188,6 +208,16 @@ pub(crate) mod tests {
     pub(crate) fn animals(list: Vec<Animal>) -> Animals {
         let next_id = list.iter().map(|a| a.id + 1).max().unwrap_or(0);
         Animals { defs: species::built_in_animals(), list, next_id, ..Animals::default() }
+    }
+
+    #[test]
+    fn a_day_counts_what_each_species_ate() {
+        let mut day = AnimalDay::default();
+        day.ate(1, 0.5);
+        day.ate(0, 0.25);
+        day.ate(1, 0.5);
+        assert_eq!(day.eaten_c, 1.25);
+        assert_eq!((day.eaten_c_of(0), day.eaten_c_of(1), day.eaten_c_of(7)), (0.25, 1.0, 0.0));
     }
 
     #[test]

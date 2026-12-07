@@ -1668,7 +1668,7 @@ impl World {
                 }
             }
             self.ledger.water_o += r.d_h2o;
-            self.animals.today.eaten_c += r.ate_c;
+            self.animals.today.ate(a.species, r.ate_c);
             if r.died {
                 self.animals.today.died += 1;
                 continue;
