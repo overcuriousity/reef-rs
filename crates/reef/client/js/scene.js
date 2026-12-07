@@ -32,10 +32,9 @@
 // - The rock: at each art pixel the light and the film of the rock cells around are taken
 //   smoothly between cell centres (body.js: sampleCells), the reflectance REFLECTANCE.rock is
 //   tinted by the film squared (the light passes it twice), the converter gives the colour,
-//   and the body's fine relief (body.js: shadeOf with `detail` ROCK_DETAIL_CELLS, averaging 1
-//   over the rock) scales it. The cells' light already follows the tilt of the rock's faces and
-//   what shades them, so the body adds no tilt of its own. The rock's brightness and colour stay
-//   the simulation's.
+//   and the rock's shade (rockform.js: its form lit by a key light, occluded and self-shaded,
+//   averaging 1 over ROCK_SHADE_WINDOW cells, drawn in ROCK_STEPS dithered levels) scales it.
+//   The rock's brightness and colour stay the simulation's at the scale of that window.
 // - The seam of rock and sand (`seam`): a contact shadow on the sand beside the rock and on the
 //   rock just above the sand, and at the rock's foot sand in its low places (the sand's
 //   reflectance under the rock's light), so that the rock sits in the bed and its outline does
@@ -58,9 +57,10 @@
 // given.
 
 import { makeConverter, srgbByte } from "./colour.js";
-import { REFLECTANCE, GRAIN, ROCK_DETAIL_CELLS, CONTACT_SHADOW, CONTACT_PX, CONTACT_DEPTH, SAND_BLEND_PX, SAND_BLEND_SOFT, ROCK_TEXTURE, ROCK_PIT, ROCK_PIT_BELOW, HAZE, SIDE_GLASS, SURFACE_SHOWS } from "./palette.js";
+import { REFLECTANCE, GRAIN, ROCK_SHADE_WINDOW, ROCK_STEPS, ROCK_DITHER, CONTACT_SHADOW, CONTACT_PX, CONTACT_DEPTH, SAND_BLEND_PX, SAND_BLEND_SOFT, ROCK_TEXTURE, ROCK_PIT, ROCK_PIT_BELOW, HAZE, SIDE_GLASS, SURFACE_SHOWS } from "./palette.js";
 import { BACK_SCALE, EYE_Y, DEPTH, layerSize, unproject } from "./projection.js";
-import { bodyOf, shadeOf, sampleCells } from "./body.js";
+import { bodyOf, sampleCells } from "./body.js";
+import { formOf } from "./rockform.js";
 import { lifted, nightReflect, ungained } from "./night.js";
 
 // An art pixel is 1.5 mm of the tank; hello's `cell_mm` gives the cell's size.
@@ -329,7 +329,12 @@ export class Scene {
     const seed = Math.abs(Math.floor(this.seed)) % 2147483647;
     this.rockPxPerCell = this.cellPx * (1 - (1 - BACK_SCALE) * DEPTH.rock);
     this.rockBody = bodyOf(this.rockMask, cw, ch, this.rockPxPerCell, { seed, below: 1 });
-    this.rockShade = shadeOf(this.rockBody, { strength: this.shading, detail: ROCK_DETAIL_CELLS * this.rockPxPerCell });
+    const form = formOf(this.rockBody, {
+      seed, pxPerCell: this.rockPxPerCell, window: ROCK_SHADE_WINDOW, steps: ROCK_DITHER ? ROCK_STEPS : 0, strength: this.shading,
+    });
+    this.rockShade = form.shade;
+    this.rockHeight = form.height;
+    this.rockKey = form.key;
     this.rockLayer = layerSize(this.width, this.height, DEPTH.rock);
     this.layOut();
     this.seenLight = null;

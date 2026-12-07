@@ -109,6 +109,24 @@ export const ROCK_PIT_BELOW = 0.35;
 // enough that a rock's top is not lit twice.
 export const ROCK_DETAIL_CELLS = 1.5;
 
+// The rock's form and shade (rockform.js; visual overhaul design, 6.1). Source: display choices.
+// - ROCK_SHADE_WINDOW: the cells over which the rock's shade averages 1, so the simulated light
+//   of its cells survives at their scale and the form only spreads it within a cell or two.
+// - ROCK_STEPS: the levels the shade is drawn in, dithered between neighbours (the pixel-art
+//   finish); ROCK_DITHER: false draws the shade smooth, to compare.
+// - ROCK_KEY: the key light's direction (x right, y down, z toward the viewer; normalised where
+//   used): from above, a little from the front and the left.
+// - ROCK_AO_RADIUS_CELLS: how far around a pixel the height occludes it.
+// - ROCK_WRAP: the share of the key's light a face turned away from it still gets.
+// - ROCK_PORES: the share of the rock's surface in pores.
+export const ROCK_SHADE_WINDOW = 12;
+export const ROCK_STEPS = 6;
+export const ROCK_DITHER = true;
+export const ROCK_KEY = [-0.35, -0.8, 0.5];
+export const ROCK_AO_RADIUS_CELLS = 2;
+export const ROCK_WRAP = 0.25;
+export const ROCK_PORES = 0.05;
+
 // Where the rock meets the sand (scene.js). Source: display choices, after what games do at the
 // seam between a placed object and the ground; dimensionless or in art pixels (1.5 mm).
 // - CONTACT_SHADOW: the share of the light the sand loses right beside the rock and the rock right

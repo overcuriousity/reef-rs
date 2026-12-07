@@ -941,3 +941,22 @@ test("a_rock_pixel_maps_to_a_rock_cell_where_it_is_unprojected", () => {
   assert.ok(seen > 0);
   assert.equal(s.cellAt(-1, 0), null);
 });
+
+test("the_rock_at_night_is_no_brighter_than_flat", () => {
+  // under the night lift with no light, the shaded rock is not brighter than flat rock, pixel
+  // for pixel, by more than the shade's own spread allows on average
+  const k = kindsOf(block);
+  const shaded = sceneOf(k), flat = sceneOf(k, { ...PLAIN, shading: 0 });
+  shaded.update(lightOf(0), clearFilms(k), 1, 1);
+  flat.update(lightOf(0), clearFilms(k), 1, 1);
+  const rock = pixelsOf(shaded, FACE.rock);
+  const mean = (s) => rock.reduce((n, [x, y]) => n + sum(px(s, x, y)), 0) / rock.length / 3;
+  assert.ok(mean(shaded) <= mean(flat) + 2, `${mean(shaded)} against ${mean(flat)}`);
+  for (const [x, y] of rock) assert.ok(Math.max(...px(shaded, x, y).slice(0, 3)) <= 80);
+});
+
+test("the_scene_rock_uses_the_rocks_form", () => {
+  const s = sceneOf(kindsOf(block));
+  assert.ok(s.rockHeight instanceof Float32Array && s.rockHeight.length === s.rockBody.w * s.rockBody.h);
+  assert.equal(s.rockKey.length, 3);
+});
