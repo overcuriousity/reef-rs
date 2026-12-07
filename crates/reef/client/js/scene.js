@@ -57,11 +57,11 @@
 // given.
 
 import { makeConverter, srgbByte } from "./colour.js";
-import { REFLECTANCE, GRAIN, ROCK_SHADE_WINDOW, ROCK_STEPS, ROCK_DITHER, CONTACT_SHADOW, CONTACT_PX, CONTACT_DEPTH, SAND_BLEND_PX, SAND_BLEND_SOFT, ROCK_TEXTURE, ROCK_PIT, ROCK_PIT_BELOW, HAZE, SIDE_GLASS, SURFACE_SHOWS } from "./palette.js";
+import { REFLECTANCE, GRAIN, LIP_HIGHLIGHT, LIP_SHADE, ROCK_SHADE_WINDOW, ROCK_STEPS, ROCK_DITHER, CONTACT_SHADOW, CONTACT_PX, CONTACT_DEPTH, SAND_BLEND_PX, SAND_BLEND_SOFT, ROCK_TEXTURE, ROCK_PIT, ROCK_PIT_BELOW, HAZE, SIDE_GLASS, SURFACE_SHOWS } from "./palette.js";
 import { BACK_SCALE, EYE_Y, DEPTH, layerSize, unproject } from "./projection.js";
 import { bodyOf, sampleCells } from "./body.js";
 import { formOf } from "./rockform.js";
-import { castShadow } from "./sandform.js";
+import { castShadow, rippleShade, sandGrain, steppedRipple } from "./sandform.js";
 import { lifted, nightReflect, ungained } from "./night.js";
 
 // An art pixel is 1.5 mm of the tank; hello's `cell_mm` gives the cell's size.
@@ -83,6 +83,12 @@ const FACE_NAME = ["water", "water", "water", "bed", "bed", "rockface"];
 // and keeps its mean, so the bed's brightness stays the simulation's.
 const BED_FRONT_TO = 0.0;
 const BED_ROCK_FROM = 0.5;
+// Behind the rock layer (from BED_BACK_FROM of the depth to the back wall) the bed passes back,
+// BED_BACK_FADE of the way, to the widely smoothed light: the back layer's floor is bare in the simulation, and the slice's
+// sand light swept back through the depth drew wedges toward the eye's point.
+const BED_BACK_FROM = 0.7;
+// How much of the way to the widely smoothed light the bed goes at the back wall.
+const BED_BACK_FADE = 0.6;
 const BED_SMOOTH_CELLS = 1.5;
 const BED_WIDE_CELLS = 5;
 // Steps of depth from the front glass to the back wall in which the bed's top is laid out.
@@ -247,6 +253,8 @@ export class Scene {
     this.shading = options.shading ?? 1;
     this.seamOn = options.seam ?? true;
     this.castOnBed = options.cast ?? true;
+    this.ripples = options.ripples ?? true;
+    this.lipOn = options.lip ?? true;
     // the tank's depth, front glass to back glass, in art pixels
     this.depthPx = ((hello.cfg && Number(hello.cfg.depth_m)) || 0.65) * 1000 / ART_PX_MM;
     const n = this.width * this.height;
@@ -421,7 +429,7 @@ export class Scene {
         const r = Math.min(h, Math.max(0, Math.ceil(EYE_Y + (y - EYE_Y) * k - 0.5)));
         for (let row = r; row < top; row++) {
           const p = row * w + px;
-          if (!covered[p]) put(p, FACE.bed, d, y, x, this.grain[p]);
+          if (!covered[p]) put(p, FACE.bed, d, y, x, this.bedFactor(px, row, x, d));
         }
         if (r < top) top = r;
       }
@@ -485,8 +493,16 @@ export class Scene {
         const d = (1 - k) / (1 - BACK_SCALE);
         const x = cx + (xc - cx) / k;
         const y = f === FACE.surface ? 0 : f === FACE.bed ? h : EYE_Y + (yc - EYE_Y) / k;
-        put(p, f, d, y, x, f === FACE.bed ? this.grain[p] : 1);
+        put(p, f, d, y, x, f === FACE.bed ? this.bedFactor(px, py, x, d) : 1);
       }
+    }
+    // the lip where the bed's top meets the glass: the cut's first row catches the light, the
+    // top's last row before it lies in a thin shade
+    for (let px = 0; px < w && this.lipOn; px++) {
+      const start = Math.min(h, Math.max(0, Math.ceil(this.bedY(px + 0.5) - 0.5)));
+      if (start >= h) continue;
+      factor[start * w + px] *= LIP_HIGHLIGHT;
+      if (start > 0 && face[(start - 1) * w + px] === FACE.bed) factor[(start - 1) * w + px] *= LIP_SHADE;
     }
     this.seam();
     if (this.castOnBed) {
@@ -494,6 +510,13 @@ export class Scene {
       for (let p = 0; p < w * h; p++) this.factor[p] *= cast[p];
     }
     this.cellMap();
+  }
+
+  // The factor on the bed's top at the picture's art pixel (px, py), which shows the tank's x
+  // (art pixels) at depth `d`: the grains, times the ripples (sandform.js).
+  bedFactor(px, py, x, d) {
+    const g = this.grainAmount > 0 ? sandGrain(this.seed, px, py, d) : 1;
+    return this.ripples ? g * steppedRipple(rippleShade(this.seed, x, d * this.depthPx), px, py) : g;
   }
 
   // The rock layer's cell each art pixel draws (`cellIndexAt`): for the bed's top, its column's
@@ -906,10 +929,8 @@ function toward(v, pane, s) {
 // How much of the bed's light at depth `d` comes from the rock layer's sand cells (0 to 1): 0 at
 // the front glass up to BED_FRONT_TO, 1 from BED_ROCK_FROM back, a smoothstep between.
 function backShare(d) {
-  const t = (d - BED_FRONT_TO) / (BED_ROCK_FROM - BED_FRONT_TO);
-  if (t <= 0) return 0;
-  if (t >= 1) return 1;
-  return t * t * (3 - 2 * t);
+  const smooth = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+  return smooth((d - BED_FRONT_TO) / (BED_ROCK_FROM - BED_FRONT_TO)) * (1 - BED_BACK_FADE * smooth((d - BED_BACK_FROM) / (1 - BED_BACK_FROM)));
 }
 
 // A normalised Gaussian of standard deviation `sigma` (in columns), out to 3 sigma.

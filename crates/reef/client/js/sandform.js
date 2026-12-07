@@ -1,5 +1,16 @@
 // The bed's surface (pure: no DOM). Spec: docs/superpowers/specs/2026-12-07-visual-overhaul-design.md, 6.2 and 6.3.
 //
+// The ripples: the bed's top is a gentle height in the tank's own coordinates (x along the tank,
+// z the depth from the front glass, both in art pixels), crests running from the front back,
+// wavy, SAND_RIPPLE_MM apart, with low mounds; lit by the same key as the rock, so the faces
+// turned to the left are lighter. Laid out in the tank and projected, the ripples come closer
+// together toward the back. Their shade averages 1.
+//
+// The grains: per art pixel of the picture, a lightness factor from SAND_TINTS, with a share
+// SAND_DARK_GRAIN of dark grains and SAND_FLECK of light shell flecks; their contrast falls with
+// the square of the size things are drawn at their depth, so the sand looks finer toward the
+// back. The factor averages 1 and changes lightness only, never the hue.
+//
 // The cast shadow: the rock stands in the rock layer, from FRONT_SHARE to FRONT_SHARE +
 // ROCK_SHARE of the tank's depth, as thick as that layer. From each pixel of the bed's top a few
 // rays go toward the key light (rockform.js), spread over a small cone so the shadow's edge
@@ -10,7 +21,10 @@
 // top sand cell) is shaded by the simulated light itself and gets no second darkening. The
 // shadow only darkens: it never lifts the bed above the simulated light.
 
-import { CAST_SHADOW, CAST_SPREAD, ROCK_KEY } from "./palette.js";
+import {
+  CAST_SHADOW, CAST_SPREAD, ROCK_KEY, SAND_RIPPLE_MM, SAND_RIPPLE, SAND_TINTS, SAND_DARK_GRAIN, SAND_FLECK, SAND_STEPS,
+} from "./palette.js";
+import { scaleAt } from "./projection.js";
 
 // The rock layer's depth, as shares of the tank's depth from the front glass (reef-core
 // config: FRONT_SHARE 0.30, ROCK_SHARE 0.50).
@@ -104,4 +118,74 @@ function blur(src, w, h, r) {
     }
   }
   return out;
+}
+
+// A pseudo-random number in [0, 1) for the integer point (i, j), from `seed` and `salt`.
+function hash(i, j, seed, salt) {
+  let h = (Math.imul(i, 374761393) + Math.imul(j, 668265263) + Math.imul(seed, 2246822519) + Math.imul(salt, 3266489917)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h = Math.imul(h ^ (h >>> 16), 2246822519);
+  return ((h ^ (h >>> 13)) >>> 0) / 4294967296;
+}
+
+// Smooth value noise in [0, 1) at (x, y), lattice spacing 1.
+function noise(x, y, seed, salt) {
+  const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j;
+  const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+  const a = hash(i, j, seed, salt), b = hash(i + 1, j, seed, salt);
+  const c = hash(i, j + 1, seed, salt), d = hash(i + 1, j + 1, seed, salt);
+  return (a * (1 - sx) + b * sx) * (1 - sy) + (c * (1 - sx) + d * sx) * sy;
+}
+
+// The ripples' wavelength in art pixels of 1.5 mm, and how far the crests wander (art pixels).
+const RIPPLE_PX = SAND_RIPPLE_MM / 1.5;
+const RIPPLE_WANDER = RIPPLE_PX * 0.6;
+// The mounds: about MOUND_PX across, their slope worth MOUND of the ripples' shade.
+const MOUND_PX = 70;
+const MOUND = 0.35;
+
+// The ripples' shade at the tank's (x, z), art pixels: 1 + SAND_RIPPLE × the slope toward the
+// key, of mean 1.
+export function rippleShade(seed, x, z) {
+  const s = Math.abs(Math.floor(seed)) % 2147483647;
+  // the crest line wanders with the depth and a little along the tank
+  const u = x + RIPPLE_WANDER * 2 * (noise(z / 45, x / 120, s, 31) - 0.5);
+  const a = (2 * Math.PI * u) / RIPPLE_PX;
+  // a ripple's profile, steeper on one side: its slope, at most about 1
+  const slope = (Math.cos(a) + 0.3 * Math.cos(2 * a + 1)) / 1.3;
+  // the mounds' slope along the tank, by a difference of noise
+  const m = (noise((x + 4) / MOUND_PX, z / MOUND_PX, s, 32) - noise((x - 4) / MOUND_PX, z / MOUND_PX, s, 32)) * MOUND_PX / 8;
+  // the key comes from the left: a face rising to the right faces it
+  const toward = -Math.sign(ROCK_KEY[0]) || 1;
+  return 1 + SAND_RIPPLE * toward * (slope + MOUND * m);
+}
+
+const TINTS_MEAN = SAND_TINTS.reduce((a, b) => a + b, 0) / SAND_TINTS.length;
+const DARK = 0.6;
+const FLECK = 1.3;
+const GRAIN_MEAN = SAND_FLECK * FLECK + SAND_DARK_GRAIN * DARK + (1 - SAND_FLECK - SAND_DARK_GRAIN) * TINTS_MEAN;
+
+// The grain's lightness factor at the picture's art pixel (px, py) on sand at depth `d`.
+export function sandGrain(seed, px, py, d) {
+  const s = Math.abs(Math.floor(seed)) % 2147483647;
+  const u = hash(px, py, s, 41);
+  const g = u < SAND_FLECK ? FLECK : u < SAND_FLECK + SAND_DARK_GRAIN ? DARK
+    : SAND_TINTS[Math.min(SAND_TINTS.length - 1, Math.floor(hash(px, py, s, 42) * SAND_TINTS.length))];
+  const k = scaleAt(d);
+  return 1 + (g / GRAIN_MEAN - 1) * k * k;
+}
+
+const BAYER4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+
+// The ripples' shade drawn in SAND_STEPS even levels over its range, dithered by the picture's
+// art pixel (px, py): the pixel-art finish, keeping the mean.
+export function steppedRipple(v, px, py) {
+  if (SAND_STEPS < 2) return v;
+  const lo = 1 - SAND_RIPPLE * 1.4, hi = 1 + SAND_RIPPLE * 1.4;
+  const step = (hi - lo) / (SAND_STEPS - 1);
+  const t = (v - lo) / step;
+  const k = Math.floor(t);
+  const threshold = (BAYER4[(py & 3) * 4 + (px & 3)] + 0.5) / 16;
+  const level = Math.min(SAND_STEPS - 1, Math.max(0, k + (t - k > threshold ? 1 : 0)));
+  return lo + level * step;
 }

@@ -133,6 +133,23 @@ export const ROCK_PORES = 0.05;
 export const CAST_SHADOW = 0.4;
 export const CAST_SPREAD = 0.15;
 
+// The bed's top and the sand at the glass (sandform.js; visual overhaul design, 6.3). Source:
+// display choices.
+// - SAND_RIPPLE_MM: the ripples' crests apart; SAND_RIPPLE: how much lighter or darker their
+//   faces are; SAND_STEPS: the levels they are drawn in, dithered.
+// - SAND_TINTS: the grains' lightness factors (lighter and darker aragonite; no other hue);
+//   SAND_DARK_GRAIN, SAND_FLECK: the shares of dark grains and of light shell flecks.
+// - LIP_HIGHLIGHT, LIP_SHADE: the top's edge at the glass, the light caught by the grains there
+//   and the thin shade on the top just behind it.
+export const SAND_RIPPLE_MM = 18;
+export const SAND_RIPPLE = 0.18;
+export const SAND_STEPS = 4;
+export const SAND_TINTS = [0.86, 0.94, 1, 1, 1.06, 1.12];
+export const SAND_DARK_GRAIN = 0.03;
+export const SAND_FLECK = 0.004;
+export const LIP_HIGHLIGHT = 1.2;
+export const LIP_SHADE = 0.8;
+
 // Where the rock meets the sand (scene.js). Source: display choices, after what games do at the
 // seam between a placed object and the ground; dimensionless or in art pixels (1.5 mm).
 // - CONTACT_SHADOW: the share of the light the sand loses right beside the rock and the rock right

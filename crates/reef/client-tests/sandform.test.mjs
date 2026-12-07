@@ -71,3 +71,74 @@ test("a_tank_without_rock_casts_no_shadow", () => {
   const s = sceneOf(kindsOf());
   assert.ok(castShadow(s).every((v) => v === 1));
 });
+
+// ---- the bed's top: ripples, grains, the lip ----
+
+import { rippleShade, sandGrain } from "../client/js/sandform.js";
+import { LIP_HIGHLIGHT } from "../client/js/palette.js";
+
+test("ripples_get_closer_toward_the_back", () => {
+  // across the same 200 picture pixels, the tank's x spans more at the back: more crests
+  const crossings = (d) => {
+    const k = 1 - 0.14 * d;
+    let n = 0, last = null;
+    for (let px = 0; px < 200; px++) {
+      const v = rippleShade(7, 300 + px / k, d * 400) - 1;
+      if (last !== null && Math.sign(v) !== Math.sign(last)) n++;
+      last = v;
+    }
+    return n;
+  };
+  assert.ok(crossings(0.9) > crossings(0.1), `${crossings(0.9)} at the back, ${crossings(0.1)} in front`);
+  assert.ok(crossings(0.1) >= 6, `${crossings(0.1)} crests in front`);
+});
+
+test("the_ripples_average_one", () => {
+  let s = 0, n = 0;
+  for (let x = 0; x < 2000; x += 3) for (let z = 0; z < 600; z += 7) { s += rippleShade(7, x, z); n++; }
+  assert.ok(Math.abs(s / n - 1) < 0.02, `${s / n}`);
+});
+
+test("sand_grains_average_one_and_fade_toward_the_back", () => {
+  const stats = (d) => {
+    let s = 0, s2 = 0, n = 0;
+    for (let y = 0; y < 200; y++) for (let x = 0; x < 200; x++) { const g = sandGrain(7, x, y, d); s += g; s2 += g * g; n++; }
+    return [s / n, Math.sqrt(s2 / n - (s / n) ** 2)];
+  };
+  const [m0, sd0] = stats(0), [m1, sd1] = stats(1);
+  assert.ok(Math.abs(m0 - 1) < 0.02 && Math.abs(m1 - 1) < 0.02, `${m0}, ${m1}`);
+  assert.ok(sd1 < sd0 * 0.85, `${sd1} at the back, ${sd0} in front`);
+});
+
+test("sand_on_the_beds_top_changes_lightness_only", () => {
+  const s = new Scene(hello(), kindsOf(pillar), { shafts: 0, haze: 0 });
+  const B16 = new Uint8Array(W * H * B).fill(200);
+  s.update(B16, new Uint8Array(s.kinds.reduce((n, v) => (v ? n + 1 : n), 0) * B).fill(255));
+  const lin = (v) => ((v / 255 + 0.055) / 1.055) ** 2.4;
+  let checked = 0;
+  for (let p = 0; p < s.face.length; p++) {
+    if (s.face[p] !== FACE.bed) continue;
+    const [r, g, b] = [0, 1, 2].map((c) => s.pixels[4 * p + c]);
+    if (Math.min(r, g, b) < 40 || Math.max(r, g, b) > 250) continue;
+    const ratio = lin(r) / lin(b);
+    if (checked === 0) var first = ratio;
+    assert.ok(Math.abs(ratio / first - 1) < 0.06, `pixel ${p}: ${ratio} against ${first}`);
+    checked++;
+  }
+  assert.ok(checked > 100);
+});
+
+test("the_lip_shows_where_the_top_meets_the_glass", () => {
+  const s = new Scene(hello(), kindsOf(), { grain: 0, shafts: 0, haze: 0, ripples: false });
+  let lips = 0;
+  for (let px = 2; px < s.width - 2; px++) {
+    let top = 0;
+    while (top < s.height && s.face[top * s.width + px] !== FACE.cut) top++;
+    if (top >= s.height - 2) continue;
+    const at = (y) => s.factor[y * s.width + px];
+    assert.ok(Math.abs(at(top) / at(top + 2) - LIP_HIGHLIGHT) < 0.01, `column ${px}: the lip's highlight`);
+    assert.ok(at(top - 1) < at(top - 3) * 0.9, `column ${px}: the shade above the lip`);
+    lips++;
+  }
+  assert.ok(lips > 100);
+});
