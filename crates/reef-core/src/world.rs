@@ -200,7 +200,7 @@ pub(crate) struct Sensed {
 
 #[derive(Clone)]
 pub(crate) struct Cache {
-    vol: Volumes,
+    pub(crate) vol: Volumes,
     full_pool_m3: f64,
     pairs: Vec<(u32, u32)>,
     /// Layout-only geometry of transport and settling. `diffusion` holds the in-plane pairs
@@ -232,7 +232,7 @@ pub(crate) struct Cache {
     /// True when `light` was computed with the lamp fully off.
     dark: bool,
     /// Per strain and slot: the wish to stay attached, NaN where not evaluated.
-    attach_slot: Vec<Vec<f32>>,
+    pub(crate) attach_slot: Vec<Vec<f32>>,
 }
 
 /// A strain present in one place.
@@ -869,7 +869,7 @@ impl World {
         Ok(())
     }
 
-    fn build_cache(&self) -> Cache {
+    pub(crate) fn build_cache(&self) -> Cache {
         let vol = self.volumes();
         let p = &self.params;
         // Everything that follows a layout is built for each layer with that layer's depth,

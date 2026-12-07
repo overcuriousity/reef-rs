@@ -1,7 +1,10 @@
 //! Animals (stage 3): swarm animals live as groups with a head count, each group one place,
 //! one brain and a count (design `2026-12-07-stage3-animal-framework-design.md`, section 1).
 
+pub mod body;
 pub mod brain;
+pub mod motion;
+pub mod senses;
 pub mod species;
 
 use serde::{Deserialize, Serialize};
@@ -106,14 +109,15 @@ impl Animals {
 
     /// Splits every group whose count is above `factor` times its species' target into two
     /// halves with the same brain (the parent keeps the larger half), again until every part
-    /// fits. The new group takes the next id and stands right after its parent. Groups never
+    /// fits. A species whose target is 1 lives as individuals: its groups split down to single
+    /// heads. The new group takes the next id and stands right after its parent. Groups never
     /// merge.
     pub fn split_oversized_at(&mut self, factor: f64) {
         let mut i = 0;
         while i < self.groups.len() {
             let g = &self.groups[i];
             let target = self.defs.get(g.species as usize).map_or(u32::MAX, |d| d.group_target);
-            let limit = (factor * target as f64).max(1.0);
+            let limit = if target <= 1 { 1.0 } else { factor * target as f64 };
             if (g.count as f64) > limit {
                 let mut child = g.clone();
                 child.count = g.count / 2;
@@ -162,9 +166,26 @@ pub(crate) mod tests {
         Animals { defs: species::built_in_animals(), groups, next_id }
     }
 
+    /// As `animals`, with the species' target set to 50 heads (the splitting of real groups).
+    fn animals_of_50(groups: Vec<Group>) -> Animals {
+        let mut a = animals(groups);
+        a.defs[0].group_target = 50;
+        a
+    }
+
+    #[test]
+    fn a_species_of_individuals_splits_into_single_heads() {
+        let mut a = animals(vec![group(0, 1, 1.0, 1.0), group(1, 25, 2.0, 2.0), group(2, 2, 3.0, 3.0)]);
+        a.split_oversized();
+        assert_eq!(a.groups.len(), 28);
+        assert!(a.groups.iter().all(|g| g.count == 1));
+        assert_eq!(a.groups[0].id, 0);
+        assert_eq!((a.groups[26].id, a.groups[27].id), (2, 27), "order kept: the young follow their parent");
+    }
+
     #[test]
     fn a_group_above_twice_its_target_splits_in_two_with_the_same_brain() {
-        let mut a = animals(vec![group(0, 3, 1.0, 1.0), group(1, 101, 2.0, 2.0), group(2, 7, 3.0, 3.0)]);
+        let mut a = animals_of_50(vec![group(0, 3, 1.0, 1.0), group(1, 101, 2.0, 2.0), group(2, 7, 3.0, 3.0)]);
         a.groups[1].brain = a.groups[1].brain.mutated(&mut crate::rng::Rng::new(1, 2, 3), 0.3);
         let before = a.elements();
         a.split_oversized();
@@ -182,7 +203,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_very_large_group_splits_until_every_part_fits() {
-        let mut a = animals(vec![group(0, 450, 1.0, 1.0)]);
+        let mut a = animals_of_50(vec![group(0, 450, 1.0, 1.0)]);
         a.split_oversized();
         assert!(a.groups.iter().all(|g| g.count <= 100), "{:?}", a.groups.iter().map(|g| g.count).collect::<Vec<_>>());
         assert_eq!(a.groups.iter().map(|g| g.count).sum::<u32>(), 450);
@@ -190,7 +211,7 @@ pub(crate) mod tests {
 
     #[test]
     fn groups_never_merge() {
-        let mut a = animals(vec![group(0, 10, 5.0, 5.0), group(1, 10, 5.0, 5.0)]);
+        let mut a = animals_of_50(vec![group(0, 10, 5.0, 5.0), group(1, 10, 5.0, 5.0)]);
         a.split_oversized();
         assert_eq!(a.groups.len(), 2);
     }

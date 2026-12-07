@@ -32,7 +32,7 @@ name = "tisbe"
 latin = "Tisbe sp."
 origin = "Coastal seas worldwide, on algae, rock and sediment; arrives in reef tanks with live rock and is a common contaminant of seawater aquaria"
 plan = "Swarm"
-group_target = { value = 50, unit = "heads per group", source = "author's call (design 2026-12-07, section 1: copepods about 50)" }
+group_target = { value = 1, unit = "heads per group", source = "decided by the owner 2026-12-07 (was 50, the design's author's call, before any outcome): every copepod is an individual, because real Tisbe do not move as cohesive groups" }
 scent = { value = [0.8, -0.4, 0.2, 0.5], unit = "-", source = "author's call (a species' fixed scent; what it means is for selection to find, design section 2)" }
 
 [body]
