@@ -11,6 +11,7 @@ use crate::config::STEPS_PER_DAY;
 use crate::config::{
     BACK_SHARE, CELL_M, ConfigError, DT_S, FINE, FRONT_SHARE, HEIGHT_CELLS, HEIGHT_FINE, Layer, ROCK_SHARE, WorldConfig,
 };
+use crate::animal::Animals;
 use crate::coral::body::{COR_EVERY, ColonyOut, Demand, PatchEnv, Share, budget, demand};
 use crate::coral::brain::{COUT_ATTACK, Contact, patch_inputs};
 use crate::coral::skeleton::{GROW_EVERY, grow};
@@ -144,6 +145,8 @@ pub struct World {
     pub(crate) events: Vec<Event>,
     /// The corals: species, colonies, and where they stand in each layer's water.
     pub corals: Corals,
+    /// The animals (stage 3): groups with a head count, in booking order.
+    pub animals: Animals,
     /// Whether the corals' plumes are worked out: on for an aquarium, off for the hatchery's
     /// side worlds (spec 4.5 of the completion of stage 2).
     pub plumes: bool,
@@ -468,6 +471,7 @@ impl World {
             best_slot: vec![None; n],
             events: Vec::new(),
             corals,
+            animals: Animals::new(),
             plumes: true,
             plume: Plume::default(),
             plume_day: PlumeDay::default(),
@@ -977,6 +981,7 @@ impl World {
         for sp in &mut world.corals.species {
             sp.sheet = crate::coral::sheet::built_in(&sp.name).unwrap_or_default();
         }
+        world.animals.defs = crate::animal::species::built_in_animals();
         let surface_par = world.params.equipment.surface_par;
         world.equip.gain_warm_channel(surface_par);
         // a grid that does not fit its own size cannot be lit; `check_shape` will refuse it
@@ -3105,20 +3110,24 @@ mod tests {
         crate::testutil::small_world(seed)
     }
 
-    /// The saved bytes of a world that holds no colony, without what stage 2 Task 10 added to
-    /// the file: the corals and what follows them (the plumes, last), and the corals' and the
-    /// plumes' parameters (the last of the parameters). The pinned step tests hash these
+    /// The saved bytes of a world that holds no colony and no animal, without what stage 2
+    /// Task 10 and stage 3 added to the file: the corals and what follows them (the animals,
+    /// the plumes, last), and the corals', the plumes' and the animals' parameters (the last
+    /// of the parameters). The pinned step tests hash these
     /// bytes, so their constants show that a tank without corals steps exactly as it did
     /// before corals existed.
     fn bytes_without_corals(w: &World) -> Vec<u8> {
         assert!(w.corals.colonies.is_empty(), "the pinned tests run without corals");
+        assert!(w.animals.groups.is_empty(), "the pinned tests run without animals");
         let mut bytes = w.to_bytes();
         let mut tail = postcard::to_allocvec(&w.corals).unwrap();
+        tail.extend(postcard::to_allocvec(&w.animals).unwrap());
         tail.extend(postcard::to_allocvec(&(w.plumes, &w.plume, &w.plume_day)).unwrap());
-        assert!(bytes.ends_with(&tail), "the corals and the plumes are the last saved fields");
+        assert!(bytes.ends_with(&tail), "the corals, the animals and the plumes are the last saved fields");
         bytes.truncate(bytes.len() - tail.len());
         let mut params = postcard::to_allocvec(&w.params.coral).unwrap();
         params.extend(postcard::to_allocvec(&w.params.plume).unwrap());
+        params.extend(postcard::to_allocvec(&w.params.animal).unwrap());
         let at: Vec<usize> = (0..=bytes.len() - params.len()).filter(|i| bytes[*i..].starts_with(&params)).collect();
         assert_eq!(at.len(), 1, "the corals' parameters are found once");
         bytes.drain(at[0]..at[0] + params.len());
