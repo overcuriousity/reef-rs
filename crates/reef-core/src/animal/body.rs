@@ -1,9 +1,203 @@
 //! An animal's body: what it can reach to eat, its stresses, and (Task 6) eating, breathing,
 //! excretion and death, booked against the pool and the pores.
 
+use crate::animal::Animal;
 use crate::animal::species::{AnimalDef, Diet, Food};
+use crate::fields::N_FIELDS;
 use crate::strain::Strain;
 use crate::world::{Cache, World};
+
+/// What an animal ate in one coral step, mol.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Intake {
+    /// Strain biomass taken from films: (strain, slot, mol C).
+    pub films: Vec<(usize, usize, f64)>,
+    /// Strain biomass taken from the open water: (strain, mol C).
+    pub cells: Vec<(usize, f64)>,
+    /// Particulate organic matter taken from the open water (`None`) or a slot's pore water:
+    /// (where, [C, N, P] mol).
+    pub particles: Vec<(Option<usize>, [f64; 3])>,
+}
+
+/// Where an animal breathes and gives off what it gives off, and what it meets there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnimalEnv {
+    pub temp_c: f64,
+    /// Concentrations where it breathes, mol per m³.
+    pub conc: [f64; N_FIELDS],
+    /// `None` = the open water (in open water and on surfaces); a slot = that pore water.
+    pub slot: Option<usize>,
+}
+
+/// What one animal's coral step changes, mol. Every element is conserved: what leaves the
+/// water, the pores and the strains is in the animal's change, in what it gave off and in
+/// `d_h2o`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AnimalOut {
+    /// Change of the open water's fields.
+    pub d_pool: [f64; N_FIELDS],
+    /// Change of pore water fields: (slot, change).
+    pub d_pore: Vec<(usize, [f64; N_FIELDS])>,
+    /// Change of strain biomass: (strain, slot (`None` = open water), mol C).
+    pub d_strains: Vec<(usize, Option<usize>, f64)>,
+    /// Oxygen the animal asked for this step, mol O2 (before the share it was granted).
+    pub o2_asked: f64,
+    /// Water molecules formed by its burning.
+    pub d_h2o: f64,
+    /// Change of its structural and its reserve carbon.
+    pub d_c: f64,
+    pub d_reserve: f64,
+    pub d_harm: f32,
+    /// Carbon eaten this step (before faeces).
+    pub ate_c: f64,
+    pub died: bool,
+    /// Carbon that became particles because it died.
+    pub dead_c: f64,
+}
+
+/// One coral step of an animal's body (design section 5): what it ate goes, beyond its
+/// faeces, into its reserve; it breathes by `o2_share` (the share of what it asked that the
+/// step grants) and its oxygen stress; young grow from the reserve towards their stage's size;
+/// a reserve beyond `reserve_max` leaves as dissolved organic matter; stress harms it; it dies
+/// by chance of harm, starvation, old age and suffocation (against the uniform `draw`), or
+/// when starving has burnt it below half an egg. The dead become particles where it is.
+pub fn body_step(
+    def: &AnimalDef,
+    g: &Animal,
+    ate: &Intake,
+    env: &AnimalEnv,
+    o2_share: f64,
+    draw: f64,
+    dt_s: f64,
+) -> AnimalOut {
+    use crate::fields::Field;
+    use crate::inventory::{BIOMASS_N_PER_C as RN, BIOMASS_P_PER_C as RP};
+    const DAY_S: f64 = 86_400.0;
+    let b = &def.body;
+    let dt_d = dt_s / DAY_S;
+    let mut out = AnimalOut::default();
+    // what goes into or out of the water where the animal is
+    let mut here = [0.0; N_FIELDS];
+
+    // 1. eating: faeces leave as particles; the assimilated part is built into the reserve as
+    // far as its nitrogen and phosphorus allow; what is left over is given off
+    let (mut c_in, mut n_in, mut p_in) = (0.0, 0.0, 0.0);
+    for &(strain, slot, c) in &ate.films {
+        out.d_strains.push((strain, Some(slot), -c));
+        (c_in, n_in, p_in) = (c_in + c, n_in + c * RN, p_in + c * RP);
+    }
+    for &(strain, c) in &ate.cells {
+        out.d_strains.push((strain, None, -c));
+        (c_in, n_in, p_in) = (c_in + c, n_in + c * RN, p_in + c * RP);
+    }
+    for &(at, [c, n, p]) in &ate.particles {
+        let mut taken = [0.0; N_FIELDS];
+        taken[Field::PomC as usize] = -c;
+        taken[Field::PomN as usize] = -n;
+        taken[Field::PomP as usize] = -p;
+        add_at(&mut out, at, &taken);
+        (c_in, n_in, p_in) = (c_in + c, n_in + n, p_in + p);
+    }
+    out.ate_c = c_in;
+    let waste = 1.0 - b.assim;
+    here[Field::PomC as usize] += waste * c_in;
+    here[Field::PomN as usize] += waste * n_in;
+    here[Field::PomP as usize] += waste * p_in;
+    let (a_c, a_n, a_p) = (b.assim * c_in, b.assim * n_in, b.assim * p_in);
+    let built = a_c.min(a_n / RN).min(a_p / RP).max(0.0);
+    here[Field::DomLC as usize] += a_c - built;
+    here[Field::Tan as usize] += a_n - built * RN;
+    here[Field::Po4 as usize] += a_p - built * RP;
+    let mut reserve = g.reserve + built;
+    let mut c = g.c;
+
+    // 2. breathing: the reserve is burnt first, then the body
+    let temp = b.q10.powf((env.temp_c - 25.0) / 10.0);
+    out.o2_asked = (b.resp_25 * temp * (c + reserve) * dt_d).max(0.0);
+    let breathe = o2_share.clamp(0.0, 1.0) * (1.0 - o2_stress(def, env.conc[Field::O2 as usize]));
+    let burn = out.o2_asked * breathe;
+    let from_reserve = burn.min(reserve);
+    let from_body = (burn - from_reserve).min(c);
+    reserve -= from_reserve;
+    c -= from_body;
+    let burnt = from_reserve + from_body;
+    here[Field::O2 as usize] -= burnt;
+    here[Field::Dic as usize] += burnt;
+    here[Field::Tan as usize] += burnt * RN;
+    here[Field::Po4 as usize] += burnt * RP;
+    out.d_h2o += burnt;
+    let starving = reserve <= 0.0;
+
+    // 3. growth of the body from the reserve towards its stage's size
+    if let Some(stage) = def.stages.get(g.stage as usize) {
+        let target = stage.c_share * b.c_adult;
+        let most = target / (stage.days * DAY_S) * dt_s;
+        let grow = most.min(target - c).min(reserve).max(0.0);
+        c += grow;
+        reserve -= grow;
+    }
+    // a reserve beyond what the body holds leaves as dissolved organic matter
+    let over = (reserve - b.reserve_max * c).max(0.0);
+    reserve -= over;
+    here[Field::DomLC as usize] += over;
+    here[Field::Tan as usize] += over * RN;
+    here[Field::Po4 as usize] += over * RP;
+
+    // 4. stress and harm
+    let conc = &env.conc;
+    let temp_stress = ((env.temp_c - b.temp_max) / 2.0).max((b.temp_min - env.temp_c) / 2.0).clamp(0.0, 1.0);
+    let no2 = conc[Field::No2 as usize];
+    let no2_stress = if no2.is_nan() { 1.0 } else { (no2 / b.no2_tol).clamp(0.0, 1.0) };
+    let stress = tan_stress(def, conc[Field::Tan as usize]).max(no2_stress).max(temp_stress);
+    let harm = g.harm as f64;
+    let heal = if stress > 0.0 { 0.0 } else { b.heal_per_day * harm * dt_d };
+    let harm_now = (harm + b.harm_per_day * stress * dt_d - heal).clamp(0.0, 1.0);
+    out.d_harm = (harm_now - harm) as f32;
+
+    // 5. death
+    let mut hazard = harm_now;
+    if starving {
+        hazard += 1.0 / b.starve_days;
+    }
+    if g.age_s > b.lifespan_days * DAY_S {
+        hazard += 1.0;
+    }
+    if out.o2_asked > 0.0 {
+        hazard += (1.0 - breathe) * 24.0 / b.anoxia_hours;
+    }
+    let chance = 1.0 - (-hazard * dt_d).exp();
+    out.died = draw < chance || c < 0.5 * b.c_egg;
+    if out.died {
+        let dead = c + reserve;
+        here[Field::PomC as usize] += dead;
+        here[Field::PomN as usize] += dead * RN;
+        here[Field::PomP as usize] += dead * RP;
+        out.dead_c = dead;
+        c = 0.0;
+        reserve = 0.0;
+    }
+    out.d_c = c - g.c;
+    out.d_reserve = reserve - g.reserve;
+    add_at(&mut out, env.slot, &here);
+    out
+}
+
+/// Adds `d` to the open water (`None`) or to a slot's pore water in `out`.
+fn add_at(out: &mut AnimalOut, at: Option<usize>, d: &[f64; N_FIELDS]) {
+    let target = match at {
+        None => &mut out.d_pool,
+        Some(slot) => match out.d_pore.iter().position(|(s, _)| *s == slot) {
+            Some(i) => &mut out.d_pore[i].1,
+            None => {
+                out.d_pore.push((slot, [0.0; N_FIELDS]));
+                &mut out.d_pore.last_mut().expect("just pushed").1
+            }
+        },
+    };
+    for f in 0..N_FIELDS {
+        target[f] += d[f];
+    }
+}
 
 /// The weight a diet gives a strain in a film (`Food::Strains` of an ability it carries), the
 /// largest of those that match; 0 if none does.
@@ -62,6 +256,79 @@ pub(crate) fn reachable_c(w: &World, cache: &Cache, slot: usize, diet: &Diet) ->
             Some((i, bio * (1.0 - attach) * open))
         })
         .collect()
+}
+
+/// What an animal eats in a step of `dt_s` by its eating output `eat` (0 to 1), from the world
+/// as it stands. On a surface with a film it grazes: at most `eat × graze_rate × dt_s` of what
+/// it can reach of the film (`reachable_c`) and of the pore water's particles, shared by the
+/// diet's weights. Elsewhere it clears `eat × clearance × dt_s` of open water of drifting
+/// cells and particles, by the weights, and takes at most `eat × graze_rate × dt_s` in all.
+/// It never takes more than half of anything in one step. The caller books it in list order,
+/// so the next animal finds what this one left.
+// called from `World::step` once animals take part in it (patch 1, Task 9)
+#[allow(dead_code)]
+pub(crate) fn intake(w: &World, cache: &Cache, def: &AnimalDef, a: &Animal, eat: f32, dt_s: f64) -> Intake {
+    use crate::animal::senses::{Spot, fine_cell, where_is};
+    use crate::fields::Field;
+    let mut ate = Intake::default();
+    let eat = eat.clamp(0.0, 1.0) as f64;
+    let most = eat * def.body.graze_rate * dt_s;
+    if most <= 0.0 {
+        return ate;
+    }
+    let (fx, fy) = fine_cell(w, a.x, a.y);
+    let wp = particle_weight(&def.diet);
+    match where_is(w, a.layer, fx, fy) {
+        Spot::Surface { slot } if slot != usize::MAX && a.on_surface => {
+            let films = reachable_c(w, cache, slot, &def.diet);
+            let pore = [Field::PomC, Field::PomN, Field::PomP]
+                .map(|f| w.pore.f[f as usize].get(slot).copied().unwrap_or(0.0).max(0.0));
+            let offered: f64 = films.iter().map(|(i, c)| film_weight(&def.diet, &w.reg.strains[*i]) * c).sum::<f64>()
+                + wp * pore[0];
+            if offered <= 0.0 {
+                return ate;
+            }
+            for (i, c) in films {
+                let take = (most * film_weight(&def.diet, &w.reg.strains[i]) * c / offered).min(0.5 * c);
+                if take > 0.0 {
+                    ate.films.push((i, slot, take));
+                }
+            }
+            if wp > 0.0 && pore[0] > 0.0 {
+                let share = (most * wp / offered).min(0.5);
+                ate.particles.push((Some(slot), pore.map(|v| v * share)));
+            }
+        }
+        Spot::Coral | Spot::Solid | Spot::Outside => {}
+        _ => {
+            let pool_m3 = cache.vol.pool_m3;
+            if pool_m3.is_nan() || pool_m3 <= 0.0 {
+                return ate;
+            }
+            let cleared = (eat * def.body.clearance * dt_s / pool_m3).min(0.5);
+            let mut cells: Vec<(usize, f64)> = w
+                .reg
+                .strains
+                .iter()
+                .enumerate()
+                .map(|(i, st)| (i, st.pool_c.max(0.0) * cleared * drift_weight(&def.diet, st)))
+                .filter(|(_, c)| *c > 0.0)
+                .collect();
+            let pool = [Field::PomC, Field::PomN, Field::PomP].map(|f| w.pool[f as usize].max(0.0));
+            let mut particles = pool.map(|v| v * cleared * wp);
+            let total = cells.iter().map(|(_, c)| c).sum::<f64>() + particles[0];
+            if total > most {
+                let k = most / total;
+                cells.iter_mut().for_each(|(_, c)| *c *= k);
+                particles = particles.map(|v| v * k);
+            }
+            ate.cells = cells;
+            if particles[0] > 0.0 {
+                ate.particles.push((None, particles));
+            }
+        }
+    }
+    ate
 }
 
 /// Oxygen stress from 0 to 1: none at twice `o2_min` and above, full at `o2_min` and below.
@@ -131,6 +398,178 @@ mod tests {
         }
         assert_eq!(particle_weight(&diet), 0.0);
         assert_eq!(particle_weight(&built_in_animals()[0].diet), 0.5);
+    }
+
+    use crate::animal::Layer3;
+    use crate::animal::tests::animal;
+    use crate::fields::Field;
+    use crate::inventory::{Elements, biomass_elements, field_elements};
+    use crate::rng::Rng;
+
+    const COR_S: f64 = 60.0;
+
+    fn pool_env(o2: f64) -> AnimalEnv {
+        let mut conc = [0.0; N_FIELDS];
+        conc[Field::O2 as usize] = o2;
+        AnimalEnv { temp_c: 25.0, conc, slot: None }
+    }
+
+    /// Everything a step moved, as elements: zero when nothing was made or lost.
+    fn balance(out: &AnimalOut) -> Elements {
+        let mut e = Elements::default();
+        for f in Field::ALL {
+            e.add(field_elements(f).scaled(out.d_pool[f as usize]));
+            for (_, d) in &out.d_pore {
+                e.add(field_elements(f).scaled(d[f as usize]));
+            }
+        }
+        let strains: f64 = out.d_strains.iter().map(|(_, _, c)| c).sum();
+        e.add(biomass_elements().scaled(strains + out.d_c + out.d_reserve));
+        e.o += out.d_h2o;
+        e
+    }
+
+    fn apply(g: &mut Animal, out: &AnimalOut) {
+        g.c += out.d_c;
+        g.reserve += out.d_reserve;
+        g.harm += out.d_harm;
+        g.age_s += COR_S;
+    }
+
+    fn meal(def: &AnimalDef) -> Intake {
+        let c = def.body.graze_rate * COR_S;
+        let n = c * crate::inventory::BIOMASS_N_PER_C;
+        Intake { films: vec![(0, 3, c)], cells: vec![(1, 0.2 * c)], particles: vec![(None, [0.3 * c, 0.5 * n, 0.0])] }
+    }
+
+    #[test]
+    fn a_fed_copepod_grows_and_a_starved_one_dies() {
+        let def = &built_in_animals()[0];
+        let mut young = Animal { stage: 0, c: def.body.c_egg, reserve: 0.0, ..animal(0, 1.0, 1.0) };
+        let mut rng = Rng::new(1, 2, 3);
+        for _ in 0..2 * 1440 {
+            let out = body_step(def, &young, &meal(def), &pool_env(0.2), 1.0, rng.unit(), COR_S);
+            assert!(!out.died, "a fed young copepod lives");
+            apply(&mut young, &out);
+        }
+        assert!(young.c > 10.0 * def.body.c_egg, "it grew: {} from {}", young.c, def.body.c_egg);
+        assert!(young.c <= def.stages[0].c_share * def.body.c_adult * (1.0 + 1e-12), "not beyond its stage");
+        assert!(young.reserve <= def.body.reserve_max * young.c * (1.0 + 1e-12));
+
+        let mut starved: Vec<Animal> = (0..100).map(|i| animal(i, 1.0, 1.0)).collect();
+        let mut dead_at = Vec::new();
+        for step in 0..12 * 1440 {
+            for a in starved.iter_mut().filter(|a| a.c > 0.0) {
+                let out = body_step(def, a, &Intake::default(), &pool_env(0.2), 1.0, rng.unit(), COR_S);
+                apply(a, &out);
+                if out.died {
+                    dead_at.push(step);
+                }
+            }
+        }
+        assert_eq!(dead_at.len(), 100, "every starved copepod died within 12 days");
+        assert!(dead_at.iter().all(|s| *s > 60), "none in its first hour");
+    }
+
+    #[test]
+    fn body_step_conserves_c_n_p_o() {
+        let def = &built_in_animals()[0];
+        let fed = animal(0, 1.0, 1.0);
+        let starving = Animal { reserve: 0.0, ..animal(1, 1.0, 1.0) };
+        let dying = Animal { harm: 1.0, age_s: 1e9, ..animal(2, 1.0, 1.0) };
+        let full = Animal { reserve: def.body.reserve_max * def.body.c_adult, ..animal(3, 1.0, 1.0) };
+        let mut pore = pool_env(0.2);
+        pore.slot = Some(7);
+        for (g, ate, env, draw) in [
+            (&fed, meal(def), pool_env(0.2), 0.9),
+            (&starving, Intake::default(), pool_env(0.2), 0.9),
+            (&dying, meal(def), pool_env(0.2), 0.0),
+            (&full, meal(def), pore.clone(), 0.9),
+            (&fed, meal(def), pool_env(0.0), 0.9),
+        ] {
+            let out = body_step(def, g, &ate, &env, 0.7, draw, COR_S);
+            let e = balance(&out);
+            let scale = def.body.c_adult;
+            for (what, v) in [("c", e.c), ("n", e.n), ("p", e.p), ("o", e.o)] {
+                assert!(v.abs() < 1e-12 * scale, "{what} off by {v} (animal {})", g.id);
+            }
+            assert!(out.o2_asked > 0.0);
+        }
+        let out = body_step(def, &dying, &meal(def), &pool_env(0.2), 1.0, 0.0, COR_S);
+        assert!(out.died);
+    }
+
+    #[test]
+    fn no_oxygen_kills_by_suffocation_and_stays_finite() {
+        let def = &built_in_animals()[0];
+        let mut rng = Rng::new(4, 5, 6);
+        let mut list: Vec<Animal> = (0..100).map(|i| animal(i, 1.0, 1.0)).collect();
+        let mut particles = 0.0;
+        for _ in 0..2 * 1440 {
+            for a in list.iter_mut().filter(|a| a.c > 0.0) {
+                let out = body_step(def, a, &Intake::default(), &pool_env(0.0), 0.0, rng.unit(), COR_S);
+                assert!(out.d_pool.iter().all(|v| v.is_finite()) && out.d_c.is_finite() && out.d_reserve.is_finite());
+                assert_eq!(out.d_pool[Field::Dic as usize], 0.0, "nothing is burnt without oxygen");
+                particles += out.d_pool[Field::PomC as usize];
+                apply(a, &out);
+            }
+        }
+        assert!(list.iter().all(|a| a.c == 0.0 && a.reserve == 0.0), "all suffocated");
+        let start = 100.0 * (def.body.c_adult * 1.2);
+        assert!((particles - start).abs() < 1e-12 * start, "all their matter became particles");
+    }
+
+    #[test]
+    fn an_animal_that_dies_books_its_last_matter() {
+        let def = &built_in_animals()[0];
+        let g = Animal { harm: 1.0, ..animal(0, 1.0, 1.0) };
+        let out = body_step(def, &g, &meal(def), &pool_env(0.2), 1.0, 0.0, COR_S);
+        assert!(out.died);
+        assert_eq!((g.c + out.d_c, g.reserve + out.d_reserve), (0.0, 0.0));
+        assert!(out.dead_c > 0.0);
+        assert!(out.d_pool[Field::PomC as usize] >= out.dead_c);
+        assert!(balance(&out).c.abs() < 1e-12 * def.body.c_adult);
+    }
+
+    #[test]
+    fn an_animal_eats_what_is_in_reach_and_no_more_than_half() {
+        let def = &built_in_animals()[0];
+        let (mut w, cache, slot) = film_world(0.0);
+        // on the film's surface, holding on
+        let (cl, grid) = (Layer3::Rock, &w.grid);
+        assert!(slot < grid.n_porous(), "a surface of the rock layer");
+        let (ex, ey) = grid.cell_of(slot);
+        let above = (ex * crate::config::FINE, ey * crate::config::FINE - 1);
+        let mut a = Animal { on_surface: true, ..animal(0, above.0 as f32 + 0.5, above.1 as f32 + 0.5) };
+        a.layer = cl;
+        let surface = crate::animal::senses::where_is(&w, cl, above.0, above.1);
+        if let crate::animal::senses::Spot::Surface { slot: s } = surface && s == slot {
+            let ate = intake(&w, &cache, def, &a, 1.0, COR_S);
+            let reach = reachable_c(&w, &cache, slot, &def.diet);
+            let total: f64 = ate.films.iter().map(|(_, _, c)| c).sum::<f64>() + ate.particles.iter().map(|(_, p)| p[0]).sum::<f64>();
+            assert!(total > 0.0 && total <= def.body.graze_rate * COR_S * (1.0 + 1e-12), "{total}");
+            for (i, s, c) in &ate.films {
+                assert_eq!(*s, slot);
+                let r = reach.iter().find(|(j, _)| j == i).unwrap().1;
+                assert!(*c <= 0.5 * r);
+            }
+            assert!(ate.cells.is_empty(), "a grazer on a film does not filter the water");
+            assert_eq!(intake(&w, &cache, def, &a, 0.0, COR_S), Intake::default(), "no eating, nothing eaten");
+        } else {
+            panic!("the test's animal is not above the film's slot: {surface:?}");
+        }
+        // in open water it filters drifting cells and particles
+        w.pool[crate::fields::Field::PomC as usize] = 1e-3 * cache.vol.pool_m3;
+        let (ox, oy) = crate::animal::senses::tests::open_water(&w, 2);
+        let free = animal(1, ox as f32 + 0.5, oy as f32 + 0.5);
+        let ate = intake(&w, &cache, def, &free, 1.0, COR_S);
+        assert!(ate.films.is_empty());
+        assert!(!ate.particles.is_empty() && ate.particles[0].0.is_none());
+        let total: f64 = ate.cells.iter().map(|(_, c)| c).sum::<f64>() + ate.particles[0].1[0];
+        assert!(total > 0.0 && total <= def.body.graze_rate * COR_S * (1.0 + 1e-12));
+        for (i, c) in &ate.cells {
+            assert!(*c <= 0.5 * w.reg.strains[*i].pool_c);
+        }
     }
 
     #[test]
