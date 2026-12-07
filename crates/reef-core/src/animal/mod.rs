@@ -3,6 +3,7 @@
 
 pub mod body;
 pub mod brain;
+pub mod breed;
 pub mod motion;
 pub mod senses;
 pub mod species;

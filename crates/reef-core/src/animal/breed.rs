@@ -1,0 +1,215 @@
+//! Life stages and broods (design section 6): an adult that wants to breed and has the reserve
+//! for it carries a brood, and after the brood's time releases its young as single animals at
+//! its place, each with the parent's network mutated once for the brood and a signature near
+//! the parent's. Young become adults after their stage's time.
+
+use crate::animal::Animal;
+use crate::animal::brain::{S_OUT, SOUT_BREED};
+use crate::animal::species::AnimalDef;
+use crate::rng::Rng;
+
+/// One coral step of `dt_s` of an animal's life stage and brood, by its outputs `out`. Returns
+/// the young it released, in the order they are to stand after it in the list; their carbon is
+/// taken from its reserve.
+///
+/// A stage ends when the animal's age passes the days of the stages so far. An adult of a
+/// breeding stage whose output 5 is above 0.5 and whose reserve is at least `brood_reserve`
+/// of its body starts a brood; after `brood_days` it releases `brood_size` young (the
+/// fraction by chance), or as many eggs of `c_egg` as its reserve still pays for.
+#[allow(clippy::too_many_arguments)]
+pub fn breed(
+    def: &AnimalDef,
+    a: &mut Animal,
+    out: &[f32; S_OUT],
+    dt_s: f64,
+    rng: &mut Rng,
+    next_id: &mut u64,
+    sigma: f32,
+    scent_sigma: f32,
+) -> Vec<Animal> {
+    const DAY_S: f64 = 86_400.0;
+    let b = &def.body;
+    // a stage ends when the animal's age passes the stages' days so far; the last lasts
+    let last = def.stages.len().saturating_sub(1);
+    let stage_end: f64 = def.stages.iter().take(a.stage as usize + 1).map(|s| s.days).sum::<f64>() * DAY_S;
+    if (a.stage as usize) < last && a.age_s >= stage_end {
+        a.stage += 1;
+    }
+    let breeds = def.stages.get(a.stage as usize).is_some_and(|s| s.breeds);
+    if !breeds {
+        a.brood_s = 0.0;
+        return Vec::new();
+    }
+    if a.brood_s <= 0.0 {
+        let has_reserve = a.c > 0.0 && a.reserve >= b.brood_reserve * a.c;
+        if out[SOUT_BREED] > 0.5 && has_reserve {
+            a.brood_s = dt_s;
+        }
+        return Vec::new();
+    }
+    a.brood_s += dt_s;
+    if a.brood_s < b.brood_days * DAY_S {
+        return Vec::new();
+    }
+    a.brood_s = 0.0;
+    let whole = b.brood_size.floor();
+    let wanted = whole as u64 + u64::from(rng.unit() < b.brood_size - whole);
+    let paid = ((a.reserve / b.c_egg).floor().max(0.0) as u64).min(wanted);
+    if paid == 0 {
+        return Vec::new();
+    }
+    a.reserve = (a.reserve - paid as f64 * b.c_egg).max(0.0);
+    let brain = a.brain.mutated(rng, sigma);
+    (0..paid)
+        .map(|_| {
+            let id = *next_id;
+            *next_id += 1;
+            let signature = std::array::from_fn(|k| a.signature[k] + scent_sigma * rng.gauss() as f32);
+            Animal {
+                id,
+                species: a.species,
+                stage: 0,
+                layer: a.layer,
+                x: a.x,
+                y: a.y,
+                heading: a.heading,
+                c: b.c_egg,
+                reserve: 0.0,
+                age_s: 0.0,
+                since_meal_s: 0.0,
+                brood_s: 0.0,
+                harm: 0.0,
+                signature,
+                brain: brain.clone(),
+                on_surface: a.on_surface,
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::animal::brain::SwarmNet;
+    use crate::animal::species::built_in_animals;
+    use crate::animal::tests::animal;
+    use crate::animal::Stage;
+
+    const COR_S: f64 = 60.0;
+    const DAY: f64 = 86_400.0;
+
+    fn wants(breed: f32) -> [f32; S_OUT] {
+        let mut o = [0.5; S_OUT];
+        o[SOUT_BREED] = breed;
+        o
+    }
+
+    fn well_fed(def: &AnimalDef) -> Animal {
+        Animal { reserve: 0.5 * def.body.c_adult, age_s: 10.0 * DAY, ..animal(0, 4.0, 5.0) }
+    }
+
+    /// Steps `a` until it releases young or `days` pass: (steps taken, young).
+    fn until_young(def: &AnimalDef, a: &mut Animal, out: &[f32; S_OUT], days: f64, next_id: &mut u64) -> (usize, Vec<Animal>) {
+        let mut rng = Rng::new(1, 2, 3);
+        for step in 0..(days * DAY / COR_S) as usize {
+            a.age_s += COR_S;
+            let young = breed(def, a, out, COR_S, &mut rng, next_id, 0.05, 0.05);
+            if !young.is_empty() {
+                return (step, young);
+            }
+        }
+        (usize::MAX, Vec::new())
+    }
+
+    #[test]
+    fn a_well_fed_adult_that_wants_to_breed_releases_young_after_its_brood_time() {
+        let def = &built_in_animals()[0];
+        let mut a = well_fed(def);
+        let mut next_id = 10;
+        let (step, young) = until_young(def, &mut a, &wants(1.0), 5.0, &mut next_id);
+        let brood_steps = (def.body.brood_days * DAY / COR_S) as usize;
+        assert!(step + 1 >= brood_steps && step <= brood_steps + 1, "released at step {step}, brood {brood_steps}");
+        assert_eq!(young.len(), def.body.brood_size.floor() as usize);
+        let ids: Vec<u64> = young.iter().map(|y| y.id).collect();
+        assert_eq!(ids, (10..10 + young.len() as u64).collect::<Vec<_>>());
+        assert_eq!(next_id, 10 + young.len() as u64);
+        for y in &young {
+            assert_eq!((y.stage, y.layer, y.x, y.y, y.species), (Stage::Young as u8, a.layer, a.x, a.y, a.species));
+            assert_eq!((y.c, y.reserve, y.age_s, y.brood_s, y.harm), (def.body.c_egg, 0.0, 0.0, 0.0, 0.0));
+        }
+        assert_eq!(a.brood_s, 0.0, "the brood is over");
+        // one that does not want to, or has not the reserve, carries none
+        let mut idle = well_fed(def);
+        assert!(until_young(def, &mut idle, &wants(0.4), 5.0, &mut next_id).1.is_empty());
+        assert_eq!(idle.brood_s, 0.0);
+        let mut thin = Animal { reserve: 0.5 * def.body.brood_reserve * def.body.c_adult, ..well_fed(def) };
+        assert!(until_young(def, &mut thin, &wants(1.0), 5.0, &mut next_id).1.is_empty());
+    }
+
+    #[test]
+    fn breeding_conserves_matter() {
+        let def = &built_in_animals()[0];
+        let mut a = well_fed(def);
+        let before = a.carbon();
+        let (_, young) = until_young(def, &mut a, &wants(1.0), 5.0, &mut 1);
+        let after = a.carbon() + young.iter().map(Animal::carbon).sum::<f64>();
+        assert!(!young.is_empty());
+        assert!((after - before).abs() < 1e-12 * before);
+        assert!(a.reserve >= 0.0);
+        // a parent whose reserve fell while it carried the brood releases only what it can pay
+        let mut b = well_fed(def);
+        let mut rng = Rng::new(9, 9, 9);
+        breed(def, &mut b, &wants(1.0), COR_S, &mut rng, &mut 1, 0.05, 0.05);
+        assert!(b.brood_s > 0.0, "the brood started");
+        b.reserve = 3.5 * def.body.c_egg;
+        b.brood_s = def.body.brood_days * DAY;
+        let before = b.carbon();
+        let young = breed(def, &mut b, &wants(1.0), COR_S, &mut rng, &mut 1, 0.05, 0.05);
+        assert_eq!(young.len(), 3);
+        assert!((b.carbon() + young.iter().map(Animal::carbon).sum::<f64>() - before).abs() < 1e-12 * before);
+    }
+
+    #[test]
+    fn young_do_not_breed() {
+        let def = &built_in_animals()[0];
+        let mut y = Animal { stage: Stage::Young as u8, age_s: 0.0, reserve: 0.5 * def.body.c_adult, ..animal(0, 1.0, 1.0) };
+        let (_, young) = until_young(def, &mut y, &wants(1.0), 2.0, &mut 1);
+        assert!(young.is_empty());
+        assert_eq!(y.brood_s, 0.0);
+    }
+
+    #[test]
+    fn the_young_carry_a_mutated_brain_and_a_kin_signature() {
+        let def = &built_in_animals()[0];
+        let mut a = well_fed(def);
+        a.signature = [0.1, -0.2, 0.3, 0.0];
+        let stranger = [0.9, 0.7, -0.8, 0.6];
+        let (_, young) = until_young(def, &mut a, &wants(1.0), 5.0, &mut 1);
+        let dist = |p: [f32; 4], q: [f32; 4]| p.iter().zip(q).map(|(x, y)| (x - y).powi(2)).sum::<f32>().sqrt();
+        for y in &young {
+            assert_ne!(y.brain, a.brain, "mutated");
+            assert_eq!(y.brain, young[0].brain, "once for the brood: siblings share it");
+            assert!(dist(y.signature, a.signature) < dist(y.signature, stranger));
+            assert_ne!(y.signature, a.signature);
+        }
+        let w = |n: &SwarmNet| n.b2.iter().copied().collect::<Vec<f32>>();
+        let change: f32 = w(&young[0].brain).iter().zip(w(&a.brain)).map(|(p, q)| (p - q).abs()).sum::<f32>() / w(&a.brain).len() as f32;
+        assert!(change < 0.2, "a small change: {change}");
+    }
+
+    #[test]
+    fn young_grow_up() {
+        let def = &built_in_animals()[0];
+        let days = def.stages[0].days;
+        let mut y = Animal { stage: Stage::Young as u8, age_s: days * DAY - 2.5 * COR_S, ..animal(0, 1.0, 1.0) };
+        let mut rng = Rng::new(1, 1, 1);
+        breed(def, &mut y, &wants(0.0), COR_S, &mut rng, &mut 1, 0.05, 0.05);
+        assert_eq!(y.stage, Stage::Young as u8);
+        y.age_s = days * DAY;
+        breed(def, &mut y, &wants(0.0), COR_S, &mut rng, &mut 1, 0.05, 0.05);
+        assert_eq!(y.stage, Stage::Adult as u8);
+        y.age_s = 1e9;
+        breed(def, &mut y, &wants(0.0), COR_S, &mut rng, &mut 1, 0.05, 0.05);
+        assert_eq!(y.stage, Stage::Adult as u8, "the last stage lasts until death");
+    }
+}
