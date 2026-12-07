@@ -33,13 +33,14 @@ export class AdviceSource {
     this.cancel = options.clearInterval || ((id) => globalThis.clearInterval(id));
     this.latest = null;
     this.timer = null;
-    this.running = false;
+    // whether the stream has shown a tank that is live (no tank, no advice)
+    this.live = false;
     // told of every new answer, and of null when the key is gone
     this.onChange = () => {};
   }
 
   async refresh() {
-    if (this.keyNow() === null || this.running) return;
+    if (this.keyNow() === null || !this.live) return;
     try {
       const advice = await this.api.get("api/advice");
       if (this.keyNow() === null) return;
@@ -52,7 +53,7 @@ export class AdviceSource {
 
   start() {
     this.stop();
-    if (this.keyNow() === null || this.running) return;
+    if (this.keyNow() === null || !this.live) return;
     this.timer = this.every(() => this.refresh(), POLL_MS);
     this.refresh();
   }
@@ -70,12 +71,13 @@ export class AdviceSource {
     this.onChange(null);
   }
 
-  // Every frame: a fast forward or a run-in pauses the reading; its end reads once and goes on.
+  // Every frame, or null when the stream says there is no tank: only a live tank is read; a
+  // fast forward or a run-in pauses the reading, and its end reads once and goes on.
   frame(frame) {
-    const running = Boolean(frame && frame.mode && (frame.mode.FastForward || frame.mode.RunIn));
-    if (running === this.running) return;
-    this.running = running;
-    if (running) this.stop();
-    else this.start();
+    const live = Boolean(frame && !(frame.mode && (frame.mode.FastForward || frame.mode.RunIn)));
+    if (live === this.live) return;
+    this.live = live;
+    if (live) this.start();
+    else this.stop();
   }
 }

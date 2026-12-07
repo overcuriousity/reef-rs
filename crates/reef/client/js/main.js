@@ -468,6 +468,7 @@ connect(streamUrl(), tank, {
       aquarium.frame(null, performance.now() / 1000);
       inspector.close();
       selection.select(null);
+      advice.frame(null);
     }
     // another protocol: nothing is asked again
     if (status === "mismatch") clearTimeout(lampTimer);

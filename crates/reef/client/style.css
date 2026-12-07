@@ -1029,11 +1029,11 @@ body.no-tank #caption {
     justify-content: flex-end;
   }
 
+  /* under the menu's two rows, leaving the tank's floor free to tap */
   .panel,
   #keyform {
-    top: auto;
-    bottom: 8px;
-    max-height: 62vh;
+    top: 96px;
+    max-height: 50vh;
   }
 }
 

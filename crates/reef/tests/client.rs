@@ -56,7 +56,7 @@ fn the_summary_is_read() {
 
 /// The page in Chromium (Playwright), on the reference tank at the tank's noon in windows of
 /// several sizes (`VIEWPORTS`) and at 02:00: `client-tests/browser.mjs` checks the canvas, the
-/// whole-number scale, the lamp and the cabinet, the menu, the readouts, the lens, the controls, the drag, the
+/// whole-number scale, the lamp and the cabinet, the menu, the readouts, the lens, the key and Care, the drag, the
 /// requests and the console, and
 /// saves a screenshot of each in `target/client-screenshots/`. Every window is shown, also
 /// after one failed: the failures of all are reported together at the end. Ignored: it needs

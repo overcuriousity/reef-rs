@@ -22,7 +22,7 @@ shows once. On an update it touches neither the key nor the data, and it first a
 binary whether it can read the data (`reef check-data`): if the file format changed, it
 changes nothing and points to "Moving to a new build" below. The web server in front, with
 TLS, is yours to set up: "TLS in front: nginx" below. The aquarium itself is then made in the
-browser, with the key: Controls, then Aquarium.
+browser: the lock at the menu's end takes the key, then Aquarium.
 
 Run: `install.sh` in this form against a scratch root (`REEF_PREFIX`, `REEF_NO_SYSTEMD=1`,
 `REEF_BINARY`), by the program's tests. Not run: the download of a release (none exists

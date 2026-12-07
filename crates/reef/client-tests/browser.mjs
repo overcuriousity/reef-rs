@@ -14,7 +14,8 @@
 // - every art pixel of the tank on the screen is one flat square of scale × scale device
 //   pixels (nothing smoothed, nothing stretched), read from the canvas's own pixels;
 // - `image-rendering` is `pixelated`;
-// - the menu offers the shop (placing a frag) in a window wider than 600 CSS pixels only;
+// - the menu offers the key holder the shop (placing a frag) in a window wider than 600 CSS
+//   pixels only;
 // - the mean brightness of the tank as shown, 0 to 255, is at least the given least;
 // - the room is ROOM (surround.js) all over above the lamp; where there are 20 art pixels
 //   above the tank the lamp's fixture hangs there, its glow one colour along its length, not
@@ -31,9 +32,10 @@
 //   `layer-<name>`); a click on the sand opens the cell's sheet, and a strain from it the
 //   inspector with a line of descent and the network drawn with one node per input
 //   (screenshot `inspector-<name>`);
-// - with the server's key given: the controls show only the key's field at first; with the key
-//   entered, feeding 1 g is answered "accepted at step N" (screenshot `controls-<name>`); the
-//   key is in no storage, not in the page's address and in no request's address;
+// - a visitor sees no keeper's entry (Care, Lamp, Shop, Fast forward, Aquarium); with the
+//   server's key given through the lock they show, Care feeds 1 g and is answered "accepted"
+//   (screenshot `care-<name>`); the key is in no storage, not in the page's address and in no
+//   request's address;
 // - no request went to another host; the console has no errors (and not the page's warning
 //   that the lamp's channels could not be read).
 // Prints `mean_brightness=X` and saves a screenshot of the window in <outdir>, taken before
@@ -286,9 +288,8 @@ try {
 
   // a layer over the tank; a click on the sand bed, a few art pixels above the tank's floor
   await page.mouse.move(middle.x + 3, middle.y + 3);
-  // placing is for a desktop's window: a window as narrow as a phone's offers no shop
-  const shopOffered = await page.isVisible('#menu button[data-panel="shop"]');
-  check(shopOffered === (VIEWPORT.width > 600), `at ${VIEWPORT.width} CSS pixels across the shop is ${shopOffered ? "" : "not "}offered`);
+  // the shop is the key holder's
+  check(!(await page.isVisible('#menu button[data-panel="shop"]')), `at ${VIEWPORT.width} CSS pixels across a visitor is offered the shop`);
   await page.click('#menu button[data-panel="layers"]');
   // (the rock layer lies back in the tank: its bed is drawn a little above the picture's floor)
   const sand = { x: Math.round(VIEWPORT.width / 3), y: (m.tankTop + (sceneH - 30) * m.scale) / DPR };
@@ -319,34 +320,32 @@ try {
   check(await page.evaluate(() => document.getElementById("inspector").hidden && document.getElementById("layers").hidden),
     "Escape did not close the inspector and the layers");
 
+  const keeperShown = () => page.$$eval("#menu button.keeper", (bs) => bs.filter((b) => !b.hidden).map((b) => b.dataset.panel));
+  check((await keeperShown()).length === 0, `a visitor sees no keeper's entry (${await keeperShown()})`);
   if (key) {
     await page.mouse.move(middle.x - 3, middle.y - 3);
-    await page.click('#menu button[data-panel="controls"]');
-    check(await page.isVisible('#controls [data-c="key"]') && !(await page.isVisible('#controls [data-c="with-key"]')),
-      "without a key the controls do not show the key's field alone");
-    await page.fill('#controls [data-c="key"]', key);
+    await page.click('#menu [data-k="lock"]');
+    await page.fill('#keyform [data-k="input"]', key);
     await page.keyboard.press("Enter");
-    const opened = await page.waitForSelector('#controls form[data-form="Feed"]', { state: "visible", timeout: 8000 }).catch(() => null);
-    if (!opened) {
-      const state = await page.evaluate(() => {
-        const q = (sel) => document.querySelector(sel);
-        const seen = (e) => (e ? `${e.hidden ? "hidden" : "shown"} ${getComputedStyle(e).display} ${Math.round(e.getBoundingClientRect().height)}` : "none");
-        return `panel ${seen(q("#controls"))}; with-key ${seen(q('#controls [data-c="with-key"]'))}; form ${seen(q('#controls form[data-form="Feed"]'))}; ` +
-          `result "${q('#controls [data-c="result"]').textContent}"; progress "${q('#controls [data-c="progress"]').textContent}"`;
-      });
-      throw new Error(`the controls did not open with the key: ${state}`);
-    }
-    await page.fill('#controls form[data-form="Feed"] input[name="grams"]', "1");
-    await page.click('#controls form[data-form="Feed"] button');
+    const unlocked = await page.waitForSelector('#menu [data-k="lock"][aria-pressed="true"]', { timeout: 8000 }).catch(() => null);
+    if (!unlocked) throw new Error(`the key was not accepted: "${await page.textContent('#keyform [data-k="result"]')}"`);
+    check((await keeperShown()).length === 5, `with the key the keeper's entries show (${await keeperShown()})`);
+    // placing is for a desktop's window: a window as narrow as a phone's offers no shop
+    const shopOffered = await page.isVisible('#menu button[data-panel="shop"]');
+    check(shopOffered === (VIEWPORT.width > 600), `at ${VIEWPORT.width} CSS pixels across the shop is ${shopOffered ? "" : "not "}offered`);
+    await page.click('#menu button[data-panel="care"]');
+    await page.waitForSelector('#care [data-care="feed-mg"]', { state: "visible", timeout: 8000 });
+    await page.fill('#care [data-care="feed-mg"]', "1000");
+    await page.press('#care [data-care="feed-mg"]', "Enter");
     const fed = await page.waitForFunction(
-      () => /^accepted at step \d+/.test(document.querySelector('#controls [data-c="result"]').textContent), null,
+      () => /^accepted/.test(document.querySelector('#care [data-care="result"]').textContent), null,
       { timeout: 8000 }).catch(() => null);
-    check(fed !== null, `feeding was answered: ${await page.textContent('#controls [data-c="result"]')}`);
-    // the temperature's field was filled from the equipment
+    check(fed !== null, `feeding was answered: ${await page.textContent('#care [data-care="result"]')}`);
+    // the temperature's target was filled from the equipment
     await page.waitForFunction(
-      () => Number(document.querySelector('#controls input[name="celsius"]').value) > 0, null, { timeout: 8000 })
+      () => Number(document.querySelector('#care [data-care="t-temp"]').value) > 0, null, { timeout: 8000 })
       .catch(() => check(false, "the settings were not read from the equipment"));
-    await page.screenshot({ path: join(outdir, `controls-${name}`) });
+    await page.screenshot({ path: join(outdir, `care-${name}`) });
     const kept = await page.evaluate((k) => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, location.href,
       document.cookie]).includes(k), key);
     check(!kept, "the key is in the page's storage or address");

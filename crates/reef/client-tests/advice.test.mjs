@@ -43,9 +43,26 @@ test("nothing_is_asked_without_the_key", async () => {
   assert.equal(h.timers.size, 0);
 });
 
+test("nothing_is_asked_without_a_live_tank", async () => {
+  const h = source();
+  h.setKey("k");
+  h.s.keyChanged();
+  await h.s.refresh();
+  assert.deepEqual(h.calls, [], "no frame yet: no tank known");
+  h.s.frame({ mode: "Live" });
+  await settle();
+  assert.deepEqual(h.calls, ["api/advice"]);
+  // the tank is gone (the stream says there is none)
+  h.s.frame(null);
+  assert.equal(h.timers.size, 0);
+  await h.s.refresh();
+  assert.equal(h.calls.length, 1);
+});
+
 test("the_key_starts_the_reading_every_five_minutes", async () => {
   const h = source();
   assert.equal(POLL_MS, 300000);
+  h.s.frame({ mode: "Live" });
   h.setKey("k");
   h.s.keyChanged();
   await settle();
@@ -62,6 +79,7 @@ test("the_key_starts_the_reading_every_five_minutes", async () => {
 
 test("a_fast_forward_pauses_the_reading_and_its_end_reads_once", async () => {
   const h = source();
+  h.s.frame({ mode: "Live" });
   h.setKey("k");
   h.s.keyChanged();
   await settle();
