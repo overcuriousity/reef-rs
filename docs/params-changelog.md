@@ -1564,3 +1564,18 @@ Display choices, in `crates/reef/client/js/night.js`; nothing in the simulation 
   the stock network gains 0.06 mmol a day on 4.4 and its tissue and symbionts grow; with the naive
   network and its polyps half out it loses 0.24 a day, fully out 0.08 a day, less each day as its
   symbionts grow (0.028 to 0.034 per host carbon in three days). Not looked at over more days.
+
+## 2026-12-07: the Pocillopora shop frag, checked against measurements (no value changed)
+
+- The owner asked whether the Pocillopora shop frag (one stem that forks once in 5 cm) should
+  become a clump of more branches, if a source says so. Read 2026-12-07: Paz-García,
+  Aldana-Moreno, Cabral-Tena, García-De-León, Hellberg and Balart 2015, Oecologia, DOI
+  10.1007/s00442-014-3199-9, Fig. 2 (means of 14 and 16 colonies of the P. damicornis
+  morphospecies at a high-flow and a low-flow site in the Gulf of California, read off the bars):
+  branch diameter about 11.7 to 12.6 mm, distance among branches about 8.9 to 10.7 mm, the
+  distal portion of a branch about 5.3 to 7.0 mm.
+- The simulation's branch is a disc of `branch_radius_cells` = 2 fine cells, about 12 to 15 mm
+  across, and a frag's two arms stand about 19 mm apart from centre to centre at its top (5.6
+  cells each at 35 degrees to either side), a gap of about 7 mm. A piece 5 cm high and wide has
+  room for two to three such branches. The frag agrees with the measurements; it was left as it is.
+  That it draws as a vase is the picture's matter, not the shape's.
