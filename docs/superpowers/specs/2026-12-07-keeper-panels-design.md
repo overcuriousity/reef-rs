@@ -167,9 +167,13 @@ out rather than guessed).
 `GET api/advice`: public and read-only like the other questions (behind the reading gate), since
 everything in it can already be read from the readings and the species pages; the page asks for it
 only with the key. Returns `{ feeding, water: { due, suggested_fraction, readings: [...] } }`.
-During a fast forward it answers with the current state as well. The page reads it when Care or
-Fast forward opens and again after each accepted command and once a tank hour while open. Exact
-field names are the builder's call.
+Exact field names are the builder's call.
+
+When the page reads it (designer's call, after the builder check): while the key is held, at
+page level, not by a panel, so that Care's warning mark stays current with the panels closed:
+once when the key is accepted, after each accepted command, when Care or Fast forward opens, and
+otherwise every 5 minutes of **real** time. Not at all while a fast forward or run-in runs (the
+panel shows the frames' readings then); once more when it ends.
 
 ### 7. Fast forward
 
@@ -186,12 +190,16 @@ field names are the builder's call.
   `before_step` does now). `feeder`: the keeper's feeder as set. `none`: nothing fed.
 - `changer`: the keeper's automatic change as set. `due`: at the start of every tank day the
   advice of section 5 is evaluated on the world and, when due, the suggested fraction is changed
-  then (through the same code a water change command uses). Custom: that changer. `none`: none.
+  then by calling the same water-change routine the automatic changer uses, **not** as a
+  `Command` (designer's call: it is automatic maintenance like the changer's, so it writes no
+  keeper command event to the log or the public Events list). The trend is not needed for the
+  due flag, so this evaluation reads no log files. Custom: that changer. `none`: none.
 - As now, the keeper's feeder and changer are put back when it ends.
 - The panel: days (quick buttons 1, 3, 7, 14, 30 and a field), the two choices as radio rows with
   their current figures, a summary (food over the run estimated from today's suggestion, changes
   estimated from the choice; "≈"), Start, and while running a progress bar with the day and the
-  current nitrate. The old `confirm()` text is replaced by one that matches the choices.
+  current nitrate from the frames. The mockup's count of changes made during the run is dropped
+  (no frame change; designer's call). The old `confirm()` text is replaced by one that matches the choices.
 
 ### 8. Master spec
 
