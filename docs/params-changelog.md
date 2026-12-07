@@ -2215,3 +2215,25 @@ Anoxic insides hold about 33 µmol/L of ammonium. The surface nitrifiers see abo
 | strata | reef/src/experiment/strata.rs:72-220 | places | 5 |
 | CLI count | reef/src/main.rs:402 | prints cells and slots | 5 |
 | tests that assume slot = cell | transport.rs, dynamics.rs, light.rs, strain.rs, frame.rs:323, 444 | updated where they size by `n_porous` | 1–5 |
+## 2026-12-07: stage 3: copepod parameters frozen
+
+The copepod *Tisbe* sp. (`crates/reef-core/animals/tisbe/species.toml`) and the animals'
+shared section `[animal]` of `crates/reef-core/params/default.toml` are frozen today, before
+any simulation with animals has been run. Every later change is listed here.
+
+- Sources opened on 2026-12-07: Bergmans 1981 (*T. furcata*, 18 °C), Johnson & Olson 1948
+  (their *T. furcata*, probably *T. johnsoni*, 17–21 °C), Zhang & Uhlig 1993
+  (*T. holothuriae*: dry mass, carbon and nitrogen), Rieper & Flotow 1981 (*T. holothuriae*
+  feeding), Herman & Heip 1983 (harpacticoid respiration, abstract), Ribeiro & Souza-Santos
+  2011 (*T. biminiensis* culture, abstract), Ribeiro 2014 (thesis), WoRMS (the genus name).
+  Nothing on *T. battagliai* could be opened.
+- No Tisbe value at 25 °C was found. Development, brood and life times measured at 17 to
+  21 °C are scaled to 25 °C with the assumed q10 of 2 (an assumption, stated at each value).
+- Assumptions without a source (none was found on 2026-12-07): q10, assimilation, clearance
+  of the open water, swimming and crawling speeds, ammonia, nitrite, oxygen and temperature
+  tolerances, starvation time, the reserve's size, the young's size at moulting, harm and
+  healing rates. The diet's weights, the scent, the group size of 50, the feeding share and
+  every value of `[animal]` are the author's calls.
+- Animals have the model's one biomass composition (Redfield, `inventory::biomass_elements`),
+  their reserve included; *T. holothuriae*'s measured C:N of 4.1 to 4.3 (Zhang & Uhlig 1993)
+  is not represented.
