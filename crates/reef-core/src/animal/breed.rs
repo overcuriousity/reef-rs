@@ -90,10 +90,10 @@ pub fn breed(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::animal::Stage;
     use crate::animal::brain::SwarmNet;
     use crate::animal::species::built_in_animals;
     use crate::animal::tests::animal;
-    use crate::animal::Stage;
 
     const COR_S: f64 = 60.0;
     const DAY: f64 = 86_400.0;
@@ -109,7 +109,13 @@ mod tests {
     }
 
     /// Steps `a` until it releases young or `days` pass: (steps taken, young).
-    fn until_young(def: &AnimalDef, a: &mut Animal, out: &[f32; S_OUT], days: f64, next_id: &mut u64) -> (usize, Vec<Animal>) {
+    fn until_young(
+        def: &AnimalDef,
+        a: &mut Animal,
+        out: &[f32; S_OUT],
+        days: f64,
+        next_id: &mut u64,
+    ) -> (usize, Vec<Animal>) {
         let mut rng = Rng::new(1, 2, 3);
         for step in 0..(days * DAY / COR_S) as usize {
             a.age_s += COR_S;
@@ -172,7 +178,8 @@ mod tests {
     #[test]
     fn young_do_not_breed() {
         let def = &built_in_animals()[0];
-        let mut y = Animal { stage: Stage::Young as u8, age_s: 0.0, reserve: 0.5 * def.body.c_adult, ..animal(0, 1.0, 1.0) };
+        let mut y =
+            Animal { stage: Stage::Young as u8, age_s: 0.0, reserve: 0.5 * def.body.c_adult, ..animal(0, 1.0, 1.0) };
         let (_, young) = until_young(def, &mut y, &wants(1.0), 2.0, &mut 1);
         assert!(young.is_empty());
         assert_eq!(y.brood_s, 0.0);
@@ -193,7 +200,8 @@ mod tests {
             assert_ne!(y.signature, a.signature);
         }
         let w = |n: &SwarmNet| n.b2.to_vec();
-        let change: f32 = w(&young[0].brain).iter().zip(w(&a.brain)).map(|(p, q)| (p - q).abs()).sum::<f32>() / w(&a.brain).len() as f32;
+        let change: f32 = w(&young[0].brain).iter().zip(w(&a.brain)).map(|(p, q)| (p - q).abs()).sum::<f32>()
+            / w(&a.brain).len() as f32;
         assert!(change < 0.2, "a small change: {change}");
     }
 

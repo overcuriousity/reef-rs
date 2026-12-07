@@ -84,7 +84,8 @@ pub fn move_animal(w: &World, g: &mut Animal, out: &[f32; S_OUT], dt_s: f64) -> 
     if len > 1.0 {
         dir = [dir[0] / len, dir[1] / len];
     }
-    let speed = out[SOUT_SPEED].clamp(0.0, 1.0) as f64 * if crawling { def.body.speed_crawl } else { def.body.speed_swim };
+    let speed =
+        out[SOUT_SPEED].clamp(0.0, 1.0) as f64 * if crawling { def.body.speed_crawl } else { def.body.speed_swim };
     let mut v = [dir[0] * speed, dir[1] * speed];
     if speed > 0.0 && len > 0.0 {
         g.heading = dir[1].atan2(dir[0]) as f32;
@@ -165,14 +166,26 @@ mod tests {
         let mut g = animal(0, fx as f32 + 0.5, fy as f32 - 4.0);
         for _ in 0..50 {
             move_animal(&w, &mut g, &outputs(0.5, 1.0, 1.0, 0.0, 0.5), DT_S);
-            assert!(matches!(spot(&w, &g), Spot::Water | Spot::Surface { .. }), "{:?} at {} {}", spot(&w, &g), g.x, g.y);
+            assert!(
+                matches!(spot(&w, &g), Spot::Water | Spot::Surface { .. }),
+                "{:?} at {} {}",
+                spot(&w, &g),
+                g.x,
+                g.y
+            );
         }
         // and into a coral, from above it
         let k = w.corals.colonies[0].cells.iter().min_by_key(|k| k.y).unwrap();
         let mut g = animal(1, k.x as f32 + 0.5, k.y as f32 - 6.0);
         for _ in 0..50 {
             move_animal(&w, &mut g, &outputs(0.5, 1.0, 1.0, 0.0, 0.5), DT_S);
-            assert!(matches!(spot(&w, &g), Spot::Water | Spot::Surface { .. }), "{:?} at {} {}", spot(&w, &g), g.x, g.y);
+            assert!(
+                matches!(spot(&w, &g), Spot::Water | Spot::Surface { .. }),
+                "{:?} at {} {}",
+                spot(&w, &g),
+                g.x,
+                g.y
+            );
         }
         // and against every glass
         for (dx, dy) in [(0.0, 0.5), (1.0, 0.5), (0.5, 0.0), (0.5, 1.0)] {
@@ -180,7 +193,13 @@ mod tests {
             let mut g = animal(2, ox as f32, oy as f32);
             for _ in 0..400 {
                 move_animal(&w, &mut g, &outputs(dx, dy, 1.0, 0.0, 0.5), DT_S);
-                assert!(matches!(spot(&w, &g), Spot::Water | Spot::Surface { .. }), "{:?} at {} {}", spot(&w, &g), g.x, g.y);
+                assert!(
+                    matches!(spot(&w, &g), Spot::Water | Spot::Surface { .. }),
+                    "{:?} at {} {}",
+                    spot(&w, &g),
+                    g.x,
+                    g.y
+                );
             }
         }
     }
@@ -243,7 +262,11 @@ mod tests {
         let mut g = Animal { layer: Layer3::Back, ..animal(0, x, y) };
         assert_eq!(move_animal(&w, &mut g, &outputs(0.5, 0.5, 0.0, 0.0, 0.5), DT_S), Moved::Exported);
         let mut r = animal(1, x, y);
-        assert_ne!(move_animal(&w, &mut r, &outputs(0.5, 0.5, 0.0, 0.0, 0.5), DT_S), Moved::Exported, "only from the back layer");
+        assert_ne!(
+            move_animal(&w, &mut r, &outputs(0.5, 0.5, 0.0, 0.0, 0.5), DT_S),
+            Moved::Exported,
+            "only from the back layer"
+        );
     }
 
     #[test]

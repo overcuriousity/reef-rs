@@ -340,6 +340,7 @@ mod tests {
             area_m2: 1e-4,
             crown_m2: 0.0,
             in_reach: false,
+            prey_c: 0.0,
         }
     }
 

@@ -7,11 +7,11 @@
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::animal::Animals;
 use crate::config::STEPS_PER_DAY;
 use crate::config::{
     BACK_SHARE, CELL_M, ConfigError, DT_S, FINE, FRONT_SHARE, HEIGHT_CELLS, HEIGHT_FINE, Layer, ROCK_SHARE, WorldConfig,
 };
-use crate::animal::Animals;
 use crate::coral::body::{COR_EVERY, ColonyOut, Demand, PatchEnv, Share, budget, demand};
 use crate::coral::brain::{COUT_ATTACK, Contact, patch_inputs};
 use crate::coral::skeleton::{GROW_EVERY, grow};
@@ -611,6 +611,7 @@ impl World {
         let biomass: f64 = self.reg.strains.iter().map(|s| s.total_c()).sum();
         e.add(biomass_elements().scaled(biomass));
         e.add(self.corals.elements());
+        e.add(self.animals.elements());
         e.add(self.ledger.exported);
         e.add(self.ledger.imported.scaled(-1.0));
         e.o += self.ledger.water_o;
@@ -629,6 +630,7 @@ impl World {
         let biomass: f64 = self.reg.strains.iter().map(|s| s.total_c()).sum();
         gross.add(biomass_elements().scaled(biomass));
         gross.add(self.corals.elements());
+        gross.add(self.animals.elements());
         gross.add(self.ledger.exported);
         gross.add(self.ledger.imported);
         gross.o += self.ledger.water_o.abs();
@@ -706,6 +708,7 @@ impl World {
         }
         // the corals' amounts, states and network weights
         self.corals.check([&self.grid, &self.front])?;
+        self.animals.check()?;
         Ok(())
     }
 
@@ -1387,6 +1390,7 @@ impl World {
                     area_m2: if touches_water(&fine, x, y) { area + crown_m2 } else { 0.0 },
                     crown_m2: if touches_water(&fine, x, y) { crown_m2 } else { 0.0 },
                     in_reach: false,
+                    prey_c: 0.0,
                 }
             })
             .collect()
@@ -1646,11 +1650,25 @@ impl World {
             total.drift_c += d.drift_c;
         }
         let share = Share::of(&total, &self.pool, drifting, p.coral.uptake_share);
+        // The animals the patches catch: taken out of the tank here, digested in the budgets.
+        let prey = self.catch_animals(&alive, envs, dt_s);
+        let (corals, p) = (&self.corals, &self.params);
+        let of = |k: usize| {
+            (alive[k], &corals.colonies[alive[k]], &corals.species[corals.colonies[alive[k]].species as usize])
+        };
         let outs: Vec<ColonyOut> = (0..alive.len())
             .into_par_iter()
             .map(|k| {
                 let (i, c, sp) = of(k);
-                budget(c, sp, &envs[i], &exprs[i], &share, dt_s, p)
+                if prey[k].is_empty() {
+                    budget(c, sp, &envs[i], &exprs[i], &share, dt_s, p)
+                } else {
+                    let mut env = envs[i].clone();
+                    for (cell, c_mol) in &prey[k] {
+                        env[*cell].prey_c += c_mol;
+                    }
+                    budget(c, sp, &env, &exprs[i], &share, dt_s, p)
+                }
             })
             .collect();
 
@@ -1669,7 +1687,7 @@ impl World {
             let today = &mut self.corals.today;
             today.fixed_c += out.fixed_c;
             today.burnt_c += out.burnt_c;
-            today.eaten_c += out.eaten_c + out.eaten_pom_c + out.absorbed_c;
+            today.eaten_c += out.eaten_c + out.eaten_pom_c + out.absorbed_c + out.prey_c;
             let stony = self.corals.species[self.corals.colonies[i].species as usize].plan == BodyPlan::StonyBranching;
             let c = &mut self.corals.colonies[i];
             c.reserve_c = (c.reserve_c + out.d_reserve).max(0.0);
@@ -1752,6 +1770,92 @@ impl World {
             self.shape_changed(*layer, cells);
         }
         !freed.is_empty()
+    }
+
+    /// Which animals the living colonies `alive` (indices into `corals.colonies`) catch in a
+    /// coral step of `dt_s`, given what their cells meet (`envs`, per colony). An animal in a
+    /// fine cell of a layer with cells that touches (or is) a patch's cell of a catching
+    /// species meets the summed hazard of those patches (`coral::body::catch_hazard`); it is
+    /// caught with the chance `1 − exp(−hazard × dt_s)`, one draw keyed by the seed, the step
+    /// and its id, and then by one of the patches in proportion to their hazards. Caught animals
+    /// leave the list (an animal is caught at most once). Returns, per entry of `alive`, the
+    /// cells that caught and the carbon (structure and reserve) of what each caught, mol C.
+    pub(crate) fn catch_animals(
+        &mut self,
+        alive: &[usize],
+        envs: &[Vec<PatchEnv>],
+        dt_s: f64,
+    ) -> Vec<Vec<(usize, f64)>> {
+        const SALT_CATCH: u64 = 0xA41C_0001;
+        let mut prey: Vec<Vec<(usize, f64)>> = vec![Vec::new(); alive.len()];
+        if self.animals.list.is_empty() {
+            return prey;
+        }
+        // the patches that catch, by layer and fine cell: (entry of `alive`, cell, hazard per s)
+        let mut patches: std::collections::BTreeMap<(usize, usize, usize), (usize, usize, f64)> = Default::default();
+        for (k, &i) in alive.iter().enumerate() {
+            let c = &self.corals.colonies[i];
+            let body = &self.corals.species[c.species as usize].body;
+            if body.catch_copepods <= 0.0 {
+                continue;
+            }
+            let cell_m3 = self.cfg.cell_m3_of(c.layer) / (FINE * FINE) as f64;
+            for (kc, cell) in c.cells.iter().enumerate() {
+                let h = crate::coral::body::catch_hazard(body, cell.ext, envs[i][kc].area_m2, cell_m3);
+                if h > 0.0 {
+                    patches.insert((c.layer as usize, cell.x as usize, cell.y as usize), (k, kc, h));
+                }
+            }
+        }
+        if patches.is_empty() {
+            return prey;
+        }
+        let (seed, step) = (self.cfg.seed, self.step);
+        let list = std::mem::take(&mut self.animals.list);
+        let mut kept = Vec::with_capacity(list.len());
+        for a in list {
+            let layer = match a.layer {
+                crate::animal::Layer3::Front => Layer::Front,
+                crate::animal::Layer3::Rock => Layer::Rock,
+                crate::animal::Layer3::Back => {
+                    kept.push(a);
+                    continue;
+                }
+            };
+            let (fx, fy) = crate::animal::senses::fine_cell(self, a.x, a.y);
+            let mut near: Vec<(usize, usize, f64)> = Vec::new();
+            for y in fy.saturating_sub(1)..=fy + 1 {
+                for x in fx.saturating_sub(1)..=fx + 1 {
+                    if let Some(p) = patches.get(&(layer as usize, x, y)) {
+                        near.push(*p);
+                    }
+                }
+            }
+            let hazard: f64 = near.iter().map(|p| p.2).sum();
+            if hazard <= 0.0 {
+                kept.push(a);
+                continue;
+            }
+            let chance = 1.0 - (-hazard * dt_s).exp();
+            let u = crate::rng::Rng::new(seed ^ SALT_CATCH, step, a.id).unit();
+            if u >= chance {
+                kept.push(a);
+                continue;
+            }
+            // which patch: in proportion to the hazards, by where the draw fell
+            let mut at = u / chance * hazard;
+            let mut pick = near[near.len() - 1];
+            for p in &near {
+                if at < p.2 {
+                    pick = *p;
+                    break;
+                }
+                at -= p.2;
+            }
+            prey[pick.0].push((pick.1, a.carbon()));
+        }
+        self.animals.list = kept;
+        prey
     }
 
     /// At the last step of a tank day (`FLOW_AT`): the day's totals become yesterday's and
@@ -3178,6 +3282,110 @@ mod tests {
             w.cache = Some(cache);
         }
         changed
+    }
+
+    /// Animals on every free fine cell of the rock layer that touches a patch of colony
+    /// `colony` and no patch of any other colony, ids from 0.
+    fn animals_around(w: &World, colony: usize) -> Vec<crate::animal::Animal> {
+        use crate::animal::senses::{Spot, where_is};
+        let cell_of = |x: usize, y: usize| -> Option<usize> {
+            w.corals.colonies.iter().position(|c| {
+                c.alive && c.layer == Layer::Rock && c.cells.iter().any(|k| (k.x as usize, k.y as usize) == (x, y))
+            })
+        };
+        let (fw, fh) = (w.grid.w * FINE, w.grid.h * FINE);
+        let mut out = Vec::new();
+        for fy in 1..fh - 1 {
+            for fx in 1..fw - 1 {
+                if !matches!(where_is(w, crate::animal::Layer3::Rock, fx, fy), Spot::Water | Spot::Surface { .. }) {
+                    continue;
+                }
+                let touched: std::collections::BTreeSet<usize> =
+                    (fy - 1..=fy + 1).flat_map(|y| (fx - 1..=fx + 1).filter_map(move |x| cell_of(x, y))).collect();
+                if touched.len() == 1 && touched.contains(&colony) {
+                    let id = out.len() as u64;
+                    out.push(crate::animal::tests::animal(id, fx as f32 + 0.5, fy as f32 + 0.5));
+                }
+            }
+        }
+        out
+    }
+
+    /// `coral_world` with animals around colony `colony`, its patches' polyps out to `ext`.
+    fn prey_world(colony: usize, ext: f32) -> World {
+        let mut w = crate::testutil::coral_world(3);
+        for cell in &mut w.corals.colonies[colony].cells {
+            cell.ext = ext;
+        }
+        let list = animals_around(&w, colony);
+        assert!(list.len() >= 10, "{} animals around colony {colony}", list.len());
+        w.animals = crate::animal::tests::animals(list);
+        w
+    }
+
+    #[test]
+    fn pocillopora_catches_copepods_that_touch_its_extended_polyps() {
+        let mut out = prey_world(0, 1.0);
+        let mut floor = prey_world(0, 0.0);
+        let before = out.animals.list.len();
+        coral_step_now(&mut out);
+        coral_step_now(&mut floor);
+        let (lost_out, lost_floor) = (before - out.animals.list.len(), before - floor.animals.list.len());
+        assert!(lost_out > 0, "none caught");
+        assert!(lost_floor < lost_out, "out {lost_out}, at the floor {lost_floor}");
+        // the same draws: what retracted polyps catch, extended polyps catch too
+        let left: std::collections::BTreeSet<u64> = floor.animals.list.iter().map(|a| a.id).collect();
+        assert!(out.animals.list.iter().all(|a| left.contains(&a.id)));
+    }
+
+    #[test]
+    fn xenia_catches_none() {
+        let mut w = prey_world(1, 1.0);
+        let before = w.animals.list.clone();
+        coral_step_now(&mut w);
+        assert_eq!(w.animals.list, before);
+    }
+
+    #[test]
+    fn catching_conserves_matter_and_feeds_the_coral() {
+        let mut w = prey_world(0, 1.0);
+        let mut empty = prey_world(0, 1.0);
+        empty.animals.list.clear();
+        let start = w.inventory();
+        let animal_c: f64 = w.animals.list.iter().map(|a| a.carbon()).sum();
+        coral_step_now(&mut w);
+        coral_step_now(&mut empty);
+        let caught_c = animal_c - w.animals.list.iter().map(|a| a.carbon()).sum::<f64>();
+        assert!(caught_c > 0.0);
+        assert!(w.drift_since(start) < 1e-12, "drift {}", w.drift_since(start));
+        // what was caught went to the coral as food and to the water as particles
+        let pom = Field::PomC as usize;
+        let gained =
+            (w.corals.colonies[0].reserve_c - empty.corals.colonies[0].reserve_c) + (w.pool[pom] - empty.pool[pom]);
+        assert!(gained > 0.5 * caught_c, "gained {gained} of {caught_c}");
+        assert!(w.corals.today.eaten_c > empty.corals.today.eaten_c);
+        w.check_finite().unwrap();
+    }
+
+    #[test]
+    fn an_animal_is_caught_at_most_once() {
+        // two catching colonies around the same animals: each animal leaves the list once, and
+        // the matter caught is exactly the matter that left
+        let mut w = prey_world(0, 1.0);
+        w.corals.species[1].body.catch_copepods = 1e3;
+        let mut list = animals_around(&w, 0);
+        list.extend(animals_around(&w, 1));
+        for (i, a) in list.iter_mut().enumerate() {
+            a.id = i as u64;
+        }
+        let n = list.len();
+        w.animals = crate::animal::tests::animals(list);
+        let start = w.inventory();
+        coral_step_now(&mut w);
+        let ids: Vec<u64> = w.animals.list.iter().map(|a| a.id).collect();
+        assert!(ids.windows(2).all(|p| p[0] < p[1]), "order kept, no animal twice");
+        assert!(ids.len() < n);
+        assert!(w.drift_since(start) < 1e-12);
     }
 
     /// `coral_world` with a Pocillopora (colony 0, id 1) whose reach takes in the xenia
