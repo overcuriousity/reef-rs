@@ -706,6 +706,13 @@ impl World {
         Ok(())
     }
 
+    /// Replaces `fraction` of the open water with fresh saltwater, as a water change command
+    /// does, but as maintenance: no command is recorded.
+    pub fn automatic_water_change(&mut self, fraction: f64) {
+        let fresh = initial_pool(&self.volumes(), &self.params);
+        water_change(fraction, &mut self.pool, &fresh, &mut self.reg, &mut self.ledger);
+    }
+
     /// Carries out a key holder's command, or rejects it and changes nothing.
     pub fn apply(&mut self, cmd: Command) -> Result<(), CommandError> {
         validate(&cmd, &self.cfg, self.equip.lamp.channels.len())?;
@@ -722,10 +729,7 @@ impl World {
             Command::SetWaterChanger { every_days, fraction } => {
                 self.equip.changer = WaterChanger { every_days, fraction }
             }
-            Command::WaterChange { fraction } => {
-                let fresh = initial_pool(&self.volumes(), &self.params);
-                water_change(fraction, &mut self.pool, &fresh, &mut self.reg, &mut self.ledger);
-            }
+            Command::WaterChange { fraction } => self.automatic_water_change(fraction),
             Command::SetUtcOffset { minutes } => self.clock.utc_offset_min = minutes,
             Command::SetMoonlight { lunar, levels, start_s, end_s } => {
                 self.equip.moon = Moonlight { lunar, levels, start_s, end_s }

@@ -24,6 +24,7 @@
 //! `MAX_READING`, so that questions leave room in the simulation's request queue for the key
 //! holder's commands.
 
+use crate::serve::maintenance::{FastForwardPlan, FeedChoice, WaterChoice};
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
@@ -566,22 +567,34 @@ async fn command(State(app): State<AppState>, body: Bytes) -> Response {
 #[derive(Deserialize)]
 struct FastForwardBody {
     days: u64,
+    #[serde(default)]
+    feeding: FeedChoice,
+    #[serde(default)]
+    water: Option<WaterChoice>,
 }
 
-/// `POST /api/fast-forward`: `{"days": n}`; 202 `{"days": n}` as soon as it starts. The
+impl FastForwardBody {
+    fn plan(&self) -> FastForwardPlan {
+        FastForwardPlan { feeding: self.feeding.clone(), water: self.water.clone() }
+    }
+}
+
+/// `POST /api/fast-forward`: `{"days": n, "feeding"?: "livestock"|"feeder"|"none", "water"?:
+/// "changer"|"due"|"none"|{"every_days": d, "fraction": f}}` (`maintenance::FastForwardPlan`); 202 `{"days": n}` as soon as it starts. The
 /// simulation answers when it starts, not when it ends; frames show the progress.
 async fn fast_forward(State(app): State<AppState>, body: Bytes) -> Response {
-    let FastForwardBody { days } = match parse(&body) {
+    let parsed: FastForwardBody = match parse(&body) {
         Ok(b) => b,
         Err(r) => return r,
     };
+    let (days, plan) = (parsed.days, parsed.plan());
     let Some(days) = u32::try_from(days).ok().filter(|d| (1..=MAX_FAST_FORWARD_DAYS).contains(d)) else {
         let why = format!("days must be between 1 and {MAX_FAST_FORWARD_DAYS}");
         return error(StatusCode::UNPROCESSABLE_ENTITY, &why);
     };
     ask(
         &app,
-        Request::FastForward { days },
+        Request::FastForward { days, plan },
         StatusCode::ACCEPTED,
         StatusCode::INTERNAL_SERVER_ERROR,
         StatusCode::UNPROCESSABLE_ENTITY,
@@ -1395,5 +1408,26 @@ mod tests {
         let r = file("/sprites/pocillopora_pink_polyp_upright_base.png".parse().unwrap()).await;
         assert_eq!(r.status(), StatusCode::OK);
         assert_eq!(r.headers()[header::CONTENT_TYPE], "image/png");
+    }
+
+    #[test]
+    fn fast_forward_body_parses_choices() {
+        use crate::serve::maintenance::{FeedChoice, WaterChoice, WaterName};
+        let body = |text: &str| parse::<FastForwardBody>(&Bytes::from(text.to_string()));
+        let plain = body(r#"{"days": 3}"#).unwrap();
+        assert_eq!((plain.days, plain.plan()), (3, FastForwardPlan::default()));
+        for (text, feeding) in [("livestock", FeedChoice::Livestock), ("feeder", FeedChoice::Feeder), ("none", FeedChoice::None)] {
+            assert_eq!(body(&format!(r#"{{"days": 1, "feeding": "{text}"}}"#)).unwrap().plan().feeding, feeding);
+        }
+        for (text, water) in [
+            (r#""changer""#, WaterChoice::Named(WaterName::Changer)),
+            (r#""due""#, WaterChoice::Named(WaterName::Due)),
+            (r#""none""#, WaterChoice::Named(WaterName::None)),
+            (r#"{"every_days": 7, "fraction": 0.15}"#, WaterChoice::Custom { every_days: 7.0, fraction: 0.15 }),
+        ] {
+            assert_eq!(body(&format!(r#"{{"days": 1, "water": {text}}}"#)).unwrap().plan().water, Some(water));
+        }
+        assert!(body(r#"{"days": 1, "feeding": "lots"}"#).is_err());
+        assert!(body(r#"{"days": 1, "water": "sometimes"}"#).is_err());
     }
 }

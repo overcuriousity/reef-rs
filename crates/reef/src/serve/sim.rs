@@ -21,7 +21,7 @@ use reef_core::fields::Field;
 use super::frame::{Frame, Mode};
 use super::inspect::{self, InspectError, Known, Question};
 use super::lifecycle::{RunInState, read_server_json, write_server_json};
-use super::maintenance::{self, Saved};
+use super::maintenance::{self, FastForwardPlan, Saved};
 use super::pictures::{TAG_KINDS, TAG_SHAPES};
 use super::runin::{DayMean, Rule, Verdict, day_ended};
 use super::store::Store;
@@ -101,6 +101,8 @@ pub enum Request {
     /// Whole tank days, 1 to 3650.
     FastForward {
         days: u32,
+        /// The keeper's choices of feeding and water change.
+        plan: FastForwardPlan,
     },
     Rollback {
         day: u64,
@@ -682,7 +684,7 @@ impl<C: WallClock> Sim<C> {
             if stop.is_some() {
                 break;
             }
-            maintenance::before_step(&mut self.world);
+            maintenance::before_step(&mut self.world, &FastForwardPlan::default());
             self.step_once();
             done += 1;
             let (tan, no2) = self.tan_no2();
@@ -1023,11 +1025,15 @@ impl<C: WallClock> Sim<C> {
                 }
                 Err(e) => Err(e),
             },
-            Request::FastForward { days } => {
+            Request::FastForward { days, plan } => {
+                let channels = self.world.equip.lamp.channels.len();
+                let custom = plan.custom_changer().map(|c| reef_core::equipment::validate(&c, &self.world.cfg, channels));
                 let keep = self.store.keep_copies();
                 let most = keep.saturating_sub(1).min(u32::MAX as usize) as u32;
                 if !(1..=MAX_FAST_FORWARD_DAYS).contains(&days) {
                     Err(ReplyError::BadRequest(format!("days must be between 1 and {MAX_FAST_FORWARD_DAYS}")))
+                } else if let Some(Err(why)) = custom {
+                    Err(ReplyError::BadRequest(format!("water: {why}")))
                 } else if days > most {
                     Err(ReplyError::BadRequest(format!(
                         "a fast forward may be at most {most} days: one copy is made a day, and the {keep} \
@@ -1036,7 +1042,7 @@ impl<C: WallClock> Sim<C> {
                 } else {
                     // Accepted at once; frames show the progress.
                     let _ = reply.send(Ok(json!({ "days": days })));
-                    return self.fast_forward(days);
+                    return self.fast_forward(days, &plan);
                 }
             }
             Request::Rollback { day } => self.rollback(day),
@@ -1165,17 +1171,17 @@ impl<C: WallClock> Sim<C> {
     /// Every file written meanwhile holds the key holder's settings and a clock moved back by
     /// the whole days run so far, as if a fast forward of that many days had just finished:
     /// a process killed in the middle restarts from the last such day.
-    fn fast_forward(&mut self, days: u32) -> Flow {
+    fn fast_forward(&mut self, days: u32, plan: &FastForwardPlan) -> Flow {
         // The live file first holds the tank as the key holder left it.
         self.save_now();
         // The tank after the last whole day run; a fast forward that is stopped goes back to it.
         let mut whole = self.world.clone();
-        let saved = maintenance::fast_forward_rules(&mut self.world);
+        let saved = maintenance::fast_forward_rules(&mut self.world, plan);
         let total = days as u64 * STEPS_PER_DAY;
         let from_step = self.world.step;
         self.note(&format!("fast forward of {days} days started"));
         // logged with the first step, and sent to viewers with the first frame after it
-        self.extra_events.push(Event::Command { step: from_step, text: format!("FastForward {{ days: {days} }}") });
+        self.extra_events.push(Event::Command { step: from_step, text: plan.log_text(days) });
         let mode = |done: u64| Mode::FastForward { done: done as u32, total: total as u32 };
         self.publish(mode(0), false);
         let mut done = 0;
@@ -1187,7 +1193,7 @@ impl<C: WallClock> Sim<C> {
             if stop.is_some() {
                 break;
             }
-            maintenance::before_step(&mut self.world);
+            maintenance::before_step(&mut self.world, plan);
             self.step_once();
             done += 1;
             if done % STEPS_PER_DAY == 0 {
@@ -1706,7 +1712,7 @@ mod tests {
         let (store, h) = start(&dir, small_world(), &clock, opts());
         let setting = Command::SetWaterChanger { every_days: 3.0, fraction: 0.05 };
         assert!(ask(&h, Request::Command(setting)).is_ok());
-        assert!(ask(&h, Request::FastForward { days: 5 }).is_ok());
+        assert!(ask(&h, Request::FastForward { days: 5, plan: FastForwardPlan::default() }).is_ok());
         wait_for(&h, 30, |f| matches!(f.mode, Mode::FastForward { done, .. } if done > 0));
         let reply = ask(&h, Request::Shutdown).unwrap();
         h.join();
@@ -1729,7 +1735,7 @@ mod tests {
         let (store, h) = start(&dir, small_world(), &clock, opts());
         let setting = Command::SetWaterChanger { every_days: 3.0, fraction: 0.05 };
         assert!(ask(&h, Request::Command(setting)).is_ok());
-        assert!(ask(&h, Request::FastForward { days: 3 }).is_ok());
+        assert!(ask(&h, Request::FastForward { days: 3, plan: FastForwardPlan::default() }).is_ok());
         wait_for(&h, 600, |f| {
             matches!(f.mode, Mode::FastForward { done, .. } if u64::from(done) > STEPS_PER_DAY)
                 || f.mode == Mode::Live && f.step > 0
@@ -1770,7 +1776,7 @@ mod tests {
         let dir = temp_dir("ff-clock");
         let clock = TestClock::new(0);
         let (store, h) = start(&dir, small_world(), &clock, opts());
-        assert!(ask(&h, Request::FastForward { days: 1 }).is_ok());
+        assert!(ask(&h, Request::FastForward { days: 1, plan: FastForwardPlan::default() }).is_ok());
         wait_for(&h, 30, |f| matches!(f.mode, Mode::FastForward { .. }));
         clock.advance(3600);
         // anchored when it ends: the hour that passed is caught up
@@ -1792,7 +1798,7 @@ mod tests {
         let clock = TestClock::new(0);
         // ten copies kept: nine days at most, so that the copy of the day it starts from stays
         let (_store, h) = start(&dir, small_world(), &clock, opts());
-        match ask(&h, Request::FastForward { days: 10 }) {
+        match ask(&h, Request::FastForward { days: 10, plan: FastForwardPlan::default() }) {
             Err(ReplyError::BadRequest(why)) => assert!(why.contains("at most 9 days"), "{why}"),
             other => panic!("{other:?}"),
         }
@@ -2019,7 +2025,7 @@ mod tests {
         let clock = TestClock::new(0);
         let (store, h) = start(&dir, small_world(), &clock, opts());
         // a fast forward keeps the thread at its steps, so that the queue can be filled
-        assert!(ask(&h, Request::FastForward { days: 5 }).is_ok());
+        assert!(ask(&h, Request::FastForward { days: 5, plan: FastForwardPlan::default() }).is_ok());
         wait_for(&h, 30, |f| matches!(f.mode, Mode::FastForward { done, .. } if done > 0));
         let mut waiting = Vec::new();
         let full = (0..1_000_000).any(|_| {
@@ -2048,7 +2054,7 @@ mod tests {
         let (store, h) = start(&dir, small_world(), &clock, opts());
         let setting = Command::SetWaterChanger { every_days: 3.0, fraction: 0.05 };
         assert!(ask(&h, Request::Command(setting)).is_ok());
-        assert!(ask(&h, Request::FastForward { days: 5 }).is_ok());
+        assert!(ask(&h, Request::FastForward { days: 5, plan: FastForwardPlan::default() }).is_ok());
         wait_for(&h, 30, |f| matches!(f.mode, Mode::FastForward { done, .. } if done > 0));
         h.stop();
         assert!(h.finished().wait(Duration::from_secs(60)), "the thread ends");
@@ -2177,11 +2183,11 @@ mod tests {
         let (store, h) = start(&dir, small_world(), &clock, opts());
         let setting = Command::SetWaterChanger { every_days: 3.0, fraction: 0.05 };
         assert!(ask(&h, Request::Command(setting)).is_ok());
-        assert!(matches!(ask(&h, Request::FastForward { days: 0 }), Err(ReplyError::BadRequest(_))));
-        assert!(matches!(ask(&h, Request::FastForward { days: 3651 }), Err(ReplyError::BadRequest(_))));
-        assert_eq!(ask(&h, Request::FastForward { days: 2 }), Ok(json!({ "days": 2 })));
+        assert!(matches!(ask(&h, Request::FastForward { days: 0, plan: FastForwardPlan::default() }), Err(ReplyError::BadRequest(_))));
+        assert!(matches!(ask(&h, Request::FastForward { days: 3651, plan: FastForwardPlan::default() }), Err(ReplyError::BadRequest(_))));
+        assert_eq!(ask(&h, Request::FastForward { days: 2, plan: FastForwardPlan::default() }), Ok(json!({ "days": 2 })));
         // while it runs: no other fast forward, no commands, no rollback; questions are answered
-        assert!(matches!(ask(&h, Request::FastForward { days: 1 }), Err(ReplyError::Conflict(_))));
+        assert!(matches!(ask(&h, Request::FastForward { days: 1, plan: FastForwardPlan::default() }), Err(ReplyError::Conflict(_))));
         assert!(matches!(ask(&h, Request::Command(Command::Feed { grams: 0.1 })), Err(ReplyError::Conflict(_))));
         assert!(matches!(ask(&h, Request::Rollback { day: 0 }), Err(ReplyError::Conflict(_))));
         let id = h.frames().borrow().strains[0].id;
@@ -2208,11 +2214,11 @@ mod tests {
         let (store, h) = start(&dir, small_world(), &clock, opts());
         let setting = Command::SetWaterChanger { every_days: 3.0, fraction: 0.05 };
         assert!(ask(&h, Request::Command(setting)).is_ok());
-        assert!(matches!(ask(&h, Request::FastForward { days: 0 }), Err(ReplyError::BadRequest(_))));
-        assert!(matches!(ask(&h, Request::FastForward { days: 3651 }), Err(ReplyError::BadRequest(_))));
-        assert_eq!(ask(&h, Request::FastForward { days: 2 }), Ok(json!({ "days": 2 })));
+        assert!(matches!(ask(&h, Request::FastForward { days: 0, plan: FastForwardPlan::default() }), Err(ReplyError::BadRequest(_))));
+        assert!(matches!(ask(&h, Request::FastForward { days: 3651, plan: FastForwardPlan::default() }), Err(ReplyError::BadRequest(_))));
+        assert_eq!(ask(&h, Request::FastForward { days: 2, plan: FastForwardPlan::default() }), Ok(json!({ "days": 2 })));
         // while it runs: no other fast forward, no commands, no rollback; questions are answered
-        assert!(matches!(ask(&h, Request::FastForward { days: 1 }), Err(ReplyError::Conflict(_))));
+        assert!(matches!(ask(&h, Request::FastForward { days: 1, plan: FastForwardPlan::default() }), Err(ReplyError::Conflict(_))));
         assert!(matches!(ask(&h, Request::Command(Command::Feed { grams: 0.1 })), Err(ReplyError::Conflict(_))));
         assert!(matches!(ask(&h, Request::Rollback { day: 0 }), Err(ReplyError::Conflict(_))));
         let id = h.frames().borrow().strains[0].id;
@@ -2251,10 +2257,10 @@ mod tests {
         let w = small_world();
         let mut twin = w.clone();
         let (store, h) = start(&dir, w, &clock, opts());
-        assert!(ask(&h, Request::FastForward { days: 2 }).is_ok());
+        assert!(ask(&h, Request::FastForward { days: 2, plan: FastForwardPlan::default() }).is_ok());
         // the twin runs meanwhile
         maintenance::adopt_for_live(&mut twin);
-        let saved = maintenance::fast_forward_rules(&mut twin);
+        let saved = maintenance::fast_forward_rules(&mut twin, &FastForwardPlan::default());
         for _ in 0..2 * STEPS_PER_DAY {
             twin.drain_events();
             twin.step();
