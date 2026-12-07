@@ -1,0 +1,381 @@
+//! What an animal species is: its body plan, scent, body numbers, life stages and diet.
+//! A species is a file (`animals/<name>/species.toml`); the built-in ones are compiled in.
+
+use serde::Deserialize;
+
+use crate::animal::brain::{SwarmNet, read_swarm_stock};
+use crate::coral::sheet::Sheet;
+use crate::params::strip_annotations;
+use crate::strain::Ability;
+
+/// The length of a scent: a species' fixed part and a group's inherited individual part.
+pub const SCENT_LEN: usize = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub enum AnimalPlan {
+    /// Many small animals kept as groups with a head count.
+    Swarm,
+    /// Single animals with a larger network and memory (patch 2; refused for now).
+    Forager,
+}
+
+/// One food source of a diet (cast design, section 2).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum Food {
+    /// Microbe strains that carry this ability, in films and adrift.
+    Strains { ability: Ability },
+    /// Particulate organic matter.
+    Particles,
+    /// Strains drifting in the open water, whatever they carry.
+    DriftingCells,
+    /// What the keeper feeds (it arrives as particles).
+    KeeperFood,
+    /// Another animal species, by name.
+    Species(String),
+}
+
+/// What a species eats, each food with a preference weight from 0 to 1.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Diet {
+    pub foods: Vec<(Food, f64)>,
+}
+
+/// The numbers every animal of a species runs on, per head. Units and sources are in the file.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AnimalBody {
+    /// Structural carbon of an adult, mol C.
+    pub c_adult: f64,
+    /// Carbon of one egg, mol C: what a newborn starts with.
+    pub c_egg: f64,
+    /// The most reserve a head holds, as a share of its structural carbon.
+    pub reserve_max: f64,
+    /// Respiration at 25 °C, mol O2 per mol C (structure and reserve) per day.
+    pub resp_25: f64,
+    pub q10: f64,
+    /// Share of what is eaten that is taken up; the rest leaves as faeces.
+    pub assim: f64,
+    /// Water cleared of drifting cells and particles, m³ per head per s.
+    pub clearance: f64,
+    /// The most film carbon a head grazes at full eating, mol C per head per s.
+    pub graze_rate: f64,
+    pub speed_swim: f64,
+    pub speed_crawl: f64,
+    /// Total ammonia nitrogen at which stress is full, mol per m³.
+    pub tan_tol: f64,
+    /// Nitrite at which stress is full, mol per m³.
+    pub no2_tol: f64,
+    /// Oxygen below which a head cannot breathe enough, mol per m³.
+    pub o2_min: f64,
+    pub temp_min: f64,
+    pub temp_max: f64,
+    pub lifespan_days: f64,
+    /// How long a head without reserve lives on, days.
+    pub starve_days: f64,
+    /// Harm gained per day at full stress (harm 1 kills at the rate 1 per day).
+    pub harm_per_day: f64,
+    /// Harm healed per day without stress, as a share of the harm.
+    pub heal_per_day: f64,
+    /// Share of the kind's living carbon the automatic feeder adds per day (design 9).
+    pub feed_share: f64,
+    /// Young released per adult and brood.
+    pub brood_size: f64,
+    /// Reserve share an adult needs to start a brood.
+    pub brood_reserve: f64,
+    pub brood_days: f64,
+}
+
+/// One life stage.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StageDef {
+    pub name: String,
+    /// How long the stage lasts, days (the last stage lasts until death).
+    pub days: f64,
+    /// The structural carbon a head grows toward in this stage, as a share of `c_adult`.
+    pub c_share: f64,
+    pub breeds: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnimalDef {
+    pub name: String,
+    pub latin: String,
+    pub origin: String,
+    pub plan: AnimalPlan,
+    pub scent: [f32; SCENT_LEN],
+    pub body: AnimalBody,
+    pub stages: Vec<StageDef>,
+    pub diet: Diet,
+    /// The head count a group is kept near (design 1).
+    pub group_target: u32,
+    /// Starter networks, best first (`animals/<name>/stock.bin`; empty until the hatchery).
+    pub stock: Vec<SwarmNet>,
+    pub sheet: Sheet,
+}
+
+/// The file's shape once every `{ value, unit, source }` is replaced by its value.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AnimalFile {
+    name: String,
+    latin: String,
+    origin: String,
+    plan: AnimalPlan,
+    scent: [f32; SCENT_LEN],
+    group_target: u32,
+    body: AnimalBody,
+    #[serde(rename = "stage")]
+    stages: Vec<StageDef>,
+    #[serde(rename = "food")]
+    foods: Vec<FoodEntry>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FoodEntry {
+    food: Food,
+    weight: f64,
+}
+
+/// Replaces the annotated entries `keys` of `t` by their values.
+fn plain_keys(t: &mut toml::Table, keys: &[&str], at: &str) -> Result<(), String> {
+    for key in keys {
+        if let Some(v) = t.get(*key) {
+            let path = if at.is_empty() { key.to_string() } else { format!("{at}.{key}") };
+            let stripped = strip_annotations(v, &path)?;
+            t.insert(key.to_string(), stripped);
+        }
+    }
+    Ok(())
+}
+
+impl AnimalDef {
+    /// A species from the text of its file. Names, the plan, a stage's name and whether it
+    /// breeds, and a food's kind are plain; every number is `{ value, unit, source }`, and one
+    /// without a unit or a source is refused. Checked with `validate`. The stock and the sheet
+    /// are not in the file; `built_in_animals` adds them.
+    pub fn from_toml(s: &str) -> Result<AnimalDef, String> {
+        let mut table: toml::Table = s.parse().map_err(|e: toml::de::Error| e.to_string())?;
+        if table.contains_key("stock") {
+            return Err("a species file holds no stock: the stock is the file stock.bin beside it".into());
+        }
+        plain_keys(&mut table, &["group_target", "scent", "body"], "")?;
+        for (list, keys) in [("stage", &["days", "c_share"][..]), ("food", &["weight"][..])] {
+            if let Some(toml::Value::Array(items)) = table.get_mut(list) {
+                for (i, item) in items.iter_mut().enumerate() {
+                    let Some(t) = item.as_table_mut() else {
+                        return Err(format!("{list} {i} must be a table"));
+                    };
+                    plain_keys(t, keys, &format!("{list} {i}"))?;
+                }
+            }
+        }
+        let f = toml::Value::Table(table).try_into::<AnimalFile>().map_err(|e| e.to_string())?;
+        if f.plan == AnimalPlan::Forager {
+            return Err(format!("{}: the plan Forager comes with patch 2 and is not read yet", f.name));
+        }
+        let def = AnimalDef {
+            name: f.name,
+            latin: f.latin,
+            origin: f.origin,
+            plan: f.plan,
+            scent: f.scent,
+            body: f.body,
+            stages: f.stages,
+            diet: Diet { foods: f.foods.into_iter().map(|e| (e.food, e.weight)).collect() },
+            group_target: f.group_target,
+            stock: Vec::new(),
+            sheet: Sheet::default(),
+        };
+        def.validate().map_err(|e| format!("{}: {e}", def.name))?;
+        Ok(def)
+    }
+
+    /// Checks that an animal can live on these values: every number finite and not negative,
+    /// shares between 0 and 1, whatever the code divides by above 0, at least one stage, the
+    /// last one breeding, a diet. Names the first fault.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.name.is_empty() || !self.name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        {
+            return Err("the name must be lower-case letters, digits and underscores".into());
+        }
+        let number = |what: &str, v: f64| {
+            if v.is_finite() && v >= 0.0 { Ok(()) } else { Err(format!("{what} is {v}")) }
+        };
+        let above_zero = |what: &str, v: f64| {
+            if v.is_finite() && v > 0.0 { Ok(()) } else { Err(format!("{what} must be above 0, is {v}")) }
+        };
+        let share = |what: &str, v: f64| {
+            if (0.0..=1.0).contains(&v) { Ok(()) } else { Err(format!("{what} must be between 0 and 1, is {v}")) }
+        };
+        if self.group_target == 0 {
+            return Err("group_target must be above 0".into());
+        }
+        if !self.scent.iter().all(|v| v.is_finite()) {
+            return Err("scent holds a value that is no number".into());
+        }
+        let b = &self.body;
+        for (what, v) in [
+            ("body.c_adult", b.c_adult),
+            ("body.c_egg", b.c_egg),
+            ("body.resp_25", b.resp_25),
+            ("body.q10", b.q10),
+            ("body.clearance", b.clearance),
+            ("body.graze_rate", b.graze_rate),
+            ("body.speed_swim", b.speed_swim),
+            ("body.speed_crawl", b.speed_crawl),
+            ("body.tan_tol", b.tan_tol),
+            ("body.no2_tol", b.no2_tol),
+            ("body.lifespan_days", b.lifespan_days),
+            ("body.starve_days", b.starve_days),
+            ("body.brood_size", b.brood_size),
+            ("body.brood_days", b.brood_days),
+        ] {
+            above_zero(what, v)?;
+        }
+        for (what, v) in [
+            ("body.reserve_max", b.reserve_max),
+            ("body.o2_min", b.o2_min),
+            ("body.harm_per_day", b.harm_per_day),
+            ("body.heal_per_day", b.heal_per_day),
+            ("body.feed_share", b.feed_share),
+            ("body.temp_min", b.temp_min),
+            ("body.temp_max", b.temp_max),
+        ] {
+            number(what, v)?;
+        }
+        share("body.assim", b.assim)?;
+        share("body.brood_reserve", b.brood_reserve)?;
+        if b.temp_max <= b.temp_min {
+            return Err("body.temp_max must be above body.temp_min".into());
+        }
+        if b.c_egg >= b.c_adult {
+            return Err("body.c_egg must be below body.c_adult".into());
+        }
+        if b.brood_reserve > b.reserve_max {
+            return Err("body.brood_reserve is above body.reserve_max".into());
+        }
+        if self.stages.is_empty() || self.stages.len() > u8::MAX as usize {
+            return Err("an animal needs at least one stage (and at most 255)".into());
+        }
+        for (i, st) in self.stages.iter().enumerate() {
+            if st.name.is_empty() {
+                return Err(format!("stage {i} has no name"));
+            }
+            above_zero(&format!("stage {}.days", st.name), st.days)?;
+            above_zero(&format!("stage {}.c_share", st.name), st.c_share)?;
+            share(&format!("stage {}.c_share", st.name), st.c_share)?;
+        }
+        if !self.stages.last().is_some_and(|s| s.breeds) {
+            return Err("the last stage must breed".into());
+        }
+        if self.diet.foods.is_empty() {
+            return Err("diet: an animal needs at least one food".into());
+        }
+        for (food, w) in &self.diet.foods {
+            share(&format!("diet: the weight of {food:?}"), *w)?;
+        }
+        Ok(())
+    }
+}
+
+/// The animal species compiled into the program: the copepod Tisbe, with its stock (empty
+/// until a stock file is built in) and its sheet. A file that does not fit stops the program
+/// here, named.
+pub fn built_in_animals() -> Vec<AnimalDef> {
+    let files: [(&str, &str, Option<&[u8]>); 1] = [(
+        include_str!("../../animals/tisbe/species.toml"),
+        include_str!("../../animals/tisbe/sheet.toml"),
+        None,
+    )];
+    files
+        .iter()
+        .map(|(text, sheet, stock)| {
+            let mut def = AnimalDef::from_toml(text).unwrap_or_else(|e| panic!("{e}"));
+            if let Some(bytes) = stock {
+                def.stock = read_swarm_stock(&def.name, bytes).unwrap_or_else(|e| panic!("{e}"));
+            }
+            def.sheet = Sheet::from_toml(sheet).unwrap_or_else(|e| panic!("{}: sheet.toml: {e}", def.name));
+            def
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TISBE: &str = include_str!("../../animals/tisbe/species.toml");
+
+    #[test]
+    fn tisbe_loads_and_validates() {
+        let all = built_in_animals();
+        assert_eq!(all.len(), 1);
+        let t = &all[0];
+        assert_eq!(t.name, "tisbe");
+        assert_eq!(t.plan, AnimalPlan::Swarm);
+        assert_eq!(t.group_target, 50);
+        assert_eq!(t.stages.len(), 2);
+        assert_eq!((t.stages[0].name.as_str(), t.stages[0].breeds), ("young", false));
+        assert_eq!((t.stages[1].name.as_str(), t.stages[1].breeds), ("adult", true));
+        let b = &t.body;
+        for (what, v) in [
+            ("c_adult", b.c_adult),
+            ("c_egg", b.c_egg),
+            ("resp_25", b.resp_25),
+            ("q10", b.q10),
+            ("assim", b.assim),
+            ("clearance", b.clearance),
+            ("graze_rate", b.graze_rate),
+            ("speed_swim", b.speed_swim),
+            ("speed_crawl", b.speed_crawl),
+            ("lifespan_days", b.lifespan_days),
+            ("starve_days", b.starve_days),
+            ("brood_size", b.brood_size),
+            ("brood_days", b.brood_days),
+        ] {
+            assert!(v.is_finite() && v > 0.0, "{what} = {v}");
+        }
+        assert!(!t.diet.foods.is_empty());
+        assert!(t.scent.iter().all(|s| s.is_finite()));
+        assert!(!t.sheet.summary.is_empty());
+        t.validate().unwrap();
+    }
+
+    #[test]
+    fn a_number_without_source_is_refused() {
+        let line = TISBE.lines().find(|l| l.starts_with("resp_25 = ")).unwrap();
+        let start = line.find("source = \"").unwrap() + "source = \"".len();
+        let end = start + line[start..].find('"').unwrap();
+        let bare = TISBE.replace(line, &format!("{}{}", &line[..start], &line[end..]));
+        let err = AnimalDef::from_toml(&bare).unwrap_err();
+        assert!(err.contains("body.resp_25 has no source"), "{err}");
+    }
+
+    #[test]
+    fn forager_plan_is_refused_in_patch_one() {
+        let text = TISBE.replace("plan = \"Swarm\"", "plan = \"Forager\"");
+        assert_ne!(text, TISBE);
+        let err = AnimalDef::from_toml(&text).unwrap_err();
+        assert!(err.contains("Forager"), "{err}");
+    }
+
+    #[test]
+    fn validate_names_what_is_wrong() {
+        let good = built_in_animals().remove(0);
+        let broken = |edit: &dyn Fn(&mut AnimalDef)| {
+            let mut d = good.clone();
+            edit(&mut d);
+            d.validate().unwrap_err()
+        };
+        assert!(broken(&|d| d.body.assim = 1.5).contains("body.assim"));
+        assert!(broken(&|d| d.body.c_adult = 0.0).contains("body.c_adult"));
+        assert!(broken(&|d| d.body.q10 = f64::NAN).contains("body.q10"));
+        assert!(broken(&|d| d.stages.clear()).contains("stage"));
+        assert!(broken(&|d| d.group_target = 0).contains("group_target"));
+        assert!(broken(&|d| d.diet.foods[0].1 = 2.0).contains("diet"));
+        assert!(broken(&|d| d.body.temp_max = d.body.temp_min - 1.0).contains("temp"));
+    }
+}

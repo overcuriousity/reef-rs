@@ -1,0 +1,48 @@
+# DRAFT: numbers not yet sourced.
+name = "tisbe"
+latin = "Tisbe sp."
+origin = "draft"
+plan = "Swarm"
+group_target = { value = 50, unit = "heads per group", source = "author's call (design, section 1)" }
+scent = { value = [0.8, -0.4, 0.2, 0.5], unit = "-", source = "author's call" }
+
+[body]
+c_adult = { value = 1.0e-7, unit = "mol C per head", source = "draft" }
+c_egg = { value = 5.0e-9, unit = "mol C per egg", source = "draft" }
+reserve_max = { value = 0.5, unit = "share", source = "draft" }
+resp_25 = { value = 0.3, unit = "mol O2 per mol C per day", source = "draft" }
+q10 = { value = 2.0, unit = "-", source = "draft" }
+assim = { value = 0.7, unit = "share", source = "draft" }
+clearance = { value = 1.0e-9, unit = "m3 per head per s", source = "draft" }
+graze_rate = { value = 1.0e-12, unit = "mol C per head per s", source = "draft" }
+speed_swim = { value = 2.0e-3, unit = "m per s", source = "draft" }
+speed_crawl = { value = 5.0e-4, unit = "m per s", source = "draft" }
+tan_tol = { value = 0.5, unit = "mol per m3", source = "draft" }
+no2_tol = { value = 1.0, unit = "mol per m3", source = "draft" }
+o2_min = { value = 0.03, unit = "mol per m3", source = "draft" }
+temp_min = { value = 10.0, unit = "degrees C", source = "draft" }
+temp_max = { value = 32.0, unit = "degrees C", source = "draft" }
+lifespan_days = { value = 40.0, unit = "days", source = "draft" }
+starve_days = { value = 3.0, unit = "days", source = "draft" }
+harm_per_day = { value = 1.0, unit = "harm per day at full stress", source = "draft" }
+heal_per_day = { value = 0.5, unit = "share per day", source = "draft" }
+feed_share = { value = 0.1, unit = "share per day", source = "draft" }
+brood_size = { value = 20.0, unit = "young per adult and brood", source = "draft" }
+brood_reserve = { value = 0.3, unit = "share", source = "draft" }
+brood_days = { value = 3.0, unit = "days", source = "draft" }
+
+[[stage]]
+name = "young"
+days = { value = 8.0, unit = "days", source = "draft" }
+c_share = { value = 0.6, unit = "share of c_adult", source = "draft" }
+breeds = false
+
+[[stage]]
+name = "adult"
+days = { value = 30.0, unit = "days", source = "draft" }
+c_share = { value = 1.0, unit = "share of c_adult", source = "draft" }
+breeds = true
+
+[[food]]
+food = { Strains = { ability = "Photo" } }
+weight = { value = 1.0, unit = "preference 0 to 1", source = "draft" }
