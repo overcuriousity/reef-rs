@@ -3,9 +3,9 @@
 // change), targets (temperature, alkalinity, calcium) and the skimmer.
 //
 // The advice comes from the server (advice.js: AdviceSource; `GET api/advice`); the settings
-// from `api/equipment`, read when the panel opens and after every accepted command. The forms
-// are filled from the settings only when those are read, so that what is being typed is not
-// overwritten by the advice's own readings. Disabled while a fast forward or a run-in runs.
+// from `api/equipment`, read when the panel opens and after every accepted command. A form the
+// keeper has typed into keeps what was typed until it is saved or the panel closes; the others
+// follow the tank. Disabled while a fast forward or a run-in runs.
 //
 // The first part is pure.
 
@@ -68,6 +68,16 @@ function seconds(text) {
 
 const NAMES = { No3: "Nitrate", Po4: "Phosphate", Tan: "Ammonia", No2: "Nitrite" };
 
+// The form each field belongs to, and the form each command saves.
+const FORM_OF_FIELD = {
+  "feed-mg": "feed", "day-mg": "feeder", "feeder-on": "feeder", "change-pct": "change",
+  "changer-on": "changer", every: "changer", pct: "changer", "t-temp": "targets", "t-alk": "targets", "t-ca": "targets",
+};
+const FORM_OF_COMMAND = {
+  Feed: "feed", SetFeeder: "feeder", WaterChange: "change", SetWaterChanger: "changer",
+  SetTempTarget: "targets", SetAlkTarget: "targets", SetCaTarget: "targets",
+};
+
 // ---- the page's part ----
 
 export class Care {
@@ -88,6 +98,8 @@ export class Care {
     this.readings = null;
     this.clockS = null;
     this.meals = 1;
+    // the forms typed into since they were last saved (FORM_OF_FIELD)
+    this.typed = new Set();
     this.build();
   }
 
@@ -138,7 +150,7 @@ export class Care {
       this.el("h3", "Water ", {}, this.el("span", "Change due", { class: "tag warn", "data-care": "due", hidden: "" })),
       this.el("table", "", { class: "readings" },
         this.el("thead", "", {}, this.el("tr", "", {},
-          this.el("th", "µmol/L"), this.el("th", "now"), this.el("th", "3 d"), this.el("th", "limit"))),
+          this.el("th", "µmol/L"), this.el("th", "now"), this.el("th", "trend", { "data-care": "trend-head" }), this.el("th", "limit"))),
         this.el("tbody", "", { "data-care": "readings" })),
       this.el("form", "", { class: "row", "data-care": "change-form" },
         this.el("span", "Change now", { class: "title" }), this.input("change-pct", { "aria-label": "Water change now, percent" }), " %",
@@ -167,17 +179,28 @@ export class Care {
 
     this.part("body").replaceChildren(feeding, water, targets, skimmer);
 
+    // typing into a form keeps it from following the tank until it is saved
+    for (const [name, form] of Object.entries(FORM_OF_FIELD)) {
+      const mark = () => this.typed.add(form);
+      this.part(name).addEventListener("input", mark);
+      this.part(name).addEventListener("change", mark);
+    }
+
     // what the controls do
     this.part("feed-form").addEventListener("submit", (e) => {
       e.preventDefault();
       this.command("Feed", { grams: Number(this.part("feed-mg").value) / 1000 });
     });
     for (const b of this.root.querySelectorAll("[data-meals]")) {
-      b.addEventListener("click", () => this.setMeals(Number(b.getAttribute("data-meals")), defaultTimes(Number(b.getAttribute("data-meals")))));
+      b.addEventListener("click", () => {
+        this.typed.add("feeder");
+        this.setMeals(Number(b.getAttribute("data-meals")), defaultTimes(Number(b.getAttribute("data-meals"))));
+      });
     }
     this.part("use-suggested").addEventListener("click", () => {
       const a = this.advice && this.advice.latest;
       if (a && a.feeding) this.part("day-mg").value = String(Math.round(a.feeding.suggested_g_day * 1000));
+      this.typed.add("feeder");
       this.showPerMeal();
     });
     this.part("day-mg").addEventListener("input", () => this.showPerMeal());
@@ -187,8 +210,10 @@ export class Care {
       this.command("WaterChange", { percent: this.part("change-pct").value });
     });
     this.part("changer-save").addEventListener("click", () => {
+      // off keeps the share it had: no share needs typing to turn it off
       const on = this.part("changer-on").checked;
-      this.command("SetWaterChanger", { every_days: on ? this.part("every").value : 0, percent: this.part("pct").value });
+      const kept = this.equipment ? shown(this.equipment.changer.fraction * 100) : this.part("pct").value;
+      this.command("SetWaterChanger", { every_days: on ? this.part("every").value : 0, percent: on ? this.part("pct").value : kept });
     });
     this.part("targets-save").addEventListener("click", () => this.saveTargets());
     this.part("skimmer").addEventListener("change", () => this.command("SetSkimmer", { on: this.part("skimmer").checked }));
@@ -202,19 +227,26 @@ export class Care {
 
   setOpen(open) {
     this.open = open;
-    if (!open) return;
+    if (!open) {
+      this.typed.clear();
+      return;
+    }
     this.readEquipment();
     if (this.advice) this.advice.refresh();
   }
 
-  // The meals a day and their times, into the feeder's form.
+  // The meals a day and their times, into the feeder's form (more than four, as the server may
+  // hold, are shown as they are, with no button pressed).
   setMeals(n, times) {
     this.meals = n;
     for (const b of this.root.querySelectorAll("[data-meals]")) b.setAttribute("aria-pressed", String(Number(b.getAttribute("data-meals")) === n));
     this.part("times").replaceChildren(...times.map((t, i) => {
       const input = this.el("input", "", { type: "time", "aria-label": `Meal ${i + 1}` });
       input.value = hhmm(t);
-      input.addEventListener("input", () => this.showPerMeal());
+      input.addEventListener("input", () => {
+        this.typed.add("feeder");
+        this.showPerMeal();
+      });
       return input;
     }));
     this.showPerMeal();
@@ -250,25 +282,33 @@ export class Care {
     this.showAdvice(this.advice ? this.advice.latest : null);
   }
 
-  // The settings into the forms.
+  // The settings into the forms not typed into.
   fillEquipment(e) {
-    const f = e.feeder;
-    const on = f.times_s.length > 0;
-    this.part("feeder-on").checked = on;
-    if (on) {
-      this.setMeals(Math.min(4, f.times_s.length), f.times_s.slice(0, 4));
-      this.part("day-mg").value = String(Math.round(f.grams * f.times_s.length * 1000));
-    } else {
-      this.setMeals(1, defaultTimes(1));
-      const a = this.advice && this.advice.latest;
-      this.part("day-mg").value = a && a.feeding ? String(Math.round(a.feeding.suggested_g_day * 1000)) : "";
+    if (!this.typed.has("feeder")) {
+      const f = e.feeder;
+      const on = f.times_s.length > 0;
+      this.part("feeder-on").checked = on;
+      if (on) {
+        this.setMeals(f.times_s.length, f.times_s);
+        this.part("day-mg").value = String(Math.round(f.grams * f.times_s.length * 1000));
+      } else {
+        // turned on again it starts from one meal of the grams it kept, else the suggestion
+        this.setMeals(1, defaultTimes(1));
+        const a = this.advice && this.advice.latest;
+        this.part("day-mg").value = f.grams > 0 ? String(Math.round(f.grams * 1000)) :
+          a && a.feeding ? String(Math.round(a.feeding.suggested_g_day * 1000)) : "";
+      }
     }
-    this.part("changer-on").checked = e.changer.every_days > 0;
-    this.part("every").value = shown(e.changer.every_days > 0 ? e.changer.every_days : 7);
-    this.part("pct").value = shown(e.changer.fraction * 100);
-    this.part("t-temp").value = shown(e.heater.target_c);
-    this.part("t-alk").value = shown(e.doser.alk_target);
-    this.part("t-ca").value = shown(e.doser.ca_target);
+    if (!this.typed.has("changer")) {
+      this.part("changer-on").checked = e.changer.every_days > 0;
+      this.part("every").value = shown(e.changer.every_days > 0 ? e.changer.every_days : 7);
+      this.part("pct").value = shown(e.changer.fraction * 100);
+    }
+    if (!this.typed.has("targets")) {
+      this.part("t-temp").value = shown(e.heater.target_c);
+      this.part("t-alk").value = shown(e.doser.alk_target);
+      this.part("t-ca").value = shown(e.doser.ca_target);
+    }
     this.part("skimmer").checked = Boolean(e.skimmer.on);
     this.showPerMeal();
   }
@@ -282,9 +322,15 @@ export class Care {
     this.part("groups").replaceChildren(...(feeding ? feeding.groups : []).map((g) =>
       this.el("li", `${g.group} ${g.count} · ${massText(g.suggested_g_day)}`)));
     if (feeding) this.part("groups").append(this.el("li", `cap ${massText(feeding.cap_g_day)}`, { class: "note" }));
-    if (this.equipment) this.part("feed-mg").value = String(Math.round(feedNowG(a, this.equipment.feeder) * 1000));
+    if (this.equipment && !this.typed.has("feed")) this.part("feed-mg").value = String(Math.round(feedNowG(a, this.equipment.feeder) * 1000));
+    // a feeder that is off and kept nothing starts from the suggestion once it comes
+    if (feeding && !this.typed.has("feeder") && !this.part("feeder-on").checked && this.part("day-mg").value === "") {
+      this.part("day-mg").value = String(Math.round(feeding.suggested_g_day * 1000));
+      this.showPerMeal();
+    }
     const water = a && a.water;
     this.part("due").hidden = !(water && water.due);
+    this.part("trend-head").textContent = water && water.trend_days ? `${water.trend_days} d` : "trend";
     this.part("readings").replaceChildren(...(water ? water.readings : []).map((r) => {
       const arrow = trendArrow(r.trend_per_day, r.limit);
       const per = typeof r.trend_per_day === "number" ? `${arrow} ${r.trend_per_day >= 0 ? "+" : ""}${micromolar(r.trend_per_day)}/d` : "–";
@@ -292,8 +338,10 @@ export class Care {
         this.el("td", NAMES[r.field] || r.field), this.el("td", micromolar(r.now)), this.el("td", per), this.el("td", micromolar(r.limit)));
     }));
     const pct = water && typeof water.suggested_fraction === "number" ? String(Math.round(water.suggested_fraction * 100)) : "";
-    this.part("change-pct").value = pct;
-    this.part("change-hint").textContent = pct ? "suggested" : "";
+    if (!this.typed.has("change")) {
+      this.part("change-pct").value = pct;
+      this.part("change-hint").textContent = pct ? "suggested" : "";
+    }
     const next = water ? water.next_change_step : null;
     this.part("next-change").textContent = typeof next === "number" && a.step <= next ?
       `next in ${Math.max(0, Math.round((next - a.step) / 8640))} d` : "";
@@ -339,7 +387,11 @@ export class Care {
       ["SetTempTarget", { celsius: this.part("t-temp").value }, e && e.heater.target_c],
       ["SetAlkTarget", { meq_l: this.part("t-alk").value }, e && e.doser.alk_target],
       ["SetCaTarget", { mmol_l: this.part("t-ca").value }, e && e.doser.ca_target],
-    ].filter(([, values, now]) => Number(Object.values(values)[0]) !== now);
+    ].filter(([, values, now]) => {
+      // a value shown rounded (`shown`) and not changed is not sent again
+      const typed = String(Object.values(values)[0]).trim();
+      return typed !== shown(now) && Number(typed) !== now;
+    });
     if (!wanted.length) return this.say("no change");
     for (const [form, values] of wanted) {
       const ok = await this.command(form, values);
@@ -367,6 +419,8 @@ export class Care {
     try {
       const answer = await sendCommand(this.api, key, body);
       this.say(acceptedText(answer), !answer.saved);
+      // the form saved follows the tank again
+      this.typed.delete(FORM_OF_COMMAND[Object.keys(body)[0]]);
       this.readEquipment();
       if (this.advice) this.advice.refresh();
       return true;

@@ -144,3 +144,92 @@ test("a_water_change_is_sent_as_its_share", async () => {
   assert.deepEqual(c.posts, [{ WaterChange: { fraction: 0.23 } }]);
   assert.ok(c.refreshed() > 0, "the advice is read again");
 });
+
+const type = (input, value) => {
+  input.value = value;
+  input.dispatch({ type: "input" });
+};
+
+test("a_typed_value_survives_new_advice_and_other_saves_until_its_form_is_saved", async () => {
+  const c = careOn();
+  type(c.q("change-pct"), "12");
+  type(c.q("t-temp"), "26");
+  c.care.showAdvice(ADVICE);
+  assert.equal(c.q("change-pct").value, "12", "the advice does not overwrite it");
+  // another form's save reads the settings again: the typed fields stay
+  c.q("skimmer").checked = false;
+  c.q("skimmer").dispatch({ type: "change" });
+  await settle();
+  await settle();
+  assert.equal(c.q("change-pct").value, "12");
+  assert.equal(c.q("t-temp").value, "26");
+  // its own save lets it follow the tank again
+  c.q("change-form").dispatch({ type: "submit", preventDefault() {} });
+  await settle();
+  await settle();
+  assert.equal(c.q("change-pct").value, "23");
+  assert.equal(c.q("t-temp").value, "26", "still typed: its form was not saved");
+});
+
+test("closing_care_lets_typed_values_go", () => {
+  const c = careOn();
+  type(c.q("feed-mg"), "500");
+  c.care.setOpen(false);
+  c.care.showAdvice(ADVICE);
+  assert.equal(c.q("feed-mg").value, "75");
+});
+
+test("a_feeder_turned_on_again_starts_from_its_kept_amount", () => {
+  const c = careOn();
+  c.care.fillEquipment({ ...EQUIPMENT, feeder: { times_s: [], grams: 0.04 } });
+  assert.equal(c.q("feeder-on").checked, false);
+  assert.deepEqual(Array.from(c.q("times").querySelectorAll("input"), (i) => i.value), ["12:00"]);
+  assert.equal(c.q("day-mg").value, "40", "one meal of the kept grams");
+});
+
+test("a_feeder_off_with_nothing_kept_takes_the_suggestion_once_it_comes", () => {
+  const c = careOn();
+  c.care.advice.latest = null;
+  c.care.fillEquipment({ ...EQUIPMENT, feeder: { times_s: [], grams: 0 } });
+  assert.equal(c.q("day-mg").value, "");
+  c.care.showAdvice(ADVICE);
+  assert.equal(c.q("day-mg").value, "150");
+});
+
+test("more_than_four_meals_are_shown_and_kept", async () => {
+  const c = careOn();
+  const times = [3600, 7200, 10800, 14400, 18000];
+  c.care.equipment = { ...EQUIPMENT, feeder: { times_s: times, grams: 0.01 } };
+  c.care.fillEquipment(c.care.equipment);
+  assert.equal(c.q("times").querySelectorAll("input").length, 5);
+  assert.ok(Array.from(c.root.querySelectorAll("[data-meals]")).every((b) => b.getAttribute("aria-pressed") === "false"));
+  assert.equal(c.q("day-mg").value, "50");
+  c.q("feeder-save").click();
+  await settle();
+  assert.deepEqual(c.posts, [{ SetFeeder: { times_s: times, grams: 0.01 } }]);
+});
+
+test("targets_shown_rounded_are_not_sent_again", async () => {
+  const c = careOn();
+  const e = { ...EQUIPMENT, heater: { target_c: 25.1234567 } };
+  c.care.equipment = e;
+  c.care.fillEquipment(e);
+  c.q("targets-save").click();
+  await settle();
+  assert.deepEqual(c.posts, []);
+});
+
+test("turning_the_automatic_change_off_needs_no_share", async () => {
+  const c = careOn();
+  c.q("changer-on").checked = false;
+  c.q("pct").value = "";
+  c.q("changer-save").click();
+  await settle();
+  assert.deepEqual(c.posts, [{ SetWaterChanger: { every_days: 0, fraction: 0.1 } }]);
+});
+
+test("the_trend_column_names_the_advice_window", () => {
+  const c = careOn();
+  c.care.showAdvice({ ...ADVICE, water: { ...ADVICE.water, trend_days: 5 } });
+  assert.equal(c.root.querySelector('[data-care="trend-head"]').textContent, "5 d");
+});
