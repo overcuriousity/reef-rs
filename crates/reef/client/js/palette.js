@@ -140,24 +140,26 @@ export const SHAFTS = 0.08;
 export const SIDE_GLASS = 1.5;
 export const SURFACE_SHOWS = 0.3;
 
-// The Bradford cone matrix (dimensionless): CIE XYZ to the "sharpened" cone responses
-// (rho, gamma, beta) in which the eye's adaptation to a light's colour is a gain per cone.
-// Source: K. M. Lam, "Metamerism and colour constancy", PhD thesis, University of Bradford,
-// 1985, as used in CIECAM97s and in the ICC profile specification (ICC.1, Annex E). The rows
-// sum to 1, so the equal-energy white gives equal responses.
-export const BRADFORD = [
-  [0.8951, 0.2664, -0.1614],
-  [-0.7502, 1.7135, 0.0367],
-  [0.0389, -0.0685, 1.0296],
+// The cone matrix of the eye's adaptation (dimensionless): CIE XYZ to the responses of the
+// long, middle and short cones (L, M, S), the Hunt-Pointer-Estevez cones normalised to the
+// equal-energy white, in which the adaptation to a light's colour is a gain per cone (von
+// Kries). Source: CIECAM02's Hunt-Pointer-Estevez matrix (Moroney et al., 2002; Fairchild,
+// "Color Appearance Models"), quoted from memory, not opened; its rows sum to 1, so the
+// equal-energy white gives equal responses. (Until 2026-12-07 the Bradford matrix, whose
+// "sharpened" middle cone answers deep blue light with a strongly negative response: adapted
+// to the blue reef lamp it doubled the green, and daylight showed green.)
+export const CONES = [
+  [0.38971, 0.68898, -0.07868],
+  [-0.22981, 1.1834, 0.04641],
+  [0, 0, 1],
 ];
-
 // D65 white, CIE XYZ with Y = 1 (x = 0.3127, y = 0.3290; IEC 61966-2-1): the white the eye
 // is adapted toward, the white of the sRGB screen.
 export const D65_WHITE = [0.3127 / 0.329, 1, (1 - 0.3127 - 0.329) / 0.329];
 
 // Degree of adaptation (share, 0 to 1) of the eye to the full lamp: 0 shows the lamp's light
 // as a colorimeter would (the full lamp on white as blue as it is), 1 makes the full lamp on
-// white neutral. Per Bradford cone, gain = D · white_D65 / white_lamp + (1 − D), fixed to the
+// white neutral. Per cone (CONES), gain = D · white_D65 / white_lamp + (1 − D), fixed to the
 // FULL lamp, so dawn, dusk and moonlight still shift the colour. Source: display choice, set
 // against a photograph of a real tank under blue-heavy lamps, which keeps a strong blue cast.
 // (Before: 0.7, an assumption from CIECAM02's degree of adaptation, 0.8 to 0.9 for an average
