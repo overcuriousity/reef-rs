@@ -316,7 +316,7 @@ mod tests {
         let t = &all[0];
         assert_eq!(t.name, "tisbe");
         assert_eq!(t.plan, AnimalPlan::Swarm);
-        assert_eq!(t.group_target, 50);
+        assert_eq!(t.group_target, 1, "individuals (owner, 2026-12-07)");
         assert_eq!(t.stages.len(), 2);
         assert_eq!((t.stages[0].name.as_str(), t.stages[0].breeds), ("young", false));
         assert_eq!((t.stages[1].name.as_str(), t.stages[1].breeds), ("adult", true));
