@@ -10,6 +10,7 @@ pub mod coral;
 pub mod current;
 pub mod dynamics;
 pub mod equipment;
+pub mod faces;
 pub mod fields;
 pub mod flow;
 pub mod grid;

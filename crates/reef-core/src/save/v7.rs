@@ -499,6 +499,7 @@ impl World {
             ledger: self.ledger,
             light: LightField::default(),
             light_front: LightField::default(),
+            faces: Default::default(),
             light_profile: self.light_profile,
             params,
             growth_c: self.growth_c,

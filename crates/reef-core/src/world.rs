@@ -21,6 +21,7 @@ use crate::dynamics::{Event, attach_detach_with, enforce_limits, mutate, refresh
 use crate::equipment::{
     BrainChoice, Command, CommandError, Equipment, Feeder, WaterChanger, feed, run_devices, validate, water_change,
 };
+use crate::faces::FaceShares;
 use crate::fields::{Field, N_DISSOLVED, N_FIELDS, PoreFields, Volumes};
 use crate::flow::{Flow, default_pumps};
 use crate::grid::{CellKind, Grid};
@@ -105,6 +106,12 @@ pub struct World {
     /// at the front bed. Not saved either.
     #[serde(skip)]
     pub light_front: LightField,
+    /// How much light the front face of each rock cell of the slice receives, as a share of
+    /// its row's unshadowed light (`faces::FaceShares`). Not saved: it follows from the
+    /// rock, and is computed anew when the tank is made or loaded and when the slice gains
+    /// rock.
+    #[serde(skip)]
+    pub faces: FaceShares,
     /// The unshadowed light of each fine row (`light::row_profile`), from the lamp and the
     /// open water the light was last computed with: the light of the back layer's water at
     /// that depth. Saved with the world so that a reloaded world continues exactly.
@@ -409,6 +416,7 @@ impl World {
         let light = compute_light(&FineOf(&grid), &top, &conc, &params);
         let light_front = compute_light(&FineOf(&front), &top, &conc, &params);
         let light_profile = row_profile(HEIGHT_FINE, &top, &conc, &params);
+        let faces = FaceShares::compute(&grid, &cfg, params.light.scatter);
         let n = reg.strains.len();
         let corals = Corals::new(&cfg);
         Ok(World {
@@ -427,6 +435,7 @@ impl World {
             ledger: Ledger::default(),
             light,
             light_front,
+            faces,
             light_profile,
             params,
             growth_c: vec![0.0; n],
@@ -912,6 +921,7 @@ impl World {
         // a grid that does not fit its own size cannot be lit; `check_shape` will refuse it
         if world.grid.check().is_ok() && world.front.check().is_ok() {
             world.light_from_profile();
+            world.faces = FaceShares::compute(&world.grid, &world.cfg, world.params.light.scatter);
         }
         Ok(world)
     }
@@ -1769,7 +1779,10 @@ impl World {
                 }
             };
             match layer {
-                Layer::Rock => self.grid = new_grid,
+                Layer::Rock => {
+                    self.grid = new_grid;
+                    self.faces = FaceShares::compute(&self.grid, &self.cfg, self.params.light.scatter);
+                }
                 Layer::Front => self.front = new_grid,
             }
             self.renumber_slots(&map);
@@ -1854,8 +1867,27 @@ impl World {
         };
         c.cells
             .iter()
-            .map(|cell| field.at_face(&fine, &self.light_profile, cell.x as usize, cell.y as usize, &self.params))
+            .map(|cell| {
+                let (x, y) = (cell.x as usize, cell.y as usize);
+                let light = field.at_face(&fine, &self.light_profile, x, y, &self.params);
+                match c.layer {
+                    Layer::Rock => light,
+                    Layer::Front => self.held_on_face(x, y, light),
+                }
+            })
             .collect()
+    }
+
+    /// Light `light` at the fine cell (x, y) of the front layer, as a coral there gets it:
+    /// where rock of the slice stands behind the cell, no more than the rock's front face
+    /// receives (`faces::FaceShares::on_face`), for the coral lies against that face and the
+    /// rock shades it as it shades the face.
+    pub fn held_on_face(&self, x: usize, y: usize, light: [f32; N_BANDS]) -> [f32; N_BANDS] {
+        let row = self.light_profile.get(y).copied().unwrap_or([0.0; N_BANDS]);
+        match self.faces.on_face(x, y, &row) {
+            Some(face) => std::array::from_fn(|b| light[b].min(face[b])),
+            None => light,
+        }
     }
 
     /// The light of both layers from `self.light_profile` and the shapes, coral cells
@@ -1887,8 +1919,8 @@ impl World {
         let rows = self.profile_rows();
         (0..n)
             .map(|slot| match self.place_of(slot) {
-                (Layer::Rock, s) => slice.at_surface(&self.grid, &rows, s, &self.params),
-                (Layer::Front, s) => front.at_surface(&self.front, &rows, s, &self.params),
+                (Layer::Rock, s) => slice.at_surface(&self.grid, &rows, Some(&self.faces), s, &self.params),
+                (Layer::Front, s) => front.at_surface(&self.front, &rows, None, s, &self.params),
             })
             .collect()
     }
@@ -2353,6 +2385,7 @@ mod tests {
     /// Re-pinned in the completion of stage 2, Task 3: the world holds its current in three dimensions (saved), and every surface meets the current of its own place, a rock's front and back faces that of the water in front of and behind it.
     /// Re-pinned on 2026-12-07: the default feeding share is 0.02 again (the parameter's bytes only; this world has no corals to feed, and the file's length is unchanged).
     /// Re-pinned on 2026-12-07: the rock is laid out as pieces of rock stacked on the sand (`layout`), so the small world has other rock (fewer cells, a shorter file).
+    /// Re-pinned on 2026-12-07: a rock surface's films are lit from the front by the share its face receives, from the face's tilt and what shades it (`faces`), not by the even scattered share; the file is unchanged in length.
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -2360,7 +2393,7 @@ mod tests {
             w.step();
         }
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_515_389, 1_548_785_999));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_515_389, 4_103_490_494));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -2395,6 +2428,7 @@ mod tests {
     /// Re-pinned in the completion of stage 2, Task 3: the world holds its current in three dimensions (saved), and every surface meets the current of its own place, a rock's front and back faces that of the water in front of and behind it.
     /// Re-pinned on 2026-12-07: the default feeding share is 0.02 again (the parameter's bytes only; this world has no corals to feed, and the file's length is unchanged).
     /// Re-pinned on 2026-12-07: the rock is laid out as pieces of rock stacked on the sand (`layout`), so the small world has other rock (fewer cells, a shorter file).
+    /// Re-pinned on 2026-12-07: a rock surface's films are lit from the front by the share its face receives, from the face's tilt and what shades it (`faces`), not by the even scattered share; the file is unchanged in length.
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -2407,7 +2441,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_515_413, 2_658_457_580));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_515_413, 91_918_203));
     }
 
     /// The small world by day, fed, after 30 steps: made once per test run, handed out as clones.
@@ -3978,9 +4012,11 @@ mod tests {
             assert_eq!(w.corals.occ[0].get(cell.x as usize, cell.y as usize), crate::coral::DEAD);
             assert_eq!(w.grid.kind(cell.x as usize / FINE, cell.y as usize / FINE), CellKind::Water);
         }
-        // the new rock stops the light and the water
+        // the new rock stops the light and the water, and has a face of its own
         let (x, y) = ready[0];
         assert_eq!(w.light.cell[y * FINE * w.grid.w * FINE + x * FINE], [0.0; N_BANDS]);
+        assert!(ready.iter().all(|(x, y)| w.faces.at(*x, *y).is_some()));
+        assert_eq!(w.faces, crate::faces::FaceShares::compute(&w.grid, &w.cfg, w.params.light.scatter));
         assert_eq!(w.speeds()[0].speed[y * w.grid.w + x], 0.0);
         w.check_shape().unwrap();
         w.check_finite().unwrap();
@@ -4972,6 +5008,97 @@ mod tests {
         assert_eq!(speeds[0].speed, Flow::of_band(&w.current, ROCK_SLABS, &w.grid, &[]).speed);
         assert_eq!(speeds[1].speed, Flow::of_band(&w.current, FRONT_SLABS, &w.front, &[]).speed);
         assert!(speeds.iter().all(|f| f.speed.iter().all(|v| v.is_finite() && *v >= 0.0)));
+    }
+
+    /// A 4 × 4 block of front-layer fine cells in open water with rock of the slice behind
+    /// every one of them, and below that rock's top, so that the face is lit from the side:
+    /// its top left fine cell.
+    fn front_of_the_rock(w: &World) -> (usize, usize) {
+        let fine = w.fine(Layer::Front);
+        let rock = |fx: usize, fy: usize| w.grid.kind(fx / FINE, fy / FINE) == CellKind::Rock;
+        (0..w.grid.h * FINE - 4)
+            .flat_map(|fy| (0..w.grid.w * FINE - 4).map(move |fx| (fx, fy)))
+            .find(|&(fx, fy)| {
+                fy >= 8
+                    && (0..16).all(|i| {
+                        let (x, y) = (fx + i % 4, fy + i / 4);
+                        fine.is_water(x, y) && rock(x, y) && rock(x, y - 8)
+                    })
+            })
+            .expect("a front face to stand on")
+    }
+
+    #[test]
+    fn a_coral_on_the_front_of_the_rock_gets_no_more_than_the_face() {
+        let mut w = new_world(2);
+        let noon = w.equip.lamp.output(&[1.0; 4]);
+        w.relight(&noon);
+        let (x0, y0) = front_of_the_rock(&w);
+        stand_coral(&mut w, Layer::Front, x0, y0, 4);
+        let i = w.corals.colonies.len() - 1;
+        let fine = w.fine(Layer::Front);
+        let lit = w.face_light(i);
+        let mut capped = 0;
+        for (k, cell) in w.corals.colonies[i].cells.iter().enumerate() {
+            let (x, y) = (cell.x as usize, cell.y as usize);
+            let open = w.light_front.at_face(&fine, &w.light_profile, x, y, &w.params);
+            let face = w.faces.on_face(x, y, &w.light_profile[y]).unwrap();
+            for b in 0..N_BANDS {
+                assert_eq!(lit[k][b], open[b].min(face[b]), "cell {k}, band {b}");
+            }
+            capped += usize::from(lit[k][3] < open[3]);
+        }
+        assert!(capped > 0, "the rock shades the coral on its face");
+        // the front layer's water itself keeps the open light
+        assert_eq!(w.light_front.cell[(y0 - 1) * w.grid.w * FINE + x0], w.light_profile[y0 - 1]);
+    }
+
+    #[test]
+    fn the_rock_faces_films_get_the_face_share() {
+        let mut w = new_world(2);
+        let noon = w.equip.lamp.output(&[1.0; 4]);
+        w.relight(&noon);
+        let surface = w.surface_light();
+        let rows = w.profile_rows();
+        let (mut up, mut down) = (0, 0);
+        for slot in 0..w.grid.n_porous() {
+            let (x, y) = w.grid.slot_xy(slot);
+            if let Some(share) = w.faces.at(x, y) {
+                let face = (share * rows[y][3] as f64) as f32;
+                assert!(surface[slot][3] >= face, "slot {slot}: {} < {face}", surface[slot][3]);
+                up += usize::from(share > w.params.light.scatter);
+                down += usize::from(share < w.params.light.scatter);
+            } else {
+                assert_ne!(w.grid.kind(x, y), CellKind::Rock, "every rock cell has a face");
+            }
+        }
+        assert!(up > 0 && down > 0, "faces turned up get more than the even share, faces turned down less");
+    }
+
+    #[test]
+    fn the_noon_light_in_front_of_the_rock_is_the_faces() {
+        let w = new_world(2);
+        let noon = crate::coral::place::NoonLight::of(&w);
+        let (x0, y0) = front_of_the_rock(&w);
+        let fw = w.grid.w * FINE;
+        // the same row in front of open water holds the row's noon light
+        let open_x = (0..fw)
+            .find(|&x| w.grid.kind(x / FINE, y0 / FINE) == CellKind::Water && w.fine(Layer::Front).is_water(x, y0))
+            .expect("open water in the row");
+        let row = noon.light[1].cell[y0 * fw + open_x];
+        let share = w.faces.at(x0 / FINE, y0 / FINE).unwrap();
+        let got = noon.light[1].cell[y0 * fw + x0];
+        for b in 0..N_BANDS {
+            assert_eq!(got[b], row[b].min((share * row[b] as f64) as f32), "band {b}");
+        }
+    }
+
+    #[test]
+    fn a_reloaded_tank_has_the_same_faces() {
+        let w = new_world(2);
+        let back = World::from_bytes(&w.to_bytes()).unwrap();
+        assert_eq!(back.faces, w.faces);
+        assert_ne!(w.faces, crate::faces::FaceShares::default());
     }
 
     #[test]

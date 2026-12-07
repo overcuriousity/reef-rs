@@ -13,7 +13,8 @@ use crate::world::World;
 
 /// The light of both layers on the fine grid at the brightest step of the tank's own lamp
 /// schedule (the lamp's caps applied, no moonlight), through the open water as it is now
-/// and with the shapes as they are.
+/// and with the shapes as they are. In front of the rock it is the light a coral there gets
+/// (`World::held_on_face`): no more than the rock's face receives.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NoonLight {
     /// Per layer (`Layer as usize`), photon flux per band in every fine cell.
@@ -43,12 +44,16 @@ impl NoonLight {
             .unwrap_or([0.0; N_BANDS]);
         let profile = row_profile(HEIGHT_FINE, &top, &world.conc_pool(), &world.params);
         let scatter = world.params.light.scatter;
-        NoonLight {
-            light: [
-                light_from_profile(&world.fine(Layer::Rock), &profile, scatter),
-                light_from_profile(&world.fine(Layer::Front), &profile, scatter),
-            ],
+        let mut front = light_from_profile(&world.fine(Layer::Front), &profile, scatter);
+        // a frag in front of the rock lies against the rock's face and gets no more than it
+        let w = world.grid.w * FINE;
+        for (i, cell) in front.cell.iter_mut().enumerate() {
+            let (x, y) = (i % w, i / w);
+            if let Some(face) = world.faces.on_face(x, y, &profile[y]) {
+                *cell = std::array::from_fn(|b| cell[b].min(face[b]));
+            }
         }
+        NoonLight { light: [light_from_profile(&world.fine(Layer::Rock), &profile, scatter), front] }
     }
 
     /// The largest PAR (µmol photons per m² per s, from 400 nm) over the fine cells a frag of

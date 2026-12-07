@@ -386,11 +386,19 @@ impl LightField {
     }
 
     /// Light reaching the films of a slot, from a field on the environment's cells. A rock
-    /// surface also faces the open water in front of and behind the rock, which sends it the
-    /// scattered share `scatter` of the unshadowed light of its row (`profile`: `row_profile`
-    /// on the environment's rows, `coarse_profile`); per band it takes the larger of that and
+    /// surface also has a face to the open water in front of and behind the rock, lit from
+    /// there: with `faces` (the slice's `FaceShares`), the face's share of the unshadowed light
+    /// of its row (`profile`: `row_profile` on the environment's rows, `coarse_profile`); with
+    /// none, the scattered share `scatter` of it. Per band it takes the larger of that and
     /// `at_slot`. Sand gets `at_slot` alone, and a rock inside none.
-    pub fn at_surface(&self, grid: &Grid, profile: &[[f32; N_BANDS]], slot: usize, p: &Params) -> [f32; N_BANDS] {
+    pub fn at_surface(
+        &self,
+        grid: &Grid,
+        profile: &[[f32; N_BANDS]],
+        faces: Option<&crate::faces::FaceShares>,
+        slot: usize,
+        p: &Params,
+    ) -> [f32; N_BANDS] {
         if grid.is_inside(slot) {
             return [0.0; N_BANDS];
         }
@@ -399,7 +407,8 @@ impl LightField {
         if grid.kind(x, y) != CellKind::Rock {
             return own;
         }
-        std::array::from_fn(|b| own[b].max((p.light.scatter * profile[y][b] as f64) as f32))
+        let share = faces.and_then(|f| f.at(x, y)).unwrap_or(p.light.scatter);
+        std::array::from_fn(|b| own[b].max((share * profile[y][b] as f64) as f32))
     }
 
     /// Light reaching the tissue of the taken fine cell (x, y), from the layer's fine field
@@ -824,7 +833,7 @@ mod tests {
         let hidden = g.slot(15, 26).unwrap();
         assert_eq!(g.water_faces(hidden), 0);
         assert_eq!(l.at_slot(&g, hidden, &p), [0.0; N_BANDS]);
-        let got = l.at_surface(&g, &profile, hidden, &p);
+        let got = l.at_surface(&g, &profile, None, hidden, &p);
         for b in 0..N_BANDS {
             let want = p.light.scatter * profile[26][b] as f64;
             assert!((got[b] as f64 / want - 1.0).abs() < 1e-6, "band {b}: {} vs {want}", got[b]);
@@ -832,13 +841,28 @@ mod tests {
     }
 
     #[test]
+    fn a_rock_face_gets_its_face_share_when_the_shares_are_known() {
+        let (g, p, l, profile) = lit_shelf();
+        let cfg = crate::config::WorldConfig { length_cells: g.w, depth_m: 0.4, seed: 0 };
+        let faces = crate::faces::FaceShares::compute(&g, &cfg, p.light.scatter);
+        let underside = g.slot(15, 26).unwrap();
+        let share = faces.at(15, 26).unwrap();
+        let (own, got) = (l.at_slot(&g, underside, &p), l.at_surface(&g, &profile, Some(&faces), underside, &p));
+        for b in 0..N_BANDS {
+            assert_eq!(got[b], own[b].max((share * profile[26][b] as f64) as f32), "band {b}");
+        }
+        // the shelf's underside faces down: less than the even scattered share
+        assert!(share < p.light.scatter, "{share}");
+    }
+
+    #[test]
     fn rock_under_open_water_keeps_the_light_from_above() {
         let (g, p, l, profile) = lit_shelf();
         let top_of_shelf = g.slot(15, 25).unwrap();
-        assert_eq!(l.at_surface(&g, &profile, top_of_shelf, &p), l.at_slot(&g, top_of_shelf, &p));
+        assert_eq!(l.at_surface(&g, &profile, None, top_of_shelf, &p), l.at_slot(&g, top_of_shelf, &p));
         // under the shelf the shaded water below gives less than the front does
         let underside = g.slot(15, 26).unwrap();
-        let (own, got) = (l.at_slot(&g, underside, &p), l.at_surface(&g, &profile, underside, &p));
+        let (own, got) = (l.at_slot(&g, underside, &p), l.at_surface(&g, &profile, None, underside, &p));
         for b in 0..N_BANDS {
             let front = (p.light.scatter * profile[26][b] as f64) as f32;
             assert_eq!(got[b], own[b].max(front), "band {b}");
@@ -850,7 +874,7 @@ mod tests {
     fn an_inside_is_dark() {
         let (g, p, l, profile) = lit_shelf();
         for slot in g.n_porous()..g.n_slots() {
-            assert_eq!(l.at_surface(&g, &profile, slot, &p), [0.0; N_BANDS], "inside {slot}");
+            assert_eq!(l.at_surface(&g, &profile, None, slot, &p), [0.0; N_BANDS], "inside {slot}");
         }
         assert!(g.n_inside() > 0);
     }
@@ -859,14 +883,14 @@ mod tests {
     fn deep_sand_is_dark() {
         let (g, p, l, profile) = lit_shelf();
         let deep = g.slot(15, 88).unwrap();
-        assert_eq!(l.at_surface(&g, &profile, deep, &p), [0.0; N_BANDS]);
+        assert_eq!(l.at_surface(&g, &profile, None, deep, &p), [0.0; N_BANDS]);
         // sand at the bed surface keeps the light of the water above, and no more
         let bed = g.slot(3, 85).unwrap();
-        assert_eq!(l.at_surface(&g, &profile, bed, &p), l.at_slot(&g, bed, &p));
+        assert_eq!(l.at_surface(&g, &profile, None, bed, &p), l.at_slot(&g, bed, &p));
         assert_eq!(l.at_slot(&g, bed, &p), profile[84]);
         // sand under the shelf's shadow: the front share of the water above it
         let shaded = g.slot(15, 85).unwrap();
-        let got = l.at_surface(&g, &profile, shaded, &p);
+        let got = l.at_surface(&g, &profile, None, shaded, &p);
         assert_eq!(got, l.cell[g.w * 84 + 15]);
         assert!(got[3] > 0.0 && got[3] < 0.4 * profile[84][3]);
     }
@@ -980,7 +1004,7 @@ mod tests {
         let rows = coarse_profile(&row_profile(180, &TOP, &CLEAN, &p));
         let mound = g.slot(15, 84).unwrap();
         assert!(!g.open_above(mound) && g.water_faces(mound) == 2);
-        let got = l.at_surface(&g, &rows, mound, &p);
+        let got = l.at_surface(&g, &rows, None, mound, &p);
         let s = p.light.scatter;
         for b in 0..N_BANDS {
             let want = s * s * rows[84][b] as f64;
@@ -988,7 +1012,7 @@ mod tests {
         }
         // sand with shaded water above it gets the front share itself
         let bed = g.slot(12, 85).unwrap();
-        let got = l.at_surface(&g, &rows, bed, &p);
+        let got = l.at_surface(&g, &rows, None, bed, &p);
         for b in 0..N_BANDS {
             let want = s * rows[84][b] as f64;
             assert!((got[b] as f64 / want - 1.0).abs() < 1e-6, "band {b}");
