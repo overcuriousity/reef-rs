@@ -56,6 +56,31 @@ const statusLine = document.getElementById("status");
 const hover = document.getElementById("hover");
 const storageError = document.getElementById("storage-error");
 const view = new View(canvas);
+// the viewer's brightness (Layers panel): picture only, kept in this browser
+{
+  const slider = document.querySelector('[data-view="brightness"]');
+  const shown = document.querySelector('[data-view="brightness-value"]');
+  const apply = (percent) => {
+    slider.value = String(percent);
+    shown.textContent = `${slider.value} %`;
+    view.setBrightness(Number(slider.value) / 100);
+  };
+  let kept = 100;
+  try {
+    kept = Number(window.localStorage.getItem("reef.brightness")) || 100;
+  } catch {
+    // no storage (private window): the brightness is not kept
+  }
+  apply(kept);
+  slider.addEventListener("input", () => {
+    apply(slider.value);
+    try {
+      window.localStorage.setItem("reef.brightness", slider.value);
+    } catch {
+      // not kept
+    }
+  });
+}
 const tank = new Tank();
 // relative to this page, like the stream
 const api = new Api(location.href);

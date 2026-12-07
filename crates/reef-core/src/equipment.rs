@@ -78,9 +78,10 @@ pub const MOON_DARK_BELOW: f64 = 1.0e-3;
 pub const MAX_MOON_LEVEL: f64 = 0.2;
 
 /// The moonlight a new tank's lamp gives: the three blue channels at 2% at full moon, the
-/// white channel off, from seven in the evening to six in the morning, following the moon.
+/// white and warm channels off, from seven in the evening to six in the morning, following
+/// the moon.
 pub fn default_moonlight() -> Moonlight {
-    Moonlight { lunar: true, levels: vec![0.02, 0.02, 0.02, 0.0], start_s: 19 * 3600, end_s: 6 * 3600 }
+    Moonlight { lunar: true, levels: vec![0.02, 0.02, 0.02, 0.0, 0.0], start_s: 19 * 3600, end_s: 6 * 3600 }
 }
 
 /// The most food one command or one meal may add, in grams per litre of tank.
@@ -115,6 +116,22 @@ impl Equipment {
             pumps: default_pumps(grid),
             moon: default_moonlight(),
         }
+    }
+
+    /// A tank made with the four-channel lamp gains the warm channel (`light::warm_channel`)
+    /// switched off everywhere: at level 0 in every point of its programme and in its
+    /// moonlight, with no cap, so that the tank's light is unchanged until the keeper gives it
+    /// a programme that uses the channel. Any other lamp is left as it is.
+    pub fn gain_warm_channel(&mut self, surface_par: f64) {
+        if !self.lamp.is_four_channel_default() {
+            return;
+        }
+        self.lamp.channels.push(crate::light::warm_channel(surface_par));
+        self.lamp_caps.push(1.0);
+        for (_, levels) in &mut self.schedule.points {
+            levels.push(0.0);
+        }
+        self.moon.levels.push(0.0);
     }
 
     /// The level of every lamp channel at a second of the local day and a real time
@@ -525,7 +542,8 @@ mod tests {
             assert!((got - want).abs() < 1e-9, "{at_full:?}");
         }
         assert_eq!(at_full[3], 0.0, "the white channel has no moonlight");
-        assert_eq!(equip.lamp_levels(2 * H, new), vec![0.0; 4]);
+        assert_eq!(at_full[4], 0.0, "nor the warm one");
+        assert_eq!(equip.lamp_levels(2 * H, new), vec![0.0; 5]);
         assert_eq!(equip.lamp_output(2 * H, new), [0.0; N_BANDS], "the lamp is off, exactly");
         // a quarter moon gives half
         let quarter = new + (crate::light::SYNODIC_DAYS * 21_600.0) as i64;
@@ -540,7 +558,7 @@ mod tests {
     fn a_moon_lit_less_than_a_thousandth_gives_no_light() {
         let (equip, _, new) = moonlit();
         // six hours after new moon the lit share is about 0.0007, twelve hours after 0.0028
-        assert_eq!(equip.lamp_levels(2 * H, new + 6 * 3600), vec![0.0; 4]);
+        assert_eq!(equip.lamp_levels(2 * H, new + 6 * 3600), vec![0.0; 5]);
         let later = equip.lamp_levels(2 * H, new + 12 * 3600);
         assert!(later[0] > 0.0 && later[0] < 0.02 * 0.004, "{later:?}");
     }
@@ -564,15 +582,15 @@ mod tests {
     fn outside_its_window_the_moon_adds_nothing() {
         let (mut equip, full, _) = moonlit();
         // the default window is 19 h to 6 h; the programme is dark until 8 h
-        assert_eq!(equip.schedule.levels(7 * H), vec![0.0; 4]);
-        assert_eq!(equip.lamp_levels(7 * H, full), vec![0.0; 4]);
-        assert_eq!(equip.lamp_levels(6 * H, full), vec![0.0; 4]);
+        assert_eq!(equip.schedule.levels(7 * H), vec![0.0; 5]);
+        assert_eq!(equip.lamp_levels(7 * H, full), vec![0.0; 5]);
+        assert_eq!(equip.lamp_levels(6 * H, full), vec![0.0; 5]);
         assert!(equip.lamp_levels(6 * H - 1, full)[0] > 0.0);
         assert!(equip.lamp_levels(19 * H, full)[0] > 0.0);
         // a window that does not wrap
         equip.moon.start_s = H;
         equip.moon.end_s = 2 * H;
-        assert_eq!(equip.lamp_levels(3 * H, full), vec![0.0; 4]);
+        assert_eq!(equip.lamp_levels(3 * H, full), vec![0.0; 5]);
         assert!(equip.lamp_levels(H + 1, full)[0] > 0.0);
     }
 
@@ -589,9 +607,9 @@ mod tests {
         let s = default_schedule();
         let (last_s, last) = s.points.last().unwrap();
         assert_eq!(*last_s, 19 * H);
-        assert_eq!(last, &vec![0.0; 4]);
+        assert_eq!(last, &vec![0.0; 5]);
         for t in [19 * H, 21 * H, 23 * H + 59 * 60, 0, 3 * H] {
-            assert_eq!(s.levels(t), vec![0.0; 4], "second {t}");
+            assert_eq!(s.levels(t), vec![0.0; 5], "second {t}");
         }
     }
 
@@ -601,19 +619,25 @@ mod tests {
         let before = w.equip.moon.clone();
         let events = w.events.len();
         for bad in [
-            Command::SetMoonlight { lunar: true, levels: vec![0.3, 0.0, 0.0, 0.0], start_s: 0, end_s: 0 },
-            Command::SetMoonlight { lunar: true, levels: vec![0.1; 5], start_s: 0, end_s: 0 },
-            Command::SetMoonlight { lunar: true, levels: vec![0.1; 4], start_s: 86_400, end_s: 0 },
+            Command::SetMoonlight { lunar: true, levels: vec![0.3, 0.0, 0.0, 0.0, 0.0], start_s: 0, end_s: 0 },
+            Command::SetMoonlight { lunar: true, levels: vec![0.1; 4], start_s: 0, end_s: 0 },
+            Command::SetMoonlight { lunar: true, levels: vec![0.1; 6], start_s: 0, end_s: 0 },
+            Command::SetMoonlight { lunar: true, levels: vec![0.1; 5], start_s: 86_400, end_s: 0 },
         ] {
             assert!(w.apply(bad.clone()).is_err(), "{bad:?} was accepted");
             assert_eq!(w.equip.moon, before);
             assert_eq!(w.events.len(), events);
         }
-        w.apply(Command::SetMoonlight { lunar: false, levels: vec![0.05, 0.0, 0.0, 0.0], start_s: 100, end_s: 50 })
-            .unwrap();
+        w.apply(Command::SetMoonlight {
+            lunar: false,
+            levels: vec![0.05, 0.0, 0.0, 0.0, 0.0],
+            start_s: 100,
+            end_s: 50,
+        })
+        .unwrap();
         assert_eq!(
             w.equip.moon,
-            Moonlight { lunar: false, levels: vec![0.05, 0.0, 0.0, 0.0], start_s: 100, end_s: 50 }
+            Moonlight { lunar: false, levels: vec![0.05, 0.0, 0.0, 0.0, 0.0], start_s: 100, end_s: 50 }
         );
         assert_eq!(w.events.len(), events + 1);
     }
@@ -799,7 +823,12 @@ mod tests {
             Command::SetLampLevelCap { channel: 3, cap: 0.0 },
             Command::SetSkimmer { on: false },
             Command::SetUtcOffset { minutes: -300 },
-            Command::SetMoonlight { lunar: false, levels: vec![0.2, 0.0, 0.2, 0.0], start_s: 79_200, end_s: 86_399 },
+            Command::SetMoonlight {
+                lunar: false,
+                levels: vec![0.2, 0.0, 0.2, 0.0, 0.0],
+                start_s: 79_200,
+                end_s: 86_399,
+            },
             Command::SetFeeder { times_s: vec![], grams: 0.0 },
             Command::SetSchedule(crate::light::default_schedule()),
             Command::SetWaterChanger { every_days: 7.0, fraction: 0.1 },
@@ -809,7 +838,7 @@ mod tests {
             Command::SetWaterChanger { every_days: 0.0, fraction: 0.0 },
             Command::SetWaterChanger { every_days: 365.0, fraction: 0.5 },
         ] {
-            assert!(validate(&good, &cfg, 4).is_ok(), "{good:?} was rejected");
+            assert!(validate(&good, &cfg, 5).is_ok(), "{good:?} was rejected");
         }
     }
 
@@ -1006,8 +1035,32 @@ mod tests {
         assert!((reference.heater.watts - cfg.gross_litres()).abs() < 1e-9, "one watt per litre");
         assert!((reference.feeder.grams - 0.5 * cfg.gross_litres() / 200.0).abs() < 1e-12);
         assert_eq!(reference.lamp, large.lamp, "the same light per area for every tank");
-        assert_eq!(reference.lamp_caps, vec![1.0; 4]);
+        assert_eq!(reference.lamp_caps, vec![1.0; 5]);
         assert!(large.doser.max_eq_per_day > reference.doser.max_eq_per_day);
+    }
+
+    #[test]
+    fn a_four_channel_lamp_gains_the_warm_channel_switched_off() {
+        let (mut equip, full, _) = moonlit();
+        // the lamp as tanks were made before the warm channel
+        equip.lamp.channels.pop();
+        equip.lamp_caps.pop();
+        equip.moon.levels.pop();
+        equip.schedule = Schedule { points: vec![(8 * H, vec![0.0; 4]), (12 * H, vec![1.0, 1.0, 1.0, 0.5])] };
+        assert!(equip.lamp.is_four_channel_default());
+        let before: Vec<[f64; N_BANDS]> = [2 * H, 10 * H, 12 * H].iter().map(|t| equip.lamp_output(*t, full)).collect();
+        equip.gain_warm_channel(500.0);
+        assert_eq!(equip.lamp.channels.len(), 5);
+        assert_eq!(equip.lamp.channels[4], crate::light::warm_channel(500.0));
+        assert_eq!(equip.lamp_caps, vec![1.0; 5]);
+        assert_eq!(equip.moon.levels[4], 0.0);
+        assert!(equip.schedule.points.iter().all(|(_, l)| l.len() == 5 && l[4] == 0.0));
+        let after: Vec<[f64; N_BANDS]> = [2 * H, 10 * H, 12 * H].iter().map(|t| equip.lamp_output(*t, full)).collect();
+        assert_eq!(before, after, "the light is unchanged");
+        // a second time, or any other lamp, changes nothing
+        let once = equip.clone();
+        equip.gain_warm_channel(500.0);
+        assert_eq!(equip, once);
     }
 
     #[test]
@@ -1015,9 +1068,10 @@ mod tests {
         let mut r = rig();
         assert_eq!(r.equip.lamp_output(3 * 3600, crate::light::NEW_MOON_UNIX_S), [0.0; crate::light::N_BANDS]);
         let noon: f64 = r.equip.lamp_output(12 * 3600, 0).iter().sum();
-        assert!((noon - 500.0).abs() < 1e-9);
-        r.equip.lamp_caps = vec![0.5; 4];
+        // the four daylight channels' 500 and the warm channel's 5 % of it
+        assert!((noon - 525.0).abs() < 1e-9, "{noon}");
+        r.equip.lamp_caps = vec![0.5; 5];
         let capped: f64 = r.equip.lamp_output(12 * 3600, 0).iter().sum();
-        assert!((capped - 250.0).abs() < 1e-9);
+        assert!((capped - 262.5).abs() < 1e-9);
     }
 }

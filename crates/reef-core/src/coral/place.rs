@@ -8,7 +8,7 @@ use crate::coral::Corals;
 use crate::coral::frag::Frag;
 use crate::coral::needs::Needs;
 use crate::flow::Flow;
-use crate::light::{LightField, N_BANDS, light_from_profile, row_profile};
+use crate::light::{LightField, N_BANDS, light_from_profile, row_profile_under};
 use crate::world::World;
 
 /// The light of both layers on the fine grid at the brightest step of the tank's own lamp
@@ -42,7 +42,7 @@ impl NoonLight {
             })
             .max_by(|a, b| par(a).total_cmp(&par(b)))
             .unwrap_or([0.0; N_BANDS]);
-        let profile = row_profile(HEIGHT_FINE, &top, &world.conc_pool(), &world.params);
+        let profile = row_profile_under(HEIGHT_FINE, &top, &world.conc_pool(), &world.params, world.cfg.top_m());
         let scatter = world.params.light.scatter;
         let mut front = light_from_profile(&world.fine(Layer::Front), &profile, scatter);
         // a frag in front of the rock lies against the rock's face and gets no more than it

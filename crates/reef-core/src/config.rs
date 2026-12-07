@@ -120,6 +120,11 @@ impl WorldConfig {
         CELL_M * CELL_M * self.depth_m
     }
 
+    /// The water's top, metres: the tank's length and its depth from front to back glass.
+    pub fn top_m(&self) -> [f64; 2] {
+        [self.length_cells as f64 * CELL_M, self.depth_m]
+    }
+
     pub fn gross_litres(&self) -> f64 {
         (self.length_cells * HEIGHT_CELLS) as f64 * self.column_m3() * 1000.0
     }

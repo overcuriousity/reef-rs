@@ -57,7 +57,8 @@ pub struct Lamp {
 
 impl Lamp {
     /// A reef LED fixture with violet, royal blue, blue and white channels that together give
-    /// `surface_par` at full power.
+    /// `surface_par` at full power, and a warm channel of amber and deep red LEDs for dawn and
+    /// dusk that adds `WARM_SHARE` of it (`warm_channel`).
     pub fn default_lamp(surface_par: f64) -> Lamp {
         let white = {
             let (blue, hump) = (normalised(gaussian_bands(450.0, 12.0)), normalised(gaussian_bands(570.0, 60.0)));
@@ -74,8 +75,15 @@ impl Lamp {
                 channel("royal blue", gaussian_bands(450.0, 12.0), 0.40),
                 channel("blue", gaussian_bands(470.0, 12.0), 0.15),
                 channel("white", white, 0.35),
+                warm_channel(surface_par),
             ],
         }
+    }
+
+    /// Whether this is the four-channel lamp that tanks were made with before the warm channel
+    /// (violet, royal blue, blue, white, in that order).
+    pub fn is_four_channel_default(&self) -> bool {
+        self.channels.iter().map(|c| c.name.as_str()).eq(["violet", "royal blue", "blue", "white"])
     }
 
     /// Photon flux per band at the water surface for the given channel levels (0 to 1).
@@ -90,8 +98,29 @@ impl Lamp {
     }
 }
 
+/// The warm channel's light at full power, as a share of the four other channels' together.
+/// Top reef fixtures carry a few warm LEDs among many blue and white ones (Orphek's Atlantik
+/// iCon a dawn and dusk channel of 590 nm amber and 730 nm far red, the Radion G6 Pro a few
+/// red diodes among 64 and more, AI's Hydra 64 HD one photo red): a small share; the value is
+/// an assumption.
+pub const WARM_SHARE: f64 = 0.05;
+
+/// The lamp's warm channel: amber LEDs at 595 nm and deep red ones at 660 nm, half of the
+/// photons each (the far red beyond 700 nm that some fixtures add lies outside the bands and
+/// is left out), giving `WARM_SHARE · surface_par` at full power.
+pub fn warm_channel(surface_par: f64) -> Channel {
+    let (amber, red) = (normalised(gaussian_bands(595.0, 9.0)), normalised(gaussian_bands(660.0, 10.0)));
+    Channel {
+        name: "warm".to_string(),
+        spectrum: normalised(std::array::from_fn(|b| 0.5 * amber[b] + 0.5 * red[b])),
+        max_umol: WARM_SHARE * surface_par,
+    }
+}
+
 /// Channel levels over the day: points of (second of day, level per channel), sorted by
-/// time, joined by straight lines and wrapping over midnight.
+/// time, wrapping over midnight. Between two points each level eases out of the one and into
+/// the other (a smoothstep: the same at the half-way time as a straight line, but with no
+/// kink at the points), as a lamp's programme fades smoothly.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Schedule {
     pub points: Vec<(u32, Vec<f64>)>,
@@ -118,24 +147,31 @@ impl Schedule {
         }
         let (a, b) = (&self.points[prev].1, &self.points[next].1);
         let w = if t1 > t0 { (s - t0) / (t1 - t0) } else { 0.0 };
+        let w = w * w * (3.0 - 2.0 * w);
         a.iter().zip(b).map(|(x, y)| x + (y - x) * w).collect()
     }
 }
 
-/// Lights on during a working day: blue from eight, white from eight to ten, full until five,
-/// fading to darkness at seven. The night's moonlight is not part of the day's programme
-/// (`Moonlight`). Channel order as in `default_lamp`.
+/// Lights on during a working day, as a sun would rise and set: from eight the warm channel
+/// comes up first with a little white, a red-gold dawn; the blues and the white follow, full
+/// from ten until half past four; then the white goes first and the warm channel glows once
+/// more, a sunset at six, while the blues linger in the blue hour after it, dark at seven. The night's
+/// moonlight is not part of the day's programme (`Moonlight`). Channel order as in
+/// `default_lamp`: violet, royal blue, blue, white, warm.
 pub fn default_schedule() -> Schedule {
     const H: u32 = 3600;
+    const M: u32 = 60;
     Schedule {
         points: vec![
-            (0, vec![0.0; 4]),
-            (8 * H, vec![0.0; 4]),
-            (9 * H, vec![1.0, 1.0, 1.0, 0.5]),
-            (10 * H, vec![1.0; 4]),
-            (17 * H, vec![1.0; 4]),
-            (18 * H, vec![1.0, 1.0, 1.0, 0.0]),
-            (19 * H, vec![0.0; 4]),
+            (0, vec![0.0; 5]),
+            (8 * H, vec![0.0; 5]),
+            (8 * H + 30 * M, vec![0.0, 0.03, 0.03, 0.04, 0.6]),
+            (9 * H, vec![0.3, 0.4, 0.4, 0.25, 1.0]),
+            (10 * H, vec![1.0; 5]),
+            (16 * H + 30 * M, vec![1.0; 5]),
+            (18 * H, vec![0.12, 0.18, 0.18, 0.12, 1.0]),
+            (18 * H + 30 * M, vec![0.12, 0.15, 0.15, 0.0, 0.2]),
+            (19 * H, vec![0.0; 5]),
         ],
     }
 }
@@ -245,13 +281,58 @@ fn through_one_cell(pool_conc: &[f64; N_FIELDS], p: &Params) -> [f64; N_BANDS] {
     })
 }
 
+/// The length and depth of the water's top, metres, that `row_profile` takes the fixture to
+/// span when no tank is named: the reference tank's, 216 cells of 6 mm by 0.5 m.
+pub const REFERENCE_TOP_M: [f64; 2] = [216.0 * crate::config::CELL_M, 0.5];
+
+/// The light a uniform, evenly glowing (Lambertian) rectangle `a` by `b` gives a level surface
+/// `z` below its middle, as a share of what it gives right against it: the sum of the four
+/// quarter rectangles' view factors, `(2 / π) · (A / √(1 + A²) · atan(B / √(1 + A²)) +
+/// B / √(1 + B²) · atan(A / √(1 + B²)))` with `A = a / 2z`, `B = b / 2z`, which is 1 at
+/// `z = 0`.
+fn rectangle_share(a: f64, b: f64, z: f64) -> f64 {
+    if z <= 0.0 {
+        return 1.0;
+    }
+    let (ra, rb) = (a / (2.0 * z), b / (2.0 * z));
+    let (sa, sb) = ((1.0 + ra * ra).sqrt(), (1.0 + rb * rb).sqrt());
+    std::f64::consts::FRAC_2_PI * (ra / sa * (rb / sa).atan() + rb / sb * (ra / sb).atan())
+}
+
+/// How much of the lamp's light at the surface is left, by the spreading of its beams alone,
+/// `depth_m` under the water. The fixture is taken as a panel glowing evenly over the whole of
+/// the water's top (`top_m`: its length and depth) at `height_m` above it, the light judged
+/// under the tank's middle. Under water a beam spreads less than in air, for refraction bends
+/// it towards the vertical: a depth `d` counts as `d / WATER_INDEX` of air (the paraxial rule).
+/// A wide fixture close above the water thins little with depth, a small one high above much;
+/// the glass, which turns most rays back into the tank, is left out, so the share is if
+/// anything too low. Never more than 1.
+pub fn spread_share(depth_m: f64, height_m: f64, top_m: [f64; 2]) -> f64 {
+    let [a, b] = top_m;
+    let at = |z: f64| rectangle_share(a, b, z);
+    (at(height_m + depth_m / WATER_INDEX) / at(height_m)).min(1.0)
+}
+
 /// The light of every row of a tank `h` fine cells high in a column of water only, with
-/// nothing shading it: row `y` gets `top · through^(y + 1) · H / (H + d)`, where `d` is the
-/// depth of the row's lower edge and `H` the lamp's height above the water
-/// (`equipment.lamp_height_m`): the water takes its share, and the lamp's light thins with the
-/// distance from the lamp. It is the light of the open water in front of and behind the rock
-/// at that depth, never more than the light at the surface.
+/// nothing shading it, under a fixture spanning the reference tank's top (`row_profile_under`).
 pub fn row_profile(h: usize, top: &[f64; N_BANDS], pool_conc: &[f64; N_FIELDS], p: &Params) -> Vec<[f32; N_BANDS]> {
+    row_profile_under(h, top, pool_conc, p, REFERENCE_TOP_M)
+}
+
+/// The light of every row of a tank `h` fine cells high in a column of water only, with
+/// nothing shading it, under a fixture spanning a water top `top_m` long and deep: row `y`
+/// gets `top · through^(y + 1) · spread`, where `spread` is `spread_share` at the depth of the
+/// row's lower edge for the lamp's height above the water (`equipment.lamp_height_m`): the
+/// water takes its share, and the lamp's light thins as its beams spread. It is the light of
+/// the open water in front of and behind the rock at that depth, never more than the light at
+/// the surface.
+pub fn row_profile_under(
+    h: usize,
+    top: &[f64; N_BANDS],
+    pool_conc: &[f64; N_FIELDS],
+    p: &Params,
+    top_m: [f64; 2],
+) -> Vec<[f32; N_BANDS]> {
     let through = through_one_cell(pool_conc, p);
     let height = p.equipment.lamp_height_m;
     let mut beam = *top;
@@ -260,7 +341,7 @@ pub fn row_profile(h: usize, top: &[f64; N_BANDS], pool_conc: &[f64; N_FIELDS], 
             for b in 0..N_BANDS {
                 beam[b] *= through[b];
             }
-            let thinned = height / (height + (y + 1) as f64 * FINE_M);
+            let thinned = spread_share((y + 1) as f64 * FINE_M, height, top_m);
             beam.map(|v| (v * thinned) as f32)
         })
         .collect()
@@ -274,17 +355,134 @@ pub fn coarse_profile(profile: &[[f32; N_BANDS]]) -> Vec<[f32; N_BANDS]> {
         .collect()
 }
 
-/// The share `scatter` of a row's unshadowed light, as a cell in shadow holds it.
-fn front_share(row: &[f32; N_BANDS], scatter: f64) -> [f32; N_BANDS] {
-    row.map(|v| (scatter * v as f64) as f32)
+/// Refractive index of sea water: rays entering through the surface stay within
+/// `asin(1 / WATER_INDEX)` of the vertical (Snell's window), as in `faces`.
+const WATER_INDEX: f64 = 1.34;
+/// The exponent `m` of the direct beam's weight `cosᵐ θ` within Snell's window, as in `faces`.
+const BEAM_EXPONENT: i32 = 2;
+/// Slopes the direct light is traced along in the plane of a layer, evenly spaced from
+/// `-tan θmax` to `tan θmax` (odd, so that straight down is one of them).
+const SLOPES: usize = 25;
+/// Rays traced per fine cell of width along each slope. Neighbouring rays of a slope's bin are
+/// spread evenly over the bin, so that a half shadow fades in fine steps, not in one step per
+/// bin.
+const RAYS_PER_CELL: usize = 4;
+
+/// The direct light's slopes in the plane of a layer (fine cells across per fine cell up) and
+/// the share of a level surface's direct light each brings. Direct light reaches the water
+/// within Snell's window, weighted by `cosᵐ θ` and by the level surface's `cos θ`; a
+/// direction (θ, φ) crosses the layer's plane along the slope `tan θ · cos φ`, the share of
+/// all directions that cross it along a slope is collected in that slope's bin.
+fn direct_slopes() -> [(f64, f64); SLOPES] {
+    let max = (1.0 / WATER_INDEX).asin();
+    let edge = max.tan();
+    let bin = 2.0 * edge / SLOPES as f64;
+    let mut weight = [0.0f64; SLOPES];
+    let (rings, azimuths) = (64, 128);
+    for i in 0..rings {
+        let theta = (i as f64 + 0.5) / rings as f64 * max;
+        let w = theta.cos().powi(BEAM_EXPONENT) * theta.sin() * theta.cos();
+        for j in 0..azimuths {
+            let phi = (j as f64 + 0.5) / azimuths as f64 * std::f64::consts::TAU;
+            let slope = theta.tan() * phi.cos();
+            let k = (((slope + edge) / bin) as usize).min(SLOPES - 1);
+            weight[k] += w;
+        }
+    }
+    let total: f64 = weight.iter().sum();
+    std::array::from_fn(|k| (-edge + bin * (k as f64 + 0.5), weight[k] / total))
 }
 
-/// Light in a layer for a given lamp output at the surface, on the fine grid.
-///
-/// Direct light goes straight down, weakened by the water and by what is dissolved and
-/// suspended in it, and stops at the first solid cell. Water in shadow, in a cave or under an
-/// overhang, is lit from the open water in front of the rock: it holds the share `scatter` of
-/// the unshadowed light of its row, however far it lies from lit water. Solid cells hold none.
+/// Where a ray at `x` (in fine cells, may lie outside the tank) meets the water: the glass
+/// mirrors it back into the tank, `w` fine cells wide.
+fn mirrored(x: f64, w: usize) -> f64 {
+    let w = w as f64;
+    let m = x.rem_euclid(2.0 * w);
+    if m < w { m } else { 2.0 * w - m }
+}
+
+/// The direct light's share at every fine cell of a layer: per cell the share of the direct
+/// light of a level surface with nothing above that reaches it unblocked, 0 in solid cells.
+/// Rays of every slope of `direct_slopes` are traced down from the surface, `RAYS_PER_CELL`
+/// per fine cell, through the glass's mirror images; a ray stops at the first solid cell, and
+/// a cell's share for a slope is the part of the rays crossing it that are still going. It
+/// depends on the shapes alone.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DirectShares {
+    w: usize,
+    h: usize,
+    /// Per fine cell whether it is solid, as the shares were traced with.
+    solid: Vec<bool>,
+    share: Vec<f32>,
+}
+
+impl DirectShares {
+    pub fn trace(opaque: &impl Opaque) -> DirectShares {
+        let (w, h) = (opaque.w(), opaque.h());
+        let solid: Vec<bool> = (0..w * h).map(|i| opaque.solid(i % w, i / w)).collect();
+        DirectShares::from_solid(w, h, solid)
+    }
+
+    fn from_solid(w: usize, h: usize, solid: Vec<bool>) -> DirectShares {
+        let mut sum = vec![0.0f64; w * h];
+        if w == 0 {
+            return DirectShares { w, h, solid, share: Vec::new() };
+        }
+        let step = 1.0 / RAYS_PER_CELL as f64;
+        let mut lit = vec![0.0f64; w];
+        let mut count = vec![0.0f64; w];
+        let bin = 2.0 * (1.0 / WATER_INDEX).asin().tan() / SLOPES as f64;
+        for (slope, weight) in direct_slopes() {
+            // a ray is named by where it would cross the top of row 0: it lies at
+            // `start + s · (y + 0.5)` in row y, `s` its slope within the bin (going down, x
+            // grows by `s` per row); the rays start far enough out that every cell of every
+            // row is crossed
+            let reach = (slope.abs() + bin) * h as f64;
+            let first = -reach.ceil() - 1.0;
+            let n = ((w as f64 + 2.0 * reach.ceil() + 2.0) * RAYS_PER_CELL as f64) as usize;
+            let mut going = vec![true; n];
+            for y in 0..h {
+                lit.iter_mut().for_each(|v| *v = 0.0);
+                count.iter_mut().for_each(|v| *v = 0.0);
+                for (r, go) in going.iter_mut().enumerate() {
+                    let spread = ((r % RAYS_PER_CELL) as f64 + 0.5) / RAYS_PER_CELL as f64 - 0.5;
+                    let s = slope + spread * bin;
+                    let x = mirrored(first + (r as f64 + 0.5) * step + s * (y as f64 + 0.5), w);
+                    let cx = (x as usize).min(w - 1);
+                    if solid[y * w + cx] {
+                        *go = false;
+                    }
+                    count[cx] += 1.0;
+                    if *go {
+                        lit[cx] += 1.0;
+                    }
+                }
+                for x in 0..w {
+                    if !solid[y * w + x] && count[x] > 0.0 {
+                        sum[y * w + x] += weight * lit[x] / count[x];
+                    }
+                }
+            }
+        }
+        // a cell every ray reaches has the share 1 exactly, whatever the rounding of the sum
+        let share = sum.iter().map(|v| if *v > 1.0 - 1e-9 { 1.0 } else { *v as f32 }).collect();
+        DirectShares { w, h, solid, share }
+    }
+
+    /// Whether these shares were traced for the shapes of `opaque`.
+    pub fn fits(&self, opaque: &impl Opaque) -> bool {
+        let (w, h) = (opaque.w(), opaque.h());
+        w == self.w && h == self.h && (0..w * h).all(|i| opaque.solid(i % w, i / w) == self.solid[i])
+    }
+
+    /// The share at the fine cell (x, y).
+    pub fn at(&self, x: usize, y: usize) -> f32 {
+        self.share[y * self.w + x]
+    }
+}
+
+/// Light in a layer for a given lamp output at the surface, on the fine grid: the light of
+/// `light_from_profile` for the row profile of `row_profile`.
 pub fn compute_light(
     opaque: &impl Opaque,
     top: &[f64; N_BANDS],
@@ -294,22 +492,31 @@ pub fn compute_light(
     light_from_profile(opaque, &row_profile(opaque.h(), top, pool_conc, p), p.light.scatter)
 }
 
-/// The light in a layer, given the unshadowed light of every fine row (`row_profile`): a
-/// cell with nothing solid above it holds its row's light, a cell in shadow the share
-/// `scatter` of it, a solid cell none. The field holds nothing the profile and the shapes do
-/// not, so a world saves the profile alone. Rows the profile lacks are dark.
+/// The light in a layer, given the unshadowed light of every fine row (`row_profile`). The
+/// row's light is made of the direct light, the share `1 − scatter`, which comes from the
+/// lamp through Snell's window, and the scattered light, the share `scatter`, which reaches
+/// every water cell from the open water in front of and behind the rock. A water cell holds
+/// the scattered share and the part of the direct share that reaches it unblocked
+/// (`DirectShares`): its row's light with nothing above it, `scatter` of it deep in shadow,
+/// and between the two in the half shadow beside an edge. A solid cell holds none. The field
+/// holds nothing the profile and the shapes do not, so a world saves the profile alone. Rows
+/// the profile lacks are dark.
 pub fn light_from_profile(opaque: &impl Opaque, profile: &[[f32; N_BANDS]], scatter: f64) -> LightField {
-    let (w, h) = (opaque.w(), opaque.h());
-    let shade: Vec<[f32; N_BANDS]> = profile.iter().map(|row| front_share(row, scatter)).collect();
+    light_from_shares(&DirectShares::trace(opaque), profile, scatter)
+}
+
+/// `light_from_profile` with the direct shares already traced.
+pub fn light_from_shares(direct: &DirectShares, profile: &[[f32; N_BANDS]], scatter: f64) -> LightField {
+    let (w, h) = (direct.w, direct.h);
     let mut cell = vec![[0.0f32; N_BANDS]; w * h];
-    for x in 0..w {
-        let mut lit = true;
-        for y in 0..h.min(profile.len()) {
-            if opaque.solid(x, y) {
-                lit = false;
-            } else {
-                cell[y * w + x] = if lit { profile[y] } else { shade[y] };
+    for y in 0..h.min(profile.len()) {
+        for x in 0..w {
+            let i = y * w + x;
+            if direct.solid[i] {
+                continue;
             }
+            let f = scatter + (1.0 - scatter) * direct.share[i] as f64;
+            cell[i] = if f >= 1.0 { profile[y] } else { profile[y].map(|v| (f * v as f64) as f32) };
         }
     }
     LightField { cell }
@@ -531,7 +738,7 @@ mod tests {
         let bottom = fine(&l, &g, 30, 160);
         // what the water took, with the lamp's thinning over the 161 fine rows taken out
         let height = p.equipment.lamp_height_m;
-        let thinned = 100.0 * (height / (height + 161.0 * FINE_M)) as f32;
+        let thinned = 100.0 * spread_share(161.0 * FINE_M, height, REFERENCE_TOP_M) as f32;
         assert!(bottom[3] / thinned > 0.97, "450 nm: {}", bottom[3]);
         assert!((0.60..0.90).contains(&(bottom[15] / thinned)), "690 nm: {}", bottom[15]);
         assert!(fine(&l, &g, 30, 10)[15] > bottom[15]);
@@ -543,13 +750,46 @@ mod tests {
         let p = Params::default_params();
         let l = compute_light(&FineOf(&g), &TOP, &CLEAN, &p);
         let profile = row_profile(180, &TOP, &CLEAN, &p);
-        // an open column, and the water above the shelf: the unshadowed light of each row
-        for y in 0..170 {
-            assert_eq!(fine(&l, &g, 5, y), profile[y], "row {y}");
-        }
+        // the water above the shelf: the unshadowed light of each row
         for y in 0..50 {
-            assert_eq!(fine(&l, &g, 30, y), profile[y], "above the shelf, row {y}");
+            for x in [0, 5, 30, 59] {
+                assert_eq!(fine(&l, &g, x, y), profile[y], "above the shelf, ({x}, {y})");
+            }
         }
+        // a tank with nothing in the water: every water cell holds its row's light
+        let open = tank(false);
+        let l = compute_light(&FineOf(&open), &TOP, &CLEAN, &p);
+        for y in 0..170 {
+            for x in [0, 17, 59] {
+                assert_eq!(fine(&l, &open, x, y), profile[y], "open tank, ({x}, {y})");
+            }
+        }
+    }
+
+    /// The share `f` of the row's light, per band, as a field holds it.
+    fn share_of(row: &[f32; N_BANDS], f: f64) -> [f32; N_BANDS] {
+        row.map(|v| (f * v as f64) as f32)
+    }
+
+    #[test]
+    fn the_direct_light_comes_through_snells_window() {
+        let slopes = direct_slopes();
+        let total: f64 = slopes.iter().map(|(_, w)| w).sum();
+        assert!((total - 1.0).abs() < 1e-12);
+        // symmetric, strongest straight down, and no slope beyond the window's edge
+        let edge = (1.0 / WATER_INDEX).asin().tan();
+        for k in 0..SLOPES {
+            let (s, w) = slopes[k];
+            assert!((s + slopes[SLOPES - 1 - k].0).abs() < 1e-12 && (w - slopes[SLOPES - 1 - k].1).abs() < 1e-12);
+            assert!(s.abs() < edge && w > 0.0);
+        }
+        assert_eq!(slopes[SLOPES / 2].0, 0.0);
+        assert!(slopes.iter().all(|(_, w)| *w <= slopes[SLOPES / 2].1));
+        // the glass mirrors a ray back into the tank
+        assert_eq!(mirrored(3.5, 10), 3.5);
+        assert_eq!(mirrored(-1.5, 10), 1.5);
+        assert_eq!(mirrored(12.0, 10), 8.0);
+        assert_eq!(mirrored(23.0, 10), 3.0);
     }
 
     #[test]
@@ -558,16 +798,24 @@ mod tests {
         let p = Params::default_params();
         let l = compute_light(&FineOf(&g), &TOP, &CLEAN, &p);
         let profile = row_profile(180, &TOP, &CLEAN, &p);
-        // under the shelf, at its edge and deep under it alike: no fall-off with distance
-        for x in [20, 21, 30, 41] {
-            for y in [54, 100, 169] {
-                let got = fine(&l, &g, x, y);
-                for b in 0..N_BANDS {
-                    assert_eq!(got[b], (p.light.scatter * profile[y][b] as f64) as f32, "({x}, {y}) band {b}");
-                }
+        let s = p.light.scatter;
+        // right under the shelf no ray of the direct light gets through: the front share
+        for x in [24, 30, 37] {
+            for y in [54, 56] {
+                assert_eq!(fine(&l, &g, x, y), share_of(&profile[y], s), "({x}, {y})");
             }
         }
-        assert!(fine(&l, &g, 30, 60)[3] < 0.4 * fine(&l, &g, 5, 60)[3]);
+        // the half shadow: from the middle under the shelf out past its edge the light grows,
+        // and it never falls below the front share nor rises above the row's light
+        let y = 60;
+        let along: Vec<f32> = (8..=30).rev().map(|x| fine(&l, &g, x, y)[3]).collect();
+        assert!(along.windows(2).all(|p| p[1] >= p[0]), "{along:?}");
+        assert_eq!(fine(&l, &g, 30, y), share_of(&profile[y], s));
+        assert!(fine(&l, &g, 18, y)[3] > fine(&l, &g, 30, y)[3] && fine(&l, &g, 18, y)[3] < profile[y][3]);
+        assert_eq!(fine(&l, &g, 2, y), profile[y], "far from the shelf the window is clear");
+        // far below, the light from the sides of the window reaches under the shelf
+        let deep = fine(&l, &g, 30, 160)[3];
+        assert!(deep > (s * profile[160][3] as f64) as f32 && deep < profile[160][3]);
     }
 
     #[test]
@@ -610,10 +858,12 @@ mod tests {
                 }
             }
         }
-        // with the lid off, the water under the opening is lit from above
+        // with the lid off, the water under the opening gets direct light through it
         let l = compute_light(&FineOf(&open), &TOP, &CLEAN, &p);
         let (x, y) = inside[0];
-        assert_eq!(fine(&l, &open, 2 * x, 2 * y), profile[2 * y]);
+        let (fx, fy) = (2 * x, 2 * y);
+        let got = fine(&l, &open, fx, fy)[3];
+        assert!(got > (p.light.scatter * profile[fy][3] as f64) as f32 && got <= profile[fy][3], "{got}");
     }
 
     /// A layer with one more solid fine cell than its grid gives.
@@ -639,14 +889,13 @@ mod tests {
         let profile = row_profile(180, &TOP, &CLEAN, &p);
         assert_eq!(fine(&l, &g, 11, 39), profile[39], "lit above it");
         assert_eq!(fine(&l, &g, 11, 40), [0.0; N_BANDS], "dark in it");
-        for y in [41, 100, 169] {
-            let got = fine(&l, &g, 11, y);
-            for b in 0..N_BANDS {
-                assert_eq!(got[b], (p.light.scatter * profile[y][b] as f64) as f32, "row {y} band {b}");
-            }
-        }
-        assert_eq!(fine(&l, &g, 10, 41), profile[41], "the next fine column is not shaded");
-        assert_eq!(fine(&l, &g, 12, 41), profile[41]);
+        // right below it the steep rays are blocked; farther down the shadow fades out
+        let share = |y: usize| fine(&l, &g, 11, y)[3] / profile[y][3];
+        assert!(share(41) < 0.9 && share(41) > p.light.scatter as f32, "{}", share(41));
+        assert!(share(41) < share(60) && share(60) < share(160) && share(160) > 0.97, "{} {}", share(60), share(160));
+        // beside it, a lesser half shadow; a column well away is not shaded
+        assert!(fine(&l, &g, 12, 41)[3] < profile[41][3] && fine(&l, &g, 12, 41)[3] > fine(&l, &g, 11, 41)[3]);
+        assert_eq!(fine(&l, &g, 40, 41), profile[41]);
     }
 
     #[test]
@@ -672,7 +921,7 @@ mod tests {
         // the profile on the environment's rows is the coarse light of an open column
         let rows = coarse_profile(&row_profile(180, &TOP, &CLEAN, &p));
         assert_eq!(rows.len(), 90);
-        for y in 0..85 {
+        for y in 0..20 {
             assert_eq!(c.cell[y * g.w + 25], rows[y], "row {y}");
         }
         // and the sum over free fine cells counts them
@@ -696,11 +945,11 @@ mod tests {
         let mut conc = CLEAN;
         conc[Field::DomRC as usize] = 0.2;
         conc[Field::PomC as usize] = 0.3;
-        // fine row 165 ends 0.498 m under the surface, 0.708 m from a lamp 0.21 m above it
+        // fine row 165 ends 0.498 m under the surface, under a lamp 0.21 m above it
         let profile = row_profile(180, &TOP, &conc, &clear_water(0.21));
         assert!(((165 + 1) as f64 * FINE_M - 0.498).abs() < 1e-12);
         for b in 0..N_BANDS {
-            let (got, want) = (profile[165][b] as f64, TOP[b] * 0.21 / 0.708);
+            let (got, want) = (profile[165][b] as f64, TOP[b] * spread_share(0.498, 0.21, REFERENCE_TOP_M));
             assert!((got / want - 1.0).abs() < 1e-6, "band {b}: {got} vs {want}");
         }
     }
@@ -742,7 +991,7 @@ mod tests {
         assert!(moon.iter().sum::<f64>() > 0.0 && moon.iter().sum::<f64>() < 0.05 * noon.iter().sum::<f64>());
         let profile = row_profile(180, &moon, &CLEAN, &p);
         for b in (0..N_BANDS).filter(|b| moon[*b] > 1e-6) {
-            let (got, want) = (profile[165][b] as f64, moon[b] * 0.21 / 0.708);
+            let (got, want) = (profile[165][b] as f64, moon[b] * spread_share(0.498, 0.21, REFERENCE_TOP_M));
             assert!((got / want - 1.0).abs() < 1e-6, "band {b}: {got} vs {want}");
         }
     }
@@ -762,7 +1011,7 @@ mod tests {
             for row in [0usize, 9, 89] {
                 let depth = crate::config::CELL_M * (row + 1) as f64;
                 let height = p.equipment.lamp_height_m;
-                let want = 100.0 * (-k * depth).exp() * height / (height + depth);
+                let want = 100.0 * (-k * depth).exp() * spread_share(depth, height, REFERENCE_TOP_M);
                 let got = profile[2 * row + 1][b] as f64;
                 assert!((got / want - 1.0).abs() < 1e-5, "band {b}, 6 mm row {row}: {got} vs {want}");
             }
@@ -884,15 +1133,20 @@ mod tests {
         let (g, p, l, profile) = lit_shelf();
         let deep = g.slot(15, 88).unwrap();
         assert_eq!(l.at_surface(&g, &profile, None, deep, &p), [0.0; N_BANDS]);
-        // sand at the bed surface keeps the light of the water above, and no more
+        // sand at the bed surface keeps the light of the water above, and no more; the shelf
+        // high above takes a little of its direct light
         let bed = g.slot(3, 85).unwrap();
         assert_eq!(l.at_surface(&g, &profile, None, bed, &p), l.at_slot(&g, bed, &p));
-        assert_eq!(l.at_slot(&g, bed, &p), profile[84]);
-        // sand under the shelf's shadow: the front share of the water above it
+        assert_eq!(l.at_slot(&g, bed, &p), l.cell[g.w * 84 + 3]);
+        let lit = l.at_slot(&g, bed, &p)[3];
+        assert!(lit < profile[84][3] && lit > 0.5 * profile[84][3], "{lit}");
+        // sand under the shelf's shadow: the light of the water above it. Sixty fine rows
+        // under a shelf in a tank this narrow, the shadow and its mirror images in the glass
+        // have spread over the whole bed
         let shaded = g.slot(15, 85).unwrap();
         let got = l.at_surface(&g, &profile, None, shaded, &p);
         assert_eq!(got, l.cell[g.w * 84 + 15]);
-        assert!(got[3] > 0.0 && got[3] < 0.4 * profile[84][3]);
+        assert!(got[3] > (p.light.scatter * profile[84][3] as f64) as f32 && got[3] < profile[84][3], "{}", got[3]);
     }
 
     /// A block of coral, 4 fine cells wide and 4 high, in open water: fine columns 20..24,
@@ -917,16 +1171,15 @@ mod tests {
         let profile = row_profile(g.h * FINE, &TOP, &CLEAN, &p);
         let fw = g.w * FINE;
         let s = p.light.scatter;
-        // above the block the beam, in it nothing, below it the front share and not the beam
+        // above the block the beam, in it nothing, right below it the front share, and
+        // farther down the shadow fades as the window's slanting rays pass the block
         assert_eq!(l.cell[59 * fw + 21], profile[59]);
         assert_eq!(l.cell[61 * fw + 21], [0.0; N_BANDS]);
-        for y in [64, 100, 160] {
-            for b in 0..N_BANDS {
-                assert_eq!(l.cell[y * fw + 21][b], (s * profile[y][b] as f64) as f32, "row {y}, band {b}");
-            }
-        }
-        // the column beside the block is lit all the way down
-        assert_eq!(l.cell[100 * fw + 24], profile[100]);
+        assert_eq!(l.cell[64 * fw + 21], share_of(&profile[64], s));
+        let share = |y: usize| l.cell[y * fw + 21][3] / profile[y][3];
+        assert!(share(64) < share(100) && share(100) < share(160) && share(160) < 1.0, "{} {}", share(100), share(160));
+        // a column well beside the block is lit all the way down
+        assert_eq!(l.cell[70 * fw + 50], profile[70]);
         // and the environment cell half under the block... is the mean of its free fine cells
         let coarse = l.coarsen(&fine);
         assert_eq!(coarse.cell[30 * g.w + 10], [0.0; N_BANDS], "a cell full of coral holds no light");
@@ -986,7 +1239,7 @@ mod tests {
     }
 
     /// The rule's consequence for sand that sees only shaded water beside it: the scattered
-    /// share of the front share, `scatter²` of its row's light.
+    /// share of the front share, about `scatter²` of its row's light.
     #[test]
     fn sand_under_an_overhang_gets_scatter_squared_of_the_row() {
         let base = tank(false);
@@ -1006,16 +1259,19 @@ mod tests {
         assert!(!g.open_above(mound) && g.water_faces(mound) == 2);
         let got = l.at_surface(&g, &rows, None, mound, &p);
         let s = p.light.scatter;
+        // (and no more than a trace above it: a few of the window's slanting rays reach the
+        // water beside the mound past the ledge's ends)
         for b in 0..N_BANDS {
             let want = s * s * rows[84][b] as f64;
-            assert!((got[b] as f64 / want - 1.0).abs() < 1e-6, "band {b}: {} vs {want}", got[b]);
+            assert!((0.0..0.01).contains(&(got[b] as f64 / want - 1.0)), "band {b}: {} vs {want}", got[b]);
         }
-        // sand with shaded water above it gets the front share itself
+        // sand with shaded water above it gets the front share itself, and the half shadow's
+        // direct light where the ledge's end is near
         let bed = g.slot(12, 85).unwrap();
         let got = l.at_surface(&g, &rows, None, bed, &p);
         for b in 0..N_BANDS {
             let want = s * rows[84][b] as f64;
-            assert!((got[b] as f64 / want - 1.0).abs() < 1e-6, "band {b}");
+            assert!((0.0..0.3).contains(&(got[b] as f64 / want - 1.0)), "band {b}: {} vs {want}", got[b]);
         }
     }
 
@@ -1029,16 +1285,58 @@ mod tests {
     #[test]
     fn schedule_interpolates_and_wraps() {
         let s = default_schedule();
-        assert_eq!(s.levels(3 * 3600), vec![0.0; 4]);
-        assert!((s.levels(8 * 3600 + 1800)[1] - 0.5).abs() < 1e-9); // royal blue half-way up
-        assert!((s.levels(9 * 3600)[3] - 0.5).abs() < 1e-9); // white ramps until ten
-        assert_eq!(s.levels(12 * 3600), vec![1.0; 4]);
-        assert!((s.levels(17 * 3600 + 1800)[3] - 0.5).abs() < 1e-9); // white fading
+        assert_eq!(s.levels(3 * 3600), vec![0.0; 5]);
+        // half-way between two points, half-way between their levels
+        let half = s.levels(8 * 3600 + 900);
+        assert!((half[4] - 0.3).abs() < 1e-9, "{half:?}"); // the warm channel half-way up
+        assert!((s.levels(9 * 3600 + 1800)[3] - 0.625).abs() < 1e-9); // white ramps until ten
+        assert_eq!(s.levels(12 * 3600), vec![1.0; 5]);
         // the day's programme ends in darkness: the moonlight is not part of it
-        assert_eq!(s.levels(19 * 3600), vec![0.0; 4]);
-        assert_eq!(s.levels(20 * 3600), vec![0.0; 4]);
-        assert_eq!(s.levels(23 * 3600 + 1800), vec![0.0; 4]);
-        assert_eq!(s.levels(0), vec![0.0; 4]);
+        assert_eq!(s.levels(19 * 3600), vec![0.0; 5]);
+        assert_eq!(s.levels(20 * 3600), vec![0.0; 5]);
+        assert_eq!(s.levels(23 * 3600 + 1800), vec![0.0; 5]);
+        assert_eq!(s.levels(0), vec![0.0; 5]);
+    }
+
+    #[test]
+    fn a_schedule_eases_between_its_points() {
+        let s = Schedule { points: vec![(0, vec![0.0]), (1000, vec![1.0]), (2000, vec![1.0]), (3000, vec![0.0])] };
+        // a smoothstep: slow near the points, a straight line's value half-way
+        assert!((s.levels(100)[0] - 0.028).abs() < 1e-9);
+        assert!((s.levels(500)[0] - 0.5).abs() < 1e-9);
+        assert!((s.levels(900)[0] - 0.972).abs() < 1e-9);
+        assert_eq!(s.levels(1000)[0], 1.0);
+        // no step at a point: the level just before and just after it are close
+        assert!((s.levels(999)[0] - s.levels(1001)[0]).abs() < 1e-5);
+        assert!(s.levels(2600)[0] < 0.5 && s.levels(2600)[0] > s.levels(2700)[0]);
+    }
+
+    #[test]
+    fn dawn_and_dusk_are_warm_and_the_blue_hour_is_blue() {
+        let lamp = Lamp::default_lamp(500.0);
+        let s = default_schedule();
+        // the red share of the light (600 to 700 nm) against the blue (420 to 500 nm)
+        let red_to_blue = |t: u32| {
+            let out = lamp.output(&s.levels(t));
+            out[11..].iter().sum::<f64>() / out[2..6].iter().sum::<f64>()
+        };
+        let noon = red_to_blue(12 * 3600);
+        let dawn = red_to_blue(8 * 3600 + 30 * 60);
+        let sunset = red_to_blue(18 * 3600);
+        let blue_hour = red_to_blue(18 * 3600 + 45 * 60);
+        assert!(dawn > 3.0 * noon && sunset > 2.0 * noon, "noon {noon}, dawn {dawn}, sunset {sunset}");
+        assert!(blue_hour < sunset, "blue hour {blue_hour}, sunset {sunset}");
+        // the tone changes smoothly: from one minute to the next (the light's own step) no band
+        // changes by more than 5 % of its noon light
+        let full = lamp.output(&s.levels(12 * 3600));
+        let mut last = lamp.output(&s.levels(7 * 3600));
+        for t in (7 * 3600..20 * 3600).step_by(60) {
+            let out = lamp.output(&s.levels(t));
+            for b in 0..N_BANDS {
+                assert!((out[b] - last[b]).abs() < 0.05 * full[b], "second {t}, band {b}");
+            }
+            last = out;
+        }
     }
 
     const LUNATION_S: f64 = SYNODIC_DAYS * 86400.0;
@@ -1118,16 +1416,22 @@ mod tests {
     #[test]
     fn lamp_at_full_gives_surface_par() {
         let lamp = Lamp::default_lamp(300.0);
-        assert_eq!(lamp.channels.len(), 4);
-        let out = lamp.output(&[1.0; 4]);
+        assert_eq!(lamp.channels.len(), 5);
+        // the four daylight channels give the surface's light, the warm channel adds its share
+        let out = lamp.output(&[1.0, 1.0, 1.0, 1.0, 0.0]);
         assert!((out.iter().sum::<f64>() - 300.0).abs() < 1e-9);
+        let warm = lamp.output(&[0.0, 0.0, 0.0, 0.0, 1.0]);
+        assert!((warm.iter().sum::<f64>() - WARM_SHARE * 300.0).abs() < 1e-9);
+        // amber and deep red: nearly all of it from 560 nm up, peaks in 580..600 and 640..680
+        assert!(warm[9..].iter().sum::<f64>() > 0.99 * warm.iter().sum::<f64>());
+        assert!(warm[10] > warm[12] && warm[13] > warm[12] && warm[14] > warm[12]);
         for ch in &lamp.channels {
             assert!((ch.spectrum.iter().sum::<f64>() - 1.0).abs() < 1e-12);
         }
         // a reef lamp is blue-heavy: more light below 500 nm than above
         assert!(out[..6].iter().sum::<f64>() > out[6..].iter().sum::<f64>());
-        assert_eq!(lamp.output(&[0.0; 4]), [0.0; N_BANDS]);
-        let royal_only = lamp.output(&[0.0, 1.0, 0.0, 0.0]);
+        assert_eq!(lamp.output(&[0.0; 5]), [0.0; N_BANDS]);
+        let royal_only = lamp.output(&[0.0, 1.0, 0.0, 0.0, 0.0]);
         let peak = (0..N_BANDS).max_by(|a, b| royal_only[*a].partial_cmp(&royal_only[*b]).unwrap()).unwrap();
         assert_eq!(peak, 3); // 440..460 nm
     }

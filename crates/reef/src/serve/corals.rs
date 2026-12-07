@@ -557,7 +557,7 @@ mod tests {
     #[test]
     fn the_face_light_is_scaled_as_the_light_picture() {
         let mut w = crate::test_world::corals(3);
-        let full = w.equip.lamp.output(&[1.0; 4]);
+        let full = w.equip.lamp.output(&[1.0; 5]);
         // night, no moon: every light byte 0
         w.relight(&[0.0; N_BANDS]);
         let s = state(&w, &full);

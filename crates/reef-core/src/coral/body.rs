@@ -753,7 +753,7 @@ mod tests {
     fn long_scale_check_of_production_against_upkeep() {
         let (colony, sp) = one_patch();
         let p = params();
-        let lamp = crate::light::Lamp::default_lamp(p.equipment.surface_par).output(&[1.0; 4]);
+        let lamp = crate::light::Lamp::default_lamp(p.equipment.surface_par).output(&[1.0; 5]);
         let mut clean = [0.0; N_FIELDS];
         clean[Field::O2 as usize] = 0.2;
         let profile = crate::light::row_profile(180, &lamp, &clean, &p);

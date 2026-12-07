@@ -713,7 +713,7 @@ mod tests {
         assert_eq!(s.second_of_day, 0, "the world is saved at step 0");
         // midnight: the day's programme is off, the moon gives what its phase allows
         let moon = 0.02 * reef_core::light::moon_lit(world.clock.unix_s(0));
-        assert_eq!(s.lamp_levels, vec![moon, moon, moon, 0.0]);
+        assert_eq!(s.lamp_levels, vec![moon, moon, moon, 0.0, 0.0]);
         assert!(moon > 0.0 && moon < 0.02);
     }
 
@@ -723,7 +723,7 @@ mod tests {
         world.step = 12 * 3600 / 10;
         let s = measure(&world);
         assert_eq!(s.second_of_day, 12 * 3600);
-        assert_eq!(s.lamp_levels, vec![1.0; 4]);
+        assert_eq!(s.lamp_levels, vec![1.0; 5]);
         assert!(s.par_surface > 0.0);
         assert!(table(&s).contains("12:00:00"));
     }

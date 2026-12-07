@@ -35,12 +35,16 @@
 // draws its picture anew on every animation frame, since its polyps, stalks and motes move
 // on the browser's clock; otherwise only when the pictures changed.
 
+import { CLOUD_STEP_PX, cloudRow, cloudStrength } from "./clouds.js";
 import { fit, Pan, wheelSteps, wholeZoom } from "./fit.js";
 import { drawSurround } from "./surround.js";
 
 // The longest time one animation frame may stand for, seconds: a tab that was hidden does
 // not jump along the tank when it is shown again.
 const LONGEST_TICK_S = 1;
+// While clouds pass (clouds.js) the canvas is painted anew this often, milliseconds: they
+// move a fraction of an art pixel in that time.
+const CLOUD_EVERY_MS = 100;
 
 export class View {
   constructor(canvas) {
@@ -84,6 +88,15 @@ export class View {
     this.overlay = null;
     this.overCanvas = document.createElement("canvas");
     this.overCtx = this.overCanvas.getContext("2d");
+    // the clouds passing the sun (clouds.js): one row of samples along the tank, laid over
+    // the tank multiplying; none for whoever asks the browser for reduced motion
+    this.cloudCanvas = document.createElement("canvas");
+    this.cloudCtx = this.cloudCanvas.getContext("2d");
+    this.cloudImage = null;
+    this.cloudMs = -Infinity;
+    // how much brighter than simulated this viewer wants the tank drawn (1 to 3): picture only
+    this.brightness = 1;
+    this.cloudsOn = !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
     window.addEventListener("resize", () => this.fit());
     this.watchRatio();
     this.listenForDrags();
@@ -100,6 +113,10 @@ export class View {
     this.scene = scene;
     this.picture.width = scene.width;
     this.picture.height = scene.height;
+    const samples = Math.ceil(scene.width / CLOUD_STEP_PX);
+    this.cloudCanvas.width = samples;
+    this.cloudCanvas.height = 1;
+    this.cloudImage = new ImageData(samples, 1);
     // shares the scene's pixels: no copy is made when the scene changes
     this.image = new ImageData(scene.pixels, scene.width, scene.height);
     this.coralScene = null;
@@ -270,6 +287,11 @@ export class View {
     this.lastMs = ms;
     if (!this.layout) return;
     this.putPicture(ms);
+    // passing clouds move on
+    if (this.cloudStrength() > 0 && ms - this.cloudMs >= CLOUD_EVERY_MS) {
+      this.cloudMs = ms;
+      this.dirty = true;
+    }
     // (a layer shown holds the drift: what is read stays in place)
     if (!this.driftHeld && !this.placing) this.pan.tick(dt);
     if (this.dirty || this.pan.offset !== this.paintedOffset || this.pan.offsetY !== this.paintedOffsetY) this.paint();
@@ -290,6 +312,8 @@ export class View {
     // the tank; the context forgets this setting whenever the canvas is resized
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(this.picture, offset, offsetY, viewW, viewH, tankLeft, tankTop, shownW, tankH);
+    this.paintBrighter(offset, offsetY, viewW, viewH, tankLeft, tankTop, shownW, tankH);
+    this.paintClouds(offset, viewW, tankLeft, tankTop, shownW, tankH);
     this.dirty = false;
     this.paintedOffset = offset;
     this.paintedOffsetY = offsetY;
@@ -298,6 +322,55 @@ export class View {
       // how long this redraw took, milliseconds
       paintMs: (performance.now() - began).toFixed(2),
     });
+  }
+
+  // The viewer's own brightness (1 to 3): what this browser shows, never sent to the tank.
+  setBrightness(b) {
+    const v = Math.min(3, Math.max(1, Number(b) || 1));
+    if (v === this.brightness) return;
+    this.brightness = v;
+    this.dirty = true;
+  }
+
+  // Brightens the tank as drawn by the viewer's brightness: the picture added onto itself
+  // (`lighter`) at the strength the brightness asks beyond 1, so every colour is scaled by it
+  // and clips at white.
+  paintBrighter(offset, offsetY, viewW, viewH, left, top, w, h) {
+    let more = this.brightness - 1;
+    if (more <= 0) return;
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.imageSmoothingEnabled = false;
+    while (more > 1e-6) {
+      ctx.globalAlpha = Math.min(1, more);
+      ctx.drawImage(this.picture, offset, offsetY, viewW, viewH, left, top, w, h);
+      more -= 1;
+    }
+    ctx.restore();
+  }
+
+  // How strongly clouds show now (clouds.js: cloudStrength of the lamp's brightest channel),
+  // 0 while they are off, the lamp unknown, or a layer is shown.
+  cloudStrength() {
+    if (!this.cloudsOn || !this.cloudImage || !this.lamp || !this.lamp.levels || this.driftHeld) return 0;
+    return cloudStrength(Math.max(0, ...this.lamp.levels));
+  }
+
+  // Lays the clouds over the tank as drawn: the row of samples for now, stretched smoothly over
+  // the part of the tank shown, multiplying its colours.
+  paintClouds(offset, viewW, left, top, w, h) {
+    const strength = this.cloudStrength();
+    if (strength <= 0) return;
+    const samples = this.cloudCanvas.width;
+    cloudRow(this.cloudImage.data, samples, this.cloudMs / 1000, this.scene.seed | 0, strength);
+    this.cloudCtx.putImageData(this.cloudImage, 0, 0);
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.globalCompositeOperation = "multiply";
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(this.cloudCanvas, offset / CLOUD_STEP_PX, 0, viewW / CLOUD_STEP_PX, 1, left, top, w, h);
+    ctx.restore();
   }
 
   // A turn of the mouse wheel over the tank zooms in or out by whole steps about the pointer
