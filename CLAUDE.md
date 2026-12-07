@@ -13,6 +13,10 @@
   migration with settling, the long `#[ignore]`d tests) are never part of the normal suite. They are
   run on demand only, once, after a stage is fully implemented, and only where needed. They are not
   run per task or per plan while the stage is still being built.
+- Exception for stage 3 (decided by the owner, 2026-12-07): each completed patch of stage 3
+  (`docs/superpowers/specs/2026-12-07-stage3-cast-design.md`, section 3) gets one on-demand
+  multi-day side-world check, run once when the patch is complete. It is not part of the normal
+  suite and is not run per task.
 - Always build and test in release.
 
 ## Hardware
