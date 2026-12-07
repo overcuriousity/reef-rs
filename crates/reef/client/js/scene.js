@@ -42,10 +42,9 @@
 //   not end in one hard line there (CONTACT_SHADOW, SAND_BLEND_PX).
 // - Grain: rock and sand take a factor per art pixel, 1 + GRAIN × (hash − ½) × 2, seeded by
 //   the tank's seed.
-// - Shafts: SHAFTS × the lamp's level (the largest of `rowLight` over 255) times a fixed
-//   pattern of slanting bands (0 to 1, fading downward) times the lamp's colour (the
-//   converter's colour of white under the brightest row's light, its largest channel 1) are
-//   added to the linear colour before the transfer curve. None when the lamp is off.
+// - The lamp's level (`lampLevel`: the largest of `rowLight` over 255) and colour (`lampLin`:
+//   the converter's colour of white under the brightest row's light, its largest channel 1)
+//   are kept for the light shafts, which the view draws over the picture (shafts.js).
 // - Haze: each art pixel at depth d is mixed toward the back pane's colour of its picture row
 //   by HAZE × d, on the sRGB bytes (`hazed`, one rule for everything drawn in the tank).
 // This is picture only: films do not grow by what is drawn here; the layers and the inspector
@@ -59,7 +58,7 @@
 // given.
 
 import { makeConverter, srgbByte } from "./colour.js";
-import { REFLECTANCE, GRAIN, ROCK_DETAIL_CELLS, CONTACT_SHADOW, CONTACT_PX, CONTACT_DEPTH, SAND_BLEND_PX, SAND_BLEND_SOFT, ROCK_TEXTURE, ROCK_PIT, ROCK_PIT_BELOW, HAZE, SHAFTS, SIDE_GLASS, SURFACE_SHOWS } from "./palette.js";
+import { REFLECTANCE, GRAIN, ROCK_DETAIL_CELLS, CONTACT_SHADOW, CONTACT_PX, CONTACT_DEPTH, SAND_BLEND_PX, SAND_BLEND_SOFT, ROCK_TEXTURE, ROCK_PIT, ROCK_PIT_BELOW, HAZE, SIDE_GLASS, SURFACE_SHOWS } from "./palette.js";
 import { BACK_SCALE, EYE_Y, DEPTH, layerSize } from "./projection.js";
 import { bodyOf, shadeOf, sampleCells } from "./body.js";
 import { lifted, nightReflect, ungained } from "./night.js";
@@ -202,37 +201,6 @@ export function bedHeights(kinds, cw, ch) {
   return out;
 }
 
-// The shafts' pattern at each art pixel, 0 to 1: a few slanting bands of light from the
-// surface, widening and fading downward, fixed by the seed. Picture only.
-function shaftPattern(seed, w, h) {
-  const out = new Float32Array(w * h);
-  const n = Math.max(2, Math.round(w / 160));
-  const bands = [];
-  for (let i = 0; i < n; i++) {
-    bands.push({
-      x: ((i + 0.3 + 0.4 * hash01(seed, 7001, i)) * w) / n,
-      lean: 0.15 + 0.15 * hash01(seed, 7002, i),
-      width: 6 + 8 * hash01(seed, 7003, i),
-      strength: 0.6 + 0.4 * hash01(seed, 7004, i),
-    });
-  }
-  for (let py = 0; py < h; py++) {
-    const fade = 1 - py / h;
-    for (const b of bands) {
-      const half = b.width * (1 + (1.4 * py) / h);
-      const centre = b.x + b.lean * py;
-      const from = Math.max(0, Math.floor(centre - half));
-      const to = Math.min(w - 1, Math.ceil(centre + half));
-      for (let px = from; px <= to; px++) {
-        const t = 1 - Math.abs(px + 0.5 - centre) / half;
-        if (t > 0) out[py * w + px] += b.strength * fade * t * t * (3 - 2 * t);
-      }
-    }
-  }
-  for (let i = 0; i < out.length; i++) if (out[i] > 1) out[i] = 1;
-  return out;
-}
-
 // Whether `x` is a picture of kinds (anything with a length) rather than options.
 const isKinds = (x) => x != null && typeof x === "object" && typeof x.length === "number";
 
@@ -241,7 +209,7 @@ export class Scene {
   // water until `setKinds`. The options may come in its place (`new Scene(hello, options)`).
   // `options.adaptation`: the degree of the eye's adaptation to the lamp (colour.js); the
   // palette's ADAPTATION when not given. `options.grain`: the grain, GRAIN when not given (0
-  // in tests that compare light levels). `options.haze`, `options.shafts`: HAZE and SHAFTS
+  // in tests that compare light levels). `options.haze`: HAZE
   // when not given. `options.shading`: how much of the body's shade the rock shows, 0 (flat)
   // to 1 (all, the default). `options.seam`: false leaves out the seam of rock and sand (for
   // tests that compare light levels). `options.rockTexture` is accepted and not used.
@@ -275,7 +243,6 @@ export class Scene {
     this.seed = Number(hello.cfg.seed);
     this.grainAmount = options.grain ?? GRAIN;
     this.haze = options.haze ?? HAZE;
-    this.shafts = options.shafts ?? SHAFTS;
     this.shading = options.shading ?? 1;
     this.seamOn = options.seam ?? true;
     const n = this.width * this.height;
@@ -296,7 +263,6 @@ export class Scene {
     for (let py = 0; py < this.height; py++) {
       for (let px = 0; px < this.width; px++) this.grain[py * this.width + px] = grainFactor(this.seed, px, py, this.grainAmount);
     }
-    this.shaft = shaftPattern(this.seed, this.width, this.height);
     // reused by update
     this.cellLight = new Float32Array(cells * this.bands);
     this.cellFilm = new Float32Array(cells * this.bands);
@@ -801,8 +767,6 @@ export class Scene {
     const rock = REFLECTANCE.rock;
     const sand = REFLECTANCE.sand;
     const body = this.rockBody;
-    const shafts = this.shafts * this.lampLevel;
-    const lamp = this.lampLin;
     const haze = this.haze;
     const pane = this.paneBytes;
     const night = this.weight;
@@ -851,12 +815,6 @@ export class Scene {
           // the night lift; its shade is 1 because `g` multiplies the whole sum below
           const r = f === FACE.back ? nr.back : f === FACE.side ? nr.side : f === FACE.surface ? nr.surface : f === FACE.rock ? nr.rock : nr.sand;
           lifted(lin, r, 1, night, lin);
-        }
-        if (shafts > 0) {
-          const s = (shafts * this.shaft[p]) / g;
-          lin[0] += s * lamp[0];
-          lin[1] += s * lamp[1];
-          lin[2] += s * lamp[2];
         }
         linearToBytes(lin, g, out, 4 * p);
         if (d > 0 && haze > 0) {

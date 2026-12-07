@@ -11,9 +11,9 @@
 // moonlight are as they were.
 
 // The most a cloud dims a column, as a share of its light.
-export const CLOUD_DEPTH = 0.16;
+export const CLOUD_DEPTH = 0.35;
 // How fast the pattern drifts along the tank, art pixels of 1.5 mm per second.
-export const CLOUD_SPEED_PX = 5;
+export const CLOUD_SPEED_PX = 12;
 // The lamp's level (its brightest channel, 0 to 1) at or below which there are no clouds, and
 // from which they are at full strength.
 export const NIGHT_LEVEL = 0.05;
@@ -42,12 +42,12 @@ function knot(i, seed, salt) {
 // sky whose share of cloud rises and falls over minutes.
 export function cloudCover(x, t, seed = 0) {
   const drift = x - CLOUD_SPEED_PX * t;
-  const big = noise1(drift / 260 + t / 400, seed, 1);
-  const small = noise1((x - 1.4 * CLOUD_SPEED_PX * t) / 140, seed, 2);
+  const big = noise1(drift / 150 + t / 300, seed, 1);
+  const small = noise1((x - 1.4 * CLOUD_SPEED_PX * t) / 70, seed, 2);
   const sky = 0.5 + 0.5 * Math.sin(t / 150 + 6.28 * knot(0, seed, 3));
   const v = 0.7 * big + 0.3 * small + 0.18 * (sky - 0.5);
-  const lo = 0.42;
-  const hi = 0.78;
+  const lo = 0.45;
+  const hi = 0.66;
   const c = Math.min(1, Math.max(0, (v - lo) / (hi - lo)));
   return c * c * (3 - 2 * c);
 }

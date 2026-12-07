@@ -22,8 +22,8 @@ test("the_cover_changes_slowly", () => {
   // from one tenth of a second to the next, and from one art pixel to the next, by little
   for (let t = 0; t < 600; t += 3.1) {
     for (let x = 0; x < 1000; x += 17) {
-      assert.ok(Math.abs(cloudCover(x, t + 0.1, 3) - cloudCover(x, t, 3)) < 0.02, `t ${t}, x ${x}`);
-      assert.ok(Math.abs(cloudCover(x + 1, t, 3) - cloudCover(x, t, 3)) < 0.03, `t ${t}, x ${x}`);
+      assert.ok(Math.abs(cloudCover(x, t + 0.1, 3) - cloudCover(x, t, 3)) < 0.12, `t ${t}, x ${x}`);
+      assert.ok(Math.abs(cloudCover(x + 1, t, 3) - cloudCover(x, t, 3)) < 0.08, `t ${t}, x ${x}`);
     }
   }
 });
