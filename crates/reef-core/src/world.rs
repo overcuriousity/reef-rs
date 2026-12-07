@@ -1244,11 +1244,16 @@ impl World {
 
     /// Once an hour, after growth, in colony order: every stony colony that would release a
     /// larva (`coral::breed::wants_to_spawn`, by its patches' last answers) releases one,
-    /// and it settles in its parent's layer (`coral::breed::settle`). A colony releases at
-    /// most one larva a turn, and a recruit none in the turn it settled. Returns whether a
-    /// colony was added.
+    /// and it settles on rock of either layer, the front of the rock included, where the noon
+    /// light and the current are what its species needs (`coral::breed::settle`). A colony
+    /// releases at most one larva a turn, and a recruit none in the turn it settled. Returns
+    /// whether a colony was added.
     pub(crate) fn spawn_corals(&mut self, sensed: &Sensed) -> bool {
         let mut changed = false;
+        // what the places offer, made when a larva first needs it and again after a recruit
+        // has changed the shapes
+        let mut ground: Option<(crate::coral::place::NoonLight, [Flow; 2])> = None;
+        let mut needs: Vec<Option<crate::coral::needs::Needs>> = vec![None; self.corals.species.len()];
         for i in 0..self.corals.colonies.len().min(sensed.exprs.len()) {
             let c = &self.corals.colonies[i];
             let sp = &self.corals.species[c.species as usize];
@@ -1259,24 +1264,25 @@ impl World {
             if !crate::coral::breed::wants_to_spawn(c, sp, &sensed.exprs[i], &areas) {
                 continue;
             }
-            let (layer, parent) = (c.layer, c.id);
-            let light = match layer {
-                Layer::Rock => &self.light,
-                Layer::Front => &self.light_front,
-            };
+            let (species, parent) = (c.species as usize, c.id);
+            let needs = needs[species].get_or_insert_with(|| sp.needs(&self.params)).clone();
+            let (noon, speeds) =
+                ground.get_or_insert_with(|| (crate::coral::place::NoonLight::of(self), self.speeds()));
+            let at = crate::coral::breed::Ground { light: [&noon.light[0], &noon.light[1]], speeds, needs: &needs };
             let settled = crate::coral::breed::settle(
                 &mut self.corals,
                 [&self.grid, &self.front],
-                light,
+                &at,
                 i,
                 &self.cfg,
                 self.cfg.seed,
                 self.step,
                 &self.params,
             );
-            if let Some((child, cells)) = settled {
+            if let Some((child, layer, cells)) = settled {
                 self.shape_changed(layer, &cells);
                 self.events.push(Event::CoralSpawned { parent, child, step: self.step });
+                ground = None;
                 changed = true;
             }
         }
@@ -3911,14 +3917,15 @@ mod tests {
             w.step();
         }
         assert_eq!(w.corals.colonies.len(), 2);
-        let rock = w.grid.n_inside();
+        // (the recruit may have settled in either layer, on the front of the rock too)
+        let rock = w.grid.n_inside() + w.front.n_inside();
         // the recruit dies at once, with no skeleton yet (`kill` thins its tissue by hand)
         assert_eq!(w.corals.colonies[1].skeleton_mol, 0.0);
         kill(&mut w, 1);
         let start = w.inventory();
         w.step = FLOW_AT;
         assert!(w.skeleton_to_rock());
-        assert!(w.grid.n_inside() > rock, "its dead disc is rock now");
+        assert!(w.grid.n_inside() + w.front.n_inside() > rock, "its dead disc is rock now");
         assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
         w.check_shape().unwrap();
         w.check_finite().unwrap();

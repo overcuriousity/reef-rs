@@ -86,7 +86,7 @@ pub struct Fit {
 
 /// Light is enough from `par_min` to `par_stress` inclusive: never with no `par_min`, with
 /// no upper end with no `par_stress`. No shape, no light.
-fn light_level(par: Option<f64>, needs: &Needs) -> Level {
+pub(crate) fn light_level(par: Option<f64>, needs: &Needs) -> Level {
     let par = par.unwrap_or(0.0);
     if needs.par_stress.is_some_and(|most| par > most) {
         Level::TooMuch
@@ -98,7 +98,7 @@ fn light_level(par: Option<f64>, needs: &Needs) -> Level {
 }
 
 /// Current is enough at or above `flow_min`; more is never too much.
-fn flow_level(flow_m_s: f64, needs: &Needs) -> Level {
+pub(crate) fn flow_level(flow_m_s: f64, needs: &Needs) -> Level {
     if needs.flow_min.is_some_and(|least| flow_m_s >= least) { Level::Ok } else { Level::TooLittle }
 }
 
