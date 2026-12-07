@@ -119,6 +119,11 @@ pub struct Body {
     /// How many times the reach of molecular diffusion through the boundary layer the
     /// tissue's uptake of phosphate has.
     pub po4_reach: f64,
+    /// The water the polyps clear of copepods that touch them, m³ per m² of tissue per s at
+    /// full extension (`body::catch_hazard`); 0, or absent from the file, for a coral that
+    /// catches none.
+    #[serde(default)]
+    pub catch_copepods: f64,
 }
 
 /// What a stony coral has besides: calcification and the shape of its branches. Lengths in
@@ -292,6 +297,7 @@ impl SpeciesDef {
             ("body.sym_loss", b.sym_loss),
             ("body.reserve_max", b.reserve_max),
             ("body.dom_uptake_m_per_day", b.dom_uptake_m_per_day),
+            ("body.catch_copepods", b.catch_copepods),
         ] {
             number(what, v)?;
         }

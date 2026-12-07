@@ -49,6 +49,9 @@ pub struct PatchEnv {
     pub crown_m2: f64,
     /// Whether a patch of another colony stands within this patch's reach (`Corals::contacts`).
     pub in_reach: bool,
+    /// Carbon of the animals this patch caught in this step, mol C (`catch_hazard`); set by
+    /// the coral step, 0 elsewhere.
+    pub prey_c: f64,
 }
 
 /// The most a colony could take in one coral step: of each field of the open water (mol),
@@ -108,6 +111,8 @@ pub struct ColonyOut {
     pub eaten_pom_c: f64,
     /// Dissolved organic carbon taken up through the tissue, mol: for the day's totals.
     pub absorbed_c: f64,
+    /// Carbon of the animals caught, mol: for the day's totals.
+    pub prey_c: f64,
     pub cells: Vec<CellOut>,
     pub d_reserve: f64,
     pub d_skeleton: f64,
@@ -149,6 +154,8 @@ struct Prepared {
     upkeep: f64,
     mean_mucus: f64,
     bound: Demand,
+    /// Carbon of the animals the patches caught, mol C.
+    prey: f64,
 }
 
 const DAY_S: f64 = 86400.0;
@@ -178,6 +185,12 @@ fn prepare(
     let (mut sym_room, mut host_room, mut calc) = (0.0, 0.0, 0.0);
     // the most carbon that could come in, and the most nitrogen and phosphorus the food could bring
     let (mut income, mut food_n, mut food_p) = (0.0, 0.0, 0.0);
+    // Animals caught (`catch_hazard`): they become particles before they are digested, as
+    // caught drifting cells do.
+    let prey: f64 = envs.iter().map(|e| e.prey_c.max(0.0)).sum();
+    income += b.assim * prey;
+    food_n += b.assim * prey * BIOMASS_N_PER_C;
+    food_p += b.assim * prey * BIOMASS_P_PER_C;
     for ((cell, env), expr) in colony.cells.iter().zip(envs).zip(expr) {
         let a = env.area_m2;
         // The host tissue that fills the cell: a stony coral's lies on its surface, a soft
@@ -330,7 +343,7 @@ fn prepare(
         + buildable * per_c
         + calc * sp.stony.as_ref().map_or(0.0, |st| st.cost_calc_kj) / BURN_KJ
         + bound.fields[Field::No3 as usize] * p.microbe.cost_no3 / BURN_KJ;
-    Prepared { patches, host_c, sym_c, upkeep, mean_mucus: if area > 0.0 { mucus / area } else { 0.0 }, bound }
+    Prepared { patches, host_c, sym_c, upkeep, mean_mucus: if area > 0.0 { mucus / area } else { 0.0 }, bound, prey }
 }
 
 /// The most this colony would take from each field of the open water and of the drifting
@@ -344,6 +357,18 @@ pub fn demand(
     p: &Params,
 ) -> Demand {
     prepare(colony, sp, envs, expr, dt_s, p).bound
+}
+
+/// How likely, per second, a patch catches one animal that stands in a fine cell touching it:
+/// the water its polyps clear of such prey (`catch_copepods`, m³ per m² of tissue per s, at
+/// the polyps' extension) over the volume of that fine cell (`cell_m3`), in which the animal is
+/// anywhere. 0 for a patch that touches no water or a species that catches none.
+pub fn catch_hazard(b: &Body, ext: f32, area_m2: f64, cell_m3: f64) -> f64 {
+    if area_m2 <= 0.0 || cell_m3 <= 0.0 || b.catch_copepods <= 0.0 {
+        return 0.0;
+    }
+    let e = b.ext_floor + (1.0 - b.ext_floor) * (ext as f64).clamp(0.0, 1.0);
+    b.catch_copepods * area_m2 * e / cell_m3
 }
 
 /// Units of each reaction and of each plain transfer a budget runs, in mol.
@@ -370,6 +395,8 @@ struct Tally {
     shed: f64,
     /// Drifting cells caught, mol C: they become particles before they are digested.
     caught: f64,
+    /// Animals caught, mol C: they too become particles before they are digested.
+    prey: f64,
     /// Nitrogen and phosphorus of digested particles built straight into tissue.
     n_from_food: f64,
     p_from_food: f64,
@@ -409,7 +436,7 @@ impl Tally {
             reserve += r.reserve_c * units;
             skeleton += r.skeleton * units;
         }
-        let to_particles = self.shed + self.caught;
+        let to_particles = self.shed + self.caught + self.prey;
         d_pool[Field::PomC as usize] += to_particles;
         d_pool[Field::PomN as usize] += to_particles * BIOMASS_N_PER_C - self.n_from_food;
         d_pool[Field::PomP as usize] += to_particles * BIOMASS_P_PER_C - self.p_from_food;
@@ -519,10 +546,11 @@ pub fn budget(
         [Field::PomC, Field::PomN, Field::PomP].iter().map(|f| share.fields[*f as usize]).fold(share.drift, f64::min);
     let assim = |f: Field| fed * pre.bound.fields[f as usize];
     t.caught = fed * pre.bound.drift_c;
+    t.prey = pre.prey;
     let eaten_pom_c = assim(Field::PomC);
-    let food_c = eaten_pom_c + b.assim * t.caught;
-    let mut food_n = assim(Field::PomN) + b.assim * t.caught * BIOMASS_N_PER_C;
-    let mut food_p = assim(Field::PomP) + b.assim * t.caught * BIOMASS_P_PER_C;
+    let food_c = eaten_pom_c + b.assim * (t.caught + t.prey);
+    let mut food_n = assim(Field::PomN) + b.assim * (t.caught + t.prey) * BIOMASS_N_PER_C;
+    let mut food_p = assim(Field::PomP) + b.assim * (t.caught + t.prey) * BIOMASS_P_PER_C;
     t.digest_c = food_c;
     // 6b. Dissolved organic matter taken up: its carbon goes to the reserve; the nitrogen and
     // phosphorus that came with it are given off as ammonia and phosphate, where the tissue
@@ -672,6 +700,7 @@ pub fn budget(
         eaten_c: t.caught,
         eaten_pom_c,
         absorbed_c: t.absorb_c,
+        prey_c: t.prey,
         cells,
         d_reserve,
         d_skeleton,
@@ -785,6 +814,7 @@ mod tests {
             area_m2: AREA,
             crown_m2: 0.0,
             in_reach: false,
+            prey_c: 0.0,
         }
     }
 
@@ -820,9 +850,9 @@ mod tests {
         e.o += out.d_h2o;
         e.add(Elements { c: 1.0, o: 1.0, ..Elements::default() }.scaled(out.d_reserve));
         let tissue: f64 = out.cells.iter().map(|c| c.d_host + c.d_sym).sum();
-        e.add(biomass_elements().scaled(tissue - out.eaten_c));
+        e.add(biomass_elements().scaled(tissue - out.eaten_c - out.prey_c));
         e.add(Elements { c: 1.0, o: 3.0, ca: 1.0, ..Elements::default() }.scaled(out.d_skeleton));
-        gross += out.d_h2o.abs() + out.d_reserve.abs() + tissue.abs() + out.eaten_c + out.d_skeleton;
+        gross += out.d_h2o.abs() + out.d_reserve.abs() + tissue.abs() + out.eaten_c + out.prey_c + out.d_skeleton;
         (e, gross)
     }
 
@@ -965,6 +995,33 @@ mod tests {
         colony.cells[0].stress = 0.0;
         assert!(run(&colony, &sp, &hot, NAIVE).cells[0].stress > 0.0);
         assert_balanced(&shedding);
+    }
+
+    #[test]
+    fn caught_animals_are_digested_with_closed_books() {
+        let (colony, sp) = one_patch();
+        let dark = env(0.0, 0.1);
+        let fed = PatchEnv { prey_c: 1e-6, ..dark.clone() };
+        let (with, without) = (run(&colony, &sp, &fed, NAIVE), run(&colony, &sp, &dark, NAIVE));
+        assert!((with.prey_c - 1e-6).abs() < 1e-21);
+        assert!(with.d_reserve > without.d_reserve);
+        assert_balanced(&with);
+        // what is not assimilated stays in the water as particles
+        let more_pom = with.d_pool[Field::PomC as usize] - without.d_pool[Field::PomC as usize];
+        assert!((more_pom - (1.0 - sp.body.assim) * 1e-6).abs() < 1e-15, "{more_pom}");
+    }
+
+    #[test]
+    fn the_catch_rises_with_extension_and_xenia_catches_none() {
+        let sp = built_in();
+        let (poc, xen) = (&sp[0].body, &sp[1].body);
+        let cell_m3 = 1e-6;
+        let out = catch_hazard(poc, 1.0, AREA, cell_m3);
+        let floor = catch_hazard(poc, 0.0, AREA, cell_m3);
+        assert!((out - poc.catch_copepods * AREA / cell_m3).abs() < 1e-12 * out);
+        assert!((floor - poc.ext_floor * out).abs() < 1e-12 * out);
+        assert_eq!(catch_hazard(xen, 1.0, AREA, cell_m3), 0.0);
+        assert_eq!(catch_hazard(poc, 1.0, 0.0, cell_m3), 0.0);
     }
 
     #[test]

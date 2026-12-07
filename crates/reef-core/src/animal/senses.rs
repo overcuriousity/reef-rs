@@ -91,7 +91,15 @@ impl ScentMap {
             let species = animals.defs.get(a.species as usize).map_or([0.0; SCENT_LEN], |d| d.scent);
             let own: [f32; SCENT_LEN] = std::array::from_fn(|k| species[k] + a.signature[k]);
             let v = current_of(w, a.layer, ex, ey);
-            let downstream = |c: f32| if c > 1e-4 { 1 } else if c < -1e-4 { -1 } else { 0 };
+            let downstream = |c: f32| {
+                if c > 1e-4 {
+                    1
+                } else if c < -1e-4 {
+                    -1
+                } else {
+                    0
+                }
+            };
             let (cx, cy) = (ex as i64 + downstream(v[0]), ey as i64 + downstream(v[1]));
             for dy in -r..=r {
                 for dx in -r..=r {
@@ -155,7 +163,12 @@ pub fn where_is(w: &World, layer: Layer3, fx: usize, fy: usize) -> Spot {
     if !occ.is_empty() && occ.get(fx, fy) != FREE {
         return Spot::Coral;
     }
-    let near = [(fx as i64, fy as i64 + 1), (fx as i64 - 1, fy as i64), (fx as i64 + 1, fy as i64), (fx as i64, fy as i64 - 1)];
+    let near = [
+        (fx as i64, fy as i64 + 1),
+        (fx as i64 - 1, fy as i64),
+        (fx as i64 + 1, fy as i64),
+        (fx as i64, fy as i64 - 1),
+    ];
     let mut glass = false;
     for (nx, ny) in near {
         if ny < 0 {
@@ -220,8 +233,10 @@ fn film_food(w: &World, cache: &Cache, def: &AnimalDef, slot: usize) -> f64 {
     let (Some(&crowd), Some(&pore)) = (cache.vol.crowd_m3.get(slot), cache.vol.pore_water_m3.get(slot)) else {
         return 0.0;
     };
-    let strains: f64 =
-        reachable_c(w, cache, slot, &def.diet).iter().map(|(i, c)| film_weight(&def.diet, &w.reg.strains[*i]) * c).sum();
+    let strains: f64 = reachable_c(w, cache, slot, &def.diet)
+        .iter()
+        .map(|(i, c)| film_weight(&def.diet, &w.reg.strains[*i]) * c)
+        .sum();
     let pom = w.pore.f[Field::PomC as usize].get(slot).copied().unwrap_or(0.0).max(0.0);
     let mut food = 0.0;
     if crowd > 0.0 {
@@ -249,9 +264,9 @@ fn food_at(w: &World, cache: &Cache, def: &AnimalDef, layer: Layer3, fx: i64, fy
         Spot::Water | Spot::Surface { slot: usize::MAX } => water(w),
         Spot::Surface { slot } => water(w) + film_food(w, cache, def, slot),
         Spot::Solid => match cell_layer(w, layer) {
-            Some((cl, grid)) => grid
-                .slot(fx / FINE, fy / FINE)
-                .map_or(0.0, |s| film_food(w, cache, def, w.slot_base(cl) + s)),
+            Some((cl, grid)) => {
+                grid.slot(fx / FINE, fy / FINE).map_or(0.0, |s| film_food(w, cache, def, w.slot_base(cl) + s))
+            }
             None => 0.0,
         },
         Spot::Coral | Spot::Outside => 0.0,
@@ -293,7 +308,8 @@ pub(crate) fn sense(w: &World, cache: &Cache, g: &Animal, scent: &ScentMap) -> [
         if nx < 0 || ny < 0 { Spot::Outside } else { where_is(w, g.layer, nx as usize, ny as usize) }
     };
     x[SIN_TOUCH_SOLID] = matches!(where_is(w, g.layer, fx, fy), Spot::Surface { .. }) as u8 as f32;
-    x[SIN_TOUCH_CORAL] = [(0, 1), (-1, 0), (1, 0), (0, -1)].iter().any(|&(dx, dy)| spot_of(dx, dy) == Spot::Coral) as u8 as f32;
+    x[SIN_TOUCH_CORAL] =
+        [(0, 1), (-1, 0), (1, 0), (0, -1)].iter().any(|&(dx, dy)| spot_of(dx, dy) == Spot::Coral) as u8 as f32;
     x[SIN_CROWD] = log_scaled(scent.crowd_at(g.layer, ex, ey) as f64, 10.0);
 
     let v = current_of(w, g.layer, ex, ey);
@@ -337,7 +353,10 @@ pub(crate) mod tests {
         };
         for ey in 1..g.h - 1 {
             for ex in 2..g.w - 2 {
-                if g.kind(ex, ey) == CellKind::Water && g.kind(ex, ey + 1) == CellKind::Rock && clear(ex * FINE, ey * FINE + 1) {
+                if g.kind(ex, ey) == CellKind::Water
+                    && g.kind(ex, ey + 1) == CellKind::Rock
+                    && clear(ex * FINE, ey * FINE + 1)
+                {
                     return ((ex * FINE, ey * FINE + 1), g.slot(ex, ey + 1).unwrap());
                 }
             }
@@ -350,8 +369,10 @@ pub(crate) mod tests {
         let g = &w.grid;
         for ey in room + 1..g.h - room - 1 {
             for ex in room + 1..g.w - room - 1 {
-                let free = (ey - room..=ey + room)
-                    .all(|y| (ex - room..=ex + room).all(|x| g.kind(x, y) == CellKind::Water && w.front.kind(x, y) == CellKind::Water));
+                let free = (ey - room..=ey + room).all(|y| {
+                    (ex - room..=ex + room)
+                        .all(|x| g.kind(x, y) == CellKind::Water && w.front.kind(x, y) == CellKind::Water)
+                });
                 if free {
                     return (ex * FINE, ey * FINE);
                 }
@@ -379,7 +400,9 @@ pub(crate) mod tests {
         assert_eq!(where_is(&w, Layer3::Back, 0, 10), Spot::Water);
         // a front-layer slot is numbered after the slice's
         let fb = (0..w.front.h).rev().find_map(|ey| {
-            (2..w.front.w - 2).find(|&ex| w.front.kind(ex, ey) == CellKind::Water && w.front.kind(ex, ey + 1) != CellKind::Water).map(|ex| (ex, ey))
+            (2..w.front.w - 2)
+                .find(|&ex| w.front.kind(ex, ey) == CellKind::Water && w.front.kind(ex, ey + 1) != CellKind::Water)
+                .map(|ex| (ex, ey))
         });
         let (ex, ey) = fb.expect("water above the front bed");
         let want = w.slot_base(crate::config::Layer::Front) + w.front.slot(ex, ey + 1).unwrap();
@@ -441,7 +464,8 @@ pub(crate) mod tests {
             (Layer3::Back, (over.x * FINE) as f32 + 0.5, (over.y * FINE) as f32 + 0.5),
         ];
         let mut a = w.animals.clone();
-        a.list = places.iter().enumerate().map(|(i, &(layer, x, y))| Animal { layer, ..animal(i as u64, x, y) }).collect();
+        a.list =
+            places.iter().enumerate().map(|(i, &(layer, x, y))| Animal { layer, ..animal(i as u64, x, y) }).collect();
         a.list[5].on_surface = true;
         a.list[6].reserve = 0.0;
         let scent = ScentMap::build(&a, &w);

@@ -2198,3 +2198,12 @@ any simulation with animals has been run. Every later change is listed here.
 - `tisbe` `anoxia_hours` = 4 h is added (assumption, before any outcome): an animal that
   cannot breathe dies with a mean time of `anoxia_hours`. Without it a copepod without oxygen
   would neither breathe nor starve and so never die.
+
+## 2026-12-07: corals catch copepods (stage 3, before any simulation with animals)
+
+- `pocillopora_damicornis` `catch_copepods` = 1.0e-4 m³ per m² tissue per s at full extension
+  is added: a fifth of the clearance of Artemia nauplii measured by Hoogenboom et al. 2015
+  (5.2e-4), the fifth the author's guess for copepods that are larger and escape. A copepod in a
+  fine cell touching a patch is caught with the hazard `catch_copepods × tissue area ×
+  extension / volume of that fine cell` per second (`coral::body::catch_hazard`).
+- `pulsing_xenia` `catch_copepods` = 0 (assumption: xeniids catch no zooplankton).

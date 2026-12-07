@@ -162,7 +162,8 @@ mod tests {
 
     #[test]
     fn stock_round_trips() {
-        let nets = vec![SwarmNet::flat([0.5; S_OUT]), SwarmNet::flat([0.2; S_OUT]).mutated(&mut Rng::new(1, 2, 3), 0.1)];
+        let nets =
+            vec![SwarmNet::flat([0.5; S_OUT]), SwarmNet::flat([0.2; S_OUT]).mutated(&mut Rng::new(1, 2, 3), 0.1)];
         assert_eq!(read_swarm_stock("x", &write_swarm_stock(&nets)).unwrap(), nets);
         let mut nan = nets[0].clone();
         nan.w1[3][5] = f32::NAN;

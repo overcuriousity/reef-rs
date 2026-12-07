@@ -281,11 +281,8 @@ impl AnimalDef {
 /// until a stock file is built in) and its sheet. A file that does not fit stops the program
 /// here, named.
 pub fn built_in_animals() -> Vec<AnimalDef> {
-    let files: [(&str, &str, Option<&[u8]>); 1] = [(
-        include_str!("../../animals/tisbe/species.toml"),
-        include_str!("../../animals/tisbe/sheet.toml"),
-        None,
-    )];
+    let files: [(&str, &str, Option<&[u8]>); 1] =
+        [(include_str!("../../animals/tisbe/species.toml"), include_str!("../../animals/tisbe/sheet.toml"), None)];
     files
         .iter()
         .map(|(text, sheet, stock)| {

@@ -283,8 +283,8 @@ pub(crate) fn intake(w: &World, cache: &Cache, def: &AnimalDef, a: &Animal, eat:
             let films = reachable_c(w, cache, slot, &def.diet);
             let pore = [Field::PomC, Field::PomN, Field::PomP]
                 .map(|f| w.pore.f[f as usize].get(slot).copied().unwrap_or(0.0).max(0.0));
-            let offered: f64 = films.iter().map(|(i, c)| film_weight(&def.diet, &w.reg.strains[*i]) * c).sum::<f64>()
-                + wp * pore[0];
+            let offered: f64 =
+                films.iter().map(|(i, c)| film_weight(&def.diet, &w.reg.strains[*i]) * c).sum::<f64>() + wp * pore[0];
             if offered <= 0.0 {
                 return ate;
             }
@@ -543,10 +543,13 @@ mod tests {
         let mut a = Animal { on_surface: true, ..animal(0, above.0 as f32 + 0.5, above.1 as f32 + 0.5) };
         a.layer = cl;
         let surface = crate::animal::senses::where_is(&w, cl, above.0, above.1);
-        if let crate::animal::senses::Spot::Surface { slot: s } = surface && s == slot {
+        if let crate::animal::senses::Spot::Surface { slot: s } = surface
+            && s == slot
+        {
             let ate = intake(&w, &cache, def, &a, 1.0, COR_S);
             let reach = reachable_c(&w, &cache, slot, &def.diet);
-            let total: f64 = ate.films.iter().map(|(_, _, c)| c).sum::<f64>() + ate.particles.iter().map(|(_, p)| p[0]).sum::<f64>();
+            let total: f64 =
+                ate.films.iter().map(|(_, _, c)| c).sum::<f64>() + ate.particles.iter().map(|(_, p)| p[0]).sum::<f64>();
             assert!(total > 0.0 && total <= def.body.graze_rate * COR_S * (1.0 + 1e-12), "{total}");
             for (i, s, c) in &ate.films {
                 assert_eq!(*s, slot);

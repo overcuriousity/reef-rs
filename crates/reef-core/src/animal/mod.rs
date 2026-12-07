@@ -98,6 +98,39 @@ impl Animals {
         let c: f64 = self.list.iter().map(Animal::carbon).sum();
         if c == 0.0 { Elements::default() } else { biomass_elements().scaled(c) }
     }
+
+    /// Checks every animal's numbers and network: finite, amounts not negative, a known
+    /// species and stage. Names the first fault.
+    pub fn check(&self) -> Result<(), String> {
+        for a in &self.list {
+            let at = |what: &str| format!("animal {}: {what}", a.id);
+            let Some(def) = self.defs.get(a.species as usize) else {
+                return Err(at("unknown species"));
+            };
+            if a.stage as usize >= def.stages.len() {
+                return Err(at("unknown stage"));
+            }
+            for (what, v) in [
+                ("carbon", a.c),
+                ("reserve", a.reserve),
+                ("age", a.age_s),
+                ("time since its last meal", a.since_meal_s),
+                ("brood time", a.brood_s),
+            ] {
+                if !v.is_finite() || v < -1e-12 {
+                    return Err(at(&format!("{what} is {v}")));
+                }
+            }
+            let place = [a.x, a.y, a.heading, a.harm];
+            if place.iter().chain(&a.signature).any(|v| !v.is_finite()) {
+                return Err(at("place, heading, harm or signature is not a number"));
+            }
+            if !a.brain.is_finite() {
+                return Err(at("a network weight is not a number"));
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
