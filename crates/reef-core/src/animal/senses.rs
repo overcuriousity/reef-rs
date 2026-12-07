@@ -1,9 +1,9 @@
-//! What a group senses (design section 2): light, food taste here and in four directions,
+//! What an animal senses (design section 2): light, food taste here and in four directions,
 //! touch, crowding, current, its body, and the scent of the animals near it.
 
 use crate::animal::brain::S_IN;
 use crate::animal::species::SCENT_LEN;
-use crate::animal::{Animals, Group, Layer3};
+use crate::animal::{Animal, Animals, Layer3};
 use crate::world::{Cache, World};
 
 /// Where a fine cell of a layer stands for an animal.
@@ -22,19 +22,19 @@ pub enum Spot {
     Outside,
 }
 
-/// The summed scent of the animals and their heads, per layer (front, rock, back) on the
-/// environment cells.
+/// The summed scent of the animals and how many stand in each cell, per layer (front, rock,
+/// back) on the environment cells.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScentMap {
     pub w: usize,
     pub h: usize,
     pub scent: [Vec<[f32; SCENT_LEN]>; 3],
-    pub heads: [Vec<f32>; 3],
+    pub crowd: [Vec<f32>; 3],
 }
 
 #[cfg(test)]
 thread_local! {
-    /// How many groups `ScentMap::build` looked at on this thread (a test's hook).
+    /// How many animals `ScentMap::build` looked at on this thread (a test's hook).
     pub(crate) static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -50,8 +50,8 @@ impl ScentMap {
         unimplemented!()
     }
 
-    /// The heads in an environment cell of a layer.
-    pub fn heads_at(&self, layer: Layer3, ex: usize, ey: usize) -> f32 {
+    /// The animals in an environment cell of a layer.
+    pub fn crowd_at(&self, layer: Layer3, ex: usize, ey: usize) -> f32 {
         let _ = (layer, ex, ey);
         unimplemented!()
     }
@@ -62,7 +62,7 @@ pub fn where_is(w: &World, layer: Layer3, fx: usize, fy: usize) -> Spot {
     unimplemented!()
 }
 
-pub(crate) fn sense(w: &World, cache: &Cache, g: &Group, scent: &ScentMap) -> [f32; S_IN] {
+pub(crate) fn sense(w: &World, cache: &Cache, g: &Animal, scent: &ScentMap) -> [f32; S_IN] {
     let _ = (w, cache, g, scent);
     unimplemented!()
 }
@@ -71,7 +71,7 @@ pub(crate) fn sense(w: &World, cache: &Cache, g: &Group, scent: &ScentMap) -> [f
 pub(crate) mod tests {
     use super::*;
     use crate::animal::brain::*;
-    use crate::animal::tests::group;
+    use crate::animal::tests::animal;
     use crate::config::FINE;
     use crate::grid::CellKind;
 
@@ -115,9 +115,11 @@ pub(crate) mod tests {
         let (fw, fh) = (w.grid.w * FINE, w.grid.h * FINE);
         assert_eq!(where_is(&w, Layer3::Rock, fw, 5), Spot::Outside);
         assert_eq!(where_is(&w, Layer3::Rock, 5, fh), Spot::Outside);
-        // the side pane is a surface without a film; the water's surface is not
-        assert_eq!(where_is(&w, Layer3::Back, 0, 10), Spot::Surface { slot: usize::MAX });
-        assert_eq!(where_is(&w, Layer3::Back, 10, 0), Spot::Water);
+        // the side pane is a surface without a film; the water's surface is not, and the back
+        // layer has nothing to stand on
+        assert_eq!(where_is(&w, Layer3::Front, 0, 10), Spot::Surface { slot: usize::MAX });
+        assert_eq!(where_is(&w, Layer3::Front, 10, 0), Spot::Water);
+        assert_eq!(where_is(&w, Layer3::Back, 0, 10), Spot::Water);
         // a front-layer slot is numbered after the slice's
         let fb = (0..w.front.h).rev().find_map(|ey| {
             (2..w.front.w - 2).find(|&ex| w.front.kind(ex, ey) == CellKind::Water && w.front.kind(ex, ey + 1) != CellKind::Water).map(|ex| (ex, ey))
@@ -135,12 +137,12 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn scent_is_stronger_near_more_heads() {
+    fn scent_is_stronger_near_more_animals() {
         let w = crate::testutil::small_world(3);
         let (fx, fy) = open_water(&w, 4);
-        let at = |count: u32| {
+        let at = |n: u64| {
             let mut a = w.animals.clone();
-            a.groups = vec![group(0, count, fx as f32 + 0.5, fy as f32 + 0.5)];
+            a.list = (0..n).map(|i| animal(i, fx as f32 + 0.5, fy as f32 + 0.5)).collect();
             ScentMap::build(&a, &w)
         };
         let norm = |s: [f32; SCENT_LEN]| s.iter().map(|v| v * v).sum::<f32>().sqrt();
@@ -150,16 +152,16 @@ pub(crate) mod tests {
         assert!(near > 2.0 * (0..3).map(|dx| norm(few.at(Layer3::Rock, ex + dx - 1, ey))).fold(0.0, f32::max));
         assert!(norm(many.at(Layer3::Rock, ex + 4, ey + 4)) < near, "weaker further away");
         assert_eq!(norm(many.at(Layer3::Front, ex, ey)), 0.0, "scent stays in its layer");
-        assert_eq!(many.heads_at(Layer3::Rock, ex, ey), 100.0);
+        assert_eq!(many.crowd_at(Layer3::Rock, ex, ey), 100.0);
         assert_eq!(many.at(Layer3::Rock, 10_000, 3), [0.0; SCENT_LEN]);
     }
 
     #[test]
-    fn stepping_cost_is_linear_in_groups() {
+    fn stepping_cost_is_linear_in_animals() {
         let w = crate::testutil::small_world(3);
         let (fx, fy) = open_water(&w, 1);
         let mut a = w.animals.clone();
-        a.groups = (0..37).map(|i| group(i, 10, fx as f32 + (i % 3) as f32, fy as f32)).collect();
+        a.list = (0..37).map(|i| animal(i, fx as f32 + (i % 3) as f32, fy as f32)).collect();
         VISITS.with(|v| v.set(0));
         ScentMap::build(&a, &w);
         assert_eq!(VISITS.with(|v| v.get()), 37);
@@ -182,20 +184,20 @@ pub(crate) mod tests {
             (Layer3::Back, (over.x * FINE) as f32 + 0.5, (over.y * FINE) as f32 + 0.5),
         ];
         let mut a = w.animals.clone();
-        a.groups = places.iter().enumerate().map(|(i, &(layer, x, y))| Group { layer, ..group(i as u64, 50, x, y) }).collect();
-        a.groups[5].on_surface = true;
-        a.groups[6].reserve_head = 0.0;
+        a.list = places.iter().enumerate().map(|(i, &(layer, x, y))| Animal { layer, ..animal(i as u64, x, y) }).collect();
+        a.list[5].on_surface = true;
+        a.list[6].reserve = 0.0;
         let scent = ScentMap::build(&a, &w);
-        for g in &a.groups {
+        for g in &a.list {
             let x = sense(&w, &cache, g, &scent);
             assert!(x.iter().all(|v| v.is_finite()), "{:?} at {} {}: {x:?}", g.layer, g.x, g.y);
             assert_eq!(x[SIN_ONE], 1.0);
             assert_eq!(x[SIN_STAGE], 1.0, "adult");
         }
-        let lit = sense(&w, &cache, &a.groups[4], &scent);
+        let lit = sense(&w, &cache, &a.list[4], &scent);
         assert!(lit[SIN_TOUCH_SOLID] == 0.0 || lit[SIN_TOUCH_SOLID] == 1.0);
-        let on_rock = sense(&w, &cache, &a.groups[5], &scent);
-        assert_eq!(on_rock[SIN_TOUCH_SOLID], 1.0, "a group above rock touches it");
+        let on_rock = sense(&w, &cache, &a.list[5], &scent);
+        assert_eq!(on_rock[SIN_TOUCH_SOLID], 1.0, "an animal above rock touches it");
         assert!(on_rock[SIN_SCENT..SIN_SCENT + SCENT_LEN].iter().any(|v| *v != 0.0), "it smells itself and the others");
     }
 }

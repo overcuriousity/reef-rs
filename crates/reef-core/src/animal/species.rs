@@ -8,12 +8,12 @@ use crate::coral::sheet::Sheet;
 use crate::params::strip_annotations;
 use crate::strain::Ability;
 
-/// The length of a scent: a species' fixed part and a group's inherited individual part.
+/// The length of a scent: a species' fixed part and an animal's inherited individual part.
 pub const SCENT_LEN: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub enum AnimalPlan {
-    /// Many small animals kept as groups with a head count.
+    /// Many small animals, each with a very small inherited network.
     Swarm,
     /// Single animals with a larger network and memory (patch 2; refused for now).
     Forager,
@@ -108,8 +108,6 @@ pub struct AnimalDef {
     pub body: AnimalBody,
     pub stages: Vec<StageDef>,
     pub diet: Diet,
-    /// The head count a group is kept near (design 1).
-    pub group_target: u32,
     /// Starter networks, best first (`animals/<name>/stock.bin`; empty until the hatchery).
     pub stock: Vec<SwarmNet>,
     pub sheet: Sheet,
@@ -124,7 +122,6 @@ struct AnimalFile {
     origin: String,
     plan: AnimalPlan,
     scent: [f32; SCENT_LEN],
-    group_target: u32,
     body: AnimalBody,
     #[serde(rename = "stage")]
     stages: Vec<StageDef>,
@@ -161,7 +158,7 @@ impl AnimalDef {
         if table.contains_key("stock") {
             return Err("a species file holds no stock: the stock is the file stock.bin beside it".into());
         }
-        plain_keys(&mut table, &["group_target", "scent", "body"], "")?;
+        plain_keys(&mut table, &["scent", "body"], "")?;
         for (list, keys) in [("stage", &["days", "c_share"][..]), ("food", &["weight"][..])] {
             if let Some(toml::Value::Array(items)) = table.get_mut(list) {
                 for (i, item) in items.iter_mut().enumerate() {
@@ -185,7 +182,6 @@ impl AnimalDef {
             body: f.body,
             stages: f.stages,
             diet: Diet { foods: f.foods.into_iter().map(|e| (e.food, e.weight)).collect() },
-            group_target: f.group_target,
             stock: Vec::new(),
             sheet: Sheet::default(),
         };
@@ -210,9 +206,6 @@ impl AnimalDef {
         let share = |what: &str, v: f64| {
             if (0.0..=1.0).contains(&v) { Ok(()) } else { Err(format!("{what} must be between 0 and 1, is {v}")) }
         };
-        if self.group_target == 0 {
-            return Err("group_target must be above 0".into());
-        }
         if !self.scent.iter().all(|v| v.is_finite()) {
             return Err("scent holds a value that is no number".into());
         }
@@ -316,7 +309,6 @@ mod tests {
         let t = &all[0];
         assert_eq!(t.name, "tisbe");
         assert_eq!(t.plan, AnimalPlan::Swarm);
-        assert_eq!(t.group_target, 1, "individuals (owner, 2026-12-07)");
         assert_eq!(t.stages.len(), 2);
         assert_eq!((t.stages[0].name.as_str(), t.stages[0].breeds), ("young", false));
         assert_eq!((t.stages[1].name.as_str(), t.stages[1].breeds), ("adult", true));
@@ -374,7 +366,6 @@ mod tests {
         assert!(broken(&|d| d.body.c_adult = 0.0).contains("body.c_adult"));
         assert!(broken(&|d| d.body.q10 = f64::NAN).contains("body.q10"));
         assert!(broken(&|d| d.stages.clear()).contains("stage"));
-        assert!(broken(&|d| d.group_target = 0).contains("group_target"));
         assert!(broken(&|d| d.diet.foods[0].1 = 2.0).contains("diet"));
         assert!(broken(&|d| d.body.temp_max = d.body.temp_min - 1.0).contains("temp"));
     }

@@ -1,4 +1,4 @@
-//! A swarm group's network (design section 3): 24 inputs, 8 hidden units, 7 outputs, with the
+//! A swarm animal's network (design section 3): 24 inputs, 8 hidden units, 7 outputs, with the
 //! cheap activation of the microbes' network (`net.rs`). Inherited with mutation; no learning.
 
 use serde::{Deserialize, Serialize};
@@ -17,7 +17,7 @@ pub struct SwarmNet {
     pub b2: [f32; S_OUT],
 }
 
-/// What a group senses, in the order of the network's inputs (Task 5 fills them).
+/// What an animal senses, in the order of the network's inputs (Task 5 fills them).
 pub const SIN_LIGHT: usize = 0;
 pub const SIN_LIGHT_AHEAD: usize = 1;
 pub const SIN_TASTE_UP: usize = 2;
@@ -41,14 +41,14 @@ pub const SIN_STAGE: usize = 18;
 pub const SIN_SCENT: usize = 19;
 pub const SIN_ONE: usize = 23;
 
-/// What a group's network asks for, each from 0 to 1.
+/// What an animal's network asks for, each from 0 to 1.
 pub const SOUT_DIR_X: usize = 0;
 pub const SOUT_DIR_Y: usize = 1;
 pub const SOUT_SPEED: usize = 2;
 pub const SOUT_EAT: usize = 3;
 pub const SOUT_HOLD: usize = 4;
 pub const SOUT_BREED: usize = 5;
-/// Above 0.75 the group crosses one layer frontwards, below 0.25 one backwards.
+/// Above 0.75 the animal crosses one layer frontwards, below 0.25 one backwards.
 pub const SOUT_CROSS: usize = 6;
 
 #[inline(always)]
