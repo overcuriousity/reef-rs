@@ -182,3 +182,27 @@ From the closing runs:
 - A hatch on the released code, with pulsing looked at: the present stocks pulse weakly.
 - What Pocillopora's catch does to the particles, with a run without corals beside it.
 - The touch reflex.
+
+### To do: why the xenia grows so slowly
+
+Real pulsing xenia adds stalks within weeks. In the 100-day check the hatched frag added three
+cells in 100 days (section 3). What the run shows:
+
+- Energy was not the limit: its reserve went from 4.30 to 8.02 mmol C.
+- Tissue was: a xenia grows once its tissue is above `1 + grow_margin` (0.2, an assumption)
+  times what its cells hold, and its tissue grew 21 % in 100 days, about 0.2 % a day.
+- Why the tissue grew so slowly while the reserve filled was not traced. Phosphate stood at
+  0.08 to 0.26 µmol/L and the model slows growth when phosphate is short; this is a suspicion,
+  not a finding.
+- The setup was poor for it: mean noon light on its faces 75 µmol photons against the species'
+  need of 125 (the reference tank's old lamp schedule), a feeding share of 0.02 instead of the
+  plan's 0.3, and three other frags beside it that stung it every day.
+
+To do:
+
+1. Run one hatched xenia frag alone under today's lamp, in a place that meets its needs, for
+   30 tank days or more (about 35 minutes per ten tank days on the server), once.
+2. Read from the log which term holds the tissue's growth back (light, nitrogen, phosphate, a
+   cap on the rate) on the same days.
+3. If the frag still grows far slower than a real one, put the finding to the owner with a
+   source for xenia's real growth. No value is changed to make the number come out.
