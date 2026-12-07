@@ -6,9 +6,16 @@
 //! like the simulation's), built into the binary and not saved with tanks: the simulation never
 //! reads them.
 
+use std::path::Path;
 use std::sync::OnceLock;
 
-use serde::Deserialize;
+use reef_core::World;
+use reef_core::config::{DT_S, STEPS_PER_DAY};
+use reef_core::fields::Field;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+const DAY_S: f64 = 86_400.0;
 
 /// The advice's parameters. Concentrations in mol/m³, as the wire has them.
 #[derive(Clone, Debug, PartialEq)]
@@ -100,9 +107,131 @@ impl AdviceParams {
     }
 }
 
+/// The readings advice watches, in this order.
+pub const WATCHED: [Field; 4] = [Field::No3, Field::Po4, Field::Tan, Field::No2];
+
+/// A watched reading against its limit. Concentrations in mol/m³; the trend in mol/m³ per
+/// tank day.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Reading {
+    /// `Field::name()`: "No3", "Po4", "Tan", "No2".
+    pub field: &'static str,
+    /// None for what is no finite number.
+    pub now: Option<f64>,
+    pub limit: f64,
+    pub over: bool,
+    pub trend_per_day: Option<f64>,
+}
+
+impl AdviceParams {
+    /// The limit of a watched field.
+    pub fn limit(&self, field: Field) -> f64 {
+        match field {
+            Field::No3 => self.no3_limit,
+            Field::Po4 => self.po4_limit,
+            Field::Tan => self.tan_limit,
+            Field::No2 => self.no2_limit,
+            other => unreachable!("{} is not watched", other.name()),
+        }
+    }
+}
+
+/// The least-squares slope of `points` (step, value), per tank day; None with fewer than two
+/// points or no spread in time.
+pub fn slope_per_day(points: &[(u64, f64)]) -> Option<f64> {
+    if points.len() < 2 {
+        return None;
+    }
+    let n = points.len() as f64;
+    let x = |step: u64| step as f64 / STEPS_PER_DAY as f64;
+    let mx = points.iter().map(|&(s, _)| x(s)).sum::<f64>() / n;
+    let my = points.iter().map(|&(_, v)| v).sum::<f64>() / n;
+    let sxx: f64 = points.iter().map(|&(s, _)| (x(s) - mx).powi(2)).sum();
+    if sxx <= 0.0 {
+        return None;
+    }
+    let sxy: f64 = points.iter().map(|&(s, v)| (x(s) - mx) * (v - my)).sum();
+    let slope = sxy / sxx;
+    slope.is_finite().then_some(slope)
+}
+
+/// The trend of each `WATCHED` reading over the last `days` tank days up to `current_step`, from
+/// the chem rows of the measurement log in `log_dir`, in one pass. Missing day files are
+/// skipped; rows after `current_step` belong to a timeline that no longer holds.
+pub fn trends(log_dir: &Path, current_step: u64, days: u64) -> Result<[Option<f64>; 4], String> {
+    let from_step = current_step.saturating_sub(days * STEPS_PER_DAY);
+    let mut points: [Vec<(u64, f64)>; 4] = Default::default();
+    for day in from_step / STEPS_PER_DAY..=current_step / STEPS_PER_DAY {
+        let path = log_dir.join(format!("measurements-day-{day:06}.jsonl"));
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+        };
+        for line in text.lines() {
+            // cheap test first: most rows are not chem rows
+            if !line.contains("\"chem\"") {
+                continue;
+            }
+            let Ok(row) = serde_json::from_str::<Value>(line) else { continue };
+            if row["kind"] != "chem" {
+                continue;
+            }
+            let Some(step) = row["step"].as_u64() else { continue };
+            if step < from_step || step > current_step {
+                continue;
+            }
+            for (i, f) in WATCHED.iter().enumerate() {
+                if let Some(v) = row[f.name()].as_f64().filter(|v| v.is_finite()) {
+                    points[i].push((step, v));
+                }
+            }
+        }
+    }
+    Ok(points.map(|p| slope_per_day(&p)))
+}
+
+/// The share of the water a change should replace: none when no reading is over its limit;
+/// else the share that brings the worst one back to `target_share` of its limit, assuming fresh
+/// saltwater holds none of it, rounded up to whole percent, within `min_change..=max_change`.
+pub fn suggested_fraction(readings: &[Reading], p: &AdviceParams) -> Option<f64> {
+    let worst = readings
+        .iter()
+        .filter(|r| r.over)
+        .filter_map(|r| r.now.map(|now| 1.0 - p.target_share * r.limit / now))
+        .fold(None, |most: Option<f64>, f| Some(most.map_or(f, |m| m.max(f))))?;
+    let rounded = (worst * 100.0 - 1e-9).ceil() / 100.0;
+    Some(rounded.clamp(p.min_change, p.max_change))
+}
+
+/// The watched readings of the tank now, without their trend.
+pub fn readings_now(world: &World, p: &AdviceParams) -> [Reading; 4] {
+    let conc = world.conc_pool();
+    WATCHED.map(|f| {
+        let v = conc[f as usize];
+        let now = v.is_finite().then_some(v);
+        let limit = p.limit(f);
+        Reading { field: f.name(), now, limit, over: now.is_some_and(|v| v > limit), trend_per_day: None }
+    })
+}
+
+/// The step of the automatic water changer's next change, as `run_devices` makes it; None when
+/// it is off.
+pub fn next_change_step(world: &World) -> Option<u64> {
+    let changer = &world.equip.changer;
+    let every = (changer.every_days * DAY_S / DT_S).round();
+    if !(every >= 1.0 && changer.fraction > 0.0) {
+        return None;
+    }
+    let every = every as u64;
+    Some((world.step / every + 1) * every)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use reef_core::config::STEPS_PER_DAY;
+    use reef_core::equipment::WaterChanger;
 
     const FILE: &str = include_str!("../../params/advice.toml");
 
@@ -137,5 +266,116 @@ mod tests {
         let zero = FILE.replacen("no3 = { value = 0.16,", "no3 = { value = 0.0,", 1);
         assert_ne!(zero, FILE);
         assert!(AdviceParams::from_toml(&zero).unwrap_err().contains("limits.no3"));
+    }
+
+    fn params() -> AdviceParams {
+        AdviceParams::builtin().clone()
+    }
+
+    fn reading(field: &'static str, now: f64, limit: f64) -> Reading {
+        Reading { field, now: Some(now), limit, over: now > limit, trend_per_day: None }
+    }
+
+    #[test]
+    fn slope_of_a_straight_line() {
+        let s = slope_per_day(&[(0, 1.0), (8640, 3.0), (17280, 5.0)]).unwrap();
+        assert!((s - 2.0).abs() < 1e-12, "{s}");
+    }
+
+    #[test]
+    fn slope_needs_two_points() {
+        assert_eq!(slope_per_day(&[]), None);
+        assert_eq!(slope_per_day(&[(5, 1.0)]), None);
+        assert_eq!(slope_per_day(&[(5, 1.0), (5, 2.0)]), None, "no spread in time");
+    }
+
+    #[test]
+    fn nothing_over_suggests_no_change() {
+        let p = params();
+        assert_eq!(suggested_fraction(&[reading("No3", 0.1, 0.16), reading("Po4", 0.0005, 0.00105)], &p), None);
+    }
+
+    #[test]
+    fn the_worst_reading_sets_the_change() {
+        let p = params();
+        let f = |now: f64| suggested_fraction(&[reading("No3", now, 0.16)], &p);
+        assert_eq!(f(0.20), Some(0.25), "0.36 is more than the largest change");
+        assert_eq!(f(0.165), Some(0.23));
+        assert_eq!(f(0.161), Some(0.21));
+        // a second reading over by less does not lower it
+        assert_eq!(suggested_fraction(&[reading("No3", 0.165, 0.16), reading("Po4", 0.00106, 0.00105)], &p), Some(0.23));
+    }
+
+    #[test]
+    fn a_small_excess_gets_the_least_change() {
+        let p = AdviceParams { target_share: 0.98, ..params() };
+        assert_eq!(suggested_fraction(&[reading("No3", 0.161, 0.16)], &p), Some(0.05));
+    }
+
+    #[test]
+    fn a_missing_reading_is_never_over() {
+        let mut w = crate::test_world::small(3, 0);
+        let p = params();
+        let f = Field::No3 as usize;
+        w.pool[f] = f64::NAN;
+        let r = readings_now(&w, &p);
+        let no3 = r.iter().find(|r| r.field == "No3").unwrap();
+        assert_eq!((no3.now, no3.over), (None, false));
+        assert_eq!(suggested_fraction(&r, &p), None);
+    }
+
+    #[test]
+    fn readings_are_over_their_limits() {
+        let mut w = crate::test_world::small(3, 0);
+        let p = params();
+        let f = Field::No3 as usize;
+        // twice the limit, as a concentration
+        w.pool[f] *= 2.0 * p.no3_limit / w.conc_pool()[f];
+        let r = readings_now(&w, &p);
+        assert_eq!(r.clone().map(|r| r.field), ["No3", "Po4", "Tan", "No2"]);
+        let no3 = &r[0];
+        assert!(no3.over && (no3.now.unwrap() - 2.0 * p.no3_limit).abs() < 1e-12);
+        assert_eq!(no3.limit, p.no3_limit);
+        assert_eq!(suggested_fraction(&r, &p), Some(p.max_change));
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("reef-advice-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn trends_without_logs_are_none() {
+        let dir = scratch("none");
+        assert_eq!(trends(&dir, 5 * STEPS_PER_DAY, 3).unwrap(), [None; 4]);
+    }
+
+    #[test]
+    fn trends_read_chem_rows() {
+        let dir = scratch("rows");
+        let day = STEPS_PER_DAY;
+        let row = |step: u64, no3: f64| format!("{{\"kind\":\"chem\",\"step\":{step},\"No3\":{no3},\"Po4\":0.001}}\n");
+        std::fs::write(dir.join("measurements-day-000003.jsonl"), row(3 * day, 0.10) + "{\"kind\":\"strain\",\"step\":1}\n").unwrap();
+        std::fs::write(dir.join("measurements-day-000004.jsonl"), row(4 * day, 0.12) + &row(5 * day - 1, 0.14 - 0.02 / day as f64) + &row(5 * day + 10, 9.0)).unwrap();
+        let t = trends(&dir, 5 * day, 3).unwrap();
+        assert!((t[0].unwrap() - 0.02).abs() < 1e-9, "{t:?}");
+        assert_eq!(t[1], Some(0.0));
+        assert_eq!((t[2], t[3]), (None, None), "no ammonia or nitrite in the rows");
+    }
+
+    #[test]
+    fn next_change_follows_the_changer() {
+        let mut w = crate::test_world::small(3, 0);
+        w.equip.changer = WaterChanger { every_days: 7.0, fraction: 0.1 };
+        w.step = 10;
+        assert_eq!(next_change_step(&w), Some(7 * STEPS_PER_DAY));
+        w.step = 7 * STEPS_PER_DAY;
+        assert_eq!(next_change_step(&w), Some(14 * STEPS_PER_DAY));
+        w.equip.changer.every_days = 0.0;
+        assert_eq!(next_change_step(&w), None);
+        w.equip.changer = WaterChanger { every_days: 7.0, fraction: 0.0 };
+        assert_eq!(next_change_step(&w), None);
     }
 }
