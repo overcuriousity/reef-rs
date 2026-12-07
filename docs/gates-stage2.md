@@ -612,7 +612,7 @@ The plume of 50 colonies on the reference tank: 18 ms (budget 1 s, the design's 
   stocks.
 - The "migration settled" gate on the reference tank (next section) has not yet been run.
 
-## The completion of stage 2: the reference tank carried to format 8 (to be run)
+## The completion of stage 2: the reference tank carried to format 8
 
 Format 8 (`docs/superpowers/specs/2026-12-06-stage2-completion-design.md`, section 4.6): the
 current in three dimensions, computed once, by `reef migrate` for a format 7 tank; a xenia's
@@ -641,17 +641,24 @@ from `reef info` before and after, the program's verdict and exit code, its note
 time. The plume's bench (`cargo test -p reef-core --release long_plume_of_the_reference_tank_is_timed
 -- --ignored --nocapture`, under 1,000 ms) is recorded with it.
 
-**Not yet run.** The table below is empty until it is.
+**Run on 2026-12-07** at commit 04030b3, with `--threads 2` on the production server (2 cores):
+verdict "settled: the tank recovered under the current rules", exit code 0, 2,845 s. Notes: file
+format 7 upgraded to 8; stock of starter networks replaced by the program's (both species);
+parameters replaced by the current defaults; 14 settle days run under the fast-forward rules,
+not logged. The output was written to `~/closing-run/reference-seed7-format8.reef` on the
+server, not into `worlds/`.
 
 | | before | after |
 |---|---|---|
-| Ammonia, µmol/L | | |
-| Nitrite, µmol/L | | |
-| Nitrate, µmol/L | | |
-| Phosphate, µmol/L (`reef info`) | | |
-| pH | | |
-| Living strains | | |
-| Colonies | | |
+| Ammonia, µmol/L | 0.05 | 0.04 |
+| Nitrite, µmol/L | 0.13 | 0.48 |
+| Nitrate, µmol/L | 0.11 | 3.27 |
+| Phosphate, µmol/L (`reef info`) | 0.004 | 0.072 |
+| pH | 8.01 | 8.00 |
+| Living strains | 12 | 14 |
+| Colonies | 0 | 0 |
+
+The plume's bench on the same machine: 152 ms (budget 1,000 ms).
 
 ## The full hatch at the completion of stage 2
 
@@ -731,3 +738,99 @@ the score is tissue plus reserve, from the placing to the end of day 10.
 - The corals ate 3.3 to 3.5 mmol C a day (1.2 to 1.3 with the stocks of before) and fixed 4.2 to 5.5
   against 7.5 to 8.3 burnt. The water at the end of day 134: ammonia 1.39, nitrite 1.86, nitrate 62.60
   µmol/L, phosphate 3.1 to 3.8 µmol/L over the last day, pH 7.89, 13 strains.
+
+## The closing runs (2026-12-07)
+
+All at commit 04030b3 (the merge of pull request 8 to `master`), each once, on the production
+server (2 cores, AMD EPYC-Genoa, 4 GiB) beside the live tank. Script and all output:
+`~/closing-run` on the server. `master` has changed the simulation since (light on the rock's
+front face, the rock's layout, larvae, xenia's spreading); these runs do not cover that.
+
+### The stage gates
+
+`cargo test -p reef-core --release --test gates -- --ignored --nocapture`, 3,139 s together.
+
+| | 2026-12-07 | 2026-12-06 (df4b667) | limit |
+|---|---|---|---|
+| Die-off peak, ammonia | 0.65 µmol/L on day 1.8 | not recorded | |
+| Die-off peak, nitrite | 3.54 µmol/L on day 2.5 | not recorded | first week |
+| Ammonia and nitrite below detection from | day 6.5 | | |
+| Run in on | day 11.5 | day 11.5 | day 22 |
+| Ammonia 24 h after the dose of 1 mg/L | 2.17 µmol/L | 2.17 | below 3 |
+| Nitrite 36 h after the dose | 0.79 µmol/L | 0.79 | below 1 |
+| Nitrite's peak after the dose | 8.22 µmol/L, at 12 h | 8.22 | below a quarter of the dose |
+| Strains alive at the end | 8 | 8 | |
+
+- `gate_conservation_30_days`: passed, largest drift 1.659e-13, 8 strains alive.
+- `gate_repeatable`: passed, 5 tank days give identical worlds, run twice and with 1 or 6 threads
+  (1,604,521 bytes).
+
+No rate was fitted.
+
+### The 100-day check
+
+`reef migrate worlds/reference-seed7-stage2b.reef --settle-days 0`, then
+`place-frags place base.reef check.reef 0:stock0 1:stock0 0:naive 1:naive`, then ten times
+`reef run --days 10 --threads 2 --log`. Plumes on. Fed the tank's own share, 0.02 of the living
+corals' tissue carbon a day (the plan named 0.3). About 2,050 s a piece, 23 to 24 ms a step.
+
+Where the frags stand (fine cells of 432 × 180):
+
+| Colony | Frag | At | Current, m/s | Noon PAR on its faces, mean (max) |
+|---|---|---|---|---|
+| 1 | Pocillopora, stock 0 | (326, 47) | 0.228 | 67 (337) |
+| 2 | Xenia, stock 0 | (334, 55) | 0.159 | 75 (289) |
+| 3 | Pocillopora, naive | (315, 56) | 0.142 | 58 (310) |
+| 4 | Xenia, naive | (336, 69) | 0.048 | 45 (256) |
+
+Cells, and reserve in mmol C, at the end of every tenth day:
+
+| Day | 1 cells | 1 reserve | 2 cells | 2 reserve | 3 cells | 3 reserve | 4 cells | 4 reserve |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 104 | 4.70 | 39 | 4.30 | 104 | 4.27 | 39 | 4.02 |
+| 10 | 104 | 4.64 | 39 | 3.70 | 104 | 0.23 | 39 | 1.10 |
+| 20 | 109 | 4.18 | 39 | 3.80 | 109 | 0.26 | 39 | 0.02 |
+| 30 | 109 | 4.03 | 39 | 4.94 | 109 | 0.27 | 39 | 0.06 |
+| 40 | 114 | 4.50 | 39 | 6.53 | 109 | 0.32 | 39 | 0.10 |
+| 50 | 119 | 5.28 | 39 | 7.33 | 114 | 0.39 | 39 | 0.11 |
+| 60 | 119 | 5.70 | 39 | 7.60 | 114 | 0.40 | 39 | 0.11 |
+| 70 | 124 | 6.77 | 39 | 7.87 | 119 | 0.42 | 39 | 0.11 |
+| 80 | 129 | 8.05 | 42 | 8.00 | 119 | 0.46 | 36 | 0.07 |
+| 90 | 129 | 8.30 | 42 | 7.87 | 119 | 0.47 | 33 | 0.08 |
+| 100 | 134 | 8.67 | 42 | 8.02 | 124 | 0.49 | 30 | 0.05 |
+
+At day 100: tissue 28.3, 26.1, 18.7 and 11.8 mmol C (from 23.7, 21.6, 23.6, 21.6); skeleton
+162.7 mmol (colony 1) and 149.5 (colony 3) from 124.4; open by day 0.98, 0.82, 0.50, 0.50;
+pulse 0.05 (colony 2, from 0.09) and 0.15 (colony 4, from 0.12); highest stress 0.12, 0.13,
+0.07, 0.15. All four alive.
+
+The water, least to largest over the tenth day of each piece, µmol/L:
+
+| Day | Ammonia | Nitrite | Nitrate | Phosphate | pH |
+|---|---|---|---|---|---|
+| 10 | 0.06..0.10 | 0.60..1.21 | 2.64..4.81 | 0.095..0.232 | 7.96..8.00 |
+| 20 | 0.04..0.10 | 0.41..0.91 | 4.52..5.82 | 0.073..0.196 | 7.97..8.01 |
+| 30 | 0.04..0.10 | 0.34..0.75 | 4.87..6.31 | 0.072..0.196 | 7.96..8.01 |
+| 40 | 0.04..0.10 | 0.29..0.65 | 5.49..7.20 | 0.079..0.217 | 7.97..8.01 |
+| 50 | 0.03..0.10 | 0.28..0.59 | 5.28..6.93 | 0.071..0.202 | 7.96..8.01 |
+| 60 | 0.04..0.10 | 0.26..0.57 | 5.82..7.75 | 0.089..0.237 | 7.96..8.01 |
+| 70 | 0.04..0.10 | 0.26..0.55 | 5.40..7.24 | 0.075..0.215 | 7.96..8.01 |
+| 80 | 0.04..0.10 | 0.25..0.52 | 5.34..8.02 | 0.085..0.256 | 7.96..8.01 |
+| 90 | 0.03..0.11 | 0.26..0.53 | 5.40..7.41 | 0.081..0.232 | 7.96..8.01 |
+| 100 | 0.03..0.11 | 0.26..0.52 | 5.04..7.01 | 0.078..0.226 | 7.96..8.01 |
+
+In the first piece ammonia reached 0.14 µmol/L (fourth day) and nitrite 1.39 (seventh day). Saturation 3.05 to
+3.39, alkalinity 2.497 to 2.512 eq/m³, 13 strains from day 1.
+
+Events in the 100 days: 480 "coral attacked" in every piece (48 a tank day); "coral grew" six
+times for colony 1 and four times for colony 3, five cells each; once for colony 2, three cells
+(day 79); "coral shrank" three times for colony 4, three cells each; one strain born. No
+creeping and no letting go.
+
+Books, first and last of the 100 days, mol: carbon 1.5782716105786 and 1.5782716105744;
+nitrogen 0.42331097232 and 0.42331097235; phosphorus 0.0078987305415 and 0.0078987305416;
+calcium 3.98403529290 and 3.98403529289.
+
+The whole tank's corals on the last days: fixed 4.12, burnt 4.07, eaten 0.63 mmol C a day.
+
+What it means is in `docs/stage2-report.md`, section 3.
