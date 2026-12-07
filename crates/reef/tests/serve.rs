@@ -122,12 +122,12 @@ async fn the_page_is_served() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn hello_says_protocol_5() {
+async fn hello_says_protocol_6() {
     let server = start(TestOptions::default()).await;
     let mut ws = connect(&server).await;
     let hello = next_text(&mut ws).await;
     assert_eq!(hello["t"], "hello");
-    assert_eq!(hello["protocol"], 5);
+    assert_eq!(hello["protocol"], 6);
     server.shutdown().await;
 }
 
@@ -137,13 +137,13 @@ async fn a_viewer_gets_hello_then_full_state() {
     let mut ws = connect(&server).await;
     let hello = next_text(&mut ws).await;
     assert_eq!(hello["t"], "hello");
-    assert_eq!(hello["protocol"], 5);
+    assert_eq!(hello["protocol"], 6);
     assert_eq!(hello["max_viewers"], 7);
     let frame = next_text(&mut ws).await;
     assert_eq!(frame["t"], "frame");
     assert_eq!(frame["step"], 0);
     // the frame says which pictures follow, kinds, films, light, coral shapes, coral state and
-    // flow, and they do, in that order
+    // current, and they do, in that order
     assert_eq!(frame["pictures"], json!([6, 1, 2, 3, 4, 5]));
     let mut tags = Vec::new();
     for _ in 0..6 {
@@ -521,6 +521,19 @@ async fn controls_need_the_key() {
     let (a, b) = (server.shutdown_and_load().await, twin.shutdown_and_load().await);
     assert_eq!(a.step, 0);
     assert!(a.to_bytes() == b.to_bytes(), "the tank changed");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cut_stalk_needs_the_key() {
+    let server = start(keyed()).await;
+    let cut = json!({ "CutStalk": { "id": 0, "stalk": 0 } });
+    let (status, body) = post(&server, "/api/command", None, cut.clone()).await;
+    assert_eq!(status, 401, "{body}");
+    // with the key it reaches the tank, which has no colony 0 to cut
+    let (status, body) = post(&server, "/api/command", Some(KEY), cut).await;
+    assert_eq!(status, 422, "{body}");
+    assert_eq!(body["error"], "refused: there is no colony 0", "{body}");
+    server.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -925,6 +938,7 @@ async fn species_sheets_and_fits_are_answered() {
     assert_eq!(status, 200, "{fit}");
     assert_eq!(fit["can_place"], false);
     assert!(fit["reason"].is_string(), "{fit}");
+    assert!(fit["snapped"].is_null() && fit["cells"] == json!([]), "{fit}");
     assert_eq!(get(&server, "/api/species/a_stranger").await.0, 404);
     assert_eq!(get(&server, "/api/species/a_stranger/fit?layer=rock&x=1&y=1").await.0, 404);
     assert_eq!(get(&server, "/api/species/pulsing_xenia/fit?layer=rock&x=100000&y=1").await.0, 404);
@@ -1002,7 +1016,7 @@ async fn questions_are_limited_per_client() {
     let r = reqwest::get(format!("http://{}/api/strain/1", server.addr)).await.unwrap();
     assert_eq!(r.status(), 429);
     assert!(r.headers().contains_key("retry-after"));
-    assert_eq!(get(&server, "/api/lens?x=0&y=0&w=4&h=4").await.0, 429);
+    assert_eq!(get(&server, "/api/layer/light").await.0, 429);
     assert_eq!(get(&server, "/api/equipment").await.0, 429);
     // the page and the state are not questions
     assert_eq!(reqwest::get(format!("http://{}/api/state", server.addr)).await.unwrap().status(), 200);
@@ -1073,10 +1087,10 @@ async fn questions_beyond_the_gates_are_503() {
     assert_eq!(r.status(), 503);
     assert_eq!(r.headers()["retry-after"], "1");
     assert_eq!(get(&server, "/api/strain/1").await.0, 503);
-    assert_eq!(get(&server, "/api/lens?x=0&y=0&w=4&h=4").await.0, 503);
+    assert_eq!(get(&server, "/api/layer/light").await.0, 503);
     assert_eq!(get(&server, "/api/equipment").await.0, 503);
     drop(held);
-    assert_eq!(get(&server, "/api/lens?x=0&y=0&w=4&h=4").await.0, 200);
+    assert_eq!(get(&server, "/api/layer/light").await.0, 200);
     assert_eq!(get(&server, "/api/equipment").await.0, 200);
     assert_eq!(get(&server, "/api/cell?x=0&y=0").await.0, 200);
     // every place for a history read taken
@@ -1098,7 +1112,7 @@ async fn questions_pass_neither_key_nor_throttle() {
     // the throttle on wrong keys is closed, and questions are still answered without a key
     let (status, _) = get(&server, "/api/cell?x=0&y=0").await;
     assert_eq!(status, 200);
-    assert_eq!(get(&server, "/api/lens?x=0&y=0&w=4&h=4").await.0, 200);
+    assert_eq!(get(&server, "/api/layer/light").await.0, 200);
     assert_eq!(get(&server, "/api/equipment").await.0, 200);
     server.shutdown().await;
 }
@@ -1130,48 +1144,7 @@ async fn inspecting_does_not_change_the_tank() {
     assert!(a.to_bytes() == b.to_bytes(), "the tank changed");
 }
 
-// ---- what the view needs: the lens, the equipment, the page's files ----
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_lens_route_answers() {
-    let server = start(many_questions()).await;
-    let w = small_world();
-    let ((px, py), _) = a_porous_and_a_water_cell();
-    let (x, y) = (px.saturating_sub(2), py.saturating_sub(2));
-    let (status, body) = get(&server, &format!("/api/lens?x={x}&y={y}&w=5&h=4")).await;
-    assert_eq!(status, 200, "{body}");
-    assert_eq!((body["x"].as_u64(), body["y"].as_u64()), (Some(x as u64), Some(y as u64)));
-    assert_eq!((body["w"].as_u64(), body["h"].as_u64()), (Some(5), Some(4)));
-    let cells = body["cells"].as_array().unwrap();
-    assert_eq!(cells.len(), 20);
-    for (i, c) in cells.iter().enumerate() {
-        let porous = w.grid.slot(x + i % 5, y + i / 5).is_some();
-        assert_eq!(c.is_array(), porous, "cell {i}: {c}");
-        assert!(c.is_array() || c.is_null());
-        assert!(c.as_array().is_none_or(|l| l.len() <= 3));
-    }
-    // clipped to the tank
-    let (status, body) = get(&server, &format!("/api/lens?x={}&y=0&w=48&h=48", w.grid.w - 3)).await;
-    assert_eq!(status, 200, "{body}");
-    assert_eq!(body["w"], 3);
-    assert_eq!(body["cells"].as_array().unwrap().len(), 3 * 48);
-    // outside, oversized, malformed
-    assert_eq!(get(&server, &format!("/api/lens?x={}&y=0&w=4&h=4", w.grid.w)).await.0, 404);
-    assert_eq!(get(&server, "/api/lens?x=0&y=100000&w=4&h=4").await.0, 404);
-    for path in [
-        "/api/lens?x=0&y=0&w=49&h=4",
-        "/api/lens?x=0&y=0&w=4&h=49",
-        "/api/lens?x=0&y=0&w=0&h=4",
-        "/api/lens?x=0&y=0&w=4",
-        "/api/lens?x=-1&y=0&w=4&h=4",
-        "/api/lens?x=a&y=0&w=4&h=4",
-        "/api/lens",
-    ] {
-        let (status, body) = get(&server, path).await;
-        assert_eq!(status, 400, "{path}: {body}");
-    }
-    server.shutdown().await;
-}
+// ---- what the view needs: the equipment, the page's files ----
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_equipment_route_answers() {
@@ -1212,12 +1185,11 @@ async fn the_equipment_route_answers() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn asking_the_lens_does_not_change_the_tank() {
+async fn asking_for_a_layer_does_not_change_the_tank() {
     let (server, twin) = (start(many_questions()).await, start(TestOptions::default()).await);
-    let ((px, py), _) = a_porous_and_a_water_cell();
     for i in 0..20 {
         let path = if i % 2 == 0 {
-            format!("/api/lens?x={}&y={}&w=48&h=48", px.saturating_sub(i), py.saturating_sub(i))
+            ["/api/layer/phototrophs", "/api/layer/light", "/api/layer/reserve"][(i / 2) % 3].to_string()
         } else {
             "/api/equipment".to_string()
         };
@@ -1404,7 +1376,24 @@ fn two_cores_three_hundred_viewers() {
     }
 
     let spawned = Instant::now();
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_reef"))
+    let mut server = std::process::Command::new(env!("CARGO_BIN_EXE_reef"));
+    // the server dies with this test's thread, also when the test fails before it stops it
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        let parent = std::process::id() as libc::pid_t;
+        // SAFETY: only async-signal-safe calls between fork and exec.
+        unsafe {
+            server.pre_exec(move || {
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+                if libc::getppid() != parent {
+                    libc::_exit(1);
+                }
+                Ok(())
+            });
+        }
+    }
+    let mut child = server
         .args(["serve", "--listen", "127.0.0.1:0", "--threads", "2", "--max-viewers"])
         .arg((viewers + 10).to_string())
         .arg("--data")

@@ -368,6 +368,41 @@ struct DataOptions {
     keep_log_days: u64,
 }
 
+/// A round's share of the listening socket. Once `closed` turns true it takes no connection
+/// more: those that come in wait on the socket for the next round. The web server's own
+/// shutdown signal is not enough for this, because it reaches the accepting loop through a task
+/// of its own: a viewer that sent its next request at once on the answer to a life-cycle
+/// operation could be taken by the ending round and then dropped unanswered.
+struct RoundListener {
+    inner: tokio::net::TcpListener,
+    closed: watch::Receiver<bool>,
+}
+
+impl axum::serve::Listener for RoundListener {
+    type Io = tokio::net::TcpStream;
+    type Addr = SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        loop {
+            // The closing is looked at first on every wake-up. A connection made after `closed`
+            // turned true is therefore never taken, even if it is already waiting.
+            tokio::select! {
+                biased;
+                _ = async { drop(self.closed.wait_for(|c| *c).await) } => std::future::pending::<()>().await,
+                taken = self.inner.accept() => match taken {
+                    Ok(taken) => return taken,
+                    // as axum does for a plain listener: the socket is fine, the moment was not
+                    Err(_) => tokio::time::sleep(Duration::from_millis(5)).await,
+                },
+            }
+        }
+    }
+
+    fn local_addr(&self) -> std::io::Result<Self::Addr> {
+        self.inner.local_addr()
+    }
+}
+
 /// Stops a round's web side: asks it to finish, and cuts it off after `WEB_STOP_WAIT`.
 async fn end_web(
     stop: oneshot::Sender<()>,
@@ -411,10 +446,14 @@ async fn run_rounds<C: sim::WallClock + Clone + Sync>(
         lifecycle::recover(&data.dir)?;
         let (ops, mut ops_rx) = keeper::Ops::new();
         let (over_tx, over) = watch::channel(false);
+        // set before an operation is answered: what comes after the answer goes to the next round
+        let (close_tx, closed) = watch::channel(false);
         let round_listener = listener
             .try_clone()
             .and_then(tokio::net::TcpListener::from_std)
             .map_err(|e| format!("cannot use the listening socket: {e}"))?;
+        // `tap_io` changes nothing; through it, axum gives the handlers the peer's address
+        let round_listener = axum::serve::ListenerExt::tap_io(RoundListener { inner: round_listener, closed }, |_| {});
         let keeper = |tank| keeper::Keeper {
             key: settings.key.clone(),
             throttle: throttle.clone(),
@@ -449,6 +488,7 @@ async fn run_rounds<C: sim::WallClock + Clone + Sync>(
             };
             let again = asked.is_some();
             if let Some((op, reply)) = asked {
+                let _ = close_tx.send(true);
                 let _ = reply.send(keeper::apply(&data.dir, op, clock.now_unix_s()));
             }
             let _ = over_tx.send(true);
@@ -511,6 +551,7 @@ async fn run_rounds<C: sim::WallClock + Clone + Sync>(
                 end_web(web_stop, &mut web).await;
                 return Err(e);
             }
+            let _ = close_tx.send(true);
             let _ = reply.send(keeper::apply(&data.dir, op, clock.now_unix_s()));
             let _ = over_tx.send(true);
             end_web(web_stop, &mut web).await;
@@ -565,10 +606,8 @@ pub async fn start_rounds_for_test(world: Option<World>, opts: TestOptions) -> R
     let _ = std::fs::remove_dir_all(&data_dir);
     let mut start_s = 0;
     if let Some(world) = &world {
-        lifecycle::install(&data_dir, world, None).expect("the tank can be put there");
         // set for live running already, so that the tests see the tank as they made it
-        let adopted = lifecycle::ServerJson { adopted: true, run_in: None };
-        lifecycle::write_server_json(&data_dir, &adopted).expect("the record can be written");
+        lifecycle::install(&data_dir, world, None, true).expect("the tank can be put there");
         start_s = world.clock.start_unix_s + world.step as i64 * DT_S as i64;
     } else {
         std::fs::create_dir_all(&data_dir).expect("the data directory can be made");
@@ -667,6 +706,26 @@ pub async fn start_for_test(world: World, opts: TestOptions) -> TestServer {
     let question_clock = Arc::new(http::ManualInstants::new());
     let questions = http::QuestionLimit::with_manual_clock(opts.questions_per_s, question_clock.clone());
     let (sim, app, router) = assemble(world, &store, clock.clone(), settings, questions).await;
+    // The page tries a typed key on the list of copies (`GET api/restore`), which the keeper's
+    // routes answer in the program; this server has no rounds and keeps no copies, and answers
+    // the key's holder with an empty list.
+    let router = {
+        let held = Arc::new((opts.key.clone(), auth::Throttle::new(Arc::new(clock.clone()))));
+        router.route(
+            "/api/restore",
+            axum::routing::get(move |headers: axum::http::HeaderMap| {
+                let held = held.clone();
+                async move {
+                    match http::check_key(held.0.as_ref(), &held.1, &headers) {
+                        Ok(()) => axum::response::IntoResponse::into_response(axum::Json(
+                            serde_json::json!({ "copies": [], "archive": [] }),
+                        )),
+                        Err(refused) => refused,
+                    }
+                }
+            }),
+        )
+    };
 
     let socket = tokio::net::TcpSocket::new_v4().expect("a socket can be made");
     if let Some(bytes) = opts.send_buffer {
@@ -687,4 +746,52 @@ pub async fn start_for_test(world: World, opts: TestOptions) -> TestServer {
     });
     let _dir = RemoveOnDrop { dir: data_dir.clone(), sim: Arc::downgrade(&sim), finished: sim.finished() };
     TestServer { addr, data_dir, clock, sim, question_clock, app, stop, web, _dir }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::serve::Listener;
+
+    use super::*;
+
+    fn shared_socket() -> (std::net::TcpListener, SocketAddr) {
+        let socket = std::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+        socket.set_nonblocking(true).unwrap();
+        let addr = socket.local_addr().unwrap();
+        (socket, addr)
+    }
+
+    fn round_listener(socket: &std::net::TcpListener, closed: watch::Receiver<bool>) -> RoundListener {
+        RoundListener { inner: tokio::net::TcpListener::from_std(socket.try_clone().unwrap()).unwrap(), closed }
+    }
+
+    #[tokio::test]
+    async fn a_round_takes_connections_until_it_is_closed() {
+        let (socket, addr) = shared_socket();
+        let (_close, closed) = watch::channel(false);
+        let mut round = round_listener(&socket, closed);
+        let _client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let taken = tokio::time::timeout(Duration::from_secs(5), round.accept()).await;
+        assert!(taken.is_ok(), "an open round takes the connection");
+    }
+
+    #[tokio::test]
+    async fn a_connection_after_the_closing_waits_for_the_next_round() {
+        let (socket, addr) = shared_socket();
+        let (close, closed) = watch::channel(false);
+        let mut old = round_listener(&socket, closed);
+        // the old round is already waiting for a connection when it is closed
+        let waiting = tokio::spawn(async move { old.accept().await.1 });
+        tokio::task::yield_now().await;
+        close.send(true).unwrap();
+        let client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!waiting.is_finished(), "the closed round took a connection");
+        let (_next_close, next_closed) = watch::channel(false);
+        let mut next = round_listener(&socket, next_closed);
+        let (_, from) =
+            tokio::time::timeout(Duration::from_secs(5), next.accept()).await.expect("the next round takes it");
+        assert_eq!(from, client.local_addr().unwrap());
+        waiting.abort();
+    }
 }

@@ -6,7 +6,8 @@
 use crate::config::{FINE, HEIGHT_FINE, Layer};
 use crate::coral::Corals;
 use crate::coral::needs::Needs;
-use crate::flow::row_speed_open;
+use crate::coral::frag::Frag;
+use crate::flow::Flow;
 use crate::light::{LightField, N_BANDS, light_from_profile, row_profile};
 use crate::world::World;
 
@@ -51,13 +52,13 @@ impl NoonLight {
     }
 
     /// The largest PAR (µmol photons per m² per s, from 400 nm) over the fine cells a frag of
-    /// `species` set at (x, y) of `layer` would take (`Corals::frag_shape`); `None` if the
+    /// `species` set at (x, y) of `layer` would take (the 5 cm frag, `frag::shop_frag`); `None` if the
     /// frag has no shape there.
     pub fn par_at(&self, world: &World, species: usize, layer: Layer, x: usize, y: usize) -> Option<f64> {
         let sp = world.corals.species.get(species)?;
         let fine = world.fine(layer);
         let behind = (layer == Layer::Front).then_some(&world.grid);
-        let (cells, _, _) = Corals::frag_shape(&fine, behind, sp, x, y).ok()?;
+        let cells = Corals::shape_of(&fine, behind, sp, x, y, Frag::Shop).ok()?.cells;
         let field = &self.light[layer as usize];
         cells.iter().map(|(cx, cy)| LightField::par(&field.cell[cy * fine.occ.w + cx])).reduce(f64::max)
     }
@@ -101,29 +102,22 @@ fn flow_level(flow_m_s: f64, needs: &Needs) -> Level {
     if needs.flow_min.is_some_and(|least| flow_m_s >= least) { Level::Ok } else { Level::TooLittle }
 }
 
-/// The current's speed at the environment cell of fine cell (x, y), m/s; in the front layer
-/// its row's (`rows`: `row_speed_open` of the rock layer). 0 outside the tank.
-fn speed(world: &World, rows: &[f64], layer: Layer, x: usize, y: usize) -> f64 {
+/// The current's speed at the environment cell of fine cell (x, y) of `layer`, m/s, from the
+/// layers' speeds (`World::speeds`). 0 outside the tank.
+fn speed(world: &World, speeds: &[Flow; 2], layer: Layer, x: usize, y: usize) -> f64 {
     let (ex, ey) = (x / FINE, y / FINE);
     let g = &world.grid;
     if ex >= g.w || ey >= g.h {
         return 0.0;
     }
-    match layer {
-        Layer::Rock => world.flow.speed[ey * g.w + ex] as f64,
-        Layer::Front => rows[ey],
-    }
+    speeds[layer as usize].speed[ey * g.w + ex] as f64
 }
 
 /// A frag of `species` (whose needs are `needs`) at fine cell (x, y) of `layer`. Reads only.
 pub fn fit(world: &World, noon: &NoonLight, needs: &Needs, species: usize, layer: Layer, x: usize, y: usize) -> Fit {
-    let can_place = world.corals.can_place([&world.grid, &world.front], species, layer, x, y, &world.params);
+    let can_place = world.corals.can_place_shop([&world.grid, &world.front], species, layer, x, y, &world.params);
     let par_noon = noon.par_at(world, species, layer, x, y);
-    let rows = match layer {
-        Layer::Rock => Vec::new(),
-        Layer::Front => row_speed_open(&world.grid, &world.flow, &world.filled(Layer::Rock)),
-    };
-    let flow_m_s = speed(world, &rows, layer, x, y);
+    let flow_m_s = speed(world, &world.speeds(), layer, x, y);
     Fit { can_place, par_noon, flow_m_s, light: light_level(par_noon, needs), flow: flow_level(flow_m_s, needs) }
 }
 
@@ -149,7 +143,7 @@ pub fn places(world: &World, noon: &NoonLight, needs: &Needs, species: usize) ->
     let mut out = Places::default();
     let grids = [&world.grid, &world.front];
     let n_patches = world.corals.n_patches();
-    let rows = row_speed_open(&world.grid, &world.flow, &world.filled(Layer::Rock));
+    let speeds = world.speeds();
     for layer in [Layer::Rock, Layer::Front] {
         let fine = world.fine(layer);
         let (w, h) = (fine.occ.w, fine.occ.h);
@@ -157,12 +151,12 @@ pub fn places(world: &World, noon: &NoonLight, needs: &Needs, species: usize) ->
             for x in 0..w {
                 // a frag takes its own cell: most cells fail here, before its shape is made
                 if !fine.is_water(x, y)
-                    || world.corals.can_place_beside(grids, species, layer, x, y, &world.params, n_patches).is_err()
+                    || world.corals.can_place_beside(grids, species, layer, x, y, &world.params, n_patches, Frag::Shop).is_err()
                 {
                     continue;
                 }
                 let par = noon.par_at(world, species, layer, x, y);
-                let flow_m_s = speed(world, &rows, layer, x, y);
+                let flow_m_s = speed(world, &speeds, layer, x, y);
                 let lit = light_level(par, needs) == Level::Ok;
                 let swept = flow_level(flow_m_s, needs) == Level::Ok;
                 out.par_most = out.par_most.max(par.unwrap_or(0.0));
@@ -197,7 +191,7 @@ mod tests {
 
     /// A place of the rock layer where a xenia frag can stand.
     fn standable(w: &World) -> (usize, usize) {
-        frag_site(w, 1, Layer::Rock, 0, 0)
+        crate::testutil::shop_site(w, 1, Layer::Rock, 0, 0)
     }
 
     #[test]
@@ -211,7 +205,7 @@ mod tests {
             .unwrap();
         let f = fit(&w, &noon, &needs(Some(1.0), None, Some(0.0)), 0, Layer::Rock, x, y);
         let sp = &w.corals.species[0];
-        let why = Corals::frag_shape(&w.fine(Layer::Rock), None, sp, x, y).unwrap_err();
+        let why = Corals::shape_of(&w.fine(Layer::Rock), None, sp, x, y, Frag::Shop).unwrap_err();
         assert_eq!(f.can_place, Err(why));
         assert_eq!(f.par_noon, None);
         assert_eq!(f.light, Level::TooLittle);
@@ -252,12 +246,11 @@ mod tests {
         let f = fit(&w, &noon, &needs(None, None, Some(1e6)), 1, Layer::Rock, x, y);
         assert_eq!((f.light, f.flow), (Level::TooLittle, Level::TooLittle));
         let ex = (x / FINE, y / FINE);
-        assert_eq!(f.flow_m_s, w.flow.speed[ex.1 * w.grid.w + ex.0] as f64);
-        // a front place's current is its row's
+        assert_eq!(f.flow_m_s, w.speed_rock(ex.0, ex.1) as f64);
+        // a front place's current is the front layer's own
         let (fx, fy) = frag_site(&w, 1, Layer::Front, 0, 0);
         let f = fit(&w, &noon, &needs(None, None, None), 1, Layer::Front, fx, fy);
-        let rows = row_speed_open(&w.grid, &w.flow, &w.filled(Layer::Rock));
-        assert_eq!(f.flow_m_s, rows[fy / FINE]);
+        assert_eq!(f.flow_m_s, w.speed_front(fx / FINE, fy / FINE) as f64);
     }
 
     #[test]
@@ -284,7 +277,7 @@ mod tests {
             for layer in [Layer::Rock, Layer::Front] {
                 let occ = &w.corals.occ[layer as usize];
                 for (x, y) in (0..occ.w * occ.h).map(|i| (i % occ.w, i / occ.w)) {
-                    if w.corals.can_place([&w.grid, &w.front], species, layer, x, y, &w.params).is_ok() {
+                    if w.corals.can_place_shop([&w.grid, &w.front], species, layer, x, y, &w.params).is_ok() {
                         standable += 1;
                         let f = fit(&w, &noon, &n, species, layer, x, y);
                         par_most = par_most.max(f.par_noon.unwrap());
@@ -341,4 +334,43 @@ mod tests {
         }
         println!("noon light: {noon_s:.3} s");
     }
+}
+
+/// Frags set for the checks stand at least this far apart, in fine cells (|dx| + |dy|).
+pub const CHECK_APART: usize = 16;
+
+/// Where a frag of `species` is set for a check (`tools/place-frags`, and the place the
+/// hatchery breeds for, `reef hatch --water`): the highest place of the rock layer that takes
+/// one in a current of at least 0.15 m/s (any current if there is none such), among equals the
+/// fastest water, at least `CHECK_APART` from every place in `taken`. The current of a place
+/// is the fastest at its environment cell or beside it (what a patch there meets). Returns
+/// the fine cell and that current in m/s; `None` if no place takes the frag.
+pub fn check_place(world: &World, species: usize, taken: &[(usize, usize)]) -> Option<((usize, usize), f64)> {
+    let occ = &world.corals.occ[Layer::Rock as usize];
+    let (fw, fh) = (occ.w, occ.h);
+    let (gw, gh) = (world.grid.w, world.grid.h);
+    let speeds = world.speeds();
+    let flow_at = |x: usize, y: usize| {
+        let (ex, ey) = (x / FINE, y / FINE);
+        let mut best = 0.0f32;
+        for ny in ey.saturating_sub(1)..=(ey + 1).min(gh - 1) {
+            for nx in ex.saturating_sub(1)..=(ex + 1).min(gw - 1) {
+                best = best.max(speeds[Layer::Rock as usize].speed[ny * gw + nx]);
+            }
+        }
+        best as f64
+    };
+    let mut sites: Vec<((usize, usize), f64)> = (0..fw * fh)
+        .map(|i| (i % fw, i / fw))
+        .filter(|(x, y)| taken.iter().all(|(px, py)| px.abs_diff(*x) + py.abs_diff(*y) >= CHECK_APART))
+        .filter(|(x, y)| {
+            world.corals.can_place_shop([&world.grid, &world.front], species, Layer::Rock, *x, *y, &world.params).is_ok()
+        })
+        .map(|(x, y)| ((x, y), flow_at(x, y)))
+        .collect();
+    if sites.iter().any(|s| s.1 >= 0.15) {
+        sites.retain(|s| s.1 >= 0.15);
+    }
+    sites.sort_by(|p, q| p.0.1.cmp(&q.0.1).then(q.1.total_cmp(&p.1)));
+    sites.first().copied()
 }

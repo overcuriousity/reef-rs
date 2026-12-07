@@ -47,6 +47,19 @@ pub enum Event {
     /// pair of colonies in the first coral step of a tank hour only; the attack itself
     /// goes on in every coral step.
     CoralAttacked { attacker: u32, victim: u32, step: u64, lost_c: f64 },
+    /// A stalk of the soft colony `parent` let go and drifts as the piece `piece`.
+    PieceLetGo { parent: u32, piece: u32, step: u64 },
+    /// The piece `id` attached at the fine cell (x, y) of `layer` and is a colony of that id.
+    PieceAttached { id: u32, step: u64, layer: crate::config::Layer, x: u16, y: u16 },
+    /// The piece `id` is no more: it left through the overflow, or died adrift.
+    PieceLost { id: u32, step: u64, how: Lost },
+}
+
+/// How a piece adrift ended.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Lost {
+    Overflow,
+    Died,
 }
 
 const DAY_S: f64 = 86400.0;

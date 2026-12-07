@@ -13,7 +13,7 @@
 //! (413).
 //!
 //! The public questions (`/api/cell`, `/api/strain/{id}`, `/api/colony/{id}`, `/api/patch`,
-//! `/api/lens`, `/api/equipment`, `/api/history`) need no key. Each client may ask
+//! `/api/layer/NAME`, `/api/equipment`, `/api/history`) need no key. Each client may ask
 //! `QUESTIONS_PER_S` a second. A client is its peer address, an IPv6 one by its /64. Behind a
 //! reverse proxy every peer is the proxy, so with `behind_proxy` the client is the last entry of
 //! `X-Forwarded-For`: the entry the fronting proxy appended itself. Earlier entries are whatever
@@ -71,7 +71,7 @@ pub const CLOSE_STOPPED: u16 = 1001;
 /// Longest wait for a refusal or a close frame to go out; the socket is dropped after it.
 const CLOSE_WAIT: Duration = Duration::from_secs(2);
 /// Viewers have nothing to say; what they send is read, limited to this, and ignored.
-const MAX_VIEWER_MESSAGE: usize = 1024;
+pub(super) const MAX_VIEWER_MESSAGE: usize = 1024;
 /// The largest body a control request may have.
 pub const MAX_BODY: usize = 16 * 1024;
 /// Told to a key holder whose request found the simulation's queue full.
@@ -173,7 +173,7 @@ pub fn router(app: AppState) -> Router {
         .route("/api/species/{name}", get(species))
         .route("/api/species/{name}/fit", get(fit))
         .route("/api/history", get(history))
-        .route("/api/lens", get(lens))
+        .route("/api/layer/{name}", get(layer))
         .route("/api/equipment", get(equipment))
         .route_layer(middleware::from_fn_with_state(app.clone(), limit_questions));
     Router::new()
@@ -893,21 +893,10 @@ async fn fit(
     inspect_reply(&app, Question::Fit { name, layer, x, y }).await
 }
 
-#[derive(Deserialize)]
-struct LensQuery {
-    x: usize,
-    y: usize,
-    w: usize,
-    h: usize,
-}
-
-/// `GET /api/lens?x=&y=&w=&h=`: the densest strains of each cell of a rectangle, clipped to the
-/// tank; 404 when its corner is outside, 400 for a size of 0 or above `inspect::MAX_REGION`.
-async fn lens(State(app): State<AppState>, query: Result<Query<LensQuery>, QueryRejection>) -> Response {
-    match query {
-        Ok(Query(LensQuery { x, y, w, h })) => inspect_reply(&app, Question::Region { x, y, w, h }).await,
-        Err(e) => error(StatusCode::BAD_REQUEST, &e.to_string()),
-    }
+/// `GET /api/layer/{name}`: one of the tank's layers for the overlay; 404 for a name that is
+/// none of `inspect::LAYERS`.
+async fn layer(State(app): State<AppState>, Path(name): Path<String>) -> Response {
+    inspect_reply(&app, Question::Layer { name }).await
 }
 
 /// `GET /api/equipment`: the equipment's settings and the tank's UTC offset.
@@ -917,7 +906,7 @@ async fn equipment(State(app): State<AppState>) -> Response {
 
 /// The simulation's answer to a question, if it has room for it: at most `MAX_ASKING` wait at
 /// once, so that the queue keeps room for commands. A question the tank finds meaningless
-/// (`BadRequest`, such as a lens region of the wrong size) is 400.
+/// (`BadRequest`) is 400.
 async fn inspect_reply(app: &AppState, q: Question) -> Response {
     let Some(_place) = app.asking.enter() else {
         return busy();
@@ -987,7 +976,7 @@ pub(super) async fn file(uri: Uri) -> Response {
 mod tests {
     use super::*;
     use crate::serve::frame::Mode;
-    use crate::serve::pictures::{Pictures, TAG_CORAL_STATE, TAG_FILMS, TAG_FLOW, TAG_KINDS, TAG_LIGHT, TAG_SHAPES};
+    use crate::serve::pictures::{Pictures, TAG_CORAL_STATE, TAG_CURRENT, TAG_FILMS, TAG_KINDS, TAG_LIGHT, TAG_SHAPES};
     use serde_json::Value;
     use std::io::Read;
 
@@ -1186,7 +1175,7 @@ mod tests {
         let t = text(&msgs[0]);
         assert_eq!(t["step"], 2);
         // the coral state of a tank without corals is empty, as viewers hold it from the start
-        assert_eq!(t["pictures"], serde_json::json!([TAG_KINDS, TAG_FILMS, TAG_LIGHT, TAG_SHAPES, TAG_FLOW]));
+        assert_eq!(t["pictures"], serde_json::json!([TAG_KINDS, TAG_FILMS, TAG_LIGHT, TAG_SHAPES, TAG_CURRENT]));
         let (tag, _, light) = picture(&msgs[3]);
         assert_eq!(tag, TAG_LIGHT);
         assert_eq!(light, **f2.pictures.held(TAG_LIGHT));
@@ -1359,12 +1348,12 @@ mod tests {
                 checked += 1;
             }
         }
-        assert_eq!(checked, 37 + 5);
+        assert_eq!(checked, 27 + 5);
     }
 
     #[tokio::test]
     async fn a_sprite_is_served_as_a_png() {
-        let r = file("/sprites/pocillopora_pink_tissue_base.png".parse().unwrap()).await;
+        let r = file("/sprites/pocillopora_pink_polyp_upright_base.png".parse().unwrap()).await;
         assert_eq!(r.status(), StatusCode::OK);
         assert_eq!(r.headers()[header::CONTENT_TYPE], "image/png");
     }

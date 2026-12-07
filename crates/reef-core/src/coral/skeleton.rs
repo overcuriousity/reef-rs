@@ -297,7 +297,7 @@ mod tests {
             species: built_in(),
             colonies: Vec::new(),
             next_id: 1,
-            flow_stale: false,
+            adrift: Vec::new(),
             occ: [Occupancy::new(fw, fh), Occupancy::new(fw, fh)],
             today: Default::default(),
             yesterday: Default::default(),

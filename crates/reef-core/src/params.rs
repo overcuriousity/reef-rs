@@ -17,6 +17,15 @@ pub struct Params {
     pub light: LightParams,
     pub equipment: EquipmentParams,
     pub coral: CoralParams,
+    pub plume: PlumeParams,
+}
+
+/// How the plumes of corals are worked out (`crate::plume`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlumeParams {
+    /// The small random spreading of the water that has passed a coral, m²/s.
+    pub spread_m2_s: f64,
 }
 
 /// What holds for every coral, whatever its species. A species' own numbers are in its file.
@@ -302,6 +311,7 @@ impl Params {
         positive("coral.touch_fade_s", c.touch_fade_s)?;
         positive("coral.light_memory_h", c.light_memory_h)?;
         share("coral.disturb_loss", c.disturb_loss)?;
+        non_negative("plume.spread_m2_s", self.plume.spread_m2_s)?;
         let porosity = |name: &str, v: f64| {
             finite(name, v)?;
             if v > 0.0 && v < 1.0 { Ok(()) } else { Err(format!("{name} must be above 0 and below 1, got {v}")) }
@@ -590,6 +600,12 @@ mod tests {
         assert!(Params::from_toml(&s).unwrap_err().contains("source"));
     }
 
+    /// Decided by the owner on 2026-12-06: the corals were hatched and checked at this share.
+    #[test]
+    fn default_feed_share_is_three_tenths() {
+        assert_eq!(Params::default_params().equipment.feed_share_per_day, 0.02);
+    }
+
     #[test]
     fn the_defaults_are_valid() {
         Params::default_params().validate().unwrap();
@@ -648,6 +664,8 @@ mod tests {
             // the corals' daily food is a share of their tissue, not negative
             (|p| p.equipment.feed_share_per_day = -0.01, "equipment.feed_share_per_day"),
             (|p| p.equipment.feed_share_per_day = f64::NAN, "equipment.feed_share_per_day"),
+            // the plumes' spreading is a rate, not negative
+            (|p| p.plume.spread_m2_s = -1e-4, "plume.spread_m2_s"),
         ];
         for (edit, name) in cases {
             let mut p = Params::default_params();

@@ -36,11 +36,11 @@ export function fourSeeds(random = Math.random) {
 // else null), that it is archived first.
 export function summaryOf(size, liveDay) {
   const lines = [
-    `${(size.length_cells * CELL_CM).toFixed(0)} cm long, ${(size.depth_m * 100).toFixed(0)} cm deep, 54 cm high: ` +
-      `${size.litres.toFixed(0)} litres.`,
+    `${(size.length_cells * CELL_CM).toFixed(0)} × ${(size.depth_m * 100).toFixed(0)} × 54 cm; ` +
+      `${size.litres.toFixed(0)} L`,
   ];
   if (liveDay !== null && liveDay !== undefined) {
-    lines.push(`Your aquarium of tank day ${liveDay} will be archived first.`);
+    lines.push(`Archived first: day ${liveDay}`);
   }
   return lines;
 }

@@ -16,8 +16,8 @@
 //   `corals-crown-1.png`, `corals-crown-2.png`). That a crown stands still at pulse 0 or with
 //   its polyps in is not seen here (the tank's xenia pulses throughout): the node test
 //   `still_xenia_shows_one_pulse_frame` (coralscene.test.mjs) checks it on the coral scene;
-// - a click on each colony opens the inspector naming its species (screenshot
-//   `corals-inspector.png`);
+// - a click on each colony selects it, its bar naming its species (screenshot
+//   `corals-selected.png`); the name opens the colony's sheet (`corals-inspector.png`);
 // - the Species panel lists two species; a sheet opens with its needs, and a click on the tank
 //   then judges the place (screenshot `corals-sheet.png`);
 // - no console errors, no request to another host.
@@ -92,7 +92,17 @@ const settle = (page) =>
   page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
 
 // the middle art pixel of each fine cell of a colony
-const cellPoints = (col) => col.cells.map(([x, y]) => [2 * x, 2 * y]);
+// The art pixels of the box round a colony's cells (a fine cell is 2 × 2 art pixels), with a
+// margin: a coral is drawn as a rounded body with polyps, not cell by cell.
+const BOX_MARGIN = 6;
+function boxPoints(col) {
+  const xs = col.cells.map((c) => 2 * c[0]), ys = col.cells.map((c) => 2 * c[1]);
+  const out = [];
+  for (let y = Math.max(0, Math.min(...ys) - BOX_MARGIN); y <= Math.max(...ys) + 1 + BOX_MARGIN; y++) {
+    for (let x = Math.max(0, Math.min(...xs) - BOX_MARGIN); x <= Math.max(...xs) + 1 + BOX_MARGIN; x++) out.push([x, y]);
+  }
+  return out;
+}
 
 // REEF_CHROMIUM: a Chromium to use in place of the one Playwright installs.
 const browser = await chromium.launch(process.env.REEF_CHROMIUM ? { executablePath: process.env.REEF_CHROMIUM } : {});
@@ -103,25 +113,24 @@ try {
   await settle(bare);
   const page = await open(browser, withUrl, errors);
 
-  // the corals are drawn once their art has loaded: wait until every colony shows
-  const differing = async () => {
-    const out = [];
-    for (const col of colonies) {
-      const pts = cellPoints(col);
-      const [a, b] = [await page.evaluate(artPixels, pts), await bare.evaluate(artPixels, pts)];
-      out.push(a.filter((p, i) => p.join() !== b[i].join()).length / pts.length);
-    }
-    return out;
+  // the corals are drawn once their art has loaded: wait until every colony shows. A colony
+  // shows where the picture differs from the bare tank's; it covers at least half the area of
+  // its cells (two art pixels a cell).
+  const drawnOf = async (col) => {
+    const pts = boxPoints(col);
+    const [a, b] = [await page.evaluate(artPixels, pts), await bare.evaluate(artPixels, pts)];
+    return pts.filter((_, i) => a[i].join() !== b[i].join());
   };
-  let shares = [];
+  let drawn = [];
   for (let tries = 0; tries < 40; tries++) {
-    shares = await differing();
-    if (shares.every((s) => s >= 0.5)) break;
+    drawn = [];
+    for (const col of colonies) drawn.push(await drawnOf(col));
+    if (drawn.every((d, i) => d.length >= 2 * colonies[i].cells.length)) break;
     await page.waitForTimeout(250);
   }
   colonies.forEach((col, i) => {
-    console.log(`colony ${col.id} (${col.species}): ${col.cells.length} cells, ${(100 * shares[i]).toFixed(0)} % drawn other than the bare tank`);
-    check(shares[i] >= 0.5, `colony ${col.id} (${col.species}) differs from the bare tank at only ${(100 * shares[i]).toFixed(0)} % of its cells`);
+    console.log(`colony ${col.id} (${col.species}): ${col.cells.length} cells, ${drawn[i].length} art pixels drawn other than the bare tank`);
+    check(drawn[i].length >= 2 * col.cells.length, `colony ${col.id} (${col.species}) of ${col.cells.length} cells is drawn on only ${drawn[i].length} art pixels`);
   });
   await page.screenshot({ path: join(outdir, "corals-noon.png") });
 
@@ -129,11 +138,13 @@ try {
   const xenia = colonies.find((c) => c.stalks.length > 0);
   check(xenia !== undefined, "no colony has a stalk");
   if (xenia) {
-    const [sx, baseY, height, width] = xenia.stalks[0];
-    const topY = baseY + 1 - height;
+    const stalk = xenia.stalks[0];
+    const [sx, topY] = stalk.steps[stalk.steps.length - 1];
+    const width = 3;
+    const left = sx - 1;
     const box = [];
     for (let ay = 2 * topY - 12; ay <= 2 * topY + 1; ay++) {
-      for (let ax = 2 * sx - 12; ax < 2 * (sx + width) + 12; ax++) if (ay >= 0) box.push([ax, ay]);
+      for (let ax = 2 * left - 12; ax < 2 * (left + width) + 12; ax++) if (ay >= 0) box.push([ax, ay]);
     }
     const patch = await page.evaluate(async (q) => (await fetch(q)).json(), `api/patch?layer=rock&x=${sx}&y=${topY}`);
     const colony = await page.evaluate(async (q) => (await fetch(q)).json(), `api/colony/${xenia.id}`);
@@ -158,29 +169,29 @@ try {
     }
   }
 
-  // a click on each colony opens the inspector on its patch, naming its species
-  for (const col of colonies) {
-    const [x, y] = col.patches[0];
-    const p = await clientPoint(page, 2 * x, 2 * y);
+  // a click on each colony selects it: its bar names its species; the name opens its sheet
+  for (const [i, col] of colonies.entries()) {
+    // (a pixel of the colony as drawn: the one nearest the middle of what differs from the bare tank)
+    const own = drawn[i];
+    const mx = own.reduce((n, q) => n + q[0], 0) / own.length, my = own.reduce((n, q) => n + q[1], 0) / own.length;
+    const [ax, ay] = own.reduce((best, q) => ((q[0] - mx) ** 2 + (q[1] - my) ** 2 < (best[0] - mx) ** 2 + (best[1] - my) ** 2 ? q : best), own[0] || [2 * col.cells[0][0], 2 * col.cells[0][1]]);
+    const p = await clientPoint(page, ax, ay);
     await page.mouse.click(p.x, p.y);
     const named = await page.waitForFunction((latin) => {
-      const root = document.getElementById("inspector");
-      const line = root.querySelector('[data-i="colony"]');
-      return !root.hidden && line !== null && line.textContent.includes(latin);
+      const bar = document.getElementById("selection");
+      return !bar.hidden && bar.querySelector('[data-sel="name"]').textContent.includes(latin);
     }, col.latin, { timeout: 8000 }).catch(() => null);
-    check(named !== null, `a click on colony ${col.id} did not open the inspector with ${col.latin}: ` +
-      `${await page.textContent("#inspector")}`);
+    check(named !== null, `a click on colony ${col.id} did not select ${col.latin}: "${await page.textContent("#selection")}"`);
   }
-  await page.waitForFunction(() => document.querySelectorAll('#inspector [data-i="body"] dd').length > 0, null,
-    { timeout: 5000 }).catch(() => check(false, "the patch sheet shows no values"));
-  await page.screenshot({ path: join(outdir, "corals-inspector.png") });
-  // from the patch to its colony's sheet
-  await page.click('#inspector [data-i="colony"] button', { timeout: 5000 }).catch(() => {});
+  check(!(await page.isVisible('#selection [data-sel="remove"]')), "without the key the bar offers Remove");
+  await page.screenshot({ path: join(outdir, "corals-selected.png") });
+  await page.click('#selection [data-sel="name"]', { timeout: 5000 }).catch(() => {});
   const colonySheet = await page.waitForFunction(() => {
     const sp = document.querySelector('#inspector [data-i="species"]');
     return sp !== null && sp.textContent.length > 0 && document.querySelector("#inspector dl") !== null;
   }, null, { timeout: 8000 }).catch(() => null);
-  check(colonySheet !== null, "the colony's sheet did not open from the patch");
+  check(colonySheet !== null, "the colony's sheet did not open from the bar's name");
+  await page.screenshot({ path: join(outdir, "corals-inspector.png") });
   await page.keyboard.press("Escape");
 
   // the Species panel: two species; a sheet; a click on the tank judges the place
@@ -203,7 +214,7 @@ try {
     const p = await clientPoint(page, 2 * x, Math.max(0, 2 * y - 30));
     await page.mouse.click(p.x, p.y);
     const judged = await page.waitForFunction(
-      () => /A frag can(not)? stand here/.test(document.querySelector('#species [data-s="fit"]').textContent), null,
+      () => /Fits(yes|no)/.test(document.querySelector('#species [data-s="fit"]').textContent), null,
       { timeout: 8000 }).catch(() => null);
     check(judged !== null, `a click with the sheet open was not judged: ${await page.textContent('#species [data-s="fit"]')}`);
     console.log(`fit: ${await page.textContent('#species [data-s="fit"]')}`);
@@ -214,7 +225,7 @@ try {
   const night = await open(browser, nightUrl, errors);
   await night.waitForTimeout(4000);
   await settle(night);
-  const at = await night.evaluate(artPixels, colonies.flatMap(cellPoints));
+  const at = await night.evaluate(artPixels, colonies.flatMap((col) => col.cells.map(([x, y]) => [2 * x, 2 * y])));
   const mean = at.reduce((s, p) => s + (p[0] + p[1] + p[2]) / 3, 0) / at.length;
   console.log(`night: mean brightness at the colonies' cells ${mean.toFixed(2)}`);
   await night.screenshot({ path: join(outdir, "corals-night.png") });

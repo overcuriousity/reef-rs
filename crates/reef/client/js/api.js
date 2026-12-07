@@ -2,7 +2,7 @@
 //
 // The server allows each client 4 questions a second on the public inspector routes and
 // answers 429 above; viewers must not slow the simulation down, so the page asks at most
-// QUESTIONS_PER_S in any one second, whoever asks (the lamp, the readouts, the lens, the
+// QUESTIONS_PER_S in any one second, whoever asks (the lamp, the readouts, the layers, the
 // inspector): every `get` of the page's one Api waits its turn, in the order asked.
 // Commands (`post`) are a key holder's and do not wait.
 //
@@ -44,7 +44,7 @@ export function failureText(err) {
 // The longest wait between two tries of a question that is asked again and again.
 export const LONGEST_RETRY_MS = 30000;
 
-// How long to wait before a repeated question (the lens, the inspector) is asked again:
+// How long to wait before a repeated question (the layers, the inspector) is asked again:
 // `baseMs` after an answer; after `failures` failures in a row twice as long with each, up to
 // LONGEST_RETRY_MS, and never sooner than the server asked (`retryAfterS`).
 export function retryDelayMs(baseMs, failures, retryAfterS = null) {
@@ -144,6 +144,32 @@ export class Api {
 
   async getBlob(path, key) {
     return (await this.getFile(path, key)).blob;
+  }
+
+  // How a frag from the shop of species `name` fits near fine cell (x, y) of `layer` (0 or
+  // "rock", 1 or "front"): the server's answer (`api/species/NAME/fit`), with `snapped` (null
+  // or `{ layer, x, y }`, the nearest place within 3 cm where it can stand), `cells`
+  // (`[[x, y], ...]`, the frag's fine cells there), `stalks` (`[{ steps: [[x, y], ...],
+  // angle }]`, angle in radians) and `tips` (`[{ x, y, dir }]`) present (null and empty lists
+  // without a snap), and the verdict (`can_place`, `reason`, `par_noon`, `light`, `flow_m_s`,
+  // `flow`, ...) for the snapped place. Waits its turn in the budget. Rejects with ApiError.
+  async fit(name, layer, x, y) {
+    const which = layer === 1 || layer === "front" ? "front" : "rock";
+    const a = await this.get(`api/species/${encodeURIComponent(name)}/fit?layer=${which}&x=${x}&y=${y}`);
+    return {
+      ...a,
+      snapped: a.snapped || null,
+      cells: Array.isArray(a.cells) ? a.cells : [],
+      stalks: Array.isArray(a.stalks) ? a.stalks : [],
+      tips: Array.isArray(a.tips) ? a.tips : [],
+    };
+  }
+
+  // Cuts stalk `stalk` (its index among the colony's stalks, in the order of the shapes
+  // picture) off the soft colony `id`; a key holder's command. The answer (`{ step, saved }`).
+  // Rejects with ApiError (422 with the tank's reason).
+  cutStalk(id, stalk, key) {
+    return this.post("api/command", { CutStalk: { id, stalk } }, key);
   }
 
   // A file sent as the body of a key holder's request (an import). The answer, parsed.

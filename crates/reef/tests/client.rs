@@ -90,8 +90,9 @@ async fn the_view_in_a_browser() {
     let at_night = [("tank-night.png".to_string(), String::new(), 0.0, DEFAULT_VIEWPORT)];
     let dark = run_in_browser(night, &out, &at_night, &scene, &mut failures).await[0];
     eprintln!("mean brightness: noon {lit:.2}, 02:00 {dark:.2}");
-    if dark.is_nan() || lit.is_nan() || dark >= lit / 5.0 {
-        failures.push(format!("night {dark} is not below a fifth of noon {lit}"));
+    // night is dark and not black: the picture is lifted (client/js/night.js), well below noon
+    if dark.is_nan() || lit.is_nan() || dark >= lit / 2.0 || dark < 2.0 {
+        failures.push(format!("night {dark} is not dark beside noon {lit}, or it is black"));
     }
     assert!(failures.is_empty(), "{} of the checks failed:\n{}", failures.len(), failures.join("\n"));
 }
@@ -188,12 +189,13 @@ fn place_frag(w: &mut World, species: usize, form: usize, still: bool) {
     let occ = &w.corals.occ[Layer::Rock as usize];
     let (fw, fh) = (occ.w, occ.h);
     let (gw, gh) = (w.grid.w, fh / FINE);
+    let speeds = w.speeds();
     let flow_at = |x: usize, y: usize| {
         let (ex, ey) = (x / FINE, y / FINE);
         let mut best = 0.0f32;
         for ny in ey.saturating_sub(1)..=(ey + 1).min(gh - 1) {
             for nx in ex.saturating_sub(1)..=(ex + 1).min(gw - 1) {
-                best = best.max(w.flow.speed[ny * gw + nx]);
+                best = best.max(speeds[Layer::Rock as usize].speed[ny * gw + nx]);
             }
         }
         best
@@ -226,8 +228,9 @@ fn place_frag(w: &mut World, species: usize, form: usize, still: bool) {
             }
             let c = probe.corals.colonies.last().unwrap();
             let s = &c.stalks[0];
-            let top = s.base_y + 1 - s.height;
-            c.cells.iter().any(|cell| cell.x == s.x && cell.y == top && cell.pulse > 0.0)
+            // (the left cell of the stalk's far end)
+            let end = s.far_end();
+            c.cells.iter().any(|cell| cell.x == end.0 - 1 && cell.y == end.1 && cell.pulse > 0.0)
         };
         sites = sites.into_iter().filter(pulses).take(1).collect();
     }
@@ -236,7 +239,7 @@ fn place_frag(w: &mut World, species: usize, form: usize, still: bool) {
 }
 
 /// The colonies for the browser script: id, species name, Latin name, layer (0 rock, 1 front),
-/// fine cells, those of them with tissue, and for a soft coral its stalks `[x, base_y, height, width]` (fine cells).
+/// fine cells, those of them with tissue, and for a soft coral its stalks as `{steps, angle}`.
 fn colonies_json(w: &World) -> String {
     let rows: Vec<String> = w
         .corals
@@ -244,7 +247,6 @@ fn colonies_json(w: &World) -> String {
         .iter()
         .map(|c| {
             let sp = &w.corals.species[c.species as usize];
-            let width = sp.soft.as_ref().map_or(0.0, |s| s.stalk_width_cells.round());
             let cells: Vec<String> = c.cells.iter().map(|cell| format!("[{},{}]", cell.x, cell.y)).collect();
             let patches: Vec<String> = c
                 .cells
@@ -252,8 +254,14 @@ fn colonies_json(w: &World) -> String {
                 .filter(|cell| cell.host_c > 0.0)
                 .map(|cell| format!("[{},{}]", cell.x, cell.y))
                 .collect();
-            let stalks: Vec<String> =
-                c.stalks.iter().map(|s| format!("[{},{},{},{width}]", s.x, s.base_y, s.height)).collect();
+            let stalks: Vec<String> = c
+                .stalks
+                .iter()
+                .map(|s| {
+                    let steps: Vec<String> = s.steps.iter().map(|p| format!("[{},{}]", p.x, p.y)).collect();
+                    format!(r#"{{"steps":[{}],"angle":{}}}"#, steps.join(","), s.angle)
+                })
+                .collect();
             format!(
                 r#"{{"id":{},"species":"{}","latin":"{}","layer":{},"cells":[{}],"patches":[{}],"stalks":[{}]}}"#,
                 c.id,
@@ -291,12 +299,14 @@ async fn serve_for_browser(world: World) -> (reef::serve::TestServer, tokio::tas
 }
 
 /// The least mean brightness (0 to 255) of the tank as shown at the tank's noon. The whole
-/// tank measures about 35.8 with the display constants of 2026-12-04 (back pane 0.03,
-/// adaptation 0.5, exposure 2.2; the back pane seen through caves and the bed lit as a front
-/// face), taken as the mean of the 3440 × 1440 screenshot, which shows all but 4 art pixels
-/// of the tank's length; a window that shows only a part of the tank's length measures that
-/// part (38.6 on the 1920 × 1080 screenshot).
-const LEAST_AT_NOON: f64 = 30.0;
+/// tank measured about 35.8 with the display constants of 2026-12-04 (38.6 on the 1920 × 1080
+/// screenshot). With the picture of 2026-12-07 (rounded rock bodies shaded on their sides, the
+/// bed's top, haze) the 1920 × 1080 screenshot measures 27.7. That this is no loss of light was
+/// checked on one tank under one lamp, every channel full, in the program before that picture
+/// and in this one (`docs/art/ui/screens-2026-12-07/before-branch-tank-lamp-full.png` and
+/// `tank-fully-out.png`): the tank's mean is 21.8 before and 24.7 now, the sand 40.9 and 50.3,
+/// a rock face 44.7 and 37.5.
+const LEAST_AT_NOON: f64 = 24.0;
 
 /// The window the page is otherwise shown in: CSS pixels at a device pixel ratio.
 const DEFAULT_VIEWPORT: &str = "1920x1080@2";

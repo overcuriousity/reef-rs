@@ -56,20 +56,6 @@ impl Grid {
         Grid { w, h, kinds, slot_of_cell, cell_of_slot, inside_cells }
     }
 
-    /// A grid as format 2 stored it (no list of insides), checked as `check` does.
-    pub(crate) fn from_v2(
-        w: usize,
-        h: usize,
-        kinds: Vec<u8>,
-        slot_of_cell: Vec<u32>,
-        cell_of_slot: Vec<u32>,
-    ) -> Result<Grid, String> {
-        let inside_cells = rock_slots(&kinds, &cell_of_slot);
-        let grid = Grid { w, h, kinds, slot_of_cell, cell_of_slot, inside_cells };
-        grid.check()?;
-        Ok(grid)
-    }
-
     /// Checks a grid that was read from a file: `w * h` known kinds, and the slot numbering
     /// that `Grid::new` derives from them.
     pub(crate) fn check(&self) -> Result<(), String> {
@@ -89,18 +75,6 @@ impl Grid {
             return Err("the grid's list of rock insides does not match its rock cells".into());
         }
         Ok(())
-    }
-
-    /// The grid as format 2 stored it. Tests write format 2 files with it.
-    #[cfg(test)]
-    pub(crate) fn to_v2(&self) -> crate::save::v2::Grid {
-        crate::save::v2::Grid {
-            w: self.w,
-            h: self.h,
-            kinds: self.kinds.clone(),
-            slot_of_cell: self.slot_of_cell.clone(),
-            cell_of_slot: self.cell_of_slot.clone(),
-        }
     }
 
     /// This grid with the water cells `cells` turned to rock, and for every slot of the new

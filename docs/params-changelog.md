@@ -690,6 +690,34 @@ They are not simulation parameters; changes to them are listed here all the same
 - 2026-12-06: the tissue blend in `palette.js` (Stage 2 Plan C1, Task 9), display choices:
   `HOST_OVER_SKELETON = 0.35` and `SYMBIONT_COVER = 0.6`; see the section "Display: corals in the view"
   at the end.
+- 2026-12-06: the lamp's fixture, the glass rim, the cabinet and the room (`surround.js`; stage 2
+  completion, Task 19), all display choices. The bar of one segment per channel and
+  `LAMP_BAR_ART_PX` (fit.js) go; `CABINET_FRONT` (palette.js) is no longer drawn.
+  - The room `ROOM` = #05090A (it was black), as in the mock-ups the owner accepted.
+  - The fixture: a housing `LAMP_HOUSING_ART_PX` = 10 art pixels high in `LAMP_HOUSING` = #15191b,
+    `LAMP_LENGTH_SHARE` = 0.8 of the tank's length, hanging `LAMP_GAP_ART_PX` = 8 art pixels above
+    the tank's rim, with a glow strip `LAMP_GLOW_ART_PX` = 2 art pixels high under it. It is drawn
+    only with `LAMP_ROOM_ART_PX` = 20 art pixels or more above the tank. The glow's colour is the
+    channels' screen colours at full level (as before: the tank's converter on a perfect white under
+    the channel's light alone) times their levels, added and clipped; black when all are off.
+  - The glass rim: `RIM_ART_PX` = 2 art pixels in `RIM` = #3b4548.
+  - The cabinet: a top edge `CABINET_TOP_ART_PX` = 4 in `CABINET_TOP` = #2b3033, two doors in
+    `CABINET_DOOR` = #1c2022 parted by a seam `CABINET_SEAM_ART_PX` = 1, and a plinth
+    `CABINET_PLINTH_ART_PX` = 8 in `CABINET_PLINTH` = #101315.
+  - No simulation outcome is involved.
+- 2026-12-06: the scene as a box with depth, the rock as one rounded body and one sand bed
+  (`scene.js`; stage 2 completion, Task 15), display choices, picture only. New in `palette.js`:
+  - `HAZE` = 0.25: a thing at depth d is drawn mixed toward the back pane's colour of its picture
+    row by HAZE × d. Source: the brief of Task 15.
+  - `SHAFTS` = 0.08: the light shafts' strength in linear screen colour at the full lamp, times the
+    lamp's level, none when it is off. Source: the brief of Task 15.
+  - `SIDE_GLASS` = 1.5: the side glass shows 1.5 times the back pane's light, so the box reads.
+    Source: display choice.
+  - `SURFACE_SHOWS` = 0.3: the underside of the water surface shows 0.3 of the top row's
+    unshadowed light per band. Source: display choice.
+  - `ROCK_TEXTURE`, `ROCK_PIT` and `ROCK_PIT_BELOW` no longer touch the scene's rock, whose surface
+    is now its body's (body.js); the front layer's rock in the coral scene keeps them for now.
+  - No simulation outcome is involved.
 
 ## 2026-12-05: Stage 2 Plan A, Task 14: calcification and growing branches
 
@@ -1353,3 +1381,215 @@ place, seed against stock against fixed behaviours, with and without touches.
   daily need met by feeding is known from search results only.
 - **Not yet checked in the tank:** a Pocillopora that catches ten times as much takes ten times as
   many particles and drifting cells from the water. The long check has to show what that does.
+
+## 2026-12-07: the oxygen a coral asks for; the hatchery's score counts skeleton
+
+After the full hatch of 2026-12-06 on `stage2-hatch` (`docs/gates-stage2.md` there, "The full hatch at
+the completion of stage 2"): the hatched Pocillopora laid down no skeleton in the tank from the second
+day on. No parameter's value changed.
+
+- **Body, rule 7b (new): a colony asks for the oxygen it could burn in the step and no more.** The
+  oxygen demand (`coral::body::prepare`, `bound.fields[O2]`) was upkeep + the cost of filling *all* the
+  room for host tissue + skeleton + nitrate. It is now upkeep + the cost of the tissue that could be
+  built in the step + skeleton + nitrate, where the tissue that could be built is the least of the
+  room, the nitrogen in reach (ammonia, nitrate, food) over the tissue's N:C, the phosphorus in reach
+  (phosphate, food) over its P:C, and the reserve with all carbon that could come in, above
+  `reserve_keep`, over 1 + the building's burning per carbon. Source: none needed, it is bookkeeping:
+  the demand is defined as the most the colony could take (`body.rs`, module text), and the old term
+  was not that. Measured in the unit test: a xenia cell with room and no nitrogen in the water asked
+  for 1,680 times the oxygen it burnt.
+- **Why it mattered.** All colonies together take at most `coral.uptake_share` (0.25) of the open
+  water's oxygen in a coral step, shared out by what each asks. A 5 cm xenia frag has room for 40 % more
+  tissue (`grow_margin` 0.2), about 60 mmol C, which asked for about 12 mmol of oxygen a step; two of
+  them asked for more than a quarter of the reference tank's oxygen (about 14 mmol). Every colony's
+  oxygen was cut to 0.85 of what it asked. The hatched Pocillopora (polyps out 0.98) had upkeep of
+  1.180e-6 mol a step against 1.177e-6 granted: nothing was left for the skeleton, and the 0.2 % of
+  upkeep not paid was charged to host tissue as starvation beside a full reserve. The naive frag
+  (polyps 0.50, upkeep 0.92e-6 against 1.02e-6) calcified. With one frag alone in the hatchery's side
+  world the share is 1, so the hatchery never met the cut.
+- **Rule 8 stays, and is now said in the spec (author's call):** upkeep that cannot be paid costs host
+  tissue whether the reserve or the oxygen is short. With rule 7b that needs water whose oxygen is
+  itself short.
+- **The order of the budget is unchanged:** upkeep, then tissue, then skeleton.
+- **The hatchery's score (the owner's ruling, 2026-12-07):** tissue + reserve + the skeleton laid down
+  since the frag was set, in mol C, one carbon per CaCO3 (`hatch::side_world::score`). The weight of
+  one is the carbon the skeleton holds; it is the author's choice of unit, not a fitted number. Laying
+  down a mol of skeleton burns `cost_calc_kj` / 479 = 0.104 mol C of reserve, so calcifying always
+  raises the score. The hatch log's generation lines carry `skeleton_gained` (mol CaCO3, the best
+  frag's), the last line `seeded_skeleton_gained`.
+- **The hatchery's place:** `hatch::Tank::of` and `tools/place-frags` now find the place by one
+  function, `coral::place::check_place`, in the tank without its corals. Before, `Tank::of` looked for a
+  free place in the tank the water was made in, which held the checks' four frags: the hatch log's
+  `tank_flow_m_s` was 0.122 (Pocillopora) and 0.054 (xenia) where the frags stood in 0.228 and 0.142.
+- **Both stocks must be hatched again** under the new score, the new place and rule 7b. The built-in
+  `stock.bin` files were not touched.
+- **`equipment.feed_share_per_day` 0.3 → 0.02** (the owner, 2026-12-07). The 0.3 of 2026-12-06 was
+  chosen with small frags. With four 5 cm frags it was 2,274 mg a day (about 105 mmol C and 21 mmol N),
+  of which the corals ate about 3.4 mmol C; nitrate rose from 0.18 to 59 µmol/L in 10 days and was
+  still rising 8 a day. At 0.02 the same frags get about 150 mg a day. An assumption, as before. The
+  upgrade from format 7 no longer sets the share (it set 0.02 to 0.3): a tank keeps the share it
+  holds, and a tank migrated without `--keep-params` gets 0.02. Two pinned world hashes changed with
+  the parameter's bytes (`world.rs`, both without corals; the files' lengths are unchanged).
+- **The hatchery's water (the owner, 2026-12-07):** that of a tank that is not filling up. `reef hatch
+  --water-log` refuses a log whose mean nitrate or phosphate of the last full day is above the day
+  before's by more than 2 % of it or 0.05 µmol/L (`hatch::side_world::LEVEL_SHARE`, `LEVEL_FLOOR`:
+  the author's tolerances, not measured); `--rising-water` overrides it. `tools/closing/hatch.sh` runs
+  the water's tank on, 5 days at a time, until it is level, and no longer passes `--feed-share`.
+- **The hatchery's food follows the tank's day (the owner, 2026-12-07):** with `--water-log` the
+  particles (carbon, nitrogen, phosphorus) and the drifting cells of the side world take the course
+  of the log's last full day in 144 parts of ten minutes, by the tank's time of day; every other
+  field stays at that day's mean. The drifting cells are the held water's times the strains rows'
+  pooled carbon over that of the day's last row. Before: the mean at all hours (particles 23.6 µmol
+  C/L day and night, against 176 at noon and 0.3 by morning in the tank).
+- **Not run:** no hatch, no 10-day run. One day of the corals alone from a 2-day run of the hatch's
+  check tank (`tools/probe-frags`, colonies 1 and 3): the hatched Pocillopora's skeleton 124.402 →
+  124.402 mmol with the old demand, 124.402 → 124.767 with rule 7b; the naive frag 124.378 → 124.664
+  with either.
+
+## 2026-12-06: the completion of stage 2 (design `docs/superpowers/specs/2026-12-06-stage2-completion-design.md`)
+
+- **`equipment.feed_share_per_day` 0.02 → 0.3** (the owner, 2026-12-06). All coral runs since the
+  parameter exists used `--feed-share 0.3`; the day's food is then about a third of the tank's daily
+  nitrogen cycle. The corals were hatched and checked at this value. An assumption, as before.
+- **Pocillopora's `maint_host` stays 0.045** (confirmed by the owner, 2026-12-06). The comparison
+  behind the 0.08 approved earlier was wrong (point 2 of the entry that set 0.045).
+- **The films' nitrate cycling stays** (the owner, 2026-12-06): a third of the tank's nitrate a day,
+  with nitrite at 0.5 to 0.7 µmol/L as its by-product. No source for the films' turnover was found;
+  the stage 2 report names it as an assumption.
+- **Xenia's stalks are paths** (the owner, 2026-12-06: any rock surface; the grown shape is real). Two
+  new numbers of the species, both assumptions: `soft.straight_steps` 3 (a stalk grows straight out
+  of the surface it stands on for about a centimetre before it turns) and `soft.steer_deg_per_step`
+  10 (it then turns towards the brighter side by up to 10° a step, as Pocillopora's tips do by
+  `phototropism_deg`). A stalk holds on rock only; in the front layer also in front of rock. New
+  stalks start at the nearest free foot along the rock surface within `spread_cells`.
+- **Xenia lets pieces go** (the owner, 2026-12-06). Three new numbers of the species, all
+  assumptions: `soft.let_go_per_day` 0.1 (a well-fed colony that can neither lengthen a stalk nor
+  find a free foot within reach lets its outer stalk go about once in ten days),
+  `soft.attach_per_hour` 0.5 (a piece adrift that touches rock with room holds on with this chance
+  per tank hour), `soft.adrift_max_days` 2 (after that it dies; its tissue goes to particles and its
+  reserve to dissolved organic carbon, as any coral's). A piece adrift is dormant: it neither
+  fixes nor burns nor catches. One that comes to the overflow leaves the tank and is booked as
+  exported. No measured rate of release or settlement was found.
+- **Xenia takes up dissolved organic carbon** (the owner, 2026-12-06): `body.dom_uptake_m_per_day`
+  0.13 for xenia, 0 for Pocillopora. The measured uptake is 4.8 ± 2.1 mg C per m² per h, 15 times
+  the particulate uptake (Bednarz et al. 2012, J. Exp. Biol. 215:3672, results read 2026-12-06), which
+  is 1.1e-7 mol C per m² per s. The model takes up what a piston of this speed passes of the water's
+  labile dissolved organic matter, through polyps that are out; the speed is the measured uptake over
+  an assumed 75 µmol/L of dissolved organic carbon (the measurement's concentration was not read: an
+  assumption). The carbon goes to the reserve; the nitrogen and phosphorus that come with it are
+  given off as ammonia and phosphate at the tissue. In the reference tank's water (30 to 125 µmol/L
+  labile dissolved organic carbon) that is 0.5e-7 to 1.8e-7 mol C per m² per s, a tenth to a quarter
+  of the model xenia's resting burn (about 8e-7): the budget stays as it is, and neither `clearance`
+  nor `maint_host` was changed. The ratio of 15 to the particle catch does not hold in the model,
+  whose xenia catches more particles and drifting cells (about 2.5e-8) than the measured animal.
+  Pocillopora takes none for want of a measurement.
+- **A frag from the shop is a small grown coral of about 5 cm** (the owner, 2026-12-06). Pocillopora: a
+  piece laid out by the species' own growth geometry (`branch_radius_cells`, `fork_half_angle_deg`),
+  forking after 0.7 of `fork_every_cells` (the shortest way a growing branch goes before it forks),
+  until it stands 5 cm high: 17 or 18 fine cells, four live tips. Xenia: a stalk of 17 steps straight
+  out of the rock and up to two more of 14 steps on the nearest free feet. Filled cell by cell as the
+  small frag was. `AddCoral`, the fit and the count of places, the hatchery and `tools/place-frags`
+  set this frag; a recruit stays the small one. A xenia frag holds on rock only (in the front layer
+  also in front of rock), no longer on the front bed's sand. In the smallest tank one whole frag's
+  ration at the feeding share of 0.3 can come up against the feeder's daily limit.
+- **The corals reach three times as far for phosphate** (the owner, 2026-12-06: growth close to
+  full at 0.3 µmol/L phosphate, the tank's water as it is). New number of both species,
+  `body.po4_reach` 3.0: the tissue takes up phosphate as if the boundary layer brought three times
+  what molecular diffusion through it brings. **Author's call until Godinot et al. 2009 is read; an
+  assumption.** It is the smallest round value at which a patch in bright, moving water with food
+  and nitrogen to spare gains at 0.3 µmol/L at least 0.8 of the tissue it gains at 2 µmol/L
+  (`body.rs`, `growth_at_0_3_umol_phosphate_is_at_least_four_fifths_of_full`): Pocillopora 0.96
+  (0.67 before), xenia 0.87 (0.30 before). At 2 µmol/L neither grows faster with it: there growth
+  was not limited by phosphate before either. Why the reach and not the other two levers:
+  `k_po4` (0.1 µmol/L) stays, because at these levels the uptake is nearly the diffusion's reach
+  times the concentration, and even a half-saturation of zero gained only 1.07 (Pocillopora) and
+  1.3 (xenia) times; the phosphorus per carbon grown stays Redfield's 1/106, because coral tissue
+  is booked at that ratio throughout the books (`inventory::biomass_elements`), and no opened
+  source gave a coral ratio. What was read on 2026-12-06: the phosphate uptake of *Stylophora
+  pistillata* saturates in the Michaelis-Menten form and is greatest at 3 µmol/L, tested from 0 to
+  4; its half-saturation for phosphate is twice that for ammonium, its greatest rate half
+  (Godinot et al. 2011, J. Exp. Biol. 214:2749, results text; the table of the constants did not
+  open); 3 µmol/L "corresponded to the plateau" of Godinot et al. 2009 (Godinot et al. 2011, PLoS
+  One 6:e25024); corals of five species, *P. damicornis* and the xeniid *Heteroxenia* among them,
+  were kept for weeks at under 0.1 µmol/L phosphate, and *P. damicornis* took up nitrogen and
+  phosphorus in a ratio of about 9 (Ezzat et al. 2016, Sci. Rep. 6:31768). Did not open: Godinot et
+  al. 2009 (Limnol. Oceanogr. 54:1627; the publisher refused), Ferrier-Pagès et al. 2016 (Ecol.
+  Monogr. 86:262). Note: the sources' uptake keeps rising to 3 µmol/L; the model's now meets the
+  need of full growth below 1 µmol/L. A format 7 tank takes the program's value for a known
+  species, 1.0 (diffusion alone) for an unknown one.
+
+- **Plumes from corals** (the owner, 2026-12-06: "computing it once a day when corals exist would be
+  enough"). New section `[plume]` with one number: `plume.spread_m2_s` 1e-4 m²/s, the random
+  spreading of the water that has passed a coral while it is followed through the current (an
+  assumption: well above molecular diffusion, about 1e-9, as small eddies stir; no measured value for
+  a reef tank was found). The footprint of each colony is followed by 128 tracer points for one tank
+  length, or at most the time to cross the tank at 1 cm/s, or until they leave through the overflow
+  (both assumptions, in the code). A tank of format 7 gets 1e-4 when it is carried to format 8.
+  In the smallest tank with three naive frags at night the plume's largest oxygen excess is about
+  0.02 % of the pool's oxygen. Everything taken up or given off is still booked against the pool.
+- **The feeding share in migrated tanks** (spec 4.4; the author's call that the migration does it): a
+  format 7 tank whose `equipment.feed_share_per_day` is still the old default 0.02 gets 0.3 when it is
+  carried to format 8, and the upgrade says so in its notes. A tank that holds any other share keeps it.
+
+## 2026-12-07: the night's picture (display constants)
+
+Display choices, in `crates/reef/client/js/night.js`; nothing in the simulation reads them.
+
+- `NIGHT_FLOOR` = 0.10, `NIGHT_DESATURATE` = 0.55, `NIGHT_TINT` = [0.62, 0.78, 1.0]: the look of
+  `docs/art/ui/mockups-2026-12-06/night-light.html`, which the owner accepted. `NIGHT_FLOOR` is lit
+  sand's brightness on the screen at no light (about 26 of 255), not a linear multiplier.
+- `NIGHT_BELOW` = 0.3 (the brief had 0.05; the author's call, for the owner to confirm on the
+  screenshots in `docs/art/ui/screens-2026-12-07/`). With 0.05 the picture got darker at dusk and
+  lighter again at night: in the tank as drawn, lit sand under the full lamp is about 70 of 255, so
+  at 5 % of the lamp it is about 10, below the floor's 26. With 0.3 the floor fades in slowly enough
+  that more lamp light is never a darker picture.
+- The coral state picture carries a gain for its light bytes (one byte after the last cell, the
+  gain's power of two, at most 64), as the light picture has had; without it moonlight on the corals
+  was 0 to 5 of 255 and showed as bands. The page takes the light picture without rounding it back
+  to bytes.
+
+
+## 2026-12-07: xenia's shop frag is a short stalk
+
+- `coral::frag::SOFT_FRAG_M` = 0.015 m, new (the owner, 2026-12-07: the frag as the animal is; a
+  frag that runs at a loss is not realistic). A xenia shop frag's first stalk stood 5 cm
+  (`SHOP_FRAG_M`, which Pocillopora keeps); it is 15 mm now, the others four fifths of that. Source:
+  Halász, McFadden, Toonen and Benayahu 2019, Zootaxa 4652:201 (read 2026-12-07), the neotype and
+  further colonies of Xenia umbellata: 15 to 22 mm high in all, the stalk 5 mm long and 8 mm wide or
+  branches of 7 to 15 mm, polyps of 4 mm with tentacles of 3.5 to 5 mm (preserved, so contracted).
+  15 mm is the longest branch measured. No other value was changed: a stalk still carries two
+  polyps and one more for every two steps (four on the first stalk now, ten before).
+- Looked at with `tools/probe-frags` (the corals alone in the live tank's water of day 38, three
+  days): a 5 cm frag lost 1.2 to 1.4 mmol C of reserve a day out of 24 to 30. The 15 mm frag with
+  the stock network gains 0.06 mmol a day on 4.4 and its tissue and symbionts grow; with the naive
+  network and its polyps half out it loses 0.24 a day, fully out 0.08 a day, less each day as its
+  symbionts grow (0.028 to 0.034 per host carbon in three days). Not looked at over more days.
+
+## 2026-12-07: the Pocillopora shop frag, checked against measurements (no value changed)
+
+- The owner asked whether the Pocillopora shop frag (one stem that forks once in 5 cm) should
+  become a clump of more branches, if a source says so. Read 2026-12-07: Paz-García,
+  Aldana-Moreno, Cabral-Tena, García-De-León, Hellberg and Balart 2015, Oecologia, DOI
+  10.1007/s00442-014-3199-9, Fig. 2 (means of 14 and 16 colonies of the P. damicornis
+  morphospecies at a high-flow and a low-flow site in the Gulf of California, read off the bars):
+  branch diameter about 11.7 to 12.6 mm, distance among branches about 8.9 to 10.7 mm, the
+  distal portion of a branch about 5.3 to 7.0 mm.
+- The simulation's branch is a disc of `branch_radius_cells` = 2 fine cells, about 12 to 15 mm
+  across, and a frag's two arms stand about 19 mm apart from centre to centre at its top (5.6
+  cells each at 35 degrees to either side), a gap of about 7 mm. A piece 5 cm high and wide has
+  room for two to three such branches. The frag agrees with the measurements; it was left as it is.
+  That it draws as a vase is the picture's matter, not the shape's.
+
+## 2026-12-07: a coral's calcification meets its neighbours' plumes (no parameter changed)
+
+- The whole-branch review found that a plume's inorganic carbon, alkalinity and calcium reached
+  the films but not the corals: every patch calcified at the open water's aragonite saturation
+  (design 4.5 says a patch meets them). The owner, 2026-12-07: it should be in if it is what
+  happens in a real tank. It is: a calcifying colony takes alkalinity and calcium out of the water
+  that passes it, and what stands downstream meets water of a lower saturation.
+- Now each patch's saturation is the open water's plus the slope of the saturation in the three
+  quantities times the plume's excess at the patch's cell (never the colony's own plume). The
+  slope is found once a step by one more solve of the carbonate system for each of the three;
+  for a plume that took 2 % of the alkalinity it is within 2 % of the full solve's change
+  (`a_patch_in_a_calcifying_neighbours_plume_meets_a_lower_saturation`). No new parameter.
+- Not measured: how large the effect is in a stocked tank over days (no long run was made for it).

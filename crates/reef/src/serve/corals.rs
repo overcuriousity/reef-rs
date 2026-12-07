@@ -2,15 +2,16 @@
 //! without changing it.
 
 use reef_core::World;
-use reef_core::config::Layer;
+use reef_core::coral::Stalk;
 use reef_core::coral::soft;
 use reef_core::coral::species::{BodyPlan, HostPigment};
+use reef_core::current::{FRONT_SLABS, slab_of};
 use reef_core::light::N_BANDS;
 use serde::Serialize;
 
 use super::frame::to_byte;
 
-/// What a flow byte of 127 stands for, m/s.
+/// What a current byte of 127 stands for, m/s.
 pub const FLOW_FULL_M_S: f64 = 1.0;
 /// Shape flags of a coral cell: it carries tissue (its colony lives and the cell's `host_c`
 /// is above 0), it is of a soft coral, its colony is dead.
@@ -35,8 +36,20 @@ pub struct ColonyRow {
     /// How many fine cells it takes.
     pub cells: u32,
     pub alive: bool,
-    /// The current at the colony's place, `[vx, vy]` in m/s (`World::colony_current`).
-    pub flow: [f32; 2],
+    /// The current at the colony's place, `[vx, vy, vz]` in m/s (`World::colony_current`; for
+    /// a piece adrift the vector of the cell it is in).
+    pub flow: [f32; 3],
+    /// Where a piece adrift is (`coral::drift::Piece`); `None` for a colony on the rock.
+    pub adrift: Option<Adrift>,
+}
+
+/// The place of a piece adrift: environment cells along (`x`) and down (`y`), not rounded, and
+/// the depth from the front glass (0) to the back glass (1).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Adrift {
+    pub x: f32,
+    pub y: f32,
+    pub depth: f32,
 }
 
 /// A coral species as `Hello` names it.
@@ -84,31 +97,41 @@ pub fn kinds(world: &World) -> Vec<u8> {
     [rock, front].concat()
 }
 
-/// The colonies of the tank, in the order the tank keeps them.
+/// The colonies of the tank, in the order the tank keeps them, then the pieces adrift, in the
+/// order the tank keeps them. A piece holds no cells; its layer is 1 (front) while it is in
+/// the front layer's slabs, else 0.
 pub fn colonies(world: &World) -> Vec<ColonyRow> {
-    world
-        .corals
-        .colonies
-        .iter()
-        .zip(world.colony_currents())
-        .map(|(c, flow)| ColonyRow {
-            id: c.id,
-            species: c.species,
-            form: c.form,
-            layer: c.layer as u8,
-            cells: c.cells.len() as u32,
-            alive: c.alive,
-            flow,
-        })
-        .collect()
+    let on_rock = world.corals.colonies.iter().zip(world.colony_currents()).map(|(c, flow)| ColonyRow {
+        id: c.id,
+        species: c.species,
+        form: c.form,
+        layer: c.layer as u8,
+        cells: c.cells.len() as u32,
+        alive: c.alive,
+        flow,
+        adrift: None,
+    });
+    let adrift = world.corals.adrift.iter().map(|p| ColonyRow {
+        id: p.id,
+        species: p.species,
+        form: p.form,
+        layer: u8::from(FRONT_SLABS.contains(&slab_of(p.depth))),
+        cells: 0,
+        alive: true,
+        flow: world.current.at_point(p.x, p.y, p.depth),
+        adrift: Some(Adrift { x: p.x, y: p.y, depth: p.depth }),
+    });
+    on_rock.chain(adrift).collect()
 }
 
 /// The shapes picture. `u32 n_cells`, then per cell 8 bytes: `x, y: u16` (fine cells),
 /// `colony: u16` (index into the frame's `colonies`), `layer: u8` (0 rock, 1 front),
 /// `flags: u8` (`FLAG_PATCH`, `FLAG_SOFT`, `FLAG_DEAD`); colonies in the tank's order, cells in
-/// each colony's. Then `u16 n_stalks`, per stalk 9 bytes `colony, x, base_y, height: u16,
-/// polyps: u8`. Then `u16 n_tips`, per live tip of a living colony 7 bytes `colony, x, y: u16`
-/// (rounded), `dir: u8` (0 up, 1 up-left, 2 up-right).
+/// each colony's. Then `u16 n_stalks`, per stalk of a soft colony `colony: u16`, `n: u16`, `n`
+/// times `x, y: u16` (the centres of its steps in fine cells, from the foot outward), `angle:
+/// i8` (`angle_byte`); colonies in the tank's order, stalks in each colony's. Then `u16
+/// n_tips`, per live tip of a living colony 7 bytes `colony, x, y: u16` (rounded), `dir: u8`
+/// (0 up, 1 up-left, 2 up-right).
 ///
 /// A colony's index, the stalks and the tips are counted in 16 bits: at most `MOST_SENT` of
 /// each are sent (the colonies after the first `MOST_SENT` are left out, and with them their
@@ -134,20 +157,25 @@ pub fn shapes(world: &World) -> Vec<u8> {
             out.push(soft_flag | dead | patch);
         }
     }
-    let mut stalks: Vec<(usize, &reef_core::coral::Stalk, u8)> = colonies
+    let mut stalks: Vec<(usize, &Stalk)> = colonies
         .iter()
         .enumerate()
-        .filter_map(|(i, c)| cs.species[c.species as usize].soft.as_ref().map(|so| (i, c, so)))
-        .flat_map(|(i, c, so)| c.stalks.iter().map(move |s| (i, s, soft::polyps(s, so))))
+        .filter(|(_, c)| cs.species[c.species as usize].soft.is_some())
+        .flat_map(|(i, c)| c.stalks.iter().map(move |s| (i, s)))
         .collect();
     debug_assert!(stalks.len() <= MOST_SENT, "{} stalks", stalks.len());
     stalks.truncate(MOST_SENT);
     out.extend_from_slice(&u16_of(stalks.len()));
-    for (i, s, polyps) in stalks {
-        for v in [i as u16, s.x, s.base_y, s.height] {
-            out.extend_from_slice(&v.to_le_bytes());
+    for (i, s) in stalks {
+        // a stalk's steps stay far below 16 bits: the tank is 180 fine cells high
+        let steps = &s.steps[..s.steps.len().min(MOST_SENT)];
+        out.extend_from_slice(&u16_of(i));
+        out.extend_from_slice(&u16_of(steps.len()));
+        for st in steps {
+            out.extend_from_slice(&st.x.to_le_bytes());
+            out.extend_from_slice(&st.y.to_le_bytes());
         }
-        out.push(polyps);
+        out.push(angle_byte(s.angle) as u8);
     }
     let mut tips: Vec<(usize, &reef_core::coral::Tip)> = colonies
         .iter()
@@ -178,10 +206,19 @@ fn sent_colonies(world: &World) -> &[reef_core::coral::Colony] {
     &all[..all.len().min(MOST_SENT)]
 }
 
+/// A stalk's direction (radians, 0 straight up, positive to the right; the way its next step
+/// goes) as a signed byte, 127 = π. The angle is taken into the half-open turn above -π up to
+/// π first, so that straight down is 127 whichever way round it was reached.
+pub fn angle_byte(angle: f32) -> i8 {
+    use std::f32::consts::PI;
+    let a = PI - (PI - angle).rem_euclid(2.0 * PI);
+    (a / PI * 127.0).round().clamp(-127.0, 127.0) as i8
+}
+
 /// A tip's direction for the view: 0 up (within `TIP_UP_DEG` of straight up), 1 up-left, 2
 /// up-right. The angle is in radians, 0 straight up, positive to the right; a tip pointing
 /// below the horizontal is sent as its side.
-fn tip_dir(angle: f32) -> u8 {
+pub(super) fn tip_dir(angle: f32) -> u8 {
     use std::f32::consts::PI;
     let a = (angle + PI).rem_euclid(2.0 * PI) - PI;
     if a.abs() < TIP_UP_DEG.to_radians() {
@@ -197,13 +234,18 @@ fn tip_dir(angle: f32) -> u8 {
 /// and `pulse` (0..1 as 0..255); `sym`, the symbionts' carbon per m² of tissue against the
 /// species' `sym_c_m2_max` (255 = full, capped); `host`, the host's carbon per m² of tissue
 /// against the species' `host_c_m2` (127 = that, capped at 255); then the 16 bands of the
-/// light on the cell's face (`World::face_light`), each against `full` as the light picture.
+/// light on the cell's face (`World::face_light`), each against `full` as the light picture,
+/// times the picture's gain. After the last cell one byte, the gain's power of two (0 to
+/// `STATE_GAIN_POWER_MOST`): the largest that keeps every band in the byte, so that moonlight
+/// (bytes 0 to 5 without it) does not show as bands on the corals. A picture of no cells is
+/// empty and has no such byte.
 /// A cell's tissue is the colony's patch area and, on a soft coral's crown, the polyps' area,
 /// as the coral's body counts it.
 pub fn state(world: &World, full: &[f64; N_BANDS]) -> Vec<u8> {
     let scale = full.map(|v| if v > 0.0 { 1.0 / v } else { 0.0 });
     let cs = &world.corals;
     let mut out = Vec::new();
+    let mut lights: Vec<f64> = Vec::new();
     for (i, c) in sent_colonies(world).iter().enumerate().filter(|(_, c)| c.alive) {
         let sp = &cs.species[c.species as usize];
         let area = c.patch_area_m2(sp);
@@ -215,24 +257,52 @@ pub fn state(world: &World, full: &[f64; N_BANDS]) -> Vec<u8> {
             out.push(to_byte(cell.pulse as f64));
             out.push(to_byte(cell.sym_c / a / sp.body.sym_c_m2_max));
             out.push((cell.host_c / a / sp.body.host_c_m2 * HOST_FULL_BYTE).round().clamp(0.0, 255.0) as u8);
-            out.extend((0..N_BANDS).map(|b| to_byte(light[k][b] as f64 * scale[b])));
+            out.extend([0u8; N_BANDS]);
+            lights.extend((0..N_BANDS).map(|b| light[k][b] as f64 * scale[b]));
         }
     }
+    if out.is_empty() {
+        return out;
+    }
+    let power = state_gain_power(lights.iter().fold(0.0, |m: f64, v| m.max(*v)));
+    let gain = f64::from(1u32 << power);
+    for (cell, light) in out.chunks_exact_mut(STATE_BYTES).zip(lights.chunks_exact(N_BANDS)) {
+        for (byte, v) in cell[STATE_BYTES - N_BANDS..].iter_mut().zip(light) {
+            *byte = to_byte(v * gain);
+        }
+    }
+    out.push(power);
     out
 }
 
-/// The flow picture: per environment cell of the rock layer, row-major from the surface
-/// down, the current's `vx, vy` as two signed bytes, 127 = `FLOW_FULL_M_S` (clamped to
-/// -127..=127); 0 where the cell is not open water.
-pub fn flow(world: &World) -> Vec<u8> {
-    let (w, h) = (world.grid.w, world.grid.h);
+/// The bytes of one cell in the coral state picture.
+const STATE_BYTES: usize = 4 + N_BANDS;
+/// The largest power of two of the coral state's light gain: 64, as the light picture's most.
+const STATE_GAIN_POWER_MOST: u8 = 6;
+
+/// The power of two of the gain for a state picture whose brightest band is `most` (1 = the
+/// full lamp): the largest that keeps `most` times the gain at or below 1, 0 for a dark one.
+fn state_gain_power(most: f64) -> u8 {
+    if most.is_nan() || most <= 0.0 {
+        return 0;
+    }
+    (0..=STATE_GAIN_POWER_MOST).rev().find(|p| most * f64::from(1u32 << p) <= 1.0).unwrap_or(0)
+}
+
+/// The current picture: for each slab from the front glass back, for each environment cell
+/// row-major from the surface down, the current's `vx, vy, vz` as three signed bytes, 127 =
+/// `FLOW_FULL_M_S` (clamped to -127..=127; x to the right, y down, z toward the back glass).
+/// It is the field as computed for the tank (`World::current`, indexed as it is): 0 in rock
+/// and sand, and not stilled where corals stand (the shapes tell where they do).
+pub fn current(world: &World) -> Vec<u8> {
     let byte = |v: f32| (v as f64 / FLOW_FULL_M_S * 127.0).round().clamp(-127.0, 127.0) as i8 as u8;
-    (0..w * h).flat_map(|i| world.current_at(Layer::Rock, i % w, i / w).map(byte)).collect()
+    world.current.v.iter().flat_map(|[vx, vy, vz]| [byte(*vx), byte(*vy), byte(*vz)]).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use reef_core::config::Layer;
     use reef_core::grid::CellKind;
 
     #[test]
@@ -260,13 +330,31 @@ mod tests {
         w
     }
 
+    /// A stalk of a shapes picture: `(colony, steps, angle byte)`.
+    type SentStalk = (u16, Vec<(u16, u16)>, i8);
+
+    /// The stalks of a shapes picture, and where its tips begin.
+    fn stalks_of(shapes: &[u8]) -> (Vec<SentStalk>, usize) {
+        let u16_at = |i: usize| u16::from_le_bytes([shapes[i], shapes[i + 1]]);
+        let n_cells = u32::from_le_bytes(shapes[..4].try_into().unwrap()) as usize;
+        let mut at = 4 + 8 * n_cells;
+        let n_stalks = u16_at(at) as usize;
+        at += 2;
+        let mut out = Vec::new();
+        for _ in 0..n_stalks {
+            let (colony, n) = (u16_at(at), u16_at(at + 2) as usize);
+            let steps = (0..n).map(|k| (u16_at(at + 4 + 4 * k), u16_at(at + 6 + 4 * k))).collect();
+            at += 4 + 4 * n;
+            out.push((colony, steps, shapes[at] as i8));
+            at += 1;
+        }
+        (out, at)
+    }
+
     /// The tips of a shapes picture: `(colony, x, y, dir)`.
     fn tips_of(shapes: &[u8]) -> Vec<(u16, u16, u16, u8)> {
         let u16_at = |i: usize| u16::from_le_bytes([shapes[i], shapes[i + 1]]);
-        let n_cells = u32::from_le_bytes(shapes[..4].try_into().unwrap()) as usize;
-        let at = 4 + 8 * n_cells;
-        let n_stalks = u16_at(at) as usize;
-        let at = at + 2 + 9 * n_stalks;
+        let at = stalks_of(shapes).1;
         let n_tips = u16_at(at) as usize;
         assert_eq!(shapes.len(), at + 2 + 7 * n_tips);
         (0..n_tips).map(|k| at + 2 + 7 * k).map(|i| (u16_at(i), u16_at(i + 2), u16_at(i + 4), shapes[i + 6])).collect()
@@ -283,7 +371,8 @@ mod tests {
         let w = one_xenia();
         // a stalk 3 fine cells wide (the species' `stalk_width_cells`) and 4 rows high, cells
         // row by row from the foot up, left to right; colony 0, the rock layer, flags patch and
-        // soft; one stalk at (52, 45), 4 rows, 4 polyps (2, and 1 for every 2 rows); no tips
+        // soft; one stalk of colony 0, 4 steps straight up from its foot at (53, 45), the
+        // angle 0 (up); no tips
         #[rustfmt::skip]
         let expected: Vec<u8> = vec![
             12, 0, 0, 0,
@@ -300,10 +389,31 @@ mod tests {
             53, 0, 42, 0, 0, 0, 0, 3,
             54, 0, 42, 0, 0, 0, 0, 3,
             1, 0,
-            0, 0, 52, 0, 45, 0, 4, 0, 4,
+            0, 0, 4, 0, 53, 0, 45, 0, 53, 0, 44, 0, 53, 0, 43, 0, 53, 0, 42, 0, 0,
             0, 0,
         ];
         assert_eq!(shapes(&w), expected);
+    }
+
+    #[test]
+    fn a_stalk_goes_out_as_its_path() {
+        use reef_core::coral::{Stalk, StalkStep};
+        use std::f32::consts::PI;
+        let mut w = one_xenia();
+        // a stalk that bends to the right and then down past the horizontal, and a second one
+        let step = |x, y| StalkStep { x, y, upright: false };
+        let bent = Stalk {
+            steps: vec![step(53, 45), step(54, 44), step(56, 44), step(57, 45)],
+            tip: (57.5, 45.5),
+            angle: 0.75 * PI,
+        };
+        let other = Stalk { steps: vec![step(40, 30)], tip: (40.0, 29.0), angle: -0.25 * PI };
+        w.corals.colonies[0].stalks = vec![bent, other];
+        let (stalks, _) = stalks_of(&shapes(&w));
+        assert_eq!(stalks, vec![(0, vec![(53, 45), (54, 44), (56, 44), (57, 45)], 95), (0, vec![(40, 30)], -32)]);
+        // the angle wraps into -π..π, π itself (either way round) being 127
+        assert_eq!([angle_byte(PI), angle_byte(-PI), angle_byte(0.0)], [127, 127, 0]);
+        assert_eq!([angle_byte(-PI / 4.0), angle_byte(2.0 * PI + PI / 4.0), angle_byte(1.75 * PI)], [-32, 32, -32]);
     }
 
     #[test]
@@ -323,7 +433,7 @@ mod tests {
         let n_patches = flags_of(&shapes(&w)).iter().filter(|f| *f & FLAG_PATCH != 0).count();
         assert_eq!(n_patches, w.corals.n_patches());
         let full = [1.0; N_BANDS];
-        assert_eq!(state(&w, &full).len(), 20 * n_patches);
+        assert_eq!(state(&w, &full).len(), 20 * n_patches + 1);
         // the stony colony's first patch: its state comes first
         let sp = w.corals.species[0].clone();
         let c = &mut w.corals.colonies[0];
@@ -375,29 +485,73 @@ mod tests {
             );
             assert_eq!(r.layer, c.layer as u8);
             assert_eq!(r.flow, w.colony_current(i));
+            assert_eq!(r.adrift, None);
         }
         assert_eq!((rows[0].layer, rows[2].layer), (0, 1));
     }
 
     #[test]
-    fn the_flow_picture_is_signed() {
+    fn pieces_adrift_follow_the_colonies_as_rows_without_cells() {
+        use reef_core::coral::drift::Piece;
+        let mut w = crate::test_world::corals(3);
+        let piece = |id, depth| Piece {
+            id,
+            species: 1,
+            form: 0,
+            parent: Some(w.corals.colonies[1].id),
+            net: reef_core::coral::brain::naive_net(),
+            host_c: 1e-4,
+            sym_c: 1e-5,
+            reserve_c: 1e-5,
+            x: 20.5,
+            y: 10.25,
+            depth,
+            since_step: 0,
+        };
+        let (front, back) = (piece(90, 0.1), piece(91, 0.95));
+        w.corals.adrift = vec![front, back];
+        let rows = colonies(&w);
+        assert_eq!(rows.len(), 5);
+        assert!(rows[..3].iter().all(|r| r.adrift.is_none()));
+        let (a, b) = (&rows[3], &rows[4]);
+        assert_eq!((a.id, a.species, a.form, a.cells, a.alive), (90, 1, 0, 0, true));
+        assert_eq!(a.adrift, Some(Adrift { x: 20.5, y: 10.25, depth: 0.1 }));
+        assert_eq!((a.layer, b.layer), (1, 0), "in the front slabs, and behind them");
+        assert_eq!(b.flow, w.current.v[(7 * w.grid.h + 10) * w.grid.w + 20], "the last slab's vector at its cell");
+        let v: serde_json::Value = serde_json::to_value(a).unwrap();
+        assert_eq!(v["adrift"], serde_json::json!({ "x": 20.5, "y": 10.25, "depth": 0.1f32 }));
+        assert_eq!(serde_json::to_value(&rows[0]).unwrap()["adrift"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn the_current_picture_holds_three_bytes_per_cell_and_slab() {
+        use reef_core::current::{ROCK_SLABS, SLABS};
         let mut w = crate::test_world::small(3, 0);
         let (gw, gh) = (w.grid.w, w.grid.h);
-        assert_eq!(w.current.len(), gw * gh, "a made tank has its current");
-        let f = flow(&w);
-        assert_eq!(f.len(), 2 * gw * gh);
-        // a cell whose current goes to the left
-        let left = w.current.iter().position(|v| v[0] < -0.01).expect("some water flows to the left");
-        assert!((f[2 * left] as i8) < 0);
-        // to the left at half the full speed, down faster than the full speed: clamped
-        w.current[left] = [-0.5, 2.0];
-        let f = flow(&w);
-        assert_eq!((f[2 * left] as i8, f[2 * left + 1] as i8), (-64, 127));
-        w.current[left] = [-3.0, 0.0];
-        assert_eq!(flow(&w)[2 * left] as i8, -127);
-        // rock carries no current
-        let rock = (0..gw * gh).find(|i| w.grid.kind(i % gw, i / gw) == CellKind::Rock).unwrap();
-        assert_eq!(&flow(&w)[2 * rock..2 * rock + 2], &[0, 0]);
+        assert!(w.current.fits(gw, gh), "a made tank has its current");
+        let c = current(&w);
+        assert_eq!(c.len(), 3 * SLABS * gw * gh);
+        let byte = |c: &[u8], s: usize, x: usize, y: usize, k: usize| c[3 * ((s * gh + y) * gw + x) + k] as i8;
+        // a cell of a back slab whose water goes to the left: its byte says so
+        let (x, y) = (0..gw * gh)
+            .map(|i| (i % gw, i / gw))
+            .find(|&(x, y)| w.current.at(6, x, y)[0] < -0.01)
+            .expect("some water of the back flows to the left");
+        assert!(byte(&c, 6, x, y, 0) < 0);
+        // set by hand in one slab: left at half the full speed, down faster than full (clamped),
+        // toward the back at a quarter
+        w.current.v[(7 * gh + y) * gw + x] = [-0.5, 2.0, 0.25];
+        let c = current(&w);
+        assert_eq!([byte(&c, 7, x, y, 0), byte(&c, 7, x, y, 1), byte(&c, 7, x, y, 2)], [-64, 127, 32]);
+        w.current.v[(7 * gh + y) * gw + x] = [-3.0, 0.0, -0.1];
+        let c = current(&w);
+        assert_eq!([byte(&c, 7, x, y, 0), byte(&c, 7, x, y, 2)], [-127, -13]);
+        // rock carries no current in the rock layer's slabs
+        let (rx, ry) =
+            (0..gw * gh).map(|i| (i % gw, i / gw)).find(|&(x, y)| w.grid.kind(x, y) == CellKind::Rock).unwrap();
+        for s in ROCK_SLABS {
+            assert_eq!([byte(&c, s, rx, ry, 0), byte(&c, s, rx, ry, 1), byte(&c, s, rx, ry, 2)], [0, 0, 0]);
+        }
     }
 
     #[test]
@@ -408,15 +562,37 @@ mod tests {
         w.relight(&[0.0; N_BANDS]);
         let s = state(&w, &full);
         assert!(!s.is_empty());
-        assert!(s.chunks(20).all(|p| p[4..].iter().all(|b| *b == 0)));
+        assert!(s.chunks_exact(20).all(|p| p[4..].iter().all(|b| *b == 0)));
         // the full lamp: each band against its full value at the surface
         w.relight(&full);
         let s = state(&w, &full);
         let face = w.face_light(0);
         let k = w.corals.colonies[0].cells.iter().position(|c| c.host_c > 0.0).unwrap();
-        let expected: Vec<u8> = (0..N_BANDS).map(|b| to_byte(face[k][b] as f64 / full[b])).collect();
+        let gain = f64::from(1u32 << s[s.len() - 1]);
+        let expected: Vec<u8> = (0..N_BANDS).map(|b| to_byte(face[k][b] as f64 / full[b] * gain)).collect();
         assert_eq!(&s[4..20], &expected[..]);
-        assert!(s.chunks(20).any(|p| p[4..].iter().any(|b| *b > 0)));
+        assert!(s.chunks_exact(20).any(|p| p[4..].iter().any(|b| *b > 0)));
+    }
+
+    #[test]
+    fn the_states_light_has_the_largest_gain_that_fits_the_byte() {
+        assert_eq!(state_gain_power(0.0), 0);
+        assert_eq!(state_gain_power(f64::NAN), 0);
+        assert_eq!(state_gain_power(1.5), 0);
+        assert_eq!(state_gain_power(1.0), 0);
+        assert_eq!(state_gain_power(0.5), 1);
+        assert_eq!(state_gain_power(0.3), 1);
+        assert_eq!(state_gain_power(0.02), 5);
+        assert_eq!(state_gain_power(1e-9), 6);
+        // moonlight on the corals uses the byte's range
+        let mut w = crate::test_world::corals(3);
+        let full = [1.0; N_BANDS];
+        w.relight(&[0.02; N_BANDS]);
+        let s = state(&w, &full);
+        assert_eq!((s.len() - 1) % 20, 0);
+        let most = s[..s.len() - 1].chunks_exact(20).flat_map(|p| p[4..].iter().copied()).max().unwrap();
+        assert!(s[s.len() - 1] >= 5, "gain power {}", s[s.len() - 1]);
+        assert!(most > 127, "the brightest band is {most}");
     }
 
     #[test]

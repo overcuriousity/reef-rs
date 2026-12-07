@@ -10,6 +10,7 @@ use crate::fields::{Field, N_DISSOLVED, N_FIELDS, PoreFields, Volumes};
 use crate::flow::Flow;
 use crate::grid::{CellKind, Grid};
 use crate::params::Params;
+use crate::plume::{N_PLUME, plume_index};
 
 const DAY_S: f64 = 86400.0;
 
@@ -120,23 +121,46 @@ pub fn boundary_layer_m(speed_m_s: f64, p: &Params) -> f64 {
 /// A slot with water neighbours in the slice exchanges across those faces; the boundary layer
 /// is thinner where the current is faster. Every rock surface also faces the water in front
 /// of and behind the rock, over the outline area of its real pieces (`rock_sigma` per m³ of
-/// cell) through the boundary layer `bl_front`, so a rock cell with no water neighbour still
-/// has a contact. Insides have none.
+/// cell), half of it to each side, so a rock cell with no water neighbour still has a
+/// contact. With `beside` (the speeds of the water in front of and behind every cell of the
+/// layer) each side's boundary layer follows the current there; without it both sides have
+/// the set boundary layer `bl_front`. Insides have none.
 pub fn surface_contacts(grid: &Grid, flow: &Flow, vol: &Volumes, p: &Params) -> Vec<(u32, f64)> {
-    surface_contacts_open(grid, &[], flow, vol, p)
+    surface_contacts_open(grid, &[], flow, None, vol, p)
 }
 
 /// `surface_contacts` around corals: only faces to open water count (`Grid::is_open`;
 /// `filled` marks the water cells corals fill, an empty slice none), so rock or sand beside
 /// a coral exchanges less.
-pub fn surface_contacts_open(grid: &Grid, filled: &[bool], flow: &Flow, vol: &Volumes, p: &Params) -> Vec<(u32, f64)> {
+pub fn surface_contacts_open(
+    grid: &Grid,
+    filled: &[bool],
+    flow: &Flow,
+    beside: Option<(&Flow, &Flow)>,
+    vol: &Volumes,
+    p: &Params,
+) -> Vec<(u32, f64)> {
     let ph = &p.physics;
-    let front = ph.d_solute / ph.bl_front * ph.rock_sigma * vol.cell_m3 * DT_S;
+    // the contact of a rock surface with the water in front of and behind it, per metre of
+    // boundary layer on each side
+    let sides = ph.d_solute * ph.rock_sigma * vol.cell_m3 * DT_S;
     let mut contacts = Vec::new();
     for slot in 0..grid.n_porous() {
         let faces = grid.water_faces_open(slot, filled);
         let sand = is_sand(grid, slot);
-        let mut per_step = if sand { 0.0 } else { front };
+        let mut per_step = if sand {
+            0.0
+        } else {
+            match beside {
+                None => sides / ph.bl_front,
+                Some((before, behind)) => {
+                    let (x, y) = grid.slot_xy(slot);
+                    let cell = y * grid.w + x;
+                    let layer = |f: &Flow| boundary_layer_m(f.speed[cell] as f64, p);
+                    0.5 * sides * (1.0 / layer(before) + 1.0 / layer(behind))
+                }
+            }
+        };
         if faces > 0 {
             let exposure = flow.exposure_open(grid, slot, filled);
             let delta = boundary_layer_m(exposure, p);
@@ -157,12 +181,33 @@ pub fn surface_contacts_open(grid: &Grid, filled: &[bool], flow: &Flow, vol: &Vo
 
 /// Exchange between open water and the porous cells touching it, with `surface_contacts` in hand.
 pub fn exchange_with(contacts: &[(u32, f64)], vol: &Volumes, pore: &mut PoreFields, pool: &mut [f64; N_FIELDS]) {
+    exchange_with_plume(contacts, &[], vol, pore, pool);
+}
+
+/// `exchange_with` where the water at each contact holds the corals' plumes: `excess` gives,
+/// in the order of `contacts`, what the plumes add to the open water there per plume field
+/// (`plume::PLUME_FIELDS`), and the films meet the open water's concentration plus that,
+/// never below 0. Empty `excess` means no plume. What moves is still taken from or added to
+/// the open water.
+pub fn exchange_with_plume(
+    contacts: &[(u32, f64)],
+    excess: &[[f64; N_PLUME]],
+    vol: &Volumes,
+    pore: &mut PoreFields,
+    pool: &mut [f64; N_FIELDS],
+) {
+    assert!(excess.is_empty() || excess.len() == contacts.len(), "one excess per contact");
     for f in 0..N_DISSOLVED {
         let c_pool = pool[f] / vol.pool_m3;
+        let k = if excess.is_empty() { None } else { plume_index(f) };
         let mut into_pool = 0.0;
-        for &(slot, conductance) in contacts {
+        for (i, &(slot, conductance)) in contacts.iter().enumerate() {
             let slot = slot as usize;
-            let flux = conductance * (c_pool - pore.f[f][slot] / vol.pore_water_m3[slot]);
+            let c_water = match k {
+                Some(k) => (c_pool + excess[i][k]).max(0.0),
+                None => c_pool,
+            };
+            let flux = conductance * (c_water - pore.f[f][slot] / vol.pore_water_m3[slot]);
             pore.f[f][slot] += flux;
             into_pool -= flux;
         }
@@ -686,5 +731,40 @@ mod tests {
         assert!(pore.f[Field::PomC as usize][sheltered] > pore.f[Field::PomC as usize][exposed]);
         let ratio = pore.f[Field::PomN as usize][exposed] / pore.f[Field::PomC as usize][exposed];
         assert!((ratio - 0.2).abs() < 1e-12, "nitrogen settles with its carbon");
+    }
+
+    /// A film slot whose contact brings its pore water fully to the water outside in one step
+    /// ends at the open water's concentration plus the plume there, never below 0; what it
+    /// took is missing from the open water.
+    #[test]
+    fn films_meet_it() {
+        use crate::plume::{N_PLUME, plume_index};
+        let fx = fixture();
+        let (mut pool, mut pore) = uniform_state(&fx, 0.5);
+        let slot = 3usize;
+        let contacts = [(slot as u32, fx.vol.pore_water_m3[slot])];
+        let mut excess = [[0.0; N_PLUME]];
+        let (o2, po4, no2) = (Field::O2 as usize, Field::Po4 as usize, Field::No2 as usize);
+        excess[0][plume_index(o2).unwrap()] = 0.2;
+        excess[0][plume_index(po4).unwrap()] = -0.9;
+        let before = totals(&pool, &pore);
+        exchange_with_plume(&contacts, &excess, &fx.vol, &mut pore, &mut pool);
+        let conc = |f: usize| pore.f[f][slot] / fx.vol.pore_water_m3[slot];
+        assert!((conc(o2) - 0.7).abs() < 1e-12, "{}", conc(o2));
+        assert!(conc(po4).abs() < 1e-12, "never below 0: {}", conc(po4));
+        assert!((conc(no2) - 0.5).abs() < 1e-12, "a field without a plume");
+        let after = totals(&pool, &pore);
+        for f in 0..N_FIELDS {
+            assert!((after[f] - before[f]).abs() <= 1e-12 * before[f].abs().max(1e-30), "field {f}");
+        }
+        // without a plume it is the plain exchange
+        let (mut pool_a, mut pore_a) = random_state(&fx, 9);
+        let (mut pool_b, mut pore_b) = (pool_a, pore_a.clone());
+        let contacts = surface_contacts(&fx.grid, &fx.flow, &fx.vol, &fx.p);
+        exchange_with(&contacts, &fx.vol, &mut pore_a, &mut pool_a);
+        let zero = vec![[0.0; N_PLUME]; contacts.len()];
+        exchange_with_plume(&contacts, &zero, &fx.vol, &mut pore_b, &mut pool_b);
+        assert_eq!(pool_a, pool_b);
+        assert_eq!(pore_a.f, pore_b.f);
     }
 }

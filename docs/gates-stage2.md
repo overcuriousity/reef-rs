@@ -570,3 +570,164 @@ lamp on from about hour 13 to 23 of the log's day), µmol/L:
   night nutrient swings in a tank was found, nor one of how fast the films on live rock turn over.
   Hobby test kits resolve 0.4 to 1.1 µmol/L nitrite, so 0.5 to 0.7 reads as nothing or a trace.
 - Open: the films' turnover (stage 1 values) is the number behind it, and it has no source.
+
+## At the completion of stage 2 (2026-12-06)
+
+Measured on 2026-12-06 at commit df4b667 (branch `stage2-completion-design`), after the current
+in three dimensions, xenia's stalks as paths, the shop frags, the plumes and format 8 were built.
+Each run once. The machine was not recorded.
+
+### The run-in gate with the dose test
+
+**Passed**, no calibration needed
+(`cargo test -p reef-core --release --test gates -- --ignored gate_run_in --nocapture`, 260 s
+wall). The current is now computed once in three dimensions, so every surface meets other water
+than before; the spec's re-fit rule asked for this run.
+
+| | completion of stage 2 | Plan B2 (above) | stage 2, 2026-12-05 (top) | limit |
+|---|---|---|---|---|
+| Die-off peak, ammonia | not recorded | 0.73 µmol/L on day 1.7 | 0.74 on day 1.7 | |
+| Die-off peak, nitrite | not recorded | 3.74 µmol/L on day 2.4 | 3.74 on day 2.4 | first week |
+| Run in on | day 11.5 | day 11.5 | day 11.5 | day 22; 8 weeks |
+| Ammonia 24 h after the dose of 1 mg/L | 2.17 µmol/L | 0.96 | 1.02 | below 3 |
+| Nitrite 36 h after the dose | 0.79 µmol/L | 0.39 | 0.43 | below 1 |
+| Nitrite's peak after the dose | 8.22 µmol/L | 9.78 | 9.72 | below a quarter of the dose |
+| Strains alive at the end | 8 | 8 | 8 | |
+| Wall time | 260 s | 15.5 min, three gates together | 827 s | |
+
+The tank still runs in on the same day, but it works off the dose more slowly than before:
+ammonia after 24 h is about twice the earlier value and nitrite after 36 h about twice, both
+inside their limits, nitrite at 0.79 against 1.
+
+### The plume's time
+
+The plume of 50 colonies on the reference tank: 18 ms (budget 1 s, the design's section 4.5).
+
+### What moved out of stage 2, and what is still to run
+
+- The full hatch of both species is no longer part of stage 2 (the owner's decision of
+  2026-12-06). It runs from the branch `stage2-hatch`; taking its stocks into the program is
+  stage 3. Stage 2 is finished and released with the present stocks.
+- The 100-day check ("The check: a grown xenia" above) is still to be run, with the present
+  stocks.
+- The "migration settled" gate on the reference tank (next section) has not yet been run.
+
+## The completion of stage 2: the reference tank carried to format 8 (to be run)
+
+Format 8 (`docs/superpowers/specs/2026-12-06-stage2-completion-design.md`, section 4.6): the
+current in three dimensions, computed once, by `reef migrate` for a format 7 tank; a xenia's
+stalks as straight upright paths over the same cells; the corals' feeding share 0.02 becomes 0.3
+(a tank that holds another share keeps it); the plumes start at nothing and are worked out at
+the end of the first tank day with living corals. The hatchery's side worlds have plumes off.
+
+What the normal suites show (no run of a tank day):
+
+- `reef_core::save`: a format 7 tank with a Pocillopora and a xenia of two stalks keeps every
+  colony's cells and stalks, its inventory to 1e-12, passes `Corals::check` and steps 5 times with
+  closed books; the feeding share 0.02 becomes 0.3, 0.1 and 0.3 stay; a migrated tank has a current
+  and no plume.
+- `crates/reef/tests/migrate.rs`: `reef migrate` through the program on a format 7 file written by
+  the previous release (`crates/reef/tests/fixtures/tiny-v7.reef`, master at e361680), with its own
+  parameters and no settle days: the notes name the upgrade and the feeding share, exit code 2
+  ("not settled", as no day was run), and the output is format 8.
+
+The "migration settled" gate on the reference tank, run once by the controller when stage 2's
+simulation is complete (not run while it is built):
+
+    reef migrate worlds/reference-seed7-stage2b.reef --out worlds/reference-seed7-format8.reef --threads 6
+
+Record the table (ammonia, nitrite, nitrate, pH, strains, colonies before and after), phosphate
+from `reef info` before and after, the program's verdict and exit code, its notes and the wall
+time. The plume's bench (`cargo test -p reef-core --release long_plume_of_the_reference_tank_is_timed
+-- --ignored --nocapture`, under 1,000 ms) is recorded with it.
+
+**Not yet run.** The table below is empty until it is.
+
+| | before | after |
+|---|---|---|
+| Ammonia, µmol/L | | |
+| Nitrite, µmol/L | | |
+| Nitrate, µmol/L | | |
+| Phosphate, µmol/L (`reef info`) | | |
+| pH | | |
+| Living strains | | |
+| Colonies | | |
+
+## The full hatch at the completion of stage 2
+
+Run on 2026-12-06 and the night after on the branch `stage2-hatch` (the commit of
+`docs/closing-hatch.md`), on a cloud machine with 4 threads, as that file says:
+
+    tools/closing/hatch.sh        # 4 threads; everything it makes is in closing-run/
+
+    reef migrate worlds/reference-seed7-stage2b.reef --out base.reef --settle-days 0
+    place-frags base.reef check.reef 0:stock0 1:stock0 0:naive 1:naive
+    reef run check.reef --days 10 --threads 4 --feed-share 0.3 --log log-01 --out c01.reef
+    reef hatch --species <name> --generations 50 --population 32 --days 10 --seed 1 --threads 4 \
+      --water c01.reef --water-log log-01 --out hatch-<name>
+
+Both normal suites passed before the hatch and again with the new stocks built in: 910 tests (509 in
+`reef-core`, 401 in `reef`), 2 min 23 s with the build. No constant had to be pinned again.
+
+The water: the reference tank with four frags (the stocks of before this hatch and two naive ones), fed
+2,274 mg a day, 10 tank days in 17 minutes (11 to 12 ms a step). At the end of day 134: ammonia 1.17,
+nitrite 1.84, nitrate 58.88 µmol/L, pH 7.88, 13 strains. Nitrite was highest on day 128 (5.04) and
+nitrate rose every day (0.18 on day 125). The hatchery took the mean of the last full day: ammonia 0.85,
+nitrite 1.83, nitrate 54.8, phosphate 3.29 µmol/L (the hatch log's `conc`).
+
+| | Pocillopora | Xenia |
+|---|---|---|
+| The hatchery's place: flow, noon light | 0.123 m/s, 294 | 0.051 m/s, 256 |
+| Best, generation 1 → 50, mol C | 3.592e-2 → 4.387e-2 | 1.5542e-1 → 1.5980e-1 |
+| Median, generation 1 → 50, mol C | 3.206e-2 → 4.380e-2 | 1.5382e-1 → 1.5963e-1 |
+| The seeded network alone, mol C | 3.453e-2 | 1.5327e-1 |
+| Alive in every generation | 32 of 32 | 32 of 32 |
+| Polyps out, lit / dark: seeded | 0.94 / 0.95 | 0.94 / 0.95 |
+| Polyps out, lit / dark: stock's best | 0.97 / 0.98 | 0.81 / 0.81 |
+| Pulsing, lit / dark: seeded | | 0.063 / 0.063 |
+| Pulsing, lit / dark: stock's best | | 0.020 / 0.011 |
+| The log's verdict | kept all four | kept polyps out, left pulsing |
+| Wall time, 4 threads | 3 h 6 min | 2 h 35 min |
+
+- The best score rose in every generation of both species and was still rising at the end:
+  Pocillopora by 22 %, xenia by 2.8 %.
+- Xenia's best of the first generation (polyps out 0.51, the naive network's value) scored above the
+  seeded network. Its polyps then came out further generation by generation (0.71 at 10, 0.80 at 30),
+  and its pulsing fell from 0.028 to 0.020 lit and 0.011 dark. Why pulsing does not pay in this side
+  world is not traced.
+- The hatch ran once through and was not taken up from a stop. A first start was lost in the water's
+  fifth day when the cloud machine was stopped; the water was made again from nothing and gave the same
+  numbers day by day.
+- Both stocks are built in (`crates/reef-core/species/<name>/stock.bin`); logs in
+  `docs/hatch/<name>/hatch-log.jsonl`.
+
+### The new stock against naive, fed, 10 tank days
+
+    reef migrate worlds/reference-seed7-stage2b.reef --out base-newstock.reef --settle-days 0
+    place-frags base-newstock.reef readout.reef 0:stock0 1:stock0 0:naive 1:naive
+    reef run readout.reef --days 10 --threads 4 --feed-share 0.3 --log log-readout --out readout-end.reef
+    python3 tools/coral_readout.py log-readout
+
+The tank was carried over again with the program that holds the new stocks: `place-frags` takes a stock
+from the tank's file, and the `base.reef` of the hatch script still held the stocks of before. (A first
+run on `base.reef` gave the water's run again, figure for figure.) 16 minutes. Every colony alive, none
+gained a cell, the books closed. Extension and pulsing are means over the last day's lit and dark hours;
+the score is tissue plus reserve, from the placing to the end of day 10.
+
+| | Place: flow, noon PAR mean | Polyps out, lit / dark | Pulsing, lit / dark | Score, mmol C | Reserve, mmol C | Skeleton, mmol |
+|---|---|---|---|---|---|---|
+| Pocillopora stock 0 | (326,47), 0.228 m/s, 67 | 0.98 / 0.98 | | 28.30 → 47.67 | 4.72 → 22.06 | 124.01 → 124.52 |
+| Pocillopora naive | (309,78), 0.035 m/s, 26 | 0.50 / 0.50 | | 24.26 → 22.33 | 4.04 → 0.48 | 124.01 → 126.62 |
+| Xenia stock 0 | (317,56), 0.142 m/s, 83 | 0.82 / 0.81 | 0.021 / 0.011 | 187.48 → 177.99 | 31.25 → 19.70 | |
+| Xenia naive | (334,57), 0.116 m/s, 48 | 0.50 / 0.50 | 0.033 / 0.033 | 150.46 → 139.05 | 25.08 → 11.66 | |
+
+- Both stocks behave in the tank as their best frag did in the hatchery.
+- Pocillopora's stock gained 19.4 mmol C where the naive frag lost 1.9. Its skeleton grew by 0.51 mmol
+  against the naive frag's 2.61: the score counts tissue and reserve, not skeleton.
+- Both xenia frags lost reserve, the stock 11.6 and the naive 13.4 mmol C; the stock's frag is the
+  larger from the placing (156 against 125 mmol C of tissue).
+- The stock frags stand at the better places (more current and more light), and the places were not
+  swapped, so the table does not separate the network from the place.
+- The corals ate 3.3 to 3.5 mmol C a day (1.2 to 1.3 with the stocks of before) and fixed 4.2 to 5.5
+  against 7.5 to 8.3 burnt. The water at the end of day 134: ammonia 1.39, nitrite 1.86, nitrate 62.60
+  µmol/L, phosphate 3.1 to 3.8 µmol/L over the last day, pH 7.89, 13 strains.

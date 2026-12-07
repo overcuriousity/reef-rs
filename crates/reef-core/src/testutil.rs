@@ -2,7 +2,8 @@
 
 use crate::config::WorldConfig;
 use crate::fields::{N_DISSOLVED, N_FIELDS, PoreFields, Volumes};
-use crate::flow::{Flow, compute_flow, default_pumps};
+use crate::current::{ROCK_SLABS, compute_current};
+use crate::flow::{Flow, default_pumps};
 use crate::grid::{CellKind, Grid};
 use crate::params::Params;
 use crate::rng::{hash64, unit};
@@ -45,7 +46,9 @@ pub fn fixture() -> Fixture {
     let grid = pocket_grid();
     let p = Params::default_params();
     let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed: 1 };
-    let flow = compute_flow(&grid, &default_pumps(&grid), p.physics.return_flow, p.physics.mean_flow);
+    let ph = &p.physics;
+    let current = compute_current(&grid, &crate::layout::front_bed(&grid), 0.3, &default_pumps(&grid), ph.return_flow, ph.mean_flow);
+    let flow = Flow::of_band(&current, ROCK_SLABS, &grid, &[]);
     let vol = Volumes::new(&cfg, &grid, &p, 1.0);
     Fixture { grid, flow, vol, p }
 }
@@ -128,6 +131,24 @@ pub fn frag_site(
         .expect("the small world has room for a frag")
 }
 
+/// `frag_site` for the 5 cm frag a keeper sets (`Corals::can_place_shop`).
+pub fn shop_site(
+    w: &crate::world::World,
+    species: usize,
+    layer: crate::config::Layer,
+    after: usize,
+    clear: usize,
+) -> (usize, usize) {
+    let (fw, fh) = (w.corals.occ[layer as usize].w, w.corals.occ[layer as usize].h);
+    (0..fw * fh)
+        .map(|i| (i % fw, i / fw))
+        .find(|(x, y)| {
+            *x >= after + clear
+                && w.corals.can_place_shop([&w.grid, &w.front], species, layer, *x, *y, &w.params).is_ok()
+        })
+        .expect("the small world has room for a shop frag")
+}
+
 /// The small world with a naive frag of each species on rock in the rock layer (colonies 0
 /// and 1: Pocillopora, xenia), and a xenia frag on the front layer's bed (colony 2).
 pub fn coral_world(seed: u64) -> crate::world::World {
@@ -139,6 +160,35 @@ pub fn coral_world(seed: u64) -> crate::world::World {
     w.add_frag(1, 0, Layer::Rock, x2, y2).unwrap();
     let (x3, y3) = frag_site(&w, 1, Layer::Front, 0, 0);
     w.add_frag(1, 0, Layer::Front, x3, y3).unwrap();
+    w.check_shape().unwrap();
+    w
+}
+
+/// The small world with one xenia of two stalks on rock in the rock layer (colony 0): a
+/// frag, and a second stalk of two steps on the nearest free foot along the rock.
+pub fn two_stalks() -> crate::world::World {
+    use crate::config::Layer;
+    use crate::coral::soft::{feet_along_surface, start_stalk};
+    use crate::coral::{CoralCell, SOFT};
+    let mut w = small_world(3);
+    let (x, y) = frag_site(&w, 1, Layer::Rock, 0, 0);
+    w.add_frag(1, 0, Layer::Rock, x, y).unwrap();
+    let so = w.corals.species[1].soft.clone().unwrap();
+    let foot = w.corals.colonies[0].stalks[0].foot();
+    let own: std::collections::HashSet<(usize, usize)> =
+        w.corals.colonies[0].cells.iter().map(|k| (k.x as usize, k.y as usize)).collect();
+    let occ = &w.corals.occ[0];
+    let (stalk, cells) = feet_along_surface(occ, &w.grid, None, (foot.0 as usize, foot.1 as usize), 12)
+        .into_iter()
+        .find_map(|(cell, angle, _)| start_stalk(cell, angle, &so, occ, &w.grid, &own))
+        .expect("a second foot beside the frag");
+    let per_cell = w.corals.colonies[0].cells[0].clone();
+    for (x, y) in &cells {
+        w.corals.occ[0].set(&w.grid, *x, *y, SOFT);
+        w.corals.colonies[0].cells.push(CoralCell { x: *x as u16, y: *y as u16, ..per_cell.clone() });
+    }
+    w.corals.colonies[0].stalks.push(stalk);
+    w.shape_changed(Layer::Rock, &cells);
     w.check_shape().unwrap();
     w
 }

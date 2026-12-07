@@ -45,21 +45,42 @@ fn code(o: &Output) -> i32 {
     o.status.code().expect("exit code")
 }
 
-/// The one normal test of `reef migrate` through the program: no settle days, so nothing is
-/// stepped and the verdict is "not settled", exit code 2.
+/// The smallest tank of format 7, six steps old, written by the program of the previous
+/// release (master at commit e361680: `reef new --seed 7 --length-cells 75 --depth-m 0.3
+/// --start-unix 0`, then `reef run --days 0.0007`). Its parameters hold the old feeding share
+/// of 0.02.
+fn tiny_v7() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tiny-v7.reef")
+}
+
+/// The one normal test of `reef migrate` through the program: a tank of the previous release
+/// is carried to format 8 with its own parameters and no settle days, so nothing is stepped
+/// and the verdict is "not settled", exit code 2.
 #[test]
-fn migrate_prints_the_verdict_saves_and_exits_2_when_not_settled() {
+fn migrate_carries_a_format_7_tank_prints_the_verdict_saves_and_exits_2_when_not_settled() {
     let dir = temp_dir("program");
-    let w = calm();
-    save(&w, &dir.join("a.reef")).unwrap();
-    let o = reef(&dir, &["migrate", "a.reef", "--settle-days", "0", "--out", "b.reef"]);
+    std::fs::copy(tiny_v7(), dir.join("a.reef")).unwrap();
+    let before = std::fs::read(dir.join("a.reef")).unwrap();
+    assert_eq!(before[8..12], 7u32.to_le_bytes(), "the fixture is of format 7");
+    let o = reef(&dir, &["migrate", "a.reef", "--settle-days", "0", "--keep-params", "--out", "b.reef"]);
     let text = stdout(&o);
-    assert_eq!(code(&o), 2, "{text}\n{}", stderr(&o));
+    assert_eq!(code(&o), 2, "{text}
+{}", stderr(&o));
     assert!(text.contains("before") && text.contains("after") && text.contains("ammonia"), "{text}");
+    assert!(text.contains("note: file format 7 upgraded to 8"), "{text}");
+    assert!(text.contains("the current computed in three dimensions, once"), "{text}");
+    assert!(!text.contains("feeding share"), "{text}");
     assert!(text.contains("note: no settle days were run"), "{text}");
     assert!(text.contains("NOT SETTLED: the tank is lost or still unsettled"), "{text}");
-    assert!(text.ends_with("saved b.reef\n"), "{text}");
-    assert_eq!(load(&dir.join("b.reef")).unwrap().step, w.step);
+    assert!(text.ends_with("saved b.reef
+"), "{text}");
+    assert_eq!(std::fs::read(dir.join("a.reef")).unwrap(), before, "the input is not changed");
+    let out = std::fs::read(dir.join("b.reef")).unwrap();
+    assert_eq!(out[8..12], reef_core::save::VERSION.to_le_bytes());
+    let b = load(&dir.join("b.reef")).unwrap();
+    assert_eq!(b.step, 6);
+    assert!(b.current.fits(b.grid.w, b.grid.h) && b.plume.is_empty() && b.plumes);
+    assert_eq!(b.params.equipment.feed_share_per_day, 0.02, "kept as the format 7 tank held it");
     std::fs::remove_dir_all(dir).unwrap();
 }
 

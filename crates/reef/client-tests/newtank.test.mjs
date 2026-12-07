@@ -27,11 +27,11 @@ test("four_seeds_differ", () => {
 test("the_summary_names_the_tank_and_the_archive", () => {
   const size = sizeOf(120, 55);
   const fresh = summaryOf(size, null);
-  assert.equal(fresh[0], "120 cm long, 55 cm deep, 54 cm high: 356 litres.");
+  assert.equal(fresh[0], "120 × 55 × 54 cm; 356 L");
   assert.equal(fresh.length, 1, "no prose: the tank and nothing else");
   assert.ok(!fresh.join(" ").includes("archived"));
   const replacing = summaryOf(size, 124);
-  assert.equal(replacing[1], "Your aquarium of tank day 124 will be archived first.");
+  assert.equal(replacing[1], "Archived first: day 124");
   // day 0 is a tank too
   assert.equal(summaryOf(size, 0).length, 2);
 });

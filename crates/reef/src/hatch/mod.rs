@@ -13,22 +13,24 @@ use reef_core::World;
 use reef_core::coral::species::{built_in, read_stock, write_stock};
 use reef_core::net::Net;
 
-pub use side_world::{Behaviour, Settings, Site, Tank, disturbances, evaluate, side_world};
+pub use side_world::{Behaviour, Lived, Settings, Site, Tank, disturbances, evaluate, side_world};
 
 /// A stock has left a seeded behaviour when it differs from the seeded network's by more
 /// than this share of the seeded network's own value (a stalk's patches below the crown do
 /// not pulse, so a mean over the patches does not reach 1).
 pub const LEFT_BEYOND: f64 = 0.25;
 
-/// What one generation came to: the best and the median fitness (mol C of tissue and
-/// reserve), how many frags were alive at the end, what the best frag did over its last day,
-/// and the stock a run ending with this generation gives (its best networks, best first).
+/// What one generation came to: the best and the median score (`side_world::score`: mol C of
+/// tissue, reserve and skeleton laid down), how many frags were alive at the end, the skeleton
+/// the best frag laid down (mol CaCO3), what it did over its last day, and the stock a run
+/// ending with this generation gives (its best networks, best first).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Generation {
     pub generation: u32,
     pub best: f64,
     pub median: f64,
     pub alive: usize,
+    pub skeleton_gained: f64,
     pub behaviour: Behaviour,
     pub stock: Vec<Net>,
 }
@@ -100,9 +102,9 @@ pub fn run_from(base: &World, s: &Settings, report: &mut dyn FnMut(&Generation))
     for generation in done + 1..=s.generations {
         // every frag in its own copy of the side world; the order of the results is the
         // order of the networks, whatever thread ran which
-        let lived: Vec<(f64, Behaviour)> =
+        let lived: Vec<Lived> =
             pool.install(|| nets.par_iter().map(|net| evaluate(base, species, net, steps, s, at)).collect());
-        let fitness: Vec<f64> = lived.iter().map(|l| l.0).collect();
+        let fitness: Vec<f64> = lived.iter().map(|l| l.score).collect();
         let order = select::ranking(&fitness);
         let ranked: Vec<f64> = order.iter().map(|i| if fitness[*i].is_finite() { fitness[*i] } else { 0.0 }).collect();
         let n = ranked.len();
@@ -112,7 +114,8 @@ pub fn run_from(base: &World, s: &Settings, report: &mut dyn FnMut(&Generation))
             best: ranked[0],
             median: 0.5 * (ranked[(n - 1) / 2] + ranked[n / 2]),
             alive: ranked.iter().filter(|f| **f > 0.0).count(),
-            behaviour: lived[order[0]].1,
+            skeleton_gained: lived[order[0]].skeleton_gained,
+            behaviour: lived[order[0]].did,
             stock: stock.clone(),
         });
         if generation == s.generations {
@@ -127,7 +130,8 @@ pub fn run_from(base: &World, s: &Settings, report: &mut dyn FnMut(&Generation))
 /// it) and `out/hatch-log.jsonl` (a first line with every setting and the program's
 /// version, then one line per generation). `water_from` says in words where the held water
 /// comes from. The settings line names the frag's place and, with a tank, the tank's place
-/// it stands for; every generation's line holds what its best frag did (`Behaviour`); the
+/// it stands for; every generation's line holds the skeleton its best frag laid down
+/// (`skeleton_gained`, mol CaCO3) and what it did (`Behaviour`); the
 /// last line compares the seeded network's behaviour in this side world with the stock's
 /// best and says for each of the four numbers whether the stock kept it (`LEFT_BEYOND`).
 /// The stock is read back before it counts as written. Returns the stock.
@@ -173,6 +177,8 @@ pub fn hatch(
         "conc": s.water.conc.to_vec(),
         "drift_c": s.water.drift_c,
         "temp_c": s.water.temp_c,
+        "pom_c_course": s.course.as_ref().map(|c| c.pom.iter().map(|p| p[0]).collect::<Vec<_>>()),
+        "drift_course": s.course.as_ref().map(|c| c.drift.clone()),
         "tank_flow_m_s": s.tank.as_ref().map(|t| t.flow_m_s),
         "tank_noon_par": s.tank.as_ref().map(|t| t.noon_par),
         "tank_place": s.tank.as_ref().map(|t| [t.at.0, t.at.1]),
@@ -190,6 +196,7 @@ pub fn hatch(
         last = g.behaviour;
         let mut line = serde_json::json!({
             "generation": g.generation, "best": g.best, "median": g.median, "alive": g.alive,
+            "skeleton_gained": g.skeleton_gained,
         });
         for (name, value) in Behaviour::NAMES.iter().zip(g.behaviour.values()) {
             line[*name] = serde_json::json!(value);
@@ -207,9 +214,10 @@ pub fn hatch(
     }
     // whether the stock kept the seeded behaviour: the seeded network, alone, as every frag
     let seeded = evaluate(&base, species, &seeded_for(&base, species), s.frag_steps(), s, site.at);
-    let verdict = verdict(&seeded.1, &last);
+    let verdict = verdict(&seeded.did, &last);
     let line = serde_json::json!({
-        "seeded": behaviour_json(&seeded.1), "seeded_score": seeded.0, "stock": behaviour_json(&last),
+        "seeded": behaviour_json(&seeded.did), "seeded_score": seeded.score,
+        "seeded_skeleton_gained": seeded.skeleton_gained, "stock": behaviour_json(&last),
         "kept": Behaviour::NAMES.iter().zip(&verdict).map(|(n, k)| (n.to_string(), serde_json::json!(*k))).collect::<serde_json::Map<_, _>>(),
         "left_beyond": LEFT_BEYOND,
     });
@@ -256,6 +264,8 @@ pub fn stopped_at(s: &Settings, out: &Path) -> Result<(u32, Vec<Net>), String> {
         "species": s.species, "population": s.population, "steps": s.frag_steps(), "seed": s.seed,
         "keep": s.keep, "stock": s.stock, "disturb_per_day": s.disturb_per_day,
         "conc": s.water.conc.to_vec(), "drift_c": s.water.drift_c, "temp_c": s.water.temp_c,
+        "pom_c_course": s.course.as_ref().map(|c| c.pom.iter().map(|p| p[0]).collect::<Vec<_>>()),
+        "drift_course": s.course.as_ref().map(|c| c.drift.clone()),
         "tank_flow_m_s": s.tank.as_ref().map(|t| t.flow_m_s),
         "tank_noon_par": s.tank.as_ref().map(|t| t.noon_par),
     });

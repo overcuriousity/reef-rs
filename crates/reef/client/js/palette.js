@@ -87,7 +87,8 @@ export const EXPOSURE = 2.2;
 // the grain of rock and sand. Source: assumption (the plan's value; a display choice).
 export const GRAIN = 0.12;
 
-// The texture of bare rock (scene.js: rockFactor), on top of the grain. All three are
+// The texture of bare rock (scene.js: rockFactor), on top of the grain; since stage 2's Task 15
+// used for the front layer's rock only (coralscene.js), the scene's rock has its body's surface. All three are
 // dimensionless. Source: display choice: bare carbonate rock is not a homogeneous surface; the
 // simulation holds one rock material. They scale the rock's reflectance only, so the texture
 // darkens with the light like everything else and is black at night; sand keeps its grain only.
@@ -100,6 +101,22 @@ export const GRAIN = 0.12;
 export const ROCK_TEXTURE = 0.25;
 export const ROCK_PIT = 0.35;
 export const ROCK_PIT_BELOW = 0.35;
+
+// The tank's depth in the picture (scene.js; stage 2 completion design, 5.1). All
+// dimensionless, display choices, picture only.
+// - HAZE: a thing at depth d (0 at the front glass, 1 at the back wall) is drawn mixed toward
+//   the back pane's colour of its picture row by HAZE × d. Source: the brief of the plan's
+//   Task 15 (the design's "a haze made from the back pane's simulated colour").
+// - SHAFTS: the strength of the light shafts in linear screen colour at the full lamp; they
+//   follow the lamp's level and are none when it is off. Source: the brief of Task 15.
+// - SIDE_GLASS: how many times the back pane's light the side glass shows, so that the box
+//   reads. Source: display choice.
+// - SURFACE_SHOWS: the share of the top row's unshadowed light, per band, the underside of the
+//   water surface shows (the light band at the top). Source: display choice.
+export const HAZE = 0.25;
+export const SHAFTS = 0.08;
+export const SIDE_GLASS = 1.5;
+export const SURFACE_SHOWS = 0.3;
 
 // The Bradford cone matrix (dimensionless): CIE XYZ to the "sharpened" cone responses
 // (rho, gamma, beta) in which the eye's adaptation to a light's colour is a gain per cone.
@@ -165,8 +182,8 @@ export const XENIA_BEATS_PER_MIN = 36;
 // values; both dimensionless. Per art pixel, with s = sym / 255 (the patch's symbionts as a
 // share of the species' full density), the tissue's reflectance is
 // lerp(skeleton, host, HOST_OVER_SKELETON + (1 - HOST_OVER_SKELETON) × s), then, band by band,
-// times lerp(1, swatch, SYMBIONT_COVER × s): `host` is the form's tissue tile, `skeleton` the
-// skeleton tile at the same pixel (plain white for xenia), `swatch` the symbiont swatch.
+// times lerp(1, swatch, SYMBIONT_COVER × s): `host` is the transmission through the form's
+// pigments, `skeleton` bare carbonate (plain white for xenia), `swatch` the symbiont swatch.
 // - HOST_OVER_SKELETON: how much of the host's colour a patch without symbionts still shows
 //   over its skeleton (a bleached patch is mostly the white skeleton seen through the tissue).
 // - SYMBIONT_COVER: how far a patch at full density takes on the swatch's brown.

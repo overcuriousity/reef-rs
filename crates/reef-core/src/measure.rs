@@ -44,7 +44,10 @@ fn event_step(e: &Event) -> u64 {
         | Event::CoralRemoved { step, .. }
         | Event::CoralSpawned { step, .. }
         | Event::CoralSplit { step, .. }
-        | Event::CoralAttacked { step, .. } => *step,
+        | Event::CoralAttacked { step, .. }
+        | Event::PieceLetGo { step, .. }
+        | Event::PieceAttached { step, .. }
+        | Event::PieceLost { step, .. } => *step,
     }
 }
 
@@ -354,7 +357,7 @@ mod tests {
         let dir = temp_dir("coral-events");
         let mut w = small_world(3);
         let mut log = LogWriter::open(&dir).unwrap();
-        let (x, y) = crate::testutil::frag_site(&w, 1, Layer::Front, 0, 0);
+        let (x, y) = crate::testutil::shop_site(&w, 1, Layer::Front, 0, 0);
         w.step = 7;
         w.apply(Command::AddCoral {
             species: "pulsing_xenia".into(),

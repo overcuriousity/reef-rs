@@ -228,15 +228,28 @@ pub fn split(
         .iter()
         .enumerate()
         .filter(|(i, _)| *i != stalk)
-        .map(|(_, other)| (other.x as i64 - leaving.x as i64).abs())
+        .map(|(_, other)| {
+            // from foot to foot, the longer of the two ways along and down
+            let (a, b) = (other.foot(), leaving.foot());
+            (a.0 as i64 - b.0 as i64).abs().max((a.1 as i64 - b.1 as i64).abs())
+        })
         .min()?;
     if nearest as f64 <= so.spread_cells / 2.0 {
         return None;
     }
-    let width = so.stalk_width_cells.round() as usize;
-    let columns = leaving.x as usize..leaving.x as usize + width;
-    let rows = (leaving.base_y as usize + 1).saturating_sub(leaving.height as usize)..=leaving.base_y as usize;
-    let of_stalk = |k: &CoralCell| columns.contains(&(k.x as usize)) && rows.contains(&(k.y as usize));
+    // the cells of the leaving stalk that no stalk that stays holds
+    let its = crate::coral::soft::stalk_cells(&leaving, so);
+    let others: Vec<(usize, usize)> = c
+        .stalks
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != stalk)
+        .flat_map(|(_, other)| crate::coral::soft::stalk_cells(other, so))
+        .collect();
+    let of_stalk = |k: &CoralCell| {
+        let at = (k.x as usize, k.y as usize);
+        its.contains(&at) && !others.contains(&at)
+    };
 
     let id = corals.next_id;
     let c = &mut corals.colonies[colony];
@@ -550,7 +563,7 @@ mod tests {
                 w.corals.colonies[0].cells.push(cell);
             }
         }
-        w.corals.colonies[0].stalks.push(crate::coral::Stalk { x: (x + apart) as u16, base_y: y as u16, height: 2 });
+        w.corals.colonies[0].stalks.push(crate::coral::Stalk::upright((x + apart) as u16, y as u16, 2, 3));
         let sp = w.corals.species[1].clone();
         w.corals.colonies[0].set_depth(&w.cfg, &sp);
         w.corals.colonies[0].reserve_c = 0.3 * w.corals.colonies[0].tissue_c();

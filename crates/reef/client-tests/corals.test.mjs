@@ -3,22 +3,31 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { beatFrame, flutter } from "../client/js/motion.js";
-import { parseShapes, parseState, parseFlow, Corals, CoralFeed } from "../client/js/corals.js";
-import { Tank, SHAPES, CORAL_STATE, FLOW } from "../client/js/protocol.js";
+import { parseShapes, parseState, parseCurrent, Corals, CoralFeed } from "../client/js/corals.js";
+import { Tank, SHAPES, CORAL_STATE, CURRENT } from "../client/js/protocol.js";
 import { EASE_MS } from "../client/js/palette.js";
 
 // The bytes of one hand-made xenia frag (the server's test `the_shapes_bytes_of_a_hand_made_colony`).
 function xeniaBytes() {
   const b = [12, 0, 0, 0];
   for (const y of [45, 44, 43, 42]) for (const x of [52, 53, 54]) b.push(x, 0, y, 0, 0, 0, 0, 3);
-  b.push(1, 0, 0, 0, 52, 0, 45, 0, 4, 0, 4, 0, 0);
+  // one stalk of colony 0, 4 steps up from (53, 45), angle 0; no tips
+  b.push(1, 0, 0, 0, 4, 0, 53, 0, 45, 0, 53, 0, 44, 0, 53, 0, 43, 0, 53, 0, 42, 0, 0, 0, 0);
   return Uint8Array.from(b);
 }
 const EMPTY = Uint8Array.from([0, 0, 0, 0, 0, 0, 0, 0]);
 
+// A current picture of the 2 x 2 tank: 8 slabs, cell c of slab s holds (s, c - 2, -s) along,
+// down and back.
+function currentBytes() {
+  const b = new Int8Array(3 * 8 * 4);
+  for (let s = 0; s < 8; s++) for (let c = 0; c < 4; c++) b.set([s, c - 2, -s], 3 * (s * 4 + c));
+  return new Uint8Array(b.buffer);
+}
+
 // the state of `n` patches, each with the given ext and pulse
 function stateBytes(n, ext, pulse = 0) {
-  const b = new Uint8Array(20 * n);
+  const b = new Uint8Array(20 * n + (n ? 1 : 0));
   for (let i = 0; i < n; i++) {
     b[20 * i] = ext;
     b[20 * i + 1] = pulse;
@@ -29,7 +38,7 @@ function stateBytes(n, ext, pulse = 0) {
 
 test("the_bytes_of_one_xenia_frag_parse", () => {
   const bytes = xeniaBytes();
-  assert.equal(bytes.length, 113);
+  assert.equal(bytes.length, 125);
   const s = parseShapes(bytes);
   assert.equal(s.cells.n, 12);
   assert.equal(s.nPatches, 12);
@@ -39,17 +48,19 @@ test("the_bytes_of_one_xenia_frag_parse", () => {
   assert.ok(s.cells.colony.every((c) => c === 0) && s.cells.layer.every((l) => l === 0));
   assert.ok(s.cells.flags.every((f) => f === 3));
   assert.deepEqual([...s.patchOfCell], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
-  assert.deepEqual(s.stalks, [{ colony: 0, x: 52, baseY: 45, height: 4, polyps: 4 }]);
+  assert.deepEqual(s.stalks, [
+    { colony: 0, steps: [[53, 45], [53, 44], [53, 43], [53, 42]], angle: 0 },
+  ]);
   assert.deepEqual(s.tips, []);
   // a view into a larger buffer reads the same
   const big = new Uint8Array(200);
   big.set(bytes, 17);
-  assert.deepEqual(parseShapes(big.subarray(17, 17 + 113)).stalks, s.stalks);
+  assert.deepEqual(parseShapes(big.subarray(17, 17 + 125)).stalks, s.stalks);
 });
 
 test("shapes_that_do_not_fit_their_counts_throw", () => {
   const bytes = xeniaBytes();
-  assert.throws(() => parseShapes(bytes.subarray(0, 112)), RangeError);
+  assert.throws(() => parseShapes(bytes.subarray(0, 124)), RangeError);
   assert.throws(() => parseShapes(Uint8Array.from([...bytes, 0])), RangeError);
   assert.throws(() => parseShapes(new Uint8Array(0)), RangeError);
   assert.throws(() => parseShapes(Uint8Array.from([5, 0, 0, 0, 1, 2, 3])), RangeError);
@@ -66,7 +77,7 @@ test("an_empty_tank_parses_to_nothing", () => {
   c.setShapes(s, 0);
   // no state needed
   assert.equal(c.at(5).ext.length, 0);
-  assert.equal(parseFlow(new Uint8Array(0), 0, 0).length, 0);
+  assert.equal(parseCurrent(new Uint8Array(0), { slabs: 8, width: 0, height: 0 }).v.length, 0);
 });
 
 test("the state parses per patch, and one of another length is null", () => {
@@ -79,19 +90,54 @@ test("the state parses per patch, and one of another length is null", () => {
   assert.deepEqual([st.ext[5], st.pulse[5], st.sym[5], st.host[5]], [9, 8, 7, 6]);
   assert.deepEqual([...st.light.subarray(16 * 5, 16 * 5 + 3)], [1, 2, 3]);
   assert.equal(st.light.length, 192);
-  assert.equal(parseState(new Uint8Array(20 * 11), s), null);
-  assert.equal(parseState(new Uint8Array(20 * 13), s), null);
+  assert.equal(parseState(new Uint8Array(20 * 11 + 1), s), null);
+  assert.equal(parseState(new Uint8Array(20 * 12), s), null);
+  // sent with a gain of 2 to the power of 3, the light is the bytes over 8
+  b[20 * 12] = 3;
+  assert.deepEqual([...parseState(b, s).light.subarray(16 * 5, 16 * 5 + 3)], [0.125, 0.25, 0.375]);
 });
 
-test("the flow parses as signed bytes, and one of another length is null", () => {
-  const f = parseFlow(Uint8Array.from([255, 129, 0, 127, 1, 2]), 3, 1);
-  assert.deepEqual([...f], [-1, -127, 0, 127, 1, 2]);
-  assert.equal(parseFlow(new Uint8Array(5), 3, 1), null);
+test("a_stalk_parses_as_its_path", () => {
+  // two stalks of colony 1 and 0: one bent to the right and down (angle 95, three quarters of
+  // π), one of a single step pointing up-left (-32); one tip after them
+  const b = [0, 0, 0, 0, 2, 0];
+  b.push(1, 0, 4, 0, 53, 0, 45, 0, 54, 0, 44, 0, 56, 0, 44, 0, 57, 0, 45, 0, 95);
+  b.push(0, 0, 1, 0, 40, 1, 30, 0, 256 - 32);
+  b.push(1, 0, 3, 0, 9, 0, 8, 0, 2);
+  const s = parseShapes(Uint8Array.from(b));
+  assert.equal(s.stalks.length, 2);
+  const [bent, short] = s.stalks;
+  assert.equal(bent.colony, 1);
+  assert.deepEqual(bent.steps, [[53, 45], [54, 44], [56, 44], [57, 45]]);
+  assert.ok(Math.abs(bent.angle - (95 * Math.PI) / 127) < 1e-12);
+  assert.deepEqual([short.colony, short.steps], [0, [[296, 30]]]);
+  assert.ok(Math.abs(short.angle + (32 * Math.PI) / 127) < 1e-12);
+  // The drawing derives its crown from the path and species, not parser fields with a fixed cap.
+  assert.equal(bent.polyps, undefined);
+  assert.equal(bent.x, undefined);
+  assert.deepEqual(s.tips, [{ colony: 3, x: 9, y: 8, dir: 2 }]);
+  // straight down is π; a stalk cut short in its steps or its angle throws
+  b[6 + 4 + 16] = 127;
+  assert.equal(parseShapes(Uint8Array.from(b)).stalks[0].angle, Math.PI);
+  assert.throws(() => parseShapes(Uint8Array.from(b.slice(0, 6 + 4 + 16))), RangeError);
+  assert.throws(() => parseShapes(Uint8Array.from(b.slice(0, 6 + 21 + 3))), RangeError);
+});
+
+test("the current parses as signed bytes per cell and slab, and one of another length is null", () => {
+  const hello = { slabs: 8, width: 2, height: 2 };
+  const c = parseCurrent(currentBytes(), hello);
+  assert.deepEqual([c.slabs, c.w, c.h, c.v.length], [8, 2, 2, 96]);
+  assert.ok(c.v instanceof Int8Array);
+  // slab 7, cell (1, 1): along 7, down 1, back -7
+  const at = 3 * ((7 * 2 + 1) * 2 + 1);
+  assert.deepEqual([...c.v.subarray(at, at + 3)], [7, 1, -7]);
+  assert.equal(parseCurrent(new Uint8Array(95), hello), null);
+  assert.equal(parseCurrent(currentBytes(), { width: 2, height: 2 }), null, "a hello without slabs");
 });
 
 test("a_state_that_does_not_fit_the_shapes_is_ignored", () => {
   const tank = new Tank();
-  tank.onText(JSON.stringify({ t: "hello", protocol: 5, width: 2, height: 2, species: [], band_centres_nm: [1] }));
+  tank.onText(JSON.stringify({ t: "hello", protocol: 6, slabs: 8, width: 2, height: 2, species: [], band_centres_nm: [1] }));
   // before any shapes
   assert.equal(tank.onPicture(CORAL_STATE, 0n, stateBytes(12, 1)), false);
   assert.equal(tank.onPicture(SHAPES, 0n, xeniaBytes()), true);
@@ -105,10 +151,11 @@ test("a_state_that_does_not_fit_the_shapes_is_ignored", () => {
   // new shapes drop the state of the old
   assert.equal(tank.onPicture(SHAPES, 0n, EMPTY), true);
   assert.equal(tank.coralState, null);
-  // flow
-  assert.equal(tank.onPicture(FLOW, 0n, new Uint8Array(7)), false);
-  assert.equal(tank.onPicture(FLOW, 0n, Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8])), true);
-  assert.equal(tank.flow.length, 8);
+  // the current
+  assert.equal(tank.onPicture(CURRENT, 0n, new Uint8Array(8)), false);
+  assert.equal(tank.current, null);
+  assert.equal(tank.onPicture(CURRENT, 0n, currentBytes()), true);
+  assert.equal(tank.current.v.length, 96);
 });
 
 test("the tank tells when the step went back", () => {
@@ -294,7 +341,7 @@ test("a colony row without a flow, or no rows, is read as still", () => {
 // message and then feed, as main.js does after each.
 function fedTank() {
   const tank = new Tank();
-  tank.onText(JSON.stringify({ t: "hello", protocol: 5, width: 2, height: 2, species: [], band_centres_nm: [1] }));
+  tank.onText(JSON.stringify({ t: "hello", protocol: 6, slabs: 8, width: 2, height: 2, species: [], band_centres_nm: [1] }));
   const corals = new Corals();
   const feed = new CoralFeed(corals);
   return {
@@ -333,9 +380,9 @@ test("new_shapes_wait_for_their_state_and_the_last_pair_stays_drawn", () => {
   const at = t.corals.at(1000);
   assert.ok(at.has.every((h) => h === 1));
   assert.equal(at.ext[11], 1);
-  // the flow does not wait
-  t.picture(FLOW, Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8]), 1000);
-  assert.equal(t.corals.flow.length, 8);
+  // the current does not wait
+  t.picture(CURRENT, currentBytes(), 1000);
+  assert.equal(t.tank.current.v.length, 96);
   // the state of the new shapes: both are given together, and a kept patch eases from where it was
   t.picture(CORAL_STATE, stateBytes(12, 0), 2000);
   assert.equal(t.corals.shapes, t.tank.shapes);
@@ -401,6 +448,6 @@ test("a_hidden_page_given_the_rollbacks_pictures_late_still_starts_them_at_their
   t.tank.onPicture(CORAL_STATE, 0n, stateBytes(12, 0));
   t.frame(6, 1500);
   // shown again
-  t.picture(FLOW, Uint8Array.from([0, 0, 0, 0, 0, 0, 0, 0]), 2000);
+  t.picture(CURRENT, new Uint8Array(96), 2000);
   assert.equal(t.corals.at(2000).ext[0], 0);
 });

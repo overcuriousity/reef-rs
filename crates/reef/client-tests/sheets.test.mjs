@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { cellAt, parseShapes } from "../client/js/corals.js";
-import { fitPlace, fitText, sheetRows } from "../client/js/sheets.js";
+import { fitRows, sheetRows } from "../client/js/sheets.js";
 
 // A shapes picture of the given cells, each [x, y, colony, layer], all patches; no stalks or tips.
 function shapesOf(cells) {
@@ -76,12 +76,12 @@ test("the_sheet_says_met_and_not_met", () => {
   odd.checks[2].met = null;
   assert.equal(sheetRows(odd)[2].met, null);
   // the tank's own values are in the notes
-  assert.match(rows[2].value, /at most 30 °C/);
+  assert.match(rows[2].value, /≤ 30 °C/);
   assert.match(rows[2].note, /25/);
   assert.match(rows[3].note, /0\.8/);
   assert.match(rows[4].value, /particles and drifting microbes/);
-  assert.match(rows[1].note, /met at 0 of 6354 places/);
-  assert.match(rows[1].value, /at least 0\.12 m\/s/);
+  assert.match(rows[1].note, /^places 0\/6354/);
+  assert.match(rows[1].value, /≥ 0\.12 m\/s/);
 });
 
 test("a_soft_coral_has_no_saturation_row", () => {
@@ -92,14 +92,14 @@ test("a_soft_coral_has_no_saturation_row", () => {
 
 test("the_light_row_states_its_conditions", () => {
   const light = sheetRows(stony())[0];
-  assert.equal(light.value, "at least 104 µmol; stress above 314 (a fully extended patch in even light at 0.18 m/s)");
-  assert.match(light.note, /^met at 6137 of 6354 places/);
+  assert.equal(light.value, "≥ 104 µmol; stress > 314 (a fully extended patch in even light at 0.18 m/s)");
+  assert.match(light.note, /^places 6137\/6354/);
   // the brightest place's light, as the server's value says
   assert.match(light.note, /310 µmol/);
   // where no light is too much, it says so
   const a = stony();
   a.needs.par_stress = null;
-  assert.match(sheetRows(a)[0].value, /no light is too much/);
+  assert.match(sheetRows(a)[0].value, /no stress/);
   // without the conditions of the stress light, no empty brackets
   delete a.stress_light_conditions;
   assert.doesNotMatch(sheetRows(a)[0].value, /\(|undefined/);
@@ -108,27 +108,11 @@ test("the_light_row_states_its_conditions", () => {
 test("the_fit_gives_the_servers_reason", () => {
   const reason = "the frag does not fit: fine cell (10, -1) is not open water";
   const no = { can_place: false, reason, par_noon: null, light: "too little", flow_m_s: 0.12, flow: "ok" };
-  assert.equal(fitText(no), `A frag cannot stand here: ${reason}.`);
+  assert.deepEqual(fitRows(no), [["Fits", `no (${reason})`]]);
   const yes = { can_place: true, reason: null, par_noon: 240.3, light: "ok", flow_m_s: 0.2149, flow: "ok" };
-  assert.equal(fitText(yes), "A frag can stand here. Light at noon 240: ok. Current 0.21 m/s: ok.");
+  assert.deepEqual(fitRows(yes), [["Fits", "yes"], ["Noon light", "240 µmol (ok)"], ["Current", "0.21 m/s (ok)"]]);
   const dark = { can_place: true, reason: null, par_noon: 12, light: "too little", flow_m_s: 0.05, flow: "too little" };
-  assert.equal(fitText(dark), "A frag can stand here. Light at noon 12: too little. Current 0.05 m/s: too little.");
+  assert.deepEqual(fitRows(dark), [["Fits", "yes"], ["Noon light", "12 µmol (too little)"], ["Current", "0.05 m/s (too little)"]]);
   // a refusal without a reason
-  assert.equal(fitText({ ...no, reason: null }), "A frag cannot stand here.");
-});
-
-test("a_click_on_the_front_bed_asks_the_front_layer_above_it", () => {
-  // 4 x 4 cells, the front bed in the bottom row and in column 3 one row higher
-  const front = new Uint8Array(16);
-  front.set([2, 2, 2, 2], 12);
-  front[11] = 1;
-  // a cell is 4 art pixels: a click on the bed under column 1 asks the lowest fine row of the
-  // water cell above it, in the front layer
-  assert.deepEqual(fitPlace(front, 4, 4, 4, 5, 13), { layer: "front", x: 2, y: 5 });
-  // on the bed where it is two cells high, above the higher one
-  assert.deepEqual(fitPlace(front, 4, 4, 4, 13, 14), { layer: "front", x: 6, y: 3 });
-  // in the water: the rock layer, at the fine cell clicked
-  assert.deepEqual(fitPlace(front, 4, 4, 4, 5, 2), { layer: "rock", x: 2, y: 1 });
-  // without the front layer's kinds: the rock layer
-  assert.deepEqual(fitPlace(null, 4, 4, 4, 5, 13), { layer: "rock", x: 2, y: 6 });
+  assert.deepEqual(fitRows({ ...no, reason: null }), [["Fits", "no"]]);
 });

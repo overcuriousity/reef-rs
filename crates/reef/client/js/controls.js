@@ -35,6 +35,13 @@ function times(text) {
   });
 }
 
+// The levels the lamp is held at by hand (a share per channel), or null while it follows a
+// day's programme: a schedule of one point holds its levels the whole day.
+export function lampHeld(schedule) {
+  const points = schedule && schedule.points ? schedule.points : [];
+  return points.length === 1 ? points[0][1] : null;
+}
+
 // The command a form stands for, as the JSON `POST api/command` takes (externally tagged).
 // `values` are the form's fields as typed. Throws, with words for people, on what is no
 // number or no time; ranges are the server's to judge.
@@ -44,6 +51,11 @@ export function commandFor(form, values) {
       return { Feed: { grams: number(values, "grams") } };
     case "SetLampLevelCap":
       return { SetLampLevelCap: { channel: number(values, "channel"), cap: share(values) } };
+    case "HoldLamp":
+      // the lamp by hand: a schedule of one point holds these levels the whole day
+      return { SetSchedule: { points: [[0, values.percents.map((p) => share({ percent: p }))]] } };
+    case "ReleaseLamp":
+      return { SetSchedule: values.schedule };
     case "SetAlkTarget":
       // meq/L = eq/m³
       return { SetAlkTarget: { eq_m3: number(values, "meq_l") } };
@@ -108,6 +120,14 @@ export function valuesOf(equipment) {
   };
 }
 
+// The swatch colour of each of `count` lamp channel rows: CSS `rgb(r, g, b)` from `colours`
+// (R, G, B per channel at its full level, as scene.js's lampColours gives them), or "" for
+// every row while the colours are not known or are not one per row.
+export function channelSwatches(colours, count) {
+  if (!colours || colours.length !== 3 * count) return new Array(count).fill("");
+  return Array.from({ length: count }, (_, c) => `rgb(${colours[3 * c]}, ${colours[3 * c + 1]}, ${colours[3 * c + 2]})`);
+}
+
 // ---- the page's part ----
 
 // The forms: the command, what it is called, its fields (name, label, unit) and its button.
@@ -142,7 +162,8 @@ export class Controls {
     this.noTank = false;
     // told when the key is accepted or forgotten
     this.onKey = () => {};
-    // lamp channel names, from the equipment
+    // the lamp channels' screen colours at full level (channelSwatches), or null
+    this.channelColours = null;
     this.build();
     this.part("key-form").addEventListener("submit", (e) => {
       e.preventDefault();
@@ -300,20 +321,66 @@ export class Controls {
         else input.value = value;
       }
     }
-    // the lamp's caps, a form per channel
+    // the lamp's caps, a form per channel, each with a swatch of the channel's colour
     this.part("caps").replaceChildren(...e.lamp.channels.map((channel, i) => {
       const form = this.el("form", "", { "data-form": "SetLampLevelCap" });
       const input = this.el("input", "", { name: "percent", type: "number", step: "any", "aria-label": `${channel.name} cap` });
       input.value = shown(e.lamp_caps[i] * 100);
       const label = this.el("label");
       label.append(input, " %");
-      form.append(this.el("span", channel.name, { class: "title" }), label, this.el("button", "Set", { type: "submit" }));
+      const title = this.el("span", "", { class: "title" });
+      title.append(this.el("span", "", { class: "swatch channel", "aria-hidden": "true" }), channel.name);
+      form.append(title, label, this.el("button", "Set", { type: "submit" }));
       form.addEventListener("submit", (ev) => {
         ev.preventDefault();
         this.command("SetLampLevelCap", { channel: i, percent: input.value });
       });
       return form;
     }));
+    // the lamp by hand: a level per channel, held until the day's programme is given back
+    const held = lampHeld(e.schedule);
+    const levels = e.lamp.channels.map((channel, i) => {
+      const input = this.el("input", "", { type: "range", min: "0", max: "100", step: "1", "aria-label": `${channel.name} by hand` });
+      input.value = String(Math.round((held ? held[i] : 1) * 100));
+      const value = this.el("output", `${input.value} %`);
+      input.addEventListener("input", () => {
+        value.textContent = `${input.value} %`;
+      });
+      const row = this.el("label");
+      row.append(this.el("span", channel.name, { class: "title" }), input, value);
+      return { input, row };
+    });
+    const hold = this.el("button", "Hold", { type: "button" });
+    hold.addEventListener("click", () => this.command("HoldLamp", { percents: levels.map((l) => l.input.value) }));
+    const back = this.el("button", "Back to schedule", { type: "button" });
+    // the day's programme the lamp is given back: the one it had when this page last saw it
+    // follow one, else a new tank's
+    if (!held && e.schedule && (e.schedule.points || []).length > 1) this.scheduleBefore = e.schedule;
+    const programme = this.scheduleBefore || e.schedule_default || null;
+    back.disabled = !held || programme === null;
+    back.addEventListener("click", () => this.command("ReleaseLamp", { schedule: programme }));
+    const buttons = this.el("p");
+    buttons.append(hold, back);
+    this.part("hand").replaceChildren(...levels.map((l) => l.row), buttons);
+    this.part("lamp-mode").textContent = held ? "Lamp: by hand" : "Lamp: schedule";
+    this.paintSwatches();
+  }
+
+  // The lamp channels' screen colours at full level (R, G, B per channel), or null.
+  setChannelColours(colours) {
+    const was = this.channelColours;
+    const same = colours === was || (colours && was && colours.length === was.length && was.every((v, i) => v === colours[i]));
+    if (same) return;
+    this.channelColours = colours ? Array.from(colours) : null;
+    this.paintSwatches();
+  }
+
+  paintSwatches() {
+    const swatches = this.part("caps").querySelectorAll(".swatch.channel");
+    const css = channelSwatches(this.channelColours, swatches.length);
+    swatches.forEach((s, i) => {
+      s.style.background = css[i];
+    });
   }
 
   // One request of the key holder's at a time: from "sending..." until the answer, further
@@ -340,8 +407,7 @@ export class Controls {
     }
     try {
       const answer = await this.send("api/command", body);
-      this.say(`accepted at step ${answer.step}` + (answer.saved ? "" :
-        "; not yet written to disk: it would be lost if the server were killed now"), !answer.saved);
+      this.say(`accepted at step ${answer.step}` + (answer.saved ? "" : "; not yet on disk"), !answer.saved);
       this.readEquipment();
     } catch (err) {
       this.refused(err);
@@ -383,7 +449,7 @@ export class Controls {
   setNoTank(none) {
     if (this.noTank === none) return;
     this.noTank = none;
-    if (none) this.part("progress").textContent = "there is no aquarium yet: see Aquarium";
+    if (none) this.part("progress").textContent = "Aquarium: none";
     this.show();
   }
 
@@ -396,9 +462,9 @@ export class Controls {
     const was = this.fastForward;
     this.fastForward = Boolean(ff || runIn);
     this.part("progress").textContent = ff ?
-      `a fast forward is running: ${figure(ff.done / STEPS_PER_DAY) ?? "0"} of ${figure(ff.total / STEPS_PER_DAY)} days done; the controls wait for it` :
-      runIn ? (runIn.failed ? "the run-in did not finish: see Aquarium" :
-        `the run-in is under way, day ${runIn.day}: see Aquarium; the controls wait for it`) : "";
+      `Fast forward: day ${figure(ff.done / STEPS_PER_DAY) ?? "0"} of ${figure(ff.total / STEPS_PER_DAY)}` :
+      runIn ? (runIn.failed ? "Run-in: not finished" :
+        `Run-in: day ${runIn.day}`) : "";
     if (was === this.fastForward) return;
     this.part("with-key").disabled = this.fastForward;
     // it ended: the key holder's own settings are back, and there are new copies

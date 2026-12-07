@@ -7,6 +7,7 @@
 pub mod carbonate;
 pub mod config;
 pub mod coral;
+pub mod current;
 pub mod dynamics;
 pub mod equipment;
 pub mod fields;
@@ -19,6 +20,7 @@ pub mod measure;
 pub mod metabolism;
 pub mod net;
 pub mod params;
+pub mod plume;
 pub mod pool;
 pub mod reactions;
 pub mod rng;

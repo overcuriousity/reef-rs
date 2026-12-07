@@ -1,6 +1,6 @@
-// The page's model of the corals (pure: no DOM). Parses the three coral pictures (shapes,
-// state, flow; layouts in the module docs of crates/reef/src/serve/wire.rs) and eases their
-// values from one state to the next.
+// The page's model of the corals (pure: no DOM). Parses the coral pictures and the current
+// (shapes, state, current; layouts in the module docs of crates/reef/src/serve/wire.rs) and
+// eases their values from one state to the next.
 
 import { EASE_MS } from "./palette.js";
 import { ease } from "./motion.js";
@@ -9,7 +9,10 @@ const FLAG_PATCH = 1;
 const BYTES_PER_PATCH = 20;
 const LIGHT_AT = 4;
 
-// The shapes picture. Throws when its length does not fit its own counts.
+// The shapes picture: `{ cells, nPatches, patchOfCell, patchCells, stalks, tips }`. A stalk is
+// `{ colony, steps: [[x, y], ...], angle }`: the centres of its steps in fine cells from the
+// foot outward, and the way its far end points in radians (0 up, positive to the right, π
+// down). Throws when the length does not fit its own counts.
 export function parseShapes(bytes) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const need = (n) => {
@@ -40,17 +43,20 @@ export function parseShapes(bytes) {
   }
   const nStalks = dv.getUint16(at, true);
   at += 2;
-  need(at + 9 * nStalks + 2);
   const stalks = [];
-  for (let i = 0; i < nStalks; i++, at += 9) {
-    stalks.push({
-      colony: dv.getUint16(at, true),
-      x: dv.getUint16(at + 2, true),
-      baseY: dv.getUint16(at + 4, true),
-      height: dv.getUint16(at + 6, true),
-      polyps: bytes[at + 8],
-    });
+  for (let i = 0; i < nStalks; i++) {
+    need(at + 4);
+    const colony = dv.getUint16(at, true);
+    const n = dv.getUint16(at + 2, true);
+    at += 4;
+    need(at + 4 * n + 1);
+    const steps = [];
+    for (let k = 0; k < n; k++, at += 4) steps.push([dv.getUint16(at, true), dv.getUint16(at + 2, true)]);
+    const angle = (dv.getInt8(at) * Math.PI) / 127;
+    at += 1;
+    stalks.push({ colony, steps, angle });
   }
+  need(at + 2);
   const nTips = dv.getUint16(at, true);
   at += 2;
   need(at + 7 * nTips);
@@ -75,17 +81,21 @@ export function parseShapes(bytes) {
   };
 }
 
-// The state picture for `shapes`: bytes per patch, 20 each. Null when the length does not fit.
+// The state picture for `shapes`: bytes per patch, 20 each, then one byte, the power of two of
+// the gain its light bytes were sent with (none in a picture of no patches). `light` is the
+// light without that gain, on the light picture's scale (255 = the full lamp), not rounded.
+// Null when the length does not fit.
 export function parseState(bytes, shapes) {
   const n = shapes.nPatches;
-  if (bytes.length !== BYTES_PER_PATCH * n) return null;
+  if (bytes.length !== (n > 0 ? BYTES_PER_PATCH * n + 1 : 0)) return null;
+  const gain = n > 0 ? 2 ** Math.min(bytes[BYTES_PER_PATCH * n], 16) : 1;
   const out = {
     n,
     ext: new Uint8Array(n),
     pulse: new Uint8Array(n),
     sym: new Uint8Array(n),
     host: new Uint8Array(n),
-    light: new Uint8Array(16 * n),
+    light: new Float32Array(16 * n),
   };
   for (let i = 0; i < n; i++) {
     const o = BYTES_PER_PATCH * i;
@@ -93,15 +103,22 @@ export function parseState(bytes, shapes) {
     out.pulse[i] = bytes[o + 1];
     out.sym[i] = bytes[o + 2];
     out.host[i] = bytes[o + 3];
-    out.light.set(bytes.subarray(o + LIGHT_AT, o + BYTES_PER_PATCH), 16 * i);
+    for (let b = 0; b < 16; b++) out.light[16 * i + b] = bytes[o + LIGHT_AT + b] / gain;
   }
   return out;
 }
 
-// The flow picture, signed bytes vx, vy per cell; null when the length is not 2 per cell.
-export function parseFlow(bytes, width, height) {
-  if (bytes.length !== 2 * width * height) return null;
-  return new Int8Array(bytes.buffer, bytes.byteOffset, bytes.length);
+// The current picture for the tank of `hello`: `{ slabs, w, h, v }`, `v` the signed bytes
+// (127 = hello's `flow_full_m_s`) `vx, vy, vz` of cell (x, y) of slab s at
+// `3 * ((s * h + y) * w + x)` (x to the right, y down, z toward the back glass; slab 0 at the
+// front glass), a view on the bytes, not a copy. Null when the length is not 3 per cell and
+// slab.
+export function parseCurrent(bytes, hello) {
+  const slabs = hello.slabs;
+  const w = hello.width;
+  const h = hello.height;
+  if (!(slabs > 0) || bytes.length !== 3 * slabs * w * h) return null;
+  return { slabs, w, h, v: new Int8Array(bytes.buffer, bytes.byteOffset, bytes.length) };
 }
 
 // The coral cell under art pixel (artX, artY) of the tank (a fine cell is 2 x 2 art pixels):
@@ -150,7 +167,6 @@ export class Corals {
     this.epoch = (this.epoch || 0) + 1;
     this.shapes = null;
     this.state = null;
-    this.flow = null;
     this.colonyIds = [];
     // whether the last colony rows hold a living colony (see `moving`)
     this._alive = false;
@@ -181,7 +197,7 @@ export class Corals {
       has: this._has,
       sym: new Uint8Array(n),
       host: new Uint8Array(n),
-      light: new Uint8Array(16 * n),
+      light: new Float32Array(16 * n),
       colonyFlow: this._flowOut,
       flutterMs: this._flutter,
     };
@@ -246,13 +262,9 @@ export class Corals {
     this._out.light = state.light;
   }
 
-  // The flow picture (from parseFlow, or null): held as given, not eased.
-  setFlow(flow) {
-    this.flow = flow;
-  }
-
   // The frame's colony rows. A colony's current is eased from what it was (by id) to the
-  // row's `flow` ([0, 0] when a row has none); one not seen before starts at its row's value.
+  // row's `flow` along and down ([0, 0] when a row has none; its part toward the back is not
+  // kept here); one not seen before starts at its row's value.
   // A colony keeps its flutter time by id.
   setColonies(rows, nowMs = 0) {
     rows = rows || [];
@@ -335,7 +347,7 @@ export class CoralFeed {
   constructor(corals) {
     this.corals = corals;
     // the pictures last given to the corals
-    this.fed = { shapes: null, state: null, flow: null };
+    this.fed = { shapes: null, state: null };
   }
 
   // After each message: the Tank's pictures not given yet.
@@ -345,7 +357,7 @@ export class CoralFeed {
     if (tank.shapes !== fed.shapes) {
       if (tank.shapes === null) {
         c.reset();
-        this.fed = { shapes: null, state: null, flow: null };
+        this.fed = { shapes: null, state: null };
         if (tank.frame) c.setColonies(tank.frame.colonies, nowMs);
       } else if (tank.shapes.nPatches === 0 || tank.coralState !== null) {
         fed.shapes = tank.shapes;
@@ -358,10 +370,6 @@ export class CoralFeed {
       this.fed.state = tank.coralState;
       if (tank.coralState) c.setState(tank.coralState, nowMs);
     }
-    if (tank.flow !== this.fed.flow) {
-      this.fed.flow = tank.flow;
-      c.setFlow(tank.flow);
-    }
   }
 
   // After a frame. On a rollback the eased values and beats go (Corals: reset), the pictures
@@ -372,7 +380,7 @@ export class CoralFeed {
   frame(tank, nowMs) {
     if (tank.wentBack) {
       this.corals.reset();
-      this.fed = { shapes: null, state: null, flow: null };
+      this.fed = { shapes: null, state: null };
       this.pictures(tank, nowMs);
     } else if (tank.shapes === this.fed.shapes && tank.coralState === this.fed.state) {
       this.corals.settle();

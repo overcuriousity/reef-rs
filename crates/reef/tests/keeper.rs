@@ -109,7 +109,7 @@ async fn a_server_without_a_tank_says_so() {
     let s = server(None, rule(2)).await;
     let state = get(s.addr, "/api/state", false).await;
     assert_eq!(state.status, 200);
-    assert_eq!((state.json()["mode"].as_str(), state.json()["protocol"].as_u64()), (Some("NoTank"), Some(5)));
+    assert_eq!((state.json()["mode"].as_str(), state.json()["protocol"].as_u64()), (Some("NoTank"), Some(6)));
     let equipment = get(s.addr, "/api/equipment", false).await;
     assert_eq!((equipment.status, equipment.json()["error"].as_str()), (404, Some("no aquarium")));
     let page = get(s.addr, "/", false).await;
@@ -157,6 +157,19 @@ async fn a_new_tank_starts_its_run_in_and_goes_live() {
     let wrong = post(s.addr, "/api/tank/new", json!({ "length_cells": 10, "depth_m": 0.3, "seed": 4 })).await;
     assert_eq!(wrong.status, 400);
     assert!(archive(s.addr).await.is_empty());
+    s.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_aquarium_during_a_fast_forward_is_refused() {
+    let s = server(Some(small_world()), rule(1)).await;
+    let started = post(s.addr, "/api/fast-forward", json!({ "days": 9 })).await;
+    assert_eq!(started.status, 202, "{}", started.json());
+    let made = post(s.addr, "/api/tank/new", NEW_TANK(4)).await;
+    assert_eq!(made.status, 409, "{}", made.json());
+    assert_eq!(made.json()["error"], "fast forward in progress");
+    assert!(archive(s.addr).await.is_empty(), "the tank under fast forward was not archived");
+    assert_eq!(seed_of(&s), 7, "it is still the server's tank");
     s.shutdown().await.unwrap();
 }
 

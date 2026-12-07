@@ -1,0 +1,9 @@
+[package]
+name = "probe-photo"
+version = "0.0.0"
+edition = "2024"
+
+[dependencies]
+reef-core = { path = "../../crates/reef-core" }
+
+[workspace]

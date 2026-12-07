@@ -113,6 +113,12 @@ pub struct Body {
     /// The symbionts a patch always keeps, as a share of `sym_c_m2`: bleaching, expelling and
     /// the daily loss do not take a patch below it, so a bleached patch can recover.
     pub sym_remnant: f64,
+    /// How fast the tissue takes up the water's labile dissolved organic matter, as the speed
+    /// of a piston through the water at the tissue, m per day; 0 for a coral that takes none.
+    pub dom_uptake_m_per_day: f64,
+    /// How many times the reach of molecular diffusion through the boundary layer the
+    /// tissue's uptake of phosphate has.
+    pub po4_reach: f64,
 }
 
 /// What a stony coral has besides: calcification and the shape of its branches. Lengths in
@@ -152,6 +158,17 @@ pub struct Soft {
     pub spread_cells: f64,
     pub pulse_gain: f64,
     pub pulse_cost: f64,
+    /// How many steps a stalk grows straight out of the surface it stands on before it turns
+    /// towards the light.
+    pub straight_steps: f64,
+    /// The most a stalk turns towards the light in one step, degrees.
+    pub steer_deg_per_step: f64,
+    /// The chance per day that a well-fed colony with no room to grow lets an outer stalk go.
+    pub let_go_per_day: f64,
+    /// The chance per tank hour that a piece adrift attaches while it touches rock with room.
+    pub attach_per_hour: f64,
+    /// How long a piece lives adrift, days.
+    pub adrift_max_days: f64,
 }
 
 /// The table `key` of `t` with every `{ value, unit, source }` entry replaced by its value.
@@ -250,6 +267,7 @@ impl SpeciesDef {
             ("body.ros_k", b.ros_k),
             ("body.bleach_at", b.bleach_at),
             ("body.cost_tissue_kj", b.cost_tissue_kj),
+            ("body.po4_reach", b.po4_reach),
         ] {
             above_zero(what, v)?;
         }
@@ -273,6 +291,7 @@ impl SpeciesDef {
             ("body.attack_cost", b.attack_cost),
             ("body.sym_loss", b.sym_loss),
             ("body.reserve_max", b.reserve_max),
+            ("body.dom_uptake_m_per_day", b.dom_uptake_m_per_day),
         ] {
             number(what, v)?;
         }
@@ -329,6 +348,11 @@ impl SpeciesDef {
                 }
                 number("soft.pulse_gain", s.pulse_gain)?;
                 number("soft.pulse_cost", s.pulse_cost)?;
+                number("soft.straight_steps", s.straight_steps)?;
+                number("soft.steer_deg_per_step", s.steer_deg_per_step)?;
+                share("soft.let_go_per_day", s.let_go_per_day)?;
+                share("soft.attach_per_hour", s.attach_per_hour)?;
+                above_zero("soft.adrift_max_days", s.adrift_max_days)?;
                 share("soft.grow_margin", s.grow_margin)?;
                 share("soft.shrink_at", s.shrink_at)
             }

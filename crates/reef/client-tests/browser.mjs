@@ -14,21 +14,23 @@
 // - every art pixel of the tank on the screen is one flat square of scale × scale device
 //   pixels (nothing smoothed, nothing stretched), read from the canvas's own pixels;
 // - `image-rendering` is `pixelated`;
+// - the menu offers the shop (placing a frag) in a window wider than 600 CSS pixels only;
 // - the mean brightness of the tank as shown, 0 to 255, is at least the given least;
-// - where there is room above the tank, the lamp's bar lies on the tank, at most 6 art pixels
-//   high, with one segment per channel, as many colours in view as segments and none black
-//   when a least brightness above 0 is asked (the tank is lit), and the room over it is black;
+// - the room is ROOM (surround.js) all over above the lamp; where there are 20 art pixels
+//   above the tank the lamp's fixture hangs there, its glow one colour along its length, not
+//   black when a least brightness above 0 is asked (the tank is lit);
 // - a view with fewer than 16 art pixels to pan over stands in the middle;
-// - below the tank the cabinet is flat CABINET_FRONT (palette.js);
+// - below the tank the cabinet shows only its greys (surround.js);
 // - where the tank is longer than the window, a drag of 100 CSS pixels moves the view
 //   100 × R / scale art pixels the other way (or to the tank's end), and the picture changes;
 // - the menu and the hover text on the tank are not seen at rest and are seen after the
 //   pointer moved, the hover text with a pH between 7 and 9 and letting the pointer through;
 // - the readouts panel, opened with the keyboard, shows a pH between 7 and 9 and a chart of 7
 //   days with at least one point (screenshot `readouts-<name>`), and Escape closes it;
-// - the lens, chosen from the menu and held over the sand, fills and lists at least one strain
-//   (screenshot `lens-<name>`); a click opens the inspector with a line of descent and the
-//   network drawn with one node per input (screenshot `inspector-<name>`);
+// - a layer (the phototrophs), chosen from the menu, comes with its legend (screenshot
+//   `layer-<name>`); a click on the sand opens the cell's sheet, and a strain from it the
+//   inspector with a line of descent and the network drawn with one node per input
+//   (screenshot `inspector-<name>`);
 // - with the server's key given: the controls show only the key's field at first; with the key
 //   entered, feeding 1 g is answered "accepted at step N" (screenshot `controls-<name>`); the
 //   key is in no storage, not in the page's address and in no request's address;
@@ -40,7 +42,9 @@ import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-import { CABINET_FRONT } from "../client/js/palette.js";
+import {
+  lampHeight, ROOM, RIM_ART_PX, LAMP_GAP_ART_PX, LAMP_GLOW_ART_PX, CABINET_TOP, CABINET_DOOR, CABINET_PLINTH,
+} from "../client/js/surround.js";
 
 // Playwright is installed globally; `require` finds it through NODE_PATH, `import` would not.
 const require = createRequire(import.meta.url);
@@ -58,9 +62,12 @@ const least = Number(leastArg);
 const VIEWPORT = { width: Number(viewportParts[1]), height: Number(viewportParts[2]) };
 const DPR = Number(viewportParts[3]);
 const DRAG_CSS_PX = 100;
-// fit.js: LAMP_BAR_ART_PX and MIN_DRIFT_ART_PX
-const LAMP_BAR_ART_PX = 6;
+// fit.js: MIN_DRIFT_ART_PX
 const MIN_DRIFT_ART_PX = 16;
+// what measure needs of surround.js in the page: where the glow strip lies
+const SURROUND = { gapArtPx: LAMP_GAP_ART_PX, glowArtPx: LAMP_GLOW_ART_PX, rimArtPx: RIM_ART_PX, room: ROOM };
+// "#rrggbb" as the canvas's bytes "r,g,b"
+const bytes = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(",");
 
 const failures = [];
 const check = (ok, what) => {
@@ -68,7 +75,7 @@ const check = (ok, what) => {
 };
 
 // In the page: the layout the view wrote down, the page's sizes, and what the canvas holds.
-function measure() {
+function measure({ gapArtPx, glowArtPx, rimArtPx, room }) {
   const c = document.getElementById("tank");
   const box = c.getBoundingClientRect();
   const n = (key) => Number(c.dataset[key]);
@@ -106,32 +113,29 @@ function measure() {
       if (!flat) ragged++;
     }
   }
-  // the lamp: the mean brightness of its bar, and of the room over it
-  let lampSum = 0;
-  const lampPixels = lay.lampH * lay.viewW * lay.scale;
-  let roomSum = 0;
-  for (let y = 0; y < lay.tankTop - lay.lampH; y++) {
+  // the room: what is above the lamp's fixture (or, without one, above the glass rim) is the
+  // room's colour all over; where the tank reaches the window's top there is no room to see
+  const roomColour = [1, 3, 5].map((i) => parseInt(room.slice(i, i + 2), 16)).join(",");
+  const roomRows = Math.max(0, lay.tankTop - Math.max(lay.lampH, rimArtPx * lay.scale));
+  let roomOff = 0;
+  for (let y = 0; y < roomRows; y++) {
     for (let x = 0; x < c.width; x++) {
       const at = (y * c.width + x) * 4;
-      roomSum += d[at] + d[at + 1] + d[at + 2];
+      if (`${d[at]},${d[at + 1]},${d[at + 2]}` !== roomColour) roomOff++;
     }
   }
-  for (let y = lay.tankTop - lay.lampH; y < lay.tankTop; y++) {
-    for (let x = lay.tankLeft; x < lay.tankLeft + lay.viewW * lay.scale; x++) {
-      const at = (y * c.width + x) * 4;
-      lampSum += (d[at] + d[at + 1] + d[at + 2]) / 3;
-    }
-  }
-  // the colours along the lamp's middle row and the cabinet's
+  // the colours along a row over the tank's length, the room's left out
   const rowColours = (y) => {
     const seen = [];
     for (let x = lay.tankLeft; x < lay.tankLeft + lay.viewW * lay.scale; x++) {
       const at = (y * c.width + x) * 4;
       const colour = `${d[at]},${d[at + 1]},${d[at + 2]}`;
-      if (seen[seen.length - 1] !== colour) seen.push(colour);
+      if (colour !== roomColour && seen[seen.length - 1] !== colour) seen.push(colour);
     }
     return seen;
   };
+  // the glow's middle row
+  const glowY = lay.tankTop - gapArtPx * lay.scale + Math.floor((glowArtPx * lay.scale) / 2);
   const root = document.documentElement;
   return {
     ...lay,
@@ -146,10 +150,12 @@ function measure() {
     tankH,
     ragged,
     hash,
-    lampMean: lampPixels > 0 ? lampSum / lampPixels : 0,
-    roomSum,
-    lampColours: lay.lampH > 0 ? rowColours(lay.tankTop - Math.ceil(lay.lampH / 2)) : [],
-    cabinetColours: lay.below > 0 ? rowColours(c.height - Math.ceil(lay.below / 2)) : [],
+    roomColour,
+    roomOff,
+    lampColours: lay.lampH > 0 ? rowColours(glowY) : [],
+    // (the cabinet stands under the glass rim: the row halfway down what is left below it)
+    cabinetH: Math.max(0, lay.below - rimArtPx * lay.scale),
+    cabinetColours: lay.below > rimArtPx * lay.scale ? rowColours(c.height - Math.ceil((lay.below - rimArtPx * lay.scale) / 2)) : [],
   };
 }
 
@@ -212,7 +218,7 @@ try {
     const box = document.getElementById("hover").getBoundingClientRect();
     return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2).id === "tank";
   }), "the hover text takes the pointer from the tank");
-  const m = await page.evaluate(measure);
+  const m = await page.evaluate(measure, SURROUND);
   const { hash, ...shown } = m;
   console.log(JSON.stringify(shown));
   console.log(`mean_brightness=${m.mean.toFixed(3)}`);
@@ -244,31 +250,18 @@ try {
   check(m.ragged === 0, `${m.ragged} art pixels are not flat squares of ${m.scale} device pixels`);
   check(m.rendering === "pixelated", `image-rendering is ${m.rendering}`);
   check(m.mean >= least, `mean brightness ${m.mean.toFixed(2)} is below ${least}`);
-  check(m.lampH === Math.min(m.above, LAMP_BAR_ART_PX * m.scale), `the lamp's bar is ${m.lampH} device pixels high`);
-  check(m.roomSum === 0, "the room over the lamp is not black");
-  if (m.above > 0) {
-    const channels = (await (await equipment).json()).lamp.channels.length;
-    check(m.lamp === channels, `the lamp has ${m.lamp} segments for ${channels} channels`);
-    // the segments in view: segment c spans the tank's art pixels round(c W / n) to
-    // round((c + 1) W / n)
-    let inView = 0;
-    for (let c = 0; c < channels; c++) {
-      const from = Math.max(Math.round((c * sceneW) / channels), m.pan);
-      const to = Math.min(Math.round(((c + 1) * sceneW) / channels), m.pan + m.viewW);
-      if (to > from) inView++;
-    }
-    if (least > 0) {
-      // a lit tank: every channel is on and has its own colour
-      check(m.lampColours.length === inView, `the lamp shows ${m.lampColours.length} colours, ${inView} segments are in view`);
-      check(m.lampMean > 0 && !m.lampColours.includes("0,0,0"), `the lamp over a lit tank: ${m.lampColours.join(" ")}`);
-    } else {
-      check(m.lampColours.length >= 1 && m.lampColours.length <= inView,
-        `the lamp shows ${m.lampColours.length} colours, ${inView} segments are in view`);
-    }
+  check(m.lampH === lampHeight(m.above, m.scale), `the lamp's fixture takes ${m.lampH} device pixels`);
+  check(m.roomOff === 0, `the room above the tank has ${m.roomOff} pixels in other colours than its own`);
+  check(m.lamp === (m.lampH > 0 ? 1 : 0), `the lamp is drawn: ${m.lamp}, its height ${m.lampH}`);
+  if (m.lampH > 0) {
+    // one glow along the fixture, no segment per channel
+    check(m.lampColours.length === 1, `the lamp's glow shows ${m.lampColours.length} colours: ${m.lampColours.join(" ")}`);
+    if (least > 0) check(!m.lampColours.includes("0,0,0"), `the lamp over a lit tank: ${m.lampColours.join(" ")}`);
   }
-  if (m.below > 0) {
-    check(m.cabinetColours.length === 1 && m.cabinetColours[0] === CABINET_FRONT.join(","),
-      `the cabinet is not flat ${CABINET_FRONT.join(",")}: ${m.cabinetColours.join(" ")}`);
+  if (m.cabinetH > 0) {
+    const greys = [CABINET_TOP, CABINET_DOOR, CABINET_PLINTH].map(bytes);
+    check(m.cabinetColours.length >= 1 && m.cabinetColours.every((c) => greys.includes(c)),
+      `the cabinet shows colours other than its greys: ${m.cabinetColours.join(" ")}`);
   }
   check(foreign.length === 0, `requests to other hosts: ${foreign.join(", ")}`);
 
@@ -291,17 +284,28 @@ try {
   await page.keyboard.press("Escape");
   check(await page.evaluate(() => document.getElementById("readouts").hidden), "Escape did not close the readouts");
 
-  // the lens over the sand bed, a few art pixels above the tank's floor
+  // a layer over the tank; a click on the sand bed, a few art pixels above the tank's floor
   await page.mouse.move(middle.x + 3, middle.y + 3);
-  await page.click('#menu button[data-panel="lens"]');
-  const sand = { x: Math.round(VIEWPORT.width / 3), y: (m.tankTop + (sceneH - 12) * m.scale) / DPR };
-  await page.mouse.move(sand.x, sand.y, { steps: 3 });
-  const lensFilled = await page.waitForFunction(() => Number(document.getElementById("lens-glass").dataset.filled) > 0 &&
-    document.querySelectorAll("#lens-legend button[data-strain]").length > 0, null, { timeout: 8000 }).catch(() => null);
-  check(lensFilled !== null, "the lens did not fill with strains over the sand");
-  await page.screenshot({ path: join(outdir, `lens-${name}`) });
-  // (the cell under the pointer may be empty: the legend's first strain is opened instead)
-  await page.click("#lens-legend button[data-strain]");
+  // placing is for a desktop's window: a window as narrow as a phone's offers no shop
+  const shopOffered = await page.isVisible('#menu button[data-panel="shop"]');
+  check(shopOffered === (VIEWPORT.width > 600), `at ${VIEWPORT.width} CSS pixels across the shop is ${shopOffered ? "" : "not "}offered`);
+  await page.click('#menu button[data-panel="layers"]');
+  // (the rock layer lies back in the tank: its bed is drawn a little above the picture's floor)
+  const sand = { x: Math.round(VIEWPORT.width / 3), y: (m.tankTop + (sceneH - 30) * m.scale) / DPR };
+  await page.click('#layers button[data-layer="phototrophs"]');
+  const layerShown = await page.waitForFunction(() => !document.querySelector('#layers [data-l="legend"]').hidden &&
+    / mol C$/.test(document.querySelector('#layers [data-l="hi"]').textContent), null, { timeout: 8000 }).catch(() => null);
+  check(layerShown !== null, "the phototrophs' layer did not come with its legend");
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(outdir, `layer-${name}`) });
+  // the sand's cell sheet, and from it a strain
+  // (deep in a new tank's sand nothing lives yet: cell by cell upward to the bed's top)
+  for (let up = 0; up < 16; up++) {
+    await page.mouse.click(sand.x, sand.y - (up * 4 * m.scale) / DPR);
+    const found = await page.waitForSelector("#inspector ul.legend button", { timeout: 1500 }).catch(() => null);
+    if (found) break;
+  }
+  await page.click("#inspector ul.legend button", { timeout: 5000 }).catch(() => {});
   const inspected = await page.waitForFunction(() => {
     const root = document.getElementById("inspector");
     const inputs = root.querySelectorAll('.network circle[data-layer="in"]').length;
@@ -310,10 +314,10 @@ try {
   }, null, { timeout: 8000 }).catch(() => null);
   check(inspected !== null, "the inspector did not show a strain's descent and network");
   await page.screenshot({ path: join(outdir, `inspector-${name}`) });
-  // Escape closes the inspector and the lens
+  // Escape closes the inspector and the layers
   await page.keyboard.press("Escape");
-  check(await page.evaluate(() => document.getElementById("inspector").hidden && document.getElementById("lens").hidden),
-    "Escape did not close the inspector and the lens");
+  check(await page.evaluate(() => document.getElementById("inspector").hidden && document.getElementById("layers").hidden),
+    "Escape did not close the inspector and the layers");
 
   if (key) {
     await page.mouse.move(middle.x - 3, middle.y - 3);
@@ -322,8 +326,16 @@ try {
       "without a key the controls do not show the key's field alone");
     await page.fill('#controls [data-c="key"]', key);
     await page.keyboard.press("Enter");
-    await page.waitForSelector('#controls form[data-form="Feed"]', { state: "visible", timeout: 8000 })
-      .catch(() => check(false, "the controls did not open with the key"));
+    const opened = await page.waitForSelector('#controls form[data-form="Feed"]', { state: "visible", timeout: 8000 }).catch(() => null);
+    if (!opened) {
+      const state = await page.evaluate(() => {
+        const q = (sel) => document.querySelector(sel);
+        const seen = (e) => (e ? `${e.hidden ? "hidden" : "shown"} ${getComputedStyle(e).display} ${Math.round(e.getBoundingClientRect().height)}` : "none");
+        return `panel ${seen(q("#controls"))}; with-key ${seen(q('#controls [data-c="with-key"]'))}; form ${seen(q('#controls form[data-form="Feed"]'))}; ` +
+          `result "${q('#controls [data-c="result"]').textContent}"; progress "${q('#controls [data-c="progress"]').textContent}"`;
+      });
+      throw new Error(`the controls did not open with the key: ${state}`);
+    }
     await page.fill('#controls form[data-form="Feed"] input[name="grams"]', "1");
     await page.click('#controls form[data-form="Feed"] button');
     const fed = await page.waitForFunction(
@@ -354,7 +366,7 @@ try {
     await page.mouse.move(middle.x + (toLeft ? -DRAG_CSS_PX : DRAG_CSS_PX), middle.y, { steps: 10 });
     await page.mouse.up();
     await settle();
-    const after = await page.evaluate(measure);
+    const after = await page.evaluate(measure, SURROUND);
     console.log(`drag: pan ${m.pan} -> ${after.pan} of ${maxPan}`);
     check(after.pan !== m.pan && Math.abs(after.pan - want) <= 1,
       `a drag of ${DRAG_CSS_PX} px moved the view from ${m.pan} to ${after.pan}, not to ${want}`);

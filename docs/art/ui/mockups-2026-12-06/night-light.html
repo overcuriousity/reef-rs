@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>reef: light at night</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #05090A; color: #E5ECEB; font: 13px/1.3 system-ui, sans-serif; overflow: hidden; }
+  #bar { position: fixed; top: 0; left: 0; right: 0; height: 40px; display: flex; gap: 18px; align-items: center; padding: 0 12px; background: #0D1416; border-bottom: 1px solid #536166; z-index: 2; }
+  #bar span.l { color: #93A3A6; text-transform: uppercase; font-size: 11px; letter-spacing: .06em; margin-right: 4px; }
+  button { background: #142023; color: #E5ECEB; border: 1px solid #536166; padding: 4px 10px; font: inherit; cursor: pointer; }
+  button.on { background: #28473F; border-color: #A7D9CD; color: #A7D9CD; }
+  #info { margin-left: auto; color: #93A3A6; }
+  canvas { position: fixed; top: 41px; left: 0; cursor: grab; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <div><span class="l">Lamp</span>
+    <button data-light="day">day</button>
+    <button data-light="dusk">dusk, blue only</button>
+    <button data-light="moon">full moon</button>
+    <button data-light="new" class="on">new moon</button>
+  </div>
+  <div><span class="l">View</span>
+    <button data-lift="0">as simulated (today)</button>
+    <button data-lift="1" class="on">lifted at night</button>
+  </div>
+  <div id="info"></div>
+</div>
+<canvas id="c"></canvas>
+<script>
+const W = 120, H = 54, HC = 16, PX = 0.15;          // cm; one art pixel is 1.5 mm
+const AW = Math.round(W / PX), AH = Math.round(H / PX); // 800 x 360 art pixels
+let rockMode = "shape", deep = true, zoom = 1, cx = AW / 2, cy = AH / 2, pn = 0.5, t = 0;
+
+function rng(seed) { return function () { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let v = Math.imul(seed ^ seed >>> 15, 1 | seed); v = v + Math.imul(v ^ v >>> 7, 61 | v) ^ v; return ((v ^ v >>> 14) >>> 0) / 4294967296; }; }
+const WATER = [20, 78, 108];
+const mix = (a, b, m) => [0, 1, 2].map(i => Math.round(a[i] + (b[i] - a[i]) * m));
+const css = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+const layerK = d => deep ? 1 - 0.14 * d : 1;
+const layerShift = d => 0;
+function proj(x, y, d) { const k = layerK(d); return [W / 2 + layerShift(d) + (x - W / 2) * k, HC + (y - HC) * k]; }
+function inLayer(g, d, fn) { const k = layerK(d); g.save(); g.translate(W / 2 + layerShift(d), HC); g.scale(k, k); g.translate(-W / 2, -HC); fn(); g.restore(); }
+
+// ---- the simulation's rock: 6 mm cells, 200 x 90
+const CW = 200, CH = 90, CELL = 0.6;
+const M = new Uint8Array(CW * CH);
+(function () {
+  const solid = [[30, 48, 10], [38, 46, 9], [47, 50, 7], [22, 51, 6], [54, 51, 4],
+    [70, 51, 5.5], [70.5, 43, 5], [71, 35, 5], [72, 28, 5],
+    [97, 50, 6], [96, 42, 5.5], [95, 32, 5.5], [94, 23, 5.5], [93, 17, 5],
+    [78, 29, 4], [84, 31, 4], [89, 28, 4], [84, 46, 4.5], [84, 39, 4], [77, 50, 4], [90, 50, 4]];
+  const holes = [[29, 45, 2.6], [42, 50, 3], [84, 43, 2], [69, 48, 1.8]];
+  const r = rng(3), ph = [r() * 6, r() * 6, r() * 6];
+  for (let j = 0; j < CH; j++) for (let i = 0; i < CW; i++) {
+    const x = (i + 0.5) * CELL, y = (j + 0.5) * CELL;
+    let f = 0;
+    for (const [a, b, rad] of solid) f += Math.exp(-(((x - a) ** 2 + (y - b) ** 2) / (rad * rad)) * 1.2);
+    for (const [a, b, rad] of holes) f -= 2 * Math.exp(-(((x - a) ** 2 + (y - b) ** 2) / (rad * rad)) * 1.5);
+    f += 0.07 * Math.sin(x * 1.3 + ph[0]) * Math.sin(y * 1.1 + ph[1]) + 0.05 * Math.sin(x * 2.9 + y * 2.3 + ph[2]);
+    M[j * CW + i] = f > 0.5 ? 1 : 0;
+  }
+})();
+const cell = (i, j) => (i < 0 || i >= CW || j < 0) ? 0 : j >= CH ? 1 : M[j * CW + i];
+function blur(src, rad) {
+  const out = new Float32Array(CW * CH);
+  for (let j = 0; j < CH; j++) for (let i = 0; i < CW; i++) {
+    let s = 0, n = 0;
+    for (let b = -rad; b <= rad; b++) for (let a = -rad; a <= rad; a++) { const ii = i + a, jj = j + b; s += (ii < 0 || ii >= CW || jj < 0) ? 0 : jj >= CH ? 1 : src[jj * CW + ii]; n++; }
+    out[j * CW + i] = s / n;
+  }
+  return out;
+}
+const Medge = blur(M, 1), Mbody = blur(blur(M, 3), 3);
+function sample(arr, u, v) {
+  const i = Math.floor(u), j = Math.floor(v), fu = u - i, fv = v - j;
+  const at = (a, b) => arr[clamp(b, 0, CH - 1) * CW + clamp(a, 0, CW - 1)];
+  return (at(i, j) * (1 - fu) + at(i + 1, j) * fu) * (1 - fv) + (at(i, j + 1) * (1 - fu) + at(i + 1, j + 1) * fu) * fv;
+}
+function hash(i, j) { let h = Math.imul(i, 374761393) + Math.imul(j, 668265263) | 0; h = Math.imul(h ^ h >>> 13, 1274126177); return ((h ^ h >>> 16) >>> 0) / 4294967296; }
+function noise(x, y) {
+  const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j, sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+  return (hash(i, j) * (1 - sx) + hash(i + 1, j) * sx) * (1 - sy) + (hash(i, j + 1) * (1 - sx) + hash(i + 1, j + 1) * sx) * sy;
+}
+// The top of the rock at tank x (cm), in the rock layer's own coordinates.
+function rockTop(x) { const i = clamp(Math.floor(x / CELL), 0, CW - 1); for (let j = 0; j < CH; j++) if (M[j * CW + i]) return j * CELL; return H; }
+
+const GREY = [[20, 16, 36], [34, 28, 56], [52, 44, 78], [74, 64, 100], [100, 90, 124], [134, 124, 152], [172, 164, 186], [212, 206, 222]];
+const PINKR = [[30, 14, 40], [58, 24, 66], [92, 40, 94], [128, 58, 118], [160, 82, 140], [188, 112, 160], [212, 150, 184], [236, 198, 214]];
+const rockCv = document.createElement("canvas");
+function paintRock() {
+  const k = layerK(0.5), RW = Math.round(AW * k), RH = Math.round(AH * k);
+  rockCv.width = RW; rockCv.height = RH;
+  const g = rockCv.getContext("2d"), img = g.createImageData(RW, RH), d = img.data;
+  const hgt = new Float32Array(RW * RH), ins = new Uint8Array(RW * RH);
+  for (let y = 0; y < RH; y++) for (let x = 0; x < RW; x++) {
+    const u = x * CW / RW, v = y * CH / RH;
+    let inside;
+    if (rockMode === "blocks") inside = cell(Math.floor(u), Math.floor(v));
+    else inside = sample(Medge, u - 0.5, v - 0.5) + 0.10 * (noise(x / 5, y / 5) - 0.5) > 0.5;
+    if (!inside) continue;
+    ins[y * RW + x] = 1;
+    const b = sample(Mbody, u - 0.5, v - 0.5);
+    hgt[y * RW + x] = Math.pow(clamp((b - 0.25) / 0.7, 0, 1), 0.75) * 1.3 + 0.16 * noise(x / 22, y / 22) + 0.05 * noise(x / 7, y / 7) + 0.012 * noise(x / 2, y / 2);
+  }
+  const L = [-0.28, -0.76, 0.58];
+  for (let y = 0; y < RH; y++) for (let x = 0; x < RW; x++) {
+    const o = y * RW + x; if (!ins[o]) continue;
+    const up = y > 0 ? ins[o - RW] : 0;
+    let idx;
+    const pink = noise(x / 46 + 9, y / 46) > 0.58;
+    if (rockMode === "shape") {
+      const hx = (x + 1 < RW ? hgt[o + 1] : 0) - (x > 0 ? hgt[o - 1] : 0), hy = (y + 1 < RH ? hgt[o + RW] : hgt[o]) - (y > 0 ? hgt[o - RW] : 0);
+      let nx = -hx * 16, ny = -hy * 16, nz = 1; const nl = Math.hypot(nx, ny, nz); nx /= nl; ny /= nl; nz /= nl;
+      let s = 0.16 + 0.84 * Math.max(0, nx * L[0] + ny * L[1] + nz * L[2]);
+      s *= 0.5 + 0.5 * clamp(hgt[o], 0, 1);
+      s *= 1 - 0.3 * y / RH;
+      s += (hash(x, y) - 0.5) * 0.05;
+      idx = clamp(Math.floor(s * 8.6), 0, 7);
+    } else {
+      idx = (up ? 3 : 5) - (noise(x / 9, y / 9) > 0.62 ? 1 : 0) + (hash(x, y) > 0.9 ? 1 : 0);
+      if (rockMode === "blocks") idx = cell(Math.floor(x * CW / RW), Math.floor(y * CH / RH) - 1) ? 3 - (noise(x / 9, y / 9) > 0.62 ? 1 : 0) : 5;
+    }
+    const c = (pink ? PINKR : GREY)[idx];
+    d[o * 4] = c[0]; d[o * 4 + 1] = c[1]; d[o * 4 + 2] = c[2]; d[o * 4 + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+}
+
+// ---- stony coral
+function buildPoc(x, y, size, seed, colour, a0 = 0) {
+  const r = rng(seed), segs = [], dots = [];
+  (function br(x, y, a, len, w, gen) {
+    a = clamp(a, -1.3, 1.3);
+    const x2 = x + Math.sin(a) * len, y2 = y - Math.cos(a) * len;
+    const seg = { x, y, x2, y2, w, tip: false }; segs.push(seg);
+    const nd = Math.max(2, Math.round(len * 5));
+    for (let i = 0; i < nd; i++) { const f = r(), o = (r() - 0.5) * w * 0.9; dots.push({ x: x + (x2 - x) * f + Math.cos(a) * o, y: y + (y2 - y) * f + Math.sin(a) * o, ph: r() * 6 }); }
+    if (gen >= 4 || len < size * 0.09) { seg.tip = true; return; }
+    const n = gen < 1 ? 3 : (r() < 0.35 ? 3 : 2);
+    for (let i = 0; i < n; i++) br(x2, y2, a * 0.8 + (i - (n - 1) / 2) * 0.75 + (r() - 0.5) * 0.35, len * (0.68 + r() * 0.12), w * 0.8, gen + 1);
+  })(x, y, a0, size * 0.3, size * 0.11, 0);
+  return { segs, dots, colour };
+}
+function drawPoc(g, P) {
+  const body = P.colour, dark = mix(P.colour, [20, 10, 30], 0.6), lite = mix(P.colour, [255, 245, 235], 0.5);
+  g.lineCap = "round";
+  g.strokeStyle = css(dark);
+  for (const s of P.segs) { g.lineWidth = s.w + 0.35; g.beginPath(); g.moveTo(s.x, s.y); g.lineTo(s.x2, s.y2); g.stroke(); }
+  g.strokeStyle = css(body);
+  for (const s of P.segs) { g.lineWidth = s.w; g.beginPath(); g.moveTo(s.x, s.y); g.lineTo(s.x2, s.y2); g.stroke(); }
+  g.strokeStyle = css(lite, 0.55);
+  for (const s of P.segs) { g.lineWidth = s.w * 0.3; g.beginPath(); g.moveTo(s.x - s.w * 0.22, s.y - s.w * 0.1); g.lineTo(s.x2 - s.w * 0.22, s.y2 - s.w * 0.1); g.stroke(); }
+  g.fillStyle = css(lite);
+  for (const s of P.segs) if (s.tip) { g.beginPath(); g.arc(s.x2, s.y2, s.w * 0.5, 0, 7); g.fill(); }
+  for (const p of P.dots) { g.fillStyle = css(lite, 0.35 + 0.3 * Math.sin(t * 1.5 + p.ph)); g.fillRect(p.x - 0.07, p.y - 0.07, 0.15, 0.15); }
+}
+// ---- pulsing soft coral
+function buildXenia(x, y, size, seed) {
+  const r = rng(seed), stalks = [], n = 5;
+  for (let i = 0; i < n; i++) {
+    const polyps = [];
+    for (let j = 0; j < 6; j++) polyps.push({ a: -1.4 + j * 0.56 + (r() - 0.5) * 0.3, len: size * (0.16 + r() * 0.08), ph: r() * 6 });
+    stalks.push({ bx: x + (i - (n - 1) / 2) * size * 0.1, lean: (i - (n - 1) / 2) * size * 0.2 + (r() - 0.5) * size * 0.1, hgt: size * (0.5 + r() * 0.3), ph: r() * 6, polyps });
+  }
+  return { y, size, stalks };
+}
+function drawXenia(g, X) {
+  const stalk = [206, 170, 168], dark = [90, 60, 80], arm = [244, 226, 212];
+  g.lineCap = "round";
+  for (const s of X.stalks) {
+    const sway = Math.sin(t * 0.8 + s.ph) * X.size * 0.05, tx = s.bx + s.lean + sway, ty = X.y - s.hgt;
+    for (const [col, w] of [[dark, X.size * 0.11 + 0.3], [stalk, X.size * 0.11]]) { g.strokeStyle = css(col); g.lineWidth = w; g.beginPath(); g.moveTo(s.bx, X.y); g.quadraticCurveTo(s.bx, X.y - s.hgt * 0.6, tx, ty); g.stroke(); }
+    for (const p of s.polyps) {
+      const open = 0.5 + 0.5 * Math.sin(t * 2.2 + p.ph), px = tx + Math.sin(p.a) * p.len, py = ty - Math.cos(p.a) * p.len, al = X.size * 0.13;
+      g.strokeStyle = css(stalk); g.lineWidth = X.size * 0.035; g.beginPath(); g.moveTo(tx, ty); g.lineTo(px, py); g.stroke();
+      g.strokeStyle = css(arm); g.lineWidth = Math.max(0.15, X.size * 0.022);
+      for (let k = 0; k < 8; k++) {
+        const ra = k / 8 * 6.283, dx = Math.sin(ra) * open + Math.sin(p.a) * (1 - open) * 0.9, dy = -Math.cos(ra) * open * 0.8 - Math.cos(p.a) * (1 - open) * 0.9;
+        g.beginPath(); g.moveTo(px, py); g.quadraticCurveTo(px + dx * al * 0.6, py + dy * al * 0.6, px + dx * al, py + dy * al); g.stroke();
+      }
+    }
+  }
+}
+
+const on = x => rockTop(x) + 0.5;
+const PINK = [214, 110, 140], GREEN = [96, 190, 120];
+const rockCorals = [buildPoc(36, on(36), 9, 1, PINK), buildPoc(94, on(94), 11, 3, GREEN), buildPoc(84, on(84), 5, 4, PINK)];
+const rockXenia = [buildXenia(72, on(72), 8, 7), buildXenia(24, on(24), 6, 8)];
+const sandH0 = x => 3.4 + 0.9 * Math.sin(x * 0.11) + 0.4 * Math.sin(x * 0.37 + 2);
+const frontXenia = [buildXenia(58, H - sandH0(58) + 0.3, 8, 12)], frontCorals = [buildPoc(108, H - sandH0(108) + 0.3, 6, 14, GREEN)];
+const mr = rng(77), motes = [], sand = [];
+for (let i = 0; i < 140; i++) motes.push({ x: mr() * W, y: mr() * H, d: mr(), ph: mr() * 6, v: 0.3 + mr() });
+for (let i = 0; i < 1100; i++) sand.push({ x: mr() * W, d: mr(), l: mr() });
+
+function background(g) {
+  if (!deep) {
+    const gr = g.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, "#1d6485"); gr.addColorStop(1, "#0c2c44");
+    g.fillStyle = gr; g.fillRect(0, 0, W, H);
+    return;
+  }
+  const [bx0, by0] = proj(0, 0, 1), [bx1, by1] = proj(W, H, 1);
+  const side = g.createLinearGradient(0, 0, W, 0);
+  side.addColorStop(0, "#124a68"); side.addColorStop(clamp(bx0 / W, 0.01, 0.4), "#0a2c44"); side.addColorStop(clamp(bx1 / W, 0.6, 0.99), "#0a2c44"); side.addColorStop(1, "#124a68");
+  g.fillStyle = side; g.fillRect(0, 0, W, H);
+  const bw = g.createLinearGradient(0, by0, 0, by1); bw.addColorStop(0, "#1b6a8c"); bw.addColorStop(1, "#08243a");
+  g.fillStyle = bw; g.fillRect(bx0, by0, bx1 - bx0, by1 - by0);
+  const sf = g.createLinearGradient(0, 0, 0, by0); sf.addColorStop(0, "#bfe9ee"); sf.addColorStop(1, "#3f9fb8");
+  g.fillStyle = sf; g.beginPath(); g.moveTo(0, 0); g.lineTo(W, 0); g.lineTo(bx1, by0); g.lineTo(bx0, by0); g.fill();
+}
+// ---- the sand: one bed. Its top is seen from slightly above and runs back to the back glass;
+// at the front glass it is cut, and the cut shows what is inside it.
+const sandH = x => 3.4 + 0.9 * Math.sin(x * 0.11) + 0.4 * Math.sin(x * 0.37 + 2);
+const SANDR = [[104, 92, 80], [140, 124, 100], [176, 158, 126], [204, 188, 152], [226, 212, 178], [244, 234, 206]];
+const mk = () => { const c = document.createElement("canvas"); c.width = AW; c.height = AH; return c; };
+const sandBack = mk(), sandFront = mk(), sandFace = mk();
+function paintSand() {
+  const ib = new ImageData(AW, AH), ifr = new ImageData(AW, AH), ifa = new ImageData(AW, AH);
+  const put = (img, x, y, c) => { if (y < 0 || y >= AH) return; const o = (y * AW + x) * 4; img.data[o] = c[0]; img.data[o + 1] = c[1]; img.data[o + 2] = c[2]; img.data[o + 3] = 255; };
+  const N = 110;
+  for (let xs = 0; xs < AW; xs++) {
+    const xc = (xs + 0.5) * PX;
+    let prev = null;
+    for (let j = N; j >= 0; j--) {
+      const d = j / N, k = 1 - 0.14 * d, xw = W / 2 + (xc - W / 2) / k;
+      if (xw < 0 || xw > W) continue;
+      const y = Math.round((HC + (H - sandH(xw) - HC) * k) / PX);
+      const slope = (sandH(xw + 0.3) - sandH(xw - 0.3)) / 0.6;
+      let sh = 0.64 - 0.9 * slope + 0.10 * Math.sin(d * 55 + xw * 0.9 + Math.sin(xw * 0.3) * 2) + (hash(Math.floor(xw / PX), j) - 0.5) * 0.22;
+      if (d > 0.3 && d < 0.8 && rockTop(xw) < H) sh -= 0.14;
+      const c = mix(SANDR[clamp(Math.floor(sh * 6), 0, 5)], [30, 84, 110], d * 0.55);
+      const img = d >= 0.5 ? ib : ifr;
+      for (let yy = prev === null ? y : Math.min(prev + 1, y); yy <= y; yy++) put(img, xs, yy, c);
+      prev = y;
+    }
+    // the cut at the front glass
+    const top = Math.round((H - sandH(xc)) / PX);
+    for (let y = top; y < AH; y++) {
+      const dep = (y - top) * PX;
+      let c;
+      if (dep < 0.3) c = SANDR[5];
+      else {
+        const sh = 0.72 - dep * 0.085 + 0.07 * Math.sin(dep * 3 + noise(xs / 30, 0) * 6) + (hash(xs, y) - 0.5) * 0.3;
+        c = SANDR[clamp(Math.floor(sh * 6), 0, 5)];
+        if (dep > 2.4 + noise(xs / 40, 3)) c = mix(c, [84, 92, 98], 0.4);
+      }
+      put(ifa, xs, y, c);
+    }
+  }
+  sandBack.getContext("2d").putImageData(ib, 0, 0); sandFront.getContext("2d").putImageData(ifr, 0, 0); sandFace.getContext("2d").putImageData(ifa, 0, 0);
+}
+paintSand();
+function shafts(g, n, alpha) {
+  g.save(); g.globalCompositeOperation = "lighter";
+  for (let i = 0; i < n; i++) {
+    const x = (i + 0.5) * W / n + Math.sin(t * 0.25 + i * 1.9) * 5, w = 2.5 + 2 * Math.sin(t * 0.4 + i), lean = 7 + 3 * Math.sin(i * 2.3);
+    const gr = g.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, `rgba(190,235,240,${alpha})`); gr.addColorStop(1, "rgba(190,235,240,0)");
+    g.fillStyle = gr; g.beginPath(); g.moveTo(x - w, 0); g.lineTo(x + w, 0); g.lineTo(x + w * 2.4 + lean, H); g.lineTo(x - w * 2.4 + lean, H); g.fill();
+  }
+  g.restore();
+}
+function drawMotes(g, d0, d1) {
+  for (const m of motes) if (m.d >= d0 && m.d < d1) {
+    const x = (m.x + t * m.v * 0.6 + Math.sin(t * 0.5 + m.ph) * 1.5) % W, y = (m.y + Math.sin(t * 0.3 + m.ph) * 1.2 + t * 0.15 * m.v) % H;
+    const [px, py] = proj(x, y, m.d);
+    g.fillStyle = css(mix([240, 235, 215], WATER, deep ? m.d * 0.6 : 0), 0.6);
+    g.fillRect(Math.round(px / PX) * PX, Math.round(py / PX) * PX, PX * (m.d < 0.3 ? 2 : 1), PX * (m.d < 0.3 ? 2 : 1));
+  }
+}
+// ---- corals as the simulation holds them: 3 mm cells beside the rock, drawn like the rock
+const FW = 400, FH = 180, FC = 0.3;
+const rockF = (i, j) => cell(i >> 1, j >> 1);
+const cid = new Uint8Array(FW * FH), RAMPS = [];
+const ramp = col => [0, 1, 2, 3, 4, 5, 6, 7].map(i => i <= 4 ? mix(mix(col, [20, 10, 34], 0.75), col, i / 4) : mix(col, [255, 246, 236], (i - 4) / 4.2));
+function findFoot(x, y, dx) { for (let n = 0; n < 400; n++) { if (rockF(Math.floor(x / FC), Math.floor(y / FC))) return [x + dx * 3, y]; x += dx * 0.15; } return [x, y]; }
+function crust(id, fx, fy, rc) {
+  for (let j = Math.floor((fy - rc) / FC); j <= (fy + rc) / FC; j++) for (let i = Math.floor((fx - rc) / FC); i <= (fx + rc) / FC; i++) {
+    if (i < 0 || i >= FW || j < 0 || j >= FH || rockF(i, j) || Math.hypot((i + 0.5) * FC - fx, (j + 0.5) * FC - fy) > rc) continue;
+    let near = false; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) if (rockF(i + a, j + b)) near = true;
+    if (near) cid[j * FW + i] = id;
+  }
+}
+function grow(colour, seed, fx, fy, size, a0) {
+  const id = RAMPS.push(ramp(colour)), P = buildPoc(fx, fy, size, seed, colour, a0);
+  for (const sg of P.segs) {
+    const r = Math.max(sg.w * 0.3, 0.16), vx = sg.x2 - sg.x, vy = sg.y2 - sg.y, l2 = vx * vx + vy * vy || 1e-6;
+    for (let j = Math.floor((Math.min(sg.y, sg.y2) - r) / FC); j <= (Math.max(sg.y, sg.y2) + r) / FC; j++) for (let i = Math.floor((Math.min(sg.x, sg.x2) - r) / FC); i <= (Math.max(sg.x, sg.x2) + r) / FC; i++) {
+      if (i < 0 || i >= FW || j < 0 || j >= FH || rockF(i, j)) continue;
+      const px = (i + 0.5) * FC, py = (j + 0.5) * FC, tt = clamp(((px - sg.x) * vx + (py - sg.y) * vy) / l2, 0, 1);
+      if (Math.hypot(px - sg.x - vx * tt, py - sg.y - vy * tt) <= r) cid[j * FW + i] = id;
+    }
+  }
+  crust(id, fx, fy, size * 0.2);
+}
+function mound(fx, fy, rx, ry) {
+  const id = RAMPS.push(ramp([206, 170, 168]));
+  for (let j = Math.floor((fy - ry * 1.3) / FC); j <= (fy + ry) / FC; j++) for (let i = Math.floor((fx - rx) / FC); i <= (fx + rx) / FC; i++) {
+    if (i < 0 || i >= FW || j < 0 || j >= FH || rockF(i, j)) continue;
+    if (((((i + 0.5) * FC - fx) / rx) ** 2 + (((j + 0.5) * FC - (fy - ry * 0.3)) / ry) ** 2) <= 1) cid[j * FW + i] = id;
+  }
+}
+grow(PINK, 1, 36, on(36), 12, 0); grow(GREEN, 3, 94, on(94), 14, 0); grow(PINK, 4, 84, on(84), 6, 0);
+{ const [fx, fy] = findFoot(10, 47, 1); grow(GREEN, 5, fx, fy, 9, -0.75); }
+{ const [fx, fy] = findFoot(80, 39, -1); grow(PINK, 6, fx, fy, 8, 0.8); }
+for (const X of [[72, 8], [24, 6]]) mound(X[0], on(X[0]) - 0.3, X[1] * 0.3, X[1] * 0.16);
+function blurG(src, w, h, rad) {
+  const out = new Float32Array(w * h);
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    let sum = 0;
+    for (let b = -rad; b <= rad; b++) for (let a = -rad; a <= rad; a++) { const ii = i + a, jj = j + b; if (ii >= 0 && ii < w && jj >= 0 && jj < h) sum += src[jj * w + ii]; }
+    out[j * w + i] = sum / ((2 * rad + 1) ** 2);
+  }
+  return out;
+}
+function sampleG(arr, u, v) {
+  const i = Math.floor(u), j = Math.floor(v), fu = u - i, fv = v - j;
+  const at = (a, b) => arr[clamp(b, 0, FH - 1) * FW + clamp(a, 0, FW - 1)];
+  return (at(i, j) * (1 - fu) + at(i + 1, j) * fu) * (1 - fv) + (at(i, j + 1) * (1 - fu) + at(i + 1, j + 1) * fu) * fv;
+}
+const coralCv = document.createElement("canvas");
+function paintCorals() {
+  const k = layerK(0.5), RW = Math.round(AW * k), RH = Math.round(AH * k);
+  coralCv.width = RW; coralCv.height = RH;
+  const g = coralCv.getContext("2d"), img = g.createImageData(RW, RH), d = img.data;
+  const bin = new Float32Array(FW * FH); for (let o = 0; o < bin.length; o++) bin[o] = cid[o] ? 1 : 0;
+  const e = blurG(bin, FW, FH, 1), body = blurG(blurG(bin, FW, FH, 1), FW, FH, 1);
+  const hgt = new Float32Array(RW * RH), who = new Uint8Array(RW * RH);
+  for (let y = 0; y < RH; y++) for (let x = 0; x < RW; x++) {
+    const u = x * FW / RW, v = y * FH / RH;
+    if (sampleG(e, u - 0.5, v - 0.5) <= 0.5) continue;
+    const ci = Math.floor(u), cj = Math.floor(v); let id = 0;
+    for (let rad = 0; rad <= 2 && !id; rad++) for (let b = -rad; b <= rad && !id; b++) for (let a = -rad; a <= rad && !id; a++) { const ii = ci + a, jj = cj + b; if (ii >= 0 && ii < FW && jj >= 0 && jj < FH) id = cid[jj * FW + ii]; }
+    if (!id) continue;
+    who[y * RW + x] = id;
+    hgt[y * RW + x] = Math.pow(clamp((sampleG(body, u - 0.5, v - 0.5) - 0.2) / 0.6, 0, 1), 0.7) + 0.03 * noise(x / 3, y / 3);
+  }
+  const L = [-0.28, -0.76, 0.58];
+  for (let y = 0; y < RH; y++) for (let x = 0; x < RW; x++) {
+    const o = y * RW + x; if (!who[o]) continue;
+    const hx = (x + 1 < RW ? hgt[o + 1] : 0) - (x > 0 ? hgt[o - 1] : 0), hy = (y + 1 < RH ? hgt[o + RW] : 0) - (y > 0 ? hgt[o - RW] : 0);
+    let nx = -hx * 9, ny = -hy * 9, nz = 1; const nl = Math.hypot(nx, ny, nz); nx /= nl; ny /= nl; nz /= nl;
+    let sh = 0.3 + 0.7 * Math.max(0, nx * L[0] + ny * L[1] + nz * L[2]);
+    sh *= 0.6 + 0.4 * clamp(hgt[o], 0, 1);
+    let idx = clamp(Math.floor(sh * 8.4), 0, 7);
+    if ((x * 3 + y * 5) % 11 === 0 && hgt[o] > 0.5) idx = Math.min(7, idx + 2);   // corallites
+    const c = RAMPS[who[o] - 1][idx];
+    d[o * 4] = c[0]; d[o * 4 + 1] = c[1]; d[o * 4 + 2] = c[2]; d[o * 4 + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+}
+paintCorals();
+let coralMode = "grown";
+let painted = "";
+function scene(g) {
+  const key = rockMode + deep; if (painted !== key) { paintRock(); painted = key; }
+  g.save(); g.beginPath(); g.rect(0, 0, W, H); g.clip();
+  background(g);
+  if (deep) { drawMotes(g, 0.55, 1.01); shafts(g, 6, 0.09); }
+  // the rock: one body in the middle layer, drawn pixel for pixel
+  const k = layerK(0.5), [rx, ry] = proj(0, 0, 0.5);
+  g.save(); g.imageSmoothingEnabled = false;
+  g.drawImage(sandBack, 0, 0, W, H);
+  g.drawImage(rockCv, Math.round(rx / PX) * PX, Math.round(ry / PX) * PX, rockCv.width * PX, rockCv.height * PX);
+  g.restore();
+  if (coralMode === "grown") { g.save(); g.imageSmoothingEnabled = false; g.drawImage(coralCv, Math.round(rx / PX) * PX, Math.round(ry / PX) * PX, coralCv.width * PX, coralCv.height * PX); g.restore(); }
+  inLayer(g, 0.5, () => { if (coralMode !== "grown") for (const c of rockCorals) drawPoc(g, c); for (const x of rockXenia) drawXenia(g, x); });
+  drawMotes(g, deep ? 0.2 : 0, deep ? 0.55 : 1.01);
+  g.save(); g.imageSmoothingEnabled = false; g.drawImage(sandFront, 0, 0, W, H); g.restore();
+  inLayer(g, 0.15, () => { for (const c of frontCorals) drawPoc(g, c); for (const x of frontXenia) drawXenia(g, x); });
+  g.save(); g.imageSmoothingEnabled = false; g.drawImage(sandFace, 0, 0, W, H); g.restore();
+  if (deep) { drawMotes(g, 0, 0.2); shafts(g, 4, 0.04); }
+  g.restore();
+}
+
+// ---- the screen: the tank is drawn at 800 x 360 art pixels, then enlarged by a whole number
+const cv = document.getElementById("c"), ctx = cv.getContext("2d"), off = document.createElement("canvas"), og = off.getContext("2d");
+off.width = AW; off.height = AH;
+const info = document.getElementById("info");
+function frame(ms) {
+  t = ms / 1000;
+  const dpr = window.devicePixelRatio || 1, cssW = innerWidth, cssH = innerHeight - 41;
+  const cw = Math.round(cssW * dpr), ch = Math.round(cssH * dpr);
+  if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; cv.style.width = cssW + "px"; cv.style.height = cssH + "px"; }
+  og.setTransform(1 / PX, 0, 0, 1 / PX, 0, 0);
+  scene(og);
+  {
+    const sim = { day: [255, 255, 255], dusk: [58, 52, 150], moon: [5, 7, 14], new: [0, 0, 0] }[light];
+    const up = { day: [255, 255, 255], dusk: [70, 66, 160], moon: [44, 58, 92], new: [24, 32, 52] }[light];
+    const m = lift ? up : sim;
+    og.setTransform(1, 0, 0, 1, 0, 0);
+    if (lift && (light === "moon" || light === "new")) { og.globalCompositeOperation = "saturation"; og.fillStyle = "rgba(128,128,128,0.55)"; og.fillRect(0, 0, AW, AH); }
+    og.globalCompositeOperation = "multiply"; og.fillStyle = css(m); og.fillRect(0, 0, AW, AH);
+    og.globalCompositeOperation = "source-over";
+  }
+  const base = Math.max(1, Math.floor(Math.min(cw / AW, ch / AH))), sc = base * zoom;
+  const vw = Math.min(AW, cw / sc), vh = Math.min(AH, ch / sc);
+  cx = clamp(cx, vw / 2, AW - vw / 2); cy = clamp(cy, vh / 2, AH - vh / 2);
+  ctx.fillStyle = "#05090A"; ctx.fillRect(0, 0, cw, ch);
+  ctx.imageSmoothingEnabled = false;
+  const ox = Math.round(cw / 2 - cx * sc), oy = Math.round(ch / 2 - cy * sc);
+  ctx.drawImage(off, ox, oy, AW * sc, AH * sc);
+  const bar = 5 / PX * sc; ctx.fillStyle = "#E5ECEB"; ctx.fillRect(16 * dpr, ch - 22 * dpr, bar, 2 * dpr);
+  ctx.font = `${12 * dpr}px system-ui`; ctx.fillText("5 cm", 16 * dpr, ch - 28 * dpr);
+  info.textContent = `one art pixel (1.5 mm) = ${sc} screen pixels · wheel zooms, drag moves`;
+  frameScale = sc;
+  requestAnimationFrame(frame);
+}
+let frameScale = 1, light = "new", lift = 1;
+for (const bt of document.querySelectorAll("[data-light]")) bt.onclick = () => { light = bt.dataset.light; document.querySelectorAll("[data-light]").forEach(x => x.classList.toggle("on", x === bt)); };
+for (const bt of document.querySelectorAll("[data-lift]")) bt.onclick = () => { lift = +bt.dataset.lift; document.querySelectorAll("[data-lift]").forEach(x => x.classList.toggle("on", x === bt)); };
+requestAnimationFrame(frame);
+
+for (const bt of document.querySelectorAll("[data-rock]")) bt.onclick = () => { rockMode = bt.dataset.rock; document.querySelectorAll("[data-rock]").forEach(x => x.classList.toggle("on", x === bt)); };
+for (const bt of document.querySelectorAll("[data-coral]")) bt.onclick = () => { coralMode = bt.dataset.coral; document.querySelectorAll("[data-coral]").forEach(x => x.classList.toggle("on", x === bt)); };
+for (const bt of document.querySelectorAll("[data-deep]")) bt.onclick = () => { deep = bt.dataset.deep === "1"; document.querySelectorAll("[data-deep]").forEach(x => x.classList.toggle("on", x === bt)); };
+let wheelAcc = 0;
+cv.addEventListener("wheel", e => { e.preventDefault(); wheelAcc += e.deltaY; if (Math.abs(wheelAcc) > 60) { zoom = clamp(zoom + (wheelAcc < 0 ? 1 : -1), 1, 6); wheelAcc = 0; } }, { passive: false });
+let drag = null;
+cv.addEventListener("pointerdown", e => { drag = { x: e.clientX, y: e.clientY, cx, cy }; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener("pointerup", () => { drag = null; });
+cv.addEventListener("pointermove", e => {
+  pn = e.clientX / innerWidth;
+  if (drag) { const dpr = window.devicePixelRatio || 1; cx = drag.cx - (e.clientX - drag.x) * dpr / frameScale; cy = drag.cy - (e.clientY - drag.y) * dpr / frameScale; }
+});
+</script>
+</body>
+</html>

@@ -1074,6 +1074,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "include_dir",
+ "libc",
  "png",
  "rayon",
  "reef-core",

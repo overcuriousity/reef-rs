@@ -17,8 +17,10 @@
 // coral scene draws no corals; the front layer is drawn all the same.
 //
 // Over the canvas lies page text: the menu and its panels (menu.js, readouts.js, sheets.js),
-// the inspector (opened from the lens or by a click on a coral), the quick readings on the
-// tank's top left corner (seen with the menu), the storage error's red line.
+// the inspector (opened by a click with a layer shown, or from the selected coral's bar), the selected coral's
+// bar and under it the quick readings on the tank's top left corner (the readings seen with
+// the menu), the storage error's red line. Over the tank's picture lie the frag being placed
+// and the selected coral's outline (ghost.js).
 //
 // Test hook: `?adapt=D` (a number from 0 to 1) sets the degree of the eye's adaptation to the
 // lamp for this page in place of the palette's ADAPTATION, so screenshots at several degrees
@@ -27,18 +29,20 @@
 import { Api } from "./api.js";
 import { Aquarium } from "./aquarium.js";
 import { captionOf } from "./runin.js";
-import { Shop } from "./shop.js";
+import { Shop, placeUnder } from "./shop.js";
+import { ghostImage, outlineImage } from "./ghost.js";
 import { makeReflectance } from "./colour.js";
 import { Controls } from "./controls.js";
 import { coralSceneOf, materialsOf } from "./coralscene.js";
-import { CoralFeed, Corals, cellAt } from "./corals.js";
-import { Inspector } from "./inspector.js";
-import { Lens, isClick } from "./lens.js";
+import { CoralFeed, Corals } from "./corals.js";
+import { Inspector, Selection } from "./inspector.js";
+import { Layers, isClick, cellUnder } from "./layers.js";
 import { Menu } from "./menu.js";
 import { PROTOCOL, Tank, PerTank } from "./protocol.js";
 import { Readouts, showQuick, groupName } from "./readouts.js";
-import { Scene, lampColours, lampChannelsOf, lampRetryS } from "./scene.js";
-import { Sheets, fitPlace } from "./sheets.js";
+import { Scene, lampColours, lampChannelsOf, lampRetryS, channelLight } from "./scene.js";
+import { nightWeight, lampShare, channelLuminances } from "./night.js";
+import { Sheets } from "./sheets.js";
 import { Sprite, loadSprites, materialOf } from "./sprites.js";
 import { connect } from "./stream.js";
 import { View } from "./view.js";
@@ -60,72 +64,120 @@ const caption = document.getElementById("caption");
 // what the life cycle's panel judges by: the newest frame, or that the server has no tank
 const stateNow = () => (tank.none ? { mode: "NoTank" } : tank.frame);
 const aquarium = new Aquarium(document.getElementById("aquarium"), api, () => controls.key, stateNow);
-// what the shop sets frags into: the tank now shown, its places, and whether the stream is live
+// the frag being placed, as drawn over the tank's picture (ghost.js), or null
+let ghost = null;
+// what the shop sets frags into: the tank now shown, its places, whether the stream is live,
+// and where the frag being placed is drawn
 const shop = new Shop(document.getElementById("shop"), api, new URL("shop/", location.href).href, () => controls.key,
   () => (shown && !tank.none ? {
     artAt: (x, y) => view.artAt(x, y),
-    placeOf: (art) => fitPlace(tank.frontKinds, shown.hello.width, shown.hello.height, shown.scene.cellPx, art.x, art.y),
-    // while a frag is dragged or a tapped card waits for its place, the tank does not drift:
-    // the place judged is the place the frag is set at
+    placeOf: (art) => placeUnder(shown.scene, shown.scene.width, art.x, art.y),
+    // while a frag is being placed the tank does not drift: the place judged is the place the
+    // frag is set at
     hold: (on) => (view.placing = on),
     live,
+    ghost(shape, form) {
+      ghost = shape ? ghostImage(shape, form, shown.scene.width) : null;
+      view.draw();
+    },
   } : null));
+// the coral clicked in the tank, with its bar (inspector.js: Selection)
+const selectionBar = document.getElementById("selection");
+const selection = new Selection(selectionBar, api, () => controls.key, {
+  rowsNow: () => (tank.frame ? tank.frame.colonies || [] : []),
+  helloNow: () => (shown ? shown.hello : null),
+  stalksNow: () => (shown && shown.corals.shapes ? shown.corals.shapes.stalks : []),
+  onName: (id) => inspector.showColony(id),
+});
+selection.onChange = () => {
+  placeCorner();
+  view.draw();
+};
+// The selected colony's outline, from what the coral scene drew last (its hit maps).
+// It is taken anew a few times a second, not with every frame the corals move in.
+const OUTLINE_EVERY_MS = 250;
+let outline = { at: -1, cs: null, ms: 0, image: null };
+function selectionOutline() {
+  const cs = view.coralScene;
+  const at = selection.colonyIndex();
+  if (!cs || at < 0) return null;
+  const now = Date.now();
+  if (outline.at !== at || outline.cs !== cs || now - outline.ms >= OUTLINE_EVERY_MS) {
+    outline = { at, cs, ms: now, image: outlineImage(cs.hitColony, cs.width, cs.height, at) };
+  }
+  return outline.image;
+}
+// The layer shown, as a picture over the tank's (layers.js), or null.
+function layerPicture() {
+  if (!shown || layers.name === null) return null;
+  const cs = view.coralScene;
+  const ids = (tank.frame ? tank.frame.colonies || [] : []).map((row) => row.id);
+  return layers.image(shown.scene.width, shown.scene.height, shown.scene.cellPx, cs ? cs.hitColony : null, ids);
+}
+view.overlay = () => [layerPicture(), ghost, selectionOutline()];
 controls.onKey = () => {
   aquarium.keyChanged();
   shop.keyChanged();
+  selection.keyChanged();
 };
 inspector.keyNow = () => controls.key;
-const lens = new Lens({
-  canvas,
-  view,
-  api,
-  glass: document.getElementById("lens-glass"),
-  legend: document.getElementById("lens-legend"),
+const layers = new Layers(document.getElementById("layers"), api, {
   isLive: () => live,
-  // a strain's group, from the newest frame
-  groupOf(id) {
-    const s = tank.frame && (tank.frame.strains || []).find((row) => row.id === id);
-    return s ? groupName(s.abilities) : "";
-  },
-  // a click in lens mode: the cell's densest strain, or the cell's own sheet
-  onPick({ x, y, strain }) {
-    if (strain !== null) inspector.showStrain(strain);
-    else inspector.showCell(x, y);
+  // with a layer shown the view stands still: what is read stays in place
+  onChange: () => {
+    view.driftHeld = layers.name !== null;
+    view.draw();
   },
 });
 new Menu(document, document.getElementById("menu"), {
   onToggle(name, open) {
     if (name === "readouts") readouts.setOpen(open);
-    if (name === "lens") lens.setOn(open);
+    if (name === "layers") layers.setOpen(open);
     if (name === "controls") controls.setOpen(open);
     if (name === "species") sheets.setOpen(open);
     if (name === "shop") shop.setOpen(open);
     if (name === "aquarium") aquarium.setOpen(open);
   },
 });
-// A click on the tank (not a drag) while the lens is off: with a species sheet open, the fit
-// of a frag at that place (sheets.js: fitPlace); otherwise the coral cell under it, the front
-// layer's first, opens the inspector on its patch. (In lens mode the lens takes the click.)
+// A click on the tank (not a drag) while no frag is being placed: with a
+// species sheet open, the fit of a frag at that place (shop.js: placeUnder); otherwise the
+// coral drawn on top there is selected (coralscene.js: colonyAt), and a click on water, rock
+// or sand selects nothing; with a layer shown it opens that cell's sheet.
 let downAt = null;
 canvas.addEventListener("pointerdown", (e) => (downAt = [e.clientX, e.clientY]));
 canvas.addEventListener("click", (e) => {
-  if (lens.on || !shown || !isClick(downAt, e.clientX, e.clientY)) return;
-  // a card tapped in the shop: this tap sets its frag
-  if (shop.tap(e.clientX, e.clientY)) return;
+  if (shop.placing || !shown || !isClick(downAt, e.clientX, e.clientY)) return;
   const art = view.artAt(e.clientX, e.clientY);
   if (!art) return;
   if (sheets.sheetOpen) {
-    const at = fitPlace(tank.frontKinds, shown.hello.width, shown.hello.height, shown.scene.cellPx, art.x, art.y);
-    sheets.fitAt(at.layer, at.x, at.y);
+    const at = placeUnder(shown.scene, shown.scene.width, art.x, art.y);
+    if (at) sheets.fitAt(at.layer, at.x, at.y);
     return;
   }
-  const coral = cellAt(shown.corals.shapes, art.x, art.y);
-  if (coral) inspector.showPatch(coral.layer === 1 ? "front" : "rock", coral.x, coral.y);
+  const colony = shown.coralScene ? shown.coralScene.colonyAt(art.x, art.y) : null;
+  selection.click(colony);
+  if (colony === null && layers.name !== null) {
+    const cell = cellUnder(shown.scene.width, shown.scene.cellPx, art.x, art.y);
+    if (cell.x >= 0 && cell.y >= 0 && cell.x < shown.scene.cellsWide && cell.y < shown.scene.cellsHigh) {
+      inspector.showCell(cell.x, cell.y);
+    }
+  }
 });
-// the quick readings lie on the top left corner of what is shown of the tank
+// The selected coral's bar lies on the top left corner of what is shown of the tank, the quick
+// readings under it (at the corner when nothing is selected).
+let cornerAt = null;
+function placeCorner() {
+  if (!cornerAt) return;
+  const left = Math.max(0, cornerAt.left);
+  const top = Math.max(0, cornerAt.top);
+  selectionBar.style.left = `${left}px`;
+  selectionBar.style.top = `${top}px`;
+  hover.style.left = `${left}px`;
+  hover.style.top = `${top + (selectionBar.hidden ? 0 : selectionBar.offsetHeight + 8)}px`;
+}
 view.onPlace = (place) => {
-  hover.style.left = `${Math.max(0, place.left)}px`;
-  hover.style.top = `${Math.max(0, place.top)}px`;
+  cornerAt = place;
+  placeCorner();
 };
 // the stream's status is "live"
 let live = false;
@@ -137,7 +189,7 @@ const sceneOptions = adaptParam >= 0 && adaptParam <= 1 ? { adaptation: adaptPar
 // failed
 let sprites = null;
 let spriteFailures = 0;
-// What is held for one tank: hello as it first came, the scene, the kinds picture last given
+// What is held for one tank: hello as it first came, the scene, the kinds pictures last given
 // to the scene, the corals and what feeds them the coral pictures, the coral scene (made
 // with the tank's first state, given the art once it is there), the lamp's channels (`name`, `spectrum`, `max_umol`; null until
 // known), whether they are being asked for, how often in a row that failed, and when
@@ -148,10 +200,12 @@ const perTank = new PerTank((hello) => {
     hello,
     scene: new Scene(hello, sceneOptions),
     kinds: null,
+    frontKinds: null,
     corals,
     feed: new CoralFeed(corals),
     coralScene: null,
     lampChannels: null,
+    lampLuminances: null,
     asking: false,
     lampFailures: 0,
     lampNotBefore: 0,
@@ -206,6 +260,13 @@ async function askForLamp() {
   if (forTank !== shown) return;
   if (channels) {
     forTank.lampChannels = channels;
+    // each channel's luminance at full level, for the night lift's share of the full lamp
+    const full = forTank.hello.band_full_umol;
+    forTank.lampLuminances = channelLuminances(forTank.scene.converter, channels.map((ch) => {
+      const a = new Float64Array(forTank.hello.band_centres_nm.length);
+      channelLight(ch, 1, full, a);
+      return a;
+    }));
     showLamp();
     return;
   }
@@ -220,11 +281,14 @@ async function askForLamp() {
   lampTimer = setTimeout(askForLamp, waitS * 1000 + 50);
 }
 
-// The lamp's segments at the levels of the newest frame.
+// The lamp's glow at the levels of the newest frame, from the channels' colours at full level,
+// which the Controls panel shows beside each channel too.
 function showLamp() {
   if (!shown || !shown.lampChannels || !tank.frame) return;
   const full = shown.hello.band_full_umol;
-  view.setLamp(lampColours(shown.scene.converter, shown.lampChannels, tank.frame.lamp, full));
+  const colours = lampColours(shown.scene.converter, shown.lampChannels, shown.lampChannels.map(() => 1), full);
+  view.setLamp(colours, tank.frame.lamp);
+  controls.setChannelColours(colours);
 }
 
 // A sprite file decoded by the browser: drawn to a canvas and read back.
@@ -270,16 +334,27 @@ function showCorals() {
 // The newest pictures into the scene and onto the canvas. How long the scene took is written
 // to the canvas's `data-scene-ms` (the browser test reads it).
 let pictureWaits = false;
+// Whether two byte arrays (or nulls) hold the same bytes.
+function sameBytes(a, b) {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
 function drawPicture() {
   pictureWaits = false;
   if (!shown || !tank.ready) return;
   const before = performance.now();
-  // new kinds (the Tank keeps the array while they stay the same)
-  if (shown.kinds !== tank.kinds) {
-    shown.scene.setKinds(tank.kinds);
+  // new kinds (the Tank keeps the rock layer's array while they stay the same; the front
+  // layer's, which give the bed its height, are compared by their bytes)
+  if (shown.kinds !== tank.kinds || !sameBytes(shown.frontKinds, tank.frontKinds)) {
+    shown.scene.setKinds(tank.kinds, tank.frontKinds);
     shown.kinds = tank.kinds;
+    shown.frontKinds = tank.frontKinds ? Uint8Array.from(tank.frontKinds) : null;
   }
-  shown.scene.update(tank.light, tank.films);
+  const night = nightWeight(lampShare(tank.frame?.lamp || [], shown.lampLuminances));
+  shown.scene.update(tank.lightSent, tank.films, tank.lightGain, night);
+  canvas.dataset.night = night.toFixed(3);
   canvas.dataset.sceneMs = (performance.now() - before).toFixed(1);
   shown.feed.pictures(tank, performance.now());
   view.draw();
@@ -287,8 +362,8 @@ function drawPicture() {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
   if (pictureWaits) drawPicture();
-  // the lens and the inspector ask again
-  lens.wake();
+  // the layer shown and the inspector ask again
+  layers.wake();
   inspector.wake();
 });
 
@@ -302,6 +377,10 @@ connect(streamUrl(), tank, {
     shown = perTank.of(t.hello);
     const fresh = shown !== before;
     if (fresh) {
+      // a frag being placed belonged to the tank before
+      if (shop.placing) shop.cancel();
+      ghost = null;
+      selection.select(null);
       view.setScene(shown.scene);
       clearTimeout(lampTimer);
       readouts.reset();
@@ -325,6 +404,8 @@ connect(streamUrl(), tank, {
       showQuick(hover, t.frame.readings);
       storageError.textContent = t.frame.storage_error ? `the tank could not save: ${t.frame.storage_error}` : "";
       readouts.frame(t.frame);
+      // a colony taken out (here or elsewhere) is no longer selected
+      selection.frame();
       controls.frame(t.frame);
       caption.textContent = captionOf(t.frame);
       aquarium.frame(t.frame, performance.now() / 1000);
@@ -344,11 +425,12 @@ connect(streamUrl(), tank, {
       controls.setNoTank(true);
       aquarium.frame(null, performance.now() / 1000);
       inspector.close();
+      selection.select(null);
     }
     // another protocol: nothing is asked again
     if (status === "mismatch") clearTimeout(lampTimer);
     if (live) {
-      lens.wake();
+      layers.wake();
       inspector.wake();
     }
   },

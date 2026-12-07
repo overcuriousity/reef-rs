@@ -1,9 +1,9 @@
 // Reading the stream (pure: no DOM, no network). The wire format is described in the module
-// docs of crates/reef/src/serve/wire.rs; this page reads protocol 5 only.
+// docs of crates/reef/src/serve/wire.rs; this page reads protocol 6 only.
 
-import { parseShapes, parseState, parseFlow } from "./corals.js";
+import { parseShapes, parseState, parseCurrent } from "./corals.js";
 
-export const PROTOCOL = 5;
+export const PROTOCOL = 6;
 
 // Hello named a protocol this page does not read. `got` is the number the server sent.
 export class ProtocolMismatch extends Error {
@@ -19,7 +19,7 @@ export const FILMS = 1;
 export const LIGHT = 2;
 export const SHAPES = 3;
 export const CORAL_STATE = 4;
-export const FLOW = 5;
+export const CURRENT = 5;
 export const KINDS = 6;
 
 // A binary message: a tag byte, the step as a little-endian u64, then the picture in zlib
@@ -44,12 +44,19 @@ export class Tank {
     this.kinds = null;
     this.frontKinds = null;
     this.films = null;
+    // the light picture as sent (`lightSent`, its bytes the light times `lightGain`, the
+    // frame's `light_gain`), and `light`, the same on the scale without gain (byte = 255 for
+    // the full lamp at the surface), for the drawing that does not use the gain yet; `light`
+    // is `lightSent` itself where the gain is 1
     this.light = null;
-    // the coral pictures, parsed (see corals.js): the shapes, the state that fits them
-    // (null until one comes; a tank without patches needs none) and the flow
+    this.lightSent = null;
+    this.lightGain = 1;
+    // the coral pictures and the current, parsed (see corals.js): the shapes, the state that
+    // fits them (null until one comes; a tank without patches needs none) and the current
+    // (parseCurrent)
     this.shapes = null;
     this.coralState = null;
-    this.flow = null;
+    this.current = null;
     // true for the first frame after one of a larger step (a rollback)
     this.wentBack = false;
     // per cell of the rock layer, row-major: the cell's slot in the films picture, -1 for
@@ -80,10 +87,10 @@ export class Tank {
         this.kinds = null;
         this.frontKinds = null;
         this.films = null;
-        this.light = null;
+        this.dropLight();
         this.shapes = null;
         this.coralState = null;
-        this.flow = null;
+        this.current = null;
         return "none";
       }
       // checked before anything is kept, so that a malformed hello changes nothing
@@ -102,10 +109,10 @@ export class Tank {
         this.slotOfCell = new Int32Array(0);
         this.slots = 0;
         this.films = null;
-        this.light = null;
+        this.dropLight();
         this.shapes = null;
         this.coralState = null;
-        this.flow = null;
+        this.current = null;
         this.wentBack = false;
       }
       return "hello";
@@ -119,10 +126,18 @@ export class Tank {
     return "other";
   }
 
+  dropLight() {
+    this.light = null;
+    this.lightSent = null;
+    this.lightGain = 1;
+  }
+
   // An inflated picture. False, and ignored, without hello, for an unknown tag, or when the
   // length does not fit the tank (two bytes per cell for the kinds, 16 bands per slot of the
-  // kinds now held for films, per cell for light). Kinds that differ from those held number
-  // the slots anew, and the films held from before them are dropped.
+  // kinds now held for films, per cell for light, three per cell and slab for the current).
+  // Kinds that differ from those held number the slots anew, and the films held from before
+  // them are dropped. A light picture's gain is the `light_gain` of the frame held (the frame
+  // that announced it comes before it; 1 where the frame has none).
   onPicture(tag, step, bytes) {
     if (!this.hello) return false;
     const bands = this.hello.band_centres_nm.length;
@@ -148,7 +163,10 @@ export class Tank {
     }
     if (tag === LIGHT) {
       if (bytes.length !== cells * bands) return false;
-      this.light = bytes;
+      const gain = this.frame && this.frame.light_gain > 0 ? this.frame.light_gain : 1;
+      this.lightSent = bytes;
+      this.lightGain = gain;
+      this.light = gain === 1 ? bytes : withoutGain(bytes, gain);
       return true;
     }
     if (tag === SHAPES) {
@@ -171,14 +189,22 @@ export class Tank {
       this.coralState = state;
       return true;
     }
-    if (tag === FLOW) {
-      const flow = parseFlow(bytes, this.hello.width, this.hello.height);
-      if (flow === null) return false;
-      this.flow = flow;
+    if (tag === CURRENT) {
+      const current = parseCurrent(bytes, this.hello);
+      if (current === null) return false;
+      this.current = current;
       return true;
     }
     return false;
   }
+}
+
+// A light picture's bytes divided by its gain, rounded: the light on the scale where 255 is
+// the full lamp at the surface.
+export function withoutGain(bytes, gain) {
+  const out = new Uint8Array(bytes.length);
+  for (let i = 0; i < bytes.length; i++) out[i] = Math.round(bytes[i] / gain);
+  return out;
 }
 
 // What the page holds for the tank it shows (its scene, where the view is, the lamp's

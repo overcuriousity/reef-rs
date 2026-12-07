@@ -2,90 +2,169 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { Scene, rockFactor, rockPit, channelLight, lampColours, lampChannelsOf, lampRetryS } from "../client/js/scene.js";
+import { Scene, FACE, bedHeights, rockFactor, rockPit, channelLight, lampColours, lampChannelsOf, lampRetryS } from "../client/js/scene.js";
 import { makeConverter, srgbByte } from "../client/js/colour.js";
-import { REFLECTANCE, GRAIN, ROCK_TEXTURE, ROCK_PIT } from "../client/js/palette.js";
+import { REFLECTANCE, ROCK_TEXTURE, ROCK_PIT, HAZE, SHAFTS } from "../client/js/palette.js";
+import { DEPTH } from "../client/js/projection.js";
 
-const W = 4;
+// A tank of W × H cells of 6 mm: 160 × 360 art pixels, as tall as the reference tank, so the
+// eye stands a third down as there.
+const W = 40;
 const H = 90;
 const B = 16;
+const CP = 4;
 const BAND_NM = Array.from({ length: B }, (_, b) => 390 + 20 * b);
 const FULL = new Array(B).fill(20);
-const REACH = 3;
-const SCATTER = 0.1;
+const SCATTER = 0.3;
+// the bed: the bottom ten rows (art pixels 320 to 359)
+const BED = 10;
 
-// Water above a rock ledge (rows 50 to 54, columns 0 to 2; column 3 stays water), water
-// below it, sand in the bottom five rows.
-function kinds() {
-  const k = new Array(W * H).fill(0);
-  for (let y = 50; y < 55; y++) for (let x = 0; x < 3; x++) k[y * W + x] = 1;
-  for (let y = 85; y < H; y++) for (let x = 0; x < W; x++) k[y * W + x] = 2;
-  return k;
-}
 function hello(over = {}) {
   return {
-    protocol: 5,
+    protocol: 6,
     cell_mm: 6,
-    cfg: { length_cells: W, depth_m: 0.3, seed: 7 },
+    cfg: { length_cells: W, depth_m: 0.54, seed: 7 },
     width: W,
     height: H,
     band_centres_nm: BAND_NM,
     band_full_umol: FULL,
     scatter: SCATTER,
-    scatter_reach: REACH,
+    scatter_reach: 3,
     ...over,
   };
 }
-// A scene of `h` with the rock layer's kinds `k`, as the page gives it the kinds picture.
-function sceneOf(h = hello(), options = {}, k = kinds()) {
-  const s = new Scene(h, options);
-  s.setKinds(Uint8Array.from(k));
+// The rock layer's kinds: sand in the bottom BED rows, rock where `rock(x, y)` says.
+function kindsOf(rock = () => false, bed = BED) {
+  const k = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) k[y * W + x] = y >= H - bed ? 2 : rock(x, y) ? 1 : 0;
+  }
+  return k;
+}
+// A block of rock, columns 10 to 29, rows 50 to 79, on the bed.
+const block = (x, y) => x >= 10 && x < 30 && y >= 50 && y < 80;
+// The same with a hole of 6 × 6 cells (columns 17 to 22, rows 56 to 61).
+const holed = (x, y) => block(x, y) && !(x >= 17 && x < 23 && y >= 56 && y < 62);
+// A staircase: one cell further right in each row down.
+const stairs = (x, y) => y >= 50 && y < 80 && x >= 10 && x < 10 + (y - 49);
+
+// Options for comparing light levels: no grain, no shafts.
+const PLAIN = { grain: 0, shafts: 0 };
+function sceneOf(k = kindsOf(), options = PLAIN, front = null, h = hello()) {
+  const s = new Scene(h, k, options);
+  if (front) s.setKinds(k, front);
   return s;
 }
-const SLOTS = kinds().filter((k) => k !== 0).length;
-const clearFilms = () => new Uint8Array(SLOTS * B).fill(255);
+const slots = (k) => k.reduce((n, v) => (v !== 0 ? n + 1 : n), 0);
+const clearFilms = (k) => new Uint8Array(slots(k) * B).fill(255);
 const lightOf = (v) => new Uint8Array(W * H * B).fill(v);
-function setCell(light, x, y, v) {
-  light.fill(v, (y * W + x) * B, (y * W + x + 1) * B);
-}
-// The slot of cell (x, y): its index among the cells that are not water.
-function slotOf(x, y) {
-  const k = kinds();
+// The slot of cell (x, y) in kinds `k`.
+function slotOf(k, x, y) {
   let n = 0;
   for (let i = 0; i < y * W + x; i++) if (k[i] !== 0) n++;
   return n;
 }
-// The 4 × 4 art pixels of cell (x, y), each [r, g, b].
-const CP = 4;
-function cellPixels(scene, x, y) {
+const px = (s, x, y) => {
+  const at = (y * s.width + x) * 4;
+  return [s.pixels[at], s.pixels[at + 1], s.pixels[at + 2]];
+};
+const sum = (p) => p[0] + p[1] + p[2];
+// An sRGB byte back to linear.
+const linearOf = (v) => {
+  const c = v / 255;
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+};
+// What the converter gives `reflectance` under `level` in every band, as bytes.
+function pixelOf(level, reflectance) {
+  const lin = new Float64Array(4);
+  makeConverter(BAND_NM, FULL).shown(new Array(B).fill(level), reflectance, lin, 0);
+  return [srgbByte(lin[0]), srgbByte(lin[1]), srgbByte(lin[2])];
+}
+function near(a, b, tol, what) {
+  for (let c = 0; c < 3; c++) assert.ok(Math.abs(a[c] - b[c]) <= tol, `${what}: ${a} against ${b}`);
+}
+// Every art pixel of scene `s` that shows `face`.
+function pixelsOf(s, face) {
   const out = [];
-  for (let j = 0; j < CP; j++) {
-    for (let i = 0; i < CP; i++) {
-      const at = ((CP * y + j) * scene.width + CP * x + i) * 4;
-      out.push([scene.pixels[at], scene.pixels[at + 1], scene.pixels[at + 2]]);
-    }
-  }
+  for (let y = 0; y < s.height; y++) for (let x = 0; x < s.width; x++) if (s.face[y * s.width + x] === face) out.push([x, y]);
   return out;
 }
-const sum = (p) => p[0] + p[1] + p[2];
-
-// Each art pixel of cell (x, y) is the colour of `reflectance` under `level` in every band,
-// up to grain (a factor between 1 - GRAIN and 1 + GRAIN on the linear values).
-function assertGrainOf(scene, x, y, level, reflectance) {
-  const conv = makeConverter(BAND_NM, FULL);
-  const lin = new Float64Array(4);
-  conv.shown(new Array(B).fill(level), reflectance, lin, 0);
-  for (const p of cellPixels(scene, x, y)) {
-    for (let c = 0; c < 3; c++) {
-      const lo = srgbByte(lin[c] * (1 - GRAIN)) - 1;
-      const hi = srgbByte(lin[c] * (1 + GRAIN)) + 1;
-      assert.ok(p[c] >= lo && p[c] <= hi, `cell (${x}, ${y}) channel ${c}: ${p[c]} not in ${lo}..${hi}`);
-    }
-  }
+// The picture's art pixel at the middle of the rock layer's cell (i, j).
+function rockCentre(s, i, j) {
+  const L = s.rockLayer;
+  return [Math.floor(L.left + (i + 0.5) * s.rockPxPerCell), Math.floor(L.top + (j + 0.5) * s.rockPxPerCell)];
 }
 
+// The bed's top under a smooth lamp: the water's light the same everywhere, the top sand cells'
+// own light rising and falling gently along the tank, a few columns shadowed by a rock above
+// them (as on the screen of 2026-12-06, where it showed as blocks and bands).
+function smoothBed() {
+  const k = kindsOf((x, y) => x >= 24 && x < 28 && y >= 60 && y < 70);
+  const light = new Uint8Array(W * H * B);
+  for (let c = 0; c < W * H; c++) if (k[c] === 0) light.fill(100, c * B, (c + 1) * B);
+  for (let x = 0; x < W; x++) {
+    const own = Math.round(160 + 50 * Math.sin(x / 5)) * (x >= 23 && x < 29 ? 0.6 : 1);
+    light.fill(Math.round(own), ((H - BED) * W + x) * B, ((H - BED) * W + x + 1) * B);
+  }
+  const s = sceneOf(k, { ...PLAIN, haze: 0 });
+  s.update(light, clearFilms(k));
+  return s;
+}
+
+test("the_beds_top_shows_no_cell_edge_and_no_layer_border", () => {
+  const s = smoothBed();
+  let worst = 0;
+  let where = "";
+  let pairs = 0;
+  for (let y = 0; y < s.height - 1; y++) {
+    for (let x = 0; x < s.width - 1; x++) {
+      if (s.face[y * s.width + x] !== FACE.bed) continue;
+      for (const [nx, ny] of [[x + 1, y], [x, y + 1]]) {
+        if (s.face[ny * s.width + nx] !== FACE.bed) continue;
+        const a = px(s, x, y);
+        const b = px(s, nx, ny);
+        pairs++;
+        for (let c = 0; c < 3; c++) {
+          if (Math.abs(a[c] - b[c]) > worst) {
+            worst = Math.abs(a[c] - b[c]);
+            where = `${x}, ${y} (depth ${s.depth[y * s.width + x].toFixed(2)}): ${a} against ${nx}, ${ny}: ${b}`;
+          }
+        }
+      }
+    }
+  }
+  assert.ok(pairs > 500, `${pairs} pairs of bed pixels`);
+  assert.ok(worst <= 8, `a step of ${worst} between neighbours at ${where}`);
+});
+
+test("the_beds_top_keeps_the_simulations_brightness_along_the_tank", () => {
+  // The mean over the rock layer's depth equals the mean of the cells' own colours: smoothing
+  // only spreads the light.
+  const s = smoothBed();
+  let got = 0;
+  let n = 0;
+  for (let y = 0; y < s.height; y++) {
+    for (let x = 8; x < s.width - 8; x++) {
+      const p = y * s.width + x;
+      if (s.face[p] !== FACE.bed || s.depth[p] < 0.5 || s.depth[p] > 0.6) continue;
+      got += linearOf(px(s, x, y)[1]);
+      n++;
+    }
+  }
+  assert.ok(n > 50);
+  let want = 0;
+  let m = 0;
+  for (let x = 2; x < W - 2; x++) {
+    const own = Math.round(Math.round(160 + 50 * Math.sin(x / 5)) * (x >= 23 && x < 29 ? 0.6 : 1));
+    want += linearOf(pixelOf(own, REFLECTANCE.sand)[1]);
+    m++;
+  }
+  const ratio = got / n / (want / m);
+  assert.ok(Math.abs(ratio - 1) < 0.05, `the bed shows ${ratio.toFixed(3)} of the cells' light`);
+});
+
 test("a_cell_of_6_mm_is_four_art_pixels_each_way", () => {
-  const s = new Scene(hello());
+  const s = new Scene(hello({ width: 4 }));
   assert.equal(s.cellPx, 4);
   assert.equal(s.width, 16);
   assert.equal(s.height, 360);
@@ -94,9 +173,8 @@ test("a_cell_of_6_mm_is_four_art_pixels_each_way", () => {
   assert.equal(small.width, 20);
   assert.equal(small.height, 12);
   // the reference tank, 216 cells long, is as large on the screen as it was with 432 cells of 3 mm
-  const ref = new Scene(hello({ width: 216 }));
+  const ref = new Scene(hello({ width: 216, height: 2 }));
   assert.equal(ref.width, 864);
-  assert.equal(ref.height, 360);
 });
 
 test("a_cell_size_that_is_no_whole_number_of_art_pixels_is_refused", () => {
@@ -105,167 +183,532 @@ test("a_cell_size_that_is_no_whole_number_of_art_pixels_is_refused", () => {
 });
 
 test("with_no_light_everything_is_black", () => {
-  const s = sceneOf();
-  s.update(lightOf(0), clearFilms());
+  const k = kindsOf(holed);
+  const s = sceneOf(k, {});
+  s.update(lightOf(0), clearFilms(k));
   for (let i = 0; i < s.pixels.length; i += 4) {
     assert.deepEqual([s.pixels[i], s.pixels[i + 1], s.pixels[i + 2], s.pixels[i + 3]], [0, 0, 0, 255]);
   }
+});
+
+test("no_shafts_with_the_lamp_off", () => {
+  assert.equal(SHAFTS, 0.08);
+  const k = kindsOf(block);
+  // the lamp off: black, however strong the shafts
+  const off = sceneOf(k, { shafts: 1 });
+  off.update(lightOf(0), clearFilms(k));
+  for (let i = 0; i < off.pixels.length; i += 4) assert.equal(off.pixels[i] + off.pixels[i + 1] + off.pixels[i + 2], 0);
+  // on, they lighten the water, the more the brighter the lamp
+  const added = (level) => {
+    const a = sceneOf(k, { grain: 0 });
+    const b = sceneOf(k, PLAIN);
+    a.update(lightOf(level), clearFilms(k));
+    b.update(lightOf(level), clearFilms(k));
+    let more = 0;
+    for (let i = 0; i < a.pixels.length; i += 4) {
+      const d = a.pixels[i] + a.pixels[i + 1] + a.pixels[i + 2] - (b.pixels[i] + b.pixels[i + 1] + b.pixels[i + 2]);
+      assert.ok(d >= 0, `a shaft darkens: ${d}`);
+      more += d;
+    }
+    return more;
+  };
+  const dim = added(60);
+  const bright = added(240);
+  assert.ok(dim > 0 && bright > dim, `${dim} at 60, ${bright} at 240`);
 });
 
 test("lit_rock_is_brighter_than_the_back_wall", () => {
-  const s = sceneOf();
-  s.update(lightOf(200), clearFilms());
-  const rock = Math.min(...cellPixels(s, 0, 50).map(sum));
-  const wall = Math.max(...cellPixels(s, 3, 50).map(sum));
-  assert.ok(rock > wall, `rock ${rock}, back wall ${wall}`);
-  assert.ok(wall > 0);
+  const k = kindsOf(block);
+  const s = sceneOf(k);
+  s.update(lightOf(200), clearFilms(k));
+  const rock = pixelsOf(s, FACE.rock).map(([x, y]) => sum(px(s, x, y)));
+  const wall = pixelsOf(s, FACE.back).map(([x, y]) => sum(px(s, x, y)));
+  const mean = rock.reduce((a, b) => a + b, 0) / rock.length;
+  assert.ok(rock.length > 1000 && wall.length > 1000);
+  assert.ok(mean > Math.max(...wall), `rock ${mean}, back wall ${Math.max(...wall)}`);
+  assert.ok(Math.max(...wall) > 0);
 });
 
 test("open_water_shows_the_back_pane_at_the_scatter_share", () => {
-  // The back pane is a face lit from the side, like a rock's front face: it gets the scatter
-  // share of the water's light. Same light on water and rock: the water is the back pane's
-  // reflectance times scatter under it (no grain), the rock its own reflectance (with grain).
-  const s = sceneOf(hello(), { rockTexture: 0 });
-  s.update(lightOf(150), clearFilms());
+  // The back pane is a face lit from the side: it gets the scatter share of the row's light.
+  const k = kindsOf(block);
+  const s = sceneOf(k, { shafts: 0 });
+  s.update(lightOf(150), clearFilms(k));
+  const want = pixelOf(150, REFLECTANCE.backWall.map((r) => r * SCATTER));
+  assert.ok(sum(want) > 0);
+  for (const [x, y] of pixelsOf(s, FACE.back)) assert.deepEqual(px(s, x, y), want, `back wall ${x}, ${y}`);
+  // the side glass shows more of the same light, so the box reads
+  const side = pixelsOf(s, FACE.side);
+  assert.ok(side.length > 100);
+  for (const [x, y] of side) assert.ok(sum(px(s, x, y)) >= sum(want), `side glass ${x}, ${y}`);
+});
+
+// The share of the rock's outline (rock pixels beside a pixel that is not rock) that lies in a
+// run of at least 4 pixels of one colour, along a row or a column, ending at a border between
+// the rock layer's cells.
+function blockEdgeShare(s, isRock, colour) {
+  const L = s.rockLayer;
+  const k = s.rockPxPerCell;
+  const onBorder = (v, from) => {
+    const t = (v - from) / k;
+    return Math.abs(t - Math.round(t)) * k <= 0.5;
+  };
+  const outline = new Set();
+  for (let y = 0; y < s.height; y++) {
+    for (let x = 0; x < s.width; x++) {
+      if (!isRock(x, y)) continue;
+      if (!isRock(x - 1, y) || !isRock(x + 1, y) || !isRock(x, y - 1) || !isRock(x, y + 1)) outline.add(y * s.width + x);
+    }
+  }
+  const counted = new Set();
+  const runs = (len, at, from) => {
+    let a = 0;
+    while (a < len) {
+      const [x0, y0] = at(a);
+      if (!isRock(x0, y0)) {
+        a++;
+        continue;
+      }
+      const c = colour(x0, y0).join();
+      let b = a;
+      while (b + 1 < len) {
+        const [x1, y1] = at(b + 1);
+        if (!isRock(x1, y1) || colour(x1, y1).join() !== c) break;
+        b++;
+      }
+      if (b - a + 1 >= 4 && (onBorder(a, from) || onBorder(b + 1, from))) {
+        for (let i = a; i <= b; i++) {
+          const [x, y] = at(i);
+          if (outline.has(y * s.width + x)) counted.add(y * s.width + x);
+        }
+      }
+      a = b + 1;
+    }
+  };
+  for (let y = 0; y < s.height; y++) runs(s.width, (i) => [i, y], L.left);
+  for (let x = 0; x < s.width; x++) runs(s.height, (i) => [x, i], L.top);
+  return { share: counted.size / outline.size, outline: outline.size };
+}
+
+test("no_block_edge_shows", () => {
+  const k = kindsOf(stairs);
+  const s = sceneOf(k, { shafts: 0, grain: 0 });
+  s.update(lightOf(150), clearFilms(k));
+  const isRock = (x, y) => x >= 0 && y >= 0 && x < s.width && y < s.height && s.face[y * s.width + x] === FACE.rock;
+  const drawn = blockEdgeShare(s, isRock, (x, y) => px(s, x, y));
+  assert.ok(drawn.outline > 200, `${drawn.outline}`);
+  assert.ok(drawn.share <= 0.5, `${drawn.share} of the outline ends at cell borders`);
+  // the measure finds the blocks of a drawing cell by cell under the same even light
+  const L = s.rockLayer;
+  const cellOf = (x, y) => [Math.floor((x + 0.5 - L.left) / s.rockPxPerCell), Math.floor((y + 0.5 - L.top) / s.rockPxPerCell)];
+  const blockRock = (x, y) => {
+    const [i, j] = cellOf(x, y);
+    return i >= 0 && j >= 0 && i < W && j < H && k[j * W + i] === 1;
+  };
+  const blocks = blockEdgeShare(s, blockRock, () => [1, 2, 3]);
+  assert.ok(blocks.share > 0.5, `blocks: ${blocks.share}`);
+});
+
+test("the_rock_keeps_the_simulations_brightness", () => {
+  const k = kindsOf(block);
+  // light falling with depth and a film that differs from cell to cell
+  const light = new Uint8Array(W * H * B);
+  for (let y = 0; y < H; y++) light.fill(Math.max(0, 230 - y), y * W * B, (y + 1) * W * B);
+  const films = clearFilms(k);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      if (k[y * W + x] !== 1) continue;
+      const at = slotOf(k, x, y) * B;
+      for (let b = 0; b < B; b++) films[at + b] = 190 + ((x * 7 + y * 3 + b) % 60);
+    }
+  }
+  const s = sceneOf(k, { grain: 0, shafts: 0, haze: 0 });
+  s.update(light, films);
+  // today's flat colour: each rock cell's light on rock through its film, averaged
   const conv = makeConverter(BAND_NM, FULL);
   const lin = new Float64Array(4);
-  conv.shown(new Array(B).fill(150), REFLECTANCE.backWall.map((r) => r * SCATTER), lin, 0);
-  const want = [srgbByte(lin[0]), srgbByte(lin[1]), srgbByte(lin[2])];
-  for (const p of cellPixels(s, 3, 50)) {
-    for (let c = 0; c < 3; c++) assert.ok(Math.abs(p[c] - want[c]) <= 1, `water ${p} against ${want}`);
-  }
-  assertGrainOf(s, 0, 50, 150, REFLECTANCE.rock);
-});
-
-test("a_rock_cell_is_drawn_with_the_light_the_picture_gives_it", () => {
-  const s = sceneOf(hello(), { rockTexture: 0 });
-  const light = lightOf(0);
-  setCell(light, 0, 50, 200);
-  setCell(light, 1, 50, 100);
-  setCell(light, 0, 51, 150);
-  setCell(light, 1, 51, 150);
-  s.update(light, clearFilms());
-  const bright = cellPixels(s, 0, 50).map(sum);
-  const dim = cellPixels(s, 1, 50).map(sum);
-  assert.ok(Math.min(...bright) > Math.max(...dim), `${bright} against ${dim}`);
-  assertGrainOf(s, 0, 50, 200, REFLECTANCE.rock);
-  assertGrainOf(s, 1, 50, 100, REFLECTANCE.rock);
-  // equal light, equal pixels up to grain
-  assertGrainOf(s, 0, 51, 150, REFLECTANCE.rock);
-  assertGrainOf(s, 1, 51, 150, REFLECTANCE.rock);
-  // a rock cell the picture leaves dark is dark, whatever lit rock is above it
-  assert.deepEqual(cellPixels(s, 0, 52), new Array(CP * CP).fill([0, 0, 0]));
-});
-
-// A tank 12 cells wide and 12 tall: open water in rows 0 to 7 except a rock block in columns
-// 2 to 6, rows 2 to 7, with a closed cave (water) at columns 3 to 5, rows 4 to 5; sand in rows
-// 8 to 11. The light picture: open water 200 in rows 0 to 3 and 160 below, the rock's top row
-// 180, the bed's surface 150 where water is above it; the cave, the rest of the rock and the
-// rest of the sand dark. No grain, so pixels can be compared.
-const CW = 12;
-const CH = 12;
-function caveTank(lit = true) {
-  const k = new Array(CW * CH).fill(0);
-  for (let y = 2; y < 8; y++) for (let x = 2; x < 7; x++) k[y * CW + x] = 1;
-  for (let y = 4; y < 6; y++) for (let x = 3; x < 6; x++) k[y * CW + x] = 0;
-  for (let y = 8; y < CH; y++) for (let x = 0; x < CW; x++) k[y * CW + x] = 2;
-  const h = hello({ width: CW, height: CH, cfg: { length_cells: CW, depth_m: 0.3, seed: 7 } });
-  const s = sceneOf(h, { grain: 0, rockTexture: 0 }, k);
-  const light = new Uint8Array(CW * CH * B);
-  const set = (x, y, v) => light.fill(v, (y * CW + x) * B, (y * CW + x + 1) * B);
-  if (lit) {
-    for (let y = 0; y < 8; y++) {
-      for (let x = 0; x < CW; x++) if (k[y * CW + x] === 0 && (x < 2 || x > 6 || y < 2)) set(x, y, y < 4 ? 200 : 160);
+  const flat = [0, 0, 0];
+  let n = 0;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      if (k[y * W + x] !== 1) continue;
+      const at = slotOf(k, x, y) * B;
+      const spectrum = Array.from(light.subarray((y * W + x) * B, (y * W + x + 1) * B));
+      const refl = REFLECTANCE.rock.map((r, b) => r * (films[at + b] / 255) ** 2);
+      conv.shown(spectrum, refl, lin, 0);
+      for (let c = 0; c < 3; c++) flat[c] += lin[c];
+      n++;
     }
-    for (let x = 2; x < 7; x++) set(x, 2, 180);
-    for (let x = 0; x < CW; x++) if (x < 2 || x > 6) set(x, 8, 150);
   }
-  s.update(light, new Uint8Array(k.filter((v) => v !== 0).length * B).fill(255));
-  return s;
-}
-// What the converter gives `reflectance` under `level` in every band, as bytes.
-function pixelOf(level, reflectance) {
-  const lin = new Float64Array(4);
-  makeConverter(BAND_NM, FULL).shown(new Array(B).fill(level), reflectance, lin, 0);
-  return [srgbByte(lin[0]), srgbByte(lin[1]), srgbByte(lin[2])];
-}
-
-test("water_in_a_closed_cave_shows_the_back_pane_like_open_water_of_its_row", () => {
-  const s = caveTank();
-  const back = pixelOf(160, REFLECTANCE.backWall.map((r) => r * SCATTER));
-  assert.ok(sum(back) > 0);
-  for (const y of [4, 5]) {
-    assert.deepEqual(cellPixels(s, 4, y), cellPixels(s, 10, y));
-    assert.deepEqual(cellPixels(s, 4, y)[0], back);
+  const drawn = [0, 0, 0];
+  const rock = pixelsOf(s, FACE.rock);
+  for (const [x, y] of rock) {
+    const p = px(s, x, y);
+    for (let c = 0; c < 3; c++) drawn[c] += linearOf(p[c]);
   }
-  // rock the picture leaves dark stays dark
-  assert.deepEqual(cellPixels(s, 4, 6), new Array(CP * CP).fill([0, 0, 0]));
+  for (let c = 0; c < 3; c++) {
+    const want = flat[c] / n;
+    const got = drawn[c] / rock.length;
+    assert.ok(Math.abs(got / want - 1) < 0.03, `channel ${c}: ${got} against ${want}`);
+  }
+  // and the rock is shaded: its pixels are not all of one brightness
+  assert.ok(new Set(rock.map(([x, y]) => sum(px(s, x, y)))).size > 20);
 });
 
-test("dark_sand_under_rock_is_lit_like_dark_sand_under_open_water", () => {
-  const s = caveTank();
-  // the front share of the last row with lit water (row 7: 160), with no fall-off downward
-  const front = pixelOf(160 * SCATTER, REFLECTANCE.sand);
-  assert.ok(sum(front) > 0);
-  for (const y of [9, 10, 11]) {
-    for (let x = 0; x < CW; x++) assert.deepEqual(cellPixels(s, x, y)[0], front, `cell (${x}, ${y})`);
-  }
-  // the bed's top row under the rock: dark in the picture, lit the same
-  assert.deepEqual(cellPixels(s, 4, 8)[0], front);
+test("a_film_tints_its_place_and_fades_into_the_next", () => {
+  const k = kindsOf(block);
+  const films = clearFilms(k);
+  // cell (20, 64) takes the blue out; its neighbour (19, 64) is clear
+  const at = slotOf(k, 20, 64) * B;
+  for (let b = 0; b < B; b++) if (BAND_NM[b] < 500) films[at + b] = 60;
+  const s = sceneOf(k, { grain: 0, shafts: 0, haze: 0 });
+  s.update(lightOf(160), films);
+  // blue over red, on linear values, so the shade (a factor on all three) drops out
+  const tint = ([x, y]) => {
+    const p = px(s, x, y);
+    return linearOf(p[2]) / linearOf(p[0]);
+  };
+  const clear = rockCentre(s, 19, 64);
+  const filmed = rockCentre(s, 20, 64);
+  const between = [Math.round((clear[0] + filmed[0]) / 2), clear[1]];
+  for (const p of [clear, filmed, between]) assert.equal(s.face[p[1] * s.width + p[0]], FACE.rock);
+  const [a, m, b] = [tint(clear), tint(between), tint(filmed)];
+  assert.ok(a > m && m > b, `clear ${a}, between ${m}, filmed ${b}`);
+  assert.ok(b < 0.8 * a, `the film shows: ${b} against ${a}`);
 });
 
-test("lit_sand_at_the_beds_surface_keeps_its_own_light", () => {
-  const s = caveTank();
-  assert.deepEqual(cellPixels(s, 0, 8)[0], pixelOf(150, REFLECTANCE.sand));
-  assert.ok(sum(cellPixels(s, 0, 8)[0]) > sum(cellPixels(s, 4, 8)[0]));
+test("a_hole_shows_the_back_wall", () => {
+  const k = kindsOf(holed);
+  const s = sceneOf(k);
+  s.update(lightOf(150), clearFilms(k));
+  // the middle of the hole, cell (20, 59)
+  const [x, y] = rockCentre(s, 20, 59);
+  assert.equal(s.faceAt(x, y), "water");
+  assert.equal(s.depthAt(x, y), 1);
+  // the same colour as the back wall beside the rock in the same picture row
+  const L = s.rockLayer;
+  const beside = Math.floor(L.left + 5 * s.rockPxPerCell);
+  assert.equal(s.face[y * s.width + beside], FACE.back);
+  assert.deepEqual(px(s, x, y), px(s, beside, y));
+  // the rock around it is drawn
+  assert.equal(s.faceAt(...rockCentre(s, 15, 59)), "rockface");
 });
 
-test("a_tank_with_a_cave_and_no_light_is_all_black", () => {
-  const s = caveTank(false);
-  for (let i = 0; i < s.pixels.length; i += 4) {
-    assert.deepEqual([s.pixels[i], s.pixels[i + 1], s.pixels[i + 2], s.pixels[i + 3]], [0, 0, 0, 255]);
+test("the_bed_runs_from_the_glass_to_the_back_wall", () => {
+  const k = kindsOf();
+  const s = sceneOf(k, PLAIN, k);
+  const x = s.width / 2;
+  const faces = [];
+  for (let y = s.height - 1; y >= 0; y--) faces.push([s.face[y * s.width + x], s.depth[y * s.width + x], y]);
+  // the cut: as high as the bed, at the front glass
+  let i = 0;
+  while (faces[i][0] === FACE.cut) {
+    assert.equal(faces[i][1], 0);
+    i++;
   }
+  assert.equal(i, BED * CP);
+  // then the bed's top, ever further back, to the back wall
+  const top = i;
+  let last = 0;
+  while (faces[i][0] === FACE.bed) {
+    assert.ok(faces[i][1] >= last, `row ${faces[i][2]}`);
+    last = faces[i][1];
+    i++;
+  }
+  assert.ok(i - top > 20, `${i - top} rows of the bed's top`);
+  assert.ok(last > 0.95, `the top ends at depth ${last}`);
+  // then the back wall, with no gap
+  assert.equal(faces[i][0], FACE.back);
+});
+
+test("the_beds_height_is_the_simulations", () => {
+  // the rock layer's bed is 10 cells high; the front layer's 10 cells left and 12 right
+  const k = kindsOf();
+  const front = new Uint8Array(W * H);
+  for (let x = 0; x < W; x++) for (let y = H - (x < 20 ? 10 : 12); y < H; y++) front[y * W + x] = 2;
+  const s = sceneOf(k, PLAIN, front);
+  const topOf = (c) => s.height - (c < 20 ? 10 : 12) * CP;
+  for (let p = 0; p < s.width; p++) {
+    const c = Math.floor(p / CP);
+    const got = s.bedTopAt(p);
+    if (topOf(Math.max(0, c - 1)) === topOf(c) && topOf(Math.min(W - 1, c + 1)) === topOf(c)) {
+      assert.equal(got, topOf(c), `column ${p}`);
+    } else {
+      assert.ok(got >= Math.min(topOf(19), topOf(20)) && got <= Math.max(topOf(19), topOf(20)), `column ${p}: ${got}`);
+    }
+    // the cut begins there
+    const start = Math.ceil(got - 0.5);
+    assert.equal(s.face[start * s.width + p], FACE.cut);
+    assert.notEqual(s.face[(start - 1) * s.width + p], FACE.cut);
+  }
+  // without the front layer's kinds the rock layer's bed is taken
+  assert.equal(sceneOf(k).bedTopAt(100), s.height - BED * CP);
+  // a column whose bottom is rock takes its neighbours' height
+  const sunk = kindsOf();
+  for (let y = H - BED; y < H; y++) sunk[y * W + 5] = 1;
+  sunk[(H - BED - 1) * W + 5] = 1;
+  assert.deepEqual(Array.from(bedHeights(sunk, W, H).subarray(4, 7)), [10, 10, 10]);
+});
+
+test("things_further_back_are_hazier", () => {
+  assert.equal(HAZE, 0.25);
+  const k = kindsOf(block);
+  const hazy = sceneOf(k);
+  const clear = sceneOf(k, { ...PLAIN, haze: 0 });
+  hazy.update(lightOf(180), clearFilms(k));
+  clear.update(lightOf(180), clearFilms(k));
+  // per pixel: the clear colour mixed toward the back pane's colour of its row by HAZE × depth
+  let checked = { cut: 0, rock: 0, bed: 0 };
+  for (let y = 0; y < hazy.height; y++) {
+    for (let x = 0; x < hazy.width; x++) {
+      const p = y * hazy.width + x;
+      const f = hazy.face[p];
+      const d = hazy.depth[p];
+      if (f === FACE.cut) {
+        assert.deepEqual(px(hazy, x, y), px(clear, x, y));
+        checked.cut++;
+      } else if (f === FACE.rock || (f === FACE.bed && d > 0.85)) {
+        const c = px(clear, x, y);
+        near(px(hazy, x, y), hazy.hazed(c[0], c[1], c[2], y, d), 1, `pixel ${x}, ${y}`);
+        f === FACE.rock ? checked.rock++ : checked.bed++;
+      }
+    }
+  }
+  assert.ok(checked.cut > 100 && checked.rock > 100 && checked.bed > 100, JSON.stringify(checked));
+  // hazed: nothing at the front glass; at the back wall a quarter of the way to the back pane
+  const y = 200;
+  const pane = px(hazy, hazy.width / 2 - 60, y);
+  assert.equal(hazy.face[y * hazy.width + hazy.width / 2 - 60], FACE.back);
+  assert.deepEqual(hazy.hazed(200, 100, 50, y, 0), [200, 100, 50]);
+  const far = hazy.hazed(200, 100, 50, y, 1);
+  const want = [200, 100, 50].map((v, c) => v + (pane[c] - v) * HAZE);
+  for (let c = 0; c < 3; c++) assert.ok(Math.abs(far[c] - want[c]) < 1e-9, `${far} against ${want}`);
+  // further back, more of the back pane
+  const mid = hazy.hazed(200, 100, 50, y, 0.5);
+  assert.ok(Math.abs(mid[0] - pane[0]) > Math.abs(far[0] - pane[0]));
+});
+
+test("geometry_is_not_rebuilt_per_frame", () => {
+  const k = kindsOf(block);
+  const s = sceneOf(k);
+  const body = s.rockBody;
+  const face = s.face;
+  const before = Uint8Array.from(face);
+  s.update(lightOf(100), clearFilms(k));
+  s.update(lightOf(200), clearFilms(k), 1.5);
+  assert.equal(s.rockBody, body);
+  assert.deepEqual(s.face, before);
+  // new kinds: a new body
+  s.setKinds(kindsOf(holed));
+  assert.notEqual(s.rockBody, body);
+});
+
+test("faceAt_tells_bed_rockface_and_water", () => {
+  const k = kindsOf(block);
+  const s = sceneOf(k);
+  assert.equal(s.faceAt(...rockCentre(s, 20, 60)), "rockface");
+  assert.equal(s.depthAt(...rockCentre(s, 20, 60)), DEPTH.rock);
+  // the cut at the bottom, the bed's top behind it
+  assert.equal(s.faceAt(80, 355), "bed");
+  assert.equal(s.depthAt(80, 355), 0);
+  assert.equal(s.faceAt(2, 315), "bed");
+  assert.ok(s.depthAt(2, 315) > 0);
+  // open water in the middle, the surface band at the top
+  assert.equal(s.faceAt(80, 100), "water");
+  assert.equal(s.faceAt(80, 2), "water");
+  assert.equal(s.face[2 * s.width + 80], FACE.surface);
+  // fractions are floored; outside the picture there is nothing
+  assert.equal(s.faceAt(80.7, 355.9), "bed");
+  assert.equal(s.faceAt(-1, 10), null);
+  assert.equal(s.faceAt(10, s.height), null);
+  assert.equal(s.depthAt(s.width, 0), null);
+});
+
+test("the_cut_is_lit_evenly_by_the_front_share", () => {
+  // Water lit 160, the rock and the sand dark in the light picture except the bed's top row
+  // beside the rock: the cut is sand under the front share of the last row with lit water,
+  // with no fall-off downward, under the rock as beside it.
+  const k = kindsOf(block);
+  const light = new Uint8Array(W * H * B);
+  for (let c = 0; c < W * H; c++) if (k[c] === 0) light.fill(160, c * B, (c + 1) * B);
+  for (let x = 0; x < W; x++) if (!block(x, H - BED - 1)) light.fill(150, ((H - BED) * W + x) * B, ((H - BED) * W + x + 1) * B);
+  const s = sceneOf(k);
+  s.update(light, clearFilms(k));
+  const want = pixelOf(160 * SCATTER, REFLECTANCE.sand);
+  assert.ok(sum(want) > 0);
+  const cut = pixelsOf(s, FACE.cut);
+  assert.equal(cut.length, s.width * BED * CP);
+  for (const [x, y] of cut) assert.deepEqual(px(s, x, y), want, `cut ${x}, ${y}`);
+});
+
+test("the_beds_top_takes_the_slices_sand_light_and_film", () => {
+  // Columns 2 to 16: the rock layer's top sand cell lit 250, its film taking the blue out in
+  // a second tank. Elsewhere the bed's top cells are dark (the front share only).
+  const k = kindsOf(block);
+  const light = new Uint8Array(W * H * B);
+  for (let c = 0; c < W * H; c++) if (k[c] === 0) light.fill(100, c * B, (c + 1) * B);
+  for (let x = 2; x <= 16; x++) light.fill(250, ((H - BED) * W + x) * B, ((H - BED) * W + x + 1) * B);
+  const films = clearFilms(k);
+  const brown = clearFilms(k);
+  for (let x = 2; x <= 16; x++) {
+    const at = slotOf(k, x, H - BED) * B;
+    for (let b = 0; b < B; b++) if (BAND_NM[b] < 500) brown[at + b] = 100;
+  }
+  const s = sceneOf(k, { ...PLAIN, haze: 0 });
+  const f = sceneOf(k, { ...PLAIN, haze: 0 });
+  s.update(light, films);
+  f.update(light, brown);
+  // picture column 41 lies over tank column 9 at the rock's depth
+  const x = 41;
+  const lit = pixelOf(250, REFLECTANCE.sand);
+  const front = pixelOf(100 * SCATTER, REFLECTANCE.sand);
+  let inStrip = 0;
+  let inFront = 0;
+  let inCut = 0;
+  for (let y = 0; y < s.height; y++) {
+    const p = y * s.width + x;
+    const a = px(s, x, y);
+    if (s.face[p] === FACE.cut) {
+      near(a, front, 1, `cut ${x}, ${y}`);
+      inCut++;
+    }
+    if (s.face[p] !== FACE.bed) continue;
+    const d = s.depth[p];
+    if (d > 0.5 && d < 0.7) {
+      near(a, lit, 2, `strip ${x}, ${y}`);
+      const b = px(f, x, y);
+      assert.ok((a[2] - b[2]) / a[2] > (a[0] - b[0]) / a[0] + 0.1, `the film: ${a} against ${b}`);
+      inStrip++;
+    } else if (d < 0.1) {
+      // lit from above by the same sand, smoothed more widely along the tank
+      assert.ok(sum(a) > sum(front) + 30 && sum(a) <= sum(lit) + 3, `front ${x}, ${y}: ${a}`);
+      inFront++;
+    }
+  }
+  assert.ok(inStrip > 2 && inFront > 0 && inCut > 2, `${inStrip} in the strip, ${inFront} in front, ${inCut} in the cut`);
 });
 
 test("a_brown_film_darkens_blue_more_than_red", () => {
-  const clear = sceneOf();
-  clear.update(lightOf(200), clearFilms());
-  const filmed = sceneOf();
-  const films = clearFilms();
-  const slot = slotOf(0, 50);
-  // low transmission in the bands up to 490 nm
-  for (let b = 0; b < B; b++) if (BAND_NM[b] < 500) films[slot * B + b] = 100;
-  filmed.update(lightOf(200), films);
-  const before = cellPixels(clear, 0, 50);
-  const after = cellPixels(filmed, 0, 50);
-  for (let i = 0; i < 4; i++) {
-    const redFall = (before[i][0] - after[i][0]) / before[i][0];
-    const blueFall = (before[i][2] - after[i][2]) / before[i][2];
-    assert.ok(blueFall > redFall, `blue falls ${blueFall}, red ${redFall}`);
-    assert.ok(blueFall > 0.1);
+  const k = kindsOf(block);
+  const clear = sceneOf(k);
+  clear.update(lightOf(200), clearFilms(k));
+  const films = clearFilms(k);
+  for (let y = 50; y < 80; y++) {
+    for (let x = 10; x < 30; x++) {
+      const at = slotOf(k, x, y) * B;
+      for (let b = 0; b < B; b++) if (BAND_NM[b] < 500) films[at + b] = 100;
+    }
   }
-  assert.deepEqual(cellPixels(filmed, 1, 50), cellPixels(clear, 1, 50));
+  const filmed = sceneOf(k);
+  filmed.update(lightOf(200), films);
+  const [x, y] = rockCentre(clear, 20, 64);
+  const before = px(clear, x, y);
+  const after = px(filmed, x, y);
+  const redFall = (before[0] - after[0]) / before[0];
+  const blueFall = (before[2] - after[2]) / before[2];
+  assert.ok(blueFall > redFall && blueFall > 0.1, `blue falls ${blueFall}, red ${redFall}`);
+  // the back wall does not change
+  assert.deepEqual(px(filmed, 80, 150), px(clear, 80, 150));
 });
 
-test("the_same_tank_gives_the_same_grain", () => {
-  const a = sceneOf();
-  const b = sceneOf();
-  a.update(lightOf(200), clearFilms());
-  b.update(lightOf(200), clearFilms());
+test("the_same_tank_gives_the_same_picture", () => {
+  const k = kindsOf(block);
+  const a = sceneOf(k, {});
+  const b = sceneOf(k, {});
+  a.update(lightOf(200), clearFilms(k));
+  b.update(lightOf(200), clearFilms(k));
   assert.deepEqual(a.pixels, b.pixels);
-  // there is grain: the art pixels of one lit rock cell are not all alike
-  const rock = cellPixels(a, 0, 50).map(sum);
-  assert.ok(new Set(rock).size > 1, `${rock}`);
-  // and another seed gives another grain
-  const other = sceneOf(hello({ cfg: { length_cells: W, depth_m: 0.3, seed: 8 } }));
-  other.update(lightOf(200), clearFilms());
+  // there is grain: the cut is not of one colour
+  assert.ok(new Set(pixelsOf(a, FACE.cut).map(([x, y]) => sum(px(a, x, y)))).size > 1);
+  // and another seed gives another picture
+  const other = sceneOf(k, {}, null, hello({ cfg: { length_cells: W, depth_m: 0.54, seed: 8 } }));
+  other.update(lightOf(200), clearFilms(k));
   assert.notDeepEqual(other.pixels, a.pixels);
 });
 
-test("rock_has_a_texture_from_the_seed_and_none_at_night", () => {
+test("the_light_gain_is_divided_out", () => {
+  const k = kindsOf(block);
+  const plain = sceneOf(k, {});
+  const gained = sceneOf(k, {});
+  plain.update(lightOf(60), clearFilms(k));
+  gained.update(lightOf(240), clearFilms(k), 4);
+  assert.deepEqual(gained.pixels, plain.pixels);
+  // its rows' light is on the scale without gain
+  assert.equal(gained.rowLight[0], 60);
+});
+
+test("updating_with_the_same_pictures_does_no_work", () => {
+  const k = kindsOf(block);
+  const s = sceneOf(k);
+  const light = lightOf(200);
+  const films = clearFilms(k);
+  s.update(light, films);
+  s.pixels[0] = 7;
+  s.update(light, films);
+  assert.equal(s.pixels[0], 7);
+  // another gain is drawn
+  s.update(light, films, 2);
+  assert.notEqual(s.pixels[0], 7);
+  // a new picture is drawn
+  s.pixels[0] = 7;
+  s.update(lightOf(200), films, 2);
+  assert.notEqual(s.pixels[0], 7);
+});
+
+test("updating_leaves_the_pictures_as_they_were", () => {
+  const k = kindsOf(block);
+  const s = sceneOf(k);
+  const light = lightOf(0);
+  light.fill(200, (85 * W) * B, (85 * W + 1) * B);
+  light.fill(120, (60 * W + 12) * B, (60 * W + 13) * B);
+  const films = clearFilms(k);
+  films.fill(90, 0, B);
+  const lightBefore = Uint8Array.from(light);
+  const filmsBefore = Uint8Array.from(films);
+  s.update(light, films);
+  assert.deepEqual(light, lightBefore);
+  assert.deepEqual(films, filmsBefore);
+});
+
+test("the_scene_redraws_after_new_kinds", () => {
+  const k = kindsOf(block);
+  const s = sceneOf(k);
+  const light = lightOf(150);
+  s.update(light, clearFilms(k));
+  // a block of water beside the rock, columns 32 to 37, rows 60 to 69
+  const [x, y] = rockCentre(s, 34, 64);
+  assert.equal(s.faceAt(x, y), "water");
+  const water = px(s, x, y);
+  // it became rock (dead skeleton): its cells take slots in order
+  const more = kindsOf((i, j) => block(i, j) || (i >= 32 && i < 38 && j >= 60 && j < 70));
+  s.setKinds(more);
+  assert.equal(s.slotOfCell[60 * W + 32], slotOf(more, 32, 60));
+  // the same light array as before: drawn again all the same, now as rock
+  s.update(light, clearFilms(more));
+  assert.equal(s.faceAt(x, y), "rockface");
+  assert.notDeepEqual(px(s, x, y), water);
+  // even with the very same two pictures, new kinds redraw
+  const films = clearFilms(more);
+  s.update(light, films);
+  s.pixels.fill(0);
+  s.setKinds(more);
+  s.update(light, films);
+  assert.ok(sum(px(s, x, y)) > 0);
+});
+
+test("the_old_constructor_form_still_takes_options", () => {
+  const s = new Scene(hello(), { grain: 0, haze: 0 });
+  assert.equal(s.grainAmount, 0);
+  assert.equal(s.haze, 0);
+  // every cell water until setKinds: the bed is the bare floor, 0 high
+  assert.equal(s.bedTopAt(10), s.height);
+  assert.equal(s.faceAt(80, 100), "water");
+});
+
+test("the_old_rock_texture_comes_from_the_seed", () => {
+  // still used for the front layer's rock (coralscene.js)
   assert.equal(ROCK_TEXTURE, 0.25);
   assert.equal(ROCK_PIT, 0.35);
-  // the same seed, the same texture; another seed, another
   const N = 600;
   let same = true;
   let differs = 0;
@@ -288,103 +731,10 @@ test("rock_has_a_texture_from_the_seed_and_none_at_night", () => {
   assert.ok(differs > (N * N) / 2, `${differs}`);
   // within 1 ± ROCK_TEXTURE outside the pits, lower by ROCK_PIT in them
   assert.ok(most <= 1 + ROCK_TEXTURE && least >= (1 - ROCK_TEXTURE) * (1 - ROCK_PIT), `${least} to ${most}`);
-  // about a quarter of the rock is pits (seed 7: 0.275), and the mean factor is what the
-  // pits take away (seed 7: 0.910 against 1 - 0.35 × 0.275 = 0.904)
   const share = pits / (N * N);
   assert.ok(share > 0.15 && share < 0.35, `pits ${share}`);
   const mean = sum / (N * N);
   assert.ok(Math.abs(mean / (1 - ROCK_PIT * share) - 1) < 0.05, `mean ${mean}, pits ${share}`);
-  // it is coherent: neighbouring art pixels differ little outside a pit's edge
-  let steps = 0;
-  for (let x = 0; x < N - 1; x++) if (Math.abs(rockFactor(7, x, 50) - rockFactor(7, x + 1, 50)) > 0.1) steps++;
-  assert.ok(steps < N / 10, `${steps} jumps in a row of ${N}`);
-  // in a scene: lit rock shows it, sand does not, and night stays black
-  const lit = sceneOf(hello(), { grain: 0 });
-  const flat = sceneOf(hello(), { grain: 0, rockTexture: 0 });
-  lit.update(lightOf(150), clearFilms());
-  flat.update(lightOf(150), clearFilms());
-  let rockChanged = false;
-  for (let y = 50; y < 55; y++) {
-    for (let x = 0; x < 3; x++) {
-      if (JSON.stringify(cellPixels(lit, x, y)) !== JSON.stringify(cellPixels(flat, x, y))) rockChanged = true;
-    }
-  }
-  assert.ok(rockChanged);
-  assert.deepEqual(cellPixels(lit, 1, 87), cellPixels(flat, 1, 87));
-  assert.deepEqual(cellPixels(lit, 3, 25), cellPixels(flat, 3, 25));
-  const night = sceneOf();
-  night.update(lightOf(0), clearFilms());
-  for (let i = 0; i < night.pixels.length; i += 4) {
-    assert.equal(night.pixels[i] + night.pixels[i + 1] + night.pixels[i + 2], 0);
-  }
-});
-
-test("updating_with_the_same_pictures_does_no_work", () => {
-  const s = sceneOf();
-  const light = lightOf(200);
-  const films = clearFilms();
-  s.update(light, films);
-  s.pixels[0] = 7;
-  s.update(light, films);
-  assert.equal(s.pixels[0], 7);
-  // a new picture is drawn
-  s.update(lightOf(200), films);
-  assert.notEqual(s.pixels[0], 7);
-});
-
-test("updating_leaves_the_pictures_as_they_were", () => {
-  const s = sceneOf();
-  const light = lightOf(0);
-  setCell(light, 0, 85, 200);
-  setCell(light, 2, 50, 120);
-  const films = clearFilms();
-  films.fill(90, 0, B);
-  const lightBefore = Uint8Array.from(light);
-  const filmsBefore = Uint8Array.from(films);
-  s.update(light, films);
-  assert.deepEqual(light, lightBefore);
-  assert.deepEqual(films, filmsBefore);
-});
-
-test("the_scene_redraws_after_new_kinds", () => {
-  const s = sceneOf(hello(), { grain: 0, rockTexture: 0 });
-  const light = lightOf(150);
-  const films = clearFilms();
-  s.update(light, films);
-  // cell (3, 50) is water, the back pane
-  const water = cellPixels(s, 3, 50);
-  // it became rock (dead skeleton): one slot more, numbered after (2, 50)
-  const k = kinds();
-  k[50 * W + 3] = 1;
-  s.setKinds(Uint8Array.from(k));
-  assert.equal(s.slotOfCell[50 * W + 3], slotOf(2, 50) + 1);
-  assert.equal(s.slotOfCell[51 * W], slotOf(0, 51) + 1);
-  const more = new Uint8Array((SLOTS + 1) * B).fill(255);
-  // the same light array as before: drawn again all the same, now as rock
-  s.update(light, more);
-  const rock = cellPixels(s, 3, 50);
-  assert.notDeepEqual(rock, water);
-  assert.deepEqual(rock, cellPixels(s, 2, 50));
-  // even with the very same two pictures, new kinds redraw
-  s.pixels.fill(0);
-  s.setKinds(Uint8Array.from(k));
-  s.update(light, more);
-  assert.deepEqual(cellPixels(s, 3, 50), rock);
-});
-
-test("new_kinds_give_new_rock_its_texture", () => {
-  const s = sceneOf(hello(), { grain: 0 });
-  const flat = sceneOf(hello(), { grain: 0, rockTexture: 0 });
-  const k = kinds();
-  for (let y = 20; y < 25; y++) for (let x = 0; x < W; x++) k[y * W + x] = 1;
-  s.setKinds(Uint8Array.from(k));
-  flat.setKinds(Uint8Array.from(k));
-  const films = new Uint8Array(k.filter((v) => v !== 0).length * B).fill(255);
-  s.update(lightOf(150), films);
-  flat.update(lightOf(150), films);
-  let changed = false;
-  for (let x = 0; x < W; x++) if (JSON.stringify(cellPixels(s, x, 22)) !== JSON.stringify(cellPixels(flat, x, 22))) changed = true;
-  assert.ok(changed, "the new rock has no texture");
 });
 
 // two channels: one of only two bands (450 and 470 nm), one flat over all 16
@@ -464,4 +814,51 @@ test("only_a_well_formed_answer_gives_the_lamps_channels", () => {
     assert.equal(lampChannelsOf(a, 2), null, `case ${i}`);
   }
   for (const a of [null, undefined, 3, "x", []]) assert.equal(lampChannelsOf(a, 2), null);
+});
+
+// The night lift, wired (night.js holds the rule and its own tests).
+test("by_day_the_night_lift_changes_no_pixel", () => {
+  const k = kindsOf(block);
+  const a = sceneOf(k), b = sceneOf(k);
+  a.update(lightOf(120), clearFilms(k), 1);
+  b.update(lightOf(120), clearFilms(k), 1, 0);
+  assert.deepEqual(b.pixels, a.pixels);
+});
+
+test("with_no_light_and_the_lift_the_tank_is_dim_and_its_shapes_show", () => {
+  const k = kindsOf(block);
+  const s = sceneOf(k);
+  s.update(lightOf(0), clearFilms(k), 1, 1);
+  const of = (face) => pixelsOf(s, face).map(([x, y]) => px(s, x, y));
+  const sand = of(FACE.bed), rock = of(FACE.rock), water = of(FACE.back);
+  assert.ok(sand.length > 0 && rock.length > 0 && water.length > 0);
+  for (const list of [sand, rock, water]) for (const p of list) {
+    assert.ok(Math.max(p[0], p[1], p[2]) <= 80, `nothing is bright: ${p}`);
+  }
+  const mean = (list) => list.reduce((n, p) => n + sum(p), 0) / list.length / 3;
+  assert.ok(mean(sand) >= 10 && mean(sand) <= 40, `sand at about a tenth: ${mean(sand)}`);
+  assert.ok(mean(rock) >= 8, `the rock shows: ${mean(rock)}`);
+  assert.ok(mean(sand) > mean(water) + 3, `the bed stands out from the water: ${mean(sand)} against ${mean(water)}`);
+});
+
+test("the_lift_is_redrawn_when_only_its_weight_changes", () => {
+  const k = kindsOf(block);
+  const s = sceneOf(k);
+  const light = lightOf(0), films = clearFilms(k);
+  s.update(light, films, 1, 0);
+  const dark = Uint8ClampedArray.from(s.pixels);
+  s.update(light, films, 1, 1);
+  assert.notDeepEqual(s.pixels, dark);
+  s.update(light, films, 1, 0);
+  assert.deepEqual(s.pixels, dark);
+});
+
+test("a_moonlit_night_is_lighter_than_a_dark_one_and_has_no_bands_from_its_gain", () => {
+  const k = kindsOf(block);
+  const dark = sceneOf(k), moon = sceneOf(k);
+  dark.update(lightOf(0), clearFilms(k), 1, 1);
+  // moonlight of 2 bytes a band on the old scale, sent with a gain of 50
+  moon.update(lightOf(100), clearFilms(k), 50, 1);
+  const mean = (s) => pixelsOf(s, FACE.bed).reduce((n, [x, y]) => n + sum(px(s, x, y)), 0);
+  assert.ok(mean(moon) > mean(dark), `${mean(moon)} against ${mean(dark)}`);
 });

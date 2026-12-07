@@ -1,11 +1,13 @@
-//! The lens, the strain inspector, the equipment and the history of readings.
+//! The layers, the strain inspector, the equipment and the history of readings.
 
 use std::path::Path;
 
 use reef_core::World;
 use reef_core::carbonate::solve;
 use reef_core::config::{Layer, STEPS_PER_DAY};
+use reef_core::coral::Corals;
 use reef_core::coral::brain::{INPUT_NAMES, OUTPUT_NAMES};
+use reef_core::coral::frag::{self, Frag};
 use reef_core::coral::needs::Needs;
 use reef_core::coral::place::{self, Level, NoonLight, Places};
 use reef_core::fields::Field;
@@ -13,6 +15,8 @@ use reef_core::grid::CellKind;
 use reef_core::light::{LightField, N_BANDS, band_centre_nm};
 use reef_core::strain::{Ability, Strain};
 use serde_json::{Value, json};
+
+use super::corals::tip_dir;
 
 /// What a viewer can ask about.
 #[derive(Clone, Debug)]
@@ -34,12 +38,9 @@ pub enum Question {
         x: usize,
         y: usize,
     },
-    /// A rectangle of cells for the lens: `w` and `h` from 1 to `MAX_REGION`.
-    Region {
-        x: usize,
-        y: usize,
-        w: usize,
-        h: usize,
+    /// One of the tank's layers (`LAYERS`), for the overlay.
+    Layer {
+        name: String,
     },
     /// The equipment's settings.
     Equipment,
@@ -89,11 +90,6 @@ impl Known {
 /// the fit judges the light as it falls there.
 const STRESS_LIGHT_CONDITIONS: &str = "a fully extended patch in even light at 0.18 m/s";
 
-/// The widest and tallest region one question may ask for, in cells.
-pub const MAX_REGION: usize = 48;
-/// Strains listed per cell of a region, densest first.
-const REGION_STRAINS: usize = 3;
-
 /// Why a question could not be answered; the HTTP layer maps these to 404 and 400.
 #[derive(Clone, Debug, PartialEq)]
 pub enum InspectError {
@@ -119,7 +115,7 @@ pub fn answer(world: &World, q: &Question, fast_forward: bool) -> Result<Value, 
         Question::Strain { id } => strain(world, id),
         Question::Colony { id } => colony(world, id),
         Question::Patch { layer, x, y } => patch(world, layer, x, y),
-        Question::Region { x, y, w, h } => region(world, x, y, w, h),
+        Question::Layer { ref name } => layer(world, name),
         Question::Equipment => equipment(world, fast_forward),
         Question::SpeciesList => Ok(species_list(world)),
         Question::Species { .. } | Question::Fit { .. } => answer_known(world, &Known::of(world), q),
@@ -233,8 +229,15 @@ fn level_name(level: Level) -> &'static str {
     }
 }
 
-/// How a frag of species `name` would fit fine cell (x, y) of `layer`: whether it can stand
-/// there and why not, and the place's noon light and current against the species' needs.
+/// How far from the asked place the fit looks for a place a shop frag can stand, in fine
+/// cells (10 × 3 mm = 3 cm; spec of stage 2's completion, 6.1).
+pub const SNAP_CELLS: usize = 10;
+
+/// How a frag of species `name` would fit near fine cell (x, y) of `layer`: the nearest place
+/// within `SNAP_CELLS` where a shop frag can stand (`snapped`, null without one), the frag's
+/// cells, stalks and tips there, whether it can stand and why not, and the place's noon light
+/// and current against the species' needs, all for the snapped place (for the asked one
+/// without a snap).
 fn fit(world: &World, known: &Known, name: &str, layer: Layer, x: usize, y: usize) -> Result<Value, InspectError> {
     let i = species_index(world, name)?;
     let occ = &world.corals.occ[layer as usize];
@@ -242,8 +245,33 @@ fn fit(world: &World, known: &Known, name: &str, layer: Layer, x: usize, y: usiz
         return Err(InspectError::NotFound(format!("no cell at ({x}, {y})")));
     }
     let (needs, _) = kept(known, i)?;
-    let f = place::fit(world, &known.noon, needs, i, layer, x, y);
+    let snapped =
+        frag::nearest_place(&world.corals, [&world.grid, &world.front], i, layer, x, y, SNAP_CELLS, &world.params);
+    let (px, py) = snapped.unwrap_or((x, y));
+    let f = place::fit(world, &known.noon, needs, i, layer, px, py);
+    let behind = (layer == Layer::Front).then_some(&world.grid);
+    let shape = snapped.and_then(|(sx, sy)| {
+        Corals::shape_of(&world.fine(layer), behind, &world.corals.species[i], sx, sy, Frag::Shop).ok()
+    });
+    let (cells, stalks, tips) = match &shape {
+        Some(s) => (
+            s.cells.iter().map(|(cx, cy)| json!([cx, cy])).collect::<Vec<_>>(),
+            s.stalks
+                .iter()
+                .map(|st| json!({ "steps": st.steps.iter().map(|p| json!([p.x, p.y])).collect::<Vec<_>>(), "angle": st.angle }))
+                .collect::<Vec<_>>(),
+            s.tips
+                .iter()
+                .map(|t| json!({ "x": t.x.round().max(0.0) as u16, "y": t.y.round().max(0.0) as u16, "dir": tip_dir(t.angle) }))
+                .collect::<Vec<_>>(),
+        ),
+        None => (Vec::new(), Vec::new(), Vec::new()),
+    };
     Ok(json!({
+        "snapped": snapped.map(|(sx, sy)| json!({ "layer": layer_name(layer), "x": sx, "y": sy })),
+        "cells": cells,
+        "stalks": stalks,
+        "tips": tips,
         "can_place": f.can_place.is_ok(),
         "reason": f.can_place.err(),
         "par_noon": f.par_noon,
@@ -256,37 +284,6 @@ fn fit(world: &World, known: &Known, name: &str, layer: Layer, x: usize, y: usiz
     }))
 }
 
-/// The densest living strains of each cell of a rectangle, clipped to the tank: `null` for
-/// water, else up to three `[id, mol_c]`, densest first (ties by id), as `cell` orders them;
-/// for rock, those of its surface (`grid.slot` is the surface), never of its inside.
-/// The size is judged before the place: 0 or above `MAX_REGION` is a bad request; a corner
-/// outside the tank is not found.
-fn region(world: &World, x: usize, y: usize, w: usize, h: usize) -> Result<Value, InspectError> {
-    if !(1..=MAX_REGION).contains(&w) || !(1..=MAX_REGION).contains(&h) {
-        return Err(InspectError::BadRequest(format!("w and h must be between 1 and {MAX_REGION}")));
-    }
-    let g = &world.grid;
-    if x >= g.w || y >= g.h {
-        return Err(InspectError::NotFound(format!("no cell at ({x}, {y})")));
-    }
-    let (w, h) = (w.min(g.w - x), h.min(g.h - y));
-    let mut cells = Vec::with_capacity(w * h);
-    for cy in y..y + h {
-        for cx in x..x + w {
-            let Some(slot) = g.slot(cx, cy) else {
-                cells.push(Value::Null);
-                continue;
-            };
-            let mut here: Vec<(u32, f64)> =
-                world.reg.strains.iter().map(|s| (s.id, s.pore_c[slot])).filter(|(_, c)| *c > 0.0).collect();
-            here.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-            here.truncate(REGION_STRAINS);
-            cells.push(json!(here.iter().map(|(id, c)| json!([id, c])).collect::<Vec<_>>()));
-        }
-    }
-    Ok(json!({ "x": x, "y": y, "w": w, "h": h, "cells": cells }))
-}
-
 /// The equipment as the world holds it, with the tank's UTC offset and whether a fast forward
 /// runs it now (its own maintenance rules, not the key holder's settings).
 fn equipment(world: &World, fast_forward: bool) -> Result<Value, InspectError> {
@@ -294,7 +291,98 @@ fn equipment(world: &World, fast_forward: bool) -> Result<Value, InspectError> {
         .map_err(|e| InspectError::Internal(format!("the equipment does not serialise: {e}")))?;
     v["utc_offset_minutes"] = json!(world.clock.utc_offset_min);
     v["fast_forward"] = json!(fast_forward);
+    // the day's programme a lamp held by hand is given back to
+    v["schedule_default"] = json!(reef_core::light::default_schedule());
     Ok(v)
+}
+
+/// The layers the overlay can show: the light, the current, the microbes of one kind, and the
+/// corals' reserve and stress.
+pub const LAYERS: [&str; 8] =
+    ["light", "current", "phototrophs", "nitrifiers", "denitrifiers", "heterotrophs", "reserve", "stress"];
+
+/// A layer's byte for "nothing to show here".
+pub const LAYER_NONE: u8 = 255;
+/// How far below its largest value a layer on a logarithmic scale reaches.
+const LAYER_LOG_SPAN: f64 = 1.0e4;
+
+/// A value on a layer's scale as a byte, 0 at `lo` to 254 at `hi`.
+fn layer_byte(v: f64, lo: f64, hi: f64, log: bool) -> u8 {
+    let t = if log { (v.max(lo) / lo).ln() / (hi / lo).ln() } else { (v - lo) / (hi - lo) };
+    (254.0 * t.clamp(0.0, 1.0)).round() as u8
+}
+
+/// A layer of the tank by name. For the light, the current and the microbes: one byte per
+/// environment cell, row-major, `LAYER_NONE` where the layer has nothing (the current in rock
+/// and sand, the microbes in open water), else 0 at `lo` to 254 at `hi`, along the logarithm
+/// where `log` is true. For the corals' reserve and stress: `[id, byte]` per living colony.
+fn layer(world: &World, name: &str) -> Result<Value, InspectError> {
+    let g = &world.grid;
+    let cells = |values: Vec<Option<f64>>, unit: &str, log: bool| {
+        let most = values.iter().flatten().fold(0.0f64, |m, v| m.max(*v));
+        let hi = if most > 0.0 { most } else { 1.0 };
+        let lo = if log { hi / LAYER_LOG_SPAN } else { 0.0 };
+        let bytes: Vec<u8> = values.iter().map(|v| v.map_or(LAYER_NONE, |v| layer_byte(v, lo, hi, log))).collect();
+        json!({ "name": name, "w": g.w, "h": g.h, "unit": unit, "lo": lo, "hi": hi, "log": log, "cells": bytes })
+    };
+    let microbes = |abilities: &[Ability]| {
+        let of: Vec<&reef_core::strain::Strain> =
+            world.reg.strains.iter().filter(|s| abilities.iter().any(|a| s.has(*a))).collect();
+        let at = |slot: usize| of.iter().map(|s| s.pore_c[slot]).sum::<f64>();
+        let values = (0..g.w * g.h)
+            .map(|i| g.slot(i % g.w, i / g.w).map(|slot| at(slot) + g.inside_of(slot).map_or(0.0, at)))
+            .collect();
+        cells(values, "mol C", true)
+    };
+    let colonies = |value: &dyn Fn(usize) -> f64| {
+        let rows: Vec<Value> = world
+            .corals
+            .colonies
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.alive)
+            .map(|(i, c)| json!([c.id, layer_byte(value(i), 0.0, 1.0, false)]))
+            .collect();
+        json!({ "name": name, "unit": "share", "lo": 0.0, "hi": 1.0, "log": false, "colonies": rows })
+    };
+    Ok(match name {
+        "light" => {
+            let water = world.light_cells();
+            let surface = world.surface_light();
+            let values = (0..g.w * g.h)
+                .map(|i| {
+                    let light = match g.slot(i % g.w, i / g.w) {
+                        Some(slot) if slot < surface.len() => &surface[slot],
+                        _ => &water.cell[i],
+                    };
+                    Some(LightField::par(light))
+                })
+                .collect();
+            cells(values, "µmol/m²/s", false)
+        }
+        "current" => {
+            let speeds = world.speeds();
+            let values = (0..g.w * g.h)
+                .map(|i| (g.kind(i % g.w, i / g.w) == CellKind::Water).then(|| speeds[0].speed[i] as f64))
+                .collect();
+            cells(values, "m/s", false)
+        }
+        "phototrophs" => microbes(&[Ability::Photo]),
+        "nitrifiers" => microbes(&[Ability::AmmOx, Ability::NitOx]),
+        "denitrifiers" => microbes(&[Ability::Denit]),
+        "heterotrophs" => microbes(&[Ability::AerobicHet]),
+        "reserve" => colonies(&|i| {
+            let c = &world.corals.colonies[i];
+            let full = world.corals.species[c.species as usize].body.reserve_max * c.tissue_c();
+            if full > 0.0 { c.reserve_c / full } else { 0.0 }
+        }),
+        "stress" => colonies(&|i| {
+            let live: Vec<f64> =
+                world.corals.colonies[i].cells.iter().filter(|c| c.host_c > 0.0).map(|c| c.stress as f64).collect();
+            if live.is_empty() { 0.0 } else { live.iter().sum::<f64>() / live.len() as f64 }
+        }),
+        _ => return Err(InspectError::NotFound(format!("no layer {name}"))),
+    })
 }
 
 fn cell(world: &World, x: usize, y: usize) -> Result<Value, InspectError> {
@@ -653,22 +741,35 @@ mod tests {
     }
 
     #[test]
-    fn the_lens_shows_the_surface() {
-        let mut w = world(7);
-        let (surface, inside) = w.grid.inside_pairs()[0];
-        let (surface, inside) = (surface as usize, inside as usize);
-        let (x, y) = w.grid.slot_xy(surface);
-        for s in &mut w.reg.strains {
-            s.pore_c[surface] = 0.0;
-            s.pore_c[inside] = 0.0;
+    fn a_layer_is_a_byte_per_cell_on_its_own_scale() {
+        assert_eq!(layer_byte(0.5, 0.0, 1.0, false), 127);
+        assert_eq!(layer_byte(7.0, 0.0, 1.0, false), 254);
+        assert_eq!(layer_byte(1.0e-2, 1.0e-4, 1.0, true), 127);
+        assert_eq!(layer_byte(0.0, 1.0e-4, 1.0, true), 0);
+        let w = world(7);
+        let g = &w.grid;
+        for name in LAYERS {
+            let v = answer(&w, &Question::Layer { name: name.into() }, false).unwrap();
+            assert_eq!(v["name"], name);
+            if ["reserve", "stress"].contains(&name) {
+                assert!(v["colonies"].is_array(), "{name}");
+                continue;
+            }
+            let cells = v["cells"].as_array().unwrap();
+            assert_eq!(cells.len(), g.w * g.h, "{name}");
+            assert!(v["hi"].as_f64().unwrap() > v["lo"].as_f64().unwrap(), "{name}");
+            // microbes live in rock and sand, the current runs in the water
+            for (i, b) in cells.iter().enumerate() {
+                let water = g.kind(i % g.w, i / g.w) == CellKind::Water;
+                let none = b.as_u64().unwrap() == LAYER_NONE as u64;
+                match name {
+                    "light" => assert!(!none),
+                    "current" => assert_eq!(none, !water, "{name} at {i}"),
+                    _ => assert_eq!(none, water, "{name} at {i}"),
+                }
+            }
         }
-        let id = w.reg.strains[2].id as u64;
-        w.reg.strains[2].pore_c[inside] = 1e-6;
-        let v = answer(&w, &region(x, y, 1, 1), false).unwrap();
-        assert_eq!(v["cells"], json!([[]]), "what lives inside the rock is not on the lens");
-        w.reg.strains[2].pore_c[surface] = 1e-9;
-        let v = answer(&w, &region(x, y, 1, 1), false).unwrap();
-        assert_eq!(v["cells"], json!([[[id, 1e-9]]]));
+        assert!(matches!(answer(&w, &Question::Layer { name: "no".into() }, false), Err(InspectError::NotFound(_))));
     }
 
     #[test]
@@ -900,8 +1001,7 @@ mod tests {
             let _ = answer(&a, &Question::Cell { x: rx, y: ry }, false);
             let _ = answer(&a, &Question::Cell { x: i * 3, y: i }, false);
             let _ = answer(&a, &Question::Strain { id: (i % 8) as u32 }, false);
-            let _ =
-                answer(&a, &Question::Region { x: rx.saturating_sub(i), y: ry.saturating_sub(i), w: 48, h: 48 }, false);
+            let _ = answer(&a, &Question::Layer { name: "phototrophs".into() }, false);
             let _ = answer(&a, &Question::Equipment, false);
         }
         assert_eq!(a.to_bytes(), b.to_bytes());
@@ -921,107 +1021,6 @@ mod tests {
         panic!("no such cell");
     }
 
-    fn region(x: usize, y: usize, w: usize, h: usize) -> Question {
-        Question::Region { x, y, w, h }
-    }
-
-    #[test]
-    fn a_region_lists_the_densest_strains_per_cell() {
-        let w = world(7);
-        let (ex, ey) = edge_cell(&w, 4);
-        let (x0, y0) = (ex - 3, ey - 3);
-        let v = answer(&w, &region(x0, y0, 7, 7), false).unwrap();
-        assert_eq!(
-            (v["x"].as_u64(), v["y"].as_u64(), v["w"].as_u64(), v["h"].as_u64()),
-            (Some(x0 as u64), Some(y0 as u64), Some(7), Some(7))
-        );
-        let cells = v["cells"].as_array().unwrap();
-        assert_eq!(cells.len(), 49);
-        let (mut water, mut porous) = (0, 0);
-        for (i, c) in cells.iter().enumerate() {
-            let (x, y) = (x0 + i % 7, y0 + i / 7);
-            let Some(slot) = w.grid.slot(x, y) else {
-                assert!(c.is_null(), "water at ({x}, {y}): {c}");
-                water += 1;
-                continue;
-            };
-            porous += 1;
-            // the same strains, in the same order, as the cell answer, cut at three
-            let whole = answer(&w, &Question::Cell { x, y }, false).unwrap();
-            let whole: Vec<(u64, f64)> = whole["strains"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|s| (s["id"].as_u64().unwrap(), s["mol_c"].as_f64().unwrap()))
-                .collect();
-            let list: Vec<(u64, f64)> =
-                c.as_array().unwrap().iter().map(|p| (p[0].as_u64().unwrap(), p[1].as_f64().unwrap())).collect();
-            assert_eq!(list.len(), whole.len().min(3), "({x}, {y})");
-            assert_eq!(list, whole[..list.len()], "({x}, {y})");
-            assert!(list.windows(2).all(|p| p[0].1 >= p[1].1));
-            let living = w.reg.strains.iter().filter(|s| s.pore_c[slot] > 0.0).count();
-            assert_eq!(list.len(), living.min(3));
-        }
-        assert!(water > 0 && porous > 0, "the region spans the edge");
-        let (i, j) = (ex - x0, ey - y0);
-        assert_eq!(cells[j * 7 + i].as_array().unwrap().len(), 3, "the edge cell is cut at three");
-    }
-
-    #[test]
-    fn a_region_with_nothing_living_has_empty_lists() {
-        let mut w = world(7);
-        let (ex, ey) = edge_cell(&w, 1);
-        for s in &mut w.reg.strains {
-            s.pore_c.iter_mut().for_each(|c| *c = 0.0);
-        }
-        let v = answer(&w, &region(ex, ey, 1, 1), false).unwrap();
-        assert_eq!(v["cells"], json!([[]]));
-    }
-
-    #[test]
-    fn a_region_is_clipped_to_the_tank() {
-        let w = world(7);
-        let (gw, gh) = (w.grid.w, w.grid.h);
-        let v = answer(&w, &region(gw - 10, gh - 5, 48, 48), false).unwrap();
-        assert_eq!(v["x"], gw - 10);
-        assert_eq!(v["y"], gh - 5);
-        assert_eq!(v["w"], 10);
-        assert_eq!(v["h"], 5);
-        assert_eq!(v["cells"].as_array().unwrap().len(), 50);
-        // the bottom rows are sand: every cell listed
-        assert!(v["cells"].as_array().unwrap().iter().all(|c| c.is_array()));
-        // far past the end, no overflow
-        let v = answer(&w, &region(gw - 1, 0, 48, 1), false).unwrap();
-        assert_eq!(v["w"], 1);
-        assert_eq!(v["cells"].as_array().unwrap().len(), 1);
-    }
-
-    #[test]
-    fn a_region_outside_the_tank_is_not_found() {
-        let w = world(7);
-        for (x, y) in [(w.grid.w, 0), (0, w.grid.h), (usize::MAX, usize::MAX)] {
-            assert!(matches!(answer(&w, &region(x, y, 4, 4), false), Err(InspectError::NotFound(_))), "({x}, {y})");
-        }
-    }
-
-    #[test]
-    fn an_oversized_region_is_a_bad_request() {
-        let w = world(7);
-        for (rw, rh) in [(49, 4), (4, 49), (0, 4), (4, 0), (usize::MAX, 1)] {
-            assert!(
-                matches!(answer(&w, &region(0, 0, rw, rh), false), Err(InspectError::BadRequest(_))),
-                "{rw} x {rh}"
-            );
-            // the size is judged before the place
-            assert!(
-                matches!(answer(&w, &region(usize::MAX, 0, rw, rh), false), Err(InspectError::BadRequest(_))),
-                "{rw} x {rh}"
-            );
-        }
-        assert!(answer(&w, &region(0, 0, 48, 48), false).is_ok());
-        assert!(answer(&w, &region(0, 0, 1, 1), false).is_ok());
-    }
-
     #[test]
     fn equipment_reports_the_water_changer() {
         let mut w = world(7);
@@ -1035,6 +1034,7 @@ mod tests {
         let mut equip = serde_json::to_value(&w.equip).unwrap();
         equip["utc_offset_minutes"] = json!(-300);
         equip["fast_forward"] = json!(false);
+        equip["schedule_default"] = json!(reef_core::light::default_schedule());
         assert_eq!(v, equip);
         // during a fast forward the answer says so
         let v = answer(&w, &Question::Equipment, true).unwrap();
@@ -1201,21 +1201,165 @@ mod tests {
         let w = coral_tank();
         let known = Known::of(&w);
         let fit = |layer, x, y| answer_known(&w, &known, &Question::Fit { name: "pulsing_xenia".into(), layer, x, y });
-        // the top row: no rock to stand on, and the surface row besides
-        let v = fit(Layer::Rock, 10, 1).unwrap();
+        // a place with nothing to stand on near it
+        let (x, y) = nowhere_near(&w, 1, Layer::Rock);
+        let v = fit(Layer::Rock, x, y).unwrap();
         assert_eq!(v["can_place"], false);
-        let why = w.corals.can_place([&w.grid, &w.front], 1, Layer::Rock, 10, 1, &w.params).unwrap_err();
+        let why = w.corals.can_place_shop([&w.grid, &w.front], 1, Layer::Rock, x, y, &w.params).unwrap_err();
         assert_eq!(v["reason"], why);
         for key in ["par_noon", "par_min", "par_stress", "flow_m_s", "flow_min"] {
             assert!(v.get(key).is_some(), "{key}");
         }
         // where a frag can stand
-        let (x, y) = crate::test_world::frag_site(&w, 1, Layer::Rock, 0, 0);
+        let (x, y) = crate::test_world::shop_site(&w, 1, Layer::Rock);
         let v = fit(Layer::Rock, x, y).unwrap();
         assert_eq!((v["can_place"].as_bool(), v["reason"].is_null()), (Some(true), true));
         assert!(v["par_noon"].as_f64().unwrap() > 0.0);
         assert!(["too little", "ok", "too much"].contains(&v["light"].as_str().unwrap()));
         assert!(matches!(fit(Layer::Front, 100_000, 3), Err(InspectError::NotFound(_))));
+    }
+
+    /// A fine cell of `layer` with no place for a shop frag of `species` within `SNAP_CELLS`:
+    /// near the surface, where the water is open.
+    fn nowhere_near(w: &World, species: usize, layer: Layer) -> (usize, usize) {
+        let occ = &w.corals.occ[layer as usize];
+        (0..occ.w)
+            .map(|x| (x, 1))
+            .find(|&(x, y)| {
+                frag::nearest_place(&w.corals, [&w.grid, &w.front], species, layer, x, y, SNAP_CELLS, &w.params)
+                    .is_none()
+            })
+            .expect("open water below the surface")
+    }
+
+    #[test]
+    fn the_fit_answers_with_the_snapped_place_and_the_frags_cells() {
+        let w = coral_tank();
+        let known = Known::of(&w);
+        for (species, name) in [(1, "pulsing_xenia"), (0, "pocillopora_damicornis")] {
+            let (sx, sy) = crate::test_world::shop_site(&w, species, Layer::Rock);
+            // asked a little above a place where a frag can stand: in the water
+            let (ax, ay) = (sx, sy.saturating_sub(4));
+            let v = answer_known(&w, &known, &Question::Fit { name: name.into(), layer: Layer::Rock, x: ax, y: ay })
+                .unwrap();
+            let (px, py) = frag::nearest_place(
+                &w.corals,
+                [&w.grid, &w.front],
+                species,
+                Layer::Rock,
+                ax,
+                ay,
+                SNAP_CELLS,
+                &w.params,
+            )
+            .expect("a place within reach");
+            assert!(px.abs_diff(ax) <= SNAP_CELLS && py.abs_diff(ay) <= SNAP_CELLS);
+            assert_eq!(v["snapped"], json!({ "layer": "rock", "x": px, "y": py }), "{name}");
+            // the frag's cells there, as the tank would set them
+            let shape =
+                Corals::shape_of(&w.fine(Layer::Rock), None, &w.corals.species[species], px, py, Frag::Shop).unwrap();
+            let cells: Vec<(usize, usize)> = v["cells"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| (c[0].as_u64().unwrap() as usize, c[1].as_u64().unwrap() as usize))
+                .collect();
+            assert_eq!(cells, shape.cells);
+            assert_eq!(v["stalks"].as_array().unwrap().len(), shape.stalks.len());
+            assert_eq!(v["tips"].as_array().unwrap().len(), shape.tips.len());
+            if species == 1 {
+                assert!(!shape.stalks.is_empty() && shape.tips.is_empty());
+                let st = &shape.stalks[0];
+                let steps = &v["stalks"][0]["steps"];
+                assert_eq!(steps.as_array().unwrap().len(), st.steps.len());
+                assert_eq!(
+                    (steps[0][0].as_u64(), steps[0][1].as_u64()),
+                    (Some(st.steps[0].x as u64), Some(st.steps[0].y as u64))
+                );
+                assert!((v["stalks"][0]["angle"].as_f64().unwrap() - st.angle as f64).abs() < 1e-6);
+            } else {
+                assert!(!shape.tips.is_empty() && shape.stalks.is_empty());
+                let t = &shape.tips[0];
+                assert_eq!(
+                    v["tips"][0],
+                    json!({ "x": t.x.round() as u16, "y": t.y.round() as u16, "dir": tip_dir(t.angle) })
+                );
+            }
+            // the verdict is the snapped place's
+            let f = place::fit(&w, &known.noon, &known.needs[species], species, Layer::Rock, px, py);
+            assert_eq!((v["can_place"].as_bool(), v["reason"].is_null()), (Some(true), true));
+            assert_eq!(v["par_noon"], json!(f.par_noon));
+            assert_eq!(v["flow_m_s"], json!(f.flow_m_s));
+        }
+        // asked where a frag can stand, the place is its own snap
+        let (sx, sy) = crate::test_world::shop_site(&w, 1, Layer::Rock);
+        let v =
+            answer_known(&w, &known, &Question::Fit { name: "pulsing_xenia".into(), layer: Layer::Rock, x: sx, y: sy })
+                .unwrap();
+        assert_eq!(v["snapped"], json!({ "layer": "rock", "x": sx, "y": sy }));
+    }
+
+    /// The middle of the rock's face as seen from the front: a rock layer cell with rock all
+    /// round it for two cells, the front layer open water there; its middle fine cell.
+    fn middle_of_the_rock_face(w: &World) -> (usize, usize) {
+        let fine = reef_core::config::FINE;
+        let rock = |x: usize, y: usize| w.grid.kind(x, y) == CellKind::Rock;
+        (2..w.grid.h - 2)
+            .flat_map(|y| (2..w.grid.w - 2).map(move |x| (x, y)))
+            .find(|&(x, y)| {
+                (y - 2..=y + 2).all(|cy| (x - 2..=x + 2).all(|cx| rock(cx, cy)))
+                    && (y - 2..=y + 2).all(|cy| (x - 2..=x + 2).all(|cx| w.front.kind(cx, cy) == CellKind::Water))
+            })
+            .map(|(x, y)| (x * fine + fine / 2, y * fine + fine / 2))
+            .expect("the small tank's rock has a face with open water in front of it")
+    }
+
+    #[test]
+    fn a_frag_asked_for_in_front_of_the_middle_of_the_rock_snaps_there_and_can_be_placed() {
+        let fine = reef_core::config::FINE;
+        for (species, name) in [(1, "pulsing_xenia"), (0, "pocillopora_damicornis")] {
+            let mut w = coral_tank();
+            let known = Known::of(&w);
+            let (x, y) = middle_of_the_rock_face(&w);
+            let v = answer_known(&w, &known, &Question::Fit { name: name.into(), layer: Layer::Front, x, y }).unwrap();
+            let snapped = &v["snapped"];
+            assert_eq!(snapped["layer"], "front", "{name}: {v}");
+            let (sx, sy) = (snapped["x"].as_u64().unwrap() as usize, snapped["y"].as_u64().unwrap() as usize);
+            assert!(sx.abs_diff(x) <= SNAP_CELLS && sy.abs_diff(y) <= SNAP_CELLS, "{name}");
+            assert_eq!(
+                w.grid.kind(sx / fine, sy / fine),
+                CellKind::Rock,
+                "{name}: the snapped place is in front of rock"
+            );
+            assert_eq!(v["can_place"], true, "{name}");
+            assert!(!v["cells"].as_array().unwrap().is_empty(), "{name}");
+            let before = w.corals.colonies.len();
+            w.apply(reef_core::Command::AddCoral {
+                species: name.into(),
+                form: w.corals.species[species].forms[0].name.clone(),
+                brain: reef_core::equipment::BrainChoice::Naive,
+                layer: Layer::Front,
+                x: sx,
+                y: sy,
+            })
+            .unwrap();
+            assert_eq!(w.corals.colonies.len(), before + 1, "{name}");
+            assert_eq!(w.corals.colonies[before].layer, Layer::Front, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_fit_of_a_place_with_nothing_near_has_no_snap() {
+        let w = coral_tank();
+        let known = Known::of(&w);
+        let (x, y) = nowhere_near(&w, 1, Layer::Front);
+        let v = answer_known(&w, &known, &Question::Fit { name: "pulsing_xenia".into(), layer: Layer::Front, x, y })
+            .unwrap();
+        assert_eq!(v["snapped"], Value::Null);
+        assert_eq!((v["cells"].clone(), v["stalks"].clone(), v["tips"].clone()), (json!([]), json!([]), json!([])));
+        assert_eq!(v["can_place"], false);
+        let why = w.corals.can_place_shop([&w.grid, &w.front], 1, Layer::Front, x, y, &w.params).unwrap_err();
+        assert_eq!(v["reason"], why);
     }
 
     #[test]

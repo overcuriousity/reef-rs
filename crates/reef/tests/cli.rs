@@ -89,7 +89,7 @@ fn info_lists_the_colonies() {
     let (fw, fh) = (w.grid.w * FINE, w.grid.h * FINE);
     let (x, y) = (0..fw * fh)
         .map(|i| (i % fw, i / fw))
-        .find(|(x, y)| w.corals.can_place([&w.grid, &w.front], 1, Layer::Front, *x, *y, &w.params).is_ok())
+        .find(|(x, y)| w.corals.can_place_shop([&w.grid, &w.front], 1, Layer::Front, *x, *y, &w.params).is_ok())
         .expect("room for a frag");
     w.apply(TankCommand::AddCoral {
         species: "pulsing_xenia".into(),
@@ -104,10 +104,13 @@ fn info_lists_the_colonies() {
     let o = reef(&dir, &["info", "c.reef"]);
     assert!(o.status.success(), "{}", stderr(&o));
     let text = stdout(&o);
-    assert!(text.contains("corals    1 colonies, 1 alive, 12 patches"), "{text}");
+    // (a 5 cm frag: as many patches as it has cells, a stalk being tissue throughout)
+    let cells = w.corals.colonies[0].cells.len();
+    assert!(cells > 12);
+    assert!(text.contains(&format!("corals    1 colonies, 1 alive, {cells} patches")), "{text}");
     let line = text.lines().find(|l| l.contains("pulsing_xenia")).unwrap_or_else(|| panic!("no colony line:\n{text}"));
     assert!(
-        line.contains("#1") && line.contains("front") && line.contains("alive") && line.contains("12 cells"),
+        line.contains("#1") && line.contains("front") && line.contains("alive") && line.contains(&format!("{cells} cells")),
         "{line}"
     );
     assert!(text.contains("rock layer:") && text.contains("front layer: 0 rock and"), "{text}");
@@ -315,6 +318,29 @@ fn bench_reports_step_times() {
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdout, Stdio};
 
+/// Makes the started program die with the thread that starts it, that is with its test, also
+/// when the test process itself is killed (a timeout, an interrupted run) and nothing is dropped.
+/// Servers left over that way were found still running hours later.
+fn dies_with_its_test(cmd: &mut Command) -> &mut Command {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        let parent = std::process::id() as libc::pid_t;
+        // SAFETY: only async-signal-safe calls between fork and exec.
+        unsafe {
+            cmd.pre_exec(move || {
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+                // the test may have ended before the line above
+                if libc::getppid() != parent {
+                    libc::_exit(1);
+                }
+                Ok(())
+            });
+        }
+    }
+    cmd
+}
+
 /// A running `reef serve`; killed when dropped, so that a failing test leaves nothing behind.
 struct Server {
     child: Child,
@@ -327,7 +353,7 @@ impl Server {
     }
 
     fn start_with_env(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Server {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_reef"))
+        let mut child = dies_with_its_test(&mut Command::new(env!("CARGO_BIN_EXE_reef")))
             .current_dir(dir)
             .envs(env.iter().copied())
             .arg("serve")

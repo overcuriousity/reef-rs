@@ -1,13 +1,30 @@
 //! Frames as messages on the wire, the protocol version, and the HTTP API.
 //!
-//! Protocol 5. Fields and routes may be added under the same protocol number; the number
+//! Protocol 6. Fields and routes may be added under the same protocol number; the number
 //! rises when a field changes meaning or goes away; clients ignore fields they do not know.
 //! (Messages too may be added, and are ignored the same way.)
+//!
+//! What changed from protocol 5 (the current has three dimensions, xenia stalks are paths,
+//! pieces of xenia drift, frags from the shop snap to a place):
+//! - Picture 5 is the current in three dimensions, per slab of the depth and cell, three bytes
+//!   each (it was the flow of the rock layer, two bytes per cell). It is sent with the first
+//!   frame a viewer gets, and again only if its bytes differ from what the viewers hold, which
+//!   does not happen while an aquarium runs; a new tank comes on a new connection.
+//! - Hello gains `slabs` and `slab_share`.
+//! - In the shapes picture a stalk is its path of steps and its angle (it was a column with a
+//!   height and a count of polyps).
+//! - A frame's light picture carries a gain, `light_gain` in the frame's text: its bytes are
+//!   the light times that gain (they were the light itself).
+//! - A colony row's `flow` has three parts, `[vx, vy, vz]`; rows gain `adrift`, and the pieces
+//!   adrift come as rows after the colonies.
+//! - The fit (`api/species/{name}/fit`) answers for the nearest place within 3 cm where a frag
+//!   can stand: `snapped`, `cells`, `stalks` and `tips` are new.
+//! - The command `CutStalk` is new.
 //!
 //! What changed from protocol 4 (a server can be without a tank, and a new tank runs in):
 //! - `mode` has a third form, `{"RunIn":{...}}`, during a new tank's run-in and after one that
 //!   failed. A client that takes every mode but `"Live"` for a fast forward would show it wrongly.
-//! - A server without a tank sends `{"protocol":5,"mode":"NoTank"}` as its hello and as
+//! - A server without a tank sends `{"protocol":5,"mode":"NoTank"}` (now 6) as its hello and as
 //!   `api/state`, and nothing more; its tank questions answer 404 `no aquarium`.
 //!
 //! The tank's life cycle (`serve::keeper`; all need the key, and all exist without a tank):
@@ -64,9 +81,13 @@
 //!   index of its colony in the frame's `colonies`), `layer: u8` (0 rock, 1 front), `flags: u8`
 //!   (bit 0 patch: the colony lives and the cell carries tissue; bit 1 soft coral; bit 3 dead:
 //!   the colony is dead; the other bits 0). Colonies in the order of `colonies`, each colony's
-//!   cells in the order the tank keeps them. Then `u16 n_stalks`, per soft coral stalk 9 bytes:
-//!   `colony: u16`, `x: u16` (its left fine column), `base_y: u16` (the fine row it stands
-//!   on), `height: u16` (rows; its top row is `base_y + 1 - height`), `polyps: u8`. Then
+//!   cells in the order the tank keeps them. Then `u16 n_stalks`, per soft coral stalk:
+//!   `colony: u16`, `n: u16` (its steps), `n` times `x: u16, y: u16` (the centre of each step,
+//!   fine cells, from the foot on the rock outward; a step's cells are those of the shapes'
+//!   cells around it, three wide across the way the stalk runs), then `angle: i8`, the way the
+//!   stalk's far end points (where its next step would go): radians × 127 / π, 0 straight up,
+//!   positive to the right, 127 straight down. Colonies in the order of `colonies`, each
+//!   colony's stalks in the order the tank keeps them (the index `CutStalk` takes). Then
 //!   `u16 n_tips`, per growing tip of a living stony colony 7 bytes: `colony: u16`, `x: u16`,
 //!   `y: u16` (fine cells, rounded), `dir: u8` (0 up, within 22.5° of straight up; 1 up-left;
 //!   2 up-right; a tip pointing below the horizontal is sent as its side).
@@ -74,16 +95,24 @@
 //!   bytes: `ext` (how far the polyps are out, 0..1 as 0..255), `pulse` (0..1 as 0..255),
 //!   `sym` (the symbionts' carbon per m² of tissue, 255 = the species' `sym_c_m2_max`,
 //!   capped), `host` (the host's carbon per m² of tissue, 127 = the species' `host_c_m2`,
-//!   capped at 255), then the light on the cell's face in the 16 bands, scaled as the light
-//!   picture (255 = that band at the surface under the full lamp). A state whose length is
-//!   not 20 times the patches of the shapes a client holds is to be ignored.
-//! - 5 flow: per cell of the rock layer, row-major from the surface down, the current `vx,
-//!   vy` as two signed bytes (i8), 127 = hello's `flow_full_m_s` (clamped to -127..127; x to
-//!   the right, y down); 0 where the cell is not open water. The front layer has none: its
-//!   water moves as the fastest open water of its row in the rock layer.
+//!   capped at 255), then the light on the cell's face in the 16 bands, 255 = that band at the
+//!   surface under the full lamp times 2 to the power of the state's gain. After the last
+//!   cell one byte: that gain's power, 0 to 6, chosen so that the brightest band still fits a
+//!   byte (a tank by moonlight keeps its light's shape). A state of no patches is empty. A
+//!   state whose length is not 20 times the patches of the shapes a client holds, and one,
+//!   is to be ignored.
+//! - 5 current: for each of hello's `slabs` slabs, from the front glass back, for each cell
+//!   `width × height`, row-major from the surface down, the current `vx, vy, vz` as three
+//!   signed bytes (i8), 127 = hello's `flow_full_m_s` (clamped to -127..127; x to the right, y
+//!   down, z toward the back glass). Byte `3 × ((s × height + y) × width + x) + k`. Slabs 0 to 2
+//!   are the front layer's, 3 to 5 the rock layer's, 6 and 7 the back layer's (their shares of
+//!   the depth in hello's `slab_share`). 0 in rock and sand (of the slice in the rock layer's
+//!   slabs, of the front grid in the front layer's). The field is the aquarium's, computed
+//!   once from rock and sand: a cell a coral fills is still in the simulation while it is
+//!   filled, but the picture does not say so; the shapes show which cells corals fill.
 //!
 //! Order: a frame's pictures come straight after its text, in the order kinds, films, light,
-//! shapes, coral state, flow (those it carries), and never before the text that announces
+//! shapes, coral state, current (those it carries), and never before the text that announces
 //! them; nothing else comes between. The step in a picture's
 //! header is the step of some earlier or equal frame (where the picture was made, not
 //! necessarily the frame it comes with); clients must not interpret it. A
@@ -93,9 +122,11 @@
 //! compared with the ones viewers hold on every frame that may carry pictures, and sent when
 //! they differ, with films numbered by them; also on the first frame and when the step went
 //! back (a rollback). A films picture whose length does not fit the kinds a client holds is
-//! to be ignored. The shapes, the coral state and the flow are compared the same way, on
-//! every frame that may carry pictures, and sent when they differ (a polyp drawing in shows
-//! within a step); the coral state comes with every new shapes, after them. A viewer holds
+//! to be ignored. The shapes and the coral state are compared the same way, on every frame
+//! that may carry pictures, and sent when they differ (a polyp drawing in shows within a
+//! step); the coral state comes with every new shapes, after them. The current does not change
+//! while an aquarium runs: it comes with a viewer's first frame, and again only if its bytes
+//! differ from what the viewers hold. A viewer holds
 //! every picture empty until one comes, and an empty picture (the coral state of a tank
 //! without living corals) need not be sent to a joining viewer.
 //!
@@ -120,7 +151,7 @@
 //!
 //! # Hello
 //!
-//! - `protocol`: 4. A client that does not know the number must not go on.
+//! - `protocol`: 6. A client that does not know the number must not go on.
 //! - `cfg`: `{"length_cells":216,"depth_m":0.65,"seed":7}`; tank length in cells of 6 mm,
 //!   distance front to back glass in metres, and the seed the tank was made with.
 //! - `width` (= `cfg.length_cells`) and `height` (always 90): cells.
@@ -133,7 +164,11 @@
 //!   those of its host's tissue, each `{"absorb_nm","absorb_width_nm","emit_nm",
 //!   "emit_width_nm","quantum_yield","peak_m2_per_mol_c"}` (nm; photons given back per photon
 //!   taken; m² per mol host C at the peak), as the species file gives them.
-//! - `flow_full_m_s`: what a flow byte of 127 stands for, m/s (1.0).
+//! - `flow_full_m_s`: what a current byte of 127 stands for, m/s (1.0).
+//! - `slabs`: the slabs the depth is cut into for the current (8).
+//! - `slab_share`: each slab's share of the depth from the front glass back, 8 numbers that
+//!   sum to 1: the front layer's 30 % in three slabs, the rock layer's 50 % in three, the back
+//!   layer's 20 % in two (`[0.1, 0.1, 0.1, 0.1667, 0.1667, 0.1667, 0.1, 0.1]`).
 //! - `band_centres_nm`: the centre of each of the 16 light bands, in nm.
 //! - `lamp_channels`: the names of the lamp's channels, in the order of a frame's `lamp`.
 //! - `max_viewers`: the most viewers at once.
@@ -182,10 +217,17 @@
 //!   moon's disc at the tank's time, 0 (new moon) to 1 (full moon).
 //! - `colonies`: the coral colonies, in the order the tank keeps them (the shapes picture's
 //!   colony indices point into it), each `{"id","species","form","layer","cells","alive",
-//!   "flow"}`: `species` the index into hello's `species`, `form` into that species' `forms`,
-//!   `layer` 0 rock or 1 front, `cells` how many fine cells it takes, `alive` false for a
-//!   dead colony (its skeleton stands), `flow` `[vx, vy]` in m/s, the mean current of the open
-//!   water at and beside the colony's cells (x to the right, y down).
+//!   "flow","adrift"}`: `species` the index into hello's `species`, `form` into that species'
+//!   `forms`, `layer` 0 rock or 1 front, `cells` how many fine cells it takes, `alive` false
+//!   for a dead colony (its skeleton stands), `flow` `[vx, vy, vz]` in m/s, the current at the
+//!   colony's place as the colony meets it (x to the right, y down, z toward the back glass),
+//!   `adrift` `null`. After the colonies come the pieces of xenia adrift, in the order the
+//!   tank keeps them, as rows of the same form: `cells` 0, `alive` true, `layer` 1 while the
+//!   piece is in the front layer's slabs and 0 elsewhere, `flow` the current of the cell it is
+//!   in, and `adrift` `{"x","y","depth"}`: environment cells of 6 mm along and down (not
+//!   rounded; x to the right, y from the surface down) and the depth from the front glass (0)
+//!   to the back glass (1). A piece has no cells in the shapes. When it attaches it becomes a
+//!   colony with the same id.
 //! - `strains`: the living strains, in the order the tank keeps them (oldest first; a new
 //!   strain is added at the end). An id names one strain and is not given again within one
 //!   timeline; after a rollback, ids of the abandoned timeline can be given to other strains.
@@ -212,12 +254,18 @@
 //! - `pictures`: the tags of the pictures that follow (see above). Films:
 //!   transmission of the film per band, 255 = clear, one entry per rock or sand cell: for rock,
 //!   the film on its surface (what lives in the inside is not in it). Light: the photon flux
-//!   per band, linear, 255 = that band's value at the surface under the full lamp (all
-//!   channels at level 1). Water: the light in the cell. Rock: the light the rock's surface
+//!   per band, linear, times the frame's `light_gain`: byte / `light_gain` = 255 for that
+//!   band's value at the surface under the full lamp (all channels at level 1). Water: the
+//!   light in the cell. Rock: the light the rock's surface
 //!   receives, from the water beside it and from the water in front of and behind it (a rock
 //!   cell with no water beside it in the slice is lit too). Sand: the light its film receives,
 //!   0 for sand with no water beside or above it (deep sand, sand against the glass). These
 //!   are the light the simulation's films grow by.
+//! - `light_gain`: the gain of the light picture a viewer holds after this frame (the one that
+//!   follows, or the last one sent): the number, 1 to 64, that makes the picture's largest
+//!   byte 255, so that a dim picture uses the whole byte range; 1 for a dark picture and where
+//!   some light reaches the full lamp's, and close to 1 by day under the full lamp. It changes
+//!   only with a light picture.
 //! - `storage_error`: `null`, or why the last save or log write failed; the tank runs on.
 //!
 //! Numbers that are not finite (NaN, infinity) arrive as `null`, here and in the HTTP API.
@@ -250,7 +298,7 @@
 //! - `GET /api/colony/{id}` (public): a coral colony, `{"id","species","latin","form","layer"
 //!   ("rock" or "front"),"alive","cells","patches" (cells with tissue),"born_step","age_days",
 //!   "parent" (id or null),"depth_m","tissue_c","reserve_c" (mol C),"skeleton_mol","sym_per_host"
-//!   (symbiont over host carbon),"flow":[vx,vy] (m/s),"mean_inputs":[12],"mean_outputs":[10],
+//!   (symbiont over host carbon),"flow":[vx,vy,vz] (m/s),"mean_inputs":[12],"mean_outputs":[10],
 //!   "input_names":[12],"output_names":[10]}`; the means are over the living patches of the
 //!   colony's network (what each senses and asks for) and empty for a dead colony. 404 when no
 //!   colony has the id.
@@ -293,29 +341,43 @@
 //!   During a fast forward they are not made anew (only once if none were made yet): the light
 //!   and current checks, `places` and the fit can lag the tank until it ends. 404 for a species
 //!   the tank does not have.
-//! - `GET /api/species/{name}/fit?layer=rock|front&x=X&y=Y` (public): a frag of the species
-//!   at fine cell (X, Y), `{"can_place","reason" (why it cannot stand there, or null),
+//! - `GET /api/species/{name}/fit?layer=rock|front&x=X&y=Y` (public): a frag from the shop of
+//!   the species near fine cell (X, Y) of the layer. `{"snapped" (the nearest fine cell of the
+//!   same layer within 10 fine cells, 3 cm, along and down, where the frag can stand:
+//!   `{"layer":"rock"|"front","x","y"}`, nearest by the straight distance, then the higher,
+//!   then the further left; null where there is none),"cells" (the fine cells the frag takes
+//!   at the snapped place, `[[x, y], ...]`, empty without a snap),"stalks" (a soft frag's
+//!   stalks there, `[{"steps":[[x, y], ...],"angle"}]`, as the shapes picture gives them but
+//!   with `angle` in radians),"tips" (a stony frag's tips there, `[{"x","y","dir"}]`, as the
+//!   shapes picture gives them),"can_place","reason" (why it cannot stand there, or null),
 //!   "par_noon" (the place's light as for `places`, null where the frag has no shape),
 //!   "par_min","par_stress","light" ("too little", "ok" or "too much"; ok from `par_min` to
 //!   `par_stress` inclusive),"flow_m_s","flow_min","flow" ("too little" or "ok"; ok at or above
-//!   `flow_min`)}`. 404 for an unknown species or outside the tank, 400 for a missing or
-//!   malformed number or layer.
-//! - `GET /api/lens?x=X&y=Y&w=W&h=H` (public): a rectangle of cells, W wide and H tall from
-//!   (X, Y), for the lens. W and H are 1 to 48; the rectangle is clipped to the tank.
-//!   `{"x","y","w","h","cells":[...]}` gives the rectangle as clipped and one entry per cell
-//!   of it, row-major: `null` for water, otherwise `[[strain_id, mol_c], ...]`, the three
-//!   densest living strains of that sand cell or rock surface, `mol_c` in mol C (as `strains`
-//!   in `/api/cell`; for rock the surface's, not the inside's), densest first, an empty list
-//!   where nothing lives.
-//!   404 when (X, Y) is outside the tank, 400 when W or H is 0 or above 48, or a number is
-//!   missing or not a whole number.
+//!   `flow_min`)}`. The verdict (`can_place` to `flow`) is the snapped place's, or (X, Y)'s
+//!   without a snap; `AddCoral` at the snapped place sets exactly `cells`. 404 for an unknown
+//!   species or outside the tank, 400 for a missing or malformed number or layer.
+//! - `GET /api/layer/{name}` (public): a layer of the tank for the overlay; `name` is `light`
+//!   (µmol photons/m²/s from 400 nm: the water's, and on rock and sand what their films
+//!   receive), `current` (the rock layer's water speed, m/s), `phototrophs`, `nitrifiers`
+//!   (ammonia and nitrite oxidisers), `denitrifiers`, `heterotrophs` (the carbon of the strains
+//!   with that ability in a sand cell, or on a rock cell's surface and in its inside, mol C),
+//!   `reserve` (a colony's reserve as a share of the most it can hold) or `stress` (the mean
+//!   over a colony's living patches, 0 to 1). The first six answer `{"name","w","h","unit",
+//!   "lo","hi","log","cells":[...]}`: one whole number per environment cell, row-major, 255
+//!   where the layer has nothing (the current in rock and sand, the microbes in open water),
+//!   else 0 for `lo` to 254 for `hi`, evenly, or along the logarithm where `log` is true (the
+//!   microbes: `hi` is the largest value in the tank, `lo` a ten-thousandth of it). The last
+//!   two answer `{"name","unit","lo","hi","log","colonies":[[id, n], ...]}`, n as above, for
+//!   every living colony. 404 for any other name.
 //! - `GET /api/equipment` (public): the settings the controls change, as the tank holds them
 //!   now: `{"lamp":{"channels":[{"name","spectrum":[16],"max_umol"}]},"lamp_caps":[per
 //!   channel],"schedule":{"points":[[second_of_day,[level per channel]],...]},
 //!   "heater":{"target_c","watts"},"skimmer":{"on"},"doser":{"alk_target","ca_target",
 //!   "max_eq_per_day"},"feeder":{"times_s":[...],"grams"},"changer":{"every_days",
-//!   "fraction"},"pumps":[{"x","y","strength"}],"utc_offset_minutes","fast_forward"}`, in
-//!   the units of the commands below. A lamp channel's `spectrum` is its share of light in
+//!   "fraction"},"pumps":[{"x","y","strength"}],"utc_offset_minutes","fast_forward",
+//!   "schedule_default":{"points":[...]}}`, in the units of the commands below.
+//!   `schedule_default` is the day's programme of a new tank: the page holds the lamp by
+//!   hand with a `SetSchedule` of one point, and gives this back to end it. A lamp channel's `spectrum` is its share of light in
 //!   each of the 16 bands (summing to 1) and `max_umol` its photon flux at the water surface
 //!   at level 1, µmol photons/m²/s; `watts` is the heater's power in W; `max_eq_per_day` the
 //!   most the doser adds in a day, of either; `feeder.times_s` are seconds of the tank's
@@ -375,13 +437,20 @@
 //!   feeder;
 //!   `{"AddCoral":{"species":"name","form":"name","brain":"Naive","layer":"Rock","x":x,"y":y}}`
 //!   a frag at fine cell (x, y) (cells of 3 mm, row 0 at the surface) of the layer `"Rock"` or
-//!   `"Front"`: a stony frag's middle, a soft frag's left foot. Refused (422) if the species
+//!   `"Front"` (a frag from the shop, the shape the fit gives): the centre of a stony frag's foot, the
+//!   centre of a soft frag's first stalk's foot. Refused (422) if the species
 //!   or its colour form is unknown, if the frag does not fit in open water or has nothing to
 //!   stand on (rock; in the front layer also the bed, or rock behind it), if it would reach
 //!   the surface row or come within 2 cells of another colony, or if the tank holds as many
 //!   patches as it may. `brain` `{"Stock":n}` gives the frag network n of its species' stock
 //!   (best first); refused if the stock holds no such network;
 //!   `{"RemoveCoral":{"id":n}}` takes a colony out, living or dead;
+//!   `{"CutStalk":{"id":n,"stalk":k}}` cuts stalk k (the index into the colony's stalks, in
+//!   the order the shapes picture sends them) off the soft colony n; its matter leaves the
+//!   tank as with `RemoveCoral`, and the last stalk takes the colony with it. Refused (422)
+//!   for an unknown colony (`there is no colony N`), a colony without stalks, a stony one
+//!   included (`colony N has no stalks to cut`), and an unknown stalk (`colony N has no stalk
+//!   K`);
 //!   `{"Disturb":{"layer":"Rock","x":x,"y":y,"radius_cells":r}}` brushes the corals of a layer
 //!   within r fine cells (1..20) of (x, y): they feel the touch and lose a little tissue.
 //! - `POST /api/fast-forward` `{"days":n}`: 202 `{"days":n}` as soon as it starts; frames show
@@ -407,7 +476,7 @@ use super::corals::ColonyRow;
 use super::frame::{Frame, Hello, Mode, Readings, StrainRow};
 use super::pictures::WIRE_ORDER;
 
-pub const PROTOCOL: u32 = 5;
+pub const PROTOCOL: u32 = 6;
 
 /// One frame, ready to send to every viewer.
 pub struct Encoded {
@@ -436,6 +505,7 @@ struct FrameText<'a> {
     events: &'a [Event],
     /// The tags of the pictures that follow, in wire order.
     pictures: &'a [u8],
+    light_gain: f32,
     storage_error: &'a Option<String>,
     behind_s: u64,
     utc_offset_minutes: i32,
@@ -467,6 +537,7 @@ pub fn encode_text(frame: &Frame, follow: &[u8]) -> String {
         lamp: &frame.lamp,
         events: &frame.events,
         pictures: follow,
+        light_gain: frame.light_gain,
         storage_error: &frame.storage_error,
         behind_s: frame.behind_s,
         utc_offset_minutes: frame.utc_offset_minutes,
@@ -528,6 +599,7 @@ mod tests {
         assert_eq!(v["storage_error"], "disk full");
         assert_eq!(v["behind_s"], 4200);
         assert_eq!(v["utc_offset_minutes"], -90);
+        assert_eq!(v["light_gain"].as_f64().unwrap() as f32, f.light_gain);
         assert_eq!(v["pictures"], serde_json::json!(WIRE_ORDER));
         assert!(["films", "light"].iter().all(|k| v.get(k).is_none()));
         assert_eq!(v["events"][0]["Extinct"]["id"], 3);
@@ -596,12 +668,15 @@ mod tests {
         for (j, c) in rows.iter().zip(&f.colonies) {
             let mut keys: Vec<&str> = j.as_object().unwrap().keys().map(String::as_str).collect();
             keys.sort();
-            assert_eq!(keys, ["alive", "cells", "flow", "form", "id", "layer", "species"]);
+            assert_eq!(keys, ["adrift", "alive", "cells", "flow", "form", "id", "layer", "species"]);
             assert_eq!((j["id"].as_u64(), j["cells"].as_u64()), (Some(c.id as u64), Some(c.cells as u64)));
             assert_eq!((j["species"].as_u64(), j["layer"].as_u64()), (Some(c.species as u64), Some(c.layer as u64)));
             assert_eq!(j["alive"], true);
-            assert_eq!(j["flow"].as_array().unwrap().len(), 2);
-            assert!((j["flow"][0].as_f64().unwrap() - c.flow[0] as f64).abs() < 1e-6);
+            assert_eq!(j["adrift"], Value::Null);
+            assert_eq!(j["flow"].as_array().unwrap().len(), 3);
+            for k in 0..3 {
+                assert!((j["flow"][k].as_f64().unwrap() - c.flow[k] as f64).abs() < 1e-6);
+            }
         }
     }
 
@@ -629,10 +704,23 @@ mod tests {
     }
 
     #[test]
-    fn protocol_is_5() {
-        assert_eq!(PROTOCOL, 5);
+    fn protocol_is_6() {
+        assert_eq!(PROTOCOL, 6);
         let v: Value = serde_json::from_str(&encode_hello(&hello(&world(), 20))).unwrap();
-        assert_eq!(v["protocol"], 5);
+        assert_eq!(v["protocol"], 6);
+    }
+
+    #[test]
+    fn hello_names_the_slabs_of_the_current() {
+        let v: Value = serde_json::from_str(&encode_hello(&hello(&world(), 20))).unwrap();
+        assert_eq!(v["slabs"], 8);
+        let shares: Vec<f64> = v["slab_share"].as_array().unwrap().iter().map(|s| s.as_f64().unwrap()).collect();
+        assert_eq!(shares.len(), 8);
+        assert!((shares.iter().sum::<f64>() - 1.0).abs() < 1e-6);
+        // the front layer 30 % in three, the rock layer 50 % in three, the back 20 % in two
+        assert!(
+            (shares[0] - 0.1).abs() < 1e-6 && (shares[3] - 0.5 / 3.0).abs() < 1e-6 && (shares[7] - 0.1).abs() < 1e-6
+        );
     }
 
     #[test]

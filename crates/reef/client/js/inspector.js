@@ -8,6 +8,9 @@
 // The strain's answer does not name the network's inputs and outputs, so they are numbered
 // here in the order the simulation holds them. A patch's are named by its colony's answer,
 // asked once when the patch is opened.
+//
+// `Selection` is the coral clicked in the tank, with the bar that names it and lets the key
+// holder remove it or cut a xenia stalk off; its name opens the colony view.
 
 import { retryDelayMs } from "./api.js";
 import { figure, groupName, tankDay, STEPS_PER_DAY } from "./readouts.js";
@@ -101,7 +104,7 @@ export class Inspector {
       path: `api/strain/${id}`,
       what: "strain",
       render: (a) => this.renderStrain(a),
-      gone: `strain ${id} is extinct: it died out or was removed`,
+      gone: `strain ${id}: extinct`,
     };
     this.refresh();
   }
@@ -128,7 +131,7 @@ export class Inspector {
         if (!asked && typeof a.colony === "number") askColony(a.colony).then(() => opened === this.opened && this.renderPatch(a, colony));
         this.renderPatch(a, colony);
       },
-      gone: "no coral is at this cell any more",
+      gone: "Coral: none here now",
     };
     this.refresh();
   }
@@ -141,7 +144,7 @@ export class Inspector {
       path: `api/colony/${id}`,
       what: "colony",
       render: (a) => this.renderColony(a),
-      gone: `colony ${id} is gone: it was taken out of the tank`,
+      gone: `colony ${id}: removed`,
     };
     this.refresh();
   }
@@ -168,7 +171,7 @@ export class Inspector {
       try {
         asking.render(answer);
       } catch (e) {
-        this.part("note").textContent = `the ${asking.what}'s answer could not be shown: ${e.message}`;
+        this.part("note").textContent = `${asking.what}: not shown (${e.message})`;
       }
     } else if (err.status === 404) {
       // it stays as it was last seen
@@ -177,7 +180,7 @@ export class Inspector {
     } else {
       this.failures++;
       wait = retryDelayMs(REFRESH_MS, this.failures, err.retryAfterS);
-      this.part("note").textContent = `the ${asking.what} could not be read: ${err.message}`;
+      this.part("note").textContent = `${asking.what}: not read (${err.message})`;
     }
     this.timer = setTimeout(() => this.refresh(), wait);
   }
@@ -231,7 +234,7 @@ export class Inspector {
     const tissue = (a.inputs || []).length > 0;
     const parts = [
       line,
-      this.el("h3", `Light on its face: PAR ${figure(a.par) ?? "no reading"} µmol photons/m²/s`),
+      this.el("h3", `Light: PAR ${figure(a.par) ?? "no reading"} µmol/m²/s`),
       this.spectrum(a.light || [], bands),
       this.facts([
         ["polyps out", pct(a.ext)],
@@ -241,8 +244,8 @@ export class Inspector {
         ["stress", figure(a.stress) ?? "?"],
       ]),
     ];
-    if (!a.alive) parts.push(this.el("p", "the colony is dead: its skeleton stands", "note"));
-    else if (!tissue) parts.push(this.el("p", "no tissue here: a cell inside a branch", "note"));
+    if (!a.alive) parts.push(this.el("p", "Colony: dead (skeleton)", "note"));
+    else if (!tissue) parts.push(this.el("p", "Tissue: none (inside a branch)", "note"));
     if (tissue) {
       parts.push(
         this.el("h3", "What its network senses"), this.named(colony && colony.input_names, a.inputs),
@@ -281,6 +284,7 @@ export class Inspector {
     parts.push(this.stamp());
     if (this.keyNow() !== null && this.colonyId !== null) {
       const out = this.el("button", "Take out");
+      out.dataset.i = "take-out";
       out.type = "button";
       out.dataset.i = "take-out";
       const id = this.colonyId;
@@ -342,8 +346,7 @@ export class Inspector {
     for (const d of a.descent || []) {
       descent.append(this.el("li", `strain ${d.id}, born day ${tankDay(d.born_step)} (${groupName(d.abilities)})`));
     }
-    descent.append(this.el("li", (a.descent || []).length > 0 ? "a seed strain, there from the start" :
-      "this is a seed strain, there from the start"));
+    descent.append(this.el("li", "seed strain"));
 
     const list = (values) => this.numbers(values);
     const weights = a.weights || {};
@@ -352,8 +355,8 @@ export class Inspector {
     this.part("body").replaceChildren(
       facts,
       this.el("h3", "Line of descent"), descent,
-      this.el("h3", "Its network, in the open water now"), this.network(a),
-      ...(flat ? [this.el("p", "every weight is zero: it says the same whatever it senses", "note")] : []), stamp,
+      this.el("h3", "Network (open water, now)"), this.network(a),
+      ...(flat ? [this.el("p", "Weights: all zero", "note")] : []), stamp,
       this.el("h3", "What it senses (inputs 1 to " + (a.inputs || []).length + ")"), list(a.inputs),
       this.el("h3", "What it says (outputs 1 to " + (a.outputs || []).length + ")"), list(a.outputs),
     );
@@ -421,7 +424,7 @@ export class Inspector {
     try {
       a = await this.api.get(`api/cell?x=${x}&y=${y}`);
     } catch (err) {
-      if (opened === this.opened) this.part("note").textContent = `the cell could not be read: ${err.message}`;
+      if (opened === this.opened) this.part("note").textContent = `Cell: not read (${err.message})`;
       return;
     }
     if (opened !== this.opened) return;
@@ -434,7 +437,7 @@ export class Inspector {
       }
       if (inside.length > 0) parts.push(this.el("h3", "In the rock's inside"), this.strainList(inside));
       if (parts.length === 0) parts.push(this.el("p", `${a.kind}: nothing lives here`));
-      else if (a.kind === "rock" && surface.length === 0) parts.unshift(this.el("p", "nothing lives on the rock's surface here"));
+      else if (a.kind === "rock" && surface.length === 0) parts.unshift(this.el("p", "Surface: nothing alive"));
       this.part("body").replaceChildren(...parts);
       return;
     }
@@ -443,9 +446,137 @@ export class Inspector {
     const svg = this.spectrum(a.light, a.band_nm);
     this.part("body").replaceChildren(
       this.el("p", "open water"),
-      this.el("h3", `Light per band, ${a.band_nm[0]} to ${a.band_nm[n - 1]} nm`), svg,
+      this.el("h3", `Light per band (${a.band_nm[0]}–${a.band_nm[n - 1]} nm)`), svg,
       this.el("p", most > 0 ? `tallest bar: ${figure(most)} µmol photons/m²/s` : "no light", "note"),
       this.el("p", `PAR ${figure(a.par) ?? "no reading"} µmol photons/m²/s`),
     );
+  }
+}
+
+// ---- selecting a coral in the tank ----
+
+// What a click on a coral picks (design 6.2): `hit` is the coral scene's `colonyAt` answer
+// (`{ colony, stalk }`: the colony's index in the frame's rows and the shapes' stalk index, or
+// null), `rows` the frame's colony rows, `hello` the tank's hello (its species), `stalks` the
+// shapes' stalks (each with its `colony`). The pick is `{ id, stalk, name }`: the colony's id,
+// the stalk's index among the colony's own stalks (what `CutStalk` takes; null for none),
+// "Latin name, form", and `stalks`, how many stalks the colony had then. Null for no hit or a hit without its row.
+export function pickOf(hit, rows, hello, stalks) {
+  if (!hit) return null;
+  const row = (rows || [])[hit.colony];
+  if (!row) return null;
+  let stalk = null;
+  if (hit.stalk !== null && hit.stalk !== undefined && stalks && stalks[hit.stalk]) {
+    stalk = 0;
+    for (let k = 0; k < hit.stalk; k++) if (stalks[k].colony === stalks[hit.stalk].colony) stalk++;
+  }
+  const sp = hello && (hello.species || [])[row.species];
+  const form = sp && sp.forms && sp.forms[row.form];
+  const name = sp ? (form ? `${sp.latin}, ${form.name}` : sp.latin) : `colony ${row.id}`;
+  return { id: row.id, stalk, name, stalks: stalksOf(stalks, hit.colony) };
+}
+
+// How many of the shapes' `stalks` are colony `index`'s.
+function stalksOf(stalks, index) {
+  return (stalks || []).filter((st) => st.colony === index).length;
+}
+
+// The coral selected in the tank and the small bar that says which (index.html: `#selection`,
+// parts by `data-sel`): its name, which opens the inspector's colony view, and for the key
+// holder `Remove` and, on a xenia stalk, `Cut stalk`, each asked once. A refusal is shown in
+// the bar in the server's words. `api`: the page's Api; `keyNow()` the key or null. `context`:
+// `rowsNow()` the newest frame's colony rows, `helloNow()` the hello, `stalksNow()` the shapes'
+// stalks, `onName(id)` opens the colony view.
+export class Selection {
+  constructor(bar, api, keyNow, context) {
+    this.bar = bar;
+    this.doc = bar.ownerDocument;
+    this.api = api;
+    this.keyNow = keyNow;
+    this.context = context;
+    this.part = (name) => bar.querySelector(`[data-sel="${name}"]`);
+    // the pick (pickOf) selected, or null
+    this.pick = null;
+    this.busy = false;
+    this.part("name").addEventListener("click", () => {
+      if (this.pick) context.onName(this.pick.id);
+    });
+    this.part("remove").addEventListener("click", () => this.remove());
+    this.part("cut").addEventListener("click", () => this.cut());
+  }
+
+  // The selected colony's id, or null.
+  get id() {
+    return this.pick ? this.pick.id : null;
+  }
+
+  // A click on the tank: `hit` from the coral scene's `colonyAt` (null: water, rock or sand).
+  click(hit) {
+    this.select(pickOf(hit, this.context.rowsNow(), this.context.helloNow(), this.context.stalksNow()));
+  }
+
+  select(pick) {
+    this.pick = pick;
+    this.part("note").textContent = "";
+    this.render();
+    if (this.onChange) this.onChange();
+  }
+
+  // The selected colony's index in the newest rows (for its outline), or -1.
+  colonyIndex() {
+    if (!this.pick) return -1;
+    return (this.context.rowsNow() || []).findIndex((r) => r.id === this.pick.id);
+  }
+
+  // A new frame: a colony no longer in the tank is no longer selected.
+  frame() {
+    if (this.pick && this.colonyIndex() < 0) this.select(null);
+    // the colony gained or lost a stalk: the index picked may now be another stalk's, so no
+    // stalk is picked any more (the colony stays selected)
+    if (this.pick && this.pick.stalk !== null &&
+      stalksOf(this.context.stalksNow(), this.colonyIndex()) !== this.pick.stalks) {
+      this.pick = { ...this.pick, stalk: null };
+      this.render();
+    }
+  }
+
+  // The key was accepted or forgotten.
+  keyChanged() {
+    this.render();
+  }
+
+  render() {
+    const keyed = this.keyNow() !== null;
+    this.bar.hidden = this.pick === null;
+    this.part("name").textContent = this.pick ? this.pick.name : "";
+    this.part("remove").hidden = !keyed || this.pick === null;
+    this.part("cut").hidden = !keyed || this.pick === null || this.pick.stalk === null;
+  }
+
+  // Asks once, then sends `send(key)`; the colony is no longer selected after it was done.
+  async act(question, send) {
+    const key = this.keyNow();
+    if (key === null || this.pick === null || this.busy) return;
+    if (!this.doc.defaultView.confirm(question)) return;
+    const pick = this.pick;
+    this.busy = true;
+    try {
+      await send(key, pick);
+      if (this.pick === pick) this.select(null);
+    } catch (err) {
+      if (this.pick === pick) this.part("note").textContent = err.text || err.message;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  remove() {
+    return this.act("Remove this coral from the aquarium?",
+      (key, pick) => this.api.post("api/command", { RemoveCoral: { id: pick.id } }, key));
+  }
+
+  cut() {
+    if (!this.pick || this.pick.stalk === null) return;
+    return this.act("Cut this stalk off?", (key, pick) => this.api.cutStalk(pick.id, pick.stalk, key));
   }
 }

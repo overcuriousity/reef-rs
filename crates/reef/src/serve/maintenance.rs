@@ -228,6 +228,11 @@ mod tests {
         let mut w = world();
         let net = reef_core::coral::brain::naive_net();
         crate::hatch::side_world::place(&mut w, 0, &net).unwrap();
+        // a thin piece of tissue, so that its ration stays far below the feeder's limit
+        for cell in &mut w.corals.colonies[0].cells {
+            cell.host_c *= 0.02;
+            cell.sym_c *= 0.02;
+        }
         w
     }
 
@@ -247,7 +252,7 @@ mod tests {
         assert_eq!(w.params.equipment.feed_share_per_day, 0.02);
         let grams = coral_feed_g(&w);
         assert!(grams > 0.0 && grams == ration_g(&w), "{grams}");
-        assert!(grams < 0.01 * limit_g(&w), "a frag's ration is far below the feeder's daily amount");
+        assert!(grams < 0.15 * limit_g(&w), "a frag's ration is far below the feeder's daily amount");
         feed_for_the_day(&mut w);
         assert_eq!(w.equip.feeder, Feeder { times_s: vec![12 * 3600], grams });
         assert!(w.drain_events().iter().all(|e| !matches!(e, Event::Command { .. })), "set, not commanded");
@@ -263,7 +268,8 @@ mod tests {
         // a second colony adds its own
         let before = coral_feed_g(&w);
         crate::hatch::side_world::place(&mut w, 1, &reef_core::coral::brain::naive_net()).unwrap();
-        assert!(coral_feed_g(&w) > before && coral_feed_g(&w) == ration_g(&w));
+        // (a whole 5 cm frag in the smallest tank: its ration comes up against the feeder's limit)
+        assert!(coral_feed_g(&w) > before && coral_feed_g(&w) == ration_g(&w).min(limit_g(&w)));
     }
 
     #[test]

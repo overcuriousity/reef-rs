@@ -37,12 +37,13 @@ fn face_par(w: &World, k: usize) -> (f64, f64) {
 fn flow_at(w: &World, k: usize) -> f64 {
     let c = &w.corals.colonies[k];
     let gw = w.grid.w;
+    let speeds = w.speeds();
     let mut best = 0.0f32;
     for cell in &c.cells {
         let (ex, ey) = (cell.x as usize / FINE, cell.y as usize / FINE);
         for ny in ey.saturating_sub(1)..=(ey + 1).min(w.grid.h - 1) {
             for nx in ex.saturating_sub(1)..=(ex + 1).min(gw - 1) {
-                best = best.max(w.flow.speed[ny * gw + nx]);
+                best = best.max(speeds[0].speed[ny * gw + nx]);
             }
         }
     }

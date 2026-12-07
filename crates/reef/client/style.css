@@ -4,7 +4,7 @@ body {
   margin: 0;
   height: 100%;
   overflow: hidden;
-  background: #000;
+  background: #05090a;
 }
 
 /* view.js sizes it to the window in whole device pixels */
@@ -92,6 +92,31 @@ body.awake .fading {
 
 #hover .name {
   color: #b8b8b8;
+}
+
+/* The selected coral's bar on the tank's top left corner, under the quick readings (main.js
+   places it): its name and, for the key holder, Remove and Cut stalk. */
+#selection {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.6);
+  font-size: 12px;
+}
+
+#selection[hidden] {
+  display: none;
+}
+
+#selection .bad {
+  color: #f08c8c;
 }
 
 /* old values while the stream is not live, like the picture */
@@ -312,18 +337,7 @@ button:disabled {
   overflow-wrap: anywhere;
 }
 
-/* ---- the lens and the inspector ---- */
-
-/* round, beside the pointer (lens.js places and sizes it in whole device pixels); it never
-   takes the pointer */
-#lens-glass {
-  position: fixed;
-  border-radius: 50%;
-  border: 1px solid #9c9c9c;
-  background: rgba(0, 0, 0, 0.7);
-  image-rendering: pixelated;
-  pointer-events: none;
-}
+/* ---- the layers and the inspector ---- */
 
 /* below the quick readings */
 .panel.left {
@@ -333,9 +347,31 @@ button:disabled {
   max-height: calc(100vh - 136px);
 }
 
-#lens-legend li {
-  display: block;
+#layers [data-l="list"] {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
 }
+
+#layers [data-l="list"] button[aria-pressed="true"] {
+  background: #e8e8e8;
+  color: #111;
+}
+
+#layers [data-l="legend"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  white-space: nowrap;
+}
+
+#layers [data-l="ramp"] {
+  flex: 1;
+  min-width: 60px;
+  height: 10px;
+}
+
 
 .panel h2 button {
   float: right;
@@ -551,6 +587,35 @@ button:disabled {
   color: #b8b8b8;
 }
 
+/* a lamp channel's colour at full level, in front of its name (controls.js) */
+#controls .swatch.channel {
+  display: inline-block;
+  margin-right: 6px;
+  border-radius: 0;
+  outline: 1px solid #3b4548;
+}
+
+#controls [data-c="hand"] label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#controls [data-c="hand"] .title {
+  width: 6em;
+  flex: none;
+}
+
+#controls [data-c="hand"] input[type="range"] {
+  flex: 1;
+  min-width: 0;
+}
+
+#controls [data-c="hand"] output {
+  width: 4em;
+  text-align: right;
+}
+
 #controls input[type="number"] {
   width: 5.5em;
 }
@@ -635,7 +700,7 @@ body.no-tank #caption {
   image-rendering: pixelated;
 }
 
-/* The shop's cards and the frag that follows the pointer. */
+/* The shop's cards, and placing a frag from them. */
 .cards .card {
   margin: 0 0 12px;
   padding: 8px;
@@ -655,25 +720,40 @@ body.no-tank #caption {
   font-weight: bold;
 }
 
-.cards .card .frag {
+/* with the key a card is dragged into the tank (shop.js) */
+.cards .card.draggable {
   touch-action: none;
+  user-select: none;
   cursor: grab;
 }
 
-.frag-ghost {
-  position: fixed;
-  z-index: 10;
-  max-width: 240px;
-  padding: 4px 8px;
-  border: 1px solid #a7d9cd;
-  background: #0d1416;
-  color: #e5eceb;
-  font-size: 13px;
+.cards .card.draggable:active {
+  cursor: grabbing;
+}
+
+/* while a frag is being placed the shop slides away; it keeps the pointer (captured) */
+#shop {
+  transition: transform 200ms, opacity 200ms;
+}
+
+#shop.away {
+  transform: translateX(calc(100% + 16px));
+  opacity: 0;
   pointer-events: none;
 }
 
-.frag-ghost p {
-  margin: 2px 0 0;
+/* the verdict beside the frag being placed */
+.ghost-label {
+  position: fixed;
+  z-index: 10;
+  margin: 0;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.6);
+  text-shadow: 0 0 2px #000;
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 /* The new aquarium's sliders: one per line, the slider as wide as the panel. */
@@ -685,4 +765,16 @@ body.no-tank #caption {
 [data-a="new"] label.row input {
   display: block;
   width: 100%;
+}
+
+/* Placing a frag is for a desktop's window (design 6.1, "Desktop only"): a window as narrow as a
+   phone's shows the tank and what is read from it, and no shop. */
+@media (max-width: 600px) {
+  #menu button[data-panel="shop"],
+  #shop,
+  #selection [data-sel="remove"],
+  #selection [data-sel="cut"],
+  #inspector [data-i="take-out"] {
+    display: none !important;
+  }
 }

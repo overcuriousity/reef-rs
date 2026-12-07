@@ -10,10 +10,16 @@
 <body>
 <canvas id="tank"></canvas>
 <div id="hover" class="fading" aria-hidden="true"></div>
+<div id="selection" role="group" aria-label="Selected coral" hidden>
+<button type="button" data-sel="name"></button>
+<button type="button" data-sel="remove" hidden>Remove</button>
+<button type="button" data-sel="cut" hidden>Cut stalk</button>
+<span data-sel="note" class="bad"></span>
+</div>
 <p id="storage-error" role="alert"></p>
 <nav id="menu" class="fading" aria-label="Menu">
 <button type="button" data-panel="readouts">Readouts</button>
-<button type="button" data-panel="lens">Lens</button>
+<button type="button" data-panel="layers">Layers</button>
 <button type="button" data-panel="controls">Controls</button>
 <button type="button" data-panel="species">Species</button>
 <button type="button" data-panel="shop">Shop</button>
@@ -45,12 +51,12 @@
 <h3>Events</h3>
 <ol data-r="events" class="events"></ol>
 </section>
-<section id="lens" class="panel" aria-label="Lens" hidden>
-<h2>Lens</h2>
-<p class="note">Move the pointer over rock or sand: each cell takes the colour of the strain densest in it. Click a cell or a strain for more.</p>
-<ul id="lens-legend" class="legend"></ul>
+<section id="layers" class="panel" aria-label="Layers" hidden>
+<h2>Layers</h2>
+<div data-l="list"></div>
+<div data-l="legend" hidden><span data-l="lo"></span><span data-l="ramp"></span><span data-l="hi"></span></div>
+<p class="note bad" data-l="note"></p>
 </section>
-<canvas id="lens-glass" hidden></canvas>
 <section id="inspector" class="panel left" aria-label="Inspector" hidden>
 <h2><span data-i="title"></span> <button type="button" data-i="close">Close</button></h2>
 <p data-i="note" class="note"></p>
@@ -92,13 +98,15 @@
 <form data-c="key-form">
 <label>Key <input data-c="key" type="password" autocomplete="one-time-code" aria-label="Key"></label>
 <button type="submit">Use key</button>
-<p class="note">The controls need the tank's key. It is kept for this tab only, until the page is closed or reloaded.</p>
+<p class="note">Key: this tab only</p>
 </form>
 <fieldset data-c="with-key" hidden>
 <div data-c="forms"></div>
-<h3>Lamp: the most each channel may give</h3>
+<h3>Lamp: channel caps</h3>
 <div data-c="caps"></div>
-<p class="note">The lamp's daily schedule cannot be changed here yet.</p>
+<h3>Lamp: by hand</h3>
+<div data-c="hand"></div>
+<p class="note" data-c="lamp-mode"></p>
 <h3>Fast forward</h3>
 <form data-c="ff-form"><label><input data-c="ff-days" type="number" min="1" step="1" value="1" aria-label="Days to fast forward"> days</label>
 <button type="submit">Fast forward</button></form>

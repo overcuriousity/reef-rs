@@ -12,6 +12,8 @@ pub mod place;
 pub mod reef_rock;
 pub mod sheet;
 pub mod skeleton;
+pub mod drift;
+pub mod frag;
 pub mod soft;
 pub mod species;
 
@@ -185,12 +187,53 @@ pub struct Tip {
     pub live: bool,
 }
 
-/// A soft coral's stalk: its left fine cell, the fine row it stands on, and its height in rows.
+/// One step of a soft coral's stalk: its centre fine cell, and whether its side cells lie
+/// left and right of it (the stalk runs up or down there) or above and below (it runs
+/// sideways).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StalkStep {
+    pub x: u16,
+    pub y: u16,
+    pub upright: bool,
+}
+
+/// A soft coral's stalk: a path of steps from its foot on the rock to its far end, where the
+/// polyps sit. It grows at the far end and shrinks from there; its cells do not move.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Stalk {
-    pub x: u16,
-    pub base_y: u16,
-    pub height: u16,
+    /// From the foot outward; never empty while the stalk exists.
+    pub steps: Vec<StalkStep>,
+    /// The far end's place in fine cells, not rounded: the next step starts from it.
+    pub tip: (f32, f32),
+    /// The direction of the next step, radians, 0 = straight up, positive to the right.
+    pub angle: f32,
+}
+
+impl Stalk {
+    /// How many steps the stalk is long.
+    pub fn height(&self) -> usize {
+        self.steps.len()
+    }
+
+    /// The centre of the stalk's foot.
+    pub fn foot(&self) -> (u16, u16) {
+        self.steps.first().map_or((0, 0), |s| (s.x, s.y))
+    }
+
+    /// The centre of the stalk's far end.
+    pub fn far_end(&self) -> (u16, u16) {
+        self.steps.last().map_or((0, 0), |s| (s.x, s.y))
+    }
+
+    /// A stalk straight up, `height` steps high, `width` cells wide with its left foot cell at
+    /// (x, base_y): the only shape stalks had before format 8, and the shape of a frag's.
+    pub fn upright(x: u16, base_y: u16, height: u16, width: usize) -> Stalk {
+        let cx = x + (width / 2) as u16;
+        // (a stalk higher than its foot is deep stays at the top row: such a one is refused by
+        // whoever checks its cells against the tank)
+        let steps = (0..height).map(|i| StalkStep { x: cx, y: base_y.saturating_sub(i), upright: true }).collect();
+        Stalk { steps, tip: (cx as f32, (base_y + 1).saturating_sub(height.max(1)) as f32), angle: 0.0 }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -290,14 +333,25 @@ pub fn touches_water(fine: &Fine, x: usize, y: usize) -> bool {
     })
 }
 
+/// What `Corals::cut_stalk` took: the layer, the fine cells that are water again, all that
+/// left the tank, and whether the colony went with its last stalk.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cut {
+    pub layer: Layer,
+    pub cells: Vec<(usize, usize)>,
+    pub elements: Elements,
+    pub colony_gone: bool,
+}
+
 /// Every coral of a tank, and the species they are of.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Corals {
     pub species: Vec<SpeciesDef>,
     pub colonies: Vec<Colony>,
     pub next_id: u32,
-    /// Set when a shape changed and the flow has not followed yet.
-    pub flow_stale: bool,
+    /// Pieces of soft coral that let go of their colony and are carried by the current until
+    /// they attach, leave through the overflow or die (`drift`).
+    pub adrift: Vec<drift::Piece>,
     /// What stands in each layer's water; the index is `Layer as usize`.
     pub occ: [Occupancy; 2],
     /// What all colonies fixed, burnt and ate since the tank day began, and over the whole
@@ -306,8 +360,8 @@ pub struct Corals {
     pub yesterday: DayTotals,
 }
 
-/// Carbon all colonies together fixed, burnt and ate (drifting microbes and particles) in a
-/// tank day, mol C.
+/// Carbon all colonies together fixed, burnt and ate (drifting microbes, particles and
+/// dissolved organic carbon) in a tank day, mol C.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct DayTotals {
     pub fixed_c: f64,
@@ -323,7 +377,7 @@ impl Corals {
             species: species::built_in(),
             colonies: Vec::new(),
             next_id: 1,
-            flow_stale: false,
+            adrift: Vec::new(),
             occ: [Occupancy::new(w, h), Occupancy::new(w, h)],
             today: DayTotals::default(),
             yesterday: DayTotals::default(),
@@ -341,6 +395,9 @@ impl Corals {
         let mut e = Elements::default();
         for c in &self.colonies {
             e.add(c.elements());
+        }
+        for piece in &self.adrift {
+            e.add(piece.elements());
         }
         e
     }
@@ -398,7 +455,7 @@ impl Corals {
                     }
                 }
                 let footed = (0..width).any(|dx| solid(x + dx, y + 1));
-                let stalk = Stalk { x: x.max(0) as u16, base_y: y.max(0) as u16, height: height as u16 };
+                let stalk = Stalk::upright(x.max(0) as u16, y.max(0) as u16, height as u16, width as usize);
                 (Vec::new(), vec![stalk], footed)
             }
             (None, None) => return Err(format!("{} has no body plan to build a frag from", sp.name)),
@@ -432,13 +489,44 @@ impl Corals {
         y: usize,
         p: &Params,
     ) -> Result<(), String> {
-        self.can_place_beside(grids, species, layer, x, y, p, self.n_patches())
+        self.can_place_beside(grids, species, layer, x, y, p, self.n_patches(), frag::Frag::Small)
+    }
+
+    /// `can_place` for the 5 cm frag a keeper sets (`frag::shop_frag`).
+    pub fn can_place_shop(
+        &self,
+        grids: [&Grid; 2],
+        species: usize,
+        layer: Layer,
+        x: usize,
+        y: usize,
+        p: &Params,
+    ) -> Result<(), String> {
+        self.can_place_beside(grids, species, layer, x, y, p, self.n_patches(), frag::Frag::Shop)
+    }
+
+    /// The cells, tips and stalks of a frag of `sp` at (x, y) of the layer `fine`: the small
+    /// one (`frag_shape`) or the shop's (`frag::shop_frag`).
+    pub fn shape_of(
+        fine: &Fine,
+        behind: Option<&Grid>,
+        sp: &SpeciesDef,
+        x: usize,
+        y: usize,
+        frag: frag::Frag,
+    ) -> Result<frag::FragShape, String> {
+        match frag {
+            frag::Frag::Small => {
+                Corals::frag_shape(fine, behind, sp, x, y).map(|(cells, tips, stalks)| frag::FragShape { cells, tips, stalks })
+            }
+            frag::Frag::Shop => frag::shop_frag(fine, behind, sp, x, y),
+        }
     }
 
     /// `can_place` with the tank's patches counted beforehand (`n_patches`), for a caller
-    /// that asks of many places.
+    /// that asks of many places, and for either frag.
     #[allow(clippy::too_many_arguments)]
-    fn can_place_beside(
+    pub(crate) fn can_place_beside(
         &self,
         grids: [&Grid; 2],
         species: usize,
@@ -447,13 +535,17 @@ impl Corals {
         y: usize,
         p: &Params,
         n_patches: usize,
+        frag: frag::Frag,
     ) -> Result<(), String> {
         let Some(sp) = self.species.get(species) else {
             return Err(format!("there is no coral species {species}"));
         };
         let fine = self.fine(layer, grids[layer as usize]);
         let behind = (layer == Layer::Front).then_some(grids[Layer::Rock as usize]);
-        let (cells, _, _) = Corals::frag_shape(&fine, behind, sp, x, y)?;
+        if !fine.in_bounds(x as i64, y as i64) {
+            return Err(format!("fine cell ({x}, {y}) lies outside the tank"));
+        }
+        let cells = Corals::shape_of(&fine, behind, sp, x, y, frag)?.cells;
         if cells.iter().any(|(_, cy)| *cy == 0) {
             return Err("a frag may not reach the surface row".into());
         }
@@ -503,6 +595,55 @@ impl Corals {
         Some((colony.layer, cells, colony.elements()))
     }
 
+    /// Cuts stalk `stalk` off the soft colony `id`: its cells that no other stalk holds are
+    /// water again, and their tissue, with the same share of the colony's reserve, is what
+    /// `Cut::elements` says left. Cutting the last stalk takes the whole colony, as `remove`
+    /// does. Refused, with nothing changed, for an unknown colony or stalk and for a colony
+    /// without stalks.
+    pub fn cut_stalk(&mut self, grids: [&Grid; 2], cfg: &WorldConfig, id: u32, stalk: usize) -> Result<Cut, String> {
+        let Some(i) = self.colonies.iter().position(|c| c.id == id) else {
+            return Err(format!("there is no colony {id}"));
+        };
+        let c = &self.colonies[i];
+        if c.stalks.is_empty() {
+            return Err(format!("colony {id} has no stalks to cut"));
+        }
+        if stalk >= c.stalks.len() {
+            return Err(format!("colony {id} has no stalk {stalk}"));
+        }
+        if c.stalks.len() == 1 {
+            let (layer, cells, elements) = self.remove(grids, id).expect("the colony is there");
+            return Ok(Cut { layer, cells, elements, colony_gone: true });
+        }
+        let sp = self.species[c.species as usize].clone();
+        let so = sp.soft.as_ref().ok_or_else(|| format!("colony {id} has no stalks to cut"))?;
+        let its = soft::stalk_cells(&c.stalks[stalk], so);
+        let others: std::collections::HashSet<(usize, usize)> =
+            c.stalks.iter().enumerate().filter(|(k, _)| *k != stalk).flat_map(|(_, s)| soft::stalk_cells(s, so)).collect();
+        let layer = c.layer;
+        let tissue = c.tissue_c();
+        let c = &mut self.colonies[i];
+        let (gone, stay): (Vec<CoralCell>, Vec<CoralCell>) = c.cells.iter().cloned().partition(|k| {
+            let at = (k.x as usize, k.y as usize);
+            its.contains(&at) && !others.contains(&at)
+        });
+        let cut_c: f64 = gone.iter().map(|k| k.host_c + k.sym_c).sum();
+        // the reserve goes with the tissue; a stalk without tissue takes its share by cells
+        let share = if tissue > 0.0 { cut_c / tissue } else { gone.len() as f64 / c.cells.len() as f64 };
+        let reserve = c.reserve_c * share;
+        c.reserve_c -= reserve;
+        c.cells = stay;
+        c.stalks.remove(stalk);
+        c.set_depth(cfg, &sp);
+        let cells: Vec<(usize, usize)> = gone.iter().map(|k| (k.x as usize, k.y as usize)).collect();
+        for (x, y) in &cells {
+            self.occ[layer as usize].set(grids[layer as usize], *x, *y, FREE);
+        }
+        let mut elements = biomass_elements().scaled(cut_c);
+        elements.add(Elements { c: 1.0, o: 1.0, ..Elements::default() }.scaled(reserve));
+        Ok(Cut { layer, cells, elements, colony_gone: false })
+    }
+
     /// Sets a frag of species `species` in colour form `form` at the fine cell (x, y) of
     /// `layer` (`frag_shape` says which cells it takes). Its patches carry the species'
     /// tissue (`host_c_m2`, `sym_c_m2`), it has a reserve of `reserve_start` per tissue
@@ -524,6 +665,27 @@ impl Corals {
         step: u64,
         p: &Params,
     ) -> Result<(u32, Vec<(usize, usize)>), String> {
+        self.add_frag_of(cfg, grids, ledger, species, form, net, layer, x, y, step, p, frag::Frag::Small)
+    }
+
+    /// `add_frag` for either frag: the small one, or the 5 cm one a keeper sets
+    /// (`frag::shop_frag`), filled in the same way, cell by cell.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_frag_of(
+        &mut self,
+        cfg: &WorldConfig,
+        grids: [&Grid; 2],
+        ledger: &mut Ledger,
+        species: usize,
+        form: usize,
+        net: Net,
+        layer: Layer,
+        x: usize,
+        y: usize,
+        step: u64,
+        p: &Params,
+        frag: frag::Frag,
+    ) -> Result<(u32, Vec<(usize, usize)>), String> {
         let grid = grids[layer as usize];
         let behind = (layer == Layer::Front).then_some(grids[Layer::Rock as usize]);
         let max_patches = p.coral.max_patches;
@@ -533,8 +695,9 @@ impl Corals {
         if form >= sp.forms.len() {
             return Err(format!("{} has no colour form {form}", sp.name));
         }
-        self.can_place(grids, species, layer, x, y, p)?;
-        let (taken, tips, stalks) = Corals::frag_shape(&self.fine(layer, grid), behind, &sp, x, y)?;
+        self.can_place_beside(grids, species, layer, x, y, p, self.n_patches(), frag)?;
+        let frag::FragShape { cells: taken, tips, stalks } =
+            Corals::shape_of(&self.fine(layer, grid), behind, &sp, x, y, frag)?;
         let kind = if sp.stony.is_some() { CORAL } else { SOFT };
         for (cx, cy) in &taken {
             self.occ[layer as usize].set(grid, *cx, *cy, kind);
@@ -629,12 +792,15 @@ impl Corals {
                 }
             }
         }
+        for piece in &self.adrift {
+            piece.check(self).map_err(|e| format!("the piece adrift {}: {e}", piece.id))?;
+        }
         // how many colonies claim each fine cell
         let mut claims: [Vec<u8>; 2] = [vec![0; self.occ[0].kind.len()], vec![0; self.occ[1].kind.len()]];
         let mut ids = std::collections::HashSet::new();
         for c in &self.colonies {
             let id = c.id;
-            if !ids.insert(id) || id >= self.next_id {
+            if !ids.insert(id) || id >= self.next_id || self.adrift.iter().any(|p| p.id == id) {
                 return Err(format!("colony {id} has an id that is taken or was never given"));
             }
             let Some(def) = self.species.get(c.species as usize) else {
@@ -642,6 +808,13 @@ impl Corals {
             };
             if c.form as usize >= def.forms.len() {
                 return Err(format!("colony {id} has colour form {} which {} does not have", c.form, def.name));
+            }
+            let layer = grids[(c.layer as usize).min(1)];
+            if let Some(k) = c.stalks.iter().position(|st| {
+                st.steps.is_empty()
+                    || st.steps.iter().any(|s| s.x as usize >= layer.w * FINE || s.y as usize >= layer.h * FINE)
+            }) {
+                return Err(format!("colony {id}: its stalk {k} has no step, or a step outside the tank"));
             }
             let amounts = [("depth", c.depth_m), ("reserve", c.reserve_c), ("skeleton", c.skeleton_mol)];
             if let Some((what, v)) = amounts.iter().find(|(_, v)| !v.is_finite() || *v < 0.0) {
