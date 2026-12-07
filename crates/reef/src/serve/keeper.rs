@@ -20,7 +20,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use reef_core::config::STEPS_PER_DAY;
-use reef_core::{Params, World, WorldConfig};
+use reef_core::{Params, Rockwork, World, WorldConfig};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -34,7 +34,7 @@ use super::wire::PROTOCOL;
 
 /// What a key holder asks of the tank's life cycle.
 pub enum Op {
-    New { length_cells: usize, depth_m: f64, seed: u64 },
+    New { length_cells: usize, depth_m: f64, seed: u64, rocks: Rockwork },
     Import { world: Box<World>, from_format: Option<u32> },
     RestoreArchive { id: String },
     AbandonRunIn,
@@ -77,10 +77,10 @@ pub fn apply(dir: &Path, op: Op, now_unix_s: i64) -> OpReply {
     let failed = |e: String| (StatusCode::INTERNAL_SERVER_ERROR, e);
     let archived = |note: Option<lifecycle::ArchiveNote>| note.map(|n| n.id);
     match op {
-        Op::New { length_cells, depth_m, seed } => {
+        Op::New { length_cells, depth_m, seed, rocks } => {
             let cfg = WorldConfig { length_cells, depth_m, seed };
             cfg.validate().map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
-            let world = World::create(cfg, Params::default_params(), now_unix_s)
+            let world = World::create_with(cfg, &rocks, Params::default_params(), now_unix_s)
                 .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
             let old = lifecycle::archive_live(dir, Why::NewAquarium, now_unix_s).map_err(failed)?;
             let run_in = RunInState { started_step: world.step, clear_days: 0, failed: false };
@@ -227,6 +227,10 @@ struct Size {
     length_cells: usize,
     depth_m: f64,
     seed: u64,
+    /// Pieces of rock; what the length gets if missing (`Rockwork::for_length`).
+    rocks: Option<usize>,
+    /// The share of the water the rock rises into; what the length gets if missing.
+    rock_height: Option<f64>,
 }
 
 impl Size {
@@ -235,20 +239,30 @@ impl Size {
         cfg.validate().map_err(|e| error(StatusCode::BAD_REQUEST, &e.to_string()))?;
         Ok(cfg)
     }
+
+    fn rocks(&self) -> Result<Rockwork, Response> {
+        let default = Rockwork::for_length(self.length_cells);
+        let rocks =
+            Rockwork { rocks: self.rocks.unwrap_or(default.rocks), height: self.rock_height.unwrap_or(default.height) };
+        rocks.validate().map_err(|why| error(StatusCode::BAD_REQUEST, &why))?;
+        Ok(rocks)
+    }
 }
 
-/// `GET api/layout?length_cells=&depth_m=&seed=`: the rockscape of that seed as a PNG, a pixel
-/// per cell, with the tank's litres in `X-Reef-Litres`.
+/// `GET api/layout?length_cells=&depth_m=&seed=[&rocks=&rock_height=]`: the rockscape of that
+/// seed and rock as a PNG, a pixel per cell, with the tank's litres in `X-Reef-Litres`.
 async fn layout(query: Result<Query<Size>, QueryRejection>) -> Response {
     let Ok(Query(size)) = query else {
         return error(StatusCode::BAD_REQUEST, "length_cells, depth_m and seed are needed");
     };
-    let cfg = match size.cfg() {
-        Ok(cfg) => cfg,
-        Err(refused) => return refused,
+    let (cfg, rocks) = match (size.cfg(), size.rocks()) {
+        (Ok(cfg), Ok(rocks)) => (cfg, rocks),
+        (Err(refused), _) | (_, Err(refused)) => return refused,
     };
     let litres = format!("{:.1}", cfg.gross_litres());
-    let made = tokio::task::spawn_blocking(move || reef_core::layout::layout_png(&reef_core::generate_layout(&cfg)));
+    let made = tokio::task::spawn_blocking(move || {
+        reef_core::layout::layout_png(&reef_core::generate_layout_with(&cfg, &rocks))
+    });
     match made.await {
         Ok(png) => (
             [
@@ -262,8 +276,8 @@ async fn layout(query: Result<Query<Size>, QueryRejection>) -> Response {
     }
 }
 
-/// `POST api/tank/new {"length_cells","depth_m","seed"}`: archives the live tank, makes the
-/// new one and starts its run-in.
+/// `POST api/tank/new {"length_cells","depth_m","seed"[,"rocks","rock_height"]}`: archives the
+/// live tank, makes the new one and starts its run-in.
 async fn new_tank(State(k): State<Keeper>, body: Bytes) -> Response {
     let size: Size = match serde_json::from_slice(&body) {
         Ok(size) => size,
@@ -272,6 +286,10 @@ async fn new_tank(State(k): State<Keeper>, body: Bytes) -> Response {
     if let Err(refused) = size.cfg() {
         return refused;
     }
+    let rocks = match size.rocks() {
+        Ok(rocks) => rocks,
+        Err(refused) => return refused,
+    };
     // a fast forward refuses the save, and with it the new aquarium
     if let Some((sim, _)) = &k.tank
         && !run_in_under_way(&k)
@@ -279,7 +297,7 @@ async fn new_tank(State(k): State<Keeper>, body: Bytes) -> Response {
     {
         return refused;
     }
-    answer(k.ops.ask(Op::New { length_cells: size.length_cells, depth_m: size.depth_m, seed: size.seed }).await)
+    answer(k.ops.ask(Op::New { length_cells: size.length_cells, depth_m: size.depth_m, seed: size.seed, rocks }).await)
 }
 
 /// Asks the simulation; its refusals as HTTP answers.
@@ -421,7 +439,9 @@ mod tests {
     fn a_new_tank_archives_the_old_and_starts_a_run_in() {
         let dir = temp("new");
         install(&dir, &small(3, 0), None, false).unwrap();
-        let reply = apply(&dir, Op::New { length_cells: 75, depth_m: 0.3, seed: 4 }, 1000).unwrap();
+        let reply =
+            apply(&dir, Op::New { length_cells: 75, depth_m: 0.3, seed: 4, rocks: Rockwork::for_length(75) }, 1000)
+                .unwrap();
         let archive = list_archive(&dir);
         assert_eq!(archive.len(), 1);
         assert_eq!(reply["archived"], archive[0].id.as_str());
@@ -431,7 +451,9 @@ mod tests {
         assert_eq!((run_in.started_step, run_in.clear_days, run_in.failed), (0, 0, false));
         // into an empty directory: nothing to archive
         let empty = temp("new-empty");
-        let reply = apply(&empty, Op::New { length_cells: 75, depth_m: 0.3, seed: 4 }, 1000).unwrap();
+        let reply =
+            apply(&empty, Op::New { length_cells: 75, depth_m: 0.3, seed: 4, rocks: Rockwork::for_length(75) }, 1000)
+                .unwrap();
         assert!(reply["archived"].is_null());
         assert!(list_archive(&empty).is_empty());
         for d in [dir, empty] {
@@ -443,7 +465,13 @@ mod tests {
     fn a_new_tank_of_a_wrong_size_changes_nothing() {
         let dir = temp("wrong-size");
         install(&dir, &small(3, 0), None, false).unwrap();
-        let (status, _) = apply(&dir, Op::New { length_cells: 10, depth_m: 0.3, seed: 4 }, 1000).unwrap_err();
+        let (status, _) =
+            apply(&dir, Op::New { length_cells: 10, depth_m: 0.3, seed: 4, rocks: Rockwork::for_length(10) }, 1000)
+                .unwrap_err();
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let no_rock = Rockwork { rocks: 0, height: 0.6 };
+        let (status, _) =
+            apply(&dir, Op::New { length_cells: 75, depth_m: 0.3, seed: 4, rocks: no_rock }, 1000).unwrap_err();
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert!(list_archive(&dir).is_empty());
         assert_eq!(seed_of(&dir), 3);

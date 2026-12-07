@@ -16,18 +16,18 @@ use crate::coral::brain::{COUT_ATTACK, Contact, patch_inputs};
 use crate::coral::skeleton::{GROW_EVERY, grow};
 use crate::coral::soft::{Reshaped, crown_areas, reshape};
 use crate::coral::{BodyPlan, Colony, Corals, Fine, touches_water};
+use crate::current::{BACK_SLABS, Current, FRONT_SLABS, ROCK_SLABS, compute_current};
 use crate::dynamics::{Event, attach_detach_with, enforce_limits, mutate, refresh_active, spread, surface_slots_open};
 use crate::equipment::{
     BrainChoice, Command, CommandError, Equipment, Feeder, WaterChanger, feed, run_devices, validate, water_change,
 };
 use crate::fields::{Field, N_DISSOLVED, N_FIELDS, PoreFields, Volumes};
-use crate::current::{BACK_SLABS, Current, FRONT_SLABS, ROCK_SLABS, compute_current};
 use crate::flow::{Flow, default_pumps};
 use crate::grid::{CellKind, Grid};
 use crate::inventory::{
     BIOMASS_N_PER_C, BIOMASS_P_PER_C, Elements, Ledger, amounts_elements, biomass_elements, field_elements,
 };
-use crate::layout::{front_bed, generate_layout};
+use crate::layout::{Rockwork, front_bed, generate_layout_with};
 use crate::light::{
     FineOf, LightField, Moonlight, N_BANDS, TankClock, coarse_profile, compute_light, light_from_profile, row_profile,
 };
@@ -38,8 +38,8 @@ use crate::plume::{ColonyPlace, Geometry, N_PLUME, Plume, PlumeDay, compute_plum
 use crate::pool::{gas_exchange, initial_pool};
 use crate::strain::{Ability, Registry, Strain, pigment_absorption, place_live_rock, seed_registry};
 use crate::transport::{
-    diffuse_with, exchange_with_plume, hydrolyse, landing_sites_open, mix_particles_with, pore_pairs_open, sand_mix_pairs,
-    settle_with, surface_contacts_open, trap_with,
+    diffuse_with, exchange_with_plume, hydrolyse, landing_sites_open, mix_particles_with, pore_pairs_open,
+    sand_mix_pairs, settle_with, surface_contacts_open, trap_with,
 };
 
 /// Light is recomputed every minute of tank time.
@@ -352,9 +352,21 @@ impl World {
     /// drifting in it.
     /// `start_unix_s` is the real time of step 0.
     pub fn create(cfg: WorldConfig, params: Params, start_unix_s: i64) -> Result<World, ConfigError> {
+        let rocks = Rockwork::for_length(cfg.length_cells);
+        World::create_with(cfg, &rocks, params, start_unix_s)
+    }
+
+    /// A new tank as `create` makes it, with the rock `rocks` instead of what its length gets.
+    pub fn create_with(
+        cfg: WorldConfig,
+        rocks: &Rockwork,
+        params: Params,
+        start_unix_s: i64,
+    ) -> Result<World, ConfigError> {
         cfg.validate()?;
+        rocks.validate().map_err(ConfigError::Rock)?;
         params.validate().map_err(ConfigError::Params)?;
-        let grid = generate_layout(&cfg);
+        let grid = generate_layout_with(&cfg, rocks);
         let front = front_bed(&grid);
         let current = compute_current(
             &grid,
@@ -677,7 +689,9 @@ impl World {
             if got == want { Ok(()) } else { Err(format!("{what} has {got} entries, not {want}")) }
         };
         if !self.current.fits(g.w, g.h) {
-            return Err(format!("the current does not fit a tank of {cells} cells, or holds numbers that are not finite"));
+            return Err(format!(
+                "the current does not fit a tank of {cells} cells, or holds numbers that are not finite"
+            ));
         }
         if !self.plume.fits(g.w, g.h) {
             return Err(format!("the plumes do not fit a tank of {cells} cells, or hold numbers that are not finite"));
@@ -2332,6 +2346,7 @@ mod tests {
     /// Re-pinned in the completion of stage 2, Task 1: the default feeding share is 0.3 (the parameter's bytes only; this world has no corals to feed).
     /// Re-pinned in the completion of stage 2, Task 3: the world holds its current in three dimensions (saved), and every surface meets the current of its own place, a rock's front and back faces that of the water in front of and behind it.
     /// Re-pinned on 2026-12-07: the default feeding share is 0.02 again (the parameter's bytes only; this world has no corals to feed, and the file's length is unchanged).
+    /// Re-pinned on 2026-12-07: the rock is laid out as pieces of rock stacked on the sand (`layout`), so the small world has other rock (more cells, a longer file).
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -2339,7 +2354,7 @@ mod tests {
             w.step();
         }
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_563_292, 3_629_800_178));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_608_870, 472_257_386));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -2373,6 +2388,7 @@ mod tests {
     /// Re-pinned in the completion of stage 2, Task 1: the default feeding share is 0.3 (the parameter's bytes only; this world has no corals to feed).
     /// Re-pinned in the completion of stage 2, Task 3: the world holds its current in three dimensions (saved), and every surface meets the current of its own place, a rock's front and back faces that of the water in front of and behind it.
     /// Re-pinned on 2026-12-07: the default feeding share is 0.02 again (the parameter's bytes only; this world has no corals to feed, and the file's length is unchanged).
+    /// Re-pinned on 2026-12-07: the rock is laid out as pieces of rock stacked on the sand (`layout`), so the small world has other rock (more cells, a longer file).
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -2385,7 +2401,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_563_316, 2_693_407_636));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_608_894, 4_138_578_250));
     }
 
     /// The small world by day, fed, after 30 steps: made once per test run, handed out as clones.
@@ -4240,7 +4256,9 @@ mod tests {
         let bed = place(&|x, y| {
             y + 3 < fh
                 && kind(&w.front, x, y + 3) == CellKind::Sand
-                && (0..12).all(|dx| (0..20).all(|dy| kind(&w.grid, (x + dx).saturating_sub(6), y.saturating_sub(dy)) != CellKind::Rock))
+                && (0..12).all(|dx| {
+                    (0..20).all(|dy| kind(&w.grid, (x + dx).saturating_sub(6), y.saturating_sub(dy)) != CellKind::Rock)
+                })
                 && can(&w, 0, Layer::Front, x, y)
         });
         let why = refusal(w.apply(add_coral(1, &w, Layer::Front, bed.0, bed.1)));
@@ -6168,7 +6186,11 @@ mod tests {
             let took = 0.02 * alk;
             w.plume = uniform_plume(
                 &w,
-                values(&[(Field::Alk, -took as f32), (Field::Dic, -(took / 2.0) as f32), (Field::Ca, -(took / 2.0) as f32)]),
+                values(&[
+                    (Field::Alk, -took as f32),
+                    (Field::Dic, -(took / 2.0) as f32),
+                    (Field::Ca, -(took / 2.0) as f32),
+                ]),
                 None,
             );
             let (open_now, met) = omega_of(&w);
@@ -6176,8 +6198,15 @@ mod tests {
             assert!(met < open, "{met} against {open}");
             // and it is what the carbonate system gives for that water, to within the slope's error
             let ph = &w.params.physics;
-            let exact = crate::carbonate::solve(dic - took / 2.0, alk - took, ca - took / 2.0, w.temp_c, ph.salinity, ph.rho_sw)
-                .omega_arag;
+            let exact = crate::carbonate::solve(
+                dic - took / 2.0,
+                alk - took,
+                ca - took / 2.0,
+                w.temp_c,
+                ph.salinity,
+                ph.rho_sw,
+            )
+            .omega_arag;
             assert!((met - exact).abs() < 0.02 * (open - exact), "{met} against {exact} (open {open})");
         }
 

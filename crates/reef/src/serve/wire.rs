@@ -28,10 +28,12 @@
 //!   `api/state`, and nothing more; its tank questions answer 404 `no aquarium`.
 //!
 //! The tank's life cycle (`serve::keeper`; all need the key, and all exist without a tank):
-//! - `GET api/layout?length_cells=&depth_m=&seed=`: the rockscape of that seed as a PNG, a
-//!   pixel per cell; the tank's litres in the header `X-Reef-Litres`. 400 for a size no tank has.
-//! - `POST api/tank/new {"length_cells","depth_m","seed"}`: archives the live tank, makes the
-//!   new one and starts its run-in. `{"archived": id or null}`.
+//! - `GET api/layout?length_cells=&depth_m=&seed=[&rocks=&rock_height=]`: the rockscape of that
+//!   seed as a PNG, a pixel per cell; the tank's litres in the header `X-Reef-Litres`. 400 for a
+//!   size no tank has. `rocks` (1 to 24 pieces) and `rock_height` (0.3 to 0.9 of the water
+//!   above the sand) default to what the length gets (`Rockwork::for_length`); 400 outside.
+//! - `POST api/tank/new {"length_cells","depth_m","seed"[,"rocks","rock_height"]}`: archives the
+//!   live tank, makes the new one and starts its run-in. `{"archived": id or null}`.
 //! - `GET api/export`: the live tank as a file. 409 during a run-in and after a failed one,
 //!   and during a fast forward; 404 without a tank.
 //! - `POST api/import`: the body is a tank file of at most 64 MB, of this format or an older

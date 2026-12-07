@@ -992,7 +992,10 @@ body.no-tank #caption {
 
 [data-a="new"] label.row input {
   display: block;
+  box-sizing: border-box;
   width: 100%;
+  margin-left: 0;
+  margin-right: 0;
 }
 
 /* Placing a frag is for a desktop's window (design 6.1, "Desktop only"): a window as narrow as a

@@ -6,18 +6,36 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use reef::serve::maintenance;
 use reef_core::config::{BACK_SHARE, CELL_M, FRONT_SHARE, HEIGHT_CELLS, ROCK_SHARE, STEPS_PER_DAY};
 use reef_core::fields::Field;
 use reef_core::strain::{Ability, N_ABILITIES};
-use reef_core::{LogWriter, Params, World, WorldConfig, generate_layout, load, save, write_layout_png};
+use reef_core::{LogWriter, Params, Rockwork, World, WorldConfig, generate_layout_with, load, save, write_layout_png};
 
 #[derive(Parser)]
 #[command(name = "reef", version, about = "A simulated reef tank")]
 struct Cli {
     #[command(subcommand)]
     command: Cmd,
+}
+
+/// The rock of a new tank; what its length gets for what is left out (`Rockwork::for_length`).
+#[derive(Args)]
+struct RockArgs {
+    /// Pieces of rock (1 to 24)
+    #[arg(long)]
+    rocks: Option<usize>,
+    /// Share of the water above the sand the rock rises into (0.3 to 0.9)
+    #[arg(long)]
+    rock_height: Option<f64>,
+}
+
+impl RockArgs {
+    fn rockwork(&self, length_cells: usize) -> Rockwork {
+        let default = Rockwork::for_length(length_cells);
+        Rockwork { rocks: self.rocks.unwrap_or(default.rocks), height: self.rock_height.unwrap_or(default.height) }
+    }
 }
 
 #[derive(Subcommand)]
@@ -29,6 +47,8 @@ enum Cmd {
         seeds: Vec<u64>,
         #[arg(long, default_value_t = 216)]
         length_cells: usize,
+        #[command(flatten)]
+        rock: RockArgs,
         /// Directory for the pictures
         #[arg(long)]
         out: PathBuf,
@@ -43,6 +63,8 @@ enum Cmd {
         /// Front-to-back depth in metres (0.30 to 0.70)
         #[arg(long, default_value_t = 0.65)]
         depth_m: f64,
+        #[command(flatten)]
+        rock: RockArgs,
         /// Real time of the tank's first moment, as Unix seconds; now if omitted
         #[arg(long)]
         start_unix: Option<i64>,
@@ -266,23 +288,27 @@ fn same_file(existing: &Path, other: &Path) -> bool {
 
 fn run(cli: Cli) -> Result<(), String> {
     match cli.command {
-        Cmd::Layouts { seeds, length_cells, out } => {
+        Cmd::Layouts { seeds, length_cells, rock, out } => {
+            let rocks = rock.rockwork(length_cells);
+            rocks.validate()?;
             std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
             for seed in seeds {
                 let cfg = WorldConfig { length_cells, depth_m: 0.5, seed };
                 cfg.validate().map_err(|e| e.to_string())?;
                 let path = out.join(format!("layout-{seed}.png"));
-                write_layout_png(&generate_layout(&cfg), &path).map_err(|e| format!("{}: {e}", path.display()))?;
+                write_layout_png(&generate_layout_with(&cfg, &rocks), &path)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
                 println!("{}", path.display());
             }
             Ok(())
         }
-        Cmd::New { seed, length_cells, depth_m, start_unix, out } => {
+        Cmd::New { seed, length_cells, depth_m, rock, start_unix, out } => {
             let start = start_unix.unwrap_or_else(|| {
                 std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
             });
             let cfg = WorldConfig { length_cells, depth_m, seed };
-            let world = World::create(cfg, Params::default_params(), start).map_err(|e| e.to_string())?;
+            let world = World::create_with(cfg, &rock.rockwork(length_cells), Params::default_params(), start)
+                .map_err(|e| e.to_string())?;
             save(&world, &out).map_err(|e| format!("{}: {e}", out.display()))?;
             println!("created {} ({:.1} L)", out.display(), world.cfg.gross_litres());
             Ok(())
@@ -291,7 +317,18 @@ fn run(cli: Cli) -> Result<(), String> {
             run_forward(&file, days, threads, log.as_deref(), !no_feed, feed_share, &out)
         }
         Cmd::Hatch {
-            species, generations, population, days, seed, threads, water, water_log, rising_water, steps, out, resume,
+            species,
+            generations,
+            population,
+            days,
+            seed,
+            threads,
+            water,
+            water_log,
+            rising_water,
+            steps,
+            out,
+            resume,
         } => {
             let threads = match threads {
                 Some(n) => n,
@@ -330,8 +367,10 @@ fn run(cli: Cli) -> Result<(), String> {
                     tank = Some(found);
                     let mut from = format!("the open water of {}", path.display());
                     if let Some(dir) = &water_log {
-                        from +=
-                            &format!(", its concentrations the mean of the last full tank day in {}, particles and drifting cells following that day", dir.display());
+                        from += &format!(
+                            ", its concentrations the mean of the last full tank day in {}, particles and drifting cells following that day",
+                            dir.display()
+                        );
                     }
                     (held, from)
                 }

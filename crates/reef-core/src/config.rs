@@ -51,9 +51,15 @@ pub struct WorldConfig {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ConfigError {
-    Length { got: usize },
-    Depth { got: f64 },
+    Length {
+        got: usize,
+    },
+    Depth {
+        got: f64,
+    },
     Params(String),
+    /// The rock chosen for a new tank (`layout::Rockwork`) was refused; says why.
+    Rock(String),
 }
 
 impl std::fmt::Display for ConfigError {
@@ -66,6 +72,7 @@ impl std::fmt::Display for ConfigError {
                 write!(f, "tank depth must be {MIN_DEPTH_M} to {MAX_DEPTH_M} m, got {got}")
             }
             ConfigError::Params(why) => write!(f, "parameters rejected: {why}"),
+            ConfigError::Rock(why) => write!(f, "{why}"),
         }
     }
 }

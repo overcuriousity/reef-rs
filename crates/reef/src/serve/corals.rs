@@ -322,11 +322,11 @@ mod tests {
         assert_eq!(&k[n..], w.front.kinds_bytes());
     }
 
-    /// The small tank with one xenia frag in the rock layer, its left foot at fine cell (52, 45).
+    /// The small tank with one xenia frag in the rock layer, its left foot at fine cell (52, 73).
     fn one_xenia() -> World {
         let mut w = crate::test_world::small(3, 0);
         assert_eq!(w.corals.species[1].name, "pulsing_xenia");
-        w.add_frag(1, 0, Layer::Rock, 52, 45).unwrap();
+        w.add_frag(1, 0, Layer::Rock, 52, 73).unwrap();
         w
     }
 
@@ -371,25 +371,25 @@ mod tests {
         let w = one_xenia();
         // a stalk 3 fine cells wide (the species' `stalk_width_cells`) and 4 rows high, cells
         // row by row from the foot up, left to right; colony 0, the rock layer, flags patch and
-        // soft; one stalk of colony 0, 4 steps straight up from its foot at (53, 45), the
+        // soft; one stalk of colony 0, 4 steps straight up from its foot at (53, 73), the
         // angle 0 (up); no tips
         #[rustfmt::skip]
         let expected: Vec<u8> = vec![
             12, 0, 0, 0,
-            52, 0, 45, 0, 0, 0, 0, 3,
-            53, 0, 45, 0, 0, 0, 0, 3,
-            54, 0, 45, 0, 0, 0, 0, 3,
-            52, 0, 44, 0, 0, 0, 0, 3,
-            53, 0, 44, 0, 0, 0, 0, 3,
-            54, 0, 44, 0, 0, 0, 0, 3,
-            52, 0, 43, 0, 0, 0, 0, 3,
-            53, 0, 43, 0, 0, 0, 0, 3,
-            54, 0, 43, 0, 0, 0, 0, 3,
-            52, 0, 42, 0, 0, 0, 0, 3,
-            53, 0, 42, 0, 0, 0, 0, 3,
-            54, 0, 42, 0, 0, 0, 0, 3,
+            52, 0, 73, 0, 0, 0, 0, 3,
+            53, 0, 73, 0, 0, 0, 0, 3,
+            54, 0, 73, 0, 0, 0, 0, 3,
+            52, 0, 72, 0, 0, 0, 0, 3,
+            53, 0, 72, 0, 0, 0, 0, 3,
+            54, 0, 72, 0, 0, 0, 0, 3,
+            52, 0, 71, 0, 0, 0, 0, 3,
+            53, 0, 71, 0, 0, 0, 0, 3,
+            54, 0, 71, 0, 0, 0, 0, 3,
+            52, 0, 70, 0, 0, 0, 0, 3,
+            53, 0, 70, 0, 0, 0, 0, 3,
+            54, 0, 70, 0, 0, 0, 0, 3,
             1, 0,
-            0, 0, 4, 0, 53, 0, 45, 0, 53, 0, 44, 0, 53, 0, 43, 0, 53, 0, 42, 0, 0,
+            0, 0, 4, 0, 53, 0, 73, 0, 53, 0, 72, 0, 53, 0, 71, 0, 53, 0, 70, 0, 0,
             0, 0,
         ];
         assert_eq!(shapes(&w), expected);
@@ -403,14 +403,14 @@ mod tests {
         // a stalk that bends to the right and then down past the horizontal, and a second one
         let step = |x, y| StalkStep { x, y, upright: false };
         let bent = Stalk {
-            steps: vec![step(53, 45), step(54, 44), step(56, 44), step(57, 45)],
-            tip: (57.5, 45.5),
+            steps: vec![step(53, 73), step(54, 72), step(56, 72), step(57, 73)],
+            tip: (57.5, 73.5),
             angle: 0.75 * PI,
         };
         let other = Stalk { steps: vec![step(40, 30)], tip: (40.0, 29.0), angle: -0.25 * PI };
         w.corals.colonies[0].stalks = vec![bent, other];
         let (stalks, _) = stalks_of(&shapes(&w));
-        assert_eq!(stalks, vec![(0, vec![(53, 45), (54, 44), (56, 44), (57, 45)], 95), (0, vec![(40, 30)], -32)]);
+        assert_eq!(stalks, vec![(0, vec![(53, 73), (54, 72), (56, 72), (57, 73)], 95), (0, vec![(40, 30)], -32)]);
         // the angle wraps into -π..π, π itself (either way round) being 127
         assert_eq!([angle_byte(PI), angle_byte(-PI), angle_byte(0.0)], [127, 127, 0]);
         assert_eq!([angle_byte(-PI / 4.0), angle_byte(2.0 * PI + PI / 4.0), angle_byte(1.75 * PI)], [-32, 32, -32]);

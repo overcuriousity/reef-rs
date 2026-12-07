@@ -34,7 +34,7 @@ pub mod world;
 pub use config::{ConfigError, WorldConfig};
 pub use dynamics::Event;
 pub use equipment::{Command, CommandError};
-pub use layout::{generate_layout, write_layout_png};
+pub use layout::{Rockwork, generate_layout, generate_layout_with, write_layout_png};
 pub use measure::LogWriter;
 pub use params::Params;
 pub use save::{SaveError, load, save};
