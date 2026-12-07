@@ -4,8 +4,11 @@ The hatch is run on the branch `stage2-hatch`, rebased on `stage2-completion-des
 of stage 2: its stocks are adopted after stage 2 is complete.
 
 A first full hatch was run on 2026-12-06 (`docs/gates-stage2.md` on `stage2-hatch`, "The full hatch at
-the completion of stage 2"). It ran clean and its scores rose, but its stocks are not usable: the
-hatched Pocillopora laid down no skeleton in the tank. What was wrong and what changed on 2026-12-07
+the completion of stage 2"). It ran clean and its scores rose, but the hatched Pocillopora laid
+down no skeleton in the tank. **The owner had that hatch's stocks built in all the same on
+2026-12-07** (asked which stocks go into v0.2.0, with this fault named: "Integrate the first hatch's
+stocks"), by merging `stage2-hatch` into `stage2-completion-design`; that branch is no longer needed.
+A hatch with what follows has not been run. What was wrong and what changed on 2026-12-07
 (`docs/params-changelog.md`, the entry of that day; master spec sections 6.5 and 8):
 
 - **The score counts growth** (the owner's ruling): tissue plus reserve plus the skeleton laid down

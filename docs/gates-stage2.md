@@ -652,3 +652,82 @@ time. The plume's bench (`cargo test -p reef-core --release long_plume_of_the_re
 | pH | | |
 | Living strains | | |
 | Colonies | | |
+
+## The full hatch at the completion of stage 2
+
+Run on 2026-12-06 and the night after on the branch `stage2-hatch` (the commit of
+`docs/closing-hatch.md`), on a cloud machine with 4 threads, as that file says:
+
+    tools/closing/hatch.sh        # 4 threads; everything it makes is in closing-run/
+
+    reef migrate worlds/reference-seed7-stage2b.reef --out base.reef --settle-days 0
+    place-frags base.reef check.reef 0:stock0 1:stock0 0:naive 1:naive
+    reef run check.reef --days 10 --threads 4 --feed-share 0.3 --log log-01 --out c01.reef
+    reef hatch --species <name> --generations 50 --population 32 --days 10 --seed 1 --threads 4 \
+      --water c01.reef --water-log log-01 --out hatch-<name>
+
+Both normal suites passed before the hatch and again with the new stocks built in: 910 tests (509 in
+`reef-core`, 401 in `reef`), 2 min 23 s with the build. No constant had to be pinned again.
+
+The water: the reference tank with four frags (the stocks of before this hatch and two naive ones), fed
+2,274 mg a day, 10 tank days in 17 minutes (11 to 12 ms a step). At the end of day 134: ammonia 1.17,
+nitrite 1.84, nitrate 58.88 µmol/L, pH 7.88, 13 strains. Nitrite was highest on day 128 (5.04) and
+nitrate rose every day (0.18 on day 125). The hatchery took the mean of the last full day: ammonia 0.85,
+nitrite 1.83, nitrate 54.8, phosphate 3.29 µmol/L (the hatch log's `conc`).
+
+| | Pocillopora | Xenia |
+|---|---|---|
+| The hatchery's place: flow, noon light | 0.123 m/s, 294 | 0.051 m/s, 256 |
+| Best, generation 1 → 50, mol C | 3.592e-2 → 4.387e-2 | 1.5542e-1 → 1.5980e-1 |
+| Median, generation 1 → 50, mol C | 3.206e-2 → 4.380e-2 | 1.5382e-1 → 1.5963e-1 |
+| The seeded network alone, mol C | 3.453e-2 | 1.5327e-1 |
+| Alive in every generation | 32 of 32 | 32 of 32 |
+| Polyps out, lit / dark: seeded | 0.94 / 0.95 | 0.94 / 0.95 |
+| Polyps out, lit / dark: stock's best | 0.97 / 0.98 | 0.81 / 0.81 |
+| Pulsing, lit / dark: seeded | | 0.063 / 0.063 |
+| Pulsing, lit / dark: stock's best | | 0.020 / 0.011 |
+| The log's verdict | kept all four | kept polyps out, left pulsing |
+| Wall time, 4 threads | 3 h 6 min | 2 h 35 min |
+
+- The best score rose in every generation of both species and was still rising at the end:
+  Pocillopora by 22 %, xenia by 2.8 %.
+- Xenia's best of the first generation (polyps out 0.51, the naive network's value) scored above the
+  seeded network. Its polyps then came out further generation by generation (0.71 at 10, 0.80 at 30),
+  and its pulsing fell from 0.028 to 0.020 lit and 0.011 dark. Why pulsing does not pay in this side
+  world is not traced.
+- The hatch ran once through and was not taken up from a stop. A first start was lost in the water's
+  fifth day when the cloud machine was stopped; the water was made again from nothing and gave the same
+  numbers day by day.
+- Both stocks are built in (`crates/reef-core/species/<name>/stock.bin`); logs in
+  `docs/hatch/<name>/hatch-log.jsonl`.
+
+### The new stock against naive, fed, 10 tank days
+
+    reef migrate worlds/reference-seed7-stage2b.reef --out base-newstock.reef --settle-days 0
+    place-frags base-newstock.reef readout.reef 0:stock0 1:stock0 0:naive 1:naive
+    reef run readout.reef --days 10 --threads 4 --feed-share 0.3 --log log-readout --out readout-end.reef
+    python3 tools/coral_readout.py log-readout
+
+The tank was carried over again with the program that holds the new stocks: `place-frags` takes a stock
+from the tank's file, and the `base.reef` of the hatch script still held the stocks of before. (A first
+run on `base.reef` gave the water's run again, figure for figure.) 16 minutes. Every colony alive, none
+gained a cell, the books closed. Extension and pulsing are means over the last day's lit and dark hours;
+the score is tissue plus reserve, from the placing to the end of day 10.
+
+| | Place: flow, noon PAR mean | Polyps out, lit / dark | Pulsing, lit / dark | Score, mmol C | Reserve, mmol C | Skeleton, mmol |
+|---|---|---|---|---|---|---|
+| Pocillopora stock 0 | (326,47), 0.228 m/s, 67 | 0.98 / 0.98 | | 28.30 → 47.67 | 4.72 → 22.06 | 124.01 → 124.52 |
+| Pocillopora naive | (309,78), 0.035 m/s, 26 | 0.50 / 0.50 | | 24.26 → 22.33 | 4.04 → 0.48 | 124.01 → 126.62 |
+| Xenia stock 0 | (317,56), 0.142 m/s, 83 | 0.82 / 0.81 | 0.021 / 0.011 | 187.48 → 177.99 | 31.25 → 19.70 | |
+| Xenia naive | (334,57), 0.116 m/s, 48 | 0.50 / 0.50 | 0.033 / 0.033 | 150.46 → 139.05 | 25.08 → 11.66 | |
+
+- Both stocks behave in the tank as their best frag did in the hatchery.
+- Pocillopora's stock gained 19.4 mmol C where the naive frag lost 1.9. Its skeleton grew by 0.51 mmol
+  against the naive frag's 2.61: the score counts tissue and reserve, not skeleton.
+- Both xenia frags lost reserve, the stock 11.6 and the naive 13.4 mmol C; the stock's frag is the
+  larger from the placing (156 against 125 mmol C of tissue).
+- The stock frags stand at the better places (more current and more light), and the places were not
+  swapped, so the table does not separate the network from the place.
+- The corals ate 3.3 to 3.5 mmol C a day (1.2 to 1.3 with the stocks of before) and fixed 4.2 to 5.5
+  against 7.5 to 8.3 burnt. The water at the end of day 134: ammonia 1.39, nitrite 1.86, nitrate 62.60
+  µmol/L, phosphate 3.1 to 3.8 µmol/L over the last day, pH 7.89, 13 strains.
