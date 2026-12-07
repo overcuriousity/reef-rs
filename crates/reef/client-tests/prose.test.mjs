@@ -1,0 +1,76 @@
+// The panels hold labels and values, no sentences (the owner: no prose in menus and panels).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+import { eventText, modeText } from "../client/js/readouts.js";
+import { sheetRows, fitRows } from "../client/js/sheets.js";
+
+const here = new URL("../client/", import.meta.url);
+const MOST_WORDS = 6;
+const words = (text) => text.trim().split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+
+// The text nodes of the page's panels: [panel, text]. A confirmation's line (`.result`, the
+// status of what was just done) is excepted.
+function panelTexts(html) {
+  const out = [];
+  const panel = /<section id="([^"]+)" class="panel[^"]*"[^>]*>([\s\S]*?)<\/section>/g;
+  for (const [, id, body] of html.matchAll(panel)) {
+    for (const [, text] of body.matchAll(/>([^<>]+)</g)) if (text.trim()) out.push([id, text.trim()]);
+  }
+  return out;
+}
+
+// The text a panel's module writes itself: its string and template literals, a `${...}` counted
+// as one word. Excepted are confirmations: what is asked in a dialog (`confirm(`), what the
+// result line says of a thing done or refused (`say(`, `forget(`, `explain`'s answers), and the
+// reason given with a thrown error, which reaches the page through the result line only.
+function writtenTexts(source) {
+  const out = [];
+  let excepted = 0;
+  let explaining = false;
+  source.split("\n").forEach((line, i) => {
+    const code = line.trim();
+    if (code.startsWith("//")) return;
+    if (/^export function explain\(/.test(line)) explaining = true;
+    else if (line === "}") explaining = false;
+    if (explaining) return;
+    if (/\bconfirm\(/.test(code)) excepted = 1;
+    const skip = excepted > 0 || /\b(say|forget)\(|throw new |return ["`]|case \d+:/.test(code);
+    // (a dialog's question runs to the line that closes the call)
+    if (excepted > 0 && /\);\s*$/.test(code)) excepted = 0;
+    if (skip) return;
+    for (const m of code.matchAll(/"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\\n]|\\.)*)`/g)) {
+      const text = (m[1] ?? m[2]).replace(/\$\{[^}]*\}/g, "X");
+      if (/^[#.\[]|^[a-z-]+$|[=<>{}]|^M /.test(text)) continue;
+      out.push([i + 1, text]);
+    }
+  });
+  return out;
+}
+
+test("no_panel_holds_a_sentence", () => {
+  const html = readFileSync(new URL("index.html", here), "utf8");
+  const texts = panelTexts(html);
+  assert.ok(texts.length > 20, "the page's panels were read");
+  for (const [id, text] of texts) assert.ok(words(text) <= MOST_WORDS, `#${id}: "${text}"`);
+  for (const name of ["controls.js", "readouts.js", "lens.js", "sheets.js"]) {
+    const written = writtenTexts(readFileSync(new URL(`js/${name}`, here), "utf8"));
+    assert.ok(written.length > 0, `${name} was read`);
+    for (const [line, text] of written) assert.ok(words(text) <= MOST_WORDS, `${name}:${line}: "${text}"`);
+  }
+});
+
+test("what_the_panels_say_of_the_tank_is_short", () => {
+  const said = [
+    eventText({ Born: { id: 7, parent: 3, step: 100, abilities: 1 } }),
+    eventText({ Extinct: { id: 12, step: 100 } }),
+    eventText({ Culled: { id: 9, step: 100 } }),
+    modeText({ mode: "Live" }), modeText({ mode: { FastForward: { done: 8640, total: 86400 } } }),
+  ];
+  const needs = { par_min: 104, par_stress: 314, flow_min: 0.12, temp_max_c: 30, omega_min: 2.5, feeds_on: ["particles"] };
+  const checks = ["light", "current", "temperature", "saturation", "food"].map((need) => ({ need, met: true, value: 1.5, places: 10 }));
+  for (const r of sheetRows({ needs, checks, places: { standable: 6354 } })) said.push(r.value, r.note);
+  for (const [label, value] of fitRows({ can_place: true, par_noon: 240, light: "ok", flow_m_s: 0.2, flow: "ok" })) said.push(label, value);
+  for (const text of said) assert.ok(words(String(text)) <= MOST_WORDS, `"${text}"`);
+});

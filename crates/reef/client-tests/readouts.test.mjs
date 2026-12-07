@@ -156,9 +156,9 @@ test("the_mode_is_said_in_days", () => {
 
 test("events_are_told_in_plain_words", () => {
   assert.equal(eventText({ Born: { id: 7, parent: 3, step: 100, abilities: 17 } }),
-    "a new strain appeared: strain 7, from strain 3 (aerobic heterotroph, phototroph)");
-  assert.equal(eventText({ Extinct: { id: 12, step: 100 } }), "strain 12 died out");
-  assert.equal(eventText({ Culled: { id: 9, step: 100 } }), "strain 9 was removed to keep within the limit on strains");
+    "strain 7 from 3: aerobic heterotroph, phototroph");
+  assert.equal(eventText({ Extinct: { id: 12, step: 100 } }), "strain 12: died out");
+  assert.equal(eventText({ Culled: { id: 9, step: 100 } }), "strain 9: removed (strain limit)");
   assert.equal(eventText({ Command: { step: 100, text: "Feed { grams: 1.0 }" } }), "command: Feed { grams: 1.0 }");
   // an event this page does not know is shown as it came
   assert.equal(eventText({ Odd: { step: 1 } }), 'Odd: {"step":1}');
@@ -172,8 +172,8 @@ test("the_last_twenty_events_are_kept_newest_first", () => {
   assert.equal(log.list.length, 1);
   for (let i = 2; i <= 30; i++) log.add([{ Extinct: { id: i, step: 5 + i } }]);
   assert.equal(log.list.length, 20);
-  assert.deepEqual(log.list[0], { step: 35, day: 0, text: "strain 30 died out" });
-  assert.equal(log.list[19].text, "strain 11 died out");
+  assert.deepEqual(log.list[0], { step: 35, day: 0, text: "strain 30: died out" });
+  assert.equal(log.list[19].text, "strain 11: died out");
   log.add([{ Command: { step: 8640 * 2 + 1, text: "Rollback" } }]);
   assert.equal(log.list[0].day, 2);
   log.add(undefined);

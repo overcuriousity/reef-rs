@@ -230,13 +230,13 @@ export function eventText(event) {
   const e = event[kind] || {};
   switch (kind) {
     case "Born": {
-      const from = e.parent === null || e.parent === undefined ? "" : `, from strain ${e.parent}`;
-      return `a new strain appeared: strain ${e.id}${from} (${groupName(e.abilities)})`;
+      const from = e.parent === null || e.parent === undefined ? ", new" : ` from ${e.parent}`;
+      return `strain ${e.id}${from}: ${groupName(e.abilities)}`;
     }
     case "Extinct":
-      return `strain ${e.id} died out`;
+      return `strain ${e.id}: died out`;
     case "Culled":
-      return `strain ${e.id} was removed to keep within the limit on strains`;
+      return `strain ${e.id}: removed (strain limit)`;
     case "Command":
       // (a key holder's command, or the server's own: a rollback, a fast forward's start)
       return `command: ${e.text}`;
@@ -439,7 +439,7 @@ export class Readouts {
       },
       (err) => {
         if (asked !== this.asked) return;
-        this.trouble = `the history could not be read: ${err.message}`;
+        this.trouble = `History: not read (${err.message})`;
         this.drawChart();
       },
     );
@@ -476,11 +476,11 @@ export class Readouts {
         element(doc, "span", "figure", `${percent(g.share)}, ${figure(g.carbon)} mol C`));
       return item;
     });
-    if (legend.length === 0) legend.push(element(doc, "li", "none", "nothing is alive in the tank"));
+    if (legend.length === 0) legend.push(element(doc, "li", "none", "nothing alive"));
     this.part("legend").replaceChildren(...legend);
 
     const events = this.events.list.map((e) => element(doc, "li", "", `day ${e.day}: ${e.text}`));
-    if (events.length === 0) events.push(element(doc, "li", "none", "nothing has happened since this page was opened"));
+    if (events.length === 0) events.push(element(doc, "li", "none", "none yet"));
     this.part("events").replaceChildren(...events);
   }
 
@@ -507,7 +507,7 @@ export class Readouts {
   note(range, count) {
     if (this.trouble) return this.trouble;
     if (!range) return "no measurements yet";
-    if (count === 1) return `one measurement so far, ${this.when(range.toStep)}`;
+    if (count === 1) return this.when(range.toStep);
     return `${this.when(range.fromStep)} to ${this.when(range.toStep)}`;
   }
 

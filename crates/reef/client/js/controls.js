@@ -369,8 +369,7 @@ export class Controls {
     }
     try {
       const answer = await this.send("api/command", body);
-      this.say(`accepted at step ${answer.step}` + (answer.saved ? "" :
-        "; not yet written to disk: it would be lost if the server were killed now"), !answer.saved);
+      this.say(`accepted at step ${answer.step}` + (answer.saved ? "" : "; not yet on disk"), !answer.saved);
       this.readEquipment();
     } catch (err) {
       this.refused(err);
@@ -412,7 +411,7 @@ export class Controls {
   setNoTank(none) {
     if (this.noTank === none) return;
     this.noTank = none;
-    if (none) this.part("progress").textContent = "there is no aquarium yet: see Aquarium";
+    if (none) this.part("progress").textContent = "Aquarium: none";
     this.show();
   }
 
@@ -425,9 +424,9 @@ export class Controls {
     const was = this.fastForward;
     this.fastForward = Boolean(ff || runIn);
     this.part("progress").textContent = ff ?
-      `a fast forward is running: ${figure(ff.done / STEPS_PER_DAY) ?? "0"} of ${figure(ff.total / STEPS_PER_DAY)} days done; the controls wait for it` :
-      runIn ? (runIn.failed ? "the run-in did not finish: see Aquarium" :
-        `the run-in is under way, day ${runIn.day}: see Aquarium; the controls wait for it`) : "";
+      `Fast forward: day ${figure(ff.done / STEPS_PER_DAY) ?? "0"} of ${figure(ff.total / STEPS_PER_DAY)}` :
+      runIn ? (runIn.failed ? "Run-in: not finished" :
+        `Run-in: day ${runIn.day}`) : "";
     if (was === this.fastForward) return;
     this.part("with-key").disabled = this.fastForward;
     // it ended: the key holder's own settings are back, and there are new copies

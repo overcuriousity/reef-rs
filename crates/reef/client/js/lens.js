@@ -212,7 +212,7 @@ export class Lens {
       this.failures++;
       wait = retryDelayMs(AGAIN_MS, this.failures, err.retryAfterS);
       this.legend.replaceChildren(Object.assign(this.doc.createElement("li"), {
-        textContent: `the lens could not be filled: ${err.message}`,
+        textContent: `Lens: not filled (${err.message})`,
       }));
     }
     this.asking = false;
