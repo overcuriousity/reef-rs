@@ -27,9 +27,10 @@
 //   pointer moved, the hover text with a pH between 7 and 9 and letting the pointer through;
 // - the readouts panel, opened with the keyboard, shows a pH between 7 and 9 and a chart of 7
 //   days with at least one point (screenshot `readouts-<name>`), and Escape closes it;
-// - the lens, chosen from the menu and held over the sand, fills and lists at least one strain
-//   (screenshot `lens-<name>`); a click opens the inspector with a line of descent and the
-//   network drawn with one node per input (screenshot `inspector-<name>`);
+// - a layer (the phototrophs), chosen from the menu, comes with its legend (screenshot
+//   `layer-<name>`); a click on the sand opens the cell's sheet, and a strain from it the
+//   inspector with a line of descent and the network drawn with one node per input
+//   (screenshot `inspector-<name>`);
 // - with the server's key given: the controls show only the key's field at first; with the key
 //   entered, feeding 1 g is answered "accepted at step N" (screenshot `controls-<name>`); the
 //   key is in no storage, not in the page's address and in no request's address;
@@ -283,20 +284,28 @@ try {
   await page.keyboard.press("Escape");
   check(await page.evaluate(() => document.getElementById("readouts").hidden), "Escape did not close the readouts");
 
-  // the lens over the sand bed, a few art pixels above the tank's floor
+  // a layer over the tank; a click on the sand bed, a few art pixels above the tank's floor
   await page.mouse.move(middle.x + 3, middle.y + 3);
   // placing is for a desktop's window: a window as narrow as a phone's offers no shop
   const shopOffered = await page.isVisible('#menu button[data-panel="shop"]');
   check(shopOffered === (VIEWPORT.width > 600), `at ${VIEWPORT.width} CSS pixels across the shop is ${shopOffered ? "" : "not "}offered`);
-  await page.click('#menu button[data-panel="lens"]');
-  const sand = { x: Math.round(VIEWPORT.width / 3), y: (m.tankTop + (sceneH - 12) * m.scale) / DPR };
-  await page.mouse.move(sand.x, sand.y, { steps: 3 });
-  const lensFilled = await page.waitForFunction(() => Number(document.getElementById("lens-glass").dataset.filled) > 0 &&
-    document.querySelectorAll("#lens-legend button[data-strain]").length > 0, null, { timeout: 8000 }).catch(() => null);
-  check(lensFilled !== null, "the lens did not fill with strains over the sand");
-  await page.screenshot({ path: join(outdir, `lens-${name}`) });
-  // (the cell under the pointer may be empty: the legend's first strain is opened instead)
-  await page.click("#lens-legend button[data-strain]");
+  await page.click('#menu button[data-panel="layers"]');
+  // (the rock layer lies back in the tank: its bed is drawn a little above the picture's floor)
+  const sand = { x: Math.round(VIEWPORT.width / 3), y: (m.tankTop + (sceneH - 30) * m.scale) / DPR };
+  await page.click('#layers button[data-layer="phototrophs"]');
+  const layerShown = await page.waitForFunction(() => !document.querySelector('#layers [data-l="legend"]').hidden &&
+    / mol C$/.test(document.querySelector('#layers [data-l="hi"]').textContent), null, { timeout: 8000 }).catch(() => null);
+  check(layerShown !== null, "the phototrophs' layer did not come with its legend");
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(outdir, `layer-${name}`) });
+  // the sand's cell sheet, and from it a strain
+  // (deep in a new tank's sand nothing lives yet: cell by cell upward to the bed's top)
+  for (let up = 0; up < 16; up++) {
+    await page.mouse.click(sand.x, sand.y - (up * 4 * m.scale) / DPR);
+    const found = await page.waitForSelector("#inspector ul.legend button", { timeout: 1500 }).catch(() => null);
+    if (found) break;
+  }
+  await page.click("#inspector ul.legend button", { timeout: 5000 }).catch(() => {});
   const inspected = await page.waitForFunction(() => {
     const root = document.getElementById("inspector");
     const inputs = root.querySelectorAll('.network circle[data-layer="in"]').length;
@@ -305,10 +314,10 @@ try {
   }, null, { timeout: 8000 }).catch(() => null);
   check(inspected !== null, "the inspector did not show a strain's descent and network");
   await page.screenshot({ path: join(outdir, `inspector-${name}`) });
-  // Escape closes the inspector and the lens
+  // Escape closes the inspector and the layers
   await page.keyboard.press("Escape");
-  check(await page.evaluate(() => document.getElementById("inspector").hidden && document.getElementById("lens").hidden),
-    "Escape did not close the inspector and the lens");
+  check(await page.evaluate(() => document.getElementById("inspector").hidden && document.getElementById("layers").hidden),
+    "Escape did not close the inspector and the layers");
 
   if (key) {
     await page.mouse.move(middle.x - 3, middle.y - 3);

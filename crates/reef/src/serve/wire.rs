@@ -363,6 +363,19 @@
 //!   where nothing lives.
 //!   404 when (X, Y) is outside the tank, 400 when W or H is 0 or above 48, or a number is
 //!   missing or not a whole number.
+//! - `GET /api/layer/{name}` (public): a layer of the tank for the overlay; `name` is `light`
+//!   (µmol photons/m²/s from 400 nm: the water's, and on rock and sand what their films
+//!   receive), `current` (the rock layer's water speed, m/s), `phototrophs`, `nitrifiers`
+//!   (ammonia and nitrite oxidisers), `denitrifiers`, `heterotrophs` (the carbon of the strains
+//!   with that ability in a sand cell, or on a rock cell's surface and in its inside, mol C),
+//!   `reserve` (a colony's reserve as a share of the most it can hold) or `stress` (the mean
+//!   over a colony's living patches, 0 to 1). The first six answer `{"name","w","h","unit",
+//!   "lo","hi","log","cells":[...]}`: one whole number per environment cell, row-major, 255
+//!   where the layer has nothing (the current in rock and sand, the microbes in open water),
+//!   else 0 for `lo` to 254 for `hi`, evenly, or along the logarithm where `log` is true (the
+//!   microbes: `hi` is the largest value in the tank, `lo` a ten-thousandth of it). The last
+//!   two answer `{"name","unit","lo","hi","log","colonies":[[id, n], ...]}`, n as above, for
+//!   every living colony. 404 for any other name.
 //! - `GET /api/equipment` (public): the settings the controls change, as the tank holds them
 //!   now: `{"lamp":{"channels":[{"name","spectrum":[16],"max_umol"}]},"lamp_caps":[per
 //!   channel],"schedule":{"points":[[second_of_day,[level per channel]],...]},

@@ -13,7 +13,7 @@
 //   drifts by (fit.js: Pan) and is dragged with a mouse, pen or finger; a shorter one stands
 //   in the middle of the room. The mouse wheel zooms in whole steps from the fitted size to
 //   ZOOM_MAX times it, about the pointer; zoomed, the picture is dragged along and up and
-//   down, and the drift stands still (as it does while placing and in the Lens).
+//   down, and the drift stands still (as it does while placing and while a layer is shown).
 //   The picture's frame is the tank's front glass (projection.js): `artAt` gives places in
 //   the picture, and whoever needs a cell turns them into one with `unproject` at the depth
 //   of the layer meant. Over the picture lies the overlay (`overlay`; ghost.js): the frag
@@ -71,9 +71,9 @@ export class View {
     // told where the tank lies after every fit: `{ left, top, width, height }` of what is
     // shown of it, in CSS pixels (the page's text over the tank is placed by it)
     this.onPlace = null;
-    // the drift stands still while this is set (lens.js); a drag still pans
+    // the drift stands still while this is set (a layer is shown); a drag still pans
     this.driftHeld = false;
-    // the shop holds the drift too, while a frag is being placed (the lens sets `driftHeld`)
+    // the shop holds the drift too, while a frag is being placed (a layer shown sets `driftHeld`)
     this.placing = false;
     // the wheel's turn not yet made into a step of zoom, CSS pixels (fit.js: wheelSteps)
     this.wheelRest = 0;
@@ -270,7 +270,7 @@ export class View {
     this.lastMs = ms;
     if (!this.layout) return;
     this.putPicture(ms);
-    // (the lens holds the drift: what it shows stays under the pointer)
+    // (a layer shown holds the drift: what is read stays in place)
     if (!this.driftHeld && !this.placing) this.pan.tick(dt);
     if (this.dirty || this.pan.offset !== this.paintedOffset || this.pan.offsetY !== this.paintedOffsetY) this.paint();
   }

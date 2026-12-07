@@ -337,18 +337,7 @@ button:disabled {
   overflow-wrap: anywhere;
 }
 
-/* ---- the lens and the inspector ---- */
-
-/* round, beside the pointer (lens.js places and sizes it in whole device pixels); it never
-   takes the pointer */
-#lens-glass {
-  position: fixed;
-  border-radius: 50%;
-  border: 1px solid #9c9c9c;
-  background: rgba(0, 0, 0, 0.7);
-  image-rendering: pixelated;
-  pointer-events: none;
-}
+/* ---- the layers and the inspector ---- */
 
 /* below the quick readings */
 .panel.left {
@@ -358,9 +347,31 @@ button:disabled {
   max-height: calc(100vh - 136px);
 }
 
-#lens-legend li {
-  display: block;
+#layers [data-l="list"] {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
 }
+
+#layers [data-l="list"] button[aria-pressed="true"] {
+  background: #e8e8e8;
+  color: #111;
+}
+
+#layers [data-l="legend"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  white-space: nowrap;
+}
+
+#layers [data-l="ramp"] {
+  flex: 1;
+  min-width: 60px;
+  height: 10px;
+}
+
 
 .panel h2 button {
   float: right;

@@ -2,7 +2,7 @@
 //
 // The server allows each client 4 questions a second on the public inspector routes and
 // answers 429 above; viewers must not slow the simulation down, so the page asks at most
-// QUESTIONS_PER_S in any one second, whoever asks (the lamp, the readouts, the lens, the
+// QUESTIONS_PER_S in any one second, whoever asks (the lamp, the readouts, the layers, the
 // inspector): every `get` of the page's one Api waits its turn, in the order asked.
 // Commands (`post`) are a key holder's and do not wait.
 //
@@ -44,7 +44,7 @@ export function failureText(err) {
 // The longest wait between two tries of a question that is asked again and again.
 export const LONGEST_RETRY_MS = 30000;
 
-// How long to wait before a repeated question (the lens, the inspector) is asked again:
+// How long to wait before a repeated question (the layers, the inspector) is asked again:
 // `baseMs` after an answer; after `failures` failures in a row twice as long with each, up to
 // LONGEST_RETRY_MS, and never sooner than the server asked (`retryAfterS`).
 export function retryDelayMs(baseMs, failures, retryAfterS = null) {

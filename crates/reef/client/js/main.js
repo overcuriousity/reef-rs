@@ -17,7 +17,7 @@
 // coral scene draws no corals; the front layer is drawn all the same.
 //
 // Over the canvas lies page text: the menu and its panels (menu.js, readouts.js, sheets.js),
-// the inspector (opened from the lens or from the selected coral's bar), the selected coral's
+// the inspector (opened by a click with a layer shown, or from the selected coral's bar), the selected coral's
 // bar and under it the quick readings on the tank's top left corner (the readings seen with
 // the menu), the storage error's red line. Over the tank's picture lie the frag being placed
 // and the selected coral's outline (ghost.js).
@@ -36,7 +36,7 @@ import { Controls } from "./controls.js";
 import { coralSceneOf, materialsOf } from "./coralscene.js";
 import { CoralFeed, Corals } from "./corals.js";
 import { Inspector, Selection } from "./inspector.js";
-import { Lens, isClick } from "./lens.js";
+import { Layers, isClick, cellUnder } from "./layers.js";
 import { Menu } from "./menu.js";
 import { PROTOCOL, Tank, PerTank } from "./protocol.js";
 import { Readouts, showQuick, groupName } from "./readouts.js";
@@ -100,49 +100,46 @@ function selectionOutline() {
   if (!cs || at < 0) return null;
   return outlineImage(cs.hitColony, cs.width, cs.height, at);
 }
-view.overlay = () => [ghost, selectionOutline()];
+// The layer shown, as a picture over the tank's (layers.js), or null.
+function layerPicture() {
+  if (!shown || layers.name === null) return null;
+  const cs = view.coralScene;
+  const ids = (tank.frame ? tank.frame.colonies || [] : []).map((row) => row.id);
+  return layers.image(shown.scene.width, shown.scene.height, shown.scene.cellPx, cs ? cs.hitColony : null, ids);
+}
+view.overlay = () => [layerPicture(), ghost, selectionOutline()];
 controls.onKey = () => {
   aquarium.keyChanged();
   shop.keyChanged();
   selection.keyChanged();
 };
 inspector.keyNow = () => controls.key;
-const lens = new Lens({
-  canvas,
-  view,
-  api,
-  glass: document.getElementById("lens-glass"),
-  legend: document.getElementById("lens-legend"),
+const layers = new Layers(document.getElementById("layers"), api, {
   isLive: () => live,
-  // a strain's group, from the newest frame
-  groupOf(id) {
-    const s = tank.frame && (tank.frame.strains || []).find((row) => row.id === id);
-    return s ? groupName(s.abilities) : "";
-  },
-  // a click in lens mode: the cell's densest strain, or the cell's own sheet
-  onPick({ x, y, strain }) {
-    if (strain !== null) inspector.showStrain(strain);
-    else inspector.showCell(x, y);
+  // with a layer shown the view stands still: what is read stays in place
+  onChange: () => {
+    view.driftHeld = layers.name !== null;
+    view.draw();
   },
 });
 new Menu(document, document.getElementById("menu"), {
   onToggle(name, open) {
     if (name === "readouts") readouts.setOpen(open);
-    if (name === "lens") lens.setOn(open);
+    if (name === "layers") layers.setOpen(open);
     if (name === "controls") controls.setOpen(open);
     if (name === "species") sheets.setOpen(open);
     if (name === "shop") shop.setOpen(open);
     if (name === "aquarium") aquarium.setOpen(open);
   },
 });
-// A click on the tank (not a drag) while the lens is off and no frag is being placed: with a
+// A click on the tank (not a drag) while no frag is being placed: with a
 // species sheet open, the fit of a frag at that place (shop.js: placeUnder); otherwise the
 // coral drawn on top there is selected (coralscene.js: colonyAt), and a click on water, rock
-// or sand selects nothing. (In lens mode the lens takes the click.)
+// or sand selects nothing; with a layer shown it opens that cell's sheet.
 let downAt = null;
 canvas.addEventListener("pointerdown", (e) => (downAt = [e.clientX, e.clientY]));
 canvas.addEventListener("click", (e) => {
-  if (lens.on || shop.placing || !shown || !isClick(downAt, e.clientX, e.clientY)) return;
+  if (shop.placing || !shown || !isClick(downAt, e.clientX, e.clientY)) return;
   const art = view.artAt(e.clientX, e.clientY);
   if (!art) return;
   if (sheets.sheetOpen) {
@@ -150,7 +147,14 @@ canvas.addEventListener("click", (e) => {
     if (at) sheets.fitAt(at.layer, at.x, at.y);
     return;
   }
-  selection.click(shown.coralScene ? shown.coralScene.colonyAt(art.x, art.y) : null);
+  const colony = shown.coralScene ? shown.coralScene.colonyAt(art.x, art.y) : null;
+  selection.click(colony);
+  if (colony === null && layers.name !== null) {
+    const cell = cellUnder(shown.scene.width, shown.scene.cellPx, art.x, art.y);
+    if (cell.x >= 0 && cell.y >= 0 && cell.x < shown.scene.cellsWide && cell.y < shown.scene.cellsHigh) {
+      inspector.showCell(cell.x, cell.y);
+    }
+  }
 });
 // The selected coral's bar lies on the top left corner of what is shown of the tank, the quick
 // readings under it (at the corner when nothing is selected).
@@ -351,8 +355,8 @@ function drawPicture() {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
   if (pictureWaits) drawPicture();
-  // the lens and the inspector ask again
-  lens.wake();
+  // the layer shown and the inspector ask again
+  layers.wake();
   inspector.wake();
 });
 
@@ -419,7 +423,7 @@ connect(streamUrl(), tank, {
     // another protocol: nothing is asked again
     if (status === "mismatch") clearTimeout(lampTimer);
     if (live) {
-      lens.wake();
+      layers.wake();
       inspector.wake();
     }
   },

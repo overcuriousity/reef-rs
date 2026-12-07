@@ -42,7 +42,7 @@
 //   added to the linear colour before the transfer curve. None when the lamp is off.
 // - Haze: each art pixel at depth d is mixed toward the back pane's colour of its picture row
 //   by HAZE × d, on the sRGB bytes (`hazed`, one rule for everything drawn in the tank).
-// This is picture only: films do not grow by what is drawn here; the lens and the inspector
+// This is picture only: films do not grow by what is drawn here; the layers and the inspector
 // read the light picture, never these pixels or `rowLight`. With no light everything is black.
 // The coral scene (coralscene.js) lights the front layer's sand and rock by the same front
 // share, from this `rowLight`.

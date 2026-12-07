@@ -45,6 +45,10 @@ pub enum Question {
         w: usize,
         h: usize,
     },
+    /// One of the tank's layers (`LAYERS`), for the overlay.
+    Layer {
+        name: String,
+    },
     /// The equipment's settings.
     Equipment,
     /// Every species the tank knows.
@@ -124,6 +128,7 @@ pub fn answer(world: &World, q: &Question, fast_forward: bool) -> Result<Value, 
         Question::Colony { id } => colony(world, id),
         Question::Patch { layer, x, y } => patch(world, layer, x, y),
         Question::Region { x, y, w, h } => region(world, x, y, w, h),
+        Question::Layer { ref name } => layer(world, name),
         Question::Equipment => equipment(world, fast_forward),
         Question::SpeciesList => Ok(species_list(world)),
         Question::Species { .. } | Question::Fit { .. } => answer_known(world, &Known::of(world), q),
@@ -333,6 +338,95 @@ fn equipment(world: &World, fast_forward: bool) -> Result<Value, InspectError> {
     // the day's programme a lamp held by hand is given back to
     v["schedule_default"] = json!(reef_core::light::default_schedule());
     Ok(v)
+}
+
+/// The layers the overlay can show: the light, the current, the microbes of one kind, and the
+/// corals' reserve and stress.
+pub const LAYERS: [&str; 8] =
+    ["light", "current", "phototrophs", "nitrifiers", "denitrifiers", "heterotrophs", "reserve", "stress"];
+
+/// A layer's byte for "nothing to show here".
+pub const LAYER_NONE: u8 = 255;
+/// How far below its largest value a layer on a logarithmic scale reaches.
+const LAYER_LOG_SPAN: f64 = 1.0e4;
+
+/// A value on a layer's scale as a byte, 0 at `lo` to 254 at `hi`.
+fn layer_byte(v: f64, lo: f64, hi: f64, log: bool) -> u8 {
+    let t = if log { (v.max(lo) / lo).ln() / (hi / lo).ln() } else { (v - lo) / (hi - lo) };
+    (254.0 * t.clamp(0.0, 1.0)).round() as u8
+}
+
+/// A layer of the tank by name. For the light, the current and the microbes: one byte per
+/// environment cell, row-major, `LAYER_NONE` where the layer has nothing (the current in rock
+/// and sand, the microbes in open water), else 0 at `lo` to 254 at `hi`, along the logarithm
+/// where `log` is true. For the corals' reserve and stress: `[id, byte]` per living colony.
+fn layer(world: &World, name: &str) -> Result<Value, InspectError> {
+    let g = &world.grid;
+    let cells = |values: Vec<Option<f64>>, unit: &str, log: bool| {
+        let most = values.iter().flatten().fold(0.0f64, |m, v| m.max(*v));
+        let hi = if most > 0.0 { most } else { 1.0 };
+        let lo = if log { hi / LAYER_LOG_SPAN } else { 0.0 };
+        let bytes: Vec<u8> = values.iter().map(|v| v.map_or(LAYER_NONE, |v| layer_byte(v, lo, hi, log))).collect();
+        json!({ "name": name, "w": g.w, "h": g.h, "unit": unit, "lo": lo, "hi": hi, "log": log, "cells": bytes })
+    };
+    let microbes = |abilities: &[Ability]| {
+        let of: Vec<&reef_core::strain::Strain> =
+            world.reg.strains.iter().filter(|s| abilities.iter().any(|a| s.has(*a))).collect();
+        let at = |slot: usize| of.iter().map(|s| s.pore_c[slot]).sum::<f64>();
+        let values = (0..g.w * g.h)
+            .map(|i| g.slot(i % g.w, i / g.w).map(|slot| at(slot) + g.inside_of(slot).map_or(0.0, at)))
+            .collect();
+        cells(values, "mol C", true)
+    };
+    let colonies = |value: &dyn Fn(usize) -> f64| {
+        let rows: Vec<Value> = world
+            .corals
+            .colonies
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.alive)
+            .map(|(i, c)| json!([c.id, layer_byte(value(i), 0.0, 1.0, false)]))
+            .collect();
+        json!({ "name": name, "unit": "share", "lo": 0.0, "hi": 1.0, "log": false, "colonies": rows })
+    };
+    Ok(match name {
+        "light" => {
+            let water = world.light_cells();
+            let surface = world.surface_light();
+            let values = (0..g.w * g.h)
+                .map(|i| {
+                    let light = match g.slot(i % g.w, i / g.w) {
+                        Some(slot) if slot < surface.len() => &surface[slot],
+                        _ => &water.cell[i],
+                    };
+                    Some(LightField::par(light))
+                })
+                .collect();
+            cells(values, "µmol/m²/s", false)
+        }
+        "current" => {
+            let speeds = world.speeds();
+            let values = (0..g.w * g.h)
+                .map(|i| (g.kind(i % g.w, i / g.w) == CellKind::Water).then(|| speeds[0].speed[i] as f64))
+                .collect();
+            cells(values, "m/s", false)
+        }
+        "phototrophs" => microbes(&[Ability::Photo]),
+        "nitrifiers" => microbes(&[Ability::AmmOx, Ability::NitOx]),
+        "denitrifiers" => microbes(&[Ability::Denit]),
+        "heterotrophs" => microbes(&[Ability::AerobicHet]),
+        "reserve" => colonies(&|i| {
+            let c = &world.corals.colonies[i];
+            let full = world.corals.species[c.species as usize].body.reserve_max * c.tissue_c();
+            if full > 0.0 { c.reserve_c / full } else { 0.0 }
+        }),
+        "stress" => colonies(&|i| {
+            let live: Vec<f64> =
+                world.corals.colonies[i].cells.iter().filter(|c| c.host_c > 0.0).map(|c| c.stress as f64).collect();
+            if live.is_empty() { 0.0 } else { live.iter().sum::<f64>() / live.len() as f64 }
+        }),
+        _ => return Err(InspectError::NotFound(format!("no layer {name}"))),
+    })
 }
 
 fn cell(world: &World, x: usize, y: usize) -> Result<Value, InspectError> {
@@ -688,6 +782,38 @@ mod tests {
         assert!(sand.get("inside").is_none(), "{sand}");
         let water = answer(&w, &Question::Cell { x: 5, y: 0 }, false).unwrap();
         assert!(water.get("inside").is_none(), "{water}");
+    }
+
+    #[test]
+    fn a_layer_is_a_byte_per_cell_on_its_own_scale() {
+        assert_eq!(layer_byte(0.5, 0.0, 1.0, false), 127);
+        assert_eq!(layer_byte(7.0, 0.0, 1.0, false), 254);
+        assert_eq!(layer_byte(1.0e-2, 1.0e-4, 1.0, true), 127);
+        assert_eq!(layer_byte(0.0, 1.0e-4, 1.0, true), 0);
+        let w = world(7);
+        let g = &w.grid;
+        for name in LAYERS {
+            let v = answer(&w, &Question::Layer { name: name.into() }, false).unwrap();
+            assert_eq!(v["name"], name);
+            if ["reserve", "stress"].contains(&name) {
+                assert!(v["colonies"].is_array(), "{name}");
+                continue;
+            }
+            let cells = v["cells"].as_array().unwrap();
+            assert_eq!(cells.len(), g.w * g.h, "{name}");
+            assert!(v["hi"].as_f64().unwrap() > v["lo"].as_f64().unwrap(), "{name}");
+            // microbes live in rock and sand, the current runs in the water
+            for (i, b) in cells.iter().enumerate() {
+                let water = g.kind(i % g.w, i / g.w) == CellKind::Water;
+                let none = b.as_u64().unwrap() == LAYER_NONE as u64;
+                match name {
+                    "light" => assert!(!none),
+                    "current" => assert_eq!(none, !water, "{name} at {i}"),
+                    _ => assert_eq!(none, water, "{name} at {i}"),
+                }
+            }
+        }
+        assert!(matches!(answer(&w, &Question::Layer { name: "no".into() }, false), Err(InspectError::NotFound(_))));
     }
 
     #[test]

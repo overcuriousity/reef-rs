@@ -174,6 +174,7 @@ pub fn router(app: AppState) -> Router {
         .route("/api/species/{name}/fit", get(fit))
         .route("/api/history", get(history))
         .route("/api/lens", get(lens))
+        .route("/api/layer/{name}", get(layer))
         .route("/api/equipment", get(equipment))
         .route_layer(middleware::from_fn_with_state(app.clone(), limit_questions));
     Router::new()
@@ -908,6 +909,12 @@ async fn lens(State(app): State<AppState>, query: Result<Query<LensQuery>, Query
         Ok(Query(LensQuery { x, y, w, h })) => inspect_reply(&app, Question::Region { x, y, w, h }).await,
         Err(e) => error(StatusCode::BAD_REQUEST, &e.to_string()),
     }
+}
+
+/// `GET /api/layer/{name}`: one of the tank's layers for the overlay; 404 for a name that is
+/// none of `inspect::LAYERS`.
+async fn layer(State(app): State<AppState>, Path(name): Path<String>) -> Response {
+    inspect_reply(&app, Question::Layer { name }).await
 }
 
 /// `GET /api/equipment`: the equipment's settings and the tank's UTC offset.

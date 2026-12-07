@@ -19,7 +19,7 @@
 <p id="storage-error" role="alert"></p>
 <nav id="menu" class="fading" aria-label="Menu">
 <button type="button" data-panel="readouts">Readouts</button>
-<button type="button" data-panel="lens">Lens</button>
+<button type="button" data-panel="layers">Layers</button>
 <button type="button" data-panel="controls">Controls</button>
 <button type="button" data-panel="species">Species</button>
 <button type="button" data-panel="shop">Shop</button>
@@ -51,11 +51,12 @@
 <h3>Events</h3>
 <ol data-r="events" class="events"></ol>
 </section>
-<section id="lens" class="panel" aria-label="Lens" hidden>
-<h2>Lens</h2>
-<ul id="lens-legend" class="legend"></ul>
+<section id="layers" class="panel" aria-label="Layers" hidden>
+<h2>Layers</h2>
+<div data-l="list"></div>
+<div data-l="legend" hidden><span data-l="lo"></span><span data-l="ramp"></span><span data-l="hi"></span></div>
+<p class="note bad" data-l="note"></p>
 </section>
-<canvas id="lens-glass" hidden></canvas>
 <section id="inspector" class="panel left" aria-label="Inspector" hidden>
 <h2><span data-i="title"></span> <button type="button" data-i="close">Close</button></h2>
 <p data-i="note" class="note"></p>

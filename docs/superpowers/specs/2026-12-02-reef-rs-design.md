@@ -533,7 +533,7 @@ cell to cell by the current.
   skimmer, dosing to hold calcium and alkalinity, timed feeder.
 - **Key holder:** extra feeding, lamp and dosing settings, water changes, adding
   livestock from the hatchery, rolling back to a saved copy.
-- **Everyone:** watch, pan, use the lens, read measurements, open the inspector
+- **Everyone:** watch, pan, use the layers, read measurements, open the inspector
   and species sheets.
 - Instruments read true values, not noisy test-kit values. **(author's call)**
 - **Two ways of running (owner's decision).**
@@ -701,7 +701,7 @@ Shared:
 ## 10. The view
 
 - **Layout.** The tank fills the screen. Moving the pointer fades in a small
-  menu leading to readouts, lens, species sheets and (with the key) controls.
+  menu leading to readouts, layers, species sheets and (with the key) controls.
 - **Fitting any screen.**
   - The tank is drawn at full height with a whole-number scale, so pixels stay
     crisp. 360 divides evenly into 720p, 1080p, 1440p and 4K.
@@ -792,9 +792,13 @@ Shared:
 - **Microbe films are visible without the lens.** Dense light-using strains tint
   rock and sand with their pigment. A new tank should pass through the brown,
   red and green phases real tanks have. **(author's call)**
-- **Lens.** Shows which strains live on each spot, one colour per strain.
-- **Readouts.** Chemistry over time and strain composition.
-- **Inspector.** Clicking a creature, or a strain under the lens, shows age,
+- **Layers** (the owner, 2026-12-07; in place of the lens, which showed the strains
+  of a dozen cells under the pointer and no corals). One layer at a time lies over
+  the dimmed tank in colour, with its scale: the light, the current, the microbes
+  of one kind (phototrophs, nitrifiers, denitrifiers, heterotrophs), the corals'
+  reserve and the corals' stress. All are the simulation's own values. With a layer
+  shown, a click on rock, sand or water opens that cell's sheet.
+- **Inspector.** Clicking a creature, or a strain of a cell's sheet, shows age,
   energy, ancestry, what it senses now, and its network firing live. For a
   strain: its abilities and its line of descent. Present from stage 1 for
   strains.
