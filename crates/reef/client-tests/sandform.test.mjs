@@ -20,7 +20,7 @@ function kindsOf(rock = () => false) {
 }
 // a pillar of rock, columns 16 to 23, rows 30 to 79, standing on the bed
 const pillar = (x, y) => x >= 16 && x < 24 && y >= 30 && y < 80;
-const sceneOf = (k) => new Scene(hello(), k, { grain: 0, shafts: 0 });
+const sceneOf = (k) => new Scene(hello(), k, { grain: 0 });
 
 function meanCast(s, cast, pick) {
   let sum = 0, n = 0;
@@ -111,7 +111,7 @@ test("sand_grains_average_one_and_fade_toward_the_back", () => {
 });
 
 test("sand_on_the_beds_top_changes_lightness_only", () => {
-  const s = new Scene(hello(), kindsOf(pillar), { shafts: 0, haze: 0 });
+  const s = new Scene(hello(), kindsOf(pillar), { haze: 0 });
   const B16 = new Uint8Array(W * H * B).fill(200);
   s.update(B16, new Uint8Array(s.kinds.reduce((n, v) => (v ? n + 1 : n), 0) * B).fill(255));
   const lin = (v) => ((v / 255 + 0.055) / 1.055) ** 2.4;
@@ -129,7 +129,7 @@ test("sand_on_the_beds_top_changes_lightness_only", () => {
 });
 
 test("the_lip_shows_where_the_top_meets_the_glass", () => {
-  const s = new Scene(hello(), kindsOf(), { grain: 0, shafts: 0, haze: 0, ripples: false, face: false });
+  const s = new Scene(hello(), kindsOf(), { grain: 0, haze: 0, ripples: false, face: false });
   let lips = 0;
   for (let px = 2; px < s.width - 2; px++) {
     let top = 0;

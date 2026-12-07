@@ -17,7 +17,7 @@ function sceneOf() {
     band_centres_nm: Array.from({ length: SB }, (_, b) => 390 + 20 * b), band_full_umol: new Array(SB).fill(20),
     scatter: 0.3, scatter_reach: 3,
   };
-  return new Scene(hello, k, { grain: 0, shafts: 0 });
+  return new Scene(hello, k, { grain: 0 });
 }
 
 test("the_layers_are_the_servers_eight", () => {
