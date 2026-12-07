@@ -1,6 +1,6 @@
 // The lens: who lives where, looked at closely. A round window of LENS_CELLS cells follows
 // the pointer over the tank, drawn magnified beside it: each sand cell and rock surface in
-// the colour of its densest strain. It reads the server's answer to `api/lens` (the
+// the colours of its densest strains. It reads the server's answer to `api/lens` (the
 // simulation's own strains per cell), never the tank's picture.
 //
 // The first part is pure. `Lens` is the page's: it asks for its region when the pointer has
@@ -58,29 +58,53 @@ export function regionFor(cellX, cellY, tankW, tankH = TANK_H_CELLS) {
   return { x, y, w: Math.min(tankW, cellX + half) - x, h: Math.min(tankH, cellY + half) - y };
 }
 
-// The answer of `api/lens` as a picture, R, G, B, A per cell, row-major: water transparent,
-// a cell where nothing lives EMPTY_GREY, any other the colour of its densest strain, brighter
-// with the logarithm of that strain's carbon there.
+// How many picture points a cell has along and down in the glass: its densest strains share
+// them. A display choice.
+export const LENS_SUB = 4;
+// The order in which a cell's points are given out (an ordered scatter, so that two strains
+// in one cell read as a mix and not as two halves).
+const SCATTER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+
+// The answer of `api/lens` as a picture of LENS_SUB × LENS_SUB points a cell, R, G, B, A per
+// point, row-major: water transparent, a cell where nothing lives EMPTY_GREY, any other
+// shared by its densest strains (those the answer names, up to three) by their carbon there,
+// each at least one point, each in its own colour, brighter with the logarithm of its carbon.
+// (Until 2026-12-07 a cell had the colour of its densest strain alone, and a phototroph that
+// came second on every cell of the rock's face was not to be seen there.)
 export function paintRegion(answer, out) {
   const cells = answer.cells;
   const span = Math.log(FULL_MOL_C / DIM_MOL_C);
+  const points = LENS_SUB * LENS_SUB;
+  const wide = answer.w * LENS_SUB;
+  const of = new Array(points);
   for (let i = 0; i < cells.length; i++) {
     const cell = cells[i];
-    let rgb = EMPTY_GREY;
-    let alpha = 255;
-    if (cell === null) {
-      rgb = [0, 0, 0];
-      alpha = 0;
-    } else if (cell.length > 0) {
-      const [id, molC] = cell[0];
-      const t = Math.min(1, Math.max(0, Math.log(molC / DIM_MOL_C) / span));
-      const brightness = LEAST_BRIGHTNESS + (1 - LEAST_BRIGHTNESS) * t;
-      rgb = strainColour(id).map((v) => Math.round(v * brightness));
+    const alpha = cell === null ? 0 : 255;
+    if (cell === null || cell.length === 0) of.fill(cell === null ? [0, 0, 0] : EMPTY_GREY);
+    else {
+      const total = cell.reduce((n, [, molC]) => n + molC, 0);
+      // the later strains' points first, at least one each; the densest has the rest
+      let given = 0;
+      for (let k = cell.length - 1; k >= 0; k--) {
+        const [id, molC] = cell[k];
+        const n = k === 0 ? points - given : Math.min(points - given - k, Math.max(1, Math.round((points * molC) / total)));
+        const t = Math.min(1, Math.max(0, Math.log(molC / DIM_MOL_C) / span));
+        const brightness = LEAST_BRIGHTNESS + (1 - LEAST_BRIGHTNESS) * t;
+        const rgb = strainColour(id).map((v) => Math.round(v * brightness));
+        for (let r = given; r < given + n; r++) of[r] = rgb;
+        given += n;
+      }
     }
-    out[4 * i] = rgb[0];
-    out[4 * i + 1] = rgb[1];
-    out[4 * i + 2] = rgb[2];
-    out[4 * i + 3] = alpha;
+    const x0 = (i % answer.w) * LENS_SUB;
+    const y0 = Math.floor(i / answer.w) * LENS_SUB;
+    for (let q = 0; q < points; q++) {
+      const rgb = of[SCATTER[q]];
+      const at = 4 * ((y0 + Math.floor(q / LENS_SUB)) * wide + x0 + (q % LENS_SUB));
+      out[at] = rgb[0];
+      out[at + 1] = rgb[1];
+      out[at + 2] = rgb[2];
+      out[at + 3] = alpha;
+    }
   }
 }
 
@@ -259,9 +283,9 @@ export class Lens {
       return;
     }
     const perCell = this.glass.width / LENS_CELLS;
-    this.small.width = a.w;
-    this.small.height = a.h;
-    const image = new ImageData(a.w, a.h);
+    this.small.width = a.w * LENS_SUB;
+    this.small.height = a.h * LENS_SUB;
+    const image = new ImageData(a.w * LENS_SUB, a.h * LENS_SUB);
     paintRegion(a, image.data);
     this.small.getContext("2d").putImageData(image, 0, 0);
     ctx.imageSmoothingEnabled = false;
@@ -269,7 +293,7 @@ export class Lens {
     const half = LENS_CELLS / 2;
     const ox = (a.x - (a.centre.x - half)) * perCell;
     const oy = (a.y - (a.centre.y - half)) * perCell;
-    ctx.drawImage(this.small, 0, 0, a.w, a.h, ox, oy, a.w * perCell, a.h * perCell);
+    ctx.drawImage(this.small, 0, 0, a.w * LENS_SUB, a.h * LENS_SUB, ox, oy, a.w * perCell, a.h * perCell);
     // the cell a click picks
     ctx.strokeStyle = "#fff";
     ctx.lineWidth = Math.max(1, Math.round(perCell / 8));

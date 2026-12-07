@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { strainColour, regionFor, paintRegion, strainsInView, lensCellPx, LENS_CELLS, LENS_MAGNIFIED, EMPTY_GREY } from "../client/js/lens.js";
+import { strainColour, regionFor, paintRegion, strainsInView, lensCellPx, LENS_CELLS, LENS_MAGNIFIED, LENS_SUB, EMPTY_GREY } from "../client/js/lens.js";
 
 test("a_strain_keeps_its_colour", () => {
   assert.deepEqual(strainColour(7), strainColour(7));
@@ -31,22 +31,45 @@ test("the_region_is_clipped_at_the_edges", () => {
   assert.deepEqual(regionFor(2, 87, 216), { x: 0, y: 81, w: 8, h: 9 });
 });
 
+// The points of cell `i` of a row of `w` cells painted into `out`, as "r,g,b,a" strings.
+function pointsOf(out, w, i) {
+  const got = [];
+  for (let y = 0; y < LENS_SUB; y++) {
+    for (let x = 0; x < LENS_SUB; x++) {
+      const at = 4 * (y * w * LENS_SUB + i * LENS_SUB + x);
+      got.push([...out.slice(at, at + 4)].join());
+    }
+  }
+  return got;
+}
+const count = (list, what) => list.filter((v) => v === what.join()).length;
+
 test("water_is_transparent_and_empty_rock_is_grey", () => {
-  const out = new Uint8ClampedArray(2 * 4).fill(9);
+  assert.equal(LENS_SUB, 4);
+  const out = new Uint8ClampedArray(2 * 16 * 4).fill(9);
   paintRegion({ x: 0, y: 0, w: 2, h: 1, cells: [null, []] }, out);
-  assert.deepEqual([...out.slice(0, 4)], [0, 0, 0, 0]);
-  assert.deepEqual([...out.slice(4)], [...EMPTY_GREY, 255]);
+  assert.equal(count(pointsOf(out, 2, 0), [0, 0, 0, 0]), 16);
+  assert.equal(count(pointsOf(out, 2, 1), [...EMPTY_GREY, 255]), 16);
 });
 
-test("the_densest_strain_colours_the_cell", () => {
-  const out = new Uint8ClampedArray(2 * 4);
-  paintRegion({ x: 0, y: 0, w: 2, h: 1, cells: [[[7, 1e-4], [3, 1e-6]], [[7, 1e-8]]] }, out);
-  // the densest strain's colour at full strength where it is dense
-  assert.deepEqual([...out.slice(0, 4)], [...strainColour(7), 255]);
-  // the same hue, darker, where there is little of it
-  const dim = [...out.slice(4, 7)];
+test("a_cells_densest_strains_share_it_by_their_carbon", () => {
+  const out = new Uint8ClampedArray(3 * 16 * 4);
+  paintRegion({ x: 0, y: 0, w: 3, h: 1, cells: [[[7, 1e-4], [3, 1e-6]], [[7, 1e-8]], [[5, 1e-4], [8, 1e-4], [9, 1e-4 / 3]]] }, out);
+  // the densest strain's colour at full strength where it is dense; the second, a hundredth
+  // of it, still has its one point
+  const first = pointsOf(out, 3, 0);
+  assert.equal(count(first, [...strainColour(7), 255]), 15);
+  assert.equal(new Set(first).size, 2);
+  // alone: the whole cell, the same hue, darker, where there is little of it
+  const alone = pointsOf(out, 3, 1);
+  assert.equal(new Set(alone).size, 1);
+  const dim = alone[0].split(",").slice(0, 3).map(Number);
   assert.ok(dim.every((v, i) => v <= strainColour(7)[i]) && dim.some((v, i) => v < strainColour(7)[i]), `${dim}`);
   assert.ok(dim.some((v) => v > EMPTY_GREY[0]), "still told from empty rock");
+  // three strains at 3 : 3 : 1 have 7, 7 and 2 of the sixteen points
+  const three = pointsOf(out, 3, 2);
+  assert.deepEqual([5, 8, 9].map((id) => count(three, [...strainColour(id), 255])).slice(0, 2), [7, 7]);
+  assert.equal(new Set(three).size, 3);
   // the strains in view, by their carbon there
   assert.deepEqual(strainsInView({ cells: [[[7, 1e-4], [3, 1e-6]], null, [[3, 1e-3]]] }).map((s) => s.id), [3, 7]);
 });
