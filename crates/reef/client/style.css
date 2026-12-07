@@ -161,9 +161,9 @@ select,
 input {
   font: inherit;
   color: inherit;
-  background: rgba(25, 25, 25, 0.85);
-  border: 1px solid #555;
-  border-radius: 4px;
+  background: #142023;
+  border: 1px solid #536166;
+  border-radius: 0;
   padding: 3px 8px;
 }
 
@@ -171,16 +171,33 @@ button {
   cursor: pointer;
 }
 
+button:hover:not(:disabled) {
+  border-color: #93a3a6;
+}
+
 button[aria-expanded="true"],
 button[aria-pressed="true"] {
-  background: #efefef;
-  color: #111;
+  background: #28473f;
+  border-color: #a7d9cd;
+  color: #e5eceb;
+}
+
+button.go {
+  background: #28473f;
+  border-color: #a7d9cd;
 }
 
 button[aria-disabled="true"],
 button:disabled {
-  color: #777;
+  color: #6c7a7d;
+  border-color: #3b4548;
   cursor: default;
+}
+
+input[type="checkbox"],
+input[type="radio"],
+input[type="range"] {
+  accent-color: #a7d9cd;
 }
 
 :focus-visible {
@@ -193,12 +210,14 @@ button:disabled {
   right: 8px;
   top: 44px;
   box-sizing: border-box;
-  width: min(340px, calc(100vw - 16px));
+  width: min(360px, calc(100vw - 16px));
   max-height: calc(100vh - 52px);
   overflow-y: auto;
-  padding: 8px 12px;
-  border-radius: 6px;
-  background: rgba(25, 25, 25, 0.92);
+  padding: 10px 14px;
+  border: 1px solid #536166;
+  border-radius: 0;
+  background: rgba(13, 20, 22, 0.95);
+  color: #e5eceb;
   font-variant-numeric: tabular-nums;
 }
 
@@ -565,75 +584,143 @@ button:disabled {
   text-align: left;
 }
 
-/* ---- the controls ---- */
+/* ---- the key and the keeper's panels ---- */
 
-#controls fieldset {
+#menu .lock {
+  display: flex;
+  align-items: center;
+  padding: 3px 7px;
+  color: #93a3a6;
+}
+
+/* unlocked: the shackle opens, sea-green */
+#menu .lock.unlocked {
+  color: #a7d9cd;
+  background: #142023;
+  border-color: #536166;
+}
+
+#menu .lock.unlocked .shackle {
+  d: path("M5 7V5a3 3 0 0 1 5.6-1.5");
+}
+
+/* advice is waiting in Care (care.js) */
+#menu button.due::after {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 6px;
+  vertical-align: 1px;
+  background: #d7b77a;
+}
+
+#keyform {
+  position: fixed;
+  right: 8px;
+  top: 44px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid #536166;
+  background: rgba(13, 20, 22, 0.95);
+}
+
+#keyform input {
+  width: 14em;
+}
+
+#keyform .result:empty {
+  display: none;
+}
+
+.panel fieldset {
   margin: 0;
   padding: 0;
   border: 0;
   min-width: 0;
 }
 
-#controls form {
+.panel fieldset:disabled {
+  opacity: 0.5;
+}
+
+.panel .result {
+  min-height: 1.4em;
+  margin: 8px 0 0;
+  color: #a7d9cd;
+}
+
+.panel .result.bad,
+.panel .bad {
+  color: #d0837a;
+}
+
+.panel .tag {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border: 1px solid #536166;
+  font-size: 11px;
+  font-weight: 400;
+  color: #93a3a6;
+}
+
+.panel .tag.warn {
+  border-color: #d7b77a;
+  color: #d7b77a;
+}
+
+.keeper-panel h3 {
+  margin-top: 14px;
+  color: #a7d9cd;
+}
+
+/* a row of a keeper's panel: a title, inputs and a button at the end */
+.panel .row {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 6px;
-  margin: 4px 0;
-}
-
-#controls form .title {
-  flex: 1 0 100%;
-  color: #b8b8b8;
-}
-
-/* a lamp channel's colour at full level, in front of its name (controls.js) */
-#controls .swatch.channel {
-  display: inline-block;
-  margin-right: 6px;
-  border-radius: 0;
-  outline: 1px solid #3b4548;
-}
-
-#controls [data-c="hand"] label {
-  display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  margin: 6px 0;
 }
 
-#controls [data-c="hand"] .title {
-  width: 6em;
-  flex: none;
+.panel .row .title {
+  flex: 0 0 7.5em;
+  color: #93a3a6;
 }
 
-#controls [data-c="hand"] input[type="range"] {
+.panel .row > button:last-child {
+  margin-left: auto;
+}
+
+.panel .row input[type="number"] {
+  width: 5em;
+}
+
+.panel .row input[type="range"] {
   flex: 1;
   min-width: 0;
 }
 
-#controls [data-c="hand"] output {
-  width: 4em;
+.panel .row output {
+  width: 3.5em;
   text-align: right;
 }
 
-#controls input[type="number"] {
-  width: 5.5em;
+.panel .buttons {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
 }
 
-#controls input[type="text"] {
-  width: 9em;
-}
-
-#controls .result {
-  min-height: 1.4em;
-}
-
-#controls .result.bad {
-  color: #eb6263;
-}
-
-#controls fieldset:disabled {
-  opacity: 0.5;
+/* a lamp channel's colour at full level, in front of its name (lamp.js) */
+.panel .swatch.channel {
+  display: inline-block;
+  margin-right: 6px;
+  border-radius: 0;
+  outline: 1px solid #3b4548;
 }
 
 /* `hidden` wins over any display set above */

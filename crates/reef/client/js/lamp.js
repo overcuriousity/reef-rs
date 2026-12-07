@@ -1,0 +1,148 @@
+// The lamp's panel, for the key holder: a cap per channel, and the lamp held by hand at a level
+// per channel until it is given back its day's programme. Read from `api/equipment` when opened
+// and after every accepted command; disabled while a fast forward or a run-in runs.
+
+import { acceptedText, channelSwatches, commandFor, explain, lampHeld, sendCommand, shown } from "./controls.js";
+
+export class Lamp {
+  // `root`: the panel (index.html; parts by `data-lamp`); `keyNow()`: the key or null;
+  // `onRefused(err)`: told of every refusal (a 401 forgets the key).
+  constructor(root, api, keyNow, onRefused = () => {}) {
+    this.root = root;
+    this.doc = root.ownerDocument;
+    this.api = api;
+    this.keyNow = keyNow;
+    this.onRefused = onRefused;
+    this.part = (name) => root.querySelector(`[data-lamp="${name}"]`);
+    this.open = false;
+    this.busy = false;
+    this.running = false;
+    this.channelColours = null;
+    // the day's programme the lamp is given back: the one it had when this page last saw it
+    // follow one, else a new tank's
+    this.scheduleBefore = null;
+  }
+
+  el(tag, text, attrs = {}) {
+    const e = this.doc.createElement(tag);
+    if (text) e.textContent = text;
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    return e;
+  }
+
+  say(text, bad = false) {
+    const result = this.part("result");
+    result.textContent = text;
+    result.classList.toggle("bad", bad);
+  }
+
+  setOpen(open) {
+    this.open = open;
+    if (open) this.read();
+  }
+
+  async read() {
+    if (this.running) return;
+    let e;
+    try {
+      e = await this.api.get("api/equipment");
+    } catch (err) {
+      this.say(explain(err.status, err.text, true), true);
+      return;
+    }
+    if (e.fast_forward || this.running) return;
+    this.fill(e);
+  }
+
+  fill(e) {
+    // a cap per channel, each with a swatch of the channel's colour
+    this.part("caps").replaceChildren(...e.lamp.channels.map((channel, i) => {
+      const form = this.el("form", "", { class: "row" });
+      const input = this.el("input", "", { name: "percent", type: "number", step: "any", "aria-label": `${channel.name} cap` });
+      input.value = shown(e.lamp_caps[i] * 100);
+      const title = this.el("span", "", { class: "title" });
+      title.append(this.el("span", "", { class: "swatch channel", "aria-hidden": "true" }), channel.name);
+      const label = this.el("label");
+      label.append(input, " %");
+      form.append(title, label, this.el("button", "Set", { type: "submit" }));
+      form.addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        this.command("SetLampLevelCap", { channel: i, percent: input.value });
+      });
+      return form;
+    }));
+    const held = lampHeld(e.schedule);
+    const levels = e.lamp.channels.map((channel, i) => {
+      const input = this.el("input", "", { type: "range", min: "0", max: "100", step: "1", "aria-label": `${channel.name} by hand` });
+      input.value = String(Math.round((held ? held[i] : 1) * 100));
+      const value = this.el("output", `${input.value} %`);
+      input.addEventListener("input", () => {
+        value.textContent = `${input.value} %`;
+      });
+      const row = this.el("label", "", { class: "row" });
+      row.append(this.el("span", channel.name, { class: "title" }), input, value);
+      return { input, row };
+    });
+    const hold = this.el("button", "Hold", { type: "button", class: "go" });
+    hold.addEventListener("click", () => this.command("HoldLamp", { percents: levels.map((l) => l.input.value) }));
+    const back = this.el("button", "Back to schedule", { type: "button" });
+    if (!held && e.schedule && (e.schedule.points || []).length > 1) this.scheduleBefore = e.schedule;
+    const programme = this.scheduleBefore || e.schedule_default || null;
+    back.disabled = !held || programme === null;
+    back.addEventListener("click", () => this.command("ReleaseLamp", { schedule: programme }));
+    const buttons = this.el("p", "", { class: "buttons" });
+    buttons.append(hold, back);
+    this.part("hand").replaceChildren(...levels.map((l) => l.row), buttons);
+    this.part("mode").textContent = held ? "by hand" : "schedule";
+    this.paintSwatches();
+  }
+
+  // The lamp channels' screen colours at full level (R, G, B per channel), or null.
+  setChannelColours(colours) {
+    const was = this.channelColours;
+    const same = colours === was || (colours && was && colours.length === was.length && was.every((v, i) => v === colours[i]));
+    if (same) return;
+    this.channelColours = colours ? Array.from(colours) : null;
+    this.paintSwatches();
+  }
+
+  paintSwatches() {
+    const swatches = this.part("caps").querySelectorAll(".swatch.channel");
+    const css = channelSwatches(this.channelColours, swatches.length);
+    swatches.forEach((s, i) => {
+      s.style.background = css[i];
+    });
+  }
+
+  async command(form, values) {
+    const key = this.keyNow();
+    if (key === null || this.busy) return;
+    let body;
+    try {
+      body = commandFor(form, values);
+    } catch (err) {
+      return this.say(err.message, true);
+    }
+    this.busy = true;
+    this.say("sending...");
+    try {
+      const answer = await sendCommand(this.api, key, body);
+      this.say(acceptedText(answer), !answer.saved);
+      this.read();
+    } catch (err) {
+      this.say(explain(err.status, err.text), true);
+      this.onRefused(err);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  // Every frame: a fast forward or a run-in disables the panel; at its end it is read again.
+  frame(frame) {
+    const running = Boolean(frame.mode && (frame.mode.FastForward || frame.mode.RunIn));
+    if (running === this.running) return;
+    this.running = running;
+    this.part("fields").disabled = running;
+    if (!running && this.open) this.read();
+  }
+}

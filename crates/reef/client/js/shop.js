@@ -265,7 +265,7 @@ export class Shop {
     }
     this.renderDue = false;
     const keyed = this.keyNow() !== null;
-    this.part("note").textContent = keyed ? "" : "Needs the key (Controls).";
+    this.part("note").textContent = "";
     this.part("cards").replaceChildren(...this.cards.map((card) => {
       const article = this.el("article", undefined, { class: keyed ? "card draggable" : "card", "data-species": card.species,
         "data-form": card.form });

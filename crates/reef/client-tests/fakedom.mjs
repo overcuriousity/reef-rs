@@ -197,6 +197,9 @@ export class FakeDocument {
   querySelector(selector) {
     return this.root.querySelector(selector);
   }
+  getElementById(id) {
+    return this.root.querySelector(`[id="${id}"]`);
+  }
   addEventListener(type, fn) {
     FakeElement.prototype.addEventListener.call(this, type, fn);
   }
