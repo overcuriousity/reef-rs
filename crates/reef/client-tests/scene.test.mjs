@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 import { Scene, FACE, bedHeights, rockFactor, rockPit, channelLight, lampColours, lampChannelsOf, lampRetryS } from "../client/js/scene.js";
 import { makeConverter, srgbByte } from "../client/js/colour.js";
-import { REFLECTANCE, ROCK_TEXTURE, ROCK_PIT, HAZE, SHAFTS, CONTACT_PX, SAND_BLEND_PX } from "../client/js/palette.js";
+import { REFLECTANCE, ROCK_TEXTURE, ROCK_PIT, HAZE, CONTACT_PX, SAND_BLEND_PX } from "../client/js/palette.js";
 import { DEPTH } from "../client/js/projection.js";
 
 // A tank of W × H cells of 6 mm: 160 × 360 art pixels, as tall as the reference tank, so the
@@ -48,8 +48,8 @@ const holed = (x, y) => block(x, y) && !(x >= 17 && x < 23 && y >= 56 && y < 62)
 // A staircase: one cell further right in each row down.
 const stairs = (x, y) => y >= 50 && y < 80 && x >= 10 && x < 10 + (y - 49);
 
-// Options for comparing light levels: no grain, no shafts.
-const PLAIN = { grain: 0, shafts: 0 };
+// Options for comparing light levels: no grain.
+const PLAIN = { grain: 0 };
 function sceneOf(k = kindsOf(), options = PLAIN, front = null, h = hello()) {
   const s = new Scene(h, k, options);
   if (front) s.setKinds(k, front);
@@ -191,32 +191,6 @@ test("with_no_light_everything_is_black", () => {
   }
 });
 
-test("no_shafts_with_the_lamp_off", () => {
-  assert.equal(SHAFTS, 0.08);
-  const k = kindsOf(block);
-  // the lamp off: black, however strong the shafts
-  const off = sceneOf(k, { shafts: 1 });
-  off.update(lightOf(0), clearFilms(k));
-  for (let i = 0; i < off.pixels.length; i += 4) assert.equal(off.pixels[i] + off.pixels[i + 1] + off.pixels[i + 2], 0);
-  // on, they lighten the water, the more the brighter the lamp
-  const added = (level) => {
-    const a = sceneOf(k, { grain: 0 });
-    const b = sceneOf(k, PLAIN);
-    a.update(lightOf(level), clearFilms(k));
-    b.update(lightOf(level), clearFilms(k));
-    let more = 0;
-    for (let i = 0; i < a.pixels.length; i += 4) {
-      const d = a.pixels[i] + a.pixels[i + 1] + a.pixels[i + 2] - (b.pixels[i] + b.pixels[i + 1] + b.pixels[i + 2]);
-      assert.ok(d >= 0, `a shaft darkens: ${d}`);
-      more += d;
-    }
-    return more;
-  };
-  const dim = added(60);
-  const bright = added(240);
-  assert.ok(dim > 0 && bright > dim, `${dim} at 60, ${bright} at 240`);
-});
-
 test("lit_rock_is_brighter_than_the_back_wall", () => {
   const k = kindsOf(block);
   const s = sceneOf(k);
@@ -232,7 +206,7 @@ test("lit_rock_is_brighter_than_the_back_wall", () => {
 test("open_water_shows_the_back_pane_at_the_scatter_share", () => {
   // The back pane is a face lit from the side: it gets the scatter share of the row's light.
   const k = kindsOf(block);
-  const s = sceneOf(k, { shafts: 0 });
+  const s = sceneOf(k);
   s.update(lightOf(150), clearFilms(k));
   const want = pixelOf(150, REFLECTANCE.backWall.map((r) => r * SCATTER));
   assert.ok(sum(want) > 0);
@@ -292,7 +266,7 @@ function blockEdgeShare(s, isRock, colour) {
 
 test("no_block_edge_shows", () => {
   const k = kindsOf(stairs);
-  const s = sceneOf(k, { shafts: 0, grain: 0 });
+  const s = sceneOf(k, { grain: 0 });
   s.update(lightOf(150), clearFilms(k));
   const isRock = (x, y) => x >= 0 && y >= 0 && x < s.width && y < s.height && s.face[y * s.width + x] === FACE.rock;
   const drawn = blockEdgeShare(s, isRock, (x, y) => px(s, x, y));
@@ -322,7 +296,7 @@ test("the_rock_keeps_the_simulations_brightness", () => {
       for (let b = 0; b < B; b++) films[at + b] = 190 + ((x * 7 + y * 3 + b) % 60);
     }
   }
-  const s = sceneOf(k, { grain: 0, shafts: 0, haze: 0 });
+  const s = sceneOf(k, { grain: 0, haze: 0 });
   s.update(light, films);
   // today's flat colour: each rock cell's light on rock through its film, averaged
   const conv = makeConverter(BAND_NM, FULL);
@@ -361,7 +335,7 @@ test("a_film_tints_its_place_and_fades_into_the_next", () => {
   // cell (20, 64) takes the blue out; its neighbour (19, 64) is clear
   const at = slotOf(k, 20, 64) * B;
   for (let b = 0; b < B; b++) if (BAND_NM[b] < 500) films[at + b] = 60;
-  const s = sceneOf(k, { grain: 0, shafts: 0, haze: 0 });
+  const s = sceneOf(k, { grain: 0, haze: 0 });
   s.update(lightOf(160), films);
   // blue over red, on linear values, so the shade (a factor on all three) drops out
   const tint = ([x, y]) => {

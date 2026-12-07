@@ -129,7 +129,7 @@ export const SAND_BLEND_SOFT = 0.12;
 // - HAZE: a thing at depth d (0 at the front glass, 1 at the back wall) is drawn mixed toward
 //   the back pane's colour of its picture row by HAZE × d. Source: the brief of the plan's
 //   Task 15 (the design's "a haze made from the back pane's simulated colour").
-// - SHAFTS: the strength of the light shafts in linear screen colour at the full lamp; they
+// - SHAFTS: the strength of the light shafts (shafts.js) in linear screen colour at the full lamp; they
 //   follow the lamp's level and are none when it is off. Source: the brief of Task 15.
 // - SIDE_GLASS: how many times the back pane's light the side glass shows, so that the box
 //   reads. Source: display choice.
