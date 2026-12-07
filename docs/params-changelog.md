@@ -2265,3 +2265,17 @@ any simulation with animals has been run. Every later change is listed here.
   copepods that eat them take that part (design section 11, cast design section 3b). The value
   itself is unchanged. A tank without animals (one carried over from format 8) has no grazer
   control in those places.
+
+## 2026-12-07: live rock brings copepods (stage 3, before any simulation with animals)
+
+- `[animal] copepods_per_m2_rock` = 5000 per m² of the rock layer's rock surface is added
+  (assumption: harpacticoid copepods live on hard substrates at some thousands to some hundred
+  thousands per m², recalled, not opened; shipped rock has lost much of its fauna, so the low
+  end, the author's call). A new tank's rock brings them, young and adults by chance; their
+  carbon, nitrogen and phosphorus are taken from the rock's dead material (`live_rock.dead_c`),
+  so the organic load is unchanged. The plan named this `live_rock.copepods_per_m2_rock`; it is
+  kept in `[animal]`, the last section of the parameters, so that the pinned step tests of a
+  tank without animals (which hash the file without that section) hold.
+- The small test tank (`testutil::small_world`) and the corals' hatchery side worlds are made
+  without copepods (`copepods_per_m2_rock` = 0): unit tests look at one thing at a time, and the
+  corals' hatchery holds no animals until the corals' re-hatch with the cast.

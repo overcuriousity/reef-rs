@@ -66,6 +66,25 @@ pub struct Animals {
     pub defs: Vec<AnimalDef>,
     pub list: Vec<Animal>,
     pub next_id: u64,
+    /// What happened to the animals since the tank day began, and over the whole day before.
+    pub today: AnimalDay,
+    pub yesterday: AnimalDay,
+}
+
+/// What happened to the animals of all species in a tank day.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AnimalDay {
+    /// Carbon eaten (films, drifting cells, particles and keeper food), mol C.
+    pub eaten_c: f64,
+    /// Young released.
+    pub born: u64,
+    /// Animals that died of their body (starvation, harm, age, suffocation).
+    pub died: u64,
+    /// Animals the corals caught, and their carbon, mol C.
+    pub caught: u64,
+    pub caught_c: f64,
+    /// Animals that left through the overflow.
+    pub exported: u64,
 }
 
 impl Animal {
@@ -78,7 +97,13 @@ impl Animal {
 impl Animals {
     /// No animals, the built-in species.
     pub fn new() -> Animals {
-        Animals { defs: species::built_in_animals(), list: Vec::new(), next_id: 0 }
+        Animals {
+            defs: species::built_in_animals(),
+            list: Vec::new(),
+            next_id: 0,
+            today: AnimalDay::default(),
+            yesterday: AnimalDay::default(),
+        }
     }
 
     /// The carbon of every species' animals, mol C, in the order of `defs` (at least as many
@@ -162,7 +187,7 @@ pub(crate) mod tests {
 
     pub(crate) fn animals(list: Vec<Animal>) -> Animals {
         let next_id = list.iter().map(|a| a.id + 1).max().unwrap_or(0);
-        Animals { defs: species::built_in_animals(), list, next_id }
+        Animals { defs: species::built_in_animals(), list, next_id, ..Animals::default() }
     }
 
     #[test]

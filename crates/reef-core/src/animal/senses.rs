@@ -160,7 +160,8 @@ pub fn where_is(w: &World, layer: Layer3, fx: usize, fy: usize) -> Spot {
         return Spot::Solid;
     }
     let occ = &w.corals.occ[cl as usize];
-    if !occ.is_empty() && occ.get(fx, fy) != FREE {
+    // (an occupancy of another size, as some tests build, holds no coral here)
+    if occ.w == fw && occ.h == fh && occ.get(fx, fy) != FREE {
         return Spot::Coral;
     }
     let near = [
@@ -209,9 +210,8 @@ pub(crate) fn water_conc(w: &World, cache: &Cache, layer: Layer3, ex: usize, ey:
     let pool_m3 = cache.vol.pool_m3;
     let conc: [f64; N_FIELDS] = std::array::from_fn(|f| if pool_m3 > 0.0 { w.pool[f] / pool_m3 } else { 0.0 });
     match cell_layer(w, layer) {
-        Some((cl, _)) if !w.plume.is_empty() && w.plume.fits(w.grid.w, w.grid.h) => {
-            crate::plume::over_pool(&conc, &w.plume.excess(cl, ex, ey, None))
-        }
+        // (a plume's shape is checked when a tank is read, `World::check_shape`)
+        Some((cl, _)) if !w.plume.is_empty() => crate::plume::over_pool(&conc, &w.plume.excess(cl, ex, ey, None)),
         _ => conc,
     }
 }

@@ -481,6 +481,119 @@ impl World {
             plume_day: PlumeDay::default(),
             cache: None,
         })
+        .map(|mut w| {
+            w.seed_copepods();
+            w
+        })
+    }
+
+    /// The copepods a new tank's live rock brings (cast design section 4): `animal.
+    /// copepods_per_m2_rock` per m² of the rock layer's rock surface (its rock cells' faces to
+    /// water), each on a free water fine cell beside rock, by the seed. Young and adults by
+    /// chance, of their stage's size with a quarter of their reserve, networks from the
+    /// species' stock in order (a flat network that grazes while the species has no stock).
+    /// Their matter is taken from the dead material the rock brought (`live_rock.dead_c`), in
+    /// proportion to each slot's particles, so the tank holds the same organic load.
+    fn seed_copepods(&mut self) {
+        use crate::animal::brain::SwarmNet;
+        use crate::animal::senses::{Spot, where_is};
+        use crate::animal::{Animal, Layer3};
+        use crate::inventory::{BIOMASS_N_PER_C, BIOMASS_P_PER_C};
+        const SALT_SEED: u64 = 0xA41D_0001;
+        let Some(sp) = self.animals.defs.iter().position(|d| d.name == "tisbe") else { return };
+        let def = self.animals.defs[sp].clone();
+        let g = &self.grid;
+        let rock_faces: f64 = (0..g.n_porous())
+            .filter(|&slot| {
+                let (x, y) = g.slot_xy(slot);
+                g.kind(x, y) == CellKind::Rock
+            })
+            .map(|slot| g.water_faces(slot) as f64)
+            .sum();
+        let area_m2 = rock_faces * CELL_M * self.cfg.layer_depth_m(Layer::Rock);
+        let wanted = (self.params.animal.copepods_per_m2_rock * area_m2).round() as usize;
+        if wanted == 0 || def.stages.is_empty() {
+            return;
+        }
+        // free water fine cells of the rock layer beside rock, row by row
+        let (fw, fh) = (g.w * FINE, g.h * FINE);
+        let mut sites = Vec::new();
+        for fy in 0..fh {
+            for fx in 0..fw {
+                if !matches!(where_is(self, Layer3::Rock, fx, fy), Spot::Surface { .. }) {
+                    continue;
+                }
+                let beside_rock = [(0i64, 1i64), (-1, 0), (1, 0), (0, -1)].iter().any(|&(dx, dy)| {
+                    let (nx, ny) = (fx as i64 + dx, fy as i64 + dy);
+                    nx >= 0
+                        && ny >= 0
+                        && (nx as usize) < fw
+                        && (ny as usize) < fh
+                        && g.kind(nx as usize / FINE, ny as usize / FINE) == CellKind::Rock
+                });
+                if beside_rock {
+                    sites.push((fx, fy));
+                }
+            }
+        }
+        if sites.is_empty() {
+            return;
+        }
+        // the dead material that pays for them
+        let pom = Field::PomC as usize;
+        let dead: f64 = self.pore.f[pom].iter().map(|v| v.max(0.0)).sum();
+        let fallback = SwarmNet::flat([0.5, 0.5, 0.3, 1.0, 1.0, 1.0, 0.5]);
+        let young_days = def.stages[0].days;
+        let mut list = Vec::with_capacity(wanted);
+        let mut paid = 0.0;
+        for k in 0..wanted {
+            let mut rng = crate::rng::Rng::new(self.cfg.seed ^ SALT_SEED, k as u64, 0);
+            let (fx, fy) = sites[(rng.next_u64() % sites.len() as u64) as usize];
+            let adult = def.stages.len() > 1 && rng.unit() < 0.5;
+            let stage = if adult { def.stages.len() - 1 } else { 0 };
+            let c = def.stages[stage].c_share * def.body.c_adult;
+            let reserve = 0.25 * def.body.reserve_max * c;
+            if paid + c + reserve > 0.5 * dead {
+                break; // never more than half the dead material
+            }
+            paid += c + reserve;
+            let age_d = if adult { young_days + 10.0 * rng.unit() } else { young_days * rng.unit() };
+            let brain = if def.stock.is_empty() { fallback.clone() } else { def.stock[k % def.stock.len()].clone() };
+            let scent_sigma = self.params.animal.scent_individual as f32;
+            let signature = std::array::from_fn(|i| def.scent[i] + scent_sigma * rng.gauss() as f32);
+            list.push(Animal {
+                id: k as u64,
+                species: sp as u16,
+                stage: stage as u8,
+                layer: Layer3::Rock,
+                x: fx as f32 + rng.unit() as f32,
+                y: fy as f32 + rng.unit() as f32,
+                heading: (rng.unit() * std::f64::consts::TAU) as f32,
+                c,
+                reserve,
+                age_s: age_d * 86_400.0,
+                since_meal_s: 0.0,
+                brood_s: 0.0,
+                harm: 0.0,
+                signature,
+                brain,
+                on_surface: true,
+            });
+        }
+        if paid > 0.0 {
+            for slot in 0..self.pore.f[pom].len() {
+                let here = self.pore.f[pom][slot].max(0.0);
+                if here <= 0.0 {
+                    continue;
+                }
+                let take = paid * here / dead;
+                self.pore.f[pom][slot] -= take;
+                self.pore.f[Field::PomN as usize][slot] -= take * BIOMASS_N_PER_C;
+                self.pore.f[Field::PomP as usize][slot] -= take * BIOMASS_P_PER_C;
+            }
+        }
+        self.animals.next_id = list.len() as u64;
+        self.animals.list = list;
     }
 
     /// Water volumes at the current water level.
@@ -1497,6 +1610,7 @@ impl World {
         for (a, (out, m)) in list.into_iter().zip(moved) {
             if m == Moved::Exported {
                 self.ledger.exported.add(biomass_elements().scaled(a.carbon()));
+                self.animals.today.exported += 1;
             } else {
                 kept.push(a);
                 outs.push(out);
@@ -1554,7 +1668,9 @@ impl World {
                 }
             }
             self.ledger.water_o += r.d_h2o;
+            self.animals.today.eaten_c += r.ate_c;
             if r.died {
+                self.animals.today.died += 1;
                 continue;
             }
             a.c += r.d_c;
@@ -1566,6 +1682,7 @@ impl World {
             let mut rng = crate::rng::Rng::new(seed ^ SALT_BREED, step, a.id);
             let young = breed(def, &mut a, &out, dt_s, &mut rng, &mut next_id, sigma, scent_sigma);
             list.push(a);
+            self.animals.today.born += young.len() as u64;
             list.extend(young);
         }
         self.animals.next_id = next_id;
@@ -1978,6 +2095,8 @@ impl World {
                 at -= p.2;
             }
             prey[pick.0].push((pick.1, a.carbon()));
+            self.animals.today.caught += 1;
+            self.animals.today.caught_c += a.carbon();
         }
         self.animals.list = kept;
         prey
@@ -1989,6 +2108,7 @@ impl World {
     fn end_corals_day(&mut self) -> bool {
         if self.step % STEPS_PER_DAY == FLOW_AT {
             self.corals.yesterday = std::mem::take(&mut self.corals.today);
+            self.animals.yesterday = std::mem::take(&mut self.animals.today);
             return self.end_plume_day();
         }
         false
@@ -3604,6 +3724,33 @@ mod tests {
         let (layer, s) = w.place_of(cache.surface[0].0);
         assert_eq!(layer, Layer::Rock);
         assert!(!w.layer_grid(layer).is_inside(s));
+    }
+
+    #[test]
+    fn a_new_tank_holds_copepods_and_the_same_organic_load() {
+        let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed: 6 };
+        let with = World::create(cfg.clone(), Params::default_params(), 0).unwrap();
+        let mut bare = Params::default_params();
+        bare.animal.copepods_per_m2_rock = 0.0;
+        let without = World::create(cfg, bare, 0).unwrap();
+        assert!(without.animals.list.is_empty());
+        let n = with.animals.list.len();
+        assert!(n > 50, "{n} copepods");
+        // the same matter, in the copepods or in the dead material
+        assert!(with.inventory().rel_diff(without.inventory()) < 1e-12);
+        let organic = |w: &World| w.pore.f[Field::PomC as usize].iter().sum::<f64>() + w.animals.elements().c;
+        assert!((organic(&with) / organic(&without) - 1.0).abs() < 1e-12);
+        // every copepod stands on free water beside rock, in the rock layer, ids in order
+        use crate::animal::senses::{Spot, fine_cell, where_is};
+        for (i, a) in with.animals.list.iter().enumerate() {
+            assert_eq!(a.id, i as u64);
+            assert_eq!(a.layer, crate::animal::Layer3::Rock);
+            let (fx, fy) = fine_cell(&with, a.x, a.y);
+            assert!(matches!(where_is(&with, a.layer, fx, fy), Spot::Surface { .. }), "copepod {i}");
+        }
+        assert_eq!(with.animals.next_id, n as u64);
+        assert!(with.animals.list.iter().any(|a| a.stage == 0) && with.animals.list.iter().any(|a| a.stage == 1));
+        with.check_finite().unwrap();
     }
 
     /// `coral_world` with a Pocillopora (colony 0, id 1) whose reach takes in the xenia

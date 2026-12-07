@@ -77,6 +77,9 @@ pub struct AnimalParams {
     pub scent_reach_cells: f64,
     /// The spread of the noise a young animal's signature gets on its parent's.
     pub scent_individual: f64,
+    /// Copepods a new tank's live rock brings, per m² of rock surface of the rock layer; their
+    /// matter is taken from the rock's dead material, so the tank's organic load is the same.
+    pub copepods_per_m2_rock: f64,
 }
 
 /// How the plumes of corals are worked out (`crate::plume`).
@@ -409,6 +412,7 @@ impl Params {
         non_negative("animal.mutation_sigma", a.mutation_sigma)?;
         non_negative("animal.scent_reach_cells", a.scent_reach_cells)?;
         non_negative("animal.scent_individual", a.scent_individual)?;
+        non_negative("animal.copepods_per_m2_rock", a.copepods_per_m2_rock)?;
         let porosity = |name: &str, v: f64| {
             finite(name, v)?;
             if v > 0.0 && v < 1.0 { Ok(()) } else { Err(format!("{name} must be above 0 and below 1, got {v}")) }
