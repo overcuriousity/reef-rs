@@ -1579,3 +1579,17 @@ Display choices, in `crates/reef/client/js/night.js`; nothing in the simulation 
   cells each at 35 degrees to either side), a gap of about 7 mm. A piece 5 cm high and wide has
   room for two to three such branches. The frag agrees with the measurements; it was left as it is.
   That it draws as a vase is the picture's matter, not the shape's.
+
+## 2026-12-07: a coral's calcification meets its neighbours' plumes (no parameter changed)
+
+- The whole-branch review found that a plume's inorganic carbon, alkalinity and calcium reached
+  the films but not the corals: every patch calcified at the open water's aragonite saturation
+  (design 4.5 says a patch meets them). The owner, 2026-12-07: it should be in if it is what
+  happens in a real tank. It is: a calcifying colony takes alkalinity and calcium out of the water
+  that passes it, and what stands downstream meets water of a lower saturation.
+- Now each patch's saturation is the open water's plus the slope of the saturation in the three
+  quantities times the plume's excess at the patch's cell (never the colony's own plume). The
+  slope is found once a step by one more solve of the carbonate system for each of the three;
+  for a plume that took 2 % of the alkalinity it is within 2 % of the full solve's change
+  (`a_patch_in_a_calcifying_neighbours_plume_meets_a_lower_saturation`). No new parameter.
+- Not measured: how large the effect is in a stocked tank over days (no long run was made for it).

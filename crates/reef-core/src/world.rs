@@ -331,6 +331,22 @@ fn place(
     (d_field, h2o)
 }
 
+/// The aragonite saturation of the open water, and how it changes per mol per m³ more of
+/// inorganic carbon, alkalinity and calcium (its slope there).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Saturation {
+    pub open: f64,
+    pub per: [f64; 3],
+}
+
+impl Saturation {
+    /// The saturation of water `conc` that differs a little from the open water `open`.
+    fn with(&self, open: &[f64; N_FIELDS], conc: &[f64; N_FIELDS]) -> f64 {
+        let of = [Field::Dic as usize, Field::Alk as usize, Field::Ca as usize];
+        (self.open + (0..3).map(|k| self.per[k] * (conc[of[k]] - open[of[k]])).sum::<f64>()).max(0.0)
+    }
+}
+
 impl World {
     /// A new tank: generated live rock and bare sand, clean saltwater, the seed strains
     /// drifting in it.
@@ -1073,22 +1089,32 @@ impl World {
     /// m³), the aragonite saturation, and the fastest speed of every row of the slice.
     /// `drift_c` replaces the tank's own drifting cells where the water is held
     /// (`step_corals_only`).
-    fn coral_water(&self, pool_m3: f64, drift_c: Option<f64>) -> ([f64; N_FIELDS], f64, f64, [Flow; 2]) {
+    fn coral_water(&self, pool_m3: f64, drift_c: Option<f64>) -> ([f64; N_FIELDS], f64, Saturation, [Flow; 2]) {
         let conc = self.pool.map(|a| a / pool_m3);
         let drifting: f64 = match drift_c {
             Some(c) => c * pool_m3,
             None => self.reg.strains.iter().map(|s| s.pool_c).sum(),
         };
         let ph = &self.params.physics;
-        let omega = crate::carbonate::solve(
-            conc[Field::Dic as usize],
-            conc[Field::Alk as usize],
-            conc[Field::Ca as usize],
-            self.temp_c,
-            ph.salinity,
-            ph.rho_sw,
-        )
-        .omega_arag;
+        let solve = |dic: f64, alk: f64, ca: f64| {
+            crate::carbonate::solve(dic, alk, ca, self.temp_c, ph.salinity, ph.rho_sw).omega_arag
+        };
+        let at = [conc[Field::Dic as usize], conc[Field::Alk as usize], conc[Field::Ca as usize]];
+        let open = solve(at[0], at[1], at[2]);
+        // How the saturation follows a little more of each of the three where a plume lies
+        // over the open water: its slope there, from one more solve each (a plume's excess is
+        // small beside the open water's, so the slope serves; a solve for every patch of every
+        // coral would not be paid for by what it adds). Without plumes nothing asks for it.
+        let mut per = [0.0; 3];
+        if !self.plume.is_empty() {
+            for k in 0..3 {
+                let step = (at[k].abs() * 1e-3).max(1e-9);
+                let mut more = at;
+                more[k] += step;
+                per[k] = (solve(more[0], more[1], more[2]) - open) / step;
+            }
+        }
+        let omega = Saturation { open, per };
         // the water's speed in every cell of the two layers, still where corals fill a cell
         (conc, drifting / pool_m3, omega, self.speeds())
     }
@@ -1098,7 +1124,7 @@ impl World {
         &self,
         i: usize,
         face_light: &[[f32; N_BANDS]],
-        (conc, drift_c, omega, speeds): &([f64; N_FIELDS], f64, f64, [Flow; 2]),
+        (conc, drift_c, omega, speeds): &([f64; N_FIELDS], f64, Saturation, [Flow; 2]),
     ) -> Vec<PatchEnv> {
         let c = &self.corals.colonies[i];
         let sp = &self.corals.species[c.species as usize];
@@ -1114,12 +1140,16 @@ impl World {
                 let crown_m2 = crowns.as_ref().map_or(0.0, |areas| areas[k]);
                 let (x, y) = (cell.x as usize, cell.y as usize);
                 let (ex, ey) = (x / FINE, y / FINE);
-                // the open water with the other colonies' plumes at the cell, never its own
+                // the open water with the other colonies' plumes at the cell, never its own;
+                // and the saturation of that water (a neighbour that calcifies upstream has
+                // taken alkalinity and calcium out of it)
+                let open = conc;
                 let conc = if self.plume.is_empty() {
                     *conc
                 } else {
                     over_pool(conc, &self.plume.excess(c.layer, ex, ey, Some(c.id)))
                 };
+                let omega = omega.with(open, &conc);
                 // the fastest water at the cell or beside it, in the colony's layer
                 let flow_m_s = self
                     .grid
@@ -1133,7 +1163,7 @@ impl World {
                     conc,
                     drift_c: *drift_c,
                     temp_c: self.temp_c,
-                    omega: *omega,
+                    omega,
                     area_m2: if touches_water(&fine, x, y) { area + crown_m2 } else { 0.0 },
                     crown_m2: if touches_water(&fine, x, y) { crown_m2 } else { 0.0 },
                     in_reach: false,
@@ -6116,6 +6146,35 @@ mod tests {
             let pool_m3 = w.volumes().pool_m3;
             let water = w.coral_water(pool_m3, None);
             w.patch_envs(i, &w.face_light(i), &water).iter().map(|e| e.conc).collect()
+        }
+
+        #[test]
+        fn a_patch_in_a_calcifying_neighbours_plume_meets_a_lower_saturation() {
+            let mut w = before_the_days_end();
+            let pool_m3 = w.volumes().pool_m3;
+            let omega_of = |w: &World| {
+                let water = w.coral_water(pool_m3, None);
+                (water.2.open, w.patch_envs(0, &w.face_light(0), &water)[0].omega)
+            };
+            let (open, met) = omega_of(&w);
+            assert_eq!(met, open, "without a plume: the open water's");
+            // a neighbour took alkalinity, inorganic carbon and calcium as calcifying does: 2 : 1 : 1
+            let conc = |f: Field| w.pool[f as usize] / pool_m3;
+            let (alk, dic, ca) = (conc(Field::Alk), conc(Field::Dic), conc(Field::Ca));
+            let took = 0.02 * alk;
+            w.plume = uniform_plume(
+                &w,
+                values(&[(Field::Alk, -took as f32), (Field::Dic, -(took / 2.0) as f32), (Field::Ca, -(took / 2.0) as f32)]),
+                None,
+            );
+            let (open_now, met) = omega_of(&w);
+            assert_eq!(open_now, open, "the open water is as it was");
+            assert!(met < open, "{met} against {open}");
+            // and it is what the carbonate system gives for that water, to within the slope's error
+            let ph = &w.params.physics;
+            let exact = crate::carbonate::solve(dic - took / 2.0, alk - took, ca - took / 2.0, w.temp_c, ph.salinity, ph.rho_sw)
+                .omega_arag;
+            assert!((met - exact).abs() < 0.02 * (open - exact), "{met} against {exact} (open {open})");
         }
 
         /// `coral_world` at the fourth step before the end of its first day, a step of the
