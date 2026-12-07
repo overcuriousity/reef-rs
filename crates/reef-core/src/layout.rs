@@ -621,7 +621,9 @@ fn bank(w: usize, h: usize, kinds: &mut [CellKind]) {
 ///   would make the bed a comb with twice the surface);
 /// - above the sand a cell is rock when it holds fine rock and more than half of its fine cells
 ///   are solid (rock, or sand the rounding left over: rock lying on the bed stays on it); with
-///   exactly half, when column + row is even;
+///   exactly half, when more than half of the cell with a border of one fine cell around it is
+///   solid, and if that is exactly half too, when the cell to its left is rock (deciding by
+///   column + row, as before 2026-12-07, made every straight edge on an odd fine row a comb);
 /// - rock that the merging cut loose from the sand is turned back into water.
 pub(crate) fn merge_fine(fine: &[CellKind], fine_w: usize) -> Vec<CellKind> {
     assert!(fine_w.is_multiple_of(FINE) && fine.len() == fine_w * FINE_H, "a fine layout of whole cells");
@@ -645,13 +647,38 @@ pub(crate) fn merge_fine(fine: &[CellKind], fine_w: usize) -> Vec<CellKind> {
                 (0..per_cell).filter(|i| fine[(y * FINE + i / FINE) * fine_w + x * FINE + i % FINE] == kind).count()
             };
             let (rock, solid) = (of(CellKind::Rock), per_cell - of(CellKind::Water));
-            if rock > 0 && (2 * solid > per_cell || (2 * solid == per_cell && (x + y).is_multiple_of(2))) {
+            let rock_here = rock > 0
+                && (2 * solid > per_cell
+                    || (2 * solid == per_cell && {
+                        // a tie: the solid share with a border of one fine cell around, and if
+                        // that ties too, as the cell to the left (a whole run goes one way)
+                        let (wide, wide_solid) = solid_around(fine, fine_w, x, y);
+                        2 * wide_solid > wide
+                            || (2 * wide_solid == wide && x > 0 && kinds[y * w + x - 1] == CellKind::Rock)
+                    }));
+            if rock_here {
                 kinds[y * w + x] = CellKind::Rock;
             }
         }
     }
     drop_floating(w, h, &mut kinds);
     kinds
+}
+
+/// The fine cells of environment cell (`x`, `y`) with a border of one fine cell around it, cut
+/// at the grid's edges: how many there are, and how many of them are solid (not water).
+fn solid_around(fine: &[CellKind], fine_w: usize, x: usize, y: usize) -> (usize, usize) {
+    let (x0, y0) = ((x * FINE).saturating_sub(1), (y * FINE).saturating_sub(1));
+    let (x1, y1) = ((x * FINE + FINE + 1).min(fine_w), (y * FINE + FINE + 1).min(FINE_H));
+    let mut n = 0;
+    let mut solid = 0;
+    for fy in y0..y1 {
+        for fx in x0..x1 {
+            n += 1;
+            solid += (fine[fy * fine_w + fx] != CellKind::Water) as usize;
+        }
+    }
+    (n, solid)
 }
 
 /// The rock and sand layout for a world with the rock a tank of its length gets when nothing
@@ -1099,10 +1126,37 @@ mod tests {
         assert_eq!((0..4).map(|x| at(x, 89)).collect::<Vec<_>>(), vec![Sand; 4]);
         assert_eq!(at(0, 88), Rock, "three of four");
         assert_eq!(at(1, 88), Water, "one of four");
-        // exactly half: rock where column + row is even
-        assert_eq!(at(2, 88), Rock, "half, 2 + 88 even");
-        assert_eq!(at(3, 88), Water, "half, 3 + 88 odd");
+        // exactly half: decided by the cell with a border of one fine cell; cell 2's border
+        // holds 7 solid of 16 (water), cell 3's (cut at the edge) 6 of 12, a tie, so it goes as
+        // cell 2 went
+        assert_eq!(at(2, 88), Water, "half, its surroundings mostly water");
+        assert_eq!(at(3, 88), Water, "half, its surroundings a tie: as its left neighbour");
         assert!((0..88).all(|y| (0..4).all(|x| at(x, y) == Water)));
+    }
+
+    #[test]
+    fn a_straight_edge_on_an_odd_fine_row_merges_straight() {
+        // a slab of fine rock on sand whose top and bottom edges lie on odd fine rows, so each
+        // cell along them is exactly half rock
+        let fine_w = 40;
+        let mut fine = fine_water(fine_w);
+        let top = FINE_H - 30 + 1;
+        for y in top..FINE_H - 12 {
+            for x in 8..32 {
+                fine[y * fine_w + x] = CellKind::Rock;
+            }
+        }
+        for y in FINE_H - 12..FINE_H {
+            for x in 0..fine_w {
+                fine[y * fine_w + x] = CellKind::Sand;
+            }
+        }
+        let k = merge_fine(&fine, fine_w);
+        let w = fine_w / FINE;
+        for y in 0..HEIGHT_CELLS {
+            let row: Vec<bool> = (5..15).map(|x| k[y * w + x] == CellKind::Rock).collect();
+            assert!(row.iter().all(|&r| r) || row.iter().all(|&r| !r), "row {y} alternates: {row:?}");
+        }
     }
 
     #[test]
