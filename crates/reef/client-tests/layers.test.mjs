@@ -54,7 +54,7 @@ test("a_layer_of_cells_veils_the_tank_and_colours_the_cell_drawn_at_each_pixel",
   // the cells of the left half have the largest value
   const s = sceneOf();
   const cells = Array.from({ length: SW * SH }, (_, i) => (i % SW < SW / 2 ? 254 : NONE));
-  const image = layerImage({ w: SW, h: SH, cells }, s.width, s.height, s.cellIndexAt);
+  const image = layerImage({ w: SW, h: SH, cells }, s);
   assert.deepEqual([image.left, image.top, image.w, image.h], [0, 0, s.width, s.height]);
   const at = (x, y) => [...image.rgba.slice(4 * (y * s.width + x), 4 * (y * s.width + x) + 4)];
   let coloured = 0;
@@ -78,7 +78,7 @@ test("a_layer_of_cells_veils_the_tank_and_colours_the_cell_drawn_at_each_pixel",
 test("the_overlays_sand_lies_on_the_drawn_bed", () => {
   const s = sceneOf();
   const cells = Uint8Array.from(s.kinds, (k) => (k === 2 ? 254 : NONE));
-  const image = layerImage({ w: SW, h: SH, cells }, s.width, s.height, s.cellIndexAt);
+  const image = layerImage({ w: SW, h: SH, cells }, s);
   let bed = 0;
   for (let p = 0; p < s.face.length; p++) {
     const isBed = s.face[p] === FACE.bed || s.face[p] === FACE.cut;
@@ -92,14 +92,14 @@ test("the_overlays_sand_lies_on_the_drawn_bed", () => {
 test("a_layer_of_colonies_colours_each_colony_where_it_is_drawn", () => {
   // 3 × 1 art pixels: colony index 0 in the rock layer's map, index 1 in the front's, none
   const hits = [Int32Array.from([1, 1, 0]), Int32Array.from([0, 2, 0])];
-  const image = layerImage({ colonies: [[40, 0], [41, 254]] }, 3, 1, null, hits, [40, 41]);
+  const image = layerImage({ colonies: [[40, 0], [41, 254]] }, { width: 3, height: 1, cellIndexAt: null }, hits, [40, 41]);
   const at = (x) => [...image.rgba.slice(4 * x, 4 * x + 3)];
   assert.deepEqual(at(0), rampColour(0));
   // the front layer's colony is drawn over the rock layer's
   assert.deepEqual(at(1), rampColour(1));
   assert.ok(at(2)[0] < 30);
   // a colony the answer does not name (dead, or newer than the answer) is not coloured
-  const other = layerImage({ colonies: [[41, 254]] }, 3, 1, null, hits, [40, 41]);
+  const other = layerImage({ colonies: [[41, 254]] }, { width: 3, height: 1, cellIndexAt: null }, hits, [40, 41]);
   assert.ok(other.rgba[0] < 30);
 });
 
@@ -107,4 +107,31 @@ test("a_click_is_not_a_drag", () => {
   assert.equal(isClick([10, 10], 12, 12), true);
   assert.equal(isClick([10, 10], 20, 10), false);
   assert.equal(isClick(null, 10, 10), false);
+});
+
+test("an_answer_for_another_grid_colours_nothing", () => {
+  const s = sceneOf();
+  const cells = new Array((SW + 1) * SH).fill(254);
+  const image = layerImage({ w: SW + 1, h: SH, cells }, s);
+  for (let p = 0; p < s.width * s.height; p++) assert.notEqual(image.rgba[4 * p + 3], COVER);
+});
+
+test("every_pixel_of_the_drawn_bed_is_a_sand_cell_for_the_inspector", () => {
+  const s = sceneOf();
+  let n = 0;
+  for (let py = 0; py < s.height; py++) for (let px = 0; px < s.width; px++) {
+    const f = s.face[py * s.width + px];
+    if (f !== FACE.bed && f !== FACE.cut) continue;
+    const cell = cellUnder(s, px + 0.5, py + 0.5);
+    assert.ok(cell && s.kinds[cell.y * SW + cell.x] === 2, `pixel ${px}, ${py}`);
+    n++;
+  }
+  assert.ok(n > 1000);
+});
+
+test("the_cell_map_says_when_it_is_drawn_anew", () => {
+  const s = sceneOf();
+  const before = s.cellMaps;
+  s.setKinds(s.kinds);
+  assert.equal(s.cellMaps, before + 1);
 });

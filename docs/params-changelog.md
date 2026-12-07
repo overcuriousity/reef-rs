@@ -1632,3 +1632,18 @@ new section there would have needed a new save format. Entered before any advice
   excerpts) report that *Xenia macrospiculata* colonies move from densely populated patches
   towards vacant space nearby. The paper's mechanism and speed were not read; here the colony
   moves only as fast as it grows and shrinks, which likely understates the real movement.
+
+## 2026-12-07: the layout's merge breaks exact ties without comb teeth
+
+- No value changes. Rule change in the 2 × 2 merge of the 3 mm layout onto 6 mm cells (see
+  2026-12-05, stage 2 Task 2): a cell holding fine rock with exactly half its fine cells solid
+  was rock when column + row is even. That parity turned every straight rock edge on an odd fine
+  row or column into a comb of alternating cells. Now such a tie is decided by the solid share
+  of the cell with a border of one fine cell around it; if that ties too and the solid fine
+  cells make a straight vertical (horizontal) edge, the cell is rock in even columns (rows) and
+  water in odd ones, so an edge stays straight and edges move left and right equally often; a
+  diagonal tie goes as the cell to its left.
+- Every seed's layout changes slightly; the rock's amount stays the same within about 1 %.
+  Saved tanks keep their layout: nothing is migrated (owner, 2026-12-07).
+- Reason: the visual overhaul (`docs/superpowers/specs/2026-12-07-visual-overhaul-design.md`,
+  6.6).

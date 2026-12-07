@@ -57,7 +57,7 @@
 // given.
 
 import { makeConverter, srgbByte } from "./colour.js";
-import { REFLECTANCE, GRAIN, LIP_HIGHLIGHT, LIP_SHADE, ROCK_SHADE_WINDOW, ROCK_STEPS, ROCK_DITHER, CONTACT_SHADOW, CONTACT_PX, CONTACT_DEPTH, SAND_BLEND_PX, SAND_BLEND_SOFT, ROCK_TEXTURE, ROCK_PIT, ROCK_PIT_BELOW, HAZE, SIDE_GLASS, SURFACE_SHOWS } from "./palette.js";
+import { REFLECTANCE, GRAIN, LIP_HIGHLIGHT, LIP_SHADE, ROCK_SHADE_WINDOW, ROCK_STEPS, ROCK_DITHER, CONTACT_SHADOW, CONTACT_PX, CONTACT_DEPTH, SAND_BLEND_PX, SAND_BLEND_SOFT, ROCK_TEXTURE, ROCK_PIT, ROCK_PIT_BELOW, HAZE, SIDE_GLASS, SURFACE_SHOWS, BED_BACK_FROM, BED_BACK_FADE } from "./palette.js";
 import { BACK_SCALE, EYE_Y, DEPTH, layerSize, unproject } from "./projection.js";
 import { bodyOf, sampleCells } from "./body.js";
 import { formOf } from "./rockform.js";
@@ -83,12 +83,6 @@ const FACE_NAME = ["water", "water", "water", "bed", "bed", "rockface"];
 // and keeps its mean, so the bed's brightness stays the simulation's.
 const BED_FRONT_TO = 0.0;
 const BED_ROCK_FROM = 0.5;
-// Behind the rock layer (from BED_BACK_FROM of the depth to the back wall) the bed passes back,
-// BED_BACK_FADE of the way, to the widely smoothed light: the back layer's floor is bare in the simulation, and the slice's
-// sand light swept back through the depth drew wedges toward the eye's point.
-const BED_BACK_FROM = 0.7;
-// How much of the way to the widely smoothed light the bed goes at the back wall.
-const BED_BACK_FADE = 0.6;
 const BED_SMOOTH_CELLS = 1.5;
 const BED_WIDE_CELLS = 5;
 // Steps of depth from the front glass to the back wall in which the bed's top is laid out.
@@ -206,6 +200,14 @@ export function bedHeights(kinds, cw, ch) {
     last = x;
   }
   return out;
+}
+
+// Whether two byte arrays hold the same bytes.
+function sameBytes(a, b) {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
 }
 
 // Whether `x` is a picture of kinds (anything with a length) rather than options.
@@ -344,13 +346,19 @@ export class Scene {
     this.bedCells = bedHeights(frontKinds ?? this.kinds, cw, ch);
     const seed = Math.abs(Math.floor(this.seed)) % 2147483647;
     this.rockPxPerCell = this.cellPx * (1 - (1 - BACK_SCALE) * DEPTH.rock);
-    this.rockBody = bodyOf(this.rockMask, cw, ch, this.rockPxPerCell, { seed, below: 1 });
-    const form = formOf(this.rockBody, {
-      seed, pxPerCell: this.rockPxPerCell, window: ROCK_SHADE_WINDOW, steps: ROCK_DITHER ? ROCK_STEPS : 0, strength: this.shading,
-    });
-    this.rockShade = form.shade;
-    this.rockHeight = form.height;
-    this.rockKey = form.key;
+    // the body and its form depend on the rock alone: a change of the sand or the front layer
+    // (the bed's heights) keeps them, so it costs only the layout
+    if (!this.rockBody || !sameBytes(this.rockMask, this.formedMask)) {
+      this.rockBody = bodyOf(this.rockMask, cw, ch, this.rockPxPerCell, { seed, below: 1 });
+      const form = formOf(this.rockBody, {
+        seed, pxPerCell: this.rockPxPerCell, window: ROCK_SHADE_WINDOW, steps: ROCK_DITHER ? ROCK_STEPS : 0, strength: this.shading,
+      });
+      this.rockShade = form.shade;
+      this.rockHeight = form.height;
+      this.rockKey = form.key;
+      this.formedMask = this.rockMask;
+      this.forms = (this.forms || 0) + 1;
+    }
     this.rockLayer = layerSize(this.width, this.height, DEPTH.rock);
     this.layOut();
     this.seenLight = null;
@@ -447,7 +455,7 @@ export class Scene {
       for (let row = start; row < h; row++) {
         const p = row * w + px;
         put(p, FACE.cut, 0, row + 0.5, px + 0.5,
-          this.faceOn ? faceGrain(this.seed, px, row, row - start, h - start) : this.grain[p]);
+          this.faceOn ? faceGrain(this.seed, px, row, row - start, h - start, this.grainAmount / GRAIN) : this.grain[p]);
       }
       tops[px] = sweep(px, 0, rockStep - 1, start);
     }
@@ -502,12 +510,13 @@ export class Scene {
       }
     }
     // the lip where the bed's top meets the glass: the cut's first row catches the light, the
-    // top's last row before it lies in a thin shade
+    // top's last row before it lies in a thin shade; the two only together (where the row above
+    // the cut is not the bed's top, there is no lip), so the pair never adds light
     for (let px = 0; px < w && this.lipOn; px++) {
       const start = Math.min(h, Math.max(0, Math.ceil(this.bedY(px + 0.5) - 0.5)));
-      if (start >= h) continue;
+      if (start >= h || start === 0 || face[(start - 1) * w + px] !== FACE.bed) continue;
       factor[start * w + px] *= LIP_HIGHLIGHT;
-      if (start > 0 && face[(start - 1) * w + px] === FACE.bed) factor[(start - 1) * w + px] *= LIP_SHADE;
+      factor[(start - 1) * w + px] *= LIP_SHADE;
     }
     this.seam();
     if (this.castOnBed) {
@@ -518,9 +527,10 @@ export class Scene {
   }
 
   // The factor on the bed's top at the picture's art pixel (px, py), which shows the tank's x
-  // (art pixels) at depth `d`: the grains, times the ripples (sandform.js).
+  // (art pixels) at depth `d`: the grains (as strong as `options.grain` against GRAIN), times
+  // the ripples (sandform.js).
   bedFactor(px, py, x, d) {
-    const g = this.grainAmount > 0 ? sandGrain(this.seed, px, py, d) : 1;
+    const g = 1 + (sandGrain(this.seed, px, py, d) - 1) * (this.grainAmount / GRAIN);
     return this.ripples ? g * steppedRipple(rippleShade(this.seed, x, d * this.depthPx), px, py) : g;
   }
 
@@ -551,20 +561,29 @@ export class Scene {
         const [x, y] = unproject(w, px + 0.5, py + 0.5, DEPTH.rock);
         const cx = Math.floor(x / cp), cy = Math.floor(y / cp);
         const inGrid = (i, j) => i >= 0 && j >= 0 && i < cw && j < ch;
-        if (f === FACE.rock && !(inGrid(cx, cy) && this.kinds[cy * cw + cx] === ROCK)) {
-          // the nearest rock cell around, by the distance to its centre
+        // a rock pixel shows a rock cell, any other pixel a cell that is not rock: where the
+        // rounded outline and the cells disagree, the nearest such cell around, by the distance
+        // to its centre
+        const isRock = f === FACE.rock;
+        if (inGrid(cx, cy) && (this.kinds[cy * cw + cx] === ROCK) !== isRock) {
           let best = -1, bestD = Infinity;
           for (let j = cy - 1; j <= cy + 1; j++) for (let i = cx - 1; i <= cx + 1; i++) {
-            if (!inGrid(i, j) || this.kinds[j * cw + i] !== ROCK) continue;
+            if (!inGrid(i, j) || (this.kinds[j * cw + i] === ROCK) !== isRock) continue;
             const d = (x / cp - i - 0.5) ** 2 + (y / cp - j - 0.5) ** 2;
             if (d < bestD) { bestD = d; best = j * cw + i; }
           }
           map[p] = best;
           continue;
         }
+        if (isRock && !inGrid(cx, cy)) {
+          map[p] = -1;
+          continue;
+        }
         map[p] = inGrid(cx, cy) ? cy * cw + cx : -1;
       }
     }
+    // (who keeps something made from the map compares this)
+    this.cellMaps = (this.cellMaps || 0) + 1;
   }
 
   // The rock layer's cell drawn at the art pixel (px, py): `{ x, y }`, or null where none is

@@ -19,44 +19,10 @@
 // The shade is 0 outside the body. Pixels outside the body count as height 0, so nothing
 // occludes or shadows through a hole or past the outline.
 
-import { ROCK_KEY, ROCK_WRAP, ROCK_AO_RADIUS_CELLS, ROCK_PORES } from "./palette.js";
-
-// How far toward the viewer a height of 1 stands, in cells: with the height reaching 1 at
-// EASE_CELLS from the outline, the outline's faces turn about 60° from the viewer. Display choice.
-const RELIEF_CELLS = 2.5;
-// The distance from the outline at which the eased height reaches 1, cells. Display choice.
-const EASE_CELLS = 2.5;
-// The noise: lumps of about LUMP_CELLS cells (amplitude LUMP), fine relief of about FINE_CELLS
-// (amplitude FINE), the lumps' coordinates warped by up to WARP_CELLS. Display choices.
-const LUMP_CELLS = 3;
-const LUMP = 0.35;
-const FINE_CELLS = 0.6;
-const FINE = 0.035;
-const WARP_CELLS = 1.2;
-// The thickness term: the mask blurred twice over THICK_CELLS; a thin part's height is
-// 1 − THICK of a thick part's. Display choices.
-const THICK_CELLS = 2;
-const THICK = 0.6;
-// No pixel's shade is below SHADE_FLOOR, before the finish: an underside stays readable.
-const SHADE_FLOOR = 0.35;
-// Pores: on a lattice of PORE_PX art pixels, a share ROCK_PORES of the places hold a pit up to
-// PORE_MAX_PX across, PORE_DEPTH deep, none within PORE_EDGE_PX of the outline. Display choices.
-const PORE_PX = 4;
-const PORE_MAX_PX = 2;
-const PORE_DEPTH = 0.12;
-const PORE_EDGE_PX = 1.5;
-// How strongly the surroundings' horizon darkens a pixel (0 to 1). Display choice.
-const AO_STRENGTH = 1;
-// The self-shadow: looked for up to SHADOW_CELLS toward the key; a pixel fully in it keeps
-// 1 − SHADOW of its light; the shadow's edge is SHADOW_SOFT height units soft. Display choices.
-const SHADOW_CELLS = 2;
-const SHADOW = 0.45;
-const SHADOW_SOFT = 0.12;
-// The rim: the last RIM_PX art pixels at the outline lose up to RIM of their light, and up to
-// RIM_AWAY more on the side facing away from the key. Display choices.
-const RIM_PX = 1.5;
-const RIM = 0.3;
-const RIM_AWAY = 0.25;
+import {
+  ROCK_KEY, ROCK_WRAP, ROCK_AO_RADIUS_CELLS, ROCK_PORES,
+  ROCK_RELIEF_CELLS as RELIEF_CELLS, ROCK_EASE_CELLS as EASE_CELLS, ROCK_LUMP_CELLS as LUMP_CELLS, ROCK_LUMP as LUMP, ROCK_FINE_CELLS as FINE_CELLS, ROCK_FINE as FINE, ROCK_WARP_CELLS as WARP_CELLS, ROCK_THICK_CELLS as THICK_CELLS, ROCK_THICK as THICK, ROCK_SHADE_FLOOR as SHADE_FLOOR, ROCK_PORE_PX as PORE_PX, ROCK_PORE_MAX_PX as PORE_MAX_PX, ROCK_PORE_DEPTH as PORE_DEPTH, ROCK_PORE_EDGE_PX as PORE_EDGE_PX, ROCK_AO_STRENGTH as AO_STRENGTH, ROCK_SHADOW_CELLS as SHADOW_CELLS, ROCK_SHADOW as SHADOW, ROCK_SHADOW_SOFT as SHADOW_SOFT, ROCK_RIM_PX as RIM_PX, ROCK_RIM as RIM, ROCK_RIM_AWAY as RIM_AWAY,
+} from "./palette.js";
 
 const BAYER4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 
@@ -214,8 +180,9 @@ export function formOf(body, { seed = 0, pxPerCell = 4, window = 3, steps = 0, s
     height[o] = Math.max(0, v);
   }
 
-  // the height around a pixel: outside the body 0
-  const hAt = (x, y, hc) => (x < 0 || x >= w ? hc : y < 0 ? 0 : y >= h ? hc : inside[y * w + x] ? height[y * w + x] : 0);
+  // the height around a pixel: outside the body 0; beyond the picture's edges the rock goes on
+  // (as distanceToOutside counts it), at the pixel's own height
+  const hAt = (x, y, hc) => (x < 0 || x >= w || y < 0 || y >= h ? hc : inside[y * w + x] ? height[y * w + x] : 0);
   // one height unit in pixels' worth: a slope of dh per pixel is dh × zs in units of distance
   const zs = RELIEF_CELLS * ppc;
   const aoR = Math.max(1, Math.round(ROCK_AO_RADIUS_CELLS * ppc));
@@ -270,14 +237,18 @@ export function formOf(body, { seed = 0, pxPerCell = 4, window = 3, steps = 0, s
     shade[o] = lit * ao * shadow * rim;
   }
 
-  // the local mean over the window, inside pixels only
-  const r = Math.max(1, Math.round((window * ppc) / 2));
+  // the local mean over the window, inside pixels only: weighted by a smooth bell (three box
+  // passes) as wide as the window, so the light a dark underside or crevice takes is given back
+  // over the faces around it gradually, not as a bright band beside it
+  const r = Math.max(1, Math.round((window * ppc) / (2 * Math.sqrt(3))));
+  const bell = (src) => boxBlur(boxBlur(boxBlur(src, w, h, r), w, h, r), w, h, r);
   const ins = new Float64Array(n);
   for (let o = 0; o < n; o++) ins[o] = inside[o];
-  const den = boxBlur(ins, w, h, r);
-  // (twice: once leaves the windows' own means off by the mean's own variation)
+  const den = bell(ins);
+  // (three passes: one leaves the windows' own means off by the mean's own variation; the floor
+  // after the last)
   for (let pass = 0; pass < 3; pass++) {
-    const num = boxBlur(shade, w, h, r);
+    const num = bell(shade);
     for (let o = 0; o < n; o++) {
       if (!inside[o]) continue;
       shade[o] = den[o] > 0 && num[o] > 0 ? shade[o] * den[o] / num[o] : 1;
@@ -303,6 +274,12 @@ export function formOf(body, { seed = 0, pxPerCell = 4, window = 3, steps = 0, s
       shade[o] = lo + level * step;
     }
   }
+
+  // the floor and the finish's clamp at the percentiles take a little light: given back evenly,
+  // so the rock as a whole shows its cells' light
+  let sum = 0, count = 0;
+  for (let o = 0; o < n; o++) if (inside[o]) { sum += shade[o]; count++; }
+  if (count > 0 && sum > 0) for (let o = 0; o < n; o++) if (inside[o]) shade[o] *= count / sum;
 
   if (strength !== 1) for (let o = 0; o < n; o++) if (inside[o]) shade[o] = 1 + strength * (shade[o] - 1);
   return { height, shade, key };

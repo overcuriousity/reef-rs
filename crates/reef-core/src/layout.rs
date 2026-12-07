@@ -651,10 +651,12 @@ pub(crate) fn merge_fine(fine: &[CellKind], fine_w: usize) -> Vec<CellKind> {
                 && (2 * solid > per_cell
                     || (2 * solid == per_cell && {
                         // a tie: the solid share with a border of one fine cell around, and if
-                        // that ties too, as the cell to the left (a whole run goes one way)
+                        // that ties too, by the edge's own line (`straight_tie`)
                         let (wide, wide_solid) = solid_around(fine, fine_w, x, y);
                         2 * wide_solid > wide
-                            || (2 * wide_solid == wide && x > 0 && kinds[y * w + x - 1] == CellKind::Rock)
+                            || (2 * wide_solid == wide
+                                && straight_tie(fine, fine_w, x, y)
+                                    .unwrap_or(x > 0 && kinds[y * w + x - 1] == CellKind::Rock))
                     }));
             if rock_here {
                 kinds[y * w + x] = CellKind::Rock;
@@ -663,6 +665,25 @@ pub(crate) fn merge_fine(fine: &[CellKind], fine_w: usize) -> Vec<CellKind> {
     }
     drop_floating(w, h, &mut kinds);
     kinds
+}
+
+/// How an exact tie of environment cell (`x`, `y`) goes when its solid fine cells make a
+/// straight edge through it: a vertical edge goes to the solid side in even columns and to water
+/// in odd ones, a horizontal edge the same by its row. Every cell along one straight edge shares
+/// its column or row, so the edge stays straight; and as rocks lie at every column, edges move
+/// half a cell left as often as right, with no side favoured. `None` where the solid fine cells
+/// do not make a straight edge (a diagonal): the caller decides.
+fn straight_tie(fine: &[CellKind], fine_w: usize, x: usize, y: usize) -> Option<bool> {
+    let solid = |dx: usize, dy: usize| fine[(y * FINE + dy) * fine_w + x * FINE + dx] != CellKind::Water;
+    let uniform_columns = (0..FINE).all(|dx| (0..FINE).all(|dy| solid(dx, dy) == solid(dx, 0)));
+    let uniform_rows = (0..FINE).all(|dy| (0..FINE).all(|dx| solid(dx, dy) == solid(0, dy)));
+    if uniform_columns {
+        Some(x.is_multiple_of(2))
+    } else if uniform_rows {
+        Some(y.is_multiple_of(2))
+    } else {
+        None
+    }
 }
 
 /// The fine cells of environment cell (`x`, `y`) with a border of one fine cell around it, cut
@@ -1157,6 +1178,37 @@ mod tests {
             let row: Vec<bool> = (5..15).map(|x| k[y * w + x] == CellKind::Rock).collect();
             assert!(row.iter().all(|&r| r) || row.iter().all(|&r| !r), "row {y} alternates: {row:?}");
         }
+    }
+
+    #[test]
+    fn a_straight_vertical_edge_moves_left_as_often_as_right() {
+        // a fine slab 10 fine cells wide, its edges on odd fine columns (every cell along them
+        // exactly half rock), at four places: the merged slab's centre lies as often left of the
+        // fine slab's as right of it
+        let fine_w = 48;
+        let mut shift = 0.0;
+        for at in 0..4 {
+            let mut fine = fine_water(fine_w);
+            let left = 2 * at + 9;
+            for y in FINE_H - 40..FINE_H - 12 {
+                for x in left..left + 10 {
+                    fine[y * fine_w + x] = CellKind::Rock;
+                }
+            }
+            for y in FINE_H - 12..FINE_H {
+                for x in 0..fine_w {
+                    fine[y * fine_w + x] = CellKind::Sand;
+                }
+            }
+            let k = merge_fine(&fine, fine_w);
+            let w = fine_w / FINE;
+            let y = HEIGHT_CELLS - 12;
+            let cols: Vec<usize> = (0..w).filter(|&x| k[y * w + x] == CellKind::Rock).collect();
+            assert_eq!(cols.len(), 5, "place {at}: {cols:?}");
+            let merged = (cols[0] + cols[cols.len() - 1] + 1) as f64 / 2.0 * FINE as f64;
+            shift += merged - (left as f64 + 5.0);
+        }
+        assert_eq!(shift, 0.0);
     }
 
     #[test]

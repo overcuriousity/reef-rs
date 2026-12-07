@@ -50,31 +50,41 @@ test("the_shade_averages_one_over_every_window", () => {
 });
 
 test("tops_are_lighter_than_undersides", () => {
+  // between one and two cells in from the outline above against the same band below (the
+  // outermost cell is the rim's, darker on both; and the shade averages 1 over ROCK_SHADE_WINDOW
+  // cells, so the whole rock's top and underside differ by the simulated light, not by this)
   const [cw, ch, solid] = LUMP;
   const body = bodyFor(maskOf(cw, ch, solid), cw, ch);
   const f = formOf(body, OPTS);
-  const { w, inside } = body;
-  // within one cell of the outline above, and of the outline below
-  const near = (x, y, dy) => {
-    for (let k = 1; k <= Math.round(PPC); k++) {
-      const yy = y + dy * k;
-      if (yy < 0 || yy >= body.h || !inside[yy * w + x]) return true;
+  const { w, h, inside } = body;
+  const band = (dir) => {
+    let s = 0, n = 0;
+    for (let x = 0; x < w; x++) {
+      let y = dir > 0 ? 0 : h - 1;
+      while (y >= 0 && y < h && !inside[y * w + x]) y += dir;
+      for (let k = Math.round(PPC); k < Math.round(2 * PPC); k++) {
+        const yy = y + dir * k;
+        if (yy < 0 || yy >= h || !inside[yy * w + x]) break;
+        s += f.shade[yy * w + x];
+        n++;
+      }
     }
-    return false;
+    return s / n;
   };
-  const top = meanWhere(f.shade, body, (x, y) => near(x, y, -1) && !near(x, y, 1));
-  const bottom = meanWhere(f.shade, body, (x, y) => near(x, y, 1) && !near(x, y, -1));
-  assert.ok(top > bottom * 1.15, `top ${top}, bottom ${bottom}`);
+  const top = band(1), bottom = band(-1);
+  assert.ok(top > bottom * 1.08, `top ${top}, bottom ${bottom}`);
 });
 
 test("a_crevice_is_darker_than_the_faces_around_it", () => {
-  // two round lumps overlapping deeply: the fold between them, in its middle, is a crevice
+  // two round lumps overlapping deeply: the fold between them, in its middle, is a crevice,
+  // darker than the faces two to three cells to either side
   const [cw, ch] = [40, 24];
   const solid = (x, y) => (x - 13) ** 2 + (y - 12) ** 2 < 81 || (x - 26) ** 2 + (y - 12) ** 2 < 81;
   const body = bodyFor(maskOf(cw, ch, solid), cw, ch);
   const f = formOf(body, OPTS);
   const at = (cx) => meanWhere(f.shade, body, (x, y) => Math.abs(x + 0.5 - cx * PPC) < PPC && Math.abs(y + 0.5 - 12 * PPC) < PPC);
-  assert.ok(at(19.5) < 0.95 * at(13), `fold ${at(19.5)}, lump ${at(13)}`);
+  const sides = (at(16) + at(23)) / 2;
+  assert.ok(at(19.5) < 0.95 * sides, `fold ${at(19.5)}, its sides ${sides}`);
 });
 
 test("the_shade_takes_at_most_steps_levels", () => {
@@ -113,6 +123,18 @@ test("a_hole_changes_the_shade_only_near_it", () => {
     n++;
   }
   assert.ok(n > 0 && diff / n < 0.03, `mean difference ${diff / n}`);
+  // and right around the hole (within a cell of it) nothing is darkened through it on average
+  let holed = 0, filled = 0;
+  for (let y = 0; y < bodyB.h; y++) for (let x = 0; x < bodyB.w; x++) {
+    const o = y * bodyB.w + x;
+    if (!bodyB.inside[o]) continue;
+    const dx = Math.max(16 * PPC - x, 0, x - 20 * PPC), dy = Math.max(13 * PPC - y, 0, y - 17 * PPC);
+    const dd = Math.hypot(dx, dy);
+    if (dd === 0 || dd > PPC) continue;
+    holed += b.shade[o];
+    filled += a.shade[o];
+  }
+  assert.ok(filled > 0 && holed / filled > 0.97, `around the hole ${holed / filled} of the shade without it`);
 });
 
 test("a_one_cell_bridge_is_shaded_not_lost", () => {
@@ -145,4 +167,23 @@ test("forming_the_longest_tank_takes_under_half_a_second", () => {
   formOf(body, { ...OPTS, steps: 6 });
   const ms = performance.now() - t0;
   assert.ok(ms < 500, `${ms} ms`);
+});
+
+test("rock_at_the_pictures_top_edge_gets_no_bright_line", () => {
+  // a block running out of the picture's top: the rock goes on above, so its first row is shaded
+  // like the rows below it
+  const [cw, ch] = [30, 20];
+  const body = bodyFor(maskOf(cw, ch, (x, y) => x >= 5 && x < 25 && y < 15), cw, ch);
+  const f = formOf(body, OPTS);
+  const row = (y) => meanWhere(f.shade, body, (x, yy) => yy === y);
+  const below = (row(1) + row(2) + row(3)) / 3;
+  assert.ok(row(0) < below * 1.1, `top row ${row(0)}, the rows below ${below}`);
+});
+
+test("the_finished_shade_averages_one_over_the_body", () => {
+  // the floor and the finish's clamp give their light back
+  const [cw, ch, solid] = LUMP;
+  const body = bodyFor(maskOf(cw, ch, solid), cw, ch);
+  const m = meanWhere(formOf(body, { ...OPTS, steps: 6 }).shade, body, () => true);
+  assert.ok(Math.abs(m - 1) < 0.005, `${m}`);
 });

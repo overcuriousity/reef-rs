@@ -62,13 +62,16 @@ export function legendOf(answer) {
   return [`${shownNumber(answer.lo)} ${answer.unit}`, `${shownNumber(answer.hi)} ${answer.unit}`];
 }
 
-// The picture of a layer over a tank picture of `width` × `height` art pixels:
-// `{ left, top, w, h, rgba }`. Every pixel is veiled; a cell with a value has its colour where
-// the picture draws that cell of the rock layer (`cellIndexAt`, the scene's: per art pixel the
-// cell's index, -1 for none), so the bed's sand lies on the drawn bed and the rock on the rock.
+// The picture of a layer over the picture of `scene` (scene.js: its `width` × `height` art
+// pixels): `{ left, top, w, h, rgba }`. Every pixel is veiled; a cell with a value has its colour
+// where the picture draws that cell of the rock layer (the scene's `cellIndexAt`: per art pixel
+// the cell's index, -1 for none), so the bed's sand lies on the drawn bed and the rock on the
+// rock. An answer for a grid of another size than the scene's (`cellsWide` × `cellsHigh`) colours
+// nothing.
 // For a layer of colonies, `hits` (the coral scene's hit maps, rock and front: colony index + 1
 // per art pixel, 0 for none) and `ids` (the colonies' ids by index) say where each colony is drawn.
-export function layerImage(answer, width, height, cellIndexAt, hits = null, ids = []) {
+export function layerImage(answer, scene, hits = null, ids = []) {
+  const { width, height, cellIndexAt } = scene;
   const rgba = new Uint8ClampedArray(width * height * 4);
   // (the veil on every pixel in one go: four bytes as one number, in the bytes' own order)
   const one = new Uint8ClampedArray(VEIL);
@@ -80,7 +83,7 @@ export function layerImage(answer, width, height, cellIndexAt, hits = null, ids 
     rgba[4 * p + 2] = b;
     rgba[4 * p + 3] = COVER;
   };
-  if (answer.cells && cellIndexAt) {
+  if (answer.cells && cellIndexAt && answer.w === scene.cellsWide && answer.h === scene.cellsHigh) {
     for (let p = 0; p < width * height; p++) {
       const i = cellIndexAt[p];
       if (i < 0 || i >= answer.cells.length) continue;
@@ -207,20 +210,22 @@ export class Layers {
     this.part("note").textContent = failed ? `not read: ${failed}` : "";
   }
 
-  // The picture to lay over the tank, or null: for a tank picture of `width` × `height` art
-  // pixels with the scene's cell map (`cellIndexAt`), the coral scene's hit maps and the colonies' ids by index.
-  image(width, height, cellIndexAt, hits, ids) {
+  // The picture to lay over the tank, or null: for the picture of `scene` (its size and its cell
+  // map), the coral scene's hit maps and the colonies' ids by index.
+  image(scene, hits, ids) {
+    const { width, height } = scene;
     if (this.name === null || this.answer === null) return null;
     // a layer of cells changes only with its answer: its picture is kept
     const kept = this.kept;
     // and a layer of colonies is drawn anew a few times a second, not with every frame the
     // corals move in
     const now = Date.now();
+    // (a cell layer's picture is drawn anew when the scene's cell map is: the rock changed)
     const fresh = kept && kept.answer === this.answer && kept.width === width && kept.height === height &&
-      (this.answer.cells || now - kept.at < COLONIES_EVERY_MS);
+      (this.answer.cells ? kept.maps === scene.cellMaps : now - kept.at < COLONIES_EVERY_MS);
     if (fresh) return kept.image;
-    const image = layerImage(this.answer, width, height, cellIndexAt, hits, ids);
-    this.kept = { answer: this.answer, width, height, image, at: now };
+    const image = layerImage(this.answer, scene, hits, ids);
+    this.kept = { answer: this.answer, width, height, maps: scene.cellMaps, image, at: now };
     return image;
   }
 }

@@ -27,7 +27,8 @@
 
 import {
   CAST_SHADOW, CAST_SPREAD, ROCK_KEY, SAND_RIPPLE_MM, SAND_RIPPLE, SAND_TINTS, SAND_DARK_GRAIN, SAND_FLECK, SAND_STEPS,
-  FACE_GRAIN_PX, FACE_DARKEN, FACE_STREAK,
+  FACE_GRAIN_PX, FACE_DARKEN, FACE_STREAK, CAST_SOFT_PX, SAND_MOUND_PX as MOUND_PX, SAND_MOUND as MOUND,
+  SAND_DARK as DARK, SAND_FLECK_LIGHT as FLECK,
 } from "./palette.js";
 import { scaleAt } from "./projection.js";
 
@@ -36,8 +37,6 @@ import { scaleAt } from "./projection.js";
 const ROCK_FROM = 0.3;
 const ROCK_TO = 0.8;
 const ROCK = 1;
-// The softening's radius, art pixels (twice). Display choice.
-const CAST_SOFT_PX = 3;
 
 // The rays' offsets from the key, in the key's x and y (3 × 3).
 const OFFSETS = [-1, 0, 1].flatMap((a) => [-1, 0, 1].map((b) => [a, b]));
@@ -97,7 +96,9 @@ export function castShadow(scene) {
   const num = blur(blur(loss, w, h, r), w, h, r), den = blur(blur(bed, w, h, r), w, h, r);
   for (let p = 0; p < w * h; p++) {
     if (!behind(p)) continue;
-    out[p] = den[p] > 0 ? 1 - Math.min(CAST_SHADOW, num[p] / den[p]) : 1;
+    const col = Math.floor(litX[p] / cp);
+    // (the softening spreads no shadow into a column the simulated light already shades)
+    out[p] = col < 0 || col >= cw || covered[col] ? 1 : den[p] > 0 ? 1 - Math.min(CAST_SHADOW, num[p] / den[p]) : 1;
   }
   return out;
 }
@@ -145,9 +146,6 @@ function noise(x, y, seed, salt) {
 // The ripples' wavelength in art pixels of 1.5 mm, and how far the crests wander (art pixels).
 const RIPPLE_PX = SAND_RIPPLE_MM / 1.5;
 const RIPPLE_WANDER = RIPPLE_PX * 0.6;
-// The mounds: about MOUND_PX across, their slope worth MOUND of the ripples' shade.
-const MOUND_PX = 70;
-const MOUND = 0.35;
 
 // The ripples' shade at the tank's (x, z), art pixels: 1 + SAND_RIPPLE × the slope toward the
 // key, of mean 1.
@@ -166,8 +164,6 @@ export function rippleShade(seed, x, z) {
 }
 
 const TINTS_MEAN = SAND_TINTS.reduce((a, b) => a + b, 0) / SAND_TINTS.length;
-const DARK = 0.6;
-const FLECK = 1.3;
 const GRAIN_MEAN = SAND_FLECK * FLECK + SAND_DARK_GRAIN * DARK + (1 - SAND_FLECK - SAND_DARK_GRAIN) * TINTS_MEAN;
 
 // The grain's lightness factor at the picture's art pixel (px, py) on sand at depth `d`.
@@ -196,8 +192,9 @@ export function steppedRipple(v, px, py) {
 }
 
 // The face's lightness factor at the picture's art pixel (px, py), `below` rows under the lip of a
-// face `bedPx` rows high. Its mean over the face's rows is about 1 − FACE_DARKEN / 2.
-export function faceGrain(seed, px, py, below, bedPx) {
+// face `bedPx` rows high; `amount` scales the grains and the streaks (0: none, 1: as drawn), not
+// the darkening. Its mean over the face's rows is about 1 − FACE_DARKEN / 2.
+export function faceGrain(seed, px, py, below, bedPx, amount = 1) {
   const s = Math.abs(Math.floor(seed)) % 2147483647;
   const g = FACE_GRAIN_PX;
   const j = Math.floor(py / g);
@@ -205,8 +202,8 @@ export function faceGrain(seed, px, py, below, bedPx) {
   const u = hash(i, j, s, 51);
   const t = u < SAND_FLECK * 2 ? FLECK : u < SAND_FLECK * 2 + SAND_DARK_GRAIN * 2 ? DARK
     : SAND_TINTS[Math.min(SAND_TINTS.length - 1, Math.floor(hash(i, j, s, 52) * SAND_TINTS.length))];
-  const grain = t / GRAIN_MEAN_FACE;
-  const streak = 1 + FACE_STREAK * 2 * (noise(px / 5, 0.5, s, 53) - 0.5);
+  const grain = 1 + amount * (t / GRAIN_MEAN_FACE - 1);
+  const streak = 1 + amount * FACE_STREAK * 2 * (noise(px / 5, 0.5, s, 53) - 0.5);
   const fall = 1 - FACE_DARKEN * Math.min(1, Math.max(0, (below + 0.5) / Math.max(1, bedPx)));
   return grain * streak * fall;
 }

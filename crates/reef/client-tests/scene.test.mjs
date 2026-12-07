@@ -943,20 +943,101 @@ test("a_rock_pixel_maps_to_a_rock_cell_where_it_is_unprojected", () => {
 });
 
 test("the_rock_at_night_is_no_brighter_than_flat", () => {
-  // under the night lift with no light, the shaded rock is not brighter than flat rock, pixel
-  // for pixel, by more than the shade's own spread allows on average
+  // under the night lift with no light, no rock pixel the form shades darker than flat shows
+  // brighter than flat (the lift adds no light to the form), the whole is no brighter than flat,
+  // and no row stands out from the next as a band
   const k = kindsOf(block);
   const shaded = sceneOf(k), flat = sceneOf(k, { ...PLAIN, shading: 0 });
   shaded.update(lightOf(0), clearFilms(k), 1, 1);
   flat.update(lightOf(0), clearFilms(k), 1, 1);
   const rock = pixelsOf(shaded, FACE.rock);
   const mean = (s) => rock.reduce((n, [x, y]) => n + sum(px(s, x, y)), 0) / rock.length / 3;
-  assert.ok(mean(shaded) <= mean(flat) + 2, `${mean(shaded)} against ${mean(flat)}`);
-  for (const [x, y] of rock) assert.ok(Math.max(...px(shaded, x, y).slice(0, 3)) <= 80);
+  assert.ok(mean(shaded) <= mean(flat) + 1, `${mean(shaded)} against ${mean(flat)}`);
+  for (const [x, y] of rock) {
+    const shade = shaded.rockShade[shaded.rockAt[y * shaded.width + x]];
+    if (shade > 1) continue;
+    for (let c = 0; c < 3; c++) {
+      const a = px(shaded, x, y)[c], b = px(flat, x, y)[c];
+      assert.ok(a <= b + 1, `pixel ${x}, ${y}: ${a} against ${b} at shade ${shade}`);
+    }
+  }
+  const rows = new Map();
+  for (const [x, y] of rock) {
+    const r = rows.get(y) || [0, 0];
+    r[0] += sum(px(shaded, x, y)) / 3; r[1]++;
+    rows.set(y, r);
+  }
+  const ys = [...rows.keys()].sort((a, b) => a - b).filter((y) => rows.get(y)[1] >= 8);
+  for (let i = 1; i < ys.length; i++) {
+    if (ys[i] !== ys[i - 1] + 1) continue;
+    const [a, n] = rows.get(ys[i - 1]), [b, m] = rows.get(ys[i]);
+    assert.ok(Math.abs(b / m - a / n) <= 6, `rows ${ys[i - 1]} and ${ys[i]}: ${a / n} and ${b / m}`);
+  }
 });
 
 test("the_scene_rock_uses_the_rocks_form", () => {
   const s = sceneOf(kindsOf(block));
   assert.ok(s.rockHeight instanceof Float32Array && s.rockHeight.length === s.rockBody.w * s.rockBody.h);
   assert.equal(s.rockKey.length, 3);
+});
+
+test("a_change_of_the_sand_alone_keeps_the_rocks_form", () => {
+  const k = kindsOf(block);
+  const s = sceneOf(k);
+  const formed = s.forms;
+  // the front layer's bed one cell higher in a few columns: the rock is the same
+  const front = Uint8Array.from(k);
+  for (let x = 0; x < 5; x++) front[(H - BED - 1) * W + x] = 2;
+  s.setKinds(k, front);
+  assert.equal(s.forms, formed);
+  // a rock cell more: formed anew
+  const more = Uint8Array.from(k);
+  more[45 * W + 15] = 1;
+  s.setKinds(more, front);
+  assert.equal(s.forms, formed + 1);
+});
+
+test("the_grain_option_sets_the_beds_and_the_faces_grain", () => {
+  // without grain, ripples and lip, the bed's top is flat and the face at the glass changes only
+  // with the depth below the lip, the same in every column
+  const s = sceneOf(kindsOf(), { grain: 0, cast: false, ripples: false, lip: false });
+  for (let p = 0; p < s.face.length; p++) if (s.face[p] === FACE.bed) assert.equal(s.factor[p], 1);
+  for (let py = 0; py < s.height; py++) {
+    let first = null;
+    for (let px = 0; px < s.width; px++) {
+      const p = py * s.width + px;
+      if (s.face[p] !== FACE.cut) continue;
+      if (first === null) first = s.factor[p];
+      assert.ok(Math.abs(s.factor[p] - first) < 1e-6, `row ${py}, column ${px}`);
+    }
+  }
+});
+
+test("the_lip_never_adds_light", () => {
+  // on a bed of uneven height, wherever the cut's first row is lifted the row above it is shaded
+  const k = kindsOf(block);
+  for (let x = 0; x < W; x += 3) k[(H - BED - 1) * W + x] = 2;
+  const s = sceneOf(k, { grain: 0, cast: false, ripples: false, lip: true, face: false });
+  const plain = sceneOf(k, { grain: 0, cast: false, ripples: false, lip: false, face: false });
+  for (let px = 0; px < s.width; px++) {
+    let top = 0;
+    while (top < s.height && s.face[top * s.width + px] !== FACE.cut) top++;
+    if (top >= s.height || top === 0) continue;
+    const at = (q, y) => q.factor[y * s.width + px];
+    const ratio = (at(s, top) * at(s, top - 1)) / (at(plain, top) * at(plain, top - 1));
+    assert.ok(ratio <= 1 + 1e-6, `column ${px}: the lip adds ${ratio}`);
+  }
+});
+
+test("a_pixel_that_is_not_rock_maps_to_a_cell_that_is_not_rock", () => {
+  const s = sceneOf(kindsOf(holed));
+  let checked = 0;
+  for (let p = 0; p < s.face.length; p++) {
+    const i = s.cellIndexAt[p];
+    if (i < 0) continue;
+    const rockCell = s.kinds[i] === 1;
+    assert.equal(rockCell, s.face[p] === FACE.rock, `pixel ${p % s.width}, ${Math.floor(p / s.width)}`);
+    checked++;
+  }
+  assert.ok(checked > s.face.length / 2);
 });

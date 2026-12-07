@@ -166,8 +166,8 @@ Anti-goals: it would be a failure even if it ran, if:
 ### 6.3 Sand (`scene.js`)
 
 - **Top.** The bed's top keeps the sim's heights per column and its light (stage 2 spec 5.3). It
-  gains a surface: a seeded height of gentle ripples (crests mostly across the tank, slightly
-  wavy) plus low mounds, laid out in tank coordinates and projected, so ripples and grains get
+  gains a surface: a seeded height of gentle ripples (crests running from the front glass
+  toward the back, slightly wavy: owner, 2026-12-07) plus low mounds, laid out in tank coordinates and projected, so ripples and grains get
   smaller and closer toward the back. The surface is shaded with the same key light, normalised
   locally (section 5). The bed's slopes between columns are shaded too.
 - **Grains.** Per art pixel, a seeded choice among a few sand tints, all variations of
@@ -181,7 +181,8 @@ Anti-goals: it would be a failure even if it ran, if:
   shows sand pressed against glass: larger grains than the top (the glass is the closest thing
   to the eye), sparse darker and lighter grains, a slight darkening toward the bottom (less light
   reaches the lower bed), and a soft vertical variation so it is not a flat fill. It is lit by
-  its row's front share as today.
+  its row's front share as today. The darkening only darkens: the face as a whole is a little
+  darker than its light, never brighter anywhere (owner, 2026-12-07).
 
 ### 6.4 Overlay, hover and inspector alignment (`layers.js`, `scene.js`)
 
@@ -205,6 +206,9 @@ Anti-goals: it would be a failure even if it ran, if:
   and break any remaining tie the same way along a whole run.
 - New unit test: a straight horizontal rock edge on an odd fine row merges to a straight edge of
   cells, with no alternation. All existing layout tests still pass.
+- As built: the bordered share first; then a straight vertical (horizontal) edge goes to the
+  solid side in even columns (rows), so edges move left and right equally often; a diagonal
+  tie goes as the cell to its left. Recorded in `docs/params-changelog.md`.
 
 ### 6.6 Saved tanks and seeds
 

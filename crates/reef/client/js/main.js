@@ -162,7 +162,7 @@ function layerPicture() {
   if (!shown || layers.name === null) return null;
   const cs = view.coralScene;
   const ids = (tank.frame ? tank.frame.colonies || [] : []).map((row) => row.id);
-  return layers.image(shown.scene.width, shown.scene.height, shown.scene.cellIndexAt, cs ? cs.hitColony : null, ids);
+  return layers.image(shown.scene, cs ? cs.hitColony : null, ids);
 }
 view.overlay = () => [layerPicture(), ghost, selectionOutline()];
 key.onChange = () => {

@@ -190,3 +190,18 @@ test("the_face_has_no_layers", () => {
     assert.ok(Math.abs(r) < 0.03 * ym, `row ${x}: ${r}`);
   }
 });
+
+test("the_softened_cast_shadow_stays_out_of_covered_columns", () => {
+  // an overhang: rock over the top sand of columns 26 to 29, right of the pillar, in its shadow
+  const s = sceneOf(kindsOf((x, y) => pillar(x, y) || (x >= 24 && x < 30 && y >= 30 && y < 34)));
+  const cast = castShadow(s);
+  let n = 0;
+  for (let p = 0; p < cast.length; p++) {
+    if (s.face[p] !== FACE.bed) continue;
+    const col = Math.floor(s.litX[p] / CP);
+    if (col < 24 || col >= 30) continue;
+    assert.equal(cast[p], 1, `pixel ${p}`);
+    n++;
+  }
+  assert.ok(n > 0);
+});
