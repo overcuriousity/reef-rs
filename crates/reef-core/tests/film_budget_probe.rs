@@ -70,6 +70,8 @@ fn film_budget() {
                 let conc: [f64; N_FIELDS] = std::array::from_fn(|q| w.pore.f[q][f] / water);
                 let total: f64 = w.reg.strains.iter().map(|x| x.pore_c[f]).sum();
                 let crowd = vol.crowd_m3[f];
+                // faces are grazed by animals, so no stand-in death (`CellEnv::stand_in`), as in
+                // the step; it changes only a grazer's budget, never a diatom's
                 let cell = CellEnv {
                     conc,
                     water_m3: crowd,
@@ -79,6 +81,7 @@ fn film_budget() {
                     prey_c: 0.0,
                     sheltered_c: w.params.microbe.graze_refuge * crowd,
                     grip: 1.0,
+                    stand_in: false,
                 };
                 let b = budget(s.abilities, s.pigment, e, bio, &cell, 1.0, &w.params);
                 let scale = EVERY as f64;
@@ -183,6 +186,7 @@ fn diatom_in_culture() {
             prey_c: 0.0,
             sheltered_c: p.microbe.graze_refuge * crowd,
             grip: 1.0,
+            stand_in: false,
         };
         let b = budget(s.abilities, s.pigment, &expr, bio, &cell, 1.0, p);
         b.d_biomass_c / bio * 8640.0
@@ -202,6 +206,7 @@ fn diatom_in_culture() {
                 prey_c: 0.0,
                 sheltered_c: p.microbe.graze_refuge * crowd,
                 grip: 1.0,
+                stand_in: false,
             };
             let b = budget(s.abilities, s.pigment, &expr, bio, &cell, 1.0, &p);
             let d = |f: Field| b.d_field[f as usize] / bio * 8640.0;

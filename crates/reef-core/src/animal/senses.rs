@@ -205,7 +205,7 @@ fn par_at(w: &World, layer: Layer3, fx: usize, fy: usize) -> f64 {
 
 /// The open water's concentrations at an environment cell of a layer, mol per m³: the pool
 /// with the corals' plume there (no plume in the back layer).
-fn water_conc(w: &World, cache: &Cache, layer: Layer3, ex: usize, ey: usize) -> [f64; N_FIELDS] {
+pub(crate) fn water_conc(w: &World, cache: &Cache, layer: Layer3, ex: usize, ey: usize) -> [f64; N_FIELDS] {
     let pool_m3 = cache.vol.pool_m3;
     let conc: [f64; N_FIELDS] = std::array::from_fn(|f| if pool_m3 > 0.0 { w.pool[f] / pool_m3 } else { 0.0 });
     match cell_layer(w, layer) {
@@ -280,8 +280,6 @@ fn log_scaled(value: f64, reference: f64) -> f32 {
 /// The network's inputs for an animal (`SIN_*`), from the world, the step's cache and the
 /// scent map. Every input is finite; an animal of a species the world does not know senses
 /// nothing but the constant.
-// called from `World::step` once animals take part in it (patch 1, Task 9)
-#[allow(dead_code)]
 pub(crate) fn sense(w: &World, cache: &Cache, g: &Animal, scent: &ScentMap) -> [f32; S_IN] {
     let mut x = [0.0f32; S_IN];
     x[SIN_ONE] = 1.0;
