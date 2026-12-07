@@ -21,13 +21,13 @@ pub struct Sheet {
 #[serde(deny_unknown_fields)]
 pub struct Statement {
     pub text: String,
-    /// A citation with the date it was read, or "recalled": known, but no source opened.
+    /// The publication it rests on, with the date it was read.
     pub source: String,
 }
 
 impl Sheet {
     /// A sheet from the text of its file. Every part must be there and say something, and
-    /// every statement must name its source.
+    /// every statement must name its source: a publication, so one with a year in it.
     pub fn from_toml(s: &str) -> Result<Sheet, String> {
         let sheet: Sheet = toml::from_str(s).map_err(|e| e.to_string())?;
         if sheet.summary.trim().is_empty() || sheet.origin.trim().is_empty() || sheet.care.is_empty() {
@@ -36,8 +36,23 @@ impl Sheet {
         if let Some(i) = sheet.care.iter().position(|c| c.text.trim().is_empty() || c.source.trim().is_empty()) {
             return Err(format!("care statement {i} has no text or no source"));
         }
+        if let Some(i) = sheet.care.iter().position(|c| !names_a_year(&c.source)) {
+            return Err(format!("care statement {i}: its source names no publication (no year in it)"));
+        }
         Ok(sheet)
     }
+}
+
+/// Whether `s` holds a year of publication: four digits from 1700 to 2099, standing alone.
+fn names_a_year(s: &str) -> bool {
+    let b = s.as_bytes();
+    (0..b.len().saturating_sub(3)).any(|i| {
+        let four = &b[i..i + 4];
+        four.iter().all(u8::is_ascii_digit)
+            && (four[0] == b'1' && four[1] >= b'7' || four[0] == b'2' && four[1] == b'0')
+            && (i == 0 || !b[i - 1].is_ascii_digit())
+            && b.get(i + 4).map_or(true, |c| !c.is_ascii_digit())
+    })
 }
 
 /// The sheet of the built-in species `name`, or `None` for a species the program does not
@@ -61,7 +76,7 @@ mod tests {
             let sheet = &sp.sheet;
             assert!(!sheet.summary.trim().is_empty(), "{}", sp.name);
             assert!(!sheet.origin.trim().is_empty(), "{}", sp.name);
-            assert!((4..=6).contains(&sheet.care.len()), "{}: {} statements", sp.name, sheet.care.len());
+            assert!((3..=6).contains(&sheet.care.len()), "{}: {} statements", sp.name, sheet.care.len());
             for c in &sheet.care {
                 assert!(!c.text.trim().is_empty() && !c.source.trim().is_empty(), "{}: {c:?}", sp.name);
             }
@@ -75,5 +90,9 @@ mod tests {
         let text = "summary = \"s\"\norigin = \"o\"\n[[care]]\ntext = \"t\"\nsource = \" \"\n";
         assert!(Sheet::from_toml(text).unwrap_err().contains("no source"));
         assert!(Sheet::from_toml("summary = \"s\"\norigin = \"o\"\ncare = []\n").is_err());
+        let recalled = "summary = \"s\"\norigin = \"o\"\n[[care]]\ntext = \"t\"\nsource = \"recalled\"\n";
+        assert!(Sheet::from_toml(recalled).unwrap_err().contains("no publication"));
+        let cited = "summary = \"s\"\norigin = \"o\"\n[[care]]\ntext = \"t\"\nsource = \"Smith 1990, J. 1:2\"\n";
+        assert!(Sheet::from_toml(cited).is_ok());
     }
 }

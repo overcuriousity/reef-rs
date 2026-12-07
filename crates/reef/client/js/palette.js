@@ -198,8 +198,9 @@ export const FLUTTER_SHARE = 0.25;
 export const FLUTTER_HZ_PER_M_S = 4;
 
 // Beats a minute of a pulsing xenia whose pulse is 1; fewer in proportion to its pulse.
-// Source: assumption, real pulsing xenia beat about 30 to 45 times a minute (recalled, no
-// source opened).
+// Source: Kremien et al. 2013 (PNAS 110:8978, read 2026-12-07): one beat every 1.6 s in
+// Heteroxenia fuscescens, about 37 a minute; Tilstra et al. 2023 (PLoS ONE 18:e0294470, read
+// 2026-12-07): 37 to 41 beats a minute in control Xenia umbellata.
 export const XENIA_BEATS_PER_MIN = 36;
 
 // Corals: how the page colours their tissue (coralscene.js). Display choices, not simulation

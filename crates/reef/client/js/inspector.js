@@ -16,6 +16,31 @@ import { retryDelayMs } from "./api.js";
 import { figure, groupName, tankDay, STEPS_PER_DAY } from "./readouts.js";
 
 const REFRESH_MS = 1000;
+// The coral network's inputs and outputs (brain.rs, INPUT_NAMES and OUTPUT_NAMES) in words;
+// null for one not shown. The inputs are the network's scaled values, not measurements.
+const NET_LABELS = {
+  light: "light now",
+  light_mean: "light remembered",
+  flow: "current",
+  food: "food in the water",
+  touch: "touch",
+  foreign: "another colony in reach",
+  ext: "polyps out",
+  symbionts: "symbionts",
+  stress: "stress",
+  reserve: "reserve",
+  temp: "warmth over 25 °C",
+  one: null,
+  extend: "put polyps out",
+  feed: "feed",
+  attack: "attack neighbours",
+  mucus: "make mucus",
+  expel: "expel symbionts",
+  spawn: "spawn",
+  pulse: "pulse",
+  unused: null,
+};
+
 // the abilities' names in `api/strain`, in bit order (wire.rs)
 const ABILITY_NAMES = ["AerobicHet", "AmmOx", "NitOx", "Denit", "Photo", "NFix", "Graze", "Shell"];
 const SVG = "http://www.w3.org/2000/svg";
@@ -214,10 +239,13 @@ export class Inspector {
     return dl;
   }
 
-  // Named values (`names[i]`: `values[i]`), or numbered where no names are known.
+  // Named values (`names[i]`: `values[i]`), or numbered where no names are known. The
+  // network's own names (brain.rs) are shown in words; its constant input and its unused
+  // outputs, which say nothing about the coral, are left out.
   named(names, values) {
     if (!names || names.length !== (values || []).length) return this.numbers(values);
-    return this.facts(values.map((v, i) => [names[i], figure(v) ?? "none"]));
+    const shown = values.map((v, i) => [names[i], v]).filter(([n]) => !(n in NET_LABELS) || NET_LABELS[n] !== null);
+    return this.facts(shown.map(([n, v]) => [NET_LABELS[n] ?? n, figure(v) ?? "none"]));
   }
 
   numbers(values) {
@@ -262,8 +290,8 @@ export class Inspector {
     else if (!tissue) parts.push(this.el("p", "Tissue: none (inside a branch)", "note"));
     if (tissue) {
       parts.push(
-        this.el("h3", "What its network senses"), this.named(colony && colony.input_names, a.inputs),
-        this.el("h3", "What it answers"), this.named(colony && colony.output_names, a.outputs),
+        this.el("h3", "Network inputs"), this.named(colony && colony.input_names, a.inputs),
+        this.el("h3", "Network outputs (0–1)"), this.named(colony && colony.output_names, a.outputs),
       );
     }
     parts.push(this.stamp());
@@ -291,8 +319,8 @@ export class Inspector {
     ];
     if ((c.mean_inputs || []).length > 0) {
       parts.push(
-        this.el("h3", "What its patches sense, on average"), this.named(c.input_names, c.mean_inputs),
-        this.el("h3", "What they answer, on average"), this.named(c.output_names, c.mean_outputs),
+        this.el("h3", "Network inputs, patch mean"), this.named(c.input_names, c.mean_inputs),
+        this.el("h3", "Network outputs, patch mean (0–1)"), this.named(c.output_names, c.mean_outputs),
       );
     }
     parts.push(this.stamp());

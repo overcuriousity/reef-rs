@@ -319,7 +319,7 @@
 //!   "source"}]},"needs":{"par_min","par_stress","flow_min","temp_max_c","omega_min",
 //!   "feeds_on":[names]},"checks":[{"need","met","value","places"}],"places":{"standable",
 //!   "lit","swept","both"},"stress_light_conditions"}`. `sheet` is prose for a keeper; a
-//!   statement's `source` is a citation with the date it was read, or `"recalled"`. `needs`
+//!   statement's `source` is the publication it rests on, with the date it was read. `needs`
 //!   come from the numbers that run the body: `par_min` the PAR on the face (µmol photons/m²/s)
 //!   at which it breaks even over a day, `par_stress` the PAR above which it bleaches, both for
 //!   the conditions in `stress_light_conditions`, `flow_min` the slowest current in m/s,

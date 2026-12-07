@@ -187,11 +187,11 @@ export class Sheets {
     if (art) origin.append(picture(`${art}_origin.png`, `where ${a.latin} comes from`));
     origin.append(this.el("p", sheet.origin || a.origin || ""));
     parts.push(origin);
-    parts.push(this.el("h3", "Care"));
+    parts.push(this.el("h3", "How it lives here"));
     const care = this.el("ul", undefined, "care");
     for (const s of sheet.care || []) {
       const li = this.el("li", s.text);
-      li.append(this.el("span", s.source === "recalled" ? "recalled, not checked against a source" : s.source, "source"));
+      li.append(this.el("span", s.source, "source"));
       care.append(li);
     }
     parts.push(care);
