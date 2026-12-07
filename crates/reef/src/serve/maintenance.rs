@@ -144,7 +144,8 @@ pub fn fast_forward_rules(world: &mut World, plan: &FastForwardPlan) -> Saved {
 /// One group of organisms that eats added food, and its share of the day's food.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GroupRation {
-    pub group: &'static str,
+    /// `corals`, or an animal species' name.
+    pub group: String,
     /// Living members of the group.
     pub count: usize,
     /// Its own share of a tank day's food, g, before the tank's cap.
@@ -159,18 +160,35 @@ pub struct GroupRation {
 ///
 /// Corals: `feed_share_per_day` of the carbon in the living colonies' tissue, as food of
 /// `equipment.food_c`; what they ate is the corals' `yesterday.eaten_c` in the same food.
+/// Then each animal species of the tank, in the tank's order: its `feed_share` of its animals'
+/// carbon (structure and reserve), and what they ate (of every food, as for the corals).
 pub fn feeding_groups(world: &World) -> Vec<GroupRation> {
     let p = &world.params.equipment;
+    let grams = |c: f64| {
+        let g = c / p.food_c;
+        if g.is_finite() && g > 0.0 { g } else { 0.0 }
+    };
     let living = world.corals.colonies.iter().filter(|c| c.alive);
     let count = living.clone().count();
     let tissue_c: f64 = living.map(|c| c.tissue_c()).sum();
-    let ration = p.feed_share_per_day * tissue_c / p.food_c;
-    vec![GroupRation {
-        group: "corals",
+    let mut groups = vec![GroupRation {
+        group: "corals".into(),
         count,
-        suggested_g_day: if ration.is_finite() && ration > 0.0 { ration } else { 0.0 },
+        suggested_g_day: grams(p.feed_share_per_day * tissue_c),
         eaten_yesterday_g: world.corals.yesterday.eaten_c / p.food_c,
-    }]
+    }];
+    let animals = &world.animals;
+    for (k, def) in animals.defs.iter().enumerate() {
+        let of = animals.list.iter().filter(|a| usize::from(a.species) == k);
+        let carbon: f64 = of.clone().map(|a| a.carbon()).sum();
+        groups.push(GroupRation {
+            group: def.name.clone(),
+            count: of.count(),
+            suggested_g_day: grams(def.body.feed_share * carbon),
+            eaten_yesterday_g: animals.yesterday.eaten_c_of(k as u16) / p.food_c,
+        });
+    }
+    groups
 }
 
 /// The most food automatic feeding gives in a tank day, g: `feed_g_per_100l_day` for the
@@ -231,12 +249,27 @@ pub fn evaluation_line(world: &World) -> String {
     let feeder = &world.equip.feeder;
     let grams = suggested_feed_g(world);
     match feeder.times_s.len() {
-        0 if grams > 0.0 => format!(
-            "feeding: {:.2} mg today at noon, {} % of the living corals' tissue carbon a day",
-            grams * 1e3,
-            world.params.equipment.feed_share_per_day * 100.0
-        ),
-        0 => "feeding: none (no living coral)".into(),
+        0 if grams > 0.0 => {
+            // the share each group that lives asks, as a share of its carbon a day
+            let shares: Vec<String> = feeding_groups(world)
+                .iter()
+                .filter(|g| g.count > 0)
+                .map(|g| {
+                    let share = if g.group == "corals" {
+                        world.params.equipment.feed_share_per_day
+                    } else {
+                        world.animals.defs.iter().find(|d| d.name == g.group).map_or(0.0, |d| d.body.feed_share)
+                    };
+                    format!("{} {} %", g.group, (share * 1.0e8).round() / 1.0e6)
+                })
+                .collect();
+            format!(
+                "feeding: {:.2} mg today at noon, by the living ({} of their carbon a day)",
+                grams * 1e3,
+                shares.join(", ")
+            )
+        }
+        0 => "feeding: none (nothing living that is fed)".into(),
         n => format!(
             "feeding: as the tank's feeder is set, {n} meal{} of {:.2} g a day",
             if n == 1 { "" } else { "s" },
@@ -291,8 +324,11 @@ mod tests {
         assert_eq!((w.equip.changer.clone(), w.equip.feeder.clone()), (before.0, before.1));
     }
 
+    /// The small tank without its copepods, so that only corals ask for food.
     fn world() -> World {
-        crate::test_world::small(3, 0)
+        let mut w = crate::test_world::small(3, 0);
+        w.animals.list.clear();
+        w
     }
 
     #[test]
@@ -421,8 +457,9 @@ mod tests {
     fn the_suggestion_is_the_sum_of_the_groups_under_the_cap() {
         let mut w = reef();
         let groups = feeding_groups(&w);
-        assert_eq!(groups.len(), 1);
-        assert_eq!((groups[0].group, groups[0].count), ("corals", 1));
+        assert_eq!(groups.len(), 2);
+        assert_eq!((groups[0].group.as_str(), groups[0].count), ("corals", 1));
+        assert_eq!((groups[1].group.as_str(), groups[1].count, groups[1].suggested_g_day), ("tisbe", 0, 0.0));
         assert_eq!(groups[0].suggested_g_day, ration_g(&w));
         assert_eq!(suggested_feed_g(&w), groups.iter().map(|g| g.suggested_g_day).sum::<f64>());
         assert_eq!(feed_cap_g(&w), limit_g(&w));
@@ -431,6 +468,27 @@ mod tests {
         }
         assert!(feeding_groups(&w)[0].suggested_g_day > feed_cap_g(&w), "the group's own share is not capped");
         assert_eq!(suggested_feed_g(&w), feed_cap_g(&w));
+    }
+
+    #[test]
+    fn automatic_feeding_adds_the_copepods_share() {
+        let mut w = crate::test_world::small(3, 0);
+        let n = w.animals.list.len();
+        assert!(n > 0);
+        let p = &w.params.equipment;
+        let share = w.animals.defs[0].body.feed_share;
+        let carbon: f64 = w.animals.list.iter().map(|a| a.carbon()).sum();
+        let groups = feeding_groups(&w);
+        assert_eq!((groups[1].group.as_str(), groups[1].count), ("tisbe", n));
+        assert_eq!(groups[1].suggested_g_day, share * carbon / p.food_c);
+        assert!(groups[1].suggested_g_day > 0.0);
+        // without corals, the copepods alone are fed
+        assert_eq!(suggested_feed_g(&w), groups[1].suggested_g_day.min(feed_cap_g(&w)));
+        feed_for_the_day(&mut w);
+        assert_eq!(w.equip.feeder.times_s, vec![12 * 3600]);
+        // what they ate the day before, in grams of food, per species
+        w.animals.yesterday.ate(0, 0.25);
+        assert_eq!(feeding_groups(&w)[1].eaten_yesterday_g, 0.25 / w.params.equipment.food_c);
     }
 
     #[test]
@@ -503,7 +561,7 @@ mod tests {
         let grams = ration_g(&w);
         assert_eq!(
             evaluation_line(&w),
-            format!("feeding: {:.2} mg today at noon, 2 % of the living corals' tissue carbon a day", grams * 1e3)
+            format!("feeding: {:.2} mg today at noon, by the living (corals 2 % of their carbon a day)", grams * 1e3)
         );
         evaluation_meal(&mut w, &own);
         assert_eq!(w.equip.feeder, Feeder { times_s: vec![12 * 3600], grams });
@@ -518,19 +576,23 @@ mod tests {
         w.corals.colonies[0].alive = false;
         evaluation_meal(&mut w, &own);
         assert!(w.equip.feeder.times_s.is_empty());
+        // copepods are fed by their own share
+        let w = crate::test_world::corals(3);
+        let line = evaluation_line(&w);
+        assert!(line.ends_with("by the living (corals 2 %, tisbe 10 % of their carbon a day)"), "{line}");
     }
 
     #[test]
     fn no_coral_no_evaluation_meal() {
         let mut w = world();
         let own = w.equip.feeder.clone();
-        assert_eq!(evaluation_line(&w), "feeding: none (no living coral)");
+        assert_eq!(evaluation_line(&w), "feeding: none (nothing living that is fed)");
         evaluation_meal(&mut w, &own);
         assert!(w.equip.feeder.times_s.is_empty());
         // nor for the dead
         let mut w = reef();
         w.corals.colonies[0].alive = false;
-        assert_eq!(evaluation_line(&w), "feeding: none (no living coral)");
+        assert_eq!(evaluation_line(&w), "feeding: none (nothing living that is fed)");
         evaluation_meal(&mut w, &own);
         assert!(w.equip.feeder.times_s.is_empty());
     }

@@ -9,7 +9,7 @@ import { Pan } from "../client/js/fit.js";
 function hello(over = {}) {
   return JSON.stringify({
     t: "hello",
-    protocol: 7,
+    protocol: 8,
     cell_mm: 6,
     cfg: { length_cells: 2, depth_m: 0.3, seed: 7 },
     width: 2,
@@ -282,7 +282,7 @@ test("a_server_without_a_tank_is_none", () => {
   const tank = new Tank();
   tank.onText(hello());
   assert.equal(tank.none, false);
-  assert.equal(tank.onText(JSON.stringify({ t: "hello", protocol: 7, mode: "NoTank" })), "none");
+  assert.equal(tank.onText(JSON.stringify({ t: "hello", protocol: 8, mode: "NoTank" })), "none");
   assert.equal(tank.none, true);
   assert.equal(tank.hello, null, "nothing of the tank before is held");
   assert.equal(tank.ready, false);

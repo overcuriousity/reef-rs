@@ -3,8 +3,9 @@
 use std::path::Path;
 
 use reef_core::World;
+use reef_core::animal::Layer3;
 use reef_core::carbonate::solve;
-use reef_core::config::{Layer, STEPS_PER_DAY};
+use reef_core::config::{FINE, Layer, STEPS_PER_DAY};
 use reef_core::coral::Corals;
 use reef_core::coral::brain::{INPUT_NAMES, OUTPUT_NAMES};
 use reef_core::coral::frag::{self, Frag};
@@ -31,6 +32,10 @@ pub enum Question {
     },
     /// A coral colony by id.
     Colony {
+        id: u32,
+    },
+    /// An animal by the low 32 bits of its id, as the animals picture gives it.
+    Animal {
         id: u32,
     },
     /// A coral patch: a fine cell of a layer.
@@ -127,6 +132,7 @@ pub fn answer(world: &World, q: &Question, fast_forward: bool) -> Result<Value, 
         Question::Cell { x, y } => cell(world, x, y),
         Question::Strain { id } => strain(world, id),
         Question::Colony { id } => colony(world, id),
+        Question::Animal { id } => animal(world, id),
         Question::Patch { layer, x, y } => patch(world, layer, x, y),
         Question::Layer { ref name } => layer(world, name),
         Question::Equipment => equipment(world, fast_forward),
@@ -350,10 +356,10 @@ fn equipment(world: &World, fast_forward: bool) -> Result<Value, InspectError> {
     Ok(v)
 }
 
-/// The layers the overlay can show: the light, the current, the microbes of one kind, and the
-/// corals' reserve and stress.
-pub const LAYERS: [&str; 8] =
-    ["light", "current", "phototrophs", "nitrifiers", "denitrifiers", "heterotrophs", "reserve", "stress"];
+/// The layers the overlay can show: the light, the current, the microbes of one kind, the
+/// corals' reserve and stress, and the animals.
+pub const LAYERS: [&str; 9] =
+    ["light", "current", "phototrophs", "nitrifiers", "denitrifiers", "heterotrophs", "reserve", "stress", "animals"];
 
 /// A layer's byte for "nothing to show here".
 pub const LAYER_NONE: u8 = 255;
@@ -370,8 +376,11 @@ fn layer_byte(v: f64, lo: f64, hi: f64, log: bool) -> u8 {
 /// environment cell, row-major, `LAYER_NONE` where the layer has nothing (the current in rock
 /// and sand, the microbes in open water), else 0 at `lo` to 254 at `hi`, along the logarithm
 /// where `log` is true; `cells` the rock layer's, `front` the front layer's sand on the same
-/// scale (`LAYER_NONE` elsewhere, and everywhere for the current). For the corals' reserve and
-/// stress: `[id, byte]` per living colony.
+/// scale (`LAYER_NONE` elsewhere, and everywhere for the current and the animals). For the
+/// corals' reserve and stress: `[id, byte]` per living colony. For the animals: the cells as
+/// for the light, the heads of every species in a cell (all three layers, the back layer's by
+/// its place in the rock layer's coordinates), and `"species":[{"name","heads":[...]}]`, each
+/// species' heads per cell, row-major.
 fn layer(world: &World, name: &str) -> Result<Value, InspectError> {
     let g = &world.grid;
     let fg = &world.front;
@@ -457,8 +466,61 @@ fn layer(world: &World, name: &str) -> Result<Value, InspectError> {
                 world.corals.colonies[i].cells.iter().filter(|c| c.host_c > 0.0).map(|c| c.stress as f64).collect();
             if live.is_empty() { 0.0 } else { live.iter().sum::<f64>() / live.len() as f64 }
         }),
+        "animals" => {
+            let defs = &world.animals.defs;
+            let mut heads = vec![vec![0u32; g.w * g.h]; defs.len()];
+            for a in &world.animals.list {
+                let (x, y) = (a.x.max(0.0) as usize / FINE, a.y.max(0.0) as usize / FINE);
+                if let Some(per) = heads.get_mut(usize::from(a.species))
+                    && x < g.w
+                    && y < g.h
+                {
+                    per[y * g.w + x] += 1;
+                }
+            }
+            let values = (0..g.w * g.h).map(|i| Some(heads.iter().map(|h| f64::from(h[i])).sum::<f64>())).collect();
+            // every layer's animals are counted in the rock layer's cells: the front has none
+            let mut v = cells(values, vec![None; fg.w * fg.h], "animals", false);
+            v["species"] =
+                Value::Array(defs.iter().zip(&heads).map(|(d, h)| json!({ "name": d.name, "heads": h })).collect());
+            v
+        }
         _ => return Err(InspectError::NotFound(format!("no layer {name}"))),
     })
+}
+
+/// An animal by the low 32 bits of its id: what it is, where, its body and its day.
+fn animal(world: &World, id: u32) -> Result<Value, InspectError> {
+    let a = world
+        .animals
+        .list
+        .iter()
+        .find(|a| a.id as u32 == id)
+        .ok_or_else(|| InspectError::NotFound(format!("no animal {id}")))?;
+    let def = &world.animals.defs[usize::from(a.species)];
+    let full = def.body.reserve_max * a.c;
+    let layer = match a.layer {
+        Layer3::Rock => "rock",
+        Layer3::Front => "front",
+        Layer3::Back => "back",
+    };
+    Ok(json!({
+        "id": id,
+        "species": def.name,
+        "latin": def.latin,
+        "stage": def.stages.get(usize::from(a.stage)).map(|s| s.name.as_str()),
+        "layer": layer,
+        "x": a.x,
+        "y": a.y,
+        "on_surface": a.on_surface,
+        "c": a.c,
+        "reserve_c": a.reserve,
+        "reserve_share": if full > 0.0 { a.reserve / full } else { 0.0 },
+        "age_days": a.age_s / 86_400.0,
+        "since_meal_h": a.since_meal_s / 3_600.0,
+        "brooding": a.brood_s > 0.0,
+        "harm": a.harm,
+    }))
 }
 
 fn cell(world: &World, x: usize, y: usize) -> Result<Value, InspectError> {
@@ -761,6 +823,7 @@ pub fn history(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use reef_core::animal::Animal;
     use reef_core::strain::LineageRecord;
 
     fn world(seed: u64) -> World {
@@ -905,7 +968,7 @@ mod tests {
                 let water = g.kind(i % g.w, i / g.w) == CellKind::Water;
                 let none = b.as_u64().unwrap() == LAYER_NONE as u64;
                 match name {
-                    "light" => assert!(!none),
+                    "light" | "animals" => assert!(!none),
                     "current" => assert_eq!(none, !water, "{name} at {i}"),
                     _ => assert_eq!(none, water, "{name} at {i}"),
                 }
@@ -939,6 +1002,42 @@ mod tests {
         let v = answer(&w, &Question::Layer { name: "light".into() }, false).unwrap();
         let top = (0..fg.h).find(|&y| fg.kind(x, y) == CellKind::Sand).unwrap();
         assert!(v["front"][top * fg.w + x].as_u64().unwrap() != LAYER_NONE as u64);
+    }
+
+    #[test]
+    fn the_animals_layer_counts_heads_per_cell() {
+        let mut w = world(7);
+        let g = w.grid.clone();
+        let one = w.animals.list[0].clone();
+        w.animals.list.clear();
+        // three in fine cells (4.5, 2.9) and (5.9, 3.1) of cell (2, 1), one in cell (0, 0)
+        for (id, x, y) in [(1, 4.5, 2.9), (2, 5.9, 3.1), (3, 5.0, 2.0), (4, 0.2, 0.2)] {
+            w.animals.list.push(Animal { id, x, y, ..one.clone() });
+        }
+        let v = answer(&w, &Question::Layer { name: "animals".into() }, false).unwrap();
+        let heads = v["species"][0]["heads"].as_array().unwrap();
+        assert_eq!(v["species"][0]["name"], "tisbe");
+        assert_eq!(heads.len(), g.w * g.h);
+        assert_eq!((heads[g.w + 2].as_u64(), heads[0].as_u64()), (Some(3), Some(1)));
+        assert_eq!(heads.iter().map(|h| h.as_u64().unwrap()).sum::<u64>(), 4);
+        assert_eq!(v["hi"], 3.0);
+        assert_eq!((v["cells"][g.w + 2].as_u64(), v["cells"][1].as_u64()), (Some(254), Some(0)));
+    }
+
+    #[test]
+    fn inspect_answers_an_animal() {
+        let w = world(7);
+        let a = &w.animals.list[3];
+        let v = answer(&w, &Question::Animal { id: a.id as u32 }, false).unwrap();
+        assert_eq!(v["id"], a.id);
+        assert_eq!((v["species"].as_str(), v["layer"].as_str()), (Some("tisbe"), Some("rock")));
+        let stage = &w.animals.defs[0].stages[usize::from(a.stage)].name;
+        assert_eq!(v["stage"].as_str(), Some(stage.as_str()));
+        assert_eq!(v["c"], a.c);
+        let share = v["reserve_share"].as_f64().unwrap();
+        assert!(share > 0.0 && share <= 1.0, "{share}");
+        assert_eq!((v["x"].as_f64(), v["on_surface"].as_bool()), (Some(f64::from(a.x)), Some(a.on_surface)));
+        assert!(matches!(answer(&w, &Question::Animal { id: u32::MAX }, false), Err(InspectError::NotFound(_))));
     }
 
     #[test]
@@ -1688,7 +1787,10 @@ mod tests {
         let v = answer(&w, &Question::Advice, false).unwrap();
         assert_eq!(v["feeding"]["groups"][0]["group"], "corals", "{v}");
         assert_eq!(v["feeding"]["groups"][0]["count"], 0);
-        assert_eq!(v["feeding"]["suggested_g_day"], 0.0);
+        // no corals: the copepods the live rock brought are all that ask for food
+        assert_eq!(v["feeding"]["groups"][1]["group"], "tisbe");
+        assert_eq!(v["feeding"]["groups"][1]["count"], w.animals.list.len());
+        assert_eq!(v["feeding"]["suggested_g_day"], v["feeding"]["groups"][1]["suggested_g_day"]);
         assert!(v["feeding"]["cap_g_day"].as_f64().unwrap() > 0.0);
         assert_eq!(v["water"]["readings"].as_array().unwrap().len(), 4);
         assert_eq!(v["water"]["readings"][0]["field"], "No3");

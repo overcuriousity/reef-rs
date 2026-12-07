@@ -12,7 +12,7 @@
 //! and 401 (see `auth`). A body of no stated length is cut off at `MAX_BODY` while it is read
 //! (413).
 //!
-//! The public questions (`/api/cell`, `/api/strain/{id}`, `/api/colony/{id}`, `/api/patch`,
+//! The public questions (`/api/cell`, `/api/strain/{id}`, `/api/colony/{id}`, `/api/animal/{id}`, `/api/patch`,
 //! `/api/layer/NAME`, `/api/equipment`, `/api/advice`, `/api/history`) need no key. Each client may ask
 //! `QUESTIONS_PER_S` a second. A client is its peer address, an IPv6 one by its /64. Behind a
 //! reverse proxy every peer is the proxy, so with `behind_proxy` the client is the last entry of
@@ -174,6 +174,7 @@ pub fn router(app: AppState) -> Router {
         .route("/api/cell", get(cell))
         .route("/api/strain/{id}", get(strain))
         .route("/api/colony/{id}", get(colony))
+        .route("/api/animal/{id}", get(animal))
         .route("/api/patch", get(patch))
         .route("/api/species", get(species_list))
         .route("/api/species/{name}", get(species))
@@ -213,7 +214,7 @@ struct Latest {
     /// The frame's text for `/api/state`: no pictures follow it.
     state: Utf8Bytes,
     /// The newest picture sent per tag (indexed by `tag - 1`), as messages.
-    pictures: [Option<Bytes>; 6],
+    pictures: [Option<Bytes>; pictures::N_TAGS],
     /// Taken away when the frames end, which closes the channel.
     tx: Option<broadcast::Sender<Arc<Vec<Message>>>>,
 }
@@ -226,7 +227,7 @@ impl Inner {
 
 /// The pictures viewers hold: those last sent to them, one per tag (indexed by `tag - 1`).
 struct Held {
-    pictures: [Arc<Vec<u8>>; 6],
+    pictures: [Arc<Vec<u8>>; pictures::N_TAGS],
 }
 
 impl Held {
@@ -288,7 +289,7 @@ impl Stream {
         let mut held = Held::none();
         let first = held.complete(frames.borrow_and_update().clone());
         let (_, state, carried) = encode(&first);
-        let mut pictures: [Option<Bytes>; 6] = Default::default();
+        let mut pictures: [Option<Bytes>; pictures::N_TAGS] = Default::default();
         for (tag, bytes) in carried {
             pictures[pictures::index(tag)] = Some(bytes);
         }
@@ -852,6 +853,14 @@ async fn colony(State(app): State<AppState>, id: Result<Path<u32>, PathRejection
     }
 }
 
+/// `GET /api/animal/{id}`: an animal by the low 32 bits of its id; 404 when none has it.
+async fn animal(State(app): State<AppState>, id: Result<Path<u32>, PathRejection>) -> Response {
+    match id {
+        Ok(Path(id)) => inspect_reply(&app, Question::Animal { id }).await,
+        Err(e) => error(StatusCode::BAD_REQUEST, &e.to_string()),
+    }
+}
+
 #[derive(Deserialize)]
 struct PatchQuery {
     layer: String,
@@ -1048,7 +1057,9 @@ pub(super) async fn file(uri: Uri) -> Response {
 mod tests {
     use super::*;
     use crate::serve::frame::Mode;
-    use crate::serve::pictures::{Pictures, TAG_CORAL_STATE, TAG_CURRENT, TAG_FILMS, TAG_KINDS, TAG_LIGHT, TAG_SHAPES};
+    use crate::serve::pictures::{
+        Pictures, TAG_ANIMALS, TAG_CORAL_STATE, TAG_CURRENT, TAG_FILMS, TAG_KINDS, TAG_LIGHT, TAG_SHAPES,
+    };
     use serde_json::Value;
     use std::io::Read;
 
@@ -1246,8 +1257,12 @@ mod tests {
         let (msgs, _) = stream.join().unwrap();
         let t = text(&msgs[0]);
         assert_eq!(t["step"], 2);
-        // the coral state of a tank without corals is empty, as viewers hold it from the start
-        assert_eq!(t["pictures"], serde_json::json!([TAG_KINDS, TAG_FILMS, TAG_LIGHT, TAG_SHAPES, TAG_CURRENT]));
+        // the coral state of a tank without corals is empty, as viewers hold it from the start;
+        // the copepods the live rock brought are not
+        assert_eq!(
+            t["pictures"],
+            serde_json::json!([TAG_KINDS, TAG_FILMS, TAG_LIGHT, TAG_SHAPES, TAG_CURRENT, TAG_ANIMALS])
+        );
         let (tag, _, light) = picture(&msgs[3]);
         assert_eq!(tag, TAG_LIGHT);
         assert_eq!(light, **f2.pictures.held(TAG_LIGHT));

@@ -1,9 +1,9 @@
 // Reading the stream (pure: no DOM, no network). The wire format is described in the module
-// docs of crates/reef/src/serve/wire.rs; this page reads protocol 6 only.
+// docs of crates/reef/src/serve/wire.rs; this page reads protocol 8 only.
 
 import { parseShapes, parseState, parseCurrent } from "./corals.js";
 
-export const PROTOCOL = 7;
+export const PROTOCOL = 8;
 
 // Hello named a protocol this page does not read. `got` is the number the server sent.
 export class ProtocolMismatch extends Error {

@@ -12,20 +12,24 @@ pub const TAG_SHAPES: u8 = 3;
 pub const TAG_CORAL_STATE: u8 = 4;
 pub const TAG_CURRENT: u8 = 5;
 pub const TAG_KINDS: u8 = 6;
+pub const TAG_ANIMALS: u8 = 7;
+/// How many tags there are; they run from 1 to this.
+pub const N_TAGS: usize = 7;
 
 /// The order pictures come in after a frame's text.
-pub const WIRE_ORDER: [u8; 6] = [TAG_KINDS, TAG_FILMS, TAG_LIGHT, TAG_SHAPES, TAG_CORAL_STATE, TAG_CURRENT];
+pub const WIRE_ORDER: [u8; N_TAGS] =
+    [TAG_KINDS, TAG_FILMS, TAG_LIGHT, TAG_SHAPES, TAG_CORAL_STATE, TAG_CURRENT, TAG_ANIMALS];
 
 /// The pictures part of a frame, indexed by `tag - 1`.
 #[derive(Clone, Debug)]
 pub struct Pictures {
-    sent: [Option<Arc<Vec<u8>>>; 6],
-    held: [Arc<Vec<u8>>; 6],
+    sent: [Option<Arc<Vec<u8>>>; N_TAGS],
+    held: [Arc<Vec<u8>>; N_TAGS],
 }
 
 /// The place of a picture in a table indexed by `tag - 1`, as `Pictures` and the stream keep them.
 pub fn index(tag: u8) -> usize {
-    assert!((1..=6).contains(&tag), "no picture has tag {tag}");
+    assert!((1..=N_TAGS as u8).contains(&tag), "no picture has tag {tag}");
     usize::from(tag) - 1
 }
 

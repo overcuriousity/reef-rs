@@ -181,10 +181,13 @@ fn run_feeds_a_tank_with_coral_and_hands_the_feeder_back() {
     small_world(&dir);
     let feeding =
         |o: &Output| stdout(o).lines().filter(|l| l.starts_with("feeding: ")).map(String::from).collect::<Vec<_>>();
-    // no coral: nothing to feed
-    let o = reef(&dir, &["run", "a.reef", "--days", "0.0005", "--out", "b.reef"]);
+    // no coral and no animals: nothing to feed
+    let mut w = reef_core::load(&dir.join("a.reef")).unwrap();
+    w.animals.list.clear();
+    reef_core::save(&w, &dir.join("empty.reef")).unwrap();
+    let o = reef(&dir, &["run", "empty.reef", "--days", "0.0005", "--out", "b.reef"]);
     assert!(o.status.success(), "{}", stderr(&o));
-    assert_eq!(feeding(&o), ["feeding: none (no living coral)"]);
+    assert_eq!(feeding(&o), ["feeding: none (nothing living that is fed)"]);
     // a frag: fed for the run (four steps), and the tank's feeder comes back as it was
     let mut w = reef_core::load(&dir.join("a.reef")).unwrap();
     reef::hatch::side_world::place(&mut w, 0, &reef_core::coral::brain::naive_net()).unwrap();
@@ -193,7 +196,8 @@ fn run_feeds_a_tank_with_coral_and_hands_the_feeder_back() {
     assert!(o.status.success(), "{}", stderr(&o));
     let lines = feeding(&o);
     assert!(
-        lines.len() == 1 && lines[0].ends_with("mg today at noon, 2 % of the living corals' tissue carbon a day"),
+        lines.len() == 1
+            && lines[0].ends_with("mg today at noon, by the living (corals 2 %, tisbe 10 % of their carbon a day)"),
         "{lines:?}"
     );
     assert_eq!(reef_core::load(&dir.join("c.reef")).unwrap().equip.feeder, w.equip.feeder);
