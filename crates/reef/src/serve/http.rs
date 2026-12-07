@@ -13,7 +13,7 @@
 //! (413).
 //!
 //! The public questions (`/api/cell`, `/api/strain/{id}`, `/api/colony/{id}`, `/api/patch`,
-//! `/api/lens`, `/api/equipment`, `/api/history`) need no key. Each client may ask
+//! `/api/layer/NAME`, `/api/equipment`, `/api/history`) need no key. Each client may ask
 //! `QUESTIONS_PER_S` a second. A client is its peer address, an IPv6 one by its /64. Behind a
 //! reverse proxy every peer is the proxy, so with `behind_proxy` the client is the last entry of
 //! `X-Forwarded-For`: the entry the fronting proxy appended itself. Earlier entries are whatever
@@ -173,7 +173,6 @@ pub fn router(app: AppState) -> Router {
         .route("/api/species/{name}", get(species))
         .route("/api/species/{name}/fit", get(fit))
         .route("/api/history", get(history))
-        .route("/api/lens", get(lens))
         .route("/api/layer/{name}", get(layer))
         .route("/api/equipment", get(equipment))
         .route_layer(middleware::from_fn_with_state(app.clone(), limit_questions));
@@ -894,23 +893,6 @@ async fn fit(
     inspect_reply(&app, Question::Fit { name, layer, x, y }).await
 }
 
-#[derive(Deserialize)]
-struct LensQuery {
-    x: usize,
-    y: usize,
-    w: usize,
-    h: usize,
-}
-
-/// `GET /api/lens?x=&y=&w=&h=`: the densest strains of each cell of a rectangle, clipped to the
-/// tank; 404 when its corner is outside, 400 for a size of 0 or above `inspect::MAX_REGION`.
-async fn lens(State(app): State<AppState>, query: Result<Query<LensQuery>, QueryRejection>) -> Response {
-    match query {
-        Ok(Query(LensQuery { x, y, w, h })) => inspect_reply(&app, Question::Region { x, y, w, h }).await,
-        Err(e) => error(StatusCode::BAD_REQUEST, &e.to_string()),
-    }
-}
-
 /// `GET /api/layer/{name}`: one of the tank's layers for the overlay; 404 for a name that is
 /// none of `inspect::LAYERS`.
 async fn layer(State(app): State<AppState>, Path(name): Path<String>) -> Response {
@@ -924,7 +906,7 @@ async fn equipment(State(app): State<AppState>) -> Response {
 
 /// The simulation's answer to a question, if it has room for it: at most `MAX_ASKING` wait at
 /// once, so that the queue keeps room for commands. A question the tank finds meaningless
-/// (`BadRequest`, such as a lens region of the wrong size) is 400.
+/// (`BadRequest`) is 400.
 async fn inspect_reply(app: &AppState, q: Question) -> Response {
     let Some(_place) = app.asking.enter() else {
         return busy();

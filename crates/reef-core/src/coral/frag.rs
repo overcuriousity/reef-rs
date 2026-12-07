@@ -365,10 +365,12 @@ mod tests {
         low.grid = Grid::new(gw, gh, kinds);
         low.front = crate::layout::front_bed(&low.grid);
         let p = low.params.clone();
-        for species in 0..2 {
-            let ok = (0..occ.w).any(|x| low.corals.can_place_shop([&low.grid, &low.front], species, Layer::Rock, x, 4 * FINE - 3, &p).is_ok());
-            assert!(!ok, "8 fine cells of water are not room for 5 cm");
-        }
+        // standing on the rock: the stony piece of 5 cm has no room, xenia's stalk of 15 mm has
+        let fits = |species: usize| {
+            (0..occ.w).any(|x| low.corals.can_place_shop([&low.grid, &low.front], species, Layer::Rock, x, 4 * FINE - 1, &p).is_ok())
+        };
+        assert!(!fits(0), "8 fine cells of water are not room for 5 cm");
+        assert!(fits(1), "and they are room for a stalk of 5 fine cells");
     }
 
     #[test]

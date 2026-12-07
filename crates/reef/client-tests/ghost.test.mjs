@@ -99,3 +99,11 @@ test("the_outline_rings_the_colony_one_pixel_out_and_the_front_layer_hides_what_
   assert.deepEqual([...on].sort(), [...want].sort());
   assert.equal(outlineImage(hits, w, h, 5), null, "a colony not drawn has no outline");
 });
+
+test("before_any_fit_a_soft_corals_grey_frag_is_a_short_stalk", () => {
+  const stony = ghostShape(null, { layer: "rock", x: 50, y: 60 }, null);
+  const soft = ghostShape(null, { layer: "rock", x: 50, y: 60 }, null, true);
+  const height = (shape) => 1 + Math.max(...shape.cells.map((c) => c[1])) - Math.min(...shape.cells.map((c) => c[1]));
+  assert.deepEqual([height(stony), height(soft)], [17, 5]);
+  assert.ok(soft.grey && soft.cells.length === 15);
+});

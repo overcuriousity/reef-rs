@@ -94,11 +94,18 @@ selection.onChange = () => {
   view.draw();
 };
 // The selected colony's outline, from what the coral scene drew last (its hit maps).
+// It is taken anew a few times a second, not with every frame the corals move in.
+const OUTLINE_EVERY_MS = 250;
+let outline = { at: -1, cs: null, ms: 0, image: null };
 function selectionOutline() {
   const cs = view.coralScene;
   const at = selection.colonyIndex();
   if (!cs || at < 0) return null;
-  return outlineImage(cs.hitColony, cs.width, cs.height, at);
+  const now = Date.now();
+  if (outline.at !== at || outline.cs !== cs || now - outline.ms >= OUTLINE_EVERY_MS) {
+    outline = { at, cs, ms: now, image: outlineImage(cs.hitColony, cs.width, cs.height, at) };
+  }
+  return outline.image;
 }
 // The layer shown, as a picture over the tank's (layers.js), or null.
 function layerPicture() {

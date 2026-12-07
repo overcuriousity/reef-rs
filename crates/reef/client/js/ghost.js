@@ -22,8 +22,10 @@ import { DEPTH, project, scaleAt } from "./projection.js";
 // How much of the picture the ghost covers. Source: the plan's Task 20 ("at 70 % opacity").
 export const GHOST_ALPHA = 0.7;
 
-// The shop frag's height in fine cells: 5 cm of 3 mm (spec of stage 2's completion, 4.3).
+// A shop frag's height in fine cells of 3 mm: a stony piece of 5 cm (spec of stage 2's
+// completion, 4.3), a soft coral's stalk of 15 mm (reef-core's SOFT_FRAG_M).
 export const FRAG_FINE_CELLS = 17;
+export const SOFT_FRAG_FINE_CELLS = 5;
 
 // Art pixels per fine cell at the front glass (1.5 mm art pixels, 3 mm fine cells).
 const FINE_PX = 2;
@@ -48,8 +50,9 @@ const OUTLINE_RGB = [236, 244, 240];
 // The shape to draw while placing: the fit's frag at its snapped place, or, with nothing
 // snapped, a grey frag at `place` (the pointer's fine cell, `{ layer, x, y }`): `last` (an
 // earlier fit that snapped) moved there, or an upright frag of FRAG_FINE_CELLS with its foot
-// there, a stem that forks. Returns `{ layer, cells, stalks, tips, grey }`.
-export function ghostShape(fit, place, last) {
+// there, a stem that forks, or for a soft coral (`soft`) a short stalk. Returns
+// `{ layer, cells, stalks, tips, grey }`.
+export function ghostShape(fit, place, last, soft = false) {
   if (fit && fit.snapped && (fit.cells || []).length > 0) {
     return { layer: fit.snapped.layer, cells: fit.cells, stalks: fit.stalks || [], tips: fit.tips || [], grey: false };
   }
@@ -64,8 +67,12 @@ export function ghostShape(fit, place, last) {
       grey: true,
     };
   }
-  // a stem three cells wide over the lower half, forking into two arms above
   const cells = [];
+  if (soft) {
+    for (let k = 0; k < SOFT_FRAG_FINE_CELLS; k++) for (let dx = -1; dx <= 1; dx++) cells.push([place.x + dx, place.y - k]);
+    return { layer: place.layer, cells, stalks: [], tips: [], grey: true };
+  }
+  // a stem three cells wide over the lower half, forking into two arms above
   const stem = Math.ceil(FRAG_FINE_CELLS / 2);
   for (let k = 0; k < FRAG_FINE_CELLS; k++) {
     const y = place.y - k;

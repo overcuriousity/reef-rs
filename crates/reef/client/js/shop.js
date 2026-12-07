@@ -43,6 +43,8 @@ export function cardsOf(answers) {
       needs,
       fitLine,
       stock: typeof a.stock === "number" ? a.stock : 0,
+      // (a soft coral's frag is a short stalk: the grey frag shown before the first fit)
+      soft: a.plan === "SoftStalked" || art === "xenia",
       portrait: art ? `${art}_${f.name}_portrait.png` : null,
     }));
   });
@@ -353,7 +355,7 @@ export class Shop {
     this.fit.at(asked);
     // the frag goes with the pointer at once, grey, and does not wait for the server: its
     // answer for this place then snaps and colours it
-    if (!d.fit || !d.fit.snapped || !samePlace(d.judged, asked)) this.showGhost(ghostShape(null, place, d.last));
+    if (!d.fit || !d.fit.snapped || !samePlace(d.judged, asked)) this.showGhost(ghostShape(null, place, d.last, d.card.soft));
   }
 
   // The server's fit of the place under the pointer (null: the question failed).
@@ -369,7 +371,7 @@ export class Shop {
       return;
     }
     if (fit.snapped) d.last = fit;
-    this.showGhost(ghostShape(fit, d.place, d.last));
+    this.showGhost(ghostShape(fit, d.place, d.last, d.card.soft));
     this.label.textContent = verdictWords(fit);
     this.label.hidden = false;
   }

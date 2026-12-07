@@ -356,15 +356,6 @@
 //!   `flow_min`)}`. The verdict (`can_place` to `flow`) is the snapped place's, or (X, Y)'s
 //!   without a snap; `AddCoral` at the snapped place sets exactly `cells`. 404 for an unknown
 //!   species or outside the tank, 400 for a missing or malformed number or layer.
-//! - `GET /api/lens?x=X&y=Y&w=W&h=H` (public): a rectangle of cells, W wide and H tall from
-//!   (X, Y) (the page asked this for its lens until 2026-12-07; it uses `api/layer` now). W and H are 1 to 48; the rectangle is clipped to the tank.
-//!   `{"x","y","w","h","cells":[...]}` gives the rectangle as clipped and one entry per cell
-//!   of it, row-major: `null` for water, otherwise `[[strain_id, mol_c], ...]`, the three
-//!   densest living strains of that sand cell or rock surface, `mol_c` in mol C (as `strains`
-//!   in `/api/cell`; for rock the surface's, not the inside's), densest first, an empty list
-//!   where nothing lives.
-//!   404 when (X, Y) is outside the tank, 400 when W or H is 0 or above 48, or a number is
-//!   missing or not a whole number.
 //! - `GET /api/layer/{name}` (public): a layer of the tank for the overlay; `name` is `light`
 //!   (µmol photons/m²/s from 400 nm: the water's, and on rock and sand what their films
 //!   receive), `current` (the rock layer's water speed, m/s), `phototrophs`, `nitrifiers`

@@ -1,4 +1,4 @@
-//! The lens, the strain inspector, the equipment and the history of readings.
+//! The layers, the strain inspector, the equipment and the history of readings.
 
 use std::path::Path;
 
@@ -37,13 +37,6 @@ pub enum Question {
         layer: Layer,
         x: usize,
         y: usize,
-    },
-    /// A rectangle of cells for the lens: `w` and `h` from 1 to `MAX_REGION`.
-    Region {
-        x: usize,
-        y: usize,
-        w: usize,
-        h: usize,
     },
     /// One of the tank's layers (`LAYERS`), for the overlay.
     Layer {
@@ -97,11 +90,6 @@ impl Known {
 /// the fit judges the light as it falls there.
 const STRESS_LIGHT_CONDITIONS: &str = "a fully extended patch in even light at 0.18 m/s";
 
-/// The widest and tallest region one question may ask for, in cells.
-pub const MAX_REGION: usize = 48;
-/// Strains listed per cell of a region, densest first.
-const REGION_STRAINS: usize = 3;
-
 /// Why a question could not be answered; the HTTP layer maps these to 404 and 400.
 #[derive(Clone, Debug, PartialEq)]
 pub enum InspectError {
@@ -127,7 +115,6 @@ pub fn answer(world: &World, q: &Question, fast_forward: bool) -> Result<Value, 
         Question::Strain { id } => strain(world, id),
         Question::Colony { id } => colony(world, id),
         Question::Patch { layer, x, y } => patch(world, layer, x, y),
-        Question::Region { x, y, w, h } => region(world, x, y, w, h),
         Question::Layer { ref name } => layer(world, name),
         Question::Equipment => equipment(world, fast_forward),
         Question::SpeciesList => Ok(species_list(world)),
@@ -295,37 +282,6 @@ fn fit(world: &World, known: &Known, name: &str, layer: Layer, x: usize, y: usiz
         "flow_min": needs.flow_min,
         "flow": level_name(f.flow),
     }))
-}
-
-/// The densest living strains of each cell of a rectangle, clipped to the tank: `null` for
-/// water, else up to three `[id, mol_c]`, densest first (ties by id), as `cell` orders them;
-/// for rock, those of its surface (`grid.slot` is the surface), never of its inside.
-/// The size is judged before the place: 0 or above `MAX_REGION` is a bad request; a corner
-/// outside the tank is not found.
-fn region(world: &World, x: usize, y: usize, w: usize, h: usize) -> Result<Value, InspectError> {
-    if !(1..=MAX_REGION).contains(&w) || !(1..=MAX_REGION).contains(&h) {
-        return Err(InspectError::BadRequest(format!("w and h must be between 1 and {MAX_REGION}")));
-    }
-    let g = &world.grid;
-    if x >= g.w || y >= g.h {
-        return Err(InspectError::NotFound(format!("no cell at ({x}, {y})")));
-    }
-    let (w, h) = (w.min(g.w - x), h.min(g.h - y));
-    let mut cells = Vec::with_capacity(w * h);
-    for cy in y..y + h {
-        for cx in x..x + w {
-            let Some(slot) = g.slot(cx, cy) else {
-                cells.push(Value::Null);
-                continue;
-            };
-            let mut here: Vec<(u32, f64)> =
-                world.reg.strains.iter().map(|s| (s.id, s.pore_c[slot])).filter(|(_, c)| *c > 0.0).collect();
-            here.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-            here.truncate(REGION_STRAINS);
-            cells.push(json!(here.iter().map(|(id, c)| json!([id, c])).collect::<Vec<_>>()));
-        }
-    }
-    Ok(json!({ "x": x, "y": y, "w": w, "h": h, "cells": cells }))
 }
 
 /// The equipment as the world holds it, with the tank's UTC offset and whether a fast forward
@@ -817,25 +773,6 @@ mod tests {
     }
 
     #[test]
-    fn the_lens_shows_the_surface() {
-        let mut w = world(7);
-        let (surface, inside) = w.grid.inside_pairs()[0];
-        let (surface, inside) = (surface as usize, inside as usize);
-        let (x, y) = w.grid.slot_xy(surface);
-        for s in &mut w.reg.strains {
-            s.pore_c[surface] = 0.0;
-            s.pore_c[inside] = 0.0;
-        }
-        let id = w.reg.strains[2].id as u64;
-        w.reg.strains[2].pore_c[inside] = 1e-6;
-        let v = answer(&w, &region(x, y, 1, 1), false).unwrap();
-        assert_eq!(v["cells"], json!([[]]), "what lives inside the rock is not on the lens");
-        w.reg.strains[2].pore_c[surface] = 1e-9;
-        let v = answer(&w, &region(x, y, 1, 1), false).unwrap();
-        assert_eq!(v["cells"], json!([[[id, 1e-9]]]));
-    }
-
-    #[test]
     fn a_water_cell_reports_light() {
         let w = world(7);
         let v = answer(&w, &Question::Cell { x: 5, y: 0 }, false).unwrap();
@@ -1064,8 +1001,7 @@ mod tests {
             let _ = answer(&a, &Question::Cell { x: rx, y: ry }, false);
             let _ = answer(&a, &Question::Cell { x: i * 3, y: i }, false);
             let _ = answer(&a, &Question::Strain { id: (i % 8) as u32 }, false);
-            let _ =
-                answer(&a, &Question::Region { x: rx.saturating_sub(i), y: ry.saturating_sub(i), w: 48, h: 48 }, false);
+            let _ = answer(&a, &Question::Layer { name: "phototrophs".into() }, false);
             let _ = answer(&a, &Question::Equipment, false);
         }
         assert_eq!(a.to_bytes(), b.to_bytes());
@@ -1083,107 +1019,6 @@ mod tests {
             }
         }
         panic!("no such cell");
-    }
-
-    fn region(x: usize, y: usize, w: usize, h: usize) -> Question {
-        Question::Region { x, y, w, h }
-    }
-
-    #[test]
-    fn a_region_lists_the_densest_strains_per_cell() {
-        let w = world(7);
-        let (ex, ey) = edge_cell(&w, 4);
-        let (x0, y0) = (ex - 3, ey - 3);
-        let v = answer(&w, &region(x0, y0, 7, 7), false).unwrap();
-        assert_eq!(
-            (v["x"].as_u64(), v["y"].as_u64(), v["w"].as_u64(), v["h"].as_u64()),
-            (Some(x0 as u64), Some(y0 as u64), Some(7), Some(7))
-        );
-        let cells = v["cells"].as_array().unwrap();
-        assert_eq!(cells.len(), 49);
-        let (mut water, mut porous) = (0, 0);
-        for (i, c) in cells.iter().enumerate() {
-            let (x, y) = (x0 + i % 7, y0 + i / 7);
-            let Some(slot) = w.grid.slot(x, y) else {
-                assert!(c.is_null(), "water at ({x}, {y}): {c}");
-                water += 1;
-                continue;
-            };
-            porous += 1;
-            // the same strains, in the same order, as the cell answer, cut at three
-            let whole = answer(&w, &Question::Cell { x, y }, false).unwrap();
-            let whole: Vec<(u64, f64)> = whole["strains"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|s| (s["id"].as_u64().unwrap(), s["mol_c"].as_f64().unwrap()))
-                .collect();
-            let list: Vec<(u64, f64)> =
-                c.as_array().unwrap().iter().map(|p| (p[0].as_u64().unwrap(), p[1].as_f64().unwrap())).collect();
-            assert_eq!(list.len(), whole.len().min(3), "({x}, {y})");
-            assert_eq!(list, whole[..list.len()], "({x}, {y})");
-            assert!(list.windows(2).all(|p| p[0].1 >= p[1].1));
-            let living = w.reg.strains.iter().filter(|s| s.pore_c[slot] > 0.0).count();
-            assert_eq!(list.len(), living.min(3));
-        }
-        assert!(water > 0 && porous > 0, "the region spans the edge");
-        let (i, j) = (ex - x0, ey - y0);
-        assert_eq!(cells[j * 7 + i].as_array().unwrap().len(), 3, "the edge cell is cut at three");
-    }
-
-    #[test]
-    fn a_region_with_nothing_living_has_empty_lists() {
-        let mut w = world(7);
-        let (ex, ey) = edge_cell(&w, 1);
-        for s in &mut w.reg.strains {
-            s.pore_c.iter_mut().for_each(|c| *c = 0.0);
-        }
-        let v = answer(&w, &region(ex, ey, 1, 1), false).unwrap();
-        assert_eq!(v["cells"], json!([[]]));
-    }
-
-    #[test]
-    fn a_region_is_clipped_to_the_tank() {
-        let w = world(7);
-        let (gw, gh) = (w.grid.w, w.grid.h);
-        let v = answer(&w, &region(gw - 10, gh - 5, 48, 48), false).unwrap();
-        assert_eq!(v["x"], gw - 10);
-        assert_eq!(v["y"], gh - 5);
-        assert_eq!(v["w"], 10);
-        assert_eq!(v["h"], 5);
-        assert_eq!(v["cells"].as_array().unwrap().len(), 50);
-        // the bottom rows are sand: every cell listed
-        assert!(v["cells"].as_array().unwrap().iter().all(|c| c.is_array()));
-        // far past the end, no overflow
-        let v = answer(&w, &region(gw - 1, 0, 48, 1), false).unwrap();
-        assert_eq!(v["w"], 1);
-        assert_eq!(v["cells"].as_array().unwrap().len(), 1);
-    }
-
-    #[test]
-    fn a_region_outside_the_tank_is_not_found() {
-        let w = world(7);
-        for (x, y) in [(w.grid.w, 0), (0, w.grid.h), (usize::MAX, usize::MAX)] {
-            assert!(matches!(answer(&w, &region(x, y, 4, 4), false), Err(InspectError::NotFound(_))), "({x}, {y})");
-        }
-    }
-
-    #[test]
-    fn an_oversized_region_is_a_bad_request() {
-        let w = world(7);
-        for (rw, rh) in [(49, 4), (4, 49), (0, 4), (4, 0), (usize::MAX, 1)] {
-            assert!(
-                matches!(answer(&w, &region(0, 0, rw, rh), false), Err(InspectError::BadRequest(_))),
-                "{rw} x {rh}"
-            );
-            // the size is judged before the place
-            assert!(
-                matches!(answer(&w, &region(usize::MAX, 0, rw, rh), false), Err(InspectError::BadRequest(_))),
-                "{rw} x {rh}"
-            );
-        }
-        assert!(answer(&w, &region(0, 0, 48, 48), false).is_ok());
-        assert!(answer(&w, &region(0, 0, 1, 1), false).is_ok());
     }
 
     #[test]
