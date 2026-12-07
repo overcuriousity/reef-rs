@@ -2256,3 +2256,12 @@ any simulation with animals has been run. Every later change is listed here.
   fine cell touching a patch is caught with the hazard `catch_copepods × tissue area ×
   extension / volume of that fine cell` per second (`coral::body::catch_hazard`).
 - `pulsing_xenia` `catch_copepods` = 0 (assumption: xeniids catch no zooplankton).
+
+## 2026-12-07: the grazers' stand-in death lifted where copepods graze (stage 3)
+
+- `microbe.graze_crowding` now applies only where no animal grazes yet: rock insides and sand
+  below its top (`CellEnv::stand_in`). In the open water, on every rock surface and in the
+  sand slots that touch water, grazer strains no longer die faster the denser they are; the
+  copepods that eat them take that part (design section 11, cast design section 3b). The value
+  itself is unchanged. A tank without animals (one carried over from format 8) has no grazer
+  control in those places.

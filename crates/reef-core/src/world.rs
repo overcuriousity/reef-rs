@@ -215,6 +215,10 @@ pub(crate) struct Cache {
     lifting: Vec<(u32, f64)>,
     mix: Vec<(u32, u32, f64)>,
     surface: Vec<(usize, f64)>,
+    /// Whether the grazer strains of a slot still die of their own crowding, the stand-in for
+    /// the animals that eat them (`CellEnv::stand_in`): true in rock insides and deep sand,
+    /// false on the slots of `surface`, which animals graze. One entry per slot.
+    stand_in: Vec<bool>,
     /// (back, inside) and (face, inside) of every rock cell with their conductances, for the
     /// creep of films between them (`dynamics::creep_pairs`).
     creep_inside: Vec<(u32, u32, f64)>,
@@ -926,6 +930,10 @@ impl World {
                 .into_iter()
                 .map(|(s, faces)| (s + base as usize, faces * face)),
         );
+        let mut stand_in = vec![true; self.n_slots()];
+        for &(slot, _) in &surface {
+            stand_in[slot] = false;
+        }
         let mut cache = Cache {
             full_pool_m3: self.full_pool_m3(),
             pairs,
@@ -936,6 +944,7 @@ impl World {
             lifting,
             mix,
             surface,
+            stand_in,
             creep_inside: {
                 let mut inside = creep_pairs(&self.grid, &vol, p);
                 inside.extend(creep_pairs(front, &front_vol, p).into_iter().map(|(a, b, k)| (a + base, b + base, k)));
@@ -1448,6 +1457,121 @@ impl World {
         shapes_changed
     }
 
+    /// The animals' turn of a step (design sections 1 to 6). Every step each animal senses
+    /// (`animal::senses::sense`), its network answers and it moves (`move_animal`); this is
+    /// worked out for all animals side by side from the world as it stands, and applied in list
+    /// order: an animal that reaches the overflow leaves the tank (booked as exported). On the
+    /// corals' body steps (`step % COR_EVERY == 2`), in list order and each booked before the
+    /// next is looked at, every animal eats (`intake`), breathes, grows and may die
+    /// (`body_step`), and breeds (`breed`); its young stand right after it in the list. The
+    /// animals together breathe at most `coral.uptake_share` of the open water's oxygen in a
+    /// body step, by what each asks.
+    pub(crate) fn animals_turn(&mut self, cache: &Cache) {
+        use crate::animal::body::{AnimalEnv, body_step, intake};
+        use crate::animal::brain::{S_OUT, SOUT_EAT};
+        use crate::animal::breed::breed;
+        use crate::animal::motion::{Moved, move_animal};
+        use crate::animal::senses::{ScentMap, fine_cell, sense, water_conc};
+        const SALT_BODY: u64 = 0xA41B_0001;
+        const SALT_BREED: u64 = 0xA41B_0002;
+        if self.animals.list.is_empty() {
+            return;
+        }
+        let scent = ScentMap::build(&self.animals, self);
+        let mut list = std::mem::take(&mut self.animals.list);
+        // 1. Senses, networks and moves, side by side: each reads the world and changes only its
+        // own animal.
+        let world = &*self;
+        let moved: Vec<([f32; S_OUT], Moved)> = list
+            .par_iter_mut()
+            .map(|a| {
+                let out = a.brain.eval(&sense(world, cache, a, &scent));
+                let m = move_animal(world, a, &out, DT_S);
+                a.age_s += DT_S;
+                a.since_meal_s += DT_S;
+                (out, m)
+            })
+            .collect();
+        let mut outs = Vec::with_capacity(list.len());
+        let mut kept = Vec::with_capacity(list.len());
+        for (a, (out, m)) in list.into_iter().zip(moved) {
+            if m == Moved::Exported {
+                self.ledger.exported.add(biomass_elements().scaled(a.carbon()));
+            } else {
+                kept.push(a);
+                outs.push(out);
+            }
+        }
+        if self.step % COR_EVERY != 2 {
+            self.animals.list = kept;
+            return;
+        }
+
+        // 2. Bodies and broods, in list order.
+        let dt_s = COR_EVERY as f64 * DT_S;
+        let (seed, step) = (self.cfg.seed, self.step);
+        let (sigma, scent_sigma) =
+            (self.params.animal.mutation_sigma as f32, self.params.animal.scent_individual as f32);
+        // the oxygen the animals ask for together, against what they may take of the open water
+        let asked: f64 = kept
+            .iter()
+            .filter_map(|a| {
+                let b = &self.animals.defs.get(a.species as usize)?.body;
+                Some(b.resp_25 * b.q10.powf((self.temp_c - 25.0) / 10.0) * a.carbon() * dt_s / 86_400.0)
+            })
+            .sum();
+        let o2_pool = self.pool[Field::O2 as usize].max(0.0);
+        let o2_share = if asked > 0.0 { (self.params.coral.uptake_share * o2_pool / asked).min(1.0) } else { 1.0 };
+        let mut next_id = self.animals.next_id;
+        let mut list = Vec::with_capacity(kept.len());
+        for (mut a, out) in kept.into_iter().zip(outs) {
+            let Some(def) = self.animals.defs.get(a.species as usize) else {
+                list.push(a);
+                continue;
+            };
+            let ate = intake(self, cache, def, &a, out[SOUT_EAT], dt_s);
+            let (fx, fy) = fine_cell(self, a.x, a.y);
+            let env = AnimalEnv {
+                temp_c: self.temp_c,
+                conc: water_conc(self, cache, a.layer, fx / FINE, fy / FINE),
+                slot: None,
+            };
+            let draw = crate::rng::Rng::new(seed ^ SALT_BODY, step, a.id).unit();
+            let r = body_step(def, &a, &ate, &env, o2_share, draw, dt_s);
+            for f in 0..N_FIELDS {
+                self.pool[f] += r.d_pool[f];
+            }
+            for (slot, d) in &r.d_pore {
+                for f in 0..N_FIELDS {
+                    self.pore.f[f][*slot] += d[f];
+                }
+            }
+            for &(strain, slot, c) in &r.d_strains {
+                let s = &mut self.reg.strains[strain];
+                match slot {
+                    Some(slot) => s.pore_c[slot] = (s.pore_c[slot] + c).max(0.0),
+                    None => s.pool_c = (s.pool_c + c).max(0.0),
+                }
+            }
+            self.ledger.water_o += r.d_h2o;
+            if r.died {
+                continue;
+            }
+            a.c += r.d_c;
+            a.reserve = (a.reserve + r.d_reserve).max(0.0);
+            a.harm = (a.harm + r.d_harm).clamp(0.0, 1.0);
+            if r.ate_c > 0.0 {
+                a.since_meal_s = 0.0;
+            }
+            let mut rng = crate::rng::Rng::new(seed ^ SALT_BREED, step, a.id);
+            let young = breed(def, &mut a, &out, dt_s, &mut rng, &mut next_id, sigma, scent_sigma);
+            list.push(a);
+            list.extend(young);
+        }
+        self.animals.next_id = next_id;
+        self.animals.list = list;
+    }
+
     /// Once an hour, after growth, in colony order: every stony colony that would release a
     /// larva (`coral::breed::wants_to_spawn`, by its patches' last answers) releases one,
     /// and it settles on rock of either layer, the front of the rock included, where the noon
@@ -1539,6 +1663,7 @@ impl World {
         let pool_m3 = cache.vol.pool_m3;
         self.light_turn(&mut cache, pool_m3);
         let shapes_changed = self.corals_turn(&cache, pool_m3, Some(water));
+        self.animals_turn(&cache);
         let mut cache = Some(cache);
         // (the skeleton's turn comes whether or not a shape changed in this step, as in `step`)
         let to_rock = self.step % STEPS_PER_DAY == FLOW_AT && self.skeleton_to_rock();
@@ -2430,6 +2555,7 @@ impl World {
             prey_c: 0.0,
             sheltered_c: self.params.microbe.graze_refuge * crowd_m3,
             grip: 1.0,
+            stand_in: cache.stand_in.get(slot).copied().unwrap_or(true),
         }
     }
 
@@ -2592,6 +2718,7 @@ impl World {
                 prey_c: 0.0,
                 sheltered_c: 0.0,
                 grip: 0.0,
+                stand_in: false,
             };
             place(
                 &self.reg.strains,
@@ -2644,6 +2771,8 @@ impl World {
 
         // 5a to 5c. The corals.
         let shapes_changed = self.corals_turn(&cache, pool_m3, None);
+        // 5e. The animals.
+        self.animals_turn(&cache);
 
         // 6. Settling, release and the slow creep of films.
         attach_detach_with(&mut self.reg, &attach_pool, &cache.attach_slot, &cache.surface, &cache.vol, &self.params);
@@ -2761,6 +2890,7 @@ mod tests {
     /// Re-pinned on 2026-12-08: shipped rock carries fewer nitrite oxidisers (`live_rock.c[1]` 0.002, was 0.05), so that the die-off gives its first rise of nitrite; the file is unchanged in length.
     /// Re-pinned on 2026-12-08: algae and cyanobacteria pay their own upkeep, `microbe.maint_photo` (format 11, one parameter: a longer file), and the ammonia oxidisers' `vmax` is 36.
     /// Re-pinned on 2026-12-09 (the tank's flow): the pumps are jets with a place, a direction and a rate, and the parameters hold the `hydro` section (a longer file); the current is a fluid solve, solved again once a tank day.
+    /// Re-pinned on 2026-12-07 (stage 3, Task 9): the grazers' stand-in death is lifted in the open water and on surfaces (`CellEnv::stand_in`); the file is unchanged in length.
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -2815,6 +2945,7 @@ mod tests {
     /// Re-pinned on 2026-12-08: shipped rock carries fewer nitrite oxidisers (`live_rock.c[1]` 0.002, was 0.05), so that the die-off gives its first rise of nitrite; the file is unchanged in length.
     /// Re-pinned on 2026-12-08: algae and cyanobacteria pay their own upkeep, `microbe.maint_photo` (format 11, one parameter: a longer file), and the ammonia oxidisers' `vmax` is 36.
     /// Re-pinned on 2026-12-09 (the tank's flow): the pumps are jets with a place, a direction and a rate, and the parameters hold the `hydro` section (a longer file); the current is a fluid solve, solved again once a tank day.
+    /// Re-pinned on 2026-12-07 (stage 3, Task 9): the grazers' stand-in death is lifted in the open water and on surfaces (`CellEnv::stand_in`); the file is unchanged in length.
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -3386,6 +3517,93 @@ mod tests {
         assert!(ids.windows(2).all(|p| p[0] < p[1]), "order kept, no animal twice");
         assert!(ids.len() < n);
         assert!(w.drift_since(start) < 1e-12);
+    }
+
+    /// The small world (`coral_world` with `corals`) with 20 copepods: ten in open water,
+    /// ten on rock, each with its own network near one that eats, holds surfaces and breeds.
+    fn animal_world(seed: u64, corals: bool) -> World {
+        use crate::animal::senses::tests::{above_rock, open_water};
+        let mut w = if corals { crate::testutil::coral_world(seed) } else { crate::testutil::small_world(seed) };
+        let ((rx, ry), _) = above_rock(&w);
+        let (ox, oy) = open_water(&w, 2);
+        let mut rng = crate::rng::Rng::new(seed, 0, 0);
+        let base = crate::animal::brain::SwarmNet::flat([0.6, 0.4, 0.5, 1.0, 0.8, 0.9, 0.5]);
+        let list = (0..20u64)
+            .map(|i| {
+                let (x, y) = if i < 10 {
+                    (ox as f32 + 0.1 * i as f32, oy as f32 + 0.5)
+                } else {
+                    (rx as f32 + 0.5, ry as f32 + 0.5)
+                };
+                let mut a = crate::animal::tests::animal(i, x, y);
+                a.brain = base.mutated(&mut rng, 0.3);
+                a.reserve = 0.5 * a.c;
+                a.age_s = 20.0 * 86_400.0;
+                a
+            })
+            .collect();
+        w.animals = crate::animal::tests::animals(list);
+        w
+    }
+
+    #[test]
+    fn the_books_close_with_animals() {
+        let mut w = animal_world(3, true);
+        let start = w.inventory();
+        let c0: f64 = w.animals.list.iter().map(|a| a.carbon()).sum();
+        for _ in 0..60 {
+            w.step();
+        }
+        assert!(w.drift_since(start) < 1e-10, "drift {}", w.drift_since(start));
+        w.check_finite().unwrap();
+        // the animals lived: they moved, breathed and their carbon changed
+        let c1: f64 = w.animals.list.iter().map(|a| a.carbon()).sum();
+        assert!(!w.animals.list.is_empty());
+        assert!(c1 != c0);
+        assert!(w.animals.list.iter().all(|a| a.age_s >= 20.0 * 86_400.0 + 60.0 * DT_S - 1e-9 || a.id >= 20));
+    }
+
+    #[test]
+    fn same_seed_same_animals() {
+        let run = |threads: usize| {
+            rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap().install(|| {
+                let mut w = animal_world(4, true);
+                for _ in 0..60 {
+                    w.step();
+                }
+                w
+            })
+        };
+        let (one, four, again) = (run(1), run(4), run(4));
+        assert_eq!(one.animals.list, four.animals.list);
+        assert_eq!(four.animals.list, again.animals.list);
+        assert!(one.to_bytes() == four.to_bytes());
+    }
+
+    #[test]
+    fn grazer_crowding_death_is_gone_in_open_water_and_on_surfaces_and_stays_inside() {
+        let w = crate::testutil::small_world(3);
+        let cache = w.build_cache();
+        let surface: std::collections::BTreeSet<usize> = cache.surface.iter().map(|(s, _)| *s).collect();
+        let (mut insides, mut deep) = (0, 0);
+        for slot in 0..w.n_slots() {
+            let env = w.film_env(&cache, slot, [0.0; N_FIELDS], 0.0);
+            if surface.contains(&slot) {
+                assert!(!env.stand_in, "slot {slot} is grazed by animals");
+            } else {
+                assert!(env.stand_in, "slot {slot}");
+                if w.is_inside(slot) {
+                    insides += 1;
+                } else {
+                    deep += 1;
+                }
+            }
+        }
+        assert!(insides > 0 && deep > 0, "rock insides {insides}, deep sand {deep}");
+        // every rock surface and the top of the sand are grazed
+        let (layer, s) = w.place_of(cache.surface[0].0);
+        assert_eq!(layer, Layer::Rock);
+        assert!(!w.layer_grid(layer).is_inside(s));
     }
 
     /// `coral_world` with a Pocillopora (colony 0, id 1) whose reach takes in the xenia
@@ -5998,6 +6216,7 @@ mod tests {
             prey_c: 0.0,
             sheltered_c,
             grip: 1.0,
+            stand_in: true,
         };
         let available = conc.map(|c| c * water);
         let (mut rates_buf, mut results) = (Vec::new(), Vec::new());
@@ -6040,6 +6259,7 @@ mod tests {
                 prey_c: 0.0,
                 sheltered_c: 0.0,
                 grip,
+                stand_in: true,
             };
             let (mut rates_buf, mut results) = (Vec::new(), Vec::new());
             place(
@@ -6762,6 +6982,7 @@ mod tests {
                 prey_c: 0.0,
                 sheltered_c: p.microbe.graze_refuge * water,
                 grip: 1.0,
+                stand_in: true,
             };
             let (d_field, _) =
                 place(&reg.strains, &absorption, &p, env, &available, &present, dt_s, &mut rates_buf, &mut results);
@@ -6819,6 +7040,7 @@ mod tests {
                 prey_c: 0.0,
                 sheltered_c: 0.0,
                 grip: 1.0,
+                stand_in: true,
             };
             // lysis returns dissolved food; without it the change of the food is the uptake alone
             let mut p = p.clone();

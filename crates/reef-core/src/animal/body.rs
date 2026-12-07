@@ -231,8 +231,6 @@ pub fn particle_weight(diet: &Diet) -> f64 {
 /// 0), mol C: the biomass above the film's refuge share, times (1 − attach) as the grazer
 /// strains meet it (master spec 6.4). A strain whose attach wish was not evaluated this step
 /// counts as firm and is spared. One function for the senses and for eating.
-// called from `World::step` once animals take part in it (patch 1, Task 9)
-#[allow(dead_code)]
 pub(crate) fn reachable_c(w: &World, cache: &Cache, slot: usize, diet: &Diet) -> Vec<(usize, f64)> {
     let strains = &w.reg.strains;
     let total: f64 = strains.iter().map(|s| s.pore_c.get(slot).copied().unwrap_or(0.0).max(0.0)).sum();
@@ -265,8 +263,6 @@ pub(crate) fn reachable_c(w: &World, cache: &Cache, slot: usize, diet: &Diet) ->
 /// cells and particles, by the weights, and takes at most `eat × graze_rate × dt_s` in all.
 /// It never takes more than half of anything in one step. The caller books it in list order,
 /// so the next animal finds what this one left.
-// called from `World::step` once animals take part in it (patch 1, Task 9)
-#[allow(dead_code)]
 pub(crate) fn intake(w: &World, cache: &Cache, def: &AnimalDef, a: &Animal, eat: f32, dt_s: f64) -> Intake {
     use crate::animal::senses::{Spot, fine_cell, where_is};
     use crate::fields::Field;
