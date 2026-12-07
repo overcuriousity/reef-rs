@@ -239,6 +239,7 @@ impl Params {
             coral: self.coral.upgrade(),
             plume: self.plume,
             hydro: crate::params::Params::default_params().hydro,
+            animal: crate::params::Params::default_params().animal,
         }
     }
 
@@ -451,6 +452,7 @@ impl World {
             best_slot: self.best_slot,
             events: self.events.into_iter().map(Event::upgrade).collect(),
             corals: self.corals,
+            animals: crate::animal::Animals::new(),
             plumes: self.plumes,
             plume: self.plume,
             plume_day: self.plume_day,
