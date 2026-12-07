@@ -1,48 +1,101 @@
-# DRAFT: numbers not yet sourced.
+# Tisbe, a harpacticoid copepod: the microbe grazer of the stage 3 cast.
+#
+# Every number is { value, unit, source }. `source` is a citation with the date it was read, or
+# the word "assumption"; a paper that was recalled but not opened makes its value an assumption.
+# Frozen on 2026-12-07 before any simulation outcome was seen (docs/params-changelog.md,
+# "stage 3: copepod parameters frozen"). Every later change is recorded there.
+#
+# The name, checked 2026-12-07: Tisbe Lilljeborg, 1853 is an accepted genus of the family
+# Tisbidae (WoRMS, marinespecies.org taxdetails id 115484, read 2026-12-07); T. battagliai
+# Volkmann-Rocco 1972, T. holothuriae Humes 1957 and T. biminiensis Volkmann-Rocco 1973 are
+# accepted species, T. furcata (Baird 1837) is the type species. T. holothuriae is "a contaminant
+# of sea-water aquaria" (Bergmans 1981), so the tank's copepod is Tisbe sp., numbers mostly
+# from T. holothuriae and T. furcata. Nothing on T. battagliai could be opened (Williams and
+# Jones 1994, J. Exp. Mar. Biol. Ecol. 183:283, metadata only).
+#
+# Sources opened on 2026-12-07 (cited below by their short name):
+#   [BG81] Bergmans 1981, J. Mar. Biol. Ass. U.K. 61:691-705 (T. furcata, 18 C), full text.
+#   [JO48] Johnson and Olson 1948, Biol. Bull. 95:320 (their "T. furcata", 17-21 C; by Bergmans
+#          1981 probably T. johnsoni), full text.
+#   [ZU93] Zhang and Uhlig 1993, Helgolander Meeresunters. 47:221-227 (T. holothuriae, 20 C),
+#          full text.
+#   [RF81] Rieper and Flotow 1981, Kieler Meeresforsch. Sonderh. 5:370-375 (T. holothuriae),
+#          full text.
+#   [HH83] Herman and Heip 1983, J. Exp. Mar. Biol. Ecol. 71:249-256 (five harpacticoids, 20 C),
+#          abstract only.
+#   [RS11] Ribeiro and Souza-Santos 2011, Aquaculture 321:280-288 (T. biminiensis), abstract only.
+#   [AR14] Ribeiro 2014, PhD thesis, UFPE Recife (T. biminiensis culture, 29 C), full text.
+# No Tisbe value at 25 C was found. Development, brood and life times measured at 17 to 21 C
+# are scaled to 25 C with q10 below (an assumption); this is said at each.
+
 name = "tisbe"
 latin = "Tisbe sp."
-origin = "draft"
+origin = "Coastal seas worldwide, on algae, rock and sediment; arrives in reef tanks with live rock and is a common contaminant of seawater aquaria"
 plan = "Swarm"
-group_target = { value = 50, unit = "heads per group", source = "author's call (design, section 1)" }
-scent = { value = [0.8, -0.4, 0.2, 0.5], unit = "-", source = "author's call" }
+group_target = { value = 50, unit = "heads per group", source = "author's call (design 2026-12-07, section 1: copepods about 50)" }
+scent = { value = [0.8, -0.4, 0.2, 0.5], unit = "-", source = "author's call (a species' fixed scent; what it means is for selection to find, design section 2)" }
 
 [body]
-c_adult = { value = 1.0e-7, unit = "mol C per head", source = "draft" }
-c_egg = { value = 5.0e-9, unit = "mol C per egg", source = "draft" }
-reserve_max = { value = 0.5, unit = "share", source = "draft" }
-resp_25 = { value = 0.3, unit = "mol O2 per mol C per day", source = "draft" }
-q10 = { value = 2.0, unit = "-", source = "draft" }
-assim = { value = 0.7, unit = "share", source = "draft" }
-clearance = { value = 1.0e-9, unit = "m3 per head per s", source = "draft" }
-graze_rate = { value = 1.0e-12, unit = "mol C per head per s", source = "draft" }
-speed_swim = { value = 2.0e-3, unit = "m per s", source = "draft" }
-speed_crawl = { value = 5.0e-4, unit = "m per s", source = "draft" }
-tan_tol = { value = 0.5, unit = "mol per m3", source = "draft" }
-no2_tol = { value = 1.0, unit = "mol per m3", source = "draft" }
-o2_min = { value = 0.03, unit = "mol per m3", source = "draft" }
-temp_min = { value = 10.0, unit = "degrees C", source = "draft" }
-temp_max = { value = 32.0, unit = "degrees C", source = "draft" }
-lifespan_days = { value = 40.0, unit = "days", source = "draft" }
-starve_days = { value = 3.0, unit = "days", source = "draft" }
-harm_per_day = { value = 1.0, unit = "harm per day at full stress", source = "draft" }
-heal_per_day = { value = 0.5, unit = "share per day", source = "draft" }
-feed_share = { value = 0.1, unit = "share per day", source = "draft" }
-brood_size = { value = 20.0, unit = "young per adult and brood", source = "draft" }
-brood_reserve = { value = 0.3, unit = "share", source = "draft" }
-brood_days = { value = 3.0, unit = "days", source = "draft" }
+c_adult = { value = 2.0e-7, unit = "mol C per head (structure)", source = "[ZU93] read 2026-12-07: ovigerous females 10.80 to 6.58 ug dry mass with egg sacs of 3.48 to 1.94 ug, carbon 45.80 to 39.95 % of the female's dry mass; the female body without its sac then holds 3.35 to 1.85 ug C, 2.4 ug C taken (mid). Males are smaller (0.7 against 1.0 mm, [JO48]); a group's head counted as a female is an assumption" }
+c_egg = { value = 2.3e-9, unit = "mol C per egg", source = "[ZU93] egg sacs 3.48 to 1.94 ug dry mass at 52.56 to 50.57 % carbon (1.83 to 0.98 ug C), divided by 42.9 to 57 eggs per sac ([JO48]): 0.017 to 0.043 ug C an egg, 0.028 ug C taken (mid); computed by the author 2026-12-07" }
+reserve_max = { value = 0.6, unit = "share of structural carbon", source = "assumption: enough to hold one egg sac (a sac is 30 to 47 % of the female's dry mass, [ZU93]) and some days of upkeep" }
+resp_25 = { value = 0.5, unit = "mol O2 per mol C per day at 25 degrees C", source = "[HH83] abstract read 2026-12-07: the four smaller harpacticoids breathe 10 to 14 nl O2 per h per ug dry mass at 20 C (no Tisbe named); 12 nl taken, at 43 % carbon of dry mass ([ZU93]) 0.36 mol O2 per mol C per day at 20 C, scaled to 25 C with q10 (x 1.41)" }
+q10 = { value = 2.0, unit = "-", source = "assumption (the usual order for crustacean respiration; Gaudy and Guerin 1978 on T. holothuriae at several temperatures was not opened)" }
+assim = { value = 0.7, unit = "share", source = "assumption (no assimilation efficiency of Tisbe was found 2026-12-07)" }
+clearance = { value = 1.2e-11, unit = "m3 water per head per s", source = "assumption: 1 mL per head per day; Tisbe grazes surfaces and takes little from the open water, no clearance rate was found 2026-12-07" }
+graze_rate = { value = 3.9e-12, unit = "mol C per head per s at full eating", source = "[RF81] read 2026-12-07: T. holothuriae took 12 to 192 ciliates per copepod per h, 1.4 to 23.0 ug ciliate C per copepod per day; 4 ug C per day taken, low in that range and above the 1 to 3.5 ug C per day required on bacteria (Rieper 1978, as cited in [RF81], not opened)" }
+speed_swim = { value = 2.0e-3, unit = "m per s", source = "assumption (about two body lengths a second; no swimming speed of Tisbe was found 2026-12-07)" }
+speed_crawl = { value = 5.0e-4, unit = "m per s", source = "assumption (no crawling speed of Tisbe was found 2026-12-07)" }
+tan_tol = { value = 1.0, unit = "mol total ammonia N per m3 at full stress", source = "assumption (14 mg N per L; no ammonia toxicity of Tisbe was opened 2026-12-07, the 96 h test on T. tenuimana in Arch. Environ. Contam. Toxicol. 2011, doi 10.1007/s00244-011-9646-2, was not opened)" }
+no2_tol = { value = 2.0, unit = "mol nitrite N per m3 at full stress", source = "assumption (no nitrite toxicity of a harpacticoid was found 2026-12-07)" }
+o2_min = { value = 0.03, unit = "mol O2 per m3", source = "assumption (about 1 mg per L; no hypoxia tolerance of Tisbe was found 2026-12-07; [AR14] keeps T. biminiensis at 6 +- 1 mg per L)" }
+temp_min = { value = 10.0, unit = "degrees C", source = "assumption (T. furcata lives and breeds at 17 to 21 C, [JO48]; a lower limit was not found)" }
+temp_max = { value = 34.0, unit = "degrees C", source = "assumption: T. biminiensis is mass-cultured at 28 to 32 C ([RS11], abstract read 2026-12-07); an upper limit was not found" }
+lifespan_days = { value = 30.0, unit = "days at 25 degrees C", source = "[JO48] read 2026-12-07: most females lived 40 to 50 days at 17 to 21 C, the oldest 70 to 71 with no eggs after day 53; 45 days scaled to 25 C with q10 (/ 1.52)" }
+starve_days = { value = 4.0, unit = "days", source = "assumption (no starvation time of adult Tisbe was found 2026-12-07; unfed larvae mostly die before metamorphosis, Gangur and Marshall 2020, Mar. Ecol. Prog. Ser. 652:33, abstract read 2026-12-07)" }
+harm_per_day = { value = 1.0, unit = "harm per day at full stress", source = "assumption" }
+heal_per_day = { value = 0.5, unit = "share of the harm per day without stress", source = "assumption" }
+feed_share = { value = 0.1, unit = "share of the kind's living carbon per day", source = "author's call (design section 9: a fixed fraction of the kind's living carbon, as the corals' rule)" }
+brood_size = { value = 25.0, unit = "young per adult head and brood", source = "[JO48] read 2026-12-07: 29 to 82 eggs per sac, mean 42.9 (field females) and 57 over all sacs; about 50 taken, halved because about half of a group's adults are taken as females (assumption)" }
+brood_reserve = { value = 0.35, unit = "share of structural carbon", source = "assumption: a brood of 25 eggs of c_egg costs 0.29 of c_adult, plus a margin" }
+brood_days = { value = 1.65, unit = "days at 25 degrees C", source = "[JO48] read 2026-12-07: incubation 2 to 4 days, usually about 2.5, at 17 to 21 C, with 2 to 5 days (mean 3) between hatchings; 2.5 days scaled to 25 C with q10 (/ 1.52)" }
 
 [[stage]]
 name = "young"
-days = { value = 8.0, unit = "days", source = "draft" }
-c_share = { value = 0.6, unit = "share of c_adult", source = "draft" }
+days = { value = 6.2, unit = "days at 25 degrees C", source = "[BG81] read 2026-12-07: nauplius stages together 80.4 h and the copepodite stages 23.0 to 48.8 h each at 18 C, a juvenile period of about 10 days; scaled to 25 C with q10 (/ 1.62). [JO48]: nauplii 3 to 8 days, egg to egg 15 to 24 days at 17 to 21 C" }
+c_share = { value = 0.6, unit = "share of c_adult", source = "assumption (the last copepodite stage before the moult to adult; its mass was not found)" }
 breeds = false
 
 [[stage]]
 name = "adult"
-days = { value = 30.0, unit = "days", source = "draft" }
-c_share = { value = 1.0, unit = "share of c_adult", source = "draft" }
+days = { value = 24.0, unit = "days at 25 degrees C", source = "the lifespan less the young stage (an adult lives until it dies)" }
+c_share = { value = 1.0, unit = "share of c_adult", source = "by definition" }
 breeds = true
+
+# What Tisbe eats. T. furcata takes its assimilated carbon preferentially from bacteria, beside
+# the alga Dunaliella ([BG81]); T. holothuriae eats ciliates ([RF81]); Tisbe is cultured on
+# diatoms and green algae ([RS11], Pinto et al. 2001 as cited there). The weights are the
+# author's calls.
+[[food]]
+food = { Strains = { ability = "AerobicHet" } }
+weight = { value = 1.0, unit = "preference 0 to 1", source = "[BG81] read 2026-12-07: bacteria preferred; the weight is the author's call" }
 
 [[food]]
 food = { Strains = { ability = "Photo" } }
-weight = { value = 1.0, unit = "preference 0 to 1", source = "draft" }
+weight = { value = 0.8, unit = "preference 0 to 1", source = "[BG81] read 2026-12-07: Dunaliella eaten, bacteria preferred; the weight is the author's call" }
+
+[[food]]
+food = { Strains = { ability = "Graze" } }
+weight = { value = 0.8, unit = "preference 0 to 1", source = "[RF81] read 2026-12-07: ciliates eaten; the weight is the author's call" }
+
+[[food]]
+food = "DriftingCells"
+weight = { value = 0.5, unit = "preference 0 to 1", source = "assumption (Tisbe feeds mostly at surfaces; the weight is the author's call)" }
+
+[[food]]
+food = "Particles"
+weight = { value = 0.5, unit = "preference 0 to 1", source = "assumption (detritus with its bacteria, cast design section 1; the weight is the author's call)" }
+
+[[food]]
+food = "KeeperFood"
+weight = { value = 0.5, unit = "preference 0 to 1", source = "assumption (cultures are fed prepared food; the weight is the author's call)" }
