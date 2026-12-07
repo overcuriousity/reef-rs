@@ -61,7 +61,7 @@ polyps_max = { value = 12.0, unit = "polyps per stalk", source = "assumption" }
 polyp_area_m2 = { value = 2.0e-4, unit = "m2", source = "assumption" }
 grow_margin = { value = 0.2, unit = "share", source = "assumption" }
 shrink_at = { value = 0.7, unit = "share", source = "assumption" }
-spread_cells = { value = 8.0, unit = "fine cells of 3 mm", source = "assumption" }
+spread_cells = { value = 8.0, unit = "fine cells of 3 mm", source = "assumption; half of it is also how far a colony looks for crowding: it spreads to its least crowded foot and gives up its most crowded stalk first, after Benayahu & Loya 1985 (Bull. Mar. Sci. 36:177; only the abstract was seen, 2026-12-07), where Xenia macrospiculata colonies move from densely populated patches into vacant space nearby. The real speed and mechanism were not read" }
 pulse_gain = { value = 6.1, unit = "- (the boundary layer is divided by 1 + gain)", source = "calibrated 2026-12-05 (was 4.0): Kremien et al. 2013 (PNAS 110:8978, read 2026-12-05) measured gross photosynthesis 7.11 times higher in pulsing than in resting Heteroxenia fuscescens in a closed chamber; taken as still water, where the boundary layer alone limits" }
 pulse_cost = { value = 2.0e-6, unit = "mol C per m2 crown per s", source = "calibrated 2026-12-05 (was 5.0e-7): a fully pulsing frag then burns twice what a resting one does; Kremien et al. 2013 (PNAS 110:8978, read 2026-12-05) measured respiration 2.06 times higher in pulsing than in resting Heteroxenia fuscescens" }
 straight_steps = { value = 3.0, unit = "steps of one fine cell", source = "assumption (the completion of stage 2, 2026-12-06): a stalk grows straight out of the surface it stands on for about a centimetre before it turns" }

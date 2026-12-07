@@ -213,6 +213,19 @@ pub fn feet_along_surface(
     feet
 }
 
+/// How crowded the place `at` is: the fine cells within `r` along and down of it (a square)
+/// that hold something not of the colony (`own`). Xenia moves from crowded patches into
+/// vacant space nearby (Benayahu & Loya 1985, Bull. Mar. Sci. 36:177); a colony spreads
+/// towards the less crowded of its feet and gives up its most crowded stalk first.
+pub(crate) fn crowding(occ: &Occupancy, own: &HashSet<(usize, usize)>, at: (usize, usize), r: usize) -> usize {
+    let (x0, y0) = (at.0.saturating_sub(r), at.1.saturating_sub(r));
+    let (x1, y1) = ((at.0 + r).min(occ.w - 1), (at.1 + r).min(occ.h - 1));
+    (y0..=y1)
+        .flat_map(|y| (x0..=x1).map(move |x| (x, y)))
+        .filter(|&(x, y)| occ.get(x, y) != FREE && !own.contains(&(x, y)))
+        .count()
+}
+
 /// The light (PAR) of the fine cell at (x, y), 0 outside the tank.
 fn par_at(light: &LightField, occ: &Occupancy, x: f32, y: f32) -> f64 {
     let (x, y) = (x.round() as i64, y.round() as i64);
@@ -356,11 +369,11 @@ pub fn straight_stalk(
 ///
 /// 1. Tissue for more than `1 + grow_margin` times its cells: the shortest stalk below
 ///    `stalk_max_cells` that can take a step (`next_step`) gains one.
-/// 2. If no stalk can: a new stalk of two steps starts at the nearest free foot along the
-///    rock surface within `spread_cells` of an existing stalk's foot (`feet_along_surface`;
-///    ties by the seed).
-/// 3. Tissue for fewer than `shrink_at` times its cells: the far step of the longest stalk
-///    becomes water, and its tissue moves to the nearest cell left. The colony's last step is
+/// 2. If no stalk can: a new stalk of two steps starts at a free foot along the rock surface
+///    within `spread_cells` of an existing stalk's foot (`feet_along_surface`): the least
+///    crowded (`crowding` within half of `spread_cells`), then the nearest, ties by the seed.
+/// 3. Tissue for fewer than `shrink_at` times its cells: the far step of the stalk whose foot
+///    is most crowded, then of the longest, becomes water, and its tissue moves to the nearest cell left. The colony's last step is
 ///    never given up; such a colony dies of its tissue (`coral::body`).
 ///
 /// The tissue is measured against the depth the colony would have after the change. New
@@ -388,13 +401,17 @@ pub fn reshape(
     let tissue = colony.tissue_c();
     let cells = colony.cells.len();
     let own: HashSet<(usize, usize)> = colony.cells.iter().map(|c| (c.x as usize, c.y as usize)).collect();
+    let near = (so.spread_cells / 2.0).floor() as usize;
+    let crowd = |at: (u16, u16), occ: &Occupancy| crowding(occ, &own, (at.0 as usize, at.1 as usize), near);
 
     // 3. Too little tissue: give up a step.
     if (tissue / cell_c(colony.depth_m, so)) < so.shrink_at * cells as f64 {
         if cells <= w {
             return Reshaped::Same;
         }
-        let s = (0..colony.stalks.len()).max_by_key(|i| (colony.stalks[*i].height(), *i)).expect("it has a stalk");
+        let s = (0..colony.stalks.len())
+            .max_by_key(|i| (crowd(colony.stalks[*i].foot(), occ), colony.stalks[*i].height(), *i))
+            .expect("it has a stalk");
         let gone = colony.stalks[s].steps.pop().expect("a stalk has a step");
         // what the step held that no step left holds
         let kept: HashSet<(usize, usize)> = colony.stalks.iter().flat_map(|st| stalk_cells(st, so)).collect();
@@ -458,14 +475,16 @@ pub fn reshape(
         Some((i, (angle, step, end, new))) => Some((Claim::Step(i, angle, step, end), new)),
         None => {
             let reach = so.spread_cells.floor() as usize;
-            // how a free foot is ranked: its distance along the surface, the seed's hash, its place
-            let mut best: Option<((usize, u64, usize, usize), Stalk, Vec<(usize, usize)>)> = None;
+            // how a free foot is ranked: how crowded it is, its distance along the surface, the
+            // seed's hash, its place
+            let mut best: Option<((usize, usize, u64, usize, usize), Stalk, Vec<(usize, usize)>)> = None;
             for s in &colony.stalks {
                 let foot = s.foot();
                 for ((x, y), angle, d) in
                     feet_along_surface(occ, grid, behind, (foot.0 as usize, foot.1 as usize), reach)
                 {
-                    let key = (d, hash64(seed, colony.id as u64, step, x as u64), x, y);
+                    let key =
+                        (crowd((x as u16, y as u16), occ), d, hash64(seed, colony.id as u64, step, x as u64), x, y);
                     if best.as_ref().is_some_and(|(k, _, _)| *k <= key) {
                         continue;
                     }
@@ -919,6 +938,63 @@ mod tests {
         // the colony's last step stays
         s.feed(i, 0.1);
         assert_eq!(s.reshape(i, 5), Reshaped::Same);
+    }
+
+    #[test]
+    fn a_new_stalk_goes_to_the_emptier_side() {
+        // Xenia moves from crowded patches into vacant space nearby (Benayahu & Loya 1985).
+        // The stalk may not rise, and something stands on the floor to its right: whatever
+        // the seed's hash says, the new stalk goes to the left.
+        for step in 0..20 {
+            let mut s = stage(Layer::Rock);
+            for x in 39..44 {
+                s.corals.occ[0].set(&s.grid, x, FLOOR - 5, crate::coral::DEAD);
+            }
+            for y in FLOOR - 2..=FLOOR {
+                s.corals.occ[0].set(&s.grid, 47, y, crate::coral::DEAD);
+            }
+            s.feed(0, 1.3);
+            let Reshaped::Grew(_, Some(1)) = s.reshape(0, step) else { panic!("it spreads") };
+            let foot = s.corals.colonies[0].stalks[1].foot();
+            assert_eq!(foot, (38, FLOOR as u16), "step {step}: the nearest foot on the empty side");
+        }
+    }
+
+    #[test]
+    fn a_crowded_stalk_is_given_up_first() {
+        // Two equal stalks, something standing beside the earlier one's foot: a starving
+        // colony gives up that stalk first (alone, it would give up the later one).
+        let mut s = stage_of(Layer::Rock, |_, _| false);
+        let i = s.plant((20, FLOOR), 0.0);
+        let (second, cells) =
+            start_stalk((30, FLOOR), 0.0, &soft(), &s.corals.occ[0], &s.grid, &HashSet::new()).unwrap();
+        for (x, y) in &cells {
+            s.corals.occ[0].set(&s.grid, *x, *y, SOFT);
+            s.corals.colonies[i].cells.push(blank(*x, *y));
+        }
+        s.corals.colonies[i].stalks.push(second);
+        s.corals.occ[0].set(&s.grid, 17, FLOOR, crate::coral::DEAD);
+        let row = |x: usize, y: usize| vec![(x - 1, y), (x, y), (x + 1, y)];
+        s.feed(i, 0.5);
+        assert_eq!(s.reshape(i, 2), Reshaped::Shrank(row(20, FLOOR - 1)));
+        s.feed(i, 0.5);
+        assert_eq!(s.reshape(i, 3), Reshaped::Shrank(row(20, FLOOR)), "and then it is gone");
+        let c = &s.corals.colonies[i];
+        assert_eq!((c.stalks.len(), c.stalks[0].foot()), (1, (30, FLOOR as u16)));
+    }
+
+    #[test]
+    fn crowding_counts_what_is_not_the_colonys_own() {
+        let s = stage(Layer::Rock);
+        let own: HashSet<(usize, usize)> =
+            s.corals.colonies[0].cells.iter().map(|k| (k.x as usize, k.y as usize)).collect();
+        assert_eq!(crowding(&s.corals.occ[0], &own, (41, FLOOR), 4), 0, "its own cells do not count");
+        let mut occ = s.corals.occ[0].clone();
+        occ.set(&s.grid, 45, FLOOR, crate::coral::DEAD);
+        occ.set(&s.grid, 46, FLOOR, crate::coral::DEAD);
+        occ.set(&s.grid, 41, FLOOR - 5, crate::coral::DEAD);
+        assert_eq!(crowding(&occ, &own, (41, FLOOR), 4), 1, "within four cells along and down");
+        assert_eq!(crowding(&occ, &HashSet::new(), (0, 0), 4), 0, "at the edge of the tank");
     }
 
     #[test]
