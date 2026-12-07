@@ -72,10 +72,10 @@ export function durationText(seconds) {
 // and of nitrite against its limit, and when it ends.
 export function progressLines(p) {
   const reading = (name, r) =>
-    r.value === null ? `${name}: no reading yet (limit ${r.limit} µmol/L)` :
+    r.value === null ? `${name}: none yet (limit ${r.limit})` :
       `${name}: ${r.value.toFixed(2)} µmol/L (${r.ok ? "below" : "not below"} ${r.limit})`;
   return [
-    `Run-in day ${p.day}; ends between day ${p.earliest} and day ${p.latest}`,
+    `Run-in: day ${p.day} (ends day ${p.earliest}–${p.latest})`,
     `Clear days: ${p.clearDays} of ${p.needClearDays}`,
     reading("Ammonia", p.ammonia),
     reading("Nitrite", p.nitrite),

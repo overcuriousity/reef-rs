@@ -24,7 +24,8 @@ function panelTexts(html) {
 // The text a panel's module writes itself: its string and template literals, a `${...}` counted
 // as one word. Excepted are confirmations: what is asked in a dialog (`confirm(`), what the
 // result line says of a thing done or refused (`say(`, `forget(`, `explain`'s answers), and the
-// reason given with a thrown error, which reaches the page through the result line only.
+// reason given with a thrown error, which reaches the page through the result line only, and
+// a dialog's paragraphs (a line with a blank line written in it).
 function writtenTexts(source) {
   const out = [];
   let excepted = 0;
@@ -36,7 +37,7 @@ function writtenTexts(source) {
     else if (line === "}") explaining = false;
     if (explaining) return;
     if (/\bconfirm\(/.test(code)) excepted = 1;
-    const skip = excepted > 0 || /\b(say|forget)\(|throw new |return ["`]|case \d+:/.test(code);
+    const skip = excepted > 0 || /\b(say|forget)\(|throw new |return ["`]|case \d+:|\\n\\n/.test(code);
     // (a dialog's question runs to the line that closes the call)
     if (excepted > 0 && /\);\s*$/.test(code)) excepted = 0;
     if (skip) return;
@@ -54,7 +55,7 @@ test("no_panel_holds_a_sentence", () => {
   const texts = panelTexts(html);
   assert.ok(texts.length > 20, "the page's panels were read");
   for (const [id, text] of texts) assert.ok(words(text) <= MOST_WORDS, `#${id}: "${text}"`);
-  for (const name of ["controls.js", "readouts.js", "layers.js", "sheets.js"]) {
+  for (const name of ["controls.js", "readouts.js", "layers.js", "sheets.js", "inspector.js", "shop.js", "aquarium.js", "newtank.js", "runin.js"]) {
     const written = writtenTexts(readFileSync(new URL(`js/${name}`, here), "utf8"));
     assert.ok(written.length > 0, `${name} was read`);
     for (const [line, text] of written) assert.ok(words(text) <= MOST_WORDS, `${name}:${line}: "${text}"`);

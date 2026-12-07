@@ -110,7 +110,7 @@ try {
     el.value = "45";
     el.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  check(/^45 cm long/.test(await page.textContent('#aquarium [data-a="new"] p:not(.note)')), "the size follows the slider");
+  check(/^45 × /.test(await page.textContent('#aquarium [data-a="new"] p:not(.note)')), "the size follows the slider");
   check(/^Front 0\.83 : 1, this window 1\.60 : 1$/.test(await page.textContent('#aquarium [data-new="shape"]')),
     `the tank's front is shown beside the window's shape (${await page.textContent('#aquarium [data-new="shape"]')})`);
   await page.click('#aquarium [data-a="new"] button:has-text("Next")');
@@ -130,7 +130,7 @@ try {
   await page.click("#aquarium .rockscapes button >> nth=1");
   await page.click('#aquarium [data-a="new"] button:has-text("Next")');
   const summary = await page.textContent('#aquarium [data-a="new"]');
-  check(/litres/.test(summary) && !/archived/.test(summary), "the summary names the litres and no archive");
+  check(/\d L/.test(summary) && !/Archived first/.test(summary), "the summary names the litres and no archive");
   await page.click('#aquarium [data-a="new"] button:has-text("Start the run-in")');
   check(await waitResult(page, "a", /its run-in is under way/), "the new aquarium is made");
   // two days of six steps: it is live at once
@@ -221,9 +221,9 @@ try {
   check(/^reef-\d{4}-\d{2}-\d{2}-day\d+\.reef$/.test(download.suggestedFilename()), `the file is named ${download.suggestedFilename()}`);
   await page.setInputFiles('#aquarium [data-a="import"]', file);
   check(await waitResult(page, "a", /the aquarium was loaded/), `the saved file loads again (${await result(page, "a")})`);
-  await page.waitForFunction(() => /Archived .*replaced by an import/.test(document.querySelector('[data-a="list"]').textContent), null,
+  await page.waitForFunction(() => /UTC: replaced by an import/.test(document.querySelector('[data-a="list"]').textContent), null,
     { timeout: 30_000 }).catch(() => {});
-  check(/Archived .*replaced by an import/.test(await page.textContent('[data-a="list"]')), "the list shows the archived aquarium");
+  check(/UTC: replaced by an import/.test(await page.textContent('[data-a="list"]')), "the list shows the archived aquarium");
   await page.screenshot({ path: join(outdir, "keeper-aquarium.png") });
   check(errors.length === 0, `no errors on the console (${errors.join(" | ")})`);
 
@@ -239,10 +239,10 @@ try {
   await stuck.page.click('#aquarium [data-a="new"] button:has-text("Next")');
   await stuck.page.click('#aquarium [data-a="new"] button:has-text("Start the run-in")');
   check(await waitCaption(stuck.page, /^Running in: day \d+$/, 60_000), `the run-in is captioned (${await caption(stuck.page)})`);
-  await stuck.page.waitForFunction(() => /Run-in day \d+; ends between/.test(document.querySelector('[data-a="state"]').textContent), null,
+  await stuck.page.waitForFunction(() => /Run-in: day \d+ \(ends day/.test(document.querySelector('[data-a="state"]').textContent), null,
     { timeout: 30_000 }).catch(() => {});
   const progress = await stuck.page.textContent('[data-a="state"]');
-  check(/Run-in day \d+; ends between day \d+ and day \d+/.test(progress) && /Clear days: \d+ of \d+/.test(progress) && /Ammonia/.test(progress) && /Nitrite/.test(progress),
+  check(/Run-in: day \d+ \(ends day \d+–\d+\)/.test(progress) && /Clear days: \d+ of \d+/.test(progress) && /Ammonia/.test(progress) && /Nitrite/.test(progress),
     "the run-in's progress shows the day and both readings");
   check(await stuck.page.isVisible('#aquarium [data-a="abandon"]') && !(await stuck.page.isVisible('#aquarium [data-a="export"]')),
     "during the run-in Abandon is offered and saving to a file is not");

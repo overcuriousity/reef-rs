@@ -21,18 +21,18 @@ export function cardsOf(answers) {
   return answers.flatMap((a) => {
     const n = a.needs || {};
     const needs = [
-      n.par_min == null ? "Light: none is enough" : `Light: at least ${round(n.par_min)} µmol photons at noon` +
-        (n.par_stress == null ? "" : `, stress above ${round(n.par_stress)}`),
-      n.flow_min == null ? "Current: none is enough" : `Current: at least ${n.flow_min.toFixed(2)} m/s`,
-      `Temperature: at most ${n.temp_max_c} °C`,
+      n.par_min == null ? "Light: none suffices" : `Light: ≥ ${round(n.par_min)} µmol` +
+        (n.par_stress == null ? "" : `; stress > ${round(n.par_stress)}`),
+      n.flow_min == null ? "Current: none suffices" : `Current: ≥ ${n.flow_min.toFixed(2)} m/s`,
+      `Temperature: ≤ ${n.temp_max_c} °C`,
       `Food: ${(n.feeds_on || []).join(" and ") || "what the water holds"}`,
     ];
     const p = a.places || {};
-    const fitLine = p.both > 0 ? `${p.both} ${p.both === 1 ? "place suits" : "places suit"} it` :
-      `No place suits it: ${
-        !(p.standable > 0) ? "there is nowhere for a frag to stand" :
-          !(p.lit > 0) ? "no place has the light it needs" :
-            !(p.swept > 0) ? "no place has the current it needs" : "no place has both the light and the current it needs"}`;
+    const fitLine = p.both > 0 ? `Places: ${p.both}` :
+      `Places: 0 (${
+        !(p.standable > 0) ? "no footing" :
+          !(p.lit > 0) ? "light" :
+            !(p.swept > 0) ? "current" : "light and current"})`;
     const art = ART_OF_SPECIES[a.name];
     return (a.forms || []).map((f) => ({
       species: a.name,

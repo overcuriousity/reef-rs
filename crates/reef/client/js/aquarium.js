@@ -40,8 +40,8 @@ export function rowsOf(answer) {
   }));
   const archive = [...((answer && answer.archive) || [])].sort((a, b) => b.unix_s - a.unix_s).map((n) => ({
     kind: "archive",
-    label: `Archived ${utc(n.unix_s)} UTC: ${WHY[n.why] || n.why}, tank day ${n.tank_day}, ` +
-      `${Math.round(n.litres)} litres` + (n.run_in_unfinished ? " (run-in unfinished)" : ""),
+    label: `${utc(n.unix_s)} UTC: ${WHY[n.why] || n.why}; ` +
+      `day ${n.tank_day}; ${Math.round(n.litres)} L` + (n.run_in_unfinished ? " (run-in unfinished)" : ""),
     day: n.tank_day,
     body: { archive: n.id },
   }));
@@ -131,10 +131,10 @@ export class Aquarium {
     this.part("no-key").hidden = keyed;
     this.part("with-key").hidden = !keyed;
     const lines = {
-      none: ["No aquarium yet."],
+      none: ["Aquarium: none"],
       runin: state && state.mode.RunIn ? progressLines(progressOf(state, this.pace.value)) : [],
       failed: state && state.mode.RunIn ? [
-        `Run-in not finished by day ${state.mode.RunIn.max_days}. The tank stands still.`,
+        `Run-in: failed (day ${state.mode.RunIn.max_days}); tank stopped`,
         ...progressLines(progressOf(state, null)).slice(1, 4),
       ] : [],
       ff: ["Fast forward running."],
@@ -228,7 +228,7 @@ export class Aquarium {
     const answer = await this.send("loading the file", (key) => this.api.postFile("api/import", file, key));
     if (!answer) return;
     this.say(typeof answer.carried_over_from === "number" ?
-      `the aquarium was loaded; it was carried over from file format ${answer.carried_over_from}, not settled` :
+      `loaded (from format ${answer.carried_over_from}, not settled)` :
       "the aquarium was loaded");
     this.changed();
   }

@@ -27,22 +27,22 @@ test("a_card_per_species_and_colour_form", () => {
   assert.equal(cards[0].portrait, "pocillopora_pink_portrait.png");
   assert.equal(cards[2].portrait, "xenia_cream_portrait.png");
   assert.deepEqual(cards[0].needs, [
-    "Light: at least 104 µmol photons at noon, stress above 314",
-    "Current: at least 0.12 m/s",
-    "Temperature: at most 30 °C",
+    "Light: ≥ 104 µmol; stress > 314",
+    "Current: ≥ 0.12 m/s",
+    "Temperature: ≤ 30 °C",
     "Food: particles and drifting microbes",
   ]);
-  assert.equal(cards[0].fitLine, "212 places suit it");
+  assert.equal(cards[0].fitLine, "Places: 212");
   assert.deepEqual([cards[0].stock, cards[2].stock], [16, 0]);
 });
 
 test("a_card_says_why_no_place_suits", () => {
   const line = (places) => cardsOf([pocillopora({ places })])[0].fitLine;
-  assert.equal(line({ standable: 0, lit: 0, swept: 0, both: 0 }), "No place suits it: there is nowhere for a frag to stand");
-  assert.equal(line({ standable: 9, lit: 0, swept: 4, both: 0 }), "No place suits it: no place has the light it needs");
-  assert.equal(line({ standable: 9, lit: 3, swept: 0, both: 0 }), "No place suits it: no place has the current it needs");
-  assert.equal(line({ standable: 9, lit: 3, swept: 4, both: 0 }), "No place suits it: no place has both the light and the current it needs");
-  assert.equal(line({ standable: 9, lit: 3, swept: 4, both: 1 }), "1 place suits it");
+  assert.equal(line({ standable: 0, lit: 0, swept: 0, both: 0 }), "Places: 0 (no footing)");
+  assert.equal(line({ standable: 9, lit: 0, swept: 4, both: 0 }), "Places: 0 (light)");
+  assert.equal(line({ standable: 9, lit: 3, swept: 0, both: 0 }), "Places: 0 (current)");
+  assert.equal(line({ standable: 9, lit: 3, swept: 4, both: 0 }), "Places: 0 (light and current)");
+  assert.equal(line({ standable: 9, lit: 3, swept: 4, both: 1 }), "Places: 1");
 });
 
 test("a_frag_comes_with_a_network_of_the_stock", () => {

@@ -104,7 +104,7 @@ export class Inspector {
       path: `api/strain/${id}`,
       what: "strain",
       render: (a) => this.renderStrain(a),
-      gone: `strain ${id} is extinct: it died out or was removed`,
+      gone: `strain ${id}: extinct`,
     };
     this.refresh();
   }
@@ -131,7 +131,7 @@ export class Inspector {
         if (!asked && typeof a.colony === "number") askColony(a.colony).then(() => opened === this.opened && this.renderPatch(a, colony));
         this.renderPatch(a, colony);
       },
-      gone: "no coral is at this cell any more",
+      gone: "Coral: none here now",
     };
     this.refresh();
   }
@@ -144,7 +144,7 @@ export class Inspector {
       path: `api/colony/${id}`,
       what: "colony",
       render: (a) => this.renderColony(a),
-      gone: `colony ${id} is gone: it was taken out of the tank`,
+      gone: `colony ${id}: removed`,
     };
     this.refresh();
   }
@@ -171,7 +171,7 @@ export class Inspector {
       try {
         asking.render(answer);
       } catch (e) {
-        this.part("note").textContent = `the ${asking.what}'s answer could not be shown: ${e.message}`;
+        this.part("note").textContent = `${asking.what}: not shown (${e.message})`;
       }
     } else if (err.status === 404) {
       // it stays as it was last seen
@@ -180,7 +180,7 @@ export class Inspector {
     } else {
       this.failures++;
       wait = retryDelayMs(REFRESH_MS, this.failures, err.retryAfterS);
-      this.part("note").textContent = `the ${asking.what} could not be read: ${err.message}`;
+      this.part("note").textContent = `${asking.what}: not read (${err.message})`;
     }
     this.timer = setTimeout(() => this.refresh(), wait);
   }
@@ -234,7 +234,7 @@ export class Inspector {
     const tissue = (a.inputs || []).length > 0;
     const parts = [
       line,
-      this.el("h3", `Light on its face: PAR ${figure(a.par) ?? "no reading"} µmol photons/m²/s`),
+      this.el("h3", `Light: PAR ${figure(a.par) ?? "no reading"} µmol/m²/s`),
       this.spectrum(a.light || [], bands),
       this.facts([
         ["polyps out", pct(a.ext)],
@@ -244,8 +244,8 @@ export class Inspector {
         ["stress", figure(a.stress) ?? "?"],
       ]),
     ];
-    if (!a.alive) parts.push(this.el("p", "the colony is dead: its skeleton stands", "note"));
-    else if (!tissue) parts.push(this.el("p", "no tissue here: a cell inside a branch", "note"));
+    if (!a.alive) parts.push(this.el("p", "Colony: dead (skeleton)", "note"));
+    else if (!tissue) parts.push(this.el("p", "Tissue: none (inside a branch)", "note"));
     if (tissue) {
       parts.push(
         this.el("h3", "What its network senses"), this.named(colony && colony.input_names, a.inputs),
@@ -345,8 +345,7 @@ export class Inspector {
     for (const d of a.descent || []) {
       descent.append(this.el("li", `strain ${d.id}, born day ${tankDay(d.born_step)} (${groupName(d.abilities)})`));
     }
-    descent.append(this.el("li", (a.descent || []).length > 0 ? "a seed strain, there from the start" :
-      "this is a seed strain, there from the start"));
+    descent.append(this.el("li", "seed strain"));
 
     const list = (values) => this.numbers(values);
     const weights = a.weights || {};
@@ -355,8 +354,8 @@ export class Inspector {
     this.part("body").replaceChildren(
       facts,
       this.el("h3", "Line of descent"), descent,
-      this.el("h3", "Its network, in the open water now"), this.network(a),
-      ...(flat ? [this.el("p", "every weight is zero: it says the same whatever it senses", "note")] : []), stamp,
+      this.el("h3", "Network (open water, now)"), this.network(a),
+      ...(flat ? [this.el("p", "Weights: all zero", "note")] : []), stamp,
       this.el("h3", "What it senses (inputs 1 to " + (a.inputs || []).length + ")"), list(a.inputs),
       this.el("h3", "What it says (outputs 1 to " + (a.outputs || []).length + ")"), list(a.outputs),
     );
@@ -424,7 +423,7 @@ export class Inspector {
     try {
       a = await this.api.get(`api/cell?x=${x}&y=${y}`);
     } catch (err) {
-      if (opened === this.opened) this.part("note").textContent = `the cell could not be read: ${err.message}`;
+      if (opened === this.opened) this.part("note").textContent = `Cell: not read (${err.message})`;
       return;
     }
     if (opened !== this.opened) return;
@@ -437,7 +436,7 @@ export class Inspector {
       }
       if (inside.length > 0) parts.push(this.el("h3", "In the rock's inside"), this.strainList(inside));
       if (parts.length === 0) parts.push(this.el("p", `${a.kind}: nothing lives here`));
-      else if (a.kind === "rock" && surface.length === 0) parts.unshift(this.el("p", "nothing lives on the rock's surface here"));
+      else if (a.kind === "rock" && surface.length === 0) parts.unshift(this.el("p", "Surface: nothing alive"));
       this.part("body").replaceChildren(...parts);
       return;
     }
@@ -446,7 +445,7 @@ export class Inspector {
     const svg = this.spectrum(a.light, a.band_nm);
     this.part("body").replaceChildren(
       this.el("p", "open water"),
-      this.el("h3", `Light per band, ${a.band_nm[0]} to ${a.band_nm[n - 1]} nm`), svg,
+      this.el("h3", `Light per band (${a.band_nm[0]}–${a.band_nm[n - 1]} nm)`), svg,
       this.el("p", most > 0 ? `tallest bar: ${figure(most)} µmol photons/m²/s` : "no light", "note"),
       this.el("p", `PAR ${figure(a.par) ?? "no reading"} µmol photons/m²/s`),
     );
