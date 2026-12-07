@@ -285,3 +285,11 @@ export const STALK_LEAN_STRONG = 0.25;
 export const MOTES_PER_MOL_C_M3 = 4000;
 export const MOTES_MOST = 400;
 export const MOTE_PX_PER_M = 1 / 0.0015;
+
+// The sand face against the front glass (sandform.js faceGrain): grains FACE_GRAIN_PX art pixels
+// across (the glass is the nearest surface, so they are larger than on the top), a linear loss of
+// FACE_DARKEN from the lip to the bottom (less light reaches down through the sand at the glass),
+// and faint vertical streaks of FACE_STREAK. Display choices; they only darken.
+export const FACE_GRAIN_PX = 2;
+export const FACE_DARKEN = 0.25;
+export const FACE_STREAK = 0.06;

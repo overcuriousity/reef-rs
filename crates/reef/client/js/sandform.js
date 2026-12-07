@@ -6,6 +6,10 @@
 // turned to the left are lighter. Laid out in the tank and projected, the ripples come closer
 // together toward the back. Their shade averages 1.
 //
+// The face at the glass: sand pressed against the glass, grains FACE_GRAIN_PX across on a lattice
+// whose rows are offset by half a grain (no grid, no layers), with faint vertical streaks, falling
+// linearly by FACE_DARKEN from the lip to the bottom. It only darkens.
+//
 // The grains: per art pixel of the picture, a lightness factor from SAND_TINTS, with a share
 // SAND_DARK_GRAIN of dark grains and SAND_FLECK of light shell flecks; their contrast falls with
 // the square of the size things are drawn at their depth, so the sand looks finer toward the
@@ -23,6 +27,7 @@
 
 import {
   CAST_SHADOW, CAST_SPREAD, ROCK_KEY, SAND_RIPPLE_MM, SAND_RIPPLE, SAND_TINTS, SAND_DARK_GRAIN, SAND_FLECK, SAND_STEPS,
+  FACE_GRAIN_PX, FACE_DARKEN, FACE_STREAK,
 } from "./palette.js";
 import { scaleAt } from "./projection.js";
 
@@ -189,3 +194,21 @@ export function steppedRipple(v, px, py) {
   const level = Math.min(SAND_STEPS - 1, Math.max(0, k + (t - k > threshold ? 1 : 0)));
   return lo + level * step;
 }
+
+// The face's lightness factor at the picture's art pixel (px, py), `below` rows under the lip of a
+// face `bedPx` rows high. Its mean over the face's rows is about 1 − FACE_DARKEN / 2.
+export function faceGrain(seed, px, py, below, bedPx) {
+  const s = Math.abs(Math.floor(seed)) % 2147483647;
+  const g = FACE_GRAIN_PX;
+  const j = Math.floor(py / g);
+  const i = Math.floor((px + (j & 1) * (g >> 1)) / g);
+  const u = hash(i, j, s, 51);
+  const t = u < SAND_FLECK * 2 ? FLECK : u < SAND_FLECK * 2 + SAND_DARK_GRAIN * 2 ? DARK
+    : SAND_TINTS[Math.min(SAND_TINTS.length - 1, Math.floor(hash(i, j, s, 52) * SAND_TINTS.length))];
+  const grain = t / GRAIN_MEAN_FACE;
+  const streak = 1 + FACE_STREAK * 2 * (noise(px / 5, 0.5, s, 53) - 0.5);
+  const fall = 1 - FACE_DARKEN * Math.min(1, Math.max(0, (below + 0.5) / Math.max(1, bedPx)));
+  return grain * streak * fall;
+}
+const GRAIN_MEAN_FACE = SAND_FLECK * 2 * FLECK + SAND_DARK_GRAIN * 2 * DARK
+  + (1 - SAND_FLECK * 2 - SAND_DARK_GRAIN * 2) * TINTS_MEAN;

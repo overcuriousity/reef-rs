@@ -129,7 +129,7 @@ test("sand_on_the_beds_top_changes_lightness_only", () => {
 });
 
 test("the_lip_shows_where_the_top_meets_the_glass", () => {
-  const s = new Scene(hello(), kindsOf(), { grain: 0, shafts: 0, haze: 0, ripples: false });
+  const s = new Scene(hello(), kindsOf(), { grain: 0, shafts: 0, haze: 0, ripples: false, face: false });
   let lips = 0;
   for (let px = 2; px < s.width - 2; px++) {
     let top = 0;
@@ -141,4 +141,52 @@ test("the_lip_shows_where_the_top_meets_the_glass", () => {
     lips++;
   }
   assert.ok(lips > 100);
+});
+
+// ---- the sand against the front glass ----
+
+import { faceGrain } from "../client/js/sandform.js";
+
+const FACE_PX = 40;
+function faceRows() {
+  const rows = [];
+  for (let below = 0; below < FACE_PX; below++) {
+    let s = 0;
+    for (let px = 0; px < 400; px++) s += faceGrain(7, px, 300 + below, below, FACE_PX);
+    rows.push(s / 400);
+  }
+  return rows;
+}
+
+test("the_face_darkens_toward_the_bottom", () => {
+  const rows = faceRows();
+  const third = (a, b) => rows.slice(a, b).reduce((x, y) => x + y, 0) / (b - a);
+  assert.ok(third(0, 13) > third(27, 40) * 1.15, `${third(0, 13)} at the top, ${third(27, 40)} at the bottom`);
+});
+
+test("the_face_has_grains_bigger_than_a_pixel", () => {
+  const corr = (lag) => {
+    let s = 0, n = 0;
+    const m = 1;
+    for (let py = 0; py < 30; py++) for (let px = 0; px < 300; px++) {
+      s += (faceGrain(7, px, py, 10, FACE_PX) - m) * (faceGrain(7, px + lag, py, 10, FACE_PX) - m);
+      n++;
+    }
+    return s / n;
+  };
+  assert.ok(corr(1) > corr(3) * 1.5 && corr(1) > 0, `lag 1 ${corr(1)}, lag 3 ${corr(3)}`);
+});
+
+test("the_face_has_no_layers", () => {
+  // row means, the linear darkening taken out, stay within 3 %
+  const rows = faceRows();
+  const n = rows.length;
+  const xm = (n - 1) / 2, ym = rows.reduce((a, b) => a + b, 0) / n;
+  let sxy = 0, sxx = 0;
+  rows.forEach((y, x) => { sxy += (x - xm) * (y - ym); sxx += (x - xm) ** 2; });
+  const slope = sxy / sxx;
+  for (let x = 0; x < n; x++) {
+    const r = rows[x] - (ym + slope * (x - xm));
+    assert.ok(Math.abs(r) < 0.03 * ym, `row ${x}: ${r}`);
+  }
 });

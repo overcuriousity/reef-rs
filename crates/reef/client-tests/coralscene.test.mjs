@@ -772,3 +772,23 @@ test("a_state_that_differs_in_the_polyps_motion_alone_recolours_nothing", () => 
   set.cs.draw(set.tank, set.corals, 216);
   assert.equal(coloured, 1, "another light: coloured anew");
 });
+
+test("front_sand_shows_the_scenes_face_not_a_flat_cell", () => {
+  // a bed of 6 rows in the slice and in the front layer: the front layer's sand cells show
+  // the scene's face at the glass, grains and darkening, not one flat colour per cell
+  const kinds = new Uint8Array(W * H);
+  for (let y = H - 6; y < H; y++) for (let x = 0; x < W; x++) kinds[y * W + x] = 2;
+  const set = setUp({ kinds, front: kinds, colonies: [], options: { grain: 1 } });
+  const cellPixels = (cx, cy) => {
+    const out = [];
+    for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) out.push([4 * cx + i, 4 * cy + j]);
+    return out;
+  };
+  let varied = 0;
+  for (let cx = 0; cx < W; cx++) for (let cy = H - 5; cy < H; cy++) {
+    const ps = cellPixels(cx, cy);
+    for (const [x, y] of ps) assert.deepEqual(px(set.cs.pixels, x, y), px(set.scene.pixels, x, y), `pixel ${x}, ${y}`);
+    if (ps.some(([x, y]) => !same(px(set.cs.pixels, x, y), px(set.cs.pixels, ps[0][0], ps[0][1])))) varied++;
+  }
+  assert.ok(varied > W * 4, `${varied} varied cells`);
+});

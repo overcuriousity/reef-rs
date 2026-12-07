@@ -213,6 +213,7 @@ export class CoralScene {
     const n = this.width * this.height;
     this.frontIdx = new Int32Array(n);
     this.frontRgb = new Uint8Array(3 * n);
+    this.frontSand = new Uint8Array(n);
     this.nightRefl = new Float64Array(3);
     this.seenWeight = 0;
     this.frontN = 0;
@@ -1175,13 +1176,20 @@ export class CoralScene {
 
   drawFront() {
     const px = this.pixels;
-    // (what the front layer's sand and rock cover is no longer there to be hit)
+    // (what the front layer's sand and rock cover is no longer there to be hit). The sand
+    // shows the scene's own colour there, the face at the glass with its grains (sandform.js);
+    // the rock its flat front colour.
     const hit = this.hitColony[0], hs = this.hitStalk[0];
+    const sp = this.scene.pixels;
     for (let k = 0; k < this.frontN; k++) {
       hit[this.frontIdx[k]] = 0;
       hs[this.frontIdx[k]] = 0;
       const at = this.frontIdx[k] * 4;
-      px[at] = this.frontRgb[3 * k]; px[at + 1] = this.frontRgb[3 * k + 1]; px[at + 2] = this.frontRgb[3 * k + 2];
+      if (this.frontSand[k]) {
+        px[at] = sp[at]; px[at + 1] = sp[at + 1]; px[at + 2] = sp[at + 2];
+      } else {
+        px[at] = this.frontRgb[3 * k]; px[at + 1] = this.frontRgb[3 * k + 1]; px[at + 2] = this.frontRgb[3 * k + 2];
+      }
     }
   }
 
@@ -1210,6 +1218,7 @@ export class CoralScene {
         for (let j = 0; j < cp; j++) for (let i = 0; i < cp; i++) {
           const p = (cp * y + j) * this.width + cp * x + i;
           this.frontIdx[this.frontN] = p;
+          this.frontSand[this.frontN] = kind === SAND ? 1 : 0;
           linearToBytes(this.lin, this.frontGrain[p], this.frontRgb, 3 * this.frontN);
           this.frontN++;
         }

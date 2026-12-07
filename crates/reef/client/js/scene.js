@@ -61,7 +61,7 @@ import { REFLECTANCE, GRAIN, LIP_HIGHLIGHT, LIP_SHADE, ROCK_SHADE_WINDOW, ROCK_S
 import { BACK_SCALE, EYE_Y, DEPTH, layerSize, unproject } from "./projection.js";
 import { bodyOf, sampleCells } from "./body.js";
 import { formOf } from "./rockform.js";
-import { castShadow, rippleShade, sandGrain, steppedRipple } from "./sandform.js";
+import { castShadow, faceGrain, rippleShade, sandGrain, steppedRipple } from "./sandform.js";
 import { lifted, nightReflect, ungained } from "./night.js";
 
 // An art pixel is 1.5 mm of the tank; hello's `cell_mm` gives the cell's size.
@@ -220,6 +220,9 @@ export class Scene {
   // when not given. `options.shading`: how much of the body's shade the rock shows, 0 (flat)
   // to 1 (all, the default). `options.seam`: false leaves out the seam of rock and sand (for
   // tests that compare light levels). `options.rockTexture` is accepted and not used.
+  // `options.cast`, `options.ripples`, `options.lip`, `options.face`: false leaves out the rock's
+  // cast shadow, the bed's ripples, the lip and the face's grain and darkening (sandform.js; for
+  // tests that compare light levels).
   constructor(hello, kinds = null, options = {}) {
     if (!isKinds(kinds) && kinds !== null) {
       options = kinds ?? {};
@@ -255,6 +258,7 @@ export class Scene {
     this.castOnBed = options.cast ?? true;
     this.ripples = options.ripples ?? true;
     this.lipOn = options.lip ?? true;
+    this.faceOn = options.face ?? true;
     // the tank's depth, front glass to back glass, in art pixels
     this.depthPx = ((hello.cfg && Number(hello.cfg.depth_m)) || 0.65) * 1000 / ART_PX_MM;
     const n = this.width * this.height;
@@ -442,7 +446,8 @@ export class Scene {
       const start = Math.min(h, Math.max(0, Math.ceil(this.bedY(px + 0.5) - 0.5)));
       for (let row = start; row < h; row++) {
         const p = row * w + px;
-        put(p, FACE.cut, 0, row + 0.5, px + 0.5, this.grain[p]);
+        put(p, FACE.cut, 0, row + 0.5, px + 0.5,
+          this.faceOn ? faceGrain(this.seed, px, row, row - start, h - start) : this.grain[p]);
       }
       tops[px] = sweep(px, 0, rockStep - 1, start);
     }

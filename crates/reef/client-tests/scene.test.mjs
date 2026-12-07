@@ -48,8 +48,8 @@ const holed = (x, y) => block(x, y) && !(x >= 17 && x < 23 && y >= 56 && y < 62)
 // A staircase: one cell further right in each row down.
 const stairs = (x, y) => y >= 50 && y < 80 && x >= 10 && x < 10 + (y - 49);
 
-// Options for comparing light levels: no grain, no cast shadow, no ripples, no lip.
-const PLAIN = { grain: 0, cast: false, ripples: false, lip: false };
+// Options for comparing light levels: no grain, no cast shadow, no ripples, no lip, no face grain.
+const PLAIN = { grain: 0, cast: false, ripples: false, lip: false, face: false };
 function sceneOf(k = kindsOf(), options = PLAIN, front = null, h = hello()) {
   const s = new Scene(h, k, options);
   if (front) s.setKinds(k, front);
