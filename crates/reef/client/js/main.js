@@ -34,6 +34,8 @@ import { ghostImage, outlineImage } from "./ghost.js";
 import { makeReflectance } from "./colour.js";
 import { Key } from "./key.js";
 import { Lamp } from "./lamp.js";
+import { AdviceSource, anyDue } from "./advice.js";
+import { Care } from "./care.js";
 import { coralSceneOf, materialsOf } from "./coralscene.js";
 import { CoralFeed, Corals } from "./corals.js";
 import { Inspector, Selection } from "./inspector.js";
@@ -61,6 +63,16 @@ const key = new Key(document.querySelector('[data-k="lock"]'), document.getEleme
 const keyNow = () => key.key;
 const refused = (err) => key.refused(err);
 const lamp = new Lamp(document.getElementById("lamp"), api, keyNow, refused);
+// the keeper's advice, read while the key is held (advice.js); Care shows it, and its menu
+// entry carries a mark while something is due
+const advice = new AdviceSource(api, keyNow);
+const care = new Care(document.getElementById("care"), api, keyNow, refused, advice);
+advice.onChange = (a) => {
+  care.showAdvice(a);
+  const entry = document.querySelector('#menu button[data-panel="care"]');
+  entry.classList.toggle("due", anyDue(a));
+  entry.setAttribute("aria-label", anyDue(a) ? "Care, advice due" : "Care");
+};
 // whether the server has a tank (the stream says when it has none)
 let noTank = false;
 const inspector = new Inspector(document.getElementById("inspector"), api, () => tank.frame, () => live,
@@ -123,6 +135,7 @@ function layerPicture() {
 view.overlay = () => [layerPicture(), ghost, selectionOutline()];
 key.onChange = () => {
   showEntries();
+  advice.keyChanged();
   aquarium.keyChanged();
   shop.keyChanged();
   selection.keyChanged();
@@ -141,6 +154,7 @@ const menu = new Menu(document, document.getElementById("menu"), {
     if (name === "readouts") readouts.setOpen(open);
     if (name === "layers") layers.setOpen(open);
     if (name === "lamp") lamp.setOpen(open);
+    if (name === "care") care.setOpen(open);
     if (name === "species") sheets.setOpen(open);
     if (name === "shop") shop.setOpen(open);
     if (name === "aquarium") aquarium.setOpen(open);
@@ -419,6 +433,8 @@ connect(streamUrl(), tank, {
       // a colony taken out (here or elsewhere) is no longer selected
       selection.frame();
       lamp.frame(t.frame);
+      care.frame(t.frame);
+      advice.frame(t.frame);
       if (noTank) {
         noTank = false;
         showEntries();

@@ -723,6 +723,147 @@ input[type="range"] {
   outline: 1px solid #3b4548;
 }
 
+/* Care (care.js) */
+.care-part {
+  padding: 4px 0 10px;
+  border-bottom: 1px solid #263236;
+}
+
+.care-part:last-child {
+  border-bottom: 0;
+}
+
+.care-part h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.care-part .row h3 {
+  margin: 0;
+}
+
+.panel .advice {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px 12px;
+  padding: 8px 10px;
+  border: 1px solid #263236;
+  background: #142023;
+}
+
+.panel .advice .label,
+.panel .targets .label {
+  display: block;
+  font-size: 11px;
+  color: #93a3a6;
+}
+
+.panel .advice b {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.panel .advice .groups {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 11px;
+  color: #93a3a6;
+}
+
+.panel .box {
+  margin: 8px 0 0;
+  padding: 6px 10px;
+  border: 1px solid #263236;
+}
+
+.panel .box > .row:first-child {
+  justify-content: space-between;
+}
+
+.panel .switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  color: #93a3a6;
+}
+
+.panel .meals {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.panel .meals button {
+  min-width: 2.2em;
+}
+
+.panel .times {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.panel .note.warn {
+  color: #d7b77a;
+  font-size: 11px;
+}
+
+.panel table.readings {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.panel table.readings th {
+  font-weight: 400;
+  color: #93a3a6;
+  text-align: right;
+  padding: 0 0 3px;
+}
+
+.panel table.readings th:first-child,
+.panel table.readings td:first-child {
+  text-align: left;
+}
+
+.panel table.readings td {
+  border-top: 1px solid #263236;
+  padding: 4px 0;
+  text-align: right;
+}
+
+.panel table.readings tr.over td:nth-child(2),
+.panel table.readings tr.over td:nth-child(3) {
+  color: #d7b77a;
+}
+
+.panel .targets {
+  display: grid;
+  grid-template-columns: 1fr 3.5em 5.5em 3.5em;
+  gap: 4px 8px;
+  align-items: center;
+}
+
+.panel .targets .now {
+  text-align: right;
+}
+
+.panel .targets input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.panel .targets .unit {
+  color: #93a3a6;
+  font-size: 12px;
+}
+
 /* `hidden` wins over any display set above */
 [hidden] {
   display: none !important;
@@ -863,5 +1004,35 @@ body.no-tank #caption {
   #selection [data-sel="cut"],
   #inspector [data-i="take-out"] {
     display: none !important;
+  }
+}
+
+/* rows inside a box of Care: a narrower title, so a row's parts stay on one line */
+.panel .box .row .title {
+  flex-basis: 6em;
+}
+
+.panel .box .row input[type="number"] {
+  width: 4em;
+}
+
+.panel .box .row input[type="time"] {
+  width: 7.5em;
+}
+
+/* A phone's window: the menu wraps from the right, and the panels are sheets at the bottom,
+   the quick readings staying in sight above them (style guide: phone controls). */
+@media (max-width: 600px) {
+  #menu {
+    left: 8px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .panel,
+  #keyform {
+    top: auto;
+    bottom: 8px;
+    max-height: 62vh;
   }
 }

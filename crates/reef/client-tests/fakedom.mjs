@@ -44,6 +44,24 @@ function matches(el, selector) {
   return i < 0;
 }
 
+// What `querySelectorAll` gives in a browser: indexed, with `length`, `item`, `forEach` and
+// iteration, but none of an array's other methods (no `map`, no `filter`).
+class FakeNodeList {
+  constructor(items) {
+    items.forEach((el, i) => (this[i] = el));
+    this.length = items.length;
+  }
+  item(i) {
+    return this[i] ?? null;
+  }
+  forEach(fn) {
+    for (let i = 0; i < this.length; i++) fn(this[i], i, this);
+  }
+  *[Symbol.iterator]() {
+    for (let i = 0; i < this.length; i++) yield this[i];
+  }
+}
+
 export class FakeElement {
   constructor(doc, tag) {
     this.ownerDocument = doc;
@@ -137,7 +155,7 @@ export class FakeElement {
       }
     };
     walk(this);
-    return found;
+    return new FakeNodeList(found);
   }
   querySelector(selector) {
     return this.querySelectorAll(selector)[0] || null;

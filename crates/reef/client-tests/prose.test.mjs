@@ -55,7 +55,7 @@ test("no_panel_holds_a_sentence", () => {
   const texts = panelTexts(html);
   assert.ok(texts.length > 20, "the page's panels were read");
   for (const [id, text] of texts) assert.ok(words(text) <= MOST_WORDS, `#${id}: "${text}"`);
-  for (const name of ["controls.js", "readouts.js", "layers.js", "sheets.js", "inspector.js", "shop.js", "aquarium.js", "newtank.js", "runin.js"]) {
+  for (const name of ["controls.js", "readouts.js", "layers.js", "sheets.js", "inspector.js", "shop.js", "aquarium.js", "newtank.js", "runin.js", "key.js", "lamp.js", "care.js", "advice.js"]) {
     const written = writtenTexts(readFileSync(new URL(`js/${name}`, here), "utf8"));
     assert.ok(written.length > 0, `${name} was read`);
     for (const [line, text] of written) assert.ok(words(text) <= MOST_WORDS, `${name}:${line}: "${text}"`);
