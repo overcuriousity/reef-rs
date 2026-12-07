@@ -92,7 +92,10 @@ fn sites(world: &World, noon: &NoonLight, species: usize) -> Vec<Site> {
     (0..fw * fh)
         .map(|i| (i % fw, i / fw))
         .filter(|(x, y)| {
-            world.corals.can_place_shop([&world.grid, &world.front], species, Layer::Rock, *x, *y, &world.params).is_ok()
+            world
+                .corals
+                .can_place_shop([&world.grid, &world.front], species, Layer::Rock, *x, *y, &world.params)
+                .is_ok()
         })
         .map(|(x, y)| Site {
             at: (x, y),
@@ -282,7 +285,10 @@ pub fn is_level(before: f64, now: f64) -> bool {
 pub fn level_of_log(dir: &Path) -> Result<(), String> {
     let days = full_days(dir)?;
     let [.., (d0, before), (d1, now)] = days.as_slice() else {
-        return Err(format!("{}: fewer than two full tank days, so whether the water is level cannot be said", dir.display()));
+        return Err(format!(
+            "{}: fewer than two full tank days, so whether the water is level cannot be said",
+            dir.display()
+        ));
     };
     if d0 + 1 != *d1 {
         return Err(format!("{}: the last two full tank days do not follow each other", dir.display()));
@@ -292,7 +298,10 @@ pub fn level_of_log(dir: &Path) -> Result<(), String> {
         if !is_level(a, b) {
             return Err(format!(
                 "{}: the water is still filling up: {} rose from {:.2} to {:.2} µmol/L in the mean of the last day (run the tank on until it is level, or pass --rising-water)",
-                dir.display(), f.name(), a * 1e3, b * 1e3
+                dir.display(),
+                f.name(),
+                a * 1e3,
+                b * 1e3
             ));
         }
     }
@@ -417,7 +426,14 @@ pub fn day_course_of_log(dir: &Path, clock: &reef_core::light::TankClock) -> Res
     let filled = |have: Vec<Option<[f64; 3]>>| -> Option<Vec<[f64; 3]>> {
         let last = have.iter().rev().flatten().next().copied()?;
         let mut before = last;
-        Some(have.into_iter().map(|v| { before = v.unwrap_or(before); before }).collect())
+        Some(
+            have.into_iter()
+                .map(|v| {
+                    before = v.unwrap_or(before);
+                    before
+                })
+                .collect(),
+        )
     };
     let pom = filled(pom.iter().map(|(sum, n)| (*n > 0).then(|| sum.map(|v| v / *n as f64))).collect())
         .ok_or_else(|| at(dir, "no chem row in the last full tank day".into()))?;
@@ -552,14 +568,7 @@ pub fn run_frag(world: &mut World, site: (usize, usize), steps: u64, s: &Setting
 /// Puts one frag with `net` at `at` into a copy of `base`, runs `steps` with the corals alone
 /// and the day's disturbances (radius 6 fine cells, at the frag), and returns its score, the
 /// skeleton it laid down and what it did (`run_frag`); a score of 0 if it died or could not stand.
-pub fn evaluate(
-    base: &World,
-    species: usize,
-    net: &Net,
-    steps: u64,
-    s: &Settings,
-    at: (usize, usize),
-) -> Lived {
+pub fn evaluate(base: &World, species: usize, net: &Net, steps: u64, s: &Settings, at: (usize, usize)) -> Lived {
     let mut world = base.clone();
     match place_at(&mut world, species, net, at) {
         Ok(_) => run_frag(&mut world, at, steps, s),
@@ -694,7 +703,12 @@ pub(crate) mod tests {
         write_day(
             &dir,
             3,
-            &[chem_row(3 * DAY, 1.0, 0.0), strains(3 * DAY, 1.0), chem_row(3 * DAY + DAY / 2, 1.0, 6.0), strains(3 * DAY + DAY / 2, 0.5)],
+            &[
+                chem_row(3 * DAY, 1.0, 0.0),
+                strains(3 * DAY, 1.0),
+                chem_row(3 * DAY + DAY / 2, 1.0, 6.0),
+                strains(3 * DAY + DAY / 2, 0.5),
+            ],
         );
         // a tank whose local day begins six hours after its step 0
         let clock = TankClock { start_unix_s: 0, utc_offset_min: 6 * 60 };
@@ -765,7 +779,9 @@ pub(crate) mod tests {
         assert!(!is_level(1.0, 1.03));
         assert!(is_level(0.0, LEVEL_FLOOR) && !is_level(0.0, 2.0 * LEVEL_FLOOR), "near nothing the floor counts");
         let dir = temp_dir("level");
-        let day = |d: u64, level: f64| write_day(&dir, d, &[chem_row(d * DAY, level, 1.0), chem_row(d * DAY + DAY / 2, level, 1.0)]);
+        let day = |d: u64, level: f64| {
+            write_day(&dir, d, &[chem_row(d * DAY, level, 1.0), chem_row(d * DAY + DAY / 2, level, 1.0)])
+        };
         day(3, 1.0);
         let why = level_of_log(&dir).unwrap_err();
         assert!(why.contains("fewer than two full tank days"), "{why}");

@@ -110,7 +110,10 @@ fn info_lists_the_colonies() {
     assert!(text.contains(&format!("corals    1 colonies, 1 alive, {cells} patches")), "{text}");
     let line = text.lines().find(|l| l.contains("pulsing_xenia")).unwrap_or_else(|| panic!("no colony line:\n{text}"));
     assert!(
-        line.contains("#1") && line.contains("front") && line.contains("alive") && line.contains(&format!("{cells} cells")),
+        line.contains("#1")
+            && line.contains("front")
+            && line.contains("alive")
+            && line.contains(&format!("{cells} cells")),
         "{line}"
     );
     assert!(text.contains("rock layer:") && text.contains("front layer: 0 rock and"), "{text}");

@@ -111,7 +111,9 @@ impl FastForwardPlan {
     /// The command a custom water change stands for, for the checks a key holder's would pass.
     pub fn custom_changer(&self) -> Option<Command> {
         match self.water {
-            Some(WaterChoice::Custom { every_days, fraction }) => Some(Command::SetWaterChanger { every_days, fraction }),
+            Some(WaterChoice::Custom { every_days, fraction }) => {
+                Some(Command::SetWaterChanger { every_days, fraction })
+            }
             _ => None,
         }
     }
@@ -586,7 +588,10 @@ mod tests {
             (named(WaterName::Changer), mine.clone()),
             (named(WaterName::Due), WaterChanger { every_days: 0.0, fraction: mine.fraction }),
             (named(WaterName::None), WaterChanger { every_days: 0.0, fraction: mine.fraction }),
-            (Some(WaterChoice::Custom { every_days: 5.0, fraction: 0.15 }), WaterChanger { every_days: 5.0, fraction: 0.15 }),
+            (
+                Some(WaterChoice::Custom { every_days: 5.0, fraction: 0.15 }),
+                WaterChanger { every_days: 5.0, fraction: 0.15 },
+            ),
         ];
         for (water, want) in cases {
             let saved = fast_forward_rules(&mut w, &plan(FeedChoice::Livestock, water.clone()));

@@ -7,13 +7,13 @@
 pub mod body;
 pub mod brain;
 pub mod breed;
+pub mod drift;
+pub mod frag;
 pub mod needs;
 pub mod place;
 pub mod reef_rock;
 pub mod sheet;
 pub mod skeleton;
-pub mod drift;
-pub mod frag;
 pub mod soft;
 pub mod species;
 
@@ -516,9 +516,8 @@ impl Corals {
         frag: frag::Frag,
     ) -> Result<frag::FragShape, String> {
         match frag {
-            frag::Frag::Small => {
-                Corals::frag_shape(fine, behind, sp, x, y).map(|(cells, tips, stalks)| frag::FragShape { cells, tips, stalks })
-            }
+            frag::Frag::Small => Corals::frag_shape(fine, behind, sp, x, y)
+                .map(|(cells, tips, stalks)| frag::FragShape { cells, tips, stalks }),
             frag::Frag::Shop => frag::shop_frag(fine, behind, sp, x, y),
         }
     }
@@ -618,8 +617,13 @@ impl Corals {
         let sp = self.species[c.species as usize].clone();
         let so = sp.soft.as_ref().ok_or_else(|| format!("colony {id} has no stalks to cut"))?;
         let its = soft::stalk_cells(&c.stalks[stalk], so);
-        let others: std::collections::HashSet<(usize, usize)> =
-            c.stalks.iter().enumerate().filter(|(k, _)| *k != stalk).flat_map(|(_, s)| soft::stalk_cells(s, so)).collect();
+        let others: std::collections::HashSet<(usize, usize)> = c
+            .stalks
+            .iter()
+            .enumerate()
+            .filter(|(k, _)| *k != stalk)
+            .flat_map(|(_, s)| soft::stalk_cells(s, so))
+            .collect();
         let layer = c.layer;
         let tissue = c.tissue_c();
         let c = &mut self.colonies[i];

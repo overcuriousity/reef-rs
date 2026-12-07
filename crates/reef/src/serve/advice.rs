@@ -69,7 +69,8 @@ impl AdviceParams {
     pub fn builtin() -> &'static AdviceParams {
         static BUILTIN: OnceLock<AdviceParams> = OnceLock::new();
         BUILTIN.get_or_init(|| {
-            AdviceParams::from_toml(include_str!("../../params/advice.toml")).expect("the built-in advice file is valid")
+            AdviceParams::from_toml(include_str!("../../params/advice.toml"))
+                .expect("the built-in advice file is valid")
         })
     }
 
@@ -89,7 +90,12 @@ impl AdviceParams {
             max_change: raw.change.max,
             trend_days: raw.trend.days,
         };
-        for (name, v) in [("limits.no3", p.no3_limit), ("limits.po4", p.po4_limit), ("limits.tan", p.tan_limit), ("limits.no2", p.no2_limit)] {
+        for (name, v) in [
+            ("limits.no3", p.no3_limit),
+            ("limits.po4", p.po4_limit),
+            ("limits.tan", p.tan_limit),
+            ("limits.no2", p.no2_limit),
+        ] {
             if !(v.is_finite() && v > 0.0) {
                 return Err(format!("{name} must be above 0, not {v}"));
             }
@@ -98,7 +104,10 @@ impl AdviceParams {
             return Err(format!("change.target_share must lie between 0 and 1, not {}", p.target_share));
         }
         if !(p.min_change > 0.0 && p.min_change <= p.max_change && p.max_change <= 0.5) {
-            return Err(format!("change.min ({}) and change.max ({}) must satisfy 0 < min <= max <= 0.5", p.min_change, p.max_change));
+            return Err(format!(
+                "change.min ({}) and change.max ({}) must satisfy 0 < min <= max <= 0.5",
+                p.min_change, p.max_change
+            ));
         }
         if p.trend_days == 0 {
             return Err("trend.days must be at least 1".into());
@@ -297,7 +306,8 @@ mod tests {
 
     #[test]
     fn an_entry_without_a_source_is_refused() {
-        let broken = FILE.replacen("source = \"decided in the keeper panels design, 2026-12-07 (author's call)\"", "x = 1", 1);
+        let broken =
+            FILE.replacen("source = \"decided in the keeper panels design, 2026-12-07 (author's call)\"", "x = 1", 1);
         assert_ne!(broken, FILE);
         let err = AdviceParams::from_toml(&broken).unwrap_err();
         assert!(err.contains("source") || err.contains("unexpected"), "{err}");
@@ -351,7 +361,10 @@ mod tests {
         assert_eq!(f(0.165), Some(0.23));
         assert_eq!(f(0.161), Some(0.21));
         // a second reading over by less does not lower it
-        assert_eq!(suggested_fraction(&[reading("No3", 0.165, 0.16), reading("Po4", 0.00106, 0.00105)], &p), Some(0.23));
+        assert_eq!(
+            suggested_fraction(&[reading("No3", 0.165, 0.16), reading("Po4", 0.00106, 0.00105)], &p),
+            Some(0.23)
+        );
     }
 
     #[test]
@@ -405,8 +418,16 @@ mod tests {
         let dir = scratch("rows");
         let day = STEPS_PER_DAY;
         let row = |step: u64, no3: f64| format!("{{\"kind\":\"chem\",\"step\":{step},\"No3\":{no3},\"Po4\":0.001}}\n");
-        std::fs::write(dir.join("measurements-day-000003.jsonl"), row(3 * day, 0.10) + "{\"kind\":\"strain\",\"step\":1}\n").unwrap();
-        std::fs::write(dir.join("measurements-day-000004.jsonl"), row(4 * day, 0.12) + &row(5 * day - 1, 0.14 - 0.02 / day as f64) + &row(5 * day + 10, 9.0)).unwrap();
+        std::fs::write(
+            dir.join("measurements-day-000003.jsonl"),
+            row(3 * day, 0.10) + "{\"kind\":\"strain\",\"step\":1}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("measurements-day-000004.jsonl"),
+            row(4 * day, 0.12) + &row(5 * day - 1, 0.14 - 0.02 / day as f64) + &row(5 * day + 10, 9.0),
+        )
+        .unwrap();
         let t = trends(&dir, 5 * day, 3).unwrap();
         assert!((t[0].unwrap() - 0.02).abs() < 1e-9, "{t:?}");
         assert_eq!(t[1], Some(0.0));

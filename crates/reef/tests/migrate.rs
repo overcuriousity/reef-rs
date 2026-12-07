@@ -64,16 +64,26 @@ fn migrate_carries_a_format_7_tank_prints_the_verdict_saves_and_exits_2_when_not
     assert_eq!(before[8..12], 7u32.to_le_bytes(), "the fixture is of format 7");
     let o = reef(&dir, &["migrate", "a.reef", "--settle-days", "0", "--keep-params", "--out", "b.reef"]);
     let text = stdout(&o);
-    assert_eq!(code(&o), 2, "{text}
-{}", stderr(&o));
+    assert_eq!(
+        code(&o),
+        2,
+        "{text}
+{}",
+        stderr(&o)
+    );
     assert!(text.contains("before") && text.contains("after") && text.contains("ammonia"), "{text}");
     assert!(text.contains("note: file format 7 upgraded to 8"), "{text}");
     assert!(text.contains("the current computed in three dimensions, once"), "{text}");
     assert!(!text.contains("feeding share"), "{text}");
     assert!(text.contains("note: no settle days were run"), "{text}");
     assert!(text.contains("NOT SETTLED: the tank is lost or still unsettled"), "{text}");
-    assert!(text.ends_with("saved b.reef
-"), "{text}");
+    assert!(
+        text.ends_with(
+            "saved b.reef
+"
+        ),
+        "{text}"
+    );
     assert_eq!(std::fs::read(dir.join("a.reef")).unwrap(), before, "the input is not changed");
     let out = std::fs::read(dir.join("b.reef")).unwrap();
     assert_eq!(out[8..12], reef_core::save::VERSION.to_le_bytes());

@@ -1423,7 +1423,9 @@ mod tests {
         let body = |text: &str| parse::<FastForwardBody>(&Bytes::from(text.to_string()));
         let plain = body(r#"{"days": 3}"#).unwrap();
         assert_eq!((plain.days, plain.plan()), (3, FastForwardPlan::default()));
-        for (text, feeding) in [("livestock", FeedChoice::Livestock), ("feeder", FeedChoice::Feeder), ("none", FeedChoice::None)] {
+        for (text, feeding) in
+            [("livestock", FeedChoice::Livestock), ("feeder", FeedChoice::Feeder), ("none", FeedChoice::None)]
+        {
             assert_eq!(body(&format!(r#"{{"days": 1, "feeding": "{text}"}}"#)).unwrap().plan().feeding, feeding);
         }
         for (text, water) in [

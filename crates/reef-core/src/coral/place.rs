@@ -5,8 +5,8 @@
 
 use crate::config::{FINE, HEIGHT_FINE, Layer};
 use crate::coral::Corals;
-use crate::coral::needs::Needs;
 use crate::coral::frag::Frag;
+use crate::coral::needs::Needs;
 use crate::flow::Flow;
 use crate::light::{LightField, N_BANDS, light_from_profile, row_profile};
 use crate::world::World;
@@ -151,7 +151,10 @@ pub fn places(world: &World, noon: &NoonLight, needs: &Needs, species: usize) ->
             for x in 0..w {
                 // a frag takes its own cell: most cells fail here, before its shape is made
                 if !fine.is_water(x, y)
-                    || world.corals.can_place_beside(grids, species, layer, x, y, &world.params, n_patches, Frag::Shop).is_err()
+                    || world
+                        .corals
+                        .can_place_beside(grids, species, layer, x, y, &world.params, n_patches, Frag::Shop)
+                        .is_err()
                 {
                     continue;
                 }
@@ -364,7 +367,10 @@ pub fn check_place(world: &World, species: usize, taken: &[(usize, usize)]) -> O
         .map(|i| (i % fw, i / fw))
         .filter(|(x, y)| taken.iter().all(|(px, py)| px.abs_diff(*x) + py.abs_diff(*y) >= CHECK_APART))
         .filter(|(x, y)| {
-            world.corals.can_place_shop([&world.grid, &world.front], species, Layer::Rock, *x, *y, &world.params).is_ok()
+            world
+                .corals
+                .can_place_shop([&world.grid, &world.front], species, Layer::Rock, *x, *y, &world.params)
+                .is_ok()
         })
         .map(|(x, y)| ((x, y), flow_at(x, y)))
         .collect();
