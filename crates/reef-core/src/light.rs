@@ -281,13 +281,58 @@ fn through_one_cell(pool_conc: &[f64; N_FIELDS], p: &Params) -> [f64; N_BANDS] {
     })
 }
 
+/// The length and depth of the water's top, metres, that `row_profile` takes the fixture to
+/// span when no tank is named: the reference tank's, 216 cells of 6 mm by 0.5 m.
+pub const REFERENCE_TOP_M: [f64; 2] = [216.0 * crate::config::CELL_M, 0.5];
+
+/// The light a uniform, evenly glowing (Lambertian) rectangle `a` by `b` gives a level surface
+/// `z` below its middle, as a share of what it gives right against it: the sum of the four
+/// quarter rectangles' view factors, `(2 / π) · (A / √(1 + A²) · atan(B / √(1 + A²)) +
+/// B / √(1 + B²) · atan(A / √(1 + B²)))` with `A = a / 2z`, `B = b / 2z`, which is 1 at
+/// `z = 0`.
+fn rectangle_share(a: f64, b: f64, z: f64) -> f64 {
+    if z <= 0.0 {
+        return 1.0;
+    }
+    let (ra, rb) = (a / (2.0 * z), b / (2.0 * z));
+    let (sa, sb) = ((1.0 + ra * ra).sqrt(), (1.0 + rb * rb).sqrt());
+    std::f64::consts::FRAC_2_PI * (ra / sa * (rb / sa).atan() + rb / sb * (ra / sb).atan())
+}
+
+/// How much of the lamp's light at the surface is left, by the spreading of its beams alone,
+/// `depth_m` under the water. The fixture is taken as a panel glowing evenly over the whole of
+/// the water's top (`top_m`: its length and depth) at `height_m` above it, the light judged
+/// under the tank's middle. Under water a beam spreads less than in air, for refraction bends
+/// it towards the vertical: a depth `d` counts as `d / WATER_INDEX` of air (the paraxial rule).
+/// A wide fixture close above the water thins little with depth, a small one high above much;
+/// the glass, which turns most rays back into the tank, is left out, so the share is if
+/// anything too low. Never more than 1.
+pub fn spread_share(depth_m: f64, height_m: f64, top_m: [f64; 2]) -> f64 {
+    let [a, b] = top_m;
+    let at = |z: f64| rectangle_share(a, b, z);
+    (at(height_m + depth_m / WATER_INDEX) / at(height_m)).min(1.0)
+}
+
 /// The light of every row of a tank `h` fine cells high in a column of water only, with
-/// nothing shading it: row `y` gets `top · through^(y + 1) · H / (H + d)`, where `d` is the
-/// depth of the row's lower edge and `H` the lamp's height above the water
-/// (`equipment.lamp_height_m`): the water takes its share, and the lamp's light thins with the
-/// distance from the lamp. It is the light of the open water in front of and behind the rock
-/// at that depth, never more than the light at the surface.
+/// nothing shading it, under a fixture spanning the reference tank's top (`row_profile_under`).
 pub fn row_profile(h: usize, top: &[f64; N_BANDS], pool_conc: &[f64; N_FIELDS], p: &Params) -> Vec<[f32; N_BANDS]> {
+    row_profile_under(h, top, pool_conc, p, REFERENCE_TOP_M)
+}
+
+/// The light of every row of a tank `h` fine cells high in a column of water only, with
+/// nothing shading it, under a fixture spanning a water top `top_m` long and deep: row `y`
+/// gets `top · through^(y + 1) · spread`, where `spread` is `spread_share` at the depth of the
+/// row's lower edge for the lamp's height above the water (`equipment.lamp_height_m`): the
+/// water takes its share, and the lamp's light thins as its beams spread. It is the light of
+/// the open water in front of and behind the rock at that depth, never more than the light at
+/// the surface.
+pub fn row_profile_under(
+    h: usize,
+    top: &[f64; N_BANDS],
+    pool_conc: &[f64; N_FIELDS],
+    p: &Params,
+    top_m: [f64; 2],
+) -> Vec<[f32; N_BANDS]> {
     let through = through_one_cell(pool_conc, p);
     let height = p.equipment.lamp_height_m;
     let mut beam = *top;
@@ -296,7 +341,7 @@ pub fn row_profile(h: usize, top: &[f64; N_BANDS], pool_conc: &[f64; N_FIELDS], 
             for b in 0..N_BANDS {
                 beam[b] *= through[b];
             }
-            let thinned = height / (height + (y + 1) as f64 * FINE_M);
+            let thinned = spread_share((y + 1) as f64 * FINE_M, height, top_m);
             beam.map(|v| (v * thinned) as f32)
         })
         .collect()
@@ -693,7 +738,7 @@ mod tests {
         let bottom = fine(&l, &g, 30, 160);
         // what the water took, with the lamp's thinning over the 161 fine rows taken out
         let height = p.equipment.lamp_height_m;
-        let thinned = 100.0 * (height / (height + 161.0 * FINE_M)) as f32;
+        let thinned = 100.0 * spread_share(161.0 * FINE_M, height, REFERENCE_TOP_M) as f32;
         assert!(bottom[3] / thinned > 0.97, "450 nm: {}", bottom[3]);
         assert!((0.60..0.90).contains(&(bottom[15] / thinned)), "690 nm: {}", bottom[15]);
         assert!(fine(&l, &g, 30, 10)[15] > bottom[15]);
@@ -900,11 +945,11 @@ mod tests {
         let mut conc = CLEAN;
         conc[Field::DomRC as usize] = 0.2;
         conc[Field::PomC as usize] = 0.3;
-        // fine row 165 ends 0.498 m under the surface, 0.708 m from a lamp 0.21 m above it
+        // fine row 165 ends 0.498 m under the surface, under a lamp 0.21 m above it
         let profile = row_profile(180, &TOP, &conc, &clear_water(0.21));
         assert!(((165 + 1) as f64 * FINE_M - 0.498).abs() < 1e-12);
         for b in 0..N_BANDS {
-            let (got, want) = (profile[165][b] as f64, TOP[b] * 0.21 / 0.708);
+            let (got, want) = (profile[165][b] as f64, TOP[b] * spread_share(0.498, 0.21, REFERENCE_TOP_M));
             assert!((got / want - 1.0).abs() < 1e-6, "band {b}: {got} vs {want}");
         }
     }
@@ -946,7 +991,7 @@ mod tests {
         assert!(moon.iter().sum::<f64>() > 0.0 && moon.iter().sum::<f64>() < 0.05 * noon.iter().sum::<f64>());
         let profile = row_profile(180, &moon, &CLEAN, &p);
         for b in (0..N_BANDS).filter(|b| moon[*b] > 1e-6) {
-            let (got, want) = (profile[165][b] as f64, moon[b] * 0.21 / 0.708);
+            let (got, want) = (profile[165][b] as f64, moon[b] * spread_share(0.498, 0.21, REFERENCE_TOP_M));
             assert!((got / want - 1.0).abs() < 1e-6, "band {b}: {got} vs {want}");
         }
     }
@@ -966,7 +1011,7 @@ mod tests {
             for row in [0usize, 9, 89] {
                 let depth = crate::config::CELL_M * (row + 1) as f64;
                 let height = p.equipment.lamp_height_m;
-                let want = 100.0 * (-k * depth).exp() * height / (height + depth);
+                let want = 100.0 * (-k * depth).exp() * spread_share(depth, height, REFERENCE_TOP_M);
                 let got = profile[2 * row + 1][b] as f64;
                 assert!((got / want - 1.0).abs() < 1e-5, "band {b}, 6 mm row {row}: {got} vs {want}");
             }

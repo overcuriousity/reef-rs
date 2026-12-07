@@ -30,8 +30,8 @@ use crate::inventory::{
 };
 use crate::layout::{Rockwork, front_bed, generate_layout_with};
 use crate::light::{
-    DirectShares, FineOf, LightField, Moonlight, N_BANDS, TankClock, coarse_profile, compute_light, light_from_shares,
-    row_profile,
+    DirectShares, FineOf, LightField, Moonlight, N_BANDS, TankClock, coarse_profile, light_from_profile,
+    light_from_shares, row_profile_under,
 };
 use crate::metabolism::{Bounds, CellEnv, Rates, bound_from, budget_from, rates};
 use crate::net::{BLOCK, IN_OWN, N_IN, N_OUT, Net, OUT_ATTACH, inputs, own_density_input, shared_inputs};
@@ -424,9 +424,9 @@ impl World {
         let clock = TankClock { start_unix_s, utc_offset_min: 0 };
         let conc = pool.map(|a| a / vol.pool_m3);
         let top = equip.lamp_output(clock.second_of_day(0), clock.unix_s(0));
-        let light = compute_light(&FineOf(&grid), &top, &conc, &params);
-        let light_front = compute_light(&FineOf(&front), &top, &conc, &params);
-        let light_profile = row_profile(HEIGHT_FINE, &top, &conc, &params);
+        let light_profile = row_profile_under(HEIGHT_FINE, &top, &conc, &params, cfg.top_m());
+        let light = light_from_profile(&FineOf(&grid), &light_profile, params.light.scatter);
+        let light_front = light_from_profile(&FineOf(&front), &light_profile, params.light.scatter);
         let faces = FaceShares::compute(&grid, &cfg, params.light.scatter);
         let n = reg.strains.len();
         let corals = Corals::new(&cfg);
@@ -1234,7 +1234,7 @@ impl World {
             let lamp_off = top.iter().all(|v| *v == 0.0);
             if !(lamp_off && cache.dark) {
                 let conc = self.pool.map(|a| a / pool_m3);
-                self.light_profile = row_profile(HEIGHT_FINE, &top, &conc, &self.params);
+                self.light_profile = row_profile_under(HEIGHT_FINE, &top, &conc, &self.params, self.cfg.top_m());
                 self.light_from_profile();
                 self.derive_light(cache);
                 cache.dark = lamp_off;
@@ -1937,7 +1937,7 @@ impl World {
     fn relight_now(&mut self) {
         let top = self.lamp_at(self.step);
         let conc = self.conc_pool();
-        self.light_profile = row_profile(HEIGHT_FINE, &top, &conc, &self.params);
+        self.light_profile = row_profile_under(HEIGHT_FINE, &top, &conc, &self.params, self.cfg.top_m());
         self.light_from_profile();
         if let Some(mut cache) = self.cache.take() {
             self.derive_light(&mut cache);
@@ -1950,7 +1950,7 @@ impl World {
     /// the open water as it is now, as a light step does.
     pub fn relight(&mut self, top: &[f64; N_BANDS]) {
         let conc = self.conc_pool();
-        self.light_profile = row_profile(HEIGHT_FINE, top, &conc, &self.params);
+        self.light_profile = row_profile_under(HEIGHT_FINE, top, &conc, &self.params, self.cfg.top_m());
         self.light_from_profile();
         self.cache = None;
     }
@@ -2437,6 +2437,7 @@ mod tests {
     /// Re-pinned on 2026-12-07: a piece of rock standing on the sand alone is bedded deeper into it, and the sand banks up against the rock (`layout`), so the small world has other rock and sand (a shorter file).
     /// Re-pinned on 2026-12-07: shadows are traced along the slanting rays of Snell's window (`light::DirectShares`), with half shadows, not cast straight down; the file is unchanged in length.
     /// Re-pinned on 2026-12-07: the lamp has a fifth, warm channel of amber and deep red (`light::warm_channel`), the default programme rises and sets with it and eases between its points, so the file holds a fifth channel and the day's light differs.
+    /// Re-pinned on 2026-12-07: the lamp's light thins with depth as under a panel spanning the tank's top (`light::spread_share`), not as under a narrow strip; the file is unchanged in length.
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -2444,7 +2445,7 @@ mod tests {
             w.step();
         }
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_499_844, 850_567_592));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_499_844, 1_421_156_882));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -2483,6 +2484,7 @@ mod tests {
     /// Re-pinned on 2026-12-07: a piece of rock standing on the sand alone is bedded deeper into it, and the sand banks up against the rock (`layout`), so the small world has other rock and sand (a shorter file).
     /// Re-pinned on 2026-12-07: shadows are traced along the slanting rays of Snell's window (`light::DirectShares`), with half shadows, not cast straight down; the file is unchanged in length.
     /// Re-pinned on 2026-12-07: the lamp has a fifth, warm channel of amber and deep red (`light::warm_channel`), the default programme rises and sets with it and eases between its points, so the file holds a fifth channel and the day's light differs.
+    /// Re-pinned on 2026-12-07: the lamp's light thins with depth as under a panel spanning the tank's top (`light::spread_share`), not as under a narrow strip; the file is unchanged in length.
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -2495,7 +2497,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_499_868, 2_575_723_299));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_499_868, 865_495_634));
     }
 
     /// The small world by day, fed, after 30 steps: made once per test run, handed out as clones.
