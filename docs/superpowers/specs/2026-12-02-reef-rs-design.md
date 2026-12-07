@@ -1105,6 +1105,26 @@ does not. How stage 3 is built:
 sizes validated, live rock matured in one simulated tank and reused to start
 another, zoom with level of detail (last).
 
+**Realism of the corals we have (recorded by the owner on 2026-12-07, for later
+evaluation).** Behaviour known of the real species that the simulation does not
+have yet, and that the species sheets therefore do not state (they state only what
+the simulation does). Each is to be weighed for whether it is worth building:
+
+- *Pocillopora damicornis*: a broken branch becomes a new colony. Today a stony
+  colony never breaks; only a xenia stalk lets go and drifts. Source to read
+  first: Highsmith 1982, Mar. Ecol. Prog. Ser. 7:207, "Reproduction by
+  fragmentation in corals" (only seen cited, by Combosch & Vollmer 2013, Ecol.
+  Evol. 3:3379). Open: what breaks a branch in a tank (a fish, a crab, the
+  keeper's hand, its own weight), and where the piece lands.
+- Pulsing xenia: pulsing slows when the water changes. In *Xenia umbellata*
+  pulsing fell by 17 %, 26 % and 32 % at pH 8.0, 7.8 and 7.6 against controls
+  at 37 to 41 beats a minute (Tilstra et al. 2023, PLoS ONE 18:e0294470, read
+  2026-12-07), and fell by 56 % at 32 °C (Vollstedt et al. 2020, PeerJ 8:e9182,
+  only seen in a search summary). Today the polyps' networks sense no water
+  chemistry, so nothing ties the pulse to pH. Open: whether this is a new sense
+  for the network (pH or saturation), or a cost or limit on pulsing set by the
+  water, and what the measured drop then means for photosynthesis.
+
 **Weather and sky of a real place (added by the owner on 2026-12-04; far down
 the roadmap, outline only).** The server can be set to a place on Earth, and the
 tank's light then imitates the sky there: day length and the course of the day
