@@ -193,19 +193,16 @@ export function drawTube(painter, b, n, r, zBase, seed) {
       const flesh = 1 + FLESH * (hash(along, Math.round(t * 2), seed) - 0.5) * 2;
       // the far end stands in the shade of its own crown
       const shaded = 1 - CROWN_SHADE * Math.min(1, Math.max(0, (u - 0.6) / 0.3));
-      const f = (AMBIENT + (1 - AMBIENT) * Math.max(0, lit)) * flesh * shaded / TUBE_MEAN;
+      const f = (AMBIENT + (1 - AMBIENT) * Math.max(0, lit)) * flesh * shaded;
       painter.put(b.x[i] + nx * t, b.y[i] + ny * t, zBase + nz * ri, u, f, 1);
     }
   }
 }
 
-// The mean of the shading over a drawn stalk and over a drawn crown, measured (xenia.test.mjs
-// holds them to it): the shading is divided by it, so that a xenia is drawn as bright on the
-// whole as its simulated colour says, as the stony coral is (stony.js). Until 2026-12-07 it
-// was drawn at about half of that.
-export const TUBE_MEAN = 0.52;
-export const CROWN_MEAN = 0.62;
-
+// (A xenia's shading is all below one: its simulated colour is often the brightest the screen
+// shows, so form can only be shown by shade below it. Its drawn mean is therefore below the
+// simulated colour's, about 0.5 on a stalk and 0.6 on a crown. Scaled to a mean of one, as the
+// stony coral's is, the stalk was a flat slab (tried 2026-12-07, seen in the browser, undone).)
 // A sphere-like knob of radius r at (x, y), for the clump at the feet and closed polyps.
 export function drawKnob(painter, x, y, r, z, tone, factor = 1) {
   for (let j = Math.floor(y - r); j <= Math.ceil(y + r); j++) for (let i = Math.floor(x - r); i <= Math.ceil(x + r); i++) {
@@ -278,7 +275,7 @@ export function drawPolyp(painter, ex, ey, wx, wy, r, p, open, out, budBelow, zB
   // The simulated colour is often already the brightest shown, so the polyps are told apart by
   // shade below it, not by highlights above it.
   const front = Math.max(0, Math.min(1, 0.5 * (A[2] + 1) + 0.25 * lit));
-  const shade = (BACK_SHADE + (1 - BACK_SHADE) * front) / CROWN_MEAN;
+  const shade = BACK_SHADE + (1 - BACK_SHADE) * front;
   const z = zBase + 2 * r + 3 * A[2];
   const bx = ex + A[0] * r * 0.6, by = ey + A[1] * r * 0.6;
   if (out < budBelow) {
