@@ -1,6 +1,6 @@
 # Visual overhaul of rock, shadows, sand and layers: design
 
-Date: 2026-12-07. Status: draft for the owner's approval.
+Date: 2026-12-07. Status: owner's answers in; for approval.
 
 ## 1. Why
 
@@ -63,7 +63,8 @@ Non-goals:
 - Hand-made texture tiles for rock and sand (approach C, possible later on top of A).
 - Changing the corals, the motes, the fish sprites, the box or the room, except where they sit
   on the new sand and rock (feet, seams).
-- Rewriting saved tanks' layouts. Old tanks keep their comb (section 6.6).
+- Rewriting saved tanks' layouts. Old tanks keep their comb in the simulation; the picture
+  hides it (section 6.6).
 
 Anti-goals: it would be a failure even if it ran, if:
 
@@ -206,17 +207,27 @@ Anti-goals: it would be a failure even if it ran, if:
 - New unit test: a straight horizontal rock edge on an odd fine row merges to a straight edge of
   cells, with no alternation. All existing layout tests still pass.
 
-### 6.6 Saved tanks
+### 6.6 Saved tanks and seeds
 
-Layouts are saved with the tank, so existing tanks keep their comb teeth. The picture changes
-(6.1 to 6.4) apply to them too. A migration that re-merges old layouts is not part of this work
-(it would move rock under living films and corals).
+- Layouts are saved with the tank, so existing tanks keep their comb teeth in the simulation. A
+  migration that re-merges old layouts is not part of this work (it would move rock under living
+  films and corals).
+- **The picture hides them (owner: "yes hide them").** Before the rock body is built, a
+  display-only repair fills checkerboard rows in the mask `body.js` draws from: a run of cells
+  alternating rock and water along a straight edge is drawn as a straight edge. The cell light
+  is taken smoothly across the repaired cells (6.2). The simulation, the overlay, the hover and
+  the inspector keep the real cells.
+- **Every seed's new layout changes (owner: "accept and update tests").** Tests whose
+  expectations depend on a seed's exact layout are updated to the new layouts. The docs that
+  record results from fixed seeds (gates, experiments, stage reports) get a note that those
+  results belong to layouts made before this change. There is one merge, not a versioned one.
 
 ## 7. Order of the work
 
-1. 6.5, the layout fix and its test (small, independent, Rust).
+1. 6.5, the layout fix and its test, plus updating seed-dependent tests and the notes in the
+   docs (6.6).
 2. 6.4, alignment, with tests on the cell map. This also makes the overlay a check for the rest.
-3. 6.1 and 6.2, rock shape and shadows, with tests that the shade averages 1 per window, and that
+3. The display-only comb repair (6.6), then 6.1 and 6.2, rock shape and shadows, with tests that the shade averages 1 per window, and that
    the picture is black with no light.
 4. 6.3, sand.
 5. Before and after screenshots of the same seed (noon, dusk, night, and the layer view) through
