@@ -80,3 +80,24 @@ test("the_answer_for_a_replaced_key_is_dropped", async () => {
   await settle();
   assert.equal(k.key.key, KEY);
 });
+
+test("the_form_tells_when_it_opens_and_closes", async () => {
+  const k = keyOn([{ copies: [] }]);
+  const seen = [];
+  k.key.onForm = (open) => seen.push(open);
+  k.lock.click();
+  await k.key.use(KEY);
+  assert.deepEqual(seen, [true, false]);
+});
+
+test("a_401_shows_the_form_with_its_reason", async () => {
+  const k = keyOn([{ copies: [] }]);
+  await k.key.use(KEY);
+  const seen = [];
+  k.key.onForm = (open) => seen.push(open);
+  k.key.refused({ status: 401, text: "" });
+  assert.equal(k.key.key, null);
+  assert.equal(k.form.hidden, false, "the keeper sees why the entries went");
+  assert.notEqual(k.result(), "");
+  assert.deepEqual(seen, [true]);
+});

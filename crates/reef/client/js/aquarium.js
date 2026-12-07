@@ -65,6 +65,9 @@ export class Aquarium {
     this.busy = false;
     this.pace = new Pace();
     this.shownMode = null;
+    // told of an accepted request, and of every refusal (main.js: the advice, the key)
+    this.onAccepted = () => {};
+    this.onRefused = () => {};
     this.newTank = new NewTank(this.part("new"), api, keyNow, () => this.liveDay(), () => this.changed(),
       (text, bad) => this.say(text, bad));
     this.part("export").addEventListener("click", () => this.exportTank());
@@ -191,6 +194,7 @@ export class Aquarium {
       if (key === this.keyNow()) this.showList(rowsOf(answer));
     } catch (err) {
       if (key === this.keyNow()) this.say(`the list could not be read: ${err.text || err.message}`, true);
+      this.onRefused(err);
     }
   }
 
@@ -215,9 +219,12 @@ export class Aquarium {
     this.busy = true;
     this.say(`${what}...`);
     try {
-      return await request(this.keyNow());
+      const answer = await request(this.keyNow());
+      this.onAccepted();
+      return answer;
     } catch (err) {
       this.say(failureText(err), true);
+      this.onRefused(err);
       // what the server holds now is read again: it may have been done in part
       this.changed();
       return null;

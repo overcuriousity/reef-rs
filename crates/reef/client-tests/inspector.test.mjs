@@ -215,3 +215,18 @@ test("a_stalk_is_no_longer_picked_once_its_colony_gained_or_lost_one", () => {
   t.sel.cut();
   assert.equal(t.api.cuts.length, 0);
 });
+
+test("remove_tells_the_page_it_was_accepted_or_refused", async () => {
+  const t = selectionOn();
+  const told = [];
+  t.sel.onAccepted = () => told.push("accepted");
+  t.sel.onRefused = (err) => told.push(err.status);
+  t.sel.click({ colony: 2, stalk: null });
+  t.part("remove").click();
+  await settle();
+  t.api.refuse = { status: 401, text: "" };
+  t.sel.click({ colony: 0, stalk: null });
+  t.part("remove").click();
+  await settle();
+  assert.deepEqual(told, ["accepted", 401]);
+});

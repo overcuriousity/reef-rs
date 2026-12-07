@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { MAX_IMPORT_BYTES, rowsOf, tooLarge } from "../client/js/aquarium.js";
+import { Aquarium, MAX_IMPORT_BYTES, rowsOf, tooLarge } from "../client/js/aquarium.js";
 
 test("copies_and_archive_are_one_list_newest_first", () => {
   const rows = rowsOf({
@@ -35,4 +35,16 @@ test("a_file_over_64_mb_is_too_large", () => {
   assert.equal(MAX_IMPORT_BYTES, 64 * 1024 * 1024);
   assert.equal(tooLarge(MAX_IMPORT_BYTES), false);
   assert.equal(tooLarge(MAX_IMPORT_BYTES + 1), true);
+});
+
+// (the panel's one way to the server, on a stand-in for the panel)
+test("a_request_tells_the_page_it_was_accepted_or_refused", async () => {
+  const told = [];
+  const panel = {
+    keyNow: () => "k", busy: false, say() {}, changed() {},
+    onAccepted: () => told.push("accepted"), onRefused: (err) => told.push(err.status),
+  };
+  await Aquarium.prototype.send.call(panel, "sending", async () => ({ step: 1, saved: true }));
+  await Aquarium.prototype.send.call(panel, "sending", async () => { throw { status: 401, text: "" }; });
+  assert.deepEqual(told, ["accepted", 401]);
 });

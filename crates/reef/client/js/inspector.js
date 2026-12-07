@@ -504,6 +504,9 @@ export class Selection {
     // the pick (pickOf) selected, or null
     this.pick = null;
     this.busy = false;
+    // told of an accepted Remove or Cut, and of every refusal (main.js: the advice, the key)
+    this.onAccepted = () => {};
+    this.onRefused = () => {};
     // Escape with a coral selected deselects it (and so closes its sheet)
     this.doc.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && this.pick !== null) this.select(null);
@@ -572,9 +575,11 @@ export class Selection {
     this.busy = true;
     try {
       await send(key, pick);
+      this.onAccepted();
       if (this.pick === pick) this.select(null);
     } catch (err) {
       if (this.pick === pick) this.part("note").textContent = err.text || err.message;
+      this.onRefused(err);
     } finally {
       this.busy = false;
     }

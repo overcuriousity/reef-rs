@@ -168,6 +168,13 @@ const menu = new Menu(document, document.getElementById("menu"), {
     if (name === "aquarium") aquarium.setOpen(open);
   },
 });
+// The other keeper's panels: what they had accepted reads the advice again, a 401 forgets the key.
+for (const panel of [aquarium, shop, selection]) {
+  panel.onAccepted = () => advice.refresh();
+  panel.onRefused = refused;
+}
+// the menu does not fade while the key's form is open
+key.onForm = (open) => menu.fading.hold("key", open);
 // The menu offers the key holder's entries only with the key (menu.js: entriesShown).
 function showEntries() {
   menu.setShown(entriesShown({ keyed: key.key !== null, noTank }));

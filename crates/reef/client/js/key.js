@@ -20,10 +20,12 @@ export class Key {
     this.attempt = 0;
     // told when the key is accepted or forgotten
     this.onChange = () => {};
+    // told when the form opens (true) or closes (false)
+    this.onForm = () => {};
     this.part = (name) => form.querySelector(`[data-k="${name}"]`);
     lock.addEventListener("click", () => {
       if (this.key !== null) this.forget("locked");
-      else this.form.hidden = !this.form.hidden;
+      else this.setForm(this.form.hidden);
     });
     form.addEventListener("submit", (e) => {
       if (e && e.preventDefault) e.preventDefault();
@@ -47,7 +49,13 @@ export class Key {
     this.lock.setAttribute("aria-pressed", String(keyed));
     this.lock.setAttribute("aria-label", keyed ? "Lock" : "Key");
     this.lock.classList.toggle("unlocked", keyed);
-    if (keyed) this.form.hidden = true;
+    if (keyed) this.setForm(false);
+  }
+
+  setForm(open) {
+    if (this.form.hidden === !open) return;
+    this.form.hidden = !open;
+    this.onForm(open);
   }
 
   async use(candidate) {
@@ -82,7 +90,10 @@ export class Key {
   }
 
   // A refusal of a request made with the key: a 401 forgets it.
+  // The form opens with the reason, since the keeper's entries go with the key.
   refused(err) {
-    if (err && err.status === 401) this.forget(explain(401, ""));
+    if (!err || err.status !== 401) return;
+    this.forget(explain(401, ""));
+    this.setForm(true);
   }
 }

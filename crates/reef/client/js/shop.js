@@ -184,6 +184,9 @@ export class Shop {
     this.part = (name) => root.querySelector(`[data-shop="${name}"]`);
     this.cards = [];
     this.open = false;
+    // told of an accepted placing, and of every refusal (main.js: the advice, the key)
+    this.onAccepted = () => {};
+    this.onRefused = () => {};
     this.busy = false;
     // the frag being placed: its card, the place under the pointer, the newest fit there,
     // and the last fit that snapped (the grey frag's shape); null when none is
@@ -443,10 +446,12 @@ export class Shop {
       await this.api.post("api/command", addCoralOf(card, fit.snapped, brainOf(card.stock)), key);
       this.dropLabel();
       this.say(`set: ${card.title}`);
+      this.onAccepted();
     } catch (err) {
       const why = err.text || err.message;
       this.keepLabel(why);
       this.say(why, true);
+      this.onRefused(err);
     } finally {
       this.busy = false;
     }
