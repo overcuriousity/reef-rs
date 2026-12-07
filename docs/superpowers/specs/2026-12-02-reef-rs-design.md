@@ -560,6 +560,26 @@ cell to cell by the current.
   - A phone has no pointer: a touch, or the finger's last place for a while.
   - Fast forward and runs for evaluation have no keeper; the hatchery needs a
     stand-in if recognising the keeper is to be bred rather than learned.
+- **Stage 3's framework (design: `2026-12-07-stage3-animal-framework-design.md`, 2026-12-07).**
+  - Swarm animals are **groups with a head count (owner)**: each simulated body
+    stands for several real animals of one species and life stage, with one
+    place, one brain and a count; matter is per head times count. A group above
+    twice its species' target splits with the same brain; groups never merge.
+  - **Senses** are local and nearby: taste of food and chemistry here and a few
+    cells ahead, light, touch, current, the body's own state, and the scent of
+    other animals: a fixed scent per species plus an individual part inherited
+    with noise, so kin smell alike (owner). What a scent means is for selection
+    or learning to find.
+  - **Foragers carry memory and learn in stage 3 already (owner):** a recurrent
+    network whose connections change by a reward-gated Hebbian rule; the
+    plasticity numbers are inherited, the learned weights are not.
+  - Every animal has a layer and **crosses to the next layer in open water**;
+    the back layer has nothing to stand on (owner, author's call).
+  - **Breeding follows real life (owner):** swarms brood young in the tank;
+    foragers breed through drifting larvae that settle when their larval time
+    is over and they meet a fitting surface.
+  - **The front glass gets films (owner)** that crawlers graze and the keeper can
+    wipe.
 
 ### 6.7 Equipment and control
 
@@ -643,6 +663,12 @@ cell to cell by the current.
   where the behaviour is a simple reflex; how the seed of an animal that moves
   is made (for instance by training offline to follow a scripted behaviour,
   never on the server) is settled in that stage's design round.
+- **The seed of an animal that moves is fitted offline to a scripted rule (owner,
+  2026-12-07; `2026-12-07-stage3-animal-framework-design.md`, section 8).** The species' known behaviour is written as a
+  plain rule of the senses, each part with its source; the hatchery fits a
+  network to copy it on the desktop CPU (an evolution strategy on recorded
+  senses), puts that seed into the first generation beside the naive network,
+  and selects. The rule never runs in a tank.
 
 ## 8. Programs
 
@@ -699,6 +725,17 @@ One simulation core, used by three modes of the one `reef` program (section 3):
   read the place from the tank the water was made in, which held the checks'
   frags, and so bred for the next free place (0.122 and 0.054 m/s against the
   0.228 and 0.142 m/s the frags stood in).
+  **The animal hatchery (stage 3; `2026-12-07-stage3-animal-framework-design.md`, section 8).** A lineage's score is the
+  carbon alive at the end in the founder and all its offspring (groups: count
+  times body), 0 if all died. The side world holds the reference tank's
+  dissolved chemistry, but not its food: films, drifting cells, particles and
+  prey are eaten down and regrow by the side world's own physics, and the
+  feeder's particles arrive by the tank's day. A forager lives a fixed span in
+  the hatchery (20 to 30 tank days, author's call) with learning from the start.
+  The species that eat the bred one stand in, running their own stocks without
+  evolving (copepods with Pocillopora). The hatchery runs on the desktop's CPU
+  cores first; the owner offered a local GPU (2026-12-07), and a GPU port of the
+  side world is proposed only if a needed hatch does not fit in about a day.
 - **In the browser (decided by the owner on 2026-12-05 and 06):** the
   server also runs without a tank; a key holder makes one in the browser, and its run-in runs
   inside the server. Its rule is the stage 1 gate's without the dose test, and with the
@@ -1200,7 +1237,9 @@ does not. How stage 3 is built:
   deep sand. During the build the stand-in stays only in places no animal yet covers.
   Films eaten bare in the end check fail the run-in gate and are answered by a re-fit.
 - The framework's internals (senses, brains, learning, the animal hatchery,
-  movement in depth, how a swarm is stepped) get their own design round.
+  movement in depth, how a swarm is stepped) are settled in `2026-12-07-stage3-animal-framework-design.md`.
+  Its speed gate (owner): the fresh tank's run-in with the full cast takes at most
+  1.5 times stage 2's wall time on the same 2 cores.
 
 **Stage 4: the ocellaris clownfish.** Learning during life.
 
