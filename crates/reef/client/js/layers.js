@@ -9,7 +9,6 @@
 //
 // The first part is pure. `Layers` is the page's.
 
-import { DEPTH, unproject } from "./projection.js";
 
 // The layers, as the server names them, and what the panel calls them.
 export const LAYERS = [
@@ -34,7 +33,7 @@ const RAMP = [[68, 1, 84], [59, 82, 139], [33, 145, 140], [94, 201, 98], [253, 2
 // How strongly the tank's picture is darkened under a layer, and how strongly a value's
 // colour covers it, of 255. Display choices.
 const VEIL = [10, 12, 16, 150];
-const COVER = 225;
+export const COVER = 225;
 
 // The colour of a value `t` of the way from a layer's least to its largest, R, G, B.
 export function rampColour(t) {
@@ -63,12 +62,13 @@ export function legendOf(answer) {
   return [`${shownNumber(answer.lo)} ${answer.unit}`, `${shownNumber(answer.hi)} ${answer.unit}`];
 }
 
-// The picture of a layer over a tank picture of `width` × `height` art pixels, cells of
-// `cellPx` art pixels: `{ left, top, w, h, rgba }`. Every pixel is veiled; a cell with a value
-// has its colour where the picture draws the rock layer's cell (projection.js). For a layer of colonies, `hits` (the coral scene's hit maps, rock and front:
-// colony index + 1 per art pixel, 0 for none) and `ids` (the colonies' ids by index) say
-// where each colony is drawn.
-export function layerImage(answer, width, height, cellPx, hits = null, ids = []) {
+// The picture of a layer over a tank picture of `width` × `height` art pixels:
+// `{ left, top, w, h, rgba }`. Every pixel is veiled; a cell with a value has its colour where
+// the picture draws that cell of the rock layer (`cellIndexAt`, the scene's: per art pixel the
+// cell's index, -1 for none), so the bed's sand lies on the drawn bed and the rock on the rock.
+// For a layer of colonies, `hits` (the coral scene's hit maps, rock and front: colony index + 1
+// per art pixel, 0 for none) and `ids` (the colonies' ids by index) say where each colony is drawn.
+export function layerImage(answer, width, height, cellIndexAt, hits = null, ids = []) {
   const rgba = new Uint8ClampedArray(width * height * 4);
   // (the veil on every pixel in one go: four bytes as one number, in the bytes' own order)
   const one = new Uint8ClampedArray(VEIL);
@@ -80,17 +80,12 @@ export function layerImage(answer, width, height, cellPx, hits = null, ids = [])
     rgba[4 * p + 2] = b;
     rgba[4 * p + 3] = COVER;
   };
-  if (answer.cells) {
-    // the cells are the rock layer's: every picture pixel shows the cell drawn there at the
-    // rock's depth
-    for (let py = 0; py < height; py++) {
-      for (let px = 0; px < width; px++) {
-        const [x, y] = unproject(width, px + 0.5, py + 0.5, DEPTH.rock);
-        const cx = Math.floor(x / cellPx), cy = Math.floor(y / cellPx);
-        if (cx < 0 || cy < 0 || cx >= answer.w || cy >= answer.h) continue;
-        const byte = answer.cells[cy * answer.w + cx];
-        if (byte !== NONE) put(py * width + px, byte);
-      }
+  if (answer.cells && cellIndexAt) {
+    for (let p = 0; p < width * height; p++) {
+      const i = cellIndexAt[p];
+      if (i < 0 || i >= answer.cells.length) continue;
+      const byte = answer.cells[i];
+      if (byte !== NONE) put(p, byte);
     }
   } else if (answer.colonies && hits) {
     const byId = new Map(answer.colonies);
@@ -213,8 +208,8 @@ export class Layers {
   }
 
   // The picture to lay over the tank, or null: for a tank picture of `width` × `height` art
-  // pixels with cells of `cellPx`, the coral scene's hit maps and the colonies' ids by index.
-  image(width, height, cellPx, hits, ids) {
+  // pixels with the scene's cell map (`cellIndexAt`), the coral scene's hit maps and the colonies' ids by index.
+  image(width, height, cellIndexAt, hits, ids) {
     if (this.name === null || this.answer === null) return null;
     // a layer of cells changes only with its answer: its picture is kept
     const kept = this.kept;
@@ -224,16 +219,14 @@ export class Layers {
     const fresh = kept && kept.answer === this.answer && kept.width === width && kept.height === height &&
       (this.answer.cells || now - kept.at < COLONIES_EVERY_MS);
     if (fresh) return kept.image;
-    const image = layerImage(this.answer, width, height, cellPx, hits, ids);
+    const image = layerImage(this.answer, width, height, cellIndexAt, hits, ids);
     this.kept = { answer: this.answer, width, height, image, at: now };
     return image;
   }
 }
 
-// The rock layer's environment cell drawn at the picture's art pixel (`px`, `py`), for a
-// picture `width` art pixels wide and cells of `cellPx`: `{ x, y }`, whole, not checked
-// against the tank's size.
-export function cellUnder(width, cellPx, px, py) {
-  const [x, y] = unproject(width, px, py, DEPTH.rock);
-  return { x: Math.floor(x / cellPx), y: Math.floor(y / cellPx) };
+// The rock layer's environment cell drawn at the picture's art pixel (`px`, `py`) of `scene`:
+// `{ x, y }`, or null where none is drawn (scene.js: cellAt).
+export function cellUnder(scene, px, py) {
+  return scene.cellAt(px, py);
 }

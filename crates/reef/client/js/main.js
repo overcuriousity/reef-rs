@@ -162,7 +162,7 @@ function layerPicture() {
   if (!shown || layers.name === null) return null;
   const cs = view.coralScene;
   const ids = (tank.frame ? tank.frame.colonies || [] : []).map((row) => row.id);
-  return layers.image(shown.scene.width, shown.scene.height, shown.scene.cellPx, cs ? cs.hitColony : null, ids);
+  return layers.image(shown.scene.width, shown.scene.height, shown.scene.cellIndexAt, cs ? cs.hitColony : null, ids);
 }
 view.overlay = () => [layerPicture(), ghost, selectionOutline()];
 key.onChange = () => {
@@ -227,10 +227,8 @@ canvas.addEventListener("click", (e) => {
   const colony = shown.coralScene ? shown.coralScene.colonyAt(art.x, art.y) : null;
   selection.click(colony);
   if (colony === null && layers.name !== null) {
-    const cell = cellUnder(shown.scene.width, shown.scene.cellPx, art.x, art.y);
-    if (cell.x >= 0 && cell.y >= 0 && cell.x < shown.scene.cellsWide && cell.y < shown.scene.cellsHigh) {
-      inspector.showCell(cell.x, cell.y);
-    }
+    const cell = cellUnder(shown.scene, art.x, art.y);
+    if (cell) inspector.showCell(cell.x, cell.y);
   }
 });
 // The selected coral's bar lies on the top left corner of what is shown of the tank, the quick

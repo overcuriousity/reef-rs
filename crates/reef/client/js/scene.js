@@ -59,7 +59,7 @@
 
 import { makeConverter, srgbByte } from "./colour.js";
 import { REFLECTANCE, GRAIN, ROCK_DETAIL_CELLS, CONTACT_SHADOW, CONTACT_PX, CONTACT_DEPTH, SAND_BLEND_PX, SAND_BLEND_SOFT, ROCK_TEXTURE, ROCK_PIT, ROCK_PIT_BELOW, HAZE, SIDE_GLASS, SURFACE_SHOWS } from "./palette.js";
-import { BACK_SCALE, EYE_Y, DEPTH, layerSize } from "./projection.js";
+import { BACK_SCALE, EYE_Y, DEPTH, layerSize, unproject } from "./projection.js";
 import { bodyOf, shadeOf, sampleCells } from "./body.js";
 import { lifted, nightReflect, ungained } from "./night.js";
 
@@ -259,6 +259,9 @@ export class Scene {
     this.factor = new Float32Array(n);
     // per art pixel of rock, the share of sand that lies on it at the rock's foot (0 to 1)
     this.sandOn = new Float32Array(n);
+    // per art pixel, the rock layer's cell drawn there (y * cellsWide + x), -1 for none: what
+    // the layer overlay, the hover and the inspector show (see cellMap)
+    this.cellIndexAt = new Int32Array(n);
     this.grain = new Float32Array(n);
     for (let py = 0; py < this.height; py++) {
       for (let px = 0; px < this.width; px++) this.grain[py * this.width + px] = grainFactor(this.seed, px, py, this.grainAmount);
@@ -477,6 +480,59 @@ export class Scene {
       }
     }
     this.seam();
+    this.cellMap();
+  }
+
+  // The rock layer's cell each art pixel draws (`cellIndexAt`): for the bed's top, its column's
+  // top sand cell; for the cut at the front glass, the sand cell of its column as many cells
+  // below the top as the pixel lies below the bed's top there; for the rock, the cell it is
+  // drawn from at the rock's depth, or where the rounded outline strays from the cells, the
+  // nearest rock cell; for everything else, the cell drawn there at the rock's depth.
+  cellMap() {
+    const w = this.width, h = this.height, cw = this.cellsWide, ch = this.cellsHigh, cp = this.cellPx;
+    const map = this.cellIndexAt;
+    const column = (x) => Math.min(cw - 1, Math.max(0, Math.floor(x / cp)));
+    for (let py = 0; py < h; py++) {
+      for (let px = 0; px < w; px++) {
+        const p = py * w + px;
+        const f = this.face[p];
+        if (f === FACE.bed || f === FACE.cut) {
+          const cx = column(this.litX[p]);
+          const top = this.topSand[cx];
+          if (top < 0) {
+            map[p] = -1;
+            continue;
+          }
+          const below = f === FACE.cut ? Math.max(0, Math.floor((py + 0.5 - this.bedTopAt(px)) / cp)) : 0;
+          map[p] = Math.min(ch - 1, top + below) * cw + cx;
+          continue;
+        }
+        const [x, y] = unproject(w, px + 0.5, py + 0.5, DEPTH.rock);
+        const cx = Math.floor(x / cp), cy = Math.floor(y / cp);
+        const inGrid = (i, j) => i >= 0 && j >= 0 && i < cw && j < ch;
+        if (f === FACE.rock && !(inGrid(cx, cy) && this.kinds[cy * cw + cx] === ROCK)) {
+          // the nearest rock cell around, by the distance to its centre
+          let best = -1, bestD = Infinity;
+          for (let j = cy - 1; j <= cy + 1; j++) for (let i = cx - 1; i <= cx + 1; i++) {
+            if (!inGrid(i, j) || this.kinds[j * cw + i] !== ROCK) continue;
+            const d = (x / cp - i - 0.5) ** 2 + (y / cp - j - 0.5) ** 2;
+            if (d < bestD) { bestD = d; best = j * cw + i; }
+          }
+          map[p] = best;
+          continue;
+        }
+        map[p] = inGrid(cx, cy) ? cy * cw + cx : -1;
+      }
+    }
+  }
+
+  // The rock layer's cell drawn at the art pixel (px, py): `{ x, y }`, or null where none is
+  // (outside the picture, or nothing of the rock layer there).
+  cellAt(px, py) {
+    const x = Math.floor(px), y = Math.floor(py);
+    if (!(x >= 0 && x < this.width && y >= 0 && y < this.height)) return null;
+    const i = this.cellIndexAt[y * this.width + x];
+    return i < 0 ? null : { x: i % this.cellsWide, y: Math.floor(i / this.cellsWide) };
   }
 
   // Where the rock meets the sand, after what games do at such a seam:

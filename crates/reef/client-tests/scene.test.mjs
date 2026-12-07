@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { Scene, FACE, bedHeights, rockFactor, rockPit, channelLight, lampColours, lampChannelsOf, lampRetryS } from "../client/js/scene.js";
 import { makeConverter, srgbByte } from "../client/js/colour.js";
 import { REFLECTANCE, ROCK_TEXTURE, ROCK_PIT, HAZE, CONTACT_PX, SAND_BLEND_PX } from "../client/js/palette.js";
-import { DEPTH } from "../client/js/projection.js";
+import { DEPTH, unproject } from "../client/js/projection.js";
 
 // A tank of W × H cells of 6 mm: 160 × 360 art pixels, as tall as the reference tank, so the
 // eye stands a third down as there.
@@ -899,4 +899,45 @@ test("sand_lies_in_the_low_places_of_the_rocks_foot", () => {
   const want = pixelOf(200, REFLECTANCE.sand).map((v) => linearOf(v) * s.factor[full]);
   for (let c = 0; c < 3; c++) assert.ok(Math.abs(got[c] - want[c]) <= 0.02 * want[c] + 0.002, `channel ${c}: ${got} against ${want}`);
   assert.ok(Object.values(s.sandOn).every((t) => t >= 0 && t <= 1));
+});
+
+test("a_bed_pixel_maps_to_its_columns_top_sand_cell", () => {
+  const s = sceneOf(kindsOf(block));
+  let seen = 0;
+  for (let p = 0; p < s.face.length; p++) {
+    if (s.face[p] !== FACE.bed) continue;
+    const px = p % s.width, py = Math.floor(p / s.width);
+    const col = Math.min(W - 1, Math.max(0, Math.floor(s.litX[p] / CP)));
+    assert.deepEqual(s.cellAt(px, py), { x: col, y: H - BED }, `bed pixel (${px}, ${py})`);
+    seen++;
+  }
+  assert.ok(seen > 0);
+});
+
+test("a_cut_pixel_maps_to_the_sand_cell_as_far_below_the_top", () => {
+  const s = sceneOf(kindsOf());
+  const px = 80;
+  const top = Math.ceil(s.bedTopAt(px) - 0.5);
+  assert.equal(s.faceAt(px, top), "bed");
+  assert.deepEqual(s.cellAt(px, top), { x: 20, y: H - BED });
+  assert.deepEqual(s.cellAt(px, top + CP), { x: 20, y: H - BED + 1 });
+  assert.deepEqual(s.cellAt(px, s.height - 1), { x: 20, y: H - 1 });
+});
+
+test("a_rock_pixel_maps_to_a_rock_cell_where_it_is_unprojected", () => {
+  const s = sceneOf(kindsOf(block));
+  let seen = 0;
+  for (let p = 0; p < s.face.length; p++) {
+    if (s.face[p] !== FACE.rock) continue;
+    const px = p % s.width, py = Math.floor(p / s.width);
+    const [x, y] = unproject(s.width, px + 0.5, py + 0.5, DEPTH.rock);
+    const [ux, uy] = [Math.floor(x / CP), Math.floor(y / CP)];
+    const c = s.cellAt(px, py);
+    assert.equal(s.kinds[c.y * W + c.x], 1, `rock pixel (${px}, ${py}) maps to a rock cell`);
+    assert.ok(Math.abs(c.x - ux) <= 1 && Math.abs(c.y - uy) <= 1);
+    if (block(ux, uy)) assert.deepEqual(c, { x: ux, y: uy });
+    seen++;
+  }
+  assert.ok(seen > 0);
+  assert.equal(s.cellAt(-1, 0), null);
 });
