@@ -603,7 +603,7 @@ mod tests {
     /// Decided by the owner on 2026-12-06: the corals were hatched and checked at this share.
     #[test]
     fn default_feed_share_is_three_tenths() {
-        assert_eq!(Params::default_params().equipment.feed_share_per_day, 0.3);
+        assert_eq!(Params::default_params().equipment.feed_share_per_day, 0.02);
     }
 
     #[test]

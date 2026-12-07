@@ -152,6 +152,10 @@ enum Cmd {
         /// water's concentrations, as that day's mean, instead of those of the `--water` file
         #[arg(long, requires = "water")]
         water_log: Option<PathBuf>,
+        /// Take the `--water-log` although its nitrate or phosphate still rose over its last
+        /// day (a tank filling up with nutrients); refused without this
+        #[arg(long, requires = "water_log")]
+        rising_water: bool,
         /// Steps a frag lives, instead of whole days
         #[arg(long, hide = true)]
         steps: Option<u64>,
@@ -286,7 +290,9 @@ fn run(cli: Cli) -> Result<(), String> {
         Cmd::Run { file, days, threads, log, no_feed, feed_share, out } => {
             run_forward(&file, days, threads, log.as_deref(), !no_feed, feed_share, &out)
         }
-        Cmd::Hatch { species, generations, population, days, seed, threads, water, water_log, steps, out, resume } => {
+        Cmd::Hatch {
+            species, generations, population, days, seed, threads, water, water_log, rising_water, steps, out, resume,
+        } => {
             let threads = match threads {
                 Some(n) => n,
                 None => std::thread::available_parallelism().map_or(1, |n| n.get()),
@@ -295,10 +301,25 @@ fn run(cli: Cli) -> Result<(), String> {
                 return Err(format!("there is no coral species {species:?}"));
             }
             let mut tank = None;
+            let mut course = None;
             let (held, water_from) = match &water {
                 Some(path) => {
                     let world = open_world(path)?;
                     let held = reef::hatch::side_world::held_water_of(&world, water_log.as_deref())?;
+                    if let Some(dir) = &water_log {
+                        // the water of a tank that is not filling up, with its food as the day brings it
+                        if !rising_water {
+                            reef::hatch::side_world::level_of_log(dir)?;
+                        }
+                        let found = reef::hatch::side_world::day_course_of_log(dir, &world.clock)?;
+                        let peak = found.pom.iter().map(|p| p[0]).fold(0.0, f64::max);
+                        println!(
+                            "the food follows the tank's day: particles {:.1} µmol C/L at their peak, {:.1} in the mean",
+                            peak * 1e3,
+                            found.mean_pom_c() * 1e3
+                        );
+                        course = Some(found);
+                    }
                     let index = world.corals.species.iter().position(|d| d.name == species);
                     let index = index.ok_or_else(|| format!("{} has no species {species:?}", path.display()))?;
                     let found = reef::hatch::Tank::of(&world, index)?;
@@ -310,7 +331,7 @@ fn run(cli: Cli) -> Result<(), String> {
                     let mut from = format!("the open water of {}", path.display());
                     if let Some(dir) = &water_log {
                         from +=
-                            &format!(", its concentrations the mean of the last full tank day in {}", dir.display());
+                            &format!(", its concentrations the mean of the last full tank day in {}, particles and drifting cells following that day", dir.display());
                     }
                     (held, from)
                 }
@@ -323,6 +344,7 @@ fn run(cli: Cli) -> Result<(), String> {
             let mut settings = reef::hatch::Settings::new(species, generations, population, days, seed, threads, held);
             settings.steps = steps;
             settings.tank = tank;
+            settings.course = course;
             {
                 let base = reef::hatch::base_world(&settings);
                 let index = base.corals.species.iter().position(|d| d.name == settings.species);
@@ -340,11 +362,12 @@ fn run(cli: Cli) -> Result<(), String> {
             let started = Instant::now();
             let stock = reef::hatch::hatch(&settings, &water_from, &out, &mut |g| {
                 println!(
-                    "generation {} of {generations}: best {:.4e}, median {:.4e} mol C, {} of {population} alive; polyps out {:.2} lit {:.2} dark, pulsing {:.2} lit {:.2} dark ({:.0} s)",
+                    "generation {} of {generations}: best {:.4e}, median {:.4e} mol C, {} of {population} alive; the best laid down {:.3e} mol skeleton; polyps out {:.2} lit {:.2} dark, pulsing {:.2} lit {:.2} dark ({:.0} s)",
                     g.generation,
                     g.best,
                     g.median,
                     g.alive,
+                    g.skeleton_gained,
                     g.behaviour.ext_lit,
                     g.behaviour.ext_dark,
                     g.behaviour.pulse_lit,

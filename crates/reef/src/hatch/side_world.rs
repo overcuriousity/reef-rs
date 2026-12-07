@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use reef_core::config::{FINE, Layer, STEPS_PER_DAY};
-use reef_core::coral::place::NoonLight;
+use reef_core::coral::place::{NoonLight, check_place};
 use reef_core::equipment::Equipment;
 use reef_core::fields::{Field, N_FIELDS};
 use reef_core::net::Net;
@@ -36,27 +36,30 @@ pub struct Tank {
 }
 
 impl Tank {
-    /// The conditions of `world` for a frag of `species`: at the highest place of the rock
-    /// layer that takes one in a current of at least 0.15 m/s (any current if there is none
-    /// such), among equals the fastest water. That is where frags are set for the checks
-    /// (`tools/place-frags`).
+    /// The conditions of `world` for a frag of `species`: those of the place a frag of it is
+    /// set at for the checks (`reef_core::coral::place::check_place`, which `tools/place-frags`
+    /// uses too). The checks set one frag of every species in the species' order into a tank
+    /// without corals, so the place is found the same way: on a copy of `world` with every
+    /// colony taken out, a frag of each species before this one is set first, then this one's
+    /// place is read. A tank that already holds the checks' frags (the water's run) so gives
+    /// the place the first of them stands at, not the next free one.
     pub fn of(world: &World, species: usize) -> Result<Tank, String> {
-        let noon = NoonLight::of(world);
-        let mut sites: Vec<Site> = sites(world, &noon, species);
-        if sites.iter().any(|s| s.flow_m_s >= 0.15) {
-            sites.retain(|s| s.flow_m_s >= 0.15);
+        let mut empty = world.clone();
+        let ids: Vec<u32> = empty.corals.colonies.iter().map(|c| c.id).collect();
+        for id in ids {
+            empty.apply(Command::RemoveCoral { id }).map_err(|e| e.to_string())?;
         }
-        sites.sort_by(|p, q| p.at.1.cmp(&q.at.1).then(q.flow_m_s.total_cmp(&p.flow_m_s)));
-        let Some(site) = sites.first() else {
-            return Err("the tank has no place for a frag of this species".into());
-        };
-        Ok(Tank {
-            params: world.params.clone(),
-            equip: world.equip.clone(),
-            at: site.at,
-            flow_m_s: site.flow_m_s,
-            noon_par: site.noon_par,
-        })
+        empty.drain_events();
+        let none = || "the tank has no place for a frag of this species".to_string();
+        let mut taken = Vec::new();
+        for before in 0..species {
+            let (at, _) = check_place(&empty, before, &taken).ok_or_else(none)?;
+            empty.add_shop_frag_with(before, 0, reef_core::coral::brain::naive_net(), Layer::Rock, at.0, at.1)?;
+            taken.push(at);
+        }
+        let (at, flow_m_s) = check_place(&empty, species, &taken).ok_or_else(none)?;
+        let noon_par = NoonLight::of(&empty).par_at(&empty, species, Layer::Rock, at.0, at.1).unwrap_or(0.0);
+        Ok(Tank { params: world.params.clone(), equip: world.equip.clone(), at, flow_m_s, noon_par })
     }
 }
 
@@ -156,6 +159,9 @@ pub struct Settings {
     pub stock: usize,
     pub disturb_per_day: u32,
     pub water: HeldWater,
+    /// The food's course over the tank's day; without one the held water's particles and
+    /// drifting cells are there at all hours.
+    pub course: Option<DayCourse>,
     /// A run taken up again: the generations already done and the best networks of the last
     /// of them, best first (at least `keep`); the run goes on as if it had never stopped.
     pub resume: Option<(u32, Vec<Net>)>,
@@ -187,6 +193,7 @@ impl Settings {
             stock: population.min(16),
             disturb_per_day: 3,
             water,
+            course: None,
             resume: None,
             tank: None,
         }
@@ -233,9 +240,13 @@ pub fn side_world_of(seed: u64, water: &HeldWater, tank: Option<&Tank>) -> World
 /// a log that has no such day is refused, and so is one that holds a step's chem row twice
 /// (the log writer appends, so two runs into one directory would be averaged together).
 pub fn day_mean_of_log(dir: &Path) -> Result<[f64; N_FIELDS], String> {
-    let at = |path: &Path, why: String| format!("{}: {why}", path.display());
+    last_full_day(dir).map(|(_, mean)| mean)
+}
+
+/// The measurement files of the log in `dir`, in the order of their days.
+fn log_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map_err(|e| at(dir, e.to_string()))?
+        .map_err(|e| format!("{}: {e}", dir.display()))?
         .filter_map(|entry| entry.ok().map(|e| e.path()))
         .filter(|p| {
             let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -243,6 +254,55 @@ pub fn day_mean_of_log(dir: &Path) -> Result<[f64; N_FIELDS], String> {
         })
         .collect();
     files.sort();
+    Ok(files)
+}
+
+/// The last full tank day of the log in `dir` (`day_mean_of_log`) and its mean concentrations.
+fn last_full_day(dir: &Path) -> Result<(u64, [f64; N_FIELDS]), String> {
+    let days = full_days(dir)?;
+    days.last().copied().ok_or_else(|| format!("{}: no full tank day of chem rows", dir.display()))
+}
+
+/// A day's mean of nitrate or phosphate may be above that of the day before by this share of
+/// it, or by `LEVEL_FLOOR` mol per m³ if that is more, and the water still counts as level
+/// (the author's tolerances).
+pub const LEVEL_SHARE: f64 = 0.02;
+pub const LEVEL_FLOOR: f64 = 5e-5;
+
+/// Whether `now` is level against `before` (`LEVEL_SHARE`, `LEVEL_FLOOR`): not risen by more.
+pub fn is_level(before: f64, now: f64) -> bool {
+    now - before <= (LEVEL_SHARE * before).max(LEVEL_FLOOR)
+}
+
+/// Refuses the log in `dir` as the hatchery's water if its tank was still filling up with
+/// nutrients (spec section 8, decided by the owner on 2026-12-07): the mean nitrate or
+/// phosphate of its last full tank day is above that of the full day before it by more than
+/// `is_level` allows. A log with fewer than two full days following each other is refused
+/// too, as nothing can be said of it.
+pub fn level_of_log(dir: &Path) -> Result<(), String> {
+    let days = full_days(dir)?;
+    let [.., (d0, before), (d1, now)] = days.as_slice() else {
+        return Err(format!("{}: fewer than two full tank days, so whether the water is level cannot be said", dir.display()));
+    };
+    if d0 + 1 != *d1 {
+        return Err(format!("{}: the last two full tank days do not follow each other", dir.display()));
+    }
+    for f in [Field::No3, Field::Po4] {
+        let (a, b) = (before[f as usize], now[f as usize]);
+        if !is_level(a, b) {
+            return Err(format!(
+                "{}: the water is still filling up: {} rose from {:.2} to {:.2} µmol/L in the mean of the last day (run the tank on until it is level, or pass --rising-water)",
+                dir.display(), f.name(), a * 1e3, b * 1e3
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Every full tank day of the log in `dir` with its mean concentrations, in the days' order.
+fn full_days(dir: &Path) -> Result<Vec<(u64, [f64; N_FIELDS])>, String> {
+    let at = |path: &Path, why: String| format!("{}: {why}", path.display());
+    let files = log_files(dir)?;
     // per tank day: its chem rows' count and the sum of every field
     let mut days: BTreeMap<u64, (u64, [f64; N_FIELDS])> = BTreeMap::new();
     let mut steps = Vec::new();
@@ -274,11 +334,101 @@ pub fn day_mean_of_log(dir: &Path) -> Result<[f64; N_FIELDS], String> {
     steps.sort_unstable();
     let spacing = steps.windows(2).map(|w| w[1] - w[0]).filter(|d| *d > 0).min();
     let full = spacing.map(|d| STEPS_PER_DAY.div_ceil(d));
-    let last_full = full.and_then(|full| days.iter().rev().find(|(_, (count, _))| *count >= full));
-    match last_full {
-        Some((_, (count, sums))) => Ok(sums.map(|sum| sum / *count as f64)),
-        None => Err(at(dir, "no full tank day of chem rows".into())),
+    let Some(full) = full else { return Ok(Vec::new()) };
+    Ok(days
+        .iter()
+        .filter(|(_, (count, _))| *count >= full)
+        .map(|(day, (count, sums))| (*day, sums.map(|sum| sum / *count as f64)))
+        .collect())
+}
+
+/// The parts of a tank day the food's course is kept in: ten minutes each.
+pub const COURSE_PARTS: usize = 144;
+
+/// The course of the food over a tank day (spec section 8, decided by the owner on
+/// 2026-12-07): for each ten minutes of the local day, the particles of the open water
+/// (carbon, nitrogen, phosphorus; mol per m³) and the drifting cells as a share of those the
+/// held water has. In the tank the food is a pulse at the feeder's hour, not a level.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DayCourse {
+    pub pom: Vec<[f64; 3]>,
+    pub drift: Vec<f64>,
+}
+
+const POM: [Field; 3] = [Field::PomC, Field::PomN, Field::PomP];
+
+impl DayCourse {
+    /// `held` with the particles and the drifting cells of the part of the day that
+    /// `second_of_day` lies in; every other field as held.
+    pub fn water_at(&self, held: &HeldWater, second_of_day: u32) -> HeldWater {
+        let part = (second_of_day as usize * COURSE_PARTS / 86400).min(COURSE_PARTS - 1);
+        let mut water = held.clone();
+        for (f, v) in POM.iter().zip(self.pom[part]) {
+            water.conc[*f as usize] = v;
+        }
+        water.drift_c = held.drift_c * self.drift[part];
+        water
     }
+
+    /// The mean over the day of the particles' carbon, mol per m³.
+    pub fn mean_pom_c(&self) -> f64 {
+        self.pom.iter().map(|p| p[0]).sum::<f64>() / self.pom.len() as f64
+    }
+}
+
+/// The food's course over the last full tank day of the log in `dir` (the day
+/// `day_mean_of_log` takes), by the local time of day of `clock`, the clock of the tank that
+/// wrote the log: per ten minutes the mean of the chem rows' particles, and the strains rows'
+/// drifting cells (the sum of their `pool_c`) as a share of the day's last such row, which is
+/// the nearest to the water the log's run ended with. A part of the day without a row takes
+/// the part before it (the last one's, for the first); a log without strains rows gives the
+/// held drifting cells at all hours.
+pub fn day_course_of_log(dir: &Path, clock: &reef_core::light::TankClock) -> Result<DayCourse, String> {
+    let (day, _) = last_full_day(dir)?;
+    let at = |path: &Path, why: String| format!("{}: {why}", path.display());
+    let mut pom = vec![([0.0f64; 3], 0u32); COURSE_PARTS];
+    let mut drift = vec![(0.0f64, 0u32); COURSE_PARTS];
+    let mut last_drift: Option<(u64, f64)> = None;
+    for path in &log_files(dir)? {
+        let text = std::fs::read_to_string(path).map_err(|e| at(path, e.to_string()))?;
+        for (n, line) in text.lines().enumerate().filter(|(_, l)| l.contains("\"chem\"") || l.contains("\"strains\"")) {
+            let here = |why: String| at(path, format!("line {}: {why}", n + 1));
+            let row: serde_json::Value = serde_json::from_str(line).map_err(|e| here(e.to_string()))?;
+            let Some(step) = row["step"].as_u64().filter(|s| s / STEPS_PER_DAY == day) else { continue };
+            let part = (clock.second_of_day(step) as usize * COURSE_PARTS / 86400).min(COURSE_PARTS - 1);
+            if row["kind"] == "chem" {
+                for (k, f) in POM.iter().enumerate() {
+                    let v = row[f.name()].as_f64().filter(|v| v.is_finite());
+                    pom[part].0[k] += v.ok_or_else(|| here(format!("a chem row without a number for {}", f.name())))?;
+                }
+                pom[part].1 += 1;
+            } else if row["kind"] == "strains" {
+                let rows = row["strains"].as_array().ok_or_else(|| here("a strains row without strains".into()))?;
+                let total: f64 = rows.iter().filter_map(|s| s["pool_c"].as_f64()).sum();
+                drift[part].0 += total;
+                drift[part].1 += 1;
+                if last_drift.is_none_or(|(s, _)| step >= s) {
+                    last_drift = Some((step, total));
+                }
+            }
+        }
+    }
+    // a part without a row takes the part before it, round the day
+    let filled = |have: Vec<Option<[f64; 3]>>| -> Option<Vec<[f64; 3]>> {
+        let last = have.iter().rev().flatten().next().copied()?;
+        let mut before = last;
+        Some(have.into_iter().map(|v| { before = v.unwrap_or(before); before }).collect())
+    };
+    let pom = filled(pom.iter().map(|(sum, n)| (*n > 0).then(|| sum.map(|v| v / *n as f64))).collect())
+        .ok_or_else(|| at(dir, "no chem row in the last full tank day".into()))?;
+    let end = last_drift.map(|(_, total)| total).filter(|t| *t > 0.0);
+    let drift = match end {
+        None => vec![1.0; COURSE_PARTS],
+        Some(end) => filled(drift.iter().map(|(sum, n)| (*n > 0).then(|| [sum / *n as f64 / end; 3])).collect())
+            .map(|v| v.into_iter().map(|x| x[0]).collect())
+            .unwrap_or_else(|| vec![1.0; COURSE_PARTS]),
+    };
+    Ok(DayCourse { pom, drift })
 }
 
 /// The water the hatchery holds its frags in: the open water of `world`, with the
@@ -327,11 +477,38 @@ pub fn place_at(world: &mut World, species: usize, net: &Net, at: (usize, usize)
     world.add_shop_frag_with(species, 0, net.clone(), Layer::Rock, at.0, at.1)
 }
 
+/// What a frag came to in its side world: its score, the skeleton laid down that the score
+/// holds, and what the living did over the last day of the run.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Lived {
+    /// The score (`score`), mol C; 0 if nothing lives.
+    pub score: f64,
+    /// Skeleton laid down since the frag was set, mol CaCO3, by all that lives.
+    pub skeleton_gained: f64,
+    pub did: Behaviour,
+}
+
+/// The hatchery's score (spec section 8, ruled by the owner on 2026-12-07): the carbon of all
+/// that lives in the side world, in mol C. That is the tissue with its symbionts, the reserve,
+/// and the skeleton laid down since the frag was set, one carbon per CaCO3 (`skeleton_at_start`
+/// is the frag's skeleton when it was set, mol). Growth counts: a stony coral that stops
+/// calcifying scores less than one that goes on. 0 if nothing lives. Returns the score and the
+/// skeleton gained.
+pub fn score(world: &World, skeleton_at_start: f64) -> (f64, f64) {
+    let alive = || world.corals.colonies.iter().filter(|c| c.alive);
+    if alive().next().is_none() {
+        return (0.0, 0.0);
+    }
+    let gained = (alive().map(|c| c.skeleton_mol).sum::<f64>() - skeleton_at_start).max(0.0);
+    (alive().map(|c| c.tissue_c() + c.reserve_c).sum::<f64>() + gained, gained)
+}
+
 /// Runs `steps` with the corals alone in the held water, the frag at `site` disturbed at the
-/// day's disturbances, and returns the tissue carbon plus reserve, in mol C, of all that
-/// lives in the side world then (the frag, and whatever it bred), 0 if nothing does; and
-/// what the living did over the last day of the run (`Behaviour`, read every minute).
-pub fn run_frag(world: &mut World, site: (usize, usize), steps: u64, s: &Settings) -> (f64, Behaviour) {
+/// day's disturbances, and returns the score of all that lives in the side world then (the
+/// frag, and whatever it bred; `score`), the skeleton it laid down, and what the living did
+/// over the last day of the run (`Behaviour`, read every minute).
+pub fn run_frag(world: &mut World, site: (usize, usize), steps: u64, s: &Settings) -> Lived {
+    let skeleton_at_start: f64 = world.corals.colonies.iter().filter(|c| c.alive).map(|c| c.skeleton_mol).sum();
     let mut today: (u64, Vec<u64>) = (u64::MAX, Vec::new());
     // sums of extension and pulsing and the count of patches read: lit, dark
     let mut read = [[0.0f64; 3]; 2];
@@ -346,7 +523,11 @@ pub fn run_frag(world: &mut World, site: (usize, usize), steps: u64, s: &Setting
             // the commands are not kept: a run of days would collect thousands
             world.drain_events();
         }
-        world.step_corals_only(&s.water);
+        match &s.course {
+            // the food of this time of the side world's day, as the tank had it
+            Some(course) => world.step_corals_only(&course.water_at(&s.water, world.clock.second_of_day(world.step))),
+            None => world.step_corals_only(&s.water),
+        }
         if steps - done <= STEPS_PER_DAY && done % READ_EVERY == 0 {
             let lit = world.lamp_at(world.step).iter().sum::<f64>() > LIT_ABOVE;
             let sums = &mut read[if lit { 0 } else { 1 }];
@@ -364,12 +545,13 @@ pub fn run_frag(world: &mut World, site: (usize, usize), steps: u64, s: &Setting
         pulse_lit: mean(read[0], 1),
         pulse_dark: mean(read[1], 1),
     };
-    (world.corals.colonies.iter().filter(|c| c.alive).map(|c| c.tissue_c() + c.reserve_c).sum(), did)
+    let (score, skeleton_gained) = score(world, skeleton_at_start);
+    Lived { score, skeleton_gained, did }
 }
 
 /// Puts one frag with `net` at `at` into a copy of `base`, runs `steps` with the corals alone
-/// and the day's disturbances (radius 6 fine cells, at the frag), and returns its tissue
-/// carbon plus reserve in mol C and what it did (`run_frag`); 0 if it died or could not stand.
+/// and the day's disturbances (radius 6 fine cells, at the frag), and returns its score, the
+/// skeleton it laid down and what it did (`run_frag`); a score of 0 if it died or could not stand.
 pub fn evaluate(
     base: &World,
     species: usize,
@@ -377,11 +559,11 @@ pub fn evaluate(
     steps: u64,
     s: &Settings,
     at: (usize, usize),
-) -> (f64, Behaviour) {
+) -> Lived {
     let mut world = base.clone();
     match place_at(&mut world, species, net, at) {
         Ok(_) => run_frag(&mut world, at, steps, s),
-        Err(_) => (0.0, Behaviour::default()),
+        Err(_) => Lived::default(),
     }
 }
 
@@ -409,6 +591,7 @@ pub(crate) mod tests {
             stock: 2,
             disturb_per_day: 3,
             water: w.held_water(),
+            course: None,
             resume: None,
             tank: None,
         };
@@ -433,7 +616,7 @@ pub(crate) mod tests {
         s.disturb_per_day = 2000;
         let (id, site) = place(&mut w, 0, &naive_net()).unwrap();
         let start = w.inventory();
-        let (score, _) = run_frag(&mut w, site, 200, &s);
+        let score = run_frag(&mut w, site, 200, &s).score;
         assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
         let c = w.corals.colonies.iter().find(|c| c.id == id).unwrap();
         assert!(c.alive && score > 0.0);
@@ -492,6 +675,109 @@ pub(crate) mod tests {
         let held = held_water_of(&world, Some(&dir)).unwrap();
         assert_eq!((held.conc, held.drift_c, held.temp_c), (mean, own.drift_c, own.temp_c));
         assert_eq!(held_water_of(&world, None).unwrap().conc, own.conc);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The food follows the tank's day (the owner, 2026-12-07): the particles of each part of
+    /// the last full day, by the tank's own time of day, and the drifting cells against the
+    /// day's last row; the other fields as held.
+    #[test]
+    fn the_food_follows_the_last_full_days_course() {
+        use reef_core::light::TankClock;
+        let dir = temp_dir("course");
+        let strains = |step: u64, pool_c: f64| {
+            serde_json::json!({ "step": step, "kind": "strains", "strains": [{ "pool_c": pool_c }, { "pool_c": pool_c }] })
+                .to_string()
+        };
+        // day 3, two rows a day: nothing in its first half, a pulse of 6 in its second
+        write_day(&dir, 2, &[chem_row(2 * DAY, 9.0, 50.0), chem_row(2 * DAY + DAY / 2, 9.0, 70.0)]);
+        write_day(
+            &dir,
+            3,
+            &[chem_row(3 * DAY, 1.0, 0.0), strains(3 * DAY, 1.0), chem_row(3 * DAY + DAY / 2, 1.0, 6.0), strains(3 * DAY + DAY / 2, 0.5)],
+        );
+        // a tank whose local day begins six hours after its step 0
+        let clock = TankClock { start_unix_s: 0, utc_offset_min: 6 * 60 };
+        let course = day_course_of_log(&dir, &clock).unwrap();
+        assert_eq!((course.pom.len(), course.drift.len()), (COURSE_PARTS, COURSE_PARTS));
+        // the day's first row stands at 06:00 local, the second at 18:00; a part without a row
+        // takes the one before it, round the day
+        let part = |hour: usize| hour * COURSE_PARTS / 24;
+        assert_eq!(course.pom[part(6)], [0.0, 1.0, 1.0]);
+        assert_eq!(course.pom[part(17)], [0.0, 1.0, 1.0]);
+        assert_eq!(course.pom[part(18)], [6.0, 1.0, 1.0]);
+        assert_eq!(course.pom[part(23)], [6.0, 1.0, 1.0]);
+        assert_eq!(course.pom[part(0)], [6.0, 1.0, 1.0], "before the first row: the last one's");
+        assert_eq!(course.mean_pom_c(), 3.0, "the day's mean is that of the held water");
+        // drifting cells as a share of the day's last row
+        assert_eq!((course.drift[part(6)], course.drift[part(18)]), (2.0, 1.0));
+        let (world, _) = base();
+        let held = world.held_water();
+        let noon = course.water_at(&held, 12 * 3600);
+        let night = course.water_at(&held, 20 * 3600);
+        assert_eq!(noon.conc[Field::PomC as usize], 0.0);
+        assert_eq!(night.conc[Field::PomC as usize], 6.0);
+        assert_eq!((noon.drift_c, night.drift_c), (2.0 * held.drift_c, held.drift_c));
+        for f in Field::ALL {
+            if !POM.contains(&f) {
+                assert_eq!(noon.conc[f as usize], held.conc[f as usize], "{} stays as held", f.name());
+            }
+        }
+        assert_eq!(noon.temp_c, held.temp_c);
+        // a log without strains rows: the held drifting cells at all hours
+        write_day(&dir, 3, &[chem_row(3 * DAY, 1.0, 0.0), chem_row(3 * DAY + DAY / 2, 1.0, 6.0)]);
+        assert!(day_course_of_log(&dir, &clock).unwrap().drift.iter().all(|d| *d == 1.0));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// With a course the frag meets the food of the side world's hour: where the day's food
+    /// comes at another hour, a frag in its first steps eats nothing of it.
+    #[test]
+    fn a_frag_meets_the_food_of_its_hour() {
+        let (base, mut s) = base();
+        let at = site_for(&base, 0, None).unwrap().at;
+        let eaten = |s: &Settings| {
+            let mut w = base.clone();
+            place_at(&mut w, 0, &naive_net(), at).unwrap();
+            run_frag(&mut w, at, 12, s);
+            w.corals.today.eaten_c
+        };
+        assert!(eaten(&s) > 0.0, "in the held water the frag eats at once");
+        let hour = base.clock.second_of_day(base.step) as usize / 3600;
+        let fed_at = |hour: usize| {
+            let mut pom = vec![[0.0; 3]; COURSE_PARTS];
+            for part in hour * COURSE_PARTS / 24..(hour + 1) * COURSE_PARTS / 24 {
+                pom[part] = [0.05, 0.0075, 0.0005];
+            }
+            DayCourse { pom, drift: vec![0.0; COURSE_PARTS] }
+        };
+        s.course = Some(fed_at((hour + 12) % 24));
+        assert_eq!(eaten(&s), 0.0, "the food comes twelve hours later");
+        s.course = Some(fed_at(hour));
+        assert!(eaten(&s) > 0.0, "the food comes now");
+    }
+
+    /// The hatchery's water is that of a tank that is not filling up: nitrate and phosphate may
+    /// not rise from the full day before to the last full day by more than the tolerance.
+    #[test]
+    fn water_that_is_still_filling_up_is_refused() {
+        assert!(is_level(1.0, 1.0) && is_level(1.0, 0.5) && is_level(1.0, 1.019));
+        assert!(!is_level(1.0, 1.03));
+        assert!(is_level(0.0, LEVEL_FLOOR) && !is_level(0.0, 2.0 * LEVEL_FLOOR), "near nothing the floor counts");
+        let dir = temp_dir("level");
+        let day = |d: u64, level: f64| write_day(&dir, d, &[chem_row(d * DAY, level, 1.0), chem_row(d * DAY + DAY / 2, level, 1.0)]);
+        day(3, 1.0);
+        let why = level_of_log(&dir).unwrap_err();
+        assert!(why.contains("fewer than two full tank days"), "{why}");
+        day(4, 1.01);
+        level_of_log(&dir).unwrap();
+        day(4, 1.2);
+        let why = level_of_log(&dir).unwrap_err();
+        assert!(why.contains("still filling up") && why.contains("No3") && why.contains("--rising-water"), "{why}");
+        // a gap between the two days says nothing about one day's rise
+        std::fs::remove_file(dir.join("measurements-day-000003.jsonl")).unwrap();
+        day(2, 1.2);
+        assert!(level_of_log(&dir).unwrap_err().contains("do not follow each other"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -569,16 +855,16 @@ pub(crate) mod tests {
             cell.host_c = 0.0;
             cell.sym_c = 0.0;
         }
-        assert_eq!(run_frag(&mut w, site, 12, &s).0, 0.0);
+        assert_eq!(run_frag(&mut w, site, 12, &s).score, 0.0);
         assert!(!w.corals.colonies[0].alive);
     }
 
     #[test]
-    fn a_frag_scores_its_tissue_and_reserve() {
+    fn a_frag_scores_its_tissue_its_reserve_and_the_skeleton_it_laid_down() {
         let (base, s) = base();
         for species in [0, 1] {
             let at = site_for(&base, species, None).unwrap().at;
-            let (score, did) = evaluate(&base, species, &naive_net(), 12, &s, at);
+            let Lived { score, did, skeleton_gained } = evaluate(&base, species, &naive_net(), 12, &s, at);
             // 12 steps from midnight: all dark, the polyps where the frag came with them
             assert_eq!((did.ext_lit, did.pulse_lit), (0.0, 0.0));
             assert!(did.ext_dark > 0.0 && did.ext_dark <= 1.0, "{did:?}");
@@ -587,13 +873,65 @@ pub(crate) mod tests {
             let (_, site) = place(&mut w, species, &naive_net()).unwrap();
             assert_eq!(site, at, "without a tank the frag stands on the first place from the top");
             let before = w.corals.colonies[0].tissue_c() + w.corals.colonies[0].reserve_c;
+            let skeleton_before = w.corals.colonies[0].skeleton_mol;
             run_frag(&mut w, site, 12, &s);
             let c = &w.corals.colonies[0];
-            assert_eq!(score, c.tissue_c() + c.reserve_c);
+            let laid = c.skeleton_mol - skeleton_before;
+            assert_eq!(skeleton_gained, laid);
+            assert_eq!(score, c.tissue_c() + c.reserve_c + laid);
+            assert_eq!(laid > 0.0, species == 0, "the stony coral lays down skeleton, the soft one has none");
             assert!(score > 0.0 && score != before, "it lived 12 steps");
             assert_eq!(w.step, 12);
         }
         assert_eq!(base.step, 0, "the base is not changed");
+    }
+
+    /// The owner's ruling of 2026-12-07: growth counts. Of two stony frags alike in tissue and
+    /// reserve, the one that laid down skeleton scores higher by that skeleton's carbon; the
+    /// skeleton a frag was set with counts for nothing; nothing alive scores 0.
+    #[test]
+    fn the_score_counts_the_skeleton_laid_down() {
+        let (base, _) = base();
+        let at = site_for(&base, 0, None).unwrap().at;
+        let mut w = base.clone();
+        place_at(&mut w, 0, &naive_net(), at).unwrap();
+        let start = w.corals.colonies[0].skeleton_mol;
+        assert!(start > 0.0);
+        let soft = w.corals.colonies[0].tissue_c() + w.corals.colonies[0].reserve_c;
+        assert_eq!(score(&w, start), (soft, 0.0), "a frag that stopped calcifying: tissue and reserve only");
+        w.corals.colonies[0].skeleton_mol += 2e-3;
+        let (grown, gained) = score(&w, start);
+        assert!((gained - 2e-3).abs() < 1e-15 && (grown - soft - 2e-3).abs() < 1e-15, "{grown} {gained}");
+        // skeleton lost counts as none gained, never against the tissue
+        w.corals.colonies[0].skeleton_mol = 0.5 * start;
+        assert_eq!(score(&w, start), (soft, 0.0));
+        w.corals.colonies[0].alive = false;
+        assert_eq!(score(&w, start), (0.0, 0.0));
+    }
+
+    /// The hatchery breeds for the place the checks set a frag at: in a tank that already
+    /// holds the checks' frags, that is where the frag of the species stands, with its current,
+    /// not the next free place.
+    #[test]
+    fn the_tanks_place_is_where_the_checks_set_the_frag() {
+        use reef_core::coral::place::CHECK_APART;
+        let (empty, _) = base();
+        let mut w = empty.clone();
+        let mut set = Vec::new();
+        for species in [0, 1] {
+            let (at, flow) = check_place(&w, species, &set).unwrap();
+            place_at(&mut w, species, &naive_net(), at).unwrap();
+            set.push(at);
+            let tank = Tank::of(&empty, species).unwrap();
+            assert_eq!((tank.at, tank.flow_m_s), (at, flow), "species {species}, the tank without corals");
+        }
+        assert!(set[0].0.abs_diff(set[1].0) + set[0].1.abs_diff(set[1].1) >= CHECK_APART);
+        for species in [0, 1] {
+            let tank = Tank::of(&w, species).unwrap();
+            assert_eq!(tank.at, set[species], "species {species}, the tank with the checks' frags in it");
+            assert_eq!(tank.flow_m_s, Tank::of(&empty, species).unwrap().flow_m_s);
+        }
+        assert_eq!(w.corals.colonies.len(), 2, "the tank itself is not changed");
     }
 
     /// With a tank the side world has its lamp and parameters, and the frag stands where the
@@ -626,11 +964,11 @@ pub(crate) mod tests {
         // an hour before the lamp's brightest step, for 10 minutes; then at midnight
         let at = site_for(&w, 1, None).unwrap().at;
         let seeded = reef_core::coral::brain::seeded_net(true);
-        let dark = evaluate(&w, 1, &seeded, 100, &s, at).1;
+        let dark = evaluate(&w, 1, &seeded, 100, &s, at).did;
         assert_eq!((dark.ext_lit, dark.pulse_lit), (0.0, 0.0));
         assert!(dark.pulse_dark > 0.0, "{dark:?}");
         w.shift_clock(12 * 3600);
-        let lit = evaluate(&w, 1, &seeded, 100, &s, at).1;
+        let lit = evaluate(&w, 1, &seeded, 100, &s, at).did;
         assert_eq!((lit.ext_dark, lit.pulse_dark), (0.0, 0.0));
         assert!(lit.ext_lit > 0.0 && lit.pulse_lit > 0.0, "{lit:?}");
     }

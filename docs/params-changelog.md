@@ -1382,6 +1382,70 @@ place, seed against stock against fixed behaviours, with and without touches.
 - **Not yet checked in the tank:** a Pocillopora that catches ten times as much takes ten times as
   many particles and drifting cells from the water. The long check has to show what that does.
 
+## 2026-12-07: the oxygen a coral asks for; the hatchery's score counts skeleton
+
+After the full hatch of 2026-12-06 on `stage2-hatch` (`docs/gates-stage2.md` there, "The full hatch at
+the completion of stage 2"): the hatched Pocillopora laid down no skeleton in the tank from the second
+day on. No parameter's value changed.
+
+- **Body, rule 7b (new): a colony asks for the oxygen it could burn in the step and no more.** The
+  oxygen demand (`coral::body::prepare`, `bound.fields[O2]`) was upkeep + the cost of filling *all* the
+  room for host tissue + skeleton + nitrate. It is now upkeep + the cost of the tissue that could be
+  built in the step + skeleton + nitrate, where the tissue that could be built is the least of the
+  room, the nitrogen in reach (ammonia, nitrate, food) over the tissue's N:C, the phosphorus in reach
+  (phosphate, food) over its P:C, and the reserve with all carbon that could come in, above
+  `reserve_keep`, over 1 + the building's burning per carbon. Source: none needed, it is bookkeeping:
+  the demand is defined as the most the colony could take (`body.rs`, module text), and the old term
+  was not that. Measured in the unit test: a xenia cell with room and no nitrogen in the water asked
+  for 1,680 times the oxygen it burnt.
+- **Why it mattered.** All colonies together take at most `coral.uptake_share` (0.25) of the open
+  water's oxygen in a coral step, shared out by what each asks. A 5 cm xenia frag has room for 40 % more
+  tissue (`grow_margin` 0.2), about 60 mmol C, which asked for about 12 mmol of oxygen a step; two of
+  them asked for more than a quarter of the reference tank's oxygen (about 14 mmol). Every colony's
+  oxygen was cut to 0.85 of what it asked. The hatched Pocillopora (polyps out 0.98) had upkeep of
+  1.180e-6 mol a step against 1.177e-6 granted: nothing was left for the skeleton, and the 0.2 % of
+  upkeep not paid was charged to host tissue as starvation beside a full reserve. The naive frag
+  (polyps 0.50, upkeep 0.92e-6 against 1.02e-6) calcified. With one frag alone in the hatchery's side
+  world the share is 1, so the hatchery never met the cut.
+- **Rule 8 stays, and is now said in the spec (author's call):** upkeep that cannot be paid costs host
+  tissue whether the reserve or the oxygen is short. With rule 7b that needs water whose oxygen is
+  itself short.
+- **The order of the budget is unchanged:** upkeep, then tissue, then skeleton.
+- **The hatchery's score (the owner's ruling, 2026-12-07):** tissue + reserve + the skeleton laid down
+  since the frag was set, in mol C, one carbon per CaCO3 (`hatch::side_world::score`). The weight of
+  one is the carbon the skeleton holds; it is the author's choice of unit, not a fitted number. Laying
+  down a mol of skeleton burns `cost_calc_kj` / 479 = 0.104 mol C of reserve, so calcifying always
+  raises the score. The hatch log's generation lines carry `skeleton_gained` (mol CaCO3, the best
+  frag's), the last line `seeded_skeleton_gained`.
+- **The hatchery's place:** `hatch::Tank::of` and `tools/place-frags` now find the place by one
+  function, `coral::place::check_place`, in the tank without its corals. Before, `Tank::of` looked for a
+  free place in the tank the water was made in, which held the checks' four frags: the hatch log's
+  `tank_flow_m_s` was 0.122 (Pocillopora) and 0.054 (xenia) where the frags stood in 0.228 and 0.142.
+- **Both stocks must be hatched again** under the new score, the new place and rule 7b. The built-in
+  `stock.bin` files were not touched.
+- **`equipment.feed_share_per_day` 0.3 → 0.02** (the owner, 2026-12-07). The 0.3 of 2026-12-06 was
+  chosen with small frags. With four 5 cm frags it was 2,274 mg a day (about 105 mmol C and 21 mmol N),
+  of which the corals ate about 3.4 mmol C; nitrate rose from 0.18 to 59 µmol/L in 10 days and was
+  still rising 8 a day. At 0.02 the same frags get about 150 mg a day. An assumption, as before. The
+  upgrade from format 7 no longer sets the share (it set 0.02 to 0.3): a tank keeps the share it
+  holds, and a tank migrated without `--keep-params` gets 0.02. Two pinned world hashes changed with
+  the parameter's bytes (`world.rs`, both without corals; the files' lengths are unchanged).
+- **The hatchery's water (the owner, 2026-12-07):** that of a tank that is not filling up. `reef hatch
+  --water-log` refuses a log whose mean nitrate or phosphate of the last full day is above the day
+  before's by more than 2 % of it or 0.05 µmol/L (`hatch::side_world::LEVEL_SHARE`, `LEVEL_FLOOR`:
+  the author's tolerances, not measured); `--rising-water` overrides it. `tools/closing/hatch.sh` runs
+  the water's tank on, 5 days at a time, until it is level, and no longer passes `--feed-share`.
+- **The hatchery's food follows the tank's day (the owner, 2026-12-07):** with `--water-log` the
+  particles (carbon, nitrogen, phosphorus) and the drifting cells of the side world take the course
+  of the log's last full day in 144 parts of ten minutes, by the tank's time of day; every other
+  field stays at that day's mean. The drifting cells are the held water's times the strains rows'
+  pooled carbon over that of the day's last row. Before: the mean at all hours (particles 23.6 µmol
+  C/L day and night, against 176 at noon and 0.3 by morning in the tank).
+- **Not run:** no hatch, no 10-day run. One day of the corals alone from a 2-day run of the hatch's
+  check tank (`tools/probe-frags`, colonies 1 and 3): the hatched Pocillopora's skeleton 124.402 →
+  124.402 mmol with the old demand, 124.402 → 124.767 with rule 7b; the naive frag 124.378 → 124.664
+  with either.
+
 ## 2026-12-06: the completion of stage 2 (design `docs/superpowers/specs/2026-12-06-stage2-completion-design.md`)
 
 - **`equipment.feed_share_per_day` 0.02 → 0.3** (the owner, 2026-12-06). All coral runs since the

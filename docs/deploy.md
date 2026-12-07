@@ -602,9 +602,9 @@ every command below.
    - `NOT SETTLED: the tank is lost or still unsettled`, exit status 2: the file is saved all
      the same, and the `note:` lines before it say why. It is expected when the daily mean of
      ammonia (limit 3 µmol/L) or of nitrite (limit 1 µmol/L) in either of the last two settle
-     days was at or over its limit: a tank with corals fed at this release's feeding share can
-     come close to the nitrite limit (`docs/gates-stage2.md`: a day's mean of 0.92 µmol/L at the
-     share of 0.3). With only such a note, and strains and colonies after about as before, the
+     days was at or over its limit (`docs/gates-stage2.md`: a tank with corals fed 30 % of
+     their tissue carbon a day, the share until 2026-12-07, came to a day's mean of
+     0.92 µmol/L; the share is 0.02 now). With only such a note, and strains and colonies after about as before, the
      file may be used. With a note `not finite`, `matter drifted` or `no strain is alive`, do
      not use it: go back (step 9). It is always the verdict with `--settle-days 0`, as no day
      was run.
@@ -619,12 +619,11 @@ every command below.
    the previous release and this one. The keeper's page offers no way to change the parameters,
    so a production tank holds the parameters of the build it was made with. Without
    `--keep-params` every settled change of this release reaches the tank whatever those were:
-   the feeding share 0.3, the plumes' spreading, the corals' threefold reach for phosphate,
+   the feeding share 0.02, the plumes' spreading, the corals' threefold reach for phosphate,
    xenia's uptake of dissolved organic carbon, its stalk and drifting values, and any change
    to the parameters or species made since the tank's build. With `--keep-params`, the
-   format 7 upgrade still sets the values format 8 added, but the feeding share becomes 0.3
-   only when the file holds exactly 0.02, and older parameter and species values stay as the
-   tank's build had them. The settled tank lives 14 tank days further (its corals grow in
+   format 7 upgrade still sets the values format 8 added, and the feeding share and older
+   parameter and species values stay as the tank's build had them. The settled tank lives 14 tank days further (its corals grow in
    them) while its clock is moved back, so it stands at the tank time at which it was stopped.
 
 5. Put the migrated tank in place of the old live file:

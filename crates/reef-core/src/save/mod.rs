@@ -111,7 +111,7 @@ pub type Upgrade = fn(&[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError>;
 pub const UPGRADES: &[(u32, Upgrade)] = &[(7, upgrade_v7_to_v8)];
 
 /// Format 7 to 8: the tank stays as it is; its current is computed in three dimensions from
-/// rock and sand, a xenia's stalks become paths, the feeding share 0.02 becomes 0.3, and the
+/// rock and sand, a xenia's stalks become paths, and the
 /// plumes start at nothing; see `v7::World::upgrade`.
 fn upgrade_v7_to_v8(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {
     let old: v7::World = postcard::from_bytes(payload).map_err(|_| SaveError::Corrupt)?;
@@ -605,15 +605,14 @@ mod tests {
     }
 
     #[test]
-    fn the_feeding_share_of_an_old_tank_becomes_0_3() {
-        for (held, want) in [(v7::OLD_FEED_SHARE, 0.3), (0.1, 0.1), (0.3, 0.3)] {
+    fn the_feeding_share_of_an_old_tank_stays_as_it_was() {
+        for (held, want) in [(0.02, 0.02), (0.1, 0.1), (0.3, 0.3)] {
             let mut w = small_world(1);
             w.params.equipment.feed_share_per_day = held;
             let payload = postcard::to_allocvec(&v7::World::from_current(&w)).unwrap();
             let (back, _, notes) = loaded(7, &payload, "v7-feed").unwrap();
             assert_eq!(back.params.equipment.feed_share_per_day, want, "a tank that held {held}");
-            assert_eq!(notes.contains(&v7::FEED_NOTE.to_string()), held != want, "{notes:?}");
-            assert_eq!(notes[0], v7::NOTE);
+            assert_eq!(notes, [v7::NOTE.to_string()]);
         }
     }
 

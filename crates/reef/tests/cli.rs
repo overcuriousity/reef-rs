@@ -190,7 +190,7 @@ fn run_feeds_a_tank_with_coral_and_hands_the_feeder_back() {
     assert!(o.status.success(), "{}", stderr(&o));
     let lines = feeding(&o);
     assert!(
-        lines.len() == 1 && lines[0].ends_with("mg today at noon, 30 % of the living corals' tissue carbon a day"),
+        lines.len() == 1 && lines[0].ends_with("mg today at noon, 2 % of the living corals' tissue carbon a day"),
         "{lines:?}"
     );
     assert_eq!(reef_core::load(&dir.join("c.reef")).unwrap().equip.feeder, w.equip.feeder);

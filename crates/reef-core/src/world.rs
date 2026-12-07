@@ -2295,6 +2295,7 @@ mod tests {
     /// Re-pinned in stage 2 Plan B2 (feeding scaled to the corals): the parameters hold the corals' feeding share (8 bytes more); what the world does is unchanged.
     /// Re-pinned in the completion of stage 2, Task 1: the default feeding share is 0.3 (the parameter's bytes only; this world has no corals to feed).
     /// Re-pinned in the completion of stage 2, Task 3: the world holds its current in three dimensions (saved), and every surface meets the current of its own place, a rock's front and back faces that of the water in front of and behind it.
+    /// Re-pinned on 2026-12-07: the default feeding share is 0.02 again (the parameter's bytes only; this world has no corals to feed, and the file's length is unchanged).
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -2302,7 +2303,7 @@ mod tests {
             w.step();
         }
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_563_292, 1_162_457_228));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_563_292, 3_629_800_178));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -2335,6 +2336,7 @@ mod tests {
     /// Re-pinned in stage 2 Plan B2 (feeding scaled to the corals): the parameters hold the corals' feeding share (8 bytes more); what the world does is unchanged.
     /// Re-pinned in the completion of stage 2, Task 1: the default feeding share is 0.3 (the parameter's bytes only; this world has no corals to feed).
     /// Re-pinned in the completion of stage 2, Task 3: the world holds its current in three dimensions (saved), and every surface meets the current of its own place, a rock's front and back faces that of the water in front of and behind it.
+    /// Re-pinned on 2026-12-07: the default feeding share is 0.02 again (the parameter's bytes only; this world has no corals to feed, and the file's length is unchanged).
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -2347,7 +2349,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_563_316, 3_692_553_164));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_563_316, 2_693_407_636));
     }
 
     /// The small world by day, fed, after 30 steps: made once per test run, handed out as clones.

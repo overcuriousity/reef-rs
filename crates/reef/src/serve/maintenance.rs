@@ -249,7 +249,7 @@ mod tests {
     #[test]
     fn corals_are_fed_a_share_of_their_tissue() {
         let mut w = reef();
-        assert_eq!(w.params.equipment.feed_share_per_day, 0.3);
+        assert_eq!(w.params.equipment.feed_share_per_day, 0.02);
         let grams = coral_feed_g(&w);
         assert!(grams > 0.0 && grams == ration_g(&w), "{grams}");
         assert!(grams < 0.15 * limit_g(&w), "a frag's ration is far below the feeder's daily amount");
@@ -341,7 +341,7 @@ mod tests {
         let grams = ration_g(&w);
         assert_eq!(
             evaluation_line(&w),
-            format!("feeding: {:.2} mg today at noon, 30 % of the living corals' tissue carbon a day", grams * 1e3)
+            format!("feeding: {:.2} mg today at noon, 2 % of the living corals' tissue carbon a day", grams * 1e3)
         );
         evaluation_meal(&mut w, &own);
         assert_eq!(w.equip.feeder, Feeder { times_s: vec![12 * 3600], grams });

@@ -1,5 +1,8 @@
 // place <in> <out> <species>:<naive|stockN> ...   — sets frags on lit, well-flushed rock
-use reef_core::config::{FINE, Layer, STEPS_PER_DAY};
+// A stock network is taken from the tank file, not from this program: carry the tank over with the
+// program that holds the stocks to be compared (`reef migrate`) before setting `stockN` frags.
+use reef_core::config::{Layer, STEPS_PER_DAY};
+use reef_core::coral::place::check_place;
 use reef_core::light::LightField;
 use reef_core::{World, save};
 use std::path::Path;
@@ -19,30 +22,9 @@ fn main() {
         let net = if brain == "naive" { reef_core::coral::brain::naive_net() } else {
             w.corals.species[sp].stock[brain.trim_start_matches("stock").parse::<usize>().unwrap()].clone()
         };
-        let occ = &w.corals.occ[Layer::Rock as usize];
-        let (fw, fh) = (occ.w, occ.h);
-        let gw = w.grid.w;
-        let gh = fh / FINE;
-        let speeds = w.speeds();
-        let flow_at = |x: usize, y: usize| {
-            let (ex, ey) = (x / FINE, y / FINE);
-            let mut best = 0.0f32;
-            for ny in ey.saturating_sub(1)..=(ey + 1).min(gh - 1) {
-                for nx in ex.saturating_sub(1)..=(ex + 1).min(gw - 1) {
-                    best = best.max(speeds[Layer::Rock as usize].speed[ny * gw + nx]);
-                }
-            }
-            best
-        };
-        let mut sites: Vec<(usize, usize, f32)> = (0..fw * fh).map(|i| (i % fw, i / fw))
-            .filter(|(x, y)| placed.iter().all(|(px, py)| (*px as i64 - *x as i64).abs() + (*py as i64 - *y as i64).abs() >= 16))
-            .filter(|(x, y)| w.corals.can_place_shop([&w.grid, &w.front], sp, Layer::Rock, *x, *y, &w.params).is_ok())
-            .map(|(x, y)| (x, y, flow_at(x, y))).collect();
-        let fast: Vec<_> = sites.iter().filter(|s| s.2 >= 0.15).cloned().collect();
-        if !fast.is_empty() { sites = fast; }
-        // the highest of them; among equals the fastest water
-        sites.sort_by(|p, q| p.1.cmp(&q.1).then(q.2.partial_cmp(&p.2).unwrap()));
-        let (x, y, flow) = sites[0];
+        let (fw, fh) = { let occ = &w.corals.occ[Layer::Rock as usize]; (occ.w, occ.h) };
+        // the checks' place (`reef_core::coral::place::check_place`), the one the hatchery breeds for
+        let ((x, y), flow) = check_place(&w, sp, &placed).expect("no place takes this frag");
         let id = w.add_shop_frag_with(sp, 0, net, Layer::Rock, x, y).unwrap();
         placed.push((x, y));
         let mut lit = w.clone();

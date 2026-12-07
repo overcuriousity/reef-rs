@@ -449,6 +449,22 @@ cell to cell by the current.
   0.5 to 0.7 µmol/L as its by-product. No source verifies this turnover; it
   remains an assumption. The reasons and fits are recorded in
   `docs/params-changelog.md` under "2026-12-06: the completion of stage 2".
+- **Oxygen for burning (2026-12-07).** Everything a coral burns from its
+  reserve takes oxygen from the open water, and all colonies together take at
+  most `coral.uptake_share` of it in a coral step. A colony asks for the oxygen
+  it could burn in that step and no more: for its upkeep, for the tissue it
+  could build (as far as its room, the nitrogen and phosphorus in its reach and
+  in its food, and its reserve above what it keeps allow), for its skeleton and
+  for taking up nitrate. Before, a colony asked for the oxygen to fill all the
+  room it had for tissue in one step. Two 5 cm xenia frags so asked for more
+  than the tank's share, every colony's burning was cut to 85 %, and a
+  Pocillopora whose upkeep was above 85 % of what it had asked for had no
+  oxygen left for its skeleton and laid none down. Oxygen is shared out by what
+  is asked; upkeep is paid first within a colony, then tissue, then skeleton.
+  **Upkeep that cannot be paid costs host tissue, whether the reserve or the
+  oxygen is short (author's call):** a coral that cannot burn cannot keep its
+  tissue, however full its reserve. With the oxygen asked for honestly this
+  happens only where the water's oxygen itself is short.
 - **Plumes from corals.** The open water stays one mixed pool, and all exchange
   is booked against it. A plume is the difference between water that has passed
   a coral and the pool, laid over the pool's concentration at each place. It is
@@ -537,11 +553,13 @@ cell to cell by the current.
     owner on 2026-12-05, later the same day).** Wherever the program feeds by
     itself (fast forward, the settling days of a migration, `reef run`) the
     day's food is a fixed share of the carbon in the living corals' tissue
-    (`equipment.feed_share_per_day`, 0.3 a day), never more than the feeder's
+    (`equipment.feed_share_per_day`, 0.02 a day), never more than the feeder's
     daily amount for the tank's size, so that overfeeding is practically not
-    possible. The owner set the share to 0.3 on 2026-12-06. A format 7 tank that
-    still holds the old default 0.02 gets 0.3 when upgraded; any other share is
-    kept. This replaces both earlier amounts: the feeder's full daily
+    possible. The owner set the share to 0.3 on 2026-12-06 and back to 0.02 on
+    2026-12-07: 0.3 was chosen with small frags, and four 5 cm frags then got
+    2,274 mg a day, ate about 3 % of it, and the water filled with nitrate. A
+    tank keeps the share it holds; one migrated without `--keep-params` gets
+    0.02. This replaces both earlier amounts: the feeder's full daily
     amount in `reef run` (two frags in 455 L got 2.27 g a day and the water
     filled with nitrate and phosphate) and fast forward's "what the corals ate
     and lacked the day before". **(author's call on the share)**
@@ -604,6 +622,40 @@ One simulation core, used by three modes of the one `reef` program (section 3):
   avoid: a frag with its polyps out lost more to the touches than it fixed, and
   the hatchery bred polyps held in. With stage 3 the loss comes back in a form
   that a withdrawal can protect against, in that stage's design round.
+  **The hatchery's score counts growth (ruled by the owner on 2026-12-07).** A
+  network's score is the carbon of everything that lives in its side world at
+  the end of the run, in mol C: the tissue with its symbionts, the reserve, and
+  the skeleton laid down since the frag was set, one carbon for every calcium
+  carbonate. The skeleton the frag came with counts for nothing, and a frag
+  that died scores 0. A stony coral that stops calcifying therefore scores less
+  than one that goes on, and cannot win; a soft coral lays down no skeleton and
+  its growth is its tissue. Tissue plus reserve alone is no longer the score:
+  the full hatch of 2026-12-06 under that score gave a Pocillopora stock that
+  filled its reserve and laid down no skeleton in the tank. Every generation's
+  line of the hatch log carries the skeleton its best frag laid down.
+  **The hatchery's water is that of a tank that is not filling up, and its food
+  follows the tank's day (decided by the owner on 2026-12-07).** The water is
+  taken from the reference tank with the checks' four frags, fed by the tank's
+  own rule and run until the day's mean of nitrate and of phosphate no longer
+  rises from one day to the next (by at most 2 % of the day before, or
+  0.05 µmol/L; the author's tolerances); a log that still rises is refused. The
+  side world holds every field at the mean of that tank's last full day, except
+  the food: particles and drifting cells take that day's course in parts of ten
+  minutes, by the tank's own time of day, so the noon pulse of the feeder comes
+  at noon in the side world too. Before, the water was the tenth day of a tank
+  fed 30 % of its corals' tissue carbon a day (nitrate 59 µmol/L and rising 8 a
+  day), and the day's mean of the particles was there at all hours, so feeding
+  at night paid five times better in the hatchery than in the tank.
+  **The place the hatchery breeds for** is the one a frag of the species is set
+  at for the checks, found by one rule that the hatchery and the placing tool
+  share: in the tank without corals, one frag of every species in the species'
+  order, each at the highest place of the rock layer that takes it in a current
+  of at least 0.15 m/s (any current if there is none such), among equals the
+  fastest water, at least 16 fine cells from those set before. A tank that
+  already holds the checks' frags gives the same places. Before, the hatchery
+  read the place from the tank the water was made in, which held the checks'
+  frags, and so bred for the next free place (0.122 and 0.054 m/s against the
+  0.228 and 0.142 m/s the frags stood in).
 - **In the browser since stage 2's Plan C2 (decided by the owner on 2026-12-05 and 06):** the
   server also runs without a tank; a key holder makes one in the browser, and its run-in runs
   inside the server (the stage 1 gate's rule without its dose test: run in from day 14 after
@@ -889,8 +941,8 @@ the rock's surface and inside.
 - **Shop frags.** Small grown corals of 5 cm, with no plug: a branched
   Pocillopora piece or a cluster of 1 to 3 xenia stalks. Recruits stay small. A
   coral in the front layer may hold on to the rock behind it (section 6.5).
-- **Parameters.** Automatic feeding uses a share of 0.3 of living coral tissue
-  carbon a day. Pocillopora's `maint_host` is 0.045 per day at 25 °C. Both
+- **Parameters.** Automatic feeding uses a share of 0.02 of living coral tissue
+  carbon a day (0.3 from 2026-12-06 to 2026-12-07). Pocillopora's `maint_host` is 0.045 per day at 25 °C. Both
   species' `po4_reach` is the fitted value 3.0. The films' nitrate cycling is
   unchanged and remains unverified (sections 6.5 and 6.7).
 - **Save format.** Format 8. Formats 2 to 6 are refused; format 7 is upgraded
