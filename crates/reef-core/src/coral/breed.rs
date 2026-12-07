@@ -1,13 +1,17 @@
 //! How corals breed in the tank. A stony coral broods a larva from its own tissue and
-//! reserve, and the larva settles as a recruit on free, lit rock of its parent's layer.
-//! Nothing is made: what the child starts with, the parent gave.
+//! reserve, and the larva settles as a recruit on free rock of either layer, the front of the
+//! rock included, where the light and the current are what its species needs. Nothing is
+//! made: what the child starts with, the parent gave.
 
-use crate::config::{FINE_M, Layer, WorldConfig};
+use crate::config::{FINE, FINE_M, Layer, WorldConfig};
 use crate::coral::brain::COUT_SPAWN;
+use crate::coral::needs::Needs;
+use crate::coral::place::{Level, flow_level, light_level};
 use crate::coral::species::SpeciesDef;
 use crate::coral::{CORAL, Colony, CoralCell, Corals, FREE, touches_water};
 use crate::dynamics::perturb_net;
-use crate::grid::Grid;
+use crate::flow::Flow;
+use crate::grid::{CellKind, Grid};
 use crate::light::LightField;
 use crate::net::{N_OUT, Net};
 use crate::params::Params;
@@ -66,55 +70,100 @@ pub fn wants_to_spawn(colony: &Colony, sp: &SpeciesDef, exprs: &[[f32; N_OUT]], 
     colony.reserve_c > sp.body.reserve_keep * colony.tissue_c() + start
 }
 
+/// What the places of the tank offer a larva, and what it needs of one.
+pub struct Ground<'a> {
+    /// The light of both layers (`Layer as usize`) at the brightest step of the lamp's
+    /// schedule (`place::NoonLight`): a place is judged by its day, not by the hour.
+    pub light: [&'a LightField; 2],
+    /// The current's speed in both layers (`World::speeds`).
+    pub speeds: &'a [Flow; 2],
+    /// The species' needs (`SpeciesDef::needs`).
+    pub needs: &'a Needs,
+}
+
+/// Whether a recruit of the cells `taken` in `layer` holds on to rock: in the rock layer it
+/// always does (`Corals::frag_shape` sets it on rock there); in the front layer one of its
+/// cells must have rock behind it or beside it, for a larva does not settle on sand.
+fn holds_on_rock(fine: &crate::coral::Fine, behind: &Grid, layer: Layer, taken: &[(usize, usize)]) -> bool {
+    layer == Layer::Rock
+        || taken.iter().any(|&(x, y)| {
+            behind.kind(x / FINE, y / FINE) == CellKind::Rock
+                || [(0i64, 1i64), (-1, 0), (1, 0), (0, -1)].iter().any(|(dx, dy)| {
+                    let (nx, ny) = (x as i64 + dx, y as i64 + dy);
+                    fine.in_bounds(nx, ny) && fine.is_rock(nx as usize, ny as usize)
+                })
+        })
+}
+
 /// Colony `parent` (an index) releases a larva, and it settles: a recruit of a frag's shape
-/// on a fine cell of the parent's layer where a frag can be placed (`Corals::can_place`)
-/// and the light reaches (PAR above 0 in `light`, the layer's last light field), chosen
-/// among all such cells by the seed, the step and the parent's id. The recruit has the
-/// parent's species and form, the parent's network mutated, no skeleton, full tissue on its
-/// patches taken from the parent's patches (each gives the same share of its host tissue,
-/// and of its symbionts), and a reserve of `reserve_start` × its tissue taken from the
-/// parent's reserve.
+/// on a fine cell of either layer where a frag can be placed (`Corals::can_place`) on rock
+/// (in the front layer: on the front of the rock, or on rock there; not on the bed), where
+/// the current at the cell reaches the species' `flow_min` and the light over the recruit's
+/// cells is within its needs (`par_min` to `par_stress`, as a keeper's frag is judged),
+/// chosen among all such cells of both layers by the seed, the step and the parent's id. The
+/// recruit has the parent's species and form, the parent's network mutated, no skeleton,
+/// full tissue on its patches taken from the parent's patches (each gives the same share of
+/// its host tissue, and of its symbionts), and a reserve of `reserve_start` × its tissue
+/// taken from the parent's reserve.
 ///
 /// Nothing is released, and nothing changes, if there is no such place (the tank's limit on
 /// patches is one reason), if the parent is dead or not stony, if it would have to give
 /// more than half of its tissue, or if its reserve does not hold the recruit's. Returns the
-/// recruit's id and the cells it took; the caller tells the world.
+/// recruit's id, its layer and the cells it took; the caller tells the world.
 #[allow(clippy::too_many_arguments)]
 pub fn settle(
     corals: &mut Corals,
     grids: [&Grid; 2],
-    light: &LightField,
+    ground: &Ground,
     parent: usize,
     cfg: &WorldConfig,
     seed: u64,
     step: u64,
     p: &Params,
-) -> Option<(u32, Vec<(usize, usize)>)> {
-    let (species, layer, parent_id, form) = {
+) -> Option<(u32, Layer, Vec<(usize, usize)>)> {
+    let (species, parent_id, form) = {
         let c = corals.colonies.get(parent)?;
         if !c.alive {
             return None;
         }
-        (c.species as usize, c.layer, c.id, c.form)
+        (c.species as usize, c.id, c.form)
     };
     let sp = corals.species.get(species)?.clone();
     sp.stony.as_ref()?;
-    let grid = grids[layer as usize];
-    let occ = &corals.occ[layer as usize];
-    let (fw, fh) = (occ.w, occ.h);
-    if light.cell.len() != fw * fh {
-        return None;
+    let rock = grids[Layer::Rock as usize];
+    let mut sites: Vec<(Layer, usize, usize)> = Vec::new();
+    for layer in [Layer::Rock, Layer::Front] {
+        let grid = grids[layer as usize];
+        let fine = corals.fine(layer, grid);
+        let (fw, fh) = (fine.occ.w, fine.occ.h);
+        let light = ground.light[layer as usize];
+        let speed = &ground.speeds[layer as usize].speed;
+        if light.cell.len() != fw * fh || speed.len() != grid.w * grid.h {
+            return None;
+        }
+        let behind = (layer == Layer::Front).then_some(rock);
+        for i in 0..fw * fh {
+            let (x, y) = (i % fw, i / fw);
+            // the current first: it is read off a cell, the light needs the recruit's shape
+            if !fine.is_water(x, y)
+                || flow_level(speed[(y / FINE) * grid.w + x / FINE] as f64, ground.needs) != Level::Ok
+                || corals.can_place(grids, species, layer, x, y, p).is_err()
+            {
+                continue;
+            }
+            let Ok((taken, _, _)) = Corals::frag_shape(&fine, behind, &sp, x, y) else { continue };
+            let par = taken.iter().map(|(cx, cy)| LightField::par(&light.cell[cy * fw + cx])).reduce(f64::max);
+            if light_level(par, ground.needs) == Level::Ok && holds_on_rock(&fine, rock, layer, &taken) {
+                sites.push((layer, x, y));
+            }
+        }
     }
-    let sites: Vec<(usize, usize)> = (0..fw * fh)
-        .filter(|i| LightField::par(&light.cell[*i]) > 0.0)
-        .map(|i| (i % fw, i / fw))
-        .filter(|(x, y)| corals.can_place(grids, species, layer, *x, *y, p).is_ok())
-        .collect();
     if sites.is_empty() {
         return None;
     }
-    let (x, y) = sites[(hash64(seed ^ SALT_SITE, step, parent_id as u64, 0) % sites.len() as u64) as usize];
-    let behind = (layer == Layer::Front).then_some(grids[Layer::Rock as usize]);
+    let (layer, x, y) = sites[(hash64(seed ^ SALT_SITE, step, parent_id as u64, 0) % sites.len() as u64) as usize];
+    let grid = grids[layer as usize];
+    let behind = (layer == Layer::Front).then_some(rock);
     let (taken, tips, stalks) = Corals::frag_shape(&corals.fine(layer, grid), behind, &sp, x, y).ok()?;
 
     let mut net: Net = corals.colonies[parent].net.clone();
@@ -193,7 +242,7 @@ pub fn settle(
     let id = child.id;
     corals.next_id += 1;
     corals.colonies.push(child);
-    Some((id, taken))
+    Some((id, layer, taken))
 }
 
 const SALT_SPLIT: u64 = 0xB4EE_D002;
@@ -337,13 +386,49 @@ mod tests {
         w
     }
 
-    fn settle_in(w: &mut World, step: u64) -> Option<(u32, Vec<(usize, usize)>)> {
-        let settled = settle(&mut w.corals, [&w.grid, &w.front], &w.light, 0, &w.cfg, 7, step, &w.params);
-        if let Some((_, cells)) = &settled {
-            w.shape_changed(Layer::Rock, cells);
-            w.light.cell.fill([10.0; N_BANDS]);
+    /// What the places of `w` offer a larva in these tests: in both layers every fine cell lit
+    /// with `par` (spread evenly over the bands from 400 nm) and every cell's current at
+    /// `speed` m/s, and the needs of colony 0's species.
+    struct Offer {
+        light: [LightField; 2],
+        speeds: [Flow; 2],
+        needs: Needs,
+    }
+
+    impl Offer {
+        fn even(w: &World, par: f64, speed: f32) -> Offer {
+            let band = (par / (N_BANDS - 1) as f64) as f32;
+            let lit =
+                |layer: Layer| LightField { cell: vec![[band; N_BANDS]; w.fine(layer).occ.w * w.fine(layer).occ.h] };
+            let flow = || Flow { speed: vec![speed; w.grid.w * w.grid.h] };
+            Offer {
+                light: [lit(Layer::Rock), lit(Layer::Front)],
+                speeds: [flow(), flow()],
+                needs: w.corals.species[0].needs(&w.params),
+            }
+        }
+
+        /// Light and current a Pocillopora lives well on.
+        fn good(w: &World) -> Offer {
+            Offer::even(w, 200.0, 0.2)
+        }
+
+        fn ground(&self) -> Ground<'_> {
+            Ground { light: [&self.light[0], &self.light[1]], speeds: &self.speeds, needs: &self.needs }
+        }
+    }
+
+    fn settle_with(w: &mut World, offer: &Offer, step: u64) -> Option<(u32, Layer, Vec<(usize, usize)>)> {
+        let settled = settle(&mut w.corals, [&w.grid, &w.front], &offer.ground(), 0, &w.cfg, 7, step, &w.params);
+        if let Some((_, layer, cells)) = &settled {
+            w.shape_changed(*layer, cells);
         }
         settled
+    }
+
+    fn settle_in(w: &mut World, step: u64) -> Option<(u32, Vec<(usize, usize)>)> {
+        let offer = Offer::good(w);
+        settle_with(w, &offer, step).map(|(id, _, cells)| (id, cells))
     }
 
     /// The tissue area of every cell of colony `i`: 0 for a cell that touches no water.
@@ -367,7 +452,7 @@ mod tests {
         assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
         assert_eq!(w.corals.colonies.len(), 2);
         let (parent, child) = (&w.corals.colonies[0], &w.corals.colonies[1]);
-        assert_eq!((child.id, child.parent, child.form, child.layer), (id, Some(parent.id), parent.form, parent.layer));
+        assert_eq!((child.id, child.parent, child.form), (id, Some(parent.id), parent.form));
         assert_eq!((child.born_step, child.species, child.alive), (1234, parent.species, true));
         assert_eq!(child.cells.len(), cells.len());
         assert_eq!(child.cells.len(), before.cells.len(), "a recruit has a frag's shape");
@@ -402,17 +487,75 @@ mod tests {
         let places: std::collections::HashSet<Vec<(usize, usize)>> =
             (0..6).map(|k| settle_in(&mut stage(), 2000 + k).unwrap().1).collect();
         assert!(places.len() > 1, "other steps, other places");
-        // only where the light reaches: all dark but one column of fine cells
+        // only where the light is enough: all dark but one column of fine cells
         let mut c = stage();
+        let mut offer = Offer::good(&c);
         let (fw, column) = (c.corals.occ[0].w, cells_a[0].0);
-        for (i, cell) in c.light.cell.iter_mut().enumerate() {
-            if i % fw != column {
+        for field in &mut offer.light {
+            for (i, cell) in field.cell.iter_mut().enumerate() {
+                if i % fw != column {
+                    *cell = [0.0; N_BANDS];
+                }
+            }
+        }
+        let (_, _, cells) = settle_with(&mut c, &offer, 99).expect("the lit column takes a recruit");
+        assert!(cells.iter().any(|(x, _)| *x == column));
+    }
+
+    #[test]
+    fn a_larva_settles_only_where_light_and_current_are_what_it_needs() {
+        let w = stage();
+        let needs = w.corals.species[0].needs(&w.params);
+        let (least, most, flow) = (needs.par_min.unwrap(), needs.par_stress.unwrap(), needs.flow_min.unwrap());
+        for (par, speed, settles) in [
+            (200.0, 0.2, true),
+            // too dark, too bright, too still
+            (0.9 * least, 0.2, false),
+            (1.1 * most, 0.2, false),
+            (200.0, 0.9 * flow, false),
+            // just enough of both
+            (1.01 * least, 1.01 * flow, true),
+        ] {
+            let mut w = stage();
+            let offer = Offer::even(&w, par, speed as f32);
+            let bytes = w.to_bytes();
+            let settled = settle_with(&mut w, &offer, 1234);
+            assert_eq!(settled.is_some(), settles, "par {par} speed {speed}");
+            if !settles {
+                assert!(w.to_bytes() == bytes, "nothing changes");
+            }
+        }
+    }
+
+    #[test]
+    fn a_larva_settles_on_the_front_of_the_rock_but_not_on_the_bed() {
+        // the rock layer still: the only places left are in the front layer
+        let mut w = stage();
+        let mut offer = Offer::good(&w);
+        offer.speeds[Layer::Rock as usize].speed.fill(0.0);
+        let mut layers = Vec::new();
+        for step in 0..8 {
+            let mut w = stage();
+            let (_, layer, cells) = settle_with(&mut w, &offer, 3000 + step).expect("room on the front of the rock");
+            layers.push(layer);
+            // it holds on to the rock behind it
+            assert!(cells.iter().any(|(x, y)| w.grid.kind(x / FINE, y / FINE) == CellKind::Rock), "{cells:?}");
+            w.check_shape().unwrap();
+        }
+        assert!(layers.iter().all(|l| *l == Layer::Front), "{layers:?}");
+        // with every place of the front layer near rock dark, the bed alone is left: nowhere
+        let fw = w.corals.occ[1].w;
+        for (i, cell) in offer.light[Layer::Front as usize].cell.iter_mut().enumerate() {
+            let (ex, ey) = ((i % fw) / FINE, (i / fw) / FINE);
+            let near_rock = (ey.saturating_sub(3)..(ey + 4).min(w.grid.h))
+                .any(|y| (ex.saturating_sub(3)..(ex + 4).min(w.grid.w)).any(|x| w.grid.kind(x, y) == CellKind::Rock));
+            if near_rock {
                 *cell = [0.0; N_BANDS];
             }
         }
-        let settled = settle(&mut c.corals, [&c.grid, &c.front], &c.light, 0, &c.cfg, 7, 99, &c.params);
-        let (_, cells) = settled.expect("the lit column takes a recruit");
-        assert!(cells.iter().any(|(x, _)| *x == column));
+        let bytes = w.to_bytes();
+        assert!(settle_with(&mut w, &offer, 1234).is_none(), "the bed takes no larva");
+        assert!(w.to_bytes() == bytes);
     }
 
     #[test]
@@ -425,10 +568,9 @@ mod tests {
         assert!(w.to_bytes() == bytes);
         // every free cell is dark
         let mut w = stage();
-        w.light.cell.fill([0.0; N_BANDS]);
+        let offer = Offer::even(&w, 0.0, 0.2);
         let bytes = w.to_bytes();
-        let settled = settle(&mut w.corals, [&w.grid, &w.front], &w.light, 0, &w.cfg, 7, 1234, &w.params);
-        assert!(settled.is_none());
+        assert!(settle_with(&mut w, &offer, 1234).is_none());
         assert!(w.to_bytes() == bytes);
         // the parent would have to give more than half of itself, or a reserve it has not
         let mut w = stage();

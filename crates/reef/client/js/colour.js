@@ -11,8 +11,8 @@
 //    constant h c (and the band width, the same for every band) cancels in step 6.
 // 4. CIE XYZ: X = Σ_b P_b x̄_b, Y = Σ_b P_b ȳ_b, Z = Σ_b P_b z̄_b, with x̄, ȳ, z̄ the CIE 1931
 //    2° matching functions averaged over each band (palette.js).
-// 4a. The eye's adaptation to the lamp: a von Kries gain per cone in Bradford cone space
-//    (palette.js: BRADFORD), from the full lamp's white on a perfect white toward D65, to the
+// 4a. The eye's adaptation to the lamp: a von Kries gain per cone in the physiological cone
+//    space (palette.js: CONES, the Hunt-Pointer-Estevez cones), from the full lamp's white on a perfect white toward D65, to the
 //    degree ADAPTATION (0 none, 1 the full lamp on white is neutral). Fixed to the FULL lamp,
 //    so a dimmer or differently mixed light (dawn, dusk, moonlight) still shows its colour.
 //    A cone's gain ratio is capped at ADAPTATION_GAIN_CAP, so a lamp of one narrow channel
@@ -55,7 +55,7 @@
 // 2 multiplications and one Math.pow (or one multiplication) per channel. It allocates
 // nothing.
 
-import { CMF, XYZ_TO_SRGB, EXPOSURE, BRADFORD, D65_WHITE, ADAPTATION, ADAPTATION_GAIN_CAP } from "./palette.js";
+import { CMF, XYZ_TO_SRGB, EXPOSURE, CONES, D65_WHITE, ADAPTATION, ADAPTATION_GAIN_CAP } from "./palette.js";
 
 const N_BANDS = 16;
 
@@ -214,24 +214,24 @@ function lampWhite(power) {
   return lamp;
 }
 
-// Step 4a as one 3 × 3 matrix on CIE XYZ (rows: X, Y, Z out): into Bradford cone space, a
+// Step 4a as one 3 × 3 matrix on CIE XYZ (rows: X, Y, Z out): into cone space (CONES), a
 // gain per cone, back. `source` and `target` are the two whites in XYZ; per cone,
 // gain = degree · target / source + (1 − degree), the ratio capped at ADAPTATION_GAIN_CAP
 // (also where the source white gives a cone no response at all). Pure; the converter calls
 // it with the lamp's white and D65 scaled to the lamp white's Y, so the gains change colour,
 // not brightness.
 export function adaptationMatrix(source, target, degree) {
-  const coneSource = times(BRADFORD, source);
-  const coneTarget = times(BRADFORD, target);
+  const coneSource = times(CONES, source);
+  const coneTarget = times(CONES, target);
   const gain = [0, 1, 2].map((i) => {
     const ratio = coneSource[i] > 0 ? Math.min(coneTarget[i] / coneSource[i], ADAPTATION_GAIN_CAP) : ADAPTATION_GAIN_CAP;
     return degree * ratio + (1 - degree);
   });
-  const back = inverse(BRADFORD);
-  // back · diag(gain) · BRADFORD
+  const back = inverse(CONES);
+  // back · diag(gain) · CONES
   return [0, 1, 2].map((i) =>
-    [0, 1, 2].map((j) => back[i][0] * gain[0] * BRADFORD[0][j] + back[i][1] * gain[1] * BRADFORD[1][j] +
-      back[i][2] * gain[2] * BRADFORD[2][j]));
+    [0, 1, 2].map((j) => back[i][0] * gain[0] * CONES[0][j] + back[i][1] * gain[1] * CONES[1][j] +
+      back[i][2] * gain[2] * CONES[2][j]));
 }
 
 function times(mat, v) {

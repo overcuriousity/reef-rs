@@ -390,7 +390,12 @@ mod tests {
         (0..g.w * g.h)
             .map(|i| (i % g.w, i / g.w))
             .find(|(x, y)| {
-                *x > 5 && *x < g.w - 5 && *y > 5 && *y + 1 < g.h && g.kind(*x, *y) == CellKind::Water && g.kind(*x, *y + 1) == CellKind::Rock
+                *x > 5
+                    && *x < g.w - 5
+                    && *y > 5
+                    && *y + 1 < g.h
+                    && g.kind(*x, *y) == CellKind::Water
+                    && g.kind(*x, *y + 1) == CellKind::Rock
             })
             .unwrap()
     }
@@ -410,7 +415,8 @@ mod tests {
         let start = w.inventory();
         let before = w.corals.colonies[0].clone();
         let (id, layer, freed) =
-            let_go(&mut w.corals, 0, [&w.grid.clone(), &w.front.clone()], &w.cfg.clone(), 7, 100, &w.params.clone()).unwrap();
+            let_go(&mut w.corals, 0, [&w.grid.clone(), &w.front.clone()], &w.cfg.clone(), 7, 100, &w.params.clone())
+                .unwrap();
         w.shape_changed(layer, &freed);
         assert_eq!((layer, freed.len()), (Layer::Rock, 6), "a stalk of two steps");
         let c = &w.corals.colonies[0];
@@ -523,7 +529,13 @@ mod tests {
         assert_eq!((c.id, c.layer, c.stalks.len(), c.cells.len(), c.alive), (id, Layer::Rock, 1, 6, true));
         assert!((c.tissue_c() - piece.tissue_c()).abs() < 1e-15 && c.reserve_c == piece.reserve_c);
         let foot = c.stalks[0].foot();
-        assert!(w.events.contains(&Event::PieceAttached { id, step: w.step, layer: Layer::Rock, x: foot.0, y: foot.1 }));
+        assert!(w.events.contains(&Event::PieceAttached {
+            id,
+            step: w.step,
+            layer: Layer::Rock,
+            x: foot.0,
+            y: foot.1
+        }));
         assert!(way_out(foot.0 as i64, foot.1 as i64, &Corals::new(&w.cfg).occ[0], &w.grid, None).is_some(), "on rock");
         for (layer, cells) in taken {
             w.shape_changed(layer, &cells);
@@ -563,7 +575,9 @@ mod tests {
         let g = &w.grid;
         let (x, y) = (0..g.w * g.h)
             .map(|i| (i % g.w, i / g.w))
-            .find(|(x, y)| *x > 5 && *y > 5 && g.kind(*x, *y) == CellKind::Rock && w.front.kind(*x, *y) == CellKind::Water)
+            .find(|(x, y)| {
+                *x > 5 && *y > 5 && g.kind(*x, *y) == CellKind::Rock && w.front.kind(*x, *y) == CellKind::Water
+            })
             .unwrap();
         piece_at(&mut w, x as f32 + 0.5, y as f32 + 0.5, 0.15);
         let taken = drift_step(&mut w);
@@ -603,7 +617,8 @@ mod tests {
         assert_eq!(w.corals.adrift.len(), 1, "not yet");
         w.step += 1;
         let start = w.inventory();
-        let (piece, pom, dom) = (w.corals.adrift[0].clone(), w.pool[Field::PomC as usize], w.pool[Field::DomLC as usize]);
+        let (piece, pom, dom) =
+            (w.corals.adrift[0].clone(), w.pool[Field::PomC as usize], w.pool[Field::DomLC as usize]);
         drift_step(&mut w);
         assert!(w.corals.adrift.is_empty());
         assert!(w.events.contains(&Event::PieceLost { id, step: w.step, how: Lost::Died }));
@@ -638,7 +653,10 @@ mod tests {
                 assert!((0.0..gw).contains(&piece.x) && (0.0..gh).contains(&piece.y), "{v:?}: {piece:?}");
                 assert!((0.0..=1.0).contains(&piece.depth), "{v:?}: {piece:?}");
                 let cell = (piece.x as usize, piece.y as usize);
-                assert!(!is_solid(&w.grid, &w.front, slab_of(piece.depth), cell.0, cell.1), "{v:?}: in rock or sand at {cell:?}");
+                assert!(
+                    !is_solid(&w.grid, &w.front, slab_of(piece.depth), cell.0, cell.1),
+                    "{v:?}: in rock or sand at {cell:?}"
+                );
             }
         }
     }

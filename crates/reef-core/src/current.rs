@@ -117,7 +117,10 @@ impl Current {
 
     /// Whether the field has the shape of a `w` x `h` tank and only finite numbers.
     pub fn fits(&self, w: usize, h: usize) -> bool {
-        self.w == w && self.h == h && self.v.len() == SLABS * w * h && self.v.iter().all(|v| v.iter().all(|c| c.is_finite()))
+        self.w == w
+            && self.h == h
+            && self.v.len() == SLABS * w * h
+            && self.v.iter().all(|v| v.iter().all(|c| c.is_finite()))
     }
 }
 
@@ -426,7 +429,10 @@ pub fn compute_current(
     let n = tank.n();
     let mut total = vec![[0.0f64; 3]; n];
     let nothing = vec![0.0; n];
-    let parts = [(tank.solve(&nothing, &tank.pump_sources(pumps)), return_flow), (tank.solve(&tank.wave_push(), &nothing), mean_flow)];
+    let parts = [
+        (tank.solve(&nothing, &tank.pump_sources(pumps)), return_flow),
+        (tank.solve(&tank.wave_push(), &nothing), mean_flow),
+    ];
     for (faces, wanted) in parts {
         let v = tank.vectors(&faces);
         let mean = tank.mean_speed(&v);
@@ -501,7 +507,10 @@ mod tests {
         let dz = slab_thickness_m(0.5);
         assert!((dz.iter().sum::<f64>() - 0.5).abs() < 1e-12);
         assert!((dz[0] - 0.05).abs() < 1e-12 && (dz[3] - 0.25 / 3.0).abs() < 1e-12 && (dz[7] - 0.05).abs() < 1e-12);
-        assert_eq!([slab_of(0.0), slab_of(0.29), slab_of(0.31), slab_of(0.79), slab_of(0.81), slab_of(1.0)], [0, 2, 3, 5, 6, 7]);
+        assert_eq!(
+            [slab_of(0.0), slab_of(0.29), slab_of(0.31), slab_of(0.79), slab_of(0.81), slab_of(1.0)],
+            [0, 2, 3, 5, 6, 7]
+        );
     }
 
     #[test]
@@ -509,7 +518,9 @@ mod tests {
         let g = wall(true);
         let t = Tank::new(&g.0, &g.1, 0.3);
         let nothing = vec![0.0; t.n()];
-        for (push, source) in [(t.wave_push(), nothing.clone()), (nothing.clone(), t.pump_sources(&default_pumps(&g.0)))] {
+        for (push, source) in
+            [(t.wave_push(), nothing.clone()), (nothing.clone(), t.pump_sources(&default_pumps(&g.0)))]
+        {
             let f = t.solve(&push, &source);
             let largest = f.x.iter().chain(&f.y).chain(&f.z).fold(0.0f64, |m, v| m.max(v.abs()));
             assert!(largest > 0.0, "the water moves");
@@ -649,7 +660,12 @@ mod tests {
         let front = crate::layout::front_bed(&g);
         let started = std::time::Instant::now();
         let c = compute_current(&g, &front, cfg.depth_m, &default_pumps(&g), 0.01, 0.10);
-        println!("compute_current, reference tank {} x {} x {SLABS}: {:.0} ms", g.w, g.h, started.elapsed().as_secs_f64() * 1e3);
+        println!(
+            "compute_current, reference tank {} x {} x {SLABS}: {:.0} ms",
+            g.w,
+            g.h,
+            started.elapsed().as_secs_f64() * 1e3
+        );
         assert!(c.fits(g.w, g.h));
         // and the solve has come to its end on the full size: no cell makes or loses water
         let t = Tank::new(&g, &front, cfg.depth_m);

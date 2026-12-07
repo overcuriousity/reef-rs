@@ -320,9 +320,10 @@ pub(crate) fn start_stalk(
         }
     }
     // a new stalk stands beside the old ones, not in them: all of its cells are new
-    let whole = [first, second].iter().flat_map(|st| step_cells(st, width(so))).all(|(x, y)| {
-        x >= 0 && y >= 0 && !own.contains(&(x as usize, y as usize))
-    });
+    let whole = [first, second]
+        .iter()
+        .flat_map(|st| step_cells(st, width(so)))
+        .all(|(x, y)| x >= 0 && y >= 0 && !own.contains(&(x as usize, y as usize)));
     whole.then_some((Stalk { steps: vec![first, second], tip: end, angle }, new))
 }
 
@@ -461,7 +462,8 @@ pub fn reshape(
             let mut best: Option<((usize, u64, usize, usize), Stalk, Vec<(usize, usize)>)> = None;
             for s in &colony.stalks {
                 let foot = s.foot();
-                for ((x, y), angle, d) in feet_along_surface(occ, grid, behind, (foot.0 as usize, foot.1 as usize), reach)
+                for ((x, y), angle, d) in
+                    feet_along_surface(occ, grid, behind, (foot.0 as usize, foot.1 as usize), reach)
                 {
                     let key = (d, hash64(seed, colony.id as u64, step, x as u64), x, y);
                     if best.as_ref().is_some_and(|(k, _, _)| *k <= key) {
@@ -633,8 +635,8 @@ mod tests {
         fn plant(&mut self, foot: (usize, usize), angle: f32) -> usize {
             let so = soft();
             let l = self.layer as usize;
-            let (stalk, cells) =
-                start_stalk(foot, angle, &so, &self.corals.occ[l], &self.grid, &HashSet::new()).expect("the foot is free");
+            let (stalk, cells) = start_stalk(foot, angle, &so, &self.corals.occ[l], &self.grid, &HashSet::new())
+                .expect("the foot is free");
             for (x, y) in &cells {
                 self.corals.occ[l].set(&self.grid, *x, *y, SOFT);
             }
@@ -950,7 +952,8 @@ mod tests {
         assert_eq!(stalk.height(), 3);
         assert_eq!(stalk.far_end(), ((foot.0 + 2) as u16, foot.1 as u16), "three steps out along the way out");
         assert!(stalk.steps.iter().all(|st| !st.upright), "it runs sideways: its side cells are above and below");
-        let cells: HashSet<(usize, usize)> = s.corals.colonies[i].cells.iter().map(|k| (k.x as usize, k.y as usize)).collect();
+        let cells: HashSet<(usize, usize)> =
+            s.corals.colonies[i].cells.iter().map(|k| (k.x as usize, k.y as usize)).collect();
         let want: HashSet<(usize, usize)> = (0..3).flat_map(|dx| (19..=21).map(move |y| (foot.0 + dx, y))).collect();
         assert_eq!(cells, want);
         s.check();
@@ -972,7 +975,8 @@ mod tests {
         assert!(stalk.angle.abs() < 0.2, "it points up now: {}", stalk.angle);
         // each step turned by no more than the species allows
         let so = soft();
-        let cells: HashSet<(usize, usize)> = s.corals.colonies[i].cells.iter().map(|k| (k.x as usize, k.y as usize)).collect();
+        let cells: HashSet<(usize, usize)> =
+            s.corals.colonies[i].cells.iter().map(|k| (k.x as usize, k.y as usize)).collect();
         assert_eq!(cells, stalk_cells(stalk, &so).into_iter().collect(), "its cells are those of its steps");
         s.check();
     }
@@ -990,7 +994,11 @@ mod tests {
         let stalk = &s.corals.colonies[i].stalks[0];
         assert!(stalk.steps[..3].iter().all(|st| st.x == 20 && st.upright), "it hangs straight down at first");
         assert_eq!(stalk.steps[2].y, 22);
-        assert!(stalk.far_end().0 as usize > 15 * FINE + 1, "it ends outside the ledge's columns: {:?}", stalk.far_end());
+        assert!(
+            stalk.far_end().0 as usize > 15 * FINE + 1,
+            "it ends outside the ledge's columns: {:?}",
+            stalk.far_end()
+        );
         s.check();
     }
 
@@ -1017,7 +1025,8 @@ mod tests {
         assert_eq!(stalk.angle, FRAC_PI_2, "and it goes out to the right");
         assert_eq!(new.len(), 6);
         // the distance is counted along the surface: the foot is within reach by that count
-        let found = feet.iter().find(|(cell, _, _)| *cell == (stalk.foot().0 as usize, stalk.foot().1 as usize)).unwrap();
+        let found =
+            feet.iter().find(|(cell, _, _)| *cell == (stalk.foot().0 as usize, stalk.foot().1 as usize)).unwrap();
         assert!(found.2 >= 2 && found.2 <= soft().spread_cells as usize, "{found:?}");
         assert!(feet.windows(2).all(|p| p[0].2 <= p[1].2), "nearest first");
     }

@@ -219,3 +219,29 @@ test("a_sample_takes_only_the_bodys_cells", () => {
   sampleCells(values, 2, Uint8Array.of(0, 0), 2, 1, 4, 3, 1, out);
   assert.deepEqual([...out], [0, 0]);
 });
+
+test("the_detail_shade_keeps_the_relief_and_drops_the_tilt", () => {
+  const cw = 30, ch = 30, px = 4;
+  // a block 12 cells tall: within three cells of its top it faces up, of its bottom down
+  const mask = maskOf(cw, ch, (i, j) => i >= 5 && i < 25 && j >= 5 && j < 17);
+  const smooth = bodyOf(mask, cw, ch, px, { below: 0, rough: 0 });
+  const full = shadeOf(smooth), fine = shadeOf(smooth, { detail: 1.5 * px });
+  const x = 15 * px;
+  for (const c of [0.25, 1.25, 2.25]) {
+    const upper = Math.round((5 + c) * px), lower = Math.round((17 - c) * px) - 1;
+    const tilt = (s) => s[upper * smooth.w + x] / s[lower * smooth.w + x];
+    assert.ok(tilt(full) > 2, `${c} cells in, the full shade lights the top more: ${tilt(full)}`);
+    assert.ok(Math.abs(tilt(fine) - 1) < 1e-3, `${c} cells in, the detail shade does not: ${tilt(fine)}`);
+  }
+  // the outline falls off: darker at the edge than inside
+  assert.ok(fine[(5 * px) * smooth.w + x] < fine[(11 * px) * smooth.w + x]);
+  // it still averages one, and a rough body keeps its bumps
+  const rough = bodyOf(lumpy(34, 20), 34, 20, px, { seed: 3 });
+  const s = shadeOf(rough, { detail: 1.5 * px });
+  const vals = [...s].filter((_, o) => rough.inside[o]);
+  const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
+  const spread = Math.sqrt(vals.reduce((a, b) => a + (b - mean) ** 2, 0) / vals.length);
+  assert.ok(Math.abs(mean - 1) < 0.02, `mean ${mean}`);
+  assert.ok(spread > 0.03, `the relief shows: spread ${spread}`);
+  assert.ok(noNaN(s));
+});

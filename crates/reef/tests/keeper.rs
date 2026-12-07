@@ -141,6 +141,12 @@ async fn a_layout_is_a_picture_with_its_litres() {
     assert_eq!(get(s.addr, path, false).await.status, 401);
     assert_eq!(get(s.addr, "/api/layout?length_cells=10&depth_m=0.3&seed=4", true).await.status, 400);
     assert_eq!(get(s.addr, "/api/layout?length_cells=75", true).await.status, 400);
+    // the rock can be chosen, within its range
+    let rocky = get(s.addr, "/api/layout?length_cells=75&depth_m=0.3&seed=4&rocks=1&rock_height=0.9", true).await;
+    assert_eq!(rocky.status, 200);
+    assert_ne!(rocky.bytes, picture.bytes);
+    assert_eq!(get(s.addr, "/api/layout?length_cells=75&depth_m=0.3&seed=4&rocks=25", true).await.status, 400);
+    assert_eq!(get(s.addr, "/api/layout?length_cells=75&depth_m=0.3&seed=4&rock_height=0.95", true).await.status, 400);
     s.shutdown().await.unwrap();
 }
 

@@ -5,15 +5,16 @@
 
 use crate::config::{FINE, HEIGHT_FINE, Layer};
 use crate::coral::Corals;
-use crate::coral::needs::Needs;
 use crate::coral::frag::Frag;
+use crate::coral::needs::Needs;
 use crate::flow::Flow;
 use crate::light::{LightField, N_BANDS, light_from_profile, row_profile};
 use crate::world::World;
 
 /// The light of both layers on the fine grid at the brightest step of the tank's own lamp
 /// schedule (the lamp's caps applied, no moonlight), through the open water as it is now
-/// and with the shapes as they are.
+/// and with the shapes as they are. In front of the rock it is the light a coral there gets
+/// (`World::held_on_face`): no more than the rock's face receives.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NoonLight {
     /// Per layer (`Layer as usize`), photon flux per band in every fine cell.
@@ -43,12 +44,16 @@ impl NoonLight {
             .unwrap_or([0.0; N_BANDS]);
         let profile = row_profile(HEIGHT_FINE, &top, &world.conc_pool(), &world.params);
         let scatter = world.params.light.scatter;
-        NoonLight {
-            light: [
-                light_from_profile(&world.fine(Layer::Rock), &profile, scatter),
-                light_from_profile(&world.fine(Layer::Front), &profile, scatter),
-            ],
+        let mut front = light_from_profile(&world.fine(Layer::Front), &profile, scatter);
+        // a frag in front of the rock lies against the rock's face and gets no more than it
+        let w = world.grid.w * FINE;
+        for (i, cell) in front.cell.iter_mut().enumerate() {
+            let (x, y) = (i % w, i / w);
+            if let Some(face) = world.faces.on_face(x, y, &profile[y]) {
+                *cell = std::array::from_fn(|b| cell[b].min(face[b]));
+            }
         }
+        NoonLight { light: [light_from_profile(&world.fine(Layer::Rock), &profile, scatter), front] }
     }
 
     /// The largest PAR (µmol photons per m² per s, from 400 nm) over the fine cells a frag of
@@ -86,7 +91,7 @@ pub struct Fit {
 
 /// Light is enough from `par_min` to `par_stress` inclusive: never with no `par_min`, with
 /// no upper end with no `par_stress`. No shape, no light.
-fn light_level(par: Option<f64>, needs: &Needs) -> Level {
+pub(crate) fn light_level(par: Option<f64>, needs: &Needs) -> Level {
     let par = par.unwrap_or(0.0);
     if needs.par_stress.is_some_and(|most| par > most) {
         Level::TooMuch
@@ -98,7 +103,7 @@ fn light_level(par: Option<f64>, needs: &Needs) -> Level {
 }
 
 /// Current is enough at or above `flow_min`; more is never too much.
-fn flow_level(flow_m_s: f64, needs: &Needs) -> Level {
+pub(crate) fn flow_level(flow_m_s: f64, needs: &Needs) -> Level {
     if needs.flow_min.is_some_and(|least| flow_m_s >= least) { Level::Ok } else { Level::TooLittle }
 }
 
@@ -151,7 +156,10 @@ pub fn places(world: &World, noon: &NoonLight, needs: &Needs, species: usize) ->
             for x in 0..w {
                 // a frag takes its own cell: most cells fail here, before its shape is made
                 if !fine.is_water(x, y)
-                    || world.corals.can_place_beside(grids, species, layer, x, y, &world.params, n_patches, Frag::Shop).is_err()
+                    || world
+                        .corals
+                        .can_place_beside(grids, species, layer, x, y, &world.params, n_patches, Frag::Shop)
+                        .is_err()
                 {
                     continue;
                 }
@@ -364,7 +372,10 @@ pub fn check_place(world: &World, species: usize, taken: &[(usize, usize)]) -> O
         .map(|i| (i % fw, i / fw))
         .filter(|(x, y)| taken.iter().all(|(px, py)| px.abs_diff(*x) + py.abs_diff(*y) >= CHECK_APART))
         .filter(|(x, y)| {
-            world.corals.can_place_shop([&world.grid, &world.front], species, Layer::Rock, *x, *y, &world.params).is_ok()
+            world
+                .corals
+                .can_place_shop([&world.grid, &world.front], species, Layer::Rock, *x, *y, &world.params)
+                .is_ok()
         })
         .map(|(x, y)| ((x, y), flow_at(x, y)))
         .collect();

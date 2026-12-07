@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { CMF, XYZ_TO_SRGB, REFLECTANCE, EXPOSURE, GRAIN, BRADFORD, ADAPTATION } from "../client/js/palette.js";
+import { CMF, XYZ_TO_SRGB, REFLECTANCE, EXPOSURE, GRAIN, CONES, ADAPTATION } from "../client/js/palette.js";
 
 // The tests of the conversion itself make their converters with an exposure of 1 (a perfect
 // white under the full lamp just reaches full scale); `the_exposure_is_set_for_lit_sand` is
@@ -273,10 +273,13 @@ test("deep_blue_and_violet_light_are_shown_not_lost", () => {
   // band alone, on white
   const reef = makeConverter(BAND_NM, REEF_LAMP, 0.5);
   const lin = new Float64Array(4);
+  reef.linear(full, WHITE, lin, 0);
+  const lampY = lin[3];
   for (const bands of [[410, 430], [450]]) {
     const spectrum = BAND_NM.map((nm) => (bands.includes(nm) ? 255 : 0));
     reef.linear(spectrum, WHITE, lin, 0);
-    assert.ok(lin[3] < 0.02, `${bands}: luminance ${lin[3]}`);
+    // under a tenth of the full lamp's luminance (unadapted as adapted: the adaptation keeps it)
+    assert.ok(lin[3] < 0.1 * lampY, `${bands}: luminance ${lin[3]} of ${lampY}`);
     const got = rgb(reef, spectrum, WHITE);
     assert.ok(got[2] > 100 && got[2] > 2 * got[1], `${bands}: ${got}`);
   }
@@ -473,9 +476,27 @@ test("a_lamp_with_one_channel_does_not_blow_up", () => {
   }
 });
 
-test("the_bradford_matrix_maps_white_to_equal_cones", () => {
-  // Bradford's cone matrix gives the equal-energy white (X = Y = Z = 1) equal responses.
-  for (const row of BRADFORD) assert.ok(Math.abs(row[0] + row[1] + row[2] - 1) < 1e-3, `${row}`);
+test("the_cone_matrix_maps_white_to_equal_cones", () => {
+  // the equal-energy white (X = Y = Z = 1) gives equal responses
+  for (const row of CONES) assert.ok(Math.abs(row[0] + row[1] + row[2] - 1) < 1e-3, `${row}`);
+});
+
+test("daylight_is_never_green_to_an_eye_adapted_to_the_reef_lamp", () => {
+  // CIE D65 (relative power, 390 to 690 nm by 20 nm) as photons, on grey, through a converter
+  // adapted to the reef lamp: a blue lamp leaves the eye seeing white light warm (less blue),
+  // never greener than red
+  const power = [54.6, 91.5, 86.7, 117.0, 114.9, 108.8, 107.8, 107.7, 104.0, 96.3, 88.7, 89.6, 83.3, 80.0, 82.3, 69.7];
+  const photons = power.map((e, b) => e * BAND_NM[b]);
+  const scale = 255 / Math.max(...photons.map((v, b) => v / REEF_LAMP[b]));
+  const day = photons.map((v, b) => (v / REEF_LAMP[b]) * scale);
+  const lin = new Float64Array(4);
+  const grey = new Array(16).fill(0.5);
+  makeConverter(BAND_NM, REEF_LAMP).linear(day, grey, lin, 0);
+  assert.ok(lin[1] <= lin[0] && lin[2] < lin[0], `daylight shows as ${[...lin].slice(0, 3)}`);
+  // unadapted, daylight on grey is grey
+  makeConverter(BAND_NM, REEF_LAMP, 0).linear(day, grey, lin, 0);
+  const top = Math.max(lin[0], lin[1], lin[2]);
+  for (let c = 0; c < 3; c++) assert.ok(lin[c] / top > 0.95, `unadapted ${[...lin].slice(0, 3)}`);
 });
 
 test("the_exposure_is_set_for_lit_sand", () => {
@@ -496,24 +517,14 @@ test("the_exposure_is_set_for_lit_sand", () => {
   assert.deepEqual(rgb(conv, full, WHITE), rgb(makeConverter(BAND_NM, REEF_LAMP, ADAPTATION, 1), full, WHITE));
 });
 
-// Bruce Lindbloom's white points (brucelindbloom.com, "Chromatic Adaptation" and the
-// reference white table), Y = 1: the ones his published matrices are made with.
+// Bruce Lindbloom's white points (brucelindbloom.com, reference white table), Y = 1.
 const LINDBLOOM_D65 = [0.95047, 1.0, 1.08883];
 const LINDBLOOM_D50 = [0.96422, 1.0, 0.82521];
-// His Bradford matrix from D65 to D50 (XYZ in, XYZ out, rows X, Y, Z).
-const LINDBLOOM_D65_TO_D50 = [
-  [1.0478112, 0.0228866, -0.050127],
-  [0.0295424, 0.9904844, -0.0170491],
-  [-0.0092345, 0.0150436, 0.7521316],
-];
 
-test("full_adaptation_is_the_published_bradford_matrix", () => {
+test("full_adaptation_takes_one_white_to_the_other", () => {
   const m = adaptationMatrix(LINDBLOOM_D65, LINDBLOOM_D50, 1);
-  for (let i = 0; i < 3; i++) {
-    for (let j = 0; j < 3; j++) {
-      assert.ok(Math.abs(m[i][j] - LINDBLOOM_D65_TO_D50[i][j]) < 1e-4, `[${i}][${j}] ${m[i][j]}`);
-    }
-  }
+  const got = m.map((row) => row[0] * LINDBLOOM_D65[0] + row[1] * LINDBLOOM_D65[1] + row[2] * LINDBLOOM_D65[2]);
+  for (let i = 0; i < 3; i++) assert.ok(Math.abs(got[i] - LINDBLOOM_D50[i]) < 1e-9, `${got}`);
   // no adaptation is no change
   const none = adaptationMatrix(LINDBLOOM_D65, LINDBLOOM_D50, 0);
   for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) assert.ok(Math.abs(none[i][j] - (i === j ? 1 : 0)) < 1e-12);

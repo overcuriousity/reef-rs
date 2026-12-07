@@ -22,8 +22,7 @@ use crate::net::N_OUT;
 use crate::params::Params;
 use crate::reactions::{
     ABSORB_C, BUILD_TISSUE, BURN_RESERVE, CALCIFY, DIGEST_C, DIGEST_N, DIGEST_P, FIX_C, MINERALISE_N, MINERALISE_P,
-    MUCUS, N_FROM_NO3, N_FROM_TAN,
-    P_FROM_PO4, Reaction, STORE_C,
+    MUCUS, N_FROM_NO3, N_FROM_TAN, P_FROM_PO4, Reaction, STORE_C,
 };
 use crate::strain::{Pigment, pigment_absorption};
 use crate::transport::boundary_layer_m;

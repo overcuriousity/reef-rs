@@ -553,7 +553,10 @@ mod tests {
         let text = table(&v);
         assert_eq!(v.from_version, 7);
         assert!(text.contains("file format 7 upgraded to 8"), "{text}");
-        assert!(text.contains("note: format 7 upgraded to 8: the current computed in three dimensions, once"), "{text}");
+        assert!(
+            text.contains("note: format 7 upgraded to 8: the current computed in three dimensions, once"),
+            "{text}"
+        );
         let b = load(&dir.join("b.reef")).unwrap();
         assert_eq!(b.corals.colonies.len(), 3);
         // the fixture was written while the default was 0.3: with its own parameters kept,

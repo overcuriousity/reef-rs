@@ -9,11 +9,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::WorldConfig;
 use crate::config::Layer;
+use crate::config::WorldConfig;
 use crate::coral::species::{BodyPlan, ColourForm, Stony, built_in};
 use crate::coral::{CoralCell, DayTotals, Occupancy, Tip};
-use crate::net::Net;
 use crate::current::compute_current;
 use crate::dynamics::Event;
 use crate::equipment::Equipment;
@@ -21,7 +20,10 @@ use crate::fields::{N_FIELDS, PoreFields};
 use crate::grid::Grid;
 use crate::inventory::Ledger;
 use crate::light::{LightField, N_BANDS, TankClock};
-use crate::params::{CoralParams, EquipmentParams, LightParams, LiveRock, Microbe, Organic, Physics, PlumeParams, Start};
+use crate::net::Net;
+use crate::params::{
+    CoralParams, EquipmentParams, LightParams, LiveRock, Microbe, Organic, Physics, PlumeParams, Start,
+};
 use crate::strain::Registry;
 
 /// What the upgrade says it changed, for `reef migrate`.
@@ -154,7 +156,10 @@ impl Colony {
                 .stalks
                 .iter()
                 .map(|s| {
-                    assert!(s.steps.iter().all(|step| step.upright && step.x == s.foot().0), "format 7 knows upright stalks only");
+                    assert!(
+                        s.steps.iter().all(|step| step.upright && step.x == s.foot().0),
+                        "format 7 knows upright stalks only"
+                    );
                     Stalk { x: s.foot().0 - (width / 2) as u16, base_y: s.foot().1, height: s.height() as u16 }
                 })
                 .collect(),
@@ -494,6 +499,7 @@ impl World {
             ledger: self.ledger,
             light: LightField::default(),
             light_front: LightField::default(),
+            faces: Default::default(),
             light_profile: self.light_profile,
             params,
             growth_c: self.growth_c,
@@ -550,7 +556,10 @@ impl World {
                     .colonies
                     .iter()
                     .map(|k| {
-                        let width = w.corals.species[k.species as usize].soft.as_ref().map_or(3, |s| s.stalk_width_cells.round() as usize);
+                        let width = w.corals.species[k.species as usize]
+                            .soft
+                            .as_ref()
+                            .map_or(3, |s| s.stalk_width_cells.round() as usize);
                         Colony::from_current(k, width)
                     })
                     .collect(),

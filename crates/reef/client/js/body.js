@@ -83,12 +83,15 @@ function boxBlur(src, pw, ph, r) {
 // seed: an integer. below: what counts beneath the grid's bottom (1 solid, 0 empty).
 // Returns { w, h, inside: Uint8Array (1 = in the body), height: Float32Array (0 outside),
 // nx, ny, nz: Float32Array (the unit surface normal, x right, y down, z toward the viewer; 0, 0, 1
-// outside) }, each w × h, row by row.
+// outside), relief: Float32Array (the seeded noise's part of the height alone) }, each w × h,
+// row by row, and zx, zy: the factors that turn a difference of height between a pixel's two
+// neighbours into the slope.
 export function bodyOf(mask, cw, ch, pxPerCell, { edge = 1, bulge = 3, rough = 0.1, seed = 0, below = 1 } = {}) {
   const w = pixels(cw, pxPerCell), h = pixels(ch, pxPerCell), size = w * h;
   const inside = new Uint8Array(size), height = new Float32Array(size);
   const nx = new Float32Array(size), ny = new Float32Array(size), nz = new Float32Array(size).fill(1);
-  const body = { w, h, inside, height, nx, ny, nz };
+  const relief = new Float32Array(size);
+  const body = { w, h, inside, height, nx, ny, nz, relief, zx: 0, zy: 0 };
   if (size === 0) return body;
   const sx = cw / w, sy = ch / h;
   // The pixel centre nearest the middle of a one-cell line is at most half a pixel from it.
@@ -126,13 +129,15 @@ export function bodyOf(mask, cw, ch, pxPerCell, { edge = 1, bulge = 3, rough = 0
     const o = y * w + x;
     inside[o] = 1;
     const t = Math.min(1, Math.max(0, (sample(thick, u, v) - 0.2) / 0.65));
-    height[o] = Math.pow(t, 0.75)
-      + rough * (1.2 * noise(x / 22, y / 22, seed, 2) + 0.4 * noise(x / 7, y / 7, seed, 3) + 0.1 * noise(x / 2, y / 2, seed, 4));
+    relief[o] = rough * (1.2 * noise(x / 22, y / 22, seed, 2) + 0.4 * noise(x / 7, y / 7, seed, 3) + 0.1 * noise(x / 2, y / 2, seed, 4));
+    height[o] = Math.pow(t, 0.75) + relief[o];
   }
 
   // The normal from the height's slope: a neighbour outside the body counts as height 0 (the
   // surface falls away at the outline), one beyond the picture's border as level.
   const zx = RELIEF / (2 * sx), zy = RELIEF / (2 * sy);
+  body.zx = zx;
+  body.zy = zy;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const o = y * w + x;
     if (!inside[o]) continue;
@@ -149,19 +154,44 @@ export function bodyOf(mask, cw, ch, pxPerCell, { edge = 1, bulge = 3, rough = 0
 // from the front: brighter where the surface faces the light and where it stands out, darker on
 // undersides and at the outline. Its mean over the body's pixels is 1; `strength` (0 to 1) takes
 // it from flat (0, every pixel 1) to full. Returns a Float32Array w × h, 0 outside the body.
-export function shadeOf(body, { strength = 1 } = {}) {
-  const { inside, height, nx, ny, nz } = body, out = new Float32Array(inside.length);
-  let sum = 0, n = 0;
-  for (let o = 0; o < inside.length; o++) {
-    if (!inside[o]) continue;
-    const facing = Math.max(0, nx[o] * LIGHT[0] + ny[o] * LIGHT[1] + nz[o] * LIGHT[2]);
-    const s = (AMBIENT + (1 - AMBIENT) * facing) * (0.6 + 0.4 * Math.min(1, Math.max(0, height[o])));
-    out[o] = s;
-    sum += s;
-    n++;
+//
+// With `detail` (a width in pixels, above 0) the shade holds the fine relief alone, for a body
+// whose light already follows the way its faces turn (the rock: its cells' light is that of
+// their faces): the surface's normal is taken from the seeded noise's part of the height only
+// (`relief`), so bumps and pits show but no part of the body faces the light more than another,
+// and the outline falls off evenly all round over `detail` pixels (the share of the body's pixels
+// within `detail` around, from ½ at the outline to 1), as a darkening, not a slope.
+export function shadeOf(body, { strength = 1, detail = 0 } = {}) {
+  const { w, h, inside, height, nx, ny, nz } = body, out = new Float32Array(inside.length);
+  const r = Math.round(detail);
+  if (r > 0 && out.length > 0) {
+    const { relief, zx, zy } = body;
+    const near = boxBlur(Float32Array.from(inside), w, h, r);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const o = y * w + x;
+      if (!inside[o]) continue;
+      // beyond the outline the relief continues as at the pixel: no slope from the outline
+      const rc = relief[o];
+      const at = (q, ok) => (ok && inside[q] ? relief[q] : rc);
+      const ax = -(at(o + 1, x + 1 < w) - at(o - 1, x > 0)) * zx, ay = -(at(o + w, y + 1 < h) - at(o - w, y > 0)) * zy;
+      const n = Math.hypot(ax, ay, 1);
+      const facing = Math.max(0, (ax * LIGHT[0] + ay * LIGHT[1] + LIGHT[2]) / n);
+      // the plain surface (normal toward the viewer) has facing LIGHT[2]; the bumps vary around it
+      const bump = (AMBIENT + (1 - AMBIENT) * facing) / (AMBIENT + (1 - AMBIENT) * LIGHT[2]);
+      const rim = Math.min(1, Math.max(0, 2 * near[o] - 1));
+      out[o] = bump * (0.6 + 0.4 * rim);
+    }
+  } else {
+    for (let o = 0; o < inside.length; o++) {
+      if (!inside[o]) continue;
+      const facing = Math.max(0, nx[o] * LIGHT[0] + ny[o] * LIGHT[1] + nz[o] * LIGHT[2]);
+      out[o] = (AMBIENT + (1 - AMBIENT) * facing) * (0.6 + 0.4 * Math.min(1, Math.max(0, height[o])));
+    }
   }
-  if (n === 0) return out;
-  const mean = sum / n;
+  let sum = 0, count = 0;
+  for (let o = 0; o < inside.length; o++) if (inside[o]) { sum += out[o]; count++; }
+  if (count === 0) return out;
+  const mean = sum / count;
   for (let o = 0; o < inside.length; o++) if (inside[o]) out[o] = 1 + strength * (out[o] / mean - 1);
   return out;
 }

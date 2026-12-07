@@ -1027,7 +1027,8 @@ impl<C: WallClock> Sim<C> {
             },
             Request::FastForward { days, plan } => {
                 let channels = self.world.equip.lamp.channels.len();
-                let custom = plan.custom_changer().map(|c| reef_core::equipment::validate(&c, &self.world.cfg, channels));
+                let custom =
+                    plan.custom_changer().map(|c| reef_core::equipment::validate(&c, &self.world.cfg, channels));
                 let keep = self.store.keep_copies();
                 let most = keep.saturating_sub(1).min(u32::MAX as usize) as u32;
                 if !(1..=MAX_FAST_FORWARD_DAYS).contains(&days) {
@@ -2183,11 +2184,23 @@ mod tests {
         let (store, h) = start(&dir, small_world(), &clock, opts());
         let setting = Command::SetWaterChanger { every_days: 3.0, fraction: 0.05 };
         assert!(ask(&h, Request::Command(setting)).is_ok());
-        assert!(matches!(ask(&h, Request::FastForward { days: 0, plan: FastForwardPlan::default() }), Err(ReplyError::BadRequest(_))));
-        assert!(matches!(ask(&h, Request::FastForward { days: 3651, plan: FastForwardPlan::default() }), Err(ReplyError::BadRequest(_))));
-        assert_eq!(ask(&h, Request::FastForward { days: 2, plan: FastForwardPlan::default() }), Ok(json!({ "days": 2 })));
+        assert!(matches!(
+            ask(&h, Request::FastForward { days: 0, plan: FastForwardPlan::default() }),
+            Err(ReplyError::BadRequest(_))
+        ));
+        assert!(matches!(
+            ask(&h, Request::FastForward { days: 3651, plan: FastForwardPlan::default() }),
+            Err(ReplyError::BadRequest(_))
+        ));
+        assert_eq!(
+            ask(&h, Request::FastForward { days: 2, plan: FastForwardPlan::default() }),
+            Ok(json!({ "days": 2 }))
+        );
         // while it runs: no other fast forward, no commands, no rollback; questions are answered
-        assert!(matches!(ask(&h, Request::FastForward { days: 1, plan: FastForwardPlan::default() }), Err(ReplyError::Conflict(_))));
+        assert!(matches!(
+            ask(&h, Request::FastForward { days: 1, plan: FastForwardPlan::default() }),
+            Err(ReplyError::Conflict(_))
+        ));
         assert!(matches!(ask(&h, Request::Command(Command::Feed { grams: 0.1 })), Err(ReplyError::Conflict(_))));
         assert!(matches!(ask(&h, Request::Rollback { day: 0 }), Err(ReplyError::Conflict(_))));
         let id = h.frames().borrow().strains[0].id;
@@ -2214,11 +2227,23 @@ mod tests {
         let (store, h) = start(&dir, small_world(), &clock, opts());
         let setting = Command::SetWaterChanger { every_days: 3.0, fraction: 0.05 };
         assert!(ask(&h, Request::Command(setting)).is_ok());
-        assert!(matches!(ask(&h, Request::FastForward { days: 0, plan: FastForwardPlan::default() }), Err(ReplyError::BadRequest(_))));
-        assert!(matches!(ask(&h, Request::FastForward { days: 3651, plan: FastForwardPlan::default() }), Err(ReplyError::BadRequest(_))));
-        assert_eq!(ask(&h, Request::FastForward { days: 2, plan: FastForwardPlan::default() }), Ok(json!({ "days": 2 })));
+        assert!(matches!(
+            ask(&h, Request::FastForward { days: 0, plan: FastForwardPlan::default() }),
+            Err(ReplyError::BadRequest(_))
+        ));
+        assert!(matches!(
+            ask(&h, Request::FastForward { days: 3651, plan: FastForwardPlan::default() }),
+            Err(ReplyError::BadRequest(_))
+        ));
+        assert_eq!(
+            ask(&h, Request::FastForward { days: 2, plan: FastForwardPlan::default() }),
+            Ok(json!({ "days": 2 }))
+        );
         // while it runs: no other fast forward, no commands, no rollback; questions are answered
-        assert!(matches!(ask(&h, Request::FastForward { days: 1, plan: FastForwardPlan::default() }), Err(ReplyError::Conflict(_))));
+        assert!(matches!(
+            ask(&h, Request::FastForward { days: 1, plan: FastForwardPlan::default() }),
+            Err(ReplyError::Conflict(_))
+        ));
         assert!(matches!(ask(&h, Request::Command(Command::Feed { grams: 0.1 })), Err(ReplyError::Conflict(_))));
         assert!(matches!(ask(&h, Request::Rollback { day: 0 }), Err(ReplyError::Conflict(_))));
         let id = h.frames().borrow().strains[0].id;

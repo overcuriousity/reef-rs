@@ -1606,3 +1606,17 @@ new section there would have needed a new save format. Entered before any advice
   2026-12-07 as search-result summaries; the pages were not opened. Cited but not checked.
 - `change.target_share` 0.8, `change.min` 0.05, `change.max` 0.25, `trend.days` 3: the
   design's own choices.
+
+## 2026-12-07: the eye adapts in the physiological cone space (display only)
+
+- `BRADFORD` is replaced by `CONES`, the Hunt-Pointer-Estevez cone matrix normalised to the
+  equal-energy white (CIECAM02; quoted from memory, not opened). Reason: Bradford's sharpened
+  middle cone answers deep blue light with a strongly negative response, so adapted to the blue
+  reef lamp it raised green almost twice as much as red (gains 1.96 against 1.19 at full
+  adaptation), and daylight on grey showed green (0.37, 1.00, 0.30 relative R, G, B). With the
+  physiological cones the gains are 0.93 and 1.14, and daylight shows warm (1.00, 0.64, 0.35),
+  as white light looks to an eye adapted to a blue lamp; unadapted it is grey.
+- Under the full reef lamp a white surface is unchanged (131,107,255); sand and rock turn a
+  little warmer (sand 132,117,238 to 141,110,238; rock 115,102,206 to 123,95,207). Dusk, the
+  blue channels alone, loses its faint violet.
+- No simulation outcome is involved.

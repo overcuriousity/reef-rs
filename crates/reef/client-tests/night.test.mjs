@@ -16,7 +16,7 @@ import {
   ungained,
 } from "../client/js/night.js";
 import { makeConverter, srgbByte } from "../client/js/colour.js";
-import { REFLECTANCE } from "../client/js/palette.js";
+import { REFLECTANCE, ROCK_DETAIL_CELLS } from "../client/js/palette.js";
 import { withoutGain } from "../client/js/protocol.js";
 import { bodyOf, shadeOf } from "../client/js/body.js";
 
@@ -134,7 +134,7 @@ function rockShade() {
     for (let x = 0; x < cw; x++) mask[y * cw + x] = (x - 5.5) ** 2 / 30 + (y - 6) ** 2 / 20 < 1 ? 1 : 0;
   }
   const body = bodyOf(mask, cw, ch, 4, { seed: 7, below: 1 });
-  const shade = shadeOf(body);
+  const shade = shadeOf(body, { detail: ROCK_DETAIL_CELLS * 4 });
   return [...shade].filter((_, o) => body.inside[o]);
 }
 

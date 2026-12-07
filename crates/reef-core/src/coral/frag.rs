@@ -91,7 +91,8 @@ pub fn shop_frag(fine: &Fine, behind: Option<&Grid>, sp: &SpeciesDef, x: usize, 
             // it must stand: its first disc touches something solid, or has rock behind it
             let solid = |cx: i64, cy: i64| {
                 fine.in_bounds(cx, cy)
-                    && (fine.is_rock(cx as usize, cy as usize) || (behind.is_some() && fine.is_sand(cx as usize, cy as usize)))
+                    && (fine.is_rock(cx as usize, cy as usize)
+                        || (behind.is_some() && fine.is_sand(cx as usize, cy as usize)))
             };
             let footed = cells
                 .iter()
@@ -165,17 +166,21 @@ pub fn shop_frag(fine: &Fine, behind: Option<&Grid>, sp: &SpeciesDef, x: usize, 
             };
             let mut taken: HashSet<(usize, usize)> = HashSet::new();
             let high = (SOFT_FRAG_M / FINE_M).round() as usize;
-            let Some((first, cells)) = soft::straight_stalk((x, y), angle, high, so, fine.occ, fine.grid, &taken) else {
+            let Some((first, cells)) = soft::straight_stalk((x, y), angle, high, so, fine.occ, fine.grid, &taken)
+            else {
                 return Err("the frag does not fit: its stalk has no room to stand out of the rock".into());
             };
             taken.extend(cells.iter().copied());
             let mut shape = FragShape { cells, tips: Vec::new(), stalks: vec![first] };
             let later = (high as f64 * LATER_STALKS).round() as usize;
-            for (foot, angle, _) in soft::feet_along_surface(fine.occ, fine.grid, behind, (x, y), so.spread_cells as usize) {
+            for (foot, angle, _) in
+                soft::feet_along_surface(fine.occ, fine.grid, behind, (x, y), so.spread_cells as usize)
+            {
                 if shape.stalks.len() == SOFT_STALKS {
                     break;
                 }
-                if let Some((stalk, cells)) = soft::straight_stalk(foot, angle, later, so, fine.occ, fine.grid, &taken) {
+                if let Some((stalk, cells)) = soft::straight_stalk(foot, angle, later, so, fine.occ, fine.grid, &taken)
+                {
                     taken.extend(cells.iter().copied());
                     shape.cells.extend(cells);
                     shape.stalks.push(stalk);
@@ -234,7 +239,8 @@ mod tests {
     fn a_pocillopora_frag_is_five_centimetres_high_with_branches() {
         let w = small_world(3);
         let (frag, (x, y)) = frag_of(&w, 0);
-        let (top, bottom) = (frag.cells.iter().map(|c| c.1).min().unwrap(), frag.cells.iter().map(|c| c.1).max().unwrap());
+        let (top, bottom) =
+            (frag.cells.iter().map(|c| c.1).min().unwrap(), frag.cells.iter().map(|c| c.1).max().unwrap());
         assert!((17..=18).contains(&(bottom - top + 1)), "{} fine cells of 3 mm high", bottom - top + 1);
         assert_eq!(bottom, y + 2, "its foot is the disc round the place");
         assert!(frag.cells.contains(&(x, y)));
@@ -329,7 +335,11 @@ mod tests {
         // open water with nothing near: twenty cells clear all round
         let open = all()
             .find(|(x, y)| {
-                *x > 25 && *y > 25 && (0..40).all(|d| (0..40).all(|e| w.grid.kind((x + d - 20) / FINE, (y + e - 20) / FINE) == CellKind::Water))
+                *x > 25
+                    && *y > 25
+                    && (0..40).all(|d| {
+                        (0..40).all(|e| w.grid.kind((x + d - 20) / FINE, (y + e - 20) / FINE) == CellKind::Water)
+                    })
             })
             .unwrap();
         for species in 0..2 {
@@ -367,7 +377,9 @@ mod tests {
         let p = low.params.clone();
         // standing on the rock: the stony piece of 5 cm has no room, xenia's stalk of 15 mm has
         let fits = |species: usize| {
-            (0..occ.w).any(|x| low.corals.can_place_shop([&low.grid, &low.front], species, Layer::Rock, x, 4 * FINE - 1, &p).is_ok())
+            (0..occ.w).any(|x| {
+                low.corals.can_place_shop([&low.grid, &low.front], species, Layer::Rock, x, 4 * FINE - 1, &p).is_ok()
+            })
         };
         assert!(!fits(0), "8 fine cells of water are not room for 5 cm");
         assert!(fits(1), "and they are room for a stalk of 5 fine cells");
@@ -379,7 +391,9 @@ mod tests {
         let grids = [&w.grid, &w.front];
         for species in 0..2 {
             let (x, y) = shop_site(&w, species, Layer::Rock, 0, 0);
-            let at = |px: usize, py: usize, radius: usize| nearest_place(&w.corals, grids, species, Layer::Rock, px, py, radius, &w.params);
+            let at = |px: usize, py: usize, radius: usize| {
+                nearest_place(&w.corals, grids, species, Layer::Rock, px, py, radius, &w.params)
+            };
             assert_eq!(at(x, y, 10), Some((x, y)), "a place that takes the frag is its own nearest");
             // from five cells above it: found within ten, and no further away than that place
             let (px, py) = (x, y - 5);
@@ -394,7 +408,11 @@ mod tests {
             let open = (0..occ.w * occ.h)
                 .map(|i| (i % occ.w, i / occ.w))
                 .find(|(x, y)| {
-                    *x > 25 && *y > 25 && (0..40).all(|d| (0..40).all(|e| w.grid.kind((x + d - 20) / FINE, (y + e - 20) / FINE) == CellKind::Water))
+                    *x > 25
+                        && *y > 25
+                        && (0..40).all(|d| {
+                            (0..40).all(|e| w.grid.kind((x + d - 20) / FINE, (y + e - 20) / FINE) == CellKind::Water)
+                        })
                 })
                 .unwrap();
             assert_eq!(at(open.0, open.1, 3), None);

@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { fourSeeds, ratioText, shapeLine, sizeOf, summaryOf } from "../client/js/newtank.js";
+import { defaultRocks, fourSeeds, ratioText, rockQuery, shapeLine, sizeOf, summaryOf } from "../client/js/newtank.js";
 
 test("the_size_is_cells_metres_and_litres", () => {
   const reference = sizeOf(129.6, 65);
@@ -42,4 +42,14 @@ test("the_tanks_front_is_shown_beside_the_windows_shape", () => {
   // 96 cm long and 54 cm high is 16 to 9
   assert.equal(shapeLine(sizeOf(96, 50), 1920, 1080), "Front 1.78 : 1, this window 1.78 : 1");
   assert.equal(shapeLine(sizeOf(129.6, 65), 1280, 800), "Front 2.40 : 1, this window 1.60 : 1");
+});
+
+test("the_rock_follows_the_length_until_chosen_and_stays_in_range", () => {
+  // as `Rockwork::for_length`: a piece for about every 15 cm, 2 to 16
+  assert.equal(defaultRocks(130), 9);
+  assert.equal(defaultRocks(45), 3);
+  assert.equal(defaultRocks(250), 16);
+  assert.deepEqual(rockQuery(9, 60), { rocks: 9, rock_height: 0.6 });
+  assert.deepEqual(rockQuery(0, 10), { rocks: 1, rock_height: 0.3 });
+  assert.deepEqual(rockQuery(30, 95), { rocks: 24, rock_height: 0.9 });
 });

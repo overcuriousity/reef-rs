@@ -102,6 +102,28 @@ export const ROCK_TEXTURE = 0.25;
 export const ROCK_PIT = 0.35;
 export const ROCK_PIT_BELOW = 0.35;
 
+// How wide the rock body's shade looks around each pixel, in cells: the scene's rock keeps only
+// the relief finer than this (body.js: shadeOf, `detail`), because the light of its cells already
+// follows the tilt of the rock's faces and what shades them (the simulation's face shares). Source:
+// display choice: wide enough to keep the bumps, the pits and the fall at the outline, narrow
+// enough that a rock's top is not lit twice.
+export const ROCK_DETAIL_CELLS = 1.5;
+
+// Where the rock meets the sand (scene.js). Source: display choices, after what games do at the
+// seam between a placed object and the ground; dimensionless or in art pixels (1.5 mm).
+// - CONTACT_SHADOW: the share of the light the sand loses right beside the rock and the rock right
+//   above the sand (ambient occlusion: the corner between them sees less of the water), falling
+//   off as (1 − distance / CONTACT_PX)² and with the sand's depth from the rock's, to nothing
+//   CONTACT_DEPTH away (0 front glass, 1 back wall).
+// - SAND_BLEND_PX: the height of the band at the rock's foot where sand lies in the rock's low
+//   places: at the foot the sand reaches the rock's relief everywhere, SAND_BLEND_PX above it
+//   nowhere; SAND_BLEND_SOFT: how soft the sand's edge is, as a share of the relief's range.
+export const CONTACT_SHADOW = 0.45;
+export const CONTACT_PX = 10;
+export const CONTACT_DEPTH = 0.2;
+export const SAND_BLEND_PX = 8;
+export const SAND_BLEND_SOFT = 0.12;
+
 // The tank's depth in the picture (scene.js; stage 2 completion design, 5.1). All
 // dimensionless, display choices, picture only.
 // - HAZE: a thing at depth d (0 at the front glass, 1 at the back wall) is drawn mixed toward
@@ -118,24 +140,26 @@ export const SHAFTS = 0.08;
 export const SIDE_GLASS = 1.5;
 export const SURFACE_SHOWS = 0.3;
 
-// The Bradford cone matrix (dimensionless): CIE XYZ to the "sharpened" cone responses
-// (rho, gamma, beta) in which the eye's adaptation to a light's colour is a gain per cone.
-// Source: K. M. Lam, "Metamerism and colour constancy", PhD thesis, University of Bradford,
-// 1985, as used in CIECAM97s and in the ICC profile specification (ICC.1, Annex E). The rows
-// sum to 1, so the equal-energy white gives equal responses.
-export const BRADFORD = [
-  [0.8951, 0.2664, -0.1614],
-  [-0.7502, 1.7135, 0.0367],
-  [0.0389, -0.0685, 1.0296],
+// The cone matrix of the eye's adaptation (dimensionless): CIE XYZ to the responses of the
+// long, middle and short cones (L, M, S), the Hunt-Pointer-Estevez cones normalised to the
+// equal-energy white, in which the adaptation to a light's colour is a gain per cone (von
+// Kries). Source: CIECAM02's Hunt-Pointer-Estevez matrix (Moroney et al., 2002; Fairchild,
+// "Color Appearance Models"), quoted from memory, not opened; its rows sum to 1, so the
+// equal-energy white gives equal responses. (Until 2026-12-07 the Bradford matrix, whose
+// "sharpened" middle cone answers deep blue light with a strongly negative response: adapted
+// to the blue reef lamp it doubled the green, and daylight showed green.)
+export const CONES = [
+  [0.38971, 0.68898, -0.07868],
+  [-0.22981, 1.1834, 0.04641],
+  [0, 0, 1],
 ];
-
 // D65 white, CIE XYZ with Y = 1 (x = 0.3127, y = 0.3290; IEC 61966-2-1): the white the eye
 // is adapted toward, the white of the sRGB screen.
 export const D65_WHITE = [0.3127 / 0.329, 1, (1 - 0.3127 - 0.329) / 0.329];
 
 // Degree of adaptation (share, 0 to 1) of the eye to the full lamp: 0 shows the lamp's light
 // as a colorimeter would (the full lamp on white as blue as it is), 1 makes the full lamp on
-// white neutral. Per Bradford cone, gain = D · white_D65 / white_lamp + (1 − D), fixed to the
+// white neutral. Per cone (CONES), gain = D · white_D65 / white_lamp + (1 − D), fixed to the
 // FULL lamp, so dawn, dusk and moonlight still shift the colour. Source: display choice, set
 // against a photograph of a real tank under blue-heavy lamps, which keeps a strong blue cast.
 // (Before: 0.7, an assumption from CIECAM02's degree of adaptation, 0.8 to 0.9 for an average
