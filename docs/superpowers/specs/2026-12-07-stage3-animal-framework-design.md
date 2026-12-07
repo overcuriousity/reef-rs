@@ -64,19 +64,24 @@ How a swarm is simulated (the decision that shapes everything else):
 **Chosen: B (owner, 2026-12-08).** Foragers are single animals (a group of one). Sessile animals are
 colonies, as corals.
 
+**Changed to B (owner, 2026-12-07, during patch 1's build): there are no groups.** Real *Tisbe*
+do not move as cohesive groups, and a group with one place and one brain moves as one. Every
+swarm animal is an individual with its own place, body and brain; the head count, the target
+group size and splitting are gone. Wherever this design speaks of a group below (scent,
+brains, predation, corals catching copepods, breeding, larvae, the picture, the speed
+fallback), read one animal; section 1 says how. The
+cost of B is measured in patch 1 (section 12); if it does not fit, senses run less often or
+brains are evaluated every few steps, as the owner decides then.
+
 ## Design
 
 ### 1. Storage and stepping
 
-- **Groups (owner).** A swarm animal is a group: species, life stage, layer, place on the fine grid
-  (sub-cell position as two numbers), heading, head count, per-head reserve and structural mass,
-  age, brain, signature. Groups of one species are kept in one list laid out field by field for
-  speed. **(author's call)**
-- **Group size is species data (author's call).** A target head count per group: copepods about 50,
-  amphipods about 5, bristle worms about 10 (to be confirmed with each species file). A group born
-  by breeding starts with its brood's count. A group whose count exceeds twice the target splits
-  into two with the same brain (no mutation: the same lineage). A group's count falls by death and
-  predation; at zero it is gone. Groups never merge (that would mix brains).
+- **Individuals (owner, 2026-12-07; superseding groups).** A swarm animal is one animal: species,
+  life stage, layer, place on the fine grid (sub-cell position as two numbers), heading, reserve
+  and structural mass, age, brain, signature. All animals are kept in one list in booking order.
+  A brood releases its young as single animals, each with the parent's brain mutated once for
+  the brood (siblings share that brain). An animal is gone when it dies or is eaten.
 - **Foragers** are single animals in their own list: the same fields with a count of one, plus a
   larger brain, its memory and its learned weights (section 3).
 - **Rates (author's call).** Animals sense, decide and move every step (10 s). Eating, breathing,

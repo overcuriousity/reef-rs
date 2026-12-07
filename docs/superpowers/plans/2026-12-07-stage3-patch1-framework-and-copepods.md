@@ -10,6 +10,16 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-07-stage3-animal-framework-design.md` ("the design"; section numbers below are its). Also: `docs/superpowers/specs/2026-12-07-stage3-cast-design.md` ("the cast design"), master spec `docs/superpowers/specs/2026-12-02-reef-rs-design.md`.
 
+## Owner's decision during the build: no groups (2026-12-07)
+
+The owner dropped groups with a head count after this plan was written: every animal is an
+individual (design, "Changed to B"). Wherever the tasks below say group, read one animal. As
+built: `Group` is `Animal` (no `count`; `c_head`, `reserve_head` are `c`, `reserve`);
+`Animals.groups` is `Animals.list`; `group_target`, `split_oversized` and
+`Params.animal.split_factor` do not exist; `move_group` is `move_animal`; `ScentMap.heads` is
+`ScentMap.crowd`; a brood releases its young as single animals. Exact signatures are in
+`docs/handoff-stage3-patch1-half1.md`.
+
 ## Global Constraints
 
 - Branch `stage3` from `master`; stage 3 is not deployed until its end (cast design, section 3). Commit and push freely on it.

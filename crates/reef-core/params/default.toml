@@ -210,7 +210,6 @@ max_iter = { value = 4000, unit = "pseudo steps", source = "assumption: the cap 
 apply_after_steps = { value = 360, unit = "steps", source = "assumption: one tank hour between the day's snapshot and the new field, time enough for the service to solve beside the tank" }
 # What holds for every animal (stage 3; design 2026-12-07-stage3-animal-framework-design.md).
 [animal]
-split_factor = { value = 2.0, unit = "times the species' target head count", source = "author's call (design, section 1)" }
 mutation_sigma = { value = 0.05, unit = "spread of the normal draw per weight", source = "author's call (design, section 3: mutation rates are the builder's; small against the weights of order 1 that the activation z/(1+|z|) works in)" }
 scent_reach_cells = { value = 2.0, unit = "environment cells of 6 mm", source = "author's call (design, section 2: a reach of a few fine cells)" }
 scent_individual = { value = 0.05, unit = "spread of the normal draw per scent number", source = "author's call (design, section 2: a small individual part, so kin smell alike)" }

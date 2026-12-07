@@ -145,7 +145,7 @@ pub struct World {
     pub(crate) events: Vec<Event>,
     /// The corals: species, colonies, and where they stand in each layer's water.
     pub corals: Corals,
-    /// The animals (stage 3): groups with a head count, in booking order.
+    /// The animals (stage 3): every one an individual, in booking order.
     pub animals: Animals,
     /// Whether the corals' plumes are worked out: on for an aquarium, off for the hatchery's
     /// side worlds (spec 4.5 of the completion of stage 2).
@@ -3118,7 +3118,7 @@ mod tests {
     /// before corals existed.
     fn bytes_without_corals(w: &World) -> Vec<u8> {
         assert!(w.corals.colonies.is_empty(), "the pinned tests run without corals");
-        assert!(w.animals.groups.is_empty(), "the pinned tests run without animals");
+        assert!(w.animals.list.is_empty(), "the pinned tests run without animals");
         let mut bytes = w.to_bytes();
         let mut tail = postcard::to_allocvec(&w.corals).unwrap();
         tail.extend(postcard::to_allocvec(&w.animals).unwrap());

@@ -2191,9 +2191,7 @@ any simulation with animals has been run. Every later change is listed here.
 
 ## 2026-12-07: copepods are individuals (decided by the owner)
 
-- `tisbe` `group_target`: 50 → 1, before any simulation with animals was run. The owner
-  decided that every copepod is an individual: real *Tisbe* do not move as cohesive groups,
-  and a group of 50 with one place and one brain would move as one. A species whose target is
-  1 now splits down to single heads (`Animals::split_oversized_at`). If the speed measurement
-  of patch 1 does not fit the gate, a larger target is the fallback (design section 12), with
-  an entry here.
+- `tisbe` `group_target` (50) and `[animal] split_factor` (2.0) are removed, before any
+  simulation with animals was run. The owner decided that there are no groups: every copepod is
+  an individual with its own place, body and brain, because real *Tisbe* do not move as
+  cohesive groups. (An earlier entry of the same day set the target to 1; it is superseded.)

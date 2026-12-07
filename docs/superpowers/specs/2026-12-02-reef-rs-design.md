@@ -561,10 +561,10 @@ cell to cell by the current.
   - Fast forward and runs for evaluation have no keeper; the hatchery needs a
     stand-in if recognising the keeper is to be bred rather than learned.
 - **Stage 3's framework (design: `2026-12-07-stage3-animal-framework-design.md`, 2026-12-07).**
-  - Swarm animals are **groups with a head count (owner)**: each simulated body
-    stands for several real animals of one species and life stage, with one
-    place, one brain and a count; matter is per head times count. A group above
-    twice its species' target splits with the same brain; groups never merge.
+  - **Every animal is an individual (owner, 2026-12-07)**, copepods included,
+    with its own place, body and brain: real *Tisbe* do not move as cohesive
+    groups. (The design first chose groups with a head count; the owner dropped
+    them during patch 1's build.)
   - **Senses** are local and nearby: taste of food and chemistry here and a few
     cells ahead, light, touch, current, the body's own state, and the scent of
     other animals: a fixed scent per species plus an individual part inherited
