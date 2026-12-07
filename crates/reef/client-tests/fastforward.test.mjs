@@ -88,3 +88,9 @@ test("a_running_fast_forward_shows_its_progress", () => {
   assert.equal(p.q("running").hidden, true);
   assert.equal(p.q("fields").disabled, false);
 });
+
+test("a_changer_that_changes_no_water_counts_no_changes", () => {
+  const equipment = { feeder: { times_s: [], grams: 0 }, changer: { every_days: 7, fraction: 0 } };
+  assert.equal(estimate({ days: 30, feeding: "none", water: "changer", equipment }).changes, 0);
+  assert.equal(estimate({ days: 30, feeding: "none", water: "custom", everyDays: "10", percent: "0" }).changes, 0);
+});

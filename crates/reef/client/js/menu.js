@@ -106,12 +106,15 @@ export class Menu {
       button.setAttribute("aria-controls", panel.id);
       button.addEventListener("click", () => this.toggle(button));
     }
+    // Escape closes the open panel and does nothing else (the coral's sheet waits for the next
+    // one); it is heard before the page's other Escapes, after the shop's while placing
     doc.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || !this.open) return;
+      if (e.stopImmediatePropagation) e.stopImmediatePropagation();
       const button = this.open;
       this.toggle(button);
       button.focus();
-    });
+    }, true);
   }
 
   // Shows only the entries named; the others' buttons are hidden, and an open panel whose

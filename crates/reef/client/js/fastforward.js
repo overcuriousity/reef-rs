@@ -23,15 +23,20 @@ export function fastForwardBody({ days, feeding, water, everyDays, percent }) {
 }
 
 // What a run with these choices will use: food in grams (null without what to reckon it by)
-// and the water changes (null when they come when due).
-export function estimate({ days, feeding, water, everyDays, advice, equipment }) {
+// and the water changes (null when they come when due; 0 for a change of no water).
+export function estimate({ days, feeding, water, everyDays, percent, advice, equipment }) {
   let foodG = 0;
   if (feeding === "livestock") foodG = advice && advice.feeding ? advice.feeding.suggested_g_day * days : null;
   else if (feeding === "feeder") foodG = equipment ? equipment.feeder.times_s.length * equipment.feeder.grams * days : null;
   let changes = 0;
   const every = water === "changer" ? (equipment ? equipment.changer.every_days : NaN) : water === "custom" ? Number(everyDays) : NaN;
   if (water === "due") changes = null;
-  else if (water === "changer" || water === "custom") changes = every > 0 ? Math.floor(days / every) : water === "changer" && equipment ? 0 : null;
+  else if (water === "changer" || water === "custom") {
+    // a change of no water is no change
+    const share = water === "changer" ? (equipment ? equipment.changer.fraction : NaN) : Number(percent);
+    if (share === 0) changes = 0;
+    else changes = every > 0 ? Math.floor(days / every) : water === "changer" && equipment ? 0 : null;
+  }
   return { foodG, changes };
 }
 

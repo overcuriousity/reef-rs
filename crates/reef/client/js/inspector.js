@@ -58,10 +58,18 @@ export class Inspector {
     this.timer = null;
     // counts what was opened, so that a late answer for something else is dropped
     this.opened = 0;
-    this.part("close").addEventListener("click", () => this.close());
+    // told when the keeper closes the sheet (Close or Escape): whether it showed a colony
+    this.onClose = () => {};
+    this.part("close").addEventListener("click", () => this.closeByHand());
     this.doc.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && !root.hidden) this.close();
+      if (e.key === "Escape" && !root.hidden) this.closeByHand();
     });
+  }
+
+  closeByHand() {
+    const colony = this.showsColony();
+    this.close();
+    this.onClose(colony);
   }
 
   // Whether a colony's sheet is open.

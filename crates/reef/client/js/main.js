@@ -173,6 +173,10 @@ for (const panel of [aquarium, shop, selection]) {
   panel.onAccepted = () => advice.refresh();
   panel.onRefused = refused;
 }
+// closing a coral's sheet by hand deselects the coral (outline and bar go with it)
+inspector.onClose = (colony) => {
+  if (colony) selection.select(null);
+};
 // the menu does not fade while the key's form is open
 key.onForm = (open) => menu.fading.hold("key", open);
 // The menu offers the key holder's entries only with the key (menu.js: entriesShown).

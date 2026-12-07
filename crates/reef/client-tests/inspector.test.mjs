@@ -230,3 +230,20 @@ test("remove_tells_the_page_it_was_accepted_or_refused", async () => {
   await settle();
   assert.deepEqual(told, ["accepted", 401]);
 });
+
+test("closing_the_sheet_says_whether_it_showed_a_colony", () => {
+  const doc = new FakeDocument();
+  const root = build(doc, ["section", { hidden: "" },
+    ["button", { "data-i": "close" }], ["h2", { "data-i": "title" }], ["p", { "data-i": "note" }],
+    ["div", { "data-i": "body" }]]);
+  doc.body.append(root);
+  const inspector = new Inspector(root, { get: () => new Promise(() => {}) }, () => null);
+  const closed = [];
+  inspector.onClose = (colony) => closed.push(colony);
+  inspector.showColony(4);
+  root.querySelector('[data-i="close"]').click();
+  inspector.showCell(1, 2);
+  doc.dispatch({ type: "keydown", key: "Escape" });
+  assert.deepEqual(closed, [true, false]);
+  assert.equal(root.hidden, true);
+});

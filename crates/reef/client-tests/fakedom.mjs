@@ -160,9 +160,14 @@ export class FakeElement {
   querySelector(selector) {
     return this.querySelectorAll(selector)[0] || null;
   }
-  addEventListener(type, fn) {
+  // (a listener for the capture phase, `true` or `{ capture: true }`, runs before the others)
+  addEventListener(type, fn, options) {
     if (!this.listeners.has(type)) this.listeners.set(type, []);
-    this.listeners.get(type).push(fn);
+    const capture = options === true || Boolean(options && options.capture);
+    fn.capture = capture;
+    const list = this.listeners.get(type);
+    if (capture) list.splice(list.filter((f) => f.capture).length, 0, fn);
+    else list.push(fn);
   }
   removeEventListener(type, fn) {
     const list = this.listeners.get(type) || [];
@@ -171,8 +176,12 @@ export class FakeElement {
   }
   // Hands `event` (a plain object with `type`) to the listeners, as the browser would.
   dispatch(event) {
-    const e = { target: this, preventDefault() {}, stopPropagation() {}, ...event };
-    for (const fn of [...(this.listeners.get(e.type) || [])]) fn(e);
+    let stopped = false;
+    const e = { target: this, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation: () => (stopped = true), ...event };
+    for (const fn of [...(this.listeners.get(e.type) || [])]) {
+      fn(e);
+      if (stopped) break;
+    }
     return e;
   }
   setPointerCapture(id) {
@@ -218,8 +227,8 @@ export class FakeDocument {
   getElementById(id) {
     return this.root.querySelector(`[id="${id}"]`);
   }
-  addEventListener(type, fn) {
-    FakeElement.prototype.addEventListener.call(this, type, fn);
+  addEventListener(type, fn, options) {
+    FakeElement.prototype.addEventListener.call(this, type, fn, options);
   }
   removeEventListener(type, fn) {
     FakeElement.prototype.removeEventListener.call(this, type, fn);

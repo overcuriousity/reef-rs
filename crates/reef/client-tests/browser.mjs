@@ -315,10 +315,12 @@ try {
   }, null, { timeout: 8000 }).catch(() => null);
   check(inspected !== null, "the inspector did not show a strain's descent and network");
   await page.screenshot({ path: join(outdir, `inspector-${name}`) });
-  // Escape closes the inspector and the layers
+  // Escape closes the open panel first (the layers), then the inspector
   await page.keyboard.press("Escape");
-  check(await page.evaluate(() => document.getElementById("inspector").hidden && document.getElementById("layers").hidden),
-    "Escape did not close the inspector and the layers");
+  check(await page.evaluate(() => !document.getElementById("inspector").hidden && document.getElementById("layers").hidden),
+    "the first Escape did not close the layers alone");
+  await page.keyboard.press("Escape");
+  check(await page.evaluate(() => document.getElementById("inspector").hidden), "the second Escape did not close the inspector");
 
   const keeperShown = () => page.$$eval("#menu button.keeper", (bs) => bs.filter((b) => !b.hidden).map((b) => b.dataset.panel));
   check((await keeperShown()).length === 0, `a visitor sees no keeper's entry (${await keeperShown()})`);

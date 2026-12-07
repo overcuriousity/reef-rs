@@ -112,8 +112,10 @@ test("the_key_holder_sees_the_keepers_entries", () => {
   assert.deepEqual(entriesShown({ keyed: true, noTank: true }), ["readouts", "layers", "species", "aquarium"]);
 });
 
-function menuOn() {
+function menuOn({ before = null } = {}) {
   const doc = new FakeDocument();
+  // a listener of the page's that was there before the menu (as the coral's selection is)
+  if (before) doc.addEventListener("keydown", before);
   doc.documentElement = { style: { setProperty() {} } };
   const names = ["readouts", "layers", "species", ...KEEPER_ENTRIES];
   const nav = build(doc, ["nav", { id: "menu" }, ...names.map((n) => ["button", { "data-panel": n }, n])]);
@@ -147,4 +149,17 @@ test("an_open_panel_whose_entry_goes_is_closed", () => {
   m.button("readouts").click();
   m.menu.setShown(entriesShown({ keyed: false, noTank: true }));
   assert.equal(m.doc.getElementById("readouts").hidden, false);
+});
+
+test("escape_closes_the_open_panel_and_nothing_else", () => {
+  const others = [];
+  const m = menuOn({ before: (e) => others.push(e.key) });
+  m.button("readouts").focus = () => {};
+  m.button("readouts").click();
+  m.doc.dispatch({ type: "keydown", key: "Escape" });
+  assert.equal(m.doc.getElementById("readouts").hidden, true);
+  assert.deepEqual(others, [], "the panel's Escape is the panel's only");
+  // with no panel open, Escape goes on to the others
+  m.doc.dispatch({ type: "keydown", key: "Escape" });
+  assert.deepEqual(others, ["Escape"]);
 });
