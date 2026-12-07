@@ -4,10 +4,9 @@
 
 **Goal:** Rock with real pixel-art form, soft believable shadows, a sand bed that reads as a bed
 behind glass, and a layer overlay that lines up with what is drawn. New layouts come without
-comb teeth, and old ones have them hidden in the picture.
+comb teeth; saved tanks are left as they are.
 
-**Architecture:** Two new pure modules hold the new shape work. `rockform.js` repairs the comb
-in the display mask and computes the rock's shade (height, normals, key, AO, self-shadow, rim,
+**Architecture:** Two new pure modules hold the new shape work. `rockform.js` computes the rock's shade (height, normals, key, AO, self-shadow, rim,
 normalised locally, quantised with dithering). `sandform.js` holds the bed's ripples, grains, lip
 and glass-face texture and the cast shadow. `scene.js` calls them in `setKinds`/`layOut` and
 gains a per-pixel cell map that `layers.js` and `main.js` use. One Rust change in
@@ -27,25 +26,25 @@ gains a per-pixel cell map that `layers.js` and `main.js` use. One Rust change i
 - Plain modules, no dependencies, no build step; pure modules stay pure and get Node tests in `crates/reef/client-tests/`.
 - New or changed display constants go in `client/js/palette.js` with a source line ("display choice" or "assumption").
 - Release builds only; `cargo test -p reef-core --release` plus `cargo test -p reef --release` together under 8 minutes; no multi-day runs.
-- The simulation, the layers, the hover and the inspector keep the real cells; the comb repair is in the picture only.
+- Saved tanks are not migrated or repaired (owner).
 - No game's art is copied.
 
 ## Review Focus
 
-1. **One-cell bridges and branches.** The comb repair and the new height must keep a one-cell rock bridge drawn as connected (body.js's CORE rule). Test in Task 3.
-2. **Night and the moonlit lift.** Quantised, dithered shade under the night lift (`night.js`) must not show bands or brighten anything. Test in Task 4 (`the_rock_at_night_is_no_brighter_than_before`).
-3. **Tank sizes 75 and 417 cells.** `setKinds` on the longest tank must stay fast enough for coral skeleton turning to rock mid-run. Timing check in Task 8, and a unit bound in Task 4.
-4. **Rock touching the top margin, a side margin or a hole.** AO and self-shadow must not read outside the body or darken through a hole. Test in Task 4 (`a_hole_casts_no_occlusion_on_the_back_wall`).
-5. **Pixel exactness.** Dithering must stay on whole art pixels, so the browser test's "one flat square per art pixel" check still holds. Run in Task 8.
+1. **One-cell bridges and branches.** The new height and shade must not hide a one-cell rock bridge (body.js's CORE rule keeps it in the outline). Test in Task 3 (`a_one_cell_bridge_is_shaded_not_lost`: every inside pixel of the bridge has shade > 0.3).
+2. **Night and the moonlit lift.** Quantised, dithered shade under the night lift (`night.js`) must not show bands or brighten anything. Test in Task 3 (`the_rock_at_night_is_no_brighter_than_before`).
+3. **Tank sizes 75 and 417 cells.** `setKinds` on the longest tank must stay fast enough for coral skeleton turning to rock mid-run. Timing check in Task 7, and a unit bound in Task 3.
+4. **Rock touching the top margin, a side margin or a hole.** AO and self-shadow must not read outside the body or darken through a hole. Test in Task 3 (`a_hole_casts_no_occlusion_on_the_back_wall`).
+5. **Pixel exactness.** Dithering must stay on whole art pixels, so the browser test's "one flat square per art pixel" check still holds. Run in Task 7.
 
 ---
 
-### Task 1: Layout without comb teeth (Rust), re-baselined tests, doc notes
+### Task 1: Layout without comb teeth (Rust), re-baselined tests, changelog
 
 **Files:**
 - Modify: `crates/reef-core/src/layout.rs` (`merge_fine`, ~lines 616–655; its tests module)
 - Modify: any `reef-core`/`reef` test whose expected values depend on a seed's exact layout (find by running the suites)
-- Modify: `docs/gates-stage1.md`, `docs/gates-stage2.md`, `docs/stage1-report.md`, `docs/stage2-report.md`, `docs/params-changelog.md`
+- Modify: `docs/params-changelog.md`
 
 **Interfaces:**
 - Produces: `merge_fine(fine: &[CellKind], fine_w: usize) -> Vec<CellKind>`, same signature, new tie rule.
@@ -85,7 +84,7 @@ Expected: all pass, including `the_same_seed_gives_the_same_rock_at_both_sizes` 
 
 - [ ] **Step 5: Run both full suites and re-baseline.** Run `cargo test -p reef-core --release` and `cargo test -p reef --release`. For every failure, check that it fails only because a fixed seed now has a different layout (expected cell counts, positions, hashes, snapshot values). Update those expected values. Any failure that is not a layout-dependent expectation is a bug in Step 3: fix it, don't re-baseline it. Keep the total time under 8 minutes.
 
-- [ ] **Step 6: Add the doc notes.** In each listed doc, under its title, add one line: "Results here were recorded with layouts made before 2026-12-07; since the comb fix in `merge_fine` the same seeds give slightly different rock." Add a `docs/params-changelog.md` entry for the merge rule (source: owner, 2026-12-07).
+- [ ] **Step 6: Changelog.** Add a `docs/params-changelog.md` entry for the merge rule (source: owner, 2026-12-07).
 
 - [ ] **Step 7: Commit**
 
@@ -183,69 +182,17 @@ git commit -m "The layer overlay, the hover and the inspector take the cell draw
 
 ---
 
-### Task 3: Comb repair in the display mask
+### Task 3: Rock form, shade and pixel-art finish
 
 **Files:**
 - Create: `crates/reef/client/js/rockform.js`
-- Modify: `crates/reef/client/js/scene.js` (`setKinds`: `rockMask` for the body)
-- Test: `crates/reef/client-tests/rockform.test.mjs`
-
-**Interfaces:**
-- Produces: `repairComb(mask: Uint8Array, cw: number, ch: number) -> Uint8Array` (new array, 0/1).
-- `Scene.rockMask` stays the real mask (used by `sampleCells` and layers); a new `Scene.drawMask` = `repairComb(rockMask, …)` is what `bodyOf` gets. `sampleCells` takes `drawMask` so repaired cells get light from their solid neighbours.
-
-- [ ] **Step 1: Write the failing tests** in `rockform.test.mjs`:
-
-```js
-test("a_checkerboard_row_under_a_slab_becomes_straight", () => {
-  // slab rows 10..19 solid over columns 5..24; row 20 alternates rock/water over the same columns
-  const m = maskOf(30, 30, (x, y) => (x >= 5 && x < 25 && (y >= 10 && y < 20 || y === 20 && x % 2 === 0)));
-  const r = repairComb(m, 30, 30);
-  const row20 = [...Array(20)].map((_, i) => r[20 * 30 + 5 + i]);
-  assert.ok(row20.every((v) => v === 1) || row20.every((v) => v === 0));
-});
-test("a_lone_one_cell_bridge_is_kept", () => {
-  const m = maskOf(30, 30, (x, y) => (y >= 10 && y < 15 && (x < 10 || x >= 20)) || (y === 12 && x >= 10 && x < 20));
-  assert.deepEqual(repairComb(m, 30, 30), m);
-});
-test("a_mask_without_combs_is_unchanged", () => {
-  const m = maskOf(30, 30, (x, y) => (x - 15) ** 2 + (y - 15) ** 2 < 64);
-  assert.deepEqual(repairComb(m, 30, 30), m);
-});
-```
-
-- [ ] **Step 2: Run to verify they fail**
-
-Run: `cd crates/reef/client-tests && node --test rockform.test.mjs`
-Expected: FAIL, module not found.
-
-- [ ] **Step 3: Implement `repairComb`.** A comb is a run of at least 4 cells along a row (or a column) alternating solid and empty, lying directly against a straight solid edge of at least that length on one side. Within such a run, the gaps are filled when solid cells of the run are a majority or a tie, and the teeth are cleared otherwise. Nothing else is touched.
-
-- [ ] **Step 4: Run to verify they pass; run scene tests**
-
-Run: `cd crates/reef/client-tests && node --test rockform.test.mjs scene.test.mjs`
-Expected: PASS.
-
-- [ ] **Step 5: Commit**
-
-```bash
-git add crates/reef/client
-git commit -m "The picture draws a comb of alternating cells along a rock edge as a straight edge; the cells stay as they are."
-```
-
----
-
-### Task 4: Rock form, shade and pixel-art finish
-
-**Files:**
-- Modify: `crates/reef/client/js/rockform.js`
 - Modify: `crates/reef/client/js/scene.js` (`setKinds`: replace `shadeOf(...detail...)` with `formOf`; paint unchanged apart from the shade source)
 - Modify: `crates/reef/client/js/palette.js` (new constants; remove `ROCK_DETAIL_CELLS` from scene use)
 - Test: `crates/reef/client-tests/rockform.test.mjs`, `crates/reef/client-tests/scene.test.mjs`
 
 **Interfaces:**
 - Consumes: `bodyOf` (body.js), unchanged: `{ w, h, inside, ... }`.
-- Produces: `formOf(body, { seed, pxPerCell, window, steps, strength }) -> { height: Float32Array, shade: Float32Array, key: [x, y, z] }` (w × h, 0 outside the body). `key` is the normalised key-light direction, reused by Task 5.
+- Produces: `formOf(body, { seed, pxPerCell, window, steps, strength }) -> { height: Float32Array, shade: Float32Array, key: [x, y, z] }` (w × h, 0 outside the body). `key` is the normalised key-light direction, reused by Task 4.
 - Palette constants: `ROCK_SHADE_WINDOW = 3` (cells), `ROCK_STEPS = 6`, `ROCK_KEY = [-0.35, -0.8, 0.5]` (x right, y down, z to viewer; normalised in code), `ROCK_AO_RADIUS_CELLS = 1.5`, `ROCK_WRAP = 0.25`, `ROCK_PORES = 0.08` (share of area), `ROCK_DITHER = true`. All with "display choice".
 
 - [ ] **Step 1: Write the failing tests** in `rockform.test.mjs`:
@@ -269,6 +216,9 @@ test("the_shade_takes_at_most_steps_levels_before_dithering", () => {
 });
 test("a_hole_casts_no_occlusion_on_the_back_wall", () => {
   // the shade is 0 outside `inside`, and pixels next to a hole are not darker than the same pixels with the hole filled by more than the rim
+});
+test("a_one_cell_bridge_is_shaded_not_lost", () => {
+  // two blobs joined by a one-cell bridge: every inside pixel of the bridge has shade > 0.3
 });
 test("the_form_is_the_same_for_the_same_seed", () => { assert.deepEqual(formOf(b, o).shade, formOf(b, o).shade); });
 test("forming_the_longest_tank_takes_under_half_a_second", () => {
@@ -318,7 +268,7 @@ git commit -m "The rock has a form of its own: rounded lumps, crevices and pores
 
 ---
 
-### Task 5: Shadows: no steps under overhangs, a cast shadow on the bed
+### Task 4: Shadows: no steps under overhangs, a cast shadow on the bed
 
 **Files:**
 - Modify: `crates/reef/client/js/scene.js` (bed column light in `update`; `seam`)
@@ -327,7 +277,7 @@ git commit -m "The rock has a form of its own: rounded lumps, crevices and pores
 - Test: `crates/reef/client-tests/scene.test.mjs`, `crates/reef/client-tests/sandform.test.mjs`
 
 **Interfaces:**
-- Consumes: `Scene.rockKey`, `Scene.rockHeight` (Task 4).
+- Consumes: `Scene.rockKey`, `Scene.rockHeight` (Task 3).
 - Produces: `castShadow(scene) -> Float32Array` (width × height, factor ≤ 1 on bed pixels, 1 elsewhere), stored as `Scene.castOn` and multiplied into `factor` for bed pixels in `layOut`. Before it is applied it is normalised so the bed's mean factor per column window (`ROCK_SHADE_WINDOW` cells along x) is 1, except where the column's own top sand cell already has lower sim light than its neighbours.
 - `sampleCells` for rock and the bed's column light use a vertically stretched kernel of `OVERHANG_SMOOTH_CELLS` where the light falls by more than half between vertical neighbours.
 
@@ -377,7 +327,7 @@ git commit -m "Shadows: the light under an overhang fades instead of stepping, t
 
 ---
 
-### Task 6: The bed's top: ripples, grains, the lip
+### Task 5: The bed's top: ripples, grains, the lip
 
 **Files:**
 - Modify: `crates/reef/client/js/sandform.js`
@@ -411,7 +361,7 @@ test("the_lip_shows_where_the_top_meets_the_glass", () => {
 Run: `cd crates/reef/client-tests && node --test sandform.test.mjs scene.test.mjs`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement.** Ripples are a height in tank coordinates (x, z in mm): crests across the tank, with spacing `SAND_RIPPLE_MM` warped by low noise, plus low mounds. They are shaded with the same key as the rock and normalised to mean 1. `sandGrain` picks among `SAND_TINTS` by hash, with dark grains and flecks at their shares, and contrast multiplied by `scaleAt(depth)²` so grains fade toward the back. Quantise the bed's shade into `SAND_STEPS` dithered levels as in Task 4, step 8.
+- [ ] **Step 3: Implement.** Ripples are a height in tank coordinates (x, z in mm): crests across the tank, with spacing `SAND_RIPPLE_MM` warped by low noise, plus low mounds. They are shaded with the same key as the rock and normalised to mean 1. `sandGrain` picks among `SAND_TINTS` by hash, with dark grains and flecks at their shares, and contrast multiplied by `scaleAt(depth)²` so grains fade toward the back. Quantise the bed's shade into `SAND_STEPS` dithered levels as in Task 3, step 8.
 
 - [ ] **Step 4: Run to verify they pass**
 
@@ -427,7 +377,7 @@ git commit -m "The bed's top has ripples and grains that get finer toward the ba
 
 ---
 
-### Task 7: The sand face at the glass
+### Task 6: The sand face at the glass
 
 **Files:**
 - Modify: `crates/reef/client/js/sandform.js` (`faceGrain`)
@@ -473,14 +423,14 @@ git commit -m "The sand against the front glass shows grains and darkens toward 
 
 ---
 
-### Task 8: Screenshots, frame time, suites
+### Task 7: Screenshots, frame time, suites
 
 **Files:**
 - Create: `docs/art/review/2026-12-07-overhaul-{before,after}-{noon,dusk,night,layer-denitrifiers}.png`
 - Modify: `crates/reef/client-tests/*-browser.mjs` only if a check fails for a reason the spec intends
 
-- [ ] **Step 1: Before shots.** Check out the commit before Task 1 into a temporary worktree, build release, serve `worlds/reference-seed7-run-in-day22.reef`, and take the four shots with `browser.mjs` at 1920x1080@2. Remove the worktree.
-- [ ] **Step 2: After shots** of the same world from this branch, same settings.
+- [ ] **Step 1: Before shots.** Check out the commit before Task 1 into a temporary worktree, build release, create a fresh reference tank (seed 7) and run it a few steps only, and take the four shots with `browser.mjs` at 1920x1080@2. Remove the worktree.
+- [ ] **Step 2: After shots** of a fresh seed-7 tank from this branch (its layout is the new one), same settings.
 - [ ] **Step 3: Frame time.** In the browser, time `scene.update` + `coralScene` paint over 200 frames on the reference tank, before and after. Expected: after ≤ 1.25 × before. If not, profile and cut work out of `update`, then repeat.
 - [ ] **Step 4: Browser checks.** Run the four browser tests (`browser.mjs`, `corals-browser.mjs`, `keeper-browser.mjs`, `full.mjs`) as their headers say. Expected: pass, including the one-flat-square-per-art-pixel check.
 - [ ] **Step 5: Full suites.** Run `time cargo test -p reef-core --release` and `time cargo test -p reef --release`. Expected: all pass, total under 8 minutes.
