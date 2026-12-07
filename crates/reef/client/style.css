@@ -1036,3 +1036,58 @@ body.no-tank #caption {
     max-height: 62vh;
   }
 }
+
+/* Fast forward: one row per choice, its figures beside it */
+#fastforward .option {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 5px 0;
+  cursor: pointer;
+}
+
+#fastforward .option .text {
+  display: flex;
+  flex: 1 1 auto;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+#fastforward .option .sub {
+  color: #93a3a6;
+  font-size: 12px;
+}
+
+#fastforward .option .inline input {
+  width: 4em;
+}
+
+#fastforward .option .inline input:disabled {
+  opacity: 0.45;
+}
+
+#fastforward .summary {
+  grid-template-columns: 1fr 1fr 1fr;
+  margin-top: 10px;
+}
+
+#fastforward .running .row {
+  justify-content: space-between;
+}
+
+#fastforward .meter {
+  height: 4px;
+  background: #142023;
+  border: 1px solid #263236;
+}
+
+#fastforward .meter div {
+  height: 100%;
+  width: 0;
+  background: #a7d9cd;
+}
+
+#fastforward .option:has(input:checked) .name {
+  color: #a7d9cd;
+}

@@ -36,6 +36,7 @@ import { Key } from "./key.js";
 import { Lamp } from "./lamp.js";
 import { AdviceSource, anyDue } from "./advice.js";
 import { Care } from "./care.js";
+import { FastForward } from "./fastforward.js";
 import { coralSceneOf, materialsOf } from "./coralscene.js";
 import { CoralFeed, Corals } from "./corals.js";
 import { Inspector, Selection } from "./inspector.js";
@@ -67,8 +68,10 @@ const lamp = new Lamp(document.getElementById("lamp"), api, keyNow, refused);
 // entry carries a mark while something is due
 const advice = new AdviceSource(api, keyNow);
 const care = new Care(document.getElementById("care"), api, keyNow, refused, advice);
+const fastForward = new FastForward(document.getElementById("fastforward"), api, keyNow, refused, advice);
 advice.onChange = (a) => {
   care.showAdvice(a);
+  fastForward.show(a, null);
   const entry = document.querySelector('#menu button[data-panel="care"]');
   entry.classList.toggle("due", anyDue(a));
   entry.setAttribute("aria-label", anyDue(a) ? "Care, advice due" : "Care");
@@ -155,6 +158,7 @@ const menu = new Menu(document, document.getElementById("menu"), {
     if (name === "layers") layers.setOpen(open);
     if (name === "lamp") lamp.setOpen(open);
     if (name === "care") care.setOpen(open);
+    if (name === "fastforward") fastForward.setOpen(open);
     if (name === "species") sheets.setOpen(open);
     if (name === "shop") shop.setOpen(open);
     if (name === "aquarium") aquarium.setOpen(open);
@@ -434,6 +438,7 @@ connect(streamUrl(), tank, {
       selection.frame();
       lamp.frame(t.frame);
       care.frame(t.frame);
+      fastForward.frame(t.frame);
       advice.frame(t.frame);
       if (noTank) {
         noTank = false;
