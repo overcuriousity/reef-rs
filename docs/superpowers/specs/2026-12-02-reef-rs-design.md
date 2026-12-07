@@ -1049,28 +1049,38 @@ first, one species for each job the tank's cycle needs, plus one nuisance:
   Its diet is mostly unstudied; the split of its diet and how often it nips coral are
   author's calls, fixed before its outcome is looked at.
 
-Corals catch copepods, as real cnidarians take zooplankton. How stage 3 is built:
+Pocillopora and Aiptasia catch copepods, as real cnidarians take zooplankton; xenia
+does not. How stage 3 is built:
 
 - **Body plans in code, species as data** (as corals are): swarm (copepods,
   amphipods, bristle worms), forager (trochus, crab) and sessile (sponge,
   Aiptasia, on the coral grid). Diet is data: a species lists what it eats from
   one shared set of food sources, so a later predator names its prey without the
   prey changing.
-- **Order of the patches:** the animal framework and copepods; trochus; bristle
+- **Order of the patches (author's call):** the animal framework and copepods; trochus; bristle
   worms and amphipods; sponge and Aiptasia; the crab.
 - Each completed patch gets one multi-day side-world check (`CLAUDE.md`). Stage 3
   stays on a branch and is not deployed until its end. The corals are hatched once
   more after the last patch, with copepods as prey and the crab's nip in the
   hatchery's side world.
 - **A fresh tank at the end.** When all patches are in, a new tank starts from live
-  rock carrying the whole cast and replaces the public tank. **(author's call)** The
+  rock carrying the whole cast except trochus, and replaces the public tank. Trochus
+  does not travel with rock: the keeper buys it in the shop and adds it after the
+  run-in, as the stocking rule above says. **(author's call)** The
   rock's dead material is reduced by exactly what the seeded animals carry, so the
   total organic load stays as calibrated; the animals live or die through the
   run-in by their physiology, and how many survive is a finding.
+- The run-in gate and the dose test are run once on the new tank; if they fail, the
+  re-fit rule of stage 2 applies (at most three runs, changelog entry). **(author's
+  call)** A re-fit may also touch animal parameters and seeding densities, each with a
+  changelog entry; after three failed runs the builder stops and asks the owner.
+- **(author's call)** The shop sells trochus; the other species come only with the
+  rock. A species that died out does not come back on its own.
 - **(author's call)** In the finished stage 3 the grazers' stand-in death (section
   6.4) is removed everywhere: copepods graze open water, surfaces and the top of the
   sand, and bristle worms take microbe biomass with the detritus in rock insides and
-  deep sand.
+  deep sand. During the build the stand-in stays only in places no animal yet covers.
+  Films eaten bare in the end check fail the run-in gate and are answered by a re-fit.
 - The framework's internals (senses, brains, learning, the animal hatchery,
   movement in depth, how a swarm is stepped) get their own design round.
 

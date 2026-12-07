@@ -88,7 +88,8 @@ Considered for how a species plugs in:
 | Predator | rubble crab, a generic xanthid of the *Chlorodiella*/*Pilodius* group | forager | algae, detritus, worms, amphipods, small snails; nips coral | — |
 
 - **Corals catch copepods** (owner). Pocillopora and Aiptasia feed on copepods that touch their
-  polyps, as real cnidarians take zooplankton.
+  polyps, as real cnidarians take zooplankton. Xenia does not: xeniids take almost no zooplankton
+  and live on photosynthesis and dissolved organic matter.
 - **The crab's diet is mostly unstudied.** Literature found on 2026-12-07: the *Chlorodiella*,
   *Pilodius*, *Cyclodius* clade is common on reef rubble (phylogeny of Chlorodiellinae); a
   stomach-content study lists *Leptodius affinis* as an omnivore eating algae (cited in PMC10863281);
@@ -159,8 +160,9 @@ keeper, as real keepers do.
 
 ### 4. Arrival: a fresh tank at the end of stage 3 (decided by the owner, 2026-12-07)
 
-- When all five patches are in, a new tank starts from live rock that carries the whole cast, as
-  real live rock does. The public tank is replaced once.
+- When all five patches are in, a new tank starts from live rock that carries the whole cast
+  except trochus, as real live rock does. Trochus does not travel with rock: the keeper buys it and
+  adds it after the run-in (master spec 12, stocking). The public tank is replaced once.
 - **The rock's organic load stays as calibrated (author's proposal).** The owner noted that much of
   a rock's hitchhikers die during a run-in and asked whether the rock should carry less dead
   material. Proposal: the dead material (`live_rock.dead_c` and its N and P) is reduced by exactly
