@@ -161,33 +161,17 @@ pub fn slope_per_day(points: &[(u64, f64)]) -> Option<f64> {
 pub fn trends(log_dir: &Path, current_step: u64, days: u64) -> Result<[Option<f64>; 4], String> {
     let from_step = current_step.saturating_sub(days * STEPS_PER_DAY);
     let mut points: [Vec<(u64, f64)>; 4] = Default::default();
-    for day in from_step / STEPS_PER_DAY..=current_step / STEPS_PER_DAY {
-        let path = log_dir.join(format!("measurements-day-{day:06}.jsonl"));
-        let text = match std::fs::read_to_string(&path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
-        };
-        for line in text.lines() {
-            // cheap test first: most rows are not chem rows
-            if !line.contains("\"chem\"") {
-                continue;
-            }
-            let Ok(row) = serde_json::from_str::<Value>(line) else { continue };
-            if row["kind"] != "chem" {
-                continue;
-            }
-            let Some(step) = row["step"].as_u64() else { continue };
-            if step < from_step || step > current_step {
-                continue;
-            }
-            for (i, f) in WATCHED.iter().enumerate() {
-                if let Some(v) = row[f.name()].as_f64().filter(|v| v.is_finite()) {
-                    points[i].push((step, v));
-                }
+    crate::serve::inspect::chem_rows(log_dir, from_step / STEPS_PER_DAY, current_step / STEPS_PER_DAY, |row| {
+        let Some(step) = row["step"].as_u64() else { return };
+        if step < from_step || step > current_step {
+            return;
+        }
+        for (i, f) in WATCHED.iter().enumerate() {
+            if let Some(v) = row[f.name()].as_f64().filter(|v| v.is_finite()) {
+                points[i].push((step, v));
             }
         }
-    }
+    })?;
     Ok(points.map(|p| slope_per_day(&p)))
 }
 
@@ -224,12 +208,35 @@ pub fn next_change_step(world: &World) -> Option<u64> {
         return None;
     }
     let every = every as u64;
-    Some((world.step / every + 1) * every)
+    // the change at the end of an interval falls in the step that starts there (never step 0)
+    Some(world.step.div_ceil(every).max(1) * every)
+}
+
+/// Whether a failure that repeats should be told: once, and again only after a success.
+#[derive(Default)]
+pub struct OnceLog {
+    told: std::sync::atomic::AtomicBool,
+}
+
+impl OnceLog {
+    pub const fn new() -> OnceLog {
+        OnceLog { told: std::sync::atomic::AtomicBool::new(false) }
+    }
+
+    /// A failure: true when it is the first since the last success.
+    pub fn failed(&self) -> bool {
+        !self.told.swap(true, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn succeeded(&self) {
+        self.told.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 /// The advice as the tank stands, without the trends (they come from the log, `with_trends`):
-/// the feeding groups and their sum, and the water against its limits.
-pub fn world_part(world: &World) -> Value {
+/// the feeding groups and their sum, and the water against its limits. During a fast forward
+/// the changer is the run's, so no next change is named.
+pub fn world_part(world: &World, fast_forward: bool) -> Value {
     let p = AdviceParams::builtin();
     let groups: Vec<Value> = crate::serve::maintenance::feeding_groups(world)
         .into_iter()
@@ -249,7 +256,8 @@ pub fn world_part(world: &World) -> Value {
         "water": {
             "due": fraction.is_some(),
             "suggested_fraction": fraction,
-            "next_change_step": next_change_step(world),
+            "next_change_step": if fast_forward { None } else { next_change_step(world) },
+            "trend_days": p.trend_days,
             "readings": readings,
         },
         "step": world.step,
@@ -411,8 +419,13 @@ mod tests {
         w.equip.changer = WaterChanger { every_days: 7.0, fraction: 0.1 };
         w.step = 10;
         assert_eq!(next_change_step(&w), Some(7 * STEPS_PER_DAY));
+        // the change at the end of an interval happens in the step that starts there
         w.step = 7 * STEPS_PER_DAY;
+        assert_eq!(next_change_step(&w), Some(7 * STEPS_PER_DAY));
+        w.step = 7 * STEPS_PER_DAY + 1;
         assert_eq!(next_change_step(&w), Some(14 * STEPS_PER_DAY));
+        w.step = 0;
+        assert_eq!(next_change_step(&w), Some(7 * STEPS_PER_DAY), "no change in the very first step");
         w.equip.changer.every_days = 0.0;
         assert_eq!(next_change_step(&w), None);
         w.equip.changer = WaterChanger { every_days: 7.0, fraction: 0.0 };
@@ -420,13 +433,22 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_read_is_told_once_until_one_succeeds() {
+        let log = OnceLog::default();
+        assert!(log.failed());
+        assert!(!log.failed());
+        log.succeeded();
+        assert!(log.failed());
+    }
+
+    #[test]
     fn trends_go_into_the_readings_or_null() {
         let w = crate::test_world::small(3, 0);
-        let v = with_trends(world_part(&w), Some([Some(0.5), None, Some(-1.0), None]));
+        let v = with_trends(world_part(&w, false), Some([Some(0.5), None, Some(-1.0), None]));
         let r = &v["water"]["readings"];
         assert_eq!((r[0]["trend_per_day"].as_f64(), r[1]["trend_per_day"].is_null()), (Some(0.5), true));
         assert_eq!(r[2]["trend_per_day"].as_f64(), Some(-1.0));
-        let v = with_trends(world_part(&w), None);
+        let v = with_trends(world_part(&w, false), None);
         assert!(v["water"]["readings"].as_array().unwrap().iter().all(|r| r["trend_per_day"].is_null()));
     }
 }

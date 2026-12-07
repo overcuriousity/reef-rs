@@ -955,10 +955,17 @@ async fn advice(State(app): State<AppState>) -> Response {
         crate::serve::advice::trends(&dir, step, days)
     })
     .await;
+    // a log that stays unreadable is told once, not with every request
+    static TOLD: crate::serve::advice::OnceLog = crate::serve::advice::OnceLog::new();
     let trends = match read {
-        Ok(Ok(t)) => Some(t),
+        Ok(Ok(t)) => {
+            TOLD.succeeded();
+            Some(t)
+        }
         Ok(Err(why)) => {
-            eprintln!("advice: the trends could not be read: {why}");
+            if TOLD.failed() {
+                eprintln!("advice: the trends could not be read (told once until they can): {why}");
+            }
             None
         }
         Err(_) => None,

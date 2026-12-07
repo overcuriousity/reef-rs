@@ -379,11 +379,13 @@
 //! - `GET /api/advice` (public): the keeper's advice from the tank as it is now:
 //!   `{"step","feeding":{"suggested_g_day","cap_g_day","groups":[{"group","count",
 //!   "suggested_g_day","eaten_yesterday_g"}]},"water":{"due","suggested_fraction",
-//!   "next_change_step","readings":[{"field","now","limit","over","trend_per_day"}]}}`, the
+//!   "next_change_step","trend_days","readings":[{"field","now","limit","over",
+//!   "trend_per_day"}]}}`, the
 //!   readings being nitrate, phosphate, ammonia and nitrite in mol/m³, their limits from
 //!   `params/advice.toml`, the trend in mol/m³ per tank day over its last days from the
 //!   measurement log (null where the log holds too little). `suggested_fraction` is null when
-//!   nothing is due. 404 without a tank.
+//!   nothing is due; `next_change_step` is null with no automatic change, and during a fast
+//!   forward (whose changer is the run's). 404 without a tank.
 //!   `schedule_default` is the day's programme of a new tank: the page holds the lamp by
 //!   hand with a `SetSchedule` of one point, and gives this back to end it. A lamp channel's `spectrum` is its share of light in
 //!   each of the 16 bands (summing to 1) and `max_umol` its photon flux at the water surface
