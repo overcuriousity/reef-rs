@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { commandFor, explain, channelSwatches } from "../client/js/controls.js";
+import { commandFor, explain, channelSwatches, lampHeld } from "../client/js/controls.js";
 
 test("feeding_builds_the_feed_command", () => {
   assert.deepEqual(commandFor("Feed", { grams: "1.5" }), { Feed: { grams: 1.5 } });
@@ -55,4 +55,15 @@ test("each_channel_row_shows_its_colour", () => {
   // not yet known, or not one colour per row: no colour
   assert.deepEqual(channelSwatches(null, 2), ["", ""]);
   assert.deepEqual(channelSwatches(colours, 2), ["", ""]);
+});
+
+test("the_lamp_is_held_by_hand_with_a_schedule_of_one_point_and_given_back_its_programme", () => {
+  assert.deepEqual(commandFor("HoldLamp", { percents: ["100", "50", "0", "25"] }),
+    { SetSchedule: { points: [[0, [1, 0.5, 0, 0.25]]] } });
+  assert.throws(() => commandFor("HoldLamp", { percents: ["x"] }));
+  const day = { points: [[0, [0, 0]], [36000, [1, 1]], [68400, [0, 0]]] };
+  assert.deepEqual(commandFor("ReleaseLamp", { schedule: day }), { SetSchedule: day });
+  assert.deepEqual(lampHeld({ points: [[0, [1, 0.5]]] }), [1, 0.5]);
+  assert.equal(lampHeld(day), null);
+  assert.equal(lampHeld(undefined), null);
 });

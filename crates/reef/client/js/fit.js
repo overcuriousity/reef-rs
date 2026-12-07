@@ -11,14 +11,15 @@ import { lampHeight } from "./surround.js";
 // The tank's height in art pixels: 54 cm at 1.5 mm per art pixel (90 cells of 4 art pixels).
 export const TANK_H = 360;
 
-// How fast the view drifts along the tank without input, art pixels per second. Source: the
-// implementation plan (a display choice): slow enough to watch, the reference tank's 864 art
-// pixels pass in 3.6 minutes.
-export const DRIFT_ART_PX_PER_S = 4;
+// How fast the view moves to its next place along the tank, art pixels per second. Display
+// choice: the reference tank's whole length would pass in 72 seconds.
+export const MOVE_ART_PX_PER_S = 12;
 
-// How long a drag holds the drift still, seconds. Source: the implementation plan (a display
-// choice).
-export const DRAG_PAUSE_S = 20;
+// How long the view stands still between two moves, seconds: a time drawn evenly between
+// these (the owner, 2026-12-07: still for a couple of minutes, then a move to a random place).
+// A drag, a touch or a zoom starts such a rest anew.
+export const REST_MIN_S = 120;
+export const REST_MAX_S = 240;
 
 // The least pan range worth drifting over, art pixels: on a screen that cuts off fewer than
 // this many art pixels of the tank the view stands still in the middle (a drift would turn
@@ -106,21 +107,23 @@ export function fit(screenW, screenH, tankW, dpr, tankH = TANK_H, zoom = 1) {
 // Where in the tank the view is and how near: `offset`, the picture's art pixel at the view's
 // left edge, always whole, 0 to `maxPan`; `offsetY`, the art pixel at its top edge, always
 // whole, 0 to `maxPanY` (which fit gives as 0 at zoom 1); and `zoom`, a whole number from 1
-// to ZOOM_MAX. It starts in the tank's middle at zoom 1 and, left alone at zoom 1, drifts
-// toward the right end, turning round at each end; where `maxPan` is below MIN_DRIFT_ART_PX,
-// or while zoomed, it does not drift.
+// to ZOOM_MAX. It starts in the tank's middle at zoom 1 and stands still. Left alone at zoom
+// 1 it moves, after a rest of REST_MIN_S to REST_MAX_S, to a random place at least a quarter
+// of `maxPan` away, and rests there again; where `maxPan` is below MIN_DRIFT_ART_PX, or while
+// zoomed, it does not move by itself. `random` gives numbers from 0 up to 1.
 export class Pan {
-  constructor(maxPan, maxPanY = 0) {
+  constructor(maxPan, maxPanY = 0, random = Math.random) {
+    this.random = random;
     this.maxPan = Math.max(0, maxPan);
     this.maxPanY = Math.max(0, maxPanY);
     this.zoom = 1;
     // the place before rounding
     this.at = Math.floor(this.maxPan / 2);
     this.y = 0;
-    // +1 toward the tank's right end, -1 toward its left
-    this.direction = 1;
-    // seconds of pause left
-    this.pause = 0;
+    // where the view is moving to, or null while it rests
+    this.target = null;
+    // seconds of rest left
+    this.rest = this.nextRest();
     // a pointer is down on the tank
     this.held = false;
     this.offset = this.at;
@@ -132,19 +135,38 @@ export class Pan {
     this.held = true;
   }
 
-  // The pointer let go: the drift stays still for DRAG_PAUSE_S from now.
+  nextRest() {
+    return REST_MIN_S + this.random() * (REST_MAX_S - REST_MIN_S);
+  }
+
+  // A place along the tank at least a quarter of `maxPan` from where the view is.
+  nextPlace() {
+    const q = this.maxPan / 4;
+    const left = Math.max(0, this.at - q);
+    const right = Math.min(this.maxPan, this.at + q);
+    const u = this.random() * (left + this.maxPan - right);
+    return Math.round(u < left ? u : right + (u - left));
+  }
+
+  // The view was touched: it stays where it is put, and a rest begins.
+  settle() {
+    this.target = null;
+    this.rest = this.nextRest();
+  }
+
+  // The pointer let go: a rest begins now.
   release() {
     if (!this.held) return;
     this.held = false;
-    this.pause = DRAG_PAUSE_S;
+    this.settle();
   }
 
   // The picture was dragged `dxArtPx` art pixels to the right (negative: to the left) and
   // `dyArtPx` down (negative: up), so the view moves that far the other way, stopping at the
-  // tank's ends; up and down only while there is room for it (`maxPanY`, when zoomed). Holds
-  // the drift still for DRAG_PAUSE_S from now; `drag(0)` only does that.
+  // tank's ends; up and down only while there is room for it (`maxPanY`, when zoomed). A
+  // rest begins; `drag(0)` only does that.
   drag(dxArtPx, dyArtPx = 0) {
-    this.pause = DRAG_PAUSE_S;
+    this.settle();
     this.place(this.at - dxArtPx, this.y - dyArtPx);
   }
 
@@ -152,33 +174,41 @@ export class Pan {
   // `artY`), which is to stay under the pointer: the pointer lies `fromLeft` and `fromTop` art
   // pixels of the new zoom from the new view's left and top edges, and the new pan ranges are
   // `maxPan` and `maxPanY` (fit's at the new zoom). At the tank's ends the view stops at the
-  // end and the pixel moves. Holds the drift still for DRAG_PAUSE_S from now.
+  // end and the pixel moves. A rest begins.
   zoomAt(zoom, artX, artY, fromLeft, fromTop, maxPan = this.maxPan, maxPanY = this.maxPanY) {
     this.zoom = wholeZoom(zoom);
     this.maxPan = Math.max(0, maxPan);
     this.maxPanY = Math.max(0, maxPanY);
-    this.pause = DRAG_PAUSE_S;
+    this.settle();
     this.place(artX - fromLeft, artY - fromTop);
   }
 
-  // `dtSeconds` have passed: the pause runs down, and what is left of the time is drift.
-  // Nothing happens while the tank is held, while zoomed, or for a time that is no positive
-  // finite number.
+  // `dtSeconds` have passed: the rest runs down, then the view moves toward its next place,
+  // and rests again once there. Nothing happens while the tank is held, while zoomed, or for
+  // a time that is no positive finite number.
   tick(dtSeconds) {
     if (this.held || this.zoom !== 1 || !Number.isFinite(dtSeconds) || dtSeconds <= 0) return;
+    if (this.maxPan < MIN_DRIFT_ART_PX) return;
     let dt = dtSeconds;
-    if (this.pause > 0) {
-      const waited = Math.min(this.pause, dt);
-      this.pause -= waited;
-      dt -= waited;
+    while (dt > 0) {
+      if (this.target === null) {
+        const waited = Math.min(this.rest, dt);
+        this.rest -= waited;
+        dt -= waited;
+        if (this.rest > 0) return;
+        this.target = this.nextPlace();
+      } else {
+        const way = this.target - this.at;
+        const reach = MOVE_ART_PX_PER_S * dt;
+        if (Math.abs(way) > reach) {
+          this.place(this.at + Math.sign(way) * reach, this.y);
+          return;
+        }
+        dt -= Math.abs(way) / MOVE_ART_PX_PER_S;
+        this.place(this.target, this.y);
+        this.settle();
+      }
     }
-    if (dt === 0 || this.maxPan < MIN_DRIFT_ART_PX) return;
-    // along the path there and back (length 2 maxPan), then folded onto the tank
-    const round = 2 * this.maxPan;
-    const along = this.direction > 0 ? this.at : round - this.at;
-    const next = (along + DRIFT_ART_PX_PER_S * dt) % round;
-    this.direction = next < this.maxPan ? 1 : -1;
-    this.place(next < this.maxPan ? next : round - next, this.y);
   }
 
   // The screen changed: the view stays where it is, as far as the tank now allows; at zoom 1

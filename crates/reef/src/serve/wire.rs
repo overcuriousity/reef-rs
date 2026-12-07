@@ -368,8 +368,10 @@
 //!   channel],"schedule":{"points":[[second_of_day,[level per channel]],...]},
 //!   "heater":{"target_c","watts"},"skimmer":{"on"},"doser":{"alk_target","ca_target",
 //!   "max_eq_per_day"},"feeder":{"times_s":[...],"grams"},"changer":{"every_days",
-//!   "fraction"},"pumps":[{"x","y","strength"}],"utc_offset_minutes","fast_forward"}`, in
-//!   the units of the commands below. A lamp channel's `spectrum` is its share of light in
+//!   "fraction"},"pumps":[{"x","y","strength"}],"utc_offset_minutes","fast_forward",
+//!   "schedule_default":{"points":[...]}}`, in the units of the commands below.
+//!   `schedule_default` is the day's programme of a new tank: the page holds the lamp by
+//!   hand with a `SetSchedule` of one point, and gives this back to end it. A lamp channel's `spectrum` is its share of light in
 //!   each of the 16 bands (summing to 1) and `max_umol` its photon flux at the water surface
 //!   at level 1, µmol photons/m²/s; `watts` is the heater's power in W; `max_eq_per_day` the
 //!   most the doser adds in a day, of either; `feeder.times_s` are seconds of the tank's

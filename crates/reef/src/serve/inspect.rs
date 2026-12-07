@@ -330,6 +330,8 @@ fn equipment(world: &World, fast_forward: bool) -> Result<Value, InspectError> {
         .map_err(|e| InspectError::Internal(format!("the equipment does not serialise: {e}")))?;
     v["utc_offset_minutes"] = json!(world.clock.utc_offset_min);
     v["fast_forward"] = json!(fast_forward);
+    // the day's programme a lamp held by hand is given back to
+    v["schedule_default"] = json!(reef_core::light::default_schedule());
     Ok(v)
 }
 
@@ -1071,6 +1073,7 @@ mod tests {
         let mut equip = serde_json::to_value(&w.equip).unwrap();
         equip["utc_offset_minutes"] = json!(-300);
         equip["fast_forward"] = json!(false);
+        equip["schedule_default"] = json!(reef_core::light::default_schedule());
         assert_eq!(v, equip);
         // during a fast forward the answer says so
         let v = answer(&w, &Question::Equipment, true).unwrap();

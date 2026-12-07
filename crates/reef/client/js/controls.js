@@ -35,6 +35,13 @@ function times(text) {
   });
 }
 
+// The levels the lamp is held at by hand (a share per channel), or null while it follows a
+// day's programme: a schedule of one point holds its levels the whole day.
+export function lampHeld(schedule) {
+  const points = schedule && schedule.points ? schedule.points : [];
+  return points.length === 1 ? points[0][1] : null;
+}
+
 // The command a form stands for, as the JSON `POST api/command` takes (externally tagged).
 // `values` are the form's fields as typed. Throws, with words for people, on what is no
 // number or no time; ranges are the server's to judge.
@@ -44,6 +51,11 @@ export function commandFor(form, values) {
       return { Feed: { grams: number(values, "grams") } };
     case "SetLampLevelCap":
       return { SetLampLevelCap: { channel: number(values, "channel"), cap: share(values) } };
+    case "HoldLamp":
+      // the lamp by hand: a schedule of one point holds these levels the whole day
+      return { SetSchedule: { points: [[0, values.percents.map((p) => share({ percent: p }))]] } };
+    case "ReleaseLamp":
+      return { SetSchedule: values.schedule };
     case "SetAlkTarget":
       // meq/L = eq/m³
       return { SetAlkTarget: { eq_m3: number(values, "meq_l") } };
@@ -325,6 +337,28 @@ export class Controls {
       });
       return form;
     }));
+    // the lamp by hand: a level per channel, held until the day's programme is given back
+    const held = lampHeld(e.schedule);
+    const levels = e.lamp.channels.map((channel, i) => {
+      const input = this.el("input", "", { type: "range", min: "0", max: "100", step: "1", "aria-label": `${channel.name} by hand` });
+      input.value = String(Math.round((held ? held[i] : 1) * 100));
+      const value = this.el("output", `${input.value} %`);
+      input.addEventListener("input", () => {
+        value.textContent = `${input.value} %`;
+      });
+      const row = this.el("label");
+      row.append(this.el("span", channel.name, { class: "title" }), input, value);
+      return { input, row };
+    });
+    const hold = this.el("button", "Hold", { type: "button" });
+    hold.addEventListener("click", () => this.command("HoldLamp", { percents: levels.map((l) => l.input.value) }));
+    const back = this.el("button", "Back to schedule", { type: "button" });
+    back.disabled = !held;
+    back.addEventListener("click", () => this.command("ReleaseLamp", { schedule: e.schedule_default }));
+    const buttons = this.el("p");
+    buttons.append(hold, back);
+    this.part("hand").replaceChildren(...levels.map((l) => l.row), buttons);
+    this.part("lamp-mode").textContent = held ? "Lamp: by hand" : "Lamp: schedule";
     this.paintSwatches();
   }
 

@@ -707,8 +707,10 @@ Shared:
     crisp. 360 divides evenly into 720p, 1080p, 1440p and 4K.
   - Where the height does not divide evenly, the leftover shows the lamp above
     and the equipment cabinet below (about one third above, two thirds below).
-  - Width is whatever fits. On screens narrower than the tank the view drifts
-    slowly along it; dragging pans. A tank shorter than the screen sits in a
+  - Width is whatever fits. On screens narrower than the tank the view stands
+    still for two to four minutes, then moves to a random other place along
+    the tank and stands there again (the owner, 2026-12-07; before, it drifted
+    without rest); dragging pans. A tank shorter than the screen sits in a
     dark room.
 - **Colour comes from the light.** Each pixel's colour is the local spectrum
   times the surface's colour, converted to screen colour. Glowing coral pigments

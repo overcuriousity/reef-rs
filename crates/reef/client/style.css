@@ -584,6 +584,27 @@ button:disabled {
   outline: 1px solid #3b4548;
 }
 
+#controls [data-c="hand"] label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#controls [data-c="hand"] .title {
+  width: 6em;
+  flex: none;
+}
+
+#controls [data-c="hand"] input[type="range"] {
+  flex: 1;
+  min-width: 0;
+}
+
+#controls [data-c="hand"] output {
+  width: 4em;
+  text-align: right;
+}
+
 #controls input[type="number"] {
   width: 5.5em;
 }

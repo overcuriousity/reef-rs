@@ -190,7 +190,7 @@ export class Shop {
     this.label = null;
     this.fit = new DragFit(
       (p) => this.api.fit(p.species, p.layer, p.x, p.y),
-      (_place, fit) => this.fitCame(fit),
+      (place, fit) => this.fitCame(fit, place),
       { gapMs: options.gapMs, now: options.now, setTimeout: options.setTimeout });
     this.doc.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && this.drag) this.cancel();
@@ -309,7 +309,7 @@ export class Shop {
 
   // Placing begins: the shop slides away, the tank stands still.
   begin(card) {
-    this.drag = { card, place: null, fit: null, last: null };
+    this.drag = { card, place: null, fit: null, judged: null, last: null };
     this.root.classList.add("away");
     this.hold(true);
     this.dropLabel();
@@ -340,16 +340,19 @@ export class Shop {
       this.label.hidden = true;
       return;
     }
-    this.fit.at({ species: d.card.species, ...place });
-    // where nothing snapped, the grey frag goes with the pointer
-    if (d.fit && !d.fit.snapped) this.showGhost(ghostShape(d.fit, place, d.last));
+    const asked = { species: d.card.species, ...place };
+    this.fit.at(asked);
+    // the frag goes with the pointer at once, grey, and does not wait for the server: its
+    // answer for this place then snaps and colours it
+    if (!d.fit || !d.fit.snapped || !samePlace(d.judged, asked)) this.showGhost(ghostShape(null, place, d.last));
   }
 
   // The server's fit of the place under the pointer (null: the question failed).
-  fitCame(fit) {
+  fitCame(fit, place = null) {
     const d = this.drag;
     if (!d || !d.place) return;
     d.fit = fit;
+    d.judged = place;
     if (fit === null) {
       this.showGhost(null);
       this.label.textContent = "not judged";

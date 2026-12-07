@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  fit, Pan, DRIFT_ART_PX_PER_S, DRAG_PAUSE_S, MIN_DRIFT_ART_PX, ZOOM_MAX, wholeZoom, wheelSteps,
+  fit, Pan, MOVE_ART_PX_PER_S, REST_MIN_S, REST_MAX_S, MIN_DRIFT_ART_PX, ZOOM_MAX, wholeZoom, wheelSteps,
   WHEEL_STEP_PX,
 } from "../client/js/fit.js";
 
@@ -83,81 +83,86 @@ test("a_ratio_that_is_not_whole_still_gives_whole_device_pixels", () => {
   assert.equal(g.above + 720 + g.below, 960);
 });
 
-test("the_drift_turns_round_at_the_ends", () => {
-  const pan = new Pan(20);
-  assert.equal(pan.offset, 10);
+// A Pan whose random numbers are `draws` in turn (the last one again and again).
+function panOf(maxPan, draws) {
+  let i = 0;
+  return new Pan(maxPan, 0, () => draws[Math.min(i++, draws.length - 1)]);
+}
+
+test("the_view_stands_still_then_moves_to_a_random_place_and_rests_there", () => {
+  assert.deepEqual([REST_MIN_S, REST_MAX_S, MOVE_ART_PX_PER_S], [120, 240, 12]);
+  // draws: the first rest (0 → 120 s), the place (0.5), the next rest (1 → 240 s), the place (0)
+  const pan = panOf(400, [0, 0.5, 1, 0]);
+  assert.equal(pan.offset, 200);
+  pan.tick(119);
+  assert.equal(pan.offset, 200);
+  // the rest is over: the places at least 100 away are 0..100 and 300..400; half way is 300
   pan.tick(2);
-  assert.equal(pan.offset, 10 + 2 * DRIFT_ART_PX_PER_S);
-  // 18 + 4 × 1 = 22: turned round at 20, back to 18
-  pan.tick(1);
-  assert.equal(pan.offset, 18);
-  // 18 − 4 × 5 = −2: turned round at 0, forward to 2
+  assert.equal(pan.offset, 212);
   pan.tick(5);
-  assert.equal(pan.offset, 2);
+  assert.equal(pan.offset, 272);
+  // there after 100 / 12 s in all; it stays for its rest of 240 s
+  pan.tick(3);
+  assert.equal(pan.offset, 300);
+  pan.tick(230);
+  assert.equal(pan.offset, 300);
+  // then on to the next place, 0
+  pan.tick(20);
+  assert.ok(pan.offset < 300 && pan.offset > 100, `${pan.offset}`);
+  pan.tick(30);
+  assert.equal(pan.offset, 0);
   // a long time away: still inside the tank
-  pan.tick(1000.3);
-  assert.ok(pan.offset >= 0 && pan.offset <= 20);
+  pan.tick(100000.3);
+  assert.ok(pan.offset >= 0 && pan.offset <= 400);
   // nothing to pan
   const still = new Pan(0);
-  still.tick(5);
+  still.tick(5000);
   still.drag(3);
   assert.equal(still.offset, 0);
 });
 
-test("after_a_turn_the_drift_goes_the_other_way", () => {
-  const pan = new Pan(20);
-  pan.tick(2);
-  assert.equal(pan.offset, 18);
-  // turned round at 20
-  pan.tick(1);
-  assert.equal(pan.offset, 18);
-  // and on toward the left end
-  pan.tick(1);
-  assert.equal(pan.offset, 14);
-  pan.tick(3);
-  assert.equal(pan.offset, 2);
-  // turned round at 0, toward the right end again
-  pan.tick(1);
-  assert.equal(pan.offset, 2);
-  pan.tick(1);
-  assert.equal(pan.offset, 6);
+test("the_next_place_is_at_least_a_quarter_of_the_way_off", () => {
+  for (const at of [0, 37, 200, 399, 400]) {
+    for (const u of [0, 0.1, 0.49, 0.5, 0.9, 0.999]) {
+      const pan = panOf(400, [u]);
+      pan.drag(200 - at);
+      const next = pan.nextPlace();
+      assert.ok(next >= 0 && next <= 400 && Math.abs(next - at) >= 100, `from ${at} with ${u}: ${next}`);
+    }
+  }
 });
 
-test("the_drift_waits_while_the_tank_is_held", () => {
-  const pan = new Pan(400);
+test("the_view_waits_while_the_tank_is_held", () => {
+  const pan = panOf(400, [0, 0, 0, 0.5]);
   pan.hold();
-  // held for a minute: no drift, however long
-  pan.tick(60);
+  // held for ten minutes: no move, however long
+  pan.tick(600);
   assert.equal(pan.offset, 200);
   pan.drag(10);
-  pan.tick(60);
+  pan.tick(600);
   assert.equal(pan.offset, 190);
-  // let go: the twenty seconds count from now
+  // let go: a rest counts from now
   pan.release();
-  pan.tick(DRAG_PAUSE_S - 1);
+  pan.tick(REST_MIN_S - 1);
   assert.equal(pan.offset, 190);
   pan.tick(2);
-  assert.equal(pan.offset, 194);
-  // a release without a hold changes nothing
-  pan.release();
-  pan.tick(1);
-  assert.equal(pan.offset, 198);
+  assert.notEqual(pan.offset, 190);
 });
 
-test("a_touch_without_a_drag_pauses_the_drift_too", () => {
-  const pan = new Pan(400);
+test("a_touch_without_a_drag_starts_the_rest_anew", () => {
+  const pan = panOf(400, [0, 0, 0.5]);
+  pan.tick(100);
   pan.hold();
   pan.tick(5);
   pan.release();
-  // no drag at all: the drift still waits DRAG_PAUSE_S from the release
-  pan.tick(DRAG_PAUSE_S);
+  pan.tick(REST_MIN_S - 1);
   assert.equal(pan.offset, 200);
-  pan.tick(1);
-  assert.equal(pan.offset, 200 + DRIFT_ART_PX_PER_S);
+  pan.tick(2);
+  assert.notEqual(pan.offset, 200);
 });
 
 test("a_time_that_is_no_number_is_ignored", () => {
-  const pan = new Pan(400);
+  const pan = panOf(400, [0, 0, 0.5]);
   for (const dt of [NaN, Infinity, -Infinity, -3, undefined]) {
     pan.tick(dt);
     assert.equal(pan.offset, 200, `${dt}`);
@@ -165,33 +170,31 @@ test("a_time_that_is_no_number_is_ignored", () => {
   pan.drag(0);
   pan.tick(NaN);
   pan.tick(Infinity);
-  // the pause did not run down either
-  pan.tick(DRAG_PAUSE_S - 1);
+  // the rest did not run down either
+  pan.tick(REST_MIN_S - 1);
   assert.equal(pan.offset, 200);
   pan.tick(2);
-  assert.equal(pan.offset, 204);
+  assert.notEqual(pan.offset, 200);
 });
 
-test("a_drag_pauses_the_drift_for_twenty_seconds", () => {
-  const pan = new Pan(400);
-  assert.equal(pan.offset, 200);
-  // the picture is pulled 30 art pixels to the right: the view moves 30 to the left
+test("a_drag_stops_a_move_and_the_view_stays_where_it_is_put", () => {
+  const pan = panOf(400, [0, 0.5, 0]);
+  pan.tick(REST_MIN_S + 2);
+  assert.equal(pan.offset, 224);
+  // the picture is pulled 30 art pixels to the right: the view moves 30 to the left, and rests
   pan.drag(30);
-  assert.equal(pan.offset, 170);
-  pan.tick(DRAG_PAUSE_S - 0.5);
-  assert.equal(pan.offset, 170);
-  // half a second of pause left, then one second of drift, in the direction it had
-  pan.tick(1.5);
-  assert.equal(pan.offset, 174);
+  assert.equal(pan.offset, 194);
+  pan.tick(REST_MIN_S - 0.5);
+  assert.equal(pan.offset, 194);
   // a drag stops at the ends
   pan.drag(1000);
   assert.equal(pan.offset, 0);
   pan.drag(-1000);
   assert.equal(pan.offset, 400);
-  // every drag starts the pause again
-  pan.tick(19);
+  // every drag starts the rest again
+  pan.tick(REST_MIN_S - 1);
   pan.drag(0);
-  pan.tick(19);
+  pan.tick(REST_MIN_S - 1);
   assert.equal(pan.offset, 400);
 });
 
@@ -215,12 +218,12 @@ test("a_few_pixels_are_not_worth_a_drift", () => {
   assert.equal(pan.offset, 4);
   // the limit itself
   assert.equal(MIN_DRIFT_ART_PX, 16);
-  const under = new Pan(MIN_DRIFT_ART_PX - 1);
-  under.tick(1);
+  const under = panOf(MIN_DRIFT_ART_PX - 1, [0]);
+  under.tick(REST_MAX_S + 1);
   assert.equal(under.offset, 7);
-  const at = new Pan(MIN_DRIFT_ART_PX);
-  at.tick(1);
-  assert.equal(at.offset, 8 + DRIFT_ART_PX_PER_S);
+  const at = panOf(MIN_DRIFT_ART_PX, [0]);
+  at.tick(REST_MIN_S + 0.25);
+  assert.equal(at.offset, 8 - 0.25 * MOVE_ART_PX_PER_S);
 });
 
 test("the_lamps_fixture_takes_its_height_or_none", () => {
@@ -369,26 +372,26 @@ test("zoom_is_whole_and_between_1_and_6", () => {
 });
 
 test("the_drift_stops_while_zoomed", () => {
-  const pan = new Pan(400);
+  const pan = panOf(400, [0]);
   assert.equal(pan.zoom, 1);
   pan.zoomAt(2, 300, 100, 150, 100, 700, 180);
   const [x, y] = [pan.offset, pan.offsetY];
-  // no drift, however long, also after the pause a zoom starts has run out
-  pan.tick(DRAG_PAUSE_S + 60);
+  // no move, however long, also after the rest a zoom starts has run out
+  pan.tick(REST_MAX_S + 60);
   assert.deepEqual([pan.offset, pan.offsetY], [x, y]);
   // a drag still moves the view, along and up and down
   pan.drag(10, -20);
   assert.deepEqual([pan.offset, pan.offsetY], [x - 10, y + 20]);
   pan.tick(60);
   assert.deepEqual([pan.offset, pan.offsetY], [x - 10, y + 20]);
-  // back at the fitted size the drift starts again after the pause
+  // back at the fitted size the view moves again after its rest
   pan.zoomAt(1, 300, 100, 300, 100, 400, 0);
   const back = pan.offset;
   assert.equal(pan.offsetY, 0);
-  pan.tick(DRAG_PAUSE_S);
+  pan.tick(REST_MIN_S);
   assert.equal(pan.offset, back);
   pan.tick(1);
-  assert.equal(Math.abs(pan.offset - back), DRIFT_ART_PX_PER_S);
+  assert.equal(Math.abs(pan.offset - back), MOVE_ART_PX_PER_S);
   // at the fitted size a drag does not move the view up and down
   pan.drag(0, 50);
   assert.equal(pan.offsetY, 0);
