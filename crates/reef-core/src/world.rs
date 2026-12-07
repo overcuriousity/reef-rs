@@ -2386,6 +2386,7 @@ mod tests {
     /// Re-pinned on 2026-12-07: the default feeding share is 0.02 again (the parameter's bytes only; this world has no corals to feed, and the file's length is unchanged).
     /// Re-pinned on 2026-12-07: the rock is laid out as pieces of rock stacked on the sand (`layout`), so the small world has other rock (fewer cells, a shorter file).
     /// Re-pinned on 2026-12-07: a rock surface's films are lit from the front by the share its face receives, from the face's tilt and what shades it (`faces`), not by the even scattered share; the file is unchanged in length.
+    /// Re-pinned on 2026-12-07: a piece of rock standing on the sand alone is bedded deeper into it, and the sand banks up against the rock (`layout`), so the small world has other rock and sand (a shorter file).
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -2393,7 +2394,7 @@ mod tests {
             w.step();
         }
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_515_389, 4_103_490_494));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_499_543, 783_973_251));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -2429,6 +2430,7 @@ mod tests {
     /// Re-pinned on 2026-12-07: the default feeding share is 0.02 again (the parameter's bytes only; this world has no corals to feed, and the file's length is unchanged).
     /// Re-pinned on 2026-12-07: the rock is laid out as pieces of rock stacked on the sand (`layout`), so the small world has other rock (fewer cells, a shorter file).
     /// Re-pinned on 2026-12-07: a rock surface's films are lit from the front by the share its face receives, from the face's tilt and what shades it (`faces`), not by the even scattered share; the file is unchanged in length.
+    /// Re-pinned on 2026-12-07: a piece of rock standing on the sand alone is bedded deeper into it, and the sand banks up against the rock (`layout`), so the small world has other rock and sand (a shorter file).
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -2441,7 +2443,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_515_413, 91_918_203));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_499_567, 1_407_968_063));
     }
 
     /// The small world by day, fed, after 30 steps: made once per test run, handed out as clones.

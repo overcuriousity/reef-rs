@@ -49,6 +49,17 @@ const BALANCE_MARGIN: f64 = 1.5;
 const TURNS: u64 = 4;
 /// How far a piece settles into what it rests on, so that the contact holds after merging.
 const SINK: i64 = 2;
+/// A piece that stands on the sand alone is bedded deeper, as a keeper beds a rock: this share
+/// of its height, at least `BURY_MIN` and at most `BURY_MAX` cells more (about 1 to 2 cm in
+/// all).
+const BURY: f64 = 0.1;
+const BURY_MIN: i64 = 1;
+const BURY_MAX: i64 = 5;
+/// The sand banks up against the rock where it meets the bed: up to this many cells (1.2 cm) at
+/// the rock, falling off by `BANK_SLOPE` cells per column (about 27°, below sand's angle of
+/// repose). The sand fills only water, so a high arch stays open.
+const BANK: f64 = 4.0;
+const BANK_SLOPE: f64 = 0.5;
 
 /// The fewest and most pieces of rock a tank can be given.
 pub const MIN_ROCKS: usize = 1;
@@ -548,11 +559,17 @@ fn settle(cfg: &WorldConfig, rocks: &Rockwork) -> (Scene, Vec<Placed>) {
                     let mut spots: Vec<usize> = (lo..=hi - piece.w).filter(|&x0| far != near(x0)).collect();
                     spots.sort_by_key(|&x0| ((x0 as i64 - wanted).abs(), x0));
                     for x0 in spots {
-                        let y0 = scene.rest(&under, x0);
+                        let mut y0 = scene.rest(&under, x0);
                         if y0 < limit {
                             continue;
                         }
-                        placed.push(Placed { mass, com: x0 as f64 + com, contacts: scene.contacts(&under, x0, y0) });
+                        let mut contacts = scene.contacts(&under, x0, y0);
+                        if contacts.iter().all(|c| c.on.is_none()) {
+                            // on the sand alone: bedded into it
+                            y0 += ((BURY * piece.h as f64).round() as i64).clamp(BURY_MIN, BURY_MAX);
+                            contacts = scene.contacts(&under, x0, y0);
+                        }
+                        placed.push(Placed { mass, com: x0 as f64 + com, contacts });
                         if stands(&placed) {
                             scene.lay(&piece, placed.len() - 1, x0, y0);
                             break 'piece;
@@ -572,7 +589,29 @@ fn generate_fine(cfg: &WorldConfig, rocks: &Rockwork) -> Vec<CellKind> {
     let (w, h) = (cfg.length_cells, FINE_H);
     let mut kinds = settle(cfg, rocks).0.kinds;
     drop_floating(w, h, &mut kinds);
+    bank(w, h, &mut kinds);
     kinds
+}
+
+/// Banks the sand up against the rock where it meets the bed: in every column the bed rises by
+/// `BANK` cells less `BANK_SLOPE` per column from the nearest column where rock lies on it (none
+/// when that is far), into water only, so it stops at rock above.
+fn bank(w: usize, h: usize, kinds: &mut [CellKind]) {
+    let surface: Vec<usize> =
+        (0..w).map(|x| (0..h).rev().take_while(|&y| kinds[y * w + x] == CellKind::Sand).last().unwrap_or(h)).collect();
+    let foot: Vec<bool> = (0..w).map(|x| surface[x] > 0 && kinds[(surface[x] - 1) * w + x] == CellKind::Rock).collect();
+    let reach = (BANK / BANK_SLOPE).ceil() as usize;
+    for x in 0..w {
+        let near = (x.saturating_sub(reach)..(x + reach + 1).min(w)).filter(|&f| foot[f]).map(|f| f.abs_diff(x)).min();
+        let Some(d) = near else { continue };
+        let rise = (BANK - BANK_SLOPE * d as f64).round().max(0.0) as usize;
+        for y in (surface[x].saturating_sub(rise)..surface[x]).rev() {
+            if kinds[y * w + x] != CellKind::Water {
+                break;
+            }
+            kinds[y * w + x] = CellKind::Sand;
+        }
+    }
 }
 
 /// Merges a layout of fine cells (`fine_w` wide, an even number, and `HEIGHT_FINE` tall) onto
@@ -729,8 +768,8 @@ mod tests {
                 let frac = rock / (len * 90) as f64;
                 assert!((0.10..=0.25).contains(&frac), "seed {seed} len {len}: rock fraction {frac}");
                 assert!(all_rock_reaches_sand(&g), "seed {seed} len {len}: floating rock");
-                // 3 to 4.8 cm of sand
-                assert!(sand_thickness_in(&g, 5, 8), "seed {seed} len {len}: sand bed");
+                // 3 to 4.8 cm of sand, and up to 1.2 cm more where it banks up against the rock
+                assert!(sand_thickness_in(&g, 5, 10), "seed {seed} len {len}: sand bed");
             }
         }
     }
@@ -981,6 +1020,42 @@ mod tests {
     /// A fine layout of `fine_w` columns, all water, for the merge tests.
     fn fine_water(fine_w: usize) -> Vec<CellKind> {
         vec![CellKind::Water; fine_w * FINE_H]
+    }
+
+    #[test]
+    fn the_sand_banks_up_against_the_rock() {
+        // a bed 10 cells thick; a rock on it from column 20 to 29, standing on columns 20 to 23
+        // only, its underside 2 cells above the bed from 24 to 27 and 8 cells above at 28, 29
+        let (w, h) = (60, FINE_H);
+        let bed = h - 10;
+        let mut k = fine_water(w);
+        for x in 0..w {
+            for y in bed..h {
+                k[y * w + x] = CellKind::Sand;
+            }
+        }
+        for x in 20..30 {
+            let lift = match x {
+                20..=23 => 0,
+                24..=27 => 2,
+                _ => 8,
+            };
+            for y in bed - 20..bed - lift {
+                k[y * w + x] = CellKind::Rock;
+            }
+        }
+        bank(w, h, &mut k);
+        let surface = |x: usize| (0..h).rev().take_while(|&y| k[y * w + x] == CellKind::Sand).count() - 10;
+        assert_eq!(surface(19), 4, "against the rock: the full bank");
+        assert_eq!((surface(17), surface(13)), (3, 1), "falling off away from it");
+        assert_eq!(surface(5), 0, "far off: the bed as it was");
+        assert_eq!(surface(24), 2, "under a low overhang: filled up to the rock");
+        assert_eq!(surface(29), 1, "under a high one: banked, the gap open above");
+        assert!(k[(bed - 2) * w + 29] == CellKind::Water);
+        for x in 20..24 {
+            assert_eq!(surface(x), 0, "the rock's foot itself is not covered");
+            assert_eq!(k[(bed - 1) * w + x], CellKind::Rock);
+        }
     }
 
     #[test]

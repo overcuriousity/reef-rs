@@ -322,11 +322,11 @@ mod tests {
         assert_eq!(&k[n..], w.front.kinds_bytes());
     }
 
-    /// The small tank with one xenia frag in the rock layer, its left foot at fine cell (52, 141).
+    /// The small tank with one xenia frag in the rock layer, its left foot at fine cell (51, 141).
     fn one_xenia() -> World {
         let mut w = crate::test_world::small(3, 0);
         assert_eq!(w.corals.species[1].name, "pulsing_xenia");
-        w.add_frag(1, 0, Layer::Rock, 52, 141).unwrap();
+        w.add_frag(1, 0, Layer::Rock, 51, 141).unwrap();
         w
     }
 
@@ -371,25 +371,25 @@ mod tests {
         let w = one_xenia();
         // a stalk 3 fine cells wide (the species' `stalk_width_cells`) and 4 rows high, cells
         // row by row from the foot up, left to right; colony 0, the rock layer, flags patch and
-        // soft; one stalk of colony 0, 4 steps straight up from its foot at (53, 141), the
+        // soft; one stalk of colony 0, 4 steps straight up from its foot at (52, 141), the
         // angle 0 (up); no tips
         #[rustfmt::skip]
         let expected: Vec<u8> = vec![
             12, 0, 0, 0,
+            51, 0, 141, 0, 0, 0, 0, 3,
             52, 0, 141, 0, 0, 0, 0, 3,
             53, 0, 141, 0, 0, 0, 0, 3,
-            54, 0, 141, 0, 0, 0, 0, 3,
+            51, 0, 140, 0, 0, 0, 0, 3,
             52, 0, 140, 0, 0, 0, 0, 3,
             53, 0, 140, 0, 0, 0, 0, 3,
-            54, 0, 140, 0, 0, 0, 0, 3,
+            51, 0, 139, 0, 0, 0, 0, 3,
             52, 0, 139, 0, 0, 0, 0, 3,
             53, 0, 139, 0, 0, 0, 0, 3,
-            54, 0, 139, 0, 0, 0, 0, 3,
+            51, 0, 138, 0, 0, 0, 0, 3,
             52, 0, 138, 0, 0, 0, 0, 3,
             53, 0, 138, 0, 0, 0, 0, 3,
-            54, 0, 138, 0, 0, 0, 0, 3,
             1, 0,
-            0, 0, 4, 0, 53, 0, 141, 0, 53, 0, 140, 0, 53, 0, 139, 0, 53, 0, 138, 0, 0,
+            0, 0, 4, 0, 52, 0, 141, 0, 52, 0, 140, 0, 52, 0, 139, 0, 52, 0, 138, 0, 0,
             0, 0,
         ];
         assert_eq!(shapes(&w), expected);
