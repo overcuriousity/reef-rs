@@ -108,7 +108,11 @@ const selection = new Selection(selectionBar, api, keyNow, {
   rowsNow: () => (tank.frame ? tank.frame.colonies || [] : []),
   helloNow: () => (shown ? shown.hello : null),
   stalksNow: () => (shown && shown.corals.shapes ? shown.corals.shapes.stalks : []),
-  onName: (id) => inspector.showColony(id),
+  // a pick opens its sheet; deselecting closes a colony's sheet (not a cell's)
+  onSelect: (pick) => {
+    if (pick) inspector.showColony(pick.id);
+    else if (inspector.showsColony()) inspector.close();
+  },
 });
 selection.onChange = () => {
   placeCorner();

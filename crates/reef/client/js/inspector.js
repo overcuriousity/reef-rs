@@ -64,6 +64,11 @@ export class Inspector {
     });
   }
 
+  // Whether a colony's sheet is open.
+  showsColony() {
+    return !this.root.hidden && this.colonyId !== null;
+  }
+
   close() {
     this.opened++;
     this.asking = null;
@@ -90,6 +95,7 @@ export class Inspector {
     this.failures = 0;
     this.sleeping = false;
     this.asking = null;
+    this.colonyId = null;
     this.root.hidden = false;
     this.part("title").textContent = title;
     this.part("note").textContent = "";
@@ -138,8 +144,8 @@ export class Inspector {
 
   // A coral colony, asked again every second.
   showColony(id) {
-    this.colonyId = id;
     this.begin(`Colony ${id}`);
+    this.colonyId = id;
     this.asking = {
       path: `api/colony/${id}`,
       what: "colony",
@@ -481,12 +487,12 @@ function stalksOf(stalks, index) {
   return (stalks || []).filter((st) => st.colony === index).length;
 }
 
-// The coral selected in the tank and the small bar that says which (index.html: `#selection`,
-// parts by `data-sel`): its name, which opens the inspector's colony view, and for the key
-// holder `Remove` and, on a xenia stalk, `Cut stalk`, each asked once. A refusal is shown in
-// the bar in the server's words. `api`: the page's Api; `keyNow()` the key or null. `context`:
-// `rowsNow()` the newest frame's colony rows, `helloNow()` the hello, `stalksNow()` the shapes'
-// stalks, `onName(id)` opens the colony view.
+// The coral selected in the tank, whose sheet opens when it is picked, and the key holder's small
+// bar for it (index.html: `#selection`, parts by `data-sel`): `Remove` and, on a xenia stalk,
+// `Cut stalk`, each asked once. A refusal is shown in the bar in the server's words. `api`: the
+// page's Api; `keyNow()` the key or null. `context`: `rowsNow()` the newest frame's colony rows,
+// `helloNow()` the hello, `stalksNow()` the shapes' stalks, `onSelect(pick)` told of each new
+// pick, or of null when nothing is selected any more.
 export class Selection {
   constructor(bar, api, keyNow, context) {
     this.bar = bar;
@@ -498,8 +504,9 @@ export class Selection {
     // the pick (pickOf) selected, or null
     this.pick = null;
     this.busy = false;
-    this.part("name").addEventListener("click", () => {
-      if (this.pick) context.onName(this.pick.id);
+    // Escape with a coral selected deselects it (and so closes its sheet)
+    this.doc.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && this.pick !== null) this.select(null);
     });
     this.part("remove").addEventListener("click", () => this.remove());
     this.part("cut").addEventListener("click", () => this.cut());
@@ -515,10 +522,13 @@ export class Selection {
     this.select(pickOf(hit, this.context.rowsNow(), this.context.helloNow(), this.context.stalksNow()));
   }
 
+  // A new pick or null: its sheet opens or closes (`context.onSelect`).
   select(pick) {
+    const was = this.pick;
     this.pick = pick;
     this.part("note").textContent = "";
     this.render();
+    if (this.context.onSelect && (pick !== null || was !== null)) this.context.onSelect(pick);
     if (this.onChange) this.onChange();
   }
 
@@ -547,8 +557,8 @@ export class Selection {
 
   render() {
     const keyed = this.keyNow() !== null;
-    this.bar.hidden = this.pick === null;
-    this.part("name").textContent = this.pick ? this.pick.name : "";
+    // the bar holds only what the key holder can do with the coral
+    this.bar.hidden = this.pick === null || !keyed;
     this.part("remove").hidden = !keyed || this.pick === null;
     this.part("cut").hidden = !keyed || this.pick === null || this.pick.stalk === null;
   }

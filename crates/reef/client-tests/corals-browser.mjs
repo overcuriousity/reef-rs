@@ -16,8 +16,8 @@
 //   `corals-crown-1.png`, `corals-crown-2.png`). That a crown stands still at pulse 0 or with
 //   its polyps in is not seen here (the tank's xenia pulses throughout): the node test
 //   `still_xenia_shows_one_pulse_frame` (coralscene.test.mjs) checks it on the coral scene;
-// - a click on each colony selects it, its bar naming its species (screenshot
-//   `corals-selected.png`); the name opens the colony's sheet (`corals-inspector.png`);
+// - a click on each colony selects it and opens its sheet, which names its species; without the
+//   key no bar shows (screenshots `corals-selected.png`, `corals-inspector.png`);
 // - the Species panel lists two species; a sheet opens with its needs, and a click on the tank
 //   then judges the place (screenshot `corals-sheet.png`);
 // - no console errors, no request to another host.
@@ -169,7 +169,7 @@ try {
     }
   }
 
-  // a click on each colony selects it: its bar names its species; the name opens its sheet
+  // a click on each colony opens its sheet, which names its species; without the key no bar shows
   for (const [i, col] of colonies.entries()) {
     // (a pixel of the colony as drawn: the one nearest the middle of what differs from the bare tank)
     const own = drawn[i];
@@ -177,20 +177,15 @@ try {
     const [ax, ay] = own.reduce((best, q) => ((q[0] - mx) ** 2 + (q[1] - my) ** 2 < (best[0] - mx) ** 2 + (best[1] - my) ** 2 ? q : best), own[0] || [2 * col.cells[0][0], 2 * col.cells[0][1]]);
     const p = await clientPoint(page, ax, ay);
     await page.mouse.click(p.x, p.y);
-    const named = await page.waitForFunction((latin) => {
-      const bar = document.getElementById("selection");
-      return !bar.hidden && bar.querySelector('[data-sel="name"]').textContent.includes(latin);
-    }, col.latin, { timeout: 8000 }).catch(() => null);
-    check(named !== null, `a click on colony ${col.id} did not select ${col.latin}: "${await page.textContent("#selection")}"`);
+    const named = await page.waitForFunction(([id, latin]) => {
+      const sheet = document.getElementById("inspector");
+      const sp = sheet.querySelector('[data-i="species"]');
+      return !sheet.hidden && sheet.querySelector('[data-i="title"]').textContent === `Colony ${id}` &&
+        sp !== null && sp.textContent.includes(latin) && sheet.querySelector("dl") !== null;
+    }, [col.id, col.latin], { timeout: 8000 }).catch(() => null);
+    check(named !== null, `a click on colony ${col.id} did not open the sheet of ${col.latin}: "${await page.textContent("#inspector")}"`);
   }
-  check(!(await page.isVisible('#selection [data-sel="remove"]')), "without the key the bar offers Remove");
-  await page.screenshot({ path: join(outdir, "corals-selected.png") });
-  await page.click('#selection [data-sel="name"]', { timeout: 5000 }).catch(() => {});
-  const colonySheet = await page.waitForFunction(() => {
-    const sp = document.querySelector('#inspector [data-i="species"]');
-    return sp !== null && sp.textContent.length > 0 && document.querySelector("#inspector dl") !== null;
-  }, null, { timeout: 8000 }).catch(() => null);
-  check(colonySheet !== null, "the colony's sheet did not open from the bar's name");
+  check(!(await page.isVisible("#selection")), "without the key a bar shows over the selected colony");
   await page.screenshot({ path: join(outdir, "corals-inspector.png") });
   await page.keyboard.press("Escape");
 
