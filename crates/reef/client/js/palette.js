@@ -109,6 +109,21 @@ export const ROCK_PIT_BELOW = 0.35;
 // enough that a rock's top is not lit twice.
 export const ROCK_DETAIL_CELLS = 1.5;
 
+// Where the rock meets the sand (scene.js). Source: display choices, after what games do at the
+// seam between a placed object and the ground; dimensionless or in art pixels (1.5 mm).
+// - CONTACT_SHADOW: the share of the light the sand loses right beside the rock and the rock right
+//   above the sand (ambient occlusion: the corner between them sees less of the water), falling
+//   off as (1 − distance / CONTACT_PX)² and with the sand's depth from the rock's, to nothing
+//   CONTACT_DEPTH away (0 front glass, 1 back wall).
+// - SAND_BLEND_PX: the height of the band at the rock's foot where sand lies in the rock's low
+//   places: at the foot the sand reaches the rock's relief everywhere, SAND_BLEND_PX above it
+//   nowhere; SAND_BLEND_SOFT: how soft the sand's edge is, as a share of the relief's range.
+export const CONTACT_SHADOW = 0.45;
+export const CONTACT_PX = 10;
+export const CONTACT_DEPTH = 0.2;
+export const SAND_BLEND_PX = 8;
+export const SAND_BLEND_SOFT = 0.12;
+
 // The tank's depth in the picture (scene.js; stage 2 completion design, 5.1). All
 // dimensionless, display choices, picture only.
 // - HAZE: a thing at depth d (0 at the front glass, 1 at the back wall) is drawn mixed toward

@@ -36,6 +36,10 @@
 //   over the rock) scales it. The cells' light already follows the tilt of the rock's faces and
 //   what shades them, so the body adds no tilt of its own. The rock's brightness and colour stay
 //   the simulation's.
+// - The seam of rock and sand (`seam`): a contact shadow on the sand beside the rock and on the
+//   rock just above the sand, and at the rock's foot sand in its low places (the sand's
+//   reflectance under the rock's light), so that the rock sits in the bed and its outline does
+//   not end in one hard line there (CONTACT_SHADOW, SAND_BLEND_PX).
 // - Grain: rock and sand take a factor per art pixel, 1 + GRAIN × (hash − ½) × 2, seeded by
 //   the tank's seed.
 // - Shafts: SHAFTS × the lamp's level (the largest of `rowLight` over 255) times a fixed
@@ -55,7 +59,7 @@
 // given.
 
 import { makeConverter, srgbByte } from "./colour.js";
-import { REFLECTANCE, GRAIN, ROCK_DETAIL_CELLS, ROCK_TEXTURE, ROCK_PIT, ROCK_PIT_BELOW, HAZE, SHAFTS, SIDE_GLASS, SURFACE_SHOWS } from "./palette.js";
+import { REFLECTANCE, GRAIN, ROCK_DETAIL_CELLS, CONTACT_SHADOW, CONTACT_PX, CONTACT_DEPTH, SAND_BLEND_PX, SAND_BLEND_SOFT, ROCK_TEXTURE, ROCK_PIT, ROCK_PIT_BELOW, HAZE, SHAFTS, SIDE_GLASS, SURFACE_SHOWS } from "./palette.js";
 import { BACK_SCALE, EYE_Y, DEPTH, layerSize } from "./projection.js";
 import { bodyOf, shadeOf, sampleCells } from "./body.js";
 import { lifted, nightReflect, ungained } from "./night.js";
@@ -239,7 +243,8 @@ export class Scene {
   // palette's ADAPTATION when not given. `options.grain`: the grain, GRAIN when not given (0
   // in tests that compare light levels). `options.haze`, `options.shafts`: HAZE and SHAFTS
   // when not given. `options.shading`: how much of the body's shade the rock shows, 0 (flat)
-  // to 1 (all, the default). `options.rockTexture` is accepted and not used.
+  // to 1 (all, the default). `options.seam`: false leaves out the seam of rock and sand (for
+  // tests that compare light levels). `options.rockTexture` is accepted and not used.
   constructor(hello, kinds = null, options = {}) {
     if (!isKinds(kinds) && kinds !== null) {
       options = kinds ?? {};
@@ -272,17 +277,21 @@ export class Scene {
     this.haze = options.haze ?? HAZE;
     this.shafts = options.shafts ?? SHAFTS;
     this.shading = options.shading ?? 1;
+    this.seamOn = options.seam ?? true;
     const n = this.width * this.height;
     const cells = this.cellsWide * this.cellsHigh;
     // per art pixel: what it shows (FACE), how deep (0 front glass, 1 back wall), the tank's
     // y (art pixels) whose row lights it, the tank's x (bed: for its column), the rock body's
-    // pixel (rock only, else -1), and its factor on the colour (grain, for rock times shade)
+    // pixel (rock only, else -1), and its factor on the colour (grain, on rock and sand times
+    // the contact shadow; the rock's shade is applied in paint, as the sand on it has none)
     this.face = new Uint8Array(n);
     this.depth = new Float64Array(n);
     this.litY = new Float32Array(n);
     this.litX = new Float32Array(n);
     this.rockAt = new Int32Array(n);
     this.factor = new Float32Array(n);
+    // per art pixel of rock, the share of sand that lies on it at the rock's foot (0 to 1)
+    this.sandOn = new Float32Array(n);
     this.grain = new Float32Array(n);
     for (let py = 0; py < this.height; py++) {
       for (let px = 0; px < this.width; px++) this.grain[py * this.width + px] = grainFactor(this.seed, px, py, this.grainAmount);
@@ -453,7 +462,6 @@ export class Scene {
     }
     // the rock
     const body = this.rockBody;
-    const shade = this.rockShade;
     const L = this.rockLayer;
     for (let by = 0; by < body.h; by++) {
       const py = L.top + by;
@@ -464,7 +472,7 @@ export class Scene {
         if (px < 0 || px >= w || !body.inside[o]) continue;
         const p = py * w + px;
         if (covered[p]) continue;
-        put(p, FACE.rock, DEPTH.rock, 0, 0, shade[o] * this.grain[p]);
+        put(p, FACE.rock, DEPTH.rock, 0, 0, this.grain[p]);
         this.rockAt[p] = o;
       }
     }
@@ -500,6 +508,91 @@ export class Scene {
         const x = cx + (xc - cx) / k;
         const y = f === FACE.surface ? 0 : f === FACE.bed ? h : EYE_Y + (yc - EYE_Y) / k;
         put(p, f, d, y, x, f === FACE.bed ? this.grain[p] : 1);
+      }
+    }
+    this.seam();
+  }
+
+  // Where the rock meets the sand, after what games do at such a seam:
+  // - the contact shadow: the sand loses the share CONTACT_SHADOW of its light right beside the
+  //   rock, less with the distance on the picture to the nearest rock pixel, as
+  //   (1 − distance / CONTACT_PX)², and with its depth from the rock's (none CONTACT_DEPTH away:
+  //   the bed at the front glass below the rock on the picture is not near it); the rock loses
+  //   as much right above the sand, less with the height above it in its column;
+  // - the sand in the rock's low places: in each column, rock up to SAND_BLEND_PX above sand
+  //   near its depth carries sand where its relief (the body's seeded noise, from its lowest to
+  //   its highest 0 to 1) lies below the sand's level there, 1 at the foot falling to 0, with an
+  //   edge SAND_BLEND_SOFT soft (`sandOn`).
+  seam() {
+    const w = this.width;
+    const h = this.height;
+    const face = this.face;
+    const depth = this.depth;
+    const body = this.rockBody;
+    const near = (p) => face[p] === FACE.bed && Math.abs(depth[p] - DEPTH.rock) < CONTACT_DEPTH;
+    const loss = (dist) => (dist < CONTACT_PX ? CONTACT_SHADOW * (1 - dist / CONTACT_PX) ** 2 : 0);
+    this.sandOn.fill(0);
+    if (!this.seamOn) return;
+    // the distance on the picture to the nearest rock pixel (chamfer, 1 and √2), up to CONTACT_PX
+    const far = CONTACT_PX + 1;
+    const dist = new Float32Array(w * h).fill(far);
+    for (let p = 0; p < w * h; p++) if (face[p] === FACE.rock) dist[p] = 0;
+    const relax = (p, q, step) => {
+      if (dist[q] + step < dist[p]) dist[p] = dist[q] + step;
+    };
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const p = y * w + x;
+      if (x > 0) relax(p, p - 1, 1);
+      if (y > 0) {
+        relax(p, p - w, 1);
+        if (x > 0) relax(p, p - w - 1, Math.SQRT2);
+        if (x + 1 < w) relax(p, p - w + 1, Math.SQRT2);
+      }
+    }
+    for (let y = h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) {
+      const p = y * w + x;
+      if (x + 1 < w) relax(p, p + 1, 1);
+      if (y + 1 < h) {
+        relax(p, p + w, 1);
+        if (x + 1 < w) relax(p, p + w + 1, Math.SQRT2);
+        if (x > 0) relax(p, p + w - 1, Math.SQRT2);
+      }
+    }
+    for (let p = 0; p < w * h; p++) {
+      if (face[p] !== FACE.bed || dist[p] >= far) continue;
+      const nearness = 1 - Math.abs(depth[p] - DEPTH.rock) / CONTACT_DEPTH;
+      if (nearness > 0) this.factor[p] *= 1 - loss(dist[p]) * nearness;
+    }
+    // the relief's range over the body
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let o = 0; o < body.inside.length; o++) {
+      if (!body.inside[o]) continue;
+      if (body.relief[o] < lo) lo = body.relief[o];
+      if (body.relief[o] > hi) hi = body.relief[o];
+    }
+    const span = hi > lo ? hi - lo : 1;
+    for (let x = 0; x < w; x++) {
+      // up each column: how far above the last sand near the rock's depth
+      let above = Infinity;
+      for (let y = h - 1; y >= 0; y--) {
+        const p = y * w + x;
+        if (near(p)) {
+          above = 0;
+          continue;
+        }
+        if (face[p] !== FACE.rock) {
+          above = Infinity;
+          continue;
+        }
+        above += 1;
+        this.factor[p] *= 1 - loss(above - 0.5);
+        if (above <= SAND_BLEND_PX) {
+          const level = 1 - (above - 0.5) / SAND_BLEND_PX;
+          const relief = (body.relief[this.rockAt[p]] - lo) / span;
+          const t = (level - relief) / SAND_BLEND_SOFT + 0.5;
+          this.sandOn[p] = t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
+        }
       }
     }
   }
@@ -706,6 +799,7 @@ export class Scene {
     const film = this.spectrum;
     const refl = this.reflectance;
     const rock = REFLECTANCE.rock;
+    const sand = REFLECTANCE.sand;
     const body = this.rockBody;
     const shafts = this.shafts * this.lampLevel;
     const lamp = this.lampLin;
@@ -740,9 +834,20 @@ export class Scene {
           sampleCells(this.cellFilm, nb, this.rockMask, this.cellsWide, this.cellsHigh, this.rockPxPerCell, bx, by, film);
           for (let b = 0; b < nb; b++) refl[b] = rock[b] * film[b];
           this.converter.shown(spectrum, refl, lin, 0);
+          // lifted at night before its shade, as everything else is before its factor
+          if (night > 0) lifted(lin, nr.rock, 1, night, lin);
+          const shade = this.rockShade[o];
+          const t = this.sandOn[p];
+          if (t > 0) {
+            // the sand in its low places, under the rock's light, filmed alike, not shaded
+            for (let b = 0; b < nb; b++) refl[b] = sand[b] * film[b];
+            this.converter.shown(spectrum, refl, other, 0);
+            if (night > 0) lifted(other, nr.sand, 1, night, other);
+            for (let c = 0; c < 3; c++) lin[c] = lin[c] * shade * (1 - t) + other[c] * t;
+          } else for (let c = 0; c < 3; c++) lin[c] *= shade;
         }
         const g = f === FACE.back || f === FACE.side || f === FACE.surface ? 1 : this.factor[p];
-        if (night > 0) {
+        if (night > 0 && f !== FACE.rock) {
           // the night lift; its shade is 1 because `g` multiplies the whole sum below
           const r = f === FACE.back ? nr.back : f === FACE.side ? nr.side : f === FACE.surface ? nr.surface : f === FACE.rock ? nr.rock : nr.sand;
           lifted(lin, r, 1, night, lin);

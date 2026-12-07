@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 import { Scene, FACE, bedHeights, rockFactor, rockPit, channelLight, lampColours, lampChannelsOf, lampRetryS } from "../client/js/scene.js";
 import { makeConverter, srgbByte } from "../client/js/colour.js";
-import { REFLECTANCE, ROCK_TEXTURE, ROCK_PIT, HAZE, SHAFTS } from "../client/js/palette.js";
+import { REFLECTANCE, ROCK_TEXTURE, ROCK_PIT, HAZE, SHAFTS, CONTACT_PX, SAND_BLEND_PX } from "../client/js/palette.js";
 import { DEPTH } from "../client/js/projection.js";
 
 // A tank of W × H cells of 6 mm: 160 × 360 art pixels, as tall as the reference tank, so the
@@ -554,8 +554,9 @@ test("the_beds_top_takes_the_slices_sand_light_and_film", () => {
     const at = slotOf(k, x, H - BED) * B;
     for (let b = 0; b < B; b++) if (BAND_NM[b] < 500) brown[at + b] = 100;
   }
-  const s = sceneOf(k, { ...PLAIN, haze: 0 });
-  const f = sceneOf(k, { ...PLAIN, haze: 0 });
+  // (the seam's contact shadow would darken the sand beside the rock)
+  const s = sceneOf(k, { ...PLAIN, haze: 0, seam: false });
+  const f = sceneOf(k, { ...PLAIN, haze: 0, seam: false });
   s.update(light, films);
   f.update(light, brown);
   // picture column 41 lies over tank column 9 at the rock's depth
@@ -861,4 +862,67 @@ test("a_moonlit_night_is_lighter_than_a_dark_one_and_has_no_bands_from_its_gain"
   moon.update(lightOf(100), clearFilms(k), 50, 1);
   const mean = (s) => pixelsOf(s, FACE.bed).reduce((n, [x, y]) => n + sum(px(s, x, y)), 0);
   assert.ok(mean(moon) > mean(dark), `${mean(moon)} against ${mean(dark)}`);
+});
+
+test("the_sand_beside_the_rock_lies_in_its_shadow", () => {
+  const k = kindsOf(block);
+  const on = sceneOf(k, { ...PLAIN, haze: 0 });
+  const off = sceneOf(k, { ...PLAIN, haze: 0, seam: false });
+  on.update(lightOf(200), clearFilms(k));
+  off.update(lightOf(200), clearFilms(k));
+  let darker = 0;
+  let farAlike = 0;
+  for (let p = 0; p < on.face.length; p++) {
+    if (on.face[p] !== FACE.bed) continue;
+    const x = p % on.width;
+    const y = (p - x) / on.width;
+    const [a, b] = [sum(px(on, x, y)), sum(px(off, x, y))];
+    assert.ok(a <= b, `the shadow only darkens: ${x}, ${y}`);
+    if (on.depth[p] < 0.2) assert.equal(a, b, `the bed at the front glass is not near the rock: ${x}, ${y}`);
+    if (a < b - 6) darker++;
+    // far from the rock on the picture: as without the seam
+    let gap = Infinity;
+    for (let q = 0; q < on.face.length; q++) {
+      if (on.face[q] !== FACE.rock) continue;
+      const qx = q % on.width;
+      gap = Math.min(gap, Math.hypot(qx - x, (q - qx) / on.width - y));
+      if (gap < CONTACT_PX) break;
+    }
+    if (gap >= CONTACT_PX) {
+      assert.equal(a, b, `far from the rock: ${x}, ${y}`);
+      farAlike++;
+    }
+  }
+  assert.ok(darker > 20 && farAlike > 100, `${darker} darker, ${farAlike} far and alike`);
+});
+
+test("sand_lies_in_the_low_places_of_the_rocks_foot", () => {
+  const k = kindsOf(block);
+  const s = sceneOf(k, { ...PLAIN, haze: 0 });
+  s.update(lightOf(200), clearFilms(k));
+  const w = s.width;
+  // per column of the rock, the lowest rock pixel above the bed
+  const band = [];
+  const high = [];
+  for (let x = 0; x < w; x++) {
+    let y = s.height - 1;
+    while (y >= 0 && s.face[y * w + x] !== FACE.rock) y--;
+    if (y < 0 || s.face[(y + 1) * w + x] !== FACE.bed) continue;
+    band.push(s.sandOn[(y - 2) * w + x]);
+    high.push(s.sandOn[(y - SAND_BLEND_PX - 2) * w + x]);
+    assert.ok(s.sandOn[y * w + x] > 0.5, `at the foot sand lies almost everywhere: column ${x}`);
+  }
+  assert.ok(band.length > 40);
+  assert.ok(high.every((t) => t === 0), "above the band no sand");
+  // within the band it lies in some places and not in others: a ragged edge
+  assert.ok(band.some((t) => t > 0.9) && band.some((t) => t < 0.1), `${band.map((t) => t.toFixed(1))}`);
+  // a pixel full of sand shows the sand's colour under the rock's light, in the contact shadow
+  let full = -1;
+  for (let p = 0; p < s.face.length && full < 0; p++) if (s.face[p] === FACE.rock && s.sandOn[p] === 1) full = p;
+  assert.ok(full >= 0, "some pixel is all sand");
+  const fx = full % w;
+  const got = px(s, fx, (full - fx) / w).map(linearOf);
+  const want = pixelOf(200, REFLECTANCE.sand).map((v) => linearOf(v) * s.factor[full]);
+  for (let c = 0; c < 3; c++) assert.ok(Math.abs(got[c] - want[c]) <= 0.02 * want[c] + 0.002, `channel ${c}: ${got} against ${want}`);
+  assert.ok(Object.values(s.sandOn).every((t) => t >= 0 && t <= 1));
 });
