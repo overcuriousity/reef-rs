@@ -127,6 +127,12 @@ export const ROCK_AO_RADIUS_CELLS = 2;
 export const ROCK_WRAP = 0.25;
 export const ROCK_PORES = 0.05;
 
+// The rock's cast shadow on the bed (sandform.js; visual overhaul design, 6.2). Source: display
+// choices. CAST_SHADOW: the share of the light the bed loses where every ray to the key is
+// blocked; CAST_SPREAD: how far the rays spread around the key (the penumbra).
+export const CAST_SHADOW = 0.4;
+export const CAST_SPREAD = 0.15;
+
 // Where the rock meets the sand (scene.js). Source: display choices, after what games do at the
 // seam between a placed object and the ground; dimensionless or in art pixels (1.5 mm).
 // - CONTACT_SHADOW: the share of the light the sand loses right beside the rock and the rock right
@@ -136,8 +142,8 @@ export const ROCK_PORES = 0.05;
 // - SAND_BLEND_PX: the height of the band at the rock's foot where sand lies in the rock's low
 //   places: at the foot the sand reaches the rock's relief everywhere, SAND_BLEND_PX above it
 //   nowhere; SAND_BLEND_SOFT: how soft the sand's edge is, as a share of the relief's range.
-export const CONTACT_SHADOW = 0.45;
-export const CONTACT_PX = 10;
+export const CONTACT_SHADOW = 0.35;
+export const CONTACT_PX = 4;
 export const CONTACT_DEPTH = 0.2;
 export const SAND_BLEND_PX = 8;
 export const SAND_BLEND_SOFT = 0.12;

@@ -61,6 +61,7 @@ import { REFLECTANCE, GRAIN, ROCK_SHADE_WINDOW, ROCK_STEPS, ROCK_DITHER, CONTACT
 import { BACK_SCALE, EYE_Y, DEPTH, layerSize, unproject } from "./projection.js";
 import { bodyOf, sampleCells } from "./body.js";
 import { formOf } from "./rockform.js";
+import { castShadow } from "./sandform.js";
 import { lifted, nightReflect, ungained } from "./night.js";
 
 // An art pixel is 1.5 mm of the tank; hello's `cell_mm` gives the cell's size.
@@ -245,6 +246,9 @@ export class Scene {
     this.haze = options.haze ?? HAZE;
     this.shading = options.shading ?? 1;
     this.seamOn = options.seam ?? true;
+    this.castOnBed = options.cast ?? true;
+    // the tank's depth, front glass to back glass, in art pixels
+    this.depthPx = ((hello.cfg && Number(hello.cfg.depth_m)) || 0.65) * 1000 / ART_PX_MM;
     const n = this.width * this.height;
     const cells = this.cellsWide * this.cellsHigh;
     // per art pixel: what it shows (FACE), how deep (0 front glass, 1 back wall), the tank's
@@ -485,6 +489,10 @@ export class Scene {
       }
     }
     this.seam();
+    if (this.castOnBed) {
+      const cast = castShadow(this);
+      for (let p = 0; p < w * h; p++) this.factor[p] *= cast[p];
+    }
     this.cellMap();
   }
 
