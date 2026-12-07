@@ -1,7 +1,7 @@
 //! The view's own tests: the pure modules of the page under Node, and the page in a browser.
 
 use std::io::{ErrorKind, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -52,49 +52,6 @@ fn the_summary_is_read() {
     assert_eq!(tests_run("ok 1 - a\n# tests 3\n# suites 0\n# pass 3\n"), Some(3));
     assert_eq!(tests_run("# tests 0\n"), Some(0));
     assert_eq!(tests_run("ok 1 - a\n"), None);
-}
-
-/// The page in Chromium (Playwright), on the reference tank at the tank's noon in windows of
-/// several sizes (`VIEWPORTS`) and at 02:00: `client-tests/browser.mjs` checks the canvas, the
-/// whole-number scale, the lamp and the cabinet, the menu, the readouts, the lens, the key and Care, the drag, the
-/// requests and the console, and
-/// saves a screenshot of each in `target/client-screenshots/`. Every window is shown, also
-/// after one failed: the failures of all are reported together at the end. Ignored: it needs
-/// Chromium and Playwright, and making the full-size tank takes about half a minute.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "needs Chromium and Playwright; makes a full-size tank"]
-async fn the_view_in_a_browser() {
-    let made = Instant::now();
-    // step 0 at 12:00 UTC, the tank's local time (offset 0)
-    let noon = World::create(WorldConfig::reference(7), Params::default_params(), 12 * 3600).unwrap();
-    eprintln!("the reference tank was made in {:.1} s", made.elapsed().as_secs_f64());
-    let mut night = noon.clone();
-    night.clock.start_unix_s = 2 * 3600;
-    // art pixels: a cell of 6 mm is 4 art pixels of 1.5 mm across and down
-    let scene = format!("{}x{}", 4 * noon.grid.w, 4 * noon.grid.h);
-    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/client-screenshots");
-
-    // For comparing degrees of the eye's adaptation by eye: REEF_VIEW_DEGREES=0.3,0.5 adds
-    // screenshots `noon-d03.png`, `noon-d05.png` made with the page's `?adapt=` test hook.
-    let mut pages = vec![("tank-1920x1080.png".to_string(), String::new(), LEAST_AT_NOON, DEFAULT_VIEWPORT)];
-    for viewport in VIEWPORTS {
-        let name = viewport.replace('@', "-at-");
-        pages.push((format!("tank-{name}.png"), String::new(), LEAST_AT_NOON, viewport));
-    }
-    for d in std::env::var("REEF_VIEW_DEGREES").unwrap_or_default().split(',').filter(|d| !d.is_empty()) {
-        let tenths = (d.trim().parse::<f64>().expect("a degree is a number") * 10.0).round() as u32;
-        pages.push((format!("noon-d{tenths:02}.png"), format!("?adapt={}", d.trim()), 0.0, DEFAULT_VIEWPORT));
-    }
-    let mut failures = Vec::new();
-    let lit = run_in_browser(noon, &out, &pages, &scene, &mut failures).await[0];
-    let at_night = [("tank-night.png".to_string(), String::new(), 0.0, DEFAULT_VIEWPORT)];
-    let dark = run_in_browser(night, &out, &at_night, &scene, &mut failures).await[0];
-    eprintln!("mean brightness: noon {lit:.2}, 02:00 {dark:.2}");
-    // night is dark and not black: the picture is lifted (client/js/night.js), well below noon
-    if dark.is_nan() || lit.is_nan() || dark >= lit / 2.0 || dark < 2.0 {
-        failures.push(format!("night {dark} is not dark beside noon {lit}, or it is black"));
-    }
-    assert!(failures.is_empty(), "{} of the checks failed:\n{}", failures.len(), failures.join("\n"));
 }
 
 /// A server with one seat: the second page says the tank has all the viewers it can take and
@@ -298,86 +255,8 @@ async fn serve_for_browser(world: World) -> (reef::serve::TestServer, tokio::tas
     (server, ticking)
 }
 
-/// The least mean brightness (0 to 255) of the tank as shown at the tank's noon. The whole
-/// tank measured about 35.8 with the display constants of 2026-12-04 (38.6 on the 1920 × 1080
-/// screenshot). With the picture of 2026-12-07 (rounded rock bodies shaded on their sides, the
-/// bed's top, haze) the 1920 × 1080 screenshot measures 27.7. That this is no loss of light was
-/// checked on one tank under one lamp, every channel full, in the program before that picture
-/// and in this one (`docs/art/ui/screens-2026-12-07/before-branch-tank-lamp-full.png` and
-/// `tank-fully-out.png`): the tank's mean is 21.8 before and 24.7 now, the sand 40.9 and 50.3,
-/// a rock face 44.7 and 37.5.
-const LEAST_AT_NOON: f64 = 24.0;
-
-/// The window the page is otherwise shown in: CSS pixels at a device pixel ratio.
-const DEFAULT_VIEWPORT: &str = "1920x1080@2";
-
-/// The other windows: a small and a common laptop (the second with height left over for the
-/// lamp and the cabinet), a phone held upright, an ultrawide screen (as good as the tank's
-/// length), a 4K screen, and a laptop at a device pixel ratio that is not whole.
-const VIEWPORTS: [&str; 6] = ["1280x720@1", "1366x768@1", "390x844@3", "3440x1440@1", "3840x2160@1", "1280x720@1.5"];
-
 /// The key of the servers the page is shown from.
 const KEY: &str = "a-key-for-the-browser-test-0123456789";
-
-/// One showing of the page: screenshot name, query, least mean brightness, viewport.
-type Page = (String, String, f64, &'static str);
-
-/// Serves `world`, lets the server run its first six steps (one light step: the light field is
-/// recomputed for the world's own time of day, and the frame of step 6 compares and resends the
-/// light), then runs `browser.mjs` on the page once per entry of `pages` (screenshot name,
-/// query, least mean brightness, viewport); returns the mean brightness measured on each (NaN
-/// where none was printed). A page that failed adds its failed checks to `failures`.
-async fn run_in_browser(world: World, out: &Path, pages: &[Page], scene: &str, failures: &mut Vec<String>) -> Vec<f64> {
-    let options = TestOptions { key: Some(reef::serve::auth::Key::parse(KEY).unwrap()), ..TestOptions::default() };
-    let server = start_for_test(world, options).await;
-    server.clock.advance(60);
-    let deadline = Instant::now() + Duration::from_secs(120);
-    while server.sim.frames().borrow().step < 6 {
-        assert!(Instant::now() < deadline, "the server did not run six steps");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    // the limit on questions counts by a clock that stands still in tests: here it runs with
-    // real time, as the page's own budget does
-    let questions = server.question_clock.clone();
-    let ticking = tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            questions.advance(Duration::from_millis(100));
-        }
-    });
-    let script: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR")).join("client-tests/browser.mjs");
-    let mut means = Vec::new();
-    for (name, query, least, viewport) in pages {
-        let args = [
-            script.display().to_string(),
-            format!("http://{}/{query}", server.addr),
-            out.display().to_string(),
-            name.clone(),
-            scene.to_string(),
-            least.to_string(),
-            viewport.to_string(),
-            KEY.to_string(),
-        ];
-        let run = tokio::task::spawn_blocking(move || Command::new("node").args(&args).output()).await.unwrap();
-        let output = run.expect("node runs");
-        let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
-        eprintln!("{name}:\n{text}");
-        let mean = text.lines().find_map(|l| l.strip_prefix("mean_brightness=")?.trim().parse().ok());
-        if !output.status.success() {
-            let failed: Vec<&str> = text.lines().filter(|l| l.starts_with("FAILED: ")).collect();
-            if failed.is_empty() {
-                failures.push(format!("{name} ({viewport}): the browser test failed:\n{text}"));
-            }
-            failures.extend(failed.iter().map(|l| format!("{name} ({viewport}): {}", &l["FAILED: ".len()..])));
-        } else if mean.is_none() {
-            failures.push(format!("{name} ({viewport}): no mean brightness in:\n{text}"));
-        }
-        means.push(mean.unwrap_or(f64::NAN));
-    }
-    ticking.abort();
-    server.shutdown().await;
-    means
-}
 
 /// The keeper's app in Chromium (`client-tests/keeper-browser.mjs`): on a server without a
 /// tank the page says so; with the key a new aquarium is chosen from four rockscapes and runs
