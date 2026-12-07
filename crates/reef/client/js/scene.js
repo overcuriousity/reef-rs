@@ -32,10 +32,9 @@
 // - The rock: at each art pixel the light and the film of the rock cells around are taken
 //   smoothly between cell centres (body.js: sampleCells), the reflectance REFLECTANCE.rock is
 //   tinted by the film squared (the light passes it twice), the converter gives the colour,
-//   and the body's fine relief (body.js: shadeOf with `detail` ROCK_DETAIL_CELLS, averaging 1
-//   over the rock) scales it. The cells' light already follows the tilt of the rock's faces and
-//   what shades them, so the body adds no tilt of its own. The rock's brightness and colour stay
-//   the simulation's.
+//   and the rock's shade (rockform.js: its form lit by a key light, occluded and self-shaded,
+//   averaging 1 over ROCK_SHADE_WINDOW cells, drawn in ROCK_STEPS dithered levels) scales it.
+//   The rock's brightness and colour stay the simulation's at the scale of that window.
 // - The seam of rock and sand (`seam`): a contact shadow on the sand beside the rock and on the
 //   rock just above the sand, and at the rock's foot sand in its low places (the sand's
 //   reflectance under the rock's light), so that the rock sits in the bed and its outline does
@@ -58,9 +57,11 @@
 // given.
 
 import { makeConverter, srgbByte } from "./colour.js";
-import { REFLECTANCE, GRAIN, ROCK_DETAIL_CELLS, CONTACT_SHADOW, CONTACT_PX, CONTACT_DEPTH, SAND_BLEND_PX, SAND_BLEND_SOFT, ROCK_TEXTURE, ROCK_PIT, ROCK_PIT_BELOW, HAZE, SIDE_GLASS, SURFACE_SHOWS } from "./palette.js";
-import { BACK_SCALE, EYE_Y, DEPTH, layerSize } from "./projection.js";
-import { bodyOf, shadeOf, sampleCells } from "./body.js";
+import { REFLECTANCE, GRAIN, LIP_HIGHLIGHT, LIP_SHADE, ROCK_SHADE_WINDOW, ROCK_STEPS, ROCK_DITHER, CONTACT_SHADOW, CONTACT_PX, CONTACT_DEPTH, SAND_BLEND_PX, SAND_BLEND_SOFT, ROCK_TEXTURE, ROCK_PIT, ROCK_PIT_BELOW, HAZE, SIDE_GLASS, SURFACE_SHOWS, BED_BACK_FROM, BED_BACK_FADE } from "./palette.js";
+import { BACK_SCALE, EYE_Y, DEPTH, layerSize, unproject } from "./projection.js";
+import { bodyOf, sampleCells } from "./body.js";
+import { formOf } from "./rockform.js";
+import { castShadow, faceGrain, rippleShade, sandGrain, steppedRipple } from "./sandform.js";
 import { lifted, nightReflect, ungained } from "./night.js";
 
 // An art pixel is 1.5 mm of the tank; hello's `cell_mm` gives the cell's size.
@@ -201,6 +202,14 @@ export function bedHeights(kinds, cw, ch) {
   return out;
 }
 
+// Whether two byte arrays hold the same bytes.
+function sameBytes(a, b) {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
 // Whether `x` is a picture of kinds (anything with a length) rather than options.
 const isKinds = (x) => x != null && typeof x === "object" && typeof x.length === "number";
 
@@ -213,6 +222,9 @@ export class Scene {
   // when not given. `options.shading`: how much of the body's shade the rock shows, 0 (flat)
   // to 1 (all, the default). `options.seam`: false leaves out the seam of rock and sand (for
   // tests that compare light levels). `options.rockTexture` is accepted and not used.
+  // `options.cast`, `options.ripples`, `options.lip`, `options.face`: false leaves out the rock's
+  // cast shadow, the bed's ripples, the lip and the face's grain and darkening (sandform.js; for
+  // tests that compare light levels).
   constructor(hello, kinds = null, options = {}) {
     if (!isKinds(kinds) && kinds !== null) {
       options = kinds ?? {};
@@ -245,6 +257,12 @@ export class Scene {
     this.haze = options.haze ?? HAZE;
     this.shading = options.shading ?? 1;
     this.seamOn = options.seam ?? true;
+    this.castOnBed = options.cast ?? true;
+    this.ripples = options.ripples ?? true;
+    this.lipOn = options.lip ?? true;
+    this.faceOn = options.face ?? true;
+    // the tank's depth, front glass to back glass, in art pixels
+    this.depthPx = ((hello.cfg && Number(hello.cfg.depth_m)) || 0.65) * 1000 / ART_PX_MM;
     const n = this.width * this.height;
     const cells = this.cellsWide * this.cellsHigh;
     // per art pixel: what it shows (FACE), how deep (0 front glass, 1 back wall), the tank's
@@ -259,6 +277,9 @@ export class Scene {
     this.factor = new Float32Array(n);
     // per art pixel of rock, the share of sand that lies on it at the rock's foot (0 to 1)
     this.sandOn = new Float32Array(n);
+    // per art pixel, the rock layer's cell drawn there (y * cellsWide + x), -1 for none: what
+    // the layer overlay, the hover and the inspector show (see cellMap)
+    this.cellIndexAt = new Int32Array(n);
     this.grain = new Float32Array(n);
     for (let py = 0; py < this.height; py++) {
       for (let px = 0; px < this.width; px++) this.grain[py * this.width + px] = grainFactor(this.seed, px, py, this.grainAmount);
@@ -325,8 +346,19 @@ export class Scene {
     this.bedCells = bedHeights(frontKinds ?? this.kinds, cw, ch);
     const seed = Math.abs(Math.floor(this.seed)) % 2147483647;
     this.rockPxPerCell = this.cellPx * (1 - (1 - BACK_SCALE) * DEPTH.rock);
-    this.rockBody = bodyOf(this.rockMask, cw, ch, this.rockPxPerCell, { seed, below: 1 });
-    this.rockShade = shadeOf(this.rockBody, { strength: this.shading, detail: ROCK_DETAIL_CELLS * this.rockPxPerCell });
+    // the body and its form depend on the rock alone: a change of the sand or the front layer
+    // (the bed's heights) keeps them, so it costs only the layout
+    if (!this.rockBody || !sameBytes(this.rockMask, this.formedMask)) {
+      this.rockBody = bodyOf(this.rockMask, cw, ch, this.rockPxPerCell, { seed, below: 1 });
+      const form = formOf(this.rockBody, {
+        seed, pxPerCell: this.rockPxPerCell, window: ROCK_SHADE_WINDOW, steps: ROCK_DITHER ? ROCK_STEPS : 0, strength: this.shading,
+      });
+      this.rockShade = form.shade;
+      this.rockHeight = form.height;
+      this.rockKey = form.key;
+      this.formedMask = this.rockMask;
+      this.forms = (this.forms || 0) + 1;
+    }
     this.rockLayer = layerSize(this.width, this.height, DEPTH.rock);
     this.layOut();
     this.seenLight = null;
@@ -409,7 +441,7 @@ export class Scene {
         const r = Math.min(h, Math.max(0, Math.ceil(EYE_Y + (y - EYE_Y) * k - 0.5)));
         for (let row = r; row < top; row++) {
           const p = row * w + px;
-          if (!covered[p]) put(p, FACE.bed, d, y, x, this.grain[p]);
+          if (!covered[p]) put(p, FACE.bed, d, y, x, this.bedFactor(px, row, x, d));
         }
         if (r < top) top = r;
       }
@@ -422,7 +454,8 @@ export class Scene {
       const start = Math.min(h, Math.max(0, Math.ceil(this.bedY(px + 0.5) - 0.5)));
       for (let row = start; row < h; row++) {
         const p = row * w + px;
-        put(p, FACE.cut, 0, row + 0.5, px + 0.5, this.grain[p]);
+        put(p, FACE.cut, 0, row + 0.5, px + 0.5,
+          this.faceOn ? faceGrain(this.seed, px, row, row - start, h - start, this.grainAmount / GRAIN) : this.grain[p]);
       }
       tops[px] = sweep(px, 0, rockStep - 1, start);
     }
@@ -473,10 +506,93 @@ export class Scene {
         const d = (1 - k) / (1 - BACK_SCALE);
         const x = cx + (xc - cx) / k;
         const y = f === FACE.surface ? 0 : f === FACE.bed ? h : EYE_Y + (yc - EYE_Y) / k;
-        put(p, f, d, y, x, f === FACE.bed ? this.grain[p] : 1);
+        put(p, f, d, y, x, f === FACE.bed ? this.bedFactor(px, py, x, d) : 1);
       }
     }
+    // the lip where the bed's top meets the glass: the cut's first row catches the light, the
+    // top's last row before it lies in a thin shade; the two only together (where the row above
+    // the cut is not the bed's top, there is no lip), so the pair never adds light
+    for (let px = 0; px < w && this.lipOn; px++) {
+      const start = Math.min(h, Math.max(0, Math.ceil(this.bedY(px + 0.5) - 0.5)));
+      if (start >= h || start === 0 || face[(start - 1) * w + px] !== FACE.bed) continue;
+      factor[start * w + px] *= LIP_HIGHLIGHT;
+      factor[(start - 1) * w + px] *= LIP_SHADE;
+    }
     this.seam();
+    if (this.castOnBed) {
+      const cast = castShadow(this);
+      for (let p = 0; p < w * h; p++) this.factor[p] *= cast[p];
+    }
+    this.cellMap();
+  }
+
+  // The factor on the bed's top at the picture's art pixel (px, py), which shows the tank's x
+  // (art pixels) at depth `d`: the grains (as strong as `options.grain` against GRAIN), times
+  // the ripples (sandform.js).
+  bedFactor(px, py, x, d) {
+    const g = 1 + (sandGrain(this.seed, px, py, d) - 1) * (this.grainAmount / GRAIN);
+    return this.ripples ? g * steppedRipple(rippleShade(this.seed, x, d * this.depthPx), px, py) : g;
+  }
+
+  // The rock layer's cell each art pixel draws (`cellIndexAt`): for the bed's top, its column's
+  // top sand cell; for the cut at the front glass, the sand cell of its column as many cells
+  // below the top as the pixel lies below the bed's top there; for the rock, the cell it is
+  // drawn from at the rock's depth, or where the rounded outline strays from the cells, the
+  // nearest rock cell; for everything else, the cell drawn there at the rock's depth.
+  cellMap() {
+    const w = this.width, h = this.height, cw = this.cellsWide, ch = this.cellsHigh, cp = this.cellPx;
+    const map = this.cellIndexAt;
+    const column = (x) => Math.min(cw - 1, Math.max(0, Math.floor(x / cp)));
+    for (let py = 0; py < h; py++) {
+      for (let px = 0; px < w; px++) {
+        const p = py * w + px;
+        const f = this.face[p];
+        if (f === FACE.bed || f === FACE.cut) {
+          const cx = column(this.litX[p]);
+          const top = this.topSand[cx];
+          if (top < 0) {
+            map[p] = -1;
+            continue;
+          }
+          const below = f === FACE.cut ? Math.max(0, Math.floor((py + 0.5 - this.bedTopAt(px)) / cp)) : 0;
+          map[p] = Math.min(ch - 1, top + below) * cw + cx;
+          continue;
+        }
+        const [x, y] = unproject(w, px + 0.5, py + 0.5, DEPTH.rock);
+        const cx = Math.floor(x / cp), cy = Math.floor(y / cp);
+        const inGrid = (i, j) => i >= 0 && j >= 0 && i < cw && j < ch;
+        // a rock pixel shows a rock cell, any other pixel a cell that is not rock: where the
+        // rounded outline and the cells disagree, the nearest such cell around, by the distance
+        // to its centre
+        const isRock = f === FACE.rock;
+        if (inGrid(cx, cy) && (this.kinds[cy * cw + cx] === ROCK) !== isRock) {
+          let best = -1, bestD = Infinity;
+          for (let j = cy - 1; j <= cy + 1; j++) for (let i = cx - 1; i <= cx + 1; i++) {
+            if (!inGrid(i, j) || (this.kinds[j * cw + i] === ROCK) !== isRock) continue;
+            const d = (x / cp - i - 0.5) ** 2 + (y / cp - j - 0.5) ** 2;
+            if (d < bestD) { bestD = d; best = j * cw + i; }
+          }
+          map[p] = best;
+          continue;
+        }
+        if (isRock && !inGrid(cx, cy)) {
+          map[p] = -1;
+          continue;
+        }
+        map[p] = inGrid(cx, cy) ? cy * cw + cx : -1;
+      }
+    }
+    // (who keeps something made from the map compares this)
+    this.cellMaps = (this.cellMaps || 0) + 1;
+  }
+
+  // The rock layer's cell drawn at the art pixel (px, py): `{ x, y }`, or null where none is
+  // (outside the picture, or nothing of the rock layer there).
+  cellAt(px, py) {
+    const x = Math.floor(px), y = Math.floor(py);
+    if (!(x >= 0 && x < this.width && y >= 0 && y < this.height)) return null;
+    const i = this.cellIndexAt[y * this.width + x];
+    return i < 0 ? null : { x: i % this.cellsWide, y: Math.floor(i / this.cellsWide) };
   }
 
   // Where the rock meets the sand, after what games do at such a seam:
@@ -837,10 +953,8 @@ function toward(v, pane, s) {
 // How much of the bed's light at depth `d` comes from the rock layer's sand cells (0 to 1): 0 at
 // the front glass up to BED_FRONT_TO, 1 from BED_ROCK_FROM back, a smoothstep between.
 function backShare(d) {
-  const t = (d - BED_FRONT_TO) / (BED_ROCK_FROM - BED_FRONT_TO);
-  if (t <= 0) return 0;
-  if (t >= 1) return 1;
-  return t * t * (3 - 2 * t);
+  const smooth = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+  return smooth((d - BED_FRONT_TO) / (BED_ROCK_FROM - BED_FRONT_TO)) * (1 - BED_BACK_FADE * smooth((d - BED_BACK_FROM) / (1 - BED_BACK_FROM)));
 }
 
 // A normalised Gaussian of standard deviation `sigma` (in columns), out to 3 sigma.

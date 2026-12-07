@@ -102,12 +102,46 @@ export const ROCK_TEXTURE = 0.25;
 export const ROCK_PIT = 0.35;
 export const ROCK_PIT_BELOW = 0.35;
 
-// How wide the rock body's shade looks around each pixel, in cells: the scene's rock keeps only
-// the relief finer than this (body.js: shadeOf, `detail`), because the light of its cells already
-// follows the tilt of the rock's faces and what shades them (the simulation's face shares). Source:
-// display choice: wide enough to keep the bumps, the pits and the fall at the outline, narrow
-// enough that a rock's top is not lit twice.
-export const ROCK_DETAIL_CELLS = 1.5;
+// The rock's form and shade (rockform.js; visual overhaul design, 6.1). Source: display choices.
+// - ROCK_SHADE_WINDOW: the cells over which the rock's shade averages 1, so the simulated light
+//   of its cells survives at their scale and the form only spreads it within a cell or two.
+// - ROCK_STEPS: the levels the shade is drawn in, dithered between neighbours (the pixel-art
+//   finish); ROCK_DITHER: false draws the shade smooth, to compare.
+// - ROCK_KEY: the key light's direction (x right, y down, z toward the viewer; normalised where
+//   used): from above, a little from the front and the left.
+// - ROCK_AO_RADIUS_CELLS: how far around a pixel the height occludes it.
+// - ROCK_WRAP: the share of the key's light a face turned away from it still gets.
+// - ROCK_PORES: the share of the rock's surface in pores.
+export const ROCK_SHADE_WINDOW = 3;
+export const ROCK_STEPS = 6;
+export const ROCK_DITHER = true;
+export const ROCK_KEY = [-0.35, -0.8, 0.5];
+export const ROCK_AO_RADIUS_CELLS = 2;
+export const ROCK_WRAP = 0.25;
+export const ROCK_PORES = 0.05;
+
+// The rock's cast shadow on the bed (sandform.js; visual overhaul design, 6.2). Source: display
+// choices. CAST_SHADOW: the share of the light the bed loses where every ray to the key is
+// blocked; CAST_SPREAD: how far the rays spread around the key (the penumbra).
+export const CAST_SHADOW = 0.4;
+export const CAST_SPREAD = 0.15;
+
+// The bed's top and the sand at the glass (sandform.js; visual overhaul design, 6.3). Source:
+// display choices.
+// - SAND_RIPPLE_MM: the ripples' crests apart; SAND_RIPPLE: how much lighter or darker their
+//   faces are; SAND_STEPS: the levels they are drawn in, dithered.
+// - SAND_TINTS: the grains' lightness factors (lighter and darker aragonite; no other hue);
+//   SAND_DARK_GRAIN, SAND_FLECK: the shares of dark grains and of light shell flecks.
+// - LIP_HIGHLIGHT, LIP_SHADE: the top's edge at the glass, the light caught by the grains there
+//   and the thin shade on the top just behind it.
+export const SAND_RIPPLE_MM = 18;
+export const SAND_RIPPLE = 0.18;
+export const SAND_STEPS = 4;
+export const SAND_TINTS = [0.86, 0.94, 1, 1, 1.06, 1.12];
+export const SAND_DARK_GRAIN = 0.03;
+export const SAND_FLECK = 0.004;
+export const LIP_HIGHLIGHT = 1.2;
+export const LIP_SHADE = 0.8;
 
 // Where the rock meets the sand (scene.js). Source: display choices, after what games do at the
 // seam between a placed object and the ground; dimensionless or in art pixels (1.5 mm).
@@ -118,8 +152,8 @@ export const ROCK_DETAIL_CELLS = 1.5;
 // - SAND_BLEND_PX: the height of the band at the rock's foot where sand lies in the rock's low
 //   places: at the foot the sand reaches the rock's relief everywhere, SAND_BLEND_PX above it
 //   nowhere; SAND_BLEND_SOFT: how soft the sand's edge is, as a share of the relief's range.
-export const CONTACT_SHADOW = 0.45;
-export const CONTACT_PX = 10;
+export const CONTACT_SHADOW = 0.35;
+export const CONTACT_PX = 4;
 export const CONTACT_DEPTH = 0.2;
 export const SAND_BLEND_PX = 8;
 export const SAND_BLEND_SOFT = 0.12;
@@ -244,3 +278,66 @@ export const STALK_LEAN_STRONG = 0.25;
 export const MOTES_PER_MOL_C_M3 = 4000;
 export const MOTES_MOST = 400;
 export const MOTE_PX_PER_M = 1 / 0.0015;
+
+// The sand face against the front glass (sandform.js faceGrain): grains FACE_GRAIN_PX art pixels
+// across (the glass is the nearest surface, so they are larger than on the top), a linear loss of
+// FACE_DARKEN from the lip to the bottom (less light reaches down through the sand at the glass),
+// and faint vertical streaks of FACE_STREAK. Display choices; they only darken.
+export const FACE_GRAIN_PX = 2;
+export const FACE_DARKEN = 0.25;
+export const FACE_STREAK = 0.06;
+
+// The rock's form in detail (rockform.js). Source: display choices.
+// How far toward the viewer a height of 1 stands, in cells: with the height reaching 1 at
+// ROCK_EASE_CELLS from the outline, the outline's faces turn about 60° from the viewer. Display choice.
+export const ROCK_RELIEF_CELLS = 2.5;
+// The distance from the outline at which the eased height reaches 1, cells. Display choice.
+export const ROCK_EASE_CELLS = 2.5;
+// The noise: lumps of about ROCK_LUMP_CELLS cells (amplitude ROCK_LUMP), fine relief of about ROCK_FINE_CELLS
+// (amplitude ROCK_FINE), the lumps' coordinates warped by up to ROCK_WARP_CELLS. Display choices.
+export const ROCK_LUMP_CELLS = 3;
+export const ROCK_LUMP = 0.35;
+export const ROCK_FINE_CELLS = 0.6;
+export const ROCK_FINE = 0.035;
+export const ROCK_WARP_CELLS = 1.2;
+// The thickness term: the mask blurred twice over ROCK_THICK_CELLS; a thin part's height is
+// 1 − ROCK_THICK of a thick part's. Display choices.
+export const ROCK_THICK_CELLS = 2;
+export const ROCK_THICK = 0.6;
+// No pixel's shade is below ROCK_SHADE_FLOOR, before the finish: an underside stays readable.
+export const ROCK_SHADE_FLOOR = 0.35;
+// Pores: on a lattice of ROCK_PORE_PX art pixels, a share ROCK_PORES of the places hold a pit up to
+// ROCK_PORE_MAX_PX across, ROCK_PORE_DEPTH deep, none within ROCK_PORE_EDGE_PX of the outline. Display choices.
+export const ROCK_PORE_PX = 4;
+export const ROCK_PORE_MAX_PX = 2;
+export const ROCK_PORE_DEPTH = 0.12;
+export const ROCK_PORE_EDGE_PX = 1.5;
+// How strongly the surroundings' horizon darkens a pixel (0 to 1). Display choice.
+export const ROCK_AO_STRENGTH = 1;
+// The self-shadow: looked for up to ROCK_SHADOW_CELLS toward the key; a pixel fully in it keeps
+// 1 − ROCK_SHADOW of its light; the shadow's edge is ROCK_SHADOW_SOFT height units soft. Display choices.
+export const ROCK_SHADOW_CELLS = 2;
+export const ROCK_SHADOW = 0.45;
+export const ROCK_SHADOW_SOFT = 0.12;
+// The rim: the last ROCK_RIM_PX art pixels at the outline lose up to ROCK_RIM of their light, and up to
+// ROCK_RIM_AWAY more on the side facing away from the key. Display choices.
+export const ROCK_RIM_PX = 1.5;
+export const ROCK_RIM = 0.3;
+export const ROCK_RIM_AWAY = 0.25;
+
+// The bed (sandform.js, scene.js). Source: display choices.
+// - CAST_SOFT_PX: the cast shadow's softening radius, art pixels (applied twice).
+// - SAND_MOUND_PX, SAND_MOUND: the bed's low mounds, about SAND_MOUND_PX art pixels across, their
+//   slope worth SAND_MOUND of the ripples' shade.
+// - SAND_DARK, SAND_FLECK_LIGHT: the lightness of a dark grain and of a shell fleck.
+// - BED_BACK_FROM, BED_BACK_FADE: behind the rock layer (from BED_BACK_FROM of the depth to the
+//   back wall) the bed passes back, BED_BACK_FADE of the way, to the widely smoothed light: the
+//   back layer's floor is bare in the simulation, and the slice's sand light swept back through
+//   the depth drew wedges toward the eye's point.
+export const CAST_SOFT_PX = 3;
+export const SAND_MOUND_PX = 70;
+export const SAND_MOUND = 0.35;
+export const SAND_DARK = 0.6;
+export const SAND_FLECK_LIGHT = 1.3;
+export const BED_BACK_FROM = 0.7;
+export const BED_BACK_FADE = 0.6;

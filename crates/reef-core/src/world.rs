@@ -2438,6 +2438,7 @@ mod tests {
     /// Re-pinned on 2026-12-07: shadows are traced along the slanting rays of Snell's window (`light::DirectShares`), with half shadows, not cast straight down; the file is unchanged in length.
     /// Re-pinned on 2026-12-07: the lamp has a fifth, warm channel of amber and deep red (`light::warm_channel`), the default programme rises and sets with it and eases between its points, so the file holds a fifth channel and the day's light differs.
     /// Re-pinned on 2026-12-07: the lamp's light thins with depth as under a panel spanning the tank's top (`light::spread_share`), not as under a narrow strip; the file is unchanged in length.
+    /// Re-pinned on 2026-12-07: the layout's merge breaks exact ties by the cell's surroundings, not by column + row (`layout::merge_fine`), so the small world has other rock (a shorter file).
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -2445,7 +2446,7 @@ mod tests {
             w.step();
         }
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_499_844, 1_421_156_882));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_496_124, 3_187_946_438));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -2485,6 +2486,7 @@ mod tests {
     /// Re-pinned on 2026-12-07: shadows are traced along the slanting rays of Snell's window (`light::DirectShares`), with half shadows, not cast straight down; the file is unchanged in length.
     /// Re-pinned on 2026-12-07: the lamp has a fifth, warm channel of amber and deep red (`light::warm_channel`), the default programme rises and sets with it and eases between its points, so the file holds a fifth channel and the day's light differs.
     /// Re-pinned on 2026-12-07: the lamp's light thins with depth as under a panel spanning the tank's top (`light::spread_share`), not as under a narrow strip; the file is unchanged in length.
+    /// Re-pinned on 2026-12-07: the layout's merge breaks exact ties by the cell's surroundings, not by column + row (`layout::merge_fine`), so the small world has other rock (a shorter file).
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -2497,7 +2499,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_499_868, 865_495_634));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_496_148, 3_598_279_566));
     }
 
     /// The small world by day, fed, after 30 steps: made once per test run, handed out as clones.

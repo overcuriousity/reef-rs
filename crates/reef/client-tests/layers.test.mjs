@@ -2,7 +2,23 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { LAYERS, NONE, rampColour, valueOf, shownNumber, legendOf, layerImage, isClick, cellUnder } from "../client/js/layers.js";
+import { LAYERS, NONE, COVER, rampColour, valueOf, shownNumber, legendOf, layerImage, isClick, cellUnder } from "../client/js/layers.js";
+import { Scene, FACE } from "../client/js/scene.js";
+
+// A scene of 40 × 90 cells: sand in the bottom 10 rows, a block of rock on it.
+const SW = 40, SH = 90, SB = 16;
+function sceneOf() {
+  const k = new Uint8Array(SW * SH);
+  for (let y = 0; y < SH; y++) for (let x = 0; x < SW; x++) {
+    k[y * SW + x] = y >= SH - 10 ? 2 : x >= 10 && x < 30 && y >= 50 && y < 80 ? 1 : 0;
+  }
+  const hello = {
+    protocol: 6, cell_mm: 6, cfg: { length_cells: SW, depth_m: 0.54, seed: 7 }, width: SW, height: SH,
+    band_centres_nm: Array.from({ length: SB }, (_, b) => 390 + 20 * b), band_full_umol: new Array(SB).fill(20),
+    scatter: 0.3, scatter_reach: 3,
+  };
+  return new Scene(hello, k, { grain: 0 });
+}
 
 test("the_layers_are_the_servers_eight", () => {
   assert.deepEqual(LAYERS.map((l) => l[0]),
@@ -34,44 +50,56 @@ test("a_byte_stands_for_a_value_evenly_or_along_the_logarithm", () => {
   assert.equal(shownNumber(0.2051), "0.205");
 });
 
-test("a_layer_of_cells_veils_the_tank_and_colours_the_cells_where_the_rock_layer_is_drawn", () => {
-  // a tank of 40 × 20 cells of 4 art pixels; the cells of the left half have the largest value
-  const [w, h, cp] = [40, 20, 4];
-  const cells = Array.from({ length: w * h }, (_, i) => (i % w < w / 2 ? 254 : NONE));
-  const image = layerImage({ w, h, cells }, w * cp, h * cp, cp);
-  assert.deepEqual([image.left, image.top, image.w, image.h], [0, 0, w * cp, h * cp]);
-  const at = (x, y) => [...image.rgba.slice(4 * (y * w * cp + x), 4 * (y * w * cp + x) + 4)];
-  // every pixel shows the cell the picture draws there (the rock layer lies back in the tank)
+test("a_layer_of_cells_veils_the_tank_and_colours_the_cell_drawn_at_each_pixel", () => {
+  // the cells of the left half have the largest value
+  const s = sceneOf();
+  const cells = Array.from({ length: SW * SH }, (_, i) => (i % SW < SW / 2 ? 254 : NONE));
+  const image = layerImage({ w: SW, h: SH, cells }, s);
+  assert.deepEqual([image.left, image.top, image.w, image.h], [0, 0, s.width, s.height]);
+  const at = (x, y) => [...image.rgba.slice(4 * (y * s.width + x), 4 * (y * s.width + x) + 4)];
   let coloured = 0;
-  for (let y = 0; y < h * cp; y++) {
-    for (let x = 0; x < w * cp; x++) {
-      const cell = cellUnder(w * cp, cp, x + 0.5, y + 0.5);
-      const inside = cell.x >= 0 && cell.y >= 0 && cell.x < w && cell.y < h;
-      const want = inside && cell.x < w / 2;
-      assert.equal(at(x, y)[3] > 200, want, `${x}, ${y}`);
+  for (let y = 0; y < s.height; y++) {
+    for (let x = 0; x < s.width; x++) {
+      const cell = cellUnder(s, x, y);
+      const want = cell !== null && cell.x < SW / 2;
+      assert.equal(at(x, y)[3] === COVER, want, `${x}, ${y}`);
       if (want) {
         assert.deepEqual(at(x, y).slice(0, 3), rampColour(1));
         coloured += 1;
       }
     }
   }
-  assert.ok(coloured > 0 && coloured < (w * cp * h * cp) / 2, `${coloured}: the layer is drawn smaller than the picture`);
+  assert.ok(coloured > 0);
   // the veil alone: dark, and not opaque
-  const veil = at(w * cp - 1, 0);
+  const veil = at(s.width - 1, 0);
   assert.ok(veil[0] < 30 && veil[3] > 0 && veil[3] < 255, `${veil}`);
+});
+
+test("the_overlays_sand_lies_on_the_drawn_bed", () => {
+  const s = sceneOf();
+  const cells = Uint8Array.from(s.kinds, (k) => (k === 2 ? 254 : NONE));
+  const image = layerImage({ w: SW, h: SH, cells }, s);
+  let bed = 0;
+  for (let p = 0; p < s.face.length; p++) {
+    const isBed = s.face[p] === FACE.bed || s.face[p] === FACE.cut;
+    const coloured = image.rgba[4 * p + 3] === COVER;
+    assert.equal(coloured, isBed, `pixel ${p % s.width}, ${Math.floor(p / s.width)}: bed ${isBed}, coloured ${coloured}`);
+    if (isBed) bed++;
+  }
+  assert.ok(bed > 0);
 });
 
 test("a_layer_of_colonies_colours_each_colony_where_it_is_drawn", () => {
   // 3 × 1 art pixels: colony index 0 in the rock layer's map, index 1 in the front's, none
   const hits = [Int32Array.from([1, 1, 0]), Int32Array.from([0, 2, 0])];
-  const image = layerImage({ colonies: [[40, 0], [41, 254]] }, 3, 1, 4, hits, [40, 41]);
+  const image = layerImage({ colonies: [[40, 0], [41, 254]] }, { width: 3, height: 1, cellIndexAt: null }, hits, [40, 41]);
   const at = (x) => [...image.rgba.slice(4 * x, 4 * x + 3)];
   assert.deepEqual(at(0), rampColour(0));
   // the front layer's colony is drawn over the rock layer's
   assert.deepEqual(at(1), rampColour(1));
   assert.ok(at(2)[0] < 30);
   // a colony the answer does not name (dead, or newer than the answer) is not coloured
-  const other = layerImage({ colonies: [[41, 254]] }, 3, 1, 4, hits, [40, 41]);
+  const other = layerImage({ colonies: [[41, 254]] }, { width: 3, height: 1, cellIndexAt: null }, hits, [40, 41]);
   assert.ok(other.rgba[0] < 30);
 });
 
@@ -79,4 +107,31 @@ test("a_click_is_not_a_drag", () => {
   assert.equal(isClick([10, 10], 12, 12), true);
   assert.equal(isClick([10, 10], 20, 10), false);
   assert.equal(isClick(null, 10, 10), false);
+});
+
+test("an_answer_for_another_grid_colours_nothing", () => {
+  const s = sceneOf();
+  const cells = new Array((SW + 1) * SH).fill(254);
+  const image = layerImage({ w: SW + 1, h: SH, cells }, s);
+  for (let p = 0; p < s.width * s.height; p++) assert.notEqual(image.rgba[4 * p + 3], COVER);
+});
+
+test("every_pixel_of_the_drawn_bed_is_a_sand_cell_for_the_inspector", () => {
+  const s = sceneOf();
+  let n = 0;
+  for (let py = 0; py < s.height; py++) for (let px = 0; px < s.width; px++) {
+    const f = s.face[py * s.width + px];
+    if (f !== FACE.bed && f !== FACE.cut) continue;
+    const cell = cellUnder(s, px + 0.5, py + 0.5);
+    assert.ok(cell && s.kinds[cell.y * SW + cell.x] === 2, `pixel ${px}, ${py}`);
+    n++;
+  }
+  assert.ok(n > 1000);
+});
+
+test("the_cell_map_says_when_it_is_drawn_anew", () => {
+  const s = sceneOf();
+  const before = s.cellMaps;
+  s.setKinds(s.kinds);
+  assert.equal(s.cellMaps, before + 1);
 });
