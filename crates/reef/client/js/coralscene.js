@@ -243,6 +243,9 @@ export class CoralScene {
       this.lightPicture = tank.light ? this.scene.cellLight : null;
       this.rawState = corals.state;
     } else {
+      // (the page's call while its tank holds no aquarium, between two of them: nothing to
+      // draw, and the tank is no scene to take)
+      if (!scene || !scene.pixels) return this.pixels;
       this.scene = scene;
       this.lightPicture = null;
       this.rawState = state?.light || state;
@@ -959,8 +962,10 @@ export class CoralScene {
   drawCrown(s, b, ext) {
     const n = s.line.n;
     const ex = b.x[n - 1], ey = b.y[n - 1], wx = b.tx[n - 1], wy = b.ty[n - 1];
-    const beatAt = s.patches.find((p) => this.hasPatch(p)) ?? -1;
-    const beatMs = beatAt >= 0 && this.state.beatMs ? this.state.beatMs[beatAt] : 0;
+    // the beat of the stalk's polyps: only the cells that carry them pulse (the far end's), so
+    // the furthest-run beat among the stalk's patches is theirs
+    let beatMs = 0;
+    if (this.state.beatMs) for (const p of s.patches) if (this.hasPatch(p)) beatMs = Math.max(beatMs, this.state.beatMs[p]);
     const turn = (beatMs * XENIA_BEATS_PER_MIN) / 60000;
     const scale = scaleAt(s.depth);
     for (const p of s.crown) {

@@ -14,6 +14,7 @@
 // - every art pixel of the tank on the screen is one flat square of scale × scale device
 //   pixels (nothing smoothed, nothing stretched), read from the canvas's own pixels;
 // - `image-rendering` is `pixelated`;
+// - the menu offers the shop (placing a frag) in a window wider than 600 CSS pixels only;
 // - the mean brightness of the tank as shown, 0 to 255, is at least the given least;
 // - the room is ROOM (surround.js) all over above the lamp; where there are 20 art pixels
 //   above the tank the lamp's fixture hangs there, its glow one colour along its length, not
@@ -41,7 +42,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 import {
-  lampHeight, ROOM, LAMP_GAP_ART_PX, LAMP_GLOW_ART_PX, CABINET_TOP, CABINET_DOOR, CABINET_PLINTH,
+  lampHeight, ROOM, RIM_ART_PX, LAMP_GAP_ART_PX, LAMP_GLOW_ART_PX, CABINET_TOP, CABINET_DOOR, CABINET_PLINTH,
 } from "../client/js/surround.js";
 
 // Playwright is installed globally; `require` finds it through NODE_PATH, `import` would not.
@@ -63,7 +64,7 @@ const DRAG_CSS_PX = 100;
 // fit.js: MIN_DRIFT_ART_PX
 const MIN_DRIFT_ART_PX = 16;
 // what measure needs of surround.js in the page: where the glow strip lies
-const SURROUND = { gapArtPx: LAMP_GAP_ART_PX, glowArtPx: LAMP_GLOW_ART_PX };
+const SURROUND = { gapArtPx: LAMP_GAP_ART_PX, glowArtPx: LAMP_GLOW_ART_PX, rimArtPx: RIM_ART_PX, room: ROOM };
 // "#rrggbb" as the canvas's bytes "r,g,b"
 const bytes = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(",");
 
@@ -73,7 +74,7 @@ const check = (ok, what) => {
 };
 
 // In the page: the layout the view wrote down, the page's sizes, and what the canvas holds.
-function measure({ gapArtPx, glowArtPx }) {
+function measure({ gapArtPx, glowArtPx, rimArtPx, room }) {
   const c = document.getElementById("tank");
   const box = c.getBoundingClientRect();
   const n = (key) => Number(c.dataset[key]);
@@ -111,10 +112,12 @@ function measure({ gapArtPx, glowArtPx }) {
       if (!flat) ragged++;
     }
   }
-  // the room: the colour of the canvas's corner, and the pixels over the lamp not in it
-  const roomColour = `${d[0]},${d[1]},${d[2]}`;
+  // the room: what is above the lamp's fixture (or, without one, above the glass rim) is the
+  // room's colour all over; where the tank reaches the window's top there is no room to see
+  const roomColour = [1, 3, 5].map((i) => parseInt(room.slice(i, i + 2), 16)).join(",");
+  const roomRows = Math.max(0, lay.tankTop - Math.max(lay.lampH, rimArtPx * lay.scale));
   let roomOff = 0;
-  for (let y = 0; y < lay.tankTop - lay.lampH; y++) {
+  for (let y = 0; y < roomRows; y++) {
     for (let x = 0; x < c.width; x++) {
       const at = (y * c.width + x) * 4;
       if (`${d[at]},${d[at + 1]},${d[at + 2]}` !== roomColour) roomOff++;
@@ -149,7 +152,9 @@ function measure({ gapArtPx, glowArtPx }) {
     roomColour,
     roomOff,
     lampColours: lay.lampH > 0 ? rowColours(glowY) : [],
-    cabinetColours: lay.below > 0 ? rowColours(c.height - Math.ceil(lay.below / 2)) : [],
+    // (the cabinet stands under the glass rim: the row halfway down what is left below it)
+    cabinetH: Math.max(0, lay.below - rimArtPx * lay.scale),
+    cabinetColours: lay.below > rimArtPx * lay.scale ? rowColours(c.height - Math.ceil((lay.below - rimArtPx * lay.scale) / 2)) : [],
   };
 }
 
@@ -245,15 +250,14 @@ try {
   check(m.rendering === "pixelated", `image-rendering is ${m.rendering}`);
   check(m.mean >= least, `mean brightness ${m.mean.toFixed(2)} is below ${least}`);
   check(m.lampH === lampHeight(m.above, m.scale), `the lamp's fixture takes ${m.lampH} device pixels`);
-  check(m.roomColour === bytes(ROOM) && m.roomOff === 0,
-    `the room is ${m.roomColour} with ${m.roomOff} pixels over the lamp in other colours`);
+  check(m.roomOff === 0, `the room above the tank has ${m.roomOff} pixels in other colours than its own`);
   check(m.lamp === (m.lampH > 0 ? 1 : 0), `the lamp is drawn: ${m.lamp}, its height ${m.lampH}`);
   if (m.lampH > 0) {
     // one glow along the fixture, no segment per channel
     check(m.lampColours.length === 1, `the lamp's glow shows ${m.lampColours.length} colours: ${m.lampColours.join(" ")}`);
     if (least > 0) check(!m.lampColours.includes("0,0,0"), `the lamp over a lit tank: ${m.lampColours.join(" ")}`);
   }
-  if (m.below > 0) {
+  if (m.cabinetH > 0) {
     const greys = [CABINET_TOP, CABINET_DOOR, CABINET_PLINTH].map(bytes);
     check(m.cabinetColours.length >= 1 && m.cabinetColours.every((c) => greys.includes(c)),
       `the cabinet shows colours other than its greys: ${m.cabinetColours.join(" ")}`);
@@ -281,6 +285,9 @@ try {
 
   // the lens over the sand bed, a few art pixels above the tank's floor
   await page.mouse.move(middle.x + 3, middle.y + 3);
+  // placing is for a desktop's window: a window as narrow as a phone's offers no shop
+  const shopOffered = await page.isVisible('#menu button[data-panel="shop"]');
+  check(shopOffered === (VIEWPORT.width > 600), `at ${VIEWPORT.width} CSS pixels across the shop is ${shopOffered ? "" : "not "}offered`);
   await page.click('#menu button[data-panel="lens"]');
   const sand = { x: Math.round(VIEWPORT.width / 3), y: (m.tankTop + (sceneH - 12) * m.scale) / DPR };
   await page.mouse.move(sand.x, sand.y, { steps: 3 });
@@ -310,8 +317,16 @@ try {
       "without a key the controls do not show the key's field alone");
     await page.fill('#controls [data-c="key"]', key);
     await page.keyboard.press("Enter");
-    await page.waitForSelector('#controls form[data-form="Feed"]', { state: "visible", timeout: 8000 })
-      .catch(() => check(false, "the controls did not open with the key"));
+    const opened = await page.waitForSelector('#controls form[data-form="Feed"]', { state: "visible", timeout: 8000 }).catch(() => null);
+    if (!opened) {
+      const state = await page.evaluate(() => {
+        const q = (sel) => document.querySelector(sel);
+        const seen = (e) => (e ? `${e.hidden ? "hidden" : "shown"} ${getComputedStyle(e).display} ${Math.round(e.getBoundingClientRect().height)}` : "none");
+        return `panel ${seen(q("#controls"))}; with-key ${seen(q('#controls [data-c="with-key"]'))}; form ${seen(q('#controls form[data-form="Feed"]'))}; ` +
+          `result "${q('#controls [data-c="result"]').textContent}"; progress "${q('#controls [data-c="progress"]').textContent}"`;
+      });
+      throw new Error(`the controls did not open with the key: ${state}`);
+    }
     await page.fill('#controls form[data-form="Feed"] input[name="grams"]', "1");
     await page.click('#controls form[data-form="Feed"] button');
     const fed = await page.waitForFunction(

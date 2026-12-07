@@ -706,6 +706,26 @@ pub async fn start_for_test(world: World, opts: TestOptions) -> TestServer {
     let question_clock = Arc::new(http::ManualInstants::new());
     let questions = http::QuestionLimit::with_manual_clock(opts.questions_per_s, question_clock.clone());
     let (sim, app, router) = assemble(world, &store, clock.clone(), settings, questions).await;
+    // The page tries a typed key on the list of copies (`GET api/restore`), which the keeper's
+    // routes answer in the program; this server has no rounds and keeps no copies, and answers
+    // the key's holder with an empty list.
+    let router = {
+        let held = Arc::new((opts.key.clone(), auth::Throttle::new(Arc::new(clock.clone()))));
+        router.route(
+            "/api/restore",
+            axum::routing::get(move |headers: axum::http::HeaderMap| {
+                let held = held.clone();
+                async move {
+                    match http::check_key(held.0.as_ref(), &held.1, &headers) {
+                        Ok(()) => axum::response::IntoResponse::into_response(axum::Json(
+                            serde_json::json!({ "copies": [], "archive": [] }),
+                        )),
+                        Err(refused) => refused,
+                    }
+                }
+            }),
+        )
+    };
 
     let socket = tokio::net::TcpSocket::new_v4().expect("a socket can be made");
     if let Some(bytes) = opts.send_buffer {

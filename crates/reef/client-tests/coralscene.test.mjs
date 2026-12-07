@@ -704,3 +704,29 @@ test("a_front_coral_holding_the_rock_is_drawn_on_the_rock_face", () => {
   const a = box(drawnOf(set, 0)), b = box(drawnOf(rockLayer, 0));
   for (let k = 0; k < 4; k++) assert.ok(Math.abs(a[k] - b[k]) <= 1, `drawn at ${a}, in the rock layer at ${b}`);
 });
+
+test("a_crown_beats_when_only_its_own_cells_pulse", () => {
+  // as the tank sends it: the stalk's cells do not pulse, the cells that carry the polyps do
+  const steps = Array.from({ length: 12 }, (_, i) => [10, 125 - i]);
+  const cells = stalkCells(steps);
+  const patches = cells.map((_, i) => ({ ext: 255, pulse: i >= cells.length - 3 ? 128 : 0, light: 200 }));
+  const set = setUp({ cells, stalks: [{ colony: 0, steps }], patches, colonies: [colony(1, 1, 0, 0, true, 0)] });
+  const sizes = new Set();
+  for (let ms = 0; ms < 4000; ms += 100) {
+    set.cs.draw(set.tank, set.corals, ms);
+    sizes.add(drawnOf(set, 0).length);
+  }
+  assert.ok(sizes.size > 1, "the crown moves with the pulse of its own cells");
+});
+
+test("a_tank_without_an_aquarium_is_drawn_as_it_was_and_not_taken_for_a_scene", () => {
+  const set = setUp({ cells: [{ x: 8, y: 100 }], patches: [{}] });
+  const before = Uint8ClampedArray.from(set.cs.pixels);
+  const scene = set.cs.scene;
+  // the page's call with a tank whose aquarium is gone (no hello, no pictures)
+  const gone = { hello: null, frame: null, light: null, shapes: null };
+  assert.deepEqual(set.cs.draw(gone, set.corals, 100), before);
+  assert.equal(set.cs.scene, scene);
+  // and its own tank is drawn again after it
+  assert.deepEqual(set.cs.draw(set.tank, set.corals, 200), before);
+});

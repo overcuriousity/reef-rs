@@ -734,3 +734,12 @@ body.no-tank #caption {
   display: block;
   width: 100%;
 }
+
+/* Placing a frag is for a desktop's window (design 6.1, "Desktop only"): a window as narrow as a
+   phone's shows the tank and what is read from it, and no shop. */
+@media (max-width: 600px) {
+  #menu button[data-panel="shop"],
+  #shop {
+    display: none;
+  }
+}

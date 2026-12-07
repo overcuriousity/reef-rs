@@ -47,7 +47,7 @@ async function open(url) {
     const gone = /status of 404/.test(m.text()) && /api\/(colony|patch|equipment)/.test(where);
     if (m.type() === "error" && !gone && !/WebSocket|status of 422/.test(m.text())) errors.push(`${m.text()} ${where}`);
   });
-  page.on("pageerror", (e) => errors.push(String(e)));
+  page.on("pageerror", (e) => errors.push(e.stack || String(e)));
   page.on("dialog", (d) => d.accept());
   // The page's random numbers repeat from run to run, so the rockscapes offered, and with them
   // the places where a frag can stand, are the same each time.
@@ -145,29 +145,32 @@ try {
 
   // the shop
   await openPanel(page, "shop");
-  await page.waitForSelector("#shop .card .frag", { timeout: 30_000 }).catch(() => {});
+  await page.waitForSelector("#shop .card.draggable", { timeout: 30_000 }).catch(() => {});
   const cards = await page.$$("#shop .card");
   check(cards.length === 3, `the shop shows a card per colour form (${cards.length})`);
-  const frag = page.locator("#shop .card .frag").first();
-  await frag.scrollIntoViewIfNeeded();
+  // a card is dragged into the tank; the words beside the frag are the server's verdict on the
+  // place it rests over
+  const card = page.locator("#shop .card").first();
   const drag = async (to) => {
-    const box = await frag.boundingBox();
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.waitForFunction(() => !document.getElementById("shop").classList.contains("away"), null, { timeout: 5000 }).catch(() => {});
+    await card.scrollIntoViewIfNeeded();
+    const box = await card.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + 20);
     await page.mouse.down();
     await page.mouse.move(to.x, to.y, { steps: 6 });
     // the place is judged by the server, one question at a time and at most two a second:
     // by now the words are those of the place the frag rests over
     await page.waitForTimeout(1800);
-    const words = await page.textContent(".frag-ghost p").catch(() => "");
+    const label = page.locator(".ghost-label");
+    const words = (await label.count()) > 0 && (await label.isVisible()) ? await label.textContent() : "";
     await page.mouse.up();
-    await page.waitForFunction(() => !/placing/.test(document.querySelector('[data-shop="result"]').textContent), null,
+    await page.waitForFunction(() => { const l = document.querySelector(".ghost-label"); return !l || l.textContent !== "placing"; }, null,
       { timeout: 15_000 }).catch(() => {});
     return words;
   };
-  // outside the tank: nothing is sent
+  // outside the tank: nothing is sent, nothing is said
   const above = await drag({ x: 300, y: 3 });
-  check(/^not placed: that is outside the tank/.test(await result(page, "shop")) && (await colonies(quickUrl)) === 0,
-    `a frag dropped outside the tank is not placed (${above})`);
+  check(above === "" && (await colonies(quickUrl)) === 0, `a frag dropped outside the tank is not placed (${above})`);
   // over the tank, until a place takes it
   const canvas = await page.locator("#tank").boundingBox();
   let set = null;
@@ -175,37 +178,39 @@ try {
   for (let i = 0; i < 80 && !set; i++) {
     const to = { x: canvas.x + 60 + ((i * 97) % 760), y: canvas.y + canvas.height * (0.35 + 0.5 * ((i * 37) % 10) / 10) };
     judged = await drag(to);
-    console.log(`  try ${i} at ${Math.round(to.x)},${Math.round(to.y)}: "${judged}" then "${await result(page, "shop")}"`);
-    if (/was set/.test(await result(page, "shop"))) set = to;
+    const said = await result(page, "shop");
+    console.log(`  try ${i} at ${Math.round(to.x)},${Math.round(to.y)}: "${judged}" then "${said}"`);
+    if (/^set: /.test(said)) set = to;
     // what was judged is what the drop then did: the tank does not drift under a dragged frag
-    const refused = /^not placed: refused: (.*)$/.exec(await result(page, "shop"));
-    if (refused && !judged.includes(refused[1])) {
-      check(false, `the place judged ("${judged}") is the place dropped on ("${refused[1]}")`);
+    else if (/^light /.test(judged)) {
+      check(false, `the place judged ("${judged}") is the place dropped on ("${said}")`);
       break;
     }
   }
   check(set !== null, `a frag dragged onto the tank is set (${await result(page, "shop")})`);
-  check(/A frag can stand here\. Light: .+\. Current: .+\./.test(judged), `the place is judged while dragging: ${judged}`);
+  check(/^light .+, current .+$/.test(judged), `the place is judged while dragging: ${judged}`);
   await page.waitForTimeout(1500);
   check((await colonies(quickUrl)) === 1, "the tank holds one colony");
   await page.screenshot({ path: join(outdir, "keeper-frag.png") });
 
-  // take it out through the inspector
+  // select it in the tank and remove it with its bar (asked once; the dialog is accepted)
   if (set) {
-    await openPanel(page, "shop");
-    // the frag stands at the place dropped on, or on the bed's top above it: look upwards
-    for (let up = 0; up <= 60 && !(await page.isVisible('#inspector [data-i="colony"] button')); up += 3) {
-      await page.mouse.click(set.x, set.y - up);
-      // (the patch is asked of the server within the page's budget of questions)
-      await page.waitForSelector('#inspector [data-i="colony"] button', { timeout: 2500 }).catch(() => {});
+    // the frag stands at the place it snapped to, near where it was dropped: look round there
+    const selected = () => page.isVisible('#selection [data-sel="remove"]');
+    search: for (let r = 0; r <= 45; r += 5) {
+      for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0], [-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+        await page.mouse.click(set.x + dx * r, set.y + dy * r);
+        if (await selected()) break search;
+        if (r === 0) break;
+      }
     }
-    await page.click('#inspector [data-i="colony"] button').catch(() => {});
-    await page.waitForSelector('#inspector [data-i="take-out"]', { timeout: 15_000 }).catch(() => {});
-    const offered = await page.isVisible('#inspector [data-i="take-out"]');
-    check(offered, "the inspector offers Take out to the key holder");
-    if (offered) await page.click('#inspector [data-i="take-out"]');
+    const offered = await selected();
+    check(offered, `the selected coral's bar offers Remove to the key holder ("${await page.textContent("#selection")}")`);
+    await page.screenshot({ path: join(outdir, "keeper-selected.png") });
+    if (offered) await page.click('#selection [data-sel="remove"]');
     await page.waitForTimeout(1500);
-    check((await colonies(quickUrl)) === 0, "the colony was taken out");
+    check((await colonies(quickUrl)) === 0, "the colony was removed");
+    check(!(await page.isVisible("#selection")), "the bar is gone with the coral");
   }
 
   // save to a file and load it again
