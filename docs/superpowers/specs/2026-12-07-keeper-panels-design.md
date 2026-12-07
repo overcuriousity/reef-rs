@@ -201,6 +201,14 @@ panel shows the frames' readings then); once more when it ends.
   current nitrate from the frames. The mockup's count of changes made during the run is dropped
   (no frame change; designer's call). The old `confirm()` text is replaced by one that matches the choices.
 
+### 7b. Clicking an organism opens its sheet (added by the owner, 2026-12-07)
+
+Clicking a coral (or any organism the tank can select) opens the Inspector with its detailed sheet
+at once; the keeper no longer has to press the name in the bar first. The bar stays, for the key
+holder only, with Remove and Cut stalk (its name button goes). Clicking empty water or sand with
+no layer shown deselects and closes the Inspector; with a layer shown a click still opens the
+cell's sheet as now. Escape closes the Inspector and deselects.
+
 ### 8. Master spec
 
 `docs/superpowers/specs/2026-12-02-reef-rs-design.md` is updated: stage 3 reads "copepods, the

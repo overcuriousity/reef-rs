@@ -196,6 +196,22 @@
 - [ ] **Step 4: Run** — PASS. Browser check: start a 1-day fast forward on the local server's scratch tank, screenshot the running state.
 - [ ] **Step 5: Commit.**
 
+### Task 8b: A click opens the organism's sheet
+
+**Files:**
+- Modify: `crates/reef/client/js/inspector.js` (`Selection`), `crates/reef/client/js/main.js`, `crates/reef/client/index.html` (`#selection`: drop the `name` button)
+- Test: `client-tests/inspector.test.mjs`
+
+**Interfaces:**
+- Consumes: `Key` (Task 6) for `keyNow`.
+- Produces: `Selection` gains `context.onSelect(pick)` called by `select(pick)` with the new pick or `null`; `main.js` wires it to `inspector.showColony(pick.id)` for a pick, and to closing the Inspector for `null` (only when the Inspector shows a colony, not a cell sheet). The bar is shown only when a pick exists **and** a key is held (Remove/Cut); `context.onName` and the name button are removed. Escape with a selection deselects (and so closes the sheet).
+
+- [ ] **Step 1: Write failing tests** (fakedom, as the existing Selection tests): a hit on a colony calls `onSelect` with its id once; a hit on nothing calls `onSelect(null)`; without key the bar stays hidden after a pick; with key it shows Remove (and Cut stalk for a stalk); there is no `[data-sel="name"]` button.
+- [ ] **Step 2: Run** client tests — FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** — PASS. Browser check: click a coral as visitor → sheet opens, no bar; as keeper → sheet plus bar with Remove.
+- [ ] **Step 5: Commit.**
+
 ### Task 9: Browser tests, documents, look
 
 **Files:**
