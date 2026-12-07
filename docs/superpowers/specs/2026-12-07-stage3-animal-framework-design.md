@@ -121,6 +121,11 @@ Every animal's network reads:
   output that acts only above the species' reserve threshold and in the breeding stage (author's
   call). Inherited
   with mutation; no learning in life (master spec 6.6).
+- **Scripted behaviour for the smallest animals stays open (owner's note, 2026-12-07).** The owner
+  noted that very small organisms may be needlessly hard to run on a network and that a simple
+  scripted behaviour would be acceptable for them, to be explored beside the networks later. Not
+  decided: patch 1 builds the networks as designed; the scripted copepod rule that Task 12
+  writes for the seed makes a later comparison cheap (the same senses in, the same outputs out).
 - **Forager brains (owner: learning already in stage 3).** A larger network with memory: about 32
   inputs, 16 hidden units that also feed back into themselves at the next step (so state carries
   from step to step: keep heading somewhere, keep hiding till dark), about 8 outputs. Sizes are
