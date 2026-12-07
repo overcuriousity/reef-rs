@@ -223,6 +223,9 @@ pub fn side_world_of(seed: u64, water: &HeldWater, tank: Option<&Tank>) -> World
     // No tissue is lost to a touch in the hatchery (spec section 8, decided 2026-12-06):
     // nothing in the tank nips before stage 3 brings animals that do. The touch is still felt.
     params.coral.disturb_loss = 0.0;
+    // The corals' side worlds hold no animals until the corals' re-hatch with the cast (stage
+    // 3's last patch): their rock brings no copepods.
+    params.animal.copepods_per_m2_rock = 0.0;
     let mut world = World::create(cfg, params, 0).expect("the smallest tank can be made");
     if let Some(t) = tank {
         world.equip.lamp = t.equip.lamp.clone();

@@ -142,6 +142,20 @@ pub fn small_world(seed: u64) -> crate::world::World {
 /// The smallest allowed tank of `seed`, made afresh (for tests about making a world).
 pub fn new_small_world(seed: u64) -> crate::world::World {
     let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed };
+    crate::world::World::create(cfg, no_copepods(), 0).unwrap()
+}
+
+/// The default parameters without the copepods a new tank's rock brings: unit tests on the
+/// small world look at one thing at a time, and the tests of animals seed their own.
+pub fn no_copepods() -> Params {
+    let mut p = Params::default_params();
+    p.animal.copepods_per_m2_rock = 0.0;
+    p
+}
+
+/// The small world as `World::create` makes it with the default parameters, copepods and all.
+pub fn small_world_with_copepods(seed: u64) -> crate::world::World {
+    let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed };
     crate::world::World::create(cfg, Params::default_params(), 0).unwrap()
 }
 
