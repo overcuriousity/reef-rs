@@ -355,7 +355,7 @@
 //!   without a snap; `AddCoral` at the snapped place sets exactly `cells`. 404 for an unknown
 //!   species or outside the tank, 400 for a missing or malformed number or layer.
 //! - `GET /api/lens?x=X&y=Y&w=W&h=H` (public): a rectangle of cells, W wide and H tall from
-//!   (X, Y), for the lens. W and H are 1 to 48; the rectangle is clipped to the tank.
+//!   (X, Y) (the page asked this for its lens until 2026-12-07; it uses `api/layer` now). W and H are 1 to 48; the rectangle is clipped to the tank.
 //!   `{"x","y","w","h","cells":[...]}` gives the rectangle as clipped and one entry per cell
 //!   of it, row-major: `null` for water, otherwise `[[strain_id, mol_c], ...]`, the three
 //!   densest living strains of that sand cell or rock surface, `mol_c` in mol C (as `strains`
@@ -444,7 +444,7 @@
 //!   feeder;
 //!   `{"AddCoral":{"species":"name","form":"name","brain":"Naive","layer":"Rock","x":x,"y":y}}`
 //!   a frag at fine cell (x, y) (cells of 3 mm, row 0 at the surface) of the layer `"Rock"` or
-//!   `"Front"` (a frag from the shop, 5 cm, the shape the fit gives): the centre of a stony frag's foot, the
+//!   `"Front"` (a frag from the shop, the shape the fit gives): the centre of a stony frag's foot, the
 //!   centre of a soft frag's first stalk's foot. Refused (422) if the species
 //!   or its colour form is unknown, if the frag does not fit in open water or has nothing to
 //!   stand on (rock; in the front layer also the bed, or rock behind it), if it would reach

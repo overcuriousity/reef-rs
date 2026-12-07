@@ -10,7 +10,8 @@ The water follows a current in three dimensions, computed once for each aquarium
 tank day the water that has passed a coral is laid over the mixed water as a plume, which
 other corals and the films downstream meet. Xenia grows as stalks that creep over the rock
 and now and then let a piece go; the piece drifts with the current and may hold on
-elsewhere. A frag from the shop is a small grown coral of about 5 cm. The page draws the
+elsewhere. A frag from the shop is a small grown coral: a Pocillopora piece of about 5 cm, or a
+cluster of short xenia stalks. The page draws the
 tank with depth, and the mouse wheel zooms. Tank files are format 8: `reef migrate` carries
 a format 7 file over, older formats are no longer read.
 

@@ -485,9 +485,12 @@ cell to cell by the current.
 - **Shop frags of 5 cm (decided by the owner on 2026-12-06).** A frag from the
   shop is a small grown coral set directly on its footing, with no plug.
   Pocillopora is a branched piece laid out by the species' growth geometry, with
-  live tips. Xenia is a cluster of 1 to 3 stalks: the first stands 5 cm out of
-  the rock, and as many as two shorter stalks are added on the nearest free feet
-  that fit. Every cell must be open water. Recruits the corals produce
+  live tips. Xenia is a cluster of 1 to 3 short stalks, as the animal is: the
+  first stands 15 mm out of the rock (the owner, 2026-12-07: the frag as in
+  real life; a 5 cm stalk, as it was until then, burnt more than it fixed.
+  Source: Halász et al. 2019, Zootaxa 4652:201, colonies 15 to 22 mm high with
+  stalks or branches of 5 to 15 mm), and as many as two shorter stalks are added
+  on the nearest free feet that fit. Every cell must be open water. Recruits the corals produce
   themselves stay small.
 - **A frag's footing.** In the rock layer a frag must touch rock. In the front
   layer a Pocillopora frag may stand on the front bed or on front rock; a xenia
@@ -533,6 +536,11 @@ cell to cell by the current.
   skimmer, dosing to hold calcium and alkalinity, timed feeder.
 - **Key holder:** extra feeding, lamp and dosing settings, water changes, adding
   livestock from the hatchery, rolling back to a saved copy.
+  The lamp can be held by hand (the owner, 2026-12-07): a level for each channel
+  that stays, in place of the day's programme, until the key holder gives the
+  lamp back to its schedule. The corals live under the held light. It is kept as
+  a schedule of one point, so it needs no field of its own in the tank file; the
+  channel caps still apply, and the moonlight is still added by night.
 - **Everyone:** watch, pan, use the layers, read measurements, open the inspector
   and species sheets.
 - Instruments read true values, not noisy test-kit values. **(author's call)**
@@ -953,8 +961,8 @@ the rock's surface and inside.
   attaches to rock, leaves by the overflow or dies after two tank days. Xenia
   takes up dissolved organic carbon through its polyps, and one stalk can be
   cut (section 6.5).
-- **Shop frags.** Small grown corals of 5 cm, with no plug: a branched
-  Pocillopora piece or a cluster of 1 to 3 xenia stalks. Recruits stay small. A
+- **Shop frags.** Small grown corals with no plug: a branched Pocillopora piece
+  of 5 cm or a cluster of 1 to 3 xenia stalks of 15 mm. Recruits stay small. A
   coral in the front layer may hold on to the rock behind it (section 6.5).
 - **Parameters.** Automatic feeding uses a share of 0.02 of living coral tissue
   carbon a day (0.3 from 2026-12-06 to 2026-12-07). Pocillopora's `maint_host` is 0.045 per day at 25 °C. Both
