@@ -67,6 +67,11 @@ const HOST_AT = 32;
 const KNOWN_AT = 33;
 const LIVING_AT = 34;
 // A soft stalk is this many fine cells across (the species' stalk width when hello has none).
+// A crown shows at most this many polyps, however many it has: at 1.5 mm a pixel more of them
+// merge into one mass and none reads as a polyp.
+const CROWN_SHOWN = 5;
+// A stalk at least this long (picture pixels) carries its polyps on stems of full length.
+const STEM_FULL_PX = 18;
 const STALK_CELLS = 3;
 const STALK_FILL = 1.1;
 // Feet: how far (picture pixels) a foot reaches for the drawn rock or bed, and its radius (fine
@@ -560,7 +565,7 @@ export class CoralScene {
     const seed = this.seed + 977 * k + 31 * colony;
     return {
       colony, stalk: k, layer: this.layerOf(colony), depth, steps: st.steps, line, radius, stepCells, patches,
-      cellIndices, crown: crownLayout(count, seed), seed, phase: phaseOf(st.steps[0][0], st.steps[0][1]),
+      cellIndices, crown: crownLayout(Math.min(count, CROWN_SHOWN), seed), seed, phase: phaseOf(st.steps[0][0], st.steps[0][1]),
       bentLine: lineBuffers(line.n), toneLin: new Float32Array(3 * st.steps.length), toneOk: false,
       side: phaseOf(st.steps[0][1], st.steps[0][0]) < 0.5 ? -1 : 1,
     };
@@ -953,7 +958,9 @@ export class CoralScene {
     const scale = scaleAt(s.depth);
     for (const p of s.crown) {
       const open = openness(p.phase + turn);
-      drawPolyp(this.painter, ex, ey, wx, wy, s.radius, { ...p, size: p.size * scale }, open, ext, BUD_BELOW, 0);
+      // a short stalk carries its polyps on shorter stems, so its crown does not hang over its neighbours' feet
+      const stem = p.stem * Math.min(1, s.line.length / STEM_FULL_PX);
+      drawPolyp(this.painter, ex, ey, wx, wy, s.radius, { ...p, stem, size: p.size * scale }, open, ext, BUD_BELOW, 0);
     }
   }
 

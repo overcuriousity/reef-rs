@@ -37,34 +37,44 @@ const FLESH = 0.07;
 const FOOT_THICK = 1.35;
 const FOOT_SHARE = 0.3;
 const CROWN_SWELL = 1.12;
+// How much darker the stalk's far end is, under its crown.
+const CROWN_SHADE = 0.6;
 // Polyps: their stems' length (pixels, from and to), how far round the end of the stalk the
 // dome they stand on reaches (radians from its way), the crown's tentacles at open and closed (their
 // angle from the polyp's axis, radians; their length, pixels), how far a closing tentacle curls
 // in, and the share of a beat the polyp spends closing and opening again.
-const STEM_FROM = 4;
-const STEM_TO = 8;
-const DOME = 1.7;
+const STEM_FROM = 7;
+const STEM_TO = 14;
+const DOME = 2.0;
 const OPEN_ANGLE = 1.15;
 const SHUT_ANGLE = 0.3;
-const OPEN_LENGTH = 3.8;
-const SHUT_LENGTH = 1.7;
+const OPEN_LENGTH = 5.6;
+const SHUT_LENGTH = 2.2;
 const CURL = 1.3;
 const CLOSING_SHARE = 0.45;
 // Every polyp's axis leans this much toward the viewer, so each crown is seen a little from
 // the front and its eight arms spread on the screen instead of lying along a line.
 const FACING = 0.6;
 // The brightness of an open polyp's mouth against its tentacles.
-const MOUTH = 0.45;
+const MOUTH = 0.12;
 // The shade of a polyp turned away from the viewer and the light (one turned toward them has 1),
 // of its stem, of a tentacle's root (its outer part has 1), of a tentacle turned away (less by
 // this share), of the pinnules.
-const BACK_SHADE = 0.55;
-const STEM_SHADE = 0.75;
+const BACK_SHADE = 0.25;
+const STEM_SHADE = 0.4;
 const ARM_ROOT = 0.72;
 const ARM_TOWARD = 0.2;
-const PINNULE = 0.8;
+const PINNULE = 0.86;
+const PINNULE_GAP = 0.62;
+// Half the width of an open arm's feather at its widest, pixels.
+const PETAL_HALF = 0.0;
+// The open hand's rim: how far the arms' tips stand out and the gaps between them draw in (a
+// share of the head's radius), the shade round the mouth against the tips, and of a crease.
+const LOBE = 0.28;
+const HEAD_CENTRE = 0.4;
+const CREASE = 0.5;
 // The shade of an arm's outline over a polyp behind it.
-const OUTLINE = 0.42;
+const OUTLINE = 0.1;
 const NEIGHBOURS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 // The brightness of the inside of a crown's cup, in the shade of its tentacles.
 const CUP = 0.5;
@@ -181,7 +191,9 @@ export function drawTube(painter, b, n, r, zBase, seed) {
       const nz = Math.sqrt(Math.max(0, 1 - q * q));
       const lit = q * nx * LIGHT[0] + q * ny * LIGHT[1] + nz * LIGHT[2];
       const flesh = 1 + FLESH * (hash(along, Math.round(t * 2), seed) - 0.5) * 2;
-      const f = (AMBIENT + (1 - AMBIENT) * Math.max(0, lit)) * flesh;
+      // the far end stands in the shade of its own crown
+      const shaded = 1 - CROWN_SHADE * Math.min(1, Math.max(0, (u - 0.6) / 0.3));
+      const f = (AMBIENT + (1 - AMBIENT) * Math.max(0, lit)) * flesh * shaded;
       painter.put(b.x[i] + nx * t, b.y[i] + ny * t, zBase + nz * ri, u, f, 1);
     }
   }
@@ -265,62 +277,40 @@ export function drawPolyp(painter, ex, ey, wx, wy, r, p, open, out, budBelow, zB
   const stem = p.stem * (0.5 + 0.5 * out) * p.size;
   for (let t = 0; t <= stem; t += 0.4) painter.put(bx + A[0] * t, by + A[1] * t, z, 1, STEM_SHADE * shade, 1);
   const mx = bx + A[0] * stem, my = by + A[1] * stem;
-  // the cup of the crown in the shade of its own tentacles, then the mouth in its middle
-  const cup = 0.5 + 1.1 * open;
-  const cx = mx + A[0] * cup * 0.6, cy = my + A[1] * cup * 0.6;
-  for (let j = Math.floor(cy - cup); j <= Math.ceil(cy + cup); j++) for (let i = Math.floor(cx - cup); i <= Math.ceil(cx + cup); i++) {
-    if ((i + 0.5 - cx) ** 2 + (j + 0.5 - cy) ** 2 <= cup * cup) painter.put(i + 0.5, j + 0.5, z + 0.3 + A[2], 1, CUP * shade, 1);
-  }
-  if (open > 0.4) painter.put(mx, my, z + 0.5 + A[2], 1, MOUTH * shade, 1);
-  // two ways across the polyp's axis
-  let U = [-A[1], A[0], 0];
-  let ul = Math.hypot(U[0], U[1]);
-  if (ul < 1e-3) { U = [1, 0, 0]; ul = 1; }
-  U = [U[0] / ul, U[1] / ul, 0];
-  const V = [A[1] * U[2] - A[2] * U[1], A[2] * U[0] - A[0] * U[2], A[0] * U[1] - A[1] * U[0]];
+  // The open hand: eight feathered arms round the mouth. At this grain (an arm is three to four
+  // pixels long and a pixel wide) separate arms merge, so the hand is drawn as what it looks
+  // like from a step back: a head of eight lobes, each arm a lobe of the rim, a crease between
+  // neighbours, lighter toward the tips and darker round the mouth in the middle. The head is
+  // seen as the polyp faces: round when it faces the viewer, an ellipse when it is turned.
+  // Closing, the arms fold in over the mouth: the head shrinks to a fist and the lobes go.
   const length = (SHUT_LENGTH + (OPEN_LENGTH - SHUT_LENGTH) * open) * p.size * (0.7 + 0.3 * out);
-  const theta = SHUT_ANGLE + (OPEN_ANGLE - SHUT_ANGLE) * open;
-  const curl = CURL * (1 - open);
-  const feather = open > 0.35;
-  // the tentacles further from the viewer first
-  const arms = [];
-  for (let k = 0; k < TENTACLES; k++) {
-    const phi = p.spin + (k * 2 * Math.PI) / TENTACLES;
-    const c2 = Math.cos(phi), s2 = Math.sin(phi);
-    const toward = Math.sin(theta) * (c2 * U[2] + s2 * V[2]) + Math.cos(theta) * A[2];
-    arms.push([toward, c2, s2]);
-  }
-  arms.sort((a, b) => a[0] - b[0]);
-  const steps = Math.max(3, Math.ceil(length / 0.4));
-  const step = length / steps;
-  const drawnAt = feather ? [] : null;
-  for (const [toward, c2, s2] of arms) {
-    const tone = 1 + ARM_TOWARD * Math.min(0, toward);
-    let x = mx, y = my;
-    for (let i = 1; i <= steps; i++) {
-      const v = i / steps;
-      const th = theta - curl * v;
-      const sn = Math.sin(th), cs = Math.cos(th);
-      let dx = A[0] * cs + sn * (c2 * U[0] + s2 * V[0]);
-      let dy = A[1] * cs + sn * (c2 * U[1] + s2 * V[1]);
-      x += dx * step;
-      y += dy * step;
-      const dl = Math.hypot(dx, dy) || 1;
-      dx /= dl;
-      dy /= dl;
-      // darker at the root, in the cup's shade, lightest toward the tip
-      const along = ARM_ROOT + (1 - ARM_ROOT) * Math.min(1, v / 0.7);
-      painter.put(x, y, z + 1 + toward, 1, tone * along * shade, 1);
-      if (drawnAt) drawnAt.push(Math.floor(x), Math.floor(y));
-      // pinnules: fine side branches on the outer part, alternately either side
-      if (feather && v > 0.35 && i % 2 === 0) {
-        const side = (i >> 1) & 1 ? 1 : -1;
-        painter.put(x - dy * side, y + dx * side, z + toward, 1, PINNULE * shade, 0.55);
-      }
-    }
+  const fold = Math.max(0.5, Math.abs(A[2]) + 0.25 * (1 - open));
+  const al = Math.hypot(A[0], A[1]);
+  // across the axis on the screen (full length) and along it (foreshortened)
+  const ux = al > 1e-3 ? -A[1] / al : 1, uy = al > 1e-3 ? A[0] / al : 0;
+  const vx = -uy, vy = ux;
+  const ra = length, rb = length * Math.min(1, fold);
+  // the head sits a little beyond the stem's end, the way the polyp points
+  const hx = mx + A[0] * rb * 0.35, hy = my + A[1] * rb * 0.35;
+  const lobes = LOBE * Math.max(0, (open - 0.3) / 0.7);
+  const drawnAt = [];
+  const reach = Math.ceil(ra * (1 + LOBE)) + 1;
+  for (let j = Math.floor(hy - reach); j <= Math.ceil(hy + reach); j++) for (let i = Math.floor(hx - reach); i <= Math.ceil(hx + reach); i++) {
+    const px = i + 0.5 - hx, py = j + 0.5 - hy;
+    const a = (px * ux + py * uy) / ra, c = (px * vx + py * vy) / rb;
+    const rr = Math.hypot(a, c);
+    const phi = Math.atan2(c, a) + p.spin;
+    const wave = Math.cos(TENTACLES * phi);
+    const edge = 1 + lobes * wave;
+    if (rr > edge) continue;
+    // lighter toward the tips, darker round the mouth; the crease between two arms
+    let f = HEAD_CENTRE + (1 - HEAD_CENTRE) * Math.min(1, rr / 0.85);
+    if (lobes > 0 && wave < -0.55 && rr > 0.4) f *= CREASE;
+    if (rr < 0.9 / ra && open > 0.4) f = MOUTH;
+    painter.put(i + 0.5, j + 0.5, z + 1 + A[2] * (1 - rr), 1, f * shade, 1);
+    drawnAt.push(i, j);
   }
   // the outline over the polyps behind
-  if (!drawnAt) return;
   const mine = new Set();
   for (let k = 0; k < drawnAt.length; k += 2) mine.add(drawnAt[k] * 4096 + drawnAt[k + 1]);
   for (let k = 0; k < drawnAt.length; k += 2) {

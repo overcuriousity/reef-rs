@@ -299,8 +299,9 @@ test("it_leans_with_the_current_and_droops_with_its_polyps_in", () => {
   assert.ok(leaning.x1 > still.x1, `${JSON.stringify(leaning)} against ${JSON.stringify(still)}`);
   assert.ok(drooping.y0 > still.y0, `${JSON.stringify(drooping)} against ${JSON.stringify(still)}`);
   const length = 2 * scaleAt(DEPTH.rock) * (steps.length - 1);
-  // (and the crown folds in by the tentacles' length, about two pixels more)
-  assert.ok(drooping.y0 - still.y0 <= Math.ceil(0.3 * length) + 4, `${drooping.y0 - still.y0} over ${length}: ${JSON.stringify(drooping)} against ${JSON.stringify(still)}`);
+  // (and with its polyps in, the crown's stems and heads above the stalk's end are gone: a
+  // stem's and a head's reach upward, about ten pixels)
+  assert.ok(drooping.y0 - still.y0 <= Math.ceil(0.3 * length) + 10, `${drooping.y0 - still.y0} over ${length}: ${JSON.stringify(drooping)} against ${JSON.stringify(still)}`);
 });
 
 test("nothing_moves_in_still_water_with_polyps_out", () => {
@@ -478,7 +479,7 @@ test("neighbouring_stalks_merge_into_one_clump_at_their_feet", () => {
 });
 
 // A crown at the top of an upright stalk, sampled on rings around the middle of the crown: how
-// many separate arms cross a ring.
+// many separate arms cross a ring (the arms' tips are the lobes of the open head's rim).
 function armsOnRing(set, endY) {
   const crown = drawnOf(set, 0).filter(([, y]) => y < endY - 1);
   if (crown.length === 0) return { arms: 0, crown };
@@ -486,7 +487,7 @@ function armsOnRing(set, endY) {
   const cy = crown.reduce((s, p) => s + p[1], 0) / crown.length + 0.5;
   const isCrown = new Set(crown.map(([x, y]) => `${x},${y}`));
   let best = 0;
-  for (const r of [2, 2.5, 3]) {
+  for (const r of [2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7]) {
     const ring = [];
     for (let a = 0; a < 360; a += 4) {
       const x = Math.floor(cx + r * Math.cos((a * Math.PI) / 180)), y = Math.floor(cy + r * Math.sin((a * Math.PI) / 180));
@@ -516,9 +517,10 @@ test("a_xenia_polyp_opens_eight_feathered_arms_and_closes_to_a_fist", () => {
     if (!open || got.crown.length > open.crown.length) open = got;
     if (!shut || got.crown.length < shut.crown.length) shut = got;
   }
-  assert.ok(open.arms >= 6, `the open crown shows ${open.arms} arms`);
+  // (of the eight, those above the stalk's end are counted; the lower ones lie over the stalk)
+  assert.ok(open.arms >= 5, `the open crown shows ${open.arms} arms`);
   const span = (list) => Math.max(...list.map((p) => p[0])) - Math.min(...list.map((p) => p[0])) + 1;
-  assert.ok(span(open.crown) >= 6 && span(open.crown) <= 10, `the open crown is ${span(open.crown)} pixels across`);
+  assert.ok(span(open.crown) >= 8 && span(open.crown) <= 14, `the open crown is ${span(open.crown)} pixels across`);
   assert.ok(shut.crown.length < 0.6 * open.crown.length, `closed ${shut.crown.length} against open ${open.crown.length}`);
 });
 
