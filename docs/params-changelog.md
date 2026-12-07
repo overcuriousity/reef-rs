@@ -2244,3 +2244,6 @@ any simulation with animals has been run. Every later change is listed here.
   simulation with animals was run. The owner decided that there are no groups: every copepod is
   an individual with its own place, body and brain, because real *Tisbe* do not move as
   cohesive groups. (An earlier entry of the same day set the target to 1; it is superseded.)
+- `tisbe` `anoxia_hours` = 4 h is added (assumption, before any outcome): an animal that
+  cannot breathe dies with a mean time of `anoxia_hours`. Without it a copepod without oxygen
+  would neither breathe nor starve and so never die.

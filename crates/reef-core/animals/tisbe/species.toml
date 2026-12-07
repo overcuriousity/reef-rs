@@ -52,6 +52,7 @@ temp_min = { value = 10.0, unit = "degrees C", source = "assumption (T. furcata 
 temp_max = { value = 34.0, unit = "degrees C", source = "assumption: T. biminiensis is mass-cultured at 28 to 32 C ([RS11], abstract read 2026-12-07); an upper limit was not found" }
 lifespan_days = { value = 30.0, unit = "days at 25 degrees C", source = "[JO48] read 2026-12-07: most females lived 40 to 50 days at 17 to 21 C, the oldest 70 to 71 with no eggs after day 53; 45 days scaled to 25 C with q10 (/ 1.52)" }
 starve_days = { value = 4.0, unit = "days", source = "assumption (no starvation time of adult Tisbe was found 2026-12-07; unfed larvae mostly die before metamorphosis, Gangur and Marshall 2020, Mar. Ecol. Prog. Ser. 652:33, abstract read 2026-12-07)" }
+anoxia_hours = { value = 4.0, unit = "h, mean time to death without oxygen", source = "assumption (no anoxia tolerance of Tisbe was found 2026-12-07; added 2026-12-07 before any outcome, docs/params-changelog.md)" }
 harm_per_day = { value = 1.0, unit = "harm per day at full stress", source = "assumption" }
 heal_per_day = { value = 0.5, unit = "share of the harm per day without stress", source = "assumption" }
 feed_share = { value = 0.1, unit = "share of the kind's living carbon per day", source = "author's call (design section 9: a fixed fraction of the kind's living carbon, as the corals' rule)" }

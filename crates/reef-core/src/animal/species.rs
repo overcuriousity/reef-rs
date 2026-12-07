@@ -73,6 +73,8 @@ pub struct AnimalBody {
     pub lifespan_days: f64,
     /// How long a head without reserve lives on, days.
     pub starve_days: f64,
+    /// Mean time an animal lives without any oxygen, h.
+    pub anoxia_hours: f64,
     /// Harm gained per day at full stress (harm 1 kills at the rate 1 per day).
     pub harm_per_day: f64,
     /// Harm healed per day without stress, as a share of the harm.
@@ -223,6 +225,7 @@ impl AnimalDef {
             ("body.no2_tol", b.no2_tol),
             ("body.lifespan_days", b.lifespan_days),
             ("body.starve_days", b.starve_days),
+            ("body.anoxia_hours", b.anoxia_hours),
             ("body.brood_size", b.brood_size),
             ("body.brood_days", b.brood_days),
         ] {
