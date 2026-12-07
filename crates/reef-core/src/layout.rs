@@ -8,10 +8,13 @@
 //! rests on sand or rock, and one stack reaches the top of what the rock may take. A strip
 //! along each side glass and the water above that height stay open.
 //!
-//! A piece is a solid body: what the slice shows is its cross-section through the rock layer.
-//! It must therefore fit into that layer's depth, front to back. A rock as it is sold is
-//! seldom less deep than half its longest side, so no side of a piece is longer than twice the
-//! layer's depth; with too few pieces for the height asked, the rock then stays lower.
+//! A piece is a solid body, and the layout is the rock layer seen from the front: a piece's
+//! cells are its outline as the keeper sees it, every one with a face towards the water in
+//! front of the rock (and one behind it) where the films meet the water, and a hole is one that
+//! goes through the rock. The body must fit into the rock layer's depth, front to back. A rock
+//! as it is sold is seldom less deep than half its longest side, so no side of a piece is
+//! longer than twice the layer's depth; with too few pieces for the height asked, the rock then
+//! stays lower.
 
 use std::path::Path;
 
