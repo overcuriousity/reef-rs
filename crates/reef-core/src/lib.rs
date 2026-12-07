@@ -4,6 +4,7 @@
 // loop says that more plainly than zipped iterators.
 #![allow(clippy::needless_range_loop)]
 
+pub mod animal;
 pub mod carbonate;
 pub mod config;
 pub mod coral;
