@@ -1620,3 +1620,15 @@ new section there would have needed a new save format. Entered before any advice
   little warmer (sand 132,117,238 to 141,110,238; rock 115,102,206 to 123,95,207). Dusk, the
   blue channels alone, loses its faint violet.
 - No simulation outcome is involved.
+
+## 2026-12-07: xenia spreads away from crowding
+
+- No value changes. `soft.spread_cells` gains a second use: half of it (4 fine cells, 12 mm)
+  is the distance within which a colony counts fine cells held by anything not its own.
+  A new stalk now starts at the least crowded free foot in reach, then the nearest (before:
+  the nearest); a starving colony gives up the stalk whose foot is most crowded, then the
+  longest (before: the longest). A colony with nothing else near it behaves as before.
+- Reason: Benayahu & Loya 1985 (Bull. Mar. Sci. 36:177, abstract only, seen through search
+  excerpts) report that *Xenia macrospiculata* colonies move from densely populated patches
+  towards vacant space nearby. The paper's mechanism and speed were not read; here the colony
+  moves only as fast as it grows and shrinks, which likely understates the real movement.
