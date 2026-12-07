@@ -1,9 +1,16 @@
 //! What an animal senses (design section 2): light, food taste here and in four directions,
 //! touch, crowding, current, its body, and the scent of the animals near it.
 
-use crate::animal::brain::S_IN;
-use crate::animal::species::SCENT_LEN;
+use crate::animal::body::{drift_weight, film_weight, o2_stress, particle_weight, reachable_c, tan_stress};
+use crate::animal::brain::*;
+use crate::animal::species::{AnimalDef, SCENT_LEN};
 use crate::animal::{Animal, Animals, Layer3};
+use crate::config::{FINE, Layer};
+use crate::coral::FREE;
+use crate::current::{BACK_SLABS, FRONT_SLABS, ROCK_SLABS};
+use crate::fields::{Field, N_FIELDS};
+use crate::grid::{CellKind, Grid};
+use crate::light::LightField;
 use crate::world::{Cache, World};
 
 /// Where a fine cell of a layer stands for an animal.
@@ -38,49 +45,299 @@ thread_local! {
     pub(crate) static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// The layer with cells a layer of depth is, and its grid; `None` for the back layer.
+pub(crate) fn cell_layer(w: &World, layer: Layer3) -> Option<(Layer, &Grid)> {
+    match layer {
+        Layer3::Front => Some((Layer::Front, &w.front)),
+        Layer3::Rock => Some((Layer::Rock, &w.grid)),
+        Layer3::Back => None,
+    }
+}
+
+/// The current's mean vector over a layer's slabs at an environment cell, m/s (0 in solids).
+pub(crate) fn current_of(w: &World, layer: Layer3, ex: usize, ey: usize) -> [f32; 3] {
+    let slabs = match layer {
+        Layer3::Front => FRONT_SLABS,
+        Layer3::Rock => ROCK_SLABS,
+        Layer3::Back => BACK_SLABS,
+    };
+    if ex >= w.current.w || ey >= w.current.h {
+        return [0.0; 3];
+    }
+    w.current.band_vector(slabs, ex, ey)
+}
+
 impl ScentMap {
+    /// Every animal adds its species' scent and its own signature to its environment cell
+    /// and the cells within `animal.scent_reach_cells`, weighted 1 / (1 + distance), centred
+    /// one cell downstream where the current runs; and counts itself in its cell's crowd.
+    /// Each animal is looked at once.
     pub fn build(animals: &Animals, w: &World) -> ScentMap {
-        let _ = (animals, w);
-        unimplemented!()
+        let (gw, gh) = (w.grid.w, w.grid.h);
+        let mut map = ScentMap {
+            w: gw,
+            h: gh,
+            scent: std::array::from_fn(|_| vec![[0.0; SCENT_LEN]; gw * gh]),
+            crowd: std::array::from_fn(|_| vec![0.0; gw * gh]),
+        };
+        let reach = w.params.animal.scent_reach_cells.max(0.0);
+        let r = reach.ceil() as i64;
+        for a in &animals.list {
+            #[cfg(test)]
+            VISITS.with(|v| v.set(v.get() + 1));
+            let li = a.layer as usize;
+            let (ex, ey) = env_cell(w, a.x, a.y);
+            map.crowd[li][ey * gw + ex] += 1.0;
+            let species = animals.defs.get(a.species as usize).map_or([0.0; SCENT_LEN], |d| d.scent);
+            let own: [f32; SCENT_LEN] = std::array::from_fn(|k| species[k] + a.signature[k]);
+            let v = current_of(w, a.layer, ex, ey);
+            let downstream = |c: f32| if c > 1e-4 { 1 } else if c < -1e-4 { -1 } else { 0 };
+            let (cx, cy) = (ex as i64 + downstream(v[0]), ey as i64 + downstream(v[1]));
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    let d = ((dx * dx + dy * dy) as f64).sqrt();
+                    let (x, y) = (cx + dx, cy + dy);
+                    if d > reach || x < 0 || y < 0 || x >= gw as i64 || y >= gh as i64 {
+                        continue;
+                    }
+                    let weight = (1.0 / (1.0 + d)) as f32;
+                    let cell = &mut map.scent[li][y as usize * gw + x as usize];
+                    for k in 0..SCENT_LEN {
+                        cell[k] += weight * own[k];
+                    }
+                }
+            }
+        }
+        map
     }
 
     /// The scent at an environment cell of a layer (nothing outside the tank).
     pub fn at(&self, layer: Layer3, ex: usize, ey: usize) -> [f32; SCENT_LEN] {
-        let _ = (layer, ex, ey);
-        unimplemented!()
+        if ex >= self.w || ey >= self.h {
+            return [0.0; SCENT_LEN];
+        }
+        self.scent[layer as usize][ey * self.w + ex]
     }
 
     /// The animals in an environment cell of a layer.
     pub fn crowd_at(&self, layer: Layer3, ex: usize, ey: usize) -> f32 {
-        let _ = (layer, ex, ey);
-        unimplemented!()
+        if ex >= self.w || ey >= self.h {
+            return 0.0;
+        }
+        self.crowd[layer as usize][ey * self.w + ex]
     }
 }
 
-pub fn where_is(w: &World, layer: Layer3, fx: usize, fy: usize) -> Spot {
-    let _ = (w, layer, fx, fy);
-    unimplemented!()
+/// The fine cell an animal at (x, y) is in, clamped into the tank.
+pub(crate) fn fine_cell(w: &World, x: f32, y: f32) -> (usize, usize) {
+    let (fw, fh) = (w.grid.w * FINE, w.grid.h * FINE);
+    ((x.max(0.0) as usize).min(fw - 1), (y.max(0.0) as usize).min(fh - 1))
 }
 
+fn env_cell(w: &World, x: f32, y: f32) -> (usize, usize) {
+    let (fx, fy) = fine_cell(w, x, y);
+    (fx / FINE, fy / FINE)
+}
+
+/// What the fine cell (fx, fy) of a layer is for an animal. A free water cell is a surface
+/// when rock or sand of its layer lies beside it (below first, then left, right, above), or a
+/// side pane or the bottom; the water's surface is none. The back layer is water throughout.
+pub fn where_is(w: &World, layer: Layer3, fx: usize, fy: usize) -> Spot {
+    let (fw, fh) = (w.grid.w * FINE, w.grid.h * FINE);
+    if fx >= fw || fy >= fh {
+        return Spot::Outside;
+    }
+    let Some((cl, grid)) = cell_layer(w, layer) else { return Spot::Water };
+    if grid.kind(fx / FINE, fy / FINE) != CellKind::Water {
+        return Spot::Solid;
+    }
+    let occ = &w.corals.occ[cl as usize];
+    if !occ.is_empty() && occ.get(fx, fy) != FREE {
+        return Spot::Coral;
+    }
+    let near = [(fx as i64, fy as i64 + 1), (fx as i64 - 1, fy as i64), (fx as i64 + 1, fy as i64), (fx as i64, fy as i64 - 1)];
+    let mut glass = false;
+    for (nx, ny) in near {
+        if ny < 0 {
+            continue; // the water's surface
+        }
+        if nx < 0 || nx >= fw as i64 || ny >= fh as i64 {
+            glass = true;
+            continue;
+        }
+        let (ex, ey) = (nx as usize / FINE, ny as usize / FINE);
+        if grid.kind(ex, ey) != CellKind::Water {
+            let slot = w.slot_base(cl) + grid.slot(ex, ey).expect("rock and sand have slots");
+            return Spot::Surface { slot };
+        }
+    }
+    if glass { Spot::Surface { slot: usize::MAX } } else { Spot::Water }
+}
+
+/// Photosynthetically active light at a fine cell of a layer, µmol photons per m² per s: the
+/// layer's light, or in the back layer the unshadowed light of the row.
+fn par_at(w: &World, layer: Layer3, fx: usize, fy: usize) -> f64 {
+    let fw = w.grid.w * FINE;
+    let field = match layer {
+        Layer3::Front => Some(&w.light_front),
+        Layer3::Rock => Some(&w.light),
+        Layer3::Back => None,
+    };
+    let bands = match field {
+        Some(f) => f.cell.get(fy * fw + fx).copied(),
+        None => w.light_profile.get(fy).copied(),
+    };
+    bands.map_or(0.0, |b| LightField::par(&b))
+}
+
+/// The open water's concentrations at an environment cell of a layer, mol per m³: the pool
+/// with the corals' plume there (no plume in the back layer).
+fn water_conc(w: &World, cache: &Cache, layer: Layer3, ex: usize, ey: usize) -> [f64; N_FIELDS] {
+    let pool_m3 = cache.vol.pool_m3;
+    let conc: [f64; N_FIELDS] = std::array::from_fn(|f| if pool_m3 > 0.0 { w.pool[f] / pool_m3 } else { 0.0 });
+    match cell_layer(w, layer) {
+        Some((cl, _)) if !w.plume.is_empty() && w.plume.fits(w.grid.w, w.grid.h) => {
+            crate::plume::over_pool(&conc, &w.plume.excess(cl, ex, ey, None))
+        }
+        _ => conc,
+    }
+}
+
+/// Food in the open water a diet weighs, mol C per m³: particles and drifting cells.
+fn water_food(w: &World, cache: &Cache, def: &AnimalDef, conc: &[f64; N_FIELDS]) -> f64 {
+    let pool_m3 = cache.vol.pool_m3;
+    let cells: f64 = if pool_m3 > 0.0 {
+        w.reg.strains.iter().map(|s| drift_weight(&def.diet, s) * s.pool_c.max(0.0)).sum::<f64>() / pool_m3
+    } else {
+        0.0
+    };
+    particle_weight(&def.diet) * conc[Field::PomC as usize].max(0.0) + cells
+}
+
+/// Food in a slot's film a diet weighs, mol C per m³ of the slot's water: what it can reach
+/// of the strains, and the pore water's particles.
+fn film_food(w: &World, cache: &Cache, def: &AnimalDef, slot: usize) -> f64 {
+    let (Some(&crowd), Some(&pore)) = (cache.vol.crowd_m3.get(slot), cache.vol.pore_water_m3.get(slot)) else {
+        return 0.0;
+    };
+    let strains: f64 =
+        reachable_c(w, cache, slot, &def.diet).iter().map(|(i, c)| film_weight(&def.diet, &w.reg.strains[*i]) * c).sum();
+    let pom = w.pore.f[Field::PomC as usize].get(slot).copied().unwrap_or(0.0).max(0.0);
+    let mut food = 0.0;
+    if crowd > 0.0 {
+        food += strains / crowd;
+    }
+    if pore > 0.0 {
+        food += particle_weight(&def.diet) * pom / pore;
+    }
+    food
+}
+
+/// The food an animal tastes at a fine cell (signed coordinates; beyond the tank, nothing):
+/// the open water's, and where a film is in reach (or the cell is rock or sand with a film),
+/// that film's too.
+fn food_at(w: &World, cache: &Cache, def: &AnimalDef, layer: Layer3, fx: i64, fy: i64) -> f64 {
+    if fx < 0 || fy < 0 {
+        return 0.0;
+    }
+    let (fx, fy) = (fx as usize, fy as usize);
+    let water = |w: &World| {
+        let conc = water_conc(w, cache, layer, fx / FINE, fy / FINE);
+        water_food(w, cache, def, &conc)
+    };
+    match where_is(w, layer, fx, fy) {
+        Spot::Water | Spot::Surface { slot: usize::MAX } => water(w),
+        Spot::Surface { slot } => water(w) + film_food(w, cache, def, slot),
+        Spot::Solid => match cell_layer(w, layer) {
+            Some((cl, grid)) => grid
+                .slot(fx / FINE, fy / FINE)
+                .map_or(0.0, |s| film_food(w, cache, def, w.slot_base(cl) + s)),
+            None => 0.0,
+        },
+        Spot::Coral | Spot::Outside => 0.0,
+    }
+}
+
+fn log_scaled(value: f64, reference: f64) -> f32 {
+    (1.0 + value.max(0.0) / reference).ln() as f32
+}
+
+/// The network's inputs for an animal (`SIN_*`), from the world, the step's cache and the
+/// scent map. Every input is finite; an animal of a species the world does not know senses
+/// nothing but the constant.
+// called from `World::step` once animals take part in it (patch 1, Task 9)
+#[allow(dead_code)]
 pub(crate) fn sense(w: &World, cache: &Cache, g: &Animal, scent: &ScentMap) -> [f32; S_IN] {
-    let _ = (w, cache, g, scent);
-    unimplemented!()
+    let mut x = [0.0f32; S_IN];
+    x[SIN_ONE] = 1.0;
+    let Some(def) = w.animals.defs.get(g.species as usize) else { return x };
+    let (fx, fy) = fine_cell(w, g.x, g.y);
+    let (ex, ey) = (fx / FINE, fy / FINE);
+    let (sx, sy) = (fx as i64, fy as i64);
+
+    x[SIN_LIGHT] = log_scaled(par_at(w, g.layer, fx, fy), 100.0);
+    let (ax, ay) = (g.heading.cos().round() as i64 * 2, g.heading.sin().round() as i64 * 2);
+    let (hx, hy) = fine_cell(w, (sx + ax) as f32, (sy + ay) as f32);
+    x[SIN_LIGHT_AHEAD] = log_scaled(par_at(w, g.layer, hx, hy), 100.0);
+
+    let food = |dx: i64, dy: i64| log_scaled(food_at(w, cache, def, g.layer, sx + dx, sy + dy), 0.05);
+    let here = food(0, 0);
+    x[SIN_FOOD_HERE] = here;
+    x[SIN_TASTE_UP] = food(0, -1) - here;
+    x[SIN_TASTE_RIGHT] = food(1, 0) - here;
+    x[SIN_TASTE_DOWN] = food(0, 1) - here;
+    x[SIN_TASTE_LEFT] = food(-1, 0) - here;
+
+    let spot_of = |dx: i64, dy: i64| {
+        let (nx, ny) = (sx + dx, sy + dy);
+        if nx < 0 || ny < 0 { Spot::Outside } else { where_is(w, g.layer, nx as usize, ny as usize) }
+    };
+    x[SIN_TOUCH_SOLID] = matches!(where_is(w, g.layer, fx, fy), Spot::Surface { .. }) as u8 as f32;
+    x[SIN_TOUCH_CORAL] = [(0, 1), (-1, 0), (1, 0), (0, -1)].iter().any(|&(dx, dy)| spot_of(dx, dy) == Spot::Coral) as u8 as f32;
+    x[SIN_CROWD] = log_scaled(scent.crowd_at(g.layer, ex, ey) as f64, 10.0);
+
+    let v = current_of(w, g.layer, ex, ey);
+    x[SIN_CURRENT] = log_scaled(((v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) as f64).sqrt(), 0.05);
+    x[SIN_CURRENT_X] = v[0] / 0.1;
+    x[SIN_CURRENT_Y] = v[1] / 0.1;
+
+    let room = g.c * def.body.reserve_max;
+    x[SIN_RESERVE] = if room > 0.0 { (g.reserve / room).clamp(0.0, 1.0) as f32 } else { 0.0 };
+    x[SIN_HARM] = g.harm;
+    let conc = water_conc(w, cache, g.layer, ex, ey);
+    x[SIN_O2_STRESS] = o2_stress(def, conc[Field::O2 as usize]) as f32;
+    x[SIN_TAN_STRESS] = tan_stress(def, conc[Field::Tan as usize]) as f32;
+    x[SIN_SINCE_MEAL] = log_scaled(g.since_meal_s, 86_400.0);
+    let last = def.stages.len().saturating_sub(1).max(1);
+    x[SIN_STAGE] = (g.stage as f32 / last as f32).min(1.0);
+    let s = scent.at(g.layer, ex, ey);
+    for k in 0..SCENT_LEN {
+        x[SIN_SCENT + k] = 0.1 * s[k];
+    }
+    for v in &mut x {
+        if !v.is_finite() {
+            *v = 0.0;
+        }
+    }
+    x[SIN_ONE] = 1.0;
+    x
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::animal::brain::*;
     use crate::animal::tests::animal;
-    use crate::config::FINE;
-    use crate::grid::CellKind;
 
-    /// A water fine cell of the rock layer with rock right below it, and its rock's slot.
+    /// A water fine cell of the rock layer with rock right below it and no coral in it or
+    /// beside it, and its rock's slot.
     pub(crate) fn above_rock(w: &World) -> ((usize, usize), usize) {
         let g = &w.grid;
+        let clear = |fx: usize, fy: usize| {
+            (fx - 2..=fx + 2).all(|x| (fy - 2..=fy).all(|y| where_is(w, Layer3::Rock, x, y) != Spot::Coral))
+        };
         for ey in 1..g.h - 1 {
             for ex in 2..g.w - 2 {
-                if g.kind(ex, ey) == CellKind::Water && g.kind(ex, ey + 1) == CellKind::Rock {
+                if g.kind(ex, ey) == CellKind::Water && g.kind(ex, ey + 1) == CellKind::Rock && clear(ex * FINE, ey * FINE + 1) {
                     return ((ex * FINE, ey * FINE + 1), g.slot(ex, ey + 1).unwrap());
                 }
             }
