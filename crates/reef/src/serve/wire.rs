@@ -8,8 +8,8 @@
 //! pieces of xenia drift, frags from the shop snap to a place):
 //! - Picture 5 is the current in three dimensions, per slab of the depth and cell, three bytes
 //!   each (it was the flow of the rock layer, two bytes per cell). It is sent with the first
-//!   frame a viewer gets and again only where the step went back (a rollback) or after a catch
-//!   up or a fast forward; a new tank comes on a new connection.
+//!   frame a viewer gets, and again only if its bytes differ from what the viewers hold, which
+//!   does not happen while an aquarium runs; a new tank comes on a new connection.
 //! - Hello gains `slabs` and `slab_share`.
 //! - In the shapes picture a stalk is its path of steps and its angle (it was a column with a
 //!   height and a count of polyps).
@@ -96,9 +96,11 @@
 //!   `sym` (the symbionts' carbon per m² of tissue, 255 = the species' `sym_c_m2_max`,
 //!   capped), `host` (the host's carbon per m² of tissue, 127 = the species' `host_c_m2`,
 //!   capped at 255), then the light on the cell's face in the 16 bands, 255 = that band at the
-//!   surface under the full lamp (the light picture's scale without its gain: no gain here).
-//!   A state whose length is not 20 times the patches of the shapes a client holds is to be
-//!   ignored.
+//!   surface under the full lamp times 2 to the power of the state's gain. After the last
+//!   cell one byte: that gain's power, 0 to 6, chosen so that the brightest band still fits a
+//!   byte (a tank by moonlight keeps its light's shape). A state of no patches is empty. A
+//!   state whose length is not 20 times the patches of the shapes a client holds, and one,
+//!   is to be ignored.
 //! - 5 current: for each of hello's `slabs` slabs, from the front glass back, for each cell
 //!   `width × height`, row-major from the surface down, the current `vx, vy, vz` as three
 //!   signed bytes (i8), 127 = hello's `flow_full_m_s` (clamped to -127..127; x to the right, y
@@ -123,8 +125,8 @@
 //! to be ignored. The shapes and the coral state are compared the same way, on every frame
 //! that may carry pictures, and sent when they differ (a polyp drawing in shows within a
 //! step); the coral state comes with every new shapes, after them. The current does not change
-//! while an aquarium runs: it comes with a viewer's first frame, and again when the step went
-//! back and with the first frame on pace after a catch-up or a fast forward. A viewer holds
+//! while an aquarium runs: it comes with a viewer's first frame, and again only if its bytes
+//! differ from what the viewers hold. A viewer holds
 //! every picture empty until one comes, and an empty picture (the coral state of a tank
 //! without living corals) need not be sent to a joining viewer.
 //!

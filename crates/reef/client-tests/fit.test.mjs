@@ -419,3 +419,13 @@ test("a_small_screen_still_fits_the_tank_at_zoom_1", () => {
   assert.equal(z.viewH, 320);
   assert.equal(z.maxPanY, 40);
 });
+
+test("a_view_on_its_way_arrives_also_when_the_tank_then_reaches_less_far", () => {
+  const pan = panOf(1000, [0, 0.99]);
+  pan.tick(121);
+  assert.ok(pan.target > 600, String(pan.target));
+  pan.resize(600);
+  for (let i = 0; i < 600; i++) pan.tick(0.1);
+  assert.equal(pan.at, 600);
+  assert.equal(pan.target, null, "arrived and resting");
+});

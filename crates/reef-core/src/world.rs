@@ -1280,7 +1280,9 @@ impl World {
         self.light_turn(&mut cache, pool_m3);
         let shapes_changed = self.corals_turn(&cache, pool_m3, Some(water));
         let mut cache = Some(cache);
-        if shapes_changed || (self.step % STEPS_PER_DAY == FLOW_AT && self.skeleton_to_rock()) {
+        // (the skeleton's turn comes whether or not a shape changed in this step, as in `step`)
+        let to_rock = self.step % STEPS_PER_DAY == FLOW_AT && self.skeleton_to_rock();
+        if shapes_changed || to_rock {
             cache = None;
         }
         if self.end_corals_day() {

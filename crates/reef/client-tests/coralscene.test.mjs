@@ -730,3 +730,45 @@ test("a_tank_without_an_aquarium_is_drawn_as_it_was_and_not_taken_for_a_scene", 
   // and its own tank is drawn again after it
   assert.deepEqual(set.cs.draw(set.tank, set.corals, 200), before);
 });
+
+test("a_soft_bodys_kept_drawing_is_the_drawing_made_anew", () => {
+  const steps = Array.from({ length: 9 }, (_, i) => [10, 120 - i]);
+  const set = xeniaSet({ steps, pulse: 200, vx: 0.05, ext: 200 });
+  // a few seconds of frames: the polyps beat, the stalk flutters, parts are kept and laid again
+  for (let ms = 50; ms <= 4000; ms += 50) set.cs.draw(set.tank, set.corals, ms);
+  const kept = Uint8ClampedArray.from(set.cs.pixels);
+  const hits = Int32Array.from(set.cs.hitColony[0]);
+  const stalk = set.cs.stalkBodies.find((s) => s);
+  assert.ok(stalk.kept && stalk.kept.tube.n > 0 && stalk.kept.polyps.length > 0, "parts are kept");
+  // the same moment with nothing kept
+  for (const s of set.cs.stalkBodies) if (s) s.kept = null;
+  for (const feet of set.cs.colonyFeet) for (const piece of feet || []) piece.kept = null;
+  set.cs.draw(set.tank, set.corals, 4000);
+  assert.deepEqual(set.cs.hitColony[0], hits);
+  let differ = 0, drawn = 0;
+  for (let p = 0; p < hits.length; p++) {
+    if (!hits[p]) continue;
+    drawn++;
+    for (let ch = 0; ch < 3; ch++) if (set.cs.pixels[4 * p + ch] !== kept[4 * p + ch]) differ++;
+  }
+  assert.ok(drawn > 100, `${drawn} pixels`);
+  assert.equal(differ, 0, "every pixel of the coral is the same");
+});
+
+test("a_state_that_differs_in_the_polyps_motion_alone_recolours_nothing", () => {
+  const steps = Array.from({ length: 9 }, (_, i) => [10, 120 - i]);
+  const set = xeniaSet({ steps, pulse: 0, ext: 255 });
+  let coloured = 0;
+  const colour = set.cs.colourBodies.bind(set.cs);
+  set.cs.colourBodies = () => { coloured++; colour(); };
+  const cells = stalkCells(steps);
+  const state = (patch) => parseState(stateBytes(cells.map(() => patch)), set.tank.shapes);
+  set.tank.coralState = state({ ext: 100, pulse: 200, light: 200 });
+  set.corals.setState(set.tank.coralState, 100);
+  set.cs.draw(set.tank, set.corals, 116);
+  assert.equal(coloured, 0, "polyps drawn in and beating: the same colours");
+  set.tank.coralState = state({ ext: 100, pulse: 200, light: 90 });
+  set.corals.setState(set.tank.coralState, 200);
+  set.cs.draw(set.tank, set.corals, 216);
+  assert.equal(coloured, 1, "another light: coloured anew");
+});

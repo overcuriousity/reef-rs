@@ -377,3 +377,31 @@ test("without_the_key_cards_do_not_drag", async () => {
   assert.deepEqual([t.api.fits.length, t.api.posts.length], [0, 0]);
   assert.equal(t.root.querySelector(".frag"), null, "no Take a frag button");
 });
+
+test("a_drop_where_the_place_is_not_yet_judged_sets_nothing", async () => {
+  const t = shopOn();
+  t.down(900, 50);
+  t.move(300, 200);
+  t.api.fits[0].resolve(SNAPPED);
+  await settle();
+  // the pointer moves on and lets go before the server has judged the new place
+  t.move(500, 300);
+  t.up(500, 300);
+  await settle();
+  assert.equal(t.api.posts.length, 0, "the frag is not set at the place left behind");
+  assert.equal(t.label().textContent, "not judged");
+});
+
+test("the_cards_are_not_rebuilt_under_a_drag", async () => {
+  const t = shopOn();
+  t.down(900, 50);
+  t.move(300, 200);
+  t.shop.render();
+  assert.equal(t.root.querySelector(".card"), t.card, "the card dragged stays");
+  t.api.fits[0].resolve(NOTHING);
+  await settle();
+  t.up(300, 200);
+  await settle();
+  assert.ok(!t.shop.placing);
+  assert.notEqual(t.root.querySelector(".card"), t.card, "rebuilt once the drag is over");
+});

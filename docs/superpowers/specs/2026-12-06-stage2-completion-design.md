@@ -96,9 +96,10 @@ Decided by the owner on 2026-12-06 (spec 6.3); its open points were settled in t
   layer (50 %) 3 slabs, the back layer (20 %) 2 slabs. Length and height stay on the 6 mm
   environment grid. The reference tank is then 216 × 90 × 8 cells. Corals and films keep
   living in the three layers.
-- **What is solid.** In the rock layer's slabs: the slice's rock and sand and the cells
-  corals fill, the same in all three slabs. In the front layer's slabs: the front grid's
-  solids and the cells front corals fill. The back layer's slabs hold water only. The glass
+- **What is solid.** In the rock layer's slabs: the slice's rock and sand, the same in all
+  three slabs. In the front layer's slabs: the front grid's solids. (As built: corals are
+  not solid in the solve, which is made from rock and sand alone; cells corals fill count as
+  still where the field is read.) The back layer's slabs hold water only. The glass
   and the floor are walls; the surface is a lid.
 - **Detail (owner).** A smooth, steady pattern with direction, as today, in three
   dimensions. Not a fluid solver.
@@ -137,7 +138,9 @@ Decided by the owner on 2026-12-06 (spec 6.3); its open points were settled in t
     the nearest back slab at that place. This replaces the one set boundary layer
     (`bl_front`).
   - The front layer's sand tops and corals: the speed in the front slabs at their place
-    (mean of the three). This replaces "the fastest of the row".
+    (mean of the three). This replaces "the fastest of the row". (As built: a sand top takes
+    the mean of its open neighbours, and a front coral patch the largest among its cell and
+    the four neighbours, as in the rock layer; master spec 6.3.)
   - A rock-layer coral patch: the largest speed among its cell and the four neighbours, over
     the rock slabs (filled cells count as still). Placement fit, the brain's flow input and the colony's current follow the
     same places.

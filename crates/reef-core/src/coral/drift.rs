@@ -26,8 +26,10 @@ use crate::world::World;
 const SALT_LET_GO: u64 = 0xD81F_7001;
 const SALT_NET: u64 = 0xD81F_7002;
 const SALT_ATTACH: u64 = 0xD81F_7003;
-/// The most a piece moves in one part of a step, in cells; a step is cut into as many parts
-/// as that takes, at most `MOST_PARTS`.
+/// The most a piece moves in one part of a step, in cells: each part lasts as long as the
+/// current where the piece then is takes for that, so a piece never passes over a cell
+/// unlooked at (through rock, or past the overflow). A step is at most `MOST_PARTS` parts; in
+/// a current faster than that allows the piece falls behind the water.
 const PART_CELLS: f64 = 0.5;
 const MOST_PARTS: usize = 512;
 
@@ -200,14 +202,18 @@ fn carry(piece: &mut Piece, w: &World) -> bool {
             && (0.0..=1.0).contains(&d)
             && !is_solid(&w.grid, &w.front, slab_of(d as f32), cx, cy)
     };
-    let v = w.current.at_point(piece.x, piece.y, piece.depth);
-    let far = (v[0].abs().max(v[1].abs()) as f64 * DT_S / CELL_M).max(v[2].abs() as f64 * DT_S / depth_m * gw);
-    let parts = ((far / PART_CELLS).ceil() as usize).clamp(1, MOST_PARTS);
-    let dt = DT_S / parts as f64;
     let (mut x, mut y, mut d) = (piece.x as f64, piece.y as f64, piece.depth as f64);
     let mut out = false;
-    for _ in 0..parts {
+    let mut left = DT_S;
+    for _ in 0..MOST_PARTS {
+        if left <= 0.0 {
+            break;
+        }
         let v = w.current.at_point(x as f32, y as f32, d as f32);
+        // cells a second here, the depth counted as wide as the tank is long (as before)
+        let rate = (v[0].abs().max(v[1].abs()) as f64 / CELL_M).max(v[2].abs() as f64 / depth_m * gw);
+        let dt = if rate * left > PART_CELLS { PART_CELLS / rate } else { left };
+        left -= dt;
         let (dx, dy, dd) = (v[0] as f64 * dt / CELL_M, v[1] as f64 * dt / CELL_M, v[2] as f64 * dt / depth_m);
         if inside(x + dx, y + dy, d + dd) {
             (x, y, d) = (x + dx, y + dy, d + dd);
@@ -231,7 +237,10 @@ fn carry(piece: &mut Piece, w: &World) -> bool {
             break;
         }
     }
-    (piece.x, piece.y, piece.depth) = (x as f32, y as f32, d as f32);
+    // (kept as f32: a place that rounds into rock or onto the glass is not taken)
+    if inside(x as f32 as f64, y as f32 as f64, d as f32 as f64) {
+        (piece.x, piece.y, piece.depth) = (x as f32, y as f32, d as f32);
+    }
     out
 }
 
@@ -289,7 +298,7 @@ pub fn drift_step(w: &mut World) -> Vec<(Layer, Vec<(usize, usize)>)> {
             w.events.push(Event::PieceLost { id, step, how: Lost::Overflow });
             continue;
         }
-        if (step - piece.since_step) as f64 >= so.adrift_max_days * STEPS_PER_DAY as f64 {
+        if step.saturating_sub(piece.since_step) as f64 >= so.adrift_max_days * STEPS_PER_DAY as f64 {
             let tissue = piece.tissue_c();
             w.pool[Field::PomC as usize] += tissue;
             w.pool[Field::PomN as usize] += tissue * BIOMASS_N_PER_C;
@@ -632,6 +641,37 @@ mod tests {
                 assert!(!is_solid(&w.grid, &w.front, slab_of(piece.depth), cell.0, cell.1), "{v:?}: in rock or sand at {cell:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_piece_does_not_pass_through_rock_when_the_current_quickens_on_its_way() {
+        let mut w = small_world(3);
+        let d = 0.5f32;
+        let solid = |w: &World, x: usize, y: usize| is_solid(&w.grid, &w.front, slab_of(d), x, y);
+        // every place with three cells of water and then rock to the right
+        let mut tried = 0;
+        for y in 0..w.grid.h {
+            for x in 0..w.grid.w - 3 {
+                if (0..3).any(|k| solid(&w, x + k, y)) || !solid(&w, x + 3, y) {
+                    continue;
+                }
+                // slow where the piece starts, fast everywhere else, toward the rock
+                uniform(&mut w, [0.3, 0.0, 0.0]);
+                let (cw, ch) = (w.current.w, w.current.h);
+                for s in 0..w.current.v.len() / (cw * ch) {
+                    w.current.v[(s * ch + y) * cw + x] = [0.002, 0.0, 0.0];
+                }
+                w.corals.adrift.clear();
+                piece_at(&mut w, x as f32 + 0.9, y as f32 + 0.5, d);
+                let mut piece = w.corals.adrift[0].clone();
+                for _ in 0..20 {
+                    carry(&mut piece, &w);
+                    assert!(piece.x < (x + 3) as f32, "from ({x}, {y}) to {piece:?}");
+                }
+                tried += 1;
+            }
+        }
+        assert!(tried > 0, "the small world has rock with water to its left");
     }
 
     #[test]

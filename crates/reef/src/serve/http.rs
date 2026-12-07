@@ -71,7 +71,7 @@ pub const CLOSE_STOPPED: u16 = 1001;
 /// Longest wait for a refusal or a close frame to go out; the socket is dropped after it.
 const CLOSE_WAIT: Duration = Duration::from_secs(2);
 /// Viewers have nothing to say; what they send is read, limited to this, and ignored.
-const MAX_VIEWER_MESSAGE: usize = 1024;
+pub(super) const MAX_VIEWER_MESSAGE: usize = 1024;
 /// The largest body a control request may have.
 pub const MAX_BODY: usize = 16 * 1024;
 /// Told to a key holder whose request found the simulation's queue full.

@@ -157,6 +157,47 @@ export function coralSceneOf(current, scene, hello, materials) {
   return { coralScene: current, gotArt: false };
 }
 
+// A kept drawing: the samples a part of a soft body was drawn with (picture pixel, depth, how
+// it is laid, colour), to be laid again in later frames.
+class Kept {
+  constructor() {
+    this.n = 0;
+    this.at = new Int32Array(64);
+    this.z = new Float32Array(64);
+    this.blend = new Float32Array(64);
+    this.rgb = new Uint8Array(192);
+  }
+
+  push(p, z, blend, r, g, b) {
+    const n = this.n;
+    if (n === this.at.length) {
+      const grown = (old, per) => { const a = new old.constructor(2 * n * per); a.set(old); return a; };
+      this.at = grown(this.at, 1);
+      this.z = grown(this.z, 1);
+      this.blend = grown(this.blend, 1);
+      this.rgb = grown(this.rgb, 3);
+    }
+    this.at[n] = p;
+    this.z[n] = z;
+    this.blend[n] = blend;
+    this.rgb[3 * n] = r; this.rgb[3 * n + 1] = g; this.rgb[3 * n + 2] = b;
+    this.n = n + 1;
+  }
+}
+
+// Whether two coral states give the bodies the same colours: the same symbionts, host and
+// light on every patch (and the same patches known). False when either is not such a state.
+function sameColours(a, b) {
+  if (!a || !b || !a.sym || !b.sym || a.n !== b.n) return false;
+  const same = (x, y) => {
+    if (x === y) return true;
+    if (!x || !y || x.length !== y.length) return false;
+    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
+    return true;
+  };
+  return same(a.sym, b.sym) && same(a.host, b.host) && same(a.light, b.light) && same(a.has, b.has);
+}
+
 export class CoralScene {
   constructor(scene, hello, materials, options = {}) {
     this.scene = scene;
@@ -180,7 +221,12 @@ export class CoralScene {
     this.hitStalk = [new Int32Array(n), new Int32Array(n)];
     // the nearest surface drawn per pixel by the soft corals of the layer being drawn
     this.zbuf = new Float32Array(n).fill(-Infinity);
-    this.touched = [];
+    this.hz = [0, 0, 0];
+    // counts up whenever a colour a kept drawing was made with may have changed
+    this.colourVersion = 0;
+    // the pixels a soft body was drawn on in this layer (kept: thousands a frame)
+    this.touched = new Int32Array(4096);
+    this.touchedN = 0;
     this.refl = new Float32Array(NB);
     this.host = new Float32Array(NB);
     this.light = new Float32Array(NB);
@@ -286,11 +332,20 @@ export class CoralScene {
       this.seenFrontKinds = front;
       this.colourFront(front);
     }
-    if (shapes && (this.rawState !== this.seenState || scene.seenLight !== this.seenValueLight || this.valuesDirty)) {
+    // The bodies' colours come from the state's symbionts, host and light, not from how far
+    // the polyps are out or where they are in their beat: a state that differs in those alone
+    // (most do) leaves the colours as they are.
+    const stateChanged = this.rawState !== this.seenState && !sameColours(this.rawState, this.seenState);
+    if (shapes && (stateChanged || scene.seenLight !== this.seenValueLight || this.valuesDirty)) {
       this.colourBodies();
-      this.seenState = this.rawState;
       this.seenValueLight = scene.seenLight;
       this.valuesDirty = false;
+      this.colourVersion++;
+    }
+    this.seenState = this.rawState;
+    if (lightChanged || scene.updates !== this.seenUpdates) {
+      this.seenUpdates = scene.updates;
+      this.colourVersion++;
     }
     this.drawLayer(0);
     this.drawAdrift(rows, false);
@@ -709,7 +764,7 @@ export class CoralScene {
       }
       const glow = this.sample[LIVING_AT] >= 0.5 && (px * 3 + py * 5) % 7 === 0 ? this.sampleGlow() : null;
       this.lit(this.light, this.refl, look.factor[o], glow);
-      const h = this.scene.hazed(this.rgb[0], this.rgb[1], this.rgb[2], py, body.depth);
+      const h = this.scene.hazed(this.rgb[0], this.rgb[1], this.rgb[2], py, body.depth, this.hz);
       body.rgb[3 * k] = Math.round(h[0]); body.rgb[3 * k + 1] = Math.round(h[1]); body.rgb[3 * k + 2] = Math.round(h[2]);
       body.known[k] = 1;
     }
@@ -722,7 +777,7 @@ export class CoralScene {
       this.fillLightRefl();
       this.lit(this.light, this.refl, 1, null);
       const py = Math.floor(body.crustAt[k] / this.width);
-      const h = this.scene.hazed(this.rgb[0], this.rgb[1], this.rgb[2], py, body.depth);
+      const h = this.scene.hazed(this.rgb[0], this.rgb[1], this.rgb[2], py, body.depth, this.hz);
       body.crustRgb[3 * k] = Math.round(h[0]); body.crustRgb[3 * k + 1] = Math.round(h[1]); body.crustRgb[3 * k + 2] = Math.round(h[2]);
       body.crustOk[k] = 1;
     }
@@ -783,8 +838,8 @@ export class CoralScene {
       this.drawSoftColony(col);
     }
     this.closePinholes(layer);
-    for (const p of this.touched) this.zbuf[p] = -Infinity;
-    this.touched.length = 0;
+    for (let k = 0; k < this.touchedN; k++) this.zbuf[this.touched[k]] = -Infinity;
+    this.touchedN = 0;
   }
 
   // A soft body is drawn by sampling its surface every half pixel; where two tubes' edges meet,
@@ -793,15 +848,15 @@ export class CoralScene {
   closePinholes(layer) {
     const W = this.width, H = this.height, z = this.zbuf, px = this.pixels;
     const hit = this.hitColony[layer], hs = this.hitStalk[layer];
-    const n = this.touched.length;
+    const n = this.touchedN;
     for (let k = 0; k < n; k++) {
       const p0 = this.touched[k];
-      for (const d of [1, -1, W, -W]) {
-        const p = p0 + d;
+      for (let di = 0; di < 4; di++) {
+        const p = p0 + (di === 0 ? 1 : di === 1 ? -1 : di === 2 ? W : -W);
         if (p < W || p >= W * (H - 1) || p % W === 0 || p % W === W - 1 || z[p] !== -Infinity) continue;
         let m = 0, r = 0, g = 0, b = 0, top = -Infinity, from = p0;
-        for (const e of [1, -1, W, -W]) {
-          const q = p + e;
+        for (let ei = 0; ei < 4; ei++) {
+          const q = p + (ei === 0 ? 1 : ei === 1 ? -1 : ei === 2 ? W : -W);
           if (z[q] === -Infinity) continue;
           m++;
           r += px[4 * q]; g += px[4 * q + 1]; b += px[4 * q + 2];
@@ -810,7 +865,7 @@ export class CoralScene {
         if (m < 3) continue;
         px[4 * p] = Math.round(r / m); px[4 * p + 1] = Math.round(g / m); px[4 * p + 2] = Math.round(b / m);
         z[p] = top;
-        this.touched.push(p);
+        this.touch(p);
         hit[p] = hit[from];
         hs[p] = hs[from];
       }
@@ -876,7 +931,7 @@ export class CoralScene {
   putLin(x, y, lin, factor, share, body) {
     if (x < 0 || y < 0 || x >= this.width || y >= this.height) return;
     linearToBytes(lin, rolled(lin, factor), this.rgb, 0);
-    const c = this.scene.hazed(this.rgb[0], this.rgb[1], this.rgb[2], y, body.depth);
+    const c = this.scene.hazed(this.rgb[0], this.rgb[1], this.rgb[2], y, body.depth, this.hz);
     const p = y * this.width + x, at = 4 * p, px = this.pixels;
     for (let ch = 0; ch < 3; ch++) px[at + ch] = Math.round(px[at + ch] + (c[ch] - px[at + ch]) * share);
     this.hitColony[body.layer][p] = body.colony + 1;
@@ -893,33 +948,73 @@ export class CoralScene {
         const px = Math.floor(x), py = Math.floor(y);
         if (px < 0 || py < 0 || px >= self.width || py >= self.height) return;
         const p = py * self.width + px;
-        if (blend < 0) {
-          // an outline: only over what is drawn further back
-          if (self.zbuf[p] === -Infinity || self.zbuf[p] >= z) return;
-          self.zbuf[p] = z;
-          blend = 1;
-        } else if (blend >= 1) {
-          if (z <= self.zbuf[p]) return;
-          if (self.zbuf[p] === -Infinity) self.touched.push(p);
-          self.zbuf[p] = z;
-        } else if (self.zbuf[p] > z + 1) return;
         const n = s.steps.length;
         const f = Math.min(n - 1, Math.max(0, tone * (n - 1)));
         const i = Math.floor(f), t = f - i, j = Math.min(n - 1, i + 1);
         const lin = self.lin2;
         for (let ch = 0; ch < 3; ch++) lin[ch] = s.toneLin[3 * i + ch] * (1 - t) + s.toneLin[3 * j + ch] * t;
         linearToBytes(lin, rolled(lin, factor), self.rgb, 0);
-        const c = self.scene.hazed(self.rgb[0], self.rgb[1], self.rgb[2], py, s.depth);
-        const at = 4 * p, out = self.pixels;
-        if (blend >= 1) {
-          out[at] = Math.round(c[0]); out[at + 1] = Math.round(c[1]); out[at + 2] = Math.round(c[2]);
-        } else {
-          for (let ch = 0; ch < 3; ch++) out[at + ch] = Math.round(out[at + ch] + (c[ch] - out[at + ch]) * blend);
-        }
-        self.hitColony[s.layer][p] = s.colony + 1;
-        self.hitStalk[s.layer][p] = s.stalk + 1;
+        const c = self.scene.hazed(self.rgb[0], self.rgb[1], self.rgb[2], py, s.depth, self.hz);
+        const r = Math.round(c[0]), g = Math.round(c[1]), b = Math.round(c[2]);
+        // (as a kept sample holds it, so that a drawing laid again falls as it first did)
+        z = Math.fround(z);
+        if (this.keep) this.keep.push(p, z, blend, r, g, b);
+        self.lay(s, p, z, blend, r, g, b);
       },
+      // the drawing being kept (a Kept), or null
+      keep: null,
     };
+  }
+
+  touch(p) {
+    if (this.touchedN === this.touched.length) {
+      const grown = new Int32Array(2 * this.touched.length);
+      grown.set(this.touched);
+      this.touched = grown;
+    }
+    this.touched[this.touchedN++] = p;
+  }
+
+  // Lays one sample of a soft body's drawing at picture pixel `p`, depth `z`: over what is
+  // further back (`blend` 1), mixed in (between 0 and 1), or as an outline (below 0: only over
+  // something drawn further back).
+  lay(s, p, z, blend, r, g, b) {
+    const zbuf = this.zbuf;
+    if (blend < 0) {
+      if (zbuf[p] === -Infinity || zbuf[p] >= z) return;
+      zbuf[p] = z;
+      blend = 1;
+    } else if (blend >= 1) {
+      if (z <= zbuf[p]) return;
+      if (zbuf[p] === -Infinity) this.touch(p);
+      zbuf[p] = z;
+    } else if (zbuf[p] > z + 1) return;
+    const at = 4 * p, out = this.pixels;
+    if (blend >= 1) {
+      out[at] = r; out[at + 1] = g; out[at + 2] = b;
+    } else {
+      out[at] = Math.round(out[at] + (r - out[at]) * blend);
+      out[at + 1] = Math.round(out[at + 1] + (g - out[at + 1]) * blend);
+      out[at + 2] = Math.round(out[at + 2] + (b - out[at + 2]) * blend);
+    }
+    this.hitColony[s.layer][p] = s.colony + 1;
+    this.hitStalk[s.layer][p] = s.stalk + 1;
+  }
+
+  // Draws `draw()` through the painter for stalk `s` and keeps its samples in `kept`.
+  record(s, kept, draw) {
+    const painter = this.painter;
+    kept.n = 0;
+    painter.stalk = s;
+    painter.keep = kept;
+    draw();
+    painter.keep = null;
+  }
+
+  // Lays a kept drawing of stalk `s` again: the same samples in the same order.
+  replay(s, kept) {
+    const { at, z, blend, rgb } = kept;
+    for (let k = 0; k < kept.n; k++) this.lay(s, at[k], z[k], blend[k], rgb[3 * k], rgb[3 * k + 1], rgb[3 * k + 2]);
   }
 
   // How far a stalk leans and droops now (picture pixels).
@@ -934,32 +1029,53 @@ export class CoralScene {
     return { lean: leanPx(vx, length, fl), droop: DROOP * length * (1 - ext), ext };
   }
 
+  // A soft colony's drawing is made of many samples (a stalk's tube, each polyp), and making
+  // them is most of a frame's work. Each part's samples are therefore kept with their colours
+  // and laid again in the following frames, until the part changed by a step one can see: the
+  // stalk leant or drooped a quarter of a pixel further, the polyps came a 64th further out, a
+  // polyp's hand opened or closed by a 16th, or the colours changed (`colourVersion`).
   drawSoftColony(col) {
-    const stalks = this.stalkBodies.filter((s) => s && s.colony === col && s.toneOk);
-    if (!stalks.length) return;
     const painter = this.painter;
-    // the clump at the feet, below the stalks
+    const version = this.colourVersion;
+    // the clump at the feet, below the stalks: it does not move
     for (const piece of this.colonyFeet[col] || []) {
       const s = this.stalkBodies[piece.stalk];
       if (!s || !s.toneOk) continue;
-      painter.stalk = s;
-      const len = Math.hypot(piece.x1 - piece.x0, piece.y1 - piece.y0);
-      if (len < 0.5) { drawKnob(painter, piece.x0, piece.y0, piece.r, -piece.r, 0); continue; }
-      const line = stalkLine([[piece.x0, piece.y0], [piece.x1, piece.y1]]);
-      for (let i = 0; i < line.n; i++) { line.tx[i] = (piece.x1 - piece.x0) / len; line.ty[i] = (piece.y1 - piece.y0) / len; }
-      drawTube(painter, line, line.n, piece.r / 1.35, -piece.r, s.seed + 5);
+      if (piece.kept && piece.keptVersion === version) {
+        this.replay(s, piece.kept);
+        continue;
+      }
+      if (!piece.kept) piece.kept = new Kept();
+      piece.keptVersion = version;
+      this.record(s, piece.kept, () => {
+        const len = Math.hypot(piece.x1 - piece.x0, piece.y1 - piece.y0);
+        if (len < 0.5) { drawKnob(painter, piece.x0, piece.y0, piece.r, -piece.r, 0); return; }
+        const line = stalkLine([[piece.x0, piece.y0], [piece.x1, piece.y1]]);
+        for (let i = 0; i < line.n; i++) { line.tx[i] = (piece.x1 - piece.x0) / len; line.ty[i] = (piece.y1 - piece.y0) / len; }
+        drawTube(painter, line, line.n, piece.r / 1.35, -piece.r, s.seed + 5);
+      });
     }
-    for (const s of stalks) {
+    for (const s of this.stalkBodies) {
+      if (!s || s.colony !== col || !s.toneOk) continue;
       const m = this.stalkMotion(s);
-      const bend = bendOf(s.line, m.lean, m.droop, s.side);
-      const b = bent(s.line, bend, s.bentLine);
-      painter.stalk = s;
-      drawTube(painter, b, s.line.n, s.radius, 0, s.seed);
-      this.drawCrown(s, b, m.ext);
+      const lean = Math.round(m.lean * 4) / 4, droop = Math.round(m.droop * 4) / 4;
+      const k = s.kept || (s.kept = { version: -1, lean: NaN, droop: NaN, tube: new Kept(), turn: 0, polyps: [] });
+      if (k.version !== version || k.lean !== lean || k.droop !== droop) {
+        k.version = version;
+        k.lean = lean;
+        k.droop = droop;
+        // (the polyps stand on the stalk's end: they are drawn anew with it)
+        k.turn++;
+        const b = bent(s.line, bendOf(s.line, lean, droop, s.side), s.bentLine);
+        this.record(s, k.tube, () => drawTube(painter, b, s.line.n, s.radius, 0, s.seed));
+      } else {
+        this.replay(s, k.tube);
+      }
+      this.drawCrown(s, s.bentLine, m.ext, k);
     }
   }
 
-  drawCrown(s, b, ext) {
+  drawCrown(s, b, ext, k) {
     const n = s.line.n;
     const ex = b.x[n - 1], ey = b.y[n - 1], wx = b.tx[n - 1], wy = b.ty[n - 1];
     // the beat of the stalk's polyps: only the cells that carry them pulse (the far end's), so
@@ -968,11 +1084,21 @@ export class CoralScene {
     if (this.state.beatMs) for (const p of s.patches) if (this.hasPatch(p)) beatMs = Math.max(beatMs, this.state.beatMs[p]);
     const turn = (beatMs * XENIA_BEATS_PER_MIN) / 60000;
     const scale = scaleAt(s.depth);
-    for (const p of s.crown) {
-      const open = openness(p.phase + turn);
-      // a short stalk carries its polyps on shorter stems, so its crown does not hang over its neighbours' feet
-      const stem = p.stem * Math.min(1, s.line.length / STEM_FULL_PX);
-      drawPolyp(this.painter, ex, ey, wx, wy, s.radius, { ...p, stem, size: p.size * scale }, open, ext, BUD_BELOW, 0);
+    const out = Math.round(ext * 64);
+    // a short stalk carries its polyps on shorter stems, so its crown does not hang over its neighbours' feet
+    const short = Math.min(1, s.line.length / STEM_FULL_PX);
+    for (let q = 0; q < s.crown.length; q++) {
+      const p = s.crown[q];
+      const open = Math.round(openness(p.phase + turn) * 16);
+      const key = (k.turn * 128 + out) * 32 + open;
+      const kp = k.polyps[q] || (k.polyps[q] = { key: -1, kept: new Kept() });
+      if (kp.key === key) {
+        this.replay(s, kp.kept);
+        continue;
+      }
+      kp.key = key;
+      this.record(s, kp.kept, () =>
+        drawPolyp(this.painter, ex, ey, wx, wy, s.radius, p, open / 16, out / 64, BUD_BELOW, 0, p.stem * short, p.size * scale));
     }
   }
 
@@ -998,8 +1124,8 @@ export class CoralScene {
         const a = -Math.PI / 2 + (q - 1.5) * 0.6;
         drawKnob(painter, x + Math.cos(a) * r, y + Math.sin(a) * r, 1.1 * scale, r, 0, 1.05);
       }
-      for (const p of this.touched) this.zbuf[p] = -Infinity;
-      this.touched.length = 0;
+      for (let k = 0; k < this.touchedN; k++) this.zbuf[this.touched[k]] = -Infinity;
+      this.touchedN = 0;
     }
   }
 
@@ -1049,7 +1175,11 @@ export class CoralScene {
 
   drawFront() {
     const px = this.pixels;
+    // (what the front layer's sand and rock cover is no longer there to be hit)
+    const hit = this.hitColony[0], hs = this.hitStalk[0];
     for (let k = 0; k < this.frontN; k++) {
+      hit[this.frontIdx[k]] = 0;
+      hs[this.frontIdx[k]] = 0;
       const at = this.frontIdx[k] * 4;
       px[at] = this.frontRgb[3 * k]; px[at + 1] = this.frontRgb[3 * k + 1]; px[at + 2] = this.frontRgb[3 * k + 2];
     }

@@ -284,6 +284,7 @@ export class Inspector {
     parts.push(this.stamp());
     if (this.keyNow() !== null && this.colonyId !== null) {
       const out = this.el("button", "Take out");
+      out.dataset.i = "take-out";
       out.type = "button";
       out.dataset.i = "take-out";
       const id = this.colonyId;
@@ -458,8 +459,8 @@ export class Inspector {
 // (`{ colony, stalk }`: the colony's index in the frame's rows and the shapes' stalk index, or
 // null), `rows` the frame's colony rows, `hello` the tank's hello (its species), `stalks` the
 // shapes' stalks (each with its `colony`). The pick is `{ id, stalk, name }`: the colony's id,
-// the stalk's index among the colony's own stalks (what `CutStalk` takes; null for none), and
-// "Latin name, form". Null for no hit or a hit without its row.
+// the stalk's index among the colony's own stalks (what `CutStalk` takes; null for none),
+// "Latin name, form", and `stalks`, how many stalks the colony had then. Null for no hit or a hit without its row.
 export function pickOf(hit, rows, hello, stalks) {
   if (!hit) return null;
   const row = (rows || [])[hit.colony];
@@ -472,7 +473,12 @@ export function pickOf(hit, rows, hello, stalks) {
   const sp = hello && (hello.species || [])[row.species];
   const form = sp && sp.forms && sp.forms[row.form];
   const name = sp ? (form ? `${sp.latin}, ${form.name}` : sp.latin) : `colony ${row.id}`;
-  return { id: row.id, stalk, name };
+  return { id: row.id, stalk, name, stalks: stalksOf(stalks, hit.colony) };
+}
+
+// How many of the shapes' `stalks` are colony `index`'s.
+function stalksOf(stalks, index) {
+  return (stalks || []).filter((st) => st.colony === index).length;
 }
 
 // The coral selected in the tank and the small bar that says which (index.html: `#selection`,
@@ -525,6 +531,13 @@ export class Selection {
   // A new frame: a colony no longer in the tank is no longer selected.
   frame() {
     if (this.pick && this.colonyIndex() < 0) this.select(null);
+    // the colony gained or lost a stalk: the index picked may now be another stalk's, so no
+    // stalk is picked any more (the colony stays selected)
+    if (this.pick && this.pick.stalk !== null &&
+      stalksOf(this.context.stalksNow(), this.colonyIndex()) !== this.pick.stalks) {
+      this.pick = { ...this.pick, stalk: null };
+      this.render();
+    }
   }
 
   // The key was accepted or forgotten.

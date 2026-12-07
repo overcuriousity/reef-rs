@@ -184,6 +184,8 @@ pub fn no_tank_router(keeper: Keeper) -> Router {
             "/stream",
             get(move |ws: WebSocketUpgrade| {
                 let over = over.clone();
+                // (a viewer has nothing long to say: as for a tank's viewers)
+                let ws = ws.max_message_size(http::MAX_VIEWER_MESSAGE).max_frame_size(http::MAX_VIEWER_MESSAGE);
                 async move { ws.on_upgrade(move |socket| no_tank_viewer(socket, over)) }
             }),
         )

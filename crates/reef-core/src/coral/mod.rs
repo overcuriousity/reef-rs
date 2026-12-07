@@ -229,8 +229,10 @@ impl Stalk {
     /// (x, base_y): the only shape stalks had before format 8, and the shape of a frag's.
     pub fn upright(x: u16, base_y: u16, height: u16, width: usize) -> Stalk {
         let cx = x + (width / 2) as u16;
-        let steps = (0..height).map(|i| StalkStep { x: cx, y: base_y - i, upright: true }).collect();
-        Stalk { steps, tip: (cx as f32, (base_y + 1 - height.max(1)) as f32), angle: 0.0 }
+        // (a stalk higher than its foot is deep stays at the top row: such a one is refused by
+        // whoever checks its cells against the tank)
+        let steps = (0..height).map(|i| StalkStep { x: cx, y: base_y.saturating_sub(i), upright: true }).collect();
+        Stalk { steps, tip: (cx as f32, (base_y + 1).saturating_sub(height.max(1)) as f32), angle: 0.0 }
     }
 }
 
@@ -806,6 +808,13 @@ impl Corals {
             };
             if c.form as usize >= def.forms.len() {
                 return Err(format!("colony {id} has colour form {} which {} does not have", c.form, def.name));
+            }
+            let layer = grids[(c.layer as usize).min(1)];
+            if let Some(k) = c.stalks.iter().position(|st| {
+                st.steps.is_empty()
+                    || st.steps.iter().any(|s| s.x as usize >= layer.w * FINE || s.y as usize >= layer.h * FINE)
+            }) {
+                return Err(format!("colony {id}: its stalk {k} has no step, or a step outside the tank"));
             }
             let amounts = [("depth", c.depth_m), ("reserve", c.reserve_c), ("skeleton", c.skeleton_mol)];
             if let Some((what, v)) = amounts.iter().find(|(_, v)| !v.is_finite() || *v < 0.0) {

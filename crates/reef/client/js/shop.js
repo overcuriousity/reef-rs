@@ -192,9 +192,12 @@ export class Shop {
       (p) => this.api.fit(p.species, p.layer, p.x, p.y),
       (place, fit) => this.fitCame(fit, place),
       { gapMs: options.gapMs, now: options.now, setTimeout: options.setTimeout });
+    // (before the menu's and the inspector's: Escape while placing ends the placing only)
     this.doc.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && this.drag) this.cancel();
-    });
+      if (e.key !== "Escape" || !this.drag) return;
+      if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+      this.cancel();
+    }, true);
   }
 
   // Whether a frag is being placed.
@@ -253,6 +256,12 @@ export class Shop {
   }
 
   render() {
+    // (a card being dragged holds the pointer: the cards are rebuilt when it is let go)
+    if (this.drag) {
+      this.renderDue = true;
+      return;
+    }
+    this.renderDue = false;
     const keyed = this.keyNow() !== null;
     this.part("note").textContent = keyed ? "" : "Needs the key (Controls).";
     this.part("cards").replaceChildren(...this.cards.map((card) => {
@@ -373,6 +382,7 @@ export class Shop {
     if (tank) tank.ghost(null, null);
     this.root.classList.remove("away");
     this.hold(false);
+    if (this.renderDue) this.render();
   }
 
   cancel() {
@@ -399,12 +409,21 @@ export class Shop {
   // Letting go at (x, y) of the window: outside the tank nothing happens; where nothing
   // snapped nothing is set; else the frag is set at the snapped place.
   async drop(x, y) {
-    const { card, fit } = this.drag;
+    const { card, judged, place } = this.drag;
+    let { fit } = this.drag;
     const tank = this.tankNow();
-    const over = tank && tank.artAt(x, y);
+    // (a panel lying over the tank there takes the drop: nothing is set under it)
+    const top = this.doc.elementFromPoint ? this.doc.elementFromPoint(x, y) : null;
+    const over = tank && tank.artAt(x, y) && !(top && top.closest && top.closest(".panel"));
     this.finish();
     if (!over) {
       this.dropLabel();
+      return;
+    }
+    // the server's word on another place than the one let go over counts for nothing: the
+    // frag had moved on and its place was not yet judged
+    if (!place || !samePlace(judged, { species: card.species, ...place })) {
+      this.keepLabel("not judged");
       return;
     }
     if (!fit || !fit.snapped) {

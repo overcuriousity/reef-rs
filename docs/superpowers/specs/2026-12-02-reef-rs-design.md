@@ -307,15 +307,24 @@ The layers and surfaces read the saved field as follows:
   neighbours, averaged over the rock slabs.
 - A rock cell's front and back faces take the speed in the nearest front slab
   and nearest back slab at that place. This replaces the one set boundary layer
-  `bl_front` for those faces.
-- A front sand top takes the mean speed over the front slabs at its place.
+  `bl_front` for those faces. Where the front cell at that place is sand, rock
+  or filled by a front coral, the front face counts as still.
+- A front sand top takes the mean speed of its open neighbours, averaged over
+  the front slabs (its own cell is sand, and still).
 - A coral patch in either layer takes the largest speed among its environment
   cell and that cell's four neighbours, averaged over the layer's slabs. Filled
   cells count as still. Placement fit reads the mean layer speed at the frag's
   own cell. The colony current sent to the view is the mean vector over the
   distinct open cells that hold or touch the colony.
 - Particles land by the speed at the landing place. A drifting xenia piece
-  follows the three-dimensional vectors through all eight slabs.
+  follows the three-dimensional vectors through all eight slabs. The plume's
+  tracers and drifting pieces read the saved field as computed, without the
+  "filled cells count as still" view.
+- The current is computed when the aquarium is made (or carried over from
+  format 7) and saved with it. `physics.mean_flow` and `physics.return_flow`
+  act at that moment only; changing them later does not change a tank's
+  current. Rock that forms later from dead skeleton is still water to the saved
+  field and is kept out by whoever reads it.
 
 The open water stays one mixed pool for chemistry. What corals give off and take
 up is laid over it as plumes (section 6.5); dissolved matter is not moved from

@@ -771,7 +771,10 @@ body.no-tank #caption {
    phone's shows the tank and what is read from it, and no shop. */
 @media (max-width: 600px) {
   #menu button[data-panel="shop"],
-  #shop {
-    display: none;
+  #shop,
+  #selection [data-sel="remove"],
+  #selection [data-sel="cut"],
+  #inspector [data-i="take-out"] {
+    display: none !important;
   }
 }

@@ -504,13 +504,19 @@ export class Scene {
 
   // The colour (R, G, B, sRGB bytes 0 to 255) mixed toward the back pane's colour of picture
   // row `py` by HAZE × `d` (d: depth, 0 front glass to 1 back wall): how a thing at that depth
-  // is seen through the water. As of the last `update`. Returns a new [r, g, b] (not rounded).
-  hazed(r, g, b, py, d) {
+  // is seen through the water. As of the last `update`. Returns [r, g, b] (not rounded): in
+  // `out` where one is given (a caller that asks for every pixel of every frame keeps one), a
+  // new array otherwise.
+  hazed(r, g, b, py, d, out = null) {
     const row = Math.min(this.height - 1, Math.max(0, Math.floor(py)));
     const s = this.haze * d;
     const at = 3 * row;
     const pane = this.paneBytes;
-    return [toward(r, pane[at], s), toward(g, pane[at + 1], s), toward(b, pane[at + 2], s)];
+    const to = out || [0, 0, 0];
+    to[0] = toward(r, pane[at], s);
+    to[1] = toward(g, pane[at + 1], s);
+    to[2] = toward(b, pane[at + 2], s);
+    return to;
   }
 
   // Redraws `pixels` from a light picture (16 bytes per cell, the light times `lightGain`) and
@@ -521,6 +527,8 @@ export class Scene {
     const gain = lightGain > 0 ? lightGain : 1;
     const w = weight > 0 ? Math.min(1, weight) : 0;
     if (light === this.seenLight && films === this.seenFilms && gain === this.seenGain && w === this.seenWeight) return;
+    // (how often the picture was drawn anew: who keeps colours made from it compares this)
+    this.updates = (this.updates || 0) + 1;
     this.weight = w;
     this.seenWeight = w;
     if (w > 0 && !this.nightRefl) {

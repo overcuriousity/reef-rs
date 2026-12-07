@@ -353,8 +353,12 @@ export class Controls {
     const hold = this.el("button", "Hold", { type: "button" });
     hold.addEventListener("click", () => this.command("HoldLamp", { percents: levels.map((l) => l.input.value) }));
     const back = this.el("button", "Back to schedule", { type: "button" });
-    back.disabled = !held;
-    back.addEventListener("click", () => this.command("ReleaseLamp", { schedule: e.schedule_default }));
+    // the day's programme the lamp is given back: the one it had when this page last saw it
+    // follow one, else a new tank's
+    if (!held && e.schedule && (e.schedule.points || []).length > 1) this.scheduleBefore = e.schedule;
+    const programme = this.scheduleBefore || e.schedule_default || null;
+    back.disabled = !held || programme === null;
+    back.addEventListener("click", () => this.command("ReleaseLamp", { schedule: programme }));
     const buttons = this.el("p");
     buttons.append(hold, back);
     this.part("hand").replaceChildren(...levels.map((l) => l.row), buttons);

@@ -26,6 +26,7 @@ export const LAYERS = [
 // A layer's byte for "nothing to show here" (the server's LAYER_NONE).
 export const NONE = 255;
 const REFRESH_MS = 5000;
+const COLONIES_EVERY_MS = 250;
 
 // The colours from a layer's least value to its largest: dark blue through green to yellow
 // (the stops of the viridis map), told apart also by their lightness. A display choice.
@@ -69,7 +70,9 @@ export function legendOf(answer) {
 // where each colony is drawn.
 export function layerImage(answer, width, height, cellPx, hits = null, ids = []) {
   const rgba = new Uint8ClampedArray(width * height * 4);
-  for (let p = 0; p < width * height; p++) rgba.set(VEIL, 4 * p);
+  // (the veil on every pixel in one go: four bytes as one number, in the bytes' own order)
+  const one = new Uint8ClampedArray(VEIL);
+  new Uint32Array(rgba.buffer).fill(new Uint32Array(one.buffer)[0]);
   const put = (p, byte) => {
     const [r, g, b] = rampColour(byte / 254);
     rgba[4 * p] = r;
@@ -124,6 +127,7 @@ export class Layers {
     this.answer = null;
     this.timer = null;
     this.kept = null;
+    this.reading = false;
     this.open = false;
     const list = this.part("list");
     for (const [name, label] of LAYERS) {
@@ -163,7 +167,7 @@ export class Layers {
 
   // The stream is live again: a layer shown is read anew.
   wake() {
-    if (this.name !== null && this.timer === null) this.read();
+    if (this.name !== null && this.timer === null && !this.reading) this.read();
   }
 
   async read() {
@@ -172,15 +176,22 @@ export class Layers {
     this.timer = null;
     let answer = null;
     let failed = "";
-    if (this.isLive()) {
+    // (nothing is asked for a page nobody sees, or while a question is still out)
+    if (this.reading) return;
+    if (this.isLive() && !this.doc.hidden) {
+      this.reading = true;
       try {
         answer = await this.api.get(`api/layer/${name}`);
       } catch (err) {
         failed = err.text || err.message || "no answer";
       }
+      this.reading = false;
     }
-    // (another layer, or none, was chosen meanwhile)
-    if (this.name !== name) return;
+    // (another layer, or none, was chosen meanwhile: that one is read now)
+    if (this.name !== name) {
+      if (this.name !== null && this.timer === null) this.read();
+      return;
+    }
     if (answer) {
       this.answer = answer;
       this.onChange();
@@ -207,9 +218,14 @@ export class Layers {
     if (this.name === null || this.answer === null) return null;
     // a layer of cells changes only with its answer: its picture is kept
     const kept = this.kept;
-    if (this.answer.cells && kept && kept.answer === this.answer && kept.width === width && kept.height === height) return kept.image;
+    // and a layer of colonies is drawn anew a few times a second, not with every frame the
+    // corals move in
+    const now = Date.now();
+    const fresh = kept && kept.answer === this.answer && kept.width === width && kept.height === height &&
+      (this.answer.cells || now - kept.at < COLONIES_EVERY_MS);
+    if (fresh) return kept.image;
     const image = layerImage(this.answer, width, height, cellPx, hits, ids);
-    this.kept = { answer: this.answer, width, height, image };
+    this.kept = { answer: this.answer, width, height, image, at: now };
     return image;
   }
 }

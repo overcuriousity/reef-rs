@@ -218,6 +218,8 @@ export class Pan {
     this.maxPanY = Math.max(0, maxPanY);
     const middle = this.zoom === 1 && this.maxPan < MIN_DRIFT_ART_PX;
     this.place(middle ? Math.floor(this.maxPan / 2) : this.at, this.y);
+    // (a place it was on its way to that the tank no longer reaches: the nearest it does)
+    if (this.target !== null) this.target = middle ? this.at : Math.min(this.target, this.maxPan);
   }
 
   place(at, y) {

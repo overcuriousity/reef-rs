@@ -45,21 +45,23 @@ function selectionOn({ key = KEY } = {}) {
   };
   const named = [];
   let rows = ROWS;
+  let stalks = STALKS;
   const sel = new Selection(bar, api, () => key, {
     rowsNow: () => rows,
     helloNow: () => HELLO,
-    stalksNow: () => STALKS,
+    stalksNow: () => stalks,
     onName: (id) => named.push(id),
   });
   const part = (name) => bar.querySelector(`[data-sel="${name}"]`);
-  return { doc, bar, api, sel, part, named, setRows: (r) => (rows = r) };
+  return { doc, bar, api, sel, part, named, setRows: (r) => (rows = r), setStalks: (st) => (stalks = st) };
 }
 
 test("a_pick_names_the_colony_its_species_and_its_stalk_among_its_own", () => {
   assert.deepEqual(pickOf({ colony: 2, stalk: null }, ROWS, HELLO, STALKS),
-    { id: 9, stalk: null, name: "Pocillopora damicornis, pink" });
+    { id: 9, stalk: null, name: "Pocillopora damicornis, pink", stalks: 0 });
   // the shapes' stalk 3 is colony 1's third
-  assert.deepEqual(pickOf({ colony: 1, stalk: 3 }, ROWS, HELLO, STALKS), { id: 7, stalk: 2, name: "Xenia sp., cream" });
+  assert.deepEqual(pickOf({ colony: 1, stalk: 3 }, ROWS, HELLO, STALKS),
+    { id: 7, stalk: 2, name: "Xenia sp., cream", stalks: 3 });
   assert.equal(pickOf(null, ROWS, HELLO, STALKS), null);
   assert.equal(pickOf({ colony: 8, stalk: null }, ROWS, HELLO, STALKS), null, "no row, no pick");
 });
@@ -154,4 +156,22 @@ test("a_refusal_is_shown_in_the_bar", async () => {
   // a new selection clears it
   t.sel.click({ colony: 0, stalk: null });
   assert.equal(t.part("note").textContent, "");
+});
+
+test("a_stalk_is_no_longer_picked_once_its_colony_gained_or_lost_one", () => {
+  const t = selectionOn();
+  t.sel.click({ colony: 1, stalk: 3 });
+  assert.equal(t.sel.pick.stalk, 2);
+  assert.ok(!t.part("cut").hidden);
+  // the same stalks: the pick stays
+  t.sel.frame();
+  assert.equal(t.sel.pick.stalk, 2);
+  // the colony's first stalk came adrift: index 2 would now be another stalk, or none
+  t.setStalks([STALKS[0], STALKS[2], STALKS[3]]);
+  t.sel.frame();
+  assert.equal(t.sel.id, 7, "the colony stays selected");
+  assert.equal(t.sel.pick.stalk, null);
+  assert.ok(t.part("cut").hidden);
+  t.sel.cut();
+  assert.equal(t.api.cuts.length, 0);
 });

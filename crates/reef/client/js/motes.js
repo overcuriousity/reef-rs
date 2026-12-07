@@ -28,6 +28,9 @@ import { project, unproject, DEPTH } from "./projection.js";
 
 // The wobble's speed against the local speed of the water. Source: the plan's brief for the
 // motes (Task 17); a display choice.
+// (kept: the haze is asked for every mote of every frame)
+const HAZED = [0, 0, 0];
+
 export const WOBBLE = 0.15;
 // How long a mote that cannot move waits before it is set anew, seconds. Source: the plan's
 // brief for the motes (Task 17); a display choice.
@@ -392,7 +395,7 @@ export class Motes {
         const [px, py] = project(tankW, m.x * cp, m.y * cp, m.depth);
         const x0 = Math.floor(px);
         const y0 = Math.floor(py);
-        const [r, g, b] = scene.hazed(rgb[0], rgb[1], rgb[2], y0, m.depth);
+        const [r, g, b] = scene.hazed(rgb[0], rgb[1], rgb[2], y0, m.depth, HAZED);
         for (let j = 0; j < size; j++) {
           const y = y0 + j;
           if (y < 0 || y >= tankH) continue;

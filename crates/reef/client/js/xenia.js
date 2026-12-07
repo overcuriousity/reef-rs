@@ -193,11 +193,18 @@ export function drawTube(painter, b, n, r, zBase, seed) {
       const flesh = 1 + FLESH * (hash(along, Math.round(t * 2), seed) - 0.5) * 2;
       // the far end stands in the shade of its own crown
       const shaded = 1 - CROWN_SHADE * Math.min(1, Math.max(0, (u - 0.6) / 0.3));
-      const f = (AMBIENT + (1 - AMBIENT) * Math.max(0, lit)) * flesh * shaded;
+      const f = (AMBIENT + (1 - AMBIENT) * Math.max(0, lit)) * flesh * shaded / TUBE_MEAN;
       painter.put(b.x[i] + nx * t, b.y[i] + ny * t, zBase + nz * ri, u, f, 1);
     }
   }
 }
+
+// The mean of the shading over a drawn stalk and over a drawn crown, measured (xenia.test.mjs
+// holds them to it): the shading is divided by it, so that a xenia is drawn as bright on the
+// whole as its simulated colour says, as the stony coral is (stony.js). Until 2026-12-07 it
+// was drawn at about half of that.
+export const TUBE_MEAN = 0.52;
+export const CROWN_MEAN = 0.62;
 
 // A sphere-like knob of radius r at (x, y), for the clump at the feet and closed polyps.
 export function drawKnob(painter, x, y, r, z, tone, factor = 1) {
@@ -253,28 +260,34 @@ export function openness(turn) {
   return t < CLOSING_SHARE ? 1 - Math.sin((Math.PI * t) / CLOSING_SHARE) : 1;
 }
 
+// (kept between polyps: the pixels of the head being drawn)
+const DRAWN_AT = [];
+const MINE = new Set();
+
 // One polyp at the end of a stalk whose far end is (ex, ey) with way (wx, wy) and radius r: its
 // stem and its crown of eight pinnate tentacles, `open` (0 to 1) and `out` (the polyps'
 // extension, 0 to 1; below `budBelow` the polyp is drawn withdrawn, a small knob). Polyps
 // facing the light are a little brighter, those turned away a little darker, so the polyps of
 // a bouquet stand apart.
-export function drawPolyp(painter, ex, ey, wx, wy, r, p, open, out, budBelow, zBase) {
+// `stemPx` and `size` stand for the layout's own where given (a short stalk's shorter stems, a
+// far layer's smaller polyps).
+export function drawPolyp(painter, ex, ey, wx, wy, r, p, open, out, budBelow, zBase, stemPx = p.stem, size = p.size) {
   const A = polypAxis(p, wx, wy);
   const lit = A[0] * LIGHT[0] + A[1] * LIGHT[1] + A[2] * LIGHT[2];
   // turned toward the viewer and the light: lighter; turned away: darker (behind the others).
   // The simulated colour is often already the brightest shown, so the polyps are told apart by
   // shade below it, not by highlights above it.
   const front = Math.max(0, Math.min(1, 0.5 * (A[2] + 1) + 0.25 * lit));
-  const shade = BACK_SHADE + (1 - BACK_SHADE) * front;
+  const shade = (BACK_SHADE + (1 - BACK_SHADE) * front) / CROWN_MEAN;
   const z = zBase + 2 * r + 3 * A[2];
   const bx = ex + A[0] * r * 0.6, by = ey + A[1] * r * 0.6;
   if (out < budBelow) {
     const k = out / budBelow;
-    const stem = p.stem * 0.4 * k;
+    const stem = stemPx * 0.4 * k;
     drawKnob(painter, bx + A[0] * stem, by + A[1] * stem, 0.9 + 0.5 * k, z, 1, shade);
     return;
   }
-  const stem = p.stem * (0.5 + 0.5 * out) * p.size;
+  const stem = stemPx * (0.5 + 0.5 * out) * size;
   for (let t = 0; t <= stem; t += 0.4) painter.put(bx + A[0] * t, by + A[1] * t, z, 1, STEM_SHADE * shade, 1);
   const mx = bx + A[0] * stem, my = by + A[1] * stem;
   // The open hand: eight feathered arms round the mouth. At this grain (an arm is three to four
@@ -283,7 +296,7 @@ export function drawPolyp(painter, ex, ey, wx, wy, r, p, open, out, budBelow, zB
   // neighbours, lighter toward the tips and darker round the mouth in the middle. The head is
   // seen as the polyp faces: round when it faces the viewer, an ellipse when it is turned.
   // Closing, the arms fold in over the mouth: the head shrinks to a fist and the lobes go.
-  const length = (SHUT_LENGTH + (OPEN_LENGTH - SHUT_LENGTH) * open) * p.size * (0.7 + 0.3 * out);
+  const length = (SHUT_LENGTH + (OPEN_LENGTH - SHUT_LENGTH) * open) * size * (0.7 + 0.3 * out);
   const fold = Math.max(0.5, Math.abs(A[2]) + 0.25 * (1 - open));
   const al = Math.hypot(A[0], A[1]);
   // across the axis on the screen (full length) and along it (foreshortened)
@@ -293,7 +306,8 @@ export function drawPolyp(painter, ex, ey, wx, wy, r, p, open, out, budBelow, zB
   // the head sits a little beyond the stem's end, the way the polyp points
   const hx = mx + A[0] * rb * 0.35, hy = my + A[1] * rb * 0.35;
   const lobes = LOBE * Math.max(0, (open - 0.3) / 0.7);
-  const drawnAt = [];
+  const drawnAt = DRAWN_AT;
+  drawnAt.length = 0;
   const reach = Math.ceil(ra * (1 + LOBE)) + 1;
   for (let j = Math.floor(hy - reach); j <= Math.ceil(hy + reach); j++) for (let i = Math.floor(hx - reach); i <= Math.ceil(hx + reach); i++) {
     const px = i + 0.5 - hx, py = j + 0.5 - hy;
@@ -311,11 +325,13 @@ export function drawPolyp(painter, ex, ey, wx, wy, r, p, open, out, budBelow, zB
     drawnAt.push(i, j);
   }
   // the outline over the polyps behind
-  const mine = new Set();
+  const mine = MINE;
+  mine.clear();
   for (let k = 0; k < drawnAt.length; k += 2) mine.add(drawnAt[k] * 4096 + drawnAt[k + 1]);
   for (let k = 0; k < drawnAt.length; k += 2) {
     const x = drawnAt[k], y = drawnAt[k + 1];
-    for (const [i, j] of NEIGHBOURS) {
+    for (let q = 0; q < NEIGHBOURS.length; q++) {
+      const i = NEIGHBOURS[q][0], j = NEIGHBOURS[q][1];
       if (mine.has((x + i) * 4096 + y + j)) continue;
       painter.put(x + i + 0.5, y + j + 0.5, z - 0.5, 1, OUTLINE * shade, -1);
     }
