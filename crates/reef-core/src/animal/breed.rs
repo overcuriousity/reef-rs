@@ -192,7 +192,7 @@ mod tests {
             assert!(dist(y.signature, a.signature) < dist(y.signature, stranger));
             assert_ne!(y.signature, a.signature);
         }
-        let w = |n: &SwarmNet| n.b2.iter().copied().collect::<Vec<f32>>();
+        let w = |n: &SwarmNet| n.b2.to_vec();
         let change: f32 = w(&young[0].brain).iter().zip(w(&a.brain)).map(|(p, q)| (p - q).abs()).sum::<f32>() / w(&a.brain).len() as f32;
         assert!(change < 0.2, "a small change: {change}");
     }
