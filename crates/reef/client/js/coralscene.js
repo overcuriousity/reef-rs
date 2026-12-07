@@ -36,6 +36,7 @@ import {
 } from "./palette.js";
 import { grainFactor, rockFactor, linearToBytes } from "./scene.js";
 import { sampleCells } from "./body.js";
+import { lifted, nightReflect } from "./night.js";
 import { stonyBody } from "./stony.js";
 import {
   stalkLine, bendOf, bent, lineBuffers, drawTube, drawKnob, crownLayout, openness, drawPolyp, hash,
@@ -171,6 +172,8 @@ export class CoralScene {
     const n = this.width * this.height;
     this.frontIdx = new Int32Array(n);
     this.frontRgb = new Uint8Array(3 * n);
+    this.nightRefl = new Float64Array(3);
+    this.seenWeight = 0;
     this.frontN = 0;
     this.frontGrain = new Float32Array(n);
     this.hitColony = [new Int32Array(n), new Int32Array(n)];
@@ -236,7 +239,8 @@ export class CoralScene {
       frame = tank.frame;
       timeS = nowMs / 1000;
       scene = this.scene;
-      this.lightPicture = tank.light;
+      // (the scene's own cells: the light as sent over its gain, not rounded back to bytes)
+      this.lightPicture = tank.light ? this.scene.cellLight : null;
       this.rawState = corals.state;
     } else {
       this.scene = scene;
@@ -266,7 +270,10 @@ export class CoralScene {
       this.seenState = undefined;
     }
     this.state = state;
-    const lightChanged = scene.seenLight !== this.seenSceneLight || scene.kinds !== this.seenSceneKinds ||
+    const weightChanged = scene.weight !== this.seenWeight;
+    this.seenWeight = scene.weight;
+    if (weightChanged) { this.valuesDirty = true; this.moteColours.clear(); }
+    const lightChanged = weightChanged || scene.seenLight !== this.seenSceneLight || scene.kinds !== this.seenSceneKinds ||
       (tank?.frontKinds ?? null) !== this.seenFrontKinds;
     if (lightChanged) {
       const front = tank?.frontKinds ?? null;
@@ -333,7 +340,7 @@ export class CoralScene {
       const key = cell * 8 + (kind === "cell" ? 4 : 0) + m.sprite;
       let rgb = this.moteColours.get(key);
       if (!rgb) {
-        const lit = this.moteRgb(mat, tank.light, cell);
+        const lit = this.moteRgb(mat, this.scene.seenLight ? this.scene.cellLight : tank.light, cell);
         const sum = [0, 0, 0];
         let n = 0;
         for (let i = 0; i < mat.width * mat.height; i++) {
@@ -721,7 +728,7 @@ export class CoralScene {
       sampleCells(body.values, CHANNELS, body.mask, body.cw, body.ch, body.pxPerCell, s.x, s.y, this.sample);
       if (this.sample[KNOWN_AT] < 0.5 || this.sample[LIVING_AT] < 0.5) { body.siteLin[3 * k] = -1; return; }
       this.fillLightRefl();
-      this.scene.converter.shown(this.light, this.refl, this.lin, 0, null);
+      this.shownLin(this.light, this.refl, this.lin, 0, null);
       body.siteLin[3 * k] = this.lin[0]; body.siteLin[3 * k + 1] = this.lin[1]; body.siteLin[3 * k + 2] = this.lin[2];
     });
   }
@@ -753,7 +760,7 @@ export class CoralScene {
     s.stepCells.forEach((cells, k) => {
       const ps = cells.filter((i) => c.flags[i] & FLAG_PATCH).map((i) => this.shapes.patchOfCell[i]);
       const info = this.meanPatches(ps, -1) || fallback;
-      this.scene.converter.shown(light, hostOf(info.sym, info.host), this.lin, 0, null);
+      this.shownLin(light, hostOf(info.sym, info.host), this.lin, 0, null);
       s.toneLin[3 * k] = this.lin[0]; s.toneLin[3 * k + 1] = this.lin[1]; s.toneLin[3 * k + 2] = this.lin[2];
     });
     s.toneOk = true;
@@ -976,7 +983,7 @@ export class CoralScene {
       const light = this.placeLight(drift.depth < 0.3 ? 1 : 0, Math.floor(2 * drift.x), Math.floor(2 * drift.y));
       hostReflectance(art.pigments, art.hostCm2, this.host);
       const refl = tissueReflectance(WHITE, 0, this.host, 0, art.swatch, 255, new Float32Array(NB));
-      this.scene.converter.shown(light, refl, this.lin, 0, null);
+      this.shownLin(light, refl, this.lin, 0, null);
       const piece = { colony: col, stalk: -1, layer: front ? 1 : 0, depth: drift.depth, steps: [0], toneLin: Float32Array.from(this.lin.subarray(0, 3)) };
       const painter = this.painter;
       painter.stalk = piece;
@@ -1003,8 +1010,19 @@ export class CoralScene {
     }
   }
 
+  // The converter's linear colour of a surface in a light, with the night lift (night.js) when
+  // the scene has one: every colour of a coral, a mote and the front layer passes here.
+  shownLin(light, refl, out, at, glow) {
+    const conv = this.scene.converter;
+    conv.shown(light, refl, out, at, glow);
+    const w = this.scene.weight;
+    if (!(w > 0)) return;
+    const mine = at === 0 ? out : out.subarray(at, at + 3);
+    lifted(mine, nightReflect(conv, refl, this.nightRefl), 1, w, mine);
+  }
+
   lit(light, refl, shade, glow) {
-    this.scene.converter.shown(light, refl, this.lin, 0, glow);
+    this.shownLin(light, refl, this.lin, 0, glow);
     linearToBytes(this.lin, rolled(this.lin, shade), this.rgb, 0);
   }
 
@@ -1053,7 +1071,7 @@ export class CoralScene {
       for (let x = 0; x < cw; x++) {
         const kind = kinds[y * cw + x];
         if (kind !== ROCK && kind !== SAND) continue;
-        scene.converter.shown(light, kind === ROCK ? REFLECTANCE.rock : REFLECTANCE.sand, this.lin, 0);
+        this.shownLin(light, kind === ROCK ? REFLECTANCE.rock : REFLECTANCE.sand, this.lin, 0);
         for (let j = 0; j < cp; j++) for (let i = 0; i < cp; i++) {
           const p = (cp * y + j) * this.width + cp * x + i;
           this.frontIdx[this.frontN] = p;

@@ -16,7 +16,12 @@
 import { REFLECTANCE } from "./palette.js";
 
 // The lamp's light, as a share of the full lamp's luminance, below which the lift begins.
-export const NIGHT_BELOW = 0.05;
+// 0.3 and not the brief's 0.05: in the tank as drawn, lit sand under the full lamp is about 70
+// of 255, so at a twentieth of the lamp it is darker (about 10) than the floor of a dark night
+// (about 26), and the tank would darken at dusk and lighten again at night. The floor fades in
+// over a range wide enough that more lamp light is never a darker picture: the weight's steepest
+// fall (1.5 / NIGHT_BELOW per unit of share) times the floor stays below the light gained.
+export const NIGHT_BELOW = 0.3;
 // Lit sand's brightness on the screen at no light, as a share of full scale (0.10 is about
 // 26 of 255). Brightness is the luminance through the screen's transfer curve.
 export const NIGHT_FLOOR = 0.1;

@@ -234,13 +234,18 @@ pub(super) fn tip_dir(angle: f32) -> u8 {
 /// and `pulse` (0..1 as 0..255); `sym`, the symbionts' carbon per m² of tissue against the
 /// species' `sym_c_m2_max` (255 = full, capped); `host`, the host's carbon per m² of tissue
 /// against the species' `host_c_m2` (127 = that, capped at 255); then the 16 bands of the
-/// light on the cell's face (`World::face_light`), each against `full` as the light picture.
+/// light on the cell's face (`World::face_light`), each against `full` as the light picture,
+/// times the picture's gain. After the last cell one byte, the gain's power of two (0 to
+/// `STATE_GAIN_POWER_MOST`): the largest that keeps every band in the byte, so that moonlight
+/// (bytes 0 to 5 without it) does not show as bands on the corals. A picture of no cells is
+/// empty and has no such byte.
 /// A cell's tissue is the colony's patch area and, on a soft coral's crown, the polyps' area,
 /// as the coral's body counts it.
 pub fn state(world: &World, full: &[f64; N_BANDS]) -> Vec<u8> {
     let scale = full.map(|v| if v > 0.0 { 1.0 / v } else { 0.0 });
     let cs = &world.corals;
     let mut out = Vec::new();
+    let mut lights: Vec<f64> = Vec::new();
     for (i, c) in sent_colonies(world).iter().enumerate().filter(|(_, c)| c.alive) {
         let sp = &cs.species[c.species as usize];
         let area = c.patch_area_m2(sp);
@@ -252,10 +257,36 @@ pub fn state(world: &World, full: &[f64; N_BANDS]) -> Vec<u8> {
             out.push(to_byte(cell.pulse as f64));
             out.push(to_byte(cell.sym_c / a / sp.body.sym_c_m2_max));
             out.push((cell.host_c / a / sp.body.host_c_m2 * HOST_FULL_BYTE).round().clamp(0.0, 255.0) as u8);
-            out.extend((0..N_BANDS).map(|b| to_byte(light[k][b] as f64 * scale[b])));
+            out.extend([0u8; N_BANDS]);
+            lights.extend((0..N_BANDS).map(|b| light[k][b] as f64 * scale[b]));
         }
     }
+    if out.is_empty() {
+        return out;
+    }
+    let power = state_gain_power(lights.iter().fold(0.0, |m: f64, v| m.max(*v)));
+    let gain = f64::from(1u32 << power);
+    for (cell, light) in out.chunks_exact_mut(STATE_BYTES).zip(lights.chunks_exact(N_BANDS)) {
+        for (byte, v) in cell[STATE_BYTES - N_BANDS..].iter_mut().zip(light) {
+            *byte = to_byte(v * gain);
+        }
+    }
+    out.push(power);
     out
+}
+
+/// The bytes of one cell in the coral state picture.
+const STATE_BYTES: usize = 4 + N_BANDS;
+/// The largest power of two of the coral state's light gain: 64, as the light picture's most.
+const STATE_GAIN_POWER_MOST: u8 = 6;
+
+/// The power of two of the gain for a state picture whose brightest band is `most` (1 = the
+/// full lamp): the largest that keeps `most` times the gain at or below 1, 0 for a dark one.
+fn state_gain_power(most: f64) -> u8 {
+    if most.is_nan() || most <= 0.0 {
+        return 0;
+    }
+    (0..=STATE_GAIN_POWER_MOST).rev().find(|p| most * f64::from(1u32 << p) <= 1.0).unwrap_or(0)
 }
 
 /// The current picture: for each slab from the front glass back, for each environment cell
@@ -402,7 +433,7 @@ mod tests {
         let n_patches = flags_of(&shapes(&w)).iter().filter(|f| *f & FLAG_PATCH != 0).count();
         assert_eq!(n_patches, w.corals.n_patches());
         let full = [1.0; N_BANDS];
-        assert_eq!(state(&w, &full).len(), 20 * n_patches);
+        assert_eq!(state(&w, &full).len(), 20 * n_patches + 1);
         // the stony colony's first patch: its state comes first
         let sp = w.corals.species[0].clone();
         let c = &mut w.corals.colonies[0];
@@ -531,15 +562,37 @@ mod tests {
         w.relight(&[0.0; N_BANDS]);
         let s = state(&w, &full);
         assert!(!s.is_empty());
-        assert!(s.chunks(20).all(|p| p[4..].iter().all(|b| *b == 0)));
+        assert!(s.chunks_exact(20).all(|p| p[4..].iter().all(|b| *b == 0)));
         // the full lamp: each band against its full value at the surface
         w.relight(&full);
         let s = state(&w, &full);
         let face = w.face_light(0);
         let k = w.corals.colonies[0].cells.iter().position(|c| c.host_c > 0.0).unwrap();
-        let expected: Vec<u8> = (0..N_BANDS).map(|b| to_byte(face[k][b] as f64 / full[b])).collect();
+        let gain = f64::from(1u32 << s[s.len() - 1]);
+        let expected: Vec<u8> = (0..N_BANDS).map(|b| to_byte(face[k][b] as f64 / full[b] * gain)).collect();
         assert_eq!(&s[4..20], &expected[..]);
-        assert!(s.chunks(20).any(|p| p[4..].iter().any(|b| *b > 0)));
+        assert!(s.chunks_exact(20).any(|p| p[4..].iter().any(|b| *b > 0)));
+    }
+
+    #[test]
+    fn the_states_light_has_the_largest_gain_that_fits_the_byte() {
+        assert_eq!(state_gain_power(0.0), 0);
+        assert_eq!(state_gain_power(f64::NAN), 0);
+        assert_eq!(state_gain_power(1.5), 0);
+        assert_eq!(state_gain_power(1.0), 0);
+        assert_eq!(state_gain_power(0.5), 1);
+        assert_eq!(state_gain_power(0.3), 1);
+        assert_eq!(state_gain_power(0.02), 5);
+        assert_eq!(state_gain_power(1e-9), 6);
+        // moonlight on the corals uses the byte's range
+        let mut w = crate::test_world::corals(3);
+        let full = [1.0; N_BANDS];
+        w.relight(&[0.02; N_BANDS]);
+        let s = state(&w, &full);
+        assert_eq!((s.len() - 1) % 20, 0);
+        let most = s[..s.len() - 1].chunks_exact(20).flat_map(|p| p[4..].iter().copied()).max().unwrap();
+        assert!(s[s.len() - 1] >= 5, "gain power {}", s[s.len() - 1]);
+        assert!(most > 127, "the brightest band is {most}");
     }
 
     #[test]

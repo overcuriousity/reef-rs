@@ -815,3 +815,50 @@ test("only_a_well_formed_answer_gives_the_lamps_channels", () => {
   }
   for (const a of [null, undefined, 3, "x", []]) assert.equal(lampChannelsOf(a, 2), null);
 });
+
+// The night lift, wired (night.js holds the rule and its own tests).
+test("by_day_the_night_lift_changes_no_pixel", () => {
+  const k = kindsOf(block);
+  const a = sceneOf(k), b = sceneOf(k);
+  a.update(lightOf(120), clearFilms(k), 1);
+  b.update(lightOf(120), clearFilms(k), 1, 0);
+  assert.deepEqual(b.pixels, a.pixels);
+});
+
+test("with_no_light_and_the_lift_the_tank_is_dim_and_its_shapes_show", () => {
+  const k = kindsOf(block);
+  const s = sceneOf(k);
+  s.update(lightOf(0), clearFilms(k), 1, 1);
+  const of = (face) => pixelsOf(s, face).map(([x, y]) => px(s, x, y));
+  const sand = of(FACE.bed), rock = of(FACE.rock), water = of(FACE.back);
+  assert.ok(sand.length > 0 && rock.length > 0 && water.length > 0);
+  for (const list of [sand, rock, water]) for (const p of list) {
+    assert.ok(Math.max(p[0], p[1], p[2]) <= 80, `nothing is bright: ${p}`);
+  }
+  const mean = (list) => list.reduce((n, p) => n + sum(p), 0) / list.length / 3;
+  assert.ok(mean(sand) >= 10 && mean(sand) <= 40, `sand at about a tenth: ${mean(sand)}`);
+  assert.ok(mean(rock) >= 8, `the rock shows: ${mean(rock)}`);
+  assert.ok(mean(sand) > mean(water) + 3, `the bed stands out from the water: ${mean(sand)} against ${mean(water)}`);
+});
+
+test("the_lift_is_redrawn_when_only_its_weight_changes", () => {
+  const k = kindsOf(block);
+  const s = sceneOf(k);
+  const light = lightOf(0), films = clearFilms(k);
+  s.update(light, films, 1, 0);
+  const dark = Uint8ClampedArray.from(s.pixels);
+  s.update(light, films, 1, 1);
+  assert.notDeepEqual(s.pixels, dark);
+  s.update(light, films, 1, 0);
+  assert.deepEqual(s.pixels, dark);
+});
+
+test("a_moonlit_night_is_lighter_than_a_dark_one_and_has_no_bands_from_its_gain", () => {
+  const k = kindsOf(block);
+  const dark = sceneOf(k), moon = sceneOf(k);
+  dark.update(lightOf(0), clearFilms(k), 1, 1);
+  // moonlight of 2 bytes a band on the old scale, sent with a gain of 50
+  moon.update(lightOf(100), clearFilms(k), 50, 1);
+  const mean = (s) => pixelsOf(s, FACE.bed).reduce((n, [x, y]) => n + sum(px(s, x, y)), 0);
+  assert.ok(mean(moon) > mean(dark), `${mean(moon)} against ${mean(dark)}`);
+});

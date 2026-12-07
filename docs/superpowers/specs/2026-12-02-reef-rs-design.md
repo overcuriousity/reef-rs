@@ -720,6 +720,15 @@ Shared:
     blue cast without everything being one violet. Exposure is fixed and set
     for lit sand, the brightest surface; there is no automatic exposure, so
     night is dark.
+  - Night is dark, not black (decided by the owner on 2026-12-06: "i would
+    expect to see something even at midnight, although dark"). Below three
+    tenths of the full lamp's brightness the picture is lifted, more the less
+    light there is: a dim blue-grey floor is added to every surface by its own
+    colour and shading, so that lit sand is at about a tenth of the screen's
+    brightness with no light at all, and colours lose about half their
+    strength. The lift is a matter of the picture only and nothing in the
+    simulation sees it. More lamp light never gives a darker picture, and a
+    full moon is lighter than a new one.
   - The back of the tank is seen behind everything, also through holes and
     caves in the rock, lit by the unshadowed light of its depth.
   - The sand bed against the glass is in front of the rock and is lit like the

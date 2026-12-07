@@ -58,8 +58,8 @@ function pixelAt(levels, reflectance, shade = 1) {
   return lifted(lit, nightReflect(conv, reflectance), shade, w, new Float64Array(3));
 }
 
-test("the_constants_are_the_briefs", () => {
-  assert.equal(NIGHT_BELOW, 0.05);
+test("the_constants_are_the_briefs_but_for_where_the_lift_begins", () => {
+  assert.equal(NIGHT_BELOW, 0.3);
   assert.equal(NIGHT_FLOOR, 0.1);
   assert.equal(NIGHT_DESATURATE, 0.55);
   assert.deepEqual(NIGHT_TINT, [0.62, 0.78, 1.0]);

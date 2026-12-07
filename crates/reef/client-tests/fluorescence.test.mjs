@@ -177,7 +177,7 @@ function drawn({ form, light, pigments = { pink: [], green: [] }, full = new Arr
   for (const c of cells) { u16(c.x); u16(c.y); u16(0); sb.push(0, PATCH); }
   sb.push(0, 0, 0, 0);
   const shapes = parseShapes(Uint8Array.from(sb));
-  const st = new Uint8Array(20 * cells.length);
+  const st = new Uint8Array(20 * cells.length + 1);
   for (let p = 0; p < cells.length; p++) {
     st[20 * p] = 255; st[20 * p + 2] = 255; st[20 * p + 3] = 127;
     st.set(light, 20 * p + 4);

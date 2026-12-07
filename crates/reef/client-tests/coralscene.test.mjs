@@ -90,7 +90,7 @@ function shapesBytes(cells, tips = [], stalks = []) {
   return Uint8Array.from(b);
 }
 function stateBytes(patches) {
-  const b = new Uint8Array(20 * patches.length);
+  const b = new Uint8Array(20 * patches.length + (patches.length ? 1 : 0));
   patches.forEach((p, i) => {
     b[20 * i] = p.ext ?? 255;
     b[20 * i + 1] = p.pulse ?? 0;

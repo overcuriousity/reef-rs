@@ -27,7 +27,7 @@ function currentBytes() {
 
 // the state of `n` patches, each with the given ext and pulse
 function stateBytes(n, ext, pulse = 0) {
-  const b = new Uint8Array(20 * n);
+  const b = new Uint8Array(20 * n + (n ? 1 : 0));
   for (let i = 0; i < n; i++) {
     b[20 * i] = ext;
     b[20 * i + 1] = pulse;
@@ -90,8 +90,11 @@ test("the state parses per patch, and one of another length is null", () => {
   assert.deepEqual([st.ext[5], st.pulse[5], st.sym[5], st.host[5]], [9, 8, 7, 6]);
   assert.deepEqual([...st.light.subarray(16 * 5, 16 * 5 + 3)], [1, 2, 3]);
   assert.equal(st.light.length, 192);
-  assert.equal(parseState(new Uint8Array(20 * 11), s), null);
-  assert.equal(parseState(new Uint8Array(20 * 13), s), null);
+  assert.equal(parseState(new Uint8Array(20 * 11 + 1), s), null);
+  assert.equal(parseState(new Uint8Array(20 * 12), s), null);
+  // sent with a gain of 2 to the power of 3, the light is the bytes over 8
+  b[20 * 12] = 3;
+  assert.deepEqual([...parseState(b, s).light.subarray(16 * 5, 16 * 5 + 3)], [0.125, 0.25, 0.375]);
 });
 
 test("a_stalk_parses_as_its_path", () => {

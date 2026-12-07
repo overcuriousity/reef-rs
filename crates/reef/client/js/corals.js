@@ -81,17 +81,21 @@ export function parseShapes(bytes) {
   };
 }
 
-// The state picture for `shapes`: bytes per patch, 20 each. Null when the length does not fit.
+// The state picture for `shapes`: bytes per patch, 20 each, then one byte, the power of two of
+// the gain its light bytes were sent with (none in a picture of no patches). `light` is the
+// light without that gain, on the light picture's scale (255 = the full lamp), not rounded.
+// Null when the length does not fit.
 export function parseState(bytes, shapes) {
   const n = shapes.nPatches;
-  if (bytes.length !== BYTES_PER_PATCH * n) return null;
+  if (bytes.length !== (n > 0 ? BYTES_PER_PATCH * n + 1 : 0)) return null;
+  const gain = n > 0 ? 2 ** Math.min(bytes[BYTES_PER_PATCH * n], 16) : 1;
   const out = {
     n,
     ext: new Uint8Array(n),
     pulse: new Uint8Array(n),
     sym: new Uint8Array(n),
     host: new Uint8Array(n),
-    light: new Uint8Array(16 * n),
+    light: new Float32Array(16 * n),
   };
   for (let i = 0; i < n; i++) {
     const o = BYTES_PER_PATCH * i;
@@ -99,7 +103,7 @@ export function parseState(bytes, shapes) {
     out.pulse[i] = bytes[o + 1];
     out.sym[i] = bytes[o + 2];
     out.host[i] = bytes[o + 3];
-    out.light.set(bytes.subarray(o + LIGHT_AT, o + BYTES_PER_PATCH), 16 * i);
+    for (let b = 0; b < 16; b++) out.light[16 * i + b] = bytes[o + LIGHT_AT + b] / gain;
   }
   return out;
 }
@@ -193,7 +197,7 @@ export class Corals {
       has: this._has,
       sym: new Uint8Array(n),
       host: new Uint8Array(n),
-      light: new Uint8Array(16 * n),
+      light: new Float32Array(16 * n),
       colonyFlow: this._flowOut,
       flutterMs: this._flutter,
     };

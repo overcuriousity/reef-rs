@@ -56,6 +56,7 @@ import { makeConverter, srgbByte } from "./colour.js";
 import { REFLECTANCE, GRAIN, ROCK_TEXTURE, ROCK_PIT, ROCK_PIT_BELOW, HAZE, SHAFTS, SIDE_GLASS, SURFACE_SHOWS } from "./palette.js";
 import { BACK_SCALE, EYE_Y, DEPTH, layerSize } from "./projection.js";
 import { bodyOf, shadeOf, sampleCells } from "./body.js";
+import { lifted, nightReflect, ungained } from "./night.js";
 
 // An art pixel is 1.5 mm of the tank; hello's `cell_mm` gives the cell's size.
 const ART_PX_MM = 1.5;
@@ -257,6 +258,10 @@ export class Scene {
     this.backPane = Float64Array.from(REFLECTANCE.backWall, (r) => r * hello.scatter);
     this.sideGlass = Float64Array.from(this.backPane, (r) => r * SIDE_GLASS);
     this.surface = new Float64Array(this.bands).fill(SURFACE_SHOWS);
+    // the night lift (night.js): its weight now, and each fixed surface's colour for its floor
+    this.weight = 0;
+    this.seenWeight = 0;
+    this.nightRefl = null;
     this.white = new Float64Array(this.bands).fill(1);
     this.pixels = new Uint8ClampedArray(this.width * this.height * 4);
     for (let i = 3; i < this.pixels.length; i += 4) this.pixels[i] = 255;
@@ -511,9 +516,20 @@ export class Scene {
   // Redraws `pixels` from a light picture (16 bytes per cell, the light times `lightGain`) and
   // a films picture (16 bytes per slot), both inflated. Does nothing when given the same two
   // arrays and gain as last time, unless new kinds came between.
-  update(light, films, lightGain = 1) {
+  // `weight` is the night lift's (night.js `nightWeight`): 0 by day, when nothing is lifted.
+  update(light, films, lightGain = 1, weight = 0) {
     const gain = lightGain > 0 ? lightGain : 1;
-    if (light === this.seenLight && films === this.seenFilms && gain === this.seenGain) return;
+    const w = weight > 0 ? Math.min(1, weight) : 0;
+    if (light === this.seenLight && films === this.seenFilms && gain === this.seenGain && w === this.seenWeight) return;
+    this.weight = w;
+    this.seenWeight = w;
+    if (w > 0 && !this.nightRefl) {
+      const c = this.converter;
+      this.nightRefl = {
+        back: nightReflect(c, this.backPane), side: nightReflect(c, this.sideGlass), surface: nightReflect(c, this.surface),
+        sand: nightReflect(c, REFLECTANCE.sand), rock: nightReflect(c, REFLECTANCE.rock),
+      };
+    }
     this.seenLight = light;
     this.seenFilms = films;
     this.seenGain = gain;
@@ -530,7 +546,7 @@ export class Scene {
     const cellLight = this.cellLight;
     const cellFilm = this.cellFilm;
     // the light without its gain, and per cell the film's transmission squared
-    for (let i = 0; i < cells * nb; i++) cellLight[i] = light[i] / gain;
+    ungained(light, gain, cellLight);
     for (let c = 0; c < cells; c++) {
       const at = this.slotOfCell[c] * nb;
       for (let b = 0; b < nb; b++) {
@@ -611,6 +627,8 @@ export class Scene {
     const bytes = this.bytes;
     for (let py = 0; py < this.height; py++) {
       this.rowMix(this.rowPane, EYE_Y + (py + 0.5 - EYE_Y) / BACK_SCALE, lin);
+      // (lifted like the pane itself, or the haze would pull the lifted rock toward black)
+      if (w > 0) lifted(lin, this.nightRefl.back, 1, w, lin);
       linearToBytes(lin, 1, bytes, 0);
       this.paneBytes[3 * py] = bytes[0];
       this.paneBytes[3 * py + 1] = bytes[1];
@@ -683,6 +701,8 @@ export class Scene {
     const lamp = this.lampLin;
     const haze = this.haze;
     const pane = this.paneBytes;
+    const night = this.weight;
+    const nr = this.nightRefl;
     for (let py = 0; py < h; py++) {
       for (let px = 0; px < w; px++) {
         const p = py * w + px;
@@ -712,6 +732,11 @@ export class Scene {
           this.converter.shown(spectrum, refl, lin, 0);
         }
         const g = f === FACE.back || f === FACE.side || f === FACE.surface ? 1 : this.factor[p];
+        if (night > 0) {
+          // the night lift; its shade is 1 because `g` multiplies the whole sum below
+          const r = f === FACE.back ? nr.back : f === FACE.side ? nr.side : f === FACE.surface ? nr.surface : f === FACE.rock ? nr.rock : nr.sand;
+          lifted(lin, r, 1, night, lin);
+        }
         if (shafts > 0) {
           const s = (shafts * this.shaft[p]) / g;
           lin[0] += s * lamp[0];

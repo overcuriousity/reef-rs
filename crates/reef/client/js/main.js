@@ -40,7 +40,8 @@ import { Lens, isClick } from "./lens.js";
 import { Menu } from "./menu.js";
 import { PROTOCOL, Tank, PerTank } from "./protocol.js";
 import { Readouts, showQuick, groupName } from "./readouts.js";
-import { Scene, lampColours, lampChannelsOf, lampRetryS } from "./scene.js";
+import { Scene, lampColours, lampChannelsOf, lampRetryS, channelLight } from "./scene.js";
+import { nightWeight, lampShare, channelLuminances } from "./night.js";
 import { Sheets } from "./sheets.js";
 import { Sprite, loadSprites, materialOf } from "./sprites.js";
 import { connect } from "./stream.js";
@@ -193,6 +194,7 @@ const perTank = new PerTank((hello) => {
     feed: new CoralFeed(corals),
     coralScene: null,
     lampChannels: null,
+    lampLuminances: null,
     asking: false,
     lampFailures: 0,
     lampNotBefore: 0,
@@ -247,6 +249,13 @@ async function askForLamp() {
   if (forTank !== shown) return;
   if (channels) {
     forTank.lampChannels = channels;
+    // each channel's luminance at full level, for the night lift's share of the full lamp
+    const full = forTank.hello.band_full_umol;
+    forTank.lampLuminances = channelLuminances(forTank.scene.converter, channels.map((ch) => {
+      const a = new Float64Array(forTank.hello.band_centres_nm.length);
+      channelLight(ch, 1, full, a);
+      return a;
+    }));
     showLamp();
     return;
   }
@@ -332,7 +341,9 @@ function drawPicture() {
     shown.kinds = tank.kinds;
     shown.frontKinds = tank.frontKinds ? Uint8Array.from(tank.frontKinds) : null;
   }
-  shown.scene.update(tank.lightSent, tank.films, tank.lightGain);
+  const night = nightWeight(lampShare(tank.frame?.lamp || [], shown.lampLuminances));
+  shown.scene.update(tank.lightSent, tank.films, tank.lightGain, night);
+  canvas.dataset.night = night.toFixed(3);
   canvas.dataset.sceneMs = (performance.now() - before).toFixed(1);
   shown.feed.pictures(tank, performance.now());
   view.draw();

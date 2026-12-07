@@ -1530,3 +1530,21 @@ day on. No parameter's value changed.
 - **The feeding share in migrated tanks** (spec 4.4; the author's call that the migration does it): a
   format 7 tank whose `equipment.feed_share_per_day` is still the old default 0.02 gets 0.3 when it is
   carried to format 8, and the upgrade says so in its notes. A tank that holds any other share keeps it.
+
+## 2026-12-07: the night's picture (display constants)
+
+Display choices, in `crates/reef/client/js/night.js`; nothing in the simulation reads them.
+
+- `NIGHT_FLOOR` = 0.10, `NIGHT_DESATURATE` = 0.55, `NIGHT_TINT` = [0.62, 0.78, 1.0]: the look of
+  `docs/art/ui/mockups-2026-12-06/night-light.html`, which the owner accepted. `NIGHT_FLOOR` is lit
+  sand's brightness on the screen at no light (about 26 of 255), not a linear multiplier.
+- `NIGHT_BELOW` = 0.3 (the brief had 0.05; the author's call, for the owner to confirm on the
+  screenshots in `docs/art/ui/screens-2026-12-07/`). With 0.05 the picture got darker at dusk and
+  lighter again at night: in the tank as drawn, lit sand under the full lamp is about 70 of 255, so
+  at 5 % of the lamp it is about 10, below the floor's 26. With 0.3 the floor fades in slowly enough
+  that more lamp light is never a darker picture.
+- The coral state picture carries a gain for its light bytes (one byte after the last cell, the
+  gain's power of two, at most 64), as the light picture has had; without it moonlight on the corals
+  was 0 to 5 of 255 and showed as bands. The page takes the light picture without rounding it back
+  to bytes.
+
