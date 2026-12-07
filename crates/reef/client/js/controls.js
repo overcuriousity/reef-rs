@@ -34,6 +34,33 @@ export function lampHeld(schedule) {
   return points.length === 1 ? points[0][1] : null;
 }
 
+// The level of every channel a day's programme gives at `second` of the day, as the server's
+// `Schedule::levels` works it out: between two points each level eases from the one to the
+// other (a smoothstep), wrapping over midnight. An empty programme gives [].
+export function scheduleLevels(schedule, second) {
+  const points = schedule && schedule.points ? schedule.points : [];
+  const n = points.length;
+  if (n === 0) return [];
+  let next = points.findIndex(([t]) => t > second);
+  if (next < 0) next = 0;
+  const prev = (next + n - 1) % n;
+  let t0 = points[prev][0];
+  let t1 = points[next][0];
+  if (t0 > second) t0 -= 86400;
+  if (t1 <= second) t1 += 86400;
+  let w = t1 > t0 ? (second - t0) / (t1 - t0) : 0;
+  w = w * w * (3 - 2 * w);
+  const a = points[prev][1];
+  const b = points[next][1];
+  return a.map((x, i) => x + (b[i] - x) * w);
+}
+
+// "HH:MM" of a second of the day.
+export function clockText(second) {
+  const m = Math.floor(second / 60) % 1440;
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+}
+
 // The command a form stands for, as the JSON `POST api/command` takes (externally tagged).
 // `values` are the form's fields as typed. Throws, with words for people, on what is no
 // number or no time; ranges are the server's to judge.

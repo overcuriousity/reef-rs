@@ -1,8 +1,19 @@
 // The lamp's panel, for the key holder: a cap per channel, and the lamp held by hand at a level
-// per channel until it is given back its day's programme. Read from `api/equipment` when opened
+// per channel until it is given back its day's programme. A time of day sets the levels by hand
+// to what the programme gives then, dawn, noon or dusk, to be held as they are or changed. Read from `api/equipment` when opened
 // and after every accepted command; disabled while a fast forward or a run-in runs.
 
-import { acceptedText, channelSwatches, commandFor, explain, lampHeld, sendCommand, shown } from "./controls.js";
+import {
+  acceptedText,
+  channelSwatches,
+  clockText,
+  commandFor,
+  explain,
+  lampHeld,
+  scheduleLevels,
+  sendCommand,
+  shown,
+} from "./controls.js";
 
 export class Lamp {
   // `root`: the panel (index.html; parts by `data-lamp`); `keyNow()`: the key or null;
@@ -81,18 +92,34 @@ export class Lamp {
       });
       const row = this.el("label", "", { class: "row" });
       row.append(this.el("span", channel.name, { class: "title" }), input, value);
-      return { input, row };
+      return { input, value, row };
     });
+    if (!held && e.schedule && (e.schedule.points || []).length > 1) this.scheduleBefore = e.schedule;
+    const programme = this.scheduleBefore || e.schedule_default || null;
+    // a time of day: the levels by hand become the programme's at that time
+    const time = this.el("input", "", { type: "range", min: "0", max: "1435", step: "5", "aria-label": "time of day" });
+    time.value = String(this.timeMinutes ?? 720);
+    const clock = this.el("output", clockText(Number(time.value) * 60));
+    time.disabled = programme === null;
+    time.addEventListener("input", () => {
+      this.timeMinutes = Number(time.value);
+      clock.textContent = clockText(this.timeMinutes * 60);
+      const at = scheduleLevels(programme, this.timeMinutes * 60);
+      levels.forEach((l, i) => {
+        l.input.value = String(Math.round((at[i] ?? 0) * 100));
+        l.value.textContent = `${l.input.value} %`;
+      });
+    });
+    const timeRow = this.el("label", "", { class: "row" });
+    timeRow.append(this.el("span", "time", { class: "title" }), time, clock);
     const hold = this.el("button", "Hold", { type: "button", class: "go" });
     hold.addEventListener("click", () => this.command("HoldLamp", { percents: levels.map((l) => l.input.value) }));
     const back = this.el("button", "Back to schedule", { type: "button" });
-    if (!held && e.schedule && (e.schedule.points || []).length > 1) this.scheduleBefore = e.schedule;
-    const programme = this.scheduleBefore || e.schedule_default || null;
     back.disabled = !held || programme === null;
     back.addEventListener("click", () => this.command("ReleaseLamp", { schedule: programme }));
     const buttons = this.el("p", "", { class: "buttons" });
     buttons.append(hold, back);
-    this.part("hand").replaceChildren(...levels.map((l) => l.row), buttons);
+    this.part("hand").replaceChildren(timeRow, ...levels.map((l) => l.row), buttons);
     this.part("mode").textContent = held ? "by hand" : "schedule";
     this.paintSwatches();
   }

@@ -123,7 +123,7 @@ fn piece(sp: &SpeciesDef) -> (Colony, Vec<(f64, f64)>) {
 /// the default lamp's spectrum; `flow` the current, m/s.
 fn day_balance(sp: &SpeciesDef, par: f64, flow: f64, p: &Params) -> (f64, f64, f64) {
     let lamp = Lamp::default_lamp(p.equipment.surface_par);
-    let full: [f32; N_BANDS] = lamp.output(&[1.0; 4]).map(|v| v as f32);
+    let full: [f32; N_BANDS] = lamp.output(&[1.0; 5]).map(|v| v as f32);
     let scale = if LightField::par(&full) > 0.0 { par / LightField::par(&full) } else { 0.0 };
     let schedule = default_schedule();
     let (colony, areas) = piece(sp);

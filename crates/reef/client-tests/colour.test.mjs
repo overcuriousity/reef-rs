@@ -16,7 +16,8 @@ const WHITE = new Array(16).fill(1);
 // A hand copy of reef-core's default reef lamp (`Lamp::default_lamp` in
 // crates/reef-core/src/light.rs), not read from it: violet 420/10 nm 10%, royal blue
 // 450/12 nm 40%, blue 470/12 nm 15%, white (0.35 of 450/12 nm and 0.65 of 570/60 nm) 35%,
-// as photon flux per band at a surface PAR of 300. If that lamp changes, update this copy and
+// and the warm channel (half 595/9 nm, half 660/10 nm) adding 5%, as photon flux per band at
+// a surface PAR of 300 for the first four. If that lamp changes, update this copy and
 // re-check the tests' premise that its full light on white is just inside the sRGB gamut
 // (linear green +0.039 now; full_lamp_on_white_is_as_bright_as_it_gets relies on it).
 const REEF_LAMP = (() => {
@@ -32,7 +33,10 @@ const REEF_LAMP = (() => {
   const blue450 = bell(450, 12);
   const hump = bell(570, 60);
   const white = blue450.map((v, b) => 0.35 * v + 0.65 * hump[b]);
-  const channels = [[bell(420, 10), 0.1], [blue450, 0.4], [bell(470, 12), 0.15], [white, 0.35]];
+  const amber = bell(595, 9);
+  const red = bell(660, 10);
+  const warm = amber.map((v, b) => 0.5 * v + 0.5 * red[b]);
+  const channels = [[bell(420, 10), 0.1], [blue450, 0.4], [bell(470, 12), 0.15], [white, 0.35], [warm, 0.05]];
   return BAND_NM.map((_, b) => channels.reduce((a, [s, share]) => a + s[b] * share * 300, 0));
 })();
 // Only the bands below 500 nm lit.
@@ -409,16 +413,17 @@ test("reflectances_are_fractions_per_band", () => {
 
 // Eight cases under the full lamp (every band 255) at exposure 1, as the converter gave them
 // before the adaptation to the lamp existed: equal-photon and reef lamp, on white, rock, sand
-// and the back pane (reflectance 0.03, without the scatter share).
+// and the back pane (reflectance 0.03, without the scatter share). The reef lamp's rows were
+// taken again when the lamp gained its warm channel (2026-12-07): a little more red.
 const UNADAPTED = [
   ["flat", "white", [245, 236, 255]],
   ["flat", "rock", [164, 147, 143]],
   ["flat", "sand", [187, 169, 166]],
   ["flat", "backWall", [46, 44, 48]],
-  ["reef", "white", [100, 55, 255]],
-  ["reef", "rock", [61, 36, 145]],
-  ["reef", "sand", [71, 43, 168]],
-  ["reef", "backWall", [12, 4, 48]],
+  ["reef", "white", [115, 59, 255]],
+  ["reef", "rock", [71, 38, 145]],
+  ["reef", "sand", [83, 45, 168]],
+  ["reef", "backWall", [16, 4, 48]],
 ];
 const LAMPS = { flat: FLAT, reef: REEF_LAMP };
 const surface = (name) => (name === "white" ? WHITE : REFLECTANCE[name]);

@@ -30,7 +30,8 @@ use crate::inventory::{
 };
 use crate::layout::{Rockwork, front_bed, generate_layout_with};
 use crate::light::{
-    FineOf, LightField, Moonlight, N_BANDS, TankClock, coarse_profile, compute_light, light_from_profile, row_profile,
+    DirectShares, FineOf, LightField, Moonlight, N_BANDS, TankClock, coarse_profile, compute_light, light_from_shares,
+    row_profile,
 };
 use crate::metabolism::{Bounds, CellEnv, Rates, bound_from, budget_from, rates};
 use crate::net::{BLOCK, IN_OWN, N_IN, N_OUT, Net, OUT_ATTACH, inputs, own_density_input, shared_inputs};
@@ -112,6 +113,16 @@ pub struct World {
     /// rock.
     #[serde(skip)]
     pub faces: FaceShares,
+    /// The direct light's share at every fine cell of the slice and of the front layer
+    /// (`light::DirectShares`). Not saved: it follows from the shapes, and is traced anew
+    /// whenever they differ from those it was traced for.
+    #[serde(skip)]
+    pub(crate) direct: [DirectShares; 2],
+    /// Counts how often the light of the layers was computed since the world was made or
+    /// loaded, so that whoever shows it can tell a new light from the old without comparing
+    /// it. Not saved.
+    #[serde(skip)]
+    pub light_epoch: u64,
     /// The unshadowed light of each fine row (`light::row_profile`), from the lamp and the
     /// open water the light was last computed with: the light of the back layer's water at
     /// that depth. Saved with the world so that a reloaded world continues exactly.
@@ -436,6 +447,8 @@ impl World {
             light,
             light_front,
             faces,
+            direct: Default::default(),
+            light_epoch: 0,
             light_profile,
             params,
             growth_c: vec![0.0; n],
@@ -740,6 +753,13 @@ impl World {
     pub fn apply(&mut self, cmd: Command) -> Result<(), CommandError> {
         validate(&cmd, &self.cfg, self.equip.lamp.channels.len())?;
         let text = format!("{cmd:?}");
+        let lamp_changed = matches!(
+            cmd,
+            Command::SetLampLevelCap { .. }
+                | Command::SetSchedule(_)
+                | Command::SetUtcOffset { .. }
+                | Command::SetMoonlight { .. }
+        );
         match cmd {
             Command::Feed { grams } => feed(grams, &mut self.pool, &mut self.ledger, &self.params),
             Command::SetLampLevelCap { channel, cap } => self.equip.lamp_caps[channel] = cap,
@@ -804,6 +824,9 @@ impl World {
             Command::Disturb { layer, x, y, radius_cells } => {
                 self.corals.disturb(&mut self.pool, layer, x, y, radius_cells, &self.params);
             }
+        }
+        if lamp_changed {
+            self.relight_now();
         }
         self.events.push(Event::Command { step: self.step, text });
         Ok(())
@@ -918,6 +941,8 @@ impl World {
         for sp in &mut world.corals.species {
             sp.sheet = crate::coral::sheet::built_in(&sp.name).unwrap_or_default();
         }
+        let surface_par = world.params.equipment.surface_par;
+        world.equip.gain_warm_channel(surface_par);
         // a grid that does not fit its own size cannot be lit; `check_shape` will refuse it
         if world.grid.check().is_ok() && world.front.check().is_ok() {
             world.light_from_profile();
@@ -1894,8 +1919,31 @@ impl World {
     /// included: they stop the beam like rock.
     fn light_from_profile(&mut self) {
         let scatter = self.params.light.scatter;
-        self.light = light_from_profile(&self.fine(Layer::Rock), &self.light_profile, scatter);
-        self.light_front = light_from_profile(&self.fine(Layer::Front), &self.light_profile, scatter);
+        for layer in [Layer::Rock, Layer::Front] {
+            let fine = self.fine(layer);
+            if !self.direct[layer as usize].fits(&fine) {
+                let traced = DirectShares::trace(&fine);
+                self.direct[layer as usize] = traced;
+            }
+        }
+        self.light = light_from_shares(&self.direct[0], &self.light_profile, scatter);
+        self.light_front = light_from_shares(&self.direct[1], &self.light_profile, scatter);
+        self.light_epoch += 1;
+    }
+
+    /// After a command that changed the lamp (its programme, a cap, the moonlight or the
+    /// clock's offset), the light follows it at once, not at the next light step, so that the
+    /// keeper sees the lamp they set without waiting up to a minute.
+    fn relight_now(&mut self) {
+        let top = self.lamp_at(self.step);
+        let conc = self.conc_pool();
+        self.light_profile = row_profile(HEIGHT_FINE, &top, &conc, &self.params);
+        self.light_from_profile();
+        if let Some(mut cache) = self.cache.take() {
+            self.derive_light(&mut cache);
+            cache.dark = top.iter().all(|v| *v == 0.0);
+            self.cache = Some(cache);
+        }
     }
 
     /// Computes the light of both layers and the row profile for the lamp output `top` and
@@ -2387,6 +2435,8 @@ mod tests {
     /// Re-pinned on 2026-12-07: the rock is laid out as pieces of rock stacked on the sand (`layout`), so the small world has other rock (fewer cells, a shorter file).
     /// Re-pinned on 2026-12-07: a rock surface's films are lit from the front by the share its face receives, from the face's tilt and what shades it (`faces`), not by the even scattered share; the file is unchanged in length.
     /// Re-pinned on 2026-12-07: a piece of rock standing on the sand alone is bedded deeper into it, and the sand banks up against the rock (`layout`), so the small world has other rock and sand (a shorter file).
+    /// Re-pinned on 2026-12-07: shadows are traced along the slanting rays of Snell's window (`light::DirectShares`), with half shadows, not cast straight down; the file is unchanged in length.
+    /// Re-pinned on 2026-12-07: the lamp has a fifth, warm channel of amber and deep red (`light::warm_channel`), the default programme rises and sets with it and eases between its points, so the file holds a fifth channel and the day's light differs.
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -2394,7 +2444,7 @@ mod tests {
             w.step();
         }
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_499_543, 783_973_251));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_499_844, 850_567_592));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -2431,6 +2481,8 @@ mod tests {
     /// Re-pinned on 2026-12-07: the rock is laid out as pieces of rock stacked on the sand (`layout`), so the small world has other rock (fewer cells, a shorter file).
     /// Re-pinned on 2026-12-07: a rock surface's films are lit from the front by the share its face receives, from the face's tilt and what shades it (`faces`), not by the even scattered share; the file is unchanged in length.
     /// Re-pinned on 2026-12-07: a piece of rock standing on the sand alone is bedded deeper into it, and the sand banks up against the rock (`layout`), so the small world has other rock and sand (a shorter file).
+    /// Re-pinned on 2026-12-07: shadows are traced along the slanting rays of Snell's window (`light::DirectShares`), with half shadows, not cast straight down; the file is unchanged in length.
+    /// Re-pinned on 2026-12-07: the lamp has a fifth, warm channel of amber and deep red (`light::warm_channel`), the default programme rises and sets with it and eases between its points, so the file holds a fifth channel and the day's light differs.
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -2443,7 +2495,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_499_567, 1_407_968_063));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_499_868, 2_575_723_299));
     }
 
     /// The small world by day, fed, after 30 steps: made once per test run, handed out as clones.
@@ -3201,7 +3253,7 @@ mod tests {
     #[test]
     fn corals_never_overdraw_the_open_water() {
         let mut w = crate::testutil::coral_world(2);
-        let noon = w.equip.lamp.output(&[1.0; 4]);
+        let noon = w.equip.lamp.output(&[1.0; 5]);
         w.relight(&noon);
         // hardly any ammonia, phosphate or food in the water, and a hungry crowd
         for f in [Field::Tan, Field::Po4, Field::PomC, Field::PomN, Field::PomP] {
@@ -4693,7 +4745,7 @@ mod tests {
             }
         }
         let patches = w.corals.n_patches();
-        let noon = w.equip.lamp.output(&[1.0; 4]);
+        let noon = w.equip.lamp.output(&[1.0; 5]);
         w.relight(&noon);
         coral_step_now(&mut w);
         let started = std::time::Instant::now();
@@ -4725,7 +4777,7 @@ mod tests {
         }
         w.corals.colonies.push(colony);
         w.check_shape().unwrap();
-        let noon = w.equip.lamp.output(&[1.0; 4]);
+        let noon = w.equip.lamp.output(&[1.0; 5]);
         w.relight(&noon);
         (x0, y0)
     }
@@ -5033,7 +5085,7 @@ mod tests {
     #[test]
     fn a_coral_on_the_front_of_the_rock_gets_no_more_than_the_face() {
         let mut w = new_world(2);
-        let noon = w.equip.lamp.output(&[1.0; 4]);
+        let noon = w.equip.lamp.output(&[1.0; 5]);
         w.relight(&noon);
         let (x0, y0) = front_of_the_rock(&w);
         stand_coral(&mut w, Layer::Front, x0, y0, 4);
@@ -5058,7 +5110,7 @@ mod tests {
     #[test]
     fn the_rock_faces_films_get_the_face_share() {
         let mut w = new_world(2);
-        let noon = w.equip.lamp.output(&[1.0; 4]);
+        let noon = w.equip.lamp.output(&[1.0; 5]);
         w.relight(&noon);
         let surface = w.surface_light();
         let rows = w.profile_rows();
@@ -5096,6 +5148,31 @@ mod tests {
     }
 
     #[test]
+    fn a_lamp_command_relights_at_once() {
+        let mut w = new_world(2); // midnight: the programme is dark
+        w.equip.moon.levels = vec![0.0; 5];
+        for _ in 0..7 {
+            w.step();
+        }
+        assert!(w.light_profile[0].iter().all(|v| *v == 0.0), "dark before");
+        let epoch = w.light_epoch;
+        let n = w.n_slots();
+        // the lamp held at full, between two light steps
+        w.apply(Command::SetSchedule(crate::light::Schedule { points: vec![(0, vec![1.0; 5])] })).unwrap();
+        assert_eq!(w.light_epoch, epoch + 1);
+        assert!(w.light_profile[0][3] > 0.0, "lit at once");
+        let after_command = w.light.clone();
+        // and the next step's light, a light step or not, is the same light
+        w.step();
+        assert_eq!(w.light, after_command);
+        assert!(w.slot_light(n).iter().any(|v| v[3] > 0.0));
+        // a command that is no lamp's leaves the light alone
+        let epoch = w.light_epoch;
+        w.apply(Command::SetSkimmer { on: false }).unwrap();
+        assert_eq!(w.light_epoch, epoch);
+    }
+
+    #[test]
     fn a_reloaded_tank_has_the_same_faces() {
         let w = new_world(2);
         let back = World::from_bytes(&w.to_bytes()).unwrap();
@@ -5112,8 +5189,10 @@ mod tests {
         // the front field holds the shadow, the slice's field does not
         let below = (y0 + 10) * fw + x0 + 1;
         assert_eq!(w.light_front.cell[y0 * fw + x0], [0.0; N_BANDS], "nothing inside the coral");
-        for b in 0..N_BANDS {
-            assert_eq!(w.light_front.cell[below][b], (s * w.light_profile[y0 + 10][b] as f64) as f32);
+        // below it, in its shadow: more than the front share, less than the row's light
+        for b in (0..N_BANDS).filter(|b| w.light_profile[y0 + 10][*b] > 0.0) {
+            let (got, row) = (w.light_front.cell[below][b], w.light_profile[y0 + 10][b]);
+            assert!(got >= (s * row as f64) as f32 && got < row, "band {b}: {got} vs {row}");
         }
         if w.fine(Layer::Rock).is_water(x0 + 1, y0 + 10) {
             assert_eq!(w.light.cell[below], w.light_profile[y0 + 10], "the slice is not shaded by it");
@@ -5143,7 +5222,7 @@ mod tests {
     #[test]
     fn the_open_waters_mean_light_ignores_coral_cells() {
         let mut w = new_world(2);
-        let noon = w.equip.lamp.output(&[1.0; 4]);
+        let noon = w.equip.lamp.output(&[1.0; 5]);
         w.relight(&noon);
         let before = w.pool_light();
         let (slice_sum, slice_cells) = w.light.sum_free(&w.fine(Layer::Rock));
@@ -5500,7 +5579,7 @@ mod tests {
     #[test]
     fn light_follows_the_clock() {
         let mut w = new_world(4); // starts at midnight UTC
-        w.equip.moon.levels = vec![0.0; 4]; // a night without moonlight
+        w.equip.moon.levels = vec![0.0; 5]; // a night without moonlight
         w.step();
         let dark: f32 = w.light.cell[5 * w.grid.w + 5].iter().sum();
         assert_eq!(dark, 0.0);
@@ -5521,7 +5600,7 @@ mod tests {
     #[test]
     fn surface_light_after_a_reload_in_the_dark_is_zero_then_follows_the_lamp() {
         let mut w = new_world(3); // starts at midnight UTC
-        w.equip.moon.levels = vec![0.0; 4]; // a night without moonlight
+        w.equip.moon.levels = vec![0.0; 5]; // a night without moonlight
         for _ in 0..12 {
             w.step();
         }
@@ -5536,9 +5615,10 @@ mod tests {
         assert!(dark.iter().all(|v| *v == [0.0; N_BANDS]), "the reloaded tank is dark");
         let rock: Vec<usize> = (0..n).filter(|&s| is_rock(&w, s)).collect();
         assert!(rock.iter().any(|&s| w.grid.water_faces(s) == 0), "the tank has hidden rock");
-        // morning: the light, and the profile with it, is recomputed at the next light step
+        // morning: the clock's offset is a lamp command, so the light, and the profile with
+        // it, follow at once, and stay after the next light step
         w.apply(Command::SetUtcOffset { minutes: 10 * 60 }).unwrap();
-        assert!(w.surface_light().iter().all(|v| *v == [0.0; N_BANDS]), "dark until the light is recomputed");
+        assert!(w.surface_light().iter().any(|v| LightField::par(v) > 0.0), "lit at once");
         for _ in 0..6 {
             w.step();
         }
@@ -5815,19 +5895,30 @@ mod tests {
         for s in 0..w.front.n_slots() {
             let (x, y) = w.front.slot_xy(s);
             if w.front.open_above(s) {
-                // nothing shades the front layer: the water above the bed has its row's light
-                assert_eq!(light[base + s], rows[y - 1], "front sand at ({x}, {y})");
+                // nothing but the bed's own rise shades the front layer: the water above the
+                // bed has its row's light, less the part of the direct light that a
+                // higher part of the bed beside it takes
+                for b in 0..N_BANDS {
+                    let (got, row) = (light[base + s][b], rows[y - 1][b]);
+                    assert!(got <= row && got >= 0.7 * row, "front sand at ({x}, {y}), band {b}: {got} vs {row}");
+                }
                 tops += 1;
             } else if w.front.water_faces(s) == 0 {
                 assert_eq!(light[base + s], [0.0; N_BANDS], "buried front sand at ({x}, {y})");
             }
         }
         assert!(tops >= w.grid.w, "every column has a top");
-        // and the front layer's water is lit like the back layer's: by the row's light
+        // and the front layer's water is lit like the back layer's, by the row's light, above
+        // the bed's highest point; lower down the bed's rises may take some direct light
         let fw = w.front.w * FINE;
+        let crest = (0..w.front.h).find(|&y| (0..w.front.w).any(|x| w.front.kind(x, y) != CellKind::Water)).unwrap();
         for (i, cell) in w.light_front.cell.iter().enumerate() {
             if w.front.kind(i % fw / FINE, i / fw / FINE) == CellKind::Water {
-                assert_eq!(*cell, w.light_profile[i / fw]);
+                if i / fw < crest * FINE {
+                    assert_eq!(*cell, w.light_profile[i / fw]);
+                } else {
+                    assert!(cell[3] <= w.light_profile[i / fw][3]);
+                }
             }
         }
     }

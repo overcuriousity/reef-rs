@@ -2,7 +2,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { commandFor, explain, channelSwatches, lampHeld, sendCommand, acceptedText } from "../client/js/controls.js";
+import {
+  acceptedText,
+  channelSwatches,
+  clockText,
+  commandFor,
+  explain,
+  lampHeld,
+  scheduleLevels,
+  sendCommand,
+} from "../client/js/controls.js";
 
 test("feeding_builds_the_feed_command", () => {
   assert.deepEqual(commandFor("Feed", { grams: "1.5" }), { Feed: { grams: 1.5 } });
@@ -79,4 +88,27 @@ test("a_command_is_sent_with_the_key", async () => {
 test("the_answer_to_a_command_is_said", () => {
   assert.equal(acceptedText({ step: 7, saved: true }), "accepted");
   assert.equal(acceptedText({ step: 7, saved: false }), "accepted; not yet on disk");
+});
+
+test("the_programme_eases_between_its_points_as_the_server_does", () => {
+  const s = { points: [[0, [0]], [1000, [1]], [2000, [1]], [3000, [0]]] };
+  const at = (t) => scheduleLevels(s, t)[0];
+  assert.ok(Math.abs(at(100) - 0.028) < 1e-9);
+  assert.ok(Math.abs(at(500) - 0.5) < 1e-9);
+  assert.equal(at(1000), 1);
+  assert.equal(at(1500), 1);
+  // over midnight: from 3000 (0) back to 0 (0) the next day
+  assert.equal(at(50000), 0);
+  // a held lamp (one point) gives its levels all day
+  assert.deepEqual(scheduleLevels({ points: [[0, [0.2, 0.7]]] }, 43200), [0.2, 0.7]);
+  assert.deepEqual(scheduleLevels({ points: [] }, 0), []);
+  // the wrap: halfway from 18:00 (1) to 06:00 (0) is midnight
+  const night = { points: [[6 * 3600, [0]], [18 * 3600, [1]]] };
+  assert.ok(Math.abs(scheduleLevels(night, 0)[0] - 0.5) < 1e-9);
+});
+
+test("clock_text_gives_hours_and_minutes", () => {
+  assert.equal(clockText(0), "00:00");
+  assert.equal(clockText(8 * 3600 + 30 * 60), "08:30");
+  assert.equal(clockText(86399), "23:59");
 });

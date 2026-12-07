@@ -85,6 +85,9 @@ pub struct Frame {
     pub utc_offset_minutes: i32,
     /// When the light was last compared with what viewers hold.
     pub light_checked: u64,
+    /// The world's `light_epoch` when the light was last compared: a world that computed its
+    /// light anew since (a light step, or a lamp command) has its light compared at once.
+    pub light_epoch: u64,
     /// The gain of the light picture viewers hold (`light`): its bytes are the light against
     /// the full lamp times this, so that byte / gain is the light on the 0..255 scale.
     pub light_gain: f32,
@@ -201,14 +204,16 @@ impl Frame {
         if films_due || kinds_changed {
             pictures.set(TAG_FILMS, Arc::new(films(world)));
         }
-        // The world recomputes its light field only now and then, and a command may change the
-        // lamp in between, so the light is judged by what it is, not by the lamp's levels.
+        // The world recomputes its light field every light step and at once after a lamp
+        // command (`World::light_epoch` counts both); the light is compared whenever it was
+        // recomputed, and otherwise every LIGHT_EVERY steps (the films on the surfaces change
+        // what a surface receives), and judged by what it is, not by the lamp's levels.
         // The gain is that of the light viewers hold, and changes only with a light sent; a
         // gain that moved as much as a byte would (the lamp halved: the same bytes at twice the
         // gain) is a moved light too.
         let (light_checked, light_gain) = match previous {
             Some(p) => {
-                if step < p.light_checked + LIGHT_EVERY {
+                if step < p.light_checked + LIGHT_EVERY && world.light_epoch == p.light_epoch {
                     (p.light_checked, p.light_gain)
                 } else {
                     let (now, gain) = light(world);
@@ -255,7 +260,7 @@ impl Frame {
                 _ => pictures.set(TAG_CURRENT, Arc::new(current)),
             }
         }
-        Frame::assemble(world, mode, events, pictures, light_checked, light_gain)
+        Frame::assemble(world, mode, events, pictures, light_checked, light_gain, world.light_epoch)
     }
 
     /// The frame for the world as it is now, carrying no pictures and computing none: viewers
@@ -267,7 +272,7 @@ impl Frame {
         for tag in WIRE_ORDER {
             pictures.keep(tag, &held.pictures);
         }
-        Frame::assemble(world, mode, events, pictures, held.light_checked, held.light_gain)
+        Frame::assemble(world, mode, events, pictures, held.light_checked, held.light_gain, held.light_epoch)
     }
 
     fn assemble(
@@ -277,6 +282,7 @@ impl Frame {
         pictures: Pictures,
         light_checked: u64,
         light_gain: f32,
+        light_epoch: u64,
     ) -> Frame {
         let step = world.step;
         let equip = &world.equip;
@@ -308,6 +314,7 @@ impl Frame {
             utc_offset_minutes: world.clock.utc_offset_min,
             light_checked,
             light_gain,
+            light_epoch,
         }
     }
 }
@@ -771,7 +778,9 @@ mod tests {
         let dawn = chain_lit(&mut w, 2880..=3600);
         let lit: Vec<u64> = dawn.iter().filter(|f| f.pictures.sent(TAG_LIGHT).is_some()).map(|f| f.step).collect();
         assert!(lit.len() > 10, "{lit:?}");
-        assert!(lit.windows(2).all(|p| p[1] - p[0] >= LIGHT_EVERY), "{lit:?}");
+        // after the first frame, light is sent only when the world computed its light anew,
+        // at most once per light step
+        assert!(lit[1..].windows(2).all(|p| p[1] - p[0] >= LIGHT_EVERY), "{lit:?}");
         assert_eq!(dawn[0].pictures.sent(TAG_LIGHT).unwrap().len(), w.grid.w * w.grid.h * N_BANDS);
         // steady noon, once the light field has caught up with the full lamp: only the first frame
         chain_lit(&mut w, 4300..4320);
@@ -816,9 +825,9 @@ mod tests {
             w.step();
             frames.push(Frame::of(&w, frames.last(), Mode::Live, Vec::new()));
         }
-        let new_light: Vec<&Frame> =
-            frames.iter().filter(|f| f.pictures.sent(TAG_LIGHT).is_some() && f.step > changed + 3).collect();
-        assert!(!new_light.is_empty(), "no light sent after the next recompute");
+        // the command relights the world at once, and the very next frame carries the light
+        let next = frames.iter().find(|f| f.step == changed + 1).unwrap();
+        assert!(next.pictures.sent(TAG_LIGHT).is_some(), "the light is sent with the next frame");
         // what the viewer holds is the light as it is now, with its gain
         let last = frames.last().unwrap();
         assert_eq!(((*held(&frames)).clone(), last.light_gain), light(&w));
@@ -827,7 +836,7 @@ mod tests {
     #[test]
     fn light_is_scaled_to_the_full_lamp_at_the_surface() {
         let mut w = world();
-        w.relight(&w.equip.lamp.output(&[1.0; 4]));
+        w.relight(&w.equip.lamp.output(&[1.0; 5]));
         let full = Frame::of(&w, None, Mode::Live, Vec::new());
         let light = full.pictures.sent(TAG_LIGHT).unwrap();
         // the full lamp: the gain is about 1, the largest byte 255
@@ -843,7 +852,7 @@ mod tests {
     fn a_dim_light_picture_uses_the_whole_byte_range() {
         // the lamp at a fortieth of full, as dim as a bright moon
         let mut w = world();
-        w.relight(&w.equip.lamp.output(&[1.0; 4]).map(|v| v / 40.0));
+        w.relight(&w.equip.lamp.output(&[1.0; 5]).map(|v| v / 40.0));
         let old: Vec<u8> = relative_light(&w).iter().map(|v| to_byte(*v)).collect();
         assert!(old.iter().all(|b| *b <= 8) && old.iter().any(|b| *b > 0), "{:?}", old.iter().max());
         let f = Frame::of(&w, None, Mode::Live, Vec::new());
@@ -928,7 +937,7 @@ mod tests {
         let h = hello(&w, 20);
         assert_eq!((h.width, h.height), (75, 90));
         assert_eq!(h.band_centres_nm[0], 390.0);
-        assert_eq!(h.lamp_channels, vec!["violet", "royal blue", "blue", "white"]);
+        assert_eq!(h.lamp_channels, vec!["violet", "royal blue", "blue", "white", "warm"]);
         assert_eq!(h.max_viewers, 20);
         assert_eq!(h.cfg, w.cfg);
     }
@@ -952,7 +961,7 @@ mod tests {
         w.apply(reef_core::Command::SetLampLevelCap { channel: 3, cap: 0.25 }).unwrap();
         w.apply(reef_core::Command::SetUtcOffset { minutes: 90 }).unwrap();
         let h = hello(&w, 20);
-        assert_eq!(h.band_full_umol, w.equip.lamp.output(&[1.0; 4]));
+        assert_eq!(h.band_full_umol, w.equip.lamp.output(&[1.0; 5]));
         assert!(h.band_full_umol.iter().all(|v| *v >= 0.0) && h.band_full_umol.iter().any(|v| *v > 0.0));
         assert_eq!(h.scatter, w.params.light.scatter);
         assert_eq!(h.scatter_reach, w.params.light.scatter_reach);
