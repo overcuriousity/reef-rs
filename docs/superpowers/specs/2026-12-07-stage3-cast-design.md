@@ -81,7 +81,7 @@ Considered for how a species plugs in:
 |---|---|---|---|---|
 | Microbe grazer | copepod, *Tisbe* sp. | swarm | films, diatoms, single-celled grazers, detritus | corals, Aiptasia, crab |
 | Film grazer | trochus snail, *Trochus* sp. | forager | films on rock and glass | crab (rarely) |
-| Detritivore, inside | bristle worm, *Eurythoe complanata* | swarm | detritus and leftover food in rock insides and sand | crab |
+| Detritivore, inside | bristle worm, a small capitellid such as *Capitella* sp. | swarm | detritus with its microbes, in rock insides and sand | crab |
 | Detritivore, surfaces | amphipod, gammarid such as *Elasmopus* sp. | swarm | detritus and films on rock | crab; stage 4 fish |
 | Filter feeder | encrusting sponge, *Halisarca caerulea* | sessile | bacteria and drifting cells, dissolved organic carbon | — |
 | Nuisance | glass anemone, *Exaiptasia diaphana* | sessile | copepods, keeper food; carries symbiotic algae | keeper removes it |
@@ -100,8 +100,13 @@ Considered for how a species plugs in:
 - **Species names are to be checked** against the literature when each species file is written.
   *Halisarca caerulea* is chosen because the sponge loop (dissolved carbon taken up and shed as
   detritus) was shown on it (de Goeij et al. 2013, Science 342:108). *Exaiptasia diaphana* is a
-  model organism with good data on its symbionts. *Eurythoe complanata* is the common live-rock
-  fireworm, a scavenger and detritivore. The amphipod genus is the least settled.
+  model organism with good data on its symbionts. The bristle worm is a small deposit-feeding
+  capitellid (a few mm to about 2 cm) that swallows sediment with its detritus and microbes;
+  *Capitella* blooms where sediment is rich in organic matter, which signals overfeeding.
+  *Eurythoe complanata*, the common live-rock fireworm, was first chosen and dropped after review
+  (owner, 2026-12-07): it grows to about 15 cm, too large for the swarm plan, and is a crevice
+  scavenger rather than a deposit feeder. That *Capitella* occurs in reef live rock and sand is to
+  be checked. The amphipod genus is the least settled.
 - Amphipods and bristle worms move from "later patches" in master spec 12 into stage 3.
 - The crab's nip brings back the cost of a touch to corals that the hatchery dropped until stage 3
   (master spec 8), in a form a withdrawal can protect against.
@@ -194,6 +199,7 @@ Proposed for the framework's design round to confirm:
 
 Roughly in order of what each adds:
 
+- *Eurythoe complanata* fireworm: a forager-sized scavenger in rock crevices;
 - mantis shrimp (owner, 2026-12-07): a forager with a strike; a strong predator on snails and
   crustaceans;
 - *Trapezia* guard crab: lives only in Pocillopora, eats its mucus and defends it; travels with

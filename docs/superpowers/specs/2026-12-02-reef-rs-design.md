@@ -1041,7 +1041,8 @@ first, one species for each job the tank's cycle needs, plus one nuisance:
 
 - microbe grazer: copepod, *Tisbe* sp.;
 - film grazer: trochus snail, *Trochus* sp.;
-- detritivore inside rock and sand: bristle worm, *Eurythoe complanata*;
+- detritivore inside rock and sand: bristle worm, a small deposit-feeding capitellid
+  such as *Capitella* sp. (the fireworm *Eurythoe* was dropped: too large, a scavenger);
 - detritivore on surfaces: amphipod, a gammarid such as *Elasmopus* sp.;
 - filter feeder: encrusting sponge, *Halisarca caerulea*;
 - nuisance: glass anemone, *Exaiptasia diaphana*;
@@ -1092,7 +1093,7 @@ does not. How stage 3 is built:
   zoanthids, toadstool leather, sea fan.
 - Small animals: feather duster worm, nassarius snail, hermit crab, cleaner
   shrimp, pistol shrimp, bubble-tip anemone.
-- After stage 3, hitchhikers (2026-12-07): mantis shrimp, *Trapezia* guard crab
+- After stage 3, hitchhikers (2026-12-07): *Eurythoe* fireworm, mantis shrimp, *Trapezia* guard crab
   (lives in Pocillopora), *Berghia* nudibranch (eats Aiptasia), spaghetti worm,
   *Asterina* stars, *Ophiactis* brittle stars, *Stomatella* snails, chitons,
   vermetid snails, *Convolutriloba* flatworms, tunicates.
