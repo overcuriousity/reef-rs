@@ -1,25 +1,25 @@
 # The sheet of pulsing xenia: what a keeper reads about it.
 #
-# Every care statement names its source: a citation with the date it was read, or "recalled"
-# (known, but no source was opened when it was written). Written on 2026-12-06 without access
-# to sources: every statement is recalled. The owner reads it before it ships.
+# Every care statement says what the coral does in this simulation, and names the publication
+# that the behaviour rests on, with the date it was read. Behaviour the simulation does not
+# have is not stated, however well it is known of real corals.
 
 summary = "A soft coral of short, fleshy stalks, each crowned with feathery polyps that open and close in rhythm, cream in this tank. It lays down no stony skeleton. Here each polyp's network decides how far it opens and how hard it pulses: pulsing lifts its photosynthesis under the lamp and only costs in the dark."
 
 origin = "Shallow reefs of the Red Sea and the Indo-Pacific, on sunlit rock. Xenia is a genus of many similar species, and the pulsing ones kept in aquaria are seldom named to species. Common in aquarium culture, where it spreads by itself."
 
 [[care]]
-text = "It wants moderate to bright light and a moderate current."
-source = "recalled"
+text = "Its pulsing stirs the water at its polyps, so oxygen leaves the tissue faster and its symbionts can fix more carbon. Pulsing costs it carbon of its own."
+source = "Kremien et al. 2013, PNAS 110:8978 (read 2026-12-05): gross photosynthesis 7.1 times and respiration 2.1 times higher while pulsing"
 
 [[care]]
-text = "Its pulsing stirs the water at the polyps and carries away the oxygen they make, which lets its symbionts fix more carbon."
-source = "recalled"
+text = "Besides what its symbionts make, it takes up dissolved organic carbon from the water through its tissue."
+source = "Bednarz et al. 2012, J. Exp. Biol. 215:3672 (read 2026-12-06): 15 times as much carbon as it caught as particles"
 
 [[care]]
-text = "It grows fast and spreads over rock by creeping and by dropping pieces, and can crowd out slower neighbours."
-source = "recalled"
+text = "It spreads over rock: a colony starts new stalks where the rock is least crowded, and a stalk that stands apart from the rest becomes a colony of its own."
+source = "Benayahu & Loya 1985, Bull. Mar. Sci. 36:177, abstract (read 2026-12-07): Xenia macrospiculata colonises reef surfaces by moving and by asexual reproduction"
 
 [[care]]
-text = "Keepers watch its pulsing: it often slows or stops when the water changes."
-source = "recalled"
+text = "Water above 30 °C stresses it, as does light its symbionts cannot use. When the stress builds up it bleaches and loses its symbionts."
+source = "Coles et al. 2018, PeerJ 6:e5347 (read 2026-12-07): corals bleach 1 to 2 °C above their summer temperatures"

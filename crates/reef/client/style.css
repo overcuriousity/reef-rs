@@ -1094,3 +1094,33 @@ body.no-tank #caption {
 #fastforward .option:has(input:checked) .name {
   color: #a7d9cd;
 }
+
+/* Scrollbars of the panels and lists: thin and square, in the frame's colours, so that every
+   panel scrolls with the same bar (the browser's own light bar stood out on the dark panels). */
+.panel,
+.panel * {
+  scrollbar-width: thin;
+  scrollbar-color: #536166 #0d1416;
+}
+
+.panel::-webkit-scrollbar,
+.panel *::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.panel::-webkit-scrollbar-track,
+.panel *::-webkit-scrollbar-track {
+  background: #0d1416;
+}
+
+.panel::-webkit-scrollbar-thumb,
+.panel *::-webkit-scrollbar-thumb {
+  background: #536166;
+  border: 2px solid #0d1416;
+}
+
+.panel::-webkit-scrollbar-thumb:hover,
+.panel *::-webkit-scrollbar-thumb:hover {
+  background: #93a3a6;
+}
