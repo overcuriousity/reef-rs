@@ -244,7 +244,7 @@ pub struct EquipmentParams {
 }
 
 /// Replaces every `{ value, unit, source }` entry by its value, checking the annotations.
-pub(crate) fn strip_annotations(v: &toml::Value, path: &str) -> Result<toml::Value, String> {
+pub fn strip_annotations(v: &toml::Value, path: &str) -> Result<toml::Value, String> {
     let toml::Value::Table(t) = v else {
         return Err(format!("{path} must be an entry with value, unit and source"));
     };

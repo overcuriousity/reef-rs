@@ -13,7 +13,7 @@
 //! (413).
 //!
 //! The public questions (`/api/cell`, `/api/strain/{id}`, `/api/colony/{id}`, `/api/patch`,
-//! `/api/layer/NAME`, `/api/equipment`, `/api/history`) need no key. Each client may ask
+//! `/api/layer/NAME`, `/api/equipment`, `/api/advice`, `/api/history`) need no key. Each client may ask
 //! `QUESTIONS_PER_S` a second. A client is its peer address, an IPv6 one by its /64. Behind a
 //! reverse proxy every peer is the proxy, so with `behind_proxy` the client is the last entry of
 //! `X-Forwarded-For`: the entry the fronting proxy appended itself. Earlier entries are whatever
@@ -24,6 +24,7 @@
 //! `MAX_READING`, so that questions leave room in the simulation's request queue for the key
 //! holder's commands.
 
+use crate::serve::maintenance::{FastForwardPlan, FeedChoice, WaterChoice};
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
@@ -175,6 +176,7 @@ pub fn router(app: AppState) -> Router {
         .route("/api/history", get(history))
         .route("/api/layer/{name}", get(layer))
         .route("/api/equipment", get(equipment))
+        .route("/api/advice", get(advice))
         .route_layer(middleware::from_fn_with_state(app.clone(), limit_questions));
     Router::new()
         .merge(controls)
@@ -565,22 +567,34 @@ async fn command(State(app): State<AppState>, body: Bytes) -> Response {
 #[derive(Deserialize)]
 struct FastForwardBody {
     days: u64,
+    #[serde(default)]
+    feeding: FeedChoice,
+    #[serde(default)]
+    water: Option<WaterChoice>,
 }
 
-/// `POST /api/fast-forward`: `{"days": n}`; 202 `{"days": n}` as soon as it starts. The
+impl FastForwardBody {
+    fn plan(&self) -> FastForwardPlan {
+        FastForwardPlan { feeding: self.feeding.clone(), water: self.water.clone() }
+    }
+}
+
+/// `POST /api/fast-forward`: `{"days": n, "feeding"?: "livestock"|"feeder"|"none", "water"?:
+/// "changer"|"due"|"none"|{"every_days": d, "fraction": f}}` (`maintenance::FastForwardPlan`); 202 `{"days": n}` as soon as it starts. The
 /// simulation answers when it starts, not when it ends; frames show the progress.
 async fn fast_forward(State(app): State<AppState>, body: Bytes) -> Response {
-    let FastForwardBody { days } = match parse(&body) {
+    let parsed: FastForwardBody = match parse(&body) {
         Ok(b) => b,
         Err(r) => return r,
     };
+    let (days, plan) = (parsed.days, parsed.plan());
     let Some(days) = u32::try_from(days).ok().filter(|d| (1..=MAX_FAST_FORWARD_DAYS).contains(d)) else {
         let why = format!("days must be between 1 and {MAX_FAST_FORWARD_DAYS}");
         return error(StatusCode::UNPROCESSABLE_ENTITY, &why);
     };
     ask(
         &app,
-        Request::FastForward { days },
+        Request::FastForward { days, plan },
         StatusCode::ACCEPTED,
         StatusCode::INTERNAL_SERVER_ERROR,
         StatusCode::UNPROCESSABLE_ENTITY,
@@ -912,6 +926,51 @@ async fn inspect_reply(app: &AppState, q: Question) -> Response {
         return busy();
     };
     ask(app, Request::Inspect(q), StatusCode::OK, StatusCode::INTERNAL_SERVER_ERROR, StatusCode::BAD_REQUEST).await
+}
+
+/// `GET /api/advice`: the keeper's advice (`advice::world_part`) from the simulation, with the
+/// trends read from the log files off the runtime's threads. A log that cannot be read gives
+/// no trends, not an error.
+async fn advice(State(app): State<AppState>) -> Response {
+    let world_part = {
+        let Some(_place) = app.asking.enter() else {
+            return busy();
+        };
+        let Ok(reply) = app.sim.ask(Request::Inspect(Question::Advice)).await else {
+            return error(StatusCode::INTERNAL_SERVER_ERROR, "the simulation has stopped");
+        };
+        match reply {
+            Ok(v) => v,
+            Err(e) => return reply_error(&e, StatusCode::INTERNAL_SERVER_ERROR, StatusCode::BAD_REQUEST),
+        }
+    };
+    let Some(place) = app.reading.enter() else {
+        return busy();
+    };
+    let dir = app.store_log_dir.clone();
+    let step = world_part["step"].as_u64().unwrap_or(0);
+    let days = crate::serve::advice::AdviceParams::builtin().trend_days;
+    let read = tokio::task::spawn_blocking(move || {
+        let _place = place;
+        crate::serve::advice::trends(&dir, step, days)
+    })
+    .await;
+    // a log that stays unreadable is told once, not with every request
+    static TOLD: crate::serve::advice::OnceLog = crate::serve::advice::OnceLog::new();
+    let trends = match read {
+        Ok(Ok(t)) => {
+            TOLD.succeeded();
+            Some(t)
+        }
+        Ok(Err(why)) => {
+            if TOLD.failed() {
+                eprintln!("advice: the trends could not be read (told once until they can): {why}");
+            }
+            None
+        }
+        Err(_) => None,
+    };
+    axum::Json(crate::serve::advice::with_trends(world_part, trends)).into_response()
 }
 
 #[derive(Deserialize)]
@@ -1356,5 +1415,26 @@ mod tests {
         let r = file("/sprites/pocillopora_pink_polyp_upright_base.png".parse().unwrap()).await;
         assert_eq!(r.status(), StatusCode::OK);
         assert_eq!(r.headers()[header::CONTENT_TYPE], "image/png");
+    }
+
+    #[test]
+    fn fast_forward_body_parses_choices() {
+        use crate::serve::maintenance::{FeedChoice, WaterChoice, WaterName};
+        let body = |text: &str| parse::<FastForwardBody>(&Bytes::from(text.to_string()));
+        let plain = body(r#"{"days": 3}"#).unwrap();
+        assert_eq!((plain.days, plain.plan()), (3, FastForwardPlan::default()));
+        for (text, feeding) in [("livestock", FeedChoice::Livestock), ("feeder", FeedChoice::Feeder), ("none", FeedChoice::None)] {
+            assert_eq!(body(&format!(r#"{{"days": 1, "feeding": "{text}"}}"#)).unwrap().plan().feeding, feeding);
+        }
+        for (text, water) in [
+            (r#""changer""#, WaterChoice::Named(WaterName::Changer)),
+            (r#""due""#, WaterChoice::Named(WaterName::Due)),
+            (r#""none""#, WaterChoice::Named(WaterName::None)),
+            (r#"{"every_days": 7, "fraction": 0.15}"#, WaterChoice::Custom { every_days: 7.0, fraction: 0.15 }),
+        ] {
+            assert_eq!(body(&format!(r#"{{"days": 1, "water": {text}}}"#)).unwrap().plan().water, Some(water));
+        }
+        assert!(body(r#"{"days": 1, "feeding": "lots"}"#).is_err());
+        assert!(body(r#"{"days": 1, "water": "sometimes"}"#).is_err());
     }
 }

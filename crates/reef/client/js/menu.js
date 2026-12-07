@@ -62,6 +62,17 @@ export class Fading {
   }
 }
 
+// The entries everyone sees, and those only the key holder sees (index.html's panel ids).
+export const PUBLIC_ENTRIES = ["readouts", "layers", "species"];
+export const KEEPER_ENTRIES = ["care", "lamp", "shop", "fastforward", "aquarium"];
+
+// The entries to show: the key holder's only with the key; without a tank, of those only the
+// aquarium's (to start one).
+export function entriesShown({ keyed, noTank }) {
+  if (!keyed) return [...PUBLIC_ENTRIES];
+  return [...PUBLIC_ENTRIES, ...(noTank ? ["aquarium"] : KEEPER_ENTRIES)];
+}
+
 // The page's menu. `nav` holds one button per entry with `data-panel` naming its panel's id;
 // an entry whose panel is not on the page is marked `aria-disabled` and does nothing.
 // `onToggle(name, open)` hears of every panel opened and closed. The body carries the class
@@ -95,12 +106,25 @@ export class Menu {
       button.setAttribute("aria-controls", panel.id);
       button.addEventListener("click", () => this.toggle(button));
     }
+    // Escape closes the open panel and does nothing else (the coral's sheet waits for the next
+    // one); it is heard before the page's other Escapes, after the shop's while placing
     doc.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || !this.open) return;
+      if (e.stopImmediatePropagation) e.stopImmediatePropagation();
       const button = this.open;
       this.toggle(button);
       button.focus();
-    });
+    }, true);
+  }
+
+  // Shows only the entries named; the others' buttons are hidden, and an open panel whose
+  // entry is hidden is closed.
+  setShown(names) {
+    for (const button of this.nav.querySelectorAll("button[data-panel]")) {
+      const shown = names.includes(button.dataset.panel);
+      button.hidden = !shown;
+      if (!shown && this.open === button) this.toggle(button);
+    }
   }
 
   // Opens the entry's panel, or closes it when it is open; another open panel is closed first.

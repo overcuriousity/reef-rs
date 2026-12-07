@@ -32,12 +32,16 @@ import { captionOf } from "./runin.js";
 import { Shop, placeUnder } from "./shop.js";
 import { ghostImage, outlineImage } from "./ghost.js";
 import { makeReflectance } from "./colour.js";
-import { Controls } from "./controls.js";
+import { Key } from "./key.js";
+import { Lamp } from "./lamp.js";
+import { AdviceSource, anyDue } from "./advice.js";
+import { Care } from "./care.js";
+import { FastForward } from "./fastforward.js";
 import { coralSceneOf, materialsOf } from "./coralscene.js";
 import { CoralFeed, Corals } from "./corals.js";
 import { Inspector, Selection } from "./inspector.js";
 import { Layers, isClick, cellUnder } from "./layers.js";
-import { Menu } from "./menu.js";
+import { Menu, entriesShown } from "./menu.js";
 import { PROTOCOL, Tank, PerTank } from "./protocol.js";
 import { Readouts, showQuick, groupName } from "./readouts.js";
 import { Scene, lampColours, lampChannelsOf, lampRetryS, channelLight } from "./scene.js";
@@ -56,19 +60,36 @@ const tank = new Tank();
 // relative to this page, like the stream
 const api = new Api(location.href);
 const readouts = new Readouts(document.getElementById("readouts"), api);
-const controls = new Controls(document.getElementById("controls"), api);
+const key = new Key(document.querySelector('[data-k="lock"]'), document.getElementById("keyform"), api);
+const keyNow = () => key.key;
+const refused = (err) => key.refused(err);
+const lamp = new Lamp(document.getElementById("lamp"), api, keyNow, refused);
+// the keeper's advice, read while the key is held (advice.js); Care shows it, and its menu
+// entry carries a mark while something is due
+const advice = new AdviceSource(api, keyNow);
+const care = new Care(document.getElementById("care"), api, keyNow, refused, advice);
+const fastForward = new FastForward(document.getElementById("fastforward"), api, keyNow, refused, advice);
+advice.onChange = (a) => {
+  care.showAdvice(a);
+  fastForward.show(a, null);
+  const entry = document.querySelector('#menu button[data-panel="care"]');
+  entry.classList.toggle("due", anyDue(a));
+  entry.setAttribute("aria-label", anyDue(a) ? "Care, advice due" : "Care");
+};
+// whether the server has a tank (the stream says when it has none)
+let noTank = false;
 const inspector = new Inspector(document.getElementById("inspector"), api, () => tank.frame, () => live,
   () => (shown ? shown.hello : null));
 const sheets = new Sheets(document.getElementById("species"), api, new URL("shop/", location.href).href);
 const caption = document.getElementById("caption");
 // what the life cycle's panel judges by: the newest frame, or that the server has no tank
 const stateNow = () => (tank.none ? { mode: "NoTank" } : tank.frame);
-const aquarium = new Aquarium(document.getElementById("aquarium"), api, () => controls.key, stateNow);
+const aquarium = new Aquarium(document.getElementById("aquarium"), api, keyNow, stateNow);
 // the frag being placed, as drawn over the tank's picture (ghost.js), or null
 let ghost = null;
 // what the shop sets frags into: the tank now shown, its places, whether the stream is live,
 // and where the frag being placed is drawn
-const shop = new Shop(document.getElementById("shop"), api, new URL("shop/", location.href).href, () => controls.key,
+const shop = new Shop(document.getElementById("shop"), api, new URL("shop/", location.href).href, keyNow,
   () => (shown && !tank.none ? {
     artAt: (x, y) => view.artAt(x, y),
     placeOf: (art) => placeUnder(shown.scene, shown.scene.width, art.x, art.y),
@@ -83,11 +104,15 @@ const shop = new Shop(document.getElementById("shop"), api, new URL("shop/", loc
   } : null));
 // the coral clicked in the tank, with its bar (inspector.js: Selection)
 const selectionBar = document.getElementById("selection");
-const selection = new Selection(selectionBar, api, () => controls.key, {
+const selection = new Selection(selectionBar, api, keyNow, {
   rowsNow: () => (tank.frame ? tank.frame.colonies || [] : []),
   helloNow: () => (shown ? shown.hello : null),
   stalksNow: () => (shown && shown.corals.shapes ? shown.corals.shapes.stalks : []),
-  onName: (id) => inspector.showColony(id),
+  // a pick opens its sheet; deselecting closes a colony's sheet (not a cell's)
+  onSelect: (pick) => {
+    if (pick) inspector.showColony(pick.id);
+    else if (inspector.showsColony()) inspector.close();
+  },
 });
 selection.onChange = () => {
   placeCorner();
@@ -115,12 +140,14 @@ function layerPicture() {
   return layers.image(shown.scene.width, shown.scene.height, shown.scene.cellPx, cs ? cs.hitColony : null, ids);
 }
 view.overlay = () => [layerPicture(), ghost, selectionOutline()];
-controls.onKey = () => {
+key.onChange = () => {
+  showEntries();
+  advice.keyChanged();
   aquarium.keyChanged();
   shop.keyChanged();
   selection.keyChanged();
 };
-inspector.keyNow = () => controls.key;
+inspector.keyNow = keyNow;
 const layers = new Layers(document.getElementById("layers"), api, {
   isLive: () => live,
   // with a layer shown the view stands still: what is read stays in place
@@ -129,16 +156,34 @@ const layers = new Layers(document.getElementById("layers"), api, {
     view.draw();
   },
 });
-new Menu(document, document.getElementById("menu"), {
+const menu = new Menu(document, document.getElementById("menu"), {
   onToggle(name, open) {
     if (name === "readouts") readouts.setOpen(open);
     if (name === "layers") layers.setOpen(open);
-    if (name === "controls") controls.setOpen(open);
+    if (name === "lamp") lamp.setOpen(open);
+    if (name === "care") care.setOpen(open);
+    if (name === "fastforward") fastForward.setOpen(open);
     if (name === "species") sheets.setOpen(open);
     if (name === "shop") shop.setOpen(open);
     if (name === "aquarium") aquarium.setOpen(open);
   },
 });
+// The other keeper's panels: what they had accepted reads the advice again, a 401 forgets the key.
+for (const panel of [aquarium, shop, selection]) {
+  panel.onAccepted = () => advice.refresh();
+  panel.onRefused = refused;
+}
+// closing a coral's sheet by hand deselects the coral (outline and bar go with it)
+inspector.onClose = (colony) => {
+  if (colony) selection.select(null);
+};
+// the menu does not fade while the key's form is open
+key.onForm = (open) => menu.fading.hold("key", open);
+// The menu offers the key holder's entries only with the key (menu.js: entriesShown).
+function showEntries() {
+  menu.setShown(entriesShown({ keyed: key.key !== null, noTank }));
+}
+showEntries();
 // A click on the tank (not a drag) while no frag is being placed: with a
 // species sheet open, the fit of a frag at that place (shop.js: placeUnder); otherwise the
 // coral drawn on top there is selected (coralscene.js: colonyAt), and a click on water, rock
@@ -282,13 +327,13 @@ async function askForLamp() {
 }
 
 // The lamp's glow at the levels of the newest frame, from the channels' colours at full level,
-// which the Controls panel shows beside each channel too.
+// which the Lamp panel shows beside each channel too.
 function showLamp() {
   if (!shown || !shown.lampChannels || !tank.frame) return;
   const full = shown.hello.band_full_umol;
   const colours = lampColours(shown.scene.converter, shown.lampChannels, shown.lampChannels.map(() => 1), full);
   view.setLamp(colours, tank.frame.lamp);
-  controls.setChannelColours(colours);
+  lamp.setChannelColours(colours);
 }
 
 // A sprite file decoded by the browser: drawn to a canvas and read back.
@@ -406,7 +451,14 @@ connect(streamUrl(), tank, {
       readouts.frame(t.frame);
       // a colony taken out (here or elsewhere) is no longer selected
       selection.frame();
-      controls.frame(t.frame);
+      lamp.frame(t.frame);
+      care.frame(t.frame);
+      fastForward.frame(t.frame);
+      advice.frame(t.frame);
+      if (noTank) {
+        noTank = false;
+        showEntries();
+      }
       caption.textContent = captionOf(t.frame);
       aquarium.frame(t.frame, performance.now() / 1000);
     }
@@ -422,10 +474,12 @@ connect(streamUrl(), tank, {
     document.body.classList.toggle("no-tank", none);
     if (none) {
       caption.textContent = captionOf({ mode: "NoTank" });
-      controls.setNoTank(true);
+      noTank = true;
+      showEntries();
       aquarium.frame(null, performance.now() / 1000);
       inspector.close();
       selection.select(null);
+      advice.frame(null);
     }
     // another protocol: nothing is asked again
     if (status === "mismatch") clearTimeout(lampTimer);

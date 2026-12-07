@@ -143,13 +143,13 @@ fn migrate_steps(input: &Path, out: &Path, opts: MigrateOptions, steps: u64) -> 
     // Settle under the fast-forward rules; the key holder's own settings come back after.
     // They are set directly, not through commands, so no action the key holder never took is
     // recorded.
-    let own = maintenance::fast_forward_rules(&mut world);
+    let own = maintenance::fast_forward_rules(&mut world, &maintenance::FastForwardPlan::default());
     let start = world.inventory();
     // The last two tank days, each judged by its mean: [the last day, the day before].
     let mut days = [DayMean::default(); 2];
     pool.install(|| {
         for i in 0..steps {
-            maintenance::before_step(&mut world);
+            maintenance::before_step(&mut world, &maintenance::FastForwardPlan::default());
             world.step();
             let day = ((steps - 1 - i) / STEPS_PER_DAY) as usize;
             if day < days.len() {

@@ -580,6 +580,10 @@ cell to cell by the current.
     amount in `reef run` (two frags in 455 L got 2.27 g a day and the water
     filled with nitrate and phosphate) and fast forward's "what the corals ate
     and lacked the day before". **(author's call on the share)**
+    From 2026-12-07 (keeper panels design) the day's food is the sum of a share
+    for each group of organisms that eats added food, the corals' share being
+    the one above, still under the tank's cap; each kind of organism from stage
+    3 on brings its own share.
 - **Minerals are always ideal (owner's decision).** The mineral make-up of the
   water (salinity, calcium, magnesium, alkalinity) is taken to be at its best
   at all times, and any water that enters the tank is ideal seawater. Mineral
@@ -1027,7 +1031,9 @@ read through PyMeeus, an implementation of Meeus' *Astronomical Algorithms*,
 on 2026-12-05; the book and a published moon table could not be opened, and a
 check against such a table stays open.
 
-**Stage 3: copepods and the trochus snail.** Animal framework and hatchery.
+**Stage 3: copepods, the trochus snail and everything that typically travels
+with live rock.** Animal framework and hatchery. (Widened by the owner on
+2026-12-07.)
 
 **Stage 4: the ocellaris clownfish.** Learning during life.
 

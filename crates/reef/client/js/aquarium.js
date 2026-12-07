@@ -6,6 +6,7 @@
 // `api/export`, `api/import`, `api/run-in/abandon`, `api/run-in/go-live`.
 
 import { failureText } from "./api.js";
+import { acceptedText, commandFor, sendCommand, shown } from "./controls.js";
 import { NewTank } from "./newtank.js";
 import { Pace, modeOf, progressLines, progressOf } from "./runin.js";
 import { STEPS_PER_DAY } from "./readouts.js";
@@ -64,6 +65,9 @@ export class Aquarium {
     this.busy = false;
     this.pace = new Pace();
     this.shownMode = null;
+    // told of an accepted request, and of every refusal (main.js: the advice, the key)
+    this.onAccepted = () => {};
+    this.onRefused = () => {};
     this.newTank = new NewTank(this.part("new"), api, keyNow, () => this.liveDay(), () => this.changed(),
       (text, bad) => this.say(text, bad));
     this.part("export").addEventListener("click", () => this.exportTank());
@@ -74,6 +78,10 @@ export class Aquarium {
     });
     this.part("abandon").addEventListener("click", () => this.abandon());
     this.part("go-live").addEventListener("click", () => this.goLive());
+    this.part("tz").addEventListener("submit", (e) => {
+      e.preventDefault();
+      this.setUtcOffset(this.part("tz-minutes").value);
+    });
   }
 
   el(tag, text, attrs = {}) {
@@ -128,7 +136,6 @@ export class Aquarium {
     const keyed = this.keyNow() !== null;
     const state = this.stateNow();
     const mode = modeOf(state);
-    this.part("no-key").hidden = keyed;
     this.part("with-key").hidden = !keyed;
     const lines = {
       none: ["Aquarium: none"],
@@ -147,11 +154,36 @@ export class Aquarium {
     this.part("new").hidden = mode === "runin" || mode === "ff";
     this.part("files").hidden = mode !== "live" && mode !== "none";
     this.part("export").hidden = mode !== "live";
+    this.part("tz").hidden = mode !== "live";
     if (mode !== this.shownMode) {
       this.shownMode = mode;
       this.newTank.render();
       if (keyed) this.readList();
+      if (keyed && mode === "live") this.readZone();
     }
+  }
+
+  // The tank's time zone into its form, while live.
+  async readZone() {
+    try {
+      const e = await this.api.get("api/equipment");
+      if (!e.fast_forward) this.part("tz-minutes").value = shown(e.utc_offset_minutes);
+    } catch {
+      // the form keeps what it shows
+    }
+  }
+
+  async setUtcOffset(minutes) {
+    let body;
+    try {
+      body = commandFor("SetUtcOffset", { minutes });
+    } catch (err) {
+      return this.say(err.message, true);
+    }
+    const answer = await this.send("sending", (key) => sendCommand(this.api, key, body));
+    if (!answer) return;
+    this.say(acceptedText(answer), !answer.saved);
+    this.readZone();
   }
 
   async readList() {
@@ -162,6 +194,7 @@ export class Aquarium {
       if (key === this.keyNow()) this.showList(rowsOf(answer));
     } catch (err) {
       if (key === this.keyNow()) this.say(`the list could not be read: ${err.text || err.message}`, true);
+      this.onRefused(err);
     }
   }
 
@@ -186,9 +219,12 @@ export class Aquarium {
     this.busy = true;
     this.say(`${what}...`);
     try {
-      return await request(this.keyNow());
+      const answer = await request(this.keyNow());
+      this.onAccepted();
+      return answer;
     } catch (err) {
       this.say(failureText(err), true);
+      this.onRefused(err);
       // what the server holds now is read again: it may have been done in part
       this.changed();
       return null;

@@ -3,7 +3,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { Selection, pickOf } from "../client/js/inspector.js";
+import { readFileSync } from "node:fs";
+
+import { Inspector, Selection, pickOf } from "../client/js/inspector.js";
 import { FakeDocument, build, settle } from "./fakedom.mjs";
 
 const HELLO = {
@@ -25,7 +27,6 @@ const KEY = "k".repeat(24);
 function selectionOn({ key = KEY } = {}) {
   const doc = new FakeDocument();
   const bar = build(doc, ["div", { id: "selection", hidden: "" },
-    ["button", { type: "button", "data-sel": "name" }],
     ["button", { type: "button", "data-sel": "remove" }, "Remove"],
     ["button", { type: "button", "data-sel": "cut" }, "Cut stalk"],
     ["span", { "data-sel": "note" }]]);
@@ -43,17 +44,17 @@ function selectionOn({ key = KEY } = {}) {
       return this.refuse ? Promise.reject(this.refuse) : Promise.resolve({ step: 1, saved: false });
     },
   };
-  const named = [];
+  const selected = [];
   let rows = ROWS;
   let stalks = STALKS;
   const sel = new Selection(bar, api, () => key, {
     rowsNow: () => rows,
     helloNow: () => HELLO,
     stalksNow: () => stalks,
-    onName: (id) => named.push(id),
+    onSelect: (pick) => selected.push(pick ? pick.id : null),
   });
   const part = (name) => bar.querySelector(`[data-sel="${name}"]`);
-  return { doc, bar, api, sel, part, named, setRows: (r) => (rows = r), setStalks: (st) => (stalks = st) };
+  return { doc, bar, api, sel, part, selected, setRows: (r) => (rows = r), setStalks: (st) => (stalks = st) };
 }
 
 test("a_pick_names_the_colony_its_species_and_its_stalk_among_its_own", () => {
@@ -66,20 +67,58 @@ test("a_pick_names_the_colony_its_species_and_its_stalk_among_its_own", () => {
   assert.equal(pickOf({ colony: 8, stalk: null }, ROWS, HELLO, STALKS), null, "no row, no pick");
 });
 
-test("clicking_a_coral_selects_it", () => {
+test("clicking_a_coral_selects_it_and_opens_its_sheet", () => {
   const t = selectionOn();
   assert.ok(t.bar.hidden);
   t.sel.click({ colony: 0, stalk: null });
-  assert.ok(!t.bar.hidden);
-  assert.equal(t.part("name").textContent, "Pocillopora damicornis, green");
+  assert.ok(!t.bar.hidden, "with the key its bar is shown");
   assert.equal(t.sel.id, 4);
   assert.equal(t.sel.colonyIndex(), 0);
+  assert.deepEqual(t.selected, [4], "the sheet is asked for once");
   // the outline follows the colony by its id when the rows change
   t.setRows([ROWS[1], ROWS[0]]);
   assert.equal(t.sel.colonyIndex(), 1);
-  // the name opens the inspector's colony view
-  t.part("name").click();
-  assert.deepEqual(t.named, [4]);
+});
+
+test("clicking_water_closes_the_sheet", () => {
+  const t = selectionOn();
+  t.sel.click({ colony: 0, stalk: null });
+  t.sel.click(null);
+  assert.deepEqual(t.selected, [4, null]);
+});
+
+test("escape_deselects", () => {
+  const t = selectionOn();
+  t.sel.click({ colony: 0, stalk: null });
+  t.doc.dispatch({ type: "keydown", key: "Escape" });
+  assert.equal(t.sel.id, null);
+  assert.deepEqual(t.selected, [4, null]);
+  // with nothing selected Escape is not a deselection
+  t.doc.dispatch({ type: "keydown", key: "Escape" });
+  assert.deepEqual(t.selected, [4, null]);
+});
+
+test("the_page_has_no_name_button_in_the_bar", () => {
+  const html = readFileSync(new URL("../client/index.html", import.meta.url), "utf8");
+  assert.ok(!html.includes('data-sel="name"'));
+});
+
+test("the_inspector_says_whether_it_shows_a_colony", () => {
+  const doc = new FakeDocument();
+  const root = build(doc, ["section", { hidden: "" },
+    ["button", { "data-i": "close" }], ["h2", { "data-i": "title" }], ["p", { "data-i": "note" }],
+    ["div", { "data-i": "body" }]]);
+  doc.body.append(root);
+  const api = { get: () => new Promise(() => {}) };
+  const inspector = new Inspector(root, api, () => null);
+  assert.equal(inspector.showsColony(), false);
+  inspector.showColony(4);
+  assert.equal(inspector.showsColony(), true);
+  inspector.showCell(1, 2);
+  assert.equal(inspector.showsColony(), false, "a cell's sheet is no colony's");
+  inspector.showColony(4);
+  inspector.close();
+  assert.equal(inspector.showsColony(), false);
 });
 
 test("with_the_key_remove_is_offered_and_sends_RemoveCoral_after_confirm", async () => {
@@ -118,10 +157,11 @@ test("declining_the_confirmation_sends_nothing", async () => {
   assert.ok(!t.bar.hidden, "still selected");
 });
 
-test("without_the_key_neither_is_shown", () => {
+test("without_the_key_no_bar_is_shown", () => {
   const t = selectionOn({ key: null });
   t.sel.click({ colony: 1, stalk: 1 });
-  assert.ok(!t.bar.hidden);
+  assert.ok(t.bar.hidden, "the sheet opens; the bar is the key holder's");
+  assert.deepEqual(t.selected, [7]);
   assert.ok(t.part("remove").hidden);
   assert.ok(t.part("cut").hidden);
 });
@@ -174,4 +214,36 @@ test("a_stalk_is_no_longer_picked_once_its_colony_gained_or_lost_one", () => {
   assert.ok(t.part("cut").hidden);
   t.sel.cut();
   assert.equal(t.api.cuts.length, 0);
+});
+
+test("remove_tells_the_page_it_was_accepted_or_refused", async () => {
+  const t = selectionOn();
+  const told = [];
+  t.sel.onAccepted = () => told.push("accepted");
+  t.sel.onRefused = (err) => told.push(err.status);
+  t.sel.click({ colony: 2, stalk: null });
+  t.part("remove").click();
+  await settle();
+  t.api.refuse = { status: 401, text: "" };
+  t.sel.click({ colony: 0, stalk: null });
+  t.part("remove").click();
+  await settle();
+  assert.deepEqual(told, ["accepted", 401]);
+});
+
+test("closing_the_sheet_says_whether_it_showed_a_colony", () => {
+  const doc = new FakeDocument();
+  const root = build(doc, ["section", { hidden: "" },
+    ["button", { "data-i": "close" }], ["h2", { "data-i": "title" }], ["p", { "data-i": "note" }],
+    ["div", { "data-i": "body" }]]);
+  doc.body.append(root);
+  const inspector = new Inspector(root, { get: () => new Promise(() => {}) }, () => null);
+  const closed = [];
+  inspector.onClose = (colony) => closed.push(colony);
+  inspector.showColony(4);
+  root.querySelector('[data-i="close"]').click();
+  inspector.showCell(1, 2);
+  doc.dispatch({ type: "keydown", key: "Escape" });
+  assert.deepEqual(closed, [true, false]);
+  assert.equal(root.hidden, true);
 });

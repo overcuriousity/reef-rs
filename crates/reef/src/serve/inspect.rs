@@ -44,6 +44,8 @@ pub enum Question {
     },
     /// The equipment's settings.
     Equipment,
+    /// The keeper's advice, without the trends from the log (`advice::world_part`).
+    Advice,
     /// Every species the tank knows.
     SpeciesList,
     /// A species' sheet, by name.
@@ -117,6 +119,7 @@ pub fn answer(world: &World, q: &Question, fast_forward: bool) -> Result<Value, 
         Question::Patch { layer, x, y } => patch(world, layer, x, y),
         Question::Layer { ref name } => layer(world, name),
         Question::Equipment => equipment(world, fast_forward),
+        Question::Advice => Ok(crate::serve::advice::world_part(world, fast_forward)),
         Question::SpeciesList => Ok(species_list(world)),
         Question::Species { .. } | Question::Fit { .. } => answer_known(world, &Known::of(world), q),
     }
@@ -583,6 +586,30 @@ fn strain(world: &World, id: u32) -> Result<Value, InspectError> {
 /// in file order (day files in day order, each from the top); a row whose step is not above the
 /// last point kept takes the place of every kept point from its step on (the latest written
 /// wins), and rows above `current_step`, the tank's step now, are left out.
+/// Hands every chem row of the measurement log's day files `from_day..=to_day` to `row`, in
+/// the files' order. A missing day file is skipped; any other read failure is an error in words.
+pub fn chem_rows(log_dir: &Path, from_day: u64, to_day: u64, mut row: impl FnMut(&Value)) -> Result<(), String> {
+    for day in from_day..=to_day {
+        let path = log_dir.join(format!("measurements-day-{day:06}.jsonl"));
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+        };
+        for line in text.lines() {
+            // Cheap test first: most rows are not chem rows.
+            if !line.contains("\"chem\"") {
+                continue;
+            }
+            let Ok(r) = serde_json::from_str::<Value>(line) else { continue };
+            if r["kind"] == "chem" {
+                row(&r);
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn history(
     log_dir: &Path,
     field: &str,
@@ -600,33 +627,18 @@ pub fn history(
         return Err(InspectError::BadRequest(format!("at most {MAX_DAYS} days")));
     }
     let mut points: Vec<(u64, f64)> = Vec::new();
-    for day in from_day..=to_day {
-        let path = log_dir.join(format!("measurements-day-{day:06}.jsonl"));
-        let text = match std::fs::read_to_string(&path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(InspectError::Internal(format!("cannot read {}: {e}", path.display()))),
-        };
-        for line in text.lines() {
-            // Cheap test first: most rows are not chem rows.
-            if !line.contains("\"chem\"") {
-                continue;
+    chem_rows(log_dir, from_day, to_day, |row| {
+        if let (Some(step), Some(v)) = (row["step"].as_u64(), row[field].as_f64()) {
+            if step > current_step {
+                return;
             }
-            let Ok(row) = serde_json::from_str::<Value>(line) else { continue };
-            if row["kind"] != "chem" {
-                continue;
+            while points.last().is_some_and(|(kept, _)| *kept >= step) {
+                points.pop();
             }
-            if let (Some(step), Some(v)) = (row["step"].as_u64(), row[field].as_f64()) {
-                if step > current_step {
-                    continue;
-                }
-                while points.last().is_some_and(|(kept, _)| *kept >= step) {
-                    points.pop();
-                }
-                points.push((step, v));
-            }
+            points.push((step, v));
         }
-    }
+    })
+    .map_err(InspectError::Internal)?;
     let n = points.len();
     let thinned: Vec<Value> = if n <= MAX_POINTS {
         points.iter().map(|(s, v)| json!([s, v])).collect()
@@ -1457,5 +1469,44 @@ mod tests {
         let t = std::time::Instant::now();
         answer(&w, &Question::Patch { layer, x, y }, false).unwrap();
         println!("TIMING cells {n}: colony {colony_ms:.1} ms, patch {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
+    }
+
+    #[test]
+    fn advice_answers_feeding_and_water() {
+        let w = crate::test_world::small(3, 0);
+        let v = answer(&w, &Question::Advice, false).unwrap();
+        assert_eq!(v["feeding"]["groups"][0]["group"], "corals", "{v}");
+        assert_eq!(v["feeding"]["groups"][0]["count"], 0);
+        assert_eq!(v["feeding"]["suggested_g_day"], 0.0);
+        assert!(v["feeding"]["cap_g_day"].as_f64().unwrap() > 0.0);
+        assert_eq!(v["water"]["readings"].as_array().unwrap().len(), 4);
+        assert_eq!(v["water"]["readings"][0]["field"], "No3");
+        assert_eq!(v["water"]["due"], false);
+        assert!(v["water"]["suggested_fraction"].is_null());
+        assert_eq!(v["step"], w.step);
+    }
+
+    #[test]
+    fn advice_names_its_trend_window_and_no_next_change_during_a_fast_forward() {
+        let mut w = crate::test_world::small(3, 0);
+        w.equip.changer = reef_core::equipment::WaterChanger { every_days: 7.0, fraction: 0.1 };
+        let v = answer(&w, &Question::Advice, false).unwrap();
+        assert_eq!(v["water"]["trend_days"], crate::serve::advice::AdviceParams::builtin().trend_days);
+        assert!(v["water"]["next_change_step"].is_u64());
+        // the changer then is the run's, not the keeper's
+        let v = answer(&w, &Question::Advice, true).unwrap();
+        assert!(v["water"]["next_change_step"].is_null(), "{v}");
+    }
+
+    #[test]
+    fn advice_is_due_when_nitrate_is_over() {
+        let mut w = crate::test_world::small(3, 0);
+        let limit = crate::serve::advice::AdviceParams::builtin().no3_limit;
+        let f = reef_core::fields::Field::No3 as usize;
+        w.pool[f] *= 2.0 * limit / w.conc_pool()[f];
+        let v = answer(&w, &Question::Advice, false).unwrap();
+        assert_eq!(v["water"]["due"], true);
+        assert_eq!(v["water"]["suggested_fraction"], 0.25);
+        assert_eq!(v["water"]["readings"][0]["over"], true);
     }
 }

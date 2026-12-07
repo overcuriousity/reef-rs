@@ -161,9 +161,9 @@ select,
 input {
   font: inherit;
   color: inherit;
-  background: rgba(25, 25, 25, 0.85);
-  border: 1px solid #555;
-  border-radius: 4px;
+  background: #142023;
+  border: 1px solid #536166;
+  border-radius: 0;
   padding: 3px 8px;
 }
 
@@ -171,16 +171,33 @@ button {
   cursor: pointer;
 }
 
+button:hover:not(:disabled) {
+  border-color: #93a3a6;
+}
+
 button[aria-expanded="true"],
 button[aria-pressed="true"] {
-  background: #efefef;
-  color: #111;
+  background: #28473f;
+  border-color: #a7d9cd;
+  color: #e5eceb;
+}
+
+button.go {
+  background: #28473f;
+  border-color: #a7d9cd;
 }
 
 button[aria-disabled="true"],
 button:disabled {
-  color: #777;
+  color: #6c7a7d;
+  border-color: #3b4548;
   cursor: default;
+}
+
+input[type="checkbox"],
+input[type="radio"],
+input[type="range"] {
+  accent-color: #a7d9cd;
 }
 
 :focus-visible {
@@ -193,12 +210,14 @@ button:disabled {
   right: 8px;
   top: 44px;
   box-sizing: border-box;
-  width: min(340px, calc(100vw - 16px));
+  width: min(360px, calc(100vw - 16px));
   max-height: calc(100vh - 52px);
   overflow-y: auto;
-  padding: 8px 12px;
-  border-radius: 6px;
-  background: rgba(25, 25, 25, 0.92);
+  padding: 10px 14px;
+  border: 1px solid #536166;
+  border-radius: 0;
+  background: rgba(13, 20, 22, 0.95);
+  color: #e5eceb;
   font-variant-numeric: tabular-nums;
 }
 
@@ -565,75 +584,284 @@ button:disabled {
   text-align: left;
 }
 
-/* ---- the controls ---- */
+/* ---- the key and the keeper's panels ---- */
 
-#controls fieldset {
+#menu .lock {
+  display: flex;
+  align-items: center;
+  padding: 3px 7px;
+  color: #93a3a6;
+}
+
+/* unlocked: the shackle opens, sea-green */
+#menu .lock.unlocked {
+  color: #a7d9cd;
+  background: #142023;
+  border-color: #536166;
+}
+
+#menu .lock.unlocked .shackle {
+  d: path("M5 7V5a3 3 0 0 1 5.6-1.5");
+}
+
+/* advice is waiting in Care (care.js) */
+#menu button.due::after {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 6px;
+  vertical-align: 1px;
+  background: #d7b77a;
+}
+
+#keyform {
+  position: fixed;
+  right: 8px;
+  top: 44px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid #536166;
+  background: rgba(13, 20, 22, 0.95);
+}
+
+#keyform input {
+  width: 14em;
+}
+
+#keyform .result:empty {
+  display: none;
+}
+
+.panel fieldset {
   margin: 0;
   padding: 0;
   border: 0;
   min-width: 0;
 }
 
-#controls form {
+.panel fieldset:disabled {
+  opacity: 0.5;
+}
+
+.panel .result {
+  min-height: 1.4em;
+  margin: 8px 0 0;
+  color: #a7d9cd;
+}
+
+.panel .result.bad,
+.panel .bad {
+  color: #d0837a;
+}
+
+.panel .tag {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border: 1px solid #536166;
+  font-size: 11px;
+  font-weight: 400;
+  color: #93a3a6;
+}
+
+.panel .tag.warn {
+  border-color: #d7b77a;
+  color: #d7b77a;
+}
+
+.keeper-panel h3 {
+  margin-top: 14px;
+  color: #a7d9cd;
+}
+
+/* a row of a keeper's panel: a title, inputs and a button at the end */
+.panel .row {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 6px;
-  margin: 4px 0;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
 }
 
-#controls form .title {
-  flex: 1 0 100%;
-  color: #b8b8b8;
+.panel .row .title {
+  flex: 0 0 7.5em;
+  color: #93a3a6;
 }
 
-/* a lamp channel's colour at full level, in front of its name (controls.js) */
-#controls .swatch.channel {
+.panel .row > button:last-child {
+  margin-left: auto;
+}
+
+.panel .row input[type="number"] {
+  width: 5em;
+}
+
+.panel .row input[type="range"] {
+  flex: 1;
+  min-width: 0;
+}
+
+.panel .row output {
+  width: 3.5em;
+  text-align: right;
+}
+
+.panel .buttons {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+/* a lamp channel's colour at full level, in front of its name (lamp.js) */
+.panel .swatch.channel {
   display: inline-block;
   margin-right: 6px;
   border-radius: 0;
   outline: 1px solid #3b4548;
 }
 
-#controls [data-c="hand"] label {
+/* Care (care.js) */
+.care-part {
+  padding: 4px 0 10px;
+  border-bottom: 1px solid #263236;
+}
+
+.care-part:last-child {
+  border-bottom: 0;
+}
+
+.care-part h3 {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
-#controls [data-c="hand"] .title {
-  width: 6em;
-  flex: none;
+.care-part .row h3 {
+  margin: 0;
 }
 
-#controls [data-c="hand"] input[type="range"] {
-  flex: 1;
-  min-width: 0;
+.panel .advice {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px 12px;
+  padding: 8px 10px;
+  border: 1px solid #263236;
+  background: #142023;
 }
 
-#controls [data-c="hand"] output {
-  width: 4em;
+.panel .advice .label,
+.panel .targets .label {
+  display: block;
+  font-size: 11px;
+  color: #93a3a6;
+}
+
+.panel .advice b {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.panel .advice .groups {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 11px;
+  color: #93a3a6;
+}
+
+.panel .box {
+  margin: 8px 0 0;
+  padding: 6px 10px;
+  border: 1px solid #263236;
+}
+
+.panel .box > .row:first-child {
+  justify-content: space-between;
+}
+
+.panel .switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  color: #93a3a6;
+}
+
+.panel .meals {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.panel .meals button {
+  min-width: 2.2em;
+}
+
+.panel .times {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.panel .note.warn {
+  color: #d7b77a;
+  font-size: 11px;
+}
+
+.panel table.readings {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.panel table.readings th {
+  font-weight: 400;
+  color: #93a3a6;
+  text-align: right;
+  padding: 0 0 3px;
+}
+
+.panel table.readings th:first-child,
+.panel table.readings td:first-child {
+  text-align: left;
+}
+
+.panel table.readings td {
+  border-top: 1px solid #263236;
+  padding: 4px 0;
   text-align: right;
 }
 
-#controls input[type="number"] {
-  width: 5.5em;
+.panel table.readings tr.over td:nth-child(2),
+.panel table.readings tr.over td:nth-child(3) {
+  color: #d7b77a;
 }
 
-#controls input[type="text"] {
-  width: 9em;
+.panel .targets {
+  display: grid;
+  grid-template-columns: 1fr 3.5em 5.5em 3.5em;
+  gap: 4px 8px;
+  align-items: center;
 }
 
-#controls .result {
-  min-height: 1.4em;
+.panel .targets .now {
+  text-align: right;
 }
 
-#controls .result.bad {
-  color: #eb6263;
+.panel .targets input {
+  width: 100%;
+  box-sizing: border-box;
 }
 
-#controls fieldset:disabled {
-  opacity: 0.5;
+.panel .targets .unit {
+  color: #93a3a6;
+  font-size: 12px;
 }
 
 /* `hidden` wins over any display set above */
@@ -777,4 +1005,89 @@ body.no-tank #caption {
   #inspector [data-i="take-out"] {
     display: none !important;
   }
+}
+
+/* rows inside a box of Care: a narrower title, so a row's parts stay on one line */
+.panel .box .row .title {
+  flex-basis: 6em;
+}
+
+.panel .box .row input[type="number"] {
+  width: 4em;
+}
+
+.panel .box .row input[type="time"] {
+  width: 7.5em;
+}
+
+/* A phone's window: the menu wraps from the right, and the panels are sheets at the bottom,
+   the quick readings staying in sight above them (style guide: phone controls). */
+@media (max-width: 600px) {
+  #menu {
+    left: 8px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  /* under the menu's two rows, leaving the tank's floor free to tap */
+  .panel,
+  #keyform {
+    top: 96px;
+    max-height: 50vh;
+  }
+}
+
+/* Fast forward: one row per choice, its figures beside it */
+#fastforward .option {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 5px 0;
+  cursor: pointer;
+}
+
+#fastforward .option .text {
+  display: flex;
+  flex: 1 1 auto;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+#fastforward .option .sub {
+  color: #93a3a6;
+  font-size: 12px;
+}
+
+#fastforward .option .inline input {
+  width: 4em;
+}
+
+#fastforward .option .inline input:disabled {
+  opacity: 0.45;
+}
+
+#fastforward .summary {
+  grid-template-columns: 1fr 1fr 1fr;
+  margin-top: 10px;
+}
+
+#fastforward .running .row {
+  justify-content: space-between;
+}
+
+#fastforward .meter {
+  height: 4px;
+  background: #142023;
+  border: 1px solid #263236;
+}
+
+#fastforward .meter div {
+  height: 100%;
+  width: 0;
+  background: #a7d9cd;
+}
+
+#fastforward .option:has(input:checked) .name {
+  color: #a7d9cd;
 }

@@ -405,3 +405,24 @@ test("the_cards_are_not_rebuilt_under_a_drag", async () => {
   assert.ok(!t.shop.placing);
   assert.notEqual(t.root.querySelector(".card"), t.card, "rebuilt once the drag is over");
 });
+
+test("a_placing_tells_the_page_it_was_accepted_or_refused", async () => {
+  const t = shopOn();
+  const told = [];
+  t.shop.onAccepted = () => told.push("accepted");
+  t.shop.onRefused = (err) => told.push(err.status);
+  t.down(900, 50);
+  t.move(300, 200);
+  t.api.fits[0].resolve(SNAPPED);
+  await settle();
+  t.up(300, 200);
+  await settle();
+  t.api.refuse = { status: 401, text: "" };
+  t.down(900, 50);
+  t.move(300, 200);
+  t.api.fits[1].resolve(SNAPPED);
+  await settle();
+  t.up(300, 200);
+  await settle();
+  assert.deepEqual(told, ["accepted", 401]);
+});

@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { commandFor, explain, channelSwatches, lampHeld } from "../client/js/controls.js";
+import { commandFor, explain, channelSwatches, lampHeld, sendCommand, acceptedText } from "../client/js/controls.js";
 
 test("feeding_builds_the_feed_command", () => {
   assert.deepEqual(commandFor("Feed", { grams: "1.5" }), { Feed: { grams: 1.5 } });
@@ -66,4 +66,17 @@ test("the_lamp_is_held_by_hand_with_a_schedule_of_one_point_and_given_back_its_p
   assert.deepEqual(lampHeld({ points: [[0, [1, 0.5]]] }), [1, 0.5]);
   assert.equal(lampHeld(day), null);
   assert.equal(lampHeld(undefined), null);
+});
+
+test("a_command_is_sent_with_the_key", async () => {
+  const posts = [];
+  const api = { post: async (path, body, key) => (posts.push([path, body, key]), { step: 7, saved: true }) };
+  const answer = await sendCommand(api, "the-key", { Feed: { grams: 0.1 } });
+  assert.deepEqual(posts, [["api/command", { Feed: { grams: 0.1 } }, "the-key"]]);
+  assert.deepEqual(answer, { step: 7, saved: true });
+});
+
+test("the_answer_to_a_command_is_said", () => {
+  assert.equal(acceptedText({ step: 7, saved: true }), "accepted");
+  assert.equal(acceptedText({ step: 7, saved: false }), "accepted; not yet on disk");
 });

@@ -84,11 +84,17 @@ async function openPanel(page, name) {
   await page.click(`#menu button[data-panel="${name}"]`);
 }
 
+// The menu's entries that are shown (by their panel's name).
+const entries = (page) => page.$$eval("#menu button[data-panel]", (bs) => bs.filter((b) => !b.hidden).map((b) => b.dataset.panel));
+
+// The lock opens the key's form; the key is accepted once the lock shows it open.
 async function useKey(page) {
-  await openPanel(page, "controls");
-  await page.fill('#controls [data-c="key"]', key);
-  await page.press('#controls [data-c="key"]', "Enter");
-  return waitResult(page, "c", /the key was accepted/);
+  await page.mouse.move(400, 300);
+  await page.mouse.move(404, 304);
+  await page.click('#menu [data-k="lock"]');
+  await page.fill('#keyform [data-k="input"]', key);
+  await page.press('#keyform [data-k="input"]', "Enter");
+  return page.waitForSelector('#menu [data-k="lock"][aria-pressed="true"]', { timeout: 30_000 }).then(() => true, () => false);
 }
 
 async function colonies(url) {
@@ -101,6 +107,7 @@ try {
   const { page, errors } = await open(quickUrl);
   check(await waitCaption(page, /^No aquarium yet\.$/), "without a tank the page says: No aquarium yet.");
   await page.screenshot({ path: join(outdir, "keeper-no-tank.png") });
+  check(!(await entries(page)).includes("aquarium"), `a visitor sees no Aquarium (${await entries(page)})`);
   check(await useKey(page), "the key is accepted without a tank");
   await openPanel(page, "aquarium");
   await page.click('#aquarium [data-a="new"] button:has-text("New aquarium")');
@@ -138,6 +145,16 @@ try {
     () => document.getElementById("status").textContent === "" && document.getElementById("caption").textContent === "" &&
       !document.body.classList.contains("no-tank"), null, { timeout: 60_000 }).then(() => true, () => false);
   check(live, "after its run-in the aquarium is live and shown");
+  // the key holder's entries; Care and Fast forward open with their figures
+  const keyed = await entries(page);
+  check(["care", "lamp", "shop", "fastforward", "aquarium"].every((n) => keyed.includes(n)), `the key holder sees the keeper's entries (${keyed})`);
+  await openPanel(page, "care");
+  check(await page.waitForFunction(() => /\d/.test(document.querySelector('#care [data-care="suggested"]').textContent), null,
+    { timeout: 30_000 }).then(() => true, () => false), "Care shows today's suggested feeding");
+  await page.screenshot({ path: join(outdir, "keeper-care.png") });
+  await openPanel(page, "fastforward");
+  check(/^Start 7 days$/.test(await page.textContent('#fastforward [data-ff="start"]')), "Fast forward offers 7 days");
+  await page.keyboard.press("Escape");
   await page.waitForFunction(() => /^Live, tank day/.test(document.querySelector('[data-a="state"]').textContent), null,
     { timeout: 30_000 }).catch(() => {});
   check(/^Live, tank day/.test(await page.textContent('[data-a="state"]')), "the Aquarium panel says it is live");

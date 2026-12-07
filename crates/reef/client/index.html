@@ -11,7 +11,6 @@
 <canvas id="tank"></canvas>
 <div id="hover" class="fading" aria-hidden="true"></div>
 <div id="selection" role="group" aria-label="Selected coral" hidden>
-<button type="button" data-sel="name"></button>
 <button type="button" data-sel="remove" hidden>Remove</button>
 <button type="button" data-sel="cut" hidden>Cut stalk</button>
 <span data-sel="note" class="bad"></span>
@@ -20,11 +19,19 @@
 <nav id="menu" class="fading" aria-label="Menu">
 <button type="button" data-panel="readouts">Readouts</button>
 <button type="button" data-panel="layers">Layers</button>
-<button type="button" data-panel="controls">Controls</button>
 <button type="button" data-panel="species">Species</button>
-<button type="button" data-panel="shop">Shop</button>
-<button type="button" data-panel="aquarium">Aquarium</button>
+<button type="button" data-panel="care" class="keeper" hidden>Care</button>
+<button type="button" data-panel="lamp" class="keeper" hidden>Lamp</button>
+<button type="button" data-panel="shop" class="keeper" hidden>Shop</button>
+<button type="button" data-panel="fastforward" class="keeper" hidden>Fast forward</button>
+<button type="button" data-panel="aquarium" class="keeper" hidden>Aquarium</button>
+<button type="button" data-k="lock" class="lock" aria-label="Key" aria-pressed="false"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="7" width="10" height="7"/><path class="shackle" d="M5 7V5a3 3 0 0 1 6 0v2"/></svg></button>
 </nav>
+<form id="keyform" data-k="form" class="fading" hidden>
+<label>Key <input data-k="input" type="password" autocomplete="one-time-code"></label>
+<button type="submit" class="go">Unlock</button>
+<span data-k="result" class="result" role="status"></span>
+</form>
 <p id="caption" role="status"></p>
 <section id="readouts" class="panel" aria-label="Readouts" hidden>
 <h2>Readouts</h2>
@@ -76,7 +83,6 @@
 <section id="aquarium" class="panel" aria-label="Aquarium" hidden>
 <h2>Aquarium</h2>
 <p data-a="result" class="result" role="status"></p>
-<p data-a="no-key" class="note">Needs the key (Controls).</p>
 <div data-a="with-key" hidden>
 <div data-a="state"></div>
 <p><button type="button" data-a="abandon" hidden>Abandon the run-in</button>
@@ -87,33 +93,34 @@
 <p><button type="button" data-a="export">Save to file</button></p>
 <p><label>Load from file <input data-a="import" type="file" accept=".reef"></label></p>
 </div>
+<form data-a="tz" class="row" hidden>
+<span class="title">Time zone</span>
+<label><input data-a="tz-minutes" type="number" step="1" aria-label="Minutes east of UTC"> min east of UTC</label>
+<button type="submit">Set</button>
+</form>
 <h3>Restore</h3>
 <ul data-a="list"></ul>
 </div>
 </section>
-<section id="controls" class="panel" aria-label="Controls" hidden>
-<h2>Controls</h2>
-<p data-c="result" class="result" role="status"></p>
-<p data-c="progress" class="note"></p>
-<form data-c="key-form">
-<label>Key <input data-c="key" type="password" autocomplete="one-time-code" aria-label="Key"></label>
-<button type="submit">Use key</button>
-<p class="note">Key: this tab only</p>
-</form>
-<fieldset data-c="with-key" hidden>
-<div data-c="forms"></div>
-<h3>Lamp: channel caps</h3>
-<div data-c="caps"></div>
-<h3>Lamp: by hand</h3>
-<div data-c="hand"></div>
-<p class="note" data-c="lamp-mode"></p>
-<h3>Fast forward</h3>
-<form data-c="ff-form"><label><input data-c="ff-days" type="number" min="1" step="1" value="1" aria-label="Days to fast forward"> days</label>
-<button type="submit">Fast forward</button></form>
-<h3>Daily copies</h3>
-<ul data-c="copies"></ul>
+<section id="care" class="panel keeper-panel" aria-label="Care" hidden>
+<h2>Care</h2>
+<fieldset data-care="fields"><div data-care="body"></div></fieldset>
+<p data-care="result" class="result" role="status"></p>
+</section>
+<section id="lamp" class="panel keeper-panel" aria-label="Lamp" hidden>
+<h2>Lamp <span data-lamp="mode" class="tag"></span></h2>
+<fieldset data-lamp="fields">
+<h3>Channel caps</h3>
+<div data-lamp="caps"></div>
+<h3>By hand</h3>
+<div data-lamp="hand"></div>
 </fieldset>
-<p data-c="forget-row" hidden><button type="button" data-c="forget">Forget the key</button></p>
+<p data-lamp="result" class="result" role="status"></p>
+</section>
+<section id="fastforward" class="panel keeper-panel" aria-label="Fast forward" hidden>
+<h2>Fast forward</h2>
+<div data-ff="body"></div>
+<p data-ff="result" class="result" role="status"></p>
 </section>
 <p id="status">connecting...</p>
 <script type="module" src="js/main.js"></script>

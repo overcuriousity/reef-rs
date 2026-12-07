@@ -376,6 +376,16 @@
 //!   "max_eq_per_day"},"feeder":{"times_s":[...],"grams"},"changer":{"every_days",
 //!   "fraction"},"pumps":[{"x","y","strength"}],"utc_offset_minutes","fast_forward",
 //!   "schedule_default":{"points":[...]}}`, in the units of the commands below.
+//! - `GET /api/advice` (public): the keeper's advice from the tank as it is now:
+//!   `{"step","feeding":{"suggested_g_day","cap_g_day","groups":[{"group","count",
+//!   "suggested_g_day","eaten_yesterday_g"}]},"water":{"due","suggested_fraction",
+//!   "next_change_step","trend_days","readings":[{"field","now","limit","over",
+//!   "trend_per_day"}]}}`, the
+//!   readings being nitrate, phosphate, ammonia and nitrite in mol/m³, their limits from
+//!   `params/advice.toml`, the trend in mol/m³ per tank day over its last days from the
+//!   measurement log (null where the log holds too little). `suggested_fraction` is null when
+//!   nothing is due; `next_change_step` is null with no automatic change, and during a fast
+//!   forward (whose changer is the run's). 404 without a tank.
 //!   `schedule_default` is the day's programme of a new tank: the page holds the lamp by
 //!   hand with a `SetSchedule` of one point, and gives this back to end it. A lamp channel's `spectrum` is its share of light in
 //!   each of the 16 bands (summing to 1) and `max_umol` its photon flux at the water surface
@@ -453,8 +463,14 @@
 //!   K`);
 //!   `{"Disturb":{"layer":"Rock","x":x,"y":y,"radius_cells":r}}` brushes the corals of a layer
 //!   within r fine cells (1..20) of (x, y): they feel the touch and lose a little tissue.
-//! - `POST /api/fast-forward` `{"days":n}`: 202 `{"days":n}` as soon as it starts; frames show
-//!   the progress. 422 for days outside 1..3650, and for more days than the daily copies
+//! - `POST /api/fast-forward` `{"days":n,"feeding":f,"water":w}`: 202 `{"days":n}` as soon as
+//!   it starts; frames show the progress. `feeding` (default `"livestock"`): `"livestock"` feeds
+//!   each day what the livestock is suggested to eat, `"feeder"` keeps the keeper's feeder,
+//!   `"none"` feeds nothing. `water` (default: the keeper's automatic change): `"changer"` the
+//!   keeper's, `"due"` changes the suggested share on a day the advice is due, `"none"` none,
+//!   `{"every_days","fraction"}` a schedule of its own (422 `water: …` where the changer would
+//!   refuse it). The keeper's feeder and changer are restored when it ends. 400 for another
+//!   value. 422 for days outside 1..3650, and for more days than the daily copies
 //!   kept minus one (at most 29 with the default 30 copies), since the copy to roll back to
 //!   must outlive it. 409 while one runs. Stopped part way (the server shuts down), it keeps
 //!   the whole days done; the unfinished day is dropped, and the note in the log names the

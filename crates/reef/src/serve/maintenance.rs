@@ -8,6 +8,7 @@
 use reef_core::config::STEPS_PER_DAY;
 use reef_core::equipment::{Feeder, WaterChanger};
 use reef_core::{Command, World};
+use serde::Deserialize;
 
 /// Fast forward gives its one meal of the day at noon.
 const MEAL_AT_S: u32 = 12 * 3600;
@@ -54,44 +55,162 @@ pub fn adopt_for_live(world: &mut World) -> Vec<Command> {
     applied
 }
 
-/// Sets the equipment for fast forward: the water change a new tank of this size comes with,
-/// and feeding matched to the inhabitants (`feed_for_the_day`; none in a tank without corals).
-/// The dosers stay as the key holder set them. Returns what to put back.
-pub fn fast_forward_rules(world: &mut World) -> Saved {
+/// How a fast forward feeds.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FeedChoice {
+    /// As much as the tank's inhabitants are suggested (`suggested_feed_g`), set anew daily.
+    #[default]
+    Livestock,
+    /// The key holder's feeder as set.
+    Feeder,
+    /// Nothing.
+    None,
+}
+
+/// A named way a fast forward changes water.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WaterName {
+    /// The key holder's automatic changer as set.
+    Changer,
+    /// When the advice says a change is due (`advice::suggested_fraction`), checked at the
+    /// start of every tank day.
+    Due,
+    /// None.
+    None,
+}
+
+/// How a fast forward changes water.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum WaterChoice {
+    Named(WaterName),
+    Custom { every_days: f64, fraction: f64 },
+}
+
+/// The keeper's choices for a fast forward. No water choice: the water change a new tank of
+/// this size comes with, as before there were choices.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FastForwardPlan {
+    pub feeding: FeedChoice,
+    pub water: Option<WaterChoice>,
+}
+
+impl FastForwardPlan {
+    /// The text of the fast forward's command in the log: as before for the default plan.
+    pub fn log_text(&self, days: u32) -> String {
+        if *self == FastForwardPlan::default() {
+            format!("FastForward {{ days: {days} }}")
+        } else {
+            let water = self.water.as_ref().map_or("Default".to_string(), |w| format!("{w:?}"));
+            format!("FastForward {{ days: {days}, feeding: {:?}, water: {water} }}", self.feeding)
+        }
+    }
+
+    /// The command a custom water change stands for, for the checks a key holder's would pass.
+    pub fn custom_changer(&self) -> Option<Command> {
+        match self.water {
+            Some(WaterChoice::Custom { every_days, fraction }) => Some(Command::SetWaterChanger { every_days, fraction }),
+            _ => None,
+        }
+    }
+}
+
+/// Sets the equipment for fast forward by the keeper's `plan`: the feeder (feeding matched to
+/// the inhabitants by default) and the water changer (the one a new tank of this size comes
+/// with by default). The dosers stay as the key holder set them. Returns what to put back.
+pub fn fast_forward_rules(world: &mut World, plan: &FastForwardPlan) -> Saved {
     let saved = Saved { changer: world.equip.changer.clone(), feeder: world.equip.feeder.clone() };
+    let fraction = world.equip.changer.fraction;
     let p = &world.params.equipment;
-    // as `Equipment::sized_for` sets it
-    world.equip.changer = WaterChanger { every_days: p.change_every_days, fraction: p.change_fraction };
-    feed_for_the_day(world);
+    world.equip.changer = match plan.water {
+        // as `Equipment::sized_for` sets it
+        None => WaterChanger { every_days: p.change_every_days, fraction: p.change_fraction },
+        Some(WaterChoice::Named(WaterName::Changer)) => world.equip.changer.clone(),
+        Some(WaterChoice::Named(WaterName::Due | WaterName::None)) => WaterChanger { every_days: 0.0, fraction },
+        Some(WaterChoice::Custom { every_days, fraction }) => WaterChanger { every_days, fraction },
+    };
+    match plan.feeding {
+        FeedChoice::Livestock => feed_for_the_day(world),
+        FeedChoice::Feeder => {}
+        FeedChoice::None => world.equip.feeder.times_s = Vec::new(),
+    }
     saved
 }
 
-/// The food automatic feeding gives the corals for a tank day, g: `feed_share_per_day` of the
-/// carbon in the living colonies' tissue, as food of `equipment.food_c`; at most
-/// `feed_g_per_100l_day` for the tank's litres, and none without a living colony. Scaled to
-/// what lives in the tank, so that a few frags cannot be overfed.
-pub fn coral_feed_g(world: &World) -> f64 {
-    let tissue_c: f64 = world.corals.colonies.iter().filter(|c| c.alive).map(|c| c.tissue_c()).sum();
-    let p = &world.params.equipment;
-    let limit = p.feed_g_per_100l_day * world.cfg.gross_litres() / 100.0;
-    let ration = p.feed_share_per_day * tissue_c / p.food_c;
-    // anything that is no amount of food feeds nothing
-    if ration.is_finite() && ration > 0.0 && limit > 0.0 { ration.min(limit) } else { 0.0 }
+/// One group of organisms that eats added food, and its share of the day's food.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GroupRation {
+    pub group: &'static str,
+    /// Living members of the group.
+    pub count: usize,
+    /// Its own share of a tank day's food, g, before the tank's cap.
+    pub suggested_g_day: f64,
+    /// What it ate of the food the day before, g.
+    pub eaten_yesterday_g: f64,
 }
 
-/// Sets the feeder to one meal of `coral_feed_g` grams at noon, or to no meal when that is
+/// Every group of organisms that eats added food, with its share of the day's food. Each kind
+/// of organism that eats added food (from stage 3 on: copepods, snails, the animals that come
+/// with live rock, fish) adds its entry here.
+///
+/// Corals: `feed_share_per_day` of the carbon in the living colonies' tissue, as food of
+/// `equipment.food_c`; what they ate is the corals' `yesterday.eaten_c` in the same food.
+pub fn feeding_groups(world: &World) -> Vec<GroupRation> {
+    let p = &world.params.equipment;
+    let living = world.corals.colonies.iter().filter(|c| c.alive);
+    let count = living.clone().count();
+    let tissue_c: f64 = living.map(|c| c.tissue_c()).sum();
+    let ration = p.feed_share_per_day * tissue_c / p.food_c;
+    vec![GroupRation {
+        group: "corals",
+        count,
+        suggested_g_day: if ration.is_finite() && ration > 0.0 { ration } else { 0.0 },
+        eaten_yesterday_g: world.corals.yesterday.eaten_c / p.food_c,
+    }]
+}
+
+/// The most food automatic feeding gives in a tank day, g: `feed_g_per_100l_day` for the
+/// tank's litres.
+pub fn feed_cap_g(world: &World) -> f64 {
+    world.params.equipment.feed_g_per_100l_day * world.cfg.gross_litres() / 100.0
+}
+
+/// The day's food the program suggests and gives when it feeds by itself, g: the sum of every
+/// group's share (`feeding_groups`), at most `feed_cap_g`; none when that is no amount. Scaled
+/// to what lives in the tank, so that a few frags cannot be overfed.
+pub fn suggested_feed_g(world: &World) -> f64 {
+    let sum: f64 = feeding_groups(world).iter().map(|g| g.suggested_g_day).sum();
+    let cap = feed_cap_g(world);
+    // anything that is no amount of food feeds nothing
+    if sum.is_finite() && sum > 0.0 && cap > 0.0 { sum.min(cap) } else { 0.0 }
+}
+
+/// Sets the feeder to one meal of `suggested_feed_g` grams at noon, or to no meal when that is
 /// nothing. Set directly, not through a command: the key holder took no action.
 pub fn feed_for_the_day(world: &mut World) {
-    let grams = coral_feed_g(world);
+    let grams = suggested_feed_g(world);
     let times_s = if grams > 0.0 { vec![MEAL_AT_S] } else { Vec::new() };
     world.equip.feeder = Feeder { times_s, grams };
 }
 
-/// What fast forward does before every step: at the first step of a tank day the day's meal
-/// is set anew (`feed_for_the_day`).
-pub fn before_step(world: &mut World) {
-    if world.step.is_multiple_of(STEPS_PER_DAY) {
+/// What fast forward (and a run-in, with the default plan) does before every step: at the
+/// first step of a tank day, the day's meal is set anew when it feeds by the inhabitants, and
+/// the water is changed when it changes water when due and the advice says so.
+pub fn before_step(world: &mut World, plan: &FastForwardPlan) {
+    if !world.step.is_multiple_of(STEPS_PER_DAY) {
+        return;
+    }
+    if plan.feeding == FeedChoice::Livestock {
         feed_for_the_day(world);
+    }
+    if plan.water == Some(WaterChoice::Named(WaterName::Due)) {
+        let p = crate::serve::advice::AdviceParams::builtin();
+        let readings = crate::serve::advice::readings_now(world, p);
+        if let Some(fraction) = crate::serve::advice::suggested_fraction(&readings, p) {
+            world.automatic_water_change(fraction);
+        }
     }
 }
 
@@ -108,7 +227,7 @@ pub fn evaluation_meal(world: &mut World, own: &Feeder) {
 /// What `evaluation_meal` will do with this tank, as the line `reef run` prints at its start.
 pub fn evaluation_line(world: &World) -> String {
     let feeder = &world.equip.feeder;
-    let grams = coral_feed_g(world);
+    let grams = suggested_feed_g(world);
     match feeder.times_s.len() {
         0 if grams > 0.0 => format!(
             "feeding: {:.2} mg today at noon, {} % of the living corals' tissue carbon a day",
@@ -209,7 +328,7 @@ mod tests {
         w.apply(Command::SetWaterChanger { every_days: 0.0, fraction: 0.3 }).unwrap();
         w.apply(Command::SetFeeder { times_s: vec![600], grams: 0.2 }).unwrap();
         let before = w.to_bytes();
-        let saved = fast_forward_rules(&mut w);
+        let saved = fast_forward_rules(&mut w, &FastForwardPlan::default());
         assert_eq!(w.equip.changer, fresh);
         assert_eq!(
             w.equip.changer,
@@ -250,7 +369,7 @@ mod tests {
     fn corals_are_fed_a_share_of_their_tissue() {
         let mut w = reef();
         assert_eq!(w.params.equipment.feed_share_per_day, 0.02);
-        let grams = coral_feed_g(&w);
+        let grams = suggested_feed_g(&w);
         assert!(grams > 0.0 && grams == ration_g(&w), "{grams}");
         assert!(grams < 0.15 * limit_g(&w), "a frag's ration is far below the feeder's daily amount");
         feed_for_the_day(&mut w);
@@ -258,47 +377,79 @@ mod tests {
         assert!(w.drain_events().iter().all(|e| !matches!(e, Event::Command { .. })), "set, not commanded");
         // what the corals did the day before does not count: the ration follows the tissue
         w.corals.yesterday = DayTotals { fixed_c: 1e-3, burnt_c: 3.0, eaten_c: 0.5 };
-        assert_eq!(coral_feed_g(&w), grams);
+        assert_eq!(suggested_feed_g(&w), grams);
         // twice the tissue, twice the food
         for cell in &mut w.corals.colonies[0].cells {
             cell.host_c *= 2.0;
             cell.sym_c *= 2.0;
         }
-        assert!((coral_feed_g(&w) / grams - 2.0).abs() < 1e-12);
+        assert!((suggested_feed_g(&w) / grams - 2.0).abs() < 1e-12);
         // a second colony adds its own
-        let before = coral_feed_g(&w);
+        let before = suggested_feed_g(&w);
         crate::hatch::side_world::place(&mut w, 1, &reef_core::coral::brain::naive_net()).unwrap();
         // (a whole 5 cm frag in the smallest tank: its ration comes up against the feeder's limit)
-        assert!(coral_feed_g(&w) > before && coral_feed_g(&w) == ration_g(&w).min(limit_g(&w)));
+        assert!(suggested_feed_g(&w) > before && suggested_feed_g(&w) == ration_g(&w).min(limit_g(&w)));
     }
 
     #[test]
     fn the_ration_never_exceeds_the_feeders_daily_amount() {
         let mut w = reef();
         w.params.equipment.feed_share_per_day = 1.0e9;
-        assert_eq!(coral_feed_g(&w), limit_g(&w));
+        assert_eq!(suggested_feed_g(&w), limit_g(&w));
         feed_for_the_day(&mut w);
         assert_eq!(w.equip.feeder, Feeder { times_s: vec![12 * 3600], grams: limit_g(&w) });
         // numbers that are no numbers feed nothing
         w.params.equipment.feed_share_per_day = f64::NAN;
-        assert_eq!(coral_feed_g(&w), 0.0);
+        assert_eq!(suggested_feed_g(&w), 0.0);
         w.params.equipment.feed_share_per_day = 0.0;
         feed_for_the_day(&mut w);
         assert!(w.equip.feeder.times_s.is_empty());
     }
 
     #[test]
+    fn the_suggestion_is_the_sum_of_the_groups_under_the_cap() {
+        let mut w = reef();
+        let groups = feeding_groups(&w);
+        assert_eq!(groups.len(), 1);
+        assert_eq!((groups[0].group, groups[0].count), ("corals", 1));
+        assert_eq!(groups[0].suggested_g_day, ration_g(&w));
+        assert_eq!(suggested_feed_g(&w), groups.iter().map(|g| g.suggested_g_day).sum::<f64>());
+        assert_eq!(feed_cap_g(&w), limit_g(&w));
+        for cell in &mut w.corals.colonies[0].cells {
+            cell.host_c *= 1.0e6;
+        }
+        assert!(feeding_groups(&w)[0].suggested_g_day > feed_cap_g(&w), "the group's own share is not capped");
+        assert_eq!(suggested_feed_g(&w), feed_cap_g(&w));
+    }
+
+    #[test]
+    fn eaten_yesterday_is_in_grams_of_food() {
+        let mut w = reef();
+        w.corals.yesterday = DayTotals { fixed_c: 0.0, burnt_c: 0.0, eaten_c: 0.5 };
+        assert_eq!(feeding_groups(&w)[0].eaten_yesterday_g, 0.5 / w.params.equipment.food_c);
+    }
+
+    #[test]
+    fn no_living_coral_suggests_nothing() {
+        let mut w = reef();
+        w.corals.colonies[0].alive = false;
+        let groups = feeding_groups(&w);
+        assert_eq!((groups[0].count, groups[0].suggested_g_day), (0, 0.0));
+        assert_eq!(suggested_feed_g(&w), 0.0);
+    }
+
+    #[test]
     fn no_corals_no_food() {
         let mut w = world();
         w.equip.feeder.times_s = vec![600];
-        assert_eq!(coral_feed_g(&w), 0.0);
+        assert_eq!(suggested_feed_g(&w), 0.0);
         feed_for_the_day(&mut w);
         assert!(w.equip.feeder.times_s.is_empty());
         // nor for the dead
         let mut w = reef();
-        assert!(coral_feed_g(&w) > 0.0);
+        assert!(suggested_feed_g(&w) > 0.0);
         w.corals.colonies[0].alive = false;
-        assert_eq!(coral_feed_g(&w), 0.0);
+        assert_eq!(suggested_feed_g(&w), 0.0);
     }
 
     #[test]
@@ -306,9 +457,9 @@ mod tests {
         let mut w = reef();
         w.apply(Command::SetFeeder { times_s: vec![600, 7200], grams: 0.2 }).unwrap();
         let before = w.to_bytes();
-        let saved = fast_forward_rules(&mut w);
+        let saved = fast_forward_rules(&mut w, &FastForwardPlan::default());
         // fast forward feeds from its first step
-        assert_eq!(w.equip.feeder, Feeder { times_s: vec![12 * 3600], grams: coral_feed_g(&w) });
+        assert_eq!(w.equip.feeder, Feeder { times_s: vec![12 * 3600], grams: suggested_feed_g(&w) });
         feed_for_the_day(&mut w);
         restore(&mut w, saved);
         assert!(w.to_bytes() == before);
@@ -317,17 +468,17 @@ mod tests {
     #[test]
     fn the_meal_is_set_anew_at_the_first_step_of_a_tank_day() {
         let mut w = reef();
-        let saved = fast_forward_rules(&mut w);
+        let saved = fast_forward_rules(&mut w, &FastForwardPlan::default());
         let first = w.equip.feeder.clone();
         // the colony grew since
         for cell in &mut w.corals.colonies[0].cells {
             cell.host_c *= 3.0;
         }
         w.step = STEPS_PER_DAY - 1;
-        before_step(&mut w);
+        before_step(&mut w, &FastForwardPlan::default());
         assert_eq!(w.equip.feeder, first, "not within a day");
         w.step = STEPS_PER_DAY;
-        before_step(&mut w);
+        before_step(&mut w, &FastForwardPlan::default());
         assert!(w.equip.feeder.grams > first.grams);
         assert_eq!(w.equip.feeder, Feeder { times_s: vec![12 * 3600], grams: ration_g(&w) });
         restore(&mut w, saved);
@@ -392,10 +543,114 @@ mod tests {
         let mut w = reef();
         let doser = w.equip.doser.clone();
         assert!(doser.alk_target > 0.0 && doser.ca_target > 0.0, "the tank doses");
-        let saved = fast_forward_rules(&mut w);
+        let saved = fast_forward_rules(&mut w, &FastForwardPlan::default());
         feed_for_the_day(&mut w);
         assert_eq!(w.equip.doser, doser);
         restore(&mut w, saved);
         assert_eq!(w.equip.doser, doser);
+    }
+
+    fn plan(feeding: FeedChoice, water: Option<WaterChoice>) -> FastForwardPlan {
+        FastForwardPlan { feeding, water }
+    }
+
+    #[test]
+    fn my_feeder_is_kept() {
+        let mut w = reef();
+        w.apply(Command::SetFeeder { times_s: vec![600, 7200], grams: 0.2 }).unwrap();
+        let mine = w.equip.feeder.clone();
+        let p = plan(FeedChoice::Feeder, None);
+        let saved = fast_forward_rules(&mut w, &p);
+        before_step(&mut w, &p);
+        assert_eq!(w.equip.feeder, mine);
+        restore(&mut w, saved);
+    }
+
+    #[test]
+    fn no_feeding_sets_no_meals() {
+        let mut w = reef();
+        w.apply(Command::SetFeeder { times_s: vec![600], grams: 0.2 }).unwrap();
+        let p = plan(FeedChoice::None, None);
+        let _saved = fast_forward_rules(&mut w, &p);
+        before_step(&mut w, &p);
+        assert!(w.equip.feeder.times_s.is_empty());
+    }
+
+    #[test]
+    fn the_water_choices_set_the_changer() {
+        let mut w = reef();
+        w.apply(Command::SetWaterChanger { every_days: 3.0, fraction: 0.2 }).unwrap();
+        let mine = w.equip.changer.clone();
+        let named = |n: WaterName| Some(WaterChoice::Named(n));
+        let cases = [
+            (named(WaterName::Changer), mine.clone()),
+            (named(WaterName::Due), WaterChanger { every_days: 0.0, fraction: mine.fraction }),
+            (named(WaterName::None), WaterChanger { every_days: 0.0, fraction: mine.fraction }),
+            (Some(WaterChoice::Custom { every_days: 5.0, fraction: 0.15 }), WaterChanger { every_days: 5.0, fraction: 0.15 }),
+        ];
+        for (water, want) in cases {
+            let saved = fast_forward_rules(&mut w, &plan(FeedChoice::Livestock, water.clone()));
+            assert_eq!(w.equip.changer, want, "{water:?}");
+            restore(&mut w, saved);
+            assert_eq!(w.equip.changer, mine);
+        }
+    }
+
+    #[test]
+    fn due_changes_water_only_when_over() {
+        let mut w = reef();
+        let p = plan(FeedChoice::Livestock, Some(WaterChoice::Named(WaterName::Due)));
+        let _saved = fast_forward_rules(&mut w, &p);
+        w.drain_events();
+        let f = reef_core::fields::Field::No3 as usize;
+        let limit = crate::serve::advice::AdviceParams::builtin().no3_limit;
+        w.step = STEPS_PER_DAY;
+        w.pool[f] *= 0.5 * limit / w.conc_pool()[f];
+        let below = w.pool[f];
+        before_step(&mut w, &p);
+        assert_eq!(w.pool[f], below, "nothing over its limit: no change");
+        w.pool[f] *= 4.0;
+        let over = w.pool[f];
+        // not at a day's first step: no change
+        w.step = STEPS_PER_DAY + 1;
+        before_step(&mut w, &p);
+        assert_eq!(w.pool[f], over);
+        w.step = 2 * STEPS_PER_DAY;
+        before_step(&mut w, &p);
+        assert!(w.pool[f] < over * 0.8, "{} of {over}", w.pool[f]);
+        assert!(w.drain_events().iter().all(|e| !matches!(e, Event::Command { .. })), "automatic, not a command");
+    }
+
+    #[test]
+    fn restore_after_any_plan() {
+        let feedings = [FeedChoice::Livestock, FeedChoice::Feeder, FeedChoice::None];
+        let waters = [
+            None,
+            Some(WaterChoice::Named(WaterName::Changer)),
+            Some(WaterChoice::Named(WaterName::Due)),
+            Some(WaterChoice::Named(WaterName::None)),
+            Some(WaterChoice::Custom { every_days: 2.0, fraction: 0.3 }),
+        ];
+        for feeding in feedings {
+            for water in waters.clone() {
+                let mut w = reef();
+                w.apply(Command::SetFeeder { times_s: vec![600, 7200], grams: 0.2 }).unwrap();
+                w.apply(Command::SetWaterChanger { every_days: 3.0, fraction: 0.2 }).unwrap();
+                let before = (w.equip.feeder.clone(), w.equip.changer.clone());
+                let p = plan(feeding.clone(), water);
+                let saved = fast_forward_rules(&mut w, &p);
+                w.step = STEPS_PER_DAY;
+                before_step(&mut w, &p);
+                restore(&mut w, saved);
+                assert_eq!((w.equip.feeder.clone(), w.equip.changer.clone()), before, "{p:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_default_plan_is_written_as_before() {
+        assert_eq!(FastForwardPlan::default().log_text(5), "FastForward { days: 5 }");
+        let p = plan(FeedChoice::Feeder, Some(WaterChoice::Named(WaterName::Due)));
+        assert_eq!(p.log_text(2), "FastForward { days: 2, feeding: Feeder, water: Named(Due) }");
     }
 }
