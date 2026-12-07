@@ -33,9 +33,57 @@ pub fn gauss(seed: u64, a: u64, b: u64, c: u64) -> f64 {
     (-2.0 * (1.0 - u1).ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
 }
 
+/// A short stream of draws keyed by a seed and two coordinates (for an animal: the world's
+/// seed, the step and the group's id). Its state lives only as long as the caller holds it, so
+/// the draws of one group never depend on how many another group took.
+#[derive(Clone, Debug)]
+pub struct Rng {
+    seed: u64,
+    a: u64,
+    b: u64,
+    n: u64,
+}
+
+impl Rng {
+    pub fn new(seed: u64, a: u64, b: u64) -> Rng {
+        Rng { seed, a, b, n: 0 }
+    }
+
+    /// The next draw: `hash64` of the keys and the draw's number.
+    pub fn next_u64(&mut self) -> u64 {
+        self.n += 1;
+        hash64(self.seed, self.a, self.b, self.n)
+    }
+
+    /// The next draw in `[0, 1)`.
+    pub fn unit(&mut self) -> f64 {
+        unit(self.next_u64())
+    }
+
+    /// The next standard normal draw.
+    pub fn gauss(&mut self) -> f64 {
+        self.n += 1;
+        gauss(self.seed, self.a, self.b, self.n)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_keyed_stream_repeats_and_differs_by_key() {
+        let take = |mut r: Rng| (0..5).map(|_| r.next_u64()).collect::<Vec<_>>();
+        assert_eq!(take(Rng::new(1, 2, 3)), take(Rng::new(1, 2, 3)));
+        assert_ne!(take(Rng::new(1, 2, 3)), take(Rng::new(1, 2, 4)));
+        let v = take(Rng::new(1, 2, 3));
+        assert!(v.windows(2).all(|w| w[0] != w[1]), "draws in a stream differ");
+        let mut r = Rng::new(9, 0, 0);
+        let g: Vec<f64> = (0..20000).map(|_| r.gauss()).collect();
+        let m = g.iter().sum::<f64>() / 2e4;
+        assert!(m.abs() < 0.03, "mean {m}");
+        assert!((0..1000).all(|_| (0.0..1.0).contains(&r.unit())));
+    }
 
     #[test]
     fn hash_is_stable() {
