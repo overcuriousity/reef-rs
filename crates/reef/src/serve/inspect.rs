@@ -10,8 +10,8 @@ use reef_core::coral::brain::{INPUT_NAMES, OUTPUT_NAMES};
 use reef_core::coral::frag::{self, Frag};
 use reef_core::coral::needs::Needs;
 use reef_core::coral::place::{self, Level, NoonLight, Places, Spot};
-use reef_core::flow::Flow;
 use reef_core::fields::Field;
+use reef_core::flow::Flow;
 use reef_core::grid::CellKind;
 use reef_core::light::{LightField, N_BANDS, band_centre_nm};
 use reef_core::strain::{Ability, Strain};
@@ -309,10 +309,7 @@ fn fit(world: &World, known: &Known, name: &str, layer: Layer, x: usize, y: usiz
 /// `{ "rock": [x, y, code, ...], "front": [...] }`.
 fn places_of(world: &World, known: &Known, name: &str) -> Result<Value, InspectError> {
     let i = species_index(world, name)?;
-    let spots = known
-        .spots
-        .get(i)
-        .ok_or_else(|| InspectError::Internal(format!("no places kept for species {i}")))?;
+    let spots = known.spots.get(i).ok_or_else(|| InspectError::Internal(format!("no places kept for species {i}")))?;
     let list = |layer: Layer| -> Vec<u32> {
         spots
             .iter()
@@ -1360,7 +1357,11 @@ mod tests {
             light + 4 * u64::from(s.flow == Level::Ok) + 8 * u64::from(s.over_rock)
         };
         let want = |layer| {
-            known.spots[0].iter().filter(|s| s.layer == layer).map(|s| (s.x as u64, s.y as u64, code(s))).collect::<Vec<_>>()
+            known.spots[0]
+                .iter()
+                .filter(|s| s.layer == layer)
+                .map(|s| (s.x as u64, s.y as u64, code(s)))
+                .collect::<Vec<_>>()
         };
         assert_eq!(rock, want(Layer::Rock));
         assert_eq!(front, want(Layer::Front));

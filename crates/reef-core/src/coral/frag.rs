@@ -127,7 +127,8 @@ pub fn shop_frag(fine: &Fine, behind: Option<&Grid>, sp: &SpeciesDef, x: usize, 
             let mut cells: Vec<(i64, i64)> = disc(x, y, r);
             // it must stand: its first disc touches rock or sand, or has rock behind it
             let solid = |cx: i64, cy: i64| {
-                fine.in_bounds(cx, cy) && (fine.is_rock(cx as usize, cy as usize) || fine.is_sand(cx as usize, cy as usize))
+                fine.in_bounds(cx, cy)
+                    && (fine.is_rock(cx as usize, cy as usize) || fine.is_sand(cx as usize, cy as usize))
             };
             let footed = cells
                 .iter()
@@ -306,9 +307,7 @@ mod tests {
                     let (cx, cy) = (x + dx, y + dy);
                     fine.in_bounds(cx, cy)
                         && (fine.is_rock(cx as usize, cy as usize)
-                            || behind.is_some_and(|g| {
-                                g.kind(cx as usize / FINE, cy as usize / FINE) == CellKind::Rock
-                            }))
+                            || behind.is_some_and(|g| g.kind(cx as usize / FINE, cy as usize / FINE) == CellKind::Rock))
                 })
             })
         };

@@ -392,8 +392,15 @@ mod tests {
         let n = needs(None, None, None);
         let (_, spots) = places_and_spots(&w, &noon, &w.speeds(), &n, 0);
         let over = |s: &Spot| {
-            let shape = Corals::shape_of(&w.fine(Layer::Front), Some(&w.grid), &w.corals.species[0], s.x as usize,
-                s.y as usize, Frag::Shop).unwrap();
+            let shape = Corals::shape_of(
+                &w.fine(Layer::Front),
+                Some(&w.grid),
+                &w.corals.species[0],
+                s.x as usize,
+                s.y as usize,
+                Frag::Shop,
+            )
+            .unwrap();
             shape.cells.iter().any(|(cx, cy)| w.grid.kind(cx / FINE, cy / FINE) == crate::grid::CellKind::Rock)
         };
         let front: Vec<&Spot> = spots.iter().filter(|s| s.layer == Layer::Front).collect();
