@@ -164,14 +164,15 @@ export const SAND_BLEND_SOFT = 0.12;
 // - HAZE: a thing at depth d (0 at the front glass, 1 at the back wall) is drawn mixed toward
 //   the back pane's colour of its picture row by HAZE × d. Source: the brief of the plan's
 //   Task 15 (the design's "a haze made from the back pane's simulated colour").
-// - SHAFTS: the strength of the light shafts (shafts.js) in linear screen colour at the full lamp; they
-//   follow the lamp's level and are none when it is off. Source: the brief of Task 15.
+// - SHAFTS: the strength of the light rays (shafts.js) in linear screen colour at the full lamp; they
+//   follow the lamp's level and are none when it is off. Source: the brief of Task 15 (0.08 for
+//   broad bands); 0.12 for the thin flickering rays (2026-12-08), set by eye.
 // - SIDE_GLASS: how many times the back pane's light the side glass shows, so that the box
 //   reads. Source: display choice.
 // - SURFACE_SHOWS: the share of the top row's unshadowed light, per band, the underside of the
 //   water surface shows (the light band at the top). Source: display choice.
 export const HAZE = 0.25;
-export const SHAFTS = 0.08;
+export const SHAFTS = 0.12;
 export const SIDE_GLASS = 1.5;
 export const SURFACE_SHOWS = 0.3;
 
