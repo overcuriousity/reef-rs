@@ -5,6 +5,7 @@ pub mod body;
 pub mod brain;
 pub mod breed;
 pub mod motion;
+pub mod rule;
 pub mod seed;
 pub mod senses;
 pub mod species;
