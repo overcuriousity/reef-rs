@@ -8,7 +8,7 @@ use crate::coral::brain::COUT_SPAWN;
 use crate::coral::needs::Needs;
 use crate::coral::place::{Level, flow_level, light_level};
 use crate::coral::species::SpeciesDef;
-use crate::coral::{CORAL, Colony, CoralCell, Corals, FREE, touches_water};
+use crate::coral::{CORAL, Colony, CoralCell, Corals, FREE, Settled, touches_water};
 use crate::dynamics::perturb_net;
 use crate::flow::Flow;
 use crate::grid::{CellKind, Grid};
@@ -120,7 +120,7 @@ pub fn settle(
     seed: u64,
     step: u64,
     p: &Params,
-) -> Option<(u32, Layer, Vec<(usize, usize)>)> {
+) -> Option<Settled> {
     let (species, parent_id, form) = {
         let c = corals.colonies.get(parent)?;
         if !c.alive {
@@ -418,7 +418,7 @@ mod tests {
         }
     }
 
-    fn settle_with(w: &mut World, offer: &Offer, step: u64) -> Option<(u32, Layer, Vec<(usize, usize)>)> {
+    fn settle_with(w: &mut World, offer: &Offer, step: u64) -> Option<Settled> {
         let settled = settle(&mut w.corals, [&w.grid, &w.front], &offer.ground(), 0, &w.cfg, 7, step, &w.params);
         if let Some((_, layer, cells)) = &settled {
             w.shape_changed(*layer, cells);

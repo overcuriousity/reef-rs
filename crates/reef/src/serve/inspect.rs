@@ -1153,17 +1153,6 @@ mod tests {
         assert_eq!(a.to_bytes(), b.to_bytes());
     }
 
-    /// A rock or sand cell with water above it and at least `with_strains` strains.
-    fn edge_cell(w: &World, with_strains: usize) -> (usize, usize) {
-        for slot in 0..w.grid.n_porous() {
-            let n = w.reg.strains.iter().filter(|s| s.pore_c[slot] > 0.0).count();
-            if w.grid.open_above(slot) && n >= with_strains {
-                return w.grid.slot_xy(slot);
-            }
-        }
-        panic!("no such cell");
-    }
-
     #[test]
     fn equipment_reports_the_water_changer() {
         let mut w = world(7);

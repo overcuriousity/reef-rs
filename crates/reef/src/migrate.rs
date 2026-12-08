@@ -203,6 +203,8 @@ impl DayMean {
 /// Whether the tank settled, and the reasons it did not, from what the settling run measured.
 /// `max_tan` and `max_no2` are the higher of the last two tank days' means: a tank's nitrite
 /// swings through the day (the microbes' loop), and a keeper's kit reads once a day.
+// (`!(a < b)` on purpose: a value that is not a number fails the check)
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
 fn judge(
     finite: Result<(), String>,
     drift: f64,

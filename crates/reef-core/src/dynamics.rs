@@ -448,7 +448,14 @@ mod tests {
         let attach_pool = vec![0.8f32; reg.strains.len()];
         let attach_slot = vec![vec![0.3f32; fx.grid.n_slots()]; reg.strains.len()];
         attach_detach(&mut reg, &attach_pool, &attach_slot, &fx.grid, &fx.vol, &fx.p);
-        spread(&mut reg, &fx.grid.porous_pairs(), &creep_pairs(&fx.grid, &fx.vol, &fx.p), &fx.vol.crowd_m3, &fx.p, 600.0);
+        spread(
+            &mut reg,
+            &fx.grid.porous_pairs(),
+            &creep_pairs(&fx.grid, &fx.vol, &fx.p),
+            &fx.vol.crowd_m3,
+            &fx.p,
+            600.0,
+        );
         for (a, b) in before.iter().zip(totals(&reg)) {
             assert!((a - b).abs() / a < 1e-13);
         }

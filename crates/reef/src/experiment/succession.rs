@@ -281,7 +281,7 @@ mod tests {
                 ],
             )],
         );
-        let s = measure(&[d.clone()], 7).unwrap();
+        let s = measure(std::slice::from_ref(&d), 7).unwrap();
         let p = s.periods.last().unwrap();
         assert_eq!(p.living, Some(5));
         assert_eq!(p.carbon_by_pigment["Brown"], 3.0);
@@ -310,7 +310,7 @@ mod tests {
         write_day(&d, 1, &[row(1, 1.0, 2.0)]); // red leads
         write_day(&d, 2, &[row(2, 3.0, 2.0)]); // brown leads
         write_day(&d, 3, &[row(3, 1.0, 5.0)]); // red again, not a first
-        let s = measure(&[d.clone()], 7).unwrap();
+        let s = measure(std::slice::from_ref(&d), 7).unwrap();
         assert_eq!(s.first_day_dominant["Red"], Some(1));
         assert_eq!(s.first_day_dominant["Brown"], Some(2));
         assert_eq!(s.first_day_dominant["Green"], None);
@@ -329,7 +329,7 @@ mod tests {
         write_day(&d, 1, &[st(1), born(day_step(1, 2)), born(day_step(1, 3)), command(day_step(1, 4))]);
         write_day(&d, 6, &[culled(day_step(6, 1)), extinct(day_step(6, 2)), st(6)]);
         write_day(&d, 8, &[born(day_step(8, 1)), st(8), extinct(day_step(8, 4))]);
-        let s = measure(&[d.clone()], 7).unwrap();
+        let s = measure(std::slice::from_ref(&d), 7).unwrap();
         assert_eq!(s.periods.len(), 2);
         let (a, b) = (&s.periods[0], &s.periods[1]);
         assert_eq!((a.born, a.extinct, a.culled, a.gone), (Some(2), Some(1), Some(1), Some(2)));
@@ -340,7 +340,7 @@ mod tests {
         assert!(!b.covers_whole_period);
         // the same event written twice counts once
         write_day(&d, 8, &[born(day_step(8, 1)), born(day_step(8, 1)), st(8)]);
-        assert_eq!(measure(&[d.clone()], 7).unwrap().periods[1].born, Some(1));
+        assert_eq!(measure(std::slice::from_ref(&d), 7).unwrap().periods[1].born, Some(1));
         std::fs::remove_dir_all(d).unwrap();
     }
 
@@ -348,7 +348,7 @@ mod tests {
     fn no_strain_with_a_parent_gives_a_plain_zero_share() {
         let d = dir("seeds-only");
         write_day(&d, 0, &[strains_row(day_step(0, 5), &[(0, None, 1, "None", 1.0)])]);
-        let s = measure(&[d.clone()], 7).unwrap();
+        let s = measure(std::slice::from_ref(&d), 7).unwrap();
         let share = s.periods[0].non_seed_share.unwrap();
         assert!(share == 0.0 && share.is_sign_positive());
         assert!(table(&s).contains(" 0%") && !table(&s).contains("-0%"));
@@ -360,7 +360,7 @@ mod tests {
         let d = dir("gap");
         write_day(&d, 0, &[strains_row(day_step(0, 5), &[(0, None, 1, "None", 1.0)])]);
         write_day(&d, 15, &[strains_row(day_step(15, 5), &[(0, None, 1, "None", 2.0)])]);
-        let s = measure(&[d.clone()], 7).unwrap();
+        let s = measure(std::slice::from_ref(&d), 7).unwrap();
         assert_eq!(s.periods.len(), 3);
         assert!(s.periods[1].snapshot_step.is_none() && s.periods[1].living.is_none());
         assert!(table(&s).contains("no data"));
@@ -373,7 +373,7 @@ mod tests {
         let full = strains_row(day_step(0, 5), &[(0, None, 1, "None", 1.0)]);
         let torn = strains_row(day_step(0, 9), &[(0, None, 1, "None", 5.0)]);
         write_day(&d, 0, &[full, torn[..torn.len() - 20].to_string()]);
-        let s = measure(&[d.clone()], 7).unwrap();
+        let s = measure(std::slice::from_ref(&d), 7).unwrap();
         assert_eq!(s.periods[0].snapshot_step, Some(day_step(0, 5)));
         std::fs::remove_dir_all(d).unwrap();
     }
@@ -390,7 +390,7 @@ mod tests {
                 strains_row(step, &[(0, None, 1, "None", 7.0)]),
             ],
         );
-        let s = measure(&[d.clone()], 7).unwrap();
+        let s = measure(std::slice::from_ref(&d), 7).unwrap();
         assert_eq!(s.periods[0].living, Some(1));
         assert_eq!(s.periods[0].carbon_by_pigment["None"], 7.0);
         std::fs::remove_dir_all(d).unwrap();
@@ -412,7 +412,7 @@ mod tests {
     fn zero_days_per_period_is_refused() {
         let d = dir("zero");
         write_day(&d, 0, &[strains_row(5, &[])]);
-        assert!(measure(&[d.clone()], 0).is_err());
+        assert!(measure(std::slice::from_ref(&d), 0).is_err());
         std::fs::remove_dir_all(d).unwrap();
     }
 
@@ -420,7 +420,7 @@ mod tests {
     fn a_log_without_event_rows_says_the_counts_are_not_known() {
         let d = dir("no-events");
         write_day(&d, 0, &[strains_row(day_step(0, 5), &[(0, None, 1, "None", 1.0)])]);
-        let s = measure(&[d.clone()], 7).unwrap();
+        let s = measure(std::slice::from_ref(&d), 7).unwrap();
         assert_eq!(s.event_rows, 0);
         let p = &s.periods[0];
         assert!(p.born.is_none() && p.extinct.is_none() && p.culled.is_none() && p.gone.is_none());
@@ -438,7 +438,7 @@ mod tests {
         write_day(&d, 0, &[strains_row(day_step(0, 5), &[one(0), one(1), one(2)])]);
         write_day(&d, 8, &[strains_row(day_step(8, 5), &[one(1), one(2), one(3), one(4)])]);
         write_day(&d, 15, &[strains_row(day_step(15, 5), &[one(4)])]);
-        let s = measure(&[d.clone()], 7).unwrap();
+        let s = measure(std::slice::from_ref(&d), 7).unwrap();
         let p = &s.periods;
         assert_eq!((p[0].ids_appeared, p[0].ids_vanished), (None, None), "nothing to compare with");
         assert_eq!((p[1].ids_appeared, p[1].ids_vanished), (Some(2), Some(1)));

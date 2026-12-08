@@ -343,6 +343,9 @@ pub struct Cut {
     pub colony_gone: bool,
 }
 
+/// A recruit that settled: its colony's id, its layer and the fine cells it took.
+pub type Settled = (u32, Layer, Vec<(usize, usize)>);
+
 /// How a frag refused by the tank's `coral.max_patches` is told (the cap follows in brackets).
 pub const FULL_TANK: &str = "the tank holds as many coral patches as it may";
 

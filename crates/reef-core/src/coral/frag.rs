@@ -162,7 +162,10 @@ pub fn shop_frag(fine: &Fine, behind: Option<&Grid>, sp: &SpeciesDef, x: usize, 
             // how far the piece reaches from its foot: its farthest cell, the foot's disc below
             // the foot counted (for an upright piece: its height)
             let reach = |cells: &[(i64, i64)]| {
-                let far = cells.iter().map(|(cx, cy)| (((cx - x).pow(2) + (cy - y).pow(2)) as f64).sqrt()).fold(0.0, f64::max);
+                let far = cells
+                    .iter()
+                    .map(|(cx, cy)| (((cx - x).pow(2) + (cy - y).pow(2)) as f64).sqrt())
+                    .fold(0.0, f64::max);
                 far.round() as usize + r.ceil() as usize + 1
             };
             // (a piece of this height is laid out in far fewer rounds than this)
@@ -246,6 +249,7 @@ pub fn shop_frag(fine: &Fine, behind: Option<&Grid>, sp: &SpeciesDef, x: usize, 
 /// The nearest fine cell to (x, y) of `layer`, within `radius` fine cells (the longer of the
 /// ways along and down), where a shop frag of `species` can be set (`Corals::can_place_shop`):
 /// nearest by the straight distance, then the higher one, then the one further left.
+#[allow(clippy::too_many_arguments)]
 pub fn nearest_place(
     corals: &Corals,
     grids: [&Grid; 2],
@@ -437,7 +441,8 @@ mod tests {
         let x = 20 + sp.stony.as_ref().unwrap().branch_radius_cells.ceil() as usize;
         let frag = shop_frag(&fine, None, &sp, x, 30).unwrap();
         let r = sp.stony.as_ref().unwrap().branch_radius_cells.ceil() as usize;
-        let far = frag.cells.iter().map(|c| (c.0.abs_diff(x).pow(2) + c.1.abs_diff(30).pow(2)) as f64).fold(0.0, f64::max);
+        let far =
+            frag.cells.iter().map(|c| (c.0.abs_diff(x).pow(2) + c.1.abs_diff(30).pow(2)) as f64).fold(0.0, f64::max);
         let reach = far.sqrt().round() as usize + r + 1;
         assert!((17..=18).contains(&reach), "{reach} fine cells from the foot");
         assert_eq!(frag.clone(), shop_frag(&fine, None, &sp, x, 30).unwrap(), "the same place, the same frag");

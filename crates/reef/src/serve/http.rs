@@ -123,9 +123,14 @@ pub struct AppState {
     pub reading: Gate,
 }
 
+/// What a viewer joining the frames gets: the latest full state's messages and the channel of
+/// the frames after it.
+type Joined = (Vec<Message>, broadcast::Receiver<Arc<Vec<Message>>>);
+
 impl AppState {
     /// Starts the fan-out on the simulation's frames; needs a tokio runtime. `clock` is the
     /// simulation's, for the throttle on wrong keys.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         sim: Arc<SimHandle>,
         hello: Arc<String>,
@@ -313,7 +318,7 @@ impl Stream {
 
     /// The messages of the latest full state, and the channel that follows them; `None` once
     /// the frames have ended. The pictures may be older than the frame (see `wire`).
-    fn join(&self) -> Option<(Vec<Message>, broadcast::Receiver<Arc<Vec<Message>>>)> {
+    fn join(&self) -> Option<Joined> {
         let (frame, pictures, rx) = {
             let latest = self.inner.latest();
             let rx = latest.tx.as_ref()?.subscribe();
@@ -1384,7 +1389,7 @@ mod tests {
         assert_eq!(gate.in_flight(), 1);
         assert!(gate.enter().is_some());
         // the caps leave half the simulation's queue to commands
-        assert!(MAX_ASKING * 2 <= 64);
+        const _: () = assert!(MAX_ASKING * 2 <= 64);
     }
 
     #[tokio::test]

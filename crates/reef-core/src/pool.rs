@@ -110,7 +110,14 @@ mod tests {
     use crate::params::Params;
 
     fn test_volumes() -> (Volumes, Params) {
-        let vol = Volumes { cell_m3: 5.85e-6, face_m2: 0.00195, pool_m3: 0.3, pore_water_m3: vec![], crowd_m3: vec![], face_m2_of_cell: 7.2e-5 };
+        let vol = Volumes {
+            cell_m3: 5.85e-6,
+            face_m2: 0.00195,
+            pool_m3: 0.3,
+            pore_water_m3: vec![],
+            crowd_m3: vec![],
+            face_m2_of_cell: 7.2e-5,
+        };
         (vol, Params::default_params())
     }
 

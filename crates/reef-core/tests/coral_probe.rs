@@ -30,7 +30,10 @@ fn coral_probe() {
             let drift: f64 = w.reg.strains.iter().map(|s| s.pool_c).sum();
             println!(
                 "day {day:2} water: particles {:.3e} mol C/m3 (N {:.3e}), drifting cells {:.3e} mol C/m3, dissolved organic C {:.3e} mol/m3",
-                c[reef_core::fields::Field::PomC as usize], c[reef_core::fields::Field::PomN as usize], drift / m3, c[reef_core::fields::Field::DomLC as usize]
+                c[reef_core::fields::Field::PomC as usize],
+                c[reef_core::fields::Field::PomN as usize],
+                drift / m3,
+                c[reef_core::fields::Field::DomLC as usize]
             );
         }
         for (s, sp) in w.corals.species.iter().enumerate() {
@@ -42,12 +45,22 @@ fn coral_probe() {
             let mut stress: Vec<f64> = cols.iter().flat_map(|c| &c.cells).map(|c| c.stress as f64).collect();
             stress.sort_by(|a, b| a.total_cmp(b));
             let n = stress.len().max(1) as f64;
-            let at = |q: f64| stress.get(((stress.len().saturating_sub(1)) as f64 * q) as usize).copied().unwrap_or(0.0);
+            let at =
+                |q: f64| stress.get(((stress.len().saturating_sub(1)) as f64 * q) as usize).copied().unwrap_or(0.0);
             let bleaching = stress.iter().filter(|s| **s >= sp.body.bleach_at).count() as f64 / n;
             println!(
                 "day {day:2} {:24} alive {:2}  host {:.4e}  sym {:.4e}  sym/host {:.3}  reserve {:.3e}  skeleton {:.5e}  stress mean {:.3} p90 {:.3} max {:.3}  bleaching {:.1}%",
-                sp.name, cols.len(), host, sym, if host > 0.0 { sym / host } else { 0.0 }, reserve, skel,
-                stress.iter().sum::<f64>() / n, at(0.9), at(1.0), 100.0 * bleaching
+                sp.name,
+                cols.len(),
+                host,
+                sym,
+                if host > 0.0 { sym / host } else { 0.0 },
+                reserve,
+                skel,
+                stress.iter().sum::<f64>() / n,
+                at(0.9),
+                at(1.0),
+                100.0 * bleaching
             );
         }
         if day < days {

@@ -204,14 +204,22 @@ pub fn places_and_spots(
                 if !fine.is_water(x, y) {
                     continue;
                 }
-                let shape =
-                    match world.corals.placeable_shape(grids, species, layer, x, y, &world.params, n_patches, Frag::Shop) {
-                        Ok(shape) => shape,
-                        Err(why) => {
-                            out.full |= why.starts_with(crate::coral::FULL_TANK);
-                            continue;
-                        }
-                    };
+                let shape = match world.corals.placeable_shape(
+                    grids,
+                    species,
+                    layer,
+                    x,
+                    y,
+                    &world.params,
+                    n_patches,
+                    Frag::Shop,
+                ) {
+                    Ok(shape) => shape,
+                    Err(why) => {
+                        out.full |= why.starts_with(crate::coral::FULL_TANK);
+                        continue;
+                    }
+                };
                 let par = noon.par_of(layer, w, &shape.cells);
                 let flow_m_s = speed(world, speeds, layer, x, y);
                 let light = light_level(par, needs);
@@ -231,6 +239,48 @@ pub fn places_and_spots(
         }
     }
     (out, spots)
+}
+
+/// Frags set for the checks stand at least this far apart, in fine cells (|dx| + |dy|).
+pub const CHECK_APART: usize = 16;
+
+/// Where a frag of `species` is set for a check (`tools/place-frags`, and the place the
+/// hatchery breeds for, `reef hatch --water`): the highest place of the rock layer that takes
+/// one in a current of at least 0.15 m/s (any current if there is none such), among equals the
+/// fastest water, at least `CHECK_APART` from every place in `taken`. The current of a place
+/// is the fastest at its environment cell or beside it (what a patch there meets). Returns
+/// the fine cell and that current in m/s; `None` if no place takes the frag.
+pub fn check_place(world: &World, species: usize, taken: &[(usize, usize)]) -> Option<((usize, usize), f64)> {
+    let occ = &world.corals.occ[Layer::Rock as usize];
+    let (fw, fh) = (occ.w, occ.h);
+    let (gw, gh) = (world.grid.w, world.grid.h);
+    let speeds = world.speeds();
+    let flow_at = |x: usize, y: usize| {
+        let (ex, ey) = (x / FINE, y / FINE);
+        let mut best = 0.0f32;
+        for ny in ey.saturating_sub(1)..=(ey + 1).min(gh - 1) {
+            for nx in ex.saturating_sub(1)..=(ex + 1).min(gw - 1) {
+                best = best.max(speeds[Layer::Rock as usize].speed[ny * gw + nx]);
+            }
+        }
+        best as f64
+    };
+    let mut sites: Vec<((usize, usize), f64)> = (0..fw * fh)
+        .map(|i| (i % fw, i / fw))
+        .filter(|(x, y)| taken.iter().all(|(px, py)| px.abs_diff(*x) + py.abs_diff(*y) >= CHECK_APART))
+        .filter(|(x, y)| {
+            world
+                .corals
+                .can_place_shop([&world.grid, &world.front], species, Layer::Rock, *x, *y, &world.params)
+                .is_ok()
+        })
+        .map(|(x, y)| ((x, y), flow_at(x, y)))
+        .collect();
+    if sites.iter().any(|s| s.1 >= 0.15) {
+        sites.retain(|s| s.1 >= 0.15);
+    }
+    sites.sort_by(|p, q| p.0.1.cmp(&q.0.1).then(q.1.total_cmp(&p.1)));
+    sites.first().copied()
 }
 
 #[cfg(test)]
@@ -462,46 +512,4 @@ mod tests {
         }
         println!("noon light: {noon_s:.3} s");
     }
-}
-
-/// Frags set for the checks stand at least this far apart, in fine cells (|dx| + |dy|).
-pub const CHECK_APART: usize = 16;
-
-/// Where a frag of `species` is set for a check (`tools/place-frags`, and the place the
-/// hatchery breeds for, `reef hatch --water`): the highest place of the rock layer that takes
-/// one in a current of at least 0.15 m/s (any current if there is none such), among equals the
-/// fastest water, at least `CHECK_APART` from every place in `taken`. The current of a place
-/// is the fastest at its environment cell or beside it (what a patch there meets). Returns
-/// the fine cell and that current in m/s; `None` if no place takes the frag.
-pub fn check_place(world: &World, species: usize, taken: &[(usize, usize)]) -> Option<((usize, usize), f64)> {
-    let occ = &world.corals.occ[Layer::Rock as usize];
-    let (fw, fh) = (occ.w, occ.h);
-    let (gw, gh) = (world.grid.w, world.grid.h);
-    let speeds = world.speeds();
-    let flow_at = |x: usize, y: usize| {
-        let (ex, ey) = (x / FINE, y / FINE);
-        let mut best = 0.0f32;
-        for ny in ey.saturating_sub(1)..=(ey + 1).min(gh - 1) {
-            for nx in ex.saturating_sub(1)..=(ex + 1).min(gw - 1) {
-                best = best.max(speeds[Layer::Rock as usize].speed[ny * gw + nx]);
-            }
-        }
-        best as f64
-    };
-    let mut sites: Vec<((usize, usize), f64)> = (0..fw * fh)
-        .map(|i| (i % fw, i / fw))
-        .filter(|(x, y)| taken.iter().all(|(px, py)| px.abs_diff(*x) + py.abs_diff(*y) >= CHECK_APART))
-        .filter(|(x, y)| {
-            world
-                .corals
-                .can_place_shop([&world.grid, &world.front], species, Layer::Rock, *x, *y, &world.params)
-                .is_ok()
-        })
-        .map(|(x, y)| ((x, y), flow_at(x, y)))
-        .collect();
-    if sites.iter().any(|s| s.1 >= 0.15) {
-        sites.retain(|s| s.1 >= 0.15);
-    }
-    sites.sort_by(|p, q| p.0.1.cmp(&q.0.1).then(q.1.total_cmp(&p.1)));
-    sites.first().copied()
 }

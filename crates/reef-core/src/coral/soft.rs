@@ -477,7 +477,9 @@ pub fn reshape(
             let reach = so.spread_cells.floor() as usize;
             // how a free foot is ranked: how crowded it is, its distance along the surface, the
             // seed's hash, its place
-            let mut best: Option<((usize, usize, u64, usize, usize), Stalk, Vec<(usize, usize)>)> = None;
+            type Rank = (usize, usize, u64, usize, usize);
+            type Pick = (Rank, Stalk, Vec<(usize, usize)>);
+            let mut best: Option<Pick> = None;
             for s in &colony.stalks {
                 let foot = s.foot();
                 for ((x, y), angle, d) in

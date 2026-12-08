@@ -266,7 +266,7 @@ pub fn state(world: &World, full: &[f64; N_BANDS]) -> Vec<u8> {
     }
     let power = state_gain_power(lights.iter().fold(0.0, |m: f64, v| m.max(*v)));
     let gain = f64::from(1u32 << power);
-    for (cell, light) in out.chunks_exact_mut(STATE_BYTES).zip(lights.chunks_exact(N_BANDS)) {
+    for (cell, light) in out.as_chunks_mut::<STATE_BYTES>().0.iter_mut().zip(lights.as_chunks::<N_BANDS>().0) {
         for (byte, v) in cell[STATE_BYTES - N_BANDS..].iter_mut().zip(light) {
             *byte = to_byte(v * gain);
         }
@@ -562,7 +562,7 @@ mod tests {
         w.relight(&[0.0; N_BANDS]);
         let s = state(&w, &full);
         assert!(!s.is_empty());
-        assert!(s.chunks_exact(20).all(|p| p[4..].iter().all(|b| *b == 0)));
+        assert!(s.as_chunks::<20>().0.iter().all(|p| p[4..].iter().all(|b| *b == 0)));
         // the full lamp: each band against its full value at the surface
         w.relight(&full);
         let s = state(&w, &full);
@@ -571,7 +571,7 @@ mod tests {
         let gain = f64::from(1u32 << s[s.len() - 1]);
         let expected: Vec<u8> = (0..N_BANDS).map(|b| to_byte(face[k][b] as f64 / full[b] * gain)).collect();
         assert_eq!(&s[4..20], &expected[..]);
-        assert!(s.chunks_exact(20).any(|p| p[4..].iter().any(|b| *b > 0)));
+        assert!(s.as_chunks::<20>().0.iter().any(|p| p[4..].iter().any(|b| *b > 0)));
     }
 
     #[test]
@@ -590,7 +590,7 @@ mod tests {
         w.relight(&[0.02; N_BANDS]);
         let s = state(&w, &full);
         assert_eq!((s.len() - 1) % 20, 0);
-        let most = s[..s.len() - 1].chunks_exact(20).flat_map(|p| p[4..].iter().copied()).max().unwrap();
+        let most = s[..s.len() - 1].as_chunks::<20>().0.iter().flat_map(|p| p[4..].iter().copied()).max().unwrap();
         assert!(s[s.len() - 1] >= 5, "gain power {}", s[s.len() - 1]);
         assert!(most > 127, "the brightest band is {most}");
     }
