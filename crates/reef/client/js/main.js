@@ -112,13 +112,13 @@ const stateNow = () => (tank.none ? { mode: "NoTank" } : tank.frame);
 const aquarium = new Aquarium(document.getElementById("aquarium"), api, keyNow, stateNow);
 // the frag being placed, as drawn over the tank's picture (ghost.js), or null
 let ghost = null;
-// what the shop sets frags into: the tank now shown, its places, whether the stream is live,
-// and where the frag being placed is drawn
+// what the shop sets frags into: the tank now shown and its scene (its size and where the
+// rock lies), whether the stream is live, and where the frag being placed is drawn
 const shop = new Shop(document.getElementById("shop"), api, new URL("shop/", location.href).href, keyNow,
   () => (shown && !tank.none ? {
     artAt: (x, y) => view.artAt(x, y),
-    placeOf: (art) => placeUnder(shown.scene, shown.scene.width, art.x, art.y),
-    // while a frag is being placed the tank does not drift: the place judged is the place the
+    scene: shown.scene,
+    // while a frag is being placed the tank does not drift: the place shown is the place the
     // frag is set at
     hold: (on) => (view.placing = on),
     live,
