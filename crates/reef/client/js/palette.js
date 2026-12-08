@@ -197,11 +197,13 @@ export const D65_WHITE = [0.3127 / 0.329, 1, (1 - 0.3127 - 0.329) / 0.329];
 // Degree of adaptation (share, 0 to 1) of the eye to the full lamp: 0 shows the lamp's light
 // as a colorimeter would (the full lamp on white as blue as it is), 1 makes the full lamp on
 // white neutral. Per cone (CONES), gain = D · white_D65 / white_lamp + (1 − D), fixed to the
-// FULL lamp, so dawn, dusk and moonlight still shift the colour. Source: display choice, set
-// against a photograph of a real tank under blue-heavy lamps, which keeps a strong blue cast.
-// (Before: 0.7, an assumption from CIECAM02's degree of adaptation, 0.8 to 0.9 for an average
-// surround, lowered for nearly monochromatic blue light; that picture was too neutral.)
-export const ADAPTATION = 0.5;
+// FULL lamp, so dawn, dusk and moonlight still shift the colour. Source: decided by the owner
+// 2026-12-08 ("color value 0.7 it is now"): at 0.5 rock, sand and corals shared one lilac cast
+// and the corals did not stand out; the keeper is rewarded with the corals' own colours while
+// the water stays blue. (History: 0.7 first, an assumption from CIECAM02's degree of
+// adaptation, 0.8 to 0.9 for an average surround, lowered for nearly monochromatic blue light;
+// then 0.5, set against a photograph of a real tank under blue-heavy lamps.)
+export const ADAPTATION = 0.7;
 
 // The largest gain (dimensionless) the adaptation may give one cone, for a lamp whose white
 // has almost no response in that cone (a lamp of one narrow channel). Source: a display

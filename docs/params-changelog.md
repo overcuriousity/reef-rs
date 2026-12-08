@@ -1957,6 +1957,19 @@ breeds for these. A saved tank holds its species' values and keeps the thick bra
 `reef migrate` replaces them with the program's (as for every species value); colonies already
 grown keep their cells, and only what grows after takes the new values.
 
+## 2026-12-08: the eye adapts more to the lamp (display only)
+
+Decided by the owner on 2026-12-08 ("color value 0.7 it is now"), after comparing the live
+tank at `?adapt=0.5`, `0.7`, `0.85` and `1`: at 0.5 rock, sand and corals shared one lilac
+cast and the corals did not stand out against the rock.
+
+- `ADAPTATION` (client `palette.js`) 0.5 → 0.7 (share). Display choice: the water keeps a clear
+  blue cast, while sand, rock and the corals show more of their own colour. Red and green cone
+  gains rise and the blue gain falls, so the picture is a little warmer.
+- `EXPOSURE` stays 8.0: its rule is a display choice judged on screenshots, not tied to one
+  degree of adaptation.
+- No simulation outcome is involved.
+
 ## Appendix: the rock design numbers of 2026-12-04 (stage 1, plan 5)
 
 Moved here from the plan when the plan was removed; `default.toml` cites it for `k_trap` and

@@ -143,15 +143,15 @@ test("light_more_saturated_than_the_lamp_can_pass_full_scale_a_little", () => {
   // most any light at or below the full reef lamp can reach in blue (every band with a
   // positive blue weight at full, the others at 0). Such light is also below 0 in green, so
   // step 7 adds white (which lifts blue a little more) and step 8 divides it down; the bytes
-  // are valid either way. Without adaptation; adapted to the lamp (default degree) the most is
-  // about 2.6% (4.1% at 0.7).
+  // are valid either way. Without adaptation; adapted to the lamp at the default degree (0.7)
+  // the most is about 4.1% (2.6% at 0.5).
   const conv = makeConverter(BAND_NM, REEF_LAMP, 0, 1);
   const lin = new Float64Array(4);
   const blueOnly = BAND_NM.map((nm) => (nm < 500 ? 1 : 0));
   conv.linear(new Array(16).fill(255), blueOnly, lin, 0);
   assert.ok(lin[2] > 1 && lin[2] < 1.02, `${lin}`);
   makeConverter(BAND_NM, REEF_LAMP, ADAPTATION, 1).linear(new Array(16).fill(255), blueOnly, lin, 0);
-  assert.ok(lin[2] > 1 && lin[2] < 1.03, `${lin}`);
+  assert.ok(lin[2] > 1 && lin[2] < 1.045, `${lin}`);
   const out = new Float64Array(3);
   conv.toRgb(new Array(16).fill(255), blueOnly, out, 0);
   for (const v of out) assert.ok(Number.isInteger(v) && v >= 0 && v <= 255, `${out}`);
@@ -407,7 +407,7 @@ test("reflectances_are_fractions_per_band", () => {
   }
   assert.ok(REFLECTANCE.backWall.every((v) => v === 0.03));
   assert.equal(EXPOSURE, 8.0);
-  assert.equal(ADAPTATION, 0.5);
+  assert.equal(ADAPTATION, 0.7);
   assert.equal(GRAIN, 0.12);
 });
 
