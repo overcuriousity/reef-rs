@@ -30,6 +30,7 @@
 //!   QY      light.quantum_yield
 //!   PEAK    light.pigment_peak
 //!   COSTPHOTO microbe.cost_photo
+//!   MAINTPHOTO microbe.maint_photo
 //!   LAMP    equipment.surface_par, µmol photons/m²/s at the surface at full power
 //!   NODOSE  1 = stop after DAYS: no dose test (with FEED unset)
 //!   FILMS   1 = each day also the drawn films: median and 10th percentile transmission at
@@ -131,6 +132,7 @@ fn runin_probe() {
     p.light.quantum_yield = env("QY", p.light.quantum_yield);
     p.light.pigment_peak = env("PEAK", p.light.pigment_peak);
     p.microbe.cost_photo = env("COSTPHOTO", p.microbe.cost_photo);
+    p.microbe.maint_photo = env("MAINTPHOTO", p.microbe.maint_photo);
     let films = env("FILMS", 0.0) == 1.0;
     let days = env("DAYS", 20.0) as u64;
     let seed = env("SEED", 11.0) as u64;

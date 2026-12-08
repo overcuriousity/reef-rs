@@ -42,7 +42,8 @@ k_trap = { value = 0.02, unit = "1/day", source = "assumption, fitted (design of
 d_mix_sand = { value = 1.0e-10, unit = "m2/s", source = "Boudreau 1994 (recalled, not checked): bioturbation coefficients in shallow sediments 1e-11 to 3e-10 m2/s. Rusch & Huettel 2000, Limnol. Oceanogr. 45:525: particles carried at least 1.5 cm into permeable sand by water flow. 1e-10 mixes about 9 mm (3 cells) deep against hydrolysis" }
 
 [microbe]
-maint = { value = 4.5, unit = "kJ per C-mol biomass per h at 25 degC", source = "Tijhuis, van Loosdrecht & Heijnen 1993, Biotechnol. Bioeng. 42:509 (value recalled; paper not reachable on 2026-12-02, unverified)" }
+maint = { value = 4.5, unit = "kJ per C-mol biomass per h at 25 degC, for every strain that does not carry photosynthesis (maint_photo)", source = "Tijhuis, van Loosdrecht & Heijnen 1993, Biotechnol. Bioeng. 42:509 (value recalled; paper not reachable on 2026-12-02, unverified)" }
+maint_photo = { value = 1.0, unit = "kJ per C-mol biomass per h at 25 degC, for a strain that carries photosynthesis", source = "0.05 per day of maintenance respiration for the diatoms Thalassiosira pseudonana and Phaeodactylum tricornutum (Geider, MacIntyre & Kana 1996, Limnol. Oceanogr. 41:1, Table 1; full text read 2026-12-08), which is 0.05 x 479 / 24 = 1.0. Microalgae: down to 0.01 per day (Geider & Osborne 1989, New Phytol. 112:327; abstract read). The total dark respiration of growing diatoms bounds it from above: 0.072 per day at 18 degC (Lopez-Sandoval et al. 2014, J. Exp. Mar. Biol. Ecol. 457:151, Table 3; full text read). Introduced 2026-12-08: until then algae paid the heterotrophs maint, about 0.23 per day" }
 q10 = { value = 2.0, unit = "-", source = "assumption" }
 carry_frac = { value = 0.10, unit = "of maintenance, per carried ability", source = "assumption" }
 run_frac = { value = 0.20, unit = "of maintenance, per ability at full expression", source = "assumption" }
@@ -89,7 +90,7 @@ k1 = { value = 0.001, unit = "mol/m3 O2", source = "assumption" }
 ki_o2 = { value = 0.0, unit = "mol/m3", source = "unused" }
 
 [microbe.kin.amm_ox]
-vmax = { value = 30.0, unit = "mol N per C-mol per day", source = "assumption, fitted 2026-12-03 to the dose test (1 mg/L of ammonia on day 20 of a live rock tank) at 24; 30 since 2026-12-08, when the diatoms came to compete for the ammonia and the run-in came to ghost-feed (docs/params-changelog.md)" }
+vmax = { value = 36.0, unit = "mol N per C-mol per day", source = "assumption, fitted 2026-12-03 to the dose test (1 mg/L of ammonia on day 20 of a live rock tank) at 24; 30 since 2026-12-08, when the diatoms came to compete for the ammonia and the run-in came to ghost-feed; 36 since the algae pay their own upkeep (microbe.maint_photo), estimated from the earlier runs and not simulated (docs/params-changelog.md)" }
 k0 = { value = 1.3e-4, unit = "mol/m3 total ammonia", source = "Martens-Habbena et al. 2009, Nature 461:976 (133 nM; confirmed 2026-12-02)" }
 k1 = { value = 0.004, unit = "mol/m3 O2", source = "assumption" }
 ki_o2 = { value = 0.0, unit = "mol/m3", source = "unused" }

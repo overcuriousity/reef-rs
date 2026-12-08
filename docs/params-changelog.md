@@ -1883,3 +1883,52 @@ Checked once with 0.002:
   as before (2.5, 0.7; 0.5 / 0.4 the days before).
 - The small world's two fingerprints re-pinned.
 
+## 2026-12-08: the algae's own upkeep (format 11)
+
+Algae paid the heterotrophs' upkeep (`microbe.maint` 4.5 kJ per C-mol per h at 25 °C, Tijhuis et
+al. 1993, still unverified), about 0.23 of their carbon a day. Microalgae need far less (owner:
+bacteria and algae are different organisms):
+
+- Geider, MacIntyre & Kana 1996, Limnol. Oceanogr. 41:1, Table 1 (full text read): maintenance
+  respiration 0.05 per day for *Thalassiosira pseudonana* and *Phaeodactylum tricornutum*.
+- Geider & Osborne 1989, New Phytol. 112:327 (abstract read): minimum maintenance of microalgae
+  about 0.01 per day; respiration 20 to 30 % of growth under optimal conditions (so the 0.3 of
+  `cost_photo` is a ratio of respiration to growth, not a stated cost per carbon built).
+- López-Sandoval et al. 2014, J. Exp. Mar. Biol. Ecol. 457:151, Table 3 (full text read): total
+  dark respiration of growing diatoms 0.003 per hour (0.072 per day) at 18 °C, an upper bound.
+- Not reached (bot protection or paywall): Geider & Osborne's full text, Geider et al. 1997 (MEPS
+  148:187), Laws & Bannister 1980. Tijhuis et al. give an activation energy of 69 kJ/mol (Q10
+  about 2.5, the model uses 2); not changed.
+
+- New `microbe.maint_photo` = **1.0** kJ per C-mol per h at 25 °C (0.05 × 479 / 24) for every
+  strain that carries photosynthesis (diatoms, green algae, cyanobacteria, and mixotrophs while
+  they carry it); `maint` stays for the rest. Format 11; a format 10 tank is carried over by
+  `save/v10.rs` with `maint_photo` = its `maint`, so that it goes on as it did (format 9 goes
+  through 10).
+- The diatom in culture (`diatom_in_culture`, continuous 75 µmol, 20 °C): 0.90 → **1.05** per
+  day, measured 1.18. What is left is unexplained; at `maint_photo` 0.2 it would be 1.09.
+
+Run-in, small tank, seed 11, ghost-fed ¼ (`runin_probe GHOST=0.25 DAYS=30 FILMS=1`), old upkeep
+(`MAINTPHOTO=4.5`) against new: faces ≤ 0.85 at 450 nm from about day 11 → day 8 (the spec asks
+days 7 to 10); brown film peak 484 mg C/m² on day 21 → 557 on day 18; nitrate gone by day 24 → 20;
+red films take the sand afterwards as before.
+
+The dose test failed with the new upkeep (`amm_ox.vmax` 30): the algae take the nitrogen sooner and
+the ammonia oxidisers are fewer when the dose comes (3.6e-4 against 4.2e-4 mol C on day 30,
+ghost-fed); the diatoms, short of silicate (0.3 µmol/L), do not take the dose.
+
+| dose test | NH₄ 24 h | NO₂ 36 h |
+|---|---|---|
+| unfed, day 22 (`gate_run_in`), old upkeep | 2.53 | 0.43 |
+| unfed, day 22, new upkeep | 4.71 | 1.04 |
+| ghost-fed ¼, day 30, old upkeep | 2.5 | 0.7 |
+| ghost-fed ¼, day 30, new upkeep | 3.3 | 0.8 |
+
+- `microbe.kin.amm_ox.vmax` 30 → **36**, **not simulated** (owner: no more runs; best guess).
+  From 27 to 30 (+11 %) the ammonia left after 24 h fell 2.9 → 2.5, about half the change of the
+  rate in log terms (the oxidisers' biomass is held by their supply). Bringing the ghost-fed 3.3
+  back to about 2.5 needs a 10 % faster decay, so +20 %. The unfed gate would need about +50 %;
+  not fitted, as an unfed tank stripped of nitrogen by the algae is not the run-in the program
+  runs. Expected, unchecked: the ghost-fed dose test passes narrowly, with nitrite at 36 h near
+  1; `gate_run_in` (unfed) still fails on ammonia at 24 h.
+
