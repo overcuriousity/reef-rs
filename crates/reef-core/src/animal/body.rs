@@ -261,8 +261,9 @@ pub(crate) fn reachable_c(w: &World, cache: &Cache, slot: usize, diet: &Diet) ->
 /// it can reach of the film (`reachable_c`) and of the pore water's particles, shared by the
 /// diet's weights. Elsewhere it clears `eat × clearance × dt_s` of open water of drifting
 /// cells and particles, by the weights, and takes at most `eat × graze_rate × dt_s` in all.
-/// It never takes more than half of anything in one step. The caller books it in list order,
-/// so the next animal finds what this one left.
+/// Each of its real animals takes at most half of what is left of anything in one step, so a
+/// representative of N takes at most 1 - 0.5^N of it (as N heads booked one after another
+/// would). The caller books it in list order, so the next animal finds what this one left.
 pub(crate) fn intake(w: &World, cache: &Cache, def: &AnimalDef, a: &Animal, eat: f32, dt_s: f64) -> Intake {
     use crate::animal::senses::{Spot, fine_cell, where_is};
     use crate::fields::Field;
@@ -274,6 +275,7 @@ pub(crate) fn intake(w: &World, cache: &Cache, def: &AnimalDef, a: &Animal, eat:
     }
     let (fx, fy) = fine_cell(w, a.x, a.y);
     let wp = particle_weight(&def.diet);
+    let cap = 1.0 - 0.5f64.powi(def.represents.clamp(1, 64) as i32);
     match where_is(w, a.layer, fx, fy) {
         Spot::Surface { slot } if slot != usize::MAX && a.on_surface => {
             let films = reachable_c(w, cache, slot, &def.diet);
@@ -285,13 +287,13 @@ pub(crate) fn intake(w: &World, cache: &Cache, def: &AnimalDef, a: &Animal, eat:
                 return ate;
             }
             for (i, c) in films {
-                let take = (most * film_weight(&def.diet, &w.reg.strains[i]) * c / offered).min(0.5 * c);
+                let take = (most * film_weight(&def.diet, &w.reg.strains[i]) * c / offered).min(cap * c);
                 if take > 0.0 {
                     ate.films.push((i, slot, take));
                 }
             }
             if wp > 0.0 && pore[0] > 0.0 {
-                let share = (most * wp / offered).min(0.5);
+                let share = (most * wp / offered).min(cap);
                 ate.particles.push((Some(slot), pore.map(|v| v * share)));
             }
         }
@@ -301,7 +303,7 @@ pub(crate) fn intake(w: &World, cache: &Cache, def: &AnimalDef, a: &Animal, eat:
             if pool_m3.is_nan() || pool_m3 <= 0.0 {
                 return ate;
             }
-            let cleared = (eat * def.body.clearance * dt_s / pool_m3).min(0.5);
+            let cleared = (eat * def.body.clearance * dt_s / pool_m3).min(cap);
             let mut cells: Vec<(usize, f64)> = w
                 .reg
                 .strains
@@ -550,7 +552,7 @@ mod tests {
             for (i, s, c) in &ate.films {
                 assert_eq!(*s, slot);
                 let r = reach.iter().find(|(j, _)| j == i).unwrap().1;
-                assert!(*c <= 0.5 * r);
+                assert!(*c <= (1.0 - 0.5f64.powi(def.represents as i32)) * r);
             }
             assert!(ate.cells.is_empty(), "a grazer on a film does not filter the water");
             assert_eq!(intake(&w, &cache, def, &a, 0.0, COR_S), Intake::default(), "no eating, nothing eaten");
@@ -608,6 +610,27 @@ mod tests {
             }
             assert!(close(o10.d_c, o1.d_c) && close(o10.d_reserve, o1.d_reserve));
             assert!(close(o10.o2_asked, o1.o2_asked));
+        }
+    }
+
+    #[test]
+    fn a_representative_takes_of_a_scarce_film_what_its_heads_would() {
+        // ten heads booked one after another, each taking at most half of what is left, take at
+        // most 1 - 0.5^10 of a film; a representative of ten may take as much
+        let (w, cache, slot) = film_world(0.0);
+        let mut hungry = built_in_animals()[0].clone();
+        hungry.body.graze_rate *= 1.0e9;
+        let (ex, ey) = w.grid.cell_of(slot);
+        let (fx, fy) = (ex * crate::config::FINE, ey * crate::config::FINE - 1);
+        let a = Animal { on_surface: true, ..animal(0, fx as f32 + 0.5, fy as f32 + 0.5) };
+        let reach = reachable_c(&w, &cache, slot, &hungry.diet);
+        let ate = intake(&w, &cache, &hungry, &a, 1.0, COR_S);
+        assert!(!ate.films.is_empty());
+        let cap = 1.0 - 0.5f64.powi(10);
+        for (i, _, c) in &ate.films {
+            let r = reach.iter().find(|(j, _)| j == i).unwrap().1;
+            assert!(*c > 0.5 * r * (1.0 + 1e-9), "more than one head's half: {c} of {r}");
+            assert!(*c <= cap * r * (1.0 + 1e-12), "no more than ten heads': {c} of {r}");
         }
     }
 }

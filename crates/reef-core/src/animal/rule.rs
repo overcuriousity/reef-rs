@@ -102,7 +102,9 @@ fn tisbe(x: &[f32; S_IN], d: &Dials, body: &AnimalBody) -> [f32; S_OUT] {
     let mut o = [0.5f32; S_OUT];
     o[SOUT_EAT] = 1.0;
     o[SOUT_CROSS] = 0.5;
-    o[SOUT_BREED] = if x[SIN_RESERVE] * body.reserve_max as f32 >= d[DIAL_BREED_RESERVE] { 1.0 } else { 0.0 };
+    // the share arrives rounded to f32: a reserve within 1e-4 of the body below the dial counts,
+    // so that a full reserve breeds at the top of the dial's range
+    o[SOUT_BREED] = if x[SIN_RESERVE] * body.reserve_max as f32 >= d[DIAL_BREED_RESERVE] - 1.0e-4 { 1.0 } else { 0.0 };
     let touched = x[SIN_TOUCH_CORAL] > 0.5;
     if touched || x[SIN_LIGHT] < d[DIAL_NIGHT_LIGHT] {
         // up into the water, holding nothing
@@ -217,6 +219,12 @@ mod tests {
         assert_eq!(decide(&x, &START)[SOUT_BREED], 0.0);
         x[SIN_RESERVE] = 0.59;
         assert_eq!(decide(&x, &START)[SOUT_BREED], 1.0);
+        // at the top of its range a full reserve still breeds, whatever the rounding of the share
+        let mut top = START;
+        top.0[DIAL_BREED_RESERVE] = 0.6;
+        let room = 0.6f64 * 2.0e-6;
+        x[SIN_RESERVE] = ((0.6f64 * 2.0e-6) / room) as f32 - f32::EPSILON;
+        assert_eq!(decide(&x, &top)[SOUT_BREED], 1.0, "a full reserve breeds at the top of the range");
     }
 
     #[test]
