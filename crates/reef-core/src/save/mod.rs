@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use crate::world::World;
 
-pub mod v9;
 pub mod v10;
+pub mod v9;
 
 pub const MAGIC: [u8; 8] = *b"REEFWRLD";
 /// Raise this whenever the serialised world changes shape, parameters included, so that an
