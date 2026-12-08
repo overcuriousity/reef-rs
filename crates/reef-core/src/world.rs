@@ -2483,6 +2483,8 @@ mod tests {
     /// Re-pinned on 2026-12-08: every rock cell has a drawn face (format 9), which takes its share of the skin's water from the back and has its own pairs, contacts, light and live rock; the back gets `light.back_share` of the front light (a longer file).
     /// Re-pinned on 2026-12-08: the default lamp gives 1000 at the surface, not 500 (the owner: one ReefLED 90 suits a 60 cm tank); the file is unchanged in length.
     /// Re-pinned on 2026-12-08: carbon fixed by light is built in at the cost of growth respiration (`microbe.cost_photo`), free algae absorb 12 m² per mol C at their peak (the corals' symbionts keep 5, `light.symbiont_peak`), and live rock brings more diatoms (format 10, two parameters: a longer file); only an alga's saturated rate follows the temperature, not its initial slope; the nitrifiers re-fitted.
+    /// Re-pinned on 2026-12-08: shipped rock carries fewer nitrite oxidisers (`live_rock.c[1]` 0.002, was 0.05), so that the die-off gives its first rise of nitrite; the file is unchanged in length.
+    /// Re-pinned on 2026-12-08: algae and cyanobacteria pay their own upkeep, `microbe.maint_photo` (format 11, one parameter: a longer file), and the ammonia oxidisers' `vmax` is 36.
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -2490,7 +2492,7 @@ mod tests {
             w.step();
         }
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_252, 4_206_718_109));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_261, 3_373_842_903));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -2534,6 +2536,8 @@ mod tests {
     /// Re-pinned on 2026-12-08: every rock cell has a drawn face (format 9), which takes its share of the skin's water from the back and has its own pairs, contacts, light and live rock; the back gets `light.back_share` of the front light (a longer file).
     /// Re-pinned on 2026-12-08: the default lamp gives 1000 at the surface, not 500 (the owner: one ReefLED 90 suits a 60 cm tank); the file is unchanged in length.
     /// Re-pinned on 2026-12-08: carbon fixed by light is built in at the cost of growth respiration (`microbe.cost_photo`), free algae absorb 12 m² per mol C at their peak (the corals' symbionts keep 5, `light.symbiont_peak`), and live rock brings more diatoms (format 10, two parameters: a longer file); only an alga's saturated rate follows the temperature, not its initial slope; the nitrifiers re-fitted.
+    /// Re-pinned on 2026-12-08: shipped rock carries fewer nitrite oxidisers (`live_rock.c[1]` 0.002, was 0.05), so that the die-off gives its first rise of nitrite; the file is unchanged in length.
+    /// Re-pinned on 2026-12-08: algae and cyanobacteria pay their own upkeep, `microbe.maint_photo` (format 11, one parameter: a longer file), and the ammonia oxidisers' `vmax` is 36.
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -2546,7 +2550,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_277, 1_868_134_724));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_285, 1_234_938_253));
     }
 
     #[test]

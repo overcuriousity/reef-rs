@@ -1,7 +1,7 @@
 # Handoff 2026-12-08: the diatom film, the run-in rule, the nitrifiers
 
-Branch `rock-face-films`, merged to master. Save format 10 (stage 3 must renumber its own
-format to 11 when it rebases).
+Branch `rock-face-films`, merged to master. Save format **11** since the algae's own upkeep
+(stage 3 must renumber its own format to 12 when it rebases).
 
 ## Done
 
@@ -18,13 +18,17 @@ format to 11 when it rebases).
 
 ## Open
 
-1. **The first nitrite rise of the run-in is gone** (0.5 µmol/L on day 2, was 3.4).
-   `gate_run_in` fails on "dead material must give a first rise of nitrite". Try fewer nitrite
-   oxidisers on the shipped rock (`live_rock.c[1]`, now 0.05; the probe switch `NOB`), checking
-   in one run the first rise, the clear days, the dose test, and the ghost-fed steady state.
-2. **`gate_speed_worst_case` crashes**, on master before this branch as well: index out of
-   bounds in `World` (world.rs, around line 2087, `pore_c[s0 + c]`) after the test's `crowd`
-   adds many strains.
-3. The diatom in culture grows 0.90 a day against a measured 1.18 (Mikhail & Gergis 2008); the
-   rest is probably its upkeep (`microbe.maint`). No checked figure found.
+1. ~~The first nitrite rise of the run-in is gone~~ Fixed: `live_rock.c[1]` 0.05 → 0.002.
+   `gate_run_in` passes (rise 3.79 µmol/L on day 1.4; dose 2.53 / 0.43); the ghost-fed steady
+   state and its dose test are unchanged. Probe table in `docs/params-changelog.md`.
+2. ~~`gate_speed_worst_case` crashes~~ Fixed: the test's `crowd` sized the strains for the rock
+   layer only (`w.grid.n_slots()`), not for both layers (`w.n_slots()`). It passes: 210 ms mean,
+   271 ms worst per step over 400 steps.
+3. ~~The diatom in culture grows 0.90 a day~~ Algae pay their own upkeep (`microbe.maint_photo`
+   1.0, Geider et al. 1996; format 11): 1.05 a day against the measured 1.18; the rest is
+   unexplained. **Unchecked:** `amm_ox.vmax` 36 is a best guess without a run (owner: no more
+   simulation). Expected: the ghost-fed dose test passes narrowly; `gate_run_in`, which runs the
+   tank unfed, still fails on ammonia 24 h after the dose (4.7 with vmax 30). To settle: run
+   `gate_run_in` and `runin_probe GHOST=0.25 DAYS=30` once, and decide whether the gate should
+   ghost-feed as the program's run-in does. Changelog: 2026-12-08, the algae's own upkeep.
 4. The conservation and repeatability gates pass; nothing else of the gates was rerun.

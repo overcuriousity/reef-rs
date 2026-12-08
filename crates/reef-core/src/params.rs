@@ -125,7 +125,11 @@ pub struct Kinetics {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Microbe {
+    /// Upkeep of bacteria and every strain that cannot photosynthesise, kJ per C-mol per hour at 25 °C.
     pub maint: f64,
+    /// Upkeep of a strain that carries photosynthesis (algae and cyanobacteria), kJ per C-mol
+    /// per hour at 25 °C.
+    pub maint_photo: f64,
     pub q10: f64,
     pub carry_frac: f64,
     pub run_frac: f64,
@@ -394,6 +398,7 @@ impl Params {
         positive("microbe.cost_auto", mb.cost_auto)?;
         for (name, v) in [
             ("microbe.maint", mb.maint),
+            ("microbe.maint_photo", mb.maint_photo),
             ("microbe.carry_frac", mb.carry_frac),
             ("microbe.run_frac", mb.run_frac),
             ("microbe.cost_no3", mb.cost_no3),

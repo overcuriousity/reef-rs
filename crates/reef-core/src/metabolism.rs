@@ -156,8 +156,10 @@ pub(crate) fn rates(
 
     let running: f64 = Ability::ALL.iter().map(|a| on(*a)).sum();
     let carried = abilities.count_ones() as f64;
+    // algae and cyanobacteria keep themselves for a fraction of what bacteria need
+    let maint = if abilities & Ability::Photo.bit() != 0 { mb.maint_photo } else { mb.maint };
     let maintenance_kj =
-        mb.maint * 24.0 * warmth * biomass_c * dt * awake * (1.0 + mb.carry_frac * carried + mb.run_frac * running);
+        maint * 24.0 * warmth * biomass_c * dt * awake * (1.0 + mb.carry_frac * carried + mb.run_frac * running);
     Rates { u_o, u_n, r_a, r_n, photo, u_g, nfix_cap, maintenance_kj, shell: on(Ability::Shell) }
 }
 
@@ -715,6 +717,29 @@ mod tests {
         let one = budget(bit(AerobicHet), Pigment::None, &[0.0; N_OUT], 1e-6, &empty, 1.0, &p());
         let two = budget(bit(AerobicHet) | bit(Denit), Pigment::None, &[0.0; N_OUT], 1e-6, &empty, 1.0, &p());
         assert!(two.d_biomass_c < one.d_biomass_c);
+    }
+
+    #[test]
+    fn algae_pay_their_own_upkeep_and_bacteria_theirs() {
+        let dark = env_with(&[(Field::O2, 0.2)]);
+        let upkeep = |abilities: u8, p: &Params| {
+            let absorption = pigment_absorption(Pigment::Brown, p);
+            rates(abilities, &absorption, &[0.0; N_OUT], 1e-6, &dark, DAY_S, p).maintenance_kj
+        };
+        let mut a = p();
+        a.microbe.maint = 4.0;
+        a.microbe.maint_photo = 1.0;
+        let mut b = a.clone();
+        b.microbe.maint_photo = 2.0;
+        // an alga, and one that also eats, pay twice the upkeep at twice maint_photo
+        for alga in [bit(Photo), bit(Photo) | bit(AerobicHet)] {
+            assert!((upkeep(alga, &b) / upkeep(alga, &a) - 2.0).abs() < 1e-12);
+        }
+        // a bacterium is untouched by it
+        assert_eq!(upkeep(bit(AerobicHet), &b), upkeep(bit(AerobicHet), &a));
+        // one ability carried, none running, a day at 25 °C: maint × 24 × (1 + carry_frac)
+        let want = 1.0 * 24.0 * 1e-6 * (1.0 + a.microbe.carry_frac);
+        assert!((upkeep(bit(Photo), &a) - want).abs() < 1e-15, "{} against {want}", upkeep(bit(Photo), &a));
     }
 
     #[test]
