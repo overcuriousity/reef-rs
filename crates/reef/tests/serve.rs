@@ -161,13 +161,14 @@ async fn a_viewer_joining_later_still_gets_the_pictures() {
     let server = start(TestOptions::default()).await;
     let mut first = connect(&server).await;
     let mut step = joined(&mut first).await;
-    // frames that carry neither picture: films come every sixty steps, and at midnight the
-    // light does not change
+    // frames that carry neither the films nor the light: films come every sixty steps, and at
+    // midnight the light does not change; the copepods move, so their picture comes
     for _ in 0..3 {
         server.clock.advance(10);
         let frame = next_text(&mut first).await;
         assert_eq!(frame["step"].as_u64().unwrap(), step + 1);
-        assert_eq!(frame["pictures"], json!([]));
+        assert_eq!(frame["pictures"], json!([7]));
+        assert!(matches!(next_msg(&mut first).await, Message::Binary(b) if b[0] == 7));
         step += 1;
     }
     let mut late = connect(&server).await;

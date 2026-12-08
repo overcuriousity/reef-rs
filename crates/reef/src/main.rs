@@ -149,19 +149,19 @@ enum Cmd {
         #[command(subcommand)]
         which: ExperimentCmd,
     },
-    /// Raise starter networks for a coral species by selection, offline
+    /// Raise starter networks for a coral or animal species by selection, offline
     Hatch {
-        /// The species' name, as `reef info` prints it
+        /// The species' name, as `reef info` prints it (a coral, or the copepod `tisbe`)
         #[arg(long)]
         species: String,
         #[arg(long, default_value_t = 50)]
         generations: u32,
-        /// Networks per generation
-        #[arg(long, default_value_t = 32)]
-        population: usize,
-        /// Tank days every frag lives
-        #[arg(long, default_value_t = 10)]
-        days: u32,
+        /// Networks per generation (corals: 32 if omitted; animals: the founders, 24)
+        #[arg(long)]
+        population: Option<usize>,
+        /// Tank days every frag, or every generation of animals, lives (corals 10, animals 14)
+        #[arg(long)]
+        days: Option<u32>,
         #[arg(long, default_value_t = 1)]
         seed: u64,
         /// Worker threads; all cores if omitted. The result does not depend on them
@@ -181,6 +181,10 @@ enum Cmd {
         /// Steps a frag lives, instead of whole days
         #[arg(long, hide = true)]
         steps: Option<u64>,
+        /// Animals only: write the network fitted to the species' scripted rule as the stock,
+        /// without breeding (the stock until a hatch replaces it)
+        #[arg(long, hide = true)]
+        seed_only: bool,
         /// Directory for stock.bin and hatch-log.jsonl
         #[arg(long)]
         out: PathBuf,
@@ -327,6 +331,7 @@ fn run(cli: Cli) -> Result<(), String> {
             water_log,
             rising_water,
             steps,
+            seed_only,
             out,
             resume,
         } => {
@@ -334,6 +339,30 @@ fn run(cli: Cli) -> Result<(), String> {
                 Some(n) => n,
                 None => std::thread::available_parallelism().map_or(1, |n| n.get()),
             };
+            if reef_core::animal::species::built_in_animals().iter().any(|d| d.name == species) {
+                if seed_only {
+                    let net = reef::hatch::animal::fitted_seed(seed, 2000)?;
+                    let bytes = reef_core::animal::brain::write_swarm_stock(&[net]);
+                    std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+                    let path = out.join("stock.bin");
+                    std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+                    println!("wrote the fitted seed of {species} to {}", path.display());
+                    return Ok(());
+                }
+                return hatch_animals(
+                    species,
+                    generations,
+                    population,
+                    days,
+                    seed,
+                    threads,
+                    water,
+                    water_log,
+                    steps,
+                    out,
+                );
+            }
+            let (population, days) = (population.unwrap_or(32), days.unwrap_or(10));
             if !reef_core::coral::species::built_in().iter().any(|d| d.name == species) {
                 return Err(format!("there is no coral species {species:?}"));
             }
@@ -794,4 +823,73 @@ mod tests {
         assert_eq!((cfg.length_cells, HEIGHT_CELLS), (216, 90));
         assert_eq!(format!("{:.1} L", cfg.gross_litres()), "454.9 L");
     }
+}
+
+/// `reef hatch` for an animal species: the animal hatchery (`reef::hatch::animal`), its
+/// water a new small tank's or a world file's, its particles following the day of a
+/// `--water-log` if one is given.
+#[allow(clippy::too_many_arguments)]
+fn hatch_animals(
+    species: String,
+    generations: u32,
+    population: Option<usize>,
+    days: Option<u32>,
+    seed: u64,
+    threads: usize,
+    water: Option<PathBuf>,
+    water_log: Option<PathBuf>,
+    steps: Option<u64>,
+    out: PathBuf,
+) -> Result<(), String> {
+    use reef::hatch::animal::{AnimalSettings, hatch};
+    let (held, course, water_from) = match &water {
+        Some(path) => {
+            let world = open_world(path)?;
+            let held = reef::hatch::side_world::held_water_of(&world, water_log.as_deref())?;
+            let course = match &water_log {
+                Some(dir) => Some(reef::hatch::side_world::day_course_of_log(dir, &world.clock)?),
+                None => None,
+            };
+            (held, course, format!("the open water of {}", path.display()))
+        }
+        None => {
+            let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed };
+            let fresh = World::create(cfg, Params::default_params(), 0).map_err(|e| e.to_string())?;
+            (fresh.held_water(), None, "the water of a new small tank".to_string())
+        }
+    };
+    let mut s = AnimalSettings::new(species, generations, seed, held);
+    if let Some(n) = population {
+        s.founders = n;
+        s.keep = s.keep.min(n.max(1));
+    }
+    if let Some(d) = days {
+        s.days = d;
+    }
+    s.steps = steps;
+    s.course = course;
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads.max(1))
+        .build()
+        .map_err(|e| format!("cannot start worker threads: {e}"))?;
+    let started = Instant::now();
+    let stock = pool.install(|| {
+        hatch(&s, &water_from, &out, &mut |g| {
+            println!(
+                "generation {} of {}: best {:.4e}, median {:.4e} mol C, {} of {} lineages alive, {} animals; the best differs from the rule by {:.4} ({:.0} s)",
+                g.generation,
+                s.generations,
+                g.best,
+                g.median,
+                g.lineages_alive,
+                s.founders,
+                g.animals,
+                g.best_mismatch,
+                started.elapsed().as_secs_f64()
+            );
+        })
+    })?;
+    println!("wrote {} networks to {}", stock.len(), out.join("stock.bin").display());
+    println!("to use the stock, copy it to crates/reef-core/animals/{}/stock.bin and build again", s.species);
+    Ok(())
 }

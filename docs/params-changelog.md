@@ -2279,3 +2279,17 @@ any simulation with animals has been run. Every later change is listed here.
 - The small test tank (`testutil::small_world`) and the corals' hatchery side worlds are made
   without copepods (`copepods_per_m2_rock` = 0): unit tests look at one thing at a time, and the
   corals' hatchery holds no animals until the corals' re-hatch with the cast.
+
+## 2026-12-08: copepods get a starter network fitted to their known behaviour (stage 3)
+
+- `animals/tisbe/stock.bin` holds one network fitted offline to the scripted copepod rule
+  (`animal::seed::scripted_tisbe`: graze surfaces by day up the taste of food, swim down to
+  settle by day, leave the surfaces into the water at night, swim away from a touched coral,
+  breed at half reserve), made with `reef hatch --species tisbe --seed-only --seed 1`: a (1+16)
+  evolution strategy over the hidden layer with the output layer solved by least squares, 2000
+  rounds, mean squared difference 0.0015 per output over the senses of a new small tank's
+  copepods, widened to nights, days, coral touches and reserves. It is the stock until a hatch
+  replaces it. The tank's copepods were standing still on the flat fallback network before.
+- The rule's night threshold (PAR about 5 µmol/m²/s), taste step (0.01), breeding reserve
+  (0.5) and the hatchery's verdict threshold (`KEPT_BELOW` = 0.02) are author's calls; the
+  night rise is cited from memory (Alldredge & King 1977), not checked.

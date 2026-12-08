@@ -494,28 +494,12 @@ impl World {
     /// species' stock in order (a flat network that grazes while the species has no stock).
     /// Their matter is taken from the dead material the rock brought (`live_rock.dead_c`), in
     /// proportion to each slot's particles, so the tank holds the same organic load.
-    fn seed_copepods(&mut self) {
-        use crate::animal::brain::SwarmNet;
+    /// The free water fine cells of the rock layer beside rock, row by row from the top: where
+    /// animals of the rock are put.
+    pub fn rock_sites(&self) -> Vec<(usize, usize)> {
+        use crate::animal::Layer3;
         use crate::animal::senses::{Spot, where_is};
-        use crate::animal::{Animal, Layer3};
-        use crate::inventory::{BIOMASS_N_PER_C, BIOMASS_P_PER_C};
-        const SALT_SEED: u64 = 0xA41D_0001;
-        let Some(sp) = self.animals.defs.iter().position(|d| d.name == "tisbe") else { return };
-        let def = self.animals.defs[sp].clone();
         let g = &self.grid;
-        let rock_faces: f64 = (0..g.n_porous())
-            .filter(|&slot| {
-                let (x, y) = g.slot_xy(slot);
-                g.kind(x, y) == CellKind::Rock
-            })
-            .map(|slot| g.water_faces(slot) as f64)
-            .sum();
-        let area_m2 = rock_faces * CELL_M * self.cfg.layer_depth_m(Layer::Rock);
-        let wanted = (self.params.animal.copepods_per_m2_rock * area_m2).round() as usize;
-        if wanted == 0 || def.stages.is_empty() {
-            return;
-        }
-        // free water fine cells of the rock layer beside rock, row by row
         let (fw, fh) = (g.w * FINE, g.h * FINE);
         let mut sites = Vec::new();
         for fy in 0..fh {
@@ -536,6 +520,102 @@ impl World {
                 }
             }
         }
+        sites
+    }
+
+    /// Adds one young adult of animal species `species` per network, each at a rock site
+    /// (`rock_sites`) drawn from `seed`, with a quarter of its reserve, at the end of the list;
+    /// its matter is booked as imported. Returns their ids, in the order of `nets`; none when
+    /// the species is unknown or the tank has no rock site.
+    pub fn add_animals(&mut self, species: usize, nets: &[crate::animal::brain::SwarmNet], seed: u64) -> Vec<u64> {
+        use crate::animal::{Animal, Layer3};
+        use crate::inventory::biomass_elements;
+        let Some(def) = self.animals.defs.get(species).cloned() else { return Vec::new() };
+        let sites = self.rock_sites();
+        if sites.is_empty() || def.stages.is_empty() {
+            return Vec::new();
+        }
+        let stage = def.stages.len() - 1;
+        let c = def.stages[stage].c_share * def.body.c_adult;
+        let reserve = 0.25 * def.body.reserve_max * c;
+        let young_days = if stage > 0 { def.stages[0].days } else { 0.0 };
+        let scent_sigma = self.params.animal.scent_individual as f32;
+        let mut ids = Vec::with_capacity(nets.len());
+        for (k, net) in nets.iter().enumerate() {
+            let mut rng = crate::rng::Rng::new(seed, k as u64, 1);
+            let (fx, fy) = sites[(rng.next_u64() % sites.len() as u64) as usize];
+            let id = self.animals.next_id;
+            self.animals.next_id += 1;
+            self.ledger.imported.add(biomass_elements().scaled(c + reserve));
+            self.animals.list.push(Animal {
+                id,
+                species: species as u16,
+                stage: stage as u8,
+                layer: Layer3::Rock,
+                x: fx as f32 + rng.unit() as f32,
+                y: fy as f32 + rng.unit() as f32,
+                heading: (rng.unit() * std::f64::consts::TAU) as f32,
+                c,
+                reserve,
+                age_s: young_days * 86_400.0,
+                since_meal_s: 0.0,
+                brood_s: 0.0,
+                harm: 0.0,
+                signature: std::array::from_fn(|i| def.scent[i] + scent_sigma * rng.gauss() as f32),
+                brain: net.clone(),
+                on_surface: true,
+            });
+            ids.push(id);
+        }
+        ids
+    }
+
+    /// Sets the open water's dissolved fields (`fields::N_DISSOLVED`) and its temperature to
+    /// `water`'s, as `hold_water` does; particles and drifting cells stay as they are.
+    pub fn hold_dissolved(&mut self, water: &HeldWater) {
+        let dissolved: Vec<Field> =
+            Field::ALL.into_iter().filter(|f| (*f as usize) < crate::fields::N_DISSOLVED).collect();
+        self.hold_fields(water, &dissolved);
+        self.temp_c = water.temp_c;
+    }
+
+    /// Sets the open water's `fields` to `water`'s, booking what that adds as imported and
+    /// what it takes away as exported; everything else stays as it is.
+    pub fn hold_fields(&mut self, water: &HeldWater, fields: &[Field]) {
+        let pool_m3 = self.volumes().pool_m3;
+        for &f in fields {
+            let want = water.conc[f as usize] * pool_m3;
+            let more = want - self.pool[f as usize];
+            if more > 0.0 {
+                self.ledger.imported.add(field_elements(f).scaled(more));
+            } else {
+                self.ledger.exported.add(field_elements(f).scaled(-more));
+            }
+            self.pool[f as usize] = want;
+        }
+    }
+
+    fn seed_copepods(&mut self) {
+        use crate::animal::brain::SwarmNet;
+        use crate::animal::{Animal, Layer3};
+        use crate::inventory::{BIOMASS_N_PER_C, BIOMASS_P_PER_C};
+        const SALT_SEED: u64 = 0xA41D_0001;
+        let Some(sp) = self.animals.defs.iter().position(|d| d.name == "tisbe") else { return };
+        let def = self.animals.defs[sp].clone();
+        let g = &self.grid;
+        let rock_faces: f64 = (0..g.n_porous())
+            .filter(|&slot| {
+                let (x, y) = g.slot_xy(slot);
+                g.kind(x, y) == CellKind::Rock
+            })
+            .map(|slot| g.water_faces(slot) as f64)
+            .sum();
+        let area_m2 = rock_faces * CELL_M * self.cfg.layer_depth_m(Layer::Rock);
+        let wanted = (self.params.animal.copepods_per_m2_rock * area_m2).round() as usize;
+        if wanted == 0 || def.stages.is_empty() {
+            return;
+        }
+        let sites = self.rock_sites();
         if sites.is_empty() {
             return;
         }
@@ -1579,6 +1659,15 @@ impl World {
     /// (`body_step`), and breeds (`breed`); its young stand right after it in the list. The
     /// animals together breathe at most `coral.uptake_share` of the open water's oxygen in a
     /// body step, by what each asks.
+    /// What every animal senses now, in list order (the inputs its network would get this
+    /// step). For the hatchery's seed fit; reads only.
+    pub fn animal_senses(&self) -> Vec<[f32; crate::animal::brain::S_IN]> {
+        use crate::animal::senses::{ScentMap, sense};
+        let cache = self.build_cache();
+        let scent = ScentMap::build(&self.animals, self);
+        self.animals.list.iter().map(|a| sense(self, &cache, a, &scent)).collect()
+    }
+
     pub(crate) fn animals_turn(&mut self, cache: &Cache) {
         use crate::animal::body::{AnimalEnv, body_step, intake};
         use crate::animal::brain::{S_OUT, SOUT_EAT};
