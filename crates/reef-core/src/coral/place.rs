@@ -147,7 +147,8 @@ pub fn fit(
 /// How many places of both layers can take a frag of a species (`standable`), and of those,
 /// how many have light enough and not too much (`lit`), current enough (`swept`), and both;
 /// and the brightest noon light (`NoonLight::par_at`) and fastest current among them (0
-/// without a standable place).
+/// without a standable place). `full`: some place was refused only because the tank holds as
+/// many coral patches as it may (`coral.max_patches`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Places {
     pub standable: u32,
@@ -158,6 +159,7 @@ pub struct Places {
     pub par_most: f64,
     /// m/s.
     pub flow_most: f64,
+    pub full: bool,
 }
 
 /// A place where a shop frag of a species can stand: its layer and fine cell, how its noon
@@ -202,11 +204,14 @@ pub fn places_and_spots(
                 if !fine.is_water(x, y) {
                     continue;
                 }
-                let Ok(shape) =
-                    world.corals.placeable_shape(grids, species, layer, x, y, &world.params, n_patches, Frag::Shop)
-                else {
-                    continue;
-                };
+                let shape =
+                    match world.corals.placeable_shape(grids, species, layer, x, y, &world.params, n_patches, Frag::Shop) {
+                        Ok(shape) => shape,
+                        Err(why) => {
+                            out.full |= why.starts_with(crate::coral::FULL_TANK);
+                            continue;
+                        }
+                    };
                 let par = noon.par_of(layer, w, &shape.cells);
                 let flow_m_s = speed(world, speeds, layer, x, y);
                 let light = light_level(par, needs);
@@ -351,7 +356,19 @@ mod tests {
         // no place to stand: nothing to be brightest or fastest
         let mut full = w.clone();
         full.params.coral.max_patches = 0;
-        assert_eq!(places(&full, &noon, &n, 1), Places::default());
+        assert_eq!(places(&full, &noon, &n, 1), Places { full: true, ..Places::default() });
+    }
+
+    #[test]
+    fn a_full_tank_has_no_place_and_says_it_is_full() {
+        let mut w = coral_world(3);
+        let noon = NoonLight::of(&w);
+        let n = needs(Some(50.0), Some(200.0), Some(0.05));
+        let open = places(&w, &noon, &n, 0);
+        assert!(open.standable > 0 && !open.full, "{open:?}");
+        w.params.coral.max_patches = w.corals.n_patches();
+        let full = places(&w, &noon, &n, 0);
+        assert_eq!((full.standable, full.full), (0, true));
     }
 
     #[test]

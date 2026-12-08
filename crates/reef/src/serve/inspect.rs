@@ -233,7 +233,10 @@ fn species(world: &World, known: &Known, name: &str) -> Result<Value, InspectErr
             "feeds_on": needs.feeds_on,
         },
         "checks": checks,
-        "places": { "standable": places.standable, "lit": places.lit, "swept": places.swept, "both": places.both },
+        "places": {
+            "standable": places.standable, "lit": places.lit, "swept": places.swept, "both": places.both,
+            "full": places.full,
+        },
         // how many starter networks the species' stock holds: a frag from the shop takes one
         "stock": sp.stock.len(),
         "stress_light_conditions": STRESS_LIGHT_CONDITIONS,
@@ -306,7 +309,8 @@ fn fit(world: &World, known: &Known, name: &str, layer: Layer, x: usize, y: usiz
 /// Every place where a frag of species `name` can stand (`Known::spots`), per layer a flat
 /// list of numbers, three to a place: its fine cell's x and y, and a code of the light (0 too
 /// little, 1 enough, 2 too much) plus 4 for current enough plus 8 for a front place over rock:
-/// `{ "rock": [x, y, code, ...], "front": [...] }`.
+/// `{ "rock": [x, y, code, ...], "front": [...], "full": bool }`, `full` when the tank holds as
+/// many coral patches as it may (`Places::full`).
 fn places_of(world: &World, known: &Known, name: &str) -> Result<Value, InspectError> {
     let i = species_index(world, name)?;
     let spots = known.spots.get(i).ok_or_else(|| InspectError::Internal(format!("no places kept for species {i}")))?;
@@ -325,7 +329,9 @@ fn places_of(world: &World, known: &Known, name: &str) -> Result<Value, InspectE
             })
             .collect()
     };
-    Ok(json!({ "rock": list(Layer::Rock), "front": list(Layer::Front) }))
+    // (a tank at its coral patch cap takes no frag anywhere: the browser says so)
+    let full = known.places.get(i).is_some_and(|p| p.full);
+    Ok(json!({ "rock": list(Layer::Rock), "front": list(Layer::Front), "full": full }))
 }
 
 /// The equipment as the world holds it, with the tank's UTC offset and whether a fast forward
@@ -1334,6 +1340,23 @@ mod tests {
         assert_eq!(list[0]["name"], "pocillopora_damicornis");
         assert_eq!(list[1]["plan"], "SoftStalked");
         assert_eq!(list[0]["forms"], json!(["pink", "green", "brown"]));
+    }
+
+    #[test]
+    fn a_full_tank_says_so_in_its_places_and_its_species() {
+        let w = coral_tank();
+        let known = Known::of(&w);
+        let ask = |w: &World, known: &Known, q: Question| answer_known(w, known, &q).unwrap();
+        let places = || Question::Places { name: "pocillopora_damicornis".into() };
+        let species = || Question::Species { name: "pocillopora_damicornis".into() };
+        assert_eq!(ask(&w, &known, places())["full"], false);
+        assert_eq!(ask(&w, &known, species())["places"]["full"], false);
+        let mut full = w.clone();
+        full.params.coral.max_patches = full.corals.n_patches();
+        let known = Known::of(&full);
+        let v = ask(&full, &known, places());
+        assert_eq!((v["full"].clone(), v["rock"].clone(), v["front"].clone()), (json!(true), json!([]), json!([])));
+        assert_eq!(ask(&full, &known, species())["places"]["full"], true);
     }
 
     #[test]

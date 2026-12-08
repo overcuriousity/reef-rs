@@ -85,6 +85,18 @@ test("the_ghosts_shape_is_the_fits_or_a_grey_frag_at_the_pointer", () => {
   assert.equal(plain.cells.filter(([, y]) => y === 58).length, 3, "one branch below the fork");
 });
 
+test("a_leaning_earlier_frag_is_not_moved_to_another_place", () => {
+  // the earlier frag leaned right off a wall: its cells lie beside its foot, not above it
+  const leaning = { snapped: { layer: "rock", x: 40, y: 50 }, stalks: [], tips: [],
+    cells: Array.from({ length: 15 }, (_, k) => [40 + k, 50 - Math.floor(k / 5)]) };
+  const place = { layer: "rock", x: 100, y: 80, snapped: true };
+  assert.deepEqual(ghostShape(null, place, leaning), ghostShape(null, place, null));
+  // an upright one is
+  const upright = { snapped: { layer: "rock", x: 40, y: 50 }, stalks: [], tips: [],
+    cells: Array.from({ length: 15 }, (_, k) => [40 + (k % 3) - 1, 50 - Math.floor(k / 3)]) };
+  assert.deepEqual(ghostShape(null, place, upright).cells[0], [99, 80]);
+});
+
 test("the_outline_rings_the_colony_one_pixel_out_and_the_front_layer_hides_what_is_behind", () => {
   const w = 20, h = 20;
   const hits = [new Int32Array(w * h), new Int32Array(w * h)];

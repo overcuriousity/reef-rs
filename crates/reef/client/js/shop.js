@@ -36,7 +36,7 @@ export function cardsOf(answers) {
     const p = a.places || {};
     const fitLine = p.both > 0 ? `Places: ${p.both}` :
       `Places: 0 (${
-        !(p.standable > 0) ? "no footing" :
+        !(p.standable > 0) ? (p.full ? "tank full" : "no footing") :
           !(p.lit > 0) ? "light" :
             !(p.swept > 0) ? "current" : "light and current"})`;
     const art = ART_OF_SPECIES[a.name];
@@ -463,7 +463,7 @@ export class Shop {
       if (tank) tank.ghost(ghostShape(exact, place, d.last, d.card.soft, tank.scene), d.card.form);
     }
     if (place.snapped) this.label.textContent = `${LAYER_NAME[place.layer]} · ${verdictOf(place.code)}`;
-    else if (d.spots) this.label.textContent = "no room here";
+    else if (d.spots) this.label.textContent = d.spots.full ? "tank full" : "no room here";
     else if (d.failed) this.label.textContent = "not judged";
     this.label.hidden = !d.spots && !d.failed;
   }
@@ -504,7 +504,11 @@ export class Shop {
   // came, or where nothing snaps, nothing is set; else the frag is set at the place it snaps
   // to there, whether or not its exact shape has come.
   async drop(x, y) {
-    const { card, spots } = this.drag;
+    const d = this.drag;
+    const { card, spots } = d;
+    // the frag is drawn where it is let go before it is set there (a frame may not have come)
+    d.at = { x, y };
+    this.update();
     const { place } = this.placeAt(x, y);
     const tank = this.tankNow();
     // (a panel lying over the tank there takes the drop: nothing is set under it)
@@ -520,7 +524,7 @@ export class Shop {
       return;
     }
     if (!place.snapped) {
-      this.keepLabel("no room here");
+      this.keepLabel(spots.full ? "tank full" : "no room here");
       return;
     }
     const key = this.keyNow();

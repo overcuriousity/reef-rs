@@ -75,6 +75,14 @@ test("outside_the_picture_is_no_place", () => {
   assert.equal(snapAt(spots, "rock", TANK_W, TANK_H, -1, 5), null);
   assert.equal(snapAt(spots, "front", TANK_W, TANK_H, 5, TANK_H), null);
   assert.equal(snapAt(null, "rock", TANK_W, TANK_H, 5, 5), null, "no map yet");
+  // the picture's left edge lies beyond the rock layer's drawn left end, further than the
+  // snapping reaches: a place at the layer's end does not catch it
+  const [, py] = drawnAt(0, 40, DEPTH.rock);
+  const edge = spotsOf(answerOf([[0, 40, 1]]), FINE_W, FINE_H);
+  assert.equal(snapAt(edge, "rock", TANK_W, TANK_H, 0, py), null);
+  // within the reach it does, by its true distance
+  const [ex] = drawnAt(-5, 40, DEPTH.rock);
+  assert.deepEqual(snapAt(edge, "rock", TANK_W, TANK_H, ex, py), { layer: "rock", x: 0, y: 40, code: 1, overRock: false });
 });
 
 test("cells_over_rock_follow_the_rock_mask", () => {

@@ -43,6 +43,7 @@ test("a_card_says_why_no_place_suits", () => {
   assert.equal(line({ standable: 9, lit: 3, swept: 0, both: 0 }), "Places: 0 (current)");
   assert.equal(line({ standable: 9, lit: 3, swept: 4, both: 0 }), "Places: 0 (light and current)");
   assert.equal(line({ standable: 9, lit: 3, swept: 4, both: 1 }), "Places: 1");
+  assert.equal(line({ standable: 0, lit: 0, swept: 0, both: 0, full: true }), "Places: 0 (tank full)");
 });
 
 test("a_frag_comes_with_a_network_of_the_stock", () => {
@@ -512,6 +513,34 @@ test("moves_in_one_frame_snap_once", async () => {
   t.move(303, 201);
   frames.shift()();
   assert.equal(t.tank.ghosts.length, before + 1);
+});
+
+test("in_a_full_tank_the_label_says_so_and_a_drop_sets_nothing", async () => {
+  const t = shopOn();
+  await t.dragWith({ rock: [], front: [], full: true });
+  t.move(300, 200);
+  assert.equal(t.tank.shownGhost.grey, true);
+  assert.equal(t.label().textContent, "tank full");
+  t.up(300, 200);
+  await settle();
+  assert.equal(t.api.posts.length, 0);
+  assert.equal(t.label().textContent, "tank full");
+});
+
+test("a_drop_between_frames_sets_the_frag_where_it_is_drawn", async () => {
+  const frames = [];
+  const t = shopOn({ frame: (fn) => frames.push(fn) });
+  await t.dragWith();
+  t.move(700, 50);
+  frames.splice(0).forEach((fn) => fn());
+  // the pointer reaches the place and is let go before the next frame
+  t.move(300, 200);
+  t.up(300, 200);
+  await settle();
+  const drawn = t.tank.ghosts.filter(Boolean);
+  const last = drawn[drawn.length - 1];
+  assert.ok(last.cells.some(([x, y]) => x === 150 && y === 104) && !last.grey, "drawn at the place set");
+  assert.deepEqual([t.api.posts[0].body.AddCoral.x, t.api.posts[0].body.AddCoral.y], [150, 104]);
 });
 
 test("a_shape_for_another_place_is_not_drawn", async () => {

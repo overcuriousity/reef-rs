@@ -50,9 +50,22 @@ const CROWN_REACH = 2.5;
 // The outline's colour. Display choice: a pale line that reads over water, rock and sand.
 const OUTLINE_RGB = [236, 244, 240];
 
+// How far from upright an earlier frag may lean, its cells' mean seen from its foot, to stand
+// in for the frag at another place. Display choice: 20°, about the lean of a frag on a gentle slope.
+const LAST_LEAN_MOST = (20 * Math.PI) / 180;
+
+// How far from upright the frag of `shape` (cells and a snapped foot) leans, radians.
+function leanOf(shape) {
+  const n = shape.cells.length;
+  const mx = shape.cells.reduce((s, [x]) => s + x, 0) / n - shape.snapped.x;
+  const my = shape.cells.reduce((s, [, y]) => s + y, 0) / n - shape.snapped.y;
+  return Math.abs(Math.atan2(mx, -my));
+}
+
 // The shape to draw while placing at `place` (`{ layer, x, y, snapped, overRock }`: a place
 // snapped to, or with `snapped` false the pointer's own fine cell): the fit's frag (`fit`, an
-// answer that snapped), or else `last` (an earlier one) moved to the place, or else an upright
+// answer that snapped), or else `last` (an earlier one) moved to the place if it stands about
+// upright (LAST_LEAN_MOST: a frag leaning off a wall would lie wrong elsewhere), or else an upright
 // frag of FRAG_FINE_CELLS with its foot there, a stem that forks, or for a soft coral (`soft`)
 // a short stalk. Grey unless the frag is the fit's or the place is a snapped one. Over rock
 // as the place says, or for the fit's frag as its cells lie on `scene` (placing.js
@@ -66,7 +79,7 @@ export function ghostShape(fit, place, last, soft = false, scene = null) {
       overRock: scene ? cellsOverRock(fit.cells, scene) : overRock,
     };
   }
-  if (last && last.snapped && (last.cells || []).length > 0) {
+  if (last && last.snapped && (last.cells || []).length > 0 && leanOf(last) <= LAST_LEAN_MOST) {
     const dx = place.x - last.snapped.x;
     const dy = place.y - last.snapped.y;
     return {

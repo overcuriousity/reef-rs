@@ -43,7 +43,8 @@ export function verdictOf(code) {
 }
 
 // The places of the server's answer laid on the fine grid (`fineW` × `fineH`): per layer an
-// Int32Array holding the place's code plus one in its cell, 0 where there is none.
+// Int32Array holding the place's code plus one in its cell, 0 where there is none; `full`
+// when the tank holds as many coral patches as it may (no place anywhere).
 export function spotsOf(answer, fineW, fineH) {
   const layer = (list) => {
     const grid = new Int32Array(fineW * fineH);
@@ -54,7 +55,8 @@ export function spotsOf(answer, fineW, fineH) {
     }
     return grid;
   };
-  return { rock: layer(answer && answer.rock), front: layer(answer && answer.front), fineW, fineH };
+  return { rock: layer(answer && answer.rock), front: layer(answer && answer.front), fineW, fineH,
+    full: Boolean(answer && answer.full) };
 }
 
 // The nearest place of `grid` (from spotsOf) to fine cell (x, y), within SNAP_CELLS along and
@@ -78,11 +80,11 @@ export function snapIn(grid, fineW, fineH, x, y, accept = () => true) {
 }
 
 // The fine cell the picture's art pixel (`px`, `py`) means at depth `d`, in a tank `tankW` art
-// pixels long and `fineW` × `fineH` fine cells.
-function cellAt(tankW, fineW, fineH, px, py, d) {
+// pixels long. Not held to the grid: beyond a layer's drawn edge it lies outside, and a place
+// is snapped to there only within its reach (snapIn clips its window to the grid).
+function cellAt(tankW, px, py, d) {
   const [x, y] = unproject(tankW, px, py, d);
-  const clamp = (v, n) => Math.min(n - 1, Math.max(0, Math.floor(v / FINE_PX)));
-  return [clamp(x, fineW), clamp(y, fineH)];
+  return [Math.floor(x / FINE_PX), Math.floor(y / FINE_PX)];
 }
 
 // How far from the picture's art pixel (`px`, `py`) the centre of fine cell (x, y) is drawn
@@ -106,13 +108,13 @@ export function snapAt(spots, layer, tankW, tankH, px, py) {
   const found = (hit, depth) => hit && { hit, d2: drawnD2(tankW, px, py, hit.x, hit.y, depth) };
   let best;
   if (layer === "front") {
-    const [rx, ry] = cellAt(tankW, fineW, fineH, px, py, DEPTH.rock);
-    const [fx, fy] = cellAt(tankW, fineW, fineH, px, py, DEPTH.front);
+    const [rx, ry] = cellAt(tankW, px, py, DEPTH.rock);
+    const [fx, fy] = cellAt(tankW, px, py, DEPTH.front);
     const over = found(snapIn(spots.front, fineW, fineH, rx, ry, (code) => (code & 8) !== 0), DEPTH.rock);
     const open = found(snapIn(spots.front, fineW, fineH, fx, fy, (code) => (code & 8) === 0), DEPTH.front);
     best = over && open ? (over.d2 <= open.d2 ? over : open) : over || open;
   } else {
-    const [x, y] = cellAt(tankW, fineW, fineH, px, py, DEPTH.rock);
+    const [x, y] = cellAt(tankW, px, py, DEPTH.rock);
     best = found(snapIn(spots.rock, fineW, fineH, x, y), DEPTH.rock);
   }
   if (!best) return null;

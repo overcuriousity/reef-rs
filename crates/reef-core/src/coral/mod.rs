@@ -343,6 +343,9 @@ pub struct Cut {
     pub colony_gone: bool,
 }
 
+/// How a frag refused by the tank's `coral.max_patches` is told (the cap follows in brackets).
+pub const FULL_TANK: &str = "the tank holds as many coral patches as it may";
+
 /// Every coral of a tank, and the species they are of.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Corals {
@@ -593,7 +596,7 @@ impl Corals {
                 .count()
         };
         if n_patches + patches > p.coral.max_patches {
-            return Err(format!("the tank holds as many coral patches as it may ({})", p.coral.max_patches));
+            return Err(format!("{FULL_TANK} ({})", p.coral.max_patches));
         }
         Ok(shape)
     }
@@ -779,7 +782,7 @@ impl Corals {
             for (cx, cy) in &taken {
                 self.occ[layer as usize].set(grid, *cx, *cy, FREE);
             }
-            return Err(format!("the tank holds as many coral patches as it may ({max_patches})"));
+            return Err(format!("{FULL_TANK} ({max_patches})"));
         }
         colony.reserve_c = sp.body.reserve_start * colony.tissue_c();
         colony.skeleton_mol = colony.skeleton_per_cell(&sp) * colony.cells.len() as f64;
