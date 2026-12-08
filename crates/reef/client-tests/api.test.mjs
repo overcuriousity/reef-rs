@@ -130,6 +130,14 @@ test("the_fit_brings_the_snapped_place_and_the_frags_cells", async () => {
   assert.deepEqual([f.snapped, f.cells, f.stalks, f.tips, f.can_place, f.reason], [null, [], [], [], false, "no rock"]);
 });
 
+test("the_places_of_a_species_are_asked_once", async () => {
+  const h = harness(() => ({ ok: true, status: 200, text: async () => '{"rock":[1,2,5],"front":[3,4,9]}' }));
+  assert.deepEqual(await h.api.places("pocillopora_damicornis"), { rock: [1, 2, 5], front: [3, 4, 9] });
+  assert.equal(h.calls[0].url, "http://tank/sub/api/species/pocillopora_damicornis/places");
+  const bare = harness(() => ({ ok: true, status: 200, text: async () => "{}" }));
+  assert.deepEqual(await bare.api.places("pulsing_xenia"), { rock: [], front: [] });
+});
+
 test("cutting_a_stalk_is_a_key_holders_command", async () => {
   const h = harness(() => ({ ok: true, status: 200, text: async () => '{"step":7,"saved":true}' }));
   assert.deepEqual(await h.api.cutStalk(12, 2, "s3cret"), { step: 7, saved: true });
