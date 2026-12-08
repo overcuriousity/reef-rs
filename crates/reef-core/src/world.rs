@@ -1890,6 +1890,24 @@ impl World {
         self.corals.fine(layer, grid)
     }
 
+    /// The film of one pigment on the drawn rock faces of the slice, in mg C per m² of face:
+    /// the carbon of every strain of that pigment on all faces over their area. What a keeper
+    /// sees on the rock (`serve::runin` waits for the diatoms' brown film to pass).
+    pub fn face_film_mg_m2(&self, pigment: crate::strain::Pigment) -> f64 {
+        let faces = self.grid.face_pairs();
+        if faces.is_empty() {
+            return 0.0;
+        }
+        let carbon: f64 = self
+            .reg
+            .strains
+            .iter()
+            .filter(|s| s.pigment == pigment)
+            .map(|s| faces.iter().map(|&(_, f)| s.pore_c[f as usize]).sum::<f64>())
+            .sum();
+        carbon * 12e3 / (faces.len() as f64 * self.volumes().face_m2_of_cell)
+    }
+
     /// Light reaching the tissue of every cell of colony `colony` (its index in
     /// `corals.colonies`), from its layer's light and the row profile (`LightField::at_face`);
     /// zeros for cells that touch no water.
@@ -2458,6 +2476,7 @@ mod tests {
     /// Re-pinned on 2026-12-07: the layout's merge breaks exact ties by the cell's surroundings, not by column + row (`layout::merge_fine`), so the small world has other rock (a shorter file).
     /// Re-pinned on 2026-12-08: every rock cell has a drawn face (format 9), which takes its share of the skin's water from the back and has its own pairs, contacts, light and live rock; the back gets `light.back_share` of the front light (a longer file).
     /// Re-pinned on 2026-12-08: the default lamp gives 1000 at the surface, not 500 (the owner: one ReefLED 90 suits a 60 cm tank); the file is unchanged in length.
+    /// Re-pinned on 2026-12-08: carbon fixed by light is built in at the cost of growth respiration (`microbe.cost_photo`), free algae absorb 12 m² per mol C at their peak (the corals' symbionts keep 5, `light.symbiont_peak`), and live rock brings more diatoms (format 10, two parameters: a longer file); only an alga's saturated rate follows the temperature, not its initial slope; the nitrifiers re-fitted.
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -2465,7 +2484,7 @@ mod tests {
             w.step();
         }
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_236, 1_663_192_159));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_252, 4_206_718_109));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -2508,6 +2527,7 @@ mod tests {
     /// Re-pinned on 2026-12-07: the layout's merge breaks exact ties by the cell's surroundings, not by column + row (`layout::merge_fine`), so the small world has other rock (a shorter file).
     /// Re-pinned on 2026-12-08: every rock cell has a drawn face (format 9), which takes its share of the skin's water from the back and has its own pairs, contacts, light and live rock; the back gets `light.back_share` of the front light (a longer file).
     /// Re-pinned on 2026-12-08: the default lamp gives 1000 at the surface, not 500 (the owner: one ReefLED 90 suits a 60 cm tank); the file is unchanged in length.
+    /// Re-pinned on 2026-12-08: carbon fixed by light is built in at the cost of growth respiration (`microbe.cost_photo`), free algae absorb 12 m² per mol C at their peak (the corals' symbionts keep 5, `light.symbiont_peak`), and live rock brings more diatoms (format 10, two parameters: a longer file); only an alga's saturated rate follows the temperature, not its initial slope; the nitrifiers re-fitted.
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -2520,7 +2540,24 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_260, 1_018_888_250));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_277, 1_868_134_724));
+    }
+
+    #[test]
+    fn the_face_film_is_the_pigment_s_carbon_over_the_faces_area() {
+        let mut w = crate::testutil::small_world(3);
+        for s in &mut w.reg.strains {
+            s.pore_c.iter_mut().for_each(|c| *c = 0.0);
+        }
+        let faces = w.grid.face_pairs();
+        let brown = w.reg.strains.iter().position(|s| s.pigment == crate::strain::Pigment::Brown).unwrap();
+        // 1 mmol C on every face: 12 mg over one face's area
+        for &(_, f) in &faces {
+            w.reg.strains[brown].pore_c[f as usize] = 1e-3;
+        }
+        let area = w.volumes().face_m2_of_cell;
+        assert!((w.face_film_mg_m2(crate::strain::Pigment::Brown) - 12.0 / area).abs() < 1e-9 * (12.0 / area));
+        assert_eq!(w.face_film_mg_m2(crate::strain::Pigment::Red), 0.0);
     }
 
     /// The small world by day, fed, after 30 steps: made once per test run, handed out as clones.

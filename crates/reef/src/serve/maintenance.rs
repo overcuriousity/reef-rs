@@ -245,13 +245,21 @@ pub fn evaluation_line(world: &World) -> String {
     }
 }
 
-/// Sets the equipment for a run-in: nothing is fed, and a tenth of the water is changed every
-/// week. The dosers of alkalinity and calcium stay as a new tank has them (the run-in doses
-/// no ammonia; there is no such doser). Returns what to put back.
+/// The share of the feeder's daily amount (`feed_cap_g`) a run-in feeds the empty tank: ghost
+/// feeding, a pinch of food a day, as keepers do to keep the nitrifiers fed once the rock's
+/// die-off is spent. A quarter gives 0.125 g per 100 L a day. Unfed, the nitrifiers shrink
+/// through the weeks the run-in waits for the diatom bloom, and the tank goes live with less
+/// capacity than its first meals need (probes of 2026-12-08, docs/params-changelog.md).
+pub const GHOST_SHARE: f64 = 0.25;
+
+/// Sets the equipment for a run-in: ghost feeding (`GHOST_SHARE` of the feeder's daily amount
+/// in two meals, at 9:00 and 18:00), and a tenth of the water changed every week. The dosers
+/// of alkalinity and calcium stay as a new tank has them (the run-in doses no ammonia; there is
+/// no such doser). Returns what to put back.
 pub fn run_in_rules(world: &mut World) -> Saved {
     let saved = Saved { changer: world.equip.changer.clone(), feeder: world.equip.feeder.clone() };
     world.equip.changer = WaterChanger { every_days: 7.0, fraction: 0.1 };
-    world.equip.feeder.times_s = Vec::new();
+    world.equip.feeder = Feeder { times_s: vec![9 * 3600, 18 * 3600], grams: GHOST_SHARE * feed_cap_g(world) / 2.0 };
     saved
 }
 
@@ -269,13 +277,14 @@ mod tests {
     use reef_core::coral::DayTotals;
 
     #[test]
-    fn a_run_in_feeds_nothing_and_changes_water_weekly() {
+    fn a_run_in_ghost_feeds_and_changes_water_weekly() {
         let mut w = world();
         w.equip.feeder = Feeder { times_s: vec![3600], grams: 0.5 };
         w.equip.changer = WaterChanger { every_days: 3.0, fraction: 0.25 };
         let before = (w.equip.changer.clone(), w.equip.feeder.clone(), w.equip.doser.clone());
         let saved = run_in_rules(&mut w);
-        assert!(w.equip.feeder.times_s.is_empty());
+        assert_eq!(w.equip.feeder.times_s, vec![9 * 3600, 18 * 3600]);
+        assert!((2.0 * w.equip.feeder.grams - 0.25 * feed_cap_g(&w)).abs() < 1e-12, "a quarter of the day's amount");
         assert_eq!(w.equip.changer, WaterChanger { every_days: 7.0, fraction: 0.1 });
         assert_eq!(w.equip.doser, before.2, "the dosers stay");
         restore(&mut w, saved);

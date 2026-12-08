@@ -131,6 +131,9 @@ pub struct Microbe {
     pub run_frac: f64,
     pub dormant_maint: f64,
     pub cost_het: f64,
+    /// Energy to build one C-mol of biomass from carbon fixed by light, kJ: growth
+    /// respiration only, nitrogen assimilation included (the light reactions supply the rest).
+    pub cost_photo: f64,
     pub cost_auto: f64,
     pub cost_no3: f64,
     pub cost_no2: f64,
@@ -213,6 +216,9 @@ pub struct LightParams {
     pub scatter: f64,
     pub scatter_reach: f64,
     pub pigment_peak: f64,
+    /// The peak of the coral symbionts' absorption per mol C, m²: packed in the host's tissue,
+    /// they absorb less per carbon than free cells.
+    pub symbiont_peak: f64,
     pub cdom_a440: f64,
     pub cdom_slope: f64,
     pub pom_atten: f64,
@@ -384,6 +390,7 @@ impl Params {
         positive("microbe.q10", mb.q10)?;
         positive("microbe.b_max", mb.b_max)?;
         positive("microbe.cost_het", mb.cost_het)?;
+        positive("microbe.cost_photo", mb.cost_photo)?;
         positive("microbe.cost_auto", mb.cost_auto)?;
         for (name, v) in [
             ("microbe.maint", mb.maint),
@@ -471,6 +478,7 @@ impl Params {
         share("light.back_share", l.back_share)?;
         for (name, v) in [
             ("light.pigment_peak", l.pigment_peak),
+            ("light.symbiont_peak", l.symbiont_peak),
             ("light.cdom_a440", l.cdom_a440),
             ("light.cdom_slope", l.cdom_slope),
             ("light.pom_atten", l.pom_atten),

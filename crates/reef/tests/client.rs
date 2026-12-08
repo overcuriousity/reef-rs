@@ -276,6 +276,7 @@ async fn the_keepers_app_in_a_browser() {
         need_clear_days: 1,
         tan_limit: f64::INFINITY,
         no2_limit: f64::INFINITY,
+        bloom_fall: f64::INFINITY,
     };
     let key = || Some(reef::serve::auth::Key::parse(KEY).unwrap());
     let options = |min_days| TestOptions { key: key(), run_in_rule: rule(min_days), ..TestOptions::default() };

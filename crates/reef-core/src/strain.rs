@@ -65,6 +65,11 @@ pub enum Pigment {
 
 /// Light absorption per band, in m² per mol of biomass carbon.
 pub fn pigment_absorption(pigment: Pigment, p: &Params) -> [f32; N_BANDS] {
+    pigment_absorption_peaking(pigment, p.light.pigment_peak)
+}
+
+/// `pigment_absorption` with the peak given, m² per mol C.
+pub fn pigment_absorption_peaking(pigment: Pigment, peak: f64) -> [f32; N_BANDS] {
     // (centre nm, width nm, weight) of each absorption peak
     let peaks: &[(f64, f64, f64)] = match pigment {
         Pigment::None => return [0.0; N_BANDS],
@@ -77,7 +82,7 @@ pub fn pigment_absorption(pigment: Pigment, p: &Params) -> [f32; N_BANDS] {
         peaks.iter().map(|(c, s, w)| w * (-0.5 * ((nm - c) / s).powi(2)).exp()).sum()
     });
     let max = shape.iter().cloned().fold(0.0, f64::max);
-    shape.map(|v| (v / max * p.light.pigment_peak) as f32)
+    shape.map(|v| (v / max * peak) as f32)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -653,7 +658,7 @@ mod tests {
         for pig in [Pigment::Brown, Pigment::Red, Pigment::Green] {
             let a = pigment_absorption(pig, &p);
             let max = a.iter().cloned().fold(0.0f32, f32::max);
-            assert!((max - 5.0).abs() < 1e-5, "{pig:?} peaks at {max}");
+            assert!((max as f64 - p.light.pigment_peak).abs() < 1e-5, "{pig:?} peaks at {max}");
             assert!(a.iter().all(|v| *v >= 0.0));
         }
         let (brown, red, green) = (

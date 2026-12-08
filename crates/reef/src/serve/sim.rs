@@ -381,6 +381,9 @@ fn run_in_mode(rule: &Rule, state: &RunInState, step: u64, means: (f64, f64)) ->
         clear_days: state.clear_days,
         need_clear_days: rule.need_clear_days,
         failed: state.failed,
+        brown: state.brown,
+        brown_peak: state.brown_peak,
+        bloom_fall: rule.bloom_fall,
     }
 }
 
@@ -656,7 +659,7 @@ impl<C: WallClock> Sim<C> {
         (conc[Field::Tan as usize], conc[Field::No2 as usize])
     }
 
-    /// Runs the tank's run-in from `state` as fast as possible: nothing fed, a tenth of the
+    /// Runs the tank's run-in from `state` as fast as possible: ghost feeding, a tenth of the
     /// water changed weekly (`maintenance::run_in_rules`), until the rule says it is run in or
     /// has failed (`runin::day_ended`, at the end of each of its days). As in a fast forward,
     /// every file written meanwhile holds the equipment as it was and a clock moved back by the
@@ -692,7 +695,8 @@ impl<C: WallClock> Sim<C> {
             let run = self.world.step - state.started_step;
             if run % per_day == 0 {
                 means = mean.take();
-                verdict = day_ended(&rule, &mut state, (run / per_day) as u32, means.0, means.1);
+                let brown = self.world.face_film_mg_m2(reef_core::strain::Pigment::Brown);
+                verdict = day_ended(&rule, &mut state, (run / per_day) as u32, means.0, means.1, brown);
                 whole_done = done;
                 whole = self.checkpoint_back(&saved, done as i64 * STEP_S);
                 // the state after the files: a kill between the two repeats the day's verdict
@@ -1390,14 +1394,14 @@ mod tests {
     /// A rule with days of 6 steps; `clear` says whether every day counts as clear.
     fn short_rule(min_days: u32, max_days: u32, need_clear_days: u32, clear: bool) -> Rule {
         let limit = if clear { f64::INFINITY } else { 0.0 };
-        Rule { steps_per_day: 6, min_days, max_days, need_clear_days, tan_limit: limit, no2_limit: limit }
+        Rule { steps_per_day: 6, min_days, max_days, need_clear_days, tan_limit: limit, no2_limit: limit, bloom_fall: f64::INFINITY }
     }
 
     /// A data directory holding `world` in its run-in, and the thread started on it.
     fn start_run_in(dir: &Path, world: World, clock: &TestClock, rule: Rule) -> (Store, SimHandle) {
         let store = Store::open(dir, 10).unwrap();
         store.save_live(&world).unwrap();
-        let state = RunInState { started_step: world.step, clear_days: 0, failed: false };
+        let state = RunInState { started_step: world.step, clear_days: 0, ..RunInState::default() };
         write_server_json(dir, &super::super::lifecycle::ServerJson { adopted: false, run_in: Some(state) }).unwrap();
         let handle = spawn(world, store.clone(), clock.clone(), SimOptions { run_in_rule: rule, ..opts() });
         (store, handle)

@@ -1,4 +1,4 @@
-//! A probe for tuning the run-in, not a gate: one unfed live-rock tank, printed day by day,
+//! A probe for tuning the run-in, not a gate: one live-rock tank (unfed unless GHOST), printed day by day,
 //! followed by the dose test (1 mg/L of ammonia, watched for two days).
 //!
 //! cargo test -p reef-core --release --test runin_probe -- --ignored --nocapture
@@ -17,11 +17,19 @@
 //!   REF     1 = the reference tank (432 cells long, 0.65 m deep) instead of the smallest
 //!   FEED    tank days of feeding the default ration (two meals a day) after DAYS, watched
 //!           every 6 hours, in place of the dose test
+//!   DOSE    1 = after FEED's days the dose test all the same, the feeder going on
+//!   NOXK    microbe.kin.nit_ox.k0, mol/m3
+//!   GHOST   ghost feeding from day 0: this share of the default ration, two meals a day
+//!   NOB     live_rock.c of the nitrite oxidisers (strain 1), mol C per m3 pore water
 //!   DIATOM  live_rock.c of the diatoms (strain 4), mol C per m3 pore water
 //!   GREEN, CYANO  live_rock.c of the green algae (7) and the cyanobacteria (5)
 //!   VMAX    microbe.kin.photo.vmax
 //!   BACK    light.back_share
 //!   ROCK_SI start.rock_si
+//!   KDETACH microbe.k_detach, 1/day
+//!   QY      light.quantum_yield
+//!   PEAK    light.pigment_peak
+//!   COSTPHOTO microbe.cost_photo
 //!   LAMP    equipment.surface_par, µmol photons/m²/s at the surface at full power
 //!   FILMS   1 = each day also the drawn films: median and 10th percentile transmission at
 //!           450/550/650 nm of the rock faces and of sand touching water, carbon per pigment
@@ -52,9 +60,7 @@ fn films_line(w: &World) -> String {
     };
     let faces: Vec<usize> = g.face_pairs().iter().map(|&(_, f)| f as usize).collect();
     let backs: Vec<usize> = g.face_pairs().iter().map(|&(b, _)| b as usize).collect();
-    let sand: Vec<usize> = (0..g.n_porous())
-        .filter(|&s| g.face_of(s).is_none() && g.water_faces(s) > 0)
-        .collect();
+    let sand: Vec<usize> = (0..g.n_porous()).filter(|&s| g.face_of(s).is_none() && g.water_faces(s) > 0).collect();
     let pct = |mut v: Vec<f64>, q: f64| {
         v.sort_by(|a, b| a.total_cmp(b));
         v[((v.len() - 1) as f64 * q) as usize]
@@ -104,6 +110,7 @@ fn runin_probe() {
     p.live_rock.dead_c = env("DEAD", p.live_rock.dead_c);
     p.microbe.kin.amm_ox.vmax *= env("AOX", 1.0);
     p.microbe.kin.nit_ox.vmax *= env("NOX", 1.0);
+    p.microbe.kin.nit_ox.k0 = env("NOXK", p.microbe.kin.nit_ox.k0);
     p.physics.surface_rock = env("SURF_ROCK", p.physics.surface_rock);
     p.physics.surface_sand = env("SURF_SAND", p.physics.surface_sand);
     p.physics.flush_rock = env("FLUSH_ROCK", p.physics.flush_rock);
@@ -111,6 +118,7 @@ fn runin_probe() {
     if env("LEAN", 0.0) == 1.0 {
         p.live_rock.c = [0.1, 0.05, 2.0, 2.0, 0.2, 0.1, 0.1, 0.1];
     }
+    p.live_rock.c[1] = env("NOB", p.live_rock.c[1]);
     p.live_rock.c[4] = env("DIATOM", p.live_rock.c[4]);
     p.live_rock.c[5] = env("CYANO", p.live_rock.c[5]);
     p.live_rock.c[7] = env("GREEN", p.live_rock.c[7]);
@@ -118,6 +126,10 @@ fn runin_probe() {
     p.light.back_share = env("BACK", p.light.back_share);
     p.start.rock_si = env("ROCK_SI", p.start.rock_si);
     p.equipment.surface_par = env("LAMP", p.equipment.surface_par);
+    p.microbe.k_detach = env("KDETACH", p.microbe.k_detach);
+    p.light.quantum_yield = env("QY", p.light.quantum_yield);
+    p.light.pigment_peak = env("PEAK", p.light.pigment_peak);
+    p.microbe.cost_photo = env("COSTPHOTO", p.microbe.cost_photo);
     let films = env("FILMS", 0.0) == 1.0;
     let days = env("DAYS", 20.0) as u64;
     let seed = env("SEED", 11.0) as u64;
@@ -128,6 +140,12 @@ fn runin_probe() {
     };
     let meal_grams = p.equipment.feed_g_per_100l_day * cfg.gross_litres() / 200.0;
     let mut w = World::create(cfg, p, 0).unwrap();
+    // ghost feeding through the run-in: this share of the default ration, two meals a day
+    let ghost = env("GHOST", 0.0);
+    if ghost > 0.0 {
+        w.apply(Command::SetFeeder { times_s: vec![9 * 3600, 18 * 3600], grams: meal_grams * ghost }).unwrap();
+        println!("ghost feeding {:.3} g twice a day from day 0", meal_grams * ghost);
+    }
 
     // strain ids: 0 ammonia oxidiser, 1 nitrite oxidiser, 2 heterotroph, 3 denitrifier,
     // 4 diatom, 5 cyanobacterium, 6 grazer, 7 green alga; totals in mol C
@@ -210,7 +228,10 @@ fn runin_probe() {
                 w.step();
             }
         }
-        return;
+        if env("DOSE", 0.0) != 1.0 {
+            return;
+        }
+        println!("and then the dose, the feeder going on");
     }
 
     // the dose: 1 mg/L of ammonia = 0.055 mol/m3, added as ammonia (raises alkalinity alike)
@@ -218,12 +239,31 @@ fn runin_probe() {
     w.pool[Field::Tan as usize] += dose;
     w.pool[Field::Alk as usize] += dose;
     for quarter in 0..=8 {
+        // the oxygen and ammonia where the ammonia oxidisers live, weighted by their carbon,
+        // µmol/L; and their carbon
+        let vol = w.volumes();
+        let aob = &w.reg.strains[0];
+        let at_aob = |f: Field| {
+            let (mut sum, mut c) = (0.0, 0.0);
+            for slot in 0..w.n_slots() {
+                let b = aob.pore_c[slot];
+                if b > 0.0 {
+                    sum += b * w.pore.f[f as usize][slot] / vol.pore_water_m3[slot];
+                    c += b;
+                }
+            }
+            sum / c.max(1e-30) * 1e3
+        };
         println!(
-            "dose +{:2} h: TAN {:5.1} NO2 {:5.1} NO3 {:6.1}",
+            "dose +{:2} h: TAN {:5.1} NO2 {:5.1} NO3 {:6.1} | at the ammonia oxidisers: O2 {:6.1} TAN {:5.1} | 0:{:.2e} 1:{:.2e}",
             quarter * 6,
             micromolar(&w, Field::Tan),
             micromolar(&w, Field::No2),
-            micromolar(&w, Field::No3)
+            micromolar(&w, Field::No3),
+            at_aob(Field::O2),
+            at_aob(Field::Tan),
+            w.reg.strains[0].total_c(),
+            w.reg.strains[1].total_c()
         );
         for _ in 0..STEPS_PER_DAY / 4 {
             w.step();

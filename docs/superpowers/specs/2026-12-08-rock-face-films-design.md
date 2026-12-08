@@ -90,6 +90,13 @@ a shell cheaper).
 
 `Rule::STANDARD.min_days` 14 → 30; `max_days` 56 and the rest stay.
 
+Added 2026-12-08 (owner: the run-in ends only after the algae phase): the run-in also waits
+until the diatoms' brown film on the rock faces has fallen to half its peak or less
+(`Rule::bloom_fall` 0.5, `World::face_film_mg_m2`). The run-in panel shows the film and the
+amount it must fall to. The run-in ghost-feeds a quarter of the feeder's daily amount
+(`serve::maintenance::GHOST_SHARE`), so that the nitrifiers are not starved once the die-off
+is spent.
+
 ## Old reference tanks
 
 `worlds/reference-seed7-*.reef` and `worlds/reference-seed7-log` go. They predate the

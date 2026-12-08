@@ -83,7 +83,7 @@ pub fn apply(dir: &Path, op: Op, now_unix_s: i64) -> OpReply {
             let world = World::create_with(cfg, &rocks, Params::default_params(), now_unix_s)
                 .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
             let old = lifecycle::archive_live(dir, Why::NewAquarium, now_unix_s).map_err(failed)?;
-            let run_in = RunInState { started_step: world.step, clear_days: 0, failed: false };
+            let run_in = RunInState { started_step: world.step, clear_days: 0, ..RunInState::default() };
             lifecycle::install(dir, &world, Some(run_in), false).map_err(failed)?;
             Ok(json!({ "archived": archived(old) }))
         }
@@ -485,7 +485,7 @@ mod tests {
         assert_eq!(apply(&dir, Op::AbandonRunIn, 1000).unwrap_err().0, StatusCode::CONFLICT);
         assert_eq!(seed_of(&dir), 3);
         // with one: the tank goes to the archive and none is left
-        let state = RunInState { started_step: 0, clear_days: 0, failed: false };
+        let state = RunInState { started_step: 0, clear_days: 0, ..RunInState::default() };
         write_server_json(&dir, &ServerJson { adopted: false, run_in: Some(state) }).unwrap();
         apply(&dir, Op::AbandonRunIn, 1000).unwrap();
         assert!(!super::super::store::holds_tank(&dir));

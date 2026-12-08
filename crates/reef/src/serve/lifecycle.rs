@@ -24,12 +24,20 @@ const NOTE: &str = "note.json";
 const RUN_IN: &str = "run-in.json";
 
 /// A run-in under way or failed: the step it started at, the days in a row that ammonia and
-/// nitrite were clear, and whether it ended without success.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// nitrite were clear, whether it ended without success, and the brown film's last and
+/// greatest amount.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RunInState {
     pub started_step: u64,
     pub clear_days: u32,
     pub failed: bool,
+    /// The brown film on the rock faces at the end of the last ended day, and the most it held
+    /// at a day's end so far, mg C/m² (`runin::day_ended`); 0 in a record written before
+    /// 2026-12-08.
+    #[serde(default)]
+    pub brown: f64,
+    #[serde(default)]
+    pub brown_peak: f64,
 }
 
 /// The server's record beside the tank: whether the equipment was set for live running, and
@@ -300,7 +308,7 @@ pub fn restore_archive(dir: &Path, id: &str, now_unix_s: i64) -> Result<ArchiveN
     let (world, from) = read_import(&bytes)?;
     let run_in = note.run_in_unfinished.then(|| {
         let state = std::fs::read_to_string(entry.join(RUN_IN)).ok().and_then(|t| serde_json::from_str(&t).ok());
-        state.unwrap_or(RunInState { started_step: world.step, clear_days: 0, failed: false })
+        state.unwrap_or(RunInState { started_step: world.step, clear_days: 0, ..RunInState::default() })
     });
     archive_live(dir, Why::Restore, now_unix_s)?;
     remove(&dir.join("log"))?;
@@ -375,7 +383,7 @@ mod tests {
     #[test]
     fn an_unfinished_run_in_is_noted_and_resumes_on_restore() {
         let dir = with_tank("run-in", 3);
-        let state = RunInState { started_step: 0, clear_days: 2, failed: false };
+        let state = RunInState { started_step: 0, clear_days: 2, ..RunInState::default() };
         write_server_json(&dir, &ServerJson { adopted: false, run_in: Some(state.clone()) }).unwrap();
         let note = archive_live(&dir, Why::AbandonedRunIn, 10).unwrap().unwrap();
         assert!(note.run_in_unfinished);
@@ -403,7 +411,7 @@ mod tests {
     #[test]
     fn a_restored_run_in_is_not_yet_set_for_live_running() {
         let dir = with_tank("restore-run-in", 3);
-        let state = RunInState { started_step: 0, clear_days: 1, failed: false };
+        let state = RunInState { started_step: 0, clear_days: 1, ..RunInState::default() };
         write_server_json(&dir, &ServerJson { adopted: false, run_in: Some(state) }).unwrap();
         let old = archive_live(&dir, Why::NewAquarium, 10).unwrap().unwrap();
         restore_archive(&dir, &old.id, 20).unwrap();

@@ -34,8 +34,10 @@ const umol = (v) => (typeof v === "number" && Number.isFinite(v) ? v * 1000 : nu
 // The run-in's progress from a state in mode RunIn: the day, the earliest and the latest day
 // it can end on, the last ended day's ammonia and nitrite in µmol/L against their limits
 // (3 and 1; `ok` false while there is no reading), the clear days so far and those needed,
-// and the seconds to the earliest and the latest end at `pace` tank days per second (null
-// while the pace is not known; 0 for the earliest once its day has come).
+// the diatoms' brown film on the rock faces in mg C/m² against the share of its peak it must
+// fall to (null when the rule sets none; `passed` also for a film that never grew), and the
+// seconds to the earliest and the latest end at `pace` tank days per second (null while the
+// pace is not known; 0 for the earliest once its day has come).
 export function progressOf(state, pace) {
   const r = state.mode.RunIn;
   const reading = (v, limit) => {
@@ -54,6 +56,12 @@ export function progressOf(state, pace) {
     nitrite: reading(r.no2, 1),
     clearDays: r.clear_days,
     needClearDays: r.need_clear_days,
+    film: typeof r.bloom_fall === "number" && Number.isFinite(r.bloom_fall) ? {
+      value: r.brown,
+      peak: r.brown_peak,
+      target: r.bloom_fall * r.brown_peak,
+      passed: !(r.brown_peak > 0) || r.brown <= r.bloom_fall * r.brown_peak,
+    } : null,
     etaEarliestS: eta(r.min_days),
     etaLatestS: eta(r.max_days),
   };
@@ -69,7 +77,8 @@ export function durationText(seconds) {
 
 // The progress as short lines (the owner wants no prose in the panels): the day and the days
 // it can end between, the clear days of those needed, the last ended day's mean of ammonia
-// and of nitrite against its limit, and when it ends.
+// and of nitrite against its limit, the diatom film against the most it may still hold, and
+// when it ends.
 export function progressLines(p) {
   const reading = (name, r) =>
     r.value === null ? `${name}: none yet (limit ${r.limit})` :
@@ -79,6 +88,11 @@ export function progressLines(p) {
     `Clear days: ${p.clearDays} of ${p.needClearDays}`,
     reading("Ammonia", p.ammonia),
     reading("Nitrite", p.nitrite),
+    ...(p.film ? [
+      `Diatom film: ${Math.round(p.film.value)} mg C/m²`,
+      p.film.passed ? `Bloom: passed, peak ${Math.round(p.film.peak)}` :
+        `Bloom: peak ${Math.round(p.film.peak)}, ends ≤ ${Math.round(p.film.target)}`,
+    ] : []),
     p.etaEarliestS === 0 ? `Ends within ${durationText(p.etaLatestS)}` :
       `Ends in ${durationText(p.etaEarliestS)} to ${durationText(p.etaLatestS)}`,
   ];
