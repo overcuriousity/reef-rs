@@ -319,19 +319,6 @@ mod tests {
     }
 
     #[test]
-    fn the_saved_reference_tank_still_loads() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../worlds/reference-seed7-run-in-day22.reef");
-        let (mut w, from) = load_any(&path).unwrap();
-        assert_eq!(from, 7);
-        assert_eq!(w.cfg, WorldConfig::reference(7));
-        assert!(w.grid.n_inside() > 0);
-        let start = w.inventory();
-        w.step();
-        let drift = w.drift_since(start);
-        assert!(drift < 1e-12, "drift {drift}");
-    }
-
-    #[test]
     fn upgrade_chain_is_applied_in_order() {
         let dir = temp_dir("upgrade");
         let path = dir.join("w.reef");

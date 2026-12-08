@@ -70,10 +70,9 @@ fn strata_writes_its_result() {
 
 #[test]
 fn strata_measures_an_upgraded_format_7_tank() {
-    // the saved reference tank is format 7 (carried there from format 2, where all of its rock
-    // biomass went inside): it is read through the upgrade
-    let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../worlds/reference-seed7-run-in-day22.reef");
-    assert_eq!(std::fs::read(&input).unwrap()[8..12], 7u32.to_le_bytes(), "the saved reference tank is format 7");
+    // the small format 7 fixture is read through the upgrade
+    let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("../reef-core/src/save/fixtures/tiny-v7.reef");
+    assert_eq!(std::fs::read(&input).unwrap()[8..12], 7u32.to_le_bytes(), "the fixture is format 7");
     let dir = temp_dir("strata-format-7");
     let o = reef(&dir, &["experiment", "strata", input.to_str().unwrap(), "--out", "strata.json"]);
     assert!(o.status.success(), "{}", stderr(&o));

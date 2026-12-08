@@ -230,11 +230,11 @@ fn a_world_gone_wrong_is_not_saved() {
 
 #[test]
 fn info_of_reference_tank_shows_its_volume() {
-    // the saved reference tank, loaded and not stepped; that `reef new` makes a tank of this size
-    // by default is a unit test of the program (`new_makes_the_reference_tank_by_default`)
+    // a new tank of the default size, loaded and not stepped
     let dir = temp_dir("reference");
-    let world = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../worlds/reference-seed7-run-in-day22.reef");
-    let o = reef(&dir, &["info", world.to_str().unwrap()]);
+    let o = reef(&dir, &["new", "--seed", "7", "--out", "r.reef"]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    let o = reef(&dir, &["info", "r.reef"]);
     assert!(o.status.success(), "{}", stderr(&o));
     let text = stdout(&o);
     assert!(text.contains("454.9 L"), "{text}");
@@ -776,7 +776,7 @@ fn check_data_says_whether_the_program_reads_a_directory() {
     let o = reef(&dir, &["check-data", "bad"]);
     assert_eq!(o.status.code(), Some(1));
     assert!(stderr(&o).contains("world.reef"), "{}", stderr(&o));
-    let old = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../worlds/reference-seed7-stage2b.reef");
+    let old = Path::new(env!("CARGO_MANIFEST_DIR")).join("../reef-core/src/save/fixtures/tiny-v7.reef");
     std::fs::create_dir_all(dir.join("old")).unwrap();
     std::fs::copy(old, dir.join("old/world.reef")).unwrap();
     let o = reef(&dir, &["check-data", "old"]);

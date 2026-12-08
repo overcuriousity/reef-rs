@@ -125,7 +125,7 @@ When the clock moves, the server says so on standard error before it listens, fo
 reef: the tank's clock is 21.47 days ahead of real time (it was run ahead offline); it is moved back 22 whole days and catches up the 12.8 hours left
 ```
 
-(from a start of the reference tank, `worlds/reference-seed7-run-in-day22.reef`, into a
+(from a start of a tank that was run 22 days ahead offline, into a
 scratch data directory), and the log has a note `... clock moved by -22 days`. A catch-up
 runs as fast as the machine steps, at the step time `reef bench WORLD --threads 2` reports:
 after a move of the clock it is less than a day (8640 steps); without one, a tank behind by
