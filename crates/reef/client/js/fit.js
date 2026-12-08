@@ -26,8 +26,8 @@ export const REST_MAX_S = 240;
 // round every few seconds); it can still be dragged. Source: display choice.
 export const MIN_DRIFT_ART_PX = 16;
 
-// The largest zoom: six times the fitted size. Source: the owner (stage 2 completion design,
-// 5.8: "1 to 6 times the fitted size").
+// The largest zoom: six times the fitted size. Source: the owner (master spec, section 10,
+// "Depth in the picture": whole steps from 1x to 6x).
 export const ZOOM_MAX = 6;
 
 // How far the wheel turns for one step of zoom, CSS pixels of a wheel event's `deltaY`; a

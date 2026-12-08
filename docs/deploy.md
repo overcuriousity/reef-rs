@@ -25,9 +25,9 @@ TLS, is yours to set up: "TLS in front: nginx" below. The aquarium itself is the
 browser: the lock at the menu's end takes the key, then Aquarium.
 
 Run: `install.sh` in this form against a scratch root (`REEF_PREFIX`, `REEF_NO_SYSTEMD=1`,
-`REEF_BINARY`), by the program's tests. Not run: the download of a release (none exists
-until a tag `v*` is pushed and `.github/workflows/release.yml` has built it), nor the
-workflow itself, nor a comparison of the static build's speed with a normal build.
+`REEF_BINARY`), by the program's tests. The workflow `.github/workflows/release.yml` has
+built release v0.2.0. Not run: the download of a release in a clean place. The static build
+measured 73 % slower per step than a normal build in that workflow (`docs/roadmap.md`).
 
 The same by hand. Build and put the binary where the service will find it:
 
@@ -504,12 +504,13 @@ Run in this form on a small tank: `reef migrate` (with `--settle-days 1`, which 
 small tank did not settle in a day), the `mv`, `install -d` and `cp -a` with scratch
 directories, and the `serve --world` of its output into the new directory, which kept the old
 log and did not set the equipment again. A migration between two real format versions was not
-run, because only one format exists so far.
+run at that time.
 
 ## Tanks of an older file format
 
-This program reads world file format 9 only (owner, 2026-12-08: no legacy is carried). A tank
-of an older format is carried over by the program that still reads it, with its own
+This program reads world file formats 9 to 11 and carries 9 and 10 over to 11 itself, on
+loading and with `reef migrate` (owner, 2026-12-08: no older legacy is carried). A tank of an
+older format is carried over first by the program that still reads it, with its own
 `reef migrate`, then served by this one as "Moving to a new build" says:
 
 - formats 7 and 8: the program of commit 683fdf7 carries them to format 9;

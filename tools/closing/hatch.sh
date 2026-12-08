@@ -2,7 +2,7 @@
 # The full hatch of both coral species.
 # Run from the repository's root on the branch `stage2-hatch`:  tools/closing/hatch.sh [threads]
 # It can be started again after a stop: finished parts are skipped and a stopped hatch is taken up.
-# Everything it makes goes to closing-run/ (not in git); see docs/closing-hatch.md for what to do after.
+# Everything it makes goes to closing-run/ (not in git); see docs/roadmap.md, section 2, for what to do after.
 set -euo pipefail
 T=${1:-$(nproc)}
 cargo build --release

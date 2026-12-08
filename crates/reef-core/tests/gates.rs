@@ -138,7 +138,7 @@ fn gate_run_in() {
     );
     assert!(run_in_day <= 56.0, "the run-in must be over within 8 weeks");
     assert!(at(24).tan < DETECT_TAN, "ammonia 24 h after the dose: {}", at(24).tan);
-    // known deviation: nitrite needs about 32 hours, not one day (docs/gates-stage1.md)
+    // known deviation: nitrite needs about 32 hours, not one day (recorded in stage 1)
     assert!(at(36).no2 < DETECT_NO2, "nitrite 36 h after the dose: {}", at(36).no2);
     assert!(no2_after_peak < 0.25 * DOSE, "nitrite piled up after the dose: {no2_after_peak}");
     let end = *after.last().unwrap();
@@ -225,7 +225,7 @@ fn gate_speed_worst_case() {
 }
 
 /// Not a gate: the mean step time of a fresh reference tank at noon on 2 threads, over 600
-/// steps (100 tank minutes), for the record in `docs/gates-stage2.md`.
+/// steps (100 tank minutes), for the record.
 #[test]
 #[ignore]
 fn long_step_time_of_the_reference_tank() {
