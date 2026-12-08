@@ -78,6 +78,11 @@ test("the_ghosts_shape_is_the_fits_or_a_grey_frag_at_the_pointer", () => {
   assert.equal(Math.max(...ys), 60);
   assert.equal(Math.max(...ys) - Math.min(...ys) + 1, FRAG_FINE_CELLS);
   assert.ok(plain.cells.some(([x, y]) => x === 50 && y === 60));
+  // it forks about a centimetre (4 fine cells) above its foot, as the species does: two arms
+  // of three cells there, apart
+  const row = plain.cells.filter(([, y]) => y === 56).map(([x]) => x).sort((a, b) => a - b);
+  assert.ok(row.length >= 6 && row[row.length - 1] - row[0] >= 5, `${row}`);
+  assert.equal(plain.cells.filter(([, y]) => y === 58).length, 3, "one branch below the fork");
 });
 
 test("the_outline_rings_the_colony_one_pixel_out_and_the_front_layer_hides_what_is_behind", () => {

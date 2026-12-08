@@ -669,7 +669,7 @@ mod tests {
         settle_in(&mut w, 1234).unwrap();
         let sp = w.corals.species[0].clone();
         let cells = w.corals.colonies[1].cells.len();
-        assert_eq!(cells, 13);
+        assert_eq!(cells, crate::testutil::disc_cells(crate::testutil::pocillopora_radius(&w)));
         // the parent stands still: it has just the skeleton of its own cells
         let grows = |w: &mut World, cells_worth: f64| {
             let per_cell = w.corals.colonies[1].skeleton_per_cell(&sp);
@@ -678,9 +678,12 @@ mod tests {
             w.light.cell.fill([10.0; N_BANDS]);
             w.corals.colonies[1].cells.len()
         };
-        assert_eq!(grows(&mut w, 0.0), 13, "no skeleton");
-        assert_eq!(grows(&mut w, 12.0), 13, "skeleton for 12 of its 13 cells");
-        assert!(grows(&mut w, 18.0) > 13, "skeleton for 18 cells");
+        // the next cell up adds the upper rim of a disc: 2r + 1 cells
+        let r = crate::testutil::pocillopora_radius(&w);
+        let n = cells as f64;
+        assert_eq!(grows(&mut w, 0.0), cells, "no skeleton");
+        assert_eq!(grows(&mut w, n - 1.0), cells, "skeleton for all but one of its cells");
+        assert!(grows(&mut w, n + 2.0 * r + 1.0) > cells, "skeleton for a rim more");
         w.check_shape().unwrap();
     }
 

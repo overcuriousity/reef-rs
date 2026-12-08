@@ -844,7 +844,8 @@ mod tests {
     fn xenia_never_claims_rock_sand_or_coral() {
         // a stony frag two cells to the right of the stalk's reach, and the glass on the left
         let mut s = stage(Layer::Rock);
-        s.add(0, 50, FLOOR - 2);
+        let r = s.corals.species[0].stony.as_ref().unwrap().branch_radius_cells.ceil() as usize;
+        s.add(0, 50, FLOOR - r);
         let full = soft().stalk_max_cells as usize;
         for step in 0..300u64 {
             s.feed(0, 1.3);
@@ -862,7 +863,7 @@ mod tests {
                 assert!(dx > 1 || dy > 1, "({}, {}) touches the stony coral", a.x, a.y);
             }
         }
-        assert_eq!(stony.cells.len(), 13, "the stony coral is as it was");
+        assert_eq!(stony.cells.len(), crate::testutil::disc_cells(r as f64), "the stony coral is as it was");
         assert!(stony.cells.iter().all(|b| s.corals.occ[0].get(b.x as usize, b.y as usize) == CORAL));
         // every stalk stands on the rock, and the cells are those of the stalks
         assert!(xenia.stalks.iter().all(|k| k.foot().1 as usize == FLOOR));

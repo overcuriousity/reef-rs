@@ -83,11 +83,13 @@ export function ghostShape(fit, place, last, soft = false, scene = null) {
     for (let k = 0; k < SOFT_FRAG_FINE_CELLS; k++) for (let dx = -1; dx <= 1; dx++) cells.push([place.x + dx, place.y - k]);
     return { layer: place.layer, cells, stalks: [], tips: [], grey, overRock };
   }
-  // a stem three cells wide over the lower half, forking into two arms above
-  const stem = Math.ceil(FRAG_FINE_CELLS / 2);
+  // a branch three cells wide (9 mm) that forks about a centimetre above its foot, as the
+  // species does, into two arms spreading as they rise
+  const stem = 3;
   for (let k = 0; k < FRAG_FINE_CELLS; k++) {
     const y = place.y - k;
-    const arm = k < stem ? [0] : [-(k - stem + 1), k - stem + 1];
+    const spread = Math.ceil((k - stem + 1) * 0.7) + 1;
+    const arm = k < stem ? [0] : [-spread, spread];
     for (const a of arm) for (let dx = -1; dx <= 1; dx++) cells.push([place.x + a + dx, y]);
   }
   return {
