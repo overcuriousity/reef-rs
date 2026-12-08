@@ -1,8 +1,10 @@
-//! What an animal senses (design section 2): light, food taste here and in four directions,
-//! touch, crowding, current, its body, and the scent of the animals near it.
+//! What an animal senses (design section 2; design 2026-12-08, section 2): what its species'
+//! rule reads (`sense_rule`), and the scent of the animals near it (`ScentMap`, for patch 2's
+//! foragers; no swarm rule reads it).
 
-use crate::animal::body::{drift_weight, film_weight, o2_stress, particle_weight, reachable_c, tan_stress};
+use crate::animal::body::{drift_weight, film_weight, particle_weight, reachable_c};
 use crate::animal::brain::*;
+use crate::animal::rule::Rule;
 use crate::animal::species::{AnimalDef, SCENT_LEN};
 use crate::animal::{Animal, Animals, Layer3};
 use crate::config::{FINE, Layer};
@@ -277,56 +279,35 @@ fn log_scaled(value: f64, reference: f64) -> f32 {
     (1.0 + value.max(0.0) / reference).ln() as f32
 }
 
-/// The network's inputs for an animal (`SIN_*`), from the world, the step's cache and the
-/// scent map. Every input is finite; an animal of a species the world does not know senses
-/// nothing but the constant.
-pub(crate) fn sense(w: &World, cache: &Cache, g: &Animal, scent: &ScentMap) -> [f32; S_IN] {
+/// What an animal senses for its species' rule (design 2026-12-08, section 2): only the senses
+/// the rule reads; every other entry is 0. Tisbe reads the light at its cell, the taste of food
+/// here and one fine cell up, right, down and left (as differences from here), whether it
+/// stands on a surface, whether a coral is beside it, and its reserve as a share of the most it
+/// holds.
+pub(crate) fn sense_rule(w: &World, cache: &Cache, def: &AnimalDef, g: &Animal) -> [f32; S_IN] {
     let mut x = [0.0f32; S_IN];
-    x[SIN_ONE] = 1.0;
-    let Some(def) = w.animals.defs.get(g.species as usize) else { return x };
-    let (fx, fy) = fine_cell(w, g.x, g.y);
-    let (ex, ey) = (fx / FINE, fy / FINE);
-    let (sx, sy) = (fx as i64, fy as i64);
-
-    x[SIN_LIGHT] = log_scaled(par_at(w, g.layer, fx, fy), 100.0);
-    let (ax, ay) = (g.heading.cos().round() as i64 * 2, g.heading.sin().round() as i64 * 2);
-    let (hx, hy) = fine_cell(w, (sx + ax) as f32, (sy + ay) as f32);
-    x[SIN_LIGHT_AHEAD] = log_scaled(par_at(w, g.layer, hx, hy), 100.0);
-
-    let food = |dx: i64, dy: i64| log_scaled(food_at(w, cache, def, g.layer, sx + dx, sy + dy), 0.05);
-    let here = food(0, 0);
-    x[SIN_FOOD_HERE] = here;
-    x[SIN_TASTE_UP] = food(0, -1) - here;
-    x[SIN_TASTE_RIGHT] = food(1, 0) - here;
-    x[SIN_TASTE_DOWN] = food(0, 1) - here;
-    x[SIN_TASTE_LEFT] = food(-1, 0) - here;
-
-    let spot_of = |dx: i64, dy: i64| {
-        let (nx, ny) = (sx + dx, sy + dy);
-        if nx < 0 || ny < 0 { Spot::Outside } else { where_is(w, g.layer, nx as usize, ny as usize) }
-    };
-    x[SIN_TOUCH_SOLID] = matches!(where_is(w, g.layer, fx, fy), Spot::Surface { .. }) as u8 as f32;
-    x[SIN_TOUCH_CORAL] =
-        [(0, 1), (-1, 0), (1, 0), (0, -1)].iter().any(|&(dx, dy)| spot_of(dx, dy) == Spot::Coral) as u8 as f32;
-    x[SIN_CROWD] = log_scaled(scent.crowd_at(g.layer, ex, ey) as f64, 10.0);
-
-    let v = current_of(w, g.layer, ex, ey);
-    x[SIN_CURRENT] = log_scaled(((v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) as f64).sqrt(), 0.05);
-    x[SIN_CURRENT_X] = v[0] / 0.1;
-    x[SIN_CURRENT_Y] = v[1] / 0.1;
-
-    let room = g.c * def.body.reserve_max;
-    x[SIN_RESERVE] = if room > 0.0 { (g.reserve / room).clamp(0.0, 1.0) as f32 } else { 0.0 };
-    x[SIN_HARM] = g.harm;
-    let conc = water_conc(w, cache, g.layer, ex, ey);
-    x[SIN_O2_STRESS] = o2_stress(def, conc[Field::O2 as usize]) as f32;
-    x[SIN_TAN_STRESS] = tan_stress(def, conc[Field::Tan as usize]) as f32;
-    x[SIN_SINCE_MEAL] = log_scaled(g.since_meal_s, 86_400.0);
-    let last = def.stages.len().saturating_sub(1).max(1);
-    x[SIN_STAGE] = (g.stage as f32 / last as f32).min(1.0);
-    let s = scent.at(g.layer, ex, ey);
-    for k in 0..SCENT_LEN {
-        x[SIN_SCENT + k] = 0.1 * s[k];
+    match def.rule {
+        Rule::Tisbe => {
+            let (fx, fy) = fine_cell(w, g.x, g.y);
+            let (sx, sy) = (fx as i64, fy as i64);
+            x[SIN_LIGHT] = log_scaled(par_at(w, g.layer, fx, fy), 100.0);
+            let food = |dx: i64, dy: i64| log_scaled(food_at(w, cache, def, g.layer, sx + dx, sy + dy), 0.05);
+            let here = food(0, 0);
+            x[SIN_FOOD_HERE] = here;
+            x[SIN_TASTE_UP] = food(0, -1) - here;
+            x[SIN_TASTE_RIGHT] = food(1, 0) - here;
+            x[SIN_TASTE_DOWN] = food(0, 1) - here;
+            x[SIN_TASTE_LEFT] = food(-1, 0) - here;
+            let spot_of = |dx: i64, dy: i64| {
+                let (nx, ny) = (sx + dx, sy + dy);
+                if nx < 0 || ny < 0 { Spot::Outside } else { where_is(w, g.layer, nx as usize, ny as usize) }
+            };
+            x[SIN_TOUCH_SOLID] = matches!(where_is(w, g.layer, fx, fy), Spot::Surface { .. }) as u8 as f32;
+            x[SIN_TOUCH_CORAL] =
+                [(0, 1), (-1, 0), (1, 0), (0, -1)].iter().any(|&(dx, dy)| spot_of(dx, dy) == Spot::Coral) as u8 as f32;
+            let room = g.c * def.body.reserve_max;
+            x[SIN_RESERVE] = if room > 0.0 { (g.reserve / room).clamp(0.0, 1.0) as f32 } else { 0.0 };
+        }
     }
     for v in &mut x {
         if !v.is_finite() {
@@ -449,6 +430,7 @@ pub(crate) mod tests {
     fn the_inputs_are_finite_at_the_edges() {
         let w = crate::testutil::coral_world(3);
         let cache = w.build_cache();
+        let def = &w.animals.defs[0];
         let (fw, fh) = (w.grid.w * FINE, w.grid.h * FINE);
         let ((sx, sy), _) = above_rock(&w);
         let over = w.equip.pumps.iter().find(|p| p.kind == crate::flow::PumpKind::Overflow).unwrap();
@@ -461,22 +443,49 @@ pub(crate) mod tests {
             (Layer3::Rock, sx as f32 + 0.5, sy as f32 + 0.5),
             (Layer3::Back, (over.x * FINE) as f32 + 0.5, (over.y * FINE) as f32 + 0.5),
         ];
-        let mut a = w.animals.clone();
-        a.list =
+        let mut list: Vec<Animal> =
             places.iter().enumerate().map(|(i, &(layer, x, y))| Animal { layer, ..animal(i as u64, x, y) }).collect();
-        a.list[5].on_surface = true;
-        a.list[6].reserve = 0.0;
-        let scent = ScentMap::build(&a, &w);
-        for g in &a.list {
-            let x = sense(&w, &cache, g, &scent);
+        list[5].on_surface = true;
+        list[6].reserve = 0.0;
+        for g in &list {
+            let x = sense_rule(&w, &cache, def, g);
             assert!(x.iter().all(|v| v.is_finite()), "{:?} at {} {}: {x:?}", g.layer, g.x, g.y);
             assert_eq!(x[SIN_ONE], 1.0);
-            assert_eq!(x[SIN_STAGE], 1.0, "adult");
         }
-        let lit = sense(&w, &cache, &a.list[4], &scent);
+        let lit = sense_rule(&w, &cache, def, &list[4]);
         assert!(lit[SIN_TOUCH_SOLID] == 0.0 || lit[SIN_TOUCH_SOLID] == 1.0);
-        let on_rock = sense(&w, &cache, &a.list[5], &scent);
+        let on_rock = sense_rule(&w, &cache, def, &list[5]);
         assert_eq!(on_rock[SIN_TOUCH_SOLID], 1.0, "an animal above rock touches it");
-        assert!(on_rock[SIN_SCENT..SIN_SCENT + SCENT_LEN].iter().any(|v| *v != 0.0), "it smells itself and the others");
+    }
+
+    #[test]
+    fn the_rule_reads_only_its_senses() {
+        let w = crate::testutil::small_world_with_copepods(2);
+        let cache = w.build_cache();
+        let def = &w.animals.defs[0];
+        assert!(!w.animals.list.is_empty());
+        let unread = [
+            SIN_LIGHT_AHEAD,
+            SIN_CROWD,
+            SIN_CURRENT,
+            SIN_CURRENT_X,
+            SIN_CURRENT_Y,
+            SIN_HARM,
+            SIN_O2_STRESS,
+            SIN_TAN_STRESS,
+            SIN_SINCE_MEAL,
+            SIN_STAGE,
+        ];
+        for a in &w.animals.list {
+            let x = sense_rule(&w, &cache, def, a);
+            assert_eq!(x[SIN_ONE], 1.0);
+            for &k in unread.iter().chain(&[SIN_SCENT, SIN_SCENT + 1, SIN_SCENT + 2, SIN_SCENT + 3]) {
+                assert_eq!(x[k], 0.0, "sense {k} is not read by the rule");
+            }
+            let (fx, fy) = fine_cell(&w, a.x, a.y);
+            let surface = matches!(where_is(&w, a.layer, fx, fy), Spot::Surface { .. });
+            assert_eq!(x[SIN_TOUCH_SOLID], surface as u8 as f32);
+            assert!((0.0..=1.0).contains(&x[SIN_RESERVE]));
+        }
     }
 }

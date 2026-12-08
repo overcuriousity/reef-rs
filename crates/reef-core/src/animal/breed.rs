@@ -1,6 +1,6 @@
 //! Life stages and broods (design section 6): an adult that wants to breed and has the reserve
 //! for it carries a brood, and after the brood's time releases its young as single animals at
-//! its place, each with the parent's network mutated once for the brood and a signature near
+//! its place, each with the parent's dials mutated once for the brood and a signature near
 //! the parent's. Young become adults after their stage's time.
 
 use crate::animal::Animal;
@@ -59,7 +59,7 @@ pub fn breed(
         return Vec::new();
     }
     a.reserve = (a.reserve - paid as f64 * b.c_egg).max(0.0);
-    let brain = a.brain.mutated(rng, sigma);
+    let dials = a.dials.mutated(&def.dials, rng, sigma);
     (0..paid)
         .map(|_| {
             let id = *next_id;
@@ -80,7 +80,7 @@ pub fn breed(
                 brood_s: 0.0,
                 harm: 0.0,
                 signature,
-                brain: brain.clone(),
+                dials,
                 on_surface: a.on_surface,
             }
         })
@@ -91,7 +91,6 @@ pub fn breed(
 mod tests {
     use super::*;
     use crate::animal::Stage;
-    use crate::animal::brain::SwarmNet;
     use crate::animal::species::built_in_animals;
     use crate::animal::tests::animal;
 
@@ -186,23 +185,23 @@ mod tests {
     }
 
     #[test]
-    fn the_young_carry_a_mutated_brain_and_a_kin_signature() {
+    fn the_young_carry_mutated_dials_and_a_kin_signature() {
         let def = &built_in_animals()[0];
         let mut a = well_fed(def);
         a.signature = [0.1, -0.2, 0.3, 0.0];
         let stranger = [0.9, 0.7, -0.8, 0.6];
         let (_, young) = until_young(def, &mut a, &wants(1.0), 5.0, &mut 1);
         let dist = |p: [f32; 4], q: [f32; 4]| p.iter().zip(q).map(|(x, y)| (x - y).powi(2)).sum::<f32>().sqrt();
+        assert!(!young.is_empty());
         for y in &young {
-            assert_ne!(y.brain, a.brain, "mutated");
-            assert_eq!(y.brain, young[0].brain, "once for the brood: siblings share it");
+            assert_ne!(y.dials, a.dials, "mutated");
+            assert_eq!(y.dials, young[0].dials, "once for the brood: siblings share them");
+            for (v, d) in y.dials.0.iter().zip(&def.dials) {
+                assert!(*v >= d.min && *v <= d.max, "{} = {v}", d.name);
+            }
             assert!(dist(y.signature, a.signature) < dist(y.signature, stranger));
             assert_ne!(y.signature, a.signature);
         }
-        let w = |n: &SwarmNet| n.b2.to_vec();
-        let change: f32 = w(&young[0].brain).iter().zip(w(&a.brain)).map(|(p, q)| (p - q).abs()).sum::<f32>()
-            / w(&a.brain).len() as f32;
-        assert!(change < 0.2, "a small change: {change}");
     }
 
     #[test]
