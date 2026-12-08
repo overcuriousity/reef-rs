@@ -59,7 +59,7 @@ impl Flow {
 
     /// `exposure`, counting only neighbours that are open water (`Grid::is_open`).
     pub fn exposure_open(&self, grid: &Grid, slot: usize, filled: &[bool]) -> f64 {
-        if grid.is_inside(slot) {
+        if grid.is_hidden(slot) {
             return 0.0;
         }
         let (x, y) = grid.slot_xy(slot);

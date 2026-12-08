@@ -17,7 +17,9 @@ use crate::coral::skeleton::{GROW_EVERY, grow};
 use crate::coral::soft::{Reshaped, crown_areas, reshape};
 use crate::coral::{BodyPlan, Colony, Corals, Fine, touches_water};
 use crate::current::{BACK_SLABS, Current, FRONT_SLABS, ROCK_SLABS, compute_current};
-use crate::dynamics::{Event, attach_detach_with, enforce_limits, mutate, refresh_active, spread, surface_slots_open};
+use crate::dynamics::{
+    Event, attach_detach_with, creep_pairs, enforce_limits, mutate, refresh_active, spread, surface_slots_open,
+};
 use crate::equipment::{
     BrainChoice, Command, CommandError, Equipment, Feeder, WaterChanger, feed, run_devices, validate, water_change,
 };
@@ -203,8 +205,9 @@ pub(crate) struct Cache {
     landing: Vec<(u32, f64)>,
     mix: Vec<(u32, u32, f64)>,
     surface: Vec<(usize, f64)>,
-    /// (surface, inside) of every rock cell, for the creep of films between them.
-    creep_inside: Vec<(u32, u32)>,
+    /// (back, inside) and (face, inside) of every rock cell with their conductances, for the
+    /// creep of films between them (`dynamics::creep_pairs`).
+    creep_inside: Vec<(u32, u32, f64)>,
     /// Light reaching the films of every slot (`LightField::at_surface` on the layers' light
     /// on the environment's cells).
     slot_light: Vec<[f32; N_BANDS]>,
@@ -894,8 +897,8 @@ impl World {
             mix,
             surface,
             creep_inside: {
-                let mut inside = self.grid.inside_pairs();
-                inside.extend(front.inside_pairs().into_iter().map(|(a, b)| (a + base, b + base)));
+                let mut inside = creep_pairs(&self.grid, &vol, p);
+                inside.extend(creep_pairs(front, &front_vol, p).into_iter().map(|(a, b, k)| (a + base, b + base, k)));
                 inside
             },
             slot_light: Vec::new(),
@@ -1647,7 +1650,10 @@ impl World {
         }
         let (layer, local) = self.place_of(slot);
         let grid = self.layer_grid(layer);
-        let (x, y) = grid.slot_xy(local);
+        // a face meets what the water in front of its rock holds; where that is not open
+        // water, what its back meets
+        let face = grid.is_face(local);
+        let (x, y) = grid.slot_xy(grid.surface_of(local));
         let mut faces = 0usize;
         let mut add = |layer: Layer, x: usize, y: usize| {
             let e = self.plume.excess(layer, x, y, None);
@@ -1656,15 +1662,17 @@ impl World {
             }
             faces += 1;
         };
-        for (nx, ny) in grid.neighbours(x, y) {
-            if grid.is_open(nx, ny, &filled[layer as usize]) {
-                add(layer, nx, ny);
+        let front_open = layer == Layer::Rock
+            && grid.kind(x, y) == CellKind::Rock
+            && self.front.is_open(x, y, &filled[Layer::Front as usize]);
+        if !(face && front_open) {
+            for (nx, ny) in grid.neighbours(x, y) {
+                if grid.is_open(nx, ny, &filled[layer as usize]) {
+                    add(layer, nx, ny);
+                }
             }
         }
-        if layer == Layer::Rock
-            && grid.kind(x, y) == CellKind::Rock
-            && self.front.is_open(x, y, &filled[Layer::Front as usize])
-        {
+        if front_open {
             add(Layer::Front, x, y);
         }
         if faces > 0 {
@@ -1861,6 +1869,99 @@ impl World {
         }
     }
 
+    /// Per new slot, the slot of a world without faces that it continues (`None` for a face):
+    /// each layer's porous slots and insides keep their order, its faces follow them.
+    fn without_faces_map(&self) -> Vec<Option<usize>> {
+        let mut map = Vec::with_capacity(self.n_slots());
+        let mut old = 0;
+        for grid in [&self.grid, &self.front] {
+            let kept = grid.n_porous() + grid.n_inside();
+            map.extend((old..old + kept).map(Some));
+            map.extend((0..grid.n_face()).map(|_| None));
+            old += kept;
+        }
+        map
+    }
+
+    /// Each rock cell's face and back as global slots, with the face's share of the two's
+    /// water (which is also its share of their crowding water).
+    fn face_shares(&self) -> Vec<(usize, usize, f64)> {
+        let vol = self.volumes();
+        let base = [0, self.grid.n_slots()];
+        [&self.grid, &self.front]
+            .iter()
+            .zip(base)
+            .flat_map(|(grid, base)| grid.face_pairs().into_iter().map(move |(b, f)| (base + b as usize, base + f as usize)))
+            .map(|(b, f)| (b, f, vol.pore_water_m3[f] / (vol.pore_water_m3[b] + vol.pore_water_m3[f])))
+            .collect()
+    }
+
+    /// Gives every rock cell a face, for a world whose per-slot stores hold no faces yet (a
+    /// tank of format 8): the faces' slots are added after each layer's insides, and each face
+    /// takes from its back the face's share of every field and every strain, so that it holds
+    /// its back's concentrations and densities and nothing is created.
+    pub(crate) fn add_faces(&mut self) {
+        let map = self.without_faces_map();
+        self.renumber_slots(&map);
+        for (back, face, share) in self.face_shares() {
+            for f in &mut self.pore.f {
+                let moved = f[back] * share;
+                f[back] -= moved;
+                f[face] += moved;
+            }
+            for s in &mut self.reg.strains {
+                let moved = s.pore_c[back] * share;
+                s.pore_c[back] -= moved;
+                s.pore_c[face] += moved;
+                if moved != 0.0 {
+                    s.active[face / BLOCK] = true;
+                }
+            }
+        }
+        self.cache = None;
+    }
+
+    /// The opposite of `add_faces`, for tests of the upgrade: every face's water and films go
+    /// to its back, and the faces' slots are dropped.
+    #[cfg(test)]
+    pub(crate) fn remove_faces(&mut self) {
+        for (back, face, _) in self.face_shares() {
+            for f in &mut self.pore.f {
+                f[back] += f[face];
+                f[face] = 0.0;
+            }
+            for s in &mut self.reg.strains {
+                s.pore_c[back] += s.pore_c[face];
+                s.pore_c[face] = 0.0;
+            }
+        }
+        let map = self.without_faces_map();
+        let n_old = map.iter().flatten().count();
+        let keep: Vec<usize> = (0..map.len()).filter(|i| map[*i].is_some()).collect();
+        let picked = |v: &[f64]| -> Vec<f64> { keep.iter().map(|i| v[*i]).collect() };
+        for f in &mut self.pore.f {
+            *f = picked(f);
+        }
+        let blocks = n_old.div_ceil(BLOCK);
+        for s in &mut self.reg.strains {
+            s.pore_c = picked(&s.pore_c);
+            s.active = (0..blocks)
+                .map(|b| s.pore_c[b * BLOCK..((b + 1) * BLOCK).min(n_old)].iter().any(|c| *c != 0.0))
+                .collect();
+        }
+        let mut old_of_new = vec![usize::MAX; map.len()];
+        for (new, old) in map.iter().enumerate() {
+            if let Some(old) = old {
+                old_of_new[new] = *old;
+            }
+        }
+        for slot in self.best_slot.iter_mut().flatten() {
+            assert!(old_of_new[*slot] != usize::MAX, "best growth on a face cannot be told in format 8");
+            *slot = old_of_new[*slot];
+        }
+        self.cache = None;
+    }
+
     /// Tells the world that fine cells of `layer` were taken or freed by a coral. Every change
     /// of a coral cell goes through this. The light follows the shapes at once; the cache
     /// (pairs, contacts, landing sites, face lists) is rebuilt on the next step, and with it
@@ -1973,10 +2074,10 @@ impl World {
             .collect()
     }
 
-    /// Light reaching the films of every porous slot (rock surfaces and sand), as the step uses
-    /// it.
+    /// Light reaching the films of every slot of the slice (rock backs and sand, insides with
+    /// none, then the rock's faces), as the step uses it.
     pub fn surface_light(&self) -> Vec<[f32; N_BANDS]> {
-        self.slot_light(self.grid.n_porous())
+        self.slot_light(self.grid.n_slots())
     }
 
     /// Mean light of the open water, per band, weighted by volume: the slice's fine water
@@ -2345,7 +2446,14 @@ impl World {
         attach_detach_with(&mut self.reg, &attach_pool, &cache.attach_slot, &cache.surface, &cache.vol, &self.params);
         let creep_now = self.step % CREEP_EVERY == CREEP_EVERY - 1;
         if creep_now {
-            spread(&mut self.reg, &cache.pairs, &cache.creep_inside, &self.params, CREEP_EVERY as f64 * DT_S);
+            spread(
+                &mut self.reg,
+                &cache.pairs,
+                &cache.creep_inside,
+                &cache.vol.crowd_m3,
+                &self.params,
+                CREEP_EVERY as f64 * DT_S,
+            );
         }
 
         // 7. Water moves matter.
@@ -2439,6 +2547,7 @@ mod tests {
     /// Re-pinned on 2026-12-07: the lamp has a fifth, warm channel of amber and deep red (`light::warm_channel`), the default programme rises and sets with it and eases between its points, so the file holds a fifth channel and the day's light differs.
     /// Re-pinned on 2026-12-07: the lamp's light thins with depth as under a panel spanning the tank's top (`light::spread_share`), not as under a narrow strip; the file is unchanged in length.
     /// Re-pinned on 2026-12-07: the layout's merge breaks exact ties by the cell's surroundings, not by column + row (`layout::merge_fine`), so the small world has other rock (a shorter file).
+    /// Re-pinned on 2026-12-08: every rock cell has a drawn face (format 9), which takes its share of the skin's water from the back and has its own pairs, contacts, light and live rock; the back gets `light.back_share` of the front light (a longer file).
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -2446,7 +2555,7 @@ mod tests {
             w.step();
         }
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_496_124, 3_187_946_438));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_236, 972_556_638));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -2487,6 +2596,7 @@ mod tests {
     /// Re-pinned on 2026-12-07: the lamp has a fifth, warm channel of amber and deep red (`light::warm_channel`), the default programme rises and sets with it and eases between its points, so the file holds a fifth channel and the day's light differs.
     /// Re-pinned on 2026-12-07: the lamp's light thins with depth as under a panel spanning the tank's top (`light::spread_share`), not as under a narrow strip; the file is unchanged in length.
     /// Re-pinned on 2026-12-07: the layout's merge breaks exact ties by the cell's surroundings, not by column + row (`layout::merge_fine`), so the small world has other rock (a shorter file).
+    /// Re-pinned on 2026-12-08: every rock cell has a drawn face (format 9), which takes its share of the skin's water from the back and has its own pairs, contacts, light and live rock; the back gets `light.back_share` of the front light (a longer file).
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -2499,7 +2609,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_496_148, 3_598_279_566));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_260, 3_198_945_113));
     }
 
     /// The small world by day, fed, after 30 steps: made once per test run, handed out as clones.
@@ -4026,9 +4136,19 @@ mod tests {
         assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
     }
 
-    /// Per place (layer, cell, inside or not): what the slot there holds of every field and
+    /// Which of a cell's slots `s` is: 0 its porous slot (a rock back or sand), 1 its inside, 2
+    /// its face.
+    fn slot_kind(g: &Grid, s: usize) -> u8 {
+        if g.is_face(s) {
+            2
+        } else {
+            u8::from(g.is_inside(s))
+        }
+    }
+
+    /// Per place (layer, cell, which slot of it): what the slot there holds of every field and
     /// of every strain.
-    fn by_place(w: &World) -> std::collections::BTreeMap<(usize, usize, usize, bool), Vec<f64>> {
+    fn by_place(w: &World) -> std::collections::BTreeMap<(usize, usize, usize, u8), Vec<f64>> {
         (0..w.n_slots())
             .map(|slot| {
                 let (layer, s) = w.place_of(slot);
@@ -4036,7 +4156,7 @@ mod tests {
                 let (x, y) = grid.cell_of(s);
                 let mut held: Vec<f64> = w.pore.f.iter().map(|f| f[slot]).collect();
                 held.extend(w.reg.strains.iter().map(|st| st.pore_c[slot]));
-                ((layer as usize, x, y, grid.is_inside(s)), held)
+                ((layer as usize, x, y, slot_kind(grid, s)), held)
             })
             .collect()
     }
@@ -4058,7 +4178,7 @@ mod tests {
                 assert_eq!(w.corals.occ[0].get(x * FINE + dx, y * FINE + dy), crate::coral::FREE);
             }
         }
-        assert_eq!(w.n_slots(), slots + 2 * ready.len());
+        assert_eq!(w.n_slots(), slots + 3 * ready.len(), "a back, an inside and a face each");
         let n = ready.len() as u32;
         assert!(w.events.contains(&Event::SkeletonBecameRock { step: FLOW_AT, layer: Layer::Rock, cells: n }));
         assert!(!w.events.iter().any(|e| matches!(e, Event::FlowRefreshed { .. })), "the current is not computed anew");
@@ -4101,12 +4221,12 @@ mod tests {
         assert!((w.ledger.exported.ca - exported.ca - gone).abs() < 1e-12 * gone);
         assert!((w.ledger.exported.c - exported.c - gone).abs() < 1e-12 * gone);
         assert!((w.corals.colonies[0].skeleton_mol + gone - skeleton).abs() < 1e-12 * skeleton);
-        // surface and inside hold the pool's water, and nothing else
+        // back, inside and face hold the pool's water, and nothing else
         let vol = w.volumes();
         assert!(vol.pool_m3 < pool_m3, "the new rock stands where water was");
         for (x, y) in &ready {
             let surface = w.grid.slot(*x, *y).unwrap();
-            for slot in [surface, w.grid.inside_of(surface).unwrap()] {
+            for slot in [surface, w.grid.inside_of(surface).unwrap(), w.grid.face_of(surface).unwrap()] {
                 for f in 0..N_FIELDS {
                     let held = w.pore.f[f][slot];
                     if f < N_DISSOLVED {
@@ -4125,7 +4245,10 @@ mod tests {
             .iter()
             .map(|(x, y)| {
                 let surface = w.grid.slot(*x, *y).unwrap();
-                w.pore.f[salt][surface] + w.pore.f[salt][w.grid.inside_of(surface).unwrap()]
+                [surface, w.grid.inside_of(surface).unwrap(), w.grid.face_of(surface).unwrap()]
+                    .iter()
+                    .map(|s| w.pore.f[salt][*s])
+                    .sum::<f64>()
             })
             .sum();
         assert!((pool[salt] - w.pool[salt] - in_pores).abs() < 1e-12 * pool[salt]);
@@ -4149,7 +4272,7 @@ mod tests {
         w.best_slot[1] = Some(front_last);
         let place = |w: &World, slot: usize| {
             let (layer, s) = w.place_of(slot);
-            (layer, w.layer_grid(layer).cell_of(s), w.layer_grid(layer).is_inside(s))
+            (layer, w.layer_grid(layer).cell_of(s), slot_kind(w.layer_grid(layer), s))
         };
         let (best, best_front) = (place(&w, last), place(&w, front_last));
         let before = by_place(&w);
@@ -4257,7 +4380,7 @@ mod tests {
         assert_eq!(w.grid, grid, "the slice is as it was");
         assert_eq!(rock_part(&w), slice, "and so are its slots, number for number");
         assert!(w.current == flow);
-        assert_eq!(w.front.n_slots(), front_slots + 2 * ready.len());
+        assert_eq!(w.front.n_slots(), front_slots + 3 * ready.len());
         for (x, y) in &ready {
             assert_eq!(w.front.kind(*x, *y), CellKind::Rock);
         }
@@ -5009,14 +5132,15 @@ mod tests {
         assert!(lands);
         stand_coral(&mut w, Layer::Rock, x * FINE, (y - 1) * FINE, FINE);
         let (behind, lands_now, area_now) = of(&mut w, slot);
-        // the rock still meets the water in front of and behind it, and only that: half of its
-        // outline to each side, each through the boundary layer of the current there
+        // the rock's back still meets the water in front of and behind it, and only that: half
+        // of its outline less the face to each side, each through the boundary layer of the
+        // current there
         let ph = &w.params.physics;
         let vol = w.volumes();
         let layer = |speed: f32| crate::transport::boundary_layer_m(speed as f64, &w.params);
         // (the water in front is the front layer's last slab, still where the front bed stands)
         let before = Flow::of_band(&w.current, FRONT_SLABS.end - 1..FRONT_SLABS.end, &w.front, &[]).speed[y * g.w + x];
-        let sides = ph.d_solute * ph.rock_sigma * vol.cell_m3 * crate::config::DT_S;
+        let sides = ph.d_solute * (ph.rock_sigma * vol.cell_m3 - vol.face_m2_of_cell) * crate::config::DT_S;
         let per_step = 0.5 * sides * (1.0 / layer(before) + 1.0 / layer(w.speed_back(x, y)));
         // (as the exact approach over one step, which the contact list holds)
         let water = vol.pore_water_m3[slot];
@@ -5033,7 +5157,8 @@ mod tests {
         let mut w = new_world(2);
         let g = w.grid.clone();
         let (slot, x, y) = rock_under_water(&g);
-        let slow = contact_of(&mut w, slot);
+        let face = g.face_of(slot).unwrap();
+        let (slow, slow_face) = (contact_of(&mut w, slot), contact_of(&mut w, face));
         // the water in front of that rock cell runs ten times as fast
         let i = ((FRONT_SLABS.end - 1) * g.h + y) * g.w + x;
         w.current.v[i] = w.current.v[i].map(|c| c * 10.0);
@@ -5041,6 +5166,8 @@ mod tests {
         w.cache = None;
         let fast = contact_of(&mut w, slot);
         assert!(fast > slow, "a faster current in front thins the boundary layer there: {fast} vs {slow}");
+        let fast_face = contact_of(&mut w, face);
+        assert!(fast_face > slow_face, "and the face's: {fast_face} vs {slow_face}");
     }
 
     #[test]
@@ -5122,8 +5249,12 @@ mod tests {
         for slot in 0..w.grid.n_porous() {
             let (x, y) = w.grid.slot_xy(slot);
             if let Some(share) = w.faces.at(x, y) {
-                let face = (share * rows[y][3] as f64) as f32;
-                assert!(surface[slot][3] >= face, "slot {slot}: {} < {face}", surface[slot][3]);
+                // the drawn face gets its share of the row's light, the back that times back_share
+                let lit = (share * rows[y][3] as f64) as f32;
+                let face = w.grid.face_of(slot).expect("every rock cell has a face slot");
+                assert!(surface[face][3] >= lit, "face {face}: {} < {lit}", surface[face][3]);
+                let back = (share * w.params.light.back_share * rows[y][3] as f64) as f32;
+                assert!(surface[slot][3] >= back && surface[slot][3] <= surface[face][3], "back {slot}");
                 up += usize::from(share > w.params.light.scatter);
                 down += usize::from(share < w.params.light.scatter);
             } else {
@@ -5131,6 +5262,65 @@ mod tests {
             }
         }
         assert!(up > 0 && down > 0, "faces turned up get more than the even share, faces turned down less");
+    }
+
+    #[test]
+    fn a_face_gets_the_face_light_and_its_back_a_share() {
+        let mut w = new_world(2);
+        let noon = w.equip.lamp.output(&[1.0; 5]);
+        w.relight(&noon);
+        let (cells, rows, light) = (w.light_cells(), w.profile_rows(), w.surface_light());
+        let back_share = w.params.light.back_share;
+        let mut lit_more = 0;
+        for (back, face) in w.grid.face_pairs() {
+            let (back, face) = (back as usize, face as usize);
+            let (x, y) = w.grid.slot_xy(back);
+            let own = cells.at_slot(&w.grid, back, &w.params);
+            let share = w.faces.at(x, y).unwrap();
+            for b in 0..N_BANDS {
+                assert_eq!(light[face][b], own[b].max((share * rows[y][b] as f64) as f32), "face {face}, band {b}");
+                let shaded = (share * back_share * rows[y][b] as f64) as f32;
+                assert_eq!(light[back][b], own[b].max(shaded), "back {back}, band {b}");
+            }
+            lit_more += usize::from(light[face][3] > light[back][3]);
+        }
+        assert!(lit_more > 0, "faces are lit more than their backs");
+    }
+
+    #[test]
+    fn a_deep_face_lives() {
+        let mut w = new_world(2);
+        let diatoms = w.params.live_rock.c.iter().position(|c| *c > 0.0).expect("a seeded strain");
+        // a rock cell too deep for live rock on its back
+        let back = (0..w.grid.n_porous())
+            .find(|&s| is_rock(&w, s) && w.grid.water_faces(s) == 0 && w.reg.strains[diatoms].pore_c[s] == 0.0)
+            .expect("rock too deep for live rock");
+        let face = w.grid.face_of(back).unwrap();
+        let vol = w.volumes();
+        let want = w.params.live_rock.c[diatoms] * vol.pore_water_m3[face];
+        let got = w.reg.strains[diatoms].pore_c[face];
+        assert!(want > 0.0 && (got - want).abs() <= 1e-15 * want, "its face is live rock: {got} vs {want}");
+        let noon = w.equip.lamp.output(&[1.0; 5]);
+        w.relight(&noon);
+        assert!(LightField::par(&w.surface_light()[face]) > 0.0, "and lit by day");
+        let cache = w.build_cache();
+        assert!(cache.contacts.iter().any(|(s, k)| *s as usize == face && *k > 0.0), "and meets the open water");
+    }
+
+    #[test]
+    fn a_world_with_faces_keeps_its_books_over_twenty_steps() {
+        let mut w = crate::testutil::small_world(3);
+        w.shift_clock(12 * 3600);
+        w.apply(Command::Feed { grams: 0.5 }).unwrap();
+        let start = w.inventory();
+        let faces = w.grid.n_porous() + w.grid.n_inside()..w.grid.n_slots();
+        let film = |w: &World| -> f64 { w.reg.strains.iter().map(|s| s.pore_c[faces.clone()].iter().sum::<f64>()).sum() };
+        let before = film(&w);
+        for _ in 0..20 {
+            w.step();
+        }
+        assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
+        assert!(before > 0.0 && film(&w) != before, "the faces' films live");
     }
 
     #[test]
@@ -5615,7 +5805,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
         let n = w.grid.n_porous();
         let dark = w.surface_light();
-        assert_eq!(dark.len(), n);
+        assert_eq!(dark.len(), w.grid.n_slots(), "every slot of the slice, faces included");
         assert!(dark.iter().all(|v| *v == [0.0; N_BANDS]), "the reloaded tank is dark");
         let rock: Vec<usize> = (0..n).filter(|&s| is_rock(&w, s)).collect();
         assert!(rock.iter().any(|&s| w.grid.water_faces(s) == 0), "the tank has hidden rock");
@@ -5988,7 +6178,8 @@ mod tests {
 
     /// Carbon of every strain in every rock inside, by strain and slot.
     fn inside_biomass(w: &World) -> Vec<Vec<f64>> {
-        w.reg.strains.iter().map(|s| s.pore_c[w.grid.n_porous()..w.grid.n_slots()].to_vec()).collect()
+        let insides = w.grid.n_porous()..w.grid.n_porous() + w.grid.n_inside();
+        w.reg.strains.iter().map(|s| s.pore_c[insides.clone()].to_vec()).collect()
     }
 
     /// The small world of `seed` at `step`, fed and by day, with consumers, nitrate breathers
@@ -6231,11 +6422,13 @@ mod tests {
     }
 
     #[test]
-    fn a_film_on_a_surface_is_as_crowded_as_on_todays_cell() {
+    fn a_film_on_a_back_is_crowded_against_the_cell_water_less_its_face() {
         let w = new_world(3);
         let cache = w.build_cache();
         let p = &w.params;
-        let cell_water = p.physics.porosity_rock * cache.vol.cell_m3; // φ·V, a whole rock cell
+        // φ·V, a whole rock cell, less the face's crowding water φ·A_face/σ
+        let face_crowd = p.physics.porosity_rock * cache.vol.face_m2_of_cell / p.physics.rock_sigma;
+        let cell_water = p.physics.porosity_rock * cache.vol.cell_m3 - face_crowd;
         let surface = (0..w.grid.n_porous())
             .find(|&s| is_rock(&w, s) && w.reg.strains.iter().filter(|st| st.pore_c[s] > 0.0).count() > 1)
             .expect("a rock surface with live rock films");
@@ -6324,9 +6517,13 @@ mod tests {
         let porous = w.grid.n_porous();
         let hidden = (0..porous).find(|&s| is_rock(&w, s) && w.grid.water_faces(s) == 0).unwrap();
         assert!(w.reg.strains.iter().any(|s| s.pore_c[hidden] > 0.0), "hidden rock surfaces are settled");
+        let insides = porous..porous + w.grid.n_inside();
         for s in &w.reg.strains {
-            assert!(s.pore_c[porous..w.grid.n_slots()].iter().all(|c| *c == 0.0), "strain {} reached an inside", s.id);
+            assert!(s.pore_c[insides.clone()].iter().all(|c| *c == 0.0), "strain {} reached an inside", s.id);
         }
+        // the faces are settled from the water in front of the rock
+        let faces = porous + w.grid.n_inside()..w.grid.n_slots();
+        assert!(w.reg.strains.iter().any(|s| s.pore_c[faces.clone()].iter().any(|c| *c > 0.0)), "faces are settled");
     }
 
     #[test]

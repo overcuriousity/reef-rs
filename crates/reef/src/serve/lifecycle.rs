@@ -430,7 +430,7 @@ mod tests {
             .flatten()
             .map(|e| std::fs::read_to_string(e.path()).unwrap_or_default())
             .collect();
-        assert!(log.contains("file format 7 upgraded to 8"), "{log}");
+        assert!(log.contains("file format 7 upgraded to 9"), "{log}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

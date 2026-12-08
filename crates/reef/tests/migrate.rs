@@ -72,7 +72,7 @@ fn migrate_carries_a_format_7_tank_prints_the_verdict_saves_and_exits_2_when_not
         stderr(&o)
     );
     assert!(text.contains("before") && text.contains("after") && text.contains("ammonia"), "{text}");
-    assert!(text.contains("note: file format 7 upgraded to 8"), "{text}");
+    assert!(text.contains("note: file format 7 upgraded to 9"), "{text}");
     assert!(text.contains("the current computed in three dimensions, once"), "{text}");
     assert!(!text.contains("feeding share"), "{text}");
     assert!(text.contains("note: no settle days were run"), "{text}");

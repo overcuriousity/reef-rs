@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use crate::world::World;
 
 pub mod v7;
+pub mod v8;
 
 pub const MAGIC: [u8; 8] = *b"REEFWRLD";
 /// Raise this whenever the serialised world changes shape, parameters included, so that an
@@ -32,7 +33,9 @@ pub const MAGIC: [u8; 8] = *b"REEFWRLD";
 /// stage 2). Format 8 is defined by the tasks of that plan together. From here on the program
 /// reads format 7 and no older one: a tank of formats 2 to 6 is first carried to format 7 by
 /// the program as it stood before (commit e361680, `reef migrate`).
-pub const VERSION: u32 = 8;
+/// 9: every rock cell has a face, the drawn front face, after the insides; the parameters
+/// `physics.face_relief` and `light.back_share` (2026-12-08, films on the rock's drawn face).
+pub const VERSION: u32 = 9;
 /// The oldest format this program carries over.
 pub const OLDEST: u32 = 7;
 const HEADER_LEN: usize = 8 + 4 + 8 + 4;
@@ -108,7 +111,7 @@ pub fn save(world: &World, path: &Path) -> Result<(), SaveError> {
 pub type Upgrade = fn(&[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError>;
 
 /// Upgrades from older formats: the format each applies to, and the function.
-pub const UPGRADES: &[(u32, Upgrade)] = &[(7, upgrade_v7_to_v8)];
+pub const UPGRADES: &[(u32, Upgrade)] = &[(7, upgrade_v7_to_v8), (8, upgrade_v8_to_v9)];
 
 /// Format 7 to 8: the tank stays as it is; its current is computed in three dimensions from
 /// rock and sand, a xenia's stalks become paths, and the
@@ -116,6 +119,17 @@ pub const UPGRADES: &[(u32, Upgrade)] = &[(7, upgrade_v7_to_v8)];
 fn upgrade_v7_to_v8(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {
     let old: v7::World = postcard::from_bytes(payload).map_err(|_| SaveError::Corrupt)?;
     old.check().map_err(SaveError::Invalid)?;
+    let (world, notes) = old.upgrade();
+    Ok((postcard::to_allocvec(&world).expect("a world always serialises"), notes))
+}
+
+/// Format 8 to 9: every rock cell gets a face, which takes its share of its back's water and
+/// films; see `v8::World::upgrade`.
+fn upgrade_v8_to_v9(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {
+    let old: v8::World = postcard::from_bytes(payload).map_err(|_| SaveError::Corrupt)?;
+    old.grid.check().map_err(SaveError::Invalid)?;
+    old.front.check().map_err(|e| SaveError::Invalid(format!("front layer: {e}")))?;
+    old.check_slots().map_err(SaveError::Invalid)?;
     let (world, notes) = old.upgrade();
     Ok((world.to_bytes(), notes))
 }
@@ -428,10 +442,11 @@ mod tests {
     }
 
     #[test]
-    fn a_format_7_file_loads_as_format_8() {
+    fn a_format_7_file_loads_as_format_9() {
         let (mut w, from, notes) = load_noted(&tiny_v7()).unwrap();
         assert_eq!(from, 7);
-        assert_eq!(notes[0], v7::NOTE);
+        assert_eq!(notes, vec![v7::NOTE.to_string(), v8::NOTE.to_string()]);
+        assert!(w.grid.n_face() > 0 && w.reg.strains.iter().all(|s| s.pore_c.len() == w.n_slots()), "it has faces");
         assert!(w.current.fits(w.grid.w, w.grid.h), "it has a current");
         assert!(w.current.v.iter().any(|v| *v != [0.0; 3]));
         assert_eq!(w.corals.colonies.len(), 3);
@@ -459,7 +474,7 @@ mod tests {
     /// An upgraded tank is written in the current format at its next save, with no step run in
     /// between, and reads back as it was.
     #[test]
-    fn a_format_7_file_saved_again_is_format_8_and_loads_back_equal() {
+    fn a_format_7_file_saved_again_is_format_9_and_loads_back_equal() {
         let (w, from) = load_any(&tiny_v7()).unwrap();
         assert_eq!(from, 7);
         let dir = temp_dir("v7-saved-again");
@@ -468,19 +483,59 @@ mod tests {
         let bytes = std::fs::read(&path).unwrap();
         assert_eq!(u32::from_le_bytes(bytes[8..12].try_into().unwrap()), VERSION);
         let (back, from) = load_any(&path).unwrap();
-        assert_eq!(from, 8);
+        assert_eq!(from, 9);
         assert!(back.to_bytes() == w.to_bytes(), "the tank as it was upgraded");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn a_format_7_world_made_here_upgrades_to_itself() {
+    fn a_format_7_world_made_here_upgrades_as_its_format_8_does() {
         let w = lived_in(4);
         let payload = postcard::to_allocvec(&v7::World::from_current(&w)).unwrap();
         let (back, from, _) = loaded(7, &payload, "v7-made").unwrap();
         assert_eq!(from, 7);
         same_inventory(w.inventory(), back.inventory());
-        assert!(back.to_bytes() == w.to_bytes(), "the tank as it was, with the current its rock gives");
+        let payload = postcard::to_allocvec(&v8::World::from_current(&w)).unwrap();
+        let (via_8, _, _) = loaded(8, &payload, "v7-via-8").unwrap();
+        assert!(back.to_bytes() == via_8.to_bytes(), "the tank as it was, with the current its rock gives");
+    }
+
+    #[test]
+    fn a_format_8_world_upgrades_with_faces() {
+        let mut w = lived_in(4);
+        // a best growth recorded in the front layer, whose slots move up by the slice's faces
+        let first_front = w.grid.n_slots();
+        w.best_slot[0] = Some(first_front);
+        let old = v8::World::from_current(&w);
+        assert_eq!(old.reg.strains[0].pore_c.len(), w.n_slots() - w.grid.n_face() - w.front.n_face());
+        assert_eq!(old.best_slot[0], Some(first_front - w.grid.n_face()));
+        let payload = postcard::to_allocvec(&old).unwrap();
+        let (back, from, notes) = loaded(8, &payload, "v8-faces").unwrap();
+        assert_eq!(from, 8);
+        assert_eq!(notes, vec![v8::NOTE.to_string()]);
+        assert_eq!(back.n_slots(), w.n_slots());
+        assert_eq!(back.best_slot[0], Some(first_front));
+        assert_eq!((back.params.physics.face_relief, back.params.light.back_share), (v8::FACE_RELIEF, v8::BACK_SHARE));
+        same_inventory(w.inventory(), back.inventory());
+        // each face holds its back's concentration of every field and its back's density of
+        // every strain
+        let vol = back.volumes();
+        assert!(back.grid.n_face() > 0);
+        for (b, f) in back.grid.face_pairs() {
+            let (b, f) = (b as usize, f as usize);
+            for field in 0..crate::fields::N_FIELDS {
+                let (cb, cf) = (back.pore.f[field][b] / vol.pore_water_m3[b], back.pore.f[field][f] / vol.pore_water_m3[f]);
+                assert!((cb - cf).abs() <= 1e-12 * cb.abs(), "field {field} at face {f}: {cb} vs {cf}");
+            }
+            for s in &back.reg.strains {
+                let (db, df) = (s.pore_c[b] / vol.crowd_m3[b], s.pore_c[f] / vol.crowd_m3[f]);
+                assert!((db - df).abs() <= 1e-12 * db.abs(), "strain {} at face {f}: {db} vs {df}", s.id);
+            }
+        }
+        let mut stepped = back.clone();
+        let start = stepped.inventory();
+        stepped.step();
+        assert!(stepped.drift_since(start) < 1e-12);
     }
 
     #[test]
@@ -506,14 +561,14 @@ mod tests {
     }
 
     #[test]
-    fn format_9_is_refused() {
-        let dir = temp_dir("format9");
+    fn format_10_is_refused() {
+        let dir = temp_dir("format10");
         let path = dir.join("w.reef");
         save(&small_world(1), &path).unwrap();
         let mut bytes = std::fs::read(&path).unwrap();
-        bytes[8..12].copy_from_slice(&9u32.to_le_bytes());
+        bytes[8..12].copy_from_slice(&10u32.to_le_bytes());
         std::fs::write(&path, bytes).unwrap();
-        assert!(matches!(load(&path), Err(SaveError::UnsupportedVersion(9))));
+        assert!(matches!(load(&path), Err(SaveError::UnsupportedVersion(10))));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -599,7 +654,7 @@ mod tests {
             let payload = postcard::to_allocvec(&v7::World::from_current(&w)).unwrap();
             let (back, _, notes) = loaded(7, &payload, "v7-feed").unwrap();
             assert_eq!(back.params.equipment.feed_share_per_day, want, "a tank that held {held}");
-            assert_eq!(notes, [v7::NOTE.to_string()]);
+            assert_eq!(notes, [v7::NOTE.to_string(), v8::NOTE.to_string()]);
         }
     }
 

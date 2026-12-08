@@ -252,8 +252,8 @@ pub fn seed_registry(n_slots: usize, pool_m3: f64, p: &Params) -> Registry {
 
 /// Live rock: rock that comes out of a running tank with its films in place. Every seed
 /// strain is put into the rock cells within `live_rock.depth` cells of open water, at the
-/// density the parameters give for it per m³ of pore water, on the surface and in the inside
-/// alike. The dead material that breaks down over the first weeks (`live_rock.dead_c` per m³
+/// density the parameters give for it per m³ of pore water, on the back and in the inside
+/// alike, and into every rock cell's face, wherever it lies, in full. The dead material that breaks down over the first weeks (`live_rock.dead_c` per m³
 /// of the cell's pore water) is all put inside. Sand starts bare. Densities of zero give dry
 /// rock.
 pub fn place_live_rock(reg: &mut Registry, pore: &mut PoreFields, grid: &Grid, vol: &Volumes, p: &Params) {
@@ -300,9 +300,11 @@ pub fn place_live_rock(reg: &mut Registry, pore: &mut PoreFields, grid: &Grid, v
         .filter(|&(s, _)| depth[s] != usize::MAX)
         .map(|(s, i)| (s, i, share_of(depth[s])))
         .collect();
-    // the dead material live rock brings along, all of the cell's inside
+    // the dead material live rock brings along, all of the cell's inside: per m³ of the
+    // cell's pore water, which back and face together count crowding against
     for &(surface, inside, share) in &live {
-        let dead = lr.dead_c * vol.crowd_m3[surface] * share;
+        let face = grid.face_of(surface).expect("a rock cell has a face");
+        let dead = lr.dead_c * (vol.crowd_m3[surface] + vol.crowd_m3[face]) * share;
         pore.f[Field::PomC as usize][inside] += dead;
         pore.f[Field::PomN as usize][inside] += dead * BIOMASS_N_PER_C;
         pore.f[Field::PomP as usize][inside] += dead * BIOMASS_P_PER_C;
@@ -316,6 +318,12 @@ pub fn place_live_rock(reg: &mut Registry, pore: &mut PoreFields, grid: &Grid, v
                 strain.pore_c[slot] = density * vol.pore_water_m3[slot] * share;
                 strain.active[slot / BLOCK] = true;
             }
+        }
+        // every face is an outer surface of the rock, live in full wherever it lies
+        for (_, face) in grid.face_pairs() {
+            let face = face as usize;
+            strain.pore_c[face] = density * vol.pore_water_m3[face];
+            strain.active[face / BLOCK] = true;
         }
     }
 }
@@ -463,15 +471,23 @@ mod tests {
                 }
             }
             assert!(selected > 0 && selected < g.n_inside(), "{selected} of {} rock cells", g.n_inside());
-            // per rock cell at the water, the same carbon as one film over its whole pore water
+            // per rock cell at the water, back, inside and face hold the same carbon as one film
+            // over the cell's whole pore water
             let (surface, inside) = g
                 .inside_pairs()
                 .into_iter()
                 .find(|&(su, _)| g.water_faces(su as usize) > 0)
                 .expect("a rock cell at the water");
-            let cell = s.pore_c[surface as usize] + s.pore_c[inside as usize];
+            let face = g.face_of(surface as usize).unwrap();
+            let cell = s.pore_c[surface as usize] + s.pore_c[inside as usize] + s.pore_c[face];
             let want = density * p.physics.porosity_rock * vol.cell_m3;
             assert!((cell - want).abs() <= 1e-14 * want, "{cell} vs {want}");
+            // every face is live in full, however deep its cell lies
+            for (_, face) in g.face_pairs() {
+                let (face, want) = (face as usize, density * vol.pore_water_m3[face as usize]);
+                assert!((s.pore_c[face] - want).abs() <= 1e-15 * want, "face {face}");
+                assert!(s.active[face / BLOCK]);
+            }
         }
     }
 
@@ -481,9 +497,10 @@ mod tests {
         // and the cell behind it at half, which is the 9 mm that three cells of 3 mm held.
         let (g, vol, p, r, _) = live_rock_tank();
         let (s, density) = (&r.strains[2], p.live_rock.c[2]);
-        let full = density * p.physics.porosity_rock * vol.cell_m3;
         let (mut at_water, mut behind) = (0, 0);
         for (surface, inside) in g.inside_pairs() {
+            // back and inside; the face is live in full everywhere
+            let full = density * (vol.pore_water_m3[surface as usize] + vol.pore_water_m3[inside as usize]);
             let cell = s.pore_c[surface as usize] + s.pore_c[inside as usize];
             if g.water_faces(surface as usize) > 0 {
                 at_water += 1;

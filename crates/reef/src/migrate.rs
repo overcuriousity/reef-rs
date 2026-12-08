@@ -552,11 +552,12 @@ mod tests {
         let v = migrate(&fixture, &dir.join("b.reef"), opts(0, true)).unwrap();
         let text = table(&v);
         assert_eq!(v.from_version, 7);
-        assert!(text.contains("file format 7 upgraded to 8"), "{text}");
+        assert!(text.contains("file format 7 upgraded to 9"), "{text}");
         assert!(
             text.contains("note: format 7 upgraded to 8: the current computed in three dimensions, once"),
             "{text}"
         );
+        assert!(text.contains("note: format 8 upgraded to 9: every rock cell has a drawn face"), "{text}");
         let b = load(&dir.join("b.reef")).unwrap();
         assert_eq!(b.corals.colonies.len(), 3);
         // the fixture was written while the default was 0.3: with its own parameters kept,

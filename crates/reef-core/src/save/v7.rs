@@ -19,12 +19,12 @@ use crate::equipment::Equipment;
 use crate::fields::{N_FIELDS, PoreFields};
 use crate::grid::Grid;
 use crate::inventory::Ledger;
-use crate::light::{LightField, N_BANDS, TankClock};
+use crate::light::{N_BANDS, TankClock};
 use crate::net::Net;
-use crate::params::{
-    CoralParams, EquipmentParams, LightParams, LiveRock, Microbe, Organic, Physics, PlumeParams, Start,
-};
+use crate::params::{CoralParams, EquipmentParams, LiveRock, Microbe, Organic, PlumeParams, Start};
 use crate::strain::Registry;
+
+use super::v8::{LightParams, Physics};
 
 /// What the upgrade says it changed, for `reef migrate`.
 pub const NOTE: &str = "format 7 upgraded to 8: the current computed in three dimensions, once; xenia's stalks as paths; the species' new values; plumes from corals, none yet";
@@ -58,8 +58,8 @@ impl Params {
     /// The parameters as format 8 holds them: every value as the tank held it (the feeding
     /// share too: the 0.3 this upgrade once set is 0.02 again since 2026-12-07, the value
     /// format 7 tanks were made with), and the plumes' spreading.
-    fn upgrade(self) -> crate::params::Params {
-        crate::params::Params {
+    fn upgrade(self) -> super::v8::Params {
+        super::v8::Params {
             physics: self.physics,
             organic: self.organic,
             microbe: self.microbe,
@@ -73,7 +73,7 @@ impl Params {
     }
 
     #[cfg(test)]
-    fn from_current(p: &crate::params::Params) -> Params {
+    fn from_v8(p: &super::v8::Params) -> Params {
         Params {
             physics: p.physics.clone(),
             organic: p.organic.clone(),
@@ -471,10 +471,9 @@ impl World {
         Ok(())
     }
 
-    /// The tank in the current format: everything as it is, the current computed from rock
-    /// and sand alone, no plumes yet; with what the upgrade says it changed (`NOTE`). The
-    /// light is not set: `World::from_bytes` rebuilds it from the row profile.
-    pub(crate) fn upgrade(self) -> (crate::world::World, Vec<String>) {
+    /// The tank in format 8: everything as it is, the current computed from rock and sand
+    /// alone, no plumes yet; with what the upgrade says it changed (`NOTE`).
+    pub(crate) fn upgrade(self) -> (super::v8::World, Vec<String>) {
         let ph = &self.params.physics;
         let current =
             compute_current(&self.grid, &self.front, self.cfg.depth_m, &self.equip.pumps, ph.return_flow, ph.mean_flow);
@@ -483,7 +482,7 @@ impl World {
         let widths: Vec<usize> = c.colonies.iter().map(|k| stalk_width(&c.species, k.species)).collect();
         let params = self.params.upgrade();
         let notes = vec![NOTE.to_string()];
-        let world = crate::world::World {
+        let world = super::v8::World {
             cfg: self.cfg,
             step: self.step,
             clock: self.clock,
@@ -497,11 +496,6 @@ impl World {
             reg: self.reg,
             equip: self.equip,
             ledger: self.ledger,
-            light: LightField::default(),
-            light_front: LightField::default(),
-            faces: Default::default(),
-            direct: Default::default(),
-            light_epoch: 0,
             light_profile: self.light_profile,
             params,
             growth_c: self.growth_c,
@@ -522,7 +516,6 @@ impl World {
             plumes: true,
             plume: Default::default(),
             plume_day: Default::default(),
-            cache: None,
         };
         (world, notes)
     }
@@ -531,6 +524,12 @@ impl World {
     /// left at nothing (the upgrade does not read them) and no shape counts as changed.
     #[cfg(test)]
     pub(crate) fn from_current(w: &crate::world::World) -> World {
+        Self::from_v8(&super::v8::World::from_current(w))
+    }
+
+    /// A format 8 tank as format 7 stored it (see `from_current`).
+    #[cfg(test)]
+    pub(crate) fn from_v8(w: &super::v8::World) -> World {
         World {
             cfg: w.cfg.clone(),
             step: w.step,
@@ -546,7 +545,7 @@ impl World {
             equip: w.equip.clone(),
             ledger: w.ledger,
             light_profile: w.light_profile.clone(),
-            params: Params::from_current(&w.params),
+            params: Params::from_v8(&w.params),
             growth_c: w.growth_c.clone(),
             best_amount: w.best_amount.clone(),
             best_slot: w.best_slot.clone(),

@@ -1647,3 +1647,21 @@ new section there would have needed a new save format. Entered before any advice
   Saved tanks keep their layout: nothing is migrated (owner, 2026-12-07).
 - Reason: the visual overhaul (`docs/superpowers/specs/2026-12-07-visual-overhaul-design.md`,
   6.6).
+
+## 2026-12-08: films on the rock's drawn face (save format 9)
+
+- New `physics.face_relief` = 2.0 (assumption): the area of a rock cell's drawn face per m² of
+  its projected area. Every rock cell gets a third slot, its face, with the oxic skin on that
+  area (`φ · A_face · rock_surface_share / rock_sigma` of water); today's surface slot becomes
+  the hidden back and keeps the rest of the skin.
+- New `light.back_share` = 0.1 (assumption): the share of the face light the back gets; most
+  of the outline lies between the pieces, in shade.
+- Rule changes: the face exchanges with its inside (dissolved matter, creep of films, trapped
+  particles) over its area and with the water in front of the rock; the back keeps the outline
+  less the face. Every face is live rock in full, wherever it lies; back and inside as before.
+  Creep between a skin slot and its inside now runs over each pair's own area.
+- A tank of format 8 is upgraded with faces that take their share of their back's water and
+  films: nothing is created (`save/v8.rs`).
+- Reason: the brown film never showed during the run-in, because the surface slot stood for
+  the 5.2 m² outline while only 0.107 m² is drawn
+  (`docs/superpowers/specs/2026-12-08-rock-face-films-design.md`, owner 2026-12-08).

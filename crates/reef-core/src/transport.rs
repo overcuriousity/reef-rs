@@ -27,7 +27,8 @@ fn is_sand(grid: &Grid, slot: usize) -> bool {
 /// step and per unit of concentration difference. Depends only on the layout, so compute it once.
 ///
 /// First the pairs of neighbouring porous cells, in `Grid::porous_pairs` order, then one pair
-/// (surface, inside) per rock cell, in `Grid::inside_pairs` order.
+/// (back, inside) per rock cell, in `Grid::inside_pairs` order, then one pair (face, inside)
+/// per rock cell, in `Grid::face_inside_pairs` order. A face and its back share no pair.
 pub fn pore_pairs(grid: &Grid, vol: &Volumes, p: &Params) -> Vec<(u32, u32, f64)> {
     pore_pairs_open(grid, &[], vol, p)
 }
@@ -60,13 +61,17 @@ pub fn pore_pairs_open(grid: &Grid, filled: &[bool], vol: &Volumes, p: &Params) 
             (a, b, d_eff * vol.face_m2 / CELL_M * DT_S * share)
         })
         .collect();
-    // A rock's inside exchanges with its surface by molecular diffusion through the porous
-    // rock (Boudreau's tortuosity, no flushing) over the outline area of its real pieces:
-    // 2·D_s·φ·σ²·V, which gives the inside the rate 2·D_s·σ²/(1 − rock_surface_share).
+    // A rock's inside exchanges with its skin by molecular diffusion through the porous rock
+    // (Boudreau's tortuosity, no flushing) over the outline area of its real pieces,
+    // 2·D_s·φ·σ·area over a depth of 1/(2σ): the back over the outline less the face
+    // (σ·V − A_face), the face over its own area.
     let phi = ph.porosity_rock;
     let d_s = ph.d_solute / (1.0 - (phi * phi).ln());
-    let inside = 2.0 * d_s * phi * ph.rock_sigma * ph.rock_sigma * vol.cell_m3 * DT_S;
-    pairs.extend(grid.inside_pairs().into_iter().map(|(surface, inside_slot)| (surface, inside_slot, inside)));
+    let per_m2 = 2.0 * d_s * phi * ph.rock_sigma * DT_S;
+    let face_m2 = vol.face_m2_of_cell;
+    let back = per_m2 * (ph.rock_sigma * vol.cell_m3 - face_m2);
+    pairs.extend(grid.inside_pairs().into_iter().map(|(b, inside)| (b, inside, back)));
+    pairs.extend(grid.face_inside_pairs().into_iter().map(|(f, inside)| (f, inside, per_m2 * face_m2)));
     pairs
 }
 
@@ -119,12 +124,14 @@ pub fn boundary_layer_m(speed_m_s: f64, p: &Params) -> f64 {
 /// step and per unit of concentration difference.
 ///
 /// A slot with water neighbours in the slice exchanges across those faces; the boundary layer
-/// is thinner where the current is faster. Every rock surface also faces the water in front
-/// of and behind the rock, over the outline area of its real pieces (`rock_sigma` per m³ of
-/// cell), half of it to each side, so a rock cell with no water neighbour still has a
-/// contact. With `beside` (the speeds of the water in front of and behind every cell of the
-/// layer) each side's boundary layer follows the current there; without it both sides have
-/// the set boundary layer `bl_front`. Insides have none.
+/// is thinner where the current is faster. Every rock back also faces the water in front of
+/// and behind the rock, over the outline area of its real pieces (`rock_sigma` per m³ of
+/// cell) less its face's, half of it to each side, so a rock cell with no water neighbour
+/// still has a contact; every face meets the water in front of the rock over its area
+/// (`Volumes::face_m2_of_cell`). With `beside` (the speeds of the water in front of and
+/// behind every cell of the layer) each side's boundary layer follows the current there;
+/// without it both sides have the set boundary layer `bl_front`. Insides have none. The
+/// porous slots come first, in slot order, then the faces.
 pub fn surface_contacts(grid: &Grid, flow: &Flow, vol: &Volumes, p: &Params) -> Vec<(u32, f64)> {
     surface_contacts_open(grid, &[], flow, None, vol, p)
 }
@@ -141,9 +148,23 @@ pub fn surface_contacts_open(
     p: &Params,
 ) -> Vec<(u32, f64)> {
     let ph = &p.physics;
-    // the contact of a rock surface with the water in front of and behind it, per metre of
+    // the contact of a rock back with the water in front of and behind it, per metre of
     // boundary layer on each side
-    let sides = ph.d_solute * ph.rock_sigma * vol.cell_m3 * DT_S;
+    let face_m2 = vol.face_m2_of_cell;
+    let sides = ph.d_solute * (ph.rock_sigma * vol.cell_m3 - face_m2) * DT_S;
+    let front_layer = |slot: usize| match beside {
+        None => ph.bl_front,
+        Some((before, _)) => {
+            let (x, y) = grid.slot_xy(slot);
+            boundary_layer_m(before.speed[y * grid.w + x] as f64, p)
+        }
+    };
+    let capped = |slot: usize, per_step: f64| {
+        // a slot cannot hand over more than the difference to the open water: the exact
+        // approach to it over one step, which equals `per_step` while that is small
+        let water = vol.pore_water_m3[slot];
+        (slot as u32, water * (1.0 - (-per_step / water).exp()))
+    };
     let mut contacts = Vec::new();
     for slot in 0..grid.n_porous() {
         let faces = grid.water_faces_open(slot, filled);
@@ -171,10 +192,11 @@ pub fn surface_contacts_open(
         if per_step == 0.0 {
             continue;
         }
-        // a slot cannot hand over more than the difference to the open water: the exact
-        // approach to it over one step, which equals `per_step` while that is small
-        let water = vol.pore_water_m3[slot];
-        contacts.push((slot as u32, water * (1.0 - (-per_step / water).exp())));
+        contacts.push(capped(slot, per_step));
+    }
+    for (back, face) in grid.face_pairs() {
+        let per_step = ph.d_solute / front_layer(back as usize) * face_m2 * DT_S;
+        contacts.push(capped(face as usize, per_step));
     }
     contacts
 }
@@ -273,15 +295,15 @@ pub fn settle_pom(
     settle_with(&landing_sites(grid, flow, vol, p), vol.pool_m3, pore, pool);
 }
 
-/// Particles formed on a rock surface work their way into the rock: the share `rate` of
-/// every rock surface's particles moves to its inside. `rate = k_trap · DT_S / 86400`.
+/// Particles formed on a rock's skin work their way into the rock: the share `rate` of the
+/// particles of every rock back and face moves to its inside. `rate = k_trap · DT_S / 86400`.
 pub fn trap_with(grid: &Grid, rate: f64, pore: &mut PoreFields) {
-    for inside in grid.n_porous()..grid.n_slots() {
-        let surface = grid.surface_of(inside);
+    for (skin, inside) in grid.inside_pairs().into_iter().chain(grid.face_inside_pairs()) {
+        let (skin, inside) = (skin as usize, inside as usize);
         for f in PARTICLES {
             let field = &mut pore.f[f as usize];
-            let moved = field[surface] * rate;
-            field[surface] -= moved;
+            let moved = field[skin] * rate;
+            field[skin] -= moved;
             field[inside] += moved;
         }
     }
@@ -387,7 +409,7 @@ mod tests {
         let ph = &p.physics;
         let pairs = pore_pairs(&grid, &vol, &p);
         let in_plane = grid.porous_pairs();
-        assert_eq!(pairs.len(), in_plane.len() + grid.n_inside());
+        assert_eq!(pairs.len(), in_plane.len() + grid.n_inside() + grid.n_face());
         let (mut rock_rock, mut rock_sand, mut sand_sand) = (0, 0, 0);
         for (&(a, b, conductance), &(pa, pb)) in pairs.iter().zip(&in_plane) {
             assert_eq!((a, b), (pa, pb));
@@ -433,23 +455,26 @@ mod tests {
         let wet_sand = conductance_of(&|sa, sb, wet| sa && sb && wet);
         let literal = 2e-9 * 0.1764 * 3.5 * vol.face_m2 / CELL_M * DT_S;
         assert!((wet_sand / literal - 1.0).abs() < 1e-14, "wet sand-sand {wet_sand} vs {literal}");
-        let insides: Vec<(u32, u32)> = pairs[in_plane.len()..].iter().map(|&(a, b, _)| (a, b)).collect();
-        assert_eq!(insides, grid.inside_pairs());
+        let skins: Vec<(u32, u32)> = pairs[in_plane.len()..].iter().map(|&(a, b, _)| (a, b)).collect();
+        let mut want = grid.inside_pairs();
+        want.extend(grid.face_inside_pairs());
+        assert_eq!(skins, want, "backs with their insides, then faces with theirs");
     }
 
     #[test]
-    fn an_inside_exchanges_only_with_its_surface() {
+    fn an_inside_exchanges_only_with_its_back_and_face() {
         let fx = fixture();
         let (_, mut pore) = uniform_state(&fx, 0.0);
         let surface = fx.grid.slot(25, 25).unwrap();
         let inside = fx.grid.inside_of(surface).unwrap();
+        let face = fx.grid.face_of(surface).unwrap();
         pore.f[Field::O2 as usize][inside] = 1e-6;
         diffuse_pores(&fx.grid, &fx.vol, &fx.p, &mut pore);
         for slot in 0..fx.grid.n_slots() {
             let amount = pore.f[Field::O2 as usize][slot];
             if slot == inside {
                 assert!(amount < 1e-6 && amount > 0.99e-6, "{amount}");
-            } else if slot == surface {
+            } else if slot == surface || slot == face {
                 assert!(amount > 0.0);
             } else {
                 assert_eq!(amount, 0.0, "slot {slot}");
@@ -468,11 +493,16 @@ mod tests {
         let per_day = conductance / fx.vol.pore_water_m3[inside as usize] / DT_S * DAY_S;
         let phi = ph.porosity_rock;
         let d_s = ph.d_solute / (1.0 - (phi * phi).ln());
-        let derived = 2.0 * d_s * ph.rock_sigma * ph.rock_sigma / (1.0 - ph.rock_surface_share) * DAY_S;
+        // the back meets its inside over the outline less the face's area
+        let outline = ph.rock_sigma * fx.vol.cell_m3;
+        let back_share = 1.0 - fx.vol.face_m2_of_cell / outline;
+        let derived = 2.0 * d_s * ph.rock_sigma * ph.rock_sigma / (1.0 - ph.rock_surface_share) * back_share * DAY_S;
         assert!((per_day / derived - 1.0).abs() < 1e-12, "{per_day} vs {derived}");
-        assert!((per_day / 3.43 - 1.0).abs() < 0.01, "{per_day} per day");
-        // every rock cell has the same pair
-        assert!(pairs.iter().filter(|&&(_, b, _)| fx.grid.is_inside(b as usize)).all(|&(_, _, g)| g == conductance));
+        // 3.43 per day over the whole outline, 8.9 % of which is the face in this 0.3 m tank
+        assert!((per_day / (3.43 * back_share) - 1.0).abs() < 0.01, "{per_day} per day");
+        // every rock cell's back has the same pair
+        let backs = |&&(a, b, _): &&(u32, u32, f64)| fx.grid.is_inside(b as usize) && !fx.grid.is_face(a as usize);
+        assert!(pairs.iter().filter(backs).all(|&(_, _, g)| g == conductance));
     }
 
     #[test]
@@ -482,17 +512,19 @@ mod tests {
         assert_eq!(fx.grid.water_faces(hidden), 0);
         let contacts = surface_contacts(&fx.grid, &fx.flow, &fx.vol, &fx.p);
         let ph = &fx.p.physics;
-        let front = ph.d_solute / ph.bl_front * ph.rock_sigma * fx.vol.cell_m3 * DT_S;
+        // the back's outline is the whole outline less its face's area
+        let front = ph.d_solute / ph.bl_front * (ph.rock_sigma * fx.vol.cell_m3 - fx.vol.face_m2_of_cell) * DT_S;
         let water = fx.vol.pore_water_m3[hidden];
         let (_, got) = *contacts.iter().find(|&&(s, _)| s as usize == hidden).expect("the hidden cell has a contact");
         assert!((got / (water * (1.0 - (-front / water).exp())) - 1.0).abs() < 1e-14);
         // by hand: 2e-9 / 7.6e-4 · 150 · V · 10 s on the surface water 0.2 · 0.4 · V is 0.0493 per
-        // step; after the exact-approach cap, 83 per day of the cell's pore water 0.4 · V
+        // step, the same on the back's share of both; after the exact-approach cap, 83 per day
+        // of the back's crowding water
         assert!((front / water / 0.0493 - 1.0).abs() < 1e-3, "{} per step", front / water);
-        let per_day = got / (0.4 * fx.vol.cell_m3) / DT_S * DAY_S;
+        let per_day = got / fx.vol.crowd_m3[hidden] / DT_S * DAY_S;
         assert!((per_day / 83.0 - 1.0).abs() < 5e-3, "{per_day} per day");
         let inside = fx.grid.inside_of(hidden).unwrap();
-        assert!(contacts.iter().all(|&(s, _)| (s as usize) < fx.grid.n_porous()), "insides get none");
+        assert!(contacts.iter().all(|&(s, _)| !fx.grid.is_inside(s as usize)), "insides get none");
         assert!(!contacts.iter().any(|&(s, _)| s as usize == inside));
         // an exposed rock cell gets both terms
         let exposed = fx.grid.slot(24, 25).unwrap();
@@ -565,6 +597,60 @@ mod tests {
         assert!((find((10, 38), (10, 39)) / plain - 1.0).abs() < 1e-14);
         assert!((find((10, 39), (11, 39)) / plain - 1.0).abs() < 1e-14);
         assert!((find((10, 37), (10, 38)) / (plain * ph.flush_sand) - 1.0).abs() < 1e-14);
+    }
+
+    #[test]
+    fn a_face_exchanges_with_its_inside_and_the_open_water_only() {
+        let fx = fixture();
+        let ph = &fx.p.physics;
+        let (_, mut pore) = uniform_state(&fx, 0.0);
+        let back = fx.grid.slot(25, 25).unwrap();
+        let (face, inside) = (fx.grid.face_of(back).unwrap(), fx.grid.inside_of(back).unwrap());
+        pore.f[Field::O2 as usize][face] = 1e-9;
+        diffuse_pores(&fx.grid, &fx.vol, &fx.p, &mut pore);
+        for slot in 0..fx.grid.n_slots() {
+            let amount = pore.f[Field::O2 as usize][slot];
+            if slot == face {
+                assert!(amount < 1e-9 && amount > 0.9e-9, "{amount}");
+            } else if slot == inside {
+                assert!(amount > 0.0);
+            } else {
+                assert_eq!(amount, 0.0, "slot {slot}");
+            }
+        }
+        assert!((pore.f[Field::O2 as usize].iter().sum::<f64>() / 1e-9 - 1.0).abs() < 1e-13);
+        // over the face's area, as the back over its outline
+        let pairs = pore_pairs(&fx.grid, &fx.vol, &fx.p);
+        let &(_, _, g) = pairs.iter().find(|&&(a, b, _)| a as usize == face && b as usize == inside).unwrap();
+        let phi = ph.porosity_rock;
+        let d_s = ph.d_solute / (1.0 - (phi * phi).ln());
+        let want = 2.0 * d_s * phi * ph.rock_sigma * fx.vol.face_m2_of_cell * DT_S;
+        assert!((g / want - 1.0).abs() < 1e-12, "{g} vs {want}");
+        // and with the water in front of it, over its area, through the set boundary layer
+        let contacts = surface_contacts(&fx.grid, &fx.flow, &fx.vol, &fx.p);
+        let &(_, got) = contacts.iter().find(|&&(s, _)| s as usize == face).expect("the face has a contact");
+        let per_step = ph.d_solute / ph.bl_front * fx.vol.face_m2_of_cell * DT_S;
+        let water = fx.vol.pore_water_m3[face];
+        assert!((got / (water * (1.0 - (-per_step / water).exp())) - 1.0).abs() < 1e-14);
+        let faces = contacts.iter().filter(|&&(s, _)| fx.grid.is_face(s as usize)).count();
+        assert_eq!(faces, fx.grid.n_face(), "every face meets the water in front of the rock");
+    }
+
+    #[test]
+    fn faces_trap_particles_into_their_inside() {
+        let fx = fixture();
+        let (_, mut pore) = uniform_state(&fx, 0.0);
+        let back = fx.grid.slot(25, 25).unwrap();
+        let (face, inside) = (fx.grid.face_of(back).unwrap(), fx.grid.inside_of(back).unwrap());
+        pore.f[Field::PomC as usize][face] = 1.0;
+        let rate = fx.p.organic.k_trap * DT_S / DAY_S;
+        for _ in 0..8640 {
+            trap_with(&fx.grid, rate, &mut pore);
+        }
+        let held = |s: usize| pore.f[Field::PomC as usize][s];
+        assert!((held(face) - (-0.02f64).exp()).abs() < 1e-4, "{}", held(face));
+        assert!((held(face) + held(inside) - 1.0).abs() < 1e-13);
+        assert_eq!(held(back), 0.0, "nothing goes to the back");
     }
 
     #[test]
@@ -708,8 +794,10 @@ mod tests {
         exchange_surface(&fx.grid, &fx.flow, &fx.vol, &fx.p, &mut pore, &mut pool);
         for slot in 0..fx.grid.n_slots() {
             let got = pore.f[Field::No3 as usize][slot] > 0.0;
-            // rock surfaces meet the water through their front and back faces as well
-            assert_eq!(got, fx.grid.water_faces(slot) > 0 || fx.grid.inside_of(slot).is_some());
+            // rock backs meet the water in front of and behind the rock as well, and every face
+            // the water in front of it
+            let rock_skin = fx.grid.inside_of(slot).is_some() || fx.grid.is_face(slot);
+            assert_eq!(got, fx.grid.water_faces(slot) > 0 || rock_skin, "slot {slot}");
         }
         assert!(pool[Field::No3 as usize] < 1.0);
         assert_eq!(pore.f[Field::PomC as usize].iter().sum::<f64>(), 0.0);

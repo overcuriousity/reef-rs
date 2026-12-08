@@ -567,9 +567,9 @@ impl LightField {
 
     /// Light reaching a porous slot, from a field on the environment's cells (`coarsen`): that
     /// of the water directly above if there is any, otherwise a scattered share of the water
-    /// beside or below it. A rock inside gets none.
+    /// beside or below it. A rock inside or face gets none: it has no water in the slice.
     pub fn at_slot(&self, grid: &Grid, slot: usize, p: &Params) -> [f32; N_BANDS] {
-        if grid.is_inside(slot) {
+        if grid.is_hidden(slot) {
             return [0.0; N_BANDS];
         }
         let (x, y) = grid.slot_xy(slot);
@@ -593,11 +593,12 @@ impl LightField {
     }
 
     /// Light reaching the films of a slot, from a field on the environment's cells. A rock
-    /// surface also has a face to the open water in front of and behind the rock, lit from
-    /// there: with `faces` (the slice's `FaceShares`), the face's share of the unshadowed light
-    /// of its row (`profile`: `row_profile` on the environment's rows, `coarse_profile`); with
-    /// none, the scattered share `scatter` of it. Per band it takes the larger of that and
-    /// `at_slot`. Sand gets `at_slot` alone, and a rock inside none.
+    /// cell's face is lit from the open water in front of the rock: with `faces` (the slice's
+    /// `FaceShares`), the face's share of the unshadowed light of its row (`profile`:
+    /// `row_profile` on the environment's rows, `coarse_profile`); with none, the scattered
+    /// share `scatter` of it. Its back gets the share `light.back_share` of that. Per band
+    /// each takes the larger of that and `at_slot` of the back. Sand gets `at_slot` alone, and
+    /// a rock inside none.
     pub fn at_surface(
         &self,
         grid: &Grid,
@@ -609,13 +610,17 @@ impl LightField {
         if grid.is_inside(slot) {
             return [0.0; N_BANDS];
         }
-        let own = self.at_slot(grid, slot, p);
-        let (x, y) = grid.slot_xy(slot);
+        let back = grid.surface_of(slot);
+        let own = self.at_slot(grid, back, p);
+        let (x, y) = grid.slot_xy(back);
         if grid.kind(x, y) != CellKind::Rock {
             return own;
         }
         let share = faces.and_then(|f| f.at(x, y)).unwrap_or(p.light.scatter);
-        std::array::from_fn(|b| own[b].max((share * profile[y][b] as f64) as f32))
+        // the face gets the face light; the back, the rest of the outline, mostly between
+        // the pieces, only the share `back_share` of it
+        let k = if grid.is_face(slot) { share } else { share * p.light.back_share };
+        std::array::from_fn(|b| own[b].max((k * profile[y][b] as f64) as f32))
     }
 
     /// Light reaching the tissue of the taken fine cell (x, y), from the layer's fine field
@@ -1082,11 +1087,17 @@ mod tests {
         let hidden = g.slot(15, 26).unwrap();
         assert_eq!(g.water_faces(hidden), 0);
         assert_eq!(l.at_slot(&g, hidden, &p), [0.0; N_BANDS]);
-        let got = l.at_surface(&g, &profile, None, hidden, &p);
+        // the face gets the scattered share of the front light, the back its share of that
+        let face = g.face_of(hidden).unwrap();
+        let (got, back) = (l.at_surface(&g, &profile, None, face, &p), l.at_surface(&g, &profile, None, hidden, &p));
         for b in 0..N_BANDS {
             let want = p.light.scatter * profile[26][b] as f64;
             assert!((got[b] as f64 / want - 1.0).abs() < 1e-6, "band {b}: {} vs {want}", got[b]);
+            let want = want * p.light.back_share;
+            assert!((back[b] as f64 / want - 1.0).abs() < 1e-6, "back, band {b}: {} vs {want}", back[b]);
         }
+        let inside = g.inside_of(hidden).unwrap();
+        assert_eq!(l.at_surface(&g, &profile, None, inside, &p), [0.0; N_BANDS]);
     }
 
     #[test]
@@ -1096,7 +1107,8 @@ mod tests {
         let faces = crate::faces::FaceShares::compute(&g, &cfg, p.light.scatter);
         let underside = g.slot(15, 26).unwrap();
         let share = faces.at(15, 26).unwrap();
-        let (own, got) = (l.at_slot(&g, underside, &p), l.at_surface(&g, &profile, Some(&faces), underside, &p));
+        let face = g.face_of(underside).unwrap();
+        let (own, got) = (l.at_slot(&g, underside, &p), l.at_surface(&g, &profile, Some(&faces), face, &p));
         for b in 0..N_BANDS {
             assert_eq!(got[b], own[b].max((share * profile[26][b] as f64) as f32), "band {b}");
         }
@@ -1111,7 +1123,8 @@ mod tests {
         assert_eq!(l.at_surface(&g, &profile, None, top_of_shelf, &p), l.at_slot(&g, top_of_shelf, &p));
         // under the shelf the shaded water below gives less than the front does
         let underside = g.slot(15, 26).unwrap();
-        let (own, got) = (l.at_slot(&g, underside, &p), l.at_surface(&g, &profile, None, underside, &p));
+        let face = g.face_of(underside).unwrap();
+        let (own, got) = (l.at_slot(&g, underside, &p), l.at_surface(&g, &profile, None, face, &p));
         for b in 0..N_BANDS {
             let front = (p.light.scatter * profile[26][b] as f64) as f32;
             assert_eq!(got[b], own[b].max(front), "band {b}");
@@ -1122,7 +1135,7 @@ mod tests {
     #[test]
     fn an_inside_is_dark() {
         let (g, p, l, profile) = lit_shelf();
-        for slot in g.n_porous()..g.n_slots() {
+        for slot in g.n_porous()..g.n_porous() + g.n_inside() {
             assert_eq!(l.at_surface(&g, &profile, None, slot, &p), [0.0; N_BANDS], "inside {slot}");
         }
         assert!(g.n_inside() > 0);

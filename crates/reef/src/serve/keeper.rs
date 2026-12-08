@@ -529,7 +529,7 @@ mod tests {
         let (live, format) = reef_core::save::load_any(&dir.join("world.reef")).unwrap();
         assert_eq!((format, live.step), (reef_core::save::VERSION, step));
         let log = log_text(&dir);
-        assert!(log.contains("file format 7 upgraded to 8"), "{log}");
+        assert!(log.contains("file format 7 upgraded to 9"), "{log}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

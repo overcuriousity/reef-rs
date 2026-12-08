@@ -79,10 +79,10 @@ pub fn attach_detach(
     attach_detach_with(reg, attach_pool, attach_slot, &surface_slots(grid, vol, p), vol, p);
 }
 
-/// The slots cells settle on from the open water, in slot order, each with its area in cell
-/// faces: every rock surface, with its water faces plus its front and back
-/// (`rock_sigma · cell_m3 / face_m2`), and every sand slot that touches water, with its water
-/// faces. Rock insides are never listed.
+/// The slots cells settle on from the open water, each with its area in cell faces: in slot
+/// order every rock back, with its water faces plus its outline less its face
+/// (`(rock_sigma · cell_m3 − A_face) / face_m2`), and every sand slot that touches water, with
+/// its water faces; then every face, with `A_face / face_m2`. Rock insides are never listed.
 pub fn surface_slots(grid: &Grid, vol: &Volumes, p: &Params) -> Vec<(usize, f64)> {
     surface_slots_open(grid, &[], vol, p)
 }
@@ -90,17 +90,20 @@ pub fn surface_slots(grid: &Grid, vol: &Volumes, p: &Params) -> Vec<(usize, f64)
 /// `surface_slots` around corals: only faces to open water count (`Grid::is_open`; `filled`
 /// marks the water cells corals fill, an empty slice none).
 pub fn surface_slots_open(grid: &Grid, filled: &[bool], vol: &Volumes, p: &Params) -> Vec<(usize, f64)> {
-    let front = p.physics.rock_sigma * vol.cell_m3 / vol.face_m2;
-    (0..grid.n_porous())
+    let face = vol.face_m2_of_cell / vol.face_m2;
+    let outline = p.physics.rock_sigma * vol.cell_m3 / vol.face_m2 - face;
+    let mut slots: Vec<(usize, f64)> = (0..grid.n_porous())
         .filter_map(|slot| {
             let faces = grid.water_faces_open(slot, filled) as f64;
             if grid.inside_of(slot).is_some() {
-                Some((slot, faces + front))
+                Some((slot, faces + outline))
             } else {
                 (faces > 0.0).then_some((slot, faces))
             }
         })
-        .collect()
+        .collect();
+    slots.extend(grid.face_pairs().into_iter().map(|(_, f)| (f as usize, face)));
+    slots
 }
 
 /// `attach_detach` with `surface_slots` in hand.
@@ -136,24 +139,39 @@ pub fn attach_detach_with(
     }
 }
 
+/// Every rock cell's skin–inside pairs for the creep of films, each with its conductance in m³
+/// of crowding water per second: (back, inside) in `Grid::inside_pairs` order over the outline
+/// less the face, `d_bio · 2σ · (σ·V − A_face)`, then (face, inside) in
+/// `Grid::face_inside_pairs` order over the face, `d_bio · 2σ · A_face`: `d_bio · area / L`
+/// over the length `L = 1/(2σ)`.
+pub fn creep_pairs(grid: &Grid, vol: &Volumes, p: &Params) -> Vec<(u32, u32, f64)> {
+    let per_m2 = p.microbe.d_bio * 2.0 * p.physics.rock_sigma;
+    let face_m2 = vol.face_m2_of_cell;
+    let back = per_m2 * (p.physics.rock_sigma * vol.cell_m3 - face_m2);
+    let mut pairs: Vec<(u32, u32, f64)> = grid.inside_pairs().into_iter().map(|(b, i)| (b, i, back)).collect();
+    pairs.extend(grid.face_inside_pairs().into_iter().map(|(f, i)| (f, i, per_m2 * face_m2)));
+    pairs
+}
+
 /// Films creep slowly into neighbouring rock and sand, like a very slow diffusion, and from a
-/// rock's surface into its inside and back. `pairs` comes from `Grid::porous_pairs`,
-/// `inside_pairs` from `Grid::inside_pairs`; `dt_s` is the time this call covers.
+/// rock's back and face into its inside and back out. `pairs` comes from
+/// `Grid::porous_pairs`, `skin_pairs` from `creep_pairs`; `crowd_m3` is
+/// `Volumes::crowd_m3`; `dt_s` is the time this call covers.
 ///
 /// Between neighbours the flux is `d_bio / CELL_M² · Δ(carbon)`, as it always was. Between a
-/// surface and its inside it is `d_bio · σ·V / L · Δc` over the length `L = 1/(2σ)`, with `c`
-/// the carbon per m³ of the water each slot's crowding is counted against (`Volumes::crowd_m3`):
-/// the whole cell's pore water `φ·V` for the surface, the inside's own `(1 − f)·φ·V`. Films
-/// therefore settle at equal crowding. The cell's volume `V` cancels out. Every flux is worked
-/// out from the amounts at the start of the call and taken from one slot and added to the other,
-/// in a fixed order.
-pub fn spread(reg: &mut Registry, pairs: &[(u32, u32)], inside_pairs: &[(u32, u32)], p: &Params, dt_s: f64) {
+/// skin slot and its inside it is the pair's conductance times `Δc`, with `c` the carbon per m³
+/// of the water each slot's crowding is counted against. Films therefore settle at equal
+/// crowding. Every flux is worked out from the amounts at the start of the call and taken from
+/// one slot and added to the other, in a fixed order.
+pub fn spread(
+    reg: &mut Registry,
+    pairs: &[(u32, u32)],
+    skin_pairs: &[(u32, u32, f64)],
+    crowd_m3: &[f64],
+    p: &Params,
+    dt_s: f64,
+) {
     let rate = p.microbe.d_bio / (CELL_M * CELL_M) * dt_s;
-    let ph = &p.physics;
-    let sigma = ph.rock_sigma;
-    // d_bio·σ·V/L·(C_s/(φ·V) − C_i/((1 − f)·φ·V)) with L = 1/(2σ)
-    let inside_rate = p.microbe.d_bio * 2.0 * sigma * sigma / ph.porosity_rock * dt_s;
-    let per_inside = 1.0 / (1.0 - ph.rock_surface_share);
     let mut delta: Vec<f64> = Vec::new();
     for strain in &mut reg.strains {
         delta.clear();
@@ -169,14 +187,14 @@ pub fn spread(reg: &mut Registry, pairs: &[(u32, u32)], inside_pairs: &[(u32, u3
             delta[b as usize] += flux;
             any = true;
         }
-        for &(s, i) in inside_pairs {
-            let (cs, ci) = (strain.pore_c[s as usize], strain.pore_c[i as usize]);
-            let flux = inside_rate * (cs - ci * per_inside);
+        for &(s, i, k) in skin_pairs {
+            let (s, i) = (s as usize, i as usize);
+            let flux = k * dt_s * (strain.pore_c[s] / crowd_m3[s] - strain.pore_c[i] / crowd_m3[i]);
             if flux == 0.0 {
                 continue;
             }
-            delta[s as usize] -= flux;
-            delta[i as usize] += flux;
+            delta[s] -= flux;
+            delta[i] += flux;
             any = true;
         }
         if any {
@@ -428,9 +446,9 @@ mod tests {
         }
         let before = totals(&reg);
         let attach_pool = vec![0.8f32; reg.strains.len()];
-        let attach_slot = vec![vec![0.3f32; fx.grid.n_porous()]; reg.strains.len()];
+        let attach_slot = vec![vec![0.3f32; fx.grid.n_slots()]; reg.strains.len()];
         attach_detach(&mut reg, &attach_pool, &attach_slot, &fx.grid, &fx.vol, &fx.p);
-        spread(&mut reg, &fx.grid.porous_pairs(), &fx.grid.inside_pairs(), &fx.p, 600.0);
+        spread(&mut reg, &fx.grid.porous_pairs(), &creep_pairs(&fx.grid, &fx.vol, &fx.p), &fx.vol.crowd_m3, &fx.p, 600.0);
         for (a, b) in before.iter().zip(totals(&reg)) {
             assert!((a - b).abs() / a < 1e-13);
         }
@@ -441,13 +459,14 @@ mod tests {
         let fx = fixture();
         let mut reg = seeded(&fx);
         let attach_pool = vec![1.0f32; reg.strains.len()];
-        let attach_slot = vec![vec![1.0f32; fx.grid.n_porous()]; reg.strains.len()];
+        let attach_slot = vec![vec![1.0f32; fx.grid.n_slots()]; reg.strains.len()];
         let pool_before = reg.strains[0].pool_c;
         attach_detach(&mut reg, &attach_pool, &attach_slot, &fx.grid, &fx.vol, &fx.p);
         for slot in 0..fx.grid.n_slots() {
             let (x, y) = fx.grid.cell_of(slot);
-            let rock_surface = !fx.grid.is_inside(slot) && fx.grid.kind(x, y) == crate::grid::CellKind::Rock;
-            let surface = rock_surface || fx.grid.water_faces(slot) > 0;
+            // every rock back and face, and sand that touches water
+            let rock_skin = !fx.grid.is_inside(slot) && fx.grid.kind(x, y) == crate::grid::CellKind::Rock;
+            let surface = rock_skin || fx.grid.water_faces(slot) > 0;
             assert_eq!(reg.strains[0].pore_c[slot] > 0.0, surface, "slot {slot}");
         }
         assert!(reg.strains[0].pool_c < pool_before);
@@ -458,7 +477,7 @@ mod tests {
         let fx = fixture();
         let mut reg = seeded(&fx);
         let attach_pool = vec![0.0f32; reg.strains.len()];
-        let attach_slot = vec![vec![0.0f32; fx.grid.n_porous()]; reg.strains.len()];
+        let attach_slot = vec![vec![0.0f32; fx.grid.n_slots()]; reg.strains.len()];
         let surface = (0..fx.grid.n_porous()).find(|s| fx.grid.water_faces(*s) > 0).unwrap();
         reg.strains[0].pore_c[surface] = 1e-6;
         let pool_before = reg.strains[0].pool_c;
@@ -477,7 +496,7 @@ mod tests {
             reg.strains[0].pool_c = 0.0;
             reg.strains[0].pore_c[surface] = 1e-6;
             let attach_pool = vec![0.25f32; reg.strains.len()];
-            let attach_slot = vec![vec![slot_value; fx.grid.n_porous()]; reg.strains.len()];
+            let attach_slot = vec![vec![slot_value; fx.grid.n_slots()]; reg.strains.len()];
             attach_detach(&mut reg, &attach_pool, &attach_slot, &fx.grid, &fx.vol, &fx.p);
             reg.strains[0].pore_c[surface]
         };
@@ -491,38 +510,47 @@ mod tests {
         let mut reg = seeded(&fx);
         let centre = fx.grid.slot(30, 38).unwrap();
         reg.strains[0].pore_c[centre] = 1e-6;
-        spread(&mut reg, &fx.grid.porous_pairs(), &[], &fx.p, 600.0);
+        spread(&mut reg, &fx.grid.porous_pairs(), &[], &fx.vol.crowd_m3, &fx.p, 600.0);
         let below = fx.grid.slot(30, 39).unwrap();
         let far = fx.grid.slot(10, 39).unwrap();
         assert!(reg.strains[0].pore_c[below] > 0.0);
         assert_eq!(reg.strains[0].pore_c[far], 0.0);
     }
 
+    /// Whether a slot is a rock cell's back (the porous slot of a rock cell).
     fn is_rock_surface(fx: &Fixture, slot: usize) -> bool {
         let (x, y) = fx.grid.cell_of(slot);
-        !fx.grid.is_inside(slot) && fx.grid.kind(x, y) == crate::grid::CellKind::Rock
+        !fx.grid.is_hidden(slot) && fx.grid.kind(x, y) == crate::grid::CellKind::Rock
     }
 
     #[test]
     fn hidden_rock_surfaces_are_settled_from_the_water() {
         let fx = fixture();
         let (g, p) = (&fx.grid, &fx.p);
-        // σ·cell_m3/face_m2 = σ·CELL_M = 150 · 0.006 = 0.9 faces, whatever the depth
-        let front = p.physics.rock_sigma * fx.vol.cell_m3 / fx.vol.face_m2;
-        assert!((front - 150.0 * CELL_M).abs() < 1e-12 && (front - 0.9).abs() < 1e-12, "{front}");
+        // the whole outline σ·cell_m3/face_m2 = σ·CELL_M = 150 · 0.006 = 0.9 faces, whatever
+        // the depth; the drawn face takes A_face/face_m2 of it, the back the rest
+        let outline = p.physics.rock_sigma * fx.vol.cell_m3 / fx.vol.face_m2;
+        assert!((outline - 150.0 * CELL_M).abs() < 1e-12 && (outline - 0.9).abs() < 1e-12, "{outline}");
+        let face = fx.vol.face_m2_of_cell / fx.vol.face_m2;
+        let front = outline - face;
         let listed = surface_slots(g, &fx.vol, p);
         for &(slot, weight) in &listed {
             assert!(!g.is_inside(slot));
-            let faces = g.water_faces(slot) as f64;
-            let want = if is_rock_surface(&fx, slot) { faces + front } else { faces };
-            assert_eq!(weight, want, "slot {slot}");
+            let want = if g.is_face(slot) {
+                face
+            } else if is_rock_surface(&fx, slot) {
+                g.water_faces(slot) as f64 + front
+            } else {
+                g.water_faces(slot) as f64
+            };
+            assert!((weight - want).abs() <= 1e-12 * want, "slot {slot}: {weight} vs {want}");
         }
         let hidden = (0..g.n_porous()).find(|&s| is_rock_surface(&fx, s) && g.water_faces(s) == 0).unwrap();
         let sand = (0..g.n_porous()).find(|&s| !is_rock_surface(&fx, s) && g.water_faces(s) == 1).unwrap();
         assert!(listed.iter().any(|&(s, _)| s == hidden), "a hidden rock surface is listed");
         let n_rock = (0..g.n_porous()).filter(|&s| is_rock_surface(&fx, s)).count();
         let n_wet_sand = (0..g.n_porous()).filter(|&s| !is_rock_surface(&fx, s) && g.water_faces(s) > 0).count();
-        assert_eq!(listed.len(), n_rock + n_wet_sand);
+        assert_eq!(listed.len(), n_rock + n_wet_sand + g.n_face());
         // what settles is in proportion to the weight
         let mut reg = seeded(&fx);
         let attach_pool = vec![1.0f32; reg.strains.len()];
@@ -535,17 +563,28 @@ mod tests {
     }
 
     /// One rock cell of the fixture after `calls` calls of `spread` over `dt_s` each, with
-    /// only its own surface–inside pair: (surface carbon, inside carbon).
-    fn creep_one_cell(fx: &Fixture, surface_c: f64, inside_c: f64, calls: usize, dt_s: f64) -> (f64, f64) {
-        let pair = fx.grid.inside_pairs()[0];
-        let (surface, inside) = (pair.0 as usize, pair.1 as usize);
+    /// only one of its skin–inside pairs (`creep_pairs`, `which`: 0 the back's, 1 the face's):
+    /// (skin carbon, inside carbon).
+    fn creep_one(fx: &Fixture, which: usize, skin_c: f64, inside_c: f64, calls: usize, dt_s: f64) -> (f64, f64) {
+        let pairs = creep_pairs(&fx.grid, &fx.vol, &fx.p);
+        let pair = pairs[which * fx.grid.n_inside()];
+        let (skin, inside) = (pair.0 as usize, pair.1 as usize);
         let mut reg = seeded(fx);
-        reg.strains[0].pore_c[surface] = surface_c;
+        reg.strains[0].pore_c[skin] = skin_c;
         reg.strains[0].pore_c[inside] = inside_c;
         for _ in 0..calls {
-            spread(&mut reg, &[], &[pair], &fx.p, dt_s);
+            spread(&mut reg, &[], &[pair], &fx.vol.crowd_m3, &fx.p, dt_s);
         }
-        (reg.strains[0].pore_c[surface], reg.strains[0].pore_c[inside])
+        (reg.strains[0].pore_c[skin], reg.strains[0].pore_c[inside])
+    }
+
+    fn creep_one_cell(fx: &Fixture, surface_c: f64, inside_c: f64, calls: usize, dt_s: f64) -> (f64, f64) {
+        creep_one(fx, 0, surface_c, inside_c, calls, dt_s)
+    }
+
+    /// The share of a rock cell's outline that is its back, not its face.
+    fn back_share(fx: &Fixture) -> f64 {
+        1.0 - fx.vol.face_m2_of_cell / (fx.p.physics.rock_sigma * fx.vol.cell_m3)
     }
 
     #[test]
@@ -559,10 +598,16 @@ mod tests {
         let rate = gained / 1e-6 / days;
         assert!((rate / 0.00972 - 1.0).abs() < 0.05, "surface to inside {rate} /day");
         assert!((surface + gained - 1e-6).abs() < 1e-21);
-        // inside to surface: d_bio·2σ²/((1 − f)·φ) = 1.22% of the inside's film a day
+        // inside to back: d_bio·2σ²/((1 − f)·φ) = 1.22% of the inside's film a day over the
+        // whole outline, of which the back is all but the face
         let (gained, _) = creep_one_cell(&fx, 0.0, 1e-6, calls, dt_s);
         let rate = gained / 1e-6 / days;
-        assert!((rate / 0.01215 - 1.0).abs() < 0.05, "inside to surface {rate} /day");
+        assert!((rate / (0.01215 * back_share(&fx)) - 1.0).abs() < 0.05, "inside to back {rate} /day");
+        // face to inside: the same 0.97% a day of the face's film as from the back
+        let (face, gained) = creep_one(&fx, 1, 1e-9, 0.0, calls, dt_s);
+        let rate = gained / 1e-9 / days;
+        assert!((rate / 0.00972 - 1.0).abs() < 0.05, "face to inside {rate} /day");
+        assert!((face + gained - 1e-9).abs() < 1e-24);
     }
 
     #[test]
@@ -571,8 +616,12 @@ mod tests {
         // 400 days in steps of a day; the share approaches its end at 2.2% a day
         let (surface, inside) = creep_one_cell(&fx, 1e-6, 0.0, 400, 86400.0);
         let share = surface / (surface + inside);
-        // equal C/crowd_m3: C_s/(φ·V) = C_i/(0.8·φ·V), so the surface holds 1.25/2.25 = 0.556
-        assert!((share - 0.556).abs() < 0.01, "surface share {share}");
+        // equal C/crowd_m3: the back holds its share of the two's crowding water; without a
+        // face (φ·V against 0.8·φ·V) that was 1.25/2.25 = 0.556
+        let (back, inner) = fx.grid.inside_pairs()[0];
+        let (cb, ci) = (fx.vol.crowd_m3[back as usize], fx.vol.crowd_m3[inner as usize]);
+        assert!((share - cb / (cb + ci)).abs() < 0.01, "back share {share}");
+        assert!(share < 0.556 && share > 0.5, "{share}");
         assert!((surface + inside - 1e-6).abs() < 1e-20);
     }
 
@@ -586,18 +635,22 @@ mod tests {
                 s.pore_c[slot] = 1e-9 * ((slot * 7 + i * 3) % 11) as f64;
             }
         }
-        // between a surface and its inside alone: each cell keeps its carbon
+        // between a cell's back, face and inside alone: each cell keeps its carbon
         let cell_c = |reg: &Registry| -> Vec<f64> {
             g.inside_pairs()
                 .iter()
-                .map(|&(s, i)| reg.strains[0].pore_c[s as usize] + reg.strains[0].pore_c[i as usize])
+                .map(|&(s, i)| {
+                    let f = g.face_of(s as usize).unwrap();
+                    reg.strains[0].pore_c[s as usize] + reg.strains[0].pore_c[i as usize] + reg.strains[0].pore_c[f]
+                })
                 .collect()
         };
+        let skins = creep_pairs(g, &fx.vol, &fx.p);
         let before_cells = cell_c(&reg);
         let before = totals(&reg);
         let start = reg.strains[0].pore_c.clone();
         for _ in 0..100 {
-            spread(&mut reg, &[], &g.inside_pairs(), &fx.p, 600.0);
+            spread(&mut reg, &[], &skins, &fx.vol.crowd_m3, &fx.p, 600.0);
         }
         for (a, b) in before_cells.iter().zip(cell_c(&reg)) {
             assert!((a - b).abs() <= 1e-14 * a.max(1e-30), "{a} -> {b}");
@@ -605,7 +658,7 @@ mod tests {
         assert!(reg.strains[0].pore_c != start, "something moved");
         // with the in-plane pairs too
         for _ in 0..100 {
-            spread(&mut reg, &g.porous_pairs(), &g.inside_pairs(), &fx.p, 600.0);
+            spread(&mut reg, &g.porous_pairs(), &skins, &fx.vol.crowd_m3, &fx.p, 600.0);
         }
         for (a, b) in before.iter().zip(totals(&reg)) {
             assert!((a - b).abs() / a < 1e-13, "{a} -> {b}");
