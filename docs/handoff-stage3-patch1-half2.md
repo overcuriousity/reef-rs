@@ -46,6 +46,14 @@ individual; "group" in the plan reads as one animal.
 1. **Speed gate fails:** default tank (216 × 0.65 m, 2 threads, this container): 9.5 ms a step
    without copepods, 23.3 ms with 9809: 2.4×, gate 1.5×. The design's remedy "raise
    `group_target`" no longer exists; "sense less often" remains. Not profiled yet.
+   Measured on a fresh default tank, 2 threads, 60 warm-up steps then 720 steps, every copepod
+   running the fitted seed network each step. The run was short and by day; seed, not hatched
+   networks.
+   **Owner (2026-12-08): needs reconsideration.** The owner finds the cost lower than expected,
+   but for creatures this simple would rather lower their numbers and/or give them a simple
+   scripted behaviour instead of a network. This touches the design's rule that behaviour is
+   never scripted in the tank (plan, global constraints) and the owner's open note on scripted
+   behaviour for the smallest animals (item 4); to be decided before Task 14.
 2. **Copepods in the picture form near-solid pale bands along rock edges:** the rock layer's
    whole depth (about 33 cm) is drawn onto one silhouette line, about 5 copepods per edge fine
    cell. Options: a steady drawn depth per animal within its layer, or drawing a share. The
