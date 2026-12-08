@@ -742,13 +742,11 @@ async fn fast_forward_through_the_api() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_fast_forward_longer_than_the_copies_kept_is_422() {
-    // the test server keeps ten copies
+async fn a_fast_forward_longer_than_the_copies_kept_is_accepted() {
+    // the test server keeps ten copies; the copy it starts from is pinned, not pruned
     let server = start(keyed()).await;
-    let (status, body) = post(&server, "/api/fast-forward", Some(KEY), json!({ "days": 10 })).await;
-    assert_eq!(status, 422, "{body}");
-    assert!(body["error"].as_str().unwrap().contains("at most 9 days"), "{body}");
-    assert_eq!(state(&server).await["mode"], "Live");
+    let (status, body) = post(&server, "/api/fast-forward", Some(KEY), json!({ "days": 30 })).await;
+    assert_eq!(status, 202, "{body}");
     server.shutdown().await;
 }
 

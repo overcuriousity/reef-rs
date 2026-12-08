@@ -13,6 +13,9 @@ const LIVE: &str = "world.reef";
 pub const KEEP_LOG_DAYS: u64 = 30;
 /// Under `copies/`: the copies of the timeline abandoned by the last rollback that had any.
 const ABANDONED: &str = "abandoned";
+/// Under `copies/`: the day of the copy the last fast forward started from, as text. That copy
+/// is never pruned, so a fast forward of any length can be undone by a rollback to it.
+const PINNED: &str = "fast-forward-from";
 
 /// Loads a world file of the current format only. The server never upgrades a file itself: an
 /// older one is refused with a pointer to `reef migrate`, which also lets the tank settle under
@@ -192,13 +195,15 @@ impl Store {
         self.live_saves.load(Ordering::Relaxed)
     }
 
-    /// Saves the copy for the world's tank day, then prunes to the newest `keep_copies`, and
-    /// the measurement log to its days. Returns the day.
+    /// Saves the copy for the world's tank day, then prunes to the newest `keep_copies` (the
+    /// pinned copy, `pin`, not counted and never pruned), and the measurement log to its days.
+    /// Returns the day.
     pub fn save_copy(&self, world: &World) -> Result<u64, String> {
         let day = world.step / STEPS_PER_DAY;
         let path = self.copy_path(day);
         reef_core::save(world, &path).map_err(|e| format!("cannot save {}: {e}", path.display()))?;
-        let all = self.copies();
+        let pinned = self.pinned();
+        let all: Vec<CopyInfo> = self.copies().into_iter().filter(|c| Some(c.day) != pinned).collect();
         let excess = all.len().saturating_sub(self.keep_copies);
         for info in &all[..excess] {
             // A copy that cannot be removed is left for the next pruning.
@@ -231,6 +236,20 @@ impl Store {
     /// How many copies are kept.
     pub fn keep_copies(&self) -> usize {
         self.keep_copies
+    }
+
+    /// Pins the newest copy, as the one a fast forward starts from: it is kept whatever the
+    /// pruning, until the next pin takes its place. Returns its day; none without copies.
+    pub fn pin_newest(&self) -> Result<Option<u64>, String> {
+        let Some(day) = self.copies().last().map(|c| c.day) else { return Ok(None) };
+        let path = self.copies_dir().join(PINNED);
+        std::fs::write(&path, day.to_string()).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        Ok(Some(day))
+    }
+
+    /// The day of the pinned copy (`pin_newest`), if any.
+    pub fn pinned(&self) -> Option<u64> {
+        std::fs::read_to_string(self.copies_dir().join(PINNED)).ok()?.trim().parse().ok()
     }
 
     /// Moves the copies of days after `day` into `copies/abandoned/`, which is emptied first, so
@@ -304,6 +323,30 @@ mod tests {
         assert!(store.copies().iter().all(|c| c.bytes > 0));
         assert_eq!(store.load_copy(4).unwrap().step, 4 * STEPS_PER_DAY);
         assert!(store.load_copy(1).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_copy_a_fast_forward_started_from_is_never_pruned() {
+        let dir = temp_dir("pin");
+        let store = Store::open(&dir, 3).unwrap();
+        assert_eq!(store.pin_newest().unwrap(), None, "no copy to pin");
+        store.save_copy(&world_on_day(1)).unwrap();
+        store.save_copy(&world_on_day(2)).unwrap();
+        assert_eq!(store.pin_newest().unwrap(), Some(2));
+        // a fast forward of many more days than copies are kept
+        for day in 3..=40 {
+            store.save_copy(&world_on_day(day)).unwrap();
+        }
+        let days: Vec<u64> = store.copies().iter().map(|c| c.day).collect();
+        assert_eq!(days, vec![2, 38, 39, 40], "the pinned copy and the newest three");
+        assert_eq!(store.load_copy(2).unwrap().step, 2 * STEPS_PER_DAY);
+        // the next pin takes its place, and the old one is pruned with the next copy; the new
+        // pinned copy is not counted among the three kept
+        assert_eq!(store.pin_newest().unwrap(), Some(40));
+        store.save_copy(&world_on_day(41)).unwrap();
+        let days: Vec<u64> = store.copies().iter().map(|c| c.day).collect();
+        assert_eq!(days, vec![38, 39, 40, 41]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

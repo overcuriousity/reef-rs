@@ -488,9 +488,9 @@
 //!   keeper's, `"due"` changes the suggested share on a day the advice is due, `"none"` none,
 //!   `{"every_days","fraction"}` a schedule of its own (422 `water: …` where the changer would
 //!   refuse it). The keeper's feeder and changer are restored when it ends. 400 for another
-//!   value. 422 for days outside 1..3650, and for more days than the daily copies
-//!   kept minus one (at most 29 with the default 30 copies), since the copy to roll back to
-//!   must outlive it. 409 while one runs. Stopped part way (the server shuts down), it keeps
+//!   value. 422 for days outside 1..3650. The newest copy when it starts is pinned
+//!   (`copies/fast-forward-from`) and never pruned until the next fast forward pins another,
+//!   so a rollback can undo a fast forward of any length. 409 while one runs. Stopped part way (the server shuts down), it keeps
 //!   the whole days done; the unfinished day is dropped, and the note in the log names the
 //!   void step range.
 //! - `POST /api/rollback` `{"day":n}`: 200 `{"step":n}`, the step the tank is at now; 422
