@@ -61,7 +61,7 @@ How a swarm is simulated (the decision that shapes everything else):
 - **C. Densities per cell, as microbes.** Cheapest; no individual brains or inheritance, against
   master spec 6.6.
 
-**Chosen: A (owner, 2026-12-07).** Foragers are single animals (a group of one). Sessile animals are
+**Chosen: B (owner, 2026-12-08).** Foragers are single animals (a group of one). Sessile animals are
 colonies, as corals.
 
 ## Design
