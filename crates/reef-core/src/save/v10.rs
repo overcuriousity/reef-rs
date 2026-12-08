@@ -17,7 +17,9 @@ use crate::fields::{N_FIELDS, PoreFields};
 use crate::grid::Grid;
 use crate::inventory::Ledger;
 use crate::light::{LightField, N_BANDS, TankClock};
-use crate::params::{CoralParams, EquipmentParams, Kinetics, LightParams, LiveRock, Organic, Physics, PlumeParams, Start};
+use crate::params::{
+    CoralParams, EquipmentParams, Kinetics, LightParams, LiveRock, Organic, Physics, PlumeParams, Start,
+};
 use crate::plume::{Plume, PlumeDay};
 use crate::strain::Registry;
 
@@ -271,7 +273,7 @@ impl World {
             volume_factor: w.volume_factor,
             reg: w.reg.clone(),
             equip: w.equip.clone(),
-            ledger: w.ledger.clone(),
+            ledger: w.ledger,
             light_profile: w.light_profile.clone(),
             params: Params::from_current(&w.params),
             growth_c: w.growth_c.clone(),

@@ -937,6 +937,12 @@ async fn species_sheets_and_fits_are_answered() {
     assert_eq!(fit["can_place"], false);
     assert!(fit["reason"].is_string(), "{fit}");
     assert!(fit["snapped"].is_null() && fit["cells"] == json!([]), "{fit}");
+    let (status, places) = get(&server, "/api/species/pulsing_xenia/places").await;
+    assert_eq!(status, 200, "{places}");
+    for layer in ["rock", "front"] {
+        assert_eq!(places[layer].as_array().map(|a| a.len() % 3), Some(0), "{places}");
+    }
+    assert_eq!(get(&server, "/api/species/a_stranger/places").await.0, 404);
     assert_eq!(get(&server, "/api/species/a_stranger").await.0, 404);
     assert_eq!(get(&server, "/api/species/a_stranger/fit?layer=rock&x=1&y=1").await.0, 404);
     assert_eq!(get(&server, "/api/species/pulsing_xenia/fit?layer=rock&x=100000&y=1").await.0, 404);

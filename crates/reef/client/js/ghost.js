@@ -1,12 +1,14 @@
 // What is drawn over the tank's picture and is not part of the tank (pure: no DOM): the frag
 // being placed from the shop, and the outline of the colony selected.
 //
-// The frag being placed (the ghost) is the server's frag at the place it snapped to
-// (`api/species/NAME/fit`: `cells`, `stalks`, `tips` in fine cells of 3 mm), drawn as a body
-// from its cells (body.js) at the depth of its layer (projection.js), at GHOST_ALPHA over the
-// picture, in a plain colour of the card's colour form. Where nothing snaps it is grey and
-// stands at the pointer's own place: the last frag the fit gave, moved there, or before any
-// an upright frag of FRAG_FINE_CELLS.
+// The frag being placed (the ghost) stands at the place it snapped to (placing.js), drawn as
+// a body from its cells (body.js) at GHOST_ALPHA over the picture, in a plain colour of the
+// card's colour form. Its cells are the server's frag there (`api/species/NAME/fit`: `cells`,
+// `stalks`, `tips` in fine cells of 3 mm) once they have come, and until then the last frag
+// the fit gave, moved there, or an upright frag of FRAG_FINE_CELLS. It is drawn at the depth
+// the coral scene will draw the colony at (coralscene.js `depthOf`): the rock's, unless it is
+// a front frag that does not lie over rock. Where nothing snaps it is grey and stands at the
+// pointer's own place.
 //
 // The outline is one picture pixel round what is drawn of a colony, taken from the coral
 // scene's hit maps (coralscene.js: `hitColony`, per layer, the colony's index plus one, the
@@ -17,6 +19,7 @@
 // covers the picture.
 
 import { bodyOf, shadeOf } from "./body.js";
+import { cellsOverRock } from "./placing.js";
 import { DEPTH, project, scaleAt } from "./projection.js";
 
 // How much of the picture the ghost covers. Source: the plan's Task 20 ("at 70 % opacity").
@@ -47,16 +50,36 @@ const CROWN_REACH = 2.5;
 // The outline's colour. Display choice: a pale line that reads over water, rock and sand.
 const OUTLINE_RGB = [236, 244, 240];
 
-// The shape to draw while placing: the fit's frag at its snapped place, or, with nothing
-// snapped, a grey frag at `place` (the pointer's fine cell, `{ layer, x, y }`): `last` (an
-// earlier fit that snapped) moved there, or an upright frag of FRAG_FINE_CELLS with its foot
-// there, a stem that forks, or for a soft coral (`soft`) a short stalk. Returns
-// `{ layer, cells, stalks, tips, grey }`.
-export function ghostShape(fit, place, last, soft = false) {
+// How far from upright an earlier frag may lean, its cells' mean seen from its foot, to stand
+// in for the frag at another place. Display choice: 20°, about the lean of a frag on a gentle slope.
+const LAST_LEAN_MOST = (20 * Math.PI) / 180;
+
+// How far from upright the frag of `shape` (cells and a snapped foot) leans, radians.
+function leanOf(shape) {
+  const n = shape.cells.length;
+  const mx = shape.cells.reduce((s, [x]) => s + x, 0) / n - shape.snapped.x;
+  const my = shape.cells.reduce((s, [, y]) => s + y, 0) / n - shape.snapped.y;
+  return Math.abs(Math.atan2(mx, -my));
+}
+
+// The shape to draw while placing at `place` (`{ layer, x, y, snapped, overRock }`: a place
+// snapped to, or with `snapped` false the pointer's own fine cell): the fit's frag (`fit`, an
+// answer that snapped), or else `last` (an earlier one) moved to the place if it stands about
+// upright (LAST_LEAN_MOST: a frag leaning off a wall would lie wrong elsewhere), or else an upright
+// frag of FRAG_FINE_CELLS with its foot there, a stem that forks, or for a soft coral (`soft`)
+// a short stalk. Grey unless the frag is the fit's or the place is a snapped one. Over rock
+// as the place says, or for the fit's frag as its cells lie on `scene` (placing.js
+// cellsOverRock), when a scene is given. Returns `{ layer, cells, stalks, tips, grey, overRock }`.
+export function ghostShape(fit, place, last, soft = false, scene = null) {
+  const overRock = Boolean(place && place.overRock);
+  const grey = !(place && place.snapped);
   if (fit && fit.snapped && (fit.cells || []).length > 0) {
-    return { layer: fit.snapped.layer, cells: fit.cells, stalks: fit.stalks || [], tips: fit.tips || [], grey: false };
+    return {
+      layer: fit.snapped.layer, cells: fit.cells, stalks: fit.stalks || [], tips: fit.tips || [], grey: false,
+      overRock: scene ? cellsOverRock(fit.cells, scene) : overRock,
+    };
   }
-  if (last && last.snapped && (last.cells || []).length > 0) {
+  if (last && last.snapped && (last.cells || []).length > 0 && leanOf(last) <= LAST_LEAN_MOST) {
     const dx = place.x - last.snapped.x;
     const dy = place.y - last.snapped.y;
     return {
@@ -64,22 +87,27 @@ export function ghostShape(fit, place, last, soft = false) {
       cells: last.cells.map(([x, y]) => [x + dx, y + dy]),
       stalks: (last.stalks || []).map((s) => ({ ...s, steps: s.steps.map(([x, y]) => [x + dx, y + dy]) })),
       tips: (last.tips || []).map((t) => ({ ...t, x: t.x + dx, y: t.y + dy })),
-      grey: true,
+      grey,
+      overRock,
     };
   }
   const cells = [];
   if (soft) {
     for (let k = 0; k < SOFT_FRAG_FINE_CELLS; k++) for (let dx = -1; dx <= 1; dx++) cells.push([place.x + dx, place.y - k]);
-    return { layer: place.layer, cells, stalks: [], tips: [], grey: true };
+    return { layer: place.layer, cells, stalks: [], tips: [], grey, overRock };
   }
-  // a stem three cells wide over the lower half, forking into two arms above
-  const stem = Math.ceil(FRAG_FINE_CELLS / 2);
+  // a branch three cells wide (9 mm) that forks about a centimetre above its foot, as the
+  // species does, into two arms spreading as they rise
+  const stem = 3;
   for (let k = 0; k < FRAG_FINE_CELLS; k++) {
     const y = place.y - k;
-    const arm = k < stem ? [0] : [-(k - stem + 1), k - stem + 1];
+    const spread = Math.ceil((k - stem + 1) * 0.7) + 1;
+    const arm = k < stem ? [0] : [-spread, spread];
     for (const a of arm) for (let dx = -1; dx <= 1; dx++) cells.push([place.x + a + dx, y]);
   }
-  return { layer: place.layer, cells: [...new Map(cells.map((c) => [c.join(), c])).values()], stalks: [], tips: [], grey: true };
+  return {
+    layer: place.layer, cells: [...new Map(cells.map((c) => [c.join(), c])).values()], stalks: [], tips: [], grey, overRock,
+  };
 }
 
 // The ghost's image for `shape` (from ghostShape) of colour form `form`, in a picture `tankW`
@@ -97,7 +125,7 @@ export function ghostImage(shape, form, tankW) {
   const cw = maxX - minX + 1, ch = maxY - minY + 1;
   const mask = new Uint8Array(cw * ch);
   for (const [x, y] of cells) mask[(y - minY) * cw + (x - minX)] = 1;
-  const depth = shape.layer === "front" ? DEPTH.front : DEPTH.rock;
+  const depth = shape.layer === "front" && !shape.overRock ? DEPTH.front : DEPTH.rock;
   const pxPerCell = FINE_PX * scaleAt(depth);
   const body = bodyOf(mask, cw, ch, pxPerCell, { below: 0, seed: 1 });
   const shade = shadeOf(body);

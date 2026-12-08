@@ -62,16 +62,55 @@ fn disc(cx: i64, cy: i64, r: f64) -> Vec<(i64, i64)> {
     cells
 }
 
+/// The way out of the surface for a stony frag whose foot is the fine cell (x, y), as an angle
+/// (radians, 0 = straight up, positive to the right): the sum of the directions from every
+/// solid fine cell (rock or sand) within `reach` fine cells to the foot. Upright with no solid
+/// cell near (a front frag held by the rock behind it) or where they cancel; never further
+/// than sideways (an angle beyond ±90° is held at ±90° on its side, straight down at +90°):
+/// a frag is not set hanging.
+fn way_out_of(fine: &Fine, x: i64, y: i64, reach: f64) -> f32 {
+    let r = reach.ceil() as i64;
+    let (mut sx, mut sy) = (0.0f64, 0.0f64);
+    for dy in -r..=r {
+        for dx in -r..=r {
+            let d2 = (dx * dx + dy * dy) as f64;
+            let (cx, cy) = (x + dx, y + dy);
+            if d2 == 0.0 || d2 > reach * reach || !fine.in_bounds(cx, cy) {
+                continue;
+            }
+            if fine.is_rock(cx as usize, cy as usize) || fine.is_sand(cx as usize, cy as usize) {
+                let d = d2.sqrt();
+                // from the solid cell to the foot
+                sx -= dx as f64 / d;
+                sy -= dy as f64 / d;
+            }
+        }
+    }
+    // (sums of opposite cells cancel to rounding only)
+    if sx.abs() < 1e-9 {
+        sx = 0.0;
+    }
+    if sx == 0.0 && sy.abs() < 1e-9 {
+        return 0.0;
+    }
+    let angle = sx.atan2(-sy) as f32;
+    angle.clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2)
+}
+
 /// The 5 cm frag of `sp` with its foot at the fine cell (x, y) of a layer (`behind` is the
 /// rock layer's grid for the front layer), or why it cannot stand there. The same place gives
 /// the same frag.
 ///
-/// Stony: from one upright tip at (x, y) the branches are laid out as the species grows,
-/// without steering: a tip goes on by one cell at a time and builds the disc of
-/// `branch_radius_cells` there, and forks by `fork_half_angle_deg` to either side after
-/// `FORK_SHARE` of `fork_every_cells`; when the piece stands `SHOP_FRAG_M` high it is done,
-/// and its tips are live. Its first disc must touch what it stands on (rock; in the front
-/// layer also the bed, or rock behind it).
+/// Stony: from one tip at (x, y), leaning away from the surface it stands on (`way_out_of`
+/// within `branch_radius_cells` + 2), the branches are laid out as the species grows: a tip
+/// goes on by one cell at a time and builds the disc of `branch_radius_cells` there, forks by
+/// `fork_half_angle_deg` to either side after `FORK_SHARE` of `fork_every_cells`, and when it
+/// leans further than that half angle from upright it bends back toward the light above by
+/// `phototropism_deg` a cell; no tip points below the horizontal. When the piece reaches
+/// `SHOP_FRAG_M` from its foot (its farthest cell, with the foot's disc) it is done,
+/// and its tips are live. Its first disc must touch what it stands on, rock or sand, in either
+/// layer (a stony frag stands on a reef tank's sand bed), or in the front layer have rock
+/// behind it.
 ///
 /// Soft: a stalk of `SOFT_FRAG_M` straight out of the rock at the foot (x, y), which must
 /// touch rock (in the front layer it may also stand in front of rock), and beside it, on the
@@ -88,11 +127,10 @@ pub fn shop_frag(fine: &Fine, behind: Option<&Grid>, sp: &SpeciesDef, x: usize, 
             let half = (st.fork_half_angle_deg as f32).to_radians();
             let (x, y) = (x as i64, y as i64);
             let mut cells: Vec<(i64, i64)> = disc(x, y, r);
-            // it must stand: its first disc touches something solid, or has rock behind it
+            // it must stand: its first disc touches rock or sand, or has rock behind it
             let solid = |cx: i64, cy: i64| {
                 fine.in_bounds(cx, cy)
-                    && (fine.is_rock(cx as usize, cy as usize)
-                        || (behind.is_some() && fine.is_sand(cx as usize, cy as usize)))
+                    && (fine.is_rock(cx as usize, cy as usize) || fine.is_sand(cx as usize, cy as usize))
             };
             let footed = cells
                 .iter()
@@ -111,19 +149,28 @@ pub fn shop_frag(fine: &Fine, behind: Option<&Grid>, sp: &SpeciesDef, x: usize, 
             }
             if !footed && !before_rock {
                 return Err(match behind {
-                    None => "a frag in the rock layer needs rock to stand on".into(),
+                    None => "a frag in the rock layer needs rock or sand to stand on".into(),
                     Some(_) => "a frag in the front layer needs the bed or rock to stand on, or rock behind it".into(),
                 });
             }
             let mut held: HashSet<(i64, i64)> = cells.iter().copied().collect();
-            let mut tips = vec![Tip { x: x as f32, y: y as f32, angle: 0.0, since_fork: 0.0, live: true }];
-            let height = |cells: &[(i64, i64)]| {
-                let (lo, hi) = cells.iter().fold((i64::MAX, i64::MIN), |(lo, hi), (_, cy)| (lo.min(*cy), hi.max(*cy)));
-                (hi - lo + 1) as usize
+            let lean = way_out_of(fine, x, y, r + 2.0);
+            let mut tips = vec![Tip { x: x as f32, y: y as f32, angle: lean, since_fork: 0.0, live: true }];
+            // a tip leaning further than a fork's half angle from upright bends back toward the
+            // light above by `phototropism_deg` a cell, as a growing tip bends toward light
+            let bend = (st.phototropism_deg as f32).to_radians();
+            // how far the piece reaches from its foot: its farthest cell, the foot's disc below
+            // the foot counted (for an upright piece: its height)
+            let reach = |cells: &[(i64, i64)]| {
+                let far = cells
+                    .iter()
+                    .map(|(cx, cy)| (((cx - x).pow(2) + (cy - y).pow(2)) as f64).sqrt())
+                    .fold(0.0, f64::max);
+                far.round() as usize + r.ceil() as usize + 1
             };
             // (a piece of this height is laid out in far fewer rounds than this)
             for _ in 0..4 * high {
-                if height(&cells) >= high {
+                if reach(&cells) >= high {
                     break;
                 }
                 let mut forked = Vec::new();
@@ -135,6 +182,9 @@ pub fn shop_frag(fine: &Fine, behind: Option<&Grid>, sp: &SpeciesDef, x: usize, 
                             cells.push(cell);
                         }
                     }
+                    if tip.angle.abs() > half {
+                        tip.angle -= tip.angle.signum() * bend.min(tip.angle.abs() - half);
+                    }
                     tip.since_fork += 1.0;
                     if tip.since_fork as f64 >= fork_after {
                         let twin = Tip { angle: tip.angle + half, since_fork: 0.0, ..tip.clone() };
@@ -144,6 +194,10 @@ pub fn shop_frag(fine: &Fine, behind: Option<&Grid>, sp: &SpeciesDef, x: usize, 
                     }
                 }
                 tips.extend(forked);
+                // never downward
+                for tip in &mut tips {
+                    tip.angle = tip.angle.clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2);
+                }
             }
             if let Some((cx, cy)) = cells.iter().find(|(cx, cy)| !water(*cx, *cy)) {
                 return Err(format!("the frag does not fit: fine cell ({cx}, {cy}) is not open water"));
@@ -195,6 +249,7 @@ pub fn shop_frag(fine: &Fine, behind: Option<&Grid>, sp: &SpeciesDef, x: usize, 
 /// The nearest fine cell to (x, y) of `layer`, within `radius` fine cells (the longer of the
 /// ways along and down), where a shop frag of `species` can be set (`Corals::can_place_shop`):
 /// nearest by the straight distance, then the higher one, then the one further left.
+#[allow(clippy::too_many_arguments)]
 pub fn nearest_place(
     corals: &Corals,
     grids: [&Grid; 2],
@@ -242,7 +297,8 @@ mod tests {
         let (top, bottom) =
             (frag.cells.iter().map(|c| c.1).min().unwrap(), frag.cells.iter().map(|c| c.1).max().unwrap());
         assert!((17..=18).contains(&(bottom - top + 1)), "{} fine cells of 3 mm high", bottom - top + 1);
-        assert_eq!(bottom, y + 2, "its foot is the disc round the place");
+        let r = crate::testutil::pocillopora_radius(&w) as usize;
+        assert_eq!(bottom, y + r, "its foot is the disc round the place");
         assert!(frag.cells.contains(&(x, y)));
         assert!(frag.tips.len() >= 3 && frag.tips.iter().all(|t| t.live), "{:?}", frag.tips);
         assert!(frag.stalks.is_empty());
@@ -253,6 +309,161 @@ mod tests {
         let once: HashSet<_> = frag.cells.iter().collect();
         assert_eq!(once.len(), frag.cells.len());
         assert!(frag.cells.iter().all(|(cx, cy)| w.fine(Layer::Rock).is_water(*cx, *cy)));
+    }
+
+    /// A fine cell of the layer `fine` of open water on a flat stretch of sand, with no rock of
+    /// the layer (nor, given `behind`, of the rock layer behind it) within `clear` fine cells.
+    fn sand_top(fine: &Fine, behind: Option<&Grid>, clear: i64) -> (usize, usize) {
+        let (w, h) = (fine.occ.w as i64, fine.occ.h as i64);
+        let rock_near = |x: i64, y: i64| {
+            (-clear..=clear).any(|dy| {
+                (-clear..=clear).any(|dx| {
+                    let (cx, cy) = (x + dx, y + dy);
+                    fine.in_bounds(cx, cy)
+                        && (fine.is_rock(cx as usize, cy as usize)
+                            || behind.is_some_and(|g| g.kind(cx as usize / FINE, cy as usize / FINE) == CellKind::Rock))
+                })
+            })
+        };
+        (0..w * h)
+            .map(|i| (i % w, i / w))
+            .find(|&(x, y)| {
+                // a flat bed: sand under, water over, for five cells to either side
+                (-5..=5).all(|dx| {
+                    fine.in_bounds(x + dx, y + 1)
+                        && fine.is_water((x + dx) as usize, y as usize)
+                        && fine.is_sand((x + dx) as usize, (y + 1) as usize)
+                }) && !rock_near(x, y)
+            })
+            .map(|(x, y)| (x as usize, y as usize))
+            .expect("the small world has sand away from rock")
+    }
+
+    #[test]
+    fn a_stony_shop_frag_stands_on_rock_layer_sand() {
+        let w = small_world(3);
+        let fine = w.fine(Layer::Rock);
+        let r = w.corals.species[0].stony.as_ref().unwrap().branch_radius_cells.ceil() as usize;
+        let (x, y) = sand_top(&fine, None, 6);
+        // the foot disc's lowest row touches the sand
+        let frag = shop_frag(&fine, None, &w.corals.species[0], x, y - r);
+        assert!(frag.is_ok(), "{frag:?}");
+    }
+
+    #[test]
+    fn a_soft_shop_frag_on_sand_is_refused_in_both_layers() {
+        let w = small_world(3);
+        let rock = w.fine(Layer::Rock);
+        let (x, y) = sand_top(&rock, None, 6);
+        assert!(shop_frag(&rock, None, &w.corals.species[1], x, y).is_err());
+        let front = w.fine(Layer::Front);
+        let (x, y) = sand_top(&front, Some(&w.grid), 6);
+        assert!(shop_frag(&front, Some(&w.grid), &w.corals.species[1], x, y).is_err());
+    }
+
+    #[test]
+    fn a_recruit_still_needs_rock_in_the_rock_layer() {
+        let w = small_world(3);
+        let fine = w.fine(Layer::Rock);
+        let r = w.corals.species[0].stony.as_ref().unwrap().branch_radius_cells.ceil() as usize;
+        let (x, y) = sand_top(&fine, None, 6);
+        assert!(Corals::frag_shape(&fine, None, &w.corals.species[0], x, y - r).is_err());
+    }
+
+    /// A grid of environment cells drawn row by row: `#` rock, `s` sand, anything else water.
+    fn grid_of(gw: usize, gh: usize, kind: impl Fn(usize, usize) -> char) -> Grid {
+        let kinds = (0..gw * gh)
+            .map(|i| match kind(i % gw, i / gw) {
+                '#' => CellKind::Rock,
+                's' => CellKind::Sand,
+                _ => CellKind::Water,
+            })
+            .collect();
+        Grid::new(gw, gh, kinds)
+    }
+
+    /// The start angle of a frag at fine cell (x, y) of the rock layer drawn by `grid`.
+    fn lean(grid: &Grid, x: i64, y: i64) -> f32 {
+        let occ = crate::coral::Occupancy::new(grid.w * FINE, grid.h * FINE);
+        way_out_of(&Fine { grid, occ: &occ }, x, y, 4.0)
+    }
+
+    #[test]
+    fn a_frag_on_flat_rock_is_upright() {
+        let grid = grid_of(30, 30, |_, ey| if ey >= 20 { '#' } else { '.' });
+        assert_eq!(lean(&grid, 30, 37), 0.0);
+        let grid = grid_of(30, 30, |_, ey| if ey >= 20 { 's' } else { '.' });
+        assert_eq!(lean(&grid, 30, 37), 0.0, "on sand too");
+    }
+
+    #[test]
+    fn a_frag_on_a_wall_leans_away_from_it() {
+        let grid = grid_of(30, 30, |ex, _| if ex < 10 { '#' } else { '.' });
+        let occ = crate::coral::Occupancy::new(grid.w * FINE, grid.h * FINE);
+        let fine = Fine { grid: &grid, occ: &occ };
+        let sp = small_world(3).corals.species[0].clone();
+        // the foot's disc just clear of the wall (rock to fine column 19)
+        let r = sp.stony.as_ref().unwrap().branch_radius_cells.ceil() as usize;
+        let (x, y) = (20 + r, 30usize);
+        let a = way_out_of(&fine, x as i64, y as i64, 4.0);
+        assert!((a - std::f32::consts::FRAC_PI_2).abs() < 1e-6, "{a}");
+        let frag = shop_frag(&fine, None, &sp, x, y).unwrap();
+        let mean_x = frag.cells.iter().map(|c| c.0 as f64).sum::<f64>() / frag.cells.len() as f64;
+        assert!(mean_x > x as f64 + 3.0, "{mean_x}");
+        let up = std::f32::consts::FRAC_PI_2;
+        assert!(frag.tips.iter().all(|t| t.angle.abs() <= up), "none points down: {:?}", frag.tips);
+        assert!(frag.cells.iter().all(|c| c.0 >= 20), "nothing in the wall");
+    }
+
+    #[test]
+    fn a_frag_on_a_slope_leans_partly() {
+        let grid = grid_of(30, 30, |ex, ey| if ex < 10 || ey >= 20 { '#' } else { '.' });
+        let a = lean(&grid, 22, 37);
+        assert!(a > 0.2 && a < std::f32::consts::FRAC_PI_2 - 0.2, "{a}");
+    }
+
+    #[test]
+    fn a_frag_under_an_overhang_is_held_to_sideways() {
+        let grid = grid_of(30, 30, |_, ey| if ey < 10 { '#' } else { '.' });
+        let a = lean(&grid, 30, 22);
+        assert_eq!(a.abs(), std::f32::consts::FRAC_PI_2, "{a}");
+        // tilted a little off straight down, it is held to the side it leans to
+        let grid = grid_of(30, 30, |ex, ey| if ey < 10 || (ex < 13 && ey < 11) { '#' } else { '.' });
+        assert_eq!(lean(&grid, 26, 22), std::f32::consts::FRAC_PI_2);
+    }
+
+    #[test]
+    fn a_tilted_frag_reaches_five_centimetres_from_its_foot() {
+        let grid = grid_of(30, 30, |ex, _| if ex < 10 { '#' } else { '.' });
+        let occ = crate::coral::Occupancy::new(grid.w * FINE, grid.h * FINE);
+        let fine = Fine { grid: &grid, occ: &occ };
+        let sp = small_world(3).corals.species[0].clone();
+        let x = 20 + sp.stony.as_ref().unwrap().branch_radius_cells.ceil() as usize;
+        let frag = shop_frag(&fine, None, &sp, x, 30).unwrap();
+        let r = sp.stony.as_ref().unwrap().branch_radius_cells.ceil() as usize;
+        let far =
+            frag.cells.iter().map(|c| (c.0.abs_diff(x).pow(2) + c.1.abs_diff(30).pow(2)) as f64).fold(0.0, f64::max);
+        let reach = far.sqrt().round() as usize + r + 1;
+        assert!((17..=18).contains(&reach), "{reach} fine cells from the foot");
+        assert_eq!(frag.clone(), shop_frag(&fine, None, &sp, x, 30).unwrap(), "the same place, the same frag");
+    }
+
+    #[test]
+    fn an_upright_frag_branches_near_its_foot_and_no_branch_points_down() {
+        let w = small_world(3);
+        let (frag, (_, y)) = frag_of(&w, 0);
+        let sp = &w.corals.species[0];
+        let st = sp.stony.as_ref().unwrap();
+        let up = std::f32::consts::FRAC_PI_2;
+        assert!(frag.tips.iter().all(|t| t.angle.abs() <= up), "{:?}", frag.tips);
+        // it forks within FORK_SHARE of fork_every_cells above its foot: two tips there
+        let first_fork = (st.fork_every_cells * FORK_SHARE).ceil() as usize;
+        assert!(first_fork <= 4, "about a centimetre: {first_fork} cells");
+        assert!(frag.tips.len() >= 4, "{} tips", frag.tips.len());
+        // its branches are three cells across (9 mm)
+        let row = y - first_fork + 1;
+        let at = |row: usize| frag.cells.iter().filter(|c| c.1 == row).count();
+        assert_eq!(at(row), 3, "one branch below the first fork");
     }
 
     #[test]
@@ -426,7 +637,8 @@ mod tests {
         let w = small_world(3);
         let (x, y) = crate::testutil::frag_site(&w, 0, Layer::Rock, 0, 0);
         let small = Corals::shape_of(&w.fine(Layer::Rock), None, &w.corals.species[0], x, y, Frag::Small).unwrap();
-        assert_eq!((small.cells.len(), small.tips.len()), (13, 1));
+        let r = crate::testutil::pocillopora_radius(&w);
+        assert_eq!((small.cells.len(), small.tips.len()), (crate::testutil::disc_cells(r), 1));
         assert_eq!(SHOP_FRAG_M, 0.05);
     }
 }

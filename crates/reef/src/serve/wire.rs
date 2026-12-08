@@ -780,7 +780,10 @@ mod tests {
         assert_eq!(m["no2"], 0.0004);
         assert_eq!((m["clear_days"].as_u64(), m["need_clear_days"].as_u64()), (Some(2), Some(5)));
         assert_eq!(m["failed"], false);
-        assert_eq!((m["brown"].as_f64(), m["brown_peak"].as_f64(), m["bloom_fall"].as_f64()), (Some(120.0), Some(300.0), Some(0.5)));
+        assert_eq!(
+            (m["brown"].as_f64(), m["brown_peak"].as_f64(), m["bloom_fall"].as_f64()),
+            (Some(120.0), Some(300.0), Some(0.5))
+        );
     }
 
     #[test]

@@ -970,6 +970,14 @@ body.no-tank #caption {
   pointer-events: none;
 }
 
+/* the layer a frag goes into: Front or Middle */
+#shop .layer-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 4px 0 8px;
+}
+
 /* the verdict beside the frag being placed */
 .ghost-label {
   position: fixed;

@@ -1,14 +1,20 @@
 // The shop: a card for every coral species and colour form, with what it needs and whether
 // the tank has places for it. A key holder places a frag by dragging its card into the tank
 // (design 6.1): the shop slides away, the frag at its true size snaps to the nearest place
-// where it can stand (the server's `api/species/NAME/fit`), a short label beside it gives the
-// verdict, and letting go sets it there (`AddCoral`). Letting go outside the tank, or Escape,
-// cancels. Desktop only.
+// where it can stand in the layer the shop's toggle chose (Front or Middle), a short label
+// beside it gives the layer and the verdict, and letting go sets it there (`AddCoral`).
+// Letting go outside the tank, or Escape, cancels. Desktop only.
+//
+// The places are asked once when the drag begins (`api/species/NAME/places`); the frag snaps
+// and is judged from them in the browser, once per frame (placing.js). Only the frag's exact
+// shape at the place snapped to is asked of the server (`api/species/NAME/fit`), and the frag
+// is drawn coloured at its place before it comes.
 //
 // The first part is pure; `Shop` is the page's.
 
 import { ART_OF_SPECIES } from "./coralscene.js";
 import { ghostShape } from "./ghost.js";
+import { levelWords, snapAt, spotsOf, verdictOf } from "./placing.js";
 import { DEPTH, unproject } from "./projection.js";
 
 const round = (v) => String(Math.round(v));
@@ -30,7 +36,7 @@ export function cardsOf(answers) {
     const p = a.places || {};
     const fitLine = p.both > 0 ? `Places: ${p.both}` :
       `Places: 0 (${
-        !(p.standable > 0) ? "no footing" :
+        !(p.standable > 0) ? (p.full ? "tank full" : "no footing") :
           !(p.lit > 0) ? "light" :
             !(p.swept > 0) ? "current" : "light and current"})`;
     const art = ART_OF_SPECIES[a.name];
@@ -60,11 +66,9 @@ export function brainOf(stock, random = Math.random) {
 // The verdict beside the frag being placed, in a few words, from the server's fit: the light
 // and the current at the snapped place ("light good, current weak"), or "no room here" when
 // nothing snapped.
-const LEVEL_WORD = { "too little": "weak", ok: "good", "too much": "too strong" };
 export function verdictWords(fit) {
   if (!fit || !fit.snapped || !fit.can_place) return "no room here";
-  const word = (level) => LEVEL_WORD[level] || level;
-  return `light ${word(fit.light)}, current ${word(fit.flow)}`;
+  return levelWords(fit.light, fit.flow);
 }
 
 // Art pixels per fine cell (1.5 mm art pixels, 3 mm fine cells).
@@ -165,13 +169,23 @@ export const DRAG_START_PX = 4;
 // How long the label stays after a drop that set nothing, milliseconds. Display choice.
 const LABEL_STAYS_MS = 4000;
 
+// How many exact shapes a drag keeps, for places the frag comes back to. Display choice.
+const SHAPES_KEPT = 32;
+
+// The layers' names on the toggle and in the label (the rock layer is the middle of the
+// tank's depth; the back holds no coral).
+export const LAYER_NAME = Object.freeze({ rock: "Middle", front: "Front" });
+
+const placeKey = (p) => `${p.layer}:${p.x}:${p.y}`;
+
 // `root`: the panel (index.html; parts by `data-shop`). `api`: the page's Api. `shop`: the
 // URL of the shop's pictures. `keyNow()`: the key or null. `tankNow()`: what the page shows:
-// `{ artAt(clientX, clientY), placeOf(art), hold(on), live, ghost(shape, form) }`, or null
-// without a tank. `placeOf` turns the picture's art pixel into a place (placeUnder); `hold`
-// keeps the view from drifting while a frag is being placed, so the place judged is the place
-// it is set at; `ghost` draws the frag being placed (ghost.js: ghostShape; null: none).
-// `options`: `gapMs` between the fit's questions, and `now`, `setTimeout` for tests.
+// `{ artAt(clientX, clientY), scene, hold(on), live, ghost(shape, form) }`, or null without a
+// tank. `scene` (scene.js: `width`, `height`, `cellsWide`, `rockMask`) says the picture's size
+// and where the rock lies; `hold` keeps the view from drifting while a frag is being placed,
+// so the place shown is the place it is set at; `ghost` draws the frag being placed (ghost.js:
+// ghostShape; null: none). `options`: `frame` (runs a function at the next frame), and
+// `setTimeout`, `now` for tests.
 export class Shop {
   constructor(root, api, shop, keyNow, tankNow, options = {}) {
     this.root = root;
@@ -181,22 +195,32 @@ export class Shop {
     this.keyNow = keyNow;
     this.tankNow = tankNow;
     this.later = options.setTimeout || ((fn, ms) => globalThis.setTimeout(fn, ms));
+    this.frame = options.frame || ((fn) => (globalThis.requestAnimationFrame || ((f) => globalThis.setTimeout(f, 16)))(fn));
     this.part = (name) => root.querySelector(`[data-shop="${name}"]`);
     this.cards = [];
     this.open = false;
+    // the layer a frag goes into: "rock" (Middle) or "front", kept while the page lives
+    this.layer = "rock";
     // told of an accepted placing, and of every refusal (main.js: the advice, the key)
     this.onAccepted = () => {};
     this.onRefused = () => {};
     this.busy = false;
-    // the frag being placed: its card, the place under the pointer, the newest fit there,
-    // and the last fit that snapped (the grey frag's shape); null when none is
+    // the frag being placed (begin), or null
     this.drag = null;
     // the label beside the frag, or null
     this.label = null;
+    // the exact shape of the place snapped to: one question at a time, the newest place wins;
+    // every answer is kept in the drag's shapes, for a place the frag comes back to
     this.fit = new DragFit(
-      (p) => this.api.fit(p.species, p.layer, p.x, p.y),
-      (place, fit) => this.fitCame(fit, place),
-      { gapMs: options.gapMs, now: options.now, setTimeout: options.setTimeout });
+      (p) => this.askShape(p),
+      () => this.update(true),
+      { gapMs: 0, now: options.now, setTimeout: options.setTimeout });
+    const toggle = this.part("layer");
+    if (toggle) {
+      for (const button of toggle.querySelectorAll("[data-layer]")) {
+        button.addEventListener("click", () => this.setLayer(button.getAttribute("data-layer")));
+      }
+    }
     // (before the menu's and the inspector's: Escape while placing ends the placing only)
     this.doc.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || !this.drag) return;
@@ -227,6 +251,16 @@ export class Shop {
     this.open = open;
     if (!open && this.drag) this.cancel();
     if (open) this.read();
+  }
+
+  // The toggle: the layer the next frags go into ("rock" or "front").
+  setLayer(layer) {
+    this.layer = layer === "front" ? "front" : "rock";
+    const toggle = this.part("layer");
+    if (!toggle) return;
+    for (const button of toggle.querySelectorAll("[data-layer]")) {
+      button.setAttribute("aria-pressed", String(button.getAttribute("data-layer") === this.layer));
+    }
   }
 
   // The view stands still while a frag is being placed.
@@ -321,62 +355,117 @@ export class Shop {
     el.addEventListener("lostpointercapture", end);
   }
 
-  // Placing begins: the shop slides away, the tank stands still.
+  // Placing begins: the shop slides away, the tank stands still, and the species' places are
+  // asked. `spots`: the places on the fine grid (placing.js spotsOf), null until they come;
+  // `failed`: they could not be had; `at`: the pointer; `snapped`: the place snapped to (or
+  // null); `shapes`: exact shapes by place; `last`: the newest exact shape (the frag drawn
+  // before a place's own comes); `drawn`: what is drawn, to draw only what changed.
   begin(card) {
-    this.drag = { card, place: null, fit: null, judged: null, last: null };
+    const drag = { card, spots: null, failed: false, at: null, snapped: null, shapes: new Map(), last: null, drawn: null,
+      due: false };
+    this.drag = drag;
     this.root.classList.add("away");
     this.hold(true);
     this.dropLabel();
     this.label = this.el("p", "", { class: "ghost-label", role: "status" });
     this.label.hidden = true;
     this.doc.body.append(this.label);
+    this.api.places(card.species).then((answer) => {
+      if (this.drag !== drag) return;
+      const scene = this.sceneNow();
+      if (!scene) return;
+      drag.spots = spotsOf(answer, Math.floor(scene.width / FINE_PX), Math.floor(scene.height / FINE_PX));
+      this.update(true);
+    }, () => {
+      if (this.drag !== drag) return;
+      drag.failed = true;
+      this.update(true);
+    });
   }
 
-  showGhost(shape) {
+  sceneNow() {
     const tank = this.tankNow();
-    if (tank) tank.ghost(shape, this.drag ? this.drag.card.form : null);
+    return tank ? tank.scene : null;
   }
 
-  // The pointer is at (x, y) of the window while placing.
+  // The exact shape of a place snapped to, from the server; kept in the drag's shapes when it
+  // is the frag at that place (an answer that snapped elsewhere, the tank having changed, is
+  // not its shape).
+  askShape(p) {
+    const drag = this.drag;
+    return this.api.fit(p.species, p.layer, p.x, p.y).then((fit) => {
+      const s = fit && fit.snapped;
+      if (drag && s && s.layer === p.layer && s.x === p.x && s.y === p.y && (fit.cells || []).length > 0) {
+        drag.shapes.set(placeKey(p), fit);
+        if (drag.shapes.size > SHAPES_KEPT) drag.shapes.delete(drag.shapes.keys().next().value);
+        drag.last = fit;
+      }
+      return fit;
+    });
+  }
+
+  // The pointer is at (x, y) of the window while placing: the label follows at once, the frag
+  // at the next frame (moves between two frames are one).
   moveTo(x, y) {
     const d = this.drag;
-    const tank = this.tankNow();
-    const art = tank && tank.artAt(x, y);
-    const place = art ? tank.placeOf(art) : null;
-    d.place = place;
+    d.at = { x, y };
     this.label.style.left = `${Math.round(x + 18)}px`;
     this.label.style.top = `${Math.round(y + 18)}px`;
+    if (d.due) return;
+    d.due = true;
+    this.frame(() => {
+      if (this.drag !== d) return;
+      d.due = false;
+      this.update();
+    });
+  }
+
+  // Where the pointer at (x, y) of the window puts the frag: `{ place, art }`, where `place` is
+  // the place snapped to (`snapped: true`, from placing.js snapAt) or, with none near, the
+  // pointer's own fine cell at the chosen layer's depth (`snapped: false`); `art` null off the
+  // tank.
+  placeAt(x, y) {
+    const tank = this.tankNow();
+    const art = tank && tank.artAt(x, y);
+    if (!art) return { place: null, art: null };
+    const scene = tank.scene;
+    const hit = snapAt(this.drag.spots, this.layer, scene.width, scene.height, art.x, art.y);
+    if (hit) return { place: { ...hit, snapped: true }, art };
+    const depth = this.layer === "front" ? DEPTH.front : DEPTH.rock;
+    const [ux, uy] = unproject(scene.width, art.x, art.y, depth);
+    const clamp = (v, n) => Math.min(Math.floor(n / FINE_PX) - 1, Math.max(0, Math.floor(v / FINE_PX)));
+    return { place: { layer: this.layer, x: clamp(ux, scene.width), y: clamp(uy, scene.height), snapped: false,
+      overRock: false }, art };
+  }
+
+  // Draws the frag where the pointer puts it, if that changed (or `again`: a shape or the
+  // places came).
+  update(again = false) {
+    const d = this.drag;
+    if (!d || !d.at) return;
+    const tank = this.tankNow();
+    const { place } = this.placeAt(d.at.x, d.at.y);
+    d.snapped = place && place.snapped ? place : null;
     if (!place) {
       // off the tank: no frag, no verdict
-      d.fit = null;
       this.fit.at(null);
-      this.showGhost(null);
+      if (d.drawn !== null) tank && tank.ghost(null, null);
+      d.drawn = null;
       this.label.hidden = true;
       return;
     }
-    const asked = { species: d.card.species, ...place };
-    this.fit.at(asked);
-    // the frag goes with the pointer at once, grey, and does not wait for the server: its
-    // answer for this place then snaps and colours it
-    if (!d.fit || !d.fit.snapped || !samePlace(d.judged, asked)) this.showGhost(ghostShape(null, place, d.last, d.card.soft));
-  }
-
-  // The server's fit of the place under the pointer (null: the question failed).
-  fitCame(fit, place = null) {
-    const d = this.drag;
-    if (!d || !d.place) return;
-    d.fit = fit;
-    d.judged = place;
-    if (fit === null) {
-      this.showGhost(null);
-      this.label.textContent = "not judged";
-      this.label.hidden = false;
-      return;
+    const exact = place.snapped ? d.shapes.get(placeKey(place)) || null : null;
+    if (place.snapped && !exact) this.fit.at({ species: d.card.species, layer: place.layer, x: place.x, y: place.y });
+    else this.fit.at(null);
+    const key = `${placeKey(place)}:${place.snapped}:${exact ? 1 : 0}`;
+    if (key !== d.drawn || again) {
+      d.drawn = key;
+      if (tank) tank.ghost(ghostShape(exact, place, d.last, d.card.soft, tank.scene), d.card.form);
     }
-    if (fit.snapped) d.last = fit;
-    this.showGhost(ghostShape(fit, d.place, d.last, d.card.soft));
-    this.label.textContent = verdictWords(fit);
-    this.label.hidden = false;
+    if (place.snapped) this.label.textContent = `${LAYER_NAME[place.layer]} · ${verdictOf(place.code)}`;
+    else if (d.spots) this.label.textContent = d.spots.full ? "tank full" : "no room here";
+    else if (d.failed) this.label.textContent = "not judged";
+    this.label.hidden = !d.spots && !d.failed;
   }
 
   // Placing ends: no frag on the tank, the shop back, the tank free to drift.
@@ -411,28 +500,31 @@ export class Shop {
     }, LABEL_STAYS_MS);
   }
 
-  // Letting go at (x, y) of the window: outside the tank nothing happens; where nothing
-  // snapped nothing is set; else the frag is set at the snapped place.
+  // Letting go at (x, y) of the window: outside the tank nothing happens; before the places
+  // came, or where nothing snaps, nothing is set; else the frag is set at the place it snaps
+  // to there, whether or not its exact shape has come.
   async drop(x, y) {
-    const { card, judged, place } = this.drag;
-    let { fit } = this.drag;
+    const d = this.drag;
+    const { card, spots } = d;
+    // the frag is drawn where it is let go before it is set there (a frame may not have come)
+    d.at = { x, y };
+    this.update();
+    const { place } = this.placeAt(x, y);
     const tank = this.tankNow();
     // (a panel lying over the tank there takes the drop: nothing is set under it)
     const top = this.doc.elementFromPoint ? this.doc.elementFromPoint(x, y) : null;
-    const over = tank && tank.artAt(x, y) && !(top && top.closest && top.closest(".panel"));
+    const over = place && !(top && top.closest && top.closest(".panel"));
     this.finish();
     if (!over) {
       this.dropLabel();
       return;
     }
-    // the server's word on another place than the one let go over counts for nothing: the
-    // frag had moved on and its place was not yet judged
-    if (!place || !samePlace(judged, { species: card.species, ...place })) {
+    if (!spots) {
       this.keepLabel("not judged");
       return;
     }
-    if (!fit || !fit.snapped) {
-      this.keepLabel(verdictWords(fit));
+    if (!place.snapped) {
+      this.keepLabel(spots.full ? "tank full" : "no room here");
       return;
     }
     const key = this.keyNow();
@@ -442,8 +534,9 @@ export class Shop {
     }
     this.busy = true;
     this.label.textContent = "placing";
+    this.label.hidden = false;
     try {
-      await this.api.post("api/command", addCoralOf(card, fit.snapped, brainOf(card.stock)), key);
+      await this.api.post("api/command", addCoralOf(card, place, brainOf(card.stock)), key);
       this.dropLabel();
       this.say(`set: ${card.title}`);
       this.onAccepted();

@@ -165,6 +165,14 @@ export class Api {
     };
   }
 
+  // Every place of both layers where a frag of species `name` can stand
+  // (`api/species/NAME/places`): `{ rock: [x, y, code, ...], front: [...] }` (placing.js
+  // reads them), missing lists empty. Waits its turn in the budget. Rejects with ApiError.
+  async places(name) {
+    const a = await this.get(`api/species/${encodeURIComponent(name)}/places`);
+    return { rock: Array.isArray(a.rock) ? a.rock : [], front: Array.isArray(a.front) ? a.front : [] };
+  }
+
   // Cuts stalk `stalk` (its index among the colony's stalks, in the order of the shapes
   // picture) off the soft colony `id`; a key holder's command. The answer (`{ step, saved }`).
   // Rejects with ApiError (422 with the tank's reason).

@@ -43,6 +43,7 @@ test("a_card_says_why_no_place_suits", () => {
   assert.equal(line({ standable: 9, lit: 3, swept: 0, both: 0 }), "Places: 0 (current)");
   assert.equal(line({ standable: 9, lit: 3, swept: 4, both: 0 }), "Places: 0 (light and current)");
   assert.equal(line({ standable: 9, lit: 3, swept: 4, both: 1 }), "Places: 1");
+  assert.equal(line({ standable: 0, lit: 0, swept: 0, both: 0, full: true }), "Places: 0 (tank full)");
 });
 
 test("a_frag_comes_with_a_network_of_the_stock", () => {
@@ -184,6 +185,19 @@ test("over_the_middle_of_a_rock_face_a_frag_goes_in_front_of_the_rock", () => {
 const CARD = { species: "pocillopora_damicornis", form: "pink", title: "Pocillopora damicornis, pink", latin: "",
   origin: "", needs: [], fitLine: "", stock: 0, portrait: null };
 
+// The tank of the drag tests: 800 × 360 art pixels at one CSS pixel each, cells of 4 art
+// pixels (200 to a row), no rock in the rock mask.
+const TANK_W = 800;
+const TANK_H = 360;
+const SCENE = { width: TANK_W, height: TANK_H, cellsWide: 200, rockMask: new Uint8Array(200 * 90) };
+
+// The fine cell the picture's art pixel (px, py) means at depth `d`.
+const fineAt = (px, py, d) => unproject(TANK_W, px, py, d).map((v) => Math.floor(v / 2));
+
+// The pointer over the tank at (300, 200) means, at the rock's depth, fine cell (145, 103);
+// a rock layer place at (150, 104) is within 3 cm of it.
+const PLACES = { rock: [150, 104, 1, 10, 10, 5], front: [100, 150, 5] };
+
 const SNAPPED = {
   snapped: { layer: "rock", x: 150, y: 104 },
   cells: [[150, 104], [151, 104], [150, 103]],
@@ -191,13 +205,15 @@ const SNAPPED = {
   tips: [{ x: 150, y: 100, dir: 0 }],
   can_place: true, reason: null, light: "ok", flow: "too little",
 };
-const NOTHING = { snapped: null, cells: [], stalks: [], tips: [], can_place: false, reason: "no", light: "ok", flow: "ok" };
 
-// A shop panel on a fake page, a tank 800 x 360 art pixels at one CSS pixel each (the rock
-// layer's fine cell under the pointer is the place), and an api whose answers the test gives.
-function shopOn({ key = "k".repeat(24) } = {}) {
+// A shop panel on a fake page, with the Front | Middle toggle, the tank above, and an api
+// whose answers the test gives. `frame` runs a frame's work (default: at once).
+function shopOn({ key = "k".repeat(24), frame = (fn) => fn() } = {}) {
   const doc = new FakeDocument();
   const root = build(doc, ["section", { id: "shop" }, ["p", { "data-shop": "result" }], ["p", { "data-shop": "note" }],
+    ["p", { "data-shop": "layer" },
+      ["button", { "data-layer": "front", "aria-pressed": "false" }, "Front"],
+      ["button", { "data-layer": "rock", "aria-pressed": "true" }, "Middle"]],
     ["div", { "data-shop": "cards" }]]);
   doc.body.append(root);
   const api = {
@@ -207,6 +223,10 @@ function shopOn({ key = "k".repeat(24) } = {}) {
     fit(name, layer, x, y) {
       return new Promise((resolve) => this.fits.push({ name, layer, x, y, resolve }));
     },
+    places(name) {
+      return new Promise((resolve, reject) => this.placesAsked.push({ name, resolve, reject }));
+    },
+    placesAsked: [],
     post(path, body, k) {
       this.posts.push({ path, body, key: k });
       return this.refuse ? Promise.reject(this.refuse) : Promise.resolve({ step: 1, saved: false });
@@ -214,8 +234,8 @@ function shopOn({ key = "k".repeat(24) } = {}) {
     get: async () => [],
   };
   const tank = {
-    artAt: (x, y) => (x >= 0 && x < 800 && y >= 0 && y < 360 ? { x, y } : null),
-    placeOf: (art) => ({ layer: "rock", x: Math.floor(art.x / 2), y: Math.floor(art.y / 2) }),
+    artAt: (x, y) => (x >= 0 && x < TANK_W && y >= 0 && y < TANK_H ? { x, y } : null),
+    scene: SCENE,
     held: false,
     hold(on) {
       this.held = on;
@@ -229,14 +249,23 @@ function shopOn({ key = "k".repeat(24) } = {}) {
       return this.ghosts.length ? this.ghosts[this.ghosts.length - 1] : null;
     },
   };
-  const shop = new Shop(root, api, "shop/", () => key, () => tank, { gapMs: 0, setTimeout: () => 0 });
+  const shop = new Shop(root, api, "shop/", () => key, () => tank, { setTimeout: () => 0, frame });
   shop.open = true;
   shop.cards = [CARD];
   shop.render();
   const card = root.querySelector(".card");
   const at = (type) => (x, y) => card.dispatch({ type, clientX: x, clientY: y, pointerId: 1, button: 0, isPrimary: true });
   const label = () => doc.body.querySelector(".ghost-label");
-  return { doc, root, api, tank, shop, card, down: at("pointerdown"), move: at("pointermove"), up: at("pointerup"), label };
+  const button = (layer) => root.querySelector(`[data-layer="${layer}"]`);
+  // starts a drag and gives the places
+  const dragWith = async (places = PLACES) => {
+    at("pointerdown")(900, 50);
+    at("pointermove")(906, 50);
+    api.placesAsked[api.placesAsked.length - 1].resolve(places);
+    await settle();
+  };
+  return { doc, root, api, tank, shop, card, down: at("pointerdown"), move: at("pointermove"), up: at("pointerup"), label,
+    button, dragWith };
 }
 
 test("dragging_a_card_starts_placing_and_hides_the_shop", () => {
@@ -248,9 +277,10 @@ test("dragging_a_card_starts_placing_and_hides_the_shop", () => {
   assert.ok(t.shop.placing);
   assert.ok(t.root.classList.contains("away"), "the shop slides away");
   assert.ok(t.tank.held, "the tank does not drift while placing");
-  // over the tank, the place is asked
+  assert.deepEqual(t.api.placesAsked.map((p) => p.name), ["pocillopora_damicornis"], "the places are asked once");
   t.move(300, 200);
-  assert.deepEqual(t.api.fits.map((f) => [f.name, f.layer, f.x, f.y]), [["pocillopora_damicornis", "rock", 150, 100]]);
+  t.move(310, 200);
+  assert.equal(t.api.placesAsked.length, 1);
 });
 
 test("a_click_without_movement_does_not_start_placing", async () => {
@@ -261,51 +291,66 @@ test("a_click_without_movement_does_not_start_placing", async () => {
   await settle();
   assert.ok(!t.shop.placing);
   assert.ok(!t.root.classList.contains("away"));
-  assert.deepEqual([t.api.fits.length, t.api.posts.length, t.tank.ghosts.length], [0, 0, 0]);
+  assert.deepEqual([t.api.placesAsked.length, t.api.fits.length, t.api.posts.length, t.tank.ghosts.length], [0, 0, 0, 0]);
 });
 
-test("the_ghost_is_the_frags_cells_at_the_snapped_place", async () => {
+test("the_ghost_is_coloured_at_the_snapped_place_before_its_shape_comes", async () => {
   const t = shopOn();
-  t.down(900, 50);
+  await t.dragWith();
+  assert.deepEqual(fineAt(300, 200, DEPTH.rock), [145, 103]);
+  t.move(300, 200);
+  const ghost = t.tank.shownGhost;
+  assert.equal(ghost.grey, false, "the place is judged: coloured");
+  assert.equal(ghost.layer, "rock");
+  assert.ok(ghost.cells.some(([x, y]) => x === 150 && y === 104), "its foot is the snapped place");
+  assert.equal(t.label().textContent, "Middle · light good, current weak");
+  assert.ok(!t.label().hidden);
+  // the exact shape is asked for the snapped place
+  assert.deepEqual(t.api.fits.map((f) => [f.name, f.layer, f.x, f.y]), [["pocillopora_damicornis", "rock", 150, 104]]);
+});
+
+test("the_ghost_takes_the_frags_cells_when_they_come", async () => {
+  const t = shopOn();
+  await t.dragWith();
   t.move(300, 200);
   t.api.fits[0].resolve(SNAPPED);
   await settle();
   assert.deepEqual(t.tank.shownGhost, {
-    layer: "rock", cells: SNAPPED.cells, stalks: SNAPPED.stalks, tips: SNAPPED.tips, grey: false, form: "pink",
+    layer: "rock", cells: SNAPPED.cells, stalks: SNAPPED.stalks, tips: SNAPPED.tips, grey: false, overRock: false,
+    form: "pink",
   });
-  assert.equal(t.label().textContent, "light good, current weak");
-  assert.ok(!t.label().hidden);
+  // back at the same place later: the shape is kept, not asked again
+  t.move(700, 50);
+  t.move(300, 200);
+  assert.equal(t.api.fits.filter((f) => f.x === 150 && f.y === 104).length, 1);
+  assert.deepEqual(t.tank.shownGhost.cells, SNAPPED.cells);
 });
 
 test("where_nothing_fits_the_ghost_is_grey_and_a_drop_places_nothing", async () => {
   const t = shopOn();
-  t.down(900, 50);
-  t.move(300, 200);
-  t.api.fits[0].resolve(NOTHING);
-  await settle();
+  await t.dragWith();
+  t.move(500, 300);
   const ghost = t.tank.shownGhost;
   assert.equal(ghost.grey, true);
   assert.equal(ghost.layer, "rock");
-  assert.ok(ghost.cells.length > 0, "a frag's shape all the same");
-  // it stands at the pointer's own place: its foot is the place's fine cell
-  assert.ok(ghost.cells.some(([x, y]) => x === 150 && y === 100), JSON.stringify(ghost.cells));
+  const [fx, fy] = fineAt(500, 300, DEPTH.rock);
+  assert.ok(ghost.cells.some(([x, y]) => x === fx && y === fy), "it stands at the pointer's own place");
   assert.equal(t.label().textContent, "no room here");
   // it follows the pointer
-  t.move(310, 200);
-  assert.ok(t.tank.shownGhost.cells.some(([x, y]) => x === 155 && y === 100));
-  t.up(310, 200);
+  t.move(510, 300);
+  const [gx] = fineAt(510, 300, DEPTH.rock);
+  assert.ok(t.tank.shownGhost.cells.some(([x, y]) => x === gx && y === fy));
+  t.up(510, 300);
   await settle();
   assert.equal(t.api.posts.length, 0, "no AddCoral is sent");
   assert.ok(!t.root.classList.contains("away"), "the shop comes back");
   assert.equal(t.tank.shownGhost, null);
 });
 
-test("letting_go_places_at_the_snapped_place", async () => {
+test("a_drop_sets_the_frag_at_the_snapped_place_without_waiting_for_its_shape", async () => {
   const t = shopOn();
-  t.down(900, 50);
+  await t.dragWith();
   t.move(300, 200);
-  t.api.fits[0].resolve(SNAPPED);
-  await settle();
   t.up(300, 200);
   await settle();
   assert.deepEqual(t.api.posts, [{
@@ -322,10 +367,8 @@ test("letting_go_places_at_the_snapped_place", async () => {
 
 test("letting_go_outside_the_tank_cancels", async () => {
   const t = shopOn();
-  t.down(900, 50);
+  await t.dragWith();
   t.move(300, 200);
-  t.api.fits[0].resolve(SNAPPED);
-  await settle();
   t.move(900, 500);
   assert.equal(t.tank.shownGhost, null, "no ghost outside the tank");
   t.up(900, 500);
@@ -337,10 +380,8 @@ test("letting_go_outside_the_tank_cancels", async () => {
 
 test("escape_cancels", async () => {
   const t = shopOn();
-  t.down(900, 50);
+  await t.dragWith();
   t.move(300, 200);
-  t.api.fits[0].resolve(SNAPPED);
-  await settle();
   t.doc.dispatch({ type: "keydown", key: "Escape" });
   assert.ok(!t.shop.placing);
   assert.ok(!t.root.classList.contains("away"));
@@ -354,10 +395,8 @@ test("a_refused_placing_says_why", async () => {
   const t = shopOn();
   t.api.refuse = Object.assign(new Error("refused: fine cell (150, 104) is taken (status 422)"),
     { status: 422, text: "refused: fine cell (150, 104) is taken" });
-  t.down(900, 50);
+  await t.dragWith();
   t.move(300, 200);
-  t.api.fits[0].resolve(SNAPPED);
-  await settle();
   t.up(300, 200);
   await settle();
   assert.equal(t.api.posts.length, 1);
@@ -374,32 +413,36 @@ test("without_the_key_cards_do_not_drag", async () => {
   await settle();
   assert.ok(!t.shop.placing);
   assert.ok(!t.root.classList.contains("away"));
-  assert.deepEqual([t.api.fits.length, t.api.posts.length], [0, 0]);
+  assert.deepEqual([t.api.placesAsked.length, t.api.fits.length, t.api.posts.length], [0, 0, 0]);
   assert.equal(t.root.querySelector(".frag"), null, "no Take a frag button");
 });
 
-test("a_drop_where_the_place_is_not_yet_judged_sets_nothing", async () => {
-  const t = shopOn();
-  t.down(900, 50);
-  t.move(300, 200);
-  t.api.fits[0].resolve(SNAPPED);
-  await settle();
-  // the pointer moves on and lets go before the server has judged the new place
-  t.move(500, 300);
-  t.up(500, 300);
-  await settle();
-  assert.equal(t.api.posts.length, 0, "the frag is not set at the place left behind");
-  assert.equal(t.label().textContent, "not judged");
+test("before_the_map_comes_the_frag_is_grey_and_a_drop_sets_nothing", async () => {
+  for (const fails of [false, true]) {
+    const t = shopOn();
+    t.down(900, 50);
+    t.move(906, 50);
+    if (fails) {
+      t.api.placesAsked[0].reject(new Error("busy"));
+      await settle();
+    }
+    t.move(300, 200);
+    assert.equal(t.tank.shownGhost.grey, true, `fails: ${fails}`);
+    assert.equal(t.api.fits.length, 0, "no shape is asked without a snapped place");
+    t.up(300, 200);
+    await settle();
+    assert.equal(t.api.posts.length, 0, "nothing is set");
+    assert.equal(t.label().textContent, "not judged");
+  }
 });
 
 test("the_cards_are_not_rebuilt_under_a_drag", async () => {
   const t = shopOn();
-  t.down(900, 50);
+  await t.dragWith();
   t.move(300, 200);
   t.shop.render();
   assert.equal(t.root.querySelector(".card"), t.card, "the card dragged stays");
-  t.api.fits[0].resolve(NOTHING);
-  await settle();
+  t.doc.dispatch({ type: "keydown", key: "Escape" });
   t.up(300, 200);
   await settle();
   assert.ok(!t.shop.placing);
@@ -411,18 +454,109 @@ test("a_placing_tells_the_page_it_was_accepted_or_refused", async () => {
   const told = [];
   t.shop.onAccepted = () => told.push("accepted");
   t.shop.onRefused = (err) => told.push(err.status);
-  t.down(900, 50);
+  await t.dragWith();
   t.move(300, 200);
-  t.api.fits[0].resolve(SNAPPED);
-  await settle();
   t.up(300, 200);
   await settle();
   t.api.refuse = { status: 401, text: "" };
-  t.down(900, 50);
+  await t.dragWith();
   t.move(300, 200);
-  t.api.fits[1].resolve(SNAPPED);
-  await settle();
   t.up(300, 200);
   await settle();
   assert.deepEqual(told, ["accepted", 401]);
+});
+
+test("the_toggle_decides_the_layer_and_is_kept", async () => {
+  const t = shopOn();
+  assert.equal(t.shop.layer, "rock", "Middle at first");
+  t.button("front").dispatch({ type: "click" });
+  assert.equal(t.shop.layer, "front");
+  assert.equal(t.button("front").getAttribute("aria-pressed"), "true");
+  assert.equal(t.button("rock").getAttribute("aria-pressed"), "false");
+  // closing and opening the shop keeps it
+  t.shop.setOpen(false);
+  t.shop.setOpen(true);
+  await settle();
+  assert.equal(t.shop.layer, "front");
+  // a drag now snaps to the front layer's places only: the front place at (100, 150), drawn
+  // at the front layer's depth
+  await t.dragWith();
+  const [px, py] = project(TANK_W, 2 * 100 + 1, 2 * 150 + 1, DEPTH.front);
+  t.move(Math.round(px), Math.round(py));
+  const ghost = t.tank.shownGhost;
+  assert.equal(ghost.layer, "front");
+  assert.equal(ghost.grey, false);
+  assert.ok(ghost.cells.some(([x, y]) => x === 100 && y === 150), JSON.stringify(ghost.cells.slice(0, 3)));
+  assert.equal(t.label().textContent, "Front · light good, current good");
+  t.up(Math.round(px), Math.round(py));
+  await settle();
+  assert.equal(t.api.posts[0].body.AddCoral.layer, "Front");
+  // over the rock layer's place it finds nothing of the front layer
+  await t.dragWith();
+  t.move(300, 200);
+  assert.equal(t.tank.shownGhost.grey, true);
+});
+
+test("moves_in_one_frame_snap_once", async () => {
+  const frames = [];
+  const t = shopOn({ frame: (fn) => frames.push(fn) });
+  await t.dragWith();
+  const before = t.tank.ghosts.length;
+  t.move(300, 200);
+  t.move(301, 200);
+  t.move(302, 201);
+  assert.equal(frames.length, 1, "one frame asked for three moves");
+  assert.equal(t.tank.ghosts.length, before, "nothing drawn before the frame");
+  frames.shift()();
+  assert.equal(t.tank.ghosts.length, before + 1, "drawn once");
+  // a move within the same snapped place draws nothing new
+  t.move(303, 201);
+  frames.shift()();
+  assert.equal(t.tank.ghosts.length, before + 1);
+});
+
+test("in_a_full_tank_the_label_says_so_and_a_drop_sets_nothing", async () => {
+  const t = shopOn();
+  await t.dragWith({ rock: [], front: [], full: true });
+  t.move(300, 200);
+  assert.equal(t.tank.shownGhost.grey, true);
+  assert.equal(t.label().textContent, "tank full");
+  t.up(300, 200);
+  await settle();
+  assert.equal(t.api.posts.length, 0);
+  assert.equal(t.label().textContent, "tank full");
+});
+
+test("a_drop_between_frames_sets_the_frag_where_it_is_drawn", async () => {
+  const frames = [];
+  const t = shopOn({ frame: (fn) => frames.push(fn) });
+  await t.dragWith();
+  t.move(700, 50);
+  frames.splice(0).forEach((fn) => fn());
+  // the pointer reaches the place and is let go before the next frame
+  t.move(300, 200);
+  t.up(300, 200);
+  await settle();
+  const drawn = t.tank.ghosts.filter(Boolean);
+  const last = drawn[drawn.length - 1];
+  assert.ok(last.cells.some(([x, y]) => x === 150 && y === 104) && !last.grey, "drawn at the place set");
+  assert.deepEqual([t.api.posts[0].body.AddCoral.x, t.api.posts[0].body.AddCoral.y], [150, 104]);
+});
+
+test("a_shape_for_another_place_is_not_drawn", async () => {
+  const t = shopOn();
+  await t.dragWith({ rock: [150, 104, 1, 250, 104, 1], front: [] });
+  t.move(300, 200);
+  // the pointer moves on to the other place before the first shape comes
+  const [px, py] = project(TANK_W, 2 * 250 + 1, 2 * 104 + 1, DEPTH.rock);
+  t.move(Math.round(px), Math.round(py));
+  t.api.fits[0].resolve(SNAPPED);
+  await settle();
+  assert.ok(!t.tank.shownGhost.cells.some(([x, y]) => x === 151 && y === 104), "not the first place's cells");
+  assert.ok(t.tank.shownGhost.cells.some(([x, y]) => x === 250 && y === 104));
+  // an answer that snapped elsewhere than asked (the tank changed) is not the shape
+  t.api.fits[1].resolve({ ...SNAPPED, snapped: { layer: "rock", x: 251, y: 104 }, cells: [[251, 104], [999, 1]] });
+  await settle();
+  assert.ok(!t.tank.shownGhost.cells.some(([x]) => x === 999));
+  assert.equal(t.tank.shownGhost.grey, false);
 });

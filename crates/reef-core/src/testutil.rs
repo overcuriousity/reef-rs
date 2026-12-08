@@ -99,6 +99,28 @@ pub fn temp_dir(name: &str) -> std::path::PathBuf {
     dir
 }
 
+/// How many fine cells a branch's disc of radius `r` (fine cells) takes.
+pub fn disc_cells(r: f64) -> usize {
+    let reach = r.ceil() as i64;
+    (-reach..=reach)
+        .flat_map(|dy| (-reach..=reach).map(move |dx| (dx, dy)))
+        .filter(|(dx, dy)| ((dx * dx + dy * dy) as f64) <= r * r)
+        .count()
+}
+
+/// Pocillopora's branch radius in fine cells, as the built-in species has it.
+pub fn pocillopora_radius(w: &crate::world::World) -> f64 {
+    w.corals.species[0].stony.as_ref().unwrap().branch_radius_cells
+}
+
+/// Gives the tank's Pocillopora the branches it had before 2026-12-08 (radius 2, forking
+/// every 8 cells), for tests whose counts were made with that geometry.
+pub fn thick_branches(w: &mut crate::world::World) {
+    let st = w.corals.species[0].stony.as_mut().unwrap();
+    st.branch_radius_cells = 2.0;
+    st.fork_every_cells = 8.0;
+}
+
 /// The smallest allowed tank of `seed`, new, its step 0 at midnight UTC. Making a tank takes a
 /// second or two (the flow field), so each is made once per test run and handed out as clones.
 pub fn small_world(seed: u64) -> crate::world::World {

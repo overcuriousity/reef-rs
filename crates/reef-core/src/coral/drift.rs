@@ -118,7 +118,7 @@ pub fn let_go(
     seed: u64,
     step: u64,
     p: &Params,
-) -> Option<(u32, Layer, Vec<(usize, usize)>)> {
+) -> Option<crate::coral::Settled> {
     let c = corals.colonies.get(colony)?;
     let sp = corals.species.get(c.species as usize)?.clone();
     let so = sp.soft.as_ref()?;

@@ -1932,3 +1932,27 @@ ghost-fed); the diatoms, short of silicate (0.3 µmol/L), do not take the dose.
   runs. Expected, unchecked: the ghost-fed dose test passes narrowly, with nitrite at 36 h near
   1; `gate_run_in` (unfed) still fails on ammonia at 24 h.
 
+## 2026-12-08: Pocillopora's branches thinner, forking closer to the base
+
+Decided by the owner on 2026-12-08, after being shown that the shop frag was a thick stem
+forking once halfway up ("implement thinner branches that fork closer to the base").
+
+- `stony.branch_radius_cells` (pocillopora_damicornis): 2.0 → 1.0. The disc of radius 2 made
+  branches 5 fine cells (15 mm) across; radius 1 makes them 3 cells (9 mm), the thinnest the
+  3 mm grid draws. P. damicornis branches are about 5 to 10 mm thick, thinning to the tips
+  (author's reading of the species, no measurement opened; assumption).
+- `stony.fork_every_cells`: 8.0 → 5.0. A growing tip forks after 0.7 to 1.3 of it (10 to 20
+  mm), and a shop frag first forks after 0.7 of it, about 1 cm above its foot instead of 2.5
+  cm: P. damicornis branches close to its base in short internodes (assumption from the
+  species' form, no measurement opened).
+- `stony.skel_fill` stays 0.17. Its derivation took a round branch of 12 mm; at 9 mm the
+  skeleton per length of branch is (9/12)² = 0.56 of that, and the model's cells per row of
+  branch fall from 5 to 3 (0.6): the same fill keeps the skeleton per length within 10 % of
+  the real ratio. Tissue per length is unchanged in the model (a branch's two edge cells per
+  row touch the water at either radius).
+
+Not run: no multi-day check (CLAUDE.md: on demand only). The stocks were bred for the thick
+branches; the next hatch (to come after the fixes of tissue growth and light adaptation)
+breeds for these. A saved tank holds its species' values and keeps the thick branches until
+`reef migrate` replaces them with the program's (as for every species value); colonies already
+grown keep their cells, and only what grows after takes the new values.

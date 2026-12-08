@@ -51,7 +51,7 @@ fn names_a_year(s: &str) -> bool {
         four.iter().all(u8::is_ascii_digit)
             && (four[0] == b'1' && four[1] >= b'7' || four[0] == b'2' && four[1] == b'0')
             && (i == 0 || !b[i - 1].is_ascii_digit())
-            && b.get(i + 4).map_or(true, |c| !c.is_ascii_digit())
+            && b.get(i + 4).is_none_or(|c| !c.is_ascii_digit())
     })
 }
 

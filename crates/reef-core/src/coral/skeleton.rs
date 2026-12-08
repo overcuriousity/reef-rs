@@ -231,7 +231,17 @@ mod tests {
     use crate::net::Net;
 
     fn stony() -> Stony {
-        built_in().remove(0).stony.unwrap()
+        thick(built_in()).remove(0).stony.unwrap()
+    }
+
+    /// The built-in species with Pocillopora's branches as they were before 2026-12-08
+    /// (radius 2, forking every 8 cells): the geometry the growth tests below count with
+    /// (13 cells to a frag, rims of 5). How a tip grows does not depend on the values.
+    fn thick(mut species: Vec<crate::coral::species::SpeciesDef>) -> Vec<crate::coral::species::SpeciesDef> {
+        let st = species[0].stony.as_mut().unwrap();
+        st.branch_radius_cells = 2.0;
+        st.fork_every_cells = 8.0;
+        species
     }
 
     #[test]
@@ -284,6 +294,11 @@ mod tests {
     const H: usize = 30;
 
     fn stage() -> Stage {
+        stage_with(thick(built_in()), 53)
+    }
+
+    /// The stage with `species`, its Pocillopora frag's foot at fine row `foot`.
+    fn stage_with(species: Vec<crate::coral::species::SpeciesDef>, foot: usize) -> Stage {
         let mut kinds = vec![CellKind::Water; W * H];
         for y in H - 2..H {
             for x in 0..W {
@@ -294,7 +309,7 @@ mod tests {
         let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed: 1 };
         let (fw, fh) = (W * FINE, H * FINE);
         let mut corals = Corals {
-            species: built_in(),
+            species,
             colonies: Vec::new(),
             next_id: 1,
             adrift: Vec::new(),
@@ -303,7 +318,7 @@ mod tests {
             yesterday: Default::default(),
         };
         // the floor's top is fine row 56: a disc of radius 2 around row 53 stands on it
-        add(&mut corals, &grid, &cfg, 40, 53);
+        add(&mut corals, &grid, &cfg, 40, foot);
         let light = LightField { cell: vec![[10.0; N_BANDS]; fw * fh] };
         Stage { grid, cfg, corals, light }
     }
@@ -362,6 +377,26 @@ mod tests {
         assert!(new.iter().all(|(x, y)| c.cells.iter().any(|k| (k.x as usize, k.y as usize) == (*x, *y))));
         assert!(new.iter().all(|(_, y)| *y <= 52), "upwards: {new:?}");
         assert_eq!((c.tips[0].x, c.tips[0].y, c.tips[0].since_fork), (40.0, 52.0, 1.0));
+        s.check();
+    }
+
+    #[test]
+    fn a_thin_branch_grows_a_rim_of_three_and_forks_soon() {
+        // the built-in Pocillopora: a disc of radius 1 (5 cells) on the floor's top row 56
+        let mut s = stage_with(built_in(), 54);
+        let st = built_in().remove(0).stony.unwrap();
+        assert_eq!((st.branch_radius_cells, st.fork_every_cells), (1.0, 5.0));
+        assert_eq!(s.corals.colonies[0].cells.len(), 5);
+        s.corals.colonies[0].skeleton_mol = 1.0; // plenty
+        let new = s.grow(0, 2);
+        assert_eq!(new.len(), 3, "one cell up: the upper rim of a disc of radius 1");
+        let mut steps = 1;
+        while s.corals.colonies[0].tips.len() == 1 {
+            steps += 1;
+            assert!(!s.grow(0, steps * GROW_EVERY + 2).is_empty());
+            assert!(steps <= 7, "a tip forks after 5 cells, give or take 30%");
+        }
+        assert!(steps >= 3, "{steps}");
         s.check();
     }
 

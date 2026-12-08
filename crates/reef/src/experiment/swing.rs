@@ -348,7 +348,7 @@ mod tests {
     fn a_day_with_a_noon_peak_reports_it() {
         let d = dir("peak");
         write_day(&d, 3, &day_lines(3, 1440, peak));
-        let s = measure(&[d.clone()], 3, 3, &HourBasis::Step).unwrap();
+        let s = measure(std::slice::from_ref(&d), 3, 3, &HourBasis::Step).unwrap();
         let day = &s.days[0];
         assert_eq!(day.o2_max_hour, 13.0);
         assert_eq!(day.o2_min_hour, 5.0);
@@ -362,7 +362,7 @@ mod tests {
         assert_eq!(s.mean_o2_swing, Some(day.o2_swing));
         assert_eq!(s.largest_o2_swing.as_ref().unwrap().day, 3);
         // the hour shifts with the clock offset; the light test does not
-        let shifted = measure(&[d.clone()], 3, 3, &HourBasis::Given(2.0)).unwrap();
+        let shifted = measure(std::slice::from_ref(&d), 3, 3, &HourBasis::Given(2.0)).unwrap();
         assert_eq!(shifted.days[0].o2_max_hour, 15.0);
         assert!(shifted.days[0].o2_max_in_light);
         std::fs::remove_dir_all(d).unwrap();
@@ -372,7 +372,7 @@ mod tests {
     fn a_flat_day_has_no_swing() {
         let d = dir("flat");
         write_day(&d, 0, &day_lines(0, 1440, |_| 0.2));
-        let s = measure(&[d.clone()], 0, 0, &HourBasis::Step).unwrap();
+        let s = measure(std::slice::from_ref(&d), 0, 0, &HourBasis::Step).unwrap();
         assert_eq!(s.days[0].o2_swing, 0.0);
         assert_eq!(s.days[0].ph_swing, 0.0);
         assert_eq!(s.mean_o2_swing, Some(0.0));
@@ -386,7 +386,7 @@ mod tests {
         let d = dir("incomplete");
         write_day(&d, 0, &day_lines(0, 1440, peak));
         write_day(&d, 1, &day_lines(1, 600, |h| 0.2 + 0.5 * (h / 10.0)));
-        let s = measure(&[d.clone()], 0, 1, &HourBasis::Step).unwrap();
+        let s = measure(std::slice::from_ref(&d), 0, 1, &HourBasis::Step).unwrap();
         assert_eq!(s.days.len(), 2);
         assert_eq!(s.incomplete_days, vec![1]);
         assert_eq!(s.complete_days, 1);
@@ -416,7 +416,7 @@ mod tests {
         let d = dir("missing");
         write_day(&d, 0, &day_lines(0, 1440, peak));
         write_day(&d, 2, &day_lines(2, 1440, peak));
-        let s = measure(&[d.clone()], 0, 3, &HourBasis::Step).unwrap();
+        let s = measure(std::slice::from_ref(&d), 0, 3, &HourBasis::Step).unwrap();
         assert_eq!(s.missing_days, vec![1, 3]);
         assert_eq!(s.days.len(), 2);
         assert_eq!(s.complete_days, 2);
@@ -428,7 +428,7 @@ mod tests {
     fn a_range_without_rows_finishes_with_no_data() {
         let d = dir("nodata");
         write_day(&d, 0, &day_lines(0, 1440, peak));
-        let s = measure(&[d.clone()], 5, 6, &HourBasis::Step).unwrap();
+        let s = measure(std::slice::from_ref(&d), 5, 6, &HourBasis::Step).unwrap();
         assert!(s.days.is_empty() && s.mean_o2_swing.is_none() && s.peaks_in_light.is_none());
         assert!(table(&s).contains("no data"));
         std::fs::remove_dir_all(d).unwrap();
@@ -439,7 +439,7 @@ mod tests {
         let d = dir("dark");
         let lines: Vec<String> = (0..1440u64).map(|i| chem(i * 6, peak(i as f64 / 60.0), 8.0, 0.0)).collect();
         write_day(&d, 0, &lines);
-        let s = measure(&[d.clone()], 0, 0, &HourBasis::Step).unwrap();
+        let s = measure(std::slice::from_ref(&d), 0, 0, &HourBasis::Step).unwrap();
         assert_eq!(s.days[0].light_hours, 0.0);
         assert_eq!(s.peaks_in_light, Some(0.0));
         std::fs::remove_dir_all(d).unwrap();
@@ -452,7 +452,7 @@ mod tests {
         let last = lines.pop().unwrap();
         lines.push(last[..last.len() / 2].to_string());
         write_day(&d, 0, &lines);
-        let s = measure(&[d.clone()], 0, 0, &HourBasis::Step).unwrap();
+        let s = measure(std::slice::from_ref(&d), 0, 0, &HourBasis::Step).unwrap();
         assert_eq!(s.days[0].chem_rows, 1439);
         std::fs::remove_dir_all(d).unwrap();
     }
@@ -464,7 +464,7 @@ mod tests {
         // the same minute logged again, later in the file, with another value
         lines.push(chem(6 * 100, 0.9, 8.0, 100.0));
         write_day(&d, 0, &lines);
-        let s = measure(&[d.clone()], 0, 0, &HourBasis::Step).unwrap();
+        let s = measure(std::slice::from_ref(&d), 0, 0, &HourBasis::Step).unwrap();
         assert_eq!(s.days[0].chem_rows, 1440);
         assert_eq!(s.days[0].o2_max, 0.9);
         assert!((s.days[0].o2_max_hour - 100.0 / 60.0).abs() < 1e-12);
@@ -476,9 +476,9 @@ mod tests {
         let e = measure(&[PathBuf::from("/nonexistent-reef-log")], 0, 1, &HourBasis::Step).unwrap_err();
         assert!(e.contains("/nonexistent-reef-log"), "{e}");
         let empty = dir("empty");
-        let e = measure(&[empty.clone()], 0, 1, &HourBasis::Step).unwrap_err();
+        let e = measure(std::slice::from_ref(&empty), 0, 1, &HourBasis::Step).unwrap_err();
         assert!(e.contains("no measurement day files"), "{e}");
-        assert!(measure(&[empty.clone()], 3, 1, &HourBasis::Step).is_err());
+        assert!(measure(std::slice::from_ref(&empty), 3, 1, &HourBasis::Step).is_err());
         std::fs::remove_dir_all(empty).unwrap();
     }
 
@@ -493,7 +493,7 @@ mod tests {
             (HourBasis::from_clock(&clock, "w.reef"), false, "world file", Some(6.0)),
         ];
         for (basis, is_step, source, offset) in cases {
-            let s = measure(&[d.clone()], 0, 0, &basis).unwrap();
+            let s = measure(std::slice::from_ref(&d), 0, 0, &basis).unwrap();
             let t = table(&s);
             assert!(t.contains("24 h block of 8640 steps"), "{t}");
             assert!(t.contains("not midnight to midnight"), "{t}");

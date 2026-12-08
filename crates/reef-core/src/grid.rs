@@ -220,7 +220,10 @@ impl Grid {
 
     /// The cell of a porous slot. An inside has no face of its own: this refuses it.
     pub fn slot_xy(&self, slot: usize) -> (usize, usize) {
-        assert!(!self.is_hidden(slot), "slot {slot} is an inside or a face, with no cell face in the slice; use cell_of");
+        assert!(
+            !self.is_hidden(slot),
+            "slot {slot} is an inside or a face, with no cell face in the slice; use cell_of"
+        );
         let cell = self.cell_of_slot[slot] as usize;
         (cell % self.w, cell / self.w)
     }
@@ -308,10 +311,7 @@ mod tests {
         new.check().unwrap();
         // porous: new, old 0 (the rock), new, old 1 to 3 (the sand); insides: new, old 4, new;
         // faces: new, old 5, new
-        assert_eq!(
-            map,
-            vec![None, Some(0), None, Some(1), Some(2), Some(3), None, Some(4), None, None, Some(5), None]
-        );
+        assert_eq!(map, vec![None, Some(0), None, Some(1), Some(2), Some(3), None, Some(4), None, None, Some(5), None]);
         // every old slot is named once, in order
         let named: Vec<u32> = map.iter().flatten().copied().collect();
         assert_eq!(named, vec![0, 1, 2, 3, 4, 5]);

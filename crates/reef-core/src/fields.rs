@@ -366,7 +366,8 @@ mod tests {
         let whole = p.physics.porosity_rock * v.cell_m3;
         for (surface, inside) in g.inside_pairs() {
             let face = g.face_of(surface as usize).unwrap();
-            let (s, i, f) = (v.pore_water_m3[surface as usize], v.pore_water_m3[inside as usize], v.pore_water_m3[face]);
+            let (s, i, f) =
+                (v.pore_water_m3[surface as usize], v.pore_water_m3[inside as usize], v.pore_water_m3[face]);
             assert!((s + i + f - whole).abs() < 1e-18, "slot {surface}: {s} + {i} + {f} vs {whole}");
             assert!(((s + f) / whole - p.physics.rock_surface_share).abs() < 1e-12, "back and face are the skin");
             assert!(f > 0.0 && f < s, "the face's skin is a small part of the outline's");

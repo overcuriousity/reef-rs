@@ -443,6 +443,7 @@ struct Kept {
 }
 
 impl<C: WallClock> Sim<C> {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         world: World,
         store: Store,
@@ -693,7 +694,7 @@ impl<C: WallClock> Sim<C> {
             let (tan, no2) = self.tan_no2();
             mean.add(tan, no2);
             let run = self.world.step - state.started_step;
-            if run % per_day == 0 {
+            if run.is_multiple_of(per_day) {
                 means = mean.take();
                 let brown = self.world.face_film_mg_m2(reef_core::strain::Pigment::Brown);
                 verdict = day_ended(&rule, &mut state, (run / per_day) as u32, means.0, means.1, brown);
@@ -1393,7 +1394,15 @@ mod tests {
     /// A rule with days of 6 steps; `clear` says whether every day counts as clear.
     fn short_rule(min_days: u32, max_days: u32, need_clear_days: u32, clear: bool) -> Rule {
         let limit = if clear { f64::INFINITY } else { 0.0 };
-        Rule { steps_per_day: 6, min_days, max_days, need_clear_days, tan_limit: limit, no2_limit: limit, bloom_fall: f64::INFINITY }
+        Rule {
+            steps_per_day: 6,
+            min_days,
+            max_days,
+            need_clear_days,
+            tan_limit: limit,
+            no2_limit: limit,
+            bloom_fall: f64::INFINITY,
+        }
     }
 
     /// A data directory holding `world` in its run-in, and the thread started on it.
@@ -1724,7 +1733,7 @@ mod tests {
         // however far it got: whole days only, the clock back by as many, the settings restored
         let step = reply["step"].as_u64().unwrap();
         let whole = step / STEPS_PER_DAY;
-        assert!(step % STEPS_PER_DAY == 0 && whole < 5, "{step}");
+        assert!(step.is_multiple_of(STEPS_PER_DAY) && whole < 5, "{step}");
         assert_eq!((w.step, w.clock.start_unix_s), (step, -(whole as i64) * DAY_S));
         assert_eq!(w.equip.changer.every_days, 3.0);
         assert!(has_note(&store, "stopped after"));
@@ -1763,7 +1772,7 @@ mod tests {
         h.join();
         let step = reply["step"].as_u64().unwrap();
         let whole = step / STEPS_PER_DAY;
-        assert!(step % STEPS_PER_DAY == 0 && whole >= days, "{step}");
+        assert!(step.is_multiple_of(STEPS_PER_DAY) && whole >= days, "{step}");
         let (w, _) = store.load_live().unwrap();
         assert_eq!((w.step, w.clock.start_unix_s), (step, -(whole as i64) * DAY_S));
         assert_eq!(w.equip.changer.every_days, 3.0);

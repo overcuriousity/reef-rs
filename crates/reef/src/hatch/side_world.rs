@@ -760,8 +760,8 @@ pub(crate) mod tests {
         let hour = base.clock.second_of_day(base.step) as usize / 3600;
         let fed_at = |hour: usize| {
             let mut pom = vec![[0.0; 3]; COURSE_PARTS];
-            for part in hour * COURSE_PARTS / 24..(hour + 1) * COURSE_PARTS / 24 {
-                pom[part] = [0.05, 0.0075, 0.0005];
+            for part in &mut pom[hour * COURSE_PARTS / 24..(hour + 1) * COURSE_PARTS / 24] {
+                *part = [0.05, 0.0075, 0.0005];
             }
             DayCourse { pom, drift: vec![0.0; COURSE_PARTS] }
         };

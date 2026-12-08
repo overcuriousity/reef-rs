@@ -3254,11 +3254,13 @@ mod tests {
         assert_eq!(id, 1);
         let c = &w.corals.colonies[0];
         let sp = &w.corals.species[0];
-        // a disc of radius 2: 13 fine cells, the 8 on its rim (and any other that touches
-        // water) carry tissue
-        assert_eq!(c.cells.len(), 13);
+        // a disc of the branch's radius: the cells on its rim (and any other that touches
+        // water) carry tissue, the middle does not
+        let r = sp.stony.as_ref().unwrap().branch_radius_cells;
+        let n = crate::testutil::disc_cells(r);
+        assert_eq!(c.cells.len(), n);
         let patches = c.cells.iter().filter(|x| x.host_c > 0.0).count();
-        assert!((8..13).contains(&patches), "{patches}");
+        assert!((n - crate::testutil::disc_cells(r - 1.0)..n).contains(&patches), "{patches}");
         assert_eq!(
             c.cells.iter().find(|k| (k.x as usize, k.y as usize) == (x, y)).unwrap().host_c,
             0.0,
@@ -3268,8 +3270,8 @@ mod tests {
         let tissue = patches as f64 * area * (sp.body.host_c_m2 + sp.body.sym_c_m2);
         assert!((c.tissue_c() / tissue - 1.0).abs() < 1e-12);
         assert!((c.reserve_c / (sp.body.reserve_start * tissue) - 1.0).abs() < 1e-12);
-        // 13 cells of 3 mm x 3 mm x 3 cm, filled to 0.17 with skeleton of 2 g per cm3
-        let skeleton = 13.0 * FINE_M * FINE_M * 0.03 * 0.17 * 2.0e6 / 100.0869;
+        // its cells of 3 mm x 3 mm x 3 cm, filled to 0.17 with skeleton of 2 g per cm3
+        let skeleton = n as f64 * FINE_M * FINE_M * 0.03 * 0.17 * 2.0e6 / 100.0869;
         assert!((c.skeleton_mol / skeleton - 1.0).abs() < 1e-12);
         assert_eq!((c.form, c.alive, c.tips.len(), c.stalks.len()), (1, true, 1, 0));
         // everything it is made of came through the ledger
@@ -3914,6 +3916,9 @@ mod tests {
     /// reserve, and run by a network that always asks to spawn.
     fn spawning_world(seed: u64) -> World {
         let mut w = crate::testutil::small_world(seed);
+        // (counted with the thick branches: a recruit's share of a thin parent's many
+        // patches leaves them above the spawning threshold)
+        crate::testutil::thick_branches(&mut w);
         w.shift_clock(12 * 3600);
         let (x, y) = crate::testutil::frag_site(&w, 0, Layer::Rock, 0, 0);
         w.add_frag(0, 0, Layer::Rock, x, y).unwrap();
@@ -4097,11 +4102,7 @@ mod tests {
     /// Which of a cell's slots `s` is: 0 its porous slot (a rock back or sand), 1 its inside, 2
     /// its face.
     fn slot_kind(g: &Grid, s: usize) -> u8 {
-        if g.is_face(s) {
-            2
-        } else {
-            u8::from(g.is_inside(s))
-        }
+        if g.is_face(s) { 2 } else { u8::from(g.is_inside(s)) }
     }
 
     /// Per place (layer, cell, which slot of it): what the slot there holds of every field and
@@ -4426,7 +4427,10 @@ mod tests {
                     && (0..12).all(|dy| (0..9).all(|dx| kind(&w.grid, x + dx - 4, y + dy - 6) == CellKind::Water))
             });
             let why = refusal(w.apply(add_coral(species, &w, Layer::Rock, open.0, open.1)));
-            assert!(why.contains("needs rock to stand on") || why.contains("needs rock to hold on to"), "{why}");
+            assert!(
+                why.contains("needs rock or sand to stand on") || why.contains("needs rock to hold on to"),
+                "{why}"
+            );
             // inside rock
             let rock = place(&|x, y| kind(&w.grid, x, y) == CellKind::Rock);
             let why = refusal(w.apply(add_coral(species, &w, Layer::Rock, rock.0, rock.1)));
@@ -4532,10 +4536,15 @@ mod tests {
         let front = crate::layout::front_bed(&grid);
         let corals = Corals::new(&w.cfg);
         let p = &w.params;
-        // a stony frag whose disc would reach row 0, beside rock that nearly reaches the surface
-        let err = corals.can_place([&grid, &front], 0, Layer::Rock, 7, 2, p).unwrap_err();
+        // a stony frag whose disc would reach row 0, beside rock (fine column 10) that nearly
+        // reaches the surface
+        // (the disc's side touches the rock below the rock's first row: x 9 for radius 1, 7 for 2)
+        let r = crate::testutil::pocillopora_radius(&w).ceil() as usize;
+        let x = 11 - 2 * r;
+        let err = corals.can_place([&grid, &front], 0, Layer::Rock, x, r, p).unwrap_err();
         assert!(err.contains("surface row"), "{err}");
-        assert!(corals.can_place([&grid, &front], 0, Layer::Rock, 7, 3, p).is_ok(), "one row lower it stands");
+        let lower = (0..10).any(|x| corals.can_place([&grid, &front], 0, Layer::Rock, x, r + 1, p).is_ok());
+        assert!(lower, "one row lower it stands");
         // on the slice's sand alone: no; on the front bed above the same sand: yes
         let foot = (gh - 1) * FINE - 1;
         let err = corals.can_place([&grid, &front], 1, Layer::Rock, 50, foot, p).unwrap_err();
@@ -5272,7 +5281,8 @@ mod tests {
         w.apply(Command::Feed { grams: 0.5 }).unwrap();
         let start = w.inventory();
         let faces = w.grid.n_porous() + w.grid.n_inside()..w.grid.n_slots();
-        let film = |w: &World| -> f64 { w.reg.strains.iter().map(|s| s.pore_c[faces.clone()].iter().sum::<f64>()).sum() };
+        let film =
+            |w: &World| -> f64 { w.reg.strains.iter().map(|s| s.pore_c[faces.clone()].iter().sum::<f64>()).sum() };
         let before = film(&w);
         for _ in 0..20 {
             w.step();
@@ -5725,7 +5735,10 @@ mod tests {
         }
         assert!((w.equip.lamp.strength() - 1500.0).abs() < 1e-9, "a refused strength changed the lamp");
         // the light follows at once: twice the strength, twice the light at the surface
-        let noon = (0..8640u64).step_by(60).max_by(|a, b| w.lamp_at(*a).iter().sum::<f64>().total_cmp(&w.lamp_at(*b).iter().sum::<f64>())).unwrap();
+        let noon = (0..8640u64)
+            .step_by(60)
+            .max_by(|a, b| w.lamp_at(*a).iter().sum::<f64>().total_cmp(&w.lamp_at(*b).iter().sum::<f64>()))
+            .unwrap();
         let before = w.lamp_at(noon).iter().sum::<f64>();
         w.apply(Command::SetLampStrength { surface_par: 750.0 }).unwrap();
         assert!((w.lamp_at(noon).iter().sum::<f64>() * 2.0 - before).abs() < 1e-6 * before);

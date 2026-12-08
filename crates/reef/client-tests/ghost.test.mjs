@@ -62,7 +62,7 @@ test("the_ghosts_shape_is_the_fits_or_a_grey_frag_at_the_pointer", () => {
   const fit = { snapped: { layer: "front", x: 100, y: 80 }, cells, stalks: [{ steps: [[100, 80], [100, 70]], angle: 0 }],
     tips: [{ x: 100, y: 69, dir: 0 }] };
   assert.deepEqual(ghostShape(fit, { layer: "front", x: 104, y: 84 }, null),
-    { layer: "front", cells, stalks: fit.stalks, tips: fit.tips, grey: false });
+    { layer: "front", cells, stalks: fit.stalks, tips: fit.tips, grey: false, overRock: false });
   // nothing snapped: the last frag seen, moved to the pointer's place, grey
   const none = { snapped: null, cells: [], stalks: [], tips: [] };
   const moved = ghostShape(none, { layer: "front", x: 110, y: 85 }, fit);
@@ -78,6 +78,23 @@ test("the_ghosts_shape_is_the_fits_or_a_grey_frag_at_the_pointer", () => {
   assert.equal(Math.max(...ys), 60);
   assert.equal(Math.max(...ys) - Math.min(...ys) + 1, FRAG_FINE_CELLS);
   assert.ok(plain.cells.some(([x, y]) => x === 50 && y === 60));
+  // it forks about a centimetre (4 fine cells) above its foot, as the species does: two arms
+  // of three cells there, apart
+  const row = plain.cells.filter(([, y]) => y === 56).map(([x]) => x).sort((a, b) => a - b);
+  assert.ok(row.length >= 6 && row[row.length - 1] - row[0] >= 5, `${row}`);
+  assert.equal(plain.cells.filter(([, y]) => y === 58).length, 3, "one branch below the fork");
+});
+
+test("a_leaning_earlier_frag_is_not_moved_to_another_place", () => {
+  // the earlier frag leaned right off a wall: its cells lie beside its foot, not above it
+  const leaning = { snapped: { layer: "rock", x: 40, y: 50 }, stalks: [], tips: [],
+    cells: Array.from({ length: 15 }, (_, k) => [40 + k, 50 - Math.floor(k / 5)]) };
+  const place = { layer: "rock", x: 100, y: 80, snapped: true };
+  assert.deepEqual(ghostShape(null, place, leaning), ghostShape(null, place, null));
+  // an upright one is
+  const upright = { snapped: { layer: "rock", x: 40, y: 50 }, stalks: [], tips: [],
+    cells: Array.from({ length: 15 }, (_, k) => [40 + (k % 3) - 1, 50 - Math.floor(k / 3)]) };
+  assert.deepEqual(ghostShape(null, place, upright).cells[0], [99, 80]);
 });
 
 test("the_outline_rings_the_colony_one_pixel_out_and_the_front_layer_hides_what_is_behind", () => {
@@ -98,6 +115,32 @@ test("the_outline_rings_the_colony_one_pixel_out_and_the_front_layer_hides_what_
   for (let y = 5; y <= 8; y++) want.add(`4,${y}`).add(`8,${y}`);
   assert.deepEqual([...on].sort(), [...want].sort());
   assert.equal(outlineImage(hits, w, h, 5), null, "a colony not drawn has no outline");
+});
+
+test("ghost_over_rock_is_drawn_at_rock_depth", () => {
+  const front = { ...SHAPE, layer: "front" };
+  const at = (d) => project(864, 2 * 98, 2 * 68, d).map(Math.round);
+  const over = ghostImage({ ...front, overRock: true }, "pink", 864);
+  const open = ghostImage({ ...front, overRock: false }, "pink", 864);
+  assert.deepEqual([over.left, over.top], at(DEPTH.rock));
+  assert.deepEqual([open.left, open.top], at(DEPTH.front));
+  // the rock layer is drawn at the rock's depth whatever it says
+  const rock = ghostImage({ ...SHAPE, overRock: false }, "pink", 864);
+  assert.deepEqual([rock.left, rock.top], at(DEPTH.rock));
+});
+
+test("a_snapped_place_makes_the_ghost_coloured_and_the_scene_says_whether_it_lies_over_rock", () => {
+  const fit = { snapped: { layer: "front", x: 100, y: 80 }, cells, stalks: [], tips: [] };
+  // no exact shape yet, but the place is a judged one: coloured, over rock as the place says
+  const generic = ghostShape(null, { layer: "front", x: 100, y: 80, snapped: true, overRock: true }, null);
+  assert.deepEqual([generic.grey, generic.overRock], [false, true]);
+  const moved = ghostShape(null, { layer: "front", x: 110, y: 80, snapped: true, overRock: false }, fit);
+  assert.deepEqual([moved.grey, moved.overRock], [false, false]);
+  // the exact shape: over rock by the scene's rock mask (cells of 2 fine cells)
+  const scene = { cellsWide: 100, rockMask: new Uint8Array(100 * 50) };
+  scene.rockMask[40 * 100 + 50] = 1;
+  const exact = ghostShape(fit, { layer: "front", x: 100, y: 80, snapped: true, overRock: false }, null, false, scene);
+  assert.equal(exact.overRock, true, "cell (100, 80) lies on rock cell (50, 40)");
 });
 
 test("before_any_fit_a_soft_corals_grey_frag_is_a_short_stalk", () => {

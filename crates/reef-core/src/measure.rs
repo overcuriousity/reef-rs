@@ -333,7 +333,7 @@ mod tests {
         }
         assert_eq!(list[0]["species"], "pocillopora_damicornis");
         assert_eq!((&list[0]["layer"], &list[2]["layer"]), (&json!("Rock"), &json!("Front")));
-        assert_eq!(list[0]["cells"], 13);
+        assert_eq!(list[0]["cells"], crate::testutil::disc_cells(crate::testutil::pocillopora_radius(&w)));
         assert_eq!(list[1]["cells"], 12);
         assert!(list[0]["skeleton_mol"].as_f64().unwrap() > 0.0);
         assert_eq!(list[1]["skeleton_mol"].as_f64().unwrap(), 0.0);

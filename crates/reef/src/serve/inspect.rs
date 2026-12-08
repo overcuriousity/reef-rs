@@ -9,8 +9,9 @@ use reef_core::coral::Corals;
 use reef_core::coral::brain::{INPUT_NAMES, OUTPUT_NAMES};
 use reef_core::coral::frag::{self, Frag};
 use reef_core::coral::needs::Needs;
-use reef_core::coral::place::{self, Level, NoonLight, Places};
+use reef_core::coral::place::{self, Level, NoonLight, Places, Spot};
 use reef_core::fields::Field;
+use reef_core::flow::Flow;
 use reef_core::grid::CellKind;
 use reef_core::light::{LightField, N_BANDS, band_centre_nm};
 use reef_core::strain::{Ability, Strain};
@@ -59,12 +60,16 @@ pub enum Question {
         x: usize,
         y: usize,
     },
+    /// Every place of both layers where a frag of a species, by name, can stand.
+    Places {
+        name: String,
+    },
 }
 
 impl Question {
     /// Whether the answer is judged by a `Known`.
     pub fn needs_known(&self) -> bool {
-        matches!(self, Question::Species { .. } | Question::Fit { .. })
+        matches!(self, Question::Species { .. } | Question::Fit { .. } | Question::Places { .. })
     }
 }
 
@@ -77,14 +82,20 @@ pub struct Known {
     pub noon: NoonLight,
     pub needs: Vec<Needs>,
     pub places: Vec<Places>,
+    /// Per species, every place a shop frag can stand (`place::places_and_spots`).
+    pub spots: Vec<Vec<Spot>>,
+    /// The current's speeds in both layers (`World::speeds`), for the fits.
+    pub speeds: [Flow; 2],
 }
 
 impl Known {
     pub fn of(world: &World) -> Known {
         let noon = NoonLight::of(world);
+        let speeds = world.speeds();
         let needs: Vec<Needs> = world.corals.species.iter().map(|sp| sp.needs(&world.params)).collect();
-        let places = needs.iter().enumerate().map(|(i, n)| place::places(world, &noon, n, i)).collect();
-        Known { noon, needs, places }
+        let (places, spots) =
+            needs.iter().enumerate().map(|(i, n)| place::places_and_spots(world, &noon, &speeds, n, i)).unzip();
+        Known { noon, needs, places, spots, speeds }
     }
 }
 
@@ -121,7 +132,9 @@ pub fn answer(world: &World, q: &Question, fast_forward: bool) -> Result<Value, 
         Question::Equipment => equipment(world, fast_forward),
         Question::Advice => Ok(crate::serve::advice::world_part(world, fast_forward)),
         Question::SpeciesList => Ok(species_list(world)),
-        Question::Species { .. } | Question::Fit { .. } => answer_known(world, &Known::of(world), q),
+        Question::Species { .. } | Question::Fit { .. } | Question::Places { .. } => {
+            answer_known(world, &Known::of(world), q)
+        }
     }
 }
 
@@ -131,6 +144,7 @@ pub fn answer_known(world: &World, known: &Known, q: &Question) -> Result<Value,
     match q {
         Question::Species { name } => species(world, known, name),
         Question::Fit { name, layer, x, y } => fit(world, known, name, *layer, *x, *y),
+        Question::Places { name } => places_of(world, known, name),
         _ => Err(InspectError::Internal("not a species question".into())),
     }
 }
@@ -148,7 +162,9 @@ fn kept(known: &Known, i: usize) -> Result<(&Needs, Places), InspectError> {
 /// Cheap: the simulation asks it before it makes a `Known`.
 pub fn species_known(world: &World, q: &Question) -> Result<(), InspectError> {
     match q {
-        Question::Species { name } | Question::Fit { name, .. } => species_index(world, name).map(|_| ()),
+        Question::Species { name } | Question::Fit { name, .. } | Question::Places { name } => {
+            species_index(world, name).map(|_| ())
+        }
         _ => Ok(()),
     }
 }
@@ -217,7 +233,10 @@ fn species(world: &World, known: &Known, name: &str) -> Result<Value, InspectErr
             "feeds_on": needs.feeds_on,
         },
         "checks": checks,
-        "places": { "standable": places.standable, "lit": places.lit, "swept": places.swept, "both": places.both },
+        "places": {
+            "standable": places.standable, "lit": places.lit, "swept": places.swept, "both": places.both,
+            "full": places.full,
+        },
         // how many starter networks the species' stock holds: a frag from the shop takes one
         "stock": sp.stock.len(),
         "stress_light_conditions": STRESS_LIGHT_CONDITIONS,
@@ -251,7 +270,7 @@ fn fit(world: &World, known: &Known, name: &str, layer: Layer, x: usize, y: usiz
     let snapped =
         frag::nearest_place(&world.corals, [&world.grid, &world.front], i, layer, x, y, SNAP_CELLS, &world.params);
     let (px, py) = snapped.unwrap_or((x, y));
-    let f = place::fit(world, &known.noon, needs, i, layer, px, py);
+    let f = place::fit(world, &known.noon, &known.speeds, needs, i, layer, px, py);
     let behind = (layer == Layer::Front).then_some(&world.grid);
     let shape = snapped.and_then(|(sx, sy)| {
         Corals::shape_of(&world.fine(layer), behind, &world.corals.species[i], sx, sy, Frag::Shop).ok()
@@ -285,6 +304,34 @@ fn fit(world: &World, known: &Known, name: &str, layer: Layer, x: usize, y: usiz
         "flow_min": needs.flow_min,
         "flow": level_name(f.flow),
     }))
+}
+
+/// Every place where a frag of species `name` can stand (`Known::spots`), per layer a flat
+/// list of numbers, three to a place: its fine cell's x and y, and a code of the light (0 too
+/// little, 1 enough, 2 too much) plus 4 for current enough plus 8 for a front place over rock:
+/// `{ "rock": [x, y, code, ...], "front": [...], "full": bool }`, `full` when the tank holds as
+/// many coral patches as it may (`Places::full`).
+fn places_of(world: &World, known: &Known, name: &str) -> Result<Value, InspectError> {
+    let i = species_index(world, name)?;
+    let spots = known.spots.get(i).ok_or_else(|| InspectError::Internal(format!("no places kept for species {i}")))?;
+    let list = |layer: Layer| -> Vec<u32> {
+        spots
+            .iter()
+            .filter(|s| s.layer == layer)
+            .flat_map(|s| {
+                let light = match s.light {
+                    Level::TooLittle => 0,
+                    Level::Ok => 1,
+                    Level::TooMuch => 2,
+                };
+                let code = light + 4 * u32::from(s.flow == Level::Ok) + 8 * u32::from(s.over_rock);
+                [u32::from(s.x), u32::from(s.y), code]
+            })
+            .collect()
+    };
+    // (a tank at its coral patch cap takes no frag anywhere: the browser says so)
+    let full = known.places.get(i).is_some_and(|p| p.full);
+    Ok(json!({ "rock": list(Layer::Rock), "front": list(Layer::Front), "full": full }))
 }
 
 /// The equipment as the world holds it, with the tank's UTC offset and whether a fast forward
@@ -1106,17 +1153,6 @@ mod tests {
         assert_eq!(a.to_bytes(), b.to_bytes());
     }
 
-    /// A rock or sand cell with water above it and at least `with_strains` strains.
-    fn edge_cell(w: &World, with_strains: usize) -> (usize, usize) {
-        for slot in 0..w.grid.n_porous() {
-            let n = w.reg.strains.iter().filter(|s| s.pore_c[slot] > 0.0).count();
-            if w.grid.open_above(slot) && n >= with_strains {
-                return w.grid.slot_xy(slot);
-            }
-        }
-        panic!("no such cell");
-    }
-
     #[test]
     fn equipment_reports_the_water_changer() {
         let mut w = world(7);
@@ -1296,6 +1332,68 @@ mod tests {
     }
 
     #[test]
+    fn a_full_tank_says_so_in_its_places_and_its_species() {
+        let w = coral_tank();
+        let known = Known::of(&w);
+        let ask = |w: &World, known: &Known, q: Question| answer_known(w, known, &q).unwrap();
+        let places = || Question::Places { name: "pocillopora_damicornis".into() };
+        let species = || Question::Species { name: "pocillopora_damicornis".into() };
+        assert_eq!(ask(&w, &known, places())["full"], false);
+        assert_eq!(ask(&w, &known, species())["places"]["full"], false);
+        let mut full = w.clone();
+        full.params.coral.max_patches = full.corals.n_patches();
+        let known = Known::of(&full);
+        let v = ask(&full, &known, places());
+        assert_eq!((v["full"].clone(), v["rock"].clone(), v["front"].clone()), (json!(true), json!([]), json!([])));
+        assert_eq!(ask(&full, &known, species())["places"]["full"], true);
+    }
+
+    #[test]
+    fn places_answer_is_the_kept_spots() {
+        let w = coral_tank();
+        let known = Known::of(&w);
+        let v = answer_known(&w, &known, &Question::Places { name: "pocillopora_damicornis".into() }).unwrap();
+        let triples = |name: &str| -> Vec<(u64, u64, u64)> {
+            let a = v[name].as_array().unwrap();
+            assert_eq!(a.len() % 3, 0);
+            a.chunks(3).map(|t| (t[0].as_u64().unwrap(), t[1].as_u64().unwrap(), t[2].as_u64().unwrap())).collect()
+        };
+        let (rock, front) = (triples("rock"), triples("front"));
+        assert_eq!(rock.len() + front.len(), known.places[0].standable as usize);
+        let code = |s: &place::Spot| {
+            let light = match s.light {
+                Level::TooLittle => 0,
+                Level::Ok => 1,
+                Level::TooMuch => 2,
+            };
+            light + 4 * u64::from(s.flow == Level::Ok) + 8 * u64::from(s.over_rock)
+        };
+        let want = |layer| {
+            known.spots[0]
+                .iter()
+                .filter(|s| s.layer == layer)
+                .map(|s| (s.x as u64, s.y as u64, code(s)))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(rock, want(Layer::Rock));
+        assert_eq!(front, want(Layer::Front));
+        assert!(front.iter().any(|t| t.2 & 8 != 0), "some front places lie over rock");
+    }
+
+    #[test]
+    fn fit_uses_the_kept_speeds() {
+        let w = coral_tank();
+        let mut known = Known::of(&w);
+        for f in known.speeds.iter_mut() {
+            f.speed.iter_mut().for_each(|v| *v = 9.0);
+        }
+        let s = known.spots[1][0];
+        let q = Question::Fit { name: "pulsing_xenia".into(), layer: s.layer, x: s.x as usize, y: s.y as usize };
+        let v = answer_known(&w, &known, &q).unwrap();
+        assert_eq!(v["flow_m_s"], 9.0);
+    }
+
+    #[test]
     fn the_fit_names_why_a_frag_cannot_stand() {
         let w = coral_tank();
         let known = Known::of(&w);
@@ -1385,7 +1483,7 @@ mod tests {
                 );
             }
             // the verdict is the snapped place's
-            let f = place::fit(&w, &known.noon, &known.needs[species], species, Layer::Rock, px, py);
+            let f = place::fit(&w, &known.noon, &w.speeds(), &known.needs[species], species, Layer::Rock, px, py);
             assert_eq!((v["can_place"].as_bool(), v["reason"].is_null()), (Some(true), true));
             assert_eq!(v["par_noon"], json!(f.par_noon));
             assert_eq!(v["flow_m_s"], json!(f.flow_m_s));

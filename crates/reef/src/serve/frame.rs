@@ -543,7 +543,10 @@ mod tests {
         let frames = chain(&mut w, 5..=130);
         let with: Vec<u64> = frames.iter().filter(|f| f.pictures.sent(TAG_FILMS).is_some()).map(|f| f.step).collect();
         assert_eq!(with, vec![5, 60, 120]);
-        assert_eq!(frames[0].pictures.sent(TAG_FILMS).unwrap().len(), (w.grid.n_porous() + w.front.n_porous()) * N_BANDS);
+        assert_eq!(
+            frames[0].pictures.sent(TAG_FILMS).unwrap().len(),
+            (w.grid.n_porous() + w.front.n_porous()) * N_BANDS
+        );
     }
 
     fn with_films(frames: &[Frame]) -> Vec<u64> {
@@ -558,8 +561,7 @@ mod tests {
         assert_eq!(with_films(&frames), vec![0, 61, 400]);
         // what viewers hold is the films of the last frame that carried them
         for f in &frames {
-            let last =
-                frames.iter().filter(|g| g.step <= f.step && g.pictures.sent(TAG_FILMS).is_some()).last().unwrap();
+            let last = frames.iter().rfind(|g| g.step <= f.step && g.pictures.sent(TAG_FILMS).is_some()).unwrap();
             assert!(Arc::ptr_eq(f.pictures.held(TAG_FILMS), last.pictures.sent(TAG_FILMS).unwrap()), "step {}", f.step);
         }
     }
@@ -881,7 +883,8 @@ mod tests {
         assert!(top[5..].iter().all(|b| *b > 240), "{top:?}");
         assert!(light.iter().any(|b| *b < 128));
         // at half that strength the same picture comes with twice the gain
-        w.apply(reef_core::Command::SetLampStrength { surface_par: reef_core::light::LAMP_STRENGTH_MAX / 2.0 }).unwrap();
+        w.apply(reef_core::Command::SetLampStrength { surface_par: reef_core::light::LAMP_STRENGTH_MAX / 2.0 })
+            .unwrap();
         w.relight(&w.equip.lamp.output(&[1.0; 5]));
         let half = Frame::of(&w, None, Mode::Live, Vec::new());
         assert!((2.0..2.4).contains(&half.light_gain), "gain {}", half.light_gain);
@@ -1009,8 +1012,10 @@ mod tests {
         assert!(h.band_full_umol.iter().zip(&want).all(|(a, b)| (a - b).abs() <= 1e-9 * b.abs().max(1.0)));
         w.apply(reef_core::Command::SetLampStrength { surface_par: 300.0 }).unwrap();
         let after = hello(&w, 20);
-        assert!(after.band_full_umol.iter().zip(&h.band_full_umol).all(|(a, b)| (a - b).abs() <= 1e-9 * b.abs().max(1.0)),
-            "the strength changed what full light is");
+        assert!(
+            after.band_full_umol.iter().zip(&h.band_full_umol).all(|(a, b)| (a - b).abs() <= 1e-9 * b.abs().max(1.0)),
+            "the strength changed what full light is"
+        );
         assert!(h.band_full_umol.iter().all(|v| *v >= 0.0) && h.band_full_umol.iter().any(|v| *v > 0.0));
         assert_eq!(h.scatter, w.params.light.scatter);
         assert_eq!(h.scatter_reach, w.params.light.scatter_reach);
