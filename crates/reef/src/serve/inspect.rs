@@ -333,7 +333,10 @@ fn layer(world: &World, name: &str) -> Result<Value, InspectError> {
             world.reg.strains.iter().filter(|s| abilities.iter().any(|a| s.has(*a))).collect();
         let at = |slot: usize| of.iter().map(|s| s.pore_c[slot]).sum::<f64>();
         let values = (0..g.w * g.h)
-            .map(|i| g.slot(i % g.w, i / g.w).map(|slot| at(slot) + g.inside_of(slot).map_or(0.0, at)))
+            .map(|i| {
+                g.slot(i % g.w, i / g.w)
+                    .map(|slot| at(slot) + g.inside_of(slot).map_or(0.0, at) + g.face_of(slot).map_or(0.0, at))
+            })
             .collect();
         cells(values, "mol C", true)
     };
@@ -354,9 +357,10 @@ fn layer(world: &World, name: &str) -> Result<Value, InspectError> {
             let surface = world.surface_light();
             let values = (0..g.w * g.h)
                 .map(|i| {
+                    // a rock cell shows the light on its drawn face
                     let light = match g.slot(i % g.w, i / g.w) {
-                        Some(slot) if slot < surface.len() => &surface[slot],
-                        _ => &water.cell[i],
+                        Some(slot) => &surface[g.face_of(slot).unwrap_or(slot)],
+                        None => &water.cell[i],
                     };
                     Some(LightField::par(light))
                 })
@@ -404,10 +408,16 @@ fn cell(world: &World, x: usize, y: usize) -> Result<Value, InspectError> {
         }));
     };
     let vol = world.volumes();
-    let (pore, strains) = slot_readings(world, slot, vol.pore_water_m3[slot]);
+    // a rock cell: the keys at the top are its drawn face's; its back and inside follow in
+    // the same form
+    let drawn = g.face_of(slot).unwrap_or(slot);
+    let (pore, strains) = slot_readings(world, drawn, vol.pore_water_m3[drawn]);
     let kind = if g.kind(x, y) == CellKind::Rock { "rock" } else { "sand" };
     let mut v = json!({ "x": x, "y": y, "kind": kind, "pore": pore, "strains": strains });
-    // a rock cell: the keys above are its surface's; the inside follows in the same form
+    if drawn != slot {
+        let (pore, strains) = slot_readings(world, slot, vol.pore_water_m3[slot]);
+        v["back"] = json!({ "pore": pore, "strains": strains });
+    }
     if let Some(inside) = g.inside_of(slot) {
         let (pore, strains) = slot_readings(world, inside, vol.pore_water_m3[inside]);
         v["inside"] = json!({ "pore": pore, "strains": strains });
@@ -709,30 +719,39 @@ mod tests {
     }
 
     #[test]
-    fn a_rock_cell_reports_surface_and_inside() {
+    fn cell_answers_face_back_and_inside() {
         let mut w = world(7);
         let (surface, inside) = w.grid.inside_pairs()[0];
         let (surface, inside) = (surface as usize, inside as usize);
+        let face = w.grid.face_of(surface).unwrap();
         let (x, y) = w.grid.slot_xy(surface);
         assert_eq!(w.grid.kind(x, y), CellKind::Rock);
         for s in &mut w.reg.strains {
-            s.pore_c[surface] = 0.0;
-            s.pore_c[inside] = 0.0;
+            for slot in [surface, inside, face] {
+                s.pore_c[slot] = 0.0;
+            }
         }
         let (a, b) = (w.reg.strains[0].id as u64, w.reg.strains[1].id as u64);
-        w.reg.strains[0].pore_c[surface] = 2e-9;
-        w.reg.strains[1].pore_c[surface] = 1e-9;
+        w.reg.strains[0].pore_c[face] = 2e-9;
+        w.reg.strains[1].pore_c[face] = 1e-9;
+        w.reg.strains[0].pore_c[surface] = 7e-9;
         w.reg.strains[1].pore_c[inside] = 5e-9;
         let vol = w.volumes();
-        // different amounts, so that a surface read as the inside would show
-        w.pore.f[Field::O2 as usize][surface] = 0.2 * vol.pore_water_m3[surface];
+        // different amounts, so that one slot read as another would show
+        w.pore.f[Field::O2 as usize][face] = 0.2 * vol.pore_water_m3[face];
+        w.pore.f[Field::O2 as usize][surface] = 0.15 * vol.pore_water_m3[surface];
         w.pore.f[Field::O2 as usize][inside] = 0.01 * vol.pore_water_m3[inside];
         w.pore.f[Field::No3 as usize][inside] = 3e-3 * vol.pore_water_m3[inside];
         let v = answer(&w, &Question::Cell { x, y }, false).unwrap();
         assert_eq!(v["kind"], "rock");
-        // the surface, per m³ of the surface's own water, as before
+        // the top-level keys are the drawn face's, per m³ of the face's own water
         assert!((v["pore"]["O2"].as_f64().unwrap() - 0.2).abs() < 1e-12, "{v}");
         assert_eq!(listed(&v["strains"]), vec![(a, 2e-9), (b, 1e-9)]);
+        // the hidden back in the same form
+        let back = &v["back"];
+        assert!(back.is_object(), "{v}");
+        assert!((back["pore"]["O2"].as_f64().unwrap() - 0.15).abs() < 1e-12, "{v}");
+        assert_eq!(listed(&back["strains"]), vec![(a, 7e-9)]);
         // the inside, per m³ of the inside's own water
         let ins = &v["inside"];
         assert!(ins.is_object(), "{v}");
@@ -747,9 +766,25 @@ mod tests {
         let (sx, sy) = first_cell(&w, CellKind::Sand, 0);
         let sand = answer(&w, &Question::Cell { x: sx, y: sy }, false).unwrap();
         assert_eq!(sand["kind"], "sand");
-        assert!(sand.get("inside").is_none(), "{sand}");
+        assert!(sand.get("inside").is_none() && sand.get("back").is_none(), "{sand}");
         let water = answer(&w, &Question::Cell { x: 5, y: 0 }, false).unwrap();
-        assert!(water.get("inside").is_none(), "{water}");
+        assert!(water.get("inside").is_none() && water.get("back").is_none(), "{water}");
+    }
+
+    #[test]
+    fn the_phototroph_layer_counts_a_rock_cells_face() {
+        let mut w = world(7);
+        for s in &mut w.reg.strains {
+            s.pore_c.iter_mut().for_each(|c| *c = 0.0);
+        }
+        let i = w.reg.strains.iter().position(|s| s.has(Ability::Photo)).expect("a phototroph");
+        let (back, _) = w.grid.inside_pairs()[0];
+        let face = w.grid.face_of(back as usize).unwrap();
+        w.reg.strains[i].pore_c[face] = 1e-9;
+        let (x, y) = w.grid.slot_xy(back as usize);
+        let v = answer(&w, &Question::Layer { name: "phototrophs".into() }, false).unwrap();
+        assert_eq!(v["hi"].as_f64().unwrap(), 1e-9, "the face's carbon is counted: {}", v["hi"]);
+        assert_eq!(v["cells"][y * w.grid.w + x].as_u64().unwrap(), 254);
     }
 
     #[test]

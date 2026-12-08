@@ -83,7 +83,7 @@ fn strata_measures_an_upgraded_format_7_tank() {
     // the attached carbon of the rock is inside: the groups' shares there are not zero
     let inside: f64 = v["groups"].as_array().unwrap().iter().map(|g| g["by_place"][1].as_f64().unwrap()).sum();
     assert!(inside > 0.0, "{}", stdout(&o));
-    for line in ["rock surface", "rock inside", "rock inside behind films", "sand 10+"] {
+    for line in ["rock face", "rock back", "rock inside", "rock inside behind films", "sand 10+"] {
         assert!(stdout(&o).lines().any(|l| l.starts_with(line)), "no row {line}:\n{}", stdout(&o));
     }
     std::fs::remove_dir_all(dir).unwrap();

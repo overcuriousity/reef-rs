@@ -255,11 +255,12 @@
 //!   the rolled-back tank's next step. The measurement log is the full record.
 //! - `pictures`: the tags of the pictures that follow (see above). Films:
 //!   transmission of the film per band, 255 = clear, one entry per rock or sand cell: for rock,
-//!   the film on its surface (what lives in the inside is not in it). Light: the photon flux
+//!   the film on its drawn face, over the face's area (what lives on its hidden back and in
+//!   its inside is not in it). Light: the photon flux
 //!   per band, linear, times the frame's `light_gain`: byte / `light_gain` = 255 for that
 //!   band's value at the surface under the full lamp (all channels at level 1). Water: the
-//!   light in the cell. Rock: the light the rock's surface
-//!   receives, from the water beside it and from the water in front of and behind it (a rock
+//!   light in the cell. Rock: the light the rock's drawn face
+//!   receives, from the water beside it and from the water in front of it (a rock
 //!   cell with no water beside it in the slice is lit too). Sand: the light its film receives,
 //!   0 for sand with no water beside or above it (deep sand, sand against the glass). These
 //!   are the light the simulation's films grow by.

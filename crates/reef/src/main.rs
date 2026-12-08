@@ -655,7 +655,7 @@ fn info(file: &Path) -> Result<(), String> {
         cfg.gross_litres()
     );
     println!(
-        "          seed {}, {} rock and sand cells, {} slots (a rock cell is a surface and an inside)",
+        "          seed {}, {} rock and sand cells, {} slots (a rock cell is a face, a back and an inside)",
         cfg.seed,
         world.grid.n_porous(),
         world.grid.n_slots()
