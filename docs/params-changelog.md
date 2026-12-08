@@ -1851,3 +1851,35 @@ affinity it reached 3.4 µmol/L on day 2 (seed 11, small tank); now 0.5, below d
 `gate_run_in` fails on that check. The real cause of the rise is that nitrite oxidisers are few
 on shipped rock and recover more slowly than ammonia oxidisers; the next step is fewer of them
 in `live_rock.c` (strain 1, now 0.05), untested.
+
+## 2026-12-08: fewer nitrite oxidisers on shipped rock (format 10)
+
+The first rise of nitrite from the rock's die-off had gone (0.5 µmol/L on day 2), and
+`gate_run_in` failed on it. `live_rock.c[1]` (nitrite oxidisers) 0.05 → **0.002** mol C/m³ pore
+water; assumption, fitted to the rise. Ammonia oxidisers keep 0.1.
+
+Probe (`runin_probe`, small tank, seed 11, unfed, `DAYS=6 NODOSE=1`, new switch): highest hourly
+nitrite of each day, µmol/L (detection 1).
+
+| `NOB` | day 0 | day 1 | day 2 | day 3 | nitrite oxidisers on day 6, mol C |
+|---|---|---|---|---|---|
+| 0.05 (before) | 0.39 | 0.53 | 0.52 | 0.39 | 6.0e-5 |
+| 0.02 | 0.45 | 0.61 | 0.60 | 0.42 | |
+| 0.01 | 0.77 | 0.77 | 0.64 | 0.42 | |
+| 0.005 | 1.68 | 1.70 | 0.77 | 0.42 | 3.6e-5 |
+| **0.002** | 3.03 | **3.79** | 1.79 | 0.43 | 3.5e-5 |
+| 0.001 | 3.67 | 5.47 | 4.35 | 0.53 | 3.5e-5 |
+
+From day 3 every run is clear; from day 6 the oxidisers grow alike, held by the nitrite they get.
+0.005 cleared detection by too little; 0.002 gives the rise of the culture-affinity model (3.4).
+
+Checked once with 0.002:
+
+- `gate_run_in` (small tank, seed 11, unfed, dose on day 22): passes. First rise 3.79 µmol/L on
+  day 1.4, below detection from day 2.3; 24 h after the dose ammonia 2.53 (below 3), 36 h nitrite
+  0.43 (below 1). Before: 2.5 and 0.4.
+- Ghost-fed ¼ (`GHOST=0.25 DAYS=30`, dose on day 30): days 24 to 29 ammonia 0.33 to 0.53, nitrite
+  0.32 to 0.44 µmol/L (hourly peaks); 24 h after the dose ammonia 2.5, 36 h nitrite 0.7. The same
+  as before (2.5, 0.7; 0.5 / 0.4 the days before).
+- The small world's two fingerprints re-pinned.
+

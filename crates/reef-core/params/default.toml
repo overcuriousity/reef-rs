@@ -129,7 +129,7 @@ ki_o2 = { value = 0.0, unit = "mol/m3", source = "unused" }
 depth = { value = 3, unit = "fine cells of 3 mm from open water (9 mm = 1.5 environment cells: the second cell at half density)", source = "assumption" }
 # ammonia oxidisers, nitrite oxidisers, consumers, nitrate breathers, diatoms, cyanobacteria,
 # grazers, green algae
-c = { value = [0.1, 0.05, 2.0, 2.0, 1.56, 0.1, 0.1, 0.1], unit = "mol C per m3 pore water", source = "assumption: shipped rock carries weakened films. The diatoms 1.56 (2026-12-08, was 0.2): a rock face starts at 10 mg C/m2, the top of 3 to 10 mg C/m2 (0.1 to 0.25 mg chlorophyll a/m2 at C:Chl 40 to 61, de Jonge 1980, Mar. Ecol. Prog. Ser. 2:345), so that the brown film shows in the second week of the run-in" }
+c = { value = [0.1, 0.002, 2.0, 2.0, 1.56, 0.1, 0.1, 0.1], unit = "mol C per m3 pore water", source = "assumption: shipped rock carries weakened films. The diatoms 1.56 (2026-12-08, was 0.2): a rock face starts at 10 mg C/m2, the top of 3 to 10 mg C/m2 (0.1 to 0.25 mg chlorophyll a/m2 at C:Chl 40 to 61, de Jonge 1980, Mar. Ecol. Prog. Ser. 2:345), so that the brown film shows in the second week of the run-in. The nitrite oxidisers 0.002 (2026-12-08, was 0.05): few on shipped rock and slower to recover than the ammonia oxidisers, so that the die-off gives a first rise of nitrite (3.8 umol/L on day 1.4 in gate_run_in); assumption, fitted to that rise" }
 dead_c = { value = 100.0, unit = "mol C per m3 pore water, with nitrogen and phosphorus as in biomass", source = "assumption: die-off that feeds the nitrifiers through the run-in" }
 
 # What the tank holds on day 0 besides plain seawater.

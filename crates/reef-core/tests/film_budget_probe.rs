@@ -150,10 +150,12 @@ fn film_budget() {
 /// net growth per day for a grid of parameters, and its rate while lit at tank noon (275 µmol).
 ///
 /// RAYON_NUM_THREADS=2 cargo test -p reef-core --release --test film_budget_probe diatom_in_culture -- --ignored --nocapture
+/// `MAINT` overrides `microbe.maint` (kJ per C-mol per h at 25 °C).
 #[test]
 #[ignore]
 fn diatom_in_culture() {
-    let base = Params::default_params();
+    let mut base = Params::default_params();
+    base.microbe.maint = env("MAINT", base.microbe.maint);
     let w = World::create(WorldConfig { length_cells: 75, depth_m: 0.3, seed: 7 }, base.clone(), 0).unwrap();
     let face = w.grid.face_pairs()[0].1 as usize;
     let s = &w.reg.strains[DIATOM];

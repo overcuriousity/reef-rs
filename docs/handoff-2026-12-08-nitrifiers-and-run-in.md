@@ -18,10 +18,9 @@ format to 11 when it rebases).
 
 ## Open
 
-1. **The first nitrite rise of the run-in is gone** (0.5 µmol/L on day 2, was 3.4).
-   `gate_run_in` fails on "dead material must give a first rise of nitrite". Try fewer nitrite
-   oxidisers on the shipped rock (`live_rock.c[1]`, now 0.05; the probe switch `NOB`), checking
-   in one run the first rise, the clear days, the dose test, and the ghost-fed steady state.
+1. ~~The first nitrite rise of the run-in is gone~~ Fixed: `live_rock.c[1]` 0.05 → 0.002.
+   `gate_run_in` passes (rise 3.79 µmol/L on day 1.4; dose 2.53 / 0.43); the ghost-fed steady
+   state and its dose test are unchanged. Probe table in `docs/params-changelog.md`.
 2. ~~`gate_speed_worst_case` crashes~~ Fixed: the test's `crowd` sized the strains for the rock
    layer only (`w.grid.n_slots()`), not for both layers (`w.n_slots()`). It passes: 210 ms mean,
    271 ms worst per step over 400 steps.
