@@ -237,7 +237,7 @@ pub fn side_world_of(seed: u64, water: &HeldWater, tank: Option<&Tank>) -> World
     params.coral.disturb_loss = 0.0;
     // The corals' side worlds hold no animals until the corals' re-hatch with the cast (stage
     // 3's last patch): their rock brings no copepods.
-    params.animal.copepods_per_m2_rock = 0.0;
+    params.animal.copepods_per_l_rock = 0.0;
     let mut world = World::create(cfg, params, 0).expect("the smallest tank can be made");
     if let Some(t) = tank {
         world.equip.lamp = t.equip.lamp.clone();

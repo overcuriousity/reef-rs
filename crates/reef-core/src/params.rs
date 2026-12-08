@@ -77,9 +77,10 @@ pub struct AnimalParams {
     pub scent_reach_cells: f64,
     /// The spread of the noise a young animal's signature gets on its parent's.
     pub scent_individual: f64,
-    /// Copepods a new tank's live rock brings, per m² of rock surface of the rock layer; their
+    /// Real copepods a new tank's live rock brings, per litre of rock in the rock layer (by
+    /// volume, so the rock's cut into pieces does not change them; owner, 2026-12-08); their
     /// matter is taken from the rock's dead material, so the tank's organic load is the same.
-    pub copepods_per_m2_rock: f64,
+    pub copepods_per_l_rock: f64,
 }
 
 /// How the plumes of corals are worked out (`crate::plume`).
@@ -412,7 +413,7 @@ impl Params {
         non_negative("animal.mutation_sigma", a.mutation_sigma)?;
         non_negative("animal.scent_reach_cells", a.scent_reach_cells)?;
         non_negative("animal.scent_individual", a.scent_individual)?;
-        non_negative("animal.copepods_per_m2_rock", a.copepods_per_m2_rock)?;
+        non_negative("animal.copepods_per_l_rock", a.copepods_per_l_rock)?;
         let porosity = |name: &str, v: f64| {
             finite(name, v)?;
             if v > 0.0 && v < 1.0 { Ok(()) } else { Err(format!("{name} must be above 0 and below 1, got {v}")) }
@@ -832,6 +833,7 @@ mod tests {
             // the animals' spreads are not negative
             (|p| p.animal.mutation_sigma = -0.1, "animal.mutation_sigma"),
             (|p| p.animal.scent_reach_cells = f64::NAN, "animal.scent_reach_cells"),
+            (|p| p.animal.copepods_per_l_rock = f64::NAN, "animal.copepods_per_l_rock"),
             (|p| p.animal.scent_individual = -1.0, "animal.scent_individual"),
         ];
         for (edit, name) in cases {

@@ -487,6 +487,14 @@ impl World {
         })
     }
 
+    /// The volume of rock in the rock layer, litres: its rock cells times their area times the
+    /// layer's depth.
+    pub fn rock_litres(&self) -> f64 {
+        let g = &self.grid;
+        let cells = (0..g.h).map(|y| (0..g.w).filter(|&x| g.kind(x, y) == CellKind::Rock).count()).sum::<usize>();
+        cells as f64 * CELL_M * CELL_M * self.cfg.layer_depth_m(Layer::Rock) * 1000.0
+    }
+
     /// The free water fine cells of the rock layer beside rock, row by row from the top: where
     /// animals of the rock are put.
     pub fn rock_sites(&self) -> Vec<(usize, usize)> {
@@ -517,8 +525,8 @@ impl World {
     }
 
     /// The copepods a new tank's live rock brings (cast design section 4): `animal.
-    /// copepods_per_m2_rock` real copepods per m² of the rock layer's rock surface (its rock
-    /// cells' faces to water), as representatives of the species' `represents` each, each on a
+    /// copepods_per_l_rock` real copepods per litre of the rock layer's rock (`rock_litres`), as
+    /// representatives of the species' `represents` each, each on a
     /// free water fine cell beside rock, by the seed. Young and adults by chance, of their
     /// stage's size with a quarter of their reserve, with the species' starting dials. Their
     /// matter is taken from the dead material the rock brought (`live_rock.dead_c`), in
@@ -529,16 +537,7 @@ impl World {
         const SALT_SEED: u64 = 0xA41D_0001;
         let Some(sp) = self.animals.defs.iter().position(|d| d.name == "tisbe") else { return };
         let def = self.animals.defs[sp].clone();
-        let g = &self.grid;
-        let rock_faces: f64 = (0..g.n_porous())
-            .filter(|&slot| {
-                let (x, y) = g.slot_xy(slot);
-                g.kind(x, y) == CellKind::Rock
-            })
-            .map(|slot| g.water_faces(slot) as f64)
-            .sum();
-        let area_m2 = rock_faces * CELL_M * self.cfg.layer_depth_m(Layer::Rock);
-        let real = self.params.animal.copepods_per_m2_rock * area_m2;
+        let real = self.params.animal.copepods_per_l_rock * self.rock_litres();
         let wanted = (real / f64::from(def.represents.max(1))).round() as usize;
         if wanted == 0 || def.stages.is_empty() {
             return;
@@ -3745,7 +3744,7 @@ mod tests {
         let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed: 6 };
         let with = World::create(cfg.clone(), Params::default_params(), 0).unwrap();
         let mut bare = Params::default_params();
-        bare.animal.copepods_per_m2_rock = 0.0;
+        bare.animal.copepods_per_l_rock = 0.0;
         let without = World::create(cfg, bare, 0).unwrap();
         assert!(without.animals.list.is_empty());
         let n = with.animals.list.len();
@@ -7762,5 +7761,55 @@ mod tests {
         let (y0, day, night) = (sy as f32 + 0.5, after(0.0), after(1.0e9));
         assert!(day > y0 + 5.0, "down by day: {y0} to {day}");
         assert!(night < y0 - 1.0, "up by night: {y0} to {night}");
+    }
+
+    /// The rock layer's rock surface (faces to water), m².
+    fn rock_area_m2(w: &World) -> f64 {
+        let g = &w.grid;
+        let faces: f64 = (0..g.n_porous())
+            .filter(|&slot| {
+                let (x, y) = g.slot_xy(slot);
+                g.kind(x, y) == CellKind::Rock
+            })
+            .map(|slot| g.water_faces(slot) as f64)
+            .sum();
+        faces * CELL_M * w.cfg.layer_depth_m(Layer::Rock)
+    }
+
+    #[test]
+    fn copepods_follow_rock_volume_not_surface() {
+        let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed: 2 };
+        let made = |rocks: usize| {
+            let rocks = crate::layout::Rockwork { rocks, height: 0.6 };
+            World::create_with(cfg.clone(), &rocks, Params::default_params(), 0).unwrap()
+        };
+        let (one, many) = (made(1), made(12));
+        let per_l = one.params.animal.copepods_per_l_rock;
+        let surface_per_litre = |w: &World| rock_area_m2(w) / w.rock_litres();
+        assert!(
+            (surface_per_litre(&many) / surface_per_litre(&one) - 1.0).abs() > 0.1,
+            "the two cuts of rock differ in surface per litre"
+        );
+        for w in [&one, &many] {
+            let represents = f64::from(w.animals.defs[0].represents);
+            let real = w.animals.list.len() as f64 * represents;
+            assert!(w.rock_litres() > 0.0);
+            assert!((real - per_l * w.rock_litres()).abs() <= represents, "{real} against {}", per_l * w.rock_litres());
+        }
+    }
+
+    #[test]
+    fn a_tank_without_rock_gets_no_copepods() {
+        let mut w = crate::testutil::small_world_with_copepods(4);
+        let g = &w.grid;
+        let kinds: Vec<CellKind> = (0..g.h)
+            .flat_map(|y| (0..g.w).map(move |x| (x, y)))
+            .map(|(x, y)| if g.kind(x, y) == CellKind::Rock { CellKind::Water } else { g.kind(x, y) })
+            .collect();
+        w.grid = crate::grid::Grid::new(g.w, g.h, kinds);
+        w.animals.list.clear();
+        assert_eq!(w.rock_litres(), 0.0);
+        w.seed_copepods();
+        assert!(w.animals.list.is_empty());
     }
 }

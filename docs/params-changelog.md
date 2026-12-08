@@ -2327,3 +2327,15 @@ Design `docs/superpowers/specs/2026-12-08-stage3-swarm-rules-design.md` (owner's
   are author's calls. Fleeing a touched coral stays at full speed (not a dial).
 - A new tank seeds `copepods_per_m2_rock × area / represents` representatives (rounded), so the
   real count and the dead material paid are as before.
+
+## 2026-12-08: a new tank's copepods are counted per litre of rock (stage 3)
+
+- `[animal] copepods_per_m2_rock` = 5000 becomes `copepods_per_l_rock` = 280 real copepods per
+  litre of rock in the rock layer (owner, 2026-12-08: the keeper's rock may be many small or few
+  large pieces, which changes the surface but not the volume). Converted on the default tank
+  (`reef new --seed 7`): 1006 rock faces to water, 1.962 m² of rock surface, 2980 rock cells,
+  34.87 L of rock; 5000 × 1.962 = 9808 copepods, 281 per litre, rounded to 280 (9762 on that
+  tank, 976 representatives). Still an assumption, as before. A format 9 tank's value is carried
+  in the proportion 280 / 5000.
+- `[animal] mutation_sigma` keeps its value 0.05; its unit now says it is the spread of the
+  log-normal draw per dial (about 5 % per dial and brood), as the dials replaced the network.

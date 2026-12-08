@@ -149,7 +149,7 @@ pub fn new_small_world(seed: u64) -> crate::world::World {
 /// small world look at one thing at a time, and the tests of animals seed their own.
 pub fn no_copepods() -> Params {
     let mut p = Params::default_params();
-    p.animal.copepods_per_m2_rock = 0.0;
+    p.animal.copepods_per_l_rock = 0.0;
     p
 }
 
