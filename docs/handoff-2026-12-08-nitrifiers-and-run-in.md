@@ -22,9 +22,9 @@ format to 11 when it rebases).
    `gate_run_in` fails on "dead material must give a first rise of nitrite". Try fewer nitrite
    oxidisers on the shipped rock (`live_rock.c[1]`, now 0.05; the probe switch `NOB`), checking
    in one run the first rise, the clear days, the dose test, and the ghost-fed steady state.
-2. **`gate_speed_worst_case` crashes**, on master before this branch as well: index out of
-   bounds in `World` (world.rs, around line 2087, `pore_c[s0 + c]`) after the test's `crowd`
-   adds many strains.
+2. ~~`gate_speed_worst_case` crashes~~ Fixed: the test's `crowd` sized the strains for the rock
+   layer only (`w.grid.n_slots()`), not for both layers (`w.n_slots()`). It passes: 210 ms mean,
+   271 ms worst per step over 400 steps.
 3. The diatom in culture grows 0.90 a day against a measured 1.18 (Mikhail & Gergis 2008); the
    rest is probably its upkeep (`microbe.maint`). No checked figure found.
 4. The conservation and repeatability gates pass; nothing else of the gates was rerun.
