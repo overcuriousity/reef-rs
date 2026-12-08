@@ -1517,6 +1517,7 @@ impl World {
                 cell.sym_c = (cell.sym_c + d.d_sym).max(0.0);
                 cell.stress = d.stress;
                 cell.pulse = d.pulse;
+                cell.pigment = d.pigment;
             }
             if let Some(cause) = out.died {
                 // a stony coral leaves its skeleton standing, a soft coral leaves nothing

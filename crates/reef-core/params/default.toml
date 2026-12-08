@@ -181,6 +181,9 @@ uptake_share = { value = 0.25, unit = "share of an open-water field per coral st
 touch_fade_s = { value = 300.0, unit = "s", source = "assumption" }
 light_memory_h = { value = 24.0, unit = "h", source = "assumption" }
 disturb_loss = { value = 0.02, unit = "share of the tissue of a fully extended patch", source = "assumption" }
+acclim_days = { value = 13.0, unit = "days", source = "Titlyanov et al. 2001 as cited in the InTech review 'Measuring photosynthesis in symbiotic invertebrates' (read 2026-12-09; the paper itself not opened): Stylophora pistillata moved from 95 % to 30 % of surface light doubled its chlorophyll a per symbiont cell and its symbionts per cm2 within 40 days. Read as about three time constants (95 % of the way): 40 / 3 = 13 days" }
+pigment_min = { value = 0.23, unit = "share of the full pigment", source = "Falkowski & Dubinsky 1981 (Proc. R. Soc. B 222:161), from the abstract as quoted by a search summary (2026-12-09; the paper did not open): shade-adapted Stylophora carried 12.97 pg chlorophyll a per symbiont, light-adapted 2.98, at similar symbiont densities; 2.98 / 12.97 = 0.23. The full pigment (1) is the shade-adapted coral's, the pigment the corals were tuned with" }
+excess_set = { value = 0.1, unit = "share of absorbed photons unused", source = "assumption: the form follows the excitation-pressure view of photoacclimation (algae adjust their antennae to the balance between light absorbed and light used; Falkowski & LaRoche 1991, J. Phycol. 27:8, recalled, not opened). At this share a patch's stress settles near ros_k x 0.1 / repair = 0.2 while lit, under bleach_at 0.5 of both corals; light-adapted corals saturate near Ik 240 to 260 umol photons per m2 per s (table of the InTech review, read 2026-12-09), about what the full pigment saturates in the model at the face" }
 
 # The water that has passed a coral, laid over the mixed open water (spec 4.5 of the completion of stage 2).
 [plume]

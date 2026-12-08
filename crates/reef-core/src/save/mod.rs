@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use crate::world::World;
 
 pub mod v10;
+pub mod v11;
 pub mod v9;
 
 pub const MAGIC: [u8; 8] = *b"REEFWRLD";
@@ -42,9 +43,12 @@ pub const MAGIC: [u8; 8] = *b"REEFWRLD";
 /// growth respiration) and `light.symbiont_peak` (the corals' symbionts keep their own
 /// absorption) (2026-12-08, the algae against their culture).
 /// 11: the parameter `microbe.maint_photo`, the upkeep of a strain that carries photosynthesis
-/// (2026-12-08, the algae's own upkeep). This program reads formats 9 to 11; format 9 is
-/// carried to 10 by `v9`, format 10 to 11 by `v10`.
-pub const VERSION: u32 = 11;
+/// (2026-12-08, the algae's own upkeep).
+/// 12: photoacclimation: every coral cell's `pigment` and the parameters `coral.acclim_days`,
+/// `coral.pigment_min` and `coral.excess_set` (2026-12-09, the corals adapt to light). This
+/// program reads formats 9 to 12; format 9 is carried to 10 by `v9`, 10 to 11 by `v10`, 11 to
+/// 12 by `v11`.
+pub const VERSION: u32 = 12;
 /// The oldest format this program carries over.
 pub const OLDEST: u32 = 9;
 const HEADER_LEN: usize = 8 + 4 + 8 + 4;
@@ -120,7 +124,8 @@ pub fn save(world: &World, path: &Path) -> Result<(), SaveError> {
 pub type Upgrade = fn(&[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError>;
 
 /// Upgrades from older formats: the format each applies to, and the function.
-pub const UPGRADES: &[(u32, Upgrade)] = &[(9, upgrade_v9_to_v10), (10, upgrade_v10_to_v11)];
+pub const UPGRADES: &[(u32, Upgrade)] =
+    &[(9, upgrade_v9_to_v10), (10, upgrade_v10_to_v11), (11, upgrade_v11_to_v12)];
 
 /// Format 9 to 10: the tank stays as it is and gains two parameters; see `v9::World::upgrade`.
 fn upgrade_v9_to_v10(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {
@@ -132,6 +137,14 @@ fn upgrade_v9_to_v10(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError
 /// Format 10 to 11: the tank stays as it is and gains one parameter; see `v10::World::upgrade`.
 fn upgrade_v10_to_v11(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {
     let old: v10::World = postcard::from_bytes(payload).map_err(|_| SaveError::Corrupt)?;
+    let (world, notes) = old.upgrade();
+    Ok((postcard::to_allocvec(&world).expect("a world always serialises"), notes))
+}
+
+/// Format 11 to 12: the tank stays as it is and its symbionts start at full pigment; see
+/// `v11::World::upgrade`.
+fn upgrade_v11_to_v12(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {
+    let old: v11::World = postcard::from_bytes(payload).map_err(|_| SaveError::Corrupt)?;
     let (world, notes) = old.upgrade();
     Ok((world.to_bytes(), notes))
 }
@@ -412,14 +425,14 @@ mod tests {
     }
 
     #[test]
-    fn format_12_is_refused() {
-        let dir = temp_dir("format12");
+    fn format_13_is_refused() {
+        let dir = temp_dir("format13");
         let path = dir.join("w.reef");
         save(&small_world(1), &path).unwrap();
         let mut bytes = std::fs::read(&path).unwrap();
-        bytes[8..12].copy_from_slice(&12u32.to_le_bytes());
+        bytes[8..12].copy_from_slice(&13u32.to_le_bytes());
         std::fs::write(&path, bytes).unwrap();
-        assert!(matches!(load(&path), Err(SaveError::UnsupportedVersion(12))));
+        assert!(matches!(load(&path), Err(SaveError::UnsupportedVersion(13))));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -443,7 +456,7 @@ mod tests {
         write_as(&path, 9, &payload);
         let (back, from, notes) = load_noted(&path).unwrap();
         assert_eq!(from, 9);
-        assert_eq!(notes, vec![v9::NOTE.to_string(), v10::NOTE.to_string()]);
+        assert_eq!(notes, vec![v9::NOTE.to_string(), v10::NOTE.to_string(), v11::NOTE.to_string()]);
         assert_eq!(back.params.microbe.cost_photo, v9::COST_PHOTO);
         assert_eq!(back.params.light.pigment_peak, 6.5);
         assert_eq!(back.params.light.symbiont_peak, 6.5, "the symbionts absorb as they did");
@@ -465,10 +478,31 @@ mod tests {
         write_as(&path, 10, &payload);
         let (back, from, notes) = load_noted(&path).unwrap();
         assert_eq!(from, 10);
-        assert_eq!(notes, vec![v10::NOTE.to_string()]);
+        assert_eq!(notes, vec![v10::NOTE.to_string(), v11::NOTE.to_string()]);
         assert_eq!(back.params.microbe.maint_photo, 3.5, "the algae pay what they paid");
         let mut expected = w.clone();
         expected.params.microbe.maint_photo = 3.5;
+        assert!(back.to_bytes() == expected.to_bytes(), "nothing else changes");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_format_11_tank_is_the_same_tank_its_symbionts_at_full_pigment() {
+        let dir = temp_dir("format11");
+        let path = dir.join("w.reef");
+        let mut w = crate::testutil::coral_world(3);
+        assert!(!w.corals.colonies[0].cells.is_empty());
+        w.params.coral.acclim_days = 99.0;
+        let payload = postcard::to_allocvec(&v11::World::from_current(&w)).unwrap();
+        write_as(&path, 11, &payload);
+        let (back, from, notes) = load_noted(&path).unwrap();
+        assert_eq!(from, 11);
+        assert_eq!(notes, vec![v11::NOTE.to_string()]);
+        let defaults = crate::params::Params::default_params().coral;
+        assert_eq!(back.params.coral.acclim_days, defaults.acclim_days, "new parameters from the defaults");
+        assert!(back.corals.colonies[0].cells.iter().all(|c| c.pigment == 1.0));
+        let mut expected = w.clone();
+        expected.params.coral.acclim_days = defaults.acclim_days;
         assert!(back.to_bytes() == expected.to_bytes(), "nothing else changes");
         std::fs::remove_dir_all(dir).unwrap();
     }

@@ -91,6 +91,8 @@ pub struct CellOut {
     pub stress: f32,
     /// How hard the cell's polyps pulse after the step (a soft coral's crown), 0 to 1.
     pub pulse: f32,
+    /// The symbionts' pigment after the step (rule 4b).
+    pub pigment: f32,
 }
 
 /// What one coral step does to a colony and, through it, to the open water.
@@ -223,8 +225,9 @@ fn prepare(
         // cell's face; the tissue is `area_factor` times as large and correspondingly less lit.
         let (passed, _) = screen(&env.light, pigments, cell.host_c / a);
         let face = a / b.area_factor;
-        // Over a skeleton the light passes the symbionts `light_gain` times.
-        let passes = sp.stony.as_ref().map_or(1.0, |st| st.light_gain);
+        // Over a skeleton the light passes the symbionts `light_gain` times. The symbionts
+        // carry the share `pigment` of their full pigment (rule 4b).
+        let passes = sp.stony.as_ref().map_or(1.0, |st| st.light_gain) * cell.pigment as f64;
         let photons: f64 = (0..N_BANDS)
             .map(|band| passed[band] as f64 * (1.0 - (-(sym_abs[band] as f64) * passes * cell.sym_c / a).exp()))
             .sum();
@@ -236,13 +239,14 @@ fn prepare(
         let by_capacity = b.pmax * cell.sym_c * dt_day * (1.0 - cell.stress as f64).clamp(0.0, 1.0);
         let by_oxygen = reach * b.o2_excess_max;
         let fix_max = by_light.min(by_capacity).min(by_oxygen).max(0.0);
-        // 5. What nitrogen and phosphorus can reach the tissue.
-        let via = |f: Field, k: f64| {
-            let c = env.conc[f as usize].max(0.0);
-            reach * c * c / (c + k)
-        };
+        // 5. What nitrogen and phosphorus can reach the tissue: limited by their transport
+        // through the boundary layer (proportional to the concentration), as far as growth
+        // needs them (`n_need`, `p_need` below). Until 2026-12-09 this was also multiplied by
+        // c / (c + k), which counted the uptake's limit twice and left the corals, at low
+        // concentrations, a share going as c² against the microbes' c (changelog).
+        let via = |f: Field| reach * env.conc[f as usize].max(0.0);
         // The tissue reaches `po4_reach` times as far for phosphate as diffusion alone brings.
-        let reach3 = [via(Field::Tan, b.k_tan), via(Field::No3, b.k_no3), b.po4_reach * via(Field::Po4, b.k_po4)];
+        let reach3 = [via(Field::Tan), via(Field::No3), b.po4_reach * via(Field::Po4)];
         // 6. Feeding.
         let feed = level(expr, COUT_FEED);
         let cleared_m3 = b.clearance * a * e * feed * dt_s;
@@ -418,6 +422,17 @@ fn draw<const N: usize>(want: f64, sources: &mut [f64; N]) -> [f64; N] {
     })
 }
 
+/// Rule 4b: the symbionts' pigment after a step of `dt_day` days. Only a lit patch acclimates;
+/// its pigment changes by the factor exp((excess_set − unused) · dt_day / acclim_days).
+pub fn acclimate(pigment: f32, lit: bool, unused: f64, dt_day: f64, p: &Params) -> f32 {
+    if !lit {
+        return pigment;
+    }
+    let c = &p.coral;
+    let factor = ((c.excess_set - unused) * dt_day / c.acclim_days).exp();
+    (pigment as f64 * factor).clamp(c.pigment_min, 1.0) as f32
+}
+
 /// One coral step of one colony: what it takes from and gives to the open water, what
 /// becomes of its tissue and its reserve, and whether it dies. `envs` and `expr` hold one
 /// entry per cell of the colony; `share` is the share of its `demand` the colony may take.
@@ -442,7 +457,7 @@ pub fn budget(
     let mut fixed = 0.0;
     for ((cell, env), (patch, expr)) in colony.cells.iter().zip(envs).zip(pre.patches.iter().zip(expr)) {
         if env.area_m2 <= 0.0 {
-            cells.push(CellOut { d_host: 0.0, d_sym: 0.0, stress: cell.stress, pulse: 0.0 });
+            cells.push(CellOut { d_host: 0.0, d_sym: 0.0, stress: cell.stress, pulse: 0.0, pigment: cell.pigment });
             continue;
         }
         let fix = patch.fix_max * dic_share;
@@ -466,7 +481,11 @@ pub fn budget(
         let remnant = b.sym_remnant * b.sym_c_m2 * env.area_m2;
         let shed = (cell.sym_c * rate * dt_day).min((cell.sym_c - remnant).max(0.0));
         t.shed += shed;
-        cells.push(CellOut { d_host: 0.0, d_sym: -shed, stress: stress as f32, pulse: patch.pulse });
+        // 4b. Photoacclimation: while lit, the symbionts lower their pigment when more than
+        // the share `excess_set` of the photons they absorb go unused, and raise it when fewer
+        // do, over `acclim_days`; between `pigment_min` and their full pigment.
+        let pigment = acclimate(cell.pigment, patch.absorbed > 0.0, unused, dt_day, p);
+        cells.push(CellOut { d_host: 0.0, d_sym: -shed, stress: stress as f32, pulse: patch.pulse, pigment });
     }
 
     // 6. Feeding: particles and drifting cells from the water the patches clear. What is
@@ -650,6 +669,48 @@ mod tests {
     const DT: f64 = 60.0;
     /// One patch's tissue area in these tests: 3 mm x 3 cm x 3.
     const AREA: f64 = 0.003 * 0.03 * 3.0;
+
+    #[test]
+    fn strong_light_lowers_the_pigment_over_the_acclimation_time() {
+        let p = Params::default_params();
+        let days = p.coral.acclim_days;
+        // most absorbed photons unused, for one acclimation time in steps of an hour
+        let mut g = 1.0f32;
+        for _ in 0..(days * 24.0) as usize {
+            g = acclimate(g, true, 0.7, 1.0 / 24.0, &p);
+        }
+        let expected = ((p.coral.excess_set - 0.7) as f32).exp();
+        assert!((g - expected).abs() < 1e-3, "{g} against {expected}");
+        // and it stops at the least pigment
+        for _ in 0..(days * 24.0 * 20.0) as usize {
+            g = acclimate(g, true, 1.0, 1.0 / 24.0, &p);
+        }
+        assert_eq!(g, p.coral.pigment_min as f32);
+    }
+
+    #[test]
+    fn dim_light_raises_the_pigment_up_to_full_and_darkness_holds_it() {
+        let p = Params::default_params();
+        assert_eq!(acclimate(0.5, false, 1.0, 1.0, &p), 0.5, "no acclimation in the dark");
+        assert_eq!(acclimate(0.5, true, p.coral.excess_set, 1.0, &p), 0.5, "the set share holds it");
+        let mut g = 0.5f32;
+        for _ in 0..1000 {
+            g = acclimate(g, true, 0.0, 1.0, &p);
+        }
+        assert_eq!(g, 1.0, "never beyond full pigment");
+    }
+
+    #[test]
+    fn less_pigment_absorbs_fewer_photons() {
+        let (mut colony, sp) = one_patch();
+        let p = params();
+        let e = [env(50.0, 0.1)];
+        let expr = [[0.5f32; N_OUT]];
+        let full = prepare(&colony, &sp, &e, &expr, 10.0, &p).patches[0].absorbed;
+        colony.cells[0].pigment = 0.25;
+        let low = prepare(&colony, &sp, &e, &expr, 10.0, &p).patches[0].absorbed;
+        assert!(low < full && low > 0.0, "{low} against {full}");
+    }
 
     fn params() -> Params {
         Params::default_params()
@@ -1168,6 +1229,7 @@ mod tests {
             cell.host_c += d.d_host;
             cell.sym_c += d.d_sym;
             cell.stress = d.stress;
+            cell.pigment = d.pigment;
             colony.reserve_c += out.d_reserve;
         }
         colony.tissue_c() - start

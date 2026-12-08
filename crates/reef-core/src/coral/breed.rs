@@ -188,6 +188,7 @@ pub fn settle(
                 stress: 0.0,
                 light_mean: 0.0,
                 pulse: 0.0,
+                pigment: 1.0,
             })
             .collect(),
         tips,
