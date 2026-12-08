@@ -2457,6 +2457,7 @@ mod tests {
     /// Re-pinned on 2026-12-07: the lamp's light thins with depth as under a panel spanning the tank's top (`light::spread_share`), not as under a narrow strip; the file is unchanged in length.
     /// Re-pinned on 2026-12-07: the layout's merge breaks exact ties by the cell's surroundings, not by column + row (`layout::merge_fine`), so the small world has other rock (a shorter file).
     /// Re-pinned on 2026-12-08: every rock cell has a drawn face (format 9), which takes its share of the skin's water from the back and has its own pairs, contacts, light and live rock; the back gets `light.back_share` of the front light (a longer file).
+    /// Re-pinned on 2026-12-08: the default lamp gives 1000 at the surface, not 500 (the owner: one ReefLED 90 suits a 60 cm tank); the file is unchanged in length.
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -2464,7 +2465,7 @@ mod tests {
             w.step();
         }
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_236, 972_556_638));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_236, 1_663_192_159));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -2506,6 +2507,7 @@ mod tests {
     /// Re-pinned on 2026-12-07: the lamp's light thins with depth as under a panel spanning the tank's top (`light::spread_share`), not as under a narrow strip; the file is unchanged in length.
     /// Re-pinned on 2026-12-07: the layout's merge breaks exact ties by the cell's surroundings, not by column + row (`layout::merge_fine`), so the small world has other rock (a shorter file).
     /// Re-pinned on 2026-12-08: every rock cell has a drawn face (format 9), which takes its share of the skin's water from the back and has its own pairs, contacts, light and live rock; the back gets `light.back_share` of the front light (a longer file).
+    /// Re-pinned on 2026-12-08: the default lamp gives 1000 at the surface, not 500 (the owner: one ReefLED 90 suits a 60 cm tank); the file is unchanged in length.
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -2518,7 +2520,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_260, 3_198_945_113));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_260, 1_018_888_250));
     }
 
     /// The small world by day, fed, after 30 steps: made once per test run, handed out as clones.

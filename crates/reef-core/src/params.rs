@@ -703,7 +703,7 @@ mod tests {
 
     #[test]
     fn the_default_lamp_is_a_high_end_fixture() {
-        assert_eq!(Params::default_params().equipment.surface_par, 500.0);
+        assert_eq!(Params::default_params().equipment.surface_par, 1000.0);
     }
 
     #[test]
