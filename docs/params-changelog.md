@@ -1970,6 +1970,37 @@ cast and the corals did not stand out against the rock.
   degree of adaptation.
 - No simulation outcome is involved.
 
+## 2026-12-09: the corals adapt to light; their nutrient uptake follows the boundary layer (format 12)
+
+Asked by the owner on 2026-12-08 after the fed 10-day runs of the live tank's copy (lamp 500:
+Pocillopora's host +8.9 %, symbionts per host steady; lamp 1000: host +1.3 %, symbionts per host
+-35 %, 42 % of its patches at or above the bleaching stress; xenia at lamp 1000 lost 78 % of its
+symbionts). The owner holds lamp 1000 as realistic for a reef tank: "the only real way forward
+is to implement light adaption". Xenia's phosphate intake "is unambiguous".
+
+- New `coral.acclim_days` = 13 days, `coral.pigment_min` = 0.23, `coral.excess_set` = 0.1, and a
+  `pigment` share for every coral cell (body rule 4b): while a patch is lit its pigment changes
+  by the factor exp((excess_set − unused share of absorbed photons) · dt / acclim_days), between
+  pigment_min and 1; the pigment scales the symbionts' absorption. Sources in `default.toml`:
+  Titlyanov et al. 2001 (chlorophyll per symbiont and symbionts per area doubled within 40 days
+  of a move from 95 % to 30 % of surface light; read in a review), Falkowski & Dubinsky 1981
+  (12.97 against 2.98 pg chlorophyll a per symbiont, shade against light; from the abstract as
+  quoted), the excitation-pressure form after Falkowski & LaRoche 1991 (recalled). New cells take
+  the pigment of the cell their symbionts come from. A format 11 tank is carried over at full
+  pigment with the three parameters from the defaults.
+- The page's coral state byte `sym` is the symbionts' carbon times their pigment share, so an
+  adapted coral shows less of its symbionts' brown (display; wire protocol unchanged in form).
+- Coral uptake of ammonia, nitrate and phosphate: `reach · c` instead of `reach · c · c/(c+k)`.
+  The old form counted the uptake limit twice: at low concentrations the corals' share went as
+  c² against the microbes' c. On a copy of the live tank (format 10, day 72, fed 0.18 g a day,
+  lamp 1000) the open water's phosphate fell from 0.236 to 0.037 µmol/L in one day; the water
+  lost 1.4e-4 mol P, the microbes gained 1.45e-4 mol (one strain 1.1e-4), the corals none, and
+  xenia, which catches little food, built no tissue at all for want of phosphorus. Transport
+  through the boundary layer limits uptake by reef communities (Atkinson & Bilger 1992, Limnol.
+  Oceanogr. 37:273, recalled, not opened); the demand cap (`n_need`, `p_need`) still bounds it.
+  `k_tan`, `k_no3` and `k_po4` of both species are no longer used and say so.
+- Simulated before the change (the runs above). After: see the commit that records the checks.
+
 ## Appendix: the rock design numbers of 2026-12-04 (stage 1, plan 5)
 
 Moved here from the plan when the plan was removed; `default.toml` cites it for `k_trap` and
