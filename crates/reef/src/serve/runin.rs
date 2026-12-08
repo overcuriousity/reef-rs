@@ -23,11 +23,11 @@ pub struct Rule {
 }
 
 impl Rule {
-    /// Not before day 14, not after day 56, five clear days, ammonia below 3 and nitrite below
+    /// Not before day 30, not after day 56, five clear days, ammonia below 3 and nitrite below
     /// 1 µmol/L (what a hobby test kit detects).
     pub const STANDARD: Rule = Rule {
         steps_per_day: STEPS_PER_DAY,
-        min_days: 14,
+        min_days: 30,
         max_days: 56,
         need_clear_days: 5,
         tan_limit: 0.003,
@@ -109,19 +109,19 @@ mod tests {
     }
 
     #[test]
-    fn five_clear_days_before_day_14_wait_for_day_14() {
-        let (v, _) = run(&[CLEAR; 14]);
-        assert!(v[..13].iter().all(|x| *x == Verdict::GoOn), "{v:?}");
-        assert_eq!(v[13], Verdict::RunIn);
+    fn standard_rule_needs_thirty_days() {
+        let (v, _) = run(&[CLEAR; 30]);
+        assert!(v[..29].iter().all(|x| *x == Verdict::GoOn), "five clear days before day 30 wait: {v:?}");
+        assert_eq!(v[29], Verdict::RunIn);
     }
 
     #[test]
     fn a_dirty_day_starts_the_count_again() {
-        let mut days = vec![CLEAR; 18];
-        days[12] = DIRTY;
+        let mut days = vec![CLEAR; 33];
+        days[27] = DIRTY;
         let (v, state) = run(&days);
-        assert!(v[..17].iter().all(|x| *x == Verdict::GoOn), "{v:?}");
-        assert_eq!(v[17], Verdict::RunIn);
+        assert!(v[..32].iter().all(|x| *x == Verdict::GoOn), "{v:?}");
+        assert_eq!(v[32], Verdict::RunIn);
         assert_eq!(state.clear_days, 5);
     }
 

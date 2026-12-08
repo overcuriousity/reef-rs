@@ -746,7 +746,7 @@ mod tests {
         let w = world();
         let mode = Mode::RunIn {
             day: 3,
-            min_days: 14,
+            min_days: 30,
             max_days: 56,
             tan: f64::NAN,
             no2: 0.0004,
@@ -756,7 +756,7 @@ mod tests {
         };
         let v: Value = serde_json::from_str(&encode(&Frame::of(&w, None, mode, Vec::new())).text).unwrap();
         let m = &v["mode"]["RunIn"];
-        assert_eq!((m["day"].as_u64(), m["min_days"].as_u64(), m["max_days"].as_u64()), (Some(3), Some(14), Some(56)));
+        assert_eq!((m["day"].as_u64(), m["min_days"].as_u64(), m["max_days"].as_u64()), (Some(3), Some(30), Some(56)));
         assert!(m["tan"].is_null(), "no number yet: {m}");
         assert_eq!(m["no2"], 0.0004);
         assert_eq!((m["clear_days"].as_u64(), m["need_clear_days"].as_u64()), (Some(2), Some(5)));
