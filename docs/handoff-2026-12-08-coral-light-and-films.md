@@ -35,13 +35,21 @@ suite.
 
 `crates/reef-core/tests/coral_probe.rs` loads a tank, sets the lamp's strength, runs whole
 tank days and prints, per species and day: colonies alive, host carbon, symbiont carbon,
-symbionts per host carbon, skeleton, the patches' light stress (mean, 90th percentile, most)
-and the share of patches at or above the species' bleaching stress (`body.bleach_at`, 0.5).
+symbionts per host carbon, reserve, skeleton, the patches' light stress (mean, 90th percentile,
+most) and the share of patches at or above the species' bleaching stress (`body.bleach_at`,
+0.5); each day also the water's particles, drifting cells and dissolved organic carbon.
+
+**The corals must be fed.** The tank holds no animals yet (stage 3), so nothing else makes
+detritus: the keeper's food is the corals' only food beyond a thin background of drifting
+cells. The live tank's feeder has had no feeding times since the import on day 51, so a copy
+fed as it is starves its corals and says nothing about the lamp. Every run sets `FEED` (grams a
+day, two meals at 09:00 and 18:00): 0.18 g is what the tank's own advice (`/api/advice`,
+"suggested_g_day") asks for its 15 colonies.
 
 ```
 cargo test -p reef-core --release --test coral_probe --no-run
 for lamp in 500 1000 1500; do
-  WORLD=$PWD/tank.reef LAMP=$lamp DAYS=30 \
+  WORLD=$PWD/tank.reef LAMP=$lamp FEED=0.18 DAYS=30 \
     cargo test -p reef-core --release --test coral_probe -- --ignored --nocapture > coral-lamp$lamp.txt 2>&1 &
 done; wait
 ```
@@ -63,7 +71,9 @@ network) and the network's behaviour (polyps in or out, expulsion). It has no ph
 of the algae's capacity and no protective pigments; if the corals struggle at 1000 or 1500,
 say so with that in mind.
 
-Reference figures so far (copy of the live tank, 2026-12-08, 5 days, lamp 500 against 1000):
+Earlier figures, **unfed and therefore not a fair test** (copy of the live tank, 2026-12-08,
+5 days, lamp 500 against 1000, feeder without times), kept only to show the difference food
+makes:
 
 | | 500 | 1000 |
 |---|---|---|
@@ -75,8 +85,9 @@ Reference figures so far (copy of the live tank, 2026-12-08, 5 days, lamp 500 ag
 | alive | 15 of 15 | 15 of 15 |
 
 Day 0 stress: Pocillopora mean 0.076, 90th percentile 0.405, most 0.545, 0.8 % of patches at
-or above 0.5; xenia mean 0.130, 90th 0.269, most 0.447, none. Note that Pocillopora lost host
-tissue at both lamps: light is not its only limit (food, nitrogen?); worth a line in the report.
+or above 0.5; xenia mean 0.130, 90th 0.269, most 0.447, none. Pocillopora lost host tissue at
+both lamps because it was not fed. If it still loses tissue when fed, report it: then its light
+balance (`par_min` 149 µmol, `maint_host` 0.045 a day) is the next suspect.
 
 ## Test 2: the run-in's films (plan Task 7)
 
