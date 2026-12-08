@@ -61,6 +61,11 @@ choice.
 - No lift for the drawn sand slope: the picture's bed rises toward the back (`BED_RISE_PX`,
   picture only), so a coral on the middle layer's sand is drawn slightly sunk into it (about 9 art
   pixels at `DEPTH.rock`). Accepted by the owner, 2026-12-08.
+- The checks' and the hatchery's frags are not kept apart: `place::check_place`
+  (`tools/place-frags`, `reef hatch --water`) and the hatchery's `sites()` set shop frags too, so
+  from this change on they also lean with the surface, and the hatchery may choose rock-layer
+  sand for a Pocillopora. A side-world check or hatch run after this change is a new baseline,
+  not comparable one to one with runs before it (final review, 2026-12-08).
 - No touch support (the shop is desktop only, as today).
 - No new field in the frozen species sheets.
 
