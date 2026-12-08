@@ -344,35 +344,50 @@ fn readings(world: &World) -> Readings {
     }
 }
 
-/// Transmission of the film in every porous slot, per band: `exp(-a C / A)` summed over the
-/// strains there, with `A` the slot's face area.
+/// Transmission of the film drawn on every porous cell, per band: `exp(-a C / A)` summed over
+/// the strains there. For a rock cell `C` is what lives on its face and `A` the face's area
+/// (`Volumes::face_m2_of_cell`): its back and inside are never seen. For sand `C` is the
+/// slot's own and `A` the slot's face area. One entry per porous slot, in slot order.
 fn films(world: &World) -> Vec<u8> {
-    let n = world.grid.n_porous();
-    let area = world.cfg.face_m2_of(Layer::Rock);
+    let grid = &world.grid;
+    let n = grid.n_porous();
+    let (sand_area, face_area) = (world.cfg.face_m2_of(Layer::Rock), world.volumes().face_m2_of_cell);
+    // per porous slot, the slot that is drawn and the area its film spreads over
+    let drawn: Vec<(usize, f64)> =
+        (0..n).map(|s| grid.face_of(s).map_or((s, sand_area), |face| (face, face_area))).collect();
     let mut depth = vec![[0.0f64; N_BANDS]; n];
     for s in world.reg.strains.iter().filter(|s| s.pigment != Pigment::None) {
         let a = pigment_absorption(s.pigment, &world.params);
-        // porous slots only: what lives inside the rock is not seen
-        for (d, c) in depth.iter_mut().zip(&s.pore_c[..n]) {
-            if *c > 0.0 {
+        for (d, &(slot, area)) in depth.iter_mut().zip(&drawn) {
+            let c = s.pore_c[slot];
+            if c > 0.0 {
                 for b in 0..N_BANDS {
-                    d[b] += a[b] as f64 * c;
+                    d[b] += a[b] as f64 * c / area;
                 }
             }
         }
     }
-    depth.iter().flat_map(|d| d.map(|v| to_byte((-v / area).exp()))).collect()
+    depth.iter().flat_map(|d| d.map(|v| to_byte((-v).exp()))).collect()
 }
 
 /// Photon flux per band at the surface with every channel at level 1, caps not applied.
+/// What the picture calls full light: the photon flux per band at the surface of the tank's
+/// lamp with every channel at full power, at the greatest strength the key holder can set
+/// (`light::LAMP_STRENGTH_MAX`), whatever its strength now. It does not follow the strength,
+/// so the view's exposure is fixed and a stronger lamp shows brighter; and no light in the
+/// tank is above it, so a picture's gain is never below 1.
 fn full_lamp(world: &World) -> [f64; N_BANDS] {
-    world.equip.lamp.output(&vec![1.0; world.equip.lamp.channels.len()])
+    let lamp = &world.equip.lamp;
+    let now = lamp.output(&vec![1.0; lamp.channels.len()]);
+    let strength = lamp.strength();
+    let factor = if strength > 0.0 { reef_core::light::LAMP_STRENGTH_MAX / strength } else { 1.0 };
+    now.map(|v| v * factor)
 }
 
 /// Light in every cell of 6 mm, per band, relative to that band at the surface under the full
 /// lamp: for water the mean of the light field's fine cells in it (`World::light_cells`), for
-/// rock and sand the light its films receive
-/// (`World::surface_light`: a rock cell's surface, lit from the front and back water as well;
+/// rock and sand the light its drawn films receive
+/// (`World::surface_light`: a rock cell's face, lit from the water in front of it as well;
 /// sand as `LightField::at_slot`, none where no water touches it). Times a gain, which is
 /// returned with the bytes: the one that makes the largest value 255, at least 1 (light at or
 /// above the full lamp's somewhere, and a dark picture) and at most `LIGHT_GAIN_MOST`, so that
@@ -398,7 +413,8 @@ fn relative_light(world: &World) -> Vec<f64> {
         .iter()
         .enumerate()
         .flat_map(|(cell, c)| {
-            let c = grid.slot(cell % w, cell / w).map_or(c, |slot| &surface[slot]);
+            let drawn = grid.slot(cell % w, cell / w).map(|slot| grid.face_of(slot).unwrap_or(slot));
+            let c = drawn.map_or(c, |slot| &surface[slot]);
             std::array::from_fn::<f64, N_BANDS, _>(|b| c[b] as f64 * scale[b])
         })
         .collect()
@@ -834,8 +850,10 @@ mod tests {
     }
 
     #[test]
-    fn light_is_scaled_to_the_full_lamp_at_the_surface() {
+    fn light_is_scaled_to_the_full_lamp_at_its_greatest_strength() {
         let mut w = world();
+        // the lamp at its greatest strength, every channel full: the picture's reference
+        w.apply(reef_core::Command::SetLampStrength { surface_par: reef_core::light::LAMP_STRENGTH_MAX }).unwrap();
         w.relight(&w.equip.lamp.output(&[1.0; 5]));
         let full = Frame::of(&w, None, Mode::Live, Vec::new());
         let light = full.pictures.sent(TAG_LIGHT).unwrap();
@@ -846,12 +864,19 @@ mod tests {
         let top = &light[..N_BANDS];
         assert!(top[5..].iter().all(|b| *b > 240), "{top:?}");
         assert!(light.iter().any(|b| *b < 128));
+        // at half that strength the same picture comes with twice the gain
+        w.apply(reef_core::Command::SetLampStrength { surface_par: reef_core::light::LAMP_STRENGTH_MAX / 2.0 }).unwrap();
+        w.relight(&w.equip.lamp.output(&[1.0; 5]));
+        let half = Frame::of(&w, None, Mode::Live, Vec::new());
+        assert!((2.0..2.4).contains(&half.light_gain), "gain {}", half.light_gain);
     }
 
     #[test]
     fn a_dim_light_picture_uses_the_whole_byte_range() {
-        // the lamp at a fortieth of full, as dim as a bright moon
+        // the lamp at a fortieth of full (its greatest strength, every channel full), as dim
+        // as a bright moon
         let mut w = world();
+        w.apply(reef_core::Command::SetLampStrength { surface_par: reef_core::light::LAMP_STRENGTH_MAX }).unwrap();
         w.relight(&w.equip.lamp.output(&[1.0; 5]).map(|v| v / 40.0));
         let old: Vec<u8> = relative_light(&w).iter().map(|v| to_byte(*v)).collect();
         assert!(old.iter().all(|b| *b <= 8) && old.iter().any(|b| *b > 0), "{:?}", old.iter().max());
@@ -916,8 +941,8 @@ mod tests {
         let a = pigment_absorption(w.reg.strains[i].pigment, &w.params);
         let peak = (0..N_BANDS).max_by(|x, y| a[*x].total_cmp(&a[*y])).unwrap();
         let low = (0..N_BANDS).min_by(|x, y| a[*x].total_cmp(&a[*y])).unwrap();
-        // dense enough to stop most of the peak band
-        let slot = 7;
+        // dense enough to stop most of the peak band, on a cell of sand (rock is drawn by its face)
+        let slot = (0..w.grid.n_porous()).find(|&s| w.grid.face_of(s).is_none()).expect("sand");
         w.reg.strains[i].pore_c[slot] = 3.0 * w.cfg.face_m2_of(Layer::Rock) / a[peak] as f64;
         let f = Frame::of(&w, None, Mode::Live, Vec::new());
         let films = f.pictures.sent(TAG_FILMS).unwrap();
@@ -961,7 +986,15 @@ mod tests {
         w.apply(reef_core::Command::SetLampLevelCap { channel: 3, cap: 0.25 }).unwrap();
         w.apply(reef_core::Command::SetUtcOffset { minutes: 90 }).unwrap();
         let h = hello(&w, 20);
-        assert_eq!(h.band_full_umol, w.equip.lamp.output(&[1.0; 5]));
+        // full light is the lamp's at its greatest strength, whatever its strength now: the
+        // view's exposure is fixed, so a stronger lamp shows brighter
+        let factor = reef_core::light::LAMP_STRENGTH_MAX / w.equip.lamp.strength();
+        let want = w.equip.lamp.output(&[1.0; 5]).map(|v| v * factor);
+        assert!(h.band_full_umol.iter().zip(&want).all(|(a, b)| (a - b).abs() <= 1e-9 * b.abs().max(1.0)));
+        w.apply(reef_core::Command::SetLampStrength { surface_par: 300.0 }).unwrap();
+        let after = hello(&w, 20);
+        assert!(after.band_full_umol.iter().zip(&h.band_full_umol).all(|(a, b)| (a - b).abs() <= 1e-9 * b.abs().max(1.0)),
+            "the strength changed what full light is");
         assert!(h.band_full_umol.iter().all(|v| *v >= 0.0) && h.band_full_umol.iter().any(|v| *v > 0.0));
         assert_eq!(h.scatter, w.params.light.scatter);
         assert_eq!(h.scatter_reach, w.params.light.scatter_reach);
@@ -991,7 +1024,7 @@ mod tests {
     }
 
     #[test]
-    fn rock_cells_carry_their_surface_light() {
+    fn the_light_picture_of_rock_is_its_faces() {
         use reef_core::grid::CellKind;
         let w = noon_world();
         let f = Frame::of(&w, None, Mode::Live, Vec::new());
@@ -1005,12 +1038,12 @@ mod tests {
             let (x, y) = w.grid.slot_xy(s);
             let px = bytes_at(light, &w, x, y);
             assert!(px.iter().any(|b| *b > 0), "hidden rock at ({x}, {y}) is dark: {px:?}");
-            assert_eq!(px, as_bytes(&w, &f, &surface[s]), "({x}, {y})");
         }
-        // every rock cell, hidden or not, carries its surface's light
+        // every rock cell, hidden or not, carries its drawn face's light, not its back's
         for s in (0..w.grid.n_porous()).filter(|&s| kind_of(&w, s) == CellKind::Rock) {
             let (x, y) = w.grid.slot_xy(s);
-            assert_eq!(bytes_at(light, &w, x, y), as_bytes(&w, &f, &surface[s]), "({x}, {y})");
+            let face = w.grid.face_of(s).unwrap();
+            assert_eq!(bytes_at(light, &w, x, y), as_bytes(&w, &f, &surface[face]), "({x}, {y})");
         }
         // water is as before: the light field's own cells
         let (x, y) = (5, 0);
@@ -1044,6 +1077,33 @@ mod tests {
     }
 
     #[test]
+    fn a_rock_cell_is_drawn_by_its_face() {
+        let mut w = world();
+        for s in &mut w.reg.strains {
+            s.pore_c.iter_mut().for_each(|c| *c = 0.0);
+        }
+        let i = w.reg.strains.iter().position(|s| s.pigment != Pigment::None).unwrap();
+        let (back, _) = w.grid.inside_pairs()[0];
+        let (back, face) = (back as usize, w.grid.face_of(back as usize).unwrap());
+        let drawn = |w: &World| -> Vec<u8> {
+            let f = Frame::of(w, None, Mode::Live, Vec::new());
+            f.pictures.sent(TAG_FILMS).unwrap()[back * N_BANDS..(back + 1) * N_BANDS].to_vec()
+        };
+        // a film on the hidden back is not seen
+        let c = 2e-6;
+        w.reg.strains[i].pore_c[back] = c;
+        assert!(drawn(&w).iter().all(|b| *b == 255), "the back's film shows: {:?}", drawn(&w));
+        // the same carbon on the face darkens the cell by exp(−a·C/A_face)
+        w.reg.strains[i].pore_c[back] = 0.0;
+        w.reg.strains[i].pore_c[face] = c;
+        let a = pigment_absorption(w.reg.strains[i].pigment, &w.params);
+        let area = w.volumes().face_m2_of_cell;
+        let want: Vec<u8> = (0..N_BANDS).map(|b| to_byte((-(a[b] as f64) * c / area).exp())).collect();
+        assert_eq!(drawn(&w), want);
+        assert!(want.iter().any(|b| *b < 255));
+    }
+
+    #[test]
     fn films_are_one_per_porous_cell() {
         let mut w = world();
         for s in &mut w.reg.strains {
@@ -1058,8 +1118,8 @@ mod tests {
         assert!(w.grid.n_slots() > w.grid.n_porous());
         assert_eq!(films.len(), w.grid.n_porous() * N_BANDS);
         assert!(films.iter().all(|b| *b == 255), "an inside's film shows");
-        // the same film on the surface shows on the surface's cell, slot `surface`
-        w.reg.strains[i].pore_c[surface as usize] = 1e3;
+        // the same film on the face shows on the rock cell's entry, slot `surface`
+        w.reg.strains[i].pore_c[w.grid.face_of(surface as usize).unwrap()] = 1e3;
         let f = Frame::of(&w, None, Mode::Live, Vec::new());
         let films = f.pictures.sent(TAG_FILMS).unwrap();
         let s = surface as usize;

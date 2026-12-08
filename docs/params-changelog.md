@@ -1647,3 +1647,42 @@ new section there would have needed a new save format. Entered before any advice
   Saved tanks keep their layout: nothing is migrated (owner, 2026-12-07).
 - Reason: the visual overhaul (`docs/superpowers/specs/2026-12-07-visual-overhaul-design.md`,
   6.6).
+
+## 2026-12-08: films on the rock's drawn face (save format 9)
+
+- New `physics.face_relief` = 2.0 (assumption): the area of a rock cell's drawn face per m² of
+  its projected area. Every rock cell gets a third slot, its face, with the oxic skin on that
+  area (`φ · A_face · rock_surface_share / rock_sigma` of water); today's surface slot becomes
+  the hidden back and keeps the rest of the skin.
+- New `light.back_share` = 0.1 (assumption): the share of the face light the back gets; most
+  of the outline lies between the pieces, in shade.
+- Rule changes: the face exchanges with its inside (dissolved matter, creep of films, trapped
+  particles) over its area and with the water in front of the rock; the back keeps the outline
+  less the face. Every face is live rock in full, wherever it lies; back and inside as before.
+  Creep between a skin slot and its inside now runs over each pair's own area.
+- A tank of format 8 is upgraded with faces that take their share of their back's water and
+  films: nothing is created (`save/v8.rs`).
+- Reason: the brown film never showed during the run-in, because the surface slot stood for
+  the 5.2 m² outline while only 0.107 m² is drawn
+  (`docs/superpowers/specs/2026-12-08-rock-face-films-design.md`, owner 2026-12-08).
+
+## 2026-12-08: the lamp at 1000 at the surface, its strength set by the key holder
+
+- `equipment.surface_par` 500 → 1000 µmol photons/m²/s at full power (owner, 2026-12-08). The
+  500 came from one Red Sea ReefLED 90 (about 500 at the surface, 150 at 50 cm), a fixture for
+  a tank of about 60 cm; this one is 120 cm long, and reef tanks of that length carry two to
+  four fixtures. The lamp stays one source spanning the whole water top, so its light per cm
+  of tank length is the same in a tank of any length.
+- Evidence (live tank, day 57, lamp at noon, `crates/reef-core/tests/light_probe.rs`):
+
+  | surface PAR | Pocillopora tissue, median | its brightest tips | Xenia, median | rock faces, median | sand, median |
+  |---|---|---|---|---|---|
+  | 500 | 83–116 | ≤ 397 | 73–87 | 109 | 182 |
+  | 1000 | 166–231 | ≤ 794 | 168–174 | 219 | 364 |
+
+  At 500 every colony's median was below its species' minimum (149 for Pocillopora, 162 for
+  Xenia); at 1000 every one is above it, and only the highest Pocillopora tips reach its
+  stress level (770), at noon.
+- New command `SetLampStrength { surface_par }`, 100 to 2000 (`light::LAMP_STRENGTH_MIN`,
+  `LAMP_STRENGTH_MAX`): every channel scaled alike. The Lamp panel has a slider for it. No
+  file format change: the channels' strengths were stored already.

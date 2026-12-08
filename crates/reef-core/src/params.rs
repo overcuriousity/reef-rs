@@ -63,6 +63,8 @@ pub struct Physics {
     pub rock_sigma: f64,
     /// Share of a rock cell's pore water in its surface slot; the rest is its inside.
     pub rock_surface_share: f64,
+    /// Area of a rock cell's drawn face per projected area of the cell (`CELL_M²`).
+    pub face_relief: f64,
     pub bl_delta0: f64,
     pub bl_min: f64,
     pub bl_max: f64,
@@ -218,6 +220,8 @@ pub struct LightParams {
     pub water_abs: [f64; 16],
     pub quantum_yield: f64,
     pub photoinhib_beta: f64,
+    /// Share of a rock face's light that the hidden back of the rock receives.
+    pub back_share: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -338,6 +342,7 @@ impl Params {
         }
         positive("physics.rock_sigma", ph.rock_sigma)?;
         porosity("physics.rock_surface_share", ph.rock_surface_share)?;
+        positive("physics.face_relief", ph.face_relief)?;
         for (name, v) in [
             ("physics.d_solute", ph.d_solute),
             ("physics.surface_rock", ph.surface_rock),
@@ -463,6 +468,7 @@ impl Params {
         let l = &self.light;
         positive("light.scatter_reach", l.scatter_reach)?;
         share("light.scatter", l.scatter)?;
+        share("light.back_share", l.back_share)?;
         for (name, v) in [
             ("light.pigment_peak", l.pigment_peak),
             ("light.cdom_a440", l.cdom_a440),
@@ -629,6 +635,11 @@ mod tests {
             // the inside slot's share
             (|p| p.physics.rock_surface_share = 0.0, "physics.rock_surface_share"),
             (|p| p.physics.rock_surface_share = 1.0, "physics.rock_surface_share"),
+            // the drawn face of a rock cell has an area
+            (|p| p.physics.face_relief = 0.0, "physics.face_relief"),
+            (|p| p.physics.face_relief = f64::NAN, "physics.face_relief"),
+            (|p| p.light.back_share = 1.5, "light.back_share"),
+            (|p| p.light.back_share = -0.1, "light.back_share"),
             // the front boundary layer within the limits of the others
             (|p| p.physics.bl_front = 5.0e-5, "physics.bl_front"),
             (|p| p.physics.bl_front = 6.0e-3, "physics.bl_front"),
@@ -692,7 +703,7 @@ mod tests {
 
     #[test]
     fn the_default_lamp_is_a_high_end_fixture() {
-        assert_eq!(Params::default_params().equipment.surface_par, 500.0);
+        assert_eq!(Params::default_params().equipment.surface_par, 1000.0);
     }
 
     #[test]

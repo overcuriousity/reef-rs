@@ -173,6 +173,11 @@ pub enum Command {
         channel: usize,
         cap: f64,
     },
+    /// The lamp's strength, µmol photons/m²/s at the surface at full power
+    /// (`light::LAMP_STRENGTH_MIN` to `LAMP_STRENGTH_MAX`): every channel scaled alike.
+    SetLampStrength {
+        surface_par: f64,
+    },
     SetSchedule(Schedule),
     SetAlkTarget {
         eq_m3: f64,
@@ -323,6 +328,13 @@ pub fn validate(cmd: &Command, cfg: &WorldConfig, n_channels: usize) -> Result<(
             }
             check("lamp cap", *cap, 0.0, 1.0, false)
         }
+        Command::SetLampStrength { surface_par } => check(
+            "lamp strength",
+            *surface_par,
+            crate::light::LAMP_STRENGTH_MIN,
+            crate::light::LAMP_STRENGTH_MAX,
+            false,
+        ),
         Command::SetSchedule(schedule) => {
             if schedule.points.is_empty() {
                 return Err(CommandError::BadSchedule("it has no points"));
@@ -1068,10 +1080,10 @@ mod tests {
         let mut r = rig();
         assert_eq!(r.equip.lamp_output(3 * 3600, crate::light::NEW_MOON_UNIX_S), [0.0; crate::light::N_BANDS]);
         let noon: f64 = r.equip.lamp_output(12 * 3600, 0).iter().sum();
-        // the four daylight channels' 500 and the warm channel's 5 % of it
-        assert!((noon - 525.0).abs() < 1e-9, "{noon}");
+        // the four daylight channels' 1000 and the warm channel's 5 % of it
+        assert!((noon - 1050.0).abs() < 1e-9, "{noon}");
         r.equip.lamp_caps = vec![0.5; 5];
         let capped: f64 = r.equip.lamp_output(12 * 3600, 0).iter().sum();
-        assert!((capped - 262.5).abs() < 1e-9);
+        assert!((capped - 525.0).abs() < 1e-9);
     }
 }

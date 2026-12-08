@@ -124,8 +124,17 @@ pub struct Volumes {
     /// inside (the rest).
     pub pore_water_m3: Vec<f64>,
     /// Per slot, the water that crowding and the density a strain senses are counted against:
-    /// the whole cell's pore water for a porous slot, the inside's own for an inside.
+    /// for a rock cell's face the pore water of its area of outline (`φ · A_face / σ`), for its
+    /// back the rest of the cell's pore water, for its inside the inside's own; for sand the
+    /// cell's pore water.
     pub crowd_m3: Vec<f64>,
+    /// Area of a rock cell's drawn face, `A_face = CELL_M² · face_relief`.
+    pub face_m2_of_cell: f64,
+}
+
+/// Area of a rock cell's drawn face: `CELL_M² · face_relief`.
+pub fn face_area_m2(p: &Params) -> f64 {
+    crate::config::CELL_M * crate::config::CELL_M * p.physics.face_relief
 }
 
 /// The open water of the full tank (water level 1.0): the water cells of the slice as deep as
@@ -138,23 +147,36 @@ pub fn full_pool_m3(cfg: &WorldConfig, grid: &Grid, front_sand: usize) -> f64 {
 }
 
 /// Per slot of one layer's grid: the water crowding is counted against, and the pore water.
+/// A rock cell's skin (`rock_surface_share` of its pore water, on the whole outline) is split
+/// between its face, the outline of area `A_face`, and its back, the rest of it.
 fn slot_waters(grid: &Grid, cell_m3: f64, p: &Params) -> (Vec<f64>, Vec<f64>) {
     let rock = p.physics.porosity_rock * cell_m3;
     let share = p.physics.rock_surface_share;
+    let face_crowd = p.physics.porosity_rock * face_area_m2(p) / p.physics.rock_sigma;
     let crowd_m3: Vec<f64> = (0..grid.n_slots())
         .map(|slot| {
             let (x, y) = grid.cell_of(slot);
             if grid.is_inside(slot) {
                 (1.0 - share) * rock
+            } else if grid.is_face(slot) {
+                face_crowd
             } else if grid.kind(x, y) == CellKind::Sand {
                 p.physics.porosity_sand * cell_m3
             } else {
-                rock
+                rock - face_crowd
             }
         })
         .collect();
     let pore_water_m3 = (0..grid.n_slots())
-        .map(|slot| if grid.inside_of(slot).is_some() { share * rock } else { crowd_m3[slot] })
+        .map(|slot| {
+            if grid.is_inside(slot) {
+                crowd_m3[slot]
+            } else if grid.is_face(slot) || grid.inside_of(slot).is_some() {
+                share * crowd_m3[slot]
+            } else {
+                crowd_m3[slot]
+            }
+        })
         .collect();
     (crowd_m3, pore_water_m3)
 }
@@ -171,6 +193,7 @@ impl Volumes {
             pool_m3: full_pool_m3(cfg, grid, 0) * volume_factor,
             pore_water_m3,
             crowd_m3,
+            face_m2_of_cell: face_area_m2(p),
         }
     }
 
@@ -192,7 +215,14 @@ impl Volumes {
     pub fn of_front(cfg: &WorldConfig, front: &Grid, p: &Params) -> Volumes {
         let cell_m3 = cfg.cell_m3_of(Layer::Front);
         let (crowd_m3, pore_water_m3) = slot_waters(front, cell_m3, p);
-        Volumes { cell_m3, face_m2: cfg.face_m2_of(Layer::Front), pool_m3: f64::NAN, pore_water_m3, crowd_m3 }
+        Volumes {
+            cell_m3,
+            face_m2: cfg.face_m2_of(Layer::Front),
+            pool_m3: f64::NAN,
+            pore_water_m3,
+            crowd_m3,
+            face_m2_of_cell: face_area_m2(p),
+        }
     }
 }
 
@@ -226,14 +256,21 @@ mod tests {
         assert!((v.face_m2 - 0.00195).abs() < 1e-12);
         assert_eq!(v.pore_water_m3.len(), g.n_slots());
         let share = p.physics.rock_surface_share;
+        // a face's skin: 6 mm x 6 mm x face_relief of outline, as deep as share / rock_sigma
+        let face = p.physics.porosity_rock * 0.006 * 0.006 * p.physics.face_relief * share / p.physics.rock_sigma;
+        assert!((v.face_m2_of_cell - 0.006 * 0.006 * p.physics.face_relief).abs() < 1e-18);
         for slot in 0..g.n_slots() {
             let (x, y) = g.cell_of(slot);
-            let water = match (g.kind(x, y), g.is_inside(slot)) {
-                (CellKind::Sand, _) => p.physics.porosity_sand,
-                (_, false) => share * p.physics.porosity_rock,
-                (_, true) => (1.0 - share) * p.physics.porosity_rock,
-            } * 1.17e-5;
-            assert!((v.pore_water_m3[slot] - water).abs() < 1e-15);
+            let water = if g.kind(x, y) == CellKind::Sand {
+                p.physics.porosity_sand * 1.17e-5
+            } else if g.is_inside(slot) {
+                (1.0 - share) * p.physics.porosity_rock * 1.17e-5
+            } else if g.is_face(slot) {
+                face
+            } else {
+                share * p.physics.porosity_rock * 1.17e-5 - face
+            };
+            assert!((v.pore_water_m3[slot] - water).abs() < 1e-15, "slot {slot}");
         }
     }
 
@@ -261,16 +298,17 @@ mod tests {
         // 3 water cells of the slice at 20 cm, 4 of the front at 12 cm, 6 of the back at 8 cm
         let want = 0.006 * 0.006 * (3.0 * 0.20 + 4.0 * 0.12 + 6.0 * 0.08);
         assert!((v.pool_m3 - want).abs() < 1e-12 * want);
-        // the slice's slots (rock, two sand, the rock's inside), then the front's two sand slots
-        assert_eq!(v.pore_water_m3.len(), 6);
+        // the slice's slots (rock, two sand, the rock's inside, its face), then the front's two
+        // sand slots
+        assert_eq!(v.pore_water_m3.len(), 7);
         let front_cell = 0.006 * 0.006 * 0.12;
-        for slot in 4..6 {
+        for slot in 5..7 {
             assert!((v.pore_water_m3[slot] - p.physics.porosity_sand * front_cell).abs() < 1e-18);
             assert_eq!(v.crowd_m3[slot], v.pore_water_m3[slot]);
         }
-        assert_eq!(v.pore_water_m3[..4], Volumes::new(&cfg, &g, &p, 1.0).pore_water_m3[..]);
+        assert_eq!(v.pore_water_m3[..5], Volumes::new(&cfg, &g, &p, 1.0).pore_water_m3[..]);
         let own = Volumes::of_front(&cfg, &front, &p);
-        assert_eq!(own.pore_water_m3[..], v.pore_water_m3[4..]);
+        assert_eq!(own.pore_water_m3[..], v.pore_water_m3[5..]);
         assert!((own.cell_m3 - front_cell).abs() < 1e-18 && (own.face_m2 - 0.006 * 0.12).abs() < 1e-18);
     }
 
@@ -285,7 +323,8 @@ mod tests {
         assert!((v.cell_m3 - cell).abs() < 1e-18);
         let rock = g.slot(0, 1).unwrap();
         let sand = g.slot(1, 1).unwrap();
-        assert!((v.crowd_m3[rock] - p.physics.porosity_rock * cell).abs() < 1e-18);
+        let face_crowd = p.physics.porosity_rock * v.face_m2_of_cell / p.physics.rock_sigma;
+        assert!((v.crowd_m3[rock] + face_crowd - p.physics.porosity_rock * cell).abs() < 1e-18);
         assert!((v.pore_water_m3[sand] - p.physics.porosity_sand * cell).abs() < 1e-18);
     }
 
@@ -326,14 +365,16 @@ mod tests {
         assert!(g.n_inside() > 1000);
         let whole = p.physics.porosity_rock * v.cell_m3;
         for (surface, inside) in g.inside_pairs() {
-            let (s, i) = (v.pore_water_m3[surface as usize], v.pore_water_m3[inside as usize]);
-            assert!((s + i - whole).abs() < 1e-18, "slot {surface}: {s} + {i} vs {whole}");
-            assert!((s / (s + i) - p.physics.rock_surface_share).abs() < 1e-12);
+            let face = g.face_of(surface as usize).unwrap();
+            let (s, i, f) = (v.pore_water_m3[surface as usize], v.pore_water_m3[inside as usize], v.pore_water_m3[face]);
+            assert!((s + i + f - whole).abs() < 1e-18, "slot {surface}: {s} + {i} + {f} vs {whole}");
+            assert!(((s + f) / whole - p.physics.rock_surface_share).abs() < 1e-12, "back and face are the skin");
+            assert!(f > 0.0 && f < s, "the face's skin is a small part of the outline's");
         }
     }
 
     #[test]
-    fn crowding_counts_the_whole_cell_for_a_surface() {
+    fn crowding_counts_the_whole_cell_for_a_back_less_its_face() {
         let cfg = WorldConfig::reference(7);
         let g = generate_layout(&cfg);
         let p = Params::default_params();
@@ -341,15 +382,24 @@ mod tests {
         assert_eq!(v.crowd_m3.len(), g.n_slots());
         for slot in 0..g.n_slots() {
             let (x, y) = g.cell_of(slot);
+            let face_crowd = p.physics.porosity_rock * v.face_m2_of_cell / p.physics.rock_sigma;
             let want = if g.is_inside(slot) {
                 v.pore_water_m3[slot]
             } else if g.kind(x, y) == CellKind::Sand {
                 p.physics.porosity_sand * v.cell_m3
+            } else if g.is_face(slot) {
+                face_crowd
             } else {
-                p.physics.porosity_rock * v.cell_m3
+                p.physics.porosity_rock * v.cell_m3 - face_crowd
             };
             assert!((v.crowd_m3[slot] - want).abs() < 1e-18, "slot {slot}");
         }
         assert_eq!(Volumes::new(&cfg, &g, &p, 0.99).crowd_m3, v.crowd_m3, "evaporation leaves the pores alone");
+        // a face's water is its crowding water's share of the skin, as for a back
+        for (back, face) in g.face_pairs() {
+            let f = face as usize;
+            let share = p.physics.rock_surface_share;
+            assert!((v.pore_water_m3[f] - share * v.crowd_m3[f]).abs() < 1e-21, "face {face} of {back}");
+        }
     }
 }

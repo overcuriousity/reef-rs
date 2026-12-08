@@ -19,8 +19,8 @@
 //   of the layer meant. Over the picture lies the overlay (`overlay`; ghost.js): the frag
 //   being placed and the selected colony's outline.
 //   On the tank as drawn, picture only: the viewer's brightness (`setBrightness`), the light
-//   shafts swaying from the surface (shafts.js) and the clouds' shadows drifting along
-//   (clouds.js), both on the browser's clock and hidden while a layer is shown.
+//   rays flickering down from the surface (shafts.js), on the browser's clock and hidden while
+//   a layer is shown.
 // - The surroundings (surround.js: drawSurround): the lamp's fixture hanging above the tank
 //   where there is room for it (fit: `lampH`), its glow in the mix of the channels' colours
 //   at the simulation's lamp levels (`setLamp`; dark while the lamp's channels are not yet
@@ -38,7 +38,6 @@
 // draws its picture anew on every animation frame, since its polyps, stalks and motes move
 // on the browser's clock; otherwise only when the pictures changed.
 
-import { CLOUD_STEP_PX, cloudRow, cloudStrength } from "./clouds.js";
 import { SHAFTS } from "./palette.js";
 import { SHAFT_STEP_PX, shaftBands, shaftField, shaftPixels } from "./shafts.js";
 import { fit, Pan, wheelSteps, wholeZoom } from "./fit.js";
@@ -47,9 +46,9 @@ import { drawSurround } from "./surround.js";
 // The longest time one animation frame may stand for, seconds: a tab that was hidden does
 // not jump along the tank when it is shown again.
 const LONGEST_TICK_S = 1;
-// While clouds pass (clouds.js) or the light shafts sway (shafts.js) the canvas is painted
-// anew this often, milliseconds: they move about an art pixel in that time.
-const CLOUD_EVERY_MS = 100;
+// While the light rays flicker (shafts.js) the canvas is painted anew this often,
+// milliseconds: a ray's light changes little in that time.
+const SHIMMER_EVERY_MS = 66;
 
 export class View {
   constructor(canvas) {
@@ -93,13 +92,10 @@ export class View {
     this.overlay = null;
     this.overCanvas = document.createElement("canvas");
     this.overCtx = this.overCanvas.getContext("2d");
-    // the clouds passing the sun (clouds.js): one row of samples along the tank, laid over
-    // the tank multiplying; none for whoever asks the browser for reduced motion
-    this.cloudCanvas = document.createElement("canvas");
-    this.cloudCtx = this.cloudCanvas.getContext("2d");
-    this.cloudImage = null;
-    this.cloudMs = -Infinity;
-    // the light shafts (shafts.js): a coarse grid over the tank, laid over it with `screen`
+    // when the rays were last moved on (browser milliseconds)
+    this.shimmerMs = -Infinity;
+    // the light rays (shafts.js): a grid over the tank, laid over it with `screen`; standing
+    // still for whoever asks the browser for reduced motion
     this.shaftCanvas = document.createElement("canvas");
     this.shaftCtx = this.shaftCanvas.getContext("2d");
     this.shaftImage = null;
@@ -107,7 +103,7 @@ export class View {
     this.shaftBands = null;
     // how much brighter than simulated this viewer wants the tank drawn (1 to 3): picture only
     this.brightness = 1;
-    this.cloudsOn = !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    this.motionOn = !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
     window.addEventListener("resize", () => this.fit());
     this.watchRatio();
     this.listenForDrags();
@@ -124,10 +120,6 @@ export class View {
     this.scene = scene;
     this.picture.width = scene.width;
     this.picture.height = scene.height;
-    const samples = Math.ceil(scene.width / CLOUD_STEP_PX);
-    this.cloudCanvas.width = samples;
-    this.cloudCanvas.height = 1;
-    this.cloudImage = new ImageData(samples, 1);
     const sw = Math.ceil(scene.width / SHAFT_STEP_PX);
     const sh = Math.ceil(scene.height / SHAFT_STEP_PX);
     this.shaftCanvas.width = sw;
@@ -305,9 +297,9 @@ export class View {
     this.lastMs = ms;
     if (!this.layout) return;
     this.putPicture(ms);
-    // passing clouds and swaying shafts move on
-    if (this.cloudsOn && (this.cloudStrength() > 0 || this.shaftAmount() > 0) && ms - this.cloudMs >= CLOUD_EVERY_MS) {
-      this.cloudMs = ms;
+    // the rays flicker on
+    if (this.motionOn && this.shaftAmount() > 0 && ms - this.shimmerMs >= SHIMMER_EVERY_MS) {
+      this.shimmerMs = ms;
       this.dirty = true;
     }
     // (a layer shown holds the drift: what is read stays in place)
@@ -332,7 +324,6 @@ export class View {
     ctx.drawImage(this.picture, offset, offsetY, viewW, viewH, tankLeft, tankTop, shownW, tankH);
     this.paintBrighter(offset, offsetY, viewW, viewH, tankLeft, tankTop, shownW, tankH);
     this.paintShafts(offset, offsetY, viewW, viewH, tankLeft, tankTop, shownW, tankH);
-    this.paintClouds(offset, viewW, tankLeft, tankTop, shownW, tankH);
     this.dirty = false;
     this.paintedOffset = offset;
     this.paintedOffsetY = offsetY;
@@ -369,13 +360,6 @@ export class View {
     ctx.restore();
   }
 
-  // How strongly clouds show now (clouds.js: cloudStrength of the lamp's brightest channel),
-  // 0 while they are off, the lamp unknown, or a layer is shown.
-  cloudStrength() {
-    if (!this.cloudsOn || !this.cloudImage || !this.lamp || !this.lamp.levels || this.driftHeld) return 0;
-    return cloudStrength(Math.max(0, ...this.lamp.levels));
-  }
-
   // How strong the light shafts are now in linear colour (SHAFTS × the lamp's level), 0 while
   // the lamp is off, no scene is set, or a layer is shown.
   shaftAmount() {
@@ -388,7 +372,7 @@ export class View {
   paintShafts(offset, offsetY, viewW, viewH, left, top, w, h) {
     const amount = this.shaftAmount();
     if (amount <= 0) return;
-    const t = this.cloudsOn && Number.isFinite(this.cloudMs) ? this.cloudMs / 1000 : 0;
+    const t = this.motionOn && Number.isFinite(this.shimmerMs) ? this.shimmerMs / 1000 : 0;
     const sw = this.shaftCanvas.width;
     const sh = this.shaftCanvas.height;
     shaftField(this.shaftField, sw, sh, this.scene.height, this.shaftBands, t, this.scene.seed | 0);
@@ -400,22 +384,6 @@ export class View {
     ctx.imageSmoothingEnabled = true;
     const st = SHAFT_STEP_PX;
     ctx.drawImage(this.shaftCanvas, offset / st, offsetY / st, viewW / st, viewH / st, left, top, w, h);
-    ctx.restore();
-  }
-
-  // Lays the clouds over the tank as drawn: the row of samples for now, stretched smoothly over
-  // the part of the tank shown, multiplying its colours.
-  paintClouds(offset, viewW, left, top, w, h) {
-    const strength = this.cloudStrength();
-    if (strength <= 0) return;
-    const samples = this.cloudCanvas.width;
-    cloudRow(this.cloudImage.data, samples, this.cloudMs / 1000, this.scene.seed | 0, strength);
-    this.cloudCtx.putImageData(this.cloudImage, 0, 0);
-    const ctx = this.ctx;
-    ctx.save();
-    ctx.globalCompositeOperation = "multiply";
-    ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(this.cloudCanvas, offset / CLOUD_STEP_PX, 0, viewW / CLOUD_STEP_PX, 1, left, top, w, h);
     ctx.restore();
   }
 

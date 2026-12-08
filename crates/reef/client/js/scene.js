@@ -217,7 +217,8 @@ export class Scene {
   // `kinds`: the rock layer's cell kinds (see setKinds); left out (or null), every cell is
   // water until `setKinds`. The options may come in its place (`new Scene(hello, options)`).
   // `options.adaptation`: the degree of the eye's adaptation to the lamp (colour.js); the
-  // palette's ADAPTATION when not given. `options.grain`: the grain, GRAIN when not given (0
+  // palette's ADAPTATION when not given. `options.exposure`: the palette's EXPOSURE when not
+  // given (tests whose light is the full reference lamp pin the exposure they were made for). `options.grain`: the grain, GRAIN when not given (0
   // in tests that compare light levels). `options.haze`: HAZE
   // when not given. `options.shading`: how much of the body's shade the rock shows, 0 (flat)
   // to 1 (all, the default). `options.seam`: false leaves out the seam of rock and sand (for
@@ -241,7 +242,7 @@ export class Scene {
     this.height = this.cellPx * hello.height;
     this.bands = hello.band_centres_nm.length;
     this.scatter = hello.scatter;
-    this.converter = makeConverter(hello.band_centres_nm, hello.band_full_umol, options.adaptation);
+    this.converter = makeConverter(hello.band_centres_nm, hello.band_full_umol, options.adaptation, options.exposure);
     this.backPane = Float64Array.from(REFLECTANCE.backWall, (r) => r * hello.scatter);
     this.sideGlass = Float64Array.from(this.backPane, (r) => r * SIDE_GLASS);
     this.surface = new Float64Array(this.bands).fill(SURFACE_SHOWS);

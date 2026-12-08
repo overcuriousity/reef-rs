@@ -86,6 +86,26 @@ impl Lamp {
         self.channels.iter().map(|c| c.name.as_str()).eq(["violet", "royal blue", "blue", "white"])
     }
 
+    /// The lamp's strength: the photon flux at the water surface of every channel but the warm
+    /// one at full power (`equipment.surface_par` for a default lamp), µmol/m²/s.
+    pub fn strength(&self) -> f64 {
+        self.channels.iter().filter(|c| c.name != WARM_NAME).map(|c| c.max_umol).sum()
+    }
+
+    /// Scales every channel alike so that the strength becomes `surface_par`, as a lamp
+    /// dimmed or brightened as a whole (or more fixtures of the same kind) would be. A lamp
+    /// of no strength stays dark.
+    pub fn set_strength(&mut self, surface_par: f64) {
+        let now = self.strength();
+        if now <= 0.0 {
+            return;
+        }
+        let factor = surface_par / now;
+        for ch in &mut self.channels {
+            ch.max_umol *= factor;
+        }
+    }
+
     /// Photon flux per band at the water surface for the given channel levels (0 to 1).
     pub fn output(&self, levels: &[f64]) -> [f64; N_BANDS] {
         let mut out = [0.0; N_BANDS];
@@ -97,6 +117,15 @@ impl Lamp {
         out
     }
 }
+
+/// The lamp's strength the key holder can set (`Lamp::set_strength`), µmol photons/m²/s at the
+/// surface: from a dim fish-only tank's to about the noon sun on a shallow reef flat (owner,
+/// 2026-12-08: a slider "between anything sensible").
+pub const LAMP_STRENGTH_MIN: f64 = 100.0;
+pub const LAMP_STRENGTH_MAX: f64 = 2000.0;
+
+/// The name of the warm channel (`warm_channel`), which a lamp's strength leaves out.
+pub const WARM_NAME: &str = "warm";
 
 /// The warm channel's light at full power, as a share of the four other channels' together.
 /// Top reef fixtures carry a few warm LEDs among many blue and white ones (Orphek's Atlantik
@@ -111,7 +140,7 @@ pub const WARM_SHARE: f64 = 0.05;
 pub fn warm_channel(surface_par: f64) -> Channel {
     let (amber, red) = (normalised(gaussian_bands(595.0, 9.0)), normalised(gaussian_bands(660.0, 10.0)));
     Channel {
-        name: "warm".to_string(),
+        name: WARM_NAME.to_string(),
         spectrum: normalised(std::array::from_fn(|b| 0.5 * amber[b] + 0.5 * red[b])),
         max_umol: WARM_SHARE * surface_par,
     }
@@ -567,9 +596,9 @@ impl LightField {
 
     /// Light reaching a porous slot, from a field on the environment's cells (`coarsen`): that
     /// of the water directly above if there is any, otherwise a scattered share of the water
-    /// beside or below it. A rock inside gets none.
+    /// beside or below it. A rock inside or face gets none: it has no water in the slice.
     pub fn at_slot(&self, grid: &Grid, slot: usize, p: &Params) -> [f32; N_BANDS] {
-        if grid.is_inside(slot) {
+        if grid.is_hidden(slot) {
             return [0.0; N_BANDS];
         }
         let (x, y) = grid.slot_xy(slot);
@@ -593,11 +622,12 @@ impl LightField {
     }
 
     /// Light reaching the films of a slot, from a field on the environment's cells. A rock
-    /// surface also has a face to the open water in front of and behind the rock, lit from
-    /// there: with `faces` (the slice's `FaceShares`), the face's share of the unshadowed light
-    /// of its row (`profile`: `row_profile` on the environment's rows, `coarse_profile`); with
-    /// none, the scattered share `scatter` of it. Per band it takes the larger of that and
-    /// `at_slot`. Sand gets `at_slot` alone, and a rock inside none.
+    /// cell's face is lit from the open water in front of the rock: with `faces` (the slice's
+    /// `FaceShares`), the face's share of the unshadowed light of its row (`profile`:
+    /// `row_profile` on the environment's rows, `coarse_profile`); with none, the scattered
+    /// share `scatter` of it. Its back gets the share `light.back_share` of that. Per band
+    /// each takes the larger of that and `at_slot` of the back. Sand gets `at_slot` alone, and
+    /// a rock inside none.
     pub fn at_surface(
         &self,
         grid: &Grid,
@@ -609,13 +639,17 @@ impl LightField {
         if grid.is_inside(slot) {
             return [0.0; N_BANDS];
         }
-        let own = self.at_slot(grid, slot, p);
-        let (x, y) = grid.slot_xy(slot);
+        let back = grid.surface_of(slot);
+        let own = self.at_slot(grid, back, p);
+        let (x, y) = grid.slot_xy(back);
         if grid.kind(x, y) != CellKind::Rock {
             return own;
         }
         let share = faces.and_then(|f| f.at(x, y)).unwrap_or(p.light.scatter);
-        std::array::from_fn(|b| own[b].max((share * profile[y][b] as f64) as f32))
+        // the face gets the face light; the back, the rest of the outline, mostly between
+        // the pieces, only the share `back_share` of it
+        let k = if grid.is_face(slot) { share } else { share * p.light.back_share };
+        std::array::from_fn(|b| own[b].max((k * profile[y][b] as f64) as f32))
     }
 
     /// Light reaching the tissue of the taken fine cell (x, y), from the layer's fine field
@@ -663,6 +697,29 @@ impl LightField {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_default_lamps_strength_is_its_surface_par() {
+        assert_eq!(Lamp::default_lamp(1000.0).strength(), 1000.0);
+        assert_eq!(Lamp::default_lamp(321.0).strength(), 321.0);
+    }
+
+    #[test]
+    fn setting_the_strength_scales_every_channel_alike() {
+        let mut lamp = Lamp::default_lamp(1000.0);
+        lamp.set_strength(1500.0);
+        assert!((lamp.strength() - 1500.0).abs() < 1e-9);
+        let want = Lamp::default_lamp(1500.0);
+        for (a, b) in lamp.channels.iter().zip(&want.channels) {
+            assert!((a.max_umol - b.max_umol).abs() < 1e-9, "{}: {} against {}", a.name, a.max_umol, b.max_umol);
+            assert_eq!(a.spectrum, b.spectrum);
+        }
+    }
+
+    #[test]
+    fn the_strengths_limits_are_sensible() {
+        assert_eq!((LAMP_STRENGTH_MIN, LAMP_STRENGTH_MAX), (100.0, 2000.0));
+    }
+
     use super::*;
     use crate::fields::{Field, N_FIELDS};
     use crate::grid::{CellKind, Grid};
@@ -1082,11 +1139,17 @@ mod tests {
         let hidden = g.slot(15, 26).unwrap();
         assert_eq!(g.water_faces(hidden), 0);
         assert_eq!(l.at_slot(&g, hidden, &p), [0.0; N_BANDS]);
-        let got = l.at_surface(&g, &profile, None, hidden, &p);
+        // the face gets the scattered share of the front light, the back its share of that
+        let face = g.face_of(hidden).unwrap();
+        let (got, back) = (l.at_surface(&g, &profile, None, face, &p), l.at_surface(&g, &profile, None, hidden, &p));
         for b in 0..N_BANDS {
             let want = p.light.scatter * profile[26][b] as f64;
             assert!((got[b] as f64 / want - 1.0).abs() < 1e-6, "band {b}: {} vs {want}", got[b]);
+            let want = want * p.light.back_share;
+            assert!((back[b] as f64 / want - 1.0).abs() < 1e-6, "back, band {b}: {} vs {want}", back[b]);
         }
+        let inside = g.inside_of(hidden).unwrap();
+        assert_eq!(l.at_surface(&g, &profile, None, inside, &p), [0.0; N_BANDS]);
     }
 
     #[test]
@@ -1096,7 +1159,8 @@ mod tests {
         let faces = crate::faces::FaceShares::compute(&g, &cfg, p.light.scatter);
         let underside = g.slot(15, 26).unwrap();
         let share = faces.at(15, 26).unwrap();
-        let (own, got) = (l.at_slot(&g, underside, &p), l.at_surface(&g, &profile, Some(&faces), underside, &p));
+        let face = g.face_of(underside).unwrap();
+        let (own, got) = (l.at_slot(&g, underside, &p), l.at_surface(&g, &profile, Some(&faces), face, &p));
         for b in 0..N_BANDS {
             assert_eq!(got[b], own[b].max((share * profile[26][b] as f64) as f32), "band {b}");
         }
@@ -1111,7 +1175,8 @@ mod tests {
         assert_eq!(l.at_surface(&g, &profile, None, top_of_shelf, &p), l.at_slot(&g, top_of_shelf, &p));
         // under the shelf the shaded water below gives less than the front does
         let underside = g.slot(15, 26).unwrap();
-        let (own, got) = (l.at_slot(&g, underside, &p), l.at_surface(&g, &profile, None, underside, &p));
+        let face = g.face_of(underside).unwrap();
+        let (own, got) = (l.at_slot(&g, underside, &p), l.at_surface(&g, &profile, None, face, &p));
         for b in 0..N_BANDS {
             let front = (p.light.scatter * profile[26][b] as f64) as f32;
             assert_eq!(got[b], own[b].max(front), "band {b}");
@@ -1122,7 +1187,7 @@ mod tests {
     #[test]
     fn an_inside_is_dark() {
         let (g, p, l, profile) = lit_shelf();
-        for slot in g.n_porous()..g.n_slots() {
+        for slot in g.n_porous()..g.n_porous() + g.n_inside() {
             assert_eq!(l.at_surface(&g, &profile, None, slot, &p), [0.0; N_BANDS], "inside {slot}");
         }
         assert!(g.n_inside() > 0);

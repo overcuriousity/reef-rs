@@ -3,10 +3,13 @@
 //! `x` runs left to right, `y` from the water surface (0) down. A cell's index is `y * w + x`.
 //! Rock and sand cells are "porous": they hold pore water and microbes, and each gets a slot
 //! number in row-major order so per-cell state can live in dense arrays. These slots
-//! `0..n_porous` are the rock surfaces and the sand. Every rock cell has a second slot, its
-//! hidden inside; the insides follow as slots `n_porous..n_slots`, one per rock cell in the
-//! order of their surfaces. An inside has no face: ask about a slot's place only through
-//! `cell_of`, `is_inside`, `inside_of` and `surface_of`.
+//! `0..n_porous` are the rock backs (the outline of the rock pieces behind and between them,
+//! hidden from the viewer; called "surface" in older names) and the sand. Every rock cell has
+//! two more slots: its hidden inside, and its face, the front face seen through the glass. The
+//! insides follow as slots `n_porous..n_porous + n_inside`, the faces after them, each one per
+//! rock cell in the order of their backs. Insides and faces have no cell face in the slice
+//! (`is_hidden`): ask about their place only through `cell_of`, `is_inside`, `is_face`,
+//! `inside_of`, `face_of` and `surface_of`.
 
 use serde::{Deserialize, Serialize};
 
@@ -91,7 +94,13 @@ impl Grid {
             .map(|slot| {
                 let (x, y) = new.cell_of(slot);
                 let old = self.slot(x, y)?;
-                if new.is_inside(slot) { self.inside_of(old).map(|i| i as u32) } else { Some(old as u32) }
+                if new.is_inside(slot) {
+                    self.inside_of(old).map(|i| i as u32)
+                } else if new.is_face(slot) {
+                    self.face_of(old).map(|i| i as u32)
+                } else {
+                    Some(old as u32)
+                }
             })
             .collect();
         (new, map)
@@ -120,16 +129,32 @@ impl Grid {
         self.inside_cells.len()
     }
 
-    /// Every slot: porous cells, then rock insides.
-    pub fn n_slots(&self) -> usize {
-        self.n_porous() + self.n_inside()
+    /// Rock faces, one per rock cell: slots `n_porous + n_inside..n_slots`.
+    pub fn n_face(&self) -> usize {
+        self.inside_cells.len()
     }
 
+    /// Every slot: porous cells, then rock insides, then rock faces.
+    pub fn n_slots(&self) -> usize {
+        self.n_porous() + self.n_inside() + self.n_face()
+    }
+
+    /// Whether a slot is a rock inside.
     pub fn is_inside(&self, slot: usize) -> bool {
+        slot >= self.n_porous() && slot < self.n_porous() + self.n_inside()
+    }
+
+    /// Whether a slot is a rock face.
+    pub fn is_face(&self, slot: usize) -> bool {
+        slot >= self.n_porous() + self.n_inside()
+    }
+
+    /// Whether a slot has no cell face in the slice: an inside or a face.
+    pub fn is_hidden(&self, slot: usize) -> bool {
         slot >= self.n_porous()
     }
 
-    /// The cell a slot lies in; for an inside, the cell of its rock surface.
+    /// The cell a slot lies in; for an inside or a face, the cell of its rock back.
     pub fn cell_of(&self, slot: usize) -> (usize, usize) {
         let cell = self.cell_of_slot[self.surface_of(slot)] as usize;
         (cell % self.w, cell / self.w)
@@ -137,22 +162,48 @@ impl Grid {
 
     /// The inside of a rock surface slot; `None` for sand and for insides.
     pub fn inside_of(&self, slot: usize) -> Option<usize> {
-        if self.is_inside(slot) {
+        if self.is_hidden(slot) {
             return None;
         }
         self.inside_cells.binary_search(&(slot as u32)).ok().map(|i| self.n_porous() + i)
     }
 
-    /// The porous slot of the cell a slot lies in: itself for porous slots, the rock surface
-    /// for an inside.
+    /// The face of a rock back; `None` for sand, insides and faces.
+    pub fn face_of(&self, slot: usize) -> Option<usize> {
+        if self.is_hidden(slot) {
+            return None;
+        }
+        self.inside_cells.binary_search(&(slot as u32)).ok().map(|i| self.n_porous() + self.n_inside() + i)
+    }
+
+    /// The porous slot of the cell a slot lies in: itself for porous slots, the rock back for
+    /// an inside or a face.
     pub fn surface_of(&self, slot: usize) -> usize {
-        if self.is_inside(slot) { self.inside_cells[slot - self.n_porous()] as usize } else { slot }
+        if self.is_face(slot) {
+            self.inside_cells[slot - self.n_porous() - self.n_inside()] as usize
+        } else if self.is_inside(slot) {
+            self.inside_cells[slot - self.n_porous()] as usize
+        } else {
+            slot
+        }
     }
 
     /// (surface, inside) of every rock cell, in slot order.
     pub fn inside_pairs(&self) -> Vec<(u32, u32)> {
         let n = self.n_porous() as u32;
         self.inside_cells.iter().enumerate().map(|(i, &surface)| (surface, n + i as u32)).collect()
+    }
+
+    /// (back, face) of every rock cell, in slot order.
+    pub fn face_pairs(&self) -> Vec<(u32, u32)> {
+        let n = (self.n_porous() + self.n_inside()) as u32;
+        self.inside_cells.iter().enumerate().map(|(i, &back)| (back, n + i as u32)).collect()
+    }
+
+    /// (face, inside) of every rock cell, in slot order.
+    pub fn face_inside_pairs(&self) -> Vec<(u32, u32)> {
+        let (p, r) = (self.n_porous() as u32, self.n_inside() as u32);
+        (0..r).map(|i| (p + r + i, p + i)).collect()
     }
 
     pub fn n_water(&self) -> usize {
@@ -169,7 +220,7 @@ impl Grid {
 
     /// The cell of a porous slot. An inside has no face of its own: this refuses it.
     pub fn slot_xy(&self, slot: usize) -> (usize, usize) {
-        assert!(!self.is_inside(slot), "inside slot {slot} has no face; use cell_of");
+        assert!(!self.is_hidden(slot), "slot {slot} is an inside or a face, with no cell face in the slice; use cell_of");
         let cell = self.cell_of_slot[slot] as usize;
         (cell % self.w, cell / self.w)
     }
@@ -207,14 +258,15 @@ impl Grid {
         self.kind(x, y) == CellKind::Water && !filled.get(y * self.w + x).copied().unwrap_or(false)
     }
 
-    /// How many of the slot's four neighbours are water; 0 for an inside.
+    /// How many of the slot's four neighbours are water; 0 for an inside or a face.
     pub fn water_faces(&self, slot: usize) -> u8 {
         self.water_faces_open(slot, &[])
     }
 
-    /// How many of the slot's four neighbours are open water (`is_open`); 0 for an inside.
+    /// How many of the slot's four neighbours are open water (`is_open`); 0 for an inside or a
+    /// face.
     pub fn water_faces_open(&self, slot: usize, filled: &[bool]) -> u8 {
-        if self.is_inside(slot) {
+        if self.is_hidden(slot) {
             return 0;
         }
         let (x, y) = self.slot_xy(slot);
@@ -228,7 +280,7 @@ impl Grid {
 
     /// Whether the cell directly above the slot is open water (`is_open`); false for an inside.
     pub fn open_above_open(&self, slot: usize, filled: &[bool]) -> bool {
-        if self.is_inside(slot) {
+        if self.is_hidden(slot) {
             return false;
         }
         let (x, y) = self.slot_xy(slot);
@@ -254,15 +306,19 @@ mod tests {
         assert_eq!(new.kind(2, 1), R);
         assert_eq!((new.n_porous(), new.n_inside()), (6, 3));
         new.check().unwrap();
-        // porous: new, old 0 (the rock), new, old 1 to 3 (the sand); insides: new, old 4, new
-        assert_eq!(map, vec![None, Some(0), None, Some(1), Some(2), Some(3), None, Some(4), None]);
+        // porous: new, old 0 (the rock), new, old 1 to 3 (the sand); insides: new, old 4, new;
+        // faces: new, old 5, new
+        assert_eq!(
+            map,
+            vec![None, Some(0), None, Some(1), Some(2), Some(3), None, Some(4), None, None, Some(5), None]
+        );
         // every old slot is named once, in order
         let named: Vec<u32> = map.iter().flatten().copied().collect();
-        assert_eq!(named, vec![0, 1, 2, 3, 4]);
+        assert_eq!(named, vec![0, 1, 2, 3, 4, 5]);
         // nothing to turn: the same grid, every slot its own
         let (same, map) = g.with_rock_at(&[]);
         assert_eq!(same, g);
-        assert_eq!(map, (0..5).map(Some).collect::<Vec<_>>());
+        assert_eq!(map, (0..6).map(Some).collect::<Vec<_>>());
     }
 
     #[test]
@@ -321,8 +377,8 @@ mod tests {
         let g = two_rocks_and_a_sand();
         assert_eq!(g.n_porous(), 3);
         assert_eq!(g.n_inside(), 2);
-        assert_eq!(g.n_slots(), 5);
-        assert!(!g.is_inside(2) && g.is_inside(3) && g.is_inside(4));
+        assert_eq!(g.n_slots(), 7, "porous, insides, faces");
+        assert!(!g.is_inside(2) && g.is_inside(3) && g.is_inside(4) && !g.is_inside(5));
         assert_eq!(g.cell_of(3), g.cell_of(0));
         assert_eq!(g.cell_of(4), (2, 1));
         assert_eq!(g.cell_of(2), (3, 2));
@@ -351,6 +407,35 @@ mod tests {
     #[should_panic(expected = "use cell_of")]
     fn slot_xy_refuses_an_inside() {
         two_rocks_and_a_sand().slot_xy(3);
+    }
+
+    #[test]
+    fn faces_follow_the_insides() {
+        let g = two_rocks_and_a_sand();
+        assert_eq!(g.n_face(), 2);
+        assert!(g.is_face(5) && g.is_face(6) && !g.is_face(4) && !g.is_face(0));
+        assert!(!g.is_hidden(2) && g.is_hidden(3) && g.is_hidden(5));
+        assert_eq!(g.face_of(0), Some(5));
+        assert_eq!(g.face_of(1), Some(6));
+        assert_eq!(g.face_of(2), None, "sand has no face");
+        assert_eq!(g.face_of(3), None, "an inside has no face of its own");
+        assert_eq!(g.face_of(5), None, "a face has no face");
+        assert_eq!(g.surface_of(5), 0);
+        assert_eq!(g.surface_of(6), 1);
+        assert_eq!(g.cell_of(6), (2, 1));
+        assert_eq!(g.inside_of(5), None);
+        assert_eq!(g.face_pairs(), vec![(0, 5), (1, 6)]);
+        assert_eq!(g.face_inside_pairs(), vec![(5, 3), (6, 4)]);
+        for face in 5..7 {
+            assert_eq!(g.water_faces(face), 0, "a face has no neighbour in the slice");
+            assert!(!g.open_above(face));
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "use cell_of")]
+    fn slot_xy_refuses_a_face() {
+        two_rocks_and_a_sand().slot_xy(5);
     }
 
     #[test]

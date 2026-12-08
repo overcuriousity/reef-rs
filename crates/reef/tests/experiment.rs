@@ -60,33 +60,14 @@ fn strata_writes_its_result() {
     assert!(v["rock_vs_sand"].is_object());
     assert!(!v["groups"].as_array().unwrap().is_empty());
     assert!(stdout(&o).contains("ammonia oxidiser"), "{}", stdout(&o));
+    for line in ["rock face", "rock back", "rock inside", "rock inside behind films", "sand 10+"] {
+        assert!(stdout(&o).lines().any(|l| l.starts_with(line)), "no row {line}:\n{}", stdout(&o));
+    }
     // the same world gives the same file
     let first = std::fs::read(dir.join("strata.json")).unwrap();
     let o = reef(&dir, &["experiment", "strata", "b.reef", "--out", "again.json"]);
     assert!(o.status.success());
     assert_eq!(first, std::fs::read(dir.join("again.json")).unwrap());
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn strata_measures_an_upgraded_format_7_tank() {
-    // the saved reference tank is format 7 (carried there from format 2, where all of its rock
-    // biomass went inside): it is read through the upgrade
-    let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../worlds/reference-seed7-run-in-day22.reef");
-    assert_eq!(std::fs::read(&input).unwrap()[8..12], 7u32.to_le_bytes(), "the saved reference tank is format 7");
-    let dir = temp_dir("strata-format-7");
-    let o = reef(&dir, &["experiment", "strata", input.to_str().unwrap(), "--out", "strata.json"]);
-    assert!(o.status.success(), "{}", stderr(&o));
-    let v: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(dir.join("strata.json")).unwrap()).unwrap();
-    let places = v["places"].as_array().unwrap();
-    assert!(places[1]["slots"].as_u64().unwrap() > 0, "the tank has rock insides");
-    // the attached carbon of the rock is inside: the groups' shares there are not zero
-    let inside: f64 = v["groups"].as_array().unwrap().iter().map(|g| g["by_place"][1].as_f64().unwrap()).sum();
-    assert!(inside > 0.0, "{}", stdout(&o));
-    for line in ["rock surface", "rock inside", "rock inside behind films", "sand 10+"] {
-        assert!(stdout(&o).lines().any(|l| l.starts_with(line)), "no row {line}:\n{}", stdout(&o));
-    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 

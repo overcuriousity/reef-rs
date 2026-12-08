@@ -1361,23 +1361,20 @@ fn two_cores_three_hundred_viewers() {
     let seconds = env_number("REEF_SOAK_SECONDS", 600);
     let viewers = env_number("REEF_SOAK_VIEWERS", 300) as usize;
     assert!(viewers >= 1, "REEF_SOAK_VIEWERS must be at least 1");
-    let world = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../worlds/reference-seed7-run-in-day22.reef");
-    assert!(world.exists(), "{} is missing", world.display());
     let data = std::env::temp_dir().join(format!("reef-soak-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data);
-    // The reference file's clock stands about three weeks ahead of real time (it was run ahead
-    // offline). Started as it is, the server would move it back by whole days and first catch up
-    // what is left, between nothing and a day of steps depending on the hour, which on two cores
-    // can take longer than this test waits. For a live-paced measurement that does not depend on
-    // the hour, a scratch copy of the tank, unchanged but for its clock, is started a few steps
-    // behind real time: within the start rule (no move), it catches up those steps and runs live.
+    // A new reference tank, its clock started a few steps behind real time: within the start
+    // rule (no move), the server catches up those steps and runs live.
     let behind_s: i64 = 25;
     let started = std::env::temp_dir().join(format!("reef-soak-{}.reef", std::process::id()));
     {
-        let mut tank = reef_core::load(&world).expect("the reference tank loads");
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
-        tank.clock.start_unix_s = now - tank.step as i64 * 10 - behind_s;
-        reef_core::save(&tank, &started).expect("the scratch copy is written");
+        let made = std::process::Command::new(env!("CARGO_BIN_EXE_reef"))
+            .args(["new", "--seed", "7", "--start-unix", &(now - behind_s).to_string(), "--out"])
+            .arg(&started)
+            .output()
+            .expect("reef new runs");
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
     }
 
     let spawned = Instant::now();
@@ -1515,7 +1512,6 @@ fn two_cores_three_hundred_viewers() {
     let status = child.wait().expect("the server ends");
     drop(out);
     let _ = std::fs::remove_dir_all(&data);
-    let _ = std::fs::remove_file(&started);
 
     let advanced = last_step - first_step;
     let dropped = seen.iter().filter(|s| s.dropped).count() + usize::from(probe_dropped);
@@ -1527,15 +1523,16 @@ fn two_cores_three_hundred_viewers() {
     // the step time, from the bench on the same tank and the same cores once the server is gone
     let bench = std::process::Command::new(env!("CARGO_BIN_EXE_reef"))
         .args(["bench", "--steps", "50", "--threads", "2"])
-        .arg(&world)
+        .arg(&started)
         .output()
         .ok()
         .and_then(|o| String::from_utf8(o.stdout).ok())
         .unwrap_or_default();
+    let _ = std::fs::remove_file(&started);
 
     println!("machine:            {}", machine());
     println!("viewers:            {viewers} (+1 probe), duration {seconds} s from the first live frame");
-    println!("start:              the tank's clock set {behind_s} s behind real time (a scratch copy), caught up live");
+    println!("start:              a new tank, its clock set {behind_s} s behind real time, caught up live");
     println!("cores:              the viewers run on the same cores as the server: CPU use is not the server's alone");
     if let (Some(first), Some(last)) = (tank.first(), tank.last()) {
         println!(

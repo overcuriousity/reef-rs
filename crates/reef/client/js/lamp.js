@@ -1,4 +1,5 @@
-// The lamp's panel, for the key holder: a cap per channel, and the lamp held by hand at a level
+// The lamp's panel, for the key holder: the lamp's strength (µmol photons/m²/s at the surface
+// at full power, a slider within the server's limits, sent by Set), a cap per channel, and the lamp held by hand at a level
 // per channel until it is given back its day's programme. A time of day sets the levels by hand
 // to what the programme gives then, dawn, noon or dusk, to be held as they are or changed. Read from `api/equipment` when opened
 // and after every accepted command; disabled while a fast forward or a run-in runs.
@@ -66,6 +67,21 @@ export class Lamp {
   }
 
   fill(e) {
+    // the lamp's strength: a slider within the limits the server gives, sent by Set
+    if (e.lamp_strength !== undefined) {
+      const lo = e.lamp_strength_min, hi = e.lamp_strength_max;
+      const input = this.el("input", "", { type: "range", min: String(lo), max: String(hi), step: "50", "aria-label": "lamp strength" });
+      input.value = String(Math.round(e.lamp_strength));
+      const value = this.el("output", `${input.value} µmol/m²/s`);
+      input.addEventListener("input", () => {
+        value.textContent = `${input.value} µmol/m²/s`;
+      });
+      const set = this.el("button", "Set", { type: "button" });
+      set.addEventListener("click", () => this.command("SetLampStrength", { surface_par: input.value }));
+      const row = this.el("label", "", { class: "row" });
+      row.append(this.el("span", "at the surface", { class: "title" }), input, value, set);
+      this.part("strength").replaceChildren(row);
+    }
     // a cap per channel, each with a swatch of the channel's colour
     this.part("caps").replaceChildren(...e.lamp.channels.map((channel, i) => {
       const form = this.el("form", "", { class: "row" });
