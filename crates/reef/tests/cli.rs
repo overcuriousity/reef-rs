@@ -852,3 +852,12 @@ fn the_installer_installs_into_a_scratch_root() {
     assert_eq!(std::fs::metadata(root.join("usr/local/bin/reef")).unwrap().modified().unwrap(), before);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn hatching_a_swarm_species_is_refused() {
+    let dir = temp_dir("hatch-swarm");
+    let o = reef(&dir, &["hatch", "--species", "tisbe", "--out", "none"]);
+    assert!(!o.status.success());
+    assert!(stderr(&o).contains("swarm species have no hatchery"), "{}", stderr(&o));
+    std::fs::remove_dir_all(dir).unwrap();
+}

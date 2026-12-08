@@ -1,19 +1,19 @@
-//! Animals (stage 3; design `2026-12-07-stage3-animal-framework-design.md`). Every animal is
-//! an individual with its own place, body and brain: there are no groups (owner, 2026-12-07).
+//! Animals (stage 3; designs `2026-12-07-stage3-animal-framework-design.md` and
+//! `2026-12-08-stage3-swarm-rules-design.md`). Every simulated animal has its own place, body and
+//! dials and stands for a fixed number of real animals of its species.
 
 pub mod body;
 pub mod brain;
 pub mod breed;
 pub mod motion;
 pub mod rule;
-pub mod seed;
 pub mod senses;
 pub mod species;
 
 use serde::{Deserialize, Serialize};
 
 use crate::inventory::{Elements, biomass_elements};
-use brain::SwarmNet;
+use rule::Dials;
 use species::{AnimalDef, SCENT_LEN};
 
 /// A life stage, as an index into `AnimalDef::stages` (`Group::stage` holds it as a number).
@@ -32,8 +32,9 @@ pub enum Layer3 {
     Back,
 }
 
-/// One animal of the swarm plan (owner, 2026-12-07: copepods are individuals, there are no
-/// groups): its place, its body, its brain.
+/// One simulated animal of the swarm plan: its place, its body and its dials. It stands for
+/// its species' `represents` real animals, whose matter its carbon and reserve hold together
+/// (design 2026-12-08); there are no groups that split (owner, 2026-12-07).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Animal {
     pub id: u64,
@@ -55,7 +56,8 @@ pub struct Animal {
     pub harm: f32,
     /// The animal's inherited individual part of its scent.
     pub signature: [f32; SCENT_LEN],
-    pub brain: SwarmNet,
+    /// The numbers its species' rule runs on, inherited from its parent with mutation.
+    pub dials: Dials,
     pub on_surface: bool,
 }
 
@@ -172,8 +174,8 @@ impl Animals {
             if place.iter().chain(&a.signature).any(|v| !v.is_finite()) {
                 return Err(at("place, heading, harm or signature is not a number"));
             }
-            if !a.brain.is_finite() {
-                return Err(at("a network weight is not a number"));
+            if !a.dials.is_finite() {
+                return Err(at("a dial is not a number"));
             }
         }
         Ok(())
@@ -202,7 +204,7 @@ pub(crate) mod tests {
             brood_s: 0.0,
             harm: 0.0,
             signature: [0.0; SCENT_LEN],
-            brain: SwarmNet::flat([0.5; brain::S_OUT]),
+            dials: rule::starting_dials(&def.dials),
             on_surface: false,
         }
     }

@@ -3,7 +3,6 @@
 
 use serde::Deserialize;
 
-use crate::animal::brain::{SwarmNet, read_swarm_stock};
 use crate::animal::rule::{DialDef, Rule};
 use crate::coral::sheet::Sheet;
 use crate::params::strip_annotations;
@@ -14,7 +13,7 @@ pub const SCENT_LEN: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub enum AnimalPlan {
-    /// Many small animals, each with a very small inherited network.
+    /// Many small animals, each run by its species' rule with inherited dials.
     Swarm,
     /// Single animals with a larger network and memory (patch 2; refused for now).
     Forager,
@@ -135,8 +134,6 @@ pub struct AnimalDef {
     pub body: AnimalBody,
     pub stages: Vec<StageDef>,
     pub diet: Diet,
-    /// Starter networks, best first (`animals/<name>/stock.bin`; empty until the hatchery).
-    pub stock: Vec<SwarmNet>,
     pub sheet: Sheet,
 }
 
@@ -191,12 +188,12 @@ fn plain_keys(t: &mut toml::Table, keys: &[&str], at: &str) -> Result<(), String
 impl AnimalDef {
     /// A species from the text of its file. Names, the plan, a stage's name and whether it
     /// breeds, and a food's kind are plain; every number is `{ value, unit, source }`, and one
-    /// without a unit or a source is refused. Checked with `validate`. The stock and the sheet
-    /// are not in the file; `built_in_animals` adds them.
+    /// without a unit or a source is refused. Checked with `validate`. The sheet is not in the
+    /// file; `built_in_animals` adds it.
     pub fn from_toml(s: &str) -> Result<AnimalDef, String> {
         let mut table: toml::Table = s.parse().map_err(|e: toml::de::Error| e.to_string())?;
         if table.contains_key("stock") {
-            return Err("a species file holds no stock: the stock is the file stock.bin beside it".into());
+            return Err("a species file holds no stock: a swarm species runs on its rule and dials".into());
         }
         plain_keys(&mut table, &["scent", "body", "represents"], "")?;
         for (list, keys) in
@@ -230,7 +227,6 @@ impl AnimalDef {
             body: f.body.per_representative(f.represents),
             stages: f.stages,
             diet: Diet { foods: f.foods.into_iter().map(|e| (e.food, e.weight)).collect() },
-            stock: Vec::new(),
             sheet: Sheet::default(),
         };
         def.validate().map_err(|e| format!("{}: {e}", def.name))?;
@@ -342,30 +338,21 @@ impl AnimalDef {
     }
 }
 
-/// The animal species compiled into the program: the copepod Tisbe, with its stock (until
-/// the first hatch, the one network fitted to its scripted rule: `reef hatch --species tisbe
-/// --seed-only --seed 1`) and its sheet. A file that does not fit stops the program
-/// here, named.
+/// The animal species compiled into the program: the copepod Tisbe, with its sheet. A file
+/// that does not fit stops the program here, named.
 pub fn built_in_animals() -> Vec<AnimalDef> {
-    let files: [(&str, &str, Option<&[u8]>); 1] = [(
-        include_str!("../../animals/tisbe/species.toml"),
-        include_str!("../../animals/tisbe/sheet.toml"),
-        Some(include_bytes!("../../animals/tisbe/stock.bin")),
-    )];
+    let files: [(&str, &str); 1] =
+        [(include_str!("../../animals/tisbe/species.toml"), include_str!("../../animals/tisbe/sheet.toml"))];
     files
         .iter()
-        .map(|(text, sheet, stock)| {
+        .map(|(text, sheet)| {
             let mut def = AnimalDef::from_toml(text).unwrap_or_else(|e| panic!("{e}"));
-            if let Some(bytes) = stock {
-                def.stock = read_swarm_stock(&def.name, bytes).unwrap_or_else(|e| panic!("{e}"));
-            }
             def.sheet = Sheet::from_toml(sheet).unwrap_or_else(|e| panic!("{}: sheet.toml: {e}", def.name));
             def
         })
         .collect()
 }
 
-/// Tisbe as the file has it, but each simulated animal standing for `represents` real ones.
 #[cfg(test)]
 pub(crate) fn tisbe_of(represents: u32) -> AnimalDef {
     let text = include_str!("../../animals/tisbe/species.toml").replacen(
