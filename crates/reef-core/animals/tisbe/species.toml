@@ -32,6 +32,8 @@ name = "tisbe"
 latin = "Tisbe sp."
 origin = "Coastal seas worldwide, on algae, rock and sediment; arrives in reef tanks with live rock and is a common contaminant of seawater aquaria"
 plan = "Swarm"
+rule = "Tisbe"
+represents = { value = 10, unit = "real animals per simulated animal", source = "owner's call, 2026-12-08 (design 2026-12-08-stage3-swarm-rules-design.md, section 1): one simulated copepod stands for ten; its carbon, grazing, clearance and eggs are the ten's together (the body's per-head numbers below are multiplied by it when the file is read)" }
 scent = { value = [0.8, -0.4, 0.2, 0.5], unit = "-", source = "author's call (a species' fixed scent; what it means is for selection to find, design section 2)" }
 
 [body]
@@ -99,3 +101,37 @@ weight = { value = 0.5, unit = "preference 0 to 1", source = "assumption (detrit
 [[food]]
 food = "KeeperFood"
 weight = { value = 0.5, unit = "preference 0 to 1", source = "assumption (cultures are fed prepared food; the weight is the author's call)" }
+
+# The rule's dials (design 2026-12-08-stage3-swarm-rules-design.md, section 2), in the order the
+# rule names them. Every animal inherits its parent's dials, each mutated once per brood within
+# its range. The starting values are the rule's former constants (Task 12 of patch 1).
+
+[[dial]]
+name = "night_light"
+start = { value = 0.05, unit = "ln(1 + PAR / 100), PAR in umol photons/m2/s", source = "author's call 2026-12-07: about 5 umol/m2/s, the moon and the dark (the rule's former constant)" }
+min = { value = 0.005, unit = "ln(1 + PAR / 100)", source = "author's call, 2026-12-08" }
+max = { value = 0.5, unit = "ln(1 + PAR / 100)", source = "author's call, 2026-12-08" }
+
+[[dial]]
+name = "taste_step"
+start = { value = 0.01, unit = "difference of log-scaled taste between neighbouring fine cells", source = "author's call 2026-12-07: a taste difference that counts as a way to go (the rule's former constant)" }
+min = { value = 0.001, unit = "log-scaled taste", source = "author's call, 2026-12-08" }
+max = { value = 0.1, unit = "log-scaled taste", source = "author's call, 2026-12-08" }
+
+[[dial]]
+name = "follow_gain"
+start = { value = 10.0, unit = "crawling speed (share of speed_crawl) per unit of taste gradient", source = "author's call 2026-12-07: the former speed rule gradient / (10 x taste_step) at taste_step 0.01" }
+min = { value = 1.0, unit = "share of speed_crawl per unit of gradient", source = "author's call, 2026-12-08" }
+max = { value = 100.0, unit = "share of speed_crawl per unit of gradient", source = "author's call, 2026-12-08" }
+
+[[dial]]
+name = "rise_speed"
+start = { value = 0.3, unit = "share of speed_swim", source = "author's call 2026-12-07: the speed it swims up at night (the rule's former constant)" }
+min = { value = 0.05, unit = "share of speed_swim", source = "author's call, 2026-12-08" }
+max = { value = 1.0, unit = "share of speed_swim", source = "author's call, 2026-12-08" }
+
+[[dial]]
+name = "breed_reserve"
+start = { value = 0.35, unit = "reserve as a share of structural carbon", source = "author's call 2026-12-08: the body's own brood_reserve, so behaviour is as before (the rule's former 0.5 of the full reserve was 0.3 of the body, below the body's check) and every value the dial takes has an effect" }
+min = { value = 0.35, unit = "share of structural carbon", source = "author's call 2026-12-08: body.brood_reserve, below which the body refuses a brood" }
+max = { value = 0.6, unit = "share of structural carbon", source = "author's call 2026-12-08: body.reserve_max, the most reserve a copepod holds" }

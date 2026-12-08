@@ -4,6 +4,7 @@
 use serde::Deserialize;
 
 use crate::animal::brain::{SwarmNet, read_swarm_stock};
+use crate::animal::rule::{DialDef, Rule};
 use crate::coral::sheet::Sheet;
 use crate::params::strip_annotations;
 use crate::strain::Ability;
@@ -41,7 +42,8 @@ pub struct Diet {
     pub foods: Vec<(Food, f64)>,
 }
 
-/// The numbers every animal of a species runs on, per head. Units and sources are in the file.
+/// The numbers every animal of a species runs on. The file gives them per head; an `AnimalDef`
+/// holds them per simulated animal (`per_representative`). Units and sources are in the file.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AnimalBody {
@@ -88,6 +90,23 @@ pub struct AnimalBody {
     pub brood_days: f64,
 }
 
+impl AnimalBody {
+    /// The body of one simulated animal standing for `n` real ones: the numbers that are
+    /// amounts or rates per head (structural carbon, egg carbon, grazing, clearance) times `n`;
+    /// shares, per-carbon rates, concentrations, speeds, times and the brood size (young per
+    /// adult, so per representative of adults young representatives) as they are.
+    pub fn per_representative(&self, n: u32) -> AnimalBody {
+        let n = f64::from(n);
+        AnimalBody {
+            c_adult: self.c_adult * n,
+            c_egg: self.c_egg * n,
+            graze_rate: self.graze_rate * n,
+            clearance: self.clearance * n,
+            ..self.clone()
+        }
+    }
+}
+
 /// One life stage.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -107,6 +126,12 @@ pub struct AnimalDef {
     pub origin: String,
     pub plan: AnimalPlan,
     pub scent: [f32; SCENT_LEN],
+    /// The rule its animals behave by, and its dials in the rule's order.
+    pub rule: Rule,
+    pub dials: Vec<DialDef>,
+    /// How many real animals one simulated animal stands for (design 2026-12-08, section 1).
+    pub represents: u32,
+    /// Per simulated animal: the file's per-head numbers through `per_representative`.
     pub body: AnimalBody,
     pub stages: Vec<StageDef>,
     pub diet: Diet,
@@ -124,11 +149,24 @@ struct AnimalFile {
     origin: String,
     plan: AnimalPlan,
     scent: [f32; SCENT_LEN],
+    rule: Rule,
+    represents: u32,
+    #[serde(rename = "dial")]
+    dials: Vec<DialFile>,
     body: AnimalBody,
     #[serde(rename = "stage")]
     stages: Vec<StageDef>,
     #[serde(rename = "food")]
     foods: Vec<FoodEntry>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DialFile {
+    name: String,
+    start: f32,
+    min: f32,
+    max: f32,
 }
 
 #[derive(Deserialize)]
@@ -160,8 +198,10 @@ impl AnimalDef {
         if table.contains_key("stock") {
             return Err("a species file holds no stock: the stock is the file stock.bin beside it".into());
         }
-        plain_keys(&mut table, &["scent", "body"], "")?;
-        for (list, keys) in [("stage", &["days", "c_share"][..]), ("food", &["weight"][..])] {
+        plain_keys(&mut table, &["scent", "body", "represents"], "")?;
+        for (list, keys) in
+            [("stage", &["days", "c_share"][..]), ("food", &["weight"][..]), ("dial", &["start", "min", "max"][..])]
+        {
             if let Some(toml::Value::Array(items)) = table.get_mut(list) {
                 for (i, item) in items.iter_mut().enumerate() {
                     let Some(t) = item.as_table_mut() else {
@@ -175,13 +215,19 @@ impl AnimalDef {
         if f.plan == AnimalPlan::Forager {
             return Err(format!("{}: the plan Forager comes with patch 2 and is not read yet", f.name));
         }
+        if f.represents == 0 {
+            return Err(format!("{}: represents must be at least 1", f.name));
+        }
         let def = AnimalDef {
             name: f.name,
             latin: f.latin,
             origin: f.origin,
             plan: f.plan,
             scent: f.scent,
-            body: f.body,
+            rule: f.rule,
+            dials: f.dials.into_iter().map(|d| DialDef { name: d.name, start: d.start, min: d.min, max: d.max }).collect(),
+            represents: f.represents,
+            body: f.body.per_representative(f.represents),
             stages: f.stages,
             diet: Diet { foods: f.foods.into_iter().map(|e| (e.food, e.weight)).collect() },
             stock: Vec::new(),
@@ -267,6 +313,25 @@ impl AnimalDef {
         if !self.stages.last().is_some_and(|s| s.breeds) {
             return Err("the last stage must breed".into());
         }
+        if self.represents == 0 {
+            return Err("represents must be at least 1".into());
+        }
+        let names = self.rule.dial_names();
+        if self.dials.len() != names.len() || self.dials.iter().zip(names).any(|(d, n)| d.name != *n) {
+            return Err(format!("the dials must be, in this order: {}", names.join(", ")));
+        }
+        for d in &self.dials {
+            let ok = [d.start, d.min, d.max].iter().all(|v| v.is_finite())
+                && d.min > 0.0
+                && d.min <= d.start
+                && d.start <= d.max;
+            if !ok {
+                return Err(format!(
+                    "dial {}: needs 0 < min <= start <= max, has {} <= {} <= {}",
+                    d.name, d.min, d.start, d.max
+                ));
+            }
+        }
         if self.diet.foods.is_empty() {
             return Err("diet: an animal needs at least one food".into());
         }
@@ -298,6 +363,19 @@ pub fn built_in_animals() -> Vec<AnimalDef> {
             def
         })
         .collect()
+}
+
+/// Tisbe as the file has it, but each simulated animal standing for `represents` real ones.
+#[cfg(test)]
+pub(crate) fn tisbe_of(represents: u32) -> AnimalDef {
+    let text = include_str!("../../animals/tisbe/species.toml").replacen(
+        "represents = { value = 10,",
+        &format!("represents = {{ value = {represents},"),
+        1,
+    );
+    let mut def = AnimalDef::from_toml(&text).unwrap();
+    def.sheet = built_in_animals().remove(0).sheet;
+    def
 }
 
 #[cfg(test)]
@@ -372,5 +450,49 @@ mod tests {
         assert!(broken(&|d| d.stages.clear()).contains("stage"));
         assert!(broken(&|d| d.diet.foods[0].1 = 2.0).contains("diet"));
         assert!(broken(&|d| d.body.temp_max = d.body.temp_min - 1.0).contains("temp"));
+    }
+
+    #[test]
+    fn tisbe_represents_ten_and_its_body_is_scaled() {
+        use crate::animal::rule::Rule;
+        let t = &built_in_animals()[0];
+        assert_eq!((t.represents, t.rule), (10, Rule::Tisbe));
+        let names: Vec<&str> = t.dials.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, Rule::Tisbe.dial_names());
+        let want = [(0.05, 0.005, 0.5), (0.01, 0.001, 0.1), (10.0, 1.0, 100.0), (0.3, 0.05, 1.0), (0.35, 0.35, 0.6)];
+        for (d, (start, min, max)) in t.dials.iter().zip(want) {
+            assert_eq!((d.start, d.min, d.max), (start, min, max), "{}", d.name);
+        }
+        assert_eq!(t.dials[4].start as f64, t.body.brood_reserve as f32 as f64, "breeding starts at the body's own check");
+        let one = tisbe_of(1);
+        let (b, h) = (&t.body, &one.body);
+        for (what, ten, head) in
+            [("c_adult", b.c_adult, h.c_adult), ("c_egg", b.c_egg, h.c_egg), ("graze_rate", b.graze_rate, h.graze_rate), ("clearance", b.clearance, h.clearance)]
+        {
+            assert!((ten - 10.0 * head).abs() <= 1e-12 * ten, "{what}: {ten} against {head}");
+        }
+        let unscaled = |b: &AnimalBody| AnimalBody { c_adult: 0.0, c_egg: 0.0, graze_rate: 0.0, clearance: 0.0, ..b.clone() };
+        assert_eq!(unscaled(b), unscaled(h), "every other body number as the file has it");
+    }
+
+    #[test]
+    fn representation_and_dials_are_checked() {
+        let refused = |from: &str, to: &str| {
+            let text = TISBE.replacen(from, to, 1);
+            assert_ne!(text, TISBE, "{from}");
+            AnimalDef::from_toml(&text).unwrap_err()
+        };
+        assert!(refused("represents = { value = 10,", "represents = { value = 0,").contains("represents"));
+        let e = refused("name = \"taste_step\"", "name = \"follow_gain\"");
+        assert!(e.contains("dial"), "{e}");
+        let e = refused("start = { value = 0.3,", "start = { value = 2.0,");
+        assert!(e.contains("rise_speed"), "{e}");
+        let good = built_in_animals().remove(0);
+        let mut d = good.clone();
+        d.dials[0].min = 1.0;
+        assert!(d.validate().unwrap_err().contains("night_light"));
+        let mut d = good.clone();
+        d.dials.pop();
+        assert!(d.validate().unwrap_err().contains("dial"));
     }
 }

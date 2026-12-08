@@ -220,4 +220,21 @@ mod tests {
         breed(def, &mut y, &wants(0.0), COR_S, &mut rng, &mut 1, 0.05, 0.05);
         assert_eq!(y.stage, Stage::Adult as u8, "the last stage lasts until death");
     }
+
+    #[test]
+    fn a_thin_representative_pays_only_the_eggs_it_can() {
+        let def = &built_in_animals()[0];
+        let head = crate::animal::species::tisbe_of(1);
+        let mut b = well_fed(def);
+        let mut rng = Rng::new(4, 4, 4);
+        breed(def, &mut b, &wants(1.0), COR_S, &mut rng, &mut 1, 0.05, 0.05);
+        b.reserve = 3.5 * def.body.c_egg;
+        b.brood_s = def.body.brood_days * DAY;
+        let young = breed(def, &mut b, &wants(1.0), COR_S, &mut rng, &mut 1, 0.05, 0.05);
+        assert_eq!(young.len(), 3);
+        for y in &young {
+            assert!((y.c - 10.0 * head.body.c_egg).abs() <= 1e-12 * y.c, "ten eggs in each young");
+        }
+        assert!(b.reserve >= 0.0);
+    }
 }

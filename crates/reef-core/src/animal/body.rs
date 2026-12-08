@@ -582,4 +582,32 @@ mod tests {
         assert_eq!(tan_stress(def, 9.0 * def.body.tan_tol), 1.0);
         assert!(o2_stress(def, f64::NAN).is_finite() && tan_stress(def, -1.0) == 0.0);
     }
+
+    #[test]
+    fn a_representative_books_ten_times_one_animal() {
+        let ten = &built_in_animals()[0];
+        let one = &crate::animal::species::tisbe_of(1);
+        assert_eq!(ten.represents, 10);
+        let a10 = Animal { c: ten.body.c_adult, reserve: 0.2 * ten.body.c_adult, ..animal(0, 1.0, 1.0) };
+        let a1 = Animal { c: one.body.c_adult, reserve: 0.2 * one.body.c_adult, ..animal(0, 1.0, 1.0) };
+        let mut pore = pool_env(0.2);
+        pore.slot = Some(4);
+        for env in [pool_env(0.2), pore] {
+            let o10 = body_step(ten, &a10, &meal(ten), &env, 1.0, 0.9, COR_S);
+            let o1 = body_step(one, &a1, &meal(one), &env, 1.0, 0.9, COR_S);
+            let close = |p: f64, q: f64| (p - 10.0 * q).abs() <= 1e-12 * p.abs().max(1e-30);
+            for f in 0..N_FIELDS {
+                assert!(close(o10.d_pool[f], o1.d_pool[f]), "pool field {f}: {} against {}", o10.d_pool[f], o1.d_pool[f]);
+            }
+            assert_eq!(o10.d_pore.len(), o1.d_pore.len());
+            for ((s10, d10), (s1, d1)) in o10.d_pore.iter().zip(&o1.d_pore) {
+                assert_eq!(s10, s1);
+                for f in 0..N_FIELDS {
+                    assert!(close(d10[f], d1[f]), "pore field {f}");
+                }
+            }
+            assert!(close(o10.d_c, o1.d_c) && close(o10.d_reserve, o1.d_reserve));
+            assert!(close(o10.o2_asked, o1.o2_asked));
+        }
+    }
 }
