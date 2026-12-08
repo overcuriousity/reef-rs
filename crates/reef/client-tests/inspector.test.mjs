@@ -257,3 +257,25 @@ test("a_cell_lists_the_current_of_its_three_layers", () => {
   ]);
   assert.deepEqual(currentLines(undefined), []);
 });
+
+test("an_animal_says_what_it_stands_for_and_shows_its_dials", () => {
+  const doc = new FakeDocument();
+  const root = build(doc, ["section", { hidden: "" },
+    ["button", { "data-i": "close" }], ["h2", { "data-i": "title" }], ["p", { "data-i": "note" }],
+    ["div", { "data-i": "body" }]]);
+  doc.body.append(root);
+  const api = { get: () => new Promise(() => {}) };
+  const inspector = new Inspector(root, api, () => null);
+  inspector.showAnimal(3);
+  inspector.renderAnimal({
+    id: 3, species: "tisbe", latin: "Tisbe sp.", stage: "adult", layer: "rock", on_surface: true,
+    c: 2e-6, reserve_c: 4e-7, reserve_share: 0.33, age_days: 12, since_meal_h: 0.5, brooding: false,
+    harm: 0, represents: 10,
+    dials: [{ name: "night_light", value: 0.05 }, { name: "breed_reserve", value: 0.41234 }],
+  });
+  const text = root.querySelector('[data-i="body"]').textContent;
+  assert.match(text, /stands for/);
+  assert.match(text, /10 animals/);
+  assert.match(text, /night_light/);
+  assert.match(text, /0\.412/);
+});

@@ -331,7 +331,10 @@
 //!   picture gives it: `{"id","species","latin","stage" (its name),"layer" ("rock", "front" or
 //!   "back"),"x","y" (fine cells, as in the picture but not rounded),"on_surface","c" (its
 //!   structure, mol C),"reserve_c" (mol C),"reserve_share" (of the most it can hold),
-//!   "age_days","since_meal_h","brooding","harm" (0 to 1)}`. 404 when no animal has the id.
+//!   "age_days","since_meal_h","brooding","harm" (0 to 1),"represents" (the real animals it
+//!   stands for; its carbon is theirs together),"dials":[{"name","value"}] (its rule's dials, in
+//!   the rule's order)}`. 404 when no animal has the id. (`represents` and `dials` were added on
+//!   2026-12-08 within protocol 7: additive, the page reads them when present.)
 //! - `GET /api/patch?layer=rock|front&x=X&y=Y` (public): a coral patch at fine cell (X, Y) of the
 //!   layer, `{"layer","x","y","colony","alive","light":[16] (µmol photons/m²/s per band on its
 //!   face),"par","ext","pulse","sym_c_m2","host_c_m2" (mol C per m² of tissue),"stress","touch",

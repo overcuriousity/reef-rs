@@ -214,6 +214,8 @@ export class Inspector {
         ["carrying eggs", a.brooding ? "yes" : "no"],
         ["harm", figure(a.harm) ?? "?"],
         ["carbon", `${figure(a.c + a.reserve_c) ?? "?"} mol C`],
+        ["stands for", `${a.represents ?? 1} animals`],
+        ...(a.dials ?? []).map((d) => [d.name, figure(d.value) ?? "?"]),
       ]),
       this.stamp(),
     ];
