@@ -70,8 +70,9 @@ fn disc(cx: i64, cy: i64, r: f64) -> Vec<(i64, i64)> {
 /// without steering: a tip goes on by one cell at a time and builds the disc of
 /// `branch_radius_cells` there, and forks by `fork_half_angle_deg` to either side after
 /// `FORK_SHARE` of `fork_every_cells`; when the piece stands `SHOP_FRAG_M` high it is done,
-/// and its tips are live. Its first disc must touch what it stands on (rock; in the front
-/// layer also the bed, or rock behind it).
+/// and its tips are live. Its first disc must touch what it stands on, rock or sand, in either
+/// layer (a stony frag stands on a reef tank's sand bed), or in the front layer have rock
+/// behind it.
 ///
 /// Soft: a stalk of `SOFT_FRAG_M` straight out of the rock at the foot (x, y), which must
 /// touch rock (in the front layer it may also stand in front of rock), and beside it, on the
@@ -88,11 +89,9 @@ pub fn shop_frag(fine: &Fine, behind: Option<&Grid>, sp: &SpeciesDef, x: usize, 
             let half = (st.fork_half_angle_deg as f32).to_radians();
             let (x, y) = (x as i64, y as i64);
             let mut cells: Vec<(i64, i64)> = disc(x, y, r);
-            // it must stand: its first disc touches something solid, or has rock behind it
+            // it must stand: its first disc touches rock or sand, or has rock behind it
             let solid = |cx: i64, cy: i64| {
-                fine.in_bounds(cx, cy)
-                    && (fine.is_rock(cx as usize, cy as usize)
-                        || (behind.is_some() && fine.is_sand(cx as usize, cy as usize)))
+                fine.in_bounds(cx, cy) && (fine.is_rock(cx as usize, cy as usize) || fine.is_sand(cx as usize, cy as usize))
             };
             let footed = cells
                 .iter()
@@ -111,7 +110,7 @@ pub fn shop_frag(fine: &Fine, behind: Option<&Grid>, sp: &SpeciesDef, x: usize, 
             }
             if !footed && !before_rock {
                 return Err(match behind {
-                    None => "a frag in the rock layer needs rock to stand on".into(),
+                    None => "a frag in the rock layer needs rock or sand to stand on".into(),
                     Some(_) => "a frag in the front layer needs the bed or rock to stand on, or rock behind it".into(),
                 });
             }
@@ -253,6 +252,67 @@ mod tests {
         let once: HashSet<_> = frag.cells.iter().collect();
         assert_eq!(once.len(), frag.cells.len());
         assert!(frag.cells.iter().all(|(cx, cy)| w.fine(Layer::Rock).is_water(*cx, *cy)));
+    }
+
+    /// A fine cell of the layer `fine` of open water on a flat stretch of sand, with no rock of
+    /// the layer (nor, given `behind`, of the rock layer behind it) within `clear` fine cells.
+    fn sand_top(fine: &Fine, behind: Option<&Grid>, clear: i64) -> (usize, usize) {
+        let (w, h) = (fine.occ.w as i64, fine.occ.h as i64);
+        let rock_near = |x: i64, y: i64| {
+            (-clear..=clear).any(|dy| {
+                (-clear..=clear).any(|dx| {
+                    let (cx, cy) = (x + dx, y + dy);
+                    fine.in_bounds(cx, cy)
+                        && (fine.is_rock(cx as usize, cy as usize)
+                            || behind.is_some_and(|g| {
+                                g.kind(cx as usize / FINE, cy as usize / FINE) == CellKind::Rock
+                            }))
+                })
+            })
+        };
+        (0..w * h)
+            .map(|i| (i % w, i / w))
+            .find(|&(x, y)| {
+                // a flat bed: sand under, water over, for five cells to either side
+                (-5..=5).all(|dx| {
+                    fine.in_bounds(x + dx, y + 1)
+                        && fine.is_water((x + dx) as usize, y as usize)
+                        && fine.is_sand((x + dx) as usize, (y + 1) as usize)
+                }) && !rock_near(x, y)
+            })
+            .map(|(x, y)| (x as usize, y as usize))
+            .expect("the small world has sand away from rock")
+    }
+
+    #[test]
+    fn a_stony_shop_frag_stands_on_rock_layer_sand() {
+        let w = small_world(3);
+        let fine = w.fine(Layer::Rock);
+        let r = w.corals.species[0].stony.as_ref().unwrap().branch_radius_cells.ceil() as usize;
+        let (x, y) = sand_top(&fine, None, 6);
+        // the foot disc's lowest row touches the sand
+        let frag = shop_frag(&fine, None, &w.corals.species[0], x, y - r);
+        assert!(frag.is_ok(), "{frag:?}");
+    }
+
+    #[test]
+    fn a_soft_shop_frag_on_sand_is_refused_in_both_layers() {
+        let w = small_world(3);
+        let rock = w.fine(Layer::Rock);
+        let (x, y) = sand_top(&rock, None, 6);
+        assert!(shop_frag(&rock, None, &w.corals.species[1], x, y).is_err());
+        let front = w.fine(Layer::Front);
+        let (x, y) = sand_top(&front, Some(&w.grid), 6);
+        assert!(shop_frag(&front, Some(&w.grid), &w.corals.species[1], x, y).is_err());
+    }
+
+    #[test]
+    fn a_recruit_still_needs_rock_in_the_rock_layer() {
+        let w = small_world(3);
+        let fine = w.fine(Layer::Rock);
+        let r = w.corals.species[0].stony.as_ref().unwrap().branch_radius_cells.ceil() as usize;
+        let (x, y) = sand_top(&fine, None, 6);
+        assert!(Corals::frag_shape(&fine, None, &w.corals.species[0], x, y - r).is_err());
     }
 
     #[test]

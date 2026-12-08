@@ -4422,7 +4422,7 @@ mod tests {
                     && (0..12).all(|dy| (0..9).all(|dx| kind(&w.grid, x + dx - 4, y + dy - 6) == CellKind::Water))
             });
             let why = refusal(w.apply(add_coral(species, &w, Layer::Rock, open.0, open.1)));
-            assert!(why.contains("needs rock to stand on") || why.contains("needs rock to hold on to"), "{why}");
+            assert!(why.contains("needs rock or sand to stand on") || why.contains("needs rock to hold on to"), "{why}");
             // inside rock
             let rock = place(&|x, y| kind(&w.grid, x, y) == CellKind::Rock);
             let why = refusal(w.apply(add_coral(species, &w, Layer::Rock, rock.0, rock.1)));
