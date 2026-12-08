@@ -1,5 +1,5 @@
 // The lit picture of the tank in art pixels (pure: no DOM): a box seen through its front glass,
-// with the sand bed and the rock in it (stage 2 completion design, 5.1 to 5.3).
+// with the sand bed and the rock in it (master spec, section 10, "The picture of stage 2").
 //
 // The picture is the front glass: `width` × `height` art pixels of 1.5 mm, as many as the tank
 // has (one cell of 6 mm is 4 × 4 of them). Behind the glass everything is drawn smaller toward

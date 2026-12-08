@@ -1,6 +1,8 @@
 # reef-rs: design
 
-Date: 2026-12-02. Status: draft, awaiting the owner's approval.
+Date: 2026-12-02; kept up to date with the code. Stages 1 and 2 are built and
+closed. Open work is gathered in `docs/roadmap.md`; where the two differ, this
+document is corrected.
 
 Items marked **(author's call)** were decided by the author of this document and
 not explicitly by the owner. Everything else was decided by the owner in
@@ -41,7 +43,8 @@ beautiful enough to leave open on a second screen at work.
 
 - The full cast of 30 species (section 12 lists it; the first release has five
   species plus microbes, and stage 1 has microbes only).
-- Zoom and level of detail (last item on the roadmap).
+- Level of detail when zoomed (last item on the roadmap; the view already
+  zooms in whole steps).
 - Resizing or migrating a living tank.
 - Validating any tank size other than the reference tank.
 - Breeding of species that do not breed in real tanks.
@@ -155,13 +158,18 @@ beautiful enough to leave open on a second screen at work.
 - **A colony's depth (author's call, 2026-12-05).** A coral stands in one layer.
   Its depth is its width in that layer (fine cells × 3 mm), at least a minimum
   of 3 cm and at most the layer's depth.
-- **A rock cell is a surface and an inside (decided by the owner on
-  2026-12-04).** Every rock cell seen on screen is the rock's front surface: it
-  faces the front and back water, receives light, and films grow on it where
-  they can be seen. Behind it lies the rock's inside, which is simulated but
-  never drawn: it has no light and no contact with open water and exchanges only
-  with its own surface, slowly, so that it runs short of oxygen. The surface
-  holds a fixed share of the cell's pore water, the inside the rest.
+- **A rock cell is a face, a back and an inside (decided by the owner on
+  2026-12-04; the face added on 2026-12-08, save format 9).** Every rock cell
+  seen on screen has a **face**: the drawn front face towards the front water.
+  It receives the face light (section 6.2), its area is `physics.face_relief`
+  (2.0) times the cell's projected area, and the films seen on screen grow on
+  it. The **back** is the rest of the rock's outline, between the pieces and
+  towards the back water, mostly in shade: it gets `light.back_share` (0.1) of
+  the face's light. Behind both lies the rock's **inside**, which is simulated
+  but never drawn: it has no light and no contact with open water and exchanges
+  only with the cell's surfaces, slowly, so that it runs short of oxygen. Face
+  and back each hold a fixed share of the cell's pore water, the inside the
+  rest.
 - **Sand has no front face (decided by the owner on 2026-12-04).** The sand bed
   spans the tank from front to back and lies against the front glass. A sand
   cell touching water has a surface as today; sand below it is dark, has no
@@ -194,9 +202,9 @@ Each layer lives on the ones below it.
   produces the oxygen gradients inside rock and sand that separate microbial
   ways of life.
 - **Where the gradients come from (decided by the owner on 2026-12-04).** A rock
-  surface exchanges with the open water through its front and back faces, and
-  through its faces in the slice where it touches water. A rock inside exchanges
-  dissolved matter only with its own surface, by molecular diffusion through the
+  cell's face and back exchange with the open water in front of and behind it,
+  and with the water beside them in the slice. A rock inside exchanges
+  dissolved matter only with its own cell's surfaces, by molecular diffusion through the
   porous rock over a length set by the size of real rock pieces. Dissolved
   organic matter alone cannot use the oxygen of the inside up, so particles
   formed on the surface (dead cells, grazers' waste) are worked into the inside
@@ -215,21 +223,26 @@ Each layer lives on the ones below it.
 Decided by the owner: light is simulated physically, and every pixel's colour
 comes out of that physics.
 
-- The lamp is an LED fixture with colour channels (white, royal blue, violet and
-  so on), each with its own spectrum, on a daily schedule with dawn, dusk and
-  moonlight. The tank's day follows a real time zone set by the key holder.
+- The lamp is an LED fixture with colour channels (white, royal blue, blue,
+  violet, and a warm channel for dawn and dusk), each with its own spectrum, on
+  a daily schedule with dawn, dusk and moonlight. The tank's day follows a UTC
+  offset set by the key holder.
 - Light travels down through the grid in about a dozen wavelength bands between
   380 and 700 nm (at least 8).
 - Water absorbs by wavelength (red more than blue). Rock, sand and coral cast
   shadows. Dissolved organic matter absorbs blue, which couples light to the
   microbiome. Particles attenuate.
-- **Light on rock (decided by the owner on 2026-12-04).** The front and back
-  layers are well mixed and not shadowed by rock, so their light is one
-  profile: the lamp's light weakened by the water, row by row. A rock surface
-  gets that profile at its row times the share a face lit from the side
-  receives, or the light of the water above or beside it in the slice, whichever
-  is larger. A rock inside gets no light. Sand gets light only where it touches
-  water.
+- **Light on rock (decided by the owner on 2026-12-04; the face light since
+  2026-12-08).** The front and back layers are well mixed and not shadowed by
+  rock, so their light is one profile: the lamp's light weakened by the water,
+  row by row. A rock face gets that profile at its row times the face's share:
+  the face's shape is estimated from the rock's outline (inflated into a rounded
+  body), and the share is the light it receives through Snell's window, weighted
+  by cos² θ and blocked by rock and sand in the way, plus the scattered share
+  `scatter` from the upper half of the sky, against a level open surface at the
+  same depth (1 for an open level top, about 0.27 for an open vertical face,
+  less under an overhang). A rock back gets `back_share` of its face's light; a
+  rock inside gets none. Sand gets light only where it touches water.
 - **Light in stage 2 (decided by the owner on 2026-12-05).**
   - Light is computed on the fine grid (3 mm). The environment reads means.
     **(author's call)** It is computed once per layer. An environment water
@@ -240,8 +253,6 @@ comes out of that physics.
     call)**
   - Caves: every water cell gets at least `scatter ×` the unshadowed light of
     its row, so water enclosed by rock or under an overhang is no longer dark.
-    This changes the migrated stage 1 tank; the migration check shows by how
-    much.
   - Coral cells are opaque to light, and a coral's crown casts no shade (the
     corals' shading is decided as opaque cells). A coral patch gets the light
     that arrives at its cell.
@@ -250,13 +261,15 @@ comes out of that physics.
     water is not changed by it. What a fluorescent pigment emits is shown in
     the view only. **(author's call)**
 - **The lamp's light spreads (decided by the owner on 2026-12-05).** A lamp is
-  not the sun: its light thins out with the distance from it. At depth z under
-  the surface the unshadowed light is the surface light × H / (H + z), with H
-  the lamp's height above the water, on top of what the water takes. The
-  default lamp is as strong as a high-end reef fixture: 500 µmol photons per m²
-  and second at the surface, hung 0.21 m above it, which gives about 150 at
-  0.5 m (Red Sea's figures for its ReefLED 90). **(author's call on the form
-  and the numbers)**
+  not the sun: its light thins out with the distance from it. The fixture is
+  taken as a panel glowing evenly over the whole of the water's top, 0.21 m
+  above it, and the light is judged under the tank's middle; under water a
+  depth d counts as d / 1.34 of air, because refraction bends the beams towards
+  the vertical. This is on top of what the water takes. **(author's call on the
+  form)** The default lamp gives 1000 µmol photons per m² and second at the
+  surface at full power (decided by the owner on 2026-12-08; it was 500, the
+  figure of one fixture for a tank half this length). The key holder sets the
+  strength from 100 to 2000.
 - Organisms receive what actually arrives at their cell: photosynthesis depends
   on spectrum and intensity, including damage from too much light.
 - The same light field drives the picture (section 10).
@@ -289,8 +302,7 @@ the glass or the surface.
 
 **Once per aquarium (decided by the owner on 2026-12-06).** The field is
 computed when the aquarium is created, from rock and sand alone, and saved with
-it. It is never computed again, and there is no refresh at a day's end. A format
-7 tank gets its field once when it is upgraded to format 8. The hatchery
+it. It is never computed again, and there is no refresh at a day's end. The hatchery
 computes its side world's field once per hatch, not per network or generation.
 Of the rockscapes offered for a new aquarium, only the chosen one gets a field.
 
@@ -305,7 +317,7 @@ The layers and surfaces read the saved field as follows:
 
 - A rock or sand face inside the slice takes the mean speed of its open
   neighbours, averaged over the rock slabs.
-- A rock cell's front and back faces take the speed in the nearest front slab
+- A rock cell's face and back take the speed in the nearest front slab
   and nearest back slab at that place. This replaces the one set boundary layer
   `bl_front` for those faces. Where the front cell at that place is sand, rock
   or filled by a front coral, the front face counts as still.
@@ -320,8 +332,7 @@ The layers and surfaces read the saved field as follows:
   follows the three-dimensional vectors through all eight slabs. The plume's
   tracers and drifting pieces read the saved field as computed, without the
   "filled cells count as still" view.
-- The current is computed when the aquarium is made (or carried over from
-  format 7) and saved with it. `physics.mean_flow` and `physics.return_flow`
+- The current is computed when the aquarium is made and saved with it. `physics.mean_flow` and `physics.return_flow`
   act at that moment only; changing them later does not change a tank's
   current. Rock that forms later from dead skeleton is still water to the saved
   field and is kept out by whoever reads it.
@@ -344,12 +355,18 @@ cell to cell by the current.
   as diatoms do. A shell makes growth cheaper but needs dissolved silicate:
   where silicate runs out, a shelled strain stops growing. The shells stay
   behind as particles and dissolve back slowly. Sulfate reduction, sulfide
-  oxidation and crust-forming calcification are candidates the builder may add.
+  oxidation and crust-forming calcification are candidates the builder may add
+  (none is built).
 - **The network** stands in for the cell's regulation. Inputs: local chemistry,
   light, temperature, own density. Outputs: how strongly to run each carried
   ability, attach or drift, go dormant.
 - **Costs.** Every carried ability costs upkeep whether used or not; running it
-  costs more. A cell that cannot pay its upkeep shuts down what it
+  costs more. A strain that carries photosynthesis also pays the upkeep of its
+  light-harvesting machinery (`microbe.maint_photo`), and carbon fixed by light
+  is built into biomass at the cost of growth respiration (`microbe.cost_photo`);
+  the films' algae absorb with their own pigment peak (`light.pigment_peak`),
+  the corals' symbionts with theirs (`light.symbiont_peak`) (2026-12-08). A cell
+  that cannot pay its upkeep shuts down what it
   cannot pay for and loses biomass only slowly, as starving cells do. This is
   built in, not left to the network: without it, starved seed strains died out
   within weeks. Growth comes from net energy. These costs are what decide between
@@ -444,7 +461,7 @@ cell to cell by the current.
   the network. The network chooses extension, feeding, mucus, expulsion of
   symbionts, attack, spawning and pulsing.
 - **Physiology.** Pocillopora damicornis calcifies by G = k(Ω − 1)^n with
-  n = 1.0. Both corals, Pocillopora and pulsing xenia, may be put into the tank
+  n = 0.3 (approved by the owner on 2026-12-06; it was 1.0). Both corals, Pocillopora and pulsing xenia, may be put into the tank
   at once: there is no stocking age. The stock of starter brains is embedded in
   the species package.
 - **Parameters settled at the completion of stage 2.** Pocillopora's
@@ -486,7 +503,7 @@ cell to cell by the current.
   colony's own share is subtracted at its cells and their four neighbours.
 - **Dead skeleton becomes rock.** At the day's end every environment water cell
   with at least 2 dead skeleton cells and no living coral cell becomes a rock
-  cell with a surface and an inside, its pores filled from the pool, and films
+  cell with a face, a back and an inside, its pores filled from the pool, and films
   settle on it. Slots are renumbered then and only then. The skeleton's
   limestone leaves the books through the ledger, because rock's limestone is
   outside them. Single dead cells that fill no environment cell stay as bare
@@ -494,17 +511,22 @@ cell to cell by the current.
 - **Shop frags of 5 cm (decided by the owner on 2026-12-06).** A frag from the
   shop is a small grown coral set directly on its footing, with no plug.
   Pocillopora is a branched piece laid out by the species' growth geometry, with
-  live tips. Xenia is a cluster of 1 to 3 short stalks, as the animal is: the
+  live tips: branches 9 mm thick that fork about every centimetre, the piece
+  leaning away from the surface it stands on (within 90° of upright), as frags
+  are wedged into rock (2026-12-08). Xenia is a cluster of 1 to 3 short stalks, as the animal is: the
   first stands 15 mm out of the rock (the owner, 2026-12-07: the frag as in
   real life; a 5 cm stalk, as it was until then, burnt more than it fixed.
   Source: Halász et al. 2019, Zootaxa 4652:201, colonies 15 to 22 mm high with
   stalks or branches of 5 to 15 mm), and as many as two shorter stalks are added
   on the nearest free feet that fit. Every cell must be open water. Recruits the corals produce
   themselves stay small.
-- **A frag's footing.** In the rock layer a frag must touch rock. In the front
-  layer a Pocillopora frag may stand on the front bed or on front rock; a xenia
-  frag holds on rock, not sand. Either coral in the front layer may hold on to
-  the rock behind it. **(author's call)**
+- **A frag's footing (owner, 2026-12-08).** A stony frag (Pocillopora) may
+  stand on rock or on sand, in either layer; a soft frag (xenia) holds on rock,
+  not sand. Either coral in the front layer may hold on to the rock behind it.
+  The places that take a species are known in advance (a map of places, sent to
+  the browser), and the shop places a frag in the layer the keeper picks
+  (Front or Middle). The checks' and the hatchery's frags lean by the same
+  rule. **(author's call on the details)**
 
 ### 6.6 Animals (stages 3 and 4, outline)
 
@@ -580,7 +602,7 @@ cell to cell by the current.
     amount in `reef run` (two frags in 455 L got 2.27 g a day and the water
     filled with nitrate and phosphate) and fast forward's "what the corals ate
     and lacked the day before". **(author's call on the share)**
-    From 2026-12-07 (keeper panels design) the day's food is the sum of a share
+    From 2026-12-07 the day's food is the sum of a share
     for each group of organisms that eats added food, the corals' share being
     the one above, still under the tank's cap; each kind of organism from stage
     3 on brings its own share.
@@ -633,7 +655,7 @@ One simulation core, used by three modes of the one `reef` program (section 3):
   are those of the reference tank (decided by the owner on 2026-12-06):** a
   frag in the hatchery stands in the current and under the light that the
   places frags are set at in the reference tank have, and in its water (the
-  day's mean of a fed run, as since Plan B2). Before, the hatchery's frag stood
+  day's mean of a fed run). Before, the hatchery's frag stood
   in faster water (0.39 m/s against 0.17 to 0.33) and brighter light than the
   tank's places, so what paid in the hatchery was not what pays in the tank.
   **A touch in the hatchery takes no tissue (decided by the owner on
@@ -677,13 +699,37 @@ One simulation core, used by three modes of the one `reef` program (section 3):
   read the place from the tank the water was made in, which held the checks'
   frags, and so bred for the next free place (0.122 and 0.054 m/s against the
   0.228 and 0.142 m/s the frags stood in).
-- **In the browser since stage 2's Plan C2 (decided by the owner on 2026-12-05 and 06):** the
+- **In the browser (decided by the owner on 2026-12-05 and 06):** the
   server also runs without a tank; a key holder makes one in the browser, and its run-in runs
-  inside the server (the stage 1 gate's rule without its dose test: run in from day 14 after
-  five clear days, failed at day 56). Replacing a tank archives it first. Design:
-  `2026-12-06-stage2-plan-c2-keepers-app-design.md`.
+  inside the server. Its rule is the stage 1 gate's without the dose test, and with the
+  algae (owner, 2026-12-08: the run-in ends only after the algae phase): run in on the
+  first day, not before day 30, on which ammonia and nitrite have been below 3 and
+  1 µmol/L for five days running and the diatoms' brown film on the rock faces has fallen
+  to half its peak; failed at the end of day 56 without that. During the run-in the tank is
+  fed a quarter of the feeder's daily amount, as a keeper ghost-feeds a new tank. Replacing
+  a tank archives it first.
+  - The server is in one of four states: no tank, run-in, live, fast forward; the state
+    survives a restart through the data directory. With no tank, viewers see the empty
+    glass.
+  - A new aquarium: length (45 to 250 cm) and depth (30 to 70 cm) on sliders, then one of
+    four rockscapes (with "four others"), then the run-in. A failed run-in leaves the tank
+    stopped and offers a new aquarium or going live anyway; an abandoned run-in is
+    archived. Corals cannot be added during the run-in; fast forward and rollback are
+    refused.
+  - Archive: a replaced, abandoned or restored-over tank goes to the archive with its log
+    and a note; its daily copies are deleted. The archive is never pruned. Export
+    downloads the live tank (not during a run-in); import takes a file of a format the
+    program reads (at most 64 MB), checks it and replaces the live tank; restore puts back
+    a daily copy or an archived tank, which keeps its equipment as saved and takes up an
+    unfinished run-in again.
+  - The shop is readable by everyone; placing is the key holder's. A frag gets a network
+    of the species' stock chosen at random.
+  - The log keeps 30 tank days. Releases are built by the repository's workflow on a tag
+    `v*` (a static binary with its checksum); `install.sh` installs or updates a server
+    and refuses to replace a binary that cannot read the data directory. Details are in
+    `docs/deploy.md`.
 - **Warm-up** (offline, desktop). Creates a world and runs it fast until it is
-  ready for what comes next: through the run-in (2 to 8 weeks with live rock),
+  ready for what comes next: through the run-in (30 to 56 days with live rock),
   or on through months of maturing before demanding species go in. Produces a
   world file.
 - **Server.** Loads a world file and runs it in real time (live), and fast
@@ -692,13 +738,14 @@ One simulation core, used by three modes of the one `reef` program (section 3):
 Shared:
 
 - **World file:** complete save and load. The server keeps a daily copy; a key
-  holder can roll back to one. The current file format is 8. It saves the
-  three-dimensional current, the xenia stalk paths and pieces adrift, and the
-  plumes and the day's exchange totals from which the next plumes are computed.
-  Format 7 is upgraded on loading and by `reef migrate`: its flat saved speeds
-  are dropped, the current is computed once from rock and sand, each xenia stalk
-  becomes a straight upright path with the same cells, and the plumes start at
-  zero. Formats 2 to 6 are no longer read.
+  holder can roll back to one. The current file format is 11. It saves the
+  three-dimensional current, the rock cells' faces, backs and insides, the xenia
+  stalk paths and pieces adrift, and the plumes and the day's exchange totals
+  from which the next plumes are computed. Formats 9 and 10 are upgraded on
+  loading and by `reef migrate` (each adds parameters at their defaults); older
+  formats are not read (owner, 2026-12-08: no legacy is carried). A tank of
+  format 7 or 8 is first carried to 9 by the program of commit 683fdf7, one of
+  formats 2 to 6 to 7 by that of commit e361680.
 - **Measurement log:** continuous record of chemistry, strain composition and
   events, kept alongside the copies, for tracing causes. Every key-holder action
   is logged with the step at which it took effect.
@@ -707,9 +754,10 @@ Shared:
 
 - The server streams the **state of the world**, not video. Each browser draws
   its own window, so screen shapes cost the server nothing.
-- The light picture carries, for each rock cell, the light its surface receives
-  (decided by the owner on 2026-12-04). The inside of rock is never streamed as
-  a picture; the inspector reports surface and inside of a rock cell.
+- The light picture carries, for each rock cell, the light its face receives
+  (decided by the owner on 2026-12-04). The back and inside of rock are never
+  streamed as a picture; the inspector reports face, back and inside of a rock
+  cell.
 - Viewing is public and read-only. Control requires the access key.
 - Inspector details are sent only for the one thing a viewer is inspecting.
 - Viewers must not slow the simulation down.
@@ -718,6 +766,14 @@ Shared:
   particle and drifting-cell content of the water, and each colony's polyp
   extension and pulsing. The server never sends motion frame by frame.
   **(author's call)**
+- **Limits that protect the key holder (author's call).** The right key always
+  passes; five wrong keys within a minute close the door to wrong or missing
+  keys for a minute. At most 32 inspector questions wait at once and at most 2
+  history reads run at once; IPv6 clients are counted by their /64. Light is
+  resent to a viewer when what it holds differs from the current light.
+- **The clock.** A tank's clock is tied to real time; a tank run ahead offline
+  moves back by whole days, so the time of day never jumps, and a tank behind
+  is caught up (`docs/deploy.md`, "First start").
 
 ## 10. The view
 
@@ -735,14 +791,15 @@ Shared:
     dark room.
 - **Colour comes from the light.** Each pixel's colour is the local spectrum
   times the surface's colour, converted to screen colour. Glowing coral pigments
-  absorb blue and re-emit green or red. Sprites are drawn as they look in even
-  white light and are lit by the simulation.
+  absorb blue and re-emit green or red. Surface colours are taken as they look in even
+  white light (the symbiont swatches, or the pigments of a species file) and are
+  lit by the simulation.
 - **How the light becomes a picture (decided by the owner on 2026-12-04).**
   - The eye adapts to the lamp: colours are shifted part of the way towards
     neutral (a fixed degree), so a tank under blue-heavy lamps keeps a strong
-    blue cast without everything being one violet. Exposure is fixed and set
-    for lit sand, the brightest surface; there is no automatic exposure, so
-    night is dark.
+    blue cast without everything being one violet. Exposure is fixed, set
+    for lit sand under the lamp at its greatest strength; there is no automatic
+    exposure, so a dim tank looks dim.
   - Night is dark, not black (decided by the owner on 2026-12-06: "i would
     expect to see something even at midnight, although dark"). Below three
     tenths of the full lamp's brightness the picture is lifted, more the less
@@ -754,19 +811,25 @@ Shared:
     full moon is lighter than a new one.
   - The back of the tank is seen behind everything, also through holes and
     caves in the rock, lit by the unshadowed light of its depth.
-  - The sand bed against the glass is in front of the rock and is lit like the
-    rock's front faces, evenly along the tank. This is for the picture only:
-    the simulation gives sand without water beside it no light.
-  - Bare rock carries a fixed texture per tank (blotches and pits). The
-    simulation holds one rock material; the texture is a display choice.
+  - The sand bed in front of the rock shows the front layer's sand (its films
+    and light); the bed behind the layers' border shows the rock layer's. The
+    bed's top rises toward the back wall, and the sand against the front glass
+    shows grains and darkens toward the bottom (picture only).
+  - Bare rock has a form of its own, worked out once when the rock changes:
+    rounded lumps, crevices and pores, lit from above, occluded and
+    self-shaded, its light spread within a window of cells and drawn in a few
+    dithered steps (`client/js/rockform.js`, `sandform.js`). The simulation
+    holds one rock material; the form is a display choice.
   - These display rules and their constants are listed in
     `docs/params-changelog.md` under "Display".
-- **Depth in the picture (decided by the owner on 2026-12-05).** Drawing order
-  only, no shading by layer: the back of the tank is drawn first, then the rock
-  layer, then the front layer with its sand bed and corals, so that what is in
-  front hides what is behind. In stage 2 an environment cell is drawn as 4 × 4
-  art pixels, and the wire protocol (version 3) tells the client the cell size;
-  the coral pictures come with protocol 4. **(author's call)**
+- **Depth in the picture (decided by the owner on 2026-12-05 and 06).** No
+  shading by layer: the back of the tank is drawn first, then the rock layer,
+  then the front layer with its sand bed and corals, so that what is in front
+  hides what is behind. The box is seen in perspective: things at the front
+  glass are drawn at their size, the back wall at 0.86 of it, toward an eye a
+  third of the way down. An environment cell is drawn as 4 × 4 art pixels, and
+  the wire protocol (now version 7) tells the client the cell size. The view
+  zooms in whole steps from 1× to 6×. **(author's call)**
 - **Quick readings on the tank (decided by the owner on 2026-12-04).**
   Temperature, pH, ammonia, nitrite and nitrate appear as small text over the
   tank when the pointer moves, and fade with the menu. The cabinet below the
@@ -810,7 +873,7 @@ Shared:
     motes are not simulated; only the amounts are. Copepods (stage 3) are
     simulated one by one and are drawn as themselves.
     **(author's call on the details)**
-- **Microbe films are visible without the lens.** Dense light-using strains tint
+- **Microbe films are visible on rock and sand.** Dense light-using strains tint
   rock and sand with their pigment. A new tank should pass through the brown,
   red and green phases real tanks have. **(author's call)**
 - **Layers** (the owner, 2026-12-07; in place of the lens, which showed the strains
@@ -825,12 +888,63 @@ Shared:
   strains.
 - **Species sheets.** Where a species comes from, what it needs (temperature,
   light, flow, water values, food, space, tank length, tolerated companions),
-  and a live check of each need against current conditions and inhabitants.
-- **Art.** Animal sprites are drawn by hand (outsourced; see the art brief in
-  `docs/art/sprite-brief.md`). Sprite work, animation and visual design can be
-  outsourced to Kimi (decided by the owner on 2026-12-05). Rock is drawn lit by the light its surface
-  receives (decided by the owner on 2026-12-04). Rock and coral shapes come out of the
-  simulation; only their textures and polyp styles are drawn.
+  and a live check of each need against current conditions and inhabitants
+  (space, tank length and companions are not checked yet). A sheet states only
+  what the simulation does, and no value with a recalled source.
+- **The picture of stage 2 (the owner, 2026-12-06; accepted on sight
+  2026-12-07).** One art pixel is 1.5 mm; the tank is 360 art pixels high.
+  - The front glass is the frame; behind it the tank is a box with side glass,
+    the water surface seen from below as a light band, and a floor running
+    back. Toward the back things take on a little of the back pane's simulated
+    colour (a haze). Faint light rays from the lamp follow its level. One
+    module (`client/js/projection.js`) maps between tank and picture both ways;
+    everything that turns a pointer place into a cell goes through it. Nothing
+    moves with the pointer.
+  - Rock: the outline is the cell mask smoothed, within half a cell of the
+    true edge; its form and shade average 1 over a rock, so brightness and
+    colour stay the simulation's; light and film tint are taken smoothly
+    between cells.
+  - Sand: one bed, its height per column the simulation's, its top seen from
+    slightly above from the glass to the back wall (the back layer's bare floor
+    is drawn as sand too), cut at the glass with a face of grains. The rock
+    stands sunk into the bed.
+  - Corals are drawn from their 3 mm cells as the rock is, their colour from
+    their patches (host pigment over skeleton, symbiont cover), taken smoothly
+    along the colony; a dead colony is bare skeleton. A thin crust of tissue
+    joins a colony to the rock. Polyps and the xenia crowns move as the
+    simulation says; xenia stalks lean with the current and droop while the
+    polyps are in. A piece adrift is drawn small and closed.
+  - Motes follow the saved current through all eight slabs, smaller and hazier
+    toward the back, with a small wobble growing with the speed.
+  - The lamp is a fixture with one glow in the channels' mixed colour; the
+    tank has a glass rim and stands on a cabinet in a dark room, drawn only
+    where the screen has room. The Lamp panel shows each channel's colour.
+  - The light picture carries a gain per picture, so a dim picture uses the
+    whole byte range.
+- **Using the page (the owner, 2026-12-06 and 2026-12-08).**
+  - Placing: with the key, a species card is dragged onto the tank. The frag
+    hangs on the pointer at its true size, in the layer the keeper picked
+    (Front or Middle), and snaps to the nearest place where it can stand,
+    shown as it would be set; where it cannot stand it is grey. A short
+    verdict from the server's fit stands beside it. Letting go places it;
+    outside the tank or Escape cancels.
+  - Clicking a coral selects it and, with the key, offers Remove; a xenia stalk
+    also offers Cut stalk. Each asks once.
+  - Panels carry labels and values only, no explanatory sentences; a
+    confirmation before a destructive action may say what happens.
+  - With the key: Care (feeding, water changes, targets for temperature,
+    alkalinity and calcium, the skimmer, with advice from the tank's own state
+    and a mark when something is due), Lamp (channels, strength, schedule),
+    Fast forward (with a plan of what
+    will happen), and Aquarium (new, export, import, restore).
+- **Art.** Corals, rock, sand and the surroundings are drawn in code from the
+  simulation's state; each species, coral or animal, is judged against a
+  picture of the real one, replicated as detailed pixel art, and accepted by
+  the owner from a browser screenshot (owner's standing rule). Colours are
+  simulated and never shifted. Only the symbiont swatches, the motes and the
+  shop's pictures are drawn images. The panels follow `docs/art/ui/style-guide.md`.
+  Rock is drawn lit by the light its face receives (decided by the owner on
+  2026-12-04). Rock and coral shapes come out of the simulation.
 
 ## 11. Species packages
 
@@ -866,16 +980,17 @@ Stage 1 details **(author's calls)**:
   rock got its inside; an inside exchanges with its surface over hours.
 - **A tank can be carried to new rules.** Although worlds are disposable until
   the first full release, `reef migrate` upgrades a saved tank to the current
-  file format and rules; the matured stage 1 tank was carried over this way
-  when the rock model changed (owner's decision, 2026-12-04).
-- **Tests.** Normal tests are unit tests and take about a minute; anything that
-  simulates tank days is run on demand, once, when a stage is complete
-  (`CLAUDE.md`).
+  file format and rules (owner's decision, 2026-12-04). Since 2026-12-08 it
+  carries only the formats the program still reads (section 8).
+- **Tests.** Normal tests are unit tests; both suites together stay under 8
+  minutes. Anything that simulates tank days is run on demand, once, when a
+  stage is complete (`CLAUDE.md`).
 
 - **The public tank is shown after its run-in (owner's decision).** The warm-up
   program takes a new tank through the run-in; visitors first see a tank whose
-  ammonia and nitrite are already handled. The algae phase and the months of
-  maturing that follow happen in public, in real time.
+  ammonia and nitrite are already handled and whose first diatom bloom has
+  passed (owner, 2026-12-08). The later algae phases and the months of
+  maturing happen in public, in real time.
 - **Starting recipe and run-in.** The tank starts the way a reef keeper starts
   one, and is then left alone until its values settle:
   - Live rock (decided by the owner on 2026-12-04: the films sit on the rock
@@ -891,8 +1006,10 @@ Stage 1 details **(author's calls)**:
     silicate a salt mix carries. New rock and sand hold phosphate and
     silicate that leach out over weeks. The silicate feeds the diatom bloom
     of a new tank, and the bloom ends when it is used up.
-  - No feeding. A tank without animals is not fed; the feeder is fitted but
-    has no meal times until the key holder sets them.
+  - Ghost-feeding during the run-in: a quarter of the feeder's daily amount,
+    in two meals (2026-12-08). Outside the run-in a tank without animals is
+    not fed; the feeder is fitted but has no meal times until the key holder
+    sets them.
   - An automatic water change, a tenth of the water every week by default.
   - Live rock brings dead material with it. As that breaks down, ammonia
     rises in the first days, then nitrite, and both fall again as the films
@@ -900,9 +1017,11 @@ Stage 1 details **(author's calls)**:
   - **The run-in is over** when the measurements say so, not on a date:
     ammonia and nitrite have stayed below what a test kit can detect for
     several days, and a small dose of ammonia is worked off within about a
-    day without ammonia or nitrite rising again. With live rock this takes 2
-    to 8 weeks. Run in means only that; it does not mean mature.
-  - **After the run-in** comes the algae phase (months 1 to 3: diatoms, films,
+    day without ammonia or nitrite rising again (the gate); the program's
+    run-in also waits until the diatom film has fallen to half its peak, and
+    takes 30 to 56 days (section 8). Run in means only that; it does not mean
+    mature.
+  - **After the run-in** come the later algae phases (to month 3: films,
     cyanobacteria, other algae; not the same in every tank), then maturing
     (months 3 to 12), in which films and nutrient cycles steady.
   - **When later stages may stock** (conservative practice, counted from the
@@ -930,9 +1049,8 @@ the rock's surface and inside.
   of the tank's depth. No setting (section 5). Movement in depth is left to the
   stages with animals.
 - **Light in caves.** Every water cell gets at least `scatter ×` the unshadowed
-  light of its row (section 6.2). The migrated stage 1 tank changes by it; the
-  migration check shows by how much, and the owner may then prefer a separate
-  cave share.
+  light of its row (section 6.2). A separate cave share was left open for the
+  owner (`light.scatter_reach` is kept in the parameters, unread).
 - **The front layer.** Water, a sand bed and corals now; animals later. Its
   water is part of the mixed pool and is covered by three slabs of the
   three-dimensional current (sections 5 and 6.3).
@@ -948,22 +1066,22 @@ the rock's surface and inside.
   stocking age. The earlier option (xenia at once, Pocillopora after a fast
   forward to day 180) is dropped.
 - **Where the stock lives.** Embedded in the species package.
-- **Calcification exponent.** `calc_n` is 1.0 (Langdon and Atkinson, a
-  first-order law; the inorganic aragonite exponent of Burton and Walter is not
-  used).
+- **Calcification exponent.** `calc_n` was set to 1.0 (Langdon and Atkinson, a
+  first-order law); on 2026-12-06 the owner approved 0.3, from measurements on
+  P. damicornis and Porites (section 6.5).
 - **The moon's epoch.** Meeus' mean new moon, because the lunar cycle is a mean
   cycle: 2000-01-06 14:19:34 UTC, 947,168,374 s of Unix time, with a synodic
   month of 29.530588861 days (the coefficient of Meeus' mean-phase formula, read
   in an implementation, PyMeeus, on 2026-12-05).
-- **Scope of the design round's work.** Plan A only (two grids, three layers,
-  the front layer, the two corals, the lunar moonlight). The hatchery and the
-  rest were written and built later.
+- **Scope of the design round's work.** The first plan only (two grids, three
+  layers, the front layer, the two corals, the lunar moonlight). The hatchery
+  and the rest were written and built later.
 
 **The completion of stage 2 (decided by the owner on 2026-12-06).**
 
 - **The current.** Three-dimensional, in eight slabs through the depth (three
   front, three rock, two back), smooth and steady. It is computed once when the
-  aquarium is created, or when format 7 is upgraded, saved with the tank and
+  aquarium is created, saved with the tank and
   never refreshed at a day's end (section 6.3).
 - **The mixed pool and plumes.** The open water stays one mixed pool. Coral
   plumes are computed once at the end of a tank day and only when living corals
@@ -981,16 +1099,17 @@ the rock's surface and inside.
   carbon a day (0.3 from 2026-12-06 to 2026-12-07). Pocillopora's `maint_host` is 0.045 per day at 25 °C. Both
   species' `po4_reach` is the fitted value 3.0. The films' nitrate cycling is
   unchanged and remains unverified (sections 6.5 and 6.7).
-- **Save format.** Format 8. Formats 2 to 6 are refused; format 7 is upgraded
-  (section 8).
+- **Save format.** Format 8 at the completion of stage 2; the format has moved
+  on since (section 8).
 
 Author's calls that follow from these answers, for the stage 2 build:
 
 - **The re-fit (author's call).** After the rule changes that touch a tank
   without corals the run-in gate and the dose test are run once. If they fail,
-  the two nitrifier rates are calibrated as in `docs/handoff-run-in.md` (at most
-  three runs), with a changelog entry.
-- **Carrying a stage 1 tank over (author's call; the rule at that stage).** A
+  the nitrifiers' rates are calibrated against the gate, one change per run (at
+  most three runs), with a changelog entry.
+- **Carrying a stage 1 tank over (author's call; the rule at that stage, no
+  longer in the program).** A
   tank of format 3 (3 mm cells, rock as deep as the tank) was carried over by
   merging cells 2 × 2 with their amounts summed. Half of everything in rock and
   sand (pore water's solutes, particles, films) was then booked as exported, as
@@ -1007,14 +1126,12 @@ Also from stage 1 (noted on 2026-12-04 and 2026-12-05):
   the rest. The rock's shape is made at 3 mm and merged 2 × 2, so an
   environment cell may be partly filled by corals (filled when 2 of its 4 fine
   cells are taken, section 6.3). Light is computed on the fine grid and
-  averaged to the environment (section 6.2). The stage 1 tank is carried over by
+  averaged to the environment (section 6.2). The stage 1 tank was carried over by
   merging four slots into one. The reason is speed: the cost of a step is almost
   all microbe metabolism per slot. Evidence: with 6 mm cells throughout, the
-  run-in gate passed with the same timeline as at 3 mm (run in on day 11.2);
-  the comparison of the fine structure and the timings are in the stage 1
-  report.
-- **Coral fluorescence** (section 10) needs the pigments' absorption and
-  emission bands; the stage 1 converter handles reflected light only.
+  run-in gate passed with the same timeline as at 3 mm (run in on day 11.2).
+- **Coral fluorescence** (section 10): built in stage 2. The pigments carry
+  absorption and emission bands, and the view shows what they emit.
 
 Added by the owner on 2026-12-04: the moonlight follows a **lunar cycle**. Its
 level rises and falls with the real moon's phase for the tank's date (a synodic
@@ -1103,7 +1220,7 @@ does not. How stage 3 is built:
 
 **Roadmap after that:** conditions under which more species breed, other tank
 sizes validated, live rock matured in one simulated tank and reused to start
-another, zoom with level of detail (last).
+another, level of detail when zoomed (last).
 
 **Realism of the corals we have (recorded by the owner on 2026-12-07, for later
 evaluation).** Behaviour known of the real species that the simulation does not
@@ -1175,7 +1292,8 @@ The list:
   the succession in Bik et al. 2019. (Stage 1)
 - **The networks earn their keep,** each against a control:
   - strains with evolved regulation beat the same strains with regulation
-    scrambled (stage 1). **(author's call on the method)** Take a world after
+    scrambled (stage 1; not carried out in stage 1, by the owner's decision,
+    and still open). **(author's call on the method)** Take a world after
     warm-up. In several copies of it, started with different seeds, add for each
     dominant strain two twins that carry the same abilities: one with its network
     flattened to its average output, one with its weights shuffled. Run 30 tank

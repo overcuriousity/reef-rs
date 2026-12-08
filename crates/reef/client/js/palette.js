@@ -45,9 +45,9 @@ export const XYZ_TO_SRGB = [
 // surfaces drawn in the tank. No measured spectrum could be read: Hochberg, Atkinson &
 // Andréfouët 2003 (Remote Sens. Environ. 85:159) and other measured reef substrate spectra
 // were found by search, but neither the papers nor their data files could be opened from
-// here (2026-12-04). All three are therefore ASSUMPTIONS, taken from the brief of the
-// implementation plan (docs/superpowers/plans/2026-12-04-stage1-plan3-browser-view.md,
-// Task 2), to be replaced by measured values:
+// here (2026-12-04). All three are therefore ASSUMPTIONS, taken from the brief of stage 1's
+// plan for the browser view (Task 2; the plan is in git history), to be replaced by measured
+// values:
 // - rock: bare carbonate rock, linear in wavelength from 0.25 at 400 nm to 0.45 at 700 nm,
 //   evaluated at the band centres (0.25 + 0.20 (λ - 400) / 300).
 // - sand: carbonate sand, linear from 0.35 at 400 nm to 0.60 at 700 nm, at the band centres
@@ -159,7 +159,7 @@ export const CONTACT_DEPTH = 0.2;
 export const SAND_BLEND_PX = 8;
 export const SAND_BLEND_SOFT = 0.12;
 
-// The tank's depth in the picture (scene.js; stage 2 completion design, 5.1). All
+// The tank's depth in the picture (scene.js; master spec, section 10). All
 // dimensionless, display choices, picture only.
 // - HAZE: a thing at depth d (0 at the front glass, 1 at the back wall) is drawn mixed toward
 //   the back pane's colour of its picture row by HAZE × d. Source: the brief of the plan's

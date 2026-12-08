@@ -10,12 +10,12 @@
 // 1.5 mm, `x` from the tank's left end and `y` from its top; the picture's art pixels count
 // the same way from the frame's left and top edges. Nothing moves with the pointer.
 
-// The back wall's size against the frame. Source: the owner (stage 2 completion design, 5.1:
+// The back wall's size against the frame. Source: the owner (master spec, section 10; the stage 2 design said
 // "about 0.86 of the frame"; the mock-up the owner accepted draws 1 − 0.14 d).
 export const BACK_SCALE = 0.86;
 
 // The eye's height, art pixels from the tank's top: a third of the tank's 360. Source: the
-// owner (stage 2 completion design, 5.1).
+// owner (master spec, section 10).
 export const EYE_Y = 120;
 
 // The depth share at which each layer is drawn: the front layer in front of the rock, the

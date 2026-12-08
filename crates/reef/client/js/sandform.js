@@ -1,4 +1,4 @@
-// The bed's surface (pure: no DOM). Spec: docs/superpowers/specs/2026-12-07-visual-overhaul-design.md, 6.2 and 6.3.
+// The bed's surface (pure: no DOM). Spec: docs/superpowers/specs/2026-12-02-reef-rs-design.md, section 10 (the visual overhaul of 2026-12-07).
 //
 // The ripples: the bed's top is a gentle height in the tank's own coordinates (x along the tank,
 // z the depth from the front glass, both in art pixels), crests running from the front back,

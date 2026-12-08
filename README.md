@@ -12,8 +12,8 @@ other corals and the films downstream meet. Xenia grows as stalks that creep ove
 and now and then let a piece go; the piece drifts with the current and may hold on
 elsewhere. A frag from the shop is a small grown coral: a Pocillopora piece of about 5 cm, or a
 cluster of short xenia stalks. The page draws the
-tank with depth, and the mouse wheel zooms. Tank files are format 8: `reef migrate` carries
-a format 7 file over, older formats are no longer read.
+tank with depth, and the mouse wheel zooms. Tank files are format 11: `reef migrate` carries
+formats 9 and 10 over, older formats are no longer read.
 
 **Install or update** (x86-64 Linux with systemd; see [docs/deploy.md](docs/deploy.md)):
 
@@ -21,15 +21,13 @@ a format 7 file over, older formats are no longer read.
 curl -fsSL https://raw.githubusercontent.com/overcuriousity/reef-rs/master/install.sh | sudo sh
 ```
 
-**Status: stage 2 is being completed.** The normal tests pass. The long runs that decide
-whether the tank behaves like a real one (the "gates") are in
-[docs/gates-stage1.md](docs/gates-stage1.md) and [docs/gates-stage2.md](docs/gates-stage2.md).
+**Status: stages 1 and 2 are complete (release v0.2.0); stage 3, the animals that travel with
+live rock, is being built.** What is still to do is in [docs/roadmap.md](docs/roadmap.md).
 
 ## Read first
 
 - [Design](docs/superpowers/specs/2026-12-02-reef-rs-design.md)
-- [Plan for the simulation core](docs/superpowers/plans/2026-12-02-stage1-plan1-core-and-warmup.md)
-  and its [progress and decisions](docs/superpowers/plans/2026-12-02-stage1-plan1-progress.md)
+- [Roadmap](docs/roadmap.md): the open work, in order
 - [Parameter changelog](docs/params-changelog.md): every number, where it comes from, and
   which ones are still unverified
 

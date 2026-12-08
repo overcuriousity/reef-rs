@@ -1,6 +1,6 @@
 //! The run-in's rule: when a new tank counts as run in, and when its run-in has failed.
 //!
-//! It is the stage 1 gate's rule (`docs/gates-stage1.md`, "What the run-in gate checks")
+//! It is the stage 1 gate's rule (`reef-core/tests/gates.rs`, `gate_run_in`; master spec, section 8)
 //! without its dose test, and with the algae: run in on the first day, not before `min_days`,
 //! on which the daily means of ammonia and nitrite have been below their limits for
 //! `need_clear_days` days running and the diatoms' brown film on the rock faces has passed its
