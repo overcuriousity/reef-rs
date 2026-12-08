@@ -277,12 +277,16 @@ impl AnimalDef {
     }
 }
 
-/// The animal species compiled into the program: the copepod Tisbe, with its stock (empty
-/// until a stock file is built in) and its sheet. A file that does not fit stops the program
+/// The animal species compiled into the program: the copepod Tisbe, with its stock (until
+/// the first hatch, the one network fitted to its scripted rule: `reef hatch --species tisbe
+/// --seed-only --seed 1`) and its sheet. A file that does not fit stops the program
 /// here, named.
 pub fn built_in_animals() -> Vec<AnimalDef> {
-    let files: [(&str, &str, Option<&[u8]>); 1] =
-        [(include_str!("../../animals/tisbe/species.toml"), include_str!("../../animals/tisbe/sheet.toml"), None)];
+    let files: [(&str, &str, Option<&[u8]>); 1] = [(
+        include_str!("../../animals/tisbe/species.toml"),
+        include_str!("../../animals/tisbe/sheet.toml"),
+        Some(include_bytes!("../../animals/tisbe/stock.bin")),
+    )];
     files
         .iter()
         .map(|(text, sheet, stock)| {
