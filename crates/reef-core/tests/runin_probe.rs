@@ -17,9 +17,73 @@
 //!   REF     1 = the reference tank (432 cells long, 0.65 m deep) instead of the smallest
 //!   FEED    tank days of feeding the default ration (two meals a day) after DAYS, watched
 //!           every 6 hours, in place of the dose test
+//!   DIATOM  live_rock.c of the diatoms (strain 4), mol C per m3 pore water
+//!   GREEN, CYANO  live_rock.c of the green algae (7) and the cyanobacteria (5)
+//!   VMAX    microbe.kin.photo.vmax
+//!   BACK    light.back_share
+//!   ROCK_SI start.rock_si
+//!   LAMP    equipment.surface_par, µmol photons/m²/s at the surface at full power
+//!   FILMS   1 = each day also the drawn films: median and 10th percentile transmission at
+//!           450/550/650 nm of the rock faces and of sand touching water, carbon per pigment
+//!           on faces, backs and sand, in mg C per m2 of drawn area for faces and sand
+use reef_core::config::Layer;
 use reef_core::fields::Field;
 use reef_core::grid::CellKind;
+use reef_core::strain::{Pigment, pigment_absorption};
 use reef_core::{Command, Params, World, WorldConfig};
+
+/// The bands at 450, 550 and 650 nm.
+const SHOWN: [usize; 3] = [3, 8, 13];
+
+/// One day's line of the drawn films: transmission percentiles of rock faces and wet sand, and
+/// carbon per pigment.
+fn films_line(w: &World) -> String {
+    let vol = w.volumes();
+    let g = &w.grid;
+    let sand_area = w.cfg.face_m2_of(Layer::Rock);
+    let face_area = vol.face_m2_of_cell;
+    let pigments = [Pigment::Brown, Pigment::Green, Pigment::Red];
+    let absorb: Vec<_> = w.reg.strains.iter().map(|s| pigment_absorption(s.pigment, &w.params)).collect();
+    let transmission = |slot: usize, area: f64| -> [f64; 3] {
+        SHOWN.map(|b| {
+            let depth: f64 = w.reg.strains.iter().zip(&absorb).map(|(s, a)| a[b] as f64 * s.pore_c[slot]).sum();
+            (-depth / area).exp()
+        })
+    };
+    let faces: Vec<usize> = g.face_pairs().iter().map(|&(_, f)| f as usize).collect();
+    let backs: Vec<usize> = g.face_pairs().iter().map(|&(b, _)| b as usize).collect();
+    let sand: Vec<usize> = (0..g.n_porous())
+        .filter(|&s| g.face_of(s).is_none() && g.water_faces(s) > 0)
+        .collect();
+    let pct = |mut v: Vec<f64>, q: f64| {
+        v.sort_by(|a, b| a.total_cmp(b));
+        v[((v.len() - 1) as f64 * q) as usize]
+    };
+    let summary = |slots: &[usize], area: f64| -> String {
+        let t: Vec<[f64; 3]> = slots.iter().map(|&s| transmission(s, area)).collect();
+        (0..3)
+            .map(|k| {
+                let col: Vec<f64> = t.iter().map(|x| x[k]).collect();
+                format!("{:.2}/{:.2}", pct(col.clone(), 0.5), pct(col, 0.1))
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    // mg C per m2 of drawn area (faces, sand) or mol C in all (backs), per pigment
+    let carbon = |slots: &[usize], pig: Pigment| -> f64 {
+        w.reg.strains.iter().filter(|s| s.pigment == pig).map(|s| slots.iter().map(|&x| s.pore_c[x]).sum::<f64>()).sum()
+    };
+    let per_m2 = |slots: &[usize], area: f64, pig: Pigment| carbon(slots, pig) * 12e3 / (slots.len() as f64 * area);
+    let brown_green_red = |f: &dyn Fn(Pigment) -> f64| pigments.map(f).map(|v| format!("{v:.2}")).join("/");
+    format!(
+        "  faces T450/550/650 med/p10 {} | sand {} | mgC/m2 B/G/R faces {} sand {} | backs mol {}",
+        summary(&faces, face_area),
+        summary(&sand, sand_area),
+        brown_green_red(&|p| per_m2(&faces, face_area, p)),
+        brown_green_red(&|p| per_m2(&sand, sand_area, p)),
+        pigments.map(|p| format!("{:.1e}", carbon(&backs, p))).join("/"),
+    )
+}
 
 const STEPS_PER_DAY: u64 = 8640;
 
@@ -47,6 +111,14 @@ fn runin_probe() {
     if env("LEAN", 0.0) == 1.0 {
         p.live_rock.c = [0.1, 0.05, 2.0, 2.0, 0.2, 0.1, 0.1, 0.1];
     }
+    p.live_rock.c[4] = env("DIATOM", p.live_rock.c[4]);
+    p.live_rock.c[5] = env("CYANO", p.live_rock.c[5]);
+    p.live_rock.c[7] = env("GREEN", p.live_rock.c[7]);
+    p.microbe.kin.photo.vmax = env("VMAX", p.microbe.kin.photo.vmax);
+    p.light.back_share = env("BACK", p.light.back_share);
+    p.start.rock_si = env("ROCK_SI", p.start.rock_si);
+    p.equipment.surface_par = env("LAMP", p.equipment.surface_par);
+    let films = env("FILMS", 0.0) == 1.0;
     let days = env("DAYS", 20.0) as u64;
     let seed = env("SEED", 11.0) as u64;
     let cfg = if env("REF", 0.0) == 1.0 {
@@ -70,6 +142,9 @@ fn runin_probe() {
             micromolar(&w, Field::Si),
             strains.join(" ")
         );
+        if films {
+            println!("{}", films_line(&w));
+        }
         if day < days {
             for _ in 0..STEPS_PER_DAY {
                 w.step();

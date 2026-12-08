@@ -72,16 +72,17 @@ export const REFLECTANCE = {
 
 // Exposure (dimensionless): the largest linear sRGB channel, as a fraction of full scale, of
 // a perfect white surface (reflectance 1) under the full lamp at the water surface
-// (`band_full_umol` in hello), after the eye's adaptation to the lamp (ADAPTATION, below).
-// A camera is exposed for the brightest surface in the scene, not for a perfect white: at
-// 2.2, lit sand at the bed's surface in the open under the full lamp at noon (light bytes 254
-// in the blue bands down to 196 at 690 nm, as the reference tank's light picture has them)
-// lands at 0.85 of full scale in its largest channel (0.3887 at exposure 1: 0.85 / 0.3887 =
-// 2.19, rounded to 2.2). A perfect white under the full lamp clips (colour.js step 8 divides
-// it down, keeping hue). Fixed, so night is dark; no exposure follows the light. Source:
-// display choice: exposed for lit sand, the brightest surface in the tank; a perfect white
-// under the full lamp would clip. (Before: 1.0, exposed for a perfect white.)
-export const EXPOSURE = 2.2;
+// (`band_full_umol` in hello: the tank's lamp with every channel full at its GREATEST strength,
+// 2000 µmol/m²/s, whatever its strength now), after the eye's adaptation to the lamp
+// (ADAPTATION, below). Fixed, so night is dark, and a stronger or weaker lamp (the Lamp
+// panel's strength) shows brighter or darker; no exposure follows the light. A perfect white
+// under the full lamp clips (colour.js step 8 divides it down, keeping hue).
+// Source: display choice. 2.2 was exposed for lit sand at the bed's surface under the full
+// lamp at noon when the reference was the lamp itself (0.85 of full scale); 4.4 gives that
+// picture with the reference at twice the default lamp (1000). The owner found that picture
+// too dark (2026-12-08: "raise the exposure as you like"); at 8.0 the tank under the default
+// lamp at noon is clearly lit and nothing in it clips (screenshots compared at 4.4, 6 and 8).
+export const EXPOSURE = 8.0;
 
 // Largest relative change of reflectance between the art pixels of one cell (dimensionless),
 // the grain of rock and sand. Source: assumption (the plan's value; a display choice).

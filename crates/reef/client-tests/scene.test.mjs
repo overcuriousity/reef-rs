@@ -7,6 +7,11 @@ import { makeConverter, srgbByte } from "../client/js/colour.js";
 import { REFLECTANCE, ROCK_TEXTURE, ROCK_PIT, HAZE, CONTACT_PX, SAND_BLEND_PX } from "../client/js/palette.js";
 import { DEPTH, unproject } from "../client/js/projection.js";
 
+// The exposure the expected values below were made for: the fixtures' light is the full
+// reference lamp at the surface, where the palette's EXPOSURE is set for the default lamp at
+// half of it (palette.js).
+const FIXTURE_EXPOSURE = 2.2;
+
 // A tank of W × H cells of 6 mm: 160 × 360 art pixels, as tall as the reference tank, so the
 // eye stands a third down as there.
 const W = 40;
@@ -51,7 +56,9 @@ const stairs = (x, y) => y >= 50 && y < 80 && x >= 10 && x < 10 + (y - 49);
 // Options for comparing light levels: no grain, no cast shadow, no ripples, no lip, no face grain.
 const PLAIN = { grain: 0, cast: false, ripples: false, lip: false, face: false };
 function sceneOf(k = kindsOf(), options = PLAIN, front = null, h = hello()) {
-  const s = new Scene(h, k, options);
+  // (the fixtures' light is the full reference lamp at the surface; FIXTURE_EXPOSURE is the
+  // exposure their expected values were made for)
+  const s = new Scene(h, k, { exposure: FIXTURE_EXPOSURE, ...options });
   if (front) s.setKinds(k, front);
   return s;
 }
@@ -77,7 +84,7 @@ const linearOf = (v) => {
 // What the converter gives `reflectance` under `level` in every band, as bytes.
 function pixelOf(level, reflectance) {
   const lin = new Float64Array(4);
-  makeConverter(BAND_NM, FULL).shown(new Array(B).fill(level), reflectance, lin, 0);
+  makeConverter(BAND_NM, FULL, undefined, FIXTURE_EXPOSURE).shown(new Array(B).fill(level), reflectance, lin, 0);
   return [srgbByte(lin[0]), srgbByte(lin[1]), srgbByte(lin[2])];
 }
 function near(a, b, tol, what) {
@@ -299,7 +306,7 @@ test("the_rock_keeps_the_simulations_brightness", () => {
   const s = sceneOf(k, { grain: 0, haze: 0 });
   s.update(light, films);
   // today's flat colour: each rock cell's light on rock through its film, averaged
-  const conv = makeConverter(BAND_NM, FULL);
+  const conv = makeConverter(BAND_NM, FULL, undefined, FIXTURE_EXPOSURE);
   const lin = new Float64Array(4);
   const flat = [0, 0, 0];
   let n = 0;
@@ -738,7 +745,7 @@ test("a_channels_light_is_its_share_of_the_full_lamp", () => {
 });
 
 test("the_lamps_segments_are_coloured_by_the_converter_and_darken_with_the_level", () => {
-  const converter = makeConverter(BAND_NM, LAMP_FULL);
+  const converter = makeConverter(BAND_NM, LAMP_FULL, undefined, FIXTURE_EXPOSURE);
   const full = lampColours(converter, LAMP, [1, 1], LAMP_FULL);
   assert.equal(full.length, 6);
   // the same colour the converter gives a perfect white under that channel's light alone

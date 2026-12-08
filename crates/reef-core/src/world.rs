@@ -759,6 +759,7 @@ impl World {
         let lamp_changed = matches!(
             cmd,
             Command::SetLampLevelCap { .. }
+                | Command::SetLampStrength { .. }
                 | Command::SetSchedule(_)
                 | Command::SetUtcOffset { .. }
                 | Command::SetMoonlight { .. }
@@ -766,6 +767,7 @@ impl World {
         match cmd {
             Command::Feed { grams } => feed(grams, &mut self.pool, &mut self.ledger, &self.params),
             Command::SetLampLevelCap { channel, cap } => self.equip.lamp_caps[channel] = cap,
+            Command::SetLampStrength { surface_par } => self.equip.lamp.set_strength(surface_par),
             Command::SetSchedule(schedule) => self.equip.schedule = schedule,
             Command::SetAlkTarget { eq_m3 } => self.equip.doser.alk_target = eq_m3,
             Command::SetCaTarget { mol_m3 } => self.equip.doser.ca_target = mol_m3,
@@ -5662,6 +5664,22 @@ mod tests {
         assert_eq!(events.len(), 5);
         assert!(matches!(&events[0], Event::Command { step: 0, text } if text.contains("SetTempTarget")));
         assert!(w.drain_events().is_empty());
+    }
+
+    #[test]
+    fn the_lamps_strength_is_set_within_its_limits() {
+        let mut w = new_world(1);
+        w.apply(Command::SetLampStrength { surface_par: 1500.0 }).unwrap();
+        assert!((w.equip.lamp.strength() - 1500.0).abs() < 1e-9);
+        for bad in [99.0, 2001.0, f64::NAN] {
+            assert!(w.apply(Command::SetLampStrength { surface_par: bad }).is_err(), "{bad} was taken");
+        }
+        assert!((w.equip.lamp.strength() - 1500.0).abs() < 1e-9, "a refused strength changed the lamp");
+        // the light follows at once: twice the strength, twice the light at the surface
+        let noon = (0..8640u64).step_by(60).max_by(|a, b| w.lamp_at(*a).iter().sum::<f64>().total_cmp(&w.lamp_at(*b).iter().sum::<f64>())).unwrap();
+        let before = w.lamp_at(noon).iter().sum::<f64>();
+        w.apply(Command::SetLampStrength { surface_par: 750.0 }).unwrap();
+        assert!((w.lamp_at(noon).iter().sum::<f64>() * 2.0 - before).abs() < 1e-6 * before);
     }
 
     #[test]

@@ -24,7 +24,11 @@ import { formOf } from "../client/js/rockform.js";
 const B = 16;
 const BAND_NM = Array.from({ length: B }, (_, b) => 390 + 20 * b);
 const FULL = new Array(B).fill(20);
-const conv = makeConverter(BAND_NM, FULL);
+// The exposure the expected values below were made for: the fixtures' light is the full
+// reference lamp at the surface, where the palette's EXPOSURE is set for the default lamp at
+// half of it (palette.js).
+const FIXTURE_EXPOSURE = 2.2;
+const conv = makeConverter(BAND_NM, FULL, undefined, FIXTURE_EXPOSURE);
 
 // A lamp of four channels, each one's light at level 1 in light bytes per band (255 = the
 // full lamp): three blues in the short bands and a white over all of them. Together they

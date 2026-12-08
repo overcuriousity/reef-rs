@@ -157,7 +157,7 @@ back_share = { value = 0.1, unit = "share of a rock face's light that the hidden
 [equipment]
 change_every_days = { value = 7.0, unit = "days between automatic water changes; 0 for none", source = "assumption (common practice)" }
 change_fraction = { value = 0.10, unit = "share of the open water replaced", source = "assumption (common practice)" }
-surface_par = { value = 500.0, unit = "umol photons per m2 per s at full power", source = "decided by the owner 2026-12-05: as strong as a high-end fixture (was 300.0, an assumption). Red Sea lists the ReefLED 90 at about 500 at the surface and 150 at 50 cm (read 2026-12-05 as a search result's summary of the product page; the page itself was not opened)" }
+surface_par = { value = 1000.0, unit = "umol photons per m2 per s at full power", source = "decided by the owner 2026-12-08: 1000 (was 500, set 2026-12-05 from one Red Sea ReefLED 90, about 500 at the surface and 150 at 50 cm): one such fixture suits a tank of about 60 cm, and this tank is 120 cm long; reef tanks of this length carry two to four. At 500 the corals' tissue got a median of 73 to 116 at noon, below their species' own minimum (149 and 162). The key holder sets the strength from 100 to 2000 in the Lamp panel (SetLampStrength)" }
 lamp_height_m = { value = 0.21, unit = "m above the water", source = "Red Sea's PAR map of the ReefLED 90 is taken with the fixture 21 cm above the water (read 2026-12-05 as a search result's summary of the product page; the page itself was not opened)" }
 skim_pom = { value = 0.5, unit = "1/day", source = "assumption" }
 skim_dom = { value = 0.05, unit = "1/day", source = "assumption" }

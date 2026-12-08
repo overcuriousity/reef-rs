@@ -23,6 +23,7 @@ test("every_form_builds_its_command", () => {
   const cases = [
     ["Feed", { grams: "1" }, { Feed: { grams: 1 } }],
     ["SetLampLevelCap", { channel: 2, percent: "50" }, { SetLampLevelCap: { channel: 2, cap: 0.5 } }],
+    ["SetLampStrength", { surface_par: "1200" }, { SetLampStrength: { surface_par: 1200 } }],
     ["SetAlkTarget", { meq_l: "2.5" }, { SetAlkTarget: { eq_m3: 2.5 } }],
     ["SetCaTarget", { mmol_l: "10" }, { SetCaTarget: { mol_m3: 10 } }],
     ["SetTempTarget", { celsius: "25.5" }, { SetTempTarget: { celsius: 25.5 } }],

@@ -173,6 +173,11 @@ pub enum Command {
         channel: usize,
         cap: f64,
     },
+    /// The lamp's strength, µmol photons/m²/s at the surface at full power
+    /// (`light::LAMP_STRENGTH_MIN` to `LAMP_STRENGTH_MAX`): every channel scaled alike.
+    SetLampStrength {
+        surface_par: f64,
+    },
     SetSchedule(Schedule),
     SetAlkTarget {
         eq_m3: f64,
@@ -323,6 +328,13 @@ pub fn validate(cmd: &Command, cfg: &WorldConfig, n_channels: usize) -> Result<(
             }
             check("lamp cap", *cap, 0.0, 1.0, false)
         }
+        Command::SetLampStrength { surface_par } => check(
+            "lamp strength",
+            *surface_par,
+            crate::light::LAMP_STRENGTH_MIN,
+            crate::light::LAMP_STRENGTH_MAX,
+            false,
+        ),
         Command::SetSchedule(schedule) => {
             if schedule.points.is_empty() {
                 return Err(CommandError::BadSchedule("it has no points"));

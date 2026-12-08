@@ -86,6 +86,26 @@ impl Lamp {
         self.channels.iter().map(|c| c.name.as_str()).eq(["violet", "royal blue", "blue", "white"])
     }
 
+    /// The lamp's strength: the photon flux at the water surface of every channel but the warm
+    /// one at full power (`equipment.surface_par` for a default lamp), µmol/m²/s.
+    pub fn strength(&self) -> f64 {
+        self.channels.iter().filter(|c| c.name != WARM_NAME).map(|c| c.max_umol).sum()
+    }
+
+    /// Scales every channel alike so that the strength becomes `surface_par`, as a lamp
+    /// dimmed or brightened as a whole (or more fixtures of the same kind) would be. A lamp
+    /// of no strength stays dark.
+    pub fn set_strength(&mut self, surface_par: f64) {
+        let now = self.strength();
+        if now <= 0.0 {
+            return;
+        }
+        let factor = surface_par / now;
+        for ch in &mut self.channels {
+            ch.max_umol *= factor;
+        }
+    }
+
     /// Photon flux per band at the water surface for the given channel levels (0 to 1).
     pub fn output(&self, levels: &[f64]) -> [f64; N_BANDS] {
         let mut out = [0.0; N_BANDS];
@@ -97,6 +117,15 @@ impl Lamp {
         out
     }
 }
+
+/// The lamp's strength the key holder can set (`Lamp::set_strength`), µmol photons/m²/s at the
+/// surface: from a dim fish-only tank's to about the noon sun on a shallow reef flat (owner,
+/// 2026-12-08: a slider "between anything sensible").
+pub const LAMP_STRENGTH_MIN: f64 = 100.0;
+pub const LAMP_STRENGTH_MAX: f64 = 2000.0;
+
+/// The name of the warm channel (`warm_channel`), which a lamp's strength leaves out.
+pub const WARM_NAME: &str = "warm";
 
 /// The warm channel's light at full power, as a share of the four other channels' together.
 /// Top reef fixtures carry a few warm LEDs among many blue and white ones (Orphek's Atlantik
@@ -111,7 +140,7 @@ pub const WARM_SHARE: f64 = 0.05;
 pub fn warm_channel(surface_par: f64) -> Channel {
     let (amber, red) = (normalised(gaussian_bands(595.0, 9.0)), normalised(gaussian_bands(660.0, 10.0)));
     Channel {
-        name: "warm".to_string(),
+        name: WARM_NAME.to_string(),
         spectrum: normalised(std::array::from_fn(|b| 0.5 * amber[b] + 0.5 * red[b])),
         max_umol: WARM_SHARE * surface_par,
     }
@@ -668,6 +697,29 @@ impl LightField {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_default_lamps_strength_is_its_surface_par() {
+        assert_eq!(Lamp::default_lamp(1000.0).strength(), 1000.0);
+        assert_eq!(Lamp::default_lamp(321.0).strength(), 321.0);
+    }
+
+    #[test]
+    fn setting_the_strength_scales_every_channel_alike() {
+        let mut lamp = Lamp::default_lamp(1000.0);
+        lamp.set_strength(1500.0);
+        assert!((lamp.strength() - 1500.0).abs() < 1e-9);
+        let want = Lamp::default_lamp(1500.0);
+        for (a, b) in lamp.channels.iter().zip(&want.channels) {
+            assert!((a.max_umol - b.max_umol).abs() < 1e-9, "{}: {} against {}", a.name, a.max_umol, b.max_umol);
+            assert_eq!(a.spectrum, b.spectrum);
+        }
+    }
+
+    #[test]
+    fn the_strengths_limits_are_sensible() {
+        assert_eq!((LAMP_STRENGTH_MIN, LAMP_STRENGTH_MAX), (100.0, 2000.0));
+    }
+
     use super::*;
     use crate::fields::{Field, N_FIELDS};
     use crate::grid::{CellKind, Grid};

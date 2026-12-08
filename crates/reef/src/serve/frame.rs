@@ -371,8 +371,17 @@ fn films(world: &World) -> Vec<u8> {
 }
 
 /// Photon flux per band at the surface with every channel at level 1, caps not applied.
+/// What the picture calls full light: the photon flux per band at the surface of the tank's
+/// lamp with every channel at full power, at the greatest strength the key holder can set
+/// (`light::LAMP_STRENGTH_MAX`), whatever its strength now. It does not follow the strength,
+/// so the view's exposure is fixed and a stronger lamp shows brighter; and no light in the
+/// tank is above it, so a picture's gain is never below 1.
 fn full_lamp(world: &World) -> [f64; N_BANDS] {
-    world.equip.lamp.output(&vec![1.0; world.equip.lamp.channels.len()])
+    let lamp = &world.equip.lamp;
+    let now = lamp.output(&vec![1.0; lamp.channels.len()]);
+    let strength = lamp.strength();
+    let factor = if strength > 0.0 { reef_core::light::LAMP_STRENGTH_MAX / strength } else { 1.0 };
+    now.map(|v| v * factor)
 }
 
 /// Light in every cell of 6 mm, per band, relative to that band at the surface under the full
@@ -841,8 +850,10 @@ mod tests {
     }
 
     #[test]
-    fn light_is_scaled_to_the_full_lamp_at_the_surface() {
+    fn light_is_scaled_to_the_full_lamp_at_its_greatest_strength() {
         let mut w = world();
+        // the lamp at its greatest strength, every channel full: the picture's reference
+        w.apply(reef_core::Command::SetLampStrength { surface_par: reef_core::light::LAMP_STRENGTH_MAX }).unwrap();
         w.relight(&w.equip.lamp.output(&[1.0; 5]));
         let full = Frame::of(&w, None, Mode::Live, Vec::new());
         let light = full.pictures.sent(TAG_LIGHT).unwrap();
@@ -853,12 +864,19 @@ mod tests {
         let top = &light[..N_BANDS];
         assert!(top[5..].iter().all(|b| *b > 240), "{top:?}");
         assert!(light.iter().any(|b| *b < 128));
+        // at half that strength the same picture comes with twice the gain
+        w.apply(reef_core::Command::SetLampStrength { surface_par: reef_core::light::LAMP_STRENGTH_MAX / 2.0 }).unwrap();
+        w.relight(&w.equip.lamp.output(&[1.0; 5]));
+        let half = Frame::of(&w, None, Mode::Live, Vec::new());
+        assert!((2.0..2.4).contains(&half.light_gain), "gain {}", half.light_gain);
     }
 
     #[test]
     fn a_dim_light_picture_uses_the_whole_byte_range() {
-        // the lamp at a fortieth of full, as dim as a bright moon
+        // the lamp at a fortieth of full (its greatest strength, every channel full), as dim
+        // as a bright moon
         let mut w = world();
+        w.apply(reef_core::Command::SetLampStrength { surface_par: reef_core::light::LAMP_STRENGTH_MAX }).unwrap();
         w.relight(&w.equip.lamp.output(&[1.0; 5]).map(|v| v / 40.0));
         let old: Vec<u8> = relative_light(&w).iter().map(|v| to_byte(*v)).collect();
         assert!(old.iter().all(|b| *b <= 8) && old.iter().any(|b| *b > 0), "{:?}", old.iter().max());
@@ -968,7 +986,15 @@ mod tests {
         w.apply(reef_core::Command::SetLampLevelCap { channel: 3, cap: 0.25 }).unwrap();
         w.apply(reef_core::Command::SetUtcOffset { minutes: 90 }).unwrap();
         let h = hello(&w, 20);
-        assert_eq!(h.band_full_umol, w.equip.lamp.output(&[1.0; 5]));
+        // full light is the lamp's at its greatest strength, whatever its strength now: the
+        // view's exposure is fixed, so a stronger lamp shows brighter
+        let factor = reef_core::light::LAMP_STRENGTH_MAX / w.equip.lamp.strength();
+        let want = w.equip.lamp.output(&[1.0; 5]).map(|v| v * factor);
+        assert!(h.band_full_umol.iter().zip(&want).all(|(a, b)| (a - b).abs() <= 1e-9 * b.abs().max(1.0)));
+        w.apply(reef_core::Command::SetLampStrength { surface_par: 300.0 }).unwrap();
+        let after = hello(&w, 20);
+        assert!(after.band_full_umol.iter().zip(&h.band_full_umol).all(|(a, b)| (a - b).abs() <= 1e-9 * b.abs().max(1.0)),
+            "the strength changed what full light is");
         assert!(h.band_full_umol.iter().all(|v| *v >= 0.0) && h.band_full_umol.iter().any(|v| *v > 0.0));
         assert_eq!(h.scatter, w.params.light.scatter);
         assert_eq!(h.scatter_reach, w.params.light.scatter_reach);

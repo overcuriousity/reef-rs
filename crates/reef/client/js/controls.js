@@ -70,6 +70,9 @@ export function commandFor(form, values) {
       return { Feed: { grams: number(values, "grams") } };
     case "SetLampLevelCap":
       return { SetLampLevelCap: { channel: number(values, "channel"), cap: share(values) } };
+    case "SetLampStrength":
+      // µmol photons/m²/s at the surface at full power
+      return { SetLampStrength: { surface_par: number(values, "surface_par") } };
     case "HoldLamp":
       // the lamp by hand: a schedule of one point holds these levels the whole day
       return { SetSchedule: { points: [[0, values.percents.map((p) => share({ percent: p }))]] } };

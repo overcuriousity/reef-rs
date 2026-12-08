@@ -176,9 +176,11 @@
 //! - `max_viewers`: the most viewers at once.
 //! - `step_s`: tank seconds per step (10); `steps_per_day`: steps per tank day (8640).
 //! - `band_full_umol`: 16 numbers, the photon flux per band at the water surface under the
-//!   full lamp (every channel at level 1, caps not applied), in µmol photons/m²/s: what a
-//!   light byte of 255 stands for in that band. A lowered cap does not change this reference:
-//!   a capped lamp shows as light bytes below 255.
+//!   full lamp (every channel at level 1, caps not applied) at the greatest strength the key
+//!   holder can set (`light::LAMP_STRENGTH_MAX`, 2000), whatever the lamp's strength now, in
+//!   µmol photons/m²/s: what a light byte of 255 stands for in that band. Neither a lowered
+//!   cap nor a lower strength changes this reference: such a lamp shows as light bytes below
+//!   255, and the view's picture is darker.
 //! - `scatter` and `scatter_reach`: the tank's light parameters of those names, for reading
 //!   the light picture (which already carries the light of rock and sand; the view need not
 //!   compute it). A sand cell with water directly above gets that water's light, any other
@@ -378,7 +380,9 @@
 //!   "heater":{"target_c","watts"},"skimmer":{"on"},"doser":{"alk_target","ca_target",
 //!   "max_eq_per_day"},"feeder":{"times_s":[...],"grams"},"changer":{"every_days",
 //!   "fraction"},"pumps":[{"x","y","strength"}],"utc_offset_minutes","fast_forward",
-//!   "schedule_default":{"points":[...]}}`, in the units of the commands below.
+//!   "schedule_default":{"points":[...]},"lamp_strength","lamp_strength_min",
+//!   "lamp_strength_max"}`, in the units of the commands below; the lamp's strength is its
+//!   photon flux at the surface at full power, the warm channel left out, in µmol/m²/s.
 //! - `GET /api/advice` (public): the keeper's advice from the tank as it is now:
 //!   `{"step","feeding":{"suggested_g_day","cap_g_day","groups":[{"group","count",
 //!   "suggested_g_day","eaten_yesterday_g"}]},"water":{"due","suggested_fraction",
@@ -431,6 +435,8 @@
 //!   The variants, with their units and limits:
 //!   `{"Feed":{"grams":g}}` food now, 0 < g <= the tank's limit (a fixed amount per litre);
 //!   `{"SetLampLevelCap":{"channel":i,"cap":c}}` channel index in `lamp_channels`, cap 0..1;
+//!   `{"SetLampStrength":{"surface_par":p}}` the lamp's strength, 100 to 2000 µmol/m²/s at the
+//!   surface at full power, every channel scaled alike;
 //!   `{"SetSchedule":{"points":[[second_of_day,[level per channel]],...]}}` seconds of the
 //!   tank's local day 0..86399, increasing, levels 0..1;
 //!   `{"SetMoonlight":{"lunar":true,"levels":[level per channel],"start_s":s,"end_s":e}}` the

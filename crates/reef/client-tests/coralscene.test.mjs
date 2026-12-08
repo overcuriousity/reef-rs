@@ -10,6 +10,11 @@ import { DEPTH, project, scaleAt } from "../client/js/projection.js";
 import { REFLECTANCE } from "../client/js/palette.js";
 import { srgbByte } from "../client/js/colour.js";
 
+// The exposure the expected values below were made for: the fixtures' light is the full
+// reference lamp at the surface, where the palette's EXPOSURE is set for the default lamp at
+// half of it (palette.js).
+const FIXTURE_EXPOSURE = 2.2;
+
 const W = 20;
 const H = 90;
 const PW = W * 4;
@@ -106,7 +111,9 @@ const colony = (id, species = 0, form = 0, layer = 0, alive = true, vx = 0, extr
 function setUp({ cells = [], tips = [], stalks = [], patches = [], colonies = [colony(1)], kinds = null,
   front = null, light = 120, mats = materials(), species = baseSpecies(), emptyShapes = false, options = {} } = {}) {
   const h = hello(species);
-  const scene = new Scene(h, kinds, { grain: 0, rockTexture: 0, shafts: 0, ...options });
+  // (the fixtures' light is the full reference lamp at the surface; FIXTURE_EXPOSURE is the
+  // exposure their expected values were made for)
+  const scene = new Scene(h, kinds, { grain: 0, rockTexture: 0, shafts: 0, exposure: FIXTURE_EXPOSURE, ...options });
   const lightPic = new Uint8Array(W * H * B).fill(light);
   scene.update(lightPic, new Uint8Array(kinds ? kinds.filter((k) => k !== 0).length * B : 0));
   const tank = { hello: h, frame: { step: 1, colonies, readings: {} }, light: lightPic,

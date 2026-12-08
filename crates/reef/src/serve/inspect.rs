@@ -296,6 +296,10 @@ fn equipment(world: &World, fast_forward: bool) -> Result<Value, InspectError> {
     v["fast_forward"] = json!(fast_forward);
     // the day's programme a lamp held by hand is given back to
     v["schedule_default"] = json!(reef_core::light::default_schedule());
+    // the lamp's strength and what the key holder may set it to (the Lamp panel's slider)
+    v["lamp_strength"] = json!(world.equip.lamp.strength());
+    v["lamp_strength_min"] = json!(reef_core::light::LAMP_STRENGTH_MIN);
+    v["lamp_strength_max"] = json!(reef_core::light::LAMP_STRENGTH_MAX);
     Ok(v)
 }
 
@@ -1082,6 +1086,9 @@ mod tests {
         equip["utc_offset_minutes"] = json!(-300);
         equip["fast_forward"] = json!(false);
         equip["schedule_default"] = json!(reef_core::light::default_schedule());
+        equip["lamp_strength"] = json!(w.equip.lamp.strength());
+        equip["lamp_strength_min"] = json!(reef_core::light::LAMP_STRENGTH_MIN);
+        equip["lamp_strength_max"] = json!(reef_core::light::LAMP_STRENGTH_MAX);
         assert_eq!(v, equip);
         // during a fast forward the answer says so
         let v = answer(&w, &Question::Equipment, true).unwrap();

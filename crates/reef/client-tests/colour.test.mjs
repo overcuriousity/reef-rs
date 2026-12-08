@@ -406,7 +406,7 @@ test("reflectances_are_fractions_per_band", () => {
     for (const v of r) assert.ok(v > 0 && v < 1, `${name}: ${v}`);
   }
   assert.ok(REFLECTANCE.backWall.every((v) => v === 0.03));
-  assert.equal(EXPOSURE, 2.2);
+  assert.equal(EXPOSURE, 8.0);
   assert.equal(ADAPTATION, 0.5);
   assert.equal(GRAIN, 0.12);
 });
@@ -504,17 +504,20 @@ test("daylight_is_never_green_to_an_eye_adapted_to_the_reef_lamp", () => {
   for (let c = 0; c < 3; c++) assert.ok(lin[c] / top > 0.95, `unadapted ${[...lin].slice(0, 3)}`);
 });
 
-test("the_exposure_is_set_for_lit_sand", () => {
-  // With the palette's exposure, sand under the full reef lamp (as lit sand at the bed's
-  // surface in the open is at noon) is at about 0.85 of full scale in its largest channel and
-  // does not clip; a perfect white under the same light clips, keeping its hue.
+test("the_exposure_is_set_for_the_default_lamp", () => {
+  // The reference ("full", byte 255) is the lamp at its greatest strength, twice the default.
+  // With the palette's exposure, sand at the bed in the open under the default lamp at noon
+  // (half the reference, and about 0.41 of the surface's light at the bed of a 54 cm tank: 214
+  // of 520 in the live tank, 2026-12-08) is at about two thirds of full scale in its largest
+  // channel and does not clip; a perfect white under the full reference clips, keeping its hue.
   const conv = makeConverter(BAND_NM, REEF_LAMP);
   const full = new Array(16).fill(255);
+  const bed = new Array(16).fill(255 * 0.5 * 0.41);
   const lin = new Float64Array(4);
-  conv.linear(full, REFLECTANCE.sand, lin, 0);
+  conv.linear(bed, REFLECTANCE.sand, lin, 0);
   const top = Math.max(lin[0], lin[1], lin[2]);
-  assert.ok(top > 0.8 && top < 0.9, `${lin}`);
-  const sand = rgb(conv, full, REFLECTANCE.sand);
+  assert.ok(top > 0.55 && top < 0.75, `${lin}`);
+  const sand = rgb(conv, bed, REFLECTANCE.sand);
   assert.deepEqual(sand, [srgbByte(lin[0]), srgbByte(lin[1]), srgbByte(lin[2])]);
   assert.ok(Math.max(...sand) < 255, `${sand}`);
   conv.linear(full, WHITE, lin, 0);
@@ -552,11 +555,13 @@ test("the_reef_lamp_at_half_adaptation_gives_these_colours", () => {
   // photon flux / wavelength → XYZ by the matching functions; the lamp's white; adaptation
   // toward D65 at the lamp white's Y, degree 0.5; linear sRGB; exposure 1 on the lamp's
   // white, then the palette's EXPOSURE; the transfer curve. Rock, sand and the back pane at the scatter share (0.30)
-  // under the full reef lamp, all inside the gamut, so steps 7 and 8 do nothing.
-  const xyzOf = (reflectance) => {
+  // under the default lamp (half the reference) at the bed (0.41 of the surface's light), all
+  // inside the gamut, so steps 7 and 8 do nothing.
+  const level = 255 * 0.5 * 0.41;
+  const xyzOf = (reflectance, at = level) => {
     const v = [0, 0, 0];
     for (let b = 0; b < 16; b++) {
-      const p = (255 * reflectance[b] * REEF_LAMP[b]) / 255 / BAND_NM[b];
+      const p = (at * reflectance[b] * REEF_LAMP[b]) / 255 / BAND_NM[b];
       v[0] += p * CMF.x[b];
       v[1] += p * CMF.y[b];
       v[2] += p * CMF.z[b];
@@ -564,17 +569,18 @@ test("the_reef_lamp_at_half_adaptation_gives_these_colours", () => {
     return v;
   };
   const mul = (m, v) => m.map((r) => r[0] * v[0] + r[1] * v[1] + r[2] * v[2]);
-  const white = xyzOf(WHITE);
+  const white = xyzOf(WHITE, 255);
   const adapt = adaptationMatrix(white, LINDBLOOM_D65.map((v) => v * white[1]), 0.5);
   const rgbOf = (r) => mul(XYZ_TO_SRGB, mul(adapt, xyzOf(r)));
-  const scale = EXPOSURE / Math.max(...rgbOf(WHITE));
+  const rgbOfFull = (r) => mul(XYZ_TO_SRGB, mul(adapt, xyzOf(r, 255)));
+  const scale = EXPOSURE / Math.max(...rgbOfFull(WHITE));
   const conv = makeConverter(BAND_NM, REEF_LAMP, 0.5);
   const pane = REFLECTANCE.backWall.map((v) => v * 0.3);
   for (const [name, r] of [["rock", REFLECTANCE.rock], ["sand", REFLECTANCE.sand], ["back pane", pane]]) {
     const lin = rgbOf(r).map((v) => v * scale);
     for (const v of lin) assert.ok(v >= 0 && v <= 1, `${name}: ${lin}`);
     const want = lin.map(srgbByte);
-    const got = rgb(conv, new Array(16).fill(255), r);
+    const got = rgb(conv, new Array(16).fill(level), r);
     for (let c = 0; c < 3; c++) assert.ok(Math.abs(got[c] - want[c]) <= 1, `${name}: ${got} against ${want}`);
   }
 });

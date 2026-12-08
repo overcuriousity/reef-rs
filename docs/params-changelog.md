@@ -1665,3 +1665,24 @@ new section there would have needed a new save format. Entered before any advice
 - Reason: the brown film never showed during the run-in, because the surface slot stood for
   the 5.2 m² outline while only 0.107 m² is drawn
   (`docs/superpowers/specs/2026-12-08-rock-face-films-design.md`, owner 2026-12-08).
+
+## 2026-12-08: the lamp at 1000 at the surface, its strength set by the key holder
+
+- `equipment.surface_par` 500 → 1000 µmol photons/m²/s at full power (owner, 2026-12-08). The
+  500 came from one Red Sea ReefLED 90 (about 500 at the surface, 150 at 50 cm), a fixture for
+  a tank of about 60 cm; this one is 120 cm long, and reef tanks of that length carry two to
+  four fixtures. The lamp stays one source spanning the whole water top, so its light per cm
+  of tank length is the same in a tank of any length.
+- Evidence (live tank, day 57, lamp at noon, `crates/reef-core/tests/light_probe.rs`):
+
+  | surface PAR | Pocillopora tissue, median | its brightest tips | Xenia, median | rock faces, median | sand, median |
+  |---|---|---|---|---|---|
+  | 500 | 83–116 | ≤ 397 | 73–87 | 109 | 182 |
+  | 1000 | 166–231 | ≤ 794 | 168–174 | 219 | 364 |
+
+  At 500 every colony's median was below its species' minimum (149 for Pocillopora, 162 for
+  Xenia); at 1000 every one is above it, and only the highest Pocillopora tips reach its
+  stress level (770), at noon.
+- New command `SetLampStrength { surface_par }`, 100 to 2000 (`light::LAMP_STRENGTH_MIN`,
+  `LAMP_STRENGTH_MAX`): every channel scaled alike. The Lamp panel has a slider for it. No
+  file format change: the channels' strengths were stored already.
