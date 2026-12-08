@@ -66,12 +66,14 @@ export function legendOf(answer) {
 // pixels): `{ left, top, w, h, rgba }`. Every pixel is veiled; a cell with a value has its colour
 // where the picture draws that cell of the rock layer (the scene's `cellIndexAt`: per art pixel
 // the cell's index, -1 for none), so the bed's sand lies on the drawn bed and the rock on the
-// rock. An answer for a grid of another size than the scene's (`cellsWide` × `cellsHigh`) colours
-// nothing.
+// rock. Where the picture draws the front layer's sand (the scene's `frontIndexAt`: the bed in
+// front of the rock and the cut) and the answer has the front layer's values (`front`, one byte
+// per cell like `cells`), those are shown there instead. An answer for a grid of another size
+// than the scene's (`cellsWide` × `cellsHigh`) colours nothing.
 // For a layer of colonies, `hits` (the coral scene's hit maps, rock and front: colony index + 1
 // per art pixel, 0 for none) and `ids` (the colonies' ids by index) say where each colony is drawn.
 export function layerImage(answer, scene, hits = null, ids = []) {
-  const { width, height, cellIndexAt } = scene;
+  const { width, height, cellIndexAt, frontIndexAt } = scene;
   const rgba = new Uint8ClampedArray(width * height * 4);
   // (the veil on every pixel in one go: four bytes as one number, in the bytes' own order)
   const one = new Uint8ClampedArray(VEIL);
@@ -84,10 +86,13 @@ export function layerImage(answer, scene, hits = null, ids = []) {
     rgba[4 * p + 3] = COVER;
   };
   if (answer.cells && cellIndexAt && answer.w === scene.cellsWide && answer.h === scene.cellsHigh) {
+    const front = answer.front && frontIndexAt && answer.front.length === answer.cells.length ? answer.front : null;
     for (let p = 0; p < width * height; p++) {
-      const i = cellIndexAt[p];
-      if (i < 0 || i >= answer.cells.length) continue;
-      const byte = answer.cells[i];
+      const f = front ? frontIndexAt[p] : -1;
+      const values = f >= 0 ? front : answer.cells;
+      const i = f >= 0 ? f : cellIndexAt[p];
+      if (i < 0 || i >= values.length) continue;
+      const byte = values[i];
       if (byte !== NONE) put(p, byte);
     }
   } else if (answer.colonies && hits) {

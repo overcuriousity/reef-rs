@@ -322,15 +322,30 @@ fn layer_byte(v: f64, lo: f64, hi: f64, log: bool) -> u8 {
 /// A layer of the tank by name. For the light, the current and the microbes: one byte per
 /// environment cell, row-major, `LAYER_NONE` where the layer has nothing (the current in rock
 /// and sand, the microbes in open water), else 0 at `lo` to 254 at `hi`, along the logarithm
-/// where `log` is true. For the corals' reserve and stress: `[id, byte]` per living colony.
+/// where `log` is true; `cells` the rock layer's, `front` the front layer's sand on the same
+/// scale (`LAYER_NONE` elsewhere, and everywhere for the current). For the corals' reserve and
+/// stress: `[id, byte]` per living colony.
 fn layer(world: &World, name: &str) -> Result<Value, InspectError> {
     let g = &world.grid;
-    let cells = |values: Vec<Option<f64>>, unit: &str, log: bool| {
-        let most = values.iter().flatten().fold(0.0f64, |m, v| m.max(*v));
+    let fg = &world.front;
+    let cells = |values: Vec<Option<f64>>, front: Vec<Option<f64>>, unit: &str, log: bool| {
+        let most = values.iter().chain(&front).flatten().fold(0.0f64, |m, v| m.max(*v));
         let hi = if most > 0.0 { most } else { 1.0 };
         let lo = if log { hi / LAYER_LOG_SPAN } else { 0.0 };
-        let bytes: Vec<u8> = values.iter().map(|v| v.map_or(LAYER_NONE, |v| layer_byte(v, lo, hi, log))).collect();
-        json!({ "name": name, "w": g.w, "h": g.h, "unit": unit, "lo": lo, "hi": hi, "log": log, "cells": bytes })
+        let bytes = |values: &[Option<f64>]| -> Vec<u8> {
+            values.iter().map(|v| v.map_or(LAYER_NONE, |v| layer_byte(v, lo, hi, log))).collect()
+        };
+        json!({ "name": name, "w": g.w, "h": g.h, "unit": unit, "lo": lo, "hi": hi, "log": log,
+            "cells": bytes(&values), "front": bytes(&front) })
+    };
+    // per cell of the front layer, `value` of its sand slot (numbered in the front layer)
+    let front_sand = |value: &dyn Fn(usize) -> f64| -> Vec<Option<f64>> {
+        (0..fg.w * fg.h)
+            .map(|i| {
+                let (x, y) = (i % fg.w, i / fg.w);
+                (fg.kind(x, y) == CellKind::Sand).then(|| fg.slot(x, y).map(value)).flatten()
+            })
+            .collect()
     };
     let microbes = |abilities: &[Ability]| {
         let of: Vec<&reef_core::strain::Strain> =
@@ -342,7 +357,9 @@ fn layer(world: &World, name: &str) -> Result<Value, InspectError> {
                     .map(|slot| at(slot) + g.inside_of(slot).map_or(0.0, at) + g.face_of(slot).map_or(0.0, at))
             })
             .collect();
-        cells(values, "mol C", true)
+        // the front layer's slots are numbered on from the slice's
+        let base = g.n_slots();
+        cells(values, front_sand(&|s| at(base + s)), "mol C", true)
     };
     let colonies = |value: &dyn Fn(usize) -> f64| {
         let rows: Vec<Value> = world
@@ -369,14 +386,15 @@ fn layer(world: &World, name: &str) -> Result<Value, InspectError> {
                     Some(LightField::par(light))
                 })
                 .collect();
-            cells(values, "µmol/m²/s", false)
+            let front = world.front_surface_light();
+            cells(values, front_sand(&|s| LightField::par(&front[s])), "µmol/m²/s", false)
         }
         "current" => {
             let speeds = world.speeds();
             let values = (0..g.w * g.h)
                 .map(|i| (g.kind(i % g.w, i / g.w) == CellKind::Water).then(|| speeds[0].speed[i] as f64))
                 .collect();
-            cells(values, "m/s", false)
+            cells(values, vec![None; fg.w * fg.h], "m/s", false)
         }
         "phototrophs" => microbes(&[Ability::Photo]),
         "nitrifiers" => microbes(&[Ability::AmmOx, Ability::NitOx]),
@@ -821,6 +839,33 @@ mod tests {
             }
         }
         assert!(matches!(answer(&w, &Question::Layer { name: "no".into() }, false), Err(InspectError::NotFound(_))));
+    }
+
+    #[test]
+    fn a_cell_layer_shows_the_front_layers_sand_on_the_same_scale() {
+        let mut w = world(7);
+        for s in &mut w.reg.strains {
+            s.pore_c.iter_mut().for_each(|c| *c = 0.0);
+        }
+        let i = w.reg.strains.iter().position(|s| s.has(Ability::Photo)).expect("a phototroph");
+        let fg = &w.front;
+        // the most carbon is on the front layer's sand: its cell gets the top of the scale
+        let j = 3;
+        w.reg.strains[i].pore_c[w.grid.n_slots() + j] = 1e-9;
+        let (x, y) = fg.slot_xy(j);
+        let v = answer(&w, &Question::Layer { name: "phototrophs".into() }, false).unwrap();
+        assert_eq!(v["hi"].as_f64().unwrap(), 1e-9);
+        let front = v["front"].as_array().unwrap();
+        assert_eq!(front.len(), fg.w * fg.h);
+        assert_eq!(front[y * fg.w + x].as_u64().unwrap(), 254);
+        for (c, b) in front.iter().enumerate() {
+            let sand = fg.kind(c % fg.w, c / fg.w) == CellKind::Sand;
+            assert_eq!(b.as_u64().unwrap() == LAYER_NONE as u64, !sand, "front cell {c}");
+        }
+        // the front sand's light: the light of the open water right above its top, unshadowed
+        let v = answer(&w, &Question::Layer { name: "light".into() }, false).unwrap();
+        let top = (0..fg.h).find(|&y| fg.kind(x, y) == CellKind::Sand).unwrap();
+        assert!(v["front"][top * fg.w + x].as_u64().unwrap() != LAYER_NONE as u64);
     }
 
     #[test]

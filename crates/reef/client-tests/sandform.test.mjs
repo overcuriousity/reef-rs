@@ -8,7 +8,7 @@ import { castShadow } from "../client/js/sandform.js";
 const W = 40, H = 90, B = 16, CP = 4, BED = 10;
 function hello() {
   return {
-    protocol: 6, cell_mm: 6, cfg: { length_cells: W, depth_m: 0.54, seed: 7 }, width: W, height: H,
+    protocol: 7, cell_mm: 6, cfg: { length_cells: W, depth_m: 0.54, seed: 7 }, width: W, height: H,
     band_centres_nm: Array.from({ length: B }, (_, b) => 390 + 20 * b), band_full_umol: new Array(B).fill(20),
     scatter: 0.3, scatter_reach: 3,
   };

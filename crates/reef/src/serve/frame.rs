@@ -74,7 +74,8 @@ pub struct Frame {
     /// The pictures this frame carries and those viewers hold. Kinds: `corals::kinds`. Films:
     /// transmission of the film per band, 255 = clear, slot-major: the 16 bands of slot 0 in the
     /// order of `Hello::band_centres_nm`, then slot 1, and so on; slot `i` is the `i`-th cell of
-    /// the rock layer's kinds that is not water (0), counted in row-major order. Light: photon
+    /// the rock layer's kinds that is not water (0), counted in row-major order, then slot
+    /// `porous + j` the `j`-th of the front layer's kinds that is not water. Light: photon
     /// flux per band, 255 = that band's value at the surface under full lamp. Water: the light in
     /// the cell; rock: the light its surface receives (`World::surface_light`); sand: the light
     /// its film receives (`LightField::at_slot`, 0 with no water beside or above); every byte
@@ -352,15 +353,22 @@ fn readings(world: &World) -> Readings {
 /// Transmission of the film drawn on every porous cell, per band: `exp(-a C / A)` summed over
 /// the strains there. For a rock cell `C` is what lives on its face and `A` the face's area
 /// (`Volumes::face_m2_of_cell`): its back and inside are never seen. For sand `C` is the
-/// slot's own and `A` the slot's face area. One entry per porous slot, in slot order.
+/// slot's own and `A` the slot's face area. One entry per porous slot, in slot order; then one
+/// per porous slot of the front layer (its sand), its slot's own over the front layer's face
+/// area.
 fn films(world: &World) -> Vec<u8> {
     let grid = &world.grid;
     let n = grid.n_porous();
     let (sand_area, face_area) = (world.cfg.face_m2_of(Layer::Rock), world.volumes().face_m2_of_cell);
-    // per porous slot, the slot that is drawn and the area its film spreads over
-    let drawn: Vec<(usize, f64)> =
-        (0..n).map(|s| grid.face_of(s).map_or((s, sand_area), |face| (face, face_area))).collect();
-    let mut depth = vec![[0.0f64; N_BANDS]; n];
+    let front_area = world.cfg.face_m2_of(Layer::Front);
+    // per porous slot, the slot that is drawn and the area its film spreads over; the front
+    // layer's slots are numbered on from the slice's
+    let base = grid.n_slots();
+    let drawn: Vec<(usize, f64)> = (0..n)
+        .map(|s| grid.face_of(s).map_or((s, sand_area), |face| (face, face_area)))
+        .chain((0..world.front.n_porous()).map(|s| (base + s, front_area)))
+        .collect();
+    let mut depth = vec![[0.0f64; N_BANDS]; drawn.len()];
     for s in world.reg.strains.iter().filter(|s| s.pigment != Pigment::None) {
         let a = pigment_absorption(s.pigment, &world.params);
         for (d, &(slot, area)) in depth.iter_mut().zip(&drawn) {
@@ -535,7 +543,7 @@ mod tests {
         let frames = chain(&mut w, 5..=130);
         let with: Vec<u64> = frames.iter().filter(|f| f.pictures.sent(TAG_FILMS).is_some()).map(|f| f.step).collect();
         assert_eq!(with, vec![5, 60, 120]);
-        assert_eq!(frames[0].pictures.sent(TAG_FILMS).unwrap().len(), w.grid.n_porous() * N_BANDS);
+        assert_eq!(frames[0].pictures.sent(TAG_FILMS).unwrap().len(), (w.grid.n_porous() + w.front.n_porous()) * N_BANDS);
     }
 
     fn with_films(frames: &[Frame]) -> Vec<u64> {
@@ -602,13 +610,16 @@ mod tests {
         let g = &w.grid;
         let water = (0..g.w * g.h).map(|i| (i % g.w, i / g.w)).find(|&(x, y)| g.kind(x, y) == CellKind::Water).unwrap();
         w.grid = w.grid.with_rock_at(&[water]).0;
+        // (the strains as many slots as the layers now have: the front layer's come last)
+        let n = w.n_slots();
+        w.reg.strains.iter_mut().for_each(|s| s.pore_c.resize(n, 0.0));
         w.step = 1;
         let next = Frame::of(&w, Some(&first), Mode::Live, Vec::new());
         let kinds = next.pictures.sent(TAG_KINDS).expect("the new kinds are sent");
         assert_eq!(kinds[water.1 * w.grid.w + water.0], 1);
         assert_eq!(**kinds, corals::kinds(&w));
         // the films, numbered by the kinds, come with them
-        assert_eq!(next.pictures.sent(TAG_FILMS).unwrap().len(), w.grid.n_porous() * N_BANDS);
+        assert_eq!(next.pictures.sent(TAG_FILMS).unwrap().len(), (w.grid.n_porous() + w.front.n_porous()) * N_BANDS);
         // unchanged again: not sent
         w.step = 2;
         let after = Frame::of(&w, Some(&next), Mode::Live, Vec::new());
@@ -1121,7 +1132,7 @@ mod tests {
         let f = Frame::of(&w, None, Mode::Live, Vec::new());
         let films = f.pictures.sent(TAG_FILMS).unwrap();
         assert!(w.grid.n_slots() > w.grid.n_porous());
-        assert_eq!(films.len(), w.grid.n_porous() * N_BANDS);
+        assert_eq!(films.len(), (w.grid.n_porous() + w.front.n_porous()) * N_BANDS);
         assert!(films.iter().all(|b| *b == 255), "an inside's film shows");
         // the same film on the face shows on the rock cell's entry, slot `surface`
         w.reg.strains[i].pore_c[w.grid.face_of(surface as usize).unwrap()] = 1e3;
@@ -1129,5 +1140,23 @@ mod tests {
         let films = f.pictures.sent(TAG_FILMS).unwrap();
         let s = surface as usize;
         assert!(films[s * N_BANDS..(s + 1) * N_BANDS].iter().any(|b| *b < 255));
+    }
+
+    #[test]
+    fn the_front_layers_sand_films_follow_the_slices() {
+        let mut w = world();
+        for s in &mut w.reg.strains {
+            s.pore_c.iter_mut().for_each(|c| *c = 0.0);
+        }
+        let i = w.reg.strains.iter().position(|s| s.pigment != Pigment::None).unwrap();
+        // a film on the front layer's third sand slot (numbered on from the slice's slots)
+        let j = 2;
+        w.reg.strains[i].pore_c[w.grid.n_slots() + j] = 1e-3;
+        let f = Frame::of(&w, None, Mode::Live, Vec::new());
+        let films = f.pictures.sent(TAG_FILMS).unwrap();
+        let at = w.grid.n_porous() + j;
+        for (s, entry) in films.chunks(N_BANDS).enumerate() {
+            assert_eq!(entry.iter().any(|b| *b < 255), s == at, "slot {s}");
+        }
     }
 }

@@ -3,7 +3,7 @@
 
 import { parseShapes, parseState, parseCurrent } from "./corals.js";
 
-export const PROTOCOL = 6;
+export const PROTOCOL = 7;
 
 // Hello named a protocol this page does not read. `got` is the number the server sent.
 export class ProtocolMismatch extends Error {
@@ -145,15 +145,21 @@ export class Tank {
     if (tag === KINDS) {
       if (bytes.length !== 2 * cells) return false;
       const kinds = bytes.subarray(0, cells);
-      this.frontKinds = bytes.subarray(cells);
+      const front = bytes.subarray(cells);
       // the rock layer's kinds as before keep their array, so that what was worked out from
       // them (here and in the scene) stands
-      if (this.kinds === null || !sameList(this.kinds, kinds)) {
+      const rockNew = this.kinds === null || !sameList(this.kinds, kinds);
+      if (rockNew) {
         this.kinds = kinds;
         this.slotOfCell = slotsOf(kinds);
-        this.slots = kinds.reduce((n, k) => (k !== 0 ? n + 1 : n), 0);
+      }
+      if (rockNew || !sameList(this.frontKinds, front)) {
+        // the films picture holds the rock layer's slots, then the front layer's
+        const count = (list) => list.reduce((n, k) => (k !== 0 ? n + 1 : n), 0);
+        this.slots = count(kinds) + count(front);
         this.films = null;
       }
+      this.frontKinds = front;
       return true;
     }
     if (tag === FILMS) {

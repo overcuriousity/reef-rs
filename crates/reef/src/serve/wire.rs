@@ -1,8 +1,15 @@
 //! Frames as messages on the wire, the protocol version, and the HTTP API.
 //!
-//! Protocol 6. Fields and routes may be added under the same protocol number; the number
+//! Protocol 7. Fields and routes may be added under the same protocol number; the number
 //! rises when a field changes meaning or goes away; clients ignore fields they do not know.
 //! (Messages too may be added, and are ignored the same way.)
+//!
+//! What changed from protocol 6 (the sand in front of the rock is the front layer's):
+//! - The films picture holds, after the rock layer's slots, one entry per porous slot of the
+//!   front layer (its sand), numbered by the kinds picture's front half the same way. A protocol
+//!   6 client would take the longer picture for one that does not fit its kinds.
+//! - A cell layer (`api/layer/NAME`, not the corals' reserve and stress) gains `front`: the
+//!   front layer's sand on the same scale as `cells`, `LAYER_NONE` elsewhere.
 //!
 //! What changed from protocol 5 (the current has three dimensions, xenia stalks are paths,
 //! pieces of xenia drift, frags from the shop snap to a place):
@@ -24,7 +31,7 @@
 //! What changed from protocol 4 (a server can be without a tank, and a new tank runs in):
 //! - `mode` has a third form, `{"RunIn":{...}}`, during a new tank's run-in and after one that
 //!   failed. A client that takes every mode but `"Live"` for a fast forward would show it wrongly.
-//! - A server without a tank sends `{"protocol":5,"mode":"NoTank"}` (now 6) as its hello and as
+//! - A server without a tank sends `{"protocol":5,"mode":"NoTank"}` (now 7) as its hello and as
 //!   `api/state`, and nothing more; its tank questions answer 404 `no aquarium`.
 //!
 //! The tank's life cycle (`serve::keeper`; all need the key, and all exist without a tank):
@@ -75,7 +82,7 @@
 //! - 6 kinds: one byte per cell (0 water, 1 rock, 2 sand), row-major from the surface down,
 //!   the rock layer's `width × height` cells, then the front layer's as many (its sand bed
 //!   and the rock before it, on which front corals stand). The films are numbered by the rock
-//!   layer's half.
+//!   layer's half, then the front layer's.
 //! - 1 films and 2 light: see Frame below; 16 bands per slot or cell, slots and cells in
 //!   row-major order.
 //! - 3 coral shapes, all little-endian. `u32 n_cells`, then per coral cell 8 bytes: `x: u16`,
@@ -481,9 +488,9 @@
 //!   keeper's, `"due"` changes the suggested share on a day the advice is due, `"none"` none,
 //!   `{"every_days","fraction"}` a schedule of its own (422 `water: …` where the changer would
 //!   refuse it). The keeper's feeder and changer are restored when it ends. 400 for another
-//!   value. 422 for days outside 1..3650, and for more days than the daily copies
-//!   kept minus one (at most 29 with the default 30 copies), since the copy to roll back to
-//!   must outlive it. 409 while one runs. Stopped part way (the server shuts down), it keeps
+//!   value. 422 for days outside 1..3650. The newest copy when it starts is pinned
+//!   (`copies/fast-forward-from`) and never pruned until the next fast forward pins another,
+//!   so a rollback can undo a fast forward of any length. 409 while one runs. Stopped part way (the server shuts down), it keeps
 //!   the whole days done; the unfinished day is dropped, and the note in the log names the
 //!   void step range.
 //! - `POST /api/rollback` `{"day":n}`: 200 `{"step":n}`, the step the tank is at now; 422
@@ -503,7 +510,7 @@ use super::corals::ColonyRow;
 use super::frame::{Frame, Hello, Mode, Readings, StrainRow};
 use super::pictures::WIRE_ORDER;
 
-pub const PROTOCOL: u32 = 6;
+pub const PROTOCOL: u32 = 7;
 
 /// One frame, ready to send to every viewer.
 pub struct Encoded {
@@ -731,10 +738,10 @@ mod tests {
     }
 
     #[test]
-    fn protocol_is_6() {
-        assert_eq!(PROTOCOL, 6);
+    fn protocol_is_7() {
+        assert_eq!(PROTOCOL, 7);
         let v: Value = serde_json::from_str(&encode_hello(&hello(&world(), 20))).unwrap();
-        assert_eq!(v["protocol"], 6);
+        assert_eq!(v["protocol"], 7);
     }
 
     #[test]

@@ -48,7 +48,7 @@ async function until(done) {
   assert.ok(done(), "timed out");
 }
 
-const hello = (protocol = 6) =>
+const hello = (protocol = 7) =>
   JSON.stringify({
     t: "hello",
     protocol,
@@ -74,6 +74,7 @@ function picture(tag, step, bytes) {
 }
 
 // the kinds of the 2 × 2 tank: water, rock / water, sand; the front layer water over a bed
+// two slots of the rock layer and two of the front layer: films of 4 × 16 bytes
 const KINDS_BYTES = Uint8Array.from([0, 1, 0, 2, 0, 0, 2, 2]);
 const ALL = [KINDS, FILMS, LIGHT];
 
@@ -81,7 +82,7 @@ function goLive(socket) {
   socket.onmessage({ data: hello() });
   socket.onmessage({ data: JSON.stringify({ t: "frame", step: 3, pictures: ALL }) });
   socket.onmessage({ data: picture(KINDS, 3, KINDS_BYTES) });
-  socket.onmessage({ data: picture(FILMS, 3, new Uint8Array(32).fill(200)) });
+  socket.onmessage({ data: picture(FILMS, 3, new Uint8Array(64).fill(200)) });
   socket.onmessage({ data: picture(LIGHT, 3, new Uint8Array(64).fill(90)) });
 }
 
@@ -178,7 +179,7 @@ test("after_a_reconnect_it_is_live_only_with_a_fresh_frame_and_pictures", async 
   assert.equal(lastStatus(), "connecting");
   ws.onmessage({ data: JSON.stringify({ t: "frame", step: 9, pictures: ALL }) });
   ws.onmessage({ data: picture(KINDS, 9, KINDS_BYTES) });
-  ws.onmessage({ data: picture(FILMS, 9, new Uint8Array(32).fill(100)) });
+  ws.onmessage({ data: picture(FILMS, 9, new Uint8Array(64).fill(100)) });
   await until(() => h.tank.films[0] === 100);
   await settle();
   assert.equal(lastStatus(), "connecting");
@@ -192,7 +193,7 @@ test("pictures_before_the_frame_do_not_make_it_live", async () => {
   const ws = h.last();
   ws.onmessage({ data: hello() });
   ws.onmessage({ data: picture(KINDS, 3, KINDS_BYTES) });
-  ws.onmessage({ data: picture(FILMS, 3, new Uint8Array(32).fill(200)) });
+  ws.onmessage({ data: picture(FILMS, 3, new Uint8Array(64).fill(200)) });
   ws.onmessage({ data: picture(LIGHT, 3, new Uint8Array(64).fill(90)) });
   await until(() => h.tank.films !== null && h.tank.light !== null);
   await settle();
@@ -212,7 +213,7 @@ test("it_is_not_live_without_the_kinds", async () => {
   ws.onmessage({ data: hello() });
   ws.onmessage({ data: JSON.stringify({ t: "frame", step: 3, pictures: [FILMS, LIGHT] }) });
   // films before any kinds fit nothing and are ignored
-  ws.onmessage({ data: picture(FILMS, 3, new Uint8Array(32).fill(200)) });
+  ws.onmessage({ data: picture(FILMS, 3, new Uint8Array(64).fill(200)) });
   ws.onmessage({ data: picture(LIGHT, 3, new Uint8Array(64).fill(90)) });
   await until(() => h.tank.light !== null);
   await settle();
@@ -220,14 +221,14 @@ test("it_is_not_live_without_the_kinds", async () => {
   assert.deepEqual(h.statuses.map(([s]) => s), ["connecting"]);
   ws.onmessage({ data: JSON.stringify({ t: "frame", step: 4, pictures: ALL }) });
   ws.onmessage({ data: picture(KINDS, 4, KINDS_BYTES) });
-  ws.onmessage({ data: picture(FILMS, 4, new Uint8Array(32).fill(200)) });
+  ws.onmessage({ data: picture(FILMS, 4, new Uint8Array(64).fill(200)) });
   await until(() => h.statuses.some(([s]) => s === "live"));
   assert.equal(h.tank.ready, true);
 });
 
 test("a_server_without_a_tank_is_said_and_the_connection_kept", async () => {
   const h = harness();
-  h.last().onmessage({ data: JSON.stringify({ t: "hello", protocol: 6, mode: "NoTank" }) });
+  h.last().onmessage({ data: JSON.stringify({ t: "hello", protocol: 7, mode: "NoTank" }) });
   await new Promise((r) => setImmediate(r));
   assert.deepEqual(h.statuses[h.statuses.length - 1], ["none", {}]);
   assert.equal(h.last().closed, false);

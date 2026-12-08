@@ -1033,17 +1033,10 @@ impl<C: WallClock> Sim<C> {
                 let channels = self.world.equip.lamp.channels.len();
                 let custom =
                     plan.custom_changer().map(|c| reef_core::equipment::validate(&c, &self.world.cfg, channels));
-                let keep = self.store.keep_copies();
-                let most = keep.saturating_sub(1).min(u32::MAX as usize) as u32;
                 if !(1..=MAX_FAST_FORWARD_DAYS).contains(&days) {
                     Err(ReplyError::BadRequest(format!("days must be between 1 and {MAX_FAST_FORWARD_DAYS}")))
                 } else if let Some(Err(why)) = custom {
                     Err(ReplyError::BadRequest(format!("water: {why}")))
-                } else if days > most {
-                    Err(ReplyError::BadRequest(format!(
-                        "a fast forward may be at most {most} days: one copy is made a day, and the {keep} \
-                         copies kept must still hold the day it starts from"
-                    )))
                 } else {
                     // Accepted at once; frames show the progress.
                     let _ = reply.send(Ok(json!({ "days": days })));
@@ -1179,6 +1172,12 @@ impl<C: WallClock> Sim<C> {
     fn fast_forward(&mut self, days: u32, plan: &FastForwardPlan) -> Flow {
         // The live file first holds the tank as the key holder left it.
         self.save_now();
+        // The newest copy is kept however many daily copies the fast forward makes, so that a
+        // rollback can undo a fast forward of any length (until 2026-12-08 one was refused
+        // unless the copies kept outnumbered its days).
+        if let Err(e) = self.store.pin_newest() {
+            self.note(&format!("the copy before the fast forward is not pinned and may be pruned: {e}"));
+        }
         // The tank after the last whole day run; a fast forward that is stopped goes back to it.
         let mut whole = self.world.clone();
         let saved = maintenance::fast_forward_rules(&mut self.world, plan);
@@ -1798,17 +1797,18 @@ mod tests {
     }
 
     #[test]
-    fn a_fast_forward_longer_than_the_copies_kept_is_refused() {
+    fn a_fast_forward_longer_than_the_copies_kept_is_accepted_and_pins_the_newest_copy() {
         let dir = temp_dir("ff-long");
         let clock = TestClock::new(0);
-        // ten copies kept: nine days at most, so that the copy of the day it starts from stays
-        let (_store, h) = start(&dir, small_world(), &clock, opts());
-        match ask(&h, Request::FastForward { days: 10, plan: FastForwardPlan::default() }) {
-            Err(ReplyError::BadRequest(why)) => assert!(why.contains("at most 9 days"), "{why}"),
+        // ten copies kept; a fast forward of 30 days (stopped at once: a test runs no whole day)
+        let (store, h) = start(&dir, small_world(), &clock, opts());
+        let newest = store.copies().last().map(|c| c.day);
+        match ask(&h, Request::FastForward { days: 30, plan: FastForwardPlan::default() }) {
+            Ok(v) => assert_eq!(v["days"], 30),
             other => panic!("{other:?}"),
         }
-        assert_eq!(h.frames().borrow().mode, Mode::Live);
         stop(h);
+        assert_eq!(store.pinned(), newest);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 
 import { Scene, FACE, bedHeights, rockFactor, rockPit, channelLight, lampColours, lampChannelsOf, lampRetryS } from "../client/js/scene.js";
 import { makeConverter, srgbByte } from "../client/js/colour.js";
-import { REFLECTANCE, ROCK_TEXTURE, ROCK_PIT, HAZE, CONTACT_PX, SAND_BLEND_PX } from "../client/js/palette.js";
-import { DEPTH, unproject } from "../client/js/projection.js";
+import { REFLECTANCE, ROCK_TEXTURE, ROCK_PIT, HAZE, CONTACT_PX, SAND_BLEND_PX, BED_RISE_PX } from "../client/js/palette.js";
+import { DEPTH, FRONT_TO, unproject } from "../client/js/projection.js";
 
 // The exposure the expected values below were made for: the fixtures' light is the full
 // reference lamp at the surface, where the palette's EXPOSURE is set for the default lamp at
@@ -26,7 +26,7 @@ const BED = 10;
 
 function hello(over = {}) {
   return {
-    protocol: 6,
+    protocol: 7,
     cell_mm: 6,
     cfg: { length_cells: W, depth_m: 0.54, seed: 7 },
     width: W,
@@ -1047,4 +1047,93 @@ test("a_pixel_that_is_not_rock_maps_to_a_cell_that_is_not_rock", () => {
     checked++;
   }
   assert.ok(checked > s.face.length / 2);
+});
+
+// The front layer's kinds: a bed of `bed` rows, open water above.
+function frontOf(bed = BED) {
+  const f = new Uint8Array(W * H);
+  for (let y = H - bed; y < H; y++) for (let x = 0; x < W; x++) f[y * W + x] = 2;
+  return f;
+}
+
+test("the_beds_top_rises_toward_the_back", () => {
+  const s = sceneOf(kindsOf(), PLAIN, frontOf());
+  // at the front glass the simulation's height, at the back wall BED_RISE_PX higher
+  assert.equal(s.bedY(80, 0), s.height - BED * CP);
+  assert.equal(s.bedY(80, 1), s.height - BED * CP - BED_RISE_PX);
+  assert.equal(s.bedTopAt(80), s.height - BED * CP);
+  // every pixel of the bed's top is drawn where the risen top lies at its depth
+  let seen = 0;
+  for (let p = 0; p < s.face.length; p++) {
+    if (s.face[p] !== FACE.bed || s.litY[p] === s.height) continue;
+    assert.ok(Math.abs(s.litY[p] - s.bedY(s.litX[p], s.depth[p])) < 1e-9, `pixel ${p}`);
+    seen++;
+  }
+  assert.ok(seen > 0);
+  // so the bed's far edge, at the back wall, lies higher than a level top's would, by the
+  // rise drawn at the back's size
+  const x = 80;
+  let highest = s.height;
+  for (let y = s.height - 1; y >= 0; y--) if (s.face[y * s.width + x] === FACE.bed) highest = y;
+  const level = 120 + (s.height - BED * CP - 120) * 0.86;
+  assert.ok(highest <= Math.ceil(level - BED_RISE_PX * 0.86) + 1, `top row ${highest} against ${level}`);
+});
+
+test("the_bed_in_front_of_the_rock_is_the_front_layers_sand_lit_from_above", () => {
+  // The rock layer's top sand cells are dark (only the water is lit); the front layer's sand
+  // has open water above it, lit 100, and a brown film on its top cells in a second picture.
+  const k = kindsOf(block);
+  const front = frontOf();
+  const light = new Uint8Array(W * H * B);
+  for (let c = 0; c < W * H; c++) if (k[c] === 0) light.fill(100, c * B, (c + 1) * B);
+  const films = new Uint8Array((slots(k) + slots(front)) * B).fill(255);
+  const brown = films.slice();
+  for (let x = 0; x < W; x++) {
+    const at = (slots(k) + slotOf(front, x, H - BED)) * B;
+    for (let b = 0; b < B; b++) if (BAND_NM[b] < 500) brown[at + b] = 100;
+  }
+  const s = sceneOf(k, { ...PLAIN, haze: 0, seam: false }, front);
+  const f = sceneOf(k, { ...PLAIN, haze: 0, seam: false }, front);
+  s.update(light, films);
+  f.update(light, brown);
+  const lit = pixelOf(100, REFLECTANCE.sand);
+  let inFront = 0;
+  for (let p = 0; p < s.face.length; p++) {
+    if (s.face[p] !== FACE.bed || s.depth[p] >= 0.15) continue;
+    const x = p % s.width, y = Math.floor(p / s.width);
+    // fully lit, under the rock's columns too: nothing stands in the front layer's light
+    near(px(s, x, y), lit, 2, `front ${x}, ${y}`);
+    const a = px(s, x, y), b = px(f, x, y);
+    assert.ok((a[2] - b[2]) / a[2] > (a[0] - b[0]) / a[0] + 0.1, `the front film: ${a} against ${b}`);
+    inFront++;
+  }
+  assert.ok(inFront > 100, `${inFront} pixels in front`);
+});
+
+test("the_bed_in_front_of_the_rock_maps_to_the_front_layers_cells", () => {
+  const s = sceneOf(kindsOf(block), PLAIN, frontOf());
+  let front = 0;
+  let behind = 0;
+  for (let p = 0; p < s.face.length; p++) {
+    const f = s.face[p];
+    const i = s.frontIndexAt[p];
+    if (f === FACE.bed && s.litY[p] !== s.height) {
+      const col = Math.min(W - 1, Math.max(0, Math.floor(s.litX[p] / CP)));
+      if (s.depth[p] < FRONT_TO) {
+        assert.equal(i, (H - BED) * W + col, `bed pixel ${p}`);
+        front++;
+      } else {
+        assert.equal(i, -1, `bed pixel ${p} behind`);
+        behind++;
+      }
+    } else if (f !== FACE.cut) assert.equal(i, -1, `pixel ${p}`);
+  }
+  assert.ok(front > 0 && behind > 0);
+  // the cut: the front layer's cell as far below its top
+  const x = 80;
+  const top = Math.ceil(s.bedTopAt(x) - 0.5);
+  assert.equal(s.frontIndexAt[top * s.width + x], (H - BED) * W + 20);
+  assert.equal(s.frontIndexAt[(top + CP) * s.width + x], (H - BED + 1) * W + 20);
+  // without the front layer's kinds nothing maps to it
+  assert.ok(sceneOf(kindsOf(block)).frontIndexAt.every((i) => i === -1));
 });
