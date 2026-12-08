@@ -4,36 +4,16 @@
 // A sprite's pixel is not a finished colour: `materialOf` turns it into the 16-band
 // reflectance of that spot (colour.js: makeReflectance), which the scene lights with the
 // simulated light. Coral bodies and their host colour come from the simulated cells and
-// pigments; only the moving polyps, crowns, symbiont swatches and motes use sprite material.
+// pigments; only the symbiont swatches and motes use sprite material.
 
-// The delivered files by species and form. Strips are horizontal: a polyp strip is 4 frames of
-// 3 x 3 px, a pulse strip 6 frames and a bud 3 frames of 12 x 12 px (frames below).
-function pocillopora(form) {
-  const piece = (name) => `pocillopora_${form}_${name}_base.png`;
-  const lean = (name) => ({
-    upright: piece(`${name}_upright`),
-    slight: piece(`${name}_slight`),
-    strong: piece(`${name}_strong`),
-  });
-  return {
-    polyp: lean("polyp"),
-    swatch: `pocillopora_${form}_symbiont_swatch.png`,
-  };
-}
+// The delivered files by species and form: the symbiont swatch, the brown the symbionts give a
+// patch at full density (coralscene.js). The rest of a coral's look comes from the simulated
+// cells and pigments.
+const swatch = (prefix) => ({ swatch: `${prefix}_symbiont_swatch.png` });
 
 export const SPRITES = {
-  pocillopora: { pink: pocillopora("pink"), green: pocillopora("green") },
-  xenia: {
-    cream: {
-      pulse: {
-        upright: "xenia_cream_pulse_upright_base.png",
-        slight: "xenia_cream_pulse_slight_base.png",
-        strong: "xenia_cream_pulse_strong_base.png",
-      },
-      bud: "xenia_cream_bud_base.png",
-      swatch: "xenia_cream_symbiont_swatch.png",
-    },
-  },
+  pocillopora: { pink: swatch("pocillopora_pink"), green: swatch("pocillopora_green"), brown: swatch("pocillopora_brown") },
+  xenia: { cream: swatch("xenia_cream") },
   motes: {
     snow: [1, 2, 3, 4].map((i) => `mote_snow${i}_base.png`),
     cell: [1, 2, 3, 4].map((i) => `mote_cell${i}_base.png`),

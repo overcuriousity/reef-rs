@@ -779,7 +779,7 @@ mod tests {
         let poc = h.species.iter().find(|s| s.name == "pocillopora_damicornis").expect("Pocillopora");
         assert_eq!(poc.latin, "Pocillopora damicornis");
         assert_eq!(poc.plan, reef_core::coral::species::BodyPlan::StonyBranching);
-        assert_eq!(poc.forms.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), vec!["pink", "green"]);
+        assert_eq!(poc.forms.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), vec!["pink", "green", "brown"]);
         assert_eq!(poc.sym_c_m2_max, 0.25);
         let def = w.corals.species.iter().find(|s| s.name == poc.name).unwrap();
         assert_eq!(poc.host_c_m2, def.body.host_c_m2);

@@ -65,6 +65,7 @@ def create_portraits():
     for name, drawer in (
         ("pocillopora_pink", lambda: pocillopora_portrait("pink")),
         ("pocillopora_green", lambda: pocillopora_portrait("green")),
+        ("pocillopora_brown", lambda: pocillopora_portrait("brown")),
         ("xenia_cream", xenia_portrait),
     ):
         frame = drawer()

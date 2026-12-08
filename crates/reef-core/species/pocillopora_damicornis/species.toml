@@ -100,3 +100,11 @@ emit_nm = { value = 515.0, unit = "nm", source = "assumption (recalled from Alie
 emit_width_nm = { value = 20.0, unit = "nm", source = "assumption (recalled from Alieva et al. 2008, not opened 2026-12-05: cyan and green proteins of this class)" }
 quantum_yield = { value = 0.5, unit = "photons given back per photon taken", source = "assumption" }
 peak_m2_per_mol_c = { value = 0.2, unit = "m2 per mol host C", source = "assumption: a strongly coloured coral absorbs about a quarter of the light in its pigment's band (1 - exp(-0.2 x 1.5 mol C per m2) = 26%). Corrected 2026-12-05 from 20, which with host_c_m2 would have absorbed all of it" }
+
+# The brown morph: no host pigment, its colour is that of its symbionts alone. Dove,
+# Takabayashi and Hoegh-Guldberg 1995 (Biol. Bull. 189:288, read 2026-12-08): P. damicornis
+# at One Tree Island "shows a range of colony colors from pink to brown", and the 280-nm
+# chromatograms "suggest the absence of a protein in the brown morph that is present in the
+# pink morph" (pocilloporin, the pink pigment).
+[[form]]
+name = "brown"

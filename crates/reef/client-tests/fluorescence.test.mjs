@@ -158,11 +158,7 @@ function flat(w, h, refl, alpha = 255) {
 }
 function materials() {
   const p = SPRITES.pocillopora;
-  const m = { [p.pink.swatch]: flat(8, 8, 0.4), [p.green.swatch]: flat(8, 8, 0.4) };
-  for (const form of ["pink", "green"]) for (const lean of ["upright", "slight", "strong"]) {
-    m[p[form].polyp[lean]] = flat(12, 3, 0.5, 0);
-  }
-  return m;
+  return { [p.pink.swatch]: flat(8, 8, 0.4), [p.green.swatch]: flat(8, 8, 0.4) };
 }
 function drawn({ form, light, pigments = { pink: [], green: [] }, full = new Array(B).fill(100), mats = materials() }) {
   const h = hello(pigments, full);
@@ -179,7 +175,8 @@ function drawn({ form, light, pigments = { pink: [], green: [] }, full = new Arr
   const shapes = parseShapes(Uint8Array.from(sb));
   const st = new Uint8Array(20 * cells.length + 1);
   for (let p = 0; p < cells.length; p++) {
-    st[20 * p] = 255; st[20 * p + 2] = 255; st[20 * p + 3] = 127;
+    // (polyps in: the glow of the tissue alone; the polyps' own glow is coralscene.test.mjs's)
+    st[20 * p] = 0; st[20 * p + 2] = 255; st[20 * p + 3] = 127;
     st.set(light, 20 * p + 4);
   }
   const colonies = [{ id: 1, species: 0, form, layer: 0, cells: cells.length, alive: true, flow: [0, 0, 0] }];

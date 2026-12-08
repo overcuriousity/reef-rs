@@ -17,6 +17,14 @@ PALETTES = {
         "pit": (69, 112, 60),
         "glow": (255, 255, 255),
     },
+    # no host pigment: the colour of the symbionts alone (Dove et al. 1995, Biol. Bull. 189:288)
+    "brown": {
+        "base": (139, 104, 68),
+        "mid": (158, 122, 84),
+        "light": (186, 152, 110),
+        "pit": (104, 76, 50),
+        "glow": (255, 255, 255),
+    },
 }
 SKELETON = {
     "base": (218, 211, 190),
@@ -26,6 +34,7 @@ SKELETON = {
 SYMBIONTS = {
     "pocillopora_pink": (139, 102, 55),
     "pocillopora_green": (139, 102, 55),
+    "pocillopora_brown": (139, 102, 55),
     "xenia_cream": (177, 145, 96),
 }
 BASE_TISSUE = (

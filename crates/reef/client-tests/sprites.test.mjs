@@ -91,7 +91,7 @@ test("every_listed_file_is_asked_for_once_under_the_folder", async () => {
   });
   assert.equal(new Set(asked).size, asked.length);
   assert.ok(asked.every((u) => u.startsWith("sprites/")));
-  assert.ok(asked.includes("sprites/" + SPRITES.pocillopora.green.polyp.strong));
+  assert.ok(asked.includes("sprites/" + SPRITES.pocillopora.brown.swatch));
   assert.ok(!asked.some((u) => u.includes("null")));
   assert.equal(Object.keys(loaded).length, asked.length);
 });

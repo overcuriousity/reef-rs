@@ -217,8 +217,9 @@ export function drawKnob(painter, x, y, r, z, tone, factor = 1) {
 // The polyps of a stalk's crown: `count` of them, seeded by `seed`, spread over a dome on the
 // end of the stalk. Each: its place on the dome (`around`, radians from the stalk's way, and
 // `turn`, radians round the way, 0 across on the screen, π/2 toward the viewer), its stem's
-// length, the turn of its tentacles about its own axis, its phase in the beat, its size.
-export function crownLayout(count, seed) {
+// length, the turn of its tentacles about its own axis, its phase in the beat, its size, its
+// beat rate against the colony's and the seed of its rests (polypOpenness).
+export function crownLayout(count, seed, rateSpread = 0) {
   const polyps = [];
   const golden = Math.PI * (3 - Math.sqrt(5));
   for (let q = 0; q < count; q++) {
@@ -232,6 +233,10 @@ export function crownLayout(count, seed) {
       spin: hash(q, 3, seed) * (Math.PI / 4),
       phase: hash(q, 4, seed),
       size: 0.85 + 0.3 * hash(q, 6, seed),
+      // its own beat rate against the colony's (1 ± spread: `rateSpread` of the call), and the
+      // seed of the beats it rests through
+      rate: 1 + rateSpread * (2 * hash(q, 7, seed) - 1),
+      rests: Math.floor(hash(q, 8, seed) * 2147483647),
     });
   }
   return polyps;
@@ -250,11 +255,22 @@ export function polypAxis(p, wx, wy) {
   return [x / l, y / l, z / l];
 }
 
-// How open a polyp is (0 a fist, 1 a hand) at `turn` (0 to 1) of its beat: it closes and opens
-// again in CLOSING_SHARE of the beat and stays open the rest.
-export function openness(turn) {
+// How open a polyp is (0 a fist, 1 a hand) at `turn` (0 to 1) of its beat: it closes by
+// `depth` (1 to a fist, 0 not at all) and opens again in CLOSING_SHARE of the beat and stays
+// open the rest.
+export function openness(turn, depth = 1) {
   const t = ((turn % 1) + 1) % 1;
-  return t < CLOSING_SHARE ? 1 - Math.sin((Math.PI * t) / CLOSING_SHARE) : 1;
+  return t < CLOSING_SHARE ? 1 - depth * Math.sin((Math.PI * t) / CLOSING_SHARE) : 1;
+}
+
+// How open polyp `p` of a crownLayout is when the colony's beat has run `beats` beats: the
+// polyp runs at its own rate from its own phase, rests through the share `rest` of its beats
+// (held open; which ones is seeded per polyp, a fresh draw each beat) and closes by `depth` in
+// the others.
+export function polypOpenness(p, beats, rest, depth) {
+  const t = p.phase + beats * p.rate;
+  if (rest > 0 && hash(Math.floor(t), p.rests, 0x5eed) < rest) return 1;
+  return openness(t, depth);
 }
 
 // (kept between polyps: the pixels of the head being drawn)

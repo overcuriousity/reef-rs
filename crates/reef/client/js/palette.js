@@ -239,6 +239,19 @@ export const FLUTTER_HZ_PER_M_S = 4;
 // 2026-12-07): 37 to 41 beats a minute in control Xenia umbellata.
 export const XENIA_BEATS_PER_MIN = 36;
 
+// How a xenia's polyps beat as its pulse (0 to 1) varies; the mean beats a minute stay
+// XENIA_BEATS_PER_MIN × pulse throughout. Display choices, set to show the simulated pulse:
+// - XENIA_REST_MOST: the share of a polyp's beats it rests through, held open, as the pulse
+//   goes to 0 (none at pulse 1, in proportion between): a colony pulsing weakly pauses more,
+//   each polyp on its own.
+// - XENIA_RATE_SPREAD: each polyp beats this share faster or slower than the colony's rate
+//   (seeded per polyp), so the polyps of a crown drift in and out of step and the crown never
+//   shows the same picture twice.
+// How far a polyp closes in a beat is the square root of the pulse (motion.js closeDepth): a
+// full fist at pulse 1, a shallow flutter at a weak pulse, open and still at 0.
+export const XENIA_REST_MOST = 0.6;
+export const XENIA_RATE_SPREAD = 0.06;
+
 // Corals: how the page colours their tissue (coralscene.js). Display choices, not simulation
 // values; both dimensionless. Per art pixel, with s = sym / 255 (the patch's symbionts as a
 // share of the species' full density), the tissue's reflectance is

@@ -965,7 +965,8 @@ mod tests {
     fn the_screen_conserves_photons() {
         let poc = &species::built_in()[0];
         let light: [f32; N_BANDS] = std::array::from_fn(|b| 10.0 + b as f32);
-        for form in &poc.forms {
+        // (the brown form has no pigment: the last check below)
+        for form in poc.forms.iter().filter(|f| !f.pigments.is_empty()) {
             let (passed, absorbed) = screen(&light, &form.pigments, poc.body.host_c_m2);
             for b in 0..N_BANDS {
                 assert!((passed[b] + absorbed[b] - light[b]).abs() < 1e-6, "{}: band {b}", form.name);

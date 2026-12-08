@@ -1686,3 +1686,21 @@ new section there would have needed a new save format. Entered before any advice
 - New command `SetLampStrength { surface_par }`, 100 to 2000 (`light::LAMP_STRENGTH_MIN`,
   `LAMP_STRENGTH_MAX`): every channel scaled alike. The Lamp panel has a slider for it. No
   file format change: the channels' strengths were stored already.
+
+## 2026-12-08: a brown Pocillopora (a new colour form, no value changed)
+
+- `species/pocillopora_damicornis/species.toml`: a third form, `brown`, with no host pigment,
+  added after `pink` and `green` (their indices are unchanged). Its colour is that of its
+  symbionts alone. Source, read 2026-12-08: Dove, Takabayashi and Hoegh-Guldberg 1995
+  (Biol. Bull. 189:288): P. damicornis at One Tree Island "shows a range of colony colors
+  from pink to brown", and the protein of the pink pigment (pocilloporin) is absent in the
+  brown morph.
+- Read in the same paper, for a later look at the `pink` form (not changed here):
+  pocilloporin absorbs at 560 nm and at 390 nm, and "is not fluorescent for excitation at
+  either of its λmax"; the pigments of the pink morphs of Seriatopora hystrix and
+  Stylophora pistillata also absorb at 560 nm, those of blue and purple Acropora at 590 and
+  580 nm. The `pink` form's red fluorescent protein still has no source.
+- No source for a pigment of xenia was found on 2026-12-08 (searches of the literature on
+  Xeniidae and coral fluorescent proteins), so xenia keeps its one form.
+- A tank made before this takes the form in with `reef migrate` (the species values are
+  replaced by the program's).

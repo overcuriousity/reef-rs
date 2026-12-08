@@ -27,21 +27,11 @@ const DEAD = 8;
 const PINK = SPRITES.pocillopora.pink;
 const GREEN = SPRITES.pocillopora.green;
 const XENIA = SPRITES.xenia.cream;
-const LEANS = ["upright", "slight", "strong"];
 
 const bands = (v) => (typeof v === "number" ? new Array(B).fill(v) : v);
 function flat(w, h, refl, alpha = 255) {
   const m = { width: w, height: h, refl: new Float32Array(w * h * B), alpha: new Uint8Array(w * h).fill(alpha) };
   for (let i = 0; i < w * h; i++) m.refl.set(bands(refl), i * B);
-  return m;
-}
-function strip(fw, fh, n, refl, opaque = () => true) {
-  const m = flat(fw * n, fh, 0, 0);
-  for (let f = 0; f < n; f++) for (let y = 0; y < fh; y++) for (let x = 0; x < fw; x++) {
-    const i = y * fw * n + f * fw + x;
-    m.refl.set(bands(typeof refl === "function" ? refl(f) : refl), i * B);
-    m.alpha[i] = opaque(f, x, y) ? 255 : 0;
-  }
   return m;
 }
 const BROWN = BAND_NM.map((nm) => 0.15 + (0.45 * (nm - 390)) / 300);
@@ -66,13 +56,7 @@ function materials(over = {}) {
     [PINK.swatch]: flat(8, 8, BROWN),
     [GREEN.swatch]: flat(8, 8, BROWN),
     [XENIA.swatch]: flat(8, 8, BROWN),
-    [XENIA.bud]: flat(36, 12, CREAM, 0),
   };
-  for (const lean of LEANS) {
-    m[PINK.polyp[lean]] = flat(12, 3, 0.5, 0);
-    m[GREEN.polyp[lean]] = flat(12, 3, 0.5, 0);
-    m[XENIA.pulse[lean]] = flat(72, 12, CREAM, 0);
-  }
   return Object.assign(m, over);
 }
 
@@ -249,6 +233,29 @@ function glowSamples(plain, glow) {
   return out;
 }
 
+test("the_polyps_of_a_glowing_form_glow_when_they_are_out", () => {
+  const species = baseSpecies();
+  species[0].forms[0].pigments = [{ ...RED, quantum_yield: 0 }];
+  const glowing = baseSpecies();
+  glowing[0].forms[0].pigments = [{ ...RED, quantum_yield: 0.5 }];
+  const cells = [];
+  for (let y = 96; y < 104; y++) for (let x = 6; x < 14; x++) cells.push({ x, y });
+  const lit = (ext) => {
+    const patches = cells.map(() => ({ light: 50, ext }));
+    const plain = setUp({ cells, patches, species, options: { shading: 0 } });
+    const glow = setUp({ cells, patches, species: glowing, options: { shading: 0 } });
+    let n = 0;
+    for (let y = 0; y < plain.scene.height; y++) for (let x = 0; x < PW; x++) {
+      if ((x * 3 + y * 5) % 7 === 0 || !changed(plain, x, y)) continue;
+      if (px(glow.cs.pixels, x, y)[0] > px(plain.cs.pixels, x, y)[0]) n++;
+    }
+    return n;
+  };
+  // off the tissue's glowing pattern only the polyps glow, and only when they are out
+  assert.equal(lit(0), 0);
+  assert.ok(lit(255) > 0, "the polyps glow");
+});
+
 test("fluorescence_only_on_living_tissue", () => {
   const species = baseSpecies();
   species[0].forms[0].pigments = [{ ...RED, quantum_yield: 0 }];
@@ -256,7 +263,8 @@ test("fluorescence_only_on_living_tissue", () => {
   glowing[0].forms[0].pigments = [{ ...RED, quantum_yield: 0.5 }];
   const cells = [];
   for (let y = 98; y < 102; y++) for (let x = 8; x < 12; x++) cells.push({ x, y });
-  const patches = cells.map(() => ({ light: 50 }));
+  // (polyps in: the glow of the tissue alone)
+  const patches = cells.map(() => ({ light: 50, ext: 0 }));
   const plain = setUp({ cells, patches, species, options: { shading: 0 } });
   const glow = setUp({ cells, patches, species: glowing, options: { shading: 0 } });
   let patterned = 0;
@@ -322,8 +330,7 @@ test("nothing_moves_in_still_water_with_polyps_out", () => {
 });
 
 test("a_piece_adrift_is_drawn_at_its_depth", () => {
-  const bud = strip(12, 12, 3, CREAM, (_f, x, y) => x >= 3 && x < 9 && y >= 3 && y < 9);
-  const mats = materials({ [XENIA.bud]: bud });
+  const mats = materials();
   const atDepth = (depth) => setUp({
     colonies: [colony(20, 1, 0, 1, true, 0, { cells: 0, adrift: { x: 10, y: 45, depth } })],
     mats, emptyShapes: true,
@@ -510,9 +517,7 @@ function armsOnRing(set, endY) {
 test("a_xenia_polyp_opens_eight_feathered_arms_and_closes_to_a_fist", () => {
   const species = baseSpecies();
   species[1].soft.polyps_max = 1;
-  // crown sprites as round blobs, the shape the present art shows
-  const blob = (n) => strip(12, 12, n, CREAM, (_f, x, y) => (x - 5.5) ** 2 + (y - 5.5) ** 2 < 16);
-  const mats = materials({ [XENIA.pulse.upright]: blob(6), [XENIA.pulse.slight]: blob(6), [XENIA.pulse.strong]: blob(6), [XENIA.bud]: blob(3) });
+  const mats = materials();
   const steps = Array.from({ length: 10 }, (_, i) => [10, 120 - i]);
   const set = xeniaSet({ steps, ext: 255, pulse: 255, mats, species });
   const [, endY] = project(PW, 21, 2 * 111, DEPTH.rock).map(Math.round);
@@ -620,6 +625,25 @@ test("a_stony_colony_is_dotted_with_corallites", () => {
     if (around.every(([i, j]) => brightness(px(set.cs.pixels, x + i, y + j)) > 1.12 * v)) dots++;
   }
   assert.ok(dots >= drawn.length / 14, `${dots} dark points on ${drawn.length} pixels`);
+});
+
+test("a_stony_colony_with_its_polyps_out_is_fuzzier_and_paler_than_with_them_in", () => {
+  const at = (ext) => pocilloporaFrag({ rock: false, shading: 0, ext });
+  const shut = at(0), half = at(128), out = at(255);
+  const n = (set) => drawnOf(set, 0).length;
+  // the tentacles reach beyond the outline, further the further they are out
+  assert.ok(n(shut) < n(half) && n(half) < n(out), `pixels of the colony: ${n(shut)}, ${n(half)}, ${n(out)}`);
+  // the polyps, with fewer symbionts than the tissue, are paler than it
+  const mean = (set) => {
+    const list = drawnOf(shut, 0);
+    return list.reduce((sum, [x, y]) => sum + brightness(px(set.cs.pixels, x, y)), 0) / list.length;
+  };
+  assert.ok(mean(out) > 1.03 * mean(shut), `the colony's mean ${mean(out).toFixed(1)} out, ${mean(shut).toFixed(1)} in`);
+  // and a little more out changes the picture: no polyp switches on and off alone
+  const almost = at(240);
+  let differ = 0;
+  for (const [x, y] of drawnOf(out, 0)) if (brightness(px(almost.cs.pixels, x, y)) !== brightness(px(out.cs.pixels, x, y))) differ++;
+  assert.ok(differ > 20, `${differ} pixels differ between 240 and 255 out`);
 });
 
 test("every_growing_tip_shows_as_a_blunt_paler_branch_end", () => {

@@ -32,7 +32,7 @@ class SurfaceTests(unittest.TestCase):
     def test_skeleton_and_swatches(self):
         self.assertEqual(self.by_name["pocillopora_skeleton_tile_base.png"].frame_size, (16, 16))
         self.assertEqual(self.by_name["pocillopora_skeleton_tile_detail.png"].frame_size, (64, 64))
-        self.assertEqual(len(create_symbionts()), 3)
+        self.assertEqual(len(create_symbionts()), 4)
         self.assertTrue(all(asset.kind == "swatch" for asset in create_symbionts()))
 
 
