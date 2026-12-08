@@ -161,7 +161,8 @@ pub struct GroupRation {
 /// Corals: `feed_share_per_day` of the carbon in the living colonies' tissue, as food of
 /// `equipment.food_c`; what they ate is the corals' `yesterday.eaten_c` in the same food.
 /// Then each animal species of the tank, in the tank's order: its `feed_share` of its animals'
-/// carbon (structure and reserve), and what they ate (of every food, as for the corals).
+/// carbon (structure and reserve), and what they ate (of every food, as for the corals); its
+/// count is of real animals.
 pub fn feeding_groups(world: &World) -> Vec<GroupRation> {
     let p = &world.params.equipment;
     let grams = |c: f64| {
@@ -183,7 +184,7 @@ pub fn feeding_groups(world: &World) -> Vec<GroupRation> {
         let carbon: f64 = of.clone().map(|a| a.carbon()).sum();
         groups.push(GroupRation {
             group: def.name.clone(),
-            count: of.count(),
+            count: of.count() * def.represents as usize,
             suggested_g_day: grams(def.body.feed_share * carbon),
             eaten_yesterday_g: animals.yesterday.eaten_c_of(k as u16) / p.food_c,
         });
@@ -479,7 +480,7 @@ mod tests {
         let share = w.animals.defs[0].body.feed_share;
         let carbon: f64 = w.animals.list.iter().map(|a| a.carbon()).sum();
         let groups = feeding_groups(&w);
-        assert_eq!((groups[1].group.as_str(), groups[1].count), ("tisbe", n));
+        assert_eq!((groups[1].group.as_str(), groups[1].count), ("tisbe", 10 * n), "real copepods");
         assert_eq!(groups[1].suggested_g_day, share * carbon / p.food_c);
         assert!(groups[1].suggested_g_day > 0.0);
         // without corals, the copepods alone are fed

@@ -75,7 +75,8 @@ pub struct Animals {
     pub yesterday: AnimalDay,
 }
 
-/// What happened to the animals of all species in a tank day.
+/// What happened to the animals of all species in a tank day. Counts are of real animals (each
+/// simulated animal stands for its species' `represents`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct AnimalDay {
     /// Carbon eaten (films, drifting cells, particles and keeper food), mol C.
@@ -119,6 +120,12 @@ impl Animal {
 }
 
 impl Animals {
+    /// How many real animals one simulated animal of `species` stands for (1 for a species the
+    /// program does not know).
+    pub fn represented(&self, species: u16) -> u64 {
+        self.defs.get(usize::from(species)).map_or(1, |d| u64::from(d.represents))
+    }
+
     /// No animals, the built-in species.
     pub fn new() -> Animals {
         Animals {

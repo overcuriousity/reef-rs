@@ -1623,7 +1623,7 @@ impl World {
         for (a, (out, m)) in list.into_iter().zip(moved) {
             if m == Moved::Exported {
                 self.ledger.exported.add(biomass_elements().scaled(a.carbon()));
-                self.animals.today.exported += 1;
+                self.animals.today.exported += self.animals.represented(a.species);
             } else {
                 kept.push(a);
                 outs.push(out);
@@ -1682,8 +1682,9 @@ impl World {
             }
             self.ledger.water_o += r.d_h2o;
             self.animals.today.ate(a.species, r.ate_c);
+            let real = u64::from(def.represents);
             if r.died {
-                self.animals.today.died += 1;
+                self.animals.today.died += real;
                 continue;
             }
             a.c += r.d_c;
@@ -1695,7 +1696,7 @@ impl World {
             let mut rng = crate::rng::Rng::new(seed ^ SALT_BREED, step, a.id);
             let young = breed(def, &mut a, &out, dt_s, &mut rng, &mut next_id, sigma, scent_sigma);
             list.push(a);
-            self.animals.today.born += young.len() as u64;
+            self.animals.today.born += young.len() as u64 * real;
             list.extend(young);
         }
         self.animals.next_id = next_id;
@@ -2108,7 +2109,7 @@ impl World {
                 at -= p.2;
             }
             prey[pick.0].push((pick.1, a.carbon()));
-            self.animals.today.caught += 1;
+            self.animals.today.caught += self.animals.represented(a.species);
             self.animals.today.caught_c += a.carbon();
         }
         self.animals.list = kept;
@@ -3600,6 +3601,19 @@ mod tests {
         // the same draws: what retracted polyps catch, extended polyps catch too
         let left: std::collections::BTreeSet<u64> = floor.animals.list.iter().map(|a| a.id).collect();
         assert!(out.animals.list.iter().all(|a| left.contains(&a.id)));
+    }
+
+    #[test]
+    fn a_caught_representative_counts_ten_and_books_its_carbon() {
+        let mut w = prey_world(0, 1.0);
+        let before_n = w.animals.list.len();
+        let before_c: f64 = w.animals.list.iter().map(|a| a.carbon()).sum();
+        coral_step_now(&mut w);
+        let lost = (before_n - w.animals.list.len()) as u64;
+        assert!(lost > 0);
+        assert_eq!(w.animals.today.caught, 10 * lost, "real copepods");
+        let left_c: f64 = w.animals.list.iter().map(|a| a.carbon()).sum();
+        assert!((w.animals.today.caught_c - (before_c - left_c)).abs() <= 1e-12 * before_c);
     }
 
     #[test]

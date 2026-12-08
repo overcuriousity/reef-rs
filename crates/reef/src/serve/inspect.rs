@@ -520,6 +520,8 @@ fn animal(world: &World, id: u32) -> Result<Value, InspectError> {
         "since_meal_h": a.since_meal_s / 3_600.0,
         "brooding": a.brood_s > 0.0,
         "harm": a.harm,
+        "represents": def.represents,
+        "dials": def.dials.iter().zip(a.dials.0).map(|(d, v)| json!({ "name": d.name, "value": v })).collect::<Vec<_>>(),
     }))
 }
 
@@ -1022,6 +1024,20 @@ mod tests {
         assert_eq!(heads.iter().map(|h| h.as_u64().unwrap()).sum::<u64>(), 4);
         assert_eq!(v["hi"], 3.0);
         assert_eq!((v["cells"][g.w + 2].as_u64(), v["cells"][1].as_u64()), (Some(254), Some(0)));
+    }
+
+    #[test]
+    fn animal_answer_names_its_representation_and_dials() {
+        let w = world(7);
+        let a = &w.animals.list[2];
+        let v = answer(&w, &Question::Animal { id: a.id as u32 }, false).unwrap();
+        assert_eq!(v["represents"], 10);
+        let dials = v["dials"].as_array().unwrap();
+        let names: Vec<&str> = dials.iter().map(|d| d["name"].as_str().unwrap()).collect();
+        assert_eq!(names, reef_core::animal::rule::Rule::Tisbe.dial_names());
+        for (d, want) in dials.iter().zip(a.dials.0) {
+            assert_eq!(d["value"].as_f64(), Some(f64::from(want)));
+        }
     }
 
     #[test]
@@ -1789,7 +1805,7 @@ mod tests {
         assert_eq!(v["feeding"]["groups"][0]["count"], 0);
         // no corals: the copepods the live rock brought are all that ask for food
         assert_eq!(v["feeding"]["groups"][1]["group"], "tisbe");
-        assert_eq!(v["feeding"]["groups"][1]["count"], w.animals.list.len());
+        assert_eq!(v["feeding"]["groups"][1]["count"], 10 * w.animals.list.len(), "real copepods");
         assert_eq!(v["feeding"]["suggested_g_day"], v["feeding"]["groups"][1]["suggested_g_day"]);
         assert!(v["feeding"]["cap_g_day"].as_f64().unwrap() > 0.0);
         assert_eq!(v["water"]["readings"].as_array().unwrap().len(), 4);
