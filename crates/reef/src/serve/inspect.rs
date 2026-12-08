@@ -251,7 +251,7 @@ fn fit(world: &World, known: &Known, name: &str, layer: Layer, x: usize, y: usiz
     let snapped =
         frag::nearest_place(&world.corals, [&world.grid, &world.front], i, layer, x, y, SNAP_CELLS, &world.params);
     let (px, py) = snapped.unwrap_or((x, y));
-    let f = place::fit(world, &known.noon, needs, i, layer, px, py);
+    let f = place::fit(world, &known.noon, &world.speeds(), needs, i, layer, px, py);
     let behind = (layer == Layer::Front).then_some(&world.grid);
     let shape = snapped.and_then(|(sx, sy)| {
         Corals::shape_of(&world.fine(layer), behind, &world.corals.species[i], sx, sy, Frag::Shop).ok()
@@ -1385,7 +1385,7 @@ mod tests {
                 );
             }
             // the verdict is the snapped place's
-            let f = place::fit(&w, &known.noon, &known.needs[species], species, Layer::Rock, px, py);
+            let f = place::fit(&w, &known.noon, &w.speeds(), &known.needs[species], species, Layer::Rock, px, py);
             assert_eq!((v["can_place"].as_bool(), v["reason"].is_null()), (Some(true), true));
             assert_eq!(v["par_noon"], json!(f.par_noon));
             assert_eq!(v["flow_m_s"], json!(f.flow_m_s));

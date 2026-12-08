@@ -536,6 +536,22 @@ impl Corals {
         n_patches: usize,
         frag: frag::Frag,
     ) -> Result<(), String> {
+        self.placeable_shape(grids, species, layer, x, y, p, n_patches, frag).map(|_| ())
+    }
+
+    /// `can_place_beside`, giving the frag's shape where it may be set.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn placeable_shape(
+        &self,
+        grids: [&Grid; 2],
+        species: usize,
+        layer: Layer,
+        x: usize,
+        y: usize,
+        p: &Params,
+        n_patches: usize,
+        frag: frag::Frag,
+    ) -> Result<frag::FragShape, String> {
         let Some(sp) = self.species.get(species) else {
             return Err(format!("there is no coral species {species}"));
         };
@@ -544,12 +560,13 @@ impl Corals {
         if !fine.in_bounds(x as i64, y as i64) {
             return Err(format!("fine cell ({x}, {y}) lies outside the tank"));
         }
-        let cells = Corals::shape_of(&fine, behind, sp, x, y, frag)?.cells;
+        let shape = Corals::shape_of(&fine, behind, sp, x, y, frag)?;
+        let cells = &shape.cells;
         if cells.iter().any(|(_, cy)| *cy == 0) {
             return Err("a frag may not reach the surface row".into());
         }
         let occ = &self.occ[layer as usize];
-        for (cx, cy) in &cells {
+        for (cx, cy) in cells {
             for ny in cy.saturating_sub(2)..=(cy + 2).min(occ.h - 1) {
                 for nx in cx.saturating_sub(2)..=(cx + 2).min(occ.w - 1) {
                     if occ.get(nx, ny) != FREE {
@@ -578,7 +595,7 @@ impl Corals {
         if n_patches + patches > p.coral.max_patches {
             return Err(format!("the tank holds as many coral patches as it may ({})", p.coral.max_patches));
         }
-        Ok(())
+        Ok(shape)
     }
 
     /// Takes colony `id` out of the tank, living or dead: its cells are water again. Returns

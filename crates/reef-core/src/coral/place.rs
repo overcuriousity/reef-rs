@@ -8,6 +8,7 @@ use crate::coral::Corals;
 use crate::coral::frag::Frag;
 use crate::coral::needs::Needs;
 use crate::flow::Flow;
+use crate::grid::CellKind;
 use crate::light::{LightField, N_BANDS, light_from_profile, row_profile_under};
 use crate::world::World;
 
@@ -64,8 +65,14 @@ impl NoonLight {
         let fine = world.fine(layer);
         let behind = (layer == Layer::Front).then_some(&world.grid);
         let cells = Corals::shape_of(&fine, behind, sp, x, y, Frag::Shop).ok()?.cells;
+        self.par_of(layer, fine.occ.w, &cells)
+    }
+
+    /// The largest PAR over `cells`, fine cells of `layer` (a fine grid `w` wide); `None` for
+    /// no cells.
+    pub fn par_of(&self, layer: Layer, w: usize, cells: &[(usize, usize)]) -> Option<f64> {
         let field = &self.light[layer as usize];
-        cells.iter().map(|(cx, cy)| LightField::par(&field.cell[cy * fine.occ.w + cx])).reduce(f64::max)
+        cells.iter().map(|(cx, cy)| LightField::par(&field.cell[cy * w + cx])).reduce(f64::max)
     }
 }
 
@@ -118,11 +125,22 @@ fn speed(world: &World, speeds: &[Flow; 2], layer: Layer, x: usize, y: usize) ->
     speeds[layer as usize].speed[ey * g.w + ex] as f64
 }
 
-/// A frag of `species` (whose needs are `needs`) at fine cell (x, y) of `layer`. Reads only.
-pub fn fit(world: &World, noon: &NoonLight, needs: &Needs, species: usize, layer: Layer, x: usize, y: usize) -> Fit {
+/// A frag of `species` (whose needs are `needs`) at fine cell (x, y) of `layer`, in the
+/// current's speeds `speeds` (`World::speeds`, which a caller asking often keeps). Reads only.
+#[allow(clippy::too_many_arguments)]
+pub fn fit(
+    world: &World,
+    noon: &NoonLight,
+    speeds: &[Flow; 2],
+    needs: &Needs,
+    species: usize,
+    layer: Layer,
+    x: usize,
+    y: usize,
+) -> Fit {
     let can_place = world.corals.can_place_shop([&world.grid, &world.front], species, layer, x, y, &world.params);
     let par_noon = noon.par_at(world, species, layer, x, y);
-    let flow_m_s = speed(world, &world.speeds(), layer, x, y);
+    let flow_m_s = speed(world, speeds, layer, x, y);
     Fit { can_place, par_noon, flow_m_s, light: light_level(par_noon, needs), flow: flow_level(flow_m_s, needs) }
 }
 
@@ -142,31 +160,62 @@ pub struct Places {
     pub flow_most: f64,
 }
 
+/// A place where a shop frag of a species can stand: its layer and fine cell, how its noon
+/// light and current compare with the species' needs, and, in the front layer, whether the
+/// frag there lies over rock of the rock layer (a cell of it has rock behind it: the picture
+/// draws such a colony at the rock's depth, against its face). Always false in the rock layer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot {
+    pub layer: Layer,
+    pub x: u16,
+    pub y: u16,
+    pub light: Level,
+    pub flow: Level,
+    pub over_rock: bool,
+}
+
 /// Counts the places over every fine cell of both layers where `Corals::can_place` is `Ok`.
 /// Reads only.
 pub fn places(world: &World, noon: &NoonLight, needs: &Needs, species: usize) -> Places {
+    places_and_spots(world, noon, &world.speeds(), needs, species).0
+}
+
+/// `places`, with the places themselves (`Spot`), the rock layer's first, each layer row by
+/// row from the top; in the current's speeds `speeds` (`World::speeds`). Reads only.
+pub fn places_and_spots(
+    world: &World,
+    noon: &NoonLight,
+    speeds: &[Flow; 2],
+    needs: &Needs,
+    species: usize,
+) -> (Places, Vec<Spot>) {
     let mut out = Places::default();
+    let mut spots = Vec::new();
     let grids = [&world.grid, &world.front];
     let n_patches = world.corals.n_patches();
-    let speeds = world.speeds();
     for layer in [Layer::Rock, Layer::Front] {
         let fine = world.fine(layer);
         let (w, h) = (fine.occ.w, fine.occ.h);
         for y in 0..h {
             for x in 0..w {
                 // a frag takes its own cell: most cells fail here, before its shape is made
-                if !fine.is_water(x, y)
-                    || world
-                        .corals
-                        .can_place_beside(grids, species, layer, x, y, &world.params, n_patches, Frag::Shop)
-                        .is_err()
-                {
+                if !fine.is_water(x, y) {
                     continue;
                 }
-                let par = noon.par_at(world, species, layer, x, y);
-                let flow_m_s = speed(world, &speeds, layer, x, y);
-                let lit = light_level(par, needs) == Level::Ok;
-                let swept = flow_level(flow_m_s, needs) == Level::Ok;
+                let Ok(shape) =
+                    world.corals.placeable_shape(grids, species, layer, x, y, &world.params, n_patches, Frag::Shop)
+                else {
+                    continue;
+                };
+                let par = noon.par_of(layer, w, &shape.cells);
+                let flow_m_s = speed(world, speeds, layer, x, y);
+                let light = light_level(par, needs);
+                let flow = flow_level(flow_m_s, needs);
+                let over_rock = layer == Layer::Front
+                    && shape.cells.iter().any(|(cx, cy)| world.grid.kind(cx / FINE, cy / FINE) == CellKind::Rock);
+                spots.push(Spot { layer, x: x as u16, y: y as u16, light, flow, over_rock });
+                let lit = light == Level::Ok;
+                let swept = flow == Level::Ok;
                 out.par_most = out.par_most.max(par.unwrap_or(0.0));
                 out.flow_most = out.flow_most.max(flow_m_s);
                 out.standable += 1;
@@ -176,7 +225,7 @@ pub fn places(world: &World, noon: &NoonLight, needs: &Needs, species: usize) ->
             }
         }
     }
-    out
+    (out, spots)
 }
 
 #[cfg(test)]
@@ -211,7 +260,7 @@ mod tests {
             .map(|i| (i % fw, i / fw))
             .find(|(x, y)| w.grid.kind(x / FINE, y / FINE) == CellKind::Rock)
             .unwrap();
-        let f = fit(&w, &noon, &needs(Some(1.0), None, Some(0.0)), 0, Layer::Rock, x, y);
+        let f = fit(&w, &noon, &w.speeds(), &needs(Some(1.0), None, Some(0.0)), 0, Layer::Rock, x, y);
         let sp = &w.corals.species[0];
         let why = Corals::shape_of(&w.fine(Layer::Rock), None, sp, x, y, Frag::Shop).unwrap_err();
         assert_eq!(f.can_place, Err(why));
@@ -224,7 +273,7 @@ mod tests {
         let mut w = coral_world(3);
         w.equip.lamp_caps.iter_mut().for_each(|c| *c = 0.0);
         let (x, y) = standable(&w);
-        let f = fit(&w, &NoonLight::of(&w), &needs(Some(1.0), None, Some(0.0)), 1, Layer::Rock, x, y);
+        let f = fit(&w, &NoonLight::of(&w), &w.speeds(), &needs(Some(1.0), None, Some(0.0)), 1, Layer::Rock, x, y);
         assert_eq!(f.can_place, Ok(()));
         assert_eq!(f.par_noon, Some(0.0));
         assert_eq!(f.light, Level::TooLittle);
@@ -234,7 +283,7 @@ mod tests {
     fn a_place_brighter_than_the_stress_light_is_too_much() {
         let w = coral_world(3);
         let (x, y) = standable(&w);
-        let f = fit(&w, &NoonLight::of(&w), &needs(Some(0.5), Some(1.0), Some(0.0)), 1, Layer::Rock, x, y);
+        let f = fit(&w, &NoonLight::of(&w), &w.speeds(), &needs(Some(0.5), Some(1.0), Some(0.0)), 1, Layer::Rock, x, y);
         assert!(f.par_noon.unwrap() > 1.0);
         assert_eq!(f.light, Level::TooMuch);
     }
@@ -247,17 +296,17 @@ mod tests {
         let par = noon.par_at(&w, 1, Layer::Rock, x, y).unwrap();
         // both ends are inclusive
         for (least, most) in [(Some(1.0), None), (Some(par), Some(par)), (Some(1.0), Some(1e6))] {
-            let f = fit(&w, &noon, &needs(least, most, Some(0.0)), 1, Layer::Rock, x, y);
+            let f = fit(&w, &noon, &w.speeds(), &needs(least, most, Some(0.0)), 1, Layer::Rock, x, y);
             assert_eq!((f.light, f.flow), (Level::Ok, Level::Ok), "{least:?} {most:?}");
         }
         // no light is enough for a species without a least light; more current is not too much
-        let f = fit(&w, &noon, &needs(None, None, Some(1e6)), 1, Layer::Rock, x, y);
+        let f = fit(&w, &noon, &w.speeds(), &needs(None, None, Some(1e6)), 1, Layer::Rock, x, y);
         assert_eq!((f.light, f.flow), (Level::TooLittle, Level::TooLittle));
         let ex = (x / FINE, y / FINE);
         assert_eq!(f.flow_m_s, w.speed_rock(ex.0, ex.1) as f64);
         // a front place's current is the front layer's own
         let (fx, fy) = frag_site(&w, 1, Layer::Front, 0, 0);
-        let f = fit(&w, &noon, &needs(None, None, None), 1, Layer::Front, fx, fy);
+        let f = fit(&w, &noon, &w.speeds(), &needs(None, None, None), 1, Layer::Front, fx, fy);
         assert_eq!(f.flow_m_s, w.speed_front(fx / FINE, fy / FINE) as f64);
     }
 
@@ -287,7 +336,7 @@ mod tests {
                 for (x, y) in (0..occ.w * occ.h).map(|i| (i % occ.w, i / occ.w)) {
                     if w.corals.can_place_shop([&w.grid, &w.front], species, layer, x, y, &w.params).is_ok() {
                         standable += 1;
-                        let f = fit(&w, &noon, &n, species, layer, x, y);
+                        let f = fit(&w, &noon, &w.speeds(), &n, species, layer, x, y);
                         par_most = par_most.max(f.par_noon.unwrap());
                         flow_most = flow_most.max(f.flow_m_s);
                     }
@@ -306,13 +355,60 @@ mod tests {
     }
 
     #[test]
+    fn spots_are_the_standable_cells_with_their_levels() {
+        let w = coral_world(3);
+        let noon = NoonLight::of(&w);
+        let speeds = w.speeds();
+        let n = needs(Some(50.0), Some(200.0), Some(0.05));
+        for species in 0..2 {
+            let (counts, spots) = places_and_spots(&w, &noon, &speeds, &n, species);
+            assert_eq!(counts, places(&w, &noon, &n, species));
+            assert_eq!(spots.len(), counts.standable as usize);
+            let mut want = Vec::new();
+            for layer in [Layer::Rock, Layer::Front] {
+                let occ = &w.corals.occ[layer as usize];
+                for (x, y) in (0..occ.w * occ.h).map(|i| (i % occ.w, i / occ.w)) {
+                    if w.corals.can_place_shop([&w.grid, &w.front], species, layer, x, y, &w.params).is_ok() {
+                        want.push((layer, x, y));
+                    }
+                }
+            }
+            let got: Vec<_> = spots.iter().map(|s| (s.layer, s.x as usize, s.y as usize)).collect();
+            assert_eq!(got, want);
+            for s in &spots {
+                let f = fit(&w, &noon, &speeds, &n, species, s.layer, s.x as usize, s.y as usize);
+                assert_eq!((s.light, s.flow), (f.light, f.flow), "{s:?}");
+                if s.layer == Layer::Rock {
+                    assert!(!s.over_rock);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_front_spot_against_the_rock_is_over_rock() {
+        let w = coral_world(3);
+        let noon = NoonLight::of(&w);
+        let n = needs(None, None, None);
+        let (_, spots) = places_and_spots(&w, &noon, &w.speeds(), &n, 0);
+        let over = |s: &Spot| {
+            let shape = Corals::shape_of(&w.fine(Layer::Front), Some(&w.grid), &w.corals.species[0], s.x as usize,
+                s.y as usize, Frag::Shop).unwrap();
+            shape.cells.iter().any(|(cx, cy)| w.grid.kind(cx / FINE, cy / FINE) == crate::grid::CellKind::Rock)
+        };
+        let front: Vec<&Spot> = spots.iter().filter(|s| s.layer == Layer::Front).collect();
+        assert!(front.iter().any(|s| s.over_rock) && front.iter().any(|s| !s.over_rock));
+        assert!(front.iter().all(|s| s.over_rock == over(s)));
+    }
+
+    #[test]
     fn making_the_noon_light_does_not_change_the_world() {
         let w = coral_world(3);
         let before = w.clone();
         let noon = NoonLight::of(&w);
         let n = needs(Some(1.0), None, Some(0.0));
         places(&w, &noon, &n, 0);
-        fit(&w, &noon, &n, 1, Layer::Rock, 10, 10);
+        fit(&w, &noon, &w.speeds(), &n, 1, Layer::Rock, 10, 10);
         assert_eq!(w.to_bytes(), before.to_bytes());
         assert_eq!((&w.light, &w.light_front), (&before.light, &before.light_front));
     }
