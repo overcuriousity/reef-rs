@@ -30,7 +30,9 @@
 //!   QY      light.quantum_yield
 //!   PEAK    light.pigment_peak
 //!   COSTPHOTO microbe.cost_photo
+//!   MAINTPHOTO microbe.maint_photo
 //!   LAMP    equipment.surface_par, µmol photons/m²/s at the surface at full power
+//!   NODOSE  1 = stop after DAYS: no dose test (with FEED unset)
 //!   FILMS   1 = each day also the drawn films: median and 10th percentile transmission at
 //!           450/550/650 nm of the rock faces and of sand touching water, carbon per pigment
 //!           on faces, backs and sand, in mg C per m2 of drawn area for faces and sand
@@ -130,6 +132,7 @@ fn runin_probe() {
     p.light.quantum_yield = env("QY", p.light.quantum_yield);
     p.light.pigment_peak = env("PEAK", p.light.pigment_peak);
     p.microbe.cost_photo = env("COSTPHOTO", p.microbe.cost_photo);
+    p.microbe.maint_photo = env("MAINTPHOTO", p.microbe.maint_photo);
     let films = env("FILMS", 0.0) == 1.0;
     let days = env("DAYS", 20.0) as u64;
     let seed = env("SEED", 11.0) as u64;
@@ -164,9 +167,20 @@ fn runin_probe() {
             println!("{}", films_line(&w));
         }
         if day < days {
-            for _ in 0..STEPS_PER_DAY {
+            // the day's hourly peaks of ammonia and nitrite, µmol/L, and the hour of the nitrite peak
+            let (mut tan_max, mut no2_max, mut no2_hour) = (0.0f64, 0.0f64, 0u64);
+            for i in 0..STEPS_PER_DAY {
                 w.step();
+                if (i + 1) % 360 == 0 {
+                    tan_max = tan_max.max(micromolar(&w, Field::Tan));
+                    let no2 = micromolar(&w, Field::No2);
+                    if no2 > no2_max {
+                        no2_max = no2;
+                        no2_hour = (i + 1) / 360;
+                    }
+                }
             }
+            println!("  day {day:2} hourly peaks: TAN {tan_max:5.2} NO2 {no2_max:5.2} (hour {no2_hour})");
         }
     }
 
@@ -232,6 +246,10 @@ fn runin_probe() {
             return;
         }
         println!("and then the dose, the feeder going on");
+    }
+
+    if env("NODOSE", 0.0) == 1.0 {
+        return;
     }
 
     // the dose: 1 mg/L of ammonia = 0.055 mol/m3, added as ammonia (raises alkalinity alike)

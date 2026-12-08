@@ -18,7 +18,7 @@ use crate::equipment::Equipment;
 use crate::fields::{N_FIELDS, PoreFields};
 use crate::grid::Grid;
 use crate::inventory::Ledger;
-use crate::light::{LightField, N_BANDS, TankClock};
+use crate::light::{N_BANDS, TankClock};
 use crate::params::{CoralParams, EquipmentParams, Kinetics, LiveRock, Organic, Physics, PlumeParams, Start};
 use crate::plume::{Plume, PlumeDay};
 use crate::strain::Registry;
@@ -99,13 +99,13 @@ pub struct Params {
 }
 
 impl Params {
-    fn upgrade(self) -> crate::params::Params {
+    fn upgrade(self) -> super::v10::Params {
         let m = self.microbe;
         let l = self.light;
-        crate::params::Params {
+        super::v10::Params {
             physics: self.physics,
             organic: self.organic,
-            microbe: crate::params::Microbe {
+            microbe: super::v10::Microbe {
                 maint: m.maint,
                 q10: m.q10,
                 carry_frac: m.carry_frac,
@@ -261,9 +261,9 @@ pub struct World {
 }
 
 impl World {
-    /// The tank in the current format: the same tank, with the two new parameters.
-    pub fn upgrade(self) -> (crate::world::World, Vec<String>) {
-        let world = crate::world::World {
+    /// The tank in format 10: the same tank, with the two new parameters.
+    pub fn upgrade(self) -> (super::v10::World, Vec<String>) {
+        let world = super::v10::World {
             cfg: self.cfg,
             step: self.step,
             clock: self.clock,
@@ -277,11 +277,6 @@ impl World {
             reg: self.reg,
             equip: self.equip,
             ledger: self.ledger,
-            light: LightField::default(),
-            light_front: LightField::default(),
-            faces: Default::default(),
-            direct: Default::default(),
-            light_epoch: 0,
             light_profile: self.light_profile,
             params: self.params.upgrade(),
             growth_c: self.growth_c,
@@ -292,7 +287,6 @@ impl World {
             plumes: self.plumes,
             plume: self.plume,
             plume_day: self.plume_day,
-            cache: None,
         };
         (world, vec![NOTE.to_string()])
     }

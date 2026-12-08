@@ -166,7 +166,7 @@ fn gate_repeatable() {
 
 /// Fills the registry with 200 strains, copies of the seeds, present in every slot.
 fn crowd(w: &mut World) {
-    let n = w.grid.n_slots();
+    let n = w.n_slots();
     let seeds = seed_registry(n, 1.0, &w.params).strains;
     let mut strains: Vec<Strain> = Vec::new();
     for i in 0..200usize {
