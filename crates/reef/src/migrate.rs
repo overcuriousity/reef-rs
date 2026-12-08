@@ -546,26 +546,8 @@ mod tests {
     }
 
     #[test]
-    fn migrating_a_format_7_tank_notes_what_changed() {
-        let dir = temp_dir("format7");
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../reef-core/src/save/fixtures/tiny-v7.reef");
-        let v = migrate(&fixture, &dir.join("b.reef"), opts(0, true)).unwrap();
-        let text = table(&v);
-        assert_eq!(v.from_version, 7);
-        assert!(text.contains("file format 7 upgraded to 9"), "{text}");
-        assert!(
-            text.contains("note: format 7 upgraded to 8: the current computed in three dimensions, once"),
-            "{text}"
-        );
-        assert!(text.contains("note: format 8 upgraded to 9: every rock cell has a drawn face"), "{text}");
-        let b = load(&dir.join("b.reef")).unwrap();
-        assert_eq!(b.corals.colonies.len(), 3);
-        // the fixture was written while the default was 0.3: with its own parameters kept,
-        // the upgrade leaves the share as it was and says nothing of it
-        assert_eq!(b.params.equipment.feed_share_per_day, 0.3);
-        assert!(!text.contains("feeding share"), "{text}");
-        assert!(b.plume.is_empty() && b.plumes, "plumes start at nothing");
-        // a current file gets no such note
+    fn a_current_file_gets_no_upgrade_note() {
+        let dir = temp_dir("current");
         save::save(&calm(), &dir.join("c.reef")).unwrap();
         let v = migrate(&dir.join("c.reef"), &dir.join("d.reef"), opts(0, true)).unwrap();
         assert!(!table(&v).contains("upgraded"), "{}", table(&v));

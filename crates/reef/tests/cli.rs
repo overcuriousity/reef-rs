@@ -776,12 +776,14 @@ fn check_data_says_whether_the_program_reads_a_directory() {
     let o = reef(&dir, &["check-data", "bad"]);
     assert_eq!(o.status.code(), Some(1));
     assert!(stderr(&o).contains("world.reef"), "{}", stderr(&o));
-    let old = Path::new(env!("CARGO_MANIFEST_DIR")).join("../reef-core/src/save/fixtures/tiny-v7.reef");
+    // (format 8: the header's version rewritten; the checksum covers the payload only)
+    let mut old = std::fs::read(dir.join("a.reef")).unwrap();
+    old[8..12].copy_from_slice(&8u32.to_le_bytes());
     std::fs::create_dir_all(dir.join("old")).unwrap();
-    std::fs::copy(old, dir.join("old/world.reef")).unwrap();
+    std::fs::write(dir.join("old/world.reef"), old).unwrap();
     let o = reef(&dir, &["check-data", "old"]);
     assert_eq!(o.status.code(), Some(1));
-    assert!(stderr(&o).contains("reef migrate"), "an older format names the way over: {}", stderr(&o));
+    assert!(stderr(&o).contains("683fdf7"), "an older format names the program that carries it over: {}", stderr(&o));
     // a directory that is not there
     let o = reef(&dir, &["check-data", "missing"]);
     assert_eq!(o.status.code(), Some(1));

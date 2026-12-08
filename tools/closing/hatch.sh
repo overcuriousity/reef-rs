@@ -42,7 +42,7 @@ PY
 #    time, until its nitrate and phosphate no longer rise (at most 40 days in all).
 if [ ! -f c01.reef ]; then
   # "NOT SETTLED" is expected here: the tank is only carried over to the present format and rules.
-  "$R" migrate "${BASE_WORLD:?set BASE_WORLD to a format 8 or later tank}" --out base.reef --settle-days 0 || true
+  "$R" migrate "${BASE_WORLD:?set BASE_WORLD to a format 9 tank}" --out base.reef --settle-days 0 || true
   "$P" base.reef check.reef 0:stock0 1:stock0 0:naive 1:naive
   rm -rf log-01
   cp check.reef water.tmp.reef

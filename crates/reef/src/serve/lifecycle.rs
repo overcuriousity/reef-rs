@@ -412,28 +412,6 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// An archive entry of an older format comes back in the current one, before it runs a
-    /// step, and its log says that it was carried over.
-    #[test]
-    fn an_entry_of_an_older_format_is_restored_in_the_current_one_and_noted() {
-        let dir = with_tank("restore-v7", 3);
-        let old = archive_live(&dir, Why::NewAquarium, 10).unwrap().unwrap();
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tiny-v7.reef");
-        let entry = dir.join("archive").join(&old.id);
-        std::fs::copy(&fixture, entry.join("world.reef")).unwrap();
-        install(&dir, &small(5, 0), None, false).unwrap();
-        restore_archive(&dir, &old.id, 20).unwrap();
-        let (_, format) = save::load_any(&live_file_in(&dir)).unwrap();
-        assert_eq!(format, VERSION);
-        let log: String = std::fs::read_dir(dir.join("log"))
-            .unwrap()
-            .flatten()
-            .map(|e| std::fs::read_to_string(e.path()).unwrap_or_default())
-            .collect();
-        assert!(log.contains("file format 7 upgraded to 9"), "{log}");
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
     #[test]
     fn restoring_archives_the_live_tank_first() {
         let dir = with_tank("restore", 3);

@@ -30,9 +30,17 @@ fn current_only(loaded: Result<(World, u32), SaveError>) -> Result<World, SaveEr
     }
 }
 
-/// Why `path` cannot be loaded, for people; an older format points to `reef migrate`.
+/// Why `path` cannot be loaded, for people; an older format points to `reef migrate`, of this
+/// program where it carries that format over, else of the program that does.
 pub fn load_error(path: &Path, e: &SaveError) -> String {
     match e {
+        SaveError::UnsupportedVersion(v) if *v < reef_core::save::OLDEST => format!(
+            "{}: world file format {v} is older than this program's format {VERSION}, and this program \
+             reads no older one; carry the tank over with `reef migrate` of the program of commit 683fdf7 \
+             (formats 7 and 8; formats 2 to 6 first with that of commit e361680), see docs/deploy.md, \
+             \"Tanks of an older file format\"",
+            path.display()
+        ),
         SaveError::UnsupportedVersion(v) if *v < VERSION => format!(
             "{}: world file format {v} is older than this program's format {VERSION}; carry the tank \
              over with `reef migrate` first (see docs/deploy.md, \"Moving to a new build\")",
