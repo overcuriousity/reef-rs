@@ -171,18 +171,36 @@ try {
 
   // a click on each colony opens its sheet, which names its species; without the key no bar shows
   for (const [i, col] of colonies.entries()) {
-    // (a pixel of the colony as drawn: the one nearest the middle of what differs from the bare tank)
-    const own = drawn[i];
-    const mx = own.reduce((n, q) => n + q[0], 0) / own.length, my = own.reduce((n, q) => n + q[1], 0) / own.length;
-    const [ax, ay] = own.reduce((best, q) => ((q[0] - mx) ** 2 + (q[1] - my) ** 2 < (best[0] - mx) ** 2 + (best[1] - my) ** 2 ? q : best), own[0] || [2 * col.cells[0][0], 2 * col.cells[0][1]]);
-    const p = await clientPoint(page, ax, ay);
-    await page.mouse.click(p.x, p.y);
-    const named = await page.waitForFunction(([id, latin]) => {
-      const sheet = document.getElementById("inspector");
-      const sp = sheet.querySelector('[data-i="species"]');
-      return !sheet.hidden && sheet.querySelector('[data-i="title"]').textContent === `Colony ${id}` &&
-        sp !== null && sp.textContent.includes(latin) && sheet.querySelector("dl") !== null;
-    }, [col.id, col.latin], { timeout: 8000 }).catch(() => null);
+    // Where to click: a pixel of the colony itself. A colony also shades the rock and sand
+    // round it, so not every pixel that differs from the bare tank is the colony, and a xenia
+    // stalk sways and is thin. Tried in turn, the first that opens a sheet is taken:
+    // of the art pixels of its own cells that differ from the bare tank, the one nearest the
+    // middle of its cells; of all that differ, the one nearest the middle of its cells; and the
+    // one nearest the middle of all that differs.
+    const differs = drawn[i];
+    const differsSet = new Set(differs.map((q) => q.join()));
+    const ownCells = col.cells.flatMap(([x, y]) => [[2 * x, 2 * y], [2 * x + 1, 2 * y], [2 * x, 2 * y + 1], [2 * x + 1, 2 * y + 1]])
+      .filter((q) => differsSet.has(q.join()));
+    const nearest = (pts, mx, my) => pts.reduce((best, q) => (best === null || (q[0] - mx) ** 2 + (q[1] - my) ** 2 < (best[0] - mx) ** 2 + (best[1] - my) ** 2 ? q : best), null);
+    const cx = col.cells.reduce((n, c) => n + 2 * c[0] + 1, 0) / col.cells.length;
+    const cy = col.cells.reduce((n, c) => n + 2 * c[1] + 1, 0) / col.cells.length;
+    const dx = differs.reduce((n, q) => n + q[0], 0) / Math.max(1, differs.length);
+    const dy = differs.reduce((n, q) => n + q[1], 0) / Math.max(1, differs.length);
+    const tries = [nearest(ownCells, cx, cy), nearest(differs, cx, cy), nearest(differs, dx, dy)].filter((q) => q !== null);
+    let named = null, at = null;
+    for (const [ax, ay] of tries) {
+      const p = await clientPoint(page, ax, ay);
+      await page.mouse.click(p.x, p.y);
+      named = await page.waitForFunction(([id, latin]) => {
+        const sheet = document.getElementById("inspector");
+        const sp = sheet.querySelector('[data-i="species"]');
+        return !sheet.hidden && sheet.querySelector('[data-i="title"]').textContent === `Colony ${id}` &&
+          sp !== null && sp.textContent.includes(latin) && sheet.querySelector("dl") !== null;
+      }, [col.id, col.latin], { timeout: 4000 }).catch(() => null);
+      at = [ax, ay];
+      if (named !== null) break;
+    }
+    console.log(`colony ${col.id}: clicked at art ${at}, ${named !== null ? "its sheet opened" : "no sheet"}`);
     check(named !== null, `a click on colony ${col.id} did not open the sheet of ${col.latin}: "${await page.textContent("#inspector")}"`);
   }
   check(!(await page.isVisible("#selection")), "without the key a bar shows over the selected colony");
