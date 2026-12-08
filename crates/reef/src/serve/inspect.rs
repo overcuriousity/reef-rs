@@ -1247,7 +1247,7 @@ mod tests {
         let list = answer(&w, &Question::SpeciesList, false).unwrap();
         assert_eq!(list[0]["name"], "pocillopora_damicornis");
         assert_eq!(list[1]["plan"], "SoftStalked");
-        assert_eq!(list[0]["forms"], json!(["pink", "green"]));
+        assert_eq!(list[0]["forms"], json!(["pink", "green", "brown"]));
     }
 
     #[test]

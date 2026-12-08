@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 
 use crate::world::World;
 
+pub mod v9;
+
 pub const MAGIC: [u8; 8] = *b"REEFWRLD";
 /// Raise this whenever the serialised world changes shape, parameters included, so that an
 /// older file is refused instead of misread. 2: surface and flushing parameters (2026-12-03).
@@ -35,7 +37,11 @@ pub const MAGIC: [u8; 8] = *b"REEFWRLD";
 /// From here on the program reads format 9 alone (owner, 2026-12-08: no legacy is carried): a
 /// tank of format 7 or 8 is first carried to format 9 by the program of commit 683fdf7, one of
 /// formats 2 to 6 to format 7 by that of commit e361680 (`reef migrate` of each).
-pub const VERSION: u32 = 9;
+/// 10: two parameters, `microbe.cost_photo` (carbon fixed by light is built in at the cost of
+/// growth respiration) and `light.symbiont_peak` (the corals' symbionts keep their own
+/// absorption) (2026-12-08, the algae against their culture). This program reads formats 9
+/// and 10; format 9 is carried over by `v9`.
+pub const VERSION: u32 = 10;
 /// The oldest format this program carries over.
 pub const OLDEST: u32 = 9;
 const HEADER_LEN: usize = 8 + 4 + 8 + 4;
@@ -62,7 +68,7 @@ impl std::fmt::Display for SaveError {
             SaveError::UnsupportedVersion(v) => {
                 write!(
                     f,
-                    "world file format {v} is not supported (this program reads format {VERSION} only; a tank of format 7 or 8 is first carried to format 9 with `reef migrate` of the program of commit 683fdf7, one of formats 2 to 6 to format 7 with that of commit e361680)"
+                    "world file format {v} is not supported (this program reads formats {OLDEST} and {VERSION}; a tank of format 7 or 8 is first carried to format 9 with `reef migrate` of the program of commit 683fdf7, one of formats 2 to 6 to format 7 with that of commit e361680)"
                 )
             }
             SaveError::Corrupt => write!(f, "world file is damaged or incomplete"),
@@ -110,9 +116,15 @@ pub fn save(world: &World, path: &Path) -> Result<(), SaveError> {
 /// and says what it changed in the tank, for the notes of `reef migrate`.
 pub type Upgrade = fn(&[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError>;
 
-/// Upgrades from older formats: the format each applies to, and the function. None: the
-/// program reads its own format only (see `VERSION`).
-pub const UPGRADES: &[(u32, Upgrade)] = &[];
+/// Upgrades from older formats: the format each applies to, and the function.
+pub const UPGRADES: &[(u32, Upgrade)] = &[(9, upgrade_v9_to_v10)];
+
+/// Format 9 to 10: the tank stays as it is and gains two parameters; see `v9::World::upgrade`.
+fn upgrade_v9_to_v10(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {
+    let old: v9::World = postcard::from_bytes(payload).map_err(|_| SaveError::Corrupt)?;
+    let (world, notes) = old.upgrade();
+    Ok((world.to_bytes(), notes))
+}
 
 /// Reads a world from `path`, or says why it cannot be trusted.
 pub fn load(path: &Path) -> Result<World, SaveError> {
@@ -390,14 +402,45 @@ mod tests {
     }
 
     #[test]
-    fn format_10_is_refused() {
-        let dir = temp_dir("format10");
+    fn format_11_is_refused() {
+        let dir = temp_dir("format11");
         let path = dir.join("w.reef");
         save(&small_world(1), &path).unwrap();
         let mut bytes = std::fs::read(&path).unwrap();
-        bytes[8..12].copy_from_slice(&10u32.to_le_bytes());
+        bytes[8..12].copy_from_slice(&11u32.to_le_bytes());
         std::fs::write(&path, bytes).unwrap();
-        assert!(matches!(load(&path), Err(SaveError::UnsupportedVersion(10))));
+        assert!(matches!(load(&path), Err(SaveError::UnsupportedVersion(11))));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Writes `payload` as a world file of format `version`.
+    fn write_as(path: &Path, version: u32, payload: &[u8]) {
+        let mut bytes = MAGIC.to_vec();
+        bytes.extend_from_slice(&version.to_le_bytes());
+        bytes.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(&crc32fast::hash(payload).to_le_bytes());
+        bytes.extend_from_slice(payload);
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn a_format_9_tank_is_the_same_tank_with_the_two_new_parameters() {
+        let dir = temp_dir("format9");
+        let path = dir.join("w.reef");
+        let mut w = small_world(3);
+        w.params.light.pigment_peak = 6.5;
+        let payload = postcard::to_allocvec(&v9::World::from_current(&w)).unwrap();
+        write_as(&path, 9, &payload);
+        let (back, from, notes) = load_noted(&path).unwrap();
+        assert_eq!(from, 9);
+        assert_eq!(notes, vec![v9::NOTE.to_string()]);
+        assert_eq!(back.params.microbe.cost_photo, v9::COST_PHOTO);
+        assert_eq!(back.params.light.pigment_peak, 6.5);
+        assert_eq!(back.params.light.symbiont_peak, 6.5, "the symbionts absorb as they did");
+        let mut expected = w.clone();
+        expected.params.microbe.cost_photo = v9::COST_PHOTO;
+        expected.params.light.symbiont_peak = 6.5;
+        assert!(back.to_bytes() == expected.to_bytes(), "nothing else changes");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -3,7 +3,7 @@
 // eases their values from one state to the next.
 
 import { EASE_MS } from "./palette.js";
-import { ease } from "./motion.js";
+import { ease, beatClock } from "./motion.js";
 
 const FLAG_PATCH = 1;
 const BYTES_PER_PATCH = 20;
@@ -309,7 +309,7 @@ export class Corals {
 
   // The values at `nowMs` (ms on any steady clock, the one given to the setters): per patch,
   // in the shapes' order, `ext` and `pulse` (Float32Array, 0 to 1, eased), `beatMs` (the
-  // beat time for `beatFrame`: the integral of the eased pulse over time),
+  // beat time for `beatFrame`: the integral over time of `beatClock` of the eased pulse),
   // `has` (1 once the patch has a state; before that its values are 0 and nothing of it
   // is to be drawn as known), the last state's `sym`, `host` (bytes) and `light` (16 per
   // patch); per colony, in the order of the rows, `colonyFlow` = [vx, vy, ...] in m/s,
@@ -325,7 +325,7 @@ export class Corals {
       const before = o.pulse[p];
       o.ext[p] = ease(this._extFrom[p], this._extTo[p], t, EASE_MS);
       o.pulse[p] = ease(this._pulseFrom[p], this._pulseTo[p], t, EASE_MS);
-      this._beat[p] += (dt * (before + o.pulse[p])) / 2;
+      this._beat[p] += (dt * (beatClock(before) + beatClock(o.pulse[p]))) / 2;
       o.beatMs[p] = this._beat[p];
     }
     const before = this._flutterBefore;

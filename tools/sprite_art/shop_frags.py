@@ -76,7 +76,7 @@ def draw_frag(prefix, size):
 
 def create_frags():
     assets = []
-    for prefix in ("pocillopora_pink", "pocillopora_green", "xenia_cream"):
+    for prefix in ("pocillopora_pink", "pocillopora_green", "pocillopora_brown", "xenia_cream"):
         for size in ("base", "detail"):
             frame = draw_frag(prefix, size)
             assets.append(Asset(f"{prefix}_frag_{size}.png", frame.size, (frame,), kind="shop"))

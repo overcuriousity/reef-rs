@@ -203,11 +203,13 @@
 //!   lamp's schedule and the feeder's times are seconds of this local day.
 //! - `mode`: `"Live"` or `{"FastForward":{"done":4320,"total":17280}}`: STEPS done of steps
 //!   asked (`total` = days asked × 8640); or `{"RunIn":{"day","min_days","max_days","tan",
-//!   "no2","clear_days","need_clear_days","failed"}}`: the run-in's day (1 is the first), the
-//!   earliest and the last day it can end on, the last ended day's means of ammonia and nitrite
-//!   in mol/m³ (`null` before the first day has ended), the days in a row both were below
-//!   their limits and how many are needed, and whether it ended without success (the tank
-//!   then stands still).
+//!   "no2","clear_days","need_clear_days","failed","brown","brown_peak","bloom_fall"}}`: the
+//!   run-in's day (1 is the first), the earliest and the last day it can end on, the last
+//!   ended day's means of ammonia and nitrite in mol/m³ (`null` before the first day has
+//!   ended), the days in a row both were below their limits and how many are needed, whether
+//!   it ended without success (the tank then stands still), and the diatoms' brown film on the
+//!   rock faces at the last ended day's end and at its most, mg C/m², with the share of its
+//!   most it must have fallen to (`null`: no condition on the film).
 //! - `behind_s`: whole seconds the tank is behind real time while it catches up after an
 //!   outage, a fast forward or a start, in mode `Live`; 0 when on pace (less than one step
 //!   behind) and during a fast forward. A client shows "catching up" while it is above 0.
@@ -760,6 +762,9 @@ mod tests {
             clear_days: 2,
             need_clear_days: 5,
             failed: false,
+            brown: 120.0,
+            brown_peak: 300.0,
+            bloom_fall: 0.5,
         };
         let v: Value = serde_json::from_str(&encode(&Frame::of(&w, None, mode, Vec::new())).text).unwrap();
         let m = &v["mode"]["RunIn"];
@@ -768,6 +773,7 @@ mod tests {
         assert_eq!(m["no2"], 0.0004);
         assert_eq!((m["clear_days"].as_u64(), m["need_clear_days"].as_u64()), (Some(2), Some(5)));
         assert_eq!(m["failed"], false);
+        assert_eq!((m["brown"].as_f64(), m["brown_peak"].as_f64(), m["bloom_fall"].as_f64()), (Some(120.0), Some(300.0), Some(0.5)));
     }
 
     #[test]

@@ -5,6 +5,7 @@ import {
   LEAN_STRONG_M_S,
   FLUTTER_HZ_PER_M_S,
   XENIA_BEATS_PER_MIN,
+  XENIA_REST_MOST,
 } from "./palette.js";
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
@@ -44,12 +45,30 @@ export function flutter(phase, flutterMs, vx) {
 }
 
 // The frame (0 to nFrames - 1) of a pulsing polyp's beat. `beatMs` is the polyp's integrated
-// beat time (`Corals.at` gives it: time counted in proportion to the pulse, so it stands
+// beat time (`Corals.at` gives it: time counted at `beatClock` of the pulse, so it stands
 // still at pulse 0 and never goes back); XENIA_BEATS_PER_MIN beats a minute of it. `phase`
 // (0 to 1) is where in the beat the polyp is at beat time 0.
 export function beatFrame(beatMs, phase, nFrames) {
   const turn = (((phase + (beatMs * XENIA_BEATS_PER_MIN) / 60000) % 1) + 1) % 1;
   return Math.min(nFrames - 1, Math.floor(turn * nFrames));
+}
+
+// The share of its beats a xenia polyp rests through at `pulse` (0 to 1).
+export function restShare(pulse) {
+  return XENIA_REST_MOST * (1 - clamp01(pulse));
+}
+
+// How fast a xenia's beat clock runs at `pulse` (0 to 1), against full pulse: so much faster
+// than the pulse that the beats not rested through come XENIA_BEATS_PER_MIN × pulse a minute.
+// 0 at pulse 0, 1 at pulse 1, never negative.
+export function beatClock(pulse) {
+  const q = clamp01(pulse);
+  return q / (1 - restShare(q));
+}
+
+// How far a xenia polyp closes in a beat at `pulse` (0 to 1): 1 a full fist, 0 not at all.
+export function closeDepth(pulse) {
+  return Math.sqrt(clamp01(pulse));
 }
 
 // The frame of a polyp that is `ext` (0 to 1) out: frame 0 at 0, the last at 1.

@@ -32,6 +32,7 @@ fn rule(min_days: u32) -> Rule {
         need_clear_days: 1,
         tan_limit: f64::INFINITY,
         no2_limit: f64::INFINITY,
+        bloom_fall: f64::INFINITY,
     }
 }
 

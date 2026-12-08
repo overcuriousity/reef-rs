@@ -1407,7 +1407,7 @@ mod tests {
                 checked += 1;
             }
         }
-        assert_eq!(checked, 27 + 5);
+        assert_eq!(checked, 28 + 6);
     }
 
     #[tokio::test]

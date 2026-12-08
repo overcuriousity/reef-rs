@@ -24,7 +24,7 @@ use crate::reactions::{
     ABSORB_C, BUILD_TISSUE, BURN_RESERVE, CALCIFY, DIGEST_C, DIGEST_N, DIGEST_P, FIX_C, MINERALISE_N, MINERALISE_P,
     MUCUS, N_FROM_NO3, N_FROM_TAN, P_FROM_PO4, Reaction, STORE_C,
 };
-use crate::strain::{Pigment, pigment_absorption};
+use crate::strain::{Pigment, pigment_absorption_peaking};
 use crate::transport::boundary_layer_m;
 
 /// The corals' body runs on every `COR_EVERY`th step, in one step of a minute.
@@ -164,7 +164,7 @@ fn prepare(
 ) -> Prepared {
     let b = &sp.body;
     let dt_day = dt_s / DAY_S;
-    let sym_abs = pigment_absorption(Pigment::Brown, p);
+    let sym_abs = pigment_absorption_peaking(Pigment::Brown, p.light.symbiont_peak);
     let pigments = &sp.forms[colony.form as usize].pigments;
     let mut patches = Vec::with_capacity(colony.cells.len());
     let (mut host_c, mut sym_c, mut upkeep, mut mucus, mut area) = (0.0, 0.0, 0.0, 0.0, 0.0);

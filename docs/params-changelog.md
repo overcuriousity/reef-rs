@@ -1686,3 +1686,168 @@ new section there would have needed a new save format. Entered before any advice
 - New command `SetLampStrength { surface_par }`, 100 to 2000 (`light::LAMP_STRENGTH_MIN`,
   `LAMP_STRENGTH_MAX`): every channel scaled alike. The Lamp panel has a slider for it. No
   file format change: the channels' strengths were stored already.
+
+## 2026-12-08: a brown Pocillopora (a new colour form, no value changed)
+
+- `species/pocillopora_damicornis/species.toml`: a third form, `brown`, with no host pigment,
+  added after `pink` and `green` (their indices are unchanged). Its colour is that of its
+  symbionts alone. Source, read 2026-12-08: Dove, Takabayashi and Hoegh-Guldberg 1995
+  (Biol. Bull. 189:288): P. damicornis at One Tree Island "shows a range of colony colors
+  from pink to brown", and the protein of the pink pigment (pocilloporin) is absent in the
+  brown morph.
+- Read in the same paper, for a later look at the `pink` form (not changed here):
+  pocilloporin absorbs at 560 nm and at 390 nm, and "is not fluorescent for excitation at
+  either of its λmax"; the pigments of the pink morphs of Seriatopora hystrix and
+  Stylophora pistillata also absorb at 560 nm, those of blue and purple Acropora at 590 and
+  580 nm. The `pink` form's red fluorescent protein still has no source.
+- No source for a pigment of xenia was found on 2026-12-08 (searches of the literature on
+  Xeniidae and coral fluorescent proteins), so xenia keeps its one form.
+- A tank made before this takes the form in with `reef migrate` (the species values are
+  replaced by the program's).
+
+## 2026-12-08: the algae against their culture (format 10)
+
+Plan `2026-12-08-rock-face-films.md`, Task 7. The run-in's brown film came late and faint
+(rock faces at 450 nm: ≤ 0.85 only from day 14, at most 0.82) with every lever of the spec
+inside its sourced range. The cause was the algae's own growth, not the levers.
+
+- Evidence 1, the films' budget (`crates/reef-core/tests/film_budget_probe.rs`, `film_budget`,
+  fresh reference tank, seed 7, day 3): the diatoms on the rock faces grew +1.34 per day under
+  the lamp at full and lost 0.05 per day at night, +0.45 per day over the day by their own
+  budget; detachment and grazers took 0.12, leaving the +0.33 per day every run showed.
+- Evidence 2, the culture the growth rate was sourced from (`diatom_in_culture` in the same
+  file). Mikhail & Gergis 2008 (Egypt. J. Aquat. Biol. Fish. 12(4):185; abstract read
+  2026-12-08) grew *Achnanthes longipes* at 70 to 80 µmol photons/m²/s, 20 °C: 1.18 per day in
+  continuous light, 1.6 per day in 12 h light and 12 h dark. Their 1.6 is a day's growth in
+  dim light; it had been read as the rate under saturating light (`VMAX=4.8`). The model's
+  diatom of a new tank in that culture:
+
+  | | continuous 75 | 12:12 at 75 | lit at 275, 25 °C |
+  |---|---|---|---|
+  | before | 0.20 | 0.08 | 0.90 |
+  | `cost_photo` 144 and `pigment_peak` 12 | 0.73 | 0.34 | 1.63 |
+  | measured | 1.18 | 1.6 | |
+
+  Two things kept it slow: carbon fixed by light paid `cost_het` (432 kJ, the dissipation of
+  growth on a two-carbon food) and `cost_no3` as if it were food, so that about 0.76 mol C was
+  burnt per mol C built; and a pigment peak of 5 m² per mol C, the low end of what free algae
+  absorb.
+- New `microbe.cost_photo` = 144 kJ per C-mol: carbon fixed by light is built in at the cost of
+  growth respiration, about 0.3 mol C per mol C (Geider & Osborne 1989, New Phytol. 112:327;
+  recalled, unverified), and the nitrogen reduced for it costs nothing more (the light
+  reactions supply the reductant). N₂ fixation keeps `cost_nfix`. Mixed carbon pays in
+  proportion (`metabolism::budget_from`).
+- `light.pigment_peak` 5 → 12 m² per mol C, from absorption per chlorophyll and the diatoms'
+  C:Chl (sources in `default.toml`).
+- New `light.symbiont_peak` = 5: the corals' symbionts keep the absorption they were tuned
+  with (packed in tissue, they absorb less per carbon than free cells). The corals are
+  unchanged by this entry.
+- `live_rock.c` of the diatoms 0.2 → 1.56 mol C/m³ pore water: a rock face starts at 10 mg C/m²,
+  the top of the spec's 3 to 10.
+- `microbe.kin.photo.vmax` stays 3.0. With 4.8 (runs A and B below) the bloom came on days 11
+  to 13 and took the nitrate by day 13.
+- No value: only the saturated rate of photosynthesis follows the temperature (`q10`), not the
+  initial slope of the light curve, which is set by photochemistry (Davison 1991, J. Phycol.
+  27:2, review; recalled, unverified). Until now the warmth factor scaled the light-limited
+  rate too. At the tank's 25 °C nothing changes; in the culture at 20 °C the diatom grows 0.90
+  per day in continuous light (0.73 before this; measured 1.18). What is left of the gap is the
+  upkeep: the diatom pays the heterotrophs' maintenance (`microbe.maint`, Tijhuis et al.) and
+  its abilities' costs, about 0.35 mol C per mol C a day while lit at 25 °C. Real algae may
+  respire less; no checked figure was found (Geider & Osborne 1989's tables were not
+  reachable), so it stays.
+- Format 10 holds the two new parameters; a format 9 tank is carried over by `save/v9.rs` with
+  `cost_photo` 144 and its symbionts at its old `pigment_peak`.
+
+The run-in with these values (`runin_probe`, `REF=1 SEED=7 DAYS=30 FILMS=1`, lamp 1000,
+unfed): median transmission at 450 nm of the drawn rock faces and of sand touching water;
+brown / green / red carbon in mg C/m²; open water in µmol/L.
+
+| day | faces | sand | faces B / G / R | sand B / G / R | NO3 | PO4 | Si |
+|---|---|---|---|---|---|---|---|
+| 0 | 0.99 | 1.00 | 10 / 1 / 1 | 0 / 0 / 0 | 16.0 | 0.50 | 10.0 |
+| 4 | 0.94 | 1.00 | 51 / 3 / 3 | 2 / 0 / 0 | 39.0 | 3.34 | 15.1 |
+| 7 | 0.82 | 0.99 | 155 / 10 / 9 | 14 / 1 / 1 | 55.8 | 4.73 | 14.5 |
+| 10 | 0.61 | 0.94 | 345 / 27 / 24 | 63 / 6 / 5 | 60.4 | 5.24 | 11.5 |
+| 12 | 0.50 | 0.86 | 464 / 52 / 46 | 149 / 16 / 13 | 60.1 | 5.48 | 8.4 |
+| 14 | 0.43 | 0.75 | 543 / 88 / 77 | 262 / 45 / 34 | 53.8 | 5.35 | 3.8 |
+| 17 | 0.39 | 0.56 | 562 / 119 / 108 | 338 / 183 / 136 | 33.1 | 4.12 | 0.6 |
+| 19 | 0.40 | 0.41 | 549 / 124 / 120 | 353 / 311 / 269 | 18.7 | 3.34 | 0.3 |
+| 21 | 0.41 | 0.35 | 507 / 118 / 126 | 356 / 330 / 386 | 5.6 | 2.50 | 0.3 |
+| 24 | 0.45 | 0.32 | 414 / 98 / 160 | 313 / 287 / 562 | 0.1 | 1.60 | 1.2 |
+| 27 | 0.47 | 0.29 | 338 / 82 / 224 | 247 / 223 / 743 | 0.0 | 1.07 | 2.2 |
+| 30 | 0.50 | 0.33 | 278 / 69 / 258 | 187 / 163 / 789 | 0.2 | 0.44 | 3.5 |
+
+Against the spec's targets:
+
+| target | before (`VMAX=4.8 DIATOM=1.56`) | now |
+|---|---|---|
+| ≤ 0.85 on days 7 to 10, faces and sand | faces from day 14, sand from day 16 | faces from day 7; sand from day 13 |
+| ≤ 0.65 at the strongest, days 14 to 21, brown the largest | 0.82 on day 19 | 0.39 on days 17 to 18, brown 562 against 119 and 108 |
+| day 30: ≥ 0.85, or brown no longer the largest | faces 0.87 | sand: red 789 against brown 187; faces: brown 278 against red 258, red ahead a day later |
+| silicate below 2 µmol/L by day 30 | 1.3 on day 22 | below 2 from day 15 to day 26, 3.5 on day 30 as the shells dissolve |
+
+Other runs of the same day (30 days, the same tank): `VMAX` 4.8, diatoms 1.56: faces ≤ 0.85 on
+day 4, strongest 0.50 on day 11, nitrate gone on day 14. `VMAX` 4.8, diatoms 0.2: faces ≤ 0.85
+on day 7, strongest 0.39 on day 13, green and red close behind brown throughout. In none did the
+algae drifting in the open water bloom.
+
+What follows the peak: nitrate runs out on day 22 while phosphate is still high, and red
+nitrogen fixers take the sand, then the faces: the spec's "red cyanobacteria with excess
+nutrients", the excess here phosphate from the rock. The film thins (faces 790 → 605 mg C/m²
+from day 17 to 30) but does not clear: nothing in this tank grazes films but microbes. The
+copepods of stage 3 graze films; their 30-day check of 2026-12-08 found them starving on the
+old, thin films and is to be run again on this model.
+
+The run-in rule (`serve::runin`, owner 2026-12-08): besides five clear days and day 30 at the
+earliest, the run-in now waits until the diatoms' brown film on the rock faces has fallen to
+half its peak or less (`Rule::bloom_fall` 0.5); in the run above, 562 mg C/m² on day 17 halves
+on day 30. Day 56 without that is still a failed run-in.
+
+## 2026-12-08: the nitrifiers against the algae, and a ghost-fed run-in (format 10)
+
+With the diatoms fixed above, the dose test of `gate_run_in` (1 mg/L of ammonia on day 22 of
+the small tank, seed 11) failed: ammonia 3.2 µmol/L 24 hours after the dose (below 3 asked),
+nitrite 1.5 at 36 hours (below 1 asked); on master 2.3 and 0.8. The oxygen where the ammonia
+oxidisers live did not fall (130 to 240 µmol/L): the films take their ammonia, and they had less
+of it to grow on. On day 36 the unfed tank did worse still (ammonia 6.9, nitrite 3.6): an
+unfed tank's nitrifiers shrink once the rock's die-off is spent.
+
+Keepers do not leave a cycled tank unfed: they dose ammonia or ghost-feed until it is stocked.
+The run-in now ghost-feeds (`serve::maintenance::GHOST_SHARE`, a quarter of the feeder's daily
+amount, 0.125 g per 100 L in two meals). Fed so, the nitrite oxidisers could not keep up even
+with a steady load: nitrite stayed at 1.1 to 1.4 µmol/L every day, which a cycled tank does not
+show. Their affinity was a culture's.
+
+- `microbe.kin.nit_ox.k0` 0.01 → 4e-4 mol/m³: a natural marine community in situ, 134 to 403 nM
+  (Mdutyana et al. 2022, Biogeosciences 19:3425); cultures 9 to 27 µM (Nowka et al. 2015).
+  1e-3 did as well.
+- `microbe.kin.amm_ox.vmax` 24 → 30: fitted on 2026-12-03 to this test without competing algae;
+  their affinity is already the measured one (133 nM, Martens-Habbena et al. 2009), so what
+  they lacked was capacity.
+
+| run (small tank, seed 11) | NH₄ 24 h | NO₂ 36 h | days before: NH₄ / NO₂ |
+|---|---|---|---|
+| model before, unfed, dose day 22 | 3.2 | 1.5 | 0.1 / 0.2 |
+| ghost-fed ¼, dose day 30 | 2.9 | 1.6 | 0.5 / 1.1 |
+| ghost-fed ½, dose day 30 | 2.8 | 1.6 | 0.9 / 1.4 |
+| `nit_ox.k0` 4e-4, unfed, day 22 | 3.4 | 0.5 | 0.1 / 0.1 |
+| both, unfed, day 22 (the gate) | 2.5 | 0.4 | 0.1 / 0.1 |
+| both, ghost-fed ¼, day 30 | 2.5 | 0.7 | 0.5 / 0.4 |
+| `amm_ox.vmax` 27 (+12.5%) instead, unfed / ghost-fed | 2.9 / 2.8 | 0.4 / 0.7 | |
+| for comparison: `vmax` +30%, `nit_ox.vmax` +60%, old `k0` | 2.2 | 0.9 | |
+
+The 27 passed by 0.1 to 0.2 µmol/L, too close for another seed; 30 leaves a margin. Raising
+the nitrite oxidisers' rate instead would have needed +60%.
+
+Saved tanks keep their own values (the upgrade from format 9 sets only the two new
+parameters).
+
+Ghost-fed, the bloom fades as before: the reference tank (seed 7) peaks at 660 mg C/m² of brown
+film on the faces on day 18 and halves on about day 31 (unfed: 562 on day 17, day 30); by day 48
+red and green films are larger than the brown.
+
+Known loss: the first rise of nitrite from the rock's die-off no longer shows. With the culture
+affinity it reached 3.4 µmol/L on day 2 (seed 11, small tank); now 0.5, below detection, and
+`gate_run_in` fails on that check. The real cause of the rise is that nitrite oxidisers are few
+on shipped rock and recover more slowly than ammonia oxidisers; the next step is fewer of them
+in `live_rock.c` (strain 1, now 0.05), untested.

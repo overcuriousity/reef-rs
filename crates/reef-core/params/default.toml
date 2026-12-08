@@ -48,6 +48,7 @@ carry_frac = { value = 0.10, unit = "of maintenance, per carried ability", sourc
 run_frac = { value = 0.20, unit = "of maintenance, per ability at full expression", source = "assumption" }
 dormant_maint = { value = 0.10, unit = "of maintenance", source = "assumption" }
 cost_het = { value = 432.0, unit = "kJ per C-mol biomass", source = "Heijnen & van Dijken 1992, Biotechnol. Bioeng. 39:833, dissipation correlation for a 2-carbon substrate of degree of reduction 4 (correlation recalled; paper not reachable on 2026-12-02, unverified)" }
+cost_photo = { value = 144.0, unit = "kJ per C-mol biomass built from carbon fixed by light, nitrogen assimilation included", source = "about 0.3 mol C respired per mol C built (144 = 0.3 x 479 kJ): the growth respiration of microalgae, Geider & Osborne 1989, New Phytol. 112:327 (review; value recalled, unverified). Nitrate is reduced with reductant from the light reactions (Raven 1976 and textbooks; recalled), so it adds nothing here. Introduced 2026-12-08: until then fixed carbon paid cost_het and cost_no3 as if it were food, and the diatom of a new tank grew 0.2 per day in the culture of Mikhail & Gergis 2008 (continuous 75 umol photons/m2/s, 20 degC), where the real one grew 1.18" }
 cost_auto = { value = 3500.0, unit = "kJ per C-mol biomass", source = "Heijnen & van Dijken 1992, autotrophs with reversed electron transport (value recalled; paper not reachable on 2026-12-02, unverified)" }
 cost_no3 = { value = 400.0, unit = "kJ per mol N", source = "assumption (349 thermodynamic + overhead)" }
 cost_no2 = { value = 300.0, unit = "kJ per mol N", source = "assumption (three quarters of cost_no3: 6 of the 8 electrons)" }
@@ -88,14 +89,14 @@ k1 = { value = 0.001, unit = "mol/m3 O2", source = "assumption" }
 ki_o2 = { value = 0.0, unit = "mol/m3", source = "unused" }
 
 [microbe.kin.amm_ox]
-vmax = { value = 24.0, unit = "mol N per C-mol per day", source = "assumption, fitted 2026-12-03 to the dose test (1 mg/L of ammonia on day 20 of a live rock tank)" }
+vmax = { value = 30.0, unit = "mol N per C-mol per day", source = "assumption, fitted 2026-12-03 to the dose test (1 mg/L of ammonia on day 20 of a live rock tank) at 24; 30 since 2026-12-08, when the diatoms came to compete for the ammonia and the run-in came to ghost-feed (docs/params-changelog.md)" }
 k0 = { value = 1.3e-4, unit = "mol/m3 total ammonia", source = "Martens-Habbena et al. 2009, Nature 461:976 (133 nM; confirmed 2026-12-02)" }
 k1 = { value = 0.004, unit = "mol/m3 O2", source = "assumption" }
 ki_o2 = { value = 0.0, unit = "mol/m3", source = "unused" }
 
 [microbe.kin.nit_ox]
 vmax = { value = 150.0, unit = "mol N per C-mol per day", source = "assumption, fitted 2026-12-03 to the dose test; probably also stands for nitrite being used up inside the film before it reaches the water, which a 3 mm cell cannot show" }
-k0 = { value = 0.01, unit = "mol/m3 nitrite", source = "close to the highest affinity measured for marine nitrite oxidisers, 8.7 uM (Nitrospinae enrichment, ISME J. 2021, doi 10.1038/s41396-020-00809-6; value from a search summary on 2026-12-03, paper not read)" }
+k0 = { value = 4.0e-4, unit = "mol/m3 nitrite", source = "the top of the half-saturation measured for a natural marine community in situ, 134 to 403 nM (Mdutyana et al. 2022, Biogeosciences 19:3425; from the abstract via a search summary, 2026-12-08). Cultures are far less avid, 9 to 27 uM for Nitrospira (Nowka et al. 2015, Appl. Environ. Microbiol. 81:745) and 8.7 uM for a Nitrospinae enrichment; a tank's film is a natural community. With the cultures' 10 uM nitrite stayed measurable, 1.1 to 1.4 uM, under a steady ghost feeding, which a cycled tank does not show" }
 k1 = { value = 0.005, unit = "mol/m3 O2", source = "assumption" }
 ki_o2 = { value = 0.0, unit = "mol/m3", source = "unused" }
 
@@ -128,7 +129,7 @@ ki_o2 = { value = 0.0, unit = "mol/m3", source = "unused" }
 depth = { value = 3, unit = "fine cells of 3 mm from open water (9 mm = 1.5 environment cells: the second cell at half density)", source = "assumption" }
 # ammonia oxidisers, nitrite oxidisers, consumers, nitrate breathers, diatoms, cyanobacteria,
 # grazers, green algae
-c = { value = [0.1, 0.05, 2.0, 2.0, 0.2, 0.1, 0.1, 0.1], unit = "mol C per m3 pore water", source = "assumption: shipped rock carries weakened films" }
+c = { value = [0.1, 0.05, 2.0, 2.0, 1.56, 0.1, 0.1, 0.1], unit = "mol C per m3 pore water", source = "assumption: shipped rock carries weakened films. The diatoms 1.56 (2026-12-08, was 0.2): a rock face starts at 10 mg C/m2, the top of 3 to 10 mg C/m2 (0.1 to 0.25 mg chlorophyll a/m2 at C:Chl 40 to 61, de Jonge 1980, Mar. Ecol. Prog. Ser. 2:345), so that the brown film shows in the second week of the run-in" }
 dead_c = { value = 100.0, unit = "mol C per m3 pore water, with nitrogen and phosphorus as in biomass", source = "assumption: die-off that feeds the nitrifiers through the run-in" }
 
 # What the tank holds on day 0 besides plain seawater.
@@ -144,7 +145,8 @@ sand_po4 = { value = 0.02, unit = "mol/m3 pore water", source = "assumption, as 
 [light]
 scatter = { value = 0.30, unit = "-", source = "assumption" }
 scatter_reach = { value = 5.0, unit = "cells of 6 mm; not read since stage 2 Task 7 (shadowed water takes the front share at any distance)", source = "assumption" }
-pigment_peak = { value = 5.0, unit = "m2 per mol C", source = "assumption" }
+pigment_peak = { value = 12.0, unit = "m2 per mol C", source = "in vivo absorption of microalgae at 440 nm per chlorophyll a, about 0.02 to 0.06 m2/mg (Bricaud, Babin, Morel & Claustre 1995, J. Geophys. Res. 100:13321; values recalled, unverified), at the carbon to chlorophyll ratio of benthic diatoms, 40 to 61 (de Jonge 1980, Mar. Ecol. Prog. Ser. 2:345): 4 to 18 m2 per mol C; 12 taken (2026-12-08; was 5, an assumption). With 5 the diatom of a new tank grew 0.2 per day where Mikhail & Gergis 2008 (Egypt. J. Aquat. Biol. Fish. 12(4):185) measured 1.18 (continuous 75 umol photons/m2/s, 20 degC); with 12 and microbe.cost_photo, 0.73. The corals' symbionts keep 5 (light.symbiont_peak)" }
+symbiont_peak = { value = 5.0, unit = "m2 per mol C", source = "the value light.pigment_peak had until 2026-12-08, with which the corals were tuned; symbionts packed in the host absorb less per carbon than free cells (the package effect)" }
 cdom_a440 = { value = 0.5, unit = "1/m per mol C/m3 refractory", source = "assumption" }
 cdom_slope = { value = 0.014, unit = "1/nm", source = "Bricaud, Morel & Prieur 1981, Limnol. Oceanogr. 26:43 (value recalled, unverified)" }
 pom_atten = { value = 0.3, unit = "1/m per mol C/m3", source = "assumption" }

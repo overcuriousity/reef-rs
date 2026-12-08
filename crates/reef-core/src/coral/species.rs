@@ -421,7 +421,7 @@ mod tests {
         assert_eq!(poc.plan, BodyPlan::StonyBranching);
         assert_eq!(xen.plan, BodyPlan::SoftStalked);
         let names = |d: &SpeciesDef| d.forms.iter().map(|f| f.name.clone()).collect::<Vec<_>>();
-        assert_eq!(names(poc), ["pink", "green"]);
+        assert_eq!(names(poc), ["pink", "green", "brown"]);
         assert_eq!(names(xen), ["cream"]);
         assert!(poc.stony.is_some() && poc.soft.is_none());
         assert!(xen.soft.is_some() && xen.stony.is_none());

@@ -138,11 +138,13 @@ pub(crate) fn rates(
         let absorbed: f64 = (0..N_BANDS).map(|b| env.light[b] as f64 * absorption[b] as f64).sum();
         // mol C per C-mol per day that the absorbed photons could fix
         let light_limited = p.light.quantum_yield * absorbed * DAY_S * 1e-6;
-        let p_max = k(Ability::Photo).vmax;
+        // Only the saturated rate follows the temperature: the initial slope, set by the
+        // photochemistry, hardly does (Davison 1991, J. Phycol. 27:2; recalled, unverified).
+        let p_max = k(Ability::Photo).vmax * warmth;
         let x = light_limited / p_max;
         // saturating, and damaged by excess light (Platt, Gallegos & Harrison 1980)
         let rate = p_max * (1.0 - (-x).exp()) * (-p.light.photoinhib_beta * x).exp();
-        base * on(Ability::Photo) * rate * monod(c(Field::Dic), 1e-3)
+        base / warmth * on(Ability::Photo) * rate * monod(c(Field::Dic), 1e-3)
     } else {
         0.0
     };
@@ -372,7 +374,12 @@ pub(crate) fn budget_from(
     let m_po4 = monod(env.conc[Field::Po4 as usize], mb.k_po4);
     let (mut g_org, mut g_auto) = (0.0, 0.0);
     let (mut w_tan, mut w_no2, mut w_no3, mut w_n2, mut external) = (0.0, 0.0, 0.0, 0.0, 0.0);
-    let mut cost_org = mb.cost_het;
+    // Carbon fixed by light is built in at the cost of growth respiration alone, and so is the
+    // nitrogen that comes with it (the light reactions supply ATP and reductant); other carbon
+    // pays the full cost of building from organic matter.
+    let photo_share = if carbon_total > 0.0 { photo / carbon_total } else { 0.0 };
+    let cost_build = mb.cost_het * (1.0 - photo_share) + mb.cost_photo * photo_share;
+    let mut cost_org = cost_build;
     let mut shell_per_c = 0.0;
     if deficit == 0.0 {
         // A shell is built only as far as there is silicate; the rest of that growth waits.
@@ -386,7 +393,7 @@ pub(crate) fn budget_from(
             carbon_left,
             energy_left,
             kj_per_carbon,
-            mb.cost_het * saved,
+            cost_build * saved,
             mb.cost_auto * saved,
             can_auto,
         );
@@ -412,11 +419,14 @@ pub(crate) fn budget_from(
             let l_p = h_p + (1.0 - h_p) * m_po4 * got(Field::Po4);
             // Nitrite, nitrate and N2 cost energy per nitrogen, which makes each carbon dearer.
             let extra = if l_n > 0.0 {
-                BIOMASS_N_PER_C * (1.0 - h_n) * (w_no2 * mb.cost_no2 + w_no3 * mb.cost_no3 + w_n2 * mb.cost_nfix) / l_n
+                BIOMASS_N_PER_C
+                    * (1.0 - h_n)
+                    * ((w_no2 * mb.cost_no2 + w_no3 * mb.cost_no3) * (1.0 - photo_share) + w_n2 * mb.cost_nfix)
+                    / l_n
             } else {
                 0.0
             };
-            cost_org = mb.cost_het * saved + extra;
+            cost_org = cost_build * saved + extra;
             let (ge_org, ge_auto) = energy_limited_growth(
                 carbon_left,
                 energy_left,
@@ -971,7 +981,9 @@ mod tests {
         let plain = budget(bit(Photo), Pigment::Brown, &expr_for(bit(Photo), 1.0), 1e-6, &with_si, 1.0, &p());
         assert!(rich.new_c > 0.0);
         assert!(poor.new_c < 1e-6 * rich.new_c, "no silicate, no growth with a full shell: {}", poor.new_c);
-        assert!(rich.new_c > 1.05 * plain.new_c, "the shell pays: {} against {}", rich.new_c, plain.new_c);
+        // The shell saves a share of the cost of building; carbon fixed by light is cheap to
+        // build in (`cost_photo`), so the gain is small, about 1 %, but it is there.
+        assert!(rich.new_c > 1.005 * plain.new_c, "the shell pays: {} against {}", rich.new_c, plain.new_c);
         // silicate turns into shell at the set ratio, nearly, as silicate is plentiful
         let si = -rich.d_field[Field::Si as usize];
         assert!((rich.d_field[Field::Opal as usize] - si).abs() < 1e-18);

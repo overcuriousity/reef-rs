@@ -36,8 +36,10 @@ pub enum Mode {
     },
     /// A new tank's run-in (`serve::runin`): the day it is in, the rule's days, the last ended
     /// day's means of ammonia and nitrite in mol/m³ (not a number before the first day ends,
-    /// `null` on the wire), the clear days in a row so far and those needed, and whether it
-    /// ended without success (the tank then stands still).
+    /// `null` on the wire), the clear days in a row so far and those needed, whether it
+    /// ended without success (the tank then stands still), and the diatoms' brown film on the
+    /// rock faces at the last ended day and at its most, mg C/m², with the share of its peak it
+    /// must have fallen to (`null` on the wire when the rule has no such condition).
     RunIn {
         day: u32,
         min_days: u32,
@@ -47,6 +49,9 @@ pub enum Mode {
         clear_days: u32,
         need_clear_days: u32,
         failed: bool,
+        brown: f64,
+        brown_peak: f64,
+        bloom_fall: f64,
     },
 }
 
@@ -779,7 +784,7 @@ mod tests {
         let poc = h.species.iter().find(|s| s.name == "pocillopora_damicornis").expect("Pocillopora");
         assert_eq!(poc.latin, "Pocillopora damicornis");
         assert_eq!(poc.plan, reef_core::coral::species::BodyPlan::StonyBranching);
-        assert_eq!(poc.forms.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), vec!["pink", "green"]);
+        assert_eq!(poc.forms.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), vec!["pink", "green", "brown"]);
         assert_eq!(poc.sym_c_m2_max, 0.25);
         let def = w.corals.species.iter().find(|s| s.name == poc.name).unwrap();
         assert_eq!(poc.host_c_m2, def.body.host_c_m2);

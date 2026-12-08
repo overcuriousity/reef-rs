@@ -1,9 +1,11 @@
 //! The run-in's rule: when a new tank counts as run in, and when its run-in has failed.
 //!
 //! It is the stage 1 gate's rule (`docs/gates-stage1.md`, "What the run-in gate checks")
-//! without its dose test: run in on the first day, not before `min_days`, on which the daily
-//! means of ammonia and nitrite have been below their limits for `need_clear_days` days
-//! running; failed at the end of day `max_days` without that.
+//! without its dose test, and with the algae: run in on the first day, not before `min_days`,
+//! on which the daily means of ammonia and nitrite have been below their limits for
+//! `need_clear_days` days running and the diatoms' brown film on the rock faces has passed its
+//! bloom, down to `bloom_fall` of the most it held (owner, 2026-12-08: the run-in ends only
+//! after the algae phase); failed at the end of day `max_days` without that.
 
 use reef_core::config::STEPS_PER_DAY;
 
@@ -20,11 +22,16 @@ pub struct Rule {
     pub tan_limit: f64,
     /// mol/m³.
     pub no2_limit: f64,
+    /// The share of its peak the brown film on the rock faces must have fallen to; infinite
+    /// for no condition on the film.
+    pub bloom_fall: f64,
 }
 
 impl Rule {
     /// Not before day 30, not after day 56, five clear days, ammonia below 3 and nitrite below
-    /// 1 µmol/L (what a hobby test kit detects).
+    /// 1 µmol/L (what a hobby test kit detects), and the brown film at half its peak or less:
+    /// the diatom bloom of a new tank has visibly passed (in the reference tank, seed 7, its
+    /// peak of 562 mg C/m² on day 17 is halved on day 30; changelog 2026-12-08).
     pub const STANDARD: Rule = Rule {
         steps_per_day: STEPS_PER_DAY,
         min_days: 30,
@@ -32,6 +39,7 @@ impl Rule {
         need_clear_days: 5,
         tan_limit: 0.003,
         no2_limit: 0.001,
+        bloom_fall: 0.5,
     };
 }
 
@@ -43,15 +51,26 @@ pub enum Verdict {
     Failed,
 }
 
-/// The day `day` (1 is the first) has ended with these daily means, mol/m³.
-pub fn day_ended(rule: &Rule, state: &mut RunInState, day: u32, mean_tan: f64, mean_no2: f64) -> Verdict {
+/// Whether the brown film's bloom has passed: at most `bloom_fall` of its peak (a film that
+/// never grew has nothing to pass).
+pub fn bloom_passed(rule: &Rule, state: &RunInState) -> bool {
+    state.brown_peak <= 0.0 || state.brown <= rule.bloom_fall * state.brown_peak
+}
+
+/// The day `day` (1 is the first) has ended with these daily means, mol/m³, and the brown film
+/// on the rock faces at its end, mg C/m² (`World::face_film_mg_m2`).
+pub fn day_ended(rule: &Rule, state: &mut RunInState, day: u32, mean_tan: f64, mean_no2: f64, brown: f64) -> Verdict {
+    if brown.is_finite() {
+        state.brown = brown;
+        state.brown_peak = state.brown_peak.max(brown);
+    }
     // NaN compares false, so a reading that is no number is not clear
     if mean_tan < rule.tan_limit && mean_no2 < rule.no2_limit {
         state.clear_days += 1;
     } else {
         state.clear_days = 0;
     }
-    if state.clear_days >= rule.need_clear_days && day >= rule.min_days {
+    if state.clear_days >= rule.need_clear_days && day >= rule.min_days && bloom_passed(rule, state) {
         Verdict::RunIn
     } else if day >= rule.max_days {
         state.failed = true;
@@ -97,14 +116,16 @@ mod tests {
     const DIRTY: (f64, f64) = (0.001, 0.0011);
 
     fn fresh() -> RunInState {
-        RunInState { started_step: 0, clear_days: 0, failed: false }
+        RunInState { started_step: 0, clear_days: 0, failed: false, brown: 0.0, brown_peak: 0.0 }
     }
 
     /// The verdicts of days 1 to `days.len()` with these readings.
     fn run(days: &[(f64, f64)]) -> (Vec<Verdict>, RunInState) {
         let mut state = fresh();
-        let verdicts =
-            days.iter().enumerate().map(|(i, (t, n))| day_ended(&Rule::STANDARD, &mut state, i as u32 + 1, *t, *n));
+        let verdicts = days
+            .iter()
+            .enumerate()
+            .map(|(i, (t, n))| day_ended(&Rule::STANDARD, &mut state, i as u32 + 1, *t, *n, 0.0));
         (verdicts.collect(), state)
     }
 
@@ -147,12 +168,36 @@ mod tests {
     fn a_reading_that_is_no_number_is_not_clear() {
         let mut state = fresh();
         state.clear_days = 4;
-        assert_eq!(day_ended(&Rule::STANDARD, &mut state, 20, f64::NAN, 0.0), Verdict::GoOn);
+        assert_eq!(day_ended(&Rule::STANDARD, &mut state, 20, f64::NAN, 0.0, 0.0), Verdict::GoOn);
         assert_eq!(state.clear_days, 0);
         // at the limit is not below it
         state.clear_days = 4;
-        assert_eq!(day_ended(&Rule::STANDARD, &mut state, 20, 0.003, 0.0), Verdict::GoOn);
+        assert_eq!(day_ended(&Rule::STANDARD, &mut state, 20, 0.003, 0.0, 0.0), Verdict::GoOn);
         assert_eq!(state.clear_days, 0);
+    }
+
+    #[test]
+    fn the_run_in_waits_for_the_diatom_bloom_to_pass() {
+        // clear water from the start; the film rises to 500 by day 17, then falls by 20 a day
+        let film = |day: u32| if day <= 17 { 500.0 * day as f64 / 17.0 } else { 500.0 - 20.0 * (day - 17) as f64 };
+        let mut state = fresh();
+        let verdicts: Vec<Verdict> =
+            (1..=40).map(|d| day_ended(&Rule::STANDARD, &mut state, d, CLEAR.0, CLEAR.1, film(d))).collect();
+        // half of 500 is reached on day 17 + 250 / 20 = 29.5, so on day 30, the earliest day too
+        assert!(verdicts[..29].iter().all(|v| *v == Verdict::GoOn), "{verdicts:?}");
+        assert_eq!(verdicts[29], Verdict::RunIn);
+        assert_eq!(state.brown_peak, 500.0);
+        // a bloom that is still at its height on day 30 holds the run-in back
+        let mut state = fresh();
+        let late = |day: u32| if day <= 30 { 10.0 * day as f64 } else { 300.0 - 30.0 * (day - 30) as f64 };
+        let verdicts: Vec<Verdict> =
+            (1..=40).map(|d| day_ended(&Rule::STANDARD, &mut state, d, CLEAR.0, CLEAR.1, late(d))).collect();
+        assert!(verdicts[..34].iter().all(|v| *v == Verdict::GoOn), "{verdicts:?}");
+        assert_eq!(verdicts[34], Verdict::RunIn, "300 halved on day 35");
+        // and one that never passes fails on day 56
+        let mut state = fresh();
+        let v = (1..=56).map(|d| day_ended(&Rule::STANDARD, &mut state, d, CLEAR.0, CLEAR.1, 10.0 * d as f64)).last();
+        assert_eq!(v, Some(Verdict::Failed));
     }
 
     #[test]

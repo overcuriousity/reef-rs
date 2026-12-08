@@ -32,17 +32,17 @@ import { Motes } from "./motes.js";
 import {
   REFLECTANCE, GRAIN, ROCK_TEXTURE, HOST_OVER_SKELETON, SYMBIONT_COVER,
   FLUTTER_SHARE, BUD_BELOW, STALK_LEAN_SLIGHT, STALK_LEAN_STRONG, LEAN_SLIGHT_M_S, LEAN_STRONG_M_S,
-  XENIA_BEATS_PER_MIN,
+  XENIA_BEATS_PER_MIN, XENIA_RATE_SPREAD,
 } from "./palette.js";
 import { grainFactor, rockFactor, linearToBytes } from "./scene.js";
 import { sampleCells } from "./body.js";
 import { lifted, nightReflect } from "./night.js";
 import { stonyBody } from "./stony.js";
 import {
-  stalkLine, bendOf, bent, lineBuffers, drawTube, drawKnob, crownLayout, openness, drawPolyp, hash,
+  stalkLine, bendOf, bent, lineBuffers, drawTube, drawKnob, crownLayout, polypOpenness, drawPolyp, hash,
 } from "./xenia.js";
 import { DEPTH, project, scaleAt } from "./projection.js";
-import { phaseOf, flutter } from "./motion.js";
+import { phaseOf, flutter, restShare, closeDepth } from "./motion.js";
 import { formPigments, hostReflectance, emitted } from "./fluorescence.js";
 
 const NB = 16;
@@ -54,19 +54,15 @@ export const CORAL_PX = 2;
 const ROCK = 1;
 const SAND = 2;
 const WHITE = new Float32Array(NB).fill(1);
-const POLYP_FRAMES = 4;
-const PULSE_FRAMES = 6;
-const BUD_FRAMES = 3;
-const STRIPS = ["upright", "slight", "strong"];
-const CLEAR = 255;
 const CRUST_PX = 3;
 const CRUST_SHARE = 0.6;
 const DROOP = 0.3;
-const CHANNELS = 35;
+const CHANNELS = 36;
 const LIGHT_AT = 16;
 const HOST_AT = 32;
 const KNOWN_AT = 33;
 const LIVING_AT = 34;
+const SYM_AT = 35;
 // A soft stalk is this many fine cells across (the species' stalk width when hello has none).
 // A crown shows at most this many polyps, however many it has: at 1.5 mm a pixel more of them
 // merge into one mass and none reads as a polyp.
@@ -82,11 +78,27 @@ const FOOT_FROM = 0.9;
 const FOOT_ON = 1.6;
 // The faces a foot stands on (Scene.face codes): the bed, the cut, the rock.
 const GROUND = new Set([3, 4, 5]);
-// Polyps of a stony colony: share of its corallites that hold a polyp at full extension; the
-// polyp's brightness on the corallite and of its tentacles beyond the outline.
+// Polyps of a stony colony (drawStonyPolyps). Display choices, set by eye against photographs
+// of P. damicornis with its polyps out (a pale fuzz over the colony, the outline soft) and in
+// (a smooth, crisp outline in the tissue's colour):
+// - POLYP_SYM: the share of the tissue's symbionts a polyp's thin tentacles show, so the polyps
+//   are paler than the tissue and show its host pigment (and the glow of a glowing form).
+// - POLYP_SPREAD: how much the polyps of one patch differ in how far out they are (each its
+//   own seeded share of the patch's extension, 1 ± half of this).
+// - POLYP_PALE: the brightness of a polyp on its corallite.
+// - TUFT_SHARE: how much of a polyp's colour lies on the four pixels round its corallite at
+//   full extension (the tentacles over the surface).
+// - FUZZ_REACH: art pixels the tentacles of a polyp at the outline reach beyond it at full
+//   extension; FUZZ_PALE their brightness, FUZZ_SHARE their colour's share over what lies
+//   behind them at the first pixel out (less further out: they are thin and see-through).
+const POLYP_SYM = 0.4;
+const POLYP_SPREAD = 0.5;
 const POLYP_PALE = 1.3;
+const TUFT_SHARE = 0.45;
+const FUZZ_REACH = 2.5;
 const FUZZ_PALE = 1.3;
 const FUZZ_SHARE = 0.75;
+const NEIGHBOURS4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 // How far the tissue's colour at a growing tip's end goes toward grey (paler tips).
 const TIP_GREY = 0.45;
 
@@ -631,7 +643,7 @@ export class CoralScene {
     const seed = this.seed + 977 * k + 31 * colony;
     return {
       colony, stalk: k, layer: this.layerOf(colony), depth, steps: st.steps, line, radius, stepCells, patches,
-      cellIndices, crown: crownLayout(Math.min(count, CROWN_SHOWN), seed), seed, phase: phaseOf(st.steps[0][0], st.steps[0][1]),
+      cellIndices, crown: crownLayout(Math.min(count, CROWN_SHOWN), seed, XENIA_RATE_SPREAD), seed, phase: phaseOf(st.steps[0][0], st.steps[0][1]),
       bentLine: lineBuffers(line.n), toneLin: new Float32Array(3 * st.steps.length), toneOk: false,
       side: phaseOf(st.steps[0][1], st.steps[0][0]) < 0.5 ? -1 : 1,
     };
@@ -742,6 +754,7 @@ export class CoralScene {
       }
       for (let b = 0; b < NB; b++) body.values[at + LIGHT_AT + b] = info.light[b];
       body.values[at + HOST_AT] = hostCm2;
+      body.values[at + SYM_AT] = dead ? 0 : info.sym;
       body.values[at + KNOWN_AT] = 1;
       body.values[at + LIVING_AT] = dead ? 0 : 1;
     }
@@ -782,12 +795,16 @@ export class CoralScene {
       body.crustRgb[3 * k] = Math.round(h[0]); body.crustRgb[3 * k + 1] = Math.round(h[1]); body.crustRgb[3 * k + 2] = Math.round(h[2]);
       body.crustOk[k] = 1;
     }
-    // the polyps' colour: the tissue at their place, unshaded
+    // the polyps' colour: the tissue at their place with a share POLYP_SYM of its symbionts and
+    // nothing under it but the tentacle's own pale flesh, unshaded, with its glow
     body.sites.forEach((s, k) => {
       sampleCells(body.values, CHANNELS, body.mask, body.cw, body.ch, body.pxPerCell, s.x, s.y, this.sample);
       if (this.sample[KNOWN_AT] < 0.5 || this.sample[LIVING_AT] < 0.5) { body.siteLin[3 * k] = -1; return; }
       this.fillLightRefl();
-      this.shownLin(this.light, this.refl, this.lin, 0, null);
+      hostReflectance(art.pigments, this.sample[HOST_AT], this.host);
+      tissueReflectance(WHITE, 0, this.host, 0, art.swatch, POLYP_SYM * this.sample[SYM_AT], this.refl);
+      this.currentColony = body.colony;
+      this.shownLin(this.light, this.refl, this.lin, 0, this.sampleGlow());
       body.siteLin[3 * k] = this.lin[0]; body.siteLin[3 * k + 1] = this.lin[1]; body.siteLin[3 * k + 2] = this.lin[2];
     });
   }
@@ -896,33 +913,39 @@ export class CoralScene {
     this.drawStonyPolyps(body);
   }
 
-  // Polyps out of the corallites: a pale speck in the corallite and, at the outline, a fuzz of
-  // tentacles a pixel or two beyond it. A corallite holds a polyp while the patch's extension
-  // is above its own seeded share.
+  // Polyps out of the corallites, each as far out as its patch's extension (eased, so they come
+  // out and go in smoothly) times its own seeded share: on its corallite a pale speck, round it
+  // a tuft of tentacles over the surface, and at the outline tentacles reaching out beyond it,
+  // thinner and more see-through further out. Polyps in leave the colony smooth and crisp.
   drawStonyPolyps(body) {
     if (!this.state || !this.state.ext) return;
     const look = body.body;
+    const inside = (x, y) => x >= 0 && y >= 0 && x < look.w && y < look.h && look.inside[y * look.w + x];
     for (let k = 0; k < body.sites.length; k++) {
       const s = body.sites[k];
       if (body.siteLin[3 * k] < 0 || !this.hasPatch(s.patch)) continue;
-      const ext = this.state.ext[s.patch];
-      if (!(s.chance < ext)) continue;
+      const e = Math.min(1, this.state.ext[s.patch] * (1 + POLYP_SPREAD * (s.chance - 0.5)));
+      if (!(e > 0)) continue;
       this.lin2[0] = body.siteLin[3 * k]; this.lin2[1] = body.siteLin[3 * k + 1]; this.lin2[2] = body.siteLin[3 * k + 2];
-      this.putLin(body.left + s.x, body.top + s.y, this.lin2, POLYP_PALE, 1, body);
+      this.putLin(body.left + s.x, body.top + s.y, this.lin2, POLYP_PALE, e, body);
+      for (const [i, j] of NEIGHBOURS4) {
+        if (inside(s.x + i, s.y + j)) this.putLin(body.left + s.x + i, body.top + s.y + j, this.lin2, POLYP_PALE, TUFT_SHARE * e, body);
+      }
       if (!s.edge) continue;
-      // out along the surface's way to the first pixel outside, then one more at full extension
+      // out along the surface's way to the first pixel outside, then on as far as they reach
+      const reach = FUZZ_REACH * e;
       let drawn = 0, lastX = -1, lastY = -1;
-      const reach = ext > 0.6 ? 2 : 1;
-      for (let t = 0.5; t < 5 && drawn < reach; t += 0.5) {
+      for (let t = 0.5; t < 6 && drawn < Math.ceil(reach); t += 0.5) {
         const bx = Math.floor(s.x + 0.5 + s.nx * t), by = Math.floor(s.y + 0.5 + s.ny * t);
         if (bx === lastX && by === lastY) continue;
         lastX = bx; lastY = by;
-        if (bx >= 0 && by >= 0 && bx < look.w && by < look.h && look.inside[by * look.w + bx]) {
+        if (inside(bx, by)) {
           if (drawn > 0) break;
           continue;
         }
         drawn++;
-        this.putLin(body.left + bx, body.top + by, this.lin2, FUZZ_PALE, FUZZ_SHARE / drawn, body);
+        const share = (FUZZ_SHARE * Math.min(1, reach - (drawn - 1))) / drawn;
+        this.putLin(body.left + bx, body.top + by, this.lin2, FUZZ_PALE, share, body);
       }
     }
   }
@@ -1080,17 +1103,26 @@ export class CoralScene {
     const n = s.line.n;
     const ex = b.x[n - 1], ey = b.y[n - 1], wx = b.tx[n - 1], wy = b.ty[n - 1];
     // the beat of the stalk's polyps: only the cells that carry them pulse (the far end's), so
-    // the furthest-run beat among the stalk's patches is theirs
-    let beatMs = 0;
-    if (this.state.beatMs) for (const p of s.patches) if (this.hasPatch(p)) beatMs = Math.max(beatMs, this.state.beatMs[p]);
-    const turn = (beatMs * XENIA_BEATS_PER_MIN) / 60000;
+    // the furthest-run beat among the stalk's patches is theirs, and so is that patch's pulse: it
+    // sets how often the polyps rest and how far they close (motion.js)
+    let beatMs = 0, pulse = 0;
+    if (this.state.beatMs) for (const p of s.patches) {
+      if (!this.hasPatch(p)) continue;
+      const q = this.state.pulse ? this.state.pulse[p] : 1;
+      if (this.state.beatMs[p] > beatMs || (this.state.beatMs[p] === beatMs && q > pulse)) {
+        beatMs = this.state.beatMs[p];
+        pulse = q;
+      }
+    }
+    const beats = (beatMs * XENIA_BEATS_PER_MIN) / 60000;
+    const rest = restShare(pulse), depth = closeDepth(pulse);
     const scale = scaleAt(s.depth);
     const out = Math.round(ext * 64);
     // a short stalk carries its polyps on shorter stems, so its crown does not hang over its neighbours' feet
     const short = Math.min(1, s.line.length / STEM_FULL_PX);
     for (let q = 0; q < s.crown.length; q++) {
       const p = s.crown[q];
-      const open = Math.round(openness(p.phase + turn) * 16);
+      const open = Math.round(polypOpenness(p, beats, rest, depth) * 16);
       const key = (k.turn * 128 + out) * 32 + open;
       const kp = k.polyps[q] || (k.polyps[q] = { key: -1, kept: new Kept() });
       if (kp.key === key) {
@@ -1240,46 +1272,9 @@ function artFor(hello, materials, s, f) {
     kind, swatch: meanReflectance(swatch), pigments, hostCm2: species.host_c_m2,
     glowing: (form.pigments || []).some((p) => p.quantum_yield > 0),
   };
-  const all = (list) => list.every((m) => m);
-  if (kind === "pocillopora") {
-    const strips = STRIPS.map((lean) => materials[names.polyp[lean]]);
-    if (!all(strips)) return null;
-    art.polyps = cut(strips.map((m) => [m, POLYP_FRAMES]));
-    if (!art.polyps.frames) return null;
-  } else {
-    const pulse = STRIPS.map((lean) => materials[names.pulse[lean]]);
-    const bud = materials[names.bud];
-    if (!all(pulse) || !bud) return null;
-    art.crown = cut([...pulse.map((m) => [m, PULSE_FRAMES]), [bud, BUD_FRAMES]]);
-    if (!art.crown.frames) return null;
-  }
   return art;
 }
 
-// Horizontal sprite strips become frames of palette indices and their 16-band reflectances.
-function cut(strips) {
-  const seen = new Map(), refl = [], frames = [];
-  for (const [m, n] of strips) {
-    const w = m.width / n;
-    for (let f = 0; f < n; f++) {
-      const idx = new Uint8Array(w * m.height).fill(CLEAR);
-      for (let y = 0; y < m.height; y++) for (let x = 0; x < w; x++) {
-        const at = y * m.width + f * w + x;
-        if (m.alpha[at] === 0) continue;
-        const bands = m.refl.subarray(at * NB, at * NB + NB);
-        const key = bands.join(",");
-        let k = seen.get(key);
-        if (k === undefined) { k = refl.length; seen.set(key, k); refl.push(bands); }
-        idx[y * w + x] = k;
-      }
-      frames.push({ w, h: m.height, idx });
-    }
-  }
-  if (refl.length >= CLEAR) return { k: 0, refl: new Float32Array(0), frames: null };
-  const out = new Float32Array(NB * refl.length);
-  refl.forEach((r, k) => out.set(r, k * NB));
-  return { k: refl.length, refl: out, frames };
-}
 
 function meanReflectance(m) {
   const out = new Float32Array(NB);
