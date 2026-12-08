@@ -22,6 +22,11 @@ export const EYE_Y = 120;
 // rock layer at the middle of its 30 to 80 % of the depth (spec 5.1), the back wall.
 export const DEPTH = Object.freeze({ front: 0.15, rock: 0.55, back: 1 });
 
+// Where the front layer ends and the rock layer begins, as a share of the depth from the front
+// glass (reef-core config: FRONT_SHARE 0.30): the bed drawn nearer than this is the front
+// layer's sand, the bed behind it the rock layer's.
+export const FRONT_TO = 0.3;
+
 // How large a thing at depth `d` is drawn against the same thing at the front glass.
 export function scaleAt(d) {
   return 1 - (1 - BACK_SCALE) * d;

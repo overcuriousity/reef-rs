@@ -17,15 +17,17 @@ import { srgbByte } from "./colour.js";
 
 // Art pixels per sample of the rays' grid.
 export const SHAFT_STEP_PX = 2;
-// About one ray per this many art pixels along the tank (3.6 cm).
-export const RAY_SPACING_PX = 24;
+// About one ray per this many art pixels along the tank (7.2 cm). (24 until 2026-12-08: the
+// owner found the rays too frequent.)
+export const RAY_SPACING_PX = 48;
 // The most a ray leans from the vertical, as horizontal art pixels per art pixel down (about
 // 20 degrees).
 export const RAY_LEAN_MOST = 0.36;
 // How far a ray's top wanders either side with the ripples, art pixels.
 const WANDER_PX = 4;
-// How much of a ray's light is left at the bottom of the tank against its top.
-const FADE_AT_BOTTOM = 0.1;
+// How much of a ray's light is left at the bottom of the tank against its top: a streak is
+// seen mostly in the upper water, where the ripples' focus is sharp, and blurs away below.
+const FADE_AT_BOTTOM = 0.03;
 
 // A fixed hash of the seed, a salt and an index, 0 <= h < 1.
 function hash01(seed, salt, i) {
@@ -43,7 +45,7 @@ export function shaftBands(seed, w) {
     rays.push({
       x: ((i + 0.15 + 0.7 * hash01(seed, 7001, i)) * w) / n,
       lean: RAY_LEAN_MOST * (2 * hash01(seed, 7002, i) - 1),
-      width: 1.5 + 2 * hash01(seed, 7003, i),
+      width: 2 + 2 * hash01(seed, 7003, i),
       strength: 0.5 + 0.5 * hash01(seed, 7004, i),
       phase: 6.28 * hash01(seed, 7005, i),
       // the ripples' rhythm: a ray comes and goes every 1 to 3 seconds
@@ -70,7 +72,7 @@ export function shaftField(out, sw, sh, h, rays, t, _seed) {
     for (let sy = 0; sy < sh; sy++) {
       const py = (sy + 0.5) * SHAFT_STEP_PX;
       const fade = Math.exp((-k * py) / h);
-      const half = r.width * (1 + (0.6 * py) / h);
+      const half = r.width * (1 + (1.5 * py) / h);
       const centre = top + r.lean * py;
       const from = Math.max(0, Math.floor((centre - half) / SHAFT_STEP_PX));
       const to = Math.min(sw - 1, Math.ceil((centre + half) / SHAFT_STEP_PX));

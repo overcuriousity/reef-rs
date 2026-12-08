@@ -2007,6 +2007,12 @@ impl World {
         self.slot_light(self.grid.n_slots())
     }
 
+    /// Light reaching the films of every slot of the front layer, in the front layer's slot
+    /// order, as the step uses it.
+    pub fn front_surface_light(&self) -> Vec<[f32; N_BANDS]> {
+        self.slot_light(self.n_slots()).split_off(self.grid.n_slots())
+    }
+
     /// Mean light of the open water, per band, weighted by volume: the slice's fine water
     /// cells from `self.light`, the front layer's from `self.light_front`, and the back layer,
     /// which nothing shades, from `self.light_profile` in every cell of each fine row.

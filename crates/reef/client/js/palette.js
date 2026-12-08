@@ -166,13 +166,14 @@ export const SAND_BLEND_SOFT = 0.12;
 //   Task 15 (the design's "a haze made from the back pane's simulated colour").
 // - SHAFTS: the strength of the light rays (shafts.js) in linear screen colour at the full lamp; they
 //   follow the lamp's level and are none when it is off. Source: the brief of Task 15 (0.08 for
-//   broad bands); 0.12 for the thin flickering rays (2026-12-08), set by eye.
+//   broad bands); 0.12 for the thin flickering rays (2026-12-08), set by eye; 0.05 since the
+//   owner found them too prominent (2026-12-08): in clear tank water the streaks are faint.
 // - SIDE_GLASS: how many times the back pane's light the side glass shows, so that the box
 //   reads. Source: display choice.
 // - SURFACE_SHOWS: the share of the top row's unshadowed light, per band, the underside of the
 //   water surface shows (the light band at the top). Source: display choice.
 export const HAZE = 0.25;
-export const SHAFTS = 0.12;
+export const SHAFTS = 0.05;
 export const SIDE_GLASS = 1.5;
 export const SURFACE_SHOWS = 0.3;
 
@@ -356,3 +357,11 @@ export const SAND_DARK = 0.6;
 export const SAND_FLECK_LIGHT = 1.3;
 export const BED_BACK_FROM = 0.7;
 export const BED_BACK_FADE = 0.6;
+
+// How much higher the bed's top is drawn at the back wall than at the front glass, art pixels
+// (1.5 mm): the sand rises toward the back, as a keeper banks it (the owner, 2026-12-08: "the
+// sand should slope towards the back visually, all layers also following it"). Picture only:
+// the simulation's bed is as high at every depth, and the cut at the front glass shows its
+// height; behind the glass the top rises with the depth share, BED_RISE_PX × d. A display
+// choice: 24 mm over the reference tank's 65 cm.
+export const BED_RISE_PX = 16;

@@ -9,7 +9,7 @@ import { Pan } from "../client/js/fit.js";
 function hello(over = {}) {
   return JSON.stringify({
     t: "hello",
-    protocol: 6,
+    protocol: 7,
     cell_mm: 6,
     cfg: { length_cells: 2, depth_m: 0.3, seed: 7 },
     width: 2,
@@ -26,7 +26,8 @@ function hello(over = {}) {
 const frame = (step) => JSON.stringify({ t: "frame", step, pictures: [KINDS, FILMS, LIGHT] });
 // the rock layer's kinds, then the front layer's (water over a bed)
 const kinds = (rock = [0, 1, 0, 2]) => Uint8Array.from([...rock, 0, 0, 2, 2]);
-const films = (slots = 2) => new Uint8Array(slots * 16).fill(255);
+// films for `slots` slots of the rock layer, then the front layer's two (its bed)
+const films = (slots = 2) => new Uint8Array((slots + 2) * 16).fill(255);
 const light = () => new Uint8Array(4 * 16).fill(100);
 
 test("hello_then_frame_then_pictures_make_it_ready", () => {
@@ -76,6 +77,8 @@ test("a_picture_of_the_wrong_size_is_ignored", () => {
   assert.equal(tank.onPicture(FILMS, 0n, films()), false);
   tank.onPicture(KINDS, 0n, kinds());
   assert.equal(tank.onPicture(FILMS, 0n, new Uint8Array(3 * 16)), false);
+  // the rock layer's slots alone, without the front layer's, fit nothing either
+  assert.equal(tank.onPicture(FILMS, 0n, new Uint8Array(2 * 16)), false);
   assert.equal(tank.onPicture(LIGHT, 0n, new Uint8Array(4 * 16 - 1)), false);
   assert.equal(tank.onPicture(9, 0n, light()), false);
   assert.equal(tank.films, null);
@@ -133,11 +136,15 @@ test("kinds_renumber_the_films_slots", () => {
   // longer fit and are dropped until films of three slots come
   assert.equal(tank.onPicture(KINDS, 3n, kinds([1, 1, 0, 2])), true);
   assert.deepEqual([...tank.slotOfCell], [0, 1, -1, 2]);
-  assert.equal(tank.slots, 3);
+  assert.equal(tank.slots, 3 + 2);
   assert.equal(tank.films, null);
   assert.equal(tank.ready, false);
   assert.equal(tank.onPicture(FILMS, 3n, films(3)), true);
   assert.equal(tank.ready, true);
+  // the front layer's bed changed alone: its slots are numbered anew too
+  assert.equal(tank.onPicture(KINDS, 4n, Uint8Array.from([1, 1, 0, 2, 0, 2, 2, 2])), true);
+  assert.equal(tank.slots, 3 + 3);
+  assert.equal(tank.films, null);
 });
 
 test("films_that_do_not_fit_the_kinds_are_ignored", () => {
@@ -275,7 +282,7 @@ test("a_server_without_a_tank_is_none", () => {
   const tank = new Tank();
   tank.onText(hello());
   assert.equal(tank.none, false);
-  assert.equal(tank.onText(JSON.stringify({ t: "hello", protocol: 6, mode: "NoTank" })), "none");
+  assert.equal(tank.onText(JSON.stringify({ t: "hello", protocol: 7, mode: "NoTank" })), "none");
   assert.equal(tank.none, true);
   assert.equal(tank.hello, null, "nothing of the tank before is held");
   assert.equal(tank.ready, false);

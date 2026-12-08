@@ -13,7 +13,7 @@ function sceneOf() {
     k[y * SW + x] = y >= SH - 10 ? 2 : x >= 10 && x < 30 && y >= 50 && y < 80 ? 1 : 0;
   }
   const hello = {
-    protocol: 6, cell_mm: 6, cfg: { length_cells: SW, depth_m: 0.54, seed: 7 }, width: SW, height: SH,
+    protocol: 7, cell_mm: 6, cfg: { length_cells: SW, depth_m: 0.54, seed: 7 }, width: SW, height: SH,
     band_centres_nm: Array.from({ length: SB }, (_, b) => 390 + 20 * b), band_full_umol: new Array(SB).fill(20),
     scatter: 0.3, scatter_reach: 3,
   };
@@ -87,6 +87,37 @@ test("the_overlays_sand_lies_on_the_drawn_bed", () => {
     if (isBed) bed++;
   }
   assert.ok(bed > 0);
+});
+
+test("the_bed_in_front_of_the_rock_shows_the_front_layers_values", () => {
+  // the front layer: the same bed of 10 rows, open water above
+  const s = sceneOf();
+  const front = new Uint8Array(SW * SH);
+  for (let y = SH - 10; y < SH; y++) for (let x = 0; x < SW; x++) front[y * SW + x] = 2;
+  s.setKinds(s.kinds, front);
+  // the rock layer's sand at the bottom of the scale, the front layer's at the top
+  const cells = Uint8Array.from(s.kinds, (k) => (k === 2 ? 0 : NONE));
+  const fronts = Uint8Array.from(front, (k) => (k === 2 ? 254 : NONE));
+  const image = layerImage({ w: SW, h: SH, cells, front: fronts }, s);
+  let inFront = 0;
+  let behind = 0;
+  for (let p = 0; p < s.face.length; p++) {
+    if (image.rgba[4 * p + 3] !== COVER) continue;
+    const colour = [...image.rgba.slice(4 * p, 4 * p + 3)];
+    if (s.frontIndexAt[p] >= 0) {
+      assert.deepEqual(colour, rampColour(1), `front pixel ${p}`);
+      inFront++;
+    } else {
+      assert.deepEqual(colour, rampColour(0), `rock layer pixel ${p}`);
+      behind++;
+    }
+  }
+  assert.ok(inFront > 0 && behind > 0, `${inFront} in front, ${behind} behind`);
+  // an answer without the front layer's values shows the rock layer's there
+  const old = layerImage({ w: SW, h: SH, cells }, s);
+  for (let p = 0; p < s.face.length; p++) {
+    if (old.rgba[4 * p + 3] === COVER) assert.deepEqual([...old.rgba.slice(4 * p, 4 * p + 3)], rampColour(0));
+  }
 });
 
 test("a_layer_of_colonies_colours_each_colony_where_it_is_drawn", () => {

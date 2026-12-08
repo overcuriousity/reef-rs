@@ -23,12 +23,14 @@
 //   tank row it stands at, the side glass SIDE_GLASS times that, the surface band
 //   SURFACE_SHOWS of the top row's unshadowed light. A hole in the rock shows what is behind.
 // - The cut is sand under the front share `scatter × rowLight` of its own row, as the front
-//   layer's sand is lit. The bed's top is one surface lit from above by the bed's own light,
-//   the rock layer's top sand cell of its column (per band the larger of that cell's own light
-//   and the front share, through that cell's film; a column whose bed lies under rock takes
-//   its neighbours' light), smoothed along the tank, more widely toward the front glass
-//   (BED_SMOOTH_CELLS, BED_WIDE_CELLS), and blended between column centres, so neither a cell
-//   edge nor a layer border shows.
+//   layer's sand is lit below its top. The bed's top is one surface lit from above by the bed's
+//   own light: in front of the rock the front layer's top sand cell of its column (the
+//   unshadowed light of the row above it, through that cell's film), from the rock back the
+//   rock layer's (per band the larger of that cell's own light and the front share, through
+//   that cell's film; a column whose bed lies under rock takes its neighbours' light), the two
+//   blended around the layers' border, smoothed along the tank (BED_SMOOTH_CELLS) and between
+//   column centres, so neither a cell edge nor a layer border shows. The top rises toward the
+//   back by BED_RISE_PX at the back wall (picture only).
 // - The rock: at each art pixel the light and the film of the rock cells around are taken
 //   smoothly between cell centres (body.js: sampleCells), the reflectance REFLECTANCE.rock is
 //   tinted by the film squared (the light passes it twice), the converter gives the colour,
@@ -57,8 +59,8 @@
 // given.
 
 import { makeConverter, srgbByte } from "./colour.js";
-import { REFLECTANCE, GRAIN, LIP_HIGHLIGHT, LIP_SHADE, ROCK_SHADE_WINDOW, ROCK_STEPS, ROCK_DITHER, CONTACT_SHADOW, CONTACT_PX, CONTACT_DEPTH, SAND_BLEND_PX, SAND_BLEND_SOFT, ROCK_TEXTURE, ROCK_PIT, ROCK_PIT_BELOW, HAZE, SIDE_GLASS, SURFACE_SHOWS, BED_BACK_FROM, BED_BACK_FADE } from "./palette.js";
-import { BACK_SCALE, EYE_Y, DEPTH, layerSize, unproject } from "./projection.js";
+import { REFLECTANCE, GRAIN, LIP_HIGHLIGHT, LIP_SHADE, ROCK_SHADE_WINDOW, ROCK_STEPS, ROCK_DITHER, CONTACT_SHADOW, CONTACT_PX, CONTACT_DEPTH, SAND_BLEND_PX, SAND_BLEND_SOFT, ROCK_TEXTURE, ROCK_PIT, ROCK_PIT_BELOW, HAZE, SIDE_GLASS, SURFACE_SHOWS, BED_BACK_FROM, BED_BACK_FADE, BED_RISE_PX } from "./palette.js";
+import { BACK_SCALE, EYE_Y, DEPTH, FRONT_TO, layerSize, unproject } from "./projection.js";
 import { bodyOf, sampleCells } from "./body.js";
 import { formOf } from "./rockform.js";
 import { castShadow, faceGrain, rippleShade, sandGrain, steppedRipple } from "./sandform.js";
@@ -75,14 +77,18 @@ const SAND = 2;
 export const FACE = Object.freeze({ back: 0, side: 1, surface: 2, bed: 3, cut: 4, rock: 5 });
 const FACE_NAME = ["water", "water", "water", "bed", "bed", "rockface"];
 
-// The bed's top is lit by the rock layer's top sand cells, the bed's own simulated light. Along
-// the tank that light is smoothed by a Gaussian of BED_SMOOTH_CELLS cells (its standard
-// deviation) at the rock layer's depth and on, and of BED_WIDE_CELLS cells at the front glass,
-// where the rock's shadows on the slice no longer fall; between BED_FRONT_TO and BED_ROCK_FROM
-// of the depth one passes smoothly into the other (a smoothstep). Smoothing spreads the light
-// and keeps its mean, so the bed's brightness stays the simulation's.
-const BED_FRONT_TO = 0.0;
-const BED_ROCK_FROM = 0.5;
+// The bed's top in front of the rock (the front layer, to FRONT_TO of the depth) is lit by the
+// front layer's top sand cells, the rock's from there on by the rock layer's: each the bed's own
+// simulated light. Along the tank the light is smoothed by a Gaussian of BED_SMOOTH_CELLS
+// cells (its standard deviation); between BED_FRONT_TO and BED_ROCK_FROM of the depth, around
+// the layers' border, one passes smoothly into the other (a smoothstep). Smoothing spreads
+// the light and keeps its mean, so the bed's brightness stays the simulation's. With no front
+// layer known, the bed in front of the rock takes the rock layer's sand smoothed by
+// BED_WIDE_CELLS cells, where the rock's shadows on the slice no longer fall.
+// (Until 2026-12-08 the whole bed's top showed the rock layer's sand, so the sand in front of
+// the rock looked shaded by it; the owner: the front sand is shaded by nothing.)
+const BED_FRONT_TO = 0.2;
+const BED_ROCK_FROM = 0.4;
 const BED_SMOOTH_CELLS = 1.5;
 const BED_WIDE_CELLS = 5;
 // Steps of depth from the front glass to the back wall in which the bed's top is laid out.
@@ -281,6 +287,9 @@ export class Scene {
     // per art pixel, the rock layer's cell drawn there (y * cellsWide + x), -1 for none: what
     // the layer overlay, the hover and the inspector show (see cellMap)
     this.cellIndexAt = new Int32Array(n);
+    // per art pixel of the bed drawn in front of the rock (its top nearer than FRONT_TO, and the
+    // cut), the front layer's cell drawn there, -1 elsewhere: what the layer overlay shows there
+    this.frontIndexAt = new Int32Array(n);
     this.grain = new Float32Array(n);
     for (let py = 0; py < this.height; py++) {
       for (let px = 0; px < this.width; px++) this.grain[py * this.width + px] = grainFactor(this.seed, px, py, this.grainAmount);
@@ -301,6 +310,9 @@ export class Scene {
     this.rowSand = new Float64Array(this.cellsHigh * 3);
     // per column, linear R, G, B of the rock layer's top sand cell, lit and filmed
     this.columnSand = new Float64Array(this.cellsWide * 3);
+    // per column, linear R, G, B of the front layer's top sand cell, lit and filmed
+    this.columnFront = new Float64Array(this.cellsWide * 3);
+    this.frontKnown = new Uint8Array(this.cellsWide);
     // per column, linear R, G, B of the bed's top at the front glass and from the rock layer
     // back, smoothed along the tank
     this.bedFront = new Float64Array(this.cellsWide * 3);
@@ -338,6 +350,17 @@ export class Scene {
     this.slotOfCell = new Int32Array(this.kinds.length);
     let next = 0;
     for (let i = 0; i < this.kinds.length; i++) this.slotOfCell[i] = this.kinds[i] !== WATER ? next++ : -1;
+    // the front layer's: its slots follow the rock layer's in the films picture
+    this.frontKinds = frontKinds ? Uint8Array.from(frontKinds) : null;
+    this.frontSlotOfCell = new Int32Array(this.kinds.length).fill(-1);
+    // per column, the front layer's top sand cell's row (-1: none, or no front layer known)
+    this.frontTop = new Int32Array(cw).fill(-1);
+    if (this.frontKinds) {
+      for (let i = 0; i < this.frontKinds.length; i++) if (this.frontKinds[i] !== WATER) this.frontSlotOfCell[i] = next++;
+      for (let x = 0; x < cw; x++) {
+        for (let y = ch - 1; y >= 0 && this.frontKinds[y * cw + x] === SAND; y--) this.frontTop[x] = y;
+      }
+    }
     this.rockMask = Uint8Array.from(this.kinds, (k) => (k === ROCK ? 1 : 0));
     // per column, the rock layer's top sand cell's row (-1: none)
     this.topSand = new Int32Array(cw).fill(-1);
@@ -366,9 +389,10 @@ export class Scene {
     this.seenFilms = null;
   }
 
-  // The bed's top at the tank's x (art pixels from the left end), the tank's y in art pixels:
-  // the columns' heights blended linearly between their centres.
-  bedY(x) {
+  // The bed's top at the tank's x (art pixels from the left end) and the depth share `d` (0 at
+  // the front glass), the tank's y in art pixels: the columns' heights blended linearly between
+  // their centres, risen by BED_RISE_PX × d toward the back (picture only).
+  bedY(x, d = 0) {
     const cw = this.cellsWide;
     const f = x / this.cellPx - 0.5;
     let i = Math.floor(f);
@@ -381,7 +405,7 @@ export class Scene {
       t = 0;
     }
     const h = t === 0 ? this.bedCells[i] : this.bedCells[i] * (1 - t) + this.bedCells[i + 1] * t;
-    return this.height - h * this.cellPx;
+    return this.height - h * this.cellPx - BED_RISE_PX * d;
   }
 
   // The picture's y of the bed's top at the front glass in picture column `px` (art pixels,
@@ -438,7 +462,7 @@ export class Scene {
         const k = 1 - (1 - BACK_SCALE) * d;
         const x = cx + (px + 0.5 - cx) / k;
         if (!(x >= 0 && x < w)) continue;
-        const y = this.bedY(x);
+        const y = this.bedY(x, d);
         const r = Math.min(h, Math.max(0, Math.ceil(EYE_Y + (y - EYE_Y) * k - 0.5)));
         for (let row = r; row < top; row++) {
           const p = row * w + px;
@@ -535,6 +559,9 @@ export class Scene {
     return this.ripples ? g * steppedRipple(rippleShade(this.seed, x, d * this.depthPx), px, py) : g;
   }
 
+  // The front layer's cell each art pixel of the bed in front of the rock draws
+  // (`frontIndexAt`): for the bed's top nearer than FRONT_TO, its column's top sand cell; for
+  // the cut, the sand cell as many cells below that as the pixel lies below the bed's top.
   // The rock layer's cell each art pixel draws (`cellIndexAt`): for the bed's top, its column's
   // top sand cell; for the cut at the front glass, the sand cell of its column as many cells
   // below the top as the pixel lies below the bed's top there; for the rock, the cell it is
@@ -543,6 +570,8 @@ export class Scene {
   cellMap() {
     const w = this.width, h = this.height, cw = this.cellsWide, ch = this.cellsHigh, cp = this.cellPx;
     const map = this.cellIndexAt;
+    const front = this.frontIndexAt;
+    front.fill(-1);
     const column = (x) => Math.min(cw - 1, Math.max(0, Math.floor(x / cp)));
     for (let py = 0; py < h; py++) {
       for (let px = 0; px < w; px++) {
@@ -550,6 +579,11 @@ export class Scene {
         const f = this.face[p];
         if (f === FACE.bed || f === FACE.cut) {
           const cx = column(this.litX[p]);
+          const ftop = this.frontTop[cx];
+          if (ftop >= 0 && (f === FACE.cut || this.depth[p] < FRONT_TO)) {
+            const below = f === FACE.cut ? Math.max(0, Math.floor((py + 0.5 - this.bedTopAt(px)) / cp)) : 0;
+            front[p] = Math.min(ch - 1, ftop + below) * cw + cx;
+          }
           const top = this.topSand[cx];
           if (top < 0) {
             map[p] = -1;
@@ -807,7 +841,27 @@ export class Scene {
       }
       this.columnSand.set(lin.subarray(0, 3), 3 * x);
     }
-    smoothColumns(this.columnSand, this.bedKnown, this.bedWideKernel, this.bedFront);
+    // per column: the front layer's top sand cell, lit and filmed. Nothing stands in the front
+    // layer's light (its corals aside), so the cell gets the unshadowed light of the row above
+    // it, as the simulation's front sand gets the light of the water directly above it.
+    let anyFront = false;
+    for (let x = 0; x < cw; x++) {
+      const y = this.frontTop[x];
+      this.frontKnown[x] = y >= 0 ? 1 : 0;
+      if (y < 0) continue;
+      anyFront = true;
+      const above = Math.max(0, y - 1) * nb;
+      const at = this.frontSlotOfCell[y * cw + x] * nb;
+      for (let b = 0; b < nb; b++) {
+        spectrum[b] = rowLight[above + b];
+        const t = at >= 0 && at + b < films.length ? films[at + b] / 255 : 1;
+        refl[b] = REFLECTANCE.sand[b] * t * t;
+      }
+      conv.shown(spectrum, refl, lin, 0);
+      this.columnFront.set(lin.subarray(0, 3), 3 * x);
+    }
+    if (anyFront) smoothColumns(this.columnFront, this.frontKnown, this.bedKernel, this.bedFront);
+    else smoothColumns(this.columnSand, this.bedKnown, this.bedWideKernel, this.bedFront);
     smoothColumns(this.columnSand, this.bedKnown, this.bedKernel, this.bedBack);
     // per picture row, the back pane's colour as bytes, for the haze
     const bytes = this.bytes;
