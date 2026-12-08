@@ -42,6 +42,9 @@ for after stage 3.
 
 - A species whose behaviour is scripted (follow the light, eat when hungry by rule). Behaviour comes
   from the brain within the body's physics (master spec 7).
+  **Exception (owner, 2026-12-08):** swarm species (copepods, later bristle worms and amphipods)
+  run a rule written from their known behaviour, whose few numbers are inherited with mutation
+  and selected in the tank (`2026-12-08-stage3-swarm-rules-design.md`). Foragers keep networks.
 - Many look-alike species that cost a body each and add nothing to the cycle.
 - Parameters tuned after the outcome is seen without a changelog entry (master spec 13).
 - A predator or pest so strong that the cast collapses in every run; the crab and Aiptasia are

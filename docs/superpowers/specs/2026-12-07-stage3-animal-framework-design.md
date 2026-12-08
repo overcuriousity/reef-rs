@@ -77,6 +77,8 @@ brains are evaluated every few steps, as the owner decides then.
 
 ### 1. Storage and stepping
 
+> **Amended 2026-12-08 (owner):** a swarm animal is a representative of a fixed number of real animals of its species (copepods: 10), its matter theirs together; it carries dials instead of a brain. See `2026-12-08-stage3-swarm-rules-design.md`.
+
 - **Individuals (owner, 2026-12-07; superseding groups).** A swarm animal is one animal: species,
   life stage, layer, place on the fine grid (sub-cell position as two numbers), heading, reserve
   and structural mass, age, brain, signature. All animals are kept in one list in booking order.
@@ -114,6 +116,8 @@ Every animal's network reads:
   "kin": what a scent means is for selection (swarms) or learning (foragers) to find.
 
 ### 3. Brains
+
+> **Amended 2026-12-08 (owner):** swarm animals have no network: each runs its species' rule, written from the sources, with a few dials inherited with mutation. Foragers keep the networks below. See `2026-12-08-stage3-swarm-rules-design.md`.
 
 - **Swarm brains (author's call on sizes).** One small fixed network per group, of the shape and
   cheap activation of the microbe network (`net.rs`): about 24 inputs, 8 hidden, about 6 outputs
@@ -221,6 +225,8 @@ sponge loop). Aiptasia is a polyp with symbionts that catches copepods and larva
 foot pieces.
 
 ### 8. The animal hatchery
+
+> **Amended 2026-12-08 (owner):** swarm species have no hatchery and no seed; their dials evolve in the tank. What follows holds for foragers. See `2026-12-08-stage3-swarm-rules-design.md`.
 
 - **Score (owner):** the carbon alive at the end of the run in the animal and all its offspring
   (groups: count × body), as for corals; 0 if all died.

@@ -49,7 +49,13 @@ individual; "group" in the plan reads as one animal.
    Measured on a fresh default tank, 2 threads, 60 warm-up steps then 720 steps, every copepod
    running the fitted seed network each step. The run was short and by day; seed, not hatched
    networks.
-   **Owner (2026-12-08): needs reconsideration.** The owner finds the cost lower than expected,
+   **Resolved 2026-12-08** (design `docs/superpowers/specs/2026-12-08-stage3-swarm-rules-design.md`,
+   plan `docs/superpowers/plans/2026-12-08-stage3-swarm-rules.md`): copepods are representatives
+   of ten, run by a rule with five inherited dials, counted per litre of rock (280 per litre);
+   the network, its stock and the copepod hatchery are gone. Speed gate on this machine: default
+   tank (`reef new --seed 7`, 976 representatives), 2 threads, 780 steps: 5.22 ms a step without
+   copepods, 5.70 ms with them, 1.09× (gate 1.5×). Suites together 75 s.
+   **Owner (2026-12-08), before: needs reconsideration.** The owner finds the cost lower than expected,
    but for creatures this simple would rather lower their numbers and/or give them a simple
    scripted behaviour instead of a network. This touches the design's rule that behaviour is
    never scripted in the tank (plan, global constraints) and the owner's open note on scripted
@@ -63,10 +69,9 @@ individual; "group" in the plan reads as one animal.
 
 ## Not done: Task 14 (on demand, once)
 
-Waits for the owner's acceptance of the picture (closes the patch) and for the desktop: the
-hatch at defaults (24 founders, 14 days a generation, 50 generations) is about 10 minutes of
-side world per generation here at a guess, so hours to a day; the 30-day side-world check;
-`docs/gates-stage3.md`.
+The copepod hatch is dropped (2026-12-08: swarm species have no hatchery). What remains is the
+30-day side-world check and `docs/gates-stage3.md`, and the owner's acceptance of the picture
+(closes the patch).
 
 ## Suite times (this container, release)
 
