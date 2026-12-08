@@ -2303,3 +2303,27 @@ any simulation with animals has been run. Every later change is listed here.
   (`animals.js`), lit by the light of its environment cell and hazed by its depth as the motes
   are; the back layer's open water is drawn halfway between the rock layer and the back glass
   (`ANIMAL_DEPTH`), and a click within 2 art pixels (`PICK_PX`) picks one. Display choices.
+
+## 2026-12-08: copepods are representatives of ten, run by a rule with inherited dials (stage 3)
+
+Design `docs/superpowers/specs/2026-12-08-stage3-swarm-rules-design.md` (owner's decisions of
+2026-12-08). Written before any simulation with the change.
+
+- `animals/tisbe/species.toml` gains `represents` = 10 (owner's call): one simulated copepod
+  stands for ten real ones. When the file is read, the body numbers that are amounts or rates
+  per head are multiplied by it: `c_adult`, `c_egg`, `graze_rate`, `clearance`. Shares
+  (`reserve_max`, `assim`, `brood_reserve`, `feed_share`), per-carbon rates (`resp_25`),
+  concentrations (tolerances, `o2_min`), speeds, times and `brood_size` (young per adult: N
+  adults release N × `brood_size` young, `brood_size` representatives of N) need no factor. A
+  representative so books exactly what its ten animals would.
+- `rule = "Tisbe"` and five dials, each inherited with mutation (× exp(`mutation_sigma` ×
+  gauss), once per brood) and kept in its range: `night_light` start 0.05, range 0.005 to 0.5;
+  `taste_step` 0.01, 0.001 to 0.1; `follow_gain` 10, 1 to 100 (the former speed rule
+  gradient / (10 × taste_step)); `rise_speed` 0.3, 0.05 to 1; `breed_reserve` 0.35, 0.35 to 0.6
+  (share of structural carbon). Starts are the former constants of `scripted_tisbe`, except
+  `breed_reserve`: the former 0.5 of the full reserve was 0.3 of the body, below the body's own
+  `brood_reserve` of 0.35, so the body alone decided; the dial starts at the body's value and
+  cannot go below it, so behaviour is as before and every value it takes has an effect. Ranges
+  are author's calls. Fleeing a touched coral stays at full speed (not a dial).
+- A new tank seeds `copepods_per_m2_rock × area / represents` representatives (rounded), so the
+  real count and the dead material paid are as before.

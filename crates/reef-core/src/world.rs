@@ -611,7 +611,8 @@ impl World {
             .map(|slot| g.water_faces(slot) as f64)
             .sum();
         let area_m2 = rock_faces * CELL_M * self.cfg.layer_depth_m(Layer::Rock);
-        let wanted = (self.params.animal.copepods_per_m2_rock * area_m2).round() as usize;
+        let real = self.params.animal.copepods_per_m2_rock * area_m2;
+        let wanted = (real / f64::from(def.represents.max(1))).round() as usize;
         if wanted == 0 || def.stages.is_empty() {
             return;
         }
@@ -7769,6 +7770,28 @@ mod tests {
             w.plume = Plume::default();
             w.plume_day.secs = f64::NAN;
             assert!(w.check_finite().is_err());
+        }
+    }
+
+    #[test]
+    fn a_new_tank_seeds_a_tenth_as_many_copepods_of_ten_times_the_carbon() {
+        let w = crate::testutil::small_world_with_copepods(8);
+        let mut ten = w.clone();
+        ten.animals.list.clear();
+        ten.seed_copepods();
+        let mut one = w.clone();
+        one.animals.defs[0] = crate::animal::species::tisbe_of(1);
+        one.animals.list.clear();
+        one.seed_copepods();
+        let (n10, n1) = (ten.animals.list.len() as f64, one.animals.list.len() as f64);
+        assert!(n10 > 0.0 && (n1 / 10.0 - n10).abs() <= 1.0, "{n10} representatives against {n1} animals");
+        let c = |w: &World| w.animals.list.iter().map(|a| a.carbon()).sum::<f64>();
+        // about the same real copepods' carbon (stages are drawn per animal), each paid exactly
+        // from the dead material
+        assert!((c(&ten) - c(&one)).abs() <= 0.1 * c(&one), "{} against {}", c(&ten), c(&one));
+        let pom = |w: &World| w.pore.f[Field::PomC as usize].iter().sum::<f64>();
+        for w2 in [&ten, &one] {
+            assert!((pom(&w) - pom(w2) - c(w2)).abs() <= 1e-9 * c(w2));
         }
     }
 }
