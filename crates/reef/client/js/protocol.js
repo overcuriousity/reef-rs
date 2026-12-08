@@ -2,6 +2,7 @@
 // docs of crates/reef/src/serve/wire.rs; this page reads protocol 8 only.
 
 import { parseShapes, parseState, parseCurrent } from "./corals.js";
+import { parseAnimals } from "./animals.js";
 
 export const PROTOCOL = 8;
 
@@ -21,6 +22,7 @@ export const SHAPES = 3;
 export const CORAL_STATE = 4;
 export const CURRENT = 5;
 export const KINDS = 6;
+export const ANIMALS = 7;
 
 // A binary message: a tag byte, the step as a little-endian u64, then the picture in zlib
 // format, left compressed in `body` (a view on `buf`, not a copy).
@@ -57,6 +59,8 @@ export class Tank {
     this.shapes = null;
     this.coralState = null;
     this.current = null;
+    // the animals picture, parsed (animals.js: parseAnimals), or null until one comes
+    this.animals = null;
     // true for the first frame after one of a larger step (a rollback)
     this.wentBack = false;
     // per cell of the rock layer, row-major: the cell's slot in the films picture, -1 for
@@ -91,6 +95,7 @@ export class Tank {
         this.shapes = null;
         this.coralState = null;
         this.current = null;
+        this.animals = null;
         return "none";
       }
       // checked before anything is kept, so that a malformed hello changes nothing
@@ -113,6 +118,7 @@ export class Tank {
         this.shapes = null;
         this.coralState = null;
         this.current = null;
+        this.animals = null;
         this.wentBack = false;
       }
       return "hello";
@@ -199,6 +205,12 @@ export class Tank {
       const current = parseCurrent(bytes, this.hello);
       if (current === null) return false;
       this.current = current;
+      return true;
+    }
+    if (tag === ANIMALS) {
+      const animals = parseAnimals(bytes);
+      if (animals === null) return false;
+      this.animals = animals;
       return true;
     }
     return false;

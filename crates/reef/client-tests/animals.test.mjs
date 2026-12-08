@@ -1,0 +1,88 @@
+// The tank's animals: animals.js.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  ANIMAL_BYTES, ANIMAL_DEPTH, BACK, FRONT, PICK_PX, ROCK, animalAt, drawAnimals, parseAnimals, placeOf, rockInFront,
+} from "../client/js/animals.js";
+import { project } from "../client/js/projection.js";
+
+// A picture of animals given as [id, x tenths, y tenths, species, layer, stage, flags].
+function picture(rows) {
+  const bytes = new Uint8Array(4 + rows.length * ANIMAL_BYTES);
+  const dv = new DataView(bytes.buffer);
+  dv.setUint32(0, rows.length, true);
+  rows.forEach(([id, x, y, species, layer, stage, flags], i) => {
+    const at = 4 + i * ANIMAL_BYTES;
+    dv.setUint32(at, id, true);
+    dv.setUint16(at + 4, x, true);
+    dv.setUint16(at + 6, y, true);
+    bytes.set([species, layer, stage, flags], at + 8);
+  });
+  return bytes;
+}
+
+test("the_picture_is_read_animal_by_animal", () => {
+  const a = parseAnimals(picture([[7, 105, 32, 0, ROCK, 1, 1], [4_000_000_000, 0, 65535, 0, BACK, 0, 0]]));
+  assert.equal(a.n, 2);
+  assert.deepEqual([...a.id], [7, 4_000_000_000]);
+  assert.deepEqual([a.x[0], a.y[1]], [Math.fround(10.5), Math.fround(6553.5)]);
+  assert.deepEqual([a.layer[0], a.stage[0], a.flags[0], a.layer[1]], [ROCK, 1, 1, BACK]);
+  assert.equal(parseAnimals(picture([])).n, 0);
+  // a length that does not fit its count is refused
+  assert.equal(parseAnimals(picture([[1, 0, 0, 0, 0, 0, 0]]).subarray(0, 10)), null);
+  assert.equal(parseAnimals(new Uint8Array(2)), null);
+});
+
+test("an_animal_is_drawn_at_its_own_place_at_its_layers_depth", () => {
+  const a = parseAnimals(picture([[1, 100, 40, 0, ROCK, 1, 0], [2, 100, 40, 0, FRONT, 1, 0]]));
+  const tankW = 300, cellPx = 4;
+  // fine cell (10, 4) is art pixel (20, 8) at the front glass
+  assert.deepEqual(placeOf(a, 0, tankW, cellPx), [...project(tankW, 20, 8, ANIMAL_DEPTH[ROCK]), ANIMAL_DEPTH[ROCK]]);
+  assert.deepEqual(placeOf(a, 1, tankW, cellPx).slice(0, 2), project(tankW, 20, 8, ANIMAL_DEPTH[FRONT]));
+  assert.ok(ANIMAL_DEPTH[FRONT] < ANIMAL_DEPTH[ROCK] && ANIMAL_DEPTH[ROCK] < ANIMAL_DEPTH[BACK]);
+});
+
+test("a_click_picks_the_nearest_animal_front_first", () => {
+  const tankW = 300, cellPx = 4;
+  const a = parseAnimals(picture([[1, 100, 40, 0, ROCK, 1, 0], [2, 100, 40, 0, FRONT, 1, 0], [3, 2000, 400, 0, ROCK, 1, 0]]));
+  const [rx, ry] = placeOf(a, 0, tankW, cellPx);
+  const [fx, fy] = placeOf(a, 1, tankW, cellPx);
+  assert.equal(animalAt(a, tankW, cellPx, fx, fy), 1);
+  // only the rock layer's in reach
+  const far = parseAnimals(picture([[1, 100, 40, 0, ROCK, 1, 0]]));
+  assert.equal(animalAt(far, tankW, cellPx, rx + 1, ry), 0);
+  assert.equal(animalAt(far, tankW, cellPx, rx + PICK_PX + 1, ry), -1);
+  assert.equal(animalAt(null, tankW, cellPx, rx, ry), -1);
+});
+
+test("each_animal_is_one_pixel_of_its_colour_and_the_rock_hides_the_back_layer", () => {
+  const tankW = 40, tankH = 20, cellPx = 4;
+  const pixels = new Uint8ClampedArray(tankW * tankH * 4);
+  const a = parseAnimals(picture([[1, 100, 40, 0, ROCK, 1, 0], [2, 120, 40, 0, BACK, 1, 0], [3, 140, 40, 0, FRONT, 1, 0]]));
+  const hidden = (px) => px > 23 && px < 26; // the back layer's animal lies there
+  drawAnimals(pixels, tankW, cellPx, a, [ROCK, BACK], () => [200, 100, 50], null, hidden);
+  const lit = [];
+  for (let p = 0; p < tankW * tankH; p++) if (pixels[4 * p] === 200) lit.push(p);
+  const at = (i) => {
+    const [px, py] = placeOf(a, i, tankW, cellPx);
+    return Math.floor(py) * tankW + Math.floor(px);
+  };
+  // the rock layer's animal, one pixel; the back layer's hidden; the front layer's not asked for
+  assert.deepEqual(lit, [at(0)]);
+  assert.ok(hidden(placeOf(a, 1, tankW, cellPx)[0]));
+  // the haze is given the pixel's row and the depth
+  const seen = [];
+  drawAnimals(pixels, tankW, cellPx, a, [FRONT], () => [10, 10, 10], (r, g, b, py, d) => (seen.push([py, d]), [r, g, b]));
+  assert.deepEqual(seen, [[Math.floor(placeOf(a, 2, tankW, cellPx)[1]), ANIMAL_DEPTH[FRONT]]]);
+});
+
+test("rock_in_front_reads_the_rock_layers_cells", () => {
+  const w = 10, h = 5, cellPx = 4, tankW = w * cellPx;
+  const kinds = new Uint8Array(w * h);
+  kinds[2 * w + 5] = 1;
+  const [px, py] = project(tankW, 5 * cellPx + 2, 2 * cellPx + 2, 0.55);
+  assert.equal(rockInFront(kinds, w, h, tankW, cellPx, px, py), true);
+  assert.equal(rockInFront(kinds, w, h, tankW, cellPx, 1, 1), false);
+  assert.equal(rockInFront(null, w, h, tankW, cellPx, px, py), false);
+});

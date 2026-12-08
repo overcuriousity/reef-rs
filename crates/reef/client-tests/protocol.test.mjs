@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { Tank, PerTank, ProtocolMismatch, parsePictureHeader, withoutGain, KINDS, FILMS, LIGHT } from "../client/js/protocol.js";
+import { Tank, PerTank, ProtocolMismatch, parsePictureHeader, withoutGain, KINDS, FILMS, LIGHT, ANIMALS } from "../client/js/protocol.js";
 import { Pan } from "../client/js/fit.js";
 
 // A tank of 2 × 2 cells: water, rock / water, sand (its kinds come as a picture).
@@ -327,4 +327,21 @@ test("a_light_picture_is_read_with_the_gain_of_its_frame", () => {
   tank.onPicture(LIGHT, 4n, sent);
   assert.equal(tank.light, sent);
   assert.deepEqual([...withoutGain(Uint8Array.from([255, 128, 3]), 2.5)], [102, 51, 1]);
+});
+
+test("the_animals_picture_is_kept_and_a_bad_one_ignored", () => {
+  const tank = new Tank();
+  // nothing kept before hello
+  assert.equal(tank.onPicture(ANIMALS, 1n, new Uint8Array(4)), false);
+  tank.onText(hello());
+  const one = new Uint8Array(4 + 12);
+  one[0] = 1;
+  one[4] = 9; // id 9
+  assert.equal(tank.onPicture(ANIMALS, 1n, one), true);
+  assert.deepEqual([tank.animals.n, tank.animals.id[0]], [1, 9]);
+  assert.equal(tank.onPicture(ANIMALS, 2n, one.subarray(0, 10)), false);
+  assert.equal(tank.animals.n, 1, "kept as it was");
+  // another tank drops them
+  tank.onText(hello({ cfg: { length_cells: 2, depth_m: 0.3, seed: 8 } }));
+  assert.equal(tank.animals, null);
 });

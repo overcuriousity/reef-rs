@@ -20,9 +20,9 @@ function sceneOf() {
   return new Scene(hello, k, { grain: 0 });
 }
 
-test("the_layers_are_the_servers_eight", () => {
+test("the_layers_are_the_servers_nine", () => {
   assert.deepEqual(LAYERS.map((l) => l[0]),
-    ["light", "current", "phototrophs", "nitrifiers", "denitrifiers", "heterotrophs", "reserve", "stress"]);
+    ["light", "current", "phototrophs", "nitrifiers", "denitrifiers", "heterotrophs", "reserve", "stress", "animals"]);
 });
 
 test("the_ramp_runs_from_dark_to_light_through_whole_colours", () => {
