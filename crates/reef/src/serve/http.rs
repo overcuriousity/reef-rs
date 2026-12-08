@@ -173,6 +173,7 @@ pub fn router(app: AppState) -> Router {
         .route("/api/species", get(species_list))
         .route("/api/species/{name}", get(species))
         .route("/api/species/{name}/fit", get(fit))
+        .route("/api/species/{name}/places", get(species_places))
         .route("/api/history", get(history))
         .route("/api/layer/{name}", get(layer))
         .route("/api/equipment", get(equipment))
@@ -905,6 +906,13 @@ async fn fit(
         Err(response) => return response,
     };
     inspect_reply(&app, Question::Fit { name, layer, x, y }).await
+}
+
+/// `GET /api/species/{name}/places`: every place of both layers where a frag of the species
+/// can stand, with its light, current and whether it lies over rock (`inspect::places_of`);
+/// 404 for a species the tank does not have.
+async fn species_places(State(app): State<AppState>, Path(name): Path<String>) -> Response {
+    inspect_reply(&app, Question::Places { name }).await
 }
 
 /// `GET /api/layer/{name}`: one of the tank's layers for the overlay; 404 for a name that is
