@@ -46,6 +46,13 @@ fed as it is starves its corals and says nothing about the lamp. Every run sets 
 day, two meals at 09:00 and 18:00): 0.18 g is what the tank's own advice (`/api/advice`,
 "suggested_g_day") asks for its 15 colonies.
 
+Stage 3 (branch `stage3`, its handoff `docs/handoff-stage3-swarm-rules.md`) brings the animals
+that make detritus and that corals catch (copepods now; bristle worms, amphipods and the crab
+later) and will rebase onto this branch's work once it is merged. Do not add a stand-in for
+their detritus here, and do not change the save format on this branch: stage 3 builds its
+format 10 on this branch's format 9. The lamp question is answered here with fed corals; with
+the animals in, stage 3's own checks are where the corals' food is judged again.
+
 ```
 cargo test -p reef-core --release --test coral_probe --no-run
 for lamp in 500 1000 1500; do
