@@ -68,6 +68,14 @@ export const REFLECTANCE = {
     0.03, 0.03, 0.03, 0.03, 0.03, 0.03, 0.03, 0.03,
     0.03, 0.03, 0.03, 0.03, 0.03, 0.03, 0.03, 0.03,
   ],
+  // copepod: a Tisbe, pale and translucent with an orange tinge (assumption, 2026-12-08, to be
+  // checked against photographs: harpacticoids often carry carotenoids), paler than the rock so
+  // that one pixel reads as a fleck on it: linear from 0.45 at 400 nm to 0.80 at 700 nm, at the
+  // band centres (0.45 + 0.35 (λ - 400) / 300).
+  copepod: [
+    0.4383, 0.4617, 0.4850, 0.5083, 0.5317, 0.5550, 0.5783, 0.6017,
+    0.6250, 0.6483, 0.6717, 0.6950, 0.7183, 0.7417, 0.7650, 0.7883,
+  ],
 };
 
 // Exposure (dimensionless): the largest linear sRGB channel, as a fraction of full scale, of

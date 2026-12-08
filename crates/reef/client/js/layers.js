@@ -1,7 +1,7 @@
 // The layers: the tank seen by one of the simulation's own quantities. With a layer chosen the
 // tank's picture is dimmed and the layer's values lie over it in colour: the light, the
-// current and the microbes of one kind per environment cell, the corals' reserve and stress
-// per colony, where the colony is drawn. The values are the server's (`api/layer/NAME`),
+// current, the microbes of one kind and the animals per environment cell, the corals' reserve
+// and stress per colony, where the colony is drawn. The values are the server's (`api/layer/NAME`),
 // asked for when a layer is chosen and again every REFRESH_MS while it is shown.
 //
 // (Until 2026-12-07 a lens followed the pointer and showed the strains of twelve cells. The
@@ -25,6 +25,7 @@ export const LAYERS = [
   ["heterotrophs", "Heterotrophs"],
   ["reserve", "Coral reserve"],
   ["stress", "Coral stress"],
+  ["animals", "Animals"],
 ];
 
 // A layer's byte for "nothing to show here" (the server's LAYER_NONE).

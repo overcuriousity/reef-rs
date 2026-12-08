@@ -2293,3 +2293,13 @@ any simulation with animals has been run. Every later change is listed here.
 - The rule's night threshold (PAR about 5 µmol/m²/s), taste step (0.01), breeding reserve
   (0.5) and the hatchery's verdict threshold (`KEPT_BELOW` = 0.02) are author's calls; the
   night rise is cited from memory (Alldredge & King 1977), not checked.
+
+## 2026-12-08: copepods in the view (display only)
+
+- `REFLECTANCE.copepod` in `crates/reef/client/js/palette.js`: linear from 0.45 at 400 nm to
+  0.80 at 700 nm (assumption, to be checked against photographs of *Tisbe*: pale and
+  translucent with an orange tinge). A first try at 0.20 to 0.65 made a copepod the rock's own
+  colour, so one pixel did not show on it. Each animal is one art pixel at its place
+  (`animals.js`), lit by the light of its environment cell and hazed by its depth as the motes
+  are; the back layer's open water is drawn halfway between the rock layer and the back glass
+  (`ANIMAL_DEPTH`), and a click within 2 art pixels (`PICK_PX`) picks one. Display choices.

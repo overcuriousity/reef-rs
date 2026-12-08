@@ -1,9 +1,10 @@
 // The inspector: one strain looked at closely (who it is, where it comes from, what its
 // network senses and says now), a coral patch (its light, polyps, symbionts, stress and what
 // its network senses and answers) or a coral colony (species, form, age, parent, stores,
-// symbionts, current), each asked again every second while the panel is open; or, for a
-// water cell, the light in it. Everything shown is the server's answer to `api/strain/ID`,
-// `api/patch`, `api/colony/ID` or `api/cell`; nothing is read from the tank's picture.
+// symbionts, current) or an animal (species, stage, where, age, reserve, last meal), each asked
+// again every second while the panel is open; or, for a water cell, the light in it. Everything
+// shown is the server's answer to `api/strain/ID`, `api/patch`, `api/colony/ID`,
+// `api/animal/ID` or `api/cell`; nothing is read from the tank's picture.
 //
 // The strain's answer does not name the network's inputs and outputs, so they are numbered
 // here in the order the simulation holds them. A patch's are named by its colony's answer,
@@ -186,6 +187,37 @@ export class Inspector {
       gone: `colony ${id}: removed`,
     };
     this.refresh();
+  }
+
+  // An animal by the id the animals picture gives it, asked again every second.
+  showAnimal(id) {
+    this.begin(`Animal ${id}`);
+    this.asking = {
+      path: `api/animal/${id}`,
+      what: "animal",
+      render: (a) => this.renderAnimal(a),
+      gone: `animal ${id}: gone`,
+    };
+    this.refresh();
+  }
+
+  renderAnimal(a) {
+    const layer = { rock: "rock layer", front: "front layer", back: "open water behind the rock" }[a.layer] ?? a.layer;
+    const pct = (v) => `${figure(100 * v) ?? "?"} %`;
+    const parts = [
+      this.el("h3", `${a.latin}, ${a.stage ?? "?"}`),
+      this.facts([
+        ["where", `${layer}, ${a.on_surface ? "on a surface" : "in the water"}`],
+        ["age", `${figure(a.age_days) ?? "?"} days`],
+        ["reserve", pct(a.reserve_share)],
+        ["last meal", `${figure(a.since_meal_h) ?? "?"} h ago`],
+        ["carrying eggs", a.brooding ? "yes" : "no"],
+        ["harm", figure(a.harm) ?? "?"],
+        ["carbon", `${figure(a.c + a.reserve_c) ?? "?"} mol C`],
+      ]),
+      this.stamp(),
+    ];
+    this.part("body").replaceChildren(...parts);
   }
 
   async refresh() {
