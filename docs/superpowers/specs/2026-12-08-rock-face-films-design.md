@@ -37,8 +37,18 @@ A rock cell has three slots (today two):
   - Particles: faces trap into their inside as backs do (`k_trap`); nothing lands on a face.
 - Faces run their metabolism every step. Backs keep running every step unless the speed gate
   fails, in which case backs move to the insides' minute (`INSIDE_EVERY`).
-- Live rock: every face gets `live_rock.c` per m³ of its water at full share (every face is an
-  outer surface), whatever its distance from slice water; backs and insides as today.
+- Live rock: every face gets live rock at full share (every face is an outer surface), whatever
+  its distance from slice water; backs and insides as today. Today only cells within about 1.5
+  cells of slice water get live rock, so about 2,300 of the reference tank's 2,968 drawn rock
+  faces start bare.
+- Live rock brings more film (owner, 2026-12-08). At today's 0.2 mol C/m³ a face would start
+  at about 1.3 mg C/m²; a film that shows needs about 500 mg C/m², which even at the top of the
+  sourced growth range (about 0.5 per day net over the light cycle) is more than 10 days away.
+  The diatoms' seed on faces is raised so that the face starts at about 3 to 10 mg C/m² (about
+  0.1 to 0.25 mg chlorophyll a/m² at C:Chl 40 to 61, de Jonge 1980), the exact value set in
+  tuning. The other strains' seeds, `dead_c` and the rock's silicate and phosphate
+  (`start.rock_si`, `start.rock_po4`) are checked in the same tuning, one lever per run, each
+  change with a source or marked as an assumption.
 - Corals sit on faces: whatever today meets a coral through a rock surface slot (plumes'
   `film_excess`, contacts) meets the face.
 - The view: films and the light picture of a rock cell come from its face, with the film's

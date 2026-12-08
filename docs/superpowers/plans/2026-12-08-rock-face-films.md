@@ -138,7 +138,7 @@
 - Modify: `crates/reef-core/tests/runin_probe.rs` (print per day: median and 10th percentile transmission at 450/550/650 nm of drawn rock faces and of sand touching water, carbon per pigment on faces, backs and sand, open-water Si), `crates/reef-core/params/default.toml`, `docs/params-changelog.md`, `docs/gates-stage2.md` (a new dated section with the figures)
 
 - [ ] **Step 1:** Run the probe on the fresh reference tank for 30 days (`REF=1 SEED=7 DAYS=30`, user unit, about 2 hours). Record the table against the spec's targets.
-- [ ] **Step 2:** Tune in the spec's order: `live_rock.c`, `microbe.kin.photo.vmax` (net growth at saturation 1.2–1.6 per day, Mikhail & Gergis), `light.back_share`. One lever per run; each run's table goes into the changelog entry as evidence.
+- [ ] **Step 2:** Raise the live rock's diatom seed so that a face starts at 3–10 mg C/m² (spec, "Live rock brings more film"); first run with the low end. Then tune in the spec's order: the other live rock amounts (`live_rock.c` of the other strains, `dead_c`, `start.rock_si`, `start.rock_po4`), `microbe.kin.photo.vmax` (net growth at saturation 1.2–1.6 per day, Mikhail & Gergis), `light.back_share`. One lever per run; each run's table goes into the changelog entry as evidence.
 - [ ] **Step 3:** If the targets cannot be met with sourced values, or the fade needs a rule change (obligate silicate), stop and report to the owner with the tables.
 - [ ] **Step 4:** Rerun the stage gates that cover the run-in and the dose test (`crates/reef-core/tests/gates.rs`, ignored) once with the final values; record in `docs/gates-stage2.md`.
 - [ ] **Step 5:** Run the normal suite. Commit "Tuned: the diatom film shows by day N and fades by day M" with the figures.
