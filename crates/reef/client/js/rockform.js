@@ -1,4 +1,4 @@
-// The rock's form and shade (pure: no DOM). Spec: docs/superpowers/specs/2026-12-07-visual-overhaul-design.md, 6.1.
+// The rock's form and shade (pure: no DOM). Spec: docs/superpowers/specs/2026-12-02-reef-rs-design.md, section 10 (the visual overhaul of 2026-12-07).
 //
 // body.js gives the rock's outline at the art grain; this module gives it a form and a shade,
 // worked out once when the rock changes (Scene.setKinds), never per frame:
