@@ -175,7 +175,7 @@ Default tank (`reef new --seed 7 --start-unix 0`, made by each program), 2 threa
 | tank | program | ms a step |
 |---|---|---|
 | default (its one rock trochus; no spawning, since the stock never asks to) | `stage3` at 3decc23 (before 2c) | 8.44, 8.43 |
-| the same | 2c (6217bcc) | 8.42, 8.39 |
+| the same | 2c at 6217bcc (before its rebase on 34fb643, whose motion changes it does not measure) | 8.42, 8.39 |
 
 No measurable cost: sexes, a stage check and a spawning check per snail per body step; the
 water's cohorts are a short list stepped once a body step (one per spawning female). A tank full

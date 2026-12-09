@@ -80,9 +80,11 @@ The rebased commits f2e60cf to 868e342 do not build on their own: the trochus fi
   and on the glass, buy one from the shop (toggle at Front, let go over open water: the glass), and
   open it in the inspector. Check that a drop in the middle of a large rock face, which may find
   no surface within 4 fine cells and be refused, is acceptable.
-- **The seed's agreement is low**: MSE 0.012 to 0.015, but all seven outputs within 0.1 of the rule
-  in only 4 to 13 % of samples (the rule switches sharply). Whether a fit this loose will do as a
-  starting brain is yours to decide; 2c's hatchery will show whether the stock keeps the behaviour.
+- **The seed's agreement is low**: the first stock had MSE 0.012 to 0.015, all seven outputs
+  within 0.1 of the rule in only 4 to 13 % of samples (the rule switches sharply). The stock
+  refitted on the live tank with the rock's face (34fb643, owner's request): MSE 0.0116 to
+  0.0138, agreement 17 to 27 %. Whether a fit this loose will do as a starting brain is yours to
+  decide.
 - The weakest trochus numbers (changelog entry): `graze_rate` derived from juvenile growth, no
   ammonia, nitrite or low-oxygen value of a trochid (an abalone stood in), a derived sinking speed,
   and `c_adult` that may be about three times too low (Soekendarsai 1997).
@@ -100,7 +102,9 @@ The rebased commits f2e60cf to 868e342 do not build on their own: the trochus fi
   Report findings; change no parameter without the owner (master spec 13).
 - **Open: the trochus starter brains are untested in behaviour.** The stock was fitted by solving
   only the output layer over random input and recurrent layers, plus a short (1+1) evolution
-  strategy. All seven outputs within 0.1 of the rule in only 4 to 13 % of samples, MSE 0.012.
+  strategy. All seven outputs within 0.1 of the rule in only 4 to 13 % of samples, MSE 0.012
+  (17 to 27 % after the refit of 34fb643; in the face check two snails of the new stock kept 40
+  and 43 % of their reserve, while the live tank's two snails, on their older brains, starved).
   Proposed to the owner and not yet decided:
   - train all layers by backpropagation through time on the same recorded pairs, weighting hold,
     eat and direction, with hand-chosen cases (blocked, on the glass, rich film);
@@ -111,34 +115,34 @@ The rebased commits f2e60cf to 868e342 do not build on their own: the trochus fi
 
 ## 2c: done (plan `docs/superpowers/plans/2026-12-09-stage3-patch2c-trochus-spawning.md`)
 
-On `stage3` (rebased on origin/stage3 at 3decc23 first), a855cdf..6217bcc. The owner said
+On `stage3` (rebased on origin/stage3, last at 34fb643), 8ef003b..c0621c6. The owner said
 "looks good, implement" to: larvae as cohorts in the water carrying the mother's brain, and
 trade-size snails spawning if a source supports it (keepers' reports found, so they do).
 
-- a855cdf: the trochus file's `[spawn]` table (sex ratio, egg with jelly 230 um, larvae settle
+- 8ef003b: the trochus file's `[spawn]` table (sex ratio, egg with jelly 230 um, larvae settle
   after 3.5 days: FAO hatchery manuals read 2026-12-09; sperm and egg lifetimes, sperm mass and
   speed, fertilisation efficiency, last larval day and settling hazard are assumptions).
   Changelog "2026-12-09: trochus spawning and larvae (stage 3, patch 2c)" holds every author's
   call. No existing value changed.
-- a46cb09: **save format 17**: `Forager::female` and `Animals::water` (`SpawnWater`: active
+- 776add2: **save format 17**: `Forager::female` and `Animals::water` (`SpawnWater`: active
   sperm per species, drifting `Cohort`s, a day's `SpawnDay` counts). Format 16 is frozen in
   `save/v16.rs`; older tanks get each forager's sex drawn from the seed and its id. The deployed
   tank (format 14) loads through the chain.
-- a1b1d66: foragers pass through their stages (`breed::advance_stage`; before this a rock
+- 56eca7a: foragers pass through their stages (`breed::advance_stage`; before this a rock
   trochus stayed young forever) and spawn (`animal/spawn.rs`): breeding output above 0.5,
   breeding stage, reserve at least `brood_reserve`, rested `brood_days` (`brood_s` counts a
   forager's rest down). A female's 50,000 eggs per real head become a cohort carrying her net
   mutated once; a male's sperm carbon becomes particles at once and its count the water's sperm.
-- 5ebb549: `animal/larvae.rs` steps the water every body step: fertilisation by a collision rule
+- 6797ca0: `animal/larvae.rs` steps the water every body step: fertilisation by a collision rule
   (`beta x S / V`), egg death, larvae burning their yolk, settling after `larva_days`, death at
   `larva_days_max`; the skimmer and water changes take eggs and larvae as drifting cells; every
   3 settled larvae become a young simulated trochus on a rock or sand surface (`place_settler`),
   up to `animal.max_foragers`, beyond which they stay adrift.
-- 31e97e4, dce2874: corals that catch zooplankton (`catch_copepods > 0`: Pocillopora, not xenia)
+- b8fa94b, 44119da: corals that catch zooplankton (`catch_copepods > 0`: Pocillopora, not xenia)
   take eggs and larvae at the share of drifting cells their budget takes, as prey.
-- 7ed046a: the inspector shows a snail's sex and whether it rests after spawning
+- 54c2124: the inspector shows a snail's sex and whether it rests after spawning
   (`api/animal` gains `"sex"`, protocol stays 11).
-- 6217bcc: **the forager hatchery**: `reef hatch --species trochus --water TANK.reef` runs
+- ae91f56: **the forager hatchery**: `reef hatch --species trochus --water TANK.reef` runs
   candidate nets (the stock, the naive net, mutants) as 4 snails, two of each sex, in the coral
   hatchery's small side world for 25 days, the dissolved water held and particles eaten down,
   scored by the carbon of the snails and their larvae; writes `out/stock.bin`.
@@ -147,6 +151,7 @@ trade-size snails spawning if a source supports it (keepers' reports found, so t
 ## Open for the owner after 2c
 
 - **No snail in a tank spawns yet.** The written seed rule says breed 0, so the fitted stock
+  (the refit of 34fb643 too)
   keeps the breeding output near 0, and the naive net sits at exactly 0.5 (spawning needs above
   0.5). Spawning starts only once a stock asks for it: by a refit of the seed with a spawning rule
   (part of the open decision on better seed training), or by a forager hatch selecting for it
