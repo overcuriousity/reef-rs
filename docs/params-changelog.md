@@ -2336,6 +2336,17 @@ The plan's author's calls, fixed here before any outcome was seen:
   stocking (600 real snails at 3 each; the trochus's 30 L a head suggests 15 simulated snails
   in the default tank). It changes nothing a tank does unless a keeper buys that many.
 
+### The predator sense (owner, 2026-12-09)
+
+- A species file may name the animals its species eats (`eats_animals`, names, empty by
+  default; neither Tisbe nor trochus eats an animal). A swarm animal senses the nearest animal
+  of a species that eats it within `PREDATOR_REACH_FINE` = 2 fine cells (6 mm, in code,
+  `animal/senses.rs`), and Tisbe's rule jumps away from it as from a coral. Assumption: a few
+  copepod body lengths, the order at which copepods sense a predator's water disturbance; no
+  distance for Tisbe was found. It changes nothing a tank does until a species eats copepods.
+  A forager gets no new input: what it smells (its scent inputs) is where its network would
+  learn to flee (owner: coded into a swarm's rule, learnt by a network).
+
 ## Appendix: the rock design numbers of 2026-12-04 (stage 1, plan 5)
 
 Moved here from the plan when the plan was removed; `default.toml` cites it for `k_trap` and

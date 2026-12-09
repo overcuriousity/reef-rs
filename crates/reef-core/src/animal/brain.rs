@@ -3,7 +3,7 @@
 //! `motion`, `body` and `breed` act on. (Until 2026-12-08 these were a network's inputs and
 //! outputs.)
 
-pub const S_IN: usize = 29;
+pub const S_IN: usize = 32;
 pub const S_OUT: usize = 8;
 
 /// What an animal can sense, in this order; `senses::sense_rule` fills only those its rule reads.
@@ -40,6 +40,13 @@ pub const SIN_HEIGHT: usize = 26;
 /// when corals on opposite sides cancel, 0 with no coral beside it.
 pub const SIN_CORAL_X: usize = 27;
 pub const SIN_CORAL_Y: usize = 28;
+/// 1 when an animal of a species that eats its species (`AnimalDef::eats_animals`) is within
+/// `senses::PREDATOR_REACH_FINE` of it in its layer, else 0 (owner, 2026-12-09).
+pub const SIN_PREDATOR: usize = 29;
+/// The way away from the nearest such animal, a unit vector (x along the tank, y down); 0 with
+/// none near.
+pub const SIN_PREDATOR_X: usize = 30;
+pub const SIN_PREDATOR_Y: usize = 31;
 
 /// What an animal's rule asks for, each from 0 to 1.
 pub const SOUT_DIR_X: usize = 0;

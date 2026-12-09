@@ -103,6 +103,9 @@ impl Rule {
 ///   whose direction they control: Kiørboe et al. 2010, J. R. Soc. Interface 7:1591, read
 ///   2026-12-09; the polyps catch it: Hoogenboom et al. 2015, J. Exp. Biol. 218:3866, read
 ///   2026-12-06).
+/// - Sensing an animal that eats it (`SIN_PREDATOR`, a species whose file names Tisbe among
+///   the animals it eats), it jumps away from it as from a coral (owner, 2026-12-09: the same
+///   escape, Kiørboe et al. 2010). No species of the tank eats Tisbe yet.
 /// - It breeds when its reserve reaches `breed_reserve` of its structural carbon (the body
 ///   checks the rest).
 /// - It stays in its layer.
@@ -120,6 +123,14 @@ fn tisbe(x: &[f32; S_IN], d: &Dials, body: &AnimalBody) -> [f32; S_OUT] {
         o[SOUT_JUMP] = 1.0;
         o[SOUT_DIR_X] = 0.5 + 0.5 * x[SIN_CORAL_X];
         o[SOUT_DIR_Y] = 0.5 + 0.5 * x[SIN_CORAL_Y];
+        return o;
+    }
+    if x[SIN_PREDATOR] > 0.5 {
+        // away from an animal that eats it, in one jump, as from a coral
+        o[SOUT_HOLD] = 0.0;
+        o[SOUT_JUMP] = 1.0;
+        o[SOUT_DIR_X] = 0.5 + 0.5 * x[SIN_PREDATOR_X];
+        o[SOUT_DIR_Y] = 0.5 + 0.5 * x[SIN_PREDATOR_Y];
         return o;
     }
     if x[SIN_LIGHT] < d[DIAL_NIGHT_LIGHT] {
@@ -221,6 +232,21 @@ mod tests {
         adrift[SIN_TOUCH_SOLID] = 0.0;
         let o = decide(&adrift, &START);
         assert_eq!((o[SOUT_HOLD], o[SOUT_DIR_Y], o[SOUT_SPEED]), (1.0, 1.0, 1.0));
+    }
+
+    #[test]
+    fn tisbe_jumps_away_from_an_animal_that_eats_it() {
+        let mut x = day_on_surface();
+        x[SIN_PREDATOR] = 1.0;
+        (x[SIN_PREDATOR_X], x[SIN_PREDATOR_Y]) = (0.0, -1.0);
+        let o = decide(&x, &START);
+        assert_eq!((o[SOUT_JUMP], o[SOUT_HOLD], o[SOUT_DIR_X], o[SOUT_DIR_Y]), (1.0, 0.0, 0.5, 0.0), "up, away");
+        x[SIN_LIGHT] = 0.0;
+        assert_eq!(decide(&x, &START)[SOUT_JUMP], 1.0, "at night as by day");
+        // a coral it touches comes first: it is held already
+        x[SIN_TOUCH_CORAL] = 1.0;
+        (x[SIN_CORAL_X], x[SIN_CORAL_Y]) = (1.0, 0.0);
+        assert_eq!(decide(&x, &START)[SOUT_DIR_X], 1.0);
     }
 
     #[test]
