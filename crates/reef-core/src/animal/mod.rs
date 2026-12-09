@@ -3,6 +3,7 @@
 //! dials and stands for a fixed number of real animals of its species.
 
 pub mod body;
+pub mod forager;
 pub mod brain;
 pub mod breed;
 pub mod motion;
