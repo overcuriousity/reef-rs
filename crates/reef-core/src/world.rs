@@ -1787,14 +1787,12 @@ impl World {
     /// Foragers do not breed yet (patch 2c). Returns whether the count of living glass walkers
     /// went to or from 0, so that the caller drops the cache (the glass's stand-in follows it).
     fn foragers_turn(&mut self, cache: &Cache) -> bool {
-        use crate::animal::body::{AnimalEnv, Intake, body_step, graze_slot, intake};
         use crate::animal::brain::{S_OUT, SOUT_EAT};
         use crate::animal::crawl::move_forager;
         use crate::animal::forager::to_outputs;
         use crate::animal::motion::Moved;
-        use crate::animal::senses::{ScentMap, fine_cell, glass_slot, sense_forager, water_conc};
+        use crate::animal::senses::{ScentMap, sense_forager};
         use crate::animal::species::AnimalPlan;
-        const SALT_FORAGER_BODY: u64 = 0xA41B_0003;
         if self.animals.foragers.is_empty() {
             return false;
         }
@@ -1835,7 +1833,6 @@ impl World {
         if self.step % COR_EVERY == 2 {
             let dt_s = COR_EVERY as f64 * DT_S;
             let dt_d = dt_s / 86_400.0;
-            let (seed, step) = (self.cfg.seed, self.step);
             let asked: f64 = kept
                 .iter()
                 .filter_map(|f| {
@@ -1848,48 +1845,58 @@ impl World {
                 if asked > 0.0 { (self.params.coral.uptake_share * o2_pool / asked).min(1.0) } else { 1.0 };
             let mut alive = Vec::with_capacity(kept.len());
             for (mut f, out) in kept.into_iter().zip(outs) {
-                let Some(def) = self.animals.defs.get(f.a.species as usize) else {
+                if self.forager_body(cache, &mut f, out[SOUT_EAT], o2_share, dt_s) {
                     alive.push(f);
-                    continue;
-                };
-                let (fx, fy) = fine_cell(self, f.a.x, f.a.y);
-                let ate = if f.on_glass {
-                    match glass_slot(self, fx, fy) {
-                        Some(slot) => graze_slot(self, cache, def, slot, out[SOUT_EAT], dt_s),
-                        None => Intake::default(),
-                    }
-                } else {
-                    intake(self, cache, def, &f.a, out[SOUT_EAT], dt_s)
-                };
-                // on the glass it breathes the front layer's water behind it
-                let layer = if f.on_glass { crate::animal::Layer3::Front } else { f.a.layer };
-                let env =
-                    AnimalEnv { temp_c: self.temp_c, conc: water_conc(self, cache, layer, fx / FINE, fy / FINE), slot: None };
-                let draw = crate::rng::Rng::new(seed ^ SALT_FORAGER_BODY, step, f.a.id).unit();
-                let r = body_step(def, &f.a, &ate, &env, o2_share, draw, dt_s);
-                let (real, assim) = (u64::from(def.represents), def.body.assim);
-                self.book_animal_out(&r);
-                self.animals.today.ate(f.a.species, r.ate_c);
-                if r.died {
-                    self.animals.today.died += real;
-                    continue;
                 }
-                let gain = if f.a.c > 0.0 { r.ate_c * assim / f.a.c / dt_d } else { 0.0 };
-                let harm_gained = f64::from(r.d_harm.max(0.0)) / dt_d;
-                f.a.c += r.d_c;
-                f.a.reserve = (f.a.reserve + r.d_reserve).max(0.0);
-                f.a.harm = (f.a.harm + r.d_harm).clamp(0.0, 1.0);
-                if r.ate_c > 0.0 {
-                    f.a.since_meal_s = 0.0;
-                }
-                f.gain = (1.0 + gain.max(0.0)).ln() as f32;
-                f.brain.learn(f.gain, harm_gained as f32);
-                alive.push(f);
             }
             kept = alive;
         }
         self.animals.foragers = kept;
         walkers_before != (self.animals.forager_count(true) > 0)
+    }
+
+    /// One body step of forager `f` (`foragers_turn`) by its eating output `eat`, with
+    /// `o2_share` of the oxygen it asks: it eats (on the glass the film of its tile,
+    /// `graze_slot`; elsewhere `intake`), breathes, grows and may die (`body_step`), all booked
+    /// into the world, and learns from its gain and the harm it took. Returns whether it lives.
+    pub(crate) fn forager_body(&mut self, cache: &Cache, f: &mut crate::animal::Forager, eat: f32, o2_share: f64, dt_s: f64) -> bool {
+        use crate::animal::body::{AnimalEnv, Intake, body_step, graze_slot, intake};
+        use crate::animal::senses::{fine_cell, glass_slot, water_conc};
+        const SALT_FORAGER_BODY: u64 = 0xA41B_0003;
+        let dt_d = dt_s / 86_400.0;
+        let Some(def) = self.animals.defs.get(f.a.species as usize) else { return true };
+        let (fx, fy) = fine_cell(self, f.a.x, f.a.y);
+        let ate = if f.on_glass {
+            match glass_slot(self, fx, fy) {
+                Some(slot) => graze_slot(self, cache, def, slot, eat, dt_s),
+                None => Intake::default(),
+            }
+        } else {
+            intake(self, cache, def, &f.a, eat, dt_s)
+        };
+        // on the glass it breathes the front layer's water behind it
+        let layer = if f.on_glass { crate::animal::Layer3::Front } else { f.a.layer };
+        let env = AnimalEnv { temp_c: self.temp_c, conc: water_conc(self, cache, layer, fx / FINE, fy / FINE), slot: None };
+        let draw = crate::rng::Rng::new(self.cfg.seed ^ SALT_FORAGER_BODY, self.step, f.a.id).unit();
+        let r = body_step(def, &f.a, &ate, &env, o2_share, draw, dt_s);
+        let (real, assim) = (u64::from(def.represents), def.body.assim);
+        self.book_animal_out(&r);
+        self.animals.today.ate(f.a.species, r.ate_c);
+        if r.died {
+            self.animals.today.died += real;
+            return false;
+        }
+        let gain = if f.a.c > 0.0 { r.ate_c * assim / f.a.c / dt_d } else { 0.0 };
+        let harm_gained = f64::from(r.d_harm.max(0.0)) / dt_d;
+        f.a.c += r.d_c;
+        f.a.reserve = (f.a.reserve + r.d_reserve).max(0.0);
+        f.a.harm = (f.a.harm + r.d_harm).clamp(0.0, 1.0);
+        if r.ate_c > 0.0 {
+            f.a.since_meal_s = 0.0;
+        }
+        f.gain = (1.0 + gain.max(0.0)).ln() as f32;
+        f.brain.learn(f.gain, harm_gained as f32);
+        true
     }
 
     /// Books what an animal's body step moved: the open water, the pores, the strains and the

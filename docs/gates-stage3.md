@@ -124,3 +124,30 @@ that saving. After the review's fixes (crawlers slide along the surface and turn
 back), alternating base and head three times: base 10.75, 10.82, 10.68 ms; head 10.55, 10.60,
 11.39 ms: **the same within the noise** (a served tank ran beside the bench). Both normal suites
 together: 182 s, 1,149 tests.
+
+## Patch 2b: the trochus seed (2026-12-09)
+
+`reef new --seed 7`, then `reef seed-forager trochus --tank seed.reef --snails 40 --steps 2000`
+(2,000 tries of the evolution strategy per net), run once on demand: 80,000 samples of 40 snails
+recorded in 2,000 steps; 3 min 24 s on the desktop. The 8 nets, best first, are the stock
+(`animals/trochus/stock.bin`, 141 kB):
+
+| fit seed | MSE | agreement |
+|---|---|---|
+| 4 | 0.012184 | 0.1139 |
+| 6 | 0.012651 | 0.0987 |
+| 1 | 0.013074 | 0.1337 |
+| 2 | 0.013793 | 0.0825 |
+| 8 | 0.014261 | 0.0441 |
+| 3 | 0.014295 | 0.1087 |
+| 7 | 0.014814 | 0.0760 |
+| 5 | 0.014840 | 0.1065 |
+
+Agreement is the share of samples where all seven outputs lie within 0.1 of the rule's. The mean
+error per output is small (about 0.11, the square root of the MSE), but the nets copy the whole
+rule in only 4 to 13 % of the samples. The rule switches sharply: the direction flips when the
+taste gradient passes 0.05, and crossing jumps between 0, 0.5 and 1. A smooth net gets near such
+a rule nearly everywhere but rarely within 0.1 on all seven outputs at once. This is a record,
+not a gate (plan, Task 8). Whether the stock keeps the seeded behaviour is for 2c's hatchery to
+find (framework design, section 12). Whether a fit this loose is good enough as a starting brain
+is open for the owner.

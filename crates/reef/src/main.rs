@@ -201,6 +201,28 @@ enum Cmd {
         #[arg(long)]
         threads: Option<usize>,
     },
+    /// Fit a forager species' starter brains to its known behaviour, offline, and write its stock
+    SeedForager {
+        /// The forager species, by name
+        species: String,
+        /// The tank the behaviour is recorded on (a copy; the file is not changed)
+        #[arg(long)]
+        tank: PathBuf,
+        /// Snails recorded at once
+        #[arg(long, default_value_t = 40)]
+        snails: usize,
+        /// Steps recorded
+        #[arg(long, default_value_t = 2000)]
+        steps: usize,
+        /// Tries of the evolution strategy per net
+        #[arg(long, default_value_t = 2000)]
+        tries: usize,
+        #[arg(long)]
+        threads: Option<usize>,
+        /// Where the stock is written
+        #[arg(long)]
+        out: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -497,7 +519,64 @@ fn run(cli: Cli) -> Result<(), String> {
         Cmd::Info { file } => info(&file),
         Cmd::CheckData { dir } => check_data(&dir),
         Cmd::Bench { file, steps, threads } => bench(&file, steps, threads),
+        Cmd::SeedForager { species, tank, snails, steps, tries, threads, out } => {
+            seed_forager(&species, &tank, snails, steps, tries, threads, &out)
+        }
     }
+}
+
+/// The stock size of a forager species (author's call, 2026-12-09).
+const STOCK_NETS: u64 = 8;
+
+/// `reef seed-forager`: records the species' rule on a copy of `tank` (`animal::seed::record`,
+/// seed 1) and fits a net to it from each of the seeds 1 to 8 (`animal::seed::fit`), printing
+/// each fit's report; the nets, best first, are written to `out` as a stock.
+fn seed_forager(
+    species: &str,
+    tank: &Path,
+    snails: usize,
+    steps: usize,
+    tries: usize,
+    threads: Option<usize>,
+    out: &Path,
+) -> Result<(), String> {
+    use reef_core::animal::species::AnimalPlan;
+    let defs = reef_core::animal::species::built_in_animals();
+    let Some(def) = defs.iter().find(|d| d.name == species) else {
+        return Err(format!("there is no animal species {species:?}"));
+    };
+    if def.plan != AnimalPlan::Forager {
+        return Err(format!("{species} is not a forager: only foragers have starter brains"));
+    }
+    if species != "trochus" {
+        return Err(format!("{species} has no written rule to fit (only trochus has one)"));
+    }
+    let world = open_world(tank)?;
+    let pool = thread_pool(threads)?;
+    pool.install(|| {
+        let rec = reef_core::animal::seed::record(&world, snails, steps, 1);
+        let samples: usize = rec.runs.iter().map(Vec::len).sum();
+        if samples == 0 {
+            return Err(format!("{}: no samples recorded (no rock to put snails on?)", tank.display()));
+        }
+        println!("recorded {samples} samples of {snails} snails over {steps} steps");
+        let mut fits: Vec<(u64, reef_core::animal::forager::ForagerNet, reef_core::animal::seed::FitReport)> =
+            (1..=STOCK_NETS)
+                .map(|seed| {
+                    let (net, report) = reef_core::animal::seed::fit(&rec, seed, tries);
+                    (seed, net, report)
+                })
+                .collect();
+        fits.sort_by(|a, b| a.2.mse.total_cmp(&b.2.mse));
+        for (seed, _, r) in &fits {
+            println!("seed {seed}: mse {:.6}, agreement {:.4}", r.mse, r.agreement);
+        }
+        let nets: Vec<_> = fits.into_iter().map(|(_, n, _)| n).collect();
+        std::fs::write(out, reef_core::animal::forager::write_forager_stock(&nets))
+            .map_err(|e| format!("{}: {e}", out.display()))?;
+        println!("wrote {} nets to {}", nets.len(), out.display());
+        Ok(())
+    })
 }
 
 /// Whether this program can serve the data directory `dir`: readable if it holds no live
