@@ -2,6 +2,7 @@
 //! mutation in side worlds. No gradients, no model of its own: the frag lives in the real
 //! small tank, stepped with the corals alone in held water.
 
+pub mod forager;
 pub mod select;
 pub mod side_world;
 

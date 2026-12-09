@@ -3,7 +3,7 @@
 //! cohorts of eggs and larvae, one per spawning female.
 
 use crate::animal::species::AnimalDef;
-use crate::animal::{Cohort, SpawnWater};
+use crate::animal::SpawnWater;
 
 /// Fewer real animals than this in a cohort count as none: their carbon becomes particles.
 const NONE_LEFT: f64 = 0.01;
@@ -97,6 +97,7 @@ pub fn drop_empty(water: &mut SpawnWater) {
 mod tests {
     use super::*;
     use crate::animal::species::built_in_animals;
+    use crate::animal::Cohort;
     use crate::animal::tests::cohort;
 
     const POOL_M3: f64 = 0.45;

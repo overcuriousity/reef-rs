@@ -2330,6 +2330,19 @@ impl World {
         self.hold_water_in(pool_m3, water);
     }
 
+    /// As `hold_water`, for the dissolved fields only: the particles (`PomC`, `PomN`, `PomP`)
+    /// are left as they are, to be eaten down and refilled by the tank's own life. The forager
+    /// hatchery holds its side worlds' water so (framework design, section 8).
+    pub fn hold_dissolved(&mut self, water: &HeldWater) {
+        let pool_m3 = self.volumes().pool_m3;
+        let mut held = water.clone();
+        for f in [Field::PomC, Field::PomN, Field::PomP] {
+            held.conc[f as usize] = if pool_m3 > 0.0 { self.pool[f as usize] / pool_m3 } else { 0.0 };
+        }
+        held.temp_c = water.temp_c;
+        self.hold_water_in(pool_m3, &held);
+    }
+
     fn hold_water_in(&mut self, pool_m3: f64, water: &HeldWater) {
         for f in Field::ALL {
             let want = water.conc[f as usize] * pool_m3;
@@ -4336,6 +4349,22 @@ mod tests {
         assert!(gained > 0.5 * caught_c, "gained {gained} of {caught_c}");
         assert!(w.corals.today.eaten_c > empty.corals.today.eaten_c);
         w.check_finite().unwrap();
+    }
+
+    #[test]
+    fn hold_dissolved_leaves_particles_alone() {
+        let mut w = crate::testutil::small_world(3);
+        let mut water = w.held_water();
+        let (pom, o2) = (Field::PomC as usize, Field::O2 as usize);
+        water.conc[o2] *= 0.5;
+        water.conc[pom] *= 10.0;
+        let before_pom = w.pool[pom];
+        let start = w.inventory();
+        w.hold_dissolved(&water);
+        let pool_m3 = w.volumes().pool_m3;
+        assert!((w.pool[o2] - water.conc[o2] * pool_m3).abs() < 1e-12 * w.pool[o2]);
+        assert_eq!(w.pool[pom], before_pom, "particles are eaten down, not held");
+        assert!(w.drift_since(start) < 1e-12, "what it took is booked");
     }
 
     #[test]

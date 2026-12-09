@@ -149,17 +149,17 @@ enum Cmd {
         #[command(subcommand)]
         which: ExperimentCmd,
     },
-    /// Raise starter networks for a coral species by selection, offline
+    /// Raise starter networks for a coral or forager species by selection, offline
     Hatch {
-        /// The coral species' name, as `reef info` prints it
+        /// The coral or forager species' name, as `reef info` prints it
         #[arg(long)]
         species: String,
         #[arg(long, default_value_t = 50)]
         generations: u32,
-        /// Networks per generation (32 if omitted)
+        /// Networks per generation (32 if omitted; 16 for a forager)
         #[arg(long)]
         population: Option<usize>,
-        /// Tank days every frag lives (10 if omitted)
+        /// Tank days every frag lives (10 if omitted; a forager's snails 25)
         #[arg(long)]
         days: Option<u32>,
         #[arg(long, default_value_t = 1)]
@@ -361,9 +361,9 @@ fn run(cli: Cli) -> Result<(), String> {
                     reef_core::animal::species::AnimalPlan::Swarm => format!(
                         "{species} is a swarm species: swarm species have no hatchery; their dials evolve in the tank"
                     ),
-                    reef_core::animal::species::AnimalPlan::Forager => format!(
-                        "{species} is a forager: its starter brains are fitted by `reef seed-forager`; the forager hatchery is not built yet"
-                    ),
+                    reef_core::animal::species::AnimalPlan::Forager => {
+                        return hatch_forager(&species, generations, population, days, seed, threads, water.as_deref(), steps, &out);
+                    }
                 });
             }
             let (population, days) = (population.unwrap_or(32), days.unwrap_or(10));
@@ -523,6 +523,49 @@ fn run(cli: Cli) -> Result<(), String> {
             seed_forager(&species, &tank, snails, steps, tries, threads, &out)
         }
     }
+}
+
+/// `reef hatch` for a forager species (`hatch::forager`): its snails live in the small side
+/// world with the open water of the tank `water`, held; the best nets of the last generation
+/// are written to `out/stock.bin`, a line printed per generation.
+#[allow(clippy::too_many_arguments)]
+fn hatch_forager(
+    species: &str,
+    generations: u32,
+    population: Option<usize>,
+    days: Option<u32>,
+    seed: u64,
+    threads: usize,
+    water: Option<&Path>,
+    steps: Option<u64>,
+    out: &Path,
+) -> Result<(), String> {
+    use reef::hatch::forager::{ForagerSettings, forager_side_world, run_forager_hatch};
+    let Some(water) = water else {
+        return Err(format!("{species} is a forager: its hatchery needs --water, a tank whose open water its snails live in"));
+    };
+    let held = reef::hatch::side_world::held_water_of(&open_world(water)?, None)?;
+    let mut s = ForagerSettings::new(
+        species.to_string(),
+        generations,
+        population.unwrap_or(16),
+        f64::from(days.unwrap_or(25)),
+        seed,
+    );
+    s.steps = steps;
+    let base = forager_side_world(seed, &held);
+    let pool = thread_pool(Some(threads))?;
+    let nets = pool.install(|| {
+        run_forager_hatch(&base, &held, &s, &mut |g, best, median| {
+            println!("generation {}: best {best:.6e} mol C, median {median:.6e} mol C", g + 1);
+        })
+    })?;
+    std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let path = out.join("stock.bin");
+    std::fs::write(&path, reef_core::animal::forager::write_forager_stock(&nets))
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    println!("wrote {} nets to {}", nets.len(), path.display());
+    Ok(())
 }
 
 /// The stock size of a forager species (author's call, 2026-12-09).
