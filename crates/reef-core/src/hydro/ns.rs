@@ -91,8 +91,8 @@ const SLOW_FLOOR: f64 = 0.05;
 /// Gauss-Seidel sweeps of the momentum equation per pseudo step (forward and back count two).
 const SWEEPS: usize = 2;
 /// The pressure correction within the pseudo steps is solved loosely...
-const STEP_P_TOL: f64 = 1.0e-2;
-const STEP_P_ITER: usize = 80;
+const STEP_P_TOL: f64 = 5.0e-2;
+const STEP_P_ITER: usize = 20;
 /// ...and the last one tightly, so that no cell makes or loses water.
 const FINAL_P_TOL: f64 = 1.0e-11;
 const FINAL_P_ITER: usize = 50_000;
@@ -320,46 +320,48 @@ struct Row {
 fn viscosity(g: &SolveGrid, centred: &[[f64; 3]], field: &Field, p: &Hydro) -> Vec<f64> {
     let n = g.n();
     let mut nu = vec![p.nu; n];
+    let ncells = [g.nx, g.ny, g.nz];
+    let cs = [1, g.nx, g.nx * g.ny];
+    let du = [dims(g, 0), dims(g, 1), dims(g, 2)];
     for z in 0..g.nz {
         for y in 0..g.ny {
             for x in 0..g.nx {
                 let t = [x, y, z];
-                let i = cell(g, t);
+                let i = (z * g.ny + y) * g.nx + x;
                 if g.solid[i] {
                     continue;
                 }
+                let own = centred[i];
                 // grad[q][a]: the derivative of component q along axis a
                 let mut grad = [[0.0f64; 3]; 3];
-                for q in 0..3 {
-                    for a in 0..3 {
-                        if a == q {
-                            let mut up = t;
-                            up[a] += 1;
-                            grad[q][a] = (field.comp(q)[fi(g, q, up)] - field.comp(q)[fi(g, q, t)]) / size(g, a, t[a]);
-                            continue;
+                for a in 0..3 {
+                    let size_a = size(g, a, t[a]);
+                    // the faces of this cell along a carry component a exactly
+                    let da = du[a];
+                    let lo = (t[2] * da[1] + t[1]) * da[0] + t[0];
+                    let step = [1, da[0], da[0] * da[1]][a];
+                    let comp = field.comp(a);
+                    grad[a][a] = (comp[lo + step] - comp[lo]) / size_a;
+                    // the others from the cells on either side: no slip at walls and solids
+                    // (0 half a cell away), no shear under the surface
+                    let (vp, dp) = if t[a] + 1 < ncells[a] {
+                        let j = i + cs[a];
+                        if g.solid[j] { ([0.0; 3], 0.5 * size_a) } else { (centred[j], 0.5 * (size_a + size(g, a, t[a] + 1))) }
+                    } else {
+                        ([0.0; 3], 0.5 * size_a)
+                    };
+                    let (vm, dm) = if t[a] > 0 {
+                        let j = i - cs[a];
+                        if g.solid[j] { ([0.0; 3], 0.5 * size_a) } else { (centred[j], 0.5 * (size_a + size(g, a, t[a] - 1))) }
+                    } else if a == 1 {
+                        (own, 0.5 * size_a)
+                    } else {
+                        ([0.0; 3], 0.5 * size_a)
+                    };
+                    for q in 0..3 {
+                        if q != a {
+                            grad[q][a] = (vp[q] - vm[q]) / (dp + dm);
                         }
-                        let n_a = [g.nx, g.ny, g.nz][a];
-                        let side = |forward: bool| -> (f64, f64) {
-                            let inside = if forward { t[a] + 1 < n_a } else { t[a] > 0 };
-                            if !inside {
-                                // the surface: no shear; the glass and the floor: no slip
-                                if a == 1 && !forward {
-                                    return (centred[i][q], 0.5 * size(g, a, t[a]));
-                                }
-                                return (0.0, 0.5 * size(g, a, t[a]));
-                            }
-                            let mut o = t;
-                            if forward { o[a] += 1 } else { o[a] -= 1 }
-                            let j = cell(g, o);
-                            if g.solid[j] {
-                                (0.0, 0.5 * size(g, a, t[a]))
-                            } else {
-                                (centred[j][q], 0.5 * (size(g, a, t[a]) + size(g, a, o[a])))
-                            }
-                        };
-                        let (vp, dp) = side(true);
-                        let (vm, dm) = side(false);
-                        grad[q][a] = (vp - vm) / (dp + dm);
                     }
                 }
                 let mut ss = 0.0;
@@ -579,29 +581,45 @@ fn assemble(
     nu: &[f64],
     speed: &[f64],
     pres: &[f64],
-    p: &Hydro,
+    _p: &Hydro,
     jet: f64,
     rows: &mut [Row],
 ) {
     let d = dims(g, c);
-    let own = field.comp(c);
+    let st = [1, d[0], d[0] * d[1]];
     let ncells = [g.nx, g.ny, g.nz];
+    let cs = [1, g.nx, g.nx * g.ny];
+    let own = field.comp(c);
+    let own_state = &states[c];
+    // the other components' strides
+    let other_dims = [dims(g, 0), dims(g, 1), dims(g, 2)];
+    let fa = |a: usize, t: [usize; 3]| -> usize {
+        let da = other_dims[a];
+        (t[2] * da[1] + t[1]) * da[0] + t[0]
+    };
+    let sz = |a: usize, t: usize| -> f64 {
+        match a {
+            0 => g.dx,
+            1 => g.dy,
+            _ => g.dz[t],
+        }
+    };
     for k in 0..d[2] {
         for j in 0..d[1] {
             for i in 0..d[0] {
-                let t = [i, j, k];
-                let f = fi(g, c, t);
-                if states[c][f] != OPEN {
+                let f = (k * d[1] + j) * d[0] + i;
+                if own_state[f] != OPEN {
                     continue;
                 }
+                let t = [i, j, k];
+                let cu = (k * g.ny + j) * g.nx + i;
+                let cl = cu - cs[c];
                 let mut lo = t;
                 lo[c] -= 1;
-                let (cl, cu) = (cell(g, lo), cell(g, t));
-                // the control volume's size along each axis
-                let cv = |a: usize| -> f64 {
-                    if a == c { 0.5 * (size(g, a, lo[a]) + size(g, a, t[a])) } else { size(g, a, t[a]) }
-                };
-                let sizes = [cv(0), cv(1), cv(2)];
+                let mut sizes = [0.0; 3];
+                for a in 0..3 {
+                    sizes[a] = if a == c { 0.5 * (sz(a, lo[a]) + sz(a, t[a])) } else { sz(a, t[a]) };
+                }
                 let vol = sizes[0] * sizes[1] * sizes[2];
                 let nu_face = 0.5 * (nu[cl] + nu[cu]);
                 let mut row = Row::default();
@@ -610,73 +628,63 @@ fn assemble(
                 let mut net_out = 0.0;
                 let mut slot = 0;
                 for a in 0..3 {
-                    let area = (0..3).filter(|&e| e != a).map(|e| sizes[e]).product::<f64>();
-                    for forward in [false, true] {
-                        // the outward convective flux through this side of the control volume
-                        let flux = if a == c {
-                            let (x0, x1) = if forward {
-                                let mut up = t;
-                                up[c] += 1;
-                                (own[f], own[fi(g, c, up)])
-                            } else {
-                                (own[fi(g, c, lo)], own[f])
-                            };
-                            let u = 0.5 * (x0 + x1);
-                            if forward { u * area } else { -u * area }
-                        } else {
-                            // component a on the faces of the two cells, on this side
-                            let mut s0 = lo;
-                            let mut s1 = t;
-                            if forward {
-                                s0[a] += 1;
-                                s1[a] += 1;
-                            }
-                            let other = field.comp(a);
-                            let u = 0.5 * (other[fi(g, a, s0)] + other[fi(g, a, s1)]);
-                            if forward { u * area } else { -u * area }
-                        };
-                        net_out += flux;
-                        // the neighbour along a on this side
-                        if a == c {
-                            let mut o = t;
-                            if forward { o[c] += 1 } else { o[c] -= 1 }
-                            let dist = if forward { size(g, c, t[c]) } else { size(g, c, lo[c]) };
-                            let cellnu = if forward { nu[cu] } else { nu[cl] };
+                    let area = match a {
+                        0 => sizes[1] * sizes[2],
+                        1 => sizes[0] * sizes[2],
+                        _ => sizes[0] * sizes[1],
+                    };
+                    if a == c {
+                        // along the face's own axis: the neighbours are faces of the cells on
+                        // either side; their flux through the cell centres
+                        let fm = f - st[c];
+                        let fp = f + st[c];
+                        let u_minus = 0.5 * (own[fm] + own[f]);
+                        let u_plus = 0.5 * (own[f] + own[fp]);
+                        let flux_m = -u_minus * area;
+                        let flux_p = u_plus * area;
+                        net_out += flux_m + flux_p;
+                        for (of, flux, dist, cellnu) in
+                            [(fm, flux_m, sz(c, lo[c]), nu[cl]), (fp, flux_p, sz(c, t[c]), nu[cu])]
+                        {
                             let coef = cellnu * area / dist + (-flux).max(0.0);
-                            let of = fi(g, c, o);
                             ap += coef;
-                            match states[c][of] {
-                                OPEN => {
-                                    row.nb[slot] = (of as u32, coef);
-                                    slot += 1;
-                                }
-                                _ => b += coef * own[of],
+                            if own_state[of] == OPEN {
+                                row.nb[slot] = (of as u32, coef);
+                                slot += 1;
+                            } else {
+                                b += coef * own[of];
                             }
-                            continue;
                         }
+                        continue;
+                    }
+                    let other = field.comp(a);
+                    let half = 0.5 * sz(a, t[a]);
+                    for forward in [false, true] {
+                        let mut s0 = lo;
+                        let mut s1 = t;
+                        if forward {
+                            s0[a] += 1;
+                            s1[a] += 1;
+                        }
+                        let u = 0.5 * (other[fa(a, s0)] + other[fa(a, s1)]);
+                        let flux = if forward { u * area } else { -u * area };
+                        net_out += flux;
                         let inside = if forward { t[a] + 1 < ncells[a] } else { t[a] > 0 };
                         if !inside {
-                            if a == 1 && !forward {
-                                // the surface: the water slides under it
-                                continue;
+                            if !(a == 1 && !forward) {
+                                // glass or floor: no slip, half a cell away (the surface: the
+                                // water slides under it)
+                                ap += nu_face * area / half;
                             }
-                            // glass or floor: no slip, half a cell away
-                            ap += nu_face * area / (0.5 * size(g, a, t[a]));
                             continue;
                         }
-                        let mut o = t;
-                        if forward { o[a] += 1 } else { o[a] -= 1 }
-                        let of = fi(g, c, o);
-                        let mut olo = o;
-                        olo[c] -= 1;
-                        let nu_o = 0.5 * (nu[cell(g, olo)] + nu[cell(g, o)]);
-                        match states[c][of] {
-                            CLOSED => {
-                                // a solid beside: no slip, at this cell's edge
-                                ap += nu_face * area / (0.5 * size(g, a, t[a]));
-                            }
+                        let (of, ocu) = if forward { (f + st[a], cu + cs[a]) } else { (f - st[a], cu - cs[a]) };
+                        match own_state[of] {
+                            CLOSED => ap += nu_face * area / half,
                             s => {
-                                let dist = 0.5 * (size(g, a, t[a]) + size(g, a, o[a]));
+                                let ot = if forward { t[a] + 1 } else { t[a] - 1 };
+                                let dist = half + 0.5 * sz(a, ot);
+                                let nu_o = 0.5 * (nu[ocu - cs[c]] + nu[ocu]);
                                 let coef = 0.5 * (nu_face + nu_o) * area / dist + (-flux).max(0.0);
                                 ap += coef;
                                 if s == OPEN {
@@ -692,20 +700,28 @@ fn assemble(
                 let sum_open: f64 = row.nb[..slot].iter().map(|n| n.1).sum();
                 // the local pseudo time step
                 let local = (0.5 * (speed[cl] + speed[cu])).max(own[f].abs()).max(SLOW_FLOOR * jet);
-                let h = sizes.iter().cloned().fold(f64::INFINITY, f64::min);
+                let h = sizes[0].min(sizes[1]).min(sizes[2]);
                 let dt = CFL * h / local;
                 let drag = 0.5 * (g.drag[cl] + g.drag[cu]) * 0.5 * (speed[cl] + speed[cu]);
                 let inertia = vol / dt;
                 ap += net_out.max(0.0) + inertia + drag * vol;
                 b += inertia * own[f];
-                b += (pres[cl] - pres[cu]) * cross_area(g, c, t);
+                b += (pres[cl] - pres[cu]) * area_of(sizes, c);
                 row.ap = ap;
                 row.b = b;
                 row.ap_minus = ap - sum_open;
-                let _ = p;
                 rows[f] = row;
             }
         }
+    }
+}
+
+/// The cross-section of a control volume of sizes `s` along axis `c`.
+fn area_of(s: [f64; 3], c: usize) -> f64 {
+    match c {
+        0 => s[1] * s[2],
+        1 => s[0] * s[2],
+        _ => s[0] * s[1],
     }
 }
 
@@ -967,4 +983,54 @@ mod tests {
         let worst = cold.u.iter().zip(&warm.u).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
         assert!(worst < 0.05 * 0.1, "{worst}");
     }
+
+    /// Not a test: the time of each part of one pseudo step on a grid of the reference tank's
+    /// size (108 x 45 x 25), on demand.
+    #[test]
+    #[ignore]
+    fn long_parts_of_a_step_are_timed() {
+        let mut p = Params::default_params().hydro;
+        p.cell_merge = 2;
+        let mut inp = input(216, 90, |x, y| y > 80 || ((60..90).contains(&x) && y > 50));
+        inp.depth_m = 0.65;
+        let g = build(&inp, &p);
+        let pumps = [pump(PumpKind::Turbine, 214, 70, 0.15, [-1.0, 0.0, 0.0], 3.8e-3)];
+        let geometric = FaceCoef::geometric(&g);
+        let jets = place_jets(&g, &pumps, &p, &geometric);
+        let states = face_states(&g, &jets);
+        let open = open_coef(&g, &states);
+        let (label, groups) = components(&g, &open);
+        let mut field = Field::zero(&g);
+        for c in 0..3 {
+            for &(k, v) in &jets.fixed[c] {
+                field.comp_mut(c)[k] = v;
+            }
+        }
+        let n = g.n();
+        let pres = vec![0.0; n];
+        let mut rows: [Vec<Row>; 3] =
+            [vec![Row::default(); geometric.x.len()], vec![Row::default(); geometric.y.len()], vec![Row::default(); geometric.z.len()]];
+        let t = std::time::Instant::now();
+        let centred = field.centred(&g);
+        let speed: Vec<f64> = centred.iter().map(|v| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()).collect();
+        let nu = viscosity(&g, &centred, &field, &p);
+        let t_nu = t.elapsed();
+        let t = std::time::Instant::now();
+        for c in 0..3 {
+            assemble(&g, c, &states, &field, &nu, &speed, &pres, &p, jets.speed, &mut rows[c]);
+        }
+        let t_asm = t.elapsed();
+        let t = std::time::Instant::now();
+        for c in 0..3 {
+            let f = field.comp_mut(c);
+            sweep(&rows[c], &states[c], f);
+        }
+        let t_sweep = t.elapsed();
+        let mut phi = vec![0.0; n];
+        let t = std::time::Instant::now();
+        project(&g, &open, &label, groups, &jets.source, &mut field, &mut phi, STEP_P_TOL, STEP_P_ITER);
+        let t_proj = t.elapsed();
+        println!("{} cells: viscosity {t_nu:?}, assembly {t_asm:?}, sweeps {t_sweep:?}, projection {t_proj:?}", n);
+    }
+
 }

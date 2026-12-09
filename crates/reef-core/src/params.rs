@@ -100,9 +100,6 @@ pub struct CoralParams {
     /// stress, scaled so that every photon unused still raises it by the full `ros_k`
     /// (`body`, rule 4).
     pub npq_max: f64,
-    /// The least share of the current's speed (which knows only rock and sand) that reaches a
-    /// coral cell between the branches of a colony, where the cells around count as filled.
-    pub canopy_flow: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -390,7 +387,6 @@ impl Params {
         if !(0.0..1.0).contains(&c.excess_set) {
             return Err("coral.excess_set must be at least 0 and below 1".into());
         }
-        share("coral.canopy_flow", c.canopy_flow)?;
         if !(0.0..1.0).contains(&c.npq_max) {
             return Err("coral.npq_max must be at least 0 and below 1".into());
         }
@@ -476,8 +472,11 @@ impl Params {
         if hy.max_iter == 0 {
             return Err("hydro.max_iter must be above 0".into());
         }
-        if hy.apply_after_steps == 0 {
-            return Err("hydro.apply_after_steps must be above 0".into());
+        if hy.apply_after_steps == 0 || hy.apply_after_steps >= crate::config::STEPS_PER_DAY {
+            return Err(format!(
+                "hydro.apply_after_steps must be above 0 and below a day's steps, got {}",
+                hy.apply_after_steps
+            ));
         }
 
         let o = &self.organic;
@@ -775,6 +774,7 @@ mod tests {
             (|p| p.hydro.tol = 0.0, "hydro.tol"),
             (|p| p.hydro.max_iter = 0, "hydro.max_iter"),
             (|p| p.hydro.apply_after_steps = 0, "hydro.apply_after_steps"),
+            (|p| p.hydro.apply_after_steps = 8640, "hydro.apply_after_steps"),
             (|p| p.hydro.depth_cells[1] = 0, "hydro.depth_cells"),
             (|p| p.hydro.tau_lift_pa = p.hydro.tau_settle_pa, "hydro.tau_lift_pa"),
             (|p| p.hydro.cell_merge = 3, "hydro.cell_merge"),

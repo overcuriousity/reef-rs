@@ -1,9 +1,9 @@
 //! The pumps, and a layer's table of current speeds as the exchange with rock and sand reads it.
 //!
-//! The current itself is computed in three dimensions, once per aquarium (`crate::current`).
+//! The current itself is solved in three dimensions once a tank day (`crate::hydro`).
 //! What rock, sand and settling particles need of it is a speed for every cell of their own
-//! layer: `Flow` is that table, taken from the current's slabs of the layer, with the cells
-//! corals fill counted as still. It is derived, not saved.
+//! layer: `Flow` is that table, taken from the current's slabs of the layer. It is derived,
+//! not saved.
 
 use serde::{Deserialize, Serialize};
 
@@ -38,7 +38,7 @@ pub struct Pump {
     pub rate_m3_s: f64,
 }
 
-/// Current speed in m/s for every cell of a layer; 0 in rock and sand and in cells corals fill.
+/// Current speed in m/s for every cell of a layer; 0 in rock and sand.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Flow {
     pub speed: Vec<f32>,
@@ -91,14 +91,14 @@ pub fn overflow_of(pumps: &[Pump]) -> Option<(usize, usize)> {
 
 impl Flow {
     /// The speeds of a layer whose cells are `grid`: the mean over the current's `slabs` at
-    /// every water cell; 0 in rock and sand and where `filled` marks a cell corals fill (an
-    /// empty slice marks none).
-    pub fn of_band(current: &Current, slabs: std::ops::Range<usize>, grid: &Grid, filled: &[bool]) -> Flow {
+    /// every water cell; 0 in rock and sand. Corals are in the current itself (the day's
+    /// solve slows the water in and around them), so a cell they fill keeps its speed.
+    pub fn of_band(current: &Current, slabs: std::ops::Range<usize>, grid: &Grid) -> Flow {
         let (w, h) = (current.w, current.h);
         let mut speed = Vec::with_capacity(w * h);
         for y in 0..h {
             for x in 0..w {
-                let open = grid.is_open(x, y, filled);
+                let open = grid.kind(x, y) == CellKind::Water;
                 speed.push(if open { current.band_speed(slabs.clone(), x, y, None) } else { 0.0 });
             }
         }
@@ -189,7 +189,7 @@ mod tests {
     }
 
     #[test]
-    fn a_layers_speeds_are_the_mean_of_its_slabs_and_still_where_filled() {
+    fn a_layers_speeds_are_the_mean_of_its_slabs_and_still_in_rock() {
         let mut c = Current::still(2, 1);
         for (k, s) in ROCK_SLABS.enumerate() {
             c.v[s * 2] = [0.1 * (k + 1) as f32, 0.0, 0.0];
@@ -197,11 +197,9 @@ mod tests {
         }
         assert_eq!(c.v.len(), SLABS * 2);
         let water = Grid::new(2, 1, vec![W, W]);
-        let open = Flow::of_band(&c, ROCK_SLABS, &water, &[]);
+        let open = Flow::of_band(&c, ROCK_SLABS, &water);
         assert!((open.speed[0] - 0.2).abs() < 1e-6 && (open.speed[1] - 0.3).abs() < 1e-6);
-        let filled = Flow::of_band(&c, ROCK_SLABS, &water, &[false, true]);
-        assert_eq!(filled.speed, [open.speed[0], 0.0]);
-        let rock = Flow::of_band(&c, ROCK_SLABS, &Grid::new(2, 1, vec![R, W]), &[]);
+        let rock = Flow::of_band(&c, ROCK_SLABS, &Grid::new(2, 1, vec![R, W]));
         assert_eq!(rock.speed, [0.0, open.speed[1]]);
     }
 

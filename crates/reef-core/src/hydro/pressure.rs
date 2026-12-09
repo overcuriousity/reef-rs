@@ -161,8 +161,8 @@ pub fn remove_means(label: &[u32], groups: usize, v: &mut [f64]) {
     }
 }
 
-/// Solves `A p = rhs` for the fluid cells, starting from `p`: preconditioned conjugate
-/// gradients with the diagonal as preconditioner, until the residual is `tol` of the
+/// Solves `A p = rhs` for the fluid cells, starting from `p`: conjugate gradients with a
+/// modified incomplete Cholesky preconditioner, until the residual is `tol` of the
 /// right-hand side's size or `max_iter` iterations. Each connected group of cells has its
 /// right-hand side's mean taken out (what cannot be balanced within a group is no pressure)
 /// and its pressure's mean held at 0; cells outside any group and solids keep 0. One thread,
@@ -233,9 +233,97 @@ pub fn solve_pressure_in(
     if rr <= tol * tol * scale || bb == 0.0 && rr == 0.0 {
         return (0, (rr / scale).sqrt());
     }
-    let precond = |r: &[f64], zv: &mut [f64]| {
+    // The preconditioner: modified incomplete Cholesky, MIC(0) (Bridson 2015, Fluid
+    // Simulation for Computer Graphics, ch. 5): the coupling of each cell to the next along
+    // each axis, and the factor's inverse diagonal.
+    let slab = g.nx * g.ny;
+    let mut ax = vec![0.0; n];
+    let mut ay = vec![0.0; n];
+    let mut az = vec![0.0; n];
+    for z in 0..g.nz {
+        for y in 0..g.ny {
+            for x in 0..g.nx {
+                let i = g.idx(x, y, z);
+                if x + 1 < g.nx {
+                    ax[i] = c.x[(z * g.ny + y) * (g.nx + 1) + x + 1].max(0.0);
+                }
+                if y + 1 < g.ny {
+                    ay[i] = c.y[(z * (g.ny + 1) + y + 1) * g.nx + x].max(0.0);
+                }
+                if z + 1 < g.nz {
+                    az[i] = c.z[((z + 1) * g.ny + y) * g.nx + x].max(0.0);
+                }
+            }
+        }
+    }
+    const TAU: f64 = 0.97;
+    const SIGMA: f64 = 0.25;
+    let mut inv = vec![0.0; n];
+    for i in 0..n {
+        if diag[i] <= 0.0 || label[i] == u32::MAX {
+            continue;
+        }
+        let mut e = diag[i];
+        let (x, y, z) = (i % g.nx, (i / g.nx) % g.ny, i / slab);
+        if x > 0 {
+            let j = i - 1;
+            let a = ax[j] * inv[j];
+            e -= a * a + TAU * ax[j] * (ay[j] + az[j]) * inv[j] * inv[j];
+        }
+        if y > 0 {
+            let j = i - g.nx;
+            let a = ay[j] * inv[j];
+            e -= a * a + TAU * ay[j] * (ax[j] + az[j]) * inv[j] * inv[j];
+        }
+        if z > 0 {
+            let j = i - slab;
+            let a = az[j] * inv[j];
+            e -= a * a + TAU * az[j] * (ax[j] + ay[j]) * inv[j] * inv[j];
+        }
+        if e < SIGMA * diag[i] {
+            e = diag[i];
+        }
+        inv[i] = 1.0 / e.sqrt();
+    }
+    let mut q = vec![0.0; n];
+    let mut precond = |r: &[f64], zv: &mut [f64]| {
+        // L q = r, forward
         for i in 0..n {
-            zv[i] = if diag[i] > 0.0 { r[i] / diag[i] } else { 0.0 };
+            if inv[i] == 0.0 {
+                q[i] = 0.0;
+                continue;
+            }
+            let (x, y, z) = (i % g.nx, (i / g.nx) % g.ny, i / slab);
+            let mut t = r[i];
+            if x > 0 {
+                t += ax[i - 1] * inv[i - 1] * q[i - 1];
+            }
+            if y > 0 {
+                t += ay[i - g.nx] * inv[i - g.nx] * q[i - g.nx];
+            }
+            if z > 0 {
+                t += az[i - slab] * inv[i - slab] * q[i - slab];
+            }
+            q[i] = t * inv[i];
+        }
+        // L^T z = q, backward
+        for i in (0..n).rev() {
+            if inv[i] == 0.0 {
+                zv[i] = 0.0;
+                continue;
+            }
+            let (x, y, z) = (i % g.nx, (i / g.nx) % g.ny, i / slab);
+            let mut t = q[i];
+            if x + 1 < g.nx {
+                t += ax[i] * inv[i] * zv[i + 1];
+            }
+            if y + 1 < g.ny {
+                t += ay[i] * inv[i] * zv[i + g.nx];
+            }
+            if z + 1 < g.nz {
+                t += az[i] * inv[i] * zv[i + slab];
+            }
+            zv[i] = t * inv[i];
         }
     };
     let mut zv = vec![0.0; n];

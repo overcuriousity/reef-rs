@@ -1,6 +1,6 @@
 //! The grid of the fluid solve, built from the world each time it is solved.
 
-use crate::config::{BACK_SHARE, CELL_M, FRONT_SHARE, Layer, ROCK_SHARE};
+use crate::config::{CELL_M, FRONT_SHARE, Layer, ROCK_SHARE};
 use crate::flow::Pump;
 use crate::grid::{CellKind, Grid};
 use crate::params::Hydro;
@@ -273,6 +273,7 @@ fn wall_distance(g: &SolveGrid) -> Vec<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::BACK_SHARE;
     use crate::params::Params;
 
     const W: CellKind = CellKind::Water;

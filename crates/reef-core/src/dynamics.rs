@@ -23,8 +23,9 @@ pub enum Event {
     Culled { id: u32, step: u64 },
     /// A key holder's command took effect.
     Command { step: u64, text: String },
-    /// The current was computed anew around corals whose shape had changed.
-    FlowRefreshed { step: u64 },
+    /// The day's solve of the water took effect (`crate::hydro`): how many pseudo steps it
+    /// took, and whether it came to rest within its cap (if not, its last field is kept).
+    FlowRefreshed { step: u64, iterations: u32, converged: bool },
     /// A coral colony died.
     CoralDied { id: u32, step: u64, cause: String },
     /// A colony grew: `cells` fine cells of skeleton (a stony coral's tip advanced) or of
@@ -53,6 +54,9 @@ pub enum Event {
     PieceAttached { id: u32, step: u64, layer: crate::config::Layer, x: u16, y: u16 },
     /// The piece `id` is no more: it left through the overflow, or died adrift.
     PieceLost { id: u32, step: u64, how: Lost },
+    /// A pump's cell became rock or sand (dead skeleton turned to rock, a bed that rose): the
+    /// pump was moved to the nearest water cell of its layer, from and to (x, y).
+    PumpMoved { kind: crate::flow::PumpKind, from: (usize, usize), to: (usize, usize), step: u64 },
 }
 
 /// How a piece adrift ended.

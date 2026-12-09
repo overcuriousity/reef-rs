@@ -35,7 +35,8 @@ fn event_step(e: &Event) -> u64 {
         | Event::Extinct { step, .. }
         | Event::Culled { step, .. }
         | Event::Command { step, .. }
-        | Event::FlowRefreshed { step }
+        | Event::FlowRefreshed { step, .. }
+        | Event::PumpMoved { step, .. }
         | Event::CoralDied { step, .. }
         | Event::CoralGrew { step, .. }
         | Event::CoralShrank { step, .. }
@@ -391,13 +392,13 @@ mod tests {
             Event::CoralShrank { id: 1, step: 12, cells: 3 },
             Event::CoralDied { id: 1, step: 13, cause: "x".into() },
             Event::SkeletonBecameRock { step: 14, layer: Layer::Rock, cells: 2 },
-            Event::FlowRefreshed { step: 15 },
+            Event::FlowRefreshed { step: 15, iterations: 100, converged: true },
         ] {
             let want = match &e {
                 Event::CoralGrew { step, .. } | Event::CoralShrank { step, .. } | Event::CoralDied { step, .. } => {
                     *step
                 }
-                Event::SkeletonBecameRock { step, .. } | Event::FlowRefreshed { step } => *step,
+                Event::SkeletonBecameRock { step, .. } | Event::FlowRefreshed { step, .. } => *step,
                 _ => unreachable!(),
             };
             assert_eq!(event_step(&e), want);

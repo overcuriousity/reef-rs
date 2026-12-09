@@ -1,7 +1,7 @@
 //! Small fixtures shared by the unit tests.
 
 use crate::config::WorldConfig;
-use crate::current::{ROCK_SLABS, compute_current};
+use crate::current::ROCK_SLABS;
 use crate::fields::{N_DISSOLVED, N_FIELDS, PoreFields, Volumes};
 use crate::flow::{Flow, default_pumps};
 use crate::grid::{CellKind, Grid};
@@ -47,15 +47,16 @@ pub fn fixture() -> Fixture {
     let p = Params::default_params();
     let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed: 1 };
     let front = crate::layout::front_bed(&grid);
-    let current = compute_current(
-        &grid,
-        &front,
-        0.3,
-        &default_pumps(&grid, &front, &cfg, &p.hydro),
-        crate::current::OLD_RETURN_FLOW,
-        crate::current::OLD_MEAN_FLOW,
-    );
-    let flow = Flow::of_band(&current, ROCK_SLABS, &grid, &[]);
+    let input = crate::hydro::FlowInput {
+        rock: grid.clone(),
+        front: front.clone(),
+        depth_m: 0.3,
+        height_m: grid.h as f64 * crate::config::CELL_M,
+        corals: Vec::new(),
+        pumps: default_pumps(&grid, &front, &cfg, &p.hydro),
+    };
+    let (current, _, _) = crate::hydro::solve_flow(&input, &p.hydro, None);
+    let flow = Flow::of_band(&current, ROCK_SLABS, &grid);
     let vol = Volumes::new(&cfg, &grid, &p, 1.0);
     Fixture { grid, flow, vol, p }
 }

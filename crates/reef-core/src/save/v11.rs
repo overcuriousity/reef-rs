@@ -51,7 +51,6 @@ impl CoralParams {
             pigment_min: d.pigment_min,
             excess_set: d.excess_set,
             npq_max: d.npq_max,
-            canopy_flow: d.canopy_flow,
         }
     }
 
@@ -296,6 +295,7 @@ impl World {
             grid: self.grid,
             front: self.front,
             current: self.current,
+            pending_flow: None,
             pool: self.pool,
             pore: self.pore,
             temp_c: self.temp_c,

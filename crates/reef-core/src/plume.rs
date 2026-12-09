@@ -541,14 +541,15 @@ mod tests {
         let front = crate::layout::front_bed(&rock);
         let p = crate::params::Params::default_params();
         let pumps = crate::flow::default_pumps(&rock, &front, &cfg, &p.hydro);
-        let current = crate::current::compute_current(
-            &rock,
-            &front,
-            cfg.depth_m,
-            &pumps,
-            crate::current::OLD_RETURN_FLOW,
-            crate::current::OLD_MEAN_FLOW,
-        );
+        let input = crate::hydro::FlowInput {
+            rock: rock.clone(),
+            front: front.clone(),
+            depth_m: cfg.depth_m,
+            height_m: rock.h as f64 * crate::config::CELL_M,
+            corals: Vec::new(),
+            pumps: pumps.clone(),
+        };
+        let (current, _, _) = crate::hydro::solve_flow(&input, &p.hydro, None);
         // 50 places on the rock's top surface, spread along the tank
         let mut places = Vec::new();
         for i in 0..50 {
