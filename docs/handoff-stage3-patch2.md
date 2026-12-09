@@ -91,6 +91,24 @@ The rebased commits f2e60cf to 868e342 do not build on their own: the trochus fi
 - The patch's multi-day side-world check is run once when the whole of patch 2 is complete (2c),
   not after 2a or 2b.
 
+## Stage 3 deployed early (owner, 2026-12-09)
+
+- After 2b was merged, the owner decided to deploy `stage3` now (copepods and trochus) as a new
+  tank: run in, corals and trochus placed, some days of fast forward. The owner hands that
+  tank's export to the agent doing 2c, and inspecting it is patch 2's multi-day check (this
+  overrides section 3 of the cast design: stage 3 on a branch until the end, the check after 2c).
+  Report findings; change no parameter without the owner (master spec 13).
+- **Open: the trochus starter brains are untested in behaviour.** The stock was fitted by solving
+  only the output layer over random input and recurrent layers, plus a short (1+1) evolution
+  strategy. All seven outputs within 0.1 of the rule in only 4 to 13 % of samples, MSE 0.012.
+  Proposed to the owner and not yet decided:
+  - train all layers by backpropagation through time on the same recorded pairs, weighting hold,
+    eat and direction, with hand-chosen cases (blocked, on the glass, rich film);
+  - then an on-demand behaviour check: stock snails against the rule on one tank for a few tank
+    hours, comparing carbon grazed, distance crawled and time on the glass.
+
+  Snails keep their brains in the save, so the deployed tank's snails keep today's stock.
+
 ## 2c starts from
 
 - Sexes on `Forager` (none today; every trochus is alike).
