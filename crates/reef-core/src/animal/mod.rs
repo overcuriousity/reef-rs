@@ -65,7 +65,7 @@ pub struct Animal {
     pub on_surface: bool,
     /// Standing on the rock's front face at its fine cell (`senses::face_spot`), a flag like the
     /// forager's `on_glass` (owner, 2026-12-09: "a flag, not a place of depth of its own");
-    /// only ever with `layer` the rock layer. Format 15.
+    /// only ever with `layer` the rock layer. Format 16.
     pub on_face: bool,
 }
 
