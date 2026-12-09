@@ -2512,6 +2512,18 @@ at lamp 1000).
   (`palette.js` ANIMAL_BANDS, ANIMAL_RIM_IN_PX) and move between two pictures by their
   species' gait (ANIMAL_GAIT: copepods dart and pause, snails glide); the trochus's sprite
   turns its foot toward what it stands on and shows its shell on the rock's face.
+- The face check (`tests/face_probe.rs`, one fed day, lamp 1000, feed 0.18 g a day, on a copy of
+  the live tank at day 37.08, two trochus added). First run: the front layer's share of the
+  copepods grew from 0 to 34 % in the day, by day as well (a copepod let go of the face into
+  the front water and, never asking to cross, settled on the front glass for good). Owner,
+  2026-12-09: a drifter of the swarm letting go of the face drops into the rock layer's water
+  nearest; one in the front water before a standable face that holds settles on the face; one
+  swimming free in the front layer with the rock layer's water behind it goes back. Second run,
+  with these: the front layer holds 0.2 % of the copepods' minutes (at most 0.4 % at any
+  4-hour mark); the copepods spend 11.9 % of their minutes on the face, 44.2 % on the rock
+  layer's outline, 27.4 % on sand, 13.1 % on the glass, 3.3 % in open water; the copepods grew
+  from 4233 to 6745; the face film still grew (1.06e-2 to 1.38e-2 mol C); the snails spent
+  23 % of their minutes on a face (3 % in the first run).
 
 ## Appendix: the rock design numbers of 2026-12-04 (stage 1, plan 5)
 
