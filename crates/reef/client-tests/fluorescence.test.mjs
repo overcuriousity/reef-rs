@@ -146,7 +146,7 @@ const species = (pink, green) => [{
 }];
 function hello(pigments, full) {
   return {
-    protocol: 9, cell_mm: 6, cfg: { length_cells: W, depth_m: 0.3, seed: 7 },
+    protocol: 10, cell_mm: 6, cfg: { length_cells: W, depth_m: 0.3, seed: 7 },
     width: W, height: H, band_centres_nm: BAND_NM, band_full_umol: full,
     scatter: 0.3, scatter_reach: 3, species: species(pigments.pink, pigments.green),
   };

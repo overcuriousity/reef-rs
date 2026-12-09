@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  ANIMAL_BYTES, ANIMAL_DEPTH, BACK, FRONT, PICK_PX, ROCK, animalAt, drawAnimals, parseAnimals, placeOf, rockInFront,
+  ANIMAL_BYTES, ANIMAL_DEPTH, BACK, FRONT, GLASS, PICK_PX, ROCK, animalAt, drawAnimals, parseAnimals, placeOf, rockInFront,
 } from "../client/js/animals.js";
 import { project } from "../client/js/projection.js";
 
@@ -85,4 +85,14 @@ test("rock_in_front_reads_the_rock_layers_cells", () => {
   assert.equal(rockInFront(kinds, w, h, tankW, cellPx, px, py), true);
   assert.equal(rockInFront(kinds, w, h, tankW, cellPx, 1, 1), false);
   assert.equal(rockInFront(null, w, h, tankW, cellPx, px, py), false);
+});
+
+test("parseAnimals reads the glass layer and the heading", () => {
+  const a = parseAnimals(picture([[1, 20, 30, 1, 3, 1, 1 | (4 << 1)], [2, 0, 0, 0, ROCK, 1, 1]]));
+  assert.equal(a.layer[0], GLASS);
+  assert.ok(Math.abs(a.heading[0] - Math.PI / 2) < 1e-6);
+  assert.equal(a.heading[1], 0);
+  assert.equal(a.flags[0] & 1, 1, "bit 0 is still on a surface");
+  // the glass is drawn at the pane, before the front layer
+  assert.ok(ANIMAL_DEPTH[GLASS] < ANIMAL_DEPTH[FRONT]);
 });
