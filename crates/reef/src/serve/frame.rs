@@ -95,6 +95,9 @@ pub struct Frame {
     /// The world's `light_epoch` when the light was last compared: a world that computed its
     /// light anew since (a light step, or a lamp command) has its light compared at once.
     pub light_epoch: u64,
+    /// The world's `glass_epoch` when the glass picture was last built: a wipe since sends it
+    /// anew at once.
+    pub glass_epoch: u64,
     /// The gain of the light picture viewers hold (`light`): its bytes are the light against
     /// the full lamp times this, so that byte / gain is the light on the 0..255 scale.
     pub light_gain: f32,
@@ -226,6 +229,9 @@ impl Frame {
         let films_due = previous.is_none_or(|p| step / FILMS_EVERY != p.step / FILMS_EVERY);
         if films_due || kinds_changed {
             pictures.set(TAG_FILMS, Arc::new(films(world)));
+        }
+        // the glass with the films, and at once after a wipe
+        if films_due || kinds_changed || previous.is_some_and(|p| p.glass_epoch != world.glass_epoch) {
             pictures.set(TAG_GLASS, Arc::new(glass(world)));
         }
         // The world recomputes its light field every light step and at once after a lamp
@@ -288,7 +294,7 @@ impl Frame {
             Some(h) if **h.pictures.held(TAG_CURRENT) == current => pictures.keep(TAG_CURRENT, &h.pictures),
             _ => pictures.set(TAG_CURRENT, Arc::new(current)),
         }
-        Frame::assemble(world, mode, events, pictures, light_checked, light_gain, world.light_epoch)
+        Frame::assemble(world, mode, events, pictures, light_checked, light_gain, world.light_epoch, world.glass_epoch)
     }
 
     /// The frame for the world as it is now, carrying no pictures and computing none: viewers
@@ -300,7 +306,16 @@ impl Frame {
         for tag in WIRE_ORDER {
             pictures.keep(tag, &held.pictures);
         }
-        Frame::assemble(world, mode, events, pictures, held.light_checked, held.light_gain, held.light_epoch)
+        Frame::assemble(
+            world,
+            mode,
+            events,
+            pictures,
+            held.light_checked,
+            held.light_gain,
+            held.light_epoch,
+            held.glass_epoch,
+        )
     }
 
     fn assemble(
@@ -311,6 +326,7 @@ impl Frame {
         light_checked: u64,
         light_gain: f32,
         light_epoch: u64,
+        glass_epoch: u64,
     ) -> Frame {
         let step = world.step;
         let equip = &world.equip;
@@ -343,6 +359,7 @@ impl Frame {
             light_checked,
             light_gain,
             light_epoch,
+            glass_epoch,
         }
     }
 }
@@ -561,6 +578,24 @@ mod tests {
         let w = world();
         let f = Frame::of(&w, None, Mode::Live, Vec::new());
         assert!(f.pictures.sent(TAG_GLASS).is_some() && f.pictures.sent(TAG_FILMS).is_some());
+    }
+
+    #[test]
+    fn the_glass_comes_on_the_frame_after_a_wipe() {
+        let mut w = world();
+        w.step = 1;
+        let first = Frame::of(&w, None, Mode::Live, Vec::new());
+        w.step = 2;
+        let quiet = Frame::of(&w, Some(&first), Mode::Live, Vec::new());
+        assert!(quiet.pictures.sent(TAG_GLASS).is_none(), "no glass between films");
+        w.apply(reef_core::equipment::Command::WipeGlass {}).unwrap();
+        w.step = 3;
+        let after = Frame::of(&w, Some(&quiet), Mode::Live, Vec::new());
+        assert!(after.pictures.sent(TAG_GLASS).is_some(), "the wiped glass is shown at once");
+        assert!(after.pictures.sent(TAG_FILMS).is_none());
+        w.step = 4;
+        let next = Frame::of(&w, Some(&after), Mode::Live, Vec::new());
+        assert!(next.pictures.sent(TAG_GLASS).is_none(), "and only once");
     }
 
     /// Frames for `steps` in order, each built on the one before.

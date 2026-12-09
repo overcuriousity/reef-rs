@@ -450,6 +450,7 @@ impl World {
             faces: Default::default(),
             direct: Default::default(),
             light_epoch: 0,
+            glass_epoch: 0,
             light_profile: self.light_profile,
             params,
             growth_c: self.growth_c,
