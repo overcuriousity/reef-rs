@@ -168,9 +168,11 @@ keeper, as real keepers do.
 
 ### 4. Arrival: a fresh tank at the end of stage 3 (decided by the owner, 2026-12-07)
 
-- When all five patches are in, a new tank starts from live rock that carries the whole cast
-  except trochus, as real live rock does. Trochus does not travel with rock: the keeper buys it and
-  adds it after the run-in (master spec 12, stocking). The public tank is replaced once.
+- When all five patches are in, a new tank starts from live rock that carries the whole cast, as
+  real live rock does. By chance (the species' `forager.rock_chance`, one in three) it also brings
+  one young trochus. Trade-sized trochus do not travel with rock: the keeper buys them and adds
+  them after the run-in (master spec 12, stocking). The public tank is replaced once. (Amended by
+  the owner, 2026-12-09: the earlier text said live rock carries no trochus at all.)
 - **The rock's organic load stays as calibrated (author's proposal).** The owner noted that much of
   a rock's hitchhikers die during a run-in and asked whether the rock should carry less dead
   material. Proposal: the dead material (`live_rock.dead_c` and its N and P) is reduced by exactly
