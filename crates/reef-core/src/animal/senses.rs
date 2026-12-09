@@ -4,9 +4,10 @@
 
 use crate::animal::body::{drift_weight, film_weight, particle_weight, reachable_c};
 use crate::animal::brain::*;
+use crate::animal::forager::*;
 use crate::animal::rule::Rule;
 use crate::animal::species::{AnimalDef, SCENT_LEN};
-use crate::animal::{Animal, Animals, Layer3};
+use crate::animal::{Animal, Animals, Forager, Layer3};
 use crate::config::{FINE, FINE_M, Layer};
 use crate::coral::FREE;
 use crate::current::{BACK_SLABS, FRONT_SLABS, ROCK_SLABS};
@@ -84,7 +85,8 @@ impl ScentMap {
         };
         let reach = w.params.animal.scent_reach_cells.max(0.0);
         let r = reach.ceil() as i64;
-        for a in &animals.list {
+        // (a forager on the glass is in its front-layer cell)
+        for a in animals.list.iter().chain(animals.foragers.iter().map(|f| &f.a)) {
             #[cfg(test)]
             VISITS.with(|v| v.set(v.get() + 1));
             let li = a.layer as usize;
@@ -188,6 +190,21 @@ pub fn where_is(w: &World, layer: Layer3, fx: usize, fy: usize) -> Spot {
         }
     }
     if glass { Spot::Surface { slot: usize::MAX } } else { Spot::Water }
+}
+
+/// The glass slot a forager in front of the front layer's fine cell (fx, fy) stands on: the
+/// slot of the pane's tile there. `None` beyond the tank, where the front cell is not water or a
+/// coral fills the fine cell (a tile with no open share is never stood on).
+pub fn glass_slot(w: &World, fx: usize, fy: usize) -> Option<usize> {
+    let (fw, fh) = (w.front.w * FINE, w.front.h * FINE);
+    if fx >= fw || fy >= fh || w.front.kind(fx / FINE, fy / FINE) != CellKind::Water {
+        return None;
+    }
+    let occ = &w.corals.occ[Layer::Front as usize];
+    if occ.w == fw && occ.h == fh && occ.get(fx, fy) != FREE {
+        return None;
+    }
+    Some(w.glass_base() + crate::glass::tile_of(fx / FINE, fy / FINE, w.front.w))
 }
 
 /// Photosynthetically active light at a fine cell of a layer, µmol photons per m² per s: the
@@ -356,6 +373,122 @@ pub(crate) fn sense_rule(w: &World, cache: &Cache, def: &AnimalDef, g: &Animal) 
         }
     }
     x[SIN_ONE] = 1.0;
+    x
+}
+
+/// Where a forager is in depth for its senses: a layer, or the glass before the front layer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Depth {
+    Layer(Layer3),
+    Glass,
+}
+
+/// The food a forager tastes at a fine cell of a place in depth (signed coordinates): on the
+/// glass the film of the tile there (none where it cannot stand); elsewhere as `food_at`.
+fn forager_food(w: &World, cache: &Cache, def: &AnimalDef, at: Depth, fx: i64, fy: i64) -> f64 {
+    match at {
+        Depth::Layer(layer) => food_at(w, cache, def, layer, fx, fy),
+        Depth::Glass if fx >= 0 && fy >= 0 => {
+            glass_slot(w, fx as usize, fy as usize).map_or(0.0, |slot| film_food(w, cache, def, slot))
+        }
+        Depth::Glass => 0.0,
+    }
+}
+
+/// The light a forager meets at a fine cell (signed): its layer's, or on the glass the front
+/// layer's times the share an open vertical face receives (`faces::vertical_share`), as the
+/// glass's film is lit.
+fn forager_light(w: &World, at: Depth, fx: i64, fy: i64) -> f64 {
+    let (fw, fh) = (w.grid.w * FINE, w.grid.h * FINE);
+    if fx < 0 || fy < 0 || fx as usize >= fw || fy as usize >= fh {
+        return 0.0;
+    }
+    let (fx, fy) = (fx as usize, fy as usize);
+    match at {
+        Depth::Layer(layer) => par_at(w, layer, fx, fy),
+        Depth::Glass => {
+            par_at(w, Layer3::Front, fx, fy) * crate::faces::vertical_share(w.params.light.scatter)
+        }
+    }
+}
+
+/// What a forager senses (`FIN_*`, design section 2): the light and taste here and around, the
+/// taste one place frontwards and backwards, touch, crowd, current, its body, the scent of the
+/// animals near it, its heading, its last gain and whether it was blocked, its depth. On the
+/// glass it tastes the glass's film, breathes and smells the front layer's water behind it and
+/// meets no current. Every entry is finite.
+pub(crate) fn sense_forager(w: &World, cache: &Cache, scent: &ScentMap, def: &AnimalDef, f: &Forager) -> [f32; F_IN] {
+    use crate::animal::body::{o2_stress, tan_stress};
+    let a = &f.a;
+    let mut x = [0.0f32; F_IN];
+    let (fx, fy) = fine_cell(w, a.x, a.y);
+    let (ex, ey) = (fx / FINE, fy / FINE);
+    let (sx, sy) = (fx as i64, fy as i64);
+    let layer = if f.on_glass { Layer3::Front } else { a.layer };
+    let at = if f.on_glass { Depth::Glass } else { Depth::Layer(a.layer) };
+    let (hx, hy) = (a.heading.cos(), a.heading.sin());
+    x[FIN_LIGHT] = log_scaled(forager_light(w, at, sx, sy), 100.0);
+    let (ax, ay) = (sx + hx.round() as i64, sy + hy.round() as i64);
+    x[FIN_LIGHT_AHEAD] = log_scaled(forager_light(w, at, ax, ay), 100.0);
+    let taste = |at: Depth, dx: i64, dy: i64| log_scaled(forager_food(w, cache, def, at, sx + dx, sy + dy), 0.05);
+    let here = taste(at, 0, 0);
+    x[FIN_FOOD_HERE] = here;
+    x[FIN_TASTE_UP] = taste(at, 0, -1) - here;
+    x[FIN_TASTE_RIGHT] = taste(at, 1, 0) - here;
+    x[FIN_TASTE_DOWN] = taste(at, 0, 1) - here;
+    x[FIN_TASTE_LEFT] = taste(at, -1, 0) - here;
+    let (front, back) = match at {
+        Depth::Glass => (None, Some(Depth::Layer(Layer3::Front))),
+        Depth::Layer(Layer3::Front) => (Some(Depth::Glass), Some(Depth::Layer(Layer3::Rock))),
+        Depth::Layer(Layer3::Rock) => (Some(Depth::Layer(Layer3::Front)), None),
+        Depth::Layer(Layer3::Back) => (Some(Depth::Layer(Layer3::Rock)), None),
+    };
+    x[FIN_TASTE_FRONT] = front.map_or(0.0, |d| taste(d, 0, 0) - here);
+    x[FIN_TASTE_BACK] = back.map_or(0.0, |d| taste(d, 0, 0) - here);
+    x[FIN_ON_SURFACE] = match at {
+        Depth::Glass => glass_slot(w, fx, fy).is_some(),
+        Depth::Layer(l) => matches!(where_is(w, l, fx, fy), Spot::Surface { .. }),
+    } as u8 as f32;
+    x[FIN_ON_GLASS] = f.on_glass as u8 as f32;
+    let spot_of = |dx: i64, dy: i64| {
+        let (nx, ny) = (sx + dx, sy + dy);
+        if nx < 0 || ny < 0 { Spot::Outside } else { where_is(w, layer, nx as usize, ny as usize) }
+    };
+    x[FIN_TOUCH_CORAL] =
+        [(0, 1), (-1, 0), (1, 0), (0, -1)].iter().any(|&(dx, dy)| spot_of(dx, dy) == Spot::Coral) as u8 as f32;
+    x[FIN_CROWD] = (1.0 + scent.crowd_at(layer, ex, ey).max(0.0)).ln();
+    if !f.on_glass {
+        let v = current_of(w, layer, ex, ey);
+        let speed = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        x[FIN_CURRENT] = log_scaled(speed as f64, 0.01);
+        if speed > 0.0 {
+            (x[FIN_CURRENT_X], x[FIN_CURRENT_Y]) = (v[0] / speed, v[1] / speed);
+        }
+    }
+    let room = a.c * def.body.reserve_max;
+    x[FIN_RESERVE] = if room > 0.0 { (a.reserve / room).clamp(0.0, 1.0) as f32 } else { 0.0 };
+    x[FIN_HARM] = a.harm;
+    let conc = water_conc(w, cache, layer, ex, ey);
+    x[FIN_O2_STRESS] = o2_stress(def, conc[Field::O2 as usize]) as f32;
+    x[FIN_TAN_STRESS] = tan_stress(def, conc[Field::Tan as usize]) as f32;
+    x[FIN_SINCE_MEAL] = (1.0 + a.since_meal_s.max(0.0) / 3600.0).ln() as f32;
+    x[FIN_STAGE] = a.stage as f32;
+    let smell = scent.at(layer, ex, ey);
+    x[FIN_SCENT..FIN_SCENT + SCENT_LEN].copy_from_slice(&smell);
+    (x[FIN_HEADING_X], x[FIN_HEADING_Y]) = (hx, hy);
+    x[FIN_GAIN] = f.gain;
+    x[FIN_BLOCKED] = f.blocked as u8 as f32;
+    x[FIN_DEPTH] = match at {
+        Depth::Glass => 1.0,
+        Depth::Layer(Layer3::Front) => 0.5,
+        Depth::Layer(_) => 0.0,
+    };
+    for v in &mut x {
+        if !v.is_finite() {
+            *v = 0.0;
+        }
+    }
+    x[FIN_ONE] = 1.0;
     x
 }
 
@@ -625,5 +758,124 @@ pub(crate) mod tests {
             assert_eq!(x[SIN_TOUCH_SOLID], surface as u8 as f32);
             assert!((0.0..=1.0).contains(&x[SIN_RESERVE]));
         }
+    }
+
+    /// A front-layer water fine cell, with no coral in it, whose four neighbours are front
+    /// water too, under open water in the rock layer.
+    pub(crate) fn open_front_cell(w: &World) -> (usize, usize) {
+        let (fw, fh) = (w.grid.w * FINE, w.grid.h * FINE);
+        for fy in 2 * FINE..fh - 2 * FINE {
+            for fx in 2 * FINE..fw - 2 * FINE {
+                let all = [(0, 0), (0, -1), (1, 0), (0, 1), (-1, 0)]
+                    .iter()
+                    .all(|&(dx, dy)| glass_slot(w, (fx as i64 + dx) as usize, (fy as i64 + dy) as usize).is_some());
+                if all && where_is(w, Layer3::Front, fx, fy) == Spot::Water {
+                    return (fx, fy);
+                }
+            }
+        }
+        panic!("no open front water in the small world")
+    }
+
+    /// A front fine cell whose front cell is sand (or rock).
+    pub(crate) fn front_sand_cell(w: &World) -> (usize, usize) {
+        let f = &w.front;
+        for ey in 0..f.h {
+            for ex in 0..f.w {
+                if f.kind(ex, ey) != CellKind::Water {
+                    return (ex * FINE, ey * FINE);
+                }
+            }
+        }
+        panic!("no front sand in the small world")
+    }
+
+    /// Puts `c` mol C of a phototroph strain into `slot`'s film.
+    pub(crate) fn put_phototroph_film(w: &mut World, slot: usize, c: f64) {
+        let i = w.reg.strains.iter().position(|s| s.has(crate::strain::Ability::Photo)).expect("a phototroph");
+        w.reg.strains[i].pore_c[slot] = c;
+    }
+
+    /// The cache of `w` with every strain's attach wish evaluated as loose.
+    pub(crate) fn loose_cache(w: &World) -> Box<Cache> {
+        let mut cache = Box::new(w.build_cache());
+        cache.attach_slot = vec![vec![0.0; w.n_slots()]; w.reg.strains.len()];
+        cache
+    }
+
+    #[test]
+    fn the_glass_is_stood_on_where_water_lies_behind_it() {
+        let w = crate::testutil::small_world(7);
+        let (fx, fy) = open_front_cell(&w);
+        let tile = crate::glass::tile_of(fx / FINE, fy / FINE, w.grid.w);
+        assert_eq!(glass_slot(&w, fx, fy), Some(w.glass_base() + tile));
+        let (sx, sy) = front_sand_cell(&w);
+        assert_eq!(glass_slot(&w, sx, sy), None);
+        assert_eq!(glass_slot(&w, usize::MAX / 4, 0), None);
+        assert_eq!(glass_slot(&w, 0, w.grid.h * FINE), None);
+    }
+
+    #[test]
+    fn a_coral_in_the_front_cell_closes_the_glass_before_it() {
+        let w = crate::testutil::coral_world(3);
+        let k = &w.corals.colonies[2].cells[0];
+        assert_eq!(glass_slot(&w, k.x as usize, k.y as usize), None, "the front xenia stands before the pane");
+    }
+
+    #[test]
+    fn a_forager_on_glass_tastes_the_glass_film_and_senses_the_front_behind() {
+        let mut w = crate::testutil::small_world(7);
+        let (fx, fy) = open_front_cell(&w);
+        let slot = glass_slot(&w, fx, fy).unwrap();
+        let cache = loose_cache(&w);
+        let rich = 10.0 * w.params.microbe.graze_refuge * cache.vol.crowd_m3[slot];
+        put_phototroph_film(&mut w, slot, rich);
+        let mut f = crate::animal::tests::forager(0, fx as f32 + 0.5, fy as f32 + 0.5);
+        (f.a.layer, f.on_glass) = (Layer3::Front, true);
+        let scent = ScentMap::build(&w.animals, &w);
+        let x = sense_forager(&w, &cache, &scent, &w.animals.defs[1], &f);
+        assert_eq!((x[FIN_ON_GLASS], x[FIN_DEPTH], x[FIN_ONE], x[FIN_ON_SURFACE]), (1.0, 1.0, 1.0, 1.0));
+        assert!(x[FIN_FOOD_HERE] > 0.0 && x[FIN_TASTE_BACK] < 0.0, "the glass is richer than the water behind: {x:?}");
+        assert_eq!((x[FIN_CURRENT], x[FIN_TASTE_FRONT]), (0.0, 0.0));
+        assert!(x.iter().all(|v| v.is_finite()));
+        // from the front layer's water before it, the glass tastes richer frontwards
+        f.on_glass = false;
+        let y = sense_forager(&w, &cache, &scent, &w.animals.defs[1], &f);
+        assert!(y[FIN_TASTE_FRONT] > 0.0 && y[FIN_DEPTH] == 0.5 && y[FIN_ON_GLASS] == 0.0);
+    }
+
+    #[test]
+    fn senses_on_a_closed_tile_are_finite() {
+        let w = crate::testutil::small_world(7);
+        let cache = w.build_cache();
+        let (sx, sy) = front_sand_cell(&w);
+        let mut f = crate::animal::tests::forager(0, sx as f32 + 0.5, sy as f32 + 0.5);
+        (f.a.layer, f.on_glass) = (Layer3::Front, true);
+        let scent = ScentMap::build(&w.animals, &w);
+        let x = sense_forager(&w, &cache, &scent, &w.animals.defs[1], &f);
+        assert_eq!((x[FIN_ON_SURFACE], x[FIN_FOOD_HERE]), (0.0, 0.0));
+        assert!(x.iter().all(|v| v.is_finite()), "{x:?}");
+        // and at the tank's edges, in every layer
+        let (fw, fh) = (w.grid.w * FINE, w.grid.h * FINE);
+        for (layer, x0, y0) in [(Layer3::Rock, 0.0, 0.0), (Layer3::Back, fw as f32 - 0.01, fh as f32 - 0.01)] {
+            let mut g = crate::animal::tests::forager(1, x0, y0);
+            g.a.layer = layer;
+            let x = sense_forager(&w, &cache, &scent, &w.animals.defs[1], &g);
+            assert!(x.iter().all(|v| v.is_finite()), "{layer:?}: {x:?}");
+        }
+    }
+
+    #[test]
+    fn foragers_are_in_the_scent_map_on_the_glass_in_the_front_layer() {
+        let w = crate::testutil::small_world(7);
+        let (fx, fy) = open_front_cell(&w);
+        let mut a = w.animals.clone();
+        let mut f = crate::animal::tests::forager(0, fx as f32 + 0.5, fy as f32 + 0.5);
+        (f.a.layer, f.on_glass) = (Layer3::Front, true);
+        a.foragers.push(f);
+        let map = ScentMap::build(&a, &w);
+        assert_eq!(map.crowd_at(Layer3::Front, fx / FINE, fy / FINE), 1.0);
+        assert_eq!(map.crowd_at(Layer3::Rock, fx / FINE, fy / FINE), 0.0);
+        assert!(map.at(Layer3::Front, fx / FINE, fy / FINE).iter().any(|v| *v != 0.0));
     }
 }

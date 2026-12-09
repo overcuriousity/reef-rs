@@ -69,6 +69,13 @@ pub struct Animal {
 pub struct Forager {
     pub a: Animal,
     pub brain: ForagerBrain,
+    /// Standing on the inside of the front pane before its cell; only ever with `a.layer` the
+    /// front layer (owner, 2026-12-09: a flag, not a place of depth of its own).
+    pub on_glass: bool,
+    /// The last body step's gain (`FIN_GAIN`).
+    pub gain: f32,
+    /// Whether its last move asked for speed and it stayed (`FIN_BLOCKED`).
+    pub blocked: bool,
 }
 
 /// Every animal in the tank: the species, the swarm's animals and the foragers, each list in
@@ -223,6 +230,12 @@ impl Animals {
             }
         }
         for f in &self.foragers {
+            if f.on_glass && f.a.layer != Layer3::Front {
+                return Err(format!("animal {}: on the glass but not in the front layer", f.a.id));
+            }
+            if !f.gain.is_finite() {
+                return Err(format!("animal {}: its gain is not a number", f.a.id));
+            }
             if !f.brain.is_finite() {
                 return Err(format!("animal {}: its brain has a number that is no number or the wrong length", f.a.id));
             }
@@ -272,6 +285,9 @@ pub(crate) mod tests {
                 ..animal(id, x, y)
             },
             brain: forager::ForagerBrain::new(forager::ForagerNet::naive(), None),
+            on_glass: false,
+            gain: 0.0,
+            blocked: false,
         }
     }
 
@@ -318,6 +334,10 @@ pub(crate) mod tests {
         animals.foragers[0].brain.mind.learned[5] = 0.0;
         animals.foragers[0].brain.mind.trace.pop();
         assert!(animals.check().unwrap_err().contains("animal 1"));
+        let mut glass_in_rock = forager(4, 4.0, 4.0);
+        glass_in_rock.on_glass = true;
+        animals.foragers = vec![glass_in_rock];
+        assert!(animals.check().unwrap_err().contains("animal 4"));
         let mut copepod_as_forager = forager(2, 4.0, 4.0);
         copepod_as_forager.a.species = 0;
         animals.foragers = vec![copepod_as_forager];

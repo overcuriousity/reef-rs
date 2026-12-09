@@ -16,6 +16,53 @@ pub const F_IN: usize = 32;
 pub const F_HID: usize = 16;
 pub const F_OUT: usize = 7;
 
+/// What a forager senses, in its network's input order (`senses::sense_forager`). Its own list:
+/// the swarm's `SIN_*` are not used. Taste is `ln(1 + food / 0.05 mol C per m³)`, light
+/// `ln(1 + PAR / 100)`, both as the swarm's are scaled.
+pub const FIN_LIGHT: usize = 0;
+/// The light one fine cell along its heading.
+pub const FIN_LIGHT_AHEAD: usize = 1;
+/// The taste one fine cell up, right, down and left, as differences from here (on the glass,
+/// of the glass's film there; 0 where it cannot stand).
+pub const FIN_TASTE_UP: usize = 2;
+pub const FIN_TASTE_RIGHT: usize = 3;
+pub const FIN_TASTE_DOWN: usize = 4;
+pub const FIN_TASTE_LEFT: usize = 5;
+pub const FIN_FOOD_HERE: usize = 6;
+/// The taste at the same fine cell one place frontwards (rock → front → glass) and one place
+/// backwards, as differences from here; 0 where there is none.
+pub const FIN_TASTE_FRONT: usize = 7;
+pub const FIN_TASTE_BACK: usize = 8;
+/// 1 where it can hold on (a surface, or an open glass tile), else 0.
+pub const FIN_ON_SURFACE: usize = 9;
+pub const FIN_ON_GLASS: usize = 10;
+pub const FIN_TOUCH_CORAL: usize = 11;
+/// `ln(1 + animals)` in its environment cell.
+pub const FIN_CROWD: usize = 12;
+/// The current's speed `ln(1 + |v| / 0.01 m/s)` and its direction (x along the tank, y down); 0
+/// on the glass, where the boundary layer holds it.
+pub const FIN_CURRENT: usize = 13;
+pub const FIN_CURRENT_X: usize = 14;
+pub const FIN_CURRENT_Y: usize = 15;
+pub const FIN_RESERVE: usize = 16;
+pub const FIN_HARM: usize = 17;
+pub const FIN_O2_STRESS: usize = 18;
+pub const FIN_TAN_STRESS: usize = 19;
+/// `ln(1 + hours)` since its last meal.
+pub const FIN_SINCE_MEAL: usize = 20;
+pub const FIN_STAGE: usize = 21;
+/// The first of `SCENT_LEN` scent inputs (22 to 25).
+pub const FIN_SCENT: usize = 22;
+pub const FIN_HEADING_X: usize = 26;
+pub const FIN_HEADING_Y: usize = 27;
+/// The last body step's gain, `ln(1 + assimilated carbon / body carbon per day)`.
+pub const FIN_GAIN: usize = 28;
+/// 1 when its last move asked for speed and it stayed.
+pub const FIN_BLOCKED: usize = 29;
+/// Its place in depth: rock layer 0, front layer 0.5, the glass 1, the back layer 0.
+pub const FIN_DEPTH: usize = 30;
+pub const FIN_ONE: usize = 31;
+
 /// The forager's outputs, in its network's order; `to_outputs` places them by the swarm's names.
 pub const FOUT_DIR_X: usize = 0;
 pub const FOUT_DIR_Y: usize = 1;
