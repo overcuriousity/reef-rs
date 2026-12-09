@@ -287,20 +287,29 @@ const TURN_SALT: u64 = 0xA41B_0010;
 
 /// The way away from the coral among an animal's four neighbours, in the order down, left,
 /// right, up: the negated sum of their offsets, as a unit vector (x along the tank, y down);
-/// straight up when they cancel, (0, 0) without coral.
-pub(crate) fn away_from_coral(coral: [bool; 4]) -> (f32, f32) {
+/// straight up when they cancel, (0, 0) without coral; and when no neighbour that way is free
+/// (`free`: water or a surface), toward the first free neighbour, up, left, right, down.
+pub(crate) fn away_from_coral(coral: [bool; 4], free: [bool; 4]) -> (f32, f32) {
+    const OFFSETS: [(f32, f32); 4] = [(0.0, 1.0), (-1.0, 0.0), (1.0, 0.0), (0.0, -1.0)];
     if !coral.iter().any(|&c| c) {
         return (0.0, 0.0);
     }
     let (mut x, mut y) = (0.0f32, 0.0f32);
-    for (&(dx, dy), &c) in [(0.0, 1.0), (-1.0, 0.0), (1.0, 0.0), (0.0, -1.0)].iter().zip(&coral) {
+    for (&(dx, dy), &c) in OFFSETS.iter().zip(&coral) {
         if c {
             x -= dx;
             y -= dy;
         }
     }
     let len = (x * x + y * y).sqrt();
-    if len == 0.0 { (0.0, -1.0) } else { (x / len, y / len) }
+    let away = if len == 0.0 { (0.0, -1.0) } else { (x / len, y / len) };
+    // the neighbours it leads toward (down, left, right, up); if none of them is free, the first
+    // free neighbour, up first (a jump into a wall would be repeated every step)
+    let toward = [away.1 > 1e-6, away.0 < -1e-6, away.0 > 1e-6, away.1 < -1e-6];
+    if toward.iter().zip(&free).any(|(&t, &f)| t && f) {
+        return away;
+    }
+    [3, 1, 2, 0].iter().find(|&&k| free[k]).map_or(away, |&k| OFFSETS[k])
 }
 
 /// What an animal senses for its species' rule (design 2026-12-08, section 2): only the senses
@@ -325,7 +334,9 @@ pub(crate) fn sense_rule(w: &World, cache: &Cache, def: &AnimalDef, g: &Animal) 
             x[SIN_TOUCH_SOLID] = matches!(where_is(w, g.layer, fx, fy), Spot::Surface { .. }) as u8 as f32;
             let coral = [(0, 1), (-1, 0), (1, 0), (0, -1)].map(|(dx, dy)| spot_of(dx, dy) == Spot::Coral);
             x[SIN_TOUCH_CORAL] = coral.iter().any(|&c| c) as u8 as f32;
-            (x[SIN_CORAL_X], x[SIN_CORAL_Y]) = away_from_coral(coral);
+            let free = [(0, 1), (-1, 0), (1, 0), (0, -1)]
+                .map(|(dx, dy)| matches!(spot_of(dx, dy), Spot::Water | Spot::Surface { .. }));
+            (x[SIN_CORAL_X], x[SIN_CORAL_Y]) = away_from_coral(coral, free);
             x[SIN_HEADING] = g.heading;
             x[SIN_TURN] = (2.0 * crate::rng::unit(crate::rng::hash64(TURN_SALT, g.id, w.step, 0)) - 1.0) as f32;
             // down its column to the first rock, sand or coral, or the tank's floor
@@ -504,12 +515,23 @@ pub(crate) mod tests {
     #[test]
     fn the_way_away_from_coral() {
         // neighbours in the order down, left, right, up
-        assert_eq!(away_from_coral([false, false, true, false]), (-1.0, 0.0), "coral right: left");
-        assert_eq!(away_from_coral([true, false, false, false]), (0.0, -1.0), "coral below: up");
-        assert_eq!(away_from_coral([false, true, true, false]), (0.0, -1.0), "left and right cancel: up");
-        assert_eq!(away_from_coral([false; 4]), (0.0, 0.0), "no coral: none");
-        let (x, y) = away_from_coral([true, false, true, false]);
+        let free = [true; 4];
+        assert_eq!(away_from_coral([false, false, true, false], free), (-1.0, 0.0), "coral right: left");
+        assert_eq!(away_from_coral([true, false, false, false], free), (0.0, -1.0), "coral below: up");
+        assert_eq!(away_from_coral([false, true, true, false], free), (0.0, -1.0), "left and right cancel: up");
+        assert_eq!(away_from_coral([false; 4], free), (0.0, 0.0), "no coral: none");
+        let (x, y) = away_from_coral([true, false, true, false], free);
         assert!((x * x + y * y - 1.0).abs() < 1e-6 && x < 0.0 && y < 0.0, "below and right: up and left");
+        // the way away is blocked: to a free neighbour
+        let below_above = [true, false, false, true];
+        assert_eq!(
+            away_from_coral(below_above, [false, true, true, false]),
+            (-1.0, 0.0),
+            "coral above and below: aside"
+        );
+        let overhang = [false, false, false, true];
+        assert_eq!(away_from_coral(overhang, [false, false, true, false]), (1.0, 0.0), "under a coral on rock: aside");
+        assert_eq!(away_from_coral(overhang, [false; 4]), (0.0, 1.0), "nowhere free: away as before");
     }
 
     #[test]

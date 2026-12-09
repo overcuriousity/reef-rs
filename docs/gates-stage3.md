@@ -120,4 +120,7 @@ Search by staying, the night height and the escape jump (plan
 threads, `reef bench --steps 780`, each twice: **10.85 and 10.74 ms a step** at the plan's base
 (ee0e2b5), **10.57 and 10.54 ms** at its head (a890d7a): about **2 % faster**. The rule tastes one
 cell where it tasted five; the height scan runs for every copepod each step and costs less than
-that saving. Both normal suites together: 148 s, 1,146 tests.
+that saving. After the review's fixes (crawlers slide along the surface and turn when held
+back), alternating base and head three times: base 10.75, 10.82, 10.68 ms; head 10.55, 10.60,
+11.39 ms: **the same within the noise** (a served tank ran beside the bench). Both normal suites
+together: 182 s, 1,149 tests.

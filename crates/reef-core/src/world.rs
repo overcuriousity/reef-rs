@@ -6662,6 +6662,33 @@ mod tests {
         assert!(one == run(3), "1 and 3 threads differ");
     }
 
+    /// On a poor film a copepod searches widely (design 2026-12-09, section 1): settled with its
+    /// heading into the rock, as after swimming down, it still crawls on.
+    #[test]
+    fn a_copepod_on_a_poor_film_keeps_moving() {
+        use crate::animal::rule::DIAL_NIGHT_LIGHT;
+        use crate::animal::senses::tests::above_rock;
+        let mut w = crate::testutil::small_world(3);
+        w.current.v.iter_mut().for_each(|v| *v = [0.0; 3]);
+        let ((rx, ry), _) = above_rock(&w);
+        let mut a = crate::animal::tests::animal(0, rx as f32 + 0.5, ry as f32 + 0.5);
+        a.on_surface = true;
+        a.heading = std::f32::consts::FRAC_PI_2;
+        a.dials = crate::animal::rule::starting_dials(&w.animals.defs[0].dials);
+        a.dials.0[DIAL_NIGHT_LIGHT] = 0.0;
+        w.animals = crate::animal::tests::animals(vec![a]);
+        // the way it went, step by step (where it ends depends on the shape of the rock it is on)
+        let (mut x, mut y, mut went) = (rx as f32 + 0.5, ry as f32 + 0.5, 0.0f32);
+        for _ in 0..30 {
+            w.step();
+            let g = &w.animals.list[0];
+            went += ((g.x - x).powi(2) + (g.y - y).powi(2)).sqrt();
+            (x, y) = (g.x, g.y);
+        }
+        let far = went;
+        assert!(far > 15.0, "{far} fine cells crawled in 30 steps");
+    }
+
     /// Copepods turn at random on surfaces (design 2026-12-09): their turns come from their ids
     /// and the step, so the world is the same on any thread count.
     #[test]

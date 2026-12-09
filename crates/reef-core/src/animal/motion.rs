@@ -13,6 +13,8 @@ use crate::world::World;
 const PART_CELLS: f64 = 0.5;
 /// The most parts a move is taken in.
 const MOST_PARTS: usize = 1000;
+/// The salt of the turn of a crawler held back by the surface.
+const TURN_SALT: u64 = 0xA41B_0011;
 
 /// What a move came to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,7 +39,9 @@ fn spot_at(w: &World, layer: Layer3, x: f64, y: f64) -> Spot {
 ///   an animal that does not hold a surface, and only into free water of the next layer.
 /// - An animal holding a surface (output 4 above 0.5 on a surface; never in the back layer)
 ///   crawls at output 2 times its species' crawling speed, in the direction of outputs 0 and
-///   1 (each from 0 to 1, 0.5 = none), staying on surfaces, with no drift.
+///   1 (each from 0 to 1, 0.5 = none), staying on surfaces, with no drift: what the surface
+///   refuses of a part of the move it drops (sliding along it), its heading becomes the way it
+///   went, and held back to less than half its way it turns at random (design 2026-12-09).
 /// - Otherwise it is carried by the current of its layer at its cell plus its own swimming at
 ///   output 2 times its swimming speed.
 /// - A jump (output 7 above 0.5) lets go of any surface and moves it its species' `jump_mm` in
@@ -92,7 +96,7 @@ pub fn move_animal(w: &World, g: &mut Animal, out: &[f32; S_OUT], dt_s: f64) -> 
     // a jump is its whole distance in this step, in place of its swimming
     let speed = if jumps && len > 0.0 { def.body.jump_mm / 1000.0 / dt_s } else { speed };
     let mut v = [dir[0] * speed, dir[1] * speed];
-    if speed > 0.0 && len > 0.0 {
+    if speed > 0.0 && len > 0.0 && !crawling {
         g.heading = dir[1].atan2(dir[0]) as f32;
     }
     if !crawling {
@@ -103,17 +107,30 @@ pub fn move_animal(w: &World, g: &mut Animal, out: &[f32; S_OUT], dt_s: f64) -> 
     let (dx, dy) = (v[0] * dt_s / FINE_M, v[1] * dt_s / FINE_M);
     let parts = ((dx.abs().max(dy.abs()) / PART_CELLS).ceil() as usize).clamp(1, MOST_PARTS);
     let (mut x, mut y) = (x0, y0);
-    for i in 1..=parts {
-        let (nx, ny) = (x0 + dx * i as f64 / parts as f64, y0 + dy * i as f64 / parts as f64);
-        let ok = match spot_at(w, g.layer, nx, ny) {
-            Spot::Surface { .. } => true,
-            Spot::Water => !crawling,
-            Spot::Solid | Spot::Coral | Spot::Outside => false,
-        };
-        if !ok {
-            break;
+    let (px, py) = (dx / parts as f64, dy / parts as f64);
+    let ok = |nx: f64, ny: f64| match spot_at(w, g.layer, nx, ny) {
+        Spot::Surface { .. } => true,
+        Spot::Water => !crawling,
+        Spot::Solid | Spot::Coral | Spot::Outside => false,
+    };
+    for _ in 0..parts {
+        // a crawler slides along the surface: what the surface refuses of a part, it drops
+        let tries: &[(f64, f64)] = if crawling { &[(px, py), (px, 0.0), (0.0, py)] } else { &[(px, py)] };
+        match tries.iter().find(|&&(sx, sy)| (sx != 0.0 || sy != 0.0) && ok(x + sx, y + sy)) {
+            Some(&(sx, sy)) => (x, y) = (x + sx, y + sy),
+            None => break,
         }
-        (x, y) = (nx, ny);
+    }
+    // a crawler heads the way it went; one held back to less than half its way turns at random
+    // (from its id and the step, the same on any thread count)
+    if crawling && speed > 0.0 && len > 0.0 {
+        let (tx, ty) = (x - x0, y - y0);
+        if (tx * tx + ty * ty).sqrt() >= 0.5 * (dx * dx + dy * dy).sqrt() {
+            g.heading = ty.atan2(tx) as f32;
+        } else {
+            let u = crate::rng::unit(crate::rng::hash64(TURN_SALT, g.id, w.step, 1));
+            g.heading = (dir[1].atan2(dir[0]) + std::f64::consts::PI * (2.0 * u - 1.0)) as f32;
+        }
     }
     // (kept as f32: a place that rounds into rock or beyond the glass is not taken)
     if matches!(spot_at(w, g.layer, x as f32 as f64, y as f32 as f64), Spot::Water | Spot::Surface { .. }) {
@@ -272,6 +289,38 @@ mod tests {
             Moved::Exported,
             "only from the back layer"
         );
+    }
+
+    #[test]
+    fn a_crawl_slides_along_the_surface_and_heads_the_way_it_went() {
+        let w = still(crate::testutil::small_world(3));
+        let ((fx, fy), _) = above_rock(&w);
+        let mut g = animal(0, fx as f32 + 0.5, fy as f32 + 0.5);
+        g.on_surface = true;
+        let x0 = g.x;
+        // down and to the right: the rock takes the downward part, it crawls on to the right
+        assert_eq!(move_animal(&w, &mut g, &outputs(1.0, 1.0, 1.0, 1.0, 0.5), DT_S), Moved::Moved);
+        assert!(g.x > x0 + 0.5, "{} to {}", x0, g.x);
+        assert!(g.on_surface && matches!(spot(&w, &g), Spot::Surface { .. }));
+        assert!(g.heading.cos() > 0.9, "it heads the way it went, to the right: {}", g.heading);
+    }
+
+    #[test]
+    fn a_blocked_crawl_turns_its_heading() {
+        let w = still(crate::testutil::small_world(3));
+        let ((fx, fy), _) = above_rock(&w);
+        let at = |id: u64| {
+            let mut g = animal(id, fx as f32 + 0.5, fy as f32 + 0.5);
+            g.on_surface = true;
+            g.heading = std::f32::consts::FRAC_PI_2;
+            // straight down into the rock
+            let m = move_animal(&w, &mut g, &outputs(0.5, 1.0, 1.0, 1.0, 0.5), DT_S);
+            (m, g.heading)
+        };
+        let (_, h) = at(0);
+        assert!((h - std::f32::consts::FRAC_PI_2).abs() > 1e-3 && h.is_finite(), "it turns: {h}");
+        assert_eq!(at(0).1, h, "the same animal and step, the same turn");
+        assert_ne!(at(1).1, h, "another animal, another turn");
     }
 
     fn jump(dir_x: f32, dir_y: f32) -> [f32; S_OUT] {
