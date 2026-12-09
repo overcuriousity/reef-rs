@@ -2248,6 +2248,38 @@ author's calls, fixed before any outcome was seen:
   format, its water taken from the open water); the **wipe** takes all of the pane's film into
   the open water as particles.
 
+## 2026-12-09: Tisbe searches by staying, rises to a height, escapes by a jump (stage 3)
+
+Design `docs/superpowers/specs/2026-12-09-tisbe-behaviour-design.md`, plan
+`docs/superpowers/plans/2026-12-09-tisbe-behaviour.md`. Written before the values are used.
+The rule's dials, in this order: `night_light`, `food_half`, `turn_most`, `rise_speed`,
+`rise_height`, `breed_reserve`.
+
+- **Removed:** the dials `taste_step` and `follow_gain` (the rule no longer climbs the taste
+  gradient, and no longer reads the four tastes around it).
+- **`food_half`** (dial): the food sensed where it stands (`ln(1 + food / 0.05)`) at which it
+  crawls at half speed and turns half its most. Start **9.2e-3**, range **9.2e-4 to 9.2e-2**.
+  Author's call: the typical food on the surfaces of a tank one day old, the median sensed by
+  the 820 copepods on surfaces in the reference tank (`reef new --seed 7` run one day,
+  2026-12-09; 10th and 90th percentiles 9.2e-3 and 2.2e-2). A new tank's even films (1.2e-4
+  everywhere) were not taken: they would make every later film a feast. This measures the
+  tank, not an outcome of the new behaviour.
+- **`turn_most`** (dial): the largest turn per 10 s step in rich food, radians. Start **π/2**,
+  range **0.2 to π**. Author's call, after area-restricted search as shorter moves and larger
+  turns inside a patch (Leising 2000, as cited by Bochdansky & Bollens 2004, Limnol. Oceanogr.
+  49:625, full text read by a search agent 2026-12-09); no harpacticoid source was found.
+- **`rise_height`** (dial): the height above the surface below up to which it swims at night,
+  metres. Start **0.15 m**, range **0.05 to 1.0 m**. Alldredge & King 1985, Mar. Biol. 84:253
+  (full text, supplied by the owner, read 2026-12-09): at least 85 % of emerging demersal
+  copepods stayed within 30 cm of the bottom in every moon phase, a larger share reached 63 cm
+  or more at full and first-quarter moon (cyclopoid and calanoid copepods, not harpacticoids).
+- **`body.jump_mm`** = **8.0 mm** per escape jump. Kiørboe et al. 2010, J. R. Soc. Interface
+  7:1591 (full text, supplied by the owner, read 2026-12-09), Table 2: one beat cycle carries
+  a copepod 2.16 to 2.63 body lengths, a jump is one to nine cycles; four cycles of 2.4 body
+  lengths of a 0.85 mm Tisbe (author's call; pelagic species, an extrapolation).
+- `night_light`, `rise_speed` and `breed_reserve` keep their values. The rule's citation of
+  Alldredge & King 1977 (Mar. Biol. 41:317) was checked (abstract, 2026-12-09) and is correct.
+
 ## Appendix: the rock design numbers of 2026-12-04 (stage 1, plan 5)
 
 Moved here from the plan when the plan was removed; `default.toml` cites it for `k_trap` and
