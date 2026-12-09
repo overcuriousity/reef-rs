@@ -10,15 +10,14 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::v12::{Equipment, Event, Organic, Physics};
 use crate::config::WorldConfig;
 use crate::current::Current;
-use crate::dynamics::Event;
-use crate::equipment::Equipment;
 use crate::fields::{N_FIELDS, PoreFields};
 use crate::grid::Grid;
 use crate::inventory::Ledger;
 use crate::light::{N_BANDS, TankClock};
-use crate::params::{EquipmentParams, Kinetics, LiveRock, Organic, Physics, PlumeParams, Start};
+use crate::params::{EquipmentParams, Kinetics, LiveRock,  PlumeParams, Start};
 
 use super::v11::{CoralParams, Corals};
 use crate::plume::{Plume, PlumeDay};
@@ -172,8 +171,8 @@ impl Params {
         let m = &p.microbe;
         let l = &p.light;
         Params {
-            physics: p.physics.clone(),
-            organic: p.organic.clone(),
+            physics: Physics::from_current(&p.physics),
+            organic: Organic::from_current(&p.organic),
             microbe: Microbe {
                 maint: m.maint,
                 q10: m.q10,
@@ -307,14 +306,14 @@ impl World {
             temp_c: w.temp_c,
             volume_factor: w.volume_factor,
             reg: w.reg.clone(),
-            equip: w.equip.clone(),
+            equip: Equipment::from_current(&w.equip),
             ledger: w.ledger,
             light_profile: w.light_profile.clone(),
             params: Params::from_current(&w.params),
             growth_c: w.growth_c.clone(),
             best_amount: w.best_amount.clone(),
             best_slot: w.best_slot.clone(),
-            events: w.events.clone(),
+            events: w.events.iter().filter_map(Event::from_current).collect(),
             corals: Corals::from_current(&w.corals),
             plumes: w.plumes,
             plume: w.plume.clone(),

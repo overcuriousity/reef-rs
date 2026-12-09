@@ -113,7 +113,7 @@ impl Equipment {
             // A tank without animals is not fed: the feeder is sized but has no meal times.
             feeder: Feeder { times_s: Vec::new(), grams: p.equipment.feed_g_per_100l_day * litres / 200.0 },
             changer: WaterChanger { every_days: p.equipment.change_every_days, fraction: p.equipment.change_fraction },
-            pumps: default_pumps(grid),
+            pumps: default_pumps(grid, &crate::layout::front_bed(grid), cfg, &p.hydro),
             moon: default_moonlight(),
         }
     }

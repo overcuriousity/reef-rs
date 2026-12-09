@@ -157,6 +157,8 @@ pub struct SimOptions {
     pub panic_at_step: Option<u64>,
     /// When a run-in ends (`runin::Rule::STANDARD`; tests use short days).
     pub run_in_rule: Rule,
+    /// For tests only: the solve of the day's water beside the tank waits this long first.
+    pub solve_delay: Duration,
 }
 
 /// The web side's end: requests in, frames out.
@@ -430,6 +432,19 @@ struct Sim<C: WallClock> {
     catch_up: Option<(u64, String)>,
     /// What the species questions were last judged by (`Known`), and when it was made.
     known: Option<Kept>,
+    /// The day's solve of the water running on its own thread (`World::flow_job`).
+    solving: Option<Solving>,
+    /// The tank as the day began, held while the day's water is solved: its copy is written
+    /// once the solve is in, as a save of it would otherwise solve it again.
+    held_copy: Option<Box<World>>,
+}
+
+/// A solve of the day's water on its own thread: the step its field applies at, when it
+/// started, and the thread.
+struct Solving {
+    apply_at: u64,
+    started: Instant,
+    thread: JoinHandle<(reef_core::current::Current, reef_core::hydro::Report)>,
 }
 
 /// A `Known` and what it was made of: the tank day, the shapes and kinds pictures of the
@@ -487,6 +502,8 @@ impl<C: WallClock> Sim<C> {
             adoption_pending: false,
             catch_up: None,
             known: None,
+            solving: None,
+            held_copy: None,
         }
     }
 
@@ -533,6 +550,12 @@ impl<C: WallClock> Sim<C> {
                     self.live_step();
                 }
             } else {
+                // a solve of the day's water that finished while the tank waited
+                let before = self.storage_error.clone();
+                self.tend_flow(false);
+                if self.storage_error != before {
+                    self.publish(Mode::Live, false);
+                }
                 self.save_if_due();
                 let wait = self.clock.wait_for(self.tank_time() + STEP_S).min(MAX_WAIT);
                 let flow = match self.requests.recv_timeout(wait) {
@@ -572,8 +595,12 @@ impl<C: WallClock> Sim<C> {
     /// Writes the live file for the accepted commands not yet saved, once, and answers them.
     /// A failed save shows in the frames, as any; the answers say only whether the live file
     /// was written (`"saved"`). The commands stay applied either way.
+    ///
+    /// While the day's water is solved beside the tank the save waits for the solve (a save
+    /// now would solve it again on this thread, and the tank would stand still meanwhile): the
+    /// commands stay applied and are answered once it is in (`tend_flow`).
     fn save_commands(&mut self) {
-        if !self.command_replies.is_empty() {
+        if !self.command_replies.is_empty() && !self.solve_running() {
             let (written, _) = self.save_all();
             self.answer_commands(written);
         }
@@ -730,6 +757,8 @@ impl<C: WallClock> Sim<C> {
                 ));
             }
             self.world = whole;
+            self.solving = None;
+            self.held_copy = None;
         }
         self.copy_day = self.world.step / STEPS_PER_DAY;
         self.copy_pending = true;
@@ -856,9 +885,78 @@ impl<C: WallClock> Sim<C> {
         {
             self.log_failed(format!("writing the log failed: {e}"));
         }
+        // the field that applies at this step is taken from its thread first, waiting if need be
+        if self.world.pending_flow.as_ref().is_some_and(|p| p.apply_at <= self.world.step) {
+            self.tend_flow(true);
+        }
         self.world.step();
         self.frame_events.extend(events);
         self.dirty = true;
+        self.tend_flow(false);
+    }
+
+    /// Hands a finished solve of the day's water to the tank (with `wait`, the running one, once
+    /// it has finished), and starts the solve the tank asks for (`World::flow_job`) on its own
+    /// thread. The tank solves it itself if it reaches the step the
+    /// field applies at first: the result is the same.
+    fn tend_flow(&mut self, wait: bool) {
+        if self.solving.as_ref().is_some_and(|s| wait || s.thread.is_finished()) {
+            let s = self.solving.take().expect("just seen");
+            match s.thread.join() {
+                Ok((current, report)) => {
+                    let text = format!(
+                        "the day's water solved beside the tank in {:.0} s, {} pseudo steps{}",
+                        s.started.elapsed().as_secs_f64(),
+                        report.iterations,
+                        if report.converged { "" } else { ", not at rest" }
+                    );
+                    if let Some(copy) = self.held_copy.as_mut() {
+                        copy.deliver_flow(s.apply_at, current.clone(), report.clone());
+                    }
+                    self.world.deliver_flow(s.apply_at, current, report);
+                    self.note(&text);
+                    // the day's copy waited for the solve
+                    if let Some(copy) = self.held_copy.as_deref()
+                        && self.copy_pending
+                    {
+                        match self.store.save_copy(copy) {
+                            Err(e) => self.storage_error = Some(e),
+                            Ok(_) => {
+                                self.copy_pending = false;
+                                self.held_copy = None;
+                            }
+                        }
+                    }
+                }
+                // the tank solves it itself
+                Err(_) => self.note("the solve of the day's water beside the tank failed"),
+            }
+        }
+        if self.solving.is_none()
+            && let Some((apply_at, input)) = self.world.flow_job()
+        {
+            let input = input.clone();
+            let hydro = self.world.params.hydro.clone();
+            let delay = self.opts.solve_delay;
+            let thread = std::thread::Builder::new()
+                .name("reef-flow".into())
+                .spawn(move || {
+                    std::thread::sleep(delay);
+                    let (current, _, report) = reef_core::hydro::solve_flow(&input, &hydro, None);
+                    (current, report)
+                })
+                .expect("a thread can be started");
+            self.solving = Some(Solving { apply_at, started: Instant::now(), thread });
+        }
+        // commands whose save waited for the solve
+        if !wait && !self.solve_running() {
+            self.save_commands();
+        }
+    }
+
+    /// Whether a solve of the day's water is still running: a save then would solve it again.
+    fn solve_running(&self) -> bool {
+        self.solving.as_ref().is_some_and(|s| !s.thread.is_finished())
     }
 
     fn live_step(&mut self) {
@@ -870,10 +968,14 @@ impl<C: WallClock> Sim<C> {
         if day != self.copy_day {
             self.copy_day = day;
             self.copy_pending = true;
-            if let Err(e) = self.store.save_copy(&self.world) {
-                self.storage_error = Some(e);
+            // the day's water is being solved: the copy follows with the next save after it
+            if self.solve_running() {
+                self.held_copy = Some(Box::new(self.world.clone()));
             } else {
-                self.copy_pending = false;
+                match self.store.save_copy(&self.world) {
+                    Err(e) => self.storage_error = Some(e),
+                    Ok(_) => self.copy_pending = false,
+                }
             }
         }
         if let Some((target, _)) = &self.catch_up
@@ -936,6 +1038,10 @@ impl<C: WallClock> Sim<C> {
     }
 
     fn save_if_due(&mut self) {
+        // a save would solve the day's water a second time: it waits for the thread
+        if self.solve_running() {
+            return;
+        }
         let retry = self.storage_error.is_some() || self.copy_pending || self.adoption_pending || self.log.is_none();
         let every = Duration::from_secs(self.opts.save_every_s as u64);
         if (self.dirty || retry) && self.last_save.elapsed() >= every {
@@ -955,12 +1061,20 @@ impl<C: WallClock> Sim<C> {
 
     /// As `save_now`; also says whether the live file itself was written.
     fn save_all(&mut self) -> (bool, Option<String>) {
+        // a save that cannot wait takes the running solve's field rather than solving again
+        self.tend_flow(true);
         let live = self.store.save_live(&self.world).err();
         let written = live.is_none();
         if written {
             self.dirty = false;
         }
-        let copy = self.copy_pending.then(|| self.store.save_copy(&self.world).map(|_| ()));
+        let copy = self.copy_pending.then(|| {
+            let world = self.held_copy.as_deref().unwrap_or(&self.world);
+            self.store.save_copy(world).map(|_| ())
+        });
+        if matches!(copy, Some(Ok(()))) {
+            self.held_copy = None;
+        }
         (written, self.finish_save(live, copy))
     }
 
@@ -1131,6 +1245,8 @@ impl<C: WallClock> Sim<C> {
     fn rollback(&mut self, day: u64) -> Reply {
         let world = self.store.load_copy(day).map_err(ReplyError::Failed)?;
         let mut old = std::mem::replace(&mut self.world, world);
+        self.solving = None;
+        self.held_copy = None;
         let step = self.world.step;
         // what the old world did since its last step is still logged
         self.extra_events.extend(old.drain_events());
@@ -1220,6 +1336,8 @@ impl<C: WallClock> Sim<C> {
                 whole.drain_events();
             }
             self.world = whole;
+            self.solving = None;
+            self.held_copy = None;
             let void_from = from_step + whole_days * STEPS_PER_DAY;
             let void = if done > whole_days * STEPS_PER_DAY {
                 format!("; the log's rows of steps {void_from} to {} are void", from_step + done - 1)
@@ -1262,6 +1380,9 @@ impl<C: WallClock> Sim<C> {
 
     /// As `checkpoint`, with the clock moved back by `back_s` seconds.
     fn checkpoint_back(&mut self, saved: &Saved, back_s: i64) -> World {
+        // the day's solve beside the tank is taken first: a save of an undelivered one would
+        // solve it again here
+        self.tend_flow(true);
         let mut world = self.world.clone();
         maintenance::restore(&mut world, saved.clone());
         world.shift_clock(-back_s);
@@ -1303,6 +1424,7 @@ mod tests {
             picture_gap: PICTURE_GAP,
             panic_at_step: None,
             run_in_rule: Rule::STANDARD,
+            solve_delay: Duration::ZERO,
         }
     }
 
@@ -2504,7 +2626,8 @@ mod tests {
         settled(&h);
         clock.advance(10);
         let f = wait_for(&h, 10, |f| f.step == STEPS_PER_DAY);
-        let f = if f.storage_error.is_some() { f } else { wait_for(&h, 10, |f| f.storage_error.is_some()) };
+        // the copy waits for the day's solve of the water beside the tank
+        let f = if f.storage_error.is_some() { f } else { wait_for(&h, 300, |f| f.storage_error.is_some()) };
         assert!(f.storage_error.as_ref().unwrap().contains("day-000001"), "{:?}", f.storage_error);
         let cmd = Command::SetTempTarget { celsius: 27.0 };
         assert_eq!(ask(&h, Request::Command(cmd)), Ok(json!({ "step": STEPS_PER_DAY, "saved": true })));
@@ -2652,4 +2775,56 @@ mod tests {
         assert!(sim.known.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn the_field_is_solved_aside_and_applied_on_time() {
+        let dir = temp_dir("flow-aside");
+        let mut w = small_world();
+        w.step = reef_core::world::FLOW_AT;
+        let clock = TestClock::new(w.clock.start_unix_s + w.step as i64 * STEP_S);
+        let apply_at = w.step + 1 + w.params.hydro.apply_after_steps;
+        let mut twin = w.clone();
+        let (store, h) = start(&dir, w, &clock, opts());
+        settled(&h);
+        clock.advance((apply_at + 2 - twin.step) as i64 * STEP_S);
+        wait_for(&h, 600, |f| f.step == apply_at + 2);
+        stop(h);
+        assert!(has_note(&store, "solved beside the tank"), "the solve ran on its own thread");
+        maintenance::adopt_for_live(&mut twin);
+        while twin.step < apply_at + 2 {
+            twin.drain_events();
+            twin.step();
+        }
+        let (live, _) = store.load_live().unwrap();
+        assert!(live.current == twin.current, "the field took effect as the tank's own solve would");
+        assert!(live.to_bytes() == twin.to_bytes());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+
+    #[test]
+    fn a_command_while_the_water_is_solved_waits_for_its_save_not_the_tank() {
+        let dir = temp_dir("command-in-window");
+        let mut w = small_world();
+        w.step = reef_core::world::FLOW_AT;
+        let first = w.step;
+        let clock = TestClock::new(w.clock.start_unix_s + first as i64 * STEP_S);
+        let opts = SimOptions { solve_delay: Duration::from_secs(5), ..opts() };
+        let (store, h) = start(&dir, w, &clock, opts);
+        settled(&h);
+        // the day ends: the day's solve starts beside the tank and takes its time
+        clock.advance(STEP_S);
+        wait_step(&h, first + 1);
+        let answer = h.ask(Request::Command(Command::SetTempTarget { celsius: 27.0 }));
+        // the tank goes on meanwhile
+        clock.advance(5 * STEP_S);
+        wait_for(&h, 2, |f| f.step == first + 6);
+        // and the command is saved once the solve is in
+        let reply = answer.blocking_recv().expect("the thread answers").unwrap();
+        assert_eq!(reply["saved"], true, "{reply}");
+        assert_eq!(store.load_live().unwrap().0.equip.heater.target_c, 27.0);
+        stop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 }

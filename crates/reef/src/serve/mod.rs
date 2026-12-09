@@ -353,6 +353,7 @@ async fn run_server(opts: ServeOptions, key: Option<auth::Key>, first_world: Opt
             // for the tests of a simulation that dies: the program's own tests set it
             panic_at_step: std::env::var("REEF_TEST_PANIC_AT_STEP").ok().and_then(|v| v.parse().ok()),
             run_in_rule: runin::Rule::STANDARD,
+            solve_delay: std::time::Duration::ZERO,
         },
         stream: StreamOptions::default(),
     };
@@ -625,6 +626,7 @@ pub async fn start_rounds_for_test(world: Option<World>, opts: TestOptions) -> R
             picture_gap: sim::PICTURE_GAP,
             panic_at_step: None,
             run_in_rule: opts.run_in_rule,
+            solve_delay: std::time::Duration::ZERO,
         },
         stream: StreamOptions { broadcast_capacity: opts.broadcast_capacity, send_timeout: opts.send_timeout },
     };
@@ -701,6 +703,7 @@ pub async fn start_for_test(world: World, opts: TestOptions) -> TestServer {
             picture_gap: sim::PICTURE_GAP,
             panic_at_step: None,
             run_in_rule: opts.run_in_rule,
+            solve_delay: std::time::Duration::ZERO,
         },
         stream: StreamOptions { broadcast_capacity: opts.broadcast_capacity, send_timeout: opts.send_timeout },
     };

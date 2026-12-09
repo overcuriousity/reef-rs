@@ -254,17 +254,16 @@ impl Frame {
         if shapes_changed || differs(TAG_CORAL_STATE, &state) {
             pictures.set(TAG_CORAL_STATE, Arc::new(state));
         }
-        // The current is computed once for an aquarium and never changes while it runs. It is
-        // held from the previous frame; without one it is made, and sent only if viewers hold
+        // The current changes once a tank day, when the day's solve of the water takes effect
+        // (`World::pending_flow`). It is compared with what viewers hold on every frame that may
+        // carry pictures and sent only if it differs: after that step, or when viewers hold
         // another (the step went back, frames started over). A new aquarium, an import or a
         // restore build the server's inner parts anew, so their first frame sends it; a viewer
         // that connects is sent the pictures last sent, the current among them.
-        if previous.is_none() {
-            let current = corals::current(world);
-            match held {
-                Some(h) if **h.pictures.held(TAG_CURRENT) == current => pictures.keep(TAG_CURRENT, &h.pictures),
-                _ => pictures.set(TAG_CURRENT, Arc::new(current)),
-            }
+        let current = corals::current(world);
+        match held {
+            Some(h) if **h.pictures.held(TAG_CURRENT) == current => pictures.keep(TAG_CURRENT, &h.pictures),
+            _ => pictures.set(TAG_CURRENT, Arc::new(current)),
         }
         Frame::assemble(world, mode, events, pictures, light_checked, light_gain, world.light_epoch)
     }
@@ -932,7 +931,7 @@ mod tests {
     }
 
     #[test]
-    fn the_current_comes_with_the_first_frame_and_after_the_step_went_back_only_if_it_changed() {
+    fn the_current_comes_with_the_first_frame_and_again_only_when_it_changed() {
         let mut w = crate::test_world::corals(3);
         let frames = chain(&mut w, [0, 1, 2, 61]);
         let with: Vec<u64> = frames.iter().filter(|f| f.pictures.sent(TAG_CURRENT).is_some()).map(|f| f.step).collect();
@@ -948,6 +947,14 @@ mod tests {
         w.step = 20;
         let other = Frame::of(&w, Some(&back), Mode::Live, Vec::new());
         assert_eq!(**other.pictures.sent(TAG_CURRENT).expect("another current is sent"), corals::current(&w));
+        // the day's new field took effect: the next frame sends it
+        w.current.v[i] = w.current.v[i].map(|c| 0.5 * c);
+        w.step = 21;
+        let next = Frame::of(&w, Some(&other), Mode::Live, Vec::new());
+        assert_eq!(**next.pictures.sent(TAG_CURRENT).expect("the new field is sent"), corals::current(&w));
+        w.step = 22;
+        let after = Frame::of(&w, Some(&next), Mode::Live, Vec::new());
+        assert!(after.pictures.sent(TAG_CURRENT).is_none(), "and only once");
     }
 
     #[test]

@@ -388,7 +388,7 @@
 //!   channel],"schedule":{"points":[[second_of_day,[level per channel]],...]},
 //!   "heater":{"target_c","watts"},"skimmer":{"on"},"doser":{"alk_target","ca_target",
 //!   "max_eq_per_day"},"feeder":{"times_s":[...],"grams"},"changer":{"every_days",
-//!   "fraction"},"pumps":[{"x","y","strength"}],"utc_offset_minutes","fast_forward",
+//!   "fraction"},"pumps":[{"kind","x","y","depth","dir","rate_m3_s"}],"utc_offset_minutes","fast_forward",
 //!   "schedule_default":{"points":[...]},"lamp_strength","lamp_strength_min",
 //!   "lamp_strength_max"}`, in the units of the commands below; the lamp's strength is its
 //!   photon flux at the surface at full power, the warm channel left out, in µmol/m²/s.
@@ -408,7 +408,10 @@
 //!   at level 1, µmol photons/m²/s; `watts` is the heater's power in W; `max_eq_per_day` the
 //!   most the doser adds in a day, of either; `feeder.times_s` are seconds of the tank's
 //!   local day and `feeder.grams` dry food per meal; `pumps` are fixed (no command changes
-//!   them), `strength` positive where water enters the slice, negative where it leaves.
+//!   them): `kind` is "Return", "Overflow" or "Turbine", (`x`, `y`) its cell, `depth` its
+//!   share of the tank's depth from the front glass, `dir` the unit vector of its jet (x along
+//!   the tank, y down, z to the back) and `rate_m3_s` the water it moves (negative for the
+//!   overflow, which takes out what the return brings).
 //!   `fast_forward` is true while a fast forward runs: the answer then shows the equipment as
 //!   the fast forward runs it (its own water change, no meals), not the key holder's
 //!   settings, which come back when it ends. A client must not fill or refresh controls from

@@ -474,6 +474,7 @@ fn cell(world: &World, x: usize, y: usize) -> Result<Value, InspectError> {
             "light": light.iter().map(|v| *v as f64).collect::<Vec<_>>(),
             "band_nm": (0..N_BANDS).map(band_centre_nm).collect::<Vec<_>>(),
             "par": LightField::par(light),
+            "current": current_at(world, x, y),
         }));
     };
     let vol = world.volumes();
@@ -482,7 +483,8 @@ fn cell(world: &World, x: usize, y: usize) -> Result<Value, InspectError> {
     let drawn = g.face_of(slot).unwrap_or(slot);
     let (pore, strains) = slot_readings(world, drawn, vol.pore_water_m3[drawn]);
     let kind = if g.kind(x, y) == CellKind::Rock { "rock" } else { "sand" };
-    let mut v = json!({ "x": x, "y": y, "kind": kind, "pore": pore, "strains": strains });
+    let mut v = json!({ "x": x, "y": y, "kind": kind, "pore": pore, "strains": strains,
+        "current": current_at(world, x, y) });
     if drawn != slot {
         let (pore, strains) = slot_readings(world, slot, vol.pore_water_m3[slot]);
         v["back"] = json!({ "pore": pore, "strains": strains });
@@ -492,6 +494,30 @@ fn cell(world: &World, x: usize, y: usize) -> Result<Value, InspectError> {
         v["inside"] = json!({ "pore": pore, "strains": strains });
     }
     Ok(v)
+}
+
+/// The current at a cell, `{"front","rock","back"}`: each layer's mean over its slabs,
+/// `[vx, vy, vz]` m/s (along the tank, down, front to back), `null` where the layer is rock
+/// or sand.
+fn current_at(world: &World, x: usize, y: usize) -> Value {
+    use reef_core::current::{BACK_SLABS, FRONT_SLABS, ROCK_SLABS};
+    let mean = |slabs: std::ops::Range<usize>, open: bool| {
+        if !open {
+            return Value::Null;
+        }
+        let n = slabs.len() as f64;
+        let mut m = [0.0f64; 3];
+        for s in slabs {
+            let v = world.current.at(s, x, y);
+            (0..3).for_each(|k| m[k] += v[k] as f64 / n);
+        }
+        json!(m)
+    };
+    json!({
+        "front": mean(FRONT_SLABS, world.front.kind(x, y) == CellKind::Water),
+        "rock": mean(ROCK_SLABS, world.grid.kind(x, y) == CellKind::Water),
+        "back": mean(BACK_SLABS, true),
+    })
 }
 
 /// Concentrations of every field in a slot, mol per m³ of the slot's own `water_m3`, and its
@@ -1694,4 +1720,39 @@ mod tests {
         assert_eq!(v["water"]["suggested_fraction"], 0.25);
         assert_eq!(v["water"]["readings"][0]["over"], true);
     }
+
+    #[test]
+    fn a_cell_reads_the_current_in_three_layers() {
+        use reef_core::current::{BACK_SLABS, FRONT_SLABS, ROCK_SLABS};
+        let w = world(7);
+        let mean = |slabs: std::ops::Range<usize>, x: usize, y: usize| {
+            let n = slabs.len() as f64;
+            let mut m = [0.0f64; 3];
+            for s in slabs {
+                let v = w.current.at(s, x, y);
+                (0..3).for_each(|k| m[k] += v[k] as f64 / n);
+            }
+            m
+        };
+        let close = |got: &Value, want: [f64; 3]| {
+            let got: Vec<f64> = got.as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+            (0..3).all(|k| (got[k] - want[k]).abs() < 1e-6)
+        };
+        // a water cell of the slice: all three layers move
+        let (x, y) = (w.grid.w / 2, 5);
+        let water = answer(&w, &Question::Cell { x, y }, false).unwrap();
+        for (name, slabs) in [("front", FRONT_SLABS), ("rock", ROCK_SLABS), ("back", BACK_SLABS)] {
+            assert!(close(&water["current"][name], mean(slabs, x, y)), "{name}: {}", water["current"]);
+        }
+        // a rock cell: no current in the rock layer, the water before and behind it moves
+        let (rx, ry) = first_cell(&w, CellKind::Rock, 0);
+        let rock = answer(&w, &Question::Cell { x: rx, y: ry }, false).unwrap();
+        assert!(rock["current"]["rock"].is_null(), "{}", rock["current"]);
+        assert!(close(&rock["current"]["back"], mean(BACK_SLABS, rx, ry)));
+        // the front layer's sand
+        let fy = (0..w.front.h).find(|&y| w.front.kind(x, y) != CellKind::Water).unwrap();
+        let sand = answer(&w, &Question::Cell { x, y: fy }, false).unwrap();
+        assert!(sand["current"]["front"].is_null(), "{}", sand["current"]);
+    }
+
 }

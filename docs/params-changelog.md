@@ -2034,6 +2034,56 @@ is to implement light adaption". Xenia's phosphate intake "is unambiguous".
   colonies: down by up to 90 % (source in `default.toml`).
 - Simulated before the change (the runs above). After: see the commit that records the checks.
 
+## 2026-12-09: the tank's flow (format 13)
+
+The current is a fluid solve (`crate::hydro`, spec `docs/superpowers/specs/2026-12-09-tank-flow-design.md`):
+a staggered grid over the tank's three layers, incompressible, with a mixing-length eddy
+viscosity, corals as porous drag (Brinkman), the pumps as jets, solved to rest by SIMPLEC with
+a local pseudo time step and a MIC(0)-preconditioned conjugate-gradient pressure. It is
+solved when the tank is made or carried over and again from a snapshot at the end of every
+tank day, with the corals as they stood then; the new field applies `hydro.apply_after_steps`
+later. Particles settle and lift by the shear the water exerts on the bed.
+
+**New parameters** (`[hydro]`, sources as in `default.toml`):
+
+- `nu` = 9.4e-7 m²/s: seawater of 35 g/kg at 25 °C (Sharqawy, Lienhard & Zubair 2010).
+- `kappa` = 0.41: von Kármán's constant (textbook).
+- `mix_len_max_m` = 0.02 m: mixing length of free shear layers about 0.07–0.09 of their width
+  (Wilcox 2006); the cap of the wall-distance mixing length.
+- `return_turnover_per_h` = 5 and `turbine_turnover_per_h` = 30 tank volumes an hour: reef
+  husbandry rules of thumb (3–10 and 20–50).
+- `nozzle_m` = 0.025 m and `turbine_m` = 0.05 m: assumptions (a 3/4–1 inch return line; a
+  compact propeller pump's outlet).
+- `coral_cd` = 1.0: branches as cylinders in cross flow (Lowe, Koseff & Monismith 2005).
+- `coral_frontal_per_m` = 300 1/m: assumption from geometry. The plan's 100 slowed a jet
+  through a cell full of coral by only 7 %; 300 slows it clearly and lets it through
+  (`a_porous_cell_slows_but_does_not_stop`).
+- `z0_m` = 1e-4 m: roughness length k_s/30 of a bed rough at about 3 mm (Nikuradse).
+- `tau_settle_pa` = 0.01 Pa: deposition of organic flocs, 0.01–0.06 Pa (Krone 1962).
+- `tau_lift_pa` = 0.05 Pa: erosion of a fluff layer, 0.02–0.1 Pa (Thomsen & Gust 2000).
+- `lift_rate` = 50 a day at twice `tau_lift_pa`: Partheniades-Krone erosion with the rate of
+  fluff layers (Thomsen & Gust 2000) over a slot's particle load.
+- `depth_cells` = [8, 12, 5], `cell_merge` = 2, `tol` = 1e-4, `max_iter` = 4000,
+  `apply_after_steps` = 360: assumptions of the solve (grid, convergence, cap, one tank hour).
+
+**Removed**: `physics.return_flow`, `physics.mean_flow` (the push-and-pressure model),
+`coral.canopy_flow` (the share of the current between branches: the corals are now in the
+field as drag), `organic.u_settle` (settling slowed by speed: now by bed shear).
+
+**Settling rule**: a slot open to the water above clears `v_settle · max(0, 1 − tau /
+tau_settle_pa)` of water a step over its face; where `tau > tau_lift_pa` the water lifts
+`lift_rate · (tau / tau_lift_pa − 1)` of its particles a day back to the open water (a rock
+cell's drawn face with it). `tau` is the wall law from the speed of the water cell above at
+3 mm: `rho · (kappa · u / ln(h / z0))²`.
+
+**Format 13**: the pumps are jets (kind, place, depth, direction, rate); the parameters hold
+`[hydro]`; a day's solve pending when the tank was saved is saved settled (the step it applies
+at, its field, its report). A tank of format 12 gets the program's three pumps, the `hydro`
+defaults, and its water solved anew with its corals in it.
+
+**The reference tank** (seed 7, 216 × 90 cells, no corals): 247 pseudo steps, 38 s of CPU on
+this server; mean speeds front 0.085, rock 0.043, back 0.062 m/s.
+
 ## Appendix: the rock design numbers of 2026-12-04 (stage 1, plan 5)
 
 Moved here from the plan when the plan was removed; `default.toml` cites it for `k_trap` and
