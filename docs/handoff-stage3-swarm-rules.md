@@ -12,52 +12,37 @@ Branch `stage3` (pushed). Read first, in order:
 `CLAUDE.md` holds: release builds, both normal suites under 8 minutes (now 75 s together), no
 tank-day runs in normal tests, and one on-demand multi-day side-world check per completed patch.
 
-## What is waiting: rebase on `rock-face-films`, then the check once more
+## Done 2026-12-09: rebased on master (5b9940d, PR #26, the tank's flow)
 
-The owner tunes the microbes' films in branch `rock-face-films` (another session). **As soon as
-it is merged into `master`, rebase `stage3` onto `master`**, then re-run the 30-day check (below)
-once, and compare with `docs/gates-stage3.md`. The owner suspects the copepods starved because
-the films held far too few microbes. Do not tune copepod parameters before that.
+`stage3` was rebased three times: on 2026-12-08 onto f0b2b57 (PR #18, rock-face-films; stage 3
+was format 10 then), on 2026-12-09 onto 44cf20f (PR #24, the corals' light; format 13), and on
+2026-12-09 onto 5b9940d (PR #26, the water solved as a fluid; master's own format 13):
 
-### Conflicts to expect (looked at on 2026-12-08 against `origin/rock-face-films` c7e544d)
+- **Save format 14.** Master's format 13 is frozen in `save/v13.rs` (a copy of the parameters
+  without `[animal]`, of a coral's body and species without `catch_copepods`, of the world
+  without `animals`). `v12` still builds the program's world to solve the water anew, then
+  writes it as format 13 (`v13::World::from_world`); `v11` and `v12` keep their corals in
+  `v13`'s species copy. `v13` upgrades to the current format: no animals, the animals' section
+  from the program's defaults, each species' catch from the program's species of the same
+  name. Master's real format-12 tank (`tests/data/format12.reef`) loads through the whole chain.
+- **Wire protocol 8.** Stage 3's additions (picture 7, the animals; `animal_species`;
+  `api/animal`; the animals layer; the feeding groups) are protocol 8, made in the commit that
+  streams the animals; master's protocol 7 is the front layer's sand.
+- The pumps are jets with a kind now: the animals' export at the overflow, and two tests, find
+  it by `PumpKind::Overflow` (it is still in the back layer).
+- `tests/film_budget_probe.rs` (master's) sets `CellEnv::stand_in` to false: faces are grazed
+  by animals, as in the step; it changes only a grazer's budget.
+- The two small-world fingerprints were re-pinned (same length as master's, new hash);
+  `bytes_without_corals` keeps the `hydro` parameters, as master's does.
+- Every rebased commit passes `cargo check --all-targets`; at the last one both normal suites
+  pass, and the node client tests.
 
-`rock-face-films` branched from `master` at 382a564 (before stage 3) and touches 60 files under
-`crates/`. The serious one is the **save format**:
+Earlier tips are kept as local branches `backup/stage3-origin-pre-rebase` (4789ff2, what
+`origin/stage3` held), `backup/stage3-local-pre-rebase` (8b3fb4b) and
+`backup/stage3-rebased-on-44cf20f`. **The 30-day check below is still to run**, now on master's
+films and its solved water.
 
-- `rock-face-films` makes **its own format 9** ("every rock cell has a face; face_relief and
-  back_share"). It sets `OLDEST = 9` and removes the readers for formats 7 and 8 (`save/v7.rs`,
-  `save/v8.rs`, the fixtures `tiny-v7.reef`, `crates/reef/tests/fixtures/tiny-v7.reef`, the
-  upgrade tests in `save/mod.rs`, `migrate.rs`, `serve/keeper.rs` and `serve/lifecycle.rs`).
-- `stage3` has **format 9** (animals, the coral's catch of copepods) and **format 10** (this
-  work: dials instead of networks, `copepods_per_l_rock`). It keeps the v7 and v8 readers, adds
-  a frozen `save/v9.rs` with the copepod merge, and has the fixture `save/fixtures/tiny-v9.reef`.
-- **Recommended resolution (confirm with the owner before doing it):** no stage 3 tank was ever
-  published ("Format 9 is defined by the tasks of stage 3 together: no format 9 tank is
-  published before stage 3 ends", `save/mod.rs`). So take `rock-face-films`' format 9 as the
-  base and make stage 3's whole change **one** new format 10 (faces + animals + the coral's
-  catch + swarm rules). Drop the stage 3 `save/v9.rs`, its copepod merge and `tiny-v9.reef`,
-  and add the upgrade 9 → 10 from `rock-face-films`' format 9: no animals, the animals'
-  parameter section from the defaults, `catch_copepods` from the program's species, as
-  stage 3's `v8.rs` upgrade did. Freeze `rock-face-films`' world as `save/v9.rs`, with a fixture
-  written by that program. Keep the doc comment on `VERSION` telling the history.
-  The tests to carry over or drop with it, in `save/mod.rs`: `a_format_9_tank_loads_as_format_10`,
-  `a_format_9_world_made_here_upgrades_to_itself` and
-  `migrating_format_9_merges_copepods_without_gain_or_loss`, and stage 3's `tiny_v8` tests.
-- Other likely conflicts:
-  - `params/default.toml` and `docs/params-changelog.md`, appended on both sides;
-  - `world.rs` (seeding, step order, pinned fingerprints: `rock-face-films` re-pinned "the small
-    world's two fingerprints", and stage 3 seeds no copepods in `small_world`, so its pins hold
-    if the animal section is skipped as before);
-  - `serve/inspect.rs`, `serve/wire.rs`, `crates/reef/src/main.rs`, `migrate.rs`;
-  - client `scene.js`, `layers.js`, `view.js` (stage 3 added `animals.js` and the "Animals" layer);
-  - `crates/reef/tests/cli.rs`, `migrate.rs`.
-- **The lamp changes** (default lamp 1000 at the surface) do not move the copepods' night
-  threshold (`night_light`, PAR of about 5 µmol/m²/s), but they change film growth, which is the
-  point of the re-check.
-- `rock-face-films` also sets a run-in of at least 30 days ("the standard rule's earliest day
-  is 30"). The 30-day check below is not a run-in gate and is unaffected.
-
-### The 30-day check, again
+## Still waiting: the 30-day check, again
 
 `crates/reef-core/tests/copepod_check.rs` (ignored):
 `cargo test -p reef-core --release --test copepod_check -- --ignored --nocapture` (about 25 min,

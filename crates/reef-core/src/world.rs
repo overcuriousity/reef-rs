@@ -3024,7 +3024,7 @@ mod tests {
     /// Re-pinned on 2026-12-08: shipped rock carries fewer nitrite oxidisers (`live_rock.c[1]` 0.002, was 0.05), so that the die-off gives its first rise of nitrite; the file is unchanged in length.
     /// Re-pinned on 2026-12-08: algae and cyanobacteria pay their own upkeep, `microbe.maint_photo` (format 11, one parameter: a longer file), and the ammonia oxidisers' `vmax` is 36.
     /// Re-pinned on 2026-12-09 (the tank's flow): the pumps are jets with a place, a direction and a rate, and the parameters hold the `hydro` section (a longer file); the current is a fluid solve, solved again once a tank day.
-    /// Re-pinned on 2026-12-07 (stage 3, Task 9): the grazers' stand-in death is lifted in the open water and on surfaces (`CellEnv::stand_in`); the file is unchanged in length.
+    /// Re-pinned on 2026-12-09 (stage 3 rebased on the tank's flow, format 14): the grazers' stand-in death is lifted in the open water and on surfaces, faces included (`CellEnv::stand_in`); the file is unchanged in length.
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -3032,7 +3032,7 @@ mod tests {
             w.step();
         }
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_419, 4_169_032_018));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_419, 4_310_473));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -3079,7 +3079,7 @@ mod tests {
     /// Re-pinned on 2026-12-08: shipped rock carries fewer nitrite oxidisers (`live_rock.c[1]` 0.002, was 0.05), so that the die-off gives its first rise of nitrite; the file is unchanged in length.
     /// Re-pinned on 2026-12-08: algae and cyanobacteria pay their own upkeep, `microbe.maint_photo` (format 11, one parameter: a longer file), and the ammonia oxidisers' `vmax` is 36.
     /// Re-pinned on 2026-12-09 (the tank's flow): the pumps are jets with a place, a direction and a rate, and the parameters hold the `hydro` section (a longer file); the current is a fluid solve, solved again once a tank day.
-    /// Re-pinned on 2026-12-07 (stage 3, Task 9): the grazers' stand-in death is lifted in the open water and on surfaces (`CellEnv::stand_in`); the file is unchanged in length.
+    /// Re-pinned on 2026-12-09 (stage 3 rebased on the tank's flow, format 14): the grazers' stand-in death is lifted in the open water and on surfaces, faces included (`CellEnv::stand_in`); the file is unchanged in length.
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -3092,7 +3092,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_443, 3_699_095_381));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_443, 1_139_818_446));
     }
 
     #[test]
@@ -3481,8 +3481,8 @@ mod tests {
 
     /// The saved bytes of a world that holds no colony and no animal, without what stage 2
     /// Task 10 and stage 3 added to the file: the corals and what follows them (the animals,
-    /// the plumes, last), and the corals', the plumes' and the animals' parameters (the last
-    /// of the parameters). The pinned step tests hash these
+    /// the plumes, last), and the corals', the plumes' and the animals' parameters (the water's
+    /// parameters between them stay). The pinned step tests hash these
     /// bytes, so their constants show that a tank without corals steps exactly as it did
     /// before corals existed.
     fn bytes_without_corals(w: &World) -> Vec<u8> {
@@ -3494,12 +3494,17 @@ mod tests {
         tail.extend(postcard::to_allocvec(&(w.plumes, &w.plume, &w.plume_day)).unwrap());
         assert!(bytes.ends_with(&tail), "the corals, the animals and the plumes are the last saved fields");
         bytes.truncate(bytes.len() - tail.len());
+        // the corals' and the plumes' parameters, then the water's (kept), then the animals'
         let mut params = postcard::to_allocvec(&w.params.coral).unwrap();
         params.extend(postcard::to_allocvec(&w.params.plume).unwrap());
-        params.extend(postcard::to_allocvec(&w.params.animal).unwrap());
-        let at: Vec<usize> = (0..=bytes.len() - params.len()).filter(|i| bytes[*i..].starts_with(&params)).collect();
+        let hydro = postcard::to_allocvec(&w.params.hydro).unwrap();
+        let animal = postcard::to_allocvec(&w.params.animal).unwrap();
+        let block = [params.as_slice(), &hydro, &animal].concat();
+        let at: Vec<usize> = (0..=bytes.len() - block.len()).filter(|i| bytes[*i..].starts_with(&block)).collect();
         assert_eq!(at.len(), 1, "the corals' parameters are found once");
-        bytes.drain(at[0]..at[0] + params.len());
+        let at = at[0];
+        bytes.drain(at + params.len() + hydro.len()..at + block.len());
+        bytes.drain(at..at + params.len());
         bytes
     }
 
