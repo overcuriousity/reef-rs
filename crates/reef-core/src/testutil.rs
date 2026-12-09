@@ -1,7 +1,7 @@
 //! Small fixtures shared by the unit tests.
 
 use crate::config::WorldConfig;
-use crate::current::{ROCK_SLABS, compute_current};
+use crate::current::ROCK_SLABS;
 use crate::fields::{N_DISSOLVED, N_FIELDS, PoreFields, Volumes};
 use crate::flow::{Flow, default_pumps};
 use crate::grid::{CellKind, Grid};
@@ -46,16 +46,19 @@ pub fn fixture() -> Fixture {
     let grid = pocket_grid();
     let p = Params::default_params();
     let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed: 1 };
-    let ph = &p.physics;
-    let current = compute_current(
-        &grid,
-        &crate::layout::front_bed(&grid),
-        0.3,
-        &default_pumps(&grid),
-        ph.return_flow,
-        ph.mean_flow,
-    );
-    let flow = Flow::of_band(&current, ROCK_SLABS, &grid, &[]);
+    let front = crate::layout::front_bed(&grid);
+    let input = crate::hydro::FlowInput {
+        rock: grid.clone(),
+        front: front.clone(),
+        depth_m: 0.3,
+        height_m: grid.h as f64 * crate::config::CELL_M,
+        corals: Vec::new(),
+        pumps: default_pumps(&grid, &front, &cfg, &p.hydro),
+    };
+    // solved once for all tests: the pocket tank's water is the same every time
+    static CURRENT: std::sync::OnceLock<crate::current::Current> = std::sync::OnceLock::new();
+    let current = CURRENT.get_or_init(|| crate::hydro::solve_flow(&input, &p.hydro, None).0).clone();
+    let flow = Flow::of_band(&current, ROCK_SLABS, &grid);
     let vol = Volumes::new(&cfg, &grid, &p, 1.0);
     Fixture { grid, flow, vol, p }
 }

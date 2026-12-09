@@ -14,6 +14,7 @@ pub mod faces;
 pub mod fields;
 pub mod flow;
 pub mod grid;
+pub mod hydro;
 pub mod inventory;
 pub mod layout;
 pub mod light;

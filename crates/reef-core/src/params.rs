@@ -18,6 +18,51 @@ pub struct Params {
     pub equipment: EquipmentParams,
     pub coral: CoralParams,
     pub plume: PlumeParams,
+    pub hydro: Hydro,
+}
+
+/// The water's flow: the fluid solve (`crate::hydro`), the pumps that drive it, and how
+/// particles settle on and are lifted from the bed by its shear.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hydro {
+    /// Kinematic viscosity of seawater, m²/s.
+    pub nu: f64,
+    /// Von Kármán's constant.
+    pub kappa: f64,
+    /// The longest mixing length of the turbulence, m.
+    pub mix_len_max_m: f64,
+    /// The return pump's flow, tank volumes an hour.
+    pub return_turnover_per_h: f64,
+    /// The stream turbine's flow, tank volumes an hour.
+    pub turbine_turnover_per_h: f64,
+    /// Width of the return pump's nozzle, m.
+    pub nozzle_m: f64,
+    /// Width of the stream turbine's outlet, m.
+    pub turbine_m: f64,
+    /// Drag coefficient of coral branches.
+    pub coral_cd: f64,
+    /// Frontal area of coral branches per volume, in a cell corals fill entirely, 1/m.
+    pub coral_frontal_per_m: f64,
+    /// Roughness length of the bed, m.
+    pub z0_m: f64,
+    /// Bed shear stress above which nothing settles, Pa.
+    pub tau_settle_pa: f64,
+    /// Bed shear stress above which settled particles are lifted, Pa.
+    pub tau_lift_pa: f64,
+    /// Share of a slot's particles lifted per day at twice `tau_lift_pa`.
+    pub lift_rate: f64,
+    /// Cells of the solve through the depth of the front, rock and back layer.
+    pub depth_cells: [usize; 3],
+    /// Environment cells per solve cell along the tank and down (1 or 2).
+    pub cell_merge: usize,
+    /// The solve has come to rest when no face velocity changes by more than this share of
+    /// the fastest jet in one pseudo step.
+    pub tol: f64,
+    /// The most pseudo steps of one solve.
+    pub max_iter: usize,
+    /// Steps between the day's snapshot and the new field taking effect.
+    pub apply_after_steps: u64,
 }
 
 /// How the plumes of corals are worked out (`crate::plume`).
@@ -55,9 +100,6 @@ pub struct CoralParams {
     /// stress, scaled so that every photon unused still raises it by the full `ros_k`
     /// (`body`, rule 4).
     pub npq_max: f64,
-    /// The least share of the current's speed (which knows only rock and sand) that reaches a
-    /// coral cell between the branches of a colony, where the cells around count as filled.
-    pub canopy_flow: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -86,8 +128,6 @@ pub struct Physics {
     pub bl_max: f64,
     /// Boundary layer over the front and back faces of a rock surface, m.
     pub bl_front: f64,
-    pub return_flow: f64,
-    pub mean_flow: f64,
     pub k_gas: f64,
     pub pco2_room: f64,
     pub room_temp: f64,
@@ -105,7 +145,6 @@ pub struct Organic {
     pub lysis_labile: f64,
     pub lysis_refractory: f64,
     pub v_settle: f64,
-    pub u_settle: f64,
     /// Particles moving from a rock surface into its inside, 1/day.
     pub k_trap: f64,
     /// Mixing of particles between sand cells, m²/s.
@@ -347,7 +386,6 @@ impl Params {
         if !(0.0..1.0).contains(&c.excess_set) {
             return Err("coral.excess_set must be at least 0 and below 1".into());
         }
-        share("coral.canopy_flow", c.canopy_flow)?;
         if !(0.0..1.0).contains(&c.npq_max) {
             return Err("coral.npq_max must be at least 0 and below 1".into());
         }
@@ -387,8 +425,6 @@ impl Params {
             ("physics.flush_rock", ph.flush_rock),
             ("physics.flush_sand", ph.flush_sand),
             ("physics.bl_delta0", ph.bl_delta0),
-            ("physics.return_flow", ph.return_flow),
-            ("physics.mean_flow", ph.mean_flow),
             ("physics.k_gas", ph.k_gas),
             ("physics.pco2_room", ph.pco2_room),
         ] {
@@ -397,8 +433,52 @@ impl Params {
         finite("physics.room_temp", ph.room_temp)?;
         share("physics.evap_per_day", ph.evap_per_day)?;
 
+        let hy = &self.hydro;
+        for (name, v) in [
+            ("hydro.nu", hy.nu),
+            ("hydro.kappa", hy.kappa),
+            ("hydro.mix_len_max_m", hy.mix_len_max_m),
+            ("hydro.nozzle_m", hy.nozzle_m),
+            ("hydro.turbine_m", hy.turbine_m),
+            ("hydro.z0_m", hy.z0_m),
+            ("hydro.tau_settle_pa", hy.tau_settle_pa),
+            ("hydro.tol", hy.tol),
+        ] {
+            positive(name, v)?;
+        }
+        for (name, v) in [
+            ("hydro.return_turnover_per_h", hy.return_turnover_per_h),
+            ("hydro.turbine_turnover_per_h", hy.turbine_turnover_per_h),
+            ("hydro.coral_cd", hy.coral_cd),
+            ("hydro.coral_frontal_per_m", hy.coral_frontal_per_m),
+            ("hydro.lift_rate", hy.lift_rate),
+        ] {
+            non_negative(name, v)?;
+        }
+        finite("hydro.tau_lift_pa", hy.tau_lift_pa)?;
+        if hy.tau_lift_pa <= hy.tau_settle_pa {
+            return Err(format!(
+                "hydro.tau_lift_pa must be above hydro.tau_settle_pa ({}), got {}",
+                hy.tau_settle_pa, hy.tau_lift_pa
+            ));
+        }
+        if hy.depth_cells.contains(&0) {
+            return Err(format!("hydro.depth_cells must all be above 0, got {:?}", hy.depth_cells));
+        }
+        if !(1..=2).contains(&hy.cell_merge) {
+            return Err(format!("hydro.cell_merge must be 1 or 2, got {}", hy.cell_merge));
+        }
+        if hy.max_iter == 0 {
+            return Err("hydro.max_iter must be above 0".into());
+        }
+        if hy.apply_after_steps == 0 || hy.apply_after_steps >= crate::config::STEPS_PER_DAY {
+            return Err(format!(
+                "hydro.apply_after_steps must be above 0 and below a day's steps, got {}",
+                hy.apply_after_steps
+            ));
+        }
+
         let o = &self.organic;
-        positive("organic.u_settle", o.u_settle)?;
         for (name, v) in
             [("organic.k_hyd_pom", o.k_hyd_pom), ("organic.k_domr", o.k_domr), ("organic.k_opal", o.k_opal)]
         {
@@ -687,7 +767,17 @@ mod tests {
             (|p| p.organic.k_trap = -0.01, "organic.k_trap"),
             (|p| p.organic.d_mix_sand = -1e-10, "organic.d_mix_sand"),
             (|p| p.physics.thermal_tau_h = 0.0, "physics.thermal_tau_h"),
-            (|p| p.organic.u_settle = 0.0, "organic.u_settle"),
+            // the water's flow: what the solve divides by, and thresholds in order
+            (|p| p.hydro.nu = 0.0, "hydro.nu"),
+            (|p| p.hydro.tol = 0.0, "hydro.tol"),
+            (|p| p.hydro.max_iter = 0, "hydro.max_iter"),
+            (|p| p.hydro.apply_after_steps = 0, "hydro.apply_after_steps"),
+            (|p| p.hydro.apply_after_steps = 8640, "hydro.apply_after_steps"),
+            (|p| p.hydro.depth_cells[1] = 0, "hydro.depth_cells"),
+            (|p| p.hydro.tau_lift_pa = p.hydro.tau_settle_pa, "hydro.tau_lift_pa"),
+            (|p| p.hydro.cell_merge = 3, "hydro.cell_merge"),
+            (|p| p.hydro.turbine_m = 0.0, "hydro.turbine_m"),
+            (|p| p.hydro.z0_m = -1.0, "hydro.z0_m"),
             (|p| p.microbe.q10 = 0.0, "microbe.q10"),
             (|p| p.microbe.b_max = 0.0, "microbe.b_max"),
             (|p| p.microbe.cost_het = 0.0, "microbe.cost_het"),

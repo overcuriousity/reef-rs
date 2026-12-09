@@ -537,12 +537,12 @@ mod tests {
         let c = current(&w);
         assert_eq!(c.len(), 3 * SLABS * gw * gh);
         let byte = |c: &[u8], s: usize, x: usize, y: usize, k: usize| c[3 * ((s * gh + y) * gw + x) + k] as i8;
-        // a cell of a back slab whose water goes to the left: its byte says so
-        let (x, y) = (0..gw * gh)
-            .map(|i| (i % gw, i / gw))
-            .find(|&(x, y)| w.current.at(6, x, y)[0] < -0.01)
-            .expect("some water of the back flows to the left");
-        assert!(byte(&c, 6, x, y, 0) < 0);
+        // a cell whose water goes to the left: its byte says so
+        let (s, x, y) = (0..SLABS * gw * gh)
+            .map(|i| (i / (gw * gh), i % gw, i / gw % gh))
+            .find(|&(s, x, y)| w.current.at(s, x, y)[0] < -0.01)
+            .expect("some water flows to the left");
+        assert!(byte(&c, s, x, y, 0) < 0);
         // set by hand in one slab: left at half the full speed, down faster than full (clamped),
         // toward the back at a quarter
         w.current.v[(7 * gh + y) * gw + x] = [-0.5, 2.0, 0.25];

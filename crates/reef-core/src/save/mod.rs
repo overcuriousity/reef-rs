@@ -10,6 +10,7 @@ use crate::world::World;
 
 pub mod v10;
 pub mod v11;
+pub mod v12;
 pub mod v9;
 
 pub const MAGIC: [u8; 8] = *b"REEFWRLD";
@@ -46,10 +47,13 @@ pub const MAGIC: [u8; 8] = *b"REEFWRLD";
 /// (2026-12-08, the algae's own upkeep).
 /// 12: photoacclimation: every coral cell's `pigment` and the parameters `coral.acclim_days`,
 /// `coral.pigment_min` and `coral.excess_set`, and heat dissipation `coral.npq_max`
-/// (2026-12-09, the corals adapt to light). This
-/// program reads formats 9 to 12; format 9 is carried to 10 by `v9`, 10 to 11 by `v10`, 11 to
-/// 12 by `v11`.
-pub const VERSION: u32 = 12;
+/// (2026-12-09, the corals adapt to light).
+/// 13: the water solved as a fluid: the pumps as jets, the `hydro` parameters, the day's solve
+/// pending when the tank was saved (`World::pending_flow`, settled); `physics.return_flow`,
+/// `physics.mean_flow`, `organic.u_settle` and `coral.canopy_flow` gone (2026-12-09, the
+/// tank's flow). This program reads formats 9 to 13; format 9 is carried to 10 by `v9`, 10 to
+/// 11 by `v10`, 11 to 12 by `v11`, 12 to 13 by `v12`.
+pub const VERSION: u32 = 13;
 /// The oldest format this program carries over.
 pub const OLDEST: u32 = 9;
 const HEADER_LEN: usize = 8 + 4 + 8 + 4;
@@ -126,7 +130,7 @@ pub type Upgrade = fn(&[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError>;
 
 /// Upgrades from older formats: the format each applies to, and the function.
 pub const UPGRADES: &[(u32, Upgrade)] =
-    &[(9, upgrade_v9_to_v10), (10, upgrade_v10_to_v11), (11, upgrade_v11_to_v12)];
+    &[(9, upgrade_v9_to_v10), (10, upgrade_v10_to_v11), (11, upgrade_v11_to_v12), (12, upgrade_v12_to_v13)];
 
 /// Format 9 to 10: the tank stays as it is and gains two parameters; see `v9::World::upgrade`.
 fn upgrade_v9_to_v10(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {
@@ -146,6 +150,14 @@ fn upgrade_v10_to_v11(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveErro
 /// `v11::World::upgrade`.
 fn upgrade_v11_to_v12(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {
     let old: v11::World = postcard::from_bytes(payload).map_err(|_| SaveError::Corrupt)?;
+    let (world, notes) = old.upgrade();
+    Ok((postcard::to_allocvec(&world).expect("a world always serialises"), notes))
+}
+
+/// Format 12 to 13: the pumps become the program's jets and the water is solved anew; see
+/// `v12::World::upgrade`.
+fn upgrade_v12_to_v13(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {
+    let old: v12::World = postcard::from_bytes(payload).map_err(|_| SaveError::Corrupt)?;
     let (world, notes) = old.upgrade();
     Ok((world.to_bytes(), notes))
 }
@@ -426,14 +438,14 @@ mod tests {
     }
 
     #[test]
-    fn format_13_is_refused() {
-        let dir = temp_dir("format13");
+    fn format_14_is_refused() {
+        let dir = temp_dir("format14");
         let path = dir.join("w.reef");
         save(&small_world(1), &path).unwrap();
         let mut bytes = std::fs::read(&path).unwrap();
-        bytes[8..12].copy_from_slice(&13u32.to_le_bytes());
+        bytes[8..12].copy_from_slice(&14u32.to_le_bytes());
         std::fs::write(&path, bytes).unwrap();
-        assert!(matches!(load(&path), Err(SaveError::UnsupportedVersion(13))));
+        assert!(matches!(load(&path), Err(SaveError::UnsupportedVersion(14))));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -457,7 +469,7 @@ mod tests {
         write_as(&path, 9, &payload);
         let (back, from, notes) = load_noted(&path).unwrap();
         assert_eq!(from, 9);
-        assert_eq!(notes, vec![v9::NOTE.to_string(), v10::NOTE.to_string(), v11::NOTE.to_string()]);
+        assert_eq!(notes, vec![v9::NOTE.to_string(), v10::NOTE.to_string(), v11::NOTE.to_string(), v12::NOTE.to_string()]);
         assert_eq!(back.params.microbe.cost_photo, v9::COST_PHOTO);
         assert_eq!(back.params.light.pigment_peak, 6.5);
         assert_eq!(back.params.light.symbiont_peak, 6.5, "the symbionts absorb as they did");
@@ -479,7 +491,7 @@ mod tests {
         write_as(&path, 10, &payload);
         let (back, from, notes) = load_noted(&path).unwrap();
         assert_eq!(from, 10);
-        assert_eq!(notes, vec![v10::NOTE.to_string(), v11::NOTE.to_string()]);
+        assert_eq!(notes, vec![v10::NOTE.to_string(), v11::NOTE.to_string(), v12::NOTE.to_string()]);
         assert_eq!(back.params.microbe.maint_photo, 3.5, "the algae pay what they paid");
         let mut expected = w.clone();
         expected.params.microbe.maint_photo = 3.5;
@@ -498,13 +510,82 @@ mod tests {
         write_as(&path, 11, &payload);
         let (back, from, notes) = load_noted(&path).unwrap();
         assert_eq!(from, 11);
-        assert_eq!(notes, vec![v11::NOTE.to_string()]);
+        assert_eq!(notes, vec![v11::NOTE.to_string(), v12::NOTE.to_string()]);
         let defaults = crate::params::Params::default_params().coral;
         assert_eq!(back.params.coral.acclim_days, defaults.acclim_days, "new parameters from the defaults");
         assert!(back.corals.colonies[0].cells.iter().all(|c| c.pigment == 1.0));
         let mut expected = w.clone();
         expected.params.coral.acclim_days = defaults.acclim_days;
+        // format 12 to 13 solves the water anew, the corals in it
+        expected.current = crate::hydro::solve_flow(&expected.flow_input(), &expected.params.hydro, None).0;
         assert!(back.to_bytes() == expected.to_bytes(), "nothing else changes");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The step the day's snapshot of `w` is taken at, and the world stepped just past it: a
+    /// solve is pending and nobody has delivered it.
+    fn world_in_the_pending_window(seed: u64) -> World {
+        let mut w = small_world(seed);
+        w.step = crate::world::FLOW_AT;
+        w.step();
+        assert!(w.flow_job().is_some(), "a solve is pending");
+        w
+    }
+
+    #[test]
+    fn saving_in_the_pending_window_continues_bit_for_bit() {
+        let dir = temp_dir("pending");
+        let path = dir.join("w.reef");
+        let mut straight = world_in_the_pending_window(4);
+        let apply_at = straight.pending_flow.as_ref().unwrap().apply_at;
+        save(&straight, &path).unwrap();
+        let mut resumed = load(&path).unwrap();
+        assert_eq!(resumed.pending_flow.as_ref().map(|p| p.apply_at), Some(apply_at), "the pending field is saved");
+        assert!(resumed.to_bytes() == straight.to_bytes());
+        // a few steps up to and past the step the field applies at
+        straight.step = apply_at - 2;
+        resumed.step = apply_at - 2;
+        for _ in 0..4 {
+            straight.step();
+            resumed.step();
+        }
+        assert!(straight.pending_flow.is_none() && resumed.pending_flow.is_none(), "applied");
+        assert!(resumed.to_bytes() == straight.to_bytes(), "a reloaded tank continues as it would have");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_pending_field_whose_step_has_passed_applies_at_the_next_step() {
+        let dir = temp_dir("pending-late");
+        let path = dir.join("w.reef");
+        let w = world_in_the_pending_window(5);
+        save(&w, &path).unwrap();
+        let mut back = load(&path).unwrap();
+        let (_, field, _) = back.settled_flow().unwrap();
+        back.pending_flow.as_mut().unwrap().apply_at = back.step - 3;
+        back.step();
+        assert!(back.pending_flow.is_none());
+        assert!(back.current == field, "the late field took effect");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A tank written by the program of format 12 (`reef new --seed 3 --length-cells 75
+    /// --depth-m 0.3 --start-unix 1700000000`, commit 08b3b5b).
+    #[test]
+    fn format_12_upgrades_with_a_solved_field() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/format12.reef");
+        let (back, from, notes) = load_noted(&path).unwrap();
+        assert_eq!(from, 12);
+        assert_eq!(notes, vec![v12::NOTE.to_string()]);
+        let kinds: Vec<_> = back.equip.pumps.iter().map(|p| p.kind).collect();
+        use crate::flow::PumpKind;
+        assert_eq!(kinds, [PumpKind::Return, PumpKind::Overflow, PumpKind::Turbine], "three jets");
+        assert!(back.pending_flow.is_none());
+        assert_eq!(back.params.hydro, crate::params::Params::default_params().hydro);
+        let solved = crate::hydro::solve_flow(&back.flow_input(), &back.params.hydro, None).0;
+        assert!(back.current == solved, "the field is the solve of the loaded tank");
+        let (w, h) = (back.grid.w, back.grid.h);
+        let moving = (0..crate::current::SLABS * w * h).filter(|&i| back.current.v[i] != [0.0; 3]).count();
+        assert!(moving > w * h, "the water moves: {moving} moving slab cells");
     }
 }
