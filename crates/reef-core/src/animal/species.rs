@@ -328,7 +328,6 @@ impl AnimalDef {
             ("body.clearance", b.clearance),
             ("body.graze_rate", b.graze_rate),
             ("body.speed_crawl", b.speed_crawl),
-            ("body.jump_mm", b.jump_mm),
             ("body.tan_tol", b.tan_tol),
             ("body.no2_tol", b.no2_tol),
             ("body.lifespan_days", b.lifespan_days),
@@ -351,6 +350,12 @@ impl AnimalDef {
             ("body.speed_swim", b.speed_swim),
         ] {
             number(what, v)?;
+        }
+        // a swarm's rule jumps; a forager's network has no jump (a snail does not jump)
+        if self.plan == AnimalPlan::Swarm {
+            above_zero("body.jump_mm", b.jump_mm)?;
+        } else {
+            number("body.jump_mm", b.jump_mm)?;
         }
         share("body.assim", b.assim)?;
         share("body.brood_reserve", b.brood_reserve)?;
@@ -549,6 +554,11 @@ mod tests {
         let mut d = good.clone();
         d.body.sink_speed = f64::NAN;
         assert!(d.validate().unwrap_err().contains("sink_speed"));
+        // a forager does not jump: 0 is allowed, a negative jump is not
+        assert_eq!(good.body.jump_mm, 0.0);
+        let mut d = good.clone();
+        d.body.jump_mm = -1.0;
+        assert!(d.validate().unwrap_err().contains("jump_mm"));
     }
 
     #[test]

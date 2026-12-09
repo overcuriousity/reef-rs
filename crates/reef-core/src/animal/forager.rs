@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::animal::brain::{
-    S_OUT, SOUT_BREED, SOUT_CROSS, SOUT_DIR_X, SOUT_DIR_Y, SOUT_EAT, SOUT_HOLD, SOUT_SPEED,
+    S_OUT, SOUT_BREED, SOUT_CROSS, SOUT_DIR_X, SOUT_DIR_Y, SOUT_EAT, SOUT_HOLD, SOUT_JUMP, SOUT_SPEED,
 };
 
 /// Senses, hidden units and outputs of a forager's network (author's calls, 2026-12-09).
@@ -270,6 +270,8 @@ pub fn to_outputs(o: &[f32; F_OUT]) -> [f32; S_OUT] {
     out[SOUT_HOLD] = o[FOUT_HOLD];
     out[SOUT_BREED] = 0.0;
     out[SOUT_CROSS] = o[FOUT_CROSS];
+    // a forager does not jump
+    out[SOUT_JUMP] = 0.0;
     out
 }
 
@@ -314,6 +316,7 @@ mod tests {
         assert!(o[SOUT_HOLD] > 0.9 && o[SOUT_EAT] > 0.9);
         assert!((o[SOUT_SPEED] - 0.5).abs() < 1e-6 && (o[SOUT_DIR_X] - 0.5).abs() < 1e-6);
         assert!(ForagerNet::naive().is_valid());
+        assert_eq!(to_outputs(&[1.0; F_OUT])[SOUT_JUMP], 0.0, "a forager never jumps");
     }
 
     #[test]
