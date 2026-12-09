@@ -2,24 +2,26 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** A keeper can buy trochus snails in the shop. Each is a single animal run by a network with memory that learns during its life by reward-gated Hebbian plasticity. It crawls on rock, sand and the front glass and grazes their films, cleaning the glass's haze where it goes. It is drawn and inspected singly and can be removed.
+**Goal:** A keeper can buy trochus snails in the shop, and now and then a new tank's live rock brings a young one. Each simulated snail stands for 3 real ones and is run by a network with memory that learns during its life by reward-gated Hebbian plasticity. It crawls on rock, sand and the front glass and grazes their films, cleaning the glass's haze where it goes. It is drawn and inspected singly and can be removed.
 
-**Architecture:** Foragers are kept in their own list, `Animals::foragers`. Each is an `Animal` (the swarm's body, place and booking, reused unchanged) plus a `ForagerBrain`: the inherited network with its plasticity numbers, and the mind it builds in life (learned weights, hidden state, Hebbian trace). The inside of the front pane becomes a fourth place of depth, `Layer3::Glass`, on which only crawlers stand. A glass slot is then grazed by the same `intake` as any film. A forager's starter network is fitted offline to a written trochus rule (`reef seed-forager`). The rule never runs in a tank.
+**Architecture:** Foragers are kept in their own list, `Animals::foragers`. Each is an `Animal` (the swarm's body, place and booking, reused unchanged) plus a `ForagerBrain` (the inherited network with its plasticity numbers, and the mind it builds in life: learned weights, hidden state, Hebbian trace) and a flag `on_glass`. A forager in the front layer with `on_glass` set stands on the inside of the pane in front of its cell (owner, 2026-12-09: a flag, not a fourth place of depth). Its own motion wrapper, `move_forager`, handles the glass and sinking, and leaves everything else to `move_animal`. On the glass it grazes the tile's slot through the same grazing as any film (`graze_slot`, taken out of `intake`). A forager's starter network is fitted offline to a written trochus rule (`reef seed-forager`). The rule never runs in a tank.
 
 **Tech Stack:** Rust (reef-core, reef), the page's plain JS modules (`crates/reef/client/js`), node tests.
 
-**Spec:** `docs/superpowers/specs/2026-12-07-stage3-animal-framework-design.md` (sections 1, 2, 3 "Forager brains" and "Learning", 4, 5, 8 "Seeds", 9, 10, 11 item 2) and `docs/superpowers/specs/2026-12-07-stage3-cast-design.md` (section 1 "Film grazer", section 4 "The keeper can add animals"). Patch 2 is three plans: 2a glass films (done), **2b this one**, 2c sexes, spawning, drifting larvae and the forager hatchery (selection of the seeded stock). The forager hatchery's offline seed fit is built here, because a trochus needs a starter brain to behave at all. Selection waits for 2c.
+**Spec:** `docs/superpowers/specs/2026-12-07-stage3-animal-framework-design.md` (sections 1, 2, 3 "Forager brains" and "Learning", 4, 5, 8 "Seeds", 9, 10, 11 item 2) and `docs/superpowers/specs/2026-12-07-stage3-cast-design.md` (section 1 "Film grazer", section 4 "The keeper can add animals"). Section 4 of the cast design is amended in Task 9 by the owner's ruling of 2026-12-09: a new tank's live rock brings young trochus by chance. The owner's other directions of 2026-12-09 are the glass as a flag and the snails' numbers scaled down for the simulation by representation. Patch 2 is three plans: 2a glass films (done), **2b this one**, 2c sexes, spawning, drifting larvae and the forager hatchery (selection of the seeded stock). The forager hatchery's offline seed fit is built here, because a trochus needs a starter brain to behave at all. Selection waits for 2c.
 
 ## Global Constraints
 
 - Release builds and tests only. Both normal suites (`cargo test -p reef-core --release`, `cargo test -p reef --release`) together under 8 minutes; normal tests are unit tests on tiny worlds, a few steps at most; no tank-day runs; `reef seed-forager` is never run by a normal test except on a tiny world for a few steps (`CLAUDE.md`).
 - Every mole booked: `World::drift_since` below 1e-12 in unit tests across every new path (a forager's eating on rock and glass, its death, buying, removing, export).
 - Save format stays **14** (stage 3's, unpublished: owner's ruling of 2026-12-08, `save/mod.rs`). `Animals` gains `foragers`; formats 13 and older upgrade with none. The format notes in `save/mod.rs` get one line.
-- Wire protocol **9 → 10** (`crates/reef/src/serve/wire.rs` `PROTOCOL`, `crates/reef/client/js/protocol.js` `PROTOCOL`): the animals picture carries foragers, the layer value 3 (glass) and a heading in `flags` bits 1 to 4; hello's `animal_species` gains `sold`; new commands `AddAnimal`, `RemoveAnimal`; `GET api/animal/{id}` answers foragers with their brain.
+- Wire protocol **9 → 10** (`crates/reef/src/serve/wire.rs` `PROTOCOL`, `crates/reef/client/js/protocol.js` `PROTOCOL`): the animals picture carries foragers, the layer value 3 (a forager on the glass; no animal's `layer` is ever Glass in the core) and a heading in `flags` bits 1 to 4; hello's `animal_species` gains `sold` and `suggested`; new commands `AddAnimal`, `RemoveAnimal`; `GET api/animal/{id}` answers foragers with their brain.
 - **Branch:** `stage3-trochus` in the worktree `../reef-rs-trochus`, off `stage3` at b55ec18. The Tisbe behaviour change (`2026-12-09-tisbe-behaviour-design.md`) is being built at the same time by another agent on `stage3`. To keep the merge small, this plan:
   - does not edit `animals/tisbe/species.toml` (every new body field is `#[serde(default)]`);
   - does not use the swarm's sense indices `SIN_*`: foragers get their own `FIN_*`;
-  - reaches `move_animal`, `intake` and `body_step` only through their existing signatures and the `SOUT_*` names.
+  - reaches `move_animal` and `body_step` only through their existing signatures and the `SOUT_*` names;
+  - changes `intake` only by taking its surface branch out into `graze_slot`;
+  - adds no variant to `Layer3`.
 
   Before the last task, `stage3-trochus` is rebased on `stage3` as it then stands, and the suites are run again.
 - **Author's calls of this plan.** Each is recorded in `docs/params-changelog.md` under one dated entry, "2026-12-09: the trochus forager (stage 3, patch 2b)", written in Task 1 before any outcome is seen:
@@ -30,7 +32,9 @@
   - the starting plasticity numbers are drawn from a normal of spread 0.01, and `eta` starts at 0.05;
   - the seed rule's form (Task 8) and its fit: ridge regression on the output layer, then a (1+1) evolution strategy of 2,000 tries over all inherited weights;
   - stock size 8;
-  - a trochus is represented one to one;
+  - a simulated trochus stands for **3 real snails**, its per-head numbers multiplied by 3 through `AnimalBody::per_representative` as Tisbe's are. The reason: a face cell's film runs through its layer's whole depth (`WorldConfig::face_m2_of`: 6 mm × 32.5 cm in the rock layer), so the films are the full tank's. A keeper's real stocking (about one snail per 10 to 20 L, to be sourced in Task 1) is then grazed as in a real tank, while a third as many are drawn: about as many as a viewer would see in a real tank, where most sit behind and under the rock. The known cost: on the glass, a 24 mm tile under one simulated snail is grazed as by 3. The total glass grazing stays right, but the tracks are fewer and cleaner;
+  - the shop suggests `round(tank litres / (stocking_l_per_head × represents))` simulated snails (`stocking_l_per_head` is a species number with its source);
+  - a new tank's live rock brings one young simulated trochus (3 real) with chance `rock_chance = 1/3`, and none otherwise (owner, 2026-12-09: a small number by chance). The chance is an author's call; keepers report small trochids among wild live rock's hitchhikers, to be sourced in Task 1 or marked assumption. Its matter is taken from the rock's dead material, as the copepods' is;
   - `max_foragers = 200` per tank;
   - the shop places a snail on the nearest surface within 4 fine cells;
   - the glass's grazers lose their stand-in death while at least one living animal of a species with `walks_glass` is in the tank;
@@ -40,9 +44,10 @@
 
 ## Review Focus
 
-- **A snail on the glass where the tile is closed** (front sand or front rock grew behind the pane, or a coral filled the front cells under it). On its next move it drops into the front layer's water and sinks. It never stands on a closed tile, never grazes slot `usize::MAX`, and never panics on the tile lookup. Test in Task 4.
+- **A snail on the glass where the tile is closed** (front sand or front rock grew behind the pane, or a coral filled the front cells under it). On its next move `on_glass` is cleared and it drops into the front layer's water and sinks. It never stands on a closed tile, never grazes slot `usize::MAX`, and never panics on the tile lookup. Test in Task 4 and Task 5.
+- **A tank made from every seed.** The rock brings at most one young trochus. The same seed always gives the same answer. Organic matter is the same with and without it. A migrated or upgraded tank gets none. Test in Task 9.
 - **The last trochus dies, is removed or leaves through the overflow.** The cache is rebuilt and the glass's grazers get their stand-in death back. The reverse happens when one is bought. Test in Task 5.
-- **Buying where nothing can be stood on** (open water far from any surface, inside rock, on coral, beyond the tank, a species that is not sold such as Tisbe, the 201st forager). Each is refused with a reason (422), and the world and its ledger are unchanged. Test in Task 9.
+- **Buying where nothing can be stood on** (open water far from any surface, inside rock, on coral, beyond the tank, a species that is not sold such as Tisbe, the 201st forager). Each is refused with a reason (422), and the world and its ledger are unchanged. Test in Task 10.
 - **Learning drives weights to extremes or NaN** (a modulating signal saturated for days, a NaN sense from a dry slot). The learned weights stay within ±`W_LEARN_MAX` and finite, and `Animals::check` names a non-finite weight. Test in Task 2 and Task 3.
 - **An old tank, or one saved before foragers** (format 13, or a format-14 file from 2a). Format 13 loads with no foragers. A 2a format-14 file no longer loads: format 14 is unpublished, and the owner's ruling of 2026-12-08 allows this. The refusal names the format and does not panic. Test in Task 3.
 
@@ -59,9 +64,9 @@
 **Interfaces:**
 - Produces:
   - `AnimalBody::sink_speed: f64`, m/s, `#[serde(default)]` (0 for Tisbe, whose file is not touched).
-  - `pub struct ForagerDef { pub walks_glass: bool, pub sold: bool, pub stock: Vec<ForagerNet> }`, read from the file's `[forager]` table (`walks_glass`, `sold` plain booleans). `stock` comes from `animals/<name>/stock.bin` (Task 2's `read_forager_stock`), not from the file.
+  - `pub struct ForagerDef { pub walks_glass: bool, pub sold: bool, pub stocking_l_per_head: f64, pub rock_chance: f64, pub stock: Vec<ForagerNet> }`, read from the file's `[forager]` table. `walks_glass` and `sold` are plain booleans. The two numbers are `{ value, unit, source }` and are checked: `stocking_l_per_head > 0`, `rock_chance` a share. `stock` comes from `animals/<name>/stock.bin` (Task 2's `read_forager_stock`), not from the file.
   - `AnimalDef::forager: Option<ForagerDef>`: `Some` exactly when `plan == Forager`.
-  - `AnimalDef::rule: Option<Rule>`: `Some` for swarm species, `None` for foragers. Swarm-only checks (dial names, `represents` above 1 allowed) are applied only when `rule` is `Some`. A forager file with `rule` or `[[dial]]` is refused, and so is a swarm file with `[forager]`.
+  - `AnimalDef::rule: Option<Rule>`: `Some` for swarm species, `None` for foragers. Swarm-only checks (dial names) are applied only when `rule` is `Some`. `represents` is read and applied to the body as for swarm species. A forager file with `rule` or `[[dial]]` is refused, and so is a swarm file with `[forager]`.
   - `built_in_animals()` returns `[tisbe, trochus]`, in that order (the picture's species byte and hello's `animal_species` follow it).
   - Every caller of `def.rule` (`World::animals_turn`, `senses::sense_rule`, `inspect::animal`) is changed to `if let Some(rule)`.
 
@@ -73,9 +78,10 @@ fn trochus_loads_as_a_forager() {
     let all = built_in_animals();
     assert_eq!(all.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["tisbe", "trochus"]);
     let t = &all[1];
-    assert_eq!((t.plan, t.represents, t.rule), (AnimalPlan::Forager, 1, None));
+    assert_eq!((t.plan, t.represents, t.rule), (AnimalPlan::Forager, 3, None));
     let f = t.forager.as_ref().unwrap();
     assert!(f.walks_glass && f.sold);
+    assert!(f.stocking_l_per_head > 0.0 && (f.rock_chance - 1.0 / 3.0).abs() < 1e-9);
     assert!(t.body.speed_crawl > 0.0 && t.body.sink_speed > 0.0);
     assert!(t.diet.foods.iter().all(|(f, _)| !matches!(f, Food::KeeperFood)), "trochus grazes films only");
     assert_eq!(t.body.feed_share, 0.0);
@@ -110,11 +116,13 @@ Look up and read, recording each read date, as Tisbe's file does:
 - its tolerances (ammonia, nitrite, low oxygen, temperature);
 - its lifespan and starvation time.
 
+- keepers' stocking rules for trochus (snails per litre), and reports of trochids arriving on wild live rock.
+
 A value that has no source is marked "assumption". Then:
 - `diet`: phototroph and diatom films, bacterial films, particles in the film, with weights as author's calls;
-- `represents = 1`, `feed_share = 0`, `sink_speed` (a snail that lets go sinks; assumption if no source);
-- `[forager] walks_glass = true, sold = true`;
-- two stages, `young` (not breeding) and `adult` (breeding, which 2c makes use of);
+- `represents = 3` (owner's direction of 2026-12-09, with this plan's reason), `feed_share = 0`, `sink_speed` (a snail that lets go sinks; assumption if no source);
+- `[forager] walks_glass = true, sold = true, stocking_l_per_head`, and `rock_chance = 0.333…` (author's call);
+- two stages, `young` (not breeding) and `adult` (breeding, which 2c makes use of). `young.c_share` is the size of a snail a few millimetres long, as arrives with rock;
 - `brood_size`, `brood_reserve` and `brood_days`, which `validate` requires, given values and marked as read from 2c on;
 - a `sheet.toml` in the shape of Tisbe's.
 
@@ -313,26 +321,25 @@ git commit -am "The tank keeps its foragers in a list of their own, counted, che
 ### Task 4: The front glass as a place to stand, and what a forager senses
 
 **Files:**
-- Modify: `crates/reef-core/src/animal/mod.rs` (`Layer3::Glass`)
-- Modify: `crates/reef-core/src/animal/senses.rs` (`where_is`, `par_at`, `cell_layer`, `current_of`, `ScentMap`, new `sense_forager`)
-- Modify: every `match` on `Layer3` the compiler names (26 places today: `motion.rs`, `world.rs` `catch_animals`, `serve/animals.rs`, `serve/inspect.rs`, and others)
+- Modify: `crates/reef-core/src/animal/senses.rs` (new `glass_slot`, `sense_forager`; `ScentMap::build` counts foragers)
+- Modify: `crates/reef-core/src/animal/forager.rs` (the `FIN_*` constants)
 - Test: unit tests in `senses.rs`
 
 **Interfaces:**
 - Produces:
-  - `Layer3::Glass`: the inside of the front pane. An animal there stands on the glass in front of the front layer's fine cell (x, y).
-    - `where_is(w, Glass, fx, fy)` is `Spot::Surface { slot: glass_base + glass::tile_of(fx / FINE, fy / FINE, w) }` where the front cell there is water and no coral fills that fine cell, and `Spot::Outside` everywhere else. A glass tile with open share 0 is therefore never a surface.
-    - Light on the glass is the front layer's light at that cell times `faces::vertical_share`, as the glass film's own light is.
-    - The current on the glass is 0: the boundary layer holds it.
-    - `ScentMap` counts glass animals with the front layer (its arrays stay three long: `Glass` maps to the front's index through a `fn depth_index(Layer3) -> usize`, which replaces every `a.layer as usize`).
-    - `catch_animals` treats glass animals as unreachable by corals.
+  - `pub fn glass_slot(w: &World, fx: usize, fy: usize) -> Option<usize>`: the slot of the glass tile in front of the front layer's fine cell (fx, fy), `glass_base + glass::tile_of(fx / FINE, fy / FINE, w.grid.w)`. It is `None` where the front cell is not water, a coral fills that fine cell, or (fx, fy) lies beyond the tank. A tile with open share 0 is therefore never stood on.
+  - The glass as a forager meets it:
+    - its light is the front layer's light at that cell times `faces::vertical_share`, as the glass film's own light is;
+    - its current is 0, because the boundary layer holds it;
+    - its scent and crowd are those of the front layer's cell.
+  - `ScentMap::build(animals, w)` also counts every forager (a forager on the glass in the front layer's cell), weighted by its species' `represents`, as the swarm's are.
   - Forager senses in `forager.rs`, as constants `FIN_*` (no `SIN_*` reused):
     - 0 `FIN_LIGHT`, 1 `FIN_LIGHT_AHEAD` (one fine cell along the heading);
-    - 2 to 5 `FIN_TASTE_UP`, `FIN_TASTE_RIGHT`, `FIN_TASTE_DOWN`, `FIN_TASTE_LEFT`;
+    - 2 to 5 `FIN_TASTE_UP`, `FIN_TASTE_RIGHT`, `FIN_TASTE_DOWN`, `FIN_TASTE_LEFT` (on the glass: the glass tiles' food at those fine cells);
     - 6 `FIN_FOOD_HERE`;
-    - 7 `FIN_TASTE_FRONT` and 8 `FIN_TASTE_BACK`: the food at the same fine cell one place of depth frontwards (Rock→Front→Glass) or backwards, as a difference from here; 0 where there is none;
+    - 7 `FIN_TASTE_FRONT` and 8 `FIN_TASTE_BACK`: the food at the same fine cell one place frontwards (Rock→Front→glass) or backwards, as a difference from here; 0 where there is none (frontwards from the glass, backwards from the rock layer);
     - 9 `FIN_ON_SURFACE`, 10 `FIN_ON_GLASS`, 11 `FIN_TOUCH_CORAL`;
-    - 12 `FIN_CROWD` (the scent map's count of animals in its environment cell, log-scaled);
+    - 12 `FIN_CROWD` (the scent map's count in its environment cell, log-scaled);
     - 13 to 15 `FIN_CURRENT`, `FIN_CURRENT_X`, `FIN_CURRENT_Y`;
     - 16 `FIN_RESERVE`, 17 `FIN_HARM`, 18 `FIN_O2_STRESS`, 19 `FIN_TAN_STRESS`;
     - 20 `FIN_SINCE_MEAL` (log of hours), 21 `FIN_STAGE`;
@@ -340,34 +347,35 @@ git commit -am "The tank keeps its foragers in a list of their own, counted, che
     - 26 `FIN_HEADING_X`, 27 `FIN_HEADING_Y`;
     - 28 `FIN_GAIN` (the last body step's gain, Task 5);
     - 29 `FIN_BLOCKED` (1 when its last move asked for speed and stayed);
-    - 30 `FIN_DEPTH` (Rock 0, Front 0.5, Glass 1);
+    - 30 `FIN_DEPTH` (Rock 0, Front 0.5, glass 1, Back 0);
     - 31 `FIN_ONE`.
 
-    Taste and light are log-scaled with the same references as the swarm's (`log_scaled(_, 0.05)` and `(_, 100.0)`).
+    Taste and light are log-scaled with the swarm's references (`log_scaled(_, 0.05)` and `(_, 100.0)`).
   - `pub(crate) fn sense_forager(w: &World, cache: &Cache, scent: &ScentMap, def: &AnimalDef, f: &Forager) -> [f32; F_IN]`. Every entry is finite.
-  - `Forager` gains `pub gain: f32` and `pub blocked: bool` (saved, default 0 and false), which Task 5 sets.
+  - `Forager` gains `pub on_glass: bool`, `pub gain: f32` and `pub blocked: bool` (all saved; default false, 0, false). `on_glass` is only ever set with `a.layer == Layer3::Front`, and `Animals::check` refuses anything else.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```rust
 #[test]
-fn the_glass_is_a_surface_where_water_lies_behind_it() {
+fn the_glass_is_stood_on_where_water_lies_behind_it() {
     let w = testutil::small_world(7);
     let (fx, fy) = open_front_cell(&w); // a front water fine cell with no coral
     let tile = crate::glass::tile_of(fx / FINE, fy / FINE, w.grid.w);
-    assert_eq!(where_is(&w, Layer3::Glass, fx, fy), Spot::Surface { slot: w.glass_base() + tile });
+    assert_eq!(glass_slot(&w, fx, fy), Some(w.glass_base() + tile));
     let (sx, sy) = front_sand_cell(&w);
-    assert_eq!(where_is(&w, Layer3::Glass, sx, sy), Spot::Outside);
+    assert_eq!(glass_slot(&w, sx, sy), None);
+    assert_eq!(glass_slot(&w, usize::MAX / 4, 0), None);
 }
 
 #[test]
 fn a_forager_on_glass_tastes_the_glass_film_and_senses_the_front_behind() {
     let mut w = testutil::small_world(7);
     let (fx, fy) = open_front_cell(&w);
-    let slot = w.glass_base() + crate::glass::tile_of(fx / FINE, fy / FINE, w.grid.w);
+    let slot = glass_slot(&w, fx, fy).unwrap();
     put_phototroph_film(&mut w, slot, 1e-6);
     let mut f = crate::animal::tests::forager(0, fx as f32 + 0.5, fy as f32 + 0.5);
-    f.a.layer = Layer3::Glass;
+    (f.a.layer, f.on_glass) = (Layer3::Front, true);
     let cache = w.build_cache();
     let scent = ScentMap::build(&w.animals, &w);
     let x = sense_forager(&w, &cache, &scent, &w.animals.defs[1], &f);
@@ -378,8 +386,8 @@ fn a_forager_on_glass_tastes_the_glass_film_and_senses_the_front_behind() {
 }
 
 #[test]
-fn senses_on_a_closed_tile_are_finite_and_say_no_surface() {
-    // a forager left on the glass in front of sand: Outside, no food, no NaN
+fn senses_on_a_closed_tile_are_finite() {
+    // a forager with on_glass in front of sand: no food, FIN_ON_SURFACE 0, every entry finite
 }
 ```
 
@@ -388,12 +396,12 @@ fn senses_on_a_closed_tile_are_finite_and_say_no_surface() {
 - [ ] **Step 2: Run them and see them fail; implement; run the core suite**
 
 Run: `cargo test -p reef-core --release`
-Expected: PASS. The swarm's tests are unchanged: no copepod is ever on `Glass`, because its rule's `SOUT_CROSS` stays 0.5 and Task 5's crossing onto the glass needs a hold.
+Expected: PASS, with the swarm's tests unchanged.
 
 - [ ] **Step 3: Commit**
 
 ```bash
-git commit -am "The inside of the front pane is a place a crawler can stand on; a forager senses its world in 32 numbers."
+git commit -am "A forager can stand on the inside of the front pane; it senses its world in 32 numbers."
 ```
 
 ---
@@ -401,54 +409,65 @@ git commit -am "The inside of the front pane is a place a crawler can stand on; 
 ### Task 5: Foragers live: moving, crawling onto the glass, eating, learning, dying
 
 **Files:**
-- Modify: `crates/reef-core/src/animal/motion.rs` (crossing for crawlers that hold; glass; sinking)
+- Create: `crates/reef-core/src/animal/crawl.rs` (`move_forager`), registered in `animal/mod.rs`
+- Modify: `crates/reef-core/src/animal/body.rs` (`graze_slot` taken out of `intake`'s surface branch; `intake` calls it, behaving exactly as before)
 - Modify: `crates/reef-core/src/world.rs` (`animals_turn` steps foragers; `build_cache` lifts the glass's stand-in; the cache is dropped when the count of glass walkers goes to or from 0)
-- Test: unit tests in `motion.rs`, `world.rs`
+- Test: unit tests in `crawl.rs`, `body.rs`, `world.rs`
 
 **Interfaces:**
-- Consumes: `ForagerBrain::think/learn` (Task 2), `sense_forager` (Task 4), `move_animal`, `intake` and `body_step` (unchanged signatures).
+- Consumes: `ForagerBrain::think/learn` (Task 2), `glass_slot` and `sense_forager` (Task 4), `move_animal` and `body_step` (unchanged).
 - Produces:
-  - `move_animal` rules, beside the existing ones:
-    - (a) An animal that holds a surface may cross one place of depth when `SOUT_CROSS` asks for it and the target at the same place is a `Surface`. Rock→Front works where front rock or sand continues the rock layer's face, Front→Glass on an open tile, and Glass→Front onto the front surface or water behind it.
-    - (b) An animal on `Glass` that does not hold, or whose tile is closed, is put into the front layer at its place.
-    - (c) An animal neither holding a surface nor swimming (`speed_swim` 0) moves down at its species' `sink_speed` plus the current.
-    - (d) A crawler crawls on `Glass` as on any surface, stopping at closed tiles.
+  - `pub(crate) fn graze_slot(w: &World, cache: &Cache, def: &AnimalDef, slot: usize, eat: f32, dt_s: f64) -> Intake`: the surface branch of `intake` as it is today, for any slot.
+  - `pub fn move_forager(w: &World, f: &mut Forager, out: &[f32; S_OUT], dt_s: f64) -> Moved`, in this order:
+    1. **On the glass** (`on_glass`):
+       - When the tile under it is closed, or `SOUT_HOLD ≤ 0.5`, `on_glass` is cleared and it continues as an animal in the front layer's water.
+       - When `SOUT_CROSS < 0.25` and the front cell behind it is water or a surface, `on_glass` is cleared, and it stands in the front layer, holding.
+       - Otherwise it crawls on the pane at `SOUT_SPEED × speed_crawl` along `SOUT_DIR_X/Y`, in parts of at most half a fine cell, stopping before a fine cell with no `glass_slot`, with no current. It returns.
+    2. **Onto the glass:** in the front layer, holding a surface or in water, with `SOUT_CROSS > 0.75` and `SOUT_HOLD > 0.5`, where `glass_slot` at its cell is `Some`, it sets `on_glass` and returns.
+    3. **Between rock and front, holding:** with `SOUT_CROSS` asking for it, where the target layer's fine cell at its place is a `Surface` (front rock or sand continuing the rock layer's face), it changes layer and stays holding.
+    4. **Otherwise** `move_animal`. Afterwards, an animal that holds no surface and has `speed_swim == 0` moves down by `sink_speed × dt_s`, in parts, stopping on the first solid or surface it meets (a snail that lets go sinks).
+    5. `blocked` is set when `SOUT_SPEED > 0.1` and the place did not change.
   - In `animals_turn`, after the swarm's moves:
-    - Each step: a `ScentMap` is built when any forager lives. Each forager senses, thinks (`to_outputs`) and moves, side by side as the swarm does. `blocked` is set from the move.
-    - On body steps, in forager order after the swarm, each forager runs `intake` → `body_step` (as the swarm does, booked the same way). Then:
-      - `gain = (r.ate_c · assim / a.c) / dt_days`, log-scaled `ln(1 + gain)`;
+    - Each step: a `ScentMap` is built when any forager lives. Each forager senses, thinks (`to_outputs`) and moves (`move_forager`), side by side as the swarm does.
+    - On body steps, in forager order after the swarm, each forager eats. On the glass that is `graze_slot` of its tile with `SOUT_EAT`; elsewhere `intake`. Then `body_step`, booked as the swarm's are; on the glass it breathes the open water. Then:
+      - `gain = (r.ate_c · assim / a.c) / dt_days`, log-scaled as `ln(1 + gain)`;
       - `harm_gained = max(r.d_harm, 0) / dt_days`;
       - `brain.learn(gain, harm_gained)`;
       - the gain is stored for `FIN_GAIN`.
-    - A dead forager becomes particles where it is, through `body_step`'s booking. One that reaches the overflow is exported. Both are counted in `today.died` and `today.exported`.
+    - A dead forager becomes particles where it is, through `body_step`'s booking. One that reaches the overflow is exported. Both are counted by `represents` in `today.died` and `today.exported`.
     - Foragers do not breed in 2b: `SOUT_BREED` is passed to nothing.
-  - `build_cache`: the glass slots of open tiles get `stand_in = false` when `self.animals.forager_count(true) > 0`. `self.cache = None` is set wherever that count crosses 0 (death or export in `animals_turn`; Task 9's commands).
+  - `build_cache`: the glass slots of open tiles get `stand_in = false` when `self.animals.forager_count(true) > 0`. `self.cache = None` is set wherever that count crosses 0: death or export in `animals_turn`, and Task 10's commands.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```rust
-// motion.rs
+// body.rs
 #[test]
-fn a_crawler_climbs_from_the_front_onto_the_glass_and_back() { /* holds, SOUT_CROSS 1 → Glass; 0 → Front */ }
+fn intake_on_a_surface_is_graze_slot_of_its_slot() { /* the same Intake from both, on above_rock's slot */ }
+
+// crawl.rs
 #[test]
-fn a_crawler_left_on_a_closed_tile_drops_into_the_front_water() { /* tile closed under it by front sand: next move puts it in Front */ }
+fn a_crawler_climbs_from_the_front_onto_the_glass_and_back() { /* holds, SOUT_CROSS 1 → on_glass; 0 → off, in Front, holding */ }
 #[test]
-fn a_snail_that_lets_go_sinks() { /* in open water, holding nothing, still current: y grows by sink_speed·dt/FINE_M */ }
+fn a_crawler_on_a_closed_tile_drops_into_the_front_water() { /* front sand put behind its tile: next move clears on_glass */ }
 #[test]
-fn a_copepod_never_reaches_the_glass() { /* Tisbe's outputs, front surface: layer stays Front */ }
+fn a_crawler_on_the_glass_stops_at_a_closed_tile() { /* crawling toward front sand: stays on the last open fine cell, blocked */ }
+#[test]
+fn a_snail_that_lets_go_sinks() { /* open water, holding nothing, no current: y grows by sink_speed·dt/FINE_M */ }
+#[test]
+fn a_crawler_crosses_from_rock_to_front_where_the_face_continues() { /* holding, SOUT_CROSS 1, front surface at its place */ }
 
 // world.rs
 #[test]
 fn a_trochus_grazes_the_glass_and_every_mole_is_kept() {
     let mut w = small_world_with_glass_film(7); // 2a's helper: a film on a glass tile
     let start = w.inventory();
-    let snail = on_glass_over_the_film(&w);       // a Forager on that tile, naive brain (holds, eats)
-    let tile_c = |w: &World, slot| w.reg.strains.iter().map(|s| s.pore_c[slot]).sum::<f64>();
-    let slot = snail.1;
-    w.animals.foragers.push(snail.0);
-    let before = tile_c(&w, slot);
+    let (snail, slot) = on_glass_over_the_film(&w); // a Forager with on_glass, naive brain (holds, eats)
+    let tile_c = |w: &World| w.reg.strains.iter().map(|s| s.pore_c[slot]).sum::<f64>();
+    w.animals.foragers.push(snail);
+    let before = tile_c(&w);
     for _ in 0..COR_EVERY { w.step(); }
-    assert!(tile_c(&w, slot) < before, "the film is grazed");
+    assert!(tile_c(&w) < before, "the film is grazed");
     assert!(w.animals.today.eaten_c_of(1) > 0.0);
     assert!(w.drift_since(&start) < 1e-12);
 }
@@ -461,7 +480,7 @@ fn the_glass_loses_its_stand_in_only_while_a_glass_walker_lives() {
     assert!(w.build_cache().stand_in[g + open]);
     w.animals.foragers.push(crate::animal::tests::forager(0, 4.0, 4.0));
     assert!(!w.build_cache().stand_in[g + open]);
-    // killed by a hazard: the cache is dropped and rebuilt with the stand-in back
+    // killed by old age: the cache is dropped and rebuilt with the stand-in back
     w.animals.foragers[0].a.age_s = 1e12;
     run_until_body_step(&mut w);
     assert!(w.animals.foragers.is_empty() && w.cache_stand_in(g + open));
@@ -496,7 +515,7 @@ git commit -am "Foragers sense, think, crawl onto the glass, graze, learn from t
 
 **Interfaces:**
 - Produces:
-  - The picture's per-animal bytes are unchanged in size (12). `layer` 3 = glass. `flags` bit 0 is on a surface (as before); bits 1 to 4 are the heading in 16 steps, `round(heading / (2π) · 16) mod 16`.
+  - The picture's per-animal bytes are unchanged in size (12). `layer` 3 means a forager with `on_glass`. `flags` bit 0 is on a surface (as before); bits 1 to 4 are the heading in 16 steps, `round(heading / (2π) · 16) mod 16`.
   - The cap `MAX_ANIMALS_SENT` applies to swarm animals only. Foragers are always sent, after them.
   - JS `parseAnimals` returns `heading: Float32Array` in radians. `export const GLASS = 3;`.
 
@@ -507,7 +526,7 @@ git commit -am "Foragers sense, think, crawl onto the glass, graze, learn from t
 fn foragers_follow_the_swarm_and_are_never_capped() {
     let mut w = tank();
     let mut f = reef_core::animal::testing::forager(9_999, 10.0, 10.0);
-    f.a.layer = Layer3::Glass;
+    (f.a.layer, f.on_glass) = (Layer3::Front, true);
     f.a.heading = std::f32::consts::FRAC_PI_2;
     w.animals.foragers.push(f);
     let got = read(&picture_of(&w.animals, 1));
@@ -653,20 +672,77 @@ git commit -m "The trochus's starter brains are fitted offline to its known beha
 
 ---
 
-### Task 9: The keeper buys and removes snails
+### Task 9: Live rock brings a young trochus now and then
+
+**Files:**
+- Modify: `crates/reef-core/src/world.rs` (beside the copepods' seeding near 545: `seed_rock_trochus`, called from `create_with` after the copepods)
+- Modify: `docs/superpowers/specs/2026-12-07-stage3-cast-design.md` (section 4, the first bullet: amended by the owner's ruling of 2026-12-09)
+- Test: unit tests in `world.rs`
+
+**Interfaces:**
+- Consumes: `ForagerDef::rock_chance`, `ForagerDef::stock` (Task 8's fitted stock, or empty), `ForagerBrain::new`.
+- Produces:
+  - `fn seed_rock_trochus(&mut self)`. For each forager species with `rock_chance > 0`, in species order, it draws `Rng::new(seed ^ SALT_ROCK_FORAGER, 0, species)`. With `unit() < rock_chance` it places one young simulated animal. That animal:
+    - is of stage 0, with `c = young.c_share × c_adult × 0.5` (a snail halfway through its young stage) and no reserve;
+    - stands on a rock-layer surface fine cell drawn from the same generator among those `where_is` calls `Surface`;
+    - has a brain from `stock[k]` with `k` drawn, or `ForagerNet::naive()` when the stock is empty;
+    - has its signature drawn as the copepods' are.
+  - Its carbon, nitrogen and phosphorus are taken from the rock's dead material in the same way as the copepods' (`live_rock.dead_c` and its N and P), so the tank's organic load is unchanged.
+  - Only `create_with` calls it: an upgraded, migrated or imported tank gets none.
+  - The cast design's section 4 now reads that live rock carries the whole cast and, by chance (`rock_chance`), one young trochus. The trade-sized snails are still bought.
+
+- [ ] **Step 1: Write the failing tests**
+
+```rust
+#[test]
+fn live_rock_brings_a_young_trochus_for_some_seeds_only() {
+    let made: Vec<usize> = (0..30).map(|s| testutil::small_world(s).animals.foragers.len()).collect();
+    assert!(made.iter().all(|&n| n <= 1));
+    let with = made.iter().filter(|&&n| n == 1).count();
+    assert!((3..=18).contains(&with), "about a third of 30 seeds: {with}");
+    assert_eq!(testutil::small_world(4).animals.foragers, testutil::small_world(4).animals.foragers, "same seed, same rock");
+}
+
+#[test]
+fn the_rock_trochus_is_young_on_rock_and_paid_for_by_the_dead_material() {
+    let seed = (0..60).find(|&s| testutil::small_world(s).animals.foragers.len() == 1).unwrap();
+    let w = testutil::small_world(seed);
+    let f = &w.animals.foragers[0];
+    assert_eq!((f.a.stage, f.on_glass, f.a.layer), (0, false, Layer3::Rock));
+    assert!(matches!(where_is(&w, Layer3::Rock, f.a.x as usize, f.a.y as usize), Spot::Surface { .. }));
+    // the organic load of a tank with the snail equals one made with rock_chance = 0, same seed
+    assert!((organic_c(&w) - organic_c(&small_world_without_rock_trochus(seed))).abs() < 1e-12);
+}
+```
+
+- [ ] **Step 2: Run them and see them fail; implement; run the core suite**
+
+Run: `cargo test -p reef-core --release`
+Expected: PASS. Tests that count a new tank's animals or pin a new tank's bytes are checked. A test that assumed no foragers in a new tank builds its world with `rock_chance = 0`, or picks a seed without a snail and says so.
+
+- [ ] **Step 3: Commit**
+
+```bash
+git add crates/reef-core/src/world.rs docs/superpowers/specs/2026-12-07-stage3-cast-design.md
+git commit -m "A new tank's live rock brings a young trochus with a chance of one in three (owner, 2026-12-09)."
+```
+
+---
+
+### Task 10: The keeper buys and removes snails
 
 **Files:**
 - Modify: `crates/reef-core/src/equipment.rs` (`Command::AddAnimal`, `Command::RemoveAnimal`)
 - Modify: `crates/reef-core/src/world.rs` (`apply`, `Event::AnimalAdded`, `Event::AnimalRemoved`)
 - Modify: `crates/reef-core/src/params.rs` (`AnimalParams::max_foragers`, default 200, with the parameter file's entry and source line)
-- Modify: `crates/reef/src/serve/wire.rs` (docs of both commands; hello's `animal_species[*].sold` and `stock`)
+- Modify: `crates/reef/src/serve/wire.rs` (docs of both commands; hello's `animal_species[*].sold`, `stock`, `represents` and `suggested`)
 - Modify: `crates/reef/client/js/shop.js` (an animal card per sold species; dragging places it), `crates/reef/client/js/controls.js` (both commands), `crates/reef/client/js/inspector.js` (Remove for a forager)
 - Test: `world.rs` unit tests; node tests for `shop.js` (`animalCardsOf`, `addAnimalOf`)
 
 **Interfaces:**
 - Produces:
-  - `Command::AddAnimal { species: String, brain: BrainChoice, layer: Layer3, x: usize, y: usize }` and `Command::RemoveAnimal { id: u64 }`. `BrainChoice::Stock(n)` indexes `ForagerDef::stock`, and `Naive` gives `ForagerNet::naive()`.
-  - `AddAnimal` places an adult at the nearest `Surface` fine cell within 4 fine cells of (x, y) in that place of depth (the glass included). The adult has `c = c_adult`, a reserve of half of `reserve_max`, and a signature drawn from the world's seed, the step and the new id. Its carbon, nitrogen and phosphorus are booked as imported in the ledger, as a shop frag's are (`add_shop_frag_with`).
+  - `Command::AddAnimal { species: String, brain: BrainChoice, layer: Layer3, glass: bool, x: usize, y: usize }` (`glass` only with `layer: Front`; refused otherwise) and `Command::RemoveAnimal { id: u64 }`. `BrainChoice::Stock(n)` indexes `ForagerDef::stock`, and `Naive` gives `ForagerNet::naive()`.
+  - `AddAnimal` places one simulated adult (3 real snails) at the nearest fine cell within 4 fine cells of (x, y) where it can stand: a `Surface` of that layer, or with `glass` a cell where `glass_slot` is `Some`. The adult has `c = c_adult`, a reserve of half of `reserve_max`, and a signature drawn from the world's seed, the step and the new id. Its carbon, nitrogen and phosphorus are booked as imported in the ledger, as a shop frag's are (`add_shop_frag_with`).
   - `AddAnimal` is refused with a reason for:
     - an unknown species;
     - a species that is not `sold`, or not a forager;
@@ -675,7 +751,7 @@ git commit -m "The trochus's starter brains are fitted offline to its known beha
     - a stock net that does not exist.
   - `RemoveAnimal` takes a forager out, booked as exported. A swarm animal's id, or an unknown id, is refused.
   - Both drop the cache when the count of glass walkers crosses 0, and push their event beside `Event::Command`.
-  - JS: `export function animalCardsOf(hello)` gives one card per `animal_species` entry with `sold`. `export function addAnimalOf(card, place, brain)` gives `{ AddAnimal: { species, brain, layer: "Rock" | "Front" | "Glass", x, y } }`. Glass is chosen when the drop lands over the front pane in the front layer's open water: `placeUnder` gains `{ layer: "glass" }` for the snail cards only.
+  - JS: `export function animalCardsOf(hello)` gives one card per `animal_species` entry with `sold`. `export function addAnimalOf(card, place, brain)` gives `{ AddAnimal: { species, brain, layer: "Rock" | "Front", glass, x, y } }`. The card reads "3 snails" (from `represents`) and "suggested for this tank: n" (hello's `suggested`, `round(tank litres / (stocking_l_per_head × represents))`). Glass is chosen when the drop lands over the front pane in the front layer's open water: `placeUnder` gains `{ layer: "glass" }` for the snail cards only.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -685,7 +761,7 @@ fn a_bought_snail_stands_on_the_nearest_surface_and_its_matter_is_booked() {
     let mut w = testutil::small_world(7);
     let start = w.inventory();
     let ((fx, fy), _) = above_rock(&w);
-    w.apply(Command::AddAnimal { species: "trochus".into(), brain: BrainChoice::Naive, layer: Layer3::Rock, x: fx, y: fy - 2 }).unwrap();
+    w.apply(Command::AddAnimal { species: "trochus".into(), brain: BrainChoice::Naive, layer: Layer3::Rock, glass: false, x: fx, y: fy - 2 }).unwrap();
     let f = &w.animals.foragers[0];
     assert!(matches!(where_is(&w, Layer3::Rock, f.a.x as usize, f.a.y as usize), Spot::Surface { .. }));
     assert!(w.drift_since(&start) < 1e-12, "imported, not made");
@@ -701,11 +777,11 @@ fn buying_is_refused_where_it_cannot_be() {
         ("trochus", Layer3::Rock, 100_000, 4, "surface"),
         ("nobody", Layer3::Rock, 4, 4, "no animal species"),
     ] {
-        let e = w.apply(Command::AddAnimal { species: species.into(), brain: BrainChoice::Naive, layer, x, y }).unwrap_err();
+        let e = w.apply(Command::AddAnimal { species: species.into(), brain: BrainChoice::Naive, layer, glass: false, x, y }).unwrap_err();
         assert!(e.to_string().contains(why), "{e}");
     }
     assert!(w.animals.foragers.is_empty() && w.ledger == ledger);
-    // the 201st forager
+    // the 201st forager; glass: true with layer Rock
 }
 
 #[test]
@@ -729,7 +805,7 @@ git commit -am "The keeper buys trochus in the shop and can remove one; both are
 
 ---
 
-### Task 10: A forager in the inspector
+### Task 11: A forager in the inspector
 
 **Files:**
 - Modify: `crates/reef/src/serve/inspect.rs` (`animal` finds foragers too; the layer `animals` counts foragers in their species' heads)
@@ -768,7 +844,7 @@ git commit -am "The inspector answers a snail: its body, its stock and what it h
 
 ---
 
-### Task 11: Cost, rebase on stage 3, and the handoff
+### Task 12: Cost, rebase on stage 3, and the handoff
 
 **Files:**
 - Modify: `docs/gates-stage3.md` ("Patch 2b: speed"), `docs/handoff-stage3-patch2.md` (2b done; 2c starts from), `docs/params-changelog.md` (only if a number moved, with its reason)
@@ -780,7 +856,7 @@ Expected: PASS, together under 8 minutes (2a measured 103 s).
 
 - [ ] **Step 2: Measure the cost**
 
-Run the 2a measurement (default tank `reef new --seed 7`, 2 threads, `reef bench --steps 780`, each file twice) on the tank as made, and again with 20 trochus bought on rock and glass through `AddAnimal`.
+Run the 2a measurement (default tank `reef new --seed 7`, 2 threads, `reef bench --steps 780`, each file twice) on the tank as made, and again with 20 simulated trochus (60 real) bought on rock and glass through `AddAnimal`.
 Expected: both numbers are recorded. The goal is the snails costing well under the copepods' share. Over +5 % is reported to the owner, not tuned silently.
 
 - [ ] **Step 3: Write the handoff and commit**
