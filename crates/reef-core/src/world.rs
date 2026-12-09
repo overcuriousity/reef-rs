@@ -2476,11 +2476,18 @@ impl World {
         let share = Share::of(&total, &self.pool, drifting, p.coral.uptake_share);
         // The animals the patches catch: taken out of the tank here, digested in the budgets.
         let mut prey = self.catch_animals(&alive, envs, dt_s);
-        // Drifting eggs and larvae are caught as drifting cells are: each colony the share of them its
-        // budget takes of the drifting cells, as prey of its first patch.
+        // Drifting eggs and larvae are caught as drifting cells are: each colony of a species that
+        // catches zooplankton (`catch_copepods`; not xenia) the share of them its budget takes of
+        // the drifting cells, as prey of its first patch.
         if !self.animals.water.cohorts.is_empty() && drifting > 0.0 {
-            let shares: Vec<f64> =
-                demands.iter().map(|d| (d.drift_c * share.drift / drifting).clamp(0.0, 1.0)).collect();
+            let shares: Vec<f64> = demands
+                .iter()
+                .enumerate()
+                .map(|(k, d)| {
+                    let sp = &self.corals.species[self.corals.colonies[alive[k]].species as usize];
+                    if sp.body.catch_copepods > 0.0 { (d.drift_c * share.drift / drifting).clamp(0.0, 1.0) } else { 0.0 }
+                })
+                .collect();
             let left = shares.iter().fold(1.0, |l, s| l - s).max(0.0);
             let mut caught_c = vec![0.0; alive.len()];
             let mut caught_n = 0.0;
@@ -4345,6 +4352,12 @@ mod tests {
         assert!((got - (10_000.0 - left) * c_each).abs() < 1e-9 * got, "{got}");
         assert!(w.corals.today.eaten_c > eaten);
         assert!(w.drift_since(start) < 1e-12, "drift {}", w.drift_since(start));
+        // corals that catch no zooplankton (xenia) take no larvae
+        let mut soft = crate::testutil::coral_world(3);
+        soft.corals.species.iter_mut().for_each(|sp| sp.body.catch_copepods = 0.0);
+        soft.animals.water.cohorts.push(crate::animal::tests::cohort(0.0, 10_000.0, c_each));
+        coral_step_now(&mut soft);
+        assert_eq!(soft.animals.water.cohorts[0].larvae, 10_000.0);
         // no coral, no catch
         let mut bare = crate::testutil::small_world(3);
         bare.animals.water.cohorts.push(crate::animal::tests::cohort(0.0, 10_000.0, c_each));
