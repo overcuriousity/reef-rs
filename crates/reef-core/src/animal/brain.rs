@@ -4,7 +4,7 @@
 //! outputs.)
 
 pub const S_IN: usize = 29;
-pub const S_OUT: usize = 7;
+pub const S_OUT: usize = 8;
 
 /// What an animal can sense, in this order; `senses::sense_rule` fills only those its rule reads.
 pub const SIN_LIGHT: usize = 0;
@@ -50,3 +50,6 @@ pub const SOUT_HOLD: usize = 4;
 pub const SOUT_BREED: usize = 5;
 /// Above 0.75 the animal crosses one layer frontwards, below 0.25 one backwards.
 pub const SOUT_CROSS: usize = 6;
+/// Above 0.5 the animal jumps: one move of its species' `jump_mm` in the direction of outputs 0
+/// and 1, letting go of any surface (design 2026-12-09, section 3).
+pub const SOUT_JUMP: usize = 7;

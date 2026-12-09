@@ -2,7 +2,7 @@
 //! water, crawling along a surface it holds, crossing layers in open water, leaving through
 //! the overflow.
 
-use crate::animal::brain::{S_OUT, SOUT_CROSS, SOUT_DIR_X, SOUT_DIR_Y, SOUT_HOLD, SOUT_SPEED};
+use crate::animal::brain::{S_OUT, SOUT_CROSS, SOUT_DIR_X, SOUT_DIR_Y, SOUT_HOLD, SOUT_JUMP, SOUT_SPEED};
 use crate::animal::senses::{Spot, current_of, where_is};
 use crate::animal::{Animal, Layer3};
 use crate::config::{FINE, FINE_M};
@@ -40,6 +40,8 @@ fn spot_at(w: &World, layer: Layer3, x: f64, y: f64) -> Spot {
 ///   1 (each from 0 to 1, 0.5 = none), staying on surfaces, with no drift.
 /// - Otherwise it is carried by the current of its layer at its cell plus its own swimming at
 ///   output 2 times its swimming speed.
+/// - A jump (output 7 above 0.5) lets go of any surface and moves it its species' `jump_mm` in
+///   the direction of outputs 0 and 1 in this step, in place of its swimming, plus the current.
 /// - A move is taken in parts of at most half a fine cell and stops before rock, sand, coral,
 ///   the glass and the water's surface.
 /// - An animal in the back layer within one environment cell of the overflow leaves the tank.
@@ -47,7 +49,8 @@ pub fn move_animal(w: &World, g: &mut Animal, out: &[f32; S_OUT], dt_s: f64) -> 
     let Some(def) = w.animals.defs.get(g.species as usize) else { return Moved::Stayed };
     let before = (g.x, g.y, g.layer);
     let (x0, y0) = (g.x as f64, g.y as f64);
-    let wants_hold = out[SOUT_HOLD] > 0.5;
+    let jumps = out[SOUT_JUMP] > 0.5;
+    let wants_hold = out[SOUT_HOLD] > 0.5 && !jumps;
     let holds = |layer: Layer3| {
         wants_hold && layer != Layer3::Back && matches!(spot_at(w, layer, x0, y0), Spot::Surface { .. })
     };
@@ -81,11 +84,13 @@ pub fn move_animal(w: &World, g: &mut Animal, out: &[f32; S_OUT], dt_s: f64) -> 
     let crawling = holds(g.layer);
     let mut dir = [2.0 * out[SOUT_DIR_X] as f64 - 1.0, 2.0 * out[SOUT_DIR_Y] as f64 - 1.0];
     let len = (dir[0] * dir[0] + dir[1] * dir[1]).sqrt();
-    if len > 1.0 {
+    if len > 1.0 || (jumps && len > 0.0) {
         dir = [dir[0] / len, dir[1] / len];
     }
     let speed =
         out[SOUT_SPEED].clamp(0.0, 1.0) as f64 * if crawling { def.body.speed_crawl } else { def.body.speed_swim };
+    // a jump is its whole distance in this step, in place of its swimming
+    let speed = if jumps && len > 0.0 { def.body.jump_mm / 1000.0 / dt_s } else { speed };
     let mut v = [dir[0] * speed, dir[1] * speed];
     if speed > 0.0 && len > 0.0 {
         g.heading = dir[1].atan2(dir[0]) as f32;
@@ -267,6 +272,54 @@ mod tests {
             Moved::Exported,
             "only from the back layer"
         );
+    }
+
+    fn jump(dir_x: f32, dir_y: f32) -> [f32; S_OUT] {
+        let mut o = outputs(dir_x, dir_y, 0.0, 1.0, 0.5);
+        o[SOUT_JUMP] = 1.0;
+        o
+    }
+
+    #[test]
+    fn a_jump_carries_the_animal_its_jump_distance() {
+        let w = still(crate::testutil::small_world(3));
+        let (fx, fy) = open_water(&w, 5);
+        let mut g = animal(0, fx as f32 + 0.5, fy as f32 + 0.5);
+        let y0 = g.y;
+        assert_eq!(move_animal(&w, &mut g, &jump(0.5, 0.0), DT_S), Moved::Moved);
+        let cells = w.animals.defs[0].body.jump_mm / 1000.0 / FINE_M;
+        assert!(((y0 - g.y) as f64 - cells).abs() < 1e-4, "{} against {cells}", y0 - g.y);
+        assert!(!g.on_surface, "a jump lets go");
+        // a short direction still jumps the whole distance
+        let mut short = animal(2, fx as f32 + 0.5, fy as f32 + 0.5);
+        move_animal(&w, &mut short, &jump(0.5, 0.4), DT_S);
+        assert!(((y0 - short.y) as f64 - cells).abs() < 1e-4, "{}", y0 - short.y);
+        // 0.5 (every default) is no jump
+        let mut idle = animal(1, fx as f32 + 0.5, fy as f32 + 0.5);
+        assert_eq!(move_animal(&w, &mut idle, &outputs(0.5, 0.0, 0.0, 0.0, 0.5), DT_S), Moved::Stayed);
+    }
+
+    #[test]
+    fn a_jump_stops_before_rock_and_the_water_surface() {
+        let w = still(crate::testutil::small_world(3));
+        let ((fx, fy), _) = above_rock(&w);
+        let mut g = animal(0, fx as f32 + 0.5, fy as f32 - 1.5);
+        move_animal(&w, &mut g, &jump(0.5, 1.0), DT_S);
+        assert!(matches!(spot(&w, &g), Spot::Water | Spot::Surface { .. }), "{:?}", spot(&w, &g));
+        assert!(g.y < (fy + 1) as f32, "before the rock");
+        let (ox, _) = open_water(&w, 2);
+        let mut top = animal(1, ox as f32 + 0.5, 0.5);
+        move_animal(&w, &mut top, &jump(0.5, 0.0), DT_S);
+        assert!(top.y >= 0.0 && matches!(spot(&w, &top), Spot::Water | Spot::Surface { .. }), "under the surface");
+    }
+
+    #[test]
+    fn a_jump_in_the_back_layer_at_the_overflow_exports() {
+        let w = still(crate::testutil::small_world(3));
+        let over = w.equip.pumps.iter().find(|p| p.kind == crate::flow::PumpKind::Overflow).unwrap();
+        let (x, y) = ((over.x * FINE) as f32 + 1.0, (over.y * FINE) as f32 + 1.0);
+        let mut g = Animal { layer: Layer3::Back, ..animal(0, x, y) };
+        assert_eq!(move_animal(&w, &mut g, &jump(0.5, 0.5), DT_S), Moved::Exported);
     }
 
     #[test]
