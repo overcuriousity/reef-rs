@@ -166,3 +166,25 @@ test("the_cell_map_says_when_it_is_drawn_anew", () => {
   s.setKinds(s.kinds);
   assert.equal(s.cellMaps, before + 1);
 });
+
+test("the_current_layer_draws_arrows_of_the_chosen_depth_layers", async () => {
+  const { currentImage } = await import("../client/js/layers.js");
+  const hello = { slabs: 8, width: 12, height: 12, cell_mm: 6, flow_full_m_s: 1.0 };
+  const scene = { width: 48, height: 48, cellPx: 4, depthPx: 200 };
+  // the rock layer's slabs move to the right at 0.08 m/s, the others are still
+  const v = new Int8Array(3 * 8 * 12 * 12);
+  for (let s = 3; s < 6; s++) for (let i = 0; i < 144; i++) v[3 * (s * 144 + i)] = 10;
+  const current = { slabs: 8, w: 12, h: 12, v };
+  const answer = { lo: 0, hi: 0.1, log: false, unit: "m/s" };
+  const opaque = (image) => {
+    let n = 0;
+    for (let p = 0; p < image.w * image.h; p++) if (image.rgba[4 * p + 3] === 255) n++;
+    return n;
+  };
+  const front = currentImage(answer, scene, current, hello, ["front"]);
+  assert.deepEqual([front.left, front.top, front.w, front.h], [0, 0, 48, 48]);
+  assert.equal(opaque(front), 0, "the still front layer has no arrows, only the veil");
+  const rock = currentImage(answer, scene, current, hello, ["rock"]);
+  assert.ok(opaque(rock) > 4, String(opaque(rock)));
+  assert.equal(opaque(currentImage(answer, scene, current, hello, ["front", "rock", "back"])), opaque(rock));
+});

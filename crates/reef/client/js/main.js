@@ -175,6 +175,7 @@ key.onChange = () => {
 inspector.keyNow = keyNow;
 const layers = new Layers(document.getElementById("layers"), api, {
   isLive: () => live,
+  current: () => (shown && tank.current ? { current: tank.current, hello: shown.hello } : null),
   // with a layer shown the view stands still: what is read stays in place
   onChange: () => {
     view.driftHeld = layers.name !== null;

@@ -480,6 +480,7 @@ export class Inspector {
       if (inside.length > 0) parts.push(this.el("h3", "In the rock's inside"), this.strainList(inside));
       if (parts.length === 0) parts.push(this.el("p", `${a.kind}: nothing lives here`));
       else if (a.kind === "rock" && surface.length === 0) parts.unshift(this.el("p", "Surface: nothing alive"));
+      parts.push(...this.currentPart(a.current));
       this.part("body").replaceChildren(...parts);
       return;
     }
@@ -491,8 +492,39 @@ export class Inspector {
       this.el("h3", `Light per band (${a.band_nm[0]}–${a.band_nm[n - 1]} nm)`), svg,
       this.el("p", most > 0 ? `tallest bar: ${figure(most)} µmol photons/m²/s` : "no light", "note"),
       this.el("p", `PAR ${figure(a.par) ?? "no reading"} µmol photons/m²/s`),
+      ...this.currentPart(a.current),
     );
   }
+
+  // The current of the cell's three depth layers: a heading and a line each; nothing without.
+  currentPart(current) {
+    const lines = currentLines(current);
+    if (lines.length === 0) return [];
+    const ul = this.el("ul", undefined, "legend");
+    for (const line of lines) ul.append(this.el("li", line));
+    return [this.el("h3", "Current"), ul];
+  }
+}
+
+// The current of a cell's three depth layers as the server reads it (`current`: `front`,
+// `rock`, `back`, each `[vx, vy, vz]` m/s or null where the layer is rock or sand), one line
+// each: the speed and the ways the water goes (each direction that takes a fifth of the speed
+// or more).
+export function currentLines(current) {
+  if (!current) return [];
+  return ["front", "rock", "back"].map((layer) => {
+    const v = current[layer];
+    if (!Array.isArray(v)) return `${layer}: rock or sand`;
+    const [vx, vy, vz] = v;
+    const speed = Math.hypot(vx, vy, vz);
+    if (speed === 0) return `${layer}: still`;
+    const ways = [];
+    const big = (c) => Math.abs(c) >= 0.2 * speed;
+    if (big(vx)) ways.push(vx > 0 ? "to the right" : "to the left");
+    if (big(vy)) ways.push(vy > 0 ? "down" : "up");
+    if (big(vz)) ways.push(vz > 0 ? "toward the back" : "toward the front");
+    return [`${layer}: ${figure(speed)} m/s`, ...ways].join(", ");
+  });
 }
 
 // ---- selecting a coral in the tank ----

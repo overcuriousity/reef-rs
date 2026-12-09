@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 
 import { readFileSync } from "node:fs";
 
-import { Inspector, Selection, pickOf } from "../client/js/inspector.js";
+import { Inspector, Selection, pickOf, currentLines } from "../client/js/inspector.js";
 import { FakeDocument, build, settle } from "./fakedom.mjs";
 
 const HELLO = {
@@ -246,4 +246,14 @@ test("closing_the_sheet_says_whether_it_showed_a_colony", () => {
   doc.dispatch({ type: "keydown", key: "Escape" });
   assert.deepEqual(closed, [true, false]);
   assert.equal(root.hidden, true);
+});
+
+test("a_cell_lists_the_current_of_its_three_layers", () => {
+  const lines = currentLines({ front: [-0.03, 0, 0.04], rock: null, back: [0.002, -0.001, 0] });
+  assert.deepEqual(lines, [
+    "front: 0.0500 m/s, to the left, toward the back",
+    "rock: rock or sand",
+    "back: 0.00224 m/s, to the right, up",
+  ]);
+  assert.deepEqual(currentLines(undefined), []);
 });

@@ -377,6 +377,18 @@ input[type="range"] {
   color: #111;
 }
 
+#layers [data-l="depth"]:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  margin-top: 6px;
+}
+
+#layers [data-l="depth"] button[aria-pressed="true"] {
+  background: #e8e8e8;
+  color: #111;
+}
+
 #layers [data-l="legend"] {
   display: flex;
   align-items: center;

@@ -7,7 +7,12 @@
 // (Until 2026-12-07 a lens followed the pointer and showed the strains of twelve cells. The
 // owner: of limited use, and it did not show the corals; a general overlay in its place.)
 //
+// The current is drawn as arrows in three dimensions (arrows.js) rather than cell by cell: the
+// water of the front layer, the rock layer and the back, each at its depth, all three or one.
+//
 // The first part is pure. `Layers` is the page's.
+
+import { arrowsOf, arrowLine, drawArrow } from "./arrows.js";
 
 
 // The layers, as the server names them, and what the panel calls them.
@@ -107,6 +112,34 @@ export function layerImage(answer, scene, hits = null, ids = []) {
   return { left: 0, top: 0, w: width, h: height, rgba };
 }
 
+// The depth layers the current layer can show, and what the panel calls them.
+export const DEPTH_LAYERS = [
+  ["front", "Front"],
+  ["rock", "Rock"],
+  ["back", "Back"],
+];
+// Cells between two arrows. A display choice.
+export const ARROW_SPACING = 6;
+
+// The current layer's picture over the picture of `scene` (scene.js: `width` × `height` art
+// pixels, `cellPx`, `depthPx`): the veil, and the arrows of `current` (corals.js: parseCurrent,
+// for the tank of `hello`) in the depth layers `layers`, each coloured by its speed on
+// `answer`'s scale (the server's current layer: lo to hi, m/s).
+export function currentImage(answer, scene, current, hello, layers) {
+  const { width, height } = scene;
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  const one = new Uint8ClampedArray(VEIL);
+  new Uint32Array(rgba.buffer).fill(new Uint32Array(one.buffer)[0]);
+  const span = answer.hi > answer.lo ? answer.hi - answer.lo : 1;
+  for (const arrow of arrowsOf(current, hello, { spacing: ARROW_SPACING, layers })) {
+    const t = answer.log && answer.lo > 0
+      ? Math.log(Math.max(arrow.speed, answer.lo) / answer.lo) / Math.log(answer.hi / answer.lo)
+      : (arrow.speed - answer.lo) / span;
+    drawArrow(rgba, width, height, arrowLine(arrow, scene, ARROW_SPACING), rampColour(t));
+  }
+  return { left: 0, top: 0, w: width, h: height, rgba };
+}
+
 // Whether a pointer let go at (x, y), client pixels, after going down at `down` ([x, y] or
 // null) is a click, not a drag: a drag pans the tank, only a click picks.
 export const CLICK_SLOP_PX = 4;
@@ -117,13 +150,17 @@ export function isClick(down, x, y) {
 // ---- the page's part ----
 
 // `root`: the panel (index.html; parts by `data-l`). `api`: the page's Api. `options`:
-// `isLive()` whether the stream is live, `onChange()` called when what is to be drawn changed.
+// `isLive()` whether the stream is live, `onChange()` called when what is to be drawn changed,
+// `current()` the tank's current as the stream holds it, `{ current, hello }` (or null).
 export class Layers {
   constructor(root, api, options = {}) {
     this.root = root;
     this.api = api;
     this.isLive = options.isLive || (() => true);
     this.onChange = options.onChange || (() => {});
+    this.current = options.current || (() => null);
+    // the depth layers whose current is drawn: all three, or one
+    this.depthLayers = DEPTH_LAYERS.map(([name]) => name);
     this.doc = root.ownerDocument;
     // the layer chosen, or null; its newest answer, or null
     this.name = null;
@@ -141,6 +178,23 @@ export class Layers {
       b.setAttribute("aria-pressed", "false");
       b.addEventListener("click", () => this.choose(this.name === name ? null : name));
       list.append(b);
+    }
+    const depth = this.part("depth");
+    if (depth) {
+      for (const [name, label] of [["all", "All"], ...DEPTH_LAYERS]) {
+        const b = this.doc.createElement("button");
+        b.type = "button";
+        b.textContent = label;
+        b.dataset.depth = name;
+        b.setAttribute("aria-pressed", "false");
+        b.addEventListener("click", () => {
+          this.depthLayers = name === "all" ? DEPTH_LAYERS.map(([n]) => n) : [name];
+          this.kept = null;
+          this.show();
+          this.onChange();
+        });
+        depth.append(b);
+      }
     }
     const ramp = this.part("ramp");
     ramp.style.background = `linear-gradient(to right, ${[0, 0.25, 0.5, 0.75, 1].map((t) => `rgb(${rampColour(t).join()})`).join()})`;
@@ -205,6 +259,12 @@ export class Layers {
 
   show(failed = "") {
     for (const b of this.part("list").children) b.setAttribute("aria-pressed", String(b.dataset.layer === this.name));
+    const depth = this.part("depth");
+    if (depth) {
+      depth.hidden = this.name !== "current";
+      const one = this.depthLayers.length === 1 ? this.depthLayers[0] : "all";
+      for (const b of depth.children) b.setAttribute("aria-pressed", String(b.dataset.depth === one));
+    }
     const legend = this.part("legend");
     legend.hidden = this.answer === null;
     if (this.answer) {
@@ -220,6 +280,16 @@ export class Layers {
   image(scene, hits, ids) {
     const { width, height } = scene;
     if (this.name === null || this.answer === null) return null;
+    // the current as arrows, drawn anew when the answer, the current or the depth layers change
+    const held = this.name === "current" ? this.current() : null;
+    if (held && held.current && held.hello) {
+      const kept = this.kept;
+      if (kept && kept.answer === this.answer && kept.current === held.current && kept.width === width &&
+        kept.height === height) return kept.image;
+      const image = currentImage(this.answer, scene, held.current, held.hello, this.depthLayers);
+      this.kept = { answer: this.answer, current: held.current, width, height, image };
+      return image;
+    }
     // a layer of cells changes only with its answer: its picture is kept
     const kept = this.kept;
     // and a layer of colonies is drawn anew a few times a second, not with every frame the
