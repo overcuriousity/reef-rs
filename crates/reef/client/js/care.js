@@ -72,11 +72,14 @@ const NAMES = { No3: "Nitrate", Po4: "Phosphate", Tan: "Ammonia", No2: "Nitrite"
 const FORM_OF_FIELD = {
   "feed-mg": "feed", "day-mg": "feeder", "feeder-on": "feeder", "change-pct": "change",
   "changer-on": "changer", every: "changer", pct: "changer", "t-temp": "targets", "t-alk": "targets", "t-ca": "targets",
+  "turbine-0": "turbines", "turbine-1": "turbines",
 };
 const FORM_OF_COMMAND = {
   Feed: "feed", SetFeeder: "feeder", WaterChange: "change", SetWaterChanger: "changer",
-  SetTempTarget: "targets", SetAlkTarget: "targets", SetCaTarget: "targets",
+  SetTempTarget: "targets", SetAlkTarget: "targets", SetCaTarget: "targets", SetTurbine: "turbines",
 };
+// The turbines' rows, in the order the server counts them (`SetTurbine`): where each stands.
+const TURBINE_NAMES = ["Right, low", "Left, high"];
 
 // ---- the page's part ----
 
@@ -173,6 +176,14 @@ export class Care {
         ...target("temp", "Temperature", "°C"), ...target("alk", "Alkalinity", "meq/L"), ...target("ca", "Calcium", "mmol/L")),
       this.el("p", "", { class: "buttons" }, button("Save targets", "targets-save", "go")));
 
+    // Turbines: tank volumes an hour
+    const turbines = this.el("section", "", { class: "care-part", "data-care": "turbines" },
+      this.el("h3", "Turbines"),
+      ...TURBINE_NAMES.map((name, k) => this.el("div", "", { class: "row", "data-care": `turbine-row-${k}` },
+        this.el("span", name, { class: "title" }),
+        this.input(`turbine-${k}`, { "aria-label": `Turbine ${name}, tank volumes an hour`, min: "0" }), " ×/h")),
+      this.el("p", "", { class: "buttons" }, button("Save", "turbines-save", "go")));
+
     // Skimmer
     const skimmer = this.el("section", "", { class: "care-part" },
       this.el("div", "", { class: "row" }, this.el("h3", "Skimmer"), sw("skimmer", "Skimmer on")));
@@ -181,7 +192,7 @@ export class Care {
     const glass = this.el("section", "", { class: "care-part" },
       this.el("div", "", { class: "row" }, this.el("h3", "Front glass"), button("Wipe the glass", "wipe-glass", "go")));
 
-    this.part("body").replaceChildren(feeding, water, targets, skimmer, glass);
+    this.part("body").replaceChildren(feeding, water, targets, turbines, skimmer, glass);
 
     // typing into a form keeps it from following the tank until it is saved
     for (const [name, form] of Object.entries(FORM_OF_FIELD)) {
@@ -220,6 +231,7 @@ export class Care {
       this.command("SetWaterChanger", { every_days: on ? this.part("every").value : 0, percent: on ? this.part("pct").value : kept });
     });
     this.part("targets-save").addEventListener("click", () => this.saveTargets());
+    this.part("turbines-save").addEventListener("click", () => this.saveTurbines());
     this.part("skimmer").addEventListener("change", () => this.command("SetSkimmer", { on: this.part("skimmer").checked }));
     this.part("wipe-glass").addEventListener("click", () => this.command("WipeGlass", {}));
   }
@@ -283,6 +295,7 @@ export class Care {
     }
     if (e.fast_forward || this.running) return;
     this.equipment = e;
+    if (this.onEquipment) this.onEquipment(e);
     this.fillEquipment(e);
     this.showAdvice(this.advice ? this.advice.latest : null);
   }
@@ -315,6 +328,14 @@ export class Care {
       this.part("t-ca").value = shown(e.doser.ca_target);
     }
     this.part("skimmer").checked = Boolean(e.skimmer.on);
+    const turbines = e.turbines || [];
+    this.part("turbines").hidden = turbines.length === 0;
+    TURBINE_NAMES.forEach((_, k) => {
+      this.part(`turbine-row-${k}`).hidden = k >= turbines.length;
+      const field = this.part(`turbine-${k}`);
+      if (e.turbine_max !== undefined) field.setAttribute("max", String(e.turbine_max));
+      if (!this.typed.has("turbines") && k < turbines.length) field.value = shown(Number(turbines[k].turnover_per_h.toPrecision(4)));
+    });
     this.showPerMeal();
   }
 
@@ -400,6 +421,18 @@ export class Care {
     if (!wanted.length) return this.say("no change");
     for (const [form, values] of wanted) {
       const ok = await this.command(form, values);
+      if (!ok) return;
+    }
+  }
+
+  // Each turbine whose field was changed, in order.
+  async saveTurbines() {
+    const now = (this.equipment && this.equipment.turbines) || [];
+    const wanted = now.map((t, k) => [k, String(this.part(`turbine-${k}`).value).trim(), t.turnover_per_h])
+      .filter(([k, typed, was]) => k < TURBINE_NAMES.length && typed !== shown(Number(was.toPrecision(4))) && Number(typed) !== was);
+    if (!wanted.length) return this.say("no change");
+    for (const [turbine, typed] of wanted) {
+      const ok = await this.command("SetTurbine", { turbine, turnover_per_h: typed });
       if (!ok) return;
     }
   }

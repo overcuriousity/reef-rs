@@ -2455,6 +2455,45 @@ that drives photodamage; Nakamura & van Woesik 2001, Mar. Ecol. Prog. Ser. 212:3
 not re-opened); the response is kept. Whether the stress falls far enough is for the
 fed coral check, run again on the live tank.
 
+## 2026-12-09: a second turbine across the rock, and rock that narrows upward (format 15)
+
+The owner's ruling on the flow's open faults (2026-12-09, by question): both a jet across the
+rock and rock that is not solid through the rock layer's whole depth, for every tank. Written
+down before any outcome was seen:
+
+- New `hydro.upper_turnover_per_h` = 30 tank volumes an hour: a second stream turbine, high on
+  the left wall in the middle of the rock layer's depth, blowing right, its outlet's lower edge
+  two cells above the rockscape's highest row (author's call on the place). Same outlet width
+  as the first (`turbine_m`). The owner (2026-12-09): two fairly strong turbines as in typical
+  reef tanks, 30 each by default, each set by the keeper in the care panel. Together 60 volumes
+  an hour, above the 20 to 50 of `turbine_turnover_per_h`'s source for mixed reefs.
+- New `hydro.rock_top_share` = 0.25 (assumption): in the water's solve, the rock layer's rock
+  fills its whole depth at the bed and a quarter of it at the rockscape's highest row, evenly
+  between, centred at the depth the page draws the rock layer (0.55). The bed is a column's
+  first sand row from the top; a rock cell at or below it fills the whole depth. Sand stays
+  solid through the layer's whole depth. Rock and sand everywhere else (their cells, pore
+  water, light, films) are as before; only the solve lets water past the rock's narrow top.
+- Format 15 carries both to every tank: the parameters from the program's defaults, the second
+  turbine added where the program places it, the water solved anew.
+
+Outcome in one solve of the closing run's tank (`c01.reef` loaded through the upgrade, the
+probes `shear_probe` and `coral_flow_probe` in `tests/settle_probe.rs`; no days run). The
+figures are the median speed and the share of particles over the place that settle there,
+before → after:
+
+| place | n | median speed | settle share |
+|---|---|---|---|
+| rock tops, sheltered | 140 | 1.2 → 4.1 cm/s | 0.62 → 0.13 |
+| rock tops, exposed | 175 | 2.0 → 6.5 cm/s | 0.40 → 0.01 |
+| sand at the rock's foot | 32 | 0.6 → 2.3 cm/s | 0.76 → 0.37 |
+| front sand elsewhere | 144 | 2.8 → 4.2 cm/s | 0.26 → 0.12 |
+
+So particles now settle mostly at the rock's foot and on sheltered tops, as in a real tank.
+All 231 Pocillopora patches meet more than 5 cm/s (all of them between 2 and 5 before), with a
+mean stress of 0.023 and none at their bleaching mark. Xenia's 78 patches meet 2 to 5 cm/s or
+more, with no stress. Not yet checked: a multi-day run (settling over days, the fed coral check
+at lamp 1000).
+
 ## Appendix: the rock design numbers of 2026-12-04 (stage 1, plan 5)
 
 Moved here from the plan when the plan was removed; `default.toml` cites it for `k_trap` and

@@ -47,6 +47,8 @@ const EQUIPMENT = {
   skimmer: { on: true },
   utc_offset_minutes: 0,
   fast_forward: false,
+  turbines: [{ turnover_per_h: 30.000000001 }, { turnover_per_h: 30 }],
+  turbine_max: 100,
 };
 const ADVICE = {
   feeding: { suggested_g_day: 0.15, cap_g_day: 2.27, groups: [{ group: "corals", count: 4, suggested_g_day: 0.15, eaten_yesterday_g: 0.074 }] },
@@ -239,4 +241,29 @@ test("the_trend_column_names_the_advice_window", () => {
   const c = careOn();
   c.care.showAdvice({ ...ADVICE, water: { ...ADVICE.water, trend_days: 5 } });
   assert.equal(c.root.querySelector('[data-care="trend-head"]').textContent, "5 d");
+});
+
+test("the_turbines_are_read_into_their_fields_and_a_changed_one_is_sent", async () => {
+  const c = careOn();
+  assert.equal(c.q("turbine-0").value, "30");
+  assert.equal(c.q("turbine-1").value, "30");
+  assert.equal(c.q("turbine-0").getAttribute("max"), "100");
+  // nothing changed: nothing sent
+  c.q("turbines-save").click();
+  await settle();
+  assert.deepEqual(c.posts, []);
+  c.q("turbine-1").value = "45";
+  c.q("turbine-1").dispatch({ type: "input" });
+  c.q("turbines-save").click();
+  await settle();
+  assert.deepEqual(c.posts, [{ SetTurbine: { turbine: 1, turnover_per_h: 45 } }]);
+});
+
+test("a_tank_with_one_turbine_shows_one_row", () => {
+  const c = careOn();
+  c.care.fillEquipment({ ...EQUIPMENT, turbines: [{ turnover_per_h: 20 }] });
+  assert.equal(c.q("turbine-row-0").hidden, false);
+  assert.equal(c.q("turbine-row-1").hidden, true);
+  c.care.fillEquipment({ ...EQUIPMENT, turbines: undefined });
+  assert.equal(c.q("turbines").hidden, true);
 });

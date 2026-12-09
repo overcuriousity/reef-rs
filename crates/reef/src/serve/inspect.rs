@@ -353,7 +353,24 @@ fn equipment(world: &World, fast_forward: bool) -> Result<Value, InspectError> {
     v["lamp_strength"] = json!(world.equip.lamp.strength());
     v["lamp_strength_min"] = json!(reef_core::light::LAMP_STRENGTH_MIN);
     v["lamp_strength_max"] = json!(reef_core::light::LAMP_STRENGTH_MAX);
+    v["turbines"] = json!(turbines(world));
+    v["turbine_max"] = json!(reef_core::equipment::MAX_TURBINE_TURNOVER);
     Ok(v)
+}
+
+/// The tank's stream turbines in the order `SetTurbine` counts them: each with its flow in tank
+/// volumes an hour (the Care panel's fields).
+fn turbines(world: &World) -> Vec<Value> {
+    let litres = world.cfg.gross_litres();
+    world
+        .equip
+        .pumps
+        .iter()
+        .filter(|p| p.kind == reef_core::flow::PumpKind::Turbine)
+        .map(|p| {
+            json!({ "x": p.x, "y": p.y, "depth": p.depth, "dir": p.dir, "turnover_per_h": p.rate_m3_s * 3600.0 / (litres / 1000.0) })
+        })
+        .collect()
 }
 
 /// The layers the overlay can show: the light, the current, the microbes of one kind, the
@@ -1417,7 +1434,19 @@ mod tests {
         equip["lamp_strength"] = json!(w.equip.lamp.strength());
         equip["lamp_strength_min"] = json!(reef_core::light::LAMP_STRENGTH_MIN);
         equip["lamp_strength_max"] = json!(reef_core::light::LAMP_STRENGTH_MAX);
+        equip["turbines"] = json!(turbines(&w));
+        equip["turbine_max"] = json!(reef_core::equipment::MAX_TURBINE_TURNOVER);
         assert_eq!(v, equip);
+        // two turbines, each at its default flow, and a set one at what was set
+        let t = v["turbines"].as_array().unwrap();
+        assert_eq!(t.len(), 2);
+        let p = &w.params.hydro;
+        for (turbine, want) in [(0, p.turbine_turnover_per_h), (1, p.upper_turnover_per_h)] {
+            assert!((t[turbine]["turnover_per_h"].as_f64().unwrap() - want).abs() < 1e-9, "{turbine}");
+        }
+        w.apply(reef_core::Command::SetTurbine { turbine: 1, turnover_per_h: 18.0 }).unwrap();
+        let v = answer(&w, &Question::Equipment, false).unwrap();
+        assert!((v["turbines"][1]["turnover_per_h"].as_f64().unwrap() - 18.0).abs() < 1e-9);
         // during a fast forward the answer says so
         let v = answer(&w, &Question::Equipment, true).unwrap();
         assert_eq!(v["fast_forward"], true);

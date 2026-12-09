@@ -226,6 +226,14 @@ pub enum Command {
         x: usize,
         y: usize,
     },
+    /// Set a stream turbine's flow, tank volumes an hour (0, off, to `MAX_TURBINE_TURNOVER`):
+    /// `turbine` counts the tank's turbines in the order of its pumps (0 the low one on the
+    /// right wall, 1 the upper one on the left in a tank of format 15). The water is solved
+    /// anew with it.
+    SetTurbine {
+        turbine: usize,
+        turnover_per_h: f64,
+    },
     /// Wipe the inside of the front glass clean: its film goes into the open water as
     /// particles; its water stays.
     WipeGlass {},
@@ -308,6 +316,12 @@ impl std::fmt::Display for CommandError {
 }
 
 impl std::error::Error for CommandError {}
+
+/// The most a stream turbine may move, tank volumes an hour. Author's call: twice the most
+/// that reef texts give for a tank's whole circulation (about 50, `hydro.turbine_turnover_per_h`),
+/// room for a keeper of stony corals without letting a jet run far past what the solve was
+/// built for.
+pub const MAX_TURBINE_TURNOVER: f64 = 100.0;
 
 /// Whether (x, y) is a fine cell of the tank.
 fn in_fine_grid(cfg: &WorldConfig, x: usize, y: usize) -> Result<(), CommandError> {
@@ -409,6 +423,9 @@ pub fn validate(cmd: &Command, cfg: &WorldConfig, n_channels: usize) -> Result<(
             }
             check("moonlight start", *start_s as f64, 0.0, 86399.0, false)?;
             check("moonlight end", *end_s as f64, 0.0, 86399.0, false)
+        }
+        Command::SetTurbine { turnover_per_h, .. } => {
+            check("turbine turnover per hour", *turnover_per_h, 0.0, MAX_TURBINE_TURNOVER, false)
         }
         Command::AddCoral { x, y, .. } => in_fine_grid(cfg, *x, *y),
         Command::RemoveCoral { .. } | Command::CutStalk { .. } | Command::WipeGlass {} => Ok(()),

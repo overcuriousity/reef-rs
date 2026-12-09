@@ -123,7 +123,7 @@ export function drawAnimals(pixels, tankW, cellPx, animals, layers, colourOf, ha
 
 // Draws `sprite` with its anchor at art pixel (x, y), each palette index in `colours`, hazed
 // at depth `d` if `haze` is given; what falls outside the picture is left out.
-function drawSprite(pixels, tankW, tankH, sprite, colours, x, y, d, haze) {
+export function drawSprite(pixels, tankW, tankH, sprite, colours, x, y, d, haze) {
   for (let sy = 0; sy < sprite.h; sy++) {
     const py = y + sy - sprite.ay;
     if (py < 0 || py >= tankH) continue;

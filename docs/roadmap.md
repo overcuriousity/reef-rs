@@ -182,10 +182,15 @@ Simulation:
   water everywhere); the "rock tops" mixed valley and cave floors with exposed tops (the probe now
   splits them); the rest follows the chosen layout: the water over the rock is calm because no jet
   crosses it and the rock is solid through the whole rock layer, and Pocillopora's patches meet
-  2 to 5 cm/s against its own minimum of 6.1 cm/s. Open: run the settling probe and the fed coral
-  check again on the live tank; if the rock tops still gather most, the owner decides between a
-  jet across the rock (a pump placed higher or a second one) and rock that is not solid through
-  the rock layer's whole depth.
+  2 to 5 cm/s against its own minimum of 6.1 cm/s. The owner chose both fixes (format 15,
+  2026-12-09): a second turbine high on the left wall, 30 volumes an hour like the first and both
+  set in the Care panel, and rock that narrows upward in the solve. In one solve of the closing
+  run's tank, sheltered rock tops now have a median speed of 4.1 cm/s and exposed tops 6.5 cm/s
+  (1.2 and 2.0 before). The share of a place's settling that stays is 0.13 and 0.01 on the tops
+  and 0.37 at the rock's foot (0.62, 0.40 and 0.76 before). Every Pocillopora patch meets more
+  than 5 cm/s, with a mean stress of 0.02 and none at its bleaching mark. Open: the multi-day
+  settling probe and the fed coral check on the live tank after the upgrade; the drawn turbine
+  waits for the owner's verdict.
 
 Picture and page:
 

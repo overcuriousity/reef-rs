@@ -1092,6 +1092,15 @@ impl World {
                 let id = self.add_shop_frag_with(sp, colour, net, layer, x, y).map_err(refused)?;
                 self.events.push(Event::CoralAdded { id, step: self.step, species });
             }
+            Command::SetTurbine { turbine, turnover_per_h } => {
+                let k = (0..self.equip.pumps.len())
+                    .filter(|&k| self.equip.pumps[k].kind == crate::flow::PumpKind::Turbine)
+                    .nth(turbine)
+                    .ok_or_else(|| CommandError::Refused(format!("there is no turbine {turbine}")))?;
+                self.equip.pumps[k].rate_m3_s = turnover_per_h * self.cfg.gross_litres() / 1000.0 / 3600.0;
+                // the water is solved anew with it, taking effect within the tank hour
+                self.snapshot_flow();
+            }
             Command::WipeGlass {} => {
                 let g = self.glass_base();
                 self.film_to_water(g..self.n_slots());
@@ -3514,6 +3523,7 @@ mod tests {
     /// Re-pinned on 2026-12-09 (stage 3 rebased on the tank's flow, format 14): the grazers' stand-in death is lifted in the open water and on surfaces, faces included (`CellEnv::stand_in`); the file is unchanged in length.
     /// Re-pinned on 2026-12-09 (stage 3, patch 2a): the front glass's tiles are slots after both layers', bare, their water the open water's (a longer file); their films are lit, meet the water and are settled on, their grazers keeping the stand-in death.
     /// Re-pinned on 2026-12-09 (the flow's faults): a jet pushes with its outlet's momentum flux, rho Q² / (width × width), over a solve patch of any size, not at Q over the patch's area; the file is unchanged in length.
+    /// Re-pinned on 2026-12-09 (format 15, owner): a second stream turbine high on the left wall (one pump more, a longer file), the parameters `hydro.upper_turnover_per_h` and `hydro.rock_top_share` (16 bytes more), and the rock narrowing upward in the water's solve.
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -3521,7 +3531,7 @@ mod tests {
             w.step();
         }
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_841_819, 2_507_454_062));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_841_862, 2_244_446_561));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -3571,6 +3581,7 @@ mod tests {
     /// Re-pinned on 2026-12-09 (stage 3 rebased on the tank's flow, format 14): the grazers' stand-in death is lifted in the open water and on surfaces, faces included (`CellEnv::stand_in`); the file is unchanged in length.
     /// Re-pinned on 2026-12-09 (stage 3, patch 2a): the front glass's tiles are slots after both layers', bare, their water the open water's (a longer file); their films are lit, meet the water and are settled on, their grazers keeping the stand-in death.
     /// Re-pinned on 2026-12-09 (the flow's faults): a jet pushes with its outlet's momentum flux, rho Q² / (width × width), over a solve patch of any size, not at Q over the patch's area; the file is unchanged in length.
+    /// Re-pinned on 2026-12-09 (format 15, owner): a second stream turbine high on the left wall (one pump more, a longer file), the parameters `hydro.upper_turnover_per_h` and `hydro.rock_top_share` (16 bytes more), and the rock narrowing upward in the water's solve.
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -3583,7 +3594,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_841_843, 2_049_262_327));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_841_886, 3_912_763_980));
     }
 
     #[test]
@@ -6343,6 +6354,28 @@ mod tests {
     }
 
     #[test]
+    fn the_keeper_sets_a_turbine_and_the_water_is_solved_anew() {
+        use crate::flow::PumpKind;
+        let mut w = crate::testutil::small_world(2);
+        let turbines: Vec<usize> =
+            (0..w.equip.pumps.len()).filter(|&k| w.equip.pumps[k].kind == PumpKind::Turbine).collect();
+        assert_eq!(turbines.len(), 2, "two turbines");
+        w.apply(Command::SetTurbine { turbine: 1, turnover_per_h: 12.0 }).unwrap();
+        let want = 12.0 * w.cfg.gross_litres() / 1000.0 / 3600.0;
+        assert!((w.equip.pumps[turbines[1]].rate_m3_s - want).abs() < 1e-15);
+        let job = w.flow_job().expect("a solve is pending");
+        assert_eq!(job.0, w.step + 1 + w.params.hydro.apply_after_steps, "within the tank hour");
+        assert!((job.1.pumps[turbines[1]].rate_m3_s - want).abs() < 1e-15, "the solve sees the new rate");
+        // off is allowed; a turbine the tank has not, or a rate out of range, is refused
+        w.apply(Command::SetTurbine { turbine: 0, turnover_per_h: 0.0 }).unwrap();
+        assert_eq!(w.equip.pumps[turbines[0]].rate_m3_s, 0.0);
+        assert!(matches!(w.apply(Command::SetTurbine { turbine: 2, turnover_per_h: 10.0 }), Err(CommandError::Refused(_))));
+        let too_much = crate::equipment::MAX_TURBINE_TURNOVER + 1.0;
+        assert!(w.apply(Command::SetTurbine { turbine: 0, turnover_per_h: too_much }).is_err());
+        assert!(w.apply(Command::SetTurbine { turbine: 0, turnover_per_h: -1.0 }).is_err());
+    }
+
+    #[test]
     fn a_pump_in_new_sand_moves_to_water() {
         let mut w = new_world(2);
         let k = w.equip.pumps.iter().position(|p| p.kind == crate::flow::PumpKind::Turbine).unwrap();
@@ -6552,7 +6585,24 @@ mod tests {
     fn rock_behind_coral_exchanges_less() {
         let mut w = new_world(2);
         let g = w.grid.clone();
-        let (slot, x, y) = rock_under_water(&g);
+        // a rock surface under open water that particles land on (where the water is calm)
+        let [flow, _] = w.speeds();
+        let landing: Vec<usize> =
+            crate::transport::landing_sites_open(&g, &w.filled(Layer::Rock), &flow, &w.volumes(), &w.params)
+                .iter()
+                .map(|(s, _)| *s as usize)
+                .collect();
+        let slot = (0..g.n_porous())
+            .find(|s| {
+                let (x, y) = g.slot_xy(*s);
+                g.kind(x, y) == CellKind::Rock
+                    && !g.is_inside(*s)
+                    && g.water_faces(*s) == 1
+                    && g.open_above(*s)
+                    && landing.contains(s)
+            })
+            .unwrap();
+        let (x, y) = g.slot_xy(slot);
         let of = |w: &mut World, slot: usize| {
             let contact = contact_of(w, slot);
             let cache = w.cache.as_ref().unwrap();

@@ -12,6 +12,7 @@ pub mod v10;
 pub mod v11;
 pub mod v12;
 pub mod v13;
+pub mod v14;
 pub mod v9;
 
 pub const MAGIC: [u8; 8] = *b"REEFWRLD";
@@ -60,9 +61,13 @@ pub const MAGIC: [u8; 8] = *b"REEFWRLD";
 /// published, became this one; it was format 10 on the rock faces, then 13 on the corals'
 /// light, before master went on). Stage 3's foragers (patch 2b, 2026-12-09) added
 /// `Animals::foragers` after the swarm's list: a format-14 file saved before them is refused.
-/// This program reads formats 9 to 14; format 9 is carried to
-/// 10 by `v9`, 10 to 11 by `v10`, 11 to 12 by `v11`, 12 to 13 by `v12`, 13 to 14 by `v13`.
-pub const VERSION: u32 = 14;
+/// 15: a second stream turbine high on the left wall across the rock tops, and the `hydro`
+/// parameters `upper_turnover_per_h` and `rock_top_share` (2026-12-09, owner: two strong
+/// turbines and rock that narrows upward in the water's solve).
+/// This program reads formats 9 to 15; format 9 is carried to
+/// 10 by `v9`, 10 to 11 by `v10`, 11 to 12 by `v11`, 12 to 13 by `v12`, 13 to 14 by `v13`, 14 to
+/// 15 by `v14`.
+pub const VERSION: u32 = 15;
 /// The oldest format this program carries over.
 pub const OLDEST: u32 = 9;
 const HEADER_LEN: usize = 8 + 4 + 8 + 4;
@@ -144,6 +149,7 @@ pub const UPGRADES: &[(u32, Upgrade)] = &[
     (11, upgrade_v11_to_v12),
     (12, upgrade_v12_to_v13),
     (13, upgrade_v13_to_v14),
+    (14, upgrade_v14_to_v15),
 ];
 
 /// Format 9 to 10: the tank stays as it is and gains two parameters; see `v9::World::upgrade`.
@@ -180,6 +186,19 @@ fn upgrade_v12_to_v13(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveErro
 /// the program's species of the same name do; see `v13::World::upgrade`.
 fn upgrade_v13_to_v14(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {
     let old: v13::World = postcard::from_bytes(payload).map_err(|_| SaveError::Corrupt)?;
+    let (world, notes) = old.upgrade();
+    Ok((postcard::to_allocvec(&world).expect("a world always serialises"), notes))
+}
+
+/// Format 14 to 15: the tank gains the upper turbine and the two `hydro` values, and its water
+/// is solved anew; see `v14::World::upgrade`. A format-14 file that does not decode was written
+/// by an earlier build of that format (before stage 3's foragers).
+fn upgrade_v14_to_v15(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {
+    let old: v14::World = postcard::from_bytes(payload).map_err(|_| {
+        SaveError::Invalid(
+            "it is of format 14 but does not decode as format 14 was published: format 14 changed while stage 3 was built (a tank saved before stage 3's foragers is not read)".into(),
+        )
+    })?;
     let (world, notes) = old.upgrade();
     Ok((world.to_bytes(), notes))
 }
@@ -235,7 +254,7 @@ fn load_with(path: &Path, upgrades: &[(u32, Upgrade)]) -> Result<(World, u32, Ve
             return SaveError::Corrupt;
         }
         SaveError::Invalid(format!(
-            "it is of format {from} but does not decode as this program writes format {VERSION}: format 14 changed while stage 3 was built (unpublished; a tank saved before stage 3's foragers is not read)"
+            "it is of format {from} but does not decode as this program writes format {VERSION}"
         ))
     })?;
     // A matching checksum says the file is as written, not that what was written is sound.
@@ -469,14 +488,14 @@ mod tests {
     }
 
     #[test]
-    fn format_15_is_refused() {
-        let dir = temp_dir("format15");
+    fn format_16_is_refused() {
+        let dir = temp_dir("format16");
         let path = dir.join("w.reef");
         save(&small_world(1), &path).unwrap();
         let mut bytes = std::fs::read(&path).unwrap();
-        bytes[8..12].copy_from_slice(&15u32.to_le_bytes());
+        bytes[8..12].copy_from_slice(&16u32.to_le_bytes());
         std::fs::write(&path, bytes).unwrap();
-        assert!(matches!(load(&path), Err(SaveError::UnsupportedVersion(15))));
+        assert!(matches!(load(&path), Err(SaveError::UnsupportedVersion(16))));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -507,7 +526,8 @@ mod tests {
                 v10::NOTE.to_string(),
                 v11::NOTE.to_string(),
                 v12::NOTE.to_string(),
-                v13::NOTE.to_string()
+                v13::NOTE.to_string(),
+                v14::NOTE.to_string()
             ]
         );
         assert_eq!(back.params.microbe.cost_photo, v9::COST_PHOTO);
@@ -519,6 +539,7 @@ mod tests {
         expected.params.microbe.cost_photo = v9::COST_PHOTO;
         expected.params.light.symbiont_peak = 6.5;
         expected.params.microbe.maint_photo = w.params.microbe.maint;
+        solved_as_upgraded(&mut expected);
         glass_as_upgraded(&mut expected, &back);
         assert!(back.to_bytes() == expected.to_bytes(), "nothing else changes");
         std::fs::remove_dir_all(dir).unwrap();
@@ -536,13 +557,20 @@ mod tests {
         assert_eq!(from, 10);
         assert_eq!(
             notes,
-            vec![v10::NOTE.to_string(), v11::NOTE.to_string(), v12::NOTE.to_string(), v13::NOTE.to_string()]
+            vec![
+                v10::NOTE.to_string(),
+                v11::NOTE.to_string(),
+                v12::NOTE.to_string(),
+                v13::NOTE.to_string(),
+                v14::NOTE.to_string()
+            ]
         );
         assert_eq!(back.params.microbe.maint_photo, 3.5, "the algae pay what they paid");
         let mut expected = w.clone();
         // the animals' section comes from the program (`v13`)
         expected.params.animal = crate::params::Params::default_params().animal;
         expected.params.microbe.maint_photo = 3.5;
+        solved_as_upgraded(&mut expected);
         glass_as_upgraded(&mut expected, &back);
         assert!(back.to_bytes() == expected.to_bytes(), "nothing else changes");
         std::fs::remove_dir_all(dir).unwrap();
@@ -559,7 +587,10 @@ mod tests {
         write_as(&path, 11, &payload);
         let (back, from, notes) = load_noted(&path).unwrap();
         assert_eq!(from, 11);
-        assert_eq!(notes, vec![v11::NOTE.to_string(), v12::NOTE.to_string(), v13::NOTE.to_string()]);
+        assert_eq!(
+            notes,
+            vec![v11::NOTE.to_string(), v12::NOTE.to_string(), v13::NOTE.to_string(), v14::NOTE.to_string()]
+        );
         let defaults = crate::params::Params::default_params().coral;
         assert_eq!(back.params.coral.acclim_days, defaults.acclim_days, "new parameters from the defaults");
         assert!(back.corals.colonies[0].cells.iter().all(|c| c.pigment == 1.0));
@@ -628,10 +659,14 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/format12.reef");
         let (back, from, notes) = load_noted(&path).unwrap();
         assert_eq!(from, 12);
-        assert_eq!(notes, vec![v12::NOTE.to_string(), v13::NOTE.to_string()]);
+        assert_eq!(notes, vec![v12::NOTE.to_string(), v13::NOTE.to_string(), v14::NOTE.to_string()]);
         let kinds: Vec<_> = back.equip.pumps.iter().map(|p| p.kind).collect();
         use crate::flow::PumpKind;
-        assert_eq!(kinds, [PumpKind::Return, PumpKind::Overflow, PumpKind::Turbine], "three jets");
+        assert_eq!(
+            kinds,
+            [PumpKind::Return, PumpKind::Overflow, PumpKind::Turbine, PumpKind::Turbine],
+            "three jets, and the upper turbine of format 15"
+        );
         assert!(back.pending_flow.is_none());
         assert_eq!(back.params.hydro, crate::params::Params::default_params().hydro);
         let solved = crate::hydro::solve_flow(&back.flow_input(), &back.params.hydro, None).0;
@@ -650,6 +685,49 @@ mod tests {
         for f in 0..crate::fields::N_FIELDS {
             expected.pore.f[f][g..].copy_from_slice(&back.pore.f[f][g..]);
         }
+    }
+
+    /// `expected` with its water solved anew, as the upgrade from format 14 does.
+    fn solved_as_upgraded(expected: &mut World) {
+        expected.current = crate::hydro::solve_flow(&expected.flow_input(), &expected.params.hydro, None).0;
+    }
+
+    /// A tank of format 14 has three jets and knows neither `hydro.upper_turnover_per_h` nor
+    /// `hydro.rock_top_share`: it comes back with the upper turbine where the program places it,
+    /// both values from the defaults, its water solved anew, nothing else changed; a tank that
+    /// has two turbines keeps them.
+    #[test]
+    fn a_format_14_tank_gains_the_upper_turbine_and_its_water_solved_anew() {
+        use crate::flow::PumpKind;
+        let dir = temp_dir("format14");
+        let path = dir.join("w.reef");
+        let mut w = crate::testutil::coral_world(3);
+        w.equip.pumps.truncate(3);
+        w.params.hydro.turbine_turnover_per_h = 24.0;
+        let payload = postcard::to_allocvec(&v14::World::from_world(w.clone())).unwrap();
+        write_as(&path, 14, &payload);
+        let (back, from, notes) = load_noted(&path).unwrap();
+        assert_eq!((from, notes), (14, vec![v14::NOTE.to_string()]));
+        let defaults = crate::params::Params::default_params().hydro;
+        assert_eq!(back.params.hydro.turbine_turnover_per_h, 24.0, "the tank's values kept");
+        assert_eq!(back.params.hydro.upper_turnover_per_h, defaults.upper_turnover_per_h);
+        assert_eq!(back.params.hydro.rock_top_share, defaults.rock_top_share);
+        let upper = crate::flow::upper_turbine(&back.grid, &back.cfg, &back.params.hydro);
+        assert_eq!(back.equip.pumps[..3], w.equip.pumps[..], "its three jets as they were");
+        assert_eq!(back.equip.pumps[3], upper);
+        let mut expected = w.clone();
+        expected.equip.pumps.push(upper.clone());
+        expected.params.hydro.upper_turnover_per_h = defaults.upper_turnover_per_h;
+        expected.params.hydro.rock_top_share = defaults.rock_top_share;
+        solved_as_upgraded(&mut expected);
+        assert!(back.to_bytes() == expected.to_bytes(), "nothing else changes");
+        // a tank with two turbines gets no third
+        let mut two = w.clone();
+        two.equip.pumps.push(upper.clone());
+        write_as(&path, 14, &postcard::to_allocvec(&v14::World::from_world(two)).unwrap());
+        let back = load(&path).unwrap();
+        assert_eq!(back.equip.pumps.iter().filter(|p| p.kind == PumpKind::Turbine).count(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Format 13 knows no glass: a tank written so leaves its glass's film in the open water as
@@ -692,7 +770,7 @@ mod tests {
         let (back, from, notes) = load_noted(&path).unwrap();
         assert_eq!(from, 13);
         assert!(back.animals.foragers.is_empty(), "an upgraded tank holds no foragers");
-        assert_eq!(notes, vec![v13::NOTE.to_string()]);
+        assert_eq!(notes, vec![v13::NOTE.to_string(), v14::NOTE.to_string()]);
         let defaults = crate::params::Params::default_params();
         assert_eq!(back.params.animal, defaults.animal, "the animals' section from the defaults");
         let catch = |name: &str| back.corals.species.iter().find(|s| s.name == name).map(|s| s.body.catch_copepods);
@@ -700,9 +778,10 @@ mod tests {
         assert_eq!(catch("pulsing_xenia").unwrap_or(0.0), 0.0, "xenia does not");
         let mut expected = w.clone();
         expected.params.animal = defaults.animal;
+        solved_as_upgraded(&mut expected);
         glass_as_upgraded(&mut expected, &back);
         assert!(back.to_bytes() == expected.to_bytes(), "nothing else changes");
-        // what it saves is format 14 and reads back unchanged
+        // what it saves is the current format and reads back unchanged
         let again = dir.join("again.reef");
         save(&back, &again).unwrap();
         let (reread, format) = load_any(&again).unwrap();
@@ -736,11 +815,12 @@ mod tests {
         let path = dir.join("w.reef");
         let w = crate::testutil::small_world(3);
         assert!(w.animals.foragers.is_empty());
-        let empty = w.to_bytes();
+        let as_14 = |w: &World| postcard::to_allocvec(&v14::World::from_world(w.clone())).unwrap();
+        let empty = as_14(&w);
         let mut one = w.clone();
         one.animals.foragers.push(crate::animal::tests::forager(0, 4.0, 4.0));
         // the first byte that differs is the foragers' count, which a 2a file does not have
-        let at = empty.iter().zip(one.to_bytes()).position(|(a, b)| *a != b).unwrap();
+        let at = empty.iter().zip(as_14(&one)).position(|(a, b)| *a != b).unwrap();
         let mut old = empty.clone();
         old.remove(at);
         write_as(&path, 14, &old);

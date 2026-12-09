@@ -85,6 +85,18 @@ fn layer_span(layer: Layer3) -> (f64, f64) {
     }
 }
 
+/// How many of the rock layer's `n` depth cells a rock cell at `row` fills (rows count down):
+/// all of them at the column's bed `bed` (its first sand row) and below, the share
+/// `top_share` at the rockscape's highest row `top`, evenly between; rounded to the parity of
+/// `n`, so that the cells it fills lie centred about the layer's middle, and at least one.
+pub fn rock_depth_cells(n: usize, row: f64, top: f64, bed: f64, top_share: f64) -> usize {
+    let up = if bed > top { ((bed - row) / (bed - top)).clamp(0.0, 1.0) } else { 0.0 };
+    let share = 1.0 - (1.0 - top_share) * up;
+    let odd = n % 2;
+    let k = (((share * n as f64) - odd as f64) / 2.0).round().max(0.0) as usize;
+    (2 * k + odd).clamp(1, n)
+}
+
 /// The solve's grid of `input`.
 pub fn build(input: &FlowInput, p: &Hydro) -> SolveGrid {
     let (w, h) = (input.rock.w, input.rock.h);
@@ -119,27 +131,44 @@ pub fn build(input: &FlowInput, p: &Hydro) -> SolveGrid {
         wall_dist: vec![0.0; nx * ny * nz],
     };
     // solids: a solve cell is solid where more than half of its environment cells are rock or
-    // sand of its layer's grid; the back layer is water
+    // sand of its layer's grid; the back layer is water. Sand fills its layer's whole depth.
+    // So does the front layer's rock; the rock layer's rock narrows upward
+    // (`rock_depth_cells`), so water passes round the rockscape's top.
     let solid_in = |grid: &Grid, cx: usize, cy: usize| {
-        let (mut solid, mut all) = (0, 0);
+        let (mut rock, mut sand, mut all) = (0, 0, 0);
         for y in cy * m..((cy + 1) * m).min(h) {
             for x in cx * m..((cx + 1) * m).min(w) {
                 all += 1;
-                if grid.kind(x, y) != CellKind::Water {
-                    solid += 1;
+                match grid.kind(x, y) {
+                    CellKind::Rock => rock += 1,
+                    CellKind::Sand => sand += 1,
+                    CellKind::Water => {}
                 }
             }
         }
-        2 * solid > all
+        (2 * (rock + sand) > all, rock > sand)
     };
+    let rock_z: Vec<usize> = (0..nz).filter(|&z| g.z_layer[z] == Layer3::Rock).collect();
+    let top = (0..h).find(|&y| (0..w).any(|x| input.rock.kind(x, y) == CellKind::Rock));
     for cy in 0..ny {
         for cx in 0..nx {
-            let rock = solid_in(&input.rock, cx, cy);
-            let front = solid_in(&input.front, cx, cy);
+            let (rock, mostly_rock) = solid_in(&input.rock, cx, cy);
+            let (front, _) = solid_in(&input.front, cx, cy);
+            let band = match (rock && mostly_rock, top) {
+                (true, Some(top)) => {
+                    let ex = (cx * m).min(w - 1);
+                    let bed = (0..h).find(|&y| input.rock.kind(ex, y) == CellKind::Sand).unwrap_or(h);
+                    let row = (cy * m) as f64 + 0.5 * (m as f64 - 1.0);
+                    let n = rock_depth_cells(rock_z.len(), row, top as f64, bed as f64, p.rock_top_share);
+                    let from = (rock_z.len() - n) / 2;
+                    from..from + n
+                }
+                _ => 0..rock_z.len(),
+            };
             for z in 0..nz {
                 let i = g.idx(cx, cy, z);
                 g.solid[i] = match g.z_layer[z] {
-                    Layer3::Rock => rock,
+                    Layer3::Rock => rock && band.contains(&(z - rock_z[0])),
                     Layer3::Front => front,
                     Layer3::Back => false,
                 };
@@ -323,8 +352,10 @@ mod tests {
     }
 
     #[test]
-    fn rock_is_solid_through_the_rock_layer_only() {
-        let g = build(&input(), &hydro());
+    fn rock_is_solid_in_the_rock_layer_only_and_sand_through_all_of_it() {
+        let mut p = hydro();
+        p.rock_top_share = 1.0;
+        let g = build(&input(), &p);
         for z in 0..g.nz {
             let rock_here = g.solid[g.idx(3, 3, z)];
             assert_eq!(rock_here, g.z_layer[z] == Layer3::Rock, "z {z}");
@@ -332,6 +363,51 @@ mod tests {
             assert_eq!(g.solid[g.idx(0, 5, z)], g.z_layer[z] != Layer3::Back, "z {z}");
             assert!(!g.solid[g.idx(0, 0, z)]);
         }
+    }
+
+    /// A column of rock from row 2 down to the sand at row 11 of 12, at x = 3.
+    fn tower() -> FlowInput {
+        let (w, h) = (8, 12);
+        let mut rock = vec![W; w * h];
+        for x in 0..w {
+            rock[(h - 1) * w + x] = S;
+        }
+        for y in 2..h - 1 {
+            rock[y * w + 3] = R;
+        }
+        FlowInput {
+            rock: Grid::new(w, h, rock),
+            front: Grid::new(w, h, vec![W; w * h]),
+            depth_m: 0.3,
+            height_m: h as f64 * CELL_M,
+            corals: Vec::new(),
+            pumps: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn rock_narrows_upward_about_the_rock_layers_middle() {
+        let mut p = hydro();
+        p.depth_cells = [3, 12, 2];
+        p.rock_top_share = 0.25;
+        let g = build(&tower(), &p);
+        let rock_z: Vec<usize> = (0..g.nz).filter(|&z| g.z_layer[z] == Layer3::Rock).collect();
+        let solid_at =
+            |y: usize| -> Vec<usize> { rock_z.iter().copied().filter(|&z| g.solid[g.idx(3, y, z)]).collect() };
+        // at the highest row a quarter of 12 cells, 3, held to 12's parity: 4, about the middle
+        assert_eq!(solid_at(2), rock_z[4..8].to_vec());
+        // just above the bed nearly all of it, and narrower the higher
+        let widths: Vec<usize> = (2..11).map(|y| solid_at(y).len()).collect();
+        assert!(widths.windows(2).all(|p| p[0] <= p[1]), "{widths:?}");
+        assert!(widths[8] >= 10, "{widths:?}");
+        // every band is centred on the middle of the rock layer, where the page draws it
+        for y in 2..11 {
+            let s = solid_at(y);
+            let mid = 0.5 * (g.z_from[s[0]] + g.z_from[*s.last().unwrap() + 1]);
+            assert!((mid - crate::config::DRAW_DEPTH[0]).abs() < 1e-9, "row {y}: {mid}");
+        }
+        // the sand stays solid through the rock layer's whole depth
+        assert!(rock_z.iter().all(|&z| g.solid[g.idx(0, 11, z)]));
     }
 
     #[test]

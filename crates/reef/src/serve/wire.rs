@@ -444,7 +444,7 @@
 //!   "max_eq_per_day"},"feeder":{"times_s":[...],"grams"},"changer":{"every_days",
 //!   "fraction"},"pumps":[{"kind","x","y","depth","dir","rate_m3_s"}],"utc_offset_minutes","fast_forward",
 //!   "schedule_default":{"points":[...]},"lamp_strength","lamp_strength_min",
-//!   "lamp_strength_max"}`, in the units of the commands below; the lamp's strength is its
+//!   "lamp_strength_max","turbines":[{"x","y","depth","dir","turnover_per_h"}],"turbine_max"}`, in the units of the commands below; the lamp's strength is its
 //!   photon flux at the surface at full power, the warm channel left out, in µmol/m²/s.
 //! - `GET /api/advice` (public): the keeper's advice from the tank as it is now:
 //!   `{"step","feeding":{"suggested_g_day","cap_g_day","groups":[{"group","count",
@@ -463,11 +463,14 @@
 //!   each of the 16 bands (summing to 1) and `max_umol` its photon flux at the water surface
 //!   at level 1, µmol photons/m²/s; `watts` is the heater's power in W; `max_eq_per_day` the
 //!   most the doser adds in a day, of either; `feeder.times_s` are seconds of the tank's
-//!   local day and `feeder.grams` dry food per meal; `pumps` are fixed (no command changes
-//!   them): `kind` is "Return", "Overflow" or "Turbine", (`x`, `y`) its cell, `depth` its
+//!   local day and `feeder.grams` dry food per meal; `pumps` stand where the program put them
+//!   (a key holder sets only a turbine's flow, `SetTurbine`): `kind` is "Return", "Overflow" or "Turbine", (`x`, `y`) its cell, `depth` its
 //!   share of the tank's depth from the front glass, `dir` the unit vector of its jet (x along
 //!   the tank, y down, z to the back) and `rate_m3_s` the water it moves (negative for the
-//!   overflow, which takes out what the return brings).
+//!   overflow, which takes out what the return brings). `turbines` are the stream turbines
+//!   in the order `SetTurbine` counts them (0 the low one on the right wall, 1 the upper one on
+//!   the left), each with its place, its jet's direction and its flow in tank volumes an hour;
+//!   `turbine_max` the most a turbine may be set to.
 //!   `fast_forward` is true while a fast forward runs: the answer then shows the equipment as
 //!   the fast forward runs it (its own water change, no meals), not the key holder's
 //!   settings, which come back when it ends. A client must not fill or refresh controls from
@@ -531,6 +534,10 @@
 //!   the surface row or come within 2 cells of another colony, or if the tank holds as many
 //!   patches as it may. `brain` `{"Stock":n}` gives the frag network n of its species' stock
 //!   (best first); refused if the stock holds no such network;
+//!   `{"SetTurbine":{"turbine":k,"turnover_per_h":t}}` sets stream turbine k (as `turbines`
+//!   counts them in `GET /api/equipment`) to t tank volumes an hour, 0 (off) to `turbine_max`;
+//!   the water is solved anew with it and takes effect within the tank hour; refused (422) for
+//!   a turbine the tank has not (`there is no turbine K`);
 //!   `{"WipeGlass":{}}` wipes the inside of the front glass: its film goes into the water as
 //!   particles;
 //!   `{"RemoveCoral":{"id":n}}` takes a colony out, living or dead;

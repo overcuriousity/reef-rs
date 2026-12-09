@@ -47,13 +47,23 @@ pub struct Flow {
 /// The depth share at the middle of the back layer and of the front layer.
 const BACK_MIDDLE: f32 = (crate::config::FRONT_SHARE + crate::config::ROCK_SHARE + crate::config::BACK_SHARE / 2.0) as f32;
 const FRONT_MIDDLE: f32 = (crate::config::FRONT_SHARE / 2.0) as f32;
+/// The depth share at which the page draws the rock layer (`config::DRAW_DEPTH`).
+const ROCK_MIDDLE: f32 = crate::config::DRAW_DEPTH[0] as f32;
 
-/// The pumps of a new tank, after the owner's picture of a real tank: the return nozzle near
-/// the surface on the left wall behind the rock, pointing right along the surface; the
-/// overflow at the top right; a stream turbine low on the right wall in the front layer,
-/// pointing left along the bottom. So the water comes in along the top, goes down the right
-/// side and is driven back along the bottom. Rates from the turnovers of `p`.
+/// The pumps of a new tank: the three jets (`three_jets`) and the upper turbine
+/// (`upper_turbine`).
 pub fn default_pumps(rock: &Grid, front: &Grid, cfg: &WorldConfig, p: &Hydro) -> Vec<Pump> {
+    let mut pumps = three_jets(rock, front, cfg, p);
+    pumps.push(upper_turbine(rock, cfg, p));
+    pumps
+}
+
+/// The three jets of a tank of formats 13 and 14, after the owner's picture of a real tank:
+/// the return nozzle near the surface on the left wall behind the rock, pointing right along
+/// the surface; the overflow at the top right; a stream turbine low on the right wall in the
+/// front layer, pointing left along the bottom. So the water comes in along the top, goes down
+/// the right side and is driven back along the bottom. Rates from the turnovers of `p`.
+pub fn three_jets(rock: &Grid, front: &Grid, cfg: &WorldConfig, p: &Hydro) -> Vec<Pump> {
     let volume_m3 = cfg.gross_litres() / 1000.0;
     let ret = p.return_turnover_per_h * volume_m3 / 3600.0;
     let turbine = p.turbine_turnover_per_h * volume_m3 / 3600.0;
@@ -82,6 +92,21 @@ pub fn default_pumps(rock: &Grid, front: &Grid, cfg: &WorldConfig, p: &Hydro) ->
         },
         Pump { kind: PumpKind::Turbine, x: tx, y: ty, depth: FRONT_MIDDLE, dir: [-1.0, 0.0, 0.0], rate_m3_s: turbine },
     ]
+}
+
+/// The upper stream turbine (owner, 2026-12-09): on the left wall in the middle of the rock
+/// layer's depth, pointing right across the rock tops, its outlet's lower edge two cells above
+/// the rockscape's highest row, its top edge at least a row under the surface; where rock
+/// stands at the wall in that row, at the first water along it. Its rate is
+/// `upper_turnover_per_h` tank volumes an hour, its outlet `turbine_m` wide.
+pub fn upper_turbine(rock: &Grid, cfg: &WorldConfig, p: &Hydro) -> Pump {
+    let (w, h) = (rock.w, rock.h);
+    let half = (p.turbine_m / CELL_M / 2.0).ceil() as usize;
+    let top = (0..h).find(|&y| (0..w).any(|x| rock.kind(x, y) == CellKind::Rock)).unwrap_or(h);
+    let ty = top.saturating_sub(2 + half).max(half + 1).min(h - 1);
+    let tx = (1.min(w - 1)..w).find(|&x| rock.kind(x, ty) == CellKind::Water).unwrap_or(1.min(w - 1));
+    let rate = p.upper_turnover_per_h * cfg.gross_litres() / 1000.0 / 3600.0;
+    Pump { kind: PumpKind::Turbine, x: tx, y: ty, depth: ROCK_MIDDLE, dir: [1.0, 0.0, 0.0], rate_m3_s: rate }
 }
 
 /// The overflow's cell, if the tank has one.
@@ -161,7 +186,8 @@ mod tests {
         let cfg = WorldConfig { length_cells: 60, depth_m: 0.5, seed: 1 };
         let p = Params::default_params().hydro;
         let pumps = default_pumps(&g, &front, &cfg, &p);
-        assert_eq!(pumps.len(), 3);
+        assert_eq!(pumps.len(), 4);
+        assert_eq!(pumps[..3], three_jets(&g, &front, &cfg, &p), "the three jets, then the upper turbine");
         let water_rows = (0..g.h).filter(|&y| g.kind(g.w / 2, y) != CellKind::Sand).count();
         let volume = cfg.gross_litres() / 1000.0;
         let ret = pumps.iter().find(|q| q.kind == PumpKind::Return).unwrap();
@@ -186,6 +212,37 @@ mod tests {
         // the turbine's outlet stays clear of the front sand
         let outlet_cells = (p.turbine_m / crate::config::CELL_M / 2.0).ceil() as usize;
         assert!(turb.y + outlet_cells < g.h - 8, "{turb:?}");
+        // the upper turbine (owner, 2026-12-09): high on the left wall in the middle of the
+        // rock layer, pointing right, its outlet's lower edge two cells above the highest rock
+        let up = &pumps[3];
+        assert_eq!(up.kind, PumpKind::Turbine);
+        let top = (0..g.h).find(|&y| (0..g.w).any(|x| g.kind(x, y) == R)).unwrap();
+        assert!(up.x <= 1 && (0.3..0.8).contains(&up.depth), "{up:?}");
+        assert_eq!(up.dir, [1.0, 0.0, 0.0]);
+        assert_eq!(up.y + outlet_cells, top - 2, "{up:?}");
+        assert!(up.y > outlet_cells && g.kind(up.x, up.y) == W, "below the surface, in water: {up:?}");
+        assert!((up.rate_m3_s - p.upper_turnover_per_h * volume / 3600.0).abs() < 1e-15);
+    }
+
+    #[test]
+    fn the_upper_turbine_stays_under_the_surface_and_out_of_rock() {
+        // rock up to the second row at the left wall: the outlet is held below the surface
+        let mut kinds = vec![W; 30 * 40];
+        for y in 2..40 {
+            for x in 0..4 {
+                kinds[y * 30 + x] = R;
+            }
+        }
+        let g = Grid::new(30, 40, kinds);
+        let front = crate::layout::front_bed(&g);
+        let cfg = WorldConfig { length_cells: 30, depth_m: 0.5, seed: 1 };
+        let p = Params::default_params().hydro;
+        let up = upper_turbine(&g, &cfg, &p);
+        let half = (p.turbine_m / CELL_M / 2.0).ceil() as usize;
+        // its outlet's top edge one row under the surface, and it moves along its row off the
+        // rock to the first water
+        assert_eq!((up.x, up.y), (4, half + 1), "{up:?}");
+        let _ = front;
     }
 
     #[test]

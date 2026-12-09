@@ -37,6 +37,9 @@ pub struct Hydro {
     pub return_turnover_per_h: f64,
     /// The stream turbine's flow, tank volumes an hour.
     pub turbine_turnover_per_h: f64,
+    /// The upper stream turbine's flow, tank volumes an hour: high on the left wall in the
+    /// rock layer, blowing across the rock tops (owner, 2026-12-09).
+    pub upper_turnover_per_h: f64,
     /// Width of the return pump's nozzle, m.
     pub nozzle_m: f64,
     /// Width of the stream turbine's outlet, m.
@@ -45,6 +48,9 @@ pub struct Hydro {
     pub coral_cd: f64,
     /// Frontal area of coral branches per volume, in a cell corals fill entirely, 1/m.
     pub coral_frontal_per_m: f64,
+    /// Share of the rock layer's depth the rock fills, as the solve sees it, at the rockscape's
+    /// highest row; it fills all of it at the bed and narrows evenly upward (owner, 2026-12-09).
+    pub rock_top_share: f64,
     /// Roughness length of the bed, m.
     pub z0_m: f64,
     /// Bed shear stress above which nothing settles, Pa.
@@ -477,11 +483,15 @@ impl Params {
         for (name, v) in [
             ("hydro.return_turnover_per_h", hy.return_turnover_per_h),
             ("hydro.turbine_turnover_per_h", hy.turbine_turnover_per_h),
+            ("hydro.upper_turnover_per_h", hy.upper_turnover_per_h),
             ("hydro.coral_cd", hy.coral_cd),
             ("hydro.coral_frontal_per_m", hy.coral_frontal_per_m),
             ("hydro.lift_rate", hy.lift_rate),
         ] {
             non_negative(name, v)?;
+        }
+        if !(hy.rock_top_share > 0.0 && hy.rock_top_share <= 1.0) {
+            return Err(format!("hydro.rock_top_share must be above 0 and at most 1, got {}", hy.rock_top_share));
         }
         finite("hydro.tau_lift_pa", hy.tau_lift_pa)?;
         if hy.tau_lift_pa <= hy.tau_settle_pa {

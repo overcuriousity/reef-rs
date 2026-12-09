@@ -284,8 +284,10 @@ mod tests {
         let (c, _, report) = solve_flow(&inp, &p, None);
         assert!(report.iterations > 0);
         assert!(c.fits(w, h));
-        // along the top it runs right, along the bottom left
-        let top: f32 = (0..SLABS).map(|s| c.at(s, w / 2, 1)[0]).sum();
+        // the upper turbine drives the rock layer's water right at its height, the low one the
+        // front layer's left along the bottom
+        let upper = &inp.pumps[3];
+        let top: f32 = crate::current::ROCK_SLABS.map(|s| c.at(s, w / 2, upper.y)[0]).sum();
         let bottom: f32 = (0..3).map(|s| c.at(s, w / 2, h - 3)[0]).sum();
         assert!(top > 0.0 && bottom < 0.0, "top {top}, bottom {bottom}");
     }

@@ -96,6 +96,9 @@ export function commandFor(form, values) {
       return { WaterChange: { fraction: share(values) } };
     case "WipeGlass":
       return { WipeGlass: {} };
+    case "SetTurbine":
+      // tank volumes an hour
+      return { SetTurbine: { turbine: number(values, "turbine"), turnover_per_h: number(values, "turnover_per_h") } };
     case "AddAnimal":
       // (the shop's drop: the place the pointer means; the server finds where it stands)
       return { AddAnimal: { species: String(values.species), brain: values.brain, layer: values.layer === "Rock" ? "Rock" :

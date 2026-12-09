@@ -429,7 +429,8 @@ impl World {
     /// program's world, so the tank is built as one and written as format 13 stores it.
     pub fn upgrade(self) -> (super::v13::World, Vec<String>) {
         let params = self.params.upgrade();
-        let pumps = crate::flow::default_pumps(&self.grid, &self.front, &self.cfg, &params.hydro);
+        // format 13's pumps: the three jets
+        let pumps = crate::flow::three_jets(&self.grid, &self.front, &self.cfg, &params.hydro);
         let mut world = crate::world::World {
             cfg: self.cfg,
             step: self.step,

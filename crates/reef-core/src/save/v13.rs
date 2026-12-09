@@ -21,10 +21,12 @@ use crate::inventory::Ledger;
 use crate::light::{LightField, N_BANDS, TankClock};
 use crate::net::Net;
 use crate::params::{
-    CoralParams, EquipmentParams, Hydro, LightParams, LiveRock, Microbe, Organic, Physics, PlumeParams, Start,
+    CoralParams, EquipmentParams, LightParams, LiveRock, Microbe, Organic, Physics, PlumeParams, Start,
 };
 use crate::plume::{Plume, PlumeDay};
 use crate::strain::Registry;
+
+use super::v14::Hydro;
 
 /// What the upgrade says it changed, for `reef migrate`.
 pub const NOTE: &str = "format 13 upgraded to 14: the tank holds animals, none yet; Pocillopora catches copepods; the parameters gain the animals' section; the front glass gains its tiles of film, bare, their water taken from the open water";
@@ -60,7 +62,7 @@ impl Params {
             equipment: self.equipment,
             coral: self.coral,
             plume: self.plume,
-            hydro: self.hydro,
+            hydro: self.hydro.upgrade(),
             animal: d.animal,
         }
     }
@@ -77,7 +79,7 @@ impl Params {
             equipment: p.equipment.clone(),
             coral: p.coral.clone(),
             plume: p.plume.clone(),
-            hydro: p.hydro.clone(),
+            hydro: Hydro::from_current(&p.hydro),
         }
     }
 }
@@ -346,9 +348,9 @@ pub struct World {
 }
 
 impl World {
-    /// The tank in the current format: everything as it is, and no animals; with what the
-    /// upgrade says it changed (`NOTE`). The light is not set: `World::from_bytes` rebuilds it.
-    pub fn upgrade(self) -> (crate::world::World, Vec<String>) {
+    /// The tank in format 14: everything as it is, and no animals; with what the upgrade says
+    /// it changed (`NOTE`). The light is not set: `World::from_bytes` rebuilds it.
+    pub fn upgrade(self) -> (super::v14::World, Vec<String>) {
         let world = crate::world::World {
             cfg: self.cfg,
             step: self.step,
@@ -383,7 +385,7 @@ impl World {
             plume_day: self.plume_day,
             cache: None,
         };
-        (with_bare_glass(world), vec![NOTE.to_string()])
+        (super::v14::World::from_world(with_bare_glass(world)), vec![NOTE.to_string()])
     }
 
     /// A current tank as format 13 stores it: its animals and the values format 14 added left

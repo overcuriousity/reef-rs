@@ -29,8 +29,9 @@
 
 import { SPRITES } from "./sprites.js";
 import { Motes } from "./motes.js";
-import { drawAnimals, rockInFront, ROCK as A_ROCK, FRONT as A_FRONT, BACK as A_BACK, GLASS as A_GLASS } from "./animals.js";
+import { drawAnimals, drawSprite, rockInFront, ROCK as A_ROCK, FRONT as A_FRONT, BACK as A_BACK, GLASS as A_GLASS } from "./animals.js";
 import { TROCHUS_REFLECTANCE, trochusSprite } from "./trochus.js";
+import { PUMP_REFLECTANCE, turbineSprite, phaseAt, turbinePlace } from "./pumps.js";
 import {
   REFLECTANCE, GRAIN, ROCK_TEXTURE, HOST_OVER_SKELETON, SYMBIONT_COVER,
   FLUTTER_SHARE, BUD_BELOW, STALK_LEAN_SLIGHT, STALK_LEAN_STRONG, LEAN_SLIGHT_M_S, LEAN_STRONG_M_S,
@@ -43,7 +44,7 @@ import { stonyBody } from "./stony.js";
 import {
   stalkLine, bendOf, bent, lineBuffers, drawTube, drawKnob, crownLayout, polypOpenness, drawPolyp, hash,
 } from "./xenia.js";
-import { DEPTH, project, scaleAt } from "./projection.js";
+import { DEPTH, FRONT_TO, project, scaleAt } from "./projection.js";
 import { phaseOf, flutter, restShare, closeDepth } from "./motion.js";
 import { formPigments, hostReflectance, emitted } from "./fluorescence.js";
 
@@ -259,12 +260,28 @@ export class CoralScene {
     // the animals' colours per environment cell, made from the light there (cleared with it)
     this.animalColours = new Map();
     this.animalLight = null;
+    // the stream turbines (`api/equipment`'s `turbines`), drawn unless the viewer turned them
+    // off (the Layers panel); their colours per palette index from the light at their cell
+    this.pumps = [];
+    this.pumpsShown = true;
+    this.pumpColours = new Map();
+    this.pumpLight = null;
     this.painter = this.makePainter();
     this.forget();
   }
 
   get moving() {
-    return this.motes.count > 0;
+    return this.motes.count > 0 || (this.pumpsShown && this.pumps.some((t) => t.turnover_per_h > 0));
+  }
+
+  // The tank's turbines as `api/equipment` gives them (`turbines`), or none.
+  setPumps(turbines) {
+    this.pumps = Array.isArray(turbines) ? turbines : [];
+  }
+
+  // Whether the turbines are drawn (the Layers panel's switch).
+  showPumps(on) {
+    this.pumpsShown = Boolean(on);
   }
 
   setMaterials(materials) {
@@ -321,7 +338,7 @@ export class CoralScene {
     return this.pixels;
   }
 
-  render(shapes, state, frame, _timeS, tank) {
+  render(shapes, state, frame, timeS, tank) {
     const scene = this.scene;
     this.pixels.set(scene.pixels);
     this.hitColony[0].fill(0);
@@ -370,10 +387,48 @@ export class CoralScene {
     this.drawAdrift(rows, false);
     if (tank) this.drawMotes(tank);
     if (tank) this.drawAnimals(tank, [A_BACK, A_ROCK]);
+    if (tank) this.drawPumps(tank, timeS, false);
     this.drawFront();
     this.drawLayer(1);
     this.drawAdrift(rows, true);
     if (tank) this.drawAnimals(tank, [A_FRONT, A_GLASS]);
+    if (tank) this.drawPumps(tank, timeS, true);
+  }
+
+  // The turbines of the front layer (`front`) or behind it (pumps.js): each hung on the side
+  // pane behind its outlet at its depth, its propeller turning with its flow at `timeS`, its
+  // palette lit by the light of its cell and hazed by its depth.
+  drawPumps(tank, timeS, front) {
+    if (!this.pumpsShown || this.pumps.length === 0 || !tank.light) return;
+    const light = this.scene.seenLight ? this.scene.cellLight : tank.light;
+    if (light !== this.pumpLight) {
+      this.pumpLight = light;
+      this.pumpColours.clear();
+    }
+    const W = this.hello.width, H = this.hello.height, cp = this.scene.cellPx;
+    const spectrum = new Float32Array(NB);
+    const hz = [0, 0, 0];
+    const haze = (r, g, b, py, d) => this.scene.hazed(r, g, b, py, d, hz);
+    for (const t of this.pumps) {
+      if ((t.depth < FRONT_TO) !== front) continue;
+      const cell = Math.min(H - 1, Math.max(0, t.y)) * W + Math.min(W - 1, Math.max(0, t.x));
+      const colours = PUMP_REFLECTANCE.map((r, k) => {
+        if (!r) return null;
+        const key = cell * PUMP_REFLECTANCE.length + k;
+        let rgb = this.pumpColours.get(key);
+        if (!rgb) {
+          for (let b = 0; b < NB; b++) spectrum[b] = light[NB * cell + b];
+          this.lit(spectrum, r, 1, null);
+          rgb = [this.rgb[0], this.rgb[1], this.rgb[2]];
+          this.pumpColours.set(key, rgb);
+        }
+        return rgb;
+      });
+      const place = turbinePlace(t, W, cp);
+      const [px, py] = project(this.width, place.x, place.y, place.d);
+      const sprite = turbineSprite(phaseAt(timeS, t.turnover_per_h), place.right);
+      drawSprite(this.pixels, this.width, this.height, sprite, colours, Math.round(px), Math.round(py), place.d, haze);
+    }
   }
 
   // The animals of `layers` (animals.js), each one art pixel of a copepod's colour under the

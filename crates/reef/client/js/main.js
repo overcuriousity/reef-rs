@@ -83,6 +83,29 @@ const view = new View(canvas);
     }
   });
 }
+// whether the stream turbines are drawn (Layers panel): picture only, kept in this browser
+let pumpsShown = true;
+{
+  const box = document.querySelector('[data-view="pumps"]');
+  try {
+    pumpsShown = window.localStorage.getItem("reef.pumps") !== "off";
+  } catch {
+    // no storage (private window): drawn
+  }
+  box.checked = pumpsShown;
+  box.addEventListener("change", () => {
+    pumpsShown = box.checked;
+    try {
+      window.localStorage.setItem("reef.pumps", pumpsShown ? "on" : "off");
+    } catch {
+      // not kept
+    }
+    if (shown && shown.coralScene) {
+      shown.coralScene.showPumps(pumpsShown);
+      view.draw();
+    }
+  });
+}
 const tank = new Tank();
 // relative to this page, like the stream
 const api = new Api(location.href);
@@ -95,6 +118,8 @@ const lamp = new Lamp(document.getElementById("lamp"), api, keyNow, refused);
 // entry carries a mark while something is due
 const advice = new AdviceSource(api, keyNow);
 const care = new Care(document.getElementById("care"), api, keyNow, refused, advice);
+// a turbine set in the Care panel turns at its new speed in the picture
+care.onEquipment = (e) => showTurbines(shown, e);
 const fastForward = new FastForward(document.getElementById("fastforward"), api, keyNow, refused, advice);
 advice.onChange = (a) => {
   care.showAdvice(a);
@@ -329,7 +354,9 @@ async function askForLamp() {
   let channels = null;
   let why = "";
   try {
-    channels = lampChannelsOf(await api.get("api/equipment"), forTank.hello.lamp_channels.length);
+    const equipment = await api.get("api/equipment");
+    showTurbines(forTank, equipment);
+    channels = lampChannelsOf(equipment, forTank.hello.lamp_channels.length);
     if (!channels) throw new Error("the answer does not hold the lamp's channels");
   } catch (err) {
     why = err.message;
@@ -399,6 +426,28 @@ async function loadArt() {
   showCorals();
 }
 
+// The stream turbines of `api/equipment`'s answer `equipment` into the tank `forTank` and, if
+// it is the one shown, its coral scene (pumps.js draws them).
+function showTurbines(forTank, equipment) {
+  if (!forTank || !equipment) return;
+  forTank.turbines = equipment.turbines || [];
+  if (forTank === shown && shown.coralScene) {
+    shown.coralScene.setPumps(forTank.turbines);
+    view.draw();
+  }
+}
+// The turbines read again now and then: another key holder may have set them.
+const TURBINES_EVERY_MS = 60000;
+setInterval(async () => {
+  const forTank = shown;
+  if (!live || !forTank || document.hidden) return;
+  try {
+    showTurbines(forTank, await api.get("api/equipment"));
+  } catch {
+    // read again next time
+  }
+}, TURBINES_EVERY_MS);
+
 // The coral scene of the tank now shown onto the view, with the art's materials once it is
 // there (null before: no corals are drawn).
 function showCorals() {
@@ -406,6 +455,10 @@ function showCorals() {
   const materials = () => (sprites ? materialsOf(sprites, materialOf, makeReflectance(shown.hello.band_centres_nm)) : null);
   const made = coralSceneOf(shown.coralScene, shown.scene, shown.hello, materials);
   shown.coralScene = made.coralScene;
+  if (shown.coralScene) {
+    shown.coralScene.setPumps(shown.turbines || []);
+    shown.coralScene.showPumps(pumpsShown);
+  }
   if (made.gotArt) view.draw();
   if (view.coralScene !== shown.coralScene) view.setCoralScene(shown.coralScene, tank, shown.corals);
 }

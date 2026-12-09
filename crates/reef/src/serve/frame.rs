@@ -1101,7 +1101,8 @@ mod tests {
         let back = Frame::of(&w, frames.last(), Mode::Live, Vec::new());
         assert!(back.pictures.sent(TAG_CURRENT).is_none(), "viewers hold this current already");
         assert!(Arc::ptr_eq(back.pictures.held(TAG_CURRENT), frames[0].pictures.held(TAG_CURRENT)));
-        let i = w.current.v.iter().position(|v| *v != [0.0; 3]).expect("water that moves");
+        // (water that moves fast enough to show in the bytes sent, its halving too)
+        let i = w.current.v.iter().position(|v| v.iter().any(|c| c.abs() > 0.1)).expect("water that moves");
         w.current.v[i] = w.current.v[i].map(|c| -c);
         w.step = 20;
         let other = Frame::of(&w, Some(&back), Mode::Live, Vec::new());
