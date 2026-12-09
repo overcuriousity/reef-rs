@@ -217,6 +217,7 @@ fn blank_cell(x: usize, y: usize) -> CoralCell {
         stress: 0.0,
         light_mean: 0.0,
         pulse: 0.0,
+        pigment: 1.0,
     }
 }
 

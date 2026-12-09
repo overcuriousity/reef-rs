@@ -20,6 +20,10 @@ only the owner makes), **check** (look at it, by eye or in a source).
 
 ## 1. The corals' two core problems (first)
 
+**2026-12-09:** pull request #24 (photoacclimation, linear coral uptake, format 12) addresses both;
+what is left (heat dissipation of excess light, the films' phosphate, deploy) and the hatch then
+running are in `docs/handoff-2026-12-09-npq-films-deploy.md`.
+
 The owner calls these the core problems. Look at them without assumptions; the candidate causes
 below are untested and unranked. Report findings to the owner before changing the model. For
 each cause found, say whether it is a fault, a missing piece, or a value to tune with a source.
@@ -242,7 +246,7 @@ end of the stage are in the spec (section 12), the design in
 `docs/superpowers/specs/2026-12-07-stage3-cast-design.md` and
 `docs/superpowers/specs/2026-12-07-stage3-animal-framework-design.md`. It is built on the branch
 `stage3` and tracked there. On master it waits for: the rebase onto master (its save format
-becomes 12), stage 3's own checks, and then the corals hatched once more with copepods as prey and
+becomes 13), stage 3's own checks, and then the corals hatched once more with copepods as prey and
 the crab's nip in the hatchery (the touch loss returns, spec section 8). The species sheets'
 checks of space, tank length and companions, and a feeding share for each kind of animal (spec
 section 6.7), belong here.

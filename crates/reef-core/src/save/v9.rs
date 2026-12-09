@@ -11,7 +11,6 @@
 use serde::{Deserialize, Serialize};
 
 use crate::config::WorldConfig;
-use crate::coral::Corals;
 use crate::current::Current;
 use crate::dynamics::Event;
 use crate::equipment::Equipment;
@@ -19,7 +18,9 @@ use crate::fields::{N_FIELDS, PoreFields};
 use crate::grid::Grid;
 use crate::inventory::Ledger;
 use crate::light::{N_BANDS, TankClock};
-use crate::params::{CoralParams, EquipmentParams, Kinetics, LiveRock, Organic, Physics, PlumeParams, Start};
+use crate::params::{EquipmentParams, Kinetics, LiveRock, Organic, Physics, PlumeParams, Start};
+
+use super::v11::{CoralParams, Corals};
 use crate::plume::{Plume, PlumeDay};
 use crate::strain::Registry;
 
@@ -226,7 +227,7 @@ impl Params {
                 back_share: l.back_share,
             },
             equipment: p.equipment.clone(),
-            coral: p.coral.clone(),
+            coral: CoralParams::from_current(&p.coral),
             plume: p.plume.clone(),
         }
     }
@@ -314,7 +315,7 @@ impl World {
             best_amount: w.best_amount.clone(),
             best_slot: w.best_slot.clone(),
             events: w.events.clone(),
-            corals: w.corals.clone(),
+            corals: Corals::from_current(&w.corals),
             plumes: w.plumes,
             plume: w.plume.clone(),
             plume_day: w.plume_day.clone(),

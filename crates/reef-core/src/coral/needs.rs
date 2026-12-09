@@ -71,6 +71,7 @@ fn piece(sp: &SpeciesDef) -> (Colony, Vec<(f64, f64)>) {
         stress: 0.0,
         light_mean: 0.0,
         pulse: 0.0,
+        pigment: 1.0,
     };
     let mut colony = Colony {
         id: 0,

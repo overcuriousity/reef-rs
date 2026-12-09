@@ -1215,6 +1215,15 @@ impl World {
                     .chain(std::iter::once((ex, ey)))
                     .map(|(nx, ny)| speeds[c.layer as usize].speed[ny * self.grid.w + nx] as f64)
                     .fold(0.0, f64::max);
+                // Inside a dense colony every cell around may count as filled and so as still;
+                // but water still runs between the branches, at the share `canopy_flow` of the
+                // current there (which knows only rock and sand).
+                let slabs = match c.layer {
+                    Layer::Rock => ROCK_SLABS,
+                    Layer::Front => FRONT_SLABS,
+                };
+                let between = self.params.coral.canopy_flow * self.current.band_speed(slabs, ex, ey, None) as f64;
+                let flow_m_s = flow_m_s.max(between);
                 PatchEnv {
                     light: *light,
                     flow_m_s,
@@ -1517,6 +1526,7 @@ impl World {
                 cell.sym_c = (cell.sym_c + d.d_sym).max(0.0);
                 cell.stress = d.stress;
                 cell.pulse = d.pulse;
+                cell.pigment = d.pigment;
             }
             if let Some(cause) = out.died {
                 // a stony coral leaves its skeleton standing, a soft coral leaves nothing
@@ -3498,6 +3508,27 @@ mod tests {
         w.params.physics.evap_per_day = 0.0;
         w.shift_clock(12 * 3600);
         w
+    }
+
+    #[test]
+    fn water_runs_between_the_branches_where_every_cell_around_counts_as_filled() {
+        let w = crate::testutil::coral_world(2);
+        let mut water = w.coral_water(w.volumes().pool_m3, None);
+        // as if the colony filled every cell around each of its patches
+        for flow in water.3.iter_mut() {
+            flow.speed.iter_mut().for_each(|v| *v = 0.0);
+        }
+        let c = &w.corals.colonies[0];
+        let envs = w.patch_envs(0, &w.face_light(0), &water);
+        let slabs = if c.layer == Layer::Rock { ROCK_SLABS } else { FRONT_SLABS };
+        let mut checked = 0;
+        for (cell, env) in c.cells.iter().zip(&envs) {
+            let (ex, ey) = (cell.x as usize / FINE, cell.y as usize / FINE);
+            let ambient = w.current.band_speed(slabs.clone(), ex, ey, None) as f64;
+            assert_eq!(env.flow_m_s, w.params.coral.canopy_flow * ambient);
+            checked += usize::from(ambient > 0.0);
+        }
+        assert!(checked > 0, "some patch stands in moving water");
     }
 
     #[test]

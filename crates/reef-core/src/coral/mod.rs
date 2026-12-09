@@ -175,6 +175,9 @@ pub struct CoralCell {
     /// The light of the last day or so, µmol photons per m² per s.
     pub light_mean: f32,
     pub pulse: f32,
+    /// The symbionts' pigment as a share of their full pigment (photoacclimation, `body`
+    /// rule 4b), `coral.pigment_min` to 1.
+    pub pigment: f32,
 }
 
 /// The growing end of a branch. Position in fine cells; the angle in radians, 0 = straight up.
@@ -283,6 +286,8 @@ impl Colony {
                 let half = 0.5 * self.cells[k].sym_c;
                 self.cells[k].sym_c -= half;
                 self.cells[n].sym_c += half;
+                // the symbionts keep the pigment they had acclimated to
+                self.cells[n].pigment = self.cells[k].pigment;
             }
         }
     }
@@ -749,6 +754,7 @@ impl Corals {
                     stress: 0.0,
                     light_mean: 0.0,
                     pulse: 0.0,
+                    pigment: 1.0,
                 })
                 .collect(),
             tips,
@@ -930,6 +936,7 @@ pub(crate) mod testutil {
             stress: 0.0,
             light_mean: 0.0,
             pulse: 0.0,
+            pigment: 1.0,
         }
     }
 }

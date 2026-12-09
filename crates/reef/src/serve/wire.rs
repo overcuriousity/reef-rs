@@ -102,8 +102,8 @@
 //!   2 up-right; a tip pointing below the horizontal is sent as its side).
 //! - 4 coral state: per cell of the shapes with the patch flag, in the shapes' order, 20
 //!   bytes: `ext` (how far the polyps are out, 0..1 as 0..255), `pulse` (0..1 as 0..255),
-//!   `sym` (the symbionts' carbon per m² of tissue, 255 = the species' `sym_c_m2_max`,
-//!   capped), `host` (the host's carbon per m² of tissue, 127 = the species' `host_c_m2`,
+//!   `sym` (the symbionts' pigment per m² of tissue: their carbon times their pigment share,
+//!   255 = the species' `sym_c_m2_max` at full pigment, capped), `host` (the host's carbon per m² of tissue, 127 = the species' `host_c_m2`,
 //!   capped at 255), then the light on the cell's face in the 16 bands, 255 = that band at the
 //!   surface under the full lamp times 2 to the power of the state's gain. After the last
 //!   cell one byte: that gain's power, 0 to 6, chosen so that the brightest band still fits a

@@ -1970,6 +1970,70 @@ cast and the corals did not stand out against the rock.
   degree of adaptation.
 - No simulation outcome is involved.
 
+## 2026-12-09: the corals adapt to light; their nutrient uptake follows the boundary layer (format 12)
+
+Asked by the owner on 2026-12-08 after the fed 10-day runs of the live tank's copy (lamp 500:
+Pocillopora's host +8.9 %, symbionts per host steady; lamp 1000: host +1.3 %, symbionts per host
+-35 %, 42 % of its patches at or above the bleaching stress; xenia at lamp 1000 lost 78 % of its
+symbionts). The owner holds lamp 1000 as realistic for a reef tank: "the only real way forward
+is to implement light adaption". Xenia's phosphate intake "is unambiguous".
+
+- New `coral.acclim_days` = 1.5 days of light (first 13 calendar days; see below), `coral.pigment_min` = 0.23, `coral.excess_set` = 0.1 (`coral.npq_max` below), and a
+  `pigment` share for every coral cell (body rule 4b): while a patch is lit its pigment changes
+  by the factor exp((excess_set − unused share of absorbed photons) · dt / acclim_days), between
+  pigment_min and 1; the pigment scales the symbionts' absorption. Sources in `default.toml`:
+  Titlyanov et al. 2001 (chlorophyll per symbiont and symbionts per area doubled within 40 days
+  of a move from 95 % to 30 % of surface light; read in a review), Falkowski & Dubinsky 1981
+  (12.97 against 2.98 pg chlorophyll a per symbiont, shade against light; from the abstract as
+  quoted), the excitation-pressure form after Falkowski & LaRoche 1991 (recalled). New cells take
+  the pigment of the cell their symbionts come from. A format 11 tank is carried over at full
+  pigment with the three parameters from the defaults.
+- The page's coral state byte `sym` is the symbionts' carbon times their pigment share, so an
+  adapted coral shows less of its symbionts' brown (display; wire protocol unchanged in form).
+- Coral uptake of ammonia, nitrate and phosphate: `reach · c` instead of `reach · c · c/(c+k)`.
+  The old form counted the uptake limit twice: at low concentrations the corals' share went as
+  c² against the microbes' c. On a copy of the live tank (format 10, day 72, fed 0.18 g a day,
+  lamp 1000) the open water's phosphate fell from 0.236 to 0.037 µmol/L in one day; the water
+  lost 1.4e-4 mol P, the microbes gained 1.45e-4 mol (one strain 1.1e-4), the corals none, and
+  xenia, which catches little food, built no tissue at all for want of phosphorus. Transport
+  through the boundary layer limits uptake by reef communities (Atkinson & Bilger 1992, Limnol.
+  Oceanogr. 37:273, recalled, not opened); the demand cap (`n_need`, `p_need`) still bounds it.
+  `k_tan`, `k_no3` and `k_po4` of both species are no longer used and say so.
+- `acclim_days` 13 → 1.5 (days of light) on 2026-12-09, before any commit reached master: the
+  fed lamp-1000 check with 13 lowered the pigment by about 3.5 % a day while 42 % (Pocillopora)
+  and 63 % (xenia) of the patches stayed at or above the bleaching stress and the symbionts fell
+  on (xenia 0.064 → 0.024 per host carbon in 7 days). Anthony & Hoegh-Guldberg 2003 (Oecologia
+  134:23, abstract as summarised): Ik settles within about 5 to 10 days of a change of light, up
+  or down; 13 had been read off a doubling within 40 days that includes the symbionts' density.
+- New `coral.npq_max` = 0.8 (2026-12-09, asked by the owner after the 20-day fed lamp-1000 check
+  left about 20 % of Pocillopora's patches, the brightest tips, at or above the bleaching stress
+  at the least pigment): the symbionts dissipate excess light as heat (non-photochemical
+  quenching). Only the share of absorbed photons unused beyond `npq_max` raises the stress,
+  rescaled to `(unused − npq_max) / (1 − npq_max)` so that every photon unused still raises it by
+  the full `ros_k`. The pigment rule (4b) still reads all of `unused`: excitation pressure drives
+  acclimation whether or not the excess is quenched. Source: Hoogenboom, Anthony & Connolly 2006
+  (Mar. Ecol. Prog. Ser. 313:1, read): Turbinaria mesenterina kept its gross photosynthesis under
+  midday peaks of 1200 µmol photons m⁻² s⁻¹, 2 to 10 times its acclimation light, for up to three
+  days; at their Ek of 190 to 260 (Fig. 2B) 0.78 to 0.84 of absorbed photons went unused at the
+  peak. A format 11 tank takes `npq_max` from the defaults (still format 12: it never reached
+  master without it). The `(1 − stress)` factor on the symbionts' capacity (rule 3) is kept: with
+  quenching the stress stays low under the lamp. But the harm is now measured against what
+  unstressed symbionts could fix: with `(1 − stress)` in the capacity, a patch at stress 1 used
+  no photon, so all were "unused", and it stayed at 1 for as long as it was lit (the first fed
+  lamp-1000 check with `npq_max` kept about 4 % of Pocillopora's patches there). Photoinactivated
+  reaction centres dissipate the light they absorb (Matsubara & Chow 2004, recalled, not
+  opened), so a patch's own damage is no new excess. The pigment still reads the unused share
+  of the stressed patch.
+- New `coral.canopy_flow` = 0.1 (2026-12-09): a coral cell meets at least this share of the
+  current's speed at its cell (the current knows only rock and sand). An environment cell counts
+  as still where a coral takes 2 of its 4 fine cells, so inside a dense Pocillopora colony a
+  patch whose fine cell still touched water met flow 0: its tissue could shed no oxygen,
+  fixation stopped (`by_oxygen`), every photon went unused, and about 3 % of Pocillopora's
+  patches stayed at full stress at lamp 1000 and 5 % at lamp 1500, slowly rising as the colonies
+  grew (fed checks with `npq_max`, days 1 to 6). Measured interior flow of densely branched
+  colonies: down by up to 90 % (source in `default.toml`).
+- Simulated before the change (the runs above). After: see the commit that records the checks.
+
 ## Appendix: the rock design numbers of 2026-12-04 (stage 1, plan 5)
 
 Moved here from the plan when the plan was removed; `default.toml` cites it for `k_trap` and

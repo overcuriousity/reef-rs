@@ -231,8 +231,9 @@ pub(super) fn tip_dir(angle: f32) -> u8 {
 }
 
 /// The coral state picture: per cell with `FLAG_PATCH`, in the shapes' order, 20 bytes. `ext`
-/// and `pulse` (0..1 as 0..255); `sym`, the symbionts' carbon per m² of tissue against the
-/// species' `sym_c_m2_max` (255 = full, capped); `host`, the host's carbon per m² of tissue
+/// and `pulse` (0..1 as 0..255); `sym`, the symbionts' pigment per m² of tissue: their carbon
+/// times their pigment share (photoacclimation), against the species' `sym_c_m2_max` (255 =
+/// full, capped), so that a coral adapted to bright light shows less of their brown; `host`, the host's carbon per m² of tissue
 /// against the species' `host_c_m2` (127 = that, capped at 255); then the 16 bands of the
 /// light on the cell's face (`World::face_light`), each against `full` as the light picture,
 /// times the picture's gain. After the last cell one byte, the gain's power of two (0 to
@@ -255,7 +256,7 @@ pub fn state(world: &World, full: &[f64; N_BANDS]) -> Vec<u8> {
             let a = area + crowns.as_ref().map_or(0.0, |cr| cr[k]);
             out.push(to_byte(cell.ext as f64));
             out.push(to_byte(cell.pulse as f64));
-            out.push(to_byte(cell.sym_c / a / sp.body.sym_c_m2_max));
+            out.push(to_byte(cell.sym_c * cell.pigment as f64 / a / sp.body.sym_c_m2_max));
             out.push((cell.host_c / a / sp.body.host_c_m2 * HOST_FULL_BYTE).round().clamp(0.0, 255.0) as u8);
             out.extend([0u8; N_BANDS]);
             lights.extend((0..N_BANDS).map(|b| light[k][b] as f64 * scale[b]));
@@ -446,6 +447,10 @@ mod tests {
         assert_eq!(s[0], 128);
         assert!((127..=129).contains(&s[2]), "sym {}", s[2]);
         assert_eq!(s[3], 127, "the full tissue");
+        // symbionts adapted to bright light carry half their pigment: half the brown
+        w.corals.colonies[0].cells[k].pigment = 0.5;
+        let s = state(&w, &full);
+        assert!((63..=65).contains(&s[2]), "sym {}", s[2]);
     }
 
     #[test]

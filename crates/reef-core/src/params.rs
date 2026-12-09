@@ -42,6 +42,22 @@ pub struct CoralParams {
     pub light_memory_h: f64,
     /// Share of its tissue a fully extended patch loses when it is disturbed.
     pub disturb_loss: f64,
+    /// Photoacclimation: the time over which a patch's symbionts change their pigment, days of
+    /// light: the rule acts only while the patch is lit (`body`, rule 4b).
+    pub acclim_days: f64,
+    /// The least pigment the symbionts keep, as a share of their full pigment.
+    pub pigment_min: f64,
+    /// The share of absorbed photons going unused at which the pigment holds: more unused
+    /// lowers it, fewer raises it.
+    pub excess_set: f64,
+    /// Heat dissipation of excess light (non-photochemical quenching): the share of absorbed
+    /// photons that may go unused without harm. Only the unused share above it raises the
+    /// stress, scaled so that every photon unused still raises it by the full `ros_k`
+    /// (`body`, rule 4).
+    pub npq_max: f64,
+    /// The least share of the current's speed (which knows only rock and sand) that reaches a
+    /// coral cell between the branches of a colony, where the cells around count as filled.
+    pub canopy_flow: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -324,6 +340,17 @@ impl Params {
         share("coral.uptake_share", c.uptake_share)?;
         positive("coral.touch_fade_s", c.touch_fade_s)?;
         positive("coral.light_memory_h", c.light_memory_h)?;
+        positive("coral.acclim_days", c.acclim_days)?;
+        if !(c.pigment_min > 0.0 && c.pigment_min <= 1.0) {
+            return Err("coral.pigment_min must be above 0 and at most 1".into());
+        }
+        if !(0.0..1.0).contains(&c.excess_set) {
+            return Err("coral.excess_set must be at least 0 and below 1".into());
+        }
+        share("coral.canopy_flow", c.canopy_flow)?;
+        if !(0.0..1.0).contains(&c.npq_max) {
+            return Err("coral.npq_max must be at least 0 and below 1".into());
+        }
         share("coral.disturb_loss", c.disturb_loss)?;
         non_negative("plume.spread_m2_s", self.plume.spread_m2_s)?;
         let porosity = |name: &str, v: f64| {
