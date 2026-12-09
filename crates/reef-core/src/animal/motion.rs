@@ -85,8 +85,10 @@ fn off_a_closed_face(w: &World, g: &mut Animal) {
 ///   surface). No current carries it and it does not sink.
 /// - On the face and letting go or jumping, it goes into the front layer's water at its place
 ///   and moves on as any swimmer in this step.
-/// - In the front layer's water, crossing backwards (output 6 below 0.25) where the rock behind
-///   has a standable face, it lands on the face, holding.
+/// - In the front layer's water where the rock behind has a standable face, crossing backwards
+///   (output 6 below 0.25) or holding (output 3 above 0.5, as on any surface it touches), it
+///   lands on the face, holding: the way back from the front layer, so a copepod that let go
+///   of the face at dusk settles on it again by day (owner, 2026-12-09).
 /// - A face that closed under it lets it go (`off_a_closed_face`).
 ///
 /// - Crossing (output 6 above 0.75 frontwards, below 0.25 backwards) is taken first, only by
@@ -124,10 +126,11 @@ pub fn move_animal(w: &World, g: &mut Animal, out: &[f32; S_OUT], dt_s: f64) -> 
             || (wants_hold && layer != Layer3::Back && matches!(spot_at(w, layer, x0, y0), Spot::Surface { .. }))
     };
 
-    // landing on the face from the front layer's water, crossing backwards
+    // landing on the face from the front layer's water: crossing backwards, or holding as on
+    // any surface it touches (the way back from the front layer; owner, 2026-12-09)
     if !holds(g.layer)
         && g.layer == Layer3::Front
-        && out[SOUT_CROSS] < 0.25
+        && (out[SOUT_CROSS] < 0.25 || wants_hold)
         && !matches!(spot_at(w, Layer3::Rock, x0, y0), Spot::Water | Spot::Surface { .. })
         && matches!(face_at(w, x0, y0), Spot::Surface { .. })
     {
@@ -584,6 +587,23 @@ mod tests {
         move_animal(&w, &mut g, &outputs(0.5, 0.5, 0.0, 0.0, 0.0), DT_S);
         assert!(g.on_face && g.layer == Layer3::Rock && g.on_surface);
         assert!(matches!(spot_of_animal(&w, &g), Spot::Surface { .. }));
+    }
+
+    /// The way back from the front layer (owner, 2026-12-09, review of the face): an animal
+    /// in the front layer's water before a standable face that wants to hold settles on the
+    /// face as on any surface it touches, without asking to cross; one that does not hold does
+    /// not.
+    #[test]
+    fn a_holder_in_front_settles_on_the_face_without_crossing() {
+        let w = still(crate::testutil::small_world(3));
+        let (ex, ey) = rock_top_with_face(&w);
+        let mut g = animal(0, (ex * FINE) as f32 + 0.5, (ey * FINE) as f32 + 1.5);
+        g.layer = Layer3::Front;
+        let mut free = g.clone();
+        move_animal(&w, &mut g, &outputs(0.5, 0.5, 0.0, 1.0, 0.5), DT_S);
+        assert!(g.on_face && g.layer == Layer3::Rock && g.on_surface, "settled on the face");
+        move_animal(&w, &mut free, &outputs(0.5, 0.5, 0.0, 0.0, 0.5), DT_S);
+        assert!(!free.on_face && free.layer == Layer3::Front, "a swimmer that does not hold stays in front");
     }
 
     #[test]
