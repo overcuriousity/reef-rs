@@ -29,6 +29,8 @@ pub struct Tank {
     pub params: Params,
     /// The tank's equipment; the side world takes its lamp, caps, schedule and moonlight.
     pub equip: Equipment,
+    /// The species (its index in the tank's species) whose place this is.
+    pub species: usize,
     /// The fine cell of the rock layer a frag of the species is set at in the tank.
     pub at: (usize, usize),
     pub flow_m_s: f64,
@@ -59,7 +61,7 @@ impl Tank {
         }
         let (at, flow_m_s) = check_place(&empty, species, &taken).ok_or_else(none)?;
         let noon_par = NoonLight::of(&empty).par_at(&empty, species, Layer::Rock, at.0, at.1).unwrap_or(0.0);
-        Ok(Tank { params: world.params.clone(), equip: world.equip.clone(), at, flow_m_s, noon_par })
+        Ok(Tank { params: world.params.clone(), equip: world.equip.clone(), species, at, flow_m_s, noon_par })
     }
 }
 
@@ -106,21 +108,26 @@ fn sites(world: &World, noon: &NoonLight, species: usize) -> Vec<Site> {
 }
 
 /// Where the hatchery's frags stand in the side world `base`: without a tank the first place
-/// from the top; with one, the place whose current and noon light are nearest the tank's
-/// place (the sum of the two ratios' logarithms, the first of equals).
+/// from the top; with one, the lit place whose current is nearest the tank's place's (the
+/// ratio's logarithm, the first of equals). The light is matched by the lamp instead
+/// (`side_world_of`): the small tank's rock is lower than a tank's, and no place in it
+/// may be as bright as the tank's place.
 pub fn site_for(base: &World, species: usize, tank: Option<&Tank>) -> Result<Site, String> {
     let all = sites(base, &NoonLight::of(base), species);
+    nearest(&all, tank).ok_or_else(|| "the side world has no place for a frag of this species".into())
+}
+
+fn nearest(all: &[Site], tank: Option<&Tank>) -> Option<Site> {
     let far = |s: &Site, t: &Tank| {
         if s.flow_m_s <= 0.0 || s.noon_par <= 0.0 {
             return f64::INFINITY;
         }
-        (s.flow_m_s / t.flow_m_s).ln().abs() + (s.noon_par / t.noon_par).ln().abs()
+        (s.flow_m_s / t.flow_m_s).ln().abs()
     };
-    let best = match tank {
-        None => all.first(),
-        Some(t) => all.iter().min_by(|p, q| far(p, t).total_cmp(&far(q, t))),
-    };
-    best.copied().ok_or_else(|| "the side world has no place for a frag of this species".into())
+    match tank {
+        None => all.first().copied(),
+        Some(t) => all.iter().min_by(|p, q| far(p, t).total_cmp(&far(q, t))).copied(),
+    }
 }
 
 /// What a frag did over its last day: how far its polyps were out and how strongly it
@@ -215,7 +222,9 @@ pub fn side_world(seed: u64, water: &HeldWater) -> World {
 }
 
 /// As `side_world`, with the parameters and the lamp (its channels, caps, schedule and
-/// moonlight) of `tank` if one is given. In either, a touch takes no tissue
+/// moonlight) of `tank` if one is given; the lamp's channels are then scaled together so
+/// that the frag's place (`site_for`) gets the noon light of the tank's place (light is
+/// linear in the lamp's output; the spectrum is the tank's). In either, a touch takes no tissue
 /// (`coral.disturb_loss` is 0), and the corals meet the open water without plumes.
 pub fn side_world_of(seed: u64, water: &HeldWater, tank: Option<&Tank>) -> World {
     let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed };
@@ -233,6 +242,15 @@ pub fn side_world_of(seed: u64, water: &HeldWater, tank: Option<&Tank>) -> World
     // The hatchery works out no plumes (spec 4.5 of the completion of stage 2, the owner).
     world.plumes = false;
     world.hold_water(water);
+    if let Some(t) = tank {
+        let all = sites(&world, &NoonLight::of(&world), t.species);
+        if let Some(site) = nearest(&all, Some(t)).filter(|s| s.noon_par > 0.0 && t.noon_par > 0.0) {
+            let scale = t.noon_par / site.noon_par;
+            for channel in &mut world.equip.lamp.channels {
+                channel.max_umol *= scale;
+            }
+        }
+    }
     world
 }
 
@@ -950,27 +968,37 @@ pub(crate) mod tests {
         assert_eq!(w.corals.colonies.len(), 2, "the tank itself is not changed");
     }
 
-    /// With a tank the side world has its lamp and parameters, and the frag stands where the
-    /// current and the noon light are nearest those of the tank's place.
+    /// With a tank the side world has its parameters and its lamp's spectrum, the frag stands
+    /// where the current is nearest that of the tank's place, and the lamp is scaled so that
+    /// the frag there gets the tank's place's noon light, even where the small tank has no
+    /// place as bright.
     #[test]
     fn with_a_tank_the_frag_stands_in_its_current_and_light() {
         let (w, s) = base();
         let noon = NoonLight::of(&w);
         let all = sites(&w, &noon, 1);
-        // a "tank" whose place is one of the side world's own, far down the list
+        // a "tank" whose place has the current of one of the side world's own, far down the
+        // list, and twice the light of the brightest
         let wanted = all[all.len() * 2 / 3];
+        let brightest = all.iter().map(|s| s.noon_par).fold(0.0, f64::max);
         let mut tank = Tank::of(&w, 1).unwrap();
         assert!(tank.flow_m_s > 0.0 && tank.noon_par > 0.0, "{tank:?}");
-        (tank.flow_m_s, tank.noon_par) = (wanted.flow_m_s, wanted.noon_par);
+        (tank.flow_m_s, tank.noon_par) = (wanted.flow_m_s, 2.0 * brightest);
         let found = site_for(&w, 1, Some(&tank)).unwrap();
-        assert_eq!((found.flow_m_s, found.noon_par), (wanted.flow_m_s, wanted.noon_par));
-        // the lamp and the parameters are the tank's
-        tank.equip.lamp.channels[0].max_umol *= 0.5;
+        assert_eq!(found.flow_m_s, wanted.flow_m_s);
         tank.params.coral.touch_fade_s *= 2.0;
-        let side = side_world_of(3, &s.water, Some(&tank));
-        assert_eq!(side.equip.lamp, tank.equip.lamp);
+        let side = side_world_of(s.seed, &s.water, Some(&tank));
         assert_eq!(side.params.coral.touch_fade_s, tank.params.coral.touch_fade_s);
-        assert_ne!(side.equip.lamp, w.equip.lamp);
+        let there = site_for(&side, 1, Some(&tank)).unwrap();
+        assert_eq!((there.at, there.flow_m_s), (found.at, found.flow_m_s), "the lamp moves no frag");
+        assert!((there.noon_par / tank.noon_par - 1.0).abs() < 1e-6, "{} against {}", there.noon_par, tank.noon_par);
+        // the lamp's channels are scaled together: the spectrum is the tank's
+        let scale = side.equip.lamp.channels[0].max_umol / tank.equip.lamp.channels[0].max_umol;
+        assert!(scale > 1.0, "{scale}");
+        for (a, b) in side.equip.lamp.channels.iter().zip(&tank.equip.lamp.channels) {
+            assert!((a.max_umol / b.max_umol / scale - 1.0).abs() < 1e-12);
+            assert_eq!(a.spectrum, b.spectrum);
+        }
     }
 
     /// A frag's behaviour is the mean of its patches over the last day, lit and dark apart.

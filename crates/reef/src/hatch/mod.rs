@@ -185,6 +185,8 @@ pub fn hatch(
         "place": [site.at.0, site.at.1],
         "flow_m_s": site.flow_m_s,
         "noon_par": site.noon_par,
+        "lamp_scale": s.tank.as_ref().map(|t| base.equip.lamp.channels.first().map_or(1.0, |c| c.max_umol)
+            / t.equip.lamp.channels.first().map_or(1.0, |c| c.max_umol)),
         "version": env!("CARGO_PKG_VERSION"),
     });
     if s.resume.is_none() {
