@@ -119,7 +119,8 @@ pub struct Volumes {
     pub face_m2: f64,
     /// Open water of all three layers, which pumps keep mixed. Shrinks with evaporation.
     pub pool_m3: f64,
-    /// Pore water per slot: the rock layer's slots, then the front layer's (`with_front`). A
+    /// Pore water per slot: the rock layer's slots, then the front layer's, then the glass's
+    /// tiles (`with_front`). A
     /// rock cell's pore water is split between its surface (`rock_surface_share`) and its
     /// inside (the rest).
     pub pore_water_m3: Vec<f64>,
@@ -181,6 +182,19 @@ fn slot_waters(grid: &Grid, cell_m3: f64, p: &Params) -> (Vec<f64>, Vec<f64>) {
     (crowd_m3, pore_water_m3)
 }
 
+/// Per glass tile: the water crowding is counted against and the pore water, as a rock face's
+/// per area of its open part (a smooth face: `face_relief` is not applied). Corals standing at
+/// the pane do not change them.
+fn glass_waters(cfg: &WorldConfig, front: &Grid, p: &Params) -> (Vec<f64>, Vec<f64>) {
+    let per_m2 = p.physics.porosity_rock / p.physics.rock_sigma;
+    let area = crate::glass::tile_area_m2(cfg);
+    let crowd_m3: Vec<f64> = (0..crate::glass::n_tiles(front.w, front.h))
+        .map(|t| crate::glass::open_share(front, None, t) * area * per_m2)
+        .collect();
+    let pore_water_m3 = crowd_m3.iter().map(|c| p.physics.rock_surface_share * c).collect();
+    (crowd_m3, pore_water_m3)
+}
+
 impl Volumes {
     /// The volumes of a tank whose front layer is all water: the slots of `grid` alone.
     /// `volume_factor` is the current water level relative to full (1.0).
@@ -203,6 +217,9 @@ impl Volumes {
     pub fn with_front(cfg: &WorldConfig, grid: &Grid, front: &Grid, p: &Params, volume_factor: f64) -> Volumes {
         let mut vol = Volumes::new(cfg, grid, p, volume_factor);
         let (crowd_m3, pore_water_m3) = slot_waters(front, cfg.cell_m3_of(Layer::Front), p);
+        vol.crowd_m3.extend(crowd_m3);
+        vol.pore_water_m3.extend(pore_water_m3);
+        let (crowd_m3, pore_water_m3) = glass_waters(cfg, front, p);
         vol.crowd_m3.extend(crowd_m3);
         vol.pore_water_m3.extend(pore_water_m3);
         vol.pool_m3 = full_pool_m3(cfg, grid, front.n_porous()) * volume_factor;
@@ -233,6 +250,25 @@ mod tests {
     use crate::grid::CellKind;
     use crate::layout::generate_layout;
     use crate::params::Params;
+
+    #[test]
+    fn a_glass_tiles_water_follows_its_open_share() {
+        let w = crate::testutil::small_world(7);
+        let (vol, p, g) = (w.volumes(), &w.params, w.glass_base());
+        let tiles = crate::glass::n_tiles(w.grid.w, w.grid.h);
+        assert_eq!(vol.crowd_m3.len(), g + tiles);
+        assert_eq!(vol.pore_water_m3.len(), g + tiles);
+        let full = crate::glass::tile_area_m2(&w.cfg) * p.physics.porosity_rock / p.physics.rock_sigma;
+        for t in 0..tiles {
+            let share = crate::glass::open_share(&w.front, None, t);
+            assert!((vol.crowd_m3[g + t] - share * full).abs() <= 1e-15 * full, "tile {t}");
+            assert!(
+                (vol.pore_water_m3[g + t] - p.physics.rock_surface_share * vol.crowd_m3[g + t]).abs() <= 1e-15 * full
+            );
+        }
+        let shares: Vec<f64> = (0..tiles).map(|t| crate::glass::open_share(&w.front, None, t)).collect();
+        assert!(shares.contains(&1.0) && shares.contains(&0.0), "open tiles above the bed, closed ones in it");
+    }
 
     #[test]
     fn field_numbering() {
@@ -299,8 +335,8 @@ mod tests {
         let want = 0.006 * 0.006 * (3.0 * 0.20 + 4.0 * 0.12 + 6.0 * 0.08);
         assert!((v.pool_m3 - want).abs() < 1e-12 * want);
         // the slice's slots (rock, two sand, the rock's inside, its face), then the front's two
-        // sand slots
-        assert_eq!(v.pore_water_m3.len(), 7);
+        // sand slots, then the glass's tiles
+        assert_eq!(v.pore_water_m3.len(), 7 + crate::glass::n_tiles(g.w, g.h));
         let front_cell = 0.006 * 0.006 * 0.12;
         for slot in 5..7 {
             assert!((v.pore_water_m3[slot] - p.physics.porosity_sand * front_cell).abs() < 1e-18);
@@ -308,7 +344,7 @@ mod tests {
         }
         assert_eq!(v.pore_water_m3[..5], Volumes::new(&cfg, &g, &p, 1.0).pore_water_m3[..]);
         let own = Volumes::of_front(&cfg, &front, &p);
-        assert_eq!(own.pore_water_m3[..], v.pore_water_m3[5..]);
+        assert_eq!(own.pore_water_m3[..], v.pore_water_m3[5..7]);
         assert!((own.cell_m3 - front_cell).abs() < 1e-18 && (own.face_m2 - 0.006 * 0.12).abs() < 1e-18);
     }
 

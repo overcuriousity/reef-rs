@@ -27,7 +27,7 @@ use crate::plume::{Plume, PlumeDay};
 use crate::strain::Registry;
 
 /// What the upgrade says it changed, for `reef migrate`.
-pub const NOTE: &str = "format 13 upgraded to 14: the tank holds animals, none yet; Pocillopora catches copepods; the parameters gain the animals' section";
+pub const NOTE: &str = "format 13 upgraded to 14: the tank holds animals, none yet; Pocillopora catches copepods; the parameters gain the animals' section; the front glass gains its tiles of film, bare, their water taken from the open water";
 
 /// The parameters as format 13 held them: every section of today but the animals'.
 #[derive(Clone, Serialize, Deserialize)]
@@ -382,12 +382,13 @@ impl World {
             plume_day: self.plume_day,
             cache: None,
         };
-        (world, vec![NOTE.to_string()])
+        (with_bare_glass(world), vec![NOTE.to_string()])
     }
 
     /// A current tank as format 13 stores it: its animals and the values format 14 added left
     /// out. `v12` writes its upgrade so, and the tests their tanks of format 13.
     pub fn from_world(w: crate::world::World) -> World {
+        let w = without_glass(w);
         World {
             params: Params::from_current(&w.params),
             corals: Corals::from_current(&w.corals),
@@ -415,4 +416,56 @@ impl World {
             plume_day: w.plume_day,
         }
     }
+}
+
+/// A tank of format 13 with the glass of format 14 added after both layers' slots: one bare tile
+/// of film per `crate::glass` tile, its pore water the open water's, taken from the open water.
+fn with_bare_glass(mut w: crate::world::World) -> crate::world::World {
+    let (from, n) = (w.glass_base(), w.n_slots());
+    for f in w.pore.f.iter_mut() {
+        f.resize(n, 0.0);
+    }
+    for s in &mut w.reg.strains {
+        s.pore_c.resize(n, 0.0);
+        s.active.resize(n.div_ceil(crate::net::BLOCK), false);
+    }
+    let vol = w.volumes();
+    // the glass's water is the open water's: shared so that both hold the same concentration
+    let glass_m3: f64 = vol.pore_water_m3[from..n].iter().sum();
+    for f in 0..N_FIELDS {
+        let conc = w.pool[f] / (vol.pool_m3 + glass_m3);
+        for slot in from..n {
+            let amount = conc * vol.pore_water_m3[slot];
+            w.pore.f[f][slot] = amount;
+            w.pool[f] -= amount;
+        }
+    }
+    w
+}
+
+/// A current tank without its glass, as format 13 holds it: the glass's pore water goes to the
+/// open water, and its film to the open water as particles (as `dynamics::bury` books a
+/// strain's biomass).
+pub(crate) fn without_glass(mut w: crate::world::World) -> crate::world::World {
+    use crate::fields::Field;
+    use crate::inventory::{BIOMASS_N_PER_C, BIOMASS_P_PER_C};
+    let from = w.glass_base();
+    for f in 0..N_FIELDS {
+        w.pool[f] += w.pore.f[f][from..].iter().sum::<f64>();
+        w.pore.f[f].truncate(from);
+    }
+    for s in &mut w.reg.strains {
+        let c: f64 = s.pore_c[from..].iter().sum();
+        w.pool[Field::PomC as usize] += c;
+        w.pool[Field::PomN as usize] += c * BIOMASS_N_PER_C;
+        w.pool[Field::PomP as usize] += c * BIOMASS_P_PER_C;
+        s.pore_c.truncate(from);
+        s.active.truncate(from.div_ceil(crate::net::BLOCK));
+    }
+    for slot in w.best_slot.iter_mut() {
+        if slot.is_some_and(|s| s >= from) {
+            *slot = None;
+        }
+    }
+    w
 }
