@@ -500,6 +500,8 @@
 //!   the surface row or come within 2 cells of another colony, or if the tank holds as many
 //!   patches as it may. `brain` `{"Stock":n}` gives the frag network n of its species' stock
 //!   (best first); refused if the stock holds no such network;
+//!   `{"WipeGlass":{}}` wipes the inside of the front glass: its film goes into the water as
+//!   particles;
 //!   `{"RemoveCoral":{"id":n}}` takes a colony out, living or dead;
 //!   `{"CutStalk":{"id":n,"stalk":k}}` cuts stalk k (the index into the colony's stalks, in
 //!   the order the shapes picture sends them) off the soft colony n; its matter leaves the

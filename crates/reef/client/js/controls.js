@@ -94,6 +94,8 @@ export function commandFor(form, values) {
       return { SetWaterChanger: { every_days: number(values, "every_days"), fraction: share(values) } };
     case "WaterChange":
       return { WaterChange: { fraction: share(values) } };
+    case "WipeGlass":
+      return { WipeGlass: {} };
     case "SetUtcOffset":
       return { SetUtcOffset: { minutes: number(values, "minutes") } };
     default:

@@ -226,6 +226,9 @@ pub enum Command {
         x: usize,
         y: usize,
     },
+    /// Wipe the inside of the front glass clean: its film goes into the open water as
+    /// particles; its water stays.
+    WipeGlass {},
     /// Take a colony out, living or dead: all it is made of leaves the tank.
     RemoveCoral {
         id: u32,
@@ -389,7 +392,7 @@ pub fn validate(cmd: &Command, cfg: &WorldConfig, n_channels: usize) -> Result<(
             check("moonlight end", *end_s as f64, 0.0, 86399.0, false)
         }
         Command::AddCoral { x, y, .. } => in_fine_grid(cfg, *x, *y),
-        Command::RemoveCoral { .. } | Command::CutStalk { .. } => Ok(()),
+        Command::RemoveCoral { .. } | Command::CutStalk { .. } | Command::WipeGlass {} => Ok(()),
         Command::Disturb { x, y, radius_cells, .. } => {
             in_fine_grid(cfg, *x, *y)?;
             check("disturbance radius in fine cells", *radius_cells as f64, 1.0, 20.0, false)
