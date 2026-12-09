@@ -1548,7 +1548,6 @@ Display choices, in `crates/reef/client/js/night.js`; nothing in the simulation 
   was 0 to 5 of 255 and showed as bands. The page takes the light picture without rounding it back
   to bytes.
 
-
 ## 2026-12-07: xenia's shop frag is a short stalk
 
 - `coral::frag::SOFT_FRAG_M` = 0.015 m, new (the owner, 2026-12-07: the frag as the animal is; a
@@ -2280,11 +2279,60 @@ The rule's dials, in this order: `night_light`, `food_half`, `turn_most`, `rise_
 - `night_light`, `rise_speed` and `breed_reserve` keep their values. The rule's citation of
   Alldredge & King 1977 (Mar. Biol. 41:317) was checked (abstract, 2026-12-09) and is correct.
 
+## 2026-12-09: the trochus forager (stage 3, patch 2b)
+
+No value in `default.toml` changed. The trochus snail became the first forager species
+(`animals/trochus/species.toml`, plan `2026-12-09-stage3-patch2b-trochus-forager.md`). Its body
+numbers are frozen in its file with their sources (read 2026-12-09) or marked "assumption" or
+"author's call", before any simulation outcome was seen. The values that rest on no measurement
+of a trochid and change behaviour most: `graze_rate` (derived from juvenile growth and a
+temperate trochoid's growth efficiency, since no ingestion rate could be opened), `tan_tol` and
+`no2_tol` (from an abalone), `o2_min`, `reserve_max`, `anoxia_hours` (assumptions), and
+`sink_speed` (derived from shell density and drag). `c_adult` and `resp_25` extrapolate juvenile
+relations (1 to 10 mm) to a trade snail of 25 mm; one abstract suggests three times more tissue.
+
+The plan's author's calls, fixed here before any outcome was seen:
+
+- **Network:** `F_IN` = 32 senses, `F_HID` = 16 hidden units fed back into themselves at the
+  next step, 7 outputs in the swarm's order (`SOUT_*`).
+- **Learned weights** bounded at `W_LEARN_MAX` = 4.0.
+- **Modulating signal** `m = tanh(k_gain·gain + k_harm·harm_gained + k_bias)`, the three weights
+  inherited (`ForagerNet::modw`); gain is `ln(1 + assimilated carbon / body carbon per day)`,
+  harm the harm gained per day.
+- **Hebbian trace** summed every step (10 s) and applied, averaged, on body steps (every
+  `COR_EVERY` steps).
+- **Starting plasticity** drawn from a normal of spread 0.01 per number, `eta` = 0.05, `modw` =
+  [1, −1, 0].
+- **Seed rule and fit** (Task 8): the rule's form (hold and eat always; crawl fast where food is
+  little, slowly where it is rich; turn up the taste gradient above 0.05, turn right when
+  blocked; cross frontwards or backwards where the taste there is better by 0.1), fitted by ridge
+  regression (λ = 1e-3) on the output layer, then a (1+1) evolution strategy of 2,000 tries over
+  all inherited weights.
+- **Stock size** 8 nets.
+- **Representation:** one simulated trochus stands for 3 real snails (owner, 2026-12-09), its
+  per-head numbers times 3 through `AnimalBody::per_representative`. A face cell's film runs
+  through its layer's whole depth, so the films are the full tank's; a keeper's real stocking is
+  then grazed as in a real tank while a third as many snails are drawn. On the glass a 24 mm tile
+  under one simulated snail is grazed as by three: the total stays right, the tracks are fewer.
+- **Shop suggestion** `round(tank litres / (stocking_l_per_head × represents))` simulated snails,
+  with `stocking_l_per_head` = 30 L per real snail (keepers' 19 to 38 L).
+- **Rock trochus:** a new tank's live rock brings one young simulated trochus (3 real) with
+  chance `rock_chance` = 1/3 (owner, 2026-12-09: a small number by chance), paid from the rock's
+  dead material as the copepods are. No source names *Trochus* or *Tectus* arriving on rock;
+  keepers report other small trochids (*Stomatella*) among the commonest hitchhikers.
+- `max_foragers` = 200 per tank.
+- The shop places a snail on the nearest surface within 4 fine cells.
+- The glass's grazers lose their stand-in death while at least one living animal of a species
+  with `walks_glass` is in the tank.
+- A crawler that lets go of the glass or a surface sinks at its species' `sink_speed`.
+- **Life stages:** a "young" stage up to a snail of about 5 mm (90 days) and an "adult" stage
+  that grows to the trade size in 300 days. Real trochus mature at about 6 cm and two years; the
+  brood numbers are read from patch 2c on, which revisits this.
+
 ## Appendix: the rock design numbers of 2026-12-04 (stage 1, plan 5)
 
 Moved here from the plan when the plan was removed; `default.toml` cites it for `k_trap` and
 the other rock parameters of that day. The figures are of the 3 mm grid of stage 1.
-
 
 From the oxygen diagnosis, measured on the plan-4 day-82 reference tank (19:39 tank time) and derived. W = pore water of one rock cell = 0.40 × 5.85e-6 m³ = 2.34e-6 m³. Open water 0.3386 m³. Saturation ≈ 0.21 mol/m³ O2.
 

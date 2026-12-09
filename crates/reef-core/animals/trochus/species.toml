@@ -1,0 +1,119 @@
+# Trochus, a top snail: the film grazer of the stage 3 cast and its first forager.
+#
+# Every number is { value, unit, source }. `source` is a citation with the date it was read, the
+# word "assumption", or "author's call"; a paper that was cited by another but not opened makes
+# its value an assumption. Frozen on 2026-12-09 before any simulation outcome was seen
+# (docs/params-changelog.md, "2026-12-09: the trochus forager (stage 3, patch 2b)"). Every later
+# change is recorded there.
+#
+# The name, checked 2026-12-09 on WoRMS (marinespecies.org, records read 2026-12-09): the
+# trade's "trochus" are Trochus and Tectus spp. Trochus niloticus Linnaeus, 1767 (AphiaID 216345)
+# is a superseded combination of Rochia nilotica (AphiaID 1251282, Tegulidae; Tectus niloticus,
+# AphiaID 449924, is unaccepted). Tectus (AphiaID 205149, e.g. T. fenestratus 567234, T. pyramis
+# 216328) is in Tegulidae too; Trochus Linnaeus, 1758 (AphiaID 138598, e.g. T. maculatus 216349)
+# stays in Trochidae. Most numbers below come from the hatchery literature on Rochia nilotica,
+# the best studied of them; the tank's snail is "Trochus sp." as the trade sells it.
+#
+# Sources opened on 2026-12-09 (cited below by their short name):
+#   [YL97]  Yi and Lee 1997, ACIAR Proc. 79:69-75 (T. niloticus juveniles, 28-31 C), full text.
+#   [GL97a] Gimin and Lee 1997, ACIAR Proc. 79:64-68 (salinity and early growth), full text.
+#   [GL97b] Gimin and Lee 1997, ACIAR Proc. 79:52-59 (reproductive cycle), full text.
+#   [DW97]  Dwiono, Makatipu and Pradina 1997, ACIAR Proc. 79:33-37 (hatchery), full text.
+#   [LA97a] Lambrinidis, Luong-Van and Renaud 1997, ACIAR Proc. 79:118-123 (growth on algae),
+#           full text.
+#   [LA97b] Lambrinidis, Luong-Van and Renaud 1997, ACIAR Proc. 79:104-108 (food preference),
+#           full text.
+#   [NA89]  Nash 1989, Hatchery production of trochus in Vanuatu, FAO/SPADP Field Doc. 90/4,
+#           full text.
+#   [LO15]  Lorrain et al. 2015, Aquat. Biol. 23:167-182 (Tectus niloticus in situ metabolism,
+#           22-27 C), full text.
+#   [JO15]  Jolivet et al. 2015, Movement Ecology 3:26 (accelerometry), full text.
+#   [MI21]  Minuti et al. 2021, Front. Mar. Sci. 8:643377 (Trochus maculatus), full text.
+#   [SM79]  Smith 1979, MSc thesis, Univ. Guam (growth of T. niloticus), full text.
+#   [DO11]  Dolorosa 2011, PhD thesis, Univ. East Anglia, full text.
+#   [SO97]  Soekendarsai, Palinggi and Santosa 1997, Phuket Mar. Biol. Cent. Spec. Publ.
+#           (shell size and weight), abstract only.
+#   [PA71]  Paine 1971, Limnol. Oceanogr. 16:86-98 (Tegula funebralis energy flow), abstract.
+#   [HA99]  Harris 1999, PhD thesis, Univ. Tasmania (greenlip abalone water quality), abstract.
+#   [AR]    webmineral.com/data/Aragonite.shtml (aragonite density), page.
+# Keepers' pages (read 2026-12-09): [SAB] saltwateraquariumblog.com/trochus-snail-care-trochus-spp/;
+# [PYR] podyourreef.com, "saltwater snails for reef tanks"; [RB] reefbuilders.com 2024-01-24,
+# "Stomatella snails are the unsung heroes of clean-up crew"; [PT20] Patoka et al. 2020,
+# NeoBiota 61:33-46 (hitchhikers in the ornamental trade), full text.
+# Not opened (cited by others): Klumpp and Pulfrich 1989, Coral Reefs 8:135 (ingestion of Trochus
+# pyramis; the source a grazing rate should come from), Castell 1997, Heslinga 1981, Nash 1993.
+#
+# A trade trochus is 2 to 4 cm across [SAB]; the numbers per head are for a snail of 25 mm basal
+# width. [YL97]'s relations were fitted on snails of 1 to 10 mm; their use at 25 mm is an
+# extrapolation, and [SO97] reports about three times more soft tissue at 26 mm.
+
+name = "trochus"
+latin = "Trochus sp. (trade trochus: Trochus, Tectus and Rochia spp.)"
+origin = "Indo-Pacific reef flats and lagoons, on hard bottom and rubble; sold to keepers as a grazer of films on rock and glass"
+plan = "Forager"
+represents = { value = 3, unit = "real animals per simulated animal", source = "owner's call, 2026-12-09 (plan 2026-12-09-stage3-patch2b-trochus-forager.md): the films run through each layer's whole depth, so they are the full tank's; one simulated snail stands for three, its carbon and grazing the three's together" }
+scent = { value = [-0.3, 0.6, 0.4, -0.2], unit = "-", source = "author's call (a species' fixed scent; what it means is for learning to find, framework design section 2)" }
+
+[body]
+c_adult = { value = 2.0e-3, unit = "mol C per head (structure)", source = "[YL97] read 2026-12-09: soft-body dry weight Dw = 0.054 W^2.172 mg (W basal width, mm), 59 mg at 25 mm (an extrapolation beyond their 1 to 10 mm); 40 % carbon of dry tissue is an assumption (no carbon content of trochid tissue was found): 24 mg C. [SO97] (abstract) reports 0.93 g soft wet weight at 2.6 cm, which would be about three times more" }
+c_egg = { value = 7.2e-9, unit = "mol C per egg", source = "Pradina et al. 1997, ACIAR Proc. 79:47-51 (read 2026-12-09): the monthly mean oocyte diameter peaks at 118 um; a sphere of that size at the density of water, 20 % of it dry and half of that carbon (assumptions), 0.086 ug C; computed by the author 2026-12-09, read from patch 2c on" }
+reserve_max = { value = 0.3, unit = "share of structural carbon", source = "assumption: enough for some ten days of upkeep at resp_25; snails store glycogen, no reserve share of a trochid was found 2026-12-09" }
+resp_25 = { value = 0.027, unit = "mol O2 per mol C per day at 25 degrees C", source = "[YL97] read 2026-12-09: oxygen consumption Ocr = 1131.655 / W^1.139 ul O2 per h per g total wet weight at 30 C, with total wet weight Tw = 0.305 W^2.787 mg: at W = 25 mm 29 ul per h per g of 2.4 g, 3.1 umol O2 per h, against 24 mg C 0.037 mol O2 per mol C per day at 30 C; scaled to 25 C with q10 (/ 1.36); computed by the author 2026-12-09. [LO15] (51 to 121 mm snails in the field) gives 8 to 19 umol O2 per g ash-free dry mass per h, lower for those larger snails" }
+q10 = { value = 1.85, unit = "-", source = "[MI21] read 2026-12-09: Trochus maculatus acclimated at 28 C under 400 ppm CO2, Q10 1.85 (1.65 at 31 C)" }
+assim = { value = 0.7, unit = "share", source = "[PA71] abstract read 2026-12-09: an assimilation efficiency of about 70 % in the herbivorous trochoid Tegula funebralis (temperate, macroalgae; no trochid or tropical value was found)" }
+clearance = { value = 1.0e-12, unit = "m3 water per head per s", source = "assumption: a grazer of films that takes next to nothing from the open water (0.09 mL per day; the value only has to be above 0)" }
+graze_rate = { value = 2.8e-9, unit = "mol C per head per s at full eating", source = "derived by the author 2026-12-09, no ingestion rate of a trochid could be opened: [LA97a] read 2026-12-09, 15.5 mm juveniles on mixed benthic microalgae grew 0.013 g total fresh weight per day; by [YL97]'s relations that is 0.43 mg soft dry, 0.17 mg C per day (40 % carbon assumed); at [PA71]'s gross growth efficiency of 16.7 % an intake of 1.0 mg C per day, 0.12 of the body's carbon per day, taken at 25 mm as 2.9 mg C per day. About three times the upkeep at resp_25 after assimilation" }
+speed_swim = { value = 0.0, unit = "m per s", source = "a snail does not swim; one that lets go sinks (sink_speed)" }
+speed_crawl = { value = 5.0e-4, unit = "m per s", source = "[JO15] read 2026-12-09: small snails (about 85 mm) travelled 26.3 m in 71 h while active about 269 min per day, about 0.55 mm per s while moving; computed by the author 2026-12-09" }
+tan_tol = { value = 1.2, unit = "mol total ammonia N per m3 at full stress", source = "[HA99] abstract read 2026-12-09, greenlip abalone (a vetigastropod; no trochid value was found): half died in 125 h at 1.025 mg free ammonia N per L; as total ammonia at pH 8.2 and 25 C (6 % free, assumption) 17 mg N per L, 1.2 mol per m3" }
+no2_tol = { value = 0.56, unit = "mol nitrite N per m3 at full stress", source = "[HA99] abstract read 2026-12-09, greenlip abalone: growth depressed across 0.56 to 7.80 mg nitrite N per L; the top of that range, 7.8 mg per L, taken as full stress (no trochid value was found)" }
+o2_min = { value = 0.06, unit = "mol O2 per m3", source = "assumption (about 2 mg per L, no stress above 4 mg per L): no hypoxia tolerance of a trochid was found 2026-12-09; [HA99] abstract: abalone growth falls below 7.4 mg per L; [DO11] read 2026-12-09 cites Rao 1937 (not opened) for trochus dying in aquaria without aeration" }
+temp_min = { value = 18.0, unit = "degrees C", source = "[YL97] read 2026-12-09: oxygen consumption flat from 18 to 26 C, and below the optimum the snails closed their opercula; the lowest temperature they tested taken as the limit (assumption)" }
+temp_max = { value = 34.0, unit = "degrees C", source = "[YL97] read 2026-12-09: \"stress sets in when the temperature exceeds 34 C\"; [MI21]: upper lethal 47.5 C in a fast ramp" }
+lifespan_days = { value = 5479.0, unit = "days", source = "[LO15] read 2026-12-09, citing Castell 1997: \"typical lifespan is 15 to 20 yr\"; 15 years taken. [SM79]: over 12 years to 95 % of the largest size" }
+starve_days = { value = 150.0, unit = "days", source = "[LA97a] read 2026-12-09: 15.5 mm juveniles unfed for 79 days did not die and lost little weight; [DO11] read 2026-12-09: juveniles withstand more than five months of little food in cages. A hazard of 1 / 150 per day after the reserve leaves most alive after 79 days (author's call 2026-12-09)" }
+anoxia_hours = { value = 12.0, unit = "h, mean time to death without oxygen", source = "assumption (a snail can close its operculum; no anoxia tolerance of a trochid was found 2026-12-09)" }
+harm_per_day = { value = 1.0, unit = "harm per day at full stress", source = "assumption (as the copepod)" }
+heal_per_day = { value = 0.5, unit = "share of the harm per day without stress", source = "assumption (as the copepod)" }
+feed_share = { value = 0.0, unit = "share of the kind's living carbon per day", source = "author's call: the trochus grazes films only; the keeper's food is not meant for it" }
+brood_size = { value = 25000.0, unit = "young per adult head and spawning", source = "[NA89] read 2026-12-09: 5,000 to 100,000 eggs per spawning in Vanuatu (half a million to two million on the Great Barrier Reef for large snails); 50,000 taken and halved because half the adults are female ([GL97b]: sexes 411 to 394). Read from patch 2c on" }
+brood_reserve = { value = 0.15, unit = "share of structural carbon", source = "assumption: 25,000 eggs of c_egg are 0.1 of c_adult, with a margin; read from patch 2c on" }
+brood_days = { value = 30.0, unit = "days", source = "assumption: [NA89] read 2026-12-09, spawning near the new moon; [GL97b] two peaks a year and minor spawning all year; one spawning a lunar month at most taken. Read from patch 2c on" }
+sink_speed = { value = 0.2, unit = "m per s", source = "derived by the author 2026-12-09, no sinking speed of a snail was found: a 25 mm snail of 2.4 g total wet weight ([YL97]) is nearly all shell; shell of aragonite (2.93 g per cm3, [AR]; that trochid shell is all aragonite is an assumption) and 0.3 g tissue give about 2.35 g per cm3; falling with a drag coefficient of 1 (assumption) across 25 mm in seawater, about 0.23 m per s, rounded down for tumbling" }
+
+[forager]
+walks_glass = true
+sold = true
+stocking_l_per_head = { value = 30.0, unit = "litres of tank per real snail", source = "keepers' pages read 2026-12-09: [PYR] one trochus per 5 to 10 gallons (19 to 38 L); [SAB] at least 10 gallons (38 L) for one trochus. 30 L taken within that range (author's call)" }
+rock_chance = { value = 0.3333333333333333, unit = "chance per new tank", source = "author's call (owner, 2026-12-09: a small number by chance). Keepers report small trochid snails among wild live rock's hitchhikers: [RB] read 2026-12-09, Stomatella (Trochidae) among the most common hitchhikers; [PT20] read 2026-12-09, Stomatella sp. arriving unseen with ornamentals from Indonesia. No source names Trochus or Tectus themselves arriving on rock" }
+
+[[stage]]
+name = "young"
+days = { value = 90.0, unit = "days", source = "[GL97a] read 2026-12-09: 9-day postlarvae 0.4 mm, about 3.3 mm two months later at 35 ppt; [NA89]: visible to the eye a month after settling. About 90 days to 5 mm (computed by the author 2026-12-09)" }
+c_share = { value = 0.02, unit = "share of c_adult", source = "[YL97] read 2026-12-09, Table 1: 1.21 mg soft-body dry weight at 4.91 mm, against 59 mg at 25 mm: a snail about 5 mm across, as arrives with rock" }
+breeds = false
+
+[[stage]]
+name = "adult"
+days = { value = 300.0, unit = "days to grow from the young size to c_adult", source = "[SM79] read 2026-12-09: about 25 mm of basal width a year in the first three years (Lt = 146.5 (1 - exp(-0.2462 t))); from 5 to 25 mm in about 300 days. The stage lasts until death; its days set only how fast it grows. Real trochus mature only at about 6 cm and 2 years ([LO15] citing Castell 1997), which patch 2c revisits" }
+c_share = { value = 1.0, unit = "share of c_adult", source = "by definition" }
+breeds = true
+
+# What a trochus eats: the microalgal film first. Mixed benthic microalgae had the highest feeding
+# index of the foods offered ([LA97b] read 2026-12-09), hatchery juveniles graze out cultured
+# sessile diatoms ([DW97] read 2026-12-09). The weights are the author's calls.
+[[food]]
+food = { Strains = { ability = "Photo" } }
+weight = { value = 1.0, unit = "preference 0 to 1", source = "[LA97b] read 2026-12-09: mixed benthic microalgae preferred; the weight is the author's call" }
+
+[[food]]
+food = { Strains = { ability = "Shell" } }
+weight = { value = 1.0, unit = "preference 0 to 1", source = "[DW97] read 2026-12-09: juveniles graze out the cultured sessile diatom (Navicula); the weight is the author's call" }
+
+[[food]]
+food = { Strains = { ability = "AerobicHet" } }
+weight = { value = 0.5, unit = "preference 0 to 1", source = "assumption (bacteria are scraped with the film; the weight is the author's call)" }
+
+[[food]]
+food = "Particles"
+weight = { value = 0.3, unit = "preference 0 to 1", source = "assumption (detritus lying in the film is scraped with it; the weight is the author's call)" }

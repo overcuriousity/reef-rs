@@ -1655,6 +1655,7 @@ impl World {
         use crate::animal::breed::breed;
         use crate::animal::motion::{Moved, move_animal};
         use crate::animal::senses::{fine_cell, sense_rule, water_conc};
+        use crate::animal::species::AnimalDef;
         const SALT_BODY: u64 = 0xA41B_0001;
         const SALT_BREED: u64 = 0xA41B_0002;
         if self.animals.list.is_empty() {
@@ -1668,8 +1669,10 @@ impl World {
             .par_iter_mut()
             .map(|a| {
                 let out = match world.animals.defs.get(a.species as usize) {
-                    Some(def) => def.rule.decide(&sense_rule(world, cache, def, a), &a.dials, &def.body),
-                    None => {
+                    Some(def @ AnimalDef { rule: Some(rule), .. }) => {
+                        rule.decide(&sense_rule(world, cache, def, a), &a.dials, &def.body)
+                    }
+                    _ => {
                         let mut still = [0.5; S_OUT];
                         still[SOUT_EAT] = 0.0;
                         still

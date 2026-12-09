@@ -241,6 +241,6 @@ pub(crate) mod tests {
         assert!(many.elements().rel_diff(each.scaled(40.0)) < 1e-12);
         assert!((many.carbon_by_species()[0] - 40.0 * a.carbon()).abs() < 1e-18);
         assert_eq!(Animals::default().elements(), Elements::default());
-        assert_eq!(Animals::new().carbon_by_species(), [0.0]);
+        assert_eq!(Animals::new().carbon_by_species(), [0.0, 0.0]);
     }
 }

@@ -1,0 +1,21 @@
+# The sheet of the trochus: what a keeper reads about it.
+#
+# Every care statement says what the snail does in this simulation, and names the publication
+# that the behaviour rests on, with the date it was read.
+
+summary = "A top snail two to four centimetres across, with a conical shell in oblique mottled bands. It crawls over rock, sand and the front glass and scrapes the films of small algae and bacteria from them. One snail in the tank stands for three."
+
+origin = "Indo-Pacific reef flats and lagoons. Keepers buy it as a grazer of films; now and then a new tank's live rock brings a young one."
+
+[[care]]
+text = "It grazes the films of small algae and diatoms on rock and glass, and cleans the glass where it crawls."
+source = "Lambrinidis, Luong-Van & Renaud 1997, ACIAR Proc. 79:104 (read 2026-12-09); Dwiono, Makatipu & Pradina 1997, ACIAR Proc. 79:33 (read 2026-12-09)"
+
+[[care]]
+text = "Keepers give one snail at least 20 to 40 litres of tank; more snails than the films feed starve slowly."
+source = "podyourreef.com and saltwateraquariumblog.com keeper pages (read 2026-12-09)"
+
+[[care]]
+text = "It lives for many years and survives weeks with little food, but suffers from ammonia, nitrite and low oxygen."
+source = "Lorrain et al. 2015, Aquat. Biol. 23:167 (read 2026-12-09); Lambrinidis, Luong-Van & Renaud 1997, ACIAR Proc. 79:118 (read 2026-12-09)"
+
