@@ -227,7 +227,8 @@ pub(crate) struct Cache {
     surface: Vec<(usize, f64)>,
     /// Whether the grazer strains of a slot still die of their own crowding, the stand-in for
     /// the animals that eat them (`CellEnv::stand_in`): true in rock insides and deep sand,
-    /// false on the slots of `surface`, which animals graze. One entry per slot.
+    /// false on the slots of `surface` that animals graze (not the glass, which none reaches
+    /// yet). One entry per slot.
     stand_in: Vec<bool>,
     /// (back, inside) and (face, inside) of every rock cell with their conductances, for the
     /// creep of films between them (`dynamics::creep_pairs`).
@@ -1107,7 +1108,9 @@ impl World {
             (share > 0.0).then(|| (glass + t, share * tile_m2 / vol.face_m2))
         }));
         let mut stand_in = vec![true; self.n_slots()];
-        for &(slot, _) in &surface {
+        // the glass is settled on, but no animal reaches it yet: its grazers keep their
+        // stand-in death there (cast design, section 3b)
+        for &(slot, _) in surface.iter().filter(|(slot, _)| *slot < glass) {
             stand_in[slot] = false;
         }
         let mut cache = Cache {
@@ -3113,7 +3116,7 @@ mod tests {
     /// Re-pinned on 2026-12-08: algae and cyanobacteria pay their own upkeep, `microbe.maint_photo` (format 11, one parameter: a longer file), and the ammonia oxidisers' `vmax` is 36.
     /// Re-pinned on 2026-12-09 (the tank's flow): the pumps are jets with a place, a direction and a rate, and the parameters hold the `hydro` section (a longer file); the current is a fluid solve, solved again once a tank day.
     /// Re-pinned on 2026-12-09 (stage 3 rebased on the tank's flow, format 14): the grazers' stand-in death is lifted in the open water and on surfaces, faces included (`CellEnv::stand_in`); the file is unchanged in length.
-    /// Re-pinned on 2026-12-09 (stage 3, patch 2a): the front glass's tiles are slots after both layers', bare, their water the open water's (a longer file); their films are lit, meet the water and are settled on.
+    /// Re-pinned on 2026-12-09 (stage 3, patch 2a): the front glass's tiles are slots after both layers', bare, their water the open water's (a longer file); their films are lit, meet the water and are settled on, their grazers keeping the stand-in death.
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -3121,7 +3124,7 @@ mod tests {
             w.step();
         }
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_841_819, 4_238_201_193));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_841_819, 2_102_327_051));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -3169,7 +3172,7 @@ mod tests {
     /// Re-pinned on 2026-12-08: algae and cyanobacteria pay their own upkeep, `microbe.maint_photo` (format 11, one parameter: a longer file), and the ammonia oxidisers' `vmax` is 36.
     /// Re-pinned on 2026-12-09 (the tank's flow): the pumps are jets with a place, a direction and a rate, and the parameters hold the `hydro` section (a longer file); the current is a fluid solve, solved again once a tank day.
     /// Re-pinned on 2026-12-09 (stage 3 rebased on the tank's flow, format 14): the grazers' stand-in death is lifted in the open water and on surfaces, faces included (`CellEnv::stand_in`); the file is unchanged in length.
-    /// Re-pinned on 2026-12-09 (stage 3, patch 2a): the front glass's tiles are slots after both layers', bare, their water the open water's (a longer file); their films are lit, meet the water and are settled on.
+    /// Re-pinned on 2026-12-09 (stage 3, patch 2a): the front glass's tiles are slots after both layers', bare, their water the open water's (a longer file); their films are lit, meet the water and are settled on, their grazers keeping the stand-in death.
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -3182,7 +3185,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_841_843, 1_272_655_977));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_841_843, 372_733_578));
     }
 
     #[test]
@@ -3828,7 +3831,8 @@ mod tests {
         let cache = w.build_cache();
         let surface: std::collections::BTreeSet<usize> = cache.surface.iter().map(|(s, _)| *s).collect();
         let (mut insides, mut deep) = (0, 0);
-        for slot in 0..w.n_slots() {
+        // (the glass, which no animal reaches yet, keeps the stand-in: glass_films_meet_the_water_and_are_settled_on)
+        for slot in 0..w.glass_base() {
             let env = w.film_env(&cache, slot, [0.0; N_FIELDS], 0.0);
             if surface.contains(&slot) {
                 assert!(!env.stand_in, "slot {slot} is grazed by animals");
@@ -6986,7 +6990,7 @@ mod tests {
     }
 
     #[test]
-    fn glass_films_meet_the_water_and_animals_graze_them() {
+    fn glass_films_meet_the_water_and_are_settled_on() {
         let w = crate::testutil::small_world(3);
         let cache = w.build_cache();
         let (g, tiles) = (w.glass_base(), crate::glass::n_tiles(w.grid.w, w.grid.h));
@@ -6995,7 +6999,9 @@ mod tests {
             let contacts = cache.contacts.iter().filter(|(s, k)| *s as usize == g + t && *k > 0.0).count();
             assert_eq!(contacts, usize::from(open), "tile {t}");
             assert_eq!(cache.surface.iter().any(|(s, a)| *s == g + t && *a > 0.0), open, "tile {t}");
-            assert_eq!(cache.stand_in[g + t], !open, "tile {t}");
+            // no animal reaches the glass yet (patch 2b): its grazers keep their stand-in death
+            // (cast design, section 3b)
+            assert!(cache.stand_in[g + t], "tile {t}");
         }
         let below = |a: u32, b: u32| (a as usize) < g && (b as usize) < g;
         assert!(cache.pairs.iter().all(|&(a, b)| below(a, b)), "no pair reaches the glass");
