@@ -150,6 +150,30 @@ pub fn pump_cell(g: &SolveGrid, p: &Pump) -> Option<[usize; 3]> {
     Some([cx, cy, cz])
 }
 
+/// Whether `pump` blows on the grid: its solve cell is in the grid and water, and so is the
+/// next cell along its jet's axis and sense.
+pub fn jet_fits(g: &SolveGrid, pump: &Pump) -> bool {
+    let Some(c0) = pump_cell(g, pump) else { return false };
+    if g.solid[cell(g, c0)] {
+        return false;
+    }
+    let a = (0..3).max_by(|&i, &j| pump.dir[i].abs().total_cmp(&pump.dir[j].abs())).unwrap_or(0);
+    let n = [g.nx, g.ny, g.nz][a];
+    let mut t = c0;
+    if pump.dir[a] < 0.0 {
+        if t[a] == 0 {
+            return false;
+        }
+        t[a] -= 1;
+    } else {
+        if t[a] + 1 >= n {
+            return false;
+        }
+        t[a] += 1;
+    }
+    !g.solid[cell(g, t)]
+}
+
 /// The pumps on the grid. A pump in a solid cell does nothing (the world moves pumps out of
 /// rock before it asks for a solve). The return and the overflow bring and take water only
 /// together, and only if water connects them.

@@ -3,7 +3,7 @@
 //!
 //! WORLD=path/to/world.reef cargo test -p reef-core --release --test flow_probe -- --ignored --nocapture
 //! Without WORLD a fresh reference tank's rock (seed 7), or LEN cells long and DEPTH m deep.
-//! MERGE=1 or 2 overrides `hydro.cell_merge`, ITER the iteration cap.
+//! MERGE=1 or 2 overrides `hydro.cell_merge`, ITER the iteration cap, TOL the tolerance.
 use reef_core::current::{BACK_SLABS, Current, FRONT_SLABS, ROCK_SLABS, is_solid};
 use reef_core::grid::Grid;
 use reef_core::hydro::{FlowInput, solve_flow};
@@ -70,6 +70,9 @@ fn flow_probe() {
     }
     if let Some(m) = std::env::var("ITER").ok().and_then(|v| v.parse().ok()) {
         p.hydro.max_iter = m;
+    }
+    if let Some(t) = std::env::var("TOL").ok().and_then(|v| v.parse().ok()) {
+        p.hydro.tol = t;
     }
     for pump in &input.pumps {
         println!("pump {pump:?}");

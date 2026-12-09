@@ -157,6 +157,8 @@ pub struct SimOptions {
     pub panic_at_step: Option<u64>,
     /// When a run-in ends (`runin::Rule::STANDARD`; tests use short days).
     pub run_in_rule: Rule,
+    /// For tests only: the solve of the day's water beside the tank waits this long first.
+    pub solve_delay: Duration,
 }
 
 /// The web side's end: requests in, frames out.
@@ -593,8 +595,12 @@ impl<C: WallClock> Sim<C> {
     /// Writes the live file for the accepted commands not yet saved, once, and answers them.
     /// A failed save shows in the frames, as any; the answers say only whether the live file
     /// was written (`"saved"`). The commands stay applied either way.
+    ///
+    /// While the day's water is solved beside the tank the save waits for the solve (a save
+    /// now would solve it again on this thread, and the tank would stand still meanwhile): the
+    /// commands stay applied and are answered once it is in (`tend_flow`).
     fn save_commands(&mut self) {
-        if !self.command_replies.is_empty() {
+        if !self.command_replies.is_empty() && !self.solve_running() {
             let (written, _) = self.save_all();
             self.answer_commands(written);
         }
@@ -931,14 +937,20 @@ impl<C: WallClock> Sim<C> {
         {
             let input = input.clone();
             let hydro = self.world.params.hydro.clone();
+            let delay = self.opts.solve_delay;
             let thread = std::thread::Builder::new()
                 .name("reef-flow".into())
                 .spawn(move || {
+                    std::thread::sleep(delay);
                     let (current, _, report) = reef_core::hydro::solve_flow(&input, &hydro, None);
                     (current, report)
                 })
                 .expect("a thread can be started");
             self.solving = Some(Solving { apply_at, started: Instant::now(), thread });
+        }
+        // commands whose save waited for the solve
+        if !wait && !self.solve_running() {
+            self.save_commands();
         }
     }
 
@@ -1368,6 +1380,9 @@ impl<C: WallClock> Sim<C> {
 
     /// As `checkpoint`, with the clock moved back by `back_s` seconds.
     fn checkpoint_back(&mut self, saved: &Saved, back_s: i64) -> World {
+        // the day's solve beside the tank is taken first: a save of an undelivered one would
+        // solve it again here
+        self.tend_flow(true);
         let mut world = self.world.clone();
         maintenance::restore(&mut world, saved.clone());
         world.shift_clock(-back_s);
@@ -1409,6 +1424,7 @@ mod tests {
             picture_gap: PICTURE_GAP,
             panic_at_step: None,
             run_in_rule: Rule::STANDARD,
+            solve_delay: Duration::ZERO,
         }
     }
 
@@ -2782,6 +2798,32 @@ mod tests {
         let (live, _) = store.load_live().unwrap();
         assert!(live.current == twin.current, "the field took effect as the tank's own solve would");
         assert!(live.to_bytes() == twin.to_bytes());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+
+    #[test]
+    fn a_command_while_the_water_is_solved_waits_for_its_save_not_the_tank() {
+        let dir = temp_dir("command-in-window");
+        let mut w = small_world();
+        w.step = reef_core::world::FLOW_AT;
+        let first = w.step;
+        let clock = TestClock::new(w.clock.start_unix_s + first as i64 * STEP_S);
+        let opts = SimOptions { solve_delay: Duration::from_secs(5), ..opts() };
+        let (store, h) = start(&dir, w, &clock, opts);
+        settled(&h);
+        // the day ends: the day's solve starts beside the tank and takes its time
+        clock.advance(STEP_S);
+        wait_step(&h, first + 1);
+        let answer = h.ask(Request::Command(Command::SetTempTarget { celsius: 27.0 }));
+        // the tank goes on meanwhile
+        clock.advance(5 * STEP_S);
+        wait_for(&h, 2, |f| f.step == first + 6);
+        // and the command is saved once the solve is in
+        let reply = answer.blocking_recv().expect("the thread answers").unwrap();
+        assert_eq!(reply["saved"], true, "{reply}");
+        assert_eq!(store.load_live().unwrap().0.equip.heater.target_c, 27.0);
+        stop(h);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

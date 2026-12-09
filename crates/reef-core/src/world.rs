@@ -1056,45 +1056,47 @@ impl World {
         Some((p.apply_at, current, report))
     }
 
-    /// The end of a day: pumps whose cell has become rock or sand move to the nearest water
-    /// of their layer, and the tank's state is taken for the day's solve.
+    /// The end of a day: pumps whose cell has become rock or sand, or whose jet the solve could
+    /// not run (its solve cell, environment cells merged by `hydro.cell_merge`, or the next one
+    /// along its jet counts as rock or sand), move to the nearest water cell of their layer
+    /// where the jet runs, and the tank's state is taken for the day's solve.
     fn snapshot_flow(&mut self) {
+        let mut input = self.flow_input();
+        let g = crate::hydro::build(&input, &self.params.hydro);
         for k in 0..self.equip.pumps.len() {
-            let pump = &self.equip.pumps[k];
-            let grid = if (pump.depth as f64) < crate::config::FRONT_SHARE {
-                &self.front
-            } else if (pump.depth as f64) < crate::config::FRONT_SHARE + crate::config::ROCK_SHARE {
-                &self.grid
-            } else {
-                continue;
-            };
+            let pump = self.equip.pumps[k].clone();
+            // the layer's cells (the back layer is water: the slice's grid only sizes it)
+            let grid = if (pump.depth as f64) < crate::config::FRONT_SHARE { &self.front } else { &self.grid };
             let (x, y) = (pump.x.min(grid.w - 1), pump.y.min(grid.h - 1));
-            if grid.kind(x, y) == CellKind::Water {
+            let at = |xx: usize, yy: usize| crate::flow::Pump { x: xx, y: yy, ..pump.clone() };
+            let fits = |xx: usize, yy: usize| {
+                let in_layer = (pump.depth as f64) >= crate::config::FRONT_SHARE + crate::config::ROCK_SHARE
+                    || grid.kind(xx, yy) == CellKind::Water;
+                in_layer && crate::hydro::jet_fits(&g, &at(xx, yy))
+            };
+            if fits(x, y) {
                 continue;
             }
-            // the nearest water cell, by rings of growing distance, the first in a fixed order
+            // the nearest such cell, by distance, the first in a fixed order
             let mut best: Option<(usize, usize, usize)> = None;
             for yy in 0..grid.h {
                 for xx in 0..grid.w {
-                    if grid.kind(xx, yy) != CellKind::Water {
-                        continue;
-                    }
                     let d = (xx as i64 - x as i64).pow(2) as usize + (yy as i64 - y as i64).pow(2) as usize;
-                    if best.is_none_or(|b| d < b.0) {
+                    if best.is_none_or(|b| d < b.0) && fits(xx, yy) {
                         best = Some((d, xx, yy));
                     }
                 }
             }
             if let Some((_, nx, ny)) = best {
-                let kind = pump.kind;
                 self.equip.pumps[k].x = nx;
                 self.equip.pumps[k].y = ny;
-                self.events.push(Event::PumpMoved { kind, from: (x, y), to: (nx, ny), step: self.step });
+                input.pumps[k] = self.equip.pumps[k].clone();
+                self.events.push(Event::PumpMoved { kind: pump.kind, from: (pump.x, pump.y), to: (nx, ny), step: self.step });
             }
         }
         self.pending_flow = Some(crate::hydro::PendingFlow {
             apply_at: self.step + 1 + self.params.hydro.apply_after_steps,
-            input: Some(self.flow_input()),
+            input: Some(input),
             result: None,
         });
     }
@@ -5176,6 +5178,36 @@ mod tests {
         assert_eq!(w.front.kind(moved.x, moved.y), CellKind::Water);
         assert!(w.events.iter().any(|e| matches!(e, Event::PumpMoved { from, to, .. } if *from == (x, y) && *to == (x, y - 1))));
         assert_eq!(w.pending_flow.as_ref().unwrap().input.as_ref().unwrap().pumps[k], *moved);
+    }
+
+    /// A pump whose own cell is water but whose solve cell (cells merged by `hydro.cell_merge`)
+    /// counts as solid would blow nowhere: it is moved too, to where its jet runs.
+    #[test]
+    fn a_pump_in_a_solve_cell_that_counts_as_solid_moves() {
+        let mut w = new_world(2);
+        let k = w.equip.pumps.iter().position(|p| p.kind == crate::flow::PumpKind::Turbine).unwrap();
+        let (x, y) = (w.equip.pumps[k].x, w.equip.pumps[k].y);
+        let m = w.params.hydro.cell_merge;
+        assert_eq!(m, 2);
+        // the other cells of the turbine's merged block become sand; its own stays water
+        let mut kinds: Vec<CellKind> = (0..w.front.w * w.front.h).map(|i| w.front.kind(i % w.front.w, i / w.front.w)).collect();
+        for yy in (y / m) * m..(y / m + 1) * m {
+            for xx in (x / m) * m..(x / m + 1) * m {
+                if (xx, yy) != (x, y) {
+                    kinds[yy * w.front.w + xx] = CellKind::Sand;
+                }
+            }
+        }
+        w.front = Grid::new(w.front.w, w.front.h, kinds);
+        assert_eq!(w.front.kind(x, y), CellKind::Water);
+        w.step = FLOW_AT;
+        w.snapshot_flow();
+        let moved = w.equip.pumps[k].clone();
+        assert_ne!((moved.x, moved.y), (x, y), "moved out of the solid solve cell");
+        let input = w.pending_flow.as_ref().unwrap().input.clone().unwrap();
+        let g = crate::hydro::build(&input, &w.params.hydro);
+        assert!(crate::hydro::jet_fits(&g, &moved), "its jet runs where it stands now");
+        assert!(w.events.iter().any(|e| matches!(e, Event::PumpMoved { from, .. } if *from == (x, y))));
     }
 
     #[test]

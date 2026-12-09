@@ -14,7 +14,7 @@ pub mod ns;
 pub mod pressure;
 
 pub use grid::{CoralBlock, FlowInput, Layer3, SolveGrid, build};
-pub use ns::{Field, Report, solve_steady};
+pub use ns::{jet_fits, Field, Report, solve_steady};
 
 use crate::current::{Current, SLABS, is_solid, slab_shares};
 use crate::params::Hydro;
