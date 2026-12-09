@@ -2524,6 +2524,13 @@ at lamp 1000).
   layer's outline, 27.4 % on sand, 13.1 % on the glass, 3.3 % in open water; the copepods grew
   from 4233 to 6745; the face film still grew (1.06e-2 to 1.38e-2 mol C); the snails spent
   23 % of their minutes on a face (3 % in the first run).
+- The trochus's starter brains fitted anew (owner, 2026-12-09: "trochus brain should of course
+  be recreated"): `reef seed-forager trochus` on the copy of the live tank at day 37.08 (40
+  snails, 2,000 steps, 2,000 tries a net; 437 s), with the rock's face in the moves. MSE 0.0116
+  to 0.0138 and agreement 17 to 27 % (the first stock, on the default tank before the face:
+  0.012 to 0.015 and 4 to 13 %). In the face check two snails of the new stock spent 1.7 and
+  11 % of their minutes on a face and kept 40 and 43 % of their reserve; the live tank's two
+  snails, on their own older brains, starved (one on the right side pane all day).
 
 ## Appendix: the rock design numbers of 2026-12-04 (stage 1, plan 5)
 

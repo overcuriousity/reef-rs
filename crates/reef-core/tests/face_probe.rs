@@ -114,6 +114,8 @@ fn face_probe() {
     let (mut snail_face, mut snail_all) = (0u64, 0u64);
     let steps = (days * 8640.0) as u64;
     let mut front_share: Vec<f64> = Vec::new();
+    // per snail by id: minutes on a face, on the glass (a pane or the front glass), all
+    let mut per_snail: std::collections::BTreeMap<u64, [u64; 3]> = Default::default();
     for k in 0..steps {
         w.step();
         if k % SAMPLE_EVERY != 0 {
@@ -139,6 +141,10 @@ fn face_probe() {
         for f in &w.animals.foragers {
             snail_all += 1;
             snail_face += f.a.on_face as u64;
+            let e = per_snail.entry(f.a.id).or_default();
+            e[0] += f.a.on_face as u64;
+            e[1] += (f.on_glass || matches!(spot_of_animal(&w, &f.a), Spot::Surface { slot } if slot == usize::MAX)) as u64;
+            e[2] += 1;
         }
         if k % 1440 == 0 {
             let n = w.animals.list.len().max(1);
@@ -163,6 +169,22 @@ fn face_probe() {
         100.0 * snail_face as f64 / snail_all.max(1) as f64,
         w.animals.foragers.len()
     );
+    for (id, [face, glass, all]) in &per_snail {
+        let now = w.animals.foragers.iter().find(|f| f.a.id == *id);
+        let all = (*all).max(1) as f64;
+        println!(
+            "  snail #{id}: on a face {:.1} %, on glass {:.1} %; at the end {}",
+            100.0 * *face as f64 / all,
+            100.0 * *glass as f64 / all,
+            now.map_or("gone".to_string(), |f| format!(
+                "{:?} at ({:.0}, {:.0}), reserve {:.0} % of its most",
+                f.a.layer,
+                f.a.x,
+                f.a.y,
+                100.0 * f.a.reserve / w.animals.defs[f.a.species as usize].body.reserve_max / w.animals.defs[f.a.species as usize].body.c_adult
+            ))
+        );
+    }
     let (face1, back1) = films(&w);
     println!(
         "end: day {:.2}, {} copepods, film on faces {face1:.3e} mol C, on backs {back1:.3e} mol C; eaten today {:.3e} mol C",
