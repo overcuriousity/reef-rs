@@ -801,4 +801,3 @@ mod tests {
         assert_eq!(format!("{:.1} L", cfg.gross_litres()), "454.9 L");
     }
 }
-
