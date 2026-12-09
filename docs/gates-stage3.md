@@ -151,3 +151,18 @@ a rule nearly everywhere but rarely within 0.1 on all seven outputs at once. Thi
 not a gate (plan, Task 8). Whether the stock keeps the seeded behaviour is for 2c's hatchery to
 find (framework design, section 12). Whether a fit this loose is good enough as a starting brain
 is open for the owner.
+
+## Patch 2b: speed (2026-12-09)
+
+Default tank (`reef new --seed 7 --start-unix 0`, made by each program), 2 threads, `reef bench
+--steps 780`, each file twice, run one after another on the desktop:
+
+| tank | program | ms a step |
+|---|---|---|
+| default, no snails | `stage3` at fa50f6e (Tisbe's behaviour, before 2b) | 8.28, 8.41 |
+| default, the one young trochus its live rock brings (seed 7 draws one) | 2b (e38c4d2) | 8.40, 8.38 |
+| the same with 20 simulated trochus (60 real) bought through `AddAnimal`, 10 on rock and 10 on the glass | 2b | 8.44, 8.44 |
+
+The snails cost about 1 % a step (21 of them against 9,800 copepods), inside the spread of two
+runs; well under the 5 % that would go to the owner. Both normal suites together: 93 s (core 33 s,
+reef 60 s, test runs only), 1,193 tests; the page's node tests 493.
