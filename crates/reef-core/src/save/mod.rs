@@ -58,7 +58,9 @@ pub const MAGIC: [u8; 8] = *b"REEFWRLD";
 /// rule with inherited dials, seeded per litre of rock; the front glass's film, one slot per tile after both layers' slots, `crate::glass`). Format 14 is defined by the tasks of
 /// stage 3 together, built on format 13 (owner, 2026-12-08: stage 3's earlier formats, never
 /// published, became this one; it was format 10 on the rock faces, then 13 on the corals'
-/// light, before master went on). This program reads formats 9 to 14; format 9 is carried to
+/// light, before master went on). Stage 3's foragers (patch 2b, 2026-12-09) added
+/// `Animals::foragers` after the swarm's list: a format-14 file saved before them is refused.
+/// This program reads formats 9 to 14; format 9 is carried to
 /// 10 by `v9`, 10 to 11 by `v10`, 11 to 12 by `v11`, 12 to 13 by `v12`, 13 to 14 by `v13`.
 pub const VERSION: u32 = 14;
 /// The oldest format this program carries over.
@@ -226,7 +228,16 @@ fn load_with(path: &Path, upgrades: &[(u32, Upgrade)]) -> Result<(World, u32, Ve
         payload = next;
         notes.extend(said);
     }
-    let world = World::from_bytes(&payload).map_err(|_| SaveError::Corrupt)?;
+    // (a file of the current format whose checksum matches but which does not decode was
+    // written by an earlier build of an unpublished format: format 14 before stage 3's foragers)
+    let world = World::from_bytes(&payload).map_err(|_| {
+        if from != VERSION {
+            return SaveError::Corrupt;
+        }
+        SaveError::Invalid(format!(
+            "it is of format {from} but does not decode as this program writes format {VERSION}: format 14 changed while stage 3 was built (unpublished; a tank saved before stage 3's foragers is not read)"
+        ))
+    })?;
     // A matching checksum says the file is as written, not that what was written is sound.
     world.check_shape().map_err(SaveError::Invalid)?;
     world.params.validate().map_err(|e| SaveError::Invalid(format!("parameters: {e}")))?;
@@ -673,13 +684,14 @@ mod tests {
         let dir = temp_dir("format13");
         let path = dir.join("w.reef");
         let mut w = crate::testutil::coral_world(3);
-        assert!(w.animals.list.is_empty(), "the coral world holds no animals");
+        assert!(w.animals.list.is_empty() && w.animals.foragers.is_empty(), "the coral world holds no animals");
         assert!(!w.corals.colonies.is_empty());
         w.params.animal.copepods_per_l_rock = 1.0;
         let payload = postcard::to_allocvec(&v13::World::from_world(w.clone())).unwrap();
         write_as(&path, 13, &payload);
         let (back, from, notes) = load_noted(&path).unwrap();
         assert_eq!(from, 13);
+        assert!(back.animals.foragers.is_empty(), "an upgraded tank holds no foragers");
         assert_eq!(notes, vec![v13::NOTE.to_string()]);
         let defaults = crate::params::Params::default_params();
         assert_eq!(back.params.animal, defaults.animal, "the animals' section from the defaults");
@@ -696,6 +708,44 @@ mod tests {
         let (reread, format) = load_any(&again).unwrap();
         assert_eq!(format, VERSION);
         assert!(reread.to_bytes() == back.to_bytes());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn foragers_survive_a_save_and_load() {
+        let dir = temp_dir("foragers");
+        let path = dir.join("w.reef");
+        let mut w = crate::testutil::small_world(3);
+        let mut snail = crate::animal::tests::forager(7, 10.5, 12.5);
+        snail.brain.mind.hidden[3] = 0.25;
+        snail.brain.mind.learned[9] = -1.5;
+        w.animals.foragers.push(snail);
+        w.animals.next_id = 8;
+        save(&w, &path).unwrap();
+        let back = load(&path).unwrap();
+        assert_eq!(back.animals.foragers, w.animals.foragers);
+        assert!(back.to_bytes() == w.to_bytes());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A format-14 tank saved before foragers (patch 2a) no longer decodes: format 14 is
+    /// unpublished (owner, 2026-12-08). The refusal names the format and does not panic.
+    #[test]
+    fn a_format_14_tank_from_before_foragers_is_refused_by_its_format() {
+        let dir = temp_dir("format14-2a");
+        let path = dir.join("w.reef");
+        let w = crate::testutil::small_world(3);
+        assert!(w.animals.foragers.is_empty());
+        let empty = w.to_bytes();
+        let mut one = w.clone();
+        one.animals.foragers.push(crate::animal::tests::forager(0, 4.0, 4.0));
+        // the first byte that differs is the foragers' count, which a 2a file does not have
+        let at = empty.iter().zip(one.to_bytes()).position(|(a, b)| *a != b).unwrap();
+        let mut old = empty.clone();
+        old.remove(at);
+        write_as(&path, 14, &old);
+        let Err(e) = load(&path) else { panic!("a 2a file was read") };
+        assert!(e.to_string().contains("format 14"), "{e}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
