@@ -560,6 +560,7 @@ fn animal(world: &World, id: u32) -> Result<Value, InspectError> {
     });
     match forager {
         Some(f) => {
+            v["sex"] = json!(if f.female { "female" } else { "male" });
             v["brain"] = json!({
                 "from_stock": f.brain.from_stock,
                 "learned_change": f.brain.learned_change(),
@@ -1167,6 +1168,23 @@ mod tests {
         let low = a.id as u32;
         let v = answer(&w, &Question::Animal { id: low }, false).unwrap();
         assert_eq!(v["layer"].as_str(), Some("face"), "a copepod too");
+    }
+
+    #[test]
+    fn api_animal_says_sex() {
+        let mut w = world(7);
+        w.animals.foragers.clear();
+        for (k, female) in [(0, true), (1, false)] {
+            let id = w.animals.next_id + k;
+            let mut f = snail(&w, id, 10.0, 10.0);
+            f.female = female;
+            w.animals.foragers.push(f);
+            let v = answer(&w, &Question::Animal { id: id as u32 }, false).unwrap();
+            assert_eq!(v["sex"].as_str(), Some(if female { "female" } else { "male" }));
+        }
+        let low = w.animals.list[0].id as u32;
+        let v = answer(&w, &Question::Animal { id: low }, false).unwrap();
+        assert!(v.get("sex").is_none(), "a copepod has none");
     }
 
     #[test]

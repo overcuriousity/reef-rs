@@ -4,6 +4,10 @@
 //! rises when a field changes meaning or goes away; clients ignore fields they do not know.
 //! (Messages too may be added, and are ignored the same way.)
 //!
+//! Added within protocol 11 (trochus spawning; stage 3, patch 2c): `GET /api/animal/{id}` of a
+//! forager answers `"sex"`, `"female"` or `"male"`. A field a page of protocol 11 may ignore,
+//! so the number stays.
+//!
 //! What changed from protocol 10 (the rock as one surface; animals-alive plan, 2026-12-09):
 //! - The animals picture's `layer` 4 is an animal on the rock's front face (of the rock layer).
 //!   A page of protocol 10 would draw it nowhere.

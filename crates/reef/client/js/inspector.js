@@ -217,7 +217,9 @@ export class Inspector {
         ["age", `${figure(a.age_days) ?? "?"} days`],
         ["reserve", pct(a.reserve_share)],
         ["last meal", `${figure(a.since_meal_h) ?? "?"} h ago`],
-        ["carrying eggs", a.brooding ? "yes" : "no"],
+        // a forager has a sex and spawns into the water; a swarm animal carries its eggs
+        ...(a.sex ? [["sex", a.sex], ["resting after spawning", a.brooding ? "yes" : "no"]]
+          : [["carrying eggs", a.brooding ? "yes" : "no"]]),
         ["harm", figure(a.harm) ?? "?"],
         ["carbon", `${figure(a.c + a.reserve_c) ?? "?"} mol C`],
         ["stands for", `${a.represents ?? 1} animals`],
