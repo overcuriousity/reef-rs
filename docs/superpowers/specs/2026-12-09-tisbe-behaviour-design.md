@@ -46,8 +46,7 @@ improvements.
   correlated random walk whose speed and turning follow the food where it is; (c) both, a biased
   walk. Chosen: (b), the behaviour the owner asked for, and it reads fewer senses than today
   (food here only, not the four tastes).
-- **Night height:** (a) a fixed species number; (b) a dial. Chosen: (b), as asked; it costs a
-  save format.
+- **Night height:** (a) a fixed species number; (b) a dial. Chosen: (b), as asked.
 - **Escape:** (a) faster steady swimming; (b) one displacement in the step of the touch.
   Chosen: (b): a real jump lasts a fraction of a second, well inside one 10 s step.
 
@@ -68,9 +67,12 @@ improvements.
    height of night emergence and escape jump distance; values and ranges come from them, or are
    marked as assumptions. All in the species file with read dates, and in
    `docs/params-changelog.md` before any run.
-5. **Save format 15.** `Dials` grows to 6 numbers; format 14 is frozen as `save/v14.rs`; an
-   upgraded tank's copepods keep `night_light`, `rise_speed` and `breed_reserve` and get the new
-   dials at their starting values.
+5. **Save format stays 14.** `Dials` grows to 6 numbers inside format 14: the owner ruled on
+   2026-12-08 that format 14 is defined by stage 3's tasks together and is never published
+   (`save/mod.rs`), and no format-14 tank or fixture outside scratch runs exists. A format-14
+   file written before this change no longer loads; formats 9 to 13 upgrade as now, their
+   copepods getting the starting dials. (Corrected 2026-12-09 from "format 15" in the approved
+   text, after reading the format notes.)
 
 ## Left to the builder
 
