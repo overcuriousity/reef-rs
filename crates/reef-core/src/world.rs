@@ -1994,7 +1994,7 @@ impl World {
     /// Foragers do not breed yet (patch 2c). Returns whether the count of living glass walkers
     /// went to or from 0, so that the caller drops the cache (the glass's stand-in follows it).
     fn foragers_turn(&mut self, cache: &Cache) -> bool {
-        use crate::animal::brain::{S_OUT, SOUT_EAT};
+        use crate::animal::brain::{S_OUT, SOUT_BREED, SOUT_EAT};
         use crate::animal::crawl::move_forager;
         use crate::animal::forager::to_outputs;
         use crate::animal::motion::Moved;
@@ -2052,7 +2052,7 @@ impl World {
                 if asked > 0.0 { (self.params.coral.uptake_share * o2_pool / asked).min(1.0) } else { 1.0 };
             let mut alive = Vec::with_capacity(kept.len());
             for (mut f, out) in kept.into_iter().zip(outs) {
-                if self.forager_body(cache, &mut f, out[SOUT_EAT], o2_share, dt_s) {
+                if self.forager_body(cache, &mut f, out[SOUT_EAT], out[SOUT_BREED], o2_share, dt_s) {
                     alive.push(f);
                 }
             }
@@ -2062,11 +2062,23 @@ impl World {
         walkers_before != (self.animals.forager_count(true) > 0)
     }
 
-    /// One body step of forager `f` (`foragers_turn`) by its eating output `eat`, with
-    /// `o2_share` of the oxygen it asks: it eats (on the glass the film of its tile,
-    /// `graze_slot`; elsewhere `intake`), breathes, grows and may die (`body_step`), all booked
-    /// into the world, and learns from its gain and the harm it took. Returns whether it lives.
-    pub(crate) fn forager_body(&mut self, cache: &Cache, f: &mut crate::animal::Forager, eat: f32, o2_share: f64, dt_s: f64) -> bool {
+    /// One body step of forager `f` (`foragers_turn`) by its eating output `eat` and its
+    /// breeding output `breed`, with `o2_share` of the oxygen it asks: it eats (on the glass the
+    /// film of its tile, `graze_slot`; elsewhere `intake`), breathes, grows and may die
+    /// (`body_step`), all booked into the world, and learns from its gain and the harm it took.
+    /// A living one then passes to its next stage when its age says so (`advance_stage`), rests
+    /// `dt_s` less, and may spawn (`spawn::spawn`): a female's eggs become a cohort in the open
+    /// water, a male's sperm carbon becomes particles and its count the water's active sperm.
+    /// Returns whether it lives.
+    pub(crate) fn forager_body(
+        &mut self,
+        cache: &Cache,
+        f: &mut crate::animal::Forager,
+        eat: f32,
+        breed: f32,
+        o2_share: f64,
+        dt_s: f64,
+    ) -> bool {
         use crate::animal::body::{AnimalEnv, Intake, body_step, graze_slot, intake};
         use crate::animal::senses::{fine_cell, glass_slot, water_conc};
         const SALT_FORAGER_BODY: u64 = 0xA41B_0003;
@@ -2103,6 +2115,25 @@ impl World {
         }
         f.gain = (1.0 + gain.max(0.0)).ln() as f32;
         f.brain.learn(f.gain, harm_gained as f32);
+        let def = &self.animals.defs[f.a.species as usize];
+        crate::animal::breed::advance_stage(def, &mut f.a);
+        f.a.brood_s = (f.a.brood_s - dt_s).max(0.0);
+        const SALT_SPAWN: u64 = 0xA42C_0002;
+        let mut rng = crate::rng::Rng::new(self.cfg.seed ^ SALT_SPAWN, self.step, f.a.id);
+        let (sigma, scent_sigma) = (self.params.animal.mutation_sigma as f32, self.params.animal.scent_individual as f32);
+        match crate::animal::spawn::spawn(def, f, breed, &mut rng, sigma, scent_sigma) {
+            Some(crate::animal::spawn::Release::Eggs(cohort)) => {
+                self.animals.water.today.eggs += cohort.eggs;
+                self.animals.water.cohorts.push(cohort);
+            }
+            Some(crate::animal::spawn::Release::Sperm { species, count, c }) => {
+                self.animals.water.add_sperm(species, count);
+                self.pool[Field::PomC as usize] += c;
+                self.pool[Field::PomN as usize] += c * BIOMASS_N_PER_C;
+                self.pool[Field::PomP as usize] += c * BIOMASS_P_PER_C;
+            }
+            None => {}
+        }
         true
     }
 
@@ -8793,6 +8824,49 @@ mod tests {
         assert!(w.cache.as_ref().is_none_or(|c| c.stand_in[g + open]));
         assert!(w.build_cache().stand_in[g + open]);
         assert!(w.drift_since(start) < 1e-12);
+    }
+
+    #[test]
+    fn a_young_forager_grows_up() {
+        let mut w = small_world_without_snails();
+        let ((x, y), _) = crate::animal::senses::tests::above_rock(&w);
+        let mut snail = crate::animal::tests::forager(0, x as f32 + 0.5, y as f32 + 0.5);
+        let days = w.animals.defs[1].stages[0].days;
+        (snail.a.stage, snail.a.age_s) = (0, days * 86_400.0);
+        w.animals.foragers.push(snail);
+        w.animals.next_id = 1;
+        run_until_body_step(&mut w);
+        assert_eq!(w.animals.foragers[0].a.stage, 1);
+    }
+
+    /// An adult trochus of the given sex at (x, y), its reserve full and its net wanting to
+    /// spawn (the breeding output's bias +5).
+    pub(crate) fn spawner(id: u64, x: f32, y: f32, female: bool, def: &crate::animal::species::AnimalDef) -> crate::animal::Forager {
+        use crate::animal::forager::{F_OUT, FOUT_BREED, ForagerBrain, N_W};
+        let mut f = crate::animal::tests::forager(id, x, y);
+        f.female = female;
+        f.a.reserve = def.body.reserve_max * f.a.c;
+        let mut net = f.brain.net.clone();
+        net.w[N_W - F_OUT + FOUT_BREED] = 5.0;
+        f.brain = ForagerBrain::new(net, None);
+        f
+    }
+
+    #[test]
+    fn spawning_conserves_matter() {
+        let mut w = small_world_without_snails();
+        let ((x, y), _) = crate::animal::senses::tests::above_rock(&w);
+        let def = w.animals.defs[1].clone();
+        w.animals.foragers.push(spawner(0, x as f32 + 0.5, y as f32 + 0.5, true, &def));
+        w.animals.foragers.push(spawner(1, x as f32 + 0.5, y as f32 + 0.5, false, &def));
+        w.animals.next_id = 2;
+        let start = w.inventory();
+        run_until_body_step(&mut w);
+        assert_eq!(w.animals.water.cohorts.len(), 1, "the female's eggs");
+        assert!(w.animals.water.sperm_of(1) > 0.0, "the male's sperm");
+        assert!(w.animals.water.today.eggs > 0.0);
+        assert!(w.animals.foragers.iter().all(|f| f.a.brood_s > 0.0), "both rest now");
+        assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
     }
 
     #[test]

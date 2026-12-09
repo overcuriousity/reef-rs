@@ -114,7 +114,7 @@ pub fn record(w: &World, snails: usize, steps: usize, seed: u64) -> Recording {
             let dt_s = COR_EVERY as f64 * DT_S;
             for (k, f) in snail.iter_mut().enumerate() {
                 if alive[k] {
-                    alive[k] = w.forager_body(&cache, f, eats[k], 1.0, dt_s);
+                    alive[k] = w.forager_body(&cache, f, eats[k], 0.0, 1.0, dt_s);
                 }
             }
         }

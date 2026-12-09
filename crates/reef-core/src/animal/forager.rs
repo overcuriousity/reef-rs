@@ -144,6 +144,18 @@ impl ForagerNet {
         ForagerNet { w, plast: vec![[0.0; 4]; N_PLASTIC], eta: 0.0, modw: [0.0; 3] }
     }
 
+    /// This net with `sigma × gauss` added to every weight, plasticity number, the learning rate
+    /// and the modulating weights: what a cohort of young inherits from its mother (patch 2c).
+    pub fn mutated(&self, rng: &mut crate::rng::Rng, sigma: f32) -> ForagerNet {
+        let mut d = || sigma * rng.gauss() as f32;
+        ForagerNet {
+            w: self.w.iter().map(|v| v + d()).collect(),
+            plast: self.plast.iter().map(|p| p.map(|v| v + d())).collect(),
+            eta: self.eta + d(),
+            modw: self.modw.map(|v| v + d()),
+        }
+    }
+
     /// Whether its vectors have their lengths and every number is finite.
     pub fn is_valid(&self) -> bool {
         self.w.len() == N_W
@@ -262,7 +274,7 @@ impl ForagerBrain {
 }
 
 /// The forager's outputs placed by the swarm's `SOUT_*` names; an output the swarm has and the
-/// forager lacks is 0.5 (none asked), and breeding is 0 until patch 2c.
+/// forager lacks is 0.5 (none asked). Breeding is its spawning output (patch 2c).
 pub fn to_outputs(o: &[f32; F_OUT]) -> [f32; S_OUT] {
     let mut out = [0.5; S_OUT];
     out[SOUT_DIR_X] = o[FOUT_DIR_X];
@@ -270,7 +282,7 @@ pub fn to_outputs(o: &[f32; F_OUT]) -> [f32; S_OUT] {
     out[SOUT_SPEED] = o[FOUT_SPEED];
     out[SOUT_EAT] = o[FOUT_EAT];
     out[SOUT_HOLD] = o[FOUT_HOLD];
-    out[SOUT_BREED] = 0.0;
+    out[SOUT_BREED] = o[FOUT_BREED];
     out[SOUT_CROSS] = o[FOUT_CROSS];
     // a forager does not jump
     out[SOUT_JUMP] = 0.0;
@@ -414,4 +426,14 @@ mod tests {
         assert_eq!(write_forager_stock(&stock), bytes.to_vec(), "the file is what writing its nets gives");
         assert_eq!(crate::animal::species::built_in_animals()[1].forager.as_ref().unwrap().stock, stock);
     }
+
+    #[test]
+    fn breed_reaches_the_swarm_outputs() {
+        let mut o = [0.5; F_OUT];
+        o[FOUT_BREED] = 0.8;
+        assert_eq!(to_outputs(&o)[SOUT_BREED], 0.8);
+        o[FOUT_BREED] = 0.1;
+        assert_eq!(to_outputs(&o)[SOUT_BREED], 0.1);
+    }
+
 }

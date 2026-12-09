@@ -8,6 +8,17 @@ use crate::animal::brain::{S_OUT, SOUT_BREED};
 use crate::animal::species::AnimalDef;
 use crate::rng::Rng;
 
+/// Moves `a` to its next life stage once its age passes the days of its stages so far; the
+/// last stage lasts until death. Swarm animals and foragers alike.
+pub fn advance_stage(def: &AnimalDef, a: &mut Animal) {
+    const DAY_S: f64 = 86_400.0;
+    let last = def.stages.len().saturating_sub(1);
+    let stage_end: f64 = def.stages.iter().take(a.stage as usize + 1).map(|s| s.days).sum::<f64>() * DAY_S;
+    if (a.stage as usize) < last && a.age_s >= stage_end {
+        a.stage += 1;
+    }
+}
+
 /// One coral step of `dt_s` of an animal's life stage and brood, by its outputs `out`. Returns
 /// the young it released, in the order they are to stand after it in the list; their carbon is
 /// taken from its reserve.
@@ -29,12 +40,7 @@ pub fn breed(
 ) -> Vec<Animal> {
     const DAY_S: f64 = 86_400.0;
     let b = &def.body;
-    // a stage ends when the animal's age passes the stages' days so far; the last lasts
-    let last = def.stages.len().saturating_sub(1);
-    let stage_end: f64 = def.stages.iter().take(a.stage as usize + 1).map(|s| s.days).sum::<f64>() * DAY_S;
-    if (a.stage as usize) < last && a.age_s >= stage_end {
-        a.stage += 1;
-    }
+    advance_stage(def, a);
     let breeds = def.stages.get(a.stage as usize).is_some_and(|s| s.breeds);
     if !breeds {
         a.brood_s = 0.0;
