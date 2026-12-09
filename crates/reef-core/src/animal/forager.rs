@@ -83,7 +83,9 @@ pub const N_W: usize = W_BIAS + F_OUT;
 /// The weights that learn: all but the output biases.
 pub const N_PLASTIC: usize = N_W - F_OUT;
 
-/// The most a learned weight can reach either way (author's call, 2026-12-09).
+/// The most learning can move a weight from what it inherited, either way (author's call,
+/// 2026-12-09; relative to the inherited weight, as a stock net's fitted weights may lie
+/// beyond it: final review of 2b).
 pub const W_LEARN_MAX: f32 = 4.0;
 
 /// What a forager inherits: its network's weights, each connection's plasticity numbers
@@ -219,7 +221,7 @@ impl ForagerBrain {
 
     /// Applies the trace by the modulating signal `m = tanh(modw·[gain, harm_gained, 1])`
     /// (a value that is no number counts as 0): each learned weight moves by
-    /// `eta · m · trace / traced`, kept within ±`W_LEARN_MAX`; a move to no number is not
+    /// `eta · m · trace / traced`, kept within ±`W_LEARN_MAX` of its inherited value; a move to no number is not
     /// taken. The trace starts again. With nothing traced nothing changes.
     pub fn learn(&mut self, gain: f32, harm_gained: f32) {
         if self.mind.traced == 0 {
@@ -230,10 +232,10 @@ impl ForagerBrain {
         let m = finite_or_zero((kg * g + kh * h + kb).tanh());
         let k = self.net.eta * m / self.mind.traced as f32;
         if k != 0.0 {
-            for (w, t) in self.mind.learned.iter_mut().zip(&self.mind.trace) {
+            for ((w, t), born) in self.mind.learned.iter_mut().zip(&self.mind.trace).zip(&self.net.w) {
                 let moved = *w + k * t;
                 if moved.is_finite() {
-                    *w = moved.clamp(-W_LEARN_MAX, W_LEARN_MAX);
+                    *w = moved.clamp(born - W_LEARN_MAX, born + W_LEARN_MAX);
                 }
             }
         }
@@ -352,8 +354,28 @@ mod tests {
             b.learn(1.0, 0.0);
         }
         assert!(b.learned_change() > 0.0);
-        assert!(b.mind.learned.iter().all(|w| w.is_finite() && w.abs() <= W_LEARN_MAX));
+        assert!(b.mind.learned.iter().zip(&b.net.w).all(|(l, w)| l.is_finite() && (l - w).abs() <= W_LEARN_MAX + 1e-4));
         assert_eq!((b.mind.traced, b.mind.trace.iter().all(|t| *t == 0.0)), (0, true));
+    }
+
+    #[test]
+    fn a_fitted_net_keeps_its_large_weights_when_it_learns_a_little() {
+        // a stock net's weights may lie beyond W_LEARN_MAX (the fit is not bounded)
+        let mut net = ForagerNet::naive();
+        net.w.iter_mut().take(N_PLASTIC).for_each(|w| *w = 10.0);
+        net.plast.iter_mut().for_each(|p| *p = [0.0, 0.0, 0.0, 1e-3]);
+        (net.eta, net.modw) = (0.05, [1.0, -1.0, 0.0]);
+        let mut b = ForagerBrain::new(net, None);
+        b.think(&[0.5; F_IN]);
+        b.learn(1.0, 0.0);
+        assert!(b.mind.learned[..N_PLASTIC].iter().all(|w| (w - 10.0).abs() < 1e-3), "barely moved");
+        assert!(b.learned_change() > 0.0 && b.learned_change() < 1e-3);
+        // and learning never moves a weight more than W_LEARN_MAX from what it inherited
+        for _ in 0..100_000 {
+            b.think(&[0.5; F_IN]);
+            b.learn(1.0, 0.0);
+        }
+        assert!(b.mind.learned.iter().zip(&b.net.w).all(|(l, w)| (l - w).abs() <= W_LEARN_MAX + 1e-4));
     }
 
     #[test]

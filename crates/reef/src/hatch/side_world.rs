@@ -236,9 +236,9 @@ pub fn side_world_of(seed: u64, water: &HeldWater, tank: Option<&Tank>) -> World
     // nothing in the tank nips before stage 3 brings animals that do. The touch is still felt.
     params.coral.disturb_loss = 0.0;
     // The corals' side worlds hold no animals until the corals' re-hatch with the cast (stage
-    // 3's last patch): their rock brings no copepods.
+    // 3's last patch): their rock brings no copepods and no young trochus.
     params.animal.copepods_per_l_rock = 0.0;
-    let mut world = World::create(cfg, params, 0).expect("the smallest tank can be made");
+    let mut world = World::create_without_rock_foragers(cfg, params, 0).expect("the smallest tank can be made");
     if let Some(t) = tank {
         world.equip.lamp = t.equip.lamp.clone();
         world.equip.lamp_caps = t.equip.lamp_caps.clone();
@@ -639,6 +639,24 @@ pub(crate) mod tests {
         assert_eq!(w.clock.second_of_day(0), 0);
         assert!(w.corals.colonies.is_empty());
         assert_eq!(w.held_water().conc, s.water.conc);
+    }
+
+    #[test]
+    fn a_side_world_holds_no_animals_even_where_its_rock_would_bring_a_trochus() {
+        let (_, s) = base();
+        // seed 7's live rock brings a young trochus in a new tank
+        let cfg = reef_core::WorldConfig { length_cells: 75, depth_m: 0.3, seed: 7 };
+        assert_eq!(World::create(cfg, reef_core::Params::default_params(), 0).unwrap().animals.foragers.len(), 1);
+        let side = side_world(7, &s.water);
+        assert!(side.animals.foragers.is_empty() && side.animals.list.is_empty());
+        // and its rock keeps the dead material the snail would have been paid from
+        let pom = |w: &World| w.pore.f[reef_core::fields::Field::PomC as usize].iter().sum::<f64>();
+        let mut bare = reef_core::Params::default_params();
+        bare.animal.copepods_per_l_rock = 0.0;
+        bare.coral.disturb_loss = 0.0;
+        let cfg = reef_core::WorldConfig { length_cells: 75, depth_m: 0.3, seed: 7 };
+        let made = World::create(cfg, bare, 0).unwrap();
+        assert!(pom(&side) > pom(&made), "nothing was taken out for the snail");
     }
 
     #[test]
