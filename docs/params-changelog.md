@@ -2275,6 +2275,28 @@ Design `docs/superpowers/specs/2026-12-08-stage3-swarm-rules-design.md` (owner's
 - The animals' export at the overflow finds it by its kind (`PumpKind::Overflow`), as the pumps
   are jets now; it is still in the back layer.
 
+## 2026-12-09: films on the front glass (stage 3, patch 2a)
+
+No value in `default.toml` changed. The front pane's inside became a microbe place
+(framework design section 4; plan `2026-12-09-stage3-patch2a-glass-films.md`). Its numbers are
+author's calls, fixed before any outcome was seen:
+
+- **Tile edge** `glass::GLASS_TILE` = 4 environment cells (24 mm), one slot per tile: one slot
+  per 6 mm cell would have added about 18,000 slots to the default tank's 11,700 (about 2.5×
+  the step); tiles add 1,242. 24 mm is about a trochus's foot.
+- **Water and crowding** of a tile: a rock face's per area (`porosity_rock / rock_sigma` per m²,
+  `rock_surface_share` of it as pore water), of the tile's open part, without `face_relief`
+  (glass is smooth).
+- **Light**: the front layer's light at the tile's open cells times `faces::vertical_share`,
+  the share an open vertical face receives against a level surface under the same beam and
+  sky as the rock faces (0.27 at the default `scatter` 0.3; 0.18 for the beam alone, 0.50 for the even sky). The film takes the rays before the
+  glass turns them back.
+- **Exchange**: through the boundary layer of the current in the front layer's slab at the
+  pane, over the tile's open area, capped as the faces are.
+- **No plume** reaches the glass; the glass starts **bare** (and comes bare out of every older
+  format, its water taken from the open water); the **wipe** takes all of the pane's film into
+  the open water as particles.
+
 ## Appendix: the rock design numbers of 2026-12-04 (stage 1, plan 5)
 
 Moved here from the plan when the plan was removed; `default.toml` cites it for `k_trap` and
