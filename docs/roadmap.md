@@ -10,8 +10,10 @@ contradiction is a fault in one of them and is fixed there.
 Read `CLAUDE.md` first: build and test in release only; both normal suites together stay under
 8 minutes; anything that simulates tank days is an `#[ignore]`d probe, run on demand, once.
 
-Where things stand: stages 1 and 2 are closed (release v0.2.0). Master is at save format 11 and
-wire protocol 7, with the brighter lamp (1000), films on the rock's drawn face, the run-in that
+Where things stand (2026-12-09): stages 1 and 2 are closed (release v0.2.0). Master is at save
+format 12 (44cf20f: the corals' light, PR #24) and wire protocol 7, deployed on 2026-12-09
+without a migration: the owner starts a new tank (the old format-11 tank is kept in
+`/var/backups/reef-2026-12-09-1052-format11-tank`). Master also has with the brighter lamp (1000), films on the rock's drawn face, the run-in that
 waits for the diatom bloom, and coral placement with the Front/Middle toggle. Stage 3 is being
 built on the branch `stage3` and is tracked there.
 
@@ -20,9 +22,21 @@ only the owner makes), **check** (look at it, by eye or in a source).
 
 ## 1. The corals' two core problems (first)
 
-**2026-12-09:** pull request #24 (photoacclimation, linear coral uptake, format 12) addresses both;
-what is left (heat dissipation of excess light, the films' phosphate, deploy) and the hatch then
-running are in `docs/handoff-2026-12-09-npq-films-deploy.md`.
+**2026-12-09, done for Pocillopora:** pull request #24 (merged, deployed) brought
+photoacclimation, linear coral uptake, heat dissipation of excess light (`coral.npq_max` 0.8),
+a stress that can heal while lit, and `coral.canopy_flow` (a stopgap until the flow solve,
+section 11). Fed copy of the live tank at lamp 1000: Pocillopora's bleaching share 42 % → about
+3 %, symbionts per host carbon level off (0.16 → 0.19), host carbon +6 % in 6 days. Lamp 500 is
+no longer used (owner). The 30-day fed runs at 1000 and 1500 were left running
+(`~/coral-run/npq-*.txt`): read their ends and write them here.
+
+**Still open: xenia builds no tissue.** It no longer bleaches (0 %), but the open water's
+phosphate is held near 0.005 µmol/L: light-fixing strains leak pure-carbon dissolved organic
+matter that the heterotroph strain builds into Redfield biomass with the water's phosphate
+(documented in nature: bacteria fed on algal exudate out-compete algae for phosphorus). Whether
+stage 3's grazers free it, or the microbes need a variable phosphorus quota, is to be seen in
+stage 3's checks (**owner** after them). Details: `docs/handoff-2026-12-09-npq-films-deploy.md`
+and pull request #24's last comment.
 
 The owner calls these the core problems. Look at them without assumptions; the candidate causes
 below are untested and unranked. Report findings to the owner before changing the model. For
@@ -114,8 +128,6 @@ forking every 5 cells) and upright frags (frags now lean).
 - **The corals look pale lilac** under the blue lamp: their pigments are faint and the picture
   adapts only half way to the lamp (`ADAPTATION` 0.5 in `client/js/palette.js`). Stronger
   pigments, or pigments and fluorescence that answer to light, are a model change.
-- **Deploying format 11 to the live tank.** Production ran format 9 (commit c7e544d); it needs
-  `reef migrate` and the owner's go-ahead.
 - **Rulings made while building stage 2, never put to the owner:** a piece adrift is dormant and
   attaches within two fine cells; a xenia frag has one to three stalks; xenia's spacing is measured
   straight from foot to foot; dissolved carbon uptake does not reach the design's 15 to 1 against
@@ -245,8 +257,8 @@ Copepods, the trochus snail and what travels with live rock: the cast, the patch
 end of the stage are in the spec (section 12), the design in
 `docs/superpowers/specs/2026-12-07-stage3-cast-design.md` and
 `docs/superpowers/specs/2026-12-07-stage3-animal-framework-design.md`. It is built on the branch
-`stage3` and tracked there. On master it waits for: the rebase onto master (its save format
-becomes 13), stage 3's own checks, and then the corals hatched once more with copepods as prey and
+`stage3` and tracked there. On master it waits for: the rebase onto master (master is at format 12; stage 3
+becomes 13, or 14 if the flow solve of section 11 merges first: **owner** decides the order), stage 3's own checks, and then the corals hatched once more with copepods as prey and
 the crab's nip in the hatchery (the touch loss returns, spec section 8). The species sheets'
 checks of space, tank length and companions, and a feeding share for each kind of animal (spec
 section 6.7), belong here.
@@ -268,3 +280,12 @@ As listed in the spec, section 12, in this order:
   xenia pulsing slower at lower pH and higher temperature (spec section 12).
 - **Microbes:** sulfate reduction, sulfide oxidation, crust-forming calcification (spec 6.4).
 - **Weather and sky of a real place**, far down the roadmap (spec section 12).
+
+## 11. The tank's water flow
+
+**build**, approved by the owner on 2026-12-09: a real fluid solve once a tank day (momentum,
+turbulence, solid rock, corals as drag, the return pump at the top and a stream turbine at the
+bottom), particles settling and lifting by the shear at the bed, and the current layer drawn as
+arrows in three dimensions. Design `docs/superpowers/specs/2026-12-09-tank-flow-design.md`, plan
+`docs/superpowers/plans/2026-12-09-tank-flow.md`, both on the branch `tank-flow` (native
+execution by one agent, then one review of the branch). It takes the next free save format.
