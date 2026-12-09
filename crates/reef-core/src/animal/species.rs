@@ -140,6 +140,11 @@ pub struct AnimalDef {
     pub forager: Option<ForagerDef>,
     /// How many real animals one simulated animal stands for (design 2026-12-08, section 1).
     pub represents: u32,
+    /// The animal species, by name, that its animals eat: their prey sense them coming
+    /// (`senses::sense_rule`, the swarm rules) and flee; empty for one that eats no animal
+    /// (owner, 2026-12-09: a predator sense for every species, coded into a swarm's rule and
+    /// learnt by a network).
+    pub eats_animals: Vec<String>,
     /// Per simulated animal: the file's per-head numbers through `per_representative`.
     pub body: AnimalBody,
     pub stages: Vec<StageDef>,
@@ -188,6 +193,8 @@ struct AnimalFile {
     dials: Vec<DialFile>,
     #[serde(default)]
     forager: Option<ForagerFile>,
+    #[serde(default)]
+    eats_animals: Vec<String>,
     body: AnimalBody,
     #[serde(rename = "stage")]
     stages: Vec<StageDef>,
@@ -290,6 +297,7 @@ impl AnimalDef {
                 stock: Vec::new(),
             }),
             represents: f.represents,
+            eats_animals: f.eats_animals,
             body: f.body.per_representative(f.represents),
             stages: f.stages,
             diet: Diet { foods: f.foods.into_iter().map(|e| (e.food, e.weight)).collect() },
@@ -425,6 +433,22 @@ impl AnimalDef {
     }
 }
 
+/// Whether every animal a species of `defs` eats (`AnimalDef::eats_animals`) is a species of
+/// `defs`, not itself; names the first that is not.
+pub fn check_eaten(defs: &[AnimalDef]) -> Result<(), String> {
+    for d in defs {
+        for prey in &d.eats_animals {
+            if prey == &d.name {
+                return Err(format!("{} eats its own kind", d.name));
+            }
+            if !defs.iter().any(|o| &o.name == prey) {
+                return Err(format!("{} eats {prey:?}, which is no animal species of the tank", d.name));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The animal species compiled into the program, with their sheets: the copepod Tisbe and the
 /// trochus snail, in that order (the order `Animal::species` counts them). A file that does not
 /// fit stops the program here, named.
@@ -437,7 +461,7 @@ pub fn built_in_animals() -> Vec<AnimalDef> {
             Some(include_bytes!("../../animals/trochus/stock.bin")),
         ),
     ];
-    files
+    let defs = files
         .iter()
         .map(|(text, sheet, stock)| {
             let mut def = AnimalDef::from_toml(text).unwrap_or_else(|e| panic!("{e}"));
@@ -447,7 +471,9 @@ pub fn built_in_animals() -> Vec<AnimalDef> {
             }
             def
         })
-        .collect()
+        .collect::<Vec<_>>();
+    check_eaten(&defs).unwrap_or_else(|e| panic!("{e}"));
+    defs
 }
 
 #[cfg(test)]
@@ -536,6 +562,20 @@ mod tests {
         let e = AnimalDef::from_toml(&format!("{TISBE}\n[forager]\nwalks_glass = true\nsold = true\n")).unwrap_err();
         assert!(e.contains("forager"), "{e}");
         assert_eq!(built_in_animals()[0].body.sink_speed, 0.0);
+    }
+
+    #[test]
+    fn a_species_may_name_the_animals_it_eats() {
+        let defs = built_in_animals();
+        assert!(defs.iter().all(|d| d.eats_animals.is_empty()), "neither copepods nor trochus eat animals");
+        check_eaten(&defs).unwrap();
+        let mut more = defs.clone();
+        more[1].eats_animals = vec!["tisbe".into()];
+        check_eaten(&more).unwrap();
+        more[1].eats_animals = vec!["nobody".into()];
+        assert!(check_eaten(&more).unwrap_err().contains("nobody"));
+        let text = include_str!("../../animals/trochus/species.toml").replace("plan = \"Forager\"", "plan = \"Forager\"\neats_animals = [\"tisbe\"]");
+        assert_eq!(AnimalDef::from_toml(&text).unwrap().eats_animals, ["tisbe"]);
     }
 
     #[test]

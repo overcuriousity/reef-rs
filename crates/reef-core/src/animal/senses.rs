@@ -299,6 +299,45 @@ fn log_scaled(value: f64, reference: f64) -> f32 {
 /// The highest a swarm animal senses itself above the surface below it, metres: the top of the
 /// range of Tisbe's `rise_height` (design 2026-12-09, section 2).
 pub const HEIGHT_CAP_M: f64 = 1.0;
+/// How near, in fine cells, an animal that eats it must come for a swarm animal to sense it
+/// (`SIN_PREDATOR`). Assumption (2026-12-09, owner's predator sense): two fine cells (6 mm),
+/// a few body lengths of a copepod, the order at which copepods sense a predator's water
+/// disturbance (Kiørboe et al. 2010, J. R. Soc. Interface 7:1591, read 2026-12-09, for the
+/// escape itself); no distance for Tisbe was found. No species of the tank eats an animal yet,
+/// so it changes nothing today.
+pub const PREDATOR_REACH_FINE: f32 = 2.0;
+
+/// The way away from the nearest animal within `PREDATOR_REACH_FINE` of `g`, in its layer,
+/// whose species eats `g`'s species (`AnimalDef::eats_animals`), as a unit vector (x along the
+/// tank, y down; straight up when it stands on the same spot); `None` with none near. Free when
+/// no species eats it.
+pub(crate) fn away_from_eater(w: &World, def: &AnimalDef, g: &Animal) -> Option<(f32, f32)> {
+    let eaters: Vec<u16> = w
+        .animals
+        .defs
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| d.eats_animals.iter().any(|n| n == &def.name))
+        .map(|(i, _)| i as u16)
+        .collect();
+    if eaters.is_empty() {
+        return None;
+    }
+    let all = w.animals.list.iter().chain(w.animals.foragers.iter().map(|f| &f.a));
+    let near = all
+        .filter(|a| a.id != g.id && a.layer == g.layer && eaters.contains(&a.species))
+        .map(|a| (a.x - g.x, a.y - g.y))
+        .map(|(dx, dy)| (dx * dx + dy * dy, dx, dy))
+        .filter(|(d2, ..)| *d2 <= PREDATOR_REACH_FINE * PREDATOR_REACH_FINE)
+        .min_by(|a, b| a.0.total_cmp(&b.0))?;
+    let (d2, dx, dy) = near;
+    if d2 == 0.0 {
+        return Some((0.0, -1.0));
+    }
+    let d = d2.sqrt();
+    Some((-dx / d, -dy / d))
+}
+
 /// The salt of an animal's turn of its own (`SIN_TURN`).
 const TURN_SALT: u64 = 0xA41B_0010;
 
@@ -365,6 +404,9 @@ pub(crate) fn sense_rule(w: &World, cache: &Cache, def: &AnimalDef, g: &Animal) 
             x[SIN_HEIGHT] = (below as f64 * FINE_M).min(HEIGHT_CAP_M) as f32;
             let room = g.c * def.body.reserve_max;
             x[SIN_RESERVE] = if room > 0.0 { (g.reserve / room).clamp(0.0, 1.0) as f32 } else { 0.0 };
+            if let Some((ax, ay)) = away_from_eater(w, def, g) {
+                (x[SIN_PREDATOR], x[SIN_PREDATOR_X], x[SIN_PREDATOR_Y]) = (1.0, ax, ay);
+            }
         }
     }
     for v in &mut x {
@@ -666,6 +708,38 @@ pub(crate) mod tests {
         let overhang = [false, false, false, true];
         assert_eq!(away_from_coral(overhang, [false, false, true, false]), (1.0, 0.0), "under a coral on rock: aside");
         assert_eq!(away_from_coral(overhang, [false; 4]), (0.0, 1.0), "nowhere free: away as before");
+    }
+
+    #[test]
+    fn tisbe_senses_an_animal_that_eats_it_and_the_way_away() {
+        let mut w = crate::testutil::small_world(3);
+        w.animals.list.clear();
+        w.animals.foragers.clear();
+        let ((fx, fy), _) = above_rock(&w);
+        let (x, y) = (fx as f32 + 0.5, fy as f32 + 0.5);
+        let me = animal(1, x, y);
+        assert_eq!(tisbe_senses(&w, &me)[SIN_PREDATOR], 0.0, "nothing near");
+        // a trochus beside it eats no animal
+        let mut snail = crate::animal::tests::forager(2, x + 1.0, y);
+        snail.a.layer = Layer3::Rock;
+        w.animals.foragers.push(snail);
+        let s = tisbe_senses(&w, &me);
+        assert_eq!((s[SIN_PREDATOR], s[SIN_PREDATOR_X], s[SIN_PREDATOR_Y]), (0.0, 0.0, 0.0));
+        // a species that eats copepods, one fine cell to its right
+        let mut hunter = w.animals.defs[0].clone();
+        hunter.name = "hunter".into();
+        hunter.eats_animals = vec!["tisbe".into()];
+        w.animals.defs.push(hunter);
+        let mut h = animal(3, x + 1.0, y);
+        h.species = 2;
+        w.animals.list.push(h.clone());
+        let s = tisbe_senses(&w, &me);
+        assert_eq!((s[SIN_PREDATOR], s[SIN_PREDATOR_X], s[SIN_PREDATOR_Y]), (1.0, -1.0, 0.0), "away is left");
+        // in another layer, or beyond its reach, it is not sensed
+        w.animals.list[0].layer = Layer3::Back;
+        assert_eq!(tisbe_senses(&w, &me)[SIN_PREDATOR], 0.0);
+        w.animals.list[0] = Animal { x: x + PREDATOR_REACH_FINE as f32 + 1.0, ..h };
+        assert_eq!(tisbe_senses(&w, &me)[SIN_PREDATOR], 0.0);
     }
 
     #[test]
