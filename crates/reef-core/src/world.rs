@@ -397,6 +397,15 @@ impl Saturation {
     }
 }
 
+/// Whether the live rock of a new tank of `seed` brings a young forager of species `species`,
+/// whose chance is `chance` (`World::seed_rock_trochus`): the generator that drew yes, to draw
+/// the rest of the animal from, or `None`.
+fn rock_brings_forager(seed: u64, species: usize, chance: f64) -> Option<crate::rng::Rng> {
+    const SALT_ROCK_FORAGER: u64 = 0xA41D_0002;
+    let mut rng = crate::rng::Rng::new(seed ^ SALT_ROCK_FORAGER, 0, species as u64);
+    (rng.unit() < chance).then_some(rng)
+}
+
 impl World {
     /// A new tank: generated live rock and bare sand, clean saltwater, the seed strains
     /// drifting in it.
@@ -413,6 +422,14 @@ impl World {
         params: Params,
         start_unix_s: i64,
     ) -> Result<World, ConfigError> {
+        let mut w = World::unseeded(cfg, rocks, params, start_unix_s)?;
+        w.seed_copepods();
+        w.seed_rock_trochus();
+        Ok(w)
+    }
+
+    /// A new tank as `create_with` makes it before its live rock's animals are put in.
+    fn unseeded(cfg: WorldConfig, rocks: &Rockwork, params: Params, start_unix_s: i64) -> Result<World, ConfigError> {
         cfg.validate()?;
         rocks.validate().map_err(ConfigError::Rock)?;
         params.validate().map_err(ConfigError::Params)?;
@@ -498,10 +515,6 @@ impl World {
             plume: Plume::default(),
             plume_day: PlumeDay::default(),
             cache: None,
-        })
-        .map(|mut w| {
-            w.seed_copepods();
-            w
         })
     }
 
@@ -618,6 +631,69 @@ impl World {
         }
         self.animals.next_id = list.len() as u64;
         self.animals.list = list;
+    }
+
+    /// The young trochus a new tank's live rock may bring (cast design section 4, amended by
+    /// the owner on 2026-12-09): for each forager species with `forager.rock_chance` above 0, in
+    /// species order, one young simulated animal with that chance, by the seed. It is halfway
+    /// through its young stage (`young.c_share × c_adult × 0.5`) with no reserve, on a free
+    /// water fine cell beside the rock layer's rock (`rock_sites`), its brain from a net of the
+    /// species' stock drawn by the seed (the naive net when the stock is empty), its signature
+    /// drawn as the copepods' are. Its matter is taken from the rock's dead material as theirs
+    /// is, so the tank holds the same organic load; it is never more than half of it. Only a
+    /// new tank gets one: an upgraded, migrated or imported tank does not.
+    fn seed_rock_trochus(&mut self) {
+        use crate::animal::Forager;
+        use crate::animal::forager::{ForagerBrain, ForagerNet};
+        use crate::inventory::{BIOMASS_N_PER_C, BIOMASS_P_PER_C};
+        let sites = self.rock_sites();
+        if sites.is_empty() {
+            return;
+        }
+        let pom = Field::PomC as usize;
+        for sp in 0..self.animals.defs.len() {
+            let def = self.animals.defs[sp].clone();
+            let Some(fd) = def.forager.as_ref() else { continue };
+            if fd.rock_chance <= 0.0 || def.stages.is_empty() {
+                continue;
+            }
+            let Some(mut rng) = rock_brings_forager(self.cfg.seed, sp, fd.rock_chance) else { continue };
+            let c = def.stages[0].c_share * def.body.c_adult * 0.5;
+            let dead: f64 = self.pore.f[pom].iter().map(|v| v.max(0.0)).sum();
+            if c <= 0.0 || c > 0.5 * dead {
+                continue;
+            }
+            let (fx, fy) = sites[(rng.next_u64() % sites.len() as u64) as usize];
+            let brain = if fd.stock.is_empty() {
+                ForagerBrain::new(ForagerNet::naive(), None)
+            } else {
+                let k = (rng.next_u64() % fd.stock.len() as u64) as usize;
+                ForagerBrain::new(fd.stock[k].clone(), Some(k as u32))
+            };
+            let id = self.animals.next_id;
+            let mut f = Forager::of(&def, sp as u16, id, brain);
+            f.a.stage = 0;
+            f.a.c = c;
+            f.a.reserve = 0.0;
+            f.a.x = fx as f32 + rng.unit() as f32;
+            f.a.y = fy as f32 + rng.unit() as f32;
+            f.a.heading = (rng.unit() * std::f64::consts::TAU) as f32;
+            f.a.age_s = 0.5 * def.stages[0].days * 86_400.0;
+            let scent_sigma = self.params.animal.scent_individual as f32;
+            f.a.signature = std::array::from_fn(|i| def.scent[i] + scent_sigma * rng.gauss() as f32);
+            for slot in 0..self.pore.f[pom].len() {
+                let here = self.pore.f[pom][slot].max(0.0);
+                if here <= 0.0 {
+                    continue;
+                }
+                let take = c * here / dead;
+                self.pore.f[pom][slot] -= take;
+                self.pore.f[Field::PomN as usize][slot] -= take * BIOMASS_N_PER_C;
+                self.pore.f[Field::PomP as usize][slot] -= take * BIOMASS_P_PER_C;
+            }
+            self.animals.next_id += 1;
+            self.animals.foragers.push(f);
+        }
     }
 
     /// Water volumes at the current water level.
@@ -4051,6 +4127,64 @@ mod tests {
         let (layer, s) = w.place_of(cache.surface[0].0);
         assert_eq!(layer, Layer::Rock);
         assert!(!w.layer_grid(layer).is_inside(s));
+    }
+
+    /// The organic carbon of `w`: its dead material and its animals.
+    fn organic_c(w: &World) -> f64 {
+        w.pore.f[Field::PomC as usize].iter().sum::<f64>() + w.animals.elements().c
+    }
+
+    /// The small world of `seed` as `testutil::small_world` makes it, but without the young
+    /// trochus its live rock may bring.
+    fn small_world_without_rock_trochus(seed: u64) -> World {
+        let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed };
+        let mut w = World::unseeded(cfg, &Rockwork::for_length(75), crate::testutil::no_copepods(), 0).unwrap();
+        w.seed_copepods();
+        w
+    }
+
+    /// The trochus's species index and its rock chance.
+    fn trochus_chance() -> (usize, f64) {
+        let defs = crate::animal::species::built_in_animals();
+        let sp = defs.iter().position(|d| d.name == "trochus").unwrap();
+        (sp, defs[sp].forager.as_ref().unwrap().rock_chance)
+    }
+
+    #[test]
+    fn live_rock_brings_a_young_trochus_for_some_seeds_only() {
+        let (sp, chance) = trochus_chance();
+        let with = (0..3000).filter(|&s| rock_brings_forager(s, sp, chance).is_some()).count();
+        assert!((900..=1100).contains(&with), "about a third of 3000 seeds: {with}");
+        assert!((0..100).all(|s| rock_brings_forager(s, sp, 0.0).is_none()), "never with chance 0");
+        // a tank of a seed that draws no snail has none, one that draws one has exactly one
+        let none = (0..).find(|&s| rock_brings_forager(s, sp, chance).is_none()).unwrap();
+        assert!(crate::testutil::small_world(none).animals.foragers.is_empty());
+        let (a, b) = (crate::testutil::new_small_world(4), crate::testutil::new_small_world(4));
+        assert_eq!(a.animals.foragers, b.animals.foragers, "same seed, same rock");
+    }
+
+    #[test]
+    fn the_rock_trochus_is_young_on_rock_and_paid_for_by_the_dead_material() {
+        use crate::animal::Layer3;
+        use crate::animal::senses::{Spot, fine_cell, where_is};
+        let (sp, chance) = trochus_chance();
+        let seed = (0..).find(|&s| rock_brings_forager(s, sp, chance).is_some()).unwrap();
+        let w = crate::testutil::small_world(seed);
+        assert_eq!(w.animals.foragers.len(), 1);
+        let f = &w.animals.foragers[0];
+        assert_eq!((f.a.stage, f.on_glass, f.a.layer), (0, false, Layer3::Rock));
+        let (fx, fy) = fine_cell(&w, f.a.x, f.a.y);
+        assert!(matches!(where_is(&w, Layer3::Rock, fx, fy), Spot::Surface { .. }));
+        let def = &w.animals.defs[f.a.species as usize];
+        assert_eq!(f.a.c, def.stages[0].c_share * def.body.c_adult * 0.5);
+        assert_eq!(f.a.reserve, 0.0);
+        assert!(f.brain.net.is_valid() && f.brain.is_finite());
+        // the organic load of a tank with the snail equals one made without it, same seed
+        let without = small_world_without_rock_trochus(seed);
+        assert!(without.animals.foragers.is_empty());
+        assert!((organic_c(&w) / organic_c(&without) - 1.0).abs() < 1e-12);
+        assert!(w.inventory().rel_diff(without.inventory()) < 1e-12);
+        w.animals.check().unwrap();
     }
 
     #[test]
@@ -8405,10 +8539,18 @@ mod tests {
         assert!(w.animals.list.is_empty());
     }
 
+    /// The small world of the first seed from 7 up whose live rock brought no trochus: these
+    /// tests follow the one snail they put in.
+    fn small_world_without_snails() -> World {
+        let (sp, chance) = trochus_chance();
+        let seed = (7..).find(|&s| rock_brings_forager(s, sp, chance).is_none()).unwrap();
+        crate::testutil::small_world(seed)
+    }
+
     /// The small world with a rich phototroph film on the glass tile before an open front fine
     /// cell, the strain active there; that fine cell and the tile's slot.
-    fn small_world_with_glass_film(seed: u64) -> (World, (usize, usize), usize) {
-        let mut w = crate::testutil::small_world(seed);
+    fn small_world_with_glass_film() -> (World, (usize, usize), usize) {
+        let mut w = small_world_without_snails();
         let (fx, fy) = crate::animal::senses::tests::open_front_cell(&w);
         let slot = crate::animal::senses::glass_slot(&w, fx, fy).unwrap();
         let crowd = w.build_cache().vol.crowd_m3[slot];
@@ -8436,7 +8578,7 @@ mod tests {
 
     #[test]
     fn a_trochus_grazes_the_glass_and_every_mole_is_kept() {
-        let (mut w, (fx, fy), slot) = small_world_with_glass_film(7);
+        let (mut w, (fx, fy), slot) = small_world_with_glass_film();
         let mut snail = crate::animal::tests::forager(0, fx as f32 + 0.5, fy as f32 + 0.5);
         (snail.a.layer, snail.on_glass) = (crate::animal::Layer3::Front, true);
         let tile_c = |w: &World| w.reg.strains.iter().map(|s| s.pore_c[slot]).sum::<f64>();
@@ -8456,7 +8598,7 @@ mod tests {
 
     #[test]
     fn the_glass_loses_its_stand_in_only_while_a_glass_walker_lives() {
-        let mut w = crate::testutil::small_world(7);
+        let mut w = small_world_without_snails();
         let g = w.glass_base();
         let open = first_open_tile(&w);
         assert!(w.build_cache().stand_in[g + open]);
@@ -8480,7 +8622,7 @@ mod tests {
 
     #[test]
     fn a_forager_learns_from_what_it_eats() {
-        let mut w = crate::testutil::small_world(7);
+        let mut w = small_world_without_snails();
         let ((x, y), slot) = crate::animal::senses::tests::above_rock(&w);
         let crowd = w.build_cache().vol.crowd_m3[slot];
         let photo = w.reg.strains.iter().position(|s| s.has(crate::strain::Ability::Photo)).unwrap();
@@ -8506,7 +8648,7 @@ mod tests {
 
     #[test]
     fn a_forager_at_the_overflow_is_exported_and_booked() {
-        let mut w = crate::testutil::small_world(7);
+        let mut w = small_world_without_snails();
         w.current = crate::current::Current::still(w.grid.w, w.grid.h);
         let over = w.equip.pumps.iter().find(|p| p.kind == crate::flow::PumpKind::Overflow).unwrap();
         let (x, y) = ((over.x * FINE) as f32 + 1.0, (over.y * FINE) as f32 + 1.0);
