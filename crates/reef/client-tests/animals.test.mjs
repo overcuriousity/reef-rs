@@ -96,3 +96,20 @@ test("parseAnimals reads the glass layer and the heading", () => {
   // the glass is drawn at the pane, before the front layer
   assert.ok(ANIMAL_DEPTH[GLASS] < ANIMAL_DEPTH[FRONT]);
 });
+
+test("an animal with a sprite is drawn as its sprite around its place", () => {
+  const a = parseAnimals(picture([[1, 100, 40, 1, GLASS, 1, 0], [2, 100, 40, 0, ROCK, 1, 0]]));
+  const tankW = 300, cellPx = 4, H = 60;
+  const pixels = new Uint8ClampedArray(tankW * H * 4);
+  // a 3 x 2 sprite: a clear corner, the rest two colours; anchored at its bottom middle
+  const sprite = { w: 3, h: 2, px: Uint8Array.of(0, 1, 1, 2, 2, 2), ax: 1, ay: 1 };
+  const colours = [null, [200, 0, 0], [0, 200, 0]];
+  const spriteOf = (i) => (a.species[i] === 1 ? { sprite, colours } : null);
+  drawAnimals(pixels, tankW, cellPx, a, [GLASS], () => [9, 9, 9], null, null, spriteOf);
+  const [px, py] = placeOf(a, 0, tankW, cellPx);
+  const at = (x, y) => [...pixels.slice((y * tankW + x) * 4, (y * tankW + x) * 4 + 3)];
+  const x0 = Math.floor(px) - 1, y0 = Math.floor(py) - 1;
+  assert.deepEqual(at(x0, y0), [0, 0, 0], "clear stays clear");
+  assert.deepEqual(at(x0 + 1, y0), [200, 0, 0]);
+  assert.deepEqual(at(x0 + 2, y0 + 1), [0, 200, 0]);
+});

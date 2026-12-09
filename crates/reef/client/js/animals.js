@@ -1,5 +1,6 @@
 // The tank's animals (pure: no DOM): the animals picture (tag 7, wire.rs), where each animal
-// is drawn, which one lies under a click, and drawing them into the picture's pixels.
+// is drawn, which one lies under a click, and drawing them into the picture's pixels. A
+// forager such as the trochus is drawn as its sprite (trochus.js).
 //
 // Every animal is an individual (owner, 2026-12-07) and is drawn at its own place. A copepod
 // (Tisbe, about 0.7 to 1 mm) is smaller than an art pixel of 1.5 mm: it is one art pixel of
@@ -93,14 +94,21 @@ export function animalAt(animals, tankW, cellPx, px, py) {
 // Draws the animals of the layers `layers` into `pixels` (RGBA, `tankW` art pixels a row):
 // each one pixel of `colourOf(i)` ([r, g, b] or null to skip), hazed by its depth through
 // `haze(r, g, b, py, depth)` if given, and left out where `hidden(px, py)` says the rock
-// layer's solids are drawn in front of it (for the back layer).
-export function drawAnimals(pixels, tankW, cellPx, animals, layers, colourOf, haze = null, hidden = null) {
+// layer's solids are drawn in front of it (for the back layer). An animal for which
+// `spriteOf(i)` gives `{ sprite, colours }` is drawn as that sprite (`{ w, h, px, ax, ay }`,
+// palette indices, 0 clear) with its anchor at its place, each index in `colours[index]`.
+export function drawAnimals(pixels, tankW, cellPx, animals, layers, colourOf, haze = null, hidden = null, spriteOf = null) {
   if (!animals) return;
   const tankH = Math.floor(pixels.length / 4 / tankW);
   for (let i = 0; i < animals.n; i++) {
     if (!layers.includes(animals.layer[i])) continue;
     const [px, py, d] = placeOf(animals, i, tankW, cellPx);
     const x = Math.floor(px), y = Math.floor(py);
+    const drawn = spriteOf ? spriteOf(i) : null;
+    if (drawn) {
+      drawSprite(pixels, tankW, tankH, drawn.sprite, drawn.colours, x, y, d, haze);
+      continue;
+    }
     if (x < 0 || y < 0 || x >= tankW || y >= tankH) continue;
     if (hidden && animals.layer[i] === BACK && hidden(x + 0.5, y + 0.5)) continue;
     let rgb = colourOf(i);
@@ -110,6 +118,26 @@ export function drawAnimals(pixels, tankW, cellPx, animals, layers, colourOf, ha
     pixels[at] = Math.round(rgb[0]);
     pixels[at + 1] = Math.round(rgb[1]);
     pixels[at + 2] = Math.round(rgb[2]);
+  }
+}
+
+// Draws `sprite` with its anchor at art pixel (x, y), each palette index in `colours`, hazed
+// at depth `d` if `haze` is given; what falls outside the picture is left out.
+function drawSprite(pixels, tankW, tankH, sprite, colours, x, y, d, haze) {
+  for (let sy = 0; sy < sprite.h; sy++) {
+    const py = y + sy - sprite.ay;
+    if (py < 0 || py >= tankH) continue;
+    for (let sx = 0; sx < sprite.w; sx++) {
+      const p = sprite.px[sy * sprite.w + sx];
+      const px = x + sx - sprite.ax;
+      if (p === 0 || px < 0 || px >= tankW || !colours[p]) continue;
+      let rgb = colours[p];
+      if (haze) rgb = haze(rgb[0], rgb[1], rgb[2], py, d);
+      const at = (py * tankW + px) * 4;
+      pixels[at] = Math.round(rgb[0]);
+      pixels[at + 1] = Math.round(rgb[1]);
+      pixels[at + 2] = Math.round(rgb[2]);
+    }
   }
 }
 
