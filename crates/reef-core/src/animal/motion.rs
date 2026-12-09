@@ -3,7 +3,7 @@
 //! the overflow.
 
 use crate::animal::brain::{S_OUT, SOUT_CROSS, SOUT_DIR_X, SOUT_DIR_Y, SOUT_HOLD, SOUT_JUMP, SOUT_SPEED};
-use crate::animal::senses::{Spot, current_of, where_is};
+use crate::animal::senses::{Spot, current_of, face_spot, where_is};
 use crate::animal::{Animal, Layer3};
 use crate::config::{FINE, FINE_M};
 use crate::world::World;
@@ -33,7 +33,61 @@ fn spot_at(w: &World, layer: Layer3, x: f64, y: f64) -> Spot {
     where_is(w, layer, x as usize, y as usize)
 }
 
+/// The rock's face at a place (`senses::face_spot`), `Outside` beyond the tank.
+fn face_at(w: &World, x: f64, y: f64) -> Spot {
+    if x < 0.0 || y < 0.0 {
+        return Spot::Outside;
+    }
+    face_spot(w, x as usize, y as usize)
+}
+
+/// An animal whose face has closed (front sand, rock or a coral now before it) leaves the face
+/// for the front layer's water at its place or the nearest above it in that column, or else
+/// the rock layer's nearest water or surface within two fine cells (as `crawl`'s
+/// `off_a_closed_tile` does for the glass); it stays where it is if there is none.
+fn off_a_closed_face(w: &World, g: &mut Animal) {
+    g.on_face = false;
+    g.on_surface = false;
+    let (x, y0) = (g.x as f64, g.y as f64);
+    let open = |s: Spot| matches!(s, Spot::Water | Spot::Surface { .. });
+    let mut y = y0.floor();
+    while y >= 0.0 {
+        if open(spot_at(w, Layer3::Front, x, y)) {
+            g.layer = Layer3::Front;
+            if y < y0.floor() {
+                g.y = (y + 0.5) as f32;
+            }
+            return;
+        }
+        y -= 1.0;
+    }
+    for r in 1..=2i32 {
+        for (dx, dy) in [(0, -r), (-r, 0), (r, 0), (0, r)] {
+            let (nx, ny) = (x.floor() + dx as f64 + 0.5, y0.floor() + dy as f64 + 0.5);
+            if open(spot_at(w, Layer3::Rock, nx, ny)) {
+                (g.x, g.y) = (nx as f32, ny as f32);
+                return;
+            }
+        }
+    }
+}
+
 /// Moves an animal through one step of `dt_s` seconds by its network's outputs `out`.
+///
+/// The rock is one round surface (owner, 2026-12-09): its top and sides are the rock layer's
+/// outline, its front the rock cells' faces (`senses::face_spot`), on which an animal stands
+/// with `on_face`:
+/// - Holding and crawling in the rock layer, a part of the move into rock with a standable
+///   face puts it on the face there instead of being refused.
+/// - On the face and holding, a part into another standable face moves over it, a part into
+///   the rock layer's water or surface takes it off the face onto that place (the rock's top
+///   and sides); coral, covered rock and the tank's edge refuse it (it slides, as on any
+///   surface). No current carries it and it does not sink.
+/// - On the face and letting go or jumping, it goes into the front layer's water at its place
+///   and moves on as any swimmer in this step.
+/// - In the front layer's water, crossing backwards (output 6 below 0.25) where the rock behind
+///   has a standable face, it lands on the face, holding.
+/// - A face that closed under it lets it go (`off_a_closed_face`).
 ///
 /// - Crossing (output 6 above 0.75 frontwards, below 0.25 backwards) is taken first, only by
 ///   an animal that does not hold a surface, and only into free water of the next layer.
@@ -51,13 +105,35 @@ fn spot_at(w: &World, layer: Layer3, x: f64, y: f64) -> Spot {
 /// - An animal in the back layer within one environment cell of the overflow leaves the tank.
 pub fn move_animal(w: &World, g: &mut Animal, out: &[f32; S_OUT], dt_s: f64) -> Moved {
     let Some(def) = w.animals.defs.get(g.species as usize) else { return Moved::Stayed };
-    let before = (g.x, g.y, g.layer);
-    let (x0, y0) = (g.x as f64, g.y as f64);
+    let before = (g.x, g.y, g.layer, g.on_face);
     let jumps = out[SOUT_JUMP] > 0.5;
     let wants_hold = out[SOUT_HOLD] > 0.5 && !jumps;
+
+    // on the face: a closed face lets it go; letting go puts it into the front layer's water
+    if g.on_face {
+        if !matches!(face_at(w, g.x as f64, g.y as f64), Spot::Surface { .. }) {
+            off_a_closed_face(w, g);
+        } else if !wants_hold {
+            (g.on_face, g.on_surface, g.layer) = (false, false, Layer3::Front);
+        }
+    }
+    let (x0, y0) = (g.x as f64, g.y as f64);
+    let on_face = g.on_face;
     let holds = |layer: Layer3| {
-        wants_hold && layer != Layer3::Back && matches!(spot_at(w, layer, x0, y0), Spot::Surface { .. })
+        on_face
+            || (wants_hold && layer != Layer3::Back && matches!(spot_at(w, layer, x0, y0), Spot::Surface { .. }))
     };
+
+    // landing on the face from the front layer's water, crossing backwards
+    if !holds(g.layer)
+        && g.layer == Layer3::Front
+        && out[SOUT_CROSS] < 0.25
+        && !matches!(spot_at(w, Layer3::Rock, x0, y0), Spot::Water | Spot::Surface { .. })
+        && matches!(face_at(w, x0, y0), Spot::Surface { .. })
+    {
+        (g.layer, g.on_face, g.on_surface) = (Layer3::Rock, true, true);
+        return Moved::Moved;
+    }
 
     // crossing, in open water only
     if !holds(g.layer) {
@@ -108,16 +184,37 @@ pub fn move_animal(w: &World, g: &mut Animal, out: &[f32; S_OUT], dt_s: f64) -> 
     let parts = ((dx.abs().max(dy.abs()) / PART_CELLS).ceil() as usize).clamp(1, MOST_PARTS);
     let (mut x, mut y) = (x0, y0);
     let (px, py) = (dx / parts as f64, dy / parts as f64);
-    let ok = |nx: f64, ny: f64| match spot_at(w, g.layer, nx, ny) {
-        Spot::Surface { .. } => true,
-        Spot::Water => !crawling,
-        Spot::Solid | Spot::Coral | Spot::Outside => false,
+    // whether a place can be taken, and whether it is on the face there
+    let layer = g.layer;
+    let ok = |face: bool, nx: f64, ny: f64| -> Option<bool> {
+        if face {
+            if matches!(face_at(w, nx, ny), Spot::Surface { .. }) {
+                return Some(true);
+            }
+            return match spot_at(w, Layer3::Rock, nx, ny) {
+                Spot::Water | Spot::Surface { .. } => Some(false),
+                _ => None,
+            };
+        }
+        match spot_at(w, layer, nx, ny) {
+            Spot::Surface { .. } => Some(false),
+            Spot::Water if !crawling => Some(false),
+            Spot::Solid if crawling && layer == Layer3::Rock && matches!(face_at(w, nx, ny), Spot::Surface { .. }) => {
+                Some(true)
+            }
+            _ => None,
+        }
     };
+    let mut face = on_face;
     for _ in 0..parts {
         // a crawler slides along the surface: what the surface refuses of a part, it drops
         let tries: &[(f64, f64)] = if crawling { &[(px, py), (px, 0.0), (0.0, py)] } else { &[(px, py)] };
-        match tries.iter().find(|&&(sx, sy)| (sx != 0.0 || sy != 0.0) && ok(x + sx, y + sy)) {
-            Some(&(sx, sy)) => (x, y) = (x + sx, y + sy),
+        match tries
+            .iter()
+            .filter(|&&(sx, sy)| sx != 0.0 || sy != 0.0)
+            .find_map(|&(sx, sy)| ok(face, x + sx, y + sy).map(|f| (sx, sy, f)))
+        {
+            Some((sx, sy, f)) => (x, y, face) = (x + sx, y + sy, f),
             None => break,
         }
     }
@@ -133,12 +230,14 @@ pub fn move_animal(w: &World, g: &mut Animal, out: &[f32; S_OUT], dt_s: f64) -> 
         }
     }
     // (kept as f32: a place that rounds into rock or beyond the glass is not taken)
-    if matches!(spot_at(w, g.layer, x as f32 as f64, y as f32 as f64), Spot::Water | Spot::Surface { .. }) {
-        (g.x, g.y) = (x as f32, y as f32);
+    let (fx, fy) = (x as f32 as f64, y as f32 as f64);
+    if ok(face, fx, fy) == Some(face) || (!face && matches!(spot_at(w, g.layer, fx, fy), Spot::Water)) {
+        (g.x, g.y, g.on_face) = (x as f32, y as f32, face);
     }
-    g.on_surface = wants_hold
-        && g.layer != Layer3::Back
-        && matches!(spot_at(w, g.layer, g.x as f64, g.y as f64), Spot::Surface { .. });
+    g.on_surface = g.on_face
+        || (wants_hold
+            && g.layer != Layer3::Back
+            && matches!(spot_at(w, g.layer, g.x as f64, g.y as f64), Spot::Surface { .. }));
 
     if g.layer == Layer3::Back
         && let Some(o) = w.equip.pumps.iter().find(|p| p.kind == crate::flow::PumpKind::Overflow)
@@ -148,7 +247,7 @@ pub fn move_animal(w: &World, g: &mut Animal, out: &[f32; S_OUT], dt_s: f64) -> 
             return Moved::Exported;
         }
     }
-    if (g.x, g.y, g.layer) == before { Moved::Stayed } else { Moved::Moved }
+    if (g.x, g.y, g.layer, g.on_face) == before { Moved::Stayed } else { Moved::Moved }
 }
 
 #[cfg(test)]
@@ -156,7 +255,8 @@ mod tests {
     use super::*;
     use crate::animal::Layer3;
     use crate::animal::senses::tests::{above_rock, open_water};
-    use crate::animal::senses::Spot;
+    use crate::animal::senses::{Spot, face_spot, spot_of_animal, where_is};
+    use crate::grid::CellKind;
     use crate::animal::tests::animal;
     use crate::config::{DT_S, FINE, FINE_M};
     use crate::current::Current;
@@ -291,10 +391,19 @@ mod tests {
         );
     }
 
+    /// `above_rock`'s fine cell with front sand before the rock below it and its neighbours:
+    /// no face to crawl onto there.
+    fn above_covered_rock(w: World) -> ((usize, usize), World) {
+        let ((fx, fy), _) = above_rock(&w);
+        let (ex, ey) = (fx / FINE, fy / FINE + 1);
+        let w = (ex.saturating_sub(2)..=ex + 2).fold(w, |w, x| with_front_sand(w, x, ey));
+        ((fx, fy), w)
+    }
+
     #[test]
     fn a_crawl_slides_along_the_surface_and_heads_the_way_it_went() {
-        let w = still(crate::testutil::small_world(3));
-        let ((fx, fy), _) = above_rock(&w);
+        // (on rock whose face front sand covers: the rock refuses the downward part there)
+        let ((fx, fy), w) = above_covered_rock(still(crate::testutil::small_world(3)));
         let mut g = animal(0, fx as f32 + 0.5, fy as f32 + 0.5);
         g.on_surface = true;
         let x0 = g.x;
@@ -307,8 +416,8 @@ mod tests {
 
     #[test]
     fn a_blocked_crawl_turns_its_heading() {
-        let w = still(crate::testutil::small_world(3));
-        let ((fx, fy), _) = above_rock(&w);
+        // (on rock whose face front sand covers: the rock refuses the way down there)
+        let ((fx, fy), w) = above_covered_rock(still(crate::testutil::small_world(3)));
         let at = |id: u64| {
             let mut g = animal(id, fx as f32 + 0.5, fy as f32 + 0.5);
             g.on_surface = true;
@@ -381,5 +490,124 @@ mod tests {
             assert!(!g.on_surface);
         }
         assert!(g.y > sy as f32 + 2.0, "it swims on down where the rock layer has rock");
+    }
+
+    /// A rock cell of the rock layer with water above it in the rock layer and water before it
+    /// and before the cell above in the front layer, away from the side panes: the rock cell
+    /// (environment cells).
+    fn rock_top_with_face(w: &World) -> (usize, usize) {
+        let (g, f) = (&w.grid, &w.front);
+        for ey in 1..g.h {
+            for ex in 3..g.w - 3 {
+                if g.kind(ex, ey) == CellKind::Rock
+                    && g.kind(ex, ey - 1) == CellKind::Water
+                    && f.kind(ex, ey) == CellKind::Water
+                    && f.kind(ex, ey - 1) == CellKind::Water
+                    && g.kind(ex, ey + 1) == CellKind::Rock
+                    && f.kind(ex, ey + 1) == CellKind::Water
+                {
+                    return (ex, ey);
+                }
+            }
+        }
+        panic!("no rock top with an open face below it")
+    }
+
+    fn with_front_sand(mut w: World, ex: usize, ey: usize) -> World {
+        let (gw, gh) = (w.front.w, w.front.h);
+        let mut kinds: Vec<CellKind> = (0..gw * gh).map(|i| w.front.kind(i % gw, i / gw)).collect();
+        kinds[ey * gw + ex] = CellKind::Sand;
+        w.front = crate::grid::Grid::new(gw, gh, kinds);
+        w
+    }
+
+    #[test]
+    fn a_crawler_on_the_rocks_top_crawls_onto_the_face() {
+        let w = still(crate::testutil::small_world(3));
+        let (ex, ey) = rock_top_with_face(&w);
+        // standing in the water just above the rock, holding, crawling down
+        let mut g = animal(0, (ex * FINE) as f32 + 0.5, (ey * FINE) as f32 - 0.5);
+        g.on_surface = true;
+        // (a crawl is about 1.7 fine cells a step: two steps reach the face, not its foot)
+        for _ in 0..2 {
+            move_animal(&w, &mut g, &outputs(0.5, 1.0, 1.0, 1.0, 0.5), DT_S);
+        }
+        assert!(g.on_face && g.layer == Layer3::Rock && g.on_surface, "on the face: {} {} from cell {ex} {ey} {:?}", g.x, g.y, g.layer);
+        assert!(g.y > (ey * FINE) as f32, "below the rock's top");
+        assert!(matches!(face_spot(&w, g.x as usize, g.y as usize), Spot::Surface { .. }));
+    }
+
+    #[test]
+    fn a_crawler_on_the_face_crawls_back_onto_the_top() {
+        let w = still(crate::testutil::small_world(3));
+        let (ex, ey) = rock_top_with_face(&w);
+        let mut g = animal(0, (ex * FINE) as f32 + 0.5, (ey * FINE) as f32 + 1.5);
+        (g.on_face, g.on_surface) = (true, true);
+        for _ in 0..20 {
+            move_animal(&w, &mut g, &outputs(0.5, 0.0, 1.0, 1.0, 0.5), DT_S);
+        }
+        assert!(!g.on_face && g.layer == Layer3::Rock, "off the face: {} {}", g.x, g.y);
+        assert!(g.y < (ey * FINE) as f32 && g.on_surface, "on the rock's top");
+    }
+
+    #[test]
+    fn the_face_does_not_continue_under_sand() {
+        let w = still(crate::testutil::small_world(3));
+        let (ex, ey) = rock_top_with_face(&w);
+        let w = with_front_sand(w, ex, ey + 1);
+        let mut g = animal(0, (ex * FINE) as f32 + 0.5, (ey * FINE) as f32 + 0.5);
+        (g.on_face, g.on_surface) = (true, true);
+        for _ in 0..20 {
+            move_animal(&w, &mut g, &outputs(0.5, 1.0, 1.0, 1.0, 0.5), DT_S);
+            assert!(g.on_face, "still on the face");
+            assert!(g.y < ((ey + 1) * FINE) as f32, "never on the covered face: {}", g.y);
+        }
+    }
+
+    #[test]
+    fn letting_go_of_the_face_puts_it_in_the_front_water() {
+        let w = still(crate::testutil::small_world(3));
+        let (ex, ey) = rock_top_with_face(&w);
+        let mut g = animal(0, (ex * FINE) as f32 + 0.5, (ey * FINE) as f32 + 1.5);
+        (g.on_face, g.on_surface) = (true, true);
+        move_animal(&w, &mut g, &outputs(0.5, 0.5, 0.0, 0.0, 0.5), DT_S);
+        assert!(!g.on_face && g.layer == Layer3::Front && !g.on_surface);
+        assert_eq!(where_is(&w, Layer3::Front, g.x as usize, g.y as usize), Spot::Water);
+    }
+
+    #[test]
+    fn a_swimmer_in_front_lands_on_the_face_when_it_crosses_back() {
+        let w = still(crate::testutil::small_world(3));
+        let (ex, ey) = rock_top_with_face(&w);
+        let mut g = animal(0, (ex * FINE) as f32 + 0.5, (ey * FINE) as f32 + 1.5);
+        g.layer = Layer3::Front;
+        move_animal(&w, &mut g, &outputs(0.5, 0.5, 0.0, 0.0, 0.0), DT_S);
+        assert!(g.on_face && g.layer == Layer3::Rock && g.on_surface);
+        assert!(matches!(spot_of_animal(&w, &g), Spot::Surface { .. }));
+    }
+
+    #[test]
+    fn the_current_does_not_move_an_animal_on_the_face() {
+        let mut w = crate::testutil::small_world(3);
+        w.current.v.iter_mut().for_each(|c| *c = [0.01, 0.01, 0.0]);
+        let (ex, ey) = rock_top_with_face(&w);
+        let mut g = animal(0, (ex * FINE) as f32 + 0.5, (ey * FINE) as f32 + 1.5);
+        (g.on_face, g.on_surface) = (true, true);
+        let (x0, y0) = (g.x, g.y);
+        assert_eq!(move_animal(&w, &mut g, &outputs(0.5, 0.5, 0.0, 1.0, 0.5), DT_S), Moved::Stayed);
+        assert_eq!((g.x, g.y), (x0, y0));
+        assert!(g.on_face);
+    }
+
+    #[test]
+    fn a_covered_face_lets_its_animal_go() {
+        let w = still(crate::testutil::small_world(3));
+        let (ex, ey) = rock_top_with_face(&w);
+        let w = with_front_sand(w, ex, ey);
+        let mut g = animal(0, (ex * FINE) as f32 + 0.5, (ey * FINE) as f32 + 1.5);
+        (g.on_face, g.on_surface) = (true, true);
+        move_animal(&w, &mut g, &outputs(0.5, 0.5, 0.0, 1.0, 0.5), DT_S);
+        assert!(!g.on_face, "off the covered face");
+        assert!(matches!(spot_of_animal(&w, &g), Spot::Water | Spot::Surface { .. }), "{:?}", spot_of_animal(&w, &g));
     }
 }

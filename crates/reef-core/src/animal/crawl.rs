@@ -4,7 +4,7 @@
 
 use crate::animal::brain::{S_OUT, SOUT_CROSS, SOUT_DIR_X, SOUT_DIR_Y, SOUT_HOLD, SOUT_SPEED};
 use crate::animal::motion::{Moved, move_animal};
-use crate::animal::senses::{Spot, glass_slot, where_is};
+use crate::animal::senses::{Spot, face_spot, glass_slot, where_is};
 use crate::animal::{Forager, Layer3};
 use crate::config::FINE_M;
 use crate::world::World;
@@ -68,9 +68,14 @@ fn off_a_closed_tile(w: &World, f: &mut Forager) {
 ///    fine cell it cannot stand on, with no current.
 /// 2. Onto the glass: in the front layer, holding (output 4 above 0.5) and asked frontwards
 ///    (output 6 above 0.75), where the pane before its cell can be stood on.
-/// 3. Between the rock and the front layer, holding: asked frontwards or backwards where the
-///    other layer's fine cell at its place is a surface (front rock or sand continuing the rock
-///    layer's face), it changes layer and keeps holding.
+/// 3. Between the rock's face and the front layer, holding: on a surface of the front layer and
+///    asked backwards where the rock behind has a standable face (`senses::face_spot`), it
+///    steps onto the face; on the face and asked frontwards where the front layer's fine cell
+///    at its place is water or a surface, it steps off into the front layer, holding where
+///    there is a surface (never straight onto the glass). Between the rock and the front
+///    layer, holding: asked frontwards or backwards where the other layer's fine cell at its
+///    place is a surface (front rock or sand continuing the rock layer's face), it changes
+///    layer and keeps holding.
 /// 4. Otherwise `move_animal`; then an animal that holds nothing and cannot swim sinks by its
 ///    species' `sink_speed`, in parts, stopping on the first surface and before rock, sand,
 ///    coral and the bottom.
@@ -78,7 +83,7 @@ fn off_a_closed_tile(w: &World, f: &mut Forager) {
 /// `blocked` is set when output 2 asked for more than 0.1 and its place did not change.
 pub fn move_forager(w: &World, f: &mut Forager, out: &[f32; S_OUT], dt_s: f64) -> Moved {
     let Some(def) = w.animals.defs.get(f.a.species as usize) else { return Moved::Stayed };
-    let before = (f.a.x, f.a.y, f.a.layer, f.on_glass);
+    let before = (f.a.x, f.a.y, f.a.layer, f.on_glass, f.a.on_face);
     let holds = out[SOUT_HOLD] > 0.5;
     let cross = out[SOUT_CROSS];
     let moved = 'm: {
@@ -124,7 +129,26 @@ pub fn move_forager(w: &World, f: &mut Forager, out: &[f32; S_OUT], dt_s: f64) -
             f.a.on_surface = true;
             break 'm Moved::Moved;
         }
-        // 3. between the rock and the front layer, holding
+        // 3. between the rock's face and the front layer, holding
+        let face_here = matches!(
+            if x0 < 0.0 || y0 < 0.0 { Spot::Outside } else { face_spot(w, x0 as usize, y0 as usize) },
+            Spot::Surface { .. }
+        );
+        if holds && f.a.layer == Layer3::Front && cross < 0.25 && face_here
+            && matches!(spot_at(w, Layer3::Front, x0, y0), Spot::Surface { .. })
+        {
+            (f.a.layer, f.a.on_face, f.a.on_surface) = (Layer3::Rock, true, true);
+            break 'm Moved::Moved;
+        }
+        if holds && f.a.on_face && cross > 0.75 && face_here {
+            let front = spot_at(w, Layer3::Front, x0, y0);
+            if matches!(front, Spot::Water | Spot::Surface { .. }) {
+                (f.a.layer, f.a.on_face) = (Layer3::Front, false);
+                f.a.on_surface = matches!(front, Spot::Surface { .. });
+                break 'm Moved::Moved;
+            }
+        }
+        // between the rock and the front layer, holding
         let other = match f.a.layer {
             Layer3::Rock if cross > 0.75 => Some(Layer3::Front),
             Layer3::Front if cross < 0.25 => Some(Layer3::Rock),
@@ -167,7 +191,7 @@ pub fn move_forager(w: &World, f: &mut Forager, out: &[f32; S_OUT], dt_s: f64) -
         }
         m
     };
-    let after = (f.a.x, f.a.y, f.a.layer, f.on_glass);
+    let after = (f.a.x, f.a.y, f.a.layer, f.on_glass, f.a.on_face);
     f.blocked = out[SOUT_SPEED] > 0.1 && (after.0, after.1) == (before.0, before.1);
     match moved {
         Moved::Exported => Moved::Exported,
@@ -179,7 +203,8 @@ pub fn move_forager(w: &World, f: &mut Forager, out: &[f32; S_OUT], dt_s: f64) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::animal::senses::tests::{above_rock, open_front_cell, open_water};
+    use crate::animal::senses::tests::{above_rock, open_face, open_front_cell, open_water};
+    use crate::animal::senses::face_spot;
     use crate::animal::tests::forager;
     use crate::config::{DT_S, FINE};
     use crate::current::Current;
@@ -295,5 +320,29 @@ mod tests {
             move_forager(&w, &mut g, &outputs(0.5, 0.5, 0.0, 1.0, 1.0), DT_S);
             assert_eq!(g.a.layer, Layer3::Rock);
         }
+    }
+
+    #[test]
+    fn a_snail_steps_between_the_front_sand_and_the_face() {
+        let w = still(crate::testutil::small_world(7));
+        let ((fx, fy), face) = open_face(&w);
+        let (ex, ey) = (fx / FINE, fy / FINE);
+        // front sand below the face's lower fine row, so the snail stands on it before the face
+        let (gw, gh) = (w.front.w, w.front.h);
+        let mut kinds: Vec<CellKind> = (0..gw * gh).map(|i| w.front.kind(i % gw, i / gw)).collect();
+        kinds[(ey + 1) * gw + ex] = CellKind::Sand;
+        let mut w = w;
+        w.front = crate::grid::Grid::new(gw, gh, kinds);
+        let (sx, sy) = (fx as f32 + 0.5, (fy + 1) as f32 + 0.5);
+        let mut f = forager(0, sx, sy);
+        (f.a.layer, f.a.on_surface) = (Layer3::Front, true);
+        assert!(matches!(where_is(&w, Layer3::Front, fx, fy + 1), Spot::Surface { .. }));
+        // backwards, holding: onto the face behind it
+        move_forager(&w, &mut f, &outputs(0.5, 0.5, 0.0, 1.0, 0.0), DT_S);
+        assert!(f.a.on_face && f.a.layer == Layer3::Rock && f.a.on_surface && !f.on_glass);
+        assert_eq!(face_spot(&w, f.a.x as usize, f.a.y as usize), Spot::Surface { slot: face });
+        // frontwards, holding: off the face into the front layer, holding, not onto the glass
+        move_forager(&w, &mut f, &outputs(0.5, 0.5, 0.0, 1.0, 1.0), DT_S);
+        assert!(!f.a.on_face && f.a.layer == Layer3::Front && f.a.on_surface && !f.on_glass);
     }
 }
