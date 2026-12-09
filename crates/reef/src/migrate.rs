@@ -123,8 +123,15 @@ fn migrate_steps(input: &Path, out: &Path, opts: MigrateOptions, steps: u64) -> 
         // ones; its caps, schedule and moonlight are the key holder's and stay.
         let was = world.params.equipment.surface_par;
         let had_default_lamp = world.equip.lamp == Lamp::default_lamp(was);
+        let hydro_was = world.params.hydro.clone();
         world.replace_params(Params::default_params()).map_err(|e| format!("the current parameters: {e}"))?;
         notes.push("parameters replaced by the current defaults".into());
+        // the water was solved by the old rules: solved again by the new
+        if world.params.hydro != hydro_was {
+            let (current, _, report) = reef_core::hydro::solve_flow(&world.flow_input(), &world.params.hydro, None);
+            world.current = current;
+            notes.push(format!("the water solved anew by the current rules ({} pseudo steps)", report.iterations));
+        }
         // A species' values are parameters too: a tank made before one changed still holds
         // the old value.
         let renewed = world.refresh_species();
@@ -653,4 +660,20 @@ mod tests {
         let (settled, notes) = judge(Ok(()), 0.0, 0, 10, 0.0, 0.0);
         assert!(!settled && notes.iter().any(|n| n.contains("no strain")), "{notes:?}");
     }
+
+    #[test]
+    fn new_rules_for_the_water_solve_it_anew() {
+        let dir = temp_dir("hydro");
+        let mut w = calm();
+        let mut p = w.params.clone();
+        p.hydro.turbine_turnover_per_h = 10.0;
+        w.replace_params(p).unwrap();
+        save::save(&w, &dir.join("a.reef")).unwrap();
+        let v = settle_few(&dir, false);
+        assert!(v.notes.iter().any(|n| n.starts_with("the water solved anew")), "{:?}", v.notes);
+        let v = settle_few(&dir, true);
+        assert!(!v.notes.iter().any(|n| n.starts_with("the water solved anew")), "{:?}", v.notes);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
 }
