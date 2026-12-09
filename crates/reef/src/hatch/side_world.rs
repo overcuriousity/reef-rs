@@ -108,21 +108,24 @@ fn sites(world: &World, noon: &NoonLight, species: usize) -> Vec<Site> {
 }
 
 /// Where the hatchery's frags stand in the side world `base`: without a tank the first place
-/// from the top; with one, the lit place whose current is nearest the tank's place's (the
-/// ratio's logarithm, the first of equals). The light is matched by the lamp instead
-/// (`side_world_of`): the small tank's rock is lower than a tank's, and no place in it
-/// may be as bright as the tank's place.
+/// from the top; with one, the lit place nearest the tank's place in current and as bright
+/// as the side world allows (the logarithm of the current's ratio plus that of the brightest
+/// place's noon light to this one's, the first of equals). The rest of the light is matched
+/// by the lamp (`side_world_of`): the small tank's rock is lower than a tank's, and no place
+/// in it may be as bright as the tank's place. Scaling the lamp moves no frag, as the choice
+/// depends on the light's ratios only.
 pub fn site_for(base: &World, species: usize, tank: Option<&Tank>) -> Result<Site, String> {
     let all = sites(base, &NoonLight::of(base), species);
     nearest(&all, tank).ok_or_else(|| "the side world has no place for a frag of this species".into())
 }
 
 fn nearest(all: &[Site], tank: Option<&Tank>) -> Option<Site> {
+    let brightest = all.iter().map(|s| s.noon_par).fold(0.0, f64::max);
     let far = |s: &Site, t: &Tank| {
         if s.flow_m_s <= 0.0 || s.noon_par <= 0.0 {
             return f64::INFINITY;
         }
-        (s.flow_m_s / t.flow_m_s).ln().abs()
+        (s.flow_m_s / t.flow_m_s).ln().abs() + (brightest / s.noon_par).ln()
     };
     match tank {
         None => all.first().copied(),
@@ -985,7 +988,10 @@ pub(crate) mod tests {
         assert!(tank.flow_m_s > 0.0 && tank.noon_par > 0.0, "{tank:?}");
         (tank.flow_m_s, tank.noon_par) = (wanted.flow_m_s, 2.0 * brightest);
         let found = site_for(&w, 1, Some(&tank)).unwrap();
-        assert_eq!(found.flow_m_s, wanted.flow_m_s);
+        let far = |s: &Site| (s.flow_m_s / tank.flow_m_s).ln().abs() + (brightest / s.noon_par).ln();
+        let best = all.iter().filter(|s| s.flow_m_s > 0.0 && s.noon_par > 0.0).map(far).fold(f64::INFINITY, f64::min);
+        assert_eq!(far(&found), best, "near in current, as bright as the side world allows");
+        assert!(far(&found) <= far(&wanted));
         tank.params.coral.touch_fade_s *= 2.0;
         let side = side_world_of(s.seed, &s.water, Some(&tank));
         assert_eq!(side.params.coral.touch_fade_s, tank.params.coral.touch_fade_s);
