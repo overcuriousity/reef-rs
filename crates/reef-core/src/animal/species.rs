@@ -222,7 +222,11 @@ impl AnimalDef {
             plan: f.plan,
             scent: f.scent,
             rule: f.rule,
-            dials: f.dials.into_iter().map(|d| DialDef { name: d.name, start: d.start, min: d.min, max: d.max }).collect(),
+            dials: f
+                .dials
+                .into_iter()
+                .map(|d| DialDef { name: d.name, start: d.start, min: d.min, max: d.max })
+                .collect(),
             represents: f.represents,
             body: f.body.per_representative(f.represents),
             stages: f.stages,
@@ -450,15 +454,22 @@ mod tests {
         for (d, (start, min, max)) in t.dials.iter().zip(want) {
             assert_eq!((d.start, d.min, d.max), (start, min, max), "{}", d.name);
         }
-        assert_eq!(t.dials[4].start as f64, t.body.brood_reserve as f32 as f64, "breeding starts at the body's own check");
+        assert_eq!(
+            t.dials[4].start as f64, t.body.brood_reserve as f32 as f64,
+            "breeding starts at the body's own check"
+        );
         let one = tisbe_of(1);
         let (b, h) = (&t.body, &one.body);
-        for (what, ten, head) in
-            [("c_adult", b.c_adult, h.c_adult), ("c_egg", b.c_egg, h.c_egg), ("graze_rate", b.graze_rate, h.graze_rate), ("clearance", b.clearance, h.clearance)]
-        {
+        for (what, ten, head) in [
+            ("c_adult", b.c_adult, h.c_adult),
+            ("c_egg", b.c_egg, h.c_egg),
+            ("graze_rate", b.graze_rate, h.graze_rate),
+            ("clearance", b.clearance, h.clearance),
+        ] {
             assert!((ten - 10.0 * head).abs() <= 1e-12 * ten, "{what}: {ten} against {head}");
         }
-        let unscaled = |b: &AnimalBody| AnimalBody { c_adult: 0.0, c_egg: 0.0, graze_rate: 0.0, clearance: 0.0, ..b.clone() };
+        let unscaled =
+            |b: &AnimalBody| AnimalBody { c_adult: 0.0, c_egg: 0.0, graze_rate: 0.0, clearance: 0.0, ..b.clone() };
         assert_eq!(unscaled(b), unscaled(h), "every other body number as the file has it");
     }
 

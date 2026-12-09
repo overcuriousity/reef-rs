@@ -599,7 +599,12 @@ mod tests {
             let o1 = body_step(one, &a1, &meal(one), &env, 1.0, 0.9, COR_S);
             let close = |p: f64, q: f64| (p - 10.0 * q).abs() <= 1e-12 * p.abs().max(1e-30);
             for f in 0..N_FIELDS {
-                assert!(close(o10.d_pool[f], o1.d_pool[f]), "pool field {f}: {} against {}", o10.d_pool[f], o1.d_pool[f]);
+                assert!(
+                    close(o10.d_pool[f], o1.d_pool[f]),
+                    "pool field {f}: {} against {}",
+                    o10.d_pool[f],
+                    o1.d_pool[f]
+                );
             }
             assert_eq!(o10.d_pore.len(), o1.d_pore.len());
             for ((s10, d10), (s1, d1)) in o10.d_pore.iter().zip(&o1.d_pore) {

@@ -90,9 +90,13 @@ fn copepods_thirty_days() {
     let ((w, drift, caught), (b, drift_b, _)) = rayon::join(|| run("with", with, 4), || run("without", without, 4));
     let (gp_w, gf_w, _, af_w) = microbes(&w);
     let (gp_b, gf_b, _, af_b) = microbes(&b);
-    println!("end: grazers in water {gp_w:.3e} with copepods, {gp_b:.3e} without; in films {gf_w:.3e} against {gf_b:.3e}");
+    println!(
+        "end: grazers in water {gp_w:.3e} with copepods, {gp_b:.3e} without; in films {gf_w:.3e} against {gf_b:.3e}"
+    );
     println!("end: all film carbon {af_w:.3e} with copepods, {af_b:.3e} without");
-    println!("end: largest drift {drift:.1e} with copepods, {drift_b:.1e} without; real copepods caught by the coral {caught}");
+    println!(
+        "end: largest drift {drift:.1e} with copepods, {drift_b:.1e} without; real copepods caught by the coral {caught}"
+    );
     assert!(drift < 1e-9 && drift_b < 1e-9, "the books close");
     assert!(caught > 0, "Pocillopora caught copepods");
     assert!(!w.animals.list.is_empty(), "copepods still live after 30 days");
