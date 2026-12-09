@@ -31,6 +31,11 @@ pub const FRONT_SHARE: f64 = 0.30;
 pub const ROCK_SHARE: f64 = 0.50;
 pub const BACK_SHARE: f64 = 0.20;
 
+/// The depth share at which the page draws a layer's cells (`projection.js` `DEPTH`), indexed
+/// by `Layer as usize`: the rock layer at 0.55, the front layer at 0.15. A coral colony stands
+/// centred on its layer's depth here, in the page and in the water's flow (`crate::hydro`).
+pub const DRAW_DEPTH: [f64; 2] = [0.55, 0.15];
+
 /// A layer that holds cells of its own. The back layer is open water only and has none.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Layer {
@@ -138,6 +143,20 @@ mod tests {
     fn reference_volume() {
         let c = WorldConfig::reference(1);
         assert!((c.gross_litres() - 454.896).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_page_draws_the_layers_at_the_flows_depths() {
+        let js = include_str!("../../reef/client/js/projection.js");
+        let line = js.lines().find(|l| l.contains("export const DEPTH")).expect("projection.js has DEPTH");
+        let value = |key: &str| -> f64 {
+            let at = line.find(&format!("{key}:")).expect(key) + key.len() + 1;
+            let rest = line[at..].trim_start();
+            let end = rest.find([',', ' ', '}']).unwrap();
+            rest[..end].parse().unwrap()
+        };
+        assert_eq!(value("rock"), DRAW_DEPTH[Layer::Rock as usize]);
+        assert_eq!(value("front"), DRAW_DEPTH[Layer::Front as usize]);
     }
 
     #[test]
