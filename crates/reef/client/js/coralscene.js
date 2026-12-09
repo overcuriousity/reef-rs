@@ -29,7 +29,8 @@
 
 import { SPRITES } from "./sprites.js";
 import { Motes } from "./motes.js";
-import { drawAnimals, rockInFront, ROCK as A_ROCK, FRONT as A_FRONT, BACK as A_BACK } from "./animals.js";
+import { drawAnimals, rockInFront, ROCK as A_ROCK, FRONT as A_FRONT, BACK as A_BACK, GLASS as A_GLASS } from "./animals.js";
+import { TROCHUS_REFLECTANCE, trochusSprite } from "./trochus.js";
 import {
   REFLECTANCE, GRAIN, ROCK_TEXTURE, HOST_OVER_SKELETON, SYMBIONT_COVER,
   FLUTTER_SHARE, BUD_BELOW, STALK_LEAN_SLIGHT, STALK_LEAN_STRONG, LEAN_SLIGHT_M_S, LEAN_STRONG_M_S,
@@ -372,12 +373,13 @@ export class CoralScene {
     this.drawFront();
     this.drawLayer(1);
     this.drawAdrift(rows, true);
-    if (tank) this.drawAnimals(tank, [A_FRONT]);
+    if (tank) this.drawAnimals(tank, [A_FRONT, A_GLASS]);
   }
 
   // The animals of `layers` (animals.js), each one art pixel of a copepod's colour under the
   // light of its environment cell, hazed by its depth; one of the back layer is hidden where
-  // the rock layer's rock or corals are drawn.
+  // the rock layer's rock or corals are drawn. A trochus is its sprite (trochus.js): from the
+  // side on rock and sand, its foot on the glass, its palette lit by the light of its cell.
   drawAnimals(tank, layers) {
     const animals = tank.animals;
     if (!animals || animals.n === 0 || !tank.light) return;
@@ -402,13 +404,34 @@ export class CoralScene {
       }
       return rgb;
     };
+    const names = (this.hello.animal_species || []).map((s) => s.name);
+    const spriteOf = (i) => {
+      if (names[animals.species[i]] !== "trochus") return null;
+      const cx = Math.min(W - 1, Math.max(0, Math.floor(animals.x[i] / 2)));
+      const cy = Math.min(H - 1, Math.max(0, Math.floor(animals.y[i] / 2)));
+      const cell = cy * W + cx;
+      const colours = TROCHUS_REFLECTANCE.map((r, k) => {
+        if (!r) return null;
+        const key = -1 - (cell * TROCHUS_REFLECTANCE.length + k);
+        let rgb = this.animalColours.get(key);
+        if (!rgb) {
+          for (let b = 0; b < NB; b++) spectrum[b] = light[NB * cell + b];
+          this.lit(spectrum, r, 1, null);
+          rgb = [this.rgb[0], this.rgb[1], this.rgb[2]];
+          this.animalColours.set(key, rgb);
+        }
+        return rgb;
+      });
+      const view = animals.layer[i] === A_GLASS ? "foot" : "side";
+      return { sprite: trochusSprite(view, animals.heading[i]), colours };
+    };
     const hz = [0, 0, 0];
     const haze = (r, g, b, py, d) => this.scene.hazed(r, g, b, py, d, hz);
     const hits = this.hitColony[0];
     const hidden = (px, py) =>
       hits[Math.floor(py) * this.width + Math.floor(px)] > 0 ||
       rockInFront(this.scene.kinds, W, H, this.width, cp, px, py);
-    drawAnimals(this.pixels, this.width, cp, animals, layers, colourOf, haze, hidden);
+    drawAnimals(this.pixels, this.width, cp, animals, layers, colourOf, haze, hidden, spriteOf);
   }
 
   // The colony and stalk at a picture pixel. The front layer wins; a soft pixel names its stalk.
