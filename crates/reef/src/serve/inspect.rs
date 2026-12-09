@@ -518,7 +518,8 @@ fn layer(world: &World, name: &str) -> Result<Value, InspectError> {
 
 /// An animal by the low 32 bits of its id: what it is, where, its body and its day; a swarm
 /// animal's dials, a forager's brain (where its network came from, how far learning has moved
-/// its weights, the last learning signal) and `"layer": "glass"` for one on the front glass.
+/// its weights, the last learning signal) and `"layer": "glass"` for one on the front glass;
+/// `"layer": "face"` for an animal on the rock's front face (protocol 11).
 fn animal(world: &World, id: u32) -> Result<Value, InspectError> {
     let forager = world.animals.foragers.iter().find(|f| f.a.id as u32 == id);
     let a = match forager {
@@ -534,6 +535,7 @@ fn animal(world: &World, id: u32) -> Result<Value, InspectError> {
     let full = def.body.reserve_max * a.c;
     let layer = match (a.layer, forager.is_some_and(|f| f.on_glass)) {
         (_, true) => "glass",
+        _ if a.on_face => "face",
         (Layer3::Rock, _) => "rock",
         (Layer3::Front, _) => "front",
         (Layer3::Back, _) => "back",
@@ -1148,6 +1150,23 @@ mod tests {
         w.animals.foragers[0].a.layer = Layer3::Front;
         let v = answer(&w, &Question::Animal { id: id as u32 }, false).unwrap();
         assert_eq!(v["layer"].as_str(), Some("glass"));
+    }
+
+    #[test]
+    fn api_animal_says_face() {
+        let mut w = world(7);
+        w.animals.foragers.clear();
+        let id = w.animals.next_id;
+        let mut f = snail(&w, id, 10.0, 10.0);
+        f.a.on_face = true;
+        w.animals.foragers.push(f);
+        let v = answer(&w, &Question::Animal { id: id as u32 }, false).unwrap();
+        assert_eq!(v["layer"].as_str(), Some("face"));
+        let a = &mut w.animals.list[0];
+        a.on_face = true;
+        let low = a.id as u32;
+        let v = answer(&w, &Question::Animal { id: low }, false).unwrap();
+        assert_eq!(v["layer"].as_str(), Some("face"), "a copepod too");
     }
 
     #[test]

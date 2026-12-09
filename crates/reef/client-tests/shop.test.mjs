@@ -160,7 +160,7 @@ test("over_the_middle_of_a_rock_face_a_frag_goes_in_front_of_the_rock", () => {
     kinds[y * W + x] = y >= H - 10 ? 2 : x >= 10 && x < 30 && y >= 50 && y < 80 ? 1 : 0;
   }
   const hello = {
-    protocol: 10, cell_mm: 6, cfg: { length_cells: W, depth_m: 0.54, seed: 7 }, width: W, height: H,
+    protocol: 11, cell_mm: 6, cfg: { length_cells: W, depth_m: 0.54, seed: 7 }, width: W, height: H,
     band_centres_nm: Array.from({ length: B }, (_, b) => 390 + 20 * b), band_full_umol: new Array(B).fill(20),
     scatter: 0.3, scatter_reach: 3,
   };

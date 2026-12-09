@@ -2494,6 +2494,25 @@ mean stress of 0.023 and none at their bleaching mark. Xenia's 78 patches meet 2
 more, with no stress. Not yet checked: a multi-day run (settling over days, the fed coral check
 at lamp 1000).
 
+## 2026-12-09: the rock as one surface for animals (save format 16, protocol 11)
+
+- The owner, 2026-12-09: "the rock can be imagined as a continuous round surface, where any
+  organism could move from the top (mid layer) to the front face". An animal of the rock
+  layer can now stand on the rock's front face (`Animal::on_face`, a flag like the forager's
+  `on_glass`): it crawls from the rock's top and sides onto the face and back, lets go of the
+  face into the front layer's water, lands on it crossing back from the front water, senses
+  and grazes the face slot's film under the face's light. A face is standable where the rock
+  layer's cell is rock, the front layer's fine cell before it is water and no coral fills it.
+- No parameter changes. The save format goes 15 to 16 (`save/v15.rs` freezes format 15, whose
+  animals are format 14's copies in `save/v14.rs`; the upgrade puts no animal on a face;
+  fixture `tests/data/format14.reef` checks the chain from 14). A tank of format 14 (the stage 3
+  tank deployed on 2026-12-09) needs `reef migrate` or a new tank. The wire
+  protocol goes 10 to 11 (the animals picture's `layer` 4, `/api/animal`'s `"face"`).
+- On the page (display only): animals are drawn spread in depth through their layer
+  (`palette.js` ANIMAL_BANDS, ANIMAL_RIM_IN_PX) and move between two pictures by their
+  species' gait (ANIMAL_GAIT: copepods dart and pause, snails glide); the trochus's sprite
+  turns its foot toward what it stands on and shows its shell on the rock's face.
+
 ## Appendix: the rock design numbers of 2026-12-04 (stage 1, plan 5)
 
 Moved here from the plan when the plan was removed; `default.toml` cites it for `k_trap` and

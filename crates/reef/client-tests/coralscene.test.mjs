@@ -48,7 +48,7 @@ const baseSpecies = () => [
 ];
 function hello(species = baseSpecies()) {
   return {
-    protocol: 10, cell_mm: 6, cfg: { length_cells: W, depth_m: 0.3, seed: 7 },
+    protocol: 11, cell_mm: 6, cfg: { length_cells: W, depth_m: 0.3, seed: 7 },
     width: W, height: H, slabs: 8, band_centres_nm: BAND_NM, band_full_umol: FULL,
     scatter: 0.3, scatter_reach: 3, species,
   };

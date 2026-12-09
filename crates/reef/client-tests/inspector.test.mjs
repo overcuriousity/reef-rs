@@ -315,3 +315,19 @@ test("a_forager_can_be_taken_out_with_the_key_and_a_copepod_cannot", async () =>
   inspector.renderAnimal(snail);
   assert.equal(root.querySelector('[data-i="take-out"]'), null);
 });
+
+test("the_inspector_says_on_the_rocks_face", () => {
+  const doc = new FakeDocument();
+  const root = build(doc, ["section", { hidden: "" },
+    ["button", { "data-i": "close" }], ["h2", { "data-i": "title" }], ["p", { "data-i": "note" }],
+    ["div", { "data-i": "body" }]]);
+  doc.body.append(root);
+  const inspector = new Inspector(root, { get: () => new Promise(() => {}) }, () => null);
+  inspector.showAnimal(3);
+  inspector.renderAnimal({
+    id: 3, species: "tisbe", latin: "Tisbe sp.", stage: "adult", layer: "face", on_surface: true,
+    c: 2e-6, reserve_c: 4e-7, reserve_share: 0.33, age_days: 12, since_meal_h: 0.5, brooding: false,
+    harm: 0, represents: 10, dials: [],
+  });
+  assert.match(root.querySelector('[data-i="body"]').textContent, /on the rock's face/);
+});

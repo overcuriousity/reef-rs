@@ -137,7 +137,7 @@ test("the current parses as signed bytes per cell and slab, and one of another l
 
 test("a_state_that_does_not_fit_the_shapes_is_ignored", () => {
   const tank = new Tank();
-  tank.onText(JSON.stringify({ t: "hello", protocol: 10, slabs: 8, width: 2, height: 2, species: [], band_centres_nm: [1] }));
+  tank.onText(JSON.stringify({ t: "hello", protocol: 11, slabs: 8, width: 2, height: 2, species: [], band_centres_nm: [1] }));
   // before any shapes
   assert.equal(tank.onPicture(CORAL_STATE, 0n, stateBytes(12, 1)), false);
   assert.equal(tank.onPicture(SHAPES, 0n, xeniaBytes()), true);
@@ -341,7 +341,7 @@ test("a colony row without a flow, or no rows, is read as still", () => {
 // message and then feed, as main.js does after each.
 function fedTank() {
   const tank = new Tank();
-  tank.onText(JSON.stringify({ t: "hello", protocol: 10, slabs: 8, width: 2, height: 2, species: [], band_centres_nm: [1] }));
+  tank.onText(JSON.stringify({ t: "hello", protocol: 11, slabs: 8, width: 2, height: 2, species: [], band_centres_nm: [1] }));
   const corals = new Corals();
   const feed = new CoralFeed(corals);
   return {

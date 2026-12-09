@@ -40,3 +40,28 @@ test("every pixel is clear or a colour of the palette", () => {
   assert.equal(TROCHUS_REFLECTANCE[0], null, "0 is clear");
   assert.ok(TROCHUS_REFLECTANCE.slice(1).every((r) => r.length === 16 && r.every((v) => v > 0 && v < 1)));
 });
+
+test("a_snail_turns_its_foot_to_what_it_stands_on", () => {
+  // the foot row: the side view's lowest row, with the foot pixels
+  const down = trochusSprite("side", 0, [0, 1]);
+  assert.deepEqual(down, trochusSprite("side", 0), "standing on what is below: as before");
+  const left = trochusSprite("side", -Math.PI / 2, [-1, 0]);
+  assert.equal(left.w, down.h, "turned a quarter");
+  assert.equal(left.h, down.w);
+  // the anchor (the foot's middle) lies on the side toward the wall
+  assert.equal(left.ax, 0);
+  const right = trochusSprite("side", -Math.PI / 2, [1, 0]);
+  assert.equal(right.ax, right.w - 1);
+  const up = trochusSprite("side", 0, [0, -1]);
+  assert.equal(up.ay, 0, "hanging under an overhang, upside down");
+  // climbing up the left wall or down it: the head goes first
+  assert.notDeepEqual(trochusSprite("side", -Math.PI / 2, [-1, 0]).px, trochusSprite("side", Math.PI / 2, [-1, 0]).px);
+});
+
+test("on_the_rocks_face_the_shell_is_seen_and_turns_with_the_heading", () => {
+  const a = trochusSprite("shell", 0), b = trochusSprite("shell", Math.PI / 2);
+  assert.equal(a.w, a.h);
+  assert.notDeepEqual(a.px, b.px);
+  assert.ok(!a.px.includes(4), "no foot shows from the shell's side");
+  assert.ok(a.px.every((p) => p < TROCHUS_REFLECTANCE.length));
+});

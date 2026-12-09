@@ -1,9 +1,11 @@
 // The trochus snail drawn as pixel art (pure: no DOM). A trade trochus is about 2.5 cm across
 // (cast design; the species file), 17 art pixels of 1.5 mm: a conical shell of cream with
 // oblique red-brown streaks and darker sutures between its whorls, on a grey-olive foot.
-// On rock and sand it is seen from the side; on the front glass it is seen through the pane,
-// from below its foot: an oval foot with its head and tentacles at the front, the shell's
-// rim showing round it.
+// On rock, sand and the side panes it is seen from the side, its foot turned toward what it
+// stands on (a wall, an overhang); on the front glass it is seen through the pane, from below
+// its foot: an oval foot with its head and tentacles at the front, the shell's rim showing
+// round it; on the rock's front face it is seen from its shell's side, the whorls from above
+// and the head at the front.
 //
 // Its colours are reflectances in the 16 bands of the light picture, lit by the light at its
 // place as the copepod's are (coralscene.js) and hazed by its depth. The look follows
@@ -91,15 +93,71 @@ function footView(step) {
   return { w: n, h: n, px, ax: c, ay: c };
 }
 
-// The snail's sprite: `view` "side" (on rock and sand) or "foot" (on the glass), heading in
-// radians (0 along +x, y down). `{ w, h, px, ax, ay }`: palette indices (0 clear) row by row,
-// and the anchor, the foot's middle, which is drawn at the snail's place.
-export function trochusSprite(view, headingRad) {
-  const h = Number.isFinite(headingRad) ? headingRad : 0;
-  if (view === "foot") {
-    const step = ((Math.round((h / (2 * Math.PI)) * 16) % 16) + 16) % 16;
-    return footView(step);
+// `s` turned `k` quarter turns clockwise on the screen (y down): one turn brings its bottom
+// row to its left edge.
+function turned(s, k) {
+  let out = s;
+  for (let t = 0; t < ((k % 4) + 4) % 4; t++) {
+    const { w, h } = out;
+    const px = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) px[x * h + (h - 1 - y)] = out.px[y * w + x];
+    out = { w: h, h: w, px, ax: h - 1 - out.ay, ay: out.ax };
   }
+  return out;
+}
+
+// The view from the shell's side (on the rock's front face, seen from the front): the cone
+// from above, its whorls a spiral of sutures, streaked, the head showing at the front; turned
+// to `step` sixteenths of a turn.
+function shellView(step) {
+  const n = FOOT_N;
+  const px = new Uint8Array(n * n);
+  const c = (n - 1) / 2;
+  const a = (step * 2 * Math.PI) / 16;
+  const cos = Math.cos(a), sin = Math.sin(a);
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const dx = x - c, dy = y - c;
+      const r = Math.hypot(dx, dy);
+      const u = dx * cos + dy * sin, v = -dx * sin + dy * cos;
+      // the head and its tentacles, out beyond the shell's front
+      if (u > c - 1.5 && u <= c + 0.4 && Math.abs(v) < 1.6) {
+        px[y * n + x] = HEAD;
+        continue;
+      }
+      if (r > c - 1.2) continue;
+      // the whorls: a spiral out from the apex, turned with the snail
+      const turn = (Math.atan2(v, u) / (2 * Math.PI) + r / 2.6) % 1;
+      let p = SHELL;
+      if (Math.round(Math.atan2(v, u) * 5 + r) % 4 === 0) p = STREAK; // oblique streaks
+      if ((turn + 1) % 1 < 0.16) p = SUTURE; // the sutures between whorls
+      if (r > c - 2.2 || r < 0.8) p = SUTURE; // the outline and the apex
+      px[y * n + x] = p;
+    }
+  }
+  return { w: n, h: n, px, ax: c, ay: c };
+}
+
+// The quarter turns that bring the side view's foot (its bottom) toward `foot`.
+const TURNS = { "0,1": 0, "-1,0": 1, "0,-1": 2, "1,0": 3 };
+// Where the side view's forward (+x) points on the screen after each number of turns.
+const FORWARD = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+
+// The snail's sprite: `view` "side" (on rock, sand and the side panes), "foot" (on the front
+// glass, seen through it) or "shell" (on the rock's front face, seen from its shell's side);
+// heading in radians (0 along +x, y down); `foot` the way to what it stands on in the side
+// view (`[0, 1]` below, `[-1, 0]` a wall to its left, `[1, 0]` to its right, `[0, -1]` an
+// overhang above): the side view is turned to put its foot there and faces the way it crawls
+// along it. `{ w, h, px, ax, ay }`: palette indices (0 clear) row by row, and the anchor, the
+// foot's middle, which is drawn at the snail's place.
+export function trochusSprite(view, headingRad, foot = [0, 1]) {
+  const h = Number.isFinite(headingRad) ? headingRad : 0;
+  const step = ((Math.round((h / (2 * Math.PI)) * 16) % 16) + 16) % 16;
+  if (view === "foot") return footView(step);
+  if (view === "shell") return shellView(step);
+  const k = TURNS[`${foot[0]},${foot[1]}`] ?? 0;
+  const [fx, fy] = FORWARD[k];
   const right = sideRight();
-  return Math.cos(h) < 0 ? mirrored(right) : right;
+  const facing = Math.cos(h) * fx + Math.sin(h) * fy < 0 ? mirrored(right) : right;
+  return turned(facing, k);
 }

@@ -213,7 +213,7 @@ export class Inspector {
     const parts = [
       this.el("h3", `${a.latin}, ${a.stage ?? "?"}`),
       this.facts([
-        ["where", `${layer}, ${a.on_surface ? "on a surface" : "in the water"}`],
+        ["where", a.layer === "face" ? "on the rock's face" : `${layer}, ${a.on_surface ? "on a surface" : "in the water"}`],
         ["age", `${figure(a.age_days) ?? "?"} days`],
         ["reserve", pct(a.reserve_share)],
         ["last meal", `${figure(a.since_meal_h) ?? "?"} h ago`],

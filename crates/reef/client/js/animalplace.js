@@ -21,6 +21,7 @@ const ROCK = 1;
 const L_ROCK = 0;
 const L_FRONT = 1;
 const L_GLASS = 3;
+const L_FACE = 4;
 
 // A share in [0, 1) drawn from `id` and `salt`: the same for the same two, spread evenly over
 // ids (a 32-bit integer hash).
@@ -36,6 +37,7 @@ export function spread(id, salt) {
 // rock's drawn depth (the front layer's own for its rock); else spread over its layer's band.
 export function depthOf(layer, onSurface, surface, id) {
   if (layer === L_GLASS) return 0;
+  if (layer === L_FACE) return DEPTH.rock;
   if (onSurface && surface === "rock") return layer === L_FRONT ? DEPTH.front : DEPTH.rock;
   const band = ANIMAL_BANDS[layer];
   if (!band) return DEPTH.rock;
@@ -71,10 +73,27 @@ function besideOf(world, layer, fx, fy) {
 }
 
 // What an animal of `layer` at fine cell (fx, fy) stands on: "rock", "sand", "glass" (a side
-// pane or the bottom) or "none" (open water, or the back layer). `world` is
-// `{ w, h, kinds, frontKinds }`, environment cells.
+// pane or the bottom), "face" (the rock's front face, layer 4) or "none" (open water, or the
+// back layer). `world` is `{ w, h, kinds, frontKinds }`, environment cells.
 export function surfaceOf(world, layer, fx, fy) {
+  if (layer === L_FACE) return "face";
   return besideOf(world, layer, Math.floor(fx), Math.floor(fy)).surface;
+}
+
+// Which way the surface an animal of `layer` at fine cell (fx, fy) stands on lies: `[dx, dy]`,
+// one of the four neighbours (below first), `[0, 1]` where it stands on none or on a pane.
+export function footOf(world, layer, fx, fy) {
+  if (!world || layer === L_GLASS || layer === L_FACE) return [0, 1];
+  const fw = world.w * FINE, fh = world.h * FINE;
+  const x = Math.floor(fx), y = Math.floor(fy);
+  const b = besideOf(world, layer, x, y);
+  if (b.surface === "rock" || b.surface === "sand") return [b.dx, b.dy];
+  if (b.surface === "glass") {
+    if (y + 1 >= fh) return [0, 1];
+    if (x - 1 < 0) return [-1, 0];
+    if (x + 1 >= fw) return [1, 0];
+  }
+  return [0, 1];
 }
 
 // Where animal `i` of `animals` (animals.js parseAnimals) is drawn: `{ px, py, depth }`, the
@@ -89,9 +108,9 @@ export function drawPlace(world, animals, i, view, at = null) {
   const x = fx * fine;
   const onSurface = (animals.flags[i] & 1) === 1;
   const id = animals.id[i];
-  const beside = onSurface && world && layer !== L_GLASS
+  const beside = onSurface && world && layer !== L_GLASS && layer !== L_FACE
     ? besideOf(world, layer, Math.floor(fx), Math.floor(fy))
-    : { surface: layer === L_GLASS ? "glass" : "none", dx: 0, dy: 0 };
+    : { surface: layer === L_GLASS ? "glass" : layer === L_FACE ? "face" : "none", dx: 0, dy: 0 };
   const depth = at ? at.depth : depthOf(layer, onSurface, beside.surface, id);
   let y = fy * fine;
   if (beside.surface === "sand" && beside.dy === 1 && view.bedY) y = view.bedY(x, depth);

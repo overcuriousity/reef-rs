@@ -4,7 +4,7 @@
 import { parseShapes, parseState, parseCurrent } from "./corals.js";
 import { parseAnimals } from "./animals.js";
 
-export const PROTOCOL = 10;
+export const PROTOCOL = 11;
 
 // Hello named a protocol this page does not read. `got` is the number the server sent.
 export class ProtocolMismatch extends Error {

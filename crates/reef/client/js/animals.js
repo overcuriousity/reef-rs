@@ -17,6 +17,8 @@ export const FRONT = 1;
 export const BACK = 2;
 // A forager standing on the inside of the front pane (protocol 10).
 export const GLASS = 3;
+// An animal standing on the rock's front face, of the rock layer (protocol 11).
+export const FACE = 4;
 // How near a click must come to an animal to pick it, art pixels. A display choice: an animal
 // is one pixel, too small to hit on its own.
 export const PICK_PX = 2;
@@ -78,7 +80,7 @@ export function animalAt(animals, placeAt, px, py) {
     // the glass before the front layer before the rock layer before the back layer, then the
     // nearest
     const layer = animals.layer[i];
-    const order = layer === GLASS ? -1 : layer === FRONT ? 0 : layer === ROCK ? 1 : 2;
+    const order = layer === GLASS ? -1 : layer === FRONT ? 0 : layer === ROCK || layer === FACE ? 1 : 2;
     const key = order * 1e6 + d2;
     if (key < bestKey) {
       bestKey = key;

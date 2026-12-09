@@ -18,7 +18,7 @@ pub fn picture(world: &World) -> Vec<u8> {
 /// The animals picture of `animals`, at most `cap` of the swarm's and every forager after them:
 /// `u32 n`, then per animal `id: u32` (its low 32 bits), `x: u16`, `y: u16` (tenths of a fine
 /// cell, clamped to the u16 range), `species: u8`, `layer: u8` (0 rock, 1 front, 2 back, 3 a
-/// forager on the front glass), `stage: u8`, `flags: u8` (bit 0: on a surface; bits 1 to 4: the
+/// forager on the front glass, 4 an animal on the rock's front face), `stage: u8`, `flags: u8` (bit 0: on a surface; bits 1 to 4: the
 /// heading in 16 steps, `round(heading / 2π · 16) mod 16`), all little-endian, in the order of
 /// the tank's lists.
 pub fn picture_of(animals: &Animals, cap: usize) -> Vec<u8> {
@@ -52,6 +52,7 @@ fn put(out: &mut Vec<u8>, a: &Animal, on_glass: bool) {
     out.push(a.species.min(u16::from(u8::MAX)) as u8);
     out.push(match a.layer {
         _ if on_glass => 3,
+        _ if a.on_face => 4,
         Layer3::Rock => 0,
         Layer3::Front => 1,
         Layer3::Back => 2,
@@ -163,5 +164,17 @@ mod tests {
         w.animals.foragers[0].a.heading = -0.01;
         assert_eq!((read(&picture_of(&w.animals, 1))[1].6 >> 1) & 15, 0);
     }
-}
 
+    #[test]
+    fn an_animal_on_the_face_is_layer_4_in_the_picture() {
+        let mut w = tank();
+        w.animals.list.truncate(1);
+        let a = &mut w.animals.list[0];
+        (a.layer, a.on_face) = (Layer3::Rock, true);
+        let mut f = forager(9_998, 10.0, 10.0);
+        f.a.on_face = true;
+        w.animals.foragers.push(f);
+        let got = read(&picture_of(&w.animals, 10));
+        assert_eq!((got[0].4, got[1].4), (4, 4));
+    }
+}

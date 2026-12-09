@@ -127,7 +127,7 @@ async fn hello_says_protocol_6() {
     let mut ws = connect(&server).await;
     let hello = next_text(&mut ws).await;
     assert_eq!(hello["t"], "hello");
-    assert_eq!(hello["protocol"], 10);
+    assert_eq!(hello["protocol"], 11);
     server.shutdown().await;
 }
 
@@ -137,7 +137,7 @@ async fn a_viewer_gets_hello_then_full_state() {
     let mut ws = connect(&server).await;
     let hello = next_text(&mut ws).await;
     assert_eq!(hello["t"], "hello");
-    assert_eq!(hello["protocol"], 10);
+    assert_eq!(hello["protocol"], 11);
     assert_eq!(hello["max_viewers"], 7);
     let frame = next_text(&mut ws).await;
     assert_eq!(frame["t"], "frame");

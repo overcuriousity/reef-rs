@@ -29,8 +29,8 @@
 
 import { SPRITES } from "./sprites.js";
 import { Motes } from "./motes.js";
-import { animalAt, drawAnimals, drawSprite, rockInFront, solidAt, GLASS as A_GLASS } from "./animals.js";
-import { drawPlace } from "./animalplace.js";
+import { animalAt, drawAnimals, drawSprite, rockInFront, solidAt, GLASS as A_GLASS, FACE as A_FACE } from "./animals.js";
+import { drawPlace, footOf } from "./animalplace.js";
 import { AnimalMotion } from "./animalmotion.js";
 import { TROCHUS_REFLECTANCE, trochusSprite } from "./trochus.js";
 import { PUMP_REFLECTANCE, turbineSprite, phaseAt, turbinePlace } from "./pumps.js";
@@ -501,8 +501,9 @@ export class CoralScene {
   // colour under the light of its environment cell, hazed by its depth. One drawn behind the
   // rock's depth is hidden where the rock layer's rock or corals are drawn; one behind the
   // front layer's depth where the front layer's solids or corals are. A trochus is its sprite
-  // (trochus.js): from the side on rock and sand, its foot on the glass, its palette lit by
-  // the light of its cell.
+  // (trochus.js): from the side on rock, sand and the side panes, its foot turned to what it
+  // stands on; its foot on the glass; its shell on the rock's face; its palette lit by the
+  // light of its cell.
   drawAnimals(tank, pass) {
     const animals = tank.animals;
     if (!animals || animals.n === 0 || !tank.light) return;
@@ -528,6 +529,7 @@ export class CoralScene {
       return rgb;
     };
     const names = (this.hello.animal_species || []).map((s) => s.name);
+    const world = this.animalWorld(tank);
     const spriteOf = (i) => {
       if (names[animals.species[i]] !== "trochus") return null;
       const cx = Math.min(W - 1, Math.max(0, Math.floor(animals.x[i] / 2)));
@@ -545,8 +547,10 @@ export class CoralScene {
         }
         return rgb;
       });
-      const view = animals.layer[i] === A_GLASS ? "foot" : "side";
-      return { sprite: trochusSprite(view, animals.heading[i]), colours };
+      const layer = animals.layer[i];
+      const view = layer === A_GLASS ? "foot" : layer === A_FACE ? "shell" : "side";
+      const foot = view === "side" ? footOf(world, layer, animals.x[i], animals.y[i]) : undefined;
+      return { sprite: trochusSprite(view, animals.heading[i], foot), colours };
     };
     const hz = [0, 0, 0];
     const haze = (r, g, b, py, d) => this.scene.hazed(r, g, b, py, d, hz);

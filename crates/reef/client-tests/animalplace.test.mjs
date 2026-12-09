@@ -106,3 +106,16 @@ test("surface_of_reads_the_cells_beside", () => {
   assert.equal(surfaceOf(w, 1, 3, 9), "sand");
   assert.equal(surfaceOf(w, 2, 9, 5), "none");
 });
+
+test("a_face_animal_is_drawn_on_the_rock_at_its_place", () => {
+  const w = world();
+  // fine cell (9, 7) lies in rock cell (4, 3), on its face
+  const a = animals([[1, 9, 7, 4, 1], [2, 9, 7, 4, 1]]);
+  const [x, y] = project(tankW, 18, 14, DEPTH.rock);
+  for (const i of [0, 1]) {
+    const p = drawPlace(w, a, i, view);
+    assert.equal(p.depth, DEPTH.rock);
+    assert.ok(Math.abs(p.px - x) < 1e-9 && Math.abs(p.py - y) < 1e-9, "not pulled like a rim animal");
+  }
+  assert.equal(surfaceOf(w, 4, 9, 7), "face");
+});

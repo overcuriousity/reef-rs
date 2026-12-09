@@ -1,8 +1,13 @@
 //! Frames as messages on the wire, the protocol version, and the HTTP API.
 //!
-//! Protocol 10. Fields and routes may be added under the same protocol number; the number
+//! Protocol 11. Fields and routes may be added under the same protocol number; the number
 //! rises when a field changes meaning or goes away; clients ignore fields they do not know.
 //! (Messages too may be added, and are ignored the same way.)
+//!
+//! What changed from protocol 10 (the rock as one surface; animals-alive plan, 2026-12-09):
+//! - The animals picture's `layer` 4 is an animal on the rock's front face (of the rock layer).
+//!   A page of protocol 10 would draw it nowhere.
+//! - `GET /api/animal/{id}`'s `layer` answers `"face"` for it.
 //!
 //! What changed from protocol 9 (the trochus, the first forager; stage 3, patch 2b):
 //! - The animals picture carries the foragers after the swarm's animals, never left out by
@@ -590,7 +595,7 @@ use super::corals::ColonyRow;
 use super::frame::{Frame, Hello, Mode, Readings, StrainRow};
 use super::pictures::WIRE_ORDER;
 
-pub const PROTOCOL: u32 = 10;
+pub const PROTOCOL: u32 = 11;
 
 /// One frame, ready to send to every viewer.
 pub struct Encoded {
@@ -819,9 +824,9 @@ mod tests {
 
     #[test]
     fn protocol_is_10() {
-        assert_eq!(PROTOCOL, 10);
+        assert_eq!(PROTOCOL, 11);
         let v: Value = serde_json::from_str(&encode_hello(&hello(&world(), 20))).unwrap();
-        assert_eq!(v["protocol"], 10);
+        assert_eq!(v["protocol"], 11);
         assert_eq!(v["glass_tile"], 4);
         assert_eq!(v["animal_species"][0]["name"], "tisbe");
         assert_eq!(v["animal_species"][0]["plan"], "Swarm");
