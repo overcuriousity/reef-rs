@@ -98,3 +98,17 @@ Findings, against the unfed run:
 
 No parameter was changed after seeing this (master spec 13). What to change, if anything, is the
 owner's decision.
+
+## Patch 2a: speed (2026-12-09)
+
+Default tank (`reef new --seed 7`, made by each program), 2 threads, `reef bench --steps 780`,
+each file twice: **10.05 ms a step** before the glass (commit 8da4637), **10.76 to 10.77 ms**
+with it (commit f39003b): **+7 %** for 1,242 glass tiles on about 11,700 slots. (The step is
+slower than the 5.2 ms of patch 1's gate since master's solved water came in; both numbers
+here were measured side by side.) Both normal suites together: 103 s, 1,131 tests.
+
+What was checked in a served tank (a 150-cell scratch tank run one day, then `reef serve`):
+after one day 800 of its 874 open tiles carry a phototroph film; `POST /api/command
+{"WipeGlass":{}}` took a cell's glass film from 5.9e-8 mol C to 0, and the day's log holds the
+command. The haze was **not looked at in a browser**: the browser extension was not connected
+and this machine has no Chromium for `tools/screenshots`. The owner's look at it is open.
