@@ -3,7 +3,8 @@
 use reef_core::World;
 use reef_core::animal::{Animal, Animals, Layer3};
 
-/// The most animals a picture holds; beyond it the animals with the highest ids are left out.
+/// The most swarm animals a picture holds; beyond it those with the highest ids are left out.
+/// Foragers are always sent.
 pub const MAX_ANIMALS_SENT: usize = 20_000;
 
 /// Bytes per animal in the picture.
@@ -14,10 +15,12 @@ pub fn picture(world: &World) -> Vec<u8> {
     picture_of(&world.animals, MAX_ANIMALS_SENT)
 }
 
-/// The animals picture of `animals`, at most `cap` of them: `u32 n`, then per animal `id: u32`
-/// (its low 32 bits), `x: u16`, `y: u16` (tenths of a fine cell, clamped to the u16 range),
-/// `species: u8`, `layer: u8` (0 rock, 1 front, 2 back), `stage: u8`, `flags: u8` (bit 0: on a
-/// surface), all little-endian, in the order of the tank's list.
+/// The animals picture of `animals`, at most `cap` of the swarm's and every forager after them:
+/// `u32 n`, then per animal `id: u32` (its low 32 bits), `x: u16`, `y: u16` (tenths of a fine
+/// cell, clamped to the u16 range), `species: u8`, `layer: u8` (0 rock, 1 front, 2 back, 3 a
+/// forager on the front glass), `stage: u8`, `flags: u8` (bit 0: on a surface; bits 1 to 4: the
+/// heading in 16 steps, `round(heading / 2π · 16) mod 16`), all little-endian, in the order of
+/// the tank's lists.
 pub fn picture_of(animals: &Animals, cap: usize) -> Vec<u8> {
     let list = &animals.list;
     // over the cap: the lowest ids, kept in list order
@@ -29,28 +32,34 @@ pub fn picture_of(animals: &Animals, cap: usize) -> Vec<u8> {
         None
     };
     let kept = list.iter().filter(|a| limit.is_none_or(|l| a.id <= l));
-    let n = list.len().min(cap);
+    let n = list.len().min(cap) + animals.foragers.len();
     let mut out = Vec::with_capacity(4 + n * ANIMAL_BYTES);
     out.extend_from_slice(&(n as u32).to_le_bytes());
     for a in kept {
-        put(&mut out, a);
+        put(&mut out, a, false);
+    }
+    for f in &animals.foragers {
+        put(&mut out, &f.a, f.on_glass);
     }
     out
 }
 
-fn put(out: &mut Vec<u8>, a: &Animal) {
+fn put(out: &mut Vec<u8>, a: &Animal, on_glass: bool) {
     let tenths = |v: f32| (v * 10.0).round().clamp(0.0, f32::from(u16::MAX)) as u16;
     out.extend_from_slice(&(a.id as u32).to_le_bytes());
     out.extend_from_slice(&tenths(a.x).to_le_bytes());
     out.extend_from_slice(&tenths(a.y).to_le_bytes());
     out.push(a.species.min(u16::from(u8::MAX)) as u8);
     out.push(match a.layer {
+        _ if on_glass => 3,
         Layer3::Rock => 0,
         Layer3::Front => 1,
         Layer3::Back => 2,
     });
     out.push(a.stage);
-    out.push(u8::from(a.on_surface));
+    let turn = a.heading as f64 / std::f64::consts::TAU * 16.0;
+    let heading = if turn.is_finite() { (turn.round() as i64).rem_euclid(16) as u8 } else { 0 };
+    out.push(u8::from(a.on_surface) | heading << 1);
 }
 
 #[cfg(test)]
@@ -82,7 +91,7 @@ mod tests {
         for (a, g) in w.animals.list.iter().zip(&got) {
             assert_eq!(g.0, a.id as u32);
             assert_eq!((g.1, g.2), ((a.x * 10.0).round() as u16, (a.y * 10.0).round() as u16));
-            assert_eq!((g.3, g.4, g.5, g.6), (a.species as u8, 0, a.stage, u8::from(a.on_surface)));
+            assert_eq!((g.3, g.4, g.5, g.6 & 1), (a.species as u8, 0, a.stage, u8::from(a.on_surface)));
         }
     }
 
@@ -107,4 +116,51 @@ mod tests {
         w.animals.list.clear();
         assert_eq!(picture(&w), vec![0, 0, 0, 0]);
     }
+
+    /// A trochus at fine cell (x, y) of the rock layer, with the naive brain.
+    pub(crate) fn forager(id: u64, x: f32, y: f32) -> reef_core::animal::Forager {
+        use reef_core::animal::forager::{ForagerBrain, ForagerNet};
+        let def = &reef_core::animal::species::built_in_animals()[1];
+        reef_core::animal::Forager {
+            a: Animal {
+                id,
+                species: 1,
+                stage: 1,
+                layer: Layer3::Rock,
+                x,
+                y,
+                heading: 0.0,
+                c: def.body.c_adult,
+                reserve: 0.0,
+                age_s: 0.0,
+                since_meal_s: 0.0,
+                brood_s: 0.0,
+                harm: 0.0,
+                signature: def.scent,
+                dials: reef_core::animal::rule::starting_dials(&def.dials),
+                on_surface: true,
+            },
+            brain: ForagerBrain::new(ForagerNet::naive(), None),
+            on_glass: false,
+            gain: 0.0,
+            blocked: false,
+        }
+    }
+
+    #[test]
+    fn foragers_follow_the_swarm_and_are_never_capped() {
+        let mut w = tank();
+        let mut f = forager(9_999, 10.0, 10.0);
+        (f.a.layer, f.on_glass) = (Layer3::Front, true);
+        f.a.heading = std::f32::consts::FRAC_PI_2;
+        w.animals.foragers.push(f);
+        let got = read(&picture_of(&w.animals, 1));
+        assert_eq!(got.len(), 2);
+        let last = got[1];
+        assert_eq!((last.0, last.4, (last.6 >> 1) & 15, last.6 & 1), (9_999, 3, 4, 1));
+        // a heading just below a full turn rounds to step 0
+        w.animals.foragers[0].a.heading = -0.01;
+        assert_eq!((read(&picture_of(&w.animals, 1))[1].6 >> 1) & 15, 0);
+    }
 }
+

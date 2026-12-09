@@ -13,18 +13,21 @@ export const ANIMAL_BYTES = 12;
 export const ROCK = 0;
 export const FRONT = 1;
 export const BACK = 2;
+// A forager standing on the inside of the front pane (protocol 10).
+export const GLASS = 3;
 // Fine cells (3 mm) per environment cell (6 mm).
 const FINE = 2;
 // The depth an animal of each layer is drawn at: the rock layer's and the front layer's own,
-// the back layer's open water halfway between the rock layer and the back glass. A display
-// choice.
-export const ANIMAL_DEPTH = [DEPTH.rock, DEPTH.front, (DEPTH.rock + DEPTH.back) / 2];
+// the back layer's open water halfway between the rock layer and the back glass, the front
+// pane's (0) for a forager on the glass. A display choice.
+export const ANIMAL_DEPTH = [DEPTH.rock, DEPTH.front, (DEPTH.rock + DEPTH.back) / 2, 0];
 // How near a click must come to an animal to pick it, art pixels. A display choice: an animal
 // is one pixel, too small to hit on its own.
 export const PICK_PX = 2;
 
 // The animals picture as arrays: `n`, and per animal `id`, `x` and `y` (fine cells, not
-// rounded), `species`, `layer`, `stage` and `flags`. Null when the length does not fit.
+// rounded), `species`, `layer`, `stage`, `flags` and `heading` (radians, from the flags' bits
+// 1 to 4 in 16 steps). Null when the length does not fit.
 export function parseAnimals(bytes) {
   if (bytes.length < 4) return null;
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -39,6 +42,7 @@ export function parseAnimals(bytes) {
     layer: new Uint8Array(n),
     stage: new Uint8Array(n),
     flags: new Uint8Array(n),
+    heading: new Float32Array(n),
   };
   for (let i = 0; i < n; i++) {
     const at = 4 + i * ANIMAL_BYTES;
@@ -49,6 +53,7 @@ export function parseAnimals(bytes) {
     out.layer[i] = bytes[at + 9];
     out.stage[i] = bytes[at + 10];
     out.flags[i] = bytes[at + 11];
+    out.heading[i] = ((out.flags[i] >> 1) & 15) * (2 * Math.PI / 16);
   }
   return out;
 }
@@ -72,8 +77,10 @@ export function animalAt(animals, tankW, cellPx, px, py) {
     const [x, y] = placeOf(animals, i, tankW, cellPx);
     const d2 = (x - px) ** 2 + (y - py) ** 2;
     if (d2 > PICK_PX * PICK_PX) continue;
-    // the front layer before the rock layer before the back layer, then the nearest
-    const order = animals.layer[i] === FRONT ? 0 : animals.layer[i] === ROCK ? 1 : 2;
+    // the glass before the front layer before the rock layer before the back layer, then the
+    // nearest
+    const layer = animals.layer[i];
+    const order = layer === GLASS ? -1 : layer === FRONT ? 0 : layer === ROCK ? 1 : 2;
     const key = order * 1e6 + d2;
     if (key < bestKey) {
       bestKey = key;
