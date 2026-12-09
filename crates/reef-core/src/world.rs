@@ -1034,10 +1034,12 @@ impl World {
     }
 
     /// Replaces `fraction` of the open water with fresh saltwater, as a water change command
-    /// does, but as maintenance: no command is recorded.
+    /// does, but as maintenance: no command is recorded. The water taken holds its share of
+    /// the drifting eggs and larvae.
     pub fn automatic_water_change(&mut self, fraction: f64) {
         let fresh = initial_pool(&self.volumes(), &self.params);
         water_change(fraction, &mut self.pool, &fresh, &mut self.reg, &mut self.ledger);
+        self.remove_drifting_share(fraction.clamp(0.0, 1.0));
     }
 
     /// Carries out a key holder's command, or rejects it and changes nothing.
@@ -9130,6 +9132,12 @@ mod tests {
         w2.remove_drifting_share(0.25);
         let c = &w2.animals.water.cohorts[0];
         assert_eq!((c.eggs, c.larvae), (375.0, 750.0));
+        // a key holder's water change takes its fraction of them too
+        let start = w2.inventory();
+        w2.apply(crate::equipment::Command::WaterChange { fraction: 0.2 }).unwrap();
+        let c = &w2.animals.water.cohorts[0];
+        assert!((c.eggs - 300.0).abs() < 1e-9 && (c.larvae - 600.0).abs() < 1e-9, "{} {}", c.eggs, c.larvae);
+        assert!(w2.drift_since(start) < 1e-12);
     }
 
     #[test]

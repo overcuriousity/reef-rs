@@ -150,7 +150,12 @@ trade-size snails spawning if a source supports it (keepers' reports found, so t
   keeps the breeding output near 0, and the naive net sits at exactly 0.5 (spawning needs above
   0.5). Spawning starts only once a stock asks for it: by a refit of the seed with a spawning rule
   (part of the open decision on better seed training), or by a forager hatch selecting for it
-  (its score counts young, so it rewards spawning). Neither has been run.
+  (its score counts young). Neither has been run. **But the final review found that the
+  hatchery's score, as the design sets it (carbon alive after 25 days), selects against
+  spawning:** a full brood costs a female about 18 % of her carbon, a male's sperm turns to
+  particles, and the few young that settle in 25 days weigh almost nothing. A hatch run will
+  keep non-spawners. Before a hatch is run, the owner decides: a longer span, a score that
+  counts young by number, a seed rule that spawns, or something else.
 - **The forager hatch has not been run** (on demand: 16 nets x 25 days per generation is a long
   run). The side world is the default small tank with the reference tank's water; its lamp is the
   small tank's own (author's call).
@@ -161,6 +166,11 @@ trade-size snails spawning if a source supports it (keepers' reports found, so t
   thousands of larvae, so a tank where snails spawn together will fill to the cap with young that
   then live or starve by the films. Whether that is acceptable, or the cap should be lower for
   settlers, is the owner's to judge once spawning happens.
+- Smaller points from the final review, left as they are: a settler can be placed in open
+  water against a side pane (that counts as a surface for copepods); the day's settled count
+  counts again larvae sent back adrift at the cap; larvae burn oxygen without the body's
+  oxygen limit (a tiny amount); `hold_dissolved` holds particulate silica (opal); water changes
+  and the skimmer do not dilute the active sperm count.
 - **Patch 2's multi-day check** is the owner's export of the deployed stage 3 tank (owner,
   2026-12-09); no multi-day run was made here. The deployed tank is format 14: the new program
   reads it, gives its snails a sex, and starts with an empty water.
