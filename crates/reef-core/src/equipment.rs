@@ -246,15 +246,34 @@ pub enum Command {
         id: u32,
         stalk: u16,
     },
+    /// Buy a forager of a species sold in the shop (by its name): one simulated adult, standing
+    /// for its species' `represents` real animals, set at the nearest fine cell within 4 fine
+    /// cells of (x, y) where it can stand: a surface of `layer` (`Rock` or `Front`), or with
+    /// `glass` (front layer only) the inside of the front glass. Its matter comes in from
+    /// outside the tank.
+    AddAnimal {
+        species: String,
+        brain: BrainChoice,
+        layer: crate::animal::Layer3,
+        glass: bool,
+        x: usize,
+        y: usize,
+    },
+    /// Take a forager out of the tank: all it is made of leaves. A swarm animal cannot be
+    /// taken out singly.
+    RemoveAnimal {
+        id: u64,
+    },
 }
 
-/// The network a new frag comes with.
+/// The network a new frag or animal comes with.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum BrainChoice {
     /// It has learnt nothing (`coral::brain::naive_net`).
     Naive,
-    /// Network `n` of the species' stock from the hatchery (`SpeciesDef::stock`, best first);
-    /// refused if the stock holds no such network.
+    /// Network `n` of the species' stock (a coral's from the hatchery, `SpeciesDef::stock`; a
+    /// forager's fitted offline, `ForagerDef::stock`; best first); refused if the stock holds
+    /// no such network.
     Stock(u32),
 }
 
@@ -393,6 +412,8 @@ pub fn validate(cmd: &Command, cfg: &WorldConfig, n_channels: usize) -> Result<(
         }
         Command::AddCoral { x, y, .. } => in_fine_grid(cfg, *x, *y),
         Command::RemoveCoral { .. } | Command::CutStalk { .. } | Command::WipeGlass {} => Ok(()),
+        // (where the animal can stand, and whether the tank takes it, the world says)
+        Command::AddAnimal { .. } | Command::RemoveAnimal { .. } => Ok(()),
         Command::Disturb { x, y, radius_cells, .. } => {
             in_fine_grid(cfg, *x, *y)?;
             check("disturbance radius in fine cells", *radius_cells as f64, 1.0, 20.0, false)

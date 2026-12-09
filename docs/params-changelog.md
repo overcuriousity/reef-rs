@@ -2330,7 +2330,7 @@ The rule's dials, in this order: `night_light`, `food_half`, `turn_most`, `rise_
 
 ## 2026-12-09: the trochus forager (stage 3, patch 2b)
 
-No value in `default.toml` changed. The trochus snail became the first forager species
+No value in `default.toml` changed; one was added (`animal.max_foragers`, below). The trochus snail became the first forager species
 (`animals/trochus/species.toml`, plan `2026-12-09-stage3-patch2b-trochus-forager.md`). Its body
 numbers are frozen in its file with their sources (read 2026-12-09) or marked "assumption" or
 "author's call", before any simulation outcome was seen. The values that rest on no measurement
@@ -2377,6 +2377,13 @@ The plan's author's calls, fixed here before any outcome was seen:
 - **Life stages:** a "young" stage up to a snail of about 5 mm (90 days) and an "adult" stage
   that grows to the trade size in 300 days. Real trochus mature at about 6 cm and two years; the
   brood numbers are read from patch 2c on, which revisits this.
+
+### Added in Task 10 (2026-12-09)
+
+- `animal.max_foragers` = 200 (new): the most simulated foragers a tank holds; buying more is
+  refused. Author's call: a bound on the work of a step and on the save's size, far above any
+  stocking (600 real snails at 3 each; the trochus's 30 L a head suggests 15 simulated snails
+  in the default tank). It changes nothing a tank does unless a keeper buys that many.
 
 ## Appendix: the rock design numbers of 2026-12-04 (stage 1, plan 5)
 

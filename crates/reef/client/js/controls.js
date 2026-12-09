@@ -96,6 +96,12 @@ export function commandFor(form, values) {
       return { WaterChange: { fraction: share(values) } };
     case "WipeGlass":
       return { WipeGlass: {} };
+    case "AddAnimal":
+      // (the shop's drop: the place the pointer means; the server finds where it stands)
+      return { AddAnimal: { species: String(values.species), brain: values.brain, layer: values.layer === "Rock" ? "Rock" :
+        "Front", glass: Boolean(values.glass), x: number(values, "x"), y: number(values, "y") } };
+    case "RemoveAnimal":
+      return { RemoveAnimal: { id: number(values, "id") } };
     case "SetUtcOffset":
       return { SetUtcOffset: { minutes: number(values, "minutes") } };
     default:

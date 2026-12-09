@@ -57,6 +57,10 @@ pub enum Event {
     /// A pump's cell became rock or sand (dead skeleton turned to rock, a bed that rose): the
     /// pump was moved to the nearest water cell of its layer, from and to (x, y).
     PumpMoved { kind: crate::flow::PumpKind, from: (usize, usize), to: (usize, usize), step: u64 },
+    /// A forager was bought into the tank by command.
+    AnimalAdded { id: u64, step: u64, species: String },
+    /// A forager was taken out by command.
+    AnimalRemoved { id: u64, step: u64 },
 }
 
 /// How a piece adrift ended.

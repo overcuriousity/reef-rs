@@ -10,6 +10,12 @@
 // shape at the place snapped to is asked of the server (`api/species/NAME/fit`), and the frag
 // is drawn coloured at its place before it comes.
 //
+// A forager sold in the shop (hello's `animal_species` with `sold`, the trochus) has a card
+// after the corals'. Dragging it shows only a label with where it goes; letting go buys one
+// simulated animal there (`AddAnimal`), which the server sets on the nearest surface within 4
+// fine cells (or on the glass) or refuses. With the toggle at Front a snail let go over open
+// water goes on the front glass.
+//
 // The first part is pure; `Shop` is the page's.
 
 import { ART_OF_SPECIES } from "./coralscene.js";
@@ -63,6 +69,39 @@ export function brainOf(stock, random = Math.random) {
   return { Stock: Math.min(stock - 1, Math.floor(random() * stock)) };
 }
 
+// One card per animal species the shop sells, from hello's `animal_species`: `{ species,
+// animal: true, title, latin, origin, needs, fitLine, stock, portrait: null }`. `needs` says
+// how many real animals one stands for; `fitLine` how many suit the tank (hello's
+// `suggested`).
+export function animalCardsOf(hello) {
+  return ((hello && hello.animal_species) || []).filter((a) => a.sold).map((a) => ({
+    species: a.name,
+    animal: true,
+    title: a.latin,
+    latin: a.latin,
+    origin: "",
+    needs: [`${a.represents} snails`, "Grazes rock, sand, glass"],
+    fitLine: `suggested for this tank: ${a.suggested == null ? "?" : a.suggested}`,
+    stock: typeof a.stock === "number" ? a.stock : 0,
+    portrait: null,
+  }));
+}
+
+// The command that buys an animal of `card` at `place` (`{ layer: "rock" | "front" | "glass",
+// x, y }`).
+export function addAnimalOf(card, place, brain) {
+  return {
+    AddAnimal: {
+      species: card.species,
+      brain,
+      layer: place.layer === "rock" ? "Rock" : "Front",
+      glass: place.layer === "glass",
+      x: place.x,
+      y: place.y,
+    },
+  };
+}
+
 // The verdict beside the frag being placed, in a few words, from the server's fit: the light
 // and the current at the snapped place ("light good, current weak"), or "no room here" when
 // nothing snapped.
@@ -81,11 +120,19 @@ const FINE_PX = 2;
 // fine cell drawn there at the front layer's depth (a front frag may hold on to the rock
 // behind it); over open water, the rock layer at the fine cell drawn there at the rock's
 // depth. `{ layer: "rock" | "front", x, y }` inside the tank, or null outside the picture.
-export function placeUnder(scene, tankW, px, py) {
+// For a snail (`options.snail`): over open water the front glass (`layer: "glass"`, at the
+// front layer's depth) when `options.glass`, else the rock layer; over the rock's face the rock
+// layer at the rock's depth (the snail goes on the rock seen there); over the bed as a frag.
+export function placeUnder(scene, tankW, px, py, options = {}) {
   const face = scene.faceAt(px, py);
   if (face === null) return null;
   const fx = (x) => Math.min(Math.floor(tankW / FINE_PX) - 1, Math.max(0, Math.floor(x / FINE_PX)));
   const fy = (y) => Math.min(Math.floor(scene.height / FINE_PX) - 1, Math.max(0, Math.floor(y / FINE_PX)));
+  if (options.snail && face !== "bed") {
+    const glass = options.glass && face === "water";
+    const [x, y] = unproject(tankW, px, py, glass ? DEPTH.front : DEPTH.rock);
+    return { layer: glass ? "glass" : "rock", x: fx(x), y: fy(y) };
+  }
   if (face === "water") {
     const [x, y] = unproject(tankW, px, py, DEPTH.rock);
     return { layer: "rock", x: fx(x), y: fy(y) };
@@ -174,7 +221,7 @@ const SHAPES_KEPT = 32;
 
 // The layers' names on the toggle and in the label (the rock layer is the middle of the
 // tank's depth; the back holds no coral).
-export const LAYER_NAME = Object.freeze({ rock: "Middle", front: "Front" });
+export const LAYER_NAME = Object.freeze({ rock: "Middle", front: "Front", glass: "Front glass" });
 
 const placeKey = (p) => `${p.layer}:${p.x}:${p.y}`;
 
@@ -286,7 +333,8 @@ export class Shop {
       const list = await this.api.get("api/species");
       const answers = [];
       for (const s of list) answers.push(await this.api.get(`api/species/${encodeURIComponent(s.name)}`));
-      this.cards = cardsOf(answers);
+      const tank = this.tankNow();
+      this.cards = [...cardsOf(answers), ...animalCardsOf(tank && tank.hello)];
     } catch (err) {
       this.part("note").textContent = `not read: ${err.text || err.message}`;
       return;
@@ -305,12 +353,13 @@ export class Shop {
     this.part("note").textContent = "";
     this.part("cards").replaceChildren(...this.cards.map((card) => {
       const article = this.el("article", undefined, { class: keyed ? "card draggable" : "card", "data-species": card.species,
-        "data-form": card.form });
+        "data-form": card.animal ? "" : card.form });
       if (card.portrait) {
         const img = this.el("img", undefined, { src: `${this.shop}${card.portrait}`, alt: card.title, draggable: "false" });
         article.append(img);
       }
-      article.append(this.el("h3", card.title), this.el("p", card.origin, { class: "note" }));
+      article.append(this.el("h3", card.title));
+      if (card.origin) article.append(this.el("p", card.origin, { class: "note" }));
       const needs = this.el("ul");
       for (const n of card.needs) needs.append(this.el("li", n));
       article.append(needs, this.el("p", card.fitLine, { class: "fit" }));
@@ -370,6 +419,8 @@ export class Shop {
     this.label = this.el("p", "", { class: "ghost-label", role: "status" });
     this.label.hidden = true;
     this.doc.body.append(this.label);
+    // (an animal is set where the server finds a surface: no places to snap to)
+    if (card.animal) return;
     this.api.places(card.species).then((answer) => {
       if (this.drag !== drag) return;
       const scene = this.sceneNow();
@@ -438,11 +489,26 @@ export class Shop {
       overRock: false }, art };
   }
 
+  // Where the pointer at (x, y) of the window puts an animal (placeUnder for a snail, the
+  // glass with the toggle at Front), or null off the tank.
+  animalPlaceAt(x, y) {
+    const tank = this.tankNow();
+    const art = tank && tank.artAt(x, y);
+    if (!art) return null;
+    return placeUnder(tank.scene, tank.scene.width, art.x, art.y, { snail: true, glass: this.layer === "front" });
+  }
+
   // Draws the frag where the pointer puts it, if that changed (or `again`: a shape or the
   // places came).
   update(again = false) {
     const d = this.drag;
     if (!d || !d.at) return;
+    if (d.card.animal) {
+      const place = this.animalPlaceAt(d.at.x, d.at.y);
+      this.label.textContent = place ? LAYER_NAME[place.layer] : "";
+      this.label.hidden = !place;
+      return;
+    }
     const tank = this.tankNow();
     const { place } = this.placeAt(d.at.x, d.at.y);
     d.snapped = place && place.snapped ? place : null;
@@ -505,6 +571,7 @@ export class Shop {
   // to there, whether or not its exact shape has come.
   async drop(x, y) {
     const d = this.drag;
+    if (d.card.animal) return this.dropAnimal(x, y);
     const { card, spots } = d;
     // the frag is drawn where it is let go before it is set there (a frame may not have come)
     d.at = { x, y };
@@ -537,6 +604,42 @@ export class Shop {
     this.label.hidden = false;
     try {
       await this.api.post("api/command", addCoralOf(card, place, brainOf(card.stock)), key);
+      this.dropLabel();
+      this.say(`set: ${card.title}`);
+      this.onAccepted();
+    } catch (err) {
+      const why = err.text || err.message;
+      this.keepLabel(why);
+      this.say(why, true);
+      this.onRefused(err);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  // Letting an animal go at (x, y) of the window: outside the tank (or over a panel) nothing
+  // happens; else one is bought there, the server finding where it stands.
+  async dropAnimal(x, y) {
+    const { card } = this.drag;
+    const place = this.animalPlaceAt(x, y);
+    const tank = this.tankNow();
+    const top = this.doc.elementFromPoint ? this.doc.elementFromPoint(x, y) : null;
+    const over = place && !(top && top.closest && top.closest(".panel"));
+    this.finish();
+    if (!over) {
+      this.dropLabel();
+      return;
+    }
+    const key = this.keyNow();
+    if (key === null || !tank.live) {
+      this.keepLabel(key === null ? "needs the key" : "not live");
+      return;
+    }
+    this.busy = true;
+    this.label.textContent = "placing";
+    this.label.hidden = false;
+    try {
+      await this.api.post("api/command", addAnimalOf(card, place, brainOf(card.stock)), key);
       this.dropLabel();
       this.say(`set: ${card.title}`);
       this.onAccepted();

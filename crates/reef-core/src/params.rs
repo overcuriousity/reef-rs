@@ -81,6 +81,8 @@ pub struct AnimalParams {
     /// volume, so the rock's cut into pieces does not change them; owner, 2026-12-08); their
     /// matter is taken from the rock's dead material, so the tank's organic load is the same.
     pub copepods_per_l_rock: f64,
+    /// The most simulated foragers a tank holds; buying more is refused.
+    pub max_foragers: usize,
 }
 
 /// How the plumes of corals are worked out (`crate::plume`).
@@ -414,6 +416,9 @@ impl Params {
         non_negative("animal.scent_reach_cells", a.scent_reach_cells)?;
         non_negative("animal.scent_individual", a.scent_individual)?;
         non_negative("animal.copepods_per_l_rock", a.copepods_per_l_rock)?;
+        if a.max_foragers == 0 {
+            return Err("animal.max_foragers must be at least 1".into());
+        }
         let porosity = |name: &str, v: f64| {
             finite(name, v)?;
             if v > 0.0 && v < 1.0 { Ok(()) } else { Err(format!("{name} must be above 0 and below 1, got {v}")) }

@@ -32,6 +32,9 @@ test("every_form_builds_its_command", () => {
     ["SetWaterChanger", { every_days: "7", percent: "10" }, { SetWaterChanger: { every_days: 7, fraction: 0.1 } }],
     ["WaterChange", { percent: "20" }, { WaterChange: { fraction: 0.2 } }],
     ["WipeGlass", {}, { WipeGlass: {} }],
+    ["RemoveAnimal", { id: "12" }, { RemoveAnimal: { id: 12 } }],
+    ["AddAnimal", { species: "trochus", brain: "Naive", layer: "Front", glass: true, x: "3", y: "4" },
+      { AddAnimal: { species: "trochus", brain: "Naive", layer: "Front", glass: true, x: 3, y: 4 } }],
     ["SetUtcOffset", { minutes: "-90" }, { SetUtcOffset: { minutes: -90 } }],
   ];
   for (const [form, values, command] of cases) assert.deepEqual(commandFor(form, values), command, form);

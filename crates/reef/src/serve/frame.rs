@@ -147,6 +147,15 @@ pub struct AnimalSpeciesRow {
     pub plan: String,
     /// The life stages' names, in the order of the animals picture's `stage`.
     pub stages: Vec<String>,
+    /// Whether the shop sells it (a forager whose file says so).
+    pub sold: bool,
+    /// The starter networks of its stock (a forager's; 0 for a swarm species).
+    pub stock: usize,
+    /// Real animals per simulated animal.
+    pub represents: u32,
+    /// How many simulated animals suit this tank (a sold species: the tank's gross litres over
+    /// its litres per head times `represents`, rounded); null for one not sold.
+    pub suggested: Option<u32>,
 }
 
 /// What a viewer is told once, on connecting.
@@ -519,6 +528,12 @@ pub fn hello(world: &World, max_viewers: usize) -> Hello {
                 latin: d.latin.clone(),
                 plan: format!("{:?}", d.plan),
                 stages: d.stages.iter().map(|s| s.name.clone()).collect(),
+                sold: d.forager.as_ref().is_some_and(|f| f.sold),
+                stock: d.forager.as_ref().map_or(0, |f| f.stock.len()),
+                represents: d.represents,
+                suggested: d.forager.as_ref().filter(|f| f.sold).map(|f| {
+                    (world.cfg.gross_litres() / (f.stocking_l_per_head * f64::from(d.represents))).round() as u32
+                }),
             })
             .collect(),
         flow_full_m_s: FLOW_FULL_M_S,

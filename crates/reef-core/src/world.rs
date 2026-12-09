@@ -1109,12 +1109,120 @@ impl World {
             Command::Disturb { layer, x, y, radius_cells } => {
                 self.corals.disturb(&mut self.pool, layer, x, y, radius_cells, &self.params);
             }
+            Command::AddAnimal { species, brain, layer, glass, x, y } => {
+                let id = self.buy_forager(&species, brain, layer, glass, x, y).map_err(CommandError::Refused)?;
+                self.events.push(Event::AnimalAdded { id, step: self.step, species });
+            }
+            Command::RemoveAnimal { id } => {
+                let Some(k) = self.animals.foragers.iter().position(|f| f.a.id == id) else {
+                    let why = if self.animals.list.iter().any(|a| a.id == id) {
+                        format!("animal {id} is one of a swarm and is not taken out singly")
+                    } else {
+                        format!("there is no animal {id}")
+                    };
+                    return Err(CommandError::Refused(why));
+                };
+                let walkers = self.animals.forager_count(true);
+                let f = self.animals.foragers.remove(k);
+                self.ledger.exported.add(crate::inventory::biomass_elements().scaled(f.a.carbon()));
+                self.walkers_changed(walkers);
+                self.events.push(Event::AnimalRemoved { id, step: self.step });
+            }
         }
         if lamp_changed {
             self.relight_now();
         }
         self.events.push(Event::Command { step: self.step, text });
         Ok(())
+    }
+
+    /// `Command::AddAnimal`: one simulated adult of the forager species `species`, sold in the
+    /// shop, with the network `brain`, set at the nearest fine cell within `BUY_REACH` of
+    /// (x, y), ties to the first row by row, where it can stand: a surface of `layer` (rock or
+    /// front), or with `glass` (front only) the inside of the front glass (`glass_slot`). It has
+    /// the adult's carbon and half its greatest reserve, a signature drawn by the seed, the
+    /// step and its id, and is booked as imported. Its id, or why it was refused.
+    fn buy_forager(
+        &mut self,
+        species: &str,
+        brain: BrainChoice,
+        layer: crate::animal::Layer3,
+        glass: bool,
+        x: usize,
+        y: usize,
+    ) -> Result<u64, String> {
+        use crate::animal::senses::{Spot, glass_slot, where_is};
+        use crate::animal::{Forager, Layer3, forager::ForagerBrain, forager::ForagerNet};
+        const BUY_REACH: i64 = 4;
+        const SALT_BUY: u64 = 0xA41D_0003;
+        let Some(sp) = self.animals.defs.iter().position(|d| d.name == species) else {
+            return Err(format!("there is no animal species {species:?}"));
+        };
+        let def = self.animals.defs[sp].clone();
+        let Some(fd) = def.forager.as_ref().filter(|fd| fd.sold) else {
+            return Err(format!("{species} is not sold in the shop"));
+        };
+        if glass && layer != Layer3::Front {
+            return Err("only an animal in the front layer can be set on the glass".into());
+        }
+        let max = self.params.animal.max_foragers;
+        if self.animals.foragers.len() >= max {
+            return Err(format!("the tank holds {max} foragers, the most it takes"));
+        }
+        let (net, from_stock) = match brain {
+            BrainChoice::Naive => (ForagerNet::naive(), None),
+            BrainChoice::Stock(n) => match fd.stock.get(n as usize) {
+                Some(net) => (net.clone(), Some(n)),
+                None => return Err(format!("{species} has no stock network {n} (its stock holds {})", fd.stock.len())),
+            },
+        };
+        let (fw, fh) = ((self.grid.w * FINE) as i64, HEIGHT_FINE as i64);
+        let stands = |fx: usize, fy: usize| match (layer, glass) {
+            (_, true) => glass_slot(self, fx, fy).is_some(),
+            (Layer3::Rock | Layer3::Front, false) => matches!(where_is(self, layer, fx, fy), Spot::Surface { .. }),
+            (Layer3::Back, false) => false,
+        };
+        let (cx, cy) = (x.min(i64::MAX as usize) as i64, y.min(i64::MAX as usize) as i64);
+        let mut best: Option<(i64, usize, usize)> = None;
+        for fy in (cy - BUY_REACH).max(0)..=(cy + BUY_REACH).min(fh - 1) {
+            for fx in (cx - BUY_REACH).max(0)..=(cx + BUY_REACH).min(fw - 1) {
+                let d2 = (fx - cx).pow(2) + (fy - cy).pow(2);
+                if d2 > BUY_REACH * BUY_REACH || best.is_some_and(|b| b.0 <= d2) {
+                    continue;
+                }
+                if stands(fx as usize, fy as usize) {
+                    best = Some((d2, fx as usize, fy as usize));
+                }
+            }
+        }
+        let Some((_, fx, fy)) = best else {
+            let what = if glass { "glass" } else { "surface" };
+            return Err(format!("no {what} a {species} can stand on within {BUY_REACH} fine cells"));
+        };
+        let id = self.animals.next_id;
+        let mut f = Forager::of(&def, sp as u16, id, ForagerBrain::new(net, from_stock));
+        (f.a.layer, f.on_glass) = (layer, glass);
+        (f.a.x, f.a.y) = (fx as f32 + 0.5, fy as f32 + 0.5);
+        f.a.reserve = 0.5 * def.body.reserve_max * def.body.c_adult;
+        f.a.age_s = def.stages.iter().take(def.stages.len().saturating_sub(1)).map(|s| s.days).sum::<f64>() * 86_400.0;
+        let mut rng = crate::rng::Rng::new(self.cfg.seed ^ SALT_BUY, self.step, id);
+        f.a.heading = (rng.unit() * std::f64::consts::TAU) as f32;
+        let sigma = self.params.animal.scent_individual as f32;
+        f.a.signature = std::array::from_fn(|i| def.scent[i] + sigma * rng.gauss() as f32);
+        let walkers = self.animals.forager_count(true);
+        self.ledger.imported.add(crate::inventory::biomass_elements().scaled(f.a.carbon()));
+        self.animals.next_id += 1;
+        self.animals.foragers.push(f);
+        self.walkers_changed(walkers);
+        Ok(id)
+    }
+
+    /// Drops the cache when the count of glass walkers crossed 0 from `before` (the glass's
+    /// stand-in grazer is lifted only while one lives, `build_cache`).
+    fn walkers_changed(&mut self, before: usize) {
+        if (before > 0) != (self.animals.forager_count(true) > 0) {
+            self.cache = None;
+        }
     }
 
     pub(crate) fn build_cache(&self) -> Cache {
@@ -8665,3 +8773,119 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+mod keeper_animals {
+    use super::*;
+    use crate::animal::Layer3;
+    use crate::animal::senses::{Spot, fine_cell, glass_slot, where_is};
+    use crate::equipment::{BrainChoice, Command};
+
+    fn add(species: &str, layer: Layer3, glass: bool, x: usize, y: usize) -> Command {
+        Command::AddAnimal { species: species.into(), brain: BrainChoice::Naive, layer, glass, x, y }
+    }
+
+    /// The small world without a rock snail, as the world's forager tests take it.
+    fn world() -> World {
+        let defs = crate::animal::species::built_in_animals();
+        let sp = defs.iter().position(|d| d.name == "trochus").unwrap();
+        let chance = defs[sp].forager.as_ref().unwrap().rock_chance;
+        let seed = (7..).find(|&s| rock_brings_forager(s, sp, chance).is_none()).unwrap();
+        crate::testutil::small_world(seed)
+    }
+
+    #[test]
+    fn a_bought_snail_stands_on_the_nearest_surface_and_its_matter_is_booked() {
+        let mut w = world();
+        let start = w.inventory();
+        let (fx, fy) = w.rock_sites()[0];
+        w.apply(add("trochus", Layer3::Rock, false, fx, fy.saturating_sub(2))).unwrap();
+        let f = &w.animals.foragers[0];
+        let (gx, gy) = fine_cell(&w, f.a.x, f.a.y);
+        assert!(matches!(where_is(&w, Layer3::Rock, gx, gy), Spot::Surface { .. }));
+        assert!((gx as f64 - fx as f64).hypot(gy as f64 - fy as f64 + 2.0) <= 4.0, "within 4 fine cells");
+        let def = &w.animals.defs[f.a.species as usize];
+        assert_eq!((f.a.c, f.a.reserve, f.on_glass), (def.body.c_adult, 0.5 * def.body.reserve_max * def.body.c_adult, false));
+        assert_eq!(usize::from(f.a.stage), def.stages.len() - 1, "an adult");
+        assert!(w.drift_since(start) < 1e-12, "imported, not made");
+        assert!(w.ledger.imported.c > 0.0);
+        assert!(w.events.iter().any(|e| matches!(e, Event::AnimalAdded { id: 0, species, .. } if species == "trochus")));
+        assert!(w.events.iter().any(|e| matches!(e, Event::Command { .. })));
+        w.animals.check().unwrap();
+    }
+
+    #[test]
+    fn a_snail_bought_onto_the_glass_walks_it_and_lifts_its_stand_in() {
+        let mut w = world();
+        let (fx, fy) = crate::animal::senses::tests::open_front_cell(&w);
+        w.cache = Some(Box::new(w.build_cache()));
+        w.apply(add("trochus", Layer3::Front, true, fx, fy)).unwrap();
+        let f = &w.animals.foragers[0];
+        let (gx, gy) = fine_cell(&w, f.a.x, f.a.y);
+        assert!(f.on_glass && f.a.layer == Layer3::Front && glass_slot(&w, gx, gy).is_some());
+        assert!(w.cache.is_none(), "the first glass walker drops the cache");
+        let id = f.a.id;
+        w.cache = Some(Box::new(w.build_cache()));
+        w.apply(Command::RemoveAnimal { id }).unwrap();
+        assert!(w.cache.is_none(), "and so does the last one leaving");
+    }
+
+    #[test]
+    fn buying_is_refused_where_it_cannot_be() {
+        let mut w = world();
+        let ledger = w.ledger.clone();
+        let (fx, fy) = w.rock_sites()[0];
+        for (species, layer, glass, x, y, why) in [
+            ("tisbe", Layer3::Rock, false, fx, fy, "not sold"),
+            ("trochus", Layer3::Back, false, fx, fy, "surface"),
+            ("trochus", Layer3::Rock, false, 100_000, 4, "surface"),
+            ("trochus", Layer3::Rock, true, fx, fy, "front"),
+            ("nobody", Layer3::Rock, false, fx, fy, "no animal species"),
+        ] {
+            let e = w.apply(add(species, layer, glass, x, y)).unwrap_err();
+            assert!(e.to_string().contains(why), "{why}: {e}");
+        }
+        let e = w
+            .apply(Command::AddAnimal {
+                species: "trochus".into(),
+                brain: BrainChoice::Stock(99),
+                layer: Layer3::Rock,
+                glass: false,
+                x: fx,
+                y: fy,
+            })
+            .unwrap_err();
+        assert!(e.to_string().contains("stock"), "{e}");
+        assert!(w.animals.foragers.is_empty() && w.ledger == ledger && w.animals.next_id == 0);
+        // the tank full of foragers
+        w.params.animal.max_foragers = 2;
+        w.apply(add("trochus", Layer3::Rock, false, fx, fy)).unwrap();
+        w.apply(add("trochus", Layer3::Rock, false, fx, fy)).unwrap();
+        let e = w.apply(add("trochus", Layer3::Rock, false, fx, fy)).unwrap_err();
+        assert!(e.to_string().contains("2 foragers"), "{e}");
+        assert_eq!(w.animals.foragers.len(), 2);
+    }
+
+    #[test]
+    fn removing_takes_a_forager_out_and_refuses_a_copepod() {
+        let mut w = world();
+        let (fx, fy) = w.rock_sites()[0];
+        w.apply(add("trochus", Layer3::Rock, false, fx, fy)).unwrap();
+        let start = w.inventory();
+        let id = w.animals.foragers[0].a.id;
+        let carbon = w.animals.foragers[0].a.carbon();
+        let exported = w.ledger.exported.c;
+        w.apply(Command::RemoveAnimal { id }).unwrap();
+        assert!(w.animals.foragers.is_empty());
+        assert!((w.ledger.exported.c - exported - carbon).abs() < 1e-15);
+        assert!(w.drift_since(start) < 1e-12, "exported, not lost");
+        assert!(w.events.contains(&Event::AnimalRemoved { id, step: w.step }));
+        let e = w.apply(Command::RemoveAnimal { id }).unwrap_err();
+        assert!(e.to_string().contains("no animal"), "{e}");
+        // a copepod is one of a swarm: not taken out singly
+        let mut w = crate::testutil::small_world_with_copepods(6);
+        let copepod = w.animals.list[0].id;
+        let e = w.apply(Command::RemoveAnimal { id: copepod }).unwrap_err();
+        assert!(e.to_string().contains("swarm"), "{e}");
+    }
+}
