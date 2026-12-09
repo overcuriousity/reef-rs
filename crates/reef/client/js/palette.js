@@ -388,3 +388,22 @@ export const BED_RISE_PX = 16;
 //   rock, the picture puts it on the rock's edge, up to this far in.
 export const ANIMAL_BANDS = [[0.32, 0.78], [0.02, 0.28], [0.82, 0.98]];
 export const ANIMAL_RIM_IN_PX = 3;
+
+// Animals moving between two animals pictures (animalmotion.js). The owner, 2026-12-09: "the
+// movement should ... look like in a real reef tank". The simulation moves an animal once a
+// step (10 s of tank time); the picture spreads that way over the step by the species' gait.
+// Display choices, not simulation values.
+// - ANIMAL_GAIT: per species. Harpacticoid copepods such as Tisbe move in short darts with
+//   pauses between and flick away in one jump when disturbed ("dart": `darts` the fewest and
+//   most darts a step, each `dart_ms` long; a way longer than `flick_fine` fine cells is one
+//   jump); a snail such as the trochus glides at an even pace ("glide").
+// - ANIMAL_GAIT_DEFAULT: a species without its own gait glides.
+// - ANIMAL_SNAP_STEPS: a picture more steps after the last than this (fast forward), or not
+//   after it (rollback), shows every animal at its new place at once: its path over many steps
+//   is not known well enough to draw.
+// - ANIMAL_STEP_MS: the first guess of the wall time between two steps, ms (a step at normal
+//   speed is 10 s); the guess then follows the pictures as they come.
+export const ANIMAL_GAIT = { tisbe: { kind: "dart", darts: [2, 5], dart_ms: 140, flick_fine: 3 }, trochus: { kind: "glide" } };
+export const ANIMAL_GAIT_DEFAULT = { kind: "glide" };
+export const ANIMAL_SNAP_STEPS = 3;
+export const ANIMAL_STEP_MS = 10000;
