@@ -11,6 +11,7 @@ use crate::world::World;
 pub mod v10;
 pub mod v11;
 pub mod v12;
+pub mod v13;
 pub mod v9;
 
 pub const MAGIC: [u8; 8] = *b"REEFWRLD";
@@ -51,9 +52,15 @@ pub const MAGIC: [u8; 8] = *b"REEFWRLD";
 /// 13: the water solved as a fluid: the pumps as jets, the `hydro` parameters, the day's solve
 /// pending when the tank was saved (`World::pending_flow`, settled); `physics.return_flow`,
 /// `physics.mean_flow`, `organic.u_settle` and `coral.canopy_flow` gone (2026-12-09, the
-/// tank's flow). This program reads formats 9 to 13; format 9 is carried to 10 by `v9`, 10 to
-/// 11 by `v10`, 11 to 12 by `v11`, 12 to 13 by `v12`.
-pub const VERSION: u32 = 13;
+/// tank's flow).
+/// 14: the tank holds animals, its parameters the animals' section, a coral's body its catch of
+/// copepods (stage 3: copepods as representatives of ten real animals, run by their species'
+/// rule with inherited dials, seeded per litre of rock). Format 14 is defined by the tasks of
+/// stage 3 together, built on format 13 (owner, 2026-12-08: stage 3's earlier formats, never
+/// published, became this one; it was format 10 on the rock faces, then 13 on the corals'
+/// light, before master went on). This program reads formats 9 to 14; format 9 is carried to
+/// 10 by `v9`, 10 to 11 by `v10`, 11 to 12 by `v11`, 12 to 13 by `v12`, 13 to 14 by `v13`.
+pub const VERSION: u32 = 14;
 /// The oldest format this program carries over.
 pub const OLDEST: u32 = 9;
 const HEADER_LEN: usize = 8 + 4 + 8 + 4;
@@ -129,8 +136,13 @@ pub fn save(world: &World, path: &Path) -> Result<(), SaveError> {
 pub type Upgrade = fn(&[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError>;
 
 /// Upgrades from older formats: the format each applies to, and the function.
-pub const UPGRADES: &[(u32, Upgrade)] =
-    &[(9, upgrade_v9_to_v10), (10, upgrade_v10_to_v11), (11, upgrade_v11_to_v12), (12, upgrade_v12_to_v13)];
+pub const UPGRADES: &[(u32, Upgrade)] = &[
+    (9, upgrade_v9_to_v10),
+    (10, upgrade_v10_to_v11),
+    (11, upgrade_v11_to_v12),
+    (12, upgrade_v12_to_v13),
+    (13, upgrade_v13_to_v14),
+];
 
 /// Format 9 to 10: the tank stays as it is and gains two parameters; see `v9::World::upgrade`.
 fn upgrade_v9_to_v10(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {
@@ -158,6 +170,14 @@ fn upgrade_v11_to_v12(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveErro
 /// `v12::World::upgrade`.
 fn upgrade_v12_to_v13(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {
     let old: v12::World = postcard::from_bytes(payload).map_err(|_| SaveError::Corrupt)?;
+    let (world, notes) = old.upgrade();
+    Ok((postcard::to_allocvec(&world).expect("a world always serialises"), notes))
+}
+
+/// Format 13 to 14: the tank stays as it is and holds no animals; its corals catch copepods as
+/// the program's species of the same name do; see `v13::World::upgrade`.
+fn upgrade_v13_to_v14(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {
+    let old: v13::World = postcard::from_bytes(payload).map_err(|_| SaveError::Corrupt)?;
     let (world, notes) = old.upgrade();
     Ok((world.to_bytes(), notes))
 }
@@ -438,14 +458,14 @@ mod tests {
     }
 
     #[test]
-    fn format_14_is_refused() {
-        let dir = temp_dir("format14");
+    fn format_15_is_refused() {
+        let dir = temp_dir("format15");
         let path = dir.join("w.reef");
         save(&small_world(1), &path).unwrap();
         let mut bytes = std::fs::read(&path).unwrap();
-        bytes[8..12].copy_from_slice(&14u32.to_le_bytes());
+        bytes[8..12].copy_from_slice(&15u32.to_le_bytes());
         std::fs::write(&path, bytes).unwrap();
-        assert!(matches!(load(&path), Err(SaveError::UnsupportedVersion(14))));
+        assert!(matches!(load(&path), Err(SaveError::UnsupportedVersion(15))));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -469,11 +489,22 @@ mod tests {
         write_as(&path, 9, &payload);
         let (back, from, notes) = load_noted(&path).unwrap();
         assert_eq!(from, 9);
-        assert_eq!(notes, vec![v9::NOTE.to_string(), v10::NOTE.to_string(), v11::NOTE.to_string(), v12::NOTE.to_string()]);
+        assert_eq!(
+            notes,
+            vec![
+                v9::NOTE.to_string(),
+                v10::NOTE.to_string(),
+                v11::NOTE.to_string(),
+                v12::NOTE.to_string(),
+                v13::NOTE.to_string()
+            ]
+        );
         assert_eq!(back.params.microbe.cost_photo, v9::COST_PHOTO);
         assert_eq!(back.params.light.pigment_peak, 6.5);
         assert_eq!(back.params.light.symbiont_peak, 6.5, "the symbionts absorb as they did");
         let mut expected = w.clone();
+        // the animals' section comes from the program (`v13`)
+        expected.params.animal = crate::params::Params::default_params().animal;
         expected.params.microbe.cost_photo = v9::COST_PHOTO;
         expected.params.light.symbiont_peak = 6.5;
         expected.params.microbe.maint_photo = w.params.microbe.maint;
@@ -491,9 +522,14 @@ mod tests {
         write_as(&path, 10, &payload);
         let (back, from, notes) = load_noted(&path).unwrap();
         assert_eq!(from, 10);
-        assert_eq!(notes, vec![v10::NOTE.to_string(), v11::NOTE.to_string(), v12::NOTE.to_string()]);
+        assert_eq!(
+            notes,
+            vec![v10::NOTE.to_string(), v11::NOTE.to_string(), v12::NOTE.to_string(), v13::NOTE.to_string()]
+        );
         assert_eq!(back.params.microbe.maint_photo, 3.5, "the algae pay what they paid");
         let mut expected = w.clone();
+        // the animals' section comes from the program (`v13`)
+        expected.params.animal = crate::params::Params::default_params().animal;
         expected.params.microbe.maint_photo = 3.5;
         assert!(back.to_bytes() == expected.to_bytes(), "nothing else changes");
         std::fs::remove_dir_all(dir).unwrap();
@@ -510,11 +546,13 @@ mod tests {
         write_as(&path, 11, &payload);
         let (back, from, notes) = load_noted(&path).unwrap();
         assert_eq!(from, 11);
-        assert_eq!(notes, vec![v11::NOTE.to_string(), v12::NOTE.to_string()]);
+        assert_eq!(notes, vec![v11::NOTE.to_string(), v12::NOTE.to_string(), v13::NOTE.to_string()]);
         let defaults = crate::params::Params::default_params().coral;
         assert_eq!(back.params.coral.acclim_days, defaults.acclim_days, "new parameters from the defaults");
         assert!(back.corals.colonies[0].cells.iter().all(|c| c.pigment == 1.0));
         let mut expected = w.clone();
+        // the animals' section comes from the program (`v13`)
+        expected.params.animal = crate::params::Params::default_params().animal;
         expected.params.coral.acclim_days = defaults.acclim_days;
         // format 12 to 13 solves the water anew, the corals in it
         expected.current = crate::hydro::solve_flow(&expected.flow_input(), &expected.params.hydro, None).0;
@@ -576,7 +614,7 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/format12.reef");
         let (back, from, notes) = load_noted(&path).unwrap();
         assert_eq!(from, 12);
-        assert_eq!(notes, vec![v12::NOTE.to_string()]);
+        assert_eq!(notes, vec![v12::NOTE.to_string(), v13::NOTE.to_string()]);
         let kinds: Vec<_> = back.equip.pumps.iter().map(|p| p.kind).collect();
         use crate::flow::PumpKind;
         assert_eq!(kinds, [PumpKind::Return, PumpKind::Overflow, PumpKind::Turbine], "three jets");
@@ -587,5 +625,38 @@ mod tests {
         let (w, h) = (back.grid.w, back.grid.h);
         let moving = (0..crate::current::SLABS * w * h).filter(|&i| back.current.v[i] != [0.0; 3]).count();
         assert!(moving > w * h, "the water moves: {moving} moving slab cells");
+    }
+
+    /// A tank of format 13 with corals is the same tank with no animals: its parameters gain
+    /// the animals' section from the program, its species their catch of copepods from the
+    /// program's species of the same name; nothing else is lost or made up.
+    #[test]
+    fn a_format_13_tank_is_the_same_tank_without_animals() {
+        let dir = temp_dir("format13");
+        let path = dir.join("w.reef");
+        let mut w = crate::testutil::coral_world(3);
+        assert!(w.animals.list.is_empty(), "the coral world holds no animals");
+        assert!(!w.corals.colonies.is_empty());
+        w.params.animal.copepods_per_l_rock = 1.0;
+        let payload = postcard::to_allocvec(&v13::World::from_world(w.clone())).unwrap();
+        write_as(&path, 13, &payload);
+        let (back, from, notes) = load_noted(&path).unwrap();
+        assert_eq!(from, 13);
+        assert_eq!(notes, vec![v13::NOTE.to_string()]);
+        let defaults = crate::params::Params::default_params();
+        assert_eq!(back.params.animal, defaults.animal, "the animals' section from the defaults");
+        let catch = |name: &str| back.corals.species.iter().find(|s| s.name == name).map(|s| s.body.catch_copepods);
+        assert!(catch("pocillopora_damicornis").is_some_and(|c| c > 0.0), "Pocillopora catches copepods");
+        assert_eq!(catch("pulsing_xenia").unwrap_or(0.0), 0.0, "xenia does not");
+        let mut expected = w.clone();
+        expected.params.animal = defaults.animal;
+        assert!(back.to_bytes() == expected.to_bytes(), "nothing else changes");
+        // what it saves is format 14 and reads back unchanged
+        let again = dir.join("again.reef");
+        save(&back, &again).unwrap();
+        let (reread, format) = load_any(&again).unwrap();
+        assert_eq!(format, VERSION);
+        assert!(reread.to_bytes() == back.to_bytes());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

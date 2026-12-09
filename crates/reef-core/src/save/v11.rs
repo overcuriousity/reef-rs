@@ -12,16 +12,17 @@
 use serde::{Deserialize, Serialize};
 
 use super::v12::{Equipment, Event, Organic, Physics};
+use super::v13::SpeciesDef;
 use crate::config::{Layer, WorldConfig};
 use crate::coral::drift::Piece;
-use crate::coral::{DayTotals, Occupancy, SpeciesDef, Stalk, Tip};
+use crate::coral::{DayTotals, Occupancy, Stalk, Tip};
 use crate::current::Current;
 use crate::fields::{N_FIELDS, PoreFields};
 use crate::grid::Grid;
 use crate::inventory::Ledger;
 use crate::light::{N_BANDS, TankClock};
 use crate::net::Net;
-use crate::params::{EquipmentParams, LightParams, LiveRock, Microbe,  PlumeParams, Start};
+use crate::params::{EquipmentParams, LightParams, LiveRock, Microbe, PlumeParams, Start};
 use crate::plume::{Plume, PlumeDay};
 use crate::strain::Registry;
 
@@ -231,8 +232,8 @@ pub struct Corals {
 }
 
 impl Corals {
-    fn upgrade(self) -> crate::coral::Corals {
-        crate::coral::Corals {
+    fn upgrade(self) -> super::v13::Corals {
+        super::v13::Corals {
             species: self.species,
             colonies: self.colonies.into_iter().map(Colony::upgrade).collect(),
             next_id: self.next_id,
@@ -246,7 +247,7 @@ impl Corals {
     #[cfg(test)]
     pub(crate) fn from_current(c: &crate::coral::Corals) -> Corals {
         Corals {
-            species: c.species.clone(),
+            species: c.species.iter().map(SpeciesDef::from_current).collect(),
             colonies: c.colonies.iter().map(Colony::from_current).collect(),
             next_id: c.next_id,
             adrift: c.adrift.clone(),

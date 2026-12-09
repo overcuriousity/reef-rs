@@ -17,7 +17,7 @@ use crate::fields::{N_FIELDS, PoreFields};
 use crate::grid::Grid;
 use crate::inventory::Ledger;
 use crate::light::{N_BANDS, TankClock};
-use crate::params::{EquipmentParams, Kinetics, LiveRock,  PlumeParams, Start};
+use crate::params::{EquipmentParams, Kinetics, LiveRock, PlumeParams, Start};
 
 use super::v11::{CoralParams, Corals};
 use crate::plume::{Plume, PlumeDay};

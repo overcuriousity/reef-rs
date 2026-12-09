@@ -1,4 +1,4 @@
-//! The world as format 12 stored it, read only to carry it over to the current format.
+//! The world as format 12 stored it, read only to carry it over to format 13 (`v13`).
 //!
 //! Format 12 is the tank whose current came from a push-and-pressure model of two pumps
 //! (`physics.return_flow`, `physics.mean_flow`), whose particles settled the slower the faster
@@ -12,8 +12,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::v13::Corals;
 use crate::config::{Layer, WorldConfig};
-use crate::coral::Corals;
 use crate::current::Current;
 use crate::dynamics::Lost;
 use crate::equipment::{Doser, Feeder, Heater, Skimmer, WaterChanger};
@@ -357,7 +357,9 @@ impl Event {
             Event::CoralRemoved { id, step } => E::CoralRemoved { id, step },
             Event::CoralSpawned { parent, child, step } => E::CoralSpawned { parent, child, step },
             Event::CoralSplit { parent, child, step } => E::CoralSplit { parent, child, step },
-            Event::CoralAttacked { attacker, victim, step, lost_c } => E::CoralAttacked { attacker, victim, step, lost_c },
+            Event::CoralAttacked { attacker, victim, step, lost_c } => {
+                E::CoralAttacked { attacker, victim, step, lost_c }
+            }
             Event::PieceLetGo { parent, piece, step } => E::PieceLetGo { parent, piece, step },
             Event::PieceAttached { id, step, layer, x, y } => E::PieceAttached { id, step, layer, x, y },
             Event::PieceLost { id, step, how } => E::PieceLost { id, step, how },
@@ -382,7 +384,9 @@ impl Event {
             E::CoralRemoved { id, step } => Event::CoralRemoved { id, step },
             E::CoralSpawned { parent, child, step } => Event::CoralSpawned { parent, child, step },
             E::CoralSplit { parent, child, step } => Event::CoralSplit { parent, child, step },
-            E::CoralAttacked { attacker, victim, step, lost_c } => Event::CoralAttacked { attacker, victim, step, lost_c },
+            E::CoralAttacked { attacker, victim, step, lost_c } => {
+                Event::CoralAttacked { attacker, victim, step, lost_c }
+            }
             E::PieceLetGo { parent, piece, step } => Event::PieceLetGo { parent, piece, step },
             E::PieceAttached { id, step, layer, x, y } => Event::PieceAttached { id, step, layer, x, y },
             E::PieceLost { id, step, how } => Event::PieceLost { id, step, how },
@@ -420,9 +424,10 @@ pub struct World {
 }
 
 impl World {
-    /// The tank in the current format: the same tank with the program's pumps, the `hydro`
-    /// defaults, and its water solved anew with its corals in it; no solve pending.
-    pub fn upgrade(self) -> (crate::world::World, Vec<String>) {
+    /// The tank in format 13: the same tank with the program's pumps, the `hydro` defaults,
+    /// and its water solved anew with its corals in it; no solve pending. The solve needs the
+    /// program's world, so the tank is built as one and written as format 13 stores it.
+    pub fn upgrade(self) -> (super::v13::World, Vec<String>) {
         let params = self.params.upgrade();
         let pumps = crate::flow::default_pumps(&self.grid, &self.front, &self.cfg, &params.hydro);
         let mut world = crate::world::World {
@@ -451,7 +456,7 @@ impl World {
             best_amount: self.best_amount,
             best_slot: self.best_slot,
             events: self.events.into_iter().map(Event::upgrade).collect(),
-            corals: self.corals,
+            corals: self.corals.upgrade(),
             animals: crate::animal::Animals::new(),
             plumes: self.plumes,
             plume: self.plume,
@@ -460,7 +465,7 @@ impl World {
         };
         let (current, _, _) = crate::hydro::solve_flow(&world.flow_input(), &world.params.hydro, None);
         world.current = current;
-        (world, vec![NOTE.to_string()])
+        (super::v13::World::from_world(world), vec![NOTE.to_string()])
     }
 
     /// A current world as format 12 would have stored it, for the tests of the upgrade.
@@ -486,7 +491,7 @@ impl World {
             best_amount: w.best_amount.clone(),
             best_slot: w.best_slot.clone(),
             events: w.events.iter().filter_map(Event::from_current).collect(),
-            corals: w.corals.clone(),
+            corals: Corals::from_current(&w.corals),
             plumes: w.plumes,
             plume: w.plume.clone(),
             plume_day: w.plume_day.clone(),

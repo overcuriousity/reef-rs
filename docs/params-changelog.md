@@ -2084,88 +2084,6 @@ defaults, and its water solved anew with its corals in it.
 **The reference tank** (seed 7, 216 × 90 cells, no corals): 247 pseudo steps, 38 s of CPU on
 this server; mean speeds front 0.085, rock 0.043, back 0.062 m/s.
 
-## Appendix: the rock design numbers of 2026-12-04 (stage 1, plan 5)
-
-Moved here from the plan when the plan was removed; `default.toml` cites it for `k_trap` and
-the other rock parameters of that day. The figures are of the 3 mm grid of stage 1.
-
-
-From the oxygen diagnosis, measured on the plan-4 day-82 reference tank (19:39 tank time) and derived. W = pore water of one rock cell = 0.40 × 5.85e-6 m³ = 2.34e-6 m³. Open water 0.3386 m³. Saturation ≈ 0.21 mol/m³ O2.
-
-**Why the inside is oxic today** (measured; per m³ of pore water):
-
-| depth bin (cells from water) | 0 | 1 | 2 | 3-4 | 5-9 | 10+ |
-|---|---|---|---|---|---|---|
-| O2 (mol/m³) | 0.202 | 0.190 | 0.190 | 0.189 | 0.185 | 0.171 |
-| O2 use (mol/m³/day) | 7.2 | 0.50 | 0.099 | 0.015 | 0.0008 | 0.00016 |
-| living C (mol C/m³) | 41 | 7.2 | 1.5 | 0.21 | 0.0096 | 0.0016 |
-| particles (mol C/m³) | 30 | 3.1 | 0.69 | 0.10 | 0.005 | 0.001 |
-| labile DOC (mol C/m³) | 1.3e-3 | 1.3e-4 | 1.1e-4 | 8.5e-5 | 9.1e-5 | 1.6e-4 |
-
-The cause is that oxygen use is missing, not that supply is too fast. Pore diffusion is 3.4× molecular (`flush`). Even without it, frozen demand leaves the deep bins at 45% saturation.
-
-**Two-box rock cell** (derived):
-
-| σ (m²/m³) | L = 1/(2σ) | k_i (f_s 0.2) | inside use for < 10% sat. | per cell | trap share needed | k_trap |
-|---|---|---|---|---|---|---|
-| 75 | 6.7 mm | 0.86 /d | 0.15 mol/m³/d | 2.9e-7 mol C/d | 0.044 | 0.005 /d |
-| **150** | **3.3 mm** | **3.4 /d** | **0.61** | **1.15e-6** | **0.18** | **0.02 /d** |
-| 300 | 1.7 mm | 13.7 /d | 2.5 | 4.6e-6 | 0.71 | 0.24 /d |
-
-- The trap share is relative to a lit rock cell's particle turnover: 27.9 mol C/m³ × 0.1/d × W = 6.5e-6 mol C/day.
-- The condition per cell is 0.36·D_s·σ²·W, independent of f_s.
-- Dissolved organic matter alone can burn at most DOC/O2 = 0.6% of the oxygen diffusing in.
-- Deposition from the water in the unfed tank is about 2e-5 mol C/day for the whole tank, against 9.1e-3 of particle turnover in the pores. Hence the trap acts on particles formed on the surface.
-
-**Surface O2 of a film like today's lit rock** (6.7 mol/m³/d on W), front contact only:
-
-| σ | δ 0.5 mm | 0.76 mm | 1.0 mm | 5 mm |
-|---|---|---|---|---|
-| 150 | 0.16 | 0.13 | 0.11 | anoxic |
-
-**Nitrate and ammonia, reference tank** (σ 150, anoxic nitrate-limited insides):
-
-| case | nitrate removal | NH4 released inside (relocated) |
-|---|---|---|
-| all 14,027 rock insides | 4.4 µmol/L/day | 8.9 µmol/L/day |
-| insides behind today's 977 water-touching rock cells | 0.31 | 0.62 |
-
-Anoxic insides hold about 33 µmol/L of ammonium. The surface nitrifiers see about 2% of their capacity from it.
-
-**Cost** (measured, loaded 4-core machine, 2 threads): 134 ms per step on the day-82 tank, of which transport is 2.7 ms. 11 strains are present in all 19,586 slots. Metabolism scales with slots: 33,613 slots means about 1.7× the step time.
-
-### Appendix B: Every place that assumed "slot = one porous cell"
-
-| place | file:line (before this plan) | what this plan does | task |
-|---|---|---|---|
-| numbering, `slot_xy`, `n_porous` | grid.rs:74, 83, 90 | `n_slots`, `cell_of`, `is_inside`; `slot_xy` refuses insides | 1 |
-| `porous_pairs` | grid.rs:105 | unchanged (porous only); `inside_pairs` added | 1 |
-| `water_faces`, `open_above` | grid.rs:122, 128 | 0 / false for insides | 1 |
-| grid check | grid.rs:44 | also checks `inside_cells` | 1 |
-| pore volumes | fields.rs:128 | surface/inside split, `crowd_m3` | 1 |
-| `PoreFields::new` | fields.rs:108 | `n_slots` | 1 |
-| world creation | world.rs:221-262 | sizes; insides get seawater, phosphate and silicate as rock | 1 |
-| `check_shape` | world.rs:407 | `n_slots`, blocks from `n_slots` | 1 |
-| cache sizes, block count | world.rs:472, 541, 697, 732 | `n_slots` | 1 |
-| `seed_registry` | strain.rs:207 | `n_slots` | 1 |
-| save / migrate | save.rs:14, 85, 97; migrate.rs | VERSION 3, upgrade, verdict note | 1 |
-| `pore_pairs` | transport.rs:23 | kind porosity, sand flush at top, inside pairs | 2 |
-| `surface_contacts` | transport.rs:65; flow.rs:200 `exposure` | front term for rock surfaces; insides none (`exposure` 0) | 2 |
-| `landing_sites` | transport.rs:119 | unchanged (`open_above` false for insides) | 2 |
-| `hydrolyse` | transport.rs:159 | unchanged | 2 |
-| trap, sand mixing | new | `trap_with`, `mix_particles_with` | 2 |
-| `at_slot`, `derive_light`, `strain_outputs` | light.rs:227; world.rs:493, 607 | `at_surface`; insides dark | 3 |
-| densities in `block_sense`, `block` | world.rs:555-680 | `crowd_m3` | 4 |
-| `surface_slots`, `attach_detach_with`, attach cache | dynamics.rs:46, 56; world.rs:697 | area weights; insides excluded | 4 |
-| `spread` | dynamics.rs:86 | plus surface–inside creep | 4 |
-| `place_live_rock` | strain.rs:256 | films both, dead material inside | 4 |
-| `mutate`, `bury`, `split_strain` | dynamics.rs:139, 224; strain.rs:157 | unchanged (work per slot) | — |
-| films | reef/src/serve/frame.rs:246 | `pore_c[..n_porous]` | 5 |
-| light picture | frame.rs:269 | `surface_light` in porous cells | 5 |
-| `/api/cell`, lens | reef/src/serve/inspect.rs:93, 59 | surface + inside; lens surface | 5 |
-| strata | reef/src/experiment/strata.rs:72-220 | places | 5 |
-| CLI count | reef/src/main.rs:402 | prints cells and slots | 5 |
-| tests that assume slot = cell | transport.rs, dynamics.rs, light.rs, strain.rs, frame.rs:323, 444 | updated where they size by `n_porous` | 1–5 |
 ## 2026-12-07: stage 3: copepod parameters frozen
 
 The copepod *Tisbe* sp. (`crates/reef-core/animals/tisbe/species.toml`) and the animals'
@@ -2290,3 +2208,103 @@ Design `docs/superpowers/specs/2026-12-08-stage3-swarm-rules-design.md` (owner's
   in the proportion 280 / 5000.
 - `[animal] mutation_sigma` keeps its value 0.05; its unit now says it is the spread of the
   log-normal draw per dial (about 5 % per dial and brood), as the dials replaced the network.
+
+## 2026-12-09: stage 3 rebased on the tank's flow (save format 14)
+
+- Stage 3 now stands on master's format 13 (the water solved as a fluid). All of stage 3's
+  changes to the file (the tank's animals, the parameters' `[animal]` section, a coral body's
+  `catch_copepods`) are the one save format 14. The formats 8 to 10 and 13 that stage 3 used
+  before were its own and never published; none of them exists any more.
+- Master's format 13 is frozen in `save/v13.rs`; a tank of formats 9 to 13 is carried to 14
+  through the chain `v9` → `v10` → `v11` → `v12` → `v13`. A tank carried over holds no animals
+  (copepods are seeded only when a tank is made), its `[animal]` section is the program's
+  defaults, and each coral species catches copepods as the program's species of the same name
+  does (0 for a species the program does not know). No value changed.
+- The wire protocol is 8: master's protocol 7 is the front layer's sand, stage 3's additions
+  (the animals' picture, `animal_species`, `api/animal`, the animals layer, the feeding groups)
+  are protocol 8.
+- The animals' export at the overflow finds it by its kind (`PumpKind::Overflow`), as the pumps
+  are jets now; it is still in the back layer.
+
+## Appendix: the rock design numbers of 2026-12-04 (stage 1, plan 5)
+
+Moved here from the plan when the plan was removed; `default.toml` cites it for `k_trap` and
+the other rock parameters of that day. The figures are of the 3 mm grid of stage 1.
+
+
+From the oxygen diagnosis, measured on the plan-4 day-82 reference tank (19:39 tank time) and derived. W = pore water of one rock cell = 0.40 × 5.85e-6 m³ = 2.34e-6 m³. Open water 0.3386 m³. Saturation ≈ 0.21 mol/m³ O2.
+
+**Why the inside is oxic today** (measured; per m³ of pore water):
+
+| depth bin (cells from water) | 0 | 1 | 2 | 3-4 | 5-9 | 10+ |
+|---|---|---|---|---|---|---|
+| O2 (mol/m³) | 0.202 | 0.190 | 0.190 | 0.189 | 0.185 | 0.171 |
+| O2 use (mol/m³/day) | 7.2 | 0.50 | 0.099 | 0.015 | 0.0008 | 0.00016 |
+| living C (mol C/m³) | 41 | 7.2 | 1.5 | 0.21 | 0.0096 | 0.0016 |
+| particles (mol C/m³) | 30 | 3.1 | 0.69 | 0.10 | 0.005 | 0.001 |
+| labile DOC (mol C/m³) | 1.3e-3 | 1.3e-4 | 1.1e-4 | 8.5e-5 | 9.1e-5 | 1.6e-4 |
+
+The cause is that oxygen use is missing, not that supply is too fast. Pore diffusion is 3.4× molecular (`flush`). Even without it, frozen demand leaves the deep bins at 45% saturation.
+
+**Two-box rock cell** (derived):
+
+| σ (m²/m³) | L = 1/(2σ) | k_i (f_s 0.2) | inside use for < 10% sat. | per cell | trap share needed | k_trap |
+|---|---|---|---|---|---|---|
+| 75 | 6.7 mm | 0.86 /d | 0.15 mol/m³/d | 2.9e-7 mol C/d | 0.044 | 0.005 /d |
+| **150** | **3.3 mm** | **3.4 /d** | **0.61** | **1.15e-6** | **0.18** | **0.02 /d** |
+| 300 | 1.7 mm | 13.7 /d | 2.5 | 4.6e-6 | 0.71 | 0.24 /d |
+
+- The trap share is relative to a lit rock cell's particle turnover: 27.9 mol C/m³ × 0.1/d × W = 6.5e-6 mol C/day.
+- The condition per cell is 0.36·D_s·σ²·W, independent of f_s.
+- Dissolved organic matter alone can burn at most DOC/O2 = 0.6% of the oxygen diffusing in.
+- Deposition from the water in the unfed tank is about 2e-5 mol C/day for the whole tank, against 9.1e-3 of particle turnover in the pores. Hence the trap acts on particles formed on the surface.
+
+**Surface O2 of a film like today's lit rock** (6.7 mol/m³/d on W), front contact only:
+
+| σ | δ 0.5 mm | 0.76 mm | 1.0 mm | 5 mm |
+|---|---|---|---|---|
+| 150 | 0.16 | 0.13 | 0.11 | anoxic |
+
+**Nitrate and ammonia, reference tank** (σ 150, anoxic nitrate-limited insides):
+
+| case | nitrate removal | NH4 released inside (relocated) |
+|---|---|---|
+| all 14,027 rock insides | 4.4 µmol/L/day | 8.9 µmol/L/day |
+| insides behind today's 977 water-touching rock cells | 0.31 | 0.62 |
+
+Anoxic insides hold about 33 µmol/L of ammonium. The surface nitrifiers see about 2% of their capacity from it.
+
+**Cost** (measured, loaded 4-core machine, 2 threads): 134 ms per step on the day-82 tank, of which transport is 2.7 ms. 11 strains are present in all 19,586 slots. Metabolism scales with slots: 33,613 slots means about 1.7× the step time.
+
+### Appendix B: Every place that assumed "slot = one porous cell"
+
+| place | file:line (before this plan) | what this plan does | task |
+|---|---|---|---|
+| numbering, `slot_xy`, `n_porous` | grid.rs:74, 83, 90 | `n_slots`, `cell_of`, `is_inside`; `slot_xy` refuses insides | 1 |
+| `porous_pairs` | grid.rs:105 | unchanged (porous only); `inside_pairs` added | 1 |
+| `water_faces`, `open_above` | grid.rs:122, 128 | 0 / false for insides | 1 |
+| grid check | grid.rs:44 | also checks `inside_cells` | 1 |
+| pore volumes | fields.rs:128 | surface/inside split, `crowd_m3` | 1 |
+| `PoreFields::new` | fields.rs:108 | `n_slots` | 1 |
+| world creation | world.rs:221-262 | sizes; insides get seawater, phosphate and silicate as rock | 1 |
+| `check_shape` | world.rs:407 | `n_slots`, blocks from `n_slots` | 1 |
+| cache sizes, block count | world.rs:472, 541, 697, 732 | `n_slots` | 1 |
+| `seed_registry` | strain.rs:207 | `n_slots` | 1 |
+| save / migrate | save.rs:14, 85, 97; migrate.rs | VERSION 3, upgrade, verdict note | 1 |
+| `pore_pairs` | transport.rs:23 | kind porosity, sand flush at top, inside pairs | 2 |
+| `surface_contacts` | transport.rs:65; flow.rs:200 `exposure` | front term for rock surfaces; insides none (`exposure` 0) | 2 |
+| `landing_sites` | transport.rs:119 | unchanged (`open_above` false for insides) | 2 |
+| `hydrolyse` | transport.rs:159 | unchanged | 2 |
+| trap, sand mixing | new | `trap_with`, `mix_particles_with` | 2 |
+| `at_slot`, `derive_light`, `strain_outputs` | light.rs:227; world.rs:493, 607 | `at_surface`; insides dark | 3 |
+| densities in `block_sense`, `block` | world.rs:555-680 | `crowd_m3` | 4 |
+| `surface_slots`, `attach_detach_with`, attach cache | dynamics.rs:46, 56; world.rs:697 | area weights; insides excluded | 4 |
+| `spread` | dynamics.rs:86 | plus surface–inside creep | 4 |
+| `place_live_rock` | strain.rs:256 | films both, dead material inside | 4 |
+| `mutate`, `bury`, `split_strain` | dynamics.rs:139, 224; strain.rs:157 | unchanged (work per slot) | — |
+| films | reef/src/serve/frame.rs:246 | `pore_c[..n_porous]` | 5 |
+| light picture | frame.rs:269 | `surface_light` in porous cells | 5 |
+| `/api/cell`, lens | reef/src/serve/inspect.rs:93, 59 | surface + inside; lens surface | 5 |
+| strata | reef/src/experiment/strata.rs:72-220 | places | 5 |
+| CLI count | reef/src/main.rs:402 | prints cells and slots | 5 |
+| tests that assume slot = cell | transport.rs, dynamics.rs, light.rs, strain.rs, frame.rs:323, 444 | updated where they size by `n_porous` | 1–5 |
