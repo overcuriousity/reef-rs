@@ -100,7 +100,9 @@ export function footOf(world, layer, fx, fy) {
 // picture's art pixels (not rounded) and the depth share. `view` is `{ tankW, cellPx, bedY }`:
 // the tank's length in art pixels, art pixels per environment cell, and the scene's bed top
 // `bedY(x, d)` (tank art pixels). `at` (`{ x, y, depth }`, fine cells and a depth share), if
-// given, is where the animal is at the moment (animalmotion.js) in place of the picture's.
+// given, is where the animal is at the moment (animalmotion.js) in place of the picture's;
+// with `at.off` (`[ox, oy]`, art pixels) it is drawn that far from its plain place, in place
+// of the snap and pull its picture's flags would give (offsetOf).
 export function drawPlace(world, animals, i, view, at = null) {
   const layer = animals.layer[i];
   const fine = view.cellPx / FINE;
@@ -112,6 +114,10 @@ export function drawPlace(world, animals, i, view, at = null) {
     ? besideOf(world, layer, Math.floor(fx), Math.floor(fy))
     : { surface: layer === L_GLASS ? "glass" : layer === L_FACE ? "face" : "none", dx: 0, dy: 0 };
   const depth = at ? at.depth : depthOf(layer, onSurface, beside.surface, id);
+  if (at && at.off) {
+    const [qx, qy] = project(view.tankW, x, fy * fine, depth);
+    return { px: qx + at.off[0], py: qy + at.off[1], depth };
+  }
   let y = fy * fine;
   if (beside.surface === "sand" && beside.dy === 1 && view.bedY) y = view.bedY(x, depth);
   let [px, py] = project(view.tankW, x, y, depth);
@@ -121,4 +127,15 @@ export function drawPlace(world, animals, i, view, at = null) {
     py += beside.dy * pull;
   }
   return { px, py, depth };
+}
+
+// How far animal `i` is drawn from its plain place (its fine cell projected at its depth):
+// `[ox, oy]` art pixels, the bed's snap and the rim's pull. Between two pictures the scene
+// blends the old picture's offset into the new one's, so an animal settling on the sand or
+// stepping off the rock's rim glides there and never hops.
+export function offsetOf(world, animals, i, view) {
+  const p = drawPlace(world, animals, i, view);
+  const fine = view.cellPx / FINE;
+  const [qx, qy] = project(view.tankW, animals.x[i] * fine, animals.y[i] * fine, p.depth);
+  return [p.px - qx, p.py - qy];
 }

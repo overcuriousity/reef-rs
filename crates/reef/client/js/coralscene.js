@@ -30,7 +30,7 @@
 import { SPRITES } from "./sprites.js";
 import { Motes } from "./motes.js";
 import { animalAt, drawAnimals, drawSprite, rockInFront, solidAt, GLASS as A_GLASS, FACE as A_FACE } from "./animals.js";
-import { drawPlace, footOf } from "./animalplace.js";
+import { drawPlace, footOf, offsetOf } from "./animalplace.js";
 import { AnimalMotion } from "./animalmotion.js";
 import { TROCHUS_REFLECTANCE, trochusSprite } from "./trochus.js";
 import { PUMP_REFLECTANCE, turbineSprite, phaseAt, turbinePlace } from "./pumps.js";
@@ -273,6 +273,10 @@ export class CoralScene {
     this.animalMotion = new AnimalMotion();
     this.seenAnimals = null;
     this.animalMs = 0;
+    // per animal of the last picture: its offset from its plain place by the picture before
+    // and by this one (animalplace.js offsetOf)
+    this.animalOffFrom = [];
+    this.animalOffTo = [];
     this.painter = this.makePainter();
     this.forget();
   }
@@ -454,10 +458,17 @@ export class CoralScene {
     this.animalMs = nowMs;
     const animals = tank.animals;
     if (!animals || animals === this.seenAnimals || !tank.frame) return;
-    this.seenAnimals = animals;
     const names = (this.hello.animal_species || []).map((s) => s.name);
     const world = this.animalWorld(tank);
     const view = this.animalView();
+    // the offsets (bed's snap, rim's pull) each animal was drawn with by the last picture and
+    // gets by this one, blended on its way (animalPlaceAt)
+    const was = new Map();
+    const prev = this.seenAnimals;
+    if (prev) for (let j = 0; j < prev.n; j++) was.set(prev.id[j], offsetOf(world, prev, j, view));
+    this.animalOffTo = Array.from({ length: animals.n }, (_, i) => offsetOf(world, animals, i, view));
+    this.animalOffFrom = this.animalOffTo.map((to, i) => was.get(animals.id[i]) ?? to);
+    this.seenAnimals = animals;
     this.animalMotion.take(animals, BigInt(tank.frame.step), nowMs, names, (i) => drawPlace(world, animals, i, view).depth);
   }
 
@@ -483,7 +494,9 @@ export class CoralScene {
       if (!known) return drawPlace(world, animals, i, view);
       const m = motion.at(i, ms);
       const depth = m.depthFrom + (m.depthTo - m.depthFrom) * m.t;
-      const p = drawPlace(world, animals, i, view, { x: m.x, y: m.y, depth });
+      const from = this.animalOffFrom[i], to = this.animalOffTo[i];
+      const off = [from[0] + (to[0] - from[0]) * m.t, from[1] + (to[1] - from[1]) * m.t];
+      const p = drawPlace(world, animals, i, view, { x: m.x, y: m.y, depth, off });
       if (m.t > 0 && m.t < 1) p.hideDepth = Math.min(m.depthFrom, m.depthTo);
       return p;
     };

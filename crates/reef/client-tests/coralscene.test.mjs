@@ -10,7 +10,7 @@ import { DEPTH, project, scaleAt } from "../client/js/projection.js";
 import { REFLECTANCE } from "../client/js/palette.js";
 import { srgbByte } from "../client/js/colour.js";
 import { parseAnimals } from "../client/js/animals.js";
-import { depthOf } from "../client/js/animalplace.js";
+import { depthOf, drawPlace } from "../client/js/animalplace.js";
 
 // The exposure the expected values below were made for: the fixtures' light is the full
 // reference lamp at the surface, where the palette's EXPOSURE is set for the default lamp at
@@ -849,4 +849,46 @@ test("animals_are_drawn_where_the_motion_puts_them", () => {
   const [ox, oy] = project(PW, 20, 40, d);
   assert.ok(changed(set, Math.floor(nx), Math.floor(ny)), "drawn one fine cell on");
   assert.ok(!changed(set, Math.floor(ox), Math.floor(oy)), "not at the picture's place");
+});
+
+// One copepod of the rock layer at fine cell (x, y), on a surface or not, as a picture.
+function oneCopepod(x, y, onSurface) {
+  const bytes = new Uint8Array(4 + 12);
+  const dv = new DataView(bytes.buffer);
+  dv.setUint32(0, 1, true);
+  dv.setUint32(4, 78, true);
+  dv.setUint16(8, x * 10, true);
+  dv.setUint16(10, y * 10, true);
+  bytes.set([0, 0, 0, onSurface ? 1 : 0], 12);
+  return parseAnimals(bytes);
+}
+
+test("a_copepod_settling_on_the_sand_glides_there_and_never_jumps", () => {
+  // the review of 2026-12-09: the bed's snap and the rim's pull belonged to the new picture
+  // alone, so an animal settling on the sand hopped by several art pixels at once
+  const kinds = new Uint8Array(W * H);
+  for (let y = H - 6; y < H; y++) for (let x = 0; x < W; x++) kinds[y * W + x] = 2;
+  const set = setUp({ kinds, front: kinds, colonies: [] });
+  set.tank.hello.animal_species = [{ name: "tisbe" }];
+  // just above the bed (fine row 2·(H-6) - 1), first swimming, then settled where it was
+  const fy = 2 * (H - 6) - 1;
+  const a = oneCopepod(20, fy, false), b = oneCopepod(20, fy, true);
+  set.tank.animals = a;
+  set.tank.frame = { ...set.tank.frame, step: 10 };
+  set.cs.draw(set.tank, set.corals, 0);
+  const before = set.cs.animalPlaceAt(set.tank, a)(0);
+  set.tank.animals = b;
+  set.tank.frame = { ...set.tank.frame, step: 11 };
+  set.cs.draw(set.tank, set.corals, 10000);
+  const settled = drawPlace(set.cs.animalWorld(set.tank), b, 0, set.cs.animalView());
+  assert.ok(Math.abs(settled.py - before.py) > 3, `the bed's snap moves it: ${before.py} -> ${settled.py}`);
+  let last = before.py, most = 0;
+  for (let ms = 10000; ms <= 30000; ms += 250) {
+    set.cs.animalMs = ms;
+    const p = set.cs.animalPlaceAt(set.tank, b)(0);
+    most = Math.max(most, Math.abs(p.py - last));
+    last = p.py;
+  }
+  assert.ok(most < 1.5, `no hop: the largest move between two moments is ${most} art pixels`);
+  assert.ok(Math.abs(last - settled.py) < 1e-6, `it ends where the picture puts it: ${last} vs ${settled.py}`);
 });
