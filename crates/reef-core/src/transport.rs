@@ -136,6 +136,49 @@ pub fn surface_contacts(grid: &Grid, flow: &Flow, vol: &Volumes, p: &Params) -> 
     surface_contacts_open(grid, &[], flow, None, vol, p)
 }
 
+/// A slot's contact with the open water from what it would exchange per step: a slot cannot
+/// hand over more than the difference to the open water, so this is the exact approach to it
+/// over one step, which equals `per_step` while that is small.
+fn capped(vol: &Volumes, slot: usize, per_step: f64) -> (u32, f64) {
+    let water = vol.pore_water_m3[slot];
+    (slot as u32, water * (1.0 - (-per_step / water).exp()))
+}
+
+/// The glass tiles' contacts with the open water, numbered from `base` in the vectors of `vol`:
+/// each open tile meets the water at the pane over its open area, through the boundary layer
+/// of the current there (`at_pane`, the speeds of the front layer's slab at the glass, mean
+/// over the tile's open cells). A tile with no open cell has none.
+pub fn glass_contacts(
+    cfg: &crate::config::WorldConfig,
+    front: &Grid,
+    filled_front: &[bool],
+    at_pane: &Flow,
+    base: usize,
+    vol: &Volumes,
+    p: &Params,
+) -> Vec<(u32, f64)> {
+    let filled = Some(filled_front);
+    let area = crate::glass::tile_area_m2(cfg);
+    (0..crate::glass::n_tiles(front.w, front.h))
+        .filter_map(|t| {
+            let share = crate::glass::open_share(front, filled, t);
+            if share <= 0.0 || vol.pore_water_m3[base + t] <= 0.0 {
+                return None;
+            }
+            let open: Vec<f64> = crate::glass::tile_cells(t, front.w, front.h)
+                .filter(|&(x, y)| {
+                    front.kind(x, y) == CellKind::Water
+                        && !filled.is_some_and(|f| f.get(y * front.w + x) == Some(&true))
+                })
+                .map(|(x, y)| at_pane.speed[y * front.w + x] as f64)
+                .collect();
+            let speed = open.iter().sum::<f64>() / open.len() as f64;
+            let per_step = p.physics.d_solute / boundary_layer_m(speed, p) * share * area * DT_S;
+            Some(capped(vol, base + t, per_step))
+        })
+        .collect()
+}
+
 /// `surface_contacts` around corals: only faces to open water count (`Grid::is_open`;
 /// `filled` marks the water cells corals fill, an empty slice none), so rock or sand beside
 /// a coral exchanges less.
@@ -159,12 +202,7 @@ pub fn surface_contacts_open(
             boundary_layer_m(before.speed[y * grid.w + x] as f64, p)
         }
     };
-    let capped = |slot: usize, per_step: f64| {
-        // a slot cannot hand over more than the difference to the open water: the exact
-        // approach to it over one step, which equals `per_step` while that is small
-        let water = vol.pore_water_m3[slot];
-        (slot as u32, water * (1.0 - (-per_step / water).exp()))
-    };
+    let capped = |slot: usize, per_step: f64| capped(vol, slot, per_step);
     let mut contacts = Vec::new();
     for slot in 0..grid.n_porous() {
         let faces = grid.water_faces_open(slot, filled);
@@ -927,7 +965,13 @@ mod tests {
         let full = fx.p.organic.v_settle * fx.vol.face_m2 * DT_S;
         assert!(sites.iter().all(|(_, m3)| (m3 - full).abs() < 1e-18 * full.max(1.0)));
         // half the settling shear: half the rate
-        let half = landing_sites_open(&fx.grid, &[], &even_flow(&fx, speed_for(0.5 * fx.p.hydro.tau_settle_pa, &fx.p)), &fx.vol, &fx.p);
+        let half = landing_sites_open(
+            &fx.grid,
+            &[],
+            &even_flow(&fx, speed_for(0.5 * fx.p.hydro.tau_settle_pa, &fx.p)),
+            &fx.vol,
+            &fx.p,
+        );
         assert!(half.iter().all(|(_, m3)| (m3 - 0.5 * full).abs() < 1e-6 * full));
     }
 
@@ -975,7 +1019,10 @@ mod tests {
         assert!((pore.f[Field::PomC as usize][slot] - (1.0 - s) * pom_pore[slot]).abs() <= 1e-15 * pom_pore[slot]);
         assert!(pool[Field::PomC as usize] > pom_pool);
         // nothing dissolved moves
-        assert_eq!(pool[Field::No3 as usize], before[Field::No3 as usize] - pore.f[Field::No3 as usize].iter().sum::<f64>());
+        assert_eq!(
+            pool[Field::No3 as usize],
+            before[Field::No3 as usize] - pore.f[Field::No3 as usize].iter().sum::<f64>()
+        );
     }
 
     #[test]
@@ -993,5 +1040,4 @@ mod tests {
             assert!(grid.open_above(surface));
         }
     }
-
 }

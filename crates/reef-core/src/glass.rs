@@ -42,10 +42,13 @@ pub fn tile_cells(tile: usize, w: usize, h: usize) -> impl Iterator<Item = (usiz
 }
 
 /// The share of a full tile's cells that are front-layer water not filled by a coral
-/// (`filled_front`, one flag per environment cell of the front layer, when given), from 0 to 1.
+/// (`filled_front`, one flag per environment cell of the front layer, when given; an empty
+/// slice marks none), from 0 to 1.
 pub fn open_share(front: &Grid, filled_front: Option<&[bool]>, tile: usize) -> f64 {
     let open = tile_cells(tile, front.w, front.h)
-        .filter(|&(x, y)| front.kind(x, y) == CellKind::Water && !filled_front.is_some_and(|f| f[y * front.w + x]))
+        .filter(|&(x, y)| {
+            front.kind(x, y) == CellKind::Water && !filled_front.is_some_and(|f| f.get(y * front.w + x) == Some(&true))
+        })
         .count();
     open as f64 / (GLASS_TILE * GLASS_TILE) as f64
 }

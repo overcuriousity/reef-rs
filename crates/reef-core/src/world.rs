@@ -1059,6 +1059,10 @@ impl World {
                 .into_iter()
                 .map(|(s, k)| (s + base, k)),
         );
+        // the glass meets the water at the pane, the front layer's first slab
+        let at_pane = Flow::of_band(&self.current, FRONT_SLABS.start..FRONT_SLABS.start + 1, front);
+        let glass = self.glass_base();
+        contacts.extend(crate::transport::glass_contacts(&self.cfg, front, &filled_front, &at_pane, glass, &vol, p));
         let contact_excess = if self.plume.is_empty() {
             Vec::new()
         } else {
@@ -1084,6 +1088,12 @@ impl World {
                 .into_iter()
                 .map(|(s, faces)| (s + base as usize, faces * face)),
         );
+        // a glass tile is settled on over its open area, as many of the slice's cell faces
+        let tile_m2 = crate::glass::tile_area_m2(&self.cfg);
+        surface.extend((0..crate::glass::n_tiles(front.w, front.h)).filter_map(|t| {
+            let share = crate::glass::open_share(front, Some(&filled_front), t);
+            (share > 0.0).then(|| (glass + t, share * tile_m2 / vol.face_m2))
+        }));
         let mut stand_in = vec![true; self.n_slots()];
         for &(slot, _) in &surface {
             stand_in[slot] = false;
@@ -2560,6 +2570,7 @@ impl World {
     /// `self.light_profile`, each taken to the environment's cells.
     fn slot_light(&self, n: usize) -> Vec<[f32; N_BANDS]> {
         let slice = self.light_cells();
+        let share = crate::faces::vertical_share(self.params.light.scatter) as f32;
         let front = if n > self.grid.n_slots() {
             self.light_front.coarsen(&self.fine(Layer::Front))
         } else {
@@ -2570,9 +2581,26 @@ impl World {
             .map(|slot| match self.slot_place(slot) {
                 SlotPlace::Rock(s) => slice.at_surface(&self.grid, &rows, Some(&self.faces), s, &self.params),
                 SlotPlace::Front(s) => front.at_surface(&self.front, &rows, None, s, &self.params),
-                SlotPlace::Glass(_) => [0.0; N_BANDS],
+                SlotPlace::Glass(t) => self.glass_light(&front, t, share),
             })
             .collect()
+    }
+
+    /// Light reaching the film of glass tile `t`: the front layer's light on the environment's
+    /// cells (`front`), mean over the tile's open water cells, times the share an open vertical
+    /// face receives (`share`); none on a tile with no open cell.
+    fn glass_light(&self, front: &LightField, t: usize, share: f32) -> [f32; N_BANDS] {
+        let mut sum = [0.0f32; N_BANDS];
+        let mut open = 0usize;
+        for (x, y) in crate::glass::tile_cells(t, self.front.w, self.front.h) {
+            if self.front.kind(x, y) == CellKind::Water {
+                open += 1;
+                for b in 0..N_BANDS {
+                    sum[b] += front.cell[y * self.front.w + x][b];
+                }
+            }
+        }
+        if open == 0 { [0.0; N_BANDS] } else { sum.map(|v| share * v / open as f32) }
     }
 
     /// Light reaching the films of every slot of the slice (rock backs and sand, insides with
@@ -3073,7 +3101,7 @@ mod tests {
     /// Re-pinned on 2026-12-08: algae and cyanobacteria pay their own upkeep, `microbe.maint_photo` (format 11, one parameter: a longer file), and the ammonia oxidisers' `vmax` is 36.
     /// Re-pinned on 2026-12-09 (the tank's flow): the pumps are jets with a place, a direction and a rate, and the parameters hold the `hydro` section (a longer file); the current is a fluid solve, solved again once a tank day.
     /// Re-pinned on 2026-12-09 (stage 3 rebased on the tank's flow, format 14): the grazers' stand-in death is lifted in the open water and on surfaces, faces included (`CellEnv::stand_in`); the file is unchanged in length.
-    /// Re-pinned on 2026-12-09 (stage 3, patch 2a): the front glass's tiles are slots after both layers', bare, their water the open water's (a longer file).
+    /// Re-pinned on 2026-12-09 (stage 3, patch 2a): the front glass's tiles are slots after both layers', bare, their water the open water's (a longer file); their films are lit, meet the water and are settled on.
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -3081,7 +3109,7 @@ mod tests {
             w.step();
         }
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_841_819, 276_400_960));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_841_819, 4_238_201_193));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -3129,7 +3157,7 @@ mod tests {
     /// Re-pinned on 2026-12-08: algae and cyanobacteria pay their own upkeep, `microbe.maint_photo` (format 11, one parameter: a longer file), and the ammonia oxidisers' `vmax` is 36.
     /// Re-pinned on 2026-12-09 (the tank's flow): the pumps are jets with a place, a direction and a rate, and the parameters hold the `hydro` section (a longer file); the current is a fluid solve, solved again once a tank day.
     /// Re-pinned on 2026-12-09 (stage 3 rebased on the tank's flow, format 14): the grazers' stand-in death is lifted in the open water and on surfaces, faces included (`CellEnv::stand_in`); the file is unchanged in length.
-    /// Re-pinned on 2026-12-09 (stage 3, patch 2a): the front glass's tiles are slots after both layers', bare, their water the open water's (a longer file).
+    /// Re-pinned on 2026-12-09 (stage 3, patch 2a): the front glass's tiles are slots after both layers', bare, their water the open water's (a longer file); their films are lit, meet the water and are settled on.
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -3142,7 +3170,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_841_843, 1_619_118_135));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_841_843, 1_272_655_977));
     }
 
     #[test]
@@ -6908,6 +6936,78 @@ mod tests {
             assert!((held - conc[f as usize]).abs() <= 1e-9 * conc[f as usize].abs().max(1e-12), "{f:?}");
         }
         w.check_shape().unwrap();
+    }
+
+    #[test]
+    fn glass_films_are_lit_by_day_and_dark_at_night() {
+        let w = lit_world();
+        let cache = w.build_cache();
+        let (g, tiles) = (w.glass_base(), crate::glass::n_tiles(w.grid.w, w.grid.h));
+        let front = w.light_front.coarsen(&w.fine(Layer::Front));
+        let share = crate::faces::vertical_share(w.params.light.scatter) as f32;
+        let mut lit = 0;
+        for t in 0..tiles {
+            let open: Vec<(usize, usize)> = crate::glass::tile_cells(t, w.grid.w, w.grid.h)
+                .filter(|&(x, y)| w.front.kind(x, y) == CellKind::Water)
+                .collect();
+            let got = cache.slot_light[g + t];
+            if open.is_empty() {
+                assert_eq!(got, [0.0; N_BANDS], "a closed tile is dark");
+                continue;
+            }
+            for b in 0..N_BANDS {
+                let mean: f32 =
+                    open.iter().map(|&(x, y)| front.cell[y * w.grid.w + x][b]).sum::<f32>() / open.len() as f32;
+                assert!((got[b] - share * mean).abs() <= 1e-5 * (share * mean).max(1e-6), "tile {t} band {b}");
+            }
+            lit += usize::from(LightField::par(&got) > 0.0);
+        }
+        assert!(lit > 0, "the glass is lit by day");
+        // with the lamp fully off the glass is dark, and its films still meet the water
+        let mut off = w.clone();
+        for channel in 0..off.equip.lamp_caps.len() {
+            off.apply(Command::SetLampLevelCap { channel, cap: 0.0 }).unwrap();
+        }
+        let night = off.build_cache();
+        assert!(night.slot_light[g..].iter().all(|l| *l == [0.0; N_BANDS]), "and dark with the lamp off");
+        assert!(night.contacts.iter().any(|(s, _)| *s as usize >= g));
+    }
+
+    #[test]
+    fn glass_films_meet_the_water_and_animals_graze_them() {
+        let w = crate::testutil::small_world(3);
+        let cache = w.build_cache();
+        let (g, tiles) = (w.glass_base(), crate::glass::n_tiles(w.grid.w, w.grid.h));
+        for t in 0..tiles {
+            let open = crate::glass::open_share(&w.front, None, t) > 0.0;
+            let contacts = cache.contacts.iter().filter(|(s, k)| *s as usize == g + t && *k > 0.0).count();
+            assert_eq!(contacts, usize::from(open), "tile {t}");
+            assert_eq!(cache.surface.iter().any(|(s, a)| *s == g + t && *a > 0.0), open, "tile {t}");
+            assert_eq!(cache.stand_in[g + t], !open, "tile {t}");
+        }
+        let below = |a: u32, b: u32| (a as usize) < g && (b as usize) < g;
+        assert!(cache.pairs.iter().all(|&(a, b)| below(a, b)), "no pair reaches the glass");
+        assert!(cache.diffusion.iter().chain(&cache.mix).chain(&cache.creep_inside).all(|&(a, b, _)| below(a, b)));
+        assert!(cache.landing.iter().chain(&cache.lifting).all(|&(s, _)| (s as usize) < g));
+    }
+
+    #[test]
+    fn a_film_on_the_glass_grows_and_the_books_close() {
+        let mut w = lit_world();
+        let g = w.glass_base();
+        let t = (0..crate::glass::n_tiles(w.grid.w, w.grid.h))
+            .find(|&t| crate::glass::open_share(&w.front, None, t) == 1.0)
+            .unwrap();
+        let photo = w.reg.strains.iter().position(|s| s.has(crate::strain::Ability::Photo)).unwrap();
+        w.reg.strains[photo].pore_c[g + t] = 1e-7;
+        w.reg.strains[photo].active.iter_mut().for_each(|a| *a = true);
+        let start = w.inventory();
+        for _ in 0..12 {
+            w.step();
+        }
+        assert_ne!(w.reg.strains[photo].pore_c[g + t], 1e-7, "the film lives");
+        w.check_finite().unwrap();
+        assert!(w.drift_since(start) < 1e-12);
     }
 
     #[test]
