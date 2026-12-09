@@ -1106,9 +1106,10 @@ impl World {
             (share > 0.0).then(|| (glass + t, share * tile_m2 / vol.face_m2))
         }));
         let mut stand_in = vec![true; self.n_slots()];
-        // the glass is settled on, but no animal reaches it yet: its grazers keep their
-        // stand-in death there (cast design, section 3b)
-        for &(slot, _) in surface.iter().filter(|(slot, _)| *slot < glass) {
+        // the glass's grazers keep their stand-in death there unless an animal that walks the
+        // glass lives in the tank (cast design, section 3b)
+        let walkers = self.animals.forager_count(true) > 0;
+        for &(slot, _) in surface.iter().filter(|(slot, _)| walkers || *slot < glass) {
             stand_in[slot] = false;
         }
         let mut cache = Cache {
@@ -1649,7 +1650,13 @@ impl World {
     /// breeds (`breed`); its young stand right after it in the list. The animals together
     /// breathe at most `coral.uptake_share` of the open water's oxygen in a body step, by what
     /// each asks.
-    pub(crate) fn animals_turn(&mut self, cache: &Cache) {
+    pub(crate) fn animals_turn(&mut self, cache: &Cache) -> bool {
+        self.swarm_turn(cache);
+        self.foragers_turn(cache)
+    }
+
+    /// The swarm's animals' turn of a step (`animals_turn`).
+    fn swarm_turn(&mut self, cache: &Cache) {
         use crate::animal::body::{AnimalEnv, body_step, intake};
         use crate::animal::brain::{S_OUT, SOUT_EAT};
         use crate::animal::breed::breed;
@@ -1769,6 +1776,143 @@ impl World {
         self.animals.list = list;
     }
 
+    /// The foragers' turn of a step, after the swarm's (design sections 1 to 5). Every step
+    /// each forager senses (`sense_forager`, with the scent of all animals), thinks
+    /// (`ForagerBrain::think`) and moves (`move_forager`), side by side; one that reaches the
+    /// overflow leaves the tank, booked as exported. On the body steps, in forager order, each
+    /// eats (on the glass the film of its tile, `graze_slot`; elsewhere `intake`), breathes,
+    /// grows and may die (`body_step`, booked as the swarm's), and learns from its gain and the
+    /// harm it took (`ForagerBrain::learn`). The foragers together breathe at most
+    /// `coral.uptake_share` of the open water's oxygen in a body step, by what each asks.
+    /// Foragers do not breed yet (patch 2c). Returns whether the count of living glass walkers
+    /// went to or from 0, so that the caller drops the cache (the glass's stand-in follows it).
+    fn foragers_turn(&mut self, cache: &Cache) -> bool {
+        use crate::animal::body::{AnimalEnv, Intake, body_step, graze_slot, intake};
+        use crate::animal::brain::{S_OUT, SOUT_EAT};
+        use crate::animal::crawl::move_forager;
+        use crate::animal::forager::to_outputs;
+        use crate::animal::motion::Moved;
+        use crate::animal::senses::{ScentMap, fine_cell, glass_slot, sense_forager, water_conc};
+        use crate::animal::species::AnimalPlan;
+        const SALT_FORAGER_BODY: u64 = 0xA41B_0003;
+        if self.animals.foragers.is_empty() {
+            return false;
+        }
+        let walkers_before = self.animals.forager_count(true) > 0;
+        let scent = ScentMap::build(&self.animals, self);
+        let mut foragers = std::mem::take(&mut self.animals.foragers);
+        let world = &*self;
+        let moved: Vec<([f32; S_OUT], Moved)> = foragers
+            .par_iter_mut()
+            .map(|f| {
+                let out = match world.animals.defs.get(f.a.species as usize) {
+                    Some(def) if def.plan == AnimalPlan::Forager => {
+                        to_outputs(&f.brain.think(&sense_forager(world, cache, &scent, def, f)))
+                    }
+                    _ => {
+                        let mut still = [0.5; S_OUT];
+                        still[SOUT_EAT] = 0.0;
+                        still
+                    }
+                };
+                let m = move_forager(world, f, &out, DT_S);
+                f.a.age_s += DT_S;
+                f.a.since_meal_s += DT_S;
+                (out, m)
+            })
+            .collect();
+        let mut outs = Vec::with_capacity(foragers.len());
+        let mut kept = Vec::with_capacity(foragers.len());
+        for (f, (out, m)) in foragers.into_iter().zip(moved) {
+            if m == Moved::Exported {
+                self.ledger.exported.add(biomass_elements().scaled(f.a.carbon()));
+                self.animals.today.exported += self.animals.represented(f.a.species);
+            } else {
+                kept.push(f);
+                outs.push(out);
+            }
+        }
+        if self.step % COR_EVERY == 2 {
+            let dt_s = COR_EVERY as f64 * DT_S;
+            let dt_d = dt_s / 86_400.0;
+            let (seed, step) = (self.cfg.seed, self.step);
+            let asked: f64 = kept
+                .iter()
+                .filter_map(|f| {
+                    let b = &self.animals.defs.get(f.a.species as usize)?.body;
+                    Some(b.resp_25 * b.q10.powf((self.temp_c - 25.0) / 10.0) * f.a.carbon() * dt_d)
+                })
+                .sum();
+            let o2_pool = self.pool[Field::O2 as usize].max(0.0);
+            let o2_share =
+                if asked > 0.0 { (self.params.coral.uptake_share * o2_pool / asked).min(1.0) } else { 1.0 };
+            let mut alive = Vec::with_capacity(kept.len());
+            for (mut f, out) in kept.into_iter().zip(outs) {
+                let Some(def) = self.animals.defs.get(f.a.species as usize) else {
+                    alive.push(f);
+                    continue;
+                };
+                let (fx, fy) = fine_cell(self, f.a.x, f.a.y);
+                let ate = if f.on_glass {
+                    match glass_slot(self, fx, fy) {
+                        Some(slot) => graze_slot(self, cache, def, slot, out[SOUT_EAT], dt_s),
+                        None => Intake::default(),
+                    }
+                } else {
+                    intake(self, cache, def, &f.a, out[SOUT_EAT], dt_s)
+                };
+                // on the glass it breathes the front layer's water behind it
+                let layer = if f.on_glass { crate::animal::Layer3::Front } else { f.a.layer };
+                let env =
+                    AnimalEnv { temp_c: self.temp_c, conc: water_conc(self, cache, layer, fx / FINE, fy / FINE), slot: None };
+                let draw = crate::rng::Rng::new(seed ^ SALT_FORAGER_BODY, step, f.a.id).unit();
+                let r = body_step(def, &f.a, &ate, &env, o2_share, draw, dt_s);
+                let (real, assim) = (u64::from(def.represents), def.body.assim);
+                self.book_animal_out(&r);
+                self.animals.today.ate(f.a.species, r.ate_c);
+                if r.died {
+                    self.animals.today.died += real;
+                    continue;
+                }
+                let gain = if f.a.c > 0.0 { r.ate_c * assim / f.a.c / dt_d } else { 0.0 };
+                let harm_gained = f64::from(r.d_harm.max(0.0)) / dt_d;
+                f.a.c += r.d_c;
+                f.a.reserve = (f.a.reserve + r.d_reserve).max(0.0);
+                f.a.harm = (f.a.harm + r.d_harm).clamp(0.0, 1.0);
+                if r.ate_c > 0.0 {
+                    f.a.since_meal_s = 0.0;
+                }
+                f.gain = (1.0 + gain.max(0.0)).ln() as f32;
+                f.brain.learn(f.gain, harm_gained as f32);
+                alive.push(f);
+            }
+            kept = alive;
+        }
+        self.animals.foragers = kept;
+        walkers_before != (self.animals.forager_count(true) > 0)
+    }
+
+    /// Books what an animal's body step moved: the open water, the pores, the strains and the
+    /// water formed by burning.
+    fn book_animal_out(&mut self, r: &crate::animal::body::AnimalOut) {
+        for f in 0..N_FIELDS {
+            self.pool[f] += r.d_pool[f];
+        }
+        for (slot, d) in &r.d_pore {
+            for f in 0..N_FIELDS {
+                self.pore.f[f][*slot] += d[f];
+            }
+        }
+        for &(strain, slot, c) in &r.d_strains {
+            let s = &mut self.reg.strains[strain];
+            match slot {
+                Some(slot) => s.pore_c[slot] = (s.pore_c[slot] + c).max(0.0),
+                None => s.pool_c = (s.pool_c + c).max(0.0),
+            }
+        }
+        self.ledger.water_o += r.d_h2o;
+    }
+
     /// Once an hour, after growth, in colony order: every stony colony that would release a
     /// larva (`coral::breed::wants_to_spawn`, by its patches' last answers) releases one,
     /// and it settles on rock of either layer, the front of the rock included, where the noon
@@ -1860,8 +2004,11 @@ impl World {
         let pool_m3 = cache.vol.pool_m3;
         self.light_turn(&mut cache, pool_m3);
         let shapes_changed = self.corals_turn(&cache, pool_m3, Some(water));
-        self.animals_turn(&cache);
+        let walkers_changed = self.animals_turn(&cache);
         let mut cache = Some(cache);
+        if walkers_changed {
+            cache = None;
+        }
         // (the skeleton's turn comes whether or not a shape changed in this step, as in `step`)
         let to_rock = self.step % STEPS_PER_DAY == FLOW_AT && self.skeleton_to_rock();
         if shapes_changed || to_rock {
@@ -3041,7 +3188,7 @@ impl World {
         // 5a to 5c. The corals.
         let shapes_changed = self.corals_turn(&cache, pool_m3, None);
         // 5e. The animals.
-        self.animals_turn(&cache);
+        let walkers_changed = self.animals_turn(&cache);
 
         // 6. Settling, release and the slow creep of films.
         attach_detach_with(&mut self.reg, &attach_pool, &cache.attach_slot, &cache.surface, &cache.vol, &self.params);
@@ -3097,6 +3244,9 @@ impl World {
         }
         if shapes_changed {
             cache = None; // the lists follow the shapes on the next step
+        }
+        if walkers_changed {
+            cache = None; // the glass's stand-in follows whether a glass walker lives
         }
 
         self.step += 1;
@@ -3875,7 +4025,7 @@ mod tests {
         let cache = w.build_cache();
         let surface: std::collections::BTreeSet<usize> = cache.surface.iter().map(|(s, _)| *s).collect();
         let (mut insides, mut deep) = (0, 0);
-        // (the glass, which no animal reaches yet, keeps the stand-in: glass_films_meet_the_water_and_are_settled_on)
+        // (the glass keeps the stand-in while no glass walker lives: the_glass_loses_its_stand_in_only_while_a_glass_walker_lives)
         for slot in 0..w.glass_base() {
             let env = w.film_env(&cache, slot, [0.0; N_FIELDS], 0.0);
             if surface.contains(&slot) {
@@ -7096,7 +7246,7 @@ mod tests {
             let contacts = cache.contacts.iter().filter(|(s, k)| *s as usize == g + t && *k > 0.0).count();
             assert_eq!(contacts, usize::from(open), "tile {t}");
             assert_eq!(cache.surface.iter().any(|(s, a)| *s == g + t && *a > 0.0), open, "tile {t}");
-            // no animal reaches the glass yet (patch 2b): its grazers keep their stand-in death
+            // with no animal that walks the glass in the tank its grazers keep their stand-in death
             // (cast design, section 3b)
             assert!(cache.stand_in[g + t], "tile {t}");
         }
@@ -8247,4 +8397,122 @@ mod tests {
         w.seed_copepods();
         assert!(w.animals.list.is_empty());
     }
+
+    /// The small world with a rich phototroph film on the glass tile before an open front fine
+    /// cell, the strain active there; that fine cell and the tile's slot.
+    fn small_world_with_glass_film(seed: u64) -> (World, (usize, usize), usize) {
+        let mut w = crate::testutil::small_world(seed);
+        let (fx, fy) = crate::animal::senses::tests::open_front_cell(&w);
+        let slot = crate::animal::senses::glass_slot(&w, fx, fy).unwrap();
+        let crowd = w.build_cache().vol.crowd_m3[slot];
+        let photo = w.reg.strains.iter().position(|s| s.has(crate::strain::Ability::Photo)).unwrap();
+        w.reg.strains[photo].pore_c[slot] = 20.0 * w.params.microbe.graze_refuge * crowd;
+        w.reg.strains[photo].active.iter_mut().for_each(|a| *a = true);
+        (w, (fx, fy), slot)
+    }
+
+    /// Steps `w` until a body step of the animals has been taken.
+    fn run_until_body_step(w: &mut World) {
+        loop {
+            let body = w.step % COR_EVERY == 2;
+            w.step();
+            if body {
+                return;
+            }
+        }
+    }
+
+    /// The first glass tile with water behind it.
+    fn first_open_tile(w: &World) -> usize {
+        (0..crate::glass::n_tiles(w.grid.w, w.grid.h)).find(|&t| crate::glass::open_share(&w.front, None, t) > 0.0).unwrap()
+    }
+
+    #[test]
+    fn a_trochus_grazes_the_glass_and_every_mole_is_kept() {
+        let (mut w, (fx, fy), slot) = small_world_with_glass_film(7);
+        let mut snail = crate::animal::tests::forager(0, fx as f32 + 0.5, fy as f32 + 0.5);
+        (snail.a.layer, snail.on_glass) = (crate::animal::Layer3::Front, true);
+        let tile_c = |w: &World| w.reg.strains.iter().map(|s| s.pore_c[slot]).sum::<f64>();
+        w.animals.foragers.push(snail);
+        w.animals.next_id = 1;
+        let start = w.inventory();
+        let before = tile_c(&w);
+        for _ in 0..COR_EVERY {
+            w.step();
+        }
+        assert_eq!(w.animals.foragers.len(), 1);
+        assert!(w.animals.foragers[0].on_glass, "the naive snail holds on and stands still");
+        assert!(tile_c(&w) < before, "the film is grazed");
+        assert!(w.animals.today.eaten_c_of(1) > 0.0);
+        assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
+    }
+
+    #[test]
+    fn the_glass_loses_its_stand_in_only_while_a_glass_walker_lives() {
+        let mut w = crate::testutil::small_world(7);
+        let g = w.glass_base();
+        let open = first_open_tile(&w);
+        assert!(w.build_cache().stand_in[g + open]);
+        let ((x, y), _) = crate::animal::senses::tests::above_rock(&w);
+        w.animals.foragers.push(crate::animal::tests::forager(0, x as f32 + 0.5, y as f32 + 0.5));
+        w.animals.next_id = 1;
+        assert!(!w.build_cache().stand_in[g + open]);
+        run_until_body_step(&mut w);
+        assert!(!w.cache.as_ref().unwrap().stand_in[g + open], "while it lives");
+        // starved to nothing it dies: the cache is dropped and rebuilt with the stand-in back
+        (w.animals.foragers[0].a.c, w.animals.foragers[0].a.reserve) = (0.0, 0.0);
+        let start = w.inventory();
+        let died = w.animals.today.died;
+        run_until_body_step(&mut w);
+        assert!(w.animals.foragers.is_empty());
+        assert_eq!(w.animals.today.died, died + 3, "three real snails");
+        assert!(w.cache.as_ref().is_none_or(|c| c.stand_in[g + open]));
+        assert!(w.build_cache().stand_in[g + open]);
+        assert!(w.drift_since(start) < 1e-12);
+    }
+
+    #[test]
+    fn a_forager_learns_from_what_it_eats() {
+        let mut w = crate::testutil::small_world(7);
+        let ((x, y), slot) = crate::animal::senses::tests::above_rock(&w);
+        let crowd = w.build_cache().vol.crowd_m3[slot];
+        let photo = w.reg.strains.iter().position(|s| s.has(crate::strain::Ability::Photo)).unwrap();
+        w.reg.strains[photo].pore_c[slot] = 20.0 * w.params.microbe.graze_refuge * crowd;
+        w.reg.strains[photo].active.iter_mut().for_each(|a| *a = true);
+        let mut snail = crate::animal::tests::forager(0, x as f32 + 0.5, y as f32 + 0.5);
+        let net = &mut snail.brain.net;
+        net.w[..crate::animal::forager::F_HID * crate::animal::forager::F_IN].iter_mut().for_each(|v| *v = 0.01);
+        net.plast.iter_mut().for_each(|p| *p = [0.1, 0.0, 0.0, 0.0]);
+        (net.eta, net.modw) = (1.0, [5.0, 0.0, 0.0]);
+        snail.brain = crate::animal::forager::ForagerBrain::new(snail.brain.net.clone(), None);
+        w.animals.foragers.push(snail);
+        w.animals.next_id = 1;
+        let start = w.inventory();
+        for _ in 0..3 {
+            run_until_body_step(&mut w);
+        }
+        let f = &w.animals.foragers[0];
+        assert!(f.gain > 0.0, "it ate");
+        assert!(f.brain.learned_change() > 0.0 && f.brain.mind.last_m > 0.0);
+        assert!(w.drift_since(start) < 1e-12);
+    }
+
+    #[test]
+    fn a_forager_at_the_overflow_is_exported_and_booked() {
+        let mut w = crate::testutil::small_world(7);
+        w.current = crate::current::Current::still(w.grid.w, w.grid.h);
+        let over = w.equip.pumps.iter().find(|p| p.kind == crate::flow::PumpKind::Overflow).unwrap();
+        let (x, y) = ((over.x * FINE) as f32 + 1.0, (over.y * FINE) as f32 + 1.0);
+        let mut snail = crate::animal::tests::forager(0, x, y);
+        snail.a.layer = crate::animal::Layer3::Back;
+        w.animals.foragers.push(snail);
+        w.animals.next_id = 1;
+        let start = w.inventory();
+        w.step();
+        assert!(w.animals.foragers.is_empty());
+        assert_eq!(w.animals.today.exported, 3);
+        assert!(w.cache.is_none(), "the last glass walker left: the stand-in comes back");
+        assert!(w.drift_since(start) < 1e-12);
+    }
 }
+

@@ -256,6 +256,42 @@ pub(crate) fn reachable_c(w: &World, cache: &Cache, slot: usize, diet: &Diet) ->
         .collect()
 }
 
+/// What an animal grazing `slot` eats in a step of `dt_s` by its eating output `eat` (0 to 1):
+/// at most `eat × graze_rate × dt_s` of what it can reach of the film (`reachable_c`) and of the
+/// slot's pore particles, shared by the diet's weights, each of its real animals taking at most
+/// half of what is left (`intake`). Any slot: a surface's, or a glass tile's for a forager on
+/// the glass.
+pub(crate) fn graze_slot(w: &World, cache: &Cache, def: &AnimalDef, slot: usize, eat: f32, dt_s: f64) -> Intake {
+    use crate::fields::Field;
+    let mut ate = Intake::default();
+    let eat = eat.clamp(0.0, 1.0) as f64;
+    let most = eat * def.body.graze_rate * dt_s;
+    if most.is_nan() || most <= 0.0 {
+        return ate;
+    }
+    let wp = particle_weight(&def.diet);
+    let cap = 1.0 - 0.5f64.powi(def.represents.clamp(1, 64) as i32);
+    let films = reachable_c(w, cache, slot, &def.diet);
+    let pore = [Field::PomC, Field::PomN, Field::PomP]
+        .map(|f| w.pore.f[f as usize].get(slot).copied().unwrap_or(0.0).max(0.0));
+    let offered: f64 =
+        films.iter().map(|(i, c)| film_weight(&def.diet, &w.reg.strains[*i]) * c).sum::<f64>() + wp * pore[0];
+    if offered <= 0.0 {
+        return ate;
+    }
+    for (i, c) in films {
+        let take = (most * film_weight(&def.diet, &w.reg.strains[i]) * c / offered).min(cap * c);
+        if take > 0.0 {
+            ate.films.push((i, slot, take));
+        }
+    }
+    if wp > 0.0 && pore[0] > 0.0 {
+        let share = (most * wp / offered).min(cap);
+        ate.particles.push((Some(slot), pore.map(|v| v * share)));
+    }
+    ate
+}
+
 /// What an animal eats in a step of `dt_s` by its eating output `eat` (0 to 1), from the world
 /// as it stands. On a surface with a film it grazes: at most `eat × graze_rate × dt_s` of what
 /// it can reach of the film (`reachable_c`) and of the pore water's particles, shared by the
@@ -278,24 +314,7 @@ pub(crate) fn intake(w: &World, cache: &Cache, def: &AnimalDef, a: &Animal, eat:
     let cap = 1.0 - 0.5f64.powi(def.represents.clamp(1, 64) as i32);
     match where_is(w, a.layer, fx, fy) {
         Spot::Surface { slot } if slot != usize::MAX && a.on_surface => {
-            let films = reachable_c(w, cache, slot, &def.diet);
-            let pore = [Field::PomC, Field::PomN, Field::PomP]
-                .map(|f| w.pore.f[f as usize].get(slot).copied().unwrap_or(0.0).max(0.0));
-            let offered: f64 =
-                films.iter().map(|(i, c)| film_weight(&def.diet, &w.reg.strains[*i]) * c).sum::<f64>() + wp * pore[0];
-            if offered <= 0.0 {
-                return ate;
-            }
-            for (i, c) in films {
-                let take = (most * film_weight(&def.diet, &w.reg.strains[i]) * c / offered).min(cap * c);
-                if take > 0.0 {
-                    ate.films.push((i, slot, take));
-                }
-            }
-            if wp > 0.0 && pore[0] > 0.0 {
-                let share = (most * wp / offered).min(cap);
-                ate.particles.push((Some(slot), pore.map(|v| v * share)));
-            }
+            return graze_slot(w, cache, def, slot, eat as f32, dt_s);
         }
         Spot::Coral | Spot::Solid | Spot::Outside => {}
         _ => {
@@ -369,6 +388,20 @@ mod tests {
     }
 
     #[test]
+    fn intake_on_a_surface_is_graze_slot_of_its_slot() {
+        let (w, cache, slot) = film_world(0.0);
+        let def = &built_in_animals()[0];
+        let (fx, fy) = (0..w.grid.w * FINE * w.grid.h * FINE)
+            .map(|i| (i % (w.grid.w * FINE), i / (w.grid.w * FINE)))
+            .find(|&(x, y)| where_is(&w, Layer3::Rock, x, y) == Spot::Surface { slot })
+            .expect("a fine cell beside the slot");
+        let a = crate::animal::Animal { on_surface: true, ..animal(0, fx as f32 + 0.5, fy as f32 + 0.5) };
+        let by_intake = intake(&w, &cache, def, &a, 0.8, 60.0);
+        assert!(!by_intake.films.is_empty());
+        assert_eq!(by_intake, graze_slot(&w, &cache, def, slot, 0.8, 60.0));
+    }
+
+    #[test]
     fn firm_films_are_spared() {
         let diet = built_in_animals()[0].diet.clone();
         let (w, cache, slot) = film_world(1.0);
@@ -399,7 +432,9 @@ mod tests {
     }
 
     use crate::animal::Layer3;
+    use crate::animal::senses::{Spot, where_is};
     use crate::animal::tests::animal;
+    use crate::config::FINE;
     use crate::fields::Field;
     use crate::inventory::{Elements, biomass_elements, field_elements};
     use crate::rng::Rng;
