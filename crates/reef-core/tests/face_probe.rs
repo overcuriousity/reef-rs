@@ -8,7 +8,8 @@
 //! tank time (6 steps): the copepods' share on the rock's face, on the rock layer's outline
 //! (rock), on sand, on the glass (a side pane or the bottom), in open water and in the back
 //! layer; how many copepod-minutes grazed a face slot against a back (outline) slot; the
-//! snails' share of minutes on a face. It prints the film carbon on the faces and on the backs
+//! snails' share of minutes on a face; the copepods by layer, and the front layer's share every
+//! 4 hours of tank time (a drain into the front layer shows as a share that only grows). It prints the film carbon on the faces and on the backs
 //! at the start and the end.
 
 use reef_core::animal::Layer3;
@@ -107,9 +108,12 @@ fn face_probe() {
         w.animals.foragers.len()
     );
     let mut at = [0u64; 6];
+    // copepod-minutes by layer: front, rock (the face counted here), back
+    let mut by_layer = [[0u64; 6]; 3];
     let (mut graze_face, mut graze_back) = (0u64, 0u64);
     let (mut snail_face, mut snail_all) = (0u64, 0u64);
     let steps = (days * 8640.0) as u64;
+    let mut front_share: Vec<f64> = Vec::new();
     for k in 0..steps {
         w.step();
         if k % SAMPLE_EVERY != 0 {
@@ -118,6 +122,12 @@ fn face_probe() {
         for a in &w.animals.list {
             let p = place(&w, a);
             at[p] += 1;
+            let l = match a.layer {
+                Layer3::Front => 0,
+                Layer3::Rock => 1,
+                Layer3::Back => 2,
+            };
+            by_layer[l][p] += 1;
             if a.on_surface {
                 if p == 0 {
                     graze_face += 1;
@@ -130,8 +140,9 @@ fn face_probe() {
             snail_all += 1;
             snail_face += f.a.on_face as u64;
         }
-        if k % 8640 == 0 {
-            eprintln!("day {:.2}", w.step as f64 / 8640.0);
+        if k % 1440 == 0 {
+            let n = w.animals.list.len().max(1);
+            front_share.push(100.0 * w.animals.list.iter().filter(|a| a.layer == Layer3::Front).count() as f64 / n as f64);
         }
     }
     let total: u64 = at.iter().sum();
@@ -139,6 +150,13 @@ fn face_probe() {
     for (name, n) in PLACES.iter().zip(at) {
         println!("  {name:13} {:6.2} %", 100.0 * n as f64 / total.max(1) as f64);
     }
+    for (name, row) in ["front layer", "rock layer", "back layer"].iter().zip(by_layer) {
+        let n: u64 = row.iter().sum();
+        let parts: Vec<String> = PLACES.iter().zip(row).filter(|(_, k)| *k > 0).map(|(p, k)| format!("{p} {:.1} %", 100.0 * k as f64 / total.max(1) as f64)).collect();
+        println!("  {name:12} {:6.2} % of all: {}", 100.0 * n as f64 / total.max(1) as f64, parts.join(", "));
+    }
+    // the front layer's share at the start and the end of each day, for a drain
+    println!("front layer's share every 4 hours: {:?}", front_share.iter().map(|s| format!("{:.1} %", s)).collect::<Vec<_>>());
     println!("copepod-minutes on a surface: on a face {graze_face}, on the rock's outline {graze_back}");
     println!(
         "snails: {:.2} % of their minutes on a face ({} snails at the end)",
