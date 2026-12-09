@@ -2475,7 +2475,35 @@ impl World {
         }
         let share = Share::of(&total, &self.pool, drifting, p.coral.uptake_share);
         // The animals the patches catch: taken out of the tank here, digested in the budgets.
-        let prey = self.catch_animals(&alive, envs, dt_s);
+        let mut prey = self.catch_animals(&alive, envs, dt_s);
+        // Drifting eggs and larvae are caught as drifting cells are: each colony the share of them its
+        // budget takes of the drifting cells, as prey of its first patch.
+        if !self.animals.water.cohorts.is_empty() && drifting > 0.0 {
+            let shares: Vec<f64> =
+                demands.iter().map(|d| (d.drift_c * share.drift / drifting).clamp(0.0, 1.0)).collect();
+            let left = shares.iter().fold(1.0, |l, s| l - s).max(0.0);
+            let mut caught_c = vec![0.0; alive.len()];
+            let mut caught_n = 0.0;
+            for c in &mut self.animals.water.cohorts {
+                let n = c.eggs + c.larvae;
+                if n <= 0.0 {
+                    continue;
+                }
+                for (k, s) in shares.iter().enumerate() {
+                    caught_c[k] += n * s * c.c_each;
+                }
+                caught_n += n * (1.0 - left);
+                c.eggs *= left;
+                c.larvae *= left;
+            }
+            for (k, c) in caught_c.into_iter().enumerate() {
+                if c > 0.0 {
+                    prey[k].push((0, c));
+                    self.animals.today.caught_c += c;
+                }
+            }
+            self.animals.today.caught += caught_n.round() as u64;
+        }
         let (corals, p) = (&self.corals, &self.params);
         let of = |k: usize| {
             (alive[k], &corals.colonies[alive[k]], &corals.species[corals.colonies[alive[k]].species as usize])
@@ -4301,6 +4329,27 @@ mod tests {
         assert!(gained > 0.5 * caught_c, "gained {gained} of {caught_c}");
         assert!(w.corals.today.eaten_c > empty.corals.today.eaten_c);
         w.check_finite().unwrap();
+    }
+
+    #[test]
+    fn corals_catch_larvae_as_they_eat_drifting_cells() {
+        let mut w = crate::testutil::coral_world(3);
+        let c_each = 2.4e-9;
+        w.animals.water.cohorts.push(crate::animal::tests::cohort(0.0, 10_000.0, c_each));
+        let start = w.inventory();
+        let (caught_c, eaten) = (w.animals.today.caught_c, w.corals.today.eaten_c);
+        coral_step_now(&mut w);
+        let left = w.animals.water.cohorts[0].larvae;
+        assert!(left < 10_000.0 && left > 0.0, "{left}");
+        let got = w.animals.today.caught_c - caught_c;
+        assert!((got - (10_000.0 - left) * c_each).abs() < 1e-9 * got, "{got}");
+        assert!(w.corals.today.eaten_c > eaten);
+        assert!(w.drift_since(start) < 1e-12, "drift {}", w.drift_since(start));
+        // no coral, no catch
+        let mut bare = crate::testutil::small_world(3);
+        bare.animals.water.cohorts.push(crate::animal::tests::cohort(0.0, 10_000.0, c_each));
+        coral_step_now(&mut bare);
+        assert_eq!(bare.animals.water.cohorts[0].larvae, 10_000.0);
     }
 
     #[test]
