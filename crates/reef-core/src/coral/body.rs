@@ -422,6 +422,14 @@ fn draw<const N: usize>(want: f64, sources: &mut [f64; N]) -> [f64; N] {
     })
 }
 
+/// Rule 4: the share of absorbed photons whose excess does harm. The symbionts dissipate up
+/// to the share `npq_max` of what they absorb as heat (non-photochemical quenching); only what
+/// goes unused beyond it harms them, rescaled so that every photon unused harms fully.
+pub fn harmful(unused: f64, p: &Params) -> f64 {
+    let q = p.coral.npq_max;
+    ((unused - q) / (1.0 - q)).clamp(0.0, 1.0)
+}
+
 /// Rule 4b: the symbionts' pigment after a step of `dt_day` days. Only a lit patch acclimates;
 /// its pigment changes by the factor exp((excess_set − unused) · dt_day / acclim_days).
 pub fn acclimate(pigment: f32, lit: bool, unused: f64, dt_day: f64, p: &Params) -> f32 {
@@ -462,8 +470,9 @@ pub fn budget(
         }
         let fix = patch.fix_max * dic_share;
         fixed += fix;
-        // 4. Photons the symbionts absorbed and could not use raise the stress, heat raises
-        // it, repair lowers it.
+        // 4. Photons the symbionts absorbed and could not use raise the stress, as far as
+        // they are more than the symbionts dissipate as heat (`harmful`); heat of the water
+        // raises it, repair lowers it.
         let unused = if patch.absorbed > 0.0 {
             ((patch.absorbed - fix / p.light.quantum_yield) / patch.absorbed).clamp(0.0, 1.0)
         } else {
@@ -471,7 +480,7 @@ pub fn budget(
         };
         let heat = b.heat_k * (env.temp_c - b.temp_max).max(0.0);
         let stress =
-            (cell.stress as f64 + (b.ros_k * unused + heat - b.repair * cell.stress as f64) * dt_day).clamp(0.0, 1.0);
+            (cell.stress as f64 + (b.ros_k * harmful(unused, p) + heat - b.repair * cell.stress as f64) * dt_day).clamp(0.0, 1.0);
         // Symbionts leave when the patch bleaches or expels them, and a little every day
         // whatever happens (`sym_loss`): they come back only by growing, which takes
         // nitrogen and phosphorus (rule 5).
@@ -483,7 +492,9 @@ pub fn budget(
         t.shed += shed;
         // 4b. Photoacclimation: while lit, the symbionts lower their pigment when more than
         // the share `excess_set` of the photons they absorb go unused, and raise it when fewer
-        // do, over `acclim_days`; between `pigment_min` and their full pigment.
+        // do, over `acclim_days`; between `pigment_min` and their full pigment. Excitation
+        // pressure drives it whether or not the excess is dissipated, so it reads all of
+        // `unused`.
         let pigment = acclimate(cell.pigment, patch.absorbed > 0.0, unused, dt_day, p);
         cells.push(CellOut { d_host: 0.0, d_sym: -shed, stress: stress as f32, pulse: patch.pulse, pigment });
     }
@@ -686,6 +697,17 @@ mod tests {
             g = acclimate(g, true, 1.0, 1.0 / 24.0, &p);
         }
         assert_eq!(g, p.coral.pigment_min as f32);
+    }
+
+    #[test]
+    fn excess_light_up_to_the_quenched_share_does_no_harm() {
+        let p = Params::default_params();
+        let q = p.coral.npq_max;
+        assert_eq!(harmful(0.0, &p), 0.0);
+        assert_eq!(harmful(q, &p), 0.0, "all dissipated as heat");
+        assert_eq!(harmful(1.0, &p), 1.0, "every photon unused harms fully");
+        let half = q + (1.0 - q) / 2.0;
+        assert!((harmful(half, &p) - 0.5).abs() < 1e-12, "linear above the quenched share");
     }
 
     #[test]

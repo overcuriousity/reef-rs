@@ -2,8 +2,8 @@
 //!
 //! Format 11 is the tank whose corals' symbionts always carried their full pigment. Format 12
 //! adds photoacclimation: every coral cell's `pigment` and the parameters `coral.acclim_days`,
-//! `coral.pigment_min` and `coral.excess_set` (changelog, 2026-12-09, the corals adapt to
-//! light). The field order here is the order of the file: do not change it. Types that are
+//! `coral.pigment_min` and `coral.excess_set`, and heat dissipation of excess light,
+//! `coral.npq_max` (changelog, 2026-12-09, the corals adapt to light). The field order here is the order of the file: do not change it. Types that are
 //! stored today as they were then are reused; a type that changes its stored form gets its
 //! format 11 copy here. Formats 9 and 10 stored their corals and coral parameters as format
 //! 11 did, so `v9` and `v10` use these copies too.
@@ -26,7 +26,7 @@ use crate::plume::{Plume, PlumeDay};
 use crate::strain::Registry;
 
 /// What the upgrade says it changed, for `reef migrate`.
-pub const NOTE: &str = "format 11 upgraded to 12: the corals' symbionts acclimate their pigment to the light (coral.acclim_days, coral.pigment_min, coral.excess_set from the program's defaults); every coral cell starts with its full pigment, as it had";
+pub const NOTE: &str = "format 11 upgraded to 12: the corals' symbionts acclimate their pigment to the light (coral.acclim_days, coral.pigment_min, coral.excess_set from the program's defaults), and dissipate excess light as heat (coral.npq_max from the program's defaults); every coral cell starts with its full pigment, as it had";
 
 /// The coral parameters as format 11 held them.
 #[derive(Clone, Serialize, Deserialize)]
@@ -50,6 +50,7 @@ impl CoralParams {
             acclim_days: d.acclim_days,
             pigment_min: d.pigment_min,
             excess_set: d.excess_set,
+            npq_max: d.npq_max,
         }
     }
 

@@ -45,7 +45,8 @@ pub const MAGIC: [u8; 8] = *b"REEFWRLD";
 /// 11: the parameter `microbe.maint_photo`, the upkeep of a strain that carries photosynthesis
 /// (2026-12-08, the algae's own upkeep).
 /// 12: photoacclimation: every coral cell's `pigment` and the parameters `coral.acclim_days`,
-/// `coral.pigment_min` and `coral.excess_set` (2026-12-09, the corals adapt to light). This
+/// `coral.pigment_min` and `coral.excess_set`, and heat dissipation `coral.npq_max`
+/// (2026-12-09, the corals adapt to light). This
 /// program reads formats 9 to 12; format 9 is carried to 10 by `v9`, 10 to 11 by `v10`, 11 to
 /// 12 by `v11`.
 pub const VERSION: u32 = 12;

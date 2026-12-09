@@ -50,6 +50,11 @@ pub struct CoralParams {
     /// The share of absorbed photons going unused at which the pigment holds: more unused
     /// lowers it, fewer raises it.
     pub excess_set: f64,
+    /// Heat dissipation of excess light (non-photochemical quenching): the share of absorbed
+    /// photons that may go unused without harm. Only the unused share above it raises the
+    /// stress, scaled so that every photon unused still raises it by the full `ros_k`
+    /// (`body`, rule 4).
+    pub npq_max: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -338,6 +343,9 @@ impl Params {
         }
         if !(0.0..1.0).contains(&c.excess_set) {
             return Err("coral.excess_set must be at least 0 and below 1".into());
+        }
+        if !(0.0..1.0).contains(&c.npq_max) {
+            return Err("coral.npq_max must be at least 0 and below 1".into());
         }
         share("coral.disturb_loss", c.disturb_loss)?;
         non_negative("plume.spread_m2_s", self.plume.spread_m2_s)?;
