@@ -3,6 +3,7 @@
 
 use serde::Deserialize;
 
+use crate::animal::forager::{ForagerNet, read_forager_stock};
 use crate::animal::rule::{DialDef, Rule};
 use crate::coral::sheet::Sheet;
 use crate::params::strip_annotations;
@@ -157,6 +158,9 @@ pub struct ForagerDef {
     pub stocking_l_per_head: f64,
     /// The chance that a new tank's live rock brings one young simulated animal.
     pub rock_chance: f64,
+    /// The starter nets fitted offline to the species' known behaviour (`animals/<name>/
+    /// stock.bin`, `reef seed-forager`); empty until a fit has been run.
+    pub stock: Vec<ForagerNet>,
 }
 
 #[derive(Deserialize)]
@@ -283,6 +287,7 @@ impl AnimalDef {
                 sold: t.sold,
                 stocking_l_per_head: t.stocking_l_per_head,
                 rock_chance: t.rock_chance,
+                stock: Vec::new(),
             }),
             represents: f.represents,
             body: f.body.per_representative(f.represents),
@@ -419,15 +424,22 @@ impl AnimalDef {
 /// trochus snail, in that order (the order `Animal::species` counts them). A file that does not
 /// fit stops the program here, named.
 pub fn built_in_animals() -> Vec<AnimalDef> {
-    let files: [(&str, &str); 2] = [
-        (include_str!("../../animals/tisbe/species.toml"), include_str!("../../animals/tisbe/sheet.toml")),
-        (include_str!("../../animals/trochus/species.toml"), include_str!("../../animals/trochus/sheet.toml")),
+    let files: [(&str, &str, Option<&[u8]>); 2] = [
+        (include_str!("../../animals/tisbe/species.toml"), include_str!("../../animals/tisbe/sheet.toml"), None),
+        (
+            include_str!("../../animals/trochus/species.toml"),
+            include_str!("../../animals/trochus/sheet.toml"),
+            Some(include_bytes!("../../animals/trochus/stock.bin")),
+        ),
     ];
     files
         .iter()
-        .map(|(text, sheet)| {
+        .map(|(text, sheet, stock)| {
             let mut def = AnimalDef::from_toml(text).unwrap_or_else(|e| panic!("{e}"));
             def.sheet = Sheet::from_toml(sheet).unwrap_or_else(|e| panic!("{}: sheet.toml: {e}", def.name));
+            if let (Some(f), Some(bytes)) = (def.forager.as_mut(), stock) {
+                f.stock = read_forager_stock(&def.name, bytes).unwrap_or_else(|e| panic!("{e}"));
+            }
             def
         })
         .collect()
