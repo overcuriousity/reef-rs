@@ -72,6 +72,23 @@ fn off_a_closed_face(w: &World, g: &mut Animal) {
     }
 }
 
+/// The rock layer's water or surface nearest fine cell (x, y), within 8 fine cells, upward
+/// first at each distance: the centre of its fine cell.
+fn rock_water_near(w: &World, x: f64, y: f64) -> Option<(f64, f64)> {
+    let (cx, cy) = (x.floor(), y.floor());
+    for r in 1..=8i32 {
+        for d in 0..=r {
+            for (dx, dy) in [(-d, -r), (d, -r), (-r, -d), (r, -d), (-r, d), (r, d), (-d, r), (d, r)] {
+                let (nx, ny) = (cx + dx as f64 + 0.5, cy + dy as f64 + 0.5);
+                if matches!(spot_at(w, Layer3::Rock, nx, ny), Spot::Water | Spot::Surface { .. }) {
+                    return Some((nx, ny));
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Moves an animal through one step of `dt_s` seconds by its network's outputs `out`.
 ///
 /// The rock is one round surface (owner, 2026-12-09): its top and sides are the rock layer's
@@ -83,8 +100,13 @@ fn off_a_closed_face(w: &World, g: &mut Animal) {
 ///   the rock layer's water or surface takes it off the face onto that place (the rock's top
 ///   and sides); coral, covered rock and the tank's edge refuse it (it slides, as on any
 ///   surface). No current carries it and it does not sink.
-/// - On the face and letting go or jumping, it goes into the front layer's water at its place
-///   and moves on as any swimmer in this step.
+/// - On the face and letting go or jumping, a forager goes into the front layer's water at its
+///   place, a drifter of the swarm (a species without a forager's brain, which never asks to
+///   cross) into the rock layer's water nearest (`rock_water_near`); either moves on as any
+///   swimmer in this step.
+/// - A drifter swimming free (not holding) in the front layer where the rock layer's water is
+///   behind it, not asking to cross (output 6 from 0.25 to 0.75), goes back into the rock layer (owner, 2026-12-09: the face and the front layer
+///   must not drain the swarm out of the rock layer).
 /// - In the front layer's water where the rock behind has a standable face, crossing backwards
 ///   (output 6 below 0.25) or holding (output 3 above 0.5, as on any surface it touches), it
 ///   lands on the face, holding: the way back from the front layer, so a copepod that let go
@@ -111,12 +133,19 @@ pub fn move_animal(w: &World, g: &mut Animal, out: &[f32; S_OUT], dt_s: f64) -> 
     let jumps = out[SOUT_JUMP] > 0.5;
     let wants_hold = out[SOUT_HOLD] > 0.5 && !jumps;
 
-    // on the face: a closed face lets it go; letting go puts it into the front layer's water
+    // a drifter of the swarm (no forager's brain) never asks to cross: the face and the front
+    // layer must not hold it for good (owner, 2026-12-09)
+    let drifter = def.forager.is_none();
+    // on the face: a closed face lets it go; letting go puts a forager into the front layer's
+    // water, a drifter into the rock layer's water nearest
     if g.on_face {
         if !matches!(face_at(w, g.x as f64, g.y as f64), Spot::Surface { .. }) {
             off_a_closed_face(w, g);
         } else if !wants_hold {
             (g.on_face, g.on_surface, g.layer) = (false, false, Layer3::Front);
+            if drifter && let Some((nx, ny)) = rock_water_near(w, g.x as f64, g.y as f64) {
+                (g.x, g.y, g.layer) = (nx as f32, ny as f32, Layer3::Rock);
+            }
         }
     }
     let (x0, y0) = (g.x as f64, g.y as f64);
@@ -136,6 +165,17 @@ pub fn move_animal(w: &World, g: &mut Animal, out: &[f32; S_OUT], dt_s: f64) -> 
     {
         (g.layer, g.on_face, g.on_surface) = (Layer3::Rock, true, true);
         return Moved::Moved;
+    }
+
+    // a drifter swimming free in the front layer with the rock layer's water behind it, not
+    // asking to cross, goes back into the rock layer
+    if drifter
+        && g.layer == Layer3::Front
+        && (0.25..=0.75).contains(&out[SOUT_CROSS])
+        && !holds(Layer3::Front)
+        && matches!(spot_at(w, Layer3::Rock, x0, y0), Spot::Water | Spot::Surface { .. })
+    {
+        g.layer = Layer3::Rock;
     }
 
     // crossing, in open water only
@@ -567,15 +607,52 @@ mod tests {
         }
     }
 
+    /// A forager (the trochus) letting go of the face falls into the front water before it.
     #[test]
     fn letting_go_of_the_face_puts_it_in_the_front_water() {
         let w = still(crate::testutil::small_world(3));
         let (ex, ey) = rock_top_with_face(&w);
-        let mut g = animal(0, (ex * FINE) as f32 + 0.5, (ey * FINE) as f32 + 1.5);
+        let mut g = crate::animal::tests::forager(0, (ex * FINE) as f32 + 0.5, (ey * FINE) as f32 + 1.5).a;
+        assert!(w.animals.defs[g.species as usize].forager.is_some());
         (g.on_face, g.on_surface) = (true, true);
         move_animal(&w, &mut g, &outputs(0.5, 0.5, 0.0, 0.0, 0.5), DT_S);
         assert!(!g.on_face && g.layer == Layer3::Front && !g.on_surface);
         assert_eq!(where_is(&w, Layer3::Front, g.x as usize, g.y as usize), Spot::Water);
+    }
+
+    /// (a) A copepod, which never asks to cross, letting go of the face drops into the rock
+    /// layer's water near it, not into the front layer (owner, 2026-12-09: the face drained
+    /// the swarm into the front layer).
+    #[test]
+    fn a_copepod_letting_go_of_the_face_drops_into_the_rock_layers_water() {
+        let w = still(crate::testutil::small_world(3));
+        let (ex, ey) = rock_top_with_face(&w);
+        let mut g = animal(0, (ex * FINE) as f32 + 0.5, (ey * FINE) as f32 + 1.5);
+        assert!(w.animals.defs[g.species as usize].forager.is_none());
+        (g.on_face, g.on_surface) = (true, true);
+        move_animal(&w, &mut g, &outputs(0.5, 0.5, 0.0, 0.0, 0.5), DT_S);
+        assert!(!g.on_face && g.layer == Layer3::Rock, "in the rock layer: {:?}", g.layer);
+        assert!(matches!(where_is(&w, Layer3::Rock, g.x as usize, g.y as usize), Spot::Water | Spot::Surface { .. }));
+        assert!((g.y - ((ey * FINE) as f32 + 1.5)).abs() < 9.0, "near where it was: {}", g.y);
+    }
+
+    /// (b, wider) A copepod swimming free in the front layer where the rock layer's water is
+    /// behind it goes back into the rock layer; one holding the front glass or sand stays.
+    #[test]
+    fn a_free_copepod_in_front_goes_back_to_the_rock_layer() {
+        let w = still(crate::testutil::small_world(3));
+        let (ex, ey) = rock_top_with_face(&w);
+        // above the rock's top: water in both layers
+        let (x, y) = ((ex * FINE) as f32 + 0.5, (ey * FINE) as f32 - 1.5);
+        assert_eq!(where_is(&w, Layer3::Rock, x as usize, y as usize - 1), Spot::Water);
+        let mut g = animal(0, x, y);
+        g.layer = Layer3::Front;
+        move_animal(&w, &mut g, &outputs(0.5, 0.5, 0.0, 0.0, 0.5), DT_S);
+        assert_eq!(g.layer, Layer3::Rock, "back in the rock layer");
+        let mut f = crate::animal::tests::forager(0, x, y).a;
+        f.layer = Layer3::Front;
+        move_animal(&w, &mut f, &outputs(0.5, 0.5, 0.0, 0.0, 0.5), DT_S);
+        assert_eq!(f.layer, Layer3::Front, "a forager stays in front");
     }
 
     #[test]
