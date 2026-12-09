@@ -455,12 +455,19 @@ mod tests {
         assert_eq!((t.represents, t.rule), (10, Rule::Tisbe));
         let names: Vec<&str> = t.dials.iter().map(|d| d.name.as_str()).collect();
         assert_eq!(names, Rule::Tisbe.dial_names());
-        let want = [(0.05, 0.005, 0.5), (0.01, 0.001, 0.1), (10.0, 1.0, 100.0), (0.3, 0.05, 1.0), (0.35, 0.35, 0.6)];
+        let want = [
+            (0.05, 0.005, 0.5),
+            (9.2e-3, 9.2e-4, 9.2e-2),
+            (std::f32::consts::FRAC_PI_2, 0.2, std::f32::consts::PI),
+            (0.3, 0.05, 1.0),
+            (0.15, 0.05, 1.0),
+            (0.35, 0.35, 0.6),
+        ];
         for (d, (start, min, max)) in t.dials.iter().zip(want) {
             assert_eq!((d.start, d.min, d.max), (start, min, max), "{}", d.name);
         }
         assert_eq!(
-            t.dials[4].start as f64, t.body.brood_reserve as f32 as f64,
+            t.dials[5].start as f64, t.body.brood_reserve as f32 as f64,
             "breeding starts at the body's own check"
         );
         assert_eq!(t.body.jump_mm, 8.0, "a jump is the same for one head and for ten");
@@ -487,7 +494,7 @@ mod tests {
             AnimalDef::from_toml(&text).unwrap_err()
         };
         assert!(refused("represents = { value = 10,", "represents = { value = 0,").contains("represents"));
-        let e = refused("name = \"taste_step\"", "name = \"follow_gain\"");
+        let e = refused("name = \"food_half\"", "name = \"turn_most\"");
         assert!(e.contains("dial"), "{e}");
         let e = refused("start = { value = 0.3,", "start = { value = 2.0,");
         assert!(e.contains("rise_speed"), "{e}");

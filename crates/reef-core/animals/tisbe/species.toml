@@ -105,7 +105,9 @@ weight = { value = 0.5, unit = "preference 0 to 1", source = "assumption (cultur
 
 # The rule's dials (design 2026-12-08-stage3-swarm-rules-design.md, section 2), in the order the
 # rule names them. Every animal inherits its parent's dials, each mutated once per brood within
-# its range. The starting values are the rule's former constants (Task 12 of patch 1).
+# its range. The starting values of night_light, rise_speed and breed_reserve are the rule's former
+# constants (Task 12 of patch 1); food_half, turn_most and rise_height came with the search by
+# staying and the night height (design 2026-12-09-tisbe-behaviour-design.md).
 
 [[dial]]
 name = "night_light"
@@ -114,22 +116,28 @@ min = { value = 0.005, unit = "ln(1 + PAR / 100)", source = "author's call, 2026
 max = { value = 0.5, unit = "ln(1 + PAR / 100)", source = "author's call, 2026-12-08" }
 
 [[dial]]
-name = "taste_step"
-start = { value = 0.01, unit = "difference of log-scaled taste between neighbouring fine cells", source = "author's call 2026-12-07: a taste difference that counts as a way to go (the rule's former constant)" }
-min = { value = 0.001, unit = "log-scaled taste", source = "author's call, 2026-12-08" }
-max = { value = 0.1, unit = "log-scaled taste", source = "author's call, 2026-12-08" }
+name = "food_half"
+start = { value = 9.2e-3, unit = "ln(1 + food / 0.05), the food sensed where it stands", source = "author's call 2026-12-09 (docs/params-changelog.md): the median food sensed by the 820 copepods on surfaces of the reference tank (reef new --seed 7) one day old; at this food it crawls at half speed and turns half its most" }
+min = { value = 9.2e-4, unit = "ln(1 + food / 0.05)", source = "author's call 2026-12-09: a tenth of the start" }
+max = { value = 9.2e-2, unit = "ln(1 + food / 0.05)", source = "author's call 2026-12-09: ten times the start" }
 
 [[dial]]
-name = "follow_gain"
-start = { value = 10.0, unit = "crawling speed (share of speed_crawl) per unit of taste gradient", source = "author's call 2026-12-07: the former speed rule gradient / (10 x taste_step) at taste_step 0.01" }
-min = { value = 1.0, unit = "share of speed_crawl per unit of gradient", source = "author's call, 2026-12-08" }
-max = { value = 100.0, unit = "share of speed_crawl per unit of gradient", source = "author's call, 2026-12-08" }
+name = "turn_most"
+start = { value = 1.5707964, unit = "radians per 10 s step, the largest turn in rich food", source = "author's call 2026-12-09 (pi/2): area-restricted search turns more inside a patch (Leising 2000, as cited by Bochdansky & Bollens 2004, Limnol. Oceanogr. 49:625, read by a search agent 2026-12-09); no harpacticoid source was found" }
+min = { value = 0.2, unit = "radians per step", source = "author's call 2026-12-09" }
+max = { value = 3.1415927, unit = "radians per step", source = "author's call 2026-12-09: a full turn about" }
 
 [[dial]]
 name = "rise_speed"
 start = { value = 0.3, unit = "share of speed_swim", source = "author's call 2026-12-07: the speed it swims up at night (the rule's former constant)" }
 min = { value = 0.05, unit = "share of speed_swim", source = "author's call, 2026-12-08" }
 max = { value = 1.0, unit = "share of speed_swim", source = "author's call, 2026-12-08" }
+
+[[dial]]
+name = "rise_height"
+start = { value = 0.15, unit = "m above the rock, sand or coral below it", source = "Alldredge & King 1985, Mar. Biol. 84:253 (full text, read 2026-12-09): at least 85 % of emerging demersal copepods stayed within 30 cm of the bottom in every moon phase; 0.15 m, inside 5 to 30 cm, is the author's call (cyclopoid and calanoid copepods, not harpacticoids)" }
+min = { value = 0.05, unit = "m", source = "Alldredge & King 1985: their lowest trap, 5 cm above the bottom" }
+max = { value = 1.0, unit = "m", source = "Alldredge & King 1985: at full and first-quarter moon a larger share of copepods reached 63 cm or more; 1 m their next trap" }
 
 [[dial]]
 name = "breed_reserve"
