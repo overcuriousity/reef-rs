@@ -202,7 +202,13 @@ export class Inspector {
   }
 
   renderAnimal(a) {
-    const layer = { rock: "rock layer", front: "front layer", back: "open water behind the rock" }[a.layer] ?? a.layer;
+    const layer = { rock: "rock layer", front: "front layer", back: "open water behind the rock", glass: "front glass" }[a.layer] ??
+      a.layer;
+    const brain = a.brain ? [
+      ["network", a.brain.from_stock == null ? "learnt nothing at first" : `stock ${a.brain.from_stock}`],
+      ["learned", `${figure(a.brain.learned_change) ?? "?"} since it was bought`],
+      ["last signal", figure(a.brain.last_signal) ?? "?"],
+    ] : [];
     const pct = (v) => `${figure(100 * v) ?? "?"} %`;
     const parts = [
       this.el("h3", `${a.latin}, ${a.stage ?? "?"}`),
@@ -216,6 +222,7 @@ export class Inspector {
         ["carbon", `${figure(a.c + a.reserve_c) ?? "?"} mol C`],
         ["stands for", `${a.represents ?? 1} animals`],
         ...(a.dials ?? []).map((d) => [d.name, figure(d.value) ?? "?"]),
+        ...brain,
       ]),
       this.stamp(),
     ];
