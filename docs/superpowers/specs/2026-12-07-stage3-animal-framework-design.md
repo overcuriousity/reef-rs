@@ -269,6 +269,15 @@ foot pieces.
 - **Hidden animals (owner: not drawn; a layer shows them).** Animals inside rock or deep sand are
   not drawn; worms appear when they come out onto a surface. The layers panel gets an animals layer
   with the density of each species, hidden ones included.
+- **What leaves an animal is drawn where it leaves (owner, 2026-12-09).** Faeces, the uneaten part
+  of prey, a dead animal or group's heads, the sponge's shed particles and Aiptasia's (as for
+  corals) appear as particle motes at the animal, group or colony that gave them off and are then
+  carried by the current. This uses the mechanism of the roadmap, section 12 (corals' shed
+  symbionts and lost tissue): the server sends each source's release since the last frame by kind,
+  the page starts that many of the particle motes there, so the number drawn still follows the
+  open water's `pom_c`. Each kind has its colour (faeces darker than coral matter). If section 12
+  is not built when stage 3 needs it, stage 3 builds it for corals and animals together. Microbes
+  leaving films are not drawn this way (owner).
 - Animals are sent over the wire (a new protocol version); a tank file of a new format holds them.
 - **Who draws (author's call).** The builder draws each species in code as the corals are drawn
   (`js/` beside `coralscene.js`). The owner's acceptance of a browser screenshot closes the patch
