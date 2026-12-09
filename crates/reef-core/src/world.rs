@@ -1857,9 +1857,119 @@ impl World {
     /// breeds (`breed`); its young stand right after it in the list. The animals together
     /// breathe at most `coral.uptake_share` of the open water's oxygen in a body step, by what
     /// each asks.
+    /// Last, on the body steps, the open water's gametes and larvae (`water_turn`).
     pub(crate) fn animals_turn(&mut self, cache: &Cache) -> bool {
         self.swarm_turn(cache);
-        self.foragers_turn(cache)
+        let walkers = self.foragers_turn(cache);
+        let settled = self.step % COR_EVERY == 2 && self.water_turn(cache.vol.pool_m3);
+        walkers || settled
+    }
+
+    /// One coral step of the open water's gametes and larvae (`animal::larvae::step_water`):
+    /// what eggs and larvae burnt is booked as the body's burning is, the dead become particles,
+    /// and the settlers become young foragers (`place_settler`). Settled larvae that find no
+    /// place, or meet a full tank (`animal.max_foragers`), go back adrift. Returns whether the
+    /// count of living glass walkers went from none to some.
+    fn water_turn(&mut self, pool_m3: f64) -> bool {
+        use crate::animal::larvae::{drop_empty, step_water};
+        let water = &self.animals.water;
+        if water.cohorts.is_empty() && water.sperm.iter().all(|&s| s == 0.0) {
+            return false;
+        }
+        let walkers_before = self.animals.forager_count(true) > 0;
+        let dt_s = COR_EVERY as f64 * DT_S;
+        let out = step_water(&mut self.animals.water, &self.animals.defs, pool_m3, self.temp_c, dt_s);
+        let b = out.burnt_c;
+        self.pool[Field::O2 as usize] -= b;
+        self.pool[Field::Dic as usize] += b;
+        self.pool[Field::Tan as usize] += b * BIOMASS_N_PER_C;
+        self.pool[Field::Po4 as usize] += b * BIOMASS_P_PER_C;
+        self.ledger.water_o += b;
+        let d = out.dead_c;
+        self.pool[Field::PomC as usize] += d;
+        self.pool[Field::PomN as usize] += d * BIOMASS_N_PER_C;
+        self.pool[Field::PomP as usize] += d * BIOMASS_P_PER_C;
+        for (i, n) in out.settling {
+            const SALT_SETTLE: u64 = 0xA42C_0003;
+            let mut rng = crate::rng::Rng::new(self.cfg.seed ^ SALT_SETTLE, self.step, i as u64);
+            let represents = f64::from(self.animals.represented(self.animals.water.cohorts[i].species) as u32);
+            let mut placed = 0;
+            while placed < n && self.place_settler(i, &mut rng) {
+                placed += 1;
+            }
+            let back = (n - placed) as f64 * represents;
+            let c = &mut self.animals.water.cohorts[i];
+            c.settled -= back;
+            c.larvae += back;
+        }
+        drop_empty(&mut self.animals.water);
+        walkers_before != (self.animals.forager_count(true) > 0)
+    }
+
+    /// One young forager from `represents` settled larvae of cohort `i`, on a surface of the
+    /// rock or front layer drawn uniformly over the fine cells (up to 64 draws by `rng`): of the
+    /// first stage, its carbon theirs, no reserve, the cohort's net, a sex by draw and the
+    /// mother's signature with `animal.scent_individual` noise. Returns false, and changes
+    /// nothing, when the tank holds `animal.max_foragers` or no draw finds a surface.
+    fn place_settler(&mut self, i: usize, rng: &mut crate::rng::Rng) -> bool {
+        use crate::animal::senses::{Spot, where_is};
+        use crate::animal::{Forager, Layer3, forager::ForagerBrain};
+        if self.animals.foragers.len() >= self.params.animal.max_foragers {
+            return false;
+        }
+        let (fw, fh) = (self.grid.w * FINE, self.grid.h * FINE);
+        let mut spot = None;
+        for _ in 0..64 {
+            let layer = if rng.unit() < 0.5 { Layer3::Rock } else { Layer3::Front };
+            let fx = ((rng.unit() * fw as f64) as usize).min(fw - 1);
+            let fy = ((rng.unit() * fh as f64) as usize).min(fh - 1);
+            if matches!(where_is(self, layer, fx, fy), Spot::Surface { .. }) {
+                spot = Some((layer, fx, fy));
+                break;
+            }
+        }
+        let Some((layer, fx, fy)) = spot else { return false };
+        let c = &self.animals.water.cohorts[i];
+        let def = self.animals.defs[c.species as usize].clone();
+        let represents = f64::from(def.represents);
+        let id = self.animals.next_id;
+        self.animals.next_id += 1;
+        let noise = self.params.animal.scent_individual as f32;
+        let mut f = Forager::of(&def, c.species, id, ForagerBrain::new(c.net.clone(), None));
+        f.a.stage = 0;
+        f.a.c = represents * c.c_each;
+        f.a.reserve = 0.0;
+        (f.a.layer, f.a.x, f.a.y) = (layer, fx as f32 + 0.5, fy as f32 + 0.5);
+        f.a.heading = (rng.unit() * std::f64::consts::TAU) as f32;
+        f.a.signature = std::array::from_fn(|k| c.signature[k] + noise * rng.gauss() as f32);
+        f.female = crate::animal::spawn::female_of(&def, self.cfg.seed, id);
+        self.animals.water.cohorts[i].settled -= represents;
+        self.animals.today.born += u64::from(def.represents);
+        self.animals.foragers.push(f);
+        true
+    }
+
+    /// Takes `share` of every drifting cohort's eggs and larvae out of the tank, booked as
+    /// exported: what the skimmer foams out and a water change takes, as of drifting cells.
+    pub(crate) fn remove_drifting_share(&mut self, share: f64) {
+        let mut gone = 0.0;
+        for c in &mut self.animals.water.cohorts {
+            gone += (c.eggs + c.larvae) * share * c.c_each;
+            c.eggs -= c.eggs * share;
+            c.larvae -= c.larvae * share;
+        }
+        self.ledger.exported.add(biomass_elements().scaled(gone));
+    }
+
+    /// The share of the drifting cells the devices took this step (`equipment::run_devices`):
+    /// the skimmer's `skim_cells`, and a water change's fraction in its step.
+    fn drifting_share_taken(&self) -> f64 {
+        let e = &self.equip;
+        let skim = if e.skimmer.on { self.params.equipment.skim_cells * DT_S / 86_400.0 } else { 0.0 };
+        let every = (e.changer.every_days * 86_400.0 / DT_S).round() as u64;
+        let changed = every > 0 && self.step > 0 && self.step.is_multiple_of(every) && e.changer.fraction > 0.0;
+        let change = if changed { e.changer.fraction } else { 0.0 };
+        1.0 - (1.0 - skim.min(1.0)) * (1.0 - change.min(1.0))
     }
 
     /// The swarm's animals' turn of a step (`animals_turn`).
@@ -2581,6 +2691,7 @@ impl World {
         if self.step % STEPS_PER_DAY == FLOW_AT {
             self.corals.yesterday = std::mem::take(&mut self.corals.today);
             self.animals.yesterday = std::mem::take(&mut self.animals.today);
+            self.animals.water.yesterday = std::mem::take(&mut self.animals.water.today);
             return self.end_plume_day();
         }
         false
@@ -3334,6 +3445,12 @@ impl World {
             &mut self.ledger,
             &self.params,
         );
+        if !self.animals.water.cohorts.is_empty() {
+            let share = self.drifting_share_taken();
+            if share > 0.0 {
+                self.remove_drifting_share(share);
+            }
+        }
         cache.vol.pool_m3 = cache.full_pool_m3 * self.volume_factor;
         let pool_m3 = cache.vol.pool_m3;
 
@@ -8866,6 +8983,125 @@ mod tests {
         assert!(w.animals.water.sperm_of(1) > 0.0, "the male's sperm");
         assert!(w.animals.water.today.eggs > 0.0);
         assert!(w.animals.foragers.iter().all(|f| f.a.brood_s > 0.0), "both rest now");
+        assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
+    }
+
+    /// A cohort of trochus larvae old enough to settle, `settled` of them settled already.
+    fn settling_cohort(settled: f64, larvae: f64) -> crate::animal::Cohort {
+        let def = &crate::animal::species::built_in_animals()[1];
+        let days = def.forager.as_ref().unwrap().spawn.as_ref().unwrap().larva_days;
+        crate::animal::Cohort {
+            age_s: days * 86_400.0,
+            settled,
+            ..crate::animal::tests::cohort(0.0, larvae, def.body.c_egg / f64::from(def.represents))
+        }
+    }
+
+    #[test]
+    fn settlers_become_young_foragers_with_the_cohorts_net() {
+        use crate::animal::senses::{Spot, fine_cell, where_is};
+        let mut w = small_world_without_snails();
+        let mut c = settling_cohort(6.0, 0.0);
+        c.net = crate::animal::forager::ForagerNet::naive().mutated(&mut crate::rng::Rng::new(1, 1, 1), 0.1);
+        let net = c.net.clone();
+        w.animals.water.cohorts.push(c);
+        let start = w.inventory();
+        run_until_body_step(&mut w);
+        assert_eq!(w.animals.foragers.len(), 2, "six settled larvae, two snails of three");
+        assert!(w.animals.water.cohorts.is_empty());
+        for f in &w.animals.foragers {
+            assert_eq!((f.a.stage, f.brain.from_stock, f.on_glass), (0, None, false));
+            assert_eq!(f.brain.net, net);
+            let (fx, fy) = fine_cell(&w, f.a.x, f.a.y);
+            assert!(matches!(where_is(&w, f.a.layer, fx, fy), Spot::Surface { .. }), "on a surface");
+            assert!(f.a.c > 0.0 && f.a.c < w.animals.defs[1].stages[0].c_share * w.animals.defs[1].body.c_adult);
+        }
+        assert!(!w.cache.as_ref().is_some_and(|c| c.stand_in[w.glass_base() + first_open_tile(&w)]), "glass walkers now");
+        assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
+        w.animals.check().unwrap();
+    }
+
+    #[test]
+    fn larvae_are_skimmed_and_changed_out() {
+        let mut w = small_world_without_snails();
+        w.equip.skimmer.on = true;
+        w.animals.water.cohorts.push(crate::animal::tests::cohort(0.0, 10_000.0, 2.4e-9));
+        let start = w.inventory();
+        let out = w.ledger.exported.c;
+        w.step();
+        let left = w.animals.water.cohorts[0].larvae;
+        let share = w.params.equipment.skim_cells * DT_S / 86_400.0;
+        assert!((10_000.0 - left - 10_000.0 * share).abs() < 1e-6 * 10_000.0 * share, "{left}");
+        assert!(w.ledger.exported.c > out);
+        assert!(w.drift_since(start) < 1e-12);
+        let mut w2 = small_world_without_snails();
+        w2.animals.water.cohorts.push(crate::animal::tests::cohort(500.0, 1000.0, 2.4e-9));
+        w2.remove_drifting_share(0.25);
+        let c = &w2.animals.water.cohorts[0];
+        assert_eq!((c.eggs, c.larvae), (375.0, 750.0));
+    }
+
+    #[test]
+    fn a_lone_female_leaves_only_particles() {
+        let mut w = small_world_without_snails();
+        let ((x, y), _) = crate::animal::senses::tests::above_rock(&w);
+        let def = w.animals.defs[1].clone();
+        w.animals.foragers.push(spawner(0, x as f32 + 0.5, y as f32 + 0.5, true, &def));
+        w.animals.next_id = 1;
+        let start = w.inventory();
+        run_until_body_step(&mut w);
+        let eggs = w.animals.water.cohorts[0].eggs;
+        let pom = w.pool[Field::PomC as usize];
+        for _ in 0..3 {
+            run_until_body_step(&mut w);
+        }
+        let c = &w.animals.water.cohorts[0];
+        assert!(c.eggs < eggs && c.larvae == 0.0, "none fertilised");
+        assert!(w.pool[Field::PomC as usize] > pom, "the dead became particles");
+        assert!(w.drift_since(start) < 1e-12);
+    }
+
+    #[test]
+    fn larvae_settle_after_the_last_snail_died() {
+        let mut w = small_world_without_snails();
+        let open = w.glass_base() + first_open_tile(&w);
+        w.animals.water.cohorts.push(settling_cohort(3.0, 50.0));
+        run_until_body_step(&mut w);
+        assert_eq!(w.animals.foragers.len(), 1);
+        assert!(!w.build_cache().stand_in[open]);
+        assert!(w.cache.as_ref().is_none_or(|c| !c.stand_in[open]), "the cache knows the glass walker");
+    }
+
+    #[test]
+    fn no_settling_beyond_max_foragers() {
+        let mut w = small_world_without_snails();
+        w.params.animal.max_foragers = 0;
+        w.animals.water.cohorts.push(settling_cohort(3.0, 0.0));
+        let start = w.inventory();
+        run_until_body_step(&mut w);
+        assert!(w.animals.foragers.is_empty());
+        let c = &w.animals.water.cohorts[0];
+        assert_eq!(c.settled, 0.0);
+        assert!((c.larvae - 3.0).abs() < 1e-9, "back adrift: {}", c.larvae);
+        assert!(w.drift_since(start) < 1e-12);
+    }
+
+    #[test]
+    fn the_water_turn_conserves_matter() {
+        let mut w = small_world_without_snails();
+        w.equip.skimmer.on = true;
+        let ((x, y), _) = crate::animal::senses::tests::above_rock(&w);
+        let def = w.animals.defs[1].clone();
+        w.animals.foragers.push(spawner(0, x as f32 + 0.5, y as f32 + 0.5, true, &def));
+        w.animals.foragers.push(spawner(1, x as f32 + 0.5, y as f32 + 0.5, false, &def));
+        w.animals.next_id = 2;
+        w.animals.water.cohorts.push(settling_cohort(4.0, 300.0));
+        let start = w.inventory();
+        for _ in 0..3 {
+            run_until_body_step(&mut w);
+        }
+        assert!(w.animals.water.today.fertilised > 0.0);
+        assert!(w.animals.foragers.len() >= 3, "a settler joined");
         assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
     }
 

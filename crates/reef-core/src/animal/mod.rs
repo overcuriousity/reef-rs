@@ -7,6 +7,7 @@ pub mod forager;
 pub mod brain;
 pub mod crawl;
 pub mod breed;
+pub mod larvae;
 pub mod motion;
 pub mod rule;
 pub mod seed;
