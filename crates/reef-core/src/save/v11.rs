@@ -320,6 +320,8 @@ impl World {
     /// A current world as format 11 would have stored it, for the tests of the upgrade.
     #[cfg(test)]
     pub fn from_current(w: &crate::world::World) -> World {
+        // no format before 14 holds the glass
+        let w = &super::v13::without_glass(w.clone());
         World {
             cfg: w.cfg.clone(),
             step: w.step,

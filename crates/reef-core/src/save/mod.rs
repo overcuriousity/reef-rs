@@ -55,7 +55,7 @@ pub const MAGIC: [u8; 8] = *b"REEFWRLD";
 /// tank's flow).
 /// 14: the tank holds animals, its parameters the animals' section, a coral's body its catch of
 /// copepods (stage 3: copepods as representatives of ten real animals, run by their species'
-/// rule with inherited dials, seeded per litre of rock). Format 14 is defined by the tasks of
+/// rule with inherited dials, seeded per litre of rock; the front glass's film, one slot per tile after both layers' slots, `crate::glass`). Format 14 is defined by the tasks of
 /// stage 3 together, built on format 13 (owner, 2026-12-08: stage 3's earlier formats, never
 /// published, became this one; it was format 10 on the rock faces, then 13 on the corals'
 /// light, before master went on). This program reads formats 9 to 14; format 9 is carried to
@@ -508,6 +508,7 @@ mod tests {
         expected.params.microbe.cost_photo = v9::COST_PHOTO;
         expected.params.light.symbiont_peak = 6.5;
         expected.params.microbe.maint_photo = w.params.microbe.maint;
+        glass_as_upgraded(&mut expected, &back);
         assert!(back.to_bytes() == expected.to_bytes(), "nothing else changes");
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -531,6 +532,7 @@ mod tests {
         // the animals' section comes from the program (`v13`)
         expected.params.animal = crate::params::Params::default_params().animal;
         expected.params.microbe.maint_photo = 3.5;
+        glass_as_upgraded(&mut expected, &back);
         assert!(back.to_bytes() == expected.to_bytes(), "nothing else changes");
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -556,6 +558,7 @@ mod tests {
         expected.params.coral.acclim_days = defaults.acclim_days;
         // format 12 to 13 solves the water anew, the corals in it
         expected.current = crate::hydro::solve_flow(&expected.flow_input(), &expected.params.hydro, None).0;
+        glass_as_upgraded(&mut expected, &back);
         assert!(back.to_bytes() == expected.to_bytes(), "nothing else changes");
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -627,6 +630,41 @@ mod tests {
         assert!(moving > w * h, "the water moves: {moving} moving slab cells");
     }
 
+    /// `expected` with the open water and the glass's water of `back`: no format before 14
+    /// holds the glass, which an upgrade brings back bare with its water taken from the open
+    /// water (`a_format_13_tank_gains_bare_glass`).
+    fn glass_as_upgraded(expected: &mut World, back: &World) {
+        let g = expected.glass_base();
+        expected.pool = back.pool;
+        for f in 0..crate::fields::N_FIELDS {
+            expected.pore.f[f][g..].copy_from_slice(&back.pore.f[f][g..]);
+        }
+    }
+
+    /// Format 13 knows no glass: a tank written so leaves its glass's film in the open water as
+    /// particles and its water in the open water, and comes back with bare glass whose water
+    /// is the open water's; every mole is still there.
+    #[test]
+    fn a_format_13_tank_gains_bare_glass() {
+        let dir = temp_dir("format13glass");
+        let path = dir.join("w.reef");
+        let mut w = crate::testutil::coral_world(3);
+        let g = w.glass_base();
+        w.reg.strains[0].pore_c[g + 3] = 2e-7;
+        let payload = postcard::to_allocvec(&v13::World::from_world(w.clone())).unwrap();
+        write_as(&path, 13, &payload);
+        let (back, _, _) = load_noted(&path).unwrap();
+        assert_eq!(back.n_slots(), w.n_slots());
+        assert!(back.reg.strains.iter().all(|s| s.pore_c[g..].iter().all(|&c| c == 0.0)), "bare glass");
+        let (vol, conc) = (back.volumes(), back.conc_pool());
+        let open = (0..back.n_slots() - g).find(|&t| vol.pore_water_m3[g + t] > 0.0).unwrap();
+        let o2 = back.pore.f[crate::fields::Field::O2 as usize][g + open] / vol.pore_water_m3[g + open];
+        assert!((o2 - conc[crate::fields::Field::O2 as usize]).abs() < 1e-9 * o2);
+        assert!(back.drift_since(w.inventory()) < 1e-12, "every mole is still there");
+        back.check_shape().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// A tank of format 13 with corals is the same tank with no animals: its parameters gain
     /// the animals' section from the program, its species their catch of copepods from the
     /// program's species of the same name; nothing else is lost or made up.
@@ -650,6 +688,7 @@ mod tests {
         assert_eq!(catch("pulsing_xenia").unwrap_or(0.0), 0.0, "xenia does not");
         let mut expected = w.clone();
         expected.params.animal = defaults.animal;
+        glass_as_upgraded(&mut expected, &back);
         assert!(back.to_bytes() == expected.to_bytes(), "nothing else changes");
         // what it saves is format 14 and reads back unchanged
         let again = dir.join("again.reef");

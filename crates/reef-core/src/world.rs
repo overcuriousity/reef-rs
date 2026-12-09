@@ -44,8 +44,7 @@ use crate::pool::{gas_exchange, initial_pool};
 use crate::strain::{Ability, Registry, Strain, pigment_absorption, place_live_rock, seed_registry};
 use crate::transport::{
     diffuse_with, exchange_with_plume, hydrolyse, landing_sites_open, lift_sites, lift_with, mix_particles_with,
-    pore_pairs_open,
-    sand_mix_pairs, settle_with, surface_contacts_open, trap_with,
+    pore_pairs_open, sand_mix_pairs, settle_with, surface_contacts_open, trap_with,
 };
 
 /// Light is recomputed every minute of tank time.
@@ -160,6 +159,17 @@ pub struct World {
     /// Values derived from the state above; rebuilt whenever missing.
     #[serde(skip)]
     pub(crate) cache: Option<Box<Cache>>,
+}
+
+/// Where a slot lies, with its number there (`World::slot_place`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlotPlace {
+    /// A slot of the rock layer's grid.
+    Rock(usize),
+    /// A slot of the front layer's grid.
+    Front(usize),
+    /// A tile of the film on the front glass.
+    Glass(usize),
 }
 
 /// What `colony_current` reads for every colony: each layer's filled cells.
@@ -413,7 +423,8 @@ impl World {
         };
         let (current, _, _) = crate::hydro::solve_flow(&flow_input, &params.hydro, None);
         let vol = Volumes::with_front(&cfg, &grid, &front, &params, 1.0);
-        let n_slots = grid.n_slots() + front.n_slots();
+        let glass_base = grid.n_slots() + front.n_slots();
+        let n_slots = glass_base + crate::glass::n_tiles(grid.w, grid.h);
         let pool = initial_pool(&vol, &params);
         // pore water starts as the same seawater, in the rock insides and the front bed too
         let mut pore = PoreFields::new(n_slots);
@@ -423,8 +434,9 @@ impl World {
                 *amount = conc * water;
             }
         }
-        // new rock and sand carry phosphate and silicate that leach out over the first weeks
-        for slot in 0..n_slots {
+        // new rock and sand carry phosphate and silicate that leach out over the first weeks;
+        // the glass carries none
+        for slot in 0..glass_base {
             // the front bed is sand throughout
             let sand = slot >= grid.n_slots() || {
                 let (x, y) = grid.cell_of(slot);
@@ -629,21 +641,44 @@ impl World {
         }
     }
 
-    /// The number of slots of both layers.
-    pub fn n_slots(&self) -> usize {
+    /// The first glass tile's slot: the glass follows both layers' slots (`crate::glass`).
+    pub fn glass_base(&self) -> usize {
         self.grid.n_slots() + self.front.n_slots()
     }
 
-    /// The layer a slot lies in and its number in that layer's grid.
+    /// The number of slots: both layers', then one per glass tile.
+    pub fn n_slots(&self) -> usize {
+        self.glass_base() + crate::glass::n_tiles(self.grid.w, self.grid.h)
+    }
+
+    /// Where a slot lies: in the rock layer's grid, the front layer's, or on the glass, with
+    /// its number there.
+    pub fn slot_place(&self, slot: usize) -> SlotPlace {
+        let (rock, glass) = (self.grid.n_slots(), self.glass_base());
+        if slot < rock {
+            SlotPlace::Rock(slot)
+        } else if slot < glass {
+            SlotPlace::Front(slot - rock)
+        } else {
+            SlotPlace::Glass(slot - glass)
+        }
+    }
+
+    /// The layer a slot of a layer's grid lies in and its number in that grid; for slots
+    /// below `glass_base` only (the glass is no layer's: ask `slot_place`).
     pub fn place_of(&self, slot: usize) -> (Layer, usize) {
+        debug_assert!(slot < self.glass_base(), "slot {slot} is on the glass");
         let base = self.grid.n_slots();
         if slot < base { (Layer::Rock, slot) } else { (Layer::Front, slot - base) }
     }
 
     /// Whether a slot is a rock inside.
     fn is_inside(&self, slot: usize) -> bool {
-        let (layer, s) = self.place_of(slot);
-        self.layer_grid(layer).is_inside(s)
+        match self.slot_place(slot) {
+            SlotPlace::Rock(s) => self.grid.is_inside(s),
+            SlotPlace::Front(s) => self.front.is_inside(s),
+            SlotPlace::Glass(_) => false,
+        }
     }
 
     /// Concentrations in the open water, mol/m³.
@@ -1227,7 +1262,12 @@ impl World {
                 self.equip.pumps[k].x = nx;
                 self.equip.pumps[k].y = ny;
                 input.pumps[k] = self.equip.pumps[k].clone();
-                self.events.push(Event::PumpMoved { kind: pump.kind, from: (pump.x, pump.y), to: (nx, ny), step: self.step });
+                self.events.push(Event::PumpMoved {
+                    kind: pump.kind,
+                    from: (pump.x, pump.y),
+                    to: (nx, ny),
+                    step: self.step,
+                });
             }
         }
         self.pending_flow = Some(crate::hydro::PendingFlow {
@@ -2173,7 +2213,8 @@ impl World {
     /// also its face to the front layer's water. Nothing where there is no plume or no face.
     fn film_excess(&self, slot: usize, filled: &[Vec<bool>; 2]) -> [f64; N_PLUME] {
         let mut sum = [0.0; N_PLUME];
-        if self.plume.is_empty() {
+        // the glass stands away from the corals: its film meets no plume (author's call)
+        if self.plume.is_empty() || slot >= self.glass_base() {
             return sum;
         }
         let (layer, local) = self.place_of(slot);
@@ -2328,16 +2369,22 @@ impl World {
             }
             // the layer's grid, and every slot's new number
             let (old_rock, old_front) = (self.grid.n_slots(), self.front.n_slots());
+            let tiles = crate::glass::n_tiles(self.grid.w, self.grid.h);
             let (new_grid, local) = grid.with_rock_at(&cells);
+            // the glass follows both layers, tile for tile
+            let glass = (0..tiles).map(|t| Some(old_rock + old_front + t));
             let map: Vec<Option<usize>> = match layer {
                 Layer::Rock => local
                     .iter()
                     .map(|o| o.map(|s| s as usize))
                     .chain((0..old_front).map(|k| Some(old_rock + k)))
+                    .chain(glass)
                     .collect(),
-                Layer::Front => {
-                    (0..old_rock).map(Some).chain(local.iter().map(|o| o.map(|s| old_rock + s as usize))).collect()
-                }
+                Layer::Front => (0..old_rock)
+                    .map(Some)
+                    .chain(local.iter().map(|o| o.map(|s| old_rock + s as usize)))
+                    .chain(glass)
+                    .collect(),
             };
             match layer {
                 Layer::Rock => {
@@ -2520,9 +2567,10 @@ impl World {
         };
         let rows = self.profile_rows();
         (0..n)
-            .map(|slot| match self.place_of(slot) {
-                (Layer::Rock, s) => slice.at_surface(&self.grid, &rows, Some(&self.faces), s, &self.params),
-                (Layer::Front, s) => front.at_surface(&self.front, &rows, None, s, &self.params),
+            .map(|slot| match self.slot_place(slot) {
+                SlotPlace::Rock(s) => slice.at_surface(&self.grid, &rows, Some(&self.faces), s, &self.params),
+                SlotPlace::Front(s) => front.at_surface(&self.front, &rows, None, s, &self.params),
+                SlotPlace::Glass(_) => [0.0; N_BANDS],
             })
             .collect()
     }
@@ -3025,6 +3073,7 @@ mod tests {
     /// Re-pinned on 2026-12-08: algae and cyanobacteria pay their own upkeep, `microbe.maint_photo` (format 11, one parameter: a longer file), and the ammonia oxidisers' `vmax` is 36.
     /// Re-pinned on 2026-12-09 (the tank's flow): the pumps are jets with a place, a direction and a rate, and the parameters hold the `hydro` section (a longer file); the current is a fluid solve, solved again once a tank day.
     /// Re-pinned on 2026-12-09 (stage 3 rebased on the tank's flow, format 14): the grazers' stand-in death is lifted in the open water and on surfaces, faces included (`CellEnv::stand_in`); the file is unchanged in length.
+    /// Re-pinned on 2026-12-09 (stage 3, patch 2a): the front glass's tiles are slots after both layers', bare, their water the open water's (a longer file).
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -3032,7 +3081,7 @@ mod tests {
             w.step();
         }
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_419, 4_310_473));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_841_819, 276_400_960));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -3080,6 +3129,7 @@ mod tests {
     /// Re-pinned on 2026-12-08: algae and cyanobacteria pay their own upkeep, `microbe.maint_photo` (format 11, one parameter: a longer file), and the ammonia oxidisers' `vmax` is 36.
     /// Re-pinned on 2026-12-09 (the tank's flow): the pumps are jets with a place, a direction and a rate, and the parameters hold the `hydro` section (a longer file); the current is a fluid solve, solved again once a tank day.
     /// Re-pinned on 2026-12-09 (stage 3 rebased on the tank's flow, format 14): the grazers' stand-in death is lifted in the open water and on surfaces, faces included (`CellEnv::stand_in`); the file is unchanged in length.
+    /// Re-pinned on 2026-12-09 (stage 3, patch 2a): the front glass's tiles are slots after both layers', bare, their water the open water's (a longer file).
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -3092,7 +3142,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_443, 1_139_818_446));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_841_843, 1_619_118_135));
     }
 
     #[test]
@@ -4889,15 +4939,22 @@ mod tests {
 
     /// Per place (layer, cell, which slot of it): what the slot there holds of every field and
     /// of every strain.
+    /// A glass tile counts as layer 2, its tile number as its x, kind 3.
     fn by_place(w: &World) -> std::collections::BTreeMap<(usize, usize, usize, u8), Vec<f64>> {
         (0..w.n_slots())
             .map(|slot| {
-                let (layer, s) = w.place_of(slot);
-                let grid = w.layer_grid(layer);
-                let (x, y) = grid.cell_of(s);
                 let mut held: Vec<f64> = w.pore.f.iter().map(|f| f[slot]).collect();
                 held.extend(w.reg.strains.iter().map(|st| st.pore_c[slot]));
-                ((layer as usize, x, y, slot_kind(grid, s)), held)
+                let key = match w.slot_place(slot) {
+                    SlotPlace::Glass(t) => (2, t, 0, 3),
+                    _ => {
+                        let (layer, s) = w.place_of(slot);
+                        let grid = w.layer_grid(layer);
+                        let (x, y) = grid.cell_of(s);
+                        (layer as usize, x, y, slot_kind(grid, s))
+                    }
+                };
+                (key, held)
             })
             .collect()
     }
@@ -5008,7 +5065,7 @@ mod tests {
         }
         // a strain's best place lies behind the cells that will turn: the last slot of the slice
         let last = w.grid.n_slots() - 1;
-        let front_last = w.n_slots() - 1;
+        let front_last = w.glass_base() - 1;
         w.best_slot[0] = Some(last);
         w.best_slot[1] = Some(front_last);
         let place = |w: &World, slot: usize| {
@@ -5737,7 +5794,11 @@ mod tests {
         assert!(delivered.flow_job().is_none(), "nothing left to solve");
         // a delivery for another step is ignored
         let mut stray = w.clone();
-        stray.deliver_flow(at + 1, Current::still(w.grid.w, w.grid.h), crate::hydro::Report { iterations: 0, converged: true, residual: 0.0 });
+        stray.deliver_flow(
+            at + 1,
+            Current::still(w.grid.w, w.grid.h),
+            crate::hydro::Report { iterations: 0, converged: true, residual: 0.0 },
+        );
         assert!(stray.flow_job().is_some());
         for t in [&mut w, &mut delivered] {
             t.step = at - 1;
@@ -5778,7 +5839,8 @@ mod tests {
         let k = w.equip.pumps.iter().position(|p| p.kind == crate::flow::PumpKind::Turbine).unwrap();
         let (x, y) = (w.equip.pumps[k].x, w.equip.pumps[k].y);
         // the front bed rises over the turbine
-        let mut kinds: Vec<CellKind> = (0..w.front.w * w.front.h).map(|i| w.front.kind(i % w.front.w, i / w.front.w)).collect();
+        let mut kinds: Vec<CellKind> =
+            (0..w.front.w * w.front.h).map(|i| w.front.kind(i % w.front.w, i / w.front.w)).collect();
         for yy in y..w.front.h {
             kinds[yy * w.front.w + x] = CellKind::Sand;
         }
@@ -5790,7 +5852,11 @@ mod tests {
         assert_eq!(moved.x, x);
         assert_eq!(moved.y, y - 1, "the nearest water of its layer: the cell above");
         assert_eq!(w.front.kind(moved.x, moved.y), CellKind::Water);
-        assert!(w.events.iter().any(|e| matches!(e, Event::PumpMoved { from, to, .. } if *from == (x, y) && *to == (x, y - 1))));
+        assert!(
+            w.events
+                .iter()
+                .any(|e| matches!(e, Event::PumpMoved { from, to, .. } if *from == (x, y) && *to == (x, y - 1)))
+        );
         assert_eq!(w.pending_flow.as_ref().unwrap().input.as_ref().unwrap().pumps[k], *moved);
     }
 
@@ -5804,7 +5870,8 @@ mod tests {
         let m = w.params.hydro.cell_merge;
         assert_eq!(m, 2);
         // the other cells of the turbine's merged block become sand; its own stays water
-        let mut kinds: Vec<CellKind> = (0..w.front.w * w.front.h).map(|i| w.front.kind(i % w.front.w, i / w.front.w)).collect();
+        let mut kinds: Vec<CellKind> =
+            (0..w.front.w * w.front.h).map(|i| w.front.kind(i % w.front.w, i / w.front.w)).collect();
         for yy in (y / m) * m..(y / m + 1) * m {
             for xx in (x / m) * m..(x / m + 1) * m {
                 if (xx, yy) != (x, y) {
@@ -6777,7 +6844,8 @@ mod tests {
         let pool = w.conc_pool();
         for f in [Field::Dic, Field::Alk, Field::Ca, Field::O2, Field::No3] {
             assert!(pool[f as usize] > 0.0);
-            for slot in 0..w.n_slots() {
+            // (a glass tile behind the bed holds no water)
+            for slot in (0..w.n_slots()).filter(|&s| vol.pore_water_m3[s] > 0.0) {
                 let c = w.pore.f[f as usize][slot] / vol.pore_water_m3[slot];
                 assert!((c - pool[f as usize]).abs() <= 1e-12 * pool[f as usize], "{f:?} in slot {slot}");
             }
@@ -6817,6 +6885,52 @@ mod tests {
     }
 
     #[test]
+    fn glass_slots_follow_the_front_layers() {
+        let w = crate::testutil::small_world(7);
+        let tiles = crate::glass::n_tiles(w.grid.w, w.grid.h);
+        let g = w.glass_base();
+        assert_eq!(g, w.grid.n_slots() + w.front.n_slots());
+        assert_eq!(w.n_slots(), g + tiles);
+        assert_eq!(w.slot_place(0), SlotPlace::Rock(0));
+        assert_eq!(w.slot_place(w.grid.n_slots()), SlotPlace::Front(0));
+        assert_eq!(w.slot_place(g), SlotPlace::Glass(0));
+        assert_eq!(w.slot_place(g + tiles - 1), SlotPlace::Glass(tiles - 1));
+        assert_eq!(w.pore.f[0].len(), w.n_slots());
+        assert!(w.reg.strains.iter().all(|s| s.pore_c.len() == w.n_slots()));
+        // glass starts bare, its water the same seawater as the open water's, without the
+        // phosphate and silicate that new rock and sand leach
+        assert!(w.reg.strains.iter().all(|s| s.pore_c[g..].iter().all(|&c| c == 0.0)));
+        let vol = w.volumes();
+        let conc = w.conc_pool();
+        let open = (0..tiles).find(|&t| vol.pore_water_m3[g + t] > 0.0).expect("an open tile");
+        for f in [Field::O2, Field::Dic, Field::Tan] {
+            let held = w.pore.f[f as usize][g + open] / vol.pore_water_m3[g + open];
+            assert!((held - conc[f as usize]).abs() <= 1e-9 * conc[f as usize].abs().max(1e-12), "{f:?}");
+        }
+        w.check_shape().unwrap();
+    }
+
+    #[test]
+    fn front_rock_keeps_the_glass_films() {
+        let mut w = crate::testutil::small_world(3);
+        let (x, y) = crate::testutil::frag_site(&w, 0, Layer::Front, 0, 0);
+        w.add_frag(0, 0, Layer::Front, x, y).unwrap();
+        kill(&mut w, 0);
+        let tile = 5;
+        let g = w.glass_base();
+        w.reg.strains[0].pore_c[g + tile] = 3e-8;
+        let water = w.pore.f[Field::O2 as usize][g + tile];
+        let start = w.inventory();
+        assert!(w.skeleton_to_rock());
+        let g2 = w.glass_base();
+        assert!(g2 > g, "the front layer gained slots");
+        assert_eq!(w.reg.strains[0].pore_c[g2 + tile], 3e-8);
+        assert_eq!(w.pore.f[Field::O2 as usize][g2 + tile], water);
+        assert!(w.drift_since(start) < 1e-12);
+        w.check_shape().unwrap();
+    }
+
+    #[test]
     fn front_slots_follow_the_rock_layers() {
         let w = new_world(3);
         let (rock, front) = (w.grid.n_slots(), w.front.n_slots());
@@ -6824,18 +6938,20 @@ mod tests {
         assert_eq!(w.front, front_bed(&w.grid));
         assert_eq!(w.slot_base(Layer::Rock), 0);
         assert_eq!(w.slot_base(Layer::Front), rock);
-        assert_eq!(w.n_slots(), rock + front);
+        assert_eq!(w.glass_base(), rock + front);
+        assert_eq!(w.n_slots(), rock + front + crate::glass::n_tiles(w.grid.w, w.grid.h));
         assert_eq!(w.place_of(0), (Layer::Rock, 0));
         assert_eq!(w.place_of(rock - 1), (Layer::Rock, rock - 1));
         assert_eq!(w.place_of(rock), (Layer::Front, 0));
         assert_eq!(w.place_of(rock + front - 1), (Layer::Front, front - 1));
         assert_eq!(w.layer_grid(Layer::Front), &w.front);
         assert_eq!(w.layer_grid(Layer::Rock), &w.grid);
-        // every vector indexed by slot covers both layers
+        // every vector indexed by slot covers both layers and the glass
         let vol = w.volumes();
-        assert_eq!(vol.pore_water_m3.len(), rock + front);
-        assert!(w.pore.f.iter().all(|f| f.len() == rock + front));
-        assert!(w.reg.strains.iter().all(|s| s.pore_c.len() == rock + front));
+        let n = w.n_slots();
+        assert_eq!(vol.pore_water_m3.len(), n);
+        assert!(w.pore.f.iter().all(|f| f.len() == n));
+        assert!(w.reg.strains.iter().all(|s| s.pore_c.len() == n));
         w.check_shape().unwrap();
         // the bed starts as the slice's sand starts: seawater with the sand's phosphate and
         // silicate, and no films
@@ -7354,15 +7470,12 @@ mod tests {
         let ki_o2 = w.params.microbe.kin(Ability::Denit as usize).ki_o2;
         let vol = w.volumes();
         // the deepest rock inside (the slots after the insides are the drawn faces)
-        let inside =
-            (w.grid.n_porous()..w.grid.n_slots()).filter(|&s| w.grid.is_inside(s)).max_by_key(|&s| w.grid.cell_of(s).1).unwrap();
+        let inside = (w.grid.n_porous()..w.grid.n_slots())
+            .filter(|&s| w.grid.is_inside(s))
+            .max_by_key(|&s| w.grid.cell_of(s).1)
+            .unwrap();
         let surface = w.grid.surface_of(inside);
-        let face = w
-            .grid
-            .face_inside_pairs()
-            .into_iter()
-            .find(|&(_, i)| i as usize == inside)
-            .map(|(f, _)| f as usize);
+        let face = w.grid.face_inside_pairs().into_iter().find(|&(_, i)| i as usize == inside).map(|(f, _)| f as usize);
         assert!(face.is_some(), "every rock cell has a drawn face");
         let water = vol.pore_water_m3[inside];
         w.pore.f[Field::DomLC as usize][inside] = 1.0 * water;
@@ -7764,8 +7877,9 @@ mod tests {
         let (sx, sy) = (12..fh - 12)
             .flat_map(|fy| (12..fw - 12).map(move |fx| (fx, fy)))
             .find(|&(fx, fy)| {
-                (fy - 12..fy + 12)
-                    .all(|y| (fx - 2..fx + 2).all(|x| where_is(&still, crate::animal::Layer3::Rock, x, y) == Spot::Water))
+                (fy - 12..fy + 12).all(|y| {
+                    (fx - 2..fx + 2).all(|x| where_is(&still, crate::animal::Layer3::Rock, x, y) == Spot::Water)
+                })
             })
             .expect("open water");
         let after = |night_light: f32| {
