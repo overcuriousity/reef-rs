@@ -112,3 +112,12 @@ after one day 800 of its 874 open tiles carry a phototroph film; `POST /api/comm
 {"WipeGlass":{}}` took a cell's glass film from 5.9e-8 mol C to 0, and the day's log holds the
 command. The haze was **not looked at in a browser**: the browser extension was not connected
 and this machine has no Chromium for `tools/screenshots`. The owner's look at it is open.
+
+## Tisbe's behaviour: speed (2026-12-09)
+
+Search by staying, the night height and the escape jump (plan
+`2026-12-09-tisbe-behaviour.md`). Default tank (`reef new --seed 7`, made by each program), 2
+threads, `reef bench --steps 780`, each twice: **10.85 and 10.74 ms a step** at the plan's base
+(ee0e2b5), **10.57 and 10.54 ms** at its head (a890d7a): about **2 % faster**. The rule tastes one
+cell where it tasted five; the height scan runs for every copepod each step and costs less than
+that saving. Both normal suites together: 148 s, 1,146 tests.
