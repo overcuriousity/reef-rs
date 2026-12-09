@@ -3,7 +3,7 @@
 //! `motion`, `body` and `breed` act on. (Until 2026-12-08 these were a network's inputs and
 //! outputs.)
 
-pub const S_IN: usize = 24;
+pub const S_IN: usize = 29;
 pub const S_OUT: usize = 7;
 
 /// What an animal can sense, in this order; `senses::sense_rule` fills only those its rule reads.
@@ -29,6 +29,17 @@ pub const SIN_STAGE: usize = 18;
 /// The first of `SCENT_LEN` scent inputs (19 to 22).
 pub const SIN_SCENT: usize = 19;
 pub const SIN_ONE: usize = 23;
+/// The animal's heading, radians (as `Animal::heading`).
+pub const SIN_HEADING: usize = 24;
+/// A turn of its own for this step, from -1 to 1, the same on any thread count.
+pub const SIN_TURN: usize = 25;
+/// Its height above the nearest rock, sand or coral below it in its layer, metres, at most
+/// `senses::HEIGHT_CAP_M`.
+pub const SIN_HEIGHT: usize = 26;
+/// The way away from the coral beside it, a unit vector (x along the tank, y down): straight up
+/// when corals on opposite sides cancel, 0 with no coral beside it.
+pub const SIN_CORAL_X: usize = 27;
+pub const SIN_CORAL_Y: usize = 28;
 
 /// What an animal's rule asks for, each from 0 to 1.
 pub const SOUT_DIR_X: usize = 0;

@@ -7,7 +7,7 @@ use crate::animal::brain::*;
 use crate::animal::rule::Rule;
 use crate::animal::species::{AnimalDef, SCENT_LEN};
 use crate::animal::{Animal, Animals, Layer3};
-use crate::config::{FINE, Layer};
+use crate::config::{FINE, FINE_M, Layer};
 use crate::coral::FREE;
 use crate::current::{BACK_SLABS, FRONT_SLABS, ROCK_SLABS};
 use crate::fields::{Field, N_FIELDS};
@@ -279,11 +279,36 @@ fn log_scaled(value: f64, reference: f64) -> f32 {
     (1.0 + value.max(0.0) / reference).ln() as f32
 }
 
+/// The highest a swarm animal senses itself above the surface below it, metres: the top of the
+/// range of Tisbe's `rise_height` (design 2026-12-09, section 2).
+pub const HEIGHT_CAP_M: f64 = 1.0;
+/// The salt of an animal's turn of its own (`SIN_TURN`).
+const TURN_SALT: u64 = 0xA41B_0010;
+
+/// The way away from the coral among an animal's four neighbours, in the order down, left,
+/// right, up: the negated sum of their offsets, as a unit vector (x along the tank, y down);
+/// straight up when they cancel, (0, 0) without coral.
+pub(crate) fn away_from_coral(coral: [bool; 4]) -> (f32, f32) {
+    if !coral.iter().any(|&c| c) {
+        return (0.0, 0.0);
+    }
+    let (mut x, mut y) = (0.0f32, 0.0f32);
+    for (&(dx, dy), &c) in [(0.0, 1.0), (-1.0, 0.0), (1.0, 0.0), (0.0, -1.0)].iter().zip(&coral) {
+        if c {
+            x -= dx;
+            y -= dy;
+        }
+    }
+    let len = (x * x + y * y).sqrt();
+    if len == 0.0 { (0.0, -1.0) } else { (x / len, y / len) }
+}
+
 /// What an animal senses for its species' rule (design 2026-12-08, section 2): only the senses
-/// the rule reads; every other entry is 0. Tisbe reads the light at its cell, the taste of food
-/// here and one fine cell up, right, down and left (as differences from here), whether it
-/// stands on a surface, whether a coral is beside it, and its reserve as a share of the most it
-/// holds.
+/// the rule reads; every other entry is 0. Tisbe reads the light at its cell, the food where it
+/// stands, whether it stands on a surface, whether a coral is beside it and which way is away
+/// from it, its reserve as a share of the most it holds, its heading, a turn of its own drawn
+/// from its id and the step, and its height above the rock, sand or coral below it (design
+/// 2026-12-09).
 pub(crate) fn sense_rule(w: &World, cache: &Cache, def: &AnimalDef, g: &Animal) -> [f32; S_IN] {
     let mut x = [0.0f32; S_IN];
     match def.rule {
@@ -292,19 +317,23 @@ pub(crate) fn sense_rule(w: &World, cache: &Cache, def: &AnimalDef, g: &Animal) 
             let (sx, sy) = (fx as i64, fy as i64);
             x[SIN_LIGHT] = log_scaled(par_at(w, g.layer, fx, fy), 100.0);
             let food = |dx: i64, dy: i64| log_scaled(food_at(w, cache, def, g.layer, sx + dx, sy + dy), 0.05);
-            let here = food(0, 0);
-            x[SIN_FOOD_HERE] = here;
-            x[SIN_TASTE_UP] = food(0, -1) - here;
-            x[SIN_TASTE_RIGHT] = food(1, 0) - here;
-            x[SIN_TASTE_DOWN] = food(0, 1) - here;
-            x[SIN_TASTE_LEFT] = food(-1, 0) - here;
+            x[SIN_FOOD_HERE] = food(0, 0);
             let spot_of = |dx: i64, dy: i64| {
                 let (nx, ny) = (sx + dx, sy + dy);
                 if nx < 0 || ny < 0 { Spot::Outside } else { where_is(w, g.layer, nx as usize, ny as usize) }
             };
             x[SIN_TOUCH_SOLID] = matches!(where_is(w, g.layer, fx, fy), Spot::Surface { .. }) as u8 as f32;
-            x[SIN_TOUCH_CORAL] =
-                [(0, 1), (-1, 0), (1, 0), (0, -1)].iter().any(|&(dx, dy)| spot_of(dx, dy) == Spot::Coral) as u8 as f32;
+            let coral = [(0, 1), (-1, 0), (1, 0), (0, -1)].map(|(dx, dy)| spot_of(dx, dy) == Spot::Coral);
+            x[SIN_TOUCH_CORAL] = coral.iter().any(|&c| c) as u8 as f32;
+            (x[SIN_CORAL_X], x[SIN_CORAL_Y]) = away_from_coral(coral);
+            x[SIN_HEADING] = g.heading;
+            x[SIN_TURN] = (2.0 * crate::rng::unit(crate::rng::hash64(TURN_SALT, g.id, w.step, 0)) - 1.0) as f32;
+            // down its column to the first rock, sand or coral, or the tank's floor
+            let most = (HEIGHT_CAP_M / FINE_M) as usize;
+            let below = (1..=most)
+                .find(|&k| !matches!(spot_of(0, k as i64), Spot::Water | Spot::Surface { .. }))
+                .map_or(most, |k| k - 1);
+            x[SIN_HEIGHT] = (below as f64 * FINE_M).min(HEIGHT_CAP_M) as f32;
             let room = g.c * def.body.reserve_max;
             x[SIN_RESERVE] = if room > 0.0 { (g.reserve / room).clamp(0.0, 1.0) as f32 } else { 0.0 };
         }
@@ -424,6 +453,92 @@ pub(crate) mod tests {
         VISITS.with(|v| v.set(0));
         ScentMap::build(&a, &w);
         assert_eq!(VISITS.with(|v| v.get()), 37);
+    }
+
+    /// The senses of copepod `a` in world `w`.
+    fn tisbe_senses(w: &World, a: &Animal) -> [f32; S_IN] {
+        let cache = w.build_cache();
+        sense_rule(w, &cache, &w.animals.defs[0], a)
+    }
+
+    #[test]
+    fn tisbe_senses_its_heading_and_a_turn_of_its_own() {
+        let mut w = crate::testutil::small_world_with_copepods(3);
+        let ((fx, fy), _) = above_rock(&w);
+        let (x, y) = (fx as f32 + 0.5, fy as f32 + 0.5);
+        let mut a = animal(7, x, y);
+        a.heading = 1.25;
+        let b = animal(8, x, y);
+        let (sa, sb) = (tisbe_senses(&w, &a), tisbe_senses(&w, &b));
+        assert_eq!(sa[SIN_HEADING], 1.25);
+        assert!((-1.0..=1.0).contains(&sa[SIN_TURN]) && (-1.0..=1.0).contains(&sb[SIN_TURN]));
+        assert_ne!(sa[SIN_TURN], sb[SIN_TURN], "each its own turn");
+        assert_eq!(tisbe_senses(&w, &a)[SIN_TURN], sa[SIN_TURN], "the same animal and step, the same turn");
+        w.step += 1;
+        assert_ne!(tisbe_senses(&w, &a)[SIN_TURN], sa[SIN_TURN], "another step, another turn");
+    }
+
+    #[test]
+    fn tisbe_senses_its_height_above_the_surface_below() {
+        let w = crate::testutil::small_world_with_copepods(3);
+        let ((fx, fy), _) = above_rock(&w);
+        let at = |k: usize| tisbe_senses(&w, &animal(1, fx as f32 + 0.5, (fy - k) as f32 + 0.5))[SIN_HEIGHT];
+        assert_eq!(at(0), 0.0, "right on the rock");
+        let k = (1..fy).take_while(|&k| where_is(&w, Layer3::Rock, fx, fy - k) != Spot::Solid).last().unwrap().min(5);
+        assert!((at(k) as f64 - k as f64 * FINE_M).abs() < 1e-6, "{} at {k} cells", at(k));
+        // no solid within reach below: the cap
+        let open = |w: &World| {
+            (0..w.grid.w * FINE).find(|&x| (0..w.grid.h * FINE).all(|y| where_is(w, Layer3::Back, x, y) != Spot::Solid))
+        };
+        let x = open(&w).expect("a back column without solid");
+        let top = tisbe_senses(&w, &{
+            let mut a = animal(1, x as f32 + 0.5, 0.5);
+            a.layer = Layer3::Back;
+            a
+        })[SIN_HEIGHT];
+        let reach = (w.grid.h * FINE - 1) as f64 * FINE_M;
+        assert!((top as f64 - reach.min(HEIGHT_CAP_M)).abs() < 1e-6, "{top}");
+        assert!(top as f64 <= HEIGHT_CAP_M);
+    }
+
+    #[test]
+    fn the_way_away_from_coral() {
+        // neighbours in the order down, left, right, up
+        assert_eq!(away_from_coral([false, false, true, false]), (-1.0, 0.0), "coral right: left");
+        assert_eq!(away_from_coral([true, false, false, false]), (0.0, -1.0), "coral below: up");
+        assert_eq!(away_from_coral([false, true, true, false]), (0.0, -1.0), "left and right cancel: up");
+        assert_eq!(away_from_coral([false; 4]), (0.0, 0.0), "no coral: none");
+        let (x, y) = away_from_coral([true, false, true, false]);
+        assert!((x * x + y * y - 1.0).abs() < 1e-6 && x < 0.0 && y < 0.0, "below and right: up and left");
+    }
+
+    #[test]
+    fn tisbe_senses_which_side_a_coral_touches() {
+        let w = crate::testutil::coral_world(3);
+        let (fw, fh) = (w.grid.w * FINE, w.grid.h * FINE);
+        let spot = |x: usize, y: usize| where_is(&w, Layer3::Rock, x, y);
+        let (x, y) = (1..fw - 1)
+            .flat_map(|x| (1..fh - 1).map(move |y| (x, y)))
+            .find(|&(x, y)| {
+                matches!(spot(x, y), Spot::Water | Spot::Surface { .. })
+                    && spot(x + 1, y) == Spot::Coral
+                    && [spot(x - 1, y), spot(x, y + 1), spot(x, y - 1)].iter().all(|s| *s != Spot::Coral)
+            })
+            .expect("a cell with coral only to its right");
+        let s = tisbe_senses(&w, &animal(1, x as f32 + 0.5, y as f32 + 0.5));
+        assert_eq!((s[SIN_TOUCH_CORAL], s[SIN_CORAL_X], s[SIN_CORAL_Y]), (1.0, -1.0, 0.0));
+        let ((fx, fy), _) = above_rock(&w);
+        let s = tisbe_senses(&w, &animal(1, fx as f32 + 0.5, fy as f32 + 0.5));
+        assert_eq!((s[SIN_TOUCH_CORAL], s[SIN_CORAL_X], s[SIN_CORAL_Y]), (0.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn tisbe_no_longer_tastes_around_it() {
+        let w = crate::testutil::small_world_with_copepods(3);
+        let ((fx, fy), _) = above_rock(&w);
+        let s = tisbe_senses(&w, &animal(1, fx as f32 + 0.5, fy as f32 + 0.5));
+        assert_eq!([s[SIN_TASTE_UP], s[SIN_TASTE_RIGHT], s[SIN_TASTE_DOWN], s[SIN_TASTE_LEFT]], [0.0; 4]);
+        assert!(s[SIN_FOOD_HERE] > 0.0, "the food where it stands is still tasted");
     }
 
     #[test]
