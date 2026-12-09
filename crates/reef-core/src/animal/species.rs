@@ -63,6 +63,8 @@ pub struct AnimalBody {
     pub graze_rate: f64,
     pub speed_swim: f64,
     pub speed_crawl: f64,
+    /// How far one escape jump carries it, mm.
+    pub jump_mm: f64,
     /// Total ammonia nitrogen at which stress is full, mol per m³.
     pub tan_tol: f64,
     /// Nitrite at which stress is full, mol per m³.
@@ -267,6 +269,7 @@ impl AnimalDef {
             ("body.graze_rate", b.graze_rate),
             ("body.speed_swim", b.speed_swim),
             ("body.speed_crawl", b.speed_crawl),
+            ("body.jump_mm", b.jump_mm),
             ("body.tan_tol", b.tan_tol),
             ("body.no2_tol", b.no2_tol),
             ("body.lifespan_days", b.lifespan_days),
@@ -396,6 +399,7 @@ mod tests {
             ("graze_rate", b.graze_rate),
             ("speed_swim", b.speed_swim),
             ("speed_crawl", b.speed_crawl),
+            ("jump_mm", b.jump_mm),
             ("lifespan_days", b.lifespan_days),
             ("starve_days", b.starve_days),
             ("brood_size", b.brood_size),
@@ -441,6 +445,7 @@ mod tests {
         assert!(broken(&|d| d.stages.clear()).contains("stage"));
         assert!(broken(&|d| d.diet.foods[0].1 = 2.0).contains("diet"));
         assert!(broken(&|d| d.body.temp_max = d.body.temp_min - 1.0).contains("temp"));
+        assert!(broken(&|d| d.body.jump_mm = 0.0).contains("body.jump_mm"));
     }
 
     #[test]
@@ -458,6 +463,7 @@ mod tests {
             t.dials[4].start as f64, t.body.brood_reserve as f32 as f64,
             "breeding starts at the body's own check"
         );
+        assert_eq!(t.body.jump_mm, 8.0, "a jump is the same for one head and for ten");
         let one = tisbe_of(1);
         let (b, h) = (&t.body, &one.body);
         for (what, ten, head) in [
