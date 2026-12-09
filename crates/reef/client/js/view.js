@@ -9,7 +9,7 @@
 //
 // - The tank: the scene's picture, or once a coral scene is set (coralscene.js) its picture,
 //   the scene's with the corals and the front layer over it (one canvas pixel per art pixel,
-//   kept off screen), the part from the pan's offsets on. A tank longer than the screen
+//   kept off screen), seen through the film on the front glass (glass.js; `setGlass`), the part from the pan's offsets on. A tank longer than the screen
 //   drifts by (fit.js: Pan) and is dragged with a mouse, pen or finger; a shorter one stands
 //   in the middle of the room. The mouse wheel zooms in whole steps from the fitted size to
 //   ZOOM_MAX times it, about the pointer; zoomed, the picture is dragged along and up and
@@ -42,6 +42,7 @@ import { SHAFTS } from "./palette.js";
 import { SHAFT_STEP_PX, shaftBands, shaftField, shaftPixels } from "./shafts.js";
 import { fit, Pan, wheelSteps, wholeZoom } from "./fit.js";
 import { drawSurround } from "./surround.js";
+import { hazePixels } from "./glass.js";
 
 // The longest time one animation frame may stand for, seconds: a tab that was hidden does
 // not jump along the tank when it is shown again.
@@ -90,6 +91,9 @@ export class View {
     // top, w, h, rgba }` in the picture's art pixels (nulls are skipped), asked whenever the
     // picture is put on the off-screen canvas; whoever changes what it gives calls `draw`.
     this.overlay = null;
+    // the film on the front glass (setGlass), and the picture seen through it
+    this.glass = null;
+    this.hazed = null;
     this.overCanvas = document.createElement("canvas");
     this.overCtx = this.overCanvas.getContext("2d");
     // when the rays were last moved on (browser milliseconds)
@@ -186,10 +190,27 @@ export class View {
     const moving = this.coralScene !== null && (this.corals.moving || this.coralScene.moving);
     if (!this.pictureChanged && !moving) return;
     if (this.coralScene) this.coralScene.draw(this.tank, this.corals, ms);
-    this.pictureCtx.putImageData(this.image, 0, 0);
+    this.pictureCtx.putImageData(this.seenThroughGlass(), 0, 0);
     if (this.overlay) for (const over of this.overlay()) if (over) this.drawOver(over);
     this.pictureChanged = false;
     this.dirty = true;
+  }
+
+  // The film on the front glass to draw over the picture (glass.js): `{ tints, tilesW, tilesH,
+  // tilePx }`, or null for clean glass.
+  setGlass(glass) {
+    this.glass = glass;
+    this.draw();
+  }
+
+  // The picture as seen through the front glass: the picture itself while the glass is clean.
+  seenThroughGlass() {
+    const g = this.glass;
+    if (!g) return this.image;
+    const { width, height } = this.image;
+    if (!this.hazed || this.hazed.width !== width || this.hazed.height !== height) this.hazed = new ImageData(width, height);
+    const drawn = hazePixels(this.image.data, this.hazed.data, width, height, g.tints, g.tilesW, g.tilesH, g.tilePx);
+    return drawn ? this.hazed : this.image;
   }
 
   // One image of the overlay over the picture, by its alpha (putImageData would replace the

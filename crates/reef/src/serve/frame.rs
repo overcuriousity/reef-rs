@@ -13,7 +13,8 @@ use serde::Serialize;
 
 use super::corals::{self, ColonyRow, FLOW_FULL_M_S, SpeciesRow};
 use super::pictures::{
-    Pictures, TAG_ANIMALS, TAG_CORAL_STATE, TAG_CURRENT, TAG_FILMS, TAG_KINDS, TAG_LIGHT, TAG_SHAPES, WIRE_ORDER,
+    Pictures, TAG_ANIMALS, TAG_CORAL_STATE, TAG_CURRENT, TAG_FILMS, TAG_GLASS, TAG_KINDS, TAG_LIGHT, TAG_SHAPES,
+    WIRE_ORDER,
 };
 use super::wire::PROTOCOL;
 
@@ -166,6 +167,8 @@ pub struct Hello {
     /// Each slab's share of the depth, from the front glass back; they sum to 1.
     pub slab_share: [f32; SLABS],
     pub band_centres_nm: [f64; N_BANDS],
+    /// The edge of a glass tile, environment cells (`reef_core::glass::GLASS_TILE`).
+    pub glass_tile: usize,
     pub lamp_channels: Vec<String>,
     pub max_viewers: usize,
     /// Seconds of tank time per step.
@@ -223,6 +226,7 @@ impl Frame {
         let films_due = previous.is_none_or(|p| step / FILMS_EVERY != p.step / FILMS_EVERY);
         if films_due || kinds_changed {
             pictures.set(TAG_FILMS, Arc::new(films(world)));
+            pictures.set(TAG_GLASS, Arc::new(glass(world)));
         }
         // The world recomputes its light field every light step and at once after a lamp
         // command (`World::light_epoch` counts both); the light is compared whenever it was
@@ -401,6 +405,31 @@ fn films(world: &World) -> Vec<u8> {
     depth.iter().flat_map(|d| d.map(|v| to_byte((-v).exp()))).collect()
 }
 
+/// Transmission of the film on each tile of the front glass, per band: `exp(-a C / A)` summed
+/// over the pigmented strains on the tile, `A` its open area (`glass::open_share` of a full
+/// tile's). One entry per tile, in tile order (`reef_core::glass`); a tile with no open water
+/// behind it is clear.
+fn glass(world: &World) -> Vec<u8> {
+    use reef_core::glass::{n_tiles, open_share, tile_area_m2};
+    let base = world.glass_base();
+    let areas: Vec<f64> = (0..n_tiles(world.grid.w, world.grid.h))
+        .map(|t| open_share(&world.front, None, t) * tile_area_m2(&world.cfg))
+        .collect();
+    let mut depth = vec![[0.0f64; N_BANDS]; areas.len()];
+    for s in world.reg.strains.iter().filter(|s| s.pigment != Pigment::None) {
+        let a = pigment_absorption(s.pigment, &world.params);
+        for (t, d) in depth.iter_mut().enumerate() {
+            let c = s.pore_c[base + t];
+            if c > 0.0 && areas[t] > 0.0 {
+                for b in 0..N_BANDS {
+                    d[b] += a[b] as f64 * c / areas[t];
+                }
+            }
+        }
+    }
+    depth.iter().flat_map(|d| d.map(|v| to_byte((-v).exp()))).collect()
+}
+
 /// Photon flux per band at the surface with every channel at level 1, caps not applied.
 /// What the picture calls full light: the photon flux per band at the surface of the tank's
 /// lamp with every channel at full power, at the greatest strength the key holder can set
@@ -479,6 +508,7 @@ pub fn hello(world: &World, max_viewers: usize) -> Hello {
         slabs: SLABS,
         slab_share: slab_shares().map(|s| s as f32),
         band_centres_nm: std::array::from_fn(band_centre_nm),
+        glass_tile: reef_core::glass::GLASS_TILE,
         lamp_channels: world.equip.lamp.channels.iter().map(|c| c.name.clone()).collect(),
         max_viewers,
         step_s: DT_S as u32,
@@ -497,6 +527,40 @@ mod tests {
 
     fn world() -> World {
         crate::test_world::small(3, 0)
+    }
+
+    #[test]
+    fn the_glass_picture_has_one_entry_per_tile() {
+        let w = world();
+        let g = glass(&w);
+        assert_eq!(g.len(), reef_core::glass::n_tiles(w.grid.w, w.grid.h) * N_BANDS);
+        assert!(g.iter().all(|&b| b == 255), "bare glass is clear");
+        let h = hello(&w, 1);
+        assert_eq!(h.glass_tile, reef_core::glass::GLASS_TILE);
+    }
+
+    #[test]
+    fn a_film_on_the_glass_darkens_its_tile() {
+        let mut w = world();
+        let photo = w.reg.strains.iter().position(|s| s.pigment != Pigment::None).unwrap();
+        let base = w.glass_base();
+        w.reg.strains[photo].pore_c[base] = 1e-4;
+        let g = glass(&w);
+        assert!(g[..N_BANDS].iter().any(|&b| b < 255), "tile 0 is tinted");
+        assert!(g[N_BANDS..].iter().all(|&b| b == 255), "the others are clear");
+        // a closed tile sends clear glass, whatever is booked there
+        let closed = (0..reef_core::glass::n_tiles(w.grid.w, w.grid.h))
+            .find(|&t| reef_core::glass::open_share(&w.front, None, t) == 0.0)
+            .unwrap();
+        w.reg.strains[photo].pore_c[base + closed] = 1e-4;
+        assert!(glass(&w)[closed * N_BANDS..(closed + 1) * N_BANDS].iter().all(|&b| b == 255));
+    }
+
+    #[test]
+    fn glass_comes_with_the_films() {
+        let w = world();
+        let f = Frame::of(&w, None, Mode::Live, Vec::new());
+        assert!(f.pictures.sent(TAG_GLASS).is_some() && f.pictures.sent(TAG_FILMS).is_some());
     }
 
     /// Frames for `steps` in order, each built on the one before.

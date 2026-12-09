@@ -384,15 +384,21 @@ fn layer_byte(v: f64, lo: f64, hi: f64, log: bool) -> u8 {
 fn layer(world: &World, name: &str) -> Result<Value, InspectError> {
     let g = &world.grid;
     let fg = &world.front;
-    let cells = |values: Vec<Option<f64>>, front: Vec<Option<f64>>, unit: &str, log: bool| {
-        let most = values.iter().chain(&front).flatten().fold(0.0f64, |m, v| m.max(*v));
-        let hi = if most > 0.0 { most } else { 1.0 };
-        let lo = if log { hi / LAYER_LOG_SPAN } else { 0.0 };
-        let bytes = |values: &[Option<f64>]| -> Vec<u8> {
-            values.iter().map(|v| v.map_or(LAYER_NONE, |v| layer_byte(v, lo, hi, log))).collect()
+    // `glass`: per tile of the front glass, on the same scale (empty where the layer has none)
+    let cells_with =
+        |values: Vec<Option<f64>>, front: Vec<Option<f64>>, glass: Vec<Option<f64>>, unit: &str, log: bool| {
+            let most = values.iter().chain(&front).chain(&glass).flatten().fold(0.0f64, |m, v| m.max(*v));
+            let hi = if most > 0.0 { most } else { 1.0 };
+            let lo = if log { hi / LAYER_LOG_SPAN } else { 0.0 };
+            let bytes = |values: &[Option<f64>]| -> Vec<u8> {
+                values.iter().map(|v| v.map_or(LAYER_NONE, |v| layer_byte(v, lo, hi, log))).collect()
+            };
+            json!({ "name": name, "w": g.w, "h": g.h, "unit": unit, "lo": lo, "hi": hi, "log": log,
+            "cells": bytes(&values), "front": bytes(&front), "glass": bytes(&glass),
+            "glass_tile": reef_core::glass::GLASS_TILE })
         };
-        json!({ "name": name, "w": g.w, "h": g.h, "unit": unit, "lo": lo, "hi": hi, "log": log,
-            "cells": bytes(&values), "front": bytes(&front) })
+    let cells = |values: Vec<Option<f64>>, front: Vec<Option<f64>>, unit: &str, log: bool| {
+        cells_with(values, front, Vec::new(), unit, log)
     };
     // per cell of the front layer, `value` of its sand slot (numbered in the front layer)
     let front_sand = |value: &dyn Fn(usize) -> f64| -> Vec<Option<f64>> {
@@ -413,9 +419,13 @@ fn layer(world: &World, name: &str) -> Result<Value, InspectError> {
                     .map(|slot| at(slot) + g.inside_of(slot).map_or(0.0, at) + g.face_of(slot).map_or(0.0, at))
             })
             .collect();
-        // the front layer's slots are numbered on from the slice's
+        // the front layer's slots are numbered on from the slice's, the glass's after them
         let base = g.n_slots();
-        cells(values, front_sand(&|s| at(base + s)), "mol C", true)
+        let glass_base = world.glass_base();
+        let glass = (0..reef_core::glass::n_tiles(g.w, g.h))
+            .map(|t| (reef_core::glass::open_share(fg, None, t) > 0.0).then(|| at(glass_base + t)))
+            .collect();
+        cells_with(values, front_sand(&|s| at(base + s)), glass, "mol C", true)
     };
     let colonies = |value: &dyn Fn(usize) -> f64| {
         let rows: Vec<Value> = world
@@ -530,6 +540,14 @@ fn cell(world: &World, x: usize, y: usize) -> Result<Value, InspectError> {
     if x >= g.w || y >= g.h {
         return Err(InspectError::NotFound(format!("no cell at ({x}, {y})")));
     }
+    let vol = world.volumes();
+    // the film on the glass in front of the cell, where water lies behind the pane
+    let tile = reef_core::glass::tile_of(x, y, g.w);
+    let glass = (reef_core::glass::open_share(&world.front, None, tile) > 0.0).then(|| {
+        let slot = world.glass_base() + tile;
+        let (pore, strains) = slot_readings(world, slot, vol.pore_water_m3[slot]);
+        json!({ "tile": tile, "pore": pore, "strains": strains })
+    });
     let Some(slot) = g.slot(x, y) else {
         let cells = world.light_cells();
         let light = &cells.cell[y * g.w + x];
@@ -539,16 +557,16 @@ fn cell(world: &World, x: usize, y: usize) -> Result<Value, InspectError> {
             "band_nm": (0..N_BANDS).map(band_centre_nm).collect::<Vec<_>>(),
             "par": LightField::par(light),
             "current": current_at(world, x, y),
+            "glass": glass,
         }));
     };
-    let vol = world.volumes();
     // a rock cell: the keys at the top are its drawn face's; its back and inside follow in
     // the same form
     let drawn = g.face_of(slot).unwrap_or(slot);
     let (pore, strains) = slot_readings(world, drawn, vol.pore_water_m3[drawn]);
     let kind = if g.kind(x, y) == CellKind::Rock { "rock" } else { "sand" };
     let mut v = json!({ "x": x, "y": y, "kind": kind, "pore": pore, "strains": strains,
-        "current": current_at(world, x, y) });
+        "current": current_at(world, x, y), "glass": glass });
     if drawn != slot {
         let (pore, strains) = slot_readings(world, slot, vol.pore_water_m3[slot]);
         v["back"] = json!({ "pore": pore, "strains": strains });
@@ -1004,6 +1022,32 @@ mod tests {
         let v = answer(&w, &Question::Layer { name: "light".into() }, false).unwrap();
         let top = (0..fg.h).find(|&y| fg.kind(x, y) == CellKind::Sand).unwrap();
         assert!(v["front"][top * fg.w + x].as_u64().unwrap() != LAYER_NONE as u64);
+    }
+
+    #[test]
+    fn a_microbe_layer_shows_the_glass_on_the_same_scale() {
+        let mut w = world(7);
+        for s in &mut w.reg.strains {
+            s.pore_c.iter_mut().for_each(|c| *c = 0.0);
+        }
+        let i = w.reg.strains.iter().position(|s| s.has(Ability::Photo)).expect("a phototroph");
+        let tiles = reef_core::glass::n_tiles(w.grid.w, w.grid.h);
+        let t = (0..tiles).find(|&t| reef_core::glass::open_share(&w.front, None, t) == 1.0).unwrap();
+        let g = w.glass_base();
+        w.reg.strains[i].pore_c[g + t] = 1e-9;
+        let v = answer(&w, &Question::Layer { name: "phototrophs".into() }, false).unwrap();
+        assert_eq!(v["hi"].as_f64().unwrap(), 1e-9, "the glass counts toward the scale");
+        let glass = v["glass"].as_array().unwrap();
+        assert_eq!(glass.len(), tiles);
+        assert_eq!(glass[t].as_u64().unwrap(), 254);
+        assert_eq!(v["glass_tile"], reef_core::glass::GLASS_TILE);
+        let closed = (0..tiles).find(|&t| reef_core::glass::open_share(&w.front, None, t) == 0.0).unwrap();
+        assert_eq!(glass[closed].as_u64().unwrap(), LAYER_NONE as u64, "no glass film behind sand");
+        // a cell's answer holds the film on the glass in front of it
+        let (x, y) = reef_core::glass::tile_cells(t, w.grid.w, w.grid.h).next().unwrap();
+        let c = answer(&w, &Question::Cell { x, y }, false).unwrap();
+        assert_eq!(c["glass"]["tile"], t);
+        assert_eq!(c["glass"]["strains"][0]["mol_c"].as_f64().unwrap(), 1e-9);
     }
 
     #[test]
@@ -1872,5 +1916,4 @@ mod tests {
         let sand = answer(&w, &Question::Cell { x, y: fy }, false).unwrap();
         assert!(sand["current"]["front"].is_null(), "{}", sand["current"]);
     }
-
 }

@@ -1,10 +1,10 @@
 // Reading the stream (pure: no DOM, no network). The wire format is described in the module
-// docs of crates/reef/src/serve/wire.rs; this page reads protocol 8 only.
+// docs of crates/reef/src/serve/wire.rs; this page reads protocol 9 only.
 
 import { parseShapes, parseState, parseCurrent } from "./corals.js";
 import { parseAnimals } from "./animals.js";
 
-export const PROTOCOL = 8;
+export const PROTOCOL = 9;
 
 // Hello named a protocol this page does not read. `got` is the number the server sent.
 export class ProtocolMismatch extends Error {
@@ -23,6 +23,7 @@ export const CORAL_STATE = 4;
 export const CURRENT = 5;
 export const KINDS = 6;
 export const ANIMALS = 7;
+export const GLASS = 8;
 
 // A binary message: a tag byte, the step as a little-endian u64, then the picture in zlib
 // format, left compressed in `body` (a view on `buf`, not a copy).
@@ -61,6 +62,7 @@ export class Tank {
     this.current = null;
     // the animals picture, parsed (animals.js: parseAnimals), or null until one comes
     this.animals = null;
+    this.glass = null;
     // true for the first frame after one of a larger step (a rollback)
     this.wentBack = false;
     // per cell of the rock layer, row-major: the cell's slot in the films picture, -1 for
@@ -96,6 +98,7 @@ export class Tank {
         this.coralState = null;
         this.current = null;
         this.animals = null;
+        this.glass = null;
         return "none";
       }
       // checked before anything is kept, so that a malformed hello changes nothing
@@ -119,6 +122,7 @@ export class Tank {
         this.coralState = null;
         this.current = null;
         this.animals = null;
+        this.glass = null;
         this.wentBack = false;
       }
       return "hello";
@@ -140,7 +144,8 @@ export class Tank {
 
   // An inflated picture. False, and ignored, without hello, for an unknown tag, or when the
   // length does not fit the tank (two bytes per cell for the kinds, 16 bands per slot of the
-  // kinds now held for films, per cell for light, three per cell and slab for the current).
+  // kinds now held for films, per cell for light, three per cell and slab for the current,
+  // per glass tile for the glass).
   // Kinds that differ from those held number the slots anew, and the films held from before
   // them are dropped. A light picture's gain is the `light_gain` of the frame held (the frame
   // that announced it comes before it; 1 where the frame has none).
@@ -211,6 +216,18 @@ export class Tank {
       const animals = parseAnimals(bytes);
       if (animals === null) return false;
       this.animals = animals;
+      return true;
+    }
+    if (tag === GLASS) {
+      // 16 bands per tile of hello's `glass_tile` cells, the edge tiles cut by the tank
+      const edge = this.hello.glass_tile;
+      if (!(edge > 0)) return false;
+      const wide = Math.ceil(this.hello.width / edge);
+      const high = Math.ceil(this.hello.height / edge);
+      if (bytes.length !== wide * high * bands) return false;
+      this.glass = bytes;
+      this.glassTilesWide = wide;
+      this.glassTilesHigh = high;
       return true;
     }
     return false;

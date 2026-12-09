@@ -312,7 +312,7 @@ test("motes_behind_the_rock_are_hidden_by_it", () => {
 const BAND_NM = Array.from({ length: B }, (_, b) => 390 + 20 * b);
 function hello() {
   return {
-    protocol: 8,
+    protocol: 9,
     cell_mm: 6,
     cfg: { length_cells: 8, depth_m: 0.3, seed: 7 },
     width: 8,

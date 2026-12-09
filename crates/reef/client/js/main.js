@@ -51,6 +51,7 @@ import { Sheets } from "./sheets.js";
 import { Sprite, loadSprites, materialOf } from "./sprites.js";
 import { connect } from "./stream.js";
 import { View } from "./view.js";
+import { tileTints } from "./glass.js";
 
 const canvas = document.getElementById("tank");
 const statusLine = document.getElementById("status");
@@ -431,6 +432,14 @@ function drawPicture() {
   }
   const night = nightWeight(lampShare(tank.frame?.lamp || [], shown.lampLuminances));
   shown.scene.update(tank.lightSent, tank.films, tank.lightGain, night);
+  // the film on the front glass, drawn over everything
+  if (shown.glass !== tank.glass) {
+    shown.glass = tank.glass;
+    const tilePx = shown.hello.glass_tile * shown.scene.cellPx;
+    view.setGlass(tank.glass
+      ? { tints: tileTints(tank.glass, shown.scene.converter), tilesW: tank.glassTilesWide, tilesH: tank.glassTilesHigh, tilePx }
+      : null);
+  }
   canvas.dataset.night = night.toFixed(3);
   canvas.dataset.sceneMs = (performance.now() - before).toFixed(1);
   shown.feed.pictures(tank, performance.now());

@@ -13,12 +13,13 @@ pub const TAG_CORAL_STATE: u8 = 4;
 pub const TAG_CURRENT: u8 = 5;
 pub const TAG_KINDS: u8 = 6;
 pub const TAG_ANIMALS: u8 = 7;
+pub const TAG_GLASS: u8 = 8;
 /// How many tags there are; they run from 1 to this.
-pub const N_TAGS: usize = 7;
+pub const N_TAGS: usize = 8;
 
 /// The order pictures come in after a frame's text.
 pub const WIRE_ORDER: [u8; N_TAGS] =
-    [TAG_KINDS, TAG_FILMS, TAG_LIGHT, TAG_SHAPES, TAG_CORAL_STATE, TAG_CURRENT, TAG_ANIMALS];
+    [TAG_KINDS, TAG_FILMS, TAG_LIGHT, TAG_SHAPES, TAG_CORAL_STATE, TAG_CURRENT, TAG_ANIMALS, TAG_GLASS];
 
 /// The pictures part of a frame, indexed by `tag - 1`.
 #[derive(Clone, Debug)]
