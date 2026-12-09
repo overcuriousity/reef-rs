@@ -2084,6 +2084,55 @@ defaults, and its water solved anew with its corals in it.
 **The reference tank** (seed 7, 216 × 90 cells, no corals): 247 pseudo steps, 38 s of CPU on
 this server; mean speeds front 0.085, rock 0.043, back 0.062 m/s.
 
+### The checks (plan Task 11), run once on 2026-12-09
+
+**Where particles settle.** `tests/settle_probe.rs` (an `#[ignore]`d probe), 7 fed days (lamp
+1000, `FEED` 0.18) on the same format-12 copy of the live tank (`~/tank.reef` on the production
+server), once with the program before the flow solve (08b3b5b) and once with the flow solve
+(5b9940d). Share of the particle carbon gained in those days, by place:
+
+| place | slots | before | flow solve | the plan expected |
+|---|---|---|---|---|
+| rock tops | 159 | 36.7 % | 59.3 % | less |
+| sand at the rock's foot | 9 | 0.8 % | 0.8 % | more |
+| sand in the corners | 8 | 0.7 % | 0.0 % | more |
+| open sand | 8 | 0.9 % | 0.3 % | |
+| front sand under the jet | 35 | 1.8 % | 0.0 % | less |
+| front sand elsewhere | 68 | 4.3 % | 2.4 % | |
+| elsewhere (sides, faces, insides, deeper sand) | 9245 | 54.9 % | 37.3 % | |
+
+Gained in rock and sand: 1.44e-2 mol C before, 1.69e-2 mol C with the flow solve. The jet keeps
+the sand under it clean, as planned. Against the plan, the particles gather on the rock tops,
+and the corners lose particles (their stock fell from 1.1 % to 0.6 % of all particles in rock and
+sand): the water at the bed lifts them there. In a real tank detritus collects in calm places,
+behind rock and in corners, and exposed rock tops in strong flow stay clean. Not yet explained;
+an open fault (roadmap, section 5).
+
+**Rock insides' oxygen**: mean 61.6 % of the open water's before, 64.3 % with the flow solve; 316
+and 299 of 2,706 insides below 10 %. It hardly moved, so `k_trap` is not refitted.
+
+**The corals fed.** `tests/coral_probe.rs`, 30 fed days (lamp 1000, `FEED` 0.18) on the day-72
+copy of the live tank (`~/tank-live.reef`), against PR #24's run of the same tank before the flow
+solve (`~/coral-run/npq-1000.txt`; output now `~/flow-run/coral-1000.txt`). At day 30:
+
+| | before | flow solve |
+|---|---|---|
+| Pocillopora host carbon, mol | 0.2519 | 0.2522 |
+| Pocillopora cells | 1181 | 1191 |
+| Pocillopora skeleton, mol | 1.460 | 1.459 |
+| Pocillopora bleaching | 2.4 % | 7.1 % |
+| Pocillopora stress mean / p90 / max | 0.032 / 0.009 / 0.647 | 0.070 / 0.423 / 0.892 |
+| xenia host carbon, mol (0.171 at day 0) | 0.1756 | 0.1786 |
+| xenia cells | 312 | 315 |
+| particles in the water, mol C/m³ | 2.9e-3 | 4.1e-3 |
+| phosphate, µmol/L | 0.093 | 0.071 |
+
+Pocillopora grows as before, but about a tenth of its patches now carry real stress and its
+bleaching tripled; why is not yet known (an open fault, roadmap section 5). Xenia gains a little
+more and adds its first cells; it stays short of phosphorus (phosphate under 0.04 µmol/L for the
+first three weeks in both runs), as the roadmap expects until stage 3. About 40 % more particles
+stay in the water, which fits the scoured bed.
+
 ## Appendix: the rock design numbers of 2026-12-04 (stage 1, plan 5)
 
 Moved here from the plan when the plan was removed; `default.toml` cites it for `k_trap` and

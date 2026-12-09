@@ -175,6 +175,12 @@ Simulation:
 - `reef info`'s needs lines use the full lamp's surface light, not the tank's lamp or the light at
   a depth.
 - The plume took 152 ms on the server (18 ms on the development machine).
+- Flow solve (format 13), its checks of 2026-12-09 (`docs/params-changelog.md`, "The checks"):
+  particles settle mostly on the rock tops (59 % of what settles, 37 % before) and the corners
+  and open sand lose theirs, the opposite of a real tank, where detritus gathers in calm places
+  and behind rock. Look at the bed shear by place and at `tau_settle_pa` / `tau_lift_pa`.
+- Flow solve: fed Pocillopora at lamp 1000 bleaches 7.1 % of its patches (2.4 % before), stress
+  p90 0.42 (0.009 before), with the same growth. Find which stress term the new flow drives.
 
 Picture and page:
 
