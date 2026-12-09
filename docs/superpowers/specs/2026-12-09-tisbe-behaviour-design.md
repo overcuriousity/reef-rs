@@ -57,11 +57,12 @@ improvements.
    stored heading by a random angle whose spread grows with the food, up to `turn_most` (dial,
    radians) in rich food. The random number comes from the animal's id and the step (a hash), not
    from a shared generator. `taste_step` and `follow_gain` are removed.
-2. **Night rise to a height.** A new sense, its height above the tank floor as a share of the
-   water column. Below `night_light` it lets go and swims up at `rise_speed` while below
-   `rise_height` (dial, share of the column); above it, it stops swimming and is carried by the
-   current.
-3. **Escape jump.** Touching coral, it moves `jump_mm` (species body number) away from the
+2. **Night rise to a height.** A new sense: its height above the nearest solid surface below it
+   (rock, sand, coral), metres. Below `night_light` it lets go and swims up at `rise_speed`
+   while lower than `rise_height` (dial, metres); at or above it, it stops swimming and is carried
+   by the current. Start 0.15 m, range 0.05 to 1.0 m. (Changed 2026-12-09 from "share of the
+   column above the tank floor": the source measures height above the bottom the animals left.)
+3. **Escape jump.** Touching coral, it moves `jump_mm` (species body number, 8 mm) away from the
    coral in that step, in open water; next step it decides anew.
 4. **Sources.** Check Alldredge & King 1977 and look for sources on harpacticoid search, the
    height of night emergence and escape jump distance; values and ranges come from them, or are
@@ -74,7 +75,35 @@ improvements.
    copepods getting the starting dials. (Corrected 2026-12-09 from "format 15" in the approved
    text, after reading the format notes.)
 
+## Sources (read 2026-12-09, full text supplied by the owner)
+
+- **Alldredge & King 1985**, Mar. Biol. 84:253-260, doi 10.1007/BF00392494. Re-entry traps 5,
+  30, 63, 100, 200 cm above a sand flat, Gulf of California: at least 85 % of emerging demersal
+  copepods (mean length 0.56 mm) stayed within 30 cm of the bottom in every moon phase; a
+  higher share reached 63 cm or more at full and first-quarter moon. The copepods were mostly
+  the cyclopoid *Cyclopina schneideri* and the calanoid *Pseudocyclops*, not harpacticoids. Small
+  weak swimmers disperse centimetres to metres. → `rise_height` start 0.15 m (inside 5-30 cm),
+  range 0.05 to 1.0 m (the higher moonlit nights).
+- **Alldredge & King 1977**, Mar. Biol. 41:317-333, doi 10.1007/BF00389098 (abstract, read by a
+  search agent 2026-12-09): demersal reef zooplankton, copepods dominating, emerge at night,
+  2,510 ± 388 per m² of substrate; no heights. The rule's citation is correct.
+- **Kiørboe, Andersen, Langlois & Jakobsen 2010**, J. R. Soc. Interface 7:1591-1602, doi
+  10.1098/rsif.2010.0176, Table 2 (escapes): a beat cycle carries the copepod 2.16 ± 0.56 body
+  lengths (*Oithona*, 0.3 mm: 0.75 mm) and 2.63 ± 0.38 (*Acartia*, 0.74 mm: 1.85 mm); a jump is
+  one to nine beat cycles; the copepod controls the jump's direction; escape speed
+  log v = 2.58 + 0.65 log L (mm/s, mm). → `jump_mm` = 4 cycles × 2.4 body lengths × 0.85 mm
+  ≈ 8 mm (the number of cycles is the author's call; pelagic species, an extrapolation to a
+  harpacticoid).
+- **Food search:** no harpacticoid source found. *Acartia tonsa* stays longer and slows in food
+  layers (Tiselius 1992, L&O 37:1640, as cited by Bochdansky & Bollens 2004, L&O 49:625, full
+  text read by a search agent); area-restricted search is shorter hops and larger turns in a
+  patch (Leising 2000, as cited there). → `food_half` and `turn_most` starting values and ranges
+  are the author's calls.
+- **Light threshold for emergence:** none found; `night_light` stays as it is.
+
 ## Left to the builder
 
 How the jump is passed from the rule to `move_animal`; which side the coral is on (the senses
-the rule already has, or a new one); the hash; the exact form of the turn spread against food.
+the rule already has, or a new one); the hash; the exact form of the turn spread against food;
+how the height above the surface below is found cheaply (a per-cell map built with the cache, or
+a short look down).
