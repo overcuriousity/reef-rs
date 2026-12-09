@@ -6,22 +6,22 @@
 //! `coral.npq_max` (changelog, 2026-12-09, the corals adapt to light). The field order here is the order of the file: do not change it. Types that are
 //! stored today as they were then are reused; a type that changes its stored form gets its
 //! format 11 copy here. Formats 9 and 10 stored their corals and coral parameters as format
-//! 11 did, so `v9` and `v10` use these copies too.
+//! 11 did, so `v9` and `v10` use these copies too. Its physics, organic parameters, equipment
+//! and events are format 12's (`v12`).
 
 use serde::{Deserialize, Serialize};
 
+use super::v12::{Equipment, Event, Organic, Physics};
 use crate::config::{Layer, WorldConfig};
 use crate::coral::drift::Piece;
 use crate::coral::{DayTotals, Occupancy, SpeciesDef, Stalk, Tip};
 use crate::current::Current;
-use crate::dynamics::Event;
-use crate::equipment::Equipment;
 use crate::fields::{N_FIELDS, PoreFields};
 use crate::grid::Grid;
 use crate::inventory::Ledger;
-use crate::light::{LightField, N_BANDS, TankClock};
+use crate::light::{N_BANDS, TankClock};
 use crate::net::Net;
-use crate::params::{EquipmentParams, LightParams, LiveRock, Microbe, Organic, Physics, PlumeParams, Start};
+use crate::params::{EquipmentParams, LightParams, LiveRock, Microbe,  PlumeParams, Start};
 use crate::plume::{Plume, PlumeDay};
 use crate::strain::Registry;
 
@@ -39,9 +39,9 @@ pub struct CoralParams {
 }
 
 impl CoralParams {
-    fn upgrade(self) -> crate::params::CoralParams {
+    fn upgrade(self) -> super::v12::CoralParams {
         let d = crate::params::Params::default_params().coral;
-        crate::params::CoralParams {
+        super::v12::CoralParams {
             max_patches: self.max_patches,
             uptake_share: self.uptake_share,
             touch_fade_s: self.touch_fade_s,
@@ -51,6 +51,7 @@ impl CoralParams {
             pigment_min: d.pigment_min,
             excess_set: d.excess_set,
             npq_max: d.npq_max,
+            canopy_flow: super::v12::CANOPY_FLOW,
         }
     }
 
@@ -81,8 +82,8 @@ pub struct Params {
 }
 
 impl Params {
-    fn upgrade(self) -> crate::params::Params {
-        crate::params::Params {
+    fn upgrade(self) -> super::v12::Params {
+        super::v12::Params {
             physics: self.physics,
             organic: self.organic,
             microbe: self.microbe,
@@ -92,15 +93,14 @@ impl Params {
             equipment: self.equipment,
             coral: self.coral.upgrade(),
             plume: self.plume,
-            hydro: crate::params::Params::default_params().hydro,
         }
     }
 
     #[cfg(test)]
     pub(crate) fn from_current(p: &crate::params::Params) -> Params {
         Params {
-            physics: p.physics.clone(),
-            organic: p.organic.clone(),
+            physics: Physics::from_current(&p.physics),
+            organic: Organic::from_current(&p.organic),
             microbe: p.microbe.clone(),
             live_rock: p.live_rock.clone(),
             start: p.start.clone(),
@@ -286,16 +286,15 @@ pub struct World {
 }
 
 impl World {
-    /// The tank in the current format: the same tank, its symbionts at full pigment.
-    pub fn upgrade(self) -> (crate::world::World, Vec<String>) {
-        let world = crate::world::World {
+    /// The tank in format 12: the same tank, its symbionts at full pigment.
+    pub fn upgrade(self) -> (super::v12::World, Vec<String>) {
+        let world = super::v12::World {
             cfg: self.cfg,
             step: self.step,
             clock: self.clock,
             grid: self.grid,
             front: self.front,
             current: self.current,
-            pending_flow: None,
             pool: self.pool,
             pore: self.pore,
             temp_c: self.temp_c,
@@ -303,11 +302,6 @@ impl World {
             reg: self.reg,
             equip: self.equip,
             ledger: self.ledger,
-            light: LightField::default(),
-            light_front: LightField::default(),
-            faces: Default::default(),
-            direct: Default::default(),
-            light_epoch: 0,
             light_profile: self.light_profile,
             params: self.params.upgrade(),
             growth_c: self.growth_c,
@@ -318,7 +312,6 @@ impl World {
             plumes: self.plumes,
             plume: self.plume,
             plume_day: self.plume_day,
-            cache: None,
         };
         (world, vec![NOTE.to_string()])
     }
@@ -338,14 +331,14 @@ impl World {
             temp_c: w.temp_c,
             volume_factor: w.volume_factor,
             reg: w.reg.clone(),
-            equip: w.equip.clone(),
+            equip: Equipment::from_current(&w.equip),
             ledger: w.ledger,
             light_profile: w.light_profile.clone(),
             params: Params::from_current(&w.params),
             growth_c: w.growth_c.clone(),
             best_amount: w.best_amount.clone(),
             best_slot: w.best_slot.clone(),
-            events: w.events.clone(),
+            events: w.events.iter().filter_map(Event::from_current).collect(),
             corals: Corals::from_current(&w.corals),
             plumes: w.plumes,
             plume: w.plume.clone(),

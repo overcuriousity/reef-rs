@@ -28,14 +28,74 @@ pub struct PendingFlow {
     pub result: Option<(Current, Report)>,
 }
 
+/// The stored form of a pending solve: only a settled one is saved (`World::to_bytes` settles
+/// it first), as the step it applies at, its field and its report; it loads settled, without
+/// its input. An unsettled one would be stored as none.
+pub mod pending_serde {
+    use super::{PendingFlow, Report};
+    use crate::current::Current;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(p: &Option<PendingFlow>, s: S) -> Result<S::Ok, S::Error> {
+        let settled = p.as_ref().and_then(|p| p.result.as_ref().map(|(c, r)| (p.apply_at, c, r)));
+        settled.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<PendingFlow>, D::Error> {
+        let settled: Option<(u64, Current, Report)> = Deserialize::deserialize(d)?;
+        Ok(settled.map(|(apply_at, c, r)| PendingFlow { apply_at, input: None, result: Some((c, r)) }))
+    }
+}
+
 /// The steady current of `input`: the solve's cell velocities averaged by volume onto the 8
 /// slabs of every environment cell, 0 in rock and sand; with the solve's own field (for a warm
 /// start tomorrow) and how the solve ended.
 pub fn solve_flow(input: &FlowInput, p: &Hydro, start: Option<&Field>) -> (Current, Field, Report) {
+    #[cfg(any(test, feature = "solve-memo"))]
+    if start.is_none()
+        && let Some(hit) = memo::get(input, p)
+    {
+        return hit;
+    }
+    let solved = solve_anew(input, p, start);
+    #[cfg(any(test, feature = "solve-memo"))]
+    if start.is_none() {
+        memo::put(input, p, &solved);
+    }
+    solved
+}
+
+fn solve_anew(input: &FlowInput, p: &Hydro, start: Option<&Field>) -> (Current, Field, Report) {
     let g = build(input, p);
     let (field, report) = solve_steady(&g, &input.pumps, p, start);
     let current = to_slabs(&g, input, &field.centred(&g));
     (current, field, report)
+}
+
+/// Tests only: the cold solves of this process, by input, so that the many tests that make
+/// the same small tank solve its water once. A solve is deterministic: a hit is the same bits.
+#[cfg(any(test, feature = "solve-memo"))]
+mod memo {
+    use super::{Current, Field, FlowInput, Report};
+    use crate::params::Hydro;
+    use std::sync::Mutex;
+
+    type Solved = (Current, Field, Report);
+    static SOLVES: Mutex<Vec<(FlowInput, Hydro, Solved)>> = Mutex::new(Vec::new());
+    const KEPT: usize = 24;
+
+    pub fn get(input: &FlowInput, p: &Hydro) -> Option<Solved> {
+        let solves = SOLVES.lock().unwrap_or_else(|e| e.into_inner());
+        solves.iter().find(|(i, h, _)| i == input && h == p).map(|(_, _, s)| s.clone())
+    }
+
+    pub fn put(input: &FlowInput, p: &Hydro, solved: &Solved) {
+        let mut solves = SOLVES.lock().unwrap_or_else(|e| e.into_inner());
+        if solves.len() >= KEPT {
+            solves.remove(0);
+        }
+        solves.push((input.clone(), p.clone(), solved.clone()));
+    }
 }
 
 /// The cell-centred velocities of the solve on the slabs: each environment cell takes the

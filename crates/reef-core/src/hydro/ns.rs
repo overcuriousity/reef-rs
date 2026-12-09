@@ -75,7 +75,7 @@ impl Field {
 }
 
 /// How a solve ended.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Report {
     pub iterations: usize,
     pub converged: bool,

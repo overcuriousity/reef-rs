@@ -21,6 +21,7 @@ toml = "0.8"
 tokio = { version = "1.54.1", features = ["rt", "macros", "signal", "sync", "time", "net"] }
 
 [dev-dependencies]
+reef-core = { path = "../reef-core", features = ["solve-memo"] }
 futures-util = "0.3.34"
 libc = "0.2.191"
 png = "0.17"

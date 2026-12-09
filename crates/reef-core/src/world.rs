@@ -51,7 +51,7 @@ use crate::transport::{
 pub(crate) const LIGHT_EVERY: u64 = 6;
 /// The last step of a tank day, on which dead skeleton becomes rock, the corals' totals of the
 /// day are set aside, and the water's state is taken for the day's solve of its flow.
-pub(crate) const FLOW_AT: u64 = STEPS_PER_DAY - 1;
+pub const FLOW_AT: u64 = STEPS_PER_DAY - 1;
 /// The films inside the rock run their metabolism once a minute, in one step of a minute, on
 /// the steps where `step % INSIDE_EVERY == INSIDE_EVERY - 1`; films on surfaces and in sand
 /// run every step. An inside exchanges matter only with its own surface, at about 3.4 per day
@@ -92,7 +92,8 @@ pub struct World {
     /// at the snapshot. Saved.
     pub current: Current,
     /// The day's solve of the water between its snapshot and the step its field applies at.
-    #[serde(skip)]
+    /// Saved settled (`hydro::pending_serde`).
+    #[serde(with = "crate::hydro::pending_serde")]
     pub pending_flow: Option<crate::hydro::PendingFlow>,
     /// Amounts in the open water, mol.
     pub pool: [f64; N_FIELDS],
@@ -529,8 +530,19 @@ impl World {
         std::mem::take(&mut self.events)
     }
 
-    /// The whole world as bytes. Two worlds are the same exactly when these are equal.
+    /// The whole world as bytes. Two worlds are the same exactly when these are equal. A
+    /// pending solve nobody has delivered is solved here first (`settled_flow`), so a world
+    /// whose solve was delivered and one that solves it itself give the same bytes.
     pub fn to_bytes(&self) -> Vec<u8> {
+        if let Some(p) = &self.pending_flow
+            && p.result.is_none()
+            && let Some((apply_at, current, report)) = self.settled_flow()
+        {
+            let mut settled = self.clone();
+            settled.pending_flow =
+                Some(crate::hydro::PendingFlow { apply_at, input: None, result: Some((current, report)) });
+            return settled.to_bytes();
+        }
         postcard::to_allocvec(self).expect("a world always serialises")
     }
 
@@ -724,6 +736,14 @@ impl World {
         if !self.current.fits(g.w, g.h) {
             return Err(format!(
                 "the current does not fit a tank of {cells} cells, or holds numbers that are not finite"
+            ));
+        }
+        if let Some(p) = &self.pending_flow
+            && let Some((c, _)) = &p.result
+            && !c.fits(g.w, g.h)
+        {
+            return Err(format!(
+                "the pending current does not fit a tank of {cells} cells, or holds numbers that are not finite"
             ));
         }
         if !self.plume.fits(g.w, g.h) {
@@ -2637,7 +2657,7 @@ mod tests {
             w.step();
         }
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_418, 1_030_251_107));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_419, 4_169_032_018));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -2696,7 +2716,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_442, 895_091_061));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_443, 3_699_095_381));
     }
 
     #[test]
