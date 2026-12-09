@@ -1,7 +1,8 @@
 //! The multi-day side-world check of stage 3's first patch (`CLAUDE.md`, stage 3 exception; plan
 //! `2026-12-07-stage3-patch1-framework-and-copepods.md`, Task 14 step 3, with the copepods of
 //! `2026-12-08-stage3-swarm-rules-design.md`): the reference tank with a Pocillopora, once with
-//! the copepods its rock brought and once without them, side by side for 30 tank days, unfed.
+//! the copepods its rock brought and once without them, side by side for 30 tank days. Both are
+//! fed the same meal at noon every day (`daily_meal_g`; first run of 2026-12-08 was unfed).
 //! It prints a line a day for each; the findings go into `docs/gates-stage3.md`.
 //!
 //! On demand only, once per completed patch, in release:
@@ -24,6 +25,22 @@ fn tank() -> World {
     let ((x, y), _) = reef_core::coral::place::check_place(&w, sp, &[]).expect("a place for the frag");
     w.add_shop_frag_with(sp, 0, reef_core::coral::brain::naive_net(), Layer::Rock, x, y).unwrap();
     w
+}
+
+/// The day's meal both tanks get, g: the program's feeder rule (`serve::maintenance::
+/// suggested_feed_g`) applied once to the tank with copepods at the start: the corals'
+/// `feed_share_per_day` of their tissue carbon plus each animal species' `feed_share` of its
+/// animals' carbon, as food of `food_c`, at most `feed_g_per_100l_day` for the tank's litres.
+/// Held for all 30 days and given to both tanks, so they differ only by the copepods.
+fn daily_meal_g(w: &World) -> f64 {
+    let p = &w.params.equipment;
+    let tissue: f64 = w.corals.colonies.iter().filter(|c| c.alive).map(|c| c.tissue_c()).sum();
+    let mut c = p.feed_share_per_day * tissue;
+    for (k, def) in w.animals.defs.iter().enumerate() {
+        let of: f64 = w.animals.list.iter().filter(|a| usize::from(a.species) == k).map(|a| a.carbon()).sum();
+        c += def.body.feed_share * of;
+    }
+    (c / p.food_c).min(p.feed_g_per_100l_day * w.cfg.gross_litres() / 100.0)
 }
 
 /// Carbon of the grazing strains and of all strains, in the open water and in pores and films, mol C.
@@ -83,8 +100,11 @@ fn run(name: &'static str, mut w: World, threads: usize) -> (World, f64, u64) {
 #[test]
 #[ignore]
 fn copepods_thirty_days() {
-    let with = tank();
+    let mut with = tank();
     assert!(!with.animals.list.is_empty(), "the rock brought copepods");
+    let grams = daily_meal_g(&with);
+    println!("both tanks fed {grams:.4} g at noon every day");
+    with.equip.feeder = reef_core::equipment::Feeder { times_s: vec![12 * 3600], grams };
     let mut without = with.clone();
     without.animals.list.clear();
     let ((w, drift, caught), (b, drift_b, _)) = rayon::join(|| run("with", with, 4), || run("without", without, 4));

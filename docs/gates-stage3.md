@@ -52,3 +52,49 @@ day, against 0.07 to 0.13 mol C in films, so they are too few, or eat too little
 No parameter was changed after seeing this (master spec 13); what to change, if anything, is
 the owner's decision. The catch stopping after day 7 is also undiagnosed: the copepods may have
 left the coral's surroundings, or its polyps may have stayed retracted.
+
+## Patch 1: the 30-day side-world check again, fed (2026-12-09, run once)
+
+The same check after `stage3` was rebased on master's rock-face films and solved water
+(commit 8da4637, before patch 2a), with one change the owner asked for: **both tanks are fed**,
+as a kept tank is. The meal is the program's feeder rule (`serve::maintenance::suggested_feed_g`)
+applied once to the tank with copepods at the start: the coral's `feed_share_per_day` of its
+tissue plus the copepods' `feed_share` of theirs, **0.0255 g at noon every day**, the same for
+both tanks for all 30 days (`daily_meal_g` in `tests/copepod_check.rs`). 4 threads each, 52 min
+wall time (the machine was building beside it). The coral starts with more tissue than in the
+first run (3.9e-2 against 2.4e-2 mol C) because master's corals changed since.
+
+| day | real copepods | eaten (mol C/day) | grazer C in films, with / without (mol) | all film C, with / without (mol) | coral tissue C (mol) |
+|---|---|---|---|---|---|
+| 1 | 8,360 | 2.10e-4 | 4.207e-4 / 4.207e-4 | 3.876e-2 / 3.875e-2 | 3.913e-2 |
+| 5 | 12,170 | 5.09e-4 | 3.387e-4 / 3.387e-4 | 8.477e-2 / 8.482e-2 | 4.044e-2 |
+| 10 | 16,240 | 8.02e-4 | 2.600e-4 / 2.601e-4 | 1.331e-1 / 1.339e-1 | 4.052e-2 |
+| 15 | 30,750 | 1.29e-3 | 2.360e-4 / 2.377e-4 | 2.441e-1 / 2.463e-1 | 3.900e-2 |
+| 20 | 50,640 | 2.15e-3 | 1.213e-3 / 1.268e-3 | 3.439e-1 / 3.428e-1 | 3.773e-2 |
+| 25 | 71,960 | 2.77e-3 | 8.352e-3 / 8.789e-3 | 3.945e-1 / 3.910e-1 | 3.667e-2 |
+| 30 | 89,920 | 2.43e-3 | 1.163e-2 / 1.118e-2 | 4.099e-1 / 4.046e-1 | 3.584e-2 |
+
+Passed, as before: the books close (largest drift 8.5e-12 with copepods, 1.0e-13 without);
+copepods live at the end; the coral caught 180 real copepods (160 on day 1, 20 on day 2, none
+after); film carbon with copepods is 101 % of that without.
+
+Findings, against the unfed run:
+
+- **The copepods no longer starve.** After a die-off on days 1 and 2 (9,760 to 6,990), they
+  breed every day and grow ninefold, to 83,000 to 91,000 real animals by days 27 to 30, where
+  births and deaths meet (about 11,000 to 19,000 born, 9,000 to 12,000 dead a day). Over the run
+  217,200 were born and 136,820 died. They eat 8 to 11 times what they ate unfed (2.4e-3 to
+  2.8e-3 mol C a day at the end).
+- **They touch the grazer strains, but do not regulate them.** Grazer carbon in films is the
+  same with and without copepods to within 1 % until day 15. In both tanks the grazers then
+  bloom (about fifty-fold from day 15 to day 30); with copepods the bloom is slower: grazer
+  film carbon is 3 to 4 % lower on days 18 to 20, 9 to 13 % lower on days 21 to 24, and 5 %
+  lower on day 25. From day 26 on it is **higher** with copepods (1 to 4.5 % on days 26 to 30).
+  So the copepods delay the bloom by about a day and do not cap it. Why the gap turns over is not
+  diagnosed: the copepods eat bacteria first (`AerobicHet` weight 1.0, grazers 0.8), which are
+  the grazers' food too, and their excretion and faeces feed the films.
+- **The coral's catch still stops after day 2.** Undiagnosed, as in the first run (the copepods
+  may stay away from the coral's place, or its polyps stay drawn in by day).
+
+No parameter was changed after seeing this (master spec 13). What to change, if anything, is the
+owner's decision.
