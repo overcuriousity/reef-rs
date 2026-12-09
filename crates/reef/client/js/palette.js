@@ -375,3 +375,16 @@ export const BED_BACK_FADE = 0.6;
 // height; behind the glass the top rises with the depth share, BED_RISE_PX × d. A display
 // choice: 24 mm over the reference tank's 65 cm.
 export const BED_RISE_PX = 16;
+
+// Animals spread in depth (animalplace.js). The owner, 2026-12-09: "copepods within the same
+// z-layer could (visually) just be dispersed evenly among this z-layer"; every moving animal is
+// drawn at a depth of its own inside its layer's share. Display choices, not simulation values.
+// - ANIMAL_BANDS: the depth shares an animal of the rock, front and back layer is spread over,
+//   inside the layers' shares of the depth (reef-core config: front 0 to 0.30, rock 0.30 to
+//   0.80, back 0.80 to 1) and kept off their borders, so that an animal never looks to stand in
+//   the wrong layer.
+// - ANIMAL_RIM_IN_PX: how far onto the rock's rounded shoulder an animal on the rock layer's
+//   outline is drawn, art pixels (1.5 mm): the simulation puts it in the water cell beside the
+//   rock, the picture puts it on the rock's edge, up to this far in.
+export const ANIMAL_BANDS = [[0.32, 0.78], [0.02, 0.28], [0.82, 0.98]];
+export const ANIMAL_RIM_IN_PX = 3;

@@ -3,9 +3,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  ANIMAL_BYTES, ANIMAL_DEPTH, BACK, FRONT, GLASS, PICK_PX, ROCK, animalAt, drawAnimals, parseAnimals, placeOf, rockInFront,
+  ANIMAL_BYTES, BACK, FRONT, GLASS, PICK_PX, ROCK, animalAt, drawAnimals, parseAnimals, placeOf, rockInFront,
 } from "../client/js/animals.js";
-import { project } from "../client/js/projection.js";
+import { DEPTH, project } from "../client/js/projection.js";
+import { depthOf } from "../client/js/animalplace.js";
+import { ANIMAL_BANDS } from "../client/js/palette.js";
 
 // A picture of animals given as [id, x tenths, y tenths, species, layer, stage, flags].
 function picture(rows) {
@@ -34,13 +36,14 @@ test("the_picture_is_read_animal_by_animal", () => {
   assert.equal(parseAnimals(new Uint8Array(2)), null);
 });
 
-test("an_animal_is_drawn_at_its_own_place_at_its_layers_depth", () => {
+test("an_animal_is_drawn_at_its_own_place_at_a_depth_of_its_own_in_its_layer", () => {
   const a = parseAnimals(picture([[1, 100, 40, 0, ROCK, 1, 0], [2, 100, 40, 0, FRONT, 1, 0]]));
   const tankW = 300, cellPx = 4;
-  // fine cell (10, 4) is art pixel (20, 8) at the front glass
-  assert.deepEqual(placeOf(a, 0, tankW, cellPx), [...project(tankW, 20, 8, ANIMAL_DEPTH[ROCK]), ANIMAL_DEPTH[ROCK]]);
-  assert.deepEqual(placeOf(a, 1, tankW, cellPx).slice(0, 2), project(tankW, 20, 8, ANIMAL_DEPTH[FRONT]));
-  assert.ok(ANIMAL_DEPTH[FRONT] < ANIMAL_DEPTH[ROCK] && ANIMAL_DEPTH[ROCK] < ANIMAL_DEPTH[BACK]);
+  // fine cell (10, 4) is art pixel (20, 8) at the front glass, drawn at its own depth (animalplace.js)
+  const dr = depthOf(ROCK, false, "none", 1), df = depthOf(FRONT, false, "none", 2);
+  assert.deepEqual(placeOf(a, 0, tankW, cellPx), [...project(tankW, 20, 8, dr), dr]);
+  assert.deepEqual(placeOf(a, 1, tankW, cellPx).slice(0, 2), project(tankW, 20, 8, df));
+  assert.ok(ANIMAL_BANDS[1][1] < ANIMAL_BANDS[0][0] && ANIMAL_BANDS[0][1] < ANIMAL_BANDS[2][0]);
 });
 
 test("a_click_picks_the_nearest_animal_front_first", () => {
@@ -74,7 +77,7 @@ test("each_animal_is_one_pixel_of_its_colour_and_the_rock_hides_the_back_layer",
   // the haze is given the pixel's row and the depth
   const seen = [];
   drawAnimals(pixels, tankW, cellPx, a, [FRONT], () => [10, 10, 10], (r, g, b, py, d) => (seen.push([py, d]), [r, g, b]));
-  assert.deepEqual(seen, [[Math.floor(placeOf(a, 2, tankW, cellPx)[1]), ANIMAL_DEPTH[FRONT]]]);
+  assert.deepEqual(seen, [[Math.floor(placeOf(a, 2, tankW, cellPx)[1]), placeOf(a, 2, tankW, cellPx)[2]]]);
 });
 
 test("rock_in_front_reads_the_rock_layers_cells", () => {
@@ -94,7 +97,8 @@ test("parseAnimals reads the glass layer and the heading", () => {
   assert.equal(a.heading[1], 0);
   assert.equal(a.flags[0] & 1, 1, "bit 0 is still on a surface");
   // the glass is drawn at the pane, before the front layer
-  assert.ok(ANIMAL_DEPTH[GLASS] < ANIMAL_DEPTH[FRONT]);
+  assert.equal(placeOf(a, 0, 300, 4)[2], 0);
+  assert.ok(ANIMAL_BANDS[1][0] > 0);
 });
 
 test("an animal with a sprite is drawn as its sprite around its place", () => {

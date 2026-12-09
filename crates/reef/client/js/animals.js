@@ -7,7 +7,8 @@
 // its colour as the light there shows it, hazed by its depth as the motes are. Nothing finer
 // is drawn when zoomed: the picture's grain is the art pixel at every zoom (view.js).
 
-import { DEPTH, project, unproject } from "./projection.js";
+import { DEPTH, unproject } from "./projection.js";
+import { drawPlace } from "./animalplace.js";
 
 export const ANIMAL_BYTES = 12;
 // The layers as the picture numbers them.
@@ -16,12 +17,6 @@ export const FRONT = 1;
 export const BACK = 2;
 // A forager standing on the inside of the front pane (protocol 10).
 export const GLASS = 3;
-// Fine cells (3 mm) per environment cell (6 mm).
-const FINE = 2;
-// The depth an animal of each layer is drawn at: the rock layer's and the front layer's own,
-// the back layer's open water halfway between the rock layer and the back glass, the front
-// pane's (0) for a forager on the glass. A display choice.
-export const ANIMAL_DEPTH = [DEPTH.rock, DEPTH.front, (DEPTH.rock + DEPTH.back) / 2, 0];
 // How near a click must come to an animal to pick it, art pixels. A display choice: an animal
 // is one pixel, too small to hit on its own.
 export const PICK_PX = 2;
@@ -60,12 +55,12 @@ export function parseAnimals(bytes) {
 }
 
 // Where animal `i` is drawn: `[px, py, depth]`, picture art pixels (not rounded) for a tank
-// `tankW` art pixels long with environment cells of `cellPx` art pixels.
-export function placeOf(animals, i, tankW, cellPx) {
-  const fine = cellPx / FINE;
-  const d = ANIMAL_DEPTH[animals.layer[i]] ?? DEPTH.rock;
-  const [px, py] = project(tankW, animals.x[i] * fine, animals.y[i] * fine, d);
-  return [px, py, d];
+// `tankW` art pixels long with environment cells of `cellPx` art pixels; `world`
+// (`{ w, h, kinds, frontKinds }`) and the scene's `bedY` say what it stands on
+// (animalplace.js drawPlace: spread in its layer's depth, on the rock's shoulder, on the bed).
+export function placeOf(animals, i, tankW, cellPx, world = null, bedY = null) {
+  const p = drawPlace(world, animals, i, { tankW, cellPx, bedY });
+  return [p.px, p.py, p.depth];
 }
 
 // The animal drawn nearest to the picture's art pixel (px, py), within PICK_PX, front layer
