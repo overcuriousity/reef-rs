@@ -130,6 +130,10 @@ pub struct World {
     /// it. Not saved.
     #[serde(skip)]
     pub light_epoch: u64,
+    /// Counts the times the glass's films were changed at once (a wipe) since the world was
+    /// made or loaded, so that whoever shows the glass can show it anew. Not saved.
+    #[serde(skip)]
+    pub glass_epoch: u64,
     /// The unshadowed light of each fine row (`light::row_profile`), from the lamp and the
     /// open water the light was last computed with: the light of the back layer's water at
     /// that depth. Saved with the world so that a reloaded world continues exactly.
@@ -481,6 +485,7 @@ impl World {
             faces,
             direct: Default::default(),
             light_epoch: 0,
+            glass_epoch: 0,
             light_profile,
             params,
             growth_c: vec![0.0; n],
@@ -1001,16 +1006,9 @@ impl World {
                 self.events.push(Event::CoralAdded { id, step: self.step, species });
             }
             Command::WipeGlass {} => {
-                // as `dynamics::bury` books a strain's biomass into particles
                 let g = self.glass_base();
-                let (c, n, ph) = (Field::PomC as usize, Field::PomN as usize, Field::PomP as usize);
-                for s in &mut self.reg.strains {
-                    let film: f64 = s.pore_c[g..].iter().sum();
-                    s.pore_c[g..].iter_mut().for_each(|v| *v = 0.0);
-                    self.pool[c] += film;
-                    self.pool[n] += film * BIOMASS_N_PER_C;
-                    self.pool[ph] += film * BIOMASS_P_PER_C;
-                }
+                self.film_to_water(g..self.n_slots());
+                self.glass_epoch += 1;
             }
             Command::RemoveCoral { id } => {
                 let Some((layer, cells, elements)) = self.corals.remove([&self.grid, &self.front], id) else {
@@ -2369,8 +2367,6 @@ impl World {
             if cells.is_empty() {
                 continue;
             }
-            let old_pool_m3 = self.volumes().pool_m3;
-            let conc = self.pool.map(|a| a / old_pool_m3);
             // the dead cells leave their colonies and the occupancy
             let env: std::collections::HashSet<(usize, usize)> = cells.iter().copied().collect();
             for c in self.corals.colonies.iter_mut().filter(|c| !c.alive && c.layer == layer) {
@@ -2392,42 +2388,7 @@ impl World {
                     self.corals.occ[layer as usize].set(grid, ex * FINE + dx, ey * FINE + dy, crate::coral::FREE);
                 }
             }
-            // the layer's grid, and every slot's new number
-            let (old_rock, old_front) = (self.grid.n_slots(), self.front.n_slots());
-            let tiles = crate::glass::n_tiles(self.grid.w, self.grid.h);
-            let (new_grid, local) = grid.with_rock_at(&cells);
-            // the glass follows both layers, tile for tile
-            let glass = (0..tiles).map(|t| Some(old_rock + old_front + t));
-            let map: Vec<Option<usize>> = match layer {
-                Layer::Rock => local
-                    .iter()
-                    .map(|o| o.map(|s| s as usize))
-                    .chain((0..old_front).map(|k| Some(old_rock + k)))
-                    .chain(glass)
-                    .collect(),
-                Layer::Front => (0..old_rock)
-                    .map(Some)
-                    .chain(local.iter().map(|o| o.map(|s| old_rock + s as usize)))
-                    .chain(glass)
-                    .collect(),
-            };
-            match layer {
-                Layer::Rock => {
-                    self.grid = new_grid;
-                    self.faces = FaceShares::compute(&self.grid, &self.cfg, self.params.light.scatter);
-                }
-                Layer::Front => self.front = new_grid,
-            }
-            self.renumber_slots(&map);
-            // the new rock's pores fill from the open water
-            let vol = self.volumes();
-            for (slot, _) in map.iter().enumerate().filter(|(_, old)| old.is_none()) {
-                for f in 0..N_DISSOLVED {
-                    let amount = conc[f] * vol.pore_water_m3[slot];
-                    self.pore.f[f][slot] += amount;
-                    self.pool[f] -= amount;
-                }
-            }
+            self.turn_to_rock(layer, &cells);
             self.events.push(Event::SkeletonBecameRock { step: self.step, layer, cells: cells.len() as u32 });
             changed = true;
         }
@@ -2439,6 +2400,86 @@ impl World {
             self.cache = None;
         }
         changed
+    }
+
+    /// Turns the environment cells `cells` of `layer` into rock: every slot is renumbered, the
+    /// new rock's pores fill from the open water.
+    pub(crate) fn turn_to_rock(&mut self, layer: Layer, cells: &[(usize, usize)]) {
+        let old_vol = self.volumes();
+        let old_pool_m3 = old_vol.pool_m3;
+        let glass_water: Vec<f64> = old_vol.pore_water_m3[self.glass_base()..].to_vec();
+        let conc = self.pool.map(|a| a / old_pool_m3);
+        let grid = match layer {
+            Layer::Rock => &self.grid,
+            Layer::Front => &self.front,
+        };
+        // the layer's grid, and every slot's new number
+        let (old_rock, old_front) = (self.grid.n_slots(), self.front.n_slots());
+        let tiles = crate::glass::n_tiles(self.grid.w, self.grid.h);
+        let (new_grid, local) = grid.with_rock_at(cells);
+        // the glass follows both layers, tile for tile
+        let glass = (0..tiles).map(|t| Some(old_rock + old_front + t));
+        let map: Vec<Option<usize>> = match layer {
+            Layer::Rock => local
+                .iter()
+                .map(|o| o.map(|s| s as usize))
+                .chain((0..old_front).map(|k| Some(old_rock + k)))
+                .chain(glass)
+                .collect(),
+            Layer::Front => (0..old_rock)
+                .map(Some)
+                .chain(local.iter().map(|o| o.map(|s| old_rock + s as usize)))
+                .chain(glass)
+                .collect(),
+        };
+        match layer {
+            Layer::Rock => {
+                self.grid = new_grid;
+                self.faces = FaceShares::compute(&self.grid, &self.cfg, self.params.light.scatter);
+            }
+            Layer::Front => self.front = new_grid,
+        }
+        self.renumber_slots(&map);
+        // the new rock's pores fill from the open water
+        let vol = self.volumes();
+        for (slot, _) in map.iter().enumerate().filter(|(_, old)| old.is_none()) {
+            for f in 0..N_DISSOLVED {
+                let amount = conc[f] * vol.pore_water_m3[slot];
+                self.pore.f[f][slot] += amount;
+                self.pool[f] -= amount;
+            }
+        }
+        // a glass tile that front rock narrows keeps its concentrations and gives the rest to
+        // the open water; one closed whole gives its film too
+        let g = self.glass_base();
+        for (t, &before) in glass_water.iter().enumerate() {
+            let (slot, after) = (g + t, vol.pore_water_m3[g + t]);
+            if after == before {
+                continue;
+            }
+            let keep = if before > 0.0 { after / before } else { 0.0 };
+            for f in 0..N_DISSOLVED {
+                let amount = self.pore.f[f][slot];
+                self.pore.f[f][slot] = amount * keep;
+                self.pool[f] += amount - amount * keep;
+            }
+            if after == 0.0 {
+                self.film_to_water(slot..slot + 1);
+            }
+        }
+    }
+
+    /// Moves the films of `slots` into the open water as particles, as `dynamics::bury`
+    /// books a strain's biomass.
+    fn film_to_water(&mut self, slots: std::ops::Range<usize>) {
+        let (c, n, ph) = (Field::PomC as usize, Field::PomN as usize, Field::PomP as usize);
+        for s in &mut self.reg.strains {
+            let film: f64 = s.pore_c[slots.clone()].iter().sum();
+            s.pore_c[slots.clone()].iter_mut().for_each(|v| *v = 0.0);
+            self.pool[c] += film;
+            self.pool[n] += film * BIOMASS_N_PER_C;
+            self.pool[ph] += film * BIOMASS_P_PER_C;
+        }
     }
 
     /// Moves everything stored per slot to new slot numbers: `map` names for every new slot
@@ -5217,6 +5258,9 @@ mod tests {
         let (grid, rock_slots, front_slots) = (w.grid.clone(), w.grid.n_slots(), w.front.n_slots());
         let rock_part = |w: &World| -> Vec<Vec<f64>> { w.pore.f.iter().map(|f| f[..rock_slots].to_vec()).collect() };
         let (slice, before, flow) = (rock_part(&w), by_place(&w), w.current.clone());
+        // the glass tiles the new rock narrows keep their concentrations, not their amounts
+        // (a_tile_partly_closed_by_rock_keeps_its_concentrations)
+        let narrowed: Vec<usize> = ready.iter().map(|&(x, y)| crate::glass::tile_of(x, y, w.grid.w)).collect();
         let start = w.inventory();
         assert!(w.skeleton_to_rock());
         assert_eq!(w.grid, grid, "the slice is as it was");
@@ -5227,7 +5271,13 @@ mod tests {
             assert_eq!(w.front.kind(*x, *y), CellKind::Rock);
         }
         let after = by_place(&w);
-        assert!(before.iter().all(|(key, held)| &after[key] == held), "the bed's slots moved with their cells");
+        assert!(
+            before
+                .iter()
+                .filter(|(key, _)| !(key.0 == 2 && narrowed.contains(&key.1)))
+                .all(|(key, held)| &after[key] == held),
+            "the bed's slots moved with their cells"
+        );
         let n = ready.len() as u32;
         assert!(w.events.contains(&Event::SkeletonBecameRock { step: w.step, layer: Layer::Front, cells: n }));
         assert!(w.drift_since(start) < 1e-12);
@@ -7047,6 +7097,57 @@ mod tests {
         w.apply(Command::WipeGlass {}).unwrap();
         assert_eq!(w.pool, pool);
         assert!(w.drift_since(start) < 1e-12);
+    }
+
+    // the first `cells_closed` cells of an open front tile with a film turned to rock: the world
+    // after, the tile, its water before and the inventory before
+    fn close_tile(cells_closed: usize) -> (World, usize, f64, Elements) {
+        let mut w = crate::testutil::small_world(3);
+        let t = (0..crate::glass::n_tiles(w.grid.w, w.grid.h))
+            .find(|&t| crate::glass::open_share(&w.front, None, t) == 1.0)
+            .expect("an open tile");
+        let g = w.glass_base();
+        w.reg.strains[0].pore_c[g + t] = 3e-8;
+        let water = w.volumes().pore_water_m3[g + t];
+        let start = w.inventory();
+        let cells: Vec<(usize, usize)> = crate::glass::tile_cells(t, w.grid.w, w.grid.h).take(cells_closed).collect();
+        w.turn_to_rock(Layer::Front, &cells);
+        (w, t, water, start)
+    }
+
+    #[test]
+    fn a_tile_partly_closed_by_rock_keeps_its_concentrations() {
+        let before = crate::testutil::small_world(3);
+        let (mut w, t, water, start) = close_tile(15);
+        let g = w.glass_base();
+        let vol = w.volumes();
+        assert!((vol.pore_water_m3[g + t] - water / 16.0).abs() < 1e-15 * water, "a sixteenth of the water is left");
+        let conc = |w: &World, slot: usize, water: f64| w.pore.f[Field::O2 as usize][slot] / water;
+        let was = conc(&before, before.glass_base() + t, water);
+        assert!(
+            (conc(&w, g + t, vol.pore_water_m3[g + t]) - was).abs() < 1e-9 * was,
+            "the oxygen's concentration holds"
+        );
+        assert_eq!(w.reg.strains[0].pore_c[g + t], 3e-8, "the film stays on what is left open");
+        assert!(w.drift_since(start) < 1e-12);
+        for _ in 0..3 {
+            w.step();
+        }
+        w.check_finite().unwrap();
+    }
+
+    #[test]
+    fn a_tile_closed_by_rock_gives_its_film_and_water_to_the_tank() {
+        let (mut w, t, _, start) = close_tile(16);
+        let g = w.glass_base();
+        assert_eq!(w.volumes().pore_water_m3[g + t], 0.0);
+        assert!((0..N_DISSOLVED).all(|f| w.pore.f[f][g + t] == 0.0), "nothing is left in no water");
+        assert!(w.reg.strains.iter().all(|s| s.pore_c[g + t] == 0.0), "the film went into the water");
+        assert!(w.drift_since(start) < 1e-12);
+        for _ in 0..3 {
+            w.step();
+        }
+        w.check_finite().unwrap();
     }
 
     #[test]

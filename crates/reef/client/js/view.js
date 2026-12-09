@@ -42,7 +42,7 @@ import { SHAFTS } from "./palette.js";
 import { SHAFT_STEP_PX, shaftBands, shaftField, shaftPixels } from "./shafts.js";
 import { fit, Pan, wheelSteps, wholeZoom } from "./fit.js";
 import { drawSurround } from "./surround.js";
-import { hazePixels } from "./glass.js";
+import { glassHaze } from "./glass.js";
 
 // The longest time one animation frame may stand for, seconds: a tab that was hidden does
 // not jump along the tank when it is shown again.
@@ -197,20 +197,21 @@ export class View {
   }
 
   // The film on the front glass to draw over the picture (glass.js): `{ tints, tilesW, tilesH,
-  // tilePx }`, or null for clean glass.
+  // tilePx }`, or null for clean glass. Its blend is worked out here, once.
   setGlass(glass) {
-    this.glass = glass;
+    const { width, height } = this.image;
+    this.glass = glass && glassHaze(width, height, glass.tints, glass.tilesW, glass.tilesH, glass.tilePx);
     this.draw();
   }
 
   // The picture as seen through the front glass: the picture itself while the glass is clean.
   seenThroughGlass() {
-    const g = this.glass;
-    if (!g) return this.image;
     const { width, height } = this.image;
+    // a haze worked out for another picture (a new scene before its glass) is not drawn
+    if (!this.glass || this.glass.width !== width || this.glass.height !== height) return this.image;
     if (!this.hazed || this.hazed.width !== width || this.hazed.height !== height) this.hazed = new ImageData(width, height);
-    const drawn = hazePixels(this.image.data, this.hazed.data, width, height, g.tints, g.tilesW, g.tilesH, g.tilePx);
-    return drawn ? this.hazed : this.image;
+    this.glass.apply(this.image.data, this.hazed.data);
+    return this.hazed;
   }
 
   // One image of the overlay over the picture, by its alpha (putImageData would replace the
