@@ -26,7 +26,7 @@ use crate::plume::{Plume, PlumeDay};
 use crate::strain::Registry;
 
 /// What the upgrade says it changed, for `reef migrate`.
-pub const NOTE: &str = "format 11 upgraded to 12: the corals' symbionts acclimate their pigment to the light (coral.acclim_days, coral.pigment_min, coral.excess_set from the program's defaults), and dissipate excess light as heat (coral.npq_max from the program's defaults); every coral cell starts with its full pigment, as it had";
+pub const NOTE: &str = "format 11 upgraded to 12: the corals' symbionts acclimate their pigment to the light (coral.acclim_days, coral.pigment_min, coral.excess_set from the program's defaults), and dissipate excess light as heat (coral.npq_max from the program's defaults); water runs between a colony's branches (coral.canopy_flow from the program's defaults); every coral cell starts with its full pigment, as it had";
 
 /// The coral parameters as format 11 held them.
 #[derive(Clone, Serialize, Deserialize)]
@@ -51,6 +51,7 @@ impl CoralParams {
             pigment_min: d.pigment_min,
             excess_set: d.excess_set,
             npq_max: d.npq_max,
+            canopy_flow: d.canopy_flow,
         }
     }
 

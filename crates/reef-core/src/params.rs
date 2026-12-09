@@ -55,6 +55,9 @@ pub struct CoralParams {
     /// stress, scaled so that every photon unused still raises it by the full `ros_k`
     /// (`body`, rule 4).
     pub npq_max: f64,
+    /// The least share of the current's speed (which knows only rock and sand) that reaches a
+    /// coral cell between the branches of a colony, where the cells around count as filled.
+    pub canopy_flow: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -344,6 +347,7 @@ impl Params {
         if !(0.0..1.0).contains(&c.excess_set) {
             return Err("coral.excess_set must be at least 0 and below 1".into());
         }
+        share("coral.canopy_flow", c.canopy_flow)?;
         if !(0.0..1.0).contains(&c.npq_max) {
             return Err("coral.npq_max must be at least 0 and below 1".into());
         }

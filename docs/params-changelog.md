@@ -2024,6 +2024,14 @@ is to implement light adaption". Xenia's phosphate intake "is unambiguous".
   reaction centres dissipate the light they absorb (Matsubara & Chow 2004, recalled, not
   opened), so a patch's own damage is no new excess. The pigment still reads the unused share
   of the stressed patch.
+- New `coral.canopy_flow` = 0.1 (2026-12-09): a coral cell meets at least this share of the
+  current's speed at its cell (the current knows only rock and sand). An environment cell counts
+  as still where a coral takes 2 of its 4 fine cells, so inside a dense Pocillopora colony a
+  patch whose fine cell still touched water met flow 0: its tissue could shed no oxygen,
+  fixation stopped (`by_oxygen`), every photon went unused, and about 3 % of Pocillopora's
+  patches stayed at full stress at lamp 1000 and 5 % at lamp 1500, slowly rising as the colonies
+  grew (fed checks with `npq_max`, days 1 to 6). Measured interior flow of densely branched
+  colonies: down by up to 90 % (source in `default.toml`).
 - Simulated before the change (the runs above). After: see the commit that records the checks.
 
 ## Appendix: the rock design numbers of 2026-12-04 (stage 1, plan 5)
