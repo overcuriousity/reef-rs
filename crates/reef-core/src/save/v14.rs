@@ -260,6 +260,7 @@ impl Animals {
                 on_glass: f.on_glass,
                 gain: f.gain,
                 blocked: f.blocked,
+                female: true,
             })
             .collect();
         out.next_id = self.next_id;

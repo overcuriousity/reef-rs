@@ -11,12 +11,13 @@ pub mod motion;
 pub mod rule;
 pub mod seed;
 pub mod senses;
+pub mod spawn;
 pub mod species;
 
 use serde::{Deserialize, Serialize};
 
 use crate::inventory::{Elements, biomass_elements};
-use forager::ForagerBrain;
+use forager::{ForagerBrain, ForagerNet};
 use rule::Dials;
 use species::{AnimalDef, AnimalPlan, SCENT_LEN};
 
@@ -82,6 +83,75 @@ pub struct Forager {
     pub gain: f32,
     /// Whether its last move asked for speed and it stayed (`FIN_BLOCKED`).
     pub blocked: bool,
+    /// Female or male: the `represents` real animals it stands for are all of its sex
+    /// (`spawn::female_of`). Format 17.
+    pub female: bool,
+}
+
+/// The eggs and larvae one female spawned at one time, drifting in the open water (framework
+/// design, section 6; patch 2c). Counts are of real animals, kept as numbers, not as single
+/// animals: a spawning is tens of thousands of eggs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Cohort {
+    pub species: u16,
+    /// The id of the female that spawned them.
+    pub mother: u64,
+    /// The net every larva of the cohort inherits: the mother's, mutated once.
+    pub net: ForagerNet,
+    /// The mother's signature; each settler gets its own noise on it.
+    pub signature: [f32; SCENT_LEN],
+    /// Eggs not yet fertilised.
+    pub eggs: f64,
+    /// Fertilised eggs and larvae.
+    pub larvae: f64,
+    /// Carbon of one egg or larva, mol C.
+    pub c_each: f64,
+    /// Time since it was spawned, s.
+    pub age_s: f64,
+    /// Larvae settled but not yet a whole simulated forager (fewer than `represents`).
+    pub settled: f64,
+}
+
+impl Cohort {
+    /// Carbon of its eggs, larvae and settled larvae waiting, mol C.
+    pub fn carbon(&self) -> f64 {
+        (self.eggs + self.larvae + self.settled) * self.c_each
+    }
+}
+
+/// What spawning did in a tank day, counts of real animals.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SpawnDay {
+    pub eggs: f64,
+    pub fertilised: f64,
+    pub settled: f64,
+}
+
+/// The open water's gametes and larvae: the active sperm of each species (real sperm, in the
+/// order of `Animals::defs`; their carbon was turned to particles when they were spawned) and
+/// the drifting cohorts, in the order they were spawned.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SpawnWater {
+    pub sperm: Vec<f64>,
+    pub cohorts: Vec<Cohort>,
+    pub today: SpawnDay,
+    pub yesterday: SpawnDay,
+}
+
+impl SpawnWater {
+    /// The active sperm of `species`.
+    pub fn sperm_of(&self, species: u16) -> f64 {
+        self.sperm.get(usize::from(species)).copied().unwrap_or(0.0)
+    }
+
+    /// Adds `count` active sperm of `species`.
+    pub fn add_sperm(&mut self, species: u16, count: f64) {
+        let i = usize::from(species);
+        if self.sperm.len() <= i {
+            self.sperm.resize(i + 1, 0.0);
+        }
+        self.sperm[i] += count;
+    }
 }
 
 /// Every animal in the tank: the species, the swarm's animals and the foragers, each list in
@@ -96,6 +166,8 @@ pub struct Animals {
     /// The foragers, booked after the swarm's animals.
     pub foragers: Vec<Forager>,
     pub next_id: u64,
+    /// The gametes and larvae in the open water. Format 17.
+    pub water: SpawnWater,
     /// What happened to the animals since the tank day began, and over the whole day before.
     pub today: AnimalDay,
     pub yesterday: AnimalDay,
@@ -174,6 +246,7 @@ impl Forager {
             on_glass: false,
             gain: 0.0,
             blocked: false,
+            female: true,
         }
     }
 }
@@ -192,6 +265,7 @@ impl Animals {
             list: Vec::new(),
             foragers: Vec::new(),
             next_id: 0,
+            water: SpawnWater::default(),
             today: AnimalDay::default(),
             yesterday: AnimalDay::default(),
         }
@@ -202,9 +276,13 @@ impl Animals {
     pub fn carbon_by_species(&self) -> Vec<f64> {
         let all = || self.list.iter().chain(self.foragers.iter().map(|f| &f.a));
         let n = all().map(|a| a.species as usize + 1).max().unwrap_or(0).max(self.defs.len());
+        let n = self.water.cohorts.iter().map(|c| c.species as usize + 1).max().unwrap_or(0).max(n);
         let mut out = vec![0.0; n];
         for a in all() {
             out[a.species as usize] += a.carbon();
+        }
+        for c in &self.water.cohorts {
+            out[c.species as usize] += c.carbon();
         }
         out
     }
@@ -228,7 +306,9 @@ impl Animals {
     /// (`inventory::biomass_elements`), reserve included.
     pub fn elements(&self) -> Elements {
         let c: f64 =
-            self.list.iter().map(Animal::carbon).sum::<f64>() + self.foragers.iter().map(|f| f.a.carbon()).sum::<f64>();
+            self.list.iter().map(Animal::carbon).sum::<f64>()
+                + self.foragers.iter().map(|f| f.a.carbon()).sum::<f64>()
+                + self.water.cohorts.iter().map(Cohort::carbon).sum::<f64>();
         if c == 0.0 { Elements::default() } else { biomass_elements().scaled(c) }
     }
 
@@ -277,6 +357,25 @@ impl Animals {
             }
             if !f.brain.is_finite() {
                 return Err(format!("animal {}: its brain has a number that is no number or the wrong length", f.a.id));
+            }
+        }
+        if let Some(s) = self.water.sperm.iter().find(|s| !s.is_finite() || **s < 0.0) {
+            return Err(format!("the water's sperm count is {s}"));
+        }
+        for (i, c) in self.water.cohorts.iter().enumerate() {
+            let at = |what: &str| format!("cohort {i}: {what}");
+            if self.defs.get(c.species as usize).is_none_or(|d| d.plan != AnimalPlan::Forager) {
+                return Err(at("not of a forager species"));
+            }
+            for (what, v) in
+                [("eggs", c.eggs), ("larvae", c.larvae), ("carbon of one", c.c_each), ("age", c.age_s), ("settled", c.settled)]
+            {
+                if !v.is_finite() || v < 0.0 {
+                    return Err(at(&format!("{what} is {v}")));
+                }
+            }
+            if !c.net.is_valid() || !c.signature.iter().all(|v| v.is_finite()) {
+                return Err(at("its net or signature has a number that is no number or the wrong length"));
             }
         }
         Ok(())
@@ -328,12 +427,56 @@ pub(crate) mod tests {
             on_glass: false,
             gain: 0.0,
             blocked: false,
+            female: id % 2 == 0,
         }
     }
 
     pub(crate) fn animals(list: Vec<Animal>) -> Animals {
         let next_id = list.iter().map(|a| a.id + 1).max().unwrap_or(0);
         Animals { defs: species::built_in_animals(), list, next_id, ..Animals::default() }
+    }
+
+    /// A cohort of trochus in the water: `eggs` eggs and `larvae` larvae of `c_each` mol C.
+    pub(crate) fn cohort(eggs: f64, larvae: f64, c_each: f64) -> Cohort {
+        Cohort {
+            species: 1,
+            mother: 7,
+            net: forager::ForagerNet::naive(),
+            signature: [0.0; SCENT_LEN],
+            eggs,
+            larvae,
+            c_each,
+            age_s: 0.0,
+            settled: 0.0,
+        }
+    }
+
+    #[test]
+    fn cohorts_count_in_the_elements() {
+        let mut a = Animals::new();
+        let c_each = 7.2e-9;
+        a.water.cohorts.push(cohort(1000.0, 500.0, c_each));
+        assert!(a.elements().rel_diff(biomass_elements().scaled(1500.0 * c_each)) < 1e-12);
+        assert!((a.carbon_by_species()[1] - 1500.0 * c_each).abs() < 1e-18);
+        a.check().unwrap();
+    }
+
+    #[test]
+    fn check_names_a_bad_cohort() {
+        let bad = |edit: &dyn Fn(&mut Cohort)| {
+            let mut a = Animals::new();
+            let mut c = cohort(10.0, 10.0, 1e-9);
+            edit(&mut c);
+            a.water.cohorts.push(c);
+            a.check().unwrap_err()
+        };
+        assert!(bad(&|c| c.larvae = -1.0).contains("cohort"));
+        assert!(bad(&|c| c.c_each = f64::NAN).contains("cohort"));
+        assert!(bad(&|c| c.net.w.pop().map(|_| ()).unwrap()).contains("cohort"));
+        assert!(bad(&|c| c.species = 0).contains("cohort"), "a swarm species spawns no cohort");
+        let mut a = Animals::new();
+        a.water.sperm = vec![0.0, -5.0];
+        assert!(a.check().unwrap_err().contains("sperm"));
     }
 
     #[test]

@@ -684,6 +684,7 @@ impl World {
             };
             let id = self.animals.next_id;
             let mut f = Forager::of(&def, sp as u16, id, brain);
+            f.female = crate::animal::spawn::female_of(&def, self.cfg.seed, id);
             f.a.stage = 0;
             f.a.c = c;
             f.a.reserve = 0.0;
@@ -1222,6 +1223,7 @@ impl World {
         };
         let id = self.animals.next_id;
         let mut f = Forager::of(&def, sp as u16, id, ForagerBrain::new(net, from_stock));
+        f.female = crate::animal::spawn::female_of(&def, self.cfg.seed, id);
         (f.a.layer, f.on_glass) = (layer, glass);
         (f.a.x, f.a.y) = (fx as f32 + 0.5, fy as f32 + 0.5);
         f.a.reserve = 0.5 * def.body.reserve_max * def.body.c_adult;
@@ -4312,6 +4314,7 @@ mod tests {
         assert_eq!(f.a.c, def.stages[0].c_share * def.body.c_adult * 0.5);
         assert_eq!(f.a.reserve, 0.0);
         assert!(f.brain.net.is_valid() && f.brain.is_finite());
+        assert_eq!(f.female, crate::animal::spawn::female_of(def, seed, f.a.id), "the sex its tank and id draw");
         // the organic load of a tank with the snail equals one made without it, same seed
         let without = small_world_without_rock_trochus(seed);
         assert!(without.animals.foragers.is_empty());
@@ -8871,11 +8874,27 @@ mod keeper_animals {
         let def = &w.animals.defs[f.a.species as usize];
         assert_eq!((f.a.c, f.a.reserve, f.on_glass), (def.body.c_adult, 0.5 * def.body.reserve_max * def.body.c_adult, false));
         assert_eq!(usize::from(f.a.stage), def.stages.len() - 1, "an adult");
+        assert_eq!(f.female, crate::animal::spawn::female_of(def, w.cfg.seed, f.a.id), "the sex its tank and id draw");
         assert!(w.drift_since(start) < 1e-12, "imported, not made");
         assert!(w.ledger.imported.c > 0.0);
         assert!(w.events.iter().any(|e| matches!(e, Event::AnimalAdded { id: 0, species, .. } if species == "trochus")));
         assert!(w.events.iter().any(|e| matches!(e, Event::Command { .. })));
         w.animals.check().unwrap();
+    }
+
+    #[test]
+    fn bought_snails_are_of_both_sexes_as_drawn() {
+        let mut w = world();
+        let (fx, fy) = w.rock_sites()[0];
+        for _ in 0..12 {
+            w.apply(add("trochus", Layer3::Rock, false, fx, fy.saturating_sub(2))).unwrap();
+        }
+        let def = &w.animals.defs[1];
+        for f in &w.animals.foragers {
+            assert_eq!(f.female, crate::animal::spawn::female_of(def, w.cfg.seed, f.a.id));
+        }
+        let females = w.animals.foragers.iter().filter(|f| f.female).count();
+        assert!(females > 0 && females < 12, "{females} of 12 female");
     }
 
     #[test]

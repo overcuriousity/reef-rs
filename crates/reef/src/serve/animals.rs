@@ -146,6 +146,7 @@ mod tests {
             on_glass: false,
             gain: 0.0,
             blocked: false,
+            female: true,
         }
     }
 
