@@ -48,7 +48,9 @@ fn event_step(e: &Event) -> u64 {
         | Event::CoralAttacked { step, .. }
         | Event::PieceLetGo { step, .. }
         | Event::PieceAttached { step, .. }
-        | Event::PieceLost { step, .. } => *step,
+        | Event::PieceLost { step, .. }
+        | Event::AnimalAdded { step, .. }
+        | Event::AnimalRemoved { step, .. } => *step,
     }
 }
 

@@ -120,6 +120,7 @@ const shop = new Shop(document.getElementById("shop"), api, new URL("shop/", loc
   () => (shown && !tank.none ? {
     artAt: (x, y) => view.artAt(x, y),
     scene: shown.scene,
+    hello: shown.hello,
     // while a frag is being placed the tank does not drift: the place shown is the place the
     // frag is set at
     hold: (on) => (view.placing = on),

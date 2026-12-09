@@ -9,6 +9,9 @@
 //!   the cap; its `layer` 3 is a forager on the front glass; its `flags` bits 1 to 4 are every
 //!   animal's heading in 16 steps. A page of protocol 9 would draw a snail on the glass in no
 //!   layer at all.
+//! - Hello's `animal_species` entries gain `sold`, `stock`, `represents` and `suggested`.
+//! - The commands `AddAnimal` and `RemoveAnimal`, logged as the events `AnimalAdded` and
+//!   `AnimalRemoved`.
 //!
 //! What changed from protocol 8 (films on the front glass; stage 3, patch 2a):
 //! - Picture 8 is the film on the front glass (see the tags below), sent with the films. A
@@ -201,8 +204,12 @@
 //!   "emit_width_nm","quantum_yield","peak_m2_per_mol_c"}` (nm; photons given back per photon
 //!   taken; m² per mol host C at the peak), as the species file gives them.
 //! - `animal_species`: the animal species of the tank, in the order the tank keeps them, each
-//!   `{"name","latin","plan","stages":[...]}`: `plan` `"Swarm"`; `stages` the names of its life
-//!   stages, in the order of the animals picture's `stage`.
+//!   `{"name","latin","plan","stages":[...],"sold","stock","represents","suggested"}`: `plan`
+//!   `"Swarm"` or `"Forager"`; `stages` the names of its life stages, in the order of the
+//!   animals picture's `stage`; `sold` whether the shop sells it; `stock` its starter networks
+//!   (0 for a swarm species); `represents` the real animals one simulated animal stands for;
+//!   `suggested` how many simulated animals suit the tank (gross litres over the species'
+//!   litres per head times `represents`, rounded), null for a species not sold.
 //! - `flow_full_m_s`: what a current byte of 127 stands for, m/s (1.0).
 //! - `slabs`: the slabs the depth is cut into for the current (8).
 //! - `slab_share`: each slab's share of the depth from the front glass back, 8 numbers that
@@ -530,7 +537,19 @@
 //!   included (`colony N has no stalks to cut`), and an unknown stalk (`colony N has no stalk
 //!   K`);
 //!   `{"Disturb":{"layer":"Rock","x":x,"y":y,"radius_cells":r}}` brushes the corals of a layer
-//!   within r fine cells (1..20) of (x, y): they feel the touch and lose a little tissue.
+//!   within r fine cells (1..20) of (x, y): they feel the touch and lose a little tissue;
+//!   `{"AddAnimal":{"species":"trochus","brain":"Naive","layer":"Rock","glass":false,"x":x,"y":y}}`
+//!   buys one simulated adult of a species the shop sells (hello's `sold`), standing for its
+//!   `represents` real animals: it is set at the nearest fine cell within 4 fine cells of
+//!   (x, y) where it can stand, a surface of the layer `"Rock"` or `"Front"`, or with
+//!   `"glass":true` (front layer only) the inside of the front glass. `brain` as for
+//!   `AddCoral`, from the species' stock. Refused (422) for an unknown species (`there is no
+//!   animal species`), one not sold (`NAME is not sold in the shop`), `glass` outside the
+//!   front layer, no place to stand in reach (`no surface ...`, `no glass ...`), a tank holding
+//!   `animal.max_foragers` foragers (200), and a stock network that does not exist;
+//!   `{"RemoveAnimal":{"id":n}}` takes forager n out: all it is made of leaves the tank.
+//!   Refused (422) for a swarm animal (`animal N is one of a swarm ...`) and an unknown id
+//!   (`there is no animal N`).
 //! - `POST /api/fast-forward` `{"days":n,"feeding":f,"water":w}`: 202 `{"days":n}` as soon as
 //!   it starts; frames show the progress. `feeding` (default `"livestock"`): `"livestock"` feeds
 //!   each day what the livestock is suggested to eat, `"feeder"` keeps the keeper's feeder,
@@ -795,6 +814,20 @@ mod tests {
         assert_eq!(v["glass_tile"], 4);
         assert_eq!(v["animal_species"][0]["name"], "tisbe");
         assert_eq!(v["animal_species"][0]["plan"], "Swarm");
+    }
+
+    #[test]
+    fn hello_tells_which_animals_are_sold_and_how_many_suit_the_tank() {
+        let w = world();
+        let v: Value = serde_json::from_str(&encode_hello(&hello(&w, 20))).unwrap();
+        let (tisbe, trochus) = (&v["animal_species"][0], &v["animal_species"][1]);
+        assert_eq!((tisbe["sold"].as_bool(), tisbe["suggested"].is_null()), (Some(false), true));
+        assert_eq!(tisbe["represents"], 10);
+        assert_eq!((trochus["name"].as_str(), trochus["plan"].as_str()), (Some("trochus"), Some("Forager")));
+        assert_eq!((trochus["sold"].as_bool(), trochus["represents"].as_u64()), (Some(true), Some(3)));
+        assert_eq!(trochus["stock"], 8);
+        let want = (w.cfg.gross_litres() / (30.0 * 3.0)).round();
+        assert_eq!(trochus["suggested"].as_f64(), Some(want));
     }
 
     #[test]

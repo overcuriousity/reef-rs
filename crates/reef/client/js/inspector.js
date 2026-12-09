@@ -219,6 +219,15 @@ export class Inspector {
       ]),
       this.stamp(),
     ];
+    // a forager (it has a brain) can be taken out singly; a swarm animal cannot
+    if (a.brain && this.keyNow() !== null) {
+      const out = this.el("button", "Take out");
+      out.type = "button";
+      out.dataset.i = "take-out";
+      const id = a.id;
+      out.addEventListener("click", () => this.takeOutAnimal(id));
+      parts.push(out);
+    }
     this.part("body").replaceChildren(...parts);
   }
 
@@ -380,6 +389,21 @@ export class Inspector {
     if (!sure) return;
     try {
       await this.api.post("api/command", { RemoveCoral: { id } }, key);
+    } catch (err) {
+      this.part("note").textContent = `not taken out: ${err.text || err.message}`;
+    }
+  }
+
+  // Takes forager `id` out of the tank, after a confirmation; the refusal in the server's words.
+  async takeOutAnimal(id) {
+    const key = this.keyNow();
+    if (key === null) return;
+    const sure = this.doc.defaultView.confirm(
+      `Take animal ${id} out of the tank?\n\nAll it is made of leaves the tank. This cannot be undone except by ` +
+      "going back to a daily copy.");
+    if (!sure) return;
+    try {
+      await this.api.post("api/command", { RemoveAnimal: { id } }, key);
     } catch (err) {
       this.part("note").textContent = `not taken out: ${err.text || err.message}`;
     }

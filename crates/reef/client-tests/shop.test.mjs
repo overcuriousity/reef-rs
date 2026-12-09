@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { DragFit, Shop, addCoralOf, brainOf, cardsOf, placeUnder, verdictWords } from "../client/js/shop.js";
+import { DragFit, Shop, addAnimalOf, addCoralOf, animalCardsOf, brainOf, cardsOf, placeUnder, verdictWords } from "../client/js/shop.js";
 import { Scene } from "../client/js/scene.js";
 import { DEPTH, project, unproject } from "../client/js/projection.js";
 import { FakeDocument, build, settle } from "./fakedom.mjs";
@@ -559,4 +559,57 @@ test("a_shape_for_another_place_is_not_drawn", async () => {
   await settle();
   assert.ok(!t.tank.shownGhost.cells.some(([x]) => x === 999));
   assert.equal(t.tank.shownGhost.grey, false);
+});
+
+// ---- animals ----
+
+test("only sold species get a card, and a drop on the pane goes on the glass", () => {
+  const hello = {
+    animal_species: [
+      { name: "tisbe", latin: "Tisbe sp.", plan: "Swarm", stages: ["young", "adult"], sold: false, stock: 0, represents: 10,
+        suggested: null },
+      { name: "trochus", latin: "Rochia nilotica", plan: "Forager", stages: ["young", "adult"], sold: true, stock: 8,
+        represents: 3, suggested: 5 },
+    ],
+  };
+  const cards = animalCardsOf(hello);
+  assert.equal(cards.length, 1);
+  const [card] = cards;
+  assert.equal(card.species, "trochus");
+  assert.equal(card.animal, true);
+  assert.equal(card.stock, 8);
+  assert.ok(card.needs.includes("3 snails"), card.needs.join("|"));
+  assert.ok(card.fitLine.includes("suggested for this tank: 5"), card.fitLine);
+  assert.deepEqual(animalCardsOf({}), []);
+  assert.deepEqual(addAnimalOf(card, { layer: "glass", x: 3, y: 4 }, "Naive"),
+    { AddAnimal: { species: "trochus", brain: "Naive", layer: "Front", glass: true, x: 3, y: 4 } });
+  assert.deepEqual(addAnimalOf(card, { layer: "rock", x: 5, y: 6 }, { Stock: 2 }),
+    { AddAnimal: { species: "trochus", brain: { Stock: 2 }, layer: "Rock", glass: false, x: 5, y: 6 } });
+  assert.deepEqual(addAnimalOf(card, { layer: "front", x: 5, y: 6 }, "Naive").AddAnimal.layer, "Front");
+
+  // where a snail goes: with the toggle at Front, open water is the glass, the bed the front
+  // layer; with it at Middle, water and the rock's face are the rock layer
+  const scene = {
+    width: 400,
+    height: 360,
+    faceAt: (px, py) => (px < 0 || py < 0 || px >= 400 || py >= 360 ? null :
+      py >= 320 ? "bed" : px >= 100 && px < 200 && py >= 150 ? "rockface" : "water"),
+    bedY: () => 320,
+  };
+  const fine = ([x, y]) => [Math.floor(x / 2), Math.floor(y / 2)];
+  {
+    const [x, y] = fine(unproject(400, 50, 100, DEPTH.front));
+    assert.deepEqual(placeUnder(scene, 400, 50, 100, { snail: true, glass: true }), { layer: "glass", x, y });
+  }
+  {
+    const [x, y] = fine(unproject(400, 50, 100, DEPTH.rock));
+    assert.deepEqual(placeUnder(scene, 400, 50, 100, { snail: true, glass: false }), { layer: "rock", x, y });
+  }
+  {
+    const [x, y] = fine(unproject(400, 150, 200, DEPTH.rock));
+    assert.deepEqual(placeUnder(scene, 400, 150, 200, { snail: true, glass: false }), { layer: "rock", x, y });
+  }
+  assert.equal(placeUnder(scene, 400, 50, 340, { snail: true, glass: true }).layer, "front");
+  assert.equal(placeUnder(scene, 400, 50, 100).layer, "rock", "a frag never goes on the glass");
+  assert.equal(placeUnder(scene, 400, -5, 100, { snail: true, glass: true }), null);
 });

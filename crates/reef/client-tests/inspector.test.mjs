@@ -279,3 +279,34 @@ test("an_animal_says_what_it_stands_for_and_shows_its_dials", () => {
   assert.match(text, /night_light/);
   assert.match(text, /0\.412/);
 });
+
+test("a_forager_can_be_taken_out_with_the_key_and_a_copepod_cannot", async () => {
+  const doc = new FakeDocument();
+  const root = build(doc, ["section", { hidden: "" },
+    ["button", { "data-i": "close" }], ["h2", { "data-i": "title" }], ["p", { "data-i": "note" }],
+    ["div", { "data-i": "body" }]]);
+  doc.body.append(root);
+  const posts = [];
+  const api = { get: () => new Promise(() => {}), post: async (path, body, key) => posts.push({ path, body, key }) };
+  const inspector = new Inspector(root, api, () => null);
+  inspector.keyNow = () => "k".repeat(24);
+  const snail = {
+    id: 12, species: "trochus", latin: "Rochia nilotica", stage: "adult", layer: "glass", on_surface: true,
+    c: 6e-3, reserve_c: 9e-4, reserve_share: 0.5, age_days: 90, since_meal_h: 1, brooding: false, harm: 0,
+    represents: 3, brain: { from_stock: 2, learned_change: 0.01, gain: 0.3 },
+  };
+  inspector.showAnimal(12);
+  inspector.renderAnimal(snail);
+  const out = root.querySelector('[data-i="take-out"]');
+  assert.ok(out, "a forager has Take out");
+  out.click();
+  await settle();
+  assert.equal(doc.asked.length, 1);
+  assert.deepEqual(posts, [{ path: "api/command", body: { RemoveAnimal: { id: 12 } }, key: "k".repeat(24) }]);
+  // a copepod (no brain) has none, and neither has a forager without the key
+  inspector.renderAnimal({ ...snail, id: 3, species: "tisbe", brain: undefined, dials: [] });
+  assert.equal(root.querySelector('[data-i="take-out"]'), null);
+  inspector.keyNow = () => null;
+  inspector.renderAnimal(snail);
+  assert.equal(root.querySelector('[data-i="take-out"]'), null);
+});

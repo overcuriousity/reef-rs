@@ -390,7 +390,7 @@ impl Event {
             E::PieceLetGo { parent, piece, step } => Event::PieceLetGo { parent, piece, step },
             E::PieceAttached { id, step, layer, x, y } => Event::PieceAttached { id, step, layer, x, y },
             E::PieceLost { id, step, how } => Event::PieceLost { id, step, how },
-            E::PumpMoved { .. } => return None,
+            E::PumpMoved { .. } | E::AnimalAdded { .. } | E::AnimalRemoved { .. } => return None,
         })
     }
 }
