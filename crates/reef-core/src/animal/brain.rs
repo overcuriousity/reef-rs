@@ -3,7 +3,7 @@
 //! `motion`, `body` and `breed` act on. (Until 2026-12-08 these were a network's inputs and
 //! outputs.)
 
-pub const S_IN: usize = 32;
+pub const S_IN: usize = 37;
 pub const S_OUT: usize = 8;
 
 /// What an animal can sense, in this order; `senses::sense_rule` fills only those its rule reads.
@@ -47,6 +47,18 @@ pub const SIN_PREDATOR: usize = 29;
 /// none near.
 pub const SIN_PREDATOR_X: usize = 30;
 pub const SIN_PREDATOR_Y: usize = 31;
+/// The depth axis (owner, 2026-12-09: every animal that moves senses x, y and depth). Frontwards
+/// and backwards mean the place at its x and y it could cross to (`senses::depth_place`: the
+/// other layer's water or surface, or the rock's face); 0 where there is none.
+/// The food there less the food where it stands (as `SIN_FOOD_HERE`).
+pub const SIN_TASTE_FRONT: usize = 32;
+pub const SIN_TASTE_BACK: usize = 33;
+/// The light there (as `SIN_LIGHT`).
+pub const SIN_LIGHT_FRONT: usize = 34;
+pub const SIN_LIGHT_BACK: usize = 35;
+/// The depth part of the way away from the nearest animal that eats it (`SIN_PREDATOR_X`,
+/// `SIN_PREDATOR_Y`): +1 frontwards, -1 backwards, 0 in its own layer or with none near.
+pub const SIN_PREDATOR_Z: usize = 36;
 
 /// What an animal's rule asks for, each from 0 to 1.
 pub const SOUT_DIR_X: usize = 0;

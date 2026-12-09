@@ -60,6 +60,12 @@ impl Dials {
     }
 }
 
+/// How much better, as a share of the food-half saturation `f` (food / (food + `food_half`)), the
+/// food of the place in front or behind must be than where it stands for Tisbe to cross there
+/// (author's call, 2026-12-09, depth crossing: a margin so that nearly equal places do not draw
+/// it back and forth; no source was looked for).
+pub const TISBE_CROSS_GAIN: f32 = 0.1;
+
 /// The rule a swarm species behaves by, named in its file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub enum Rule {
@@ -108,7 +114,12 @@ impl Rule {
 ///   escape, Kiørboe et al. 2010). No species of the tank eats Tisbe yet.
 /// - It breeds when its reserve reaches `breed_reserve` of its structural carbon (the body
 ///   checks the rest).
-/// - It stays in its layer.
+/// - On a surface by day it crosses to the place in front or behind (the other layer's surface
+///   at its place, or the rock's face) where the food is better by more than
+///   `TISBE_CROSS_GAIN` of its saturation (design 2026-12-09, depth crossing: an animal crosses
+///   because it is better there; the same comparison as its search by staying).
+/// - Escaping an animal that eats it in the layer before or behind, it also crosses away from it
+///   (`SIN_PREDATOR_Z`).
 fn tisbe(x: &[f32; S_IN], d: &Dials, body: &AnimalBody) -> [f32; S_OUT] {
     let d = &d.0;
     let mut o = [0.5f32; S_OUT];
@@ -131,6 +142,11 @@ fn tisbe(x: &[f32; S_IN], d: &Dials, body: &AnimalBody) -> [f32; S_OUT] {
         o[SOUT_JUMP] = 1.0;
         o[SOUT_DIR_X] = 0.5 + 0.5 * x[SIN_PREDATOR_X];
         o[SOUT_DIR_Y] = 0.5 + 0.5 * x[SIN_PREDATOR_Y];
+        if x[SIN_PREDATOR_Z] > 0.5 {
+            o[SOUT_CROSS] = 1.0;
+        } else if x[SIN_PREDATOR_Z] < -0.5 {
+            o[SOUT_CROSS] = 0.0;
+        }
         return o;
     }
     if x[SIN_LIGHT] < d[DIAL_NIGHT_LIGHT] {
@@ -156,6 +172,15 @@ fn tisbe(x: &[f32; S_IN], d: &Dials, body: &AnimalBody) -> [f32; S_OUT] {
     o[SOUT_DIR_X] = 0.5 + 0.5 * heading.cos();
     o[SOUT_DIR_Y] = 0.5 + 0.5 * heading.sin();
     o[SOUT_SPEED] = 1.0 - f;
+    // across in depth, where the food is clearly better
+    let sat = |taste: f32| {
+        let there = (food + taste).max(0.0);
+        there / (there + d[DIAL_FOOD_HALF])
+    };
+    let (front, back) = (sat(x[SIN_TASTE_FRONT]), sat(x[SIN_TASTE_BACK]));
+    if front.max(back) > f + TISBE_CROSS_GAIN {
+        o[SOUT_CROSS] = if front >= back { 1.0 } else { 0.0 };
+    }
     o
 }
 
@@ -232,6 +257,43 @@ mod tests {
         adrift[SIN_TOUCH_SOLID] = 0.0;
         let o = decide(&adrift, &START);
         assert_eq!((o[SOUT_HOLD], o[SOUT_DIR_Y], o[SOUT_SPEED]), (1.0, 1.0, 1.0));
+    }
+
+    #[test]
+    fn tisbe_crosses_where_the_food_is_clearly_better() {
+        let half = START.0[DIAL_FOOD_HALF];
+        let mut x = day_on_surface();
+        x[SIN_FOOD_HERE] = half;
+        assert_eq!(decide(&x, &START)[SOUT_CROSS], 0.5, "nothing better: it stays");
+        // f here 0.5; in front 3 halves: f 0.75
+        x[SIN_TASTE_FRONT] = 2.0 * half;
+        assert_eq!(decide(&x, &START)[SOUT_CROSS], 1.0, "frontwards");
+        x[SIN_TASTE_BACK] = 4.0 * half;
+        assert_eq!(decide(&x, &START)[SOUT_CROSS], 0.0, "backwards, better still");
+        // f 0.5 against 0.55: within the margin
+        x[SIN_TASTE_FRONT] = 0.22 * half;
+        x[SIN_TASTE_BACK] = -half;
+        assert_eq!(decide(&x, &START)[SOUT_CROSS], 0.5, "not clearly better");
+        // not off a surface, nor at night
+        x[SIN_TASTE_FRONT] = 4.0 * half;
+        x[SIN_TOUCH_SOLID] = 0.0;
+        assert_eq!(decide(&x, &START)[SOUT_CROSS], 0.5);
+        x[SIN_TOUCH_SOLID] = 1.0;
+        x[SIN_LIGHT] = 0.0;
+        assert_eq!(decide(&x, &START)[SOUT_CROSS], 0.5);
+    }
+
+    #[test]
+    fn tisbe_crosses_away_from_an_eater_in_depth() {
+        let mut x = day_on_surface();
+        x[SIN_PREDATOR] = 1.0;
+        x[SIN_PREDATOR_Z] = -1.0;
+        let o = decide(&x, &START);
+        assert_eq!((o[SOUT_JUMP], o[SOUT_CROSS]), (1.0, 0.0));
+        x[SIN_PREDATOR_Z] = 1.0;
+        assert_eq!(decide(&x, &START)[SOUT_CROSS], 1.0);
+        x[SIN_PREDATOR_Z] = 0.0;
+        assert_eq!(decide(&x, &START)[SOUT_CROSS], 0.5, "in its own layer: only the jump");
     }
 
     #[test]

@@ -2573,6 +2573,25 @@ at lamp 1000).
   11 % of their minutes on a face and kept 40 and 43 % of their reserve; the live tank's two
   snails, on their own older brains, starved (one on the right side pane all day).
 
+
+## 2026-12-09: animals sense depth and cross between the front and the rock layer when it is better there
+
+- The owner, 2026-12-09: "any animal could reach any layer, by its respective means of
+  movement", crossing because it is beneficial, never by chance; "every animal then has a sense
+  of the x, y, and z axis". Design `2026-12-09-depth-crossing-design.md`.
+- The swarm senses depth (`brain.rs`, 32 to 37 inputs): the food and light of the place it
+  could cross to frontwards and backwards (`senses::depth_place`), and the depth part of the
+  way away from an animal that eats it.
+- Tisbe, on a surface by day, crosses where the food is better by more than
+  `rule::TISBE_CROSS_GAIN` = 0.1 of its saturation (author's call, 2026-12-09); it crosses away
+  from an eater in the next layer.
+- An asked crossing is instant where a landing exists; the sand bed, the face and the face's
+  foot on the front sand are crossed holding. Removed: fixes (a) and (b) above; landing on the
+  face by holding alone. Letting go of the face puts any animal into the front water.
+- The back layer stays water only and is closed to animals from the rock layer (owner,
+  2026-12-09); the overflow therefore exports no animals.
+- No save format or protocol change. Not yet checked: the on-demand side-world check (the front
+  layer's share of copepods and snails, the copepods' growth).
 ## Appendix: the rock design numbers of 2026-12-04 (stage 1, plan 5)
 
 Moved here from the plan when the plan was removed; `default.toml` cites it for `k_trap` and

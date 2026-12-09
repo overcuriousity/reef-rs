@@ -389,11 +389,14 @@ pub const HEIGHT_CAP_M: f64 = 1.0;
 /// so it changes nothing today.
 pub const PREDATOR_REACH_FINE: f32 = 2.0;
 
-/// The way away from the nearest animal within `PREDATOR_REACH_FINE` of `g`, in its layer,
-/// whose species eats `g`'s species (`AnimalDef::eats_animals`), as a unit vector (x along the
-/// tank, y down; straight up when it stands on the same spot); `None` with none near. Free when
-/// no species eats it.
-pub(crate) fn away_from_eater(w: &World, def: &AnimalDef, g: &Animal) -> Option<(f32, f32)> {
+/// The way away from the nearest animal within `PREDATOR_REACH_FINE` of `g` whose species eats
+/// `g`'s species (`AnimalDef::eats_animals`), as a unit vector (x along the tank, y down, z
+/// frontwards; straight up when it stands on the same spot); `None` with none near. It is
+/// looked for in `g`'s layer and in the layers it could cross to (`depth_place`): one there
+/// within reach in x and y counts as at the boundary, `PREDATOR_REACH_FINE` away in depth
+/// (author's call, 2026-12-09: depth inside a layer is not simulated). Free when no species
+/// eats it.
+pub(crate) fn away_from_eater(w: &World, def: &AnimalDef, g: &Animal) -> Option<(f32, f32, f32)> {
     let eaters: Vec<u16> = w
         .animals
         .defs
@@ -405,19 +408,58 @@ pub(crate) fn away_from_eater(w: &World, def: &AnimalDef, g: &Animal) -> Option<
     if eaters.is_empty() {
         return None;
     }
+    let (fx, fy) = fine_cell(w, g.x, g.y);
+    let layer_of = |front: bool| match depth_place(w, g, fx, fy, front) {
+        Some(Depth::Layer(l)) => Some(l),
+        Some(Depth::Face) => Some(Layer3::Rock),
+        _ => None,
+    };
+    let (before, behind) = (layer_of(true), layer_of(false));
+    // its own place in depth: on the face it is the rock layer's front
     let all = w.animals.list.iter().chain(w.animals.foragers.iter().map(|f| &f.a));
     let near = all
-        .filter(|a| a.id != g.id && a.layer == g.layer && eaters.contains(&a.species))
-        .map(|a| (a.x - g.x, a.y - g.y))
-        .map(|(dx, dy)| (dx * dx + dy * dy, dx, dy))
+        .filter(|a| a.id != g.id && eaters.contains(&a.species))
+        .filter_map(|a| {
+            let dz = if a.layer == g.layer && a.on_face == g.on_face {
+                0.0
+            } else if Some(a.layer) == before {
+                PREDATOR_REACH_FINE
+            } else if Some(a.layer) == behind {
+                -PREDATOR_REACH_FINE
+            } else {
+                return None;
+            };
+            Some((a.x - g.x, a.y - g.y, dz))
+        })
+        .map(|(dx, dy, dz)| (dx * dx + dy * dy, dx, dy, dz))
         .filter(|(d2, ..)| *d2 <= PREDATOR_REACH_FINE * PREDATOR_REACH_FINE)
-        .min_by(|a, b| a.0.total_cmp(&b.0))?;
-    let (d2, dx, dy) = near;
-    if d2 == 0.0 {
-        return Some((0.0, -1.0));
+        .min_by(|a, b| (a.0 + a.3 * a.3).total_cmp(&(b.0 + b.3 * b.3)))?;
+    let (d2, dx, dy, dz) = near;
+    let d = (d2 + dz * dz).sqrt();
+    if d == 0.0 {
+        return Some((0.0, -1.0, 0.0));
     }
-    let d = d2.sqrt();
-    Some((-dx / d, -dy / d))
+    Some((-dx / d, -dy / d, -dz / d))
+}
+
+/// The place in depth at fine cell (fx, fy) an animal `g` could cross to frontwards (`front`) or
+/// backwards (owner, 2026-12-09: every animal that moves senses depth): from the rock layer or
+/// the face, the front layer's water or surface there; from the front layer, the rock layer's
+/// water or surface there, else the rock's standable face behind it; from the back layer (an old
+/// tank), the rock layer's. Nothing before the front layer (the glass is a forager's) and
+/// nothing behind the rock layer: the back layer is closed to animals (design 2026-12-09, depth
+/// crossing).
+pub(crate) fn depth_place(w: &World, g: &Animal, fx: usize, fy: usize, front: bool) -> Option<Depth> {
+    let open = |l: Layer3| matches!(where_is(w, l, fx, fy), Spot::Water | Spot::Surface { .. });
+    match (g.on_face, g.layer, front) {
+        (true, _, true) | (false, Layer3::Rock, true) => open(Layer3::Front).then_some(Depth::Layer(Layer3::Front)),
+        (false, Layer3::Front, false) if open(Layer3::Rock) => Some(Depth::Layer(Layer3::Rock)),
+        (false, Layer3::Front, false) => {
+            matches!(face_spot(w, fx, fy), Spot::Surface { .. }).then_some(Depth::Face)
+        }
+        (false, Layer3::Back, true) => open(Layer3::Rock).then_some(Depth::Layer(Layer3::Rock)),
+        _ => None,
+    }
 }
 
 /// The salt of an animal's turn of its own (`SIN_TURN`).
@@ -454,8 +496,9 @@ pub(crate) fn away_from_coral(coral: [bool; 4], free: [bool; 4]) -> (f32, f32) {
 /// the rule reads; every other entry is 0. Tisbe reads the light at its cell, the food where it
 /// stands, whether it stands on a surface, whether a coral is beside it and which way is away
 /// from it, its reserve as a share of the most it holds, its heading, a turn of its own drawn
-/// from its id and the step, and its height above the rock, sand or coral below it (design
-/// 2026-12-09).
+/// from its id and the step, its height above the rock, sand or coral below it (design
+/// 2026-12-09), an animal that eats it, and along the depth axis the food and light of the
+/// places it could cross to (design 2026-12-09, depth crossing).
 pub(crate) fn sense_rule(w: &World, cache: &Cache, def: &AnimalDef, g: &Animal) -> [f32; S_IN] {
     let mut x = [0.0f32; S_IN];
     match def.rule {
@@ -508,8 +551,17 @@ pub(crate) fn sense_rule(w: &World, cache: &Cache, def: &AnimalDef, g: &Animal) 
             x[SIN_HEIGHT] = (below as f64 * FINE_M).min(HEIGHT_CAP_M) as f32;
             let room = g.c * def.body.reserve_max;
             x[SIN_RESERVE] = if room > 0.0 { (g.reserve / room).clamp(0.0, 1.0) as f32 } else { 0.0 };
-            if let Some((ax, ay)) = away_from_eater(w, def, g) {
-                (x[SIN_PREDATOR], x[SIN_PREDATOR_X], x[SIN_PREDATOR_Y]) = (1.0, ax, ay);
+            if let Some((ax, ay, az)) = away_from_eater(w, def, g) {
+                (x[SIN_PREDATOR], x[SIN_PREDATOR_X], x[SIN_PREDATOR_Y], x[SIN_PREDATOR_Z]) = (1.0, ax, ay, az);
+            }
+            // the depth axis: the place it could cross to frontwards and backwards
+            let here_at = if face { Depth::Face } else { Depth::Layer(g.layer) };
+            let here = log_scaled(forager_food(w, cache, def, here_at, sx, sy), 0.05);
+            for (front, taste, light) in [(true, SIN_TASTE_FRONT, SIN_LIGHT_FRONT), (false, SIN_TASTE_BACK, SIN_LIGHT_BACK)] {
+                if let Some(at) = depth_place(w, g, fx, fy, front) {
+                    x[taste] = log_scaled(forager_food(w, cache, def, at, sx, sy), 0.05) - here;
+                    x[light] = log_scaled(forager_light(w, at, sx, sy), 100.0);
+                }
             }
         }
     }
@@ -522,9 +574,10 @@ pub(crate) fn sense_rule(w: &World, cache: &Cache, def: &AnimalDef, g: &Animal) 
     x
 }
 
-/// Where a forager is in depth for its senses: a layer, or the glass before the front layer.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Depth {
+/// Where an animal is in depth for its senses: a layer, the glass before the front layer (a
+/// forager's), or the rock's face.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Depth {
     Layer(Layer3),
     Glass,
     /// The rock's front face (`Animal::on_face`).
@@ -855,6 +908,42 @@ pub(crate) mod tests {
         let at_back = tisbe_senses(&food_only_at(w.clone(), back, 1e-4), &a)[SIN_FOOD_HERE];
         assert!(at_face > 0.0, "the face's film is tasted");
         assert_eq!(at_back, 0.0, "the back's is not");
+    }
+
+    /// Depth: in the front water before the rock's face, it tastes the face's film behind it.
+    #[test]
+    fn in_front_of_the_face_it_tastes_the_face_behind() {
+        let w = crate::testutil::small_world_with_copepods(3);
+        let ((fx, fy), face) = open_face(&w);
+        let mut a = animal(1, fx as f32 + 0.5, fy as f32 + 0.5);
+        a.layer = Layer3::Front;
+        assert_eq!(depth_place(&w, &a, fx, fy, false), Some(Depth::Face));
+        let x = tisbe_senses(&food_only_at(w.clone(), face, 1e-4), &a);
+        assert!(x[SIN_TASTE_BACK] > 0.0, "the face's film behind it");
+        assert_eq!(x[SIN_TASTE_FRONT], 0.0, "nothing before the front layer for a copepod");
+        assert!(x[SIN_LIGHT_BACK] > 0.0 && x[SIN_LIGHT_FRONT] == 0.0);
+    }
+
+    /// Depth: from the rock layer the front layer is sensed, the back layer is closed.
+    #[test]
+    fn from_the_rock_layer_it_senses_the_front_not_the_back() {
+        let w = crate::testutil::small_world_with_copepods(3);
+        let (fw, fh) = (w.grid.w * FINE, w.grid.h * FINE);
+        let (x, y, front) = (0..fw * fh)
+            .map(|i| (i % fw, i / fw))
+            .find_map(|(x, y)| match (where_is(&w, Layer3::Rock, x, y), where_is(&w, Layer3::Front, x, y)) {
+                (Spot::Surface { slot: r }, Spot::Surface { slot: f }) if r != usize::MAX && f != usize::MAX && r != f => {
+                    Some((x, y, f))
+                }
+                _ => None,
+            })
+            .expect("a surface both layers share");
+        let a = animal(1, x as f32 + 0.5, y as f32 + 0.5);
+        assert_eq!(depth_place(&w, &a, x, y, true), Some(Depth::Layer(Layer3::Front)));
+        assert_eq!(depth_place(&w, &a, x, y, false), None, "the back layer is closed");
+        let s = tisbe_senses(&food_only_at(w.clone(), front, 1e-4), &a);
+        assert!(s[SIN_TASTE_FRONT] > 0.0, "the front sand's film before it");
+        assert_eq!((s[SIN_TASTE_BACK], s[SIN_LIGHT_BACK]), (0.0, 0.0));
     }
 
     #[test]
