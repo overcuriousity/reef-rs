@@ -33,9 +33,11 @@ no longer used (owner). The 30-day fed runs at 1000 and 1500 were left running
 **Still open: xenia builds no tissue.** It no longer bleaches (0 %), but the open water's
 phosphate is held near 0.005 µmol/L: light-fixing strains leak pure-carbon dissolved organic
 matter that the heterotroph strain builds into Redfield biomass with the water's phosphate
-(documented in nature: bacteria fed on algal exudate out-compete algae for phosphorus). Whether
-stage 3's grazers free it, or the microbes need a variable phosphorus quota, is to be seen in
-stage 3's checks (**owner** after them). Details: `docs/handoff-2026-12-09-npq-films-deploy.md`
+(documented in nature: bacteria fed on algal exudate out-compete algae for phosphorus). The owner
+expects stage 3's organisms to resolve it (grazers eat the films and the heterotrophs' biomass
+and give phosphorus back to the water); it is therefore one of stage 3's checks (section 9). Only
+if xenia still builds no tissue with them is a variable phosphorus quota of the microbes the
+next step (**owner** then). Details: `docs/handoff-2026-12-09-npq-films-deploy.md`
 and pull request #24's last comment.
 
 The owner calls these the core problems. Look at them without assumptions; the candidate causes
@@ -87,6 +89,33 @@ building; the reserve's cost or limit; the stress balance against the light at t
 photoacclimation.
 
 ## 2. The next hatch of both corals
+
+**2026-12-09, owner: run on another machine, from master once the flow solve (section 11) is
+merged.** A hatch from a worktree pinned at e201790 (before heat dissipation and before the flow
+solve) was run on the production server and stopped by the owner: its stocks are bred on rules
+that are not shipped and must not go into `stock.bin`. What that run learned, for the machine
+that runs it next:
+
+- Reference tank: `reef new --seed 7 --out ref-seed7-new.reef`, then
+  `reef run ref-seed7-new.reef --days 30 --no-feed --log runin-log --out ref-seed7-day30.reef`
+  (unfed: `reef run` cannot ghost-feed a tank without corals; on 2026-12-09 it ended at ammonia
+  0.02, nitrite 0.01, nitrate 0.01 µmol/L, about 24 ms a step). Then from the repository root:
+  `BASE_WORLD=/path/ref-seed7-day30.reef tools/closing/hatch.sh <threads>` (it migrates the base
+  tank, levels the water, then hatches both species; output in `closing-run/`, not in git; it can
+  be started again after a stop).
+- Times on the 2-core server: water levelled after 15 tank days; xenia 50 generations in 4 h 6
+  min; Pocillopora about 8 min a generation (about 7 h). A faster machine with more threads is
+  why it moves.
+- Xenia's selection barely moved (best tissue +1 % over 50 generations, pulsing 0.22
+  throughout): its frags hardly grow in 10 days, so the score hardly separates the networks.
+  This is the phosphorus problem of section 1; expect the same until stage 3 frees phosphorus, and
+  say so in the hatch log rather than reading it as a failed hatch.
+- Feed is part of the hatch's side world (the script's step 1); check the hatch log's
+  `tank_flow_m_s` against `tools/place-frags` as below, and with the flow solve also that the
+  frags' places are not in still water.
+
+After stage 3 the corals are hatched once more, with copepods as prey and the crab's nip
+(section 9).
 
 **measure**, after section 1. The stocks in the program are the first full hatch of 2026-12-06,
 bred before the score counted skeleton, before the 2026-12-07 rules on oxygen, water and food,
@@ -258,7 +287,11 @@ end of the stage are in the spec (section 12), the design in
 `docs/superpowers/specs/2026-12-07-stage3-cast-design.md` and
 `docs/superpowers/specs/2026-12-07-stage3-animal-framework-design.md`. It is built on the branch
 `stage3` and tracked there. On master it waits for: the rebase onto master (master is at format 12; stage 3
-becomes 13, or 14 if the flow solve of section 11 merges first: **owner** decides the order), stage 3's own checks, and then the corals hatched once more with copepods as prey and
+becomes 13, or 14 if the flow solve of section 11 merges first: **owner** decides the order), stage 3's own checks, stage 3's own checks, among them: **does xenia build tissue now?** (section 1:
+the open water's phosphate was held near 0.005 µmol/L by the microbes; the owner expects stage 3's
+organisms to free it; run the fed coral probe at lamp 1000 with the animals in and compare xenia's
+host carbon and the water's phosphate with `~/coral-run/npq-1000.txt` on the production server,
+or with PR #24's last comment), and then the corals hatched once more with copepods as prey and
 the crab's nip in the hatchery (the touch loss returns, spec section 8). The species sheets'
 checks of space, tank length and companions, and a feeding share for each kind of animal (spec
 section 6.7), belong here.
@@ -289,3 +322,8 @@ bottom), particles settling and lifting by the shear at the bed, and the current
 arrows in three dimensions. Design `docs/superpowers/specs/2026-12-09-tank-flow-design.md`, plan
 `docs/superpowers/plans/2026-12-09-tank-flow.md`, both on the branch `tank-flow` (native
 execution by one agent, then one review of the branch). It takes the next free save format.
+
+Who does what (owner, 2026-12-09): the production server's next agent builds the flow solve;
+another machine runs the hatch of section 2 from master once the flow solve is merged; a third
+machine builds stage 3. The flow solve and stage 3 both take a save format: whichever merges
+second renumbers (13 then 14) and adds the upgrade from the other's format.
