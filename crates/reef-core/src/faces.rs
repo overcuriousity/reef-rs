@@ -20,7 +20,9 @@
 //! The glass mirrors every ray: a ray of the direct light meets a pane at more than 41° from
 //! the pane's normal, past the critical angle of water against air, and is turned back
 //! whole; for the scattered light the same is taken to hold. So the walls take no light,
-//! as the open water's light (`light::row_profile`) assumes.
+//! as the open water's light (`light::row_profile`) assumes. A film on the inside of the
+//! front pane is the exception: it absorbs the rays before they reach the glass, and is lit
+//! as an open vertical face (`vertical_share`).
 //!
 //! The face's share is the light it receives as a share of what a level surface with nothing
 //! above it receives at the same depth: 1 for an open level top, about 0.27 for an open
@@ -74,6 +76,19 @@ fn directions(max: f64, m: i32) -> (Vec<Dir>, f64) {
         }
     }
     (dirs, level)
+}
+
+/// The light an open, unshaded vertical face receives as a share of what a level open surface
+/// receives, by the same direct beam and even sky as `FaceShares::compute`, with the share
+/// `scatter` of the light scattered. The film on the inside of the front pane is such a face:
+/// it faces into the water and takes the rays travelling towards the glass before the glass
+/// turns them back.
+pub fn vertical_share(scatter: f64) -> f64 {
+    let (direct, direct_level) = directions((1.0 / WATER_INDEX).asin(), BEAM_EXPONENT);
+    let (diffuse, diffuse_level) = directions(std::f64::consts::FRAC_PI_2, 0);
+    // the face's normal points away from the viewer, into the water: (0, 0, -1)
+    let got = |dirs: &[Dir], level: f64| dirs.iter().map(|d| d.weight * (-d.d[2]).max(0.0)).sum::<f64>() / level;
+    (1.0 - scatter) * got(&direct, direct_level) + scatter * got(&diffuse, diffuse_level)
 }
 
 /// The rock's outline inflated into a body: per cell, how far its face lies in front of the
@@ -345,6 +360,15 @@ mod tests {
             let (a, b) = (half.at(x, y).unwrap(), open.at(30 + x, y).unwrap());
             assert!((a - b).abs() < 0.03, "at ({x}, {y}) against the glass {a}, in the open {b}");
         }
+    }
+
+    #[test]
+    fn an_open_vertical_face_gets_about_a_quarter() {
+        let s = vertical_share(0.3);
+        assert!((0.2..0.35).contains(&s), "{s}");
+        // the even sky gives a vertical face half of what it gives a level one
+        assert!((vertical_share(1.0) - 0.5).abs() < 0.01, "{}", vertical_share(1.0));
+        assert!(vertical_share(0.0) > 0.0 && vertical_share(0.0) < vertical_share(1.0));
     }
 
     #[test]
