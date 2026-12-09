@@ -13,7 +13,7 @@ function sceneOf() {
     k[y * SW + x] = y >= SH - 10 ? 2 : x >= 10 && x < 30 && y >= 50 && y < 80 ? 1 : 0;
   }
   const hello = {
-    protocol: 8, cell_mm: 6, cfg: { length_cells: SW, depth_m: 0.54, seed: 7 }, width: SW, height: SH,
+    protocol: 9, cell_mm: 6, cfg: { length_cells: SW, depth_m: 0.54, seed: 7 }, width: SW, height: SH,
     band_centres_nm: Array.from({ length: SB }, (_, b) => 390 + 20 * b), band_full_umol: new Array(SB).fill(20),
     scatter: 0.3, scatter_reach: 3,
   };

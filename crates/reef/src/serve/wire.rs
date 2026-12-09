@@ -1,8 +1,16 @@
 //! Frames as messages on the wire, the protocol version, and the HTTP API.
 //!
-//! Protocol 8. Fields and routes may be added under the same protocol number; the number
+//! Protocol 9. Fields and routes may be added under the same protocol number; the number
 //! rises when a field changes meaning or goes away; clients ignore fields they do not know.
 //! (Messages too may be added, and are ignored the same way.)
+//!
+//! What changed from protocol 8 (films on the front glass; stage 3, patch 2a):
+//! - Picture 8 is the film on the front glass (see the tags below), sent with the films. A
+//!   client of protocol 8 would ignore it and show clean glass; the number rises so that it says
+//!   so instead.
+//! - Hello gains `glass_tile`.
+//! - The command `{"WipeGlass":{}}`.
+//! - A cell layer gains `glass`, and a front-layer cell's answer its tile's film.
 //!
 //! What changed from protocol 7 (the tank holds animals; stage 3):
 //! - Picture 7 is the animals: where every animal is (see the tags below). Every change here
@@ -127,9 +135,14 @@
 //!   slabs, of the front grid in the front layer's). The field is the aquarium's, computed
 //!   once from rock and sand: a cell a coral fills is still in the simulation while it is
 //!   filled, but the picture does not say so; the shapes show which cells corals fill.
+//! - 8 glass: per tile of the front glass, 16 bands as in films: the transmission of the film
+//!   on the inside of the pane, 255 clear. Tiles are `glass_tile` × `glass_tile` cells (hello),
+//!   `ceil(width / glass_tile)` to a row, `ceil(height / glass_tile)` rows from the surface
+//!   down; tiles at the right and bottom edges are cut by the tank. A tile with no water behind
+//!   it (sand or rock of the front layer against the pane) is clear. Sent with the films.
 //!
 //! Order: a frame's pictures come straight after its text, in the order kinds, films, light,
-//! shapes, coral state, current (those it carries), and never before the text that announces
+//! shapes, coral state, current, animals, glass (those it carries), and never before the text that announces
 //! them; nothing else comes between. The step in a picture's
 //! header is the step of some earlier or equal frame (where the picture was made, not
 //! necessarily the frame it comes with); clients must not interpret it. A
@@ -190,6 +203,7 @@
 //!   sum to 1: the front layer's 30 % in three slabs, the rock layer's 50 % in three, the back
 //!   layer's 20 % in two (`[0.1, 0.1, 0.1, 0.1667, 0.1667, 0.1667, 0.1, 0.1]`).
 //! - `band_centres_nm`: the centre of each of the 16 light bands, in nm.
+//! - `glass_tile`: the edge of a tile of the film on the front glass, in cells (4).
 //! - `lamp_channels`: the names of the lamp's channels, in the order of a frame's `lamp`.
 //! - `max_viewers`: the most viewers at once.
 //! - `step_s`: tank seconds per step (10); `steps_per_day`: steps per tank day (8640).
@@ -540,7 +554,7 @@ use super::corals::ColonyRow;
 use super::frame::{Frame, Hello, Mode, Readings, StrainRow};
 use super::pictures::WIRE_ORDER;
 
-pub const PROTOCOL: u32 = 8;
+pub const PROTOCOL: u32 = 9;
 
 /// One frame, ready to send to every viewer.
 pub struct Encoded {
@@ -768,10 +782,11 @@ mod tests {
     }
 
     #[test]
-    fn protocol_is_7() {
-        assert_eq!(PROTOCOL, 8);
+    fn protocol_is_9() {
+        assert_eq!(PROTOCOL, 9);
         let v: Value = serde_json::from_str(&encode_hello(&hello(&world(), 20))).unwrap();
-        assert_eq!(v["protocol"], 8);
+        assert_eq!(v["protocol"], 9);
+        assert_eq!(v["glass_tile"], 4);
         assert_eq!(v["animal_species"][0]["name"], "tisbe");
         assert_eq!(v["animal_species"][0]["plan"], "Swarm");
     }

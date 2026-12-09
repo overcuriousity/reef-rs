@@ -48,7 +48,7 @@ async function until(done) {
   assert.ok(done(), "timed out");
 }
 
-const hello = (protocol = 8) =>
+const hello = (protocol = 9) =>
   JSON.stringify({
     t: "hello",
     protocol,
@@ -228,7 +228,7 @@ test("it_is_not_live_without_the_kinds", async () => {
 
 test("a_server_without_a_tank_is_said_and_the_connection_kept", async () => {
   const h = harness();
-  h.last().onmessage({ data: JSON.stringify({ t: "hello", protocol: 8, mode: "NoTank" }) });
+  h.last().onmessage({ data: JSON.stringify({ t: "hello", protocol: 9, mode: "NoTank" }) });
   await new Promise((r) => setImmediate(r));
   assert.deepEqual(h.statuses[h.statuses.length - 1], ["none", {}]);
   assert.equal(h.last().closed, false);

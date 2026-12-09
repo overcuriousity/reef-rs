@@ -2,15 +2,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { Tank, PerTank, ProtocolMismatch, parsePictureHeader, withoutGain, KINDS, FILMS, LIGHT, ANIMALS } from "../client/js/protocol.js";
+import { Tank, PerTank, ProtocolMismatch, parsePictureHeader, withoutGain, KINDS, FILMS, LIGHT, ANIMALS, GLASS } from "../client/js/protocol.js";
 import { Pan } from "../client/js/fit.js";
 
 // A tank of 2 × 2 cells: water, rock / water, sand (its kinds come as a picture).
 function hello(over = {}) {
   return JSON.stringify({
     t: "hello",
-    protocol: 8,
+    protocol: 9,
     cell_mm: 6,
+    glass_tile: 4,
     cfg: { length_cells: 2, depth_m: 0.3, seed: 7 },
     width: 2,
     height: 2,
@@ -282,7 +283,7 @@ test("a_server_without_a_tank_is_none", () => {
   const tank = new Tank();
   tank.onText(hello());
   assert.equal(tank.none, false);
-  assert.equal(tank.onText(JSON.stringify({ t: "hello", protocol: 8, mode: "NoTank" })), "none");
+  assert.equal(tank.onText(JSON.stringify({ t: "hello", protocol: 9, mode: "NoTank" })), "none");
   assert.equal(tank.none, true);
   assert.equal(tank.hello, null, "nothing of the tank before is held");
   assert.equal(tank.ready, false);
@@ -344,4 +345,22 @@ test("the_animals_picture_is_kept_and_a_bad_one_ignored", () => {
   // another tank drops them
   tank.onText(hello({ cfg: { length_cells: 2, depth_m: 0.3, seed: 8 } }));
   assert.equal(tank.animals, null);
+});
+
+test("the_glass_picture_is_one_entry_per_tile_and_a_bad_one_ignored", () => {
+  const tank = new Tank();
+  assert.equal(tank.onPicture(GLASS, 1n, new Uint8Array(16)), false, "nothing before hello");
+  tank.onText(hello());
+  // 2 x 2 cells with tiles of 4: one tile
+  const one = new Uint8Array(16).fill(200);
+  assert.equal(tank.onPicture(GLASS, 1n, one), true);
+  assert.equal(tank.glass, one);
+  assert.deepEqual([tank.glassTilesWide, tank.glassTilesHigh], [1, 1]);
+  assert.equal(tank.onPicture(GLASS, 2n, new Uint8Array(32)), false);
+  assert.equal(tank.glass, one, "kept as it was");
+  tank.onText(hello({ cfg: { length_cells: 2, depth_m: 0.3, seed: 8 } }));
+  assert.equal(tank.glass, null, "another tank drops it");
+  // a tank of 9 x 5 cells has 3 x 2 tiles
+  tank.onText(hello({ width: 9, height: 5, cfg: { length_cells: 9, depth_m: 0.3, seed: 8 } }));
+  assert.equal(tank.onPicture(GLASS, 3n, new Uint8Array(6 * 16).fill(255)), true);
 });
