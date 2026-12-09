@@ -37,3 +37,18 @@ forager, 2c spawning, larvae and the forager hatchery. Executed natively (owner)
   can reach (`World::build_cache`, the filter `*slot < glass`) and add the glass to its senses.
 - `glass::tile_of(x, y, w)` maps a front cell to its tile; `World::slot_place` tells a glass slot
   from rock and front.
+
+## Between 2a and 2b: Tisbe's behaviour (plan `2026-12-09-tisbe-behaviour.md`)
+
+Asked by the owner after asking whether the copepods' rule is realistic (design
+`2026-12-09-tisbe-behaviour-design.md`, with its sources).
+
+- By day on a surface Tisbe searches by staying: slow and turning where there is food, fast and
+  straight where there is little (dials `food_half`, `turn_most`; a turn of its own each step
+  from its id and the step, the same on any thread count).
+- At night it swims up only to `rise_height` (0.15 m) above the rock, sand or coral below it
+  (Alldredge & King 1985), then is carried.
+- Touching coral it jumps 8 mm away from it (`body.jump_mm`; Kiørboe et al. 2010).
+- Six dials, still save format 14 (format-14 files made before this no longer load; scratch
+  only). Speed: about 2 % faster. Open for the owner: look at the copepods by day on the films,
+  at night, and beside the corals.
