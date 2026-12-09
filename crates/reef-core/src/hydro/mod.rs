@@ -10,6 +10,8 @@
 //! of `current::Current`, the form every reader uses.
 
 pub mod grid;
+pub mod ns;
 pub mod pressure;
 
 pub use grid::{CoralBlock, FlowInput, Layer3, SolveGrid, build};
+pub use ns::{Field, Report, solve_steady};
