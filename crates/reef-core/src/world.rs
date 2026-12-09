@@ -428,6 +428,17 @@ impl World {
         Ok(w)
     }
 
+    /// A new tank as `create` makes it, but its live rock brings no forager
+    /// (`seed_rock_trochus`), and the dead material that would have paid for one stays in the
+    /// rock: for the corals' hatchery side worlds, which hold no animal until the corals'
+    /// re-hatch with the cast.
+    pub fn create_without_rock_foragers(cfg: WorldConfig, params: Params, start_unix_s: i64) -> Result<World, ConfigError> {
+        let rocks = Rockwork::for_length(cfg.length_cells);
+        let mut w = World::unseeded(cfg, &rocks, params, start_unix_s)?;
+        w.seed_copepods();
+        Ok(w)
+    }
+
     /// A new tank as `create_with` makes it before its live rock's animals are put in.
     fn unseeded(cfg: WorldConfig, rocks: &Rockwork, params: Params, start_unix_s: i64) -> Result<World, ConfigError> {
         cfg.validate()?;
