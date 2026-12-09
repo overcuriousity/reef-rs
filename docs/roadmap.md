@@ -287,7 +287,7 @@ end of the stage are in the spec (section 12), the design in
 `docs/superpowers/specs/2026-12-07-stage3-cast-design.md` and
 `docs/superpowers/specs/2026-12-07-stage3-animal-framework-design.md`. It is built on the branch
 `stage3` and tracked there. On master it waits for: the rebase onto master (master is at format 12; stage 3
-becomes 13, or 14 if the flow solve of section 11 merges first: **owner** decides the order), stage 3's own checks, stage 3's own checks, among them: **does xenia build tissue now?** (section 1:
+becomes 13, or 14 if the flow solve of section 11 merges first: **owner** decides the order), stage 3's own checks, among them: **does xenia build tissue now?** (section 1:
 the open water's phosphate was held near 0.005 µmol/L by the microbes; the owner expects stage 3's
 organisms to free it; run the fed coral probe at lamp 1000 with the animals in and compare xenia's
 host carbon and the water's phosphate with `~/coral-run/npq-1000.txt` on the production server,
