@@ -2,8 +2,8 @@
 
 Branch `stage3`. Spec: `docs/superpowers/specs/2026-12-07-stage3-cast-design.md`, section 3.
 Patch 2 is split in three plans: 2a front glass films and the wipe (done), 2b the trochus
-forager (done, branch `stage3-trochus`, rebased on `stage3` at fa50f6e, not pushed), 2c
-spawning, larvae and the forager hatchery. Executed natively (owner).
+forager (done, merged into `stage3`), 2c spawning, larvae and the forager hatchery (done).
+Executed natively (owner).
 
 ## 2a: done (plan `docs/superpowers/plans/2026-12-09-stage3-patch2a-glass-films.md`)
 
@@ -109,15 +109,61 @@ The rebased commits f2e60cf to 868e342 do not build on their own: the trochus fi
 
   Snails keep their brains in the save, so the deployed tank's snails keep today's stock.
 
-## 2c starts from
+## 2c: done (plan `docs/superpowers/plans/2026-12-09-stage3-patch2c-trochus-spawning.md`)
 
-- Sexes on `Forager` (none today; every trochus is alike).
-- `FOUT_BREED` is the spawn output; `forager::to_outputs` sets the swarm's breed to 0 today.
-- Gametes go to the pool, with the sperm-limitation curve; trochus larvae are swarm-plan animals
-  with larval data, and settle into a forager carrying the parents' brain, mutated
-  (`ForagerNet` mutation by `animal.mutation_sigma`).
-- The forager hatchery selects from `stock.bin`; `reef seed-forager` writes the starting stock.
-- Then the multi-day side-world check of patch 2, once.
+On `stage3` (rebased on origin/stage3 at 3decc23 first), a855cdf..6217bcc. The owner said
+"looks good, implement" to: larvae as cohorts in the water carrying the mother's brain, and
+trade-size snails spawning if a source supports it (keepers' reports found, so they do).
+
+- a855cdf: the trochus file's `[spawn]` table (sex ratio, egg with jelly 230 um, larvae settle
+  after 3.5 days: FAO hatchery manuals read 2026-12-09; sperm and egg lifetimes, sperm mass and
+  speed, fertilisation efficiency, last larval day and settling hazard are assumptions).
+  Changelog "2026-12-09: trochus spawning and larvae (stage 3, patch 2c)" holds every author's
+  call. No existing value changed.
+- a46cb09: **save format 17**: `Forager::female` and `Animals::water` (`SpawnWater`: active
+  sperm per species, drifting `Cohort`s, a day's `SpawnDay` counts). Format 16 is frozen in
+  `save/v16.rs`; older tanks get each forager's sex drawn from the seed and its id. The deployed
+  tank (format 14) loads through the chain.
+- a1b1d66: foragers pass through their stages (`breed::advance_stage`; before this a rock
+  trochus stayed young forever) and spawn (`animal/spawn.rs`): breeding output above 0.5,
+  breeding stage, reserve at least `brood_reserve`, rested `brood_days` (`brood_s` counts a
+  forager's rest down). A female's 50,000 eggs per real head become a cohort carrying her net
+  mutated once; a male's sperm carbon becomes particles at once and its count the water's sperm.
+- 5ebb549: `animal/larvae.rs` steps the water every body step: fertilisation by a collision rule
+  (`beta x S / V`), egg death, larvae burning their yolk, settling after `larva_days`, death at
+  `larva_days_max`; the skimmer and water changes take eggs and larvae as drifting cells; every
+  3 settled larvae become a young simulated trochus on a rock or sand surface (`place_settler`),
+  up to `animal.max_foragers`, beyond which they stay adrift.
+- 31e97e4, dce2874: corals that catch zooplankton (`catch_copepods > 0`: Pocillopora, not xenia)
+  take eggs and larvae at the share of drifting cells their budget takes, as prey.
+- 7ed046a: the inspector shows a snail's sex and whether it rests after spawning
+  (`api/animal` gains `"sex"`, protocol stays 11).
+- 6217bcc: **the forager hatchery**: `reef hatch --species trochus --water TANK.reef` runs
+  candidate nets (the stock, the naive net, mutants) as 4 snails, two of each sex, in the coral
+  hatchery's small side world for 25 days, the dissolved water held and particles eaten down,
+  scored by the carbon of the snails and their larvae; writes `out/stock.bin`.
+- Cost: none measurable (`docs/gates-stage3.md` "Patch 2c: speed"). Suites: 1,256 tests, 2 min 54 s.
+
+## Open for the owner after 2c
+
+- **No snail in a tank spawns yet.** The written seed rule says breed 0, so the fitted stock
+  keeps the breeding output near 0, and the naive net sits at exactly 0.5 (spawning needs above
+  0.5). Spawning starts only once a stock asks for it: by a refit of the seed with a spawning rule
+  (part of the open decision on better seed training), or by a forager hatch selecting for it
+  (its score counts young, so it rewards spawning). Neither has been run.
+- **The forager hatch has not been run** (on demand: 16 nets x 25 days per generation is a long
+  run). The side world is the default small tank with the reference tank's water; its lamp is the
+  small tank's own (author's call).
+- **The spawning numbers are mostly assumptions** (changelog entry). The weakest:
+  `fert_efficiency` 0.1, `sperm_hours` 2, `egg_hours` 4. A real tank with few snails then
+  fertilises few eggs unless a male spawns within hours of a female, as the design wants.
+- Settlement is bounded by `animal.max_foragers` (200); a fertilised spawning can bring tens of
+  thousands of larvae, so a tank where snails spawn together will fill to the cap with young that
+  then live or starve by the films. Whether that is acceptable, or the cap should be lower for
+  settlers, is the owner's to judge once spawning happens.
+- **Patch 2's multi-day check** is the owner's export of the deployed stage 3 tank (owner,
+  2026-12-09); no multi-day run was made here. The deployed tank is format 14: the new program
+  reads it, gives its snails a sex, and starts with an empty water.
 
 ## Between 2a and 2b: Tisbe's behaviour (plan `2026-12-09-tisbe-behaviour.md`)
 

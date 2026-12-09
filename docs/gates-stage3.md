@@ -166,3 +166,19 @@ Default tank (`reef new --seed 7 --start-unix 0`, made by each program), 2 threa
 The snails cost about 1 % a step (21 of them against 9,800 copepods), inside the spread of two
 runs; well under the 5 % that would go to the owner. Both normal suites together: 93 s (core 33 s,
 reef 60 s, test runs only), 1,193 tests; the page's node tests 493.
+
+## Patch 2c: speed (2026-12-09)
+
+Default tank (`reef new --seed 7 --start-unix 0`, made by each program), 2 threads, `reef bench
+--steps 780`, each file twice, one after another on the desktop:
+
+| tank | program | ms a step |
+|---|---|---|
+| default (its one rock trochus; no spawning, since the stock never asks to) | `stage3` at 3decc23 (before 2c) | 8.44, 8.43 |
+| the same | 2c (6217bcc) | 8.42, 8.39 |
+
+No measurable cost: sexes, a stage check and a spawning check per snail per body step; the
+water's cohorts are a short list stepped once a body step (one per spawning female). A tank full
+of settled young would cost as foragers do (2b: about 1 % for 21 snails), bounded by
+`animal.max_foragers`. Both normal suites together: 2 min 54 s wall time with builds, 1,256 tests.
+
