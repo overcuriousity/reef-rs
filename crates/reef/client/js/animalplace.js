@@ -80,18 +80,20 @@ export function surfaceOf(world, layer, fx, fy) {
 // Where animal `i` of `animals` (animals.js parseAnimals) is drawn: `{ px, py, depth }`, the
 // picture's art pixels (not rounded) and the depth share. `view` is `{ tankW, cellPx, bedY }`:
 // the tank's length in art pixels, art pixels per environment cell, and the scene's bed top
-// `bedY(x, d)` (tank art pixels).
-export function drawPlace(world, animals, i, view) {
+// `bedY(x, d)` (tank art pixels). `at` (`{ x, y, depth }`, fine cells and a depth share), if
+// given, is where the animal is at the moment (animalmotion.js) in place of the picture's.
+export function drawPlace(world, animals, i, view, at = null) {
   const layer = animals.layer[i];
   const fine = view.cellPx / FINE;
-  const x = animals.x[i] * fine;
+  const fx = at ? at.x : animals.x[i], fy = at ? at.y : animals.y[i];
+  const x = fx * fine;
   const onSurface = (animals.flags[i] & 1) === 1;
   const id = animals.id[i];
   const beside = onSurface && world && layer !== L_GLASS
-    ? besideOf(world, layer, Math.floor(animals.x[i]), Math.floor(animals.y[i]))
+    ? besideOf(world, layer, Math.floor(fx), Math.floor(fy))
     : { surface: layer === L_GLASS ? "glass" : "none", dx: 0, dy: 0 };
-  const depth = depthOf(layer, onSurface, beside.surface, id);
-  let y = animals.y[i] * fine;
+  const depth = at ? at.depth : depthOf(layer, onSurface, beside.surface, id);
+  let y = fy * fine;
   if (beside.surface === "sand" && beside.dy === 1 && view.bedY) y = view.bedY(x, depth);
   let [px, py] = project(view.tankW, x, y, depth);
   if (beside.surface === "rock") {

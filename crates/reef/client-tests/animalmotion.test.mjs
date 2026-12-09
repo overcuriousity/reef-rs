@@ -123,3 +123,12 @@ test("depth_moves_with_the_way", () => {
   assert.ok(Math.abs(a.t - 0.5) < 0.01);
   assert.equal(m.at(0, 20000).t, 1);
 });
+
+test("busy_while_any_animal_is_on_its_way", () => {
+  const m = new AnimalMotion();
+  m.take(picture([[1, 10, 5, TROCHUS]]), 1n, 0, NAMES);
+  assert.equal(m.busy(0), false);
+  m.take(picture([[1, 12, 5, TROCHUS]]), 2n, 10000, NAMES);
+  assert.equal(m.busy(15000), true);
+  assert.equal(m.busy(20001), false);
+});

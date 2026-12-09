@@ -7,7 +7,7 @@
 // its colour as the light there shows it, hazed by its depth as the motes are. Nothing finer
 // is drawn when zoomed: the picture's grain is the art pixel at every zoom (view.js).
 
-import { DEPTH, unproject } from "./projection.js";
+import { DEPTH, FRONT_TO, unproject } from "./projection.js";
 import { drawPlace } from "./animalplace.js";
 
 export const ANIMAL_BYTES = 12;
@@ -64,14 +64,16 @@ export function placeOf(animals, i, tankW, cellPx, world = null, bedY = null) {
 }
 
 // The animal drawn nearest to the picture's art pixel (px, py), within PICK_PX, front layer
-// first: its index, or -1.
-export function animalAt(animals, tankW, cellPx, px, py) {
+// first: its index, or -1. `placeAt(i)` gives animal `i`'s place as drawn now
+// (`{ px, py, depth }`), so a click picks an animal where it is seen, not where the last
+// picture put it.
+export function animalAt(animals, placeAt, px, py) {
   if (!animals) return -1;
   let best = -1;
   let bestKey = Infinity;
   for (let i = 0; i < animals.n; i++) {
-    const [x, y] = placeOf(animals, i, tankW, cellPx);
-    const d2 = (x - px) ** 2 + (y - py) ** 2;
+    const p = placeAt(i);
+    const d2 = (p.px - px) ** 2 + (p.py - py) ** 2;
     if (d2 > PICK_PX * PICK_PX) continue;
     // the glass before the front layer before the rock layer before the back layer, then the
     // nearest
@@ -86,33 +88,42 @@ export function animalAt(animals, tankW, cellPx, px, py) {
   return best;
 }
 
-// Draws the animals of the layers `layers` into `pixels` (RGBA, `tankW` art pixels a row):
-// each one pixel of `colourOf(i)` ([r, g, b] or null to skip), hazed by its depth through
-// `haze(r, g, b, py, depth)` if given, and left out where `hidden(px, py)` says the rock
-// layer's solids are drawn in front of it (for the back layer). An animal for which
-// `spriteOf(i)` gives `{ sprite, colours }` is drawn as that sprite (`{ w, h, px, ax, ay }`,
-// palette indices, 0 clear) with its anchor at its place, each index in `colours[index]`.
-export function drawAnimals(pixels, tankW, cellPx, animals, layers, colourOf, haze = null, hidden = null, spriteOf = null) {
+// Draws the animals of one pass into `pixels` (RGBA, `tankW` art pixels a row): `pass` "rock"
+// the animals drawn behind the front layer (at a depth from FRONT_TO back), drawn before it;
+// "front" those before it and on the glass, drawn after the front layer's corals. Each is
+// one pixel of `colourOf(i)` ([r, g, b] or null to skip) at `placeAt(i)` (`{ px, py, depth }`,
+// its place of the moment; animalplace.js by default), hazed by its depth through
+// `haze(r, g, b, py, depth)` if given, and left out where `hidden(px, py, depth)` says a solid
+// drawn before it covers it. An animal for which `spriteOf(i)` gives `{ sprite, colours }`
+// is drawn as that sprite (`{ w, h, px, ax, ay }`, palette indices, 0 clear) with its anchor
+// at its place, each index in `colours[index]`.
+export function drawAnimals(pixels, tankW, cellPx, animals, pass, colourOf, haze = null, hidden = null, spriteOf = null, placeAt = null) {
   if (!animals) return;
   const tankH = Math.floor(pixels.length / 4 / tankW);
+  const at = placeAt ?? ((i) => {
+    const [px, py, depth] = placeOf(animals, i, tankW, cellPx);
+    return { px, py, depth };
+  });
   for (let i = 0; i < animals.n; i++) {
-    if (!layers.includes(animals.layer[i])) continue;
-    const [px, py, d] = placeOf(animals, i, tankW, cellPx);
-    const x = Math.floor(px), y = Math.floor(py);
+    const p = at(i);
+    const d = p.depth;
+    const nearer = animals.layer[i] === GLASS || d < FRONT_TO;
+    if (nearer !== (pass === "front")) continue;
+    const x = Math.floor(p.px), y = Math.floor(p.py);
     const drawn = spriteOf ? spriteOf(i) : null;
     if (drawn) {
       drawSprite(pixels, tankW, tankH, drawn.sprite, drawn.colours, x, y, d, haze);
       continue;
     }
     if (x < 0 || y < 0 || x >= tankW || y >= tankH) continue;
-    if (hidden && animals.layer[i] === BACK && hidden(x + 0.5, y + 0.5)) continue;
+    if (hidden && hidden(x + 0.5, y + 0.5, p.hideDepth ?? d)) continue;
     let rgb = colourOf(i);
     if (!rgb) continue;
     if (haze) rgb = haze(rgb[0], rgb[1], rgb[2], y, d);
-    const at = (y * tankW + x) * 4;
-    pixels[at] = Math.round(rgb[0]);
-    pixels[at + 1] = Math.round(rgb[1]);
-    pixels[at + 2] = Math.round(rgb[2]);
+    const o = (y * tankW + x) * 4;
+    pixels[o] = Math.round(rgb[0]);
+    pixels[o + 1] = Math.round(rgb[1]);
+    pixels[o + 2] = Math.round(rgb[2]);
   }
 }
 
@@ -139,8 +150,14 @@ export function drawSprite(pixels, tankW, tankH, sprite, colours, x, y, d, haze)
 // Whether the rock layer's solids are drawn at the picture's art pixel (px, py): the rock
 // layer's cell there (at its depth) is not water. `kinds` the rock layer's cells, `w` × `h`.
 export function rockInFront(kinds, w, h, tankW, cellPx, px, py) {
+  return solidAt(kinds, w, h, tankW, cellPx, px, py, DEPTH.rock);
+}
+
+// Whether a layer's solids drawn at depth `d` cover the picture's art pixel (px, py): its cell
+// there is not water. `kinds` the layer's cells, `w` × `h` (null: none).
+export function solidAt(kinds, w, h, tankW, cellPx, px, py, d) {
   if (!kinds) return false;
-  const [x, y] = unproject(tankW, px, py, DEPTH.rock);
+  const [x, y] = unproject(tankW, px, py, d);
   const cx = Math.floor(x / cellPx), cy = Math.floor(y / cellPx);
   if (cx < 0 || cy < 0 || cx >= w || cy >= h) return false;
   return kinds[cy * w + cx] !== 0;

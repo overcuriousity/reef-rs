@@ -51,12 +51,16 @@ test("a_click_picks_the_nearest_animal_front_first", () => {
   const a = parseAnimals(picture([[1, 100, 40, 0, ROCK, 1, 0], [2, 100, 40, 0, FRONT, 1, 0], [3, 2000, 400, 0, ROCK, 1, 0]]));
   const [rx, ry] = placeOf(a, 0, tankW, cellPx);
   const [fx, fy] = placeOf(a, 1, tankW, cellPx);
-  assert.equal(animalAt(a, tankW, cellPx, fx, fy), 1);
+  const placeAt = (b) => (i) => {
+    const [px, py, depth] = placeOf(b, i, tankW, cellPx);
+    return { px, py, depth };
+  };
+  assert.equal(animalAt(a, placeAt(a), fx, fy), 1);
   // only the rock layer's in reach
   const far = parseAnimals(picture([[1, 100, 40, 0, ROCK, 1, 0]]));
-  assert.equal(animalAt(far, tankW, cellPx, rx + 1, ry), 0);
-  assert.equal(animalAt(far, tankW, cellPx, rx + PICK_PX + 1, ry), -1);
-  assert.equal(animalAt(null, tankW, cellPx, rx, ry), -1);
+  assert.equal(animalAt(far, placeAt(far), rx + 1, ry), 0);
+  assert.equal(animalAt(far, placeAt(far), rx + PICK_PX + 1, ry), -1);
+  assert.equal(animalAt(null, placeAt(far), rx, ry), -1);
 });
 
 test("each_animal_is_one_pixel_of_its_colour_and_the_rock_hides_the_back_layer", () => {
@@ -64,7 +68,7 @@ test("each_animal_is_one_pixel_of_its_colour_and_the_rock_hides_the_back_layer",
   const pixels = new Uint8ClampedArray(tankW * tankH * 4);
   const a = parseAnimals(picture([[1, 100, 40, 0, ROCK, 1, 0], [2, 120, 40, 0, BACK, 1, 0], [3, 140, 40, 0, FRONT, 1, 0]]));
   const hidden = (px) => px > 23 && px < 26; // the back layer's animal lies there
-  drawAnimals(pixels, tankW, cellPx, a, [ROCK, BACK], () => [200, 100, 50], null, hidden);
+  drawAnimals(pixels, tankW, cellPx, a, "rock", () => [200, 100, 50], null, hidden);
   const lit = [];
   for (let p = 0; p < tankW * tankH; p++) if (pixels[4 * p] === 200) lit.push(p);
   const at = (i) => {
@@ -76,7 +80,7 @@ test("each_animal_is_one_pixel_of_its_colour_and_the_rock_hides_the_back_layer",
   assert.ok(hidden(placeOf(a, 1, tankW, cellPx)[0]));
   // the haze is given the pixel's row and the depth
   const seen = [];
-  drawAnimals(pixels, tankW, cellPx, a, [FRONT], () => [10, 10, 10], (r, g, b, py, d) => (seen.push([py, d]), [r, g, b]));
+  drawAnimals(pixels, tankW, cellPx, a, "front", () => [10, 10, 10], (r, g, b, py, d) => (seen.push([py, d]), [r, g, b]));
   assert.deepEqual(seen, [[Math.floor(placeOf(a, 2, tankW, cellPx)[1]), placeOf(a, 2, tankW, cellPx)[2]]]);
 });
 
@@ -109,11 +113,33 @@ test("an animal with a sprite is drawn as its sprite around its place", () => {
   const sprite = { w: 3, h: 2, px: Uint8Array.of(0, 1, 1, 2, 2, 2), ax: 1, ay: 1 };
   const colours = [null, [200, 0, 0], [0, 200, 0]];
   const spriteOf = (i) => (a.species[i] === 1 ? { sprite, colours } : null);
-  drawAnimals(pixels, tankW, cellPx, a, [GLASS], () => [9, 9, 9], null, null, spriteOf);
+  drawAnimals(pixels, tankW, cellPx, a, "front", () => [9, 9, 9], null, null, spriteOf);
   const [px, py] = placeOf(a, 0, tankW, cellPx);
   const at = (x, y) => [...pixels.slice((y * tankW + x) * 4, (y * tankW + x) * 4 + 3)];
   const x0 = Math.floor(px) - 1, y0 = Math.floor(py) - 1;
   assert.deepEqual(at(x0, y0), [0, 0, 0], "clear stays clear");
   assert.deepEqual(at(x0 + 1, y0), [200, 0, 0]);
   assert.deepEqual(at(x0 + 2, y0 + 1), [0, 200, 0]);
+});
+
+test("a_click_picks_an_animal_where_it_is_drawn_now", () => {
+  const a = parseAnimals(picture([[1, 100, 40, 0, ROCK, 1, 0], [2, 300, 40, 0, ROCK, 1, 0]]));
+  const at = [{ px: 50, py: 30, depth: 0.5 }, { px: 80, py: 30, depth: 0.5 }];
+  const placeAt = (i) => at[i];
+  assert.equal(animalAt(a, placeAt, 50, 30), 0);
+  at[0] = { px: 60, py: 30, depth: 0.5 };
+  assert.equal(animalAt(a, placeAt, 60, 30), 0);
+  assert.equal(animalAt(a, placeAt, 50, 30), -1);
+});
+
+test("an_animal_deep_in_the_rock_layer_is_hidden_behind_the_rock", () => {
+  const tankW = 40, tankH = 20, cellPx = 4;
+  const pixels = new Uint8ClampedArray(tankW * tankH * 4);
+  const a = parseAnimals(picture([[1, 40, 40, 0, ROCK, 0, 0], [2, 60, 40, 0, ROCK, 0, 0]]));
+  // both over drawn rock; one behind the rock's depth, one before it
+  const at = [{ px: 10, py: 5, depth: DEPTH.rock + 0.1 }, { px: 20, py: 5, depth: DEPTH.rock - 0.1 }];
+  const hidden = (px, py, d) => d > DEPTH.rock;
+  drawAnimals(pixels, tankW, cellPx, a, "rock", () => [200, 100, 50], null, hidden, null, (i) => at[i]);
+  assert.equal(pixels[4 * (5 * tankW + 10)], 0);
+  assert.equal(pixels[4 * (5 * tankW + 20)], 200);
 });

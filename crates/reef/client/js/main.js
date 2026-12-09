@@ -41,7 +41,6 @@ import { coralSceneOf, materialsOf } from "./coralscene.js";
 import { CoralFeed, Corals } from "./corals.js";
 import { Inspector, Selection } from "./inspector.js";
 import { Layers, isClick, cellUnder } from "./layers.js";
-import { animalAt } from "./animals.js";
 import { Menu, entriesShown } from "./menu.js";
 import { PROTOCOL, Tank, PerTank } from "./protocol.js";
 import { Readouts, showQuick, groupName } from "./readouts.js";
@@ -240,7 +239,7 @@ function showEntries() {
 showEntries();
 // A click on the tank (not a drag) while no frag is being placed: with a
 // species sheet open, the fit of a frag at that place (shop.js: placeUnder); otherwise the
-// animal drawn there opens in the inspector (animals.js: animalAt), else the
+// animal drawn there opens in the inspector (coralscene.js: animalAt), else the
 // coral drawn on top there is selected (coralscene.js: colonyAt), and a click on water, rock
 // or sand selects nothing; with a layer shown it opens that cell's sheet.
 let downAt = null;
@@ -254,8 +253,9 @@ canvas.addEventListener("click", (e) => {
     if (at) sheets.fitAt(at.layer, at.x, at.y);
     return;
   }
-  // an animal under the click opens in the inspector, before the coral it may sit on
-  const animal = animalAt(tank.animals, shown.scene.width, shown.scene.cellPx, art.x, art.y);
+  // an animal under the click, where it is drawn now, opens in the inspector, before the
+  // coral it may sit on
+  const animal = shown.coralScene ? shown.coralScene.animalAt(tank, art.x, art.y) : -1;
   if (animal >= 0) {
     inspector.showAnimal(tank.animals.id[animal]);
     return;

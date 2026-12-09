@@ -29,7 +29,9 @@
 
 import { SPRITES } from "./sprites.js";
 import { Motes } from "./motes.js";
-import { drawAnimals, drawSprite, rockInFront, ROCK as A_ROCK, FRONT as A_FRONT, BACK as A_BACK, GLASS as A_GLASS } from "./animals.js";
+import { animalAt, drawAnimals, drawSprite, rockInFront, solidAt, GLASS as A_GLASS } from "./animals.js";
+import { drawPlace } from "./animalplace.js";
+import { AnimalMotion } from "./animalmotion.js";
 import { TROCHUS_REFLECTANCE, trochusSprite } from "./trochus.js";
 import { PUMP_REFLECTANCE, turbineSprite, phaseAt, turbinePlace } from "./pumps.js";
 import {
@@ -266,12 +268,21 @@ export class CoralScene {
     this.pumpsShown = true;
     this.pumpColours = new Map();
     this.pumpLight = null;
+    // where each animal is between two animals pictures (animalmotion.js), the picture it
+    // last took and the moment drawn
+    this.animalMotion = new AnimalMotion();
+    this.seenAnimals = null;
+    this.animalMs = 0;
     this.painter = this.makePainter();
     this.forget();
   }
 
   get moving() {
-    return this.motes.count > 0 || (this.pumpsShown && this.pumps.some((t) => t.turnover_per_h > 0));
+    return (
+      this.motes.count > 0 ||
+      this.animalMotion.busy(this.animalMs) ||
+      (this.pumpsShown && this.pumps.some((t) => t.turnover_per_h > 0))
+    );
   }
 
   // The tank's turbines as `api/equipment` gives them (`turbines`), or none.
@@ -316,6 +327,7 @@ export class CoralScene {
       const corals = shapes;
       const nowMs = state;
       this.stepMotes(tank, corals, nowMs);
+      this.takeAnimals(tank, corals, nowMs);
       state = corals.at(nowMs);
       shapes = corals.shapes;
       frame = tank.frame;
@@ -386,12 +398,12 @@ export class CoralScene {
     this.drawLayer(0);
     this.drawAdrift(rows, false);
     if (tank) this.drawMotes(tank);
-    if (tank) this.drawAnimals(tank, [A_BACK, A_ROCK]);
+    if (tank) this.drawAnimals(tank, "rock");
     if (tank) this.drawPumps(tank, timeS, false);
     this.drawFront();
     this.drawLayer(1);
     this.drawAdrift(rows, true);
-    if (tank) this.drawAnimals(tank, [A_FRONT, A_GLASS]);
+    if (tank) this.drawAnimals(tank, "front");
     if (tank) this.drawPumps(tank, timeS, true);
   }
 
@@ -431,11 +443,67 @@ export class CoralScene {
     }
   }
 
-  // The animals of `layers` (animals.js), each one art pixel of a copepod's colour under the
-  // light of its environment cell, hazed by its depth; one of the back layer is hidden where
-  // the rock layer's rock or corals are drawn. A trochus is its sprite (trochus.js): from the
-  // side on rock and sand, its foot on the glass, its palette lit by the light of its cell.
-  drawAnimals(tank, layers) {
+  // A new animals picture to the motion (animalmotion.js), each animal's depth as drawn at
+  // its new place; a new tank (the corals' epoch) starts the motion afresh.
+  takeAnimals(tank, corals, nowMs) {
+    if (corals.epoch !== this.animalEpoch) {
+      this.animalEpoch = corals.epoch;
+      this.animalMotion = new AnimalMotion();
+      this.seenAnimals = null;
+    }
+    this.animalMs = nowMs;
+    const animals = tank.animals;
+    if (!animals || animals === this.seenAnimals || !tank.frame) return;
+    this.seenAnimals = animals;
+    const names = (this.hello.animal_species || []).map((s) => s.name);
+    const world = this.animalWorld(tank);
+    const view = this.animalView();
+    this.animalMotion.take(animals, BigInt(tank.frame.step), nowMs, names, (i) => drawPlace(world, animals, i, view).depth);
+  }
+
+  // The cells animalplace.js reads what an animal stands on from, and the view it draws by.
+  animalWorld(tank) {
+    return { w: this.hello.width, h: this.hello.height, kinds: this.scene.kinds, frontKinds: tank.frontKinds ?? null };
+  }
+
+  animalView() {
+    return { tankW: this.width, cellPx: this.scene.cellPx, bedY: (x, d) => this.scene.bedY(x, d) };
+  }
+
+  // Where animal `i` of the animals picture `animals` is drawn at the moment: `{ px, py,
+  // depth, hideDepth }`. On its way between two depths it is hidden as by the nearer of the
+  // two, so that it never vanishes behind the rock in the middle of a dart onto it.
+  animalPlaceAt(tank, animals) {
+    const world = this.animalWorld(tank);
+    const view = this.animalView();
+    const motion = this.animalMotion;
+    const known = animals === this.seenAnimals;
+    const ms = this.animalMs;
+    return (i) => {
+      if (!known) return drawPlace(world, animals, i, view);
+      const m = motion.at(i, ms);
+      const depth = m.depthFrom + (m.depthTo - m.depthFrom) * m.t;
+      const p = drawPlace(world, animals, i, view, { x: m.x, y: m.y, depth });
+      if (m.t > 0 && m.t < 1) p.hideDepth = Math.min(m.depthFrom, m.depthTo);
+      return p;
+    };
+  }
+
+  // The animal drawn at the picture's art pixel (px, py) at the moment last drawn: its index
+  // in the tank's animals picture, or -1.
+  animalAt(tank, px, py) {
+    if (!tank || !tank.animals) return -1;
+    return animalAt(tank.animals, this.animalPlaceAt(tank, tank.animals), px, py);
+  }
+
+  // The animals of one pass (animals.js drawAnimals: "rock" behind the front layer, "front"
+  // before it), each at its place of the moment (animalPlaceAt), one art pixel of a copepod's
+  // colour under the light of its environment cell, hazed by its depth. One drawn behind the
+  // rock's depth is hidden where the rock layer's rock or corals are drawn; one behind the
+  // front layer's depth where the front layer's solids or corals are. A trochus is its sprite
+  // (trochus.js): from the side on rock and sand, its foot on the glass, its palette lit by
+  // the light of its cell.
+  drawAnimals(tank, pass) {
     const animals = tank.animals;
     if (!animals || animals.n === 0 || !tank.light) return;
     const light = this.scene.seenLight ? this.scene.cellLight : tank.light;
@@ -482,11 +550,15 @@ export class CoralScene {
     };
     const hz = [0, 0, 0];
     const haze = (r, g, b, py, d) => this.scene.hazed(r, g, b, py, d, hz);
-    const hits = this.hitColony[0];
-    const hidden = (px, py) =>
-      hits[Math.floor(py) * this.width + Math.floor(px)] > 0 ||
-      rockInFront(this.scene.kinds, W, H, this.width, cp, px, py);
-    drawAnimals(this.pixels, this.width, cp, animals, layers, colourOf, haze, hidden, spriteOf);
+    const rockHits = this.hitColony[0], frontHits = this.hitColony[1];
+    const front = tank.frontKinds ?? null;
+    const hidden = (px, py, d) => {
+      const at = Math.floor(py) * this.width + Math.floor(px);
+      if (d > DEPTH.rock && (rockHits[at] > 0 || rockInFront(this.scene.kinds, W, H, this.width, cp, px, py))) return true;
+      return d > DEPTH.front && (frontHits[at] > 0 || solidAt(front, W, H, this.width, cp, px, py, DEPTH.front));
+    };
+    const placeAt = this.animalPlaceAt(tank, animals);
+    drawAnimals(this.pixels, this.width, cp, animals, pass, colourOf, haze, hidden, spriteOf, placeAt);
   }
 
   // The colony and stalk at a picture pixel. The front layer wins; a soft pixel names its stalk.

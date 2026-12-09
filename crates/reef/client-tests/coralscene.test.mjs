@@ -9,6 +9,8 @@ import { SPRITES } from "../client/js/sprites.js";
 import { DEPTH, project, scaleAt } from "../client/js/projection.js";
 import { REFLECTANCE } from "../client/js/palette.js";
 import { srgbByte } from "../client/js/colour.js";
+import { parseAnimals } from "../client/js/animals.js";
+import { depthOf } from "../client/js/animalplace.js";
 
 // The exposure the expected values below were made for: the fixtures' light is the full
 // reference lamp at the surface, where the palette's EXPOSURE is set for the default lamp at
@@ -822,4 +824,29 @@ test("front_sand_shows_the_scenes_face_not_a_flat_cell", () => {
     if (ps.some(([x, y]) => !same(px(set.cs.pixels, x, y), px(set.cs.pixels, ps[0][0], ps[0][1])))) varied++;
   }
   assert.ok(varied > W * 4, `${varied} varied cells`);
+});
+
+test("animals_are_drawn_where_the_motion_puts_them", () => {
+  const set = setUp();
+  set.tank.hello.animal_species = [{ name: "tisbe" }];
+  // one copepod in the front layer's open water, fine cell (10, 20)
+  const bytes = new Uint8Array(4 + 12);
+  const dv = new DataView(bytes.buffer);
+  dv.setUint32(0, 1, true);
+  dv.setUint32(4, 77, true);
+  dv.setUint16(8, 100, true);
+  dv.setUint16(10, 200, true);
+  bytes.set([0, 1, 1, 0], 12);
+  set.tank.animals = parseAnimals(bytes);
+  const d = depthOf(1, false, "none", 77);
+  set.cs.animalMotion = {
+    take() {},
+    busy: () => false,
+    at: (i) => ({ x: set.tank.animals.x[i] + 1, y: set.tank.animals.y[i], depthFrom: d, depthTo: d, t: 1 }),
+  };
+  set.cs.draw(set.tank, set.corals, 0);
+  const [nx, ny] = project(PW, 22, 40, d);
+  const [ox, oy] = project(PW, 20, 40, d);
+  assert.ok(changed(set, Math.floor(nx), Math.floor(ny)), "drawn one fine cell on");
+  assert.ok(!changed(set, Math.floor(ox), Math.floor(oy)), "not at the picture's place");
 });

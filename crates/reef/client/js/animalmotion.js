@@ -31,6 +31,13 @@ export class AnimalMotion {
     // per animal of the last picture: its way and the darts it takes along it
     this.ways = [];
     this.byId = new Map();
+    // when the last way ends, ms
+    this.until = 0;
+  }
+
+  // Whether any animal is still on its way at `nowMs` (the picture must be drawn again).
+  busy(nowMs) {
+    return nowMs < this.until;
   }
 
   // A new animals picture `animals` (animals.js parseAnimals) of simulation step `step`,
@@ -66,6 +73,8 @@ export class AnimalMotion {
     }
     this.ways = ways;
     this.byId = byId;
+    this.until = 0;
+    for (const w of ways) if (w.dur > 0 && (w.x0 !== w.x1 || w.y0 !== w.y1 || w.d0 !== w.d1)) this.until = Math.max(this.until, w.t0 + w.dur);
     this.step = step;
     this.ms = nowMs;
   }
