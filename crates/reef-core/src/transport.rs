@@ -249,8 +249,21 @@ pub fn exchange_surface(
     exchange_with(&surface_contacts(grid, flow, vol, p), vol, pore, pool);
 }
 
+/// The height above the bed at which a layer's speed counts for the shear on the bed: half an
+/// environment cell, the centre of the water cell above.
+pub const BED_HEIGHT_M: f64 = crate::config::CELL_M / 2.0;
+
+/// The shear of the water on an upward-facing slot, Pa: the wall law from the speed of the
+/// open water cell above it at `BED_HEIGHT_M`.
+fn bed_shear(grid: &Grid, slot: usize, flow: &Flow, p: &Params) -> f64 {
+    let (x, y) = grid.slot_xy(slot);
+    let u = flow.speed[(y - 1) * grid.w + x] as f64;
+    crate::hydro::bed_shear_pa(u, BED_HEIGHT_M, &p.hydro, p.physics.rho_sw)
+}
+
 /// The upward-facing porous cells, each with the volume of water (m³) it clears of particles
-/// per step. Particles settle faster where the water is still.
+/// per step. Particles settle where the shear on the bed is below `hydro.tau_settle_pa`, the
+/// more the calmer the water (a share `1 − tau / tau_settle_pa` of `organic.v_settle`).
 pub fn landing_sites(grid: &Grid, flow: &Flow, vol: &Volumes, p: &Params) -> Vec<(u32, f64)> {
     landing_sites_open(grid, &[], flow, vol, p)
 }
@@ -263,10 +276,49 @@ pub fn landing_sites_open(grid: &Grid, filled: &[bool], flow: &Flow, vol: &Volum
         if !grid.open_above_open(slot, filled) {
             continue;
         }
-        let u = flow.exposure_open(grid, slot, filled);
-        sites.push((slot as u32, p.organic.v_settle / (1.0 + u / p.organic.u_settle) * vol.face_m2 * DT_S));
+        let share = 1.0 - bed_shear(grid, slot, flow, p) / p.hydro.tau_settle_pa;
+        if share > 0.0 {
+            sites.push((slot as u32, p.organic.v_settle * share * vol.face_m2 * DT_S));
+        }
     }
     sites
+}
+
+/// Where the water lifts settled particles: every upward-facing porous slot open to the water
+/// above whose bed shear exceeds `hydro.tau_lift_pa`, and the drawn face of such a rock cell,
+/// each with the share of its particles lifted per step, `lift_rate · (tau / tau_lift − 1)`
+/// a day (Partheniades-Krone), at most all. Insides and sand below the top are never lifted.
+pub fn lift_sites(grid: &Grid, filled: &[bool], flow: &Flow, p: &Params) -> Vec<(u32, f64)> {
+    let mut sites = Vec::new();
+    for slot in 0..grid.n_porous() {
+        if !grid.open_above_open(slot, filled) {
+            continue;
+        }
+        let tau = bed_shear(grid, slot, flow, p);
+        if tau <= p.hydro.tau_lift_pa {
+            continue;
+        }
+        let share = (p.hydro.lift_rate * (tau / p.hydro.tau_lift_pa - 1.0) * DT_S / 86400.0).min(1.0);
+        sites.push((slot as u32, share));
+        if let Some(face) = grid.face_of(slot) {
+            sites.push((face as u32, share));
+        }
+    }
+    sites
+}
+
+/// Lifting of settled particles into the open water, with `lift_sites` in hand: each site's
+/// share of its particles moves to the pool.
+pub fn lift_with(sites: &[(u32, f64)], pore: &mut PoreFields, pool: &mut [f64; N_FIELDS]) {
+    for f in PARTICLES.map(|f| f as usize) {
+        let mut lifted = 0.0;
+        for &(slot, share) in sites {
+            let amount = pore.f[f][slot as usize] * share;
+            pore.f[f][slot as usize] -= amount;
+            lifted += amount;
+        }
+        pool[f] += lifted;
+    }
 }
 
 /// Settling of particulate matter, with `landing_sites` in hand.
@@ -812,12 +864,13 @@ mod tests {
         settle_pom(&fx.grid, &fx.flow, &fx.vol, &fx.p, &mut pore, &mut pool);
         for slot in 0..fx.grid.n_slots() {
             let got = pore.f[Field::PomC as usize][slot] > 0.0;
-            assert_eq!(got, fx.grid.open_above(slot));
+            assert!(!got || fx.grid.open_above(slot), "slot {slot}");
         }
         let sheltered = fx.grid.slot(POCKET.0, 30).unwrap(); // floor of the cup
         let exposed = fx.grid.slot(10, 37).unwrap(); // open sand
+        assert!(pore.f[Field::PomC as usize][sheltered] > 0.0, "the still cup catches detritus");
         assert!(pore.f[Field::PomC as usize][sheltered] > pore.f[Field::PomC as usize][exposed]);
-        let ratio = pore.f[Field::PomN as usize][exposed] / pore.f[Field::PomC as usize][exposed];
+        let ratio = pore.f[Field::PomN as usize][sheltered] / pore.f[Field::PomC as usize][sheltered];
         assert!((ratio - 0.2).abs() < 1e-12, "nitrogen settles with its carbon");
     }
 
@@ -855,4 +908,90 @@ mod tests {
         assert_eq!(pool_a, pool_b);
         assert_eq!(pore_a.f, pore_b.f);
     }
+
+    /// The speed at 3 mm above the bed that gives the bed shear `tau` (the wall law inverted).
+    fn speed_for(tau: f64, p: &Params) -> f32 {
+        let log = (BED_HEIGHT_M / p.hydro.z0_m).ln();
+        ((tau / p.physics.rho_sw).sqrt() * log / p.hydro.kappa) as f32
+    }
+
+    fn even_flow(fx: &crate::testutil::Fixture, u: f32) -> Flow {
+        Flow { speed: vec![u; fx.grid.w * fx.grid.h] }
+    }
+
+    #[test]
+    fn still_water_settles_at_the_full_rate() {
+        let fx = fixture();
+        let sites = landing_sites_open(&fx.grid, &[], &even_flow(&fx, 0.0), &fx.vol, &fx.p);
+        assert!(!sites.is_empty());
+        let full = fx.p.organic.v_settle * fx.vol.face_m2 * DT_S;
+        assert!(sites.iter().all(|(_, m3)| (m3 - full).abs() < 1e-18 * full.max(1.0)));
+        // half the settling shear: half the rate
+        let half = landing_sites_open(&fx.grid, &[], &even_flow(&fx, speed_for(0.5 * fx.p.hydro.tau_settle_pa, &fx.p)), &fx.vol, &fx.p);
+        assert!(half.iter().all(|(_, m3)| (m3 - 0.5 * full).abs() < 1e-6 * full));
+    }
+
+    #[test]
+    fn nothing_settles_above_the_settling_shear() {
+        let fx = fixture();
+        let u = speed_for(1.01 * fx.p.hydro.tau_settle_pa, &fx.p);
+        assert!(landing_sites_open(&fx.grid, &[], &even_flow(&fx, u), &fx.vol, &fx.p).is_empty());
+    }
+
+    #[test]
+    fn lifting_needs_more_than_settling_stops() {
+        let fx = fixture();
+        let between = 0.5 * (fx.p.hydro.tau_settle_pa + fx.p.hydro.tau_lift_pa);
+        let flow = even_flow(&fx, speed_for(between, &fx.p));
+        assert!(landing_sites_open(&fx.grid, &[], &flow, &fx.vol, &fx.p).is_empty());
+        assert!(lift_sites(&fx.grid, &[], &flow, &fx.p).is_empty());
+    }
+
+    #[test]
+    fn strong_water_lifts_particles_back_into_the_open_water() {
+        let fx = fixture();
+        // twice the lifting shear: `lift_rate` a day
+        let flow = even_flow(&fx, speed_for(2.0 * fx.p.hydro.tau_lift_pa, &fx.p));
+        let sites = lift_sites(&fx.grid, &[], &flow, &fx.p);
+        assert!(!sites.is_empty());
+        let share = fx.p.hydro.lift_rate * DT_S / 86400.0;
+        assert!(sites.iter().all(|(_, s)| (s - share).abs() < 1e-6 * share), "{:?}", &sites[..3]);
+        // the upward-facing slots, and the drawn faces of upward-facing rock
+        for &(slot, _) in &sites {
+            let slot = slot as usize;
+            assert!(!fx.grid.is_inside(slot));
+            let surface = if fx.grid.is_face(slot) { fx.grid.surface_of(slot) } else { slot };
+            assert!(fx.grid.open_above(surface), "slot {slot}");
+        }
+        let (mut pool, mut pore) = random_state(&fx, 3);
+        let before = totals(&pool, &pore);
+        let (pom_pool, pom_pore) = (pool[Field::PomC as usize], pore.f[Field::PomC as usize].clone());
+        lift_with(&sites, &mut pore, &mut pool);
+        let after = totals(&pool, &pore);
+        for f in 0..N_FIELDS {
+            assert!((after[f] - before[f]).abs() <= 1e-12 * before[f].abs().max(1e-30), "field {f}");
+        }
+        let (slot, s) = (sites[0].0 as usize, sites[0].1);
+        assert!((pore.f[Field::PomC as usize][slot] - (1.0 - s) * pom_pore[slot]).abs() <= 1e-15 * pom_pore[slot]);
+        assert!(pool[Field::PomC as usize] > pom_pool);
+        // nothing dissolved moves
+        assert_eq!(pool[Field::No3 as usize], before[Field::No3 as usize] - pore.f[Field::No3 as usize].iter().sum::<f64>());
+    }
+
+    #[test]
+    fn particles_inside_rock_are_never_lifted() {
+        let (grid, vol, p) = reference_layout();
+        let _ = vol;
+        let flow = Flow { speed: vec![10.0; grid.w * grid.h] };
+        let sites = lift_sites(&grid, &[], &flow, &p);
+        assert!(!sites.is_empty());
+        assert!(sites.iter().all(|(slot, s)| !grid.is_inside(*slot as usize) && *s <= 1.0));
+        // nor sand below the top
+        for &(slot, _) in &sites {
+            let slot = slot as usize;
+            let surface = if grid.is_face(slot) { grid.surface_of(slot) } else { slot };
+            assert!(grid.open_above(surface));
+        }
+    }
+
 }

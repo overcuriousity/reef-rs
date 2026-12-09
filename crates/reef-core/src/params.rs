@@ -145,7 +145,6 @@ pub struct Organic {
     pub lysis_labile: f64,
     pub lysis_refractory: f64,
     pub v_settle: f64,
-    pub u_settle: f64,
     /// Particles moving from a rock surface into its inside, 1/day.
     pub k_trap: f64,
     /// Mixing of particles between sand cells, m²/s.
@@ -480,7 +479,6 @@ impl Params {
         }
 
         let o = &self.organic;
-        positive("organic.u_settle", o.u_settle)?;
         for (name, v) in
             [("organic.k_hyd_pom", o.k_hyd_pom), ("organic.k_domr", o.k_domr), ("organic.k_opal", o.k_opal)]
         {

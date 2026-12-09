@@ -55,7 +55,9 @@ pub fn fixture() -> Fixture {
         corals: Vec::new(),
         pumps: default_pumps(&grid, &front, &cfg, &p.hydro),
     };
-    let (current, _, _) = crate::hydro::solve_flow(&input, &p.hydro, None);
+    // solved once for all tests: the pocket tank's water is the same every time
+    static CURRENT: std::sync::OnceLock<crate::current::Current> = std::sync::OnceLock::new();
+    let current = CURRENT.get_or_init(|| crate::hydro::solve_flow(&input, &p.hydro, None).0).clone();
     let flow = Flow::of_band(&current, ROCK_SLABS, &grid);
     let vol = Volumes::new(&cfg, &grid, &p, 1.0);
     Fixture { grid, flow, vol, p }

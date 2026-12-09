@@ -42,7 +42,8 @@ use crate::plume::{ColonyPlace, Geometry, N_PLUME, Plume, PlumeDay, compute_plum
 use crate::pool::{gas_exchange, initial_pool};
 use crate::strain::{Ability, Registry, Strain, pigment_absorption, place_live_rock, seed_registry};
 use crate::transport::{
-    diffuse_with, exchange_with_plume, hydrolyse, landing_sites_open, mix_particles_with, pore_pairs_open,
+    diffuse_with, exchange_with_plume, hydrolyse, landing_sites_open, lift_sites, lift_with, mix_particles_with,
+    pore_pairs_open,
     sand_mix_pairs, settle_with, surface_contacts_open, trap_with,
 };
 
@@ -206,6 +207,8 @@ pub(crate) struct Cache {
     /// order of `contacts`; empty while there is no plume.
     contact_excess: Vec<[f64; N_PLUME]>,
     landing: Vec<(u32, f64)>,
+    /// Where strong water lifts settled particles, with the share per step (`lift_sites`).
+    lifting: Vec<(u32, f64)>,
     mix: Vec<(u32, u32, f64)>,
     surface: Vec<(usize, f64)>,
     /// (back, inside) and (face, inside) of every rock cell with their conductances, for the
@@ -877,6 +880,8 @@ impl World {
             let masks = [filled.clone(), filled_front.clone()];
             contacts.iter().map(|(slot, _)| self.film_excess(*slot as usize, &masks)).collect()
         };
+        let mut lifting = lift_sites(&self.grid, &filled, &flow, p);
+        lifting.extend(lift_sites(front, &filled_front, &front_flow, p).into_iter().map(|(s, k)| (s + base, k)));
         let mut landing = landing_sites_open(&self.grid, &filled, &flow, &vol, p);
         landing.extend(
             landing_sites_open(front, &filled_front, &front_flow, &front_vol, p)
@@ -901,6 +906,7 @@ impl World {
             contacts,
             contact_excess,
             landing,
+            lifting,
             mix,
             surface,
             creep_inside: {
@@ -2526,6 +2532,7 @@ impl World {
         diffuse_with(&cache.diffusion, &cache.vol.pore_water_m3, &mut self.pore);
         exchange_with_plume(&cache.contacts, &cache.contact_excess, &cache.vol, &mut self.pore, &mut self.pool);
         settle_with(&cache.landing, cache.vol.pool_m3, &mut self.pore, &mut self.pool);
+        lift_with(&cache.lifting, &mut self.pore, &mut self.pool);
         trap_with(&self.grid, self.params.organic.k_trap * DT_S / 86400.0, &mut self.pore);
         mix_particles_with(&cache.mix, &cache.vol.pore_water_m3, &mut self.pore);
         hydrolyse(self.temp_c, &self.params, &mut self.pore, &mut self.pool);
@@ -2630,7 +2637,7 @@ mod tests {
             w.step();
         }
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_426, 4_234_949_415));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_418, 1_030_251_107));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -2689,7 +2696,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_450, 1_969_302_139));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_442, 895_091_061));
     }
 
     #[test]

@@ -35,7 +35,6 @@ lysis_pom = { value = 0.85, unit = "share of lysed biomass", source = "assumptio
 lysis_labile = { value = 0.10, unit = "share of lysed biomass", source = "assumption" }
 lysis_refractory = { value = 0.05, unit = "share of lysed biomass", source = "assumption" }
 v_settle = { value = 5.0e-5, unit = "m/s", source = "assumption" }
-u_settle = { value = 0.05, unit = "m/s", source = "assumption" }
 k_trap = { value = 0.02, unit = "1/day", source = "assumption, fitted (design of 2026-12-04; docs/params-changelog.md, appendix: the rock design numbers): the share of about 0.18 against hydrolysis that a lit film's particle turnover needs to keep its rock inside below 10% oxygen saturation at rock_sigma 150" }
 d_mix_sand = { value = 1.0e-10, unit = "m2/s", source = "Boudreau 1994 (recalled, not checked): bioturbation coefficients in shallow sediments 1e-11 to 3e-10 m2/s. Rusch & Huettel 2000, Limnol. Oceanogr. 45:525: particles carried at least 1.5 cm into permeable sand by water flow. 1e-10 mixes about 9 mm (3 cells) deep against hydrolysis" }
 
