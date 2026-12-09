@@ -166,6 +166,45 @@ pub struct ForagerDef {
     /// The starter nets fitted offline to the species' known behaviour (`animals/<name>/
     /// stock.bin`, `reef seed-forager`); empty until a fit has been run.
     pub stock: Vec<ForagerNet>,
+    /// How it spawns, from the file's `[spawn]` table; a forager without one never spawns.
+    pub spawn: Option<SpawnDef>,
+}
+
+/// How a forager species spawns into the open water and how its larvae live (framework
+/// design, section 6; patch 2c). Each simulated animal is of one sex.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpawnDef {
+    /// The chance that an animal is female.
+    pub female_share: f64,
+    /// Carbon of one sperm, mol C.
+    pub c_sperm: f64,
+    /// Mean life of a sperm's ability to fertilise, h.
+    pub sperm_hours: f64,
+    /// Mean life of an unfertilised egg, h.
+    pub egg_hours: f64,
+    /// Diameter of an egg with its jelly coat, the target a sperm meets, µm.
+    pub d_jelly_um: f64,
+    /// Swimming speed of a sperm, m/s.
+    pub sperm_speed: f64,
+    /// The share of sperm meeting an egg that fertilise it.
+    pub fert_efficiency: f64,
+    /// Days from fertilisation until a larva can settle.
+    pub larva_days: f64,
+    /// Days after which a larva still adrift dies.
+    pub larva_days_max: f64,
+    /// Hazard of settling for a larva that can settle, per day.
+    pub settle_per_day: f64,
+}
+
+impl SpawnDef {
+    /// The rate constant of fertilisation, m³ per sperm per s: the egg's cross-section, swept
+    /// at the sperm's speed, times the share that fertilise (a collision rule after Vogel et
+    /// al. 1982).
+    pub fn beta_m3_s(&self) -> f64 {
+        let r = 0.5 * self.d_jelly_um * 1e-6;
+        std::f64::consts::PI * r * r * self.sperm_speed * self.fert_efficiency
+    }
 }
 
 #[derive(Deserialize)]
@@ -193,6 +232,8 @@ struct AnimalFile {
     dials: Vec<DialFile>,
     #[serde(default)]
     forager: Option<ForagerFile>,
+    #[serde(default)]
+    spawn: Option<SpawnDef>,
     #[serde(default)]
     eats_animals: Vec<String>,
     body: AnimalBody,
@@ -254,12 +295,20 @@ impl AnimalDef {
                 if table.contains_key("forager") {
                     return Err(format!("{name}: only a forager species has a [forager] table"));
                 }
+                if table.contains_key("spawn") {
+                    return Err(format!("{name}: only a forager species has a [spawn] table"));
+                }
             }
             None => {}
         }
         plain_keys(&mut table, &["scent", "body", "represents"], "")?;
         if let Some(toml::Value::Table(t)) = table.get_mut("forager") {
             plain_keys(t, &["stocking_l_per_head", "rock_chance"], "forager")?;
+        }
+        if let Some(toml::Value::Table(t)) = table.get_mut("spawn") {
+            let keys: Vec<String> = t.keys().cloned().collect();
+            let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+            plain_keys(t, &keys, "spawn")?;
         }
         for (list, keys) in
             [("stage", &["days", "c_share"][..]), ("food", &["weight"][..]), ("dial", &["start", "min", "max"][..])]
@@ -295,6 +344,7 @@ impl AnimalDef {
                 stocking_l_per_head: t.stocking_l_per_head,
                 rock_chance: t.rock_chance,
                 stock: Vec::new(),
+                spawn: f.spawn,
             }),
             represents: f.represents,
             eats_animals: f.eats_animals,
@@ -404,6 +454,28 @@ impl AnimalDef {
             (_, Some(f)) => {
                 above_zero("forager.stocking_l_per_head", f.stocking_l_per_head)?;
                 share("forager.rock_chance", f.rock_chance)?;
+                if let Some(sp) = &f.spawn {
+                    share("spawn.female_share", sp.female_share)?;
+                    share("spawn.fert_efficiency", sp.fert_efficiency)?;
+                    for (what, v) in [
+                        ("spawn.c_sperm", sp.c_sperm),
+                        ("spawn.sperm_hours", sp.sperm_hours),
+                        ("spawn.egg_hours", sp.egg_hours),
+                        ("spawn.d_jelly_um", sp.d_jelly_um),
+                        ("spawn.sperm_speed", sp.sperm_speed),
+                        ("spawn.larva_days", sp.larva_days),
+                        ("spawn.larva_days_max", sp.larva_days_max),
+                        ("spawn.settle_per_day", sp.settle_per_day),
+                    ] {
+                        above_zero(what, v)?;
+                    }
+                    if sp.female_share <= 0.0 || sp.female_share >= 1.0 {
+                        return Err(format!("spawn.female_share must be between 0 and 1, is {}", sp.female_share));
+                    }
+                    if sp.larva_days_max <= sp.larva_days {
+                        return Err("spawn.larva_days_max must be above spawn.larva_days".into());
+                    }
+                }
             }
             _ => {}
         }
@@ -599,6 +671,47 @@ mod tests {
         let mut d = good.clone();
         d.body.jump_mm = -1.0;
         assert!(d.validate().unwrap_err().contains("jump_mm"));
+    }
+
+    #[test]
+    fn the_trochus_spawns_by_its_file() {
+        let t = built_in_animals().remove(1);
+        let s = t.forager.as_ref().unwrap().spawn.as_ref().expect("trochus spawns");
+        assert_eq!((s.female_share, s.larva_days), (0.5, 3.5));
+        let beta = std::f64::consts::PI * 115e-6_f64.powi(2) * 1e-4 * 0.1;
+        assert!((s.beta_m3_s() - beta).abs() <= 1e-9 * beta, "{} against {beta}", s.beta_m3_s());
+        assert!(s.larva_days_max > s.larva_days && s.c_sperm > 0.0);
+    }
+
+    #[test]
+    fn a_spawn_table_needs_sources() {
+        let troch = include_str!("../../animals/trochus/species.toml");
+        let line = troch.lines().find(|l| l.starts_with("egg_hours = ")).unwrap();
+        let start = line.find("source = \"").unwrap() + "source = \"".len();
+        let end = start + line[start..].find('"').unwrap();
+        let bare = troch.replace(line, &format!("{}{}", &line[..start], &line[end..]));
+        let err = AnimalDef::from_toml(&bare).unwrap_err();
+        assert!(err.contains("spawn.egg_hours has no source"), "{err}");
+    }
+
+    #[test]
+    fn spawn_only_for_foragers() {
+        let troch = include_str!("../../animals/trochus/species.toml");
+        let at = troch.find("[spawn]").unwrap();
+        let table: String = troch[at..].lines().take_while(|l| !l.starts_with("[[")).collect::<Vec<_>>().join("\n");
+        let e = AnimalDef::from_toml(&format!("{TISBE}\n{table}\n")).unwrap_err();
+        assert!(e.contains("spawn"), "{e}");
+    }
+
+    #[test]
+    fn larva_days_max_must_exceed_larva_days() {
+        let mut d = built_in_animals().remove(1);
+        let s = d.forager.as_mut().unwrap().spawn.as_mut().unwrap();
+        s.larva_days_max = s.larva_days;
+        assert!(d.validate().unwrap_err().contains("larva_days_max"));
+        let mut d = built_in_animals().remove(1);
+        d.forager.as_mut().unwrap().spawn.as_mut().unwrap().female_share = 1.5;
+        assert!(d.validate().unwrap_err().contains("female_share"));
     }
 
     #[test]

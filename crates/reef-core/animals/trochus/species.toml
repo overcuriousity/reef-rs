@@ -88,6 +88,25 @@ sold = true
 stocking_l_per_head = { value = 30.0, unit = "litres of tank per real snail", source = "keepers' pages read 2026-12-09: [PYR] one trochus per 5 to 10 gallons (19 to 38 L); [SAB] at least 10 gallons (38 L) for one trochus. 30 L taken within that range (author's call)" }
 rock_chance = { value = 0.3333333333333333, unit = "chance per new tank", source = "author's call (owner, 2026-12-09: a small number by chance). Keepers report small trochid snails among wild live rock's hitchhikers: [RB] read 2026-12-09, Stomatella (Trochidae) among the most common hitchhikers; [PT20] read 2026-12-09, Stomatella sp. arriving unseen with ornamentals from Indonesia. No source names Trochus or Tectus themselves arriving on rock" }
 
+# How a trochus spawns and how its larvae live (patch 2c). Frozen on 2026-12-09 before any
+# simulation outcome was seen (docs/params-changelog.md, "2026-12-09: trochus spawning and larvae
+# (stage 3, patch 2c)"). Sources opened 2026-12-09: [FAO11] Hatchery production of trochus
+# (Trochus niloticus) in Vanuatu, FAO, www.fao.org/4/ac902e/AC902E11.htm (= [NA89]), page;
+# [FAO03] Marine snails seed production towards restocking enhancement, basic manual (SEAFDEC),
+# www.fao.org/4/ag150e/AG150E03.htm, page. Vogel, Czihak, Chang and Wolf 1982 (the collision rule
+# of fertilisation) was not opened.
+[spawn]
+female_share = { value = 0.5, unit = "chance that an animal is female", source = "[FAO03] read 2026-12-09: the sex ratio is generally equal (citing Asano 1963); [GL97b] read 2026-12-09: 411 females to 394 males" }
+c_sperm = { value = 4.0e-13, unit = "mol C per sperm", source = "assumption: a gastropod sperm of some 10 pg dry mass, half of it carbon (no sperm mass of a trochid was found 2026-12-09)" }
+sperm_hours = { value = 2.0, unit = "h, mean life of a sperm's ability to fertilise", source = "assumption: sperm of broadcast spawners fertilise for minutes to a few hours once diluted (no trochid value was found 2026-12-09)" }
+egg_hours = { value = 4.0, unit = "h, mean life of an unfertilised egg", source = "assumption: eggs of broadcast spawners stay fertilisable for some hours (no trochid value was found 2026-12-09)" }
+d_jelly_um = { value = 230.0, unit = "um, egg with its jelly coat", source = "[FAO03] read 2026-12-09: eggs usually 220 to 240 um in diameter with larger jelly" }
+sperm_speed = { value = 1.0e-4, unit = "m per s", source = "assumption: sperm of marine invertebrates swim about 100 to 200 um per s; the low end taken" }
+fert_efficiency = { value = 0.1, unit = "share of sperm meeting an egg that fertilise it", source = "assumption (the fertilisation parameter of the collision rule after Vogel et al. 1982, not opened)" }
+larva_days = { value = 3.5, unit = "days from fertilisation until a larva can settle", source = "[FAO03] read 2026-12-09: hatching within 10 to 12 h, the veliger settles roughly 3 to 4 days later; [FAO11] read 2026-12-09: at 28 to 30 C larvae are ready on day 4. The larvae are lecithotrophic and feed on their yolk ([FAO11] appendix II, [FAO03])" }
+larva_days_max = { value = 10.0, unit = "days after which a larva still adrift dies", source = "assumption: a yolk-fed larva that finds no surface lives some days beyond its competence (no value was found 2026-12-09)" }
+settle_per_day = { value = 2.0, unit = "hazard of settling per day for a larva that can settle", source = "assumption: [FAO11] read 2026-12-09, the hatchery phase from fertilised eggs to settled larvae lasts three to five days" }
+
 [[stage]]
 name = "young"
 days = { value = 90.0, unit = "days", source = "[GL97a] read 2026-12-09: 9-day postlarvae 0.4 mm, about 3.3 mm two months later at 35 ppt; [NA89]: visible to the eye a month after settling. About 90 days to 5 mm (computed by the author 2026-12-09)" }
@@ -96,7 +115,7 @@ breeds = false
 
 [[stage]]
 name = "adult"
-days = { value = 300.0, unit = "days to grow from the young size to c_adult", source = "[SM79] read 2026-12-09: about 25 mm of basal width a year in the first three years (Lt = 146.5 (1 - exp(-0.2462 t))); from 5 to 25 mm in about 300 days. The stage lasts until death; its days set only how fast it grows. Real trochus mature only at about 6 cm and 2 years ([LO15] citing Castell 1997), which patch 2c revisits" }
+days = { value = 300.0, unit = "days to grow from the young size to c_adult", source = "[SM79] read 2026-12-09: about 25 mm of basal width a year in the first three years (Lt = 146.5 (1 - exp(-0.2462 t))); from 5 to 25 mm in about 300 days. The stage lasts until death; its days set only how fast it grows. Real Rochia nilotica mature only at about 6 cm and 2 years ([LO15] citing Castell 1997); revisited in patch 2c (2026-12-09): keepers report trade trochus of 2 to 4 cm spawning in reef tanks and young surviving (reef2reef.com \"Trochus Snail Breeding Success\", forums.reefcentral.com \"Banded Trochus Snail Spawning\", read 2026-12-09), so the trade-size adult breeds" }
 c_share = { value = 1.0, unit = "share of c_adult", source = "by definition" }
 breeds = true
 

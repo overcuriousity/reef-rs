@@ -2396,6 +2396,47 @@ The plan's author's calls, fixed here before any outcome was seen:
   A forager gets no new input: what it smells (its scent inputs) is where its network would
   learn to flee (owner: coded into a swarm's rule, learnt by a network).
 
+## 2026-12-09: trochus spawning and larvae (stage 3, patch 2c)
+
+No value in `default.toml` or in a species file changed. The trochus file gained a `[spawn]`
+table (plan `2026-12-09-stage3-patch2c-trochus-spawning.md`), each number with its source read
+2026-12-09 or marked "assumption", frozen before any simulation outcome was seen. Sourced: the sex
+ratio, the egg's size with its jelly, and the larvae's days to settle (FAO hatchery manuals).
+Assumptions, the weakest first: `fert_efficiency`, `sperm_hours`, `egg_hours`, `c_sperm`,
+`sperm_speed`, `larva_days_max`, `settle_per_day`. The adult stage's `breeds = true` was kept:
+the source text now records keepers' reports of trade trochus spawning in reef tanks, where real
+*Rochia nilotica* mature only at about 6 cm (owner's ruling of 2026-12-09: trade-size snails spawn
+if a source supports it).
+
+The plan's author's calls, fixed here before any outcome was seen:
+
+- Each simulated forager is one sex, standing for `represents` real animals of that sex, drawn
+  with chance `female_share` from the tank's seed and its id.
+- A female's eggs per real head and spawning are `brood_size / female_share`: `brood_size`
+  (25,000) is the source's 50,000 halved for the sex ratio, so a female spawns the 50,000. A male
+  spawns the same carbon as sperm (equal investment, assumption). Both pay from the reserve, as
+  many as it pays for.
+- A forager spawns when its breeding output is above 0.5, its stage breeds, its reserve is at
+  least `brood_reserve` of its structure, and `brood_days` have passed since it last spawned.
+- Sperm carbon becomes particles at once; what stays is a count of active sperm per species,
+  fading with mean life `sperm_hours`.
+- Eggs are fertilised at `beta × S / V` per egg (a well-mixed collision rule after Vogel et al.
+  1982), `beta = π (d_jelly / 2)² × sperm_speed × fert_efficiency`, `S` the species' active sperm
+  and `V` the pool's volume. Unfertilised eggs die with mean life `egg_hours`, as particles.
+- Larvae burn their own carbon at `resp_25` by `q10`, are competent from `larva_days`, settle with
+  hazard `settle_per_day`, and die adrift at `larva_days_max`, as particles.
+- Larvae leave as drifting cells do: skimmed at `equipment.skim_cells`, taken by a water change
+  in its fraction, and caught by each colony at the share of drifting cells its budget takes.
+- Every `represents` settled real larvae become one young simulated forager with the cohort's
+  net, on a standable surface drawn over the fine cells (up to 64 draws); settling stops at
+  `animal.max_foragers`, and those larvae stay adrift.
+- A cohort's net is the mother's, mutated once by `animal.mutation_sigma × gauss` on every weight,
+  plasticity number, learning rate and modulating weight. The father's net is not passed on.
+- Foragers now pass through their life stages as swarm animals do.
+- The forager hatchery: the coral hatchery's small side world with its dissolved water held,
+  four snails per candidate (two of each sex), 25 days, scored by the carbon of the species'
+  snails and larvae at the end.
+
 ## 2026-12-09: the flow's two open faults looked into; jets keep their outlet's momentum
 
 No value in `default.toml` changed. The flow check of format 13 left two faults (particles
