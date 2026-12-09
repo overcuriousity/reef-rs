@@ -13,6 +13,7 @@ pub mod v11;
 pub mod v12;
 pub mod v13;
 pub mod v14;
+pub mod v15;
 pub mod v9;
 
 pub const MAGIC: [u8; 8] = *b"REEFWRLD";
@@ -64,10 +65,12 @@ pub const MAGIC: [u8; 8] = *b"REEFWRLD";
 /// 15: a second stream turbine high on the left wall across the rock tops, and the `hydro`
 /// parameters `upper_turnover_per_h` and `rock_top_share` (2026-12-09, owner: two strong
 /// turbines and rock that narrows upward in the water's solve).
-/// This program reads formats 9 to 15; format 9 is carried to
+/// 16: an animal's flag `on_face`, standing on the rock's front face (2026-12-09, owner: the rock
+/// as one surface from its top to its front face; animals-alive plan).
+/// This program reads formats 9 to 16; format 9 is carried to
 /// 10 by `v9`, 10 to 11 by `v10`, 11 to 12 by `v11`, 12 to 13 by `v12`, 13 to 14 by `v13`, 14 to
-/// 15 by `v14`.
-pub const VERSION: u32 = 15;
+/// 15 by `v14`, 15 to 16 by `v15`.
+pub const VERSION: u32 = 16;
 /// The oldest format this program carries over.
 pub const OLDEST: u32 = 9;
 const HEADER_LEN: usize = 8 + 4 + 8 + 4;
@@ -150,6 +153,7 @@ pub const UPGRADES: &[(u32, Upgrade)] = &[
     (12, upgrade_v12_to_v13),
     (13, upgrade_v13_to_v14),
     (14, upgrade_v14_to_v15),
+    (15, upgrade_v15_to_v16),
 ];
 
 /// Format 9 to 10: the tank stays as it is and gains two parameters; see `v9::World::upgrade`.
@@ -199,6 +203,14 @@ fn upgrade_v14_to_v15(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveErro
             "it is of format 14 but does not decode as format 14 was published: format 14 changed while stage 3 was built (a tank saved before stage 3's foragers is not read)".into(),
         )
     })?;
+    let (world, notes) = old.upgrade();
+    Ok((postcard::to_allocvec(&v15::World::from_world(world)).expect("a world always serialises"), notes))
+}
+
+/// Format 15 to 16: every animal stands where it stood, none on the rock's face; see
+/// `v15::World::upgrade`.
+fn upgrade_v15_to_v16(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {
+    let old: v15::World = postcard::from_bytes(payload).map_err(|_| SaveError::Corrupt)?;
     let (world, notes) = old.upgrade();
     Ok((world.to_bytes(), notes))
 }
@@ -488,14 +500,14 @@ mod tests {
     }
 
     #[test]
-    fn format_16_is_refused() {
-        let dir = temp_dir("format16");
+    fn format_17_is_refused() {
+        let dir = temp_dir("format17");
         let path = dir.join("w.reef");
         save(&small_world(1), &path).unwrap();
         let mut bytes = std::fs::read(&path).unwrap();
-        bytes[8..12].copy_from_slice(&16u32.to_le_bytes());
+        bytes[8..12].copy_from_slice(&17u32.to_le_bytes());
         std::fs::write(&path, bytes).unwrap();
-        assert!(matches!(load(&path), Err(SaveError::UnsupportedVersion(16))));
+        assert!(matches!(load(&path), Err(SaveError::UnsupportedVersion(17))));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -527,7 +539,8 @@ mod tests {
                 v11::NOTE.to_string(),
                 v12::NOTE.to_string(),
                 v13::NOTE.to_string(),
-                v14::NOTE.to_string()
+                v14::NOTE.to_string(),
+                v15::NOTE.to_string()
             ]
         );
         assert_eq!(back.params.microbe.cost_photo, v9::COST_PHOTO);
@@ -562,7 +575,8 @@ mod tests {
                 v11::NOTE.to_string(),
                 v12::NOTE.to_string(),
                 v13::NOTE.to_string(),
-                v14::NOTE.to_string()
+                v14::NOTE.to_string(),
+                v15::NOTE.to_string()
             ]
         );
         assert_eq!(back.params.microbe.maint_photo, 3.5, "the algae pay what they paid");
@@ -589,7 +603,7 @@ mod tests {
         assert_eq!(from, 11);
         assert_eq!(
             notes,
-            vec![v11::NOTE.to_string(), v12::NOTE.to_string(), v13::NOTE.to_string(), v14::NOTE.to_string()]
+            vec![v11::NOTE.to_string(), v12::NOTE.to_string(), v13::NOTE.to_string(), v14::NOTE.to_string(), v15::NOTE.to_string()]
         );
         let defaults = crate::params::Params::default_params().coral;
         assert_eq!(back.params.coral.acclim_days, defaults.acclim_days, "new parameters from the defaults");
@@ -659,7 +673,7 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/format12.reef");
         let (back, from, notes) = load_noted(&path).unwrap();
         assert_eq!(from, 12);
-        assert_eq!(notes, vec![v12::NOTE.to_string(), v13::NOTE.to_string(), v14::NOTE.to_string()]);
+        assert_eq!(notes, vec![v12::NOTE.to_string(), v13::NOTE.to_string(), v14::NOTE.to_string(), v15::NOTE.to_string()]);
         let kinds: Vec<_> = back.equip.pumps.iter().map(|p| p.kind).collect();
         use crate::flow::PumpKind;
         assert_eq!(
@@ -707,7 +721,7 @@ mod tests {
         let payload = postcard::to_allocvec(&v14::World::from_world(w.clone())).unwrap();
         write_as(&path, 14, &payload);
         let (back, from, notes) = load_noted(&path).unwrap();
-        assert_eq!((from, notes), (14, vec![v14::NOTE.to_string()]));
+        assert_eq!((from, notes), (14, vec![v14::NOTE.to_string(), v15::NOTE.to_string()]));
         let defaults = crate::params::Params::default_params().hydro;
         assert_eq!(back.params.hydro.turbine_turnover_per_h, 24.0, "the tank's values kept");
         assert_eq!(back.params.hydro.upper_turnover_per_h, defaults.upper_turnover_per_h);
@@ -727,6 +741,35 @@ mod tests {
         write_as(&path, 14, &postcard::to_allocvec(&v14::World::from_world(two)).unwrap());
         let back = load(&path).unwrap();
         assert_eq!(back.equip.pumps.iter().filter(|p| p.kind == PumpKind::Turbine).count(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A tank written by the program of format 14 (`reef new --seed 3 --length-cells 75
+    /// --depth-m 0.3 --start-unix 1700000000`, the stage3 program of 8043b3a): its animals come
+    /// back where they were, none on the rock's face.
+    #[test]
+    fn format_14_upgrades_with_nobody_on_the_face() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/format14.reef");
+        let (back, from, notes) = load_noted(&path).unwrap();
+        assert_eq!(from, 14);
+        assert_eq!(notes, vec![v14::NOTE.to_string(), v15::NOTE.to_string()]);
+        assert!(!back.animals.list.is_empty(), "the new tank's copepods");
+        assert!(back.animals.list.iter().chain(back.animals.foragers.iter().map(|f| &f.a)).all(|a| !a.on_face));
+    }
+
+    /// A tank of format 15 comes back as it was, its animals where they stood and none on the
+    /// rock's face; written as format 15 again it reads the same.
+    #[test]
+    fn a_format_15_tank_comes_back_with_nobody_on_the_face() {
+        let dir = temp_dir("format15");
+        let path = dir.join("w.reef");
+        let mut w = crate::testutil::small_world(3);
+        w.animals.foragers.push(crate::animal::tests::forager(0, 4.0, 4.0));
+        write_as(&path, 15, &postcard::to_allocvec(&v15::World::from_world(w.clone())).unwrap());
+        let (back, from, notes) = load_noted(&path).unwrap();
+        assert_eq!((from, notes), (15, vec![v15::NOTE.to_string()]));
+        assert!(back.to_bytes() == w.to_bytes(), "nothing changes");
+        assert!(back.animals.foragers.iter().all(|f| !f.a.on_face));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -770,7 +813,7 @@ mod tests {
         let (back, from, notes) = load_noted(&path).unwrap();
         assert_eq!(from, 13);
         assert!(back.animals.foragers.is_empty(), "an upgraded tank holds no foragers");
-        assert_eq!(notes, vec![v13::NOTE.to_string(), v14::NOTE.to_string()]);
+        assert_eq!(notes, vec![v13::NOTE.to_string(), v14::NOTE.to_string(), v15::NOTE.to_string()]);
         let defaults = crate::params::Params::default_params();
         assert_eq!(back.params.animal, defaults.animal, "the animals' section from the defaults");
         let catch = |name: &str| back.corals.species.iter().find(|s| s.name == name).map(|s| s.body.catch_copepods);

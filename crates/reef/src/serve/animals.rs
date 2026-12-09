@@ -139,6 +139,7 @@ mod tests {
                 signature: def.scent,
                 dials: reef_core::animal::rule::starting_dials(&def.dials),
                 on_surface: true,
+                on_face: false,
             },
             brain: ForagerBrain::new(ForagerNet::naive(), None),
             on_glass: false,

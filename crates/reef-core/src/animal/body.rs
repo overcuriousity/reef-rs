@@ -301,7 +301,7 @@ pub(crate) fn graze_slot(w: &World, cache: &Cache, def: &AnimalDef, slot: usize,
 /// representative of N takes at most 1 - 0.5^N of it (as N heads booked one after another
 /// would). The caller books it in list order, so the next animal finds what this one left.
 pub(crate) fn intake(w: &World, cache: &Cache, def: &AnimalDef, a: &Animal, eat: f32, dt_s: f64) -> Intake {
-    use crate::animal::senses::{Spot, fine_cell, where_is};
+    use crate::animal::senses::{Spot, spot_of_animal};
     use crate::fields::Field;
     let mut ate = Intake::default();
     let eat = eat.clamp(0.0, 1.0) as f64;
@@ -309,10 +309,9 @@ pub(crate) fn intake(w: &World, cache: &Cache, def: &AnimalDef, a: &Animal, eat:
     if most <= 0.0 {
         return ate;
     }
-    let (fx, fy) = fine_cell(w, a.x, a.y);
     let wp = particle_weight(&def.diet);
     let cap = 1.0 - 0.5f64.powi(def.represents.clamp(1, 64) as i32);
-    match where_is(w, a.layer, fx, fy) {
+    match spot_of_animal(w, a) {
         Spot::Surface { slot } if slot != usize::MAX && a.on_surface => {
             return graze_slot(w, cache, def, slot, eat as f32, dt_s);
         }

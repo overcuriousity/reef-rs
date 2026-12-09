@@ -192,6 +192,44 @@ pub fn where_is(w: &World, layer: Layer3, fx: usize, fy: usize) -> Spot {
     if glass { Spot::Surface { slot: usize::MAX } } else { Spot::Water }
 }
 
+/// The rock's front face at fine cell (fx, fy) of the rock layer (format 9: every rock cell has
+/// a drawn front face slot with its own film and light): `Surface` with the face slot of the
+/// rock cell there where an animal can stand on it, that is where the rock layer's cell is
+/// rock, the front layer's fine cell before it is water (front sand, rock or a coral there
+/// covers the face) and no coral of the rock layer fills the fine cell; else `Solid`;
+/// `Outside` beyond the tank. The rock is one round surface (owner, 2026-12-09): its top and
+/// sides are the rock layer's outline (`where_is`), its front this face.
+pub fn face_spot(w: &World, fx: usize, fy: usize) -> Spot {
+    let (fw, fh) = (w.grid.w * FINE, w.grid.h * FINE);
+    if fx >= fw || fy >= fh {
+        return Spot::Outside;
+    }
+    let (ex, ey) = (fx / FINE, fy / FINE);
+    if w.grid.kind(ex, ey) != CellKind::Rock || w.front.kind(ex, ey) != CellKind::Water {
+        return Spot::Solid;
+    }
+    for layer in [Layer::Front, Layer::Rock] {
+        let occ = &w.corals.occ[layer as usize];
+        // (an occupancy of another size, as some tests build, holds no coral here)
+        if occ.w == fw && occ.h == fh && occ.get(fx, fy) != FREE {
+            return Spot::Solid;
+        }
+    }
+    let back = w.grid.slot(ex, ey).expect("rock has a slot");
+    match w.grid.face_of(back) {
+        Some(face) => Spot::Surface { slot: w.slot_base(Layer::Rock) + face },
+        None => Spot::Solid,
+    }
+}
+
+/// What animal `a` stands on: the rock's face at its fine cell when it is on the face
+/// (`face_spot`), else what its layer holds there (`where_is`). Motion, crawling, senses, eating
+/// and the picture ask this of an animal's own place.
+pub fn spot_of_animal(w: &World, a: &Animal) -> Spot {
+    let (fx, fy) = fine_cell(w, a.x, a.y);
+    if a.on_face { face_spot(w, fx, fy) } else { where_is(w, a.layer, fx, fy) }
+}
+
 /// The glass slot a forager in front of the front layer's fine cell (fx, fy) stands on: the
 /// slot of the pane's tile there. `None` beyond the tank, where the front cell is not water or a
 /// coral fills the fine cell (a tile with no open share is never stood on).
@@ -388,7 +426,7 @@ pub(crate) fn sense_rule(w: &World, cache: &Cache, def: &AnimalDef, g: &Animal) 
                 let (nx, ny) = (sx + dx, sy + dy);
                 if nx < 0 || ny < 0 { Spot::Outside } else { where_is(w, g.layer, nx as usize, ny as usize) }
             };
-            x[SIN_TOUCH_SOLID] = matches!(where_is(w, g.layer, fx, fy), Spot::Surface { .. }) as u8 as f32;
+            x[SIN_TOUCH_SOLID] = matches!(spot_of_animal(w, g), Spot::Surface { .. }) as u8 as f32;
             let coral = [(0, 1), (-1, 0), (1, 0), (0, -1)].map(|(dx, dy)| spot_of(dx, dy) == Spot::Coral);
             x[SIN_TOUCH_CORAL] = coral.iter().any(|&c| c) as u8 as f32;
             let free = [(0, 1), (-1, 0), (1, 0), (0, -1)]
@@ -489,7 +527,7 @@ pub(crate) fn sense_forager(w: &World, cache: &Cache, scent: &ScentMap, def: &An
     x[FIN_TASTE_BACK] = back.map_or(0.0, |d| taste(d, 0, 0) - here);
     x[FIN_ON_SURFACE] = match at {
         Depth::Glass => glass_slot(w, fx, fy).is_some(),
-        Depth::Layer(l) => matches!(where_is(w, l, fx, fy), Spot::Surface { .. }),
+        Depth::Layer(_) => matches!(spot_of_animal(w, a), Spot::Surface { .. }),
     } as u8 as f32;
     x[FIN_ON_GLASS] = f.on_glass as u8 as f32;
     let spot_of = |dx: i64, dy: i64| {
@@ -602,6 +640,67 @@ pub(crate) mod tests {
         let (ex, ey) = fb.expect("water above the front bed");
         let want = w.slot_base(crate::config::Layer::Front) + w.front.slot(ex, ey + 1).unwrap();
         assert_eq!(where_is(&w, Layer3::Front, ex * FINE, ey * FINE + 1), Spot::Surface { slot: want });
+    }
+
+    /// A rock cell of the rock layer with water in the front layer before it, away from the
+    /// side panes: its fine cell's top left and its face slot.
+    pub(crate) fn open_face(w: &World) -> ((usize, usize), usize) {
+        let g = &w.grid;
+        for ey in 0..g.h {
+            for ex in 2..g.w - 2 {
+                if g.kind(ex, ey) == CellKind::Rock && w.front.kind(ex, ey) == CellKind::Water {
+                    let face = g.face_of(g.slot(ex, ey).unwrap()).unwrap();
+                    return ((ex * FINE, ey * FINE), w.slot_base(Layer::Rock) + face);
+                }
+            }
+        }
+        panic!("no open rock face in the world")
+    }
+
+    #[test]
+    fn a_rock_cell_with_water_in_front_has_a_face_to_stand_on() {
+        let w = crate::testutil::small_world(3);
+        let ((fx, fy), face) = open_face(&w);
+        assert_eq!(face_spot(&w, fx, fy), Spot::Surface { slot: face });
+        assert_eq!(face_spot(&w, fx + 1, fy + 1), Spot::Surface { slot: face }, "every fine cell of the rock cell");
+        let back = w.grid.slot(fx / FINE, fy / FINE).unwrap();
+        assert_ne!(face, back, "the face, not the back");
+        // water and beyond the tank have no face
+        let (ox, oy) = open_water(&w, 2);
+        assert_eq!(face_spot(&w, ox, oy), Spot::Solid);
+        assert_eq!(face_spot(&w, w.grid.w * FINE, 0), Spot::Outside);
+    }
+
+    #[test]
+    fn sand_or_coral_in_front_covers_the_face() {
+        let mut w = crate::testutil::small_world(3);
+        let ((fx, fy), _) = open_face(&w);
+        let (gw, gh) = (w.front.w, w.front.h);
+        let mut kinds: Vec<CellKind> = (0..gw * gh).map(|i| w.front.kind(i % gw, i / gw)).collect();
+        kinds[(fy / FINE) * gw + fx / FINE] = CellKind::Sand;
+        w.front = crate::grid::Grid::new(gw, gh, kinds);
+        assert_eq!(face_spot(&w, fx, fy), Spot::Solid, "front sand covers it");
+        let w = crate::testutil::coral_world(3);
+        let k = &w.corals.colonies[0].cells[0];
+        assert_eq!(face_spot(&w, k.x as usize, k.y as usize), Spot::Solid, "a coral of the rock layer fills it");
+    }
+
+    #[test]
+    fn an_animal_on_the_face_stands_on_the_face_slot() {
+        let w = crate::testutil::small_world(3);
+        let ((fx, fy), face) = open_face(&w);
+        let mut a = animal(0, fx as f32 + 0.5, fy as f32 + 0.5);
+        a.on_face = true;
+        assert_eq!(spot_of_animal(&w, &a), Spot::Surface { slot: face });
+    }
+
+    #[test]
+    fn an_animal_off_the_face_is_where_it_was() {
+        let w = crate::testutil::small_world(3);
+        let ((fx, fy), _) = above_rock(&w);
+        let a = animal(0, fx as f32 + 0.5, fy as f32 + 0.5);
+        assert!(!a.on_face);
+        assert_eq!(spot_of_animal(&w, &a), where_is(&w, a.layer, fx, fy));
     }
 
     #[test]
@@ -827,8 +926,7 @@ pub(crate) mod tests {
             for &k in unread.iter().chain(&[SIN_SCENT, SIN_SCENT + 1, SIN_SCENT + 2, SIN_SCENT + 3]) {
                 assert_eq!(x[k], 0.0, "sense {k} is not read by the rule");
             }
-            let (fx, fy) = fine_cell(&w, a.x, a.y);
-            let surface = matches!(where_is(&w, a.layer, fx, fy), Spot::Surface { .. });
+            let surface = matches!(spot_of_animal(&w, a), Spot::Surface { .. });
             assert_eq!(x[SIN_TOUCH_SOLID], surface as u8 as f32);
             assert!((0.0..=1.0).contains(&x[SIN_RESERVE]));
         }

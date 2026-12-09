@@ -63,6 +63,10 @@ pub struct Animal {
     /// The numbers its species' rule runs on, inherited from its parent with mutation.
     pub dials: Dials,
     pub on_surface: bool,
+    /// Standing on the rock's front face at its fine cell (`senses::face_spot`), a flag like the
+    /// forager's `on_glass` (owner, 2026-12-09: "a flag, not a place of depth of its own");
+    /// only ever with `layer` the rock layer. Format 15.
+    pub on_face: bool,
 }
 
 /// One forager (framework design, section 1): a single animal, its body and place those of the
@@ -164,6 +168,7 @@ impl Forager {
                 signature: def.scent,
                 dials: rule::starting_dials(&def.dials),
                 on_surface: true,
+                on_face: false,
             },
             brain,
             on_glass: false,
@@ -302,6 +307,7 @@ pub(crate) mod tests {
             signature: [0.0; SCENT_LEN],
             dials: rule::starting_dials(&def.dials),
             on_surface: false,
+            on_face: false,
         }
     }
 

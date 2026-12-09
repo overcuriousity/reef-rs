@@ -626,6 +626,7 @@ impl World {
                 signature,
                 dials,
                 on_surface: true,
+                on_face: false,
             });
         }
         if paid > 0.0 {

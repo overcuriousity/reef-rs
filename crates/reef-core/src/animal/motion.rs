@@ -156,7 +156,7 @@ mod tests {
     use super::*;
     use crate::animal::Layer3;
     use crate::animal::senses::tests::{above_rock, open_water};
-    use crate::animal::senses::{Spot, where_is};
+    use crate::animal::senses::Spot;
     use crate::animal::tests::animal;
     use crate::config::{DT_S, FINE, FINE_M};
     use crate::current::Current;
@@ -177,7 +177,7 @@ mod tests {
     }
 
     fn spot(w: &World, g: &Animal) -> Spot {
-        where_is(w, g.layer, g.x.floor() as usize, g.y.floor() as usize)
+        crate::animal::senses::spot_of_animal(w, g)
     }
 
     #[test]

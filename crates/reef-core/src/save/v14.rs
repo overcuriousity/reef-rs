@@ -6,11 +6,16 @@
 //! `upper_turnover_per_h` and `rock_top_share` (owner, 2026-12-09). The field order here is the
 //! order of the file: do not change it. Types stored today as they were then are reused; a type
 //! that changes its stored form gets its format 14 copy here. Format 13 stored its `hydro`
-//! section as format 14 did, so `v13` uses this copy too.
+//! section as format 14 did, so `v13` uses this copy too. The animal, the forager and the list
+//! holding them are stored by formats 14 and 15 alike, without the `on_face` flag format 16
+//! added (animals-alive plan, 2026-12-09); `v15` uses these copies too.
 
 use serde::{Deserialize, Serialize};
 
-use crate::animal::Animals;
+use crate::animal::forager::ForagerBrain;
+use crate::animal::rule::Dials;
+use crate::animal::species::SCENT_LEN;
+use crate::animal::{AnimalDay, Layer3};
 use crate::config::WorldConfig;
 use crate::coral::Corals;
 use crate::current::Current;
@@ -156,6 +161,134 @@ impl Params {
     }
 }
 
+/// An animal as formats 14 and 15 stored it: today's without `on_face`.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Animal {
+    pub id: u64,
+    pub species: u16,
+    pub stage: u8,
+    pub layer: Layer3,
+    pub x: f32,
+    pub y: f32,
+    pub heading: f32,
+    pub c: f64,
+    pub reserve: f64,
+    pub age_s: f64,
+    pub since_meal_s: f64,
+    pub brood_s: f64,
+    pub harm: f32,
+    pub signature: [f32; SCENT_LEN],
+    pub dials: Dials,
+    pub on_surface: bool,
+}
+
+impl Animal {
+    pub(crate) fn upgrade(self) -> crate::animal::Animal {
+        crate::animal::Animal {
+            id: self.id,
+            species: self.species,
+            stage: self.stage,
+            layer: self.layer,
+            x: self.x,
+            y: self.y,
+            heading: self.heading,
+            c: self.c,
+            reserve: self.reserve,
+            age_s: self.age_s,
+            since_meal_s: self.since_meal_s,
+            brood_s: self.brood_s,
+            harm: self.harm,
+            signature: self.signature,
+            dials: self.dials,
+            on_surface: self.on_surface,
+            on_face: false,
+        }
+    }
+
+    pub(crate) fn from_current(a: crate::animal::Animal) -> Animal {
+        Animal {
+            id: a.id,
+            species: a.species,
+            stage: a.stage,
+            layer: a.layer,
+            x: a.x,
+            y: a.y,
+            heading: a.heading,
+            c: a.c,
+            reserve: a.reserve,
+            age_s: a.age_s,
+            since_meal_s: a.since_meal_s,
+            brood_s: a.brood_s,
+            harm: a.harm,
+            signature: a.signature,
+            dials: a.dials,
+            on_surface: a.on_surface,
+        }
+    }
+}
+
+/// A forager as formats 14 and 15 stored it.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Forager {
+    pub a: Animal,
+    pub brain: ForagerBrain,
+    pub on_glass: bool,
+    pub gain: f32,
+    pub blocked: bool,
+}
+
+/// The animals as formats 14 and 15 stored them (the species are not stored).
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Animals {
+    pub list: Vec<Animal>,
+    pub foragers: Vec<Forager>,
+    pub next_id: u64,
+    pub today: AnimalDay,
+    pub yesterday: AnimalDay,
+}
+
+impl Animals {
+    pub(crate) fn upgrade(self) -> crate::animal::Animals {
+        let mut out = crate::animal::Animals::new();
+        out.list = self.list.into_iter().map(Animal::upgrade).collect();
+        out.foragers = self
+            .foragers
+            .into_iter()
+            .map(|f| crate::animal::Forager {
+                a: f.a.upgrade(),
+                brain: f.brain,
+                on_glass: f.on_glass,
+                gain: f.gain,
+                blocked: f.blocked,
+            })
+            .collect();
+        out.next_id = self.next_id;
+        out.today = self.today;
+        out.yesterday = self.yesterday;
+        out
+    }
+
+    pub(crate) fn from_current(a: crate::animal::Animals) -> Animals {
+        Animals {
+            list: a.list.into_iter().map(Animal::from_current).collect(),
+            foragers: a
+                .foragers
+                .into_iter()
+                .map(|f| Forager {
+                    a: Animal::from_current(f.a),
+                    brain: f.brain,
+                    on_glass: f.on_glass,
+                    gain: f.gain,
+                    blocked: f.blocked,
+                })
+                .collect(),
+            next_id: a.next_id,
+            today: a.today,
+            yesterday: a.yesterday,
+        }
+    }
+}
+
 /// The world as format 14 stored it: the fields `crate::world::World` saves, in its order.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct World {
@@ -188,7 +321,8 @@ pub struct World {
 }
 
 impl World {
-    /// The tank in format 15: everything as it is, the new `hydro` parameters from the
+    /// The tank as the program holds it, which `save::upgrade_v14_to_v15` writes as format 15:
+    /// everything as it is, the new `hydro` parameters from the
     /// program's defaults, the upper turbine added where the program places it (unless the tank
     /// has two turbines already), no solve pending, and its water solved anew. The light is not
     /// set: `World::from_bytes` rebuilds it.
@@ -221,7 +355,7 @@ impl World {
             best_slot: self.best_slot,
             events: self.events,
             corals: self.corals,
-            animals: self.animals,
+            animals: self.animals.upgrade(),
             plumes: self.plumes,
             plume: self.plume,
             plume_day: self.plume_day,
@@ -262,7 +396,7 @@ impl World {
             best_slot: w.best_slot,
             events: w.events,
             corals: w.corals,
-            animals: w.animals,
+            animals: Animals::from_current(w.animals),
             plumes: w.plumes,
             plume: w.plume,
             plume_day: w.plume_day,

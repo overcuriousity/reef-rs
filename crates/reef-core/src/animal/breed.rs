@@ -82,6 +82,7 @@ pub fn breed(
                 signature,
                 dials,
                 on_surface: a.on_surface,
+                on_face: a.on_face,
             }
         })
         .collect()
