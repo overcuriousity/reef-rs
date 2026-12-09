@@ -6662,6 +6662,23 @@ mod tests {
         assert!(one == run(3), "1 and 3 threads differ");
     }
 
+    /// Copepods turn at random on surfaces (design 2026-12-09): their turns come from their ids
+    /// and the step, so the world is the same on any thread count.
+    #[test]
+    fn copepods_step_the_same_on_any_thread_count() {
+        let run = |threads: usize| {
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
+            pool.install(|| {
+                let mut w = crate::testutil::small_world_with_copepods(3);
+                for _ in 0..3 {
+                    w.step();
+                }
+                w.to_bytes()
+            })
+        };
+        assert!(run(1) == run(4), "1 and 4 threads differ");
+    }
+
     /// Each world here is made afresh (not cloned), as making it is part of what is checked.
     #[test]
     fn the_same_seed_gives_the_same_world_and_another_seed_another() {
@@ -8092,7 +8109,7 @@ mod tests {
 
     #[test]
     fn copepods_follow_their_rule() {
-        use crate::animal::rule::DIAL_NIGHT_LIGHT;
+        use crate::animal::rule::{DIAL_NIGHT_LIGHT, DIAL_RISE_HEIGHT};
         use crate::animal::senses::tests::above_rock;
         let base = crate::testutil::small_world(3);
         let ((rx, ry), _) = above_rock(&base);
@@ -8122,18 +8139,33 @@ mod tests {
                 })
             })
             .expect("open water");
-        let after = |night_light: f32| {
+        let after = |night_light: f32, rise_height: f32| {
             let mut w = still.clone();
             let mut b = crate::animal::tests::animal(0, sx as f32 + 0.5, sy as f32 + 0.5);
             b.dials = start;
             b.dials.0[DIAL_NIGHT_LIGHT] = night_light;
+            b.dials.0[DIAL_RISE_HEIGHT] = rise_height;
             w.animals = crate::animal::tests::animals(vec![b]);
             w.step();
             w.animals.list[0].y
         };
-        let (y0, day, night) = (sy as f32 + 0.5, after(0.0), after(1.0e9));
+        let y0 = sy as f32 + 0.5;
+        let (day, night) = (after(0.0, 1.0), after(1.0e9, 1.0));
         assert!(day > y0 + 5.0, "down by day: {y0} to {day}");
-        assert!(night < y0 - 1.0, "up by night: {y0} to {night}");
+        assert!(night < y0 - 1.0, "up by night below its height: {y0} to {night}");
+        // and with a height below the one it senses, it is carried, not climbing
+        let sensed = {
+            let mut w = still.clone();
+            let b = crate::animal::tests::animal(0, sx as f32 + 0.5, sy as f32 + 0.5);
+            w.animals = crate::animal::tests::animals(vec![b.clone()]);
+            let cache = w.build_cache();
+            crate::animal::senses::sense_rule(&w, &cache, &w.animals.defs[0], &b)[crate::animal::brain::SIN_HEIGHT]
+        };
+        let carried = after(1.0e9, sensed * 0.5);
+        assert!(
+            (carried - y0).abs() < 1e-3,
+            "above its height at night it is carried, not climbing: {y0} to {carried}"
+        );
     }
 
     /// The rock layer's rock surface (faces to water), m².

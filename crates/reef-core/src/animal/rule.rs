@@ -9,13 +9,14 @@ use crate::animal::species::AnimalBody;
 use crate::rng::Rng;
 
 /// How many dials an animal carries; a species whose rule has fewer leaves the rest at 0.
-pub const N_DIALS: usize = 5;
-/// Tisbe's dials, in the order of `Dials`.
+pub const N_DIALS: usize = 6;
+/// Tisbe's dials, in the order of `Dials` (design 2026-12-09).
 pub const DIAL_NIGHT_LIGHT: usize = 0;
-pub const DIAL_TASTE_STEP: usize = 1;
-pub const DIAL_FOLLOW_GAIN: usize = 2;
+pub const DIAL_FOOD_HALF: usize = 1;
+pub const DIAL_TURN_MOST: usize = 2;
 pub const DIAL_RISE_SPEED: usize = 3;
-pub const DIAL_BREED_RESERVE: usize = 4;
+pub const DIAL_RISE_HEIGHT: usize = 4;
+pub const DIAL_BREED_RESERVE: usize = 5;
 
 /// An animal's dials: the numbers its species' rule runs on, inherited with mutation.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -69,7 +70,7 @@ impl Rule {
     /// The names of the rule's dials, in the order of `Dials`; the species file lists them so.
     pub fn dial_names(self) -> &'static [&'static str] {
         match self {
-            Rule::Tisbe => &["night_light", "taste_step", "follow_gain", "rise_speed", "breed_reserve"],
+            Rule::Tisbe => &["night_light", "food_half", "turn_most", "rise_speed", "rise_height", "breed_reserve"],
         }
     }
 
@@ -82,18 +83,26 @@ impl Rule {
     }
 }
 
-/// Tisbe's behaviour as a rule of what it senses:
+/// Tisbe's behaviour as a rule of what it senses (design 2026-12-09):
 /// - By day it holds surfaces and grazes their films (Bergmans 1981, J. Mar. Biol. Ass. U.K.
-///   61:691, read 2026-12-07: Tisbe feeds on the bacteria and algae of surface films), crawling
-///   toward where the taste of food is stronger by more than `taste_step`, at `follow_gain`
-///   times the gradient's steepness (author's call).
+///   61:691, read 2026-12-07: Tisbe feeds on the bacteria and algae of surface films). It searches
+///   by staying: with `f` = food / (food + `food_half`) where it stands, it crawls at 1 - `f` of
+///   its crawling speed and turns from its heading by up to `turn_most` × `f` at random, so it is
+///   fast and straight where there is little and slow and turning where there is much
+///   (area-restricted search, shorter moves and larger turns in a patch: Leising 2000 and
+///   Tiselius 1992 on *Acartia*, as cited by Bochdansky & Bollens 2004, Limnol. Oceanogr. 49:625;
+///   no harpacticoid source was found; author's call).
 /// - By day in open water it swims down to settle again (author's call: harpacticoids are
 ///   bottom-living, Bergmans 1981).
-/// - Below `night_light` it lets go of the surface and swims up into the water at `rise_speed`,
-///   where it eats what drifts (demersal zooplankton leave the reef's surfaces at night:
-///   Alldredge & King 1977, Mar. Biol. 41:317; cited from memory, not checked).
-/// - It lets go and swims up away from a coral it touches, at full speed (author's call: the
-///   polyps catch it; Hoogenboom et al. 2015, J. Exp. Biol. 218:3866, read 2026-12-06).
+/// - Below `night_light` it lets go and swims up at `rise_speed` until it is `rise_height` above
+///   the surface below, then lets the water carry it, eating what drifts (demersal reef
+///   zooplankton leave the surfaces at night, copepods dominating: Alldredge & King 1977, Mar.
+///   Biol. 41:317, abstract read 2026-12-09; at least 85 % of emerging copepods stay within
+///   30 cm of the bottom: Alldredge & King 1985, Mar. Biol. 84:253, read 2026-12-09).
+/// - Touching a coral, it jumps away from it, by day and by night (copepods escape by jumps
+///   whose direction they control: Kiørboe et al. 2010, J. R. Soc. Interface 7:1591, read
+///   2026-12-09; the polyps catch it: Hoogenboom et al. 2015, J. Exp. Biol. 218:3866, read
+///   2026-12-06).
 /// - It breeds when its reserve reaches `breed_reserve` of its structural carbon (the body
 ///   checks the rest).
 /// - It stays in its layer.
@@ -105,13 +114,20 @@ fn tisbe(x: &[f32; S_IN], d: &Dials, body: &AnimalBody) -> [f32; S_OUT] {
     // the share arrives rounded to f32: a reserve within 1e-4 of the body below the dial counts,
     // so that a full reserve breeds at the top of the dial's range
     o[SOUT_BREED] = if x[SIN_RESERVE] * body.reserve_max as f32 >= d[DIAL_BREED_RESERVE] - 1.0e-4 { 1.0 } else { 0.0 };
-    let touched = x[SIN_TOUCH_CORAL] > 0.5;
-    if touched || x[SIN_LIGHT] < d[DIAL_NIGHT_LIGHT] {
-        // up into the water, holding nothing
+    if x[SIN_TOUCH_CORAL] > 0.5 {
+        // away from the coral, in one jump
+        o[SOUT_HOLD] = 0.0;
+        o[SOUT_JUMP] = 1.0;
+        o[SOUT_DIR_X] = 0.5 + 0.5 * x[SIN_CORAL_X];
+        o[SOUT_DIR_Y] = 0.5 + 0.5 * x[SIN_CORAL_Y];
+        return o;
+    }
+    if x[SIN_LIGHT] < d[DIAL_NIGHT_LIGHT] {
+        // up into the water to its height, holding nothing, then carried
         o[SOUT_HOLD] = 0.0;
         o[SOUT_DIR_X] = 0.5;
         o[SOUT_DIR_Y] = 0.0;
-        o[SOUT_SPEED] = if touched { 1.0 } else { d[DIAL_RISE_SPEED] };
+        o[SOUT_SPEED] = if x[SIN_HEIGHT] < d[DIAL_RISE_HEIGHT] { d[DIAL_RISE_SPEED] } else { 0.0 };
         return o;
     }
     o[SOUT_HOLD] = 1.0;
@@ -122,17 +138,13 @@ fn tisbe(x: &[f32; S_IN], d: &Dials, body: &AnimalBody) -> [f32; S_OUT] {
         o[SOUT_SPEED] = 1.0;
         return o;
     }
-    // up the taste of food, on the surface
-    let gx = x[SIN_TASTE_RIGHT] - x[SIN_TASTE_LEFT];
-    let gy = x[SIN_TASTE_DOWN] - x[SIN_TASTE_UP];
-    let len = (gx * gx + gy * gy).sqrt();
-    if len > d[DIAL_TASTE_STEP] {
-        o[SOUT_DIR_X] = 0.5 + 0.5 * gx / len;
-        o[SOUT_DIR_Y] = 0.5 + 0.5 * gy / len;
-        o[SOUT_SPEED] = (d[DIAL_FOLLOW_GAIN] * len).clamp(0.2, 1.0);
-    } else {
-        o[SOUT_SPEED] = 0.0;
-    }
+    // searching by staying, on the surface
+    let food = x[SIN_FOOD_HERE].max(0.0);
+    let f = food / (food + d[DIAL_FOOD_HALF]);
+    let heading = x[SIN_HEADING] + d[DIAL_TURN_MOST] * f * x[SIN_TURN];
+    o[SOUT_DIR_X] = 0.5 + 0.5 * heading.cos();
+    o[SOUT_DIR_Y] = 0.5 + 0.5 * heading.sin();
+    o[SOUT_SPEED] = 1.0 - f;
     o
 }
 
@@ -141,7 +153,7 @@ mod tests {
     use super::*;
     use crate::animal::species::built_in_animals;
 
-    const START: Dials = Dials([0.05, 0.01, 10.0, 0.3, 0.35]);
+    const START: Dials = Dials([0.05, 9.2e-3, std::f32::consts::FRAC_PI_2, 0.3, 0.15, 0.35]);
 
     fn body() -> crate::animal::species::AnimalBody {
         let mut b = built_in_animals()[0].body.clone();
@@ -163,32 +175,67 @@ mod tests {
         Rule::Tisbe.decide(x, d, &body())
     }
 
+    /// Its direction as an angle (x along the tank, y down) from outputs 0 and 1.
+    fn angle(o: &[f32; S_OUT]) -> f32 {
+        (2.0 * o[SOUT_DIR_Y] - 1.0).atan2(2.0 * o[SOUT_DIR_X] - 1.0)
+    }
+
     #[test]
-    fn tisbe_at_its_starting_dials_moves_as_the_old_rule() {
-        // night: up into the water, holding nothing
+    fn tisbe_crawls_fast_and_straight_where_there_is_no_food() {
+        let mut x = day_on_surface();
+        x[SIN_HEADING] = 0.0;
+        x[SIN_TURN] = 1.0;
+        let o = decide(&x, &START);
+        assert_eq!((o[SOUT_SPEED], o[SOUT_HOLD], o[SOUT_EAT], o[SOUT_JUMP]), (1.0, 1.0, 1.0, 0.5));
+        assert!((o[SOUT_DIR_X] - 1.0).abs() < 1e-6 && (o[SOUT_DIR_Y] - 0.5).abs() < 1e-6, "right, along its heading");
+    }
+
+    #[test]
+    fn tisbe_slows_and_turns_in_food() {
+        let mut x = day_on_surface();
+        x[SIN_HEADING] = 0.3;
+        x[SIN_TURN] = 1.0;
+        x[SIN_FOOD_HERE] = START.0[DIAL_FOOD_HALF];
+        let o = decide(&x, &START);
+        assert!((o[SOUT_SPEED] - 0.5).abs() < 1e-6, "{}", o[SOUT_SPEED]);
+        assert!((angle(&o) - (0.3 + START.0[DIAL_TURN_MOST] / 2.0)).abs() < 1e-5, "{}", angle(&o));
+        x[SIN_TURN] = -1.0;
+        assert!((angle(&decide(&x, &START)) - (0.3 - START.0[DIAL_TURN_MOST] / 2.0)).abs() < 1e-5, "and the other way");
+        x[SIN_FOOD_HERE] = 100.0 * START.0[DIAL_FOOD_HALF];
+        let o = decide(&x, &START);
+        assert!(o[SOUT_SPEED] < 0.01 && o.iter().all(|v| v.is_finite()), "{:?}", o);
+    }
+
+    #[test]
+    fn tisbe_rises_at_night_only_to_its_height() {
         let mut night = day_on_surface();
         night[SIN_LIGHT] = 0.0;
+        night[SIN_HEIGHT] = 0.1;
         let o = decide(&night, &START);
-        assert_eq!((o[SOUT_HOLD], o[SOUT_DIR_Y], o[SOUT_SPEED], o[SOUT_EAT]), (0.0, 0.0, 0.3, 1.0));
-        // a touched coral: away at full speed
-        let mut coral = day_on_surface();
-        coral[SIN_TOUCH_CORAL] = 1.0;
-        let o = decide(&coral, &START);
-        assert_eq!((o[SOUT_HOLD], o[SOUT_DIR_Y], o[SOUT_SPEED]), (0.0, 0.0, 1.0));
-        // off a surface by day: down to settle
+        assert_eq!((o[SOUT_HOLD], o[SOUT_DIR_X], o[SOUT_DIR_Y], o[SOUT_SPEED], o[SOUT_EAT]), (0.0, 0.5, 0.0, 0.3, 1.0));
+        night[SIN_HEIGHT] = 0.2;
+        let o = decide(&night, &START);
+        assert_eq!((o[SOUT_HOLD], o[SOUT_SPEED], o[SOUT_JUMP]), (0.0, 0.0, 0.5), "high enough: carried");
+        // by day off a surface it swims down to settle
         let mut adrift = day_on_surface();
         adrift[SIN_TOUCH_SOLID] = 0.0;
         let o = decide(&adrift, &START);
         assert_eq!((o[SOUT_HOLD], o[SOUT_DIR_Y], o[SOUT_SPEED]), (1.0, 1.0, 1.0));
-        // a gradient of 0.05 to the right: that way at 10 x 0.05
-        let mut right = day_on_surface();
-        right[SIN_TASTE_RIGHT] = 0.05;
-        let o = decide(&right, &START);
-        assert_eq!((o[SOUT_DIR_X], o[SOUT_DIR_Y], o[SOUT_HOLD], o[SOUT_EAT]), (1.0, 0.5, 1.0, 1.0));
-        assert!((o[SOUT_SPEED] - 0.5).abs() < 1e-6, "{}", o[SOUT_SPEED]);
-        // no taste of food anywhere: it stays
-        let o = decide(&day_on_surface(), &START);
-        assert_eq!((o[SOUT_SPEED], o[SOUT_EAT], o[SOUT_CROSS]), (0.0, 1.0, 0.5));
+    }
+
+    #[test]
+    fn tisbe_jumps_away_from_a_coral() {
+        let mut x = day_on_surface();
+        x[SIN_TOUCH_CORAL] = 1.0;
+        (x[SIN_CORAL_X], x[SIN_CORAL_Y]) = (-1.0, 0.0);
+        let o = decide(&x, &START);
+        assert_eq!((o[SOUT_JUMP], o[SOUT_HOLD], o[SOUT_DIR_X], o[SOUT_DIR_Y]), (1.0, 0.0, 0.0, 0.5), "left");
+        (x[SIN_CORAL_X], x[SIN_CORAL_Y]) = (0.0, -1.0);
+        let o = decide(&x, &START);
+        assert_eq!((o[SOUT_JUMP], o[SOUT_DIR_X], o[SOUT_DIR_Y]), (1.0, 0.5, 0.0), "up");
+        // at night as by day
+        x[SIN_LIGHT] = 0.0;
+        assert_eq!(decide(&x, &START)[SOUT_JUMP], 1.0);
     }
 
     #[test]
@@ -202,13 +249,22 @@ mod tests {
         dim[SIN_LIGHT] = 0.1;
         assert_eq!(decide(&dim, &START)[SOUT_HOLD], 1.0, "0.1 is day at the start");
         assert_eq!(decide(&dim, &with(DIAL_NIGHT_LIGHT, 0.2))[SOUT_HOLD], 0.0, "and night below 0.2");
-        let mut right = day_on_surface();
-        right[SIN_TASTE_RIGHT] = 0.05;
-        assert_eq!(decide(&right, &with(DIAL_TASTE_STEP, 0.1))[SOUT_SPEED], 0.0, "too small a difference");
-        assert!((decide(&right, &with(DIAL_FOLLOW_GAIN, 4.0))[SOUT_SPEED] - 0.2).abs() < 1e-6);
+        let mut fed = day_on_surface();
+        fed[SIN_FOOD_HERE] = 9.2e-3;
+        fed[SIN_TURN] = 1.0;
+        assert!(
+            (decide(&fed, &with(DIAL_FOOD_HALF, 2.76e-2))[SOUT_SPEED] - 0.75).abs() < 1e-5,
+            "a higher half: faster"
+        );
+        assert!((angle(&decide(&fed, &with(DIAL_TURN_MOST, 1.0))) - 0.5).abs() < 1e-5, "half of the most at the half");
         let mut night = day_on_surface();
         night[SIN_LIGHT] = 0.0;
+        night[SIN_HEIGHT] = 0.1;
         assert_eq!(decide(&night, &with(DIAL_RISE_SPEED, 0.8))[SOUT_SPEED], 0.8);
+        assert_eq!(decide(&night, &with(DIAL_RISE_HEIGHT, 0.05))[SOUT_SPEED], 0.0, "a lower height: stops sooner");
+        let mut full = day_on_surface();
+        full[SIN_RESERVE] = 0.59;
+        assert_eq!(decide(&full, &with(DIAL_BREED_RESERVE, 0.5))[SOUT_BREED], 0.0, "a higher threshold: no brood yet");
     }
 
     #[test]
@@ -232,7 +288,14 @@ mod tests {
         let defs: Vec<DialDef> = Rule::Tisbe
             .dial_names()
             .iter()
-            .zip([(0.5, 0.005, 0.5), (0.01, 0.001, 0.1), (10.0, 1.0, 100.0), (0.3, 0.05, 1.0), (0.35, 0.35, 0.6)])
+            .zip([
+                (0.5, 0.005, 0.5),
+                (9.2e-3, 9.2e-4, 9.2e-2),
+                (1.5, 0.2, 3.14),
+                (0.3, 0.05, 1.0),
+                (0.15, 0.05, 1.0),
+                (0.35, 0.35, 0.6),
+            ])
             .map(|(name, (start, min, max))| DialDef { name: name.to_string(), start, min, max })
             .collect();
         let start = starting_dials(&defs);
