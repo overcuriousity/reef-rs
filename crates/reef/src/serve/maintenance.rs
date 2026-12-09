@@ -179,7 +179,12 @@ pub fn feeding_groups(world: &World) -> Vec<GroupRation> {
         eaten_yesterday_g: world.corals.yesterday.eaten_c / p.food_c,
     }];
     let animals = &world.animals;
-    for (k, def) in animals.defs.iter().enumerate() {
+    // only the kinds that eat what the keeper adds (framework design, section 9): a film
+    // grazer such as the trochus gets no share
+    let eats_food = |def: &&reef_core::animal::species::AnimalDef| {
+        def.diet.foods.iter().any(|(f, _)| matches!(f, reef_core::animal::species::Food::KeeperFood))
+    };
+    for (k, def) in animals.defs.iter().enumerate().filter(|(_, d)| eats_food(d)) {
         let of = animals.list.iter().filter(|a| usize::from(a.species) == k);
         let carbon: f64 = of.clone().map(|a| a.carbon()).sum();
         groups.push(GroupRation {
@@ -458,7 +463,7 @@ mod tests {
     fn the_suggestion_is_the_sum_of_the_groups_under_the_cap() {
         let mut w = reef();
         let groups = feeding_groups(&w);
-        assert_eq!(groups.len(), 2);
+        assert_eq!(groups.len(), 2, "the trochus eats no keeper food and gets no share");
         assert_eq!((groups[0].group.as_str(), groups[0].count), ("corals", 1));
         assert_eq!((groups[1].group.as_str(), groups[1].count, groups[1].suggested_g_day), ("tisbe", 0, 0.0));
         assert_eq!(groups[0].suggested_g_day, ration_g(&w));

@@ -334,10 +334,15 @@ fn run(cli: Cli) -> Result<(), String> {
                 Some(n) => n,
                 None => std::thread::available_parallelism().map_or(1, |n| n.get()),
             };
-            if reef_core::animal::species::built_in_animals().iter().any(|d| d.name == species) {
-                return Err(format!(
-                    "{species} is a swarm species: swarm species have no hatchery; their dials evolve in the tank"
-                ));
+            if let Some(def) = reef_core::animal::species::built_in_animals().iter().find(|d| d.name == species) {
+                return Err(match def.plan {
+                    reef_core::animal::species::AnimalPlan::Swarm => format!(
+                        "{species} is a swarm species: swarm species have no hatchery; their dials evolve in the tank"
+                    ),
+                    reef_core::animal::species::AnimalPlan::Forager => format!(
+                        "{species} is a forager: its starter brains are fitted by `reef seed-forager`; the forager hatchery is not built yet"
+                    ),
+                });
             }
             let (population, days) = (population.unwrap_or(32), days.unwrap_or(10));
             if !reef_core::coral::species::built_in().iter().any(|d| d.name == species) {
