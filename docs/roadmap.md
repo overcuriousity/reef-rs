@@ -294,7 +294,8 @@ host carbon and the water's phosphate with `~/coral-run/npq-1000.txt` on the pro
 or with PR #24's last comment), and then the corals hatched once more with copepods as prey and
 the crab's nip in the hatchery (the touch loss returns, spec section 8). The species sheets'
 checks of space, tank length and companions, and a feeding share for each kind of animal (spec
-section 6.7), belong here.
+section 6.7), belong here. What animals give off (faeces, uneaten remains, the dead, the sponge's
+particles) is drawn where it leaves them, by the mechanism of section 12.
 
 ## 10. After stage 3
 
@@ -327,3 +328,32 @@ Who does what (owner, 2026-12-09): the production server's next agent builds the
 another machine runs the hatch of section 2 from master once the flow solve is merged; a third
 machine builds stage 3. The flow solve and stage 3 both take a save format: whichever merges
 second renumbers (13 then 14) and adds the upgrade from the other's format.
+
+## 12. What leaves an organism is drawn where it leaves
+
+**build**, asked by the owner on 2026-12-09. Today the motes (`client/js/motes.js`) follow the
+open water's particles (`pom_c`) and drifting cells (`drift_c`) as tank-wide amounts and appear at
+random open places; that stays as it is for food and microbe cells. What is missing: matter that
+a visible organism gives off into the water should be drawn coming out of that organism and then
+carried off by the current, so that a keeper sees a stressed coral shed.
+
+Sources on master today (`coral/body.rs`), all booked as particles into the one open-water pool:
+
+- **Symbionts shed** by a patch: when it bleaches (`bleach_rate` above `bleach_at`), when its
+  brain expels them (`expel_max` × the expel output), and the small daily loss (`sym_loss`). Drawn
+  brownish, as the strands and clouds a bleaching coral gives off. First to build.
+- **Tissue lost** by a starving patch (`t.shed += starved`). Drawn pale.
+- **A colony that dies:** all its tissue at once, from its cells.
+
+Left out by the owner: microbes leaving the films (they stay the random cell motes). Not drawn:
+mucus, which the model books as dissolved carbon. Already drawn as objects: pieces of xenia adrift.
+A stony larva settles in the step it is released, so it never drifts.
+
+How (to design before building): the server sends each colony's release since the last frame (by
+kind, mol C, and the patches it came from: a new wire protocol version, no save-format change);
+the page starts that many motes on the colony's surface cells toward open water, and they drift
+by the current as other motes do. They are part of the particle motes' count, not added to it, so
+the number drawn still follows `pom_c`; they keep their kind's colour until they leave the view or
+are set anew. To find out first: whether a healthy coral's daily shedding is enough for one mote
+at `MOTES_PER_MOL_C_M3` (if only stressed corals visibly shed, that is realistic and stays). Stage
+3's animals use the same path (its framework design, section 10).
