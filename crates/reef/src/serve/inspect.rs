@@ -479,7 +479,7 @@ fn layer(world: &World, name: &str) -> Result<Value, InspectError> {
         "animals" => {
             let defs = &world.animals.defs;
             let mut heads = vec![vec![0u32; g.w * g.h]; defs.len()];
-            for a in &world.animals.list {
+            for a in world.animals.list.iter().chain(world.animals.foragers.iter().map(|f| &f.a)) {
                 let (x, y) = (a.x.max(0.0) as usize / FINE, a.y.max(0.0) as usize / FINE);
                 if let Some(per) = heads.get_mut(usize::from(a.species))
                     && x < g.w
@@ -499,22 +499,29 @@ fn layer(world: &World, name: &str) -> Result<Value, InspectError> {
     })
 }
 
-/// An animal by the low 32 bits of its id: what it is, where, its body and its day.
+/// An animal by the low 32 bits of its id: what it is, where, its body and its day; a swarm
+/// animal's dials, a forager's brain (where its network came from, how far learning has moved
+/// its weights, the last learning signal) and `"layer": "glass"` for one on the front glass.
 fn animal(world: &World, id: u32) -> Result<Value, InspectError> {
-    let a = world
-        .animals
-        .list
-        .iter()
-        .find(|a| a.id as u32 == id)
-        .ok_or_else(|| InspectError::NotFound(format!("no animal {id}")))?;
+    let forager = world.animals.foragers.iter().find(|f| f.a.id as u32 == id);
+    let a = match forager {
+        Some(f) => &f.a,
+        None => world
+            .animals
+            .list
+            .iter()
+            .find(|a| a.id as u32 == id)
+            .ok_or_else(|| InspectError::NotFound(format!("no animal {id}")))?,
+    };
     let def = &world.animals.defs[usize::from(a.species)];
     let full = def.body.reserve_max * a.c;
-    let layer = match a.layer {
-        Layer3::Rock => "rock",
-        Layer3::Front => "front",
-        Layer3::Back => "back",
+    let layer = match (a.layer, forager.is_some_and(|f| f.on_glass)) {
+        (_, true) => "glass",
+        (Layer3::Rock, _) => "rock",
+        (Layer3::Front, _) => "front",
+        (Layer3::Back, _) => "back",
     };
-    Ok(json!({
+    let mut v = json!({
         "id": id,
         "species": def.name,
         "latin": def.latin,
@@ -531,8 +538,22 @@ fn animal(world: &World, id: u32) -> Result<Value, InspectError> {
         "brooding": a.brood_s > 0.0,
         "harm": a.harm,
         "represents": def.represents,
-        "dials": def.dials.iter().zip(a.dials.0).map(|(d, v)| json!({ "name": d.name, "value": v })).collect::<Vec<_>>(),
-    }))
+    });
+    match forager {
+        Some(f) => {
+            v["brain"] = json!({
+                "from_stock": f.brain.from_stock,
+                "learned_change": f.brain.learned_change(),
+                "last_signal": f.brain.mind.last_m,
+            });
+        }
+        None => {
+            v["dials"] = Value::Array(
+                def.dials.iter().zip(a.dials.0).map(|(d, v)| json!({ "name": d.name, "value": v })).collect(),
+            );
+        }
+    }
+    Ok(v)
 }
 
 fn cell(world: &World, x: usize, y: usize) -> Result<Value, InspectError> {
@@ -1082,6 +1103,47 @@ mod tests {
         for (d, want) in dials.iter().zip(a.dials.0) {
             assert_eq!(d["value"].as_f64(), Some(f64::from(want)));
         }
+    }
+
+    /// A trochus adult of id `id` at fine (x, y) of the rock layer, with a naive brain.
+    fn snail(w: &World, id: u64, x: f32, y: f32) -> reef_core::animal::Forager {
+        use reef_core::animal::forager::{ForagerBrain, ForagerNet};
+        let sp = w.animals.defs.iter().position(|d| d.name == "trochus").unwrap();
+        let mut f = reef_core::animal::Forager::of(&w.animals.defs[sp], sp as u16, id, ForagerBrain::new(ForagerNet::naive(), None));
+        (f.a.x, f.a.y) = (x, y);
+        f
+    }
+
+    #[test]
+    fn a_forager_answer_tells_its_brain() {
+        let mut w = world(7);
+        w.animals.foragers.clear();
+        let id = w.animals.next_id;
+        w.animals.foragers.push(snail(&w, id, 10.0, 10.0));
+        let v = answer(&w, &Question::Animal { id: id as u32 }, false).unwrap();
+        assert_eq!((v["species"].as_str(), v["represents"].as_u64()), (Some("trochus"), Some(3)));
+        assert_eq!((v["layer"].as_str(), v["stage"].as_str()), (Some("rock"), Some("adult")));
+        assert_eq!(v["brain"]["learned_change"].as_f64(), Some(0.0));
+        assert_eq!(v["brain"]["last_signal"].as_f64(), Some(0.0));
+        assert!(v["brain"]["from_stock"].is_null());
+        assert!(v.get("dials").is_none());
+        w.animals.foragers[0].on_glass = true;
+        w.animals.foragers[0].a.layer = Layer3::Front;
+        let v = answer(&w, &Question::Animal { id: id as u32 }, false).unwrap();
+        assert_eq!(v["layer"].as_str(), Some("glass"));
+    }
+
+    #[test]
+    fn the_animals_layer_counts_foragers_too() {
+        let mut w = world(7);
+        w.animals.list.clear();
+        w.animals.foragers.clear();
+        w.animals.foragers.push(snail(&w, 5, 4.5, 2.9));
+        let v = answer(&w, &Question::Layer { name: "animals".into() }, false).unwrap();
+        let heads = v["species"][1]["heads"].as_array().unwrap();
+        assert_eq!(v["species"][1]["name"], "trochus");
+        assert_eq!(heads.iter().map(|h| h.as_u64().unwrap()).sum::<u64>(), 1);
+        assert_eq!(heads[w.grid.w + 2].as_u64(), Some(1));
     }
 
     #[test]

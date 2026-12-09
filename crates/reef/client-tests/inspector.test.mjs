@@ -293,10 +293,15 @@ test("a_forager_can_be_taken_out_with_the_key_and_a_copepod_cannot", async () =>
   const snail = {
     id: 12, species: "trochus", latin: "Rochia nilotica", stage: "adult", layer: "glass", on_surface: true,
     c: 6e-3, reserve_c: 9e-4, reserve_share: 0.5, age_days: 90, since_meal_h: 1, brooding: false, harm: 0,
-    represents: 3, brain: { from_stock: 2, learned_change: 0.01, gain: 0.3 },
+    represents: 3, brain: { from_stock: 2, learned_change: 0.01, last_signal: 0.3 },
   };
   inspector.showAnimal(12);
   inspector.renderAnimal(snail);
+  const text = root.querySelector('[data-i="body"]').textContent;
+  assert.match(text, /front glass/);
+  assert.match(text, /stock 2/);
+  assert.match(text, /since it was bought/);
+  assert.match(text, /3 animals/);
   const out = root.querySelector('[data-i="take-out"]');
   assert.ok(out, "a forager has Take out");
   out.click();
