@@ -230,6 +230,50 @@ pub fn spot_of_animal(w: &World, a: &Animal) -> Spot {
     if a.on_face { face_spot(w, fx, fy) } else { where_is(w, a.layer, fx, fy) }
 }
 
+/// What a fine cell is to an animal on the rock's face looking about it (signed
+/// coordinates): a coral of either layer there is `Coral`; a standable face is `Surface` with
+/// the face slot; the rock layer's water or outline is what `where_is` says (free to step to);
+/// anything else (covered rock, sand) is `Solid`; beyond the tank `Outside`.
+pub(crate) fn face_neighbour(w: &World, fx: i64, fy: i64) -> Spot {
+    let (fw, fh) = ((w.grid.w * FINE) as i64, (w.grid.h * FINE) as i64);
+    if fx < 0 || fy < 0 || fx >= fw || fy >= fh {
+        return Spot::Outside;
+    }
+    let (x, y) = (fx as usize, fy as usize);
+    for layer in [Layer::Rock, Layer::Front] {
+        let occ = &w.corals.occ[layer as usize];
+        if occ.w == fw as usize && occ.h == fh as usize && occ.get(x, y) != FREE {
+            return Spot::Coral;
+        }
+    }
+    match face_spot(w, x, y) {
+        s @ Spot::Surface { .. } => s,
+        _ => match where_is(w, Layer3::Rock, x, y) {
+            s @ (Spot::Water | Spot::Surface { .. }) => s,
+            _ => Spot::Solid,
+        },
+    }
+}
+
+/// The light on the rock's face at fine cell (fx, fy), µmol photons per m² per s: the light
+/// the face's film grows by (`faces::FaceShares::on_face`); none where no face is lit.
+fn face_par(w: &World, fx: usize, fy: usize) -> f64 {
+    let Some(row) = w.light_profile.get(fy) else { return 0.0 };
+    w.faces.on_face(fx, fy, row).map_or(0.0, |b| LightField::par(&b))
+}
+
+/// The film food on the rock's face at fine cell (fx, fy) (signed coordinates): the face
+/// slot's, none where the face cannot be stood on.
+fn face_food(w: &World, cache: &Cache, def: &AnimalDef, fx: i64, fy: i64) -> f64 {
+    if fx < 0 || fy < 0 {
+        return 0.0;
+    }
+    match face_spot(w, fx as usize, fy as usize) {
+        Spot::Surface { slot } => film_food(w, cache, def, slot),
+        _ => 0.0,
+    }
+}
+
 /// The glass slot a forager in front of the front layer's fine cell (fx, fy) stands on: the
 /// slot of the pane's tile there. `None` beyond the tank, where the front cell is not water or a
 /// coral fills the fine cell (a tile with no open share is never stood on).
@@ -419,12 +463,27 @@ pub(crate) fn sense_rule(w: &World, cache: &Cache, def: &AnimalDef, g: &Animal) 
         Some(Rule::Tisbe) => {
             let (fx, fy) = fine_cell(w, g.x, g.y);
             let (sx, sy) = (fx as i64, fy as i64);
-            x[SIN_LIGHT] = log_scaled(par_at(w, g.layer, fx, fy), 100.0);
-            let food = |dx: i64, dy: i64| log_scaled(food_at(w, cache, def, g.layer, sx + dx, sy + dy), 0.05);
+            // (on the rock's face: the face's light and film, and its neighbours by the face's rule)
+            let face = g.on_face;
+            x[SIN_LIGHT] = log_scaled(if face { face_par(w, fx, fy) } else { par_at(w, g.layer, fx, fy) }, 100.0);
+            let food = |dx: i64, dy: i64| {
+                let c = if face {
+                    face_food(w, cache, def, sx + dx, sy + dy)
+                } else {
+                    food_at(w, cache, def, g.layer, sx + dx, sy + dy)
+                };
+                log_scaled(c, 0.05)
+            };
             x[SIN_FOOD_HERE] = food(0, 0);
             let spot_of = |dx: i64, dy: i64| {
                 let (nx, ny) = (sx + dx, sy + dy);
-                if nx < 0 || ny < 0 { Spot::Outside } else { where_is(w, g.layer, nx as usize, ny as usize) }
+                if face {
+                    face_neighbour(w, nx, ny)
+                } else if nx < 0 || ny < 0 {
+                    Spot::Outside
+                } else {
+                    where_is(w, g.layer, nx as usize, ny as usize)
+                }
             };
             x[SIN_TOUCH_SOLID] = matches!(spot_of_animal(w, g), Spot::Surface { .. }) as u8 as f32;
             let coral = [(0, 1), (-1, 0), (1, 0), (0, -1)].map(|(dx, dy)| spot_of(dx, dy) == Spot::Coral);
@@ -434,10 +493,17 @@ pub(crate) fn sense_rule(w: &World, cache: &Cache, def: &AnimalDef, g: &Animal) 
             (x[SIN_CORAL_X], x[SIN_CORAL_Y]) = away_from_coral(coral, free);
             x[SIN_HEADING] = g.heading;
             x[SIN_TURN] = (2.0 * crate::rng::unit(crate::rng::hash64(TURN_SALT, g.id, w.step, 0)) - 1.0) as f32;
-            // down its column to the first rock, sand or coral, or the tank's floor
+            // down its column to the first rock, sand or coral, or the tank's floor; on the face,
+            // down the face to its first fine cell that cannot be stood on
             let most = (HEIGHT_CAP_M / FINE_M) as usize;
             let below = (1..=most)
-                .find(|&k| !matches!(spot_of(0, k as i64), Spot::Water | Spot::Surface { .. }))
+                .find(|&k| {
+                    if face {
+                        !matches!(face_spot(w, fx, fy + k), Spot::Surface { .. })
+                    } else {
+                        !matches!(spot_of(0, k as i64), Spot::Water | Spot::Surface { .. })
+                    }
+                })
                 .map_or(most, |k| k - 1);
             x[SIN_HEIGHT] = (below as f64 * FINE_M).min(HEIGHT_CAP_M) as f32;
             let room = g.c * def.body.reserve_max;
@@ -461,6 +527,8 @@ pub(crate) fn sense_rule(w: &World, cache: &Cache, def: &AnimalDef, g: &Animal) 
 enum Depth {
     Layer(Layer3),
     Glass,
+    /// The rock's front face (`Animal::on_face`).
+    Face,
 }
 
 /// The food a forager tastes at a fine cell of a place in depth (signed coordinates): on the
@@ -472,6 +540,7 @@ fn forager_food(w: &World, cache: &Cache, def: &AnimalDef, at: Depth, fx: i64, f
             glass_slot(w, fx as usize, fy as usize).map_or(0.0, |slot| film_food(w, cache, def, slot))
         }
         Depth::Glass => 0.0,
+        Depth::Face => face_food(w, cache, def, fx, fy),
     }
 }
 
@@ -486,6 +555,7 @@ fn forager_light(w: &World, at: Depth, fx: i64, fy: i64) -> f64 {
     let (fx, fy) = (fx as usize, fy as usize);
     match at {
         Depth::Layer(layer) => par_at(w, layer, fx, fy),
+        Depth::Face => face_par(w, fx, fy),
         Depth::Glass => {
             par_at(w, Layer3::Front, fx, fy) * crate::faces::vertical_share(w.params.light.scatter)
         }
@@ -504,8 +574,15 @@ pub(crate) fn sense_forager(w: &World, cache: &Cache, scent: &ScentMap, def: &An
     let (fx, fy) = fine_cell(w, a.x, a.y);
     let (ex, ey) = (fx / FINE, fy / FINE);
     let (sx, sy) = (fx as i64, fy as i64);
-    let layer = if f.on_glass { Layer3::Front } else { a.layer };
-    let at = if f.on_glass { Depth::Glass } else { Depth::Layer(a.layer) };
+    // (on the glass or the rock's face the water about it is the front layer's)
+    let layer = if f.on_glass || a.on_face { Layer3::Front } else { a.layer };
+    let at = if f.on_glass {
+        Depth::Glass
+    } else if a.on_face {
+        Depth::Face
+    } else {
+        Depth::Layer(a.layer)
+    };
     let (hx, hy) = (a.heading.cos(), a.heading.sin());
     x[FIN_LIGHT] = log_scaled(forager_light(w, at, sx, sy), 100.0);
     let (ax, ay) = (sx + hx.round() as i64, sy + hy.round() as i64);
@@ -520,19 +597,25 @@ pub(crate) fn sense_forager(w: &World, cache: &Cache, scent: &ScentMap, def: &An
     let (front, back) = match at {
         Depth::Glass => (None, Some(Depth::Layer(Layer3::Front))),
         Depth::Layer(Layer3::Front) => (Some(Depth::Glass), Some(Depth::Layer(Layer3::Rock))),
-        Depth::Layer(Layer3::Rock) => (Some(Depth::Layer(Layer3::Front)), None),
+        Depth::Layer(Layer3::Rock) | Depth::Face => (Some(Depth::Layer(Layer3::Front)), None),
         Depth::Layer(Layer3::Back) => (Some(Depth::Layer(Layer3::Rock)), None),
     };
     x[FIN_TASTE_FRONT] = front.map_or(0.0, |d| taste(d, 0, 0) - here);
     x[FIN_TASTE_BACK] = back.map_or(0.0, |d| taste(d, 0, 0) - here);
     x[FIN_ON_SURFACE] = match at {
         Depth::Glass => glass_slot(w, fx, fy).is_some(),
-        Depth::Layer(_) => matches!(spot_of_animal(w, a), Spot::Surface { .. }),
+        Depth::Layer(_) | Depth::Face => matches!(spot_of_animal(w, a), Spot::Surface { .. }),
     } as u8 as f32;
     x[FIN_ON_GLASS] = f.on_glass as u8 as f32;
     let spot_of = |dx: i64, dy: i64| {
         let (nx, ny) = (sx + dx, sy + dy);
-        if nx < 0 || ny < 0 { Spot::Outside } else { where_is(w, layer, nx as usize, ny as usize) }
+        if at == Depth::Face {
+            face_neighbour(w, nx, ny)
+        } else if nx < 0 || ny < 0 {
+            Spot::Outside
+        } else {
+            where_is(w, layer, nx as usize, ny as usize)
+        }
     };
     x[FIN_TOUCH_CORAL] =
         [(0, 1), (-1, 0), (1, 0), (0, -1)].iter().any(|&(dx, dy)| spot_of(dx, dy) == Spot::Coral) as u8 as f32;
@@ -561,7 +644,8 @@ pub(crate) fn sense_forager(w: &World, cache: &Cache, scent: &ScentMap, def: &An
     x[FIN_DEPTH] = match at {
         Depth::Glass => 1.0,
         Depth::Layer(Layer3::Front) => 0.5,
-        Depth::Layer(_) => 0.0,
+        // (the face is of the rock layer: a flag, not a place of depth of its own)
+        Depth::Layer(_) | Depth::Face => 0.0,
     };
     for v in &mut x {
         if !v.is_finite() {
@@ -745,6 +829,66 @@ pub(crate) mod tests {
     fn tisbe_senses(w: &World, a: &Animal) -> [f32; S_IN] {
         let cache = w.build_cache();
         sense_rule(w, &cache, &w.animals.defs[0], a)
+    }
+
+    /// `w` with no films anywhere and the particles of the slots' water `pom` at `slot` only.
+    fn food_only_at(mut w: World, slot: usize, pom: f64) -> World {
+        for s in &mut w.reg.strains {
+            s.pore_c.iter_mut().for_each(|c| *c = 0.0);
+        }
+        let f = &mut w.pore.f[crate::fields::Field::PomC as usize];
+        f.iter_mut().for_each(|c| *c = 0.0);
+        f[slot] = pom;
+        w.pool[crate::fields::Field::PomC as usize] = 0.0;
+        w.reg.strains.iter_mut().for_each(|s| s.pool_c = 0.0);
+        w
+    }
+
+    #[test]
+    fn on_the_face_it_senses_the_face_film_not_the_back() {
+        let w = crate::testutil::small_world_with_copepods(3);
+        let ((fx, fy), face) = open_face(&w);
+        let back = w.grid.slot(fx / FINE, fy / FINE).unwrap();
+        let mut a = animal(1, fx as f32 + 0.5, fy as f32 + 0.5);
+        (a.on_face, a.on_surface) = (true, true);
+        let at_face = tisbe_senses(&food_only_at(w.clone(), face, 1e-4), &a)[SIN_FOOD_HERE];
+        let at_back = tisbe_senses(&food_only_at(w.clone(), back, 1e-4), &a)[SIN_FOOD_HERE];
+        assert!(at_face > 0.0, "the face's film is tasted");
+        assert_eq!(at_back, 0.0, "the back's is not");
+    }
+
+    #[test]
+    fn on_the_face_it_feels_the_face_light() {
+        let w = crate::testutil::small_world_with_copepods(3);
+        let ((fx, fy), _) = open_face(&w);
+        let mut a = animal(1, fx as f32 + 0.5, fy as f32 + 0.5);
+        (a.on_face, a.on_surface) = (true, true);
+        let lit = w.faces.on_face(fx, fy, &w.light_profile[fy]).expect("the face is lit");
+        let want = log_scaled(LightField::par(&lit), 100.0);
+        assert!(want > 0.0);
+        assert_eq!(tisbe_senses(&w, &a)[SIN_LIGHT], want);
+    }
+
+    #[test]
+    fn a_coral_beside_the_face_is_felt() {
+        let w = crate::testutil::coral_world(3);
+        let occ = &w.corals.occ[Layer::Rock as usize];
+        // a standable face fine cell with a coral of the rock layer beside it
+        let (fw, fh) = (w.grid.w * FINE, w.grid.h * FINE);
+        let near = (1..fh - 1)
+            .flat_map(|y| (1..fw - 1).map(move |x| (x, y)))
+            .find(|&(x, y)| {
+                matches!(face_spot(&w, x, y), Spot::Surface { .. })
+                    && [(0i64, 1i64), (-1, 0), (1, 0), (0, -1)]
+                        .iter()
+                        .any(|&(dx, dy)| occ.get((x as i64 + dx) as usize, (y as i64 + dy) as usize) != FREE)
+            })
+            .expect("a face beside a coral");
+        let mut a = animal(1, near.0 as f32 + 0.5, near.1 as f32 + 0.5);
+        (a.on_face, a.on_surface) = (true, true);
+        let def = crate::animal::species::built_in_animals()[0].clone();
+        let cache = w.build_cache();
+        assert_eq!(sense_rule(&w, &cache, &def, &a)[SIN_TOUCH_CORAL], 1.0);
     }
 
     #[test]

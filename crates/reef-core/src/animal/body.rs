@@ -401,6 +401,28 @@ mod tests {
     }
 
     #[test]
+    fn a_copepod_grazes_the_face_slot_and_the_books_close() {
+        let mut w = crate::testutil::small_world_with_copepods(3);
+        let ((fx, fy), face) = crate::animal::senses::tests::open_face(&w);
+        let def = w.animals.defs[0].clone();
+        // a loose film the copepod eats on the face, above the grazing refuge
+        let mut cache = Box::new(w.build_cache());
+        cache.attach_slot = vec![vec![0.0; w.n_slots()]; w.reg.strains.len()];
+        let i = w.reg.strains.iter().position(|s| film_weight(&def.diet, s) > 0.0).expect("a strain it eats");
+        w.reg.strains[i].pore_c[face] = 10.0 * w.params.microbe.graze_refuge * cache.vol.crowd_m3[face];
+        let mut a = w.animals.list[0].clone();
+        (a.x, a.y, a.layer, a.on_face, a.on_surface) = (fx as f32 + 0.5, fy as f32 + 0.5, Layer3::Rock, true, true);
+        let ate = intake(&w, &cache, &def, &a, 0.8, 60.0);
+        assert_eq!(ate, graze_slot(&w, &cache, &def, face, 0.8, 60.0), "from the face slot and nowhere else");
+        assert!(!ate.films.is_empty());
+        // in the tank, a step later every mole is still booked
+        w.animals.list[0] = a;
+        let before = w.inventory();
+        w.step();
+        assert!(w.drift_since(before) < 1e-12, "the books close");
+    }
+
+    #[test]
     fn firm_films_are_spared() {
         let diet = built_in_animals()[0].diet.clone();
         let (w, cache, slot) = film_world(1.0);
