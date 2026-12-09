@@ -1,6 +1,6 @@
 // The Care panel, for the key holder: feeding (the advice, feed now, the automatic feeder),
 // water (the watched readings against their limits with a trend, change now, the automatic
-// change), targets (temperature, alkalinity, calcium) and the skimmer.
+// change), targets (temperature, alkalinity, calcium), the skimmer and wiping the front glass.
 //
 // The advice comes from the server (advice.js: AdviceSource; `GET api/advice`); the settings
 // from `api/equipment`, read when the panel opens and after every accepted command. A form the
@@ -177,7 +177,11 @@ export class Care {
     const skimmer = this.el("section", "", { class: "care-part" },
       this.el("div", "", { class: "row" }, this.el("h3", "Skimmer"), sw("skimmer", "Skimmer on")));
 
-    this.part("body").replaceChildren(feeding, water, targets, skimmer);
+    // Glass
+    const glass = this.el("section", "", { class: "care-part" },
+      this.el("div", "", { class: "row" }, this.el("h3", "Front glass"), button("Wipe the glass", "wipe-glass", "go")));
+
+    this.part("body").replaceChildren(feeding, water, targets, skimmer, glass);
 
     // typing into a form keeps it from following the tank until it is saved
     for (const [name, form] of Object.entries(FORM_OF_FIELD)) {
@@ -217,6 +221,7 @@ export class Care {
     });
     this.part("targets-save").addEventListener("click", () => this.saveTargets());
     this.part("skimmer").addEventListener("change", () => this.command("SetSkimmer", { on: this.part("skimmer").checked }));
+    this.part("wipe-glass").addEventListener("click", () => this.command("WipeGlass", {}));
   }
 
   say(text, bad = false) {

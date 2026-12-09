@@ -145,6 +145,13 @@ test("a_water_change_is_sent_as_its_share", async () => {
   assert.ok(c.refreshed() > 0, "the advice is read again");
 });
 
+test("wiping_the_glass_is_one_click", async () => {
+  const c = careOn();
+  c.q("wipe-glass").dispatch({ type: "click" });
+  await settle();
+  assert.deepEqual(c.posts, [{ WipeGlass: {} }]);
+});
+
 const type = (input, value) => {
   input.value = value;
   input.dispatch({ type: "input" });

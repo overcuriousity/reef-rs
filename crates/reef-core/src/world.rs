@@ -999,6 +999,18 @@ impl World {
                 let id = self.add_shop_frag_with(sp, colour, net, layer, x, y).map_err(refused)?;
                 self.events.push(Event::CoralAdded { id, step: self.step, species });
             }
+            Command::WipeGlass {} => {
+                // as `dynamics::bury` books a strain's biomass into particles
+                let g = self.glass_base();
+                let (c, n, ph) = (Field::PomC as usize, Field::PomN as usize, Field::PomP as usize);
+                for s in &mut self.reg.strains {
+                    let film: f64 = s.pore_c[g..].iter().sum();
+                    s.pore_c[g..].iter_mut().for_each(|v| *v = 0.0);
+                    self.pool[c] += film;
+                    self.pool[n] += film * BIOMASS_N_PER_C;
+                    self.pool[ph] += film * BIOMASS_P_PER_C;
+                }
+            }
             Command::RemoveCoral { id } => {
                 let Some((layer, cells, elements)) = self.corals.remove([&self.grid, &self.front], id) else {
                     return Err(CommandError::Refused(format!("there is no colony {id}")));
@@ -7007,6 +7019,27 @@ mod tests {
         }
         assert_ne!(w.reg.strains[photo].pore_c[g + t], 1e-7, "the film lives");
         w.check_finite().unwrap();
+        assert!(w.drift_since(start) < 1e-12);
+    }
+
+    #[test]
+    fn wiping_the_glass_puts_its_film_in_the_water() {
+        let mut w = crate::testutil::small_world(7);
+        let g = w.glass_base();
+        w.reg.strains[0].pore_c[g] = 2e-7;
+        w.reg.strains[1].pore_c[g + 1] = 1e-7;
+        let water = w.pore.f[Field::O2 as usize][g];
+        let (start, pom) = (w.inventory(), w.pool[Field::PomC as usize]);
+        w.apply(Command::WipeGlass {}).unwrap();
+        assert!(w.reg.strains.iter().all(|s| s.pore_c[g..].iter().all(|&c| c == 0.0)), "the glass is clean");
+        assert!((w.pool[Field::PomC as usize] - pom - 3e-7).abs() < 1e-18);
+        assert_eq!(w.pore.f[Field::O2 as usize][g], water, "the glass's water stays");
+        assert!(w.drift_since(start) < 1e-12);
+        assert!(matches!(w.drain_events().last(), Some(Event::Command { .. })));
+        // a clean pane gives nothing
+        let pool = w.pool;
+        w.apply(Command::WipeGlass {}).unwrap();
+        assert_eq!(w.pool, pool);
         assert!(w.drift_since(start) < 1e-12);
     }
 
