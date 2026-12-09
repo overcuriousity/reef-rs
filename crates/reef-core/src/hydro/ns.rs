@@ -253,12 +253,17 @@ pub fn place_jets(g: &SolveGrid, pumps: &[Pump], p: &Hydro, open: &FaceCoef) -> 
                 if total <= 0.0 || pump.rate_m3_s <= 0.0 {
                     continue;
                 }
-                let speed = pump.rate_m3_s / total;
+                // The patch is rarely the outlet's size (`width` × `width`): the jet keeps the
+                // outlet's momentum flux, rho Q² / A_outlet, which sets how strongly it drives the
+                // tank's water (a turbulent jet far from its outlet depends on that flux alone).
+                // At Q / A_patch, a patch twice the outlet would push with half the momentum.
+                let speed = pump.rate_m3_s / (width * width * total).sqrt();
                 jets.speed = jets.speed.max(speed);
                 for (t, f, area) in faces {
                     jets.fixed[a].push((f, sense * speed));
                     if pump.kind == PumpKind::Return {
-                        ret_cells.push((cell(g, t), speed * area));
+                        // the return brings its own water, whatever the jet carries along
+                        ret_cells.push((cell(g, t), pump.rate_m3_s * area / total));
                     }
                 }
                 if pump.kind == PumpKind::Return {
@@ -879,6 +884,32 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_jet_pushes_with_its_outlets_momentum_on_a_coarser_patch() {
+        // a 6 mm outlet on one face of 6 mm by 50 mm: the patch is 8 times the outlet
+        let mut inp = input(12, 8, |_, _| false);
+        let p = hydro();
+        let q = 1e-6;
+        inp.pumps = vec![
+            pump(PumpKind::Turbine, 2, 3, 0.55, [1.0, 0.0, 0.0], q),
+            pump(PumpKind::Return, 2, 5, 0.55, [1.0, 0.0, 0.0], q),
+            pump(PumpKind::Overflow, 10, 1, 0.55, [1.0, 0.0, 0.0], -q),
+        ];
+        let g = build(&inp, &p);
+        let jets = place_jets(&g, &inp.pumps, &p, &FaceCoef::geometric(&g));
+        let patch_m2 = g.dy * g.dz[ZMID];
+        let outlet_m2 = p.turbine_m * p.turbine_m;
+        assert_eq!(jets.fixed[0].len(), 2, "one face each");
+        for &(_, u) in &jets.fixed[0] {
+            // momentum flux over the patch, u² A, is the outlet's, Q² / A_outlet
+            let flux = u * u * patch_m2;
+            assert!((flux / (q * q / outlet_m2) - 1.0).abs() < 1e-9, "{flux} against {}", q * q / outlet_m2);
+        }
+        // the return still brings only its own water
+        let brought: f64 = jets.source.iter().filter(|s| **s > 0.0).sum();
+        assert!((brought / q - 1.0).abs() < 1e-12, "{brought}");
     }
 
     #[test]

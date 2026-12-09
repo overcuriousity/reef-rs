@@ -175,12 +175,17 @@ Simulation:
 - `reef info`'s needs lines use the full lamp's surface light, not the tank's lamp or the light at
   a depth.
 - The plume took 152 ms on the server (18 ms on the development machine).
-- Flow solve (format 13), its checks of 2026-12-09 (`docs/params-changelog.md`, "The checks"):
-  particles settle mostly on the rock tops (59 % of what settles, 37 % before) and the corners
-  and open sand lose theirs, the opposite of a real tank, where detritus gathers in calm places
-  and behind rock. Look at the bed shear by place and at `tau_settle_pa` / `tau_lift_pa`.
-- Flow solve: fed Pocillopora at lamp 1000 bleaches 7.1 % of its patches (2.4 % before), stress
-  p90 0.42 (0.009 before), with the same growth. Find which stress term the new flow drives.
+- Flow solve (format 13), its checks of 2026-12-09: particles settled mostly on the rock tops
+  (59 %, 37 % before), and fed Pocillopora at lamp 1000 bleached 7.1 % of its patches (2.4 %
+  before). Looked into on 2026-12-09 (`docs/params-changelog.md`, "the flow's two open faults"):
+  jets pushed with only 57 to 67 % of their outlets' momentum, now fixed (about a third faster
+  water everywhere); the "rock tops" mixed valley and cave floors with exposed tops (the probe now
+  splits them); the rest follows the chosen layout: the water over the rock is calm because no jet
+  crosses it and the rock is solid through the whole rock layer, and Pocillopora's patches meet
+  2 to 5 cm/s against its own minimum of 6.1 cm/s. Open: run the settling probe and the fed coral
+  check again on the live tank; if the rock tops still gather most, the owner decides between a
+  jet across the rock (a pump placed higher or a second one) and rock that is not solid through
+  the rock layer's whole depth.
 
 Picture and page:
 

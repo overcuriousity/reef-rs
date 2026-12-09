@@ -2396,6 +2396,65 @@ The plan's author's calls, fixed here before any outcome was seen:
   A forager gets no new input: what it smells (its scent inputs) is where its network would
   learn to flee (owner: coded into a swarm's rule, learnt by a network).
 
+## 2026-12-09: the flow's two open faults looked into; jets keep their outlet's momentum
+
+No value in `default.toml` changed. The flow check of format 13 left two faults (particles
+gather on the rock tops; fed Pocillopora more stressed). Probes added to
+`tests/settle_probe.rs` (`shear_probe`, `height_probe`, `coral_flow_probe`; with `RESOLVE=1`
+the tank's water is solved anew first) measured them on the reference tank with corals
+(`c01.reef` of the hatchery run at 53bd9a9, seed 7, 216 × 90) and the format-12 test tank. The
+live tank was not available to this look.
+
+**One fault in the solve: a jet pushed with too little momentum.** A jet was a fixed speed
+`Q / A_patch` over the solve cells within half its outlet's width of its axis. On the reference
+tank's solve grid (12 mm cells, about 24 mm through the front layer) the turbine's patch is 5 × 3
+cells, 4.4e-3 m², against its 0.05 × 0.05 m outlet, 2.5e-3 m²: the jet ran at 0.85 m/s instead
+of 1.5 m/s and pushed with 57 % of the outlet's momentum flux (the return with about 67 %). A
+turbulent jet away from its outlet depends on that flux alone, so the whole roll was too weak.
+The jet now runs at `Q / sqrt(A_outlet · A_patch)`, which gives the patch the outlet's flux
+`rho Q² / A_outlet`; the return still brings only its own water `Q`. Outlets are taken as
+`width × width`, as `turbine_m`'s source note does. On the reference tank, solved anew: mean
+speed of the rock layer 0.043 → 0.057 m/s, of the front layer 0.085 → 0.113 m/s (the expected
+`sqrt(4.4 / 2.5)` = 1.33). The small world's two fingerprints were re-pinned.
+
+**Where particles settle: the rule does what it says; the calm water lies over the rock.**
+Settling needs less than 2.6 cm/s above a slot (`tau_settle_pa`), lifting more than 5.8 cm/s
+(`tau_lift_pa`). Measured on the stored solve (before the jet fix), speed above the slot:
+
+| place (reference tank) | slots | median speed | mean share of `v_settle` |
+|---|---|---|---|
+| rock tops in a valley or under an overhang | 140 | 0.012 m/s | 0.62 |
+| exposed rock tops | 175 | 0.020 m/s | 0.40 |
+| sand at the rock's foot | 32 | 0.006 m/s | 0.76 |
+| sand in the corners | 8 | 0.047 m/s | 0 |
+| open sand | 42 | 0.033 m/s | 0.27 |
+| front sand under the jet | 72 | 0.128 m/s | 0.07 |
+
+So the check's "rock tops" mixed valley and cave floors, where detritus does gather, with
+exposed tops; the probe now counts them apart. What is left is the layout the design chose: the
+turbine low in the front layer blowing along the front sand, the return weak (5 turnovers an
+hour), and the rock solid through the whole rock layer (design: "as today"), so a rock top is a
+shelf as deep as the rock layer that no jet crosses. In the format-12 tank the rock layer's
+water 1 to 14 cm above the rock moves at 0.2 to 1.5 cm/s, and the turbine's roll comes up at the
+end glass and keeps the corners above 2.6 cm/s. Exposed tops are calmer than a real tank's as
+long as nothing blows across the rock; with the jet fix their median is 2.7 cm/s, just above the
+settling threshold, the sheltered tops' 1.6 cm/s.
+
+**Pocillopora's stress: slow water, not a new term.** The flow reaches a coral's stress only
+through the oxygen its tissue can shed: fixation is capped at `reach × o2_excess_max`, `reach`
+falls as the boundary layer thickens (`bl_delta0 · sqrt(0.1 / u)`), and light the symbionts
+cannot use for want of that raises the stress (`ros_k`). Pocillopora's own minimum current is
+6.1 cm/s (`SpeciesDef::needs`, at the full lamp; its numbers were fitted at 0.18 m/s). The old
+current was a roll of `mean_flow` 0.10 m/s; in the solved tank every Pocillopora patch of
+`c01.reef` met 1 to 5 cm/s, and only the patches at 1 to 2 cm/s carried stress. The colony's
+drag is not the cause: the patches meet 0.5 to 0.9 of the fastest water within 3 cells, none
+below the old `canopy_flow` floor of 0.1. With the jet fix, 14 % of the patches meet more than
+5 cm/s (none before) and none is left below 2 cm/s; the rest stay below the species' minimum.
+Low flow raising bleaching under strong light is what corals show (flow carries off the oxygen
+that drives photodamage; Nakamura & van Woesik 2001, Mar. Ecol. Prog. Ser. 212:301, recalled,
+not re-opened); the response is kept. Whether the stress falls far enough is for the
+fed coral check, run again on the live tank.
+
 ## Appendix: the rock design numbers of 2026-12-04 (stage 1, plan 5)
 
 Moved here from the plan when the plan was removed; `default.toml` cites it for `k_trap` and
