@@ -14,8 +14,9 @@ pub mod species;
 use serde::{Deserialize, Serialize};
 
 use crate::inventory::{Elements, biomass_elements};
+use forager::ForagerBrain;
 use rule::Dials;
-use species::{AnimalDef, SCENT_LEN};
+use species::{AnimalDef, AnimalPlan, SCENT_LEN};
 
 /// A life stage, as an index into `AnimalDef::stages` (`Group::stage` holds it as a number).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,7 +63,16 @@ pub struct Animal {
     pub on_surface: bool,
 }
 
-/// Every animal in the tank: the species and one list of animals in booking order.
+/// One forager (framework design, section 1): a single animal, its body and place those of the
+/// swarm's animals (`a`, whose dials are unused), run by its brain.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Forager {
+    pub a: Animal,
+    pub brain: ForagerBrain,
+}
+
+/// Every animal in the tank: the species, the swarm's animals and the foragers, each list in
+/// booking order.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Animals {
     /// The species, in the order `Animal::species` counts them. Not saved: filled from
@@ -70,6 +80,8 @@ pub struct Animals {
     #[serde(skip)]
     pub defs: Vec<AnimalDef>,
     pub list: Vec<Animal>,
+    /// The foragers, booked after the swarm's animals.
+    pub foragers: Vec<Forager>,
     pub next_id: u64,
     /// What happened to the animals since the tank day began, and over the whole day before.
     pub today: AnimalDay,
@@ -132,6 +144,7 @@ impl Animals {
         Animals {
             defs: species::built_in_animals(),
             list: Vec::new(),
+            foragers: Vec::new(),
             next_id: 0,
             today: AnimalDay::default(),
             yesterday: AnimalDay::default(),
@@ -141,29 +154,52 @@ impl Animals {
     /// The carbon of every species' animals, mol C, in the order of `defs` (at least as many
     /// entries as `defs`, more if an animal names a species beyond them).
     pub fn carbon_by_species(&self) -> Vec<f64> {
-        let n = self.list.iter().map(|a| a.species as usize + 1).max().unwrap_or(0).max(self.defs.len());
+        let all = || self.list.iter().chain(self.foragers.iter().map(|f| &f.a));
+        let n = all().map(|a| a.species as usize + 1).max().unwrap_or(0).max(self.defs.len());
         let mut out = vec![0.0; n];
-        for a in &self.list {
+        for a in all() {
             out[a.species as usize] += a.carbon();
         }
         out
     }
 
+    /// The living foragers, or with `walks_glass` only those of a species that walks the glass.
+    pub fn forager_count(&self, walks_glass: bool) -> usize {
+        self.foragers
+            .iter()
+            .filter(|f| {
+                !walks_glass
+                    || self
+                        .defs
+                        .get(f.a.species as usize)
+                        .and_then(|d| d.forager.as_ref())
+                        .is_some_and(|fd| fd.walks_glass)
+            })
+            .count()
+    }
+
     /// The elements held in every animal: all biomass has one composition
     /// (`inventory::biomass_elements`), reserve included.
     pub fn elements(&self) -> Elements {
-        let c: f64 = self.list.iter().map(Animal::carbon).sum();
+        let c: f64 =
+            self.list.iter().map(Animal::carbon).sum::<f64>() + self.foragers.iter().map(|f| f.a.carbon()).sum::<f64>();
         if c == 0.0 { Elements::default() } else { biomass_elements().scaled(c) }
     }
 
-    /// Checks every animal's numbers and network: finite, amounts not negative, a known
-    /// species and stage. Names the first fault.
+    /// Checks every animal's numbers, dials and brain: finite, amounts not negative, a known
+    /// species and stage, swarm species in the swarm's list and forager species among the
+    /// foragers, a forager's brain of its lengths. Names the first fault.
     pub fn check(&self) -> Result<(), String> {
-        for a in &self.list {
+        let swarm = self.list.iter().map(|a| (a, AnimalPlan::Swarm));
+        let foragers = self.foragers.iter().map(|f| (&f.a, AnimalPlan::Forager));
+        for (a, plan) in swarm.chain(foragers) {
             let at = |what: &str| format!("animal {}: {what}", a.id);
             let Some(def) = self.defs.get(a.species as usize) else {
                 return Err(at("unknown species"));
             };
+            if def.plan != plan {
+                return Err(at(&format!("a {:?} species kept as a {plan:?} animal", def.plan)));
+            }
             if a.stage as usize >= def.stages.len() {
                 return Err(at("unknown stage"));
             }
@@ -184,6 +220,11 @@ impl Animals {
             }
             if !a.dials.is_finite() {
                 return Err(at("a dial is not a number"));
+            }
+        }
+        for f in &self.foragers {
+            if !f.brain.is_finite() {
+                return Err(format!("animal {}: its brain has a number that is no number or the wrong length", f.a.id));
             }
         }
         Ok(())
@@ -217,6 +258,23 @@ pub(crate) mod tests {
         }
     }
 
+    /// An adult trochus (species 1) at fine cell (x, y) of the rock layer, with the naive brain.
+    pub(crate) fn forager(id: u64, x: f32, y: f32) -> Forager {
+        let def = &species::built_in_animals()[1];
+        Forager {
+            a: Animal {
+                species: 1,
+                c: def.body.c_adult,
+                reserve: 0.5 * def.body.reserve_max * def.body.c_adult,
+                signature: def.scent,
+                dials: rule::starting_dials(&def.dials),
+                on_surface: true,
+                ..animal(id, x, y)
+            },
+            brain: forager::ForagerBrain::new(forager::ForagerNet::naive(), None),
+        }
+    }
+
     pub(crate) fn animals(list: Vec<Animal>) -> Animals {
         let next_id = list.iter().map(|a| a.id + 1).max().unwrap_or(0);
         Animals { defs: species::built_in_animals(), list, next_id, ..Animals::default() }
@@ -243,5 +301,29 @@ pub(crate) mod tests {
         assert!((many.carbon_by_species()[0] - 40.0 * a.carbon()).abs() < 1e-18);
         assert_eq!(Animals::default().elements(), Elements::default());
         assert_eq!(Animals::new().carbon_by_species(), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn foragers_are_counted_in_the_elements_and_checked() {
+        let mut animals = animals(vec![animal(0, 1.0, 1.0)]);
+        let snail = forager(1, 4.0, 4.0);
+        let c = snail.a.carbon();
+        animals.foragers.push(snail);
+        assert!(animals.elements().rel_diff(biomass_elements().scaled(animals.list[0].carbon() + c)) < 1e-12);
+        assert!((animals.carbon_by_species()[1] - c).abs() < 1e-18);
+        assert_eq!((animals.forager_count(false), animals.forager_count(true)), (1, 1));
+        animals.check().unwrap();
+        animals.foragers[0].brain.mind.learned[5] = f32::NAN;
+        assert!(animals.check().unwrap_err().contains("animal 1"));
+        animals.foragers[0].brain.mind.learned[5] = 0.0;
+        animals.foragers[0].brain.mind.trace.pop();
+        assert!(animals.check().unwrap_err().contains("animal 1"));
+        let mut copepod_as_forager = forager(2, 4.0, 4.0);
+        copepod_as_forager.a.species = 0;
+        animals.foragers = vec![copepod_as_forager];
+        assert!(animals.check().unwrap_err().contains("animal 2"));
+        let mut a = Animals::new();
+        a.list.push(Animal { species: 1, ..animal(3, 1.0, 1.0) });
+        assert!(a.check().unwrap_err().contains("animal 3"), "a forager species in the swarm's list");
     }
 }
