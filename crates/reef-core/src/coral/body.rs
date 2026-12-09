@@ -125,6 +125,9 @@ struct Patch {
     absorbed: f64,
     /// The most carbon the symbionts can fix, mol.
     fix_max: f64,
+    /// The most carbon they could fix if none of them were stressed, mol: the measure of
+    /// harmful excess light (rule 4).
+    fix_free: f64,
     /// Room for symbionts to grow into and for host tissue to be rebuilt, mol C.
     sym_room: f64,
     host_room: f64,
@@ -202,6 +205,7 @@ fn prepare(
             patches.push(Patch {
                 absorbed: 0.0,
                 fix_max: 0.0,
+                fix_free: 0.0,
                 sym_room: 0.0,
                 host_room,
                 calc_max: 0.0,
@@ -236,9 +240,11 @@ fn prepare(
         // share) and the oxygen that can leave the tissue.
         let reach = p.physics.d_solute / (boundary_layer_m(env.flow_m_s, p) / stir) * a * dt_s;
         let by_light = p.light.quantum_yield * absorbed;
-        let by_capacity = b.pmax * cell.sym_c * dt_day * (1.0 - cell.stress as f64).clamp(0.0, 1.0);
+        let by_capacity_free = b.pmax * cell.sym_c * dt_day;
+        let by_capacity = by_capacity_free * (1.0 - cell.stress as f64).clamp(0.0, 1.0);
         let by_oxygen = reach * b.o2_excess_max;
         let fix_max = by_light.min(by_capacity).min(by_oxygen).max(0.0);
+        let fix_free = by_light.min(by_capacity_free).min(by_oxygen).max(0.0);
         // 5. What nitrogen and phosphorus can reach the tissue: limited by their transport
         // through the boundary layer (proportional to the concentration), as far as growth
         // needs them (`n_need`, `p_need` below). Until 2026-12-09 this was also multiplied by
@@ -293,6 +299,7 @@ fn prepare(
         patches.push(Patch {
             absorbed,
             fix_max,
+            fix_free,
             sym_room: room_s,
             host_room: room_h,
             calc_max,
@@ -472,15 +479,22 @@ pub fn budget(
         fixed += fix;
         // 4. Photons the symbionts absorbed and could not use raise the stress, as far as
         // they are more than the symbionts dissipate as heat (`harmful`); heat of the water
-        // raises it, repair lowers it.
-        let unused = if patch.absorbed > 0.0 {
-            ((patch.absorbed - fix / p.light.quantum_yield) / patch.absorbed).clamp(0.0, 1.0)
-        } else {
-            0.0
+        // raises it, repair lowers it. The harm is measured against what unstressed symbionts
+        // could use: photoinactivated reaction centres dissipate the light they still absorb
+        // (Matsubara & Chow 2004, recalled), so a patch's own damage is no new excess. Without
+        // that, a patch at full stress uses no photon and could never heal while lit.
+        let unused_share = |used_c: f64| {
+            if patch.absorbed > 0.0 {
+                ((patch.absorbed - used_c / p.light.quantum_yield) / patch.absorbed).clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
         };
+        let unused = unused_share(fix);
+        let excess = unused_share(patch.fix_free * dic_share);
         let heat = b.heat_k * (env.temp_c - b.temp_max).max(0.0);
         let stress =
-            (cell.stress as f64 + (b.ros_k * harmful(unused, p) + heat - b.repair * cell.stress as f64) * dt_day).clamp(0.0, 1.0);
+            (cell.stress as f64 + (b.ros_k * harmful(excess, p) + heat - b.repair * cell.stress as f64) * dt_day).clamp(0.0, 1.0);
         // Symbionts leave when the patch bleaches or expels them, and a little every day
         // whatever happens (`sym_loss`): they come back only by growing, which takes
         // nitrogen and phosphorus (rule 5).
@@ -697,6 +711,14 @@ mod tests {
             g = acclimate(g, true, 1.0, 1.0 / 24.0, &p);
         }
         assert_eq!(g, p.coral.pigment_min as f32);
+    }
+
+    #[test]
+    fn a_fully_stressed_patch_heals_in_light_its_symbionts_could_use() {
+        let (mut colony, sp) = one_patch();
+        colony.cells[0].stress = 1.0;
+        let out = run(&colony, &sp, &env(5.0, 0.1), NAIVE);
+        assert!(out.cells[0].stress < 1.0, "its own damage is no excess light: {}", out.cells[0].stress);
     }
 
     #[test]

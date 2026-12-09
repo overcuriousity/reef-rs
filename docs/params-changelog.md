@@ -1978,7 +1978,7 @@ Pocillopora's host +8.9 %, symbionts per host steady; lamp 1000: host +1.3 %, sy
 symbionts). The owner holds lamp 1000 as realistic for a reef tank: "the only real way forward
 is to implement light adaption". Xenia's phosphate intake "is unambiguous".
 
-- New `coral.acclim_days` = 1.5 days of light (first 13 calendar days; see below), `coral.pigment_min` = 0.23, `coral.excess_set` = 0.1, and a
+- New `coral.acclim_days` = 1.5 days of light (first 13 calendar days; see below), `coral.pigment_min` = 0.23, `coral.excess_set` = 0.1 (`coral.npq_max` below), and a
   `pigment` share for every coral cell (body rule 4b): while a patch is lit its pigment changes
   by the factor exp((excess_set − unused share of absorbed photons) · dt / acclim_days), between
   pigment_min and 1; the pigment scales the symbionts' absorption. Sources in `default.toml`:
@@ -2005,6 +2005,25 @@ is to implement light adaption". Xenia's phosphate intake "is unambiguous".
   on (xenia 0.064 → 0.024 per host carbon in 7 days). Anthony & Hoegh-Guldberg 2003 (Oecologia
   134:23, abstract as summarised): Ik settles within about 5 to 10 days of a change of light, up
   or down; 13 had been read off a doubling within 40 days that includes the symbionts' density.
+- New `coral.npq_max` = 0.8 (2026-12-09, asked by the owner after the 20-day fed lamp-1000 check
+  left about 20 % of Pocillopora's patches, the brightest tips, at or above the bleaching stress
+  at the least pigment): the symbionts dissipate excess light as heat (non-photochemical
+  quenching). Only the share of absorbed photons unused beyond `npq_max` raises the stress,
+  rescaled to `(unused − npq_max) / (1 − npq_max)` so that every photon unused still raises it by
+  the full `ros_k`. The pigment rule (4b) still reads all of `unused`: excitation pressure drives
+  acclimation whether or not the excess is quenched. Source: Hoogenboom, Anthony & Connolly 2006
+  (Mar. Ecol. Prog. Ser. 313:1, read): Turbinaria mesenterina kept its gross photosynthesis under
+  midday peaks of 1200 µmol photons m⁻² s⁻¹, 2 to 10 times its acclimation light, for up to three
+  days; at their Ek of 190 to 260 (Fig. 2B) 0.78 to 0.84 of absorbed photons went unused at the
+  peak. A format 11 tank takes `npq_max` from the defaults (still format 12: it never reached
+  master without it). The `(1 − stress)` factor on the symbionts' capacity (rule 3) is kept: with
+  quenching the stress stays low under the lamp. But the harm is now measured against what
+  unstressed symbionts could fix: with `(1 − stress)` in the capacity, a patch at stress 1 used
+  no photon, so all were "unused", and it stayed at 1 for as long as it was lit (the first fed
+  lamp-1000 check with `npq_max` kept about 4 % of Pocillopora's patches there). Photoinactivated
+  reaction centres dissipate the light they absorb (Matsubara & Chow 2004, recalled, not
+  opened), so a patch's own damage is no new excess. The pigment still reads the unused share
+  of the stressed patch.
 - Simulated before the change (the runs above). After: see the commit that records the checks.
 
 ## Appendix: the rock design numbers of 2026-12-04 (stage 1, plan 5)
