@@ -9,6 +9,7 @@ pub mod crawl;
 pub mod breed;
 pub mod motion;
 pub mod rule;
+pub mod seed;
 pub mod senses;
 pub mod species;
 
@@ -137,6 +138,38 @@ impl Animal {
     /// Carbon of the animal, structure and reserve, mol C.
     pub fn carbon(&self) -> f64 {
         self.c + self.reserve
+    }
+}
+
+impl Forager {
+    /// An adult forager of species `species` (whose definition is `def`) run by `brain`: of
+    /// the adult's structural carbon with no reserve, at the rock layer's (0, 0), heading 0, its
+    /// signature the species' scent, holding on. Callers set its place and body.
+    pub fn of(def: &AnimalDef, species: u16, id: u64, brain: ForagerBrain) -> Forager {
+        Forager {
+            a: Animal {
+                id,
+                species,
+                stage: def.stages.len().saturating_sub(1) as u8,
+                layer: Layer3::Rock,
+                x: 0.0,
+                y: 0.0,
+                heading: 0.0,
+                c: def.body.c_adult,
+                reserve: 0.0,
+                age_s: 0.0,
+                since_meal_s: 0.0,
+                brood_s: 0.0,
+                harm: 0.0,
+                signature: def.scent,
+                dials: rule::starting_dials(&def.dials),
+                on_surface: true,
+            },
+            brain,
+            on_glass: false,
+            gain: 0.0,
+            blocked: false,
+        }
     }
 }
 

@@ -861,3 +861,19 @@ fn hatching_a_swarm_species_is_refused() {
     assert!(stderr(&o).contains("swarm species have no hatchery"), "{}", stderr(&o));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn seed_forager_runs_on_a_tiny_tank() {
+    let dir = temp_dir("seed-forager");
+    small_world(&dir);
+    let args = ["seed-forager", "trochus", "--tank", "a.reef", "--snails", "2", "--steps", "5", "--tries", "20"];
+    let o = reef(&dir, &[&args[..], &["--out", "stock.bin"]].concat());
+    assert!(o.status.success(), "{}", stderr(&o));
+    let bytes = std::fs::read(dir.join("stock.bin")).unwrap();
+    let stock = reef_core::animal::forager::read_forager_stock("trochus", &bytes).unwrap();
+    assert_eq!(stock.len(), 8);
+    assert_eq!(stdout(&o).lines().filter(|l| l.contains("agreement")).count(), 8, "{}", stdout(&o));
+    let o = reef(&dir, &["seed-forager", "tisbe", "--tank", "a.reef", "--out", "x.bin"]);
+    assert!(!o.status.success() && stderr(&o).contains("forager"), "{}", stderr(&o));
+    std::fs::remove_dir_all(dir).unwrap();
+}
