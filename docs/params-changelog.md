@@ -1978,7 +1978,7 @@ Pocillopora's host +8.9 %, symbionts per host steady; lamp 1000: host +1.3 %, sy
 symbionts). The owner holds lamp 1000 as realistic for a reef tank: "the only real way forward
 is to implement light adaption". Xenia's phosphate intake "is unambiguous".
 
-- New `coral.acclim_days` = 13 days, `coral.pigment_min` = 0.23, `coral.excess_set` = 0.1, and a
+- New `coral.acclim_days` = 1.5 days of light (first 13 calendar days; see below), `coral.pigment_min` = 0.23, `coral.excess_set` = 0.1, and a
   `pigment` share for every coral cell (body rule 4b): while a patch is lit its pigment changes
   by the factor exp((excess_set − unused share of absorbed photons) · dt / acclim_days), between
   pigment_min and 1; the pigment scales the symbionts' absorption. Sources in `default.toml`:
@@ -1999,6 +1999,12 @@ is to implement light adaption". Xenia's phosphate intake "is unambiguous".
   through the boundary layer limits uptake by reef communities (Atkinson & Bilger 1992, Limnol.
   Oceanogr. 37:273, recalled, not opened); the demand cap (`n_need`, `p_need`) still bounds it.
   `k_tan`, `k_no3` and `k_po4` of both species are no longer used and say so.
+- `acclim_days` 13 → 1.5 (days of light) on 2026-12-09, before any commit reached master: the
+  fed lamp-1000 check with 13 lowered the pigment by about 3.5 % a day while 42 % (Pocillopora)
+  and 63 % (xenia) of the patches stayed at or above the bleaching stress and the symbionts fell
+  on (xenia 0.064 → 0.024 per host carbon in 7 days). Anthony & Hoegh-Guldberg 2003 (Oecologia
+  134:23, abstract as summarised): Ik settles within about 5 to 10 days of a change of light, up
+  or down; 13 had been read off a doubling within 40 days that includes the symbionts' density.
 - Simulated before the change (the runs above). After: see the commit that records the checks.
 
 ## Appendix: the rock design numbers of 2026-12-04 (stage 1, plan 5)

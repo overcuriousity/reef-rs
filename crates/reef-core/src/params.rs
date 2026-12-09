@@ -42,8 +42,8 @@ pub struct CoralParams {
     pub light_memory_h: f64,
     /// Share of its tissue a fully extended patch loses when it is disturbed.
     pub disturb_loss: f64,
-    /// Photoacclimation: the time over which a patch's symbionts change their pigment, days
-    /// (`body`, rule 4b).
+    /// Photoacclimation: the time over which a patch's symbionts change their pigment, days of
+    /// light: the rule acts only while the patch is lit (`body`, rule 4b).
     pub acclim_days: f64,
     /// The least pigment the symbionts keep, as a share of their full pigment.
     pub pigment_min: f64,
