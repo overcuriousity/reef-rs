@@ -540,14 +540,14 @@ mod tests {
         let rock = crate::layout::generate_layout(&cfg);
         let front = crate::layout::front_bed(&rock);
         let p = crate::params::Params::default_params();
-        let pumps = crate::flow::default_pumps(&rock);
+        let pumps = crate::flow::default_pumps(&rock, &front, &cfg, &p.hydro);
         let current = crate::current::compute_current(
             &rock,
             &front,
             cfg.depth_m,
             &pumps,
-            p.physics.return_flow,
-            p.physics.mean_flow,
+            crate::current::OLD_RETURN_FLOW,
+            crate::current::OLD_MEAN_FLOW,
         );
         // 50 places on the rock's top surface, spread along the tank
         let mut places = Vec::new();
@@ -557,7 +557,7 @@ mod tests {
             places.push(ColonyPlace { colony: i as u32 + 1, layer: Layer::Rock, cells: vec![(x, y - 1), (x, y - 2)] });
         }
         let ex: Vec<Exchange> = places.iter().map(|c| giving(c.colony, 1e-7, 1e-9)).collect();
-        let overflow = pumps.iter().find(|p| p.strength < 0.0).map(|p| (p.x, p.y));
+        let overflow = crate::flow::overflow_of(&pumps);
         let geo = Geometry { rock: &rock, front: &front, depth_m: cfg.depth_m, overflow, spread_m2_s: 1e-4 };
         let t = std::time::Instant::now();
         let plume = compute_plume(&current, &geo, &places, &ex, 7);

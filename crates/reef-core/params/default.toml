@@ -21,8 +21,6 @@ bl_delta0 = { value = 5.0e-4, unit = "m at 0.1 m/s", source = "assumption" }
 bl_min = { value = 1.0e-4, unit = "m", source = "assumption" }
 bl_max = { value = 5.0e-3, unit = "m", source = "assumption" }
 bl_front = { value = 7.6e-4, unit = "m", source = "assumption: the median boundary layer of the reference tank's in-plane contacts, measured 2026-12-04 on the day-82 reference tank, so a front face is swept like a typical exposed face. The model's own boundary layers rest on bl_delta0, itself an assumption" }
-return_flow = { value = 0.01, unit = "m/s, mean speed of the return pump's through-flow", source = "assumption" }
-mean_flow = { value = 0.10, unit = "m/s, mean speed of the roll the wavemaker drives", source = "assumption (reef tanks are run at roughly 0.05 to 0.3 m/s)" }
 k_gas = { value = 1.0e-4, unit = "m/s", source = "assumption" }
 pco2_room = { value = 500.0e-6, unit = "atm", source = "assumption" }
 room_temp = { value = 21.0, unit = "degC", source = "assumption" }
@@ -190,3 +188,25 @@ canopy_flow = { value = 0.1, unit = "share of the current's speed at the cell", 
 # The water that has passed a coral, laid over the mixed open water (spec 4.5 of the completion of stage 2).
 [plume]
 spread_m2_s = { value = 1e-4, unit = "m2/s, random spreading of the water that has passed a coral", source = "assumption" }
+
+# The water's flow (crate::hydro): a steady fluid solve once a tank day, the pumps that drive
+# it, and how particles settle on and are lifted from the bed by its shear (2026-12-09).
+[hydro]
+nu = { value = 9.4e-7, unit = "m2/s", source = "kinematic viscosity of seawater of 35 g/kg at 25 degC: dynamic viscosity about 0.96e-3 Pa s over a density of 1023 kg/m3 (Sharqawy, Lienhard & Zubair 2010, Desalin. Water Treat. 16:354, correlations; values recalled, not re-opened)" }
+kappa = { value = 0.41, unit = "-", source = "von Karman's constant of the logarithmic wall law (Pope 2000, Turbulent Flows, ch. 7; textbook value)" }
+mix_len_max_m = { value = 0.02, unit = "m", source = "Prandtl's mixing length in free shear flows is about 0.07 to 0.09 of the width of the shear layer (Wilcox 2006, Turbulence Modeling for CFD, ch. 3; recalled); the shear layers of a tank's jets and its roll are about 0.2 to 0.3 m wide, so about 0.02 m. Near walls the length is kappa times the distance to the wall" }
+return_turnover_per_h = { value = 5.0, unit = "tank volumes per hour", source = "reef husbandry rule of thumb: the return pump turns the display over 3 to 10 times an hour (common advice in reef aquarium texts, e.g. Delbeek & Sprung 2005, The Reef Aquarium vol. 3; recalled, not re-opened). 5, the middle" }
+turbine_turnover_per_h = { value = 30.0, unit = "tank volumes per hour", source = "reef husbandry rule of thumb: circulation pumps move 20 to 50 tank volumes an hour for mixed reefs of soft and stony corals (common advice in reef aquarium texts, e.g. Delbeek & Sprung 2005, The Reef Aquarium vol. 3; recalled, not re-opened). 30, the lower middle" }
+nozzle_m = { value = 0.025, unit = "m, width of the return pump's nozzle", source = "assumption: a return line of 3/4 to 1 inch, as common for tanks of 300 to 500 litres" }
+turbine_m = { value = 0.05, unit = "m, width of the stream turbine's outlet", source = "assumption: compact propeller pumps for tanks of this size have outlets of about 40 to 60 mm; at 30 volumes an hour of the reference tank the outlet speed is then about 1.5 m/s" }
+coral_cd = { value = 1.0, unit = "-", source = "drag coefficient of coral branches taken as cylinders in cross flow: about 1 at branch Reynolds numbers of 1e2 to 1e4 (Lowe, Koseff & Monismith 2005, J. Geophys. Res. 110:C04001, canopy model; recalled, not re-opened)" }
+coral_frontal_per_m = { value = 100.0, unit = "1/m, frontal area per volume in a cell corals fill entirely", source = "assumption from geometry: a cell whose four fine cells (3 mm) are all coral holds branches about as wide as the cell; frontal area per volume of a canopy is branch diameter over the square of the spacing (Lowe et al. 2005, canopy form), about 0.006 m / (0.008 m)^2, roughly 100 per metre. With coral_cd 1 a filled cell slows water of 0.1 m/s at about 10 per second: very slow, not solid" }
+z0_m = { value = 1.0e-4, unit = "m", source = "roughness length k_s/30 (Nikuradse; textbook) of a bed of grain and surface roughness of about 3 mm: coarse reef sand and the small relief of live rock" }
+tau_settle_pa = { value = 0.01, unit = "Pa", source = "critical shear stress for the deposition of organic flocs and fluff, about 0.01 to 0.06 Pa (Krone 1962, flume studies of cohesive sediment; Thomsen & Gust 2000, Deep-Sea Res. I 47:1881; recalled, not re-opened). The low end, as tank detritus is light" }
+tau_lift_pa = { value = 0.05, unit = "Pa", source = "critical shear stress for the erosion of a fluff layer of organic aggregates, about 0.02 to 0.1 Pa (Thomsen & Gust 2000, Deep-Sea Res. I 47:1881, western European margin; recalled, not re-opened)" }
+lift_rate = { value = 50.0, unit = "share of a slot's particles per day at twice tau_lift_pa", source = "Partheniades-Krone erosion: rate M (tau/tau_c - 1) with M about 1e-5 kg/m2/s for fluff (Thomsen & Gust 2000; recalled), over a fluff layer of about 20 g/m2 dry, gives about 40 per day; 50 rounded. A lifted slot is stripped within an hour or two of strong water" }
+depth_cells = { value = [8, 12, 5], unit = "solve cells through the front, rock and back layer", source = "assumption: about 22 mm per cell in the reference tank's 0.65 m, fine enough that water turns around the rock in depth" }
+cell_merge = { value = 2, unit = "environment cells per solve cell along the tank and down", source = "assumption: 12 mm cells keep one solve of the reference tank under a minute of one core on the production server (measured with the probe, see docs/params-changelog.md)" }
+tol = { value = 1.0e-4, unit = "share of the fastest jet's speed", source = "assumption: the solve has come to rest when no face velocity changes by more than this in one pseudo step" }
+max_iter = { value = 4000, unit = "pseudo steps", source = "assumption: the cap of one solve; reaching it keeps the last field and says so" }
+apply_after_steps = { value = 360, unit = "steps", source = "assumption: one tank hour between the day's snapshot and the new field, time enough for the service to solve beside the tank" }

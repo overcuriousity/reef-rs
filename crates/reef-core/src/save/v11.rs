@@ -93,6 +93,7 @@ impl Params {
             equipment: self.equipment,
             coral: self.coral.upgrade(),
             plume: self.plume,
+            hydro: crate::params::Params::default_params().hydro,
         }
     }
 

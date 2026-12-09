@@ -399,18 +399,26 @@ impl Tank {
     /// sum to nothing or sit outside the tank.
     fn pump_sources(&self, pumps: &[Pump]) -> Vec<f64> {
         let mut source = vec![0.0; self.n()];
-        let total: f64 = pumps.iter().map(|p| p.strength).sum();
+        let strength = |p: &Pump| match p.kind {
+            crate::flow::PumpKind::Return => 1.0,
+            crate::flow::PumpKind::Overflow => -1.0,
+            crate::flow::PumpKind::Turbine => 0.0,
+        };
+        let total: f64 = pumps.iter().map(strength).sum();
         if total.abs() > 1e-12 || pumps.iter().any(|p| p.x >= self.w || p.y >= self.h) {
             return source;
         }
         for p in pumps {
-            source[((SLABS - 1) * self.h + p.y) * self.w + p.x] += p.strength;
+            source[((SLABS - 1) * self.h + p.y) * self.w + p.x] += strength(p);
         }
         source
     }
 }
 
 const MAX_ITERATIONS: usize = 200_000;
+/// The old model's two mean speeds, m/s, until the fluid solve replaces it.
+pub const OLD_RETURN_FLOW: f64 = 0.01;
+pub const OLD_MEAN_FLOW: f64 = 0.10;
 /// The residual's size against the right-hand side's at which the solve ends.
 const TOLERANCE: f64 = 1e-9;
 
@@ -453,6 +461,11 @@ mod tests {
     use super::*;
     use crate::flow::default_pumps;
 
+    fn pumps_of(g: &(Grid, Grid)) -> Vec<Pump> {
+        let cfg = crate::config::WorldConfig { length_cells: g.0.w, depth_m: 0.3, seed: 1 };
+        default_pumps(&g.0, &g.1, &cfg, &crate::params::Params::default_params().hydro)
+    }
+
     const W: CellKind = CellKind::Water;
     const R: CellKind = CellKind::Rock;
     const S: CellKind = CellKind::Sand;
@@ -482,7 +495,7 @@ mod tests {
     }
 
     fn current(g: &(Grid, Grid)) -> Current {
-        compute_current(&g.0, &g.1, 0.3, &default_pumps(&g.0), 0.01, 0.10)
+        compute_current(&g.0, &g.1, 0.3, &pumps_of(&g), 0.01, 0.10)
     }
 
     /// The mean speed of the water by volume, as the scaling takes it.
@@ -519,7 +532,7 @@ mod tests {
         let t = Tank::new(&g.0, &g.1, 0.3);
         let nothing = vec![0.0; t.n()];
         for (push, source) in
-            [(t.wave_push(), nothing.clone()), (nothing.clone(), t.pump_sources(&default_pumps(&g.0)))]
+            [(t.wave_push(), nothing.clone()), (nothing.clone(), t.pump_sources(&pumps_of(&g)))]
         {
             let f = t.solve(&push, &source);
             let largest = f.x.iter().chain(&f.y).chain(&f.z).fold(0.0f64, |m, v| m.max(v.abs()));
@@ -615,7 +628,7 @@ mod tests {
     #[test]
     fn the_two_parts_are_scaled() {
         let g = wall(true);
-        let pumps = default_pumps(&g.0);
+        let pumps = pumps_of(&g);
         let wave = compute_current(&g.0, &g.1, 0.3, &pumps, 0.0, 0.10);
         assert!((mean_speed(&g, &wave) - 0.10).abs() < 0.001, "{}", mean_speed(&g, &wave));
         let pump = compute_current(&g.0, &g.1, 0.3, &pumps, 0.01, 0.0);
@@ -659,7 +672,7 @@ mod tests {
         let g = crate::layout::generate_layout(&cfg);
         let front = crate::layout::front_bed(&g);
         let started = std::time::Instant::now();
-        let c = compute_current(&g, &front, cfg.depth_m, &default_pumps(&g), 0.01, 0.10);
+        let c = compute_current(&g, &front, cfg.depth_m, &default_pumps(&g, &front, &cfg, &crate::params::Params::default_params().hydro), 0.01, 0.10);
         println!(
             "compute_current, reference tank {} x {} x {SLABS}: {:.0} ms",
             g.w,

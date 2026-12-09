@@ -7,15 +7,35 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::config::{CELL_M, WorldConfig};
 use crate::current::Current;
 use crate::grid::{CellKind, Grid};
+use crate::params::Hydro;
 
-/// A point where water enters (positive strength) or leaves (negative) the tank.
+/// What a pump does to the water.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PumpKind {
+    /// The return from the sump: brings water in as a jet.
+    Return,
+    /// The overflow to the sump: takes out what the return brings.
+    Overflow,
+    /// A stream turbine: pushes water without bringing or taking any.
+    Turbine,
+}
+
+/// A pump: where it stands, which way it points and how much water it moves.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Pump {
+    pub kind: PumpKind,
+    /// Environment cell along the tank and down.
     pub x: usize,
     pub y: usize,
-    pub strength: f64,
+    /// Share of the tank's depth, 0 at the front glass.
+    pub depth: f32,
+    /// Unit vector of the jet: x along the tank, y down, z to the back glass.
+    pub dir: [f32; 3],
+    /// Water moved, m³/s; negative for the overflow, which takes it out.
+    pub rate_m3_s: f64,
 }
 
 /// Current speed in m/s for every cell of a layer; 0 in rock and sand and in cells corals fill.
@@ -24,15 +44,49 @@ pub struct Flow {
     pub speed: Vec<f32>,
 }
 
-/// A return pump low on the left wall and an overflow at the top right.
-pub fn default_pumps(grid: &Grid) -> Vec<Pump> {
-    // Start a third of the way down and move up until the cell is water.
-    let mut y = (grid.h / 3).min(grid.h - 1);
-    while y > 0 && grid.kind(1, y) != CellKind::Water {
-        y -= 1;
+/// The depth share at the middle of the back layer and of the front layer.
+const BACK_MIDDLE: f32 = (crate::config::FRONT_SHARE + crate::config::ROCK_SHARE + crate::config::BACK_SHARE / 2.0) as f32;
+const FRONT_MIDDLE: f32 = (crate::config::FRONT_SHARE / 2.0) as f32;
+
+/// The pumps of a new tank, after the owner's picture of a real tank: the return nozzle near
+/// the surface on the left wall behind the rock, pointing right along the surface; the
+/// overflow at the top right; a stream turbine low on the right wall in the front layer,
+/// pointing left along the bottom. So the water comes in along the top, goes down the right
+/// side and is driven back along the bottom. Rates from the turnovers of `p`.
+pub fn default_pumps(rock: &Grid, front: &Grid, cfg: &WorldConfig, p: &Hydro) -> Vec<Pump> {
+    let volume_m3 = cfg.gross_litres() / 1000.0;
+    let ret = p.return_turnover_per_h * volume_m3 / 3600.0;
+    let turbine = p.turbine_turnover_per_h * volume_m3 / 3600.0;
+    let (w, h) = (rock.w, rock.h);
+    // the return: a tenth of the water's height below the surface (the back layer is water)
+    let water_rows = (0..h).filter(|&y| rock.kind(w / 2, y) != CellKind::Sand).count().max(1);
+    let ret_y = (water_rows / 10).clamp(1.min(h - 1), h - 1);
+    // the turbine: its outlet's lower edge just above the front sand at the right wall
+    let tx = w.saturating_sub(2);
+    let sand_top = (0..h).find(|&y| front.kind(tx, y) != CellKind::Water).unwrap_or(h);
+    let half = (p.turbine_m / CELL_M / 2.0).ceil() as usize;
+    let mut ty = sand_top.saturating_sub(1 + half);
+    while ty > 0 && front.kind(tx, ty) != CellKind::Water {
+        ty -= 1;
     }
-    // The overflow sits in row 1: its centre is 9 mm below the surface.
-    vec![Pump { x: 1, y, strength: 1.0 }, Pump { x: grid.w - 2, y: 1.min(grid.h - 1), strength: -1.0 }]
+    vec![
+        Pump { kind: PumpKind::Return, x: 1.min(w - 1), y: ret_y, depth: BACK_MIDDLE, dir: [1.0, 0.0, 0.0], rate_m3_s: ret },
+        // the overflow sits in row 1: its centre is 9 mm below the surface
+        Pump {
+            kind: PumpKind::Overflow,
+            x: w.saturating_sub(2),
+            y: 1.min(h - 1),
+            depth: BACK_MIDDLE,
+            dir: [1.0, 0.0, 0.0],
+            rate_m3_s: -ret,
+        },
+        Pump { kind: PumpKind::Turbine, x: tx, y: ty, depth: FRONT_MIDDLE, dir: [-1.0, 0.0, 0.0], rate_m3_s: turbine },
+    ]
+}
+
+/// The overflow's cell, if the tank has one.
+pub fn overflow_of(pumps: &[Pump]) -> Option<(usize, usize)> {
+    pumps.iter().find(|p| p.kind == PumpKind::Overflow).map(|p| (p.x, p.y))
 }
 
 impl Flow {
@@ -78,17 +132,60 @@ impl Flow {
 mod tests {
     use super::*;
     use crate::current::{ROCK_SLABS, SLABS};
+    use crate::params::Params;
 
     const W: CellKind = CellKind::Water;
     const R: CellKind = CellKind::Rock;
 
+    /// A slice of `w` x `h` cells with `sand` rows of sand and a block of rock at the left,
+    /// and its front grid.
+    fn tank(w: usize, h: usize, sand: usize) -> (Grid, Grid) {
+        let mut kinds = vec![W; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                if y >= h - sand {
+                    kinds[y * w + x] = CellKind::Sand;
+                } else if x < 6 && y > h / 3 {
+                    kinds[y * w + x] = R;
+                }
+            }
+        }
+        let g = Grid::new(w, h, kinds);
+        let front = crate::layout::front_bed(&g);
+        (g, front)
+    }
+
     #[test]
-    fn default_pumps_stand_in_water() {
-        let g = Grid::new(4, 6, vec![W; 24]);
-        let pumps = default_pumps(&g);
-        assert_eq!(pumps.len(), 2);
-        assert!((pumps[0].strength + pumps[1].strength).abs() < 1e-12);
-        assert!(pumps.iter().all(|p| g.kind(p.x, p.y) == W));
+    fn default_pumps_follow_the_owners_tank() {
+        let (g, front) = tank(60, 90, 8);
+        let cfg = WorldConfig { length_cells: 60, depth_m: 0.5, seed: 1 };
+        let p = Params::default_params().hydro;
+        let pumps = default_pumps(&g, &front, &cfg, &p);
+        assert_eq!(pumps.len(), 3);
+        let water_rows = (0..g.h).filter(|&y| g.kind(g.w / 2, y) != CellKind::Sand).count();
+        let volume = cfg.gross_litres() / 1000.0;
+        let ret = pumps.iter().find(|q| q.kind == PumpKind::Return).unwrap();
+        let over = pumps.iter().find(|q| q.kind == PumpKind::Overflow).unwrap();
+        let turb = pumps.iter().find(|q| q.kind == PumpKind::Turbine).unwrap();
+        // the return: in the top fifth of the water at the left wall, behind the rock layer,
+        // pointing right along the surface
+        assert!(ret.y < water_rows / 5 && ret.x <= 2 && ret.depth > 0.80, "{ret:?}");
+        assert_eq!(ret.dir, [1.0, 0.0, 0.0]);
+        assert!((ret.rate_m3_s - p.return_turnover_per_h * volume / 3600.0).abs() < 1e-15);
+        // the overflow at the top right takes out what the return brings
+        assert!(over.x >= g.w - 3 && over.y <= 1, "{over:?}");
+        assert_eq!(over.rate_m3_s, -ret.rate_m3_s);
+        // the turbine: low at the right wall, in the front layer where the water passes the
+        // rockscape, pointing left along the bottom
+        assert!(turb.y >= g.h - water_rows / 5 - 8 && turb.x >= g.w - 3 && turb.depth < 0.30, "{turb:?}");
+        assert_eq!(turb.dir, [-1.0, 0.0, 0.0]);
+        assert!((turb.rate_m3_s - p.turbine_turnover_per_h * volume / 3600.0).abs() < 1e-15);
+        // every pump stands in water: the front grid's for the turbine
+        assert_eq!(front.kind(turb.x, turb.y), W);
+        assert!(pumps.iter().all(|q| g.kind(q.x, q.y) == W || q.depth > 0.80 || q.depth < 0.30));
+        // the turbine's outlet stays clear of the front sand
+        let outlet_cells = (p.turbine_m / crate::config::CELL_M / 2.0).ceil() as usize;
+        assert!(turb.y + outlet_cells < g.h - 8, "{turb:?}");
     }
 
     #[test]

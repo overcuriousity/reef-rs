@@ -46,14 +46,14 @@ pub fn fixture() -> Fixture {
     let grid = pocket_grid();
     let p = Params::default_params();
     let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed: 1 };
-    let ph = &p.physics;
+    let front = crate::layout::front_bed(&grid);
     let current = compute_current(
         &grid,
-        &crate::layout::front_bed(&grid),
+        &front,
         0.3,
-        &default_pumps(&grid),
-        ph.return_flow,
-        ph.mean_flow,
+        &default_pumps(&grid, &front, &cfg, &p.hydro),
+        crate::current::OLD_RETURN_FLOW,
+        crate::current::OLD_MEAN_FLOW,
     );
     let flow = Flow::of_band(&current, ROCK_SLABS, &grid, &[]);
     let vol = Volumes::new(&cfg, &grid, &p, 1.0);

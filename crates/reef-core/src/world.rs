@@ -393,9 +393,9 @@ impl World {
             &grid,
             &front,
             cfg.depth_m,
-            &default_pumps(&grid),
-            params.physics.return_flow,
-            params.physics.mean_flow,
+            &default_pumps(&grid, &front, &cfg, &params.hydro),
+            crate::current::OLD_RETURN_FLOW,
+            crate::current::OLD_MEAN_FLOW,
         );
         let vol = Volumes::with_front(&cfg, &grid, &front, &params, 1.0);
         let n_slots = grid.n_slots() + front.n_slots();
@@ -1642,7 +1642,7 @@ impl World {
                 rock: &self.grid,
                 front: &self.front,
                 depth_m: self.cfg.depth_m,
-                overflow: self.equip.pumps.iter().find(|p| p.strength < 0.0).map(|p| (p.x, p.y)),
+                overflow: crate::flow::overflow_of(&self.equip.pumps),
                 spread_m2_s: self.params.plume.spread_m2_s,
             };
             compute_plume(&self.current, &geometry, &places, &exchanges, self.cfg.seed)
@@ -2495,6 +2495,7 @@ mod tests {
     /// Re-pinned on 2026-12-08: carbon fixed by light is built in at the cost of growth respiration (`microbe.cost_photo`), free algae absorb 12 m² per mol C at their peak (the corals' symbionts keep 5, `light.symbiont_peak`), and live rock brings more diatoms (format 10, two parameters: a longer file); only an alga's saturated rate follows the temperature, not its initial slope; the nitrifiers re-fitted.
     /// Re-pinned on 2026-12-08: shipped rock carries fewer nitrite oxidisers (`live_rock.c[1]` 0.002, was 0.05), so that the die-off gives its first rise of nitrite; the file is unchanged in length.
     /// Re-pinned on 2026-12-08: algae and cyanobacteria pay their own upkeep, `microbe.maint_photo` (format 11, one parameter: a longer file), and the ammonia oxidisers' `vmax` is 36.
+    /// Re-pinned on 2026-12-09 (the tank's flow): the pumps are jets with a place, a direction and a rate, and the parameters hold the `hydro` section (a longer file); the current is a fluid solve, solved again once a tank day.
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -2502,7 +2503,7 @@ mod tests {
             w.step();
         }
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_261, 3_373_842_903));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_426, 1_273_437_886));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -2548,6 +2549,7 @@ mod tests {
     /// Re-pinned on 2026-12-08: carbon fixed by light is built in at the cost of growth respiration (`microbe.cost_photo`), free algae absorb 12 m² per mol C at their peak (the corals' symbionts keep 5, `light.symbiont_peak`), and live rock brings more diatoms (format 10, two parameters: a longer file); only an alga's saturated rate follows the temperature, not its initial slope; the nitrifiers re-fitted.
     /// Re-pinned on 2026-12-08: shipped rock carries fewer nitrite oxidisers (`live_rock.c[1]` 0.002, was 0.05), so that the die-off gives its first rise of nitrite; the file is unchanged in length.
     /// Re-pinned on 2026-12-08: algae and cyanobacteria pay their own upkeep, `microbe.maint_photo` (format 11, one parameter: a longer file), and the ammonia oxidisers' `vmax` is 36.
+    /// Re-pinned on 2026-12-09 (the tank's flow): the pumps are jets with a place, a direction and a rate, and the parameters hold the `hydro` section (a longer file); the current is a fluid solve, solved again once a tank day.
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -2560,7 +2562,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_285, 1_234_938_253));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_740_448, 10_544_915));
     }
 
     #[test]

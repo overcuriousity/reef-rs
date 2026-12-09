@@ -194,7 +194,7 @@ pub fn lets_go(per_day: f64, seed: u64, colony_id: u32, step: u64) -> bool {
 fn carry(piece: &mut Piece, w: &World) -> bool {
     let (gw, gh) = (w.grid.w as f64, w.grid.h as f64);
     let depth_m = w.cfg.depth_m;
-    let overflow = w.equip.pumps.iter().find(|p| p.strength < 0.0).map(|p| (p.x as f64 + 0.5, p.y as f64 + 0.5));
+    let overflow = crate::flow::overflow_of(&w.equip.pumps).map(|(x, y)| (x as f64 + 0.5, y as f64 + 0.5));
     let inside = |x: f64, y: f64, d: f64| {
         let (cx, cy) = (x.floor() as usize, y.floor() as usize);
         (0.0..gw).contains(&x)
@@ -590,7 +590,7 @@ mod tests {
     fn a_piece_at_the_overflow_leaves_the_tank() {
         let mut w = small_world(3);
         still(&mut w);
-        let out = w.equip.pumps.iter().find(|p| p.strength < 0.0).unwrap().clone();
+        let out = w.equip.pumps.iter().find(|p| p.kind == crate::flow::PumpKind::Overflow).unwrap().clone();
         let id = piece_at(&mut w, out.x as f32 + 0.5, out.y as f32 + 0.5, 0.95);
         let start = w.inventory();
         let (made, exported) = (w.corals.adrift[0].elements(), w.ledger.exported);
