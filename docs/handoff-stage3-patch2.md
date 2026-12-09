@@ -27,7 +27,7 @@ spawning, larvae and the forager hatchery. Executed natively (owner).
 
 ## 2b: done (plan `docs/superpowers/plans/2026-12-09-stage3-patch2b-trochus-forager.md`)
 
-Branch `stage3-trochus`, f2e60cf..e38c4d2 on `stage3` (fa50f6e). Not pushed: `origin/stage3-
+Branch `stage3-trochus`, f2e60cf..2d0303a on `stage3` (fa50f6e). Not pushed: `origin/stage3-
 trochus` holds the two plan commits from before the rebase, so a push needs `--force-with-lease`.
 The rebased commits f2e60cf to 868e342 do not build on their own: the trochus file gains the
 `jump_mm` the Tisbe work made required only in 4a457e2.
@@ -64,6 +64,10 @@ The rebased commits f2e60cf to 868e342 do not build on their own: the trochus fi
   animal yet (trochus grazes films), so no tank changes. A forager gets no new input: its
   network would learn to flee from what it smells (owner: coded in a swarm's rule, learnt by a
   network). A predator forager will need its own input and a refit of its stock.
+- 2d0303a (final review): learning moves a weight at most 4 (`W_LEARN_MAX`) from what it inherited,
+  not to ±4, since the fitted stock nets hold weights up to 11.8 that the old clamp cut down at a
+  snail's first meal. The corals' hatchery side worlds get no rock trochus
+  (`World::create_without_rock_foragers`).
 - Cost: about +1 % a step (8.28 to 8.41 ms before, 8.38 to 8.44 ms with 1 and 21 snails).
   Suites: 93 s, 1,193 tests. `docs/gates-stage3.md` "Patch 2b: speed".
 
