@@ -652,7 +652,14 @@ pub(crate) fn sense_forager(w: &World, cache: &Cache, def: &AnimalDef, f: &Forag
     x[SIN_TASTE_LEFT] = taste(at, -1, 0) - here;
     let (front, back) = match at {
         Depth::Glass => (None, Some(Depth::Layer(Layer3::Front))),
-        Depth::Layer(Layer3::Front) => (Some(Depth::Glass), Some(Depth::Layer(Layer3::Rock))),
+        Depth::Layer(Layer3::Front) => {
+            let behind = if w.grid.kind(ex, ey) == CellKind::Rock {
+                Depth::Face
+            } else {
+                Depth::Layer(Layer3::Rock)
+            };
+            (Some(Depth::Glass), Some(behind))
+        }
         Depth::Layer(Layer3::Rock) | Depth::Face => (Some(Depth::Layer(Layer3::Front)), None),
         Depth::Layer(Layer3::Back) => (Some(Depth::Layer(Layer3::Rock)), None),
     };
@@ -1302,5 +1309,28 @@ pub(crate) mod tests {
         assert_eq!(map.crowd_at(Layer3::Front, fx / FINE, fy / FINE), 1.0);
         assert_eq!(map.crowd_at(Layer3::Rock, fx / FINE, fy / FINE), 0.0);
         assert!(map.at(Layer3::Front, fx / FINE, fy / FINE).iter().any(|v| *v != 0.0));
+    }
+
+    #[test]
+    fn front_layer_forager_tastes_rock_face_not_back_slot() {
+        let mut w = crate::testutil::small_world(7);
+        let ((fx, fy), face) = open_face(&w);
+        let (ex, ey) = (fx / FINE, fy / FINE);
+        let back = w.grid.slot(ex, ey).unwrap();
+        let photo = w.reg.strains.iter().position(|s| s.has(crate::strain::Ability::Photo)).unwrap();
+        // Zero out back slot, put rich film on rock face slot
+        for s in &mut w.reg.strains {
+            s.pore_c[back] = 0.0;
+            s.pore_c[face] = 0.0;
+        }
+        w.pore.f[crate::fields::Field::PomC as usize][back] = 0.0;
+        w.pore.f[crate::fields::Field::PomC as usize][face] = 0.0;
+        w.reg.strains[photo].pore_c[face] = 1e-3;
+        let mut cache = w.build_cache();
+        cache.attach_slot = vec![vec![0.0; w.n_slots()]; w.reg.strains.len()];
+        let mut f = crate::animal::tests::forager(0, fx as f32 + 0.5, fy as f32 + 0.5);
+        (f.a.layer, f.on_glass, f.a.on_face) = (Layer3::Front, false, false);
+        let x = sense_forager(&w, &cache, &w.animals.defs[1], &f);
+        assert!(x[SIN_TASTE_BACK] > 0.0, "front forager should taste rock face film, got {}", x[SIN_TASTE_BACK]);
     }
 }

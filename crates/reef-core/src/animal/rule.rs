@@ -199,14 +199,18 @@ fn trochus(x: &[f32; S_IN], d: &Dials, body: &AnimalBody, state: &mut RuleState)
     };
     o[SOUT_DIR_X] = (0.5 + 0.5 * dx).clamp(0.0, 1.0);
     o[SOUT_DIR_Y] = (0.5 + 0.5 * dy).clamp(0.0, 1.0);
-    o[SOUT_CROSS] = if x[SIN_TASTE_FRONT] > d[CROSS_GAIN] {
+    let front_ok = x[SIN_TASTE_FRONT] > d[CROSS_GAIN];
+    let back_ok = x[SIN_TASTE_BACK] > d[CROSS_GAIN];
+    o[SOUT_CROSS] = if front_ok && back_ok {
+        if x[SIN_TASTE_FRONT] >= x[SIN_TASTE_BACK] { 1.0 } else { 0.0 }
+    } else if front_ok {
         1.0
-    } else if x[SIN_TASTE_BACK] > d[CROSS_GAIN] {
+    } else if back_ok {
         0.0
     } else {
         0.5
     };
-    if x[SIN_ON_GLASS] > 0.5 && x[SIN_FOOD_HERE] <= 0.0 && x[SIN_SINCE_MEAL] >= 25.0f32.ln() {
+    if x[SIN_ON_GLASS] > 0.5 && x[SIN_FOOD_HERE] < 0.01 && x[SIN_SINCE_MEAL] >= 7.0f32.ln() {
         o[SOUT_CROSS] = 0.0;
     }
     if x[SIN_HARM] >= 0.1 {
@@ -465,12 +469,12 @@ mod tests {
         assert_eq!(trochus(&mut x, &mut state)[SOUT_CROSS], 0.0);
         x[SIN_TASTE_BACK] = 0.0;
         x[SIN_ON_GLASS] = 1.0;
-        x[SIN_SINCE_MEAL] = 25.0f32.ln();
+        x[SIN_SINCE_MEAL] = 7.0f32.ln();
         assert_eq!(trochus(&mut x, &mut state)[SOUT_CROSS], 0.0);
-        x[SIN_FOOD_HERE] = 0.001;
+        x[SIN_FOOD_HERE] = 0.02;
         assert_eq!(trochus(&mut x, &mut state)[SOUT_CROSS], 0.5);
         x[SIN_FOOD_HERE] = 0.0;
-        x[SIN_SINCE_MEAL] = 24.0f32.ln();
+        x[SIN_SINCE_MEAL] = 6.0f32.ln();
         assert_eq!(trochus(&mut x, &mut state)[SOUT_CROSS], 0.5);
     }
 
@@ -490,9 +494,9 @@ mod tests {
     fn trochus_requests_spawning_only_for_a_dark_rested_adult_under_a_dim_moon() {
         let (mut x, mut state) = ([0.0; S_IN], RuleState::default());
         x[SIN_STAGE] = 1.0;
-        x[SIN_RESERVE] = 0.5;
+        x[SIN_RESERVE] = 0.74;
         assert_eq!(trochus(&mut x, &mut state)[SOUT_BREED], 1.0);
-        for (stage, reserve, light, moon) in [(0.0, 0.5, 0.0, 0.0), (1.0, 0.49, 0.0, 0.0), (1.0, 0.5, 0.05, 0.0), (1.0, 0.5, 0.0, 0.0501)] {
+        for (stage, reserve, light, moon) in [(0.0, 0.74, 0.0, 0.0), (1.0, 0.70, 0.0, 0.0), (1.0, 0.74, 0.05, 0.0), (1.0, 0.74, 0.0, 0.0501)] {
             (x[SIN_STAGE], x[SIN_RESERVE], x[SIN_LIGHT], x[SIN_MOON_LIT]) = (stage, reserve, light, moon);
             assert_eq!(trochus(&mut x, &mut state)[SOUT_BREED], 0.0);
         }
@@ -505,5 +509,21 @@ mod tests {
         let (mut a, mut b) = (RuleState { blocked_steps: 4 }, RuleState { blocked_steps: 4 });
         assert_eq!(trochus(&mut x, &mut a), trochus(&mut x, &mut b));
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn trochus_rule_prefers_richer_depth_direction_and_leaves_near_bare_glass() {
+        let (mut x, mut state) = ([0.0; S_IN], RuleState::default());
+        x[SIN_TASTE_FRONT] = 0.2;
+        x[SIN_TASTE_BACK] = 0.8; // backward is much richer than frontward
+        let o = trochus(&mut x, &mut state);
+        assert_eq!(o[SOUT_CROSS], 0.0, "should cross toward richer backward food, got {}", o[SOUT_CROSS]);
+
+        let (mut g, mut st2) = ([0.0; S_IN], RuleState::default());
+        g[SIN_ON_GLASS] = 1.0;
+        g[SIN_FOOD_HERE] = 0.002; // near-bare glass (not exact 0.0)
+        g[SIN_SINCE_MEAL] = 8.0f32.ln(); // 7 hours since meal (> 6 h)
+        let og = trochus(&mut g, &mut st2);
+        assert_eq!(og[SOUT_CROSS], 0.0, "should leave near-bare glass after 6h without meal");
     }
 }

@@ -2476,9 +2476,10 @@ impl World {
             };
             let ate = intake(self, cache, def, &a, out[SOUT_EAT], dt_s);
             let (fx, fy) = fine_cell(self, a.x, a.y);
+            let layer = if a.on_face { crate::animal::Layer3::Front } else { a.layer };
             let env = AnimalEnv {
                 temp_c: self.temp_c,
-                conc: water_conc(self, cache, a.layer, fx / FINE, fy / FINE),
+                conc: water_conc(self, cache, layer, fx / FINE, fy / FINE),
                 slot: None,
             };
             let draw = crate::rng::Rng::new(seed ^ SALT_BODY, step, a.id).unit();
@@ -2632,8 +2633,8 @@ impl World {
         } else {
             intake(self, cache, def, &f.a, eat, dt_s)
         };
-        // on the glass it breathes the front layer's water behind it
-        let layer = if f.on_glass { crate::animal::Layer3::Front } else { f.a.layer };
+        // on the glass or the rock's face it breathes the front layer's water
+        let layer = if f.on_glass || f.a.on_face { crate::animal::Layer3::Front } else { f.a.layer };
         let env = AnimalEnv { temp_c: self.temp_c, conc: water_conc(self, cache, layer, fx / FINE, fy / FINE), slot: None };
         let draw = crate::rng::Rng::new(self.cfg.seed ^ SALT_FORAGER_BODY, self.step, f.a.id).unit();
         let r = body_step(def, &f.a, &ate, &env, o2_share, draw, dt_s);
