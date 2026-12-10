@@ -208,6 +208,11 @@ pub fn pool_body(def: &AnimalDef, p: &mut Pool, ate: [&Intake; 2], env: &AnimalE
 /// Adds animal `a` (of the pool's species) to the pool: its carbon, reserve and harm to its
 /// stage, its dials to the pool's carbon-weighted mean.
 pub fn hide(p: &mut Pool, a: &Animal, def: &AnimalDef) {
+    hide_heads(p, a, 1.0, def);
+}
+
+/// `hide` for an animal standing for `n` real animals (a representative of an older format).
+pub fn hide_heads(p: &mut Pool, a: &Animal, n: f64, def: &AnimalDef) {
     let (pc, ac) = (p.carbon(), a.carbon());
     if pc + ac > 0.0 {
         for (d, v) in p.dials.0.iter_mut().zip(a.dials.0) {
@@ -216,7 +221,125 @@ pub fn hide(p: &mut Pool, a: &Animal, def: &AnimalDef) {
     }
     let last = def.stages.len().saturating_sub(1);
     let stage = if (a.stage as usize) < last { 0 } else { last };
-    p.stage_mut(stage).add(&Heads { n: 1.0, c: a.c, reserve: a.reserve, harm: a.harm });
+    p.stage_mut(stage).add(&Heads { n, c: a.c, reserve: a.reserve, harm: a.harm });
+}
+
+/// The animals of `list` whose species hides in pools (`AnimalDef::pool`), each standing for
+/// `factor` real animals, put into the pool of the slot `find` names for it: its heads, carbon,
+/// reserve, harm and dials (`hide_heads`). One for which `find` names none stays as `factor`
+/// single animals at its place, each a `factor`th of its carbon and reserve, the first keeping
+/// its id, the others numbered from `next_id`. Returns the animals left outside, in list order,
+/// and the pools in slot order.
+pub fn merge_into_pools(
+    list: Vec<Animal>,
+    defs: &[AnimalDef],
+    factor: u32,
+    next_id: &mut u64,
+    find: impl Fn(&Animal) -> Option<u32>,
+) -> (Vec<Animal>, Vec<Pool>) {
+    let mut singles = Vec::new();
+    let mut pools: std::collections::BTreeMap<(u32, u16), Pool> = Default::default();
+    for a in list {
+        let Some(def) = defs.get(a.species as usize).filter(|d| d.pool.is_some()) else {
+            singles.push(a);
+            continue;
+        };
+        match find(&a) {
+            Some(slot) => {
+                let p = pools.entry((slot, a.species)).or_insert_with(|| Pool::new(a.species, slot, a.dials));
+                hide_heads(p, &a, f64::from(factor), def);
+            }
+            None => {
+                let k = f64::from(factor.max(1));
+                for i in 0..factor.max(1) {
+                    let mut one = Animal { c: a.c / k, reserve: a.reserve / k, ..a.clone() };
+                    if i > 0 {
+                        one.id = *next_id;
+                        *next_id += 1;
+                    }
+                    singles.push(one);
+                }
+            }
+        }
+    }
+    (singles, pools.into_values().collect())
+}
+
+/// The fine cells of `layer` where an animal stands on rock or sand (`where_is`), with the
+/// world slot of that surface: `(fx, fy, slot)`, row by row. The back layer has none.
+pub(crate) fn surface_cells(w: &crate::world::World, layer: Layer3) -> Vec<(u16, u16, u32)> {
+    use crate::animal::senses::{Spot, where_is};
+    let (fw, fh) = (w.grid.w * crate::config::FINE, w.grid.h * crate::config::FINE);
+    let mut out = Vec::new();
+    if layer == Layer3::Back {
+        return out;
+    }
+    for fy in 0..fh {
+        for fx in 0..fw {
+            if let Spot::Surface { slot } = where_is(w, layer, fx, fy)
+                && slot != usize::MAX
+            {
+                out.push((fx as u16, fy as u16, slot as u32));
+            }
+        }
+    }
+    out
+}
+
+/// The fine cells where an animal stands on the rock's face (`face_spot`), with the face slot.
+pub(crate) fn face_cells(w: &crate::world::World) -> Vec<(u16, u16, u32)> {
+    use crate::animal::senses::{Spot, face_spot};
+    let (fw, fh) = (w.grid.w * crate::config::FINE, w.grid.h * crate::config::FINE);
+    let mut out = Vec::new();
+    for fy in 0..fh {
+        for fx in 0..fw {
+            if let Spot::Surface { slot } = face_spot(w, fx, fy) {
+                out.push((fx as u16, fy as u16, slot as u32));
+            }
+        }
+    }
+    out
+}
+
+/// The slot of the cell of `cells` nearest to fine cell (fx, fy), the first of equals.
+pub(crate) fn nearest_slot(cells: &[(u16, u16, u32)], fx: f32, fy: f32) -> Option<u32> {
+    cells
+        .iter()
+        .map(|&(x, y, s)| {
+            let (dx, dy) = (x as f32 + 0.5 - fx, y as f32 + 0.5 - fy);
+            (dx * dx + dy * dy, s)
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, s)| s)
+}
+
+/// Puts every animal of `w` whose species hides in pools, each a representative of `factor`,
+/// into the pool of the nearest surface of its layer (the face's slot for one on the face; the
+/// rock layer's for one in the back layer), or keeps it as single animals where its layer has
+/// no surface (`merge_into_pools`). The upgrade from format 17 does this.
+pub(crate) fn merge_world(w: &mut crate::world::World, factor: u32) {
+    let rock = surface_cells(w, Layer3::Rock);
+    let front = surface_cells(w, Layer3::Front);
+    let face = face_cells(w);
+    let list = std::mem::take(&mut w.animals.list);
+    let mut next_id = w.animals.next_id;
+    let (singles, pools) = merge_into_pools(list, &w.animals.defs, factor, &mut next_id, |a| {
+        let cells = if a.on_face && !face.is_empty() {
+            &face
+        } else {
+            match a.layer {
+                Layer3::Front if !front.is_empty() => &front,
+                _ => &rock,
+            }
+        };
+        nearest_slot(cells, a.x, a.y)
+    });
+    w.animals.list = singles;
+    w.animals.next_id = next_id;
+    let mut all = std::mem::take(&mut w.animals.pools);
+    all.extend(pools);
+    all.sort_by_key(|p| (p.slot, p.species));
+    w.animals.pools = all;
 }
 
 /// One whole head out of the pool as a single animal of id `id` at fine-cell place `at` of
@@ -519,6 +642,34 @@ mod tests {
             }
         }
         assert!(p.adult.reserve < r0, "it starves rather than overdraws");
+    }
+
+
+    #[test]
+    fn a_tank_without_pool_sites_keeps_them_single() {
+        let def = &built_in_animals()[0];
+        let a = crate::animal::tests::animal(5, 3.5, 4.5);
+        let mut next_id = 100;
+        let (singles, pools) = merge_into_pools(vec![a.clone()], std::slice::from_ref(def), 10, &mut next_id, |_| None);
+        assert!(pools.is_empty());
+        assert_eq!(singles.len(), 10);
+        let c: f64 = singles.iter().map(Animal::carbon).sum();
+        assert!((c - a.carbon()).abs() <= 1e-15 * a.carbon());
+        assert!(singles.iter().all(|s| (s.x, s.y, s.stage) == (a.x, a.y, a.stage)));
+        assert_eq!(next_id, 109, "the first keeps its id");
+    }
+
+    #[test]
+    fn merging_puts_ten_heads_per_representative_in_its_pool() {
+        let def = &built_in_animals()[0];
+        let list = vec![crate::animal::tests::animal(0, 1.0, 1.0), crate::animal::tests::animal(1, 2.0, 1.0)];
+        let c: f64 = list.iter().map(Animal::carbon).sum();
+        let mut next_id = 2;
+        let (singles, pools) = merge_into_pools(list, std::slice::from_ref(def), 10, &mut next_id, |a| Some(if a.x < 1.5 { 7 } else { 9 }));
+        assert!(singles.is_empty());
+        assert_eq!(pools.iter().map(|p| p.slot).collect::<Vec<_>>(), vec![7, 9], "sorted by slot");
+        assert!(pools.iter().all(|p| (p.adult.n - 10.0).abs() < 1e-12));
+        assert!((pools.iter().map(Pool::carbon).sum::<f64>() - c).abs() <= 1e-15 * c);
     }
 
 }
