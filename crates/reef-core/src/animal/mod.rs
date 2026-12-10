@@ -83,6 +83,28 @@ pub struct Forager {
     /// Female or male: the `represents` real animals it stands for are all of its sex
     /// (`spawn::female_of`). Format 17.
     pub female: bool,
+    /// Aragonite CaCO3 held in its shell, mol. Format 22.
+    #[serde(default)]
+    pub shell_mol: f64,
+}
+
+/// An empty aragonite shell left on the substrate when a shelled animal dies.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EmptyShell {
+    pub species: u16,
+    pub layer: Layer3,
+    pub x: f32,
+    pub y: f32,
+    pub shell_mol: f64,
+}
+
+/// Elements held in `mol` of aragonite shell (CaCO3: 1 Ca, 1 C, 3 O).
+pub fn shell_elements(mol: f64) -> Elements {
+    if mol == 0.0 {
+        Elements::default()
+    } else {
+        Elements { c: mol, o: 3.0 * mol, ca: mol, ..Elements::default() }
+    }
 }
 
 /// The eggs and larvae one female spawned at one time, drifting in the open water (framework
@@ -168,6 +190,9 @@ pub struct Animals {
     /// The hidden animals of swarm species, one pool per species and surface slot, in slot
     /// order (design 2026-12-10-copepod-pools-design.md). Format 18.
     pub pools: Vec<pool::Pool>,
+    /// Empty CaCO3 shells resting on rock or sand. Format 22.
+    #[serde(default)]
+    pub shells: Vec<EmptyShell>,
     /// What happened to the animals since the tank day began, and over the whole day before.
     pub today: AnimalDay,
     pub yesterday: AnimalDay,
@@ -186,6 +211,7 @@ impl PartialEq for Animals {
             && self.next_id == other.next_id
             && self.water == other.water
             && self.pools == other.pools
+            && self.shells == other.shells
             && self.today == other.today
             && self.yesterday == other.yesterday
     }
@@ -278,6 +304,7 @@ impl Forager {
             on_glass: false,
             blocked: false,
             female: true,
+            shell_mol: def.body.c_adult * def.body.shell_mol_per_c,
         }
     }
 }
@@ -320,6 +347,7 @@ impl Animals {
             next_id: 0,
             water: SpawnWater::default(),
             pools: Vec::new(),
+            shells: Vec::new(),
             today: AnimalDay::default(),
             yesterday: AnimalDay::default(),
             today_by_species: Vec::new(),
@@ -370,7 +398,11 @@ impl Animals {
                 + self.foragers.iter().map(|f| f.a.carbon()).sum::<f64>()
                 + self.water.cohorts.iter().map(Cohort::carbon).sum::<f64>()
                 + self.pools.iter().map(pool::Pool::carbon).sum::<f64>();
-        if c == 0.0 { Elements::default() } else { biomass_elements().scaled(c) }
+        let mut e = if c == 0.0 { Elements::default() } else { biomass_elements().scaled(c) };
+        let shell: f64 = self.foragers.iter().map(|f| f.shell_mol).sum::<f64>()
+            + self.shells.iter().map(|s| s.shell_mol).sum::<f64>();
+        e.add(shell_elements(shell));
+        e
     }
 
     /// Checks every animal's numbers and dials: finite, amounts not negative, a known species
@@ -507,6 +539,7 @@ pub(crate) mod tests {
             on_glass: false,
             blocked: false,
             female: id % 2 == 0,
+            shell_mol: def.body.c_adult * def.body.shell_mol_per_c,
         }
     }
 

@@ -12,6 +12,7 @@ pub fn upgrade(mut w: crate::world::World) -> crate::world::World {
         }
         f.a.c /= 3.0;
         f.a.reserve /= 3.0;
+        f.shell_mol /= 3.0;
         let original = f.clone();
         w.animals.foragers.push(original);
         for _ in 0..2 {

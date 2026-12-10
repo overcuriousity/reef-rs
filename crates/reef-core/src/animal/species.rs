@@ -100,6 +100,9 @@ pub struct AnimalBody {
     /// animal that swims or drifts; read for crawlers only).
     #[serde(default)]
     pub sink_speed: f64,
+    /// Aragonite CaCO3 shell built per mol of structural carbon (0 for shell-less species).
+    #[serde(default)]
+    pub shell_mol_per_c: f64,
 }
 
 impl AnimalBody {
@@ -432,6 +435,7 @@ impl AnimalDef {
             ("body.temp_max", b.temp_max),
             ("body.sink_speed", b.sink_speed),
             ("body.speed_swim", b.speed_swim),
+            ("body.shell_mol_per_c", b.shell_mol_per_c),
         ] {
             number(what, v)?;
         }

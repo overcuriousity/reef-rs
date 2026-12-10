@@ -65,6 +65,8 @@ pub struct AnimalOut {
     pub d_h2o: f64,
     /// Change of its structural and its reserve carbon.
     pub d_c: f64,
+    /// Positive structural carbon newly built during growth this step, mol C.
+    pub grew_c: f64,
     pub d_reserve: f64,
     pub d_harm: f32,
     /// Carbon eaten this step (before faeces).
@@ -179,6 +181,7 @@ pub fn body_step_with(
         c += grow;
         reserve -= grow + grow_resp;
         burnt += grow_resp;
+        out.grew_c = grow;
     }
     here[Field::O2 as usize] -= burnt;
     here[Field::Dic as usize] += burnt;

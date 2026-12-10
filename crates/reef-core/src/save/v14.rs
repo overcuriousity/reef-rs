@@ -264,6 +264,7 @@ impl Animals {
                     on_glass: f.on_glass,
                     blocked: f.blocked,
                     female: true,
+                    shell_mol: 0.0,
                 }
             })
             .collect();

@@ -1030,6 +1030,18 @@ impl World {
             f.a.stage = 0;
             f.a.c = c;
             f.a.reserve = 0.0;
+            f.shell_mol = c * def.body.shell_mol_per_c;
+            if f.shell_mol > 0.0 {
+                let d = f.shell_mol
+                    .min(self.pool[Field::Ca as usize].max(0.0))
+                    .min(self.pool[Field::Dic as usize].max(0.0))
+                    .min(0.5 * self.pool[Field::Alk as usize].max(0.0));
+                self.pool[Field::Ca as usize] -= d;
+                self.pool[Field::Dic as usize] -= d;
+                self.pool[Field::Alk as usize] -= 2.0 * d;
+                self.ledger.water_o -= d;
+                f.shell_mol = d;
+            }
             f.a.x = fx as f32 + rng.unit() as f32;
             f.a.y = fy as f32 + rng.unit() as f32;
             f.a.heading = (rng.unit() * std::f64::consts::TAU) as f32;
@@ -1491,6 +1503,7 @@ impl World {
                 let walkers = self.animals.forager_count(true);
                 let f = self.animals.foragers.remove(k);
                 self.ledger.exported.add(crate::inventory::biomass_elements().scaled(f.a.carbon()));
+                self.ledger.exported.add(crate::animal::shell_elements(f.shell_mol));
                 self.walkers_changed(walkers);
                 self.events.push(Event::AnimalRemoved { id, step: self.step });
             }
@@ -1571,6 +1584,7 @@ impl World {
         f.a.signature = std::array::from_fn(|_| sigma * rng.gauss() as f32);
         let walkers = self.animals.forager_count(true);
         self.ledger.imported.add(crate::inventory::biomass_elements().scaled(f.a.carbon()));
+        self.ledger.imported.add(crate::animal::shell_elements(f.shell_mol));
         self.animals.next_id += 1;
         self.animals.foragers.push(f);
         self.walkers_changed(walkers);
@@ -2215,12 +2229,39 @@ impl World {
     /// count of living glass walkers went from none to some.
     fn water_turn(&mut self, pool_m3: f64) -> bool {
         use crate::animal::larvae::{drop_empty, step_water};
+        let dt_s = COR_EVERY as f64 * DT_S;
+        // Empty aragonite shells dissolve slowly when water is under-saturated (omega < 1).
+        if !self.animals.shells.is_empty() && pool_m3 > 0.0 {
+            let ph = &self.params.physics;
+            let omega = crate::carbonate::solve(
+                self.pool[Field::Dic as usize] / pool_m3,
+                self.pool[Field::Alk as usize] / pool_m3,
+                self.pool[Field::Ca as usize] / pool_m3,
+                self.temp_c,
+                ph.salinity,
+                ph.rho_sw,
+            )
+            .omega_arag;
+            if omega < 1.0 {
+                let frac = ((1.0 - omega) * 0.02 * (dt_s / 86_400.0)).clamp(0.0, 1.0);
+                let mut total_d = 0.0;
+                for sh in &mut self.animals.shells {
+                    let d = sh.shell_mol * frac;
+                    sh.shell_mol -= d;
+                    total_d += d;
+                }
+                self.pool[Field::Ca as usize] += total_d;
+                self.pool[Field::Dic as usize] += total_d;
+                self.pool[Field::Alk as usize] += 2.0 * total_d;
+                self.ledger.water_o += total_d;
+                self.animals.shells.retain(|sh| sh.shell_mol >= 1e-12);
+            }
+        }
         let water = &self.animals.water;
         if water.cohorts.is_empty() && water.sperm.iter().all(|&s| s == 0.0) {
             return false;
         }
         let walkers_before = self.animals.forager_count(true) > 0;
-        let dt_s = COR_EVERY as f64 * DT_S;
         let out = step_water(&mut self.animals.water, &self.animals.defs, pool_m3, self.temp_c, dt_s);
         let b = out.burnt_c;
         self.pool[Field::O2 as usize] -= b;
@@ -2283,6 +2324,7 @@ impl World {
         f.a.stage = 0;
         f.a.c = represents * c.c_each;
         f.a.reserve = 0.0;
+        f.shell_mol = 0.0;
         (f.a.layer, f.a.x, f.a.y) = (layer, fx as f32 + 0.5, fy as f32 + 0.5);
         f.a.heading = (rng.unit() * std::f64::consts::TAU) as f32;
         f.a.signature = std::array::from_fn(|k| c.signature[k] + noise * rng.gauss() as f32);
@@ -2583,11 +2625,61 @@ impl World {
         if r.died {
             self.animals.today.died += real;
             self.animals.species_today_mut(f.a.species).died += real;
+            if f.shell_mol > 0.0 {
+                let mut sy = f.a.y as f64;
+                let max_y = (self.grid.h * FINE).saturating_sub(1) as f64;
+                while sy + 1.0 <= max_y {
+                    match crate::animal::senses::where_is(self, f.a.layer, f.a.x as usize, (sy + 1.0) as usize) {
+                        crate::animal::senses::Spot::Water => sy += 1.0,
+                        crate::animal::senses::Spot::Surface { .. } => {
+                            sy += 1.0;
+                            break;
+                        }
+                        _ => break,
+                    }
+                }
+                self.animals.shells.push(crate::animal::EmptyShell {
+                    species: f.a.species,
+                    layer: f.a.layer,
+                    x: f.a.x,
+                    y: sy as f32,
+                    shell_mol: f.shell_mol,
+                });
+            }
             return false;
         }
         f.a.c += r.d_c;
         f.a.reserve = (f.a.reserve + r.d_reserve).max(0.0);
         f.a.harm = (f.a.harm + r.d_harm).clamp(0.0, 1.0);
+        let shell_per_c = self.animals.defs[f.a.species as usize].body.shell_mol_per_c;
+        if r.grew_c > 0.0 && shell_per_c > 0.0 && cache.vol.pool_m3 > 0.0 {
+            let ph = &self.params.physics;
+            let pm3 = cache.vol.pool_m3;
+            let omega = crate::carbonate::solve(
+                self.pool[Field::Dic as usize] / pm3,
+                self.pool[Field::Alk as usize] / pm3,
+                self.pool[Field::Ca as usize] / pm3,
+                self.temp_c,
+                ph.salinity,
+                ph.rho_sw,
+            )
+            .omega_arag;
+            if omega > 1.0 {
+                let want = r.grew_c * shell_per_c;
+                let avail = self.pool[Field::Ca as usize]
+                    .max(0.0)
+                    .min(self.pool[Field::Dic as usize].max(0.0))
+                    .min(0.5 * self.pool[Field::Alk as usize].max(0.0));
+                let d_shell = want.min(0.25 * avail).max(0.0);
+                if d_shell > 0.0 {
+                    self.pool[Field::Ca as usize] -= d_shell;
+                    self.pool[Field::Dic as usize] -= d_shell;
+                    self.pool[Field::Alk as usize] -= 2.0 * d_shell;
+                    self.ledger.water_o -= d_shell;
+                    f.shell_mol += d_shell;
+                }
+            }
+        }
         if r.ate_c > 0.0 {
             f.a.since_meal_s = 0.0;
         }
@@ -9978,7 +10070,7 @@ mod keeper_animals {
         w.apply(add("trochus", Layer3::Rock, false, fx, fy)).unwrap();
         let start = w.inventory();
         let id = w.animals.foragers[0].a.id;
-        let carbon = w.animals.foragers[0].a.carbon();
+        let carbon = w.animals.foragers[0].a.carbon() + w.animals.foragers[0].shell_mol;
         let exported = w.ledger.exported.c;
         w.apply(Command::RemoveAnimal { id }).unwrap();
         assert!(w.animals.foragers.is_empty());
@@ -9996,5 +10088,95 @@ mod keeper_animals {
         let copepod = w.animals.list[0].id;
         let e = w.apply(Command::RemoveAnimal { id: copepod }).unwrap_err();
         assert!(e.to_string().contains("swarm"), "{e}");
+    }
+
+    #[test]
+    fn trochus_growth_calcifies_shell_and_conserves_ca_c_o_and_alk() {
+        let mut w = world();
+        w.equip.doser.ca_target = 0.0;
+        w.equip.doser.alk_target = 0.0;
+        let (fx, fy) = w.rock_sites()[0];
+        let def = w.animals.defs[1].clone();
+        let mut f = crate::animal::Forager::of(&def, 1, 99);
+        f.a.stage = 0;
+        f.a.c = 0.01 * def.body.c_adult;
+        f.a.reserve = 0.25 * f.a.c;
+        f.shell_mol = f.a.c * def.body.shell_mol_per_c;
+        (f.a.x, f.a.y) = (fx as f32 + 0.5, fy as f32 + 0.5);
+        w.animals.foragers.push(f);
+        let start = w.inventory();
+        let shell0 = w.animals.foragers[0].shell_mol;
+        let ca0 = w.pool[crate::fields::Field::Ca as usize];
+        let alk0 = w.pool[crate::fields::Field::Alk as usize];
+        for _ in 0..6 {
+            w.step();
+        }
+        let d_shell = w.animals.foragers[0].shell_mol - shell0;
+        assert!(d_shell > 0.0, "growing trochus should calcify aragonite shell");
+        assert!(w.pool[crate::fields::Field::Ca as usize] < ca0, "calcification consumes Ca");
+        assert!(w.pool[crate::fields::Field::Alk as usize] < alk0, "calcification consumes Alk");
+        assert!(w.drift_since(start) < 1e-11, "drift={}", w.drift_since(start));
+    }
+
+    #[test]
+    fn low_alk_caps_trochus_calcification_without_negative_alk() {
+        let mut w = world();
+        w.equip.doser.alk_target = 0.0;
+        w.pool[crate::fields::Field::Alk as usize] = 1e-9;
+        let (fx, fy) = w.rock_sites()[0];
+        let def = w.animals.defs[1].clone();
+        let mut f = crate::animal::Forager::of(&def, 1, 100);
+        f.a.stage = 0;
+        f.a.c = 0.01 * def.body.c_adult;
+        f.a.reserve = 0.25 * f.a.c;
+        f.shell_mol = f.a.c * def.body.shell_mol_per_c;
+        (f.a.x, f.a.y) = (fx as f32 + 0.5, fy as f32 + 0.5);
+        w.animals.foragers.push(f);
+        for _ in 0..6 {
+            w.step();
+        }
+        assert!(w.pool[crate::fields::Field::Alk as usize] >= 0.0, "Alk went negative");
+        assert!(w.pool[crate::fields::Field::Ca as usize] >= 0.0, "Ca went negative");
+    }
+
+    #[test]
+    fn dead_trochus_drops_empty_shell_on_substrate_and_conserves_inventory() {
+        let mut w = world();
+        let (fx, fy) = w.rock_sites()[0];
+        let def = w.animals.defs[1].clone();
+        let mut f = crate::animal::Forager::of(&def, 1, 101);
+        f.a.c = 0.0;
+        f.a.reserve = 0.0;
+        f.shell_mol = 0.021;
+        (f.a.x, f.a.y) = (fx as f32 + 0.5, (fy.saturating_sub(2)) as f32 + 0.5);
+        w.animals.foragers.push(f);
+        let start = w.inventory();
+        for _ in 0..6 {
+            w.step();
+        }
+        assert!(w.animals.foragers.is_empty(), "trochus should die");
+        assert_eq!(w.animals.shells.len(), 1, "dead trochus should leave an empty shell");
+        assert!((w.animals.shells[0].shell_mol - 0.021).abs() < 1e-12);
+        let sh = w.animals.shells[0];
+        assert!(
+            matches!(
+                crate::animal::senses::where_is(&w, sh.layer, sh.x as usize, sh.y as usize),
+                crate::animal::senses::Spot::Surface { .. } | crate::animal::senses::Spot::Water
+            ),
+            "empty shell should rest on a valid cell"
+        );
+        assert!(w.drift_since(start) < 1e-11, "drift={}", w.drift_since(start));
+        // Under-saturated water (omega < 1) dissolves empty shell conserving Ca/C/O
+        w.equip.doser.alk_target = 0.0;
+        w.equip.doser.ca_target = 0.0;
+        w.pool[crate::fields::Field::Alk as usize] = 0.05;
+        w.pool[crate::fields::Field::Dic as usize] = 0.5;
+        let start2 = w.inventory();
+        let before = w.animals.shells[0].shell_mol;
+        for _ in 0..6 {
+            w.step();
+        }
+        assert!(w.animals.shells[0].shell_mol < before, "shell should dissolve when omega < 1");
+        assert!(w.drift_since(start2) < 1e-11, "dissolution drift={}", w.drift_since(start2));
     }
 }
