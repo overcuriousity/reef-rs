@@ -855,6 +855,7 @@ impl World {
     /// (its first cell's light below its mean `night_light`), as whole single animals at its
     /// cells, the step's due heads rounded to a whole number by chance. Heads born and died are
     /// counted as whole numbers, rounded by chance.
+    #[cfg(test)]
     pub(crate) fn pools_turn(&mut self, cache: &Cache) {
         self.pools_turn_with_o2(cache, 1.0);
     }

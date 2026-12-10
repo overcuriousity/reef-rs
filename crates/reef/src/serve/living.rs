@@ -180,6 +180,8 @@ pub fn world_part(world: &World) -> Value {
             let mut reserve_max_sum = 0.0f64;
             let mut harm_weighted = 0.0f64;
             let mut brooding = 0u64;
+            let mut resting = 0u64;
+            let is_forager = def.plan == reef_core::animal::species::AnimalPlan::Forager;
             for a in world
                 .animals
                 .list
@@ -193,9 +195,14 @@ pub fn world_part(world: &World) -> Value {
                 reserve_max_sum += def.body.reserve_max * a.c;
                 harm_weighted += f64::from(a.harm) * rep;
                 if a.brood_s > 0.0 {
-                    brooding += u64::from(def.represents);
+                    if is_forager {
+                        resting += u64::from(def.represents);
+                    } else {
+                        brooding += u64::from(def.represents);
+                    }
                 }
             }
+            let shells = world.animals.shells.iter().filter(|s| s.species == sp).count() as u64;
             let mut hidden = 0.0f64;
             for p in world.animals.pools.iter().filter(|p| p.species == sp) {
                 let h = p.heads();
@@ -227,6 +234,7 @@ pub fn world_part(world: &World) -> Value {
                 "visible_heads": visible,
                 "hidden_heads": hidden,
                 "larvae": larvae,
+                "shells": shells,
                 "carbon_c": carbon_c,
                 "metabolism": {
                     "eaten_c": d.eaten_c,
@@ -237,6 +245,7 @@ pub fn world_part(world: &World) -> Value {
                     "eggs": d.eggs,
                     "settled": d.settled,
                     "brooding": brooding,
+                    "resting": resting,
                 },
                 "wellbeing": {
                     "reserve_share": if reserve_max_sum > 0.0 { reserve_sum / reserve_max_sum } else { 0.0 },
@@ -292,12 +301,33 @@ pub fn world_part(world: &World) -> Value {
         })
         .collect();
 
+    let shells_list: Vec<Value> = world
+        .animals
+        .shells
+        .iter()
+        .map(|s| {
+            let name = world.animals.defs.get(usize::from(s.species)).map(|d| d.name.as_str()).unwrap_or("");
+            let layer = match s.layer {
+                reef_core::animal::Layer3::Rock => "rock",
+                reef_core::animal::Layer3::Front => "front",
+                reef_core::animal::Layer3::Back => "back",
+            };
+            json!({
+                "species": name,
+                "layer": layer,
+                "x": s.x,
+                "y": s.y,
+                "shell_mol": s.shell_mol,
+            })
+        })
+        .collect();
     json!({
         "step": world.step,
         "day": world.step / STEPS_PER_DAY,
         "window_days": WINDOW_DAYS,
         "corals": corals,
         "animals": animals,
+        "shells": shells_list,
         "microbes": microbes,
     })
 }
@@ -823,5 +853,29 @@ mod tests {
         assert_eq!(photo["delta_30d"]["born"], 1);
         assert_eq!(photo["delta_30d"]["days"], 1, "Born event must not synthesize a 0.0 carbon Day 0 baseline");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resting_male_trochus_reports_resting_and_not_brooding_and_exposes_shells() {
+        let mut w = crate::test_world::small(3, 0);
+        w.animals.foragers.clear();
+        let def = w.animals.defs[1].clone();
+        let mut f = reef_core::animal::Forager::of(&def, 1, 99);
+        f.a.female = false;
+        f.a.brood_s = 3600.0;
+        w.animals.foragers.push(f);
+        w.animals.shells.push(reef_core::animal::EmptyShell {
+            species: 1,
+            layer: reef_core::animal::Layer3::Rock,
+            x: 10.0,
+            y: 10.0,
+            shell_mol: 0.02,
+        });
+        let out = world_part(&w);
+        let trochus = out["animals"].as_array().unwrap().iter().find(|a| a["name"] == "trochus").unwrap();
+        assert_eq!(trochus["reproduction"]["brooding"], 0);
+        assert_eq!(trochus["reproduction"]["resting"], 1);
+        assert_eq!(trochus["shells"], 1);
+        assert_eq!(out["shells"].as_array().unwrap().len(), 1);
     }
 }

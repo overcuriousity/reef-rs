@@ -663,21 +663,37 @@ fn layer(world: &World, name: &str) -> Result<Value, InspectError> {
         }),
         "animals" => {
             let defs = &world.animals.defs;
-            let mut heads = vec![vec![0u32; g.w * g.h]; defs.len()];
+            let mut heads = vec![vec![0.0f64; g.w * g.h]; defs.len()];
             for a in world.animals.list.iter().chain(world.animals.foragers.iter().map(|f| &f.a)) {
                 let (x, y) = (a.x.max(0.0) as usize / FINE, a.y.max(0.0) as usize / FINE);
-                if let Some(per) = heads.get_mut(usize::from(a.species))
+                let sp = usize::from(a.species);
+                if let Some(per) = heads.get_mut(sp)
                     && x < g.w
                     && y < g.h
                 {
-                    per[y * g.w + x] += 1;
+                    let rep = defs.get(sp).map_or(1, |d| d.represents);
+                    per[y * g.w + x] += f64::from(rep);
                 }
             }
-            let values = (0..g.w * g.h).map(|i| Some(heads.iter().map(|h| f64::from(h[i])).sum::<f64>())).collect();
+            for p in &world.animals.pools {
+                let sp = usize::from(p.species);
+                let Some(per) = heads.get_mut(sp) else { continue };
+                let (x, y) = match world.slot_place(p.slot as usize) {
+                    reef_core::world::SlotPlace::Rock(s) if s < g.n_slots() => g.cell_of(s),
+                    reef_core::world::SlotPlace::Front(s) if s < fg.n_slots() => fg.cell_of(s),
+                    _ => continue,
+                };
+                if x < g.w && y < g.h {
+                    per[y * g.w + x] += p.heads();
+                }
+            }
+            let rounded: Vec<Vec<u32>> =
+                heads.iter().map(|h| h.iter().map(|v| v.round().max(0.0) as u32).collect()).collect();
+            let values = (0..g.w * g.h).map(|i| Some(heads.iter().map(|h| h[i]).sum::<f64>())).collect();
             // every layer's animals are counted in the rock layer's cells: the front has none
             let mut v = cells(values, vec![None; fg.w * fg.h], "animals", false);
             v["species"] =
-                Value::Array(defs.iter().zip(&heads).map(|(d, h)| json!({ "name": d.name, "heads": h })).collect());
+                Value::Array(defs.iter().zip(&rounded).map(|(d, h)| json!({ "name": d.name, "heads": h })).collect());
             v
         }
         _ => return Err(InspectError::NotFound(format!("no layer {name}"))),
@@ -707,6 +723,7 @@ fn animal(world: &World, id: u32) -> Result<Value, InspectError> {
         (Layer3::Front, _) => "front",
         (Layer3::Back, _) => "back",
     };
+    let is_forager = def.plan == reef_core::animal::species::AnimalPlan::Forager;
     let mut v = json!({
         "id": id,
         "species": def.name,
@@ -721,7 +738,8 @@ fn animal(world: &World, id: u32) -> Result<Value, InspectError> {
         "reserve_share": if full > 0.0 { a.reserve / full } else { 0.0 },
         "age_days": a.age_s / 86_400.0,
         "since_meal_h": a.since_meal_s / 3_600.0,
-        "brooding": a.brood_s > 0.0,
+        "brooding": !is_forager && a.brood_s > 0.0,
+        "resting": is_forager && a.brood_s > 0.0,
         "harm": a.harm,
         "represents": def.represents,
     });
@@ -732,6 +750,7 @@ fn animal(world: &World, id: u32) -> Result<Value, InspectError> {
     if let Some(f) = forager {
         v["sex"] = json!(if f.a.female { "female" } else { "male" });
         v["blocked_steps"] = json!(f.state.blocked_steps);
+        v["shell_mol"] = json!(f.shell_mol);
     }
     Ok(v)
 }
@@ -1288,6 +1307,7 @@ mod tests {
         let g = w.grid.clone();
         let one = w.animals.list[0].clone();
         w.animals.list.clear();
+        w.animals.pools.clear();
         // three in fine cells (4.5, 2.9) and (5.9, 3.1) of cell (2, 1), one in cell (0, 0)
         for (id, x, y) in [(1, 4.5, 2.9), (2, 5.9, 3.1), (3, 5.0, 2.0), (4, 0.2, 0.2)] {
             w.animals.list.push(Animal { id, x, y, ..one.clone() });
@@ -1414,6 +1434,44 @@ mod tests {
         assert_eq!(v["species"][1]["name"], "trochus");
         assert_eq!(heads.iter().map(|h| h.as_u64().unwrap()).sum::<u64>(), 1);
         assert_eq!(heads[w.grid.w + 2].as_u64(), Some(1));
+    }
+
+    #[test]
+    fn inspect_animals_layer_includes_represents_and_hidden_pools_and_separates_resting() {
+        let mut w = world(7);
+        let mut t = w.animals.list[0].clone();
+        w.animals.list.clear();
+        w.animals.foragers.clear();
+        w.animals.pools.clear();
+        let mut f = snail(&w, 55, 4.5, 2.9);
+        f.a.female = false;
+        f.a.brood_s = 3600.0;
+        w.animals.foragers.push(f);
+        let a_info = answer(&w, &Question::Animal { id: 55 }, false).unwrap();
+        assert_eq!(a_info["brooding"], false);
+        assert_eq!(a_info["resting"], true);
+
+        // Add 1 visible Tisbe + 500 pooled Tisbe in rock slot 0.
+        t.id = 100;
+        t.x = 4.5;
+        t.y = 2.9;
+        w.animals.list.push(t);
+        w.animals.pools.push(reef_core::animal::pool::Pool {
+            slot: 0,
+            species: 0,
+            young: reef_core::animal::pool::Heads { n: 200.0, c: 1e-6, reserve: 1e-7, harm: 0.0 },
+            adult: reef_core::animal::pool::Heads { n: 300.0, c: 2e-6, reserve: 2e-7, harm: 0.0 },
+            dials: reef_core::behaviour::Dials([0.0; reef_core::behaviour::N_DIALS]),
+            waiting: 0.0,
+        });
+        let v = answer(&w, &Question::Layer { name: "animals".into() }, false).unwrap();
+        let tisbe_heads: u64 = v["species"][0]["heads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h.as_u64().unwrap())
+            .sum();
+        assert_eq!(tisbe_heads, 501, "1 visible + 500 hidden pool heads");
     }
 
     #[test]

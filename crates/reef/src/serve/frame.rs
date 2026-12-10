@@ -570,7 +570,7 @@ pub fn hello(world: &World, max_viewers: usize) -> Hello {
         steps_per_day: STEPS_PER_DAY,
         band_full_umol: full_lamp(world),
         scatter: world.params.light.scatter,
-        scatter_reach: world.params.light.scatter_reach,
+        scatter_reach: 0.0,
         utc_offset_minutes: world.clock.utc_offset_min,
     }
 }
@@ -1229,7 +1229,7 @@ mod tests {
         );
         assert!(h.band_full_umol.iter().all(|v| *v >= 0.0) && h.band_full_umol.iter().any(|v| *v > 0.0));
         assert_eq!(h.scatter, w.params.light.scatter);
-        assert_eq!(h.scatter_reach, w.params.light.scatter_reach);
+        assert_eq!(h.scatter_reach, 0.0);
         assert_eq!(h.utc_offset_minutes, 90);
     }
 

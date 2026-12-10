@@ -136,15 +136,17 @@ mod tests {
                 since_meal_s: 0.0,
                 brood_s: 0.0,
                 harm: 0.0,
-                signature: def.scent,
+                signature: [0.0; reef_core::animal::species::SCENT_LEN],
                 dials: reef_core::animal::rule::starting_dials(&def.dials),
                 on_surface: true,
                 on_face: false,
+                female: true,
+                mated_broods: 0,
             },
             state: reef_core::animal::rule::RuleState::default(),
             on_glass: false,
             blocked: false,
-            female: true,
+            shell_mol: def.body.c_adult * def.body.shell_mol_per_c,
         }
     }
 

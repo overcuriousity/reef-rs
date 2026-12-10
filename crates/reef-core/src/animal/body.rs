@@ -317,6 +317,7 @@ pub(crate) fn reachable_c(w: &World, cache: &Cache, slot: usize, diet: &Diet) ->
 /// slot's pore particles, shared by the diet's weights, each of its real animals taking at most
 /// half of what is left (`intake`). Any slot: a surface's, or a glass tile's for a forager on
 /// the glass.
+#[cfg(test)]
 pub(crate) fn graze_slot(w: &World, cache: &Cache, def: &AnimalDef, slot: usize, eat: f32, dt_s: f64) -> Intake {
     graze_slot_scaled(w, cache, def, slot, eat, dt_s, 1.0)
 }

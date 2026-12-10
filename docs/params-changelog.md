@@ -2889,3 +2889,31 @@ Anoxic insides hold about 33 µmol/L of ammonium. The surface nitrifiers see abo
 | strata | reef/src/experiment/strata.rs:72-220 | places | 5 |
 | CLI count | reef/src/main.rs:402 | prints cells and slots | 5 |
 | tests that assume slot = cell | transport.rs, dynamics.rs, light.rs, strain.rs, frame.rs:323, 444 | updated where they size by `n_porous` | 1–5 |
+
+
+## 2026-12-10: Species audit fixes (save format 21 -> 22)
+
+Recorded from `docs/species-review-2026-12-10.md` and `docs/superpowers/specs/2026-12-10-species-audit-fixes-design.md`:
+
+- **Animals (shared physiology)**:
+  - `animal.body.stress_floor = 0.05` (both `tisbe` and `trochus`): prevents trace ambient TAN/NO2 (`< 5%` of `tan_tol`/`no2_tol`) from blocking healing and accumulating fatal `harm` in healthy tanks; healing is now smooth `heal_per_day * harm * (1 - stress) * dt_d`.
+  - Allometric scaling of intake (`M^0.75`) and locomotion (`M^(1/3)`), growth respiration (`GROW_RESP_SHARE = 0.25`, conserving C/N/P/O), Q10-scaled life-stage durations, and zero-mean `Animal::signature`.
+- **Trochus (`animals/trochus/species.toml`)**:
+  - `body.shell_mol_per_c = 10.5`: aragonite CaCO3 shell calcification (`CALCIFY` reaction) on structural growth, capped by Alk/Ca/Dic; dead snails drop an `EmptyShell` that dissolves only when aragonite `omega < 1.0`.
+  - `body.brood_reserve = 0.22` (above female spawn cost `0.18`), juvenile stage `365 d` (`c_share = 0.7`), adult `5114 d`, size maturity gate (`c >= 0.5 * c_adult`).
+  - `spawn.larva_mort_per_day = 1.5`, `spawn.larva_resp_mult = 15.0`; joint O2 budgeting across swarm, pools, foragers, and drifting larvae; `water.today.settled` booked only when a settler is placed.
+  - `senses.rs` face taste (`Front -> Depth::Face`), `Layer3::Front` water on `on_face`, depth-crossing no longer sets `blocked`, glass axis-aligned edge sliding, and earlier departure from bare glass (`6 h`).
+- **Tisbe (`animals/tisbe/species.toml`)**:
+  - Sexual reproduction: `Animal::{female, mated_broods}`, `body.female_share = 0.5`, `SPERMATOPHORE_BROODS = 4`, spatial mating in `swarm_turn`, and `female_share * adult.n / (adult.n + 1.0)` scaling in pools.
+  - `body.brood_size = 45.0`, `body.reserve_max = 0.65`, `body.brood_reserve = 0.55`, `breed_reserve` dial `0.55..0.65`, determinate `stage 0 c_share = 1.0`.
+  - Per-sub-step current resampling (`<= 0.5` fine cell) and wall-sliding for swimmers in `animal/motion.rs` (resolving front-left glass copepod pileup); gradual young starvation and size-scaled grazing in pools; release age clamped `<= lifespan_days`; 3x3 coral-touch sensing and `on_face` coral capture in `Layer::Front`.
+- **Corals (`species/pocillopora_damicornis/species.toml`, `species/pulsing_xenia/species.toml`, `params/default.toml`)**:
+  - Added `Field::Alk` (`2 * calc_max`) to coral `Demand` and calcification cap.
+  - Scaled Xenia pulsing `stir` and `pulse_cost` by extension `e`; capped Xenia crown light interception at `2.0 * FINE_M * colony.depth_m`; summed overlapping stalk crowns in `soft.rs::crown_areas`.
+  - Added `body.temp_min = 18.0` cold stress and Q10 scaling on symbiont `maint_sym`/`pmax`/`sym_growth_max`; capped `screen` host density at `host_c_m2`; removed dead `k_tan`, `k_no3`, `k_po4`, and `light.scatter_reach`.
+  - Eliminated hostless symbiont cells via `Colony::seed_host` + capped buried-cell tissue transfer; made `pulsing_xenia` non-aggressive (`reach_cells = 0.0`, `attack_rate = 0.0`, `attack_cost = 0.0`, `pulse_dark.start = 0.05`); gated coral attacks on `host_c > 0 && ext > 0.05` with additive daily cap and `sym_remnant` floor; fixed larval predation via `catch_copepods` independent of drifting microbes; fixed `CoralRule` and `coral::needs::feeds_on`.
+  - Pocillopora recruits now settle as 1-cell (`3 mm`, `depth_m = FINE_M`) juveniles that deepen proportionally with `skeleton_mol` before branching; added `stony.brood_cooldown_days = 29.5` and lunar brooding window (`moon_lit <= 0.15`).
+- **Microbes**:
+  - Diatom frustule silica is stored in living biomass (`Strain::{pool_si, pore_si}`, `Budget::d_biomass_si`) and released to particulate `Field::Opal` on lysis, grazing (micro-grazer, animal, coral drift), and culling; exported proportionally by skimmer and water change; `World::drift_since` verifies all 6 elements including `Si`.
+- **Save format `v21 -> v22`**:
+  - Added `save::v21` migration healing legacy doubled scent signatures, accumulated bogus harm, hostless coral symbiont cells (shed into detritus conserving all 6 elements), Trochus shells, Tisbe sex/mating, and Xenia attack parameters.
