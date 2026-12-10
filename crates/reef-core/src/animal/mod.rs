@@ -531,3 +531,5 @@ pub(crate) mod tests {
         assert!(a.check().unwrap_err().contains("animal 3"), "a forager species in the swarm's list");
     }
 }
+#[cfg(test)]
+mod snail_check;
