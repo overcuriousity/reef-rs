@@ -4,6 +4,12 @@
 //! rises when a field changes meaning or goes away; clients ignore fields they do not know.
 //! (Messages too may be added, and are ignored the same way.)
 //!
+//! Added within protocol 11 (copepod pools, 2026-12-10): `readings` gains `larvae_n`, the
+//! drifting eggs and larvae per m³ of open water; `GET /api/cell` answers `"copepods"`
+//! (`{"young","adult","c"}`: the heads hidden in the cell's slot and their carbon, mol C) for a
+//! slot that holds a pool, at the top for the drawn face and under `"back"` for the outline.
+//! Fields a page of protocol 11 may ignore, so the number stays.
+//!
 //! Added within protocol 11 (trochus spawning; stage 3, patch 2c): `GET /api/animal/{id}` of a
 //! forager answers `"sex"`, `"female"` or `"male"`. A field a page of protocol 11 may ignore,
 //! so the number stays.
@@ -274,7 +280,8 @@
 //!   µmol/L); `salinity` in PSU (a fixed parameter of the tank); `pom_c` (particles) and
 //!   `drift_c` (drifting microbes, as the corals' food counts them) in mol C per m³;
 //!   `omega_arag` the aragonite saturation of the open water; `moon_lit` the lit share of the
-//!   moon's disc at the tank's time, 0 (new moon) to 1 (full moon).
+//!   moon's disc at the tank's time, 0 (new moon) to 1 (full moon); `larvae_n` the drifting
+//!   eggs and larvae of all cohorts per m³ of open water.
 //! - `colonies`: the coral colonies, in the order the tank keeps them (the shapes picture's
 //!   colony indices point into it), each `{"id","species","form","layer","cells","alive",
 //!   "flow","adrift"}`: `species` the index into hello's `species`, `form` into that species'
@@ -745,6 +752,7 @@ mod tests {
             ("drift_c", r.drift_c),
             ("omega_arag", r.omega_arag),
             ("moon_lit", r.moon_lit),
+            ("larvae_n", r.larvae_n),
         ] {
             assert!(close(&v["readings"][name], x), "{name}: {} vs {x}", v["readings"][name]);
         }
@@ -842,7 +850,7 @@ mod tests {
         let v: Value = serde_json::from_str(&encode_hello(&hello(&w, 20))).unwrap();
         let (tisbe, trochus) = (&v["animal_species"][0], &v["animal_species"][1]);
         assert_eq!((tisbe["sold"].as_bool(), tisbe["suggested"].is_null()), (Some(false), true));
-        assert_eq!(tisbe["represents"], 10);
+        assert_eq!(tisbe["represents"], 1);
         assert_eq!((trochus["name"].as_str(), trochus["plan"].as_str()), (Some("trochus"), Some("Forager")));
         assert_eq!((trochus["sold"].as_bool(), trochus["represents"].as_u64()), (Some(true), Some(3)));
         assert_eq!(trochus["stock"], 8);

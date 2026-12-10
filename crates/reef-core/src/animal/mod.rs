@@ -9,6 +9,7 @@ pub mod crawl;
 pub mod breed;
 pub mod larvae;
 pub mod motion;
+pub mod pool;
 pub mod rule;
 pub mod seed;
 pub mod senses;
@@ -169,6 +170,9 @@ pub struct Animals {
     pub next_id: u64,
     /// The gametes and larvae in the open water. Format 17.
     pub water: SpawnWater,
+    /// The hidden animals of swarm species, one pool per species and surface slot, in slot
+    /// order (design 2026-12-10-copepod-pools-design.md). Format 18.
+    pub pools: Vec<pool::Pool>,
     /// What happened to the animals since the tank day began, and over the whole day before.
     pub today: AnimalDay,
     pub yesterday: AnimalDay,
@@ -259,6 +263,14 @@ impl Animals {
         self.defs.get(usize::from(species)).map_or(1, |d| u64::from(d.represents))
     }
 
+    /// The real animals of `species`: its simulated animals times `represents`, and the heads
+    /// hidden in its pools.
+    pub fn heads_of(&self, species: u16) -> f64 {
+        let single = self.list.iter().chain(self.foragers.iter().map(|f| &f.a)).filter(|a| a.species == species).count();
+        single as f64 * self.represented(species) as f64
+            + self.pools.iter().filter(|p| p.species == species).map(pool::Pool::heads).sum::<f64>()
+    }
+
     /// No animals, the built-in species.
     pub fn new() -> Animals {
         Animals {
@@ -267,6 +279,7 @@ impl Animals {
             foragers: Vec::new(),
             next_id: 0,
             water: SpawnWater::default(),
+            pools: Vec::new(),
             today: AnimalDay::default(),
             yesterday: AnimalDay::default(),
         }
@@ -278,7 +291,11 @@ impl Animals {
         let all = || self.list.iter().chain(self.foragers.iter().map(|f| &f.a));
         let n = all().map(|a| a.species as usize + 1).max().unwrap_or(0).max(self.defs.len());
         let n = self.water.cohorts.iter().map(|c| c.species as usize + 1).max().unwrap_or(0).max(n);
+        let n = self.pools.iter().map(|p| p.species as usize + 1).max().unwrap_or(0).max(n);
         let mut out = vec![0.0; n];
+        for p in &self.pools {
+            out[p.species as usize] += p.carbon();
+        }
         for a in all() {
             out[a.species as usize] += a.carbon();
         }
@@ -309,7 +326,8 @@ impl Animals {
         let c: f64 =
             self.list.iter().map(Animal::carbon).sum::<f64>()
                 + self.foragers.iter().map(|f| f.a.carbon()).sum::<f64>()
-                + self.water.cohorts.iter().map(Cohort::carbon).sum::<f64>();
+                + self.water.cohorts.iter().map(Cohort::carbon).sum::<f64>()
+                + self.pools.iter().map(pool::Pool::carbon).sum::<f64>();
         if c == 0.0 { Elements::default() } else { biomass_elements().scaled(c) }
     }
 
@@ -377,6 +395,31 @@ impl Animals {
             }
             if !c.net.is_valid() || !c.signature.iter().all(|v| v.is_finite()) {
                 return Err(at("its net or signature has a number that is no number or the wrong length"));
+            }
+        }
+        for (i, p) in self.pools.iter().enumerate() {
+            let at = |what: &str| format!("pool {i} (slot {}): {what}", p.slot);
+            if self.defs.get(p.species as usize).is_none_or(|d| d.pool.is_none()) {
+                return Err(at("not of a species that hides in pools"));
+            }
+            if i > 0 && (self.pools[i - 1].slot, self.pools[i - 1].species) >= (p.slot, p.species) {
+                return Err(at("pools out of slot order or twice"));
+            }
+            for (what, v) in [
+                ("young", p.young.n),
+                ("young carbon", p.young.c),
+                ("young reserve", p.young.reserve),
+                ("adults", p.adult.n),
+                ("adult carbon", p.adult.c),
+                ("adult reserve", p.adult.reserve),
+                ("waiting", p.waiting),
+            ] {
+                if !v.is_finite() || v < -1e-12 {
+                    return Err(at(&format!("{what} is {v}")));
+                }
+            }
+            if !p.dials.is_finite() || !p.young.harm.is_finite() || !p.adult.harm.is_finite() {
+                return Err(at("a dial or harm is not a number"));
             }
         }
         Ok(())
@@ -530,6 +573,22 @@ pub(crate) mod tests {
         a.list.push(Animal { species: 1, ..animal(3, 1.0, 1.0) });
         assert!(a.check().unwrap_err().contains("animal 3"), "a forager species in the swarm's list");
     }
+
+    #[test]
+    fn pools_are_counted_in_elements_and_checked() {
+        let def = &species::built_in_animals()[0];
+        let mut a = Animals::new();
+        let mut p = pool::Pool::new(0, 3, rule::starting_dials(&def.dials));
+        p.adult = pool::Heads { n: 5.0, c: 5.0 * def.body.c_adult, reserve: 0.0, harm: 0.0 };
+        a.pools.push(p.clone());
+        assert!((a.elements().c - p.carbon()).abs() <= 1e-18);
+        assert_eq!(a.carbon_by_species()[0], p.carbon());
+        assert_eq!(a.heads_of(0), 5.0);
+        assert!(a.check().is_ok());
+        a.pools[0].adult.n = -1.0;
+        assert!(a.check().unwrap_err().contains("pool"));
+    }
+
 }
 #[cfg(test)]
 mod snail_check;

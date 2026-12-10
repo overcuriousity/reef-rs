@@ -18,12 +18,13 @@
 // looks the same each time). When the count falls the newest motes go; when it rises new ones appear at open
 // places. Without open water there are none.
 //
-// Drawn (`draw`) at its place projected to its depth (projection.js), 2 art pixels across in
+// A third kind, larvae, follows the drifting eggs and larvae (`larvae_n`) and is always 1 art
+// pixel. Drawn (`draw`) at its place projected to its depth (projection.js), 2 art pixels across in
 // front of the rock layer, 1 behind, mixed toward the water behind as the scene hazes. A mote
 // behind the front of the rock layer is hidden where the rock layer's solids or the front
 // layer's are drawn over it.
 
-import { MOTES_PER_MOL_C_M3, MOTES_MOST } from "./palette.js";
+import { MOTES_PER_MOL_C_M3, MOTES_MOST, MOTES_PER_LARVA_M3, LARVA_MOTES_MOST } from "./palette.js";
 import { project, unproject, DEPTH } from "./projection.js";
 
 // The wobble's speed against the local speed of the water. Source: the plan's brief for the
@@ -73,6 +74,14 @@ const TRIES = [
 export function moteCount(conc, volumeScale = 1, perMol = MOTES_PER_MOL_C_M3) {
   if (typeof conc !== "number" || !(conc > 0)) return 0;
   return Math.min(MOTES_MOST, Math.floor(conc * volumeScale * perMol));
+}
+
+// The number of larva motes for a reading of `n` drifting eggs and larvae per m3:
+// floor(n x volumeScale x MOTES_PER_LARVA_M3), none for none or a missing reading, at most
+// LARVA_MOTES_MOST.
+export function larvaMoteCount(n, volumeScale = 1) {
+  if (typeof n !== "number" || !(n > 0)) return 0;
+  return Math.min(LARVA_MOTES_MOST, Math.floor(n * volumeScale * MOTES_PER_LARVA_M3));
 }
 
 // A small seeded generator, values in [0, 1).
@@ -179,15 +188,17 @@ export class Motes {
     // `{ x, y, depth, sprite, ... }` each (see the module docs), `sprite` 0 to 3
     this.snow = [];
     this.cell = [];
+    this.larva = [];
     this.wantSnow = 0;
     this.wantCell = 0;
+    this.wantLarva = 0;
     this.water = null;
     this.seen = [];
   }
 
   // The motes there are.
   get count() {
-    return this.snow.length + this.cell.length;
+    return this.snow.length + this.cell.length + this.larva.length;
   }
 
   // Drops every mote and starts the generator again (the step went back).
@@ -195,14 +206,16 @@ export class Motes {
     this.random = generator(SEED);
     this.snow = [];
     this.cell = [];
-    this.wantSnow = this.wantCell = 0;
+    this.larva = [];
+    this.wantSnow = this.wantCell = this.wantLarva = 0;
   }
 
-  // The readings of the frame (mol C per m3, missing or null: none); the motes follow with
-  // the next `step`.
-  setReadings(pomC, driftC) {
+  // The readings of the frame (`pomC`, `driftC` in mol C per m3, `larvae` drifting eggs and
+  // larvae per m3; missing or null: none); the motes follow with the next `step`.
+  setReadings(pomC, driftC, larvae) {
     this.wantSnow = moteCount(pomC);
     this.wantCell = moteCount(driftC);
+    this.wantLarva = larvaMoteCount(larvae);
   }
 
   // The water the motes move in, from `tank` (protocol.js: Tank, or anything with its
@@ -222,11 +235,12 @@ export class Motes {
   // kind to its reading.
   step(dtMs) {
     const dt = Math.max(0, dtMs) / 1000;
-    for (const list of [this.snow, this.cell]) {
+    for (const list of [this.snow, this.cell, this.larva]) {
       for (const m of list) this.move(m, dt);
     }
     this.fit(this.snow, this.wantSnow);
     this.fit(this.cell, this.wantCell);
+    this.fit(this.larva, this.wantLarva);
   }
 
   slabOf(depth) {
@@ -375,8 +389,9 @@ export class Motes {
   // Draws the motes into `pixels` (RGBA, the picture of the tank: its width is the tank's in
   // art pixels), each at its place projected to its depth: 2 x 2 art pixels in front of the
   // rock layer (depth under 0.3), else 1, and there only where neither layer's solids are
-  // drawn. `colourOf(mote, kind)` gives the mote's `[r, g, b]` (or null: not drawn), `kind`
-  // "snow" or "cell"; `scene.hazed(r, g, b, py, depth)` mixes it toward the water behind.
+  // drawn; a larva is always 1 art pixel. `colourOf(mote, kind)` gives the mote's `[r, g, b]`
+  // (or null: not drawn), `kind` "snow", "cell" or "larva"; `scene.hazed(r, g, b, py, depth)`
+  // mixes it toward the water behind.
   draw(pixels, scene, colourOf) {
     const W = this.water;
     if (!W || this.count === 0) return;
@@ -386,12 +401,13 @@ export class Motes {
     for (const [kind, list] of [
       ["snow", this.snow],
       ["cell", this.cell],
+      ["larva", this.larva],
     ]) {
       for (const m of list) {
         const rgb = colourOf(m, kind);
         if (!rgb) continue;
         const near = m.depth < W.frontEnd;
-        const size = near ? 2 : 1;
+        const size = near && kind !== "larva" ? 2 : 1;
         const [px, py] = project(tankW, m.x * cp, m.y * cp, m.depth);
         const x0 = Math.floor(px);
         const y0 = Math.floor(py);

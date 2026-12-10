@@ -99,7 +99,9 @@ export function animalAt(animals, placeAt, px, py) {
 // drawn before it covers it. An animal for which `spriteOf(i)` gives `{ sprite, colours }`
 // is drawn as that sprite (`{ w, h, px, ax, ay }`, palette indices, 0 clear) with its anchor
 // at its place, each index in `colours[index]`.
-export function drawAnimals(pixels, tankW, cellPx, animals, pass, colourOf, haze = null, hidden = null, spriteOf = null, placeAt = null) {
+// A one-pixel animal is mixed into what lies beneath at `alphaOf(i)` (0 to 1; 1 when not
+// given): a copepod is drawn at COPEPOD_ALPHA.
+export function drawAnimals(pixels, tankW, cellPx, animals, pass, colourOf, haze = null, hidden = null, spriteOf = null, placeAt = null, alphaOf = null) {
   if (!animals) return;
   const tankH = Math.floor(pixels.length / 4 / tankW);
   const at = placeAt ?? ((i) => {
@@ -123,9 +125,10 @@ export function drawAnimals(pixels, tankW, cellPx, animals, pass, colourOf, haze
     if (!rgb) continue;
     if (haze) rgb = haze(rgb[0], rgb[1], rgb[2], y, d);
     const o = (y * tankW + x) * 4;
-    pixels[o] = Math.round(rgb[0]);
-    pixels[o + 1] = Math.round(rgb[1]);
-    pixels[o + 2] = Math.round(rgb[2]);
+    const k = alphaOf ? alphaOf(i) : 1;
+    pixels[o] = Math.round(k * rgb[0] + (1 - k) * pixels[o]);
+    pixels[o + 1] = Math.round(k * rgb[1] + (1 - k) * pixels[o + 1]);
+    pixels[o + 2] = Math.round(k * rgb[2] + (1 - k) * pixels[o + 2]);
   }
 }
 

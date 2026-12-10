@@ -37,7 +37,8 @@ fn daily_meal_g(w: &World) -> f64 {
     let tissue: f64 = w.corals.colonies.iter().filter(|c| c.alive).map(|c| c.tissue_c()).sum();
     let mut c = p.feed_share_per_day * tissue;
     for (k, def) in w.animals.defs.iter().enumerate() {
-        let of: f64 = w.animals.list.iter().filter(|a| usize::from(a.species) == k).map(|a| a.carbon()).sum();
+        let of: f64 = w.animals.list.iter().filter(|a| usize::from(a.species) == k).map(|a| a.carbon()).sum::<f64>()
+            + w.animals.pools.iter().filter(|p| usize::from(p.species) == k).map(|p| p.carbon()).sum::<f64>();
         c += def.body.feed_share * of;
     }
     (c / p.food_c).min(p.feed_g_per_100l_day * w.cfg.gross_litres() / 100.0)
@@ -101,12 +102,13 @@ fn run(name: &'static str, mut w: World, threads: usize) -> (World, f64, u64) {
 #[ignore]
 fn copepods_thirty_days() {
     let mut with = tank();
-    assert!(!with.animals.list.is_empty(), "the rock brought copepods");
+    assert!(with.animals.heads_of(0) > 0.0, "the rock brought copepods");
     let grams = daily_meal_g(&with);
     println!("both tanks fed {grams:.4} g at noon every day");
     with.equip.feeder = reef_core::equipment::Feeder { times_s: vec![12 * 3600], grams };
     let mut without = with.clone();
     without.animals.list.clear();
+    without.animals.pools.clear();
     let ((w, drift, caught), (b, drift_b, _)) = rayon::join(|| run("with", with, 4), || run("without", without, 4));
     let (gp_w, gf_w, _, af_w) = microbes(&w);
     let (gp_b, gf_b, _, af_b) = microbes(&b);
@@ -119,6 +121,6 @@ fn copepods_thirty_days() {
     );
     assert!(drift < 1e-9 && drift_b < 1e-9, "the books close");
     assert!(caught > 0, "Pocillopora caught copepods");
-    assert!(!w.animals.list.is_empty(), "copepods still live after 30 days");
+    assert!(w.animals.heads_of(0) >= 1.0, "copepods still live after 30 days");
     assert!(af_w > 0.5 * af_b, "films are not eaten bare");
 }

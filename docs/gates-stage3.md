@@ -182,3 +182,26 @@ water's cohorts are a short list stepped once a body step (one per spawning fema
 of settled young would cost as foragers do (2b: about 1 % for 21 snails), bounded by
 `animal.max_foragers`. Both normal suites together: 2 min 54 s wall time with builds, 1,256 tests.
 
+
+## Copepod pools: speed (2026-12-10)
+
+Default tank (`reef new --seed 7 --start-unix 0`, made by each program), 2 threads, `reef bench
+--steps 780`, each file twice, one after another, on the cloud machine of this session (about
+2.4 times slower than the desktop the earlier rows were measured on, and noisier):
+
+| tank | program | ms a step |
+|---|---|---|
+| default (972 representatives of 10 = 9,720 copepods, all running the rule) | `stage3` at 465c1eb (before the pools) | 19.92, 21.97 |
+| default (9,723 copepods all hidden in 627 pools; empty pools added at every site on the first body step) | pools at 4179b18 | 20.45, 21.64 |
+| the same with 1 % of them (97) brought out as single animals (`pool::bring_out`) | pools | 20.97, 21.43 |
+| the same with every pool emptied (no copepods; empty pools at every site) | pools | 20.40, 20.78 |
+
+With against without copepods: 1.03 at most (gate 1.5×), inside the spread of two runs. The
+pools do not save measurable time against the old representatives either: on this tank the
+copepods were already a small share of a step (patch 1: about 9 %). Measured over 780 steps from
+a new tank, so the singles outside are those brought out, not a steady state; the multi-day probe
+reports the share outside.
+
+Both normal suites together after the pools: 5 min 31 s wall time with builds (core 142 s, reef
+189 s), 1,288 Rust tests; the page's node tests all pass but `rockform`'s timing test (0.64 s
+against 0.5 s on this machine, failing before the pools as well).

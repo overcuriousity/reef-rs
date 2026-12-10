@@ -2,7 +2,7 @@
 //! excretion and death, booked against the pool and the pores.
 
 use crate::animal::Animal;
-use crate::animal::species::{AnimalDef, Diet, Food};
+use crate::animal::species::{AnimalBody, AnimalDef, Diet, Food};
 use crate::fields::N_FIELDS;
 use crate::strain::Strain;
 use crate::world::{Cache, World};
@@ -50,6 +50,9 @@ pub struct AnimalOut {
     pub d_harm: f32,
     /// Carbon eaten this step (before faeces).
     pub ate_c: f64,
+    /// The chance it died in this step, before the draw decided (a pool takes this share of its
+    /// heads, `animal::pool`).
+    pub chance: f64,
     pub died: bool,
     /// Carbon that became particles because it died.
     pub dead_c: f64,
@@ -70,10 +73,25 @@ pub fn body_step(
     draw: f64,
     dt_s: f64,
 ) -> AnimalOut {
+    body_step_with(def, &def.body, g, ate, env, o2_share, draw, dt_s)
+}
+
+/// `body_step` with the body's numbers given: those of the species (`body_step`) or of a
+/// number of its animals together (`AnimalBody::scaled`, a pool).
+#[allow(clippy::too_many_arguments)]
+pub fn body_step_with(
+    def: &AnimalDef,
+    b: &AnimalBody,
+    g: &Animal,
+    ate: &Intake,
+    env: &AnimalEnv,
+    o2_share: f64,
+    draw: f64,
+    dt_s: f64,
+) -> AnimalOut {
     use crate::fields::Field;
     use crate::inventory::{BIOMASS_N_PER_C as RN, BIOMASS_P_PER_C as RP};
     const DAY_S: f64 = 86_400.0;
-    let b = &def.body;
     let dt_d = dt_s / DAY_S;
     let mut out = AnimalOut::default();
     // what goes into or out of the water where the animal is
@@ -166,6 +184,7 @@ pub fn body_step(
         hazard += (1.0 - breathe) * 24.0 / b.anoxia_hours;
     }
     let chance = 1.0 - (-hazard * dt_d).exp();
+    out.chance = chance;
     out.died = draw < chance || c < 0.5 * b.c_egg;
     if out.died {
         let dead = c + reserve;
@@ -183,7 +202,7 @@ pub fn body_step(
 }
 
 /// Adds `d` to the open water (`None`) or to a slot's pore water in `out`.
-fn add_at(out: &mut AnimalOut, at: Option<usize>, d: &[f64; N_FIELDS]) {
+pub(crate) fn add_at(out: &mut AnimalOut, at: Option<usize>, d: &[f64; N_FIELDS]) {
     let target = match at {
         None => &mut out.d_pool,
         Some(slot) => match out.d_pore.iter().position(|(s, _)| *s == slot) {
@@ -262,15 +281,32 @@ pub(crate) fn reachable_c(w: &World, cache: &Cache, slot: usize, diet: &Diet) ->
 /// half of what is left (`intake`). Any slot: a surface's, or a glass tile's for a forager on
 /// the glass.
 pub(crate) fn graze_slot(w: &World, cache: &Cache, def: &AnimalDef, slot: usize, eat: f32, dt_s: f64) -> Intake {
+    let cap = 1.0 - 0.5f64.powi(def.represents.clamp(1, 64) as i32);
+    graze_heads(w, cache, def, slot, eat, dt_s, 1.0, cap)
+}
+
+/// What `heads` times one simulated animal of `def` grazing `slot` eat in a step of `dt_s`, as
+/// `graze_slot`, taking at most the share `cap` of anything reachable (a pool of hidden animals
+/// takes at most half, `animal::pool`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn graze_heads(
+    w: &World,
+    cache: &Cache,
+    def: &AnimalDef,
+    slot: usize,
+    eat: f32,
+    dt_s: f64,
+    heads: f64,
+    cap: f64,
+) -> Intake {
     use crate::fields::Field;
     let mut ate = Intake::default();
     let eat = eat.clamp(0.0, 1.0) as f64;
-    let most = eat * def.body.graze_rate * dt_s;
+    let most = eat * def.body.graze_rate * heads * dt_s;
     if most.is_nan() || most <= 0.0 {
         return ate;
     }
     let wp = particle_weight(&def.diet);
-    let cap = 1.0 - 0.5f64.powi(def.represents.clamp(1, 64) as i32);
     let films = reachable_c(w, cache, slot, &def.diet);
     let pore = [Field::PomC, Field::PomN, Field::PomP]
         .map(|f| w.pore.f[f as usize].get(slot).copied().unwrap_or(0.0).max(0.0));
@@ -403,6 +439,7 @@ mod tests {
     #[test]
     fn a_copepod_grazes_the_face_slot_and_the_books_close() {
         let mut w = crate::testutil::small_world_with_copepods(3);
+        crate::animal::pool::bring_out(&mut w, 1);
         let ((fx, fy), face) = crate::animal::senses::tests::open_face(&w);
         let def = w.animals.defs[0].clone();
         // a loose film the copepod eats on the face, above the grazing refuge
@@ -643,9 +680,8 @@ mod tests {
 
     #[test]
     fn a_representative_books_ten_times_one_animal() {
-        let ten = &built_in_animals()[0];
+        let ten = &crate::animal::species::tisbe_of(10);
         let one = &crate::animal::species::tisbe_of(1);
-        assert_eq!(ten.represents, 10);
         let a10 = Animal { c: ten.body.c_adult, reserve: 0.2 * ten.body.c_adult, ..animal(0, 1.0, 1.0) };
         let a1 = Animal { c: one.body.c_adult, reserve: 0.2 * one.body.c_adult, ..animal(0, 1.0, 1.0) };
         let mut pore = pool_env(0.2);
@@ -679,7 +715,7 @@ mod tests {
         // ten heads booked one after another, each taking at most half of what is left, take at
         // most 1 - 0.5^10 of a film; a representative of ten may take as much
         let (w, cache, slot) = film_world(0.0);
-        let mut hungry = built_in_animals()[0].clone();
+        let mut hungry = crate::animal::species::tisbe_of(10);
         hungry.body.graze_rate *= 1.0e9;
         let (ex, ey) = w.grid.cell_of(slot);
         let (fx, fy) = (ex * crate::config::FINE, ey * crate::config::FINE - 1);
@@ -694,4 +730,50 @@ mod tests {
             assert!(*c <= cap * r * (1.0 + 1e-12), "no more than ten heads': {c} of {r}");
         }
     }
+
+    #[test]
+    fn body_step_with_the_species_body_is_body_step() {
+        let def = &built_in_animals()[0];
+        let a = Animal { c: def.body.c_adult, reserve: 0.2 * def.body.c_adult, ..animal(0, 1.0, 1.0) };
+        let by_step = body_step(def, &a, &meal(def), &pool_env(0.2), 1.0, 0.5, COR_S);
+        let by_with = body_step_with(def, &def.body, &a, &meal(def), &pool_env(0.2), 1.0, 0.5, COR_S);
+        assert_eq!(by_step, by_with);
+    }
+
+    #[test]
+    fn the_chance_is_reported_and_a_draw_of_one_never_kills() {
+        let def = &built_in_animals()[0];
+        let starving = Animal { c: def.body.c_adult, reserve: 0.0, ..animal(0, 1.0, 1.0) };
+        let out = body_step(def, &starving, &Intake::default(), &pool_env(0.2), 1.0, 1.0, COR_S);
+        let want = 1.0 - (-(1.0 / def.body.starve_days) * COR_S / 86_400.0).exp();
+        assert!((out.chance - want).abs() <= 1e-12, "{} against {want}", out.chance);
+        assert!(!out.died);
+    }
+
+    #[test]
+    fn graze_heads_of_n_is_n_times_one_below_the_cap() {
+        let (w, cache, slot) = film_world(0.0);
+        let def = &built_in_animals()[0];
+        let total = |ate: &Intake| {
+            ate.films.iter().map(|(_, _, c)| c).sum::<f64>() + ate.particles.iter().map(|(_, p)| p[0]).sum::<f64>()
+        };
+        let one = graze_heads(&w, &cache, def, slot, 1.0, COR_S, 1.0, 0.5);
+        let fifty = graze_heads(&w, &cache, def, slot, 1.0, COR_S, 50.0, 0.5);
+        assert!(total(&one) > 0.0);
+        assert!((total(&fifty) - 50.0 * total(&one)).abs() <= 1e-12 * total(&fifty), "{} against {}", total(&fifty), total(&one));
+    }
+
+    #[test]
+    fn graze_heads_never_takes_more_than_the_cap() {
+        let (w, cache, slot) = film_world(0.0);
+        let def = &built_in_animals()[0];
+        let reach = reachable_c(&w, &cache, slot, &def.diet);
+        let ate = graze_heads(&w, &cache, def, slot, 1.0, COR_S, 1.0e12, 0.5);
+        assert!(!ate.films.is_empty());
+        for (i, _, c) in &ate.films {
+            let r = reach.iter().find(|(j, _)| j == i).unwrap().1;
+            assert!(*c <= 0.5 * r * (1.0 + 1e-12), "{c} of {r}");
+        }
+    }
+
 }

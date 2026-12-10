@@ -2598,6 +2598,80 @@ at lamp 1000).
   `motion::move_animal`. MSE 0.0081 to 0.0110, agreement 24 to 32 % (the stock of 34fb643:
   0.0116 to 0.0138, 17 to 27 %). Not checked in behaviour (no side-world run).
 
+## 2026-12-10: copepods hidden in the rock as pools (stage 3, before any simulation with pools)
+
+Design `docs/superpowers/specs/2026-12-10-copepod-pools-design.md` (owner, 2026-12-10: approach
+B, "hide 99 %"); plan `docs/superpowers/plans/2026-12-10-copepod-pools.md`.
+
+- `tisbe` `represents` = 1 (was 10, owner's call): a copepod outside the rock is one real
+  copepod; the hidden ones are numbers in a pool per rock or sand surface slot.
+- `[pool]` in the Tisbe file, author's calls fixed before any run:
+  - `hide_per_day` = 1.2: a copepod is out for about a day. In the face check (2026-12-09) a
+    copepod spent 83 % of its minutes on a surface that has a pool (outline 44.2, face 11.9,
+    sand 27.4 %), so 1.2 × 0.83 = 1 per day.
+  - `emerge_per_day` = 0.0101 = 1.2 × 0.83 / 99: about 1 % outside by day.
+  - `night_emerge` = 3 (accepted by the owner as a first try; an assumption): three times the
+    release at night, and nothing hides at night. Night for a pool is the rule's light sense at
+    its release cell below the pool's mean `night_light` dial.
+  - `diffuse_per_day` = 300: D = ½ × `speed_crawl`² × 10 s × 0.1 (active a tenth of the time)
+    = 1.25e-7 m²/s, over (6 mm)² = 3.5e-3 per s, about 300 per day to each neighbouring pool. A
+    pool moves the share 1 − exp(−k × n × dt) of its heads per coral step, split equally among
+    its n neighbours.
+- A pool's body (author's calls): its young and adults are each stepped as one body of their
+  heads (`AnimalBody::scaled`). Deaths are the expected share, n × the step's chance of death.
+  Adults also die of old age at 1 / 24 per day (the adult stage's days), young never. The young
+  mature at 1 / 6.2 per day (the young stage's days). Adults whose reserve is at least the pool's
+  mean `breed_reserve` dial times their carbon give `brood_size` / `brood_days` young per head
+  per day, paid at `c_egg` from the reserve above that threshold. A pool grazes as its heads
+  with each stage taking at most half of what its slot's film offers in a step, and breathes
+  the open water at its release cell, as a single copepod standing there.
+- A released copepod gets its stage drawn by the stages' heads, that stage's mean carbon,
+  reserve and harm per head, the pool's dials mutated once (`animal.mutation_sigma`), an age
+  uniform over its stage, a brood timer of 0, and the species scent with individual noise. A
+  copepod that hides adds its carbon, reserve and harm to its stage and its dials to the pool's
+  carbon-weighted mean. A pool with fewer than 1e-6 heads is dropped, its carbon to its slot's
+  particles.
+- A new tank seeds `copepods_per_l_rock` × rock litres real copepods in equal shares into the
+  pools of the rock layer's rock surface slots, half young and half adults by heads, at their
+  stage's size with a quarter of `reserve_max`, paid from the rock's dead material as before. No
+  copepod is outside at the start.
+- Format 17 → 18: every copepod goes, as its ten heads, into the pool of the nearest pool slot of
+  its layer. A tank without pool slots keeps each as ten single copepods.
+- Display only: copepods drawn at opacity 0.35; drifting trochus eggs and larvae drawn as motes,
+  2e-4 motes per larva per m³, at most 200, pale cream.
+
+## 2026-12-10: copepod pools as built, and the one check
+
+Corrections to the entry above, as the code was built (plan `2026-12-10-copepod-pools.md`,
+Task 5 and 7 rulings), written after the first check:
+
+- A pool's young and adults graze their slot's film together, as all their heads, at most half
+  of what the film offers in a step (not half for each stage: two calls would each see the
+  untouched film). A pool breathes and gives off to the open water, so its dead become
+  particles of the open water, not of its slot.
+- A new tank seeds only adults (design section 4), not half young and half adults.
+- Only a pool with fewer than 1e-6 heads whose slot no longer has a cell to stand on is dropped;
+  its carbon goes to the open water's particles. Every slot with a cell holds a pool, empty or
+  not.
+- **Release made whole by chance (fix found by the check).** As first built, each pool kept the
+  heads due to come out (`waiting`) until a whole one was due. Crawling spreads a tank's
+  copepods over about 2,000 pools of a few heads each, so no pool ever reached one: in the first
+  two-day run no copepod came out. Now each step's due heads, `heads × (1 − exp(−rate × dt))`,
+  are rounded to a whole number by chance, so the expected release is kept however thin the
+  pools are (test `pools_release_their_share_while_they_crawl`). Heads born and died are counted
+  the same way.
+
+The check (`tests/pool_probe.rs`, run once, 2026-12-10): no copy of the live tank was in the
+session, so it ran on the default tank (`reef new --seed 7 --start-unix 0`) made by the program
+before the pools (format 17, migrated on load into 475 pools), lamp 1000, feed 0.18 g a day, two
+days. Books closed (drift under 1e-13). The share of copepods outside rose from 0.4 % after 4
+hours to 0.8 to 1.1 % by day on day 1 and 2.3 to 2.5 % by day on day 2, still rising: singles off
+a pooled surface (open water, glass, the back layer) do not hide, and three times as many come
+out at night. The copepods fell from 9,720 to 6,793 in the two days; the program before the
+pools, on the same tank and settings, fell from 9,720 to 7,480: a new tank's films are too thin
+for them in both, the pools a little more so. No re-fit of `emerge_per_day`: the share had not
+settled and a new tank is not the live one; the live tank's export decides (handoff).
+
 ## Appendix: the rock design numbers of 2026-12-04 (stage 1, plan 5)
 
 Moved here from the plan when the plan was removed; `default.toml` cites it for `k_trap` and

@@ -374,6 +374,12 @@ fn food_at(w: &World, cache: &Cache, def: &AnimalDef, layer: Layer3, fx: i64, fy
     }
 }
 
+/// What a swarm animal at fine cell (fx, fy) of `layer` (on the rock's face when `face`) senses
+/// of the light (`SIN_LIGHT`), as its rule compares it with its `night_light` dial.
+pub(crate) fn light_sense(w: &World, layer: Layer3, face: bool, fx: usize, fy: usize) -> f32 {
+    log_scaled(if face { face_par(w, fx, fy) } else { par_at(w, layer, fx, fy) }, 100.0)
+}
+
 fn log_scaled(value: f64, reference: f64) -> f32 {
     (1.0 + value.max(0.0) / reference).ln() as f32
 }
@@ -1137,7 +1143,8 @@ pub(crate) mod tests {
 
     #[test]
     fn the_rule_reads_only_its_senses() {
-        let w = crate::testutil::small_world_with_copepods(2);
+        let mut w = crate::testutil::small_world_with_copepods(2);
+        crate::animal::pool::bring_out(&mut w, 40);
         let cache = w.build_cache();
         let def = &w.animals.defs[0];
         assert!(!w.animals.list.is_empty());

@@ -185,11 +185,13 @@ pub fn feeding_groups(world: &World) -> Vec<GroupRation> {
         def.diet.foods.iter().any(|(f, _)| matches!(f, reef_core::animal::species::Food::KeeperFood))
     };
     for (k, def) in animals.defs.iter().enumerate().filter(|(_, d)| eats_food(d)) {
+        // the single animals and those hidden in pools
         let of = animals.list.iter().filter(|a| usize::from(a.species) == k);
-        let carbon: f64 = of.clone().map(|a| a.carbon()).sum();
+        let hidden = animals.pools.iter().filter(|p| usize::from(p.species) == k);
+        let carbon: f64 = of.map(|a| a.carbon()).sum::<f64>() + hidden.map(|p| p.carbon()).sum::<f64>();
         groups.push(GroupRation {
             group: def.name.clone(),
-            count: of.count() * def.represents as usize,
+            count: animals.heads_of(k as u16).round() as usize,
             suggested_g_day: grams(def.body.feed_share * carbon),
             eaten_yesterday_g: animals.yesterday.eaten_c_of(k as u16) / p.food_c,
         });
@@ -334,6 +336,7 @@ mod tests {
     fn world() -> World {
         let mut w = crate::test_world::small(3, 0);
         w.animals.list.clear();
+        w.animals.pools.clear();
         w
     }
 
@@ -479,14 +482,16 @@ mod tests {
     #[test]
     fn automatic_feeding_adds_the_copepods_share() {
         let mut w = crate::test_world::small(3, 0);
-        let n = w.animals.list.len();
-        assert!(n > 0);
+        // most copepods hide in pools, some are out
+        let n = w.animals.heads_of(0).round() as usize;
+        assert!(n > w.animals.list.len() && !w.animals.list.is_empty());
         let p = &w.params.equipment;
         let share = w.animals.defs[0].body.feed_share;
-        let carbon: f64 = w.animals.list.iter().map(|a| a.carbon()).sum();
+        let carbon: f64 = w.animals.list.iter().map(|a| a.carbon()).sum::<f64>()
+            + w.animals.pools.iter().map(|p| p.carbon()).sum::<f64>();
         let groups = feeding_groups(&w);
-        assert_eq!((groups[1].group.as_str(), groups[1].count), ("tisbe", 10 * n), "real copepods");
-        assert_eq!(groups[1].suggested_g_day, share * carbon / p.food_c);
+        assert_eq!((groups[1].group.as_str(), groups[1].count), ("tisbe", n), "real copepods, hidden ones too");
+        assert!((groups[1].suggested_g_day - share * carbon / p.food_c).abs() <= 1e-12 * groups[1].suggested_g_day);
         assert!(groups[1].suggested_g_day > 0.0);
         // without corals, the copepods alone are fed
         assert_eq!(suggested_feed_g(&w), groups[1].suggested_g_day.min(feed_cap_g(&w)));

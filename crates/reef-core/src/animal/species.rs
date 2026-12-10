@@ -102,7 +102,12 @@ impl AnimalBody {
     /// shares, per-carbon rates, concentrations, speeds, times and the brood size (young per
     /// adult, so per representative of adults young representatives) as they are.
     pub fn per_representative(&self, n: u32) -> AnimalBody {
-        let n = f64::from(n);
+        self.scaled(f64::from(n))
+    }
+
+    /// The body of `n` real animals together, `n` any positive number (a pool of hidden
+    /// animals, `animal::pool`): as `per_representative`.
+    pub fn scaled(&self, n: f64) -> AnimalBody {
         AnimalBody {
             c_adult: self.c_adult * n,
             c_egg: self.c_egg * n,
@@ -138,6 +143,9 @@ pub struct AnimalDef {
     pub dials: Vec<DialDef>,
     /// What only a forager species has: `Some` exactly when `plan` is `Forager`.
     pub forager: Option<ForagerDef>,
+    /// How a swarm species' animals hide in pools on the rock and sand (design
+    /// 2026-12-10-copepod-pools-design.md); `None` for a species that does not hide.
+    pub pool: Option<PoolDef>,
     /// How many real animals one simulated animal stands for (design 2026-12-08, section 1).
     pub represents: u32,
     /// The animal species, by name, that its animals eat: their prey sense them coming
@@ -207,6 +215,22 @@ impl SpawnDef {
     }
 }
 
+/// How a swarm species hides in pools on the surfaces of rock and sand and comes out of them
+/// (design 2026-12-10-copepod-pools-design.md): the hidden animals are numbers per surface slot,
+/// those outside single animals.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PoolDef {
+    /// The hazard of a hidden animal coming out, per day, by day.
+    pub emerge_per_day: f64,
+    /// The hazard of an animal standing on a pooled surface by day going into hiding, per day.
+    pub hide_per_day: f64,
+    /// How many times `emerge_per_day` they come out at night.
+    pub night_emerge: f64,
+    /// The rate hidden animals crawl to one neighbouring pool, per day.
+    pub diffuse_per_day: f64,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ForagerFile {
@@ -234,6 +258,8 @@ struct AnimalFile {
     forager: Option<ForagerFile>,
     #[serde(default)]
     spawn: Option<SpawnDef>,
+    #[serde(default)]
+    pool: Option<PoolDef>,
     #[serde(default)]
     eats_animals: Vec<String>,
     body: AnimalBody,
@@ -290,6 +316,9 @@ impl AnimalDef {
                 if table.contains_key("dial") {
                     return Err(format!("{name}: a forager has no dials: it runs on a network"));
                 }
+                if table.contains_key("pool") {
+                    return Err(format!("{name}: only a swarm species has a [pool] table"));
+                }
             }
             Some(_) => {
                 if table.contains_key("forager") {
@@ -305,10 +334,12 @@ impl AnimalDef {
         if let Some(toml::Value::Table(t)) = table.get_mut("forager") {
             plain_keys(t, &["stocking_l_per_head", "rock_chance"], "forager")?;
         }
-        if let Some(toml::Value::Table(t)) = table.get_mut("spawn") {
-            let keys: Vec<String> = t.keys().cloned().collect();
-            let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
-            plain_keys(t, &keys, "spawn")?;
+        for at in ["spawn", "pool"] {
+            if let Some(toml::Value::Table(t)) = table.get_mut(at) {
+                let keys: Vec<String> = t.keys().cloned().collect();
+                let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+                plain_keys(t, &keys, at)?;
+            }
         }
         for (list, keys) in
             [("stage", &["days", "c_share"][..]), ("food", &["weight"][..]), ("dial", &["start", "min", "max"][..])]
@@ -346,6 +377,7 @@ impl AnimalDef {
                 stock: Vec::new(),
                 spawn: f.spawn,
             }),
+            pool: f.pool,
             represents: f.represents,
             eats_animals: f.eats_animals,
             body: f.body.per_representative(f.represents),
@@ -479,6 +511,19 @@ impl AnimalDef {
             }
             _ => {}
         }
+        if let Some(p) = &self.pool {
+            if self.plan != AnimalPlan::Swarm {
+                return Err("only a swarm species has a [pool] table".into());
+            }
+            for (what, v) in [
+                ("pool.emerge_per_day", p.emerge_per_day),
+                ("pool.hide_per_day", p.hide_per_day),
+                ("pool.night_emerge", p.night_emerge),
+                ("pool.diffuse_per_day", p.diffuse_per_day),
+            ] {
+                above_zero(what, v)?;
+            }
+        }
         let names = self.rule.map_or(&[][..], |r| r.dial_names());
         if self.dials.len() != names.len() || self.dials.iter().zip(names).any(|(d, n)| d.name != *n) {
             return Err(format!("the dials must be, in this order: {}", names.join(", ")));
@@ -551,7 +596,7 @@ pub fn built_in_animals() -> Vec<AnimalDef> {
 #[cfg(test)]
 pub(crate) fn tisbe_of(represents: u32) -> AnimalDef {
     let text = include_str!("../../animals/tisbe/species.toml").replacen(
-        "represents = { value = 10,",
+        "represents = { value = 1,",
         &format!("represents = {{ value = {represents},"),
         1,
     );
@@ -704,6 +749,42 @@ mod tests {
     }
 
     #[test]
+    fn tisbe_has_pools_and_stands_for_one() {
+        let d = AnimalDef::from_toml(TISBE).unwrap();
+        assert_eq!(d.represents, 1);
+        let p = d.pool.as_ref().expect("tisbe hides in pools");
+        assert_eq!(p.emerge_per_day, 0.0101);
+        assert_eq!(p.hide_per_day, 1.2);
+        assert_eq!(p.night_emerge, 3.0);
+        assert_eq!(p.diffuse_per_day, 300.0);
+    }
+
+    #[test]
+    fn a_pool_table_only_for_swarm_species() {
+        let troch = include_str!("../../animals/trochus/species.toml");
+        let at = TISBE.find("[pool]").unwrap();
+        let table: String = TISBE[at..].lines().take_while(|l| !l.starts_with("[")  || l.starts_with("[pool]")).collect::<Vec<_>>().join("\n");
+        let e = AnimalDef::from_toml(&format!("{troch}\n{table}\n")).unwrap_err();
+        assert!(e.contains("pool"), "{e}");
+    }
+
+    #[test]
+    fn pool_numbers_need_sources() {
+        let line = TISBE.lines().find(|l| l.starts_with("hide_per_day = ")).unwrap();
+        let start = line.find("source = \"").unwrap() + "source = \"".len();
+        let end = start + line[start..].find('"').unwrap();
+        let bare = TISBE.replace(line, &format!("{}{}", &line[..start], &line[end..]));
+        let err = AnimalDef::from_toml(&bare).unwrap_err();
+        assert!(err.contains("pool.hide_per_day has no source"), "{err}");
+    }
+
+    #[test]
+    fn scaled_equals_per_representative() {
+        let b = &AnimalDef::from_toml(TISBE).unwrap().body;
+        assert_eq!(b.scaled(10.0), b.per_representative(10));
+    }
+
+    #[test]
     fn larva_days_max_must_exceed_larva_days() {
         let mut d = built_in_animals().remove(1);
         let s = d.forager.as_mut().unwrap().spawn.as_mut().unwrap();
@@ -732,9 +813,10 @@ mod tests {
     }
 
     #[test]
-    fn tisbe_represents_ten_and_its_body_is_scaled() {
+    fn a_tisbe_of_ten_has_its_body_scaled() {
         use crate::animal::rule::Rule;
-        let t = &built_in_animals()[0];
+        assert_eq!(built_in_animals()[0].represents, 1, "one simulated copepod is one real one");
+        let t = &tisbe_of(10);
         assert_eq!((t.represents, t.rule), (10, Some(Rule::Tisbe)));
         let names: Vec<&str> = t.dials.iter().map(|d| d.name.as_str()).collect();
         assert_eq!(names, Rule::Tisbe.dial_names());
@@ -776,7 +858,7 @@ mod tests {
             assert_ne!(text, TISBE, "{from}");
             AnimalDef::from_toml(&text).unwrap_err()
         };
-        assert!(refused("represents = { value = 10,", "represents = { value = 0,").contains("represents"));
+        assert!(refused("represents = { value = 1,", "represents = { value = 0,").contains("represents"));
         let e = refused("name = \"food_half\"", "name = \"turn_most\"");
         assert!(e.contains("dial"), "{e}");
         let e = refused("start = { value = 0.3,", "start = { value = 2.0,");

@@ -184,6 +184,7 @@ fn run_feeds_a_tank_with_coral_and_hands_the_feeder_back() {
     // no coral and no animals: nothing to feed
     let mut w = reef_core::load(&dir.join("a.reef")).unwrap();
     w.animals.list.clear();
+    w.animals.pools.clear();
     reef_core::save(&w, &dir.join("empty.reef")).unwrap();
     let o = reef(&dir, &["run", "empty.reef", "--days", "0.0005", "--out", "b.reef"]);
     assert!(o.status.success(), "{}", stderr(&o));

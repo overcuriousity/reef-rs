@@ -106,7 +106,8 @@ pub struct Frame {
 /// Open water readings: `alk` (total alkalinity) in eq/m³, the other dissolved fields in
 /// mol/m³, `temp_c` in °C, `ph` on the total scale, `salinity` in PSU. `pom_c` (particles) and
 /// `drift_c` (drifting microbes, as the corals' food counts them) in mol C per m³,
-/// `omega_arag` the aragonite saturation, `moon_lit` the lit share of the moon's disc, 0 to 1.
+/// `omega_arag` the aragonite saturation, `moon_lit` the lit share of the moon's disc, 0 to 1,
+/// `larvae_n` the drifting eggs and larvae of all cohorts per m³ of open water.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Readings {
     pub temp_c: f64,
@@ -125,6 +126,7 @@ pub struct Readings {
     pub drift_c: f64,
     pub omega_arag: f64,
     pub moon_lit: f64,
+    pub larvae_n: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -373,6 +375,16 @@ impl Frame {
     }
 }
 
+/// Drifting eggs and larvae of all cohorts per m³ of the open water; 0 while none drift.
+fn larvae_n(world: &World) -> f64 {
+    let n: f64 = world.animals.water.cohorts.iter().map(|c| c.eggs + c.larvae).sum();
+    if n <= 0.0 {
+        return 0.0;
+    }
+    let m3 = world.volumes().pool_m3;
+    if m3 > 0.0 { n / m3 } else { 0.0 }
+}
+
 fn readings(world: &World) -> Readings {
     let c = world.conc_pool();
     let p = &world.params.physics;
@@ -395,6 +407,7 @@ fn readings(world: &World) -> Readings {
         drift_c: world.held_water().drift_c,
         omega_arag: carbonate.omega_arag,
         moon_lit: moon_lit(world.clock.unix_s(world.step)),
+        larvae_n: larvae_n(world),
     }
 }
 
@@ -655,6 +668,26 @@ mod tests {
         let first = Frame::of(&w, None, Mode::Live, Vec::new());
         let _ = Frame::of(&w, Some(&first), Mode::FastForward { done: 1, total: 2 }, Vec::new());
         assert_eq!(w.to_bytes(), before);
+    }
+
+    #[test]
+    fn readings_count_drifting_eggs_and_larvae() {
+        let mut w = world();
+        assert_eq!(readings(&w).larvae_n, 0.0, "none until a snail spawns");
+        let net = reef_core::animal::forager::ForagerNet::naive();
+        w.animals.water.cohorts.push(reef_core::animal::Cohort {
+            species: 1,
+            mother: 0,
+            net,
+            signature: [0.0; reef_core::animal::species::SCENT_LEN],
+            eggs: 1000.0,
+            larvae: 500.0,
+            c_each: 1e-9,
+            age_s: 0.0,
+            settled: 0.0,
+        });
+        let r = readings(&w);
+        assert!((r.larvae_n - 1500.0 / w.volumes().pool_m3).abs() <= 1e-9 * r.larvae_n, "{}", r.larvae_n);
     }
 
     #[test]
