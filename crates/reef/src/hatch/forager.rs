@@ -271,7 +271,7 @@ mod tests {
     #[test]
     fn the_side_world_holds_copepods_and_a_colony_of_every_coral_species() {
         let base = forager_side_world(5, &small_world().held_water());
-        assert!(!base.animals.list.is_empty(), "copepods");
+        assert!(base.animals.list.len() as f64 + base.animals.pools.iter().map(|p| p.heads()).sum::<f64>() > 0.0, "copepods, out or hidden in pools");
         assert!(base.animals.foragers.is_empty(), "no snail before the candidates");
         for (k, sp) in base.corals.species.iter().enumerate() {
             assert!(
