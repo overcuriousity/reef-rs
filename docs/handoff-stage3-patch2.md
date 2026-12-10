@@ -13,7 +13,8 @@ with six inherited dials and explicit `RuleState`; movement, physiology, diet, s
 matter bookkeeping and motor outputs remain the shared implementations. Cohorts carry their
 mother's dials mutated once and settlers copy them exactly. Tisbe remains on its unchanged rule.
 
-- **Save format is 18.** Format 17 is frozen in `save/v17.rs`; every old snail and cohort gets its
+- **Animal migration is format 18; current save format is 19 after the coral-controller addition.**
+  Format 17 is frozen in `save/v17.rs`; every old snail and cohort gets its
   species' starting dials, every snail default rule state, and place, sex, body, counts and matter
   stay unchanged. The supplied day-45 aquarium loaded through the real path and its SHA-256 stayed
   `8832edb3d7d5e210b6de3b21ef87d653f9eecbdffe43df7a8a00c187e43a5ccd`.
@@ -28,6 +29,39 @@ mother's dials mutated once and settlers copy them exactly. Tisbe remains on its
   owner's live post-deploy checks remain: confirm both former live snails move and feed after a
   tank day, inspect their dials/state, and check spawning only under the rule's dark, dim-moon and
   body conditions.
+
+## 2026-12-10: coral controllers and the fixed comparison
+
+Commits 73053c2 and 4a0b0de add `CoralBehaviour::{Network,Rule}` to every colony and drifting
+piece, format 18→19 with exact old-network preservation, typed Pocillopora/Xenia rules and frozen
+inherited dials, and the fixed comparison command. Recruitment, splitting, fragments and drift
+inherit the appropriate controller; attachment leaves the already-inherited controller unchanged.
+Shop defaults, every network stock and the resumable coral hatchery remain. Physiology, growth,
+feeding physics, stress, bleaching, motor outputs and matter bookkeeping stay common.
+
+The single comparison ran for 10 tank days at seeds 1 and 2 with two threads. Its complete report
+is `target/tmp/coral-rule/comparison.json`; settings, all run rows and interpretation are in
+`docs/params-changelog.md`, with the gate summary in `docs/gates-stage3.md`. The read-only input's
+SHA-256 remained `8832edb3d7d5e210b6de3b21ef87d653f9eecbdffe43df7a8a00c187e43a5ccd`.
+
+- All 21 colonies survived every run. Pocillopora networks lost 1.831/1.842 % of tissue at seeds
+  1/2 against 5.628/5.622 % on rules, gained 0.055755/0.055683 mol skeleton against
+  0.048109/0.048168, and scored 0.061708/0.060446 against 0.055903/0.055512. These network
+  advantages exceed the observed seed spreads.
+- Xenia networks lost 1.277/1.278 % against 2.616/2.707 % on rules. Network/rule scores were
+  0.027667/0.024414 at seed 1 and 0.029330/0.027399 at seed 2. The mean arm gap lies between the
+  two arms' different seed spreads, so it is not beyond every within-spread reading.
+- Rules gave both species lower stress and higher ending symbionts/host. Networks extended about
+  98 %; rules about 62 % for Pocillopora and 65 % for Xenia in the tank. Xenia pulsing remained
+  close in absolute terms. Lit/dark values were close within each arm.
+- Strict matter-drift validation is not wholly green: network seeds 1/2 gave 1.498e-12/1.456e-12,
+  above the plan's 1e-12 tolerance; rules gave 4.895e-13/5.204e-13. The values are far below the
+  existing 30-day 1e-9 gate, but their per-element source is not captured and no fix is claimed.
+
+Both normal release suites passed in 2 min 59.338 s. The JSON passed metadata, pairing, finite-value
+and mean checks. No parameters or protocol changed after outcomes, and there was no second run,
+push or deploy. **Owner decision pending: keep coral networks or adopt rules.** Any removal,
+production-default change, hatchery retirement or deployment is separately reviewed work.
 
 ## 2a: done (plan `docs/superpowers/plans/2026-12-09-stage3-patch2a-glass-films.md`)
 

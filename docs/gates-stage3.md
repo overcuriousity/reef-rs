@@ -203,3 +203,56 @@ snails 24930/24931 spent 44.7 %/99.9 % of minutes on a face and finished with 11
 Face film was 1.728e-2 → 1.745e-2 mol C and back film 1.204e-1 → 1.226e-1 mol C; animals ate
 1.720e-3 mol C. Both normal release suites passed together in 2 min 44 s. No parameter was changed
 after seeing either outcome. No deploy or live post-deploy check was performed.
+
+
+## Coral networks against rules: fixed comparison (2026-12-10, run once)
+
+The format-17 day-45 aquarium was loaded to format 19 in memory and run for 10 tank days with
+seeds 1 and 2, two threads, once on existing networks and once on frozen starting-dial rules per
+seed. The command was `experiment coral-rule`; the unchanged side-world `run_frag`/`score` path
+supplied the scores. Full output: `target/tmp/coral-rule/comparison.json`. Input SHA-256 stayed
+`8832edb3d7d5e210b6de3b21ef87d653f9eecbdffe43df7a8a00c187e43a5ccd`.
+
+All 21 colonies survived all four runs. Values below are seed 1 / seed 2; tissue change is total
+for the species, stress is mean of colony means with the worst cell maximum in parentheses, and
+extension is the whole-tank lit mean.
+
+| measure | network | rule |
+|---|---|---|
+| Pocillopora tissue change | −1.831 % / −1.842 % | −5.628 % / −5.622 % |
+| Pocillopora skeleton gain (mol) | 0.055755053 / 0.055683117 | 0.048108952 / 0.048167516 |
+| Pocillopora end symbionts/host | 0.181042201 / 0.181062753 | 0.187365304 / 0.187308447 |
+| Pocillopora stress mean (max) | 0.023045896 (0.566608906) / 0.023046166 (0.566608965) | 0.010452012 (0.482311815) / 0.010389917 (0.482311904) |
+| Pocillopora lit extension | 0.981048 / 0.981048 | 0.624378 / 0.624764 |
+| Pocillopora side-world score | 0.061707868 / 0.060446179 | 0.055903056 / 0.055512287 |
+| Xenia tissue change | −1.277 % / −1.278 % | −2.616 % / −2.707 % |
+| Xenia end symbionts/host | 0.065261406 / 0.065261602 | 0.065801656 / 0.065871476 |
+| Xenia stress mean (max) | 0.000131783 (0.033551801) / 0.000131784 (0.033552047) | 0.000060049 (0.025039652) / 0.000060049 (0.025039652) |
+| Xenia lit extension | 0.980827 / 0.980827 | 0.648422 / 0.649074 |
+| Xenia side-world score | 0.027667122 / 0.029329557 | 0.024413653 / 0.027399481 |
+
+Xenia whole-tank pulse (lit) was 0.207497/0.207497 on networks and 0.207871/0.207835 on rules.
+Dark extension and pulse were close to their lit values in every arm. In the side worlds, rule
+extension was 0.619994/0.610692 for Pocillopora and 0.050000/0.108572 for Xenia, against about
+0.974 for networks; Xenia pulse was about 0.219 for both. The complete per-colony lit/dark and
+side-world tables are in `docs/params-changelog.md` and the JSON.
+
+Evidence, not a verdict: Pocillopora networks' advantages in tissue, skeleton and score exceed the
+observed seed spreads; rules instead reduce stress and end with more symbionts/host. Xenia networks
+retain more tissue. The Xenia mean score gap (0.002591772) is larger than the network seed spread
+(0.001662435) but smaller than the rule seed spread (0.002985829), so it is not beyond every
+between-seed-variation comparison. Xenia rules also reduce stress and end with more symbionts/host.
+
+Matter drift for network seeds 1/2 was 1.497985495e-12 / 1.456399461e-12 and for rules
+4.895076143e-13 / 5.203598792e-13. **The plan's 1e-12 check therefore fails for both network
+runs and passes for both rule runs.** The network values remain far below the project's 30-day
+1e-9 conservation gate. Controller dispatch preserved the old network evaluation and no physiology
+or bookkeeping changed, but this JSON cannot isolate the residual by element; no root-cause fix or
+rerun is claimed. All other JSON checks passed: fixed metadata, finite metrics, all original ids
+paired with equal starting tissue/species, survivor counts and recomputed means.
+
+Final `cargo test -p reef-core --release && cargo test -p reef --release`: PASS, 2 min 59.338 s
+wall time, under 8 minutes. Core: 801 passed, 12 ignored. Reef: 375 unit + 4 + 32 + 2 + 7 + 10 +
+1 + 45 integration tests passed, with the documented ignored tests and empty doc tests. No rule,
+dial, protocol, production default, network stock or hatchery changed after outcomes were seen.
+The owner's keep-versus-adopt decision remains open; nothing was pushed or deployed.
