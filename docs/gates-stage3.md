@@ -182,3 +182,24 @@ water's cohorts are a short list stepped once a body step (one per spawning fema
 of settled young would cost as foragers do (2b: about 1 % for 21 snails), bounded by
 `animal.max_foragers`. Both normal suites together: 2 min 54 s wall time with builds, 1,256 tests.
 
+
+## Patch 2: trochus rule migration and acceptance (2026-12-10)
+
+The trochus network, lifetime learning, stock and forager hatchery were replaced by the frozen
+species rule, six inherited dials and explicit blocked-step state. Save format 18 migrates every
+format-17 snail and cohort to starting dials/default state without changing place, sex, body,
+counts or matter. The supplied day-45 file loaded through the real migration path and remained
+unchanged on disk.
+
+The 600-step live-world acceptance passed:
+
+| snail | start | end | distance | end place | blocked steps | final reserve |
+|---|---|---|---|---:|---:|---:|
+| 13434 | (207.9, 167.8) | (202.8, 167.8) | 5.1 fine cells | front layer | 1 | 2.304268e-5 mol C |
+| 13435 | (26.0, 127.0) | (37.6, 113.2) | 18.0 fine cells | rock face | 0 | 1.924911e-5 mol C |
+
+The single one-day `face_probe` (lamp 1000, feed 0.18) also passed. Five snails survived. Added
+snails 24930/24931 spent 44.7 %/99.9 % of minutes on a face and finished with 11 %/6 % reserve.
+Face film was 1.728e-2 → 1.745e-2 mol C and back film 1.204e-1 → 1.226e-1 mol C; animals ate
+1.720e-3 mol C. Both normal release suites passed together in 2 min 44 s. No parameter was changed
+after seeing either outcome. No deploy or live post-deploy check was performed.

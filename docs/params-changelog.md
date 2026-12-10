@@ -2617,8 +2617,22 @@ Frozen before any new-rule acceptance result was seen:
   it hold still.
 - Spawning is requested on a dark step with `moon_lit <= 0.05` when the existing adult and
   reserve conditions hold; `spawn` continues to enforce brood rest and the other body checks.
-- Physiology, movement, diet, body and spawn parameters are unchanged. No acceptance result has
-  been seen for these additions.
+- Physiology, movement, diet, body and spawn parameters are unchanged. The acceptance results below
+  were seen only after these additions were frozen and implemented.
+
+Measured on the read-only day-45 aquarium copy (SHA-256
+`8832edb3d7d5e210b6de3b21ef87d653f9eecbdffe43df7a8a00c187e43a5ccd` before and after):
+
+- The real 600-step `World::step` check moved snail 13434 from (207.9, 167.8) to (202.8, 167.8),
+  5.1 fine cells, ending in the front layer with 1 blocked step and reserve 2.304268e-5 mol C.
+  Snail 13435 moved from (26.0, 127.0) to (37.6, 113.2), 18.0 fine cells, ending on the rock face
+  with 0 blocked steps and reserve 1.924911e-5 mol C. Both pass the fewer-than-300-blocked-steps
+  acceptance floor.
+- The single one-day `face_probe` (lamp 1000, feed 0.18) ended with all five snails alive. Added
+  snails 24930 and 24931 spent 44.7 % and 99.9 % of their minutes on a face, respectively, and 0 %
+  on glass; they finished in the front and rock layers with 11 % and 6 % of their greatest reserve.
+  Face film changed from 1.728e-2 to 1.745e-2 mol C, back film from 1.204e-1 to 1.226e-1 mol C,
+  and the animals ate 1.720e-3 mol C that day. No dial or fixed branch changed after either result.
 
 ## Appendix: the rock design numbers of 2026-12-04 (stage 1, plan 5)
 

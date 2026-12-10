@@ -5,6 +5,30 @@ Patch 2 is split in three plans: 2a front glass films and the wipe (done), 2b th
 forager (done, merged into `stage3`), 2c spawning, larvae and the forager hatchery (done).
 Executed natively (owner).
 
+## 2026-12-10: the trochus is now a rule species
+
+Commits 8f47f65, 106bba6, 50093e3 and 5b7f9d9 supersede the network/stock/hatchery decisions in
+the historical patch-2 account below. The trochus runs its detailed, statically dispatched rule
+with six inherited dials and explicit `RuleState`; movement, physiology, diet, spawning bodies,
+matter bookkeeping and motor outputs remain the shared implementations. Cohorts carry their
+mother's dials mutated once and settlers copy them exactly. Tisbe remains on its unchanged rule.
+
+- **Save format is 18.** Format 17 is frozen in `save/v17.rs`; every old snail and cohort gets its
+  species' starting dials, every snail default rule state, and place, sex, body, counts and matter
+  stay unchanged. The supplied day-45 aquarium loaded through the real path and its SHA-256 stayed
+  `8832edb3d7d5e210b6de3b21ef87d653f9eecbdffe43df7a8a00c187e43a5ccd`.
+- The inspector answers rule, named dials and blocked steps. `AddAnimal.brain` remains accepted but
+  ignored. The trochus stock, fitting command and forager hatch route are gone. **No trochus hatch
+  is to be run.** The coral networks, stocks and resumable coral hatchery are untouched.
+- The 600-step check passed: snail 13434 moved 5.1 fine cells with 1 blocked step; snail 13435
+  moved 18.0 with 0 blocked steps. The one-day face probe passed with all five snails alive; the
+  added snails spent 44.7 % and 99.9 % of minutes on faces and ended at 11 % and 6 % reserve. Full
+  numbers are in `docs/gates-stage3.md` and `docs/params-changelog.md`.
+- Both normal release suites passed together in 2 min 44 s. Nothing was pushed or deployed. The
+  owner's live post-deploy checks remain: confirm both former live snails move and feed after a
+  tank day, inspect their dials/state, and check spawning only under the rule's dark, dim-moon and
+  body conditions.
+
 ## 2a: done (plan `docs/superpowers/plans/2026-12-09-stage3-patch2a-glass-films.md`)
 
 - 503af77..2e92ad2 (tasks 1 and 2): the front pane's inside is a microbe place. Glass slots
