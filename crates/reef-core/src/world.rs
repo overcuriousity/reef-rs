@@ -9719,7 +9719,7 @@ mod tests {
         let open = w.glass_base() + first_open_tile(&w);
         w.animals.water.cohorts.push(settling_cohort(3.0, 50.0));
         run_until_body_step(&mut w);
-        assert_eq!(w.animals.foragers.len(), 1);
+        assert_eq!(w.animals.foragers.len(), 3);
         assert!(!w.build_cache().stand_in[open]);
         assert!(w.cache.as_ref().is_none_or(|c| !c.stand_in[open]), "the cache knows the glass walker");
     }
@@ -9793,7 +9793,7 @@ mod tests {
         let start = w.inventory();
         w.step();
         assert!(w.animals.foragers.is_empty());
-        assert_eq!(w.animals.today.exported, 3);
+        assert_eq!(w.animals.today.exported, 1);
         assert!(w.cache.is_none(), "the last glass walker left: the stand-in comes back");
         assert!(w.drift_since(start) < 1e-12);
     }

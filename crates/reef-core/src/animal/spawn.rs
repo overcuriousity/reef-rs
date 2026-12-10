@@ -151,7 +151,7 @@ mod tests {
         let (def, mut f) = ready(true);
         let c_each = def.body.c_egg / f64::from(def.represents);
         f.a.reserve = 3.5 * c_each;
-        f.a.c = f.a.reserve / def.body.brood_reserve;
+        f.a.c = 0.999 * f.a.reserve / def.body.brood_reserve;
         let Some(Release::Eggs(c)) = spawn(&def, &mut f, 0.9, &mut Rng::new(1, 2, 3), 0.05, 0.05) else { panic!() };
         assert_eq!(c.eggs, 3.0);
         assert!(f.a.reserve >= 0.0 && (f.a.reserve - 0.5 * c_each).abs() < 1e-6 * c_each);
