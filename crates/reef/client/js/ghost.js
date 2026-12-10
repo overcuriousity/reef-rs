@@ -187,3 +187,41 @@ export function outlineImage(hits, w, h, colony) {
   }
   return { left, top, w: iw, h: ih, rgba };
 }
+
+// Palette tints for an animal sprite ghost (trochus.js indices 1..6) when valid vs invalid.
+const ANIMAL_VALID_RGB = [
+  null,
+  [222, 206, 178],
+  [164, 96, 78],
+  [84, 72, 66],
+  [132, 146, 126],
+  [78, 86, 82],
+  [214, 210, 198],
+];
+
+// Translucent ghost image of an animal sprite (`{ w, h, px, ax, ay }`) anchored at picture art
+// pixel (`px`, `py`): warm tinted when `valid`, grey when `!valid`.
+export function animalGhostImage(sprite, px, py, valid = true) {
+  if (!sprite || !(sprite.w > 0 && sprite.h > 0)) return null;
+  const { w, h, ax, ay } = sprite;
+  const alpha = Math.round(255 * GHOST_ALPHA);
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h; i++) {
+    const p = sprite.px[i];
+    if (p === 0) continue;
+    const base = ANIMAL_VALID_RGB[p] || OTHER_RGB;
+    const o = 4 * i;
+    if (valid) {
+      rgba[o] = base[0];
+      rgba[o + 1] = base[1];
+      rgba[o + 2] = base[2];
+    } else {
+      const g = Math.round((base[0] + base[1] + base[2]) / 3);
+      rgba[o] = g;
+      rgba[o + 1] = g;
+      rgba[o + 2] = g;
+    }
+    rgba[o + 3] = alpha;
+  }
+  return { left: Math.round(px - ax), top: Math.round(py - ay), w, h, rgba };
+}

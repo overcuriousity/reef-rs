@@ -10,6 +10,8 @@ const at = (s, x, y) => s.px[y * s.w + x];
 
 test("a_turbine_is_a_pad_a_housing_and_a_cage_round_a_propeller", () => {
   const s = turbineSprite(0, true);
+  assert.equal(PUMP_W, 26);
+  assert.equal(PUMP_H, 14);
   assert.equal(s.w, PUMP_W);
   assert.equal(s.h, PUMP_H);
   assert.equal(s.px.length, PUMP_W * PUMP_H);

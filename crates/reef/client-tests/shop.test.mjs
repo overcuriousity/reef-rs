@@ -2,38 +2,83 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { DragFit, Shop, addAnimalOf, addCoralOf, animalCardsOf, brainOf, cardsOf, placeUnder, verdictWords } from "../client/js/shop.js";
+import { DragFit, Shop, addAnimalOf, addCoralOf, animalCardsOf, animalSurfaceNearby, brainOf, cardsOf, filterCards, placeUnder, verdictWords } from "../client/js/shop.js";
 import { Scene } from "../client/js/scene.js";
 import { DEPTH, project, unproject } from "../client/js/projection.js";
 import { FakeDocument, build, settle } from "./fakedom.mjs";
 
 const pocillopora = (over = {}) => ({
+  kind: "coral",
   name: "pocillopora_damicornis",
   latin: "Pocillopora damicornis",
   origin: "Indo-Pacific reefs",
+  sheet: { summary: "Fast-growing branching coral.", origin: "Indo-Pacific reefs", care: [{ text: "Strong light", source: "Veron 2000" }] },
   forms: [{ name: "pink" }, { name: "green" }],
   needs: { par_min: 104.2, par_stress: 314, flow_min: 0.118, temp_max_c: 30, feeds_on: ["particles", "drifting microbes"] },
+  checks: [
+    { need: "light", met: true, value: 220, places: 300 },
+    { need: "current", met: true, value: 0.15, places: 500 },
+    { need: "temperature", met: true, value: 25.5, places: 0 },
+  ],
   places: { standable: 900, lit: 300, swept: 500, both: 212 },
   stock: 16,
   ...over,
 });
 
-test("a_card_per_species_and_colour_form", () => {
-  const cards = cardsOf([pocillopora(), { ...pocillopora(), name: "pulsing_xenia", latin: "Xenia sp.", forms: [{ name: "cream" }], stock: 0 }]);
+const trochus = (over = {}) => ({
+  kind: "animal",
+  name: "trochus",
+  latin: "Rochia nilotica",
+  origin: "Indo-Pacific reefs",
+  sheet: { summary: "Algae grazer.", origin: "Indo-Pacific reefs", care: [{ text: "Keep ammonia low", source: "Care sheet" }] },
+  needs: { temp_min_c: 22, temp_max_c: 28, feeds_on: ["microalgae"] },
+  checks: [
+    { need: "temperature", met: true, value: 25.5, places: 0 },
+    { need: "food", met: true, value: 0.02, places: 0 },
+    { need: "stocking", met: true, value: 0, places: 0 },
+  ],
+  represents: 1,
+  walks_glass: true,
+  suggested: 5,
+  current_heads: 2,
+  suggested_heads: 5,
+  stock: 8,
+  ...over,
+});
+
+test("a_card_per_species_and_colour_form_and_sold_animals", () => {
+  const cards = cardsOf([
+    pocillopora(),
+    { ...pocillopora(), name: "pulsing_xenia", latin: "Xenia sp.", forms: [{ name: "cream" }], stock: 0 },
+    trochus(),
+  ]);
   assert.deepEqual(cards.map((c) => `${c.species}/${c.form}`),
-    ["pocillopora_damicornis/pink", "pocillopora_damicornis/green", "pulsing_xenia/cream"]);
+    ["pocillopora_damicornis/pink", "pocillopora_damicornis/green", "pulsing_xenia/cream", "trochus/"]);
   assert.equal(cards[0].latin, cards[1].latin);
   assert.equal(cards[0].title, "Pocillopora damicornis, pink");
   assert.equal(cards[0].portrait, "pocillopora_pink_portrait.png");
   assert.equal(cards[2].portrait, "xenia_cream_portrait.png");
-  assert.deepEqual(cards[0].needs, [
-    "Light: ≥ 104 µmol; stress > 314",
-    "Current: ≥ 0.12 m/s",
-    "Temperature: ≤ 30 °C",
-    "Food: particles and drifting microbes",
-  ]);
+  assert.equal(cards[0].checks.length, 3);
+  assert.equal(cards[0].summary, "Fast-growing branching coral.");
   assert.equal(cards[0].fitLine, "Places: 212");
-  assert.deepEqual([cards[0].stock, cards[2].stock], [16, 0]);
+  assert.equal(cards[3].animal, true);
+  assert.equal(cards[3].title, "Rochia nilotica");
+  assert.equal(cards[3].fitLine, "2 / 5 heads");
+  assert.equal(cards[3].walksGlass, true);
+  assert.deepEqual([cards[0].stock, cards[2].stock, cards[3].stock], [16, 0, 8]);
+});
+
+test("filterCards_matches_all_tokens_case_insensitively", () => {
+  const cards = cardsOf([
+    pocillopora(),
+    { ...pocillopora(), name: "pulsing_xenia", latin: "Xenia sp.", forms: [{ name: "cream" }] },
+    trochus(),
+  ]);
+  assert.equal(filterCards(cards, "").length, 4);
+  assert.deepEqual(filterCards(cards, "pink").map((c) => c.key), ["pocillopora_damicornis:pink"]);
+  assert.deepEqual(filterCards(cards, "rochia microalgae").map((c) => c.key), ["trochus:"]);
+  assert.deepEqual(filterCards(cards, "xenia cream").map((c) => c.key), ["pulsing_xenia:cream"]);
+  assert.deepEqual(filterCards(cards, "nonexistent"), []);
 });
 
 test("a_card_says_why_no_place_suits", () => {
@@ -182,8 +227,35 @@ test("over_the_middle_of_a_rock_face_a_frag_goes_in_front_of_the_rock", () => {
 
 // ---- dragging a card ----
 
-const CARD = { species: "pocillopora_damicornis", form: "pink", title: "Pocillopora damicornis, pink", latin: "",
-  origin: "", needs: [], fitLine: "", stock: 0, portrait: null };
+const CARD = {
+  key: "pocillopora_damicornis:pink",
+  species: "pocillopora_damicornis",
+  animal: false,
+  kind: "coral",
+  form: "pink",
+  title: "Pocillopora damicornis, pink",
+  latin: "Pocillopora damicornis",
+  origin: "Indo-Pacific reefs",
+  originImage: null,
+  summary: "Branching coral.",
+  care: [{ text: "Strong light", source: "Veron" }],
+  checks: [{ label: "Light", met: true, value: "220 µmol", note: "needs ≥ 104" }],
+  fitLine: "Places: 212",
+  stock: 0,
+  soft: false,
+  portrait: null,
+  searchText: "pocillopora_damicornis pocillopora damicornis pink coral",
+};
+
+const SECOND_CARD = {
+  ...CARD,
+  key: "pulsing_xenia:cream",
+  species: "pulsing_xenia",
+  form: "cream",
+  title: "Xenia sp., cream",
+  latin: "Xenia sp.",
+  searchText: "pulsing_xenia xenia sp. cream coral",
+};
 
 // The tank of the drag tests: 800 × 360 art pixels at one CSS pixel each, cells of 4 art
 // pixels (200 to a row), no rock in the rock mask.
@@ -208,17 +280,24 @@ const SNAPPED = {
 
 // A shop panel on a fake page, with the Front | Middle toggle, the tank above, and an api
 // whose answers the test gives. `frame` runs a frame's work (default: at once).
-function shopOn({ key = "k".repeat(24), frame = (fn) => fn() } = {}) {
+function shopOn({ key = "k".repeat(24), frame = (fn) => fn(), cards = [CARD] } = {}) {
+  let currentKey = key;
   const doc = new FakeDocument();
-  const root = build(doc, ["section", { id: "shop" }, ["p", { "data-shop": "result" }], ["p", { "data-shop": "note" }],
-    ["p", { "data-shop": "layer" },
+  const root = build(doc, ["section", { id: "shop" },
+    ["p", { "data-shop": "readonly", class: "readonly-banner", hidden: true }, "Read-only · unlock to buy"],
+    ["input", { type: "search", "data-shop": "search", placeholder: "Search species" }],
+    ["p", { "data-shop": "result" }],
+    ["p", { "data-shop": "note" }],
+    ["div", { "data-shop": "layer" },
       ["button", { "data-layer": "front", "aria-pressed": "false" }, "Front"],
-      ["button", { "data-layer": "rock", "aria-pressed": "true" }, "Middle"]],
+      ["button", { "data-layer": "rock", "aria-pressed": "true" }, "Middle"],
+      ["span", { "data-shop": "layer-cue", class: "layer-cue" }, "Middle (rock)"]],
     ["div", { "data-shop": "cards" }]]);
   doc.body.append(root);
   const api = {
     fits: [],
     posts: [],
+    gets: [],
     refuse: null,
     fit(name, layer, x, y) {
       return new Promise((resolve) => this.fits.push({ name, layer, x, y, resolve }));
@@ -231,7 +310,11 @@ function shopOn({ key = "k".repeat(24), frame = (fn) => fn() } = {}) {
       this.posts.push({ path, body, key: k });
       return this.refuse ? Promise.reject(this.refuse) : Promise.resolve({ step: 1, saved: false });
     },
-    get: async () => [],
+    get: async (path) => {
+      api.gets.push(path);
+      if (path.includes("/fit?")) return { can_place: true, par_noon: 240, light: "ok", flow_m_s: 0.2, flow: "ok" };
+      return [];
+    },
   };
   const tank = {
     artAt: (x, y) => (x >= 0 && x < TANK_W && y >= 0 && y < TANK_H ? { x, y } : null),
@@ -249,14 +332,18 @@ function shopOn({ key = "k".repeat(24), frame = (fn) => fn() } = {}) {
       return this.ghosts.length ? this.ghosts[this.ghosts.length - 1] : null;
     },
   };
-  const shop = new Shop(root, api, "shop/", () => key, () => tank, { setTimeout: () => 0, frame });
+  const shop = new Shop(root, api, "shop/", () => currentKey, () => tank, { setTimeout: () => 0, frame });
   shop.open = true;
-  shop.cards = [CARD];
+  shop.cards = cards;
   shop.render();
   const card = root.querySelector(".card");
   const at = (type) => (x, y) => card.dispatch({ type, clientX: x, clientY: y, pointerId: 1, button: 0, isPrimary: true });
   const label = () => doc.body.querySelector(".ghost-label");
   const button = (layer) => root.querySelector(`[data-layer="${layer}"]`);
+  const setKey = (k) => {
+    currentKey = k;
+    shop.keyChanged();
+  };
   // starts a drag and gives the places
   const dragWith = async (places = PLACES) => {
     at("pointerdown")(900, 50);
@@ -264,7 +351,7 @@ function shopOn({ key = "k".repeat(24), frame = (fn) => fn() } = {}) {
     api.placesAsked[api.placesAsked.length - 1].resolve(places);
     await settle();
   };
-  return { doc, root, api, tank, shop, card, down: at("pointerdown"), move: at("pointermove"), up: at("pointerup"), label,
+  return { doc, root, api, tank, shop, card, setKey, down: at("pointerdown"), move: at("pointermove"), up: at("pointerup"), label,
     button, dragWith };
 }
 
@@ -578,8 +665,7 @@ test("only sold species get a card, and a drop on the pane goes on the glass", (
   assert.equal(card.species, "trochus");
   assert.equal(card.animal, true);
   assert.equal(card.stock, 8);
-  assert.ok(card.needs.includes("3 snails"), card.needs.join("|"));
-  assert.ok(card.fitLine.includes("suggested for this tank: 5"), card.fitLine);
+  assert.equal(card.fitLine, "Suggested: 5");
   assert.deepEqual(animalCardsOf({}), []);
   assert.deepEqual(addAnimalOf(card, { layer: "glass", x: 3, y: 4 }, "Naive"),
     { AddAnimal: { species: "trochus", brain: "Naive", layer: "Front", glass: true, x: 3, y: 4 } });
@@ -606,10 +692,76 @@ test("only sold species get a card, and a drop on the pane goes on the glass", (
     assert.deepEqual(placeUnder(scene, 400, 50, 100, { snail: true, glass: false }), { layer: "rock", x, y });
   }
   {
+    const [x, y] = fine(unproject(400, 150, 200, DEPTH.front));
+    assert.deepEqual(placeUnder(scene, 400, 150, 200, { snail: true, glass: true }), { layer: "glass", x, y });
+  }
+  {
     const [x, y] = fine(unproject(400, 150, 200, DEPTH.rock));
     assert.deepEqual(placeUnder(scene, 400, 150, 200, { snail: true, glass: false }), { layer: "rock", x, y });
   }
   assert.equal(placeUnder(scene, 400, 50, 340, { snail: true, glass: true }).layer, "front");
   assert.equal(placeUnder(scene, 400, 50, 100).layer, "rock", "a frag never goes on the glass");
   assert.equal(placeUnder(scene, 400, -5, 100, { snail: true, glass: true }), null);
+});
+
+test("accordion_cards_are_retracted_by_default_and_single_open", () => {
+  const t = shopOn({ cards: [CARD, SECOND_CARD] });
+  const heads = () => t.root.querySelectorAll(".card-head");
+  assert.equal(heads().length, 2);
+  assert.equal(heads()[0].getAttribute("aria-expanded"), "false");
+  assert.equal(heads()[1].getAttribute("aria-expanded"), "false");
+  assert.equal(t.root.querySelector(".card-body"), null);
+
+  heads()[0].dispatch({ type: "click" });
+  assert.equal(heads()[0].getAttribute("aria-expanded"), "true");
+  assert.equal(heads()[1].getAttribute("aria-expanded"), "false");
+  assert.ok(t.root.querySelector(".card-body"));
+
+  heads()[1].dispatch({ type: "click" });
+  assert.equal(heads()[0].getAttribute("aria-expanded"), "false");
+  assert.equal(heads()[1].getAttribute("aria-expanded"), "true");
+
+  heads()[1].dispatch({ type: "click" });
+  assert.equal(t.root.querySelector(".card-body"), null);
+});
+
+test("readonly_banner_and_layer_cue_follow_key_and_layer", () => {
+  const t = shopOn({ key: null });
+  const ro = t.root.querySelector('[data-shop="readonly"]');
+  const toggle = t.root.querySelector('[data-shop="layer"]');
+  const cue = t.root.querySelector('[data-shop="layer-cue"]');
+  assert.equal(ro.hidden, false);
+  assert.equal(toggle.hidden, true);
+
+  t.setKey("k".repeat(24));
+  assert.equal(ro.hidden, true);
+  assert.equal(toggle.hidden, false);
+  assert.equal(cue.textContent, "Middle (rock)");
+
+  t.button("front").dispatch({ type: "click" });
+  assert.equal(cue.textContent, "Front (foreground / glass)");
+});
+
+test("check_place_toggle_queries_fit_only_when_active", async () => {
+  const t = shopOn({ key: null });
+  assert.equal(t.shop.checkingFit, false);
+  t.root.querySelector(".card-head").dispatch({ type: "click" });
+  assert.equal(t.shop.checkingFit, false);
+  const btn = t.root.querySelector('[data-shop="check-place"]');
+  assert.ok(btn);
+  btn.dispatch({ type: "click" });
+  assert.equal(t.shop.checkingFit, true);
+  await t.shop.fitAt("rock", 12, 34);
+  assert.ok(t.api.gets.some((p) => p === "api/species/pocillopora_damicornis/fit?layer=rock&x=12&y=34"));
+  const fitText = t.root.querySelector('[data-shop="fit"]').textContent;
+  assert.ok(fitText.includes("rock 12, 34"));
+});
+
+test("animalSurfaceNearby_detects_glass_and_nearby_solid_cells", () => {
+  const kinds = new Uint8Array(20 * 10);
+  kinds[5 * 20 + 10] = 1; // rock at coarse (10, 5) => fine (20..21, 10..11)
+  const scene = { cellsWide: 20, cellsHigh: 10, kinds };
+  assert.equal(animalSurfaceNearby(scene, "glass", 0, 0), true);
+  assert.equal(animalSurfaceNearby(scene, "rock", 20, 9), true);
+  assert.equal(animalSurfaceNearby(scene, "rock", 2, 2), false);
 });

@@ -160,3 +160,24 @@ test("an_animal_deep_in_the_rock_layer_is_hidden_behind_the_rock", () => {
   assert.equal(pixels[4 * (5 * tankW + 10)], 0);
   assert.equal(pixels[4 * (5 * tankW + 20)], 200);
 });
+
+test("sprite_hit_testing_picks_clicks_anywhere_on_the_sprite_and_drawSprite_occludes_pixels", () => {
+  const tankW = 60, tankH = 40, cellPx = 4;
+  const a = parseAnimals(picture([[1, 150, 100, 1, ROCK, 1, 0]]));
+  // 10 x 8 solid sprite anchored at bottom-middle (5, 7)
+  const sprite = { w: 10, h: 8, px: new Uint8Array(80).fill(1), ax: 5, ay: 7 };
+  const placeAt = () => ({ px: 30, py: 20, depth: DEPTH.rock + 0.1 });
+  // Click at top-left of sprite (25, 13): 7+ px away from anchor (30, 20), hits with spriteOf
+  assert.equal(animalAt(a, placeAt, 25, 13), -1);
+  assert.equal(animalAt(a, placeAt, 25, 13, () => sprite), 0);
+  assert.equal(animalAt(a, placeAt, 10, 10, () => sprite), -1);
+
+  // Occlusion: hide right half (px >= 30)
+  const pixels = new Uint8ClampedArray(tankW * tankH * 4);
+  const colours = [null, [180, 120, 80]];
+  const hidden = (px) => px >= 30;
+  drawAnimals(pixels, tankW, cellPx, a, "rock", () => [0, 0, 0], null, hidden, () => ({ sprite, colours }), placeAt);
+  // Left pixel (26, 15) drawn; right pixel (32, 15) occluded
+  assert.equal(pixels[(15 * tankW + 26) * 4], 180);
+  assert.equal(pixels[(15 * tankW + 32) * 4], 0);
+});

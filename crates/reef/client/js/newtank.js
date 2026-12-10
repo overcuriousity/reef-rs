@@ -77,7 +77,7 @@ export function shapeLine(size, windowW, windowH) {
 // `root`: an element this fills. `api`: the page's Api. `keyNow()`: the key or null.
 // `liveDayNow()`: the living tank's day or null. `onStarted(answer)`: the run-in has begun.
 export class NewTank {
-  constructor(root, api, keyNow, liveDayNow, onStarted, say) {
+  constructor(root, api, keyNow, liveDayNow, onStarted, say, onRefused = () => {}) {
     this.root = root;
     this.doc = root.ownerDocument;
     this.api = api;
@@ -85,6 +85,7 @@ export class NewTank {
     this.liveDayNow = liveDayNow;
     this.onStarted = onStarted;
     this.say = say;
+    this.onRefused = onRefused;
     this.length = 120;
     this.depth = 50;
     this.rocks = defaultRocks(this.length);
@@ -154,6 +155,7 @@ export class NewTank {
       this.urls = blobs.map((b) => URL.createObjectURL(b));
     } catch (err) {
       if (mine === this.seeds) this.say(`the rockscapes could not be drawn: ${err.text || err.message}`, true);
+      this.onRefused(err);
     }
     this.render();
   }
@@ -179,6 +181,7 @@ export class NewTank {
       this.onStarted(answer);
     } catch (err) {
       this.say(failureText(err), true);
+      this.onRefused(err);
       this.onStarted(null);
     } finally {
       this.busy = false;

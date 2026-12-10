@@ -12,6 +12,7 @@ body {
   position: fixed;
   left: 0;
   top: 0;
+  z-index: 0;
   display: block;
   image-rendering: pixelated;
   /* a finger on the tank pans it (view.js); the browser does not scroll or zoom */
@@ -54,7 +55,7 @@ body {
 
 body {
   font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
-  color: #efefef;
+  color: #e5eceb;
 }
 
 /* the menu and the hover text: not seen at rest (menu.js sets the times and `awake`) */
@@ -68,18 +69,18 @@ body.awake .fading {
   transition: opacity var(--fade-in, 200ms);
 }
 
-/* The quick readings on the tank's top left corner (main.js places it). Text over the
-   picture, never in it; a dark plate and a shadow keep it readable over lit sand and over
-   night. It never takes the pointer: a drag that starts on it pans the tank. */
+/* The quick readings on the tank's top left corner (main.js places it). Quiet Instrument
+   square plate with 1 px frame; never takes the pointer so drags still pan the tank. */
 #hover {
   position: fixed;
   left: 0;
   top: 0;
+  z-index: 10;
   margin: 8px;
   padding: 4px 8px;
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.5);
-  text-shadow: 0 0 2px #000, 0 1px 2px #000;
+  border: 1px solid #536166;
+  border-radius: 0;
+  background: rgba(13, 20, 22, 0.88);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   pointer-events: none;
@@ -91,23 +92,23 @@ body.awake .fading {
 }
 
 #hover .name {
-  color: #b8b8b8;
+  color: #93a3a6;
 }
 
-/* The selected coral's bar on the tank's top left corner, under the quick readings (main.js
-   places it): its name and, for the key holder, Remove and Cut stalk. */
+/* The selected coral's bar on the tank's top left corner (main.js places it). */
 #selection {
   position: fixed;
   left: 0;
   top: 0;
-  z-index: 5;
+  z-index: 15;
   display: flex;
   align-items: center;
   gap: 6px;
   margin: 8px;
   padding: 4px 6px;
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.6);
+  border: 1px solid #536166;
+  border-radius: 0;
+  background: rgba(13, 20, 22, 0.94);
   font-size: 12px;
 }
 
@@ -116,7 +117,7 @@ body.awake .fading {
 }
 
 #selection .bad {
-  color: #f08c8c;
+  color: #d0837a;
 }
 
 /* old values while the stream is not live, like the picture */
@@ -130,6 +131,7 @@ body.stale .panel dl {
   left: 0;
   right: 0;
   top: 0;
+  z-index: 50;
   margin: 0;
   padding: 4px 8px;
   background: #8c1414;
@@ -146,6 +148,7 @@ body.stale .panel dl {
   position: fixed;
   right: 8px;
   top: 8px;
+  z-index: 30;
   display: flex;
   gap: 4px;
   /* not seen, it takes no pointer: a drag there pans the tank */
@@ -201,14 +204,30 @@ input[type="range"] {
 }
 
 :focus-visible {
-  outline: 2px solid #6aabf1;
+  outline: 2px solid #a7d9cd;
   outline-offset: 1px;
+}
+
+input[type="file"]::file-selector-button {
+  font: inherit;
+  color: #e5eceb;
+  background: #142023;
+  border: 1px solid #536166;
+  border-radius: 0;
+  padding: 3px 8px;
+  margin-right: 8px;
+  cursor: pointer;
+}
+
+input[type="file"]::file-selector-button:hover {
+  border-color: #93a3a6;
 }
 
 .panel {
   position: fixed;
   right: 8px;
   top: 44px;
+  z-index: 20;
   box-sizing: border-box;
   width: min(360px, calc(100vw - 16px));
   max-height: calc(100vh - 52px);
@@ -245,7 +264,7 @@ input[type="range"] {
 }
 
 .panel dt {
-  color: #b8b8b8;
+  color: #93a3a6;
 }
 
 .panel dd {
@@ -292,10 +311,11 @@ input[type="range"] {
 .panel .chart span {
   position: absolute;
   left: 2px;
-  color: #b8b8b8;
+  color: #93a3a6;
   font-size: 11px;
+  background: rgba(13, 20, 22, 0.8);
+  padding: 0 2px;
   pointer-events: none;
-  text-shadow: 0 0 2px #191919, 0 0 2px #191919;
 }
 
 .panel .chart .max {
@@ -312,7 +332,7 @@ input[type="range"] {
 
 .panel .note,
 .panel .none {
-  color: #b8b8b8;
+  color: #93a3a6;
 }
 
 .panel .bar {
@@ -324,7 +344,7 @@ input[type="range"] {
 .panel .bar span {
   flex: 0 0 0;
   min-width: 2px;
-  border-radius: 2px;
+  border-radius: 0;
 }
 
 .panel ul,
@@ -344,11 +364,11 @@ input[type="range"] {
 .panel .swatch {
   width: 10px;
   height: 10px;
-  border-radius: 2px;
+  border-radius: 0;
 }
 
 .panel .legend .figure {
-  color: #b8b8b8;
+  color: #93a3a6;
   white-space: nowrap;
 }
 
@@ -372,9 +392,12 @@ input[type="range"] {
   gap: 4px;
 }
 
-#layers [data-l="list"] button[aria-pressed="true"] {
-  background: #e8e8e8;
-  color: #111;
+#layers [data-l="list"] button[aria-pressed="true"],
+#layers [data-l="depth"] button[aria-pressed="true"],
+#layers [data-l="surface"] button[aria-pressed="true"] {
+  background: #28473f;
+  border-color: #a7d9cd;
+  color: #e5eceb;
 }
 
 #layers [data-l="depth"]:not([hidden]) {
@@ -384,9 +407,11 @@ input[type="range"] {
   margin-top: 6px;
 }
 
-#layers [data-l="depth"] button[aria-pressed="true"] {
-  background: #e8e8e8;
-  color: #111;
+#layers [data-l="surface"]:not([hidden]) {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin-top: 6px;
 }
 
 #layers [data-l="legend"] {
@@ -478,13 +503,13 @@ input[type="range"] {
   color: #e5eceb;
 }
 
-.panel.quiet button {
+.panel.quiet :where(button) {
   border-radius: 0;
   border-color: #536166;
   background: #0d1416;
 }
 
-.panel.quiet button:hover {
+.panel.quiet :where(button):hover:not(:disabled) {
   border-color: #a7d9cd;
   background: #28473f;
 }
@@ -631,13 +656,14 @@ input[type="range"] {
   position: fixed;
   right: 8px;
   top: 44px;
+  z-index: 35;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   padding: 8px;
   border: 1px solid #536166;
-  background: rgba(13, 20, 22, 0.95);
+  background: rgba(13, 20, 22, 0.96);
 }
 
 #keyform input {
@@ -719,6 +745,17 @@ input[type="range"] {
 .panel .row output {
   width: 3.5em;
   text-align: right;
+}
+
+.panel .row output.strength-value {
+  width: auto;
+  min-width: 7.5em;
+  white-space: nowrap;
+}
+
+.panel .moon-window input[type="text"] {
+  width: 4.5em;
+  text-align: center;
 }
 
 .panel .buttons {
@@ -886,13 +923,33 @@ input[type="range"] {
   position: fixed;
   left: 50%;
   top: 44px;
+  z-index: 10;
   transform: translateX(-50%);
   margin: 0;
   padding: 4px 10px;
-  background: rgba(13, 20, 22, 0.8);
+  border: 1px solid #536166;
+  background: rgba(13, 20, 22, 0.88);
   color: #e5eceb;
   font-size: 15px;
   pointer-events: none;
+}
+
+#zoom-badge {
+  position: fixed;
+  left: 12px;
+  bottom: 12px;
+  z-index: 10;
+  padding: 3px 8px;
+  border: 1px solid #a7d9cd;
+  background: rgba(13, 20, 22, 0.92);
+  color: #a7d9cd;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+#zoom-badge:hover {
+  background: #28473f;
+  color: #e5eceb;
 }
 
 #caption:empty {
@@ -940,24 +997,166 @@ body.no-tank #caption {
   image-rendering: pixelated;
 }
 
-/* The shop's cards, and placing a frag from them. */
-.cards .card {
-  margin: 0 0 12px;
-  padding: 8px;
+/* Living tank summary cards (Species panel, sheets.js) */
+.living-card {
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border: 1px solid #263236;
+  background: #142023;
+}
+
+.living-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.living-head .name {
+  font-weight: 600;
+  color: #e5eceb;
+}
+
+.living-head .count {
+  color: #a7d9cd;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.living-card dl {
+  font-size: 12px;
+}
+
+.living-card .wellbeing-good {
+  color: #a7d9cd;
+}
+
+.living-card .wellbeing-warn {
+  color: #d7b77a;
+}
+
+.living-card .wellbeing-bad {
+  color: #d0837a;
+}
+
+/* The shop's searchable retractable catalog cards, and placing from them. */
+#shop .shop-readonly {
+  margin: 0 0 8px;
+  padding: 5px 8px;
+  border: 1px solid #d7b77a;
+  background: #142023;
+  color: #d7b77a;
+  font-size: 12px;
+}
+
+#shop .shop-search {
+  margin: 0 0 8px;
+}
+
+#shop .shop-search input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+#shop .layer-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 4px 0 8px;
+  padding: 5px 8px;
   border: 1px solid #536166;
+  background: #142023;
 }
 
-.cards .card h3 {
-  margin: 6px 0 2px;
+#shop .layer-toggle .title {
+  color: #93a3a6;
+  margin-right: 4px;
 }
 
-.cards .card ul {
-  margin: 4px 0;
-  padding-left: 18px;
+#shop .layer-toggle .layer-cue {
+  margin-left: auto;
+  color: #a7d9cd;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
-.cards .card .fit {
-  font-weight: bold;
+.cards .card {
+  margin: 0 0 6px;
+  padding: 0;
+  border: 1px solid #536166;
+  background: #0d1416;
+}
+
+.cards .card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  background: #142023;
+  text-align: left;
+  color: #e5eceb;
+}
+
+.cards .card-head:hover {
+  background: #1c2c30;
+}
+
+.cards .card-head[aria-expanded="true"] {
+  background: #28473f;
+  color: #e5eceb;
+}
+
+.cards .card-head .chevron {
+  flex: none;
+  width: 1em;
+  color: #a7d9cd;
+}
+
+.cards .card-head .thumb {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+
+.cards .card-head .card-title {
+  display: flex;
+  flex: 1;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cards .card-head .fit-pill {
+  color: #93a3a6;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.cards .card-head[aria-expanded="true"] .fit-pill {
+  color: #a7d9cd;
+}
+
+.cards .card-body {
+  padding: 8px;
+  border-top: 1px solid #263236;
+}
+
+.cards .card-body h4 {
+  margin: 8px 0 3px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #a7d9cd;
+}
+
+.cards .card-body .portrait {
+  margin: 0 auto 6px;
 }
 
 /* with the key a card is dragged into the tank (shop.js) */
@@ -982,26 +1181,41 @@ body.no-tank #caption {
   pointer-events: none;
 }
 
-/* the layer a frag goes into: Front or Middle */
-#shop .layer-toggle {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin: 4px 0 8px;
-}
-
 /* the verdict beside the frag being placed */
 .ghost-label {
   position: fixed;
-  z-index: 10;
+  z-index: 40;
   margin: 0;
   padding: 2px 6px;
-  border-radius: 3px;
-  background: rgba(0, 0, 0, 0.6);
-  text-shadow: 0 0 2px #000;
+  border: 1px solid #536166;
+  border-radius: 0;
+  background: rgba(13, 20, 22, 0.94);
+  color: #e5eceb;
   font-size: 12px;
   white-space: nowrap;
   pointer-events: none;
+}
+
+/* Aquarium panel: file import and restore list spacing */
+#aquarium [data-a="list"] li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  border-top: 1px solid #263236;
+}
+
+#aquarium [data-a="files"] input[type="file"] {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 4px;
+  padding: 4px;
+}
+
+#aquarium .tz-row {
+  gap: 4px;
 }
 
 /* The new aquarium's sliders: one per line, the slider as wide as the panel. */
@@ -1018,18 +1232,6 @@ body.no-tank #caption {
   margin-right: 0;
 }
 
-/* Placing a frag is for a desktop's window (design 6.1, "Desktop only"): a window as narrow as a
-   phone's shows the tank and what is read from it, and no shop. */
-@media (max-width: 600px) {
-  #menu button[data-panel="shop"],
-  #shop,
-  #selection [data-sel="remove"],
-  #selection [data-sel="cut"],
-  #inspector [data-i="take-out"] {
-    display: none !important;
-  }
-}
-
 /* rows inside a box of Care: a narrower title, so a row's parts stay on one line */
 .panel .box .row .title {
   flex-basis: 6em;
@@ -1043,20 +1245,16 @@ body.no-tank #caption {
   width: 7.5em;
 }
 
-/* A phone's window: the menu wraps from the right, and the panels are sheets at the bottom,
-   the quick readings staying in sight above them (style guide: phone controls). */
+/* Phone view (<= 600 px): tank-only mode — hide all menus, panels, overlays and controls
+   so only the aquarium canvas renders (status and caption remain when non-empty). */
 @media (max-width: 600px) {
-  #menu {
-    left: 8px;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-  }
-
-  /* under the menu's two rows, leaving the tank's floor free to tap */
+  #menu,
   .panel,
-  #keyform {
-    top: 96px;
-    max-height: 50vh;
+  #keyform,
+  #hover,
+  #selection,
+  #zoom-badge {
+    display: none !important;
   }
 }
 

@@ -153,7 +153,7 @@ impl SpawnWater {
 
 /// Every animal in the tank: the species, the swarm's animals and the foragers, each list in
 /// booking order.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Animals {
     /// The species, in the order `Animal::species` counts them. Not saved: filled from
     /// `species::built_in_animals` when a tank is made or loaded.
@@ -171,6 +171,37 @@ pub struct Animals {
     /// What happened to the animals since the tank day began, and over the whole day before.
     pub today: AnimalDay,
     pub yesterday: AnimalDay,
+    /// Per-species daily totals (not serialized; save format unchanged).
+    #[serde(skip)]
+    pub today_by_species: Vec<AnimalSpeciesDay>,
+    #[serde(skip)]
+    pub yesterday_by_species: Vec<AnimalSpeciesDay>,
+}
+
+impl PartialEq for Animals {
+    fn eq(&self, other: &Self) -> bool {
+        self.defs == other.defs
+            && self.list == other.list
+            && self.foragers == other.foragers
+            && self.next_id == other.next_id
+            && self.water == other.water
+            && self.pools == other.pools
+            && self.today == other.today
+            && self.yesterday == other.yesterday
+    }
+}
+
+/// Per-species animal daily totals (in-memory; logged once per tank day in `species_day`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AnimalSpeciesDay {
+    pub eaten_c: f64,
+    pub burnt_c: f64,
+    pub born: u64,
+    pub died: u64,
+    pub caught: u64,
+    pub exported: u64,
+    pub eggs: f64,
+    pub settled: f64,
 }
 
 /// What happened to the animals of all species in a tank day. Counts are of real animals (each
@@ -266,6 +297,20 @@ impl Animals {
             + self.pools.iter().filter(|p| p.species == species).map(pool::Pool::heads).sum::<f64>()
     }
 
+    /// Mutable entry for species `species` in `today_by_species`.
+    pub fn species_today_mut(&mut self, species: u16) -> &mut AnimalSpeciesDay {
+        let i = usize::from(species);
+        if self.today_by_species.len() <= i {
+            self.today_by_species.resize(i + 1, AnimalSpeciesDay::default());
+        }
+        &mut self.today_by_species[i]
+    }
+
+    /// Yesterday's daily totals for animal species `species`.
+    pub fn species_yesterday(&self, species: usize) -> AnimalSpeciesDay {
+        self.yesterday_by_species.get(species).copied().unwrap_or_default()
+    }
+
     /// No animals, the built-in species.
     pub fn new() -> Animals {
         Animals {
@@ -277,6 +322,8 @@ impl Animals {
             pools: Vec::new(),
             today: AnimalDay::default(),
             yesterday: AnimalDay::default(),
+            today_by_species: Vec::new(),
+            yesterday_by_species: Vec::new(),
         }
     }
 

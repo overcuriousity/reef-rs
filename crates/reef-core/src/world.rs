@@ -836,6 +836,8 @@ impl World {
             .sum();
         let o2_pool = self.pool[Field::O2 as usize].max(0.0);
         let o2_share = if asked > 0.0 { (self.params.coral.uptake_share * o2_pool / asked).min(1.0) } else { 1.0 };
+        let mut sp_born = vec![0.0f64; self.animals.defs.len()];
+        let mut sp_died = vec![0.0f64; self.animals.defs.len()];
         let (mut born, mut died) = (0.0, 0.0);
         for p in pools.iter_mut() {
             let heads = p.heads();
@@ -875,13 +877,42 @@ impl World {
             }
             self.ledger.water_o += r.d_h2o;
             self.animals.today.ate(p.species, r.ate_c);
+            {
+                let sd = self.animals.species_today_mut(p.species);
+                sd.eaten_c += r.ate_c;
+                sd.burnt_c += r.d_h2o;
+            }
+            if let Some(slot) = sp_born.get_mut(usize::from(p.species)) {
+                *slot += r.born;
+            }
+            if let Some(slot) = sp_died.get_mut(usize::from(p.species)) {
+                *slot += r.died;
+            }
             born += r.born;
             died += r.died;
         }
         let mut rng = crate::rng::Rng::new(seed ^ SALT_COUNT, step, 0);
         let mut whole = |x: f64| x.floor() as u64 + u64::from(rng.unit() < x - x.floor());
-        self.animals.today.born += whole(born);
-        self.animals.today.died += whole(died);
+        let w_born = whole(born);
+        let w_died = whole(died);
+        self.animals.today.born += w_born;
+        self.animals.today.died += w_died;
+        let active_born: Vec<usize> = sp_born.iter().enumerate().filter(|&(_, &v)| v > 0.0).map(|(i, _)| i).collect();
+        if active_born.len() == 1 {
+            self.animals.species_today_mut(active_born[0] as u16).born += w_born;
+        } else {
+            for i in active_born {
+                self.animals.species_today_mut(i as u16).born += sp_born[i].round() as u64;
+            }
+        }
+        let active_died: Vec<usize> = sp_died.iter().enumerate().filter(|&(_, &v)| v > 0.0).map(|(i, _)| i).collect();
+        if active_died.len() == 1 {
+            self.animals.species_today_mut(active_died[0] as u16).died += w_died;
+        } else {
+            for i in active_died {
+                self.animals.species_today_mut(i as u16).died += sp_died[i].round() as u64;
+            }
+        }
 
         // 2. Crawling between neighbouring pools, per species.
         let index: HashMap<(u32, u16), u32> =
@@ -2256,8 +2287,14 @@ impl World {
         f.a.heading = (rng.unit() * std::f64::consts::TAU) as f32;
         f.a.signature = std::array::from_fn(|k| c.signature[k] + noise * rng.gauss() as f32);
         f.female = crate::animal::spawn::female_of(&def, self.cfg.seed, id);
+        let settled_sp = c.species;
         self.animals.water.cohorts[i].settled -= represents;
         self.animals.today.born += u64::from(def.represents);
+        {
+            let sd = self.animals.species_today_mut(settled_sp);
+            sd.born += u64::from(def.represents);
+            sd.settled += represents;
+        }
         self.animals.foragers.push(f);
         true
     }
@@ -2326,7 +2363,9 @@ impl World {
         for (a, (out, m)) in list.into_iter().zip(moved) {
             if m == Moved::Exported {
                 self.ledger.exported.add(biomass_elements().scaled(a.carbon()));
-                self.animals.today.exported += self.animals.represented(a.species);
+                let rep = self.animals.represented(a.species);
+                self.animals.today.exported += rep;
+                self.animals.species_today_mut(a.species).exported += rep;
             } else {
                 kept.push(a);
                 outs.push(out);
@@ -2386,8 +2425,16 @@ impl World {
             self.ledger.water_o += r.d_h2o;
             self.animals.today.ate(a.species, r.ate_c);
             let real = u64::from(def.represents);
+            let sp = a.species;
+            let sp_idx = usize::from(sp);
+            if self.animals.today_by_species.len() <= sp_idx {
+                self.animals.today_by_species.resize(sp_idx + 1, crate::animal::AnimalSpeciesDay::default());
+            }
+            self.animals.today_by_species[sp_idx].eaten_c += r.ate_c;
+            self.animals.today_by_species[sp_idx].burnt_c += r.d_h2o;
             if r.died {
                 self.animals.today.died += real;
+                self.animals.today_by_species[sp_idx].died += real;
                 continue;
             }
             a.c += r.d_c;
@@ -2399,7 +2446,9 @@ impl World {
             let mut rng = crate::rng::Rng::new(seed ^ SALT_BREED, step, a.id);
             let young = breed(def, &mut a, &out, dt_s, &mut rng, &mut next_id, sigma, scent_sigma);
             list.push(a);
-            self.animals.today.born += young.len() as u64 * real;
+            let born_n = young.len() as u64 * real;
+            self.animals.today.born += born_n;
+            self.animals.today_by_species[sp_idx].born += born_n;
             list.extend(young);
         }
         self.animals.next_id = next_id;
@@ -2455,7 +2504,9 @@ impl World {
         for (f, (out, m)) in foragers.into_iter().zip(moved) {
             if m == Moved::Exported {
                 self.ledger.exported.add(biomass_elements().scaled(f.a.carbon()));
-                self.animals.today.exported += self.animals.represented(f.a.species);
+                let rep = self.animals.represented(f.a.species);
+                self.animals.today.exported += rep;
+                self.animals.species_today_mut(f.a.species).exported += rep;
             } else {
                 kept.push(f);
                 outs.push(out);
@@ -2523,8 +2574,14 @@ impl World {
         let real = u64::from(def.represents);
         self.book_animal_out(&r);
         self.animals.today.ate(f.a.species, r.ate_c);
+        {
+            let sd = self.animals.species_today_mut(f.a.species);
+            sd.eaten_c += r.ate_c;
+            sd.burnt_c += r.d_h2o;
+        }
         if r.died {
             self.animals.today.died += real;
+            self.animals.species_today_mut(f.a.species).died += real;
             return false;
         }
         f.a.c += r.d_c;
@@ -2542,6 +2599,7 @@ impl World {
         match crate::animal::spawn::spawn(def, f, breed, &mut rng, sigma, scent_sigma) {
             Some(crate::animal::spawn::Release::Eggs(cohort)) => {
                 self.animals.water.today.eggs += cohort.eggs;
+                self.animals.species_today_mut(cohort.species).eggs += cohort.eggs;
                 self.animals.water.cohorts.push(cohort);
             }
             Some(crate::animal::spawn::Release::Sperm { species, count, c }) => {
@@ -2615,6 +2673,7 @@ impl World {
             );
             if let Some((child, layer, cells)) = settled {
                 self.shape_changed(layer, &cells);
+                self.corals.species_today_mut(species as u16).spawned += 1;
                 self.events.push(Event::CoralSpawned { parent, child, step: self.step });
                 ground = None;
                 changed = true;
@@ -2864,11 +2923,19 @@ impl World {
             }
             self.ledger.water_o += out.d_h2o;
             eaten += out.eaten_c;
+            let eaten_step = out.eaten_c + out.eaten_pom_c + out.absorbed_c + out.prey_c;
             let today = &mut self.corals.today;
             today.fixed_c += out.fixed_c;
             today.burnt_c += out.burnt_c;
-            today.eaten_c += out.eaten_c + out.eaten_pom_c + out.absorbed_c + out.prey_c;
-            let stony = self.corals.species[self.corals.colonies[i].species as usize].plan == BodyPlan::StonyBranching;
+            today.eaten_c += eaten_step;
+            let sp_idx = self.corals.colonies[i].species;
+            {
+                let sd = self.corals.species_today_mut(sp_idx);
+                sd.fixed_c += out.fixed_c;
+                sd.burnt_c += out.burnt_c;
+                sd.eaten_c += eaten_step;
+            }
+            let stony = self.corals.species[sp_idx as usize].plan == BodyPlan::StonyBranching;
             let c = &mut self.corals.colonies[i];
             c.reserve_c = (c.reserve_c + out.d_reserve).max(0.0);
             c.skeleton_mol += out.d_skeleton;
@@ -2898,6 +2965,7 @@ impl World {
                 for (x, y) in &cells {
                     self.corals.occ[layer as usize].set(grid, *x, *y, mark);
                 }
+                self.corals.species_today_mut(sp_idx).died += 1;
                 self.events.push(Event::CoralDied { id, step: self.step, cause: cause.to_string() });
                 freed.push((layer, cells));
             }
@@ -3033,8 +3101,10 @@ impl World {
                 at -= p.2;
             }
             prey[pick.0].push((pick.1, a.carbon()));
-            self.animals.today.caught += self.animals.represented(a.species);
+            let rep = self.animals.represented(a.species);
+            self.animals.today.caught += rep;
             self.animals.today.caught_c += a.carbon();
+            self.animals.species_today_mut(a.species).caught += rep;
         }
         self.animals.list = kept;
         prey
@@ -3046,7 +3116,9 @@ impl World {
     fn end_corals_day(&mut self) -> bool {
         if self.step % STEPS_PER_DAY == FLOW_AT {
             self.corals.yesterday = std::mem::take(&mut self.corals.today);
+            self.corals.yesterday_by_species = std::mem::take(&mut self.corals.today_by_species);
             self.animals.yesterday = std::mem::take(&mut self.animals.today);
+            self.animals.yesterday_by_species = std::mem::take(&mut self.animals.today_by_species);
             self.animals.water.yesterday = std::mem::take(&mut self.animals.water.today);
             return self.end_plume_day();
         }
@@ -3188,6 +3260,7 @@ impl World {
                 && let Some(child) =
                     crate::coral::breed::split(&mut self.corals, i, stalk, &self.cfg, seed, step, &self.params)
             {
+                self.corals.species_today_mut(self.corals.colonies[i].species).split += 1;
                 self.events.push(Event::CoralSplit { parent: id, child, step });
             }
             // a well-fed colony with no room to grow may let an outer stalk go

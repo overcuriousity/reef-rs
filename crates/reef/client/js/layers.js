@@ -25,8 +25,10 @@ export const LAYERS = [
   ["heterotrophs", "Heterotrophs"],
   ["reserve", "Coral reserve"],
   ["stress", "Coral stress"],
-  ["animals", "Animals"],
 ];
+
+// Layers that carry both substrate cells (`cells`/`front`) and front-glass tile films (`glass`).
+export const MICROBE_LAYERS = new Set(["phototrophs", "nitrifiers", "denitrifiers", "heterotrophs"]);
 
 // A layer's byte for "nothing to show here" (the server's LAYER_NONE).
 export const NONE = 255;
@@ -78,7 +80,7 @@ export function legendOf(answer) {
 // than the scene's (`cellsWide` × `cellsHigh`) colours nothing.
 // For a layer of colonies, `hits` (the coral scene's hit maps, rock and front: colony index + 1
 // per art pixel, 0 for none) and `ids` (the colonies' ids by index) say where each colony is drawn.
-export function layerImage(answer, scene, hits = null, ids = []) {
+export function layerImage(answer, scene, hits = null, ids = [], surface = "substrate") {
   const { width, height, cellIndexAt, frontIndexAt } = scene;
   const rgba = new Uint8ClampedArray(width * height * 4);
   // (the veil on every pixel in one go: four bytes as one number, in the bytes' own order)
@@ -91,7 +93,19 @@ export function layerImage(answer, scene, hits = null, ids = []) {
     rgba[4 * p + 2] = b;
     rgba[4 * p + 3] = COVER;
   };
-  if (answer.cells && cellIndexAt && answer.w === scene.cellsWide && answer.h === scene.cellsHigh) {
+  if (surface === "glass" && Array.isArray(answer.glass) && answer.glass.length > 0 && answer.glass_tile > 0) {
+    const cellPx = scene.cellPx || 4;
+    const tilePx = answer.glass_tile * cellPx;
+    const tilesW = Math.ceil((answer.w || scene.cellsWide) / answer.glass_tile);
+    for (let py = 0; py < height; py++) {
+      const ty = Math.floor(py / tilePx);
+      for (let px = 0; px < width; px++) {
+        const tx = Math.floor(px / tilePx);
+        const i = ty * tilesW + tx;
+        if (i < answer.glass.length && answer.glass[i] !== NONE) put(py * width + px, answer.glass[i]);
+      }
+    }
+  } else if (answer.cells && cellIndexAt && answer.w === scene.cellsWide && answer.h === scene.cellsHigh) {
     const front = answer.front && frontIndexAt && answer.front.length === answer.cells.length ? answer.front : null;
     for (let p = 0; p < width * height; p++) {
       const f = front ? frontIndexAt[p] : -1;
@@ -162,6 +176,8 @@ export class Layers {
     this.current = options.current || (() => null);
     // the depth layers whose current is drawn: all three, or one
     this.depthLayers = DEPTH_LAYERS.map(([name]) => name);
+    // for microbe layers: "substrate" (rock & sand) or "glass" (front glass tiles)
+    this.surface = "substrate";
     this.doc = root.ownerDocument;
     // the layer chosen, or null; its newest answer, or null
     this.name = null;
@@ -195,6 +211,23 @@ export class Layers {
           this.onChange();
         });
         depth.append(b);
+      }
+    }
+    const surface = this.part("surface");
+    if (surface) {
+      for (const [name, label] of [["substrate", "Rock & sand"], ["glass", "Front glass"]]) {
+        const b = this.doc.createElement("button");
+        b.type = "button";
+        b.textContent = label;
+        b.dataset.surface = name;
+        b.setAttribute("aria-pressed", String(name === this.surface));
+        b.addEventListener("click", () => {
+          this.surface = name;
+          this.kept = null;
+          this.show();
+          this.onChange();
+        });
+        surface.append(b);
       }
     }
     const ramp = this.part("ramp");
@@ -266,6 +299,11 @@ export class Layers {
       const one = this.depthLayers.length === 1 ? this.depthLayers[0] : "all";
       for (const b of depth.children) b.setAttribute("aria-pressed", String(b.dataset.depth === one));
     }
+    const surface = this.part("surface");
+    if (surface) {
+      surface.hidden = !MICROBE_LAYERS.has(this.name);
+      for (const b of surface.children) b.setAttribute("aria-pressed", String(b.dataset.surface === this.surface));
+    }
     const legend = this.part("legend");
     legend.hidden = this.answer === null;
     if (this.answer) {
@@ -297,11 +335,13 @@ export class Layers {
     // corals move in
     const now = Date.now();
     // (a cell layer's picture is drawn anew when the scene's cell map is: the rock changed)
+    const activeSurface = MICROBE_LAYERS.has(this.name) ? this.surface : "substrate";
     const fresh = kept && kept.answer === this.answer && kept.width === width && kept.height === height &&
+      kept.surface === activeSurface &&
       (this.answer.cells ? kept.maps === scene.cellMaps : now - kept.at < COLONIES_EVERY_MS);
     if (fresh) return kept.image;
-    const image = layerImage(this.answer, scene, hits, ids);
-    this.kept = { answer: this.answer, width, height, maps: scene.cellMaps, image, at: now };
+    const image = layerImage(this.answer, scene, hits, ids, activeSurface);
+    this.kept = { answer: this.answer, width, height, surface: activeSurface, maps: scene.cellMaps, image, at: now };
     return image;
   }
 }

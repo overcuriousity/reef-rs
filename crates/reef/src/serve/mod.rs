@@ -9,6 +9,7 @@ pub mod http;
 pub mod inspect;
 pub mod keeper;
 pub mod lifecycle;
+pub mod living;
 pub mod maintenance;
 pub mod pictures;
 pub mod runin;
@@ -457,12 +458,13 @@ async fn run_rounds<C: sim::WallClock + Clone + Sync>(
             .map_err(|e| format!("cannot use the listening socket: {e}"))?;
         // `tap_io` changes nothing; through it, axum gives the handlers the peer's address
         let round_listener = axum::serve::ListenerExt::tap_io(RoundListener { inner: round_listener, closed }, |_| {});
-        let keeper = |tank| keeper::Keeper {
+        let keeper = |tank, living_cache| keeper::Keeper {
             key: settings.key.clone(),
             throttle: throttle.clone(),
             ops: ops.clone(),
             dir: data.dir.clone(),
             tank,
+            living_cache,
             clock: Arc::new(clock.clone()),
             over: over.clone(),
         };
@@ -478,7 +480,7 @@ async fn run_rounds<C: sim::WallClock + Clone + Sync>(
         };
 
         if !store::holds_tank(&data.dir) {
-            let mut web = serve(keeper::no_tank_router(keeper(None)));
+            let mut web = serve(keeper::no_tank_router(keeper(None, None)));
             if std::mem::take(&mut announce) {
                 let mut out = std::io::stdout().lock();
                 let _ = writeln!(out, "listening on http://{addr}, no aquarium yet, controls {controls}");
@@ -527,7 +529,10 @@ async fn run_rounds<C: sim::WallClock + Clone + Sync>(
             Some(Err(e)) => return Err(e),
             None => return stop_simulation(sim).await,
         };
-        let router = router.merge(keeper::routes(keeper(Some((sim.clone(), store.clone())))));
+        let router = router.merge(keeper::routes(keeper(
+            Some((sim.clone(), store.clone())),
+            Some(app.living_cache.clone()),
+        )));
         let finished = sim.finished();
         let mut web = serve(router);
         if std::mem::take(&mut announce) {

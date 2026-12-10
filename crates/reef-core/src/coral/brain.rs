@@ -328,6 +328,8 @@ mod tests {
             occ: [Occupancy::new(40, 40), Occupancy::new(40, 40)],
             today: Default::default(),
             yesterday: Default::default(),
+            today_by_species: Vec::new(),
+            yesterday_by_species: Vec::new(),
         }
     }
 

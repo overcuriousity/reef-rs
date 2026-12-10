@@ -122,6 +122,7 @@ export class FastForward {
     }
     this.part("days").addEventListener("input", () => this.update());
     every.addEventListener("input", () => this.update());
+    pct.addEventListener("input", () => this.update());
     this.part("start").addEventListener("click", () => this.start());
     this.update();
   }

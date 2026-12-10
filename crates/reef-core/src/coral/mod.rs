@@ -358,7 +358,7 @@ pub type Settled = (u32, Layer, Vec<(usize, usize)>);
 pub const FULL_TANK: &str = "the tank holds as many coral patches as it may";
 
 /// Every coral of a tank, and the species they are of.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Corals {
     pub species: Vec<SpeciesDef>,
     pub colonies: Vec<Colony>,
@@ -372,6 +372,23 @@ pub struct Corals {
     /// day before.
     pub today: DayTotals,
     pub yesterday: DayTotals,
+    /// Per-species daily totals (not serialized; save format unchanged).
+    #[serde(skip)]
+    pub today_by_species: Vec<CoralSpeciesDay>,
+    #[serde(skip)]
+    pub yesterday_by_species: Vec<CoralSpeciesDay>,
+}
+
+impl PartialEq for Corals {
+    fn eq(&self, other: &Self) -> bool {
+        self.species == other.species
+            && self.colonies == other.colonies
+            && self.next_id == other.next_id
+            && self.adrift == other.adrift
+            && self.occ == other.occ
+            && self.today == other.today
+            && self.yesterday == other.yesterday
+    }
 }
 
 /// Carbon all colonies together fixed, burnt and ate (drifting microbes, particles and
@@ -383,7 +400,32 @@ pub struct DayTotals {
     pub eaten_c: f64,
 }
 
+/// Per-species coral daily totals (in-memory; logged once per tank day in `species_day`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CoralSpeciesDay {
+    pub fixed_c: f64,
+    pub burnt_c: f64,
+    pub eaten_c: f64,
+    pub spawned: u32,
+    pub split: u32,
+    pub died: u32,
+}
+
 impl Corals {
+    /// Mutable entry for species `species` in `today_by_species`.
+    pub fn species_today_mut(&mut self, species: u16) -> &mut CoralSpeciesDay {
+        let i = usize::from(species);
+        if self.today_by_species.len() <= i {
+            self.today_by_species.resize(i + 1, CoralSpeciesDay::default());
+        }
+        &mut self.today_by_species[i]
+    }
+
+    /// Yesterday's daily totals for coral species `species`.
+    pub fn species_yesterday(&self, species: usize) -> CoralSpeciesDay {
+        self.yesterday_by_species.get(species).copied().unwrap_or_default()
+    }
+
     /// The built-in species and no colony, for a tank of this size.
     pub fn new(cfg: &WorldConfig) -> Corals {
         let (w, h) = (cfg.length_cells * FINE, HEIGHT_FINE);
@@ -395,6 +437,8 @@ impl Corals {
             occ: [Occupancy::new(w, h), Occupancy::new(w, h)],
             today: DayTotals::default(),
             yesterday: DayTotals::default(),
+            today_by_species: Vec::new(),
+            yesterday_by_species: Vec::new(),
         }
     }
 

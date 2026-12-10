@@ -80,6 +80,8 @@ export class View {
     // told where the tank lies after every fit: `{ left, top, width, height }` of what is
     // shown of it, in CSS pixels (the page's text over the tank is placed by it)
     this.onPlace = null;
+    // told whenever the whole zoom factor changes (for the zoom badge and View readout)
+    this.onZoom = null;
     // the drift stands still while this is set (a layer is shown); a drag still pans
     this.driftHeld = false;
     // the shop holds the drift too, while a frag is being placed (a layer shown sets `driftHeld`)
@@ -253,6 +255,12 @@ export class View {
     this.canvas.classList.toggle("pannable", this.layout.maxPan > 0 || this.layout.maxPanY > 0);
     this.dirty = true;
     if (this.onPlace) this.onPlace(this.place());
+    if (this.onZoom) this.onZoom(this.pan.zoom);
+  }
+
+  // Resets zoom to 1x (fitting the whole height).
+  resetZoom() {
+    this.zoomTo(1, 0, 0);
   }
 
   // Zooms to `zoom` (made whole, 1 to ZOOM_MAX) about the point of the window (CSS pixels)

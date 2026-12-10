@@ -3,14 +3,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  forPeople, quick, figure, composition, groupName, forBar, chartPath, chartRange, tankDay, localTime,
+  forPeople, quick, figure, composition, compositionWithLife, groupColour, groupName, forBar, chartPath, chartRange, tankDay, localTime,
   modeText, eventText, historyPath, Series, EventLog, CHART_FIELDS, STEPS_PER_DAY,
 } from "../client/js/readouts.js";
 
 // readings as a frame carries them (wire.rs): mol/m³, eq/m³, °C, pH, PSU
 const readings = (over = {}) => ({
   temp_c: 25.04, ph: 8.1, o2: 0.21, tan: 0.00014, no2: 0.00002, no3: 0.0031, po4: 0.0001, si: 0.004,
-  alk: 2.3, ca: 10.28, mg: 52.8, salinity: 35, ...over,
+  alk: 2.3, ca: 10.28, mg: 52.8, omega_arag: 3.45, salinity: 35, pom_c: 0.0005, drift_c: 0.0002,
+  moon_lit: 0.5, larvae_n: 120, ...over,
 });
 const of = (list, key) => list.find((r) => r.key === key);
 
@@ -93,6 +94,15 @@ test("a_dead_tank_has_an_empty_composition", () => {
   assert.deepEqual(forBar([]), []);
 });
 
+test("compositionWithLife_includes_corals_and_animals_with_colours", () => {
+  const groups = compositionWithLife([strain(1, 1, 2)], { corals_c: 5, animals_c: 3 });
+  assert.deepEqual(groups.map((g) => g.group), ["corals", "animals", "aerobic heterotroph"]);
+  assert.ok(Math.abs(groups[0].share - 0.5) < 1e-12);
+  assert.ok(Math.abs(groups[1].share - 0.3) < 1e-12);
+  assert.notEqual(groupColour("corals"), groupColour(null));
+  assert.notEqual(groupColour("animals"), groupColour(null));
+});
+
 test("the_bar_folds_the_smallest_groups_into_one", () => {
   const groups = composition(Array.from({ length: 12 }, (_, i) => strain(i, i + 1, 12 - i)));
   const bar = forBar(groups, 8);
@@ -152,6 +162,8 @@ test("the_mode_is_said_in_days", () => {
   assert.equal(modeText({ mode: { FastForward: { done: 4320, total: 17280 } }, behind_s: 0 }),
     "fast forward: 0.50 of 2 days");
   assert.equal(modeText({ mode: { FastForward: { done: 8640, total: 8640 } } }), "fast forward: 1.00 of 1 day");
+  assert.equal(modeText({ mode: { RunIn: { day: 3, max_days: 14, failed: false } } }), "run-in: day 3 of 14");
+  assert.equal(modeText({ mode: { RunIn: { day: 14, max_days: 14, failed: true } } }), "run-in: failed (day 14)");
 });
 
 test("events_are_told_in_plain_words", () => {
@@ -160,6 +172,11 @@ test("events_are_told_in_plain_words", () => {
   assert.equal(eventText({ Extinct: { id: 12, step: 100 } }), "strain 12: died out");
   assert.equal(eventText({ Culled: { id: 9, step: 100 } }), "strain 9: removed (strain limit)");
   assert.equal(eventText({ Command: { step: 100, text: "Feed { grams: 1.0 }" } }), "command: Feed { grams: 1.0 }");
+  assert.equal(eventText({ CoralAdded: { id: 2, step: 10, species: "pocillopora" } }), "coral #2 added: pocillopora");
+  assert.equal(eventText({ CoralDied: { id: 2, step: 10, cause: "starved" } }), "coral #2 died (starved)");
+  assert.equal(eventText({ AnimalAdded: { id: 5, step: 10, species: "trochus" } }), "animal #5 added: trochus");
+  assert.equal(eventText({ AnimalRemoved: { id: 5, step: 10 } }), "animal #5 removed");
+  assert.equal(eventText({ FlowRefreshed: { step: 10, iterations: 40, converged: true } }), "flow refreshed (40 steps)");
   // an event this page does not know is shown as it came
   assert.equal(eventText({ Odd: { step: 1 } }), 'Odd: {"step":1}');
 });
@@ -190,9 +207,9 @@ test("history_is_asked_for_whole_days", () => {
   assert.equal(historyPath("O2", 7, 6), "api/history?field=O2&from_day=0&to_day=0");
   // the fields offered are readings, by their names in the log
   assert.deepEqual(CHART_FIELDS.map((f) => f.field),
-    ["ph", "temp_c", "Tan", "No2", "No3", "Po4", "Si", "O2", "Alk", "Ca", "Mg"]);
+    ["ph", "temp_c", "Tan", "No2", "No3", "Po4", "Si", "O2", "Alk", "Ca", "Mg", "omega_arag", "PomC", "par_surface"]);
   assert.deepEqual(CHART_FIELDS.map((f) => f.key),
-    ["ph", "temp_c", "tan", "no2", "no3", "po4", "si", "o2", "alk", "ca", "mg"]);
+    ["ph", "temp_c", "tan", "no2", "no3", "po4", "si", "o2", "alk", "ca", "mg", "omega_arag", "pom_c", "par_surface"]);
 });
 
 test("the_newest_point_is_appended_from_frames", () => {

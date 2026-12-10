@@ -68,15 +68,43 @@ export function placeOf(animals, i, tankW, cellPx, world = null, bedY = null) {
 // The animal drawn nearest to the picture's art pixel (px, py), within PICK_PX, front layer
 // first: its index, or -1. `placeAt(i)` gives animal `i`'s place as drawn now
 // (`{ px, py, depth }`), so a click picks an animal where it is seen, not where the last
-// picture put it.
-export function animalAt(animals, placeAt, px, py) {
+// picture put it. When `spriteOf(i)` returns a sprite (`{ w, h, px, ax, ay }`), clicks hit any
+// non-transparent pixel of that sprite (with PICK_PX margin), rather than only its anchor.
+export function animalAt(animals, placeAt, px, py, spriteOf = null) {
   if (!animals) return -1;
   let best = -1;
   let bestKey = Infinity;
+  const maxD2 = PICK_PX * PICK_PX;
   for (let i = 0; i < animals.n; i++) {
     const p = placeAt(i);
-    const d2 = (p.px - px) ** 2 + (p.py - py) ** 2;
-    if (d2 > PICK_PX * PICK_PX) continue;
+    const sp = spriteOf ? spriteOf(i) : null;
+    const sprite = sp && sp.sprite ? sp.sprite : sp;
+    let d2;
+    if (sprite && sprite.w > 0 && sprite.h > 0 && sprite.px) {
+      const x0 = Math.floor(p.px) - sprite.ax;
+      const y0 = Math.floor(p.py) - sprite.ay;
+      if (px < x0 - PICK_PX || px >= x0 + sprite.w + PICK_PX || py < y0 - PICK_PX || py >= y0 + sprite.h + PICK_PX) {
+        continue;
+      }
+      const sx0 = Math.max(0, Math.floor(px - PICK_PX) - x0);
+      const sx1 = Math.min(sprite.w - 1, Math.ceil(px + PICK_PX) - x0);
+      const sy0 = Math.max(0, Math.floor(py - PICK_PX) - y0);
+      const sy1 = Math.min(sprite.h - 1, Math.ceil(py + PICK_PX) - y0);
+      d2 = Infinity;
+      for (let sy = sy0; sy <= sy1; sy++) {
+        const wy = y0 + sy + 0.5;
+        for (let sx = sx0; sx <= sx1; sx++) {
+          if (sprite.px[sy * sprite.w + sx] === 0) continue;
+          const wx = x0 + sx + 0.5;
+          const dist2 = (wx - px) ** 2 + (wy - py) ** 2;
+          if (dist2 < d2) d2 = dist2;
+        }
+      }
+      if (d2 > maxD2) continue;
+    } else {
+      d2 = (p.px - px) ** 2 + (p.py - py) ** 2;
+      if (d2 > maxD2) continue;
+    }
     // the glass before the front layer before the rock layer before the back layer, then the
     // nearest
     const layer = animals.layer[i];
@@ -116,7 +144,7 @@ export function drawAnimals(pixels, tankW, cellPx, animals, pass, colourOf, haze
     const x = Math.floor(p.px), y = Math.floor(p.py);
     const drawn = spriteOf ? spriteOf(i) : null;
     if (drawn) {
-      drawSprite(pixels, tankW, tankH, drawn.sprite, drawn.colours, x, y, d, haze);
+      drawSprite(pixels, tankW, tankH, drawn.sprite, drawn.colours, x, y, d, haze, hidden, p.hideDepth ?? d);
       continue;
     }
     if (x < 0 || y < 0 || x >= tankW || y >= tankH) continue;
@@ -133,8 +161,9 @@ export function drawAnimals(pixels, tankW, cellPx, animals, pass, colourOf, haze
 }
 
 // Draws `sprite` with its anchor at art pixel (x, y), each palette index in `colours`, hazed
-// at depth `d` if `haze` is given; what falls outside the picture is left out.
-export function drawSprite(pixels, tankW, tankH, sprite, colours, x, y, d, haze) {
+// at depth `d` if `haze` is given; skips pixels occluded by `hidden(px + 0.5, py + 0.5, hideDepth)`
+// or falling outside the picture.
+export function drawSprite(pixels, tankW, tankH, sprite, colours, x, y, d, haze, hidden = null, hideDepth = d) {
   for (let sy = 0; sy < sprite.h; sy++) {
     const py = y + sy - sprite.ay;
     if (py < 0 || py >= tankH) continue;
@@ -142,6 +171,7 @@ export function drawSprite(pixels, tankW, tankH, sprite, colours, x, y, d, haze)
       const p = sprite.px[sy * sprite.w + sx];
       const px = x + sx - sprite.ax;
       if (p === 0 || px < 0 || px >= tankW || !colours[p]) continue;
+      if (hidden && hidden(px + 0.5, py + 0.5, hideDepth)) continue;
       let rgb = colours[p];
       if (haze) rgb = haze(rgb[0], rgb[1], rgb[2], py, d);
       const at = (py * tankW + px) * 4;

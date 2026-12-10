@@ -121,6 +121,8 @@ pub struct AppState {
     /// Questions waiting for the simulation's reply, and history reads under way.
     pub asking: Gate,
     pub reading: Gate,
+    /// Per-completed-day summary cache for `/api/living`.
+    pub living_cache: Arc<super::living::LivingCache>,
 }
 
 /// What a viewer joining the frames gets: the latest full state's messages and the channel of
@@ -157,6 +159,7 @@ impl AppState {
             behind_proxy,
             asking: Gate::new(MAX_ASKING),
             reading: Gate::new(MAX_READING),
+            living_cache: Arc::new(super::living::LivingCache::new()),
         }
     }
 }
@@ -184,6 +187,7 @@ pub fn router(app: AppState) -> Router {
         .route("/api/layer/{name}", get(layer))
         .route("/api/equipment", get(equipment))
         .route("/api/advice", get(advice))
+        .route("/api/living", get(living))
         .route_layer(middleware::from_fn_with_state(app.clone(), limit_questions));
     Router::new()
         .merge(controls)
@@ -623,14 +627,18 @@ async fn rollback(State(app): State<AppState>, body: Bytes) -> Response {
     };
     // The simulation reports a copy it cannot load as `Failed`; to the key holder that is a
     // reason not to roll back, not a fault of the server.
-    ask(
+    let resp = ask(
         &app,
         Request::Rollback { day },
         StatusCode::OK,
         StatusCode::UNPROCESSABLE_ENTITY,
         StatusCode::UNPROCESSABLE_ENTITY,
     )
-    .await
+    .await;
+    if resp.status().is_success() {
+        app.living_cache.clear();
+    }
+    resp
 }
 
 /// `GET /api/copies`: `[{"day": n, "bytes": n}]`, oldest first, read off the runtime's threads.
@@ -993,6 +1001,38 @@ async fn advice(State(app): State<AppState>) -> Response {
         Err(_) => None,
     };
     axum::Json(crate::serve::advice::with_trends(world_part, trends)).into_response()
+}
+
+/// `GET /api/living`: living species summary (`living::world_part`) with 30-day history from
+/// the log files read off the runtime's threads and cached per completed tank day.
+async fn living(State(app): State<AppState>) -> Response {
+    let world_part = {
+        let Some(_place) = app.asking.enter() else {
+            return busy();
+        };
+        let Ok(reply) = app.sim.ask(Request::Inspect(Question::Living)).await else {
+            return error(StatusCode::INTERNAL_SERVER_ERROR, "the simulation has stopped");
+        };
+        match reply {
+            Ok(v) => v,
+            Err(e) => return reply_error(&e, StatusCode::INTERNAL_SERVER_ERROR, StatusCode::BAD_REQUEST),
+        }
+    };
+    let Some(place) = app.reading.enter() else {
+        return busy();
+    };
+    let dir = app.store_log_dir.clone();
+    let cache = app.living_cache.clone();
+    let step = world_part["step"].as_u64().unwrap_or(0);
+    let out = tokio::task::spawn_blocking(move || {
+        let _place = place;
+        crate::serve::living::with_history(world_part, &dir, step, &cache)
+    })
+    .await;
+    match out {
+        Ok(v) => axum::Json(v).into_response(),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "living summary failed"),
+    }
 }
 
 #[derive(Deserialize)]

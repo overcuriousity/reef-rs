@@ -3,7 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { cellAt, parseShapes } from "../client/js/corals.js";
-import { fitRows, sheetRows } from "../client/js/sheets.js";
+import { fitRows, livingSections, sheetRows, Sheets } from "../client/js/sheets.js";
+import { FakeDocument } from "./fakedom.mjs";
 
 // A shapes picture of the given cells, each [x, y, colony, layer], all patches; no stalks or tips.
 function shapesOf(cells) {
@@ -115,4 +116,59 @@ test("the_fit_gives_the_servers_reason", () => {
   assert.deepEqual(fitRows(dark), [["Fits", "yes"], ["Noon light", "12 µmol (too little)"], ["Current", "0.05 m/s (too little)"]]);
   // a refusal without a reason
   assert.deepEqual(fitRows({ ...no, reason: null }), [["Fits", "no"]]);
+});
+
+test("living_sections_formats_corals_animals_and_microbes", () => {
+  const s = livingSections({
+    window_days: 30,
+    corals: [{
+      name: "pocillopora_damicornis", latin: "Pocillopora damicornis",
+      colonies: 2, dead_colonies: 0, adrift: 0, carbon_c: 0.05,
+      metabolism: { fixed_c: 0.002, eaten_c: 0.0005, burnt_c: 0.001 },
+      reproduction: { spawned: 1, split: 0 },
+      wellbeing: { reserve_share: 0.6, stress: 0.02, ext_mean: 0.85 },
+      delta_30d: { days: 10, carbon_c: 0.01, carbon_pct: 25, died: 1 },
+    }],
+    animals: [{
+      name: "tisbe", latin: "Tisbe sp.", plan: "Swarm",
+      heads: 500, visible_heads: 5, hidden_heads: 495, larvae: 0, carbon_c: 0.001,
+      metabolism: { eaten_c: 0.0002, burnt_c: 0.0001 },
+      reproduction: { born: 40, brooding: 12 },
+      wellbeing: { reserve_share: 0.5, harm: 0.01 },
+      delta_30d: { days: 5, heads: 100, heads_pct: 25, born: 200, died: 100 },
+    }],
+    microbes: [{
+      group: "diatoms", label: "Diatoms", strains: 3, carbon_c: 0.1, open_water_share: 0.05,
+      delta_30d: { days: 0, carbon_c: 0, carbon_pct: null },
+    }],
+  });
+  assert.equal(s.corals.length, 1);
+  assert.match(s.corals[0].rows[4][1], /\+0\.01.*died 1/);
+  assert.equal(s.animals.length, 1);
+  assert.match(s.animals[0].rows[0][1], /500 \(5 out, 495 hid\)/);
+  assert.match(s.animals[0].rows[4][1], /\+100.*\+200 \/ −100/);
+  assert.equal(s.microbes[0].rows[2][1], "no history yet");
+});
+
+test("sheets_panel_fetches_living_summary_on_open", async () => {
+  const doc = new FakeDocument();
+  const root = doc.createElement("section");
+  const note = doc.createElement("p");
+  note.setAttribute("data-s", "note");
+  const body = doc.createElement("div");
+  body.setAttribute("data-s", "body");
+  root.append(note, body);
+  let asked = null;
+  const api = {
+    async get(path) {
+      asked = path;
+      return { window_days: 30, corals: [], animals: [], microbes: [] };
+    },
+  };
+  const panel = new Sheets(root, api, () => true);
+  panel.setOpen(true);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(asked, "api/living");
+  assert.ok(body.children.length > 0);
+  panel.setOpen(false);
 });
