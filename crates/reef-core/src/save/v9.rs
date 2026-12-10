@@ -148,7 +148,6 @@ impl Params {
             start: self.start,
             light: crate::params::LightParams {
                 scatter: l.scatter,
-                scatter_reach: l.scatter_reach,
                 pigment_peak: l.pigment_peak,
                 // the symbionts go on absorbing as they did
                 symbiont_peak: l.pigment_peak,
@@ -215,7 +214,7 @@ impl Params {
             start: p.start.clone(),
             light: LightParams {
                 scatter: l.scatter,
-                scatter_reach: l.scatter_reach,
+                scatter_reach: 5.0,
                 pigment_peak: l.pigment_peak,
                 cdom_a440: l.cdom_a440,
                 cdom_slope: l.cdom_slope,

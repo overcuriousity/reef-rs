@@ -74,7 +74,10 @@ pub fn crown_areas(colony: &Colony, so: &Soft) -> Vec<f64> {
         .iter()
         .map(|cell| {
             let at = (cell.x as i64, cell.y as i64);
-            ends.iter().find(|(cells, _)| cells.contains(&at)).map_or(0.0, |(_, n)| n * so.polyp_area_m2 / w as f64)
+            ends.iter()
+                .filter(|(cells, _)| cells.contains(&at))
+                .map(|(_, n)| n * so.polyp_area_m2 / w as f64)
+                .sum()
         })
         .collect()
 }
@@ -1159,5 +1162,22 @@ mod tests {
             }
         }
         assert!((areas.iter().sum::<f64>() - n * so.polyp_area_m2).abs() < 1e-18);
+    }
+
+    #[test]
+    fn overlapping_xenia_stalk_crowns_sum_instead_of_dropping() {
+        let mut s = stage_of(Layer::Rock, |x, _| x < 10);
+        let i = s.plant((10 * FINE, 20), FRAC_PI_2);
+        let so = soft();
+        let c = &mut s.corals.colonies[i];
+        let dup = c.stalks[0].clone();
+        c.stalks.push(dup);
+        let areas = crown_areas(c, &so);
+        let n = polyps(&c.stalks[0], &so) as f64;
+        assert!(
+            (areas.iter().sum::<f64>() - 2.0 * n * so.polyp_area_m2).abs() < 1e-18,
+            "two overlapping stalks must sum to 2x crown area, got {}",
+            areas.iter().sum::<f64>()
+        );
     }
 }

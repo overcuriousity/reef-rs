@@ -69,6 +69,10 @@ pub struct HostPigment {
 }
 
 /// The numbers every coral's body runs on. Units and sources are in the species file.
+fn default_coral_temp_min() -> f64 {
+    18.0
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Body {
@@ -85,13 +89,12 @@ pub struct Body {
     pub o2_excess_max: f64,
     pub maint_sym: f64,
     pub sym_growth_max: f64,
-    pub k_tan: f64,
-    pub k_no3: f64,
-    pub k_po4: f64,
     pub ros_k: f64,
     pub repair: f64,
     pub bleach_at: f64,
     pub bleach_rate: f64,
+    #[serde(default = "default_coral_temp_min")]
+    pub temp_min: f64,
     pub temp_max: f64,
     pub heat_k: f64,
     pub expel_max: f64,
@@ -293,9 +296,6 @@ impl SpeciesDef {
             ("body.retract_s", b.retract_s),
             ("body.pmax", b.pmax),
             ("body.o2_excess_max", b.o2_excess_max),
-            ("body.k_tan", b.k_tan),
-            ("body.k_no3", b.k_no3),
-            ("body.k_po4", b.k_po4),
             ("body.ros_k", b.ros_k),
             ("body.bleach_at", b.bleach_at),
             ("body.cost_tissue_kj", b.cost_tissue_kj),
@@ -309,6 +309,7 @@ impl SpeciesDef {
             ("body.sym_growth_max", b.sym_growth_max),
             ("body.repair", b.repair),
             ("body.bleach_rate", b.bleach_rate),
+            ("body.temp_min", b.temp_min),
             ("body.temp_max", b.temp_max),
             ("body.heat_k", b.heat_k),
             ("body.expel_max", b.expel_max),
@@ -339,6 +340,9 @@ impl SpeciesDef {
         }
         if b.reserve_max < b.reserve_keep.max(b.reserve_start) {
             return Err("body.reserve_max is below body.reserve_keep or body.reserve_start".into());
+        }
+        if b.temp_min >= b.temp_max {
+            return Err(format!("body.temp_min ({}) must be below body.temp_max ({})", b.temp_min, b.temp_max));
         }
         if b.sym_c_m2_max < b.sym_c_m2 {
             return Err("body.sym_c_m2_max is below body.sym_c_m2".into());
