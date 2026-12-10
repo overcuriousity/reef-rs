@@ -274,11 +274,13 @@ struct Present {
     local: usize,
     idx: usize,
     bio: f64,
+    si: f64,
     expr: [f32; N_OUT],
 }
 
 struct PlaceResult {
     d_bio: f64,
+    d_si: f64,
     new_c: f64,
 }
 
@@ -286,6 +288,7 @@ struct PlaceResult {
 struct StrainOut {
     idx: usize,
     d_bio: Vec<f64>,
+    d_si: Vec<f64>,
     attach: Vec<f32>,
     new_c: f64,
     best: (f64, usize),
@@ -377,23 +380,71 @@ fn place(
         if r.prey() > 0.0 {
             scale = scale.min(prey_share);
         }
-        let b = budget_from(r, strains[pr.idx].abilities, pr.bio, &env, scale, &share, dt_s, p);
+        let b = budget_from(r, strains[pr.idx].abilities, pr.bio, pr.si, &env, scale, &share, dt_s, p);
         for f in 0..N_FIELDS {
             d_field[f] += b.d_field[f];
         }
         h2o += b.d_h2o;
         eaten += b.prey_eaten_c;
-        results.push(PlaceResult { d_bio: b.d_biomass_c, new_c: b.new_c });
+        results.push(PlaceResult { d_bio: b.d_biomass_c, d_si: b.d_biomass_si, new_c: b.new_c });
     }
-    // What grazers ate comes out of the others, in proportion to what each exposes.
+    // What grazers ate comes out of the others, in proportion to what each exposes; any
+    // frustule silica carried by grazed diatoms is released into particulate `Opal`.
     if eaten > 0.0 && exposed > 0.0 {
         for (pr, res) in present.iter().zip(results.iter_mut()) {
             if !is_grazer(pr.idx) {
-                res.d_bio -= eaten * exposed_of(pr) / exposed;
+                let lost_c = eaten * exposed_of(pr) / exposed;
+                res.d_bio -= lost_c;
+                if pr.bio > 0.0 && pr.si > 0.0 {
+                    let rem_si = (pr.si + res.d_si).max(0.0);
+                    let lost_si = (pr.si * (lost_c / pr.bio)).min(rem_si);
+                    res.d_si -= lost_si;
+                    d_field[Field::Opal as usize] += lost_si;
+                }
+            }
+        }
+    }
+    // Ensure no frustule silica is left orphaned on a strain whose biomass reached zero.
+    for (pr, res) in present.iter().zip(results.iter_mut()) {
+        if pr.bio + res.d_bio <= 0.0 {
+            let rem_si = pr.si + res.d_si;
+            if rem_si > 0.0 {
+                res.d_si -= rem_si;
+                d_field[Field::Opal as usize] += rem_si;
             }
         }
     }
     (d_field, h2o)
+}
+
+/// Applies animal grazing changes to microbial strains, releasing proportional diatom
+/// frustule silica into `Field::Opal` at the grazed slot or open water.
+fn apply_animal_strains(
+    reg: &mut Registry,
+    pore: &mut PoreFields,
+    pool: &mut [f64; N_FIELDS],
+    d_strains: &[(usize, Option<usize>, f64)],
+) {
+    for &(strain, slot, c) in d_strains {
+        let s = &mut reg.strains[strain];
+        if c < 0.0 {
+            let (_, si) = match slot {
+                Some(slot) => s.take_pore_c(slot, -c),
+                None => s.take_pool_c(-c),
+            };
+            if si > 0.0 {
+                match slot {
+                    Some(slot) => pore.f[Field::Opal as usize][slot] += si,
+                    None => pool[Field::Opal as usize] += si,
+                }
+            }
+        } else if c > 0.0 {
+            match slot {
+                Some(slot) => s.pore_c[slot] += c,
+                None => s.pool_c += c,
+            }
+        }
+    }
 }
 
 /// The aragonite saturation of the open water, and how it changes per mol per m³ more of
@@ -873,13 +924,7 @@ impl World {
                     self.pore.f[f][*slot] += d[f];
                 }
             }
-            for &(strain, slot, c) in &r.d_strains {
-                let s = &mut self.reg.strains[strain];
-                match slot {
-                    Some(slot) => s.pore_c[slot] = (s.pore_c[slot] + c).max(0.0),
-                    None => s.pool_c = (s.pool_c + c).max(0.0),
-                }
-            }
+            apply_animal_strains(&mut self.reg, &mut self.pore, &mut self.pool, &r.d_strains);
             self.ledger.water_o += r.d_h2o;
             self.animals.today.ate(p.species, r.ate_c);
             {
@@ -1225,6 +1270,8 @@ impl World {
         }
         let biomass: f64 = self.reg.strains.iter().map(|s| s.total_c()).sum();
         e.add(biomass_elements().scaled(biomass));
+        let bio_si: f64 = self.reg.strains.iter().map(|s| s.total_si()).sum();
+        e.add(field_elements(Field::Opal).scaled(bio_si));
         e.add(self.corals.elements());
         e.add(self.animals.elements());
         e.add(self.ledger.exported);
@@ -1244,6 +1291,8 @@ impl World {
         }
         let biomass: f64 = self.reg.strains.iter().map(|s| s.total_c()).sum();
         gross.add(biomass_elements().scaled(biomass));
+        let bio_si: f64 = self.reg.strains.iter().map(|s| s.total_si()).sum();
+        gross.add(field_elements(Field::Opal).scaled(bio_si));
         gross.add(self.corals.elements());
         gross.add(self.animals.elements());
         gross.add(self.ledger.exported);
@@ -1255,6 +1304,7 @@ impl World {
             (now.p - start.p, gross.p),
             (now.o - start.o, gross.o),
             (now.ca - start.ca, gross.ca),
+            (now.si - start.si, gross.si),
         ];
         pairs.into_iter().map(|(d, g)| if g > 0.0 { d.abs() / g } else { 0.0 }).fold(0.0, f64::max)
     }
@@ -1277,8 +1327,14 @@ impl World {
             if bad(s.pool_c, false) {
                 return Err(format!("strain {} in open water is {}", s.id, s.pool_c));
             }
+            if bad(s.pool_si, false) {
+                return Err(format!("strain {} silica in open water is {}", s.id, s.pool_si));
+            }
             if let Some((slot, v)) = s.pore_c.iter().enumerate().find(|(_, v)| bad(**v, false)) {
                 return Err(format!("strain {} in slot {slot} is {v}", s.id));
+            }
+            if let Some((slot, v)) = s.pore_si.iter().enumerate().find(|(_, v)| bad(**v, false)) {
+                return Err(format!("strain {} silica in slot {slot} is {v}", s.id));
             }
         }
         if !self.temp_c.is_finite() || !self.volume_factor.is_finite() {
@@ -1378,6 +1434,9 @@ impl World {
         }
         for s in &self.reg.strains {
             wrong(&format!("strain {} in rock and sand", s.id), s.pore_c.len(), n)?;
+            if !s.pore_si.is_empty() {
+                wrong(&format!("strain {} silica in rock and sand", s.id), s.pore_si.len(), n)?;
+            }
             wrong(&format!("strain {}'s map of blocks", s.id), s.active.len(), blocks)?;
         }
         let channels = self.equip.lamp.channels.len();
@@ -2497,6 +2556,7 @@ impl World {
                 slot: None,
             };
             let draw = crate::rng::Rng::new(seed ^ SALT_BODY, step, a.id).unit();
+            let real = u64::from(def.represents);
             let r = body_step(def, &a, &ate, &env, o2_share, draw, dt_s);
             for f in 0..N_FIELDS {
                 self.pool[f] += r.d_pool[f];
@@ -2506,16 +2566,9 @@ impl World {
                     self.pore.f[f][*slot] += d[f];
                 }
             }
-            for &(strain, slot, c) in &r.d_strains {
-                let s = &mut self.reg.strains[strain];
-                match slot {
-                    Some(slot) => s.pore_c[slot] = (s.pore_c[slot] + c).max(0.0),
-                    None => s.pool_c = (s.pool_c + c).max(0.0),
-                }
-            }
+            apply_animal_strains(&mut self.reg, &mut self.pore, &mut self.pool, &r.d_strains);
             self.ledger.water_o += r.d_h2o;
             self.animals.today.ate(a.species, r.ate_c);
-            let real = u64::from(def.represents);
             let sp = a.species;
             let sp_idx = usize::from(sp);
             if self.animals.today_by_species.len() <= sp_idx {
@@ -2755,13 +2808,7 @@ impl World {
                 self.pore.f[f][*slot] += d[f];
             }
         }
-        for &(strain, slot, c) in &r.d_strains {
-            let s = &mut self.reg.strains[strain];
-            match slot {
-                Some(slot) => s.pore_c[slot] = (s.pore_c[slot] + c).max(0.0),
-                None => s.pool_c = (s.pool_c + c).max(0.0),
-            }
-        }
+        apply_animal_strains(&mut self.reg, &mut self.pore, &mut self.pool, &r.d_strains);
         self.ledger.water_o += r.d_h2o;
     }
 
@@ -3207,9 +3254,10 @@ impl World {
         if held_drift.is_some() {
             self.ledger.imported.add(biomass_elements().scaled(eaten));
         } else if eaten > 0.0 && drifting > 0.0 {
-            let left = (1.0 - eaten / drifting).max(0.0);
+            let share_eaten = (eaten / drifting).clamp(0.0, 1.0);
             for s in &mut self.reg.strains {
-                s.pool_c *= left;
+                let (_, si) = s.take_pool_c(s.pool_c * share_eaten);
+                self.pool[Field::Opal as usize] += si;
             }
         }
         for (layer, cells) in &freed {
@@ -3609,13 +3657,19 @@ impl World {
     /// Moves the films of `slots` into the open water as particles, as `dynamics::bury`
     /// books a strain's biomass.
     fn film_to_water(&mut self, slots: std::ops::Range<usize>) {
-        let (c, n, ph) = (Field::PomC as usize, Field::PomN as usize, Field::PomP as usize);
+        let (c, n, ph, op) =
+            (Field::PomC as usize, Field::PomN as usize, Field::PomP as usize, Field::Opal as usize);
         for s in &mut self.reg.strains {
             let film: f64 = s.pore_c[slots.clone()].iter().sum();
             s.pore_c[slots.clone()].iter_mut().for_each(|v| *v = 0.0);
             self.pool[c] += film;
             self.pool[n] += film * BIOMASS_N_PER_C;
             self.pool[ph] += film * BIOMASS_P_PER_C;
+            if !s.pore_si.is_empty() {
+                let si: f64 = s.pore_si[slots.clone()].iter().sum();
+                s.pore_si[slots.clone()].iter_mut().for_each(|v| *v = 0.0);
+                self.pool[op] += si;
+            }
         }
     }
 
@@ -3630,6 +3684,9 @@ impl World {
         let blocks = map.len().div_ceil(BLOCK);
         for s in &mut self.reg.strains {
             s.pore_c = moved(&s.pore_c);
+            if !s.pore_si.is_empty() {
+                s.pore_si = moved(&s.pore_si);
+            }
             s.active = (0..blocks)
                 .map(|b| s.pore_c[b * BLOCK..((b + 1) * BLOCK).min(map.len())].iter().any(|c| *c != 0.0))
                 .collect();
@@ -3985,7 +4042,14 @@ impl World {
             d_h2o: 0.0,
             per_strain: locals
                 .iter()
-                .map(|&idx| StrainOut { idx, d_bio: vec![0.0; n], attach: vec![0.0; n], new_c: 0.0, best: (0.0, s0) })
+                .map(|&idx| StrainOut {
+                    idx,
+                    d_bio: vec![0.0; n],
+                    d_si: vec![0.0; n],
+                    attach: vec![0.0; n],
+                    new_c: 0.0,
+                    best: (0.0, s0),
+                })
                 .collect(),
         };
         if locals.is_empty() {
@@ -4016,7 +4080,13 @@ impl World {
             for (l, &i) in locals.iter().enumerate() {
                 let bio = strains[i].pore_c[s0 + c];
                 if bio > 0.0 {
-                    present.push(Present { local: l, idx: i, bio, expr: std::array::from_fn(|k| exprs[l][k][c]) });
+                    present.push(Present {
+                        local: l,
+                        idx: i,
+                        bio,
+                        si: strains[i].pore_si_at(s0 + c),
+                        expr: std::array::from_fn(|k| exprs[l][k][c]),
+                    });
                 }
             }
             if present.is_empty() {
@@ -4040,6 +4110,7 @@ impl World {
             for (pr, res) in present.iter().zip(&results) {
                 let so = &mut out.per_strain[pr.local];
                 so.d_bio[c] = res.d_bio;
+                so.d_si[c] = res.d_si;
                 so.new_c += res.new_c;
                 // The best place is the one of the largest growth per ten seconds, so that an
                 // inside's minute does not count six times against a surface's ten seconds.
@@ -4118,7 +4189,7 @@ impl World {
             let expr = s.net.eval(&x);
             attach_pool[i] = expr[OUT_ATTACH];
             if s.pool_c > 0.0 {
-                present.push(Present { local: i, idx: i, bio: s.pool_c, expr });
+                present.push(Present { local: i, idx: i, bio: s.pool_c, si: s.pool_si, expr });
             }
         }
         let mut pool_results = Vec::new();
@@ -4161,8 +4232,11 @@ impl World {
             for so in out.per_strain {
                 let strain = &mut self.reg.strains[so.idx];
                 let n = so.d_bio.len();
-                for (amount, d) in strain.pore_c[s0..s0 + n].iter_mut().zip(&so.d_bio) {
-                    *amount += d;
+                for (c_idx, (&d_c, &d_si)) in so.d_bio.iter().zip(&so.d_si).enumerate() {
+                    strain.pore_c[s0 + c_idx] += d_c;
+                    if d_si != 0.0 {
+                        strain.add_pore_si(s0 + c_idx, d_si);
+                    }
                 }
                 cache.attach_slot[so.idx][s0..s0 + n].copy_from_slice(&so.attach);
                 self.growth_c[so.idx] += so.new_c;
@@ -4177,7 +4251,9 @@ impl World {
         }
         self.ledger.water_o += pool_h2o;
         for (pr, res) in present.iter().zip(&pool_results) {
-            self.reg.strains[pr.idx].pool_c += res.d_bio;
+            let s = &mut self.reg.strains[pr.idx];
+            s.pool_c += res.d_bio;
+            s.pool_si = (s.pool_si + res.d_si).max(0.0);
             self.growth_c[pr.idx] += res.new_c;
             if res.new_c > self.best_amount[pr.idx] {
                 self.best_amount[pr.idx] = res.new_c;
@@ -8199,8 +8275,8 @@ mod tests {
         let absorption: Vec<[f32; N_BANDS]> = reg.strains.iter().map(|s| pigment_absorption(s.pigment, &p)).collect();
         let x = [0.0f32; crate::net::N_IN];
         let present = vec![
-            Present { local: 0, idx: 2, bio: prey_c, expr: reg.strains[2].net.eval(&x) },
-            Present { local: 1, idx: 6, bio: 1e-7, expr: reg.strains[6].net.eval(&x) },
+            Present { local: 0, idx: 2, bio: prey_c, si: 0.0, expr: reg.strains[2].net.eval(&x) },
+            Present { local: 1, idx: 6, bio: 1e-7, si: 0.0, expr: reg.strains[6].net.eval(&x) },
         ];
         let water = 1e-6;
         let mut conc = [0.0; N_FIELDS];
@@ -8243,7 +8319,7 @@ mod tests {
             let absorption: Vec<[f32; N_BANDS]> =
                 reg.strains.iter().map(|s| pigment_absorption(s.pigment, &p)).collect();
             let x = [0.0f32; crate::net::N_IN];
-            let at = |idx: usize, bio: f64| Present { local: idx, idx, bio, expr: reg.strains[idx].net.eval(&x) };
+            let at = |idx: usize, bio: f64| Present { local: idx, idx, bio, si: 0.0, expr: reg.strains[idx].net.eval(&x) };
             let present = vec![at(0, 3e-5), at(2, 3e-5), at(6, 1e-6)];
             let water = 1e-6;
             let mut conc = [0.0; N_FIELDS];
@@ -9208,7 +9284,7 @@ mod tests {
         let (mut rates_buf, mut results) = (Vec::new(), Vec::new());
         for _ in 0..times {
             let present: Vec<Present> = (0..3)
-                .map(|l| Present { local: l, idx: idx[l], bio: bio[l], expr: reg.strains[idx[l]].net.eval(&x) })
+                .map(|l| Present { local: l, idx: idx[l], bio: bio[l], si: 0.0, expr: reg.strains[idx[l]].net.eval(&x) })
                 .collect();
             let env = CellEnv {
                 conc: available.map(|a| a / water),
@@ -9266,7 +9342,7 @@ mod tests {
         conc[Field::Alk as usize] = 2.3;
         let available = conc.map(|c| c * water);
         // a film of consumers: 3 mol C per m3
-        let present = vec![Present { local: 0, idx: 2, bio: 3.0 * water, expr: reg.strains[2].net.eval(&x) }];
+        let present = vec![Present { local: 0, idx: 2, bio: 3.0 * water, si: 0.0, expr: reg.strains[2].net.eval(&x) }];
         let taken = |dt_s: f64| {
             let env = CellEnv {
                 conc,
@@ -10410,5 +10486,94 @@ mod keeper_animals {
         }
         assert_eq!(w.animals.water.today.settled, 0.0, "no settlers placed -> water.today.settled must be 0");
         assert!(w.pool[crate::fields::Field::O2 as usize] >= 0.0, "O2 went negative: {}", w.pool[crate::fields::Field::O2 as usize]);
+    }
+
+    #[test]
+    fn grazing_skimming_and_enforce_limits_conserve_diatom_silica() {
+        let mut w = crate::testutil::coral_world(7);
+        let diatom = w.reg.strains.iter().position(|s| s.has(Ability::Shell)).expect("diatom seed");
+        // Give the diatom strain frustule silica in both open water and pores.
+        let pool_c = w.reg.strains[diatom].pool_c.max(1e-4);
+        w.reg.strains[diatom].pool_c = pool_c;
+        w.reg.strains[diatom].pool_si = 0.13 * pool_c;
+        let pore_si_vec: Vec<f64> = w.reg.strains[diatom].pore_c.iter().map(|&c| 0.13 * c).collect();
+        w.reg.strains[diatom].pore_si = pore_si_vec;
+        w.equip.skimmer.on = true;
+        let start = w.inventory();
+        let exported_si_before = w.ledger.exported.si;
+        for _ in 0..12 {
+            w.step();
+        }
+        assert!(w.drift_since(start) < 1e-11, "6-element drift after stepping: {}", w.drift_since(start));
+        assert!(w.ledger.exported.si > exported_si_before, "skimmer exported diatom pool_si");
+
+        // Animal grazing on a diatom slot releases frustule Opal conserving Si and O.
+        let slot = w.reg.strains[diatom]
+            .pore_c
+            .iter()
+            .enumerate()
+            .find(|(_, c)| **c > 1e-9)
+            .map(|(i, _)| i)
+            .expect("diatom biofilm slot");
+        let start_graze = w.inventory();
+        let opal_before = w.pore.f[Field::Opal as usize][slot];
+        let take_c = 0.5 * w.reg.strains[diatom].pore_c[slot];
+        apply_animal_strains(&mut w.reg, &mut w.pore, &mut w.pool, &[(diatom, Some(slot), -take_c)]);
+        // Credit back the eaten biomass C/N/P to pool POM so inventory stays closed for the check.
+        w.pool[Field::PomC as usize] += take_c;
+        w.pool[Field::PomN as usize] += take_c * BIOMASS_N_PER_C;
+        w.pool[Field::PomP as usize] += take_c * BIOMASS_P_PER_C;
+        assert!(w.pore.f[Field::Opal as usize][slot] > opal_before, "grazing released frustule Opal");
+        assert!(w.drift_since(start_graze) < 1e-12, "graze drift: {}", w.drift_since(start_graze));
+
+        // Culling/extinction via enforce_limits releases all remaining frustule Opal conserving Si and O.
+        let start_cull = w.inventory();
+        w.params.microbe.extinct_c = 1e9;
+        let opal_pool_before = w.pool[Field::Opal as usize];
+        let _ = crate::dynamics::enforce_limits(&mut w.reg, w.step, &mut w.pore, &mut w.pool, &w.params);
+        assert!(w.pool[Field::Opal as usize] > opal_pool_before, "enforce_limits released pool_si as Opal");
+        assert!(w.drift_since(start_cull) < 1e-12, "cull drift: {}", w.drift_since(start_cull));
+        w.check_finite().unwrap();
+        w.check_shape().unwrap();
+    }
+
+    #[test]
+    fn pelagic_micro_grazer_eats_drifting_bacteria_in_open_water() {
+        let mut w = crate::testutil::small_world(9);
+        let het = w.reg.strains.iter().position(|s| s.has(Ability::AerobicHet) && !s.has(Ability::Denit)).unwrap();
+        let diatom = w.reg.strains.iter().position(|s| s.has(Ability::Shell)).unwrap();
+        let grazer = w.reg.strains.iter().position(|s| s.has(Ability::Graze)).unwrap();
+        // Zero all biofilms and keep only drifting het, diatom (with frustule Si), and grazer.
+        for (i, s) in w.reg.strains.iter_mut().enumerate() {
+            s.pore_c.fill(0.0);
+            s.pore_si.fill(0.0);
+            s.active.fill(false);
+            if i == het || i == diatom {
+                s.pool_c = 0.05;
+                s.pool_si = if i == diatom { 0.13 * 0.05 } else { 0.0 };
+            } else if i == grazer {
+                s.pool_c = 0.01;
+                s.pool_si = 0.0;
+            } else {
+                s.pool_c = 0.0;
+                s.pool_si = 0.0;
+            }
+        }
+        // Purely pelagic strains (`k_attach = 0`) so all interaction occurs in open water.
+        w.params.microbe.k_attach = 0.0;
+        w.equip.skimmer.on = false;
+        w.pool[Field::O2 as usize] = 10.0;
+        w.pool[Field::DomLC as usize] = 0.0; // so het cannot grow faster than grazer eats it
+        w.pool[Field::Opal as usize] = 0.0;
+        let start = w.inventory();
+        let grazer_before = w.reg.strains[grazer].pool_c;
+        let het_before = w.reg.strains[het].pool_c;
+        for _ in 0..30 {
+            w.step();
+        }
+        assert!(w.reg.strains[grazer].pool_c > grazer_before, "pelagic micro-grazer grew on drifting prey");
+        assert!(w.reg.strains[het].pool_c < het_before, "drifting bacteria were grazed");
+        assert!(w.pool[Field::Opal as usize] > 0.0, "pelagic grazing of diatoms released Opal");
+        assert!(w.drift_since(start) < 1e-11, "pelagic grazing drift: {}", w.drift_since(start));
     }
 }

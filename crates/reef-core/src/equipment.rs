@@ -481,9 +481,11 @@ pub fn water_change(
         import(pool, f, fraction * fresh[f as usize], ledger);
     }
     for strain in &mut reg.strains {
-        let lost = strain.pool_c * fraction;
-        strain.pool_c -= lost;
+        let (lost, lost_si) = strain.take_pool_c(strain.pool_c * fraction);
         ledger.exported.add(biomass_elements().scaled(lost));
+        if lost_si > 0.0 {
+            ledger.exported.add(field_elements(Field::Opal).scaled(lost_si));
+        }
     }
 }
 
@@ -542,9 +544,11 @@ pub fn run_devices(
             export_share(pool, f, e.skim_dom * dt_days, ledger);
         }
         for strain in &mut reg.strains {
-            let lost = strain.pool_c * e.skim_cells * dt_days;
-            strain.pool_c -= lost;
+            let (lost, lost_si) = strain.take_pool_c(strain.pool_c * e.skim_cells * dt_days);
             ledger.exported.add(biomass_elements().scaled(lost));
+            if lost_si > 0.0 {
+                ledger.exported.add(field_elements(Field::Opal).scaled(lost_si));
+            }
         }
     }
 
@@ -822,6 +826,9 @@ mod tests {
         let mut e = amounts_elements(&r.pool);
         for s in &r.reg.strains {
             e.add(biomass_elements().scaled(s.pool_c));
+            if s.pool_si > 0.0 {
+                e.add(field_elements(Field::Opal).scaled(s.pool_si));
+            }
         }
         e
     }

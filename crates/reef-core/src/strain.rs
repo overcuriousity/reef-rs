@@ -98,6 +98,13 @@ pub struct Strain {
     pub pool_c: f64,
     /// Biomass in each porous slot, mol C.
     pub pore_c: Vec<f64>,
+    /// Silica frustules carried by drifting biomass in open water, mol Si (SiO2).
+    #[serde(default)]
+    pub pool_si: f64,
+    /// Silica frustules carried by biofilm biomass per porous slot, mol Si (SiO2).
+    /// Empty when this strain holds no silica in pores; length `pore_c.len()` when allocated.
+    #[serde(default)]
+    pub pore_si: Vec<f64>,
     /// Per block of `BLOCK` slots: whether the strain is present there at all.
     pub active: Vec<bool>,
 }
@@ -113,6 +120,84 @@ impl Strain {
 
     pub fn total_c(&self) -> f64 {
         self.pool_c + self.pore_c.iter().sum::<f64>()
+    }
+
+    pub fn total_si(&self) -> f64 {
+        self.pool_si + self.pore_si.iter().sum::<f64>()
+    }
+
+    pub fn pore_si_at(&self, slot: usize) -> f64 {
+        self.pore_si.get(slot).copied().unwrap_or(0.0)
+    }
+
+    pub fn add_pore_si(&mut self, slot: usize, d_si: f64) {
+        if d_si == 0.0 {
+            return;
+        }
+        if self.pore_si.is_empty() {
+            if d_si <= 0.0 {
+                return;
+            }
+            self.pore_si.resize(self.pore_c.len(), 0.0);
+        }
+        if let Some(v) = self.pore_si.get_mut(slot) {
+            *v = (*v + d_si).max(0.0);
+        }
+    }
+
+    /// Removes up to `amount_c` mol C from `pool_c` and the proportional frustule silica from
+    /// `pool_si`, returning `(taken_c, taken_si)`. If `pool_c` reaches 0, all remaining
+    /// `pool_si` is released with it so no silica is orphaned on zero biomass.
+    pub fn take_pool_c(&mut self, amount_c: f64) -> (f64, f64) {
+        let have_c = self.pool_c.max(0.0);
+        let taken_c = amount_c.clamp(0.0, have_c);
+        let taken_si = if have_c > 0.0 && self.pool_si > 0.0 {
+            if taken_c >= have_c {
+                let s = self.pool_si;
+                self.pool_si = 0.0;
+                s
+            } else {
+                let s = (self.pool_si * (taken_c / have_c)).clamp(0.0, self.pool_si);
+                self.pool_si -= s;
+                s
+            }
+        } else {
+            0.0
+        };
+        self.pool_c = (self.pool_c - taken_c).max(0.0);
+        (taken_c, taken_si)
+    }
+
+    /// Removes up to `amount_c` mol C from `pore_c[slot]` and the proportional frustule silica
+    /// from `pore_si[slot]`, returning `(taken_c, taken_si)`.
+    pub fn take_pore_c(&mut self, slot: usize, amount_c: f64) -> (f64, f64) {
+        let have_c = self.pore_c.get(slot).copied().unwrap_or(0.0).max(0.0);
+        let taken_c = amount_c.clamp(0.0, have_c);
+        let taken_si = if have_c > 0.0 {
+            if let Some(si_slot) = self.pore_si.get_mut(slot) {
+                if *si_slot > 0.0 {
+                    if taken_c >= have_c {
+                        let s = *si_slot;
+                        *si_slot = 0.0;
+                        s
+                    } else {
+                        let s = (*si_slot * (taken_c / have_c)).clamp(0.0, *si_slot);
+                        *si_slot -= s;
+                        s
+                    }
+                } else {
+                    0.0
+                }
+            } else {
+                0.0
+            }
+        } else {
+            0.0
+        };
+        if let Some(c_slot) = self.pore_c.get_mut(slot) {
+            *c_slot = (*c_slot - taken_c).max(0.0);
+        }
+        (taken_c, taken_si)
     }
 }
 
@@ -169,10 +254,18 @@ impl Registry {
         let original = &mut self.strains[i];
         let (rest, pool_share) = divide(original.pool_c, k);
         original.pool_c = rest;
+        let (rest_si, pool_si_share) = divide(original.pool_si, k);
+        original.pool_si = rest_si;
         let mut pore_share = vec![0.0; original.pore_c.len()];
         for (c, share) in original.pore_c.iter_mut().zip(&mut pore_share) {
             let (rest, s) = divide(*c, k);
             *c = rest;
+            *share = s;
+        }
+        let mut pore_si_share = vec![0.0; original.pore_si.len()];
+        for (si, share) in original.pore_si.iter_mut().zip(&mut pore_si_share) {
+            let (rest, s) = divide(*si, k);
+            *si = rest;
             *share = s;
         }
         let template = original.clone();
@@ -185,6 +278,8 @@ impl Registry {
                 net: net.clone(),
                 pool_c: pool_share,
                 pore_c: pore_share.clone(),
+                pool_si: pool_si_share,
+                pore_si: pore_si_share.clone(),
                 ..template.clone()
             };
             self.next_id += 1;
@@ -244,6 +339,8 @@ pub fn seed_registry(n_slots: usize, pool_m3: f64, p: &Params) -> Registry {
                 net: Net::flat(levels),
                 pool_c: p.microbe.seed_c * pool_m3,
                 pore_c: vec![0.0; n_slots],
+                pool_si: 0.0,
+                pore_si: if bits & Ability::Shell.bit() != 0 { vec![0.0; n_slots] } else { Vec::new() },
                 active: vec![false; n_slots.div_ceil(BLOCK)],
             }
         })

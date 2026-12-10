@@ -435,6 +435,9 @@ fn with_bare_glass(mut w: crate::world::World) -> crate::world::World {
     }
     for s in &mut w.reg.strains {
         s.pore_c.resize(n, 0.0);
+        if !s.pore_si.is_empty() {
+            s.pore_si.resize(n, 0.0);
+        }
         s.active.resize(n.div_ceil(crate::net::BLOCK), false);
     }
     let vol = w.volumes();
@@ -467,6 +470,10 @@ pub(crate) fn without_glass(mut w: crate::world::World) -> crate::world::World {
         w.pool[Field::PomC as usize] += c;
         w.pool[Field::PomN as usize] += c * BIOMASS_N_PER_C;
         w.pool[Field::PomP as usize] += c * BIOMASS_P_PER_C;
+        if s.pore_si.len() > from {
+            w.pool[Field::Opal as usize] += s.pore_si[from..].iter().sum::<f64>();
+            s.pore_si.truncate(from);
+        }
         s.pore_c.truncate(from);
         s.active.truncate(from.div_ceil(crate::net::BLOCK));
     }
