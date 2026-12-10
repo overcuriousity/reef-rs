@@ -69,7 +69,7 @@ export class Aquarium {
     this.onAccepted = () => {};
     this.onRefused = () => {};
     this.newTank = new NewTank(this.part("new"), api, keyNow, () => this.liveDay(), () => this.changed(),
-      (text, bad) => this.say(text, bad));
+      (text, bad) => this.say(text, bad), (err) => this.onRefused(err));
     this.part("export").addEventListener("click", () => this.exportTank());
     this.part("import").addEventListener("change", (e) => {
       const file = e.target.files[0];
@@ -82,6 +82,14 @@ export class Aquarium {
       e.preventDefault();
       this.setUtcOffset(this.part("tz-minutes").value);
     });
+    const tzLocal = this.part("tz-local");
+    if (tzLocal) {
+      tzLocal.addEventListener("click", () => {
+        const mins = -new Date().getTimezoneOffset();
+        this.part("tz-minutes").value = String(mins);
+        this.setUtcOffset(String(mins));
+      });
+    }
   }
 
   el(tag, text, attrs = {}) {

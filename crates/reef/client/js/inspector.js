@@ -14,6 +14,7 @@
 // holder remove it or cut a xenia stalk off; its name opens the colony view.
 
 import { retryDelayMs } from "./api.js";
+import { DEPTH, project } from "./projection.js";
 import { figure, groupName, tankDay, STEPS_PER_DAY } from "./readouts.js";
 
 const REFRESH_MS = 1000;
@@ -86,6 +87,9 @@ export class Inspector {
     this.opened = 0;
     // told when the keeper closes the sheet (Close or Escape): whether it showed a colony
     this.onClose = () => {};
+    // told when an inspector action (taking an animal out) is accepted or refused
+    this.onAccepted = () => {};
+    this.onRefused = () => {};
     this.part("close").addEventListener("click", () => this.closeByHand());
     this.doc.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && !root.hidden) this.closeByHand();
@@ -223,13 +227,27 @@ export class Inspector {
         ["harm", figure(a.harm) ?? "?"],
         ["carbon", `${figure(a.c + a.reserve_c) ?? "?"} mol C`],
         ["stands for", `${a.represents ?? 1} animals`],
+        ...(a.rule ? [["rule", String(a.rule)]] : []),
+        ...(typeof a.blocked_steps === "number" ? [["blocked steps", String(a.blocked_steps)]] : []),
         ...(a.dials ?? []).map((d) => [d.name, figure(d.value) ?? "?"]),
         ...brain,
       ]),
-      this.stamp(),
     ];
-    // a forager (it has a brain) can be taken out singly; a swarm animal cannot
-    if (a.brain && this.keyNow() !== null) {
+    if (a.brain && Array.isArray(a.brain.inputs) && Array.isArray(a.brain.outputs)) {
+      const inNames = a.brain.input_names || [];
+      const outNames = a.brain.output_names || [];
+      const keyInputs = ["light", "food_here", "on_surface", "on_glass", "reserve", "harm", "o2_stress", "tan_stress", "gain", "blocked"];
+      const senses = keyInputs
+        .map((n) => [n, inNames.indexOf(n)])
+        .filter(([, idx]) => idx >= 0 && idx < a.brain.inputs.length)
+        .map(([n, idx]) => [n.replace(/_/g, " "), figure(a.brain.inputs[idx]) ?? "?"]);
+      const outs = a.brain.outputs.map((v, i) => [(outNames[i] || `out ${i + 1}`).replace(/_/g, " "), figure(v) ?? "?"]);
+      if (senses.length > 0) parts.push(this.el("h3", "Key senses"), this.facts(senses));
+      if (outs.length > 0) parts.push(this.el("h3", "Brain outputs (0–1)"), this.facts(outs));
+    }
+    parts.push(this.stamp());
+    // a forager (it has a brain or sex) can be taken out singly; a swarm animal cannot
+    if ((a.brain || a.sex) && this.keyNow() !== null) {
       const out = this.el("button", "Take out");
       out.type = "button";
       out.dataset.i = "take-out";
@@ -376,31 +394,7 @@ export class Inspector {
       );
     }
     parts.push(this.stamp());
-    if (this.keyNow() !== null && this.colonyId !== null) {
-      const out = this.el("button", "Take out");
-      out.dataset.i = "take-out";
-      out.type = "button";
-      out.dataset.i = "take-out";
-      const id = this.colonyId;
-      out.addEventListener("click", () => this.takeOut(id));
-      parts.push(out);
-    }
     this.part("body").replaceChildren(...parts);
-  }
-
-  // Takes colony `id` out of the tank, after a confirmation; the refusal in the server's words.
-  async takeOut(id) {
-    const key = this.keyNow();
-    if (key === null) return;
-    const sure = this.doc.defaultView.confirm(
-      `Take colony ${id} out of the tank?\n\nAll it is made of leaves the tank. This cannot be undone except by ` +
-      "going back to a daily copy.");
-    if (!sure) return;
-    try {
-      await this.api.post("api/command", { RemoveCoral: { id } }, key);
-    } catch (err) {
-      this.part("note").textContent = `not taken out: ${err.text || err.message}`;
-    }
   }
 
   // Takes forager `id` out of the tank, after a confirmation; the refusal in the server's words.
@@ -413,8 +407,10 @@ export class Inspector {
     if (!sure) return;
     try {
       await this.api.post("api/command", { RemoveAnimal: { id } }, key);
+      this.onAccepted();
     } catch (err) {
       this.part("note").textContent = `not taken out: ${err.text || err.message}`;
+      this.onRefused(err);
     }
   }
 
@@ -525,8 +521,43 @@ export class Inspector {
     return ul;
   }
 
+  // Key pore-water chemistry for a cell slot.
+  porePart(pore) {
+    if (!pore || typeof pore !== "object") return [];
+    const fields = [
+      ["O2", "oxygen", "µmol/L", 1000],
+      ["Tan", "ammonia", "µmol/L", 1000],
+      ["No2", "nitrite", "µmol/L", 1000],
+      ["No3", "nitrate", "µmol/L", 1000],
+      ["Po4", "phosphate", "µmol/L", 1000],
+      ["Si", "silicate", "µmol/L", 1000],
+      ["Alk", "alkalinity", "meq/L", 1],
+    ];
+    const pairs = fields
+      .filter(([k]) => typeof pore[k] === "number" && Number.isFinite(pore[k]))
+      .map(([k, label, unit, factor]) => [label, `${figure(pore[k] * factor) ?? "?"} ${unit}`]);
+    return pairs.length > 0 ? [this.facts(pairs)] : [];
+  }
+
+  copepodsPart(c) {
+    if (!c) return [];
+    const y = figure(c.young ?? 0) ?? "0";
+    const a = figure(c.adult ?? 0) ?? "0";
+    const carbon = figure(c.c ?? 0) ?? "0";
+    return [this.facts([["copepods", `${y} young, ${a} adult`], ["copepod carbon", `${carbon} mol C`]])];
+  }
+
+  glassPart(glass) {
+    if (!glass) return [];
+    const strains = Array.isArray(glass.strains) ? glass.strains : [];
+    const out = [this.el("h3", "Front glass")];
+    if (strains.length > 0) out.push(this.strainList(strains));
+    else out.push(this.el("p", "Front glass: clean", "note"));
+    return out;
+  }
+
   // A cell's sheet: for water the light in it, per band and as PAR; for sand and rock who
-  // lives on it and, for rock, in its inside.
+  // lives on it, its pore chemistry, hidden copepods, rock back/inside, and front glass film.
   async showCell(x, y) {
     const opened = this.begin(`Cell ${x}, ${y}`);
     let a;
@@ -539,15 +570,27 @@ export class Inspector {
     if (opened !== this.opened) return;
     if (a.kind !== "water") {
       const surface = Array.isArray(a.strains) ? a.strains : [];
+      const back = a.back && Array.isArray(a.back.strains) ? a.back.strains : [];
       const inside = a.inside && Array.isArray(a.inside.strains) ? a.inside.strains : [];
       const parts = [];
-      if (surface.length > 0) {
-        parts.push(this.el("h3", a.kind === "rock" ? "On the rock's surface" : "In the sand"), this.strainList(surface));
+      if (surface.length > 0 || a.copepods || a.pore) {
+        parts.push(this.el("h3", a.kind === "rock" ? "Rock surface" : "Sand"));
+        if (surface.length > 0) parts.push(this.strainList(surface));
+        else parts.push(this.el("p", "Surface: nothing alive", "note"));
+        parts.push(...this.copepodsPart(a.copepods), ...this.porePart(a.pore));
       }
-      if (inside.length > 0) parts.push(this.el("h3", "In the rock's inside"), this.strainList(inside));
+      if (a.back && (back.length > 0 || a.back.copepods || a.back.pore)) {
+        parts.push(this.el("h3", "Rock back"));
+        if (back.length > 0) parts.push(this.strainList(back));
+        parts.push(...this.copepodsPart(a.back.copepods), ...this.porePart(a.back.pore));
+      }
+      if (a.inside && (inside.length > 0 || a.inside.pore)) {
+        parts.push(this.el("h3", "Rock inside"));
+        if (inside.length > 0) parts.push(this.strainList(inside));
+        parts.push(...this.porePart(a.inside.pore));
+      }
       if (parts.length === 0) parts.push(this.el("p", `${a.kind}: nothing lives here`));
-      else if (a.kind === "rock" && surface.length === 0) parts.unshift(this.el("p", "Surface: nothing alive"));
-      parts.push(...this.currentPart(a.current));
+      parts.push(...this.glassPart(a.glass), ...this.currentPart(a.current));
       this.part("body").replaceChildren(...parts);
       return;
     }
@@ -559,6 +602,7 @@ export class Inspector {
       this.el("h3", `Light per band (${a.band_nm[0]}–${a.band_nm[n - 1]} nm)`), svg,
       this.el("p", most > 0 ? `tallest bar: ${figure(most)} µmol photons/m²/s` : "no light", "note"),
       this.el("p", `PAR ${figure(a.par) ?? "no reading"} µmol photons/m²/s`),
+      ...this.glassPart(a.glass),
       ...this.currentPart(a.current),
     );
   }
@@ -592,6 +636,28 @@ export function currentLines(current) {
     if (big(vz)) ways.push(vz > 0 ? "toward the back" : "toward the front");
     return [`${layer}: ${figure(speed)} m/s`, ...ways].join(", ");
   });
+}
+
+// Nearest fine cell of `colonyIndex` in `shapes` (corals.js parseShapes, TypedArray struct)
+// to art pixel `(px, py)` for coral patch inspection. Uses `colonyDepth[colonyIndex]` when
+// given (front corals anchored on rock are drawn at rock depth).
+export function patchCellUnder(shapes, colonyIndex, tankW, px, py, colonyDepth = null) {
+  const c = shapes && shapes.cells;
+  if (!c || !(c.n > 0)) return null;
+  const knownDepth = colonyDepth && typeof colonyDepth[colonyIndex] === "number" ? colonyDepth[colonyIndex] : null;
+  let best = null;
+  let bestD2 = Infinity;
+  for (let i = 0; i < c.n; i++) {
+    if (c.colony[i] !== colonyIndex) continue;
+    const d = knownDepth !== null ? knownDepth : c.layer[i] === 1 ? DEPTH.front : DEPTH.rock;
+    const [cx, cy] = project(tankW, 2 * c.x[i] + 1, 2 * c.y[i] + 1, d);
+    const d2 = (cx - px) ** 2 + (cy - py) ** 2;
+    if (d2 < bestD2) {
+      bestD2 = d2;
+      best = { layer: c.layer[i] === 1 ? "front" : "rock", x: c.x[i], y: c.y[i] };
+    }
+  }
+  return best;
 }
 
 // ---- selecting a coral in the tank ----
@@ -676,6 +742,21 @@ export class Selection {
     return (this.context.rowsNow() || []).findIndex((r) => r.id === this.pick.id);
   }
 
+  // The selected stalk's index in the shapes' stalks list (for `cs.hitStalk`), or -1.
+  stalkShapeIndex() {
+    if (!this.pick || this.pick.stalk === null) return -1;
+    const ci = this.colonyIndex();
+    if (ci < 0) return -1;
+    const stalks = this.context.stalksNow() || [];
+    let seen = 0;
+    for (let k = 0; k < stalks.length; k++) {
+      if (stalks[k].colony !== ci) continue;
+      if (seen === this.pick.stalk) return k;
+      seen++;
+    }
+    return -1;
+  }
+
   // A new frame: a colony no longer in the tank is no longer selected.
   frame() {
     if (this.pick && this.colonyIndex() < 0) this.select(null);
@@ -713,7 +794,10 @@ export class Selection {
       this.onAccepted();
       if (this.pick === pick) this.select(null);
     } catch (err) {
-      if (this.pick === pick) this.part("note").textContent = err.text || err.message;
+      if (this.pick === pick) {
+        this.part("note").textContent = err.text || err.message;
+        if (this.onChange) this.onChange();
+      }
       this.onRefused(err);
     } finally {
       this.busy = false;

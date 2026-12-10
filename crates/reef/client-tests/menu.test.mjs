@@ -102,13 +102,13 @@ import { Menu, KEEPER_ENTRIES, entriesShown } from "../client/js/menu.js";
 import { FakeDocument, build } from "./fakedom.mjs";
 
 test("a_visitor_sees_only_what_is_read", () => {
-  assert.deepEqual(entriesShown({ keyed: false, noTank: false }), ["readouts", "layers", "species"]);
+  assert.deepEqual(entriesShown({ keyed: false, noTank: false }), ["readouts", "layers", "species", "shop"]);
   assert.deepEqual(entriesShown({ keyed: false, noTank: true }), ["readouts", "layers", "species"]);
 });
 
 test("the_key_holder_sees_the_keepers_entries", () => {
-  assert.deepEqual(KEEPER_ENTRIES, ["care", "lamp", "shop", "fastforward", "aquarium"]);
-  assert.deepEqual(entriesShown({ keyed: true, noTank: false }), ["readouts", "layers", "species", ...KEEPER_ENTRIES]);
+  assert.deepEqual(KEEPER_ENTRIES, ["care", "lamp", "fastforward", "aquarium"]);
+  assert.deepEqual(entriesShown({ keyed: true, noTank: false }), ["readouts", "layers", "species", "shop", ...KEEPER_ENTRIES]);
   assert.deepEqual(entriesShown({ keyed: true, noTank: true }), ["readouts", "layers", "species", "aquarium"]);
 });
 
@@ -117,7 +117,7 @@ function menuOn({ before = null } = {}) {
   // a listener of the page's that was there before the menu (as the coral's selection is)
   if (before) doc.addEventListener("keydown", before);
   doc.documentElement = { style: { setProperty() {} } };
-  const names = ["readouts", "layers", "species", ...KEEPER_ENTRIES];
+  const names = ["readouts", "layers", "species", "shop", ...KEEPER_ENTRIES];
   const nav = build(doc, ["nav", { id: "menu" }, ...names.map((n) => ["button", { "data-panel": n }, n])]);
   doc.body.append(nav);
   for (const n of names) doc.body.append(build(doc, ["section", { id: n, hidden: "" }]));

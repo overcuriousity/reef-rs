@@ -1,25 +1,41 @@
-// The species sheets: the menu's "Species" lists the tank's coral species, and a species opens
-// its sheet (the shop's portrait and origin picture, the summary, the care statements with
-// their sources, and each need checked against the tank now). While a sheet is open, a click
-// on the tank asks whether a frag of the species could stand at that place (the place as for
-// placing: shop.js, placeUnder). Everything shown
-// is the server's answer to `api/species`, `api/species/NAME` and `api/species/NAME/fit`.
+// The Species panel: living-tank summary of corals, animals (including hidden pools), and
+// microbe functional groups — numbers, metabolism, reproduction, wellbeing, and 30-day
+// population growth and deaths from `GET api/living`.
 //
+// Also exports `sheetRows` and `fitRows` used by the Shop panel for species reference checks.
 // The first part is pure; `Sheets` is the page's.
 
-import { ART_OF_SPECIES } from "./coralscene.js";
+import { retryDelayMs } from "./api.js";
 import { figure } from "./readouts.js";
+
+const REFRESH_MS = 10000;
 
 // Light in whole µmol photons/m²/s, current in m/s to the hundredth.
 const light = (v) => String(Math.round(v));
 const speed = (v) => v.toFixed(2);
 // three figures at most, without the trailing zeros; "?" for what is no number
 const plain = (v) => (typeof v === "number" && Number.isFinite(v) ? String(Number(v.toPrecision(3))) : "?");
+const pct = (v) => (typeof v === "number" && Number.isFinite(v) ? `${Math.round(100 * v)} %` : "–");
+const umol = (v) => (typeof v === "number" && Number.isFinite(v) ? plain(v * 1000) : "?");
+const signed = (v) => {
+  if (typeof v !== "number" || !Number.isFinite(v)) return "–";
+  if (v === 0) return "0";
+  return `${v > 0 ? "+" : ""}${figure(v)}`;
+};
+const signedInt = (v) => {
+  if (typeof v !== "number" || !Number.isFinite(v)) return "–";
+  const r = Math.round(v);
+  return r > 0 ? `+${r}` : String(r);
+};
+const signedPct = (v) => {
+  if (typeof v !== "number" || !Number.isFinite(v)) return "";
+  const r = Math.round(v);
+  return ` (${r > 0 ? "+" : ""}${r} %)`;
+};
+const whole = (v) => (typeof v === "number" && Number.isFinite(v) ? String(Math.round(v)) : "0");
 
-// The rows of a sheet from its answer: one per check, in the server's order (light, current,
-// temperature, saturation for a stony coral only, food), each `{ label, value, met, note }`:
-// `value` what the species needs, `met` the server's verdict for the tank now (true, false, or
-// null where it gave none), `note` what the tank has.
+// The rows of a species' live checks (corals and sold animals), used by the Shop panel:
+// each `{ label, value, met, note }`.
 export function sheetRows(answer) {
   const needs = answer.needs || {};
   const places = answer.places || {};
@@ -40,16 +56,36 @@ export function sheetRows(answer) {
         row.note = `places ${of(c.places)}/${of(places.standable)}` + (has ? `; fastest ${speed(c.value)} m/s` : "");
         break;
       case "temperature":
-        row.value = `≤ ${plain(needs.temp_max_c)} °C`;
+        row.value = needs.temp_min_c != null
+          ? `${plain(needs.temp_min_c)}–${plain(needs.temp_max_c)} °C`
+          : `≤ ${plain(needs.temp_max_c)} °C`;
         row.note = `tank: ${plain(c.value)} °C`;
         break;
       case "saturation":
         row.value = `aragonite saturation ≥ ${plain(needs.omega_min)}`;
         row.note = `tank: ${plain(c.value)}`;
         break;
+      case "oxygen":
+        row.value = `≥ ${umol(c.limit ?? needs.o2_safe)} µmol/L`;
+        row.note = `tank: ${umol(c.value)} µmol/L`;
+        break;
+      case "ammonia":
+        row.value = `≤ ${umol(c.limit ?? needs.tan_limit)} µmol/L`;
+        row.note = `tank: ${umol(c.value)} µmol/L`;
+        break;
+      case "nitrite":
+        row.value = `≤ ${umol(c.limit ?? needs.no2_limit)} µmol/L`;
+        row.note = `tank: ${umol(c.value)} µmol/L`;
+        break;
+      case "stocking":
+        row.value = needs.stocking_l_per_head ? `${plain(needs.stocking_l_per_head)} L/head` : "tank capacity";
+        row.note = `now ${of(c.value)} / ${of(c.limit)}`;
+        break;
       case "food":
-        row.value = (needs.feeds_on || []).join(" and ") || "food in the water";
-        row.note = `water: ${figure(c.value) ?? "no reading"} mol C/m³`;
+        row.value = (needs.feeds_on || []).join(", ") || "food in water";
+        row.note = answer.kind === "animal"
+          ? `films: ${figure(c.value) ?? "0"} mol C`
+          : `water: ${figure(c.value) ?? "no reading"} mol C/m³`;
         break;
       default:
         row.note = figure(c.value) ?? "";
@@ -58,9 +94,7 @@ export function sheetRows(answer) {
   });
 }
 
-// The fit of a frag at a place as rows of label and value: whether it can stand there (with the
-// server's reason why not), and the place's light at noon and its current, each with the
-// server's word on it against the species' needs.
+// The fit of a frag at a place as rows of label and value.
 export function fitRows(fit) {
   if (!fit.can_place) return [["Fits", fit.reason ? `no (${fit.reason})` : "no"]];
   return [
@@ -70,39 +104,112 @@ export function fitRows(fit) {
   ];
 }
 
+// Formats `GET api/living` into structured summary cards for Corals, Animals, and Microbes.
+export function livingSections(answer) {
+  const a = answer || {};
+  const win = a.window_days || 30;
+  const corals = (a.corals || []).map((c) => {
+    const m = c.metabolism || {};
+    const r = c.reproduction || {};
+    const w = c.wellbeing || {};
+    const d = c.delta_30d || {};
+    const countParts = [`${c.colonies ?? 0} live`];
+    if (c.dead_colonies > 0) countParts.push(`${c.dead_colonies} dead`);
+    if (c.adrift > 0) countParts.push(`${c.adrift} adrift`);
+    const growthText = d.days > 0
+      ? `${signed(d.carbon_c)} mol C${signedPct(d.carbon_pct)} · died ${d.died ?? 0}`
+      : "no history yet";
+    return {
+      title: c.latin || c.name,
+      rows: [
+        ["Numbers", `${countParts.join(", ")} · ${figure(c.carbon_c) ?? "0"} mol C`],
+        ["Metabolism", `fix ${figure(m.fixed_c) ?? "0"} · eat ${figure(m.eaten_c) ?? "0"} · burn ${figure(m.burnt_c) ?? "0"}`],
+        ["Reproduction", `spawn ${r.spawned_30d ?? r.spawned ?? 0} · split ${r.split_30d ?? r.split ?? 0}`],
+        ["Wellbeing", `res ${pct(w.reserve_share)} · stress ${figure(w.stress) ?? "0"} · polyps ${pct(w.ext_mean)}`],
+        [`${win} d`, growthText],
+      ],
+    };
+  });
+
+  const animals = (a.animals || []).map((x) => {
+    const m = x.metabolism || {};
+    const r = x.reproduction || {};
+    const w = x.wellbeing || {};
+    const d = x.delta_30d || {};
+    const headDetail = x.hidden_heads > 0
+      ? `${whole(x.heads)} (${whole(x.visible_heads)} out, ${whole(x.hidden_heads)} hid)`
+      : whole(x.heads);
+    const reproParts = x.plan === "Forager"
+      ? [`eggs ${whole(r.eggs)}`, `set ${whole(r.settled)}`, `larvae ${whole(x.larvae)}`]
+      : [`born ${r.born ?? 0}/d`, `brood ${r.brooding ?? 0}`];
+    const growthText = d.days > 0
+      ? `${signedInt(d.heads)}${signedPct(d.heads_pct)} · +${d.born ?? 0} / −${d.died ?? 0}`
+      : "no history yet";
+    return {
+      title: x.latin || x.name,
+      rows: [
+        ["Numbers", `${headDetail} · ${figure(x.carbon_c) ?? "0"} mol C`],
+        ["Metabolism", `eat ${figure(m.eaten_c) ?? "0"} · burn ${figure(m.burnt_c) ?? "0"} mol C/d`],
+        ["Reproduction", reproParts.join(" · ")],
+        ["Wellbeing", `res ${pct(w.reserve_share)} · harm ${figure(w.harm) ?? "0"}`],
+        [`${win} d`, growthText],
+      ],
+    };
+  });
+
+  const microbes = (a.microbes || []).map((m) => {
+    const d = m.delta_30d || {};
+    const growthText = d.days > 0
+      ? `${signed(d.carbon_c)} mol C${signedPct(d.carbon_pct)}`
+      : "no history yet";
+    return {
+      title: m.label || m.group,
+      rows: [
+        ["Numbers", `${m.strains ?? 0} strains · ${figure(m.carbon_c) ?? "0"} mol C`],
+        ["Open water", pct(m.open_water_share)],
+        [`${win} d`, growthText],
+      ],
+    };
+  });
+
+  return { corals, animals, microbes, windowDays: win, microbeEvents: a.microbe_events_30d || null };
+}
+
 // ---- the page's part ----
 
-const MARK = { true: "met now", false: "not met now", null: "not known" };
-
-// `root`: the panel (index.html; parts by `data-s`), `api` the page's Api, `shop` the URL of the
-// shop's pictures (ending in "/"). `setOpen` is told when the menu opens or closes the panel.
+// `root`: `#species` panel (parts by `data-s`), `api`: Api, `isLive()`: stream live check.
 export class Sheets {
-  constructor(root, api, shop) {
+  constructor(root, api, isLive = () => true) {
     this.root = root;
     this.doc = root.ownerDocument;
     this.api = api;
-    this.shop = shop;
+    this.isLive = typeof isLive === "function" ? isLive : () => true;
     this.part = (name) => root.querySelector(`[data-s="${name}"]`);
-    // the species whose sheet is shown, or null
-    this.name = null;
-    // counts what was asked, so that a late answer for something else is dropped
+    this.open = false;
+    this.sleeping = false;
+    this.failures = 0;
+    this.timer = null;
     this.asked = 0;
-    // counts the fits asked: only the last one's answer is shown
-    this.fitAsked = 0;
-    this.part("back").addEventListener("click", () => this.showList());
-  }
-
-  // Whether a sheet is open, so that a click on the tank asks its fit.
-  get sheetOpen() {
-    return !this.root.hidden && this.name !== null;
   }
 
   setOpen(open) {
-    if (open) this.showList();
-    else {
-      this.asked++;
-      this.name = null;
+    this.open = open;
+    clearTimeout(this.timer);
+    this.timer = null;
+    this.asked++;
+    if (!open) {
+      this.sleeping = false;
+      return;
     }
+    this.failures = 0;
+    this.sleeping = false;
+    this.refresh();
+  }
+
+  wake() {
+    if (!this.open || !this.sleeping) return;
+    this.sleeping = false;
+    this.refresh();
   }
 
   el(tag, text, className) {
@@ -112,134 +219,58 @@ export class Sheets {
     return e;
   }
 
-  async showList() {
-    const asked = ++this.asked;
-    this.name = null;
-    this.part("back").hidden = true;
-    this.part("title").textContent = "Species";
-    this.part("note").textContent = "";
-    this.part("body").replaceChildren();
-    let list;
-    try {
-      list = await this.api.get("api/species");
-    } catch (err) {
-      if (asked === this.asked) this.part("note").textContent = `Species: not read (${err.message})`;
+  async refresh() {
+    if (!this.open) return;
+    if (this.doc.hidden || !this.isLive()) {
+      this.sleeping = true;
       return;
     }
-    if (asked !== this.asked) return;
-    const ul = this.el("ul", undefined, "species-list");
-    for (const s of list) {
-      const button = this.el("button");
-      button.type = "button";
-      button.dataset.species = s.name;
-      button.append(this.el("span", s.latin, "latin"), this.el("span", (s.forms || []).join(", "), "forms"));
-      button.addEventListener("click", () => this.showSheet(s.name));
-      const li = this.el("li");
-      li.append(button);
-      ul.append(li);
-    }
-    if (list.length === 0) ul.append(this.el("li", "the tank has no coral species", "none"));
-    this.part("body").replaceChildren(ul);
-  }
-
-  async showSheet(name) {
     const asked = ++this.asked;
-    this.name = name;
-    this.part("back").hidden = false;
-    this.part("title").textContent = name;
-    this.part("note").textContent = "asking...";
-    this.part("body").replaceChildren();
-    let a;
+    let answer = null;
+    let err = null;
     try {
-      a = await this.api.get(`api/species/${encodeURIComponent(name)}`);
-    } catch (err) {
-      if (asked === this.asked) this.part("note").textContent = `Sheet: not read (${err.message})`;
-      return;
+      answer = await this.api.get("api/living");
+    } catch (e) {
+      err = e;
     }
-    if (asked !== this.asked) return;
-    this.part("note").textContent = "";
-    this.part("title").textContent = a.latin;
-    this.part("body").replaceChildren(...this.sheet(a));
+    if (asked !== this.asked || !this.open) return;
+    let wait = REFRESH_MS;
+    if (answer) {
+      this.failures = 0;
+      this.part("note").textContent = "";
+      this.render(answer);
+    } else {
+      this.failures++;
+      wait = retryDelayMs(REFRESH_MS, this.failures, err && err.retryAfterS);
+      this.part("note").textContent = `not read: ${(err && (err.text || err.message)) || "error"}`;
+    }
+    this.timer = setTimeout(() => this.refresh(), wait);
   }
 
-  sheet(a) {
+  render(answer) {
+    const s = livingSections(answer);
     const parts = [];
-    const art = ART_OF_SPECIES[a.name];
-    const picture = (file, alt) => {
-      const img = this.el("img");
-      img.src = `${this.shop}${file}`;
-      img.alt = alt;
-      return img;
-    };
-    if (art) {
-      const portraits = this.el("p", undefined, "portraits");
-      for (const f of a.forms || []) {
-        const fig = this.el("figure");
-        fig.append(picture(`${art}_${f.name}_portrait.png`, `${a.latin}, ${f.name}`), this.el("figcaption", f.name));
-        portraits.append(fig);
+    const addSection = (heading, items, emptyText) => {
+      parts.push(this.el("h3", heading));
+      if (items.length === 0) {
+        parts.push(this.el("p", emptyText, "none"));
+        return;
       }
-      parts.push(portraits);
+      for (const item of items) {
+        const card = this.el("div", undefined, "living-card");
+        card.append(this.el("h4", item.title));
+        const dl = this.el("dl");
+        for (const [k, v] of item.rows) dl.append(this.el("dt", k), this.el("dd", v));
+        card.append(dl);
+        parts.push(card);
+      }
+    };
+    addSection("Corals", s.corals, "none living");
+    addSection("Animals", s.animals, "none living");
+    addSection("Microbes", s.microbes, "none living");
+    if (s.microbeEvents && (s.microbeEvents.born > 0 || s.microbeEvents.died > 0)) {
+      parts.push(this.el("p", `Strains ${s.windowDays} d: +${s.microbeEvents.born} / −${s.microbeEvents.died}`, "note"));
     }
-    const sheet = a.sheet || {};
-    parts.push(this.el("p", sheet.summary || ""));
-    parts.push(this.el("h3", "Origin"));
-    const origin = this.el("div", undefined, "origin");
-    if (art) origin.append(picture(`${art}_origin.png`, `where ${a.latin} comes from`));
-    origin.append(this.el("p", sheet.origin || a.origin || ""));
-    parts.push(origin);
-    parts.push(this.el("h3", "How it lives here"));
-    const care = this.el("ul", undefined, "care");
-    for (const s of sheet.care || []) {
-      const li = this.el("li", s.text);
-      li.append(this.el("span", s.source, "source"));
-      care.append(li);
-    }
-    parts.push(care);
-    parts.push(this.el("h3", "Its needs, and this tank now"));
-    const rows = this.el("ul", undefined, "needs");
-    rows.dataset.s = "rows";
-    for (const r of sheetRows(a)) {
-      const li = this.el("li");
-      li.dataset.need = r.label;
-      li.append(this.el("span", r.label, "label"), this.el("span", MARK[r.met], `mark met-${r.met}`),
-        this.el("span", r.value, "value"), this.el("span", r.note, "note"));
-      rows.append(li);
-    }
-    parts.push(rows);
-    parts.push(this.el("h3", "A place in the tank"));
-    const fit = this.el("ul", "", "needs");
-    fit.dataset.s = "fit";
-    fit.append(this.row("Place", "click the tank"));
-    parts.push(fit);
-    return parts;
-  }
-
-  // The fit of a frag of the open sheet's species at fine cell (x, y) of `layer` ("rock" or
-  // "front").
-  async fitAt(layer, x, y) {
-    if (!this.sheetOpen) return;
-    const name = this.name;
-    const line = this.part("body").querySelector('[data-s="fit"]');
-    // (the sheet's answer has not come yet)
-    if (!line) return;
-    const asked = this.asked;
-    const fitAsked = ++this.fitAsked;
-    const where = this.row("Place", `${layer === "front" ? "front" : "rock"} ${x}, ${y}`);
-    line.replaceChildren(where, this.row("Fits", "asking..."));
-    let rows;
-    try {
-      rows = fitRows(await this.api.get(`api/species/${encodeURIComponent(name)}/fit?layer=${layer}&x=${x}&y=${y}`));
-    } catch (err) {
-      rows = [["Fits", `not read (${err.message})`]];
-    }
-    if (asked !== this.asked || fitAsked !== this.fitAsked) return;
-    line.replaceChildren(where, ...rows.map(([label, value]) => this.row(label, value)));
-  }
-
-  // A row of a label and its value.
-  row(label, value) {
-    const li = this.el("li");
-    li.append(this.el("span", label, "label"), this.el("span", value, "value"));
-    return li;
+    this.part("body").replaceChildren(...parts);
   }
 }

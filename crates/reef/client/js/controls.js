@@ -18,13 +18,17 @@ function share(values) {
   return number(values, "percent") / 100;
 }
 
+// "08:00" as seconds of the tank's local day.
+function oneTime(text) {
+  const t = String(text || "").trim();
+  const m = /^(\d{1,2}):(\d{2})$/.exec(t);
+  if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) throw new Error(`${t || "time"} is not a time of day (HH:MM)`);
+  return Number(m[1]) * 3600 + Number(m[2]) * 60;
+}
+
 // "08:00, 18:30" as seconds of the tank's local day.
 function times(text) {
-  return String(text || "").split(/[,\s]+/).filter((t) => t !== "").map((t) => {
-    const m = /^(\d{1,2}):(\d{2})$/.exec(t);
-    if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) throw new Error(`${t} is not a time of day (HH:MM)`);
-    return Number(m[1]) * 3600 + Number(m[2]) * 60;
-  });
+  return String(text || "").split(/[,\s]+/).filter((t) => t !== "").map(oneTime);
 }
 
 // The levels the lamp is held at by hand (a share per channel), or null while it follows a
@@ -107,6 +111,15 @@ export function commandFor(form, values) {
       return { RemoveAnimal: { id: number(values, "id") } };
     case "SetUtcOffset":
       return { SetUtcOffset: { minutes: number(values, "minutes") } };
+    case "SetMoonlight":
+      return {
+        SetMoonlight: {
+          lunar: Boolean(values.lunar),
+          levels: (values.percents || []).map((p) => share({ percent: p })),
+          start_s: typeof values.start_s === "number" ? values.start_s : oneTime(values.start),
+          end_s: typeof values.end_s === "number" ? values.end_s : oneTime(values.end),
+        },
+      };
     default:
       throw new Error(`${form} is not offered here`);
   }

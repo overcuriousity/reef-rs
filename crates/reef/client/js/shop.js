@@ -1,94 +1,119 @@
-// The shop: a card for every coral species and colour form, with what it needs and whether
-// the tank has places for it. A key holder places a frag by dragging its card into the tank
-// (design 6.1): the shop slides away, the frag at its true size snaps to the nearest place
-// where it can stand in the layer the shop's toggle chose (Front or Middle), a short label
-// beside it gives the layer and the verdict, and letting go sets it there (`AddCoral`).
-// Letting go outside the tank, or Escape, cancels. Desktop only.
-//
-// The places are asked once when the drag begins (`api/species/NAME/places`); the frag snaps
-// and is judged from them in the browser, once per frame (placing.js). Only the frag's exact
-// shape at the place snapped to is asked of the server (`api/species/NAME/fit`), and the frag
-// is drawn coloured at its place before it comes.
-//
-// A forager sold in the shop (hello's `animal_species` with `sold`, the trochus) has a card
-// after the corals'. Dragging it shows only a label with where it goes; letting go buys one
-// simulated animal there (`AddAnimal`), which the server sets on the nearest surface within 4
-// fine cells (or on the glass) or refuses. With the toggle at Front a snail let go over open
-// water goes on the front glass.
+// The shop: a searchable, retractable catalog of buyable species (corals and sold animals)
+// with their portraits, origin, care statements, needs, and live checks against the tank now.
+// Visitors browse read-only (with an explicit read-only banner); key holders drag a card onto
+// the tank to place a frag or buy an animal in the selected layer (Front or Middle).
 //
 // The first part is pure; `Shop` is the page's.
 
 import { ART_OF_SPECIES } from "./coralscene.js";
-import { ghostShape } from "./ghost.js";
+import { animalGhostImage, ghostShape } from "./ghost.js";
 import { levelWords, snapAt, spotsOf, verdictOf } from "./placing.js";
 import { DEPTH, unproject } from "./projection.js";
+import { fitRows, sheetRows } from "./sheets.js";
+import { trochusSprite } from "./trochus.js";
 
-const round = (v) => String(Math.round(v));
+const MARK = { true: "met now", false: "not met now", null: "not known" };
 
-// One card per species and colour form from the answers of `api/species/NAME`:
-// `{ species, form, title, latin, origin, needs, fitLine, stock, portrait }`. `needs` are
-// sentences; `fitLine` says how many places of the tank suit the species now, or why none
-// does; `portrait` is the picture's file name in the shop's folder (null without art).
+// Builds catalog cards from `api/species/{name}` answers (both corals and sold animals).
 export function cardsOf(answers) {
-  return answers.flatMap((a) => {
-    const n = a.needs || {};
-    const needs = [
-      n.par_min == null ? "Light: none suffices" : `Light: ≥ ${round(n.par_min)} µmol` +
-        (n.par_stress == null ? "" : `; stress > ${round(n.par_stress)}`),
-      n.flow_min == null ? "Current: none suffices" : `Current: ≥ ${n.flow_min.toFixed(2)} m/s`,
-      `Temperature: ≤ ${n.temp_max_c} °C`,
-      `Food: ${(n.feeds_on || []).join(" and ") || "what the water holds"}`,
-    ];
+  return (answers || []).flatMap((a) => {
+    const art = ART_OF_SPECIES[a.name];
+    const sheet = a.sheet || {};
+    const rows = sheetRows(a);
+    if (a.kind === "animal") {
+      const stockLine = a.suggested_heads != null
+        ? `${a.current_heads ?? 0} / ${a.suggested_heads} heads`
+        : `Suggested: ${a.suggested == null ? "?" : a.suggested}`;
+      return [{
+        key: `${a.name}:`,
+        species: a.name,
+        animal: true,
+        kind: "animal",
+        form: "",
+        title: a.latin,
+        latin: a.latin,
+        origin: sheet.origin || a.origin || "",
+        originImage: null,
+        summary: sheet.summary || "",
+        care: sheet.care || [],
+        checks: rows,
+        fitLine: stockLine,
+        represents: a.represents ?? 1,
+        walksGlass: Boolean(a.walks_glass),
+        stock: typeof a.stock === "number" ? a.stock : 0,
+        soft: false,
+        portrait: null,
+        searchText: [a.name, a.latin, "animal", a.origin || "", sheet.summary || "",
+          ...((a.needs && a.needs.feeds_on) || [])].join(" ").toLowerCase(),
+      }];
+    }
     const p = a.places || {};
     const fitLine = p.both > 0 ? `Places: ${p.both}` :
       `Places: 0 (${
         !(p.standable > 0) ? (p.full ? "tank full" : "no footing") :
           !(p.lit > 0) ? "light" :
             !(p.swept > 0) ? "current" : "light and current"})`;
-    const art = ART_OF_SPECIES[a.name];
     return (a.forms || []).map((f) => ({
+      key: `${a.name}:${f.name}`,
       species: a.name,
+      animal: false,
+      kind: "coral",
       form: f.name,
       title: `${a.latin}, ${f.name}`,
       latin: a.latin,
-      origin: a.origin,
-      needs,
+      origin: sheet.origin || a.origin || "",
+      originImage: art ? `${art}_origin.png` : null,
+      summary: sheet.summary || "",
+      care: sheet.care || [],
+      checks: rows,
       fitLine,
       stock: typeof a.stock === "number" ? a.stock : 0,
-      // (a soft coral's frag is a short stalk: the grey frag shown before the first fit)
       soft: a.plan === "SoftStalked" || art === "xenia",
       portrait: art ? `${art}_${f.name}_portrait.png` : null,
+      searchText: [a.name, a.latin, f.name, "coral", a.origin || "", sheet.summary || "",
+        ...((a.needs && a.needs.feeds_on) || [])].join(" ").toLowerCase(),
     }));
   });
 }
 
-// The network a frag comes with: one of the species' `stock` starter networks, by `random`
-// (numbers in [0, 1)); a species without a stock gets the network that has learnt nothing.
+// Filters catalog cards by free-text `query` (space-separated tokens, all must match).
+export function filterCards(cards, query) {
+  const tokens = String(query || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return cards;
+  return cards.filter((c) => {
+    const hay = c.searchText || `${c.title} ${c.species} ${c.origin || ""}`.toLowerCase();
+    return tokens.every((t) => hay.includes(t));
+  });
+}
+
+// Fallback builder for sold animals from `hello.animal_species` (kept for compatibility).
+export function animalCardsOf(hello) {
+  return ((hello && hello.animal_species) || []).filter((a) => a.sold).map((a) => ({
+    key: `${a.name}:`,
+    species: a.name,
+    animal: true,
+    kind: "animal",
+    form: "",
+    title: a.latin,
+    latin: a.latin,
+    origin: "",
+    originImage: null,
+    summary: "",
+    care: [],
+    checks: [],
+    fitLine: `Suggested: ${a.suggested == null ? "?" : a.suggested}`,
+    stock: typeof a.stock === "number" ? a.stock : 0,
+    portrait: null,
+    searchText: `${a.name} ${a.latin} animal`.toLowerCase(),
+  }));
+}
+
+// The network a frag or animal comes with: one of the species' `stock` starter networks.
 export function brainOf(stock, random = Math.random) {
   if (!(stock > 0)) return "Naive";
   return { Stock: Math.min(stock - 1, Math.floor(random() * stock)) };
 }
 
-// One card per animal species the shop sells, from hello's `animal_species`: `{ species,
-// animal: true, title, latin, origin, needs, fitLine, stock, portrait: null }`. `needs` says
-// how many real animals one stands for; `fitLine` how many suit the tank (hello's
-// `suggested`).
-export function animalCardsOf(hello) {
-  return ((hello && hello.animal_species) || []).filter((a) => a.sold).map((a) => ({
-    species: a.name,
-    animal: true,
-    title: a.latin,
-    latin: a.latin,
-    origin: "",
-    needs: [`${a.represents} snails`, "Grazes rock, sand, glass"],
-    fitLine: `suggested for this tank: ${a.suggested == null ? "?" : a.suggested}`,
-    stock: typeof a.stock === "number" ? a.stock : 0,
-    portrait: null,
-  }));
-}
-
-// The command that buys an animal of `card` at `place` (`{ layer: "rock" | "front" | "glass",
-// x, y }`).
 export function addAnimalOf(card, place, brain) {
   return {
     AddAnimal: {
@@ -102,34 +127,20 @@ export function addAnimalOf(card, place, brain) {
   };
 }
 
-// The verdict beside the frag being placed, in a few words, from the server's fit: the light
-// and the current at the snapped place ("light good, current weak"), or "no room here" when
-// nothing snapped.
 export function verdictWords(fit) {
   if (!fit || !fit.snapped || !fit.can_place) return "no room here";
   return levelWords(fit.light, fit.flow);
 }
 
-// Art pixels per fine cell (1.5 mm art pixels, 3 mm fine cells).
 const FINE_PX = 2;
 
-// Which layer and fine cell the picture's art pixel (`px`, `py`) means for a frag (design
-// 6.1, "the frag goes where it is seen"), in `scene` (scene.js: `faceAt`, `bedY`, `height`)
-// of a tank `tankW` art pixels long: over the bed (its top or the cut), the front layer on
-// the bed's top; over the rock's drawn face, the front layer in front of the rock, at the
-// fine cell drawn there at the front layer's depth (a front frag may hold on to the rock
-// behind it); over open water, the rock layer at the fine cell drawn there at the rock's
-// depth. `{ layer: "rock" | "front", x, y }` inside the tank, or null outside the picture.
-// For a snail (`options.snail`): over open water the front glass (`layer: "glass"`, at the
-// front layer's depth) when `options.glass`, else the rock layer; over the rock's face the rock
-// layer at the rock's depth (the snail goes on the rock seen there); over the bed as a frag.
 export function placeUnder(scene, tankW, px, py, options = {}) {
   const face = scene.faceAt(px, py);
   if (face === null) return null;
   const fx = (x) => Math.min(Math.floor(tankW / FINE_PX) - 1, Math.max(0, Math.floor(x / FINE_PX)));
   const fy = (y) => Math.min(Math.floor(scene.height / FINE_PX) - 1, Math.max(0, Math.floor(y / FINE_PX)));
   if (options.snail && face !== "bed") {
-    const glass = options.glass && face === "water";
+    const glass = Boolean(options.glass);
     const [x, y] = unproject(tankW, px, py, glass ? DEPTH.front : DEPTH.rock);
     return { layer: glass ? "glass" : "rock", x: fx(x), y: fy(y) };
   }
@@ -138,12 +149,38 @@ export function placeUnder(scene, tankW, px, py, options = {}) {
     return { layer: "rock", x: fx(x), y: fy(y) };
   }
   const [x, y] = unproject(tankW, px, py, DEPTH.front);
-  // on the bed: the fine row just above its top
   if (face === "bed") return { layer: "front", x: fx(x), y: fy(Math.ceil(scene.bedY(x) / FINE_PX) * FINE_PX - 1) };
   return { layer: "front", x: fx(x), y: fy(y) };
 }
 
-// The command that sets a frag of `card` at `place` (`{ layer: "rock" | "front", x, y }`).
+// Whether an animal dropped at fine cell `(fx, fy)` of `layer` has a surface within 4 fine cells.
+export function animalSurfaceNearby(scene, layer, fx, fy) {
+  if (!scene) return false;
+  if (layer === "glass") return true;
+  const w = scene.cellsWide;
+  const h = scene.cellsHigh;
+  const fw = w * 2;
+  const fh = h * 2;
+  const kinds = layer === "front" && scene.frontKinds ? scene.frontKinds : scene.kinds;
+  if (!kinds) return true;
+  const solid = (x, y) => {
+    if (y < 0) return false;
+    if (x < 0 || x >= fw || y >= fh) return true;
+    const i = Math.floor(y / 2) * w + Math.floor(x / 2);
+    return kinds[i] !== 0 || (layer === "front" && scene.kinds && scene.kinds[i] === 1);
+  };
+  for (let dy = -4; dy <= 4; dy++) {
+    for (let dx = -4; dx <= 4; dx++) {
+      if (dx * dx + dy * dy > 16) continue;
+      const x = fx + dx, y = fy + dy;
+      if (x < 0 || x >= fw || y < 0 || y >= fh) continue;
+      if (solid(x, y)) continue;
+      if (solid(x, y + 1) || solid(x - 1, y) || solid(x + 1, y) || solid(x, y - 1)) return true;
+    }
+  }
+  return false;
+}
+
 export function addCoralOf(card, place, brain) {
   return {
     AddCoral: {
@@ -159,9 +196,6 @@ export function addCoralOf(card, place, brain) {
 
 const samePlace = (a, b) => a !== null && b !== null && a.species === b.species && a.layer === b.layer && a.x === b.x && a.y === b.y;
 
-// Asks the fit of the place a frag is over, one question at a time and at most one every
-// `gapMs`; the answer for a place the frag has left is dropped. `ask(place)` resolves with
-// the server's fit; `onFit(place, fit)` is told (fit null when the question failed).
 export class DragFit {
   constructor(ask, onFit, options = {}) {
     this.ask = ask;
@@ -176,7 +210,6 @@ export class DragFit {
     this.lastSent = -Infinity;
   }
 
-  // The frag is over `place` now (`{ species, layer, x, y }`), or over none (null).
   at(place) {
     this.want = place;
     if (place === null) this.asked = null;
@@ -209,30 +242,15 @@ export class DragFit {
 
 // ---- the page's part ----
 
-// How far the pointer moves on a card before the press becomes a drag, CSS pixels. Source:
-// the plan's Task 20.
 export const DRAG_START_PX = 4;
-
-// How long the label stays after a drop that set nothing, milliseconds. Display choice.
 const LABEL_STAYS_MS = 4000;
-
-// How many exact shapes a drag keeps, for places the frag comes back to. Display choice.
 const SHAPES_KEPT = 32;
 
-// The layers' names on the toggle and in the label (the rock layer is the middle of the
-// tank's depth; the back holds no coral).
 export const LAYER_NAME = Object.freeze({ rock: "Middle", front: "Front", glass: "Front glass" });
+export const LAYER_CUE = Object.freeze({ rock: "Middle (rock)", front: "Front (foreground / glass)" });
 
 const placeKey = (p) => `${p.layer}:${p.x}:${p.y}`;
 
-// `root`: the panel (index.html; parts by `data-shop`). `api`: the page's Api. `shop`: the
-// URL of the shop's pictures. `keyNow()`: the key or null. `tankNow()`: what the page shows:
-// `{ artAt(clientX, clientY), scene, hold(on), live, ghost(shape, form) }`, or null without a
-// tank. `scene` (scene.js: `width`, `height`, `cellsWide`, `rockMask`) says the picture's size
-// and where the rock lies; `hold` keeps the view from drifting while a frag is being placed,
-// so the place shown is the place it is set at; `ghost` draws the frag being placed (ghost.js:
-// ghostShape; null: none). `options`: `frame` (runs a function at the next frame), and
-// `setTimeout`, `now` for tests.
 export class Shop {
   constructor(root, api, shop, keyNow, tankNow, options = {}) {
     this.root = root;
@@ -246,18 +264,18 @@ export class Shop {
     this.part = (name) => root.querySelector(`[data-shop="${name}"]`);
     this.cards = [];
     this.open = false;
-    // the layer a frag goes into: "rock" (Middle) or "front", kept while the page lives
     this.layer = "rock";
-    // told of an accepted placing, and of every refusal (main.js: the advice, the key)
+    this.query = "";
+    // Accordion: key of the one expanded card, or null (retracted by default)
+    this.expandedKey = null;
+    // Explicit place-fit check toggle for the expanded coral card
+    this.fitChecking = false;
+    this.fitAsked = 0;
     this.onAccepted = () => {};
     this.onRefused = () => {};
     this.busy = false;
-    // the frag being placed (begin), or null
     this.drag = null;
-    // the label beside the frag, or null
     this.label = null;
-    // the exact shape of the place snapped to: one question at a time, the newest place wins;
-    // every answer is kept in the drag's shapes, for a place the frag comes back to
     this.fit = new DragFit(
       (p) => this.askShape(p),
       () => this.update(true),
@@ -268,17 +286,34 @@ export class Shop {
         button.addEventListener("click", () => this.setLayer(button.getAttribute("data-layer")));
       }
     }
-    // (before the menu's and the inspector's: Escape while placing ends the placing only)
+    const search = this.part("search");
+    if (search) {
+      search.addEventListener("input", () => {
+        this.query = search.value;
+        this.render();
+      });
+    }
     this.doc.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || !this.drag) return;
       if (e.stopImmediatePropagation) e.stopImmediatePropagation();
       this.cancel();
     }, true);
+    this.syncAuthChrome();
   }
 
-  // Whether a frag is being placed.
   get placing() {
     return this.drag !== null;
+  }
+
+  // Whether a coral card's explicit "Check place" mode is active so canvas clicks query fit.
+  get checkingFit() {
+    return this.open && this.fitChecking && this.expandedCoral() !== null;
+  }
+
+  expandedCoral() {
+    if (!this.expandedKey) return null;
+    const c = this.cards.find((card) => card.key === this.expandedKey);
+    return c && !c.animal ? c : null;
   }
 
   el(tag, text, attrs = {}) {
@@ -290,35 +325,52 @@ export class Shop {
 
   say(text, bad = false) {
     const result = this.part("result");
+    if (!result) return;
     result.textContent = text;
     result.classList.toggle("bad", Boolean(bad));
   }
 
-  setOpen(open) {
-    this.open = open;
-    if (!open && this.drag) this.cancel();
-    if (open) this.read();
+  syncAuthChrome() {
+    const keyed = this.keyNow() !== null;
+    const ro = this.part("readonly");
+    if (ro) ro.hidden = keyed;
+    const toggle = this.part("layer");
+    if (toggle) toggle.hidden = !keyed;
+    const cue = this.part("layer-cue");
+    if (cue) cue.textContent = LAYER_CUE[this.layer] || LAYER_NAME[this.layer];
   }
 
-  // The toggle: the layer the next frags go into ("rock" or "front").
+  setOpen(open) {
+    this.open = open;
+    if (!open) {
+      this.fitChecking = false;
+      if (this.drag) this.cancel();
+      return;
+    }
+    this.syncAuthChrome();
+    this.read();
+  }
+
   setLayer(layer) {
     this.layer = layer === "front" ? "front" : "rock";
     const toggle = this.part("layer");
-    if (!toggle) return;
-    for (const button of toggle.querySelectorAll("[data-layer]")) {
-      button.setAttribute("aria-pressed", String(button.getAttribute("data-layer") === this.layer));
+    if (toggle) {
+      for (const button of toggle.querySelectorAll("[data-layer]")) {
+        button.setAttribute("aria-pressed", String(button.getAttribute("data-layer") === this.layer));
+      }
     }
+    const cue = this.part("layer-cue");
+    if (cue) cue.textContent = LAYER_CUE[this.layer] || LAYER_NAME[this.layer];
   }
 
-  // The view stands still while a frag is being placed.
   hold(on) {
     const tank = this.tankNow();
     if (tank) tank.hold(on);
   }
 
-  // The key was accepted or forgotten: the cards can or cannot be dragged.
   keyChanged() {
     if (this.drag && this.keyNow() === null) this.cancel();
+    this.syncAuthChrome();
     if (this.open) this.render();
   }
 
@@ -333,8 +385,11 @@ export class Shop {
       const list = await this.api.get("api/species");
       const answers = [];
       for (const s of list) answers.push(await this.api.get(`api/species/${encodeURIComponent(s.name)}`));
+      const built = cardsOf(answers);
+      // Fallback if server didn't include animal species in /api/species (legacy tests)
+      const hasAnimal = built.some((c) => c.animal);
       const tank = this.tankNow();
-      this.cards = [...cardsOf(answers), ...animalCardsOf(tank && tank.hello)];
+      this.cards = hasAnimal ? built : [...built, ...animalCardsOf(tank && tank.hello)];
     } catch (err) {
       this.part("note").textContent = `not read: ${err.text || err.message}`;
       return;
@@ -342,73 +397,176 @@ export class Shop {
     this.render();
   }
 
+  toggleExpand(key) {
+    this.expandedKey = this.expandedKey === key ? null : key;
+    this.fitChecking = false;
+    this.render();
+  }
+
   render() {
-    // (a card being dragged holds the pointer: the cards are rebuilt when it is let go)
     if (this.drag) {
       this.renderDue = true;
       return;
     }
     this.renderDue = false;
+    this.syncAuthChrome();
     const keyed = this.keyNow() !== null;
-    this.part("note").textContent = "";
-    this.part("cards").replaceChildren(...this.cards.map((card) => {
-      const article = this.el("article", undefined, { class: keyed ? "card draggable" : "card", "data-species": card.species,
-        "data-form": card.animal ? "" : card.form });
+    const shownCards = filterCards(this.cards, this.query);
+    this.part("note").textContent = shownCards.length === 0 && this.cards.length > 0 ? "No match." : "";
+    this.part("cards").replaceChildren(...shownCards.map((card) => {
+      const expanded = this.expandedKey === card.key;
+      const article = this.el("article", undefined, {
+        class: keyed ? "card draggable" : "card",
+        "data-species": card.species,
+        "data-form": card.animal ? "" : card.form,
+      });
+      const head = this.el("button", undefined, {
+        type: "button",
+        class: "card-head",
+        "aria-expanded": String(expanded),
+        "data-card-toggle": card.key,
+      });
+      head.append(this.el("span", expanded ? "▾" : "▸", { class: "chevron", "aria-hidden": "true" }));
       if (card.portrait) {
-        const img = this.el("img", undefined, { src: `${this.shop}${card.portrait}`, alt: card.title, draggable: "false" });
-        article.append(img);
+        head.append(this.el("img", undefined, {
+          src: `${this.shop}${card.portrait}`, alt: "", class: "thumb", draggable: "false",
+        }));
       }
-      article.append(this.el("h3", card.title));
-      if (card.origin) article.append(this.el("p", card.origin, { class: "note" }));
-      const needs = this.el("ul");
-      for (const n of card.needs) needs.append(this.el("li", n));
-      article.append(needs, this.el("p", card.fitLine, { class: "fit" }));
+      const titleBox = this.el("span", undefined, { class: "card-title" });
+      titleBox.append(this.el("span", card.title, { class: "name" }), this.el("span", card.fitLine, { class: "fit-pill" }));
+      head.append(titleBox);
+      head.addEventListener("click", () => {
+        if (this.justDragged) return;
+        this.toggleExpand(card.key);
+      });
+      article.append(head);
+
+      if (expanded) {
+        const body = this.el("div", undefined, { class: "card-body" });
+        if (card.portrait) {
+          body.append(this.el("img", undefined, {
+            src: `${this.shop}${card.portrait}`, alt: card.title, class: "portrait", draggable: "false",
+          }));
+        }
+        if (card.summary) body.append(this.el("p", card.summary));
+        if (card.origin) {
+          const origin = this.el("div", undefined, { class: "origin" });
+          if (card.originImage) {
+            origin.append(this.el("img", undefined, {
+              src: `${this.shop}${card.originImage}`, alt: card.latin, draggable: "false",
+            }));
+          }
+          origin.append(this.el("p", card.origin, { class: "note" }));
+          body.append(this.el("h4", "Origin"), origin);
+        }
+        if (card.care && card.care.length > 0) {
+          const care = this.el("ul", undefined, { class: "care" });
+          for (const s of card.care) {
+            const li = this.el("li", s.text);
+            if (s.source) li.append(this.el("span", s.source, { class: "source" }));
+            care.append(li);
+          }
+          body.append(this.el("h4", "Care"), care);
+        }
+        if (card.checks && card.checks.length > 0) {
+          const rows = this.el("ul", undefined, { class: "needs" });
+          for (const r of card.checks) {
+            const li = this.el("li");
+            li.append(
+              this.el("span", r.label, { class: "label" }),
+              this.el("span", MARK[r.met], { class: `mark met-${r.met}` }),
+              this.el("span", r.value, { class: "value" }),
+              this.el("span", r.note, { class: "note" }),
+            );
+            rows.append(li);
+          }
+          body.append(this.el("h4", "Needs now"), rows);
+        }
+        if (card.animal && card.walksGlass && keyed) {
+          body.append(this.el("p", "Front layer: front glass", { class: "note" }));
+        }
+        if (!card.animal) {
+          const checkRow = this.el("div", undefined, { class: "row" });
+          const checkBtn = this.el("button", "Check place", {
+            type: "button",
+            "aria-pressed": String(this.fitChecking),
+            "data-shop": "check-place",
+          });
+          checkBtn.addEventListener("click", () => {
+            this.fitChecking = !this.fitChecking;
+            checkBtn.setAttribute("aria-pressed", String(this.fitChecking));
+          });
+          checkRow.append(checkBtn);
+          const fitList = this.el("ul", undefined, { class: "needs", "data-shop": "fit" });
+          if (this.fitChecking) fitList.append(this.fitRow("Place", "click the tank"));
+          body.append(checkRow, fitList);
+        }
+        article.append(body);
+      }
+
       if (keyed) article.addEventListener("pointerdown", (e) => this.press(card, article, e));
       return article;
     }));
   }
 
-  // A press on a card: it becomes a drag once the pointer has moved DRAG_START_PX; a press
-  // without that is nothing.
+  fitRow(label, value) {
+    const li = this.el("li");
+    li.append(this.el("span", label, { class: "label" }), this.el("span", value, { class: "value" }));
+    return li;
+  }
+
+  async fitAt(layer, x, y) {
+    const card = this.expandedCoral();
+    if (!this.checkingFit || !card) return;
+    const line = this.root.querySelector('[data-shop="fit"]');
+    if (!line) return;
+    const fitAsked = ++this.fitAsked;
+    const where = this.fitRow("Place", `${layer === "front" ? "front" : "rock"} ${x}, ${y}`);
+    line.replaceChildren(where, this.fitRow("Fits", "asking..."));
+    let rows;
+    try {
+      rows = fitRows(await this.api.get(`api/species/${encodeURIComponent(card.species)}/fit?layer=${layer}&x=${x}&y=${y}`));
+    } catch (err) {
+      rows = [["Fits", `not read (${err.message})`]];
+    }
+    if (fitAsked !== this.fitAsked || !this.checkingFit) return;
+    line.replaceChildren(where, ...rows.map(([label, value]) => this.fitRow(label, value)));
+  }
+
   press(card, el, down) {
     if (down.button !== 0 || down.isPrimary === false || this.busy || this.drag || this.keyNow() === null) return;
-    // (no text selection and no picture dragged by the browser)
-    down.preventDefault();
+    // Let interactions inside an expanded card body (reading, scrolling, Check place) work normally
+    if (down.target && down.target.closest && down.target.closest(".card-body")) return;
     const id = down.pointerId;
-    el.setPointerCapture(id);
     let started = false;
     const move = (e) => {
       if (e.pointerId !== id) return;
       if (!started) {
         if (Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < DRAG_START_PX) return;
         started = true;
+        this.justDragged = true;
+        if (el.setPointerCapture) el.setPointerCapture(id);
         this.begin(card);
       }
       if (this.drag && this.drag.card === card) this.moveTo(e.clientX, e.clientY);
     };
     const end = (e) => {
       if (e.pointerId !== id) return;
-      el.removeEventListener("pointermove", move);
-      el.removeEventListener("pointerup", end);
-      el.removeEventListener("pointercancel", end);
+      this.doc.removeEventListener("pointermove", move);
+      this.doc.removeEventListener("pointerup", end);
+      this.doc.removeEventListener("pointercancel", end);
       el.removeEventListener("lostpointercapture", end);
-      // (Escape may have ended it already)
+      if (started) this.later(() => { this.justDragged = false; }, 0);
       if (!started || !this.drag || this.drag.card !== card) return;
       if (e.type === "pointerup") this.drop(e.clientX, e.clientY);
       else this.cancel();
     };
-    el.addEventListener("pointermove", move);
-    el.addEventListener("pointerup", end);
-    el.addEventListener("pointercancel", end);
-    // the capture can end without either (the browser takes the pointer away)
+    this.doc.addEventListener("pointermove", move);
+    this.doc.addEventListener("pointerup", end);
+    this.doc.addEventListener("pointercancel", end);
     el.addEventListener("lostpointercapture", end);
   }
 
-  // Placing begins: the shop slides away, the tank stands still, and the species' places are
-  // asked. `spots`: the places on the fine grid (placing.js spotsOf), null until they come;
-  // `failed`: they could not be had; `at`: the pointer; `snapped`: the place snapped to (or
-  // null); `shapes`: exact shapes by place; `last`: the newest exact shape (the frag drawn
-  // before a place's own comes); `drawn`: what is drawn, to draw only what changed.
   begin(card) {
     const drag = { card, spots: null, failed: false, at: null, snapped: null, shapes: new Map(), last: null, drawn: null,
       due: false };
@@ -419,7 +577,6 @@ export class Shop {
     this.label = this.el("p", "", { class: "ghost-label", role: "status" });
     this.label.hidden = true;
     this.doc.body.append(this.label);
-    // (an animal is set where the server finds a surface: no places to snap to)
     if (card.animal) return;
     this.api.places(card.species).then((answer) => {
       if (this.drag !== drag) return;
@@ -439,9 +596,6 @@ export class Shop {
     return tank ? tank.scene : null;
   }
 
-  // The exact shape of a place snapped to, from the server; kept in the drag's shapes when it
-  // is the frag at that place (an answer that snapped elsewhere, the tank having changed, is
-  // not its shape).
   askShape(p) {
     const drag = this.drag;
     return this.api.fit(p.species, p.layer, p.x, p.y).then((fit) => {
@@ -455,8 +609,6 @@ export class Shop {
     });
   }
 
-  // The pointer is at (x, y) of the window while placing: the label follows at once, the frag
-  // at the next frame (moves between two frames are one).
   moveTo(x, y) {
     const d = this.drag;
     d.at = { x, y };
@@ -471,10 +623,6 @@ export class Shop {
     });
   }
 
-  // Where the pointer at (x, y) of the window puts the frag: `{ place, art }`, where `place` is
-  // the place snapped to (`snapped: true`, from placing.js snapAt) or, with none near, the
-  // pointer's own fine cell at the chosen layer's depth (`snapped: false`); `art` null off the
-  // tank.
   placeAt(x, y) {
     const tank = this.tankNow();
     const art = tank && tank.artAt(x, y);
@@ -489,31 +637,41 @@ export class Shop {
       overRock: false }, art };
   }
 
-  // Where the pointer at (x, y) of the window puts an animal (placeUnder for a snail, the
-  // glass with the toggle at Front), or null off the tank.
   animalPlaceAt(x, y) {
     const tank = this.tankNow();
     const art = tank && tank.artAt(x, y);
     if (!art) return null;
-    return placeUnder(tank.scene, tank.scene.width, art.x, art.y, { snail: true, glass: this.layer === "front" });
+    const card = this.drag && this.drag.card;
+    const glass = this.layer === "front" && (!card || card.walksGlass !== false);
+    const place = placeUnder(tank.scene, tank.scene.width, art.x, art.y, { snail: true, glass });
+    return place ? { ...place, art } : null;
   }
 
-  // Draws the frag where the pointer puts it, if that changed (or `again`: a shape or the
-  // places came).
   update(again = false) {
     const d = this.drag;
     if (!d || !d.at) return;
+    const tank = this.tankNow();
     if (d.card.animal) {
       const place = this.animalPlaceAt(d.at.x, d.at.y);
-      this.label.textContent = place ? LAYER_NAME[place.layer] : "";
-      this.label.hidden = !place;
+      if (!place) {
+        if (d.drawn !== null && tank) tank.ghost(null, null);
+        d.drawn = null;
+        this.label.hidden = true;
+        return;
+      }
+      const valid = animalSurfaceNearby(tank.scene, place.layer, place.x, place.y);
+      const viewKind = place.layer === "glass" ? "foot" : "side";
+      const sprite = trochusSprite(viewKind, 0);
+      const img = animalGhostImage(sprite, place.art.x, place.art.y, valid);
+      d.drawn = `${place.layer}:${Math.round(place.art.x)}:${Math.round(place.art.y)}:${valid}`;
+      if (tank) tank.ghost(img, "__raw__");
+      this.label.textContent = valid ? LAYER_NAME[place.layer] : "no surface nearby";
+      this.label.hidden = false;
       return;
     }
-    const tank = this.tankNow();
     const { place } = this.placeAt(d.at.x, d.at.y);
     d.snapped = place && place.snapped ? place : null;
     if (!place) {
-      // off the tank: no frag, no verdict
       this.fit.at(null);
       if (d.drawn !== null) tank && tank.ghost(null, null);
       d.drawn = null;
@@ -534,7 +692,6 @@ export class Shop {
     this.label.hidden = !d.spots && !d.failed;
   }
 
-  // Placing ends: no frag on the tank, the shop back, the tank free to drift.
   finish() {
     this.drag = null;
     this.fit.at(null);
@@ -555,7 +712,6 @@ export class Shop {
     this.label = null;
   }
 
-  // The label says `text` for a while after the drop.
   keepLabel(text) {
     const label = this.label;
     if (!label) return;
@@ -566,24 +722,24 @@ export class Shop {
     }, LABEL_STAYS_MS);
   }
 
-  // Letting go at (x, y) of the window: outside the tank nothing happens; before the places
-  // came, or where nothing snaps, nothing is set; else the frag is set at the place it snaps
-  // to there, whether or not its exact shape has come.
   async drop(x, y) {
     const d = this.drag;
     if (d.card.animal) return this.dropAnimal(x, y);
     const { card, spots } = d;
-    // the frag is drawn where it is let go before it is set there (a frame may not have come)
     d.at = { x, y };
     this.update();
     const { place } = this.placeAt(x, y);
     const tank = this.tankNow();
-    // (a panel lying over the tank there takes the drop: nothing is set under it)
     const top = this.doc.elementFromPoint ? this.doc.elementFromPoint(x, y) : null;
     const over = place && !(top && top.closest && top.closest(".panel"));
+    const valid = over && animalSurfaceNearby(tank.scene, place.layer, place.x, place.y);
     this.finish();
     if (!over) {
       this.dropLabel();
+      return;
+    }
+    if (!valid) {
+      this.keepLabel("no surface nearby");
       return;
     }
     if (!spots) {
@@ -617,17 +773,20 @@ export class Shop {
     }
   }
 
-  // Letting an animal go at (x, y) of the window: outside the tank (or over a panel) nothing
-  // happens; else one is bought there, the server finding where it stands.
   async dropAnimal(x, y) {
     const { card } = this.drag;
     const place = this.animalPlaceAt(x, y);
     const tank = this.tankNow();
     const top = this.doc.elementFromPoint ? this.doc.elementFromPoint(x, y) : null;
     const over = place && !(top && top.closest && top.closest(".panel"));
+    const valid = over && animalSurfaceNearby(tank.scene, place.layer, place.x, place.y);
     this.finish();
     if (!over) {
       this.dropLabel();
+      return;
+    }
+    if (!valid) {
+      this.keepLabel("no surface nearby");
       return;
     }
     const key = this.keyNow();

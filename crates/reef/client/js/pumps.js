@@ -1,9 +1,8 @@
 // The stream turbines drawn as pixel art (pure: no DOM). A compact propeller pump of the kind
 // reef keepers hang on a side pane, seen from the front of the tank: a flat black magnet pad on
 // the glass, a short neck, a rounded dark grey motor housing, and at its outlet a black cage of
-// bars round a three-bladed propeller, which turns. The real thing is about 9 cm long with an
-// outlet of 5 cm (`hydro.turbine_m`): 60 by 34 art pixels of 1.5 mm. The look follows
-// photographs of such pumps; a display choice, to be judged by the owner in a browser.
+// bars round a three-bladed propeller, which turns. Drawn as a lean 26 by 14 art pixel
+// nano-wavemaker (hidden by default); a display choice, to be judged by the owner in a browser.
 //
 // Its colours are reflectances in the 16 bands of the light picture, lit by the light at its
 // place as the snail's are (trochus.js) and hazed by its depth.
@@ -30,8 +29,8 @@ export const PUMP_REFLECTANCE = [
   flat(0.15), // the propeller's hub
 ];
 
-export const PUMP_W = 60;
-export const PUMP_H = 34;
+export const PUMP_W = 26;
+export const PUMP_H = 14;
 // The propeller's turning positions drawn: a turn in so many steps.
 export const PHASES = 12;
 // How fast the drawn propeller turns at 30 tank volumes an hour, turns a second; it turns in
@@ -39,8 +38,8 @@ export const PHASES = 12;
 // a second, which no screen shows as turning.
 export const TURNS_PER_S_AT_30 = 2;
 
-// The sprite facing right (its outlet at the right): pad at x 0..2, neck 3..6, housing
-// 7..33, cage 34..59.
+// Lean nano-wavemaker facing right (its outlet at the right): slim magnet pad x 0..1, short
+// neck x 2..3, low-profile motor x 4..13, compact slotted shroud & propeller x 14..25.
 function facingRight(phase) {
   const w = PUMP_W, h = PUMP_H;
   const px = new Uint8Array(w * h);
@@ -48,47 +47,44 @@ function facingRight(phase) {
   const set = (x, y, c) => {
     if (x >= 0 && y >= 0 && x < w && y < h) px[y * w + x] = c;
   };
-  // the pad: a flat plate on the glass, as tall as the cage
-  for (let y = 1; y < h - 1; y++) for (let x = 0; x < 3; x++) set(x, y, PAD);
-  // the neck between pad and housing
-  for (let y = Math.round(cy - 4); y <= Math.round(cy + 4); y++) for (let x = 3; x < 7; x++) set(x, y, PAD);
-  // the housing: a cylinder of radius 12 lying along x, its ends rounded
-  const r = 12;
-  for (let x = 7; x < 34; x++) {
-    const end = Math.min(x - 7, 33 - x);
-    const rx = end < 3 ? r - (3 - end) : r;
+  // slim magnet pad on the glass
+  for (let y = 2; y < h - 2; y++) for (let x = 0; x < 2; x++) set(x, y, PAD);
+  // short stem between pad and motor
+  for (let y = Math.round(cy - 2); y <= Math.round(cy + 2); y++) for (let x = 2; x < 4; x++) set(x, y, PAD);
+  // lean rounded motor housing
+  const r = 4.5;
+  for (let x = 4; x < 14; x++) {
+    const end = Math.min(x - 4, 13 - x);
+    const rx = end === 0 ? r - 1.5 : end === 1 ? r - 0.5 : r;
     for (let y = Math.round(cy - rx); y <= Math.round(cy + rx); y++) {
-      const t = (y - cy) / r; // -1 at its top, 1 at its bottom
-      set(x, y, t < -0.6 ? SHINE : t > 0.55 ? SHADE : BODY);
+      const t = (y - cy) / r;
+      set(x, y, t < -0.55 ? SHINE : t > 0.5 ? SHADE : BODY);
     }
   }
-  // the cage: a cylinder of radius 16, its bars along x every 3 rows, rings at both ends and
-  // across its middle, the outlet ring a little proud
-  const rc = 16;
-  for (let x = 34; x < w; x++) {
-    for (let y = Math.round(cy - rc); y <= Math.round(cy + rc); y++) {
-      const ring = x === 34 || x === 35 || x === 46 || x >= w - 2;
-      const bar = (y - Math.round(cy - rc)) % 3 === 0;
+  // compact open-slat shroud
+  const rc = 6;
+  const y0 = Math.round(cy - rc);
+  const y1 = Math.round(cy + rc);
+  for (let x = 14; x < w; x++) {
+    for (let y = y0; y <= y1; y++) {
+      const ring = x === 14 || x === 20 || x === w - 1;
+      const bar = y === y0 || y === y1 || (y - y0) % 3 === 0;
       if (ring || bar) set(x, y, CAGE);
     }
   }
-  // the propeller inside: three blades round the hub on the pump's axis, each seen edge on
-  // as a stroke from the hub out to its tip's height, cos of its angle; a blade turned toward
-  // the viewer is wide, one seen edge on narrow
-  const hubX = [40, 41, 42];
-  for (const x of hubX) for (let y = Math.round(cy - 2); y <= Math.round(cy + 2); y++) set(x, y, HUB);
+  // compact hub and 3 turning blades inside the shroud
+  for (const x of [17, 18]) for (let y = Math.round(cy - 1); y <= Math.round(cy + 1); y++) set(x, y, HUB);
   for (let k = 0; k < 3; k++) {
-    const a = (2 * Math.PI * (phase / PHASES + k / 3));
-    const reach = Math.cos(a) * (rc - 2);
-    const width = 1 + Math.round(3 * Math.abs(Math.sin(a)));
+    const a = 2 * Math.PI * (phase / PHASES + k / 3);
+    const reach = Math.cos(a) * (rc - 1);
+    const width = 1 + Math.round(Math.abs(Math.sin(a)));
     const steps = Math.round(Math.abs(reach));
-    for (let s = 3; s <= steps; s++) {
+    for (let s = 1; s <= steps; s++) {
       const y = Math.round(cy + Math.sign(reach) * s);
-      // the blade leans along the axis as it turns: a propeller's pitch
-      const lean = Math.round((s / rc) * 3 * Math.sin(a));
+      const lean = Math.round((s / rc) * 2 * Math.sin(a));
       for (let dx = 0; dx < width; dx++) {
-        const x = 39 + dx + lean;
-        if (px[y * w + x] !== CAGE) set(x, y, BLADE);
+        const x = 17 + dx + lean;
+        if (x >= 15 && x < w - 1 && px[y * w + x] !== CAGE) set(x, y, BLADE);
       }
     }
   }

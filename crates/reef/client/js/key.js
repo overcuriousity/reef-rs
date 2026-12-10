@@ -34,6 +34,14 @@ export class Key {
       input.value = "";
       if (candidate) this.use(candidate);
     });
+    const doc = form.ownerDocument;
+    if (doc) {
+      doc.addEventListener("keydown", (e) => {
+        if (e.key !== "Escape" || this.form.hidden) return;
+        this.setForm(false);
+        if (this.lock && this.lock.focus) this.lock.focus();
+      });
+    }
     this.show();
   }
 
@@ -55,6 +63,10 @@ export class Key {
   setForm(open) {
     if (this.form.hidden === !open) return;
     this.form.hidden = !open;
+    if (open) {
+      const input = this.part("input");
+      if (input && input.focus) input.focus();
+    }
     this.onForm(open);
   }
 

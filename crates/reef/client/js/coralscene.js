@@ -506,7 +506,17 @@ export class CoralScene {
   // in the tank's animals picture, or -1.
   animalAt(tank, px, py) {
     if (!tank || !tank.animals) return -1;
-    return animalAt(tank.animals, this.animalPlaceAt(tank, tank.animals), px, py);
+    const animals = tank.animals;
+    const names = (this.hello.animal_species || []).map((s) => s.name);
+    const world = this.animalWorld(tank);
+    const spriteOf = (i) => {
+      if (names[animals.species[i]] !== "trochus") return null;
+      const layer = animals.layer[i];
+      const view = layer === A_GLASS ? "foot" : layer === A_FACE ? "shell" : "side";
+      const foot = view === "side" ? footOf(world, layer, animals.x[i], animals.y[i]) : undefined;
+      return trochusSprite(view, animals.heading[i], foot);
+    };
+    return animalAt(animals, this.animalPlaceAt(tank, animals), px, py, spriteOf);
   }
 
   // The animals of one pass (animals.js drawAnimals: "rock" behind the front layer, "front"

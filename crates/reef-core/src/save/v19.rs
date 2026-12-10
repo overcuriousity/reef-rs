@@ -222,6 +222,8 @@ impl Corals {
             occ: self.occ,
             today: self.today,
             yesterday: self.yesterday,
+            today_by_species: Vec::new(),
+            yesterday_by_species: Vec::new(),
         }
     }
 

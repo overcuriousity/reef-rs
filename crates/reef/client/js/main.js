@@ -39,7 +39,7 @@ import { Care } from "./care.js";
 import { FastForward } from "./fastforward.js";
 import { coralSceneOf, materialsOf } from "./coralscene.js";
 import { CoralFeed, Corals } from "./corals.js";
-import { Inspector, Selection } from "./inspector.js";
+import { Inspector, Selection, patchCellUnder } from "./inspector.js";
 import { Layers, isClick, cellUnder } from "./layers.js";
 import { Menu, entriesShown } from "./menu.js";
 import { PROTOCOL, Tank, PerTank } from "./protocol.js";
@@ -82,14 +82,14 @@ const view = new View(canvas);
     }
   });
 }
-// whether the stream turbines are drawn (Layers panel): picture only, kept in this browser
-let pumpsShown = true;
+// whether the stream turbines are drawn (Layers panel): hidden by default, kept in this browser
+let pumpsShown = false;
 {
   const box = document.querySelector('[data-view="pumps"]');
   try {
-    pumpsShown = window.localStorage.getItem("reef.pumps") !== "off";
+    pumpsShown = window.localStorage.getItem("reef.pumps") === "on";
   } catch {
-    // no storage (private window): drawn
+    // no storage (private window): hidden by default
   }
   box.checked = pumpsShown;
   box.addEventListener("change", () => {
@@ -104,6 +104,25 @@ let pumpsShown = true;
       view.draw();
     }
   });
+}
+// zoom indicator/reset badge and View panel zoom readout
+{
+  const zoomBadge = document.getElementById("zoom-badge");
+  const zoomValue = document.querySelector('[data-view="zoom-value"]');
+  const zoomReset = document.querySelector('[data-view="zoom-reset"]');
+  const syncZoom = (z) => {
+    const zoomed = z > 1;
+    if (zoomBadge) {
+      zoomBadge.hidden = !zoomed;
+      zoomBadge.textContent = `${z}× · Reset`;
+    }
+    if (zoomValue) zoomValue.textContent = `${z}×`;
+    if (zoomReset) zoomReset.disabled = !zoomed;
+  };
+  view.onZoom = syncZoom;
+  syncZoom(1);
+  if (zoomBadge) zoomBadge.addEventListener("click", () => view.resetZoom());
+  if (zoomReset) zoomReset.addEventListener("click", () => view.resetZoom());
 }
 const tank = new Tank();
 // relative to this page, like the stream
@@ -131,7 +150,7 @@ advice.onChange = (a) => {
 let noTank = false;
 const inspector = new Inspector(document.getElementById("inspector"), api, () => tank.frame, () => live,
   () => (shown ? shown.hello : null));
-const sheets = new Sheets(document.getElementById("species"), api, new URL("shop/", location.href).href);
+const sheets = new Sheets(document.getElementById("species"), api, () => live);
 const caption = document.getElementById("caption");
 // what the life cycle's panel judges by: the newest frame, or that the server has no tank
 const stateNow = () => (tank.none ? { mode: "NoTank" } : tank.frame);
@@ -150,7 +169,7 @@ const shop = new Shop(document.getElementById("shop"), api, new URL("shop/", loc
     hold: (on) => (view.placing = on),
     live,
     ghost(shape, form) {
-      ghost = shape ? ghostImage(shape, form, shown.scene.width) : null;
+      ghost = !shape ? null : form === "__raw__" ? shape : ghostImage(shape, form, shown.scene.width);
       view.draw();
     },
   } : null));
@@ -173,14 +192,18 @@ selection.onChange = () => {
 // The selected colony's outline, from what the coral scene drew last (its hit maps).
 // It is taken anew a few times a second, not with every frame the corals move in.
 const OUTLINE_EVERY_MS = 250;
-let outline = { at: -1, cs: null, ms: 0, image: null };
+let outline = { at: -1, stalk: -1, cs: null, ms: 0, image: null };
 function selectionOutline() {
   const cs = view.coralScene;
   const at = selection.colonyIndex();
   if (!cs || at < 0) return null;
+  const stalk = selection.stalkShapeIndex();
   const now = Date.now();
-  if (outline.at !== at || outline.cs !== cs || now - outline.ms >= OUTLINE_EVERY_MS) {
-    outline = { at, cs, ms: now, image: outlineImage(cs.hitColony, cs.width, cs.height, at) };
+  if (outline.at !== at || outline.stalk !== stalk || outline.cs !== cs || now - outline.ms >= OUTLINE_EVERY_MS) {
+    const img = stalk >= 0
+      ? outlineImage(cs.hitStalk, cs.width, cs.height, stalk)
+      : outlineImage(cs.hitColony, cs.width, cs.height, at);
+    outline = { at, stalk, cs, ms: now, image: img };
   }
   return outline.image;
 }
@@ -211,6 +234,7 @@ const layers = new Layers(document.getElementById("layers"), api, {
 });
 const menu = new Menu(document, document.getElementById("menu"), {
   onToggle(name, open) {
+    if (open) key.setForm(false);
     if (name === "readouts") readouts.setOpen(open);
     if (name === "layers") layers.setOpen(open);
     if (name === "lamp") lamp.setOpen(open);
@@ -222,7 +246,7 @@ const menu = new Menu(document, document.getElementById("menu"), {
   },
 });
 // The other keeper's panels: what they had accepted reads the advice again, a 401 forgets the key.
-for (const panel of [aquarium, shop, selection]) {
+for (const panel of [aquarium, shop, selection, inspector]) {
   panel.onAccepted = () => advice.refresh();
   panel.onRefused = refused;
 }
@@ -230,8 +254,27 @@ for (const panel of [aquarium, shop, selection]) {
 inspector.onClose = (colony) => {
   if (colony) selection.select(null);
 };
-// the menu does not fade while the key's form is open
-key.onForm = (open) => menu.fading.hold("key", open);
+// the menu does not fade while the key's form is open; opening the key form closes any panel
+key.onForm = (open) => {
+  menu.fading.hold("key", open);
+  if (open) menu.close();
+};
+// Phone viewport (<= 600 px): tank-only view — close open chrome on entry and ignore tank clicks.
+const phoneQuery = window.matchMedia ? window.matchMedia("(max-width: 600px)") : null;
+const isPhone = () => Boolean(phoneQuery && phoneQuery.matches);
+function clearForPhone() {
+  menu.close();
+  layers.choose(null);
+  inspector.close();
+  selection.select(null);
+  key.setForm(false);
+  if (shop.placing) shop.cancel();
+}
+if (phoneQuery && phoneQuery.addEventListener) {
+  phoneQuery.addEventListener("change", (e) => {
+    if (e.matches) clearForPhone();
+  });
+}
 // The menu offers the key holder's entries only with the key (menu.js: entriesShown).
 function showEntries() {
   menu.setShown(entriesShown({ keyed: key.key !== null, noTank }));
@@ -245,22 +288,38 @@ showEntries();
 let downAt = null;
 canvas.addEventListener("pointerdown", (e) => (downAt = [e.clientX, e.clientY]));
 canvas.addEventListener("click", (e) => {
-  if (shop.placing || !shown || !isClick(downAt, e.clientX, e.clientY)) return;
+  if (isPhone() || shop.placing || !shown || !isClick(downAt, e.clientX, e.clientY)) return;
   const art = view.artAt(e.clientX, e.clientY);
   if (!art) return;
-  if (sheets.sheetOpen) {
+  if (shop.checkingFit) {
     const at = placeUnder(shown.scene, shown.scene.width, art.x, art.y);
-    if (at) sheets.fitAt(at.layer, at.x, at.y);
+    if (at) shop.fitAt(at.layer, at.x, at.y);
     return;
   }
   // an animal under the click, where it is drawn now, opens in the inspector, before the
   // coral it may sit on
   const animal = shown.coralScene ? shown.coralScene.animalAt(tank, art.x, art.y) : -1;
   if (animal >= 0) {
+    selection.select(null);
     inspector.showAnimal(tank.animals.id[animal]);
     return;
   }
   const colony = shown.coralScene ? shown.coralScene.colonyAt(art.x, art.y) : null;
+  if (colony !== null && layers.name !== null) {
+    const patch = patchCellUnder(
+      shown.corals && shown.corals.shapes,
+      colony.colony,
+      shown.scene.width,
+      art.x,
+      art.y,
+      shown.coralScene && shown.coralScene.colonyDepth,
+    );
+    if (patch) {
+      selection.select(null);
+      inspector.showPatch(patch.layer, patch.x, patch.y);
+      return;
+    }
+  }
   selection.click(colony);
   if (colony === null && layers.name !== null) {
     const cell = cellUnder(shown.scene, art.x, art.y);
@@ -268,16 +327,25 @@ canvas.addEventListener("click", (e) => {
   }
 });
 // The selected coral's bar lies on the top left corner of what is shown of the tank, the quick
-// readings under it (at the corner when nothing is selected).
+// readings under it, and the left inspector panel cleanly below both.
+const inspectorEl = document.getElementById("inspector");
 let cornerAt = null;
+let lastHoverH = 0;
 function placeCorner() {
   if (!cornerAt) return;
   const left = Math.max(0, cornerAt.left);
   const top = Math.max(0, cornerAt.top);
   selectionBar.style.left = `${left}px`;
   selectionBar.style.top = `${top}px`;
+  const hoverTop = top + (selectionBar.hidden ? 0 : selectionBar.offsetHeight + 8);
   hover.style.left = `${left}px`;
-  hover.style.top = `${top + (selectionBar.hidden ? 0 : selectionBar.offsetHeight + 8)}px`;
+  hover.style.top = `${hoverTop}px`;
+  lastHoverH = hover.offsetHeight || 0;
+  if (inspectorEl) {
+    const panelTop = Math.max(44, Math.round(hoverTop + (lastHoverH > 0 ? lastHoverH + 16 : 8)));
+    inspectorEl.style.top = `${panelTop}px`;
+    inspectorEl.style.maxHeight = `calc(100vh - ${panelTop + 8}px)`;
+  }
 }
 view.onPlace = (place) => {
   cornerAt = place;
@@ -505,6 +573,7 @@ document.addEventListener("visibilitychange", () => {
   // the layer shown and the inspector ask again
   layers.wake();
   inspector.wake();
+  sheets.wake();
 });
 
 loadArt();
@@ -524,6 +593,7 @@ connect(streamUrl(), tank, {
       view.setScene(shown.scene);
       clearTimeout(lampTimer);
       readouts.reset();
+      lamp.reset();
       inspector.close();
     }
     showCorals();
@@ -542,6 +612,7 @@ connect(streamUrl(), tank, {
       if (shown.coralScene) view.draw();
       showLamp();
       showQuick(hover, t.frame.readings);
+      if ((hover.offsetHeight || 0) !== lastHoverH) placeCorner();
       storageError.textContent = t.frame.storage_error ? `the tank could not save: ${t.frame.storage_error}` : "";
       readouts.frame(t.frame);
       // a colony taken out (here or elsewhere) is no longer selected
@@ -581,6 +652,7 @@ connect(streamUrl(), tank, {
     if (live) {
       layers.wake();
       inspector.wake();
+      sheets.wake();
     }
   },
 });

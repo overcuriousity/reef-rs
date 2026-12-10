@@ -53,6 +53,8 @@ mod tests {
             occ: [Occupancy::new(12, 8), Occupancy::new(12, 8)],
             today: Default::default(),
             yesterday: Default::default(),
+            today_by_species: Vec::new(),
+            yesterday_by_species: Vec::new(),
         };
         (corals, grid)
     }

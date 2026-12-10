@@ -1,6 +1,6 @@
 # Quiet Instrument style guide
 
-The tank is the brightest element. Controls are dark, square and quiet, with one-pixel frames and no decorative shadows. Desktop controls occupy right-side overlays. Phone controls use bottom sheets while quick readings remain visible above them.
+The tank is the brightest element. Controls are dark, square and quiet, with one-pixel frames and no decorative shadows. Desktop controls occupy right-side overlays. On phone-sized screens (`≤ 600 px`), all menus, panels and chrome are hidden so only the aquarium canvas is rendered.
 
 ## Palette
 

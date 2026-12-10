@@ -10,6 +10,7 @@ import {
   clockText,
   commandFor,
   explain,
+  hhmm,
   lampHeld,
   scheduleLevels,
   sendCommand,
@@ -30,6 +31,9 @@ export class Lamp {
     this.busy = false;
     this.running = false;
     this.channelColours = null;
+    // latest live lamp levels and tank local minutes from the stream (for "By hand" defaults)
+    this.liveLamp = null;
+    this.liveMinutes = null;
     // the day's programme the lamp is given back: the one it had when this page last saw it
     // follow one, else a new tank's
     this.scheduleBefore = null;
@@ -46,6 +50,13 @@ export class Lamp {
     const result = this.part("result");
     result.textContent = text;
     result.classList.toggle("bad", bad);
+  }
+
+  reset() {
+    this.scheduleBefore = null;
+    this.timeMinutes = undefined;
+    this.liveLamp = null;
+    this.liveMinutes = null;
   }
 
   setOpen(open) {
@@ -72,7 +83,7 @@ export class Lamp {
       const lo = e.lamp_strength_min, hi = e.lamp_strength_max;
       const input = this.el("input", "", { type: "range", min: String(lo), max: String(hi), step: "50", "aria-label": "lamp strength" });
       input.value = String(Math.round(e.lamp_strength));
-      const value = this.el("output", `${input.value} µmol/m²/s`);
+      const value = this.el("output", `${input.value} µmol/m²/s`, { class: "strength-value" });
       input.addEventListener("input", () => {
         value.textContent = `${input.value} µmol/m²/s`;
       });
@@ -99,9 +110,11 @@ export class Lamp {
       return form;
     }));
     const held = lampHeld(e.schedule);
+    const initial = held || this.liveLamp;
     const levels = e.lamp.channels.map((channel, i) => {
       const input = this.el("input", "", { type: "range", min: "0", max: "100", step: "1", "aria-label": `${channel.name} by hand` });
-      input.value = String(Math.round((held ? held[i] : 1) * 100));
+      const level = initial && typeof initial[i] === "number" ? initial[i] : 1;
+      input.value = String(Math.round(level * 100));
       const value = this.el("output", `${input.value} %`);
       input.addEventListener("input", () => {
         value.textContent = `${input.value} %`;
@@ -114,7 +127,8 @@ export class Lamp {
     const programme = this.scheduleBefore || e.schedule_default || null;
     // a time of day: the levels by hand become the programme's at that time
     const time = this.el("input", "", { type: "range", min: "0", max: "1435", step: "5", "aria-label": "time of day" });
-    time.value = String(this.timeMinutes ?? 720);
+    const defaultMinutes = this.timeMinutes ?? (this.liveMinutes !== null ? Math.round(this.liveMinutes / 5) * 5 % 1440 : 720);
+    time.value = String(defaultMinutes);
     const clock = this.el("output", clockText(Number(time.value) * 60));
     time.disabled = programme === null;
     time.addEventListener("input", () => {
@@ -136,6 +150,53 @@ export class Lamp {
     const buttons = this.el("p", "", { class: "buttons" });
     buttons.append(hold, back);
     this.part("hand").replaceChildren(timeRow, ...levels.map((l) => l.row), buttons);
+
+    // moonlight: lunar cycle toggle, start/end HH:MM, and per-channel night levels (0-20 %)
+    const moonEl = this.part("moonlight");
+    if (moonEl && e.moon) {
+      const lunar = this.el("input", "", { type: "checkbox", "aria-label": "Follow lunar cycle" });
+      lunar.checked = Boolean(e.moon.lunar);
+      const lunarRow = this.el("label", "", { class: "row" });
+      lunarRow.append(lunar, this.el("span", "Follow lunar cycle"));
+
+      const start = this.el("input", "", { type: "text", size: "5", "aria-label": "Moonlight start" });
+      start.value = hhmm(e.moon.start_s ?? 19 * 3600);
+      const end = this.el("input", "", { type: "text", size: "5", "aria-label": "Moonlight end" });
+      end.value = hhmm(e.moon.end_s ?? 6 * 3600);
+      const windowRow = this.el("div", "", { class: "row moon-window" });
+      windowRow.append(this.el("span", "Hours", { class: "title" }), start, this.el("span", "–"), end);
+
+      const moonLevels = e.lamp.channels.map((channel, i) => {
+        const input = this.el("input", "", {
+          type: "range",
+          min: "0",
+          max: "20",
+          step: "0.5",
+          "aria-label": `${channel.name} moonlight`,
+        });
+        const pct = Math.round(((e.moon.levels && e.moon.levels[i]) || 0) * 1000) / 10;
+        input.value = String(pct);
+        const value = this.el("output", `${input.value} %`);
+        input.addEventListener("input", () => {
+          value.textContent = `${input.value} %`;
+        });
+        const row = this.el("label", "", { class: "row" });
+        row.append(this.el("span", channel.name, { class: "title" }), input, value);
+        return { input, row };
+      });
+
+      const saveMoon = this.el("button", "Save moonlight", { type: "button", class: "go" });
+      saveMoon.addEventListener("click", () => this.command("SetMoonlight", {
+        lunar: lunar.checked,
+        start: start.value,
+        end: end.value,
+        percents: moonLevels.map((l) => l.input.value),
+      }));
+      const moonButtons = this.el("p", "", { class: "buttons" });
+      moonButtons.append(saveMoon);
+      moonEl.replaceChildren(lunarRow, windowRow, ...moonLevels.map((l) => l.row), moonButtons);
+    }
+
     this.part("mode").textContent = held ? "by hand" : "schedule";
     this.paintSwatches();
   }
@@ -182,6 +243,11 @@ export class Lamp {
 
   // Every frame: a fast forward or a run-in disables the panel; at its end it is read again.
   frame(frame) {
+    if (Array.isArray(frame.lamp)) this.liveLamp = frame.lamp;
+    if (typeof frame.unix_s === "number") {
+      const s = (((frame.unix_s + (frame.utc_offset_minutes || 0) * 60) % 86400) + 86400) % 86400;
+      this.liveMinutes = Math.floor(s / 60);
+    }
     const running = Boolean(frame.mode && (frame.mode.FastForward || frame.mode.RunIn));
     if (running === this.running) return;
     this.running = running;
