@@ -1086,15 +1086,7 @@ impl World {
             f.a.reserve = 0.0;
             f.shell_mol = c * def.body.shell_mol_per_c;
             if f.shell_mol > 0.0 {
-                let d = f.shell_mol
-                    .min(self.pool[Field::Ca as usize].max(0.0))
-                    .min(self.pool[Field::Dic as usize].max(0.0))
-                    .min(0.5 * self.pool[Field::Alk as usize].max(0.0));
-                self.pool[Field::Ca as usize] -= d;
-                self.pool[Field::Dic as usize] -= d;
-                self.pool[Field::Alk as usize] -= 2.0 * d;
-                self.ledger.water_o -= d;
-                f.shell_mol = d;
+                self.ledger.imported.add(crate::animal::shell_elements(f.shell_mol));
             }
             f.a.x = fx as f32 + rng.unit() as f32;
             f.a.y = fy as f32 + rng.unit() as f32;
@@ -2649,6 +2641,9 @@ impl World {
         for (f, (out, m)) in foragers.into_iter().zip(moved) {
             if m == Moved::Exported {
                 self.ledger.exported.add(biomass_elements().scaled(f.a.carbon()));
+                if f.shell_mol > 0.0 {
+                    self.ledger.exported.add(crate::animal::shell_elements(f.shell_mol));
+                }
                 let rep = self.animals.represented(f.a.species);
                 self.animals.today.exported += rep;
                 self.animals.species_today_mut(f.a.species).exported += rep;
@@ -4396,6 +4391,7 @@ mod tests {
     /// Re-pinned on 2026-12-09 (stage 3, patch 2a): the front glass's tiles are slots after both layers', bare, their water the open water's (a longer file); their films are lit, meet the water and are settled on, their grazers keeping the stand-in death.
     /// Re-pinned on 2026-12-09 (the flow's faults): a jet pushes with its outlet's momentum flux, rho Q² / (width × width), over a solve patch of any size, not at Q over the patch's area; the file is unchanged in length.
     /// Re-pinned on 2026-12-09 (format 15, owner): a second stream turbine high on the left wall (one pump more, a longer file), the parameters `hydro.upper_turnover_per_h` and `hydro.rock_top_share` (16 bytes more), and the rock narrowing upward in the water's solve.
+    /// Re-pinned on 2026-12-10 (format 22, species audit fixes): diatom silica stored in microbial biomass (`Strain::{pool_si, pore_si}`), Trochus CaCO3 shells and empty shells, sexual Tisbe mating, animal stress floor and smooth healing, swimmer flow resampling, coral Alk demand and non-aggressive Xenia, and 1-cell Pocillopora recruits.
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -4403,7 +4399,7 @@ mod tests {
             w.step();
         }
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_841_862, 2_244_446_561));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_879_583, 2_651_649_039));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -4454,6 +4450,7 @@ mod tests {
     /// Re-pinned on 2026-12-09 (stage 3, patch 2a): the front glass's tiles are slots after both layers', bare, their water the open water's (a longer file); their films are lit, meet the water and are settled on, their grazers keeping the stand-in death.
     /// Re-pinned on 2026-12-09 (the flow's faults): a jet pushes with its outlet's momentum flux, rho Q² / (width × width), over a solve patch of any size, not at Q over the patch's area; the file is unchanged in length.
     /// Re-pinned on 2026-12-09 (format 15, owner): a second stream turbine high on the left wall (one pump more, a longer file), the parameters `hydro.upper_turnover_per_h` and `hydro.rock_top_share` (16 bytes more), and the rock narrowing upward in the water's solve.
+    /// Re-pinned on 2026-12-10 (format 22, species audit fixes): diatom silica stored in microbial biomass (`Strain::{pool_si, pore_si}`), Trochus CaCO3 shells and empty shells, sexual Tisbe mating, animal stress floor and smooth healing, swimmer flow resampling, coral Alk demand and non-aggressive Xenia, and 1-cell Pocillopora recruits.
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -4466,7 +4463,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_841_886, 3_912_763_980));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_879_607, 3_239_974_314));
     }
 
     #[test]
@@ -5391,7 +5388,9 @@ mod tests {
 
     /// The organic carbon of `w`: its dead material and its animals.
     fn organic_c(w: &World) -> f64 {
-        w.pore.f[Field::PomC as usize].iter().sum::<f64>() + w.animals.elements().c
+        w.pore.f[Field::PomC as usize].iter().sum::<f64>()
+            + w.animals.carbon_by_species().iter().sum::<f64>()
+            + w.animals.water.cohorts.iter().map(|c| c.carbon()).sum::<f64>()
     }
 
     /// The small world of `seed` as `testutil::small_world` makes it, but without the young
@@ -6684,8 +6683,18 @@ mod tests {
         assert_eq!(w.corals.colonies.len(), 2);
         // (the recruit may have settled in either layer, on the front of the rock too)
         let rock = w.grid.n_inside() + w.front.n_inside();
-        // the recruit dies at once, with no skeleton yet (`kill` thins its tissue by hand)
-        assert_eq!(w.corals.colonies[1].skeleton_mol, 0.0);
+        // Grow the 1-cell juvenile recruit into a multi-cell colony so its dead skeleton fills
+        // at least one full 6 mm environment cell before converting to rock.
+        let before_skel = w.corals.colonies[1].elements();
+        w.corals.colonies[1].skeleton_mol = 0.05;
+        let mut added = w.corals.colonies[1].elements();
+        added.add(before_skel.scaled(-1.0));
+        w.ledger.imported.add(added);
+        for _ in 0..10 {
+            w.grow_corals();
+            w.light.cell.fill([10.0; N_BANDS]);
+        }
+        assert!(w.corals.colonies[1].cells.len() >= 4, "recruit grew into a small colony");
         kill(&mut w, 1);
         let start = w.inventory();
         w.step = FLOW_AT;
@@ -10047,7 +10056,7 @@ mod tests {
         let ((x, y), _) = crate::animal::senses::tests::above_rock(&w);
         let mut snail = crate::animal::tests::forager(0, x as f32 + 0.5, y as f32 + 0.5);
         let days = w.animals.defs[1].stages[0].days;
-        (snail.a.stage, snail.a.age_s) = (0, days * 86_400.0);
+        (snail.a.stage, snail.a.age_s) = (0, (days + 1.0) * 86_400.0);
         w.animals.foragers.push(snail);
         w.animals.next_id = 1;
         run_until_body_step(&mut w);

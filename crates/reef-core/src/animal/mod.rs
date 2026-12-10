@@ -543,7 +543,7 @@ pub(crate) mod tests {
                 signature: [0.0; SCENT_LEN],
                 dials: rule::starting_dials(&def.dials),
                 on_surface: true,
-                female: id % 2 == 0,
+                female: id.is_multiple_of(2),
                 mated_broods: 0,
                 ..animal(id, x, y)
             },
@@ -630,8 +630,11 @@ pub(crate) mod tests {
         let mut animals = animals(vec![animal(0, 1.0, 1.0)]);
         let snail = forager(1, 4.0, 4.0);
         let c = snail.a.carbon();
+        let shell = shell_elements(snail.shell_mol);
         animals.foragers.push(snail);
-        assert!(animals.elements().rel_diff(biomass_elements().scaled(animals.list[0].carbon() + c)) < 1e-12);
+        let mut expected = biomass_elements().scaled(animals.list[0].carbon() + c);
+        expected.add(shell);
+        assert!(animals.elements().rel_diff(expected) < 1e-12);
         assert!((animals.carbon_by_species()[1] - c).abs() < 1e-18);
         assert_eq!((animals.forager_count(false), animals.forager_count(true)), (1, 1));
         animals.check().unwrap();

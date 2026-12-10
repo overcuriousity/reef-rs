@@ -648,7 +648,7 @@ impl Animal {
             brood_s: x.brood_s,
             harm: x.harm,
             signature: x.signature,
-            dials: x.dials.clone(),
+            dials: x.dials,
             on_surface: x.on_surface,
             on_face: x.on_face,
         }
@@ -861,7 +861,7 @@ impl Animals {
             brood_s: x.brood_s,
             harm: x.harm,
             signature: x.signature,
-            dials: x.dials.clone(),
+            dials: x.dials,
             on_surface: x.on_surface,
             on_face: x.on_face,
         };

@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 #[cfg(test)]
 use crate::animal::body::body_step;
 use crate::animal::body::{AnimalEnv, Intake, add_at, body_step_with};
+#[cfg(test)]
+use crate::animal::rule::DIAL_BREED_RESERVE;
 use crate::animal::rule::Dials;
 use crate::animal::species::AnimalDef;
 use crate::animal::{Animal, Layer3, SCENT_LEN};
