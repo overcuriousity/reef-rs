@@ -172,8 +172,12 @@ impl Corals {
                 let outs = colony.behaviour.answers(def.rule, b, &inputs);
                 let (up, down) = ((dt_s / b.extend_s) as f32, (dt_s / b.retract_s) as f32);
                 for ((cell, out), env) in colony.cells.iter_mut().zip(&outs).zip(&envs[i]) {
-                    let want = out[COUT_EXTEND].clamp(0.0, 1.0);
-                    cell.ext = if want > cell.ext { (cell.ext + up).min(want) } else { (cell.ext - down).max(want) };
+                    if env.area_m2 <= 0.0 || cell.host_c <= 0.0 {
+                        cell.ext = 0.0;
+                    } else {
+                        let want = out[COUT_EXTEND].clamp(0.0, 1.0);
+                        cell.ext = if want > cell.ext { (cell.ext + up).min(want) } else { (cell.ext - down).max(want) };
+                    }
                     cell.touch *= fade;
                     cell.light_mean += (LightField::par(&env.light) as f32 - cell.light_mean) * follow;
                 }
@@ -215,16 +219,18 @@ impl Corals {
         pool[Field::PomP as usize] += lost * BIOMASS_P_PER_C;
     }
 
-    /// For every cell of every colony: 1 if a cell of another living colony stands in the
-    /// same layer within the species' `body.reach_cells`, else 0. It changes only when a
-    /// shape changes.
+    /// For every cell of every colony: 1 if a living cell (`host_c > 0`) of another living
+    /// colony stands in the same layer within the species' `body.reach_cells`, else 0. Bare
+    /// interior cells (`host_c <= 0`) neither sense nor trigger foreign contact.
     pub fn foreign(&self) -> Vec<Vec<f32>> {
         // who stands where: the colony's index + 1, per layer
         let mut owner: [Vec<u32>; 2] = [0, 1].map(|l| vec![0; self.occ[l].w * self.occ[l].h]);
         for (i, c) in self.colonies.iter().enumerate().filter(|(_, c)| c.alive) {
             let w = self.occ[c.layer as usize].w;
             for cell in &c.cells {
-                owner[c.layer as usize][cell.y as usize * w + cell.x as usize] = i as u32 + 1;
+                if cell.host_c > 0.0 {
+                    owner[c.layer as usize][cell.y as usize * w + cell.x as usize] = i as u32 + 1;
+                }
             }
         }
         self.colonies
@@ -234,10 +240,16 @@ impl Corals {
                 let (w, h) = (self.occ[c.layer as usize].w as i64, self.occ[c.layer as usize].h as i64);
                 let owner = &owner[c.layer as usize];
                 let reach = self.species[c.species as usize].body.reach_cells;
+                if !c.alive || reach <= 0.0 {
+                    return vec![0.0; c.cells.len()];
+                }
                 let far = reach.floor() as i64;
                 c.cells
                     .iter()
                     .map(|cell| {
+                        if cell.host_c <= 0.0 {
+                            return 0.0;
+                        }
                         let (cx, cy) = (cell.x as i64, cell.y as i64);
                         let mut found = false;
                         for y in (cy - far).max(0)..=(cy + far).min(h - 1) {
@@ -247,22 +259,25 @@ impl Corals {
                                 found |= o != 0 && o != i as u32 + 1 && d2 <= reach * reach;
                             }
                         }
-                        if found && c.alive { 1.0 } else { 0.0 }
+                        if found { 1.0 } else { 0.0 }
                     })
                     .collect()
             })
             .collect()
     }
 
-    /// Every pair of patches of two living colonies of one layer where the victim stands
-    /// within the attacker's species' `reach_cells` (Euclidean, in fine cells), sorted.
+    /// Every pair of living patches (`host_c > 0`) of two living colonies of one layer where
+    /// the victim stands within the attacker's species' `reach_cells` (Euclidean, in fine
+    /// cells), sorted.
     pub fn contacts(&self) -> Vec<Contact> {
         // who stands where: the colony's index + 1 and the cell's index, per layer
         let mut owner: [Vec<(u32, u32)>; 2] = [0, 1].map(|l| vec![(0, 0); self.occ[l].w * self.occ[l].h]);
         for (i, c) in self.colonies.iter().enumerate().filter(|(_, c)| c.alive) {
             let w = self.occ[c.layer as usize].w;
             for (k, cell) in c.cells.iter().enumerate() {
-                owner[c.layer as usize][cell.y as usize * w + cell.x as usize] = (i as u32 + 1, k as u32);
+                if cell.host_c > 0.0 {
+                    owner[c.layer as usize][cell.y as usize * w + cell.x as usize] = (i as u32 + 1, k as u32);
+                }
             }
         }
         let mut contacts = Vec::new();
@@ -270,8 +285,14 @@ impl Corals {
             let (w, h) = (self.occ[c.layer as usize].w as i64, self.occ[c.layer as usize].h as i64);
             let owner = &owner[c.layer as usize];
             let reach = self.species[c.species as usize].body.reach_cells;
+            if reach <= 0.0 {
+                continue;
+            }
             let far = reach.floor() as i64;
             for (k, cell) in c.cells.iter().enumerate() {
+                if cell.host_c <= 0.0 {
+                    continue;
+                }
                 let (cx, cy) = (cell.x as i64, cell.y as i64);
                 for y in (cy - far).max(0)..=(cy + far).min(h - 1) {
                     for x in (cx - far).max(0)..=(cx + far).min(w - 1) {

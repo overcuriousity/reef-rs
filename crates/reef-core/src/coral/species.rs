@@ -481,7 +481,7 @@ mod tests {
         let all = built_in();
         for (def, rule, want) in [
             (&all[0], CoralRule::Pocillopora, &[(0.95, 0.05, 1.0), (0.95, 0.05, 1.0), (0.05, 0.001, 0.5), (0.5, 0.05, 1.0)][..]),
-            (&all[1], CoralRule::Xenia, &[(0.95, 0.05, 1.0), (0.95, 0.05, 1.0), (0.05, 0.001, 0.5), (0.5, 0.05, 1.0), (0.95, 0.05, 1.0), (0.95, 0.05, 1.0)][..]),
+            (&all[1], CoralRule::Xenia, &[(0.95, 0.05, 1.0), (0.95, 0.05, 1.0), (0.05, 0.001, 0.5), (0.5, 0.05, 1.0), (0.95, 0.05, 1.0), (0.05, 0.05, 1.0)][..]),
         ] {
             assert_eq!(def.rule, rule);
             assert_eq!(def.dials.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), rule.dial_names());
@@ -570,9 +570,8 @@ mod tests {
         assert!(err.contains("stock"), "{err}");
         let all = built_in();
         assert_eq!(all[0].stony.as_ref().unwrap().mature_cells, 60.0);
-        for sp in &all {
-            assert_eq!((sp.body.attack_rate, sp.body.attack_cost), (0.2, 2.0e-7));
-        }
+        assert_eq!((all[0].body.attack_rate, all[0].body.attack_cost), (0.2, 2.0e-7));
+        assert_eq!((all[1].body.attack_rate, all[1].body.attack_cost), (0.0, 0.0));
         let mut bad = all[0].clone();
         bad.body.attack_rate = -1.0;
         assert!(bad.validate().unwrap_err().contains("body.attack_rate"));

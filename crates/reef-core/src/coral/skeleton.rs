@@ -167,27 +167,70 @@ pub fn grow(
             occ.set(grid, *x, *y, CORAL);
             colony.cells.push(blank_cell(*x, *y));
         }
-        // tissue that is now inside the skeleton moves out to the nearest new cell
+        colony.set_depth(cfg, sp);
+        let area = colony.patch_area_m2(sp);
+        let full_host = sp.body.host_c_m2 * area;
+        let full_sym = sp.body.sym_c_m2_max * area;
+        // Tissue that is now inside the skeleton moves out to water-touching surface cells,
+        // preferring the nearest new rim cells and capping each recipient at `full_host` /
+        // `full_sym` so tissue never piles above species capacity.
         let fine = Fine { grid, occ };
         let first_new = colony.cells.len() - new.len();
+        let surface_new: Vec<usize> = (first_new..colony.cells.len())
+            .filter(|&n| touches_water(&fine, colony.cells[n].x as usize, colony.cells[n].y as usize))
+            .collect();
+        let surface_old: Vec<usize> = (0..first_new)
+            .filter(|&n| touches_water(&fine, colony.cells[n].x as usize, colony.cells[n].y as usize))
+            .collect();
         for k in 0..first_new {
             let (x, y) = (colony.cells[k].x as usize, colony.cells[k].y as usize);
-            if colony.cells[k].host_c + colony.cells[k].sym_c > 0.0 && !touches_water(&fine, x, y) {
-                let nearest = (first_new..colony.cells.len())
-                    .min_by_key(|n| {
-                        let c = &colony.cells[*n];
-                        let (dx, dy) = (c.x as i64 - x as i64, c.y as i64 - y as i64);
-                        (dx * dx + dy * dy, *n)
-                    })
-                    .expect("there is a new cell");
-                let (host, sym) = (colony.cells[k].host_c, colony.cells[k].sym_c);
+            if !touches_water(&fine, x, y) {
+                colony.cells[k].ext = 0.0;
+                let mut host = colony.cells[k].host_c;
+                let mut sym = colony.cells[k].sym_c;
+                if host + sym <= 0.0 {
+                    continue;
+                }
                 colony.cells[k].host_c = 0.0;
                 colony.cells[k].sym_c = 0.0;
-                colony.cells[nearest].host_c += host;
-                colony.cells[nearest].sym_c += sym;
+                let dist_key = |n: usize| {
+                    let c = &colony.cells[n];
+                    let (dx, dy) = (c.x as i64 - x as i64, c.y as i64 - y as i64);
+                    (dx * dx + dy * dy, n)
+                };
+                let mut targets: Vec<usize> = surface_new.clone();
+                targets.sort_by_key(|&n| dist_key(n));
+                let mut old_targets: Vec<usize> = surface_old.clone();
+                old_targets.sort_by_key(|&n| dist_key(n));
+                targets.extend(old_targets);
+                for &n in &targets {
+                    if host > 0.0 {
+                        let room = (full_host - colony.cells[n].host_c).max(0.0);
+                        let take = host.min(room);
+                        colony.cells[n].host_c += take;
+                        host -= take;
+                    }
+                    if sym > 0.0 {
+                        let room = (full_sym - colony.cells[n].sym_c).max(0.0);
+                        let take = sym.min(room);
+                        colony.cells[n].sym_c += take;
+                        sym -= take;
+                    }
+                    if host <= 0.0 && sym <= 0.0 {
+                        break;
+                    }
+                }
+                // Conserve any overflow if every surface cell in the colony was already full.
+                if (host > 0.0 || sym > 0.0) && !targets.is_empty() {
+                    let n = targets[0];
+                    colony.cells[n].host_c += host;
+                    colony.cells[n].sym_c += sym;
+                }
             }
         }
-        // new surface that got none of it takes symbionts from the tissue beside it
+        // New surface cells that received no buried tissue get a starter host seed before
+        // taking symbionts from neighbouring tissue, so no cell holds hostless symbionts.
+        colony.seed_host(first_new, full_host, |c| touches_water(&fine, c.x as usize, c.y as usize));
         colony.seed_symbionts(first_new, |c| touches_water(&fine, c.x as usize, c.y as usize));
         let t = &mut colony.tips[i];
         (t.x, t.y, t.angle) = (next.0, next.1, angle);
@@ -200,7 +243,6 @@ pub fn grow(
             t.since_fork = 0.0;
             colony.tips.push(twin);
         }
-        colony.set_depth(cfg, sp);
         return new;
     }
     Vec::new()
@@ -550,9 +592,11 @@ mod tests {
         let c = &s.corals.colonies[0];
         assert!((c.cells.iter().map(|k| k.host_c).sum::<f64>() / host - 1.0).abs() < 1e-14);
         assert!((c.cells.iter().map(|k| k.sym_c).sum::<f64>() / sym - 1.0).abs() < 1e-14);
-        // new rim cells start bare: the body's tissue rule fills them
-        assert!(c.cells.iter().any(|k| k.host_c == 0.0
-            && touches_water(&Fine { grid: &s.grid, occ: &s.corals.occ[0] }, k.x as usize, k.y as usize)));
+        // new rim cells that touch water are seeded with starter host tissue before symbionts
+        assert!(c.cells.iter().all(|k| {
+            !touches_water(&Fine { grid: &s.grid, occ: &s.corals.occ[0] }, k.x as usize, k.y as usize)
+                || k.host_c > 0.0
+        }));
     }
 
     #[test]
@@ -593,5 +637,37 @@ mod tests {
         let n = tight.corals.colonies[0].cells.len() as f64;
         tight.corals.colonies[0].skeleton_mol = (n + 6.0) * cell_mol(0.03, &st);
         assert!(tight.grow(0, 99 * GROW_EVERY + 2).is_empty());
+    }
+
+    #[test]
+    fn new_rim_cells_never_have_symbionts_without_host_and_never_pile_above_full_host() {
+        let mut s = stage();
+        s.corals.colonies[0].skeleton_mol = 100.0;
+        let host_before: f64 = s.corals.colonies[0].cells.iter().map(|c| c.host_c).sum();
+        let sym_before: f64 = s.corals.colonies[0].cells.iter().map(|c| c.sym_c).sum();
+        for hours in 0..8 {
+            s.grow(0, hours * GROW_EVERY + 2);
+        }
+        let c = &s.corals.colonies[0];
+        let sp = &s.corals.species[0];
+        let full_host = sp.body.host_c_m2 * c.patch_area_m2(sp);
+        let host_after: f64 = c.cells.iter().map(|k| k.host_c).sum();
+        let sym_after: f64 = c.cells.iter().map(|k| k.sym_c).sum();
+        assert!((host_after - host_before).abs() < 1e-12 * host_before, "host carbon conserved");
+        assert!((sym_after - sym_before).abs() < 1e-12 * sym_before, "sym carbon conserved");
+        for (idx, k) in c.cells.iter().enumerate() {
+            assert!(
+                !(k.host_c == 0.0 && k.sym_c > 0.0),
+                "cell {idx} has hostless symbionts: host={}, sym={}",
+                k.host_c,
+                k.sym_c
+            );
+            assert!(
+                k.host_c <= full_host * (1.0 + 1e-9),
+                "cell {idx} piled above full_host: {} > {}",
+                k.host_c,
+                full_host
+            );
+        }
     }
 }

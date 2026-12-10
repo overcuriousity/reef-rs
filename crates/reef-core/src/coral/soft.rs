@@ -518,7 +518,8 @@ pub fn reshape(
         occ.set(grid, *x, *y, SOFT);
         colony.cells.push(blank(*x, *y));
     }
-    // the new cells are grown by the tissue beside them and take symbionts with them
+    // the new cells are grown by the tissue beside them: seed host tissue before symbionts
+    colony.seed_host(first_new, cell_c(wider.depth_m, so), |_| true);
     colony.seed_symbionts(first_new, |_| true);
     let new_stalk = match claim {
         Claim::Step(i, angle, step, end) => {
@@ -774,7 +775,7 @@ mod tests {
         let c = &s.corals.colonies[0];
         assert_eq!((c.cells.len(), c.stalks[0].height()), (15, 5));
         assert!(new.iter().all(|(x, y)| s.corals.occ[0].get(*x, *y) == SOFT));
-        assert!(c.cells[12..].iter().all(|k| k.host_c == 0.0), "new cells are bare");
+        assert!(c.cells[12..].iter().all(|k| k.host_c > 0.0), "new cells receive starter host tissue before symbionts");
         s.check();
         // fed further it grows to its full height, row by row, and then starts a stalk
         let full = soft().stalk_max_cells as usize;

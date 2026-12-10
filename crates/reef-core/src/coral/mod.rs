@@ -269,14 +269,40 @@ pub struct Colony {
 pub const CACO3_G_PER_MOL: f64 = 100.0869;
 
 impl Colony {
+    /// New surface cells start with a small host-tissue seed taken from the nearest donor cell
+    /// that carries host tissue so no new cell is left bare while receiving symbionts. Nothing
+    /// is made: host carbon moves between cells of the same colony.
+    pub fn seed_host(&mut self, first_new: usize, full_host: f64, takes: impl Fn(&CoralCell) -> bool) {
+        if full_host <= 0.0 {
+            return;
+        }
+        for n in first_new..self.cells.len() {
+            if self.cells[n].host_c > 0.0 || !takes(&self.cells[n]) {
+                continue;
+            }
+            let (x, y) = (self.cells[n].x as i64, self.cells[n].y as i64);
+            let donor = (0..self.cells.len()).filter(|k| *k != n && self.cells[*k].host_c > 0.0).min_by_key(|k| {
+                let c = &self.cells[*k];
+                let (dx, dy) = (c.x as i64 - x, c.y as i64 - y);
+                (dx * dx + dy * dy, *k)
+            });
+            if let Some(k) = donor {
+                let seed = (0.05 * full_host).min(0.25 * self.cells[k].host_c);
+                self.cells[k].host_c -= seed;
+                self.cells[n].host_c += seed;
+            }
+        }
+    }
+
     /// New tissue takes symbionts with it from the tissue that grows it: every cell from
-    /// index `first_new` on that holds no symbionts and for which `takes` holds gets half the
-    /// symbionts of the nearest cell of the colony that has some (the lower index among
-    /// equals). Symbionts multiply only where there are some (`body`), so without this a
-    /// new cell could never be colonised. Nothing is made: the symbionts move.
+    /// index `first_new` on that holds living host tissue and no symbionts and for which
+    /// `takes` holds gets half the symbionts of the nearest cell of the colony that has some
+    /// (the lower index among equals). Symbionts multiply only where there are some (`body`),
+    /// so without this a new cell could never be colonised. Nothing is made: the symbionts
+    /// move.
     pub fn seed_symbionts(&mut self, first_new: usize, takes: impl Fn(&CoralCell) -> bool) {
         for n in first_new..self.cells.len() {
-            if self.cells[n].sym_c > 0.0 || !takes(&self.cells[n]) {
+            if self.cells[n].sym_c > 0.0 || self.cells[n].host_c <= 0.0 || !takes(&self.cells[n]) {
                 continue;
             }
             let (x, y) = (self.cells[n].x as i64, self.cells[n].y as i64);

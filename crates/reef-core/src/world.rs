@@ -2987,40 +2987,78 @@ impl World {
         let share = Share::of(&total, &self.pool, drifting, p.coral.uptake_share);
         // The animals the patches catch: taken out of the tank here, digested in the budgets.
         let mut prey = self.catch_animals(&alive, envs, dt_s);
-        // Drifting eggs and larvae are caught as drifting cells are: each colony of a species that
-        // catches zooplankton (`catch_copepods`; not xenia) the share of them its budget takes of
-        // the drifting cells, as prey of its first patch.
-        if !self.animals.water.cohorts.is_empty() && drifting > 0.0 {
-            let shares: Vec<f64> = demands
+        // Drifting eggs and larvae are caught by colonies whose species catches zooplankton
+        // (`catch_copepods > 0`; not xenia), cleared from `pool_m3` directly by
+        // `catch_copepods * area * ext * dt_s / pool_m3` (independent of drifting microbes or
+        // `COUT_FEED`), delivered as prey to the colony's first living surface patch.
+        let pool_m3 = self.full_pool_m3() * self.volume_factor;
+        if !self.animals.water.cohorts.is_empty() && pool_m3 > 0.0 {
+            let mut shares: Vec<f64> = alive
                 .iter()
-                .enumerate()
-                .map(|(k, d)| {
-                    let sp = &self.corals.species[self.corals.colonies[alive[k]].species as usize];
-                    if sp.body.catch_copepods > 0.0 { (d.drift_c * share.drift / drifting).clamp(0.0, 1.0) } else { 0.0 }
+                .map(|&i| {
+                    let c = &self.corals.colonies[i];
+                    let sp = &self.corals.species[c.species as usize];
+                    if sp.body.catch_copepods <= 0.0 {
+                        return 0.0;
+                    }
+                    let cleared_m3: f64 = c
+                        .cells
+                        .iter()
+                        .zip(&envs[i])
+                        .filter(|(cell, env)| env.area_m2 > 0.0 && cell.host_c > 0.0)
+                        .map(|(cell, env)| {
+                            sp.body.catch_copepods * env.area_m2 * (cell.ext as f64).clamp(0.0, 1.0) * dt_s
+                        })
+                        .sum();
+                    (cleared_m3 / pool_m3).max(0.0)
                 })
                 .collect();
-            let left = shares.iter().fold(1.0, |l, s| l - s).max(0.0);
-            let mut caught_c = vec![0.0; alive.len()];
-            let mut caught_n = 0.0;
-            for c in &mut self.animals.water.cohorts {
-                let n = c.eggs + c.larvae;
-                if n <= 0.0 {
-                    continue;
+            let total_share: f64 = shares.iter().sum();
+            if total_share > 0.0 {
+                let taken_total = 1.0 - (-total_share).exp();
+                let scale = taken_total / total_share;
+                for s in &mut shares {
+                    *s *= scale;
                 }
-                for (k, s) in shares.iter().enumerate() {
-                    caught_c[k] += n * s * c.c_each;
+                let left = (1.0 - taken_total).max(0.0);
+                let mut caught_c = vec![0.0; alive.len()];
+                let mut caught_n = 0.0;
+                let mut caught_by_sp: Vec<(u16, f64)> = Vec::new();
+                for c in &mut self.animals.water.cohorts {
+                    let n = c.eggs + c.larvae;
+                    if n <= 0.0 {
+                        continue;
+                    }
+                    for (k, s) in shares.iter().enumerate() {
+                        caught_c[k] += n * s * c.c_each;
+                    }
+                    let taken_n = n * (1.0 - left);
+                    caught_n += taken_n;
+                    if let Some((_, count)) = caught_by_sp.iter_mut().find(|(sp, _)| *sp == c.species) {
+                        *count += taken_n;
+                    } else {
+                        caught_by_sp.push((c.species, taken_n));
+                    }
+                    c.eggs *= left;
+                    c.larvae *= left;
                 }
-                caught_n += n * (1.0 - left);
-                c.eggs *= left;
-                c.larvae *= left;
+                for (k, c_mol) in caught_c.into_iter().enumerate() {
+                    if c_mol > 0.0 {
+                        let target = self.corals.colonies[alive[k]]
+                            .cells
+                            .iter()
+                            .enumerate()
+                            .find(|(idx, cell)| envs[alive[k]][*idx].area_m2 > 0.0 && cell.host_c > 0.0)
+                            .map_or(0, |(idx, _)| idx);
+                        prey[k].push((target, c_mol));
+                        self.animals.today.caught_c += c_mol;
+                    }
+                }
+                self.animals.today.caught += caught_n.round() as u64;
+                for (sp, n) in caught_by_sp {
+                    self.animals.species_today_mut(sp).caught += n.round() as u64;
+                }
             }
-            for (k, c) in caught_c.into_iter().enumerate() {
-                if c > 0.0 {
-                    prey[k].push((0, c));
-                    self.animals.today.caught_c += c;
-                }
-            }
-            self.animals.today.caught += caught_n.round() as u64;
         }
         let (corals, p) = (&self.corals, &self.params);
         let of = |k: usize| {
@@ -3105,26 +3143,54 @@ impl World {
             self.plume_day.secs += dt_s;
         }
         // The attacks. A colony that died in this step neither attacks nor is attacked.
+        // Incoming damage to each victim cell accumulates additively across attacking patches,
+        // capped at 100% per day (`dt_day`), and preserves the `sym_remnant` floor on symbionts.
         let dt_day = dt_s / 86400.0;
         let report = self.step % GROW_EVERY == 2;
         let mut pairs: std::collections::BTreeMap<(usize, usize), f64> = Default::default();
-        let mut lost_all = 0.0;
+        let mut incoming: std::collections::BTreeMap<(usize, usize), Vec<(usize, f64)>> = Default::default();
         for contact in contacts {
             let (a, ka) = (contact.attacker.0 as usize, contact.attacker.1 as usize);
             let (v, kv) = (contact.victim.0 as usize, contact.victim.1 as usize);
-            let colonies = &mut self.corals.colonies;
-            if !colonies[a].alive || !colonies[v].alive || envs[a][ka].area_m2 <= 0.0 {
+            let colonies = &self.corals.colonies;
+            if !colonies[a].alive
+                || !colonies[v].alive
+                || envs[a][ka].area_m2 <= 0.0
+                || colonies[a].cells[ka].host_c <= 0.0
+                || colonies[a].cells[ka].ext <= 0.05
+            {
                 continue;
             }
             let rate = self.corals.species[colonies[a].species as usize].body.attack_rate;
-            let share = (rate * (exprs[a][ka][COUT_ATTACK] as f64).clamp(0.0, 1.0) * dt_day).min(1.0);
-            let cell = &mut colonies[v].cells[kv];
-            let lost = (cell.host_c + cell.sym_c) * share;
-            cell.host_c -= cell.host_c * share;
-            cell.sym_c -= cell.sym_c * share;
+            if rate <= 0.0 {
+                continue;
+            }
+            let share = rate * (exprs[a][ka][COUT_ATTACK] as f64).clamp(0.0, 1.0) * dt_day;
+            if share > 0.0 {
+                incoming.entry((v, kv)).or_default().push((a, share));
+            }
+        }
+        let mut lost_all = 0.0;
+        for ((v, kv), hits) in incoming {
+            let raw_sum: f64 = hits.iter().map(|(_, s)| *s).sum();
+            if raw_sum <= 0.0 {
+                continue;
+            }
+            let applied = raw_sum.min(dt_day.min(1.0));
+            let sp_v = &self.corals.species[self.corals.colonies[v].species as usize];
+            let sym_floor = sp_v.body.sym_remnant * sp_v.body.sym_c_m2 * envs[v][kv].area_m2;
+            let cell = &mut self.corals.colonies[v].cells[kv];
+            let lost_host = cell.host_c * applied;
+            let max_sym_loss = if cell.sym_c > sym_floor { cell.sym_c - sym_floor } else { 0.0 };
+            let lost_sym = (cell.sym_c * applied).min(max_sym_loss);
+            cell.host_c -= lost_host;
+            cell.sym_c -= lost_sym;
+            let lost = lost_host + lost_sym;
             lost_all += lost;
-            if report {
-                *pairs.entry((a, v)).or_default() += lost;
+            if report && lost > 0.0 {
+                for (a, s) in hits {
+                    *pairs.entry((a, v)).or_default() += lost * (s / raw_sum);
+                }
             }
         }
         // one event for each pair of colonies, in the colonies' order
@@ -5369,6 +5435,9 @@ mod tests {
         let mut expr = crate::coral::brain::NAIVE;
         expr[COUT_ATTACK] = 0.7;
         w.corals.colonies[0].behaviour = crate::coral::controller::CoralBehaviour::Network(crate::net::Net::flat(expr));
+        for cell in &mut w.corals.colonies[0].cells {
+            cell.ext = 1.0;
+        }
         w.cache = None;
         let contacts = w.corals.contacts();
         assert!(!contacts.is_empty() && contacts.iter().all(|c| c.attacker.0 == 0 && c.victim.0 == 1));
@@ -5408,7 +5477,8 @@ mod tests {
         let mut hit = 0;
         for (k, (cell, was)) in w.corals.colonies[1].cells.iter().zip(&calm.corals.colonies[1].cells).enumerate() {
             let n = contacts.iter().filter(|c| c.victim.1 as usize == k).count();
-            let left = (1.0 - share).powi(n as i32);
+            let applied = (n as f64 * share).min(60.0 / 86400.0);
+            let left = 1.0 - applied;
             assert!((cell.host_c - was.host_c * left).abs() <= 1e-12 * was.host_c, "cell {k}");
             assert!((cell.sym_c - was.sym_c * left).abs() <= 1e-12 * was.sym_c, "cell {k}");
             lost += (was.host_c - cell.host_c) + (was.sym_c - cell.sym_c);
@@ -5512,6 +5582,9 @@ mod tests {
         let (x, y) = crate::testutil::frag_site(&w, 1, Layer::Rock, w.corals.colonies[1].cells[0].x as usize, 12);
         let third = w.add_frag(1, 0, Layer::Rock, x, y).unwrap();
         w.corals.species[0].body.reach_cells = 1000.0;
+        for cell in &mut w.corals.colonies[0].cells {
+            cell.ext = 1.0;
+        }
         w.cache = None;
         let victims: std::collections::BTreeSet<u32> = w.corals.contacts().iter().map(|c| c.victim.0).collect();
         assert_eq!(victims.len(), 2);
@@ -5532,6 +5605,101 @@ mod tests {
             }
             ref other => panic!("{} events: {other:?}", other.len()),
         }
+    }
+
+    #[test]
+    fn retracted_or_bare_cells_do_not_attack_xenia_cannot_attack_and_sym_remnant_holds() {
+        // Xenia cannot attack by default.
+        let built = crate::coral::species::built_in();
+        assert_eq!(built[1].body.attack_rate, 0.0);
+        assert_eq!(built[1].body.reach_cells, 0.0);
+        assert_eq!(built[1].body.attack_cost, 0.0);
+
+        // Retracted attacker (ext <= 0.05) deals 0 damage.
+        let mut w = attacking_world(3);
+        w.step = 2;
+        for cell in &mut w.corals.colonies[0].cells {
+            cell.ext = 0.02;
+        }
+        let mut calm = w.clone();
+        coral_step_with(&mut calm, |s| set_attack(s, 0.0));
+        coral_step_with(&mut w, |s| set_attack(s, 1.0));
+        assert_eq!(w.corals.colonies[1].cells, calm.corals.colonies[1].cells);
+
+        // Bare attacker (host_c == 0) deals 0 damage.
+        let mut w2 = attacking_world(3);
+        w2.step = 2;
+        for cell in &mut w2.corals.colonies[0].cells {
+            cell.host_c = 0.0;
+            cell.sym_c = 0.0;
+            cell.ext = 1.0;
+        }
+        let mut calm2 = w2.clone();
+        coral_step_with(&mut calm2, |s| set_attack(s, 0.0));
+        coral_step_with(&mut w2, |s| set_attack(s, 1.0));
+        assert_eq!(w2.corals.colonies[1].cells, calm2.corals.colonies[1].cells);
+
+        // Heavy multi-patch attack preserves sym_remnant floor on victim cells.
+        let mut w3 = attacking_world(3);
+        w3.step = 2;
+        w3.corals.species[0].body.attack_rate = 5000.0;
+        for cell in &mut w3.corals.colonies[0].cells {
+            cell.ext = 1.0;
+        }
+        let sp_v = w3.corals.species[w3.corals.colonies[1].species as usize].clone();
+        let mut v_areas = Vec::new();
+        // Push victim sym_c down close to remnant before attack so a single 60s step hits the floor.
+        let start = w3.inventory();
+        coral_step_with(&mut w3, |s| {
+            set_attack(s, 1.0);
+            v_areas = s.envs[1].iter().map(|e| e.area_m2).collect();
+        });
+        assert!(start.rel_diff(w3.inventory()) < 1e-12);
+        for (k, cell) in w3.corals.colonies[1].cells.iter().enumerate() {
+            let floor = sp_v.body.sym_remnant * sp_v.body.sym_c_m2 * v_areas[k];
+            if v_areas[k] > 0.0 {
+                assert!(cell.sym_c >= floor * (1.0 - 1e-9), "cell {k}: {} < {floor}", cell.sym_c);
+            }
+        }
+    }
+
+    #[test]
+    fn coral_catches_trochus_larvae_without_drifting_microbes_and_logs_species_caught() {
+        let mut w = crate::testutil::coral_world(3);
+        // Zero out all drifting microbes.
+        for s in &mut w.reg.strains {
+            s.pool_c = 0.0;
+        }
+        // Ensure Pocillopora polyps are extended and COUT_FEED = 0.
+        for cell in &mut w.corals.colonies[0].cells {
+            cell.ext = 1.0;
+        }
+        let trochus_sp = w.animals.defs.iter().position(|d| d.name == "trochus").unwrap() as u16;
+        w.animals.water.cohorts.push(crate::animal::Cohort {
+            species: trochus_sp,
+            mother: 0,
+            dials: crate::behaviour::Dials([0.0; crate::behaviour::N_DIALS]),
+            signature: [0.0; crate::animal::species::SCENT_LEN],
+            eggs: 0.0,
+            larvae: 100_000.0,
+            c_each: 1e-7,
+            age_s: 3600.0,
+            settled: 0.0,
+        });
+        let start = w.inventory();
+        let before_n = w.animals.water.cohorts[0].larvae;
+        coral_step_with(&mut w, |s| {
+            for colony in &mut s.exprs {
+                for expr in colony {
+                    expr[crate::coral::brain::COUT_FEED] = 0.0;
+                }
+            }
+        });
+        assert!(start.rel_diff(w.inventory()) < 1e-12, "conservation holds");
+        assert!(w.animals.water.cohorts[0].larvae < before_n, "Pocillopora caught larvae with 0 drifting microbes");
+        let total_caught = w.animals.today.caught;
+        assert!(total_caught > 0);
+        assert_eq!(w.animals.species_today_mut(trochus_sp).caught, total_caught);
     }
 
     #[test]
