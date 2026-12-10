@@ -58,13 +58,13 @@ impl Animals {
                     .get(f.a.species as usize)
                     .map_or(true, |d| crate::animal::spawn::female_of(d, seed, f.a.id));
                 let mut a = f.a;
+                a.female = female;
                 a.dials = crate::behaviour::starting_dials(&defs.get(a.species as usize).map_or(&[][..], |d| &d.dials));
                 crate::animal::Forager {
                     a,
                     state: crate::animal::rule::RuleState::default(),
                     on_glass: f.on_glass,
                     blocked: f.blocked,
-                    female,
                     shell_mol: 0.0,
                 }
             })

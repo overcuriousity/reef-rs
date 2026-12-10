@@ -120,6 +120,7 @@ brood_days = { value = 30.0, unit = "days", source = "assumption: [NA89] read 20
 jump_mm = { value = 0.0, unit = "mm", source = "a snail does not jump: its network has no jump output (forager::to_outputs); the field is the swarm rule's escape (added at the rebase on Tisbe's behaviour, 2026-12-09)" }
 sink_speed = { value = 0.2, unit = "m per s", source = "derived by the author 2026-12-09, no sinking speed of a snail was found: a 25 mm snail of 2.4 g total wet weight ([YL97]) is nearly all shell; shell of aragonite (2.93 g per cm3, [AR]; that trochid shell is all aragonite is an assumption) and 0.3 g tissue give about 2.35 g per cm3; falling with a drag coefficient of 1 (assumption) across 25 mm in seawater, about 0.23 m per s, rounded down for tumbling" }
 shell_mol_per_c = { value = 10.5, unit = "mol CaCO3 per mol structural C", source = "derived 2026-12-10 from [YL97]: 25 mm snail has 2.4 g total wet weight and ~2.1 g aragonite shell (0.021 mol CaCO3) against 2.0e-3 mol structural C" }
+female_share = { value = 0.5, unit = "share of newborns that are female", source = "[FAO03] and [GL97b]: 1:1 sex ratio (mirrors spawn.female_share)" }
 
 [forager]
 walks_glass = true

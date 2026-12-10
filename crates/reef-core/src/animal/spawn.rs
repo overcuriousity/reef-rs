@@ -38,7 +38,7 @@ pub fn spawn(def: &AnimalDef, f: &mut Forager, breed: f32, rng: &mut Rng, sigma:
         return None;
     }
     f.a.brood_s = b.brood_days * 86_400.0;
-    if f.female {
+    if f.a.female {
         f.a.reserve = (f.a.reserve - eggs * c_each).max(0.0);
         Some(Release::Eggs(Cohort {
             species: f.a.species,
@@ -87,7 +87,7 @@ mod tests {
     fn ready(female: bool) -> (AnimalDef, Forager) {
         let def = built_in_animals().remove(1);
         let mut f = forager(3, 4.0, 4.0);
-        f.female = female;
+        f.a.female = female;
         f.a.stage = (def.stages.len() - 1) as u8;
         f.a.reserve = def.body.reserve_max * f.a.c;
         (def, f)

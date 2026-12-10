@@ -831,7 +831,7 @@ mod tests {
         let mut w = crate::testutil::small_world(3);
         let mut snail = crate::animal::tests::forager(0, 4.0, 4.0);
         // format 15 keeps no sex: the upgrade draws it, so the tank compared holds the drawn one
-        snail.female = crate::animal::spawn::female_of(&w.animals.defs[1], w.cfg.seed, 0);
+        snail.a.female = crate::animal::spawn::female_of(&w.animals.defs[1], w.cfg.seed, 0);
         w.animals.foragers.push(snail);
         write_as(&path, 15, &postcard::to_allocvec(&v15::World::from_world(w.clone())).unwrap());
         let (back, from, notes) = load_noted(&path).unwrap();
@@ -859,7 +859,7 @@ mod tests {
         for old in &w.animals.foragers {
             let new = back.animals.foragers.iter().find(|f| f.a.id == old.a.id).unwrap();
             assert_eq!((new.a.x, new.a.y, new.a.id), (old.a.x, old.a.y, old.a.id));
-            assert_eq!(new.female, crate::animal::spawn::draw_female(w.cfg.seed, new.a.id, share));
+            assert_eq!(new.a.female, crate::animal::spawn::draw_female(w.cfg.seed, new.a.id, share));
         }
         assert!(back.animals.water.cohorts.is_empty() && back.animals.water.sperm.iter().all(|&s| s == 0.0));
         assert!(back.drift_since(w.inventory()) < 1e-12);
@@ -926,7 +926,7 @@ mod tests {
         let mut glass = crate::animal::tests::forager(1, gx as f32 + 0.5, gy as f32 + 0.5);
         glass.a.layer = crate::animal::Layer3::Front;
         glass.on_glass = true;
-        glass.female = false;
+        glass.a.female = false;
         glass.a.c *= 0.5;
         glass.a.reserve = 0.1 * glass.a.c;
         w.animals.foragers = vec![face, glass];
@@ -949,7 +949,7 @@ mod tests {
                 assert_eq!((new.a.x, new.a.y, new.a.layer, new.on_glass, new.a.on_face),
                     (old.a.x, old.a.y, old.a.layer, old.on_glass, old.a.on_face));
                 assert_eq!(new.a.id, if j == 0 { old.a.id } else { 1 + (2 * i + j) as u64 });
-                assert_eq!((new.female, new.a.c, new.a.reserve, new.blocked), (old.female, old.a.c / 3.0, old.a.reserve / 3.0, old.blocked));
+                assert_eq!((new.a.female, new.a.c, new.a.reserve, new.blocked), (old.a.female, old.a.c / 3.0, old.a.reserve / 3.0, old.blocked));
                 assert_eq!(new.a.dials, starting_dials(&back.animals.defs[new.a.species as usize].dials));
                 assert_eq!(new.state, RuleState::default());
             }
@@ -1050,7 +1050,7 @@ mod tests {
         for (i, old) in before.animals.foragers.iter().enumerate() {
             for (j, new) in back.animals.foragers[3 * i..3 * i + 3].iter().enumerate() {
                 assert_eq!(new.a.id, if j == 0 { old.a.id } else { before.animals.next_id + (2 * i + j - 1) as u64 });
-                assert_eq!((new.a.x, new.a.y, new.a.c, new.a.reserve, new.female), (old.a.x, old.a.y, old.a.c / 3.0, old.a.reserve / 3.0, old.female));
+                assert_eq!((new.a.x, new.a.y, new.a.c, new.a.reserve, new.a.female), (old.a.x, old.a.y, old.a.c / 3.0, old.a.reserve / 3.0, old.a.female));
                 assert_eq!(new.a.dials, starting_dials(&back.animals.defs[new.a.species as usize].dials));
                 assert_eq!(new.state, RuleState::default());
             }
@@ -1115,7 +1115,7 @@ mod tests {
         snail.a.dials.0[0] = 0.7;
         snail.state.blocked_steps = 9;
         snail.blocked = true;
-        snail.female = false;
+        snail.a.female = false;
         w.animals.foragers.push(snail);
         let (ox, oy) = crate::animal::senses::tests::open_water(&w, 2);
         w.animals.list.push(crate::animal::tests::animal(0, ox as f32 + 0.5, oy as f32 + 0.5));
@@ -1134,7 +1134,7 @@ mod tests {
         for new in &back.animals.foragers {
             assert_eq!((new.a.c, new.a.reserve), (old.a.c / 3.0, old.a.reserve / 3.0));
             assert_eq!((new.a.x, new.a.y, new.a.layer, new.a.stage, new.a.age_s), (old.a.x, old.a.y, old.a.layer, old.a.stage, old.a.age_s));
-            assert_eq!((new.a.dials, new.a.signature, new.state, new.blocked, new.female), (old.a.dials, old.a.signature, old.state, old.blocked, old.female));
+            assert_eq!((new.a.dials, new.a.signature, new.state, new.blocked, new.a.female), (old.a.dials, old.a.signature, old.state, old.blocked, old.a.female));
             assert_eq!((new.a.on_surface, new.a.on_face, new.on_glass), (old.a.on_surface, old.a.on_face, old.on_glass));
         }
         let old_c = old.a.c + old.a.reserve;

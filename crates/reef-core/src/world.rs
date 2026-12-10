@@ -953,6 +953,7 @@ impl World {
         // 4. Release, in slot order.
         let (sigma, scent_sigma) =
             (self.params.animal.mutation_sigma as f32, self.params.animal.scent_individual as f32);
+        crate::animal::breed::mate_swarm(&self.animals.defs, &mut kept);
         let mut next_id = self.animals.next_id;
         for p in pools.iter_mut() {
             let Some(def) = self.animals.defs.get(p.species as usize) else { continue };
@@ -1021,7 +1022,7 @@ impl World {
             let (fx, fy) = sites[(rng.next_u64() % sites.len() as u64) as usize];
             let id = self.animals.next_id;
             let mut f = Forager::of(&def, sp as u16, id);
-            f.female = crate::animal::spawn::female_of(&def, self.cfg.seed, id);
+            f.a.female = crate::animal::spawn::female_of(&def, self.cfg.seed, id);
             f.a.stage = 0;
             f.a.c = c;
             f.a.reserve = 0.0;
@@ -1568,7 +1569,7 @@ impl World {
         };
         let id = self.animals.next_id;
         let mut f = Forager::of(&def, sp as u16, id);
-        f.female = crate::animal::spawn::female_of(&def, self.cfg.seed, id);
+        f.a.female = crate::animal::spawn::female_of(&def, self.cfg.seed, id);
         (f.a.layer, f.on_glass) = (layer, glass);
         (f.a.x, f.a.y) = (fx as f32 + 0.5, fy as f32 + 0.5);
         f.a.reserve = 0.5 * def.body.reserve_max * def.body.c_adult;
@@ -2370,7 +2371,7 @@ impl World {
         (f.a.layer, f.a.x, f.a.y) = (layer, fx as f32 + 0.5, fy as f32 + 0.5);
         f.a.heading = (rng.unit() * std::f64::consts::TAU) as f32;
         f.a.signature = std::array::from_fn(|k| c.signature[k] + noise * rng.gauss() as f32);
-        f.female = crate::animal::spawn::female_of(&def, self.cfg.seed, id);
+        f.a.female = crate::animal::spawn::female_of(&def, self.cfg.seed, id);
         let settled_sp = c.species;
         self.animals.water.cohorts[i].settled -= represents;
         self.animals.water.today.settled += represents;
@@ -2467,6 +2468,7 @@ impl World {
         let (sigma, scent_sigma) =
             (self.params.animal.mutation_sigma as f32, self.params.animal.scent_individual as f32);
         // the oxygen the animals ask for together, against what they may take of the open water
+        crate::animal::breed::mate_swarm(&self.animals.defs, &mut kept);
         let mut next_id = self.animals.next_id;
         let mut list = Vec::with_capacity(kept.len());
         for (mut a, out) in kept.into_iter().zip(outs) {
@@ -5278,7 +5280,7 @@ mod tests {
         assert_eq!(f.a.reserve, 0.0);
         assert_eq!(f.a.dials, crate::animal::rule::starting_dials(&def.dials));
         assert_eq!(f.state, crate::animal::rule::RuleState::default());
-        assert_eq!(f.female, crate::animal::spawn::female_of(def, seed, f.a.id), "the sex its tank and id draw");
+        assert_eq!(f.a.female, crate::animal::spawn::female_of(def, seed, f.a.id), "the sex its tank and id draw");
         // the organic load of a tank with the snail equals one made without it, same seed
         let without = small_world_without_rock_trochus(seed);
         assert!(without.animals.foragers.is_empty());
@@ -9789,7 +9791,7 @@ mod tests {
     /// An adult trochus of the given sex at (x, y), its reserve full.
     pub(crate) fn spawner(id: u64, x: f32, y: f32, female: bool, def: &crate::animal::species::AnimalDef) -> crate::animal::Forager {
         let mut f = crate::animal::tests::forager(id, x, y);
-        f.female = female;
+        f.a.female = female;
         f.a.reserve = def.body.reserve_max * f.a.c;
         f
     }
@@ -10023,7 +10025,7 @@ mod keeper_animals {
         let def = &w.animals.defs[f.a.species as usize];
         assert_eq!((f.a.c, f.a.reserve, f.on_glass), (def.body.c_adult, 0.5 * def.body.reserve_max * def.body.c_adult, false));
         assert_eq!(usize::from(f.a.stage), def.stages.len() - 1, "an adult");
-        assert_eq!(f.female, crate::animal::spawn::female_of(def, w.cfg.seed, f.a.id), "the sex its tank and id draw");
+        assert_eq!(f.a.female, crate::animal::spawn::female_of(def, w.cfg.seed, f.a.id), "the sex its tank and id draw");
         assert!(w.drift_since(start) < 1e-12, "imported, not made");
         assert!(w.ledger.imported.c > 0.0);
         assert!(w.events.iter().any(|e| matches!(e, Event::AnimalAdded { id: 0, species, .. } if species == "trochus")));
@@ -10040,11 +10042,11 @@ mod keeper_animals {
         }
         let def = &w.animals.defs[1];
         for f in &w.animals.foragers {
-            assert_eq!(f.female, crate::animal::spawn::female_of(def, w.cfg.seed, f.a.id));
+            assert_eq!(f.a.female, crate::animal::spawn::female_of(def, w.cfg.seed, f.a.id));
             assert_eq!(f.a.dials, crate::animal::rule::starting_dials(&def.dials));
             assert_eq!(f.state, crate::animal::rule::RuleState::default());
         }
-        let females = w.animals.foragers.iter().filter(|f| f.female).count();
+        let females = w.animals.foragers.iter().filter(|f| f.a.female).count();
         assert!(females > 0 && females < 12, "{females} of 12 female");
     }
 

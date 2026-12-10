@@ -149,6 +149,8 @@ pub fn pool_body(def: &AnimalDef, p: &mut Pool, ate: [&Intake; 2], env: &AnimalE
             dials: p.dials,
             on_surface: true,
             on_face: false,
+            female: true,
+            mated_broods: 0,
         };
         let r = body_step_with(def, &body, &g, ate[if stage == 0 { 0 } else { 1 }], env, o2_share, 1.0, dt_s);
         for f in 0..N_FIELDS {
@@ -197,7 +199,8 @@ pub fn pool_body(def: &AnimalDef, p: &mut Pool, ate: [&Intake; 2], env: &AnimalE
         let b = &def.body;
         let threshold = p.dials.0[DIAL_BREED_RESERVE] as f64 * p.adult.c;
         if p.adult.n > 0.0 && p.adult.reserve > threshold && b.c_egg > 0.0 {
-            let want = p.adult.n * b.brood_size / b.brood_days * dt_s / DAY_S;
+            let mate_factor = p.adult.n / (p.adult.n + 1.0);
+            let want = p.adult.n * b.female_share * mate_factor * b.brood_size / b.brood_days * dt_s / DAY_S;
             let born = want.min((p.adult.reserve - threshold) / b.c_egg).max(0.0);
             p.adult.reserve -= born * b.c_egg;
             p.young.add(&Heads { n: born, c: born * b.c_egg, reserve: 0.0, harm: 0.0 });
@@ -379,6 +382,12 @@ pub fn release(
         young_days + def.stages[last].days * rng.unit()
     };
     let signature = std::array::from_fn(|_| scent_sigma * rng.gauss() as f32);
+    let female = rng.unit() < def.body.female_share;
+    let mated_broods = if stage == last && female && p.adult.n >= 1.0 {
+        crate::animal::breed::SPERMATOPHORE_BROODS
+    } else {
+        0
+    };
     Some(Animal {
         id,
         species: p.species,
@@ -397,6 +406,8 @@ pub fn release(
         dials: p.dials.mutated(&def.dials, rng, sigma),
         on_surface: true,
         on_face,
+        female,
+        mated_broods,
     })
 }
 
@@ -590,10 +601,11 @@ mod tests {
     #[test]
     fn adults_with_reserve_give_young_paid_from_the_reserve() {
         let def = &built_in_animals()[0];
-        let mut p = adults(def, 100.0, 0.5);
+        let mut p = adults(def, 100.0, 0.62);
         let out = pool_body(def, &mut p, [&Intake::default(), &Intake::default()], &env(0.2), 1.0, COR_S);
         let n_after = 100.0 * (1.0 - share(1.0 / (def.stages[1].days * DAY_S), COR_S));
-        let want = n_after * def.body.brood_size / def.body.brood_days * COR_S / DAY_S;
+        let mate_factor = n_after / (n_after + 1.0);
+        let want = n_after * def.body.female_share * mate_factor * def.body.brood_size / def.body.brood_days * COR_S / DAY_S;
         assert!((out.born - want).abs() <= 1e-9 * want, "{} against {want}", out.born);
         assert!((p.young.c - out.born * def.body.c_egg).abs() <= 1e-12 * p.young.c);
         // a reserve just above the threshold pays only what lies above it
@@ -708,4 +720,21 @@ mod tests {
         assert!((pools.iter().map(Pool::carbon).sum::<f64>() - c).abs() <= 1e-15 * c);
     }
 
+    #[test]
+    fn solitary_pool_copepod_does_not_clone_at_full_rate() {
+        let def = &built_in_animals()[0];
+        let env = AnimalEnv { temp_c: 25.0, conc: [0.2; N_FIELDS], slot: Some(0) };
+        let mk = |n: f64| {
+            let mut p = Pool::new(0, 0, crate::animal::rule::starting_dials(&def.dials));
+            p.adult = Heads { n, c: n * def.body.c_adult, reserve: n * 0.64 * def.body.c_adult, harm: 0.0 };
+            p
+        };
+        let mut p1 = mk(1.0);
+        let mut p100 = mk(100.0);
+        let r1 = pool_body(def, &mut p1, [&Intake::default(), &Intake::default()], &env, 1.0, 60.0);
+        let r100 = pool_body(def, &mut p100, [&Intake::default(), &Intake::default()], &env, 1.0, 60.0);
+        let per_head_1 = r1.born / 1.0;
+        let per_head_100 = r100.born / 100.0;
+        assert!(per_head_1 < 0.6 * per_head_100, "solitary copepod per-head birth {per_head_1} should be strongly reduced vs dense {per_head_100}");
+    }
 }

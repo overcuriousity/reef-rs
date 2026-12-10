@@ -45,6 +45,10 @@ fn default_stress_floor() -> f64 {
     0.05
 }
 
+fn default_female_share() -> f64 {
+    0.5
+}
+
 /// The numbers every animal of a species runs on. The file gives them per head; an `AnimalDef`
 /// holds them per simulated animal (`per_representative`). Units and sources are in the file.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -103,6 +107,9 @@ pub struct AnimalBody {
     /// Aragonite CaCO3 shell built per mol of structural carbon (0 for shell-less species).
     #[serde(default)]
     pub shell_mol_per_c: f64,
+    /// Share of individuals born female (0 < female_share < 1).
+    #[serde(default = "default_female_share")]
+    pub female_share: f64,
 }
 
 impl AnimalBody {
@@ -463,6 +470,9 @@ impl AnimalDef {
         share("body.brood_reserve", b.brood_reserve)?;
         if !b.stress_floor.is_finite() || b.stress_floor < 0.0 || b.stress_floor >= 1.0 {
             return Err(format!("body.stress_floor must be in [0, 1), is {}", b.stress_floor));
+        }
+        if !b.female_share.is_finite() || b.female_share <= 0.0 || b.female_share >= 1.0 {
+            return Err(format!("body.female_share must be in (0, 1), is {}", b.female_share));
         }
         if b.temp_max <= b.temp_min {
             return Err("body.temp_max must be above body.temp_min".into());
@@ -858,7 +868,7 @@ mod tests {
             (std::f32::consts::FRAC_PI_2, 0.2, std::f32::consts::PI),
             (0.3, 0.05, 1.0),
             (0.15, 0.05, 1.0),
-            (0.35, 0.35, 0.6),
+            (0.55, 0.55, 0.65),
         ];
         for (d, (start, min, max)) in t.dials.iter().zip(want) {
             assert_eq!((d.start, d.min, d.max), (start, min, max), "{}", d.name);

@@ -202,6 +202,8 @@ impl Animal {
             dials: self.dials,
             on_surface: self.on_surface,
             on_face: false,
+            female: true,
+            mated_broods: crate::animal::breed::SPERMATOPHORE_BROODS,
         }
     }
 
@@ -263,7 +265,6 @@ impl Animals {
                     state: crate::animal::rule::RuleState::default(),
                     on_glass: f.on_glass,
                     blocked: f.blocked,
-                    female: true,
                     shell_mol: 0.0,
                 }
             })

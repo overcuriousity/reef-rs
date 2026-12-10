@@ -3,10 +3,54 @@
 //! its place, each with the parent's dials mutated once for the brood and a signature near
 //! the parent's. Young become adults after their stage's time.
 
+use std::collections::HashSet;
+
 use crate::animal::Animal;
 use crate::animal::brain::{S_OUT, SOUT_BREED};
 use crate::animal::species::AnimalDef;
 use crate::rng::Rng;
+
+/// Number of broods one mating (spermatophore transfer) fertilizes for swarm females (Tisbe).
+pub const SPERMATOPHORE_BROODS: u8 = 4;
+
+/// Matches breeding adult males and unmated adult females sharing a 3x3 fine-cell neighborhood
+/// of the same layer and species, granting each mated female `SPERMATOPHORE_BROODS` broods.
+pub fn mate_swarm(defs: &[AnimalDef], list: &mut [Animal]) {
+    let mut males: HashSet<(u16, u8, i32, i32)> = HashSet::new();
+    for a in list.iter() {
+        let breeds = defs
+            .get(a.species as usize)
+            .and_then(|d| d.stages.get(a.stage as usize))
+            .is_some_and(|s| s.breeds);
+        if breeds && !a.female {
+            males.insert((a.species, a.layer as u8, a.x as i32, a.y as i32));
+        }
+    }
+    if males.is_empty() {
+        return;
+    }
+    for a in list.iter_mut() {
+        if !a.female || a.mated_broods > 0 {
+            continue;
+        }
+        let breeds = defs
+            .get(a.species as usize)
+            .and_then(|d| d.stages.get(a.stage as usize))
+            .is_some_and(|s| s.breeds);
+        if !breeds {
+            continue;
+        }
+        let (fx, fy) = (a.x as i32, a.y as i32);
+        'search: for dy in -1..=1 {
+            for dx in -1..=1 {
+                if males.contains(&(a.species, a.layer as u8, fx + dx, fy + dy)) {
+                    a.mated_broods = SPERMATOPHORE_BROODS;
+                    break 'search;
+                }
+            }
+        }
+    }
+}
 
 /// Moves `a` to its next life stage once its age passes the days of its stages so far (scaled
 /// by Q10 at `temp_c` relative to 25 °C); the last stage lasts until death.
@@ -49,13 +93,13 @@ pub fn breed(
     let b = &def.body;
     advance_stage(def, a);
     let breeds = def.stages.get(a.stage as usize).is_some_and(|s| s.breeds);
-    if !breeds {
+    if !breeds || !a.female {
         a.brood_s = 0.0;
         return Vec::new();
     }
     if a.brood_s <= 0.0 {
         let has_reserve = a.c > 0.0 && a.reserve >= b.brood_reserve * a.c;
-        if out[SOUT_BREED] > 0.5 && has_reserve {
+        if out[SOUT_BREED] > 0.5 && has_reserve && a.mated_broods > 0 {
             a.brood_s = dt_s;
         }
         return Vec::new();
@@ -65,6 +109,7 @@ pub fn breed(
         return Vec::new();
     }
     a.brood_s = 0.0;
+    a.mated_broods = a.mated_broods.saturating_sub(1);
     let whole = b.brood_size.floor();
     let wanted = whole as u64 + u64::from(rng.unit() < b.brood_size - whole);
     let paid = ((a.reserve / b.c_egg).floor().max(0.0) as u64).min(wanted);
@@ -78,6 +123,7 @@ pub fn breed(
             let id = *next_id;
             *next_id += 1;
             let signature = std::array::from_fn(|k| a.signature[k] + scent_sigma * rng.gauss() as f32);
+            let female = rng.unit() < b.female_share;
             Animal {
                 id,
                 species: a.species,
@@ -96,6 +142,8 @@ pub fn breed(
                 dials,
                 on_surface: a.on_surface,
                 on_face: a.on_face,
+                female,
+                mated_broods: 0,
             }
         })
         .collect()
@@ -118,7 +166,7 @@ mod tests {
     }
 
     fn well_fed(def: &AnimalDef) -> Animal {
-        Animal { reserve: 0.5 * def.body.c_adult, age_s: 10.0 * DAY, ..animal(0, 4.0, 5.0) }
+        Animal { reserve: 0.6 * def.body.c_adult, age_s: 10.0 * DAY, ..animal(0, 4.0, 5.0) }
     }
 
     /// Steps `a` until it releases young or `days` pass: (steps taken, young).
@@ -249,5 +297,34 @@ mod tests {
             assert!((y.c - 10.0 * head.body.c_egg).abs() <= 1e-12 * y.c, "ten eggs in each young");
         }
         assert!(b.reserve >= 0.0);
+    }
+
+    #[test]
+    fn unmated_or_male_tisbe_cannot_brood_while_mated_female_broods_four_times() {
+        let defs = built_in_animals();
+        let def = &defs[0];
+        let mut male = Animal { female: false, mated_broods: 4, reserve: 0.6 * def.body.c_adult, ..well_fed(def) };
+        let mut unmated = Animal { female: true, mated_broods: 0, reserve: 0.6 * def.body.c_adult, ..well_fed(def) };
+        let mut rng = Rng::new(7, 7, 7);
+        let mut next_id = 10;
+        assert!(breed(def, &mut male, &wants(1.0), COR_S, &mut rng, &mut next_id, 0.05, 0.05).is_empty());
+        assert_eq!(male.brood_s, 0.0, "males never brood");
+        assert!(breed(def, &mut unmated, &wants(1.0), COR_S, &mut rng, &mut next_id, 0.05, 0.05).is_empty());
+        assert_eq!(unmated.brood_s, 0.0, "unmated females cannot brood");
+
+        // Mating in same neighborhood grants 4 spermatophore broods
+        let mut list = vec![male, unmated];
+        mate_swarm(&defs, &mut list);
+        assert_eq!(list[1].mated_broods, SPERMATOPHORE_BROODS);
+        let mut f = list.remove(1);
+        for k in 0..4 {
+            f.reserve = 0.6 * def.body.c_adult;
+            let (_, young) = until_young(def, &mut f, &wants(1.0), 5.0, &mut next_id);
+            assert!(young.len() >= 40, "brood {k} should produce ~45 young, got {}", young.len());
+        }
+        assert_eq!(f.mated_broods, 0);
+        f.reserve = 0.6 * def.body.c_adult;
+        assert!(breed(def, &mut f, &wants(1.0), COR_S, &mut rng, &mut next_id, 0.05, 0.05).is_empty());
+        assert_eq!(f.brood_s, 0.0, "must re-mate after 4 broods");
     }
 }

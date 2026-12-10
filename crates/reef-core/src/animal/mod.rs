@@ -36,6 +36,10 @@ pub enum Layer3 {
     Back,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 /// One simulated animal of the swarm plan: its place, its body and its dials. It stands for
 /// its species' `represents` real animals, whose matter its carbon and reserve hold together
 /// (design 2026-12-08); there are no groups that split (owner, 2026-12-07).
@@ -67,6 +71,12 @@ pub struct Animal {
     /// forager's `on_glass` (owner, 2026-12-09: "a flag, not a place of depth of its own");
     /// only ever with `layer` the rock layer. Format 16.
     pub on_face: bool,
+    /// Female (true) or male (false). Format 22 (moved from `Forager::female`).
+    #[serde(default = "default_true")]
+    pub female: bool,
+    /// Remaining fertilized broods stored from mating (spermatophores, swarm species). Format 22.
+    #[serde(default)]
+    pub mated_broods: u8,
 }
 
 /// One forager: a single animal, its body and place those of the swarm's animals (`a`), run by
@@ -80,9 +90,6 @@ pub struct Forager {
     pub on_glass: bool,
     /// Whether its last move asked for speed and it stayed (`FIN_BLOCKED`).
     pub blocked: bool,
-    /// Female or male: the `represents` real animals it stands for are all of its sex
-    /// (`spawn::female_of`). Format 17.
-    pub female: bool,
     /// Aragonite CaCO3 held in its shell, mol. Format 22.
     #[serde(default)]
     pub shell_mol: f64,
@@ -299,11 +306,12 @@ impl Forager {
                 dials: rule::starting_dials(&def.dials),
                 on_surface: true,
                 on_face: false,
+                female: true,
+                mated_broods: 0,
             },
             state: RuleState::default(),
             on_glass: false,
             blocked: false,
-            female: true,
             shell_mol: def.body.c_adult * def.body.shell_mol_per_c,
         }
     }
@@ -519,6 +527,8 @@ pub(crate) mod tests {
             dials: rule::starting_dials(&def.dials),
             on_surface: false,
             on_face: false,
+            female: true,
+            mated_broods: crate::animal::breed::SPERMATOPHORE_BROODS,
         }
     }
 
@@ -533,12 +543,13 @@ pub(crate) mod tests {
                 signature: [0.0; SCENT_LEN],
                 dials: rule::starting_dials(&def.dials),
                 on_surface: true,
+                female: id % 2 == 0,
+                mated_broods: 0,
                 ..animal(id, x, y)
             },
             state: RuleState::default(),
             on_glass: false,
             blocked: false,
-            female: id % 2 == 0,
             shell_mol: def.body.c_adult * def.body.shell_mol_per_c,
         }
     }

@@ -137,13 +137,13 @@ impl Animals {
             .into_iter()
             .map(|f| {
                 let mut a = f.a;
+                a.female = f.female;
                 a.dials = start(a.species);
                 crate::animal::Forager {
                     a,
                     state: crate::animal::rule::RuleState::default(),
                     on_glass: f.on_glass,
                     blocked: f.blocked,
-                    female: f.female,
                     shell_mol: 0.0,
                 }
             })
@@ -182,13 +182,16 @@ impl Animals {
             foragers: a
                 .foragers
                 .into_iter()
-                .map(|f| Forager {
-                    a: f.a,
-                    brain: ForagerBrain::new(ForagerNet::naive(), None),
-                    on_glass: f.on_glass,
-                    gain: 0.0,
-                    blocked: f.blocked,
-                    female: f.female,
+                .map(|f| {
+                    let female = f.a.female;
+                    Forager {
+                        a: f.a,
+                        brain: ForagerBrain::new(ForagerNet::naive(), None),
+                        on_glass: f.on_glass,
+                        gain: 0.0,
+                        blocked: f.blocked,
+                        female,
+                    }
                 })
                 .collect(),
             next_id: a.next_id,

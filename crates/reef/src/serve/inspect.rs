@@ -730,7 +730,7 @@ fn animal(world: &World, id: u32) -> Result<Value, InspectError> {
     );
     v["rule"] = json!(def.rule.map(|r| format!("{r:?}")));
     if let Some(f) = forager {
-        v["sex"] = json!(if f.female { "female" } else { "male" });
+        v["sex"] = json!(if f.a.female { "female" } else { "male" });
         v["blocked_steps"] = json!(f.state.blocked_steps);
     }
     Ok(v)
@@ -1393,7 +1393,7 @@ mod tests {
         for (k, female) in [(0, true), (1, false)] {
             let id = w.animals.next_id + k;
             let mut f = snail(&w, id, 10.0, 10.0);
-            f.female = female;
+            f.a.female = female;
             w.animals.foragers.push(f);
             let v = answer(&w, &Question::Animal { id: id as u32 }, false).unwrap();
             assert_eq!(v["sex"].as_str(), Some(if female { "female" } else { "male" }));
