@@ -125,7 +125,7 @@ copepods, a tenth of today's simulated count.
   finding of the multi-day check; one re-fit is allowed (changelog entry).
 - **Night.** `emerge_per_day` is higher at night by `night_emerge` (species number), so more
   copepods are out at night, as real demersal copepods emerge at night (Alldredge & King 1977,
-  1985). Value: see "Open for the owner".
+  1985). Value 3 (owner, 2026-12-10, below).
 
 ### 3. Single animals
 
@@ -185,9 +185,18 @@ copepods, a tenth of today's simulated count.
   the check fails only on conservation. The one re-fit of `emerge_per_day` and `hide_per_day` is
   made if the share outside by day lies outside 0.5 to 2 % (author's call).
 
-## Open for the owner
+## Decided by the owner (2026-12-10)
 
-See the conversation of 2026-12-10 (filled in from the owner's answers).
+- **Corals catch only single animals (accepted).** Pocillopora's copepod catch falls with the
+  share outside. It was already negligible: in the 30-day copepod check
+  (`docs/gates-stage3.md`) the coral caught 180 real copepods in all, none after day 2, about
+  3.6e-5 mol C against 3.9e-2 mol C of tissue. The corals were hatched without copepods and are
+  hatched again after patch 5 (cast design, section 3); if that hatch shows corals need the
+  catch, letting corals catch from the pools under them is the fallback.
+- **Dials:** the pool's mean, mutated when a copepod leaves; selection acts only on the copepods
+  outside and is weak (accepted).
+- **Night:** `night_emerge` = 3, so about 3 % are outside at night against 1 % by day (author's
+  proposal, accepted as a first try; an assumption, no source gives the share).
 
 ## Left to the builder
 
