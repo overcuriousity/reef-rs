@@ -41,7 +41,7 @@ fixed span; the seed is only the first generation. That hatch has never been run
 
 - The program: `stage3` at or after the commit holding this file. Build in release.
 - The tank: a copy of the live tank, format 17, day 45.18, holding the two stuck snails. It is on
-  the server at `/home/svc-reef/anim-run/live17.reef` (4.7 MB, readable by the user `svc-reef`;
+  the server at `/home/svc-reef/anim-run/live17.reef` (5.0 MB, readable by the user `svc-reef`;
   copy it with `scp`). It serves twice: as `--water` and as the place of the acceptance check.
   A newer copy of `/var/lib/reef/world.reef` (root only) would do for the water, but the check
   needs the snails 13434 and 13435 where they are in this file.
