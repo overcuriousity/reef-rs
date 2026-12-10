@@ -263,6 +263,9 @@ pub struct Colony {
     /// Skeleton, mol CaCO3.
     pub skeleton_mol: f64,
     pub alive: bool,
+    /// Simulation step of the most recent brooding spawn (0 if never spawned).
+    #[serde(default)]
+    pub last_spawn_step: u64,
 }
 
 /// Grams of CaCO3 per mol.
@@ -321,16 +324,21 @@ impl Colony {
         }
     }
 
-    /// Sets how deep the colony reaches into its layer: as deep as it is wide (its width in
-    /// fine cells times `FINE_M`), at least the species' `depth_min_m`, at most the layer's
-    /// depth.
-    pub fn set_depth(&mut self, cfg: &WorldConfig, sp: &SpeciesDef) {
+    /// The target full depth this colony reaches into its layer once its skeleton fills it:
+    /// as deep as it is wide (its width in fine cells times `FINE_M`), at least the species'
+    /// `depth_min_m`, at most the layer's depth.
+    pub fn full_depth(&self, cfg: &WorldConfig, sp: &SpeciesDef) -> f64 {
         let xs = || self.cells.iter().map(|c| c.x as usize);
         let width = match (xs().min(), xs().max()) {
             (Some(lo), Some(hi)) => (hi - lo + 1) as f64 * FINE_M,
             _ => 0.0,
         };
-        self.depth_m = width.max(sp.body.depth_min_m).min(cfg.layer_depth_m(self.layer));
+        width.max(sp.body.depth_min_m).min(cfg.layer_depth_m(self.layer))
+    }
+
+    /// Sets how deep the colony reaches into its layer (`full_depth`).
+    pub fn set_depth(&mut self, cfg: &WorldConfig, sp: &SpeciesDef) {
+        self.depth_m = self.full_depth(cfg, sp);
     }
 
     /// The tissue area of one patch of this colony, m²: a fine cell's edge times the
@@ -836,6 +844,7 @@ impl Corals {
             reserve_c: 0.0,
             skeleton_mol: 0.0,
             alive: true,
+            last_spawn_step: 0,
         };
         colony.set_depth(cfg, &sp);
         let area = colony.patch_area_m2(&sp);
@@ -993,6 +1002,7 @@ pub(crate) mod testutil {
             reserve_c: 0.0,
             skeleton_mol: 0.0,
             alive: true,
+            last_spawn_step: 0,
         }
     }
 

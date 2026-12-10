@@ -124,6 +124,21 @@ pub fn grow(
     if !colony.alive {
         return Vec::new();
     }
+    // A juvenile recruit starts at depth FINE_M (3 mm) and deepens toward `full_depth` as it
+    // lays down aragonite before it extends branches.
+    let full_depth = colony.full_depth(cfg, sp);
+    if colony.depth_m + 1e-12 < full_depth {
+        let n = colony.cells.len().max(1) as f64;
+        let per_m = n * cell_mol(1.0, st);
+        if per_m > 0.0 {
+            let supported = colony.skeleton_mol / per_m;
+            colony.depth_m = colony.depth_m.max(supported).min(full_depth);
+        }
+        if colony.depth_m + 1e-12 < full_depth {
+            return Vec::new();
+        }
+        colony.depth_m = full_depth;
+    }
     let (w, h) = (occ.w, occ.h);
     let own: HashSet<(usize, usize)> = colony.cells.iter().map(|c| (c.x as usize, c.y as usize)).collect();
     let ahead = |tip: &Tip, angle: f32, far: f32| {

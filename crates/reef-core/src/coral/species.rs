@@ -134,6 +134,10 @@ pub struct Body {
     pub catch_copepods: f64,
 }
 
+fn default_brood_cooldown_days() -> f64 {
+    29.5
+}
+
 /// What a stony coral has besides: calcification and the shape of its branches. Lengths in
 /// cells are fine cells of 3 mm.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -155,6 +159,9 @@ pub struct Stony {
     pub light_gain: f64,
     /// The cells a colony must have before it broods larvae.
     pub mature_cells: f64,
+    /// Minimum days between brooding releases (~1 lunar month for P. damicornis).
+    #[serde(default = "default_brood_cooldown_days")]
+    pub brood_cooldown_days: f64,
 }
 
 /// What a stalked soft coral has besides. Lengths in cells are fine cells of 3 mm.
@@ -366,6 +373,7 @@ impl SpeciesDef {
                     ("stony.fork_half_angle_deg", s.fork_half_angle_deg),
                     ("stony.phototropism_deg", s.phototropism_deg),
                     ("stony.mature_cells", s.mature_cells),
+                    ("stony.brood_cooldown_days", s.brood_cooldown_days),
                 ] {
                     number(what, v)?;
                 }

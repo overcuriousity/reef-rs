@@ -88,6 +88,7 @@ fn piece(sp: &SpeciesDef) -> (Colony, Vec<(f64, f64)>) {
         reserve_c: 0.0,
         skeleton_mol: 0.0,
         alive: true,
+        last_spawn_step: 0,
     };
     let area = colony.patch_area_m2(sp);
     let mut areas = Vec::new();

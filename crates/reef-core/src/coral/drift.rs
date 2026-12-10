@@ -337,6 +337,7 @@ pub fn drift_step(w: &mut World) -> Vec<(Layer, Vec<(usize, usize)>)> {
                 reserve_c: piece.reserve_c,
                 skeleton_mol: 0.0,
                 alive: true,
+                last_spawn_step: 0,
             };
             colony.set_depth(&w.cfg, &w.corals.species[piece.species as usize]);
             for (x, y) in &cells {

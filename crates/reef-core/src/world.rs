@@ -2784,7 +2784,8 @@ impl World {
                 continue;
             }
             let areas: Vec<f64> = sensed.envs[i].iter().map(|e| e.area_m2).collect();
-            if !crate::coral::breed::wants_to_spawn(c, sp, &sensed.exprs[i], &areas) {
+            let moon_lit = crate::light::moon_lit(self.clock.unix_s(self.step));
+            if !crate::coral::breed::wants_to_spawn(c, sp, &sensed.exprs[i], &areas, self.step, moon_lit) {
                 continue;
             }
             let (species, parent) = (c.species as usize, c.id);
@@ -6437,6 +6438,7 @@ mod tests {
         // (counted with the thick branches: a recruit's share of a thin parent's many
         // patches leaves them above the spawning threshold)
         crate::testutil::thick_branches(&mut w);
+        w.clock.start_unix_s = crate::light::NEW_MOON_UNIX_S;
         w.shift_clock(12 * 3600);
         let (x, y) = crate::testutil::frag_site(&w, 0, Layer::Rock, 0, 0);
         w.add_frag(0, 0, Layer::Rock, x, y).unwrap();
@@ -6500,12 +6502,13 @@ mod tests {
         assert_eq!(child.parent, Some(parent.id));
         assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
         w.check_shape().unwrap();
-        // the thin parent does not spawn at the next turn; refilled, it does
+        // cooldown prevents immediate second spawning even if refilled
+        refill(&mut w, 0);
         w.step = 2 * GROW_EVERY;
         for _ in 0..3 {
             w.step();
         }
-        assert_eq!(w.corals.colonies.len(), 2, "its patches are below 90% of full");
+        assert_eq!(w.corals.colonies.len(), 2, "cooldown blocks immediate repeat brooding");
         // the recruit lives on through coral steps
         assert!(w.corals.colonies[1].alive);
     }
@@ -6515,9 +6518,11 @@ mod tests {
         let run = |threads: usize| {
             rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap().install(|| {
                 let mut w = spawning_world(4);
-                for turn in 1..=2 {
+                let month_steps = (crate::light::SYNODIC_DAYS * 86_400.0 / DT_S).round() as u64;
+                let month_aligned = (month_steps / GROW_EVERY) * GROW_EVERY;
+                for turn in 0..2u64 {
                     refill(&mut w, 0);
-                    w.step = turn * GROW_EVERY;
+                    w.step = GROW_EVERY + turn * month_aligned;
                     for _ in 0..4 {
                         w.step();
                     }

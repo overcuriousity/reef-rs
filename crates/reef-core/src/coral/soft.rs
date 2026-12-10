@@ -685,6 +685,7 @@ mod tests {
                 reserve_c: 0.0,
                 skeleton_mol: 0.0,
                 alive: true,
+                last_spawn_step: 0,
             };
             colony.set_depth(&self.cfg, &self.corals.species[1]);
             self.corals.colonies.push(colony);

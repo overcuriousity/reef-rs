@@ -91,6 +91,7 @@ impl Colony {
             reserve_c: self.reserve_c,
             skeleton_mol: self.skeleton_mol,
             alive: self.alive,
+            last_spawn_step: 0,
         }
     }
 
@@ -203,6 +204,7 @@ impl Corals {
                 reserve_c: c.reserve_c,
                 skeleton_mol: c.skeleton_mol,
                 alive: c.alive,
+                last_spawn_step: 0,
             }).collect(),
             next_id: self.next_id,
             adrift: self.adrift.into_iter().map(|p| crate::coral::drift::Piece {
