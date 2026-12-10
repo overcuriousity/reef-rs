@@ -13,7 +13,7 @@ use crate::config::{
     BACK_SHARE, CELL_M, ConfigError, DT_S, FINE, FRONT_SHARE, HEIGHT_CELLS, HEIGHT_FINE, Layer, ROCK_SHARE, WorldConfig,
 };
 use crate::coral::body::{COR_EVERY, ColonyOut, Demand, PatchEnv, Share, budget, demand};
-use crate::coral::brain::{COUT_ATTACK, Contact, patch_inputs};
+use crate::coral::brain::{COUT_ATTACK, Contact};
 use crate::coral::skeleton::{GROW_EVERY, grow};
 use crate::coral::soft::{Reshaped, crown_areas, reshape};
 use crate::coral::{BodyPlan, Colony, Corals, Fine, touches_water};
@@ -2399,7 +2399,7 @@ impl World {
 
     /// What every cell of colony `colony` (an index into `corals.colonies`) senses and answers
     /// now, in cell order, built as the step builds them: the light on its face, and the
-    /// inputs and outputs of its network. Empty for a dead colony. The water, the
+    /// inputs and outputs of its behaviour controller. Empty for a dead colony. The water, the
     /// light and the colony's reach are worked out once for all its cells.
     pub fn colony_views(&self, colony: usize) -> Vec<PatchView> {
         let c = &self.corals.colonies[colony];
@@ -2412,13 +2412,13 @@ impl World {
         let envs = self.patch_envs(colony, &light, &water);
         let food = water.0[Field::PomC as usize] + water.1;
         let foreign = self.corals.foreign();
+        let inputs = crate::coral::brain::colony_inputs(c, &envs, food, &foreign[colony]);
+        let def = &self.corals.species[c.species as usize];
+        let outputs = c.behaviour.answers(def.rule, &def.body, &inputs);
         c.cells
             .iter()
             .enumerate()
-            .map(|(k, cell)| {
-                let inputs = patch_inputs(cell, c, &envs[k], food, foreign[colony][k]);
-                PatchView { light: light[k], inputs, outputs: c.net.eval(&inputs) }
-            })
+            .map(|(k, _)| PatchView { light: light[k], inputs: inputs[k], outputs: outputs[k] })
             .collect()
     }
 
@@ -4612,7 +4612,7 @@ mod tests {
         w.corals.species[0].body.reach_cells = (gap2 as f64).sqrt() + 2.0;
         let mut expr = crate::coral::brain::NAIVE;
         expr[COUT_ATTACK] = 0.7;
-        w.corals.colonies[0].net = crate::net::Net::flat(expr);
+        w.corals.colonies[0].behaviour = crate::coral::controller::CoralBehaviour::Network(crate::net::Net::flat(expr));
         w.cache = None;
         let contacts = w.corals.contacts();
         assert!(!contacts.is_empty() && contacts.iter().all(|c| c.attacker.0 == 0 && c.victim.0 == 1));
@@ -4785,12 +4785,12 @@ mod tests {
         assert!(w.refresh_stock().is_empty(), "a new tank holds the program's stock");
         // a tank made before a stock was hatched, or with another one
         w.corals.species[0].stock.push(crate::coral::brain::naive_net());
-        let nets: Vec<_> = w.corals.colonies.iter().map(|c| c.net.clone()).collect();
+        let nets: Vec<_> = w.corals.colonies.iter().map(|c| c.behaviour.clone()).collect();
         assert_eq!(w.refresh_stock(), vec![program[0].name.clone()]);
         assert_eq!(w.corals.species[0].stock, program[0].stock);
         assert!(w.refresh_stock().is_empty());
         // the colonies keep the networks they have
-        assert_eq!(w.corals.colonies.iter().map(|c| c.net.clone()).collect::<Vec<_>>(), nets);
+        assert_eq!(w.corals.colonies.iter().map(|c| c.behaviour.clone()).collect::<Vec<_>>(), nets);
         // a species the program does not know keeps its stock
         w.corals.species[1].name = "a_stranger".into();
         w.corals.species[1].stock.push(crate::coral::brain::naive_net());
@@ -5309,10 +5309,11 @@ mod tests {
                 k += 1;
                 scale * (2.0 * crate::rng::unit(crate::rng::hash64(salt, id, k, 0)) as f32 - 1.0)
             };
-            c.net.w1.iter_mut().flatten().for_each(|v| *v = draw(1.0));
-            c.net.b1.iter_mut().for_each(|v| *v = draw(1.0));
-            c.net.w2.iter_mut().flatten().for_each(|v| *v = draw(3.0));
-            c.net.b2.iter_mut().for_each(|v| *v = draw(2.0));
+            let net = c.behaviour.network_mut().unwrap();
+            net.w1.iter_mut().flatten().for_each(|v| *v = draw(1.0));
+            net.b1.iter_mut().for_each(|v| *v = draw(1.0));
+            net.w2.iter_mut().flatten().for_each(|v| *v = draw(3.0));
+            net.b2.iter_mut().for_each(|v| *v = draw(2.0));
         }
     }
 
@@ -5336,7 +5337,7 @@ mod tests {
         for (i, c) in w.corals.colonies.iter().enumerate() {
             for (k, cell) in c.cells.iter().enumerate() {
                 let (inputs, outputs) = w.patch_view(c.id, cell.x as usize, cell.y as usize).unwrap();
-                assert_eq!(inputs, patch_inputs(cell, c, &sensed.envs[i][k], food, foreign[i][k]));
+                assert_eq!(inputs, crate::coral::brain::patch_inputs(cell, c, &sensed.envs[i][k], food, foreign[i][k]));
                 assert_eq!(outputs, sensed.exprs[i][k], "colony {i}, cell {k}");
             }
         }
@@ -5407,7 +5408,7 @@ mod tests {
         for c in &mut w.corals.colonies {
             let mut levels = crate::coral::brain::NAIVE;
             levels[crate::coral::brain::COUT_EXTEND] = 1.0;
-            c.net = crate::net::Net::flat(levels);
+            c.behaviour = crate::coral::controller::CoralBehaviour::Network(crate::net::Net::flat(levels));
         }
         let before: Vec<f32> = w.corals.colonies.iter().map(|c| c.cells[0].ext).collect();
         w.step(); // step 0 is no coral step: the polyps move all the same
@@ -5532,7 +5533,7 @@ mod tests {
         c.skeleton_mol = c.skeleton_per_cell(&sp) * c.cells.len() as f64;
         let mut levels = crate::coral::brain::NAIVE;
         levels[crate::coral::brain::COUT_SPAWN] = 1.0;
-        w.corals.colonies[0].net = Net::flat(levels);
+        w.corals.colonies[0].behaviour = crate::coral::controller::CoralBehaviour::Network(Net::flat(levels));
         refill(&mut w, 0);
         w
     }
@@ -6198,7 +6199,7 @@ mod tests {
         }
         let start = w.inventory();
         w.apply(cmd).unwrap();
-        assert_eq!(w.corals.colonies[0].net, bold);
+        assert_eq!(w.corals.colonies[0].behaviour.network().unwrap(), &bold);
         assert!(w.drift_since(start) < 1e-12);
         w.check_shape().unwrap();
     }
@@ -6225,7 +6226,7 @@ mod tests {
         w.corals.species[0].stock.clear();
         // a naive frag carries the naive network
         w.apply(add_coral(0, &w, Layer::Rock, x, y)).unwrap();
-        assert_eq!(w.corals.colonies[0].net, crate::coral::brain::naive_net());
+        assert_eq!(w.corals.colonies[0].behaviour.network().unwrap(), &crate::coral::brain::naive_net());
     }
 
     #[test]

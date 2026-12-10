@@ -9,11 +9,10 @@ use crate::coral::needs::Needs;
 use crate::coral::place::{Level, flow_level, light_level};
 use crate::coral::species::SpeciesDef;
 use crate::coral::{CORAL, Colony, CoralCell, Corals, FREE, Settled, touches_water};
-use crate::dynamics::perturb_net;
 use crate::flow::Flow;
 use crate::grid::{CellKind, Grid};
 use crate::light::LightField;
-use crate::net::{N_OUT, Net};
+use crate::net::N_OUT;
 use crate::params::Params;
 use crate::rng::hash64;
 
@@ -101,7 +100,7 @@ fn holds_on_rock(fine: &crate::coral::Fine, behind: &Grid, layer: Layer, taken: 
 /// the current at the cell reaches the species' `flow_min` and the light over the recruit's
 /// cells is within its needs (`par_min` to `par_stress`, as a keeper's frag is judged),
 /// chosen among all such cells of both layers by the seed, the step and the parent's id. The
-/// recruit has the parent's species and form, the parent's network mutated, no skeleton,
+/// recruit has the parent's species and form, the parent's behaviour controller mutated, no skeleton,
 /// full tissue on its patches taken from the parent's patches (each gives the same share of
 /// its host tissue, and of its symbionts), and a reserve of `reserve_start` × its tissue
 /// taken from the parent's reserve.
@@ -166,8 +165,7 @@ pub fn settle(
     let behind = (layer == Layer::Front).then_some(rock);
     let (taken, tips, stalks) = Corals::frag_shape(&corals.fine(layer, grid), behind, &sp, x, y).ok()?;
 
-    let mut net: Net = corals.colonies[parent].net.clone();
-    perturb_net(&mut net, seed, step, parent_id as u64, p);
+    let behaviour = corals.colonies[parent].behaviour.mutated(&sp.dials, seed, step, parent_id as u64, p);
     let mut child = Colony {
         id: corals.next_id,
         species: species as u16,
@@ -175,7 +173,7 @@ pub fn settle(
         parent: Some(parent_id),
         born_step: step,
         layer,
-        net,
+        behaviour,
         cells: taken
             .iter()
             .map(|(cx, cy)| CoralCell {
@@ -252,7 +250,7 @@ const SALT_SPLIT: u64 = 0xB4EE_D002;
 /// more than half of `spread_cells` fine columns from the nearest other stalk of its
 /// colony, and the tank is below its limit on patches, the stalk's cells become a colony of
 /// their own, with the parent's species and form, a share of the parent's reserve equal to
-/// its share of the tissue, and the parent's network mutated. It keeps the tissue its cells
+/// its share of the tissue, and the parent's behaviour controller mutated. It keeps the tissue its cells
 /// hold; a stalk that holds less than its share by cells (one that has only just started
 /// holds none) is given the rest by the parent's cells, each the same share of its own. No
 /// cell moves and nothing is made. Otherwise (also for a colony's only stalk, a dead or a
@@ -308,8 +306,7 @@ pub fn split(
     if gone.is_empty() || stay.is_empty() {
         return None;
     }
-    let mut net = c.net.clone();
-    perturb_net(&mut net, seed ^ SALT_SPLIT, step, c.id as u64, p);
+    let behaviour = c.behaviour.mutated(&sp.dials, seed ^ SALT_SPLIT, step, c.id as u64, p);
     let mut child = Colony {
         id,
         species: c.species,
@@ -317,7 +314,7 @@ pub fn split(
         parent: Some(c.id),
         born_step: step,
         layer: c.layer,
-        net,
+        behaviour,
         cells: gone,
         tips: Vec::new(),
         stalks: vec![leaving],
@@ -367,6 +364,7 @@ mod tests {
     use crate::coral::brain::naive_net;
     use crate::coral::touches_water;
     use crate::light::N_BANDS;
+    use crate::net::Net;
     use crate::testutil::{frag_site, small_world};
     use crate::world::World;
 
@@ -653,15 +651,27 @@ mod tests {
     #[test]
     fn the_child_inherits_a_mutated_network() {
         let mut w = stage();
-        let parent_net = w.corals.colonies[0].net.clone();
+        let parent_net = w.corals.colonies[0].behaviour.network().unwrap().clone();
         assert_eq!(parent_net, naive_net());
         settle_in(&mut w, 1234).unwrap();
         let child = &w.corals.colonies[1];
-        let (a, b) = (weights(&parent_net), weights(&child.net));
+        let (a, b) = (weights(&parent_net), weights(child.behaviour.network().unwrap()));
         let changed = a.iter().zip(&b).filter(|(x, y)| x != y).count() as f64 / a.len() as f64;
         assert!((0.05..=0.40).contains(&changed), "{changed}");
-        assert_eq!(w.corals.colonies[0].net, parent_net, "the parent keeps its own");
+        assert_eq!(w.corals.colonies[0].behaviour.network().unwrap(), &parent_net, "the parent keeps its own");
         assert_eq!(child.parent, Some(w.corals.colonies[0].id));
+    }
+
+    #[test]
+    fn a_rule_recruit_keeps_the_rule_controller_and_mutates_its_dials() {
+        let mut w = stage();
+        w.corals.use_rules();
+        let parent = w.corals.colonies[0].behaviour.clone();
+        settle_in(&mut w, 1234).unwrap();
+        let child = &w.corals.colonies[1];
+        assert!(matches!(child.behaviour, crate::coral::controller::CoralBehaviour::Rule(_)));
+        assert_ne!(child.behaviour, parent);
+        assert_eq!(w.corals.colonies[0].behaviour, parent);
     }
 
     #[test]
@@ -807,11 +817,22 @@ mod tests {
     #[test]
     fn the_split_off_colony_has_a_mutated_network() {
         let mut w = two_stalks(5);
-        let parent_net = w.corals.colonies[0].net.clone();
+        let parent_net = w.corals.colonies[0].behaviour.network().unwrap().clone();
         split_in(&mut w, 1).unwrap();
-        let (a, b) = (weights(&parent_net), weights(&w.corals.colonies[1].net));
+        let (a, b) = (weights(&parent_net), weights(w.corals.colonies[1].behaviour.network().unwrap()));
         let changed = a.iter().zip(&b).filter(|(x, y)| x != y).count() as f64 / a.len() as f64;
         assert!((0.05..=0.40).contains(&changed), "{changed}");
-        assert_eq!(w.corals.colonies[0].net, parent_net);
+        assert_eq!(w.corals.colonies[0].behaviour.network().unwrap(), &parent_net);
+    }
+
+    #[test]
+    fn a_split_off_rule_colony_keeps_the_rule_controller() {
+        let mut w = two_stalks(5);
+        w.corals.use_rules();
+        let parent = w.corals.colonies[0].behaviour.clone();
+        split_in(&mut w, 1).unwrap();
+        assert!(matches!(w.corals.colonies[1].behaviour, crate::coral::controller::CoralBehaviour::Rule(_)));
+        assert_ne!(w.corals.colonies[1].behaviour, parent);
+        assert_eq!(w.corals.colonies[0].behaviour, parent);
     }
 }

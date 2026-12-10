@@ -9,6 +9,31 @@ name = "pocillopora_damicornis"
 latin = "Pocillopora damicornis"
 origin = "Indo-Pacific reefs; common in aquarium culture"
 plan = "StonyBranching"
+rule = "Pocillopora"
+
+[[dial]]
+name = "ext_lit"
+start = { value = 0.95, unit = "extension output share in light", source = "author's call, frozen 2026-12-10 before comparison outcomes; matches the seeded network" }
+min = { value = 0.05, unit = "output share", source = "author's call, 2026-12-10" }
+max = { value = 1.0, unit = "output share", source = "author's call, 2026-12-10" }
+
+[[dial]]
+name = "ext_dark"
+start = { value = 0.95, unit = "extension output share in darkness", source = "author's call, frozen 2026-12-10 before comparison outcomes; matches the seeded network" }
+min = { value = 0.05, unit = "output share", source = "author's call, 2026-12-10" }
+max = { value = 1.0, unit = "output share", source = "author's call, 2026-12-10" }
+
+[[dial]]
+name = "touch_ext"
+start = { value = 0.05, unit = "extension output share after touch or high stress", source = "author's call, frozen 2026-12-10 before comparison outcomes; 1 - seeded extension" }
+min = { value = 0.001, unit = "output share", source = "author's call, 2026-12-10" }
+max = { value = 0.5, unit = "output share", source = "author's call, 2026-12-10" }
+
+[[dial]]
+name = "feed_gain"
+start = { value = 0.5, unit = "feeding gain", source = "author's call, frozen 2026-12-10 before comparison outcomes; matches NAIVE" }
+min = { value = 0.05, unit = "feeding gain", source = "author's call, 2026-12-10" }
+max = { value = 1.0, unit = "feeding gain", source = "author's call, 2026-12-10" }
 
 [body]
 host_c_m2 = { value = 1.5, unit = "mol C per m2 tissue", source = "assumption (order of coral tissue biomass, a few mg dry weight per cm2)" }

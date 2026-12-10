@@ -80,7 +80,7 @@ fn piece(sp: &SpeciesDef) -> (Colony, Vec<(f64, f64)>) {
         parent: None,
         born_step: 0,
         layer: Layer::Rock,
-        net: naive_net(),
+        behaviour: crate::coral::controller::CoralBehaviour::Network(naive_net()),
         cells: Vec::new(),
         tips: Vec::new(),
         stalks: Vec::new(),

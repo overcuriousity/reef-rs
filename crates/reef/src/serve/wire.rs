@@ -10,7 +10,8 @@
 //!
 //! Added within protocol 11 (rule behaviour, 2026-12-10): an animal answers `"rule"`,
 //! `"dials"` and, for a forager, `"blocked_steps"`; a forager no longer answers `"brain"`.
-//! `AddAnimal.brain` remains accepted for client compatibility but is ignored.
+//! `AddAnimal.brain` remains accepted for client compatibility but is ignored. A coral colony
+//! answer gains `"controller":"network"|"rule"` and, for a rule, named `"dials"`.
 //!
 //! What changed from protocol 10 (the rock as one surface; animals-alive plan, 2026-12-09):
 //! - The animals picture's `layer` 4 is an animal on the rock's front face (of the rock layer).
@@ -365,8 +366,9 @@
 //!   "parent" (id or null),"depth_m","tissue_c","reserve_c" (mol C),"skeleton_mol","sym_per_host"
 //!   (symbiont over host carbon),"flow":[vx,vy,vz] (m/s),"mean_inputs":[12],"mean_outputs":[10],
 //!   "input_names":[12],"output_names":[10]}`; the means are over the living patches of the
-//!   colony's network (what each senses and asks for) and empty for a dead colony. 404 when no
-//!   colony has the id.
+//!   colony's behaviour controller (what each senses and asks for) and empty for a dead colony.
+//!   `"controller"` is `"network"` or `"rule"`; a rule also has `"dials":[{"name","value"}]`.
+//!   404 when no colony has the id.
 //! - `GET /api/animal/{id}` (public): an animal by the low 32 bits of its id, as the animals
 //!   picture gives it: `{"id","species","latin","stage" (its name),"layer" ("rock", "front" or
 //!   "back"),"x","y" (fine cells, as in the picture but not rounded),"on_surface","c" (its

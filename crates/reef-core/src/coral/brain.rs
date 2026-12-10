@@ -142,7 +142,7 @@ pub struct Contact {
 }
 
 impl Corals {
-    /// One step of every living colony's patches: each runs the colony's network on what it
+    /// One step of every living colony's patches: each runs its persisted controller on what it
     /// senses; then its polyps move towards the extension asked for (out by at most
     /// `dt / body.extend_s`, in by at most `dt / body.retract_s`), its touch fades with
     /// `coral.touch_fade_s`, and its remembered light follows the light on it with
@@ -166,8 +166,10 @@ impl Corals {
                 if !colony.alive {
                     return Vec::new();
                 }
-                let b = &species[colony.species as usize].body;
-                let outs = answers(&colony.net, &colony_inputs(colony, &envs[i], food_c_m3, &foreign[i]));
+                let def = &species[colony.species as usize];
+                let b = &def.body;
+                let inputs = colony_inputs(colony, &envs[i], food_c_m3, &foreign[i]);
+                let outs = colony.behaviour.answers(def.rule, b, &inputs);
                 let (up, down) = ((dt_s / b.extend_s) as f32, (dt_s / b.retract_s) as f32);
                 for ((cell, out), env) in colony.cells.iter_mut().zip(&outs).zip(&envs[i]) {
                     let want = out[COUT_EXTEND].clamp(0.0, 1.0);
@@ -426,7 +428,7 @@ mod tests {
         let mut col = colony(&mut cs, Layer::Rock, 5, 1);
         let mut levels = NAIVE;
         levels[COUT_EXTEND] = extend;
-        col.net = Net::flat(levels);
+        col.behaviour = crate::coral::controller::CoralBehaviour::Network(Net::flat(levels));
         col.cells[0].ext = ext;
         cs.colonies.push(col);
         cs
@@ -546,8 +548,9 @@ mod tests {
             cs.species[0].body.retract_s = 20.0;
             if wired {
                 // touch drives one hidden unit, which pulls the extension down hard
-                cs.colonies[0].net.w1[0][CIN_TOUCH] = 8.0;
-                cs.colonies[0].net.w2[COUT_EXTEND][0] = -8.0;
+                let net = cs.colonies[0].behaviour.network_mut().unwrap();
+                net.w1[0][CIN_TOUCH] = 8.0;
+                net.w2[COUT_EXTEND][0] = -8.0;
             }
             let mut pool = [0.0; N_FIELDS];
             cs.disturb(&mut pool, Layer::Rock, 5, 10, 2, &p);

@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::behaviour::DialDef;
+use crate::coral::rule::CoralRule;
 use crate::coral::sheet::{self, Sheet};
 use crate::net::Net;
 use crate::params::strip_annotations;
@@ -22,6 +24,9 @@ pub struct SpeciesDef {
     pub latin: String,
     pub origin: String,
     pub plan: BodyPlan,
+    pub rule: CoralRule,
+    #[serde(rename = "dial")]
+    pub dials: Vec<DialDef>,
     #[serde(rename = "form")]
     pub forms: Vec<ColourForm>,
     pub body: Body,
@@ -209,6 +214,17 @@ impl SpeciesDef {
                 }
             }
         }
+        if let Some(toml::Value::Array(dials)) = table.get_mut("dial") {
+            for (i, dial) in dials.iter_mut().enumerate() {
+                let Some(dial) = dial.as_table_mut() else { return Err(format!("dial {i} must be a table")) };
+                for key in ["start", "min", "max"] {
+                    if let Some(v) = dial.get(key) {
+                        let stripped = strip_annotations(v, &format!("dial {i}.{key}"))?;
+                        dial.insert(key.into(), stripped);
+                    }
+                }
+            }
+        }
         let def = toml::Value::Table(table).try_into::<SpeciesDef>().map_err(|e| e.to_string())?;
         def.validate().map_err(|e| format!("{}: {e}", def.name))?;
         Ok(def)
@@ -253,6 +269,17 @@ impl SpeciesDef {
                     number(&at("emit_nm"), g.emit_nm)?;
                     number(&at("emit_width_nm"), g.emit_width_nm)?;
                 }
+            }
+        }
+        let names = self.rule.dial_names();
+        if self.dials.len() != names.len() || self.dials.iter().zip(names).any(|(d, n)| d.name != *n) {
+            return Err(format!("the dials must be, in this order: {}", names.join(", ")));
+        }
+        for d in &self.dials {
+            if ![d.start, d.min, d.max].iter().all(|v| v.is_finite())
+                || d.min <= 0.0 || d.min > d.start || d.start > d.max
+            {
+                return Err(format!("dial {} needs 0 < min <= start <= max", d.name));
             }
         }
         let b = &self.body;
@@ -442,6 +469,21 @@ mod tests {
         assert_eq!(poc.stony.as_ref().unwrap().calc_n, 0.3, "weakly dependent on the saturation (2026-12-06)");
         for d in &all {
             d.validate().unwrap();
+        }
+    }
+
+    #[test]
+    fn coral_rule_dials_have_the_frozen_order_starts_and_ranges() {
+        let all = built_in();
+        for (def, rule, want) in [
+            (&all[0], CoralRule::Pocillopora, &[(0.95, 0.05, 1.0), (0.95, 0.05, 1.0), (0.05, 0.001, 0.5), (0.5, 0.05, 1.0)][..]),
+            (&all[1], CoralRule::Xenia, &[(0.95, 0.05, 1.0), (0.95, 0.05, 1.0), (0.05, 0.001, 0.5), (0.5, 0.05, 1.0), (0.95, 0.05, 1.0), (0.95, 0.05, 1.0)][..]),
+        ] {
+            assert_eq!(def.rule, rule);
+            assert_eq!(def.dials.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), rule.dial_names());
+            for (d, &(start, min, max)) in def.dials.iter().zip(want) {
+                assert_eq!((d.start, d.min, d.max), (start, min, max));
+            }
         }
     }
 

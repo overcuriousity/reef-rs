@@ -6,6 +6,8 @@
 
 pub mod body;
 pub mod brain;
+pub mod controller;
+pub mod rule;
 pub mod breed;
 pub mod drift;
 pub mod frag;
@@ -19,6 +21,7 @@ pub mod species;
 
 use serde::{Deserialize, Serialize};
 
+use crate::coral::controller::CoralBehaviour;
 use crate::config::{FINE, FINE_M, HEIGHT_FINE, Layer, WorldConfig};
 use crate::grid::{CellKind, Grid};
 use crate::inventory::{Elements, Ledger, biomass_elements};
@@ -249,7 +252,7 @@ pub struct Colony {
     pub parent: Option<u32>,
     pub born_step: u64,
     pub layer: Layer,
-    pub net: Net,
+    pub behaviour: CoralBehaviour,
     pub cells: Vec<CoralCell>,
     pub tips: Vec<Tip>,
     pub stalks: Vec<Stalk>,
@@ -741,7 +744,7 @@ impl Corals {
             parent: None,
             born_step: step,
             layer,
-            net,
+            behaviour: CoralBehaviour::Network(net),
             cells: taken
                 .iter()
                 .map(|(cx, cy)| CoralCell {
@@ -884,9 +887,8 @@ impl Corals {
             if c.tips.iter().any(|t| ![t.x, t.y, t.angle, t.since_fork].iter().all(|v| v.is_finite())) {
                 return Err(format!("colony {id} has a tip that is not finite"));
             }
-            let weights = c.net.w1.iter().flatten().chain(&c.net.b1).chain(c.net.w2.iter().flatten()).chain(&c.net.b2);
-            if weights.into_iter().any(|v| !v.is_finite()) {
-                return Err(format!("colony {id}'s network has a weight that is not finite"));
+            if !c.behaviour.is_valid(&def.dials) {
+                return Err(format!("colony {id}'s controller has a value that is not finite or in range"));
             }
         }
         for (l, occ) in self.occ.iter().enumerate() {
@@ -913,7 +915,7 @@ pub(crate) mod testutil {
             parent: None,
             born_step: 0,
             layer,
-            net: Net::flat([0.0; crate::net::N_OUT]),
+            behaviour: CoralBehaviour::Network(Net::flat([0.0; crate::net::N_OUT])),
             cells: Vec::new(),
             tips: Vec::new(),
             stalks: Vec::new(),
@@ -1137,7 +1139,10 @@ mod tests {
         assert!(broken(&|c| c.colonies[0].skeleton_mol = f64::NAN).contains("its skeleton is NaN"));
         assert!(broken(&|c| c.colonies[0].cells[0].host_c = f64::INFINITY).contains("not a quantity"));
         assert!(broken(&|c| c.colonies[0].cells[0].ext = f32::NAN).contains("not a quantity"));
-        assert!(broken(&|c| c.colonies[0].net.b1[0] = f32::NAN).contains("network"));
+        assert!(broken(&|c| {
+            let CoralBehaviour::Network(net) = &mut c.colonies[0].behaviour else { panic!("expected network") };
+            net.b1[0] = f32::NAN;
+        }).contains("controller"));
         assert!(broken(&|c| c.colonies[0].cells[0].y = 60_000).contains("outside the tank"));
         assert!(broken(&|c| c.colonies[0].layer = Layer::Front).contains("is marked 0 in its layer"));
         assert!(broken(&|c| c.next_id = 1).contains("never given"));

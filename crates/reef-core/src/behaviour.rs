@@ -13,7 +13,7 @@ pub struct Dials(pub [f32; N_DIALS]);
 
 /// One dial of a species: its name, the value a new tank's animals start with, and the range
 /// mutation keeps it in (the species file, with sources).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DialDef {
     pub name: String,
     pub start: f32,

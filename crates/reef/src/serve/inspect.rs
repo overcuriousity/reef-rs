@@ -680,7 +680,11 @@ fn colony(world: &World, id: u32) -> Result<Value, InspectError> {
     let host: f64 = c.cells.iter().map(|cell| cell.host_c).sum();
     let sym: f64 = c.cells.iter().map(|cell| cell.sym_c).sum();
     let flow = world.colony_current(i);
-    Ok(json!({
+    let controller = match &c.behaviour {
+        reef_core::coral::controller::CoralBehaviour::Network(_) => "network",
+        reef_core::coral::controller::CoralBehaviour::Rule(_) => "rule",
+    };
+    let mut v = json!({
         "id": c.id,
         "species": sp.name,
         "latin": sp.latin,
@@ -702,7 +706,14 @@ fn colony(world: &World, id: u32) -> Result<Value, InspectError> {
         "mean_outputs": mean_out,
         "input_names": INPUT_NAMES,
         "output_names": OUTPUT_NAMES,
-    }))
+        "controller": controller,
+    });
+    if let reef_core::coral::controller::CoralBehaviour::Rule(dials) = &c.behaviour {
+        v["dials"] = Value::Array(
+            sp.dials.iter().zip(dials.0).map(|(d, v)| json!({ "name": d.name, "value": v })).collect(),
+        );
+    }
+    Ok(v)
 }
 
 /// One coral patch (a fine cell of a layer): its light, its tissue per m² of its face and
@@ -1536,10 +1547,18 @@ mod tests {
         assert_eq!(v["cells"], c.cells.len());
         assert_eq!(v["tissue_c"].as_f64().unwrap(), c.tissue_c());
         assert_eq!(v["layer"], "rock");
+        assert_eq!(v["controller"], "network");
+        assert!(v.get("dials").is_none());
         assert_eq!(v["mean_inputs"].as_array().unwrap().len(), INPUT_NAMES.len());
         assert_eq!(v["mean_outputs"].as_array().unwrap().len(), OUTPUT_NAMES.len());
         assert_eq!(v["input_names"].as_array().unwrap().len(), INPUT_NAMES.len());
         assert_eq!(answer(&w, &Question::Colony { id: w.corals.colonies[2].id }, false).unwrap()["layer"], "front");
+        let mut rules = w.clone();
+        rules.corals.use_rules();
+        let v = answer(&rules, &Question::Colony { id: rules.corals.colonies[0].id }, false).unwrap();
+        assert_eq!(v["controller"], "rule");
+        let names: Vec<&str> = v["dials"].as_array().unwrap().iter().map(|d| d["name"].as_str().unwrap()).collect();
+        assert_eq!(names, rules.corals.species[0].rule.dial_names());
     }
 
     #[test]

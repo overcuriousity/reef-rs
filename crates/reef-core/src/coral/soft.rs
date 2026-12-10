@@ -671,7 +671,7 @@ mod tests {
                 parent: None,
                 born_step: 0,
                 layer: self.layer,
-                net: Net::flat([0.0; crate::net::N_OUT]),
+                behaviour: crate::coral::controller::CoralBehaviour::Network(Net::flat([0.0; crate::net::N_OUT])),
                 cells: cells.iter().map(|(x, y)| blank(*x, *y)).collect(),
                 tips: Vec::new(),
                 stalks: vec![stalk],

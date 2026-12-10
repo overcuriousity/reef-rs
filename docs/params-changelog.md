@@ -2634,6 +2634,27 @@ Measured on the read-only day-45 aquarium copy (SHA-256
   Face film changed from 1.728e-2 to 1.745e-2 mol C, back film from 1.204e-1 to 1.226e-1 mol C,
   and the animals ate 1.720e-3 mol C that day. No dial or fixed branch changed after either result.
 
+## 2026-12-10: persisted coral network/rule controllers
+
+Frozen before the fixed 10-day, two-seed comparison; no comparison outcome has been seen:
+
+- Every colony and drifting piece carries `CoralBehaviour::Network(Net)` or `Rule(Dials)` in save
+  format 19. Every older controller upgrades as `Network` with exactly its old weights. Shop frags
+  and existing stocks remain networks; networks, stock files and the resumable coral hatchery stay.
+- Pocillopora dials are `ext_lit` 0.95 (0.05 to 1), `ext_dark` 0.95 (0.05 to 1), `touch_ext`
+  0.05 (0.001 to 0.5), and `feed_gain` 0.5 (0.05 to 1). Xenia has those four, then `pulse_lit`
+  and `pulse_dark`, each 0.95 (0.05 to 1). All are author's calls; units and sources are in the
+  species files. Rule children use the shared bounded multiplicative mutation with
+  `microbe.mut_sigma`; network children keep `perturb_net`. Attachment does not mutate again.
+- Extension is `ext_lit` at log-light at least 0.05, else `ext_dark`, multiplied by
+  `0.5 + 0.5 × (1 - exp(-flow))`. Touch above 0 or stress at least 0.5 overrides it with
+  `touch_ext`. Feeding is `feed_gain × extension × (1 - exp(-food))`.
+- Pocillopora alone attacks at 0.5 when foreign contact is above 0.5. Mucus is
+  `max(0.1, stress)`; expulsion is stress clamped to 0–1. Pocillopora requests spawning at
+  `reserve >= ln(1 + reserve_keep / 0.1)`, with the existing body/maturity checks unchanged;
+  Xenia does not spawn. Xenia pulses at `pulse_lit`/`pulse_dark` by the same light threshold.
+  Unused outputs are 0. Growth, feeding physics, stress, bleaching and matter books are common.
+
 ## Appendix: the rock design numbers of 2026-12-04 (stage 1, plan 5)
 
 Moved here from the plan when the plan was removed; `default.toml` cites it for `k_trap` and
