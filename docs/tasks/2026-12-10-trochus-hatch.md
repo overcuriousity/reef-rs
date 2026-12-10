@@ -1,5 +1,10 @@
 # Task: hatch the trochus's starter brains (for a faster machine)
 
+> **Superseded 2026-12-10 (owner):** the trochus moves to a detailed rule set with dials and is
+> not hatched (`docs/superpowers/specs/2026-12-10-behaviour-rules-design.md`). Do not run this
+> task. It stays as the record of why, and of how a forager hatch would be run if a learning
+> species ever needs one (resume first).
+
 Written 2026-12-10 on the server, for an agent or person on a faster machine. The owner chose
 the hatchery (and only the hatchery) to give the trochus brains that keep it alive.
 
