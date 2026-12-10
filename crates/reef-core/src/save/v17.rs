@@ -20,9 +20,8 @@ use crate::fields::{N_FIELDS, PoreFields};
 use crate::grid::Grid;
 use crate::inventory::Ledger;
 use crate::light::{LightField, N_BANDS, TankClock};
-use crate::params::Params;
 use crate::plume::{Plume, PlumeDay};
-use crate::strain::Registry;
+use crate::save::v21::{Animal, Params, Registry};
 
 pub const F_IN: usize = 32;
 pub const F_HID: usize = 16;
@@ -84,7 +83,7 @@ impl ForagerBrain {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Forager {
-    pub a: crate::animal::Animal,
+    pub a: Animal,
     pub brain: ForagerBrain,
     pub on_glass: bool,
     pub gain: f32,
@@ -117,7 +116,7 @@ pub struct SpawnWater {
 pub struct Animals {
     #[serde(skip)]
     pub defs: Vec<crate::animal::species::AnimalDef>,
-    pub list: Vec<crate::animal::Animal>,
+    pub list: Vec<Animal>,
     pub foragers: Vec<Forager>,
     pub next_id: u64,
     pub water: SpawnWater,
@@ -131,12 +130,12 @@ impl Animals {
             crate::behaviour::starting_dials(&defs.get(species as usize).map_or(&[][..], |d| &d.dials))
         };
         let mut out = crate::animal::Animals::new();
-        out.list = self.list;
+        out.list = self.list.into_iter().map(Animal::upgrade_raw).collect();
         out.foragers = self
             .foragers
             .into_iter()
             .map(|f| {
-                let mut a = f.a;
+                let mut a = f.a.upgrade_raw();
                 a.female = f.female;
                 a.dials = start(a.species);
                 crate::animal::Forager {
@@ -178,14 +177,14 @@ impl Animals {
     pub fn from_current(a: crate::animal::Animals) -> Animals {
         Animals {
             defs: a.defs,
-            list: a.list,
+            list: a.list.iter().map(Animal::from_current).collect(),
             foragers: a
                 .foragers
                 .into_iter()
                 .map(|f| {
                     let female = f.a.female;
                     Forager {
-                        a: f.a,
+                        a: Animal::from_current(&f.a),
                         brain: ForagerBrain::new(ForagerNet::naive(), None),
                         on_glass: f.on_glass,
                         gain: 0.0,
@@ -259,7 +258,8 @@ pub struct World {
 }
 
 impl World {
-    pub fn from_world(w: crate::world::World) -> World {
+    pub fn from_world(mut w: crate::world::World) -> World {
+        super::v21::drop_shells_into_ledger(&w.animals, &mut w.ledger);
         World {
             cfg: w.cfg,
             step: w.step,
@@ -272,11 +272,11 @@ impl World {
             pore: w.pore,
             temp_c: w.temp_c,
             volume_factor: w.volume_factor,
-            reg: w.reg,
+            reg: Registry::from_current(&w.reg),
             equip: w.equip,
             ledger: w.ledger,
             light_profile: w.light_profile,
-            params: w.params,
+            params: Params::from_current(&w.params),
             growth_c: w.growth_c,
             best_amount: w.best_amount,
             best_slot: w.best_slot,
@@ -308,7 +308,7 @@ impl World {
             pore: self.pore,
             temp_c: self.temp_c,
             volume_factor: self.volume_factor,
-            reg: self.reg,
+            reg: self.reg.upgrade(),
             equip: self.equip,
             ledger: self.ledger,
             light: LightField::default(),
@@ -318,7 +318,7 @@ impl World {
             light_epoch: 0,
             glass_epoch: 0,
             light_profile: self.light_profile,
-            params: self.params,
+            params: self.params.upgrade(),
             growth_c: self.growth_c,
             best_amount: self.best_amount,
             best_slot: self.best_slot,

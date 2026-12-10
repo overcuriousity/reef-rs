@@ -2,10 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::animal::Animals;
 use crate::config::{Layer, WorldConfig};
 use crate::coral::drift;
-use crate::coral::species::{Body, BodyPlan, ColourForm, Soft, Stony};
+use crate::coral::species::{BodyPlan, ColourForm, Soft};
 use crate::coral::{CoralCell, DayTotals, Occupancy, Stalk, Tip};
 use crate::current::Current;
 use crate::dynamics::Event;
@@ -15,9 +14,8 @@ use crate::grid::Grid;
 use crate::inventory::Ledger;
 use crate::light::{LightField, N_BANDS};
 use crate::net::Net;
-use crate::params::Params;
 use crate::plume::{Plume, PlumeDay};
-use crate::strain::Registry;
+use crate::save::v21::{Animals, Body, Params, Registry, Stony};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SpeciesDef {
@@ -39,6 +37,7 @@ impl SpeciesDef {
             .find(|d| d.name == self.name)
             .or_else(|| known.iter().find(|d| d.plan == self.plan))
             .expect("a built-in coral body plan");
+        let is_xenia = self.name == "pulsing_xenia";
         crate::coral::species::SpeciesDef {
             name: self.name,
             latin: self.latin,
@@ -47,8 +46,8 @@ impl SpeciesDef {
             rule: model.rule,
             dials: model.dials.clone(),
             forms: self.forms,
-            body: self.body,
-            stony: self.stony,
+            body: self.body.upgrade(Some(&model.body), is_xenia),
+            stony: self.stony.map(|s| s.upgrade(model.stony.as_ref())),
             soft: self.soft,
             stock: self.stock,
             sheet: Default::default(),
@@ -241,8 +240,8 @@ impl Corals {
                 origin: d.origin.clone(),
                 plan: d.plan,
                 forms: d.forms.clone(),
-                body: d.body.clone(),
-                stony: d.stony.clone(),
+                body: Body::from_current(&d.body),
+                stony: d.stony.as_ref().map(Stony::from_current),
                 soft: d.soft.clone(),
                 stock: d.stock.clone(),
             }).collect(),
@@ -317,7 +316,8 @@ pub struct World {
 }
 
 impl World {
-    pub fn from_world(w: crate::world::World) -> World {
+    pub fn from_world(mut w: crate::world::World) -> World {
+        super::v21::drop_shells_into_ledger(&w.animals, &mut w.ledger);
         World {
             cfg: w.cfg,
             step: w.step,
@@ -330,17 +330,17 @@ impl World {
             pore: w.pore,
             temp_c: w.temp_c,
             volume_factor: w.volume_factor,
-            reg: w.reg,
+            reg: Registry::from_current(&w.reg),
             equip: w.equip,
             ledger: w.ledger,
             light_profile: w.light_profile,
-            params: w.params,
+            params: Params::from_current(&w.params),
             growth_c: w.growth_c,
             best_amount: w.best_amount,
             best_slot: w.best_slot,
             events: w.events,
             corals: Corals::from_current(&w.corals),
-            animals: w.animals,
+            animals: Animals::from_current(&w.animals),
             plumes: w.plumes,
             plume: w.plume,
             plume_day: w.plume_day,
@@ -360,7 +360,7 @@ impl World {
             pore: self.pore,
             temp_c: self.temp_c,
             volume_factor: self.volume_factor,
-            reg: self.reg,
+            reg: self.reg.upgrade(),
             equip: self.equip,
             ledger: self.ledger,
             light: LightField::default(),
@@ -370,13 +370,13 @@ impl World {
             light_epoch: 0,
             glass_epoch: 0,
             light_profile: self.light_profile,
-            params: self.params,
+            params: self.params.upgrade(),
             growth_c: self.growth_c,
             best_amount: self.best_amount,
             best_slot: self.best_slot,
             events: self.events,
             corals: self.corals.upgrade(),
-            animals: self.animals,
+            animals: self.animals.upgrade_raw(),
             plumes: self.plumes,
             plume: self.plume,
             plume_day: self.plume_day,

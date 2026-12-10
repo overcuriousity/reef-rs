@@ -20,8 +20,8 @@ use crate::light::{N_BANDS, TankClock};
 use crate::params::{EquipmentParams, Kinetics, LiveRock, PlumeParams, Start};
 
 use super::v11::{CoralParams, Corals};
+use super::v21::Registry;
 use crate::plume::{Plume, PlumeDay};
-use crate::strain::Registry;
 
 /// What the upgrade says it changed, for `reef migrate`.
 pub const NOTE: &str = "format 9 upgraded to 10: carbon fixed by light is built in at the cost of growth respiration (microbe.cost_photo), and the corals' symbionts keep their own absorption (light.symbiont_peak, the tank's former light.pigment_peak)";
@@ -146,8 +146,9 @@ impl Params {
             },
             live_rock: self.live_rock,
             start: self.start,
-            light: crate::params::LightParams {
+            light: super::v21::LightParams {
                 scatter: l.scatter,
+                scatter_reach: l.scatter_reach,
                 pigment_peak: l.pigment_peak,
                 // the symbionts go on absorbing as they did
                 symbiont_peak: l.pigment_peak,
@@ -306,7 +307,7 @@ impl World {
             pore: w.pore.clone(),
             temp_c: w.temp_c,
             volume_factor: w.volume_factor,
-            reg: w.reg.clone(),
+            reg: Registry::from_current(&w.reg),
             equip: Equipment::from_current(&w.equip),
             ledger: w.ledger,
             light_profile: w.light_profile.clone(),

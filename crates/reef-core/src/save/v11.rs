@@ -22,9 +22,9 @@ use crate::grid::Grid;
 use crate::inventory::Ledger;
 use crate::light::{N_BANDS, TankClock};
 use crate::net::Net;
-use crate::params::{EquipmentParams, LightParams, LiveRock, Microbe, PlumeParams, Start};
+use super::v21::{LightParams, Registry};
+use crate::params::{EquipmentParams, LiveRock, Microbe, PlumeParams, Start};
 use crate::plume::{Plume, PlumeDay};
-use crate::strain::Registry;
 
 /// What the upgrade says it changed, for `reef migrate`.
 pub const NOTE: &str = "format 11 upgraded to 12: the corals' symbionts acclimate their pigment to the light (coral.acclim_days, coral.pigment_min, coral.excess_set from the program's defaults), and dissipate excess light as heat (coral.npq_max from the program's defaults); water runs between a colony's branches (coral.canopy_flow from the program's defaults); every coral cell starts with its full pigment, as it had";
@@ -105,7 +105,7 @@ impl Params {
             microbe: p.microbe.clone(),
             live_rock: p.live_rock.clone(),
             start: p.start.clone(),
-            light: p.light.clone(),
+            light: LightParams::from_current(&p.light),
             equipment: p.equipment.clone(),
             coral: CoralParams::from_current(&p.coral),
             plume: p.plume.clone(),
@@ -334,7 +334,7 @@ impl World {
             pore: w.pore.clone(),
             temp_c: w.temp_c,
             volume_factor: w.volume_factor,
-            reg: w.reg.clone(),
+            reg: Registry::from_current(&w.reg),
             equip: Equipment::from_current(&w.equip),
             ledger: w.ledger,
             light_profile: w.light_profile.clone(),

@@ -10,9 +10,10 @@
 use serde::{Deserialize, Serialize};
 
 use crate::config::WorldConfig;
-use crate::coral::species::{BodyPlan, ColourForm, Soft, Stony, built_in};
+use crate::coral::species::{BodyPlan, ColourForm, Soft, built_in};
 use crate::coral::{DayTotals, Occupancy};
 use crate::save::v19::{Colony, Piece};
+use crate::save::v21::{LightParams, Registry, Stony};
 use crate::current::Current;
 use crate::dynamics::Event;
 use crate::equipment::Equipment;
@@ -22,10 +23,9 @@ use crate::inventory::Ledger;
 use crate::light::{LightField, N_BANDS, TankClock};
 use crate::net::Net;
 use crate::params::{
-    CoralParams, EquipmentParams, LightParams, LiveRock, Microbe, Organic, Physics, PlumeParams, Start,
+    CoralParams, EquipmentParams, LiveRock, Microbe, Organic, Physics, PlumeParams, Start,
 };
 use crate::plume::{Plume, PlumeDay};
-use crate::strain::Registry;
 
 use super::v14::Hydro;
 
@@ -59,7 +59,7 @@ impl Params {
             microbe: self.microbe,
             live_rock: self.live_rock,
             start: self.start,
-            light: self.light,
+            light: self.light.upgrade(),
             equipment: self.equipment,
             coral: self.coral,
             plume: self.plume,
@@ -76,7 +76,7 @@ impl Params {
             microbe: p.microbe.clone(),
             live_rock: p.live_rock.clone(),
             start: p.start.clone(),
-            light: p.light.clone(),
+            light: LightParams::from_current(&p.light),
             equipment: p.equipment.clone(),
             coral: p.coral.clone(),
             plume: p.plume.clone(),
@@ -257,7 +257,7 @@ impl SpeciesDef {
             dials,
             forms: self.forms,
             body: self.body.upgrade(catch),
-            stony: self.stony,
+            stony: self.stony.map(|s| s.upgrade(model.stony.as_ref())),
             soft: self.soft,
             stock: self.stock,
             sheet: Default::default(),
@@ -272,7 +272,7 @@ impl SpeciesDef {
             plan: d.plan,
             forms: d.forms.clone(),
             body: Body::from_current(&d.body),
-            stony: d.stony.clone(),
+            stony: d.stony.as_ref().map(Stony::from_current),
             soft: d.soft.clone(),
             stock: d.stock.clone(),
         }
@@ -368,7 +368,7 @@ impl World {
             pore: self.pore,
             temp_c: self.temp_c,
             volume_factor: self.volume_factor,
-            reg: self.reg,
+            reg: self.reg.upgrade(),
             equip: self.equip,
             ledger: self.ledger,
             light: LightField::default(),
@@ -411,7 +411,7 @@ impl World {
             pore: w.pore,
             temp_c: w.temp_c,
             volume_factor: w.volume_factor,
-            reg: w.reg,
+            reg: Registry::from_current(&w.reg),
             equip: w.equip,
             ledger: w.ledger,
             light_profile: w.light_profile,

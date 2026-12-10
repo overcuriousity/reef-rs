@@ -15,11 +15,11 @@ use crate::fields::{N_FIELDS, PoreFields};
 use crate::grid::Grid;
 use crate::inventory::Ledger;
 use crate::light::{N_BANDS, TankClock};
-use crate::params::{EquipmentParams, Kinetics, LightParams, LiveRock, PlumeParams, Start};
+use crate::params::{EquipmentParams, Kinetics, LiveRock, PlumeParams, Start};
 
 use super::v11::{CoralParams, Corals};
+use super::v21::{LightParams, Registry};
 use crate::plume::{Plume, PlumeDay};
-use crate::strain::Registry;
 
 /// What the upgrade says it changed, for `reef migrate`.
 pub const NOTE: &str = "format 10 upgraded to 11: algae and cyanobacteria have their own upkeep (microbe.maint_photo), set to the tank's microbe.maint so that the tank goes on as it did";
@@ -182,7 +182,7 @@ impl Params {
             },
             live_rock: p.live_rock.clone(),
             start: p.start.clone(),
-            light: p.light.clone(),
+            light: LightParams::from_current(&p.light),
             equipment: p.equipment.clone(),
             coral: CoralParams::from_current(&p.coral),
             plume: p.plume.clone(),
@@ -265,7 +265,7 @@ impl World {
             pore: w.pore.clone(),
             temp_c: w.temp_c,
             volume_factor: w.volume_factor,
-            reg: w.reg.clone(),
+            reg: Registry::from_current(&w.reg),
             equip: Equipment::from_current(&w.equip),
             ledger: w.ledger,
             light_profile: w.light_profile.clone(),

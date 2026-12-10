@@ -21,9 +21,9 @@ use crate::fields::{N_FIELDS, PoreFields};
 use crate::grid::Grid;
 use crate::inventory::Ledger;
 use crate::light::{Lamp, LightField, Moonlight, N_BANDS, Schedule, TankClock};
-use crate::params::{EquipmentParams, LightParams, LiveRock, Microbe, PlumeParams, Start};
+use super::v21::{LightParams, Registry};
+use crate::params::{EquipmentParams, LiveRock, Microbe, PlumeParams, Start};
 use crate::plume::{Plume, PlumeDay};
-use crate::strain::Registry;
 
 /// What the upgrade says it changed, for `reef migrate`.
 pub const NOTE: &str = "format 12 upgraded to 13: the water is solved as a fluid (the hydro parameters from the program's defaults; physics.return_flow, physics.mean_flow, organic.u_settle and coral.canopy_flow are gone); the pumps are the program's three jets (return, overflow, wavemaker) where the program places them; the current is solved anew with the tank's corals in it; particles settle and lift by the shear at the bed";
@@ -234,7 +234,7 @@ impl Params {
             microbe: self.microbe,
             live_rock: self.live_rock,
             start: self.start,
-            light: self.light,
+            light: self.light.upgrade(),
             equipment: self.equipment,
             coral: self.coral.upgrade(),
             plume: self.plume,
@@ -251,7 +251,7 @@ impl Params {
             microbe: p.microbe.clone(),
             live_rock: p.live_rock.clone(),
             start: p.start.clone(),
-            light: p.light.clone(),
+            light: LightParams::from_current(&p.light),
             equipment: p.equipment.clone(),
             coral: CoralParams::from_current(&p.coral),
             plume: p.plume.clone(),
@@ -443,7 +443,7 @@ impl World {
             pore: self.pore,
             temp_c: self.temp_c,
             volume_factor: self.volume_factor,
-            reg: self.reg,
+            reg: self.reg.upgrade(),
             equip: self.equip.upgrade(pumps),
             ledger: self.ledger,
             light: LightField::default(),
@@ -486,7 +486,7 @@ impl World {
             pore: w.pore.clone(),
             temp_c: w.temp_c,
             volume_factor: w.volume_factor,
-            reg: w.reg.clone(),
+            reg: Registry::from_current(&w.reg),
             equip: Equipment::from_current(&w.equip),
             ledger: w.ledger,
             light_profile: w.light_profile.clone(),
