@@ -2592,6 +2592,12 @@ at lamp 1000).
   2026-12-09); the overflow therefore exports no animals.
 - No save format or protocol change. Not yet checked: the on-demand side-world check (the front
   layer's share of copepods and snails, the copepods' growth).
+- The trochus's starter brains fitted anew on the depth-crossing movement (owner, 2026-12-10):
+  `reef seed-forager trochus` on a copy of the owner's live tank at day 45 (40 snails, 2,000
+  steps, 2,000 tries a net; 4 min 49 s, 4 threads), the rule's moves now crossing through
+  `motion::move_animal`. MSE 0.0081 to 0.0110, agreement 24 to 32 % (the stock of 34fb643:
+  0.0116 to 0.0138, 17 to 27 %). Not checked in behaviour (no side-world run).
+
 ## Appendix: the rock design numbers of 2026-12-04 (stage 1, plan 5)
 
 Moved here from the plan when the plan was removed; `default.toml` cites it for `k_trap` and
