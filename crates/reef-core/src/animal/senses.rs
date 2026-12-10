@@ -1,10 +1,9 @@
 //! What an animal senses (design section 2; design 2026-12-08, section 2): what its species'
-//! rule reads (`sense_rule`), and the scent of the animals near it (`ScentMap`, for patch 2's
-//! foragers; no swarm rule reads it).
+//! rule reads (`sense_rule`), and the scent of the animals near it (`ScentMap`, available to
+//! species whose rules read it; neither current species' forager path builds it).
 
 use crate::animal::body::{drift_weight, film_weight, particle_weight, reachable_c};
 use crate::animal::brain::*;
-use crate::animal::forager::*;
 use crate::animal::rule::Rule;
 use crate::animal::species::{AnimalDef, SCENT_LEN};
 use crate::animal::{Animal, Animals, Forager, Layer3};
@@ -618,7 +617,7 @@ fn forager_light(w: &World, at: Depth, fx: i64, fy: i64) -> f64 {
 /// What a forager senses: the shared animal fields its rule reads, plus glass, blocked, surface
 /// and moon state. On the glass it tastes the glass's film, breathes and smells the front layer's
 /// water behind it and meets no current. Every entry is finite.
-pub(crate) fn sense_forager(w: &World, cache: &Cache, scent: &ScentMap, def: &AnimalDef, f: &Forager) -> [f32; S_IN] {
+pub(crate) fn sense_forager(w: &World, cache: &Cache, def: &AnimalDef, f: &Forager) -> [f32; S_IN] {
     use crate::animal::body::{o2_stress, tan_stress};
     let a = &f.a;
     let mut x = [0.0f32; S_IN];
@@ -670,7 +669,6 @@ pub(crate) fn sense_forager(w: &World, cache: &Cache, scent: &ScentMap, def: &An
     };
     x[SIN_TOUCH_CORAL] =
         [(0, 1), (-1, 0), (1, 0), (0, -1)].iter().any(|&(dx, dy)| spot_of(dx, dy) == Spot::Coral) as u8 as f32;
-    x[SIN_CROWD] = (1.0 + scent.crowd_at(layer, ex, ey).max(0.0)).ln();
     if !f.on_glass {
         let v = current_of(w, layer, ex, ey);
         let speed = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
@@ -687,8 +685,6 @@ pub(crate) fn sense_forager(w: &World, cache: &Cache, scent: &ScentMap, def: &An
     x[SIN_TAN_STRESS] = tan_stress(def, conc[Field::Tan as usize]) as f32;
     x[SIN_SINCE_MEAL] = (1.0 + a.since_meal_s.max(0.0) / 3600.0).ln() as f32;
     x[SIN_STAGE] = a.stage as f32;
-    let smell = scent.at(layer, ex, ey);
-    x[SIN_SCENT..SIN_SCENT + SCENT_LEN].copy_from_slice(&smell);
     (x[SIN_HEADING_X], x[SIN_HEADING_Y]) = (hx, hy);
     x[SIN_BLOCKED] = f.blocked as u8 as f32;
     x[SIN_DEPTH] = match at {
@@ -705,35 +701,6 @@ pub(crate) fn sense_forager(w: &World, cache: &Cache, scent: &ScentMap, def: &An
     }
     x[SIN_ONE] = 1.0;
     x
-}
-
-/// The old network's input order, used only until its callers are removed in the next task.
-pub(crate) fn legacy_forager_senses(x: &[f32; S_IN], f: &Forager) -> [f32; F_IN] {
-    let mut old = [0.0; F_IN];
-    old[..7].copy_from_slice(&x[..7]);
-    old[FIN_TASTE_FRONT] = x[SIN_TASTE_FRONT];
-    old[FIN_TASTE_BACK] = x[SIN_TASTE_BACK];
-    old[FIN_ON_SURFACE] = x[SIN_TOUCH_SOLID];
-    old[FIN_ON_GLASS] = x[SIN_ON_GLASS];
-    old[FIN_TOUCH_CORAL] = x[SIN_TOUCH_CORAL];
-    old[FIN_CROWD] = x[SIN_CROWD];
-    old[FIN_CURRENT] = x[SIN_CURRENT];
-    old[FIN_CURRENT_X] = x[SIN_CURRENT_X];
-    old[FIN_CURRENT_Y] = x[SIN_CURRENT_Y];
-    old[FIN_RESERVE] = x[SIN_RESERVE];
-    old[FIN_HARM] = x[SIN_HARM];
-    old[FIN_O2_STRESS] = x[SIN_O2_STRESS];
-    old[FIN_TAN_STRESS] = x[SIN_TAN_STRESS];
-    old[FIN_SINCE_MEAL] = x[SIN_SINCE_MEAL];
-    old[FIN_STAGE] = x[SIN_STAGE];
-    old[FIN_SCENT..FIN_SCENT + SCENT_LEN].copy_from_slice(&x[SIN_SCENT..SIN_SCENT + SCENT_LEN]);
-    old[FIN_HEADING_X] = x[SIN_HEADING_X];
-    old[FIN_HEADING_Y] = x[SIN_HEADING_Y];
-    old[FIN_GAIN] = f.gain;
-    old[FIN_BLOCKED] = x[SIN_BLOCKED];
-    old[FIN_DEPTH] = x[SIN_DEPTH];
-    old[FIN_ONE] = x[SIN_ONE];
-    old
 }
 
 #[cfg(test)]
@@ -1259,21 +1226,20 @@ pub(crate) mod tests {
         let w = crate::testutil::small_world(7);
         let (fx, fy) = open_front_cell(&w);
         let cache = w.build_cache();
-        let scent = ScentMap::build(&w.animals, &w);
         let mut f = crate::animal::tests::forager(0, fx as f32 + 0.5, fy as f32 + 0.5);
         f.a.layer = Layer3::Front;
         f.a.heading = 1.25;
         f.on_glass = true;
         f.blocked = true;
-        let x: [f32; S_IN] = sense_forager(&w, &cache, &scent, &w.animals.defs[1], &f);
+        let x: [f32; S_IN] = sense_forager(&w, &cache, &w.animals.defs[1], &f);
         assert_eq!((x[SIN_ON_GLASS], x[SIN_DEPTH], x[SIN_BLOCKED]), (1.0, 1.0, 1.0));
         assert_eq!((x[SIN_HEADING_X], x[SIN_HEADING_Y]), (1.25f32.cos(), 1.25f32.sin()));
         assert_eq!(x[SIN_MOON_LIT], crate::light::moon_lit(w.clock.unix_s(w.step)) as f32);
         assert_eq!(x[SIN_AT_WATER_SURFACE], 0.0);
         f.blocked = false;
-        assert_eq!(sense_forager(&w, &cache, &scent, &w.animals.defs[1], &f)[SIN_BLOCKED], 0.0);
+        assert_eq!(sense_forager(&w, &cache, &w.animals.defs[1], &f)[SIN_BLOCKED], 0.0);
         f.a.y = 0.5;
-        assert_eq!(sense_forager(&w, &cache, &scent, &w.animals.defs[1], &f)[SIN_AT_WATER_SURFACE], 1.0);
+        assert_eq!(sense_forager(&w, &cache, &w.animals.defs[1], &f)[SIN_AT_WATER_SURFACE], 1.0);
     }
 
     #[test]
@@ -1286,15 +1252,14 @@ pub(crate) mod tests {
         put_phototroph_film(&mut w, slot, rich);
         let mut f = crate::animal::tests::forager(0, fx as f32 + 0.5, fy as f32 + 0.5);
         (f.a.layer, f.on_glass) = (Layer3::Front, true);
-        let scent = ScentMap::build(&w.animals, &w);
-        let x = sense_forager(&w, &cache, &scent, &w.animals.defs[1], &f);
+        let x = sense_forager(&w, &cache, &w.animals.defs[1], &f);
         assert_eq!((x[SIN_ON_GLASS], x[SIN_DEPTH], x[SIN_ONE], x[SIN_TOUCH_SOLID]), (1.0, 1.0, 1.0, 1.0));
         assert!(x[SIN_FOOD_HERE] > 0.0 && x[SIN_TASTE_BACK] < 0.0, "the glass is richer than the water behind: {x:?}");
         assert_eq!((x[SIN_CURRENT], x[SIN_TASTE_FRONT]), (0.0, 0.0));
         assert!(x.iter().all(|v| v.is_finite()));
         // from the front layer's water before it, the glass tastes richer frontwards
         f.on_glass = false;
-        let y = sense_forager(&w, &cache, &scent, &w.animals.defs[1], &f);
+        let y = sense_forager(&w, &cache, &w.animals.defs[1], &f);
         assert!(y[SIN_TASTE_FRONT] > 0.0 && y[SIN_DEPTH] == 0.5 && y[SIN_ON_GLASS] == 0.0);
     }
 
@@ -1305,8 +1270,7 @@ pub(crate) mod tests {
         let (sx, sy) = front_sand_cell(&w);
         let mut f = crate::animal::tests::forager(0, sx as f32 + 0.5, sy as f32 + 0.5);
         (f.a.layer, f.on_glass) = (Layer3::Front, true);
-        let scent = ScentMap::build(&w.animals, &w);
-        let x = sense_forager(&w, &cache, &scent, &w.animals.defs[1], &f);
+        let x = sense_forager(&w, &cache, &w.animals.defs[1], &f);
         assert_eq!((x[SIN_TOUCH_SOLID], x[SIN_FOOD_HERE]), (0.0, 0.0));
         assert!(x.iter().all(|v| v.is_finite()), "{x:?}");
         // and at the tank's edges, in every layer
@@ -1314,7 +1278,7 @@ pub(crate) mod tests {
         for (layer, x0, y0) in [(Layer3::Rock, 0.0, 0.0), (Layer3::Back, fw as f32 - 0.01, fh as f32 - 0.01)] {
             let mut g = crate::animal::tests::forager(1, x0, y0);
             g.a.layer = layer;
-            let x = sense_forager(&w, &cache, &scent, &w.animals.defs[1], &g);
+            let x = sense_forager(&w, &cache, &w.animals.defs[1], &g);
             assert!(x.iter().all(|v| v.is_finite()), "{layer:?}: {x:?}");
         }
     }

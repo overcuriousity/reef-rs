@@ -46,10 +46,10 @@ impl Rule {
 
     /// The animal's outputs (as `move_animal`, `intake` and `breed` read them, each from 0 to 1,
     /// a direction's 0.5 being none) from what it senses, its dials and its species' body.
-    pub fn decide(self, x: &[f32; S_IN], d: &Dials, body: &AnimalBody, _state: &mut RuleState) -> [f32; S_OUT] {
+    pub fn decide(self, x: &[f32; S_IN], d: &Dials, body: &AnimalBody, state: &mut RuleState) -> [f32; S_OUT] {
         match self {
             Rule::Tisbe => tisbe(x, d, body),
-            Rule::Trochus => unreachable!("the trochus decision tree is installed with its live controller"),
+            Rule::Trochus => trochus(x, d, body, state),
         }
     }
 }
@@ -145,6 +145,73 @@ fn tisbe(x: &[f32; S_IN], d: &Dials, body: &AnimalBody) -> [f32; S_OUT] {
     let (front, back) = (sat(x[SIN_TASTE_FRONT]), sat(x[SIN_TASTE_BACK]));
     if front.max(back) > f + TISBE_CROSS_GAIN {
         o[SOUT_CROSS] = if front >= back { 1.0 } else { 0.0 };
+    }
+    o
+}
+
+/// The trochus's grazing, escape, depth-crossing, surface avoidance, rest and spawning rule.
+/// Its six dials and the fixed author's calls are frozen in `docs/params-changelog.md`.
+fn trochus(x: &[f32; S_IN], d: &Dials, body: &AnimalBody, state: &mut RuleState) -> [f32; S_OUT] {
+    const FOOD_HALF: usize = 0;
+    const LEAST_SPEED: usize = 1;
+    const GRADIENT_MIN: usize = 2;
+    const CROSS_GAIN: usize = 3;
+    const BLOCKED_ESCAPE_STEPS: usize = 4;
+    const DAY_SPEED: usize = 5;
+    let d = &d.0;
+    let mut o = [0.5f32; S_OUT];
+    o[SOUT_HOLD] = 1.0;
+    o[SOUT_EAT] = 1.0;
+    o[SOUT_JUMP] = 0.0;
+    o[SOUT_BREED] = if x[SIN_STAGE] >= 1.0
+        && x[SIN_RESERVE] * body.reserve_max as f32 >= body.brood_reserve as f32 - 1.0e-4
+        && x[SIN_LIGHT] < 0.05
+        && x[SIN_MOON_LIT] <= 0.05
+    {
+        1.0
+    } else {
+        0.0
+    };
+    if x[SIN_BLOCKED] > 0.5 {
+        state.blocked_steps = state.blocked_steps.saturating_add(1);
+    } else {
+        state.blocked_steps = 0;
+    }
+    if state.blocked_steps >= d[BLOCKED_ESCAPE_STEPS].round().max(1.0) as u32 {
+        state.blocked_steps = 0;
+        o[SOUT_HOLD] = 0.0;
+        o[SOUT_SPEED] = 0.0;
+        return o;
+    }
+    let base = (1.0 / (1.0 + x[SIN_FOOD_HERE].max(0.0) / d[FOOD_HALF])).max(d[LEAST_SPEED]);
+    o[SOUT_SPEED] = if x[SIN_LIGHT] >= 0.05 { base * d[DAY_SPEED] } else { base };
+    let (gx, gy) = (x[SIN_TASTE_RIGHT] - x[SIN_TASTE_LEFT], x[SIN_TASTE_DOWN] - x[SIN_TASTE_UP]);
+    let len = (gx * gx + gy * gy).sqrt();
+    let (hx, hy) = (x[SIN_HEADING_X], x[SIN_HEADING_Y]);
+    let (dx, dy) = if x[SIN_AT_WATER_SURFACE] > 0.5 {
+        (0.0, 1.0)
+    } else if len > d[GRADIENT_MIN] {
+        (gx / len, gy / len)
+    } else if x[SIN_BLOCKED] > 0.5 {
+        (-hy, hx)
+    } else {
+        (hx, hy)
+    };
+    o[SOUT_DIR_X] = (0.5 + 0.5 * dx).clamp(0.0, 1.0);
+    o[SOUT_DIR_Y] = (0.5 + 0.5 * dy).clamp(0.0, 1.0);
+    o[SOUT_CROSS] = if x[SIN_TASTE_FRONT] > d[CROSS_GAIN] {
+        1.0
+    } else if x[SIN_TASTE_BACK] > d[CROSS_GAIN] {
+        0.0
+    } else {
+        0.5
+    };
+    if x[SIN_ON_GLASS] > 0.5 && x[SIN_FOOD_HERE] <= 0.0 && x[SIN_SINCE_MEAL] >= 25.0f32.ln() {
+        o[SOUT_CROSS] = 0.0;
+    }
+    if x[SIN_HARM] >= 0.1 {
+        o[SOUT_SPEED] = 0.0;
+        o[SOUT_CROSS] = 0.5;
     }
     o
 }
@@ -334,5 +401,109 @@ mod tests {
         let room = 0.6f64 * 2.0e-6;
         x[SIN_RESERVE] = ((0.6f64 * 2.0e-6) / room) as f32 - f32::EPSILON;
         assert_eq!(decide(&x, &top)[SOUT_BREED], 1.0, "a full reserve breeds at the top of the range");
+    }
+
+    fn trochus(x: &mut [f32; S_IN], state: &mut RuleState) -> [f32; S_OUT] {
+        let def = built_in_animals().remove(1);
+        Rule::Trochus.decide(x, &starting_dials(&def.dials), &def.body, state)
+    }
+
+    #[test]
+    fn trochus_holds_eats_and_grazes_slowly_in_food_and_by_day() {
+        let (mut x, mut state) = ([0.0; S_IN], RuleState::default());
+        let o = trochus(&mut x, &mut state);
+        assert_eq!((o[SOUT_HOLD], o[SOUT_EAT], o[SOUT_JUMP], o[SOUT_BREED], o[SOUT_SPEED]), (1.0, 1.0, 0.0, 0.0, 1.0));
+        x[SIN_LIGHT] = 1.0;
+        assert_eq!(trochus(&mut x, &mut state)[SOUT_SPEED], 0.65);
+        x[SIN_FOOD_HERE] = 0.5;
+        assert!((trochus(&mut x, &mut state)[SOUT_SPEED] - 0.325).abs() < 1e-6);
+        x[SIN_LIGHT] = 0.0;
+        assert!((trochus(&mut x, &mut state)[SOUT_SPEED] - 0.5).abs() < 1e-6);
+        x[SIN_FOOD_HERE] = 1.0e6;
+        assert_eq!(trochus(&mut x, &mut state)[SOUT_SPEED], 0.2);
+    }
+
+    #[test]
+    fn trochus_follows_taste_heading_and_a_right_turn_when_blocked() {
+        let (mut x, mut state) = ([0.0; S_IN], RuleState::default());
+        (x[SIN_HEADING_X], x[SIN_HEADING_Y]) = (0.6, -0.8);
+        let o = trochus(&mut x, &mut state);
+        assert!((o[SOUT_DIR_X] - 0.8).abs() < 1e-6 && (o[SOUT_DIR_Y] - 0.1).abs() < 1e-6);
+        x[SIN_TASTE_DOWN] = 0.3;
+        let o = trochus(&mut x, &mut state);
+        assert_eq!((o[SOUT_DIR_X], o[SOUT_DIR_Y]), (0.5, 1.0), "down the taste gradient");
+        x[SIN_TASTE_DOWN] = 0.0;
+        x[SIN_BLOCKED] = 1.0;
+        let o = trochus(&mut x, &mut state);
+        assert!((o[SOUT_DIR_X] - 0.9).abs() < 1e-6 && (o[SOUT_DIR_Y] - 0.8).abs() < 1e-6);
+        assert_eq!((o[SOUT_HOLD], state.blocked_steps), (1.0, 1), "one blockage turns, not drops");
+    }
+
+    #[test]
+    fn trochus_drops_only_after_a_persistent_blockage() {
+        let (mut x, mut state) = ([0.0; S_IN], RuleState::default());
+        x[SIN_BLOCKED] = 1.0;
+        state.blocked_steps = 10;
+        assert_eq!(trochus(&mut x, &mut state)[SOUT_HOLD], 1.0);
+        assert_eq!(state.blocked_steps, 11);
+        let o = trochus(&mut x, &mut state);
+        assert_eq!((o[SOUT_HOLD], o[SOUT_SPEED], o[SOUT_CROSS], state.blocked_steps), (0.0, 0.0, 0.5, 0));
+        x[SIN_BLOCKED] = 0.0;
+        state.blocked_steps = 8;
+        trochus(&mut x, &mut state);
+        assert_eq!(state.blocked_steps, 0);
+    }
+
+    #[test]
+    fn trochus_crosses_towards_a_clear_depth_advantage_and_leaves_bare_hungry_glass() {
+        let (mut x, mut state) = ([0.0; S_IN], RuleState::default());
+        assert_eq!(trochus(&mut x, &mut state)[SOUT_CROSS], 0.5);
+        x[SIN_TASTE_FRONT] = 0.1001;
+        assert_eq!(trochus(&mut x, &mut state)[SOUT_CROSS], 1.0);
+        x[SIN_TASTE_FRONT] = 0.0;
+        x[SIN_TASTE_BACK] = 0.1001;
+        assert_eq!(trochus(&mut x, &mut state)[SOUT_CROSS], 0.0);
+        x[SIN_TASTE_BACK] = 0.0;
+        x[SIN_ON_GLASS] = 1.0;
+        x[SIN_SINCE_MEAL] = 25.0f32.ln();
+        assert_eq!(trochus(&mut x, &mut state)[SOUT_CROSS], 0.0);
+        x[SIN_FOOD_HERE] = 0.001;
+        assert_eq!(trochus(&mut x, &mut state)[SOUT_CROSS], 0.5);
+        x[SIN_FOOD_HERE] = 0.0;
+        x[SIN_SINCE_MEAL] = 24.0f32.ln();
+        assert_eq!(trochus(&mut x, &mut state)[SOUT_CROSS], 0.5);
+    }
+
+    #[test]
+    fn trochus_leaves_the_surface_and_rests_when_harmed() {
+        let (mut x, mut state) = ([0.0; S_IN], RuleState::default());
+        x[SIN_AT_WATER_SURFACE] = 1.0;
+        let o = trochus(&mut x, &mut state);
+        assert_eq!((o[SOUT_DIR_X], o[SOUT_DIR_Y]), (0.5, 1.0));
+        x[SIN_HARM] = 0.1;
+        x[SIN_TASTE_FRONT] = 1.0;
+        let o = trochus(&mut x, &mut state);
+        assert_eq!((o[SOUT_SPEED], o[SOUT_HOLD], o[SOUT_CROSS]), (0.0, 1.0, 0.5));
+    }
+
+    #[test]
+    fn trochus_requests_spawning_only_for_a_dark_rested_adult_under_a_dim_moon() {
+        let (mut x, mut state) = ([0.0; S_IN], RuleState::default());
+        x[SIN_STAGE] = 1.0;
+        x[SIN_RESERVE] = 0.5;
+        assert_eq!(trochus(&mut x, &mut state)[SOUT_BREED], 1.0);
+        for (stage, reserve, light, moon) in [(0.0, 0.5, 0.0, 0.0), (1.0, 0.49, 0.0, 0.0), (1.0, 0.5, 0.05, 0.0), (1.0, 0.5, 0.0, 0.0501)] {
+            (x[SIN_STAGE], x[SIN_RESERVE], x[SIN_LIGHT], x[SIN_MOON_LIT]) = (stage, reserve, light, moon);
+            assert_eq!(trochus(&mut x, &mut state)[SOUT_BREED], 0.0);
+        }
+    }
+
+    #[test]
+    fn trochus_decisions_and_state_are_deterministic() {
+        let mut x = [0.0; S_IN];
+        x[SIN_BLOCKED] = 1.0;
+        let (mut a, mut b) = (RuleState { blocked_steps: 4 }, RuleState { blocked_steps: 4 });
+        assert_eq!(trochus(&mut x, &mut a), trochus(&mut x, &mut b));
+        assert_eq!(a, b);
     }
 }

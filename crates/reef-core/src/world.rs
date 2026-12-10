@@ -2095,28 +2095,24 @@ impl World {
         self.animals.list = list;
     }
 
-    /// The foragers' turn of a step, after the swarm's (design sections 1 to 5). Every step
-    /// each forager senses (`sense_forager`, with the scent of all animals), thinks
-    /// (`ForagerBrain::think`) and moves (`move_forager`), side by side; one that reaches the
-    /// overflow leaves the tank, booked as exported. On the body steps, in forager order, each
-    /// eats (on the glass the film of its tile, `graze_slot`; elsewhere `intake`), breathes,
-    /// grows and may die (`body_step`, booked as the swarm's), and learns from its gain and the
-    /// harm it took (`ForagerBrain::learn`). The foragers together breathe at most
-    /// `coral.uptake_share` of the open water's oxygen in a body step, by what each asks.
-    /// Foragers do not breed yet (patch 2c). Returns whether the count of living glass walkers
-    /// went to or from 0, so that the caller drops the cache (the glass's stand-in follows it).
+    /// The foragers' turn of a step, after the swarm's. Every step each forager senses only its
+    /// rule's fields, decides by its statically dispatched species rule and moves (`move_forager`),
+    /// side by side; one that reaches the overflow leaves the tank, booked as exported. On the body
+    /// steps, in forager order, each eats (on the glass the film of its tile, `graze_slot`; elsewhere
+    /// `intake`), breathes, grows and may die (`body_step`, booked as the swarm's). The foragers
+    /// together breathe at most `coral.uptake_share` of the open water's oxygen in a body step, by
+    /// what each asks. Returns whether the count of living glass walkers went to or from 0, so that
+    /// the caller drops the cache (the glass's stand-in follows it).
     fn foragers_turn(&mut self, cache: &Cache) -> bool {
         use crate::animal::brain::{S_OUT, SOUT_BREED, SOUT_EAT};
         use crate::animal::crawl::move_forager;
-        use crate::animal::forager::to_outputs;
         use crate::animal::motion::Moved;
-        use crate::animal::senses::{ScentMap, legacy_forager_senses, sense_forager};
+        use crate::animal::senses::sense_forager;
         use crate::animal::species::AnimalPlan;
         if self.animals.foragers.is_empty() {
             return false;
         }
         let walkers_before = self.animals.forager_count(true) > 0;
-        let scent = ScentMap::build(&self.animals, self);
         let mut foragers = std::mem::take(&mut self.animals.foragers);
         let world = &*self;
         let moved: Vec<([f32; S_OUT], Moved)> = foragers
@@ -2124,7 +2120,12 @@ impl World {
             .map(|f| {
                 let out = match world.animals.defs.get(f.a.species as usize) {
                     Some(def) if def.plan == AnimalPlan::Forager => {
-                        to_outputs(&f.brain.think(&legacy_forager_senses(&sense_forager(world, cache, &scent, def, f), f)))
+                        def.rule.expect("forager rule").decide(
+                            &sense_forager(world, cache, def, f),
+                            &f.a.dials,
+                            &def.body,
+                            &mut f.state,
+                        )
                     }
                     _ => {
                         let mut still = [0.5; S_OUT];
@@ -2177,8 +2178,7 @@ impl World {
     /// One body step of forager `f` (`foragers_turn`) by its eating output `eat` and its
     /// breeding output `breed`, with `o2_share` of the oxygen it asks: it eats (on the glass the
     /// film of its tile, `graze_slot`; elsewhere `intake`), breathes, grows and may die
-    /// (`body_step`), all booked into the world, and learns from its gain and the harm it took.
-    /// A living one then passes to its next stage when its age says so (`advance_stage`), rests
+    /// (`body_step`), all booked into the world. A living one then passes to its next stage when its age says so (`advance_stage`), rests
     /// `dt_s` less, and may spawn (`spawn::spawn`): a female's eggs become a cohort in the open
     /// water, a male's sperm carbon becomes particles and its count the water's active sperm.
     /// Returns whether it lives.
@@ -2194,7 +2194,6 @@ impl World {
         use crate::animal::body::{AnimalEnv, Intake, body_step, graze_slot, intake};
         use crate::animal::senses::{fine_cell, glass_slot, water_conc};
         const SALT_FORAGER_BODY: u64 = 0xA41B_0003;
-        let dt_d = dt_s / 86_400.0;
         let Some(def) = self.animals.defs.get(f.a.species as usize) else { return true };
         let (fx, fy) = fine_cell(self, f.a.x, f.a.y);
         let ate = if f.on_glass {
@@ -2210,23 +2209,19 @@ impl World {
         let env = AnimalEnv { temp_c: self.temp_c, conc: water_conc(self, cache, layer, fx / FINE, fy / FINE), slot: None };
         let draw = crate::rng::Rng::new(self.cfg.seed ^ SALT_FORAGER_BODY, self.step, f.a.id).unit();
         let r = body_step(def, &f.a, &ate, &env, o2_share, draw, dt_s);
-        let (real, assim) = (u64::from(def.represents), def.body.assim);
+        let real = u64::from(def.represents);
         self.book_animal_out(&r);
         self.animals.today.ate(f.a.species, r.ate_c);
         if r.died {
             self.animals.today.died += real;
             return false;
         }
-        let gain = if f.a.c > 0.0 { r.ate_c * assim / f.a.c / dt_d } else { 0.0 };
-        let harm_gained = f64::from(r.d_harm.max(0.0)) / dt_d;
         f.a.c += r.d_c;
         f.a.reserve = (f.a.reserve + r.d_reserve).max(0.0);
         f.a.harm = (f.a.harm + r.d_harm).clamp(0.0, 1.0);
         if r.ate_c > 0.0 {
             f.a.since_meal_s = 0.0;
         }
-        f.gain = (1.0 + gain.max(0.0)).ln() as f32;
-        f.brain.learn(f.gain, harm_gained as f32);
         let def = &self.animals.defs[f.a.species as usize];
         crate::animal::breed::advance_stage(def, &mut f.a);
         f.a.brood_s = (f.a.brood_s - dt_s).max(0.0);
@@ -4562,6 +4557,30 @@ mod tests {
         assert!((organic_c(&w) / organic_c(&without) - 1.0).abs() < 1e-12);
         assert!(w.inventory().rel_diff(without.inventory()) < 1e-12);
         w.animals.check().unwrap();
+    }
+
+    #[test]
+    fn a_trochus_moves_by_its_rule_in_a_world_step_without_matter_drift() {
+        use crate::animal::Forager;
+        use crate::animal::forager::{ForagerBrain, ForagerNet};
+        use crate::animal::rule::RuleState;
+        use crate::animal::senses::tests::above_rock;
+        let mut w = small_world_without_rock_trochus(7);
+        let sp = w.animals.defs.iter().position(|d| d.name == "trochus").unwrap();
+        let def = w.animals.defs[sp].clone();
+        let ((fx, fy), _) = above_rock(&w);
+        let mut f = Forager::of(&def, sp as u16, 50, ForagerBrain::new(ForagerNet::naive(), None));
+        (f.a.x, f.a.y) = (fx as f32 + 0.5, fy as f32 + 0.5);
+        f.a.reserve = 0.5 * f.a.c * def.body.reserve_max;
+        let before = (f.a.x, f.a.y);
+        w.animals.foragers.push(f);
+        let start = w.inventory();
+        w.step();
+        let f = &w.animals.foragers[0];
+        assert_ne!((f.a.x, f.a.y), before, "the rule asked the existing motor to move");
+        assert!(f.a.dials.is_finite());
+        assert_eq!(f.state, RuleState::default());
+        assert!(w.drift_since(start) < 1e-12, "drift {}", w.drift_since(start));
     }
 
     #[test]
@@ -9049,22 +9068,26 @@ mod tests {
         assert_eq!(w.animals.foragers[0].a.stage, 1);
     }
 
-    /// An adult trochus of the given sex at (x, y), its reserve full and its net wanting to
-    /// spawn (the breeding output's bias +5).
+    /// An adult trochus of the given sex at (x, y), its reserve full.
     pub(crate) fn spawner(id: u64, x: f32, y: f32, female: bool, def: &crate::animal::species::AnimalDef) -> crate::animal::Forager {
-        use crate::animal::forager::{F_OUT, FOUT_BREED, ForagerBrain, N_W};
         let mut f = crate::animal::tests::forager(id, x, y);
         f.female = female;
         f.a.reserve = def.body.reserve_max * f.a.c;
-        let mut net = f.brain.net.clone();
-        net.w[N_W - F_OUT + FOUT_BREED] = 5.0;
-        f.brain = ForagerBrain::new(net, None);
         f
+    }
+
+    fn dark_dim_moon(w: &mut World) {
+        w.equip.lamp.channels.iter_mut().for_each(|c| c.max_umol = 0.0);
+        w.equip.moon.levels.fill(0.0);
+        while crate::light::moon_lit(w.clock.unix_s(w.step)) > 0.05 {
+            w.clock.start_unix_s += 3600;
+        }
     }
 
     #[test]
     fn spawning_conserves_matter() {
         let mut w = small_world_without_snails();
+        dark_dim_moon(&mut w);
         let ((x, y), _) = crate::animal::senses::tests::above_rock(&w);
         let def = w.animals.defs[1].clone();
         w.animals.foragers.push(spawner(0, x as f32 + 0.5, y as f32 + 0.5, true, &def));
@@ -9143,6 +9166,7 @@ mod tests {
     #[test]
     fn a_lone_female_leaves_only_particles() {
         let mut w = small_world_without_snails();
+        dark_dim_moon(&mut w);
         let ((x, y), _) = crate::animal::senses::tests::above_rock(&w);
         let def = w.animals.defs[1].clone();
         w.animals.foragers.push(spawner(0, x as f32 + 0.5, y as f32 + 0.5, true, &def));
@@ -9188,6 +9212,7 @@ mod tests {
     #[test]
     fn the_water_turn_conserves_matter() {
         let mut w = small_world_without_snails();
+        dark_dim_moon(&mut w);
         w.equip.skimmer.on = true;
         let ((x, y), _) = crate::animal::senses::tests::above_rock(&w);
         let def = w.animals.defs[1].clone();
@@ -9205,7 +9230,7 @@ mod tests {
     }
 
     #[test]
-    fn a_forager_learns_from_what_it_eats() {
+    fn a_forager_eats_without_learning() {
         let mut w = small_world_without_snails();
         let ((x, y), slot) = crate::animal::senses::tests::above_rock(&w);
         let crowd = w.build_cache().vol.crowd_m3[slot];
@@ -9225,8 +9250,8 @@ mod tests {
             run_until_body_step(&mut w);
         }
         let f = &w.animals.foragers[0];
-        assert!(f.gain > 0.0, "it ate");
-        assert!(f.brain.learned_change() > 0.0 && f.brain.mind.last_m > 0.0);
+        assert!(w.animals.today.eaten_c_of(1) > 0.0, "it ate");
+        assert_eq!((f.gain, f.brain.learned_change(), f.brain.mind.last_m), (0.0, 0.0, 0.0), "no gain sense or learning remains");
         assert!(w.drift_since(start) < 1e-12);
     }
 

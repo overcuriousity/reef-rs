@@ -59,6 +59,7 @@ impl Animals {
                     .map_or(true, |d| crate::animal::spawn::female_of(d, seed, f.a.id));
                 crate::animal::Forager {
                     a: f.a,
+                    state: crate::animal::rule::RuleState::default(),
                     brain: f.brain,
                     on_glass: f.on_glass,
                     gain: f.gain,

@@ -256,6 +256,7 @@ impl Animals {
             .into_iter()
             .map(|f| crate::animal::Forager {
                 a: f.a.upgrade(),
+                state: crate::animal::rule::RuleState::default(),
                 brain: f.brain,
                 on_glass: f.on_glass,
                 gain: f.gain,

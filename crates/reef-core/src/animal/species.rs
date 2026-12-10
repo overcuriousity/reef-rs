@@ -16,7 +16,7 @@ pub const SCENT_LEN: usize = 4;
 pub enum AnimalPlan {
     /// Many small animals, each run by its species' rule with inherited dials.
     Swarm,
-    /// Single animals, each run by a network with memory that learns in life (`animal::forager`).
+    /// Single animals, each run by its species' rule with inherited dials and explicit state.
     Forager,
 }
 
@@ -132,8 +132,7 @@ pub struct AnimalDef {
     pub origin: String,
     pub plan: AnimalPlan,
     pub scent: [f32; SCENT_LEN],
-    /// The rule its animals behave by, and its dials in the rule's order: `Some` for a swarm
-    /// species; a forager has none (it runs on a network).
+    /// The rule its animals behave by, and its dials in the rule's order.
     pub rule: Option<Rule>,
     pub dials: Vec<DialDef>,
     /// What only a forager species has: `Some` exactly when `plan` is `Forager`.

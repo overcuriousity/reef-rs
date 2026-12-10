@@ -10,7 +10,6 @@ pub mod breed;
 pub mod larvae;
 pub mod motion;
 pub mod rule;
-pub mod seed;
 pub mod senses;
 pub mod spawn;
 pub mod species;
@@ -19,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::inventory::{Elements, biomass_elements};
 use forager::{ForagerBrain, ForagerNet};
-use rule::Dials;
+use rule::{Dials, RuleState};
 use species::{AnimalDef, AnimalPlan, SCENT_LEN};
 
 /// A life stage, as an index into `AnimalDef::stages` (`Group::stage` holds it as a number).
@@ -71,11 +70,13 @@ pub struct Animal {
     pub on_face: bool,
 }
 
-/// One forager (framework design, section 1): a single animal, its body and place those of the
-/// swarm's animals (`a`, whose dials are unused), run by its brain.
+/// One forager: a single animal, its body and place those of the swarm's animals (`a`), run by
+/// its species' rule, inherited dials and explicit rule state. The legacy brain and gain remain
+/// stored only while the format-17 records are frozen.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Forager {
     pub a: Animal,
+    pub state: RuleState,
     pub brain: ForagerBrain,
     /// Standing on the inside of the front pane before its cell; only ever with `a.layer` the
     /// front layer (owner, 2026-12-09: a flag, not a place of depth of its own).
@@ -243,6 +244,7 @@ impl Forager {
                 on_surface: true,
                 on_face: false,
             },
+            state: RuleState::default(),
             brain,
             on_glass: false,
             gain: 0.0,
@@ -424,6 +426,7 @@ pub(crate) mod tests {
                 on_surface: true,
                 ..animal(id, x, y)
             },
+            state: RuleState::default(),
             brain: forager::ForagerBrain::new(forager::ForagerNet::naive(), None),
             on_glass: false,
             gain: 0.0,
