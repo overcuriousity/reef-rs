@@ -4,12 +4,16 @@
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::behaviour::{DialDef, Dials, N_DIALS, starting_dials};
 use crate::animal::brain::*;
 use crate::animal::species::AnimalBody;
-use crate::rng::Rng;
 
-/// How many dials an animal carries; a species whose rule has fewer leaves the rest at 0.
-pub const N_DIALS: usize = 6;
+/// Persistent state of an animal's rule; not inherited.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuleState {
+    pub blocked_steps: u32,
+}
+
 /// Tisbe's dials, in the order of `Dials` (design 2026-12-09).
 pub const DIAL_NIGHT_LIGHT: usize = 0;
 pub const DIAL_FOOD_HALF: usize = 1;
@@ -17,48 +21,6 @@ pub const DIAL_TURN_MOST: usize = 2;
 pub const DIAL_RISE_SPEED: usize = 3;
 pub const DIAL_RISE_HEIGHT: usize = 4;
 pub const DIAL_BREED_RESERVE: usize = 5;
-
-/// An animal's dials: the numbers its species' rule runs on, inherited with mutation.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Dials(pub [f32; N_DIALS]);
-
-/// One dial of a species: its name, the value a new tank's animals start with, and the range
-/// mutation keeps it in (the species file, with sources).
-#[derive(Clone, Debug, PartialEq)]
-pub struct DialDef {
-    pub name: String,
-    pub start: f32,
-    pub min: f32,
-    pub max: f32,
-}
-
-/// The dials a new tank's animals of a species start with.
-pub fn starting_dials(defs: &[DialDef]) -> Dials {
-    let mut d = [0.0; N_DIALS];
-    for (v, def) in d.iter_mut().zip(defs) {
-        *v = def.start;
-    }
-    Dials(d)
-}
-
-impl Dials {
-    /// Whether every dial is a number.
-    pub fn is_finite(&self) -> bool {
-        self.0.iter().all(|v| v.is_finite())
-    }
-
-    /// A young animal's dials: each of the species' dials multiplied by `exp(sigma × gauss)`
-    /// from `rng` and kept within its range (author's call, 2026-12-08). Dials the species does
-    /// not have stay as they are.
-    pub fn mutated(&self, defs: &[DialDef], rng: &mut Rng, sigma: f32) -> Dials {
-        let mut d = *self;
-        for (v, def) in d.0.iter_mut().zip(defs) {
-            let moved = *v * (sigma * rng.gauss() as f32).exp();
-            *v = if moved.is_finite() { moved.clamp(def.min, def.max) } else { def.start };
-        }
-        d
-    }
-}
 
 /// How much better, as a share of the food-half saturation `f` (food / (food + `food_half`)), the
 /// food of the place in front or behind must be than where it stands for Tisbe to cross there
@@ -70,6 +32,7 @@ pub const TISBE_CROSS_GAIN: f32 = 0.1;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub enum Rule {
     Tisbe,
+    Trochus,
 }
 
 impl Rule {
@@ -77,14 +40,16 @@ impl Rule {
     pub fn dial_names(self) -> &'static [&'static str] {
         match self {
             Rule::Tisbe => &["night_light", "food_half", "turn_most", "rise_speed", "rise_height", "breed_reserve"],
+            Rule::Trochus => &["food_half", "least_speed", "gradient_min", "cross_gain", "blocked_escape_steps", "day_speed"],
         }
     }
 
     /// The animal's outputs (as `move_animal`, `intake` and `breed` read them, each from 0 to 1,
     /// a direction's 0.5 being none) from what it senses, its dials and its species' body.
-    pub fn decide(self, x: &[f32; S_IN], d: &Dials, body: &AnimalBody) -> [f32; S_OUT] {
+    pub fn decide(self, x: &[f32; S_IN], d: &Dials, body: &AnimalBody, _state: &mut RuleState) -> [f32; S_OUT] {
         match self {
             Rule::Tisbe => tisbe(x, d, body),
+            Rule::Trochus => unreachable!("the trochus decision tree is installed with its live controller"),
         }
     }
 }
@@ -208,7 +173,7 @@ mod tests {
     }
 
     fn decide(x: &[f32; S_IN], d: &Dials) -> [f32; S_OUT] {
-        Rule::Tisbe.decide(x, d, &body())
+        Rule::Tisbe.decide(x, d, &body(), &mut RuleState::default())
     }
 
     /// Its direction as an angle (x along the tank, y down) from outputs 0 and 1.
@@ -369,35 +334,5 @@ mod tests {
         let room = 0.6f64 * 2.0e-6;
         x[SIN_RESERVE] = ((0.6f64 * 2.0e-6) / room) as f32 - f32::EPSILON;
         assert_eq!(decide(&x, &top)[SOUT_BREED], 1.0, "a full reserve breeds at the top of the range");
-    }
-
-    #[test]
-    fn mutated_dials_stay_in_range_over_many_broods() {
-        let defs: Vec<DialDef> = Rule::Tisbe
-            .dial_names()
-            .iter()
-            .zip([
-                (0.5, 0.005, 0.5),
-                (9.2e-3, 9.2e-4, 9.2e-2),
-                (1.5, 0.2, 3.14),
-                (0.3, 0.05, 1.0),
-                (0.15, 0.05, 1.0),
-                (0.35, 0.35, 0.6),
-            ])
-            .map(|(name, (start, min, max))| DialDef { name: name.to_string(), start, min, max })
-            .collect();
-        let start = starting_dials(&defs);
-        assert_eq!(start.0[DIAL_NIGHT_LIGHT], 0.5, "a dial may start at its bound");
-        let mut d = start;
-        for k in 0..10_000u64 {
-            d = d.mutated(&defs, &mut Rng::new(1, k, 0), 0.5);
-            for (v, def) in d.0.iter().zip(&defs) {
-                assert!(v.is_finite() && *v >= def.min && *v <= def.max, "{} = {v}", def.name);
-            }
-        }
-        let again = |k| start.mutated(&defs, &mut Rng::new(1, k, 0), 0.5);
-        assert_eq!(again(3), again(3), "the same draw, the same dials");
-        assert_ne!(again(3), start);
-        assert_eq!(start.mutated(&defs, &mut Rng::new(1, 3, 0), 0.0), start, "no spread, no change");
     }
 }

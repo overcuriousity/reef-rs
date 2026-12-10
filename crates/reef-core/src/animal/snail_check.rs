@@ -13,7 +13,7 @@
 //!   in place of their nets: the reference of what getting out looks like.
 use crate::animal::forager::*;
 use crate::animal::seed::trochus_rule;
-use crate::animal::senses::{ScentMap, sense_forager, spot_of_animal};
+use crate::animal::senses::{ScentMap, legacy_forager_senses, sense_forager, spot_of_animal};
 
 #[test]
 #[ignore]
@@ -42,7 +42,8 @@ fn snail_trace() {
         for (n, id) in ids.iter().enumerate() {
             let Some(f) = w.animals.foragers.iter().find(|f| f.a.id == *id) else { continue };
             let def = &w.animals.defs[f.a.species as usize];
-            let x = sense_forager(&w, &cache, &scent, def, f);
+            let shared = sense_forager(&w, &cache, &scent, def, f);
+            let x = legacy_forager_senses(&shared, f);
             let o = f.brain.clone().think(&x);
             let r = trochus_rule(&x);
             if k > 0 {
@@ -88,7 +89,8 @@ fn snail_by_rule() {
         let scent = ScentMap::build(&w.animals, &w);
         for (n, f) in mine.iter_mut().enumerate() {
             let def = w.animals.defs[f.a.species as usize].clone();
-            let x = sense_forager(&w, &cache, &scent, &def, f);
+            let shared = sense_forager(&w, &cache, &scent, &def, f);
+            let x = legacy_forager_senses(&shared, f);
             let out = to_outputs(&trochus_rule(&x));
             move_forager(&w, f, &out, crate::config::DT_S);
             blocked[n] += f.blocked as usize;

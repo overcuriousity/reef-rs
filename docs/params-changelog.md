@@ -2598,6 +2598,28 @@ at lamp 1000).
   `motion::move_animal`. MSE 0.0081 to 0.0110, agreement 24 to 32 % (the stock of 34fb643:
   0.0116 to 0.0138, 17 to 27 %). Not checked in behaviour (no side-world run).
 
+## 2026-12-10: shared rule dials and the trochus's detailed rule
+
+Frozen before any new-rule acceptance result was seen:
+
+- The trochus is a rule species with six inherited dials, in order: `food_half` 0.5 (0.05 to
+  5.0), `least_speed` 0.2 (0.05 to 1.0), `gradient_min` 0.05 (0.005 to 0.5), `cross_gain` 0.1
+  (0.01 to 1.0), `blocked_escape_steps` 12 (1 to 120), and `day_speed` 0.65 (0.1 to 1.0). All
+  are author's calls; their units and sources are in `animals/trochus/species.toml`. Mutation is
+  the existing bounded multiplicative dial rule.
+- Night is below log-light 0.05. Food halves the crawl at `food_half`, never below
+  `least_speed`; day multiplies that speed by `day_speed`. A sufficient four-way taste gradient
+  sets the heading, otherwise one blocked step turns right. Front/back taste advantages over
+  `cross_gain` request a crossing.
+- After `blocked_escape_steps` consecutive blocked inputs, the snail drops by setting hold and
+  speed to 0 and resets the streak. On bare glass with no food taste, it leaves backwards after
+  `ln(1 + 24)` on the since-meal scale. At water row 0 it crawls down. Harm at least 0.1 makes
+  it hold still.
+- Spawning is requested on a dark step with `moon_lit <= 0.05` when the existing adult and
+  reserve conditions hold; `spawn` continues to enforce brood rest and the other body checks.
+- Physiology, movement, diet, body and spawn parameters are unchanged. No acceptance result has
+  been seen for these additions.
+
 ## Appendix: the rock design numbers of 2026-12-04 (stage 1, plan 5)
 
 Moved here from the plan when the plan was removed; `default.toml` cites it for `k_trap` and

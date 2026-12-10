@@ -1996,7 +1996,7 @@ impl World {
             .map(|a| {
                 let out = match world.animals.defs.get(a.species as usize) {
                     Some(def @ AnimalDef { rule: Some(rule), .. }) => {
-                        rule.decide(&sense_rule(world, cache, def, a), &a.dials, &def.body)
+                        rule.decide(&sense_rule(world, cache, def, a), &a.dials, &def.body, &mut crate::animal::rule::RuleState::default())
                     }
                     _ => {
                         let mut still = [0.5; S_OUT];
@@ -2110,7 +2110,7 @@ impl World {
         use crate::animal::crawl::move_forager;
         use crate::animal::forager::to_outputs;
         use crate::animal::motion::Moved;
-        use crate::animal::senses::{ScentMap, sense_forager};
+        use crate::animal::senses::{ScentMap, legacy_forager_senses, sense_forager};
         use crate::animal::species::AnimalPlan;
         if self.animals.foragers.is_empty() {
             return false;
@@ -2124,7 +2124,7 @@ impl World {
             .map(|f| {
                 let out = match world.animals.defs.get(f.a.species as usize) {
                     Some(def) if def.plan == AnimalPlan::Forager => {
-                        to_outputs(&f.brain.think(&sense_forager(world, cache, &scent, def, f)))
+                        to_outputs(&f.brain.think(&legacy_forager_senses(&sense_forager(world, cache, &scent, def, f), f)))
                     }
                     _ => {
                         let mut still = [0.5; S_OUT];

@@ -283,14 +283,7 @@ impl AnimalDef {
         }
         let name = table.get("name").and_then(|v| v.as_str()).unwrap_or("a species").to_string();
         match table.get("plan").and_then(|v| v.as_str()) {
-            Some("Forager") => {
-                if table.contains_key("rule") {
-                    return Err(format!("{name}: a forager has no rule: it runs on a network"));
-                }
-                if table.contains_key("dial") {
-                    return Err(format!("{name}: a forager has no dials: it runs on a network"));
-                }
-            }
+            Some("Forager") => {}
             Some(_) => {
                 if table.contains_key("forager") {
                     return Err(format!("{name}: only a forager species has a [forager] table"));
@@ -444,8 +437,7 @@ impl AnimalDef {
             return Err("represents must be at least 1".into());
         }
         match (self.plan, self.rule) {
-            (AnimalPlan::Swarm, None) => return Err("a swarm species needs a rule".into()),
-            (AnimalPlan::Forager, Some(_)) => return Err("a forager has no rule: it runs on a network".into()),
+            (_, None) => return Err("an animal species needs a rule".into()),
             _ => {}
         }
         match (self.plan, &self.forager) {
@@ -615,7 +607,21 @@ mod tests {
         let all = built_in_animals();
         assert_eq!(all.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["tisbe", "trochus"]);
         let t = &all[1];
-        assert_eq!((t.plan, t.represents, t.rule), (AnimalPlan::Forager, 3, None));
+        assert_eq!((t.plan, t.represents, t.rule), (AnimalPlan::Forager, 3, Some(Rule::Trochus)));
+        let names: Vec<&str> = t.dials.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, Rule::Trochus.dial_names());
+        assert_eq!(names, ["food_half", "least_speed", "gradient_min", "cross_gain", "blocked_escape_steps", "day_speed"]);
+        let want = [
+            (0.5, 0.05, 5.0),
+            (0.2, 0.05, 1.0),
+            (0.05, 0.005, 0.5),
+            (0.1, 0.01, 1.0),
+            (12.0, 1.0, 120.0),
+            (0.65, 0.1, 1.0),
+        ];
+        for (d, (start, min, max)) in t.dials.iter().zip(want) {
+            assert_eq!((d.start, d.min, d.max), (start, min, max), "{}", d.name);
+        }
         let f = t.forager.as_ref().unwrap();
         assert!(f.walks_glass && f.sold);
         assert!(f.stocking_l_per_head > 0.0 && (f.rock_chance - 1.0 / 3.0).abs() < 1e-9);
@@ -629,8 +635,12 @@ mod tests {
     #[test]
     fn plans_refuse_each_others_parts() {
         let troch = include_str!("../../animals/trochus/species.toml");
-        let e = AnimalDef::from_toml(&format!("rule = \"Tisbe\"\n{troch}")).unwrap_err();
-        assert!(e.contains("rule"), "{e}");
+        let without_rule = troch.replacen("rule = \"Trochus\"\n", "", 1);
+        let e = AnimalDef::from_toml(&without_rule).unwrap_err();
+        assert!(e.contains("needs a rule"), "{e}");
+        let wrong_dials = troch.replacen("name = \"food_half\"", "name = \"wrong\"", 1);
+        let e = AnimalDef::from_toml(&wrong_dials).unwrap_err();
+        assert!(e.contains("dials"), "{e}");
         let e = AnimalDef::from_toml(&format!("{TISBE}\n[forager]\nwalks_glass = true\nsold = true\n")).unwrap_err();
         assert!(e.contains("forager"), "{e}");
         assert_eq!(built_in_animals()[0].body.sink_speed, 0.0);

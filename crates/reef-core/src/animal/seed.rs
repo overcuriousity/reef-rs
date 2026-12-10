@@ -9,7 +9,7 @@ use crate::animal::Forager;
 use crate::animal::brain::SOUT_EAT;
 use crate::animal::crawl::move_forager;
 use crate::animal::forager::*;
-use crate::animal::senses::{ScentMap, sense_forager};
+use crate::animal::senses::{ScentMap, legacy_forager_senses, sense_forager};
 use crate::config::DT_S;
 use crate::coral::body::COR_EVERY;
 use crate::rng::Rng;
@@ -101,7 +101,8 @@ pub fn record(w: &World, snails: usize, steps: usize, seed: u64) -> Recording {
             if !alive[k] {
                 continue;
             }
-            let x = sense_forager(&w, &cache, &scent, &def, f);
+            let shared = sense_forager(&w, &cache, &scent, &def, f);
+            let x = legacy_forager_senses(&shared, f);
             let o = trochus_rule(&x);
             rec.runs[k].push((x, o));
             let out = to_outputs(&o);
