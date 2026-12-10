@@ -13,7 +13,7 @@ use crate::animal::body::body_step;
 use crate::animal::body::{AnimalEnv, Intake, add_at, body_step_with};
 use crate::animal::rule::{DIAL_BREED_RESERVE, Dials};
 use crate::animal::species::AnimalDef;
-use crate::animal::{Animal, Layer3};
+use crate::animal::{Animal, Layer3, SCENT_LEN};
 use crate::fields::{Field, N_FIELDS};
 use crate::inventory::{BIOMASS_N_PER_C as RN, BIOMASS_P_PER_C as RP};
 use crate::rng::Rng;
@@ -145,7 +145,7 @@ pub fn pool_body(def: &AnimalDef, p: &mut Pool, ate: [&Intake; 2], env: &AnimalE
             since_meal_s: 0.0,
             brood_s: 0.0,
             harm: h.harm,
-            signature: def.scent,
+            signature: [0.0; SCENT_LEN],
             dials: p.dials,
             on_surface: true,
             on_face: false,
@@ -378,7 +378,7 @@ pub fn release(
     } else {
         young_days + def.stages[last].days * rng.unit()
     };
-    let signature = std::array::from_fn(|k| def.scent[k] + scent_sigma * rng.gauss() as f32);
+    let signature = std::array::from_fn(|_| scent_sigma * rng.gauss() as f32);
     Some(Animal {
         id,
         species: p.species,

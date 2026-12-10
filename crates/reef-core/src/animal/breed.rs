@@ -8,15 +8,22 @@ use crate::animal::brain::{S_OUT, SOUT_BREED};
 use crate::animal::species::AnimalDef;
 use crate::rng::Rng;
 
-/// Moves `a` to its next life stage once its age passes the days of its stages so far; the
-/// last stage lasts until death. Swarm animals and foragers alike.
-pub fn advance_stage(def: &AnimalDef, a: &mut Animal) {
+/// Moves `a` to its next life stage once its age passes the days of its stages so far (scaled
+/// by Q10 at `temp_c` relative to 25 °C); the last stage lasts until death.
+pub fn advance_stage_at(def: &AnimalDef, a: &mut Animal, temp_c: f64) {
     const DAY_S: f64 = 86_400.0;
     let last = def.stages.len().saturating_sub(1);
-    let stage_end: f64 = def.stages.iter().take(a.stage as usize + 1).map(|s| s.days).sum::<f64>() * DAY_S;
+    let temp = def.body.q10.powf((temp_c - 25.0) / 10.0).max(1e-6);
+    let stage_end: f64 =
+        def.stages.iter().take(a.stage as usize + 1).map(|s| s.days).sum::<f64>() * DAY_S / temp;
     if (a.stage as usize) < last && a.age_s >= stage_end {
         a.stage += 1;
     }
+}
+
+/// Moves `a` to its next life stage at 25 °C; the last stage lasts until death.
+pub fn advance_stage(def: &AnimalDef, a: &mut Animal) {
+    advance_stage_at(def, a, 25.0);
 }
 
 /// One coral step of `dt_s` of an animal's life stage and brood, by its outputs `out`. Returns

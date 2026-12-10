@@ -269,7 +269,7 @@ impl Forager {
                 since_meal_s: 0.0,
                 brood_s: 0.0,
                 harm: 0.0,
-                signature: def.scent,
+                signature: [0.0; SCENT_LEN],
                 dials: rule::starting_dials(&def.dials),
                 on_surface: true,
                 on_face: false,
@@ -498,7 +498,7 @@ pub(crate) mod tests {
                 species: 1,
                 c: def.body.c_adult,
                 reserve: 0.5 * def.body.reserve_max * def.body.c_adult,
-                signature: def.scent,
+                signature: [0.0; SCENT_LEN],
                 dials: rule::starting_dials(&def.dials),
                 on_surface: true,
                 ..animal(id, x, y)

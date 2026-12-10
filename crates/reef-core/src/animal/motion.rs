@@ -192,8 +192,10 @@ pub fn move_animal(w: &World, g: &mut Animal, out: &[f32; S_OUT], dt_s: f64) -> 
     if len > 1.0 || (jumps && len > 0.0) {
         dir = [dir[0] / len, dir[1] / len];
     }
-    let speed =
-        out[SOUT_SPEED].clamp(0.0, 1.0) as f64 * if crawling { def.body.speed_crawl } else { def.body.speed_swim };
+    let scale = crate::animal::body::speed_scale(g.c, def.body.c_adult);
+    let speed = out[SOUT_SPEED].clamp(0.0, 1.0) as f64
+        * scale
+        * if crawling { def.body.speed_crawl } else { def.body.speed_swim };
     // a jump is its whole distance in this step, in place of its swimming
     let speed = if jumps && len > 0.0 { def.body.jump_mm / 1000.0 / dt_s } else { speed };
     let mut v = [dir[0] * speed, dir[1] * speed];

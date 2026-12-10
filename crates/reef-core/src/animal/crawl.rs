@@ -96,7 +96,8 @@ pub fn move_forager(w: &World, f: &mut Forager, out: &[f32; S_OUT], dt_s: f64) -
                 break 'm Moved::Stayed;
             } else {
                 let (dir, len) = direction(out);
-                let speed = out[SOUT_SPEED].clamp(0.0, 1.0) as f64 * def.body.speed_crawl;
+                let scale = crate::animal::body::speed_scale(f.a.c, def.body.c_adult);
+                let speed = out[SOUT_SPEED].clamp(0.0, 1.0) as f64 * scale * def.body.speed_crawl;
                 if speed > 0.0 && len > 0.0 {
                     f.a.heading = dir[1].atan2(dir[0]) as f32;
                 }

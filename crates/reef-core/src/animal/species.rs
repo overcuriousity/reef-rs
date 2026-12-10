@@ -41,6 +41,10 @@ pub struct Diet {
     pub foods: Vec<(Food, f64)>,
 }
 
+fn default_stress_floor() -> f64 {
+    0.05
+}
+
 /// The numbers every animal of a species runs on. The file gives them per head; an `AnimalDef`
 /// holds them per simulated animal (`per_representative`). Units and sources are in the file.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -69,6 +73,9 @@ pub struct AnimalBody {
     pub tan_tol: f64,
     /// Nitrite at which stress is full, mol per m³.
     pub no2_tol: f64,
+    /// Share of `tan_tol` and `no2_tol` below which ammonia and nitrite cause no stress.
+    #[serde(default = "default_stress_floor")]
+    pub stress_floor: f64,
     /// Oxygen below which a head cannot breathe enough, mol per m³.
     pub o2_min: f64,
     pub temp_min: f64,
@@ -436,6 +443,9 @@ impl AnimalDef {
         }
         share("body.assim", b.assim)?;
         share("body.brood_reserve", b.brood_reserve)?;
+        if !b.stress_floor.is_finite() || b.stress_floor < 0.0 || b.stress_floor >= 1.0 {
+            return Err(format!("body.stress_floor must be in [0, 1), is {}", b.stress_floor));
+        }
         if b.temp_max <= b.temp_min {
             return Err("body.temp_max must be above body.temp_min".into());
         }

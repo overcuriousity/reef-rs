@@ -1035,7 +1035,7 @@ impl World {
             f.a.heading = (rng.unit() * std::f64::consts::TAU) as f32;
             f.a.age_s = 0.5 * def.stages[0].days * 86_400.0;
             let scent_sigma = self.params.animal.scent_individual as f32;
-            f.a.signature = std::array::from_fn(|i| def.scent[i] + scent_sigma * rng.gauss() as f32);
+            f.a.signature = std::array::from_fn(|_| scent_sigma * rng.gauss() as f32);
             for slot in 0..self.pore.f[pom].len() {
                 let here = self.pore.f[pom][slot].max(0.0);
                 if here <= 0.0 {
@@ -1568,7 +1568,7 @@ impl World {
         let mut rng = crate::rng::Rng::new(self.cfg.seed ^ SALT_BUY, self.step, id);
         f.a.heading = (rng.unit() * std::f64::consts::TAU) as f32;
         let sigma = self.params.animal.scent_individual as f32;
-        f.a.signature = std::array::from_fn(|i| def.scent[i] + sigma * rng.gauss() as f32);
+        f.a.signature = std::array::from_fn(|_| sigma * rng.gauss() as f32);
         let walkers = self.animals.forager_count(true);
         self.ledger.imported.add(crate::inventory::biomass_elements().scaled(f.a.carbon()));
         self.animals.next_id += 1;
@@ -2553,14 +2553,15 @@ impl World {
         o2_share: f64,
         dt_s: f64,
     ) -> bool {
-        use crate::animal::body::{AnimalEnv, Intake, body_step, graze_slot, intake};
+        use crate::animal::body::{AnimalEnv, Intake, body_step, graze_slot_scaled, intake, intake_scale};
         use crate::animal::senses::{fine_cell, glass_slot, water_conc};
         const SALT_FORAGER_BODY: u64 = 0xA41B_0003;
         let Some(def) = self.animals.defs.get(f.a.species as usize) else { return true };
         let (fx, fy) = fine_cell(self, f.a.x, f.a.y);
         let ate = if f.on_glass {
+            let scale = intake_scale(f.a.c, def.body.c_adult);
             match glass_slot(self, fx, fy) {
-                Some(slot) => graze_slot(self, cache, def, slot, eat, dt_s),
+                Some(slot) => graze_slot_scaled(self, cache, def, slot, eat, dt_s, scale),
                 None => Intake::default(),
             }
         } else {
@@ -2591,7 +2592,7 @@ impl World {
             f.a.since_meal_s = 0.0;
         }
         let def = &self.animals.defs[f.a.species as usize];
-        crate::animal::breed::advance_stage(def, &mut f.a);
+        crate::animal::breed::advance_stage_at(def, &mut f.a, self.temp_c);
         f.a.brood_s = (f.a.brood_s - dt_s).max(0.0);
         const SALT_SPAWN: u64 = 0xA42C_0002;
         let mut rng = crate::rng::Rng::new(self.cfg.seed ^ SALT_SPAWN, self.step, f.a.id);
