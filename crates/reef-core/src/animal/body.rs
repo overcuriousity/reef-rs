@@ -202,7 +202,7 @@ pub fn body_step_with(
 }
 
 /// Adds `d` to the open water (`None`) or to a slot's pore water in `out`.
-fn add_at(out: &mut AnimalOut, at: Option<usize>, d: &[f64; N_FIELDS]) {
+pub(crate) fn add_at(out: &mut AnimalOut, at: Option<usize>, d: &[f64; N_FIELDS]) {
     let target = match at {
         None => &mut out.d_pool,
         Some(slot) => match out.d_pore.iter().position(|(s, _)| *s == slot) {

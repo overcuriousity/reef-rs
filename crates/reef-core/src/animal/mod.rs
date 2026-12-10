@@ -9,6 +9,7 @@ pub mod crawl;
 pub mod breed;
 pub mod larvae;
 pub mod motion;
+pub mod pool;
 pub mod rule;
 pub mod seed;
 pub mod senses;
