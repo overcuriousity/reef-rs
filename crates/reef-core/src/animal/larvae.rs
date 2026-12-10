@@ -29,9 +29,35 @@ pub struct WaterOut {
 /// settled larvae are not taken out here: `settling` names how many whole foragers each holds,
 /// and the world takes them as it places them, then drops the cohorts left empty
 /// (`drop_empty`). The day's counts (`today`) grow.
+/// Total O2 (mol) that drifting eggs and larvae ask to burn in `dt_s` at `temp_c`.
+pub fn water_o2_asked(water: &SpawnWater, defs: &[AnimalDef], temp_c: f64, dt_s: f64) -> f64 {
+    let dt_d = dt_s / 86_400.0;
+    let mut asked = 0.0;
+    for c in &water.cohorts {
+        let Some(def) = defs.get(c.species as usize) else { continue };
+        let Some(sp) = def.forager.as_ref().and_then(|f| f.spawn.as_ref()) else { continue };
+        let b = &def.body;
+        let rate = b.resp_25 * sp.larva_resp_mult * b.q10.powf((temp_c - 25.0) / 10.0) * dt_d;
+        asked += c.carbon() * (1.0 - (-rate).exp());
+    }
+    asked.max(0.0)
+}
+
 pub fn step_water(water: &mut SpawnWater, defs: &[AnimalDef], pool_m3: f64, temp_c: f64, dt_s: f64) -> WaterOut {
+    step_water_with_o2(water, defs, pool_m3, temp_c, dt_s, 1.0)
+}
+
+pub fn step_water_with_o2(
+    water: &mut SpawnWater,
+    defs: &[AnimalDef],
+    pool_m3: f64,
+    temp_c: f64,
+    dt_s: f64,
+    o2_share: f64,
+) -> WaterOut {
     let mut out = WaterOut::default();
     let dt_d = dt_s / 86_400.0;
+    let o2_share = o2_share.clamp(0.0, 1.0);
     let sperm = water.sperm.clone();
     for (i, c) in water.cohorts.iter_mut().enumerate() {
         let Some(def) = defs.get(c.species as usize) else { continue };
@@ -46,18 +72,21 @@ pub fn step_water(water: &mut SpawnWater, defs: &[AnimalDef], pool_m3: f64, temp
         let died = c.eggs * (1.0 - (-dt_s / (sp.egg_hours * 3600.0)).exp());
         c.eggs -= died;
         out.dead_c += died * c.c_each;
-        // living on the yolk
-        let rate = b.resp_25 * b.q10.powf((temp_c - 25.0) / 10.0) * dt_d;
+        // living on the yolk (larval mass-specific respiration, capped by available O2)
+        let rate = b.resp_25 * sp.larva_resp_mult * b.q10.powf((temp_c - 25.0) / 10.0) * dt_d * o2_share;
         let left = (-rate).exp();
         out.burnt_c += c.carbon() * (1.0 - left);
         c.c_each *= left;
         c.age_s += dt_s;
-        // settling, once able
+        // baseline planktonic mortality for drifting larvae
+        let mort = c.larvae * (1.0 - (-sp.larva_mort_per_day * dt_d).exp());
+        c.larvae -= mort;
+        out.dead_c += mort * c.c_each;
+        // settling, once able (water.today.settled is booked when settlers actually place)
         if c.age_s >= sp.larva_days * 86_400.0 {
             let settle = c.larvae * (1.0 - (-sp.settle_per_day * dt_d).exp());
             c.larvae -= settle;
             c.settled += settle;
-            water.today.settled += settle;
         }
         if c.age_s >= sp.larva_days_max * 86_400.0 {
             out.dead_c += c.larvae * c.c_each;
@@ -155,8 +184,8 @@ mod tests {
         };
         run(&mut w, &defs, 6.0 * 3600.0);
         let c = &w.cohorts[0];
-        assert!(c.larvae > 0.7 * 150_000.0, "{} larvae", c.larvae);
-        assert!((w.today.fertilised - c.larvae).abs() < 1e-6 * c.larvae);
+        assert!(w.today.fertilised > 0.7 * 150_000.0, "{} fertilised", w.today.fertilised);
+        assert!(c.larvae > 0.5 * 150_000.0 && c.larvae < w.today.fertilised, "{} larvae of {}", c.larvae, w.today.fertilised);
     }
 
     #[test]
@@ -164,21 +193,23 @@ mod tests {
         let defs = built_in_animals();
         let sp = defs[1].forager.as_ref().unwrap().spawn.clone().unwrap();
         let mut w = SpawnWater { cohorts: vec![cohort(0.0, 100_000.0, c_each())], ..SpawnWater::default() };
-        let (_, _, settled) = run(&mut w, &defs, (sp.larva_days - 0.1) * DAY);
-        assert_eq!(settled, 0.0);
+        let (_, _, settled0) = run(&mut w, &defs, (sp.larva_days - 0.1) * DAY);
+        assert_eq!(settled0, 0.0);
         assert_eq!(w.cohorts[0].settled, 0.0);
-        run(&mut w, &defs, 2.1 * DAY);
+        let (_, _, settled1) = run(&mut w, &defs, 2.1 * DAY);
         let c = &w.cohorts[0];
-        assert!(c.larvae < 0.05 * 100_000.0, "{} still adrift", c.larvae);
-        assert!(w.today.settled > 0.95 * 100_000.0);
+        assert!(c.larvae < 0.01 * 100_000.0, "{} still adrift", c.larvae);
+        assert!(settled1 > 0.0, "competent larvae should settle");
         assert!(c.settled < f64::from(defs[1].represents), "whole snails were taken");
     }
 
     #[test]
     fn unsettled_larvae_die_at_the_last_day() {
         let mut defs = built_in_animals();
-        defs[1].forager.as_mut().unwrap().spawn.as_mut().unwrap().settle_per_day = 1e-9;
-        let max = defs[1].forager.as_ref().unwrap().spawn.as_ref().unwrap().larva_days_max;
+        let sp = defs[1].forager.as_mut().unwrap().spawn.as_mut().unwrap();
+        sp.settle_per_day = 1e-9;
+        sp.larva_mort_per_day = 0.0;
+        let max = sp.larva_days_max;
         let mut w = SpawnWater { cohorts: vec![cohort(0.0, 1000.0, c_each())], ..SpawnWater::default() };
         let before = carbon(&w);
         run(&mut w, &defs, (max - 0.1) * DAY);
@@ -210,5 +241,18 @@ mod tests {
         assert!(settled > 0.0 && dead > 0.0 && burnt > 0.0);
         let after = carbon(&w) + dead + burnt + settled;
         assert!((after - before).abs() <= 1e-9 * before, "{after} against {before}");
+    }
+
+    #[test]
+    fn larvae_experience_baseline_mortality_elevated_respiration_and_capped_o2() {
+        let defs = built_in_animals();
+        let mut water = SpawnWater::default();
+        water.cohorts.push(cohort(0.0, 1000.0, c_each()));
+        let start_c = water.cohorts[0].carbon();
+        let out = step_water(&mut water, &defs, POOL_M3, 25.0, DAY);
+        assert!(out.dead_c > 0.5 * start_c, "expected baseline larval mortality, got dead_c={} of {}", out.dead_c, start_c);
+        assert!(out.burnt_c > 0.1 * start_c, "expected elevated larval respiration, got burnt_c={} of {}", out.burnt_c, start_c);
+        let end_c = water.cohorts.iter().map(Cohort::carbon).sum::<f64>();
+        assert!((start_c - end_c - out.dead_c - out.burnt_c).abs() < 1e-12 * start_c);
     }
 }

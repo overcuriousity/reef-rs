@@ -7,6 +7,25 @@ use crate::fields::N_FIELDS;
 use crate::strain::Strain;
 use crate::world::{Cache, World};
 
+/// Allometric scaling of grazing and clearance with structural carbon (M^0.75).
+pub fn intake_scale(c: f64, c_adult: f64) -> f64 {
+    if !c.is_finite() || !c_adult.is_finite() || c <= 0.0 || c_adult <= 0.0 {
+        return 0.0;
+    }
+    (c / c_adult).clamp(0.0, 1.0).powf(0.75)
+}
+
+/// Allometric scaling of crawling and swimming speed with structural carbon (length ~ M^(1/3)).
+pub fn speed_scale(c: f64, c_adult: f64) -> f64 {
+    if !c.is_finite() || !c_adult.is_finite() || c <= 0.0 || c_adult <= 0.0 {
+        return 0.05;
+    }
+    (c / c_adult).clamp(0.05, 1.0).cbrt()
+}
+
+/// Overhead respiration burnt per mol of structural carbon built during growth.
+pub const GROW_RESP_SHARE: f64 = 0.25;
+
 /// What an animal ate in one coral step, mol.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Intake {
@@ -46,6 +65,8 @@ pub struct AnimalOut {
     pub d_h2o: f64,
     /// Change of its structural and its reserve carbon.
     pub d_c: f64,
+    /// Positive structural carbon newly built during growth this step, mol C.
+    pub grew_c: f64,
     pub d_reserve: f64,
     pub d_harm: f32,
     /// Carbon eaten this step (before faeces).
@@ -131,29 +152,42 @@ pub fn body_step_with(
 
     // 2. breathing: the reserve is burnt first, then the body
     let temp = b.q10.powf((env.temp_c - 25.0) / 10.0);
-    out.o2_asked = (b.resp_25 * temp * (c + reserve) * dt_d).max(0.0);
+    let basal_o2 = (b.resp_25 * temp * (c + reserve) * dt_d).max(0.0);
     let breathe = o2_share.clamp(0.0, 1.0) * (1.0 - o2_stress(def, env.conc[Field::O2 as usize]));
-    let burn = out.o2_asked * breathe;
+    // Estimate potential growth respiration so total O2 demand includes growth overhead.
+    let (grow_target, grow_most) = match def.stages.get(g.stage as usize) {
+        Some(stage) => {
+            let target = stage.c_share * b.c_adult;
+            let most = target / (stage.days * DAY_S) * temp * dt_s;
+            (target, most)
+        }
+        None => (0.0, 0.0),
+    };
+    let rem_reserve_est = (reserve - basal_o2).max(0.0);
+    let grow_est = grow_most.min(grow_target - c).min(rem_reserve_est / (1.0 + GROW_RESP_SHARE)).max(0.0);
+    out.o2_asked = basal_o2 + grow_est * GROW_RESP_SHARE;
+    let burn = basal_o2 * breathe;
     let from_reserve = burn.min(reserve);
     let from_body = (burn - from_reserve).min(c);
     reserve -= from_reserve;
     c -= from_body;
-    let burnt = from_reserve + from_body;
+    let mut burnt = from_reserve + from_body;
+    let starving = reserve <= 0.0;
+
+    // 3. growth of the body from the reserve towards its stage's size (with growth respiration)
+    if grow_most > 0.0 && breathe > 0.0 && reserve > 0.0 {
+        let grow = grow_most.min(grow_target - c).min(reserve / (1.0 + GROW_RESP_SHARE)).max(0.0) * breathe;
+        let grow_resp = grow * GROW_RESP_SHARE;
+        c += grow;
+        reserve -= grow + grow_resp;
+        burnt += grow_resp;
+        out.grew_c = grow;
+    }
     here[Field::O2 as usize] -= burnt;
     here[Field::Dic as usize] += burnt;
     here[Field::Tan as usize] += burnt * RN;
     here[Field::Po4 as usize] += burnt * RP;
     out.d_h2o += burnt;
-    let starving = reserve <= 0.0;
-
-    // 3. growth of the body from the reserve towards its stage's size
-    if let Some(stage) = def.stages.get(g.stage as usize) {
-        let target = stage.c_share * b.c_adult;
-        let most = target / (stage.days * DAY_S) * dt_s;
-        let grow = most.min(target - c).min(reserve).max(0.0);
-        c += grow;
-        reserve -= grow;
-    }
     // a reserve beyond what the body holds leaves as dissolved organic matter
     let over = (reserve - b.reserve_max * c).max(0.0);
     reserve -= over;
@@ -164,11 +198,10 @@ pub fn body_step_with(
     // 4. stress and harm
     let conc = &env.conc;
     let temp_stress = ((env.temp_c - b.temp_max) / 2.0).max((b.temp_min - env.temp_c) / 2.0).clamp(0.0, 1.0);
-    let no2 = conc[Field::No2 as usize];
-    let no2_stress = if no2.is_nan() { 1.0 } else { (no2 / b.no2_tol).clamp(0.0, 1.0) };
-    let stress = tan_stress(def, conc[Field::Tan as usize]).max(no2_stress).max(temp_stress);
+    let no2_s = no2_stress(def, conc[Field::No2 as usize]);
+    let stress = tan_stress(def, conc[Field::Tan as usize]).max(no2_s).max(temp_stress);
     let harm = g.harm as f64;
-    let heal = if stress > 0.0 { 0.0 } else { b.heal_per_day * harm * dt_d };
+    let heal = b.heal_per_day * harm * (1.0 - stress) * dt_d;
     let harm_now = (harm + b.harm_per_day * stress * dt_d - heal).clamp(0.0, 1.0);
     out.d_harm = (harm_now - harm) as f32;
 
@@ -183,9 +216,13 @@ pub fn body_step_with(
     if out.o2_asked > 0.0 {
         hazard += (1.0 - breathe) * 24.0 / b.anoxia_hours;
     }
+    let pool_mode = !draw.is_finite();
+    if pool_mode && c < 0.5 * b.c_egg {
+        hazard += 1.0 / b.starve_days;
+    }
     let chance = 1.0 - (-hazard * dt_d).exp();
     out.chance = chance;
-    out.died = draw < chance || c < 0.5 * b.c_egg;
+    out.died = if pool_mode { c <= 0.0 } else { draw < chance || c < 0.5 * b.c_egg };
     if out.died {
         let dead = c + reserve;
         here[Field::PomC as usize] += dead;
@@ -280,9 +317,22 @@ pub(crate) fn reachable_c(w: &World, cache: &Cache, slot: usize, diet: &Diet) ->
 /// slot's pore particles, shared by the diet's weights, each of its real animals taking at most
 /// half of what is left (`intake`). Any slot: a surface's, or a glass tile's for a forager on
 /// the glass.
+#[cfg(test)]
 pub(crate) fn graze_slot(w: &World, cache: &Cache, def: &AnimalDef, slot: usize, eat: f32, dt_s: f64) -> Intake {
+    graze_slot_scaled(w, cache, def, slot, eat, dt_s, 1.0)
+}
+
+pub(crate) fn graze_slot_scaled(
+    w: &World,
+    cache: &Cache,
+    def: &AnimalDef,
+    slot: usize,
+    eat: f32,
+    dt_s: f64,
+    scale: f64,
+) -> Intake {
     let cap = 1.0 - 0.5f64.powi(def.represents.clamp(1, 64) as i32);
-    graze_heads(w, cache, def, slot, eat, dt_s, 1.0, cap)
+    graze_heads(w, cache, def, slot, eat, dt_s, scale, cap)
 }
 
 /// What `heads` times one simulated animal of `def` grazing `slot` eat in a step of `dt_s`, as
@@ -341,7 +391,8 @@ pub(crate) fn intake(w: &World, cache: &Cache, def: &AnimalDef, a: &Animal, eat:
     use crate::fields::Field;
     let mut ate = Intake::default();
     let eat = eat.clamp(0.0, 1.0) as f64;
-    let most = eat * def.body.graze_rate * dt_s;
+    let scale = intake_scale(a.c, def.body.c_adult);
+    let most = eat * def.body.graze_rate * scale * dt_s;
     if most <= 0.0 {
         return ate;
     }
@@ -349,7 +400,7 @@ pub(crate) fn intake(w: &World, cache: &Cache, def: &AnimalDef, a: &Animal, eat:
     let cap = 1.0 - 0.5f64.powi(def.represents.clamp(1, 64) as i32);
     match spot_of_animal(w, a) {
         Spot::Surface { slot } if slot != usize::MAX && a.on_surface => {
-            return graze_slot(w, cache, def, slot, eat as f32, dt_s);
+            return graze_slot_scaled(w, cache, def, slot, eat as f32, dt_s, scale);
         }
         Spot::Coral | Spot::Solid | Spot::Outside => {}
         _ => {
@@ -357,7 +408,7 @@ pub(crate) fn intake(w: &World, cache: &Cache, def: &AnimalDef, a: &Animal, eat:
             if pool_m3.is_nan() || pool_m3 <= 0.0 {
                 return ate;
             }
-            let cleared = (eat * def.body.clearance * dt_s / pool_m3).min(cap);
+            let cleared = (eat * def.body.clearance * scale * dt_s / pool_m3).min(cap);
             let mut cells: Vec<(usize, f64)> = w
                 .reg
                 .strains
@@ -395,9 +446,27 @@ pub fn o2_stress(def: &AnimalDef, o2: f64) -> f64 {
     ((2.0 * m - o2) / m).clamp(0.0, 1.0)
 }
 
-/// Ammonia stress from 0 to 1: total ammonia over `tan_tol`.
+/// Linear stress above `stress_floor * tol`, reaching 1 at `tol`.
+fn toxin_stress(conc: f64, tol: f64, floor_share: f64) -> f64 {
+    if conc.is_nan() {
+        return 1.0;
+    }
+    let floor = floor_share.clamp(0.0, 0.99) * tol;
+    let span = tol - floor;
+    if span <= 0.0 {
+        return if conc > floor { 1.0 } else { 0.0 };
+    }
+    ((conc - floor) / span).clamp(0.0, 1.0)
+}
+
+/// Ammonia stress from 0 to 1: none below `stress_floor * tan_tol`, full at `tan_tol`.
 pub fn tan_stress(def: &AnimalDef, tan: f64) -> f64 {
-    if tan.is_nan() { 1.0 } else { (tan / def.body.tan_tol).clamp(0.0, 1.0) }
+    toxin_stress(tan, def.body.tan_tol, def.body.stress_floor)
+}
+
+/// Nitrite stress from 0 to 1: none below `stress_floor * no2_tol`, full at `no2_tol`.
+pub fn no2_stress(def: &AnimalDef, no2: f64) -> f64 {
+    toxin_stress(no2, def.body.no2_tol, def.body.stress_floor)
 }
 
 #[cfg(test)]
@@ -776,4 +845,99 @@ mod tests {
         }
     }
 
+    #[test]
+    fn trace_tan_and_no2_below_floor_cause_zero_stress_and_allow_healing() {
+        let trochus = &built_in_animals()[1];
+        let mut env = pool_env(0.2);
+        env.conc[crate::fields::Field::Tan as usize] = 0.007; // 0.6% of tan_tol (1.2)
+        env.conc[crate::fields::Field::No2 as usize] = 0.001; // 0.2% of no2_tol (0.56)
+        assert_eq!(tan_stress(trochus, 0.007), 0.0);
+        let a = Animal {
+            c: trochus.body.c_adult,
+            reserve: 0.2 * trochus.body.c_adult,
+            harm: 0.2,
+            ..animal(1, 1.0, 1.0)
+        };
+        let out = body_step(trochus, &a, &Intake::default(), &env, 1.0, 1.0, 86_400.0 * 0.1);
+        assert!(out.d_harm < 0.0, "expected healing in clean reef water, got d_harm={}", out.d_harm);
+    }
+
+    #[test]
+    fn partial_stress_still_allows_proportional_healing() {
+        let tisbe = &built_in_animals()[0];
+        let mut env = pool_env(0.2);
+        // TAN above floor giving partial stress ~0.2
+        env.conc[crate::fields::Field::Tan as usize] = 0.24 * tisbe.body.tan_tol;
+        let a = Animal {
+            c: tisbe.body.c_adult,
+            reserve: 0.3 * tisbe.body.c_adult,
+            harm: 0.9,
+            ..animal(0, 1.0, 1.0)
+        };
+        let dt_d = 0.01;
+        let out = body_step(tisbe, &a, &Intake::default(), &env, 1.0, 1.0, dt_d * 86_400.0);
+        // At high harm (0.9) and low stress (~0.2): heal = 0.5 * 0.9 * 0.8 = 0.36 > gain = 1.0 * 0.2 = 0.2
+        assert!(out.d_harm < 0.0, "expected net healing at high harm / low stress, got d_harm={}", out.d_harm);
+    }
+
+    #[test]
+    fn juvenile_grazing_and_clearance_scale_with_body_mass_and_zero_mass_is_safe() {
+        let (w, cache, slot) = film_world(0.0);
+        let tisbe = &built_in_animals()[0];
+        let (ex, ey) = w.grid.cell_of(slot);
+        let (fx, fy) = (ex * crate::config::FINE, ey * crate::config::FINE - 1);
+        let adult = Animal {
+            c: tisbe.body.c_adult,
+            on_surface: true,
+            ..animal(0, fx as f32 + 0.5, fy as f32 + 0.5)
+        };
+        let juv = Animal {
+            c: tisbe.body.c_egg,
+            on_surface: true,
+            ..animal(0, fx as f32 + 0.5, fy as f32 + 0.5)
+        };
+        let zero = Animal { c: 0.0, on_surface: true, ..adult.clone() };
+        let sum = |ate: &Intake| {
+            ate.films.iter().map(|(_, _, c)| c).sum::<f64>()
+                + ate.particles.iter().map(|(_, p)| p[0]).sum::<f64>()
+        };
+        let ate_adult = sum(&intake(&w, &cache, tisbe, &adult, 1.0, COR_S));
+        let ate_juv = sum(&intake(&w, &cache, tisbe, &juv, 1.0, COR_S));
+        let ate_zero = sum(&intake(&w, &cache, tisbe, &zero, 1.0, COR_S));
+        assert!(ate_adult > 0.0);
+        assert!(ate_juv > 0.0 && ate_juv < 0.1 * ate_adult, "juv {ate_juv} should be much smaller than adult {ate_adult}");
+        assert_eq!(ate_zero, 0.0);
+    }
+
+    #[test]
+    fn growth_burns_respiration_and_conserves_elements() {
+        let tisbe = &built_in_animals()[0];
+        let a = Animal {
+            stage: 0,
+            c: 0.1 * tisbe.body.c_adult,
+            reserve: 0.05 * tisbe.body.c_adult,
+            ..animal(0, 1.0, 1.0)
+        };
+        let out = body_step(tisbe, &a, &Intake::default(), &pool_env(0.2), 1.0, 1.0, COR_S);
+        assert!(out.d_c > 0.0, "juvenile should grow");
+        // Reserve drops by basal respiration + grow * 1.25 -> net carbon lost > basal respiration alone
+        let basal = tisbe.body.resp_25 * (a.c + a.reserve) * COR_S / 86_400.0;
+        let burnt = -out.d_pool[crate::fields::Field::O2 as usize];
+        assert!(burnt > basal + 0.2 * out.d_c, "growth should burn respiration: burnt={burnt} basal={basal} d_c={}", out.d_c);
+        // Element balance check
+        let mut el = crate::inventory::amounts_elements(&out.d_pool);
+        el.o += out.d_h2o;
+        el.add(crate::inventory::biomass_elements().scaled(out.d_c + out.d_reserve));
+        for (name, v) in [("C", el.c), ("N", el.n), ("P", el.p), ("O", el.o)] {
+            assert!(v.abs() < 1e-18, "{name} not conserved: {v}");
+        }
+        let _ = a;
+    }
+
+    #[test]
+    fn signature_is_zero_mean_offset_not_doubled_scent() {
+        let trochus = &built_in_animals()[1];
+        let f = crate::animal::Forager::of(trochus, 1, 1);
+        assert_eq!(f.a.signature, [0.0; crate::animal::SCENT_LEN]);
+    }
 }

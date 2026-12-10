@@ -2,8 +2,11 @@
 
 pub const NOTE: &str = "format 20 upgraded to 21: every trochus that stood for three real snails becomes three one-snail foragers at the same place, with fresh ids for the two clones; structure and reserve are divided equally and all other state and matter stay unchanged";
 
-pub fn upgrade(mut w: crate::world::World) -> crate::world::World {
-    let trochus = w.animals.defs.iter().position(|d| d.name == "trochus").map(|i| i as u16);
+pub fn upgrade(mut w: crate::save::v21::World) -> crate::save::v21::World {
+    let trochus = crate::animal::species::built_in_animals()
+        .iter()
+        .position(|d| d.name == "trochus")
+        .map(|i| i as u16);
     let old = std::mem::take(&mut w.animals.foragers);
     for mut f in old {
         if Some(f.a.species) != trochus {

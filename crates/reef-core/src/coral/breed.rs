@@ -3,12 +3,12 @@
 //! rock included, where the light and the current are what its species needs. Nothing is
 //! made: what the child starts with, the parent gave.
 
-use crate::config::{FINE, FINE_M, Layer, WorldConfig};
+use crate::config::{DT_S, FINE, FINE_M, Layer, WorldConfig};
 use crate::coral::brain::COUT_SPAWN;
 use crate::coral::needs::Needs;
 use crate::coral::place::{Level, flow_level, light_level};
 use crate::coral::species::SpeciesDef;
-use crate::coral::{CORAL, Colony, CoralCell, Corals, FREE, Settled, touches_water};
+use crate::coral::{CORAL, Colony, CoralCell, Corals, FREE, Settled, Tip, touches_water};
 use crate::flow::Flow;
 use crate::grid::{CellKind, Grid};
 use crate::light::LightField;
@@ -22,34 +22,46 @@ pub const SPAWN_ABOVE: f64 = 0.5;
 pub const SPAWN_TISSUE: f64 = 0.9;
 /// A parent gives a larva at most this share of its host tissue and of its symbionts.
 pub const GIVE_MOST: f64 = 0.5;
+/// Brooding stony corals spawn around new moon (`moon_lit <= LUNAR_SPAWN_MAX`).
+pub const LUNAR_SPAWN_MAX: f64 = 0.15;
 const SALT_SITE: u64 = 0xB4EE_D001;
 
-/// The most tissue carbon a recruit of `sp` starts with, mol: a frag's disc with every cell
-/// a full patch (those inside it carry none, so a real recruit starts with less).
+/// The tissue carbon a 1-cell (3 mm) juvenile recruit of `sp` starts with, mol.
 fn recruit_tissue_most(sp: &SpeciesDef) -> f64 {
-    let Some(st) = &sp.stony else { return 0.0 };
-    let r = st.branch_radius_cells;
-    let reach = r.ceil() as i64;
-    let cells = (-reach..=reach)
-        .flat_map(|dy| (-reach..=reach).map(move |dx| (dx, dy)))
-        .filter(|(dx, dy)| ((dx * dx + dy * dy) as f64) <= r * r)
-        .count();
-    let depth_m = ((2 * reach + 1) as f64 * FINE_M).max(sp.body.depth_min_m);
-    (sp.body.host_c_m2 + sp.body.sym_c_m2) * FINE_M * depth_m * sp.body.area_factor * cells as f64
+    if sp.stony.is_none() {
+        return 0.0;
+    }
+    let depth_m = FINE_M;
+    (sp.body.host_c_m2 + sp.body.sym_c_m2) * FINE_M * depth_m * sp.body.area_factor
 }
 
 /// Whether a colony would release a larva now: a living stony colony of at least
-/// `mature_cells` cells whose patches' networks ask for it (the mean of `COUT_SPAWN` over
-/// the patches above 0.5), every patch at 90% or more of its full tissue, and a reserve
-/// above what the colony keeps (`reserve_keep` × its tissue) plus the most a recruit starts
-/// with. `exprs` are its cells' last answers and `areas` their tissue areas (0 for a cell
-/// that touches no water); answers that do not fit the cells (the colony grew since) count
-/// as no.
-pub fn wants_to_spawn(colony: &Colony, sp: &SpeciesDef, exprs: &[[f32; N_OUT]], areas: &[f64]) -> bool {
+/// `mature_cells` cells, inside the lunar brooding window (`moon_lit <= LUNAR_SPAWN_MAX`) and
+/// past its `brood_cooldown_days` since `last_spawn_step`, whose patches' networks ask for it
+/// (the mean of `COUT_SPAWN` over the patches above 0.5), every patch at 90% or more of its
+/// full tissue, and a reserve above what the colony keeps (`reserve_keep` × its tissue) plus
+/// what a 1-cell recruit starts with.
+pub fn wants_to_spawn(
+    colony: &Colony,
+    sp: &SpeciesDef,
+    exprs: &[[f32; N_OUT]],
+    areas: &[f64],
+    step: u64,
+    moon_lit: f64,
+) -> bool {
     let Some(st) = &sp.stony else { return false };
     let n = colony.cells.len();
     if !colony.alive || (n as f64) < st.mature_cells || exprs.len() != n || areas.len() != n {
         return false;
+    }
+    if moon_lit > LUNAR_SPAWN_MAX {
+        return false;
+    }
+    if colony.last_spawn_step > 0 && st.brood_cooldown_days > 0.0 {
+        let elapsed_s = step.saturating_sub(colony.last_spawn_step) as f64 * DT_S;
+        if elapsed_s < st.brood_cooldown_days * 86_400.0 {
+            return false;
+        }
     }
     let (mut patches, mut asked) = (0usize, 0.0);
     for ((cell, expr), area) in colony.cells.iter().zip(exprs).zip(areas) {
@@ -80,18 +92,31 @@ pub struct Ground<'a> {
     pub needs: &'a Needs,
 }
 
-/// Whether a recruit of the cells `taken` in `layer` holds on to rock: in the rock layer it
-/// always does (`Corals::frag_shape` sets it on rock there); in the front layer one of its
-/// cells must have rock behind it or beside it, for a larva does not settle on sand.
-fn holds_on_rock(fine: &crate::coral::Fine, behind: &Grid, layer: Layer, taken: &[(usize, usize)]) -> bool {
-    layer == Layer::Rock
-        || taken.iter().any(|&(x, y)| {
-            behind.kind(x / FINE, y / FINE) == CellKind::Rock
-                || [(0i64, 1i64), (-1, 0), (1, 0), (0, -1)].iter().any(|(dx, dy)| {
-                    let (nx, ny) = (x as i64 + dx, y as i64 + dy);
-                    fine.in_bounds(nx, ny) && fine.is_rock(nx as usize, ny as usize)
-                })
-        })
+/// Whether a 1-cell recruit at `(x, y)` in `layer` holds on to rock and touches open water:
+/// in the rock layer one of its four neighbours must be rock; in the front layer it must have
+/// rock behind it or beside it (not sand). In both layers it must have at least one open-water
+/// neighbour and no other colony within 2 fine cells.
+fn recruit_fits(fine: &crate::coral::Fine, behind: &Grid, layer: Layer, x: usize, y: usize) -> bool {
+    if y == 0 || !fine.is_water(x, y) {
+        return false;
+    }
+    let occ = fine.occ;
+    for ny in y.saturating_sub(2)..=(y + 2).min(occ.h - 1) {
+        for nx in x.saturating_sub(2)..=(x + 2).min(occ.w - 1) {
+            if occ.get(nx, ny) != FREE {
+                return false;
+            }
+        }
+    }
+    let near_rock = [(0i64, 1i64), (-1, 0), (1, 0), (0, -1)].iter().any(|(dx, dy)| {
+        let (nx, ny) = (x as i64 + dx, y as i64 + dy);
+        fine.in_bounds(nx, ny) && fine.is_rock(nx as usize, ny as usize)
+    });
+    let on_rock = match layer {
+        Layer::Rock => near_rock,
+        Layer::Front => behind.kind(x / FINE, y / FINE) == CellKind::Rock || near_rock,
+    };
+    on_rock && touches_water(fine, x, y)
 }
 
 /// Colony `parent` (an index) releases a larva, and it settles: a recruit of a frag's shape
@@ -129,6 +154,9 @@ pub fn settle(
     };
     let sp = corals.species.get(species)?.clone();
     sp.stony.as_ref()?;
+    if corals.n_patches() + 1 > p.coral.max_patches {
+        return None;
+    }
     let rock = grids[Layer::Rock as usize];
     let mut sites: Vec<(Layer, usize, usize)> = Vec::new();
     for layer in [Layer::Rock, Layer::Front] {
@@ -140,19 +168,15 @@ pub fn settle(
         if light.cell.len() != fw * fh || speed.len() != grid.w * grid.h {
             return None;
         }
-        let behind = (layer == Layer::Front).then_some(rock);
         for i in 0..fw * fh {
             let (x, y) = (i % fw, i / fw);
-            // the current first: it is read off a cell, the light needs the recruit's shape
-            if !fine.is_water(x, y)
+            if !recruit_fits(&fine, rock, layer, x, y)
                 || flow_level(speed[(y / FINE) * grid.w + x / FINE] as f64, ground.needs) != Level::Ok
-                || corals.can_place(grids, species, layer, x, y, p).is_err()
             {
                 continue;
             }
-            let Ok((taken, _, _)) = Corals::frag_shape(&fine, behind, &sp, x, y) else { continue };
-            let par = taken.iter().map(|(cx, cy)| LightField::par(&light.cell[cy * fw + cx])).reduce(f64::max);
-            if light_level(par, ground.needs) == Level::Ok && holds_on_rock(&fine, rock, layer, &taken) {
+            let par = Some(LightField::par(&light.cell[y * fw + x]));
+            if light_level(par, ground.needs) == Level::Ok {
                 sites.push((layer, x, y));
             }
         }
@@ -162,8 +186,9 @@ pub fn settle(
     }
     let (layer, x, y) = sites[(hash64(seed ^ SALT_SITE, step, parent_id as u64, 0) % sites.len() as u64) as usize];
     let grid = grids[layer as usize];
-    let behind = (layer == Layer::Front).then_some(rock);
-    let (taken, tips, stalks) = Corals::frag_shape(&corals.fine(layer, grid), behind, &sp, x, y).ok()?;
+    let taken = vec![(x, y)];
+    let tips = vec![Tip { x: x as f32, y: y as f32, angle: 0.0, since_fork: 0.0, live: true }];
+    let stalks = Vec::new();
 
     let behaviour = corals.colonies[parent].behaviour.mutated(&sp.dials, seed, step, parent_id as u64, p);
     let mut child = Colony {
@@ -174,31 +199,27 @@ pub fn settle(
         born_step: step,
         layer,
         behaviour,
-        cells: taken
-            .iter()
-            .map(|(cx, cy)| CoralCell {
-                x: *cx as u16,
-                y: *cy as u16,
-                host_c: 0.0,
-                sym_c: 0.0,
-                ext: 0.0,
-                touch: 0.0,
-                stress: 0.0,
-                light_mean: 0.0,
-                pulse: 0.0,
-                pigment: 1.0,
-            })
-            .collect(),
+        cells: vec![CoralCell {
+            x: x as u16,
+            y: y as u16,
+            host_c: 0.0,
+            sym_c: 0.0,
+            ext: 0.0,
+            touch: 0.0,
+            stress: 0.0,
+            light_mean: 0.0,
+            pulse: 0.0,
+            pigment: 1.0,
+        }],
         tips,
         stalks,
-        depth_m: 0.0,
+        depth_m: FINE_M.min(cfg.layer_depth_m(layer)),
         reserve_c: 0.0,
         skeleton_mol: 0.0,
         alive: true,
+        last_spawn_step: 0,
     };
-    child.set_depth(cfg, &sp);
     let area = child.patch_area_m2(&sp);
-    // its patches are the cells that touch water once the disc stands
     for (cx, cy) in &taken {
         corals.occ[layer as usize].set(grid, *cx, *cy, CORAL);
     }
@@ -230,6 +251,7 @@ pub fn settle(
         given_sym += s;
     }
     c.reserve_c -= reserve;
+    c.last_spawn_step = step;
     // exactly what the parent's patches gave, shared evenly by the recruit's
     for (cell, wet) in child.cells.iter_mut().zip(&wet) {
         if *wet {
@@ -322,6 +344,7 @@ pub fn split(
         reserve_c: 0.0,
         skeleton_mol: 0.0,
         alive: true,
+        last_spawn_step: 0,
     };
     // A stalk that has only just started holds no tissue yet. It takes its share by cells
     // with it: what its cells lack of that, the parent's cells give, each the same share.
@@ -454,7 +477,9 @@ mod tests {
         assert_eq!((child.id, child.parent, child.form), (id, Some(parent.id), parent.form));
         assert_eq!((child.born_step, child.species, child.alive), (1234, parent.species, true));
         assert_eq!(child.cells.len(), cells.len());
-        assert_eq!(child.cells.len(), before.cells.len(), "a recruit has a frag's shape");
+        assert_eq!(child.cells.len(), 1, "a recruit starts as a single 3 mm juvenile cell");
+        assert!((child.depth_m - FINE_M).abs() < 1e-12);
+        assert_eq!(parent.last_spawn_step, 1234);
         assert_eq!(child.tips.len(), 1);
         assert_eq!(child.skeleton_mol, 0.0);
         let gave = before.tissue_c() - parent.tissue_c();
@@ -574,7 +599,7 @@ mod tests {
         // the parent would have to give more than half of itself, or a reserve it has not
         let mut w = stage();
         for cell in &mut w.corals.colonies[0].cells {
-            cell.host_c /= 4.0;
+            cell.host_c = 1e-12;
         }
         let bytes = w.to_bytes();
         assert!(settle_in(&mut w, 1234).is_none());
@@ -618,34 +643,34 @@ mod tests {
     fn a_thin_parent_does_not_spawn() {
         let (mut w, exprs, area) = mature(60, 1.0);
         let sp = w.corals.species[0].clone();
-        assert!(wants_to_spawn(&w.corals.colonies[0], &sp, &exprs, &area));
+        assert!(wants_to_spawn(&w.corals.colonies[0], &sp, &exprs, &area, 100, 0.0));
         let patch = area.iter().position(|a| *a > 0.0).unwrap();
         let full = w.corals.colonies[0].cells[patch].host_c;
         w.corals.colonies[0].cells[patch].host_c = 0.8 * full;
-        assert!(!wants_to_spawn(&w.corals.colonies[0], &sp, &exprs, &area), "one patch at 80%");
+        assert!(!wants_to_spawn(&w.corals.colonies[0], &sp, &exprs, &area, 100, 0.0), "one patch at 80%");
         w.corals.colonies[0].cells[patch].host_c = 0.95 * full;
-        assert!(wants_to_spawn(&w.corals.colonies[0], &sp, &exprs, &area), "at 95%");
+        assert!(wants_to_spawn(&w.corals.colonies[0], &sp, &exprs, &area, 100, 0.0), "at 95%");
         // a reserve that could not start a recruit beside the colony's own keep
         let c = &mut w.corals.colonies[0];
         c.reserve_c = sp.body.reserve_keep * c.tissue_c();
-        assert!(!wants_to_spawn(&w.corals.colonies[0], &sp, &exprs, &area));
+        assert!(!wants_to_spawn(&w.corals.colonies[0], &sp, &exprs, &area, 100, 0.0));
     }
 
     #[test]
     fn a_small_or_unwilling_colony_does_not_spawn() {
         let sp = small_world(3).corals.species[0].clone();
         let (w, exprs, area) = mature(59, 1.0);
-        assert!(!wants_to_spawn(&w.corals.colonies[0], &sp, &exprs, &area), "59 cells");
+        assert!(!wants_to_spawn(&w.corals.colonies[0], &sp, &exprs, &area, 100, 0.0), "59 cells");
         let (w, exprs, area) = mature(60, 0.4);
-        assert!(!wants_to_spawn(&w.corals.colonies[0], &sp, &exprs, &area), "spawn output 0.4");
+        assert!(!wants_to_spawn(&w.corals.colonies[0], &sp, &exprs, &area, 100, 0.0), "spawn output 0.4");
         let (w, exprs, area) = mature(60, 0.6);
-        assert!(wants_to_spawn(&w.corals.colonies[0], &sp, &exprs, &area));
+        assert!(wants_to_spawn(&w.corals.colonies[0], &sp, &exprs, &area, 100, 0.0));
         // dead, a soft coral, or answers that do not fit its cells (it grew since they were given)
         let (mut w, exprs, area) = mature(60, 1.0);
-        assert!(!wants_to_spawn(&w.corals.colonies[0], &sp, &exprs[1..], &area[1..]));
-        assert!(!wants_to_spawn(&w.corals.colonies[0], &w.corals.species[1], &exprs, &area));
+        assert!(!wants_to_spawn(&w.corals.colonies[0], &sp, &exprs[1..], &area[1..], 100, 0.0));
+        assert!(!wants_to_spawn(&w.corals.colonies[0], &w.corals.species[1], &exprs, &area, 100, 0.0));
         w.corals.colonies[0].alive = false;
-        assert!(!wants_to_spawn(&w.corals.colonies[0], &sp, &exprs, &area));
+        assert!(!wants_to_spawn(&w.corals.colonies[0], &sp, &exprs, &area, 100, 0.0));
     }
 
     #[test]
@@ -679,22 +704,19 @@ mod tests {
         let mut w = stage();
         settle_in(&mut w, 1234).unwrap();
         let sp = w.corals.species[0].clone();
-        let cells = w.corals.colonies[1].cells.len();
-        assert_eq!(cells, crate::testutil::disc_cells(crate::testutil::pocillopora_radius(&w)));
-        // the parent stands still: it has just the skeleton of its own cells
+        let st = sp.stony.as_ref().unwrap();
+        assert_eq!(w.corals.colonies[1].cells.len(), 1);
+        let full_per_cell = crate::coral::skeleton::cell_mol(sp.body.depth_min_m, st);
         let grows = |w: &mut World, cells_worth: f64| {
-            let per_cell = w.corals.colonies[1].skeleton_per_cell(&sp);
-            w.corals.colonies[1].skeleton_mol = cells_worth * per_cell;
+            w.corals.colonies[1].skeleton_mol = cells_worth * full_per_cell;
             w.grow_corals();
             w.light.cell.fill([10.0; N_BANDS]);
             w.corals.colonies[1].cells.len()
         };
-        // the next cell up adds the upper rim of a disc: 2r + 1 cells
         let r = crate::testutil::pocillopora_radius(&w);
-        let n = cells as f64;
-        assert_eq!(grows(&mut w, 0.0), cells, "no skeleton");
-        assert_eq!(grows(&mut w, n - 1.0), cells, "skeleton for all but one of its cells");
-        assert!(grows(&mut w, n + 2.0 * r + 1.0) > cells, "skeleton for a rim more");
+        assert_eq!(grows(&mut w, 0.0), 1, "no skeleton");
+        assert_eq!(grows(&mut w, 0.5), 1, "still deepening to depth_min_m");
+        assert!(grows(&mut w, 1.0 + 4.0 * r * r + 4.0) > 1, "skeleton for full depth plus branch");
         w.check_shape().unwrap();
     }
 
@@ -834,5 +856,44 @@ mod tests {
         assert!(matches!(w.corals.colonies[1].behaviour, crate::coral::controller::CoralBehaviour::Rule(_)));
         assert_ne!(w.corals.colonies[1].behaviour, parent);
         assert_eq!(w.corals.colonies[0].behaviour, parent);
+    }
+
+    #[test]
+    fn pocillopora_recruit_starts_as_one_cell_3mm_juvenile_and_deepens_as_it_calcifies() {
+        let mut w = stage();
+        let start = w.inventory();
+        settle_in(&mut w, 1234).expect("recruit settles");
+        assert!(w.drift_since(start) < 1e-12, "carbon conserved");
+        let child = &w.corals.colonies[1];
+        assert_eq!(child.cells.len(), 1, "recruit starts as a single 3 mm cell");
+        assert!((child.depth_m - FINE_M).abs() < 1e-12, "recruit starts at 3 mm depth: {}", child.depth_m);
+        let sp = w.corals.species[0].clone();
+        let st = sp.stony.as_ref().unwrap();
+        let half_mol = crate::coral::skeleton::cell_mol(0.5 * sp.body.depth_min_m, st);
+        w.corals.colonies[1].skeleton_mol = half_mol;
+        w.grow_corals();
+        assert_eq!(w.corals.colonies[1].cells.len(), 1, "deepens before branching");
+        assert!(
+            (w.corals.colonies[1].depth_m - 0.5 * sp.body.depth_min_m).abs() < 1e-9,
+            "depth_m grew halfway: {}",
+            w.corals.colonies[1].depth_m
+        );
+    }
+
+    #[test]
+    fn pocillopora_respects_lunar_brooding_cooldown() {
+        let (mut w, exprs, area) = mature(60, 1.0);
+        let sp = w.corals.species[0].clone();
+        let st = sp.stony.as_ref().unwrap();
+        let cooldown_steps = (st.brood_cooldown_days * 86_400.0 / DT_S).ceil() as u64;
+        // Full moon blocks brooding even with abundant reserve.
+        assert!(!wants_to_spawn(&w.corals.colonies[0], &sp, &exprs, &area, 1000, 1.0));
+        // New moon allows brooding when never spawned.
+        assert!(wants_to_spawn(&w.corals.colonies[0], &sp, &exprs, &area, 1000, 0.0));
+        // Immediately after spawning, cooldown blocks brooding even at new moon.
+        w.corals.colonies[0].last_spawn_step = 1000;
+        assert!(!wants_to_spawn(&w.corals.colonies[0], &sp, &exprs, &area, 1000 + cooldown_steps - 1, 0.0));
+        // Once cooldown elapses, brooding resumes in the lunar window.
+        assert!(wants_to_spawn(&w.corals.colonies[0], &sp, &exprs, &area, 1000 + cooldown_steps, 0.0));
     }
 }

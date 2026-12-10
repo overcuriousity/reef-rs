@@ -34,7 +34,8 @@ impl CoralRule {
         let lit = x[CIN_LIGHT] >= 0.05;
         let mut extend = if lit { d[EXT_LIT] } else { d[EXT_DARK] };
         extend *= 0.5 + 0.5 * (1.0 - (-x[CIN_FLOW]).exp());
-        if x[CIN_TOUCH] > 0.0 || x[CIN_STRESS] >= 0.5 {
+        let retracted = x[CIN_TOUCH] > 0.0 || x[CIN_STRESS] >= 0.5;
+        if retracted {
             extend = d[TOUCH_EXT];
         }
         o[COUT_EXTEND] = extend;
@@ -42,15 +43,21 @@ impl CoralRule {
         if self == CoralRule::Pocillopora && x[CIN_FOREIGN] > 0.5 {
             o[COUT_ATTACK] = 0.5;
         }
-        o[COUT_MUCUS] = x[CIN_STRESS].max(0.1);
-        o[COUT_EXPEL] = x[CIN_STRESS].clamp(0.0, 1.0);
+        o[COUT_MUCUS] = if x[CIN_RESERVE] < 0.05 { 0.0 } else { x[CIN_STRESS].max(0.1).clamp(0.0, 1.0) };
+        o[COUT_EXPEL] = if x[CIN_STRESS] >= body.bleach_at as f32 { x[CIN_STRESS].clamp(0.0, 1.0) } else { 0.0 };
         if self == CoralRule::Pocillopora
             && x[CIN_RESERVE] >= (1.0 + body.reserve_keep / 0.1).ln() as f32
         {
             o[COUT_SPAWN] = 1.0;
         }
         if self == CoralRule::Xenia {
-            o[COUT_PULSE] = if lit { d[PULSE_LIT] } else { d[PULSE_DARK] };
+            o[COUT_PULSE] = if retracted {
+                0.0
+            } else if lit {
+                d[PULSE_LIT]
+            } else {
+                d[PULSE_DARK]
+            };
         }
         o
     }
@@ -96,6 +103,7 @@ mod tests {
     #[test]
     fn attack_mucus_and_expulsion_are_explicit() {
         let mut x = [0.0; N_IN];
+        x[CIN_RESERVE] = 0.5;
         x[CIN_FOREIGN] = 1.0;
         assert_eq!(decide(CoralRule::Pocillopora, &x)[COUT_ATTACK], 0.5);
         assert_eq!(decide(CoralRule::Xenia, &x)[COUT_ATTACK], 0.0);
@@ -104,7 +112,7 @@ mod tests {
         assert_eq!(decide(CoralRule::Pocillopora, &x)[COUT_MUCUS], 0.1);
         x[CIN_STRESS] = 1.4;
         let o = decide(CoralRule::Pocillopora, &x);
-        assert_eq!((o[COUT_MUCUS], o[COUT_EXPEL]), (1.4, 1.0));
+        assert_eq!((o[COUT_MUCUS], o[COUT_EXPEL]), (1.0, 1.0));
     }
 
     #[test]
@@ -124,10 +132,38 @@ mod tests {
         x[CIN_LIGHT] = 0.05;
         assert_eq!(decide(CoralRule::Xenia, &x)[COUT_PULSE], 0.95);
         x[CIN_LIGHT] = 0.049;
-        assert_eq!(decide(CoralRule::Xenia, &x)[COUT_PULSE], 0.95);
+        assert_eq!(decide(CoralRule::Xenia, &x)[COUT_PULSE], 0.05);
         assert_eq!(decide(CoralRule::Pocillopora, &x)[COUT_PULSE], 0.0);
         for rule in [CoralRule::Pocillopora, CoralRule::Xenia] {
             assert!(decide(rule, &x)[7..].iter().all(|&v| v == 0.0));
         }
+    }
+
+    #[test]
+    fn xenia_rule_stops_pulsing_when_retracted_and_mucus_and_expel_are_guarded() {
+        let mut x = [0.0; N_IN];
+        x[CIN_LIGHT] = 1.0;
+        x[CIN_RESERVE] = 0.5;
+        // Touched Xenia stops pulsing.
+        x[CIN_TOUCH] = 0.5;
+        assert_eq!(decide(CoralRule::Xenia, &x)[COUT_PULSE], 0.0);
+        // Stressed Xenia stops pulsing.
+        x[CIN_TOUCH] = 0.0;
+        x[CIN_STRESS] = 0.5;
+        assert_eq!(decide(CoralRule::Xenia, &x)[COUT_PULSE], 0.0);
+        // Dark Xenia uses pulse_dark (0.05) when calm.
+        x[CIN_STRESS] = 0.0;
+        x[CIN_LIGHT] = 0.0;
+        assert_eq!(decide(CoralRule::Xenia, &x)[COUT_PULSE], 0.05);
+        // Mucus is clamped to <= 1.0 and zero when starving.
+        x[CIN_STRESS] = 1.4;
+        assert_eq!(decide(CoralRule::Pocillopora, &x)[COUT_MUCUS], 1.0);
+        x[CIN_RESERVE] = 0.01;
+        assert_eq!(decide(CoralRule::Pocillopora, &x)[COUT_MUCUS], 0.0);
+        // Expel is 0 below bleach_at and positive at or above bleach_at.
+        x[CIN_STRESS] = 0.2;
+        assert_eq!(decide(CoralRule::Pocillopora, &x)[COUT_EXPEL], 0.0);
+        x[CIN_STRESS] = 0.5;
+        assert_eq!(decide(CoralRule::Pocillopora, &x)[COUT_EXPEL], 0.5);
     }
 }

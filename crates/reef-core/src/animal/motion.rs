@@ -192,23 +192,17 @@ pub fn move_animal(w: &World, g: &mut Animal, out: &[f32; S_OUT], dt_s: f64) -> 
     if len > 1.0 || (jumps && len > 0.0) {
         dir = [dir[0] / len, dir[1] / len];
     }
-    let speed =
-        out[SOUT_SPEED].clamp(0.0, 1.0) as f64 * if crawling { def.body.speed_crawl } else { def.body.speed_swim };
+    let scale = crate::animal::body::speed_scale(g.c, def.body.c_adult);
+    let speed = out[SOUT_SPEED].clamp(0.0, 1.0) as f64
+        * scale
+        * if crawling { def.body.speed_crawl } else { def.body.speed_swim };
     // a jump is its whole distance in this step, in place of its swimming
     let speed = if jumps && len > 0.0 { def.body.jump_mm / 1000.0 / dt_s } else { speed };
-    let mut v = [dir[0] * speed, dir[1] * speed];
+    let swim_v = [dir[0] * speed, dir[1] * speed];
     if speed > 0.0 && len > 0.0 && !crawling {
         g.heading = dir[1].atan2(dir[0]) as f32;
     }
-    if !crawling {
-        let c = current_of(w, g.layer, x0 as usize / FINE, y0 as usize / FINE);
-        v[0] += c[0] as f64;
-        v[1] += c[1] as f64;
-    }
-    let (dx, dy) = (v[0] * dt_s / FINE_M, v[1] * dt_s / FINE_M);
-    let parts = ((dx.abs().max(dy.abs()) / PART_CELLS).ceil() as usize).clamp(1, MOST_PARTS);
     let (mut x, mut y) = (x0, y0);
-    let (px, py) = (dx / parts as f64, dy / parts as f64);
     // whether a place can be taken, and whether it is on the face there
     let layer = g.layer;
     let ok = |face: bool, nx: f64, ny: f64| -> Option<bool> {
@@ -231,18 +225,57 @@ pub fn move_animal(w: &World, g: &mut Animal, out: &[f32; S_OUT], dt_s: f64) -> 
         }
     };
     let mut face = on_face;
-    for _ in 0..parts {
-        // a crawler slides along the surface: what the surface refuses of a part, it drops
-        let tries: &[(f64, f64)] = if crawling { &[(px, py), (px, 0.0), (0.0, py)] } else { &[(px, py)] };
-        match tries
-            .iter()
-            .filter(|&&(sx, sy)| sx != 0.0 || sy != 0.0)
-            .find_map(|&(sx, sy)| ok(face, x + sx, y + sy).map(|f| (sx, sy, f)))
-        {
-            Some((sx, sy, f)) => (x, y, face) = (x + sx, y + sy, f),
-            None => break,
+    let (dx, dy) = if crawling {
+        let (dx, dy) = (swim_v[0] * dt_s / FINE_M, swim_v[1] * dt_s / FINE_M);
+        let parts = ((dx.abs().max(dy.abs()) / PART_CELLS).ceil() as usize).clamp(1, MOST_PARTS);
+        let (px, py) = (dx / parts as f64, dy / parts as f64);
+        for _ in 0..parts {
+            let tries = [(px, py), (px, 0.0), (0.0, py)];
+            match tries
+                .iter()
+                .filter(|&&(sx, sy)| sx != 0.0 || sy != 0.0)
+                .find_map(|&(sx, sy)| ok(face, x + sx, y + sy).map(|f| (sx, sy, f)))
+            {
+                Some((sx, sy, f)) => (x, y, face) = (x + sx, y + sy, f),
+                None => break,
+            }
         }
-    }
+        (dx, dy)
+    } else {
+        // Swimmers resample the local current at every sub-step (step <= PART_CELLS fine cells)
+        // and slide along glass/rock/coral walls instead of freezing against a boundary.
+        const MAX_SWIM_SUBSTEPS: usize = 4000;
+        let mut t_left = dt_s;
+        for _ in 0..MAX_SWIM_SUBSTEPS {
+            if t_left <= 1e-12 {
+                break;
+            }
+            let ex = (x.max(0.0) as usize / FINE).min(w.grid.w.saturating_sub(1));
+            let ey = (y.max(0.0) as usize / FINE).min(w.grid.h.saturating_sub(1));
+            let c = current_of(w, layer, ex, ey);
+            let vx = swim_v[0] + c[0] as f64;
+            let vy = swim_v[1] + c[1] as f64;
+            let vmax = vx.abs().max(vy.abs());
+            if vmax <= 1e-12 {
+                break;
+            }
+            let sub_dt = (PART_CELLS * FINE_M / vmax).min(t_left);
+            let (sx, sy) = (vx * sub_dt / FINE_M, vy * sub_dt / FINE_M);
+            let tries = [(sx, sy), (sx, 0.0), (0.0, sy)];
+            match tries
+                .iter()
+                .filter(|&&(ax, ay)| ax != 0.0 || ay != 0.0)
+                .find_map(|&(ax, ay)| ok(face, x + ax, y + ay).map(|f| (ax, ay, f)))
+            {
+                Some((ax, ay, f)) => {
+                    (x, y, face) = (x + ax, y + ay, f);
+                    t_left -= sub_dt;
+                }
+                None => break,
+            }
+        }
+        (x - x0, y - y0)
+    };
     // a crawler heads the way it went; one held back to less than half its way turns at random
     // (from its id and the step, the same on any thread count)
     if crawling && speed > 0.0 && len > 0.0 {
@@ -672,5 +705,19 @@ mod tests {
         move_animal(&w, &mut g, &outputs(0.5, 0.5, 0.0, 1.0, 0.5), DT_S);
         assert!(!g.on_face, "off the covered face");
         assert!(matches!(spot_of_animal(&w, &g), Spot::Water | Spot::Surface { .. }), "{:?}", spot_of_animal(&w, &g));
+    }
+
+    #[test]
+    fn high_flow_swimmer_slides_along_left_wall_and_resamples_current() {
+        // Reproduces the prod tank front-left glass copepod pileup:
+        // vx = -0.003 m/s (into left glass x=0), vy = -0.06 m/s (upward along wall)
+        let mut w = still(crate::testutil::small_world(3));
+        w.current.v.iter_mut().for_each(|c| *c = [-0.003, -0.06, 0.0]);
+        let mut g = animal(0, 0.05, 30.0);
+        g.layer = Layer3::Front;
+        g.on_surface = false;
+        let y0 = g.y;
+        move_animal(&w, &mut g, &outputs(0.5, 0.5, 0.0, 0.0, 0.5), DT_S);
+        assert!(g.y < y0 - 5.0, "swimmer pressed against left wall should slide up with vy=-0.06: y0={y0} after={}", g.y);
     }
 }

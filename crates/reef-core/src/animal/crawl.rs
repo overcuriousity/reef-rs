@@ -96,19 +96,25 @@ pub fn move_forager(w: &World, f: &mut Forager, out: &[f32; S_OUT], dt_s: f64) -
                 break 'm Moved::Stayed;
             } else {
                 let (dir, len) = direction(out);
-                let speed = out[SOUT_SPEED].clamp(0.0, 1.0) as f64 * def.body.speed_crawl;
+                let scale = crate::animal::body::speed_scale(f.a.c, def.body.c_adult);
+                let speed = out[SOUT_SPEED].clamp(0.0, 1.0) as f64 * scale * def.body.speed_crawl;
                 if speed > 0.0 && len > 0.0 {
                     f.a.heading = dir[1].atan2(dir[0]) as f32;
                 }
                 let (dx, dy) = (dir[0] * speed * dt_s / FINE_M, dir[1] * speed * dt_s / FINE_M);
                 let parts = ((dx.abs().max(dy.abs()) / PART_CELLS).ceil() as usize).clamp(1, MOST_PARTS);
+                let (px, py) = (dx / parts as f64, dy / parts as f64);
                 let (mut x, mut y) = (x0, y0);
-                for i in 1..=parts {
-                    let (nx, ny) = (x0 + dx * i as f64 / parts as f64, y0 + dy * i as f64 / parts as f64);
-                    if glass_at(w, nx as f32 as f64, ny as f32 as f64).is_none() {
-                        break;
+                for _ in 0..parts {
+                    let tries = [(px, py), (px, 0.0), (0.0, py)];
+                    match tries
+                        .iter()
+                        .filter(|&&(sx, sy)| sx != 0.0 || sy != 0.0)
+                        .find(|&&(sx, sy)| glass_at(w, (x + sx) as f32 as f64, (y + sy) as f32 as f64).is_some())
+                    {
+                        Some(&(sx, sy)) => (x, y) = (x + sx, y + sy),
+                        None => break,
                     }
-                    (x, y) = (nx, ny);
                 }
                 (f.a.x, f.a.y) = (x as f32, y as f32);
                 f.a.on_surface = true;
@@ -151,7 +157,8 @@ pub fn move_forager(w: &World, f: &mut Forager, out: &[f32; S_OUT], dt_s: f64) -
         m
     };
     let after = (f.a.x, f.a.y, f.a.layer, f.on_glass, f.a.on_face);
-    f.blocked = out[SOUT_SPEED] > 0.1 && (after.0, after.1) == (before.0, before.1);
+    let depth_changed = (after.2, after.3, after.4) != (before.2, before.3, before.4);
+    f.blocked = !depth_changed && out[SOUT_SPEED] > 0.1 && (after.0, after.1) == (before.0, before.1);
     match moved {
         Moved::Exported => Moved::Exported,
         _ if after == before => Moved::Stayed,
@@ -305,5 +312,26 @@ mod tests {
         // frontwards, holding: off the face into the front layer, holding, not onto the glass
         move_forager(&w, &mut f, &outputs(0.5, 0.5, 0.0, 1.0, 1.0), DT_S);
         assert!(!f.a.on_face && f.a.layer == Layer3::Front && f.a.on_surface && !f.on_glass);
+    }
+
+    #[test]
+    fn depth_crossing_does_not_flag_blocked_and_glass_crawling_slides_along_edge() {
+        let w = still(crate::testutil::small_world(7));
+        let (fx, fy) = open_front_cell(&w);
+        let mut f = forager(0, fx as f32 + 0.5, fy as f32 + 0.5);
+        (f.a.layer, f.a.on_surface, f.on_glass) = (Layer3::Front, true, false);
+        // Cross onto glass while asking for speed > 0.1
+        move_forager(&w, &mut f, &outputs(1.0, 0.5, 0.5, 1.0, 1.0), DT_S);
+        assert!(f.on_glass, "crossed onto glass");
+        assert!(!f.blocked, "depth crossing must not set blocked=true");
+
+        // Diagonal crawl into top glass edge (y=0.05) should slide along x instead of stopping
+        let mut g = forager(1, fx as f32 + 0.5, 0.05);
+        (g.a.layer, g.a.on_surface, g.on_glass) = (Layer3::Front, true, true);
+        let x0 = g.a.x;
+        // dir = (+1, -1) normalized -> into y < 0 edge while wanting +x
+        move_forager(&w, &mut g, &outputs(1.0, 0.0, 1.0, 1.0, 0.5), DT_S);
+        assert!(g.a.x > x0, "glass crawl into top edge should slide along x: x0={x0} after={}", g.a.x);
+        assert!(!g.blocked, "sliding along glass edge should not flag blocked");
     }
 }

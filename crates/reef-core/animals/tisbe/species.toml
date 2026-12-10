@@ -39,7 +39,7 @@ scent = { value = [0.8, -0.4, 0.2, 0.5], unit = "-", source = "author's call (a 
 [body]
 c_adult = { value = 2.0e-7, unit = "mol C per head (structure)", source = "[ZU93] read 2026-12-07: ovigerous females 10.80 to 6.58 ug dry mass with egg sacs of 3.48 to 1.94 ug, carbon 45.80 to 39.95 % of the female's dry mass; the female body without its sac then holds 3.35 to 1.85 ug C, 2.4 ug C taken (mid). Males are smaller (0.7 against 1.0 mm, [JO48]); a group's head counted as a female is an assumption" }
 c_egg = { value = 2.3e-9, unit = "mol C per egg", source = "[ZU93] egg sacs 3.48 to 1.94 ug dry mass at 52.56 to 50.57 % carbon (1.83 to 0.98 ug C), divided by 42.9 to 57 eggs per sac ([JO48]): 0.017 to 0.043 ug C an egg, 0.028 ug C taken (mid); computed by the author 2026-12-07" }
-reserve_max = { value = 0.6, unit = "share of structural carbon", source = "assumption: enough to hold one egg sac (a sac is 30 to 47 % of the female's dry mass, [ZU93]) and some days of upkeep" }
+reserve_max = { value = 0.65, unit = "share of structural carbon", source = "updated 2026-12-10: enough to hold one full 45-egg female clutch (0.52 of c_adult, [ZU93]) plus upkeep buffer" }
 resp_25 = { value = 0.5, unit = "mol O2 per mol C per day at 25 degrees C", source = "[HH83] abstract read 2026-12-07: the four smaller harpacticoids breathe 10 to 14 nl O2 per h per ug dry mass at 20 C (no Tisbe named); 12 nl taken, at 43 % carbon of dry mass ([ZU93]) 0.36 mol O2 per mol C per day at 20 C, scaled to 25 C with q10 (x 1.41)" }
 q10 = { value = 2.0, unit = "-", source = "assumption (the usual order for crustacean respiration; Gaudy and Guerin 1978 on T. holothuriae at several temperatures was not opened)" }
 assim = { value = 0.7, unit = "share", source = "assumption (no assimilation efficiency of Tisbe was found 2026-12-07)" }
@@ -50,6 +50,7 @@ speed_crawl = { value = 5.0e-4, unit = "m per s", source = "assumption (no crawl
 jump_mm = { value = 8.0, unit = "mm per escape jump", source = "Kiørboe, Andersen, Langlois & Jakobsen 2010, J. R. Soc. Interface 7:1591 (full text, read 2026-12-09), Table 2: one beat cycle carries a copepod 2.16 to 2.63 body lengths, a jump is one to nine cycles; 4 cycles x 2.4 body lengths x 0.85 mm (the number of cycles is the author's call; pelagic species, an extrapolation to a harpacticoid)" }
 tan_tol = { value = 1.0, unit = "mol total ammonia N per m3 at full stress", source = "assumption (14 mg N per L; no ammonia toxicity of Tisbe was opened 2026-12-07, the 96 h test on T. tenuimana in Arch. Environ. Contam. Toxicol. 2011, doi 10.1007/s00244-011-9646-2, was not opened)" }
 no2_tol = { value = 2.0, unit = "mol nitrite N per m3 at full stress", source = "assumption (no nitrite toxicity of a harpacticoid was found 2026-12-07)" }
+stress_floor = { value = 0.05, unit = "share of tan_tol and no2_tol without stress", source = "assumption, 2026-12-10: trace reef ammonia and nitrite below 5 % of full-stress tolerance cause no chronic harm and allow healing" }
 o2_min = { value = 0.03, unit = "mol O2 per m3", source = "assumption (about 1 mg per L; no hypoxia tolerance of Tisbe was found 2026-12-07; [AR14] keeps T. biminiensis at 6 +- 1 mg per L)" }
 temp_min = { value = 10.0, unit = "degrees C", source = "assumption (T. furcata lives and breeds at 17 to 21 C, [JO48]; a lower limit was not found)" }
 temp_max = { value = 34.0, unit = "degrees C", source = "assumption: T. biminiensis is mass-cultured at 28 to 32 C ([RS11], abstract read 2026-12-07); an upper limit was not found" }
@@ -59,9 +60,11 @@ anoxia_hours = { value = 4.0, unit = "h, mean time to death without oxygen", sou
 harm_per_day = { value = 1.0, unit = "harm per day at full stress", source = "assumption" }
 heal_per_day = { value = 0.5, unit = "share of the harm per day without stress", source = "assumption" }
 feed_share = { value = 0.1, unit = "share of the kind's living carbon per day", source = "author's call (design section 9: a fixed fraction of the kind's living carbon, as the corals' rule)" }
-brood_size = { value = 25.0, unit = "young per adult head and brood", source = "[JO48] read 2026-12-07: 29 to 82 eggs per sac, mean 42.9 (field females) and 57 over all sacs; about 50 taken, halved because about half of a group's adults are taken as females (assumption)" }
-brood_reserve = { value = 0.35, unit = "share of structural carbon", source = "assumption: a brood of 25 eggs of c_egg costs 0.29 of c_adult, plus a margin" }
+brood_size = { value = 45.0, unit = "young per female and brood", source = "[JO48] read 2026-12-07: 29 to 82 eggs per sac, mean 42.9 (field females); updated 2026-12-10 to full per-female clutch now that Tisbe is sexually reproducing with female_share = 0.5" }
+brood_reserve = { value = 0.55, unit = "share of structural carbon", source = "updated 2026-12-10: 45 eggs of c_egg cost 0.5175 of c_adult, leaving a 0.03 margin" }
 brood_days = { value = 1.65, unit = "days at 25 degrees C", source = "[JO48] read 2026-12-07: incubation 2 to 4 days, usually about 2.5, at 17 to 21 C, with 2 to 5 days (mean 3) between hatchings; 2.5 days scaled to 25 C with q10 (/ 1.52)" }
+shell_mol_per_c = { value = 0.0, unit = "mol CaCO3 per mol structural C", source = "copepods have chitinous exoskeletons without aragonite shells" }
+female_share = { value = 0.5, unit = "share of newborns that are female", source = "assumption, 2026-12-10: 1:1 sex ratio for sexual Tisbe reproduction" }
 
 
 # How Tisbe hides in the rock and sand (design 2026-12-10-copepod-pools-design.md): most copepods
@@ -77,7 +80,7 @@ diffuse_per_day = { value = 300.0, unit = "per day, rate of moving to one neighb
 [[stage]]
 name = "young"
 days = { value = 6.2, unit = "days at 25 degrees C", source = "[BG81] read 2026-12-07: nauplius stages together 80.4 h and the copepodite stages 23.0 to 48.8 h each at 18 C, a juvenile period of about 10 days; scaled to 25 C with q10 (/ 1.62). [JO48]: nauplii 3 to 8 days, egg to egg 15 to 24 days at 17 to 21 C" }
-c_share = { value = 0.6, unit = "share of c_adult", source = "assumption (the last copepodite stage before the moult to adult; its mass was not found)" }
+c_share = { value = 1.0, unit = "share of c_adult", source = "assumption, updated 2026-12-10: copepods have determinate growth and reach adult structural carbon at the final moult (C6)" }
 breeds = false
 
 [[stage]]
@@ -152,6 +155,6 @@ max = { value = 1.0, unit = "m", source = "Alldredge & King 1985: at full and fi
 
 [[dial]]
 name = "breed_reserve"
-start = { value = 0.35, unit = "reserve as a share of structural carbon", source = "author's call 2026-12-08: the body's own brood_reserve, so behaviour is as before (the rule's former 0.5 of the full reserve was 0.3 of the body, below the body's check) and every value the dial takes has an effect" }
-min = { value = 0.35, unit = "share of structural carbon", source = "author's call 2026-12-08: body.brood_reserve, below which the body refuses a brood" }
-max = { value = 0.6, unit = "share of structural carbon", source = "author's call 2026-12-08: body.reserve_max, the most reserve a copepod holds" }
+start = { value = 0.55, unit = "reserve as a share of structural carbon", source = "updated 2026-12-10 to match sexual per-female brood_reserve (0.55)" }
+min = { value = 0.55, unit = "share of structural carbon", source = "updated 2026-12-10: body.brood_reserve" }
+max = { value = 0.65, unit = "share of structural carbon", source = "updated 2026-12-10: body.reserve_max" }

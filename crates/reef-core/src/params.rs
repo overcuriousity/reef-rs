@@ -299,7 +299,6 @@ impl Microbe {
 #[serde(deny_unknown_fields)]
 pub struct LightParams {
     pub scatter: f64,
-    pub scatter_reach: f64,
     pub pigment_peak: f64,
     /// The peak of the coral symbionts' absorption per mol C, m²: packed in the host's tissue,
     /// they absorb less per carbon than free cells.
@@ -623,7 +622,6 @@ impl Params {
         }
 
         let l = &self.light;
-        positive("light.scatter_reach", l.scatter_reach)?;
         share("light.scatter", l.scatter)?;
         share("light.back_share", l.back_share)?;
         for (name, v) in [
@@ -822,7 +820,6 @@ mod tests {
             (|p| p.microbe.cost_auto = -1.0, "microbe.cost_auto"),
             (|p| p.microbe.kin.denit.ki_o2 = 0.0, "microbe.kin.denit.ki_o2"),
             (|p| p.microbe.kin.photo.vmax = 0.0, "microbe.kin.photo.vmax"),
-            (|p| p.light.scatter_reach = 0.0, "light.scatter_reach"),
             // what grazers eat is at most all assimilated or egested
             (|p| p.microbe.graze_egested = 0.8, "microbe.graze_assimilated + microbe.graze_egested"),
             // fractions in [0, 1]

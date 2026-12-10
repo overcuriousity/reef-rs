@@ -88,6 +88,7 @@ fn piece(sp: &SpeciesDef) -> (Colony, Vec<(f64, f64)>) {
         reserve_c: 0.0,
         skeleton_mol: 0.0,
         alive: true,
+        last_spawn_step: 0,
     };
     let area = colony.patch_area_m2(sp);
     let mut areas = Vec::new();
@@ -191,6 +192,17 @@ impl SpeciesDef {
             let (fixed, burnt, _) = day_balance(self, par, flow, p);
             fixed >= burnt
         };
+        let mut feeds_on = Vec::new();
+        if b.clearance > 0.0 {
+            feeds_on.push("particles");
+            feeds_on.push("drifting microbes");
+        }
+        if b.catch_copepods > 0.0 {
+            feeds_on.push("copepods");
+        }
+        if b.dom_uptake_m_per_day > 0.0 {
+            feeds_on.push("dissolved organic matter");
+        }
         Needs {
             par_min: least(0.0, PAR_MOST, |par| pays(par, FLOW_M_S)),
             par_stress: least(0.0, PAR_MOST, |par| {
@@ -199,7 +211,7 @@ impl SpeciesDef {
             flow_min: least(0.0, FLOW_MOST, |flow| pays(p.equipment.surface_par, flow)),
             temp_max_c: b.temp_max,
             omega_min: self.stony.as_ref().map(|_| 1.0),
-            feeds_on: vec!["particles", "drifting microbes"],
+            feeds_on,
         }
     }
 }
@@ -218,7 +230,7 @@ mod tests {
             assert!(n.flow_min.unwrap() < 0.37, "the reference tank's current is enough");
             assert_eq!(n.temp_max_c, sp.body.temp_max);
             assert_eq!(n.omega_min.is_some(), sp.stony.is_some());
-            assert_eq!(n.feeds_on, ["particles", "drifting microbes"]);
+            assert!(n.feeds_on.contains(&"particles") && n.feeds_on.contains(&"drifting microbes"));
         }
     }
 
@@ -260,5 +272,21 @@ mod tests {
         sp.body.maint_host *= 1000.0;
         let n = sp.needs(&Params::default_params());
         assert_eq!((n.par_min, n.flow_min), (None, None));
+    }
+
+    #[test]
+    fn needs_feeds_on_reflects_actual_species_diets() {
+        let p = Params::default_params();
+        let all = built_in();
+        let poc = all[0].needs(&p);
+        let xen = all[1].needs(&p);
+        assert!(poc.feeds_on.contains(&"copepods"), "Pocillopora eats copepods: {:?}", poc.feeds_on);
+        assert!(!poc.feeds_on.contains(&"dissolved organic matter"), "{:?}", poc.feeds_on);
+        assert!(
+            xen.feeds_on.contains(&"dissolved organic matter"),
+            "Xenia absorbs DOM: {:?}",
+            xen.feeds_on
+        );
+        assert!(!xen.feeds_on.contains(&"copepods"), "{:?}", xen.feeds_on);
     }
 }

@@ -104,6 +104,7 @@ speed_swim = { value = 0.0, unit = "m per s", source = "a snail does not swim; o
 speed_crawl = { value = 5.0e-4, unit = "m per s", source = "[JO15] read 2026-12-09: small snails (about 85 mm) travelled 26.3 m in 71 h while active about 269 min per day, about 0.55 mm per s while moving; computed by the author 2026-12-09" }
 tan_tol = { value = 1.2, unit = "mol total ammonia N per m3 at full stress", source = "[HA99] abstract read 2026-12-09, greenlip abalone (a vetigastropod; no trochid value was found): half died in 125 h at 1.025 mg free ammonia N per L; as total ammonia at pH 8.2 and 25 C (6 % free, assumption) 17 mg N per L, 1.2 mol per m3" }
 no2_tol = { value = 0.56, unit = "mol nitrite N per m3 at full stress", source = "[HA99] abstract read 2026-12-09, greenlip abalone: growth depressed across 0.56 to 7.80 mg nitrite N per L; the top of that range, 7.8 mg per L, taken as full stress (no trochid value was found)" }
+stress_floor = { value = 0.05, unit = "share of tan_tol and no2_tol without stress", source = "assumption, 2026-12-10: trace reef ammonia and nitrite below 5 % of full-stress tolerance cause no chronic harm and allow healing" }
 o2_min = { value = 0.06, unit = "mol O2 per m3", source = "assumption (about 2 mg per L, no stress above 4 mg per L): no hypoxia tolerance of a trochid was found 2026-12-09; [HA99] abstract: abalone growth falls below 7.4 mg per L; [DO11] read 2026-12-09 cites Rao 1937 (not opened) for trochus dying in aquaria without aeration" }
 temp_min = { value = 18.0, unit = "degrees C", source = "[YL97] read 2026-12-09: oxygen consumption flat from 18 to 26 C, and below the optimum the snails closed their opercula; the lowest temperature they tested taken as the limit (assumption)" }
 temp_max = { value = 34.0, unit = "degrees C", source = "[YL97] read 2026-12-09: \"stress sets in when the temperature exceeds 34 C\"; [MI21]: upper lethal 47.5 C in a fast ramp" }
@@ -114,10 +115,12 @@ harm_per_day = { value = 1.0, unit = "harm per day at full stress", source = "as
 heal_per_day = { value = 0.5, unit = "share of the harm per day without stress", source = "assumption (as the copepod)" }
 feed_share = { value = 0.0, unit = "share of the kind's living carbon per day", source = "author's call: the trochus grazes films only; the keeper's food is not meant for it" }
 brood_size = { value = 25000.0, unit = "young per adult head and spawning", source = "[NA89] read 2026-12-09: 5,000 to 100,000 eggs per spawning in Vanuatu (half a million to two million on the Great Barrier Reef for large snails); 50,000 taken and halved because half the adults are female ([GL97b]: sexes 411 to 394). Read from patch 2c on" }
-brood_reserve = { value = 0.15, unit = "share of structural carbon", source = "assumption: 25,000 eggs of c_egg are 0.1 of c_adult, with a margin; read from patch 2c on" }
+brood_reserve = { value = 0.22, unit = "share of structural carbon", source = "updated 2026-12-10: one female releases 50,000 eggs = 0.18 of c_adult; 0.22 leaves a 0.04 reserve buffer so spawning does not immediately trigger starvation" }
 brood_days = { value = 30.0, unit = "days", source = "assumption: [NA89] read 2026-12-09, spawning near the new moon; [GL97b] two peaks a year and minor spawning all year; one spawning a lunar month at most taken. Read from patch 2c on" }
 jump_mm = { value = 0.0, unit = "mm", source = "a snail does not jump: its network has no jump output (forager::to_outputs); the field is the swarm rule's escape (added at the rebase on Tisbe's behaviour, 2026-12-09)" }
 sink_speed = { value = 0.2, unit = "m per s", source = "derived by the author 2026-12-09, no sinking speed of a snail was found: a 25 mm snail of 2.4 g total wet weight ([YL97]) is nearly all shell; shell of aragonite (2.93 g per cm3, [AR]; that trochid shell is all aragonite is an assumption) and 0.3 g tissue give about 2.35 g per cm3; falling with a drag coefficient of 1 (assumption) across 25 mm in seawater, about 0.23 m per s, rounded down for tumbling" }
+shell_mol_per_c = { value = 10.5, unit = "mol CaCO3 per mol structural C", source = "derived 2026-12-10 from [YL97]: 25 mm snail has 2.4 g total wet weight and ~2.1 g aragonite shell (0.021 mol CaCO3) against 2.0e-3 mol structural C" }
+female_share = { value = 0.5, unit = "share of newborns that are female", source = "[FAO03] and [GL97b]: 1:1 sex ratio (mirrors spawn.female_share)" }
 
 [forager]
 walks_glass = true
@@ -143,16 +146,18 @@ fert_efficiency = { value = 0.1, unit = "share of sperm meeting an egg that fert
 larva_days = { value = 3.5, unit = "days from fertilisation until a larva can settle", source = "[FAO03] read 2026-12-09: hatching within 10 to 12 h, the veliger settles roughly 3 to 4 days later; [FAO11] read 2026-12-09: at 28 to 30 C larvae are ready on day 4. The larvae are lecithotrophic and feed on their yolk ([FAO11] appendix II, [FAO03])" }
 larva_days_max = { value = 10.0, unit = "days after which a larva still adrift dies", source = "assumption: a yolk-fed larva that finds no surface lives some days beyond its competence (no value was found 2026-12-09)" }
 settle_per_day = { value = 2.0, unit = "hazard of settling per day for a larva that can settle", source = "assumption: [FAO11] read 2026-12-09, the hatchery phase from fertilised eggs to settled larvae lasts three to five days" }
+larva_mort_per_day = { value = 1.5, unit = "per day, baseline planktonic larval mortality hazard", source = "assumption, 2026-12-10: typical planktonic veliger attrition (~99.5% loss over 3.5 days adrift)" }
+larva_resp_mult = { value = 15.0, unit = "times adult mass-specific resp_25", source = "assumption, 2026-12-10: Kleiber M^-0.25 scaling from 25 mm adult to 118 um lecithotrophic larva (~15x mass-specific respiration)" }
 
 [[stage]]
 name = "young"
-days = { value = 90.0, unit = "days", source = "[GL97a] read 2026-12-09: 9-day postlarvae 0.4 mm, about 3.3 mm two months later at 35 ppt; [NA89]: visible to the eye a month after settling. About 90 days to 5 mm (computed by the author 2026-12-09)" }
-c_share = { value = 0.02, unit = "share of c_adult", source = "[YL97] read 2026-12-09, Table 1: 1.21 mg soft-body dry weight at 4.91 mm, against 59 mg at 25 mm: a snail about 5 mm across, as arrives with rock" }
+days = { value = 365.0, unit = "days", source = "updated 2026-12-10 from [SM79] and [LO15]: juvenile growth to ~18-20 mm (~70% of trade adult carbon) takes ~1 year before sexual maturity" }
+c_share = { value = 0.7, unit = "share of c_adult", source = "updated 2026-12-10: trade trochus mature near 2 cm (~70% of 25 mm adult tissue carbon)" }
 breeds = false
 
 [[stage]]
 name = "adult"
-days = { value = 300.0, unit = "days to grow from the young size to c_adult", source = "[SM79] read 2026-12-09: about 25 mm of basal width a year in the first three years (Lt = 146.5 (1 - exp(-0.2462 t))); from 5 to 25 mm in about 300 days. The stage lasts until death; its days set only how fast it grows. Real Rochia nilotica mature only at about 6 cm and 2 years ([LO15] citing Castell 1997); revisited in patch 2c (2026-12-09): keepers report trade trochus of 2 to 4 cm spawning in reef tanks and young surviving (reef2reef.com \"Trochus Snail Breeding Success\", forums.reefcentral.com \"Banded Trochus Snail Spawning\", read 2026-12-09), so the trade-size adult breeds" }
+days = { value = 5114.0, unit = "days", source = "updated 2026-12-10: lifespan_days (5479) minus juvenile year (365)" }
 c_share = { value = 1.0, unit = "share of c_adult", source = "by definition" }
 breeds = true
 

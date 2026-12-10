@@ -132,8 +132,14 @@ pub fn attach_detach_with(
     );
     for (i, strain) in reg.strains.iter_mut().enumerate() {
         let drifting = strain.pool_c;
+        let drifting_si = strain.pool_si;
+        let has_si = drifting_si > 0.0 || !strain.pore_si.is_empty();
+        if has_si && strain.pore_si.is_empty() {
+            strain.pore_si.resize(strain.pore_c.len(), 0.0);
+        }
         let wish = (attach_pool[i] as f64).clamp(0.0, 1.0);
         let mut to_pool = 0.0;
+        let mut to_pool_si = 0.0;
         for &(slot, faces) in surface {
             let settling = drifting * settle_rate * wish * faces;
             let here = attach_slot[i][slot];
@@ -142,8 +148,17 @@ pub fn attach_detach_with(
             let leaving = strain.pore_c[slot] * release_rate * unwilling;
             strain.pore_c[slot] += settling - leaving;
             to_pool += leaving - settling;
+            if has_si {
+                let settling_si = drifting_si * settle_rate * wish * faces;
+                let leaving_si = strain.pore_si[slot] * release_rate * unwilling;
+                strain.pore_si[slot] += settling_si - leaving_si;
+                to_pool_si += leaving_si - settling_si;
+            }
         }
         strain.pool_c += to_pool;
+        if has_si {
+            strain.pool_si += to_pool_si;
+        }
     }
 }
 
@@ -181,33 +196,68 @@ pub fn spread(
 ) {
     let rate = p.microbe.d_bio / (CELL_M * CELL_M) * dt_s;
     let mut delta: Vec<f64> = Vec::new();
+    let mut delta_si: Vec<f64> = Vec::new();
     for strain in &mut reg.strains {
         delta.clear();
         delta.resize(strain.pore_c.len(), 0.0);
+        let has_si = !strain.pore_si.is_empty();
+        if has_si {
+            delta_si.clear();
+            delta_si.resize(strain.pore_si.len(), 0.0);
+        }
         let mut any = false;
         for &(a, b) in pairs {
-            let (ca, cb) = (strain.pore_c[a as usize], strain.pore_c[b as usize]);
+            let (a, b) = (a as usize, b as usize);
+            let (ca, cb) = (strain.pore_c[a], strain.pore_c[b]);
             if ca == cb {
                 continue;
             }
             let flux = rate * (ca - cb);
-            delta[a as usize] -= flux;
-            delta[b as usize] += flux;
+            delta[a] -= flux;
+            delta[b] += flux;
+            if has_si {
+                let flux_si = if flux > 0.0 && ca > 0.0 {
+                    flux * (strain.pore_si[a] / ca)
+                } else if flux < 0.0 && cb > 0.0 {
+                    flux * (strain.pore_si[b] / cb)
+                } else {
+                    0.0
+                };
+                delta_si[a] -= flux_si;
+                delta_si[b] += flux_si;
+            }
             any = true;
         }
         for &(s, i, k) in skin_pairs {
             let (s, i) = (s as usize, i as usize);
-            let flux = k * dt_s * (strain.pore_c[s] / crowd_m3[s] - strain.pore_c[i] / crowd_m3[i]);
+            let (cs, ci) = (strain.pore_c[s], strain.pore_c[i]);
+            let flux = k * dt_s * (cs / crowd_m3[s] - ci / crowd_m3[i]);
             if flux == 0.0 {
                 continue;
             }
             delta[s] -= flux;
             delta[i] += flux;
+            if has_si {
+                let flux_si = if flux > 0.0 && cs > 0.0 {
+                    flux * (strain.pore_si[s] / cs)
+                } else if flux < 0.0 && ci > 0.0 {
+                    flux * (strain.pore_si[i] / ci)
+                } else {
+                    0.0
+                };
+                delta_si[s] -= flux_si;
+                delta_si[i] += flux_si;
+            }
             any = true;
         }
         if any {
             for (c, d) in strain.pore_c.iter_mut().zip(&delta) {
                 *c += d;
+            }
+            if has_si {
+                for (si, d) in strain.pore_si.iter_mut().zip(&delta_si) {
+                    *si += d;
+                }
             }
         }
     }
@@ -271,16 +321,22 @@ pub fn mutate(
         child.born_step = step;
         child.pool_c = 0.0;
         child.pore_c.iter_mut().for_each(|c| *c = 0.0);
+        child.pool_si = 0.0;
+        child.pore_si.iter_mut().for_each(|si| *si = 0.0);
         child.active.iter_mut().for_each(|a| *a = false);
         match best_slot[i] {
             Some(slot) => {
-                reg.strains[i].pore_c[slot] -= share;
+                let (_, si_share) = reg.strains[i].take_pore_c(slot, share);
                 child.pore_c[slot] = share;
+                if si_share > 0.0 {
+                    child.add_pore_si(slot, si_share);
+                }
                 child.active[slot / BLOCK] = true;
             }
             None => {
-                reg.strains[i].pool_c -= share;
+                let (_, si_share) = reg.strains[i].take_pool_c(share);
                 child.pool_c = share;
+                child.pool_si = si_share;
             }
         }
         perturb_net(&mut child.net, world_seed, step, parent_id, p);
@@ -297,6 +353,9 @@ pub fn mutate(
                 if gained == Ability::Photo && child.pigment == Pigment::None {
                     child.pigment =
                         [Pigment::Brown, Pigment::Red, Pigment::Green][((pick(SALT_GAIN, 2) * 3.0) as usize).min(2)];
+                }
+                if gained == Ability::Shell && child.pore_si.is_empty() {
+                    child.pore_si.resize(child.pore_c.len(), 0.0);
                 }
             }
         }
@@ -325,17 +384,26 @@ pub fn mutate(
     events
 }
 
-/// Returns a removed strain's biomass to the water as particulate matter, where it was.
+/// Returns a removed strain's biomass (and frustule silica) to the water as particulate matter, where it was.
 fn bury(strain: &Strain, pore: &mut PoreFields, pool: &mut [f64; N_FIELDS]) {
-    let (c, n, ph) = (Field::PomC as usize, Field::PomN as usize, Field::PomP as usize);
+    let (c, n, ph, op) =
+        (Field::PomC as usize, Field::PomN as usize, Field::PomP as usize, Field::Opal as usize);
     pool[c] += strain.pool_c;
     pool[n] += strain.pool_c * BIOMASS_N_PER_C;
     pool[ph] += strain.pool_c * BIOMASS_P_PER_C;
+    if strain.pool_si > 0.0 {
+        pool[op] += strain.pool_si;
+    }
     for (slot, &amount) in strain.pore_c.iter().enumerate() {
         if amount != 0.0 {
             pore.f[c][slot] += amount;
             pore.f[n][slot] += amount * BIOMASS_N_PER_C;
             pore.f[ph][slot] += amount * BIOMASS_P_PER_C;
+        }
+    }
+    for (slot, &si) in strain.pore_si.iter().enumerate() {
+        if si != 0.0 {
+            pore.f[op][slot] += si;
         }
     }
 }

@@ -74,7 +74,10 @@ pub fn crown_areas(colony: &Colony, so: &Soft) -> Vec<f64> {
         .iter()
         .map(|cell| {
             let at = (cell.x as i64, cell.y as i64);
-            ends.iter().find(|(cells, _)| cells.contains(&at)).map_or(0.0, |(_, n)| n * so.polyp_area_m2 / w as f64)
+            ends.iter()
+                .filter(|(cells, _)| cells.contains(&at))
+                .map(|(_, n)| n * so.polyp_area_m2 / w as f64)
+                .sum()
         })
         .collect()
 }
@@ -515,7 +518,8 @@ pub fn reshape(
         occ.set(grid, *x, *y, SOFT);
         colony.cells.push(blank(*x, *y));
     }
-    // the new cells are grown by the tissue beside them and take symbionts with them
+    // the new cells are grown by the tissue beside them: seed host tissue before symbionts
+    colony.seed_host(first_new, cell_c(wider.depth_m, so), |_| true);
     colony.seed_symbionts(first_new, |_| true);
     let new_stalk = match claim {
         Claim::Step(i, angle, step, end) => {
@@ -681,6 +685,7 @@ mod tests {
                 reserve_c: 0.0,
                 skeleton_mol: 0.0,
                 alive: true,
+                last_spawn_step: 0,
             };
             colony.set_depth(&self.cfg, &self.corals.species[1]);
             self.corals.colonies.push(colony);
@@ -771,7 +776,7 @@ mod tests {
         let c = &s.corals.colonies[0];
         assert_eq!((c.cells.len(), c.stalks[0].height()), (15, 5));
         assert!(new.iter().all(|(x, y)| s.corals.occ[0].get(*x, *y) == SOFT));
-        assert!(c.cells[12..].iter().all(|k| k.host_c == 0.0), "new cells are bare");
+        assert!(c.cells[12..].iter().all(|k| k.host_c > 0.0), "new cells receive starter host tissue before symbionts");
         s.check();
         // fed further it grows to its full height, row by row, and then starts a stalk
         let full = soft().stalk_max_cells as usize;
@@ -1159,5 +1164,22 @@ mod tests {
             }
         }
         assert!((areas.iter().sum::<f64>() - n * so.polyp_area_m2).abs() < 1e-18);
+    }
+
+    #[test]
+    fn overlapping_xenia_stalk_crowns_sum_instead_of_dropping() {
+        let mut s = stage_of(Layer::Rock, |x, _| x < 10);
+        let i = s.plant((10 * FINE, 20), FRAC_PI_2);
+        let so = soft();
+        let c = &mut s.corals.colonies[i];
+        let dup = c.stalks[0].clone();
+        c.stalks.push(dup);
+        let areas = crown_areas(c, &so);
+        let n = polyps(&c.stalks[0], &so) as f64;
+        assert!(
+            (areas.iter().sum::<f64>() - 2.0 * n * so.polyp_area_m2).abs() < 1e-18,
+            "two overlapping stalks must sum to 2x crown area, got {}",
+            areas.iter().sum::<f64>()
+        );
     }
 }

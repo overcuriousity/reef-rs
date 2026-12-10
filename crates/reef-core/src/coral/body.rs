@@ -204,7 +204,7 @@ fn prepare(
             None => (b.host_c_m2 * a, (b.host_c_m2 * a - cell.host_c).max(0.0)),
         };
         let warmth = p.microbe.q10.powf((env.temp_c - 25.0) / 10.0);
-        let keep = (b.maint_host * warmth * cell.host_c + b.maint_sym * cell.sym_c) * dt_day;
+        let keep = (b.maint_host * cell.host_c + b.maint_sym * cell.sym_c) * warmth * dt_day;
         if a <= 0.0 {
             // inside a stony coral there is no tissue; a soft coral's inner cell keeps its
             // tissue alive and takes nothing in
@@ -227,21 +227,21 @@ fn prepare(
             });
             continue;
         }
-        // 13. A soft coral's polyps pulse as its network asks: that stirs the water over the
-        // crown, and costs.
+        // 1. How far the polyps are out (`Corals::sense` moves them, every step).
+        let e = b.ext_floor + (1.0 - b.ext_floor) * (cell.ext as f64).clamp(0.0, 1.0);
+        // 13. A soft coral's polyps pulse as its network asks, scaled by polyp extension `e`.
         let (pulse, stir, pulse_cost) = match &sp.soft {
             Some(so) if env.crown_m2 > 0.0 => {
                 let pulse = level(expr, COUT_PULSE);
-                (pulse, 1.0 + so.pulse_gain * pulse, so.pulse_cost * pulse * env.crown_m2 * dt_s)
+                (pulse, 1.0 + so.pulse_gain * pulse * e, so.pulse_cost * pulse * e * env.crown_m2 * dt_s)
             }
             _ => (0.0, 1.0, 0.0),
         };
-        // 1. How far the polyps are out (`Corals::sense` moves them, every step).
-        let e = b.ext_floor + (1.0 - b.ext_floor) * (cell.ext as f64).clamp(0.0, 1.0);
-        // 2. Light: through the host's pigments to the symbionts. The light falls on the
-        // cell's face; the tissue is `area_factor` times as large and correspondingly less lit.
-        let (passed, _) = screen(&env.light, pigments, cell.host_c / a);
-        let face = a / b.area_factor;
+        // 2. Light: through the host's pigments to the symbionts. Light intercepted by a cell
+        // cannot exceed the physical horizontal column area (`FINE_M * depth_m`).
+        let (passed, _) = screen(&env.light, pigments, (cell.host_c / a).min(b.host_c_m2));
+        let col_area = crate::config::FINE_M * colony.depth_m;
+        let face = if col_area > 0.0 { (a / b.area_factor).min(2.0 * col_area) } else { a / b.area_factor };
         // Over a skeleton the light passes the symbionts `light_gain` times. The symbionts
         // carry the share `pigment` of their full pigment (rule 4b).
         let passes = sp.stony.as_ref().map_or(1.0, |st| st.light_gain) * cell.pigment as f64;
@@ -253,7 +253,7 @@ fn prepare(
         // share) and the oxygen that can leave the tissue.
         let reach = p.physics.d_solute / (boundary_layer_m(env.flow_m_s, p) / stir) * a * dt_s;
         let by_light = p.light.quantum_yield * absorbed;
-        let by_capacity_free = b.pmax * cell.sym_c * dt_day;
+        let by_capacity_free = b.pmax * warmth * cell.sym_c * dt_day;
         let by_capacity = by_capacity_free * (1.0 - cell.stress as f64).clamp(0.0, 1.0);
         let by_oxygen = reach * b.o2_excess_max;
         let fix_max = by_light.min(by_capacity).min(by_oxygen).max(0.0);
@@ -272,7 +272,7 @@ fn prepare(
         // 7. Costs. Attacking costs only where there is something to attack.
         let attack = if env.in_reach { level(expr, COUT_ATTACK) } else { 0.0 };
         upkeep += keep + (b.ext_cost * e + b.feed_cost * feed + b.attack_cost * attack) * a * dt_s + pulse_cost;
-        let room_s = (b.sym_growth_max * cell.sym_c * dt_day).min((b.sym_c_m2_max * a - cell.sym_c).max(0.0));
+        let room_s = (b.sym_growth_max * warmth * cell.sym_c * dt_day).min((b.sym_c_m2_max * a - cell.sym_c).max(0.0));
         host_c += cell.host_c;
         sym_c += cell.sym_c;
         mucus += level(expr, COUT_MUCUS) * a;
@@ -294,6 +294,7 @@ fn prepare(
         calc += calc_max;
         bound.fields[Field::Dic as usize] += fix_max + calc_max;
         bound.fields[Field::Ca as usize] += calc_max;
+        bound.fields[Field::Alk as usize] += 2.0 * calc_max;
         bound.fields[Field::PomC as usize] += b.assim * cleared_m3 * env.conc[Field::PomC as usize].max(0.0);
         bound.fields[Field::PomN as usize] += b.assim * cleared_m3 * env.conc[Field::PomN as usize].max(0.0);
         bound.fields[Field::PomP as usize] += b.assim * cleared_m3 * env.conc[Field::PomP as usize].max(0.0);
@@ -302,8 +303,7 @@ fn prepare(
         income += fix_max + b.assim * cleared_m3 * env.conc[Field::PomC as usize].max(0.0) + caught;
         food_n += b.assim * cleared_m3 * env.conc[Field::PomN as usize].max(0.0) + caught * BIOMASS_N_PER_C;
         food_p += b.assim * cleared_m3 * env.conc[Field::PomP as usize].max(0.0) + caught * BIOMASS_P_PER_C;
-        // 6b. Dissolved organic matter, through the tissue of polyps that are out: the water
-        // a piston of the species' speed passes in the step, with all it holds.
+        // 6b. Dissolved organic matter, through the tissue of polyps that are out (0 when withdrawn).
         let passed_m3 = b.dom_uptake_m_per_day * a * cell.ext as f64 * dt_day;
         for f in [Field::DomLC, Field::DomLN, Field::DomLP] {
             bound.fields[f as usize] += passed_m3 * env.conc[f as usize].max(0.0);
@@ -519,9 +519,9 @@ pub fn budget(
         };
         let unused = unused_share(fix);
         let excess = unused_share(patch.fix_free * dic_share);
-        let heat = b.heat_k * (env.temp_c - b.temp_max).max(0.0);
-        let stress =
-            (cell.stress as f64 + (b.ros_k * harmful(excess, p) + heat - b.repair * cell.stress as f64) * dt_day).clamp(0.0, 1.0);
+        let temp_stress = b.heat_k * (env.temp_c - b.temp_max).max(b.temp_min - env.temp_c).max(0.0);
+        let stress = (cell.stress as f64 + (b.ros_k * harmful(excess, p) + temp_stress - b.repair * cell.stress as f64) * dt_day)
+            .clamp(0.0, 1.0);
         // Symbionts leave when the patch bleaches or expels them, and a little every day
         // whatever happens (`sym_loss`): they come back only by growing, which takes
         // nitrogen and phosphorus (rule 5).
@@ -665,8 +665,8 @@ pub fn budget(
     // left after upkeep and tissue, and the oxygen, pay for it. A starving colony lays
     // nothing down, nor does a dying one.
     if let Some(st) = &sp.stony {
-        let want: f64 =
-            pre.patches.iter().map(|x| x.calc_max).sum::<f64>() * dic_share.min(share.fields[Field::Ca as usize]);
+        let want: f64 = pre.patches.iter().map(|x| x.calc_max).sum::<f64>()
+            * dic_share.min(share.fields[Field::Ca as usize]).min(share.fields[Field::Alk as usize]);
         let per_mol = st.cost_calc_kj / BURN_KJ;
         if want > 0.0 && unpaid == 0.0 && died.is_none() {
             let afford = if per_mol > 0.0 { reserve.min(oxygen).max(0.0) / per_mol } else { f64::INFINITY };
@@ -1433,6 +1433,7 @@ mod tests {
         let area = crate::config::FINE_M * 0.03 * sp.body.area_factor + crown;
         colony.cells[0].host_c = soft::cell_c(0.03, &so);
         colony.cells[0].sym_c = sp.body.sym_c_m2 * area;
+        colony.cells[0].ext = 1.0;
         colony.reserve_c = 0.2 * colony.tissue_c();
         let e = PatchEnv { area_m2: area, crown_m2: crown, ..env(par_per_band, flow) };
         (colony, sp, e)
@@ -1676,5 +1677,90 @@ mod tests {
         let mut calm = NAIVE;
         calm[COUT_ATTACK] = 0.0;
         assert_eq!(run(&colony, &sp, &near, calm).burnt_c, run(&colony, &sp, &dark, calm).burnt_c);
+    }
+
+    #[test]
+    fn coral_calcification_respects_alk_demand_and_never_drives_alk_negative() {
+        let (colony, sp) = one_patch();
+        let mut lit = env(200.0, 0.1);
+        lit.omega = 3.5;
+        let p = Params::default_params();
+        let pre = prepare(&colony, &sp, &[lit.clone()], &[NAIVE], DT, &p);
+        assert!(pre.bound.fields[Field::Ca as usize] > 0.0);
+        assert!(
+            (pre.bound.fields[Field::Alk as usize] - 2.0 * pre.bound.fields[Field::Ca as usize]).abs() < 1e-18,
+            "Alk demand must be 2x Ca demand, got {}",
+            pre.bound.fields[Field::Alk as usize]
+        );
+        let mut share = Share::all();
+        share.fields[Field::Alk as usize] = 0.0;
+        let out = budget(&colony, &sp, &[lit], &[NAIVE], &share, DT, &p);
+        assert_eq!(out.d_skeleton, 0.0, "zero Alk share must stop calcification");
+    }
+
+    #[test]
+    fn retracted_xenia_does_not_stir_water_or_pay_full_pulse_cost() {
+        let sp = &built_in()[1];
+        let (mut colony, _) = one_patch();
+        colony.species = 1;
+        colony.cells[0] = cell(5, 5, 1e-3, 1e-5);
+        colony.reserve_c = 1e-3;
+        let mut e = env(0.0, 0.1);
+        e.area_m2 = AREA + 8e-4;
+        e.crown_m2 = 8e-4;
+        let mut pulsing = NAIVE;
+        pulsing[COUT_PULSE] = 1.0;
+        colony.cells[0].ext = 1.0;
+        let extended = run(&colony, sp, &e, pulsing);
+        colony.cells[0].ext = 0.0;
+        let retracted = run(&colony, sp, &e, pulsing);
+        let mut quiet = pulsing;
+        quiet[COUT_PULSE] = 0.0;
+        let retr_quiet = run(&colony, sp, &e, quiet);
+        let cost_ext = extended.burnt_c - run(&colony, sp, &e, quiet).burnt_c;
+        let cost_retr = retracted.burnt_c - retr_quiet.burnt_c;
+        assert!(cost_retr < 0.5 * cost_ext, "retracted pulse cost {cost_retr} should scale down vs extended {cost_ext}");
+    }
+
+    #[test]
+    fn xenia_crown_light_interception_is_capped_at_column_horizontal_area() {
+        let sp = &built_in()[1];
+        let (mut colony, _) = one_patch();
+        colony.species = 1;
+        colony.cells[0] = cell(5, 5, 1e-3, 1e-4);
+        colony.cells[0].ext = 1.0;
+        let mut e = env(100.0, 0.1);
+        e.area_m2 = 1.35e-4 + 8e-4;
+        e.crown_m2 = 8e-4;
+        let p = Params::default_params();
+        let pre = prepare(&colony, sp, &[e.clone()], &[NAIVE], DT, &p);
+        let col_area = crate::config::FINE_M * colony.depth_m; // 9e-5 m2
+        let incident_photons = LightField::par(&e.light) * (2.0 * col_area) * DT * 1e-6;
+        assert!(
+            pre.patches[0].absorbed <= incident_photons * (1.0 + 1e-9),
+            "absorbed {} exceeds capped canopy incident photons {}",
+            pre.patches[0].absorbed,
+            incident_photons
+        );
+    }
+
+    #[test]
+    fn corals_suffer_cold_stress_below_temp_min_and_symbionts_scale_with_q10() {
+        let (colony, sp) = one_patch();
+        let mut cold = env(200.0, 0.1);
+        cold.temp_c = 12.0; // below temp_min (18 C)
+        let out_cold = run(&colony, &sp, &cold, NAIVE);
+        assert!(out_cold.cells[0].stress > 0.0, "cold water should induce coral stress");
+        let warm = env(200.0, 0.1);
+        let p = Params::default_params();
+        let mut dark_warm = warm.clone();
+        dark_warm.light = [0.0; N_BANDS];
+        let mut dark_cold = dark_warm.clone();
+        dark_cold.temp_c = 15.0;
+        let mut sym_only = colony.clone();
+        sym_only.cells[0].host_c = 0.0;
+        let pre_w = prepare(&sym_only, &sp, &[dark_warm], &[NAIVE], DT, &p);
+        let pre_c = prepare(&sym_only, &sp, &[dark_cold], &[NAIVE], DT, &p);
+        assert!(pre_c.upkeep < pre_w.upkeep, "symbiont maintenance must scale down in cold water");
     }
 }

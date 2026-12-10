@@ -4,7 +4,7 @@
 # that the behaviour rests on, with the date it was read. Behaviour the simulation does not
 # have is not stated, however well it is known of real corals.
 
-summary = "The cauliflower coral: a stony coral that builds a bushy colony of short, knobbly branches under a thin living tissue, pink or green in this tank. Here its branches grow at their tips, leaning towards the light, and it lays down skeleton from the calcium and alkalinity of the water. How far its polyps are out is up to each patch's network."
+summary = "The cauliflower coral: a stony coral that builds a bushy colony of short, knobbly branches under a thin living tissue, pink, green or brown in this tank. Here its branches grow at their tips, leaning towards the light, and it lays down skeleton from the calcium and alkalinity of the water. How far its polyps are out is up to each patch's network."
 
 origin = "Shallow reefs across the Indo-Pacific, from the Red Sea and East Africa to the eastern Pacific, on reef flats, slopes and in lagoons. Common in aquarium culture, where colonies are grown from fragments."
 
@@ -13,9 +13,9 @@ text = "It builds its skeleton from the calcium and carbonate in the water: fast
 source = "Comeau, Cornwall & McCulloch 2017, Sci. Rep. 7:7573 (read 2026-12-07): 1.07 mg CaCO3 per cm² a day at pH 8.09 and 0.97 at pH 7.63, over eight weeks"
 
 [[care]]
-text = "Water above 30 °C stresses it, as does light its symbionts cannot use. When the stress builds up it bleaches: it loses its symbionts and its colour, and it recovers only as they grow back."
+text = "Water above 30 °C or below 18 °C stresses it, as does light its symbionts cannot use. When the stress builds up it bleaches: it loses its symbionts and its colour, and it recovers only as they grow back."
 source = "Coles et al. 2018, PeerJ 6:e5347 (read 2026-12-07): corals bleach 1 to 2 °C above their summer temperatures"
 
 [[care]]
-text = "A healthy colony large enough broods larvae from its own tissue. Each larva is a copy of its mother with small changes, and settles on free rock where the light and current suit it."
+text = "A healthy colony large enough broods larvae on a monthly lunar cycle from its own tissue. Each larva settles as a tiny 3 mm juvenile recruit on free rock where the light and current suit it, deepening its skeleton before branching."
 source = "Combosch & Vollmer 2013, Ecol. Evol. 3:3379 (read 2026-12-07): 94 % of its larvae came from unfertilised eggs"

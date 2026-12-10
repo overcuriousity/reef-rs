@@ -263,20 +263,49 @@ pub struct Colony {
     /// Skeleton, mol CaCO3.
     pub skeleton_mol: f64,
     pub alive: bool,
+    /// Simulation step of the most recent brooding spawn (0 if never spawned).
+    #[serde(default)]
+    pub last_spawn_step: u64,
 }
 
 /// Grams of CaCO3 per mol.
 pub const CACO3_G_PER_MOL: f64 = 100.0869;
 
 impl Colony {
+    /// New surface cells start with a small host-tissue seed taken from the nearest donor cell
+    /// that carries host tissue so no new cell is left bare while receiving symbionts. Nothing
+    /// is made: host carbon moves between cells of the same colony.
+    pub fn seed_host(&mut self, first_new: usize, full_host: f64, takes: impl Fn(&CoralCell) -> bool) {
+        if full_host <= 0.0 {
+            return;
+        }
+        for n in first_new..self.cells.len() {
+            if self.cells[n].host_c > 0.0 || !takes(&self.cells[n]) {
+                continue;
+            }
+            let (x, y) = (self.cells[n].x as i64, self.cells[n].y as i64);
+            let donor = (0..self.cells.len()).filter(|k| *k != n && self.cells[*k].host_c > 0.0).min_by_key(|k| {
+                let c = &self.cells[*k];
+                let (dx, dy) = (c.x as i64 - x, c.y as i64 - y);
+                (dx * dx + dy * dy, *k)
+            });
+            if let Some(k) = donor {
+                let seed = (0.05 * full_host).min(0.25 * self.cells[k].host_c);
+                self.cells[k].host_c -= seed;
+                self.cells[n].host_c += seed;
+            }
+        }
+    }
+
     /// New tissue takes symbionts with it from the tissue that grows it: every cell from
-    /// index `first_new` on that holds no symbionts and for which `takes` holds gets half the
-    /// symbionts of the nearest cell of the colony that has some (the lower index among
-    /// equals). Symbionts multiply only where there are some (`body`), so without this a
-    /// new cell could never be colonised. Nothing is made: the symbionts move.
+    /// index `first_new` on that holds living host tissue and no symbionts and for which
+    /// `takes` holds gets half the symbionts of the nearest cell of the colony that has some
+    /// (the lower index among equals). Symbionts multiply only where there are some (`body`),
+    /// so without this a new cell could never be colonised. Nothing is made: the symbionts
+    /// move.
     pub fn seed_symbionts(&mut self, first_new: usize, takes: impl Fn(&CoralCell) -> bool) {
         for n in first_new..self.cells.len() {
-            if self.cells[n].sym_c > 0.0 || !takes(&self.cells[n]) {
+            if self.cells[n].sym_c > 0.0 || self.cells[n].host_c <= 0.0 || !takes(&self.cells[n]) {
                 continue;
             }
             let (x, y) = (self.cells[n].x as i64, self.cells[n].y as i64);
@@ -295,16 +324,21 @@ impl Colony {
         }
     }
 
-    /// Sets how deep the colony reaches into its layer: as deep as it is wide (its width in
-    /// fine cells times `FINE_M`), at least the species' `depth_min_m`, at most the layer's
-    /// depth.
-    pub fn set_depth(&mut self, cfg: &WorldConfig, sp: &SpeciesDef) {
+    /// The target full depth this colony reaches into its layer once its skeleton fills it:
+    /// as deep as it is wide (its width in fine cells times `FINE_M`), at least the species'
+    /// `depth_min_m`, at most the layer's depth.
+    pub fn full_depth(&self, cfg: &WorldConfig, sp: &SpeciesDef) -> f64 {
         let xs = || self.cells.iter().map(|c| c.x as usize);
         let width = match (xs().min(), xs().max()) {
             (Some(lo), Some(hi)) => (hi - lo + 1) as f64 * FINE_M,
             _ => 0.0,
         };
-        self.depth_m = width.max(sp.body.depth_min_m).min(cfg.layer_depth_m(self.layer));
+        width.max(sp.body.depth_min_m).min(cfg.layer_depth_m(self.layer))
+    }
+
+    /// Sets how deep the colony reaches into its layer (`full_depth`).
+    pub fn set_depth(&mut self, cfg: &WorldConfig, sp: &SpeciesDef) {
+        self.depth_m = self.full_depth(cfg, sp);
     }
 
     /// The tissue area of one patch of this colony, m²: a fine cell's edge times the
@@ -810,6 +844,7 @@ impl Corals {
             reserve_c: 0.0,
             skeleton_mol: 0.0,
             alive: true,
+            last_spawn_step: 0,
         };
         colony.set_depth(cfg, &sp);
         let area = colony.patch_area_m2(&sp);
@@ -967,6 +1002,7 @@ pub(crate) mod testutil {
             reserve_c: 0.0,
             skeleton_mol: 0.0,
             alive: true,
+            last_spawn_step: 0,
         }
     }
 

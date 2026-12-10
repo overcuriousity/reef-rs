@@ -41,6 +41,14 @@ pub struct Diet {
     pub foods: Vec<(Food, f64)>,
 }
 
+fn default_stress_floor() -> f64 {
+    0.05
+}
+
+fn default_female_share() -> f64 {
+    0.5
+}
+
 /// The numbers every animal of a species runs on. The file gives them per head; an `AnimalDef`
 /// holds them per simulated animal (`per_representative`). Units and sources are in the file.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -69,6 +77,9 @@ pub struct AnimalBody {
     pub tan_tol: f64,
     /// Nitrite at which stress is full, mol per m³.
     pub no2_tol: f64,
+    /// Share of `tan_tol` and `no2_tol` below which ammonia and nitrite cause no stress.
+    #[serde(default = "default_stress_floor")]
+    pub stress_floor: f64,
     /// Oxygen below which a head cannot breathe enough, mol per m³.
     pub o2_min: f64,
     pub temp_min: f64,
@@ -93,6 +104,12 @@ pub struct AnimalBody {
     /// animal that swims or drifts; read for crawlers only).
     #[serde(default)]
     pub sink_speed: f64,
+    /// Aragonite CaCO3 shell built per mol of structural carbon (0 for shell-less species).
+    #[serde(default)]
+    pub shell_mol_per_c: f64,
+    /// Share of individuals born female (0 < female_share < 1).
+    #[serde(default = "default_female_share")]
+    pub female_share: f64,
 }
 
 impl AnimalBody {
@@ -172,6 +189,14 @@ pub struct ForagerDef {
     pub spawn: Option<SpawnDef>,
 }
 
+fn default_larva_mort_per_day() -> f64 {
+    1.5
+}
+
+fn default_larva_resp_mult() -> f64 {
+    15.0
+}
+
 /// How a forager species spawns into the open water and how its larvae live (framework
 /// design, section 6; patch 2c). Each simulated animal is of one sex.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -197,6 +222,12 @@ pub struct SpawnDef {
     pub larva_days_max: f64,
     /// Hazard of settling for a larva that can settle, per day.
     pub settle_per_day: f64,
+    /// Baseline planktonic mortality hazard of larvae adrift, per day.
+    #[serde(default = "default_larva_mort_per_day")]
+    pub larva_mort_per_day: f64,
+    /// Multiplier on adult mass-specific `resp_25` for yolk-fed larvae.
+    #[serde(default = "default_larva_resp_mult")]
+    pub larva_resp_mult: f64,
 }
 
 impl SpawnDef {
@@ -292,6 +323,16 @@ fn plain_keys(t: &mut toml::Table, keys: &[&str], at: &str) -> Result<(), String
 }
 
 impl AnimalDef {
+    /// Looks up a dial's value by name in `dials`, returning `fallback` if this species has no
+    /// dial of that name.
+    pub fn dial_value(&self, dials: &crate::behaviour::Dials, name: &str, fallback: f32) -> f32 {
+        self.dials
+            .iter()
+            .position(|d| d.name == name)
+            .and_then(|i| dials.0.get(i).copied())
+            .unwrap_or(fallback)
+    }
+
     /// A species from the text of its file. Names, the plan, a stage's name and whether it
     /// breeds, and a food's kind are plain; every number is `{ value, unit, source }`, and one
     /// without a unit or a source is refused. Checked with `validate`. The sheet is not in the
@@ -425,6 +466,7 @@ impl AnimalDef {
             ("body.temp_max", b.temp_max),
             ("body.sink_speed", b.sink_speed),
             ("body.speed_swim", b.speed_swim),
+            ("body.shell_mol_per_c", b.shell_mol_per_c),
         ] {
             number(what, v)?;
         }
@@ -436,6 +478,12 @@ impl AnimalDef {
         }
         share("body.assim", b.assim)?;
         share("body.brood_reserve", b.brood_reserve)?;
+        if !b.stress_floor.is_finite() || b.stress_floor < 0.0 || b.stress_floor >= 1.0 {
+            return Err(format!("body.stress_floor must be in [0, 1), is {}", b.stress_floor));
+        }
+        if !b.female_share.is_finite() || b.female_share <= 0.0 || b.female_share >= 1.0 {
+            return Err(format!("body.female_share must be in (0, 1), is {}", b.female_share));
+        }
         if b.temp_max <= b.temp_min {
             return Err("body.temp_max must be above body.temp_min".into());
         }
@@ -484,9 +532,11 @@ impl AnimalDef {
                         ("spawn.larva_days", sp.larva_days),
                         ("spawn.larva_days_max", sp.larva_days_max),
                         ("spawn.settle_per_day", sp.settle_per_day),
+                        ("spawn.larva_resp_mult", sp.larva_resp_mult),
                     ] {
                         above_zero(what, v)?;
                     }
+                    number("spawn.larva_mort_per_day", sp.larva_mort_per_day)?;
                     if sp.female_share <= 0.0 || sp.female_share >= 1.0 {
                         return Err(format!("spawn.female_share must be between 0 and 1, is {}", sp.female_share));
                     }
@@ -828,7 +878,7 @@ mod tests {
             (std::f32::consts::FRAC_PI_2, 0.2, std::f32::consts::PI),
             (0.3, 0.05, 1.0),
             (0.15, 0.05, 1.0),
-            (0.35, 0.35, 0.6),
+            (0.55, 0.55, 0.65),
         ];
         for (d, (start, min, max)) in t.dials.iter().zip(want) {
             assert_eq!((d.start, d.min, d.max), (start, min, max), "{}", d.name);

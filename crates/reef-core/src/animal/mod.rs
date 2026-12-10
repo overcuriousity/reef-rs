@@ -36,6 +36,10 @@ pub enum Layer3 {
     Back,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 /// One simulated animal of the swarm plan: its place, its body and its dials. It stands for
 /// its species' `represents` real animals, whose matter its carbon and reserve hold together
 /// (design 2026-12-08); there are no groups that split (owner, 2026-12-07).
@@ -67,6 +71,12 @@ pub struct Animal {
     /// forager's `on_glass` (owner, 2026-12-09: "a flag, not a place of depth of its own");
     /// only ever with `layer` the rock layer. Format 16.
     pub on_face: bool,
+    /// Female (true) or male (false). Format 22 (moved from `Forager::female`).
+    #[serde(default = "default_true")]
+    pub female: bool,
+    /// Remaining fertilized broods stored from mating (spermatophores, swarm species). Format 22.
+    #[serde(default)]
+    pub mated_broods: u8,
 }
 
 /// One forager: a single animal, its body and place those of the swarm's animals (`a`), run by
@@ -80,9 +90,28 @@ pub struct Forager {
     pub on_glass: bool,
     /// Whether its last move asked for speed and it stayed (`FIN_BLOCKED`).
     pub blocked: bool,
-    /// Female or male: the `represents` real animals it stands for are all of its sex
-    /// (`spawn::female_of`). Format 17.
-    pub female: bool,
+    /// Aragonite CaCO3 held in its shell, mol. Format 22.
+    #[serde(default)]
+    pub shell_mol: f64,
+}
+
+/// An empty aragonite shell left on the substrate when a shelled animal dies.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EmptyShell {
+    pub species: u16,
+    pub layer: Layer3,
+    pub x: f32,
+    pub y: f32,
+    pub shell_mol: f64,
+}
+
+/// Elements held in `mol` of aragonite shell (CaCO3: 1 Ca, 1 C, 3 O).
+pub fn shell_elements(mol: f64) -> Elements {
+    if mol == 0.0 {
+        Elements::default()
+    } else {
+        Elements { c: mol, o: 3.0 * mol, ca: mol, ..Elements::default() }
+    }
 }
 
 /// The eggs and larvae one female spawned at one time, drifting in the open water (framework
@@ -168,6 +197,9 @@ pub struct Animals {
     /// The hidden animals of swarm species, one pool per species and surface slot, in slot
     /// order (design 2026-12-10-copepod-pools-design.md). Format 18.
     pub pools: Vec<pool::Pool>,
+    /// Empty CaCO3 shells resting on rock or sand. Format 22.
+    #[serde(default)]
+    pub shells: Vec<EmptyShell>,
     /// What happened to the animals since the tank day began, and over the whole day before.
     pub today: AnimalDay,
     pub yesterday: AnimalDay,
@@ -186,6 +218,7 @@ impl PartialEq for Animals {
             && self.next_id == other.next_id
             && self.water == other.water
             && self.pools == other.pools
+            && self.shells == other.shells
             && self.today == other.today
             && self.yesterday == other.yesterday
     }
@@ -269,15 +302,17 @@ impl Forager {
                 since_meal_s: 0.0,
                 brood_s: 0.0,
                 harm: 0.0,
-                signature: def.scent,
+                signature: [0.0; SCENT_LEN],
                 dials: rule::starting_dials(&def.dials),
                 on_surface: true,
                 on_face: false,
+                female: true,
+                mated_broods: 0,
             },
             state: RuleState::default(),
             on_glass: false,
             blocked: false,
-            female: true,
+            shell_mol: def.body.c_adult * def.body.shell_mol_per_c,
         }
     }
 }
@@ -320,6 +355,7 @@ impl Animals {
             next_id: 0,
             water: SpawnWater::default(),
             pools: Vec::new(),
+            shells: Vec::new(),
             today: AnimalDay::default(),
             yesterday: AnimalDay::default(),
             today_by_species: Vec::new(),
@@ -370,7 +406,11 @@ impl Animals {
                 + self.foragers.iter().map(|f| f.a.carbon()).sum::<f64>()
                 + self.water.cohorts.iter().map(Cohort::carbon).sum::<f64>()
                 + self.pools.iter().map(pool::Pool::carbon).sum::<f64>();
-        if c == 0.0 { Elements::default() } else { biomass_elements().scaled(c) }
+        let mut e = if c == 0.0 { Elements::default() } else { biomass_elements().scaled(c) };
+        let shell: f64 = self.foragers.iter().map(|f| f.shell_mol).sum::<f64>()
+            + self.shells.iter().map(|s| s.shell_mol).sum::<f64>();
+        e.add(shell_elements(shell));
+        e
     }
 
     /// Checks every animal's numbers and dials: finite, amounts not negative, a known species
@@ -487,6 +527,8 @@ pub(crate) mod tests {
             dials: rule::starting_dials(&def.dials),
             on_surface: false,
             on_face: false,
+            female: true,
+            mated_broods: crate::animal::breed::SPERMATOPHORE_BROODS,
         }
     }
 
@@ -498,15 +540,17 @@ pub(crate) mod tests {
                 species: 1,
                 c: def.body.c_adult,
                 reserve: 0.5 * def.body.reserve_max * def.body.c_adult,
-                signature: def.scent,
+                signature: [0.0; SCENT_LEN],
                 dials: rule::starting_dials(&def.dials),
                 on_surface: true,
+                female: id.is_multiple_of(2),
+                mated_broods: 0,
                 ..animal(id, x, y)
             },
             state: RuleState::default(),
             on_glass: false,
             blocked: false,
-            female: id % 2 == 0,
+            shell_mol: def.body.c_adult * def.body.shell_mol_per_c,
         }
     }
 
@@ -586,8 +630,11 @@ pub(crate) mod tests {
         let mut animals = animals(vec![animal(0, 1.0, 1.0)]);
         let snail = forager(1, 4.0, 4.0);
         let c = snail.a.carbon();
+        let shell = shell_elements(snail.shell_mol);
         animals.foragers.push(snail);
-        assert!(animals.elements().rel_diff(biomass_elements().scaled(animals.list[0].carbon() + c)) < 1e-12);
+        let mut expected = biomass_elements().scaled(animals.list[0].carbon() + c);
+        expected.add(shell);
+        assert!(animals.elements().rel_diff(expected) < 1e-12);
         assert!((animals.carbon_by_species()[1] - c).abs() < 1e-18);
         assert_eq!((animals.forager_count(false), animals.forager_count(true)), (1, 1));
         animals.check().unwrap();

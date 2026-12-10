@@ -185,8 +185,12 @@ pub fn feeding_groups(world: &World) -> Vec<GroupRation> {
         def.diet.foods.iter().any(|(f, _)| matches!(f, reef_core::animal::species::Food::KeeperFood))
     };
     for (k, def) in animals.defs.iter().enumerate().filter(|(_, d)| eats_food(d)) {
-        // the single animals and those hidden in pools
-        let of = animals.list.iter().filter(|a| usize::from(a.species) == k);
+        // the single animals (swarm and foragers) and those hidden in pools
+        let of = animals
+            .list
+            .iter()
+            .chain(animals.foragers.iter().map(|f| &f.a))
+            .filter(|a| usize::from(a.species) == k);
         let hidden = animals.pools.iter().filter(|p| usize::from(p.species) == k);
         let carbon: f64 = of.map(|a| a.carbon()).sum::<f64>() + hidden.map(|p| p.carbon()).sum::<f64>();
         groups.push(GroupRation {
@@ -530,6 +534,21 @@ mod tests {
         assert!(suggested_feed_g(&w) > 0.0);
         w.corals.colonies[0].alive = false;
         assert_eq!(suggested_feed_g(&w), 0.0);
+    }
+
+    #[test]
+    fn feeding_groups_includes_fed_foragers() {
+        let mut w = world();
+        w.animals.list.clear();
+        w.animals.pools.clear();
+        w.animals.foragers.clear();
+        w.animals.defs[1].diet.foods.push((reef_core::animal::species::Food::KeeperFood, 1.0));
+        w.animals.defs[1].body.feed_share = 0.05;
+        let def = w.animals.defs[1].clone();
+        w.animals.foragers.push(reef_core::animal::Forager::of(&def, 1, 77));
+        let groups = feeding_groups(&w);
+        let tr = groups.iter().find(|g| g.group == "trochus").expect("fed forager in feeding_groups");
+        assert!(tr.suggested_g_day > 0.0, "forager carbon must contribute to suggested_g_day");
     }
 
     #[test]

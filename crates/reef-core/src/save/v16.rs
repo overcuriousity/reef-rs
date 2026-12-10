@@ -19,14 +19,13 @@ use crate::fields::{N_FIELDS, PoreFields};
 use crate::grid::Grid;
 use crate::inventory::Ledger;
 use crate::light::{LightField, N_BANDS, TankClock};
-use crate::params::Params;
 use crate::plume::{Plume, PlumeDay};
-use crate::strain::Registry;
+use crate::save::v21::{Animal, Params, Registry};
 
 /// A forager as format 16 stored it: today's without its sex.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Forager {
-    pub a: crate::animal::Animal,
+    pub a: Animal,
     pub brain: ForagerBrain,
     pub on_glass: bool,
     pub gain: f32,
@@ -36,7 +35,7 @@ pub struct Forager {
 /// The animals as format 16 stored them (the species are not stored): no gametes or larvae.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Animals {
-    pub list: Vec<crate::animal::Animal>,
+    pub list: Vec<Animal>,
     pub foragers: Vec<Forager>,
     pub next_id: u64,
     pub today: AnimalDay,
@@ -49,7 +48,7 @@ impl Animals {
     pub(crate) fn upgrade(self, seed: u64) -> crate::animal::Animals {
         let mut out = crate::animal::Animals::new();
         let defs = out.defs.clone();
-        out.list = self.list;
+        out.list = self.list.into_iter().map(Animal::upgrade_raw).collect();
         out.foragers = self
             .foragers
             .into_iter()
@@ -57,14 +56,15 @@ impl Animals {
                 let female = defs
                     .get(f.a.species as usize)
                     .map_or(true, |d| crate::animal::spawn::female_of(d, seed, f.a.id));
-                let mut a = f.a;
+                let mut a = f.a.upgrade_raw();
+                a.female = female;
                 a.dials = crate::behaviour::starting_dials(&defs.get(a.species as usize).map_or(&[][..], |d| &d.dials));
                 crate::animal::Forager {
                     a,
                     state: crate::animal::rule::RuleState::default(),
                     on_glass: f.on_glass,
                     blocked: f.blocked,
-                    female,
+                    shell_mol: 0.0,
                 }
             })
             .collect();
@@ -77,12 +77,12 @@ impl Animals {
 
     pub(crate) fn from_current(a: crate::animal::Animals) -> Animals {
         Animals {
-            list: a.list,
+            list: a.list.iter().map(Animal::from_current).collect(),
             foragers: a
                 .foragers
                 .into_iter()
                 .map(|f| Forager {
-                    a: f.a,
+                    a: Animal::from_current(&f.a),
                     brain: ForagerBrain::new(crate::save::v17::ForagerNet::naive(), None),
                     on_glass: f.on_glass,
                     gain: 0.0,
@@ -147,7 +147,7 @@ impl World {
             pore: self.pore,
             temp_c: self.temp_c,
             volume_factor: self.volume_factor,
-            reg: self.reg,
+            reg: self.reg.upgrade(),
             equip: self.equip,
             ledger: self.ledger,
             light: LightField::default(),
@@ -157,7 +157,7 @@ impl World {
             light_epoch: 0,
             glass_epoch: 0,
             light_profile: self.light_profile,
-            params: self.params,
+            params: self.params.upgrade(),
             growth_c: self.growth_c,
             best_amount: self.best_amount,
             best_slot: self.best_slot,
@@ -174,7 +174,8 @@ impl World {
 
     /// A current tank as format 16 stores it: the foragers without a sex, no water. `save`
     /// writes the upgrade of format 15 so, and the tests their tanks of format 16.
-    pub fn from_world(w: crate::world::World) -> World {
+    pub fn from_world(mut w: crate::world::World) -> World {
+        super::v21::drop_shells_into_ledger(&w.animals, &mut w.ledger);
         World {
             cfg: w.cfg,
             step: w.step,
@@ -187,11 +188,11 @@ impl World {
             pore: w.pore,
             temp_c: w.temp_c,
             volume_factor: w.volume_factor,
-            reg: w.reg,
+            reg: Registry::from_current(&w.reg),
             equip: w.equip,
             ledger: w.ledger,
             light_profile: w.light_profile,
-            params: w.params,
+            params: Params::from_current(&w.params),
             growth_c: w.growth_c,
             best_amount: w.best_amount,
             best_slot: w.best_slot,

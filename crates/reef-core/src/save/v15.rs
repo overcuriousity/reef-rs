@@ -18,9 +18,8 @@ use crate::fields::{N_FIELDS, PoreFields};
 use crate::grid::Grid;
 use crate::inventory::Ledger;
 use crate::light::{LightField, N_BANDS, TankClock};
-use crate::params::Params;
 use crate::plume::{Plume, PlumeDay};
-use crate::strain::Registry;
+use crate::save::v21::{Params, Registry};
 
 /// What the upgrade says it changed, for `reef migrate`.
 pub const NOTE: &str = "format 15 upgraded to 16: every animal stands where it stood, none on the rock's face";
@@ -72,7 +71,7 @@ impl World {
             pore: self.pore,
             temp_c: self.temp_c,
             volume_factor: self.volume_factor,
-            reg: self.reg,
+            reg: self.reg.upgrade(),
             equip: self.equip,
             ledger: self.ledger,
             light: LightField::default(),
@@ -82,7 +81,7 @@ impl World {
             light_epoch: 0,
             glass_epoch: 0,
             light_profile: self.light_profile,
-            params: self.params,
+            params: self.params.upgrade(),
             growth_c: self.growth_c,
             best_amount: self.best_amount,
             best_slot: self.best_slot,
@@ -99,7 +98,8 @@ impl World {
 
     /// A current tank as format 15 stores it: the animals without `on_face`. `save` writes the
     /// upgrade of format 14 so, and the tests their tanks of format 15.
-    pub fn from_world(w: crate::world::World) -> World {
+    pub fn from_world(mut w: crate::world::World) -> World {
+        super::v21::drop_shells_into_ledger(&w.animals, &mut w.ledger);
         World {
             cfg: w.cfg,
             step: w.step,
@@ -112,11 +112,11 @@ impl World {
             pore: w.pore,
             temp_c: w.temp_c,
             volume_factor: w.volume_factor,
-            reg: w.reg,
+            reg: Registry::from_current(&w.reg),
             equip: w.equip,
             ledger: w.ledger,
             light_profile: w.light_profile,
-            params: w.params,
+            params: Params::from_current(&w.params),
             growth_c: w.growth_c,
             best_amount: w.best_amount,
             best_slot: w.best_slot,

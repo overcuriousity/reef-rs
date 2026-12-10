@@ -53,6 +53,8 @@ pub struct Budget {
     pub d_h2o: f64,
     /// Net change of the strain's own biomass carbon.
     pub d_biomass_c: f64,
+    /// Net change of the strain's living frustule silica (mol Si as SiO2).
+    pub d_biomass_si: f64,
     /// Biomass built this step; drives mutation.
     pub new_c: f64,
     /// Biomass of other strains eaten.
@@ -301,11 +303,27 @@ pub fn budget(
     scale: f64,
     p: &Params,
 ) -> Budget {
+    budget_with_si(abilities, pigment, expr, biomass_c, 0.0, env, scale, p)
+}
+
+/// `budget` with the strain's current frustule silica `current_si` (mol Si as SiO2) at this
+/// place, so lysis releases proportional particulate `Opal`.
+#[allow(clippy::too_many_arguments)]
+pub fn budget_with_si(
+    abilities: u8,
+    pigment: Pigment,
+    expr: &[f32; N_OUT],
+    biomass_c: f64,
+    current_si: f64,
+    env: &CellEnv,
+    scale: f64,
+    p: &Params,
+) -> Budget {
     if biomass_c <= 0.0 {
         return Budget::default();
     }
     let r = rates(abilities, &pigment_absorption(pigment, p), expr, biomass_c, env, DT_S, p);
-    budget_from(&r, abilities, biomass_c, env, scale, &[scale; N_FIELDS], DT_S, p)
+    budget_from(&r, abilities, biomass_c, current_si, env, scale, &[scale; N_FIELDS], DT_S, p)
 }
 
 /// The budget of `budget`, from rates that are already known. `scale` is the share of its
@@ -318,6 +336,7 @@ pub(crate) fn budget_from(
     r: &Rates,
     abilities: u8,
     biomass_c: f64,
+    current_si: f64,
     env: &CellEnv,
     scale: f64,
     nutrient_share: &[f64; N_FIELDS],
@@ -505,10 +524,10 @@ pub(crate) fn budget_from(
         }
     }
 
-    // Silicate becomes shell, which stays behind as particles.
+    // Silicate becomes living frustule silica stored in biomass (`d_biomass_si`),
+    // released as particulate `Opal` only upon lysis, grazing, or culling.
     let si_taken = growth * shell_per_c;
     acc.add(Field::Si, -si_taken);
-    acc.add(Field::Opal, si_taken);
 
     // Phosphorus likewise.
     let p_need = growth * BIOMASS_P_PER_C;
@@ -530,6 +549,14 @@ pub(crate) fn budget_from(
         0.0
     };
     let lysed = (deficit / RESP.energy_kj + (mb.mortality + crowding) * dt_s / DAY_S * biomass_c).min(biomass_c);
+    let si_lysed = if biomass_c > 0.0 && current_si > 0.0 {
+        (current_si * (lysed / biomass_c)).min(current_si)
+    } else {
+        0.0
+    };
+    if si_lysed > 0.0 {
+        acc.add(Field::Opal, si_lysed);
+    }
     let o = &p.organic;
     for (share, c, n, ph) in [
         (o.lysis_pom, Field::PomC, Field::PomN, Field::PomP),
@@ -545,6 +572,7 @@ pub(crate) fn budget_from(
         d_field: acc.f,
         d_h2o: acc.h2o,
         d_biomass_c: growth - lysed,
+        d_biomass_si: si_taken - si_lysed,
         new_c: growth,
         prey_eaten_c: u_g,
         lysed_c: lysed,
@@ -552,7 +580,7 @@ pub(crate) fn budget_from(
 }
 
 /// The net change of each element over a budget: water fields, water molecules, the strain's
-/// own biomass and the prey it ate. Zero for a correct budget.
+/// own biomass (including living frustule silica) and the prey it ate. Zero for a correct budget.
 pub fn budget_elements(b: &Budget) -> Elements {
     let mut e = Elements::default();
     for f in Field::ALL {
@@ -560,6 +588,7 @@ pub fn budget_elements(b: &Budget) -> Elements {
     }
     e.o += b.d_h2o;
     e.add(biomass_elements().scaled(b.d_biomass_c - b.prey_eaten_c));
+    e.add(field_elements(Field::Opal).scaled(b.d_biomass_si));
     e
 }
 
@@ -936,8 +965,8 @@ mod tests {
         let e = env_with(&[(Field::DomLC, 0.1), (Field::O2, 0.2), (Field::Tan, 0.05), (Field::Po4, 0.01)]);
         let x = expr_for(bit(AerobicHet), 1.0);
         let r = rates(bit(AerobicHet), &[0.0; N_BANDS], &x, 1e-6, &e, DT_S, &p());
-        let full = budget_from(&r, bit(AerobicHet), 1e-6, &e, 1.0, &[1.0; N_FIELDS], DT_S, &p());
-        let short = budget_from(&r, bit(AerobicHet), 1e-6, &e, 1.0, &[0.25; N_FIELDS], DT_S, &p());
+        let full = budget_from(&r, bit(AerobicHet), 1e-6, 0.0, &e, 1.0, &[1.0; N_FIELDS], DT_S, &p());
+        let short = budget_from(&r, bit(AerobicHet), 1e-6, 0.0, &e, 1.0, &[0.25; N_FIELDS], DT_S, &p());
         assert!((short.new_c / full.new_c - 0.25).abs() < 1e-9, "growth follows the nutrient share");
         assert!((short.d_field[Field::Tan as usize] / full.d_field[Field::Tan as usize] - 0.25).abs() < 1e-9);
         assert!(short.d_field[Field::O2 as usize] < 0.0, "it still breathes to stay alive");
@@ -967,10 +996,10 @@ mod tests {
         ]);
         let x = expr_for(bit(AerobicHet), 1.0);
         let r = rates(bit(AerobicHet), &[0.0; N_BANDS], &x, 1e-6, &e, DT_S, &p());
-        let full = budget_from(&r, bit(AerobicHet), 1e-6, &e, 1.0, &[1.0; N_FIELDS], DT_S, &p());
+        let full = budget_from(&r, bit(AerobicHet), 1e-6, 0.0, &e, 1.0, &[1.0; N_FIELDS], DT_S, &p());
         let mut share = [1.0; N_FIELDS];
         share[Field::Tan as usize] = 0.01;
-        let short = budget_from(&r, bit(AerobicHet), 1e-6, &e, 1.0, &share, DT_S, &p());
+        let short = budget_from(&r, bit(AerobicHet), 1e-6, 0.0, &e, 1.0, &share, DT_S, &p());
         assert!(short.new_c > 0.45 * full.new_c, "nitrate carries most of the growth");
         assert!(short.new_c < full.new_c);
         // it takes no more ammonia than its share
@@ -1021,9 +1050,10 @@ mod tests {
         // The shell saves a share of the cost of building; carbon fixed by light is cheap to
         // build in (`cost_photo`), so the gain is small, about 1 %, but it is there.
         assert!(rich.new_c > 1.005 * plain.new_c, "the shell pays: {} against {}", rich.new_c, plain.new_c);
-        // silicate turns into shell at the set ratio, nearly, as silicate is plentiful
+        // silicate turns into living frustule silica in biomass at the set ratio
         let si = -rich.d_field[Field::Si as usize];
-        assert!((rich.d_field[Field::Opal as usize] - si).abs() < 1e-18);
+        assert!((rich.d_biomass_si - si).abs() < 1e-18);
+        assert_eq!(rich.d_field[Field::Opal as usize], 0.0);
         let per_c = si / rich.new_c;
         assert!(per_c > 0.12 && per_c <= 0.13 + 1e-9, "{per_c} mol Si per mol C");
         assert_eq!(plain.d_field[Field::Si as usize], 0.0);
@@ -1050,7 +1080,7 @@ mod tests {
         assert!(b.new_c > 0.0);
         assert!(-b.d_field[Field::Tan as usize] <= 0.0, "took ammonia: {}", -b.d_field[Field::Tan as usize]);
         assert!(-b.d_field[Field::Po4 as usize] <= 0.0, "took phosphate: {}", -b.d_field[Field::Po4 as usize]);
-        assert!(b.d_field[Field::Opal as usize] > 0.0, "it builds its shell");
+        assert!(b.d_biomass_si > 0.0, "it builds its shell into biomass");
         assert_balanced(&b, 1e-6);
     }
 
@@ -1062,7 +1092,7 @@ mod tests {
         // little N2, so that fixation, not light, limits growth
         let e = lit(&[(Field::Dic, 2.0), (Field::N2, 1e-5), (Field::Po4, 0.01), (Field::O2, 0.2), (Field::Si, 0.05)]);
         let r = rates(all, &pigment_absorption(Pigment::Red, &p()), &x, 1e-6, &e, DT_S, &p());
-        let b = budget_from(&r, all, 1e-6, &e, 1.0, &[1.0; N_FIELDS], DT_S, &p());
+        let b = budget_from(&r, all, 1e-6, 0.0, &e, 1.0, &[1.0; N_FIELDS], DT_S, &p());
         let fixed = -2.0 * b.d_field[Field::N2 as usize];
         assert!(fixed > 0.0 && b.new_c > 0.0);
         assert!(fixed <= r.nfix_cap, "fixed {fixed} mol N, capacity {}", r.nfix_cap);
@@ -1074,5 +1104,33 @@ mod tests {
         let e = env_with(&[(Field::DomLC, 0.1), (Field::O2, 0.2)]);
         let b = budget(bit(AerobicHet), Pigment::None, &expr_for(bit(AerobicHet), 1.0), 0.0, &e, 1.0, &p());
         assert!(b.d_field.iter().all(|v| *v == 0.0) && b.d_biomass_c == 0.0);
+    }
+
+    #[test]
+    fn diatom_growth_stores_si_in_biomass_and_does_not_emit_opal_immediately() {
+        let both = bit(Photo) | bit(Shell);
+        let x = expr_for(both, 1.0);
+        let with_si = lit(&[
+            (Field::Dic, 2.0),
+            (Field::Tan, 0.05),
+            (Field::Po4, 0.01),
+            (Field::O2, 0.2),
+            (Field::Si, 0.05),
+        ]);
+        let b = budget(both, Pigment::Brown, &x, 1e-6, &with_si, 1.0, &p());
+        assert!(b.new_c > 0.0);
+        assert!(b.d_field[Field::Si as usize] < 0.0, "took silicate");
+        assert_eq!(b.d_field[Field::Opal as usize], 0.0, "growth stores Si in biomass, not dead Opal");
+        assert!((b.d_biomass_si + b.d_field[Field::Si as usize]).abs() < 1e-18);
+        assert_balanced(&b, 1e-6);
+
+        // Starving in the dark with existing frustule Si releases proportional Opal on lysis.
+        let dark = env_with(&[(Field::O2, 0.2)]);
+        let current_si = 0.13 * 1e-6;
+        let lysed = budget_with_si(both, Pigment::Brown, &x, 1e-6, current_si, &dark, 1.0, &p());
+        assert!(lysed.lysed_c > 0.0);
+        assert!(lysed.d_field[Field::Opal as usize] > 0.0, "lysis releases frustule Opal");
+        assert!((lysed.d_field[Field::Opal as usize] + lysed.d_biomass_si).abs() < 1e-18);
+        assert_balanced(&lysed, 1e-6);
     }
 }

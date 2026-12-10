@@ -69,6 +69,10 @@ pub struct HostPigment {
 }
 
 /// The numbers every coral's body runs on. Units and sources are in the species file.
+fn default_coral_temp_min() -> f64 {
+    18.0
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Body {
@@ -85,13 +89,12 @@ pub struct Body {
     pub o2_excess_max: f64,
     pub maint_sym: f64,
     pub sym_growth_max: f64,
-    pub k_tan: f64,
-    pub k_no3: f64,
-    pub k_po4: f64,
     pub ros_k: f64,
     pub repair: f64,
     pub bleach_at: f64,
     pub bleach_rate: f64,
+    #[serde(default = "default_coral_temp_min")]
+    pub temp_min: f64,
     pub temp_max: f64,
     pub heat_k: f64,
     pub expel_max: f64,
@@ -131,6 +134,10 @@ pub struct Body {
     pub catch_copepods: f64,
 }
 
+fn default_brood_cooldown_days() -> f64 {
+    29.5
+}
+
 /// What a stony coral has besides: calcification and the shape of its branches. Lengths in
 /// cells are fine cells of 3 mm.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -152,6 +159,9 @@ pub struct Stony {
     pub light_gain: f64,
     /// The cells a colony must have before it broods larvae.
     pub mature_cells: f64,
+    /// Minimum days between brooding releases (~1 lunar month for P. damicornis).
+    #[serde(default = "default_brood_cooldown_days")]
+    pub brood_cooldown_days: f64,
 }
 
 /// What a stalked soft coral has besides. Lengths in cells are fine cells of 3 mm.
@@ -293,9 +303,6 @@ impl SpeciesDef {
             ("body.retract_s", b.retract_s),
             ("body.pmax", b.pmax),
             ("body.o2_excess_max", b.o2_excess_max),
-            ("body.k_tan", b.k_tan),
-            ("body.k_no3", b.k_no3),
-            ("body.k_po4", b.k_po4),
             ("body.ros_k", b.ros_k),
             ("body.bleach_at", b.bleach_at),
             ("body.cost_tissue_kj", b.cost_tissue_kj),
@@ -309,6 +316,7 @@ impl SpeciesDef {
             ("body.sym_growth_max", b.sym_growth_max),
             ("body.repair", b.repair),
             ("body.bleach_rate", b.bleach_rate),
+            ("body.temp_min", b.temp_min),
             ("body.temp_max", b.temp_max),
             ("body.heat_k", b.heat_k),
             ("body.expel_max", b.expel_max),
@@ -340,6 +348,9 @@ impl SpeciesDef {
         if b.reserve_max < b.reserve_keep.max(b.reserve_start) {
             return Err("body.reserve_max is below body.reserve_keep or body.reserve_start".into());
         }
+        if b.temp_min >= b.temp_max {
+            return Err(format!("body.temp_min ({}) must be below body.temp_max ({})", b.temp_min, b.temp_max));
+        }
         if b.sym_c_m2_max < b.sym_c_m2 {
             return Err("body.sym_c_m2_max is below body.sym_c_m2".into());
         }
@@ -362,6 +373,7 @@ impl SpeciesDef {
                     ("stony.fork_half_angle_deg", s.fork_half_angle_deg),
                     ("stony.phototropism_deg", s.phototropism_deg),
                     ("stony.mature_cells", s.mature_cells),
+                    ("stony.brood_cooldown_days", s.brood_cooldown_days),
                 ] {
                     number(what, v)?;
                 }
@@ -477,7 +489,7 @@ mod tests {
         let all = built_in();
         for (def, rule, want) in [
             (&all[0], CoralRule::Pocillopora, &[(0.95, 0.05, 1.0), (0.95, 0.05, 1.0), (0.05, 0.001, 0.5), (0.5, 0.05, 1.0)][..]),
-            (&all[1], CoralRule::Xenia, &[(0.95, 0.05, 1.0), (0.95, 0.05, 1.0), (0.05, 0.001, 0.5), (0.5, 0.05, 1.0), (0.95, 0.05, 1.0), (0.95, 0.05, 1.0)][..]),
+            (&all[1], CoralRule::Xenia, &[(0.95, 0.05, 1.0), (0.95, 0.05, 1.0), (0.05, 0.001, 0.5), (0.5, 0.05, 1.0), (0.95, 0.05, 1.0), (0.05, 0.05, 1.0)][..]),
         ] {
             assert_eq!(def.rule, rule);
             assert_eq!(def.dials.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), rule.dial_names());
@@ -566,9 +578,8 @@ mod tests {
         assert!(err.contains("stock"), "{err}");
         let all = built_in();
         assert_eq!(all[0].stony.as_ref().unwrap().mature_cells, 60.0);
-        for sp in &all {
-            assert_eq!((sp.body.attack_rate, sp.body.attack_cost), (0.2, 2.0e-7));
-        }
+        assert_eq!((all[0].body.attack_rate, all[0].body.attack_cost), (0.2, 2.0e-7));
+        assert_eq!((all[1].body.attack_rate, all[1].body.attack_cost), (0.0, 0.0));
         let mut bad = all[0].clone();
         bad.body.attack_rate = -1.0;
         assert!(bad.validate().unwrap_err().contains("body.attack_rate"));

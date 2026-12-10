@@ -18,10 +18,9 @@ use crate::fields::{N_FIELDS, PoreFields};
 use crate::grid::Grid;
 use crate::inventory::Ledger;
 use crate::light::{LightField, N_BANDS, TankClock};
-use crate::params::Params;
 use crate::plume::{Plume, PlumeDay};
 use crate::save::v19::Corals;
-use crate::strain::Registry;
+use crate::save::v21::{Animal, Params, Registry};
 
 /// What the upgrade says it changed, for `reef migrate`.
 pub const NOTE: &str = "format 18 upgraded to 19: every trochus and cohort loses its network, mind and gain and receives its species' starting rule dials; every trochus receives default rule state; place, sex, body, counts and all matter stay unchanged";
@@ -32,7 +31,7 @@ pub const NOTE: &str = "format 18 upgraded to 19: every trochus and cohort loses
 pub struct Animals {
     #[serde(skip)]
     pub defs: Vec<crate::animal::species::AnimalDef>,
-    pub list: Vec<crate::animal::Animal>,
+    pub list: Vec<Animal>,
     pub foragers: Vec<Forager>,
     pub next_id: u64,
     pub water: SpawnWater,
@@ -109,7 +108,8 @@ pub struct World {
 }
 
 impl World {
-    pub fn from_world(w: crate::world::World) -> World {
+    pub fn from_world(mut w: crate::world::World) -> World {
+        super::v21::drop_shells_into_ledger(&w.animals, &mut w.ledger);
         World {
             cfg: w.cfg,
             step: w.step,
@@ -122,11 +122,11 @@ impl World {
             pore: w.pore,
             temp_c: w.temp_c,
             volume_factor: w.volume_factor,
-            reg: w.reg,
+            reg: Registry::from_current(&w.reg),
             equip: w.equip,
             ledger: w.ledger,
             light_profile: w.light_profile,
-            params: w.params,
+            params: Params::from_current(&w.params),
             growth_c: w.growth_c,
             best_amount: w.best_amount,
             best_slot: w.best_slot,
@@ -156,7 +156,7 @@ impl World {
             pore: self.pore,
             temp_c: self.temp_c,
             volume_factor: self.volume_factor,
-            reg: self.reg,
+            reg: self.reg.upgrade(),
             equip: self.equip,
             ledger: self.ledger,
             light: LightField::default(),
@@ -166,7 +166,7 @@ impl World {
             light_epoch: 0,
             glass_epoch: 0,
             light_profile: self.light_profile,
-            params: self.params,
+            params: self.params.upgrade(),
             growth_c: self.growth_c,
             best_amount: self.best_amount,
             best_slot: self.best_slot,

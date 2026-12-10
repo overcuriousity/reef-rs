@@ -26,10 +26,10 @@ use crate::grid::Grid;
 use crate::inventory::Ledger;
 use crate::light::{LightField, N_BANDS, TankClock};
 use crate::params::{
-    AnimalParams, CoralParams, EquipmentParams, LightParams, LiveRock, Microbe, Organic, Physics, PlumeParams, Start,
+    AnimalParams, CoralParams, EquipmentParams, LiveRock, Microbe, Organic, Physics, PlumeParams, Start,
 };
 use crate::plume::{Plume, PlumeDay};
-use crate::strain::Registry;
+use crate::save::v21::{LightParams, Registry};
 
 /// What the upgrade says it changed, for `reef migrate`.
 pub const NOTE: &str = "format 14 upgraded to 15: a second stream turbine high on the left wall blows across the rock tops (hydro.upper_turnover_per_h from the program's defaults); the water's solve lets water past the rock's narrowing top (hydro.rock_top_share from the program's defaults); the current is solved anew";
@@ -135,7 +135,7 @@ impl Params {
             microbe: self.microbe,
             live_rock: self.live_rock,
             start: self.start,
-            light: self.light,
+            light: self.light.upgrade(),
             equipment: self.equipment,
             coral: self.coral,
             plume: self.plume,
@@ -151,7 +151,7 @@ impl Params {
             microbe: p.microbe.clone(),
             live_rock: p.live_rock.clone(),
             start: p.start.clone(),
-            light: p.light.clone(),
+            light: LightParams::from_current(&p.light),
             equipment: p.equipment.clone(),
             coral: p.coral.clone(),
             plume: p.plume.clone(),
@@ -202,6 +202,8 @@ impl Animal {
             dials: self.dials,
             on_surface: self.on_surface,
             on_face: false,
+            female: true,
+            mated_broods: crate::animal::breed::SPERMATOPHORE_BROODS,
         }
     }
 
@@ -263,7 +265,7 @@ impl Animals {
                     state: crate::animal::rule::RuleState::default(),
                     on_glass: f.on_glass,
                     blocked: f.blocked,
-                    female: true,
+                    shell_mol: 0.0,
                 }
             })
             .collect();
@@ -344,7 +346,7 @@ impl World {
             pore: self.pore,
             temp_c: self.temp_c,
             volume_factor: self.volume_factor,
-            reg: self.reg,
+            reg: self.reg.upgrade(),
             equip: self.equip,
             ledger: self.ledger,
             light: LightField::default(),
@@ -378,7 +380,8 @@ impl World {
 
     /// A current tank as format 14 stores it: the `hydro` values format 15 added left out. `v13`
     /// writes its upgrade so, and the tests their tanks of format 14.
-    pub fn from_world(w: crate::world::World) -> World {
+    pub fn from_world(mut w: crate::world::World) -> World {
+        super::v21::drop_shells_into_ledger(&w.animals, &mut w.ledger);
         World {
             params: Params::from_current(&w.params),
             cfg: w.cfg,
@@ -392,7 +395,7 @@ impl World {
             pore: w.pore,
             temp_c: w.temp_c,
             volume_factor: w.volume_factor,
-            reg: w.reg,
+            reg: Registry::from_current(&w.reg),
             equip: w.equip,
             ledger: w.ledger,
             light_profile: w.light_profile,

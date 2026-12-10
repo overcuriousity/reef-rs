@@ -837,7 +837,7 @@ mod tests {
         assert_eq!(v["steps_per_day"], 8640);
         assert_eq!(v["band_full_umol"].as_array().unwrap().len(), 16);
         assert_eq!(v["scatter"], w.params.light.scatter);
-        assert_eq!(v["scatter_reach"], w.params.light.scatter_reach);
+        assert_eq!(v["scatter_reach"], 0.0);
         assert_eq!(v["utc_offset_minutes"], 0);
     }
 
