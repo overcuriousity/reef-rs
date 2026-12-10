@@ -205,6 +205,15 @@ enum Cmd {
 
 #[derive(Subcommand)]
 enum ExperimentCmd {
+    /// Compare coral networks and starting-dial rules for the fixed 10 days and seeds 1 and 2
+    CoralRule {
+        #[arg(long)]
+        world: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value_t = 1)]
+        threads: usize,
+    },
     /// Where each group of strains lives: rock surface, rock inside and sand by depth, and by light
     Strata {
         file: PathBuf,
@@ -478,6 +487,14 @@ fn run(cli: Cli) -> Result<(), String> {
             save_every_s,
             behind_proxy,
         }),
+        Cmd::Experiment { which: ExperimentCmd::CoralRule { world, out, threads } } => {
+            let pool = thread_pool(Some(threads))?;
+            let report = pool.install(|| reef::experiment::coral_rule::run_files(&world, &out, threads))?;
+            println!("fixed comparison: {} tank days, seeds {:?}", report.days, report.seeds);
+            println!("saved {}", out.display());
+            println!("Evidence only: the owner decides whether coral networks remain.");
+            Ok(())
+        }
         Cmd::Experiment { which: ExperimentCmd::Strata { file, out } } => {
             let strata = reef::experiment::strata::measure(&open_world(&file)?);
             reef::experiment::write_result(&strata, &out)?;
@@ -815,6 +832,19 @@ mod tests {
         // as `reef info` prints it
         assert_eq!((cfg.length_cells, HEIGHT_CELLS), (216, 90));
         assert_eq!(format!("{:.1} L", cfg.gross_litres()), "454.9 L");
+    }
+
+    #[test]
+    fn coral_rule_cli_refuses_a_missing_world_without_output() {
+        let root = std::env::temp_dir().join(format!("reef-coral-rule-cli-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let out = root.join("comparison.json");
+        let cli = Cli::try_parse_from([
+            "reef", "experiment", "coral-rule", "--world", root.join("missing.reef").to_str().unwrap(),
+            "--out", out.to_str().unwrap(), "--threads", "1",
+        ]).unwrap();
+        assert!(run(cli).unwrap_err().contains("missing.reef"));
+        assert!(!out.exists());
     }
 
     #[test]
