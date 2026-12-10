@@ -639,7 +639,12 @@ mod tests {
         let all = built_in_animals();
         assert_eq!(all.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["tisbe", "trochus"]);
         let t = &all[1];
-        assert_eq!((t.plan, t.represents, t.rule), (AnimalPlan::Forager, 3, Some(Rule::Trochus)));
+        assert_eq!((t.plan, t.represents, t.rule), (AnimalPlan::Forager, 1, Some(Rule::Trochus)));
+        assert_eq!(t.body.c_adult, 2.0e-3);
+        assert_eq!(t.body.c_egg, 7.2e-9);
+        assert_eq!(t.body.graze_rate, 2.8e-9);
+        assert_eq!(t.body.clearance, 1.0e-12);
+        assert_eq!(t.body.resp_25, 0.027);
         let names: Vec<&str> = t.dials.iter().map(|d| d.name.as_str()).collect();
         assert_eq!(names, Rule::Trochus.dial_names());
         assert_eq!(names, ["food_half", "least_speed", "gradient_min", "cross_gain", "blocked_escape_steps", "day_speed"]);

@@ -656,7 +656,7 @@ test("only sold species get a card, and a drop on the pane goes on the glass", (
       { name: "tisbe", latin: "Tisbe sp.", plan: "Swarm", stages: ["young", "adult"], sold: false, stock: 0, represents: 10,
         suggested: null },
       { name: "trochus", latin: "Rochia nilotica", plan: "Forager", stages: ["young", "adult"], sold: true, stock: 8,
-        represents: 3, suggested: 5 },
+        represents: 1, suggested: 15 },
     ],
   };
   const cards = animalCardsOf(hello);
@@ -665,7 +665,7 @@ test("only sold species get a card, and a drop on the pane goes on the glass", (
   assert.equal(card.species, "trochus");
   assert.equal(card.animal, true);
   assert.equal(card.stock, 8);
-  assert.equal(card.fitLine, "Suggested: 5");
+  assert.equal(card.fitLine, "Suggested: 15");
   assert.deepEqual(animalCardsOf({}), []);
   assert.deepEqual(addAnimalOf(card, { layer: "glass", x: 3, y: 4 }, "Naive"),
     { AddAnimal: { species: "trochus", brain: "Naive", layer: "Front", glass: true, x: 3, y: 4 } });

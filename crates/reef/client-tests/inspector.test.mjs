@@ -294,8 +294,8 @@ test("a_forager_can_be_taken_out_with_the_key_and_a_copepod_cannot", async () =>
   inspector.keyNow = () => "k".repeat(24);
   const snail = {
     id: 12, species: "trochus", latin: "Rochia nilotica", stage: "adult", layer: "glass", on_surface: true,
-    c: 6e-3, reserve_c: 9e-4, reserve_share: 0.5, age_days: 90, since_meal_h: 1, brooding: true, harm: 0,
-    represents: 3, sex: "female", brain: { from_stock: 2, learned_change: 0.01, last_signal: 0.3 },
+    c: 2e-3, reserve_c: 3e-4, reserve_share: 0.5, age_days: 90, since_meal_h: 1, brooding: true, harm: 0,
+    represents: 1, sex: "female", brain: { from_stock: 2, learned_change: 0.01, last_signal: 0.3 },
   };
   inspector.showAnimal(12);
   inspector.renderAnimal(snail);
@@ -303,7 +303,7 @@ test("a_forager_can_be_taken_out_with_the_key_and_a_copepod_cannot", async () =>
   assert.match(text, /front glass/);
   assert.match(text, /stock 2/);
   assert.match(text, /since it was bought/);
-  assert.match(text, /3 animals/);
+  assert.match(text, /1 animals/);
   assert.match(text, /sexfemale/);
   assert.match(text, /resting after spawningyes/);
   assert.doesNotMatch(text, /carrying eggs/, "a snail spawns into the water, it carries none");

@@ -859,9 +859,9 @@ mod tests {
         assert_eq!((tisbe["sold"].as_bool(), tisbe["suggested"].is_null()), (Some(false), true));
         assert_eq!(tisbe["represents"], 1);
         assert_eq!((trochus["name"].as_str(), trochus["plan"].as_str()), (Some("trochus"), Some("Forager")));
-        assert_eq!((trochus["sold"].as_bool(), trochus["represents"].as_u64()), (Some(true), Some(3)));
+        assert_eq!((trochus["sold"].as_bool(), trochus["represents"].as_u64()), (Some(true), Some(1)));
         assert_eq!(trochus["stock"], 0);
-        let want = (w.cfg.gross_litres() / (30.0 * 3.0)).round();
+        let want = (w.cfg.gross_litres() / 30.0).round();
         assert_eq!(trochus["suggested"].as_f64(), Some(want));
     }
 

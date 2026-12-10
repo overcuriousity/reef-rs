@@ -2790,6 +2790,24 @@ ignored; all reef unit, integration and doc tests passed). No second comparison,
 network removal, hatchery removal, push or deploy followed the outcomes. The owner still decides
 whether to keep coral networks or adopt rules.
 
+## 2026-12-10: one simulated trochus is one real snail
+
+- `trochus` `represents` = 1 (was 3, owner's call): one simulated and rendered snail is one real
+  snail. The sourced per-head body numbers are unchanged. Loading no longer triples `c_adult`,
+  `c_egg`, `graze_rate` or `clearance`, so each snail has 2.0e-3 mol C of adult structure, grazes
+  at most 2.8e-9 mol C/s and clears 1.0e-12 m³/s. `resp_25` remains 0.027 mol O₂ per mol C/day;
+  oxygen demand falls with the smaller structure and reserve. Reserve share, assimilation, stress,
+  movement and behaviour values are unchanged.
+- The shop's existing stocking formula now suggests 15 simulated snails in the default tank (was
+  5), still 30 L per real snail. `animal.max_foragers` remains 200, now 200 rather than 600 real
+  snails at most.
+- Save format 20 → 21 splits every old Trochus representative into three one-snail foragers at its
+  original valid place. The original keeps its id and the two clones receive fresh ids; structure
+  and reserve are divided equally, while age, stage, sex, harm, dials, rule state and surface flags
+  are preserved. Total population and matter stay unchanged. Cohorts already count real eggs and
+  larvae and store carbon per real egg/larva, so their counts and `c_each` stay unchanged; every
+  settled larva now makes one young forager.
+
 ## Appendix: the rock design numbers of 2026-12-04 (stage 1, plan 5)
 
 Moved here from the plan when the plan was removed; `default.toml` cites it for `k_trap` and

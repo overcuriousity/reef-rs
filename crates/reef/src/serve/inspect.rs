@@ -1334,7 +1334,7 @@ mod tests {
         let expected = f.a.dials;
         w.animals.foragers.push(f);
         let v = answer(&w, &Question::Animal { id: id as u32 }, false).unwrap();
-        assert_eq!((v["species"].as_str(), v["represents"].as_u64()), (Some("trochus"), Some(3)));
+        assert_eq!((v["species"].as_str(), v["represents"].as_u64()), (Some("trochus"), Some(1)));
         assert_eq!((v["layer"].as_str(), v["stage"].as_str()), (Some("rock"), Some("adult")));
         assert_eq!(v["rule"].as_str(), Some("Trochus"));
         assert_eq!(v["blocked_steps"].as_u64(), Some(7));
