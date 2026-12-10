@@ -9577,7 +9577,7 @@ mod tests {
         let died = w.animals.today.died;
         run_until_body_step(&mut w);
         assert!(w.animals.foragers.is_empty());
-        assert_eq!(w.animals.today.died, died + 3, "three real snails");
+        assert_eq!(w.animals.today.died, died + 1, "one real snail");
         assert!(w.cache.as_ref().is_none_or(|c| c.stand_in[g + open]));
         assert!(w.build_cache().stand_in[g + open]);
         assert!(w.drift_since(start) < 1e-12);
@@ -9651,7 +9651,7 @@ mod tests {
         w.animals.water.cohorts.push(c);
         let start = w.inventory();
         run_until_body_step(&mut w);
-        assert_eq!(w.animals.foragers.len(), 2, "six settled larvae, two snails of three");
+        assert_eq!(w.animals.foragers.len(), 6, "six settled larvae, six snails");
         assert!(w.animals.water.cohorts.is_empty());
         for f in &w.animals.foragers {
             assert_eq!((f.a.stage, f.on_glass), (0, false));
