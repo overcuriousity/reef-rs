@@ -230,6 +230,16 @@ pub fn side_world(seed: u64, water: &HeldWater) -> World {
 /// linear in the lamp's output; the spectrum is the tank's). In either, a touch takes no tissue
 /// (`coral.disturb_loss` is 0), and the corals meet the open water without plumes.
 pub fn side_world_of(seed: u64, water: &HeldWater, tank: Option<&Tank>) -> World {
+    side_world_built(seed, water, tank, false)
+}
+
+/// As `side_world`, its rock bringing copepods at the program's density (the forager
+/// hatchery's side world: the trochus grazes the films the copepods graze).
+pub fn side_world_with_copepods(seed: u64, water: &HeldWater) -> World {
+    side_world_built(seed, water, None, true)
+}
+
+fn side_world_built(seed: u64, water: &HeldWater, tank: Option<&Tank>, copepods: bool) -> World {
     let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed };
     let mut params = tank.map_or_else(Params::default_params, |t| t.params.clone());
     // No tissue is lost to a touch in the hatchery (spec section 8, decided 2026-12-06):
@@ -237,7 +247,9 @@ pub fn side_world_of(seed: u64, water: &HeldWater, tank: Option<&Tank>) -> World
     params.coral.disturb_loss = 0.0;
     // The corals' side worlds hold no animals until the corals' re-hatch with the cast (stage
     // 3's last patch): their rock brings no copepods and no young trochus.
-    params.animal.copepods_per_l_rock = 0.0;
+    if !copepods {
+        params.animal.copepods_per_l_rock = 0.0;
+    }
     let mut world = World::create_without_rock_foragers(cfg, params, 0).expect("the smallest tank can be made");
     if let Some(t) = tank {
         world.equip.lamp = t.equip.lamp.clone();

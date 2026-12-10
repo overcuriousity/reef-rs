@@ -59,10 +59,30 @@ impl ForagerSettings {
     }
 }
 
-/// The forager hatchery's side world: the coral hatchery's small tank of `seed` with its
-/// water set to `water` (`side_world::side_world`), no animal in it.
+/// The forager hatchery's side world (owner, 2026-12-10: it holds everything that gives the
+/// trochus useful information through its life): the coral hatchery's small tank of `seed`
+/// with its water set to `water`, its rock bringing copepods at the program's density, which
+/// graze the films the trochus grazes, and one colony of every coral species on the lit place
+/// the coral hatchery would give it, each running its stock's first net and not evolving: a
+/// snail meets them as obstacles, shade and a touch. No snail is in it before the candidates.
 pub fn forager_side_world(seed: u64, water: &HeldWater) -> World {
-    super::side_world::side_world(seed, water)
+    use reef_core::equipment::{BrainChoice, Command};
+    let mut w = super::side_world::side_world_with_copepods(seed, water);
+    for k in 0..w.corals.species.len() {
+        let Ok(site) = super::side_world::site_for(&w, k, None) else { continue };
+        let sp = &w.corals.species[k];
+        let brain = if sp.stock.is_empty() { BrainChoice::Naive } else { BrainChoice::Stock(0) };
+        let add = Command::AddCoral {
+            species: sp.name.clone(),
+            form: sp.forms[0].name.clone(),
+            brain,
+            layer: reef_core::config::Layer::Rock,
+            x: site.at.0,
+            y: site.at.1,
+        };
+        let _ = w.apply(add);
+    }
+    w
 }
 
 /// A mutant of `net`: `sigma × gauss` on every inherited number, drawn from (`seed`,
@@ -243,5 +263,22 @@ mod tests {
         assert_eq!(again, nets, "the same seed, the same stock");
         let bad = ForagerSettings::new("tisbe".into(), 1, 2, 25.0, 4);
         assert!(run_forager_hatch(&base, &water, &bad, &mut |_, _, _| {}).unwrap_err().contains("forager"));
+    }
+
+    /// The side world holds what a trochus meets in a tank (owner, 2026-12-10: everything that
+    /// gives it useful information through its life): copepods at the tank's density, grazing
+    /// the same films, and a colony of every coral species, running its stock and not evolving.
+    #[test]
+    fn the_side_world_holds_copepods_and_a_colony_of_every_coral_species() {
+        let base = forager_side_world(5, &small_world().held_water());
+        assert!(!base.animals.list.is_empty(), "copepods");
+        assert!(base.animals.foragers.is_empty(), "no snail before the candidates");
+        for (k, sp) in base.corals.species.iter().enumerate() {
+            assert!(
+                base.corals.colonies.iter().any(|c| c.species as usize == k && !c.cells.is_empty()),
+                "a living colony of {}",
+                sp.name
+            );
+        }
     }
 }
