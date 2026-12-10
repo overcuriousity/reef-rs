@@ -811,7 +811,6 @@ impl World {
     fn pools_turn_with_o2(&mut self, cache: &Cache, o2_share: f64) {
         use crate::animal::body::{AnimalEnv, Intake, graze_heads};
         use crate::animal::pool::{diffuse, hide, pool_body, release};
-        use crate::animal::rule::DIAL_NIGHT_LIGHT;
         use crate::animal::senses::{Spot, fine_cell, light_sense, spot_of_animal, water_conc};
         use std::collections::HashMap;
         const SALT_COUNT: u64 = 0xA41E_0001;
@@ -845,14 +844,25 @@ impl World {
                 None => water_conc(self, cache, crate::animal::Layer3::Back, 0, 0),
             };
             let env = AnimalEnv { temp_c: self.temp_c, conc, slot: None };
-            // both stages graze the one film together, by heads
-            let all = graze_heads(self, cache, def, p.slot as usize, 1.0, dt_s, heads, 0.5);
+            // both stages graze the one film together, scaled by each stage's body mass
+            let eff_y = if p.young.n > 0.0 {
+                p.young.n * crate::animal::body::intake_scale(p.young.c / p.young.n, def.body.c_adult)
+            } else {
+                0.0
+            };
+            let eff_a = if p.adult.n > 0.0 {
+                p.adult.n * crate::animal::body::intake_scale(p.adult.c / p.adult.n, def.body.c_adult)
+            } else {
+                0.0
+            };
+            let eff = eff_y + eff_a;
+            let all = graze_heads(self, cache, def, p.slot as usize, 1.0, dt_s, eff, 0.5);
             let part = |q: f64| Intake {
                 films: all.films.iter().map(|&(s, slot, c)| (s, slot, c * q)).collect(),
                 cells: all.cells.iter().map(|&(s, c)| (s, c * q)).collect(),
                 particles: all.particles.iter().map(|&(at, e)| (at, e.map(|v| v * q))).collect(),
             };
-            let qy = p.young.n / heads;
+            let qy = if eff > 0.0 { eff_y / eff } else { 0.0 };
             let (young, adult) = (part(qy), part(1.0 - qy));
             let r = pool_body(def, p, [&young, &adult], &env, o2_share, dt_s);
             for f in 0..N_FIELDS {
@@ -938,7 +948,8 @@ impl World {
                 let Spot::Surface { slot } = spot_of_animal(self, &a) else { return None };
                 let i = *index.get(&(u32::try_from(slot).ok()?, a.species))? as usize;
                 let (fx, fy) = fine_cell(self, a.x, a.y);
-                if light_sense(self, a.layer, a.on_face, fx, fy) < a.dials.0[DIAL_NIGHT_LIGHT] {
+                let night_lim = def.dial_value(&a.dials, "night_light", 0.05);
+                if light_sense(self, a.layer, a.on_face, fx, fy) < night_lim {
                     return None; // night: out for the rise
                 }
                 let chance = 1.0 - (-pd.hide_per_day * dt_s / DAY_S).exp();
@@ -968,7 +979,8 @@ impl World {
                 continue;
             }
             let (fx, fy) = site.cells[0];
-            let night = light_sense(self, site.layer, site.face, fx as usize, fy as usize) < p.dials.0[DIAL_NIGHT_LIGHT];
+            let night_lim = def.dial_value(&p.dials, "night_light", 0.05);
+            let night = light_sense(self, site.layer, site.face, fx as usize, fy as usize) < night_lim;
             let rate = pd.emerge_per_day * if night { pd.night_emerge } else { 1.0 } / DAY_S;
             // the heads due this step, made whole by chance: crawling spreads the hidden
             // animals thin, and a pool of a few heads must still release its share
@@ -3181,12 +3193,16 @@ impl World {
         let list = std::mem::take(&mut self.animals.list);
         let mut kept = Vec::with_capacity(list.len());
         for a in list {
-            let layer = match a.layer {
-                crate::animal::Layer3::Front => Layer::Front,
-                crate::animal::Layer3::Rock => Layer::Rock,
-                crate::animal::Layer3::Back => {
-                    kept.push(a);
-                    continue;
+            let layer = if a.on_face {
+                Layer::Front
+            } else {
+                match a.layer {
+                    crate::animal::Layer3::Front => Layer::Front,
+                    crate::animal::Layer3::Rock => Layer::Rock,
+                    crate::animal::Layer3::Back => {
+                        kept.push(a);
+                        continue;
+                    }
                 }
             };
             let (fx, fy) = crate::animal::senses::fine_cell(self, a.x, a.y);

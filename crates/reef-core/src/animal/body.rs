@@ -216,9 +216,13 @@ pub fn body_step_with(
     if out.o2_asked > 0.0 {
         hazard += (1.0 - breathe) * 24.0 / b.anoxia_hours;
     }
+    let pool_mode = !draw.is_finite();
+    if pool_mode && c < 0.5 * b.c_egg {
+        hazard += 1.0 / b.starve_days;
+    }
     let chance = 1.0 - (-hazard * dt_d).exp();
     out.chance = chance;
-    out.died = draw < chance || c < 0.5 * b.c_egg;
+    out.died = if pool_mode { c <= 0.0 } else { draw < chance || c < 0.5 * b.c_egg };
     if out.died {
         let dead = c + reserve;
         here[Field::PomC as usize] += dead;

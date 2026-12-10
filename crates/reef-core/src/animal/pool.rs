@@ -152,7 +152,7 @@ pub fn pool_body(def: &AnimalDef, p: &mut Pool, ate: [&Intake; 2], env: &AnimalE
             female: true,
             mated_broods: 0,
         };
-        let r = body_step_with(def, &body, &g, ate[if stage == 0 { 0 } else { 1 }], env, o2_share, 1.0, dt_s);
+        let r = body_step_with(def, &body, &g, ate[if stage == 0 { 0 } else { 1 }], env, o2_share, f64::INFINITY, dt_s);
         for f in 0..N_FIELDS {
             out.d_pool[f] += r.d_pool[f];
         }
@@ -197,7 +197,8 @@ pub fn pool_body(def: &AnimalDef, p: &mut Pool, ate: [&Intake; 2], env: &AnimalE
         let grown = p.young.take(q);
         p.adult.add(&grown);
         let b = &def.body;
-        let threshold = p.dials.0[DIAL_BREED_RESERVE] as f64 * p.adult.c;
+        let breed_res = def.dial_value(&p.dials, "breed_reserve", b.brood_reserve as f32) as f64;
+        let threshold = breed_res * p.adult.c;
         if p.adult.n > 0.0 && p.adult.reserve > threshold && b.c_egg > 0.0 {
             let mate_factor = p.adult.n / (p.adult.n + 1.0);
             let want = p.adult.n * b.female_share * mate_factor * b.brood_size / b.brood_days * dt_s / DAY_S;
@@ -376,10 +377,11 @@ pub fn release(
     s.c -= c;
     s.reserve -= reserve;
     let young_days = def.stages[0].days;
+    let adult_span = (def.body.lifespan_days - young_days).max(0.0);
     let age_d = if stage == 0 {
         young_days * rng.unit()
     } else {
-        young_days + def.stages[last].days * rng.unit()
+        (young_days + adult_span * rng.unit()).min(def.body.lifespan_days)
     };
     let signature = std::array::from_fn(|_| scent_sigma * rng.gauss() as f32);
     let female = rng.unit() < def.body.female_share;
@@ -736,5 +738,23 @@ mod tests {
         let per_head_1 = r1.born / 1.0;
         let per_head_100 = r100.born / 100.0;
         assert!(per_head_1 < 0.6 * per_head_100, "solitary copepod per-head birth {per_head_1} should be strongly reduced vs dense {per_head_100}");
+    }
+
+    #[test]
+    fn released_pool_adult_never_exceeds_lifespan_and_starving_pool_young_decay_gradually() {
+        let def = &built_in_animals()[0];
+        let mut p = adults(def, 2000.0, 0.2);
+        let mut rng = Rng::new(42, 1, 2);
+        let max_age_s = def.body.lifespan_days * DAY_S;
+        for id in 0..1000 {
+            let a = release(&mut p, def, &mut rng, 0.0, 0.0, id, (1.0, 1.0), Layer3::Rock, false).unwrap();
+            assert!(a.age_s <= max_age_s + 1e-6, "released age {} exceeds lifespan {}", a.age_s / DAY_S, def.body.lifespan_days);
+        }
+        // Starving pool young with c just below 0.5 * c_egg * n should NOT wipe out 100% in 1 minute
+        let mut py = Pool::new(0, 0, crate::animal::rule::starting_dials(&def.dials));
+        py.young = Heads { n: 100.0, c: 100.0 * 0.4 * def.body.c_egg, reserve: 0.0, harm: 0.0 };
+        let env = AnimalEnv { temp_c: 25.0, conc: [0.2; N_FIELDS], slot: Some(0) };
+        let out = pool_body(def, &mut py, [&Intake::default(), &Intake::default()], &env, 1.0, 60.0);
+        assert!(py.young.n > 50.0, "young should decay gradually via starvation, not wipe out 100%: left={}, died={}", py.young.n, out.died);
     }
 }

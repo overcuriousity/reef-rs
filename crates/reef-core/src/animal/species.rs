@@ -323,6 +323,16 @@ fn plain_keys(t: &mut toml::Table, keys: &[&str], at: &str) -> Result<(), String
 }
 
 impl AnimalDef {
+    /// Looks up a dial's value by name in `dials`, returning `fallback` if this species has no
+    /// dial of that name.
+    pub fn dial_value(&self, dials: &crate::behaviour::Dials, name: &str, fallback: f32) -> f32 {
+        self.dials
+            .iter()
+            .position(|d| d.name == name)
+            .and_then(|i| dials.0.get(i).copied())
+            .unwrap_or(fallback)
+    }
+
     /// A species from the text of its file. Names, the plan, a stage's name and whether it
     /// breeds, and a food's kind are plain; every number is `{ value, unit, source }`, and one
     /// without a unit or a source is refused. Checked with `validate`. The sheet is not in the
