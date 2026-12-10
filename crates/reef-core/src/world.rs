@@ -661,7 +661,8 @@ impl World {
     /// on which an animal stands at some fine cell (`where_is`, `face_spot`), and the slots of
     /// pools already held that no cell reaches any more. Two sites neighbour each other when a
     /// cell of one is 4-adjacent to a cell of the other in the same layer, or a face cell to a
-    /// cell of the rock layer's outline. Empty while no species hides in pools.
+    /// cell of the rock layer's outline; a site with no cell neighbours the sites with a cell in
+    /// or beside its environment cell. Empty while no species hides in pools.
     pub(crate) fn pool_sites(&self) -> (Vec<PoolSite>, Vec<(u32, u32)>) {
         use crate::animal::Layer3;
         use crate::animal::pool::{face_cells, surface_cells};
@@ -711,6 +712,30 @@ impl World {
                 face: false,
                 cells: Vec::new(),
             });
+        }
+        // a site with no cell left (overgrown) keeps as neighbours the sites with a cell in or
+        // beside its environment cell, on its own side of the front layer
+        let near: Vec<(u32, (usize, usize), bool)> = sites
+            .values()
+            .filter(|s| s.cells.is_empty())
+            .filter_map(|s| {
+                let (grid, local, front) = if s.slot < n_rock {
+                    (&self.grid, s.slot as usize, false)
+                } else {
+                    (&self.front, (s.slot - n_rock) as usize, true)
+                };
+                (local < grid.n_slots()).then(|| (s.slot, grid.slot_xy(grid.surface_of(local)), front))
+            })
+            .collect();
+        for (slot, (x, y), front) in near {
+            for other in sites.values().filter(|o| !o.cells.is_empty() && (o.layer == Layer3::Front) == front) {
+                let beside = other.cells.iter().any(|&(fx, fy)| {
+                    (fx as usize / FINE).abs_diff(x) <= 1 && (fy as usize / FINE).abs_diff(y) <= 1
+                });
+                if beside {
+                    pairs.insert((slot.min(other.slot), slot.max(other.slot)));
+                }
+            }
         }
         (sites.into_values().collect(), pairs.into_iter().collect())
     }
@@ -3364,6 +3389,13 @@ impl World {
         for slot in self.best_slot.iter_mut().flatten() {
             *slot = new_of_old[*slot];
         }
+        // the hidden animals' pools follow their slots (the map is one to one, so no two meet)
+        for p in &mut self.animals.pools {
+            if let Some(&new) = new_of_old.get(p.slot as usize) {
+                p.slot = new as u32;
+            }
+        }
+        self.animals.pools.sort_by_key(|p| (p.slot, p.species));
     }
 
     /// Tells the world that fine cells of `layer` were taken or freed by a coral. Every change
@@ -4915,12 +4947,35 @@ mod tests {
         let cache = w.build_cache();
         assert!(cache.pool_sites.iter().any(|s| s.slot as usize == inside && s.cells.is_empty()));
         let c0 = w.animals.pools.iter().find(|p| p.slot as usize == inside).unwrap().carbon();
+        // (no crawling: its heads reach neighbours that release them, see the test after this)
+        w.animals.defs[0].pool.as_mut().unwrap().diffuse_per_day = 0.0;
         for _ in 0..3 {
             w.pools_turn(&cache);
         }
         let p = w.animals.pools.iter().find(|p| p.slot as usize == inside).unwrap();
         assert!(w.animals.list.is_empty(), "nobody comes out");
         assert!(p.heads() > 0.0 && p.carbon() < c0, "it breathes");
+    }
+
+    #[test]
+    fn an_overgrown_pool_still_crawls_to_its_neighbours() {
+        let (mut w, cache, i) = pool_world(3, false, 1.0e5);
+        w.animals.list.clear();
+        let slot = w.animals.pools[i].slot;
+        let site = cache.pool_sites.iter().find(|s| s.slot == slot).unwrap().clone();
+        assert!(!site.face && site.layer == crate::animal::Layer3::Rock);
+        // a coral covers every fine cell where an animal stood on the slot
+        let grid = w.grid.clone();
+        for &(fx, fy) in &site.cells {
+            w.corals.occ[Layer::Rock as usize].set(&grid, fx as usize, fy as usize, 1);
+        }
+        let cache = w.build_cache();
+        assert!(cache.pool_sites.iter().any(|s| s.slot == slot && s.cells.is_empty()), "overgrown");
+        assert!(cache.pool_pairs.iter().any(|&(a, b)| a == slot || b == slot), "it keeps its neighbours");
+        let before = w.animals.pools[i].heads();
+        w.pools_turn(&cache);
+        let p = w.animals.pools.iter().find(|p| p.slot == slot).unwrap();
+        assert!(p.heads() < 0.9 * before, "heads crawl out: {} of {before}", p.heads());
     }
 
     #[test]
@@ -6370,6 +6425,19 @@ mod tests {
         assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
         w.check_finite().unwrap();
         w.check_shape().unwrap();
+    }
+
+    #[test]
+    fn renumbering_the_slots_moves_the_pools() {
+        let (mut w, _cache, _) = pool_world(3, false, 1.0e3);
+        let before: Vec<(u32, f64)> = w.animals.pools.iter().map(|p| (p.slot, p.heads())).collect();
+        // a new slot at the front: every old slot k becomes k + 1
+        let n = w.n_slots();
+        let map: Vec<Option<usize>> = std::iter::once(None).chain((0..n).map(Some)).collect();
+        w.renumber_slots(&map);
+        let after: Vec<(u32, f64)> = w.animals.pools.iter().map(|p| (p.slot, p.heads())).collect();
+        assert_eq!(after, before.iter().map(|&(s, h)| (s + 1, h)).collect::<Vec<_>>());
+        w.animals.check().unwrap();
     }
 
     #[test]
