@@ -194,3 +194,46 @@ Asked by the owner after asking whether the copepods' rule is realistic (design
 - Six dials, still save format 14 (format-14 files made before this no longer load; scratch
   only). Speed: about 2 % faster. Open for the owner: look at the copepods by day on the films,
   at night, and beside the corals.
+
+## Copepod pools (plan `2026-12-10-copepod-pools.md`)
+
+Asked by the owner after seeing far too many copepods spread through the depth of the live tank
+(design `2026-12-10-copepod-pools-design.md`, approach B, "hide 99 %").
+
+- A simulated copepod outside the rock is one real copepod (`represents` 1). The others hide as
+  numbers in a pool per rock or sand surface slot (rock layer, front layer, faces): young and
+  adults with their carbon, reserve, harm and the pool's mean dials. A pool eats its slot's
+  film, breathes, grows, broods and dies by the single copepod's body with expected shares
+  instead of draws; its heads crawl to neighbouring pools; it releases copepods (`emerge_per_day`,
+  three times at night) and copepods standing on a pooled surface by day hide in it
+  (`hide_per_day`). Corals catch only the copepods outside (the catch was already negligible
+  against their tissue, owner's acceptance).
+- Save format 18; `reef migrate` puts every copepod of a format-17 tank, as its ten heads, into
+  the nearest pool. Counts, the feeding advice and the inspector count hidden heads too;
+  `GET /api/cell` answers `"copepods"` for a slot with a pool.
+- Picture: copepods at opacity 0.35; drifting trochus eggs and larvae as pale motes (none until
+  a snail spawns).
+- **Protocol stays 11** (deviation from the design, which allowed a new number): `larvae_n` in the
+  readings and `"copepods"` in the cell answer are fields a page of protocol 11 may ignore,
+  recorded in `wire.rs` as added within protocol 11.
+- Speed: no measurable change (`gates-stage3.md`, "Copepod pools: speed").
+- The one check (changelog, "copepod pools as built, and the one check") found that pools never
+  released a copepod once crawling had spread them thin; fixed (release rounded by chance). On a
+  new default tank the share outside by day was about 1 % on day 1 and 2.3 to 2.5 % on day 2,
+  still rising.
+
+Open for the owner:
+
+- **Run the check on the live tank.** `WORLD=<export of the live tank> LAMP=1000 FEED=0.18 DAYS=2
+  cargo test -p reef-core --release --test pool_probe -- --ignored --nocapture`. If the share
+  outside by day settles outside 0.5 to 2 %, `emerge_per_day` gets its one re-fit (changelog
+  entry first). The rising share on the new tank comes from copepods off a pooled surface (open
+  water, glass, back layer) that never hide; if that holds in the live tank, the fix may be a
+  hiding rule for them rather than a smaller `emerge_per_day`.
+- A new tank's copepods fall by about a third in two days (the program before the pools: about
+  a quarter): the films of a new tank are too thin for them. Whether new tanks should be seeded
+  with fewer copepods is the owner's call.
+- Look at the picture: copepods by day and at night, and the larva motes once a snail spawns.
+- Smaller points: pools and single copepods each take up to `coral.uptake_share` of the open
+  water's oxygen in a body step (together up to twice that); the day's born and died counts of
+  pools are rounded by chance per step.

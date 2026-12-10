@@ -68,7 +68,9 @@ pub struct Pool {
     pub adult: Heads,
     /// The carbon-weighted mean of the hidden animals' dials.
     pub dials: Dials,
-    /// Released heads not yet a whole animal (fewer than one).
+    /// Heads due to come out not yet released. The tank's step rounds each step's due heads to
+    /// a whole number by chance (`World::pools_turn`), so it is 0 after every step; kept in the
+    /// saved form for a later rule that carries a remainder.
     pub waiting: f64,
 }
 

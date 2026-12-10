@@ -777,7 +777,8 @@ impl World {
     /// above its `night_light` dial) hides with chance 1 − exp(−`hide_per_day` × dt); (4) each
     /// pool with cells releases heads at `emerge_per_day`, `night_emerge` times that at night
     /// (its first cell's light below its mean `night_light`), as whole single animals at its
-    /// cells. Heads born and died are counted as whole numbers, rounded by chance.
+    /// cells, the step's due heads rounded to a whole number by chance. Heads born and died are
+    /// counted as whole numbers, rounded by chance.
     pub(crate) fn pools_turn(&mut self, cache: &Cache) {
         use crate::animal::body::{AnimalEnv, Intake, graze_heads};
         use crate::animal::pool::{diffuse, hide, pool_body, release};
@@ -917,22 +918,20 @@ impl World {
             let (fx, fy) = site.cells[0];
             let night = light_sense(self, site.layer, site.face, fx as usize, fy as usize) < p.dials.0[DIAL_NIGHT_LIGHT];
             let rate = pd.emerge_per_day * if night { pd.night_emerge } else { 1.0 } / DAY_S;
-            p.waiting += heads * (1.0 - (-rate * dt_s).exp());
+            // the heads due this step, made whole by chance: crawling spreads the hidden
+            // animals thin, and a pool of a few heads must still release its share
             let mut rng = crate::rng::Rng::new(seed ^ SALT_RELEASE, step, u64::from(p.slot) << 16 | u64::from(p.species));
-            while p.waiting >= 1.0 {
+            let due = p.waiting + heads * (1.0 - (-rate * dt_s).exp());
+            p.waiting = 0.0;
+            let n = due.floor() as u64 + u64::from(rng.unit() < due - due.floor());
+            for _ in 0..n {
                 let (cx, cy) = site.cells[(rng.next_u64() % site.cells.len() as u64) as usize];
                 let at = (cx as f32 + rng.unit() as f32, cy as f32 + rng.unit() as f32);
-                match release(p, def, &mut rng, sigma, scent_sigma, next_id, at, site.layer, site.face) {
-                    Some(a) => {
-                        next_id += 1;
-                        kept.push(a);
-                        p.waiting -= 1.0;
-                    }
-                    None => {
-                        p.waiting = p.waiting.min(heads).fract();
-                        break;
-                    }
-                }
+                let Some(a) = release(p, def, &mut rng, sigma, scent_sigma, next_id, at, site.layer, site.face) else {
+                    break; // no whole head left in either stage
+                };
+                next_id += 1;
+                kept.push(a);
             }
         }
         self.animals.next_id = next_id;
@@ -4818,7 +4817,7 @@ mod tests {
 
     #[test]
     fn pools_release_about_their_share_and_singles_hide() {
-        let (mut w, cache, i) = pool_world(3, false, 1.0e5);
+        let (mut w, cache, i) = pool_world(3, false, 1.0e6);
         w.animals.list.clear();
         // (no crawling, so that the pool's release is not split among its neighbours)
         w.animals.defs[0].pool.as_mut().unwrap().diffuse_per_day = 0.0;
@@ -4826,9 +4825,10 @@ mod tests {
             w.pools_turn(&cache);
         }
         let dt = COR_EVERY as f64 * DT_S;
-        let per_step = 1.0e5 * (1.0 - (-0.0101 * dt / 86_400.0).exp());
+        let want = 6.0 * 1.0e6 * (1.0 - (-0.0101 * dt / 86_400.0).exp());
         let out = w.animals.list.len() as f64;
-        assert!((out - (6.0 * per_step).floor()).abs() <= 1.0, "{out} released, {per_step} a step");
+        // whole heads and one chance a step; the heads change a little by births and deaths
+        assert!((out - want).abs() <= 3.0 + 0.01 * want, "{out} released, {want} expected");
         assert!(w.animals.list.iter().all(|a| a.on_surface && a.species == 0));
         // singles standing on a pooled surface by day hide at hide_per_day
         let (mut w, cache, i2) = pool_world(3, false, 10.0);
@@ -4850,8 +4850,34 @@ mod tests {
     }
 
     #[test]
+    fn pools_release_their_share_while_they_crawl() {
+        // crawling spreads the heads over many pools; together they still release at
+        // emerge_per_day, though no pool holds enough to make a whole animal of its own share
+        // in these steps
+        let (mut w, cache, _) = pool_world(3, false, 0.0);
+        w.animals.list.clear();
+        let c = 1.0e4 * w.animals.defs[0].body.c_adult;
+        for p in w.animals.pools.iter_mut() {
+            if cache.pool_sites.iter().any(|s| s.slot == p.slot && !s.cells.is_empty()) {
+                p.adult = crate::animal::pool::Heads { n: 1.0e4, c, reserve: 0.5 * c, harm: 0.0 };
+            }
+        }
+        let dt = COR_EVERY as f64 * DT_S;
+        let share = 1.0 - (-0.0101 * dt / 86_400.0).exp();
+        let mut want = 0.0;
+        for _ in 0..12 {
+            want += w.animals.heads_of(0) * share;
+            w.pools_turn(&cache);
+        }
+        let spread = w.animals.pools.iter().filter(|p| p.heads() > 1.0).count();
+        assert!(spread > 10, "crawled into {spread} pools");
+        let out = w.animals.list.len() as f64;
+        assert!((out - want).abs() <= 3.0 * want.sqrt() + 1.0, "{out} released, {want} expected");
+    }
+
+    #[test]
     fn at_night_more_come_out_and_none_hide() {
-        let (mut w, cache, i) = pool_world(3, false, 1.0e5);
+        let (mut w, cache, i) = pool_world(3, false, 1.0e6);
         w.animals.list.clear();
         w.animals.defs[0].pool.as_mut().unwrap().diffuse_per_day = 0.0;
         set_night_light(&mut w, 10.0);
@@ -4859,9 +4885,9 @@ mod tests {
             w.pools_turn(&cache);
         }
         let dt = COR_EVERY as f64 * DT_S;
-        let per_step = 1.0e5 * (1.0 - (-3.0 * 0.0101 * dt / 86_400.0).exp());
+        let want = 6.0 * 1.0e6 * (1.0 - (-3.0 * 0.0101 * dt / 86_400.0).exp());
         let out = w.animals.list.len() as f64;
-        assert!((out - (6.0 * per_step).floor()).abs() <= 1.0, "{out} released at night, {per_step} a step");
+        assert!((out - want).abs() <= 3.0 + 0.01 * want, "{out} released at night, {want} expected");
         let site = cache.pool_sites.iter().find(|s| s.slot == w.animals.pools[i].slot).unwrap();
         let (fx, fy) = site.cells[0];
         let template = crate::animal::tests::animal(0, fx as f32 + 0.5, fy as f32 + 0.5);

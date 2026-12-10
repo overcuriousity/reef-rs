@@ -2615,6 +2615,38 @@ B, "hide 99 %"); plan `docs/superpowers/plans/2026-12-10-copepod-pools.md`.
 - Display only: copepods drawn at opacity 0.35; drifting trochus eggs and larvae drawn as motes,
   2e-4 motes per larva per m³, at most 200, pale cream.
 
+## 2026-12-10: copepod pools as built, and the one check
+
+Corrections to the entry above, as the code was built (plan `2026-12-10-copepod-pools.md`,
+Task 5 and 7 rulings), written after the first check:
+
+- A pool's young and adults graze their slot's film together, as all their heads, at most half
+  of what the film offers in a step (not half for each stage: two calls would each see the
+  untouched film). A pool breathes and gives off to the open water, so its dead become
+  particles of the open water, not of its slot.
+- A new tank seeds only adults (design section 4), not half young and half adults.
+- Only a pool with fewer than 1e-6 heads whose slot no longer has a cell to stand on is dropped;
+  its carbon goes to the open water's particles. Every slot with a cell holds a pool, empty or
+  not.
+- **Release made whole by chance (fix found by the check).** As first built, each pool kept the
+  heads due to come out (`waiting`) until a whole one was due. Crawling spreads a tank's
+  copepods over about 2,000 pools of a few heads each, so no pool ever reached one: in the first
+  two-day run no copepod came out. Now each step's due heads, `heads × (1 − exp(−rate × dt))`,
+  are rounded to a whole number by chance, so the expected release is kept however thin the
+  pools are (test `pools_release_their_share_while_they_crawl`). Heads born and died are counted
+  the same way.
+
+The check (`tests/pool_probe.rs`, run once, 2026-12-10): no copy of the live tank was in the
+session, so it ran on the default tank (`reef new --seed 7 --start-unix 0`) made by the program
+before the pools (format 17, migrated on load into 475 pools), lamp 1000, feed 0.18 g a day, two
+days. Books closed (drift under 1e-13). The share of copepods outside rose from 0.4 % after 4
+hours to 0.8 to 1.1 % by day on day 1 and 2.3 to 2.5 % by day on day 2, still rising: singles off
+a pooled surface (open water, glass, the back layer) do not hide, and three times as many come
+out at night. The copepods fell from 9,720 to 6,793 in the two days; the program before the
+pools, on the same tank and settings, fell from 9,720 to 7,480: a new tank's films are too thin
+for them in both, the pools a little more so. No re-fit of `emerge_per_day`: the share had not
+settled and a new tank is not the live one; the live tank's export decides (handoff).
+
 ## Appendix: the rock design numbers of 2026-12-04 (stage 1, plan 5)
 
 Moved here from the plan when the plan was removed; `default.toml` cites it for `k_trap` and
