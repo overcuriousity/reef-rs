@@ -18,7 +18,7 @@ pub const DISTURB_RADIUS: u8 = 6;
 const SALT_DISTURB: u64 = 0x4A7C_0001;
 
 /// The lamp counts as lit above this PAR at the surface (moonlight stays below it).
-const LIT_ABOVE: f64 = 10.0;
+pub const LIT_ABOVE: f64 = 10.0;
 /// A frag's behaviour is read this often over its last day.
 const READ_EVERY: u64 = 60;
 
@@ -605,9 +605,30 @@ pub fn run_frag(world: &mut World, site: (usize, usize), steps: u64, s: &Setting
 /// and the day's disturbances (radius 6 fine cells, at the frag), and returns its score, the
 /// skeleton it laid down and what it did (`run_frag`); a score of 0 if it died or could not stand.
 pub fn evaluate(base: &World, species: usize, net: &Net, steps: u64, s: &Settings, at: (usize, usize)) -> Lived {
+    evaluate_behaviour(base, species, &reef_core::coral::controller::CoralBehaviour::Network(net.clone()), steps, s, at)
+}
+
+/// As `evaluate`, with either persisted behaviour controller. The side world, scoring and
+/// behaviour measurements are the hatchery's unchanged `run_frag` path.
+pub fn evaluate_behaviour(
+    base: &World,
+    species: usize,
+    behaviour: &reef_core::coral::controller::CoralBehaviour,
+    steps: u64,
+    s: &Settings,
+    at: (usize, usize),
+) -> Lived {
     let mut world = base.clone();
-    match place_at(&mut world, species, net, at) {
-        Ok(_) => run_frag(&mut world, at, steps, s),
+    let placeholder = match behaviour {
+        reef_core::coral::controller::CoralBehaviour::Network(net) => net.clone(),
+        reef_core::coral::controller::CoralBehaviour::Rule(_) => reef_core::coral::brain::naive_net(),
+    };
+    match place_at(&mut world, species, &placeholder, at) {
+        Ok(id) => {
+            let colony = world.corals.colonies.iter_mut().find(|c| c.id == id).expect("the frag just placed");
+            colony.behaviour = behaviour.clone();
+            run_frag(&mut world, at, steps, s)
+        }
         Err(_) => Lived::default(),
     }
 }

@@ -13,7 +13,7 @@ use crate::config::{
     BACK_SHARE, CELL_M, ConfigError, DT_S, FINE, FRONT_SHARE, HEIGHT_CELLS, HEIGHT_FINE, Layer, ROCK_SHARE, WorldConfig,
 };
 use crate::coral::body::{COR_EVERY, ColonyOut, Demand, PatchEnv, Share, budget, demand};
-use crate::coral::brain::{COUT_ATTACK, Contact, patch_inputs};
+use crate::coral::brain::{COUT_ATTACK, Contact};
 use crate::coral::skeleton::{GROW_EVERY, grow};
 use crate::coral::soft::{Reshaped, crown_areas, reshape};
 use crate::coral::{BodyPlan, Colony, Corals, Fine, touches_water};
@@ -968,14 +968,12 @@ impl World {
     /// the owner on 2026-12-09): for each forager species with `forager.rock_chance` above 0, in
     /// species order, one young simulated animal with that chance, by the seed. It is halfway
     /// through its young stage (`young.c_share × c_adult × 0.5`) with no reserve, on a free
-    /// water fine cell beside the rock layer's rock (`rock_sites`), its brain from a net of the
-    /// species' stock drawn by the seed (the naive net when the stock is empty), its signature
-    /// drawn as the copepods' are. Its matter is taken from the rock's dead material as theirs
+    /// water fine cell beside the rock layer's rock (`rock_sites`), with starting rule dials,
+    /// default rule state and its signature drawn as the copepods' are. Its matter is taken from the rock's dead material as theirs
     /// is, so the tank holds the same organic load; it is never more than half of it. Only a
     /// new tank gets one: an upgraded, migrated or imported tank does not.
     fn seed_rock_trochus(&mut self) {
         use crate::animal::Forager;
-        use crate::animal::forager::{ForagerBrain, ForagerNet};
         use crate::inventory::{BIOMASS_N_PER_C, BIOMASS_P_PER_C};
         let sites = self.rock_sites();
         if sites.is_empty() {
@@ -995,14 +993,8 @@ impl World {
                 continue;
             }
             let (fx, fy) = sites[(rng.next_u64() % sites.len() as u64) as usize];
-            let brain = if fd.stock.is_empty() {
-                ForagerBrain::new(ForagerNet::naive(), None)
-            } else {
-                let k = (rng.next_u64() % fd.stock.len() as u64) as usize;
-                ForagerBrain::new(fd.stock[k].clone(), Some(k as u32))
-            };
             let id = self.animals.next_id;
-            let mut f = Forager::of(&def, sp as u16, id, brain);
+            let mut f = Forager::of(&def, sp as u16, id);
             f.female = crate::animal::spawn::female_of(&def, self.cfg.seed, id);
             f.a.stage = 0;
             f.a.c = c;
@@ -1480,7 +1472,7 @@ impl World {
     }
 
     /// `Command::AddAnimal`: one simulated adult of the forager species `species`, sold in the
-    /// shop, with the network `brain`, set at the nearest fine cell within `BUY_REACH` of
+    /// shop, with starting rule dials and default state, set at the nearest fine cell within
     /// (x, y), ties to the first row by row, where it can stand: a surface of `layer` (rock or
     /// front), or with `glass` (front only) the inside of the front glass (`glass_slot`). It has
     /// the adult's carbon and half its greatest reserve, a signature drawn by the seed, the
@@ -1488,21 +1480,21 @@ impl World {
     fn buy_forager(
         &mut self,
         species: &str,
-        brain: BrainChoice,
+        _brain: BrainChoice,
         layer: crate::animal::Layer3,
         glass: bool,
         x: usize,
         y: usize,
     ) -> Result<u64, String> {
         use crate::animal::senses::{Spot, glass_slot, where_is};
-        use crate::animal::{Forager, Layer3, forager::ForagerBrain, forager::ForagerNet};
+        use crate::animal::{Forager, Layer3};
         const BUY_REACH: i64 = 4;
         const SALT_BUY: u64 = 0xA41D_0003;
         let Some(sp) = self.animals.defs.iter().position(|d| d.name == species) else {
             return Err(format!("there is no animal species {species:?}"));
         };
         let def = self.animals.defs[sp].clone();
-        let Some(fd) = def.forager.as_ref().filter(|fd| fd.sold) else {
+        let Some(_) = def.forager.as_ref().filter(|fd| fd.sold) else {
             return Err(format!("{species} is not sold in the shop"));
         };
         if glass && layer != Layer3::Front {
@@ -1512,13 +1504,6 @@ impl World {
         if self.animals.foragers.len() >= max {
             return Err(format!("the tank holds {max} foragers, the most it takes"));
         }
-        let (net, from_stock) = match brain {
-            BrainChoice::Naive => (ForagerNet::naive(), None),
-            BrainChoice::Stock(n) => match fd.stock.get(n as usize) {
-                Some(net) => (net.clone(), Some(n)),
-                None => return Err(format!("{species} has no stock network {n} (its stock holds {})", fd.stock.len())),
-            },
-        };
         let (fw, fh) = ((self.grid.w * FINE) as i64, HEIGHT_FINE as i64);
         let stands = |fx: usize, fy: usize| match (layer, glass) {
             (_, true) => glass_slot(self, fx, fy).is_some(),
@@ -1543,7 +1528,7 @@ impl World {
             return Err(format!("no {what} a {species} can stand on within {BUY_REACH} fine cells"));
         };
         let id = self.animals.next_id;
-        let mut f = Forager::of(&def, sp as u16, id, ForagerBrain::new(net, from_stock));
+        let mut f = Forager::of(&def, sp as u16, id);
         f.female = crate::animal::spawn::female_of(&def, self.cfg.seed, id);
         (f.a.layer, f.on_glass) = (layer, glass);
         (f.a.x, f.a.y) = (fx as f32 + 0.5, fy as f32 + 0.5);
@@ -2235,12 +2220,12 @@ impl World {
 
     /// One young forager from `represents` settled larvae of cohort `i`, on a surface of the
     /// rock or front layer drawn uniformly over the fine cells (up to 64 draws by `rng`): of the
-    /// first stage, its carbon theirs, no reserve, the cohort's net, a sex by draw and the
-    /// mother's signature with `animal.scent_individual` noise. Returns false, and changes
+    /// first stage, its carbon theirs, no reserve, the cohort's dials, default rule state, a sex
+    /// by draw and the mother's signature with `animal.scent_individual` noise. Returns false, and changes
     /// nothing, when the tank holds `animal.max_foragers` or no draw finds a surface.
     fn place_settler(&mut self, i: usize, rng: &mut crate::rng::Rng) -> bool {
         use crate::animal::senses::{Spot, where_is};
-        use crate::animal::{Forager, Layer3, forager::ForagerBrain};
+        use crate::animal::{Forager, Layer3};
         if self.animals.foragers.len() >= self.params.animal.max_foragers {
             return false;
         }
@@ -2262,7 +2247,8 @@ impl World {
         let id = self.animals.next_id;
         self.animals.next_id += 1;
         let noise = self.params.animal.scent_individual as f32;
-        let mut f = Forager::of(&def, c.species, id, ForagerBrain::new(c.net.clone(), None));
+        let mut f = Forager::of(&def, c.species, id);
+        f.a.dials = c.dials;
         f.a.stage = 0;
         f.a.c = represents * c.c_each;
         f.a.reserve = 0.0;
@@ -2321,7 +2307,7 @@ impl World {
             .map(|a| {
                 let out = match world.animals.defs.get(a.species as usize) {
                     Some(def @ AnimalDef { rule: Some(rule), .. }) => {
-                        rule.decide(&sense_rule(world, cache, def, a), &a.dials, &def.body)
+                        rule.decide(&sense_rule(world, cache, def, a), &a.dials, &def.body, &mut crate::animal::rule::RuleState::default())
                     }
                     _ => {
                         let mut still = [0.5; S_OUT];
@@ -2420,28 +2406,24 @@ impl World {
         self.animals.list = list;
     }
 
-    /// The foragers' turn of a step, after the swarm's (design sections 1 to 5). Every step
-    /// each forager senses (`sense_forager`, with the scent of all animals), thinks
-    /// (`ForagerBrain::think`) and moves (`move_forager`), side by side; one that reaches the
-    /// overflow leaves the tank, booked as exported. On the body steps, in forager order, each
-    /// eats (on the glass the film of its tile, `graze_slot`; elsewhere `intake`), breathes,
-    /// grows and may die (`body_step`, booked as the swarm's), and learns from its gain and the
-    /// harm it took (`ForagerBrain::learn`). The foragers together breathe at most
-    /// `coral.uptake_share` of the open water's oxygen in a body step, by what each asks.
-    /// Foragers do not breed yet (patch 2c). Returns whether the count of living glass walkers
-    /// went to or from 0, so that the caller drops the cache (the glass's stand-in follows it).
+    /// The foragers' turn of a step, after the swarm's. Every step each forager senses only its
+    /// rule's fields, decides by its statically dispatched species rule and moves (`move_forager`),
+    /// side by side; one that reaches the overflow leaves the tank, booked as exported. On the body
+    /// steps, in forager order, each eats (on the glass the film of its tile, `graze_slot`; elsewhere
+    /// `intake`), breathes, grows and may die (`body_step`, booked as the swarm's). The foragers
+    /// together breathe at most `coral.uptake_share` of the open water's oxygen in a body step, by
+    /// what each asks. Returns whether the count of living glass walkers went to or from 0, so that
+    /// the caller drops the cache (the glass's stand-in follows it).
     fn foragers_turn(&mut self, cache: &Cache) -> bool {
         use crate::animal::brain::{S_OUT, SOUT_BREED, SOUT_EAT};
         use crate::animal::crawl::move_forager;
-        use crate::animal::forager::to_outputs;
         use crate::animal::motion::Moved;
-        use crate::animal::senses::{ScentMap, sense_forager};
+        use crate::animal::senses::sense_forager;
         use crate::animal::species::AnimalPlan;
         if self.animals.foragers.is_empty() {
             return false;
         }
         let walkers_before = self.animals.forager_count(true) > 0;
-        let scent = ScentMap::build(&self.animals, self);
         let mut foragers = std::mem::take(&mut self.animals.foragers);
         let world = &*self;
         let moved: Vec<([f32; S_OUT], Moved)> = foragers
@@ -2449,7 +2431,12 @@ impl World {
             .map(|f| {
                 let out = match world.animals.defs.get(f.a.species as usize) {
                     Some(def) if def.plan == AnimalPlan::Forager => {
-                        to_outputs(&f.brain.think(&sense_forager(world, cache, &scent, def, f)))
+                        def.rule.expect("forager rule").decide(
+                            &sense_forager(world, cache, def, f),
+                            &f.a.dials,
+                            &def.body,
+                            &mut f.state,
+                        )
                     }
                     _ => {
                         let mut still = [0.5; S_OUT];
@@ -2502,8 +2489,7 @@ impl World {
     /// One body step of forager `f` (`foragers_turn`) by its eating output `eat` and its
     /// breeding output `breed`, with `o2_share` of the oxygen it asks: it eats (on the glass the
     /// film of its tile, `graze_slot`; elsewhere `intake`), breathes, grows and may die
-    /// (`body_step`), all booked into the world, and learns from its gain and the harm it took.
-    /// A living one then passes to its next stage when its age says so (`advance_stage`), rests
+    /// (`body_step`), all booked into the world. A living one then passes to its next stage when its age says so (`advance_stage`), rests
     /// `dt_s` less, and may spawn (`spawn::spawn`): a female's eggs become a cohort in the open
     /// water, a male's sperm carbon becomes particles and its count the water's active sperm.
     /// Returns whether it lives.
@@ -2519,7 +2505,6 @@ impl World {
         use crate::animal::body::{AnimalEnv, Intake, body_step, graze_slot, intake};
         use crate::animal::senses::{fine_cell, glass_slot, water_conc};
         const SALT_FORAGER_BODY: u64 = 0xA41B_0003;
-        let dt_d = dt_s / 86_400.0;
         let Some(def) = self.animals.defs.get(f.a.species as usize) else { return true };
         let (fx, fy) = fine_cell(self, f.a.x, f.a.y);
         let ate = if f.on_glass {
@@ -2535,23 +2520,19 @@ impl World {
         let env = AnimalEnv { temp_c: self.temp_c, conc: water_conc(self, cache, layer, fx / FINE, fy / FINE), slot: None };
         let draw = crate::rng::Rng::new(self.cfg.seed ^ SALT_FORAGER_BODY, self.step, f.a.id).unit();
         let r = body_step(def, &f.a, &ate, &env, o2_share, draw, dt_s);
-        let (real, assim) = (u64::from(def.represents), def.body.assim);
+        let real = u64::from(def.represents);
         self.book_animal_out(&r);
         self.animals.today.ate(f.a.species, r.ate_c);
         if r.died {
             self.animals.today.died += real;
             return false;
         }
-        let gain = if f.a.c > 0.0 { r.ate_c * assim / f.a.c / dt_d } else { 0.0 };
-        let harm_gained = f64::from(r.d_harm.max(0.0)) / dt_d;
         f.a.c += r.d_c;
         f.a.reserve = (f.a.reserve + r.d_reserve).max(0.0);
         f.a.harm = (f.a.harm + r.d_harm).clamp(0.0, 1.0);
         if r.ate_c > 0.0 {
             f.a.since_meal_s = 0.0;
         }
-        f.gain = (1.0 + gain.max(0.0)).ln() as f32;
-        f.brain.learn(f.gain, harm_gained as f32);
         let def = &self.animals.defs[f.a.species as usize];
         crate::animal::breed::advance_stage(def, &mut f.a);
         f.a.brood_s = (f.a.brood_s - dt_s).max(0.0);
@@ -2743,7 +2724,7 @@ impl World {
 
     /// What every cell of colony `colony` (an index into `corals.colonies`) senses and answers
     /// now, in cell order, built as the step builds them: the light on its face, and the
-    /// inputs and outputs of its network. Empty for a dead colony. The water, the
+    /// inputs and outputs of its behaviour controller. Empty for a dead colony. The water, the
     /// light and the colony's reach are worked out once for all its cells.
     pub fn colony_views(&self, colony: usize) -> Vec<PatchView> {
         let c = &self.corals.colonies[colony];
@@ -2756,13 +2737,13 @@ impl World {
         let envs = self.patch_envs(colony, &light, &water);
         let food = water.0[Field::PomC as usize] + water.1;
         let foreign = self.corals.foreign();
+        let inputs = crate::coral::brain::colony_inputs(c, &envs, food, &foreign[colony]);
+        let def = &self.corals.species[c.species as usize];
+        let outputs = c.behaviour.answers(def.rule, &def.body, &inputs);
         c.cells
             .iter()
             .enumerate()
-            .map(|(k, cell)| {
-                let inputs = patch_inputs(cell, c, &envs[k], food, foreign[colony][k]);
-                PatchView { light: light[k], inputs, outputs: c.net.eval(&inputs) }
-            })
+            .map(|(k, _)| PatchView { light: light[k], inputs: inputs[k], outputs: outputs[k] })
             .collect()
     }
 
@@ -5105,7 +5086,8 @@ mod tests {
         let def = &w.animals.defs[f.a.species as usize];
         assert_eq!(f.a.c, def.stages[0].c_share * def.body.c_adult * 0.5);
         assert_eq!(f.a.reserve, 0.0);
-        assert!(f.brain.net.is_valid() && f.brain.is_finite());
+        assert_eq!(f.a.dials, crate::animal::rule::starting_dials(&def.dials));
+        assert_eq!(f.state, crate::animal::rule::RuleState::default());
         assert_eq!(f.female, crate::animal::spawn::female_of(def, seed, f.a.id), "the sex its tank and id draw");
         // the organic load of a tank with the snail equals one made without it, same seed
         let without = small_world_without_rock_trochus(seed);
@@ -5113,6 +5095,29 @@ mod tests {
         assert!((organic_c(&w) / organic_c(&without) - 1.0).abs() < 1e-12);
         assert!(w.inventory().rel_diff(without.inventory()) < 1e-12);
         w.animals.check().unwrap();
+    }
+
+    #[test]
+    fn a_trochus_moves_by_its_rule_in_a_world_step_without_matter_drift() {
+        use crate::animal::Forager;
+        use crate::animal::rule::RuleState;
+        use crate::animal::senses::tests::above_rock;
+        let mut w = small_world_without_rock_trochus(7);
+        let sp = w.animals.defs.iter().position(|d| d.name == "trochus").unwrap();
+        let def = w.animals.defs[sp].clone();
+        let ((fx, fy), _) = above_rock(&w);
+        let mut f = Forager::of(&def, sp as u16, 50);
+        (f.a.x, f.a.y) = (fx as f32 + 0.5, fy as f32 + 0.5);
+        f.a.reserve = 0.5 * f.a.c * def.body.reserve_max;
+        let before = (f.a.x, f.a.y);
+        w.animals.foragers.push(f);
+        let start = w.inventory();
+        w.step();
+        let f = &w.animals.foragers[0];
+        assert_ne!((f.a.x, f.a.y), before, "the rule asked the existing motor to move");
+        assert!(f.a.dials.is_finite());
+        assert_eq!(f.state, RuleState::default());
+        assert!(w.drift_since(start) < 1e-12, "drift {}", w.drift_since(start));
     }
 
     #[test]
@@ -5155,7 +5160,7 @@ mod tests {
         w.corals.species[0].body.reach_cells = (gap2 as f64).sqrt() + 2.0;
         let mut expr = crate::coral::brain::NAIVE;
         expr[COUT_ATTACK] = 0.7;
-        w.corals.colonies[0].net = crate::net::Net::flat(expr);
+        w.corals.colonies[0].behaviour = crate::coral::controller::CoralBehaviour::Network(crate::net::Net::flat(expr));
         w.cache = None;
         let contacts = w.corals.contacts();
         assert!(!contacts.is_empty() && contacts.iter().all(|c| c.attacker.0 == 0 && c.victim.0 == 1));
@@ -5328,12 +5333,12 @@ mod tests {
         assert!(w.refresh_stock().is_empty(), "a new tank holds the program's stock");
         // a tank made before a stock was hatched, or with another one
         w.corals.species[0].stock.push(crate::coral::brain::naive_net());
-        let nets: Vec<_> = w.corals.colonies.iter().map(|c| c.net.clone()).collect();
+        let nets: Vec<_> = w.corals.colonies.iter().map(|c| c.behaviour.clone()).collect();
         assert_eq!(w.refresh_stock(), vec![program[0].name.clone()]);
         assert_eq!(w.corals.species[0].stock, program[0].stock);
         assert!(w.refresh_stock().is_empty());
         // the colonies keep the networks they have
-        assert_eq!(w.corals.colonies.iter().map(|c| c.net.clone()).collect::<Vec<_>>(), nets);
+        assert_eq!(w.corals.colonies.iter().map(|c| c.behaviour.clone()).collect::<Vec<_>>(), nets);
         // a species the program does not know keeps its stock
         w.corals.species[1].name = "a_stranger".into();
         w.corals.species[1].stock.push(crate::coral::brain::naive_net());
@@ -5852,10 +5857,11 @@ mod tests {
                 k += 1;
                 scale * (2.0 * crate::rng::unit(crate::rng::hash64(salt, id, k, 0)) as f32 - 1.0)
             };
-            c.net.w1.iter_mut().flatten().for_each(|v| *v = draw(1.0));
-            c.net.b1.iter_mut().for_each(|v| *v = draw(1.0));
-            c.net.w2.iter_mut().flatten().for_each(|v| *v = draw(3.0));
-            c.net.b2.iter_mut().for_each(|v| *v = draw(2.0));
+            let net = c.behaviour.network_mut().unwrap();
+            net.w1.iter_mut().flatten().for_each(|v| *v = draw(1.0));
+            net.b1.iter_mut().for_each(|v| *v = draw(1.0));
+            net.w2.iter_mut().flatten().for_each(|v| *v = draw(3.0));
+            net.b2.iter_mut().for_each(|v| *v = draw(2.0));
         }
     }
 
@@ -5879,7 +5885,7 @@ mod tests {
         for (i, c) in w.corals.colonies.iter().enumerate() {
             for (k, cell) in c.cells.iter().enumerate() {
                 let (inputs, outputs) = w.patch_view(c.id, cell.x as usize, cell.y as usize).unwrap();
-                assert_eq!(inputs, patch_inputs(cell, c, &sensed.envs[i][k], food, foreign[i][k]));
+                assert_eq!(inputs, crate::coral::brain::patch_inputs(cell, c, &sensed.envs[i][k], food, foreign[i][k]));
                 assert_eq!(outputs, sensed.exprs[i][k], "colony {i}, cell {k}");
             }
         }
@@ -5950,7 +5956,7 @@ mod tests {
         for c in &mut w.corals.colonies {
             let mut levels = crate::coral::brain::NAIVE;
             levels[crate::coral::brain::COUT_EXTEND] = 1.0;
-            c.net = crate::net::Net::flat(levels);
+            c.behaviour = crate::coral::controller::CoralBehaviour::Network(crate::net::Net::flat(levels));
         }
         let before: Vec<f32> = w.corals.colonies.iter().map(|c| c.cells[0].ext).collect();
         w.step(); // step 0 is no coral step: the polyps move all the same
@@ -6075,7 +6081,7 @@ mod tests {
         c.skeleton_mol = c.skeleton_per_cell(&sp) * c.cells.len() as f64;
         let mut levels = crate::coral::brain::NAIVE;
         levels[crate::coral::brain::COUT_SPAWN] = 1.0;
-        w.corals.colonies[0].net = Net::flat(levels);
+        w.corals.colonies[0].behaviour = crate::coral::controller::CoralBehaviour::Network(Net::flat(levels));
         refill(&mut w, 0);
         w
     }
@@ -6754,7 +6760,7 @@ mod tests {
         }
         let start = w.inventory();
         w.apply(cmd).unwrap();
-        assert_eq!(w.corals.colonies[0].net, bold);
+        assert_eq!(w.corals.colonies[0].behaviour.network().unwrap(), &bold);
         assert!(w.drift_since(start) < 1e-12);
         w.check_shape().unwrap();
     }
@@ -6781,7 +6787,7 @@ mod tests {
         w.corals.species[0].stock.clear();
         // a naive frag carries the naive network
         w.apply(add_coral(0, &w, Layer::Rock, x, y)).unwrap();
-        assert_eq!(w.corals.colonies[0].net, crate::coral::brain::naive_net());
+        assert_eq!(w.corals.colonies[0].behaviour.network().unwrap(), &crate::coral::brain::naive_net());
     }
 
     #[test]
@@ -9590,22 +9596,26 @@ mod tests {
         assert_eq!(w.animals.foragers[0].a.stage, 1);
     }
 
-    /// An adult trochus of the given sex at (x, y), its reserve full and its net wanting to
-    /// spawn (the breeding output's bias +5).
+    /// An adult trochus of the given sex at (x, y), its reserve full.
     pub(crate) fn spawner(id: u64, x: f32, y: f32, female: bool, def: &crate::animal::species::AnimalDef) -> crate::animal::Forager {
-        use crate::animal::forager::{F_OUT, FOUT_BREED, ForagerBrain, N_W};
         let mut f = crate::animal::tests::forager(id, x, y);
         f.female = female;
         f.a.reserve = def.body.reserve_max * f.a.c;
-        let mut net = f.brain.net.clone();
-        net.w[N_W - F_OUT + FOUT_BREED] = 5.0;
-        f.brain = ForagerBrain::new(net, None);
         f
+    }
+
+    fn dark_dim_moon(w: &mut World) {
+        w.equip.lamp.channels.iter_mut().for_each(|c| c.max_umol = 0.0);
+        w.equip.moon.levels.fill(0.0);
+        while crate::light::moon_lit(w.clock.unix_s(w.step)) > 0.05 {
+            w.clock.start_unix_s += 3600;
+        }
     }
 
     #[test]
     fn spawning_conserves_matter() {
         let mut w = small_world_without_snails();
+        dark_dim_moon(&mut w);
         let ((x, y), _) = crate::animal::senses::tests::above_rock(&w);
         let def = w.animals.defs[1].clone();
         w.animals.foragers.push(spawner(0, x as f32 + 0.5, y as f32 + 0.5, true, &def));
@@ -9632,20 +9642,21 @@ mod tests {
     }
 
     #[test]
-    fn settlers_become_young_foragers_with_the_cohorts_net() {
+    fn settlers_become_young_foragers_with_the_cohorts_dials() {
         use crate::animal::senses::{Spot, fine_cell, where_is};
         let mut w = small_world_without_snails();
         let mut c = settling_cohort(6.0, 0.0);
-        c.net = crate::animal::forager::ForagerNet::naive().mutated(&mut crate::rng::Rng::new(1, 1, 1), 0.1);
-        let net = c.net.clone();
+        c.dials = c.dials.mutated(&w.animals.defs[1].dials, &mut crate::rng::Rng::new(1, 1, 1), 0.1);
+        let dials = c.dials;
         w.animals.water.cohorts.push(c);
         let start = w.inventory();
         run_until_body_step(&mut w);
         assert_eq!(w.animals.foragers.len(), 2, "six settled larvae, two snails of three");
         assert!(w.animals.water.cohorts.is_empty());
         for f in &w.animals.foragers {
-            assert_eq!((f.a.stage, f.brain.from_stock, f.on_glass), (0, None, false));
-            assert_eq!(f.brain.net, net);
+            assert_eq!((f.a.stage, f.on_glass), (0, false));
+            assert_eq!(f.a.dials, dials);
+            assert_eq!(f.state, crate::animal::rule::RuleState::default());
             let (fx, fy) = fine_cell(&w, f.a.x, f.a.y);
             assert!(matches!(where_is(&w, f.a.layer, fx, fy), Spot::Surface { .. }), "on a surface");
             assert!(f.a.c > 0.0 && f.a.c < w.animals.defs[1].stages[0].c_share * w.animals.defs[1].body.c_adult);
@@ -9684,6 +9695,7 @@ mod tests {
     #[test]
     fn a_lone_female_leaves_only_particles() {
         let mut w = small_world_without_snails();
+        dark_dim_moon(&mut w);
         let ((x, y), _) = crate::animal::senses::tests::above_rock(&w);
         let def = w.animals.defs[1].clone();
         w.animals.foragers.push(spawner(0, x as f32 + 0.5, y as f32 + 0.5, true, &def));
@@ -9729,6 +9741,7 @@ mod tests {
     #[test]
     fn the_water_turn_conserves_matter() {
         let mut w = small_world_without_snails();
+        dark_dim_moon(&mut w);
         w.equip.skimmer.on = true;
         let ((x, y), _) = crate::animal::senses::tests::above_rock(&w);
         let def = w.animals.defs[1].clone();
@@ -9746,19 +9759,15 @@ mod tests {
     }
 
     #[test]
-    fn a_forager_learns_from_what_it_eats() {
+    fn a_forager_eats_without_learning() {
         let mut w = small_world_without_snails();
         let ((x, y), slot) = crate::animal::senses::tests::above_rock(&w);
         let crowd = w.build_cache().vol.crowd_m3[slot];
         let photo = w.reg.strains.iter().position(|s| s.has(crate::strain::Ability::Photo)).unwrap();
         w.reg.strains[photo].pore_c[slot] = 20.0 * w.params.microbe.graze_refuge * crowd;
         w.reg.strains[photo].active.iter_mut().for_each(|a| *a = true);
-        let mut snail = crate::animal::tests::forager(0, x as f32 + 0.5, y as f32 + 0.5);
-        let net = &mut snail.brain.net;
-        net.w[..crate::animal::forager::F_HID * crate::animal::forager::F_IN].iter_mut().for_each(|v| *v = 0.01);
-        net.plast.iter_mut().for_each(|p| *p = [0.1, 0.0, 0.0, 0.0]);
-        (net.eta, net.modw) = (1.0, [5.0, 0.0, 0.0]);
-        snail.brain = crate::animal::forager::ForagerBrain::new(snail.brain.net.clone(), None);
+        let snail = crate::animal::tests::forager(0, x as f32 + 0.5, y as f32 + 0.5);
+        let dials = snail.a.dials;
         w.animals.foragers.push(snail);
         w.animals.next_id = 1;
         let start = w.inventory();
@@ -9766,8 +9775,8 @@ mod tests {
             run_until_body_step(&mut w);
         }
         let f = &w.animals.foragers[0];
-        assert!(f.gain > 0.0, "it ate");
-        assert!(f.brain.learned_change() > 0.0 && f.brain.mind.last_m > 0.0);
+        assert!(w.animals.today.eaten_c_of(1) > 0.0, "it ate");
+        assert_eq!(f.a.dials, dials, "eating changes no inherited dial");
         assert!(w.drift_since(start) < 1e-12);
     }
 
@@ -9842,6 +9851,8 @@ mod keeper_animals {
         let def = &w.animals.defs[1];
         for f in &w.animals.foragers {
             assert_eq!(f.female, crate::animal::spawn::female_of(def, w.cfg.seed, f.a.id));
+            assert_eq!(f.a.dials, crate::animal::rule::starting_dials(&def.dials));
+            assert_eq!(f.state, crate::animal::rule::RuleState::default());
         }
         let females = w.animals.foragers.iter().filter(|f| f.female).count();
         assert!(females > 0 && females < 12, "{females} of 12 female");
@@ -9866,7 +9877,6 @@ mod keeper_animals {
     #[test]
     fn buying_is_refused_where_it_cannot_be() {
         let mut w = world();
-        let ledger = w.ledger.clone();
         let (fx, fy) = w.rock_sites()[0];
         for (species, layer, glass, x, y, why) in [
             ("tisbe", Layer3::Rock, false, fx, fy, "not sold"),
@@ -9878,18 +9888,6 @@ mod keeper_animals {
             let e = w.apply(add(species, layer, glass, x, y)).unwrap_err();
             assert!(e.to_string().contains(why), "{why}: {e}");
         }
-        let e = w
-            .apply(Command::AddAnimal {
-                species: "trochus".into(),
-                brain: BrainChoice::Stock(99),
-                layer: Layer3::Rock,
-                glass: false,
-                x: fx,
-                y: fy,
-            })
-            .unwrap_err();
-        assert!(e.to_string().contains("stock"), "{e}");
-        assert!(w.animals.foragers.is_empty() && w.ledger == ledger && w.animals.next_id == 0);
         // the tank full of foragers
         w.params.animal.max_foragers = 2;
         w.apply(add("trochus", Layer3::Rock, false, fx, fy)).unwrap();

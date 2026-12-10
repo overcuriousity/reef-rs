@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::WorldConfig;
 use crate::coral::species::{BodyPlan, ColourForm, Soft, Stony, built_in};
-use crate::coral::{Colony, DayTotals, Occupancy, drift};
+use crate::coral::{DayTotals, Occupancy};
+use crate::save::v19::{Colony, Piece};
 use crate::current::Current;
 use crate::dynamics::Event;
 use crate::equipment::Equipment;
@@ -246,12 +247,16 @@ impl SpeciesDef {
     /// copepods of the built-in species of the same name; a species the program does not know
     /// catches none.
     fn upgrade(self, built_in: &[crate::coral::species::SpeciesDef]) -> crate::coral::species::SpeciesDef {
-        let catch = built_in.iter().find(|b| b.name == self.name).map_or(0.0, |b| b.body.catch_copepods);
+        let model = built_in.iter().find(|b| b.name == self.name).or_else(|| built_in.iter().find(|b| b.plan == self.plan)).expect("a built-in coral body plan");
+        let catch = model.body.catch_copepods;
+        let (rule, dials) = (model.rule, model.dials.clone());
         crate::coral::species::SpeciesDef {
             name: self.name,
             latin: self.latin,
             origin: self.origin,
             plan: self.plan,
+            rule,
+            dials,
             forms: self.forms,
             body: self.body.upgrade(catch),
             stony: self.stony,
@@ -282,7 +287,7 @@ pub struct Corals {
     pub species: Vec<SpeciesDef>,
     pub colonies: Vec<Colony>,
     pub next_id: u32,
-    pub adrift: Vec<drift::Piece>,
+    pub adrift: Vec<Piece>,
     pub occ: [Occupancy; 2],
     pub today: DayTotals,
     pub yesterday: DayTotals,
@@ -295,9 +300,9 @@ impl Corals {
         let known = built_in();
         crate::coral::Corals {
             species: self.species.into_iter().map(|s| s.upgrade(&known)).collect(),
-            colonies: self.colonies,
+            colonies: self.colonies.into_iter().map(Colony::upgrade).collect(),
             next_id: self.next_id,
-            adrift: self.adrift,
+            adrift: self.adrift.into_iter().map(Piece::upgrade).collect(),
             occ: self.occ,
             today: self.today,
             yesterday: self.yesterday,
@@ -307,9 +312,9 @@ impl Corals {
     pub(crate) fn from_current(c: &crate::coral::Corals) -> Corals {
         Corals {
             species: c.species.iter().map(SpeciesDef::from_current).collect(),
-            colonies: c.colonies.clone(),
+            colonies: c.colonies.iter().map(Colony::from_current).collect(),
             next_id: c.next_id,
-            adrift: c.adrift.clone(),
+            adrift: c.adrift.iter().map(Piece::from_current).collect(),
             occ: c.occ.clone(),
             today: c.today,
             yesterday: c.yesterday,

@@ -5,6 +5,7 @@
 #![allow(clippy::needless_range_loop)]
 
 pub mod animal;
+pub mod behaviour;
 pub mod carbonate;
 pub mod config;
 pub mod coral;

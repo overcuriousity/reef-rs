@@ -504,7 +504,7 @@ mod tests {
             species: 1,
             form: 0,
             parent: Some(w.corals.colonies[1].id),
-            net: reef_core::coral::brain::naive_net(),
+            behaviour: reef_core::coral::controller::CoralBehaviour::Network(reef_core::coral::brain::naive_net()),
             host_c: 1e-4,
             sym_c: 1e-5,
             reserve_c: 1e-5,

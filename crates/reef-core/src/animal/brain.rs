@@ -3,7 +3,7 @@
 //! `motion`, `body` and `breed` act on. (Until 2026-12-08 these were a network's inputs and
 //! outputs.)
 
-pub const S_IN: usize = 37;
+pub const S_IN: usize = 44;
 pub const S_OUT: usize = 8;
 
 /// What an animal can sense, in this order; `senses::sense_rule` fills only those its rule reads.
@@ -59,6 +59,19 @@ pub const SIN_LIGHT_BACK: usize = 35;
 /// The depth part of the way away from the nearest animal that eats it (`SIN_PREDATOR_X`,
 /// `SIN_PREDATOR_Y`): +1 frontwards, -1 backwards, 0 in its own layer or with none near.
 pub const SIN_PREDATOR_Z: usize = 36;
+/// A forager stands on the front glass.
+pub const SIN_ON_GLASS: usize = 37;
+/// A forager's heading as a unit vector (x along the tank, y down).
+pub const SIN_HEADING_X: usize = 38;
+pub const SIN_HEADING_Y: usize = 39;
+/// Its last move asked for speed and it stayed.
+pub const SIN_BLOCKED: usize = 40;
+/// Rock or face 0, front layer 0.5, front glass 1.
+pub const SIN_DEPTH: usize = 41;
+/// It is in fine row 0, at the water's surface.
+pub const SIN_AT_WATER_SURFACE: usize = 42;
+/// The lunar cycle's lit share.
+pub const SIN_MOON_LIT: usize = 43;
 
 /// What an animal's rule asks for, each from 0 to 1.
 pub const SOUT_DIR_X: usize = 0;

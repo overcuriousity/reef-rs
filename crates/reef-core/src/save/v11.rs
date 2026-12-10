@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::v12::{Equipment, Event, Organic, Physics};
 use super::v13::SpeciesDef;
 use crate::config::{Layer, WorldConfig};
-use crate::coral::drift::Piece;
+use crate::save::v19::Piece;
 use crate::coral::{DayTotals, Occupancy, Stalk, Tip};
 use crate::current::Current;
 use crate::fields::{N_FIELDS, PoreFields};
@@ -179,8 +179,8 @@ pub struct Colony {
 }
 
 impl Colony {
-    fn upgrade(self) -> crate::coral::Colony {
-        crate::coral::Colony {
+    fn upgrade(self) -> crate::save::v19::Colony {
+        crate::save::v19::Colony {
             id: self.id,
             species: self.species,
             form: self.form,
@@ -200,6 +200,7 @@ impl Colony {
 
     #[cfg(test)]
     fn from_current(c: &crate::coral::Colony) -> Colony {
+        let c = crate::save::v19::Colony::from_current(c);
         Colony {
             id: c.id,
             species: c.species,
@@ -250,7 +251,7 @@ impl Corals {
             species: c.species.iter().map(SpeciesDef::from_current).collect(),
             colonies: c.colonies.iter().map(Colony::from_current).collect(),
             next_id: c.next_id,
-            adrift: c.adrift.clone(),
+            adrift: c.adrift.iter().map(Piece::from_current).collect(),
             occ: c.occ.clone(),
             today: c.today,
             yesterday: c.yesterday,

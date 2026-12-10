@@ -118,9 +118,8 @@ mod tests {
         assert_eq!(picture(&w), vec![0, 0, 0, 0]);
     }
 
-    /// A trochus at fine cell (x, y) of the rock layer, with the naive brain.
+    /// A trochus at fine cell (x, y) of the rock layer, with starting dials and default state.
     pub(crate) fn forager(id: u64, x: f32, y: f32) -> reef_core::animal::Forager {
-        use reef_core::animal::forager::{ForagerBrain, ForagerNet};
         let def = &reef_core::animal::species::built_in_animals()[1];
         reef_core::animal::Forager {
             a: Animal {
@@ -142,9 +141,8 @@ mod tests {
                 on_surface: true,
                 on_face: false,
             },
-            brain: ForagerBrain::new(ForagerNet::naive(), None),
+            state: reef_core::animal::rule::RuleState::default(),
             on_glass: false,
-            gain: 0.0,
             blocked: false,
             female: true,
         }

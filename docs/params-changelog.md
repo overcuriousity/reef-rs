@@ -2672,6 +2672,124 @@ pools, on the same tank and settings, fell from 9,720 to 7,480: a new tank's fil
 for them in both, the pools a little more so. No re-fit of `emerge_per_day`: the share had not
 settled and a new tank is not the live one; the live tank's export decides (handoff).
 
+## 2026-12-10: shared rule dials and the trochus's detailed rule
+
+Frozen before any new-rule acceptance result was seen:
+
+- The trochus is a rule species with six inherited dials, in order: `food_half` 0.5 (0.05 to
+  5.0), `least_speed` 0.2 (0.05 to 1.0), `gradient_min` 0.05 (0.005 to 0.5), `cross_gain` 0.1
+  (0.01 to 1.0), `blocked_escape_steps` 12 (1 to 120), and `day_speed` 0.65 (0.1 to 1.0). All
+  are author's calls; their units and sources are in `animals/trochus/species.toml`. Mutation is
+  the existing bounded multiplicative dial rule.
+- Night is below log-light 0.05. Food halves the crawl at `food_half`, never below
+  `least_speed`; day multiplies that speed by `day_speed`. A sufficient four-way taste gradient
+  sets the heading, otherwise one blocked step turns right. Front/back taste advantages over
+  `cross_gain` request a crossing.
+- After `blocked_escape_steps` consecutive blocked inputs, the snail drops by setting hold and
+  speed to 0 and resets the streak. On bare glass with no food taste, it leaves backwards after
+  `ln(1 + 24)` on the since-meal scale. At water row 0 it crawls down. Harm at least 0.1 makes
+  it hold still.
+- Spawning is requested on a dark step with `moon_lit <= 0.05` when the existing adult and
+  reserve conditions hold; `spawn` continues to enforce brood rest and the other body checks.
+- Physiology, movement, diet, body and spawn parameters are unchanged. The acceptance results below
+  were seen only after these additions were frozen and implemented.
+
+Measured on the read-only day-45 aquarium copy (SHA-256
+`8832edb3d7d5e210b6de3b21ef87d653f9eecbdffe43df7a8a00c187e43a5ccd` before and after):
+
+- The real 600-step `World::step` check moved snail 13434 from (207.9, 167.8) to (202.8, 167.8),
+  5.1 fine cells, ending in the front layer with 1 blocked step and reserve 2.304268e-5 mol C.
+  Snail 13435 moved from (26.0, 127.0) to (37.6, 113.2), 18.0 fine cells, ending on the rock face
+  with 0 blocked steps and reserve 1.924911e-5 mol C. Both pass the fewer-than-300-blocked-steps
+  acceptance floor.
+- The single one-day `face_probe` (lamp 1000, feed 0.18) ended with all five snails alive. Added
+  snails 24930 and 24931 spent 44.7 % and 99.9 % of their minutes on a face, respectively, and 0 %
+  on glass; they finished in the front and rock layers with 11 % and 6 % of their greatest reserve.
+  Face film changed from 1.728e-2 to 1.745e-2 mol C, back film from 1.204e-1 to 1.226e-1 mol C,
+  and the animals ate 1.720e-3 mol C that day. No dial or fixed branch changed after either result.
+
+## 2026-12-10: persisted coral network/rule controllers
+
+Frozen before the fixed 10-day, two-seed comparison; no rule, dial, day, seed or scoring setting
+changed after its outcomes were seen:
+
+- Every colony and drifting piece carries `CoralBehaviour::Network(Net)` or `Rule(Dials)` in save
+  format 19. Every older controller upgrades as `Network` with exactly its old weights. Shop frags
+  and existing stocks remain networks; networks, stock files and the resumable coral hatchery stay.
+- Pocillopora dials are `ext_lit` 0.95 (0.05 to 1), `ext_dark` 0.95 (0.05 to 1), `touch_ext`
+  0.05 (0.001 to 0.5), and `feed_gain` 0.5 (0.05 to 1). Xenia has those four, then `pulse_lit`
+  and `pulse_dark`, each 0.95 (0.05 to 1). All are author's calls; units and sources are in the
+  species files. Rule children use the shared bounded multiplicative mutation with
+  `microbe.mut_sigma`; network children keep `perturb_net`. Attachment does not mutate again.
+- Extension is `ext_lit` at log-light at least 0.05, else `ext_dark`, multiplied by
+  `0.5 + 0.5 × (1 - exp(-flow))`. Touch above 0 or stress at least 0.5 overrides it with
+  `touch_ext`. Feeding is `feed_gain × extension × (1 - exp(-food))`.
+- Pocillopora alone attacks at 0.5 when foreign contact is above 0.5. Mucus is
+  `max(0.1, stress)`; expulsion is stress clamped to 0–1. Pocillopora requests spawning at
+  `reserve >= ln(1 + reserve_keep / 0.1)`, with the existing body/maturity checks unchanged;
+  Xenia does not spawn. Xenia pulses at `pulse_lit`/`pulse_dark` by the same light threshold.
+  Unused outputs are 0. Growth, feeding physics, stress, bleaching and matter books are common.
+
+### Fixed comparison outcome (run once)
+
+`target/tmp/coral-rule/comparison.json` is the complete report. It used the read-only format-17
+day-45 aquarium, format 19 in memory, 10 tank days, seeds 1 and 2, two threads, and the unchanged
+side-world score. The four runs took 1 h 56 min 57 s. All 21 original colonies were represented
+once in each run with identical paired starting tissue/species; every metric was finite and the
+reported means were independently recomputed. The aquarium SHA-256 remained
+`8832edb3d7d5e210b6de3b21ef87d653f9eecbdffe43df7a8a00c187e43a5ccd`.
+
+All 21 colonies survived in all four runs. Tissue is mol C, skeleton gain is mol CaCO3, symbionts
+are per host, and stress/extension/pulse are the report's hourly cell averages (stress max is the
+worst hourly cell value). Lit/dark extension and pulse are in the same two columns.
+
+| species | seed | arm | tissue start → end (change) | skeleton gain | sym/host start → end | stress mean / max | ext lit / dark | pulse lit / dark |
+|---|---:|---|---|---:|---|---|---|---|
+| Pocillopora | 1 | network | 0.514668739 → 0.505246338 (−1.831 %) | 0.055755053 | 0.168230093 → 0.181042201 | 0.023045896 / 0.566608906 | 0.981048 / 0.979646 | 0 / 0 |
+| Pocillopora | 2 | network | 0.514668739 → 0.505189251 (−1.842 %) | 0.055683117 | 0.168230093 → 0.181062753 | 0.023046166 / 0.566608965 | 0.981048 / 0.979645 | 0 / 0 |
+| Pocillopora | 1 | rule | 0.514668739 → 0.485701248 (−5.628 %) | 0.048108952 | 0.168230093 → 0.187365304 | 0.010452012 / 0.482311815 | 0.624378 / 0.621281 | 0 / 0 |
+| Pocillopora | 2 | rule | 0.514668739 → 0.485732406 (−5.622 %) | 0.048167516 | 0.168230093 → 0.187308447 | 0.010389917 / 0.482311904 | 0.624764 / 0.621705 | 0 / 0 |
+| Xenia | 1 | network | 0.251469599 → 0.248257514 (−1.277 %) | 0 | 0.063713961 → 0.065261406 | 0.000131783 / 0.033551801 | 0.980827 / 0.979814 | 0.207497 / 0.207159 |
+| Xenia | 2 | network | 0.251469599 → 0.248257063 (−1.278 %) | 0 | 0.063713961 → 0.065261602 | 0.000131784 / 0.033552047 | 0.980827 / 0.979814 | 0.207497 / 0.207159 |
+| Xenia | 1 | rule | 0.251469599 → 0.244891248 (−2.616 %) | 0 | 0.063713961 → 0.065801656 | 0.000060049 / 0.025039652 | 0.648422 / 0.645428 | 0.207871 / 0.207967 |
+| Xenia | 2 | rule | 0.251469599 → 0.244662808 (−2.707 %) | 0 | 0.063713961 → 0.065871476 | 0.000060049 / 0.025039652 | 0.649074 / 0.646141 | 0.207835 / 0.207967 |
+
+The unchanged side worlds gave:
+
+| species | seed | score network / rule | extension lit/dark, network | extension lit/dark, rule | pulse lit/dark, network / rule |
+|---|---:|---|---|---|---|
+| Pocillopora | 1 | 0.061707868 / 0.055903056 | 0.974341 / 0.975615 | 0.619994 / 0.619994 | 0 / 0 |
+| Pocillopora | 2 | 0.060446179 / 0.055512287 | 0.974823 / 0.974822 | 0.610692 / 0.610692 | 0 / 0 |
+| Xenia | 1 | 0.027667122 / 0.024413653 | 0.972760 / 0.974703 | 0.050000 / 0.050000 | 0.219645 / 0.218713 and 0.219231 / 0.219231 |
+| Xenia | 2 | 0.029329557 / 0.027399481 | 0.974212 / 0.972434 | 0.108572 / 0.108572 | 0.219707 / 0.218797 and 0.219231 / 0.219231 |
+
+Between-seed reading, without an automatic winner:
+
+- Survival is tied. For Pocillopora, networks retained more tissue and laid more skeleton, and
+  their two-seed mean side-world score was 0.061077023 against the rule's 0.055707671. These arm
+  differences exceed both arms' observed seed spreads. Rules instead had lower mean and worst
+  stress and higher ending symbionts/host, also beyond the seed spreads.
+- Xenia networks retained more tissue (−1.277/−1.278 % against −2.616/−2.707 %). Their mean score
+  was 0.028498339 against 0.025906567, a gap of 0.002591772: larger than the network arm's
+  seed-to-seed spread (0.001662435), but smaller than the rule arm's (0.002985829). Seed 1 favours
+  the network by 0.003253469 and seed 2 by 0.001930076, so this does not clear every within-spread
+  reading. Rules again had lower stress and higher ending symbionts/host.
+- Networks kept both species about 98 % extended. Rules averaged about 62 % for Pocillopora and
+  65 % for Xenia in the whole tank; rule Xenia extension in the side world was 5.0 % and 10.9 %.
+  Xenia pulsing stayed close in absolute terms (whole-tank means about 0.2075 network and 0.2079
+  rule; side worlds about 0.219 for both). Lit and dark values were close within every arm.
+- Matter drift was 1.497985495e-12/1.456399461e-12 for network seeds 1/2 and
+  4.895076143e-13/5.203598792e-13 for rule seeds 1/2. Thus the plan's strict 1e-12 check passed
+  for both rule runs but **not** for either network run. These residuals are far below the existing
+  30-day conservation gate of 1e-9, and the network controller dispatch did not change physiology
+  or bookkeeping, but the report has no per-element inventory with which to isolate their source.
+  This is a failed strict validation to retain, not a result to hide or use to choose an arm.
+
+Both normal release suites passed after the run in 2 min 59.338 s (reef-core: 801 passed, 12
+ignored; all reef unit, integration and doc tests passed). No second comparison, parameter tuning,
+network removal, hatchery removal, push or deploy followed the outcomes. The owner still decides
+whether to keep coral networks or adopt rules.
+
 ## Appendix: the rock design numbers of 2026-12-04 (stage 1, plan 5)
 
 Moved here from the plan when the plan was removed; `default.toml` cites it for `k_trap` and

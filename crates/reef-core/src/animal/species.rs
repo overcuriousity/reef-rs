@@ -3,7 +3,6 @@
 
 use serde::Deserialize;
 
-use crate::animal::forager::{ForagerNet, read_forager_stock};
 use crate::animal::rule::{DialDef, Rule};
 use crate::coral::sheet::Sheet;
 use crate::params::strip_annotations;
@@ -16,7 +15,7 @@ pub const SCENT_LEN: usize = 4;
 pub enum AnimalPlan {
     /// Many small animals, each run by its species' rule with inherited dials.
     Swarm,
-    /// Single animals, each run by a network with memory that learns in life (`animal::forager`).
+    /// Single animals, each run by its species' rule with inherited dials and explicit state.
     Forager,
 }
 
@@ -137,8 +136,7 @@ pub struct AnimalDef {
     pub origin: String,
     pub plan: AnimalPlan,
     pub scent: [f32; SCENT_LEN],
-    /// The rule its animals behave by, and its dials in the rule's order: `Some` for a swarm
-    /// species; a forager has none (it runs on a network).
+    /// The rule its animals behave by, and its dials in the rule's order.
     pub rule: Option<Rule>,
     pub dials: Vec<DialDef>,
     /// What only a forager species has: `Some` exactly when `plan` is `Forager`.
@@ -149,9 +147,8 @@ pub struct AnimalDef {
     /// How many real animals one simulated animal stands for (design 2026-12-08, section 1).
     pub represents: u32,
     /// The animal species, by name, that its animals eat: their prey sense them coming
-    /// (`senses::sense_rule`, the swarm rules) and flee; empty for one that eats no animal
-    /// (owner, 2026-12-09: a predator sense for every species, coded into a swarm's rule and
-    /// learnt by a network).
+    /// (`senses::sense_rule`, the species rules) and flee; empty for one that eats no animal
+    /// (owner, 2026-12-09: a predator sense for every species, used where its rule needs it).
     pub eats_animals: Vec<String>,
     /// Per simulated animal: the file's per-head numbers through `per_representative`.
     pub body: AnimalBody,
@@ -171,9 +168,6 @@ pub struct ForagerDef {
     pub stocking_l_per_head: f64,
     /// The chance that a new tank's live rock brings one young simulated animal.
     pub rock_chance: f64,
-    /// The starter nets fitted offline to the species' known behaviour (`animals/<name>/
-    /// stock.bin`, `reef seed-forager`); empty until a fit has been run.
-    pub stock: Vec<ForagerNet>,
     /// How it spawns, from the file's `[spawn]` table; a forager without one never spawns.
     pub spawn: Option<SpawnDef>,
 }
@@ -305,17 +299,11 @@ impl AnimalDef {
     pub fn from_toml(s: &str) -> Result<AnimalDef, String> {
         let mut table: toml::Table = s.parse().map_err(|e: toml::de::Error| e.to_string())?;
         if table.contains_key("stock") {
-            return Err("a species file holds no stock: a swarm species runs on its rule and dials".into());
+            return Err("a species file holds no stock: an animal species runs on its rule and dials".into());
         }
         let name = table.get("name").and_then(|v| v.as_str()).unwrap_or("a species").to_string();
         match table.get("plan").and_then(|v| v.as_str()) {
             Some("Forager") => {
-                if table.contains_key("rule") {
-                    return Err(format!("{name}: a forager has no rule: it runs on a network"));
-                }
-                if table.contains_key("dial") {
-                    return Err(format!("{name}: a forager has no dials: it runs on a network"));
-                }
                 if table.contains_key("pool") {
                     return Err(format!("{name}: only a swarm species has a [pool] table"));
                 }
@@ -374,7 +362,6 @@ impl AnimalDef {
                 sold: t.sold,
                 stocking_l_per_head: t.stocking_l_per_head,
                 rock_chance: t.rock_chance,
-                stock: Vec::new(),
                 spawn: f.spawn,
             }),
             pool: f.pool,
@@ -476,8 +463,7 @@ impl AnimalDef {
             return Err("represents must be at least 1".into());
         }
         match (self.plan, self.rule) {
-            (AnimalPlan::Swarm, None) => return Err("a swarm species needs a rule".into()),
-            (AnimalPlan::Forager, Some(_)) => return Err("a forager has no rule: it runs on a network".into()),
+            (_, None) => return Err("an animal species needs a rule".into()),
             _ => {}
         }
         match (self.plan, &self.forager) {
@@ -570,22 +556,15 @@ pub fn check_eaten(defs: &[AnimalDef]) -> Result<(), String> {
 /// trochus snail, in that order (the order `Animal::species` counts them). A file that does not
 /// fit stops the program here, named.
 pub fn built_in_animals() -> Vec<AnimalDef> {
-    let files: [(&str, &str, Option<&[u8]>); 2] = [
-        (include_str!("../../animals/tisbe/species.toml"), include_str!("../../animals/tisbe/sheet.toml"), None),
-        (
-            include_str!("../../animals/trochus/species.toml"),
-            include_str!("../../animals/trochus/sheet.toml"),
-            Some(include_bytes!("../../animals/trochus/stock.bin")),
-        ),
+    let files: [(&str, &str); 2] = [
+        (include_str!("../../animals/tisbe/species.toml"), include_str!("../../animals/tisbe/sheet.toml")),
+        (include_str!("../../animals/trochus/species.toml"), include_str!("../../animals/trochus/sheet.toml")),
     ];
     let defs = files
         .iter()
-        .map(|(text, sheet, stock)| {
+        .map(|(text, sheet)| {
             let mut def = AnimalDef::from_toml(text).unwrap_or_else(|e| panic!("{e}"));
             def.sheet = Sheet::from_toml(sheet).unwrap_or_else(|e| panic!("{}: sheet.toml: {e}", def.name));
-            if let (Some(f), Some(bytes)) = (def.forager.as_mut(), stock) {
-                f.stock = read_forager_stock(&def.name, bytes).unwrap_or_else(|e| panic!("{e}"));
-            }
             def
         })
         .collect::<Vec<_>>();
@@ -660,7 +639,21 @@ mod tests {
         let all = built_in_animals();
         assert_eq!(all.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["tisbe", "trochus"]);
         let t = &all[1];
-        assert_eq!((t.plan, t.represents, t.rule), (AnimalPlan::Forager, 3, None));
+        assert_eq!((t.plan, t.represents, t.rule), (AnimalPlan::Forager, 3, Some(Rule::Trochus)));
+        let names: Vec<&str> = t.dials.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, Rule::Trochus.dial_names());
+        assert_eq!(names, ["food_half", "least_speed", "gradient_min", "cross_gain", "blocked_escape_steps", "day_speed"]);
+        let want = [
+            (0.5, 0.05, 5.0),
+            (0.2, 0.05, 1.0),
+            (0.05, 0.005, 0.5),
+            (0.1, 0.01, 1.0),
+            (12.0, 1.0, 120.0),
+            (0.65, 0.1, 1.0),
+        ];
+        for (d, (start, min, max)) in t.dials.iter().zip(want) {
+            assert_eq!((d.start, d.min, d.max), (start, min, max), "{}", d.name);
+        }
         let f = t.forager.as_ref().unwrap();
         assert!(f.walks_glass && f.sold);
         assert!(f.stocking_l_per_head > 0.0 && (f.rock_chance - 1.0 / 3.0).abs() < 1e-9);
@@ -674,8 +667,12 @@ mod tests {
     #[test]
     fn plans_refuse_each_others_parts() {
         let troch = include_str!("../../animals/trochus/species.toml");
-        let e = AnimalDef::from_toml(&format!("rule = \"Tisbe\"\n{troch}")).unwrap_err();
-        assert!(e.contains("rule"), "{e}");
+        let without_rule = troch.replacen("rule = \"Trochus\"\n", "", 1);
+        let e = AnimalDef::from_toml(&without_rule).unwrap_err();
+        assert!(e.contains("needs a rule"), "{e}");
+        let wrong_dials = troch.replacen("name = \"food_half\"", "name = \"wrong\"", 1);
+        let e = AnimalDef::from_toml(&wrong_dials).unwrap_err();
+        assert!(e.contains("dials"), "{e}");
         let e = AnimalDef::from_toml(&format!("{TISBE}\n[forager]\nwalks_glass = true\nsold = true\n")).unwrap_err();
         assert!(e.contains("forager"), "{e}");
         assert_eq!(built_in_animals()[0].body.sink_speed, 0.0);

@@ -1,5 +1,6 @@
 //! The experiments of stage 1: each reads a world (or a log) and writes one JSON result.
 
+pub mod coral_rule;
 pub mod log;
 pub mod strata;
 pub mod succession;

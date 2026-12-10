@@ -1,0 +1,133 @@
+//! Detailed coral behaviour over the existing patch senses and outputs. All branches and dials
+//! are author's calls frozen before the network/rule comparison.
+
+use serde::{Deserialize, Serialize};
+
+use crate::behaviour::Dials;
+use crate::coral::brain::*;
+use crate::coral::species::Body;
+use crate::net::{N_IN, N_OUT};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CoralRule {
+    Pocillopora,
+    Xenia,
+}
+
+impl CoralRule {
+    pub fn dial_names(self) -> &'static [&'static str] {
+        match self {
+            CoralRule::Pocillopora => &["ext_lit", "ext_dark", "touch_ext", "feed_gain"],
+            CoralRule::Xenia => &["ext_lit", "ext_dark", "touch_ext", "feed_gain", "pulse_lit", "pulse_dark"],
+        }
+    }
+
+    pub fn decide(self, x: &[f32; N_IN], d: &Dials, body: &Body) -> [f32; N_OUT] {
+        const EXT_LIT: usize = 0;
+        const EXT_DARK: usize = 1;
+        const TOUCH_EXT: usize = 2;
+        const FEED_GAIN: usize = 3;
+        const PULSE_LIT: usize = 4;
+        const PULSE_DARK: usize = 5;
+        let d = &d.0;
+        let mut o = [0.0; N_OUT];
+        let lit = x[CIN_LIGHT] >= 0.05;
+        let mut extend = if lit { d[EXT_LIT] } else { d[EXT_DARK] };
+        extend *= 0.5 + 0.5 * (1.0 - (-x[CIN_FLOW]).exp());
+        if x[CIN_TOUCH] > 0.0 || x[CIN_STRESS] >= 0.5 {
+            extend = d[TOUCH_EXT];
+        }
+        o[COUT_EXTEND] = extend;
+        o[COUT_FEED] = d[FEED_GAIN] * extend * (1.0 - (-x[CIN_FOOD]).exp());
+        if self == CoralRule::Pocillopora && x[CIN_FOREIGN] > 0.5 {
+            o[COUT_ATTACK] = 0.5;
+        }
+        o[COUT_MUCUS] = x[CIN_STRESS].max(0.1);
+        o[COUT_EXPEL] = x[CIN_STRESS].clamp(0.0, 1.0);
+        if self == CoralRule::Pocillopora
+            && x[CIN_RESERVE] >= (1.0 + body.reserve_keep / 0.1).ln() as f32
+        {
+            o[COUT_SPAWN] = 1.0;
+        }
+        if self == CoralRule::Xenia {
+            o[COUT_PULSE] = if lit { d[PULSE_LIT] } else { d[PULSE_DARK] };
+        }
+        o
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::behaviour::starting_dials;
+    use crate::coral::species::built_in;
+
+    fn decide(rule: CoralRule, x: &[f32; N_IN]) -> [f32; N_OUT] {
+        let def = built_in().into_iter().find(|d| d.rule == rule).unwrap();
+        rule.decide(x, &starting_dials(&def.dials), &def.body)
+    }
+
+    #[test]
+    fn extension_follows_light_flow_touch_and_stress() {
+        let mut x = [0.0; N_IN];
+        x[CIN_LIGHT] = 1.0;
+        assert_eq!(decide(CoralRule::Pocillopora, &x)[COUT_EXTEND], 0.475);
+        x[CIN_FLOW] = 2.0f32.ln();
+        assert!((decide(CoralRule::Pocillopora, &x)[COUT_EXTEND] - 0.7125).abs() < 1e-6);
+        x[CIN_LIGHT] = 0.049;
+        assert!((decide(CoralRule::Pocillopora, &x)[COUT_EXTEND] - 0.7125).abs() < 1e-6);
+        x[CIN_TOUCH] = 0.001;
+        assert_eq!(decide(CoralRule::Pocillopora, &x)[COUT_EXTEND], 0.05);
+        x[CIN_TOUCH] = 0.0;
+        x[CIN_STRESS] = 0.5;
+        assert_eq!(decide(CoralRule::Pocillopora, &x)[COUT_EXTEND], 0.05);
+    }
+
+    #[test]
+    fn feeding_follows_extended_area_and_saturates_with_food() {
+        let mut x = [0.0; N_IN];
+        x[CIN_LIGHT] = 1.0;
+        assert_eq!(decide(CoralRule::Pocillopora, &x)[COUT_FEED], 0.0);
+        x[CIN_FOOD] = 2.0f32.ln();
+        assert!((decide(CoralRule::Pocillopora, &x)[COUT_FEED] - 0.11875).abs() < 1e-6);
+    }
+
+    #[test]
+    fn attack_mucus_and_expulsion_are_explicit() {
+        let mut x = [0.0; N_IN];
+        x[CIN_FOREIGN] = 1.0;
+        assert_eq!(decide(CoralRule::Pocillopora, &x)[COUT_ATTACK], 0.5);
+        assert_eq!(decide(CoralRule::Xenia, &x)[COUT_ATTACK], 0.0);
+        x[CIN_FOREIGN] = 0.5;
+        assert_eq!(decide(CoralRule::Pocillopora, &x)[COUT_ATTACK], 0.0);
+        assert_eq!(decide(CoralRule::Pocillopora, &x)[COUT_MUCUS], 0.1);
+        x[CIN_STRESS] = 1.4;
+        let o = decide(CoralRule::Pocillopora, &x);
+        assert_eq!((o[COUT_MUCUS], o[COUT_EXPEL]), (1.4, 1.0));
+    }
+
+    #[test]
+    fn spawning_uses_reserve_threshold_and_only_pocillopora_broods() {
+        let def = built_in().remove(0);
+        let mut x = [0.0; N_IN];
+        x[CIN_RESERVE] = (1.0 + def.body.reserve_keep / 0.1).ln() as f32;
+        assert_eq!(decide(CoralRule::Pocillopora, &x)[COUT_SPAWN], 1.0);
+        assert_eq!(decide(CoralRule::Xenia, &x)[COUT_SPAWN], 0.0);
+        x[CIN_RESERVE] -= 0.001;
+        assert_eq!(decide(CoralRule::Pocillopora, &x)[COUT_SPAWN], 0.0);
+    }
+
+    #[test]
+    fn xenia_pulses_lit_and_dark_and_unused_outputs_are_zero() {
+        let mut x = [0.0; N_IN];
+        x[CIN_LIGHT] = 0.05;
+        assert_eq!(decide(CoralRule::Xenia, &x)[COUT_PULSE], 0.95);
+        x[CIN_LIGHT] = 0.049;
+        assert_eq!(decide(CoralRule::Xenia, &x)[COUT_PULSE], 0.95);
+        assert_eq!(decide(CoralRule::Pocillopora, &x)[COUT_PULSE], 0.0);
+        for rule in [CoralRule::Pocillopora, CoralRule::Xenia] {
+            assert!(decide(rule, &x)[7..].iter().all(|&v| v == 0.0));
+        }
+    }
+}

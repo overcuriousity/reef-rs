@@ -53,6 +53,43 @@ origin = "Indo-Pacific reef flats and lagoons, on hard bottom and rubble; sold t
 plan = "Forager"
 represents = { value = 3, unit = "real animals per simulated animal", source = "owner's call, 2026-12-09 (plan 2026-12-09-stage3-patch2b-trochus-forager.md): the films run through each layer's whole depth, so they are the full tank's; one simulated snail stands for three, its carbon and grazing the three's together" }
 scent = { value = [-0.3, 0.6, 0.4, -0.2], unit = "-", source = "author's call (a species' fixed scent; what it means is for learning to find, framework design section 2)" }
+rule = "Trochus"
+
+[[dial]]
+name = "food_half"
+start = { value = 0.5, unit = "log-scaled taste that halves crawling speed", source = "author's call, 2026-12-10; the starting behaviour is the previously written trochus rule, with day activity, persistent blocked escape and inheritance added by the behaviour-rules design" }
+min = { value = 0.05, unit = "log-scaled taste", source = "author's call, 2026-12-10; inherited-dial range" }
+max = { value = 5.0, unit = "log-scaled taste", source = "author's call, 2026-12-10; inherited-dial range" }
+
+[[dial]]
+name = "least_speed"
+start = { value = 0.2, unit = "slowest grazing crawl, output share", source = "author's call, 2026-12-10; the starting behaviour is the previously written trochus rule, with day activity, persistent blocked escape and inheritance added by the behaviour-rules design" }
+min = { value = 0.05, unit = "output share", source = "author's call, 2026-12-10; inherited-dial range" }
+max = { value = 1.0, unit = "output share", source = "author's call, 2026-12-10; inherited-dial range" }
+
+[[dial]]
+name = "gradient_min"
+start = { value = 0.05, unit = "taste-gradient length that turns the snail", source = "author's call, 2026-12-10; the starting behaviour is the previously written trochus rule, with day activity, persistent blocked escape and inheritance added by the behaviour-rules design" }
+min = { value = 0.005, unit = "log-scaled taste-gradient length", source = "author's call, 2026-12-10; inherited-dial range" }
+max = { value = 0.5, unit = "log-scaled taste-gradient length", source = "author's call, 2026-12-10; inherited-dial range" }
+
+[[dial]]
+name = "cross_gain"
+start = { value = 0.1, unit = "depth taste advantage that triggers crossing", source = "author's call, 2026-12-10; the starting behaviour is the previously written trochus rule, with day activity, persistent blocked escape and inheritance added by the behaviour-rules design" }
+min = { value = 0.01, unit = "log-scaled taste advantage", source = "author's call, 2026-12-10; inherited-dial range" }
+max = { value = 1.0, unit = "log-scaled taste advantage", source = "author's call, 2026-12-10; inherited-dial range" }
+
+[[dial]]
+name = "blocked_escape_steps"
+start = { value = 12.0, unit = "consecutive blocked 10 s steps before dropping", source = "author's call, 2026-12-10; the starting behaviour is the previously written trochus rule, with day activity, persistent blocked escape and inheritance added by the behaviour-rules design" }
+min = { value = 1.0, unit = "blocked 10 s steps", source = "author's call, 2026-12-10; inherited-dial range" }
+max = { value = 120.0, unit = "blocked 10 s steps", source = "author's call, 2026-12-10; inherited-dial range" }
+
+[[dial]]
+name = "day_speed"
+start = { value = 0.65, unit = "day speed multiplier; unmodified night speed is 1", source = "author's call, 2026-12-10; the starting behaviour is the previously written trochus rule, with day activity, persistent blocked escape and inheritance added by the behaviour-rules design" }
+min = { value = 0.1, unit = "speed multiplier", source = "author's call, 2026-12-10; inherited-dial range" }
+max = { value = 1.0, unit = "speed multiplier", source = "author's call, 2026-12-10; inherited-dial range" }
 
 [body]
 c_adult = { value = 2.0e-3, unit = "mol C per head (structure)", source = "[YL97] read 2026-12-09: soft-body dry weight Dw = 0.054 W^2.172 mg (W basal width, mm), 59 mg at 25 mm (an extrapolation beyond their 1 to 10 mm); 40 % carbon of dry tissue is an assumption (no carbon content of trochid tissue was found): 24 mg C. [SO97] (abstract) reports 0.93 g soft wet weight at 2.6 cm, which would be about three times more" }

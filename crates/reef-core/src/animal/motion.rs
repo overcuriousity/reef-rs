@@ -130,7 +130,7 @@ fn cross_depth(w: &World, g: &mut Animal, out: &[f32; S_OUT], wants_hold: bool) 
     }
 }
 
-/// Moves an animal through one step of `dt_s` seconds by its network's outputs `out`.
+/// Moves an animal through one step of `dt_s` seconds by its rule's outputs `out`.
 ///
 /// The rock is one round surface (owner, 2026-12-09): its top and sides are the rock layer's
 /// outline, its front the rock cells' faces (`senses::face_spot`), on which an animal stands

@@ -864,33 +864,11 @@ fn hatching_a_swarm_species_is_refused() {
 }
 
 #[test]
-fn hatching_a_forager_runs_for_a_few_steps() {
-    let dir = temp_dir("hatch-forager");
-    small_world(&dir);
-    let o = reef(&dir, &["hatch", "--species", "trochus", "--out", "out"]);
-    assert!(!o.status.success() && stderr(&o).contains("--water"), "{}", stderr(&o));
-    let args = ["hatch", "--species", "trochus", "--water", "a.reef", "--population", "2", "--generations", "1"];
-    let o = reef(&dir, &[&args[..], &["--steps", "6", "--threads", "1", "--out", "out"]].concat());
-    assert!(o.status.success(), "{}", stderr(&o));
-    let bytes = std::fs::read(dir.join("out/stock.bin")).unwrap();
-    let stock = reef_core::animal::forager::read_forager_stock("trochus", &bytes).unwrap();
-    assert_eq!(stock.len(), 2);
-    assert!(stdout(&o).contains("generation 1"), "{}", stdout(&o));
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn seed_forager_runs_on_a_tiny_tank() {
-    let dir = temp_dir("seed-forager");
-    small_world(&dir);
-    let args = ["seed-forager", "trochus", "--tank", "a.reef", "--snails", "2", "--steps", "5", "--tries", "20"];
-    let o = reef(&dir, &[&args[..], &["--out", "stock.bin"]].concat());
-    assert!(o.status.success(), "{}", stderr(&o));
-    let bytes = std::fs::read(dir.join("stock.bin")).unwrap();
-    let stock = reef_core::animal::forager::read_forager_stock("trochus", &bytes).unwrap();
-    assert_eq!(stock.len(), 8);
-    assert_eq!(stdout(&o).lines().filter(|l| l.contains("agreement")).count(), 8, "{}", stdout(&o));
-    let o = reef(&dir, &["seed-forager", "tisbe", "--tank", "a.reef", "--out", "x.bin"]);
-    assert!(!o.status.success() && stderr(&o).contains("forager"), "{}", stderr(&o));
+fn hatching_a_trochus_is_refused_before_reading_water() {
+    let dir = temp_dir("hatch-trochus");
+    let o = reef(&dir, &["hatch", "--species", "trochus", "--water", "missing.reef", "--out", "out"]);
+    assert!(!o.status.success());
+    assert!(stderr(&o).contains("trochus is a rule species: its dials evolve in the tank; it has no hatchery"), "{}", stderr(&o));
+    assert!(!dir.join("out").exists());
     std::fs::remove_dir_all(dir).unwrap();
 }

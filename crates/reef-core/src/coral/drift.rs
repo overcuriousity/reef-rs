@@ -11,14 +11,14 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{CELL_M, DT_S, FINE, FRONT_SHARE, Layer, ROCK_SHARE, STEPS_PER_DAY};
+use crate::coral::controller::CoralBehaviour;
 use crate::coral::soft::{blank, feet_along_surface, start_stalk, way_out};
 use crate::coral::{Colony, CoralCell, Corals, FREE, SOFT, biomass_elements};
 use crate::current::{BACK_SLABS, FRONT_SLABS, ROCK_SLABS, is_solid, slab_of};
-use crate::dynamics::{Event, Lost, perturb_net};
+use crate::dynamics::{Event, Lost};
 use crate::fields::Field;
 use crate::grid::Grid;
 use crate::inventory::{BIOMASS_N_PER_C, BIOMASS_P_PER_C, Elements};
-use crate::net::Net;
 use crate::params::Params;
 use crate::rng::{hash64, unit};
 use crate::world::World;
@@ -41,7 +41,7 @@ pub struct Piece {
     pub species: u16,
     pub form: u8,
     pub parent: Option<u32>,
-    pub net: Net,
+    pub behaviour: CoralBehaviour,
     /// Host tissue and symbionts, mol C.
     pub host_c: f64,
     pub sym_c: f64,
@@ -77,6 +77,9 @@ impl Piece {
         if def.soft.is_none() || self.form as usize >= def.forms.len() {
             return Err("is not of a soft species, or of a colour form its species does not have".into());
         }
+        if !self.behaviour.is_valid(&def.dials) {
+            return Err("has a controller value that is not finite or in range".into());
+        }
         if self.id >= corals.next_id {
             return Err("has an id that was never given".into());
         }
@@ -106,7 +109,7 @@ fn outer_stalk(colony: &Colony) -> Option<usize> {
 
 /// Lets the outer stalk of the living soft colony `colony` go: its cells (those no stalk that
 /// stays holds) become water, and their tissue, with the same share of the colony's reserve
-/// and the colony's network (mutated as a split's is), becomes a piece adrift at the stalk's
+/// and the colony's behaviour controller (mutated as a split's is), becomes a piece adrift at the stalk's
 /// far end, in the middle of the colony's layer. Nothing is made or lost. A colony with one
 /// stalk, a stony or a dead colony, and a stalk without tissue stay as they are. Returns the
 /// piece's id, the layer and the fine cells freed; the caller tells the world.
@@ -148,8 +151,7 @@ pub fn let_go(
     let layer = c.layer;
     let id = corals.next_id;
     let c = &mut corals.colonies[colony];
-    let mut net = c.net.clone();
-    perturb_net(&mut net, seed ^ SALT_NET, step, c.id as u64, p);
+    let behaviour = c.behaviour.mutated(&sp.dials, seed ^ SALT_NET, step, c.id as u64, p);
     let reserve = c.reserve_c * (host + sym) / tissue;
     c.reserve_c -= reserve;
     c.cells = stay;
@@ -160,7 +162,7 @@ pub fn let_go(
         species: c.species,
         form: c.form,
         parent: Some(c.id),
-        net,
+        behaviour,
         host_c: host,
         sym_c: sym,
         reserve_c: reserve,
@@ -324,7 +326,7 @@ pub fn drift_step(w: &mut World) -> Vec<(Layer, Vec<(usize, usize)>)> {
                 parent: piece.parent,
                 born_step: step,
                 layer,
-                net: piece.net.clone(),
+                behaviour: piece.behaviour.clone(),
                 cells: cells
                     .iter()
                     .map(|(x, y)| CoralCell { host_c: piece.host_c / n, sym_c: piece.sym_c / n, ..blank(*x, *y) })
@@ -369,7 +371,7 @@ mod tests {
             species: 1,
             form: 0,
             parent: None,
-            net: crate::coral::brain::naive_net(),
+            behaviour: CoralBehaviour::Network(crate::coral::brain::naive_net()),
             host_c: 3e-3,
             sym_c: 1e-4,
             reserve_c: 5e-4,
@@ -425,11 +427,28 @@ mod tests {
         let piece = &w.corals.adrift[0];
         assert_eq!((piece.id, piece.parent, piece.since_step), (id, Some(before.id), 100));
         assert!(piece.tissue_c() > 0.0 && piece.reserve_c > 0.0);
+        assert!(matches!(piece.behaviour, CoralBehaviour::Network(_)));
+        assert_ne!(piece.behaviour, before.behaviour);
+        assert_eq!(c.behaviour, before.behaviour);
         assert!((c.tissue_c() + piece.tissue_c() - before.tissue_c()).abs() < 1e-15);
         assert!((c.reserve_c + piece.reserve_c - before.reserve_c).abs() < 1e-15);
         assert!((piece.depth - 0.55).abs() < 1e-6, "in the middle of the rock layer");
         assert!(w.drift_since(start) < 1e-12);
         w.check_shape().unwrap();
+    }
+
+    #[test]
+    fn a_rule_colony_lets_go_a_rule_piece_with_mutated_dials() {
+        let mut w = two_stalks();
+        w.corals.use_rules();
+        let parent = w.corals.colonies[0].behaviour.clone();
+        let grids = [&w.grid.clone(), &w.front.clone()];
+        let (cfg, p) = (w.cfg.clone(), w.params.clone());
+        let_go(&mut w.corals, 0, grids, &cfg, 7, 100, &p).unwrap();
+        let piece = &w.corals.adrift[0];
+        assert!(matches!(piece.behaviour, CoralBehaviour::Rule(_)));
+        assert_ne!(piece.behaviour, parent);
+        assert_eq!(w.corals.colonies[0].behaviour, parent);
     }
 
     #[test]
@@ -527,6 +546,7 @@ mod tests {
         assert_eq!((taken[0].0, taken[0].1.len()), (Layer::Rock, 6));
         let c = w.corals.colonies.last().unwrap();
         assert_eq!((c.id, c.layer, c.stalks.len(), c.cells.len(), c.alive), (id, Layer::Rock, 1, 6, true));
+        assert_eq!(c.behaviour, piece.behaviour, "attachment does not mutate the controller again");
         assert!((c.tissue_c() - piece.tissue_c()).abs() < 1e-15 && c.reserve_c == piece.reserve_c);
         let foot = c.stalks[0].foot();
         assert!(w.events.contains(&Event::PieceAttached {

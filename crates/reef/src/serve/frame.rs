@@ -151,7 +151,7 @@ pub struct AnimalSpeciesRow {
     pub stages: Vec<String>,
     /// Whether the shop sells it (a forager whose file says so).
     pub sold: bool,
-    /// The starter networks of its stock (a forager's; 0 for a swarm species).
+    /// Kept for wire compatibility; rule species have no starter networks, so always 0.
     pub stock: usize,
     /// Real animals per simulated animal.
     pub represents: u32,
@@ -542,7 +542,7 @@ pub fn hello(world: &World, max_viewers: usize) -> Hello {
                 plan: format!("{:?}", d.plan),
                 stages: d.stages.iter().map(|s| s.name.clone()).collect(),
                 sold: d.forager.as_ref().is_some_and(|f| f.sold),
-                stock: d.forager.as_ref().map_or(0, |f| f.stock.len()),
+                stock: 0,
                 represents: d.represents,
                 suggested: d.forager.as_ref().filter(|f| f.sold).map(|f| {
                     (world.cfg.gross_litres() / (f.stocking_l_per_head * f64::from(d.represents))).round() as u32
@@ -674,11 +674,11 @@ mod tests {
     fn readings_count_drifting_eggs_and_larvae() {
         let mut w = world();
         assert_eq!(readings(&w).larvae_n, 0.0, "none until a snail spawns");
-        let net = reef_core::animal::forager::ForagerNet::naive();
+        let dials = reef_core::animal::rule::starting_dials(&w.animals.defs[1].dials);
         w.animals.water.cohorts.push(reef_core::animal::Cohort {
             species: 1,
             mother: 0,
-            net,
+            dials,
             signature: [0.0; reef_core::animal::species::SCENT_LEN],
             eggs: 1000.0,
             larvae: 500.0,

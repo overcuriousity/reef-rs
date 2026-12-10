@@ -149,17 +149,17 @@ enum Cmd {
         #[command(subcommand)]
         which: ExperimentCmd,
     },
-    /// Raise starter networks for a coral or forager species by selection, offline
+    /// Raise starter networks for a coral species by selection, offline
     Hatch {
-        /// The coral or forager species' name, as `reef info` prints it
+        /// The coral species' name, as `reef info` prints it
         #[arg(long)]
         species: String,
         #[arg(long, default_value_t = 50)]
         generations: u32,
-        /// Networks per generation (32 if omitted; 16 for a forager)
+        /// Networks per generation (32 if omitted)
         #[arg(long)]
         population: Option<usize>,
-        /// Tank days every frag lives (10 if omitted; a forager's snails 25)
+        /// Tank days every frag lives (10 if omitted)
         #[arg(long)]
         days: Option<u32>,
         #[arg(long, default_value_t = 1)]
@@ -201,32 +201,19 @@ enum Cmd {
         #[arg(long)]
         threads: Option<usize>,
     },
-    /// Fit a forager species' starter brains to its known behaviour, offline, and write its stock
-    SeedForager {
-        /// The forager species, by name
-        species: String,
-        /// The tank the behaviour is recorded on (a copy; the file is not changed)
-        #[arg(long)]
-        tank: PathBuf,
-        /// Snails recorded at once
-        #[arg(long, default_value_t = 40)]
-        snails: usize,
-        /// Steps recorded
-        #[arg(long, default_value_t = 2000)]
-        steps: usize,
-        /// Tries of the evolution strategy per net
-        #[arg(long, default_value_t = 2000)]
-        tries: usize,
-        #[arg(long)]
-        threads: Option<usize>,
-        /// Where the stock is written
-        #[arg(long)]
-        out: PathBuf,
-    },
 }
 
 #[derive(Subcommand)]
 enum ExperimentCmd {
+    /// Compare coral networks and starting-dial rules for the fixed 10 days and seeds 1 and 2
+    CoralRule {
+        #[arg(long)]
+        world: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value_t = 1)]
+        threads: usize,
+    },
     /// Where each group of strains lives: rock surface, rock inside and sand by depth, and by light
     Strata {
         file: PathBuf,
@@ -308,6 +295,29 @@ fn same_file(existing: &Path, other: &Path) -> bool {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HatchRoute {
+    Coral,
+}
+
+fn hatch_route(species: &str) -> Result<HatchRoute, String> {
+    if let Some(def) = reef_core::animal::species::built_in_animals().iter().find(|d| d.name == species) {
+        return Err(match def.plan {
+            reef_core::animal::species::AnimalPlan::Swarm => {
+                format!("{species} is a swarm species: swarm species have no hatchery; their dials evolve in the tank")
+            }
+            reef_core::animal::species::AnimalPlan::Forager => {
+                format!("{species} is a rule species: its dials evolve in the tank; it has no hatchery")
+            }
+        });
+    }
+    if reef_core::coral::species::built_in().iter().any(|d| d.name == species) {
+        Ok(HatchRoute::Coral)
+    } else {
+        Err(format!("there is no coral species {species:?}"))
+    }
+}
+
 fn run(cli: Cli) -> Result<(), String> {
     match cli.command {
         Cmd::Layouts { seeds, length_cells, rock, out } => {
@@ -352,24 +362,12 @@ fn run(cli: Cli) -> Result<(), String> {
             out,
             resume,
         } => {
+            hatch_route(&species)?;
             let threads = match threads {
                 Some(n) => n,
                 None => std::thread::available_parallelism().map_or(1, |n| n.get()),
             };
-            if let Some(def) = reef_core::animal::species::built_in_animals().iter().find(|d| d.name == species) {
-                return Err(match def.plan {
-                    reef_core::animal::species::AnimalPlan::Swarm => format!(
-                        "{species} is a swarm species: swarm species have no hatchery; their dials evolve in the tank"
-                    ),
-                    reef_core::animal::species::AnimalPlan::Forager => {
-                        return hatch_forager(&species, generations, population, days, seed, threads, water.as_deref(), steps, &out);
-                    }
-                });
-            }
             let (population, days) = (population.unwrap_or(32), days.unwrap_or(10));
-            if !reef_core::coral::species::built_in().iter().any(|d| d.name == species) {
-                return Err(format!("there is no coral species {species:?}"));
-            }
             let mut tank = None;
             let mut course = None;
             let (held, water_from) = match &water {
@@ -489,6 +487,14 @@ fn run(cli: Cli) -> Result<(), String> {
             save_every_s,
             behind_proxy,
         }),
+        Cmd::Experiment { which: ExperimentCmd::CoralRule { world, out, threads } } => {
+            let pool = thread_pool(Some(threads))?;
+            let report = pool.install(|| reef::experiment::coral_rule::run_files(&world, &out, threads))?;
+            println!("fixed comparison: {} tank days, seeds {:?}", report.days, report.seeds);
+            println!("saved {}", out.display());
+            println!("Evidence only: the owner decides whether coral networks remain.");
+            Ok(())
+        }
         Cmd::Experiment { which: ExperimentCmd::Strata { file, out } } => {
             let strata = reef::experiment::strata::measure(&open_world(&file)?);
             reef::experiment::write_result(&strata, &out)?;
@@ -519,107 +525,7 @@ fn run(cli: Cli) -> Result<(), String> {
         Cmd::Info { file } => info(&file),
         Cmd::CheckData { dir } => check_data(&dir),
         Cmd::Bench { file, steps, threads } => bench(&file, steps, threads),
-        Cmd::SeedForager { species, tank, snails, steps, tries, threads, out } => {
-            seed_forager(&species, &tank, snails, steps, tries, threads, &out)
-        }
     }
-}
-
-/// `reef hatch` for a forager species (`hatch::forager`): its snails live in the small side
-/// world with the open water of the tank `water`, held; the best nets of the last generation
-/// are written to `out/stock.bin`, a line printed per generation.
-#[allow(clippy::too_many_arguments)]
-fn hatch_forager(
-    species: &str,
-    generations: u32,
-    population: Option<usize>,
-    days: Option<u32>,
-    seed: u64,
-    threads: usize,
-    water: Option<&Path>,
-    steps: Option<u64>,
-    out: &Path,
-) -> Result<(), String> {
-    use reef::hatch::forager::{ForagerSettings, forager_side_world, run_forager_hatch};
-    let Some(water) = water else {
-        return Err(format!("{species} is a forager: its hatchery needs --water, a tank whose open water its snails live in"));
-    };
-    let held = reef::hatch::side_world::held_water_of(&open_world(water)?, None)?;
-    let mut s = ForagerSettings::new(
-        species.to_string(),
-        generations,
-        population.unwrap_or(16),
-        f64::from(days.unwrap_or(25)),
-        seed,
-    );
-    s.steps = steps;
-    let base = forager_side_world(seed, &held);
-    let pool = thread_pool(Some(threads))?;
-    let nets = pool.install(|| {
-        run_forager_hatch(&base, &held, &s, &mut |g, best, median| {
-            println!("generation {}: best {best:.6e} mol C, median {median:.6e} mol C", g + 1);
-        })
-    })?;
-    std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
-    let path = out.join("stock.bin");
-    std::fs::write(&path, reef_core::animal::forager::write_forager_stock(&nets))
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    println!("wrote {} nets to {}", nets.len(), path.display());
-    Ok(())
-}
-
-/// The stock size of a forager species (author's call, 2026-12-09).
-const STOCK_NETS: u64 = 8;
-
-/// `reef seed-forager`: records the species' rule on a copy of `tank` (`animal::seed::record`,
-/// seed 1) and fits a net to it from each of the seeds 1 to 8 (`animal::seed::fit`), printing
-/// each fit's report; the nets, best first, are written to `out` as a stock.
-fn seed_forager(
-    species: &str,
-    tank: &Path,
-    snails: usize,
-    steps: usize,
-    tries: usize,
-    threads: Option<usize>,
-    out: &Path,
-) -> Result<(), String> {
-    use reef_core::animal::species::AnimalPlan;
-    let defs = reef_core::animal::species::built_in_animals();
-    let Some(def) = defs.iter().find(|d| d.name == species) else {
-        return Err(format!("there is no animal species {species:?}"));
-    };
-    if def.plan != AnimalPlan::Forager {
-        return Err(format!("{species} is not a forager: only foragers have starter brains"));
-    }
-    if species != "trochus" {
-        return Err(format!("{species} has no written rule to fit (only trochus has one)"));
-    }
-    let world = open_world(tank)?;
-    let pool = thread_pool(threads)?;
-    pool.install(|| {
-        let rec = reef_core::animal::seed::record(&world, snails, steps, 1);
-        let samples: usize = rec.runs.iter().map(Vec::len).sum();
-        if samples == 0 {
-            return Err(format!("{}: no samples recorded (no rock to put snails on?)", tank.display()));
-        }
-        println!("recorded {samples} samples of {snails} snails over {steps} steps");
-        let mut fits: Vec<(u64, reef_core::animal::forager::ForagerNet, reef_core::animal::seed::FitReport)> =
-            (1..=STOCK_NETS)
-                .map(|seed| {
-                    let (net, report) = reef_core::animal::seed::fit(&rec, seed, tries);
-                    (seed, net, report)
-                })
-                .collect();
-        fits.sort_by(|a, b| a.2.mse.total_cmp(&b.2.mse));
-        for (seed, _, r) in &fits {
-            println!("seed {seed}: mse {:.6}, agreement {:.4}", r.mse, r.agreement);
-        }
-        let nets: Vec<_> = fits.into_iter().map(|(_, n, _)| n).collect();
-        std::fs::write(out, reef_core::animal::forager::write_forager_stock(&nets))
-            .map_err(|e| format!("{}: {e}", out.display()))?;
-        println!("wrote {} nets to {}", nets.len(), out.display());
-        Ok(())
-    })
 }
 
 /// Whether this program can serve the data directory `dir`: readable if it holds no live
@@ -926,5 +832,34 @@ mod tests {
         // as `reef info` prints it
         assert_eq!((cfg.length_cells, HEIGHT_CELLS), (216, 90));
         assert_eq!(format!("{:.1} L", cfg.gross_litres()), "454.9 L");
+    }
+
+    #[test]
+    fn coral_rule_cli_refuses_a_missing_world_without_output() {
+        let root = std::env::temp_dir().join(format!("reef-coral-rule-cli-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let out = root.join("comparison.json");
+        let cli = Cli::try_parse_from([
+            "reef", "experiment", "coral-rule", "--world", root.join("missing.reef").to_str().unwrap(),
+            "--out", out.to_str().unwrap(), "--threads", "1",
+        ]).unwrap();
+        assert!(run(cli).unwrap_err().contains("missing.reef"));
+        assert!(!out.exists());
+    }
+
+    #[test]
+    fn trochus_hatch_is_refused_before_water_or_output_io() {
+        let root = std::env::temp_dir().join(format!("reef-rule-hatch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let missing = root.join("missing.reef");
+        let out = root.join("out");
+        let cli = Cli::try_parse_from([
+            "reef", "hatch", "--species", "trochus", "--generations", "1", "--steps", "1",
+            "--water", missing.to_str().unwrap(), "--out", out.to_str().unwrap(),
+        ]).unwrap();
+        assert_eq!(run(cli).unwrap_err(), "trochus is a rule species: its dials evolve in the tank; it has no hatchery");
+        assert!(!out.exists());
+        assert_eq!(hatch_route("pocillopora_damicornis"), Ok(HatchRoute::Coral));
+        let _ = std::fs::remove_dir_all(root);
     }
 }
