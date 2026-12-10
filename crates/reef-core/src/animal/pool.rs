@@ -398,6 +398,40 @@ pub fn release(
     })
 }
 
+/// Brings up to `n` hidden animals out of `w`'s pools as single animals (`release`, with no
+/// mutation), one from each pool with a whole head and a cell to stand on in turn, in slot
+/// order, at the first cell of its site. Matter is conserved. For tests and probes that need
+/// copepods outside at once; the tank's own step releases them by `emerge_per_day`.
+pub fn bring_out(w: &mut crate::world::World, n: usize) {
+    let (sites, _) = w.pool_sites();
+    let mut rng = Rng::new(w.cfg.seed ^ 0xA41E_0004, w.step, 0);
+    let scent_sigma = w.params.animal.scent_individual as f32;
+    let mut out = 0;
+    while out < n {
+        let before = out;
+        for p in w.animals.pools.iter_mut() {
+            if out == n {
+                break;
+            }
+            let Some(def) = w.animals.defs.get(p.species as usize) else { continue };
+            let Ok(i) = sites.binary_search_by_key(&p.slot, |s| s.slot) else { continue };
+            let Some(&(fx, fy)) = sites[i].cells.first() else { continue };
+            let at = (fx as f32 + 0.5, fy as f32 + 0.5);
+            if let Some(a) = release(p, def, &mut rng, 0.0, scent_sigma, w.animals.next_id, at, sites[i].layer, sites[i].face) {
+                w.animals.next_id += 1;
+                w.animals.list.push(a);
+                out += 1;
+            }
+        }
+        if out == before {
+            break;
+        }
+    }
+}
+
+/// What a pool sends each neighbour in a step: young, adults, carbon, dials × carbon.
+type Sent = (Heads, Heads, f64, [f64; 6]);
+
 /// Hidden animals crawling between neighbouring pools for `dt_s`: each pool moves the share
 /// 1 − exp(−k_per_s × n × dt_s) of each stage, split equally among its n neighbours (`pairs`,
 /// indices into `pools`, each pair once). Heads, carbon and reserve are conserved; harm mixes by
@@ -409,7 +443,7 @@ pub fn diffuse(pools: &mut [Pool], pairs: &[(u32, u32)], k_per_s: f64, dt_s: f64
         nb[b as usize] += 1;
     }
     // what each pool sends to each of its neighbours: (young, adult, carbon, dials × carbon)
-    let parts: Vec<Option<(Heads, Heads, f64, [f64; 6])>> = pools
+    let parts: Vec<Option<Sent>> = pools
         .iter()
         .zip(&nb)
         .map(|(p, &n)| {

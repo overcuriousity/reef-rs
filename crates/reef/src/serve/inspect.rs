@@ -1977,7 +1977,7 @@ mod tests {
         assert_eq!(v["feeding"]["groups"][0]["count"], 0);
         // no corals: the copepods the live rock brought are all that ask for food
         assert_eq!(v["feeding"]["groups"][1]["group"], "tisbe");
-        assert_eq!(v["feeding"]["groups"][1]["count"], w.animals.list.len(), "real copepods");
+        assert_eq!(v["feeding"]["groups"][1]["count"], w.animals.heads_of(0).round() as usize, "real copepods, hidden ones too");
         assert_eq!(v["feeding"]["suggested_g_day"], v["feeding"]["groups"][1]["suggested_g_day"]);
         assert!(v["feeding"]["cap_g_day"].as_f64().unwrap() > 0.0);
         assert_eq!(v["water"]["readings"].as_array().unwrap().len(), 4);

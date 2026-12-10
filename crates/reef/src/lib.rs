@@ -15,7 +15,8 @@ pub(crate) mod test_world {
     use reef_core::config::Layer;
     use reef_core::{Params, World, WorldConfig};
 
-    /// The smallest tank (150 cells long, 0.3 m deep) of `seed`, its step 0 at `start_unix_s`.
+    /// The smallest tank (150 cells long, 0.3 m deep) of `seed`, its step 0 at `start_unix_s`,
+    /// with 40 of its copepods out of their pools (`pool::bring_out`).
     /// Making a tank takes a second or two, so each is made once per test run and cloned.
     pub fn small(seed: u64, start_unix_s: i64) -> World {
         static MADE: OnceLock<Mutex<HashMap<(u64, i64), World>>> = OnceLock::new();
@@ -24,9 +25,11 @@ pub(crate) mod test_world {
             return w.clone();
         }
         // made outside the lock, so that tests asking for other tanks need not wait
-        let w =
+        let mut w =
             World::create(WorldConfig { length_cells: 75, depth_m: 0.3, seed }, Params::default_params(), start_unix_s)
                 .unwrap();
+        // a new tank's copepods all hide in pools; 40 come out, for the tests of single animals
+        reef_core::animal::pool::bring_out(&mut w, 40);
         made.lock().unwrap().entry((seed, start_unix_s)).or_insert(w).clone()
     }
 

@@ -439,6 +439,7 @@ mod tests {
     #[test]
     fn a_copepod_grazes_the_face_slot_and_the_books_close() {
         let mut w = crate::testutil::small_world_with_copepods(3);
+        crate::animal::pool::bring_out(&mut w, 1);
         let ((fx, fy), face) = crate::animal::senses::tests::open_face(&w);
         let def = w.animals.defs[0].clone();
         // a loose film the copepod eats on the face, above the grazing refuge
