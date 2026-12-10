@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::animal::forager::ForagerBrain;
+use crate::save::v17::ForagerBrain;
 use crate::animal::{AnimalDay, SpawnWater};
 use crate::config::WorldConfig;
 use crate::coral::Corals;
@@ -57,12 +57,12 @@ impl Animals {
                 let female = defs
                     .get(f.a.species as usize)
                     .map_or(true, |d| crate::animal::spawn::female_of(d, seed, f.a.id));
+                let mut a = f.a;
+                a.dials = crate::behaviour::starting_dials(&defs.get(a.species as usize).map_or(&[][..], |d| &d.dials));
                 crate::animal::Forager {
-                    a: f.a,
+                    a,
                     state: crate::animal::rule::RuleState::default(),
-                    brain: f.brain,
                     on_glass: f.on_glass,
-                    gain: f.gain,
                     blocked: f.blocked,
                     female,
                 }
@@ -81,7 +81,13 @@ impl Animals {
             foragers: a
                 .foragers
                 .into_iter()
-                .map(|f| Forager { a: f.a, brain: f.brain, on_glass: f.on_glass, gain: f.gain, blocked: f.blocked })
+                .map(|f| Forager {
+                    a: f.a,
+                    brain: ForagerBrain::new(crate::save::v17::ForagerNet::naive(), None),
+                    on_glass: f.on_glass,
+                    gain: 0.0,
+                    blocked: f.blocked,
+                })
                 .collect(),
             next_id: a.next_id,
             today: a.today,

@@ -3,7 +3,6 @@
 //! dials and stands for a fixed number of real animals of its species.
 
 pub mod body;
-pub mod forager;
 pub mod brain;
 pub mod crawl;
 pub mod breed;
@@ -17,7 +16,6 @@ pub mod species;
 use serde::{Deserialize, Serialize};
 
 use crate::inventory::{Elements, biomass_elements};
-use forager::{ForagerBrain, ForagerNet};
 use rule::{Dials, RuleState};
 use species::{AnimalDef, AnimalPlan, SCENT_LEN};
 
@@ -71,18 +69,14 @@ pub struct Animal {
 }
 
 /// One forager: a single animal, its body and place those of the swarm's animals (`a`), run by
-/// its species' rule, inherited dials and explicit rule state. The legacy brain and gain remain
-/// stored only while the format-17 records are frozen.
+/// its species' rule, inherited dials and explicit rule state.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Forager {
     pub a: Animal,
     pub state: RuleState,
-    pub brain: ForagerBrain,
     /// Standing on the inside of the front pane before its cell; only ever with `a.layer` the
     /// front layer (owner, 2026-12-09: a flag, not a place of depth of its own).
     pub on_glass: bool,
-    /// The last body step's gain (`FIN_GAIN`).
-    pub gain: f32,
     /// Whether its last move asked for speed and it stayed (`FIN_BLOCKED`).
     pub blocked: bool,
     /// Female or male: the `represents` real animals it stands for are all of its sex
@@ -98,8 +92,8 @@ pub struct Cohort {
     pub species: u16,
     /// The id of the female that spawned them.
     pub mother: u64,
-    /// The net every larva of the cohort inherits: the mother's, mutated once.
-    pub net: ForagerNet,
+    /// The dials every young of the cohort inherits: the mother's, mutated once.
+    pub dials: Dials,
     /// The mother's signature; each settler gets its own noise on it.
     pub signature: [f32; SCENT_LEN],
     /// Eggs not yet fertilised.
@@ -220,10 +214,11 @@ impl Animal {
 }
 
 impl Forager {
-    /// An adult forager of species `species` (whose definition is `def`) run by `brain`: of
-    /// the adult's structural carbon with no reserve, at the rock layer's (0, 0), heading 0, its
-    /// signature the species' scent, holding on. Callers set its place and body.
-    pub fn of(def: &AnimalDef, species: u16, id: u64, brain: ForagerBrain) -> Forager {
+    /// An adult forager of species `species` (whose definition is `def`): of the adult's
+    /// structural carbon with no reserve, starting dials and default rule state, at the rock
+    /// layer's (0, 0), heading 0, its signature the species' scent, holding on. Callers set its
+    /// place and body.
+    pub fn of(def: &AnimalDef, species: u16, id: u64) -> Forager {
         Forager {
             a: Animal {
                 id,
@@ -245,9 +240,7 @@ impl Forager {
                 on_face: false,
             },
             state: RuleState::default(),
-            brain,
             on_glass: false,
-            gain: 0.0,
             blocked: false,
             female: true,
         }
@@ -315,9 +308,9 @@ impl Animals {
         if c == 0.0 { Elements::default() } else { biomass_elements().scaled(c) }
     }
 
-    /// Checks every animal's numbers, dials and brain: finite, amounts not negative, a known
-    /// species and stage, swarm species in the swarm's list and forager species among the
-    /// foragers, a forager's brain of its lengths. Names the first fault.
+    /// Checks every animal's numbers and dials: finite, amounts not negative, a known species
+    /// and stage, swarm species in the swarm's list and forager species among the foragers.
+    /// Names the first fault.
     pub fn check(&self) -> Result<(), String> {
         let swarm = self.list.iter().map(|a| (a, AnimalPlan::Swarm));
         let foragers = self.foragers.iter().map(|f| (&f.a, AnimalPlan::Forager));
@@ -355,12 +348,6 @@ impl Animals {
             if f.on_glass && f.a.layer != Layer3::Front {
                 return Err(format!("animal {}: on the glass but not in the front layer", f.a.id));
             }
-            if !f.gain.is_finite() {
-                return Err(format!("animal {}: its gain is not a number", f.a.id));
-            }
-            if !f.brain.is_finite() {
-                return Err(format!("animal {}: its brain has a number that is no number or the wrong length", f.a.id));
-            }
         }
         if let Some(s) = self.water.sperm.iter().find(|s| !s.is_finite() || **s < 0.0) {
             return Err(format!("the water's sperm count is {s}"));
@@ -377,8 +364,8 @@ impl Animals {
                     return Err(at(&format!("{what} is {v}")));
                 }
             }
-            if !c.net.is_valid() || !c.signature.iter().all(|v| v.is_finite()) {
-                return Err(at("its net or signature has a number that is no number or the wrong length"));
+            if !c.dials.is_finite() || !c.signature.iter().all(|v| v.is_finite()) {
+                return Err(at("its dials or signature have a number that is no number"));
             }
         }
         Ok(())
@@ -413,7 +400,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// An adult trochus (species 1) at fine cell (x, y) of the rock layer, with the naive brain.
+    /// An adult trochus (species 1) at fine cell (x, y) of the rock layer, with starting dials.
     pub(crate) fn forager(id: u64, x: f32, y: f32) -> Forager {
         let def = &species::built_in_animals()[1];
         Forager {
@@ -427,9 +414,7 @@ pub(crate) mod tests {
                 ..animal(id, x, y)
             },
             state: RuleState::default(),
-            brain: forager::ForagerBrain::new(forager::ForagerNet::naive(), None),
             on_glass: false,
-            gain: 0.0,
             blocked: false,
             female: id % 2 == 0,
         }
@@ -445,7 +430,7 @@ pub(crate) mod tests {
         Cohort {
             species: 1,
             mother: 7,
-            net: forager::ForagerNet::naive(),
+            dials: rule::starting_dials(&species::built_in_animals()[1].dials),
             signature: [0.0; SCENT_LEN],
             eggs,
             larvae,
@@ -476,7 +461,7 @@ pub(crate) mod tests {
         };
         assert!(bad(&|c| c.larvae = -1.0).contains("cohort"));
         assert!(bad(&|c| c.c_each = f64::NAN).contains("cohort"));
-        assert!(bad(&|c| c.net.w.pop().map(|_| ()).unwrap()).contains("cohort"));
+        assert!(bad(&|c| c.dials.0[0] = f32::NAN).contains("cohort"));
         assert!(bad(&|c| c.species = 0).contains("cohort"), "a swarm species spawns no cohort");
         let mut a = Animals::new();
         a.water.sperm = vec![0.0, -5.0];
@@ -516,10 +501,7 @@ pub(crate) mod tests {
         assert!((animals.carbon_by_species()[1] - c).abs() < 1e-18);
         assert_eq!((animals.forager_count(false), animals.forager_count(true)), (1, 1));
         animals.check().unwrap();
-        animals.foragers[0].brain.mind.learned[5] = f32::NAN;
-        assert!(animals.check().unwrap_err().contains("animal 1"));
-        animals.foragers[0].brain.mind.learned[5] = 0.0;
-        animals.foragers[0].brain.mind.trace.pop();
+        animals.foragers[0].a.dials.0[0] = f32::NAN;
         assert!(animals.check().unwrap_err().contains("animal 1"));
         let mut glass_in_rock = forager(4, 4.0, 4.0);
         glass_in_rock.on_glass = true;

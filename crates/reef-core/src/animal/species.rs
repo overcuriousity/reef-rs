@@ -3,7 +3,6 @@
 
 use serde::Deserialize;
 
-use crate::animal::forager::{ForagerNet, read_forager_stock};
 use crate::animal::rule::{DialDef, Rule};
 use crate::coral::sheet::Sheet;
 use crate::params::strip_annotations;
@@ -140,9 +139,8 @@ pub struct AnimalDef {
     /// How many real animals one simulated animal stands for (design 2026-12-08, section 1).
     pub represents: u32,
     /// The animal species, by name, that its animals eat: their prey sense them coming
-    /// (`senses::sense_rule`, the swarm rules) and flee; empty for one that eats no animal
-    /// (owner, 2026-12-09: a predator sense for every species, coded into a swarm's rule and
-    /// learnt by a network).
+    /// (`senses::sense_rule`, the species rules) and flee; empty for one that eats no animal
+    /// (owner, 2026-12-09: a predator sense for every species, used where its rule needs it).
     pub eats_animals: Vec<String>,
     /// Per simulated animal: the file's per-head numbers through `per_representative`.
     pub body: AnimalBody,
@@ -162,9 +160,6 @@ pub struct ForagerDef {
     pub stocking_l_per_head: f64,
     /// The chance that a new tank's live rock brings one young simulated animal.
     pub rock_chance: f64,
-    /// The starter nets fitted offline to the species' known behaviour (`animals/<name>/
-    /// stock.bin`, `reef seed-forager`); empty until a fit has been run.
-    pub stock: Vec<ForagerNet>,
     /// How it spawns, from the file's `[spawn]` table; a forager without one never spawns.
     pub spawn: Option<SpawnDef>,
 }
@@ -278,7 +273,7 @@ impl AnimalDef {
     pub fn from_toml(s: &str) -> Result<AnimalDef, String> {
         let mut table: toml::Table = s.parse().map_err(|e: toml::de::Error| e.to_string())?;
         if table.contains_key("stock") {
-            return Err("a species file holds no stock: a swarm species runs on its rule and dials".into());
+            return Err("a species file holds no stock: an animal species runs on its rule and dials".into());
         }
         let name = table.get("name").and_then(|v| v.as_str()).unwrap_or("a species").to_string();
         match table.get("plan").and_then(|v| v.as_str()) {
@@ -335,7 +330,6 @@ impl AnimalDef {
                 sold: t.sold,
                 stocking_l_per_head: t.stocking_l_per_head,
                 rock_chance: t.rock_chance,
-                stock: Vec::new(),
                 spawn: f.spawn,
             }),
             represents: f.represents,
@@ -516,22 +510,15 @@ pub fn check_eaten(defs: &[AnimalDef]) -> Result<(), String> {
 /// trochus snail, in that order (the order `Animal::species` counts them). A file that does not
 /// fit stops the program here, named.
 pub fn built_in_animals() -> Vec<AnimalDef> {
-    let files: [(&str, &str, Option<&[u8]>); 2] = [
-        (include_str!("../../animals/tisbe/species.toml"), include_str!("../../animals/tisbe/sheet.toml"), None),
-        (
-            include_str!("../../animals/trochus/species.toml"),
-            include_str!("../../animals/trochus/sheet.toml"),
-            Some(include_bytes!("../../animals/trochus/stock.bin")),
-        ),
+    let files: [(&str, &str); 2] = [
+        (include_str!("../../animals/tisbe/species.toml"), include_str!("../../animals/tisbe/sheet.toml")),
+        (include_str!("../../animals/trochus/species.toml"), include_str!("../../animals/trochus/sheet.toml")),
     ];
     let defs = files
         .iter()
-        .map(|(text, sheet, stock)| {
+        .map(|(text, sheet)| {
             let mut def = AnimalDef::from_toml(text).unwrap_or_else(|e| panic!("{e}"));
             def.sheet = Sheet::from_toml(sheet).unwrap_or_else(|e| panic!("{}: sheet.toml: {e}", def.name));
-            if let (Some(f), Some(bytes)) = (def.forager.as_mut(), stock) {
-                f.stock = read_forager_stock(&def.name, bytes).unwrap_or_else(|e| panic!("{e}"));
-            }
             def
         })
         .collect::<Vec<_>>();

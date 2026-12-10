@@ -19,7 +19,7 @@ pub enum Release {
 /// time left before it can spawn again, s), and its reserve is at least `brood_reserve` of its
 /// structure. A female releases `represents × brood_size / female_share` eggs of
 /// `c_egg / represents` each, a male the same carbon as sperm; either pays from its reserve, as
-/// much as the reserve holds. Then it rests `brood_days`. The eggs' cohort carries its net
+/// much as the reserve holds. Then it rests `brood_days`. The eggs' cohort carries its dials
 /// mutated once by `sigma` and its signature (`scent_sigma` noise is each settler's own).
 pub fn spawn(def: &AnimalDef, f: &mut Forager, breed: f32, rng: &mut Rng, sigma: f32, _scent_sigma: f32) -> Option<Release> {
     let sp = def.forager.as_ref()?.spawn.as_ref()?;
@@ -42,7 +42,7 @@ pub fn spawn(def: &AnimalDef, f: &mut Forager, breed: f32, rng: &mut Rng, sigma:
         Some(Release::Eggs(Cohort {
             species: f.a.species,
             mother: f.a.id,
-            net: f.brain.net.mutated(rng, sigma),
+            dials: f.a.dials.mutated(&def.dials, rng, sigma),
             signature: f.a.signature,
             eggs,
             larvae: 0.0,
@@ -158,7 +158,7 @@ mod tests {
     }
 
     #[test]
-    fn the_cohort_carries_her_net_mutated() {
+    fn the_cohort_carries_her_dials_mutated() {
         let (def, f) = ready(true);
         let eggs = |seed: u64| {
             let mut g = f.clone();
@@ -168,10 +168,12 @@ mod tests {
             }
         };
         let (a, b) = (eggs(1), eggs(1));
-        assert_ne!(a.net, f.brain.net, "mutated");
-        assert!(a.net.is_valid());
-        assert_eq!(a.net, b.net, "the same draws, the same net");
-        assert_ne!(eggs(2).net, a.net);
+        assert_ne!(a.dials, f.a.dials, "mutated");
+        for (v, d) in a.dials.0.iter().zip(&def.dials) {
+            assert!(v.is_finite() && *v >= d.min && *v <= d.max, "{} = {v}", d.name);
+        }
+        assert_eq!(a.dials, b.dials, "the same draws, the same dials");
+        assert_ne!(eggs(2).dials, a.dials);
         assert_eq!(a.signature, f.a.signature);
     }
 

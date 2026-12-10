@@ -12,7 +12,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::animal::forager::ForagerBrain;
+use crate::save::v17::ForagerBrain;
 use crate::animal::rule::Dials;
 use crate::animal::species::SCENT_LEN;
 use crate::animal::{AnimalDay, Layer3};
@@ -251,17 +251,20 @@ impl Animals {
     pub(crate) fn upgrade(self) -> crate::animal::Animals {
         let mut out = crate::animal::Animals::new();
         out.list = self.list.into_iter().map(Animal::upgrade).collect();
+        let defs = crate::animal::species::built_in_animals();
         out.foragers = self
             .foragers
             .into_iter()
-            .map(|f| crate::animal::Forager {
-                a: f.a.upgrade(),
-                state: crate::animal::rule::RuleState::default(),
-                brain: f.brain,
-                on_glass: f.on_glass,
-                gain: f.gain,
-                blocked: f.blocked,
-                female: true,
+            .map(|f| {
+                let mut a = f.a.upgrade();
+                a.dials = crate::behaviour::starting_dials(&defs.get(a.species as usize).map_or(&[][..], |d| &d.dials));
+                crate::animal::Forager {
+                    a,
+                    state: crate::animal::rule::RuleState::default(),
+                    on_glass: f.on_glass,
+                    blocked: f.blocked,
+                    female: true,
+                }
             })
             .collect();
         out.next_id = self.next_id;
@@ -278,9 +281,9 @@ impl Animals {
                 .into_iter()
                 .map(|f| Forager {
                     a: Animal::from_current(f.a),
-                    brain: f.brain,
+                    brain: ForagerBrain::new(crate::save::v17::ForagerNet::naive(), None),
                     on_glass: f.on_glass,
-                    gain: f.gain,
+                    gain: 0.0,
                     blocked: f.blocked,
                 })
                 .collect(),
