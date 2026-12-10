@@ -257,8 +257,9 @@ pub enum Command {
     /// Buy a forager of a species sold in the shop (by its name): one simulated adult, standing
     /// for its species' `represents` real animals, set at the nearest fine cell within 4 fine
     /// cells of (x, y) where it can stand: a surface of `layer` (`Rock` or `Front`), or with
-    /// `glass` (front layer only) the inside of the front glass. Its matter comes in from
-    /// outside the tank.
+    /// `glass` (front layer only) the inside of the front glass. `brain` is kept for client
+    /// compatibility and ignored; the animal starts with its species' rule dials. Its matter
+    /// comes in from outside the tank.
     AddAnimal {
         species: String,
         brain: BrainChoice,
@@ -274,14 +275,13 @@ pub enum Command {
     },
 }
 
-/// The network a new frag or animal comes with.
+/// The network a new coral frag comes with. For `AddAnimal` the choice is ignored.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum BrainChoice {
-    /// It has learnt nothing (`coral::brain::naive_net`).
+    /// A coral that has learnt nothing (`coral::brain::naive_net`).
     Naive,
-    /// Network `n` of the species' stock (a coral's from the hatchery, `SpeciesDef::stock`; a
-    /// forager's fitted offline, `ForagerDef::stock`; best first); refused if the stock holds
-    /// no such network.
+    /// Coral network `n` of the species' stock (from the hatchery, `SpeciesDef::stock`; best
+    /// first); refused if the stock holds no such network.
     Stock(u32),
 }
 

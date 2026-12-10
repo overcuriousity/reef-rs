@@ -149,7 +149,7 @@ pub struct AnimalSpeciesRow {
     pub stages: Vec<String>,
     /// Whether the shop sells it (a forager whose file says so).
     pub sold: bool,
-    /// The starter networks of its stock (a forager's; 0 for a swarm species).
+    /// Kept for wire compatibility; rule species have no starter networks, so always 0.
     pub stock: usize,
     /// Real animals per simulated animal.
     pub represents: u32,
@@ -529,7 +529,7 @@ pub fn hello(world: &World, max_viewers: usize) -> Hello {
                 plan: format!("{:?}", d.plan),
                 stages: d.stages.iter().map(|s| s.name.clone()).collect(),
                 sold: d.forager.as_ref().is_some_and(|f| f.sold),
-                stock: d.forager.as_ref().map_or(0, |f| f.stock.len()),
+                stock: 0,
                 represents: d.represents,
                 suggested: d.forager.as_ref().filter(|f| f.sold).map(|f| {
                     (world.cfg.gross_litres() / (f.stocking_l_per_head * f64::from(d.represents))).round() as u32

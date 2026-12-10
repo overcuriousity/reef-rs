@@ -8,6 +8,10 @@
 //! forager answers `"sex"`, `"female"` or `"male"`. A field a page of protocol 11 may ignore,
 //! so the number stays.
 //!
+//! Added within protocol 11 (rule behaviour, 2026-12-10): an animal answers `"rule"`,
+//! `"dials"` and, for a forager, `"blocked_steps"`; a forager no longer answers `"brain"`.
+//! `AddAnimal.brain` remains accepted for client compatibility but is ignored.
+//!
 //! What changed from protocol 10 (the rock as one surface; animals-alive plan, 2026-12-09):
 //! - The animals picture's `layer` 4 is an animal on the rock's front face (of the rock layer).
 //!   A page of protocol 10 would draw it nowhere.
@@ -215,8 +219,8 @@
 //! - `animal_species`: the animal species of the tank, in the order the tank keeps them, each
 //!   `{"name","latin","plan","stages":[...],"sold","stock","represents","suggested"}`: `plan`
 //!   `"Swarm"` or `"Forager"`; `stages` the names of its life stages, in the order of the
-//!   animals picture's `stage`; `sold` whether the shop sells it; `stock` its starter networks
-//!   (0 for a swarm species); `represents` the real animals one simulated animal stands for;
+//!   animals picture's `stage`; `sold` whether the shop sells it; `stock` is 0 because rule
+//!   species have no starter networks; `represents` the real animals one simulated animal stands for;
 //!   `suggested` how many simulated animals suit the tank (gross litres over the species'
 //!   litres per head times `represents`, rounded), null for a species not sold.
 //! - `flow_full_m_s`: what a current byte of 127 stands for, m/s (1.0).
@@ -369,12 +373,10 @@
 //!   structure, mol C),"reserve_c" (mol C),"reserve_share" (of the most it can hold),
 //!   "age_days","since_meal_h","brooding","harm" (0 to 1),"represents" (the real animals it
 //!   stands for; its carbon is theirs together),"dials":[{"name","value"}] (its rule's dials, in
-//!   the rule's order)}`. A forager (a trochus) has no `dials`; it has `"brain":{"from_stock"
-//!   (the stock network it started from, null for the network that had learnt nothing),
-//!   "learned_change" (how far learning has moved its weights, the mean size of the change),
-//!   "last_signal" (the last learning signal, -1 to 1)}`, and `"layer":"glass"` where it stands
-//!   on the front glass. 404 when no animal has the id. (`represents` and `dials` were added
-//!   on 2026-12-08 within protocol 8: additive, the page reads them when present.)
+//!   the rule's order), "rule" (its statically dispatched species rule)}`. A forager also has
+//!   `"blocked_steps"`, its persistent rule state, and `"layer":"glass"` where it stands on the
+//!   front glass. It has no `brain` object. 404 when no animal has the id. (`represents` and
+//!   `dials` were added on 2026-12-08 within protocol 8: additive, the page reads them when present.)
 //! - `GET /api/patch?layer=rock|front&x=X&y=Y` (public): a coral patch at fine cell (X, Y) of the
 //!   layer, `{"layer","x","y","colony","alive","light":[16] (µmol photons/m²/s per band on its
 //!   face),"par","ext","pulse","sym_c_m2","host_c_m2" (mol C per m² of tissue),"stress","touch",
@@ -562,11 +564,12 @@
 //!   buys one simulated adult of a species the shop sells (hello's `sold`), standing for its
 //!   `represents` real animals: it is set at the nearest fine cell within 4 fine cells of
 //!   (x, y) where it can stand, a surface of the layer `"Rock"` or `"Front"`, or with
-//!   `"glass":true` (front layer only) the inside of the front glass. `brain` as for
-//!   `AddCoral`, from the species' stock. Refused (422) for an unknown species (`there is no
+//!   `"glass":true` (front layer only) the inside of the front glass. `brain` remains on the wire
+//!   for client compatibility but is ignored: the animal receives its species' starting rule dials.
+//!   Refused (422) for an unknown species (`there is no
 //!   animal species`), one not sold (`NAME is not sold in the shop`), `glass` outside the
 //!   front layer, no place to stand in reach (`no surface ...`, `no glass ...`), a tank holding
-//!   `animal.max_foragers` foragers (200), and a stock network that does not exist;
+//!   `animal.max_foragers` foragers (200);
 //!   `{"RemoveAnimal":{"id":n}}` takes forager n out: all it is made of leaves the tank.
 //!   Refused (422) for a swarm animal (`animal N is one of a swarm ...`) and an unknown id
 //!   (`there is no animal N`).
@@ -845,7 +848,7 @@ mod tests {
         assert_eq!(tisbe["represents"], 10);
         assert_eq!((trochus["name"].as_str(), trochus["plan"].as_str()), (Some("trochus"), Some("Forager")));
         assert_eq!((trochus["sold"].as_bool(), trochus["represents"].as_u64()), (Some(true), Some(3)));
-        assert_eq!(trochus["stock"], 8);
+        assert_eq!(trochus["stock"], 0);
         let want = (w.cfg.gross_litres() / (30.0 * 3.0)).round();
         assert_eq!(trochus["suggested"].as_f64(), Some(want));
     }

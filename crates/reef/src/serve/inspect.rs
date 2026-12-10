@@ -516,10 +516,9 @@ fn layer(world: &World, name: &str) -> Result<Value, InspectError> {
     })
 }
 
-/// An animal by the low 32 bits of its id: what it is, where, its body and its day; a swarm
-/// animal's dials, a forager's brain (where its network came from, how far learning has moved
-/// its weights, the last learning signal) and `"layer": "glass"` for one on the front glass;
-/// `"layer": "face"` for an animal on the rock's front face (protocol 11).
+/// An animal by the low 32 bits of its id: what it is, where, its body and its day; its rule,
+/// inherited dials, and a forager's explicit blocked-step state; `"layer": "glass"` for one on
+/// the front glass and `"layer": "face"` for one on the rock's front face (protocol 11).
 fn animal(world: &World, id: u32) -> Result<Value, InspectError> {
     let forager = world.animals.foragers.iter().find(|f| f.a.id as u32 == id);
     let a = match forager {
@@ -558,20 +557,13 @@ fn animal(world: &World, id: u32) -> Result<Value, InspectError> {
         "harm": a.harm,
         "represents": def.represents,
     });
-    match forager {
-        Some(f) => {
-            v["sex"] = json!(if f.female { "female" } else { "male" });
-            v["brain"] = json!({
-                "from_stock": f.brain.from_stock,
-                "learned_change": f.brain.learned_change(),
-                "last_signal": f.brain.mind.last_m,
-            });
-        }
-        None => {
-            v["dials"] = Value::Array(
-                def.dials.iter().zip(a.dials.0).map(|(d, v)| json!({ "name": d.name, "value": v })).collect(),
-            );
-        }
+    v["dials"] = Value::Array(
+        def.dials.iter().zip(a.dials.0).map(|(d, v)| json!({ "name": d.name, "value": v })).collect(),
+    );
+    v["rule"] = json!(def.rule.map(|r| format!("{r:?}")));
+    if let Some(f) = forager {
+        v["sex"] = json!(if f.female { "female" } else { "male" });
+        v["blocked_steps"] = json!(f.state.blocked_steps);
     }
     Ok(v)
 }
@@ -1125,32 +1117,57 @@ mod tests {
         }
     }
 
-    /// A trochus adult of id `id` at fine (x, y) of the rock layer, with a naive brain.
+    /// A trochus adult of id `id` at fine (x, y) of the rock layer, with starting dials.
     fn snail(w: &World, id: u64, x: f32, y: f32) -> reef_core::animal::Forager {
-        use reef_core::animal::forager::{ForagerBrain, ForagerNet};
         let sp = w.animals.defs.iter().position(|d| d.name == "trochus").unwrap();
-        let mut f = reef_core::animal::Forager::of(&w.animals.defs[sp], sp as u16, id, ForagerBrain::new(ForagerNet::naive(), None));
+        let mut f = reef_core::animal::Forager::of(&w.animals.defs[sp], sp as u16, id);
         (f.a.x, f.a.y) = (x, y);
         f
     }
 
     #[test]
-    fn a_forager_answer_tells_its_brain() {
+    fn a_forager_answer_tells_its_rule_and_dials() {
         let mut w = world(7);
         w.animals.foragers.clear();
         let id = w.animals.next_id;
-        w.animals.foragers.push(snail(&w, id, 10.0, 10.0));
+        let mut f = snail(&w, id, 10.0, 10.0);
+        f.state.blocked_steps = 7;
+        let expected = f.a.dials;
+        w.animals.foragers.push(f);
         let v = answer(&w, &Question::Animal { id: id as u32 }, false).unwrap();
         assert_eq!((v["species"].as_str(), v["represents"].as_u64()), (Some("trochus"), Some(3)));
         assert_eq!((v["layer"].as_str(), v["stage"].as_str()), (Some("rock"), Some("adult")));
-        assert_eq!(v["brain"]["learned_change"].as_f64(), Some(0.0));
-        assert_eq!(v["brain"]["last_signal"].as_f64(), Some(0.0));
-        assert!(v["brain"]["from_stock"].is_null());
-        assert!(v.get("dials").is_none());
+        assert_eq!(v["rule"].as_str(), Some("Trochus"));
+        assert_eq!(v["blocked_steps"].as_u64(), Some(7));
+        let dials = v["dials"].as_array().unwrap();
+        let names: Vec<&str> = dials.iter().map(|d| d["name"].as_str().unwrap()).collect();
+        assert_eq!(names, reef_core::animal::rule::Rule::Trochus.dial_names());
+        for (d, want) in dials.iter().zip(expected.0) {
+            assert_eq!(d["value"].as_f64(), Some(f64::from(want)));
+        }
+        assert!(v.get("brain").is_none());
         w.animals.foragers[0].on_glass = true;
         w.animals.foragers[0].a.layer = Layer3::Front;
         let v = answer(&w, &Question::Animal { id: id as u32 }, false).unwrap();
         assert_eq!(v["layer"].as_str(), Some("glass"));
+    }
+
+    #[test]
+    fn add_animal_brain_choices_give_the_same_starting_rule_dials() {
+        use reef_core::equipment::BrainChoice;
+        let w = world(7);
+        let (x, y) = w.rock_sites()[0];
+        let add = |brain| {
+            let mut w = w.clone();
+            w.animals.foragers.clear();
+            w.apply(reef_core::Command::AddAnimal {
+                species: "trochus".into(), brain, layer: Layer3::Rock, glass: false, x, y,
+            }).unwrap();
+            w.animals.foragers[0].a.dials
+        };
+        let naive = add(BrainChoice::Naive);
+        assert_eq!(naive, add(BrainChoice::Stock(0)));
+        assert_eq!(naive, reef_core::animal::rule::starting_dials(&w.animals.defs[1].dials));
     }
 
     #[test]
