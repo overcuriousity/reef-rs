@@ -608,15 +608,35 @@ fn cell(world: &World, x: usize, y: usize) -> Result<Value, InspectError> {
     let kind = if g.kind(x, y) == CellKind::Rock { "rock" } else { "sand" };
     let mut v = json!({ "x": x, "y": y, "kind": kind, "pore": pore, "strains": strains,
         "current": current_at(world, x, y), "glass": glass });
+    if let Some(c) = copepods(world, drawn) {
+        v["copepods"] = c;
+    }
     if drawn != slot {
         let (pore, strains) = slot_readings(world, slot, vol.pore_water_m3[slot]);
         v["back"] = json!({ "pore": pore, "strains": strains });
+        if let Some(c) = copepods(world, slot) {
+            v["back"]["copepods"] = c;
+        }
     }
     if let Some(inside) = g.inside_of(slot) {
         let (pore, strains) = slot_readings(world, inside, vol.pore_water_m3[inside]);
         v["inside"] = json!({ "pore": pore, "strains": strains });
     }
     Ok(v)
+}
+
+/// The copepods hidden in a slot's pools, `{"young","adult","c"}` (heads of each stage and
+/// their carbon, mol C), or `None` where the slot holds no pool.
+fn copepods(world: &World, slot: usize) -> Option<Value> {
+    let mut held = world.animals.pools.iter().filter(|p| p.slot as usize == slot).peekable();
+    held.peek()?;
+    let (mut young, mut adult, mut c) = (0.0, 0.0, 0.0);
+    for p in held {
+        young += p.young.n;
+        adult += p.adult.n;
+        c += p.carbon();
+    }
+    Some(json!({ "young": young, "adult": adult, "c": c }))
 }
 
 /// The current at a cell, `{"front","rock","back"}`: each layer's mean over its slabs,
@@ -1967,6 +1987,23 @@ mod tests {
         let t = std::time::Instant::now();
         answer(&w, &Question::Patch { layer, x, y }, false).unwrap();
         println!("TIMING cells {n}: colony {colony_ms:.1} ms, patch {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
+    }
+
+    #[test]
+    fn a_cell_answers_its_hidden_copepods() {
+        let w = crate::test_world::small(3, 0);
+        let g = &w.grid;
+        let p = w.animals.pools.iter().find(|p| p.heads() > 0.0 && (p.slot as usize) < g.n_slots()).unwrap();
+        let (x, y) = (0..g.w * g.h).map(|i| (i % g.w, i / g.w)).find(|&(x, y)| g.slot(x, y) == Some(p.slot as usize)).unwrap();
+        let v = answer(&w, &Question::Cell { x, y }, false).unwrap();
+        // the pool of the cell's own slot: under "back" when the cell has a drawn face
+        let at = if g.face_of(p.slot as usize).is_some() { &v["back"]["copepods"] } else { &v["copepods"] };
+        assert_eq!(at["young"].as_f64().unwrap(), p.young.n, "{v}");
+        assert_eq!(at["adult"].as_f64().unwrap(), p.adult.n);
+        assert_eq!(at["c"].as_f64().unwrap(), p.carbon());
+        // a water cell has none
+        let water = answer(&w, &Question::Cell { x: 5, y: 0 }, false).unwrap();
+        assert!(water.get("copepods").is_none());
     }
 
     #[test]

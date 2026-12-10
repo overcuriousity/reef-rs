@@ -3,13 +3,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { Motes, moteCount, STUCK_S } from "../client/js/motes.js";
+import { Motes, moteCount, larvaMoteCount, STUCK_S } from "../client/js/motes.js";
 import { CoralScene } from "../client/js/coralscene.js";
 import { Corals } from "../client/js/corals.js";
 import { Scene } from "../client/js/scene.js";
 import { project } from "../client/js/projection.js";
 import { SPRITES } from "../client/js/sprites.js";
-import { MOTES_MOST } from "../client/js/palette.js";
+import { MOTES_MOST, LARVA_MOTES_MOST, REFLECTANCE } from "../client/js/palette.js";
 
 const B = 16;
 const ROCK = 1;
@@ -55,6 +55,26 @@ function inSolid(tank, m) {
   if (s < 3) return tank.frontKinds !== null && tank.frontKinds[c] !== 0;
   return false;
 }
+
+test("larva_motes_follow_the_reading_and_stop_at_200", () => {
+  // one female's fertilised spawning, about 75,000 larvae in 0.2 m3, shows 75
+  assert.equal(larvaMoteCount(75000 / 0.2), 75);
+  assert.equal(larvaMoteCount(1e12), LARVA_MOTES_MOST);
+  assert.equal(LARVA_MOTES_MOST, 200);
+  for (const none of [0, null, undefined, NaN, -5]) assert.equal(larvaMoteCount(none), 0);
+  // pale cream, flat
+  assert.equal(REFLECTANCE.larva.length, 16);
+  assert.ok(REFLECTANCE.larva.every((r) => r === 0.75));
+  const m = new Motes();
+  m.setWater(tankOf(10, 10));
+  m.setReadings(0, 0, 75000 / 0.2);
+  m.step(100);
+  assert.equal(m.larva.length, 75);
+  assert.equal(m.count, 75);
+  m.setReadings(0, 0);
+  m.step(100);
+  assert.equal(m.count, 0, "none without the reading");
+});
 
 test("clear_water_has_no_motes", () => {
   assert.equal(moteCount(0), 0);

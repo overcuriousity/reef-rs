@@ -35,7 +35,7 @@ import { AnimalMotion } from "./animalmotion.js";
 import { TROCHUS_REFLECTANCE, trochusSprite } from "./trochus.js";
 import { PUMP_REFLECTANCE, turbineSprite, phaseAt, turbinePlace } from "./pumps.js";
 import {
-  REFLECTANCE, GRAIN, ROCK_TEXTURE, HOST_OVER_SKELETON, SYMBIONT_COVER,
+  REFLECTANCE, COPEPOD_ALPHA, GRAIN, ROCK_TEXTURE, HOST_OVER_SKELETON, SYMBIONT_COVER,
   FLUTTER_SHARE, BUD_BELOW, STALK_LEAN_SLIGHT, STALK_LEAN_STRONG, LEAN_SLIGHT_M_S, LEAN_STRONG_M_S,
   XENIA_BEATS_PER_MIN, XENIA_RATE_SPREAD,
 } from "./palette.js";
@@ -575,7 +575,8 @@ export class CoralScene {
       return d > DEPTH.front && (frontHits[at] > 0 || solidAt(front, W, H, this.width, cp, px, py, DEPTH.front));
     };
     const placeAt = this.animalPlaceAt(tank, animals);
-    drawAnimals(this.pixels, this.width, cp, animals, pass, colourOf, haze, hidden, spriteOf, placeAt);
+    const alphaOf = (i) => (names[animals.species[i]] === "tisbe" ? COPEPOD_ALPHA : 1);
+    drawAnimals(this.pixels, this.width, cp, animals, pass, colourOf, haze, hidden, spriteOf, placeAt, alphaOf);
   }
 
   // The colony and stalk at a picture pixel. The front layer wins; a soft pixel names its stalk.
@@ -602,7 +603,11 @@ export class CoralScene {
     const dt = this.moteMs === null ? 0 : Math.min(Math.max(nowMs - this.moteMs, 0), LONGEST_STEP_MS);
     this.moteMs = nowMs;
     const readings = tank.frame && tank.frame.readings;
-    motes.setReadings(readings ? readings.pom_c : null, readings ? readings.drift_c : null);
+    motes.setReadings(
+      readings ? readings.pom_c : null,
+      readings ? readings.drift_c : null,
+      readings ? readings.larvae_n : null,
+    );
     motes.setWater(tank);
     motes.step(dt);
   }
@@ -615,6 +620,7 @@ export class CoralScene {
       this.moteColours.clear();
     }
     this.motes.draw(this.pixels, this.scene, (m, kind) => {
+      if (kind === "larva") return this.larvaRgb(tank, m);
       const mat = mats[SPRITES.motes[kind][m.sprite]];
       if (!mat) return null;
       const cell = Math.floor(m.y) * this.hello.width + Math.floor(m.x);
@@ -634,6 +640,22 @@ export class CoralScene {
       }
       return rgb;
     });
+  }
+
+  // A larva mote's colour: REFLECTANCE.larva under the light of its environment cell.
+  larvaRgb(tank, m) {
+    const light = this.scene.seenLight ? this.scene.cellLight : tank.light;
+    const cell = Math.floor(m.y) * this.hello.width + Math.floor(m.x);
+    const key = -1 - cell;
+    let rgb = this.moteColours.get(key);
+    if (!rgb) {
+      const spectrum = new Float32Array(NB);
+      for (let b = 0; b < NB; b++) spectrum[b] = light[NB * cell + b];
+      this.lit(spectrum, REFLECTANCE.larva, 1, null);
+      rgb = [this.rgb[0], this.rgb[1], this.rgb[2]];
+      this.moteColours.set(key, rgb);
+    }
+    return rgb;
   }
 
   moteRgb(mat, light, cell) {

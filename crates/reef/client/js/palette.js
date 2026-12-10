@@ -75,8 +75,15 @@ export const REFLECTANCE = {
   copepod: [
     0.4383, 0.4617, 0.4850, 0.5083, 0.5317, 0.5550, 0.5783, 0.6017,
     0.6250, 0.6483, 0.6717, 0.6950, 0.7183, 0.7417, 0.7650, 0.7883,
-  ],
+  ],  // larva: a drifting egg or larva of a snail, pale cream: flat 0.75 from 400 to 700 nm
+  // (display choice, design 2026-12-10-copepod-pools, section 5).
+  larva: new Array(16).fill(0.75),
 };
+
+// The opacity a copepod's one art pixel is drawn at over what lies beneath: a Tisbe is about
+// 0.85 mm long against a 1.5 mm art pixel, about a third of its area (display choice, design
+// 2026-12-10-copepod-pools, section 5).
+export const COPEPOD_ALPHA = 0.35;
 
 // Exposure (dimensionless): the largest linear sRGB channel, as a fraction of full scale, of
 // a perfect white surface (reflectance 1) under the full lamp at the water surface
@@ -303,6 +310,11 @@ export const STALK_LEAN_STRONG = 0.25;
 // Source: display choice, set by eye for a tank that reads clear to cloudy.
 export const MOTES_PER_MOL_C_M3 = 4000;
 export const MOTES_MOST = 400;
+// Larva motes: motes per drifting egg or larva per m3 of open water (the `larvae_n` reading):
+// one female's fertilised spawning, about 75,000 larvae in 0.2 m3, shows 75; at most
+// LARVA_MOTES_MOST. Display choices (design 2026-12-10-copepod-pools, section 5).
+export const MOTES_PER_LARVA_M3 = 2e-4;
+export const LARVA_MOTES_MOST = 200;
 export const MOTE_PX_PER_M = 1 / 0.0015;
 
 // The sand face against the front glass (sandform.js faceGrain): grains FACE_GRAIN_PX art pixels

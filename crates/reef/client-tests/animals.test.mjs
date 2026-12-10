@@ -1,5 +1,6 @@
 // The tank's animals: animals.js.
 import { test } from "node:test";
+import { COPEPOD_ALPHA } from "../client/js/palette.js";
 import assert from "node:assert/strict";
 
 import {
@@ -61,6 +62,22 @@ test("a_click_picks_the_nearest_animal_front_first", () => {
   assert.equal(animalAt(far, placeAt(far), rx + 1, ry), 0);
   assert.equal(animalAt(far, placeAt(far), rx + PICK_PX + 1, ry), -1);
   assert.equal(animalAt(null, placeAt(far), rx, ry), -1);
+});
+
+test("a_copepod_is_drawn_at_its_opacity", () => {
+  assert.equal(COPEPOD_ALPHA, 0.35);
+  const tankW = 40, tankH = 20, cellPx = 4;
+  const pixels = new Uint8ClampedArray(tankW * tankH * 4);
+  const a = parseAnimals(picture([[1, 100, 40, 0, ROCK, 1, 0]]));
+  drawAnimals(pixels, tankW, cellPx, a, "rock", () => [200, 100, 50], null, null, null, null, () => COPEPOD_ALPHA);
+  const [px, py] = placeOf(a, 0, tankW, cellPx);
+  const o = (Math.floor(py) * tankW + Math.floor(px)) * 4;
+  // over a black pixel, 0.35 of its colour
+  assert.deepEqual([pixels[o], pixels[o + 1], pixels[o + 2]], [70, 35, 18]);
+  // over a grey one, mixed
+  pixels[o] = pixels[o + 1] = pixels[o + 2] = 100;
+  drawAnimals(pixels, tankW, cellPx, a, "rock", () => [200, 100, 50], null, null, null, null, () => COPEPOD_ALPHA);
+  assert.deepEqual([pixels[o], pixels[o + 1], pixels[o + 2]], [135, 100, 83]);
 });
 
 test("each_animal_is_one_pixel_of_its_colour_and_the_rock_hides_the_back_layer", () => {
