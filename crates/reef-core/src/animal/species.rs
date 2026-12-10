@@ -182,6 +182,14 @@ pub struct ForagerDef {
     pub spawn: Option<SpawnDef>,
 }
 
+fn default_larva_mort_per_day() -> f64 {
+    1.5
+}
+
+fn default_larva_resp_mult() -> f64 {
+    15.0
+}
+
 /// How a forager species spawns into the open water and how its larvae live (framework
 /// design, section 6; patch 2c). Each simulated animal is of one sex.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -207,6 +215,12 @@ pub struct SpawnDef {
     pub larva_days_max: f64,
     /// Hazard of settling for a larva that can settle, per day.
     pub settle_per_day: f64,
+    /// Baseline planktonic mortality hazard of larvae adrift, per day.
+    #[serde(default = "default_larva_mort_per_day")]
+    pub larva_mort_per_day: f64,
+    /// Multiplier on adult mass-specific `resp_25` for yolk-fed larvae.
+    #[serde(default = "default_larva_resp_mult")]
+    pub larva_resp_mult: f64,
 }
 
 impl SpawnDef {
@@ -498,9 +512,11 @@ impl AnimalDef {
                         ("spawn.larva_days", sp.larva_days),
                         ("spawn.larva_days_max", sp.larva_days_max),
                         ("spawn.settle_per_day", sp.settle_per_day),
+                        ("spawn.larva_resp_mult", sp.larva_resp_mult),
                     ] {
                         above_zero(what, v)?;
                     }
+                    number("spawn.larva_mort_per_day", sp.larva_mort_per_day)?;
                     if sp.female_share <= 0.0 || sp.female_share >= 1.0 {
                         return Err(format!("spawn.female_share must be between 0 and 1, is {}", sp.female_share));
                     }

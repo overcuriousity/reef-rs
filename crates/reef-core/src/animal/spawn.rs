@@ -25,7 +25,8 @@ pub fn spawn(def: &AnimalDef, f: &mut Forager, breed: f32, rng: &mut Rng, sigma:
     let sp = def.forager.as_ref()?.spawn.as_ref()?;
     let b = &def.body;
     let breeds = def.stages.get(f.a.stage as usize).is_some_and(|s| s.breeds);
-    let ready = breeds && f.a.brood_s <= 0.0 && f.a.c > 0.0 && f.a.reserve >= b.brood_reserve * f.a.c;
+    let mature_size = f.a.c >= 0.5 * b.c_adult;
+    let ready = breeds && mature_size && f.a.brood_s <= 0.0 && f.a.reserve >= b.brood_reserve * f.a.c;
     if breed <= 0.5 || !ready {
         return None;
     }
@@ -148,10 +149,10 @@ mod tests {
 
     #[test]
     fn a_thin_female_releases_what_her_reserve_pays() {
-        let (def, mut f) = ready(true);
+        let (mut def, mut f) = ready(true);
+        def.body.brood_reserve = 0.0;
         let c_each = def.body.c_egg / f64::from(def.represents);
         f.a.reserve = 3.5 * c_each;
-        f.a.c = 0.999 * f.a.reserve / def.body.brood_reserve;
         let Some(Release::Eggs(c)) = spawn(&def, &mut f, 0.9, &mut Rng::new(1, 2, 3), 0.05, 0.05) else { panic!() };
         assert_eq!(c.eggs, 3.0);
         assert!(f.a.reserve >= 0.0 && (f.a.reserve - 0.5 * c_each).abs() < 1e-6 * c_each);
@@ -187,5 +188,21 @@ mod tests {
             (0..64).map(|id| draw_female(8, id, 0.5)).collect::<Vec<_>>(),
             "another tank, other sexes"
         );
+    }
+
+    #[test]
+    fn spawning_female_trochus_does_not_starve_and_juvenile_cannot_spawn() {
+        let (def, mut f) = ready(true);
+        // At exactly brood_reserve * c_adult, spawning a full clutch leaves reserve > 0
+        f.a.reserve = def.body.brood_reserve * f.a.c;
+        let Some(Release::Eggs(_)) = spawn(&def, &mut f, 0.9, &mut Rng::new(1, 2, 3), 0.05, 0.05) else {
+            panic!("mature female at brood_reserve should spawn")
+        };
+        assert!(f.a.reserve > 0.0, "spawning at brood_reserve should not drain reserve to 0: {}", f.a.reserve);
+        // A 5mm juvenile (2% of adult mass) cannot spawn even if stage == 1
+        let (_, mut juv) = ready(true);
+        juv.a.c = 0.02 * def.body.c_adult;
+        juv.a.reserve = def.body.reserve_max * juv.a.c;
+        assert!(spawn(&def, &mut juv, 0.9, &mut Rng::new(1, 2, 3), 0.05, 0.05).is_none());
     }
 }

@@ -115,7 +115,7 @@ harm_per_day = { value = 1.0, unit = "harm per day at full stress", source = "as
 heal_per_day = { value = 0.5, unit = "share of the harm per day without stress", source = "assumption (as the copepod)" }
 feed_share = { value = 0.0, unit = "share of the kind's living carbon per day", source = "author's call: the trochus grazes films only; the keeper's food is not meant for it" }
 brood_size = { value = 25000.0, unit = "young per adult head and spawning", source = "[NA89] read 2026-12-09: 5,000 to 100,000 eggs per spawning in Vanuatu (half a million to two million on the Great Barrier Reef for large snails); 50,000 taken and halved because half the adults are female ([GL97b]: sexes 411 to 394). Read from patch 2c on" }
-brood_reserve = { value = 0.15, unit = "share of structural carbon", source = "assumption: 25,000 eggs of c_egg are 0.1 of c_adult, with a margin; read from patch 2c on" }
+brood_reserve = { value = 0.22, unit = "share of structural carbon", source = "updated 2026-12-10: one female releases 50,000 eggs = 0.18 of c_adult; 0.22 leaves a 0.04 reserve buffer so spawning does not immediately trigger starvation" }
 brood_days = { value = 30.0, unit = "days", source = "assumption: [NA89] read 2026-12-09, spawning near the new moon; [GL97b] two peaks a year and minor spawning all year; one spawning a lunar month at most taken. Read from patch 2c on" }
 jump_mm = { value = 0.0, unit = "mm", source = "a snail does not jump: its network has no jump output (forager::to_outputs); the field is the swarm rule's escape (added at the rebase on Tisbe's behaviour, 2026-12-09)" }
 sink_speed = { value = 0.2, unit = "m per s", source = "derived by the author 2026-12-09, no sinking speed of a snail was found: a 25 mm snail of 2.4 g total wet weight ([YL97]) is nearly all shell; shell of aragonite (2.93 g per cm3, [AR]; that trochid shell is all aragonite is an assumption) and 0.3 g tissue give about 2.35 g per cm3; falling with a drag coefficient of 1 (assumption) across 25 mm in seawater, about 0.23 m per s, rounded down for tumbling" }
@@ -145,16 +145,18 @@ fert_efficiency = { value = 0.1, unit = "share of sperm meeting an egg that fert
 larva_days = { value = 3.5, unit = "days from fertilisation until a larva can settle", source = "[FAO03] read 2026-12-09: hatching within 10 to 12 h, the veliger settles roughly 3 to 4 days later; [FAO11] read 2026-12-09: at 28 to 30 C larvae are ready on day 4. The larvae are lecithotrophic and feed on their yolk ([FAO11] appendix II, [FAO03])" }
 larva_days_max = { value = 10.0, unit = "days after which a larva still adrift dies", source = "assumption: a yolk-fed larva that finds no surface lives some days beyond its competence (no value was found 2026-12-09)" }
 settle_per_day = { value = 2.0, unit = "hazard of settling per day for a larva that can settle", source = "assumption: [FAO11] read 2026-12-09, the hatchery phase from fertilised eggs to settled larvae lasts three to five days" }
+larva_mort_per_day = { value = 1.5, unit = "per day, baseline planktonic larval mortality hazard", source = "assumption, 2026-12-10: typical planktonic veliger attrition (~99.5% loss over 3.5 days adrift)" }
+larva_resp_mult = { value = 15.0, unit = "times adult mass-specific resp_25", source = "assumption, 2026-12-10: Kleiber M^-0.25 scaling from 25 mm adult to 118 um lecithotrophic larva (~15x mass-specific respiration)" }
 
 [[stage]]
 name = "young"
-days = { value = 90.0, unit = "days", source = "[GL97a] read 2026-12-09: 9-day postlarvae 0.4 mm, about 3.3 mm two months later at 35 ppt; [NA89]: visible to the eye a month after settling. About 90 days to 5 mm (computed by the author 2026-12-09)" }
-c_share = { value = 0.02, unit = "share of c_adult", source = "[YL97] read 2026-12-09, Table 1: 1.21 mg soft-body dry weight at 4.91 mm, against 59 mg at 25 mm: a snail about 5 mm across, as arrives with rock" }
+days = { value = 365.0, unit = "days", source = "updated 2026-12-10 from [SM79] and [LO15]: juvenile growth to ~18-20 mm (~70% of trade adult carbon) takes ~1 year before sexual maturity" }
+c_share = { value = 0.7, unit = "share of c_adult", source = "updated 2026-12-10: trade trochus mature near 2 cm (~70% of 25 mm adult tissue carbon)" }
 breeds = false
 
 [[stage]]
 name = "adult"
-days = { value = 300.0, unit = "days to grow from the young size to c_adult", source = "[SM79] read 2026-12-09: about 25 mm of basal width a year in the first three years (Lt = 146.5 (1 - exp(-0.2462 t))); from 5 to 25 mm in about 300 days. The stage lasts until death; its days set only how fast it grows. Real Rochia nilotica mature only at about 6 cm and 2 years ([LO15] citing Castell 1997); revisited in patch 2c (2026-12-09): keepers report trade trochus of 2 to 4 cm spawning in reef tanks and young surviving (reef2reef.com \"Trochus Snail Breeding Success\", forums.reefcentral.com \"Banded Trochus Snail Spawning\", read 2026-12-09), so the trade-size adult breeds" }
+days = { value = 5114.0, unit = "days", source = "updated 2026-12-10: lifespan_days (5479) minus juvenile year (365)" }
 c_share = { value = 1.0, unit = "share of c_adult", source = "by definition" }
 breeds = true
 

@@ -805,6 +805,10 @@ impl World {
     /// cells, the step's due heads rounded to a whole number by chance. Heads born and died are
     /// counted as whole numbers, rounded by chance.
     pub(crate) fn pools_turn(&mut self, cache: &Cache) {
+        self.pools_turn_with_o2(cache, 1.0);
+    }
+
+    fn pools_turn_with_o2(&mut self, cache: &Cache, o2_share: f64) {
         use crate::animal::body::{AnimalEnv, Intake, graze_heads};
         use crate::animal::pool::{diffuse, hide, pool_body, release};
         use crate::animal::rule::DIAL_NIGHT_LIGHT;
@@ -827,15 +831,6 @@ impl World {
         let mut pools = std::mem::take(&mut self.animals.pools);
 
         // 1. Bodies, in slot order.
-        let asked: f64 = pools
-            .iter()
-            .filter_map(|p| {
-                let b = &self.animals.defs.get(p.species as usize)?.body;
-                Some(b.resp_25 * b.q10.powf((self.temp_c - 25.0) / 10.0) * p.carbon() * dt_s / DAY_S)
-            })
-            .sum();
-        let o2_pool = self.pool[Field::O2 as usize].max(0.0);
-        let o2_share = if asked > 0.0 { (self.params.coral.uptake_share * o2_pool / asked).min(1.0) } else { 1.0 };
         let mut sp_born = vec![0.0f64; self.animals.defs.len()];
         let mut sp_died = vec![0.0f64; self.animals.defs.len()];
         let (mut born, mut died) = (0.0, 0.0);
@@ -2213,12 +2208,59 @@ impl World {
     /// each asks.
     /// Last, on the body steps, the open water's gametes and larvae (`water_turn`).
     pub(crate) fn animals_turn(&mut self, cache: &Cache) -> bool {
-        self.swarm_turn(cache);
+        let dt_s = COR_EVERY as f64 * DT_S;
+        let o2_share = if self.step % COR_EVERY == 2 {
+            let dt_d = dt_s / 86_400.0;
+            let temp_for = |sp: u16| -> Option<(f64, f64)> {
+                let b = &self.animals.defs.get(sp as usize)?.body;
+                Some((b.resp_25, b.q10.powf((self.temp_c - 25.0) / 10.0)))
+            };
+            let swarm_o2: f64 = self
+                .animals
+                .list
+                .iter()
+                .filter_map(|a| {
+                    let (r, t) = temp_for(a.species)?;
+                    Some(r * t * a.carbon() * dt_d)
+                })
+                .sum();
+            let pool_o2: f64 = self
+                .animals
+                .pools
+                .iter()
+                .filter_map(|p| {
+                    let (r, t) = temp_for(p.species)?;
+                    Some(r * t * p.carbon() * dt_d)
+                })
+                .sum();
+            let forager_o2: f64 = self
+                .animals
+                .foragers
+                .iter()
+                .filter_map(|f| {
+                    let (r, t) = temp_for(f.a.species)?;
+                    Some(r * t * f.a.carbon() * dt_d)
+                })
+                .sum();
+            let water_o2 = crate::animal::larvae::water_o2_asked(&self.animals.water, &self.animals.defs, self.temp_c, dt_s);
+            let total_asked = swarm_o2 + pool_o2 + forager_o2 + water_o2;
+            let avail = self.pool[Field::O2 as usize].max(0.0) * self.params.coral.uptake_share;
+            if avail <= 0.0 {
+                0.0
+            } else if total_asked > avail {
+                avail / total_asked
+            } else {
+                1.0
+            }
+        } else {
+            1.0
+        };
+        self.swarm_turn(cache, o2_share);
         if self.step % COR_EVERY == 2 {
-            self.pools_turn(cache);
+            self.pools_turn_with_o2(cache, o2_share);
         }
-        let walkers = self.foragers_turn(cache);
-        let settled = self.step % COR_EVERY == 2 && self.water_turn(cache.vol.pool_m3);
+        let walkers = self.foragers_turn(cache, o2_share);
+        let settled = self.step % COR_EVERY == 2 && self.water_turn(cache.vol.pool_m3, o2_share);
         walkers || settled
     }
 
@@ -2227,8 +2269,8 @@ impl World {
     /// and the settlers become young foragers (`place_settler`). Settled larvae that find no
     /// place, or meet a full tank (`animal.max_foragers`), go back adrift. Returns whether the
     /// count of living glass walkers went from none to some.
-    fn water_turn(&mut self, pool_m3: f64) -> bool {
-        use crate::animal::larvae::{drop_empty, step_water};
+    fn water_turn(&mut self, pool_m3: f64, o2_share: f64) -> bool {
+        use crate::animal::larvae::{drop_empty, step_water_with_o2};
         let dt_s = COR_EVERY as f64 * DT_S;
         // Empty aragonite shells dissolve slowly when water is under-saturated (omega < 1).
         if !self.animals.shells.is_empty() && pool_m3 > 0.0 {
@@ -2262,7 +2304,7 @@ impl World {
             return false;
         }
         let walkers_before = self.animals.forager_count(true) > 0;
-        let out = step_water(&mut self.animals.water, &self.animals.defs, pool_m3, self.temp_c, dt_s);
+        let out = step_water_with_o2(&mut self.animals.water, &self.animals.defs, pool_m3, self.temp_c, dt_s, o2_share);
         let b = out.burnt_c;
         self.pool[Field::O2 as usize] -= b;
         self.pool[Field::Dic as usize] += b;
@@ -2331,6 +2373,7 @@ impl World {
         f.female = crate::animal::spawn::female_of(&def, self.cfg.seed, id);
         let settled_sp = c.species;
         self.animals.water.cohorts[i].settled -= represents;
+        self.animals.water.today.settled += represents;
         self.animals.today.born += u64::from(def.represents);
         {
             let sd = self.animals.species_today_mut(settled_sp);
@@ -2365,7 +2408,7 @@ impl World {
     }
 
     /// The swarm's animals' turn of a step (`animals_turn`).
-    fn swarm_turn(&mut self, cache: &Cache) {
+    fn swarm_turn(&mut self, cache: &Cache, o2_share: f64) {
         use crate::animal::body::{AnimalEnv, body_step, intake};
         use crate::animal::brain::{S_OUT, SOUT_EAT};
         use crate::animal::breed::breed;
@@ -2424,15 +2467,6 @@ impl World {
         let (sigma, scent_sigma) =
             (self.params.animal.mutation_sigma as f32, self.params.animal.scent_individual as f32);
         // the oxygen the animals ask for together, against what they may take of the open water
-        let asked: f64 = kept
-            .iter()
-            .filter_map(|a| {
-                let b = &self.animals.defs.get(a.species as usize)?.body;
-                Some(b.resp_25 * b.q10.powf((self.temp_c - 25.0) / 10.0) * a.carbon() * dt_s / 86_400.0)
-            })
-            .sum();
-        let o2_pool = self.pool[Field::O2 as usize].max(0.0);
-        let o2_share = if asked > 0.0 { (self.params.coral.uptake_share * o2_pool / asked).min(1.0) } else { 1.0 };
         let mut next_id = self.animals.next_id;
         let mut list = Vec::with_capacity(kept.len());
         for (mut a, out) in kept.into_iter().zip(outs) {
@@ -2505,7 +2539,7 @@ impl World {
     /// together breathe at most `coral.uptake_share` of the open water's oxygen in a body step, by
     /// what each asks. Returns whether the count of living glass walkers went to or from 0, so that
     /// the caller drops the cache (the glass's stand-in follows it).
-    fn foragers_turn(&mut self, cache: &Cache) -> bool {
+    fn foragers_turn(&mut self, cache: &Cache, o2_share: f64) -> bool {
         use crate::animal::brain::{S_OUT, SOUT_BREED, SOUT_EAT};
         use crate::animal::crawl::move_forager;
         use crate::animal::motion::Moved;
@@ -2556,17 +2590,6 @@ impl World {
         }
         if self.step % COR_EVERY == 2 {
             let dt_s = COR_EVERY as f64 * DT_S;
-            let dt_d = dt_s / 86_400.0;
-            let asked: f64 = kept
-                .iter()
-                .filter_map(|f| {
-                    let b = &self.animals.defs.get(f.a.species as usize)?.body;
-                    Some(b.resp_25 * b.q10.powf((self.temp_c - 25.0) / 10.0) * f.a.carbon() * dt_d)
-                })
-                .sum();
-            let o2_pool = self.pool[Field::O2 as usize].max(0.0);
-            let o2_share =
-                if asked > 0.0 { (self.params.coral.uptake_share * o2_pool / asked).min(1.0) } else { 1.0 };
             let mut alive = Vec::with_capacity(kept.len());
             for (mut f, out) in kept.into_iter().zip(outs) {
                 if self.forager_body(cache, &mut f, out[SOUT_EAT], out[SOUT_BREED], o2_share, dt_s) {
@@ -10178,5 +10201,22 @@ mod keeper_animals {
         }
         assert!(w.animals.shells[0].shell_mol < before, "shell should dissolve when omega < 1");
         assert!(w.drift_since(start2) < 1e-11, "dissolution drift={}", w.drift_since(start2));
+    }
+
+    #[test]
+    fn water_today_settled_does_not_double_count_at_max_foragers_and_caps_o2() {
+        let mut w = world();
+        w.params.animal.max_foragers = 0;
+        let def = w.animals.defs[1].clone();
+        let mut c = crate::animal::tests::cohort(0.0, 100.0, def.body.c_egg);
+        c.species = 1;
+        c.age_s = 4.0 * 86_400.0; // competent to settle
+        w.animals.water.cohorts.push(c);
+        w.pool[crate::fields::Field::O2 as usize] = 0.0; // anoxic water must not go negative
+        for _ in 0..60 {
+            w.step();
+        }
+        assert_eq!(w.animals.water.today.settled, 0.0, "no settlers placed -> water.today.settled must be 0");
+        assert!(w.pool[crate::fields::Field::O2 as usize] >= 0.0, "O2 went negative: {}", w.pool[crate::fields::Field::O2 as usize]);
     }
 }
