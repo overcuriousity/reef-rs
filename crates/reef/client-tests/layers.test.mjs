@@ -20,9 +20,9 @@ function sceneOf() {
   return new Scene(hello, k, { grain: 0 });
 }
 
-test("the_layers_are_the_servers_nine", () => {
+test("the_layers_are_eight_without_animals", () => {
   assert.deepEqual(LAYERS.map((l) => l[0]),
-    ["light", "current", "phototrophs", "nitrifiers", "denitrifiers", "heterotrophs", "reserve", "stress", "animals"]);
+    ["light", "current", "phototrophs", "nitrifiers", "denitrifiers", "heterotrophs", "reserve", "stress"]);
 });
 
 test("the_ramp_runs_from_dark_to_light_through_whole_colours", () => {
@@ -187,4 +187,16 @@ test("the_current_layer_draws_arrows_of_the_chosen_depth_layers", async () => {
   const rock = currentImage(answer, scene, current, hello, ["rock"]);
   assert.ok(opaque(rock) > 4, String(opaque(rock)));
   assert.equal(opaque(currentImage(answer, scene, current, hello, ["front", "rock", "back"])), opaque(rock));
+});
+
+test("front_glass_surface_renders_glass_tiles_on_the_layer_scale", () => {
+  const s = sceneOf();
+  // glass_tile = 4 cells -> 16 art px; tilesW = ceil(40 / 4) = 10
+  const glass = new Array(10 * Math.ceil(SH / 4)).fill(NONE);
+  glass[0] = 254;
+  const img = layerImage({ w: SW, h: SH, cells: new Array(SW * SH).fill(NONE), glass, glass_tile: 4 }, s, null, [], "glass");
+  const at = (x, y) => [...img.rgba.slice(4 * (y * s.width + x), 4 * (y * s.width + x) + 4)];
+  assert.equal(at(0, 0)[3], COVER);
+  assert.deepEqual(at(0, 0).slice(0, 3), rampColour(1));
+  assert.notEqual(at(20, 0)[3], COVER);
 });

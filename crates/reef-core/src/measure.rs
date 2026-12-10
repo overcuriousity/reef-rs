@@ -15,7 +15,184 @@ use crate::carbonate::solve;
 use crate::config::STEPS_PER_DAY;
 use crate::dynamics::Event;
 use crate::fields::Field;
+use crate::strain::Ability;
 use crate::world::World;
+
+/// Mutually exclusive primary functional group of a microbial strain by ability bits:
+/// `Shell` → `"diatoms"`, `Photo` → `"phototrophs"`, `Graze` → `"grazers"`,
+/// `AmmOx | NitOx` → `"nitrifiers"`, `Denit` → `"denitrifiers"`,
+/// `AerobicHet` → `"heterotrophs"`, else `"other"`.
+pub fn microbe_group(abilities: u8) -> &'static str {
+    let has = |a: Ability| (abilities & (1u8 << (a as u8))) != 0;
+    if has(Ability::Shell) {
+        "diatoms"
+    } else if has(Ability::Photo) {
+        "phototrophs"
+    } else if has(Ability::Graze) {
+        "grazers"
+    } else if has(Ability::AmmOx) || has(Ability::NitOx) {
+        "nitrifiers"
+    } else if has(Ability::Denit) {
+        "denitrifiers"
+    } else if has(Ability::AerobicHet) {
+        "heterotrophs"
+    } else {
+        "other"
+    }
+}
+
+/// Ordered microbe group keys and display labels.
+pub const MICROBE_GROUPS: [(&str, &str); 7] = [
+    ("diatoms", "Diatoms"),
+    ("phototrophs", "Phototrophs"),
+    ("grazers", "Grazers"),
+    ("nitrifiers", "Nitrifiers"),
+    ("denitrifiers", "Denitrifiers"),
+    ("heterotrophs", "Aerobic heterotrophs"),
+    ("other", "Other microbes"),
+];
+
+/// One daily summary row (`"kind": "species_day"`) for the measurement log and `/api/living`.
+pub fn species_day_row(world: &World) -> serde_json::Value {
+    let corals: Vec<serde_json::Value> = world
+        .corals
+        .species
+        .iter()
+        .enumerate()
+        .map(|(i, sp)| {
+            let mut colonies = 0u32;
+            let mut dead_colonies = 0u32;
+            let mut cells = 0usize;
+            let mut patches = 0usize;
+            let mut carbon_c = 0.0f64;
+            let mut skeleton_mol = 0.0f64;
+            for c in world.corals.colonies.iter().filter(|c| usize::from(c.species) == i) {
+                if c.alive {
+                    colonies += 1;
+                    cells += c.cells.len();
+                    patches += c.cells.iter().filter(|k| k.host_c > 0.0).count();
+                    carbon_c += c.tissue_c() + c.reserve_c;
+                } else {
+                    dead_colonies += 1;
+                }
+                skeleton_mol += c.skeleton_mol;
+            }
+            let adrift = world.corals.adrift.iter().filter(|p| usize::from(p.species) == i).count() as u32;
+            for p in world.corals.adrift.iter().filter(|p| usize::from(p.species) == i) {
+                carbon_c += p.host_c + p.sym_c + p.reserve_c;
+            }
+            let d = world.corals.species_yesterday(i);
+            json!({
+                "name": sp.name,
+                "colonies": colonies,
+                "dead_colonies": dead_colonies,
+                "adrift": adrift,
+                "cells": cells,
+                "patches": patches,
+                "carbon_c": carbon_c,
+                "skeleton_mol": skeleton_mol,
+                "fixed_c": d.fixed_c,
+                "burnt_c": d.burnt_c,
+                "eaten_c": d.eaten_c,
+                "spawned": d.spawned,
+                "split": d.split,
+                "died": d.died,
+            })
+        })
+        .collect();
+
+    let animals: Vec<serde_json::Value> = world
+        .animals
+        .defs
+        .iter()
+        .enumerate()
+        .map(|(i, def)| {
+            let sp = i as u16;
+            let rep = f64::from(def.represents);
+            let mut visible = 0.0f64;
+            let mut carbon_c = 0.0f64;
+            for a in world
+                .animals
+                .list
+                .iter()
+                .chain(world.animals.foragers.iter().map(|f| &f.a))
+                .filter(|a| a.species == sp)
+            {
+                visible += rep;
+                carbon_c += a.carbon();
+            }
+            let mut hidden = 0.0f64;
+            for p in world.animals.pools.iter().filter(|p| p.species == sp) {
+                hidden += p.heads();
+                carbon_c += p.carbon();
+            }
+            let larvae: f64 = world
+                .animals
+                .water
+                .cohorts
+                .iter()
+                .filter(|c| c.species == sp)
+                .map(|c| {
+                    carbon_c += c.carbon();
+                    c.eggs + c.larvae + c.settled
+                })
+                .sum();
+            let d = world.animals.species_yesterday(i);
+            json!({
+                "name": def.name,
+                "heads": visible + hidden,
+                "visible_heads": visible,
+                "hidden_heads": hidden,
+                "larvae": larvae,
+                "carbon_c": carbon_c,
+                "eaten_c": d.eaten_c,
+                "burnt_c": d.burnt_c,
+                "born": d.born,
+                "died": d.died + d.caught + d.exported,
+                "eggs": d.eggs,
+                "settled": d.settled,
+            })
+        })
+        .collect();
+
+    let mut group_strains = [0u32; 7];
+    let mut group_c = [0.0f64; 7];
+    let mut group_pool_c = [0.0f64; 7];
+    for s in &world.reg.strains {
+        let tot = s.total_c();
+        if !(tot > 0.0) {
+            continue;
+        }
+        let key = microbe_group(s.abilities);
+        if let Some(idx) = MICROBE_GROUPS.iter().position(|&(k, _)| k == key) {
+            group_strains[idx] += 1;
+            group_c[idx] += tot;
+            group_pool_c[idx] += s.pool_c;
+        }
+    }
+    let microbes: Vec<serde_json::Value> = MICROBE_GROUPS
+        .iter()
+        .enumerate()
+        .filter(|&(idx, &(key, _))| key != "other" || group_strains[idx] > 0)
+        .map(|(idx, &(key, _))| {
+            json!({
+                "group": key,
+                "strains": group_strains[idx],
+                "carbon_c": group_c[idx],
+                "pool_c": group_pool_c[idx],
+            })
+        })
+        .collect();
+
+    json!({
+        "step": world.step,
+        "day": world.step / STEPS_PER_DAY,
+        "kind": "species_day",
+        "corals": corals,
+        "animals": animals,
+        "microbes": microbes,
+    })
+}
 
 const CHEM_EVERY: u64 = 6;
 const STRAINS_EVERY: u64 = 60;
@@ -202,6 +379,9 @@ impl LogWriter {
                     "water_o": world.ledger.water_o,
                 })
             )?;
+        }
+        if step > 0 && step.is_multiple_of(STEPS_PER_DAY) {
+            writeln!(out, "{}", species_day_row(world))?;
         }
         out.flush()
     }
@@ -463,6 +643,59 @@ mod tests {
         assert!(LogWriter::open(&dir.join("a/b")).is_ok());
         std::fs::write(dir.join("file"), b"x").unwrap();
         assert!(LogWriter::open(&dir.join("file")).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn microbe_group_precedence_is_mutually_exclusive() {
+        use crate::strain::Ability;
+        let bit = |a: Ability| 1u8 << (a as u8);
+        assert_eq!(microbe_group(bit(Ability::Photo) | bit(Ability::Shell)), "diatoms");
+        assert_eq!(microbe_group(bit(Ability::Photo) | bit(Ability::NFix)), "phototrophs");
+        assert_eq!(microbe_group(bit(Ability::Graze)), "grazers");
+        assert_eq!(microbe_group(bit(Ability::AmmOx)), "nitrifiers");
+        assert_eq!(microbe_group(bit(Ability::NitOx)), "nitrifiers");
+        assert_eq!(microbe_group(bit(Ability::AerobicHet) | bit(Ability::Denit)), "denitrifiers");
+        assert_eq!(microbe_group(bit(Ability::AerobicHet)), "heterotrophs");
+        assert_eq!(microbe_group(bit(Ability::NFix)), "other");
+        assert_eq!(microbe_group(0), "other");
+    }
+
+    #[test]
+    fn species_day_row_is_written_at_day_boundary_with_pools() {
+        let dir = temp_dir("species-day");
+        let mut w = crate::testutil::coral_world(3);
+        w.step = STEPS_PER_DAY;
+        let mut log = LogWriter::open(&dir).unwrap();
+        log.record(&w, &[]).unwrap();
+        drop(log);
+        let day1 = rows(&dir, 1);
+        let sd = of_kind(&day1, "species_day");
+        assert_eq!(sd.len(), 1, "one species_day row at step STEPS_PER_DAY");
+        assert!(sd[0]["corals"].is_array());
+        assert!(sd[0]["animals"].is_array());
+        let microbes = sd[0]["microbes"].as_array().unwrap();
+        let sum_c: f64 = microbes.iter().map(|m| m["carbon_c"].as_f64().unwrap()).sum();
+        let real_c: f64 = w.reg.strains.iter().map(|s| s.total_c()).sum();
+        assert!((sum_c - real_c).abs() <= 1e-12 * real_c.max(1.0), "microbes sum {sum_c} vs {real_c}");
+        // verify hidden copepods in pools are counted in animals entry
+        let tisbe = sd[0]["animals"].as_array().unwrap().iter().find(|a| a["name"] == "tisbe").unwrap();
+        let expected_heads: f64 = w.animals.list.iter().filter(|a| a.species == 0).count() as f64
+            + w.animals.pools.iter().filter(|p| p.species == 0).map(|p| p.heads()).sum::<f64>();
+        assert!((tisbe["heads"].as_f64().unwrap() - expected_heads).abs() < 1e-6);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn save_format_21_roundtrip() {
+        assert_eq!(crate::save::VERSION, 21);
+        let dir = temp_dir("save21");
+        let path = dir.join("world.reef");
+        let w = crate::testutil::coral_world(3);
+        crate::save::save(&w, &path).unwrap();
+        let loaded = crate::save::load(&path).unwrap();
+        assert_eq!(loaded.step, w.step);
+        assert_eq!(loaded.corals.colonies.len(), w.corals.colonies.len());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

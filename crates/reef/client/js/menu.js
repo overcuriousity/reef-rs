@@ -63,14 +63,15 @@ export class Fading {
 }
 
 // The entries everyone sees, and those only the key holder sees (index.html's panel ids).
-export const PUBLIC_ENTRIES = ["readouts", "layers", "species"];
-export const KEEPER_ENTRIES = ["care", "lamp", "shop", "fastforward", "aquarium"];
+export const PUBLIC_ENTRIES = ["readouts", "layers", "species", "shop"];
+export const KEEPER_ENTRIES = ["care", "lamp", "fastforward", "aquarium"];
 
-// The entries to show: the key holder's only with the key; without a tank, of those only the
-// aquarium's (to start one).
+// The entries to show: everyone sees readouts, layers, species, and (with a tank) read-only shop;
+// the key holder's controls appear only with the key (without a tank, only aquarium).
 export function entriesShown({ keyed, noTank }) {
-  if (!keyed) return [...PUBLIC_ENTRIES];
-  return [...PUBLIC_ENTRIES, ...(noTank ? ["aquarium"] : KEEPER_ENTRIES)];
+  const pub = noTank ? ["readouts", "layers", "species"] : [...PUBLIC_ENTRIES];
+  if (!keyed) return pub;
+  return [...pub, ...(noTank ? ["aquarium"] : KEEPER_ENTRIES)];
 }
 
 // The page's menu. `nav` holds one button per entry with `data-panel` naming its panel's id;
@@ -125,6 +126,11 @@ export class Menu {
       button.hidden = !shown;
       if (!shown && this.open === button) this.toggle(button);
     }
+  }
+
+  // Closes the open panel, if any.
+  close() {
+    if (this.open) this.toggle(this.open);
   }
 
   // Opens the entry's panel, or closes it when it is open; another open panel is closed first.

@@ -36,6 +36,8 @@ test("every_form_builds_its_command", () => {
     ["AddAnimal", { species: "trochus", brain: "Naive", layer: "Front", glass: true, x: "3", y: "4" },
       { AddAnimal: { species: "trochus", brain: "Naive", layer: "Front", glass: true, x: 3, y: 4 } }],
     ["SetUtcOffset", { minutes: "-90" }, { SetUtcOffset: { minutes: -90 } }],
+    ["SetMoonlight", { lunar: true, percents: ["2", "2", "0"], start: "19:00", end: "06:00" },
+      { SetMoonlight: { lunar: true, levels: [0.02, 0.02, 0], start_s: 68400, end_s: 21600 } }],
   ];
   for (const [form, values, command] of cases) assert.deepEqual(commandFor(form, values), command, form);
   // no feeder times: none; what is no number or no time is refused here, with words

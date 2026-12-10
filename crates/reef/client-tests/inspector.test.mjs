@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 
 import { readFileSync } from "node:fs";
 
-import { Inspector, Selection, pickOf, currentLines } from "../client/js/inspector.js";
+import { Inspector, Selection, pickOf, currentLines, patchCellUnder } from "../client/js/inspector.js";
+import { DEPTH, project } from "../client/js/projection.js";
 import { FakeDocument, build, settle } from "./fakedom.mjs";
 
 const HELLO = {
@@ -136,6 +137,7 @@ test("with_the_key_remove_is_offered_and_sends_RemoveCoral_after_confirm", async
 test("a_xenia_stalk_offers_cut_and_sends_CutStalk_with_its_index", async () => {
   const t = selectionOn();
   t.sel.click({ colony: 1, stalk: 3 });
+  assert.equal(t.sel.stalkShapeIndex(), 3, "maps back to global stalk index in shapes");
   assert.ok(!t.part("cut").hidden);
   assert.ok(!t.part("remove").hidden);
   t.part("cut").click();
@@ -311,8 +313,8 @@ test("a_forager_can_be_taken_out_with_the_key_and_a_copepod_cannot", async () =>
   await settle();
   assert.equal(doc.asked.length, 1);
   assert.deepEqual(posts, [{ path: "api/command", body: { RemoveAnimal: { id: 12 } }, key: "k".repeat(24) }]);
-  // a copepod (no brain) has none, and neither has a forager without the key
-  inspector.renderAnimal({ ...snail, id: 3, species: "tisbe", brain: undefined, dials: [] });
+  // a copepod (no brain or sex) has none, and neither has a forager without the key
+  inspector.renderAnimal({ ...snail, id: 3, species: "tisbe", sex: undefined, brain: undefined, dials: [] });
   assert.equal(root.querySelector('[data-i="take-out"]'), null);
   inspector.keyNow = () => null;
   inspector.renderAnimal(snail);
@@ -333,4 +335,98 @@ test("the_inspector_says_on_the_rocks_face", () => {
     harm: 0, represents: 10, dials: [],
   });
   assert.match(root.querySelector('[data-i="body"]').textContent, /on the rock's face/);
+});
+
+test("cell_inspector_shows_pore_back_glass_and_copepods", async () => {
+  const doc = new FakeDocument();
+  const root = build(doc, ["section", { hidden: "" },
+    ["button", { "data-i": "close" }], ["h2", { "data-i": "title" }], ["p", { "data-i": "note" }],
+    ["div", { "data-i": "body" }]]);
+  doc.body.append(root);
+  const api = {
+    get: async () => ({
+      x: 5, y: 10, kind: "rock",
+      pore: { O2: 0.2, Tan: 0.001, Alk: 2.3 },
+      strains: [{ id: 1, mol_c: 1e-4 }],
+      copepods: { young: 12, adult: 4, c: 2e-5 },
+      back: { strains: [{ id: 2, mol_c: 5e-5 }], copepods: { young: 3, adult: 1, c: 5e-6 }, pore: { O2: 0.1 } },
+      inside: { strains: [{ id: 3, mol_c: 1e-5 }], pore: { No3: 0.005 } },
+      glass: { tile: 0, strains: [{ id: 4, mol_c: 2e-5 }] },
+      current: { front: [0.02, 0, 0], rock: null, back: [0.01, 0, 0] },
+    }),
+  };
+  const inspector = new Inspector(root, api, () => null);
+  await inspector.showCell(5, 10);
+  const text = root.querySelector('[data-i="body"]').textContent;
+  assert.match(text, /Rock surface/);
+  assert.match(text, /Rock back/);
+  assert.match(text, /Rock inside/);
+  assert.match(text, /Front glass/);
+  assert.match(text, /copepods/i);
+  assert.match(text, /200 µmol\/L/);
+});
+
+test("colony_sheet_has_no_duplicate_take_out_and_forager_callbacks_fire", async () => {
+  const doc = new FakeDocument();
+  const root = build(doc, ["section", { hidden: "" },
+    ["button", { "data-i": "close" }], ["h2", { "data-i": "title" }], ["p", { "data-i": "note" }],
+    ["div", { "data-i": "body" }]]);
+  doc.body.append(root);
+  let fail = false;
+  const api = {
+    get: () => new Promise(() => {}),
+    post: async () => {
+      if (fail) throw Object.assign(new Error("401"), { status: 401, text: "wrong key" });
+      return { step: 1, saved: true };
+    },
+  };
+  const inspector = new Inspector(root, api, () => null);
+  inspector.keyNow = () => KEY;
+  const events = [];
+  inspector.onAccepted = () => events.push("ok");
+  inspector.onRefused = (e) => events.push(e.status);
+  inspector.showColony(4);
+  inspector.renderColony({ id: 4, species: "pocillopora_damicornis", latin: "Pocillopora damicornis", form: 0, layer: "rock", alive: true, cells: 10, patches: 5 });
+  assert.equal(root.querySelector('[data-i="take-out"]'), null, "coral removal lives only in #selection");
+  inspector.showAnimal(12);
+  inspector.renderAnimal({
+    id: 12, species: "trochus", latin: "Rochia nilotica", stage: "adult", layer: "glass", on_surface: true,
+    c: 6e-3, reserve_c: 9e-4, reserve_share: 0.5, age_days: 90, since_meal_h: 1, brooding: false, harm: 0,
+    represents: 1, sex: "male",
+    brain: {
+      from_stock: 0, learned_change: 0.01, last_signal: 0.2,
+      inputs: new Array(32).fill(0.5),
+      outputs: [0.5, 0.5, 0.2, 0.8, 0.9, 0.1, 0.5],
+      input_names: ["light", "light_ahead", "taste_up", "taste_right", "taste_down", "taste_left", "food_here"],
+      output_names: ["dir_x", "dir_y", "speed", "eat", "hold", "breed", "cross"],
+    },
+  });
+  const body = root.querySelector('[data-i="body"]').textContent;
+  assert.match(body, /Key senses/);
+  assert.match(body, /Brain outputs/);
+  root.querySelector('[data-i="take-out"]').click();
+  await settle();
+  fail = true;
+  root.querySelector('[data-i="take-out"]').click();
+  await settle();
+  assert.deepEqual(events, ["ok", 401]);
+});
+
+test("patchCellUnder_reads_typed_array_shapes_and_uses_colonyDepth", () => {
+  const shapes = {
+    cells: {
+      n: 3,
+      x: Uint16Array.of(20, 40, 60),
+      y: Uint16Array.of(30, 50, 70),
+      colony: Uint16Array.of(0, 1, 1),
+      layer: Uint8Array.of(0, 1, 1),
+      flags: Uint8Array.of(1, 1, 1),
+    },
+  };
+  const tankW = 400;
+  // Colony 1 is a front-layer colony anchored on rock -> drawn at DEPTH.rock
+  const colonyDepth = [DEPTH.rock, DEPTH.rock];
+  const [px, py] = project(tankW, 2 * 60 + 1, 2 * 70 + 1, DEPTH.rock);
+  assert.deepEqual(patchCellUnder(shapes, 1, tankW, px, py, colonyDepth), { layer: "front", x: 60, y: 70 });
+  assert.equal(patchCellUnder(shapes, 9, tankW, px, py, colonyDepth), null);
 });

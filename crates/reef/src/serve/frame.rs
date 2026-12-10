@@ -127,6 +127,10 @@ pub struct Readings {
     pub omega_arag: f64,
     pub moon_lit: f64,
     pub larvae_n: f64,
+    /// Total living coral carbon (tissue + reserve, mol C), additive under protocol 11.
+    pub corals_c: f64,
+    /// Total living animal carbon (visible, hidden pools, cohorts, mol C), additive under protocol 11.
+    pub animals_c: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -408,6 +412,12 @@ fn readings(world: &World) -> Readings {
         omega_arag: carbonate.omega_arag,
         moon_lit: moon_lit(world.clock.unix_s(world.step)),
         larvae_n: larvae_n(world),
+        corals_c: world.corals.colonies.iter().filter(|c| c.alive).map(|c| c.tissue_c() + c.reserve_c).sum::<f64>()
+            + world.corals.adrift.iter().map(|p| p.host_c + p.sym_c + p.reserve_c).sum::<f64>(),
+        animals_c: world.animals.list.iter().map(|a| a.carbon()).sum::<f64>()
+            + world.animals.foragers.iter().map(|f| f.a.carbon()).sum::<f64>()
+            + world.animals.pools.iter().map(|p| p.carbon()).sum::<f64>()
+            + world.animals.water.cohorts.iter().map(|c| c.carbon()).sum::<f64>(),
     }
 }
 
@@ -711,6 +721,7 @@ mod tests {
         assert!((2.0..6.0).contains(&r.omega_arag), "omega {}", r.omega_arag);
         assert_eq!(r.moon_lit, moon_lit(0));
         assert!((0.0..=1.0).contains(&r.moon_lit));
+        assert!(r.corals_c >= 0.0 && r.animals_c >= 0.0);
     }
 
     #[test]

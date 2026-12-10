@@ -32,11 +32,21 @@ const READINGS = [
   { key: "alk", name: "alkalinity", unit: "meq/L", factor: 1, field: "Alk" },
   { key: "ca", name: "calcium", unit: "mmol/L", factor: 1, field: "Ca" },
   { key: "mg", name: "magnesium", unit: "mmol/L", factor: 1, field: "Mg" },
+  { key: "omega_arag", name: "aragonite Ω", unit: "", factor: 1, field: "omega_arag" },
   { key: "salinity", name: "salinity", unit: "PSU", factor: 1, field: null },
+  { key: "pom_c", name: "particles", unit: "µmol/L", factor: 1000, field: "PomC" },
+  { key: "drift_c", name: "drifting microbes", unit: "µmol/L", factor: 1000, field: null },
+  { key: "moon_lit", name: "moon", unit: "%", factor: 100, field: null },
+  { key: "larvae_n", name: "larvae", unit: "/m³", factor: 1, field: null },
 ];
 
-// The fields a chart can show: pH first (the panel's first choice).
-export const CHART_FIELDS = [READINGS[1], READINGS[0], ...READINGS.slice(2)].filter((r) => r.field !== null);
+// The fields a chart can show: pH first (the panel's first choice), plus surface PAR from the log.
+export const CHART_FIELDS = [
+  READINGS[1],
+  READINGS[0],
+  ...READINGS.slice(2).filter((r) => r.field !== null),
+  { key: "par_surface", name: "surface PAR", unit: "µmol/m²/s", factor: 1, field: "par_surface" },
+];
 
 // The readings shown on the tank itself (the hover text), in this order.
 const QUICK = ["temp_c", "ph", "tan", "no2", "no3"];
@@ -98,7 +108,12 @@ const ABILITY_COLOURS = ["#e76624", "#338ced", "#9887ef", "#e24d8b", "#0aac23", 
 const NO_ABILITY_COLOUR = "#9c9c9c";
 const LEADING = [4, 6, 1, 2, 3, 5, 0, 7];
 
+const CORAL_COLOUR = "#d9847c";
+const ANIMAL_COLOUR = "#c9a66b";
+
 export function groupColour(abilities) {
+  if (abilities === "corals") return CORAL_COLOUR;
+  if (abilities === "animals") return ANIMAL_COLOUR;
   if (typeof abilities !== "number") return NO_ABILITY_COLOUR;
   const lead = LEADING.find((bit) => (abilities >> bit) & 1);
   return lead === undefined ? NO_ABILITY_COLOUR : ABILITY_COLOURS[lead];
@@ -118,6 +133,23 @@ export function composition(strains) {
   return [...carbon]
     .sort((a, b) => b[1] - a[1] || a[0] - b[0])
     .map(([abilities, c]) => ({ group: groupName(abilities), abilities, carbon: c, share: c / total }));
+}
+
+// All living carbon in the tank: microbial strain groups plus corals and animals from `readings`.
+export function compositionWithLife(strains, readings) {
+  const groups = composition(strains).map((g) => ({ ...g }));
+  const r = readings || {};
+  if (typeof r.corals_c === "number" && Number.isFinite(r.corals_c) && r.corals_c > 0) {
+    groups.push({ group: "corals", abilities: "corals", carbon: r.corals_c, share: 0 });
+  }
+  if (typeof r.animals_c === "number" && Number.isFinite(r.animals_c) && r.animals_c > 0) {
+    groups.push({ group: "animals", abilities: "animals", carbon: r.animals_c, share: 0 });
+  }
+  const total = groups.reduce((n, g) => n + g.carbon, 0);
+  if (!(total > 0)) return [];
+  groups.sort((a, b) => b.carbon - a.carbon || String(a.abilities).localeCompare(String(b.abilities)));
+  for (const g of groups) g.share = g.carbon / total;
+  return groups;
 }
 
 // The composition for a bar of at most `most` segments: the largest groups, and the rest
@@ -208,13 +240,17 @@ function span(seconds) {
   return `${Math.floor(seconds / 86400)} d ${Math.floor((seconds % 86400) / 3600)} h`;
 }
 
-// What the tank is doing: live, catching up, or fast forwarding (steps done of steps asked,
+// What the tank is doing: live, catching up, run-in, or fast forwarding (steps done of steps asked,
 // said in days).
 export function modeText(frame) {
   const ff = frame.mode && frame.mode.FastForward;
   if (ff) {
     const days = ff.total / STEPS_PER_DAY;
     return `fast forward: ${(ff.done / STEPS_PER_DAY).toFixed(2)} of ${figureOfDays(days)} ${days === 1 ? "day" : "days"}`;
+  }
+  const ri = frame.mode && frame.mode.RunIn;
+  if (ri) {
+    return ri.failed ? `run-in: failed (day ${ri.max_days})` : `run-in: day ${ri.day} of ${ri.max_days}`;
   }
   if (frame.behind_s > 0) return `catching up, ${span(frame.behind_s)} behind`;
   return "live";
@@ -240,6 +276,38 @@ export function eventText(event) {
     case "Command":
       // (a key holder's command, or the server's own: a rollback, a fast forward's start)
       return `command: ${e.text}`;
+    case "FlowRefreshed":
+      return e.converged ? `flow refreshed (${e.iterations} steps)` : `flow refreshed (unsettled)`;
+    case "CoralDied":
+      return `coral #${e.id} died (${e.cause})`;
+    case "CoralGrew":
+      return `coral #${e.id} grew (+${e.cells})`;
+    case "CoralShrank":
+      return `coral #${e.id} shrank (-${e.cells})`;
+    case "SkeletonBecameRock":
+      return `skeleton became rock (${e.cells})`;
+    case "CoralAdded":
+      return `coral #${e.id} added: ${e.species}`;
+    case "CoralRemoved":
+      return `coral #${e.id} removed`;
+    case "CoralSpawned":
+      return `coral #${e.parent} spawned #${e.child}`;
+    case "CoralSplit":
+      return `coral #${e.parent} split into #${e.child}`;
+    case "CoralAttacked":
+      return `coral #${e.attacker} attacked #${e.victim}`;
+    case "PieceLetGo":
+      return `coral #${e.parent} shed piece #${e.piece}`;
+    case "PieceAttached":
+      return `piece #${e.id} attached`;
+    case "PieceLost":
+      return `piece #${e.id} lost (${e.how})`;
+    case "PumpMoved":
+      return `pump moved (${e.kind})`;
+    case "AnimalAdded":
+      return `animal #${e.id} added: ${e.species}`;
+    case "AnimalRemoved":
+      return `animal #${e.id} removed`;
     default:
       return `${kind}: ${JSON.stringify(e)}`;
   }
@@ -459,7 +527,7 @@ export class Readouts {
     }));
     this.drawChart();
 
-    const groups = forBar(composition(frame.strains));
+    const groups = forBar(compositionWithLife(frame.strains, frame.readings));
     const percent = (share) => (share >= 0.0995 ? `${Math.round(share * 100)} %` : `${figure(share * 100)} %`);
     this.part("bar").replaceChildren(...groups.map((g) => {
       const segment = element(doc, "span");

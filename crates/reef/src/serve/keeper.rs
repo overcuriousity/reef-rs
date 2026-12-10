@@ -123,6 +123,7 @@ pub struct Keeper {
     pub ops: Ops,
     pub dir: PathBuf,
     pub tank: Option<(Arc<SimHandle>, Store)>,
+    pub living_cache: Option<Arc<super::living::LivingCache>>,
     pub clock: Arc<dyn WallClock + Sync>,
     /// Becomes true when the round ends: connections that only wait then close.
     pub over: watch::Receiver<bool>,
@@ -381,7 +382,12 @@ async fn restore(State(k): State<Keeper>, body: Bytes) -> Response {
             let Some((sim, _)) = &k.tank else { return no_aquarium().await };
             match sim.ask(Request::Rollback { day }).await {
                 Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "the simulation has stopped"),
-                Ok(Ok(value)) => axum::Json(value).into_response(),
+                Ok(Ok(value)) => {
+                    if let Some(cache) = &k.living_cache {
+                        cache.clear();
+                    }
+                    axum::Json(value).into_response()
+                }
                 Ok(Err(e)) => http::reply_error(&e, StatusCode::INTERNAL_SERVER_ERROR, StatusCode::BAD_REQUEST),
             }
         }

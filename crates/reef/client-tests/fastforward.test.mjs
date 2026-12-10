@@ -53,6 +53,9 @@ test("choosing_every_opens_its_fields", () => {
   p.radio("water", "custom").dispatch({ type: "change" });
   assert.equal(p.q("every").disabled, false);
   assert.equal(p.q("pct").disabled, false);
+  p.q("pct").value = "0";
+  p.q("pct").dispatch({ type: "input" });
+  assert.equal(p.q("changes").textContent, "0", "pct input recomputes estimate");
 });
 
 test("start_sends_the_choices", async () => {

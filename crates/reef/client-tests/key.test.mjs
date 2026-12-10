@@ -101,3 +101,16 @@ test("a_401_shows_the_form_with_its_reason", async () => {
   assert.notEqual(k.result(), "");
   assert.deepEqual(seen, [true]);
 });
+
+test("escape_closes_the_key_form_and_opening_focuses_input", () => {
+  const k = keyOn([]);
+  let focused = null;
+  k.form.querySelector('[data-k="input"]').focus = () => (focused = "input");
+  k.lock.focus = () => (focused = "lock");
+  k.lock.click();
+  assert.equal(k.form.hidden, false);
+  assert.equal(focused, "input");
+  k.doc.dispatch({ type: "keydown", key: "Escape" });
+  assert.equal(k.form.hidden, true);
+  assert.equal(focused, "lock");
+});

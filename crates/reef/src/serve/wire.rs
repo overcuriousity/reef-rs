@@ -758,6 +758,8 @@ mod tests {
             ("omega_arag", r.omega_arag),
             ("moon_lit", r.moon_lit),
             ("larvae_n", r.larvae_n),
+            ("corals_c", r.corals_c),
+            ("animals_c", r.animals_c),
         ] {
             assert!(close(&v["readings"][name], x), "{name}: {} vs {x}", v["readings"][name]);
         }

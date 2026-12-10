@@ -52,6 +52,8 @@ pub enum Question {
     Equipment,
     /// The keeper's advice, without the trends from the log (`advice::world_part`).
     Advice,
+    /// The living-tank summary, without the 30-day history from the log (`living::world_part`).
+    Living,
     /// Every species the tank knows.
     SpeciesList,
     /// A species' sheet, by name.
@@ -137,6 +139,7 @@ pub fn answer(world: &World, q: &Question, fast_forward: bool) -> Result<Value, 
         Question::Layer { ref name } => layer(world, name),
         Question::Equipment => equipment(world, fast_forward),
         Question::Advice => Ok(crate::serve::advice::world_part(world, fast_forward)),
+        Question::Living => Ok(crate::serve::living::world_part(world)),
         Question::SpeciesList => Ok(species_list(world)),
         Question::Species { .. } | Question::Fit { .. } | Question::Places { .. } => {
             answer_known(world, &Known::of(world), q)
@@ -168,14 +171,27 @@ fn kept(known: &Known, i: usize) -> Result<(&Needs, Places), InspectError> {
 /// Cheap: the simulation asks it before it makes a `Known`.
 pub fn species_known(world: &World, q: &Question) -> Result<(), InspectError> {
     match q {
-        Question::Species { name } | Question::Fit { name, .. } | Question::Places { name } => {
-            species_index(world, name).map(|_| ())
+        Question::Species { name } => {
+            if species_index(world, name).is_ok() || sold_animal_index(world, name).is_some() {
+                Ok(())
+            } else {
+                Err(InspectError::NotFound(format!("no species {name}")))
+            }
+        }
+        Question::Fit { name, .. } | Question::Places { name } => {
+            if species_index(world, name).is_ok() {
+                Ok(())
+            } else if sold_animal_index(world, name).is_some() {
+                Err(InspectError::BadRequest(format!("{name} is an animal; corals only")))
+            } else {
+                Err(InspectError::NotFound(format!("no species {name}")))
+            }
         }
         _ => Ok(()),
     }
 }
 
-/// The index of the tank's species `name`.
+/// The index of the tank's coral species `name`.
 fn species_index(world: &World, name: &str) -> Result<usize, InspectError> {
     world
         .corals
@@ -185,26 +201,171 @@ fn species_index(world: &World, name: &str) -> Result<usize, InspectError> {
         .ok_or_else(|| InspectError::NotFound(format!("no species {name}")))
 }
 
+/// The index of a sold animal species `name` in `world.animals.defs`.
+fn sold_animal_index(world: &World, name: &str) -> Option<usize> {
+    world.animals.defs.iter().position(|d| d.name == name && d.forager.as_ref().is_some_and(|f| f.sold))
+}
+
+fn suggested_sim_animals(world: &World, def: &reef_core::animal::species::AnimalDef) -> Option<u32> {
+    let f = def.forager.as_ref().filter(|f| f.sold)?;
+    Some((world.cfg.gross_litres() / (f.stocking_l_per_head * f64::from(def.represents))).round() as u32)
+}
+
 fn species_list(world: &World) -> Value {
-    json!(
-        world
-            .corals
-            .species
-            .iter()
-            .map(|sp| json!({
+    let mut out: Vec<Value> = world
+        .corals
+        .species
+        .iter()
+        .map(|sp| {
+            json!({
+                "kind": "coral",
                 "name": sp.name,
                 "latin": sp.latin,
                 "plan": format!("{:?}", sp.plan),
                 "forms": sp.forms.iter().map(|f| &f.name).collect::<Vec<_>>(),
-            }))
-            .collect::<Vec<_>>()
-    )
+            })
+        })
+        .collect();
+    for def in world.animals.defs.iter().filter(|d| d.forager.as_ref().is_some_and(|f| f.sold)) {
+        out.push(json!({
+            "kind": "animal",
+            "name": def.name,
+            "latin": def.latin,
+            "plan": format!("{:?}", def.plan),
+            "forms": [],
+            "represents": def.represents,
+            "stock": 0usize,
+            "suggested": suggested_sim_animals(world, def),
+        }));
+    }
+    Value::Array(out)
+}
+
+fn animal_feeds_on(diet: &reef_core::animal::species::Diet) -> Vec<&'static str> {
+    use reef_core::animal::species::Food;
+    let mut labels: Vec<&'static str> = Vec::new();
+    let mut push = |s: &'static str| {
+        if !labels.contains(&s) {
+            labels.push(s);
+        }
+    };
+    for (food, w) in &diet.foods {
+        if !(*w > 0.0) {
+            continue;
+        }
+        match food {
+            Food::Strains { ability: Ability::Photo } => push("microalgae films"),
+            Food::Strains { ability: Ability::Shell } => push("diatoms"),
+            Food::Strains { ability: Ability::AerobicHet } => push("bacterial films"),
+            Food::Strains { ability: Ability::Graze } => push("microbe grazers"),
+            Food::Strains { .. } => push("biofilms"),
+            Food::Particles => push("detritus"),
+            Food::DriftingCells => push("drifting cells"),
+            Food::KeeperFood => push("added food"),
+            Food::Species(_) => push("small animals"),
+        }
+    }
+    labels
+}
+
+fn animal_grazeable_c(world: &World, def: &reef_core::animal::species::AnimalDef) -> f64 {
+    use reef_core::animal::species::Food;
+    let vol = world.volumes();
+    let refuge = world.params.microbe.graze_refuge;
+    let mut edible = 0.0f64;
+    let edible_strain = |s: &Strain| -> bool {
+        def.diet.foods.iter().any(|(food, w)| match food {
+            Food::Strains { ability } if *w > 0.0 => s.has(*ability),
+            _ => false,
+        })
+    };
+    let n_slots = world.grid.n_slots() + world.front.n_slots()
+        + if def.forager.as_ref().is_some_and(|f| f.walks_glass) {
+            reef_core::glass::n_tiles(world.grid.w, world.grid.h)
+        } else {
+            0
+        };
+    let n_slots = n_slots.min(vol.crowd_m3.len());
+    for slot in 0..n_slots {
+        let crowd = vol.crowd_m3[slot];
+        if !(crowd > 0.0) {
+            continue;
+        }
+        let total: f64 = world.reg.strains.iter().map(|s| s.pore_c.get(slot).copied().unwrap_or(0.0)).sum();
+        if total <= refuge * crowd {
+            continue;
+        }
+        let open = (total - refuge * crowd) / total;
+        for s in &world.reg.strains {
+            if edible_strain(s) {
+                edible += s.pore_c.get(slot).copied().unwrap_or(0.0) * open;
+            }
+        }
+    }
+    edible
+}
+
+/// A sold animal species' sheet, needs, and live checks against the tank now.
+fn animal_species(world: &World, idx: usize) -> Value {
+    let def = &world.animals.defs[idx];
+    let f = def.forager.as_ref().expect("sold animal has forager def");
+    let conc = world.conc_pool();
+    let at = |field: Field| conc[field as usize];
+    let advice = crate::serve::advice::AdviceParams::builtin();
+    let tan_limit = advice.tan_limit.min(0.1 * def.body.tan_tol);
+    let no2_limit = advice.no2_limit.min(0.1 * def.body.no2_tol);
+    let o2_safe = 2.0 * def.body.o2_min;
+    let food_c = animal_grazeable_c(world, def);
+    let suggested = suggested_sim_animals(world, def).unwrap_or(0);
+    let current_sim = world.animals.foragers.iter().filter(|x| usize::from(x.a.species) == idx).count() as u32;
+    let rep = u32::from(def.represents);
+    let current_heads = current_sim * rep;
+    let suggested_heads = suggested * rep;
+    let checks = vec![
+        json!({ "need": "temperature", "met": world.temp_c >= def.body.temp_min && world.temp_c <= def.body.temp_max, "value": world.temp_c }),
+        json!({ "need": "oxygen", "met": at(Field::O2) >= o2_safe, "value": at(Field::O2), "limit": o2_safe }),
+        json!({ "need": "ammonia", "met": at(Field::Tan) <= tan_limit, "value": at(Field::Tan), "limit": tan_limit }),
+        json!({ "need": "nitrite", "met": at(Field::No2) <= no2_limit, "value": at(Field::No2), "limit": no2_limit }),
+        json!({ "need": "food", "met": food_c > 0.0, "value": food_c }),
+        json!({ "need": "stocking", "met": current_sim < suggested, "value": current_heads, "limit": suggested_heads }),
+    ];
+    json!({
+        "kind": "animal",
+        "name": def.name,
+        "latin": def.latin,
+        "origin": def.origin,
+        "plan": format!("{:?}", def.plan),
+        "forms": [],
+        "sheet": def.sheet,
+        "represents": def.represents,
+        "stock": 0usize,
+        "suggested": suggested,
+        "current_heads": current_heads,
+        "suggested_heads": suggested_heads,
+        "walks_glass": f.walks_glass,
+        "needs": {
+            "temp_min_c": def.body.temp_min,
+            "temp_max_c": def.body.temp_max,
+            "o2_min": def.body.o2_min,
+            "o2_safe": o2_safe,
+            "tan_tol": def.body.tan_tol,
+            "tan_limit": tan_limit,
+            "no2_tol": def.body.no2_tol,
+            "no2_limit": no2_limit,
+            "stocking_l_per_head": f.stocking_l_per_head,
+            "feeds_on": animal_feeds_on(&def.diet),
+        },
+        "checks": checks,
+    })
 }
 
 /// A species' sheet: its definition, prose and needs, and each need checked against the tank
 /// now. Temperature, saturation (stony corals only) and food are the tank's; light and current
 /// belong to a place, and are met where at least one place a frag can stand has them.
 fn species(world: &World, known: &Known, name: &str) -> Result<Value, InspectError> {
+    if let Some(a_idx) = sold_animal_index(world, name) {
+        return Ok(animal_species(world, a_idx));
+    }
     let i = species_index(world, name)?;
     let sp = &world.corals.species[i];
     let (needs, places) = kept(known, i)?;
@@ -224,6 +385,7 @@ fn species(world: &World, known: &Known, name: &str) -> Result<Value, InspectErr
     }
     checks.push(check("food", food > 0.0, food, None));
     Ok(json!({
+        "kind": "coral",
         "name": sp.name,
         "latin": sp.latin,
         "origin": sp.origin,
@@ -267,6 +429,9 @@ pub const SNAP_CELLS: usize = 10;
 /// and current against the species' needs, all for the snapped place (for the asked one
 /// without a snap).
 fn fit(world: &World, known: &Known, name: &str, layer: Layer, x: usize, y: usize) -> Result<Value, InspectError> {
+    if sold_animal_index(world, name).is_some() {
+        return Err(InspectError::BadRequest(format!("{name} is an animal; corals only")));
+    }
     let i = species_index(world, name)?;
     let occ = &world.corals.occ[layer as usize];
     if x >= occ.w || y >= occ.h {
@@ -318,6 +483,9 @@ fn fit(world: &World, known: &Known, name: &str, layer: Layer, x: usize, y: usiz
 /// `{ "rock": [x, y, code, ...], "front": [...], "full": bool }`, `full` when the tank holds as
 /// many coral patches as it may (`Places::full`).
 fn places_of(world: &World, known: &Known, name: &str) -> Result<Value, InspectError> {
+    if sold_animal_index(world, name).is_some() {
+        return Err(InspectError::BadRequest(format!("{name} is an animal; corals only")));
+    }
     let i = species_index(world, name)?;
     let spots = known.spots.get(i).ok_or_else(|| InspectError::Internal(format!("no places kept for species {i}")))?;
     let list = |layer: Layer| -> Vec<u32> {
@@ -2116,5 +2284,61 @@ mod tests {
         let fy = (0..w.front.h).find(|&y| w.front.kind(x, y) != CellKind::Water).unwrap();
         let sand = answer(&w, &Question::Cell { x, y: fy }, false).unwrap();
         assert!(sand["current"]["front"].is_null(), "{}", sand["current"]);
+    }
+
+    #[test]
+    fn species_list_includes_corals_and_sold_animals() {
+        let w = crate::test_world::small(3, 0);
+        let list = answer(&w, &Question::SpeciesList, false).unwrap();
+        let arr = list.as_array().unwrap();
+        let poc = arr.iter().find(|s| s["name"] == "pocillopora_damicornis").unwrap();
+        assert_eq!(poc["kind"], "coral");
+        let tro = arr.iter().find(|s| s["name"] == "trochus").expect("trochus in species list");
+        assert_eq!(tro["kind"], "animal");
+        assert!(tro["represents"].as_u64().unwrap() >= 1);
+        assert!(arr.iter().all(|s| s["name"] != "tisbe"), "unsold tisbe not listed");
+    }
+
+    #[test]
+    fn animal_species_sheet_checks_thresholds_accurately() {
+        let mut w = crate::test_world::small(3, 0);
+        w.animals.foragers.clear();
+        // Give one rock slot rich grazeable film above graze_refuge so food is met
+        let vol = w.volumes();
+        let slot = (0..w.grid.n_slots()).find(|&s| vol.crowd_m3[s] > 0.0).unwrap();
+        if let Some(st) = w.reg.strains.iter_mut().find(|s| s.has(Ability::Photo)) {
+            st.pore_c[slot] = 10.0 * w.params.microbe.graze_refuge * vol.crowd_m3[slot];
+        }
+        let v = answer(&w, &Question::Species { name: "trochus".into() }, false).unwrap();
+        assert_eq!(v["kind"], "animal");
+        assert!(!v["sheet"]["summary"].as_str().unwrap_or("").is_empty());
+        let check = |v: &Value, name: &str| {
+            v["checks"].as_array().unwrap().iter().find(|c| c["need"] == name).unwrap().clone()
+        };
+        assert_eq!(check(&v, "temperature")["met"], true);
+        assert_eq!(check(&v, "oxygen")["met"], true);
+        assert_eq!(check(&v, "ammonia")["met"], true);
+        assert_eq!(check(&v, "nitrite")["met"], true);
+        assert_eq!(check(&v, "food")["met"], true);
+        assert_eq!(check(&v, "stocking")["met"], true);
+
+        // Elevated TAN above advice limit (0.0118) fails ammonia check even though below tan_tol (1.2)
+        let f_tan = Field::Tan as usize;
+        w.pool[f_tan] = 0.02 * vol.pool_m3;
+        // Low O2 (0.09 < 2 * o2_min = 0.12) fails oxygen check
+        let f_o2 = Field::O2 as usize;
+        w.pool[f_o2] = 0.09 * vol.pool_m3;
+        let bad = answer(&w, &Question::Species { name: "trochus".into() }, false).unwrap();
+        assert_eq!(check(&bad, "ammonia")["met"], false);
+        assert_eq!(check(&bad, "oxygen")["met"], false);
+    }
+
+    #[test]
+    fn species_fit_and_places_reject_animal_species_cleanly() {
+        let w = crate::test_world::small(3, 0);
+        let fit = answer(&w, &Question::Fit { name: "trochus".into(), layer: Layer::Rock, x: 0, y: 0 }, false);
+        assert!(matches!(fit, Err(InspectError::BadRequest(_))), "{fit:?}");
+        let places = answer(&w, &Question::Places { name: "trochus".into() }, false);
+        assert!(matches!(places, Err(InspectError::BadRequest(_))), "{places:?}");
     }
 }

@@ -33,22 +33,39 @@ const pigments = ["None", "Brown", "Red", "Green"];
 // from hello; fast forward progress comes in steps
 let stepsPerDay = 8640;
 // the protocol this page reads; it does not go on with any other
-const PROTOCOL = 4;
+const PROTOCOL = 11;
 
 // One slot's readings from /api/cell: pore water in mol/m3 of that slot's own water, strains in mol C.
 function slotText(r) {
-  const pore = Object.entries(r.pore).map(([k, v]) => "  " + k.padEnd(6) + " " + Number(v).toPrecision(4));
-  const strains = r.strains.map((s) => "  #" + String(s.id).padEnd(5) + " " + Number(s.mol_c).toExponential(3));
-  return "pore water, mol/m3:\n" + pore.join("\n") + "\nstrains, mol C:\n" +
+  const pore = Object.entries(r.pore || {}).map(([k, v]) => "  " + k.padEnd(6) + " " + Number(v).toPrecision(4));
+  const strains = (r.strains || []).map((s) => "  #" + String(s.id).padEnd(5) + " " + Number(s.mol_c).toExponential(3));
+  let out = "pore water, mol/m3:\n" + pore.join("\n") + "\nstrains, mol C:\n" +
     (strains.length ? strains.join("\n") : "  none");
+  if (r.copepods) {
+    out += "\ncopepods: " + Number(r.copepods.young || 0).toFixed(1) + " young, " +
+      Number(r.copepods.adult || 0).toFixed(1) + " adult (" + Number(r.copepods.c || 0).toExponential(2) + " mol C)";
+  }
+  return out;
 }
 
 function cellText(c) {
   const head = "cell (" + c.x + ", " + c.y + "), " + c.kind;
-  if (c.kind === "water") return head + "\nPAR " + Number(c.par).toFixed(1) + " umol/m2/s";
-  if (c.kind !== "rock") return head + "\n" + slotText(c);
-  // a rock cell: the surface's readings, then the inside's
-  return head + "\nsurface\n" + slotText(c) + "\ninside\n" + (c.inside ? slotText(c.inside) : "  (none)");
+  let out = head;
+  if (c.kind === "water") {
+    out += "\nPAR " + Number(c.par).toFixed(1) + " umol/m2/s";
+  } else if (c.kind !== "rock") {
+    out += "\n" + slotText(c);
+  } else {
+    // a rock cell: the surface's readings, then the back and inside
+    out += "\nsurface\n" + slotText(c);
+    if (c.back) out += "\nback\n" + slotText(c.back);
+    out += "\ninside\n" + (c.inside ? slotText(c.inside) : "  (none)");
+  }
+  if (c.glass && c.glass.strains) {
+    const gs = c.glass.strains.map((s) => "  #" + String(s.id).padEnd(5) + " " + Number(s.mol_c).toExponential(3));
+    out += "\nfront glass\n" + (gs.length ? gs.join("\n") : "  none");
+  }
+  return out;
 }
 
 el("ask").onsubmit = async (e) => {
@@ -66,10 +83,13 @@ el("ask").onsubmit = async (e) => {
 };
 
 function show(f) {
-  const ff = f.mode === "Live" ? null : f.mode.FastForward;
+  const ff = f.mode && typeof f.mode === "object" ? f.mode.FastForward : null;
+  const ri = f.mode && typeof f.mode === "object" ? f.mode.RunIn : null;
   const mode = ff
     ? "fast forward, day " + (ff.done / stepsPerDay).toFixed(1) + " of " + (ff.total / stepsPerDay).toFixed(1)
-    : f.behind_s > 0 ? "live, catching up " + (f.behind_s / 3600).toFixed(1) + " h" : "live";
+    : ri
+      ? (ri.failed ? "run-in failed (day " + ri.max_days + ")" : "run-in, day " + ri.day + " of " + ri.max_days)
+      : f.behind_s > 0 ? "live, catching up " + (f.behind_s / 3600).toFixed(1) + " h" : "live";
   el("tank").textContent =
     "step " + f.step + "   " + new Date(f.unix_s * 1000).toISOString() + "   " + mode +
     (f.storage_error ? "\nstorage error: " + f.storage_error : "");
@@ -100,6 +120,10 @@ function connect() {
           PROTOCOL + " only. Reload the page.";
         ws.onclose = null;
         ws.close();
+        return;
+      }
+      if (m.mode === "NoTank") {
+        el("status").textContent = "connected: protocol " + m.protocol + ", no aquarium";
         return;
       }
       stepsPerDay = m.steps_per_day || stepsPerDay;

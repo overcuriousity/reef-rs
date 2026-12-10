@@ -20,9 +20,9 @@
 <button type="button" data-panel="readouts">Readouts</button>
 <button type="button" data-panel="layers">Layers</button>
 <button type="button" data-panel="species">Species</button>
+<button type="button" data-panel="shop">Shop</button>
 <button type="button" data-panel="care" class="keeper" hidden>Care</button>
 <button type="button" data-panel="lamp" class="keeper" hidden>Lamp</button>
-<button type="button" data-panel="shop" class="keeper" hidden>Shop</button>
 <button type="button" data-panel="fastforward" class="keeper" hidden>Fast forward</button>
 <button type="button" data-panel="aquarium" class="keeper" hidden>Aquarium</button>
 <button type="button" data-k="lock" class="lock" aria-label="Key" aria-pressed="false"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="7" width="10" height="7"/><path class="shackle" d="M5 7V5a3 3 0 0 1 6 0v2"/></svg></button>
@@ -33,6 +33,7 @@
 <span data-k="result" class="result" role="status"></span>
 </form>
 <p id="caption" role="status"></p>
+<button type="button" id="zoom-badge" hidden aria-label="Reset zoom">1×</button>
 <section id="readouts" class="panel" aria-label="Readouts" hidden>
 <h2>Readouts</h2>
 <p><span data-r="time"></span><br><span data-r="mode"></span></p>
@@ -60,12 +61,16 @@
 </section>
 <section id="layers" class="panel" aria-label="Layers" hidden>
 <h2>Layers</h2>
-<label class="row"><span class="title">brightness</span><input type="range" min="100" max="300" step="10" value="100" data-view="brightness" aria-label="brightness"><output data-view="brightness-value">100 %</output></label>
-<label class="row"><span class="title">pumps</span><input type="checkbox" checked data-view="pumps" aria-label="pumps"></label>
+<h3>Overlays</h3>
 <div data-l="list"></div>
 <div data-l="depth" class="depth" hidden aria-label="Depth layers of the current"></div>
+<div data-l="surface" class="depth" hidden aria-label="Microbe surface"></div>
 <div data-l="legend" hidden><span data-l="lo"></span><span data-l="ramp"></span><span data-l="hi"></span></div>
 <p class="note bad" data-l="note"></p>
+<h3>View</h3>
+<label class="row"><span class="title">Brightness</span><input type="range" min="100" max="300" step="10" value="100" data-view="brightness" aria-label="Brightness"><output data-view="brightness-value">100 %</output></label>
+<label class="row"><span class="title">Turbines</span><input type="checkbox" data-view="pumps" aria-label="Turbines"></label>
+<div class="row"><span class="title">Zoom</span><output data-view="zoom-value">1×</output><button type="button" data-view="zoom-reset">1×</button></div>
 </section>
 <section id="inspector" class="panel left" aria-label="Inspector" hidden>
 <h2><span data-i="title"></span> <button type="button" data-i="close">Close</button></h2>
@@ -73,15 +78,22 @@
 <div data-i="body"></div>
 </section>
 <section id="species" class="panel quiet" aria-label="Species" hidden>
-<h2><button type="button" data-s="back" hidden>All species</button><span data-s="title">Species</span></h2>
+<h2><span data-s="title">Species</span></h2>
 <p data-s="note" class="note"></p>
 <div data-s="body"></div>
 </section>
 <section id="shop" class="panel quiet" aria-label="Shop" hidden>
 <h2>Shop</h2>
+<p data-shop="readonly" class="shop-readonly" hidden>Read-only · unlock to buy</p>
+<p class="shop-search"><input type="search" data-shop="search" placeholder="Search species..." aria-label="Search species"></p>
+<div data-shop="layer" class="layer-toggle" role="group" aria-label="Layer a frag goes into" hidden>
+<span class="title">Into</span>
+<button type="button" data-layer="front" aria-pressed="false">Front</button>
+<button type="button" data-layer="rock" aria-pressed="true">Middle</button>
+<span data-shop="layer-cue" class="layer-cue">Middle (rock)</span>
+</div>
 <p data-shop="result" class="result" role="status"></p>
 <p data-shop="note" class="note"></p>
-<p data-shop="layer" class="layer-toggle" role="group" aria-label="Layer a frag goes into">Into: <button type="button" data-layer="front" aria-pressed="false">Front</button> <button type="button" data-layer="rock" aria-pressed="true">Middle</button></p>
 <div data-shop="cards" class="cards"></div>
 </section>
 <section id="aquarium" class="panel" aria-label="Aquarium" hidden>
@@ -97,10 +109,11 @@
 <p><button type="button" data-a="export">Save to file</button></p>
 <p><label>Load from file <input data-a="import" type="file" accept=".reef"></label></p>
 </div>
-<form data-a="tz" class="row" hidden>
+<form data-a="tz" class="row tz-row" hidden>
 <span class="title">Time zone</span>
-<label><input data-a="tz-minutes" type="number" step="1" aria-label="Minutes east of UTC"> min east of UTC</label>
+<label><input data-a="tz-minutes" type="number" step="1" aria-label="Minutes east of UTC"> min</label>
 <button type="submit">Set</button>
+<button type="button" data-a="tz-local">Local</button>
 </form>
 <h3>Restore</h3>
 <ul data-a="list"></ul>
@@ -120,6 +133,8 @@
 <div data-lamp="caps"></div>
 <h3>By hand</h3>
 <div data-lamp="hand"></div>
+<h3>Moonlight</h3>
+<div data-lamp="moonlight"></div>
 </fieldset>
 <p data-lamp="result" class="result" role="status"></p>
 </section>

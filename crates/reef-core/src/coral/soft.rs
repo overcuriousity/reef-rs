@@ -615,6 +615,8 @@ mod tests {
             occ: [Occupancy::new(fw, fh), Occupancy::new(fw, fh)],
             today: Default::default(),
             yesterday: Default::default(),
+            today_by_species: Vec::new(),
+            yesterday_by_species: Vec::new(),
         };
         let behind = (layer == Layer::Front).then(|| Grid::new(W, H, vec![CellKind::Water; W * H]));
         // dark: a stalk goes straight on unless a test lights the tank

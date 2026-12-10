@@ -2,7 +2,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { defaultRocks, fourSeeds, ratioText, rockQuery, shapeLine, sizeOf, summaryOf } from "../client/js/newtank.js";
+import { NewTank, defaultRocks, fourSeeds, ratioText, rockQuery, shapeLine, sizeOf, summaryOf } from "../client/js/newtank.js";
+import { FakeDocument, settle } from "./fakedom.mjs";
 
 test("the_size_is_cells_metres_and_litres", () => {
   const reference = sizeOf(129.6, 65);
@@ -52,4 +53,20 @@ test("the_rock_follows_the_length_until_chosen_and_stays_in_range", () => {
   assert.deepEqual(rockQuery(9, 60), { rocks: 9, rock_height: 0.6 });
   assert.deepEqual(rockQuery(0, 10), { rocks: 1, rock_height: 0.3 });
   assert.deepEqual(rockQuery(30, 95), { rocks: 24, rock_height: 0.9 });
+});
+
+test("newtank_forwards_401_errors_to_onRefused", async () => {
+  const doc = new FakeDocument();
+  const root = doc.createElement("div");
+  const refused = [];
+  const api = {
+    getBlob: async () => { throw Object.assign(new Error("denied"), { status: 401, text: "wrong key" }); },
+    post: async () => { throw Object.assign(new Error("denied"), { status: 401, text: "wrong key" }); },
+  };
+  const nt = new NewTank(root, api, () => "k".repeat(24), () => null, () => {}, () => {}, (err) => refused.push(err.status));
+  await nt.draw();
+  nt.chosen = 0;
+  await nt.start();
+  await settle();
+  assert.deepEqual(refused, [401, 401]);
 });
