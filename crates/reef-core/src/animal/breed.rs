@@ -229,7 +229,7 @@ mod tests {
 
     #[test]
     fn a_thin_representative_pays_only_the_eggs_it_can() {
-        let def = &built_in_animals()[0];
+        let def = &crate::animal::species::tisbe_of(10);
         let head = crate::animal::species::tisbe_of(1);
         let mut b = well_fed(def);
         let mut rng = Rng::new(4, 4, 4);

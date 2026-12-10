@@ -4314,6 +4314,7 @@ mod tests {
     #[test]
     fn a_caught_representative_counts_ten_and_books_its_carbon() {
         let mut w = prey_world(0, 1.0);
+        w.animals.defs[0] = crate::animal::species::tisbe_of(10);
         let before_n = w.animals.list.len();
         let before_c: f64 = w.animals.list.iter().map(|a| a.carbon()).sum();
         coral_step_now(&mut w);
@@ -8826,6 +8827,7 @@ mod tests {
     fn a_new_tank_seeds_a_tenth_as_many_copepods_of_ten_times_the_carbon() {
         let w = crate::testutil::small_world_with_copepods(8);
         let mut ten = w.clone();
+        ten.animals.defs[0] = crate::animal::species::tisbe_of(10);
         ten.animals.list.clear();
         ten.seed_copepods();
         let mut one = w.clone();

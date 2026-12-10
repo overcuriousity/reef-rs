@@ -842,7 +842,7 @@ mod tests {
         let v: Value = serde_json::from_str(&encode_hello(&hello(&w, 20))).unwrap();
         let (tisbe, trochus) = (&v["animal_species"][0], &v["animal_species"][1]);
         assert_eq!((tisbe["sold"].as_bool(), tisbe["suggested"].is_null()), (Some(false), true));
-        assert_eq!(tisbe["represents"], 10);
+        assert_eq!(tisbe["represents"], 1);
         assert_eq!((trochus["name"].as_str(), trochus["plan"].as_str()), (Some("trochus"), Some("Forager")));
         assert_eq!((trochus["sold"].as_bool(), trochus["represents"].as_u64()), (Some(true), Some(3)));
         assert_eq!(trochus["stock"], 8);

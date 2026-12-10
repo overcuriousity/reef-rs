@@ -1116,7 +1116,7 @@ mod tests {
         let w = world(7);
         let a = &w.animals.list[2];
         let v = answer(&w, &Question::Animal { id: a.id as u32 }, false).unwrap();
-        assert_eq!(v["represents"], 10);
+        assert_eq!(v["represents"], 1);
         let dials = v["dials"].as_array().unwrap();
         let names: Vec<&str> = dials.iter().map(|d| d["name"].as_str().unwrap()).collect();
         assert_eq!(names, reef_core::animal::rule::Rule::Tisbe.dial_names());
@@ -1977,7 +1977,7 @@ mod tests {
         assert_eq!(v["feeding"]["groups"][0]["count"], 0);
         // no corals: the copepods the live rock brought are all that ask for food
         assert_eq!(v["feeding"]["groups"][1]["group"], "tisbe");
-        assert_eq!(v["feeding"]["groups"][1]["count"], 10 * w.animals.list.len(), "real copepods");
+        assert_eq!(v["feeding"]["groups"][1]["count"], w.animals.list.len(), "real copepods");
         assert_eq!(v["feeding"]["suggested_g_day"], v["feeding"]["groups"][1]["suggested_g_day"]);
         assert!(v["feeding"]["cap_g_day"].as_f64().unwrap() > 0.0);
         assert_eq!(v["water"]["readings"].as_array().unwrap().len(), 4);

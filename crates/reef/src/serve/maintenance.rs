@@ -485,7 +485,7 @@ mod tests {
         let share = w.animals.defs[0].body.feed_share;
         let carbon: f64 = w.animals.list.iter().map(|a| a.carbon()).sum();
         let groups = feeding_groups(&w);
-        assert_eq!((groups[1].group.as_str(), groups[1].count), ("tisbe", 10 * n), "real copepods");
+        assert_eq!((groups[1].group.as_str(), groups[1].count), ("tisbe", n), "real copepods");
         assert_eq!(groups[1].suggested_g_day, share * carbon / p.food_c);
         assert!(groups[1].suggested_g_day > 0.0);
         // without corals, the copepods alone are fed

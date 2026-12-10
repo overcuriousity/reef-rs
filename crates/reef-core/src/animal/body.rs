@@ -643,9 +643,8 @@ mod tests {
 
     #[test]
     fn a_representative_books_ten_times_one_animal() {
-        let ten = &built_in_animals()[0];
+        let ten = &crate::animal::species::tisbe_of(10);
         let one = &crate::animal::species::tisbe_of(1);
-        assert_eq!(ten.represents, 10);
         let a10 = Animal { c: ten.body.c_adult, reserve: 0.2 * ten.body.c_adult, ..animal(0, 1.0, 1.0) };
         let a1 = Animal { c: one.body.c_adult, reserve: 0.2 * one.body.c_adult, ..animal(0, 1.0, 1.0) };
         let mut pore = pool_env(0.2);
@@ -679,7 +678,7 @@ mod tests {
         // ten heads booked one after another, each taking at most half of what is left, take at
         // most 1 - 0.5^10 of a film; a representative of ten may take as much
         let (w, cache, slot) = film_world(0.0);
-        let mut hungry = built_in_animals()[0].clone();
+        let mut hungry = crate::animal::species::tisbe_of(10);
         hungry.body.graze_rate *= 1.0e9;
         let (ex, ey) = w.grid.cell_of(slot);
         let (fx, fy) = (ex * crate::config::FINE, ey * crate::config::FINE - 1);
