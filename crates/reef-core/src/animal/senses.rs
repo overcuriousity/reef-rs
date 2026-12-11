@@ -333,7 +333,7 @@ fn film_food(w: &World, cache: &Cache, def: &AnimalDef, slot: usize) -> f64 {
     let (Some(&crowd), Some(&pore)) = (cache.vol.crowd_m3.get(slot), cache.vol.pore_water_m3.get(slot)) else {
         return 0.0;
     };
-    let strains: f64 = reachable_c(w, cache, slot, &def.diet)
+    let strains: f64 = reachable_c(w, cache, slot, &def.diet, !def.deposit)
         .iter()
         .map(|(i, c)| film_weight(&def.diet, &w.reg.strains[*i]) * c)
         .sum();

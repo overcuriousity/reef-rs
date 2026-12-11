@@ -167,6 +167,10 @@ pub struct AnimalDef {
     /// (`senses::sense_rule`, the species rules) and flee; empty for one that eats no animal
     /// (owner, 2026-12-09: a predator sense for every species, used where its rule needs it).
     pub eats_animals: Vec<String>,
+    /// A deposit feeder (design 2026-12-11-stage3-patch3-detritus-loop-design.md, section 3):
+    /// it swallows the film with the sediment, so it does not spare strains that hold on firmly
+    /// (`body::reachable_c`); the film's refuge still holds. False for surface grazers.
+    pub deposit: bool,
     /// Per simulated animal: the file's per-head numbers through `per_representative`.
     pub body: AnimalBody,
     pub stages: Vec<StageDef>,
@@ -287,6 +291,8 @@ struct AnimalFile {
     pool: Option<PoolDef>,
     #[serde(default)]
     eats_animals: Vec<String>,
+    #[serde(default)]
+    deposit: bool,
     body: AnimalBody,
     #[serde(rename = "stage")]
     stages: Vec<StageDef>,
@@ -408,6 +414,7 @@ impl AnimalDef {
             pool: f.pool,
             represents: f.represents,
             eats_animals: f.eats_animals,
+            deposit: f.deposit,
             body: f.body.per_representative(f.represents),
             stages: f.stages,
             diet: Diet { foods: f.foods.into_iter().map(|e| (e.food, e.weight)).collect() },
