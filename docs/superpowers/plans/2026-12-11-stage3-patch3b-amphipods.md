@@ -485,3 +485,11 @@ Every deviation from this plan during execution, with its reason and the commit 
 - Task 5 (ruling): the amphipod's `feed_share` (0.05, the plan's) joins the feeder's day; its
   source text said keepers do not feed amphipods, which contradicted the number, and now names
   keepers feeding pod populations.
+- Task 6 (ruling): the amphipod is drawn at the other animals' art scale, 1.5 mm an art pixel
+  (capitella.js, trochus.js, animals.js), not the brief's "3 art pixels a mm as the worm's
+  scale" (the worm is not drawn at that scale): 7 × 3 art pixels with antennae and curled tail.
+  Two views only, facing right or left by the heading's sign along x (straight up or down
+  faces right); drawn opaque, its paleness standing for its translucency.
+- Task 6 (finding): `the_animals_layer_counts_hidden_amphipods` passed on first run: the layer
+  already sums every species' pools; it pins the behaviour. The page already drew layer-3
+  animals in the front pass (animals.js), so glass copepods and amphipods needed no change.
