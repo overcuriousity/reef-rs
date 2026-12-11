@@ -1465,6 +1465,21 @@ mod tests {
     }
 
     #[test]
+    fn the_animals_layer_counts_hidden_amphipods() {
+        let w = world(7);
+        let sp = w.animals.defs.iter().position(|d| d.name == "elasmopus").unwrap();
+        let rep = f64::from(w.animals.defs[sp].represents);
+        let hidden: f64 = w.animals.pools.iter().filter(|p| usize::from(p.species) == sp).map(|p| p.heads()).sum();
+        let out = w.animals.list.iter().filter(|a| usize::from(a.species) == sp).count() as f64 * rep;
+        assert!(hidden > 0.0, "a new tank's rock brings amphipods");
+        let v = answer(&w, &Question::Layer { name: "animals".into() }, false).unwrap();
+        assert_eq!(v["species"][sp]["name"], "elasmopus");
+        let heads = v["species"][sp]["heads"].as_array().unwrap();
+        let sum: u64 = heads.iter().map(|h| h.as_u64().unwrap()).sum();
+        assert_eq!(sum, (hidden + out).round() as u64);
+    }
+
+    #[test]
     fn whole_heads_keep_the_sum_and_go_where_most_are() {
         assert_eq!(whole_heads(&[0.3, 0.3, 0.3, 0.1]), vec![1, 0, 0, 0]);
         assert_eq!(whole_heads(&[0.2, 0.45, 0.35]), vec![0, 1, 0]);
