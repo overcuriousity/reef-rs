@@ -318,6 +318,12 @@ the rock's insides and the sand, deposit-feeds on dead material and films, and i
 live rock (a hundredth of that into migrated tanks); the grazers' stand-in death is removed
 everywhere. Open for the owner: worms spread under one per pool site never come out
 (`pool::release`) and breed slowly by the pools' mating factor (`docs/handoff-stage3-patch3.md`).
+
+**When predators come (patch 5): revisit the share outside.** The swarm species' share outside
+(about 1 % by day, more at night by `night_emerge`) is a fixed target chosen for a tank without
+predators (owner, 2026-12-11). Rough field bounds put reef night swimmers far lower (under 0.4 %
+of rubble copepods, at most about 6 % of amphipods); reef hiding is driven by fish. With
+predators in the tank, hiding is to follow predation instead (plan 3b, Decisions).
 Next: plan 3b, the amphipod.
 
 ## 10. After stage 3

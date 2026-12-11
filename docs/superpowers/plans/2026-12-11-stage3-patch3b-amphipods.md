@@ -435,3 +435,13 @@ Every deviation from this plan during execution, with its reason and the commit 
   release and mating in the shared pool code (Task 1).
 - 2026-12-11, before execution (owner): snails, Tisbe and amphipods climb the front glass (Task
   2). The snails already did; the flag moves onto `Animal` and the movement is shared.
+- 2026-12-11, before execution (owner): mating counts the heads over the sites a hidden adult
+  crawls between broods (Task 1 as written), not only the pool and its direct neighbours.
+- 2026-12-11, before execution (owner): the share outside stays about 1 % by day for Tisbe and
+  the amphipod, with `night_emerge` 3 and 5. No measured share exists; rough field bounds
+  (Alldredge & King 1977, snippet, against Kramer et al. 2014) put night swimmers at under
+  0.4 % of rubble copepods and at most about 6 % of amphipods, but traps count only swimmers and
+  reef hiding is driven by fish, which the tank lacks until patch 5. Tisbe's night swimming
+  (about 3 % against the 0.4 % bound) is reported by the multi-day check as a finding, not
+  changed in 3b. **Subject to change as soon as predators come (patch 5): hiding is then to
+  follow predation, not a fixed share.**
