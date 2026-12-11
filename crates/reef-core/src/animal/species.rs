@@ -247,6 +247,18 @@ impl SpawnDef {
 /// How a swarm species hides in pools on the surfaces of rock and sand and comes out of them
 /// (design 2026-12-10-copepod-pools-design.md): the hidden animals are numbers per surface slot,
 /// those outside single animals.
+/// Where a swarm species' pools may lie (design 2026-12-11-stage3-patch3-detritus-loop-design.md,
+/// section 2).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+pub enum Reach {
+    /// The surface slots of rock and sand and the rock's face, where an animal can stand (Tisbe).
+    #[default]
+    Surface,
+    /// Those and every rock slot (porous and inside) and sand slot of both layers: a burrowing
+    /// animal (the bristle worm). Its pools breathe their slot's pore water.
+    Burrow,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PoolDef {
@@ -258,6 +270,9 @@ pub struct PoolDef {
     pub night_emerge: f64,
     /// The rate hidden animals crawl to one neighbouring pool, per day.
     pub diffuse_per_day: f64,
+    /// Where its pools may lie; a plain name in the file, `Surface` when left out.
+    #[serde(default)]
+    pub reach: Reach,
 }
 
 #[derive(Deserialize)]
@@ -371,7 +386,7 @@ impl AnimalDef {
         }
         for at in ["spawn", "pool"] {
             if let Some(toml::Value::Table(t)) = table.get_mut(at) {
-                let keys: Vec<String> = t.keys().cloned().collect();
+                let keys: Vec<String> = t.keys().filter(|k| k.as_str() != "reach").cloned().collect();
                 let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
                 plain_keys(t, &keys, at)?;
             }

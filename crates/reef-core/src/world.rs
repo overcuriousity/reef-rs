@@ -212,15 +212,17 @@ pub(crate) struct Sensed {
     exprs: Vec<Vec<[f32; N_OUT]>>,
 }
 
-/// A surface slot where hidden swarm animals may live in a pool (`animal::pool`): its layer,
-/// whether it is a face slot, and the fine cells where an animal stands on it (none for a pool
-/// whose surface was overgrown).
+/// A slot where hidden swarm animals may live in a pool (`animal::pool`): its layer, whether it
+/// is a face slot, the fine cells where an animal stands on it (none for a pool whose surface
+/// was overgrown, and none for a burrow site), and whether it is a burrow site: a rock or sand
+/// slot no animal stands beside, reached only by a burrowing species (`species::Reach::Burrow`).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PoolSite {
     pub slot: u32,
     pub layer: crate::animal::Layer3,
     pub face: bool,
     pub cells: Vec<(u16, u16)>,
+    pub burrow: bool,
 }
 
 #[derive(Clone)]
@@ -229,6 +231,10 @@ pub(crate) struct Cache {
     /// as slot pairs (`World::pool_sites`).
     pub(crate) pool_sites: Vec<PoolSite>,
     pub(crate) pool_pairs: Vec<(u32, u32)>,
+    /// The pairs only burrowing species crawl along besides `pool_pairs`: neighbouring rock and
+    /// sand slots, each rock slot with its inside, the face with its inside, and the insides of
+    /// neighbouring rock cells, each within its layer (`World::pool_sites`).
+    pub(crate) burrow_pairs: Vec<(u32, u32)>,
     pub(crate) vol: Volumes,
     full_pool_m3: f64,
     pairs: Vec<(u32, u32)>,
@@ -713,14 +719,22 @@ impl World {
     /// pools already held that no cell reaches any more. Two sites neighbour each other when a
     /// cell of one is 4-adjacent to a cell of the other in the same layer, or a face cell to a
     /// cell of the rock layer's outline; a site with no cell neighbours the sites with a cell in
-    /// or beside its environment cell. Empty while no species hides in pools.
-    pub(crate) fn pool_sites(&self) -> (Vec<PoolSite>, Vec<(u32, u32)>) {
+    /// or beside its environment cell. Empty while no species hides in pools. While a species
+    /// burrows (`species::Reach::Burrow`), every other rock slot (porous and inside, not the
+    /// face) and sand slot of both layers is a burrow site, and the burrow pairs join them
+    /// (`Cache::burrow_pairs`); otherwise there are none.
+    pub(crate) fn pool_sites(&self) -> (Vec<PoolSite>, Vec<(u32, u32)>, Vec<(u32, u32)>) {
         use crate::animal::Layer3;
         use crate::animal::pool::{face_cells, surface_cells};
         use std::collections::{BTreeMap, BTreeSet, HashMap};
         if self.animals.defs.iter().all(|d| d.pool.is_none()) {
-            return (Vec::new(), Vec::new());
+            return (Vec::new(), Vec::new(), Vec::new());
         }
+        let burrows = self
+            .animals
+            .defs
+            .iter()
+            .any(|d| d.pool.as_ref().is_some_and(|p| p.reach == crate::animal::species::Reach::Burrow));
         let tags = [
             (Layer3::Rock, false, surface_cells(self, Layer3::Rock)),
             (Layer3::Front, false, surface_cells(self, Layer3::Front)),
@@ -739,7 +753,7 @@ impl World {
             for &(x, y, slot) in cells {
                 sites
                     .entry(slot)
-                    .or_insert_with(|| PoolSite { slot, layer: *layer, face: *face, cells: Vec::new() })
+                    .or_insert_with(|| PoolSite { slot, layer: *layer, face: *face, cells: Vec::new(), burrow: false })
                     .cells
                     .push((x, y));
                 let near = [(x.wrapping_add(1), y), (x, y.wrapping_add(1)), (x.wrapping_sub(1), y), (x, y.wrapping_sub(1))];
@@ -756,19 +770,55 @@ impl World {
             }
         }
         let n_rock = self.grid.n_slots() as u32;
+        let mut burrow_pairs: BTreeSet<(u32, u32)> = BTreeSet::new();
+        if burrows {
+            for (grid, base, layer) in [(&self.grid, 0u32, Layer3::Rock), (&self.front, n_rock, Layer3::Front)] {
+                for slot in 0..grid.n_slots() {
+                    if grid.is_face(slot) {
+                        continue;
+                    }
+                    let (x, y) = grid.cell_of(slot);
+                    if matches!(grid.kind(x, y), CellKind::Rock | CellKind::Sand) {
+                        let at = slot as u32 + base;
+                        sites.entry(at).or_insert_with(|| PoolSite {
+                            slot: at,
+                            layer,
+                            face: false,
+                            cells: Vec::new(),
+                            burrow: true,
+                        });
+                    }
+                }
+                let mut join = |a: u32, b: u32| {
+                    if a != b {
+                        burrow_pairs.insert(((a.min(b)) + base, (a.max(b)) + base));
+                    }
+                };
+                for (a, b) in grid.porous_pairs() {
+                    join(a, b);
+                    if let (Some(ia), Some(ib)) = (grid.inside_of(a as usize), grid.inside_of(b as usize)) {
+                        join(ia as u32, ib as u32);
+                    }
+                }
+                for (a, b) in grid.inside_pairs().into_iter().chain(grid.face_inside_pairs()) {
+                    join(a, b);
+                }
+            }
+        }
         for p in &self.animals.pools {
             sites.entry(p.slot).or_insert_with(|| PoolSite {
                 slot: p.slot,
                 layer: if p.slot < n_rock { Layer3::Rock } else { Layer3::Front },
                 face: false,
                 cells: Vec::new(),
+                burrow: false,
             });
         }
         // a site with no cell left (overgrown) keeps as neighbours the sites with a cell in or
         // beside its environment cell, on its own side of the front layer
         let near: Vec<(u32, (usize, usize), bool)> = sites
             .values()
-            .filter(|s| s.cells.is_empty())
+            .filter(|s| s.cells.is_empty() && !s.burrow)
             .filter_map(|s| {
                 let (grid, local, front) = if s.slot < n_rock {
                     (&self.grid, s.slot as usize, false)
@@ -788,7 +838,9 @@ impl World {
                 }
             }
         }
-        (sites.into_values().collect(), pairs.into_iter().collect())
+        // a pair both lists hold is crawled along once
+        let burrow_pairs = burrow_pairs.difference(&pairs).copied().collect();
+        (sites.into_values().collect(), pairs.into_iter().collect(), burrow_pairs)
     }
 
     /// Gives every pool site of `cache` a pool of every species that hides in pools (empty, with
@@ -798,14 +850,18 @@ impl World {
     pub(crate) fn sync_pools(&mut self, cache: &Cache) {
         use crate::animal::pool::{EMPTY_HEADS, Pool};
         use crate::inventory::{BIOMASS_N_PER_C, BIOMASS_P_PER_C};
-        let species: Vec<(u16, crate::animal::rule::Dials)> = self
+        use crate::animal::species::Reach;
+        let species: Vec<(u16, crate::animal::rule::Dials, bool)> = self
             .animals
             .defs
             .iter()
             .enumerate()
-            .filter(|(_, d)| d.pool.is_some())
-            .map(|(i, d)| (i as u16, crate::animal::rule::starting_dials(&d.dials)))
+            .filter_map(|(i, d)| {
+                let burrows = d.pool.as_ref()?.reach == Reach::Burrow;
+                Some((i as u16, crate::animal::rule::starting_dials(&d.dials), burrows))
+            })
             .collect();
+        let burrower = |sp: u16| species.iter().any(|&(s, _, b)| s == sp && b);
         if species.is_empty() {
             return;
         }
@@ -815,10 +871,13 @@ impl World {
                 .binary_search_by_key(&slot, |s| s.slot)
                 .is_ok_and(|i| !cache.pool_sites[i].cells.is_empty())
         };
+        let burrow_site = |slot: u32| {
+            cache.pool_sites.binary_search_by_key(&slot, |s| s.slot).is_ok_and(|i| cache.pool_sites[i].burrow)
+        };
         let mut pools = std::mem::take(&mut self.animals.pools);
         let mut left = 0.0;
         pools.retain(|p| {
-            let keep = p.heads() >= EMPTY_HEADS || standable(p.slot);
+            let keep = p.heads() >= EMPTY_HEADS || standable(p.slot) || (burrower(p.species) && burrow_site(p.slot));
             if !keep {
                 left += p.carbon();
             }
@@ -832,8 +891,9 @@ impl World {
         let held: std::collections::HashSet<(u32, u16)> = pools.iter().map(|p| (p.slot, p.species)).collect();
         let before = pools.len();
         for site in &cache.pool_sites {
-            for &(sp, dials) in &species {
-                if !site.cells.is_empty() && !held.contains(&(site.slot, sp)) {
+            for &(sp, dials, burrows) in &species {
+                let reaches = !site.cells.is_empty() || (burrows && site.burrow);
+                if reaches && !held.contains(&(site.slot, sp)) {
                     pools.push(Pool::new(sp, site.slot, dials));
                 }
             }
@@ -971,9 +1031,12 @@ impl World {
         for (sp, def) in self.animals.defs.iter().enumerate() {
             let Some(pd) = &def.pool else { continue };
             let sp = sp as u16;
+            let burrows = pd.reach == crate::animal::species::Reach::Burrow;
+            let extra: &[(u32, u32)] = if burrows { &cache.burrow_pairs } else { &[] };
             let pairs: Vec<(u32, u32)> = cache
                 .pool_pairs
                 .iter()
+                .chain(extra)
                 .filter_map(|&(a, b)| Some((*index.get(&(a, sp))?, *index.get(&(b, sp))?)))
                 .collect();
             if !pairs.is_empty() && pd.diffuse_per_day > 0.0 {
@@ -1730,10 +1793,11 @@ impl World {
         for &(slot, _) in surface.iter().filter(|(slot, _)| walkers || *slot < glass) {
             stand_in[slot] = false;
         }
-        let (pool_sites, pool_pairs) = self.pool_sites();
+        let (pool_sites, pool_pairs, burrow_pairs) = self.pool_sites();
         let mut cache = Cache {
             pool_sites,
             pool_pairs,
+            burrow_pairs,
             full_pool_m3: self.full_pool_m3(),
             pairs,
             diffusion,
@@ -5152,6 +5216,107 @@ mod tests {
         use crate::animal::rule::DIAL_NIGHT_LIGHT;
         w.animals.pools.iter_mut().for_each(|p| p.dials.0[DIAL_NIGHT_LIGHT] = v);
         w.animals.list.iter_mut().for_each(|a| a.dials.0[DIAL_NIGHT_LIGHT] = v);
+    }
+
+    /// The small world with a second, burrowing copy of Tisbe (species 1 after Tisbe in the
+    /// defs: its pools reach rock insides and sand, design 2026-12-11 section 2).
+    fn burrow_world(seed: u64) -> (World, u16) {
+        let mut w = crate::testutil::small_world(seed);
+        let mut d = w.animals.defs[0].clone();
+        d.name = "burrower".into();
+        d.pool.as_mut().unwrap().reach = crate::animal::species::Reach::Burrow;
+        w.animals.defs.push(d);
+        w.animals.today_by_species.resize(w.animals.defs.len(), Default::default());
+        w.animals.yesterday_by_species.resize(w.animals.defs.len(), Default::default());
+        let sp = (w.animals.defs.len() - 1) as u16;
+        (w, sp)
+    }
+
+    /// Every rock slot (porous and inside) and sand slot of both layers, in world numbering.
+    fn burrowable_slots(w: &World) -> std::collections::BTreeSet<u32> {
+        let mut all = std::collections::BTreeSet::new();
+        for (grid, base) in [(&w.grid, 0usize), (&w.front, w.grid.n_slots())] {
+            for slot in 0..grid.n_slots() {
+                if grid.is_face(slot) {
+                    continue;
+                }
+                let (x, y) = grid.cell_of(slot);
+                if matches!(grid.kind(x, y), CellKind::Rock | CellKind::Sand) {
+                    all.insert((slot + base) as u32);
+                }
+            }
+        }
+        all
+    }
+
+    #[test]
+    fn burrow_sites_cover_every_inside_and_sand_slot() {
+        let (w, _) = burrow_world(3);
+        let cache = w.build_cache();
+        let sites: std::collections::BTreeSet<u32> = cache.pool_sites.iter().map(|s| s.slot).collect();
+        let want = burrowable_slots(&w);
+        assert!(want.iter().all(|s| sites.contains(s)), "every rock and sand slot is a site");
+        assert!(w.grid.n_inside() > 0);
+        for s in &cache.pool_sites {
+            assert_eq!(s.burrow, s.cells.is_empty() && want.contains(&s.slot), "site {}", s.slot);
+        }
+        // without a burrowing species there is none
+        let plain = crate::testutil::small_world(3).build_cache();
+        assert!(plain.pool_sites.iter().all(|s| !s.burrow) && plain.burrow_pairs.is_empty());
+    }
+
+    #[test]
+    fn burrow_pairs_stay_within_their_layer() {
+        let (w, _) = burrow_world(3);
+        let cache = w.build_cache();
+        let n_rock = w.grid.n_slots() as u32;
+        assert!(!cache.burrow_pairs.is_empty());
+        let insides = cache.burrow_pairs.iter().filter(|&&(a, b)| w.is_inside(a as usize) && w.is_inside(b as usize)).count();
+        assert!(insides > 0, "insides of neighbouring rock cells are joined");
+        for &(a, b) in &cache.burrow_pairs {
+            assert!(a < b, "sorted pair");
+            assert_eq!(a < n_rock, b < n_rock, "pair ({a}, {b}) crosses the layers");
+            assert!((b as usize) < w.glass_base(), "no glass");
+        }
+        let surface: std::collections::HashSet<&(u32, u32)> = cache.pool_pairs.iter().collect();
+        assert!(cache.burrow_pairs.iter().all(|p| !surface.contains(p)), "no pair is counted twice");
+    }
+
+    #[test]
+    fn a_surface_species_has_no_pool_at_a_burrow_site() {
+        let (mut w, sp) = burrow_world(3);
+        let cache = w.build_cache();
+        w.sync_pools(&cache);
+        let mut plain = crate::testutil::small_world(3);
+        let plain_cache = plain.build_cache();
+        plain.sync_pools(&plain_cache);
+        let tisbe: Vec<u32> = w.animals.pools.iter().filter(|p| p.species == 0).map(|p| p.slot).collect();
+        let before: Vec<u32> = plain.animals.pools.iter().map(|p| p.slot).collect();
+        assert_eq!(tisbe, before, "Tisbe's pools are unchanged");
+        let burrow: std::collections::BTreeSet<u32> = w.animals.pools.iter().filter(|p| p.species == sp).map(|p| p.slot).collect();
+        assert!(cache.pool_sites.iter().all(|s| burrow.contains(&s.slot)), "the burrower has a pool at every site");
+        // an empty pool at a burrow site is kept
+        w.sync_pools(&cache);
+        assert_eq!(w.animals.pools.iter().filter(|p| p.species == sp).count(), burrow.len());
+    }
+
+    #[test]
+    fn burrow_pools_survive_a_renumbering_with_their_matter() {
+        let (mut w, sp) = burrow_world(3);
+        let cache = w.build_cache();
+        w.sync_pools(&cache);
+        let site = cache.pool_sites.iter().find(|s| s.burrow && w.is_inside(s.slot as usize)).unwrap().slot;
+        let i = w.animals.pools.iter().position(|p| p.slot == site && p.species == sp).unwrap();
+        let c = 50.0 * w.animals.defs[sp as usize].body.c_adult;
+        w.animals.pools[i].adult = crate::animal::pool::Heads { n: 50.0, c, reserve: 0.2 * c, harm: 0.0 };
+        let carbon: f64 = w.animals.pools.iter().map(|p| p.carbon()).sum();
+        let n = w.n_slots();
+        let map: Vec<Option<usize>> = std::iter::once(None).chain((0..n).map(Some)).collect();
+        w.renumber_slots(&map);
+        let p = w.animals.pools.iter().find(|p| p.slot == site + 1 && p.species == sp).expect("followed its slot");
+        assert_eq!(p.adult.n, 50.0);
+        let after: f64 = w.animals.pools.iter().map(|p| p.carbon()).sum();
+        assert!((after - carbon).abs() <= 1e-15 * carbon);
     }
 
     #[test]
