@@ -122,8 +122,19 @@ fn share(per_s: f64, dt_s: f64) -> f64 {
 /// old age at 1 / their stage's days, the dead as particles where the pool gives off. Then the
 /// share 1 − exp(−dt / young days) of the young become adults, and adults whose reserve is at
 /// least the pool's `breed_reserve` dial of their carbon give `brood_size` / `brood_days` young
-/// per head per day, paid at `c_egg` each from the reserve above that.
-pub fn pool_body(def: &AnimalDef, p: &mut Pool, ate: [&Intake; 2], env: &AnimalEnv, o2_share: f64, dt_s: f64) -> PoolOut {
+/// per head per day, paid at `c_egg` each from the reserve above that, scaled by the chance a
+/// female meets a mate, m / (m + 1), with m its adults then plus `extra_mates`, the adults it
+/// meets elsewhere in the sites it crawls between broods (`World::pools_turn`; 0 for a pool
+/// on its own).
+pub fn pool_body(
+    def: &AnimalDef,
+    p: &mut Pool,
+    ate: [&Intake; 2],
+    env: &AnimalEnv,
+    o2_share: f64,
+    dt_s: f64,
+    extra_mates: f64,
+) -> PoolOut {
     let mut out = PoolOut::default();
     let last = def.stages.len().saturating_sub(1);
     let mut dead = [0.0; N_FIELDS];
@@ -202,7 +213,8 @@ pub fn pool_body(def: &AnimalDef, p: &mut Pool, ate: [&Intake; 2], env: &AnimalE
         let breed_res = def.dial_value(&p.dials, "breed_reserve", b.brood_reserve as f32) as f64;
         let threshold = breed_res * p.adult.c;
         if p.adult.n > 0.0 && p.adult.reserve > threshold && b.c_egg > 0.0 {
-            let mate_factor = p.adult.n / (p.adult.n + 1.0);
+            let mates = p.adult.n + extra_mates.max(0.0);
+            let mate_factor = mates / (mates + 1.0);
             let want = p.adult.n * b.female_share * mate_factor * b.brood_size / b.brood_days * dt_s / DAY_S;
             let born = want.min((p.adult.reserve - threshold) / b.c_egg).max(0.0);
             p.adult.reserve -= born * b.c_egg;
@@ -350,11 +362,139 @@ pub(crate) fn merge_world(w: &mut crate::world::World, factor: u32) {
     w.animals.pools = all;
 }
 
-/// One whole head out of the pool as a single animal of id `id` at fine-cell place `at` of
-/// `layer` (on the rock's face when `on_face`), or `None` when no stage holds a whole head. Its
-/// stage is drawn by the stages' heads; it gets that stage's mean carbon, reserve and harm per
-/// head, the pool's dials mutated once, an age uniform over its stage, a brood timer of 0, a
-/// random heading and the species scent with `scent_sigma` noise.
+/// The sites a hidden adult crawls over between two broods, the reach of its mating and of a
+/// release gathered from neighbouring pools (owner, 2026-12-11: pools reach their
+/// neighbourhood): with `n` = `mean_neighbours` × `diffuse_per_day` × `brood_days` its crawling
+/// steps, 1 + π n / ln(e + n), the distinct sites a walk of n steps on a square lattice visits
+/// (Dvoretzky and Erdős's asymptotic π n / ln n, made 1 at n = 0; author's call).
+pub fn mate_reach_sites(diffuse_per_day: f64, mean_neighbours: f64, brood_days: f64) -> f64 {
+    let n = (mean_neighbours * diffuse_per_day * brood_days).max(0.0);
+    if !n.is_finite() {
+        return 1.0;
+    }
+    1.0 + std::f64::consts::PI * n / (std::f64::consts::E + n).ln()
+}
+
+/// The adults a female of pool `i` meets besides its own between broods: the mean adult heads
+/// of its neighbours (`adj`) standing for each of the other sites of its reach, `reach_sites`
+/// (`mate_reach_sites`) but at most the `species_pools` its species has. 0 for a pool with no
+/// neighbour (it meets only its own) or a reach that is not a number.
+pub fn extra_mates(pools: &[Pool], adj: &[Vec<u32>], i: usize, reach_sites: f64, species_pools: usize) -> f64 {
+    let Some(nb) = adj.get(i).filter(|nb| !nb.is_empty()) else { return 0.0 };
+    if !reach_sites.is_finite() {
+        return 0.0;
+    }
+    let mean = nb.iter().filter_map(|&j| pools.get(j as usize)).map(|p| p.adult.n.max(0.0)).sum::<f64>() / nb.len() as f64;
+    mean * (reach_sites.min(species_pools as f64) - 1.0).max(0.0)
+}
+
+/// One whole head of `stage` gathered from pool `from` and its neighbours (`adj`, indices into
+/// `pools`): the pools are visited from `from` outwards, ring by ring, each ring in ascending
+/// index, adding the stage's heads until they reach one or `most_sites` pools are visited. Below
+/// one, `None` and the pools are untouched; otherwise the share 1 / heads of that stage is taken
+/// from every visited pool and returned together: one head, its carbon and reserve taken from
+/// where they were, its harm the mean by heads.
+pub fn gather_head(pools: &mut [Pool], adj: &[Vec<u32>], from: usize, stage: usize, most_sites: usize) -> Option<Heads> {
+    let heads = |p: &Pool| if stage == 0 { p.young.n } else { p.adult.n };
+    let mut seen = std::collections::HashSet::from([from]);
+    let mut visited = vec![from];
+    let mut sum = heads(&pools[from]).max(0.0);
+    let mut ring = vec![from];
+    while sum < 1.0 && visited.len() < most_sites && !ring.is_empty() {
+        let mut next: Vec<usize> = ring
+            .iter()
+            .flat_map(|&i| adj.get(i).into_iter().flatten().map(|&j| j as usize))
+            .filter(|j| *j < pools.len() && seen.insert(*j))
+            .collect();
+        next.sort_unstable();
+        for &j in &next {
+            if sum >= 1.0 || visited.len() >= most_sites {
+                break;
+            }
+            visited.push(j);
+            sum += heads(&pools[j]).max(0.0);
+        }
+        ring = next;
+    }
+    if sum < 1.0 {
+        return None;
+    }
+    let q = 1.0 / sum;
+    let mut out = Heads::default();
+    for &i in &visited {
+        let part = pools[i].stage_mut(stage).take(q);
+        out.add(&part);
+    }
+    Some(out)
+}
+
+/// One single animal of id `id` made of the head `h` of `stage` of species `species` at
+/// fine-cell place `at` of `layer` (on the rock's face when `on_face`): its carbon, reserve and
+/// harm, the dials `dials` mutated once, an age uniform over its stage, a brood timer of 0, a
+/// random heading, the species scent with `scent_sigma` noise; an adult female is mated, with
+/// `SPERMATOPHORE_BROODS` broods, with the chance `mated_chance`.
+#[allow(clippy::too_many_arguments)]
+pub fn animal_from_head(
+    h: &Heads,
+    stage: usize,
+    species: u16,
+    dials: &Dials,
+    def: &AnimalDef,
+    rng: &mut Rng,
+    sigma: f32,
+    scent_sigma: f32,
+    id: u64,
+    at: (f32, f32),
+    layer: Layer3,
+    on_face: bool,
+    mated_chance: f64,
+) -> Animal {
+    let last = def.stages.len().saturating_sub(1);
+    let young_days = def.stages[0].days;
+    let adult_span = (def.body.lifespan_days - young_days).max(0.0);
+    let age_d = if stage == 0 {
+        young_days * rng.unit()
+    } else {
+        (young_days + adult_span * rng.unit()).min(def.body.lifespan_days)
+    };
+    let signature = std::array::from_fn(|_| scent_sigma * rng.gauss() as f32);
+    let female = rng.unit() < def.body.female_share;
+    // no draw when the chance is certain either way, so a pool's own release keeps its sequence
+    let mated = mated_chance >= 1.0 || (mated_chance > 0.0 && rng.unit() < mated_chance);
+    let mated_broods = if stage == last && female && mated {
+        crate::animal::breed::SPERMATOPHORE_BROODS
+    } else {
+        0
+    };
+    let n = if h.n > 0.0 { h.n } else { 1.0 };
+    let (c, reserve) = if n == 1.0 { (h.c, h.reserve) } else { (h.c / n, h.reserve / n) };
+    Animal {
+        id,
+        species,
+        stage: stage as u8,
+        layer,
+        x: at.0,
+        y: at.1,
+        heading: (rng.unit() * std::f64::consts::TAU) as f32,
+        c,
+        reserve,
+        age_s: age_d * DAY_S,
+        since_meal_s: 0.0,
+        brood_s: 0.0,
+        harm: h.harm,
+        signature,
+        dials: dials.mutated(&def.dials, rng, sigma),
+        on_surface: true,
+        on_face,
+        female,
+        mated_broods,
+    }
+}
+
+/// One whole head out of the pool as a single animal (`animal_from_head`, with the pool's
+/// dials), or `None` when no stage holds a whole head. Its stage is drawn by the stages' heads;
+/// it gets that stage's mean carbon, reserve and harm per head; an adult female is mated when
+/// the pool's adults held at least one head.
 #[allow(clippy::too_many_arguments)]
 pub fn release(
     p: &mut Pool,
@@ -373,46 +513,13 @@ pub fn release(
         return None;
     }
     let stage = if rng.unit() * (ny + na) < ny { 0 } else { last };
+    let mated = if p.adult.n >= 1.0 { 1.0 } else { 0.0 };
     let s = p.stage_mut(stage);
-    let (c, reserve, harm) = (s.c / s.n, s.reserve / s.n, s.harm);
+    let h = Heads { n: 1.0, c: s.c / s.n, reserve: s.reserve / s.n, harm: s.harm };
     s.n -= 1.0;
-    s.c -= c;
-    s.reserve -= reserve;
-    let young_days = def.stages[0].days;
-    let adult_span = (def.body.lifespan_days - young_days).max(0.0);
-    let age_d = if stage == 0 {
-        young_days * rng.unit()
-    } else {
-        (young_days + adult_span * rng.unit()).min(def.body.lifespan_days)
-    };
-    let signature = std::array::from_fn(|_| scent_sigma * rng.gauss() as f32);
-    let female = rng.unit() < def.body.female_share;
-    let mated_broods = if stage == last && female && p.adult.n >= 1.0 {
-        crate::animal::breed::SPERMATOPHORE_BROODS
-    } else {
-        0
-    };
-    Some(Animal {
-        id,
-        species: p.species,
-        stage: stage as u8,
-        layer,
-        x: at.0,
-        y: at.1,
-        heading: (rng.unit() * std::f64::consts::TAU) as f32,
-        c,
-        reserve,
-        age_s: age_d * DAY_S,
-        since_meal_s: 0.0,
-        brood_s: 0.0,
-        harm,
-        signature,
-        dials: p.dials.mutated(&def.dials, rng, sigma),
-        on_surface: true,
-        on_face,
-        female,
-        mated_broods,
-    })
+    s.c -= h.c;
+    s.reserve -= h.reserve;
+    Some(animal_from_head(&h, stage, p.species, &p.dials.clone(), def, rng, sigma, scent_sigma, id, at, layer, on_face, mated))
 }
 
 /// Brings up to `n` hidden animals out of `w`'s pools as single animals (`release`, with no
@@ -562,7 +669,7 @@ mod tests {
         let a = Animal { c: p.adult.c, reserve: p.adult.reserve, ..crate::animal::tests::animal(0, 1.0, 1.0) };
         let ate = meal(def, 40.0);
         let r = body_step(&forty, &a, &ate, &env(0.2), 1.0, 1.0, COR_S);
-        let out = pool_body(def, &mut p, [&Intake::default(), &ate], &env(0.2), 1.0, COR_S);
+        let out = pool_body(def, &mut p, [&Intake::default(), &ate], &env(0.2), 1.0, COR_S, 0.0);
         assert!((out.ate_c - r.ate_c).abs() <= 1e-12 * r.ate_c);
         for f in [Field::O2, Field::Dic, Field::Tan, Field::Po4] {
             let (x, y) = (out.d_pool[f as usize], r.d_pool[f as usize]);
@@ -579,7 +686,7 @@ mod tests {
         let mut p = adults(def, 500.0, 0.3);
         p.adult.harm = 1.0;
         let before = p.carbon();
-        let out = pool_body(def, &mut p, [&Intake::default(), &meal(def, 500.0)], &env(0.2), 1.0, COR_S);
+        let out = pool_body(def, &mut p, [&Intake::default(), &meal(def, 500.0)], &env(0.2), 1.0, COR_S, 0.0);
         assert!(out.died > 0.0);
         assert!(out.d_pool[Field::PomC as usize] > 0.0);
         let e = balance(&out, p.carbon() - before);
@@ -595,7 +702,7 @@ mod tests {
         let c = 1000.0 * def.stages[0].c_share * def.body.c_adult;
         p.young = Heads { n: 1000.0, c, reserve: def.body.reserve_max * c, harm: 0.0 };
         let dt = 3600.0;
-        let out = pool_body(def, &mut p, [&Intake::default(), &Intake::default()], &env(0.2), 1.0, dt);
+        let out = pool_body(def, &mut p, [&Intake::default(), &Intake::default()], &env(0.2), 1.0, dt, 0.0);
         assert_eq!(out.died, 0.0);
         let want = 1000.0 * share(1.0 / (def.stages[0].days * DAY_S), dt);
         assert!((p.adult.n - want).abs() <= 1e-9, "{} against {want}", p.adult.n);
@@ -606,7 +713,7 @@ mod tests {
     fn adults_with_reserve_give_young_paid_from_the_reserve() {
         let def = &built_in_animals()[0];
         let mut p = adults(def, 100.0, 0.62);
-        let out = pool_body(def, &mut p, [&Intake::default(), &Intake::default()], &env(0.2), 1.0, COR_S);
+        let out = pool_body(def, &mut p, [&Intake::default(), &Intake::default()], &env(0.2), 1.0, COR_S, 0.0);
         let n_after = 100.0 * (1.0 - share(1.0 / (def.stages[1].days * DAY_S), COR_S));
         let mate_factor = n_after / (n_after + 1.0);
         let want = n_after * def.body.female_share * mate_factor * def.body.brood_size / def.body.brood_days * COR_S / DAY_S;
@@ -617,7 +724,7 @@ mod tests {
         let thr = def.dials[DIAL_BREED_RESERVE].start as f64 * thin.adult.c;
         thin.adult.reserve = thr * 1.0001 + 1e-3 * thin.adult.c;
         let before = thin.adult.reserve;
-        let out = pool_body(def, &mut thin, [&Intake::default(), &Intake::default()], &env(0.2), 1.0, COR_S);
+        let out = pool_body(def, &mut thin, [&Intake::default(), &Intake::default()], &env(0.2), 1.0, COR_S, 0.0);
         assert!(out.born * def.body.c_egg <= before - thr);
         assert!(thin.adult.reserve >= 0.0);
     }
@@ -686,7 +793,7 @@ mod tests {
         let r0 = p.adult.reserve;
         for _ in 0..50 {
             let ate = graze_heads(&w, &cache, &def, slot, 1.0, COR_S, p.adult.n, 0.5);
-            let out = pool_body(&def, &mut p, [&Intake::default(), &ate], &env(0.2), 1.0, COR_S);
+            let out = pool_body(&def, &mut p, [&Intake::default(), &ate], &env(0.2), 1.0, COR_S, 0.0);
             for (strain, at, c) in out.d_strains {
                 let v = &mut w.reg.strains[strain].pore_c[at.unwrap()];
                 *v += c;
@@ -735,8 +842,8 @@ mod tests {
         };
         let mut p1 = mk(1.0);
         let mut p100 = mk(100.0);
-        let r1 = pool_body(def, &mut p1, [&Intake::default(), &Intake::default()], &env, 1.0, 60.0);
-        let r100 = pool_body(def, &mut p100, [&Intake::default(), &Intake::default()], &env, 1.0, 60.0);
+        let r1 = pool_body(def, &mut p1, [&Intake::default(), &Intake::default()], &env, 1.0, 60.0, 0.0);
+        let r100 = pool_body(def, &mut p100, [&Intake::default(), &Intake::default()], &env, 1.0, 60.0, 0.0);
         let per_head_1 = r1.born / 1.0;
         let per_head_100 = r100.born / 100.0;
         assert!(per_head_1 < 0.6 * per_head_100, "solitary copepod per-head birth {per_head_1} should be strongly reduced vs dense {per_head_100}");
@@ -756,7 +863,79 @@ mod tests {
         let mut py = Pool::new(0, 0, crate::animal::rule::starting_dials(&def.dials));
         py.young = Heads { n: 100.0, c: 100.0 * 0.4 * def.body.c_egg, reserve: 0.0, harm: 0.0 };
         let env = AnimalEnv { temp_c: 25.0, conc: [0.2; N_FIELDS], slot: Some(0) };
-        let out = pool_body(def, &mut py, [&Intake::default(), &Intake::default()], &env, 1.0, 60.0);
+        let out = pool_body(def, &mut py, [&Intake::default(), &Intake::default()], &env, 1.0, 60.0, 0.0);
         assert!(py.young.n > 50.0, "young should decay gradually via starvation, not wipe out 100%: left={}, died={}", py.young.n, out.died);
+    }
+
+    #[test]
+    fn mate_reach_sites_grows_with_crawling() {
+        assert_eq!(mate_reach_sites(0.0, 4.0, 1.65), 1.0);
+        let tisbe = mate_reach_sites(300.0, 4.0, 1.65);
+        assert!((tisbe - 820.3).abs() < 1.0, "{tisbe}");
+        assert!(mate_reach_sites(301.0, 4.0, 1.65) > tisbe);
+        assert!(mate_reach_sites(300.0, 4.1, 1.65) > tisbe);
+        assert!(mate_reach_sites(300.0, 4.0, 1.7) > tisbe);
+    }
+
+    /// Five pools in a chain 0-1-2-3-4, each 0.3 adult heads, harm 0.1 × index.
+    fn chain() -> (Vec<Pool>, Vec<Vec<u32>>) {
+        let pools: Vec<Pool> = (0..5)
+            .map(|i| {
+                let mut p = Pool::new(0, i as u32, Dials([0.0; 6]));
+                p.adult = Heads { n: 0.3, c: 0.3 * 1e-7, reserve: 0.3 * 1e-8, harm: 0.1 * i as f32 };
+                p
+            })
+            .collect();
+        let adj = (0..5u32).map(|i| [i.wrapping_sub(1), i + 1].into_iter().filter(|&j| j < 5).collect()).collect();
+        (pools, adj)
+    }
+
+    #[test]
+    fn a_thin_pool_releases_a_whole_head_from_its_neighbours() {
+        let (mut pools, adj) = chain();
+        let before: f64 = pools.iter().map(|p| p.adult.c).sum();
+        let h = gather_head(&mut pools, &adj, 0, 1, 5).unwrap();
+        assert!((h.n - 1.0).abs() < 1e-12, "{}", h.n);
+        let after: f64 = pools.iter().map(|p| p.adult.c).sum::<f64>() + h.c;
+        assert!((after - before).abs() <= 1e-15 * before);
+        assert!((h.reserve - 1e-8).abs() < 1e-20);
+        assert_eq!(pools[4].adult, Heads { n: 0.3, c: 0.3 * 1e-7, reserve: 0.3 * 1e-8, harm: 0.4 });
+        let mean = (0.0 + 0.1 + 0.2 + 0.3) / 4.0;
+        assert!((h.harm - mean).abs() < 1e-6, "{}", h.harm);
+        let left: f64 = pools.iter().map(|p| p.adult.n).sum();
+        assert!((left - 0.5).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_gather_finds_nothing_when_the_reach_holds_less_than_one() {
+        let (mut pools, adj) = chain();
+        let before = pools.clone();
+        assert!(gather_head(&mut pools, &adj, 0, 1, 3).is_none());
+        assert_eq!(pools, before);
+    }
+
+    #[test]
+    fn mating_counts_the_neighbourhood() {
+        let def = &built_in_animals()[0];
+        let born = |extra: f64| {
+            let mut p = adults(def, 10.0, 0.62);
+            pool_body(def, &mut p, [&Intake::default(), &Intake::default()], &env(0.2), 1.0, COR_S, extra).born
+        };
+        let n = 10.0 * (1.0 - share(1.0 / (def.stages[1].days * DAY_S), COR_S));
+        let ratio = born(0.0) / born(100.0);
+        let want = (n / (n + 1.0)) / ((n + 100.0) / (n + 101.0));
+        assert!((ratio - want).abs() < 1e-9, "{ratio} against {want}");
+    }
+
+    #[test]
+    fn mates_of_an_isolated_pool_are_finite() {
+        let (pools, adj) = chain();
+        // pool 0's one neighbour holds 0.3 adults: they stand for the rest of its reach
+        assert!((extra_mates(&pools, &adj, 0, 820.0, 5) - 0.3 * 4.0).abs() < 1e-12);
+        assert!((extra_mates(&pools, &adj, 2, 3.0, 5) - 0.3 * 2.0).abs() < 1e-12);
+        // with no neighbour it meets only its own
+        let alone = vec![Vec::new(); 5];
+        assert_eq!(extra_mates(&pools, &alone, 0, 820.0, 5), 0.0);
+        assert_eq!(extra_mates(&pools, &adj, 0, f64::NAN, 5), 0.0);
     }
 }

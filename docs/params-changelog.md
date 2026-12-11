@@ -2993,3 +2993,25 @@ Every number's source, derivation or "assumption" is in the file; the main ones:
 - `microbe.graze_crowding` removed (owner, 2026-12-11): the grazer strains no longer die of
   their own crowding anywhere, glass included, with or without worms in the tank. Tanks of older
   formats drop it on upgrade.
+
+## 2026-12-11: pools release and mate over their neighbourhood (owner's ruling on the 3a finding)
+
+Written before any run on it (plan 3b, Task 1). Applies to every species with pools (Tisbe, the
+bristle worm, the amphipod).
+
+- **The reach.** The sites a hidden adult crawls over between two broods: with
+  n = mean neighbours of its species' pools × `diffuse_per_day` × `brood_days` (its crawling
+  steps), 1 + π n / ln(e + n), the distinct sites a walk of n steps on a square lattice visits
+  (Dvoretzky and Erdős's asymptotic π n / ln n, made 1 at n = 0; author's call), at most the
+  species' pools. Tisbe (4 × 300 × 1.65): about 820 sites; the worm (4 × 300 × 5.9): about 2,510.
+- **Mating.** A pool's breeding is scaled by m / (m + 1) as before, m now its own adults plus
+  the mean adults of its neighbouring pools standing for each other site of its reach (0 for a
+  pool without neighbours). Was its own adults alone, so that thinly spread worms (0.1 to 0.2 a
+  site, 0.002 in a migrated tank) barely bred.
+- **Release.** The heads due to come out of a pool stay its own heads × (1 − exp(−rate × dt)),
+  made whole by chance. A pool whose drawn stage holds less than one whole head takes one from
+  itself and its neighbours, ring by ring, up to its reach (the same share of that stage from
+  each pool visited, so carbon, reserve and harm go with it); if they hold less than one in all,
+  nothing comes out. Was nothing from a stage under one whole head, so that no worm came out.
+- A released adult female is mated with the chance m / (m + 1) (certainly where the pool's own
+  adults hold a whole head, as before).

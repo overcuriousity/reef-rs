@@ -445,3 +445,12 @@ Every deviation from this plan during execution, with its reason and the commit 
   (about 3 % against the 0.4 % bound) is reported by the multi-day check as a finding, not
   changed in 3b. **Subject to change as soon as predators come (patch 5): hiding is then to
   follow predation, not a fixed share.**
+- Task 1 (ruling): `pool_body` takes `extra_mates`, the mates beyond the pool's own adults at
+  breeding time (`pool::extra_mates`: the neighbours' mean adults × (reach − 1)), not the total
+  `mates`. Existing callers pass 0 and keep the old behaviour exactly; an isolated pool meets
+  only its own. The isolated-pool test is in `pool.rs` (`extra_mates` is a pure function).
+- Task 1 (ruling): `release` keeps its exact arithmetic and random draws (no mating draw when
+  the chance is 0 or 1), so a dense pool's release is unchanged; the step pins did not move.
+- Task 1 (finding): the page's node test `sheets` "the_sheet_says_met_and_not_met" fails on
+  master's own files too (expects "particles and drifting microbes", gets "particles, drifting
+  microbes"); not touched by this branch, reported beside `rockform`'s timing test.

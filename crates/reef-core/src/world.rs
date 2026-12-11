@@ -987,7 +987,7 @@ impl World {
 
     fn pools_turn_with_o2(&mut self, cache: &Cache, o2_share: f64) {
         use crate::animal::body::{AnimalEnv, Intake, graze_heads};
-        use crate::animal::pool::{diffuse, hide, pool_body, release};
+        use crate::animal::pool::{animal_from_head, diffuse, extra_mates, gather_head, hide, mate_reach_sites, pool_body};
         use crate::animal::senses::{Spot, fine_cell, light_sense, spot_of_animal, water_conc};
         use std::collections::HashMap;
         const SALT_COUNT: u64 = 0xA41E_0001;
@@ -1006,16 +1006,54 @@ impl World {
         let site_of = |slot: u32| cache.pool_sites.binary_search_by_key(&slot, |s| s.slot).ok().map(|i| &cache.pool_sites[i]);
         let mut pools = std::mem::take(&mut self.animals.pools);
 
+        // Each species' neighbouring pools (what step 2 crawls between), and the sites a hidden
+        // adult crawls over between broods: the reach of its mating and of a gathered release
+        // (owner, 2026-12-11).
+        let index: HashMap<(u32, u16), u32> =
+            pools.iter().enumerate().map(|(i, p)| ((p.slot, p.species), i as u32)).collect();
+        let mut sp_pairs: Vec<Vec<(u32, u32)>> = vec![Vec::new(); self.animals.defs.len()];
+        let mut adj: Vec<Vec<u32>> = vec![Vec::new(); pools.len()];
+        let mut sp_reach = vec![1.0f64; self.animals.defs.len()];
+        for (sp, def) in self.animals.defs.iter().enumerate() {
+            let Some(pd) = &def.pool else { continue };
+            let sp16 = sp as u16;
+            let extra: &[(u32, u32)] =
+                if pd.reach == crate::animal::species::Reach::Burrow { &cache.burrow_pairs } else { &[] };
+            let pairs: Vec<(u32, u32)> = cache
+                .pool_pairs
+                .iter()
+                .chain(extra)
+                .filter_map(|&(a, b)| Some((*index.get(&(a, sp16))?, *index.get(&(b, sp16))?)))
+                .collect();
+            for &(a, b) in &pairs {
+                adj[a as usize].push(b);
+                adj[b as usize].push(a);
+            }
+            let n_pools = pools.iter().filter(|p| p.species == sp16).count();
+            let mean_nb = if n_pools > 0 && !pairs.is_empty() { 2.0 * pairs.len() as f64 / n_pools as f64 } else { 1.0 };
+            sp_reach[sp] = mate_reach_sites(pd.diffuse_per_day, mean_nb, def.body.brood_days).min(n_pools.max(1) as f64);
+            sp_pairs[sp] = pairs;
+        }
+        let sp_count: Vec<usize> =
+            (0..self.animals.defs.len()).map(|sp| pools.iter().filter(|p| usize::from(p.species) == sp).count()).collect();
+        let mates: Vec<f64> = (0..pools.len())
+            .map(|i| {
+                let sp = usize::from(pools[i].species);
+                extra_mates(&pools, &adj, i, sp_reach.get(sp).copied().unwrap_or(1.0), sp_count.get(sp).copied().unwrap_or(1))
+            })
+            .collect();
+
         // 1. Bodies, in slot order.
         let mut sp_born = vec![0.0f64; self.animals.defs.len()];
         let mut sp_died = vec![0.0f64; self.animals.defs.len()];
         let (mut born, mut died) = (0.0, 0.0);
-        for p in pools.iter_mut() {
+        for (pi, p) in pools.iter_mut().enumerate() {
             let heads = p.heads();
             if heads <= 0.0 {
                 continue;
             }
             let Some(def) = self.animals.defs.get(p.species as usize) else { continue };
+            let extra_m = mates[pi];
             let conc = match site_of(p.slot).and_then(|s| s.cells.first().map(|c| (s.layer, *c))) {
                 Some((layer, (fx, fy))) => water_conc(self, cache, layer, fx as usize / FINE, fy as usize / FINE),
                 None => water_conc(self, cache, crate::animal::Layer3::Back, 0, 0),
@@ -1053,13 +1091,13 @@ impl World {
             // a burrow pool breathes at most `coral.uptake_share` of its pore water's oxygen in a
             // step: what its bodies would ask at a full share, from a trial on a copy
             let share = if burrows {
-                let asked = pool_body(def, &mut p.clone(), [&young, &adult], &env, 1.0, dt_s).o2_asked;
+                let asked = pool_body(def, &mut p.clone(), [&young, &adult], &env, 1.0, dt_s, extra_m).o2_asked;
                 let most = self.params.coral.uptake_share * self.pore.f[Field::O2 as usize][slot].max(0.0);
                 if asked > most { most / asked } else { 1.0 }
             } else {
                 o2_share
             };
-            let r = pool_body(def, p, [&young, &adult], &env, share, dt_s);
+            let r = pool_body(def, p, [&young, &adult], &env, share, dt_s, extra_m);
             for f in 0..N_FIELDS {
                 self.pool[f] += r.d_pool[f];
             }
@@ -1109,21 +1147,11 @@ impl World {
         }
 
         // 2. Crawling between neighbouring pools, per species.
-        let index: HashMap<(u32, u16), u32> =
-            pools.iter().enumerate().map(|(i, p)| ((p.slot, p.species), i as u32)).collect();
         for (sp, def) in self.animals.defs.iter().enumerate() {
             let Some(pd) = &def.pool else { continue };
-            let sp = sp as u16;
-            let burrows = pd.reach == crate::animal::species::Reach::Burrow;
-            let extra: &[(u32, u32)] = if burrows { &cache.burrow_pairs } else { &[] };
-            let pairs: Vec<(u32, u32)> = cache
-                .pool_pairs
-                .iter()
-                .chain(extra)
-                .filter_map(|&(a, b)| Some((*index.get(&(a, sp))?, *index.get(&(b, sp))?)))
-                .collect();
+            let pairs = &sp_pairs[sp];
             if !pairs.is_empty() && pd.diffuse_per_day > 0.0 {
-                diffuse(&mut pools, &pairs, pd.diffuse_per_day / DAY_S, dt_s);
+                diffuse(&mut pools, pairs, pd.diffuse_per_day / DAY_S, dt_s);
             }
         }
 
@@ -1158,7 +1186,8 @@ impl World {
             (self.params.animal.mutation_sigma as f32, self.params.animal.scent_individual as f32);
         crate::animal::breed::mate_swarm(&self.animals.defs, &mut kept);
         let mut next_id = self.animals.next_id;
-        for p in pools.iter_mut() {
+        for pi in 0..pools.len() {
+            let p = &mut pools[pi];
             let Some(def) = self.animals.defs.get(p.species as usize) else { continue };
             let Some(pd) = &def.pool else { continue };
             let Some(site) = site_of(p.slot).filter(|s| !s.cells.is_empty()) else {
@@ -1180,12 +1209,35 @@ impl World {
             let due = p.waiting + heads * (1.0 - (-rate * dt_s).exp());
             p.waiting = 0.0;
             let n = due.floor() as u64 + u64::from(rng.unit() < due - due.floor());
+            let last = def.stages.len().saturating_sub(1);
+            // the chance an adult female has met a mate (the pool's own adults count at release)
+            let m = pools[pi].adult.n.max(0.0) + mates[pi];
+            let mated = if pools[pi].adult.n >= 1.0 { 1.0 } else { m / (m + 1.0) };
+            let reach = sp_reach.get(usize::from(pools[pi].species)).copied().unwrap_or(1.0).ceil().max(1.0) as usize;
             for _ in 0..n {
                 let (cx, cy) = site.cells[(rng.next_u64() % site.cells.len() as u64) as usize];
                 let at = (cx as f32 + rng.unit() as f32, cy as f32 + rng.unit() as f32);
-                let Some(a) = release(p, def, &mut rng, sigma, scent_sigma, next_id, at, site.layer, site.face) else {
-                    break; // no whole head left in either stage
+                let p = &mut pools[pi];
+                let (y, a) = (p.young.n.max(0.0), p.adult.n.max(0.0));
+                if y + a <= 0.0 {
+                    break;
+                }
+                let stage = if rng.unit() * (y + a) < y { 0 } else { last };
+                let own = if stage == 0 { p.young.n } else { p.adult.n };
+                let head = if own >= 1.0 {
+                    let s = if stage == 0 { &mut p.young } else { &mut p.adult };
+                    let h = crate::animal::pool::Heads { n: 1.0, c: s.c / s.n, reserve: s.reserve / s.n, harm: s.harm };
+                    s.n -= 1.0;
+                    s.c -= h.c;
+                    s.reserve -= h.reserve;
+                    Some(h)
+                } else {
+                    // a thin pool: one whole head from it and its neighbours
+                    gather_head(&mut pools, &adj, pi, stage, reach)
                 };
+                let Some(h) = head else { break };
+                let p = &pools[pi];
+                let a = animal_from_head(&h, stage, p.species, &p.dials.clone(), def, &mut rng, sigma, scent_sigma, next_id, at, site.layer, site.face, mated);
                 next_id += 1;
                 kept.push(a);
             }
@@ -5667,6 +5719,34 @@ mod tests {
         assert!((hid as f64 - want).abs() <= 3.0 * want.sqrt() + 1.0, "{hid} hid, {want} expected");
         let hidden = w.animals.heads_of(0) - w.animals.list.len() as f64;
         assert!((hidden - heads0 - hid as f64).abs() < 1.0, "{hidden} hidden, {heads0} before, {hid} hid");
+    }
+
+    #[test]
+    fn thin_pools_come_out_and_breed() {
+        // worms spread at a fifth of a head per site: none holds a whole one, yet they come out,
+        // gathered from their neighbours (owner, 2026-12-11)
+        let mut w = crate::testutil::small_world(3);
+        let cache = Box::new(w.build_cache());
+        w.sync_pools(&cache);
+        w.animals.list.clear();
+        let sp = w.animals.defs.iter().position(|d| d.name == "capitella").unwrap() as u16;
+        let def = w.animals.defs[sp as usize].clone();
+        w.animals.defs[sp as usize].pool.as_mut().unwrap().emerge_per_day = 1.0e4;
+        let c = 0.2 * def.body.c_adult;
+        for p in w.animals.pools.iter_mut().filter(|p| p.species == sp) {
+            p.young = crate::animal::pool::Heads::default();
+            p.adult = crate::animal::pool::Heads { n: 0.2, c, reserve: def.body.reserve_max * c, harm: 0.0 };
+        }
+        set_night_light(&mut w, 0.0);
+        let before = w.inventory();
+        let heads = w.animals.heads_of(sp);
+        let (born, died) = (w.animals.today.born, w.animals.today.died);
+        w.pools_turn(&cache);
+        let out = w.animals.list.iter().filter(|a| a.species == sp).count();
+        assert!(out > 0, "no worm came out");
+        let change = (w.animals.today.born - born) as f64 - (w.animals.today.died - died) as f64;
+        assert!((w.animals.heads_of(sp) - heads - change).abs() < 2.0, "{} against {heads} and {change}", w.animals.heads_of(sp));
+        assert!(w.drift_since(before) < 1e-12, "drift {}", w.drift_since(before));
     }
 
     #[test]
