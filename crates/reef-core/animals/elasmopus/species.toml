@@ -1,0 +1,174 @@
+# Elasmopus pectenicrus, a gammaridean amphipod of tropical reef rubble and algae: the larger
+# grazer and detritivore of the stage 3 cast (plan 2026-12-11-stage3-patch3b-amphipods.md).
+#
+# Every number is { value, unit, source }. `source` is a citation with the date it was read, or
+# the word "assumption"; a paper that was recalled but not opened makes its value an assumption.
+# Frozen on 2026-12-11 before any simulation outcome was seen (docs/params-changelog.md,
+# "2026-12-11: amphipod parameters frozen"). Every later change is recorded there. The sources,
+# how each was read and what was not found: docs/tasks/2026-12-11-amphipod-sources.md.
+#
+# The species choice: keepers name no amphipod genus ("amphipods", "gammarids" that arrive with
+# live rock and are seen after lights out: Kurtz 2014, reefbuilders.com, read 2026-12-11).
+# Elasmopus lives in algae and coral rubble on Caribbean reefs ([WS2024]); E. pectenicrus is
+# tropical and cosmopolitan and gives the size, mass, brood, sex ratio and the absence of
+# precopulatory mate guarding ([VA2021]). Its rates were never measured: VA2021 could not breed it.
+# They are borrowed from Parhyale hawaiensis, a tropical gammaridean of about the same size and
+# habitat that lives in the same Yucatan tanks ([VA2021], [LA2025a], [KAO2016], [HP2026]); every
+# borrowed number says "borrowed from Parhyale" at its source.
+#
+# A contradiction in [VA2021]: its dry masses (5.7 mg for an 8.4 mg wet E. pectenicrus) do not
+# agree with its own water content (66.7 %, which gives 2.8 mg dry). The structure below takes the
+# low end, the one consistent with the water content.
+#
+# Sources opened on 2026-12-11 (cited below by their short name):
+#   [VA2021]  Vargas-Abundez et al. 2021, PeerJ 9:e10840 (E. pectenicrus and P. hawaiensis,
+#             26 C stock, 24 C generation tanks), full text.
+#   [LA2025a] Laramore and Albright 2025, BMC Zool 10:6 (P. hawaiensis, 20 to 29 C), full text.
+#   [KAO2016] Kao et al. 2016, eLife 5:e20062 (the Parhyale genome paper, its biology), full text.
+#   [HP2026]  Hernandez-Peralta et al. 2026, Bull. Environ. Contam. Toxicol. 116:24
+#             (P. hawaiensis respiration, 26 C), full text.
+#   [GG2009]  Guerra-Garcia et al. 2009, Aquat. Biol. 8:39 (carbon of gammarids), abstract only.
+#   [VSD2008] Vaquer-Sunyer and Duarte 2008, PNAS 105:15452 (hypoxia thresholds), full text.
+#   [AB2014]  Agatz and Brown 2014, Environ. Sci. Eur. 26:15 (Gammarus pulex feeding, 13 C,
+#             freshwater: a temperate fallback), full text.
+#   [WS2024]  White and Sir 2024, ZooKeys 1195:249 (Caribbean Elasmopus), full text.
+# Times and rates measured at 24 or 26 C are scaled to 25 C with q10 below (an assumption).
+
+name = "elasmopus"
+latin = "Elasmopus pectenicrus"
+origin = "Algae and coral rubble of tropical and warm-temperate shallow seas worldwide; gammaridean amphipods arrive in reef tanks with live rock and sand"
+plan = "Swarm"
+rule = "Amphipod"
+represents = { value = 1, unit = "real animals per simulated animal", source = "as Tisbe and the worm (owner, 2026-12-10 and 2026-12-11): an amphipod outside the rock is one real amphipod, the hidden ones are numbers in the pools ([pool])" }
+# Climbs the inside of the front glass and grazes its film (owner, 2026-12-11; keepers see
+# amphipods on aquarium glass at night: context, the behaviour an assumption).
+walks_glass = true
+scent = { value = [0.1, 0.7, 0.6, -0.4], unit = "-", source = "author's call (a species' fixed scent, as Tisbe's)" }
+
+[body]
+c_adult = { value = 6.6e-5, unit = "mol C per head (structure)", source = "derived 2026-12-11: E. pectenicrus 8.4 mg wet, water 66.7 % ([VA2021] read 2026-12-11), 2.8 mg dry; carbon 28.2 % of dry mass (mean of five gammarids, [GG2009] abstract read 2026-12-11): 0.79 mg C, 6.6e-5 mol C. The low end of 6.6e-5 to 1.3e-4 (see the head of this file)" }
+c_egg = { value = 1.2e-7, unit = "mol C per newborn", source = "borrowed from Parhyale, derived 2026-12-11: development is direct, the young leave the brood pouch as small adults ([VA2021], [KAO2016]); a P. hawaiensis hatchling is 0.02 mg wet ([LA2025a] read 2026-12-11), at [VA2021]'s 26.1 % dry and [GG2009]'s 28.2 % carbon 1.5 ug C. No egg or hatchling mass of Elasmopus was found" }
+reserve_max = { value = 0.3, unit = "share of structural carbon", source = "assumption, 2026-12-11: a brood of brood_size young costs 0.012 of c_adult; the rest is a buffer for upkeep (no reserve measure of an amphipod was found)" }
+resp_25 = { value = 0.014, unit = "mol O2 per mol C per day at 25 degrees C", source = "borrowed from Parhyale, derived 2026-12-11: 0.12 mg O2 per g per h at 26 C ([HP2026] read 2026-12-11; per g wet mass assumed, the paper does not say), for a 14.4 mg wet P. hawaiensis ([VA2021]) 1.3 umol O2 a day on 8.9e-5 mol C (14.4 mg x 0.261 dry x 0.282 C): 0.0147 a day, to 25 C with q10 (/ 1.07)" }
+q10 = { value = 2.0, unit = "-", source = "assumption: no respiration q10 of a tropical gammarid was found 2026-12-11 (the usual order for crustaceans)" }
+assim = { value = 0.55, unit = "share", source = "assumption, 2026-12-11: no assimilation efficiency of a marine gammarid was found; the middle of 40 to 70 %" }
+clearance = { value = 1.2e-11, unit = "m3 water per head per s", source = "assumption, as Tisbe's: a surface grazer that takes little from the open water" }
+graze_rate = { value = 3.7e-10, unit = "mol C per head per s at full eating", source = "derived 2026-12-11 from a temperate fallback: Gammarus pulex eats 0.21 mg food per mg body a day at 13 C ([AB2014] read 2026-12-11, freshwater, on leaf litter), to 25 C with q10 (x 2.30), 0.48 of c_adult a day. Growing from c_egg to c_adult in the young stage's 48 days asks about 0.25 a day at assim, below it" }
+speed_swim = { value = 2.0e-2, unit = "m per s", source = "assumption (no swimming speed of a reef gammarid was found 2026-12-11): about two and a half body lengths of 8 mm a second" }
+speed_crawl = { value = 2.0e-3, unit = "m per s", source = "assumption (no crawling speed was found 2026-12-11): about a quarter of a body length a second" }
+jump_mm = { value = 20.0, unit = "mm per escape jump", source = "assumption (no escape distance was found 2026-12-11): about two and a half body lengths" }
+tan_tol = { value = 1.0, unit = "mol total ammonia N per m3 at full stress", source = "assumption, as Tisbe's: no ammonia tolerance of a reef amphipod was found 2026-12-11. Context only: temperate sediment-test amphipods die in 96 h at 0.8 to 3.4 mg NH3 per L (Kohn et al. 1994, snippet); P. hawaiensis grows at 0.19 to 0.43 mg total ammonia N per L ([LA2025a] companion, Laramore et al. 2025, Sci. Rep. 15:28332)" }
+no2_tol = { value = 2.0, unit = "mol nitrite N per m3 at full stress", source = "assumption, as Tisbe's (no nitrite tolerance of a marine amphipod was found 2026-12-11)" }
+stress_floor = { value = 0.05, unit = "share of tan_tol and no2_tol without stress", source = "assumption, as Tisbe's" }
+o2_min = { value = 0.077, unit = "mol O2 per m3", source = "[VSD2008] read 2026-12-11: the mean lethal concentration of crustaceans is 2.45 mg O2 per L (no amphipod value in the paper)" }
+temp_min = { value = 18.0, unit = "degrees C", source = "borrowed from Parhyale: it grows and breeds at 20 to 29 C ([LA2025a] read 2026-12-11), survival 10 % at 20 C over 16 weeks; 2 C below as a margin (assumption)" }
+temp_max = { value = 31.0, unit = "degrees C", source = "borrowed from Parhyale: survival falls to 7.5 % at 29 C over 16 weeks ([LA2025a] read 2026-12-11); no CTmax was found; 2 C above as a margin (assumption)" }
+lifespan_days = { value = 150.0, unit = "days at 25 degrees C", source = "assumption: no lifespan of an amphipod of this kind was found 2026-12-11; the field generation of P. hawaiensis is 3.2 to 5.4 months ([LA2025a], citing Alegretti et al.)" }
+starve_days = { value = 10.0, unit = "days", source = "assumption (no starvation time was found 2026-12-11; it breathes about a thirtieth of what a copepod does per carbon)" }
+anoxia_hours = { value = 2.0, unit = "h, mean time to death without oxygen", source = "assumption: Parhyale cultures are said to die within about a day without aeration (culture notes, snippet), and a free-living crustacean has no anoxia tolerance of note" }
+harm_per_day = { value = 1.0, unit = "harm per day at full stress", source = "assumption, as Tisbe's" }
+heal_per_day = { value = 0.5, unit = "share of the harm per day without stress", source = "assumption, as Tisbe's" }
+feed_share = { value = 0.05, unit = "share of the kind's living carbon per day", source = "author's call, 2026-12-11: keepers do not feed amphipods for themselves; P. hawaiensis cultures are fed 5 % of body weight a day (Laramore et al. 2025, Sci. Rep. 15:28332, read 2026-12-11)" }
+brood_size = { value = 6.5, unit = "young per female and brood", source = "[VA2021] read 2026-12-11: 6.5 +- 3.9 embryos per E. pectenicrus female" }
+brood_reserve = { value = 0.1, unit = "share of structural carbon", source = "assumption, 2026-12-11: a brood costs 6.5 x c_egg, 0.012 of c_adult; it starts a brood with a margin, as a female moults and mates once per brood" }
+brood_days = { value = 15.0, unit = "days at 25 degrees C", source = "borrowed from Parhyale: females lay eggs about every 2 weeks at 26 C ([KAO2016] read 2026-12-11; 'every two to three weeks' in [LA2025a]); the embryos' 10 days ([KAO2016]) lie inside it. 14 days to 25 C with q10 (x 1.07)" }
+broods_per_mating = { value = 1, unit = "broods", source = "assumption (recalled, not opened): a female amphipod's eggs are fertilised as she lays them after her moult, one mating per brood" }
+sink_speed = { value = 0.01, unit = "m per s", source = "assumption (it swims; read for crawlers only)" }
+shell_mol_per_c = { value = 0.0, unit = "mol CaCO3 per mol structural C", source = "assumption: the cuticle's calcium carbonate is not modelled (no aragonite shell)" }
+female_share = { value = 0.57, unit = "share of newborns that are female", source = "[VA2021] read 2026-12-11: 1.34 females per male among 1,168 adults; taken as the share at birth (assumption)" }
+
+# How the amphipod hides in the rock and sand: most amphipods are numbers in a pool per surface
+# slot, about 1 % by day are single animals outside (owner, 2026-12-11: to be revisited when the
+# predators come). Frozen on 2026-12-11 before any simulation (docs/params-changelog.md).
+[pool]
+reach = "Surface"
+emerge_per_day = { value = 0.0101, unit = "per day, hazard of a hidden amphipod coming out by day", source = "author's call, 2026-12-11, as Tisbe's (the same surface sites): hide_per_day x 0.83 / 99, so that 1 % are outside by day (owner, 2026-12-11)" }
+hide_per_day = { value = 1.2, unit = "per day, hazard of an amphipod on a pooled surface going into hiding by day", source = "author's call, 2026-12-11, as Tisbe's: out for about a day" }
+night_emerge = { value = 5.0, unit = "times emerge_per_day at night", source = "author's call, 2026-12-11: amphipods are among the reef animals that hide by day and swim at night (Alldredge and King 1977, Mar. Biol. 41:317, snippet), and keepers see them after lights out (Kurtz 2014); no share that emerges a night was found" }
+diffuse_per_day = { value = 600.0, unit = "per day, rate of moving to one neighbouring pool", source = "author's call, 2026-12-11: Tisbe's derivation with this speed_crawl gives 4,800 a day, which the 60 s pool step cannot resolve (each pool would empty into its neighbours every step); 600 keeps the step's share at 0.81" }
+
+[[stage]]
+name = "young"
+days = { value = 48.0, unit = "days at 25 degrees C", source = "borrowed from Parhyale: 50.9 days from hatching to the first precopula at 24 C ([VA2021] read 2026-12-11), to 25 C with q10 (/ 1.07)" }
+c_share = { value = 1.0, unit = "share of c_adult", source = "assumption: it reaches adult structure by maturity (amphipods go on moulting; not modelled)" }
+breeds = false
+
+[[stage]]
+name = "adult"
+days = { value = 102.0, unit = "days at 25 degrees C", source = "the lifespan less the young stage (an adult lives until it dies)" }
+c_share = { value = 1.0, unit = "share of c_adult", source = "by definition" }
+breeds = true
+
+# What the amphipod eats. Detritus is the dominant gut item of most of 149 amphipod species
+# (Guerra-Garcia et al., snippet); E. pectenicrus lives in filamentous algae mats and may be
+# herbivorous ([VA2021]); Parhyale is a detritivore that grows on prepared feeds ([KAO2016],
+# Laramore et al. 2025). The weights are the author's calls.
+[[food]]
+food = "Particles"
+weight = { value = 1.0, unit = "preference 0 to 1", source = "detritus dominant in gammarid guts (Guerra-Garcia et al., snippet); the weight is the author's call" }
+
+[[food]]
+food = { Strains = { ability = "AerobicHet" } }
+weight = { value = 0.6, unit = "preference 0 to 1", source = "author's call: the bacteria of the film and detritus it scrapes" }
+
+[[food]]
+food = { Strains = { ability = "Photo" } }
+weight = { value = 0.8, unit = "preference 0 to 1", source = "[VA2021] read 2026-12-11: E. pectenicrus may be herbivorous; the weight is the author's call" }
+
+[[food]]
+food = { Strains = { ability = "Graze" } }
+weight = { value = 0.5, unit = "preference 0 to 1", source = "author's call: ciliates in the film, taken with it" }
+
+[[food]]
+food = "KeeperFood"
+weight = { value = 0.8, unit = "preference 0 to 1", source = "Parhyale grows on prepared feeds (Laramore et al. 2025, Sci. Rep. 15:28332, read 2026-12-11); the weight is the author's call" }
+
+[[food]]
+food = "DriftingCells"
+weight = { value = 0.2, unit = "preference 0 to 1", source = "author's call: it grazes surfaces and takes little from the water" }
+
+# The rule's dials (plan 2026-12-11-stage3-patch3b-amphipods.md, Task 4), in the order the rule
+# names them. Every animal inherits its parent's dials, each mutated once per brood within its
+# range.
+
+[[dial]]
+name = "night_light"
+start = { value = 0.05, unit = "ln(1 + PAR / 100), PAR in umol photons/m2/s", source = "author's call 2026-12-11, as Tisbe's: below this it is night (more come out, none hide, it swims)" }
+min = { value = 0.005, unit = "ln(1 + PAR / 100)", source = "author's call, as Tisbe's" }
+max = { value = 0.5, unit = "ln(1 + PAR / 100)", source = "author's call, as Tisbe's" }
+
+[[dial]]
+name = "food_half"
+start = { value = 9.2e-3, unit = "ln(1 + food / 0.05), the food sensed where it stands", source = "author's call 2026-12-11: Tisbe's start (the median food sensed by copepods on surfaces)" }
+min = { value = 9.2e-4, unit = "ln(1 + food / 0.05)", source = "author's call: a tenth of the start" }
+max = { value = 9.2e-2, unit = "ln(1 + food / 0.05)", source = "author's call: ten times the start" }
+
+[[dial]]
+name = "turn_most"
+start = { value = 1.5707964, unit = "radians per 10 s step, the largest turn in rich food", source = "author's call 2026-12-11 (pi/2), as Tisbe's search by staying" }
+min = { value = 0.2, unit = "radians per step", source = "author's call, as Tisbe's" }
+max = { value = 3.1415927, unit = "radians per step", source = "author's call, as Tisbe's" }
+
+[[dial]]
+name = "light_shun"
+start = { value = 0.18, unit = "ln(1 + PAR / 100)", source = "author's call 2026-12-11, as the worm's: about 20 umol photons/m2/s; above it an amphipod outside by day leaves the glass and crawls away from the lamp (they hide by day: Kurtz 2014)" }
+min = { value = 0.02, unit = "ln(1 + PAR / 100)", source = "author's call, as the worm's" }
+max = { value = 1.0, unit = "ln(1 + PAR / 100)", source = "author's call, as the worm's" }
+
+[[dial]]
+name = "swim_share"
+start = { value = 0.5, unit = "share of the night spent swimming", source = "assumption, 2026-12-11: no share of the night a reef amphipod swims was found" }
+min = { value = 0.05, unit = "share", source = "author's call" }
+max = { value = 0.95, unit = "share", source = "author's call" }
+
+[[dial]]
+name = "swim_height"
+start = { value = 0.3, unit = "m above the rock, sand or coral below", source = "author's call 2026-12-11: larger demersal forms swim higher than small ones (Alldredge and King 1985, Mar. Biol. 84:253, snippet); twice Tisbe's rise height" }
+min = { value = 0.05, unit = "m", source = "author's call" }
+max = { value = 1.0, unit = "m", source = "author's call" }
+
+[[dial]]
+name = "breed_reserve"
+start = { value = 0.1, unit = "reserve as a share of structural carbon", source = "body.brood_reserve" }
+min = { value = 0.012, unit = "share of structural carbon", source = "the cost of one brood (6.5 x c_egg / c_adult)" }
+max = { value = 0.3, unit = "share of structural carbon", source = "body.reserve_max" }

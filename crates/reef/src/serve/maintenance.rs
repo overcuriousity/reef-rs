@@ -471,11 +471,12 @@ mod tests {
     fn the_suggestion_is_the_sum_of_the_groups_under_the_cap() {
         let mut w = reef();
         let groups = feeding_groups(&w);
-        assert_eq!(groups.len(), 3, "the trochus eats no keeper food and gets no share");
+        assert_eq!(groups.len(), 4, "the trochus eats no keeper food and gets no share");
         assert_eq!((groups[0].group.as_str(), groups[0].count), ("corals", 1));
         assert_eq!((groups[1].group.as_str(), groups[1].count, groups[1].suggested_g_day), ("tisbe", 0, 0.0));
         // the worm eats what settles of the food but is never fed for itself (feed_share 0)
         assert_eq!((groups[2].group.as_str(), groups[2].suggested_g_day), ("capitella", 0.0));
+        assert_eq!((groups[3].group.as_str(), groups[3].count, groups[3].suggested_g_day), ("elasmopus", 0, 0.0));
         assert_eq!(groups[0].suggested_g_day, ration_g(&w));
         assert_eq!(suggested_feed_g(&w), groups.iter().map(|g| g.suggested_g_day).sum::<f64>());
         assert_eq!(feed_cap_g(&w), limit_g(&w));

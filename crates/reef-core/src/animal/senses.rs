@@ -521,7 +521,7 @@ pub(crate) fn sense_rule(w: &World, cache: &Cache, def: &AnimalDef, g: &Animal) 
     let mut x = [0.0f32; S_IN];
     match def.rule {
         None | Some(Rule::Trochus) => {}
-        Some(Rule::Tisbe | Rule::Capitella) => {
+        Some(Rule::Tisbe | Rule::Capitella | Rule::Amphipod) => {
             let (fx, fy) = fine_cell(w, g.x, g.y);
             let (sx, sy) = (fx as i64, fy as i64);
             // (on the rock's face: the face's light and film, and its neighbours by the face's rule;

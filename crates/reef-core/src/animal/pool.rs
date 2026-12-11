@@ -433,7 +433,7 @@ pub fn gather_head(pools: &mut [Pool], adj: &[Vec<u32>], from: usize, stage: usi
 /// fine-cell place `at` of `layer` (on the rock's face when `on_face`): its carbon, reserve and
 /// harm, the dials `dials` mutated once, an age uniform over its stage, a brood timer of 0, a
 /// random heading, the species scent with `scent_sigma` noise; an adult female is mated, with
-/// `SPERMATOPHORE_BROODS` broods, with the chance `mated_chance`.
+/// its species' broods per mating, with the chance `mated_chance`.
 #[allow(clippy::too_many_arguments)]
 pub fn animal_from_head(
     h: &Heads,
@@ -463,7 +463,7 @@ pub fn animal_from_head(
     // no draw when the chance is certain either way, so a pool's own release keeps its sequence
     let mated = mated_chance >= 1.0 || (mated_chance > 0.0 && rng.unit() < mated_chance);
     let mated_broods = if stage == last && female && mated {
-        crate::animal::breed::SPERMATOPHORE_BROODS
+        def.body.broods_per_mating
     } else {
         0
     };
@@ -680,6 +680,30 @@ mod tests {
         let old = share(1.0 / (def.stages[1].days * DAY_S), COR_S);
         let q = 1.0 - (1.0 - r.chance) * (1.0 - old);
         assert!((out.died - 40.0 * q).abs() <= 1e-12 * 40.0, "{} against {}", out.died, 40.0 * q);
+    }
+
+    #[test]
+    fn an_amphipod_pool_and_a_single_have_equal_rates() {
+        let all = built_in_animals();
+        let sp = all.iter().position(|d| d.name == "elasmopus").unwrap();
+        let def = &all[sp];
+        let mut p = adults(def, 1.0, 0.2);
+        let a = Animal {
+            species: sp as u16,
+            stage: (def.stages.len() - 1) as u8,
+            c: p.adult.c,
+            reserve: p.adult.reserve,
+            ..crate::animal::tests::animal(0, 1.0, 1.0)
+        };
+        let ate = meal(def, 1.0);
+        let r = body_step(def, &a, &ate, &env(0.2), 1.0, 1.0, COR_S);
+        let out = pool_body(def, &mut p, [&Intake::default(), &ate], &env(0.2), 1.0, COR_S, 0.0);
+        assert!(r.ate_c > 0.0);
+        assert!((out.ate_c - r.ate_c).abs() <= 1e-12 * r.ate_c);
+        for f in [Field::O2, Field::Dic, Field::Tan, Field::Po4] {
+            let (x, y) = (out.d_pool[f as usize], r.d_pool[f as usize]);
+            assert!((x - y).abs() <= 1e-12 * y.abs().max(1e-30), "{f:?}: {x} against {y}");
+        }
     }
 
     #[test]

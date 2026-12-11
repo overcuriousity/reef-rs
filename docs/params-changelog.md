@@ -3036,3 +3036,30 @@ assumption.
   (`TISBE_CROSS_GAIN`), now with the pane as the place before the front layer.
 - **Save.** The glass flag moves from the forager to every animal (`Animal::on_glass`); a format
   24 tank keeps its snails on the glass, its copepods off it. No parameter changes.
+
+## 2026-12-11: amphipod parameters frozen
+
+Written before any run on it (plan 3b, Task 3). The species file
+`crates/reef-core/animals/elasmopus/species.toml` holds every number with its derivation; the
+sources, how each was read and what was not found are in
+`docs/tasks/2026-12-11-amphipod-sources.md`.
+
+- **The species.** *Elasmopus pectenicrus* (Vargas-Abúndez et al. 2021, PeerJ 9:e10840) gives
+  the size (8.4 mg wet), the brood (6.5 young), the sex ratio (1.34 females per male) and the
+  absence of mate guarding. Its rates were never measured, so they are borrowed from *Parhyale
+  hawaiensis* (tropical, same size and habitat, found in the same tanks), each marked so in the
+  file: the newborn's carbon, respiration, brood interval, time to maturity, temperature range.
+- **Body.** c_adult 6.6e-5 mol C (the low end, consistent with the paper's water content: its
+  dry masses contradict it), c_egg 1.2e-7, resp_25 0.014, q10 2, assim 0.55, graze_rate 3.7e-10
+  mol C per s (Gammarus at 13 °C, a temperate fallback, to 25 °C), brood_size 6.5, brood_days 15,
+  broods_per_mating 1 (new file key, default 4 as Tisbe's spermatophores), female_share 0.57,
+  young 48 d, adult 102 d, temperature 18 to 31 °C, o2_min 0.077 mol/m³.
+- **Pools.** reach Surface, emerge 0.0101 and hide 1.2 per day as Tisbe's (1 % outside by day,
+  owner's call, to be revisited when predators come), night_emerge 5, diffuse_per_day 600.
+- **Diet.** Particles 1.0, Photo 0.8, KeeperFood 0.8, AerobicHet 0.6, Graze 0.5,
+  DriftingCells 0.2 (author's calls).
+- **Rule.** `Amphipod`, dials night_light, food_half, turn_most, light_shun, swim_share,
+  swim_height, breed_reserve; until its rule is written it behaves as Tisbe.
+- **Deviation from the plan's table:** graze_rate is 3.7e-10, not 4.4e-10. The plan's own
+  derivation (0.21 per day × 2^1.2 × c_adult) gives 3.7e-10.
+- No tank holds an amphipod yet: the live rock brings them from the next entry on.

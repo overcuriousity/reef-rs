@@ -5363,7 +5363,8 @@ mod tests {
     /// had them. The worm must be last in the defs and have no animal.
     fn without_burrowers(mut w: World) -> World {
         use crate::animal::species::Reach;
-        while w.animals.defs.last().is_some_and(|d| d.pool.as_ref().is_some_and(|p| p.reach == Reach::Burrow)) {
+        // the species from the last burrowing one on (the worm, and the amphipod after it)
+        while w.animals.defs.iter().any(|d| d.pool.as_ref().is_some_and(|p| p.reach == Reach::Burrow)) {
             let sp = (w.animals.defs.len() - 1) as u16;
             assert!(w.animals.pools.iter().all(|p| p.species != sp || p.heads() == 0.0));
             w.animals.pools.retain(|p| p.species != sp);

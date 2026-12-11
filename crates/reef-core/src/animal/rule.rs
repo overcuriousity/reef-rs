@@ -30,6 +30,14 @@ pub const CAP_FOOD_HALF: usize = 1;
 pub const CAP_TURN_MOST: usize = 2;
 pub const CAP_LIGHT_SHUN: usize = 3;
 pub const CAP_BREED_RESERVE: usize = 4;
+/// The amphipod's dials, in the order of `Rule::Amphipod`'s `dial_names`.
+pub const AMP_NIGHT_LIGHT: usize = 0;
+pub const AMP_FOOD_HALF: usize = 1;
+pub const AMP_TURN_MOST: usize = 2;
+pub const AMP_LIGHT_SHUN: usize = 3;
+pub const AMP_SWIM_SHARE: usize = 4;
+pub const AMP_SWIM_HEIGHT: usize = 5;
+pub const AMP_BREED_RESERVE: usize = 6;
 
 /// How much better, as a share of the food-half saturation `f` (food / (food + `food_half`)), the
 /// food of the place in front or behind must be than where it stands for Tisbe to cross there
@@ -43,6 +51,7 @@ pub enum Rule {
     Tisbe,
     Trochus,
     Capitella,
+    Amphipod,
 }
 
 impl Rule {
@@ -52,6 +61,9 @@ impl Rule {
             Rule::Tisbe => &["night_light", "food_half", "turn_most", "rise_speed", "rise_height", "breed_reserve"],
             Rule::Trochus => &["food_half", "least_speed", "gradient_min", "cross_gain", "blocked_escape_steps", "day_speed"],
             Rule::Capitella => &["night_light", "food_half", "turn_most", "light_shun", "breed_reserve"],
+            Rule::Amphipod => {
+                &["night_light", "food_half", "turn_most", "light_shun", "swim_share", "swim_height", "breed_reserve"]
+            }
         }
     }
 
@@ -62,6 +74,7 @@ impl Rule {
             Rule::Tisbe => tisbe(x, d, body),
             Rule::Trochus => trochus(x, d, body, state),
             Rule::Capitella => capitella(x, d, body),
+            Rule::Amphipod => tisbe(x, d, body),
         }
     }
 }
