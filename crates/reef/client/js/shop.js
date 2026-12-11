@@ -732,16 +732,13 @@ export class Shop {
     const tank = this.tankNow();
     const top = this.doc.elementFromPoint ? this.doc.elementFromPoint(x, y) : null;
     const over = place && !(top && top.closest && top.closest(".panel"));
-    const valid = over && animalSurfaceNearby(tank.scene, place.layer, place.x, place.y);
     this.finish();
     if (!over) {
       this.dropLabel();
       return;
     }
-    if (!valid) {
-      this.keepLabel("no surface nearby");
-      return;
-    }
+    // where a frag can stand is the server's judgement (`spots`, the snap below); the snails'
+    // surface check is not asked here
     if (!spots) {
       this.keepLabel("not judged");
       return;
