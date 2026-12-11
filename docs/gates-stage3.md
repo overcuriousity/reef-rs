@@ -296,3 +296,23 @@ sites on the body steps.
 Both normal suites together after 3a: 5 min 8 s wall time with builds (core 906 tests, reef 490
 Rust tests); the page's node tests all pass but `rockform`'s timing test (0.51 to 0.56 s against
 0.5 s on this machine, failing at the base cbfd135 as well).
+
+## Patch 3b: amphipods, neighbourhood release, swarms on the glass: speed (2026-12-11)
+
+Default tank (`reef new --seed 7 --start-unix 0`, made by each program), 2 threads, `reef bench
+--steps 780`, each file twice, one after another, on the cloud machine of this session:
+
+| tank | program | ms a step |
+|---|---|---|
+| default (copepods and worms in pools) | base master 0ed2aaa (before 3b) | 15.91, 15.98 (start of 3b); 15.62, 15.56 (again, end of 3b) |
+| default (copepods, worms and about 1,250 amphipods in pools) | patch 3b | 16.57, 16.62 |
+
+Ratio 1.06 against the base measured beside it (gate 1.5×): the amphipods share Tisbe's 627
+surface sites, so the pools added are one per site, and the neighbourhood release and mating
+add a look at a pool's neighbours when it breeds or lets an animal out.
+
+Both normal suites together after 3b: 4 min 35 s wall time with builds (core 940 tests, reef 393
+lib + 99 integration Rust tests). The page's node tests pass but two files that fail on master
+0ed2aaa as well: `sheets` ("the_sheet_says_met_and_not_met": the sheet's wording) and `shop`
+("animalSurfaceNearby_detects_glass_and_nearby_solid_cells"). `rockform`'s timing test passed
+this time.

@@ -316,15 +316,19 @@ particles) is drawn where it leaves them, by the mechanism of section 12.
 Patch 3a (2026-12-11, format 24) is built: the bristle worm *Capitella* sp. lives in pools in
 the rock's insides and the sand, deposit-feeds on dead material and films, and is seeded with
 live rock (a hundredth of that into migrated tanks); the grazers' stand-in death is removed
-everywhere. Open for the owner: worms spread under one per pool site never come out
-(`pool::release`) and breed slowly by the pools' mating factor (`docs/handoff-stage3-patch3.md`).
+everywhere. Patch 3b (2026-12-11, format 25) is built: the amphipod *Elasmopus pectenicrus*
+hides in the surface pools by day and swims at night, comes with live rock (none into migrated
+tanks); hidden animals are let out and mate over a pool's neighbourhood, which fixes 3a's worms
+that never came out; copepods and amphipods climb the front glass as the snails do
+(`docs/handoff-stage3-patch3.md`). Patch 3 is done; its multi-day check is in
+`docs/gates-stage3.md`.
 
 **When predators come (patch 5): revisit the share outside.** The swarm species' share outside
 (about 1 % by day, more at night by `night_emerge`) is a fixed target chosen for a tank without
 predators (owner, 2026-12-11). Rough field bounds put reef night swimmers far lower (under 0.4 %
 of rubble copepods, at most about 6 % of amphipods); reef hiding is driven by fish. With
 predators in the tank, hiding is to follow predation instead (plan 3b, Decisions).
-Next: plan 3b, the amphipod.
+Next: patch 4, the sponge and Aiptasia (the sessile plan; cast design, section 3).
 
 ## 10. After stage 3
 
