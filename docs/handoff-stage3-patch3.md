@@ -61,6 +61,18 @@ Plan 3b is implemented on `claude/practical-tesla-1nyobe` (format 25; format 24 
 - **Kept as decided, subject to change when predators come:** the share outside, about 1 % by
   day (plan 3b, Decisions; roadmap section 9).
 - Speed and suite times: `docs/gates-stage3.md` (patch 3b, ratio 1.06).
+- **The 30-day side-world check** (`docs/gates-stage3.md`, patch 3b, run once) has open
+  findings for the owner; no value was changed for them:
+  - The amphipods are out about 5 % of heads at noon and at midnight alike, not about 1 % by
+    day with a rise at night as settled. The worms show the same flat share (3 to 4 %).
+  - Tisbe stay near 4 k for three weeks where base (before 3a) booms to 75 to 95 k from day 11;
+    the unfed 3b tank never booms (2.9 k at day 30). Cause not isolated: the worm and amphipod
+    seeds take a third of the rock's dead material at the start, two new eaters share it, and
+    mating is now by neighbourhood.
+  - Worms fall to about 530 by day 20, then boom (13 to 15 k at day 30, still rising): the tank
+    has not settled in 30 days.
+  - Films are not eaten bare, grazers bloom less than in base, phosphate goes from about 4 µM to
+    under 0.01 µM by day 28 as in base, and the books close.
 
 ## For the next agent: the amphipod (plan 3b)
 
