@@ -2930,3 +2930,16 @@ Plan `docs/superpowers/plans/2026-12-11-swimmers-carried-by-water.md`.
   `the_daytime_step_is_unchanged` are re-pinned only because the file is longer by `nu_t`;
   written without it (as format 22) the 400-step and 100-step worlds give the earlier pins'
   bytes exactly.
+- **New constant `animal::drift::SC_T` = 0.7** (turbulent Schmidt number; owner decision D1 of
+  the plan, taken as recommended): eddy diffusivity `K = nu_t / SC_T` for the turbulent step of
+  free swimmers and their turbulent exchange between the front and the rock layer. Source:
+  Tominaga & Stathopoulos 2007, Atmos. Environ. 41:8091, a review of turbulent Schmidt numbers
+  of 0.2 to 1.3 in CFD of dispersion, 0.7 the common default. Recalled, not opened on this date:
+  to be checked when the species file's entry is written.
+- **Free swimmers carried by the water** (`animal::drift`, `animal::motion::move_animal`): a
+  turbulent random step `N(0, 2 K dt)` per axis, and a crossing front/rock with chance
+  `1 - exp(-rate dt)`, `rate = max(0, ±w_b) / h + K / h²`. No species rule changed.
+- **Probe before and after (Task 1 and Task 5): not run.** The copy of the live tank of
+  2026-12-10 (`live-ring.reef`) is on the server and was not reachable from the session that
+  built this; the inference that the water leaves the converging plane in depth is not yet
+  confirmed by the probe (`tests/drift_probe.rs`), and the acceptance numbers are open.
