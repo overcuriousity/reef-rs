@@ -2949,3 +2949,31 @@ Plan `docs/superpowers/plans/2026-12-11-swimmers-carried-by-water.md`.
   2026-12-10 (`live-ring.reef`) is on the server and was not reachable from the session that
   built this; the inference that the water leaves the converging plane in depth is not yet
   confirmed by the probe (`tests/drift_probe.rs`), and the acceptance numbers are open.
+
+## 2026-12-11: bristle worm parameters frozen
+
+Design `docs/superpowers/specs/2026-12-11-stage3-patch3-detritus-loop-design.md`, plan
+`docs/superpowers/plans/2026-12-11-stage3-patch3a-worms.md` (Task 4). New species file
+`crates/reef-core/animals/capitella/species.toml` and sheet, written from the literature search of
+2026-12-11 (`docs/tasks/2026-12-11-capitella-sources.md`) before any simulation with the species.
+Every number's source, derivation or "assumption" is in the file; the main ones:
+
+- `c_adult` 2.5e-5 mol C (a 5 mg wet worm; carbon share 0.40 of dry mass is an assumption),
+  `c_egg` 2.2e-8 (derived from egg size, an assumption), `brood_size` 150 (30 to 400 sourced),
+  `brood_reserve` and the `breed_reserve` dial 0.16, `reserve_max` 0.4 (assumption).
+- `resp_25` 0.076 mol O2 per mol C per day (Gamenick et al. 1998 and Linke-Gamenick et al. 2000 at
+  about 16 C, scaled with `q10` 2.0, an assumption); `graze_rate` 1.2e-10 mol C per s (Selck et
+  al. 1998 egestion, sediment carbon an author's call, feeding q10 2.49); `assim` 0.3 (assumption).
+- `o2_min` 0.042 (half the critical 8.42 kPa of Gamenick et al. 1998), `anoxia_hours` 100 (4.2 d,
+  ibid.), `temp_max` 30 (Rakocinski & Gillam 2017), `lifespan_days` 94, young stage 28 days
+  (author's call between Meyer et al. 2015 and Linton & Taghon 2000), `brood_days` 5.9.
+- `speed_swim` 0 (it does not swim), `sink_speed` 0.01 (assumption), `feed_share` 0 (author's
+  call), `tan_tol` 2.0 (assumption), `deposit = true`.
+- `[pool]` `reach = "Burrow"`; `hide_per_day` 1.0; `emerge_per_day` 0.030, derived for 1 % outside
+  by day (owner, 2026-12-11) from the share of worm pool sites that meet water in the default tank
+  (`reef new --seed 7`): 3,897 of 11,780 sites, 0.33, counted from the tank's geometry before
+  any run; `night_emerge` 3 (assumption, as Tisbe); `diffuse_per_day` 300 (as Tisbe).
+- Dials: `night_light` (read by the pool), `food_half`, `turn_most` as Tisbe's starts;
+  `light_shun` 0.18 (about 20 umol photons/m2/s, author's call).
+- The tank's worm is *Capitella* sp.: nearly every number is from the temperate *C. teleta*
+  (*Capitella* sp. I) at 15 to 22 C, scaled to 25 C.

@@ -805,6 +805,17 @@ impl World {
                 }
             }
         }
+        // a pool of a species that does not burrow on a site no animal stands on any more keeps
+        // its surface neighbours, even where the site is also a burrow site
+        let surface_held: BTreeSet<u32> = self
+            .animals
+            .pools
+            .iter()
+            .filter(|p| {
+                self.animals.defs.get(p.species as usize).and_then(|d| d.pool.as_ref()).is_some_and(|d| d.reach != crate::animal::species::Reach::Burrow)
+            })
+            .map(|p| p.slot)
+            .collect();
         for p in &self.animals.pools {
             sites.entry(p.slot).or_insert_with(|| PoolSite {
                 slot: p.slot,
@@ -818,7 +829,7 @@ impl World {
         // beside its environment cell, on its own side of the front layer
         let near: Vec<(u32, (usize, usize), bool)> = sites
             .values()
-            .filter(|s| s.cells.is_empty() && !s.burrow)
+            .filter(|s| s.cells.is_empty() && (!s.burrow || surface_held.contains(&s.slot)))
             .filter_map(|s| {
                 let (grid, local, front) = if s.slot < n_rock {
                     (&self.grid, s.slot as usize, false)
@@ -5257,6 +5268,20 @@ mod tests {
         (w, sp)
     }
 
+    /// `w` without its burrowing species (the bristle worm), for tests of pools as Tisbe alone
+    /// had them. The worm must be last in the defs and have no animal.
+    fn without_burrowers(mut w: World) -> World {
+        use crate::animal::species::Reach;
+        while w.animals.defs.last().is_some_and(|d| d.pool.as_ref().is_some_and(|p| p.reach == Reach::Burrow)) {
+            let sp = (w.animals.defs.len() - 1) as u16;
+            assert!(w.animals.pools.iter().all(|p| p.species != sp || p.heads() == 0.0));
+            w.animals.pools.retain(|p| p.species != sp);
+            w.animals.defs.pop();
+        }
+        w.cache = None;
+        w
+    }
+
     /// Every rock slot (porous and inside) and sand slot of both layers, in world numbering.
     fn burrowable_slots(w: &World) -> std::collections::BTreeSet<u32> {
         let mut all = std::collections::BTreeSet::new();
@@ -5286,7 +5311,7 @@ mod tests {
             assert_eq!(s.burrow, s.cells.is_empty() && want.contains(&s.slot), "site {}", s.slot);
         }
         // without a burrowing species there is none
-        let plain = crate::testutil::small_world(3).build_cache();
+        let plain = without_burrowers(crate::testutil::small_world(3)).build_cache();
         assert!(plain.pool_sites.iter().all(|s| !s.burrow) && plain.burrow_pairs.is_empty());
     }
 
@@ -5316,7 +5341,7 @@ mod tests {
         let plain_cache = plain.build_cache();
         plain.sync_pools(&plain_cache);
         let tisbe: Vec<u32> = w.animals.pools.iter().filter(|p| p.species == 0).map(|p| p.slot).collect();
-        let before: Vec<u32> = plain.animals.pools.iter().map(|p| p.slot).collect();
+        let before: Vec<u32> = plain.animals.pools.iter().filter(|p| p.species == 0).map(|p| p.slot).collect();
         assert_eq!(tisbe, before, "Tisbe's pools are unchanged");
         let burrow: std::collections::BTreeSet<u32> = w.animals.pools.iter().filter(|p| p.species == sp).map(|p| p.slot).collect();
         assert!(cache.pool_sites.iter().all(|s| burrow.contains(&s.slot)), "the burrower has a pool at every site");
@@ -5468,7 +5493,7 @@ mod tests {
         w.animals.list.clear();
         let c = 1.0e4 * w.animals.defs[0].body.c_adult;
         for p in w.animals.pools.iter_mut() {
-            if cache.pool_sites.iter().any(|s| s.slot == p.slot && !s.cells.is_empty()) {
+            if p.species == 0 && cache.pool_sites.iter().any(|s| s.slot == p.slot && !s.cells.is_empty()) {
                 p.adult = crate::animal::pool::Heads { n: 1.0e4, c, reserve: 0.5 * c, harm: 0.0 };
             }
         }
@@ -5511,7 +5536,7 @@ mod tests {
 
     #[test]
     fn an_overgrown_pool_releases_nobody_and_still_lives() {
-        let mut w = animal_world(3, false);
+        let mut w = without_burrowers(animal_world(3, false));
         w.animals.list.clear();
         let cache0 = w.build_cache();
         w.sync_pools(&cache0);

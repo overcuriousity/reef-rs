@@ -624,13 +624,14 @@ pub fn check_eaten(defs: &[AnimalDef]) -> Result<(), String> {
     Ok(())
 }
 
-/// The animal species compiled into the program, with their sheets: the copepod Tisbe and the
-/// trochus snail, in that order (the order `Animal::species` counts them). A file that does not
+/// The animal species compiled into the program, with their sheets: the copepod Tisbe, the
+/// trochus snail and the bristle worm Capitella, in that order (the order `Animal::species` counts them). A file that does not
 /// fit stops the program here, named.
 pub fn built_in_animals() -> Vec<AnimalDef> {
-    let files: [(&str, &str); 2] = [
+    let files: [(&str, &str); 3] = [
         (include_str!("../../animals/tisbe/species.toml"), include_str!("../../animals/tisbe/sheet.toml")),
         (include_str!("../../animals/trochus/species.toml"), include_str!("../../animals/trochus/sheet.toml")),
+        (include_str!("../../animals/capitella/species.toml"), include_str!("../../animals/capitella/sheet.toml")),
     ];
     let defs = files
         .iter()
@@ -707,9 +708,29 @@ mod tests {
     }
 
     #[test]
+    fn capitella_loads_and_validates() {
+        let all = built_in_animals();
+        let c = all.iter().find(|d| d.name == "capitella").expect("built in");
+        assert_eq!((c.plan, c.represents, c.rule, c.deposit), (AnimalPlan::Swarm, 1, Some(Rule::Capitella), true));
+        assert_eq!(c.latin, "Capitella sp.");
+        assert_eq!(c.pool.as_ref().map(|p| p.reach), Some(Reach::Burrow));
+        let names: Vec<&str> = c.dials.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, Rule::Capitella.dial_names());
+        assert_eq!(names, ["night_light", "food_half", "turn_most", "light_shun", "breed_reserve"]);
+        c.validate().unwrap();
+        assert_eq!(c.body.speed_swim, 0.0, "it does not swim");
+        assert!(c.body.sink_speed > 0.0);
+        let graze = c.diet.foods.iter().find(|(f, _)| *f == Food::Strains { ability: Ability::Graze }).map(|(_, w)| *w);
+        assert!(graze.is_some_and(|w| w >= 0.5), "it eats the grazer strains (the stand-in's place)");
+        assert!(c.diet.foods.iter().any(|(f, w)| *f == Food::Particles && *w > 0.0));
+        assert!(c.eats_animals.is_empty());
+        assert!(!c.sheet.summary.is_empty());
+    }
+
+    #[test]
     fn trochus_loads_as_a_forager() {
         let all = built_in_animals();
-        assert_eq!(all.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["tisbe", "trochus"]);
+        assert_eq!(all.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["tisbe", "trochus", "capitella"]);
         let t = &all[1];
         assert_eq!((t.plan, t.represents, t.rule), (AnimalPlan::Forager, 1, Some(Rule::Trochus)));
         assert_eq!(t.body.c_adult, 2.0e-3);
