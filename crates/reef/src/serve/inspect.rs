@@ -732,7 +732,7 @@ fn animal(world: &World, id: u32) -> Result<Value, InspectError> {
     };
     let def = &world.animals.defs[usize::from(a.species)];
     let full = def.body.reserve_max * a.c;
-    let layer = match (a.layer, forager.is_some_and(|f| f.on_glass)) {
+    let layer = match (a.layer, a.on_glass) {
         (_, true) => "glass",
         _ if a.on_face => "face",
         (Layer3::Rock, _) => "rock",
@@ -1352,6 +1352,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_copepod_on_the_glass_is_on_the_glass() {
+        let mut w = world(7);
+        let a = &mut w.animals.list[2];
+        (a.layer, a.on_glass) = (Layer3::Front, true);
+        let id = a.id as u32;
+        let v = answer(&w, &Question::Animal { id }, false).unwrap();
+        assert_eq!(v["layer"].as_str(), Some("glass"));
+    }
+
     /// A trochus adult of id `id` at fine (x, y) of the rock layer, with starting dials.
     fn snail(w: &World, id: u64, x: f32, y: f32) -> reef_core::animal::Forager {
         let sp = w.animals.defs.iter().position(|d| d.name == "trochus").unwrap();
@@ -1381,7 +1391,7 @@ mod tests {
             assert_eq!(d["value"].as_f64(), Some(f64::from(want)));
         }
         assert!(v.get("brain").is_none());
-        w.animals.foragers[0].on_glass = true;
+        w.animals.foragers[0].a.on_glass = true;
         w.animals.foragers[0].a.layer = Layer3::Front;
         let v = answer(&w, &Question::Animal { id: id as u32 }, false).unwrap();
         assert_eq!(v["layer"].as_str(), Some("glass"));

@@ -144,6 +144,7 @@ pub fn breed(
                 on_face: a.on_face,
                 female,
                 mated_broods: 0,
+                on_glass: a.on_glass,
             }
         })
         .collect()

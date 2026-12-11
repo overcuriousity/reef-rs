@@ -164,6 +164,7 @@ pub fn pool_body(
             on_face: false,
             female: true,
             mated_broods: 0,
+            on_glass: false,
         };
         let r = body_step_with(def, &body, &g, ate[if stage == 0 { 0 } else { 1 }], env, o2_share, f64::INFINITY, dt_s);
         for f in 0..N_FIELDS {
@@ -488,6 +489,7 @@ pub fn animal_from_head(
         on_face,
         female,
         mated_broods,
+        on_glass: false,
     }
 }
 

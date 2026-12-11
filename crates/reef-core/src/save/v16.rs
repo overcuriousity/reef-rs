@@ -60,9 +60,8 @@ impl Animals {
                 a.female = female;
                 a.dials = crate::behaviour::starting_dials(&defs.get(a.species as usize).map_or(&[][..], |d| &d.dials));
                 crate::animal::Forager {
-                    a,
+                    a: crate::animal::Animal { on_glass: f.on_glass, ..a },
                     state: crate::animal::rule::RuleState::default(),
-                    on_glass: f.on_glass,
                     blocked: f.blocked,
                     shell_mol: 0.0,
                 }
@@ -84,7 +83,7 @@ impl Animals {
                 .map(|f| Forager {
                     a: Animal::from_current(&f.a),
                     brain: ForagerBrain::new(crate::save::v17::ForagerNet::naive(), None),
-                    on_glass: f.on_glass,
+                    on_glass: f.a.on_glass,
                     gain: 0.0,
                     blocked: f.blocked,
                 })

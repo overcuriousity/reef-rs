@@ -3015,3 +3015,24 @@ bristle worm, the amphipod).
   nothing comes out. Was nothing from a stage under one whole head, so that no worm came out.
 - A released adult female is mated with the chance m / (m + 1) (certainly where the pool's own
   adults hold a whole head, as before).
+
+## 2026-12-11: swarm animals climb the front glass (format 25)
+
+Written before any run on it (plan 3b, Task 2). Source: the owner's decision of 2026-12-11
+("snails, tisbe and amphipods all should be able to climb the front glass"); keepers report
+copepods and amphipods on aquarium glass, mostly at night: context only, the behaviour an
+assumption.
+
+- **Who.** A swarm species climbs the glass with the species file's top-level key
+  `walks_glass = true` (default false); a forager says so in its `[forager]` table as before.
+  Tisbe gets it, the amphipod will (plan 3b, Task 3), the bristle worm does not.
+- **How.** As the snail: from the front layer before an open glass tile, holding on and asked
+  frontwards, it steps onto the pane; there it crawls at its crawl speed, untouched by the
+  current, and grazes the tile's film; asked backwards it steps back into the front layer, and
+  letting go (Tisbe does at night, to rise) puts it into the front layer's water. On the pane it
+  cannot hide: there is no pool there. Its senses there are the snail's: the glass's light and
+  film, the front layer's water behind it.
+- **Tisbe's rule** is unchanged: it crosses onto the pane and back by its food comparison
+  (`TISBE_CROSS_GAIN`), now with the pane as the place before the front layer.
+- **Save.** The glass flag moves from the forager to every animal (`Animal::on_glass`); a format
+  24 tank keeps its snails on the glass, its copepods off it. No parameter changes.

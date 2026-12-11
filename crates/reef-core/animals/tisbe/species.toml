@@ -34,6 +34,9 @@ origin = "Coastal seas worldwide, on algae, rock and sediment; arrives in reef t
 plan = "Swarm"
 rule = "Tisbe"
 represents = { value = 1, unit = "real animals per simulated animal", source = "owner's call, 2026-12-10 (design 2026-12-10-copepod-pools-design.md): a copepod outside the rock is one real copepod, the hidden ones are numbers in the pools ([pool]); from 2026-12-08 to 2026-12-10 one simulated copepod stood for ten" }
+# Climbs the inside of the front glass and grazes its film, as the snails do (owner, 2026-12-11;
+# keepers report copepods on aquarium glass, mostly at night: context, the behaviour an assumption).
+walks_glass = true
 scent = { value = [0.8, -0.4, 0.2, 0.5], unit = "-", source = "author's call (a species' fixed scent; what it means is for selection to find, design section 2)" }
 
 [body]

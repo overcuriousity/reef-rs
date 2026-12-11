@@ -1162,8 +1162,8 @@ impl World {
             let hides = (|| {
                 let def = self.animals.defs.get(a.species as usize)?;
                 let pd = def.pool.as_ref()?;
-                if !a.on_surface {
-                    return None;
+                if !a.on_surface || a.on_glass {
+                    return None; // no pool on the pane
                 }
                 let Spot::Surface { slot } = spot_of_animal(self, &a) else { return None };
                 let i = *index.get(&(u32::try_from(slot).ok()?, a.species))? as usize;
@@ -1830,7 +1830,7 @@ impl World {
         let id = self.animals.next_id;
         let mut f = Forager::of(&def, sp as u16, id);
         f.a.female = crate::animal::spawn::female_of(&def, self.cfg.seed, id);
-        (f.a.layer, f.on_glass) = (layer, glass);
+        (f.a.layer, f.a.on_glass) = (layer, glass);
         (f.a.x, f.a.y) = (fx as f32 + 0.5, fy as f32 + 0.5);
         f.a.reserve = 0.5 * def.body.reserve_max * def.body.c_adult;
         f.a.age_s = def.stages.iter().take(def.stages.len().saturating_sub(1)).map(|s| s.days).sum::<f64>() * 86_400.0;
@@ -2661,7 +2661,8 @@ impl World {
         use crate::animal::body::{AnimalEnv, body_step, intake};
         use crate::animal::brain::{S_OUT, SOUT_EAT};
         use crate::animal::breed::breed;
-        use crate::animal::motion::{Moved, move_animal};
+        use crate::animal::crawl::move_swarm;
+        use crate::animal::motion::Moved;
         use crate::animal::senses::{fine_cell, sense_rule, water_conc};
         use crate::animal::species::AnimalDef;
         const SALT_BODY: u64 = 0xA41B_0001;
@@ -2686,7 +2687,7 @@ impl World {
                         still
                     }
                 };
-                let m = move_animal(world, a, &out, DT_S);
+                let m = move_swarm(world, a, &out, DT_S);
                 a.age_s += DT_S;
                 a.since_meal_s += DT_S;
                 (out, m)
@@ -2868,7 +2869,7 @@ impl World {
         const SALT_FORAGER_BODY: u64 = 0xA41B_0003;
         let Some(def) = self.animals.defs.get(f.a.species as usize) else { return true };
         let (fx, fy) = fine_cell(self, f.a.x, f.a.y);
-        let ate = if f.on_glass {
+        let ate = if f.a.on_glass {
             let scale = intake_scale(f.a.c, def.body.c_adult);
             match glass_slot(self, fx, fy) {
                 Some(slot) => graze_slot_scaled(self, cache, def, slot, eat, dt_s, scale),
@@ -2878,7 +2879,7 @@ impl World {
             intake(self, cache, def, &f.a, eat, dt_s)
         };
         // on the glass or the rock's face it breathes the front layer's water
-        let layer = if f.on_glass || f.a.on_face { crate::animal::Layer3::Front } else { f.a.layer };
+        let layer = if f.a.on_glass || f.a.on_face { crate::animal::Layer3::Front } else { f.a.layer };
         let env = AnimalEnv { temp_c: self.temp_c, conc: water_conc(self, cache, layer, fx / FINE, fy / FINE), slot: None };
         let draw = crate::rng::Rng::new(self.cfg.seed ^ SALT_FORAGER_BODY, self.step, f.a.id).unit();
         let r = body_step(def, &f.a, &ate, &env, o2_share, draw, dt_s);
@@ -5722,6 +5723,43 @@ mod tests {
     }
 
     #[test]
+    fn a_copepod_on_the_glass_grazes_its_tile() {
+        let mut w = crate::testutil::small_world(7);
+        w.animals.list.clear();
+        let (fx, fy) = crate::animal::senses::tests::open_front_cell(&w);
+        let slot = crate::animal::senses::glass_slot(&w, fx, fy).unwrap();
+        let cache = crate::animal::senses::tests::loose_cache(&w);
+        let rich = 10.0 * w.params.microbe.graze_refuge * cache.vol.crowd_m3[slot];
+        crate::animal::senses::tests::put_phototroph_film(&mut w, slot, rich);
+        let mut a = crate::animal::tests::animal(0, fx as f32 + 0.5, fy as f32 + 0.5);
+        (a.layer, a.on_glass, a.on_surface) = (crate::animal::Layer3::Front, true, true);
+        a.dials.0[crate::animal::rule::DIAL_NIGHT_LIGHT] = 0.0; // by day: it holds on and grazes
+        w.animals.list.push(a);
+        let film = |w: &World| w.reg.strains.iter().map(|s| s.pore_c[slot]).sum::<f64>();
+        let before = (film(&w), w.inventory());
+        while w.step % COR_EVERY != 2 {
+            w.step += 1;
+        }
+        w.swarm_turn(&cache, 1.0);
+        assert!(film(&w) < before.0, "the glass film was eaten: {} against {}", film(&w), before.0);
+        assert!(w.drift_since(before.1) < 1e-12, "drift {}", w.drift_since(before.1));
+    }
+
+    #[test]
+    fn a_copepod_on_the_glass_does_not_hide() {
+        let (mut w, cache, _) = pool_world(3, false, 10.0);
+        w.animals.list.clear();
+        w.animals.defs[0].pool.as_mut().unwrap().hide_per_day = 1.0e6;
+        let (fx, fy) = crate::animal::senses::tests::open_front_cell(&w);
+        let mut a = crate::animal::tests::animal(7_777, fx as f32 + 0.5, fy as f32 + 0.5);
+        (a.layer, a.on_glass, a.on_surface) = (crate::animal::Layer3::Front, true, true);
+        w.animals.list.push(a);
+        set_night_light(&mut w, 0.0);
+        w.pools_turn(&cache);
+        assert!(w.animals.list.iter().any(|a| a.id == 7_777 && a.on_glass), "still on the pane");
+    }
+
+    #[test]
     fn thin_pools_come_out_and_breed() {
         // worms spread at a fifth of a head per site: none holds a whole one, yet they come out,
         // gathered from their neighbours (owner, 2026-12-11)
@@ -5967,7 +6005,7 @@ mod tests {
         let w = crate::testutil::small_world(seed);
         assert_eq!(w.animals.foragers.len(), 1);
         let f = &w.animals.foragers[0];
-        assert_eq!((f.a.stage, f.on_glass, f.a.layer), (0, false, Layer3::Rock));
+        assert_eq!((f.a.stage, f.a.on_glass, f.a.layer), (0, false, Layer3::Rock));
         let (fx, fy) = fine_cell(&w, f.a.x, f.a.y);
         assert!(matches!(where_is(&w, Layer3::Rock, fx, fy), Spot::Surface { .. }));
         let def = &w.animals.defs[f.a.species as usize];
@@ -10542,7 +10580,7 @@ mod tests {
     fn a_trochus_grazes_the_glass_and_every_mole_is_kept() {
         let (mut w, (fx, fy), slot) = small_world_with_glass_film();
         let mut snail = crate::animal::tests::forager(0, fx as f32 + 0.5, fy as f32 + 0.5);
-        (snail.a.layer, snail.on_glass) = (crate::animal::Layer3::Front, true);
+        (snail.a.layer, snail.a.on_glass) = (crate::animal::Layer3::Front, true);
         let tile_c = |w: &World| w.reg.strains.iter().map(|s| s.pore_c[slot]).sum::<f64>();
         w.animals.foragers.push(snail);
         w.animals.next_id = 1;
@@ -10552,7 +10590,7 @@ mod tests {
             w.step();
         }
         assert_eq!(w.animals.foragers.len(), 1);
-        assert!(w.animals.foragers[0].on_glass, "the naive snail holds on and stands still");
+        assert!(w.animals.foragers[0].a.on_glass, "the naive snail holds on and stands still");
         assert!(tile_c(&w) < before, "the film is grazed");
         assert!(w.animals.today.eaten_c_of(1) > 0.0);
         assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
@@ -10629,7 +10667,7 @@ mod tests {
         assert_eq!(w.animals.foragers.len(), 6, "six settled larvae, six snails");
         assert!(w.animals.water.cohorts.is_empty());
         for f in &w.animals.foragers {
-            assert_eq!((f.a.stage, f.on_glass), (0, false));
+            assert_eq!((f.a.stage, f.a.on_glass), (0, false));
             assert_eq!(f.a.dials, dials);
             assert_eq!(f.state, crate::animal::rule::RuleState::default());
             let (fx, fy) = fine_cell(&w, f.a.x, f.a.y);
@@ -10801,7 +10839,7 @@ mod keeper_animals {
         assert!(matches!(where_is(&w, Layer3::Rock, gx, gy), Spot::Surface { .. }));
         assert!((gx as f64 - fx as f64).hypot(gy as f64 - fy as f64 + 2.0) <= 4.0, "within 4 fine cells");
         let def = &w.animals.defs[f.a.species as usize];
-        assert_eq!((f.a.c, f.a.reserve, f.on_glass), (def.body.c_adult, 0.5 * def.body.reserve_max * def.body.c_adult, false));
+        assert_eq!((f.a.c, f.a.reserve, f.a.on_glass), (def.body.c_adult, 0.5 * def.body.reserve_max * def.body.c_adult, false));
         assert_eq!(usize::from(f.a.stage), def.stages.len() - 1, "an adult");
         assert_eq!(f.a.female, crate::animal::spawn::female_of(def, w.cfg.seed, f.a.id), "the sex its tank and id draw");
         assert!(w.drift_since(start) < 1e-12, "imported, not made");
@@ -10835,7 +10873,7 @@ mod keeper_animals {
         w.apply(add("trochus", Layer3::Front, true, fx, fy)).unwrap();
         let f = &w.animals.foragers[0];
         let (gx, gy) = fine_cell(&w, f.a.x, f.a.y);
-        assert!(f.on_glass && f.a.layer == Layer3::Front && glass_slot(&w, gx, gy).is_some());
+        assert!(f.a.on_glass && f.a.layer == Layer3::Front && glass_slot(&w, gx, gy).is_some());
         let id = f.a.id;
         w.apply(Command::RemoveAnimal { id }).unwrap();
         assert!(w.animals.foragers.is_empty());

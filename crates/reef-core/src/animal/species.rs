@@ -171,6 +171,10 @@ pub struct AnimalDef {
     /// it swallows the film with the sediment, so it does not spare strains that hold on firmly
     /// (`body::reachable_c`); the film's refuge still holds. False for surface grazers.
     pub deposit: bool,
+    /// A swarm species that climbs the front glass (the file's top-level `walks_glass`; owner,
+    /// 2026-12-11). A forager says so in its own table (`ForagerDef::walks_glass`); read both
+    /// through `walks_glass()`.
+    pub swarm_walks_glass: bool,
     /// Per simulated animal: the file's per-head numbers through `per_representative`.
     pub body: AnimalBody,
     pub stages: Vec<StageDef>,
@@ -308,6 +312,8 @@ struct AnimalFile {
     eats_animals: Vec<String>,
     #[serde(default)]
     deposit: bool,
+    #[serde(default)]
+    walks_glass: bool,
     body: AnimalBody,
     #[serde(rename = "stage")]
     stages: Vec<StageDef>,
@@ -430,6 +436,7 @@ impl AnimalDef {
             represents: f.represents,
             eats_animals: f.eats_animals,
             deposit: f.deposit,
+            swarm_walks_glass: f.walks_glass,
             body: f.body.per_representative(f.represents),
             stages: f.stages,
             diet: Diet { foods: f.foods.into_iter().map(|e| (e.food, e.weight)).collect() },
@@ -437,6 +444,12 @@ impl AnimalDef {
         };
         def.validate().map_err(|e| format!("{}: {e}", def.name))?;
         Ok(def)
+    }
+
+    /// Whether its animals climb the front glass: a forager's `walks_glass`, or a swarm
+    /// species' top-level key.
+    pub fn walks_glass(&self) -> bool {
+        self.forager.as_ref().map_or(self.swarm_walks_glass, |f| f.walks_glass)
     }
 
     /// Checks that an animal can live on these values: every number finite and not negative,
@@ -456,6 +469,9 @@ impl AnimalDef {
         let share = |what: &str, v: f64| {
             if (0.0..=1.0).contains(&v) { Ok(()) } else { Err(format!("{what} must be between 0 and 1, is {v}")) }
         };
+        if self.forager.is_some() && self.swarm_walks_glass {
+            return Err("a forager says walks_glass in its [forager] table, not at the top".into());
+        }
         if !self.scent.iter().all(|v| v.is_finite()) {
             return Err("scent holds a value that is no number".into());
         }
@@ -662,6 +678,20 @@ mod tests {
     use super::*;
 
     const TISBE: &str = include_str!("../../animals/tisbe/species.toml");
+
+    #[test]
+    fn tisbe_and_the_snail_walk_the_glass_and_the_worm_does_not() {
+        let all = built_in_animals();
+        let walks = |n: &str| all.iter().find(|d| d.name == n).unwrap().walks_glass();
+        assert!(walks("tisbe") && walks("trochus") && !walks("capitella"));
+    }
+
+    #[test]
+    fn a_forager_file_takes_the_glass_key_in_its_own_table_only() {
+        let snail = include_str!("../../animals/trochus/species.toml");
+        let e = AnimalDef::from_toml(&format!("walks_glass = true\n{snail}")).unwrap_err();
+        assert!(e.contains("walks_glass"), "{e}");
+    }
 
     #[test]
     fn tisbe_loads_and_validates() {
