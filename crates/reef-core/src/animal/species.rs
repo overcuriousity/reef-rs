@@ -45,6 +45,14 @@ fn default_stress_floor() -> f64 {
     0.05
 }
 
+fn default_coral_prey() -> bool {
+    true
+}
+
+fn default_broods_per_mating() -> u8 {
+    crate::animal::breed::SPERMATOPHORE_BROODS
+}
+
 fn default_female_share() -> f64 {
     0.5
 }
@@ -110,6 +118,10 @@ pub struct AnimalBody {
     /// Share of individuals born female (0 < female_share < 1).
     #[serde(default = "default_female_share")]
     pub female_share: f64,
+    /// Broods a female may carry from one mating (Tisbe's stored spermatophores; an amphipod's
+    /// eggs are fertilised at each moult, one brood). Default `breed::SPERMATOPHORE_BROODS`.
+    #[serde(default = "default_broods_per_mating")]
+    pub broods_per_mating: u8,
 }
 
 impl AnimalBody {
@@ -171,6 +183,15 @@ pub struct AnimalDef {
     /// it swallows the film with the sediment, so it does not spare strains that hold on firmly
     /// (`body::reachable_c`); the film's refuge still holds. False for surface grazers.
     pub deposit: bool,
+    /// A swarm species that climbs the front glass (the file's top-level `walks_glass`; owner,
+    /// 2026-12-11). A forager says so in its own table (`ForagerDef::walks_glass`); read both
+    /// through `walks_glass()`.
+    pub swarm_walks_glass: bool,
+    /// Whether a coral that catches zooplankton (`catch_copepods`) catches its animals in the
+    /// water: the file's top-level `coral_prey`, true unless it says otherwise. The worm and the
+    /// amphipod are larger than the zooplankton a Pocillopora polyp takes (detritus loop design,
+    /// non-goals; review of plan 3b).
+    pub coral_prey: bool,
     /// Per simulated animal: the file's per-head numbers through `per_representative`.
     pub body: AnimalBody,
     pub stages: Vec<StageDef>,
@@ -308,6 +329,10 @@ struct AnimalFile {
     eats_animals: Vec<String>,
     #[serde(default)]
     deposit: bool,
+    #[serde(default)]
+    walks_glass: bool,
+    #[serde(default = "default_coral_prey")]
+    coral_prey: bool,
     body: AnimalBody,
     #[serde(rename = "stage")]
     stages: Vec<StageDef>,
@@ -430,6 +455,8 @@ impl AnimalDef {
             represents: f.represents,
             eats_animals: f.eats_animals,
             deposit: f.deposit,
+            swarm_walks_glass: f.walks_glass,
+            coral_prey: f.coral_prey,
             body: f.body.per_representative(f.represents),
             stages: f.stages,
             diet: Diet { foods: f.foods.into_iter().map(|e| (e.food, e.weight)).collect() },
@@ -437,6 +464,12 @@ impl AnimalDef {
         };
         def.validate().map_err(|e| format!("{}: {e}", def.name))?;
         Ok(def)
+    }
+
+    /// Whether its animals climb the front glass: a forager's `walks_glass`, or a swarm
+    /// species' top-level key.
+    pub fn walks_glass(&self) -> bool {
+        self.forager.as_ref().map_or(self.swarm_walks_glass, |f| f.walks_glass)
     }
 
     /// Checks that an animal can live on these values: every number finite and not negative,
@@ -456,6 +489,9 @@ impl AnimalDef {
         let share = |what: &str, v: f64| {
             if (0.0..=1.0).contains(&v) { Ok(()) } else { Err(format!("{what} must be between 0 and 1, is {v}")) }
         };
+        if self.forager.is_some() && self.swarm_walks_glass {
+            return Err("a forager says walks_glass in its [forager] table, not at the top".into());
+        }
         if !self.scent.iter().all(|v| v.is_finite()) {
             return Err("scent holds a value that is no number".into());
         }
@@ -628,10 +664,11 @@ pub fn check_eaten(defs: &[AnimalDef]) -> Result<(), String> {
 /// trochus snail and the bristle worm Capitella, in that order (the order `Animal::species` counts them). A file that does not
 /// fit stops the program here, named.
 pub fn built_in_animals() -> Vec<AnimalDef> {
-    let files: [(&str, &str); 3] = [
+    let files: [(&str, &str); 4] = [
         (include_str!("../../animals/tisbe/species.toml"), include_str!("../../animals/tisbe/sheet.toml")),
         (include_str!("../../animals/trochus/species.toml"), include_str!("../../animals/trochus/sheet.toml")),
         (include_str!("../../animals/capitella/species.toml"), include_str!("../../animals/capitella/sheet.toml")),
+        (include_str!("../../animals/elasmopus/species.toml"), include_str!("../../animals/elasmopus/sheet.toml")),
     ];
     let defs = files
         .iter()
@@ -662,6 +699,66 @@ mod tests {
     use super::*;
 
     const TISBE: &str = include_str!("../../animals/tisbe/species.toml");
+
+    #[test]
+    fn every_rule_fits_its_dials_in_the_saved_dials() {
+        for rule in [Rule::Tisbe, Rule::Trochus, Rule::Capitella, Rule::Amphipod] {
+            assert!(rule.dial_names().len() <= crate::behaviour::N_DIALS, "{rule:?}");
+        }
+        let mut d = built_in_animals()[0].clone();
+        d.dials.push(d.dials[0].clone());
+        assert!(d.validate().is_err(), "a seventh dial would be dropped on the way into an animal");
+    }
+
+    #[test]
+    fn built_in_animals_are_tisbe_trochus_capitella_elasmopus() {
+        let names: Vec<String> = built_in_animals().into_iter().map(|d| d.name).collect();
+        assert_eq!(names, ["tisbe", "trochus", "capitella", "elasmopus"]);
+    }
+
+    #[test]
+    fn elasmopus_loads_and_validates() {
+        let all = built_in_animals();
+        let e = all.iter().find(|d| d.name == "elasmopus").unwrap();
+        assert_eq!(e.latin, "Elasmopus pectenicrus");
+        assert_eq!((e.plan, e.rule, e.represents, e.deposit), (AnimalPlan::Swarm, Some(Rule::Amphipod), 1, false));
+        assert!(e.walks_glass());
+        assert_eq!(e.pool.as_ref().unwrap().reach, Reach::Surface);
+        let names: Vec<&str> = e.dials.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, ["night_light", "food_half", "turn_most", "light_shun", "swim_share", "swim_height"]);
+        assert_eq!(names, Rule::Amphipod.dial_names());
+        assert_eq!(e.body.broods_per_mating, 1);
+        let b = &e.body;
+        for (what, v) in [
+            ("c_adult", b.c_adult),
+            ("c_egg", b.c_egg),
+            ("resp_25", b.resp_25),
+            ("graze_rate", b.graze_rate),
+            ("clearance", b.clearance),
+            ("speed_crawl", b.speed_crawl),
+            ("speed_swim", b.speed_swim),
+            ("brood_size", b.brood_size),
+            ("brood_days", b.brood_days),
+        ] {
+            assert!(v > 0.0, "{what} is {v}");
+        }
+        assert!(e.diet.foods.iter().any(|(f, _)| matches!(f, Food::Particles)));
+        assert_eq!(all[0].body.broods_per_mating, crate::animal::breed::SPERMATOPHORE_BROODS);
+    }
+
+    #[test]
+    fn tisbe_and_the_snail_walk_the_glass_and_the_worm_does_not() {
+        let all = built_in_animals();
+        let walks = |n: &str| all.iter().find(|d| d.name == n).unwrap().walks_glass();
+        assert!(walks("tisbe") && walks("trochus") && !walks("capitella"));
+    }
+
+    #[test]
+    fn a_forager_file_takes_the_glass_key_in_its_own_table_only() {
+        let snail = include_str!("../../animals/trochus/species.toml");
+        let e = AnimalDef::from_toml(&format!("walks_glass = true\n{snail}")).unwrap_err();
+        assert!(e.contains("walks_glass"), "{e}");
+    }
 
     #[test]
     fn tisbe_loads_and_validates() {
@@ -730,7 +827,7 @@ mod tests {
     #[test]
     fn trochus_loads_as_a_forager() {
         let all = built_in_animals();
-        assert_eq!(all.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["tisbe", "trochus", "capitella"]);
+        assert_eq!(all.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["tisbe", "trochus", "capitella", "elasmopus"]);
         let t = &all[1];
         assert_eq!((t.plan, t.represents, t.rule), (AnimalPlan::Forager, 1, Some(Rule::Trochus)));
         assert_eq!(t.body.c_adult, 2.0e-3);

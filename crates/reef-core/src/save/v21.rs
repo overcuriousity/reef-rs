@@ -631,6 +631,7 @@ impl Animal {
             on_face: self.on_face,
             female: true,
             mated_broods: 0,
+            on_glass: false,
         }
     }
 
@@ -720,9 +721,8 @@ impl Animals {
                     let mut a = f.a.upgrade_raw();
                     a.female = f.female;
                     crate::animal::Forager {
-                        a,
+                        a: crate::animal::Animal { on_glass: f.on_glass, ..a },
                         state: f.state,
-                        on_glass: f.on_glass,
                         blocked: f.blocked,
                         shell_mol: 0.0,
                     }
@@ -773,6 +773,7 @@ impl Animals {
                     on_face: a.on_face,
                     female,
                     mated_broods,
+                    on_glass: false,
                 }
             })
             .collect();
@@ -810,9 +811,9 @@ impl Animals {
                         on_face: f.a.on_face,
                         female: f.female,
                         mated_broods: 0,
+                        on_glass: f.on_glass,
                     },
                     state: f.state,
-                    on_glass: f.on_glass,
                     blocked: f.blocked,
                     shell_mol,
                 }
@@ -875,7 +876,7 @@ impl Animals {
                 .map(|f| Forager {
                     a: to_animal(&f.a),
                     state: f.state,
-                    on_glass: f.on_glass,
+                    on_glass: f.a.on_glass,
                     blocked: f.blocked,
                     female: f.a.female,
                 })

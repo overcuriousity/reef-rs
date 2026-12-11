@@ -14,7 +14,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::animal::Animals;
+use super::v24::Animals;
 use crate::config::WorldConfig;
 use crate::coral::Corals;
 use crate::current::Current;
@@ -190,6 +190,7 @@ impl AnimalParams {
             scent_individual: self.scent_individual,
             copepods_per_l_rock: self.copepods_per_l_rock,
             worms_per_l_rock: crate::params::Params::default_params().animal.worms_per_l_rock,
+            amphipods_per_l_rock: crate::params::Params::default_params().animal.amphipods_per_l_rock,
             max_foragers: self.max_foragers,
         }
     }
@@ -327,7 +328,7 @@ impl World {
             best_slot: self.best_slot,
             events: self.events,
             corals: self.corals,
-            animals: self.animals,
+            animals: self.animals.upgrade(),
             plumes: self.plumes,
             plume: self.plume,
             plume_day: self.plume_day,
@@ -360,7 +361,7 @@ impl World {
             best_slot: w.best_slot,
             events: w.events,
             corals: w.corals,
-            animals: w.animals,
+            animals: Animals::from_current(w.animals),
             plumes: w.plumes,
             plume: w.plume,
             plume_day: w.plume_day,

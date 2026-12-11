@@ -12,7 +12,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::animal::Animals;
+use super::v24::Animals;
 use crate::config::WorldConfig;
 use crate::coral::Corals;
 use crate::dynamics::Event;
@@ -141,7 +141,7 @@ impl World {
             best_slot: self.best_slot,
             events: self.events,
             corals: self.corals,
-            animals: self.animals,
+            animals: self.animals.upgrade(),
             plumes: self.plumes,
             plume: self.plume,
             plume_day: self.plume_day,
@@ -174,7 +174,7 @@ impl World {
             best_slot: w.best_slot,
             events: w.events,
             corals: w.corals,
-            animals: w.animals,
+            animals: Animals::from_current(w.animals),
             plumes: w.plumes,
             plume: w.plume,
             plume_day: w.plume_day,

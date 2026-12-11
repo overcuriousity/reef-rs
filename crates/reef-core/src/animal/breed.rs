@@ -14,7 +14,8 @@ use crate::rng::Rng;
 pub const SPERMATOPHORE_BROODS: u8 = 4;
 
 /// Matches breeding adult males and unmated adult females sharing a 3x3 fine-cell neighborhood
-/// of the same layer and species, granting each mated female `SPERMATOPHORE_BROODS` broods.
+/// of the same layer and species, granting each mated female her species' broods per mating
+/// (`AnimalBody::broods_per_mating`).
 pub fn mate_swarm(defs: &[AnimalDef], list: &mut [Animal]) {
     let mut males: HashSet<(u16, u8, i32, i32)> = HashSet::new();
     for a in list.iter() {
@@ -44,7 +45,7 @@ pub fn mate_swarm(defs: &[AnimalDef], list: &mut [Animal]) {
         'search: for dy in -1..=1 {
             for dx in -1..=1 {
                 if males.contains(&(a.species, a.layer as u8, fx + dx, fy + dy)) {
-                    a.mated_broods = SPERMATOPHORE_BROODS;
+                    a.mated_broods = defs.get(usize::from(a.species)).map_or(SPERMATOPHORE_BROODS, |d| d.body.broods_per_mating);
                     break 'search;
                 }
             }
@@ -144,6 +145,7 @@ pub fn breed(
                 on_face: a.on_face,
                 female,
                 mated_broods: 0,
+                on_glass: a.on_glass,
             }
         })
         .collect()
@@ -297,6 +299,26 @@ mod tests {
             assert!((y.c - 10.0 * head.body.c_egg).abs() <= 1e-12 * y.c, "ten eggs in each young");
         }
         assert!(b.reserve >= 0.0);
+    }
+
+    #[test]
+    fn a_mating_gives_the_species_broods() {
+        let defs = built_in_animals();
+        for (name, broods) in [("elasmopus", 1), ("tisbe", SPERMATOPHORE_BROODS)] {
+            let sp = defs.iter().position(|d| d.name == name).unwrap();
+            let def = &defs[sp];
+            let adult = (def.stages.len() - 1) as u8;
+            let at = |female| Animal {
+                species: sp as u16,
+                stage: adult,
+                female,
+                mated_broods: 0,
+                ..well_fed(def)
+            };
+            let mut list = vec![at(false), at(true)];
+            mate_swarm(&defs, &mut list);
+            assert_eq!(list[1].mated_broods, broods, "{name}");
+        }
     }
 
     #[test]

@@ -3,7 +3,7 @@
 //! `motion`, `body` and `breed` act on. (Until 2026-12-08 these were a network's inputs and
 //! outputs.)
 
-pub const S_IN: usize = 44;
+pub const S_IN: usize = 45;
 pub const S_OUT: usize = 8;
 
 /// What an animal can sense, in this order; `senses::sense_rule` fills only those its rule reads.
@@ -72,6 +72,9 @@ pub const SIN_DEPTH: usize = 41;
 pub const SIN_AT_WATER_SURFACE: usize = 42;
 /// The lunar cycle's lit share.
 pub const SIN_MOON_LIT: usize = 43;
+/// A draw of its own for the step, 0 to 1 (`senses::sense_rule`, swarm rules): the same on any
+/// thread count. Read by the amphipod's bouts.
+pub const SIN_CHANCE: usize = 44;
 
 /// What an animal's rule asks for, each from 0 to 1.
 pub const SOUT_DIR_X: usize = 0;

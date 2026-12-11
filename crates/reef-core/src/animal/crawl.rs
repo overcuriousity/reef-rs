@@ -5,7 +5,7 @@
 use crate::animal::brain::{S_OUT, SOUT_CROSS, SOUT_DIR_X, SOUT_DIR_Y, SOUT_HOLD, SOUT_SPEED};
 use crate::animal::motion::{Moved, move_animal};
 use crate::animal::senses::{Spot, glass_slot, where_is};
-use crate::animal::{Forager, Layer3};
+use crate::animal::{Animal, Forager, Layer3};
 use crate::config::FINE_M;
 use crate::world::World;
 
@@ -36,10 +36,10 @@ fn direction(out: &[f32; S_OUT]) -> ([f64; 2], f64) {
 /// A forager whose glass tile has closed (sand, rock or a coral grew behind the pane) leaves the
 /// pane for the nearest water above it in the front layer's column, or else the rock layer's
 /// water at its place; it stays where it is if there is none.
-fn off_a_closed_tile(w: &World, f: &mut Forager) {
-    f.on_glass = false;
-    f.a.on_surface = false;
-    let (x, y0) = (f.a.x as f64, f.a.y as f64);
+fn off_a_closed_tile(w: &World, a: &mut Animal) {
+    a.on_glass = false;
+    a.on_surface = false;
+    let (x, y0) = (a.x as f64, a.y as f64);
     let open = |s: Spot| matches!(s, Spot::Water | Spot::Surface { .. });
     if open(spot_at(w, Layer3::Front, x, y0)) {
         return;
@@ -47,14 +47,82 @@ fn off_a_closed_tile(w: &World, f: &mut Forager) {
     let mut y = y0.floor();
     while y >= 0.0 {
         if open(spot_at(w, Layer3::Front, x, y)) {
-            f.a.y = (y + 0.5) as f32;
+            a.y = (y + 0.5) as f32;
             return;
         }
         y -= 1.0;
     }
     if open(spot_at(w, Layer3::Rock, x, y0)) {
-        f.a.layer = Layer3::Rock;
+        a.layer = Layer3::Rock;
     }
+}
+
+/// Steps 1 and 2 of `move_forager` for any animal that walks the glass: on the pane it crawls,
+/// steps back into the front layer or lets go; from the front layer it steps onto the pane.
+/// `Some` with how it moved when the step is done, `None` when the animal is neither on the pane
+/// nor stepping onto it (or has just left it into the water) and moves on as any animal.
+pub fn glass_step(w: &World, a: &mut Animal, out: &[f32; S_OUT], dt_s: f64) -> Option<Moved> {
+    let def = w.animals.defs.get(a.species as usize)?;
+    let holds = out[SOUT_HOLD] > 0.5;
+    let cross = out[SOUT_CROSS];
+    if a.on_glass {
+        let (x0, y0) = (a.x as f64, a.y as f64);
+        if glass_at(w, x0, y0).is_none() {
+            off_a_closed_tile(w, a);
+        } else if !holds {
+            a.on_glass = false;
+            a.on_surface = false;
+        } else if cross < 0.25 {
+            if matches!(spot_at(w, Layer3::Front, x0, y0), Spot::Water | Spot::Surface { .. }) {
+                a.on_glass = false;
+                a.on_surface = matches!(spot_at(w, Layer3::Front, x0, y0), Spot::Surface { .. });
+            }
+            return Some(Moved::Stayed);
+        } else {
+            let (dir, len) = direction(out);
+            let scale = crate::animal::body::speed_scale(a.c, def.body.c_adult);
+            let speed = out[SOUT_SPEED].clamp(0.0, 1.0) as f64 * scale * def.body.speed_crawl;
+            if speed > 0.0 && len > 0.0 {
+                a.heading = dir[1].atan2(dir[0]) as f32;
+            }
+            let (dx, dy) = (dir[0] * speed * dt_s / FINE_M, dir[1] * speed * dt_s / FINE_M);
+            let parts = ((dx.abs().max(dy.abs()) / PART_CELLS).ceil() as usize).clamp(1, MOST_PARTS);
+            let (px, py) = (dx / parts as f64, dy / parts as f64);
+            let (mut x, mut y) = (x0, y0);
+            for _ in 0..parts {
+                let tries = [(px, py), (px, 0.0), (0.0, py)];
+                match tries
+                    .iter()
+                    .filter(|&&(sx, sy)| sx != 0.0 || sy != 0.0)
+                    .find(|&&(sx, sy)| glass_at(w, (x + sx) as f32 as f64, (y + sy) as f32 as f64).is_some())
+                {
+                    Some(&(sx, sy)) => (x, y) = (x + sx, y + sy),
+                    None => break,
+                }
+            }
+            (a.x, a.y) = (x as f32, y as f32);
+            a.on_surface = true;
+            return Some(Moved::Moved);
+        }
+    }
+    let (x0, y0) = (a.x as f64, a.y as f64);
+    if a.layer == Layer3::Front && holds && cross > 0.75 && glass_at(w, x0, y0).is_some() {
+        a.on_glass = true;
+        a.on_surface = true;
+        return Some(Moved::Moved);
+    }
+    None
+}
+
+/// Moves a swarm animal through one step: the glass first for a species that walks it
+/// (`glass_step`; owner, 2026-12-11), then as any animal (`move_animal`).
+pub fn move_swarm(w: &World, a: &mut Animal, out: &[f32; S_OUT], dt_s: f64) -> Moved {
+    if w.animals.defs.get(a.species as usize).is_some_and(|d| d.walks_glass()) {
+        if let Some(m) = glass_step(w, a, out, dt_s) {
+            return m;
+        }
+    }
+    move_animal(w, a, out, dt_s)
 }
 
 /// Moves a forager through one step of `dt_s` seconds by its outputs `out`
@@ -76,57 +144,12 @@ fn off_a_closed_tile(w: &World, f: &mut Forager) {
 /// `blocked` is set when output 2 asked for more than 0.1 and its place did not change.
 pub fn move_forager(w: &World, f: &mut Forager, out: &[f32; S_OUT], dt_s: f64) -> Moved {
     let Some(def) = w.animals.defs.get(f.a.species as usize) else { return Moved::Stayed };
-    let before = (f.a.x, f.a.y, f.a.layer, f.on_glass, f.a.on_face);
+    let before = (f.a.x, f.a.y, f.a.layer, f.a.on_glass, f.a.on_face);
     let holds = out[SOUT_HOLD] > 0.5;
-    let cross = out[SOUT_CROSS];
     let moved = 'm: {
-        // 1. on the glass
-        if f.on_glass {
-            let (x0, y0) = (f.a.x as f64, f.a.y as f64);
-            if glass_at(w, x0, y0).is_none() {
-                off_a_closed_tile(w, f);
-            } else if !holds {
-                f.on_glass = false;
-                f.a.on_surface = false;
-            } else if cross < 0.25 {
-                if matches!(spot_at(w, Layer3::Front, x0, y0), Spot::Water | Spot::Surface { .. }) {
-                    f.on_glass = false;
-                    f.a.on_surface = matches!(spot_at(w, Layer3::Front, x0, y0), Spot::Surface { .. });
-                }
-                break 'm Moved::Stayed;
-            } else {
-                let (dir, len) = direction(out);
-                let scale = crate::animal::body::speed_scale(f.a.c, def.body.c_adult);
-                let speed = out[SOUT_SPEED].clamp(0.0, 1.0) as f64 * scale * def.body.speed_crawl;
-                if speed > 0.0 && len > 0.0 {
-                    f.a.heading = dir[1].atan2(dir[0]) as f32;
-                }
-                let (dx, dy) = (dir[0] * speed * dt_s / FINE_M, dir[1] * speed * dt_s / FINE_M);
-                let parts = ((dx.abs().max(dy.abs()) / PART_CELLS).ceil() as usize).clamp(1, MOST_PARTS);
-                let (px, py) = (dx / parts as f64, dy / parts as f64);
-                let (mut x, mut y) = (x0, y0);
-                for _ in 0..parts {
-                    let tries = [(px, py), (px, 0.0), (0.0, py)];
-                    match tries
-                        .iter()
-                        .filter(|&&(sx, sy)| sx != 0.0 || sy != 0.0)
-                        .find(|&&(sx, sy)| glass_at(w, (x + sx) as f32 as f64, (y + sy) as f32 as f64).is_some())
-                    {
-                        Some(&(sx, sy)) => (x, y) = (x + sx, y + sy),
-                        None => break,
-                    }
-                }
-                (f.a.x, f.a.y) = (x as f32, y as f32);
-                f.a.on_surface = true;
-                break 'm Moved::Moved;
-            }
-        }
-        let (x0, y0) = (f.a.x as f64, f.a.y as f64);
-        // 2. onto the glass
-        if f.a.layer == Layer3::Front && holds && cross > 0.75 && glass_at(w, x0, y0).is_some() {
-            f.on_glass = true;
-            f.a.on_surface = true;
-            break 'm Moved::Moved;
+        // 1. on the glass, 2. onto the glass
+        if let Some(m) = glass_step(w, &mut f.a, out, dt_s) {
+            break 'm m;
         }
         // 3. as any animal, then sinking
         let m = move_animal(w, &mut f.a, out, dt_s);
@@ -156,7 +179,7 @@ pub fn move_forager(w: &World, f: &mut Forager, out: &[f32; S_OUT], dt_s: f64) -
         }
         m
     };
-    let after = (f.a.x, f.a.y, f.a.layer, f.on_glass, f.a.on_face);
+    let after = (f.a.x, f.a.y, f.a.layer, f.a.on_glass, f.a.on_face);
     let depth_changed = (after.2, after.3, after.4) != (before.2, before.3, before.4);
     f.blocked = !depth_changed && out[SOUT_SPEED] > 0.1 && (after.0, after.1) == (before.0, before.1);
     match moved {
@@ -211,12 +234,12 @@ mod tests {
         let mut f = forager(0, fx as f32 + 0.5, fy as f32 + 0.5);
         f.a.layer = Layer3::Front;
         move_forager(&w, &mut f, &outputs(0.5, 0.5, 0.0, 1.0, 1.0), DT_S);
-        assert!(f.on_glass && f.a.layer == Layer3::Front && f.a.on_surface);
+        assert!(f.a.on_glass && f.a.layer == Layer3::Front && f.a.on_surface);
         // it crawls on the pane with no current and stays on it
         move_forager(&w, &mut f, &outputs(1.0, 0.5, 1.0, 1.0, 0.5), DT_S);
-        assert!(f.on_glass && f.a.x > fx as f32 + 0.5);
+        assert!(f.a.on_glass && f.a.x > fx as f32 + 0.5);
         move_forager(&w, &mut f, &outputs(0.5, 0.5, 0.0, 1.0, 0.0), DT_S);
-        assert!(!f.on_glass && f.a.layer == Layer3::Front, "back into the front layer");
+        assert!(!f.a.on_glass && f.a.layer == Layer3::Front, "back into the front layer");
     }
 
     #[test]
@@ -225,10 +248,10 @@ mod tests {
         let (sx, sy) = above_front_sand(&w);
         // standing on the pane before the sand below the water
         let mut f = forager(0, sx as f32 + 0.5, sy as f32 + 2.5);
-        (f.a.layer, f.on_glass) = (Layer3::Front, true);
+        (f.a.layer, f.a.on_glass) = (Layer3::Front, true);
         assert_eq!(glass_slot(&w, sx, sy + 2), None);
         move_forager(&w, &mut f, &outputs(0.5, 0.5, 0.0, 1.0, 0.5), DT_S);
-        assert!(!f.on_glass);
+        assert!(!f.a.on_glass);
         let spot = where_is(&w, f.a.layer, f.a.x as usize, f.a.y as usize);
         assert!(matches!(spot, Spot::Water | Spot::Surface { .. }), "{spot:?}");
     }
@@ -238,10 +261,10 @@ mod tests {
         let w = still(crate::testutil::small_world(7));
         let (sx, sy) = above_front_sand(&w);
         let mut f = forager(0, sx as f32 + 0.5, sy as f32 - 3.5);
-        (f.a.layer, f.on_glass) = (Layer3::Front, true);
+        (f.a.layer, f.a.on_glass) = (Layer3::Front, true);
         for _ in 0..200 {
             move_forager(&w, &mut f, &outputs(0.5, 1.0, 1.0, 1.0, 0.5), DT_S);
-            assert!(f.on_glass && glass_slot(&w, f.a.x as usize, f.a.y as usize).is_some(), "at {} {}", f.a.x, f.a.y);
+            assert!(f.a.on_glass && glass_slot(&w, f.a.x as usize, f.a.y as usize).is_some(), "at {} {}", f.a.x, f.a.y);
         }
         assert!(f.blocked && f.a.y as usize == sy, "it waits on the last open fine cell: {}", f.a.y);
     }
@@ -277,7 +300,7 @@ mod tests {
         let mut f = forager(0, x as f32 + 0.5, y as f32 + 0.5);
         f.a.on_surface = true;
         move_forager(&w, &mut f, &outputs(0.5, 0.5, 0.0, 1.0, 1.0), DT_S);
-        assert!(f.a.layer == Layer3::Front && f.a.on_surface && !f.on_glass);
+        assert!(f.a.layer == Layer3::Front && f.a.on_surface && !f.a.on_glass);
         move_forager(&w, &mut f, &outputs(0.5, 0.5, 0.0, 1.0, 0.0), DT_S);
         assert_eq!(f.a.layer, Layer3::Rock);
         // not where the front layer has nothing to stand on
@@ -307,11 +330,11 @@ mod tests {
         assert!(matches!(where_is(&w, Layer3::Front, fx, fy + 1), Spot::Surface { .. }));
         // backwards, holding: onto the face behind it
         move_forager(&w, &mut f, &outputs(0.5, 0.5, 0.0, 1.0, 0.0), DT_S);
-        assert!(f.a.on_face && f.a.layer == Layer3::Rock && f.a.on_surface && !f.on_glass);
+        assert!(f.a.on_face && f.a.layer == Layer3::Rock && f.a.on_surface && !f.a.on_glass);
         assert_eq!(face_spot(&w, f.a.x as usize, f.a.y as usize), Spot::Surface { slot: face });
         // frontwards, holding: off the face into the front layer, holding, not onto the glass
         move_forager(&w, &mut f, &outputs(0.5, 0.5, 0.0, 1.0, 1.0), DT_S);
-        assert!(!f.a.on_face && f.a.layer == Layer3::Front && f.a.on_surface && !f.on_glass);
+        assert!(!f.a.on_face && f.a.layer == Layer3::Front && f.a.on_surface && !f.a.on_glass);
     }
 
     #[test]
@@ -319,19 +342,78 @@ mod tests {
         let w = still(crate::testutil::small_world(7));
         let (fx, fy) = open_front_cell(&w);
         let mut f = forager(0, fx as f32 + 0.5, fy as f32 + 0.5);
-        (f.a.layer, f.a.on_surface, f.on_glass) = (Layer3::Front, true, false);
+        (f.a.layer, f.a.on_surface, f.a.on_glass) = (Layer3::Front, true, false);
         // Cross onto glass while asking for speed > 0.1
         move_forager(&w, &mut f, &outputs(1.0, 0.5, 0.5, 1.0, 1.0), DT_S);
-        assert!(f.on_glass, "crossed onto glass");
+        assert!(f.a.on_glass, "crossed onto glass");
         assert!(!f.blocked, "depth crossing must not set blocked=true");
 
         // Diagonal crawl into top glass edge (y=0.05) should slide along x instead of stopping
         let mut g = forager(1, fx as f32 + 0.5, 0.05);
-        (g.a.layer, g.a.on_surface, g.on_glass) = (Layer3::Front, true, true);
+        (g.a.layer, g.a.on_surface, g.a.on_glass) = (Layer3::Front, true, true);
         let x0 = g.a.x;
         // dir = (+1, -1) normalized -> into y < 0 edge while wanting +x
         move_forager(&w, &mut g, &outputs(1.0, 0.0, 1.0, 1.0, 0.5), DT_S);
         assert!(g.a.x > x0, "glass crawl into top edge should slide along x: x0={x0} after={}", g.a.x);
         assert!(!g.blocked, "sliding along glass edge should not flag blocked");
+    }
+
+    /// A copepod (Tisbe, species 0) in the front water at (fx, fy).
+    fn copepod(fx: usize, fy: usize) -> crate::animal::Animal {
+        let mut a = crate::animal::tests::animal(0, fx as f32 + 0.5, fy as f32 + 0.5);
+        a.layer = Layer3::Front;
+        a
+    }
+
+    #[test]
+    fn a_copepod_crosses_onto_the_glass_and_back() {
+        let w = still(crate::testutil::small_world(7));
+        let (fx, fy) = open_front_cell(&w);
+        let mut a = copepod(fx, fy);
+        move_swarm(&w, &mut a, &outputs(0.5, 0.5, 0.0, 1.0, 1.0), DT_S);
+        assert!(a.on_glass && a.on_surface && a.layer == Layer3::Front);
+        move_swarm(&w, &mut a, &outputs(1.0, 0.5, 1.0, 1.0, 0.5), DT_S);
+        assert!(a.on_glass && a.x > fx as f32 + 0.5, "it crawls on the pane");
+        move_swarm(&w, &mut a, &outputs(0.5, 0.5, 0.0, 1.0, 0.0), DT_S);
+        assert!(!a.on_glass && a.layer == Layer3::Front, "back into the front layer");
+    }
+
+    #[test]
+    fn a_copepod_crawls_on_the_glass_without_the_current() {
+        let mut w = crate::testutil::small_world(7);
+        let (fx, fy) = open_front_cell(&w);
+        for v in w.current.v.iter_mut() {
+            *v = [0.5, 0.0, 0.0];
+        }
+        let mut a = copepod(fx, fy);
+        (a.on_glass, a.on_surface) = (true, true);
+        let x0 = a.x;
+        move_swarm(&w, &mut a, &outputs(0.5, 1.0, 1.0, 1.0, 0.5), DT_S);
+        let most = (w.animals.defs[0].body.speed_crawl * DT_S / FINE_M) as f32;
+        assert!(a.on_glass && (a.x - x0).abs() < 1e-6, "not carried along: {}", a.x - x0);
+        assert!(a.y - (fy as f32 + 0.5) <= most + 1e-4);
+    }
+
+    #[test]
+    fn a_copepod_leaves_a_closed_glass_tile_for_open_water() {
+        let w = still(crate::testutil::small_world(7));
+        let (sx, sy) = above_front_sand(&w);
+        let mut a = copepod(sx, sy + 2);
+        (a.on_glass, a.on_surface) = (true, true);
+        assert_eq!(glass_slot(&w, sx, sy + 2), None);
+        move_swarm(&w, &mut a, &outputs(0.5, 0.5, 0.0, 1.0, 0.5), DT_S);
+        assert!(!a.on_glass);
+        let spot = where_is(&w, a.layer, a.x as usize, a.y as usize);
+        assert!(matches!(spot, Spot::Water | Spot::Surface { .. }), "{spot:?}");
+    }
+
+    #[test]
+    fn a_worm_does_not_climb_the_glass() {
+        let w = still(crate::testutil::small_world(7));
+        let (fx, fy) = open_front_cell(&w);
+        let mut a = copepod(fx, fy);
+        a.species = w.animals.defs.iter().position(|d| d.name == "capitella").unwrap() as u16;
+        move_swarm(&w, &mut a, &outputs(0.5, 0.5, 0.0, 1.0, 1.0), DT_S);
+        assert!(!a.on_glass);
     }
 }

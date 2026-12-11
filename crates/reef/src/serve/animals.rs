@@ -36,22 +36,22 @@ pub fn picture_of(animals: &Animals, cap: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(4 + n * ANIMAL_BYTES);
     out.extend_from_slice(&(n as u32).to_le_bytes());
     for a in kept {
-        put(&mut out, a, false);
+        put(&mut out, a);
     }
     for f in &animals.foragers {
-        put(&mut out, &f.a, f.on_glass);
+        put(&mut out, &f.a);
     }
     out
 }
 
-fn put(out: &mut Vec<u8>, a: &Animal, on_glass: bool) {
+fn put(out: &mut Vec<u8>, a: &Animal) {
     let tenths = |v: f32| (v * 10.0).round().clamp(0.0, f32::from(u16::MAX)) as u16;
     out.extend_from_slice(&(a.id as u32).to_le_bytes());
     out.extend_from_slice(&tenths(a.x).to_le_bytes());
     out.extend_from_slice(&tenths(a.y).to_le_bytes());
     out.push(a.species.min(u16::from(u8::MAX)) as u8);
     out.push(match a.layer {
-        _ if on_glass => 3,
+        _ if a.on_glass => 3,
         _ if a.on_face => 4,
         Layer3::Rock => 0,
         Layer3::Front => 1,
@@ -142,19 +142,30 @@ mod tests {
                 on_face: false,
                 female: true,
                 mated_broods: 0,
+                on_glass: false,
             },
             state: reef_core::animal::rule::RuleState::default(),
-            on_glass: false,
             blocked: false,
             shell_mol: def.body.c_adult * def.body.shell_mol_per_c,
         }
     }
 
     #[test]
+    fn the_wire_sends_a_copepod_on_the_glass_as_glass() {
+        let mut w = tank();
+        w.animals.list.clear();
+        let mut a = forager(9_998, 10.0, 10.0).a;
+        (a.species, a.layer, a.on_glass) = (0, Layer3::Front, true);
+        w.animals.list.push(a);
+        let got = read(&picture_of(&w.animals, 1));
+        assert_eq!(got[0].4, 3, "layer byte 3: the glass");
+    }
+
+    #[test]
     fn foragers_follow_the_swarm_and_are_never_capped() {
         let mut w = tank();
         let mut f = forager(9_999, 10.0, 10.0);
-        (f.a.layer, f.on_glass) = (Layer3::Front, true);
+        (f.a.layer, f.a.on_glass) = (Layer3::Front, true);
         f.a.heading = std::f32::consts::FRAC_PI_2;
         w.animals.foragers.push(f);
         let got = read(&picture_of(&w.animals, 1));

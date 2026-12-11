@@ -226,7 +226,14 @@ pub fn face_spot(w: &World, fx: usize, fy: usize) -> Spot {
 /// and the picture ask this of an animal's own place.
 pub fn spot_of_animal(w: &World, a: &Animal) -> Spot {
     let (fx, fy) = fine_cell(w, a.x, a.y);
-    if a.on_face { face_spot(w, fx, fy) } else { where_is(w, a.layer, fx, fy) }
+    if a.on_glass {
+        // on the pane: its tile's glass slot; a closed tile cannot be stood on
+        glass_slot(w, fx, fy).map_or(Spot::Solid, |slot| Spot::Surface { slot })
+    } else if a.on_face {
+        face_spot(w, fx, fy)
+    } else {
+        where_is(w, a.layer, fx, fy)
+    }
 }
 
 /// What a fine cell is to an animal on the rock's face looking about it (signed
@@ -451,12 +458,18 @@ pub(crate) fn away_from_eater(w: &World, def: &AnimalDef, g: &Animal) -> Option<
 /// backwards (owner, 2026-12-09: every animal that moves senses depth): from the rock layer or
 /// the face, the front layer's water or surface there; from the front layer, the rock layer's
 /// water or surface there, else the rock's standable face behind it; from the back layer (an old
-/// tank), the rock layer's. Nothing before the front layer (the glass is a forager's) and
-/// nothing behind the rock layer: the back layer is closed to animals (design 2026-12-09, depth
-/// crossing).
+/// tank), the rock layer's. Before the front layer the pane where its tile is open, for a
+/// species that walks the glass (owner, 2026-12-11), and from the pane the front layer's water
+/// or surface behind it. Nothing behind the rock layer: the back layer is closed to animals
+/// (design 2026-12-09, depth crossing).
 pub(crate) fn depth_place(w: &World, g: &Animal, fx: usize, fy: usize, front: bool) -> Option<Depth> {
     let open = |l: Layer3| matches!(where_is(w, l, fx, fy), Spot::Water | Spot::Surface { .. });
+    if g.on_glass {
+        return (!front && open(Layer3::Front)).then_some(Depth::Layer(Layer3::Front));
+    }
+    let walks_glass = || w.animals.defs.get(g.species as usize).is_some_and(|d| d.walks_glass());
     match (g.on_face, g.layer, front) {
+        (false, Layer3::Front, true) => (walks_glass() && glass_slot(w, fx, fy).is_some()).then_some(Depth::Glass),
         (true, _, true) | (false, Layer3::Rock, true) => open(Layer3::Front).then_some(Depth::Layer(Layer3::Front)),
         (false, Layer3::Front, false) if open(Layer3::Rock) => Some(Depth::Layer(Layer3::Rock)),
         (false, Layer3::Front, false) => {
@@ -469,6 +482,11 @@ pub(crate) fn depth_place(w: &World, g: &Animal, fx: usize, fy: usize, front: bo
 
 /// The salt of an animal's turn of its own (`SIN_TURN`).
 const TURN_SALT: u64 = 0xA41B_0010;
+/// The salt of an animal's draw of its own (`SIN_CHANCE`), held for a window offset by its id.
+const CHANCE_SALT: u64 = 0xA41B_0012;
+/// Steps an animal's own draw (`SIN_CHANCE`) holds: a minute, so that a choice made on it lasts
+/// long enough to be carried out (an amphipod's way back down to a surface; review of plan 3b).
+pub(crate) const CHANCE_WINDOW_STEPS: u64 = 6;
 
 /// The way away from the coral among an animal's four neighbours, in the order down, left,
 /// right, up: the negated sum of their offsets, as a unit vector (x along the tank, y down);
@@ -508,14 +526,27 @@ pub(crate) fn sense_rule(w: &World, cache: &Cache, def: &AnimalDef, g: &Animal) 
     let mut x = [0.0f32; S_IN];
     match def.rule {
         None | Some(Rule::Trochus) => {}
-        Some(Rule::Tisbe | Rule::Capitella) => {
+        Some(Rule::Tisbe | Rule::Capitella | Rule::Amphipod) => {
             let (fx, fy) = fine_cell(w, g.x, g.y);
             let (sx, sy) = (fx as i64, fy as i64);
-            // (on the rock's face: the face's light and film, and its neighbours by the face's rule)
+            // (on the rock's face: the face's light and film, and its neighbours by the face's rule;
+            // on the pane: the glass's light and film, its neighbours the front layer's)
             let face = g.on_face;
-            x[SIN_LIGHT] = log_scaled(if face { face_par(w, fx, fy) } else { par_at(w, g.layer, fx, fy) }, 100.0);
+            let glass = g.on_glass;
+            x[SIN_LIGHT] = log_scaled(
+                if glass {
+                    forager_light(w, Depth::Glass, sx, sy)
+                } else if face {
+                    face_par(w, fx, fy)
+                } else {
+                    par_at(w, g.layer, fx, fy)
+                },
+                100.0,
+            );
             let food = |dx: i64, dy: i64| {
-                let c = if face {
+                let c = if glass {
+                    forager_food(w, cache, def, Depth::Glass, sx + dx, sy + dy)
+                } else if face {
                     face_food(w, cache, def, sx + dx, sy + dy)
                 } else {
                     food_at(w, cache, def, g.layer, sx + dx, sy + dy)
@@ -558,6 +589,8 @@ pub(crate) fn sense_rule(w: &World, cache: &Cache, def: &AnimalDef, g: &Animal) 
             (x[SIN_CORAL_X], x[SIN_CORAL_Y]) = (cx, cy);
             x[SIN_HEADING] = g.heading;
             x[SIN_TURN] = (2.0 * crate::rng::unit(crate::rng::hash64(TURN_SALT, g.id, w.step, 0)) - 1.0) as f32;
+            let window = (w.step + g.id) / CHANCE_WINDOW_STEPS;
+            x[SIN_CHANCE] = crate::rng::unit(crate::rng::hash64(CHANCE_SALT, g.id, window, 0)) as f32;
             // down its column to the first rock, sand or coral, or the tank's floor; on the face,
             // down the face to its first fine cell that cannot be stood on
             let most = (HEIGHT_CAP_M / FINE_M) as usize;
@@ -577,7 +610,14 @@ pub(crate) fn sense_rule(w: &World, cache: &Cache, def: &AnimalDef, g: &Animal) 
                 (x[SIN_PREDATOR], x[SIN_PREDATOR_X], x[SIN_PREDATOR_Y], x[SIN_PREDATOR_Z]) = (1.0, ax, ay, az);
             }
             // the depth axis: the place it could cross to frontwards and backwards
-            let here_at = if face { Depth::Face } else { Depth::Layer(g.layer) };
+            x[SIN_ON_GLASS] = glass as u8 as f32;
+            let here_at = if glass {
+                Depth::Glass
+            } else if face {
+                Depth::Face
+            } else {
+                Depth::Layer(g.layer)
+            };
             let here = log_scaled(forager_food(w, cache, def, here_at, sx, sy), 0.05);
             for (front, taste, light) in [(true, SIN_TASTE_FRONT, SIN_LIGHT_FRONT), (false, SIN_TASTE_BACK, SIN_LIGHT_BACK)] {
                 if let Some(at) = depth_place(w, g, fx, fy, front) {
@@ -648,8 +688,8 @@ pub(crate) fn sense_forager(w: &World, cache: &Cache, def: &AnimalDef, f: &Forag
     let (ex, ey) = (fx / FINE, fy / FINE);
     let (sx, sy) = (fx as i64, fy as i64);
     // (on the glass or the rock's face the water about it is the front layer's)
-    let layer = if f.on_glass || a.on_face { Layer3::Front } else { a.layer };
-    let at = if f.on_glass {
+    let layer = if f.a.on_glass || a.on_face { Layer3::Front } else { a.layer };
+    let at = if f.a.on_glass {
         Depth::Glass
     } else if a.on_face {
         Depth::Face
@@ -686,7 +726,7 @@ pub(crate) fn sense_forager(w: &World, cache: &Cache, def: &AnimalDef, f: &Forag
         Depth::Glass => glass_slot(w, fx, fy).is_some(),
         Depth::Layer(_) | Depth::Face => matches!(spot_of_animal(w, a), Spot::Surface { .. }),
     } as u8 as f32;
-    x[SIN_ON_GLASS] = f.on_glass as u8 as f32;
+    x[SIN_ON_GLASS] = f.a.on_glass as u8 as f32;
     let spot_of = |dx: i64, dy: i64| {
         let (nx, ny) = (sx + dx, sy + dy);
         if at == Depth::Face {
@@ -699,7 +739,7 @@ pub(crate) fn sense_forager(w: &World, cache: &Cache, def: &AnimalDef, f: &Forag
     };
     x[SIN_TOUCH_CORAL] =
         [(0, 1), (-1, 0), (1, 0), (0, -1)].iter().any(|&(dx, dy)| spot_of(dx, dy) == Spot::Coral) as u8 as f32;
-    if !f.on_glass {
+    if !f.a.on_glass {
         let v = current_of(w, layer, ex, ey);
         let speed = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
         x[SIN_CURRENT] = log_scaled(speed as f64, 0.01);
@@ -944,8 +984,11 @@ pub(crate) mod tests {
         assert_eq!(depth_place(&w, &a, fx, fy, false), Some(Depth::Face));
         let x = tisbe_senses(&food_only_at(w.clone(), face, 1e-4), &a);
         assert!(x[SIN_TASTE_BACK] > 0.0, "the face's film behind it");
-        assert_eq!(x[SIN_TASTE_FRONT], 0.0, "nothing before the front layer for a copepod");
-        assert!(x[SIN_LIGHT_BACK] > 0.0 && x[SIN_LIGHT_FRONT] == 0.0);
+        // before it the pane where its tile is open: Tisbe walks the glass (owner, 2026-12-11)
+        let pane = glass_slot(&w, fx, fy).map(|_| Depth::Glass);
+        assert_eq!(depth_place(&w, &a, fx, fy, true), pane);
+        assert_eq!(x[SIN_TASTE_FRONT], 0.0, "no film on the pane there");
+        assert!(x[SIN_LIGHT_BACK] > 0.0 && (x[SIN_LIGHT_FRONT] > 0.0) == pane.is_some());
     }
 
     /// Depth: from the rock layer the front layer is sensed, the back layer is closed.
@@ -1019,6 +1062,27 @@ pub(crate) mod tests {
         assert_eq!(tisbe_senses(&w, &a)[SIN_TURN], sa[SIN_TURN], "the same animal and step, the same turn");
         w.step += 1;
         assert_ne!(tisbe_senses(&w, &a)[SIN_TURN], sa[SIN_TURN], "another step, another turn");
+    }
+
+    #[test]
+    fn the_chance_sense_is_its_own_per_animal_and_window() {
+        let mut w = crate::testutil::small_world_with_copepods(3);
+        let ((fx, fy), _) = above_rock(&w);
+        let (x, y) = (fx as f32 + 0.5, fy as f32 + 0.5);
+        let (a, b) = (animal(7, x, y), animal(8, x, y));
+        // the first step of animal 7's window
+        w.step = 10 * CHANCE_WINDOW_STEPS - 7;
+        let (ca, cb) = (tisbe_senses(&w, &a)[SIN_CHANCE], tisbe_senses(&w, &b)[SIN_CHANCE]);
+        w.step += CHANCE_WINDOW_STEPS - 1;
+        let held = tisbe_senses(&w, &a)[SIN_CHANCE];
+        w.step += 1;
+        let next = tisbe_senses(&w, &a)[SIN_CHANCE];
+        for c in [ca, cb, next] {
+            assert!((0.0..1.0).contains(&c), "{c}");
+        }
+        assert_eq!(ca, held, "it holds through the window");
+        assert!(ca != cb && ca != next, "{ca} {cb} {next}");
+        assert!(ca != tisbe_senses(&w, &a)[SIN_TURN].abs(), "not the turn's draw");
     }
 
     #[test]
@@ -1260,7 +1324,7 @@ pub(crate) mod tests {
         let mut f = crate::animal::tests::forager(0, fx as f32 + 0.5, fy as f32 + 0.5);
         f.a.layer = Layer3::Front;
         f.a.heading = 1.25;
-        f.on_glass = true;
+        f.a.on_glass = true;
         f.blocked = true;
         let x: [f32; S_IN] = sense_forager(&w, &cache, &w.animals.defs[1], &f);
         assert_eq!((x[SIN_ON_GLASS], x[SIN_DEPTH], x[SIN_BLOCKED]), (1.0, 1.0, 1.0));
@@ -1282,14 +1346,14 @@ pub(crate) mod tests {
         let rich = 10.0 * w.params.microbe.graze_refuge * cache.vol.crowd_m3[slot];
         put_phototroph_film(&mut w, slot, rich);
         let mut f = crate::animal::tests::forager(0, fx as f32 + 0.5, fy as f32 + 0.5);
-        (f.a.layer, f.on_glass) = (Layer3::Front, true);
+        (f.a.layer, f.a.on_glass) = (Layer3::Front, true);
         let x = sense_forager(&w, &cache, &w.animals.defs[1], &f);
         assert_eq!((x[SIN_ON_GLASS], x[SIN_DEPTH], x[SIN_ONE], x[SIN_TOUCH_SOLID]), (1.0, 1.0, 1.0, 1.0));
         assert!(x[SIN_FOOD_HERE] > 0.0 && x[SIN_TASTE_BACK] < 0.0, "the glass is richer than the water behind: {x:?}");
         assert_eq!((x[SIN_CURRENT], x[SIN_TASTE_FRONT]), (0.0, 0.0));
         assert!(x.iter().all(|v| v.is_finite()));
         // from the front layer's water before it, the glass tastes richer frontwards
-        f.on_glass = false;
+        f.a.on_glass = false;
         let y = sense_forager(&w, &cache, &w.animals.defs[1], &f);
         assert!(y[SIN_TASTE_FRONT] > 0.0 && y[SIN_DEPTH] == 0.5 && y[SIN_ON_GLASS] == 0.0);
     }
@@ -1300,7 +1364,7 @@ pub(crate) mod tests {
         let cache = w.build_cache();
         let (sx, sy) = front_sand_cell(&w);
         let mut f = crate::animal::tests::forager(0, sx as f32 + 0.5, sy as f32 + 0.5);
-        (f.a.layer, f.on_glass) = (Layer3::Front, true);
+        (f.a.layer, f.a.on_glass) = (Layer3::Front, true);
         let x = sense_forager(&w, &cache, &w.animals.defs[1], &f);
         assert_eq!((x[SIN_TOUCH_SOLID], x[SIN_FOOD_HERE]), (0.0, 0.0));
         assert!(x.iter().all(|v| v.is_finite()), "{x:?}");
@@ -1320,7 +1384,7 @@ pub(crate) mod tests {
         let (fx, fy) = open_front_cell(&w);
         let mut a = w.animals.clone();
         let mut f = crate::animal::tests::forager(0, fx as f32 + 0.5, fy as f32 + 0.5);
-        (f.a.layer, f.on_glass) = (Layer3::Front, true);
+        (f.a.layer, f.a.on_glass) = (Layer3::Front, true);
         a.foragers.push(f);
         let map = ScentMap::build(&a, &w);
         assert_eq!(map.crowd_at(Layer3::Front, fx / FINE, fy / FINE), 1.0);
@@ -1346,7 +1410,7 @@ pub(crate) mod tests {
         let mut cache = w.build_cache();
         cache.attach_slot = vec![vec![0.0; w.n_slots()]; w.reg.strains.len()];
         let mut f = crate::animal::tests::forager(0, fx as f32 + 0.5, fy as f32 + 0.5);
-        (f.a.layer, f.on_glass, f.a.on_face) = (Layer3::Front, false, false);
+        (f.a.layer, f.a.on_glass, f.a.on_face) = (Layer3::Front, false, false);
         let x = sense_forager(&w, &cache, &w.animals.defs[1], &f);
         assert!(x[SIN_TASTE_BACK] > 0.0, "front forager should taste rock face film, got {}", x[SIN_TASTE_BACK]);
     }
@@ -1362,5 +1426,34 @@ pub(crate) mod tests {
         let a = crate::animal::tests::animal(0, fx as f32 + 0.5, fy as f32 + 0.5);
         let x = sense_rule(&w, &cache, &w.animals.defs[0], &a);
         assert_eq!(x[SIN_TOUCH_CORAL], 1.0, "copepod must sense diagonal coral to match catch_animals");
+    }
+
+    #[test]
+    fn a_copepod_on_the_glass_tastes_the_glass_film() {
+        let mut w = crate::testutil::small_world(7);
+        let (fx, fy) = open_front_cell(&w);
+        let slot = glass_slot(&w, fx, fy).unwrap();
+        let cache = loose_cache(&w);
+        let rich = 10.0 * w.params.microbe.graze_refuge * cache.vol.crowd_m3[slot];
+        put_phototroph_film(&mut w, slot, rich);
+        let def = w.animals.defs[0].clone();
+        let mut a = crate::animal::tests::animal(0, fx as f32 + 0.5, fy as f32 + 0.5);
+        (a.layer, a.on_glass, a.on_surface) = (Layer3::Front, true, true);
+        assert_eq!(spot_of_animal(&w, &a), Spot::Surface { slot });
+        let x = sense_rule(&w, &cache, &def, &a);
+        let want = log_scaled(film_food(&w, &cache, &def, slot), 0.05);
+        assert_eq!((x[SIN_FOOD_HERE], x[SIN_TOUCH_SOLID], x[SIN_ON_GLASS]), (want, 1.0, 1.0));
+        assert!(want > 0.0);
+        assert_eq!(x[SIN_TASTE_FRONT], 0.0, "nothing before the pane");
+        assert!(x[SIN_TASTE_BACK] < 0.0, "the front water behind is poorer");
+        // from the front water before it, the pane is the place frontwards
+        a.on_glass = false;
+        let y = sense_rule(&w, &cache, &def, &a);
+        assert!(y[SIN_TASTE_FRONT] > 0.0 && y[SIN_ON_GLASS] == 0.0);
+        // a worm does not walk the glass: no place frontwards for it
+        let worm = w.animals.defs.iter().position(|d| d.name == "capitella").unwrap();
+        a.species = worm as u16;
+        let z = sense_rule(&w, &cache, &w.animals.defs[worm].clone(), &a);
+        assert_eq!(z[SIN_TASTE_FRONT], 0.0);
     }
 }

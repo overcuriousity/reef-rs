@@ -732,7 +732,7 @@ fn animal(world: &World, id: u32) -> Result<Value, InspectError> {
     };
     let def = &world.animals.defs[usize::from(a.species)];
     let full = def.body.reserve_max * a.c;
-    let layer = match (a.layer, forager.is_some_and(|f| f.on_glass)) {
+    let layer = match (a.layer, a.on_glass) {
         (_, true) => "glass",
         _ if a.on_face => "face",
         (Layer3::Rock, _) => "rock",
@@ -820,10 +820,12 @@ fn cell(world: &World, x: usize, y: usize) -> Result<Value, InspectError> {
     Ok(v)
 }
 
-/// The copepods hidden in a slot's pools, `{"young","adult","c"}` (heads of each stage and
-/// their carbon, mol C), or `None` where the slot holds no pool.
+/// The copepods (Tisbe) hidden in a slot's pool, `{"young","adult","c"}` (heads of each stage
+/// and their carbon, mol C), or `None` where the slot holds no copepod pool. The other species'
+/// pools at the slot (worms, amphipods) are not counted.
 fn copepods(world: &World, slot: usize) -> Option<Value> {
-    let mut held = world.animals.pools.iter().filter(|p| p.slot as usize == slot).peekable();
+    let tisbe = world.animals.defs.iter().position(|d| d.name == "tisbe").map(|i| i as u16);
+    let mut held = world.animals.pools.iter().filter(|p| p.slot as usize == slot && Some(p.species) == tisbe).peekable();
     held.peek()?;
     let (mut young, mut adult, mut c) = (0.0, 0.0, 0.0);
     for p in held {
@@ -1352,6 +1354,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_copepod_on_the_glass_is_on_the_glass() {
+        let mut w = world(7);
+        let a = &mut w.animals.list[2];
+        (a.layer, a.on_glass) = (Layer3::Front, true);
+        let id = a.id as u32;
+        let v = answer(&w, &Question::Animal { id }, false).unwrap();
+        assert_eq!(v["layer"].as_str(), Some("glass"));
+    }
+
     /// A trochus adult of id `id` at fine (x, y) of the rock layer, with starting dials.
     fn snail(w: &World, id: u64, x: f32, y: f32) -> reef_core::animal::Forager {
         let sp = w.animals.defs.iter().position(|d| d.name == "trochus").unwrap();
@@ -1381,7 +1393,7 @@ mod tests {
             assert_eq!(d["value"].as_f64(), Some(f64::from(want)));
         }
         assert!(v.get("brain").is_none());
-        w.animals.foragers[0].on_glass = true;
+        w.animals.foragers[0].a.on_glass = true;
         w.animals.foragers[0].a.layer = Layer3::Front;
         let v = answer(&w, &Question::Animal { id: id as u32 }, false).unwrap();
         assert_eq!(v["layer"].as_str(), Some("glass"));
@@ -1450,6 +1462,21 @@ mod tests {
         assert_eq!(v["species"][1]["name"], "trochus");
         assert_eq!(heads.iter().map(|h| h.as_u64().unwrap()).sum::<u64>(), 1);
         assert_eq!(heads[w.grid.w + 2].as_u64(), Some(1));
+    }
+
+    #[test]
+    fn the_animals_layer_counts_hidden_amphipods() {
+        let w = world(7);
+        let sp = w.animals.defs.iter().position(|d| d.name == "elasmopus").unwrap();
+        let rep = f64::from(w.animals.defs[sp].represents);
+        let hidden: f64 = w.animals.pools.iter().filter(|p| usize::from(p.species) == sp).map(|p| p.heads()).sum();
+        let out = w.animals.list.iter().filter(|a| usize::from(a.species) == sp).count() as f64 * rep;
+        assert!(hidden > 0.0, "a new tank's rock brings amphipods");
+        let v = answer(&w, &Question::Layer { name: "animals".into() }, false).unwrap();
+        assert_eq!(v["species"][sp]["name"], "elasmopus");
+        let heads = v["species"][sp]["heads"].as_array().unwrap();
+        let sum: u64 = heads.iter().map(|h| h.as_u64().unwrap()).sum();
+        assert_eq!(sum, (hidden + out).round() as u64);
     }
 
     #[test]
@@ -2292,7 +2319,10 @@ mod tests {
     fn a_cell_answers_its_hidden_copepods() {
         let w = crate::test_world::small(3, 0);
         let g = &w.grid;
-        let p = w.animals.pools.iter().find(|p| p.heads() > 0.0 && (p.slot as usize) < g.n_slots()).unwrap();
+        // Tisbe's pool; other species may share its slot (the amphipods do), and are not copepods
+        let tisbe = w.animals.defs.iter().position(|d| d.name == "tisbe").unwrap() as u16;
+        let p = w.animals.pools.iter().find(|p| p.species == tisbe && p.heads() > 0.0 && (p.slot as usize) < g.n_slots()).unwrap();
+        assert!(w.animals.pools.iter().any(|q| q.slot == p.slot && q.species != tisbe), "the slot is shared");
         let (x, y) = (0..g.w * g.h).map(|i| (i % g.w, i / g.w)).find(|&(x, y)| g.slot(x, y) == Some(p.slot as usize)).unwrap();
         let v = answer(&w, &Question::Cell { x, y }, false).unwrap();
         // the pool of the cell's own slot: under "back" when the cell has a drawn face
@@ -2311,10 +2341,13 @@ mod tests {
         let v = answer(&w, &Question::Advice, false).unwrap();
         assert_eq!(v["feeding"]["groups"][0]["group"], "corals", "{v}");
         assert_eq!(v["feeding"]["groups"][0]["count"], 0);
-        // no corals: the copepods the live rock brought are all that ask for food
+        // no corals: the copepods and amphipods the live rock brought are what ask for food
         assert_eq!(v["feeding"]["groups"][1]["group"], "tisbe");
         assert_eq!(v["feeding"]["groups"][1]["count"], w.animals.heads_of(0).round() as usize, "real copepods, hidden ones too");
-        assert_eq!(v["feeding"]["suggested_g_day"], v["feeding"]["groups"][1]["suggested_g_day"]);
+        assert_eq!(v["feeding"]["groups"][3]["group"], "elasmopus");
+        let g = |k: usize| v["feeding"]["groups"][k]["suggested_g_day"].as_f64().unwrap();
+        let cap = v["feeding"]["cap_g_day"].as_f64().unwrap();
+        assert_eq!(v["feeding"]["suggested_g_day"].as_f64().unwrap(), (g(1) + g(2) + g(3)).min(cap));
         assert!(v["feeding"]["cap_g_day"].as_f64().unwrap() > 0.0);
         assert_eq!(v["water"]["readings"].as_array().unwrap().len(), 4);
         assert_eq!(v["water"]["readings"][0]["field"], "No3");

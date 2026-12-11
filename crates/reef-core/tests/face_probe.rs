@@ -143,7 +143,7 @@ fn face_probe() {
             snail_face += f.a.on_face as u64;
             let e = per_snail.entry(f.a.id).or_default();
             e[0] += f.a.on_face as u64;
-            e[1] += (f.on_glass || matches!(spot_of_animal(&w, &f.a), Spot::Surface { slot } if slot == usize::MAX)) as u64;
+            e[1] += (f.a.on_glass || matches!(spot_of_animal(&w, &f.a), Spot::Surface { slot } if slot == usize::MAX)) as u64;
             e[2] += 1;
         }
         if k % 1440 == 0 {

@@ -36,7 +36,7 @@ fn snail_trace() {
                 assert!(o.iter().all(|v| v.is_finite()), "snail {id}: non-finite rule output {o:?}");
                 println!(
                     "#{id} k{k} ({:.1},{:.1}) {:?} surf{} face{} glass{} blk{} res{:.6e} | food{:.2} tU{:.2} tR{:.2} tD{:.2} tL{:.2} tF{:.2} tB{:.2} coral{:.0} | dx{:.2} dy{:.2} sp{:.2} eat{:.2} hold{:.2} cr{:.2} breed{:.2} | {:?}",
-                    f.a.x, f.a.y, f.a.layer, f.a.on_surface as u8, f.a.on_face as u8, f.on_glass as u8, f.blocked as u8,
+                    f.a.x, f.a.y, f.a.layer, f.a.on_surface as u8, f.a.on_face as u8, f.a.on_glass as u8, f.blocked as u8,
                     f.a.reserve, x[SIN_FOOD_HERE], x[SIN_TASTE_UP], x[SIN_TASTE_RIGHT], x[SIN_TASTE_DOWN], x[SIN_TASTE_LEFT],
                     x[SIN_TASTE_FRONT], x[SIN_TASTE_BACK], x[SIN_TOUCH_CORAL], o[SOUT_DIR_X], o[SOUT_DIR_Y], o[SOUT_SPEED],
                     o[SOUT_EAT], o[SOUT_HOLD], o[SOUT_CROSS], o[SOUT_BREED], spot_of_animal(&w, &f.a)
@@ -55,7 +55,7 @@ fn snail_trace() {
         let distance = ((f.a.x - start[n].0).powi(2) + (f.a.y - start[n].1).powi(2)).sqrt();
         println!(
             "#{id}: from ({:.1},{:.1}) to ({:.1},{:.1}), distance {distance:.1} fine cells, {:?} glass{} face{}, blocked {} of {steps} steps, final reserve {:.6e} mol C",
-            start[n].0, start[n].1, f.a.x, f.a.y, f.a.layer, f.on_glass as u8, f.a.on_face as u8, blocked[n], f.a.reserve
+            start[n].0, start[n].1, f.a.x, f.a.y, f.a.layer, f.a.on_glass as u8, f.a.on_face as u8, blocked[n], f.a.reserve
         );
     }
 }
@@ -87,6 +87,6 @@ fn snail_by_rule() {
     }
     for (n, f) in mine.iter().enumerate() {
         println!("#{} by the rule: from ({:.1},{:.1}) to ({:.1},{:.1}) {:?} glass{} face{}, blocked {} of {steps} steps",
-            f.a.id, start[n].0, start[n].1, f.a.x, f.a.y, f.a.layer, f.on_glass as u8, f.a.on_face as u8, blocked[n]);
+            f.a.id, start[n].0, start[n].1, f.a.x, f.a.y, f.a.layer, f.a.on_glass as u8, f.a.on_face as u8, blocked[n]);
     }
 }

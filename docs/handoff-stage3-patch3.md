@@ -2,7 +2,8 @@
 
 Design: `docs/superpowers/specs/2026-12-11-stage3-patch3-detritus-loop-design.md`. Two plans:
 3a worms and the stand-in's removal (`docs/superpowers/plans/2026-12-11-stage3-patch3a-worms.md`),
-3b amphipods (not yet written). Executed natively (owner, 2026-12-11).
+3b amphipods (`docs/superpowers/plans/2026-12-11-stage3-patch3b-amphipods.md`). Both executed
+natively (owner, 2026-12-11).
 
 ## Owner's decisions of 2026-12-11
 
@@ -22,7 +23,7 @@ burrow sites and pairs (`Reach::Burrow`), pore-water breathing of burrow pools, 
 counted in the animals layer and drawn on the page (`capitella.js`; look accepted by the owner).
 Speed and suite times are in `docs/gates-stage3.md`.
 
-**Open findings, for the owner before the multi-day check:**
+**Open findings of 3a (fixed in 3b, see below):**
 
 - `pool::release` lets an animal out only of a stage holding at least one whole head. The worms
   are spread at about 0.1 to 0.2 per burrow site in a new tank and about 0.002 in a migrated one,
@@ -35,6 +36,30 @@ Speed and suite times are in `docs/gates-stage3.md`.
 Both follow from spreading the worms over every burrow site (11,780 in the default tank). Options
 to weigh: fewer, larger sites for burrowers (one per environment cell), a mating factor over a
 neighbourhood, or a release that draws a whole animal from several neighbouring pools.
+
+## State of 3b (2026-12-11)
+
+Plan 3b is implemented on `claude/practical-tesla-1nyobe` (format 25; format 24 frozen in
+`save/v24.rs`). Every deviation from the plan is in its "Decisions" section.
+
+- **The 3a findings are fixed (owner's choice: the neighbourhood).** A hidden animal is let out
+  from the heads of its pool and its neighbours together (`pool::gather_head`), and pool breeding
+  counts the mates over the sites a hidden adult crawls between broods (`pool::extra_mates`), so
+  thinly spread worms come out and multiply. A dense pool's release is unchanged.
+- **Swarm animals climb the front glass** (owner): the flag `on_glass` moved from the forager
+  onto every `Animal`; the glass movement is shared (`crawl::glass_step`, `move_swarm`). A swarm
+  species does so when its file says `walks_glass = true` (Tisbe, the amphipod; the snail as
+  before). The wire and the inspector name them "glass".
+- **The amphipod** *Elasmopus pectenicrus* (`animals/elasmopus/`, rates borrowed from
+  *Parhyale*), hiding in Tisbe's surface pools (about 1 % outside, `night_emerge` 5), one brood
+  per mating (`broods_per_mating`), six dials, `Rule::Amphipod`: hides by day, swims in bouts at
+  night (a per-animal chance sense `SIN_CHANCE`), jumps from coral and predators. Seeded with live
+  rock at 36 per litre (5 % of Kramer et al. 2014); migrated tanks get none. Fed at 5 % of its
+  carbon a day by the feeder's day. Drawn as a 7 × 3 art-pixel sprite (`elasmopus.js`), mirrored
+  by heading; the look is for the owner to judge.
+- **Kept as decided, subject to change when predators come:** the share outside, about 1 % by
+  day (plan 3b, Decisions; roadmap section 9).
+- Speed and suite times: `docs/gates-stage3.md` (patch 3b, ratio 1.06).
 
 ## For the next agent: the amphipod (plan 3b)
 

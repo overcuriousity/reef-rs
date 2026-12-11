@@ -78,6 +78,11 @@ pub struct Animal {
     /// Remaining fertilized broods stored from mating (spermatophores, swarm species). Format 22.
     #[serde(default)]
     pub mated_broods: u8,
+    /// Standing on the inside of the front pane before its cell; only ever with `layer` the
+    /// front layer (owner, 2026-12-09: a flag, not a place of depth of its own). Moved here from
+    /// `Forager` in format 25, when copepods and amphipods came to climb the glass as the snails
+    /// do (owner, 2026-12-11).
+    pub on_glass: bool,
 }
 
 /// One forager: a single animal, its body and place those of the swarm's animals (`a`), run by
@@ -86,9 +91,6 @@ pub struct Animal {
 pub struct Forager {
     pub a: Animal,
     pub state: RuleState,
-    /// Standing on the inside of the front pane before its cell; only ever with `a.layer` the
-    /// front layer (owner, 2026-12-09: a flag, not a place of depth of its own).
-    pub on_glass: bool,
     /// Whether its last move asked for speed and it stayed (`FIN_BLOCKED`).
     pub blocked: bool,
     /// Aragonite CaCO3 held in its shell, mol. Format 22.
@@ -309,9 +311,9 @@ impl Forager {
                 on_face: false,
                 female: true,
                 mated_broods: 0,
+                on_glass: false,
             },
             state: RuleState::default(),
-            on_glass: false,
             blocked: false,
             shell_mol: def.body.c_adult * def.body.shell_mol_per_c,
         }
@@ -450,9 +452,9 @@ impl Animals {
                 return Err(at("a dial is not a number"));
             }
         }
-        for f in &self.foragers {
-            if f.on_glass && f.a.layer != Layer3::Front {
-                return Err(format!("animal {}: on the glass but not in the front layer", f.a.id));
+        for a in self.list.iter().chain(self.foragers.iter().map(|f| &f.a)) {
+            if a.on_glass && a.layer != Layer3::Front {
+                return Err(format!("animal {}: on the glass but not in the front layer", a.id));
             }
         }
         if let Some(s) = self.water.sperm.iter().find(|s| !s.is_finite() || **s < 0.0) {
@@ -530,6 +532,7 @@ pub(crate) mod tests {
             on_face: false,
             female: true,
             mated_broods: crate::animal::breed::SPERMATOPHORE_BROODS,
+            on_glass: false,
         }
     }
 
@@ -549,7 +552,6 @@ pub(crate) mod tests {
                 ..animal(id, x, y)
             },
             state: RuleState::default(),
-            on_glass: false,
             blocked: false,
             shell_mol: def.body.c_adult * def.body.shell_mol_per_c,
         }
@@ -623,7 +625,7 @@ pub(crate) mod tests {
         assert!(many.elements().rel_diff(each.scaled(40.0)) < 1e-12);
         assert!((many.carbon_by_species()[0] - 40.0 * a.carbon()).abs() < 1e-18);
         assert_eq!(Animals::default().elements(), Elements::default());
-        assert_eq!(Animals::new().carbon_by_species(), [0.0, 0.0, 0.0]);
+        assert_eq!(Animals::new().carbon_by_species(), [0.0, 0.0, 0.0, 0.0]);
     }
 
     #[test]
@@ -642,7 +644,7 @@ pub(crate) mod tests {
         animals.foragers[0].a.dials.0[0] = f32::NAN;
         assert!(animals.check().unwrap_err().contains("animal 1"));
         let mut glass_in_rock = forager(4, 4.0, 4.0);
-        glass_in_rock.on_glass = true;
+        glass_in_rock.a.on_glass = true;
         animals.foragers = vec![glass_in_rock];
         assert!(animals.check().unwrap_err().contains("animal 4"));
         let mut copepod_as_forager = forager(2, 4.0, 4.0);

@@ -987,7 +987,7 @@ impl World {
 
     fn pools_turn_with_o2(&mut self, cache: &Cache, o2_share: f64) {
         use crate::animal::body::{AnimalEnv, Intake, graze_heads};
-        use crate::animal::pool::{diffuse, hide, pool_body, release};
+        use crate::animal::pool::{animal_from_head, diffuse, extra_mates, gather_head, hide, mate_reach_sites, pool_body};
         use crate::animal::senses::{Spot, fine_cell, light_sense, spot_of_animal, water_conc};
         use std::collections::HashMap;
         const SALT_COUNT: u64 = 0xA41E_0001;
@@ -1006,16 +1006,54 @@ impl World {
         let site_of = |slot: u32| cache.pool_sites.binary_search_by_key(&slot, |s| s.slot).ok().map(|i| &cache.pool_sites[i]);
         let mut pools = std::mem::take(&mut self.animals.pools);
 
+        // Each species' neighbouring pools (what step 2 crawls between), and the sites a hidden
+        // adult crawls over between broods: the reach of its mating and of a gathered release
+        // (owner, 2026-12-11).
+        let index: HashMap<(u32, u16), u32> =
+            pools.iter().enumerate().map(|(i, p)| ((p.slot, p.species), i as u32)).collect();
+        let mut sp_pairs: Vec<Vec<(u32, u32)>> = vec![Vec::new(); self.animals.defs.len()];
+        let mut adj: Vec<Vec<u32>> = vec![Vec::new(); pools.len()];
+        let mut sp_reach = vec![1.0f64; self.animals.defs.len()];
+        for (sp, def) in self.animals.defs.iter().enumerate() {
+            let Some(pd) = &def.pool else { continue };
+            let sp16 = sp as u16;
+            let extra: &[(u32, u32)] =
+                if pd.reach == crate::animal::species::Reach::Burrow { &cache.burrow_pairs } else { &[] };
+            let pairs: Vec<(u32, u32)> = cache
+                .pool_pairs
+                .iter()
+                .chain(extra)
+                .filter_map(|&(a, b)| Some((*index.get(&(a, sp16))?, *index.get(&(b, sp16))?)))
+                .collect();
+            for &(a, b) in &pairs {
+                adj[a as usize].push(b);
+                adj[b as usize].push(a);
+            }
+            let n_pools = pools.iter().filter(|p| p.species == sp16).count();
+            let mean_nb = if n_pools > 0 && !pairs.is_empty() { 2.0 * pairs.len() as f64 / n_pools as f64 } else { 1.0 };
+            sp_reach[sp] = mate_reach_sites(pd.diffuse_per_day, mean_nb, def.body.brood_days).min(n_pools.max(1) as f64);
+            sp_pairs[sp] = pairs;
+        }
+        let sp_count: Vec<usize> =
+            (0..self.animals.defs.len()).map(|sp| pools.iter().filter(|p| usize::from(p.species) == sp).count()).collect();
+        let mates: Vec<f64> = (0..pools.len())
+            .map(|i| {
+                let sp = usize::from(pools[i].species);
+                extra_mates(&pools, &adj, i, sp_reach.get(sp).copied().unwrap_or(1.0), sp_count.get(sp).copied().unwrap_or(1))
+            })
+            .collect();
+
         // 1. Bodies, in slot order.
         let mut sp_born = vec![0.0f64; self.animals.defs.len()];
         let mut sp_died = vec![0.0f64; self.animals.defs.len()];
         let (mut born, mut died) = (0.0, 0.0);
-        for p in pools.iter_mut() {
+        for (pi, p) in pools.iter_mut().enumerate() {
             let heads = p.heads();
             if heads <= 0.0 {
                 continue;
             }
             let Some(def) = self.animals.defs.get(p.species as usize) else { continue };
+            let extra_m = mates[pi];
             let conc = match site_of(p.slot).and_then(|s| s.cells.first().map(|c| (s.layer, *c))) {
                 Some((layer, (fx, fy))) => water_conc(self, cache, layer, fx as usize / FINE, fy as usize / FINE),
                 None => water_conc(self, cache, crate::animal::Layer3::Back, 0, 0),
@@ -1053,13 +1091,13 @@ impl World {
             // a burrow pool breathes at most `coral.uptake_share` of its pore water's oxygen in a
             // step: what its bodies would ask at a full share, from a trial on a copy
             let share = if burrows {
-                let asked = pool_body(def, &mut p.clone(), [&young, &adult], &env, 1.0, dt_s).o2_asked;
+                let asked = pool_body(def, &mut p.clone(), [&young, &adult], &env, 1.0, dt_s, extra_m).o2_asked;
                 let most = self.params.coral.uptake_share * self.pore.f[Field::O2 as usize][slot].max(0.0);
                 if asked > most { most / asked } else { 1.0 }
             } else {
                 o2_share
             };
-            let r = pool_body(def, p, [&young, &adult], &env, share, dt_s);
+            let r = pool_body(def, p, [&young, &adult], &env, share, dt_s, extra_m);
             for f in 0..N_FIELDS {
                 self.pool[f] += r.d_pool[f];
             }
@@ -1109,21 +1147,11 @@ impl World {
         }
 
         // 2. Crawling between neighbouring pools, per species.
-        let index: HashMap<(u32, u16), u32> =
-            pools.iter().enumerate().map(|(i, p)| ((p.slot, p.species), i as u32)).collect();
         for (sp, def) in self.animals.defs.iter().enumerate() {
             let Some(pd) = &def.pool else { continue };
-            let sp = sp as u16;
-            let burrows = pd.reach == crate::animal::species::Reach::Burrow;
-            let extra: &[(u32, u32)] = if burrows { &cache.burrow_pairs } else { &[] };
-            let pairs: Vec<(u32, u32)> = cache
-                .pool_pairs
-                .iter()
-                .chain(extra)
-                .filter_map(|&(a, b)| Some((*index.get(&(a, sp))?, *index.get(&(b, sp))?)))
-                .collect();
+            let pairs = &sp_pairs[sp];
             if !pairs.is_empty() && pd.diffuse_per_day > 0.0 {
-                diffuse(&mut pools, &pairs, pd.diffuse_per_day / DAY_S, dt_s);
+                diffuse(&mut pools, pairs, pd.diffuse_per_day / DAY_S, dt_s);
             }
         }
 
@@ -1134,8 +1162,8 @@ impl World {
             let hides = (|| {
                 let def = self.animals.defs.get(a.species as usize)?;
                 let pd = def.pool.as_ref()?;
-                if !a.on_surface {
-                    return None;
+                if !a.on_surface || a.on_glass {
+                    return None; // no pool on the pane
                 }
                 let Spot::Surface { slot } = spot_of_animal(self, &a) else { return None };
                 let i = *index.get(&(u32::try_from(slot).ok()?, a.species))? as usize;
@@ -1158,7 +1186,8 @@ impl World {
             (self.params.animal.mutation_sigma as f32, self.params.animal.scent_individual as f32);
         crate::animal::breed::mate_swarm(&self.animals.defs, &mut kept);
         let mut next_id = self.animals.next_id;
-        for p in pools.iter_mut() {
+        for pi in 0..pools.len() {
+            let p = &mut pools[pi];
             let Some(def) = self.animals.defs.get(p.species as usize) else { continue };
             let Some(pd) = &def.pool else { continue };
             let Some(site) = site_of(p.slot).filter(|s| !s.cells.is_empty()) else {
@@ -1180,12 +1209,35 @@ impl World {
             let due = p.waiting + heads * (1.0 - (-rate * dt_s).exp());
             p.waiting = 0.0;
             let n = due.floor() as u64 + u64::from(rng.unit() < due - due.floor());
+            let last = def.stages.len().saturating_sub(1);
+            // the chance an adult female has met a mate (the pool's own adults count at release)
+            let m = pools[pi].adult.n.max(0.0) + mates[pi];
+            let mated = if pools[pi].adult.n >= 1.0 { 1.0 } else { m / (m + 1.0) };
+            let reach = sp_reach.get(usize::from(pools[pi].species)).copied().unwrap_or(1.0).ceil().max(1.0) as usize;
             for _ in 0..n {
                 let (cx, cy) = site.cells[(rng.next_u64() % site.cells.len() as u64) as usize];
                 let at = (cx as f32 + rng.unit() as f32, cy as f32 + rng.unit() as f32);
-                let Some(a) = release(p, def, &mut rng, sigma, scent_sigma, next_id, at, site.layer, site.face) else {
-                    break; // no whole head left in either stage
+                let p = &mut pools[pi];
+                let (y, a) = (p.young.n.max(0.0), p.adult.n.max(0.0));
+                if y + a <= 0.0 {
+                    break;
+                }
+                let stage = if rng.unit() * (y + a) < y { 0 } else { last };
+                let own = if stage == 0 { p.young.n } else { p.adult.n };
+                let head = if own >= 1.0 {
+                    let s = if stage == 0 { &mut p.young } else { &mut p.adult };
+                    let h = crate::animal::pool::Heads { n: 1.0, c: s.c / s.n, reserve: s.reserve / s.n, harm: s.harm };
+                    s.n -= 1.0;
+                    s.c -= h.c;
+                    s.reserve -= h.reserve;
+                    Some(h)
+                } else {
+                    // a thin pool: one whole head from it and its neighbours
+                    gather_head(&mut pools, &adj, pi, stage, reach)
                 };
+                let Some(h) = head else { break };
+                let p = &pools[pi];
+                let a = animal_from_head(&h, stage, p.species, &p.dials.clone(), def, &mut rng, sigma, scent_sigma, next_id, at, site.layer, site.face, mated);
                 next_id += 1;
                 kept.push(a);
             }
@@ -1778,7 +1830,7 @@ impl World {
         let id = self.animals.next_id;
         let mut f = Forager::of(&def, sp as u16, id);
         f.a.female = crate::animal::spawn::female_of(&def, self.cfg.seed, id);
-        (f.a.layer, f.on_glass) = (layer, glass);
+        (f.a.layer, f.a.on_glass) = (layer, glass);
         (f.a.x, f.a.y) = (fx as f32 + 0.5, fy as f32 + 0.5);
         f.a.reserve = 0.5 * def.body.reserve_max * def.body.c_adult;
         f.a.age_s = def.stages.iter().take(def.stages.len().saturating_sub(1)).map(|s| s.days).sum::<f64>() * 86_400.0;
@@ -2609,7 +2661,8 @@ impl World {
         use crate::animal::body::{AnimalEnv, body_step, intake};
         use crate::animal::brain::{S_OUT, SOUT_EAT};
         use crate::animal::breed::breed;
-        use crate::animal::motion::{Moved, move_animal};
+        use crate::animal::crawl::move_swarm;
+        use crate::animal::motion::Moved;
         use crate::animal::senses::{fine_cell, sense_rule, water_conc};
         use crate::animal::species::AnimalDef;
         const SALT_BODY: u64 = 0xA41B_0001;
@@ -2634,7 +2687,7 @@ impl World {
                         still
                     }
                 };
-                let m = move_animal(world, a, &out, DT_S);
+                let m = move_swarm(world, a, &out, DT_S);
                 a.age_s += DT_S;
                 a.since_meal_s += DT_S;
                 (out, m)
@@ -2816,7 +2869,7 @@ impl World {
         const SALT_FORAGER_BODY: u64 = 0xA41B_0003;
         let Some(def) = self.animals.defs.get(f.a.species as usize) else { return true };
         let (fx, fy) = fine_cell(self, f.a.x, f.a.y);
-        let ate = if f.on_glass {
+        let ate = if f.a.on_glass {
             let scale = intake_scale(f.a.c, def.body.c_adult);
             match glass_slot(self, fx, fy) {
                 Some(slot) => graze_slot_scaled(self, cache, def, slot, eat, dt_s, scale),
@@ -2826,7 +2879,7 @@ impl World {
             intake(self, cache, def, &f.a, eat, dt_s)
         };
         // on the glass or the rock's face it breathes the front layer's water
-        let layer = if f.on_glass || f.a.on_face { crate::animal::Layer3::Front } else { f.a.layer };
+        let layer = if f.a.on_glass || f.a.on_face { crate::animal::Layer3::Front } else { f.a.layer };
         let env = AnimalEnv { temp_c: self.temp_c, conc: water_conc(self, cache, layer, fx / FINE, fy / FINE), slot: None };
         let draw = crate::rng::Rng::new(self.cfg.seed ^ SALT_FORAGER_BODY, self.step, f.a.id).unit();
         let r = body_step(def, &f.a, &ate, &env, o2_share, draw, dt_s);
@@ -3430,6 +3483,10 @@ impl World {
         let list = std::mem::take(&mut self.animals.list);
         let mut kept = Vec::with_capacity(list.len());
         for a in list {
+            if !self.animals.defs.get(a.species as usize).is_some_and(|d| d.coral_prey) {
+                kept.push(a);
+                continue;
+            }
             let layer = if a.on_face {
                 Layer::Front
             } else {
@@ -4459,11 +4516,13 @@ impl World {
 pub const MIGRATED_WORM_SHARE: f64 = 0.01;
 
 /// The density in the parameters of the swarm species `name`, real animals per litre of rock:
-/// `copepods_per_l_rock` for Tisbe, `worms_per_l_rock` for the bristle worm; none for others.
+/// `copepods_per_l_rock` for Tisbe, `worms_per_l_rock` for the bristle worm,
+/// `amphipods_per_l_rock` for the amphipod; none for others.
 fn swarm_density(name: &str, a: &crate::params::AnimalParams) -> Option<f64> {
     match name {
         "tisbe" => Some(a.copepods_per_l_rock),
         "capitella" => Some(a.worms_per_l_rock),
+        "elasmopus" => Some(a.amphipods_per_l_rock),
         _ => None,
     }
 }
@@ -5134,6 +5193,22 @@ mod tests {
     }
 
     #[test]
+    fn pocillopora_catches_no_worms_or_amphipods() {
+        // larger than the zooplankton a polyp takes (detritus loop design, non-goals)
+        for name in ["capitella", "elasmopus"] {
+            let mut w = prey_world(0, 1.0);
+            let sp = w.animals.defs.iter().position(|d| d.name == name).unwrap() as u16;
+            for a in &mut w.animals.list {
+                a.species = sp;
+            }
+            let before = w.animals.list.clone();
+            coral_step_now(&mut w);
+            assert_eq!(w.animals.list, before, "{name}");
+            assert_eq!(w.animals.today.caught, 0, "{name}");
+        }
+    }
+
+    #[test]
     fn xenia_catches_none() {
         let mut w = prey_world(1, 1.0);
         let before = w.animals.list.clone();
@@ -5310,7 +5385,8 @@ mod tests {
     /// had them. The worm must be last in the defs and have no animal.
     fn without_burrowers(mut w: World) -> World {
         use crate::animal::species::Reach;
-        while w.animals.defs.last().is_some_and(|d| d.pool.as_ref().is_some_and(|p| p.reach == Reach::Burrow)) {
+        // the species from the last burrowing one on (the worm, and the amphipod after it)
+        while w.animals.defs.iter().any(|d| d.pool.as_ref().is_some_and(|p| p.reach == Reach::Burrow)) {
             let sp = (w.animals.defs.len() - 1) as u16;
             assert!(w.animals.pools.iter().all(|p| p.species != sp || p.heads() == 0.0));
             w.animals.pools.retain(|p| p.species != sp);
@@ -5508,7 +5584,12 @@ mod tests {
 
     #[test]
     fn a_new_tank_seeds_copepods_into_pools() {
-        let w = crate::testutil::small_world_with_copepods(8);
+        // without amphipods: with them the three species ask more than half of this small
+        // tank's dead material, and a second seeding of what is left would be cut further
+        let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed: 8 };
+        let mut params = Params::default_params();
+        params.animal.amphipods_per_l_rock = 0.0;
+        let w = World::create(cfg, params, 0).unwrap();
         assert!(w.animals.list.iter().all(|a| a.species != 0), "none outside at the start");
         let want = w.params.animal.copepods_per_l_rock * w.rock_litres();
         assert!((w.animals.heads_of(0) - want).abs() <= 1.0, "{} against {want}", w.animals.heads_of(0));
@@ -5564,6 +5645,57 @@ mod tests {
         assert!(!worm_pools.is_empty());
         assert!(worm_pools.iter().all(|p| rock_inside_or_sand(&w, p.slot as usize)), "worms in insides and sand only");
         assert!(worm_pools.iter().any(|p| w.is_inside(p.slot as usize)), "some in the rock's insides");
+    }
+
+    #[test]
+    fn seeding_puts_amphipods_on_rock_surfaces() {
+        let mut w = unseeded_small(8);
+        let before = w.inventory();
+        w.seed_swarms();
+        assert!(w.drift_since(before) < 1e-12, "drift {}", w.drift_since(before));
+        let litres = w.rock_litres();
+        let amp = w.animals.defs.iter().position(|d| d.name == "elasmopus").unwrap() as u16;
+        let cut = w.animals.heads_of(0) / (w.params.animal.copepods_per_l_rock * litres);
+        let want = w.params.animal.amphipods_per_l_rock * litres * cut;
+        assert!(want > 0.0);
+        assert!((w.animals.heads_of(amp) - want).abs() <= 1e-9 * want, "{} against {want}", w.animals.heads_of(amp));
+        let pools: Vec<_> = w.animals.pools.iter().filter(|p| p.species == amp).collect();
+        assert!(!pools.is_empty());
+        for p in &pools {
+            assert!(
+                w.animals.pools.iter().any(|q| q.species == 0 && q.slot == p.slot),
+                "slot {} is one of Tisbe's surface slots",
+                p.slot
+            );
+            assert!(!w.is_inside(p.slot as usize), "not inside the rock");
+        }
+        assert!(w.animals.list.iter().all(|a| a.species != amp), "all hidden at first");
+    }
+
+    #[test]
+    fn seeding_with_amphipods_cuts_all_species_alike_when_short() {
+        let mut w = unseeded_small(8);
+        for f in [Field::PomC, Field::PomN, Field::PomP] {
+            for v in &mut w.pore.f[f as usize] {
+                *v *= 1e-7;
+            }
+        }
+        let pom = |w: &World| w.pore.f[Field::PomC as usize].iter().map(|v| v.max(0.0)).sum::<f64>();
+        let (dead, before) = (pom(&w), w.inventory());
+        w.seed_swarms();
+        assert!(w.drift_since(before) < 1e-12, "drift {}", w.drift_since(before));
+        let litres = w.rock_litres();
+        let id = |n: &str| w.animals.defs.iter().position(|d| d.name == n).unwrap() as u16;
+        let a = &w.params.animal;
+        let share = |sp: u16, per_l: f64| w.animals.heads_of(sp) / (per_l * litres);
+        let copepods = share(0, a.copepods_per_l_rock);
+        let worms = share(id("capitella"), a.worms_per_l_rock);
+        let amphipods = share(id("elasmopus"), a.amphipods_per_l_rock);
+        assert!(copepods < 1.0, "cut: {copepods}");
+        for s in [worms, amphipods] {
+            assert!((s - copepods).abs() <= 1e-9 * copepods, "the same share of each: {copepods} and {s}");
+        }
+        assert!((pom(&w) - 0.5 * dead).abs() <= 1e-9 * dead, "half the dead material is left");
     }
 
     #[test]
@@ -5667,6 +5799,71 @@ mod tests {
         assert!((hid as f64 - want).abs() <= 3.0 * want.sqrt() + 1.0, "{hid} hid, {want} expected");
         let hidden = w.animals.heads_of(0) - w.animals.list.len() as f64;
         assert!((hidden - heads0 - hid as f64).abs() < 1.0, "{hidden} hidden, {heads0} before, {hid} hid");
+    }
+
+    #[test]
+    fn a_copepod_on_the_glass_grazes_its_tile() {
+        let mut w = crate::testutil::small_world(7);
+        w.animals.list.clear();
+        let (fx, fy) = crate::animal::senses::tests::open_front_cell(&w);
+        let slot = crate::animal::senses::glass_slot(&w, fx, fy).unwrap();
+        let cache = crate::animal::senses::tests::loose_cache(&w);
+        let rich = 10.0 * w.params.microbe.graze_refuge * cache.vol.crowd_m3[slot];
+        crate::animal::senses::tests::put_phototroph_film(&mut w, slot, rich);
+        let mut a = crate::animal::tests::animal(0, fx as f32 + 0.5, fy as f32 + 0.5);
+        (a.layer, a.on_glass, a.on_surface) = (crate::animal::Layer3::Front, true, true);
+        a.dials.0[crate::animal::rule::DIAL_NIGHT_LIGHT] = 0.0; // by day: it holds on and grazes
+        w.animals.list.push(a);
+        let film = |w: &World| w.reg.strains.iter().map(|s| s.pore_c[slot]).sum::<f64>();
+        let before = (film(&w), w.inventory());
+        while w.step % COR_EVERY != 2 {
+            w.step += 1;
+        }
+        w.swarm_turn(&cache, 1.0);
+        assert!(film(&w) < before.0, "the glass film was eaten: {} against {}", film(&w), before.0);
+        assert!(w.drift_since(before.1) < 1e-12, "drift {}", w.drift_since(before.1));
+    }
+
+    #[test]
+    fn a_copepod_on_the_glass_does_not_hide() {
+        let (mut w, cache, _) = pool_world(3, false, 10.0);
+        w.animals.list.clear();
+        w.animals.defs[0].pool.as_mut().unwrap().hide_per_day = 1.0e6;
+        let (fx, fy) = crate::animal::senses::tests::open_front_cell(&w);
+        let mut a = crate::animal::tests::animal(7_777, fx as f32 + 0.5, fy as f32 + 0.5);
+        (a.layer, a.on_glass, a.on_surface) = (crate::animal::Layer3::Front, true, true);
+        w.animals.list.push(a);
+        set_night_light(&mut w, 0.0);
+        w.pools_turn(&cache);
+        assert!(w.animals.list.iter().any(|a| a.id == 7_777 && a.on_glass), "still on the pane");
+    }
+
+    #[test]
+    fn thin_pools_come_out_and_breed() {
+        // worms spread at a fifth of a head per site: none holds a whole one, yet they come out,
+        // gathered from their neighbours (owner, 2026-12-11)
+        let mut w = crate::testutil::small_world(3);
+        let cache = Box::new(w.build_cache());
+        w.sync_pools(&cache);
+        w.animals.list.clear();
+        let sp = w.animals.defs.iter().position(|d| d.name == "capitella").unwrap() as u16;
+        let def = w.animals.defs[sp as usize].clone();
+        w.animals.defs[sp as usize].pool.as_mut().unwrap().emerge_per_day = 1.0e4;
+        let c = 0.2 * def.body.c_adult;
+        for p in w.animals.pools.iter_mut().filter(|p| p.species == sp) {
+            p.young = crate::animal::pool::Heads::default();
+            p.adult = crate::animal::pool::Heads { n: 0.2, c, reserve: def.body.reserve_max * c, harm: 0.0 };
+        }
+        set_night_light(&mut w, 0.0);
+        let before = w.inventory();
+        let heads = w.animals.heads_of(sp);
+        let (born, died) = (w.animals.today.born, w.animals.today.died);
+        w.pools_turn(&cache);
+        let out = w.animals.list.iter().filter(|a| a.species == sp).count();
+        assert!(out > 0, "no worm came out");
+        let change = (w.animals.today.born - born) as f64 - (w.animals.today.died - died) as f64;
+        assert!((w.animals.heads_of(sp) - heads - change).abs() < 2.0, "{} against {heads} and {change}", w.animals.heads_of(sp));
+        assert!(w.drift_since(before) < 1e-12, "drift {}", w.drift_since(before));
     }
 
     #[test]
@@ -5887,7 +6084,7 @@ mod tests {
         let w = crate::testutil::small_world(seed);
         assert_eq!(w.animals.foragers.len(), 1);
         let f = &w.animals.foragers[0];
-        assert_eq!((f.a.stage, f.on_glass, f.a.layer), (0, false, Layer3::Rock));
+        assert_eq!((f.a.stage, f.a.on_glass, f.a.layer), (0, false, Layer3::Rock));
         let (fx, fy) = fine_cell(&w, f.a.x, f.a.y);
         assert!(matches!(where_is(&w, Layer3::Rock, fx, fy), Spot::Surface { .. }));
         let def = &w.animals.defs[f.a.species as usize];
@@ -5934,6 +6131,7 @@ mod tests {
         let mut bare = Params::default_params();
         bare.animal.copepods_per_l_rock = 0.0;
         bare.animal.worms_per_l_rock = 0.0;
+        bare.animal.amphipods_per_l_rock = 0.0;
         let without = World::create(cfg, bare, 0).unwrap();
         assert!(without.animals.list.is_empty() && without.animals.pools.is_empty());
         let n = with.animals.heads_of(0);
@@ -10385,9 +10583,13 @@ mod tests {
     #[test]
     fn copepods_follow_rock_volume_not_surface() {
         let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed: 2 };
+        // without amphipods, which with the worms would ask more than half of the one-rock
+        // tank's dead material and cut every species alike (seed_species)
+        let mut params = Params::default_params();
+        params.animal.amphipods_per_l_rock = 0.0;
         let made = |rocks: usize| {
             let rocks = crate::layout::Rockwork { rocks, height: 0.6 };
-            World::create_with(cfg.clone(), &rocks, Params::default_params(), 0).unwrap()
+            World::create_with(cfg.clone(), &rocks, params.clone(), 0).unwrap()
         };
         let (one, many) = (made(1), made(12));
         let per_l = one.params.animal.copepods_per_l_rock;
@@ -10462,7 +10664,7 @@ mod tests {
     fn a_trochus_grazes_the_glass_and_every_mole_is_kept() {
         let (mut w, (fx, fy), slot) = small_world_with_glass_film();
         let mut snail = crate::animal::tests::forager(0, fx as f32 + 0.5, fy as f32 + 0.5);
-        (snail.a.layer, snail.on_glass) = (crate::animal::Layer3::Front, true);
+        (snail.a.layer, snail.a.on_glass) = (crate::animal::Layer3::Front, true);
         let tile_c = |w: &World| w.reg.strains.iter().map(|s| s.pore_c[slot]).sum::<f64>();
         w.animals.foragers.push(snail);
         w.animals.next_id = 1;
@@ -10472,7 +10674,7 @@ mod tests {
             w.step();
         }
         assert_eq!(w.animals.foragers.len(), 1);
-        assert!(w.animals.foragers[0].on_glass, "the naive snail holds on and stands still");
+        assert!(w.animals.foragers[0].a.on_glass, "the naive snail holds on and stands still");
         assert!(tile_c(&w) < before, "the film is grazed");
         assert!(w.animals.today.eaten_c_of(1) > 0.0);
         assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
@@ -10549,7 +10751,7 @@ mod tests {
         assert_eq!(w.animals.foragers.len(), 6, "six settled larvae, six snails");
         assert!(w.animals.water.cohorts.is_empty());
         for f in &w.animals.foragers {
-            assert_eq!((f.a.stage, f.on_glass), (0, false));
+            assert_eq!((f.a.stage, f.a.on_glass), (0, false));
             assert_eq!(f.a.dials, dials);
             assert_eq!(f.state, crate::animal::rule::RuleState::default());
             let (fx, fy) = fine_cell(&w, f.a.x, f.a.y);
@@ -10721,7 +10923,7 @@ mod keeper_animals {
         assert!(matches!(where_is(&w, Layer3::Rock, gx, gy), Spot::Surface { .. }));
         assert!((gx as f64 - fx as f64).hypot(gy as f64 - fy as f64 + 2.0) <= 4.0, "within 4 fine cells");
         let def = &w.animals.defs[f.a.species as usize];
-        assert_eq!((f.a.c, f.a.reserve, f.on_glass), (def.body.c_adult, 0.5 * def.body.reserve_max * def.body.c_adult, false));
+        assert_eq!((f.a.c, f.a.reserve, f.a.on_glass), (def.body.c_adult, 0.5 * def.body.reserve_max * def.body.c_adult, false));
         assert_eq!(usize::from(f.a.stage), def.stages.len() - 1, "an adult");
         assert_eq!(f.a.female, crate::animal::spawn::female_of(def, w.cfg.seed, f.a.id), "the sex its tank and id draw");
         assert!(w.drift_since(start) < 1e-12, "imported, not made");
@@ -10755,7 +10957,7 @@ mod keeper_animals {
         w.apply(add("trochus", Layer3::Front, true, fx, fy)).unwrap();
         let f = &w.animals.foragers[0];
         let (gx, gy) = fine_cell(&w, f.a.x, f.a.y);
-        assert!(f.on_glass && f.a.layer == Layer3::Front && glass_slot(&w, gx, gy).is_some());
+        assert!(f.a.on_glass && f.a.layer == Layer3::Front && glass_slot(&w, gx, gy).is_some());
         let id = f.a.id;
         w.apply(Command::RemoveAnimal { id }).unwrap();
         assert!(w.animals.foragers.is_empty());

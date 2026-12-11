@@ -2993,3 +2993,116 @@ Every number's source, derivation or "assumption" is in the file; the main ones:
 - `microbe.graze_crowding` removed (owner, 2026-12-11): the grazer strains no longer die of
   their own crowding anywhere, glass included, with or without worms in the tank. Tanks of older
   formats drop it on upgrade.
+
+## 2026-12-11: pools release and mate over their neighbourhood (owner's ruling on the 3a finding)
+
+Written before any run on it (plan 3b, Task 1). Applies to every species with pools (Tisbe, the
+bristle worm, the amphipod).
+
+- **The reach.** The sites a hidden adult crawls over between two broods: with
+  n = mean neighbours of its species' pools × `diffuse_per_day` × `brood_days` (its crawling
+  steps), 1 + π n / ln(e + n), the distinct sites a walk of n steps on a square lattice visits
+  (Dvoretzky and Erdős's asymptotic π n / ln n, made 1 at n = 0; author's call), at most the
+  species' pools. Tisbe (4 × 300 × 1.65): about 820 sites; the worm (4 × 300 × 5.9): about 2,510.
+- **Mating.** A pool's breeding is scaled by m / (m + 1) as before, m now its own adults plus
+  the mean adults of its neighbouring pools standing for each other site of its reach (0 for a
+  pool without neighbours). Was its own adults alone, so that thinly spread worms (0.1 to 0.2 a
+  site, 0.002 in a migrated tank) barely bred.
+- **Release.** The heads due to come out of a pool stay its own heads × (1 − exp(−rate × dt)),
+  made whole by chance. A pool whose drawn stage holds less than one whole head takes one from
+  itself and its neighbours, ring by ring, up to its reach (the same share of that stage from
+  each pool visited, so carbon, reserve and harm go with it); if they hold less than one in all,
+  nothing comes out. Was nothing from a stage under one whole head, so that no worm came out.
+- A released adult female is mated with the chance m / (m + 1) (certainly where the pool's own
+  adults hold a whole head, as before).
+
+## 2026-12-11: swarm animals climb the front glass (format 25)
+
+Written before any run on it (plan 3b, Task 2). Source: the owner's decision of 2026-12-11
+("snails, tisbe and amphipods all should be able to climb the front glass"); keepers report
+copepods and amphipods on aquarium glass, mostly at night: context only, the behaviour an
+assumption.
+
+- **Who.** A swarm species climbs the glass with the species file's top-level key
+  `walks_glass = true` (default false); a forager says so in its `[forager]` table as before.
+  Tisbe gets it, the amphipod will (plan 3b, Task 3), the bristle worm does not.
+- **How.** As the snail: from the front layer before an open glass tile, holding on and asked
+  frontwards, it steps onto the pane; there it crawls at its crawl speed, untouched by the
+  current, and grazes the tile's film; asked backwards it steps back into the front layer, and
+  letting go (Tisbe does at night, to rise) puts it into the front layer's water. On the pane it
+  cannot hide: there is no pool there. Its senses there are the snail's: the glass's light and
+  film, the front layer's water behind it.
+- **Tisbe's rule** is unchanged: it crosses onto the pane and back by its food comparison
+  (`TISBE_CROSS_GAIN`), now with the pane as the place before the front layer.
+- **Save.** The glass flag moves from the forager to every animal (`Animal::on_glass`); a format
+  24 tank keeps its snails on the glass, its copepods off it. No parameter changes.
+
+## 2026-12-11: amphipod parameters frozen
+
+Written before any run on it (plan 3b, Task 3). The species file
+`crates/reef-core/animals/elasmopus/species.toml` holds every number with its derivation; the
+sources, how each was read and what was not found are in
+`docs/tasks/2026-12-11-amphipod-sources.md`.
+
+- **The species.** *Elasmopus pectenicrus* (Vargas-Abúndez et al. 2021, PeerJ 9:e10840) gives
+  the size (8.4 mg wet), the brood (6.5 young), the sex ratio (1.34 females per male) and the
+  absence of mate guarding. Its rates were never measured, so they are borrowed from *Parhyale
+  hawaiensis* (tropical, same size and habitat, found in the same tanks), each marked so in the
+  file: the newborn's carbon, respiration, brood interval, time to maturity, temperature range.
+- **Body.** c_adult 6.6e-5 mol C (the low end, consistent with the paper's water content: its
+  dry masses contradict it), c_egg 1.2e-7, resp_25 0.014, q10 2, assim 0.55, graze_rate 3.7e-10
+  mol C per s (Gammarus at 13 °C, a temperate fallback, to 25 °C), brood_size 6.5, brood_days 15,
+  broods_per_mating 1 (new file key, default 4 as Tisbe's spermatophores), female_share 0.57,
+  young 48 d, adult 102 d, temperature 18 to 31 °C, o2_min 0.077 mol/m³.
+- **Pools.** reach Surface, emerge 0.0101 and hide 1.2 per day as Tisbe's (1 % outside by day,
+  owner's call, to be revisited when predators come), night_emerge 5, diffuse_per_day 600.
+- **Diet.** Particles 1.0, Photo 0.8, KeeperFood 0.8, AerobicHet 0.6, Graze 0.5,
+  DriftingCells 0.2 (author's calls).
+- **Rule.** `Amphipod`, dials night_light, food_half, turn_most, light_shun, swim_share,
+  swim_height. It breeds at its body's brood_reserve (0.1), not by a dial: the saved dials hold
+  six (`behaviour::N_DIALS`), and a seventh would be dropped on the way into an animal (the
+  plan's seventh dial, breed_reserve, was taken out on 2026-12-11 before any run; plan 3b,
+  Task 4). Its rule: by day it hides from the light and leaves the glass, in dim light it
+  searches by staying as Tisbe; at night it swims in bouts of about ten minutes, a share
+  swim_share of the night, level at swim_height (plan 3b, Task 4).
+- **Deviation from the plan's table:** graze_rate is 3.7e-10, not 4.4e-10. The plan's own
+  derivation (0.21 per day × 2^1.2 × c_adult) gives 3.7e-10.
+- No tank holds an amphipod yet: the live rock brings them from the next entry on.
+
+## 2026-12-11: live rock brings amphipods (format 25)
+
+Written before any run on it (plan 3b, Task 5).
+
+- **`animal.amphipods_per_l_rock` = 36** real amphipods per litre of rock in the rock layer,
+  paid from the rock's dead material with the copepods and worms. Author's call: 5 % of the
+  0.73 amphipods per ml of reef rubble at Lizard Island (Kramer, Bellwood & Bellwood 2014,
+  Mar. Ecol. Prog. Ser. 511:105, full text). Shipped live rock has lost much of its fauna (the
+  copepods were seeded near 1 % of field counts, the worms at the low end). In the default
+  tank (34.7 L of rock, 0.44 mol C of dead material) 10 % would ask about 0.2 mol C and cut
+  every species; 5 % (about 1,250 amphipods, 0.1 mol C with their reserve) does not. Smaller
+  tanks with less dead material per litre of rock (the small test tanks) are cut, every species
+  alike, as the seeding rule says.
+- They hide on the rock's surfaces as Tisbe (its slots, else the sand's).
+- A tank of format 24 gets the program's density, but no amphipods: they come with new live
+  rock (owner, 2026-12-11).
+- Feeding: the amphipods' share (feed_share 0.05) joins the automatic feeder's day.
+
+## 2026-12-11: the amphipod's bout lasts; corals do not catch worms or amphipods (review of plan 3b)
+
+Written before any run on it (final review of plan 3b; the multi-day check was stopped and run
+again after these).
+
+- **An animal's own draw (`SIN_CHANCE`) holds for a minute** (`senses::CHANCE_WINDOW_STEPS` 6
+  steps, offset by the animal's id; its salt is now its own, 0xA41B_0012, where it shared the
+  value of the motion's turn salt). Drawn anew every step, the amphipod's return down lasted one
+  step: from its swim height it needed two such steps in a row, so a bout begun at night lasted
+  until day and `swim_share` did nothing. Now a return lasts the window (two steps of 0.2 m bring
+  it down from its swim height of 0.3 m, five from the dial's 1 m).
+- **`AMP_P_BACK` = 0.1 a window** (was 1/60 a step): a bout of about ten minutes as before
+  (assumption). It lets go on a surface with `AMP_P_BACK` × `swim_share` / (1 − `swim_share`) a
+  window, in the range of draws just above the return's, so that one touching down in its
+  return window stays.
+- **Species key `coral_prey`** (true unless the file says otherwise): corals that catch
+  zooplankton catch a species' animals in the water only if it is prey. The worm and the
+  amphipod say false: both are larger than the zooplankton a Pocillopora polyp takes (detritus
+  loop design, non-goals). Since 3a the corals had caught worms outside the rock as copepods.

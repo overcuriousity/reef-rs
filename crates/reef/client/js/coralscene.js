@@ -34,6 +34,7 @@ import { drawPlace, footOf, offsetOf } from "./animalplace.js";
 import { AnimalMotion } from "./animalmotion.js";
 import { TROCHUS_REFLECTANCE, trochusSprite } from "./trochus.js";
 import { CAPITELLA_REFLECTANCE, capitellaSprite } from "./capitella.js";
+import { ELASMOPUS_REFLECTANCE, elasmopusSprite } from "./elasmopus.js";
 import { PUMP_REFLECTANCE, turbineSprite, phaseAt, turbinePlace } from "./pumps.js";
 import {
   REFLECTANCE, COPEPOD_ALPHA, GRAIN, ROCK_TEXTURE, HOST_OVER_SKELETON, SYMBIONT_COVER,
@@ -513,6 +514,7 @@ export class CoralScene {
     const spriteOf = (i) => {
       const name = names[animals.species[i]];
       if (name === "capitella") return capitellaSprite(animals.heading[i]);
+      if (name === "elasmopus") return elasmopusSprite(animals.heading[i]);
       if (name !== "trochus") return null;
       const layer = animals.layer[i];
       const view = layer === A_GLASS ? "foot" : layer === A_FACE ? "shell" : "side";
@@ -529,7 +531,8 @@ export class CoralScene {
   // front layer's depth where the front layer's solids or corals are. A trochus is its sprite
   // (trochus.js): from the side on rock, sand and the side panes, its foot turned to what it
   // stands on; its foot on the glass; its shell on the rock's face; its palette lit by the
-  // light of its cell. A bristle worm is its sprite (capitella.js), lit the same way.
+  // light of its cell. A bristle worm is its sprite (capitella.js), an amphipod its own
+  // (elasmopus.js), lit the same way. One on the glass is drawn in the front pass.
   drawAnimals(tank, pass) {
     const animals = tank.animals;
     if (!animals || animals.n === 0 || !tank.light) return;
@@ -558,11 +561,12 @@ export class CoralScene {
     const world = this.animalWorld(tank);
     const spriteOf = (i) => {
       const name = names[animals.species[i]];
-      if (name !== "trochus" && name !== "capitella") return null;
+      if (name !== "trochus" && name !== "capitella" && name !== "elasmopus") return null;
       const cx = Math.min(W - 1, Math.max(0, Math.floor(animals.x[i] / 2)));
       const cy = Math.min(H - 1, Math.max(0, Math.floor(animals.y[i] / 2)));
       const cell = cy * W + cx;
-      const palette = name === "capitella" ? CAPITELLA_REFLECTANCE : TROCHUS_REFLECTANCE;
+      const palette =
+        name === "capitella" ? CAPITELLA_REFLECTANCE : name === "elasmopus" ? ELASMOPUS_REFLECTANCE : TROCHUS_REFLECTANCE;
       const colours = palette.map((r, k) => {
         if (!r) return null;
         const key = `${name}:${cell}:${k}`;
@@ -576,6 +580,7 @@ export class CoralScene {
         return rgb;
       });
       if (name === "capitella") return { sprite: capitellaSprite(animals.heading[i]), colours };
+      if (name === "elasmopus") return { sprite: elasmopusSprite(animals.heading[i]), colours };
       const layer = animals.layer[i];
       const view = layer === A_GLASS ? "foot" : layer === A_FACE ? "shell" : "side";
       const foot = view === "side" ? footOf(world, layer, animals.x[i], animals.y[i]) : undefined;

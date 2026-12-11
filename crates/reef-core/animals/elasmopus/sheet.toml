@@ -1,0 +1,24 @@
+# The sheet of the amphipod: what a keeper reads about it.
+#
+# Every care statement says what the amphipod does in this simulation, and names the publication
+# that the behaviour rests on, with the date it was read.
+
+summary = "A small, side-flattened crustacean about eight millimetres long that hides in the rock by day. It scrapes films off the rock, sand and glass and eats detritus. At night more come out, swim above the rock and climb the front glass."
+
+origin = "Algae and coral rubble of tropical shallow seas worldwide. Amphipods arrive in reef tanks with live rock and sand."
+
+[[care]]
+text = "It hides by day and comes out after the lights go off; you see it on the rock and the glass at night."
+source = "Kurtz 2014, reefbuilders.com, 'Harmless or Helpful Live Rock Hitchhikers: Pods' (read 2026-12-11)"
+
+[[care]]
+text = "It eats detritus and the films of bacteria and algae; it also takes the food you give the tank."
+source = "Vargas-Abundez et al. 2021, PeerJ 9:e10840 (read 2026-12-11); Kao et al. 2016, eLife 5:e20062 (read 2026-12-11)"
+
+[[care]]
+text = "A female carries about six or seven young in her brood pouch; they leave it as tiny amphipods, without a larva. Each brood needs a new mating."
+source = "Vargas-Abundez et al. 2021, PeerJ 9:e10840 (read 2026-12-11)"
+
+[[care]]
+text = "It lives best between about 20 and 29 degrees and needs well-oxygenated water."
+source = "Laramore & Albright 2025, BMC Zool 10:6 (read 2026-12-11); Vaquer-Sunyer & Duarte 2008, PNAS 105:15452 (read 2026-12-11)"
