@@ -149,6 +149,8 @@ fn cross_depth(w: &World, g: &mut Animal, out: &[f32; S_OUT], wants_hold: bool) 
 ///   crossing): asked frontwards (output 6 above 0.75) or backwards (below 0.25), it crosses at
 ///   once where `landing` lets it (the same x and y); the back layer is closed to animals from
 ///   the rock layer.
+/// - One that does not ask to cross may be carried between the front and the rock layer by
+///   the water's depth flow and turbulence (`drift::carried_across`): same x and y, free.
 /// - An animal holding a surface (output 4 above 0.5 on a surface; never in the back layer)
 ///   crawls at output 2 times its species' crawling speed, in the direction of outputs 0 and
 ///   1 (each from 0 to 1, 0.5 = none), staying on surfaces, with no drift: what the surface
@@ -176,8 +178,13 @@ pub fn move_animal(w: &World, g: &mut Animal, out: &[f32; S_OUT], dt_s: f64) -> 
             (g.on_face, g.on_surface, g.layer) = (false, false, Layer3::Front);
         }
     }
-    // depth: crossing between the layers when it asks to
+    // depth: crossing between the layers when it asks to; one that does not ask may be carried
+    // across by the water (`drift::carried_across`), keeping its place and staying free
+    let asks = !(0.25..=0.75).contains(&out[SOUT_CROSS]);
     cross_depth(w, g, out, wants_hold);
+    if !asks && let Some(to) = crate::animal::drift::carried_across(w, g, dt_s) {
+        (g.layer, g.on_surface, g.on_face) = (to, false, false);
+    }
 
     let (x0, y0) = (g.x as f64, g.y as f64);
     let on_face = g.on_face;

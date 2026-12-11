@@ -166,4 +166,107 @@ mod tests {
             assert!(mean.abs() < 3.0 * se, "axis {axis}: mean {mean}, standard error {se}");
         }
     }
+
+    /// `turbulent(nu_t)` with the depth velocity `w_b` in slabs 2 and 3 everywhere.
+    fn deep(nu_t: f32, w_b: f32) -> World {
+        let mut w = turbulent(nu_t);
+        let (cw, ch) = (w.current.w, w.current.h);
+        for s in 2..4 {
+            for i in 0..cw * ch {
+                w.current.v[s * cw * ch + i][2] = w_b;
+            }
+        }
+        w
+    }
+
+    fn free_in(w: &World, id: u64, layer: Layer3) -> Animal {
+        let (ox, oy) = open_water(w, 2);
+        let mut g = animal(id, ox as f32 + 0.5, oy as f32 + 0.5);
+        g.layer = layer;
+        g
+    }
+
+    #[test]
+    fn still_water_carries_nobody_across() {
+        let mut w = turbulent(0.0);
+        for layer in [Layer3::Front, Layer3::Rock] {
+            let g = free_in(&w, 3, layer);
+            for _ in 0..1000 {
+                assert_eq!(carried_across(&w, &g, DT_S), None);
+                w.step += 1;
+            }
+        }
+    }
+
+    #[test]
+    fn the_depth_flow_carries_front_swimmers_into_the_rock_layer() {
+        let w = deep(0.0, 0.001);
+        let h_front = w.cfg.layer_depth_m(Layer::Front);
+        let want = 1.0 - (-0.001 / h_front * DT_S).exp();
+        let n = 4000u64;
+        let carried = (0..n).filter(|&id| carried_across(&w, &free_in(&w, id, Layer3::Front), DT_S) == Some(Layer3::Rock)).count();
+        let share = carried as f64 / n as f64;
+        assert!((share / want - 1.0).abs() < 0.10, "carried share {share} against {want}");
+        assert!((0..n).all(|id| carried_across(&w, &free_in(&w, id, Layer3::Rock), DT_S).is_none()), "none against the flow");
+    }
+
+    #[test]
+    fn holders_and_the_back_layer_are_never_carried() {
+        let mut w = deep(7e-4, 0.01);
+        let mut holder = free_in(&w, 1, Layer3::Front);
+        holder.on_surface = true;
+        let mut on_face = free_in(&w, 2, Layer3::Rock);
+        on_face.on_face = true;
+        let back = free_in(&w, 3, Layer3::Back);
+        let free = free_in(&w, 4, Layer3::Front);
+        let mut any = false;
+        for _ in 0..1000 {
+            for g in [&holder, &on_face, &back] {
+                assert_eq!(carried_across(&w, g, DT_S), None);
+            }
+            any |= carried_across(&w, &free, DT_S).is_some();
+            w.step += 1;
+        }
+        assert!(any, "a free swimmer in the same water is carried");
+    }
+
+    #[test]
+    fn nobody_is_carried_into_rock() {
+        let mut w = deep(7e-4, 0.01);
+        let (fw, fh) = (w.grid.w * FINE, w.grid.h * FINE);
+        let (fx, fy) = (0..fw * fh)
+            .map(|i| (i % fw, i / fw))
+            .find(|&(x, y)| where_is(&w, Layer3::Front, x, y) == Spot::Water && where_is(&w, Layer3::Rock, x, y) == Spot::Solid)
+            .expect("front water before rock");
+        let mut g = animal(9, fx as f32 + 0.5, fy as f32 + 0.5);
+        g.layer = Layer3::Front;
+        for _ in 0..1000 {
+            assert_eq!(carried_across(&w, &g, DT_S), None);
+            w.step += 1;
+        }
+    }
+
+    #[test]
+    fn carried_crossing_conserves_the_books() {
+        let mut w = crate::testutil::small_world(3);
+        let (cw, ch) = (w.current.w, w.current.h);
+        for s in 2..4 {
+            for i in 0..cw * ch {
+                w.current.v[s * cw * ch + i][2] = 0.005;
+            }
+        }
+        let (ox, oy) = open_water(&w, 2);
+        for k in 0..24u64 {
+            let mut g = animal(100 + k, ox as f32 + 0.5 + (k % 4) as f32, oy as f32 + 0.5 + (k / 4) as f32);
+            g.layer = Layer3::Front;
+            w.animals.list.push(g);
+        }
+        w.animals.next_id = 200;
+        let start = w.inventory();
+        for _ in 0..20 {
+            w.step();
+        }
+        assert!(w.animals.list.iter().any(|a| a.layer == Layer3::Rock), "the depth flow carried some into the rock layer");
+        assert!(w.drift_since(start) < 1e-12, "the books close: {}", w.drift_since(start));
+    }
 }
