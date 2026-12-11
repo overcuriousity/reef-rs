@@ -280,7 +280,7 @@ const SNAPPED = {
 
 // A shop panel on a fake page, with the Front | Middle toggle, the tank above, and an api
 // whose answers the test gives. `frame` runs a frame's work (default: at once).
-function shopOn({ key = "k".repeat(24), frame = (fn) => fn(), cards = [CARD] } = {}) {
+function shopOn({ key = "k".repeat(24), frame = (fn) => fn(), cards = [CARD], scene = SCENE } = {}) {
   let currentKey = key;
   const doc = new FakeDocument();
   const root = build(doc, ["section", { id: "shop" },
@@ -318,7 +318,7 @@ function shopOn({ key = "k".repeat(24), frame = (fn) => fn(), cards = [CARD] } =
   };
   const tank = {
     artAt: (x, y) => (x >= 0 && x < TANK_W && y >= 0 && y < TANK_H ? { x, y } : null),
-    scene: SCENE,
+    scene,
     held: false,
     hold(on) {
       this.held = on;
@@ -337,7 +337,9 @@ function shopOn({ key = "k".repeat(24), frame = (fn) => fn(), cards = [CARD] } =
   shop.cards = cards;
   shop.render();
   const card = root.querySelector(".card");
-  const at = (type) => (x, y) => card.dispatch({ type, clientX: x, clientY: y, pointerId: 1, button: 0, isPrimary: true });
+  // the press is on the card; moves and the release are followed on the page (`Shop.press`)
+  const at = (type) => (x, y) =>
+    (type === "pointerdown" ? card : doc).dispatch({ type, clientX: x, clientY: y, pointerId: 1, button: 0, isPrimary: true });
   const label = () => doc.body.querySelector(".ghost-label");
   const button = (layer) => root.querySelector(`[data-layer="${layer}"]`);
   const setKey = (k) => {
@@ -582,6 +584,25 @@ test("the_toggle_decides_the_layer_and_is_kept", async () => {
   await t.dragWith();
   t.move(300, 200);
   assert.equal(t.tank.shownGhost.grey, true);
+});
+
+// The server judges where a frag stands (`api/species/NAME/places`); a front place over the
+// middle of a rock, with rock behind it all round, is one (2026-12-11: such drops were dropped
+// by the snails' "surface nearby" check and nothing was set).
+test("a_frag_dropped_in_front_of_a_rock_is_set", async () => {
+  const cellsHigh = 100;
+  const scene = { ...SCENE, cellsHigh, kinds: new Uint8Array(200 * cellsHigh).fill(1),
+    frontKinds: new Uint8Array(200 * cellsHigh) };
+  const t = shopOn({ scene });
+  t.button("front").dispatch({ type: "click" });
+  await t.dragWith();
+  const [px, py] = project(TANK_W, 2 * 100 + 1, 2 * 150 + 1, DEPTH.front);
+  t.move(Math.round(px), Math.round(py));
+  t.up(Math.round(px), Math.round(py));
+  await settle();
+  assert.equal(t.api.posts.length, 1, t.label() && t.label().textContent);
+  assert.deepEqual(t.api.posts[0].body.AddCoral, { species: "pocillopora_damicornis", form: "pink", brain: "Naive",
+    layer: "Front", x: 100, y: 150 });
 });
 
 test("moves_in_one_frame_snap_once", async () => {
