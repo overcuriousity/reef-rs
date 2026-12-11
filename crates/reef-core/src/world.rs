@@ -8416,6 +8416,7 @@ mod tests {
         use crate::animal::senses::tests::above_rock;
         let mut w = crate::testutil::small_world(3);
         w.current.v.iter_mut().for_each(|v| *v = [0.0; 3]);
+        w.current.nu_t.iter_mut().for_each(|nu| *nu = 0.0);
         let ((rx, ry), _) = above_rock(&w);
         let mut a = crate::animal::tests::animal(0, rx as f32 + 0.5, ry as f32 + 0.5);
         a.on_surface = true;
@@ -9881,6 +9882,7 @@ mod tests {
         use crate::animal::senses::{Spot, where_is};
         let mut still = base.clone();
         still.current.v.iter_mut().for_each(|v| *v = [0.0; 3]);
+        still.current.nu_t.iter_mut().for_each(|nu| *nu = 0.0);
         let (fw, fh) = (still.grid.w * FINE, still.grid.h * FINE);
         let (sx, sy) = (12..fh - 12)
             .flat_map(|fy| (12..fw - 12).map(move |fx| (fx, fy)))
