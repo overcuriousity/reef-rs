@@ -647,6 +647,13 @@ impl World {
         self.seed_species(|name, a| if name == "capitella" { Some(share * a.worms_per_l_rock) } else { None });
     }
 
+    /// Puts `share` of the amphipods a new tank's live rock brings into the tank's rock
+    /// (`seed_species`), and no other animal: what a tank carried over from a format without
+    /// amphipods gets (`save::v24`).
+    pub(crate) fn seed_amphipods_share(&mut self, share: f64) {
+        self.seed_species(|name, a| if name == "elasmopus" { Some(share * a.amphipods_per_l_rock) } else { None });
+    }
+
     /// Seeds every swarm species with a pool for which `per_l` gives a density (real animals per
     /// litre of rock in the rock layer), in species order: the real count goes into its pools
     /// in equal shares as adults, each with a quarter of its full reserve. A species that hides
@@ -4514,6 +4521,11 @@ impl World {
 /// format without worms gets (`save::v23`): a few, which then multiply (owner, 2026-12-11;
 /// the hundredth is the author's call).
 pub const MIGRATED_WORM_SHARE: f64 = 0.01;
+
+/// The share of the amphipods a new tank's rock brings that a tank carried over from a format
+/// without amphipods gets (`save::v24`): a few, which then multiply, as the worms
+/// (`MIGRATED_WORM_SHARE`; owner, 2026-12-11: the migration adds amphipods).
+pub const MIGRATED_AMPHIPOD_SHARE: f64 = 0.01;
 
 /// The density in the parameters of the swarm species `name`, real animals per litre of rock:
 /// `copepods_per_l_rock` for Tisbe, `worms_per_l_rock` for the bristle worm,
