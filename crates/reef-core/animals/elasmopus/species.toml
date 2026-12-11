@@ -81,13 +81,14 @@ shell_mol_per_c = { value = 0.0, unit = "mol CaCO3 per mol structural C", source
 female_share = { value = 0.57, unit = "share of newborns that are female", source = "[VA2021] read 2026-12-11: 1.34 females per male among 1,168 adults; taken as the share at birth (assumption)" }
 
 # How the amphipod hides in the rock and sand: most amphipods are numbers in a pool per surface
-# slot, about 1 % by day are single animals outside (owner, 2026-12-11: to be revisited when the
-# predators come). Frozen on 2026-12-11 before any simulation (docs/params-changelog.md).
+# slot, about 1 % at noon and 5 % at midnight are single animals outside (owner, 2026-12-11: to be
+# revisited when the predators come). The rates were solved again on 2026-12-11 after the 30-day
+# check (docs/params-changelog.md).
 [pool]
 reach = "Surface"
-emerge_per_day = { value = 0.0101, unit = "per day, hazard of a hidden amphipod coming out by day", source = "author's call, 2026-12-11, as Tisbe's (the same surface sites): hide_per_day x 0.83 / 99, so that 1 % are outside by day (owner, 2026-12-11)" }
-hide_per_day = { value = 1.2, unit = "per day, hazard of an amphipod on a pooled surface going into hiding by day", source = "author's call, 2026-12-11, as Tisbe's: out for about a day" }
-night_emerge = { value = 5.0, unit = "times emerge_per_day at night", source = "author's call, 2026-12-11: amphipods are among the reef animals that hide by day and swim at night (Alldredge and King 1977, Mar. Biol. 41:317, snippet), and keepers see them after lights out (Kurtz 2014); no share that emerges a night was found" }
+emerge_per_day = { value = 0.169, unit = "per day, hazard of a hidden amphipod coming out by day", source = "owner, 2026-12-11: about 1 % out at noon and 5 % at midnight; solved 2026-12-11 against the measured dark hours of the default tank's hiding sites (dark from about 19:00 to 08:20, 0.7 % dark all day): 1.0 % out at noon, 0.7 % in the afternoon, 5.0 % at midnight, about 11 % at dawn; the 30-day check of 2026-12-11 (docs/gates-stage3.md) showed about 5 % out at noon and midnight alike with the former 0.0101, 1.2 and night_emerge: hiding for about a day could not clear a night's emergers by noon" }
+hide_per_day = { value = 24.0, unit = "per day, hazard of an amphipod on a pooled surface going into hiding by day", source = "owner, 2026-12-11 (option 1 after the 30-day check): back in the rock within about an hour of light, so that a night's emergers are gone by mid-morning; at noon all amphipods outside were on a lit pooled surface (diagnostic of 2026-12-11), so no share off the surfaces is allowed for" }
+night_emerge = { value = 1.22, unit = "times emerge_per_day at night", source = "solved with emerge_per_day (owner, 2026-12-11: 5 % out at midnight). A little more come out at night than by day; the rise at night is mostly that none go back in the dark. Amphipods hide by day and swim at night (Alldredge and King 1977, Mar. Biol. 41:317, snippet; Kurtz 2014); no share that emerges a night was found" }
 diffuse_per_day = { value = 600.0, unit = "per day, rate of moving to one neighbouring pool", source = "author's call, 2026-12-11: Tisbe's derivation with this speed_crawl gives 4,800 a day, which the 60 s pool step cannot resolve (each pool would empty into its neighbours every step); 600 keeps the step's share at 0.81" }
 
 [[stage]]

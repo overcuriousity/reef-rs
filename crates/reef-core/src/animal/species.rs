@@ -724,6 +724,9 @@ mod tests {
         assert_eq!((e.plan, e.rule, e.represents, e.deposit), (AnimalPlan::Swarm, Some(Rule::Amphipod), 1, false));
         assert!(e.walks_glass());
         assert_eq!(e.pool.as_ref().unwrap().reach, Reach::Surface);
+        // owner, 2026-12-11: about 1 % out at noon, 5 % at midnight (back within the hour by day)
+        let p = e.pool.as_ref().unwrap();
+        assert_eq!((p.emerge_per_day, p.hide_per_day, p.night_emerge), (0.169, 24.0, 1.22));
         let names: Vec<&str> = e.dials.iter().map(|d| d.name.as_str()).collect();
         assert_eq!(names, ["night_light", "food_half", "turn_most", "light_shun", "swim_share", "swim_height"]);
         assert_eq!(names, Rule::Amphipod.dial_names());
@@ -945,9 +948,9 @@ mod tests {
         let d = AnimalDef::from_toml(TISBE).unwrap();
         assert_eq!(d.represents, 1);
         let p = d.pool.as_ref().expect("tisbe hides in pools");
-        assert_eq!(p.emerge_per_day, 0.0101);
-        assert_eq!(p.hide_per_day, 1.2);
-        assert_eq!(p.night_emerge, 3.0);
+        assert_eq!(p.emerge_per_day, 0.169);
+        assert_eq!(p.hide_per_day, 29.0);
+        assert_eq!(p.night_emerge, 1.22);
         assert_eq!(p.diffuse_per_day, 300.0);
     }
 

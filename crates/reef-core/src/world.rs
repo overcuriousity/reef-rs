@@ -5785,13 +5785,17 @@ mod tests {
         w.animals.list.clear();
         // (no crawling, so that the pool's release is not split among its neighbours)
         w.animals.defs[0].pool.as_mut().unwrap().diffuse_per_day = 0.0;
+        let dt = COR_EVERY as f64 * DT_S;
+        let pd = w.animals.defs[0].pool.clone().unwrap();
+        // (no hiding, so that the released are counted: by day they go back within the hour)
+        w.animals.defs[0].pool.as_mut().unwrap().hide_per_day = 0.0;
+        let mut want = 0.0;
         for _ in 0..6 {
+            want += w.animals.pools[i].heads() * (1.0 - (-pd.emerge_per_day * dt / 86_400.0).exp());
             w.pools_turn(&cache);
         }
-        let dt = COR_EVERY as f64 * DT_S;
-        let want = 6.0 * 1.0e6 * (1.0 - (-0.0101 * dt / 86_400.0).exp());
         let out = w.animals.list.len() as f64;
-        // whole heads and one chance a step; the heads change a little by births and deaths
+        // whole heads and one chance a step
         assert!((out - want).abs() <= 3.0 + 0.01 * want, "{out} released, {want} expected");
         assert!(w.animals.list.iter().all(|a| a.on_surface && a.species == 0));
         // singles standing on a pooled surface by day hide at hide_per_day
@@ -5807,7 +5811,7 @@ mod tests {
         let heads0 = w.animals.heads_of(0) - w.animals.list.len() as f64;
         w.pools_turn(&cache);
         let hid = 20_000 - w.animals.list.len();
-        let want = 20_000.0 * (1.0 - (-1.2 * dt / 86_400.0).exp());
+        let want = 20_000.0 * (1.0 - (-pd.hide_per_day * dt / 86_400.0).exp());
         assert!((hid as f64 - want).abs() <= 3.0 * want.sqrt() + 1.0, "{hid} hid, {want} expected");
         let hidden = w.animals.heads_of(0) - w.animals.list.len() as f64;
         assert!((hidden - heads0 - hid as f64).abs() < 1.0, "{hidden} hidden, {heads0} before, {hid} hid");
@@ -5892,7 +5896,7 @@ mod tests {
             }
         }
         let dt = COR_EVERY as f64 * DT_S;
-        let share = 1.0 - (-0.0101 * dt / 86_400.0).exp();
+        let share = 1.0 - (-w.animals.defs[0].pool.as_ref().unwrap().emerge_per_day * dt / 86_400.0).exp();
         let mut want = 0.0;
         for _ in 0..12 {
             want += w.animals.heads_of(0) * share;
@@ -5914,7 +5918,9 @@ mod tests {
             w.pools_turn(&cache);
         }
         let dt = COR_EVERY as f64 * DT_S;
-        let want = 6.0 * 1.0e6 * (1.0 - (-3.0 * 0.0101 * dt / 86_400.0).exp());
+        let pd = w.animals.defs[0].pool.clone().unwrap();
+        assert!(pd.night_emerge > 1.0, "more come out at night");
+        let want = 6.0 * 1.0e6 * (1.0 - (-pd.night_emerge * pd.emerge_per_day * dt / 86_400.0).exp());
         let out = w.animals.list.len() as f64;
         assert!((out - want).abs() <= 3.0 + 0.01 * want, "{out} released at night, {want} expected");
         let site = cache.pool_sites.iter().find(|s| s.slot == w.animals.pools[i].slot).unwrap();

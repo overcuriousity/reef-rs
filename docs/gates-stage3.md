@@ -350,7 +350,9 @@ Findings (raw data in the session's scratch files, not kept):
 - **The amphipods are not out mostly at night.** Mean share outside, noon against midnight: 4.8
   against 4.2 % (fed), 4.8 against 4.3 % (unfed); the worms 3.6 to 3.9 against 3.3 to 3.5 %.
   The owner's settled figure is about 1 % by day; the check shows about 5 % by day and no night
-  rise. Not changed: the numbers go to the owner first.
+  rise. Cause: the rates were set for a world without nights, and hiding for about a day cannot
+  clear a night's emergers by noon. Rates solved again for the amphipods and Tisbe (owner,
+  2026-12-11: about 1 % at noon, 5 % at midnight; params changelog); not yet seen in a run.
 - **Fewer Tisbe.** Base Tisbe boom from day 11 (4 k to 95 k fed, 75 k unfed) and fall back to
   about 28 k by day 30. In 3b they stay near 4 k until day 21; the fed tank then booms to 24 k
   and falls to 10 k, the unfed tank never booms (2.9 k at day 30). Not isolated; the candidates

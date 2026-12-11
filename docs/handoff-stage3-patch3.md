@@ -63,8 +63,11 @@ Plan 3b is implemented on `claude/practical-tesla-1nyobe` (format 25; format 24 
 - Speed and suite times: `docs/gates-stage3.md` (patch 3b, ratio 1.06).
 - **The 30-day side-world check** (`docs/gates-stage3.md`, patch 3b, run once) has open
   findings for the owner; no value was changed for them:
-  - The amphipods are out about 5 % of heads at noon and at midnight alike, not about 1 % by
-    day with a rise at night as settled. The worms show the same flat share (3 to 4 %).
+  - The amphipods were out about 5 % of heads at noon and at midnight alike, not about 1 % by
+    day with a rise at night as settled; the worms show the same flat share (3 to 4 %).
+    *Fixed for the amphipods and Tisbe (owner, 2026-12-11): they hide within the hour by day,
+    about 1 % out at noon and 5 % at midnight (params changelog); not yet seen in a run. The
+    worms are unchanged.*
   - Tisbe stay near 4 k for three weeks where base (before 3a) booms to 75 to 95 k from day 11;
     the unfed 3b tank never booms (2.9 k at day 30). Cause not isolated: the worm and amphipod
     seeds take a third of the rock's dead material at the start, two new eaters share it, and
