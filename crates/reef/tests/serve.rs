@@ -109,12 +109,12 @@ async fn the_page_is_served() {
     let page = r.text().await.unwrap();
     assert!(page.contains(r#"<canvas id="tank">"#), "the view is the main page");
     assert!(page.contains(r#"src="js/main.js""#));
-    // the diagnostic page, under its own name, reads protocol 11 and shows a rock cell's inside
+    // the diagnostic page, under its own name, reads protocol 12 and shows a rock cell's inside
     let r = reqwest::get(format!("http://{}/diag.html", server.addr)).await.unwrap();
     assert_eq!(r.status(), 200);
     let page = r.text().await.unwrap();
     assert!(page.contains("stream"));
-    assert!(page.contains("const PROTOCOL = 11;"), "the page checks for protocol 11");
+    assert!(page.contains("const PROTOCOL = 12;"), "the page checks for protocol 12");
     assert!(page.contains("c.inside"), "the page shows the inside");
     let r = reqwest::get(format!("http://{}/no-such-file.js", server.addr)).await.unwrap();
     assert_eq!(r.status(), 404);
@@ -122,12 +122,12 @@ async fn the_page_is_served() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn hello_says_protocol_6() {
+async fn hello_says_protocol_12() {
     let server = start(TestOptions::default()).await;
     let mut ws = connect(&server).await;
     let hello = next_text(&mut ws).await;
     assert_eq!(hello["t"], "hello");
-    assert_eq!(hello["protocol"], 11);
+    assert_eq!(hello["protocol"], 12);
     server.shutdown().await;
 }
 
@@ -137,7 +137,7 @@ async fn a_viewer_gets_hello_then_full_state() {
     let mut ws = connect(&server).await;
     let hello = next_text(&mut ws).await;
     assert_eq!(hello["t"], "hello");
-    assert_eq!(hello["protocol"], 11);
+    assert_eq!(hello["protocol"], 12);
     assert_eq!(hello["max_viewers"], 7);
     let frame = next_text(&mut ws).await;
     assert_eq!(frame["t"], "frame");

@@ -64,12 +64,13 @@ const WHITE = new Float32Array(NB).fill(1);
 const CRUST_PX = 3;
 const CRUST_SHARE = 0.6;
 const DROOP = 0.3;
-const CHANNELS = 36;
+const CHANNELS = 37;
 const LIGHT_AT = 16;
 const HOST_AT = 32;
 const KNOWN_AT = 33;
 const LIVING_AT = 34;
 const SYM_AT = 35;
+const PIGMENT_AT = 36;
 // A soft stalk is this many fine cells across (the species' stalk width when hello has none).
 // A crown shows at most this many polyps, however many it has: at 1.5 mm a pixel more of them
 // merge into one mass and none reads as a polyp.
@@ -118,11 +119,13 @@ export function materialsOf(sprites, materialOf, reflectanceOf) {
 }
 
 // The simulated tissue blend in 16 bands. The host's pigment transmission lies over the
-// skeleton, then the symbiont swatch covers it by the patch's symbiont density.
-export function tissueReflectance(skel, skelAt, host, hostAt, swatch, sym, out) {
+// skeleton by the patch's symbiont density, then the symbiont swatch covers it by density
+// times chlorophyll pigment.
+export function tissueReflectance(skel, skelAt, host, hostAt, swatch, sym, pigment, out) {
   const s = sym / 255;
+  const p = pigment / 255;
   const k = HOST_OVER_SKELETON + (1 - HOST_OVER_SKELETON) * s;
-  const c = SYMBIONT_COVER * s;
+  const c = SYMBIONT_COVER * s * p;
   for (let b = 0; b < NB; b++) {
     const sk = skel[skelAt + b];
     out[b] = (sk + (host[hostAt + b] - sk) * k) * (1 + c * (swatch[b] - 1));
@@ -204,8 +207,8 @@ class Kept {
   }
 }
 
-// Whether two coral states give the bodies the same colours: the same symbionts, host and
-// light on every patch (and the same patches known). False when either is not such a state.
+// Whether two coral states give the bodies the same colours: the same symbionts, pigment,
+// host and light on every patch (and the same patches known). False when either is not such a state.
 function sameColours(a, b) {
   if (!a || !b || !a.sym || !b.sym || a.n !== b.n) return false;
   const same = (x, y) => {
@@ -214,7 +217,7 @@ function sameColours(a, b) {
     for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
     return true;
   };
-  return same(a.sym, b.sym) && same(a.host, b.host) && same(a.light, b.light) && same(a.has, b.has);
+  return same(a.sym, b.sym) && same(a.pigment, b.pigment) && same(a.host, b.host) && same(a.light, b.light) && same(a.has, b.has);
 }
 
 export class CoralScene {
@@ -939,13 +942,14 @@ export class CoralScene {
   }
 
   meanPatches(patches, col) {
-    let n = 0, sym = 0, host = 0;
+    let n = 0, sym = 0, host = 0, pigment = 0;
     const light = new Float32Array(NB);
     for (const p of patches) {
       if (!this.hasPatch(p)) continue;
       n++;
       sym += this.state.sym[p];
       host += this.state.host[p];
+      pigment += this.state.pigment[p];
       for (let b = 0; b < NB; b++) light[b] += this.state.light[NB * p + b];
     }
     if (n === 0 && col >= 0) {
@@ -958,7 +962,7 @@ export class CoralScene {
     }
     if (n === 0) return null;
     for (let b = 0; b < NB; b++) light[b] /= n;
-    return { sym: sym / n, host: host / n, light };
+    return { sym: sym / n, host: host / n, pigment: pigment / n, light };
   }
 
   // ---- colours: worked out when the coral state or the light changes ----
@@ -987,11 +991,11 @@ export class CoralScene {
       const dead = (c.flags[i] & FLAG_DEAD) !== 0;
       let info;
       if (dead) {
-        info = { sym: 0, host: 0, light: this.placeLight(c.layer[i], c.x[i], c.y[i]) };
+        info = { sym: 0, host: 0, pigment: 0, light: this.placeLight(c.layer[i], c.x[i], c.y[i]) };
       } else {
         const p = this.shapes.patchOfCell[i];
         info = (c.flags[i] & FLAG_PATCH) && this.hasPatch(p) ? {
-          sym: this.state.sym[p], host: this.state.host[p],
+          sym: this.state.sym[p], host: this.state.host[p], pigment: this.state.pigment[p],
           light: this.state.light.subarray(NB * p, NB * p + NB),
         } : mean;
       }
@@ -1001,13 +1005,14 @@ export class CoralScene {
       if (dead) body.values.set(skel, at);
       else {
         hostReflectance(art.pigments, hostCm2, this.host);
-        tissueReflectance(skel, 0, this.host, 0, art.swatch, info.sym, this.refl);
+        tissueReflectance(skel, 0, this.host, 0, art.swatch, info.sym, info.pigment, this.refl);
         body.values.set(this.refl, at);
         body.living++;
       }
       for (let b = 0; b < NB; b++) body.values[at + LIGHT_AT + b] = info.light[b];
       body.values[at + HOST_AT] = hostCm2;
       body.values[at + SYM_AT] = dead ? 0 : info.sym;
+      body.values[at + PIGMENT_AT] = dead ? 0 : info.pigment;
       body.values[at + KNOWN_AT] = 1;
       body.values[at + LIVING_AT] = dead ? 0 : 1;
     }
@@ -1055,7 +1060,7 @@ export class CoralScene {
       if (this.sample[KNOWN_AT] < 0.5 || this.sample[LIVING_AT] < 0.5) { body.siteLin[3 * k] = -1; return; }
       this.fillLightRefl();
       hostReflectance(art.pigments, this.sample[HOST_AT], this.host);
-      tissueReflectance(WHITE, 0, this.host, 0, art.swatch, POLYP_SYM * this.sample[SYM_AT], this.refl);
+      tissueReflectance(WHITE, 0, this.host, 0, art.swatch, POLYP_SYM * this.sample[SYM_AT], this.sample[PIGMENT_AT], this.refl);
       this.currentColony = body.colony;
       this.shownLin(this.light, this.refl, this.lin, 0, this.sampleGlow());
       body.siteLin[3 * k] = this.lin[0]; body.siteLin[3 * k + 1] = this.lin[1]; body.siteLin[3 * k + 2] = this.lin[2];
@@ -1081,15 +1086,15 @@ export class CoralScene {
     if (!fallback) return;
     const light = bestP >= 0 ? this.state.light.subarray(NB * bestP, NB * bestP + NB) : fallback.light;
     s.light = Float32Array.from(light);
-    const hostOf = (sym, host) => {
+    const hostOf = (sym, host, pigment) => {
       const hostCm2 = (host / 127) * art.hostCm2;
       hostReflectance(art.pigments, hostCm2, this.host);
-      return tissueReflectance(WHITE, 0, this.host, 0, art.swatch, sym, new Float32Array(NB));
+      return tissueReflectance(WHITE, 0, this.host, 0, art.swatch, sym, pigment, new Float32Array(NB));
     };
     s.stepCells.forEach((cells, k) => {
       const ps = cells.filter((i) => c.flags[i] & FLAG_PATCH).map((i) => this.shapes.patchOfCell[i]);
       const info = this.meanPatches(ps, -1) || fallback;
-      this.shownLin(light, hostOf(info.sym, info.host), this.lin, 0, null);
+      this.shownLin(light, hostOf(info.sym, info.host, info.pigment), this.lin, 0, null);
       s.toneLin[3 * k] = this.lin[0]; s.toneLin[3 * k + 1] = this.lin[1]; s.toneLin[3 * k + 2] = this.lin[2];
     });
     s.toneOk = true;
@@ -1399,7 +1404,7 @@ export class CoralScene {
       const [x, y] = project(this.width, drift.x * this.scene.cellPx, drift.y * this.scene.cellPx, drift.depth);
       const light = this.placeLight(drift.depth < 0.3 ? 1 : 0, Math.floor(2 * drift.x), Math.floor(2 * drift.y));
       hostReflectance(art.pigments, art.hostCm2, this.host);
-      const refl = tissueReflectance(WHITE, 0, this.host, 0, art.swatch, 255, new Float32Array(NB));
+      const refl = tissueReflectance(WHITE, 0, this.host, 0, art.swatch, 255, 255, new Float32Array(NB));
       this.shownLin(light, refl, this.lin, 0, null);
       const piece = { colony: col, stalk: -1, layer: front ? 1 : 0, depth: drift.depth, steps: [0], toneLin: Float32Array.from(this.lin.subarray(0, 3)) };
       const painter = this.painter;

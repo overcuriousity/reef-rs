@@ -6,8 +6,8 @@ import { EASE_MS } from "./palette.js";
 import { ease, beatClock } from "./motion.js";
 
 const FLAG_PATCH = 1;
-const BYTES_PER_PATCH = 20;
-const LIGHT_AT = 4;
+const BYTES_PER_PATCH = 21;
+const LIGHT_AT = 5;
 
 // The shapes picture: `{ cells, nPatches, patchOfCell, patchCells, stalks, tips }`. A stalk is
 // `{ colony, steps: [[x, y], ...], angle }`: the centres of its steps in fine cells from the
@@ -81,7 +81,7 @@ export function parseShapes(bytes) {
   };
 }
 
-// The state picture for `shapes`: bytes per patch, 20 each, then one byte, the power of two of
+// The state picture for `shapes`: bytes per patch, 21 each, then one byte, the power of two of
 // the gain its light bytes were sent with (none in a picture of no patches). `light` is the
 // light without that gain, on the light picture's scale (255 = the full lamp), not rounded.
 // Null when the length does not fit.
@@ -95,6 +95,7 @@ export function parseState(bytes, shapes) {
     pulse: new Uint8Array(n),
     sym: new Uint8Array(n),
     host: new Uint8Array(n),
+    pigment: new Uint8Array(n),
     light: new Float32Array(16 * n),
   };
   for (let i = 0; i < n; i++) {
@@ -103,6 +104,7 @@ export function parseState(bytes, shapes) {
     out.pulse[i] = bytes[o + 1];
     out.sym[i] = bytes[o + 2];
     out.host[i] = bytes[o + 3];
+    out.pigment[i] = bytes[o + 4];
     for (let b = 0; b < 16; b++) out.light[16 * i + b] = bytes[o + LIGHT_AT + b] / gain;
   }
   return out;
@@ -197,6 +199,7 @@ export class Corals {
       has: this._has,
       sym: new Uint8Array(n),
       host: new Uint8Array(n),
+      pigment: new Uint8Array(n),
       light: new Float32Array(16 * n),
       colonyFlow: this._flowOut,
       flutterMs: this._flutter,
@@ -259,6 +262,7 @@ export class Corals {
     this.state = state;
     this._out.sym = state.sym;
     this._out.host = state.host;
+    this._out.pigment = state.pigment;
     this._out.light = state.light;
   }
 
@@ -311,7 +315,7 @@ export class Corals {
   // in the shapes' order, `ext` and `pulse` (Float32Array, 0 to 1, eased), `beatMs` (the
   // beat time for `beatFrame`: the integral over time of `beatClock` of the eased pulse),
   // `has` (1 once the patch has a state; before that its values are 0 and nothing of it
-  // is to be drawn as known), the last state's `sym`, `host` (bytes) and `light` (16 per
+  // is to be drawn as known), the last state's `sym`, `host`, `pigment` (bytes) and `light` (16 per
   // patch); per colony, in the order of the rows, `colonyFlow` = [vx, vy, ...] in m/s,
   // eased, and `flutterMs` (Float64Array, for `flutter`: the integral of |vx| over the
   // calls, in m/s × ms). The arrays are reused by the next call.

@@ -90,6 +90,12 @@ async fn corals_in_a_browser() {
     for (species, form, still) in [(0, 0, false), (1, 0, true), (0, 1, false)] {
         place_frag(&mut noon, species, form, still);
     }
+    // Full symbionts acclimated to bright light must keep their host colour.
+    for colony in noon.corals.colonies.iter_mut().filter(|c| c.species == 0) {
+        for cell in &mut colony.cells {
+            cell.pigment = 0.23;
+        }
+    }
     // Xenia's polyps out as far as a frag's network asks (half), where the simulation brings
     // them by itself in 300 s (out from 0 at `extend_s` = 600 s); the six steps served before
     // the page opens bring them only to 0.1, under the extension where the crown is drawn as

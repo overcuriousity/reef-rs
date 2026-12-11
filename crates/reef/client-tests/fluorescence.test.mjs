@@ -15,7 +15,7 @@ const sum = (a) => a.reduce((s, v) => s + v, 0);
 // The pigments of crates/reef-core/species/pocillopora_damicornis/species.toml.
 const POCILLOPORIN = { absorb_nm: 560, absorb_width_nm: 30, emit_nm: 560, emit_width_nm: 30, quantum_yield: 0, peak_m2_per_mol_c: 0.2 };
 const RED = { absorb_nm: 560, absorb_width_nm: 25, emit_nm: 590, emit_width_nm: 25, quantum_yield: 0.1, peak_m2_per_mol_c: 0.2 };
-const GREEN = { absorb_nm: 490, absorb_width_nm: 25, emit_nm: 515, emit_width_nm: 20, quantum_yield: 0.5, peak_m2_per_mol_c: 0.2 };
+const GREEN = { absorb_nm: 490, absorb_width_nm: 25, emit_nm: 515, emit_width_nm: 20, quantum_yield: 0.5, peak_m2_per_mol_c: 1.5 };
 const HOST_C_M2 = 1.5;
 
 // A seeded random number generator (mulberry32).
@@ -48,8 +48,8 @@ test("pigment_bands_match_the_simulation", () => {
   // `the_pages_pigment_bands_are_the_simulations` (coral::pigment_bands of the green form's
   // pigment)
   const absorb = [
-    9.879369e-5, 0.0015406725, 0.012989176, 0.059390254, 0.14766261, 0.2, 0.14766261, 0.059390254, 0.012989176,
-    0.0015406725, 9.879369e-5, 3.413576e-6, 6.335551e-8, 6.298248e-10, 3.3453834e-12, 9.474586e-15,
+    0.0007409527, 0.011555044, 0.09741882, 0.4454269, 1.1074696, 1.5, 1.1074696, 0.4454269, 0.09741882,
+    0.011555044, 0.0007409527, 0.00002560182, 4.7516633e-7, 4.723686e-9, 2.5090376e-11, 7.1059395e-14,
   ];
   const emit = [
     4.4390425e-9, 1.0101518e-6, 8.726506e-5, 0.0028888795, 0.03706627, 0.18656039, 0.37211257, 0.2956576,
@@ -61,7 +61,7 @@ test("pigment_bands_match_the_simulation", () => {
     assert.ok(Math.abs(got.emit[b] - emit[b]) < 1e-6, `emit, band ${b}: ${got.emit[b]}`);
   }
   // the bell's own rules
-  assert.equal(Math.max(...got.absorb), Math.fround(0.2));
+  assert.equal(Math.max(...got.absorb), Math.fround(1.5));
   assert.ok(Math.abs(sum(got.emit) - 1) < 1e-6);
   assert.deepEqual(Array.from(pigmentBands(POCILLOPORIN, BAND_NM).emit), new Array(B).fill(0));
   // the bands' edges: band 0 is 380 to 400 nm, sampled in the middle of each nm
@@ -100,7 +100,7 @@ test("never_more_emitted_than_absorbed", () => {
 test("no_blue_light_no_green_glow", () => {
   // The green pigment's absorption is a bell (490 nm, 25 nm wide), so it still takes a little
   // light in the bands just above 520 nm, and gives back exactly that much times its yield;
-  // from 600 nm up it takes nothing a screen could show.
+  // from 600 nm up its emission is negligible beside that of the excitation band.
   const full = new Array(B).fill(100);
   const out = new Float64Array(B);
   const pigments = formPigments([GREEN], BAND_NM);
@@ -109,7 +109,7 @@ test("no_blue_light_no_green_glow", () => {
   const tail = 0.5 * absorbedPhotons(above(520), [GREEN], HOST_C_M2, full);
   assert.ok(tail > 0 && Math.abs(photonsOf(out, full) - tail) < 1e-6 * tail);
   emitted(above(600), pigments, HOST_C_M2, out, full);
-  assert.ok(sum(out) < 1e-3, `${sum(out)} light bytes`);
+  assert.ok(sum(out) < 1e-3 * tail, `${sum(out)} light bytes against ${tail} from above 520`);
   // and the blue below 520 nm makes it glow
   emitted(BAND_NM.map((c) => (c < 520 ? 255 : 0)), pigments, HOST_C_M2, out, full);
   assert.ok(sum(out) > 50, `${sum(out)} light bytes`);
@@ -146,7 +146,7 @@ const species = (pink, green) => [{
 }];
 function hello(pigments, full) {
   return {
-    protocol: 11, cell_mm: 6, cfg: { length_cells: W, depth_m: 0.3, seed: 7 },
+    protocol: 12, cell_mm: 6, cfg: { length_cells: W, depth_m: 0.3, seed: 7 },
     width: W, height: H, band_centres_nm: BAND_NM, band_full_umol: full,
     scatter: 0.3, scatter_reach: 3, species: species(pigments.pink, pigments.green),
   };
@@ -173,11 +173,11 @@ function drawn({ form, light, pigments = { pink: [], green: [] }, full = new Arr
   for (const c of cells) { u16(c.x); u16(c.y); u16(0); sb.push(0, PATCH); }
   sb.push(0, 0, 0, 0);
   const shapes = parseShapes(Uint8Array.from(sb));
-  const st = new Uint8Array(20 * cells.length + 1);
+  const st = new Uint8Array(21 * cells.length + 1);
   for (let p = 0; p < cells.length; p++) {
     // (polyps in: the glow of the tissue alone; the polyps' own glow is coralscene.test.mjs's)
-    st[20 * p] = 0; st[20 * p + 2] = 255; st[20 * p + 3] = 127;
-    st.set(light, 20 * p + 4);
+    st[21 * p] = 0; st[21 * p + 2] = 255; st[21 * p + 3] = 127; st[21 * p + 4] = 255;
+    st.set(light, 21 * p + 5);
   }
   const colonies = [{ id: 1, species: 0, form, layer: 0, cells: cells.length, alive: true, flow: [0, 0, 0] }];
   const tank = { hello: h, frame: { step: 1, colonies, readings: {} }, light: lightPic, frontKinds: null,
@@ -188,7 +188,7 @@ function drawn({ form, light, pigments = { pink: [], green: [] }, full = new Arr
   cs.draw(tank, corals, 0);
   cs.withHost = (host) => {
     const next = Uint8Array.from(st);
-    for (let p = 0; p < cells.length; p++) next[20 * p + 3] = host;
+    for (let p = 0; p < cells.length; p++) next[21 * p + 3] = host;
     tank.coralState = parseState(next, shapes);
     corals.setState(tank.coralState, 1);
     cs.draw(tank, corals, 1);
@@ -225,9 +225,11 @@ test("greener_under_blue_than_under_white_at_equal_par", () => {
     return s.map((v) => Math.round(((150 * v) / par / full[0]) * 255));
   };
   const green = (light, pigments) => meanChannel(drawn({ form: 1, light, pigments: { pink: [], green: pigments }, full }), 1);
-  const underBlue = green(atPar(blue), [GREEN]);
+  const adapted = drawn({ form: 1, light: atPar(blue), pigments: { pink: [], green: [GREEN] }, full });
+  const underBlue = meanChannel(adapted, 1);
   const underWhite = green(atPar(white), [GREEN]);
   assert.ok(underBlue > underWhite, `green ${underBlue} under blue, ${underWhite} under white`);
+  assert.ok(underBlue > meanChannel(adapted, 0) && underBlue > meanChannel(adapted, 2), "the green form stays green under the reef lamp");
   assert.ok(green(atPar(blue), []) < green(atPar(white), []));
 });
 

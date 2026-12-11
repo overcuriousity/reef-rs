@@ -230,11 +230,11 @@ pub(super) fn tip_dir(angle: f32) -> u8 {
     }
 }
 
-/// The coral state picture: per cell with `FLAG_PATCH`, in the shapes' order, 20 bytes. `ext`
-/// and `pulse` (0..1 as 0..255); `sym`, the symbionts' pigment per m² of tissue: their carbon
-/// times their pigment share (photoacclimation), against the species' `sym_c_m2_max` (255 =
-/// full, capped), so that a coral adapted to bright light shows less of their brown; `host`, the host's carbon per m² of tissue
-/// against the species' `host_c_m2` (127 = that, capped at 255); then the 16 bands of the
+/// The coral state picture: per cell with `FLAG_PATCH`, in the shapes' order, 21 bytes. `ext`
+/// and `pulse` (0..1 as 0..255); `sym`, the symbionts' carbon per m² of tissue against the
+/// species' `sym_c_m2_max` (255 = full, capped); `host`, the host's carbon per m² of tissue
+/// against the species' `host_c_m2` (127 = that, capped at 255); `pigment`, the symbionts'
+/// chlorophyll share (0..1 as 0..255); then the 16 bands of the
 /// light on the cell's face (`World::face_light`), each against `full` as the light picture,
 /// times the picture's gain. After the last cell one byte, the gain's power of two (0 to
 /// `STATE_GAIN_POWER_MOST`): the largest that keeps every band in the byte, so that moonlight
@@ -256,8 +256,9 @@ pub fn state(world: &World, full: &[f64; N_BANDS]) -> Vec<u8> {
             let a = area + crowns.as_ref().map_or(0.0, |cr| cr[k]);
             out.push(to_byte(cell.ext as f64));
             out.push(to_byte(cell.pulse as f64));
-            out.push(to_byte(cell.sym_c * cell.pigment as f64 / a / sp.body.sym_c_m2_max));
+            out.push(to_byte(cell.sym_c / a / sp.body.sym_c_m2_max));
             out.push((cell.host_c / a / sp.body.host_c_m2 * HOST_FULL_BYTE).round().clamp(0.0, 255.0) as u8);
+            out.push(to_byte(cell.pigment as f64));
             out.extend([0u8; N_BANDS]);
             lights.extend((0..N_BANDS).map(|b| light[k][b] as f64 * scale[b]));
         }
@@ -277,7 +278,7 @@ pub fn state(world: &World, full: &[f64; N_BANDS]) -> Vec<u8> {
 }
 
 /// The bytes of one cell in the coral state picture.
-const STATE_BYTES: usize = 4 + N_BANDS;
+const STATE_BYTES: usize = 5 + N_BANDS;
 /// The largest power of two of the coral state's light gain: 64, as the light picture's most.
 const STATE_GAIN_POWER_MOST: u8 = 6;
 
@@ -434,7 +435,7 @@ mod tests {
         let n_patches = flags_of(&shapes(&w)).iter().filter(|f| *f & FLAG_PATCH != 0).count();
         assert_eq!(n_patches, w.corals.n_patches());
         let full = [1.0; N_BANDS];
-        assert_eq!(state(&w, &full).len(), 20 * n_patches + 1);
+        assert_eq!(state(&w, &full).len(), 21 * n_patches + 1);
         // the stony colony's first patch: its state comes first
         let sp = w.corals.species[0].clone();
         let c = &mut w.corals.colonies[0];
@@ -445,12 +446,26 @@ mod tests {
         c.cells[k].host_c = sp.body.host_c_m2 * area;
         let s = state(&w, &full);
         assert_eq!(s[0], 128);
-        assert!((127..=129).contains(&s[2]), "sym {}", s[2]);
+        assert!((127..=129).contains(&s[2]), "sym density {}", s[2]);
         assert_eq!(s[3], 127, "the full tissue");
-        // symbionts adapted to bright light carry half their pigment: half the brown
+        assert_eq!(s[4], 255, "full pigment");
+
         w.corals.colonies[0].cells[k].pigment = 0.5;
-        let s = state(&w, &full);
-        assert!((63..=65).contains(&s[2]), "sym {}", s[2]);
+        let adapted = state(&w, &full);
+        assert!((127..=129).contains(&adapted[2]), "density is unchanged");
+        assert_eq!(adapted[4], 128, "chlorophyll is separate");
+
+        w.corals.colonies[0].cells[k].sym_c = sp.body.sym_c_m2_max * area;
+        w.corals.colonies[0].cells[k].pigment = 0.23;
+        let healthy = state(&w, &full);
+        assert_eq!(healthy[2], 255);
+        assert_eq!(healthy[4], 59);
+
+        w.corals.colonies[0].cells[k].sym_c = 0.23 * sp.body.sym_c_m2_max * area;
+        w.corals.colonies[0].cells[k].pigment = 1.0;
+        let bleached = state(&w, &full);
+        assert_eq!(bleached[2], 59);
+        assert_eq!(bleached[4], 255);
     }
 
     #[test]
@@ -465,7 +480,7 @@ mod tests {
         let flags = flags_of(&sh);
         assert!(flags[..n0].iter().all(|f| *f == FLAG_DEAD), "{:?}", &flags[..n0]);
         assert!(flags[n0..].iter().all(|f| *f & FLAG_DEAD == 0));
-        assert_eq!(state(&w, &full).len(), before - 20 * patches0);
+        assert_eq!(state(&w, &full).len(), before - 21 * patches0);
         assert!(tips_of(&sh).is_empty(), "a dead colony has no live tip");
         assert!(!colonies(&w)[0].alive);
     }
@@ -567,7 +582,7 @@ mod tests {
         w.relight(&[0.0; N_BANDS]);
         let s = state(&w, &full);
         assert!(!s.is_empty());
-        assert!(s.as_chunks::<20>().0.iter().all(|p| p[4..].iter().all(|b| *b == 0)));
+        assert!(s.as_chunks::<21>().0.iter().all(|p| p[5..].iter().all(|b| *b == 0)));
         // the full lamp: each band against its full value at the surface
         w.relight(&full);
         let s = state(&w, &full);
@@ -575,8 +590,8 @@ mod tests {
         let k = w.corals.colonies[0].cells.iter().position(|c| c.host_c > 0.0).unwrap();
         let gain = f64::from(1u32 << s[s.len() - 1]);
         let expected: Vec<u8> = (0..N_BANDS).map(|b| to_byte(face[k][b] as f64 / full[b] * gain)).collect();
-        assert_eq!(&s[4..20], &expected[..]);
-        assert!(s.as_chunks::<20>().0.iter().any(|p| p[4..].iter().any(|b| *b > 0)));
+        assert_eq!(&s[5..21], &expected[..]);
+        assert!(s.as_chunks::<21>().0.iter().any(|p| p[5..].iter().any(|b| *b > 0)));
     }
 
     #[test]
@@ -594,8 +609,8 @@ mod tests {
         let full = [1.0; N_BANDS];
         w.relight(&[0.02; N_BANDS]);
         let s = state(&w, &full);
-        assert_eq!((s.len() - 1) % 20, 0);
-        let most = s[..s.len() - 1].as_chunks::<20>().0.iter().flat_map(|p| p[4..].iter().copied()).max().unwrap();
+        assert_eq!((s.len() - 1) % 21, 0);
+        let most = s[..s.len() - 1].as_chunks::<21>().0.iter().flat_map(|p| p[5..].iter().copied()).max().unwrap();
         assert!(s[s.len() - 1] >= 5, "gain power {}", s[s.len() - 1]);
         assert!(most > 127, "the brightest band is {most}");
     }
@@ -609,22 +624,22 @@ mod tests {
         let green = poc.forms.iter().find(|f| f.name == "green").unwrap();
         let (absorb, emit) = reef_core::coral::pigment_bands(&green.pigments[0]);
         let want_absorb = [
-            9.879369e-5,
-            0.0015406725,
-            0.012989176,
-            0.059390254,
-            0.14766261,
-            0.2,
-            0.14766261,
-            0.059390254,
-            0.012989176,
-            0.0015406725,
-            9.879369e-5,
-            3.413576e-6,
-            6.335551e-8,
-            6.298248e-10,
-            3.3453834e-12,
-            9.474586e-15,
+            0.0007409527,
+            0.011555044,
+            0.09741882,
+            0.4454269,
+            1.1074696,
+            1.5,
+            1.1074696,
+            0.4454269,
+            0.09741882,
+            0.011555044,
+            0.0007409527,
+            0.00002560182,
+            4.7516633e-7,
+            4.723686e-9,
+            2.5090376e-11,
+            7.1059395e-14,
         ];
         let want_emit = [
             4.4390425e-9,

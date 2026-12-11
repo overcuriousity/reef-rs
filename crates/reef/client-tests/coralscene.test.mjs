@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { CoralScene, coralSceneOf, polypCount, CORAL_PX } from "../client/js/coralscene.js";
+import { CoralScene, coralSceneOf, polypCount, CORAL_PX, tissueReflectance } from "../client/js/coralscene.js";
 import { Corals, parseShapes, parseState } from "../client/js/corals.js";
 import { Scene } from "../client/js/scene.js";
 import { SPRITES } from "../client/js/sprites.js";
@@ -48,7 +48,7 @@ const baseSpecies = () => [
 ];
 function hello(species = baseSpecies()) {
   return {
-    protocol: 11, cell_mm: 6, cfg: { length_cells: W, depth_m: 0.3, seed: 7 },
+    protocol: 12, cell_mm: 6, cfg: { length_cells: W, depth_m: 0.3, seed: 7 },
     width: W, height: H, slabs: 8, band_centres_nm: BAND_NM, band_full_umol: FULL,
     scatter: 0.3, scatter_reach: 3, species,
   };
@@ -81,13 +81,14 @@ function shapesBytes(cells, tips = [], stalks = []) {
   return Uint8Array.from(b);
 }
 function stateBytes(patches) {
-  const b = new Uint8Array(20 * patches.length + (patches.length ? 1 : 0));
+  const b = new Uint8Array(21 * patches.length + (patches.length ? 1 : 0));
   patches.forEach((p, i) => {
-    b[20 * i] = p.ext ?? 255;
-    b[20 * i + 1] = p.pulse ?? 0;
-    b[20 * i + 2] = p.sym ?? 255;
-    b[20 * i + 3] = p.host ?? 127;
-    b.set(bands(p.light ?? 200), 20 * i + 4);
+    b[21 * i] = p.ext ?? 255;
+    b[21 * i + 1] = p.pulse ?? 0;
+    b[21 * i + 2] = p.sym ?? 255;
+    b[21 * i + 3] = p.host ?? 127;
+    b[21 * i + 4] = p.pigment ?? 255;
+    b.set(bands(p.light ?? 200), 21 * i + 5);
   });
   return b;
 }
@@ -181,6 +182,26 @@ test("its_colour_follows_its_patches", () => {
   const full = px(set.cs.pixels, ...at(11));
   assert.ok(brightness(pale) > brightness(full), `${pale} against ${full}`);
   assert.notDeepEqual(pale, full);
+});
+
+test("photoacclimation_changes_brownness_without_bleaching_the_host", () => {
+  const white = new Float32Array(B).fill(1);
+  const host = new Float32Array(B).fill(0.4);
+  const brown = new Float32Array(B).fill(0.2);
+  const noBrown = new Float32Array(B).fill(1);
+  const colour = (sym, pigment, swatch) =>
+    tissueReflectance(white, 0, host, 0, swatch, sym, pigment, new Float32Array(B));
+
+  const healthyFullPigment = colour(255, 255, noBrown);
+  const healthyLowPigment = colour(255, 59, noBrown);
+  assert.deepEqual(healthyLowPigment, healthyFullPigment, "chlorophyll does not reveal skeleton");
+
+  const brownFull = colour(255, 255, brown);
+  const brownLow = colour(255, 59, brown);
+  for (let b = 0; b < B; b++) assert.ok(brownLow[b] > brownFull[b], "less chlorophyll is less brown");
+
+  const bleached = colour(59, 255, noBrown);
+  for (let b = 0; b < B; b++) assert.ok(bleached[b] > healthyFullPigment[b], "density loss reveals skeleton");
 });
 
 test("a_dead_colony_is_bare_skeleton", () => {
@@ -295,9 +316,9 @@ function stalkCells(steps, colonyIndex = 0) {
   }
   return cells;
 }
-function xeniaSet({ steps, ext = 255, vx = 0, pulse = 0, mats = materials(), species = baseSpecies() }) {
+function xeniaSet({ steps, ext = 255, vx = 0, pulse = 0, sym = 255, pigment = 255, mats = materials(), species = baseSpecies() }) {
   const cells = stalkCells(steps);
-  return setUp({ cells, stalks: [{ colony: 0, steps }], patches: cells.map(() => ({ ext, pulse, light: 200 })),
+  return setUp({ cells, stalks: [{ colony: 0, steps }], patches: cells.map(() => ({ ext, pulse, sym, pigment, light: 200 })),
     colonies: [colony(1, 1, 0, 0, true, vx)], mats, species });
 }
 
@@ -416,6 +437,50 @@ function drawnOf(set, col) {
   }
   return out;
 }
+function closeArray(actual, expected) {
+  assert.equal(actual.length, expected.length);
+  for (let i = 0; i < actual.length; i++) assert.ok(Math.abs(actual[i] - expected[i]) < 2e-5, `${actual[i]} against ${expected[i]} at ${i}`);
+}
+
+test("stony_tissue_and_polyps_use_density_and_pigment_independently", () => {
+  const cells = [];
+  for (let y = 98; y < 102; y++) for (let x = 8; x < 12; x++) cells.push({ x, y });
+  const white = new Float32Array(B).fill(1);
+  for (const sym of [255, 59]) {
+    const set = setUp({
+      cells,
+      patches: cells.map(() => ({ sym, pigment: 59, ext: 255, light: 255 })),
+      options: { shading: 0 },
+    });
+    const tissue = tissueReflectance(REFLECTANCE.sand, 0, white, 0, BROWN, sym, 59, new Float32Array(B));
+    const values = set.cs.bodies[0].values;
+    const cell = Array.from({ length: values.length / 37 }, (_, k) => k).find((k) => values[37 * k + 34] === 1);
+    assert.notEqual(cell, undefined, "a living stony cell has a colour");
+    closeArray(values.subarray(37 * cell, 37 * cell + B), tissue);
+
+    const polyp = tissueReflectance(white, 0, white, 0, BROWN, 0.4 * sym, 59, new Float32Array(B));
+    const expected = new Float64Array(4);
+    set.cs.shownLin(Float32Array.from(bands(255)), polyp, expected, 0, null);
+    const siteLin = set.cs.bodies[0].siteLin;
+    const site = Array.from({ length: siteLin.length / 3 }, (_, k) => k).find((k) => siteLin[3 * k] > 0);
+    assert.notEqual(site, undefined, "an extended polyp has a colour");
+    closeArray(siteLin.subarray(3 * site, 3 * site + 3), expected.subarray(0, 3));
+  }
+});
+
+test("a_xenia_stalk_uses_density_and_pigment_independently", () => {
+  const steps = Array.from({ length: 6 }, (_, i) => [10, 120 - i]);
+  const white = new Float32Array(B).fill(1);
+  for (const sym of [255, 59]) {
+    const set = xeniaSet({ steps, sym, pigment: 59 });
+    const tissue = tissueReflectance(white, 0, white, 0, BROWN, sym, 59, new Float32Array(B));
+    const expected = new Float64Array(4);
+    set.cs.shownLin(Float32Array.from(bands(200)), tissue, expected, 0, null);
+    const tones = set.cs.stalkBodies[0].toneLin;
+    for (let k = 0; k < steps.length; k++) closeArray(tones.subarray(3 * k, 3 * k + 3), expected.subarray(0, 3));
+  }
+});
+
 // The number of 8-connected regions of a list of pixels.
 function regions(list) {
   const key = (x, y) => y * 100000 + x;

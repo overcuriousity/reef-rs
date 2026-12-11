@@ -26,7 +26,7 @@ const BED = 10;
 
 function hello(over = {}) {
   return {
-    protocol: 11,
+    protocol: 12,
     cell_mm: 6,
     cfg: { length_cells: W, depth_m: 0.54, seed: 7 },
     width: W,

@@ -124,7 +124,7 @@ absorb_width_nm = { value = 25.0, unit = "nm", source = "assumption (recalled fr
 emit_nm = { value = 515.0, unit = "nm", source = "assumption (recalled from Alieva et al. 2008, not opened 2026-12-05: cyan and green proteins of this class)" }
 emit_width_nm = { value = 20.0, unit = "nm", source = "assumption (recalled from Alieva et al. 2008, not opened 2026-12-05: cyan and green proteins of this class)" }
 quantum_yield = { value = 0.5, unit = "photons given back per photon taken", source = "assumption" }
-peak_m2_per_mol_c = { value = 0.2, unit = "m2 per mol host C", source = "assumption: a strongly coloured coral absorbs about a quarter of the light in its pigment's band (1 - exp(-0.2 x 1.5 mol C per m2) = 26%). Corrected 2026-12-05 from 20, which with host_c_m2 would have absorbed all of it" }
+peak_m2_per_mol_c = { value = 1.5, unit = "m2 per mol host C", source = "assumption calibrated 2026-12-10 against the green reference portrait and the day-79 tank under its reef lamp: 1 - exp(-1.5 x 1.5 mol C per m2) = 89% absorption at the peak lets the green form stay green rather than blue-grey. Was 0.2 (26%). Also screens the symbionts from this band in the body model; not a display-only value" }
 
 # The brown morph: no host pigment, its colour is that of its symbionts alone. Dove,
 # Takabayashi and Hoegh-Guldberg 1995 (Biol. Bull. 189:288, read 2026-12-08): P. damicornis

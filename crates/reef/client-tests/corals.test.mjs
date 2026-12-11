@@ -27,11 +27,12 @@ function currentBytes() {
 
 // the state of `n` patches, each with the given ext and pulse
 function stateBytes(n, ext, pulse = 0) {
-  const b = new Uint8Array(20 * n + (n ? 1 : 0));
+  const b = new Uint8Array(21 * n + (n ? 1 : 0));
   for (let i = 0; i < n; i++) {
-    b[20 * i] = ext;
-    b[20 * i + 1] = pulse;
-    b[20 * i + 4 + 3] = 7;
+    b[21 * i] = ext;
+    b[21 * i + 1] = pulse;
+    b[21 * i + 4] = 255;
+    b[21 * i + 5 + 3] = 7;
   }
   return b;
 }
@@ -83,17 +84,18 @@ test("an_empty_tank_parses_to_nothing", () => {
 test("the state parses per patch, and one of another length is null", () => {
   const s = parseShapes(xeniaBytes());
   const b = stateBytes(12, 255, 128);
-  b.set([9, 8, 7, 6, 1, 2, 3], 20 * 5);
+  b.set([9, 8, 7, 6, 5, 1, 2, 3], 21 * 5);
   const st = parseState(b, s);
   assert.equal(st.ext[0], 255);
   assert.equal(st.pulse[0], 128);
-  assert.deepEqual([st.ext[5], st.pulse[5], st.sym[5], st.host[5]], [9, 8, 7, 6]);
+  assert.deepEqual([st.ext[5], st.pulse[5], st.sym[5], st.host[5], st.pigment[5]], [9, 8, 7, 6, 5]);
   assert.deepEqual([...st.light.subarray(16 * 5, 16 * 5 + 3)], [1, 2, 3]);
   assert.equal(st.light.length, 192);
-  assert.equal(parseState(new Uint8Array(20 * 11 + 1), s), null);
-  assert.equal(parseState(new Uint8Array(20 * 12), s), null);
+  assert.equal(parseState(new Uint8Array(21 * 11 + 1), s), null);
+  assert.equal(parseState(new Uint8Array(21 * 12), s), null);
+  assert.equal(parseState(new Uint8Array(20 * 12 + 1), s), null, "old state is not guessed at");
   // sent with a gain of 2 to the power of 3, the light is the bytes over 8
-  b[20 * 12] = 3;
+  b[21 * 12] = 3;
   assert.deepEqual([...parseState(b, s).light.subarray(16 * 5, 16 * 5 + 3)], [0.125, 0.25, 0.375]);
 });
 
@@ -137,7 +139,7 @@ test("the current parses as signed bytes per cell and slab, and one of another l
 
 test("a_state_that_does_not_fit_the_shapes_is_ignored", () => {
   const tank = new Tank();
-  tank.onText(JSON.stringify({ t: "hello", protocol: 11, slabs: 8, width: 2, height: 2, species: [], band_centres_nm: [1] }));
+  tank.onText(JSON.stringify({ t: "hello", protocol: 12, slabs: 8, width: 2, height: 2, species: [], band_centres_nm: [1] }));
   // before any shapes
   assert.equal(tank.onPicture(CORAL_STATE, 0n, stateBytes(12, 1)), false);
   assert.equal(tank.onPicture(SHAPES, 0n, xeniaBytes()), true);
@@ -169,6 +171,17 @@ test("the tank tells when the step went back", () => {
   assert.equal(tank.wentBack, true);
   tank.onText(f(6));
   assert.equal(tank.wentBack, false);
+});
+
+test("density_host_and_pigment_come_from_the_latest_state", () => {
+  const c = new Corals();
+  const s = parseShapes(xeniaBytes());
+  c.setShapes(s, 0);
+  const bytes = stateBytes(12, 0);
+  bytes.set([201, 151, 101], 21 * 5 + 2);
+  c.setState(parseState(bytes, s), 1000);
+  const at = c.at(2000);
+  assert.deepEqual([at.sym[5], at.host[5], at.pigment[5]], [201, 151, 101]);
 });
 
 test("values_ease_from_the_last_state", () => {
@@ -341,7 +354,7 @@ test("a colony row without a flow, or no rows, is read as still", () => {
 // message and then feed, as main.js does after each.
 function fedTank() {
   const tank = new Tank();
-  tank.onText(JSON.stringify({ t: "hello", protocol: 11, slabs: 8, width: 2, height: 2, species: [], band_centres_nm: [1] }));
+  tank.onText(JSON.stringify({ t: "hello", protocol: 12, slabs: 8, width: 2, height: 2, species: [], band_centres_nm: [1] }));
   const corals = new Corals();
   const feed = new CoralFeed(corals);
   return {

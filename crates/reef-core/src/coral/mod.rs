@@ -1092,10 +1092,10 @@ mod tests {
             // far from the peak nearly everything passes
             assert!(share(15) < 1e-3, "{}: {}", form.name, share(15));
         }
-        // the green form's one pigment takes about a quarter in its band (1 - exp(-0.3))
+        // the green form's one pigment takes 89% in its band (1 - exp(-2.25))
         let (_, absorbed) = screen(&light, &poc.forms[1].pigments, poc.body.host_c_m2);
         let b = 5; // 480 to 500 nm
-        assert!((absorbed[b] / light[b] - 0.259).abs() < 0.002, "{}", absorbed[b] / light[b]);
+        assert!((absorbed[b] / light[b] - 0.895).abs() < 0.002, "{}", absorbed[b] / light[b]);
         // no pigment, no screen
         let (passed, absorbed) = screen(&light, &[], 1.5);
         assert_eq!((passed, absorbed), (light, [0.0; N_BANDS]));

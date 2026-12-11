@@ -272,9 +272,10 @@ export const XENIA_RATE_SPREAD = 0.06;
 
 // Corals: how the page colours their tissue (coralscene.js). Display choices, not simulation
 // values; both dimensionless. Per art pixel, with s = sym / 255 (the patch's symbionts as a
-// share of the species' full density), the tissue's reflectance is
+// share of the species' full density) and p = pigment / 255 (their chlorophyll share), the
+// tissue's reflectance is
 // lerp(skeleton, host, HOST_OVER_SKELETON + (1 - HOST_OVER_SKELETON) × s), then, band by band,
-// times lerp(1, swatch, SYMBIONT_COVER × s): `host` is the transmission through the form's
+// times lerp(1, swatch, SYMBIONT_COVER × s × p): `host` is the transmission through the form's
 // pigments, `skeleton` bare carbonate (plain white for xenia), `swatch` the symbiont swatch.
 // - HOST_OVER_SKELETON: how much of the host's colour a patch without symbionts still shows
 //   over its skeleton (a bleached patch is mostly the white skeleton seen through the tissue).

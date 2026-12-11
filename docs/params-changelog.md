@@ -3146,3 +3146,8 @@ sites). Not yet seen in a run.
 `night_emerge` is now near 1: a little more come out at night than by day; the rise at night is
 mostly that none go back in the dark. The worm's rates are unchanged (not asked; its pools that
 meet water are fewer). No save format changes: the rates come from the species files.
+
+## 2026-12-10: Coral colour fidelity (wire protocol 12)
+
+- Coral state now carries symbiont carbon density (`sym`) and chlorophyll share (`pigment`) in separate bytes. Host-versus-skeleton coverage uses density alone; symbiont brownness uses their product. This corrects the previous conflation of healthy bright-light photoacclimation with bleaching without changing the biological rules or save format.
+- Green Pocillopora `peak_m2_per_mol_c` 0.2 -> 1.5 m² per mol host C. This is an assumption calibrated against the green reference portrait and the actual day-79 patches at a fixed noon, not a measured concentration. At `host_c_m2 = 1.5`, peak-band absorption is 89% rather than 26%; it was the smallest tested value that kept green above red and blue under the reef lamp (mean RGB about 142,179,174 rather than 140,135,211). This value also screens symbionts from the 490 nm band in the body model and therefore is not display-only. Pink absorption was not changed: increasing it removed red/green light and made the pink form bluer.

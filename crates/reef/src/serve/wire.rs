@@ -145,16 +145,16 @@
 //!   `u16 n_tips`, per growing tip of a living stony colony 7 bytes: `colony: u16`, `x: u16`,
 //!   `y: u16` (fine cells, rounded), `dir: u8` (0 up, within 22.5° of straight up; 1 up-left;
 //!   2 up-right; a tip pointing below the horizontal is sent as its side).
-//! - 4 coral state: per cell of the shapes with the patch flag, in the shapes' order, 20
+//! - 4 coral state: per cell of the shapes with the patch flag, in the shapes' order, 21
 //!   bytes: `ext` (how far the polyps are out, 0..1 as 0..255), `pulse` (0..1 as 0..255),
-//!   `sym` (the symbionts' pigment per m² of tissue: their carbon times their pigment share,
-//!   255 = the species' `sym_c_m2_max` at full pigment, capped), `host` (the host's carbon per m² of tissue, 127 = the species' `host_c_m2`,
-//!   capped at 255), then the light on the cell's face in the 16 bands, 255 = that band at the
-//!   surface under the full lamp times 2 to the power of the state's gain. After the last
-//!   cell one byte: that gain's power, 0 to 6, chosen so that the brightest band still fits a
-//!   byte (a tank by moonlight keeps its light's shape). A state of no patches is empty. A
-//!   state whose length is not 20 times the patches of the shapes a client holds, and one,
-//!   is to be ignored.
+//!   `sym` (the symbionts' carbon per m² of tissue, 255 = the species' `sym_c_m2_max`, capped),
+//!   `host` (the host's carbon per m² of tissue, 127 = the species' `host_c_m2`, capped at 255),
+//!   `pigment` (the symbionts' chlorophyll share, 0..1 as 0..255), then the light on the cell's
+//!   face in the 16 bands, 255 = that band at the surface under the full lamp times 2 to the
+//!   power of the state's gain. After the last cell one byte: that gain's power, 0 to 6, chosen
+//!   so that the brightest band still fits a byte (a tank by moonlight keeps its light's shape).
+//!   A state of no patches is empty. A state whose length is not 21 times the patches of the
+//!   shapes a client holds, and one, is to be ignored.
 //! - 5 current: for each of hello's `slabs` slabs, from the front glass back, for each cell
 //!   `width × height`, row-major from the surface down, the current `vx, vy, vz` as three
 //!   signed bytes (i8), 127 = hello's `flow_full_m_s` (clamped to -127..127; x to the right, y
@@ -611,7 +611,7 @@ use super::corals::ColonyRow;
 use super::frame::{Frame, Hello, Mode, Readings, StrainRow};
 use super::pictures::WIRE_ORDER;
 
-pub const PROTOCOL: u32 = 11;
+pub const PROTOCOL: u32 = 12;
 
 /// One frame, ready to send to every viewer.
 pub struct Encoded {
@@ -842,10 +842,10 @@ mod tests {
     }
 
     #[test]
-    fn protocol_is_10() {
-        assert_eq!(PROTOCOL, 11);
+    fn protocol_is_12() {
+        assert_eq!(PROTOCOL, 12);
         let v: Value = serde_json::from_str(&encode_hello(&hello(&world(), 20))).unwrap();
-        assert_eq!(v["protocol"], 11);
+        assert_eq!(v["protocol"], 12);
         assert_eq!(v["glass_tile"], 4);
         assert_eq!(v["animal_species"][0]["name"], "tisbe");
         assert_eq!(v["animal_species"][0]["plan"], "Swarm");
