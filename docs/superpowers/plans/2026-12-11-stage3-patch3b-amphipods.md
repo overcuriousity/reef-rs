@@ -493,3 +493,11 @@ Every deviation from this plan during execution, with its reason and the commit 
 - Task 6 (finding): `the_animals_layer_counts_hidden_amphipods` passed on first run: the layer
   already sums every species' pools; it pins the behaviour. The page already drew layer-3
   animals in the front pass (animals.js), so glass copepods and amphipods needed no change.
+- Final review (Important, fixed): the amphipod's return down lasted one step (its draw was
+  new every step), so a night bout lasted until day; the draw now holds for a one-minute window
+  (`CHANCE_WINDOW_STEPS`), `AMP_P_BACK` is per window, the surface's let-go range lies above the
+  return's. Tests `amphipod_back_on_a_surface_in_its_return_window_stays`,
+  `the_chance_sense_is_its_own_per_animal_and_window` RED→GREEN.
+- Final review (Important, fixed): corals caught worms (since 3a) and amphipods as copepods,
+  against the design's non-goals; species key `coral_prey` (default true), false for both.
+  Test `pocillopora_catches_no_worms_or_amphipods` RED→GREEN.

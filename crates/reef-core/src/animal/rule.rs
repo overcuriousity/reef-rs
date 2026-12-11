@@ -37,9 +37,10 @@ pub const AMP_TURN_MOST: usize = 2;
 pub const AMP_LIGHT_SHUN: usize = 3;
 pub const AMP_SWIM_SHARE: usize = 4;
 pub const AMP_SWIM_HEIGHT: usize = 5;
-/// The chance per 10 s step that a swimming amphipod ends its bout and swims down: a bout of
-/// about ten minutes (assumption, 2026-12-11: no bout length of a reef amphipod was found).
-pub const AMP_P_BACK: f32 = 1.0 / 60.0;
+/// The chance per window of its own draw (`senses::CHANCE_WINDOW_STEPS`, a minute) that a
+/// swimming amphipod ends its bout and swims down for the window: a bout of about ten minutes
+/// (assumption, 2026-12-11: no bout length of a reef amphipod was found).
+pub const AMP_P_BACK: f32 = 0.1;
 
 /// How much better, as a share of the food-half saturation `f` (food / (food + `food_half`)), the
 /// food of the place in front or behind must be than where it stands for Tisbe to cross there
@@ -186,12 +187,14 @@ fn tisbe(x: &[f32; S_IN], d: &Dials, body: &AnimalBody) -> [f32; S_OUT] {
 /// 3. Sensing an animal that eats it, it jumps away and crosses away in depth, as Tisbe.
 /// 4. At night (`SIN_LIGHT` below `night_light`) it swims in bouts (amphipods hide by day and
 ///    swim over the reef at night: Alldredge & King 1977, Mar. Biol. 41:317, snippet; keepers see
-///    them after lights out: Kurtz 2014, reefbuilders.com, read 2026-12-11). A bout ends with the
-///    chance `AMP_P_BACK` a step (about ten minutes, assumption) and one begins on a surface with
-///    `AMP_P_BACK` × `swim_share` / (1 − `swim_share`), so that it swims `swim_share` of a night
-///    out (author's call). On a surface it then lets go and swims up at full speed, or else
-///    searches as by day (7, without shunning the light). In the water it swims down holding
-///    when its bout ends; below `swim_height` it swims up, at or above it level along its heading
+///    them after lights out: Kurtz 2014, reefbuilders.com, read 2026-12-11). Its draw holds for a
+///    window of a minute, so a choice lasts the window. A bout ends with the chance `AMP_P_BACK`
+///    a window (about ten minutes, assumption): its draw below it. One begins on a surface with
+///    `AMP_P_BACK` × `swim_share` / (1 − `swim_share`) a window, its draw in the range just
+///    above, apart from the return's so that one touching down in its return window stays; it
+///    swims `swim_share` of a night out (author's call). On a surface it then lets go and swims
+///    up at full speed, or else searches as by day (7, without shunning the light). In the water
+///    it swims down holding through a window that ends its bout; below `swim_height` it swims up, at or above it level along its heading
 ///    turned by `turn_most` × its turn, at full speed (larger demersal forms swim higher:
 ///    Alldredge & King 1985, Mar. Biol. 84:253, snippet).
 /// 5. By day off every surface it swims down to settle, holding, as Tisbe.
@@ -229,10 +232,10 @@ fn amphipod(x: &[f32; S_IN], d: &Dials, body: &AnimalBody) -> [f32; S_OUT] {
     let on_surface = x[SIN_TOUCH_SOLID] > 0.5;
     let night = x[SIN_LIGHT] < d[AMP_NIGHT_LIGHT];
     if night {
-        let share = d[AMP_SWIM_SHARE].clamp(0.0, 0.999);
+        let share = d[AMP_SWIM_SHARE].clamp(0.0, 0.9);
         let p_off = AMP_P_BACK * share / (1.0 - share);
         if on_surface {
-            if x[SIN_CHANCE] < p_off {
+            if (AMP_P_BACK..AMP_P_BACK + p_off).contains(&x[SIN_CHANCE]) {
                 o[SOUT_HOLD] = 0.0;
                 o[SOUT_DIR_Y] = 0.0;
                 o[SOUT_SPEED] = 1.0;
@@ -429,7 +432,7 @@ mod tests {
         Rule::Amphipod.decide(x, d, &amp_def().body, &mut RuleState::default())
     }
 
-    /// The chance per step that an amphipod on a surface at night sets off swimming.
+    /// The chance per window that an amphipod on a surface at night sets off swimming.
     fn p_off(d: &Dials) -> f32 {
         let s = d.0[AMP_SWIM_SHARE];
         AMP_P_BACK * s / (1.0 - s)
@@ -478,13 +481,25 @@ mod tests {
     fn amphipod_sets_off_at_night_by_its_swim_share() {
         let d = amp_start();
         let mut x = amp_night_on_surface();
-        x[SIN_CHANCE] = 0.99 * p_off(&d);
+        x[SIN_CHANCE] = AMP_P_BACK + 0.99 * p_off(&d);
         let o = amp(&x, &d);
         assert_eq!((o[SOUT_HOLD], o[SOUT_DIR_X], o[SOUT_DIR_Y], o[SOUT_SPEED]), (0.0, 0.5, 0.0, 1.0), "lets go, up");
-        x[SIN_CHANCE] = 1.01 * p_off(&d);
+        x[SIN_CHANCE] = AMP_P_BACK + 1.01 * p_off(&d);
         let o = amp(&x, &d);
         assert_eq!((o[SOUT_HOLD], o[SOUT_EAT]), (1.0, 1.0), "stays and grazes");
         assert_eq!(o[SOUT_SPEED], 1.0, "no food: fast and straight");
+    }
+
+    #[test]
+    fn amphipod_back_on_a_surface_in_its_return_window_stays() {
+        // the draw that brought it down lasts the window: touching down, it does not let go again
+        let d = amp_start();
+        let mut x = amp_night_on_surface();
+        x[SIN_CHANCE] = 0.99 * AMP_P_BACK;
+        assert!(0.99 * AMP_P_BACK < p_off(&d), "the test needs a share at which the ranges would overlap");
+        assert_eq!(amp(&x, &d)[SOUT_HOLD], 1.0);
+        x[SIN_TOUCH_SOLID] = 0.0;
+        assert_eq!((amp(&x, &d)[SOUT_HOLD], amp(&x, &d)[SOUT_DIR_Y]), (1.0, 1.0), "adrift in the same window: down");
     }
 
     #[test]
@@ -537,7 +552,7 @@ mod tests {
         let mut n = amp_night_on_surface();
         n[SIN_ON_GLASS] = 1.0;
         assert_eq!((amp(&n, &d)[SOUT_HOLD], amp(&n, &d)[SOUT_CROSS]), (1.0, 0.5));
-        n[SIN_CHANCE] = 0.5 * p_off(&d);
+        n[SIN_CHANCE] = AMP_P_BACK + 0.5 * p_off(&d);
         assert_eq!(amp(&n, &d)[SOUT_HOLD], 0.0);
     }
 

@@ -43,6 +43,9 @@ represents = { value = 1, unit = "real animals per simulated animal", source = "
 # Climbs the inside of the front glass and grazes its film (owner, 2026-12-11; keepers see
 # amphipods on aquarium glass at night: context, the behaviour an assumption).
 walks_glass = true
+# Not caught by the corals: larger than the zooplankton a Pocillopora polyp takes (detritus loop
+# design, non-goals: corals and Aiptasia do not catch worms or amphipods).
+coral_prey = false
 scent = { value = [0.1, 0.7, 0.6, -0.4], unit = "-", source = "author's call (a species' fixed scent, as Tisbe's)" }
 
 [body]

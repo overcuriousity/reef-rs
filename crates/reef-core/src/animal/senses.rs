@@ -482,8 +482,11 @@ pub(crate) fn depth_place(w: &World, g: &Animal, fx: usize, fy: usize, front: bo
 
 /// The salt of an animal's turn of its own (`SIN_TURN`).
 const TURN_SALT: u64 = 0xA41B_0010;
-/// The salt of an animal's draw of its own (`SIN_CHANCE`).
-const CHANCE_SALT: u64 = 0xA41B_0011;
+/// The salt of an animal's draw of its own (`SIN_CHANCE`), held for a window offset by its id.
+const CHANCE_SALT: u64 = 0xA41B_0012;
+/// Steps an animal's own draw (`SIN_CHANCE`) holds: a minute, so that a choice made on it lasts
+/// long enough to be carried out (an amphipod's way back down to a surface; review of plan 3b).
+pub(crate) const CHANCE_WINDOW_STEPS: u64 = 6;
 
 /// The way away from the coral among an animal's four neighbours, in the order down, left,
 /// right, up: the negated sum of their offsets, as a unit vector (x along the tank, y down);
@@ -586,7 +589,8 @@ pub(crate) fn sense_rule(w: &World, cache: &Cache, def: &AnimalDef, g: &Animal) 
             (x[SIN_CORAL_X], x[SIN_CORAL_Y]) = (cx, cy);
             x[SIN_HEADING] = g.heading;
             x[SIN_TURN] = (2.0 * crate::rng::unit(crate::rng::hash64(TURN_SALT, g.id, w.step, 0)) - 1.0) as f32;
-            x[SIN_CHANCE] = crate::rng::unit(crate::rng::hash64(CHANCE_SALT, g.id, w.step, 0)) as f32;
+            let window = (w.step + g.id) / CHANCE_WINDOW_STEPS;
+            x[SIN_CHANCE] = crate::rng::unit(crate::rng::hash64(CHANCE_SALT, g.id, window, 0)) as f32;
             // down its column to the first rock, sand or coral, or the tank's floor; on the face,
             // down the face to its first fine cell that cannot be stood on
             let most = (HEIGHT_CAP_M / FINE_M) as usize;
@@ -1061,17 +1065,22 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_chance_sense_is_its_own_per_animal_and_step() {
+    fn the_chance_sense_is_its_own_per_animal_and_window() {
         let mut w = crate::testutil::small_world_with_copepods(3);
         let ((fx, fy), _) = above_rock(&w);
         let (x, y) = (fx as f32 + 0.5, fy as f32 + 0.5);
         let (a, b) = (animal(7, x, y), animal(8, x, y));
+        // the first step of animal 7's window
+        w.step = 10 * CHANCE_WINDOW_STEPS - 7;
         let (ca, cb) = (tisbe_senses(&w, &a)[SIN_CHANCE], tisbe_senses(&w, &b)[SIN_CHANCE]);
+        w.step += CHANCE_WINDOW_STEPS - 1;
+        let held = tisbe_senses(&w, &a)[SIN_CHANCE];
         w.step += 1;
         let next = tisbe_senses(&w, &a)[SIN_CHANCE];
         for c in [ca, cb, next] {
             assert!((0.0..1.0).contains(&c), "{c}");
         }
+        assert_eq!(ca, held, "it holds through the window");
         assert!(ca != cb && ca != next, "{ca} {cb} {next}");
         assert!(ca != tisbe_senses(&w, &a)[SIN_TURN].abs(), "not the turn's draw");
     }

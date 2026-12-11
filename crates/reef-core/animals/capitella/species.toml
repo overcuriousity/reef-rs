@@ -38,6 +38,9 @@ origin = "Organically enriched sediments of coastal seas worldwide, a species co
 plan = "Swarm"
 rule = "Capitella"
 deposit = true
+# Not caught by the corals: larger than the zooplankton a Pocillopora polyp takes (detritus loop
+# design, non-goals: corals and Aiptasia do not catch worms or amphipods).
+coral_prey = false
 represents = { value = 1, unit = "real animals per simulated animal", source = "owner's call, 2026-12-11 (design 2026-12-11-stage3-patch3-detritus-loop-design.md): a worm outside the rock is one real worm, the hidden ones are numbers in the pools ([pool]), as the copepods" }
 scent = { value = [-0.3, 0.6, -0.5, 0.2], unit = "-", source = "author's call (a species' fixed scent, as Tisbe's)" }
 

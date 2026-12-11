@@ -3483,6 +3483,10 @@ impl World {
         let list = std::mem::take(&mut self.animals.list);
         let mut kept = Vec::with_capacity(list.len());
         for a in list {
+            if !self.animals.defs.get(a.species as usize).is_some_and(|d| d.coral_prey) {
+                kept.push(a);
+                continue;
+            }
             let layer = if a.on_face {
                 Layer::Front
             } else {
@@ -5186,6 +5190,22 @@ mod tests {
         assert_eq!(w.animals.today.caught, 10 * lost, "real copepods");
         let left_c: f64 = w.animals.list.iter().map(|a| a.carbon()).sum();
         assert!((w.animals.today.caught_c - (before_c - left_c)).abs() <= 1e-12 * before_c);
+    }
+
+    #[test]
+    fn pocillopora_catches_no_worms_or_amphipods() {
+        // larger than the zooplankton a polyp takes (detritus loop design, non-goals)
+        for name in ["capitella", "elasmopus"] {
+            let mut w = prey_world(0, 1.0);
+            let sp = w.animals.defs.iter().position(|d| d.name == name).unwrap() as u16;
+            for a in &mut w.animals.list {
+                a.species = sp;
+            }
+            let before = w.animals.list.clone();
+            coral_step_now(&mut w);
+            assert_eq!(w.animals.list, before, "{name}");
+            assert_eq!(w.animals.today.caught, 0, "{name}");
+        }
     }
 
     #[test]

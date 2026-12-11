@@ -45,6 +45,10 @@ fn default_stress_floor() -> f64 {
     0.05
 }
 
+fn default_coral_prey() -> bool {
+    true
+}
+
 fn default_broods_per_mating() -> u8 {
     crate::animal::breed::SPERMATOPHORE_BROODS
 }
@@ -183,6 +187,11 @@ pub struct AnimalDef {
     /// 2026-12-11). A forager says so in its own table (`ForagerDef::walks_glass`); read both
     /// through `walks_glass()`.
     pub swarm_walks_glass: bool,
+    /// Whether a coral that catches zooplankton (`catch_copepods`) catches its animals in the
+    /// water: the file's top-level `coral_prey`, true unless it says otherwise. The worm and the
+    /// amphipod are larger than the zooplankton a Pocillopora polyp takes (detritus loop design,
+    /// non-goals; review of plan 3b).
+    pub coral_prey: bool,
     /// Per simulated animal: the file's per-head numbers through `per_representative`.
     pub body: AnimalBody,
     pub stages: Vec<StageDef>,
@@ -322,6 +331,8 @@ struct AnimalFile {
     deposit: bool,
     #[serde(default)]
     walks_glass: bool,
+    #[serde(default = "default_coral_prey")]
+    coral_prey: bool,
     body: AnimalBody,
     #[serde(rename = "stage")]
     stages: Vec<StageDef>,
@@ -445,6 +456,7 @@ impl AnimalDef {
             eats_animals: f.eats_animals,
             deposit: f.deposit,
             swarm_walks_glass: f.walks_glass,
+            coral_prey: f.coral_prey,
             body: f.body.per_representative(f.represents),
             stages: f.stages,
             diet: Diet { foods: f.foods.into_iter().map(|e| (e.food, e.weight)).collect() },

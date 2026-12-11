@@ -3086,3 +3086,23 @@ Written before any run on it (plan 3b, Task 5).
 - A tank of format 24 gets the program's density, but no amphipods: they come with new live
   rock (owner, 2026-12-11).
 - Feeding: the amphipods' share (feed_share 0.05) joins the automatic feeder's day.
+
+## 2026-12-11: the amphipod's bout lasts; corals do not catch worms or amphipods (review of plan 3b)
+
+Written before any run on it (final review of plan 3b; the multi-day check was stopped and run
+again after these).
+
+- **An animal's own draw (`SIN_CHANCE`) holds for a minute** (`senses::CHANCE_WINDOW_STEPS` 6
+  steps, offset by the animal's id; its salt is now its own, 0xA41B_0012, where it shared the
+  value of the motion's turn salt). Drawn anew every step, the amphipod's return down lasted one
+  step: from its swim height it needed two such steps in a row, so a bout begun at night lasted
+  until day and `swim_share` did nothing. Now a return lasts the window (two steps of 0.2 m bring
+  it down from its swim height of 0.3 m, five from the dial's 1 m).
+- **`AMP_P_BACK` = 0.1 a window** (was 1/60 a step): a bout of about ten minutes as before
+  (assumption). It lets go on a surface with `AMP_P_BACK` × `swim_share` / (1 − `swim_share`) a
+  window, in the range of draws just above the return's, so that one touching down in its
+  return window stays.
+- **Species key `coral_prey`** (true unless the file says otherwise): corals that catch
+  zooplankton catch a species' animals in the water only if it is prey. The worm and the
+  amphipod say false: both are larger than the zooplankton a Pocillopora polyp takes (detritus
+  loop design, non-goals). Since 3a the corals had caught worms outside the rock as copepods.
