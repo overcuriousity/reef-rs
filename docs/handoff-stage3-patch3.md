@@ -13,6 +13,29 @@ Design: `docs/superpowers/specs/2026-12-11-stage3-patch3-detritus-loop-design.md
 - The grazers' stand-in death is removed everywhere, whether or not worms live.
 - No multi-day side-world check for patch 2.
 
+## State of 3a (2026-12-11)
+
+Plan 3a is implemented on `ccr-65693d40-o7dxyq` (format 24): deposit feeding (`AnimalDef::deposit`),
+burrow sites and pairs (`Reach::Burrow`), pore-water breathing of burrow pools, the species file
+`animals/capitella/`, `seed_swarms` with `worms_per_l_rock` 56, migration with
+`MIGRATED_WORM_SHARE` 0.01, the stand-in death and `microbe.graze_crowding` removed, the worms
+counted in the animals layer and drawn on the page (`capitella.js`; look accepted by the owner).
+Speed and suite times are in `docs/gates-stage3.md`.
+
+**Open findings, for the owner before the multi-day check:**
+
+- `pool::release` lets an animal out only of a stage holding at least one whole head. The worms
+  are spread at about 0.1 to 0.2 per burrow site in a new tank and about 0.002 in a migrated one,
+  and the pools diffuse fast (`diffuse_per_day` 300), so no worm comes out (small tank, one day:
+  342 hidden, 0 out). The design's "about 1 % outside" does not happen at these densities.
+- Pool breeding is scaled by the mating factor `n / (n + 1)` per pool: about 0.15 at the seeded
+  density and about 0.002 in a migrated tank, so a migrated tank's few worms barely multiply,
+  against the owner's "a few, which then multiply".
+
+Both follow from spreading the worms over every burrow site (11,780 in the default tank). Options
+to weigh: fewer, larger sites for burrowers (one per environment cell), a mating factor over a
+neighbourhood, or a release that draws a whole animal from several neighbouring pools.
+
 ## For the next agent: the amphipod (plan 3b)
 
 Literature notes: `docs/tasks/2026-12-11-amphipod-sources.md` (search of 2026-12-11; each number

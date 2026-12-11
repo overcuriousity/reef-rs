@@ -313,6 +313,13 @@ checks of space, tank length and companions, and a feeding share for each kind o
 section 6.7), belong here. What animals give off (faeces, uneaten remains, the dead, the sponge's
 particles) is drawn where it leaves them, by the mechanism of section 12.
 
+Patch 3a (2026-12-11, format 24) is built: the bristle worm *Capitella* sp. lives in pools in
+the rock's insides and the sand, deposit-feeds on dead material and films, and is seeded with
+live rock (a hundredth of that into migrated tanks); the grazers' stand-in death is removed
+everywhere. Open for the owner: worms spread under one per pool site never come out
+(`pool::release`) and breed slowly by the pools' mating factor (`docs/handoff-stage3-patch3.md`).
+Next: plan 3b, the amphipod.
+
 ## 10. After stage 3
 
 As listed in the spec, section 12, in this order:
