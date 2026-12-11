@@ -401,7 +401,7 @@ mod tests {
 
     /// Water moving along +x at `u` m/s everywhere.
     fn along_x(u: f32) -> Current {
-        Current { w: W, h: H, v: vec![[u, 0.0, 0.0]; SLABS * W * H] }
+        Current { w: W, h: H, v: vec![[u, 0.0, 0.0]; SLABS * W * H], nu_t: vec![0.0; SLABS * W * H] }
     }
 
     fn geometry<'a>(rock: &'a Grid, front: &'a Grid) -> Geometry<'a> {
@@ -502,7 +502,7 @@ mod tests {
         let g = water();
         let mut geo = geometry(&g, &g);
         // water running to the back layer and back again, the overflow right behind the colony
-        let mut current = Current { w: W, h: H, v: vec![[0.0, 0.0, 0.05]; SLABS * W * H] };
+        let mut current = Current { w: W, h: H, v: vec![[0.0, 0.0, 0.05]; SLABS * W * H], nu_t: vec![0.0; SLABS * W * H] };
         for v in &mut current.v[BACK_SLABS.start * W * H..] {
             *v = [0.0, 0.0, -0.05];
         }

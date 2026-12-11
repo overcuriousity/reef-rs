@@ -346,7 +346,7 @@ struct Row {
 }
 
 /// The cells' eddy viscosity plus the molecular one, from the field's strain rate.
-fn viscosity(g: &SolveGrid, centred: &[[f64; 3]], field: &Field, p: &Hydro) -> Vec<f64> {
+pub(crate) fn viscosity(g: &SolveGrid, centred: &[[f64; 3]], field: &Field, p: &Hydro) -> Vec<f64> {
     let n = g.n();
     let mut nu = vec![p.nu; n];
     let ncells = [g.nx, g.ny, g.nz];

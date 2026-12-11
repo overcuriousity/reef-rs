@@ -2917,3 +2917,16 @@ Recorded from `docs/species-review-2026-12-10.md` and `docs/superpowers/specs/20
   - Diatom frustule silica is stored in living biomass (`Strain::{pool_si, pore_si}`, `Budget::d_biomass_si`) and released to particulate `Field::Opal` on lysis, grazing (micro-grazer, animal, coral drift), and culling; exported proportionally by skimmer and water change; `World::drift_since` verifies all 6 elements including `Si`.
 - **Save format `v21 -> v22`**:
   - Added `save::v21` migration healing legacy doubled scent signatures, accumulated bogus harm, hostless coral symbiont cells (shed into detritus conserving all 6 elements), Trochus shells, Tisbe sex/mating, and Xenia attack parameters.
+
+## 2026-12-11: swimmers carried by the water (format 23)
+
+Plan `docs/superpowers/plans/2026-12-11-swimmers-carried-by-water.md`.
+
+- **Save format `v22 -> v23`**: `Current` gains `nu_t`, the turbulent part of the fluid solve's
+  mixing-length eddy viscosity (`hydro::ns::viscosity` less `hydro.nu`), m²/s, per slab cell.
+  A format-22 tank's water is solved anew on load (`save::v22`), its pending solve dropped.
+  No parameter value changes.
+- **Re-pinned hashes**: `world::tests::the_step_is_unchanged_by_the_review_fixes` and
+  `the_daytime_step_is_unchanged` are re-pinned only because the file is longer by `nu_t`;
+  written without it (as format 22) the 400-step and 100-step worlds give the earlier pins'
+  bytes exactly.

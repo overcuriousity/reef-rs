@@ -16,7 +16,7 @@ use super::v13::SpeciesDef;
 use crate::config::{Layer, WorldConfig};
 use crate::save::v19::Piece;
 use crate::coral::{DayTotals, Occupancy, Stalk, Tip};
-use crate::current::Current;
+use super::v22::Current;
 use crate::fields::{N_FIELDS, PoreFields};
 use crate::grid::Grid;
 use crate::inventory::Ledger;
@@ -329,7 +329,7 @@ impl World {
             clock: w.clock.clone(),
             grid: w.grid.clone(),
             front: w.front.clone(),
-            current: w.current.clone(),
+            current: Current::from_current(w.current.clone()),
             pool: w.pool,
             pore: w.pore.clone(),
             temp_c: w.temp_c,

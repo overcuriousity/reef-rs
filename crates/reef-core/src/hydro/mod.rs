@@ -68,7 +68,9 @@ pub fn solve_flow(input: &FlowInput, p: &Hydro, start: Option<&Field>) -> (Curre
 fn solve_anew(input: &FlowInput, p: &Hydro, start: Option<&Field>) -> (Current, Field, Report) {
     let g = build(input, p);
     let (field, report) = solve_steady(&g, &input.pumps, p, start);
-    let current = to_slabs(&g, input, &field.centred(&g));
+    let centred = field.centred(&g);
+    let nu_t: Vec<f64> = ns::viscosity(&g, &centred, &field, p).iter().map(|nu| (nu - p.nu).max(0.0)).collect();
+    let current = to_slabs(&g, input, &centred, &nu_t);
     (current, field, report)
 }
 
@@ -102,8 +104,9 @@ mod memo {
 /// vector of the solve cell it lies in, its slab the volume mean of the depth cells it
 /// overlaps. An environment cell of water whose solve cell is solid (most of the merged cell is
 /// rock) takes the mean of the fluid solve cells beside it in its depth cell. Rock and sand of
-/// the slab's layer are still.
-fn to_slabs(g: &SolveGrid, input: &FlowInput, centred: &[[f64; 3]]) -> Current {
+/// the slab's layer are still. The turbulent eddy viscosity `nu_t` of the solve cells is
+/// carried onto the slabs the same way.
+fn to_slabs(g: &SolveGrid, input: &FlowInput, centred: &[[f64; 3]], nu_t: &[f64]) -> Current {
     let (w, h) = (input.rock.w, input.rock.h);
     let mut current = Current::still(w, h);
     let m = g.merge;
@@ -121,25 +124,30 @@ fn to_slabs(g: &SolveGrid, input: &FlowInput, centred: &[[f64; 3]]) -> Current {
         }
         from = to;
     }
-    // the vector of a solve cell, or of its fluid neighbours in its depth cell if it is solid
-    let vector = |cx: usize, cy: usize, z: usize| -> [f64; 3] {
+    // the vector and turbulent viscosity of a solve cell, or of its fluid neighbours in its
+    // depth cell if it is solid
+    let of = |i: usize| -> [f64; 4] {
+        let [a, b, c] = centred[i];
+        [a, b, c, nu_t[i]]
+    };
+    let vector = |cx: usize, cy: usize, z: usize| -> [f64; 4] {
         let i = g.idx(cx, cy, z);
         if !g.solid[i] {
-            return centred[i];
+            return of(i);
         }
-        let mut sum = [0.0; 3];
+        let mut sum = [0.0; 4];
         let mut n = 0.0;
         let around = [(cx.wrapping_sub(1), cy), (cx + 1, cy), (cx, cy.wrapping_sub(1)), (cx, cy + 1)];
         for (ox, oy) in around {
             if ox < g.nx && oy < g.ny && !g.solid[g.idx(ox, oy, z)] {
-                let v = centred[g.idx(ox, oy, z)];
-                for k in 0..3 {
+                let v = of(g.idx(ox, oy, z));
+                for k in 0..4 {
                     sum[k] += v[k];
                 }
                 n += 1.0;
             }
         }
-        if n > 0.0 { sum.map(|v| v / n) } else { [0.0; 3] }
+        if n > 0.0 { sum.map(|v| v / n) } else { [0.0; 4] }
     };
     for s in 0..SLABS {
         for y in 0..h {
@@ -147,14 +155,15 @@ fn to_slabs(g: &SolveGrid, input: &FlowInput, centred: &[[f64; 3]]) -> Current {
                 if is_solid(&input.rock, &input.front, s, x, y) {
                     continue;
                 }
-                let mut v = [0.0; 3];
+                let mut v = [0.0; 4];
                 for &(z, share) in &weights[s] {
                     let c = vector(x / m, y / m, z);
-                    for k in 0..3 {
+                    for k in 0..4 {
                         v[k] += share * c[k];
                     }
                 }
                 current.v[(s * h + y) * w + x] = [v[0] as f32, v[1] as f32, v[2] as f32];
+                current.nu_t[(s * h + y) * w + x] = v[3].max(0.0) as f32;
             }
         }
     }
@@ -201,7 +210,7 @@ mod tests {
         // a field that is the depth cell's index along x, constant per depth cell
         let centred: Vec<[f64; 3]> =
             (0..g.n()).map(|i| if g.solid[i] { [0.0; 3] } else { [(i / (g.nx * g.ny)) as f64, 1.0, 0.0] }).collect();
-        let c = to_slabs(&g, &inp, &centred);
+        let c = to_slabs(&g, &inp, &centred, &vec![0.0; g.n()]);
         // the slabs' bounds as shares of the depth
         let shares = slab_shares();
         let mut from = 0.0;
@@ -248,7 +257,7 @@ mod tests {
         assert!(g.solid[g.idx(0, 1, 4)]);
         let centred: Vec<[f64; 3]> =
             (0..g.n()).map(|i| if g.solid[i] { [0.0; 3] } else { [1.0 + (i % g.nx) as f64, 0.0, 0.0] }).collect();
-        let c = to_slabs(&g, &inp, &centred);
+        let c = to_slabs(&g, &inp, &centred, &vec![0.0; g.n()]);
         // the water cell (1, 2) in the solid merged cell takes the mean of the fluid merged
         // cells beside it: (1, 1) with 2 and (0, 0) with 1
         let v = c.at(4, 1, 2)[0];
@@ -290,5 +299,29 @@ mod tests {
         let top: f32 = crate::current::ROCK_SLABS.map(|s| c.at(s, w / 2, upper.y)[0]).sum();
         let bottom: f32 = (0..3).map(|s| c.at(s, w / 2, h - 3)[0]).sum();
         assert!(top > 0.0 && bottom < 0.0, "top {top}, bottom {bottom}");
+    }
+
+    #[test]
+    fn a_solved_current_has_eddy_viscosity_in_its_jets() {
+        let w = crate::testutil::small_world(3);
+        let input = w.flow_input();
+        let (c, _, _) = solve_flow(&input, &w.params.hydro, None);
+        assert_eq!(c.nu_t.len(), c.v.len());
+        let (cw, ch) = (c.w, c.h);
+        let mut most = 0.0f32;
+        for s in 0..SLABS {
+            for y in 0..ch {
+                for x in 0..cw {
+                    let nu = c.nu_t[(s * ch + y) * cw + x];
+                    if is_solid(&input.rock, &input.front, s, x, y) {
+                        assert_eq!(nu, 0.0, "solid slab {s} cell ({x}, {y})");
+                    } else {
+                        assert!(nu >= 0.0 && nu.is_finite(), "slab {s} cell ({x}, {y}): {nu}");
+                        most = most.max(nu);
+                    }
+                }
+            }
+        }
+        assert!(most > 1e-6, "the jets' turbulence: most {most}");
     }
 }

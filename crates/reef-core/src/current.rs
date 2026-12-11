@@ -60,12 +60,15 @@ pub struct Current {
     pub h: usize,
     /// Indexed `(s * h + y) * w + x`.
     pub v: Vec<[f32; 3]>,
+    /// The turbulent part of the solve's eddy viscosity (`hydro::ns::viscosity` less the
+    /// water's own), m²/s, indexed as `v`; 0 in solids and in still water (format 23).
+    pub nu_t: Vec<f32>,
 }
 
 impl Current {
     /// Still water everywhere.
     pub fn still(w: usize, h: usize) -> Current {
-        Current { w, h, v: vec![[0.0; 3]; SLABS * w * h] }
+        Current { w, h, v: vec![[0.0; 3]; SLABS * w * h], nu_t: vec![0.0; SLABS * w * h] }
     }
 
     pub fn at(&self, s: usize, x: usize, y: usize) -> [f32; 3] {
@@ -97,6 +100,13 @@ impl Current {
             }
         }
         sum
+    }
+
+    /// Mean turbulent eddy viscosity over the given slabs at (x, y), m²/s, weighted by the
+    /// slabs' thickness as `band_vector` (the slabs of one layer are equally thick).
+    pub fn band_nu_t(&self, slabs: std::ops::Range<usize>, x: usize, y: usize) -> f32 {
+        let n = slabs.len() as f32;
+        slabs.map(|s| self.nu_t[(s * self.h + y) * self.w + x] / n).sum()
     }
 
     /// The vector at a point given in cells (x, y) and depth share 0..1, of the nearest cell;
@@ -134,6 +144,8 @@ impl Current {
             && self.h == h
             && self.v.len() == SLABS * w * h
             && self.v.iter().all(|v| v.iter().all(|c| c.is_finite()))
+            && self.nu_t.len() == self.v.len()
+            && self.nu_t.iter().all(|nu| nu.is_finite() && *nu >= 0.0)
     }
 }
 
@@ -171,6 +183,11 @@ mod tests {
         );
     }
 
+
+    #[test]
+    fn still_water_has_no_eddy_viscosity() {
+        assert_eq!(Current::still(4, 3).band_nu_t(FRONT_SLABS, 1, 1), 0.0);
+    }
 
     #[test]
     fn a_point_takes_its_cells_vector() {
