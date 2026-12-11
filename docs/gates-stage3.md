@@ -316,3 +316,57 @@ lib + 99 integration Rust tests). The page's node tests pass but two files that 
 0ed2aaa as well: `sheets` ("the_sheet_says_met_and_not_met": the sheet's wording) and `shop`
 ("animalSurfaceNearby_detects_glass_and_nearby_solid_cells"). `rockform`'s timing test passed
 this time.
+
+## Patch 3b: the 30-day side-world check (2026-12-11, run once)
+
+The probe `crates/reef-core/tests/detritus_probe.rs` (`#[ignore]`d), run once on four default
+tanks (`reef new --seed 7 --start-unix 0`, made by each program), 30 tank days at 1000 lamp,
+fed 0.18 a day or unfed. Base is cbfd135 (master before 3a: no worms, no amphipods), so the
+comparison shows 3a and 3b together. Reports at tank midnight (day x.00) and noon (x.50); the
+table gives midnights. Carbon in mol; phosphate in µM. All four runs closed their books (drift
+under 6e-13).
+
+| day | run | Tisbe (% out) | worms (% out) | amphipods (% out) | grazer C, rock surface | film C, rock surface | POM C, rock | PO4 |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 3b, both | 9,723 | 1,945 | 1,250 | 2.97e-4 | 1.77e-2 | 0.292 | 0.50 |
+| 0 | base, both | 9,723 | – | – | 2.97e-4 | 1.77e-2 | 0.434 | 0.50 |
+| 10 | 3b fed | 3,716 (7.8) | 945 (4.9) | 1,076 (4.9) | 1.70e-4 | 6.14e-2 | 0.125 | 4.34 |
+| 10 | 3b unfed | 3,715 (7.8) | 948 (5.0) | 1,073 (4.9) | 1.70e-4 | 6.27e-2 | 0.116 | 3.88 |
+| 10 | base fed | 4,177 (2.3) | – | – | 1.60e-4 | 6.34e-2 | 0.179 | 5.05 |
+| 10 | base unfed | 4,159 (2.4) | – | – | 1.60e-4 | 6.29e-2 | 0.170 | 4.63 |
+| 20 | 3b fed | 5,682 (4.3) | 662 (3.5) | 1,150 (3.5) | 1.04e-4 | 1.32e-1 | 0.070 | 0.86 |
+| 20 | 3b unfed | 3,898 (5.2) | 528 (3.8) | 1,070 (3.8) | 9.98e-5 | 1.22e-1 | 0.056 | 0.69 |
+| 20 | base fed | 94,890 (2.8) | – | – | 1.25e-4 | 1.38e-1 | 0.097 | 1.15 |
+| 20 | base unfed | 26,023 (5.8) | – | – | 1.03e-4 | 1.29e-1 | 0.083 | 0.90 |
+| 30 | 3b fed | 10,351 (7.3) | 14,518 (2.7) | 2,194 (4.3) | 3.47e-4 | 1.46e-1 | 0.060 | 0.009 |
+| 30 | 3b unfed | 2,898 (7.6) | 12,864 (2.7) | 1,870 (4.8) | 9.63e-5 | 1.24e-1 | 0.040 | 0.006 |
+| 30 | base fed | 28,155 (7.8) | – | – | 2.58e-3 | 1.60e-1 | 0.084 | 0.008 |
+| 30 | base unfed | 27,351 (8.0) | – | – | 5.25e-4 | 1.38e-1 | 0.062 | 0.004 |
+
+Findings (raw data in the session's scratch files, not kept):
+
+- **The 3a finding is gone.** Worms and amphipods come out: worms 0.8 to 6.3 % of heads
+  outside, amphipods 1.9 to 6.5 %, Tisbe 1.3 to 8 % (reports after day 0).
+- **The amphipods are not out mostly at night.** Mean share outside, noon against midnight: 4.8
+  against 4.2 % (fed), 4.8 against 4.3 % (unfed); the worms 3.6 to 3.9 against 3.3 to 3.5 %.
+  The owner's settled figure is about 1 % by day; the check shows about 5 % by day and no night
+  rise. Cause: the rates were set for a world without nights, and hiding for about a day cannot
+  clear a night's emergers by noon. Rates solved again for the amphipods and Tisbe (owner,
+  2026-12-11: about 1 % at noon, 5 % at midnight; params changelog); not yet seen in a run.
+- **Fewer Tisbe.** Base Tisbe boom from day 11 (4 k to 95 k fed, 75 k unfed) and fall back to
+  about 28 k by day 30. In 3b they stay near 4 k until day 21; the fed tank then booms to 24 k
+  and falls to 10 k, the unfed tank never booms (2.9 k at day 30). Not isolated; the candidates
+  are the smaller dead-material store left after paying the worm and amphipod seeds (rock POM
+  0.29 against 0.43 mol at day 0), the two new eaters of the same POM, and neighbourhood mating.
+- **Worms boom late.** They fall from 1,945 to about 530 by day 20, then grow from day 22 and are
+  still growing at day 30 (13 to 15 k, about +40 % in two days). The tank has not settled.
+- **Amphipods hold and grow slowly:** 1,250, a low of about 980 at day 16, 1,870 to 2,190 at
+  day 30.
+- **Films are not eaten bare.** Surface film carbon rises in every run (0.12 to 0.15 mol at day
+  30 against 0.14 to 0.16 in base). Grazers bloom less than in base (fed surface grazer carbon
+  3.5e-4 against 2.6e-3).
+- **Phosphate** rises to about 4 µM by day 8 to 10 and is drawn to under 0.01 µM by day 28 in
+  all four runs alike; 3b peaks a little lower than base.
+- **The glass.** Tisbe are on the pane at noon from day 4 to day 15 (4 to 11 at a time) and not
+  after; amphipods were seen once (2, midnight of day 7, unfed). Two looks a day are a thin
+  sample of a night-time animal.

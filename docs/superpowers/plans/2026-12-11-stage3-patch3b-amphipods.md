@@ -501,3 +501,8 @@ Every deviation from this plan during execution, with its reason and the commit 
 - Final review (Important, fixed): corals caught worms (since 3a) and amphipods as copepods,
   against the design's non-goals; species key `coral_prey` (default true), false for both.
   Test `pocillopora_catches_no_worms_or_amphipods` RED→GREEN.
+- After the final review (owner, 2026-12-11): migrated tanks get a few amphipods, as the worms:
+  `MIGRATED_AMPHIPOD_SHARE` 0.01 seeded by `v24::World::upgrade` (every older format passes
+  through it). Tests `format_24_upgrades_with_a_few_amphipods` and
+  `format_23_upgrades_with_a_few_worms_and_amphipods` RED→GREEN; the older upgrade tests expect
+  them through `migrated_as_upgraded`.

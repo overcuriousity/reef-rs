@@ -71,13 +71,14 @@ female_share = { value = 0.5, unit = "share of newborns that are female", source
 
 
 # How Tisbe hides in the rock and sand (design 2026-12-10-copepod-pools-design.md): most copepods
-# are numbers in a pool per surface slot, about 1 % by day are single animals outside. Frozen on
-# 2026-12-10 before any simulation (docs/params-changelog.md, "2026-12-10: copepods hidden in the
-# rock as pools").
+# are numbers in a pool per surface slot, about 1 % at noon and 5 % at midnight are single animals
+# outside (owner, 2026-12-11). Frozen on 2026-12-10 before any simulation (docs/params-changelog.md,
+# "2026-12-10: copepods hidden in the rock as pools"); the rates solved again on 2026-12-11 after
+# the 30-day check.
 [pool]
-emerge_per_day = { value = 0.0101, unit = "per day, hazard of a hidden copepod coming out by day", source = "author's call, 2026-12-10: hide_per_day x 0.83 / 99, so that 1 % are outside by day (owner, 2026-12-10: hide 99 %), 0.83 the share of a copepod's minutes on a pooled surface in the face check of 2026-12-09 (outline 44.2 + face 11.9 + sand 27.4 %)" }
-hide_per_day = { value = 1.2, unit = "per day, hazard of a copepod on a pooled surface going into hiding by day", source = "author's call, 2026-12-10: a copepod is out for about a day, hide_per_day x 0.83 = 1 per day (0.83 as for emerge_per_day)" }
-night_emerge = { value = 3.0, unit = "times emerge_per_day at night", source = "author's proposal accepted by the owner 2026-12-10 as a first try (an assumption): demersal copepods emerge at night (Alldredge & King 1977, Mar. Biol. 41:317; 1985, Mar. Biol. 84:253), no share was found" }
+emerge_per_day = { value = 0.169, unit = "per day, hazard of a hidden copepod coming out by day", source = "owner, 2026-12-11: about 1 % out at noon and 5 % at midnight, as the amphipod (the same surface sites); solved 2026-12-11 against the measured dark hours of the default tank's hiding sites (dark from about 19:00 to 08:20, 0.7 % dark all day): 1.0 % out at noon, 0.7 % in the afternoon, 5.0 % at midnight, about 11 % at dawn; the 30-day check of 2026-12-11 (docs/gates-stage3.md) showed about 5 % out at noon and midnight alike with the former 0.0101, 1.2 and night_emerge: hiding for about a day could not clear a night's emergers by noon (formerly 0.0101, from 1 % out in a world without nights)" }
+hide_per_day = { value = 29.0, unit = "per day, hazard of a copepod on a pooled surface going into hiding by day", source = "owner, 2026-12-11 (option 1 after the 30-day check): back in the rock within about an hour of light, an effective 24 a day as the amphipod's, divided by 0.83, the share of a copepod's minutes on a pooled surface in the face check of 2026-12-09 (outline 44.2 + face 11.9 + sand 27.4 %); formerly 1.2" }
+night_emerge = { value = 1.22, unit = "times emerge_per_day at night", source = "solved with emerge_per_day (owner, 2026-12-11: 5 % out at midnight; formerly 3.0, the owner's first try of 2026-12-10). A little more come out at night than by day; the rise at night is mostly that none go back in the dark. Demersal copepods emerge at night (Alldredge & King 1977, Mar. Biol. 41:317; 1985, Mar. Biol. 84:253), no share was found" }
 diffuse_per_day = { value = 300.0, unit = "per day, rate of moving to one neighbouring pool", source = "author's call, 2026-12-10: D = 0.5 x speed_crawl^2 x 10 s x 0.1 (active a tenth of the time) = 1.25e-7 m2/s, over (6 mm)^2 = 3.5e-3 per s" }
 
 [[stage]]

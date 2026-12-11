@@ -3084,7 +3084,7 @@ Written before any run on it (plan 3b, Task 5).
   alike, as the seeding rule says.
 - They hide on the rock's surfaces as Tisbe (its slots, else the sand's).
 - A tank of format 24 gets the program's density, but no amphipods: they come with new live
-  rock (owner, 2026-12-11).
+  rock (owner, 2026-12-11). *Reversed the same day: see "migrated tanks get a few amphipods".*
 - Feeding: the amphipods' share (feed_share 0.05) joins the automatic feeder's day.
 
 ## 2026-12-11: the amphipod's bout lasts; corals do not catch worms or amphipods (review of plan 3b)
@@ -3106,3 +3106,43 @@ again after these).
   zooplankton catch a species' animals in the water only if it is prey. The worm and the
   amphipod say false: both are larger than the zooplankton a Pocillopora polyp takes (detritus
   loop design, non-goals). Since 3a the corals had caught worms outside the rock as copepods.
+
+## 2026-12-11: migrated tanks get a few amphipods (format 25)
+
+Written before any run on it (owner, 2026-12-11: "as with the worms, the migration should have
+added some amphipods").
+
+- **`MIGRATED_AMPHIPOD_SHARE` = 0.01** (`world.rs`): a tank upgraded from format 24 or older gets
+  a hundredth of the amphipods a new tank's rock brings (`animal.amphipods_per_l_rock` × litres
+  of rock), hidden in its rock's surface pools and paid from the pores' dead material, as the
+  worms of format 23 (`MIGRATED_WORM_SHARE`, the hundredth the author's call there and here).
+  They then multiply. Replaces "no amphipods on migration" of the entry "live rock brings
+  amphipods".
+
+## 2026-12-11: amphipods and Tisbe out about 1 % at noon, 5 % at midnight
+
+After the patch 3b 30-day check (`docs/gates-stage3.md`), which showed about 5 % of amphipods
+outside at noon and at midnight alike (Tisbe about 3 to 4 %), against the about 1 % by day
+settled for both. Cause: `emerge_per_day` was set for 1 % out in a world without nights, and
+hiding for about a day (`hide_per_day` 1.2) cannot clear a night's emergers by noon; the share
+out peaked at dawn and was lowest at dusk. Owner, 2026-12-11: option 1 (hide within the hour by
+day), 5 % out at midnight for both species.
+
+Solved against the measured dark hours of the default tank's hiding sites (light sense below
+`night_light` from about 19:00 to 08:20; 0.7 % of sites dark all day, whose released animals
+crawl off and hide on lit rock by day). The model gives 1.0 % out at noon, 0.7 % in the
+afternoon, 5.0 % at midnight and about 11 % at dawn, the same for both species (they share the
+sites). Not yet seen in a run.
+
+| species | key | was | now |
+|---|---|---|---|
+| elasmopus | `pool.emerge_per_day` | 0.0101 | 0.169 |
+| elasmopus | `pool.hide_per_day` | 1.2 | 24 |
+| elasmopus | `pool.night_emerge` | 5.0 | 1.22 |
+| tisbe | `pool.emerge_per_day` | 0.0101 | 0.169 |
+| tisbe | `pool.hide_per_day` | 1.2 | 29 (24 / 0.83, the share of a copepod's minutes on a pooled surface) |
+| tisbe | `pool.night_emerge` | 3.0 | 1.22 |
+
+`night_emerge` is now near 1: a little more come out at night than by day; the rise at night is
+mostly that none go back in the dark. The worm's rates are unchanged (not asked; its pools that
+meet water are fewer). No save format changes: the rates come from the species files.

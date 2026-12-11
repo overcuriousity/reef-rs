@@ -9,8 +9,9 @@ natively (owner, 2026-12-11).
 
 - Both species hide as pools, about 1 % outside, more at night by `night_emerge` (option b, as the
   copepods).
-- Migrated (format 23) tanks get a small number of worms, which then multiply. No amphipods on
-  migration: they come with the fresh tank at the end of stage 3.
+- Migrated (format 23) tanks get a small number of worms, which then multiply. Amphipods too
+  (owner, later the same day, reversing "none on migration"): a hundredth of a new tank's, on the
+  upgrade to format 25.
 - The grazers' stand-in death is removed everywhere, whether or not worms live.
 - No multi-day side-world check for patch 2.
 
@@ -54,12 +55,27 @@ Plan 3b is implemented on `claude/practical-tesla-1nyobe` (format 25; format 24 
   *Parhyale*), hiding in Tisbe's surface pools (about 1 % outside, `night_emerge` 5), one brood
   per mating (`broods_per_mating`), six dials, `Rule::Amphipod`: hides by day, swims in bouts at
   night (a per-animal chance sense `SIN_CHANCE`), jumps from coral and predators. Seeded with live
-  rock at 36 per litre (5 % of Kramer et al. 2014); migrated tanks get none. Fed at 5 % of its
+  rock at 36 per litre (5 % of Kramer et al. 2014); migrated tanks get a hundredth of that (`MIGRATED_AMPHIPOD_SHARE`), as the worms. Fed at 5 % of its
   carbon a day by the feeder's day. Drawn as a 7 × 3 art-pixel sprite (`elasmopus.js`), mirrored
   by heading; the look is for the owner to judge.
 - **Kept as decided, subject to change when predators come:** the share outside, about 1 % by
   day (plan 3b, Decisions; roadmap section 9).
 - Speed and suite times: `docs/gates-stage3.md` (patch 3b, ratio 1.06).
+- **The 30-day side-world check** (`docs/gates-stage3.md`, patch 3b, run once) has open
+  findings for the owner; no value was changed for them:
+  - The amphipods were out about 5 % of heads at noon and at midnight alike, not about 1 % by
+    day with a rise at night as settled; the worms show the same flat share (3 to 4 %).
+    *Fixed for the amphipods and Tisbe (owner, 2026-12-11): they hide within the hour by day,
+    about 1 % out at noon and 5 % at midnight (params changelog); not yet seen in a run. The
+    worms are unchanged.*
+  - Tisbe stay near 4 k for three weeks where base (before 3a) booms to 75 to 95 k from day 11;
+    the unfed 3b tank never booms (2.9 k at day 30). Cause not isolated: the worm and amphipod
+    seeds take a third of the rock's dead material at the start, two new eaters share it, and
+    mating is now by neighbourhood.
+  - Worms fall to about 530 by day 20, then boom (13 to 15 k at day 30, still rising): the tank
+    has not settled in 30 days.
+  - Films are not eaten bare, grazers bloom less than in base, phosphate goes from about 4 µM to
+    under 0.01 µM by day 28 as in base, and the books close.
 
 ## For the next agent: the amphipod (plan 3b)
 

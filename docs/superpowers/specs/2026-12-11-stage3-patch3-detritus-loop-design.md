@@ -49,8 +49,9 @@ films are eaten bare without the stand-in, and how many of each species live.
   of both are born into the parent's pool (or beside a single parent), as Tisbe's are
   (author's call, to be checked against the species sources).
 - No keeper action for either species: they cannot be bought or removed (framework design 9).
-- No amphipods in migrated tanks (they come with the fresh tank, cast design 4). Worms do come:
-  see section 6. No side-world multi-day check of patch 2 (owner, 2026-12-11).
+- ~~No amphipods in migrated tanks (they come with the fresh tank, cast design 4).~~ Amended by
+  the owner, 2026-12-11: migrated tanks get a few amphipods as they get a few worms (a hundredth
+  of a new tank's, on the upgrade to format 25). Worms: see section 6. No side-world multi-day check of patch 2 (owner, 2026-12-11).
 
 ## Anti-goals
 
@@ -201,7 +202,8 @@ branches.
 
 - **Format 24**: the parameters gain `worms_per_l_rock` (3b: `amphipods_per_l_rock`) and lose
   `microbe.graze_crowding`; pools may sit on burrow sites. Format 23 is frozen in `save/v23.rs`;
-  a format-23 tank upgrades with a few worms (section 6) and no amphipods.
+  a format-23 tank upgrades with a few worms (section 6); the amphipods follow on the upgrade
+  to format 25 (owner's amendment, 2026-12-11).
 - **Wire protocol** + 1: single animals of the new species are sent as Tisbe's are; the animals
   layer's density per species includes the burrow pools.
 - **Pixel art** for both, drawn in code beside Tisbe's (`js/`), judged against photographs; the
