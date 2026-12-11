@@ -687,8 +687,7 @@ fn layer(world: &World, name: &str) -> Result<Value, InspectError> {
                     per[y * g.w + x] += p.heads();
                 }
             }
-            let rounded: Vec<Vec<u32>> =
-                heads.iter().map(|h| h.iter().map(|v| v.round().max(0.0) as u32).collect()).collect();
+            let rounded: Vec<Vec<u32>> = heads.iter().map(|h| whole_heads(h)).collect();
             let values = (0..g.w * g.h).map(|i| Some(heads.iter().map(|h| h[i]).sum::<f64>())).collect();
             // every layer's animals are counted in the rock layer's cells: the front has none
             let mut v = cells(values, vec![None; fg.w * fg.h], "animals", false);
@@ -698,6 +697,23 @@ fn layer(world: &World, name: &str) -> Result<Value, InspectError> {
         }
         _ => return Err(InspectError::NotFound(format!("no layer {name}"))),
     })
+}
+
+/// `heads` per cell as whole animals whose sum is the rounded sum of all: each cell gets its
+/// whole part, and the animals left over go to the cells with the largest remainders (the first
+/// such cell first). Thinly spread hidden animals, a fraction of one per cell such as the worms
+/// in the rock, are so counted where they are most, not rounded away.
+fn whole_heads(heads: &[f64]) -> Vec<u32> {
+    let clean: Vec<f64> = heads.iter().map(|&v| if v.is_finite() && v > 0.0 { v } else { 0.0 }).collect();
+    let mut whole: Vec<u32> = clean.iter().map(|v| v.floor() as u32).collect();
+    let total = clean.iter().sum::<f64>().round() as u64;
+    let given: u64 = whole.iter().map(|&v| u64::from(v)).sum();
+    let mut order: Vec<usize> = (0..clean.len()).collect();
+    order.sort_by(|&a, &b| (clean[b] - clean[b].floor()).total_cmp(&(clean[a] - clean[a].floor())).then(a.cmp(&b)));
+    for &i in order.iter().take(total.saturating_sub(given) as usize) {
+        whole[i] += 1;
+    }
+    whole
 }
 
 /// An animal by the low 32 bits of its id: what it is, where, its body and its day; its rule,
@@ -1434,6 +1450,27 @@ mod tests {
         assert_eq!(v["species"][1]["name"], "trochus");
         assert_eq!(heads.iter().map(|h| h.as_u64().unwrap()).sum::<u64>(), 1);
         assert_eq!(heads[w.grid.w + 2].as_u64(), Some(1));
+    }
+
+    #[test]
+    fn whole_heads_keep_the_sum_and_go_where_most_are() {
+        assert_eq!(whole_heads(&[0.3, 0.3, 0.3, 0.1]), vec![1, 0, 0, 0]);
+        assert_eq!(whole_heads(&[0.2, 0.45, 0.35]), vec![0, 1, 0]);
+        assert_eq!(whole_heads(&[2.6, 0.4, 1.0]), vec![3, 0, 1]);
+        assert_eq!(whole_heads(&[f64::NAN, -1.0, 0.4]), vec![0, 0, 0]);
+        assert!(whole_heads(&[]).is_empty());
+    }
+
+    #[test]
+    fn the_animals_layer_counts_hidden_worms() {
+        let w = world(7);
+        let worm = w.animals.defs.iter().position(|d| d.name == "capitella").unwrap();
+        let want = w.animals.heads_of(worm as u16);
+        assert!(want > 1.0, "{want} worms");
+        let v = answer(&w, &Question::Layer { name: "animals".into() }, false).unwrap();
+        assert_eq!(v["species"][worm]["name"], "capitella");
+        let heads: u64 = v["species"][worm]["heads"].as_array().unwrap().iter().map(|h| h.as_u64().unwrap()).sum();
+        assert_eq!(heads, want.round() as u64, "every worm counted, hidden ones too");
     }
 
     #[test]
