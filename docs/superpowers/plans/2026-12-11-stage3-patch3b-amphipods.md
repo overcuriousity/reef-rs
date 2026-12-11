@@ -5,12 +5,15 @@
 **Goal:** A gammarid amphipod (*Elasmopus pectenicrus*, rates borrowed from *Parhyale
 hawaiensis*) lives in the surface pools of rock and sand, comes out about 1 % by day and more at
 night, swims at night, comes with a new tank's live rock and not with a migrated one. Thin pools,
-of any species, release whole animals and mate over the neighbourhood an animal crawls.
+of any species, release whole animals and mate over the neighbourhood an animal crawls. Snails,
+Tisbe and the amphipod climb the front glass (owner, 2026-12-11).
 
 **Architecture:** First the shared pool code (owner's ruling of 2026-12-11 on the open 3a
 finding, "fix in 3b, neighbourhood"): a pool with less than one whole head in a stage releases
 one gathered from itself and its neighbours, and its breeding counts the mates over the sites a
-hidden adult crawls between broods. Then the amphipod as 3a added the worm: a species file and
+hidden adult crawls between broods. Then the front glass is opened to swarm animals: the
+forager's glass flag moves onto `Animal` and its glass movement is shared, so Tisbe and the
+amphipod climb the pane as the snail does. Then the amphipod as 3a added the worm: a species file and
 sheet, `Rule::Amphipod` with dials, a density beside the others in `seed_swarms`, format 25 with
 format 24 frozen, a sprite for the page.
 
@@ -34,10 +37,12 @@ Pattern: plan 3a (`2026-12-11-stage3-patch3a-worms.md`) and its commits 5c835a6.
   gets its `docs/params-changelog.md` entry before any run uses it.
 - The books close (C, N, P, O, Si, Ca) through every new path; a run is the same at any thread
   count.
-- The trochus does not change. Tisbe and the worm change only by the pool neighbourhood (Task 1,
-  the owner's ruling): their files, sites, pairs and rules do not change.
-- Save format 24 → 25 (the parameters gain `amphipods_per_l_rock`); format 24's parameters frozen
-  in `save/v24.rs` as 3a froze 23's. A format-24 (and older) tank upgrades with **no amphipods**
+- The trochus behaves as before (its glass flag only moves from `Forager` to `Animal`). Tisbe
+  and the worm change only by the pool neighbourhood (Task 1, the owner's ruling) and Tisbe also
+  by the front glass (Task 2, owner): their sites, pairs and rules do not change.
+- Save format 24 → 25 (`Animal` gains `on_glass`, `Forager` loses it, Task 2; the parameters gain
+  `amphipods_per_l_rock`, Task 5); format 24's `Animal`, `Forager`, `Animals` and parameters
+  frozen in `save/v24.rs` as 3a froze 23's and format 21 froze the sex's move. A format-24 (and older) tank upgrades with **no amphipods**
   (owner). `PROTOCOL` stays as it is unless a message's shape changes (none is planned to).
 - Every deviation from this plan during execution is written as a decision in the **Decisions**
   section at the end of this file (the ledger), with its reason, in the commit that makes it.
@@ -51,14 +56,15 @@ Pattern: plan 3a (`2026-12-11-stage3-patch3a-worms.md`) and its commits 5c835a6.
 - **A gathered head must be exactly one head and conserve carbon and reserve** across every pool
   it came from, with harm averaged by heads (Task 1 test
   `a_thin_pool_releases_a_whole_head_from_its_neighbours`).
-- **A pool with no neighbour at all** (an isolated site): the mating count is its own heads ×
-  the reach, never NaN, never above the species' sites (Task 1 test
-  `mates_of_an_isolated_pool_are_finite`).
+- **A swarm animal on the front glass whose tile closes** (sand piled, a coral grown behind the
+  pane): it leaves the pane for the nearest open water above it, never into rock, as the snail
+  does (Task 2 test `a_copepod_leaves_a_closed_glass_tile_for_open_water`). Isolated pools are
+  pinned by Task 1's `mates_of_an_isolated_pool_are_finite`.
 - **Seeding asking more than half the dead material** once amphipods join copepods and worms:
-  every species cut by the same share, books closed (Task 4 test
+  every species cut by the same share, books closed (Task 5 test
   `seeding_with_amphipods_cuts_all_species_alike_when_short`).
 - **A format-24 tank** loads with no amphipod in pools or outside, the program's density in its
-  parameters, every other byte as before (Task 4 test `format_24_upgrades_without_amphipods`).
+  parameters, every other byte as before (Task 5 test `format_24_upgrades_without_amphipods`).
 
 ---
 
@@ -97,7 +103,7 @@ Pattern: plan 3a (`2026-12-11-stage3-patch3a-worms.md`) and its commits 5c835a6.
 - `pub fn animal_from_head(h: &Heads, stage: usize, p_species: u16, dials: &Dials, def: &AnimalDef, rng: &mut Rng, sigma: f32, scent_sigma: f32, id: u64, at: (f32, f32), layer: Layer3, on_face: bool, mated_chance: f64) -> Animal`:
   the animal `release` builds today (age, sex, signature, dials mutated, heading) from one head;
   an adult female is mated with probability `mated_chance`, with `def.body.broods_per_mating`
-  broods (Task 2 adds the field; in this task use `SPERMATOPHORE_BROODS` and Task 2 switches it).
+  broods (Task 3 adds the field; in this task use `SPERMATOPHORE_BROODS` and Task 3 switches it).
   `release` keeps its signature and behaviour for `bring_out` (whole head of its own or `None`),
   built on `animal_from_head` with `mated_chance` 1 when its adults hold ≥ 1 head, else 0.
 - Step 4: the due heads stay `heads × (1 − exp(−rate × dt))` of the pool's own heads, made whole
@@ -136,7 +142,72 @@ Pattern: plan 3a (`2026-12-11-stage3-patch3a-worms.md`) and its commits 5c835a6.
   expected value changes; if one does, find why before re-pinning.
 - [ ] **Step 6: Commit** "Pools release whole animals and mate over the neighbourhood they crawl".
 
-### Task 2: The amphipod's species file and sheet; broods per mating
+### Task 2: Tisbe and the amphipod climb the front glass (owner, 2026-12-11)
+
+**Files:**
+- Modify: `crates/reef-core/src/animal/mod.rs` (`Animal::on_glass: bool`, documented as the
+  forager's was: only ever with `layer` the front layer; `Forager::on_glass` removed, every use
+  becomes `f.a.on_glass`)
+- Modify: `crates/reef-core/src/animal/crawl.rs` (steps 1 and 2 of `move_forager` become
+  `pub fn glass_step(w: &World, a: &mut Animal, out: &[f32; S_OUT], dt_s: f64) -> Option<Moved>`,
+  `None` when the animal is neither on the pane nor stepping onto it; `move_forager` calls it)
+- Modify: `crates/reef-core/src/animal/species.rs` (`AnimalDef::walks_glass()`: the forager's
+  `walks_glass`, or for a swarm species the new top-level file key `walks_glass = true`,
+  default false; `tisbe` gets it in its file, the amphipod in Task 3, the worm not)
+- Modify: `crates/reef-core/src/world.rs` (the swarm's move: `glass_step` first for a species
+  that walks the glass, then `move_animal`; where swarm intake finds its slot)
+- Modify: `crates/reef-core/src/animal/senses.rs` (`spot_of_animal`: on the glass, `Surface` with
+  its glass slot; `sense_rule` for Tisbe's senses on the glass: the front layer's light at its
+  cell, the glass film as food here and around (`film_food` of `glass_slot`), touching a solid;
+  `depth_place`: for a swarm animal of a glass-walking species in the front layer, the pane is
+  the place frontwards where `glass_slot` is `Some`, and from the pane the front layer's water
+  or surface is the place backwards)
+- Create: `crates/reef-core/src/save/v24.rs` (format 24 frozen: `Animal` without `on_glass`,
+  `Forager` with it, `Animals`, `World`; upgrade moves each forager's flag onto its animal, swarm
+  animals `false`; `NOTE`); Modify: `save/mod.rs` (`VERSION = 25`, the table), `save/v23.rs` (its
+  upgrade ends in format 24's `World`)
+- Modify: `crates/reef/src/serve/animals.rs`, `inspect.rs`, `maintenance.rs` (`a.on_glass` for
+  every animal: the wire's layer value 3 and `"layer": "glass"` already exist, so the protocol's
+  shape does not change and `PROTOCOL` stays)
+- Modify: `crates/reef-core/animals/tisbe/species.toml`, `docs/params-changelog.md` (entry
+  "2026-12-11: swarm animals climb the front glass", before any run; source: owner's decision of
+  2026-12-11, keeper reports of copepods and amphipods on aquarium glass at night as context,
+  marked assumption)
+- Test: `crawl.rs`, `senses.rs`, `world.rs`, `save/mod.rs`, `reef` serve tests
+
+**Interfaces:**
+- On the pane a swarm animal grazes the glass tile's film as a snail does, cannot hide (no pool
+  there: it stays outside until it leaves the pane), is not carried by the current, and a jump or
+  letting go puts it into the front layer's water. Tisbe's rule is unchanged: it crosses onto the
+  pane and back by its food comparison (`TISBE_CROSS_GAIN`) and lets go at night to rise.
+- The snail's behaviour is byte-for-byte the same: its existing glass tests pass unchanged but
+  for `f.on_glass` → `f.a.on_glass`.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `a_copepod_crosses_onto_the_glass_and_back` (`crawl.rs` or `world.rs`): a Tisbe in the front
+    layer on a surface with a glass slot before it, outputs holding and cross 1.0 → `on_glass`,
+    `on_surface`; cross 0.0 → off the pane, in the front layer.
+  - `a_copepod_crawls_on_the_glass_without_the_current` (a strong current set at its cell: after
+    one step it moved only by its crawl, at most `speed_crawl × dt_s`).
+  - `a_copepod_leaves_a_closed_glass_tile_for_open_water`.
+  - `a_worm_does_not_climb_the_glass` (capitella with the same outputs stays off the pane).
+  - `a_copepod_on_the_glass_tastes_the_glass_film` (`senses.rs`: food here equals the glass
+    tile's film taste; frontwards nothing, backwards the front layer).
+  - `a_copepod_on_the_glass_grazes_its_tile` (`world.rs`: one coral step lowers the glass slot's
+    film by what the copepod ate; books closed).
+  - `a_copepod_on_the_glass_does_not_hide` (by day on the pane for many hide hazards: still a
+    single animal).
+  - `format_24_upgrades_with_the_glass_flag_on_the_animal` (`save/mod.rs`: a snail on the glass
+    in a format-24 file loads with `a.on_glass`; every other byte as before; `v24::NOTE` last).
+  - `the_wire_sends_a_copepod_on_the_glass_as_glass` (`serve/animals.rs`: layer byte 3).
+- [ ] **Step 2: Run** them — fail.
+- [ ] **Step 3: Implement**, with the changelog entry first.
+- [ ] **Step 4: Run** both suites — pass; the snail's tests unchanged in what they assert. The
+  step pins move only if a copepod in the small world stands where it can reach the pane; if
+  they move, re-pin with the reason.
+- [ ] **Step 5: Commit** "Copepods climb the front glass, as the snails do (format 25)".
+
+### Task 3: The amphipod's species file and sheet; broods per mating
 
 **Files:**
 - Create: `crates/reef-core/animals/elasmopus/species.toml`, `crates/reef-core/animals/elasmopus/sheet.toml`
@@ -146,13 +217,13 @@ Pattern: plan 3a (`2026-12-11-stage3-patch3a-worms.md`) and its commits 5c835a6.
 - Modify: `crates/reef-core/src/animal/breed.rs` (`mate_swarm` grants `def.body.broods_per_mating`),
   `pool.rs` (`animal_from_head` uses it)
 - Modify: `crates/reef-core/src/animal/rule.rs` (`Rule::Amphipod` variant with its `dial_names`
-  only; `decide` returns Tisbe's outputs until Task 3; a `// Task 3` line is not left behind)
+  only; `decide` returns Tisbe's outputs until Task 4; no placeholder comment is left behind)
 - Modify: `docs/params-changelog.md` ("2026-12-11: amphipod parameters frozen", before any run)
 - Test: `species.rs`, `breed.rs` tests
 
 **Interfaces:**
 - Species `elasmopus`, `latin = "Elasmopus pectenicrus"`, `plan = "Swarm"`, `rule = "Amphipod"`,
-  `represents = 1`, `deposit = false`, `[pool] reach = "Surface"`. Dials in this order:
+  `represents = 1`, `deposit = false`, `walks_glass = true` (Task 2), `[pool] reach = "Surface"`. Dials in this order:
   `night_light`, `food_half`, `turn_most`, `light_shun`, `swim_share`, `swim_height`,
   `breed_reserve` (constants `AMP_*` 0–6 in `rule.rs`).
 - The file's head names the species choice (VA2021: size, mass, brood, sex ratio, no precopula;
@@ -210,7 +281,7 @@ Pattern: plan 3a (`2026-12-11-stage3-patch3a-worms.md`) and its commits 5c835a6.
   feeding groups (`maintenance.rs` groups) gain the fourth name, nothing else.
 - [ ] **Step 5: Commit** "The amphipod, Elasmopus pectenicrus: species file and sheet".
 
-### Task 3: The amphipod's rule
+### Task 4: The amphipod's rule
 
 **Files:**
 - Modify: `crates/reef-core/src/animal/brain.rs` (`S_IN` 44 → 45, `SIN_CHANCE` = 44: a draw of
@@ -236,18 +307,23 @@ Pattern: plan 3a (`2026-12-11-stage3-patch3a-worms.md`) and its commits 5c835a6.
        heading turned by `turn_most × SIN_TURN`, at full speed (dispersal swimming, Alldredge &
        King 1985).
   5. Day, off every surface: swims down to settle, holding (as Tisbe).
-  6. Day, on a surface: above `light_shun` it crawls down away from the lamp at full speed (as
+  6. Day, on the front glass (`SIN_ON_GLASS`) above `light_shun`: it steps back off the pane
+     (cross 0.0, holding), to hide (author's call: the pane has no shelter).
+  7. Day, on a surface: above `light_shun` it crawls down away from the lamp at full speed (as
      the worm; amphipods hide by day, keeper reports); otherwise Tisbe's search by staying and its
-     depth crossing with `TISBE_CROSS_GAIN`.
-- The glass: the swarm's motion treats only the side and back panes as surfaces; the front glass
-  stays the foragers'. The amphipod crawls where Tisbe crawls (a deviation from the design's
-  "and the glass" for the front pane, recorded in Decisions).
+     depth crossing with `TISBE_CROSS_GAIN` (which also takes it onto the pane where the glass
+     film is clearly richer).
+- `sense_rule` fills `SIN_ON_GLASS` for swarm rules too (Task 2's senses). On the glass and on
+  flat rock it is drawn on its side (Task 6): gammarids lie and move on their side on flat
+  surfaces (keeper observation, assumption).
 
 - [ ] **Step 1: Write the failing tests:** `amphipod_hides_from_light_by_day`;
   `amphipod_searches_by_staying_in_dim_light` (speed 0.5 at `food_half`, as Tisbe's test);
   `amphipod_sets_off_at_night_by_its_swim_share` (on a surface at night: `SIN_CHANCE` just below
   `p_off` → lets go, up; just above → holds); `amphipod_swims_level_at_its_height`;
   `amphipod_returns_by_its_bout` (`SIN_CHANCE` below 1/60 in the water at night → down, holding);
+  `amphipod_leaves_the_glass_by_day` (on the glass, light above `light_shun` → cross 0.0; at
+  night on the glass it grazes or sets off as on a surface);
   `amphipod_jumps_from_coral_and_predator`; `each_amphipod_dial_moves_its_behaviour` (as Tisbe's
   dial test); `the_chance_sense_is_its_own_per_animal_and_step` (`senses.rs`: two animals differ,
   the same animal in the next step differs, within 0..1).
@@ -257,18 +333,16 @@ Pattern: plan 3a (`2026-12-11-stage3-patch3a-worms.md`) and its commits 5c835a6.
   another rule uses: it must not; it has its own salt).
 - [ ] **Step 5: Commit** "The amphipod's rule: hides by day, swims in bouts at night".
 
-### Task 4: Live rock brings amphipods; format 25
+### Task 5: Live rock brings amphipods; format 25
 
 **Files:**
 - Modify: `crates/reef-core/src/params.rs` (`AnimalParams::amphipods_per_l_rock`, validation, the
   NaN test table), `crates/reef-core/params/default.toml` (beside `worms_per_l_rock`, annotated
   as it is)
 - Modify: `crates/reef-core/src/world.rs` (`swarm_density`: `"elasmopus" => amphipods_per_l_rock`)
-- Create: `crates/reef-core/src/save/v24.rs` (format 24 frozen: `AnimalParams` without
-  `amphipods_per_l_rock`, `Params` and `World` of format 24; upgrade sets the program's density
-  and seeds nothing; `NOTE`)
-- Modify: `crates/reef-core/src/save/mod.rs` (`VERSION = 25`, the upgrade table, the doc line),
-  `save/v23.rs` (its upgrade now ends in format 24's `World`, as v22's ends in v23's)
+- Modify: `crates/reef-core/src/save/v24.rs` (from Task 2: add format 24's `AnimalParams`
+  without `amphipods_per_l_rock` and its `Params`; the upgrade sets the program's density and
+  seeds nothing; `NOTE` says both changes)
 - Modify: `docs/params-changelog.md`
 - Test: `world.rs`, `save/mod.rs` tests
 
@@ -291,19 +365,21 @@ Pattern: plan 3a (`2026-12-11-stage3-patch3a-worms.md`) and its commits 5c835a6.
   format 24 loads with `v24::NOTE` last, no elasmopus heads in pools or singles,
   `amphipods_per_l_rock` the program's, every other byte as before);
   `format_23_upgrades_with_worms_and_without_amphipods` (the 3a test still holds through two
-  upgrades).
+  upgrades). `v24.rs` exists since Task 2: this task adds format 24's `AnimalParams` and `Params`
+  to it and extends its upgrade and `NOTE`.
 - [ ] **Step 2: Run** them — fail.
 - [ ] **Step 3: Implement;** re-pin the two step pins with the reason (the parameter's bytes and
   the amphipods the small world now seeds).
 - [ ] **Step 4: Run** both suites — pass; note the time.
 - [ ] **Step 5: Commit** "Live rock brings amphipods; format 25".
 
-### Task 5: The keeper sees the amphipods
+### Task 6: The keeper sees the amphipods
 
 **Files:**
 - Create: `crates/reef/client/js/elasmopus.js` (`ELASMOPUS_REFLECTANCE`, `elasmopusSprite(heading)`),
   `crates/reef/client-tests/elasmopus.test.mjs`
-- Modify: `crates/reef/client/js/coralscene.js` (both `spriteOf` choices, as capitella's)
+- Modify: `crates/reef/client/js/coralscene.js` (both `spriteOf` choices, as capitella's); copepods and amphipods
+  with layer 3 (on the glass) drawn in front of the front layer as the snail on the glass is
 - Test: `crates/reef/src/serve/inspect.rs` (`the_animals_layer_counts_hidden_amphipods`)
 
 **Interfaces:** the look: an amphipod about 8 mm (3 art pixels a mm as the worm's scale, so
@@ -315,15 +391,16 @@ along its heading and mirrored left–right (not upside down); judged against ph
 - [ ] **Step 1: Write the failing tests:** `the_animals_layer_counts_hidden_amphipods` (seed 7:
   the layer's elasmopus heads summed = heads in pools + singles, rounded);
   `elasmopus.test.mjs` (the sprite has its pixels inside its box, a mirrored sprite for a heading
-  to the left, every palette index in `ELASMOPUS_REFLECTANCE`).
+  to the left, every palette index in `ELASMOPUS_REFLECTANCE`). A browser screenshot also shows a copepod and an
+  amphipod on the front glass.
 - [ ] **Step 2: Implement;** take a browser screenshot at deviceScaleFactor 2 of a tank with
   amphipods out (`pool::bring_out` on a copy) for the owner.
 - [ ] **Step 3: Run** `cargo test -p reef --release` and the node tests — pass but `rockform`'s
   timing test.
 - [ ] **Step 4: Commit** "The amphipods in the animals layer and on the page"; send the
-  screenshot (acceptance does not hold up Task 6).
+  screenshot (acceptance does not hold up Task 7).
 
-### Task 6: Speed, the multi-day check, records
+### Task 7: Speed, the multi-day check, records
 
 **Files:** `crates/reef-core/tests/detritus_probe.rs` (new, `#[ignore]`), `docs/gates-stage3.md`,
 `docs/params-changelog.md`, `docs/roadmap.md` (section 9: patch 3 done), `docs/handoff-stage3-patch3.md`.
@@ -338,7 +415,8 @@ along its heading and mirrored left–right (not upside down); judged against ph
   share outside; grazer-strain carbon and all film carbon in rock insides, rock surfaces and deep
   sand (sand slots below the top); pore particles in rock and sand; the open water's phosphate;
   books drift; asserts only that the books close. Four runs, one thread each, side by side: the
-  default tank of this program fed 0.18 g a day and unfed, and the same of the base program
+  default tank of this program fed 0.18 g a day and unfed (also printing the swarm animals on
+  the front glass by day and by night, since nothing hides there), and the same of the base program
   before 3a (cbfd135: stand-in, no worms, no amphipods; the probe copied into a worktree of it;
   if it does not build there, that arm runs `reef run --log` and the report names the missing
   numbers). If films are eaten bare or grazer strains bloom where the stand-in was, the numbers go
@@ -355,3 +433,5 @@ Every deviation from this plan during execution, with its reason and the commit 
 
 - 2026-12-11, before execution (owner): the 3a open finding is fixed in 3b by a neighbourhood
   release and mating in the shared pool code (Task 1).
+- 2026-12-11, before execution (owner): snails, Tisbe and amphipods climb the front glass (Task
+  2). The snails already did; the flag moves onto `Animal` and the movement is shared.
