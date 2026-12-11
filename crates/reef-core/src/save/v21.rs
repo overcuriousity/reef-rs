@@ -41,8 +41,10 @@ use crate::grid::Grid;
 use crate::inventory::{BIOMASS_N_PER_C, BIOMASS_P_PER_C, Ledger};
 use crate::net::Net;
 use crate::params::{
-    AnimalParams, CoralParams, EquipmentParams, Hydro, LiveRock, Microbe, Organic, Physics, PlumeParams, Start,
+    CoralParams, EquipmentParams, Hydro, LiveRock,  Organic, Physics, PlumeParams, Start,
 };
+use super::v23::AnimalParams;
+use super::v23::Microbe;
 use crate::plume::{Plume, PlumeDay};
 use crate::strain::{Ability, LineageRecord, Pigment};
 
@@ -116,7 +118,7 @@ impl Params {
         crate::params::Params {
             physics: self.physics,
             organic: self.organic,
-            microbe: self.microbe,
+            microbe: self.microbe.upgrade(),
             live_rock: self.live_rock,
             start: self.start,
             light: self.light.upgrade(),
@@ -124,7 +126,7 @@ impl Params {
             coral: self.coral,
             plume: self.plume,
             hydro: self.hydro,
-            animal: self.animal,
+            animal: self.animal.upgrade(),
         }
     }
 
@@ -132,7 +134,7 @@ impl Params {
         Params {
             physics: p.physics.clone(),
             organic: p.organic.clone(),
-            microbe: p.microbe.clone(),
+            microbe: Microbe::from_current(&p.microbe),
             live_rock: p.live_rock.clone(),
             start: p.start.clone(),
             light: LightParams::from_current(&p.light),
@@ -140,7 +142,7 @@ impl Params {
             coral: p.coral.clone(),
             plume: p.plume.clone(),
             hydro: p.hydro.clone(),
-            animal: p.animal.clone(),
+            animal: AnimalParams::from_current(&p.animal),
         }
     }
 }

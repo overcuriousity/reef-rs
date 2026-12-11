@@ -22,6 +22,15 @@ pub const DIAL_RISE_SPEED: usize = 3;
 pub const DIAL_RISE_HEIGHT: usize = 4;
 pub const DIAL_BREED_RESERVE: usize = 5;
 
+/// The bristle worm's dials, in the order of `Dials` (design 2026-12-11, section 4). Its
+/// `night_light` is read by its pool (`World::pools_turn`: more come out at night, none hide),
+/// not by its rule.
+pub const CAP_NIGHT_LIGHT: usize = 0;
+pub const CAP_FOOD_HALF: usize = 1;
+pub const CAP_TURN_MOST: usize = 2;
+pub const CAP_LIGHT_SHUN: usize = 3;
+pub const CAP_BREED_RESERVE: usize = 4;
+
 /// How much better, as a share of the food-half saturation `f` (food / (food + `food_half`)), the
 /// food of the place in front or behind must be than where it stands for Tisbe to cross there
 /// (author's call, 2026-12-09, depth crossing: a margin so that nearly equal places do not draw
@@ -33,6 +42,7 @@ pub const TISBE_CROSS_GAIN: f32 = 0.1;
 pub enum Rule {
     Tisbe,
     Trochus,
+    Capitella,
 }
 
 impl Rule {
@@ -41,6 +51,7 @@ impl Rule {
         match self {
             Rule::Tisbe => &["night_light", "food_half", "turn_most", "rise_speed", "rise_height", "breed_reserve"],
             Rule::Trochus => &["food_half", "least_speed", "gradient_min", "cross_gain", "blocked_escape_steps", "day_speed"],
+            Rule::Capitella => &["night_light", "food_half", "turn_most", "light_shun", "breed_reserve"],
         }
     }
 
@@ -50,6 +61,7 @@ impl Rule {
         match self {
             Rule::Tisbe => tisbe(x, d, body),
             Rule::Trochus => trochus(x, d, body, state),
+            Rule::Capitella => capitella(x, d, body),
         }
     }
 }
@@ -146,6 +158,51 @@ fn tisbe(x: &[f32; S_IN], d: &Dials, body: &AnimalBody) -> [f32; S_OUT] {
     if front.max(back) > f + TISBE_CROSS_GAIN {
         o[SOUT_CROSS] = if front >= back { 1.0 } else { 0.0 };
     }
+    o
+}
+
+/// The bristle worm's behaviour outside its burrow, as a rule of what it senses (design
+/// 2026-12-11, section 4). It reads Tisbe's senses (`senses::sense_rule`).
+/// - Off every surface it lets go and sinks: it cannot swim (only the larvae swim, Gamenick et al.
+///   1998, Mar. Ecol. Prog. Ser. 175:155; Meyer et al. 2015, Front. Zool. 12:15, read 2026-12-11).
+/// - Touching a coral it crawls away from it, holding on (author's call: a worm does not jump).
+/// - Where the light is above `light_shun` it crawls down, away from the lamp (author's call:
+///   capitellids live in burrows in the sediment, Linton & Taghon 2000, Mar. Ecol. Prog. Ser.
+///   205:229, read 2026-12-11; no light response of Capitella was found).
+/// - Otherwise it searches the surface by staying, as Tisbe does: with `f` = food / (food +
+///   `food_half`) where it stands, it crawls at 1 − `f` of its speed and turns by up to
+///   `turn_most` × `f` (author's call, from Tisbe's rule; no search behaviour of Capitella was
+///   found). It does not cross in depth.
+/// - It eats wherever it stands and breeds when its reserve reaches `breed_reserve` of its
+///   structural carbon (the body checks the rest).
+fn capitella(x: &[f32; S_IN], d: &Dials, body: &AnimalBody) -> [f32; S_OUT] {
+    let d = &d.0;
+    let mut o = [0.5f32; S_OUT];
+    o[SOUT_EAT] = 1.0;
+    o[SOUT_BREED] = if x[SIN_RESERVE] * body.reserve_max as f32 >= d[CAP_BREED_RESERVE] - 1.0e-4 { 1.0 } else { 0.0 };
+    if x[SIN_TOUCH_SOLID] <= 0.5 {
+        o[SOUT_HOLD] = 0.0;
+        o[SOUT_SPEED] = 0.0;
+        return o;
+    }
+    o[SOUT_HOLD] = 1.0;
+    o[SOUT_SPEED] = 1.0;
+    if x[SIN_TOUCH_CORAL] > 0.5 {
+        o[SOUT_DIR_X] = 0.5 + 0.5 * x[SIN_CORAL_X];
+        o[SOUT_DIR_Y] = 0.5 + 0.5 * x[SIN_CORAL_Y];
+        return o;
+    }
+    if x[SIN_LIGHT] > d[CAP_LIGHT_SHUN] {
+        o[SOUT_DIR_X] = 0.5;
+        o[SOUT_DIR_Y] = 1.0;
+        return o;
+    }
+    let food = x[SIN_FOOD_HERE].max(0.0);
+    let f = food / (food + d[CAP_FOOD_HALF]);
+    let heading = x[SIN_HEADING] + d[CAP_TURN_MOST] * f * x[SIN_TURN];
+    o[SOUT_DIR_X] = 0.5 + 0.5 * heading.cos();
+    o[SOUT_DIR_Y] = 0.5 + 0.5 * heading.sin();
+    o[SOUT_SPEED] = 1.0 - f;
     o
 }
 
@@ -389,6 +446,85 @@ mod tests {
         let mut full = day_on_surface();
         full[SIN_RESERVE] = 0.59;
         assert_eq!(decide(&full, &with(DIAL_BREED_RESERVE, 0.5))[SOUT_BREED], 0.0, "a higher threshold: no brood yet");
+    }
+
+    fn worm() -> crate::animal::species::AnimalDef {
+        built_in_animals().into_iter().find(|d| d.name == "capitella").expect("the bristle worm is built in")
+    }
+
+    fn worm_decide(x: &[f32; S_IN], d: &Dials) -> [f32; S_OUT] {
+        Rule::Capitella.decide(x, d, &worm().body, &mut RuleState::default())
+    }
+
+    /// A worm outside at night on a surface with no food around it.
+    fn worm_night() -> [f32; S_IN] {
+        let mut x = day_on_surface();
+        x[SIN_LIGHT] = 0.0;
+        x
+    }
+
+    #[test]
+    fn capitella_crawls_slowly_and_turns_in_food() {
+        let d = starting_dials(&worm().dials);
+        let mut x = worm_night();
+        x[SIN_TURN] = 1.0;
+        let o = worm_decide(&x, &d);
+        assert_eq!((o[SOUT_HOLD], o[SOUT_SPEED], o[SOUT_EAT]), (1.0, 1.0, 1.0), "fast and straight without food");
+        assert!(angle(&o).abs() < 1e-5);
+        x[SIN_FOOD_HERE] = d.0[CAP_FOOD_HALF];
+        let o = worm_decide(&x, &d);
+        assert!((o[SOUT_SPEED] - 0.5).abs() < 1e-5, "half speed at the half");
+        assert!((angle(&o) - 0.5 * d.0[CAP_TURN_MOST]).abs() < 1e-5, "half its most turn");
+    }
+
+    #[test]
+    fn capitella_turns_down_from_light() {
+        let d = starting_dials(&worm().dials);
+        let mut x = worm_night();
+        x[SIN_LIGHT] = d.0[CAP_LIGHT_SHUN] + 0.1;
+        x[SIN_FOOD_HERE] = 1.0;
+        let o = worm_decide(&x, &d);
+        assert_eq!((o[SOUT_HOLD], o[SOUT_DIR_X], o[SOUT_DIR_Y], o[SOUT_SPEED]), (1.0, 0.5, 1.0, 1.0));
+    }
+
+    #[test]
+    fn capitella_never_swims_up() {
+        let d = starting_dials(&worm().dials);
+        let mut off = worm_night();
+        off[SIN_TOUCH_SOLID] = 0.0;
+        let o = worm_decide(&off, &d);
+        assert_eq!((o[SOUT_HOLD], o[SOUT_SPEED], o[SOUT_JUMP]), (0.0, 0.0, 0.5), "off every surface it lets go and sinks");
+        let mut coral = worm_night();
+        coral[SIN_TOUCH_CORAL] = 1.0;
+        (coral[SIN_CORAL_X], coral[SIN_CORAL_Y]) = (1.0, 0.0);
+        let o = worm_decide(&coral, &d);
+        assert_eq!((o[SOUT_HOLD], o[SOUT_JUMP], o[SOUT_DIR_X], o[SOUT_SPEED]), (1.0, 0.5, 1.0, 1.0), "it crawls away");
+        assert_eq!(worm().body.speed_swim, 0.0);
+    }
+
+    #[test]
+    fn each_capitella_dial_moves_its_behaviour() {
+        let start = starting_dials(&worm().dials);
+        let with = |k: usize, v: f32| {
+            let mut d = start;
+            d.0[k] = v;
+            d
+        };
+        let mut fed = worm_night();
+        fed[SIN_FOOD_HERE] = start.0[CAP_FOOD_HALF];
+        fed[SIN_TURN] = 1.0;
+        let base = worm_decide(&fed, &start);
+        assert!(worm_decide(&fed, &with(CAP_FOOD_HALF, 3.0 * start.0[CAP_FOOD_HALF]))[SOUT_SPEED] > base[SOUT_SPEED]);
+        assert!(angle(&worm_decide(&fed, &with(CAP_TURN_MOST, 0.2))) < angle(&base));
+        let mut lit = worm_night();
+        lit[SIN_LIGHT] = 0.5;
+        assert_eq!(worm_decide(&lit, &with(CAP_LIGHT_SHUN, 0.4))[SOUT_DIR_Y], 1.0, "above its shun: down");
+        assert!(worm_decide(&lit, &with(CAP_LIGHT_SHUN, 0.6))[SOUT_DIR_Y] < 1.0, "below: it searches");
+        let mut full = worm_night();
+        full[SIN_RESERVE] = 0.9;
+        let at = 0.9 * worm().body.reserve_max as f32;
+        assert_eq!(worm_decide(&full, &with(CAP_BREED_RESERVE, at - 0.01))[SOUT_BREED], 1.0);
+        assert_eq!(worm_decide(&full, &with(CAP_BREED_RESERVE, at + 0.01))[SOUT_BREED], 0.0);
     }
 
     #[test]

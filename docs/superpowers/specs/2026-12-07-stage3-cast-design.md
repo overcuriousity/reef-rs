@@ -164,7 +164,8 @@ microbe biomass with the detritus, as real deposit feeders do. In the finished s
 density-dependent stand-in death of master spec 6.4 is removed everywhere. During the build it
 stays only in places no animal yet covers. Films eaten bare in the end check fail the run-in gate
 and are answered by a re-fit (section 4). A later dry-rock start is stocked with copepods by the
-keeper, as real keepers do.
+keeper, as real keepers do. Removed everywhere (owner, 2026-12-11), with or without worms in the
+tank.
 
 ### 4. Arrival: a fresh tank at the end of stage 3 (decided by the owner, 2026-12-07)
 

@@ -2949,3 +2949,47 @@ Plan `docs/superpowers/plans/2026-12-11-swimmers-carried-by-water.md`.
   2026-12-10 (`live-ring.reef`) is on the server and was not reachable from the session that
   built this; the inference that the water leaves the converging plane in depth is not yet
   confirmed by the probe (`tests/drift_probe.rs`), and the acceptance numbers are open.
+
+## 2026-12-11: bristle worm parameters frozen
+
+Design `docs/superpowers/specs/2026-12-11-stage3-patch3-detritus-loop-design.md`, plan
+`docs/superpowers/plans/2026-12-11-stage3-patch3a-worms.md` (Task 4). New species file
+`crates/reef-core/animals/capitella/species.toml` and sheet, written from the literature search of
+2026-12-11 (`docs/tasks/2026-12-11-capitella-sources.md`) before any simulation with the species.
+Every number's source, derivation or "assumption" is in the file; the main ones:
+
+- `c_adult` 2.5e-5 mol C (a 5 mg wet worm; carbon share 0.40 of dry mass is an assumption),
+  `c_egg` 2.2e-8 (derived from egg size, an assumption), `brood_size` 150 (30 to 400 sourced),
+  `brood_reserve` and the `breed_reserve` dial 0.16, `reserve_max` 0.4 (assumption).
+- `resp_25` 0.076 mol O2 per mol C per day (Gamenick et al. 1998 and Linke-Gamenick et al. 2000 at
+  about 16 C, scaled with `q10` 2.0, an assumption); `graze_rate` 1.2e-10 mol C per s (Selck et
+  al. 1998 egestion, sediment carbon an author's call, feeding q10 2.49); `assim` 0.3 (assumption).
+- `o2_min` 0.042 (half the critical 8.42 kPa of Gamenick et al. 1998), `anoxia_hours` 100 (4.2 d,
+  ibid.), `temp_max` 30 (Rakocinski & Gillam 2017), `lifespan_days` 94, young stage 28 days
+  (author's call between Meyer et al. 2015 and Linton & Taghon 2000), `brood_days` 5.9.
+- `speed_swim` 0 (it does not swim), `sink_speed` 0.01 (assumption), `feed_share` 0 (author's
+  call), `tan_tol` 2.0 (assumption), `deposit = true`.
+- `[pool]` `reach = "Burrow"`; `hide_per_day` 1.0; `emerge_per_day` 0.030, derived for 1 % outside
+  by day (owner, 2026-12-11) from the share of worm pool sites that meet water in the default tank
+  (`reef new --seed 7`): 3,897 of 11,780 sites, 0.33, counted from the tank's geometry before
+  any run; `night_emerge` 3 (assumption, as Tisbe); `diffuse_per_day` 300 (as Tisbe).
+- Dials: `night_light` (read by the pool), `food_half`, `turn_most` as Tisbe's starts;
+  `light_shun` 0.18 (about 20 umol photons/m2/s, author's call).
+- The tank's worm is *Capitella* sp.: nearly every number is from the temperate *C. teleta*
+  (*Capitella* sp. I) at 15 to 22 C, scaled to 25 C.
+
+## 2026-12-11: live rock brings bristle worms (format 24)
+
+- `animal.worms_per_l_rock` 56 (new): author's call, before any run with worms. 1000 worms per
+  m2 of rock surface, converted as the copepods were (the default tank has 1.962 m2 of rock
+  surface and 34.87 L of rock: 1000 × 1.962 / 34.87 = 56). *Capitella* lives at under 100 per m2
+  in remnant patches and at 10^4 to 10^5 per m2 in enriched sediment
+  (`docs/tasks/2026-12-11-capitella-sources.md`, section 7); no count on shipped live rock was
+  found, so the low end, as for the copepods. They go into the rock layer's rock insides and sand,
+  paid from the rock's dead material together with the copepods, never more than half of it.
+- A tank carried over from format 23 gets the program's density and a hundredth of the worms a
+  new tank's rock brings (`MIGRATED_WORM_SHARE` 0.01, author's call for the owner's "a small
+  amount", 2026-12-11), paid from the dead material in its pores.
+- `microbe.graze_crowding` removed (owner, 2026-12-11): the grazer strains no longer die of
+  their own crowding anywhere, glass included, with or without worms in the tank. Tanks of older
+  formats drop it on upgrade.

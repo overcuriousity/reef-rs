@@ -279,3 +279,20 @@ wall time, under 8 minutes. Core: 801 passed, 12 ignored. Reef: 375 unit + 4 + 3
 1 + 45 integration tests passed, with the documented ignored tests and empty doc tests. No rule,
 dial, protocol, production default, network stock or hatchery changed after outcomes were seen.
 The owner's keep-versus-adopt decision remains open; nothing was pushed or deployed.
+
+## Patch 3a: bristle worms, stand-in removed: speed (2026-12-11)
+
+Default tank (`reef new --seed 7 --start-unix 0`, made by each program), 2 threads, `reef bench
+--steps 780`, each file twice, one after another, on the cloud machine of this session:
+
+| tank | program | ms a step |
+|---|---|---|
+| default (copepods in pools, no worms) | base cbfd135 | 17.38, 17.42 |
+| default (copepods and about 1,950 worms in pools at every burrow site) | patch 3a | 19.80, 19.89 |
+
+Ratio 1.14 (gate 1.5×): the cost of stepping a pool at each of the default tank's 11,780 burrow
+sites on the body steps.
+
+Both normal suites together after 3a: 5 min 8 s wall time with builds (core 906 tests, reef 490
+Rust tests); the page's node tests all pass but `rockform`'s timing test (0.51 to 0.56 s against
+0.5 s on this machine, failing at the base cbfd135 as well).

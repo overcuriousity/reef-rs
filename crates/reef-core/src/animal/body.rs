@@ -286,8 +286,10 @@ pub fn particle_weight(diet: &Diet) -> f64 {
 /// What an animal grazing `slot` can reach of each strain its diet eats there (weight above
 /// 0), mol C: the biomass above the film's refuge share, times (1 − attach) as the grazer
 /// strains meet it (master spec 6.4). A strain whose attach wish was not evaluated this step
-/// counts as firm and is spared. One function for the senses and for eating.
-pub(crate) fn reachable_c(w: &World, cache: &Cache, slot: usize, diet: &Diet) -> Vec<(usize, f64)> {
+/// counts as firm and is spared. A deposit feeder (`spare_attached` false) swallows the film with
+/// what holds on to it: every strain counts as loose (design 2026-12-11, section 3). One function
+/// for the senses and for eating.
+pub(crate) fn reachable_c(w: &World, cache: &Cache, slot: usize, diet: &Diet, spare_attached: bool) -> Vec<(usize, f64)> {
     let strains = &w.reg.strains;
     let total: f64 = strains.iter().map(|s| s.pore_c.get(slot).copied().unwrap_or(0.0).max(0.0)).sum();
     let Some(&crowd_m3) = cache.vol.crowd_m3.get(slot) else { return Vec::new() };
@@ -305,8 +307,12 @@ pub(crate) fn reachable_c(w: &World, cache: &Cache, slot: usize, diet: &Diet) ->
             if bio <= 0.0 {
                 return None;
             }
-            let attach = cache.attach_slot.get(i).and_then(|v| v.get(slot)).copied().unwrap_or(f32::NAN);
-            let attach = if attach.is_nan() { 1.0 } else { attach.clamp(0.0, 1.0) as f64 };
+            let attach = if spare_attached {
+                let attach = cache.attach_slot.get(i).and_then(|v| v.get(slot)).copied().unwrap_or(f32::NAN);
+                if attach.is_nan() { 1.0 } else { attach.clamp(0.0, 1.0) as f64 }
+            } else {
+                0.0
+            };
             Some((i, bio * (1.0 - attach) * open))
         })
         .collect()
@@ -357,7 +363,7 @@ pub(crate) fn graze_heads(
         return ate;
     }
     let wp = particle_weight(&def.diet);
-    let films = reachable_c(w, cache, slot, &def.diet);
+    let films = reachable_c(w, cache, slot, &def.diet, !def.deposit);
     let pore = [Field::PomC, Field::PomN, Field::PomP]
         .map(|f| w.pore.f[f as usize].get(slot).copied().unwrap_or(0.0).max(0.0));
     let offered: f64 =
@@ -532,9 +538,9 @@ mod tests {
     fn firm_films_are_spared() {
         let diet = built_in_animals()[0].diet.clone();
         let (w, cache, slot) = film_world(1.0);
-        assert!(reachable_c(&w, &cache, slot, &diet).iter().all(|(_, c)| *c == 0.0));
+        assert!(reachable_c(&w, &cache, slot, &diet, true).iter().all(|(_, c)| *c == 0.0));
         let (w, cache, slot) = film_world(0.0);
-        let loose = reachable_c(&w, &cache, slot, &diet);
+        let loose = reachable_c(&w, &cache, slot, &diet, true);
         assert!(loose.iter().any(|(_, c)| *c > 0.0));
         for (i, c) in &loose {
             assert!(*c <= w.reg.strains[*i].pore_c[slot] + 1e-18, "never more than is there");
@@ -542,7 +548,31 @@ mod tests {
         }
         let mut unevaluated = cache.clone();
         unevaluated.attach_slot.clear();
-        assert!(reachable_c(&w, &unevaluated, slot, &diet).iter().all(|(_, c)| *c == 0.0));
+        assert!(reachable_c(&w, &unevaluated, slot, &diet, true).iter().all(|(_, c)| *c == 0.0));
+    }
+
+    #[test]
+    fn a_deposit_feeder_takes_attached_strains() {
+        let (w, cache, slot) = film_world(1.0);
+        let grazer = built_in_animals()[0].clone();
+        assert!(graze_slot(&w, &cache, &grazer, slot, 1.0, 60.0).films.is_empty(), "a grazer spares firm films");
+        let worm = AnimalDef { deposit: true, ..grazer };
+        let ate = graze_slot(&w, &cache, &worm, slot, 1.0, 60.0);
+        assert!(ate.films.iter().any(|(_, _, c)| *c > 0.0), "a deposit feeder swallows them");
+    }
+
+    #[test]
+    fn a_deposit_feeder_keeps_the_refuge() {
+        let (w, cache, slot) = film_world(1.0);
+        let diet = built_in_animals()[0].diet.clone();
+        let total: f64 = w.reg.strains.iter().map(|s| s.pore_c[slot].max(0.0)).sum();
+        let open = (total - w.params.microbe.graze_refuge * cache.vol.crowd_m3[slot]).max(0.0) / total;
+        let reach = reachable_c(&w, &cache, slot, &diet, false);
+        assert!(!reach.is_empty());
+        for (i, c) in reach {
+            let want = w.reg.strains[i].pore_c[slot] * open;
+            assert!((c - want).abs() <= 1e-12 * want.max(1e-30), "strain {i}: {c} against {want}");
+        }
     }
 
     #[test]
@@ -707,7 +737,7 @@ mod tests {
             && s == slot
         {
             let ate = intake(&w, &cache, def, &a, 1.0, COR_S);
-            let reach = reachable_c(&w, &cache, slot, &def.diet);
+            let reach = reachable_c(&w, &cache, slot, &def.diet, true);
             let total: f64 =
                 ate.films.iter().map(|(_, _, c)| c).sum::<f64>() + ate.particles.iter().map(|(_, p)| p[0]).sum::<f64>();
             assert!(total > 0.0 && total <= def.body.graze_rate * COR_S * (1.0 + 1e-12), "{total}");
@@ -789,7 +819,7 @@ mod tests {
         let (ex, ey) = w.grid.cell_of(slot);
         let (fx, fy) = (ex * crate::config::FINE, ey * crate::config::FINE - 1);
         let a = Animal { on_surface: true, ..animal(0, fx as f32 + 0.5, fy as f32 + 0.5) };
-        let reach = reachable_c(&w, &cache, slot, &hungry.diet);
+        let reach = reachable_c(&w, &cache, slot, &hungry.diet, true);
         let ate = intake(&w, &cache, &hungry, &a, 1.0, COR_S);
         assert!(!ate.films.is_empty());
         let cap = 1.0 - 0.5f64.powi(10);
@@ -836,7 +866,7 @@ mod tests {
     fn graze_heads_never_takes_more_than_the_cap() {
         let (w, cache, slot) = film_world(0.0);
         let def = &built_in_animals()[0];
-        let reach = reachable_c(&w, &cache, slot, &def.diet);
+        let reach = reachable_c(&w, &cache, slot, &def.diet, true);
         let ate = graze_heads(&w, &cache, def, slot, 1.0, COR_S, 1.0e12, 0.5);
         assert!(!ate.films.is_empty());
         for (i, _, c) in &ate.films {

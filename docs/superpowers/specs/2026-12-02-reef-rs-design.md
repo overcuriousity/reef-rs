@@ -388,6 +388,8 @@ cell to cell by the current.
   That stands for their own predators, which stage 1 does not have; from
   stage 3 on, copepods take that role and are part of the run-in. Without that shelter
   grazers multiplied until they had eaten the films bare, nitrifiers included.
+  The crowding death is removed everywhere (owner, 2026-12-11): copepods and bristle worms
+  graze in its place.
   Cells drifting in open water have no shelter.
 - **Mutation.** When a strain grows, a small fraction becomes a new strain with
   perturbed weights; rarely an ability is gained or lost.

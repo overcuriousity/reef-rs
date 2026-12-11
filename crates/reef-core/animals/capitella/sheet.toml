@@ -1,0 +1,24 @@
+# The sheet of Capitella: what a keeper reads about it.
+#
+# Every care statement says what the worm does in this simulation, and names the publication
+# that the behaviour rests on, with the date it was read.
+
+summary = "A thin, red-brown bristle worm one to two centimetres long that lives in the sand and inside the rock. It swallows the sediment and lives on the bacteria, algae and detritus in it. It is rarely seen: a few come out onto the rock and sand, more at night."
+
+origin = "Organically rich sediments of coastal seas worldwide. Capitellid worms live in reef lagoon sand and rubble and arrive in reef tanks with live rock and sand."
+
+[[care]]
+text = "It eats detritus with the bacteria and small algae living in it, in the sand and inside the rock, where no copepod reaches."
+source = "Linton & Taghon 2000, Mar. Ecol. Prog. Ser. 205:229 (read 2026-12-11)"
+
+[[care]]
+text = "The more detritus the sand holds, the more it breeds: a bloom of these worms means the tank is fed more than it uses."
+source = "Ramskov & Forbes 2008, Mar. Ecol. Prog. Ser. 369:181 (read 2026-12-11): it needs at least 0.5 % organic matter in the sediment to reproduce"
+
+[[care]]
+text = "A female broods her eggs in her tube; the young crawl off after about a week in warm water."
+source = "Seaver & de Jong 2021, Genes 12:1769 (read 2026-12-11)"
+
+[[care]]
+text = "It survives days without oxygen, but takes less oxygen when the water around it holds less than about 40 % of what it could."
+source = "Gamenick et al. 1998, Mar. Ecol. Prog. Ser. 175:155 (read 2026-12-11)"

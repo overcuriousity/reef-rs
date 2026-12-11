@@ -333,7 +333,7 @@ fn film_food(w: &World, cache: &Cache, def: &AnimalDef, slot: usize) -> f64 {
     let (Some(&crowd), Some(&pore)) = (cache.vol.crowd_m3.get(slot), cache.vol.pore_water_m3.get(slot)) else {
         return 0.0;
     };
-    let strains: f64 = reachable_c(w, cache, slot, &def.diet)
+    let strains: f64 = reachable_c(w, cache, slot, &def.diet, !def.deposit)
         .iter()
         .map(|(i, c)| film_weight(&def.diet, &w.reg.strains[*i]) * c)
         .sum();
@@ -508,7 +508,7 @@ pub(crate) fn sense_rule(w: &World, cache: &Cache, def: &AnimalDef, g: &Animal) 
     let mut x = [0.0f32; S_IN];
     match def.rule {
         None | Some(Rule::Trochus) => {}
-        Some(Rule::Tisbe) => {
+        Some(Rule::Tisbe | Rule::Capitella) => {
             let (fx, fy) = fine_cell(w, g.x, g.y);
             let (sx, sy) = (fx as i64, fy as i64);
             // (on the rock's face: the face's light and film, and its neighbours by the face's rule)
@@ -1087,7 +1087,7 @@ pub(crate) mod tests {
         hunter.eats_animals = vec!["tisbe".into()];
         w.animals.defs.push(hunter);
         let mut h = animal(3, x + 1.0, y);
-        h.species = 2;
+        h.species = (w.animals.defs.len() - 1) as u16;
         w.animals.list.push(h.clone());
         let s = tisbe_senses(&w, &me);
         assert_eq!((s[SIN_PREDATOR], s[SIN_PREDATOR_X], s[SIN_PREDATOR_Y]), (1.0, -1.0, 0.0), "away is left");

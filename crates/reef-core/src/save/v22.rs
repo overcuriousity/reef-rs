@@ -21,7 +21,7 @@ use crate::fields::{N_FIELDS, PoreFields};
 use crate::grid::Grid;
 use crate::inventory::Ledger;
 use crate::light::{N_BANDS, TankClock};
-use crate::params::Params;
+use super::v23::Params;
 use crate::plume::{Plume, PlumeDay};
 use crate::strain::Registry;
 
@@ -135,7 +135,7 @@ impl World {
             light_epoch: 0,
             glass_epoch: 0,
             light_profile: self.light_profile,
-            params: self.params,
+            params: self.params.upgrade(),
             growth_c: self.growth_c,
             best_amount: self.best_amount,
             best_slot: self.best_slot,
@@ -168,7 +168,7 @@ impl World {
             equip: w.equip,
             ledger: w.ledger,
             light_profile: w.light_profile,
-            params: w.params,
+            params: Params::from_current(&w.params),
             growth_c: w.growth_c,
             best_amount: w.best_amount,
             best_slot: w.best_slot,

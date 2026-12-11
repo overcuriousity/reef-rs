@@ -145,11 +145,13 @@ pub fn new_small_world(seed: u64) -> crate::world::World {
     crate::world::World::create(cfg, no_copepods(), 0).unwrap()
 }
 
-/// The default parameters without the copepods a new tank's rock brings: unit tests on the
-/// small world look at one thing at a time, and the tests of animals seed their own.
+/// The default parameters without the copepods and bristle worms a new tank's rock brings:
+/// unit tests on the small world look at one thing at a time, and the tests of animals seed
+/// their own.
 pub fn no_copepods() -> Params {
     let mut p = Params::default_params();
     p.animal.copepods_per_l_rock = 0.0;
+    p.animal.worms_per_l_rock = 0.0;
     p
 }
 

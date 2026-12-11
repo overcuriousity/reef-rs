@@ -1,0 +1,173 @@
+# Capitella, a small deposit-feeding capitellid polychaete: the bristle worm of the stage 3 cast,
+# the detritivore of rock insides and sand (design 2026-12-11-stage3-patch3-detritus-loop-design.md).
+#
+# Every number is { value, unit, source }. `source` is a citation with the date it was read, or
+# the word "assumption"; a paper that was recalled but not opened makes its value an assumption.
+# Frozen on 2026-12-11 before any simulation outcome was seen (docs/params-changelog.md,
+# "2026-12-11: bristle worm parameters frozen"). Every later change is recorded there.
+#
+# The name, checked 2026-12-11 (docs/tasks/2026-12-11-capitella-sources.md, section 8): Capitella
+# capitata (Fabricius, 1780) is a species complex; Blake, Grassle & Eckelbarger 2009 (Zoosymposia
+# 2:25, seen in search snippets only) restrict C. capitata s.s. to Arctic and subarctic waters and
+# name the well-studied Capitella sp. I C. teleta (listed as valid by GBIF and NCBI taxonomy,
+# 283909; the WoRMS record itself was not reached). Tropical records are unresolved members of the
+# complex: the tank's worm is Capitella sp., its numbers mostly from C. teleta (Capitella sp. I),
+# measured at 15 to 22 C. No Capitella number measured at 25 C on a tropical worm was found.
+# Capitellid deposit feeders dominate enriched channels of the Tahiti lagoon (Frouin 2000, Mar.
+# Ecol. Prog. Ser. 194:39, abstract read 2026-12-11); occurrence in shipped live rock and reef
+# aquarium sand rests on one unverified keeper report (Reef2Reef, snippet): an assumption.
+#
+# Sources opened on 2026-12-11 (cited below by their short name; full list and quotes in
+# docs/tasks/2026-12-11-capitella-sources.md):
+#   [LT00] Linton and Taghon 2000, Mar. Ecol. Prog. Ser. 205:229-240 (C. sp. I, 15 C), full text.
+#   [RF08] Ramskov and Forbes 2008, Mar. Ecol. Prog. Ser. 369:181-192 (C. sp. I, 21 C), full text.
+#   [G98]  Gamenick, Vismann, Grieshaber and Giere 1998, Mar. Ecol. Prog. Ser. 175:155-166 (about
+#          16 C), full text.
+#   [LG00] Linke-Gamenick, Vismann and Forbes 2000, Mar. Ecol. Prog. Ser. 194:169-177, full text.
+#   [S98]  Selck, Forbes and Forbes 1998, Mar. Ecol. Prog. Ser. 164:167-178 (22 C), full text.
+#   [RG17] Rakocinski and Gillam 2017, Front. Mar. Sci. 4:261 (15 to 25 C), full text.
+#   [M15]  Meyer et al. 2015, Front. Zool. 12:15 (C. teleta, 17 and 19 C), full text.
+#   [SdJ21] Seaver and de Jong 2021, Genes 12:1769 (C. teleta), full text.
+#   [FL87] Forbes and Lopez 1987, Biol. Bull. 172:187-201, abstract only (and as quoted in [S98]).
+# Times and rates measured at 15 to 22 C are scaled to 25 C with q10 below (an assumption); this
+# is said at each.
+
+name = "capitella"
+latin = "Capitella sp."
+origin = "Organically enriched sediments of coastal seas worldwide, a species complex; capitellids live in reef lagoon sediment and rubble and arrive in reef tanks with live rock and sand"
+plan = "Swarm"
+rule = "Capitella"
+deposit = true
+represents = { value = 1, unit = "real animals per simulated animal", source = "owner's call, 2026-12-11 (design 2026-12-11-stage3-patch3-detritus-loop-design.md): a worm outside the rock is one real worm, the hidden ones are numbers in the pools ([pool]), as the copepods" }
+scent = { value = [-0.3, 0.6, -0.5, 0.2], unit = "-", source = "author's call (a species' fixed scent, as Tisbe's)" }
+
+[body]
+c_adult = { value = 2.5e-5, unit = "mol C per head (structure)", source = "derived 2026-12-11: adults 3 to 12 mg wet ([LT00] and [G98] Table 3, both citing Grassle and Grassle 1976); dry mass 0.151 x wet ([S98] quoting [FL87]: DW (ug) = 150.9 BV (mm3) + 2.08, 1 mm3 about 1 mg); carbon 40 % of dry mass (assumption: no Capitella CHN data found, a generic polychaete value). A 5 mg wet worm (1.5 to 2 cm, the small end, as tank worms are seen): 0.75 mg dry, 0.30 mg C, 2.5e-5 mol C" }
+c_egg = { value = 2.2e-8, unit = "mol C per egg", source = "derived 2026-12-11, an assumption: eggs about 260 x 180 um ([LT00], secondary), 4.4e-3 mm3 as a prolate ellipsoid, at the adult's 0.151 mg dry per mm3 and 40 % carbon: 0.27 ug C. Yolky eggs are probably denser; Qian and Chia 1991 (egg energy) could not be opened" }
+reserve_max = { value = 0.4, unit = "share of structural carbon", source = "assumption, 2026-12-11: enough for one brood of brood_size eggs (0.132 of c_adult) with a buffer for upkeep, as Tisbe's (a clutch plus a margin); no reserve measure of Capitella was found" }
+resp_25 = { value = 0.076, unit = "mol O2 per mol C per day at 25 degrees C", source = "[G98] Table 4 read 2026-12-11: 9.23 umol O2 per g wet per h, and [LG00]: 7.67, both C. sp. I under normoxia at about 16 C; their mean 8.45 umol per g wet per h, at 0.151 g dry and 0.06 g C per g wet (5.0e-3 mol C) 0.041 mol O2 per mol C per day at about 16 C, scaled to 25 C with q10 (x 1.87). [RG17]'s fitted model gives about 30 times this and was not used (its stated units look wrong)" }
+q10 = { value = 2.0, unit = "-", source = "assumption: no respiration q10 of Capitella was found; feeding (faecal pellet production) rose with q10 2.49 from 15 to 25 C ([FL87], abstract read 2026-12-11)" }
+assim = { value = 0.3, unit = "share", source = "assumption, 2026-12-11: no absorption efficiency of Capitella was found; deposit feeders take up a small share of the sediment organic matter they swallow (a capitellid, Heteromastus filiformis, retained 4 to 26 % of carbon from detritus, algae and bacteria, a search snippet whose source was not identified); 0.3, near the top for bacteria, because the model's films are bacteria and algae and its particles detritus" }
+clearance = { value = 1.0e-13, unit = "m3 water per head per s", source = "assumption: a subsurface deposit feeder takes almost nothing from the open water (the validation asks for a number above 0)" }
+graze_rate = { value = 1.2e-10, unit = "mol C per head per s at full eating", source = "derived 2026-12-11: [S98] read 2026-12-11, about 3.8 mg dry sediment egested per mm3 of body per day at 22 C, about 25 mg sediment per mg dry worm per day, so 19 mg sediment a day for a 0.75 mg dry worm; at 0.5 % total organic matter, 2.5 mg C per g sediment, the least on which C. sp. I reproduces ([RF08]), doubled to 5 mg C per g for a tank's enriched sediment (author's call): 0.094 mg C a day, 9.0e-11 mol C per s at 22 C, scaled to 25 C with the feeding q10 2.49 ([FL87]) (x 1.31)" }
+speed_swim = { value = 0.0, unit = "m per s", source = "[G98] and [M15] read 2026-12-11: only the larvae swim, for hours; juveniles and adults crawl and burrow, no epitoky was found" }
+speed_crawl = { value = 5.0e-4, unit = "m per s", source = "assumption (no crawling speed of Capitella was found 2026-12-11; as Tisbe's)" }
+jump_mm = { value = 1.0, unit = "mm per escape jump", source = "never used: its rule does not jump (the validation asks every swarm species for a number above 0)" }
+tan_tol = { value = 2.0, unit = "mol total ammonia N per m3 at full stress", source = "assumption, 2026-12-11: no ammonia tolerance of Capitella was found; an organic-enrichment opportunist ([RF08], [LT00]) is taken as twice as tolerant as Tisbe (1.0)" }
+no2_tol = { value = 2.0, unit = "mol nitrite N per m3 at full stress", source = "assumption (as Tisbe's; no nitrite tolerance of a polychaete was found 2026-12-11)" }
+stress_floor = { value = 0.05, unit = "share of tan_tol and no2_tol without stress", source = "assumption, as Tisbe's" }
+o2_min = { value = 0.042, unit = "mol O2 per m3", source = "derived 2026-12-11: C. sp. I keeps its oxygen uptake steady down to 8.42 kPa and takes less below ([G98], read 2026-12-11), 40 % of air saturation, 0.084 mol per m3 at 25 C and 35 psu; the body's stress begins at twice o2_min (body::o2_stress), so o2_min is half of it" }
+temp_min = { value = 10.0, unit = "degrees C", source = "assumption (C. teleta is a temperate to subtropical species; experiments run at 15 to 25 C, [RG17]; a lower limit was not found)" }
+temp_max = { value = 30.0, unit = "degrees C", source = "[RG17] read 2026-12-11: about 30 C is called near the upper thermal limit of C. teleta; no CTmax was found" }
+lifespan_days = { value = 94.0, unit = "days at 25 degrees C", source = "[SdJ21] read 2026-12-11: about 4 to 5 months in laboratory cultures (the Seaver lab keeps them at 19 C, [M15]); [RF08]: no survivors after 162 days at 21 C. 137 days at about 19.5 C scaled to 25 C with q10 (/ 1.46)" }
+starve_days = { value = 14.0, unit = "days", source = "assumption (no starvation time of Capitella was found 2026-12-11; a worm breathes about a seventh of what a copepod does per carbon, so it lives longer on its body than Tisbe's 4 days)" }
+anoxia_hours = { value = 100.0, unit = "h, mean time to death without oxygen", source = "[G98] read 2026-12-11: mean tolerance to anoxia 4.2 days for C. sp. I at 16 C (65 h with high sulfide, which the model does not hold)" }
+harm_per_day = { value = 1.0, unit = "harm per day at full stress", source = "assumption, as Tisbe's" }
+heal_per_day = { value = 0.5, unit = "share of the harm per day without stress", source = "assumption, as Tisbe's" }
+feed_share = { value = 0.0, unit = "share of the kind's living carbon per day", source = "author's call, 2026-12-11: keepers do not feed sand-bed worms; they eat what settles of the corals' food and the tank's detritus" }
+brood_size = { value = 150.0, unit = "young per female and brood", source = "[LT00] read 2026-12-11: broods of 30 to 400 eggs (citing Grassle and Grassle 1976, Levin 1984, Eckelbarger 1986), about 2.5 times more in the richest sediment; [RF08]: the last brood up to 75 % smaller than the first. 150 taken (author's call, below the middle of the range)" }
+brood_reserve = { value = 0.16, unit = "share of structural carbon", source = "derived 2026-12-11: 150 eggs of c_egg cost 0.132 of c_adult, with a margin of 0.03, as Tisbe's" }
+brood_days = { value = 5.9, unit = "days at 25 degrees C", source = "[SdJ21] read 2026-12-11: the larva leaves the brood tube about 9 days after fertilisation (at 19 C, [M15]); [RF08]: about one brood a week at 21 C. 9 days scaled to 25 C with q10 (/ 1.52). The larva's hours adrift are left out: young are born into the parent's pool (design section, non-goals)" }
+sink_speed = { value = 0.01, unit = "m per s", source = "assumption (a worm a little denser than seawater that lets go of every surface sinks at about a centimetre a second; no measure was found)" }
+shell_mol_per_c = { value = 0.0, unit = "mol CaCO3 per mol structural C", source = "a polychaete builds no shell (its tube is mucus and sediment, [LT00])" }
+female_share = { value = 0.5, unit = "share of newborns that are female", source = "assumption, 2026-12-11: sexes are normally separate ([LT00], [RF08], [SdJ21]); males that turn hermaphrodite where females are rare are not modelled" }
+
+# How the worm hides in the rock and sand (design 2026-12-11, section 2): most worms are numbers
+# in a pool per slot of rock (surface and inside) and sand (surface and deep), about 1 % by day are
+# single animals outside, coming out only where they meet water. Frozen on 2026-12-11 before any
+# simulation (docs/params-changelog.md).
+[pool]
+reach = "Burrow"
+emerge_per_day = { value = 0.030, unit = "per day, hazard of a hidden worm in a pool that meets water coming out by day", source = "author's call, 2026-12-11: so that 1 % are outside by day (owner, 2026-12-11), a worm outside always standing on a pooled surface: emerge x s / hide = 0.01 with s, the share of worm sites that meet water in the default tank (reef new --seed 7), 0.33 (counted 2026-12-11 from the tank's pool sites before any run: 3,897 of 11,780 meet water); 0.01 x 1.0 / 0.33, rounded" }
+hide_per_day = { value = 1.0, unit = "per day, hazard of a worm on a pooled surface going into hiding by day", source = "author's call, 2026-12-11: a worm is out for about a day, as Tisbe" }
+night_emerge = { value = 3.0, unit = "times emerge_per_day at night", source = "assumption, as Tisbe's (owner's choice (b), 2026-12-11: more come out at night); no night emergence of Capitella was found" }
+diffuse_per_day = { value = 300.0, unit = "per day, rate of moving to one neighbouring pool", source = "author's call, 2026-12-11, as Tisbe's: D = 0.5 x speed_crawl^2 x 10 s x 0.1 (active a tenth of the time) = 1.25e-7 m2/s, over (6 mm)^2 = 3.5e-3 per s" }
+
+[[stage]]
+name = "young"
+days = { value = 28.0, unit = "days at 25 degrees C", source = "author's call between two sources, 2026-12-11: juvenile to mature adult about 8 to 10 weeks at 17 C ([M15]), 36 days at 25 C with q10; generation time 37 to 50 days at 15 C ([LT00]), about 16 days of juvenile life at 25 C after the brood. 28 days, between" }
+c_share = { value = 1.0, unit = "share of c_adult", source = "assumption: it grows to adult size by maturity (growth plateaus at about 23 % a day at best, [LT00])" }
+breeds = false
+
+[[stage]]
+name = "adult"
+days = { value = 66.0, unit = "days at 25 degrees C", source = "the lifespan less the young stage (an adult lives until it dies)" }
+c_share = { value = 1.0, unit = "share of c_adult", source = "by definition" }
+breeds = true
+
+# What Capitella eats: it swallows surface and near-surface sediment with its bacteria,
+# microalgae and detritus ([LT00], read 2026-12-11: "both the type of organic matter and the
+# absolute amount" matter). As a deposit feeder it takes strains of every ability, without sparing
+# those that hold on firmly (`deposit = true`). The weights are the author's calls.
+[[food]]
+food = { Strains = { ability = "AerobicHet" } }
+weight = { value = 1.0, unit = "preference 0 to 1", source = "[LT00] read 2026-12-11: bacteria; the weight is the author's call" }
+
+[[food]]
+food = { Strains = { ability = "Denit" } }
+weight = { value = 1.0, unit = "preference 0 to 1", source = "author's call: bacteria of the deeper sediment, swallowed with it" }
+
+[[food]]
+food = { Strains = { ability = "AmmOx" } }
+weight = { value = 1.0, unit = "preference 0 to 1", source = "author's call: bacteria, swallowed with the sediment" }
+
+[[food]]
+food = { Strains = { ability = "NitOx" } }
+weight = { value = 1.0, unit = "preference 0 to 1", source = "author's call: bacteria, swallowed with the sediment" }
+
+[[food]]
+food = { Strains = { ability = "NFix" } }
+weight = { value = 1.0, unit = "preference 0 to 1", source = "author's call: bacteria, swallowed with the sediment" }
+
+[[food]]
+food = { Strains = { ability = "Photo" } }
+weight = { value = 1.0, unit = "preference 0 to 1", source = "[LT00] read 2026-12-11: microalgae; the weight is the author's call" }
+
+[[food]]
+food = { Strains = { ability = "Shell" } }
+weight = { value = 1.0, unit = "preference 0 to 1", source = "[LT00] read 2026-12-11: microalgae (diatoms); the weight is the author's call" }
+
+[[food]]
+food = { Strains = { ability = "Graze" } }
+weight = { value = 1.0, unit = "preference 0 to 1", source = "author's call, 2026-12-11: single-celled grazers are swallowed with the sediment; the worm takes the place of the grazers' stand-in death (design 2026-12-11, section 5)" }
+
+[[food]]
+food = "Particles"
+weight = { value = 1.0, unit = "preference 0 to 1", source = "[LT00] read 2026-12-11: detritus; the weight is the author's call" }
+
+[[food]]
+food = "KeeperFood"
+weight = { value = 1.0, unit = "preference 0 to 1", source = "author's call: food that settles is detritus to it" }
+
+# The rule's dials (design 2026-12-11, section 4), in the order the rule names them. Every animal
+# inherits its parent's dials, each mutated once per brood within its range.
+
+[[dial]]
+name = "night_light"
+start = { value = 0.05, unit = "ln(1 + PAR / 100), PAR in umol photons/m2/s", source = "author's call 2026-12-11, as Tisbe's: below this it is night for its pool (more come out, none hide)" }
+min = { value = 0.005, unit = "ln(1 + PAR / 100)", source = "author's call, as Tisbe's" }
+max = { value = 0.5, unit = "ln(1 + PAR / 100)", source = "author's call, as Tisbe's" }
+
+[[dial]]
+name = "food_half"
+start = { value = 9.2e-3, unit = "ln(1 + food / 0.05), the food sensed where it stands", source = "author's call 2026-12-11: Tisbe's start (the median food sensed by copepods on surfaces); no measure for a worm" }
+min = { value = 9.2e-4, unit = "ln(1 + food / 0.05)", source = "author's call: a tenth of the start" }
+max = { value = 9.2e-2, unit = "ln(1 + food / 0.05)", source = "author's call: ten times the start" }
+
+[[dial]]
+name = "turn_most"
+start = { value = 1.5707964, unit = "radians per 10 s step, the largest turn in rich food", source = "author's call 2026-12-11 (pi/2), as Tisbe's search by staying" }
+min = { value = 0.2, unit = "radians per step", source = "author's call" }
+max = { value = 3.1415927, unit = "radians per step", source = "author's call" }
+
+[[dial]]
+name = "light_shun"
+start = { value = 0.18, unit = "ln(1 + PAR / 100)", source = "author's call 2026-12-11: about 20 umol photons/m2/s; above it a worm outside crawls down, away from the lamp (capitellids live in burrows and are not seen in the open by day; no light response of Capitella was found)" }
+min = { value = 0.02, unit = "ln(1 + PAR / 100)", source = "author's call" }
+max = { value = 1.0, unit = "ln(1 + PAR / 100)", source = "author's call" }
+
+[[dial]]
+name = "breed_reserve"
+start = { value = 0.16, unit = "reserve as a share of structural carbon", source = "body.brood_reserve" }
+min = { value = 0.16, unit = "share of structural carbon", source = "body.brood_reserve" }
+max = { value = 0.4, unit = "share of structural carbon", source = "body.reserve_max" }

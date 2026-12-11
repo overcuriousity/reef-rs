@@ -262,17 +262,18 @@ pub fn evaluation_line(world: &World) -> String {
     let grams = suggested_feed_g(world);
     match feeder.times_s.len() {
         0 if grams > 0.0 => {
-            // the share each group that lives asks, as a share of its carbon a day
+            // the share each group that lives asks, as a share of its carbon a day; a group that
+            // eats the food but is not fed for itself (the bristle worm) asks none and is left out
             let shares: Vec<String> = feeding_groups(world)
                 .iter()
                 .filter(|g| g.count > 0)
-                .map(|g| {
+                .filter_map(|g| {
                     let share = if g.group == "corals" {
                         world.params.equipment.feed_share_per_day
                     } else {
                         world.animals.defs.iter().find(|d| d.name == g.group).map_or(0.0, |d| d.body.feed_share)
                     };
-                    format!("{} {} %", g.group, (share * 1.0e8).round() / 1.0e6)
+                    (share > 0.0).then(|| format!("{} {} %", g.group, (share * 1.0e8).round() / 1.0e6))
                 })
                 .collect();
             format!(
@@ -470,9 +471,11 @@ mod tests {
     fn the_suggestion_is_the_sum_of_the_groups_under_the_cap() {
         let mut w = reef();
         let groups = feeding_groups(&w);
-        assert_eq!(groups.len(), 2, "the trochus eats no keeper food and gets no share");
+        assert_eq!(groups.len(), 3, "the trochus eats no keeper food and gets no share");
         assert_eq!((groups[0].group.as_str(), groups[0].count), ("corals", 1));
         assert_eq!((groups[1].group.as_str(), groups[1].count, groups[1].suggested_g_day), ("tisbe", 0, 0.0));
+        // the worm eats what settles of the food but is never fed for itself (feed_share 0)
+        assert_eq!((groups[2].group.as_str(), groups[2].suggested_g_day), ("capitella", 0.0));
         assert_eq!(groups[0].suggested_g_day, ration_g(&w));
         assert_eq!(suggested_feed_g(&w), groups.iter().map(|g| g.suggested_g_day).sum::<f64>());
         assert_eq!(feed_cap_g(&w), limit_g(&w));
@@ -491,8 +494,8 @@ mod tests {
         assert!(n > w.animals.list.len() && !w.animals.list.is_empty());
         let p = &w.params.equipment;
         let share = w.animals.defs[0].body.feed_share;
-        let carbon: f64 = w.animals.list.iter().map(|a| a.carbon()).sum::<f64>()
-            + w.animals.pools.iter().map(|p| p.carbon()).sum::<f64>();
+        let carbon: f64 = w.animals.list.iter().filter(|a| a.species == 0).map(|a| a.carbon()).sum::<f64>()
+            + w.animals.pools.iter().filter(|p| p.species == 0).map(|p| p.carbon()).sum::<f64>();
         let groups = feeding_groups(&w);
         assert_eq!((groups[1].group.as_str(), groups[1].count), ("tisbe", n), "real copepods, hidden ones too");
         assert!((groups[1].suggested_g_day - share * carbon / p.food_c).abs() <= 1e-12 * groups[1].suggested_g_day);
@@ -610,6 +613,7 @@ mod tests {
         let w = crate::test_world::corals(3);
         let line = evaluation_line(&w);
         assert!(line.ends_with("by the living (corals 2 %, tisbe 10 % of their carbon a day)"), "{line}");
+        assert!(w.animals.heads_of(2) > 0.0, "the worms live and are left out of the line");
     }
 
     #[test]

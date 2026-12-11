@@ -167,6 +167,10 @@ pub struct AnimalDef {
     /// (`senses::sense_rule`, the species rules) and flee; empty for one that eats no animal
     /// (owner, 2026-12-09: a predator sense for every species, used where its rule needs it).
     pub eats_animals: Vec<String>,
+    /// A deposit feeder (design 2026-12-11-stage3-patch3-detritus-loop-design.md, section 3):
+    /// it swallows the film with the sediment, so it does not spare strains that hold on firmly
+    /// (`body::reachable_c`); the film's refuge still holds. False for surface grazers.
+    pub deposit: bool,
     /// Per simulated animal: the file's per-head numbers through `per_representative`.
     pub body: AnimalBody,
     pub stages: Vec<StageDef>,
@@ -243,6 +247,18 @@ impl SpawnDef {
 /// How a swarm species hides in pools on the surfaces of rock and sand and comes out of them
 /// (design 2026-12-10-copepod-pools-design.md): the hidden animals are numbers per surface slot,
 /// those outside single animals.
+/// Where a swarm species' pools may lie (design 2026-12-11-stage3-patch3-detritus-loop-design.md,
+/// section 2).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+pub enum Reach {
+    /// The surface slots of rock and sand and the rock's face, where an animal can stand (Tisbe).
+    #[default]
+    Surface,
+    /// Those and every rock slot (porous and inside) and sand slot of both layers: a burrowing
+    /// animal (the bristle worm). Its pools breathe their slot's pore water.
+    Burrow,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PoolDef {
@@ -254,6 +270,9 @@ pub struct PoolDef {
     pub night_emerge: f64,
     /// The rate hidden animals crawl to one neighbouring pool, per day.
     pub diffuse_per_day: f64,
+    /// Where its pools may lie; a plain name in the file, `Surface` when left out.
+    #[serde(default)]
+    pub reach: Reach,
 }
 
 #[derive(Deserialize)]
@@ -287,6 +306,8 @@ struct AnimalFile {
     pool: Option<PoolDef>,
     #[serde(default)]
     eats_animals: Vec<String>,
+    #[serde(default)]
+    deposit: bool,
     body: AnimalBody,
     #[serde(rename = "stage")]
     stages: Vec<StageDef>,
@@ -365,7 +386,7 @@ impl AnimalDef {
         }
         for at in ["spawn", "pool"] {
             if let Some(toml::Value::Table(t)) = table.get_mut(at) {
-                let keys: Vec<String> = t.keys().cloned().collect();
+                let keys: Vec<String> = t.keys().filter(|k| k.as_str() != "reach").cloned().collect();
                 let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
                 plain_keys(t, &keys, at)?;
             }
@@ -408,6 +429,7 @@ impl AnimalDef {
             pool: f.pool,
             represents: f.represents,
             eats_animals: f.eats_animals,
+            deposit: f.deposit,
             body: f.body.per_representative(f.represents),
             stages: f.stages,
             diet: Diet { foods: f.foods.into_iter().map(|e| (e.food, e.weight)).collect() },
@@ -602,13 +624,14 @@ pub fn check_eaten(defs: &[AnimalDef]) -> Result<(), String> {
     Ok(())
 }
 
-/// The animal species compiled into the program, with their sheets: the copepod Tisbe and the
-/// trochus snail, in that order (the order `Animal::species` counts them). A file that does not
+/// The animal species compiled into the program, with their sheets: the copepod Tisbe, the
+/// trochus snail and the bristle worm Capitella, in that order (the order `Animal::species` counts them). A file that does not
 /// fit stops the program here, named.
 pub fn built_in_animals() -> Vec<AnimalDef> {
-    let files: [(&str, &str); 2] = [
+    let files: [(&str, &str); 3] = [
         (include_str!("../../animals/tisbe/species.toml"), include_str!("../../animals/tisbe/sheet.toml")),
         (include_str!("../../animals/trochus/species.toml"), include_str!("../../animals/trochus/sheet.toml")),
+        (include_str!("../../animals/capitella/species.toml"), include_str!("../../animals/capitella/sheet.toml")),
     ];
     let defs = files
         .iter()
@@ -685,9 +708,29 @@ mod tests {
     }
 
     #[test]
+    fn capitella_loads_and_validates() {
+        let all = built_in_animals();
+        let c = all.iter().find(|d| d.name == "capitella").expect("built in");
+        assert_eq!((c.plan, c.represents, c.rule, c.deposit), (AnimalPlan::Swarm, 1, Some(Rule::Capitella), true));
+        assert_eq!(c.latin, "Capitella sp.");
+        assert_eq!(c.pool.as_ref().map(|p| p.reach), Some(Reach::Burrow));
+        let names: Vec<&str> = c.dials.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, Rule::Capitella.dial_names());
+        assert_eq!(names, ["night_light", "food_half", "turn_most", "light_shun", "breed_reserve"]);
+        c.validate().unwrap();
+        assert_eq!(c.body.speed_swim, 0.0, "it does not swim");
+        assert!(c.body.sink_speed > 0.0);
+        let graze = c.diet.foods.iter().find(|(f, _)| *f == Food::Strains { ability: Ability::Graze }).map(|(_, w)| *w);
+        assert!(graze.is_some_and(|w| w >= 0.5), "it eats the grazer strains (the stand-in's place)");
+        assert!(c.diet.foods.iter().any(|(f, w)| *f == Food::Particles && *w > 0.0));
+        assert!(c.eats_animals.is_empty());
+        assert!(!c.sheet.summary.is_empty());
+    }
+
+    #[test]
     fn trochus_loads_as_a_forager() {
         let all = built_in_animals();
-        assert_eq!(all.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["tisbe", "trochus"]);
+        assert_eq!(all.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["tisbe", "trochus", "capitella"]);
         let t = &all[1];
         assert_eq!((t.plan, t.represents, t.rule), (AnimalPlan::Forager, 1, Some(Rule::Trochus)));
         assert_eq!(t.body.c_adult, 2.0e-3);

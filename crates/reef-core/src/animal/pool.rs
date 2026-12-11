@@ -420,7 +420,7 @@ pub fn release(
 /// order, at the first cell of its site. Matter is conserved. For tests and probes that need
 /// copepods outside at once; the tank's own step releases them by `emerge_per_day`.
 pub fn bring_out(w: &mut crate::world::World, n: usize) {
-    let (sites, _) = w.pool_sites();
+    let (sites, _, _) = w.pool_sites();
     let mut rng = Rng::new(w.cfg.seed ^ 0xA41E_0004, w.step, 0);
     let scent_sigma = w.params.animal.scent_individual as f32;
     let mut out = 0;
