@@ -111,3 +111,35 @@ fn detritus_probe() {
     }
     assert!(w.drift_since(start) < 1e-9, "the books close: drift {}", w.drift_since(start));
 }
+
+/// Makes a variant of the default tank for the cause search of patch 3's findings (owner,
+/// 2026-12-11; run on demand only):
+///
+/// OUT=tank.world DEAD_C_SCALE=1.0 WORMS=1 AMPHIPODS=1 cargo test -p reef-core --release --test detritus_probe -- --ignored --nocapture make_variant
+///
+/// The tank of `reef new --seed 7 --start-unix 0`, with the live rock's dead material
+/// (`live_rock.dead_c`) scaled by `DEAD_C_SCALE`, and the worms' and the amphipods' seeding
+/// densities kept (1) or set to none (0). It prints the dead material left in the pores.
+#[test]
+#[ignore]
+fn make_variant() {
+    let env = |k: &str, d: f64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    let mut params = reef_core::params::Params::default_params();
+    params.live_rock.dead_c *= env("DEAD_C_SCALE", 1.0);
+    params.animal.worms_per_l_rock *= env("WORMS", 1.0);
+    params.animal.amphipods_per_l_rock *= env("AMPHIPODS", 1.0);
+    let cfg = reef_core::config::WorldConfig { length_cells: 216, depth_m: 0.65, seed: 7 };
+    let w = World::create(cfg, params, 0).unwrap();
+    let pom = by_place(&w, &|slot| w.pore.f[Field::PomC as usize][slot]);
+    let heads: Vec<String> = w
+        .animals
+        .defs
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| d.pool.is_some())
+        .map(|(sp, d)| format!("{} {:.0}", d.name, w.animals.heads_of(sp as u16)))
+        .collect();
+    println!("pom rock {:.4} sand {:.4} | {}", pom[0] + pom[1], pom[2] + pom[3], heads.join(", "));
+    let out = std::env::var("OUT").expect("OUT names the tank to write");
+    reef_core::save::save(&w, std::path::Path::new(&out)).unwrap();
+}
