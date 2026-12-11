@@ -5383,6 +5383,49 @@ mod tests {
     }
 
     #[test]
+    fn worm_pools_eat_grazer_strains_in_insides_and_deep_sand() {
+        let mut w = crate::testutil::small_world(3);
+        let cache = Box::new(w.build_cache());
+        w.sync_pools(&cache);
+        let sp = w.animals.defs.iter().position(|d| d.name == "capitella").unwrap() as u16;
+        let kind_of = |w: &World, slot: usize| match w.slot_place(slot) {
+            SlotPlace::Rock(s) => Some(w.grid.kind(w.grid.cell_of(s).0, w.grid.cell_of(s).1)),
+            SlotPlace::Front(s) => Some(w.front.kind(w.front.cell_of(s).0, w.front.cell_of(s).1)),
+            SlotPlace::Glass(_) => None,
+        };
+        let held: Vec<usize> =
+            w.animals.pools.iter().filter(|p| p.species == sp).map(|p| p.slot as usize).collect();
+        let inside = *held.iter().find(|&&s| w.is_inside(s) && kind_of(&w, s) == Some(CellKind::Rock)).unwrap();
+        let depth = |w: &World, slot: usize| match w.slot_place(slot) {
+            SlotPlace::Rock(s) => w.grid.cell_of(s).1,
+            SlotPlace::Front(s) => w.front.cell_of(s).1,
+            SlotPlace::Glass(_) => 0,
+        };
+        let sand = *held
+            .iter()
+            .filter(|&&s| kind_of(&w, s) == Some(CellKind::Sand))
+            .max_by_key(|&&s| depth(&w, s))
+            .expect("a worm pool in the sand");
+        let def = w.animals.defs[sp as usize].clone();
+        let i = w.reg.strains.iter().position(|s| crate::animal::body::film_weight(&def.diet, s) > 0.0).unwrap();
+        for slot in [inside, sand] {
+            w.reg.strains[i].pore_c[slot] = 10.0 * w.params.microbe.graze_refuge * cache.vol.crowd_m3[slot];
+        }
+        let empty = w.clone();
+        for p in w.animals.pools.iter_mut().filter(|p| p.species == sp && (p.slot as usize == inside || p.slot as usize == sand)) {
+            let c = 100.0 * def.body.c_adult;
+            p.adult = crate::animal::pool::Heads { n: 100.0, c, reserve: 0.3 * c, harm: 0.0 };
+        }
+        let (mut fed, mut alone) = (w, empty);
+        fed.pools_turn(&cache);
+        alone.pools_turn(&cache);
+        for slot in [inside, sand] {
+            let (with, without) = (fed.reg.strains[i].pore_c[slot], alone.reg.strains[i].pore_c[slot]);
+            assert!(with < without, "slot {slot}: {with} with worms against {without} without");
+        }
+    }
+
+    #[test]
     fn a_burrow_pool_breathes_and_gives_off_in_its_pore_water() {
         let (mut w, cache, _, slot) = inside_pool_world(1000.0);
         let (o2, tan) = (Field::O2 as usize, Field::Tan as usize);
