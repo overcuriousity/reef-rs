@@ -1,16 +1,16 @@
-# Stage 3, patch 3a: bristle worms in rock and sand, and the stand-in lifted Implementation Plan
+# Stage 3, patch 3a: bristle worms in rock and sand, and the stand-in removed Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A deposit-feeding bristle worm (*Capitella* sp.) lives as pools in every rock inside and
-sand slot and as about 1 % single animals on surfaces; it swallows detritus with its microbes, and
-where it lives the grazer strains' stand-in death is lifted.
+sand slot and as about 1 % single animals on surfaces; it swallows detritus with its microbes; the
+grazer strains' stand-in death is removed everywhere (owner, 2026-12-11).
 
 **Architecture:** The copepods' pools gain a second reach, `Burrow`: sites without fine cells in
 rock insides and sand, joined by the pairs transport already uses; a burrow pool breathes and gives
 off in its slot's pore water. A species flag makes grazing non-selective (deposit feeding). The
 worm is a new rule species with its own file; seeding becomes one function for every swarm
-species; the stand-in follows the worms as the glass's follows the glass walkers.
+species and also gives a migrated tank a few worms; the stand-in death is deleted from the code.
 
 **Tech Stack:** Rust workspace (`reef-core`, `reef`), postcard saves frozen per format in
 `crates/reef-core/src/save/vN.rs`, the page in `crates/reef/client/js/`, release builds only.
@@ -31,8 +31,9 @@ species file: `docs/tasks/2026-12-11-capitella-sources.md`.
   count.
 - Tisbe and the trochus behave exactly as before: their pools, sites, pairs and rules do not
   change.
-- Save format 23 → 24; a format-23 tank upgrades with no worms. The wire protocol stays 11 unless
-  a task changes a message's shape.
+- Save format 23 → 24; a format-23 tank upgrades with a few worms (1 % of a new tank's density)
+  and no amphipods (owner, 2026-12-11). The wire protocol stays 11 unless a task changes a
+  message's shape.
 - Commit messages end with the session's attribution lines; no model names in commits or code.
 
 ## Review Focus
@@ -42,11 +43,11 @@ species file: `docs/tasks/2026-12-11-capitella-sources.md`.
 - A rock cell turned to rock by dead skeleton, or a slot renumbered (`turn_to_rock`): burrow pools
   must follow their slots or be returned to the water with their matter, as surface pools are
   (Task 2 test `burrow_pools_survive_a_renumbering_with_their_matter`).
-- Every worm dies: the stand-in returns in insides and deep sand on the next cache build
-  (Task 7 test `the_stand_in_returns_when_the_last_worm_dies`).
-- A tank with `worms_per_l_rock = 0` (or an upgraded format-23 tank): Tisbe-only behaviour and
-  bytes unchanged apart from the new parameter (Task 6 test
-  `a_tank_without_worms_steps_as_format_23_did`).
+- A format-23 tank with almost no pore particles left: the migration's worms are capped at half
+  of them, never more, and the books close (Task 6 test
+  `migration_seeds_few_worms_and_never_more_than_half_the_dead_material`).
+- A tank with no worms and no glass walker: grazer strains have no crowding death anywhere and
+  the step stays finite and balanced (Task 7 test `grazers_have_no_crowding_death_anywhere`).
 - A front-layer rock inside or sand slot: burrow sites and pairs exist in both layers, never
   across the front and rock layers except where surface pools already cross (Task 2 test
   `burrow_pairs_stay_within_their_layer`).
@@ -213,6 +214,9 @@ species file: `docs/tasks/2026-12-11-capitella-sources.md`.
 - Test: `world.rs`, `save/mod.rs` tests
 
 **Interfaces:**
+- Produces: `pub const MIGRATED_WORM_SHARE: f64 = 0.01` in `world.rs` (author's call, owner's
+  "a small amount", 2026-12-11) and `World::seed_worms_share(&mut self, share: f64)` used by the
+  v23 upgrade (worms only, at `share` of the new tank's count, paid as `seed_swarms` pays).
 - Produces: `World::seed_swarms(&mut self)`: for every swarm species with a pool and a density
   (`copepods_per_l_rock` for `tisbe`, `worms_per_l_rock` for `capitella`) in species order, the
   real count × rock litres into its pools in equal shares as adults with a quarter of their
@@ -225,39 +229,42 @@ species file: `docs/tasks/2026-12-11-capitella-sources.md`.
 
 - [ ] **Step 1: Write the failing tests:** `seeding_pays_every_swarm_from_dead_material` (total
   C/N/P before = after, worms in insides and sand only); `seeding_scales_all_species_alike_when_dead_material_is_short`;
-  `a_tank_without_worms_steps_as_format_23_did` (with `worms_per_l_rock = 0`, the 400-step small
-  world's bytes written as format 23 equal the old pin of
-  `the_step_is_unchanged_by_the_review_fixes`); `format_23_upgrades_with_no_worms` (a format-23
-  file loads, its notes end with `v23::NOTE`, no pool or animal of `capitella`).
+  `format_23_upgrades_with_a_few_worms` (a format-23 file loads, its notes end with `v23::NOTE`,
+  capitella heads in pools = `MIGRATED_WORM_SHARE` × `worms_per_l_rock` × rock litres to 1e-9
+  relative, no single worm, books closed, every other byte of state as before but the pore
+  particles that paid); `migration_seeds_few_worms_and_never_more_than_half_the_dead_material`.
 - [ ] **Step 2: Run** them — fail.
 - [ ] **Step 3: Implement;** re-pin `the_step_is_unchanged_by_the_review_fixes` and
   `the_daytime_step_is_unchanged` with a comment saying why (the parameter's bytes and the worms
-  the small world now seeds), as the format-23 entry did.
+  the small world now seeds), as the format-23 entry did. `v23::World::upgrade` builds the
+  program's world and calls `seed_worms_share(MIGRATED_WORM_SHARE)`; `v23::NOTE` says so.
 - [ ] **Step 4: Run** both suites — pass; note the time.
 - [ ] **Step 5: Commit** "Live rock brings bristle worms; format 24".
 
-### Task 7: The stand-in follows the worms
+### Task 7: The stand-in death is removed
 
 **Files:**
-- Modify: `crates/reef-core/src/world.rs` (`build_cache`'s `stand_in`, `pools_turn` returns
-  whether the tank's worm presence changed; the step drops the cache then, as for glass walkers)
-- Modify: the doc comments of `Cache::stand_in` and `CellEnv::stand_in` (`metabolism.rs`)
-- Test: `world.rs` tests
+- Modify: `crates/reef-core/src/metabolism.rs` (delete `CellEnv::stand_in` and the crowding term;
+  delete or rewrite the tests that pinned it: `every_budget...` helpers lose the field)
+- Modify: `crates/reef-core/src/world.rs` (delete `Cache::stand_in`, its build, the
+  `foragers_turn` return value's use for the glass's stand-in if nothing else needs it, and the
+  field where `CellEnv` is built)
+- Modify: `crates/reef-core/src/params.rs`, `crates/reef-core/params/default.toml` (delete
+  `microbe.graze_crowding`); `save/v23.rs` keeps it in the frozen params and drops it on upgrade
+  (this task lands after Task 6, inside format 24)
+- Modify: `docs/superpowers/specs/2026-12-02-reef-rs-design.md` section 6.4 and the cast design
+  3b: one line each, "removed everywhere (owner, 2026-12-11)"
+- Test: `metabolism.rs`, `world.rs` tests
 
-**Interfaces:**
-- `World::burrowers_alive(&self) -> bool`: any heads of a `Burrow` species in pools or the list.
-- While true, `stand_in` is false at every rock inside and sand slot of both layers; the glass
-  rule is unchanged.
-
-- [ ] **Step 1: Write the failing tests:** `the_stand_in_is_lifted_where_worms_live` (cache of a
-  seeded small world: every rock inside and sand slot `false`);
-  `the_stand_in_returns_when_the_last_worm_dies` (remove every worm head, step once: those slots
-  `true` again); `a_dense_grazer_in_a_rock_inside_dies_no_faster_with_worms` (as the metabolism
-  test does for surfaces).
-- [ ] **Step 2: Run** — fail.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** both suites — pass.
-- [ ] **Step 5: Commit** "The grazers' stand-in death is lifted wherever worms live".
+- [ ] **Step 1: Write the failing test** `grazers_have_no_crowding_death_anywhere`: a dense
+  grazer strain (1e-6 vs 1e-9 mol C) in a rock inside, deep sand, a surface and a glass tile of a
+  tiny world without worms or glass walkers: lysis per mol C equal at both densities to 1e-9
+  relative in every place.
+- [ ] **Step 2: Run** it — fail.
+- [ ] **Step 3: Delete** the mechanism; `cargo build --release` with no warnings.
+- [ ] **Step 4: Run** both suites — pass; re-pin the two step pins once more with the reason in
+  their comments.
+- [ ] **Step 5: Commit** "The grazers' stand-in death is removed everywhere".
 
 ### Task 8: The keeper sees the worms
 
@@ -285,8 +292,7 @@ sites into the cell of their slot.
 ### Task 9: Record and measure
 
 **Files:** `docs/params-changelog.md`, `docs/gates-stage3.md`, `docs/roadmap.md` (section 9: patch
-3a done), `docs/superpowers/specs/2026-12-02-reef-rs-design.md` section 6.4 (the stand-in follows
-the worms).
+3a done), `docs/handoff-stage3-patch3.md` (3a's state, then the notes for 3b already there).
 
 - [ ] **Step 1:** Speed on the reference tank, as the earlier entries of `gates-stage3.md`:
   `reef new --seed 7`, `reef bench --steps 780`, 2 threads, each file twice, before (master) and

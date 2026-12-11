@@ -28,8 +28,8 @@ films are eaten bare without the stand-in, and how many of each species live.
   water, at the fine cells where an animal stands.
 - **Deposit feeding.** Worms swallow detritus with its microbes: pore particles and the strains
   of films, without the selectivity a surface grazer has (section 3).
-- **The stand-in death is removed** in rock insides and deep sand once worms cover them
-  (section 5).
+- **The stand-in death is removed** everywhere, whether or not any animal lives in a place
+  (owner, 2026-12-11; section 5).
 - **The live rock brings both species**; their matter is paid from `live_rock.dead_c` as the
   copepods' is, so the tank's organic load stays as calibrated (cast design 4).
 - **The books close** through every pool step, exchange, seeding and migration; runs are the
@@ -49,9 +49,8 @@ films are eaten bare without the stand-in, and how many of each species live.
   of both are born into the parent's pool (or beside a single parent), as Tisbe's are
   (author's call, to be checked against the species sources).
 - No keeper action for either species: they cannot be bought or removed (framework design 9).
-- No migration of today's tanks to hold the new species: a tank of format 23 upgrades with none,
-  as format 13 upgraded with no copepods (`save/v13.rs`). The public tank gets the cast with the
-  fresh tank at the end of stage 3 (cast design 4). No side-world multi-day check of patch 2.
+- No amphipods in migrated tanks (they come with the fresh tank, cast design 4). Worms do come:
+  see section 6. No side-world multi-day check of patch 2 (owner, 2026-12-11).
 
 ## Anti-goals
 
@@ -61,7 +60,6 @@ films are eaten bare without the stand-in, and how many of each species live.
 - Matter made or lost; a run that depends on the thread count.
 - A value chosen after an outcome was seen: every new number is in `docs/params-changelog.md`
   before any run that uses it (master spec 13).
-- Removing the stand-in before the worms' tests show they eat the grazer strains where it was.
 
 ## Constraints
 
@@ -164,15 +162,13 @@ branches.
 
 ### 5. Removing the stand-in
 
-- The stand-in death of the grazer strains (`CellEnv::stand_in`, `metabolism.rs` crowding)
-  is lifted in rock insides and deep sand while the tank holds any worm (pool heads or single
-  animals), as the glass's is lifted while a glass walker lives (author's call: a tank whose
-  worms all died gets the stand-in back in those places rather than unchecked grazers; this
-  keeps the rule of patch 2 for the glass and narrows the cast design's "removed everywhere" to
-  "wherever an animal reaches").
-- Tisbe's places (open water, surfaces, the top of the sand) keep their lifted stand-in as now.
-- Order of work: the worms first, with a unit test that their pools eat grazer strains in an
-  inside and a deep sand slot; only then the stand-in is lifted there.
+- **Removed, unconditionally (owner, 2026-12-11).** The stand-in death of the grazer strains
+  (`CellEnv::stand_in`, the crowding term in `metabolism.rs`, `Cache::stand_in`, the parameter
+  `microbe.graze_crowding`) goes from the code, in every place, the glass included, whether or
+  not any animal lives in the tank. A tank whose worms or glass walkers died has unchecked grazer
+  strains there; that is the tank's physics, and a finding where it matters.
+- The worms' unit test that their pools eat grazer strains in an inside and a deep sand slot
+  stays, as the check that the animal now standing in for the stand-in does so.
 
 ### 6. Seeding a new tank
 
@@ -185,6 +181,10 @@ branches.
   than half of it, so the order of species does not change who is seeded.
 - `create_without_rock_foragers` (the corals' hatchery side worlds) seeds the swarms as it
   seeds copepods today.
+- **Migrated tanks get a few worms (owner, 2026-12-11), which then multiply.** The upgrade from
+  format 23 seeds worms as a new tank does, at a small share of the new tank's density
+  (author's call: 1 %, `MIGRATED_WORM_SHARE`), paid from the pore particles as seeding is. No
+  amphipods are added on migration.
 
 ### 7. Names to confirm
 
@@ -199,9 +199,9 @@ branches.
 
 ### 8. Save, wire, picture
 
-- **Format 24**: the species list gains the two species; pools may sit on burrow sites; nothing
-  else of the state changes. Format 23 is frozen in `save/v23.rs`; a format-23 tank upgrades
-  with neither species and no pools of them (non-goals).
+- **Format 24**: the parameters gain `worms_per_l_rock` (3b: `amphipods_per_l_rock`) and lose
+  `microbe.graze_crowding`; pools may sit on burrow sites. Format 23 is frozen in `save/v23.rs`;
+  a format-23 tank upgrades with a few worms (section 6) and no amphipods.
 - **Wire protocol** + 1: single animals of the new species are sent as Tisbe's are; the animals
   layer's density per species includes the burrow pools.
 - **Pixel art** for both, drawn in code beside Tisbe's (`js/`), judged against photographs; the
