@@ -250,11 +250,6 @@ pub(crate) struct Cache {
     lifting: Vec<(u32, f64)>,
     mix: Vec<(u32, u32, f64)>,
     surface: Vec<(usize, f64)>,
-    /// Whether the grazer strains of a slot still die of their own crowding, the stand-in for
-    /// the animals that eat them (`CellEnv::stand_in`): true in rock insides and deep sand,
-    /// false on the slots of `surface` that animals graze (not the glass, which none reaches
-    /// yet). One entry per slot.
-    stand_in: Vec<bool>,
     /// (back, inside) and (face, inside) of every rock cell with their conductances, for the
     /// creep of films between them (`dynamics::creep_pairs`).
     creep_inside: Vec<(u32, u32, f64)>,
@@ -1701,11 +1696,9 @@ impl World {
                     };
                     return Err(CommandError::Refused(why));
                 };
-                let walkers = self.animals.forager_count(true);
                 let f = self.animals.foragers.remove(k);
                 self.ledger.exported.add(crate::inventory::biomass_elements().scaled(f.a.carbon()));
                 self.ledger.exported.add(crate::animal::shell_elements(f.shell_mol));
-                self.walkers_changed(walkers);
                 self.events.push(Event::AnimalRemoved { id, step: self.step });
             }
         }
@@ -1783,21 +1776,11 @@ impl World {
         f.a.heading = (rng.unit() * std::f64::consts::TAU) as f32;
         let sigma = self.params.animal.scent_individual as f32;
         f.a.signature = std::array::from_fn(|_| sigma * rng.gauss() as f32);
-        let walkers = self.animals.forager_count(true);
         self.ledger.imported.add(crate::inventory::biomass_elements().scaled(f.a.carbon()));
         self.ledger.imported.add(crate::animal::shell_elements(f.shell_mol));
         self.animals.next_id += 1;
         self.animals.foragers.push(f);
-        self.walkers_changed(walkers);
         Ok(id)
-    }
-
-    /// Drops the cache when the count of glass walkers crossed 0 from `before` (the glass's
-    /// stand-in grazer is lifted only while one lives, `build_cache`).
-    fn walkers_changed(&mut self, before: usize) {
-        if (before > 0) != (self.animals.forager_count(true) > 0) {
-            self.cache = None;
-        }
     }
 
     pub(crate) fn build_cache(&self) -> Cache {
@@ -1864,13 +1847,6 @@ impl World {
             let share = crate::glass::open_share(front, Some(&filled_front), t);
             (share > 0.0).then(|| (glass + t, share * tile_m2 / vol.face_m2))
         }));
-        let mut stand_in = vec![true; self.n_slots()];
-        // the glass's grazers keep their stand-in death there unless an animal that walks the
-        // glass lives in the tank (cast design, section 3b)
-        let walkers = self.animals.forager_count(true) > 0;
-        for &(slot, _) in surface.iter().filter(|(slot, _)| walkers || *slot < glass) {
-            stand_in[slot] = false;
-        }
         let (pool_sites, pool_pairs, burrow_pairs) = self.pool_sites();
         let mut cache = Cache {
             pool_sites,
@@ -1885,7 +1861,6 @@ impl World {
             lifting,
             mix,
             surface,
-            stand_in,
             creep_inside: {
                 let mut inside = creep_pairs(&self.grid, &vol, p);
                 inside.extend(creep_pairs(front, &front_vol, p).into_iter().map(|(a, b, k)| (a + base, b + base, k)));
@@ -2466,24 +2441,24 @@ impl World {
     /// breathe at most `coral.uptake_share` of the open water's oxygen in a body step, by what
     /// each asks.
     /// Last, on the body steps, the open water's gametes and larvae (`water_turn`).
-    pub(crate) fn animals_turn(&mut self, cache: &Cache) -> bool {
+    pub(crate) fn animals_turn(&mut self, cache: &Cache) {
         let dt_s = COR_EVERY as f64 * DT_S;
         let o2_share = if self.step % COR_EVERY == 2 { self.open_water_o2_share(dt_s) } else { 1.0 };
         self.swarm_turn(cache, o2_share);
         if self.step % COR_EVERY == 2 {
             self.pools_turn_with_o2(cache, o2_share);
         }
-        let walkers = self.foragers_turn(cache, o2_share);
-        let settled = self.step % COR_EVERY == 2 && self.water_turn(cache.vol.pool_m3, o2_share);
-        walkers || settled
+        self.foragers_turn(cache, o2_share);
+        if self.step % COR_EVERY == 2 {
+            self.water_turn(cache.vol.pool_m3, o2_share);
+        }
     }
 
     /// One coral step of the open water's gametes and larvae (`animal::larvae::step_water`):
     /// what eggs and larvae burnt is booked as the body's burning is, the dead become particles,
     /// and the settlers become young foragers (`place_settler`). Settled larvae that find no
-    /// place, or meet a full tank (`animal.max_foragers`), go back adrift. Returns whether the
-    /// count of living glass walkers went from none to some.
-    fn water_turn(&mut self, pool_m3: f64, o2_share: f64) -> bool {
+    /// place, or meet a full tank (`animal.max_foragers`), go back adrift.
+    fn water_turn(&mut self, pool_m3: f64, o2_share: f64) {
         use crate::animal::larvae::{drop_empty, step_water_with_o2};
         let dt_s = COR_EVERY as f64 * DT_S;
         // Empty aragonite shells dissolve slowly when water is under-saturated (omega < 1).
@@ -2515,9 +2490,8 @@ impl World {
         }
         let water = &self.animals.water;
         if water.cohorts.is_empty() && water.sperm.iter().all(|&s| s == 0.0) {
-            return false;
+            return;
         }
-        let walkers_before = self.animals.forager_count(true) > 0;
         let out = step_water_with_o2(&mut self.animals.water, &self.animals.defs, pool_m3, self.temp_c, dt_s, o2_share);
         let b = out.burnt_c;
         self.pool[Field::O2 as usize] -= b;
@@ -2543,7 +2517,6 @@ impl World {
             c.larvae += back;
         }
         drop_empty(&mut self.animals.water);
-        walkers_before != (self.animals.forager_count(true) > 0)
     }
 
     /// One young forager from `represents` settled larvae of cohort `i`, on a surface of the
@@ -2747,18 +2720,16 @@ impl World {
     /// steps, in forager order, each eats (on the glass the film of its tile, `graze_slot`; elsewhere
     /// `intake`), breathes, grows and may die (`body_step`, booked as the swarm's). The foragers
     /// together breathe at most `coral.uptake_share` of the open water's oxygen in a body step, by
-    /// what each asks. Returns whether the count of living glass walkers went to or from 0, so that
-    /// the caller drops the cache (the glass's stand-in follows it).
-    fn foragers_turn(&mut self, cache: &Cache, o2_share: f64) -> bool {
+    /// what each asks.
+    fn foragers_turn(&mut self, cache: &Cache, o2_share: f64) {
         use crate::animal::brain::{S_OUT, SOUT_BREED, SOUT_EAT};
         use crate::animal::crawl::move_forager;
         use crate::animal::motion::Moved;
         use crate::animal::senses::sense_forager;
         use crate::animal::species::AnimalPlan;
         if self.animals.foragers.is_empty() {
-            return false;
+            return;
         }
-        let walkers_before = self.animals.forager_count(true) > 0;
         let mut foragers = std::mem::take(&mut self.animals.foragers);
         let world = &*self;
         let moved: Vec<([f32; S_OUT], Moved)> = foragers
@@ -2812,7 +2783,6 @@ impl World {
             kept = alive;
         }
         self.animals.foragers = kept;
-        walkers_before != (self.animals.forager_count(true) > 0)
     }
 
     /// One body step of forager `f` (`foragers_turn`) by its eating output `eat` and its
@@ -3063,11 +3033,8 @@ impl World {
         let pool_m3 = cache.vol.pool_m3;
         self.light_turn(&mut cache, pool_m3);
         let shapes_changed = self.corals_turn(&cache, pool_m3, Some(water));
-        let walkers_changed = self.animals_turn(&cache);
+        self.animals_turn(&cache);
         let mut cache = Some(cache);
-        if walkers_changed {
-            cache = None;
-        }
         // (the skeleton's turn comes whether or not a shape changed in this step, as in `step`)
         let to_rock = self.step % STEPS_PER_DAY == FLOW_AT && self.skeleton_to_rock();
         if shapes_changed || to_rock {
@@ -4167,7 +4134,6 @@ impl World {
             prey_c: 0.0,
             sheltered_c: self.params.microbe.graze_refuge * crowd_m3,
             grip: 1.0,
-            stand_in: cache.stand_in.get(slot).copied().unwrap_or(true),
         }
     }
 
@@ -4350,7 +4316,6 @@ impl World {
                 prey_c: 0.0,
                 sheltered_c: 0.0,
                 grip: 0.0,
-                stand_in: false,
             };
             place(
                 &self.reg.strains,
@@ -4409,7 +4374,7 @@ impl World {
         // 5a to 5c. The corals.
         let shapes_changed = self.corals_turn(&cache, pool_m3, None);
         // 5e. The animals.
-        let walkers_changed = self.animals_turn(&cache);
+        self.animals_turn(&cache);
 
         // 6. Settling, release and the slow creep of films.
         attach_detach_with(&mut self.reg, &attach_pool, &cache.attach_slot, &cache.surface, &cache.vol, &self.params);
@@ -4465,9 +4430,6 @@ impl World {
         }
         if shapes_changed {
             cache = None; // the lists follow the shapes on the next step
-        }
-        if walkers_changed {
-            cache = None; // the glass's stand-in follows whether a glass walker lives
         }
 
         self.step += 1;
@@ -4557,6 +4519,7 @@ mod tests {
     /// Re-pinned on 2026-12-09 (format 15, owner): a second stream turbine high on the left wall (one pump more, a longer file), the parameters `hydro.upper_turnover_per_h` and `hydro.rock_top_share` (16 bytes more), and the rock narrowing upward in the water's solve.
     /// Re-pinned on 2026-12-10 (format 22, species audit fixes): diatom silica stored in microbial biomass (`Strain::{pool_si, pore_si}`), Trochus CaCO3 shells and empty shells, sexual Tisbe mating, animal stress floor and smooth healing, swimmer flow resampling, coral Alk demand and non-aggressive Xenia, and 1-cell Pocillopora recruits.
     /// Re-pinned on 2026-12-11 (format 23): the current carries its eddy viscosity (`Current::nu_t`, a longer file); written without it (as format 22) the bytes are the earlier pin's, so the step is unchanged.
+    /// Re-pinned on 2026-12-11 (format 24, stage 3 patch 3a): the grazers' stand-in death is removed everywhere (`microbe.graze_crowding` gone, 8 bytes less), so grazer strains in rock insides, deep sand and on the glass no longer die of their own crowding. The worms' parameter and pools did not move the pin: the animals' parameters are cut out, and the small world seeds no worms.
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -4564,7 +4527,7 @@ mod tests {
             w.step();
         }
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (2_095_586, 1_849_296_547));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (2_095_578, 4_292_287_568));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -4617,6 +4580,7 @@ mod tests {
     /// Re-pinned on 2026-12-09 (format 15, owner): a second stream turbine high on the left wall (one pump more, a longer file), the parameters `hydro.upper_turnover_per_h` and `hydro.rock_top_share` (16 bytes more), and the rock narrowing upward in the water's solve.
     /// Re-pinned on 2026-12-10 (format 22, species audit fixes): diatom silica stored in microbial biomass (`Strain::{pool_si, pore_si}`), Trochus CaCO3 shells and empty shells, sexual Tisbe mating, animal stress floor and smooth healing, swimmer flow resampling, coral Alk demand and non-aggressive Xenia, and 1-cell Pocillopora recruits.
     /// Re-pinned on 2026-12-11 (format 23): the current carries its eddy viscosity (`Current::nu_t`, a longer file); written without it (as format 22) the bytes are the earlier pin's, so the step is unchanged.
+    /// Re-pinned on 2026-12-11 (format 24, stage 3 patch 3a): the grazers' stand-in death is removed everywhere (`microbe.graze_crowding` gone, 8 bytes less), so grazer strains in rock insides, deep sand and on the glass no longer die of their own crowding. The worms' parameter and pools did not move the pin: the animals' parameters are cut out, and the small world seeds no worms.
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -4629,7 +4593,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (2_095_610, 2_639_023_684));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (2_095_602, 3_590_333_851));
     }
 
     #[test]
@@ -5825,30 +5789,28 @@ mod tests {
     }
 
     #[test]
-    fn grazer_crowding_death_is_gone_in_open_water_and_on_surfaces_and_stays_inside() {
+    fn grazers_have_no_crowding_death_anywhere() {
+        use crate::strain::{Ability, Pigment};
         let w = crate::testutil::small_world(3);
+        assert!(w.animals.pools.iter().all(|p| p.heads() == 0.0) && w.animals.foragers.is_empty(), "no worms, no walkers");
         let cache = w.build_cache();
         let surface: std::collections::BTreeSet<usize> = cache.surface.iter().map(|(s, _)| *s).collect();
-        let (mut insides, mut deep) = (0, 0);
-        // (the glass keeps the stand-in while no glass walker lives: the_glass_loses_its_stand_in_only_while_a_glass_walker_lives)
-        for slot in 0..w.glass_base() {
-            let env = w.film_env(&cache, slot, [0.0; N_FIELDS], 0.0);
-            if surface.contains(&slot) {
-                assert!(!env.stand_in, "slot {slot} is grazed by animals");
-            } else {
-                assert!(env.stand_in, "slot {slot}");
-                if w.is_inside(slot) {
-                    insides += 1;
-                } else {
-                    deep += 1;
-                }
-            }
+        let inside = (0..w.glass_base()).find(|&s| w.is_inside(s)).unwrap();
+        let deep = (0..w.glass_base()).find(|&s| !surface.contains(&s) && !w.is_inside(s)).unwrap();
+        let face = *surface.iter().next().unwrap();
+        let glass = w.glass_base() + first_open_tile(&w);
+        let graze = Ability::Graze.bit();
+        let mut x = [0.0f32; crate::net::N_OUT];
+        x[Ability::Graze as usize] = 1.0;
+        let mut conc = [0.0; N_FIELDS];
+        conc[Field::O2 as usize] = 0.2;
+        for slot in [inside, deep, face, glass] {
+            let env = w.film_env(&cache, slot, conc, 0.0);
+            let lysis = |c: f64| crate::metabolism::budget(graze, Pigment::None, &x, c, &env, 1.0, &w.params).lysed_c / c;
+            let (sparse, dense) = (lysis(1e-9), lysis(1e-6));
+            assert!(sparse > 0.0);
+            assert!((dense / sparse - 1.0).abs() < 1e-9, "slot {slot}: {dense} per mol C dense against {sparse} sparse");
         }
-        assert!(insides > 0 && deep > 0, "rock insides {insides}, deep sand {deep}");
-        // every rock surface and the top of the sand are grazed
-        let (layer, s) = w.place_of(cache.surface[0].0);
-        assert_eq!(layer, Layer::Rock);
-        assert!(!w.layer_grid(layer).is_inside(s));
     }
 
     /// The organic carbon of `w`: its dead material and its animals.
@@ -8766,7 +8728,6 @@ mod tests {
             prey_c: 0.0,
             sheltered_c,
             grip: 1.0,
-            stand_in: true,
         };
         let available = conc.map(|c| c * water);
         let (mut rates_buf, mut results) = (Vec::new(), Vec::new());
@@ -8809,7 +8770,6 @@ mod tests {
                 prey_c: 0.0,
                 sheltered_c: 0.0,
                 grip,
-                stand_in: true,
             };
             let (mut rates_buf, mut results) = (Vec::new(), Vec::new());
             place(
@@ -9304,9 +9264,6 @@ mod tests {
             let contacts = cache.contacts.iter().filter(|(s, k)| *s as usize == g + t && *k > 0.0).count();
             assert_eq!(contacts, usize::from(open), "tile {t}");
             assert_eq!(cache.surface.iter().any(|(s, a)| *s == g + t && *a > 0.0), open, "tile {t}");
-            // with no animal that walks the glass in the tank its grazers keep their stand-in death
-            // (cast design, section 3b)
-            assert!(cache.stand_in[g + t], "tile {t}");
         }
         let below = |a: u32, b: u32| (a as usize) < g && (b as usize) < g;
         assert!(cache.pairs.iter().all(|&(a, b)| below(a, b)), "no pair reaches the glass");
@@ -9772,7 +9729,6 @@ mod tests {
                 prey_c: 0.0,
                 sheltered_c: p.microbe.graze_refuge * water,
                 grip: 1.0,
-                stand_in: true,
             };
             let (d_field, _) =
                 place(&reg.strains, &absorption, &p, env, &available, &present, dt_s, &mut rates_buf, &mut results);
@@ -9830,7 +9786,6 @@ mod tests {
                 prey_c: 0.0,
                 sheltered_c: 0.0,
                 grip: 1.0,
-                stand_in: true,
             };
             // lysis returns dissolved food; without it the change of the food is the uptake alone
             let mut p = p.clone();
@@ -10495,30 +10450,6 @@ mod tests {
     }
 
     #[test]
-    fn the_glass_loses_its_stand_in_only_while_a_glass_walker_lives() {
-        let mut w = small_world_without_snails();
-        let g = w.glass_base();
-        let open = first_open_tile(&w);
-        assert!(w.build_cache().stand_in[g + open]);
-        let ((x, y), _) = crate::animal::senses::tests::above_rock(&w);
-        w.animals.foragers.push(crate::animal::tests::forager(0, x as f32 + 0.5, y as f32 + 0.5));
-        w.animals.next_id = 1;
-        assert!(!w.build_cache().stand_in[g + open]);
-        run_until_body_step(&mut w);
-        assert!(!w.cache.as_ref().unwrap().stand_in[g + open], "while it lives");
-        // starved to nothing it dies: the cache is dropped and rebuilt with the stand-in back
-        (w.animals.foragers[0].a.c, w.animals.foragers[0].a.reserve) = (0.0, 0.0);
-        let start = w.inventory();
-        let died = w.animals.today.died;
-        run_until_body_step(&mut w);
-        assert!(w.animals.foragers.is_empty());
-        assert_eq!(w.animals.today.died, died + 1, "one real snail");
-        assert!(w.cache.as_ref().is_none_or(|c| c.stand_in[g + open]));
-        assert!(w.build_cache().stand_in[g + open]);
-        assert!(w.drift_since(start) < 1e-12);
-    }
-
-    #[test]
     fn a_young_forager_grows_up() {
         let mut w = small_world_without_snails();
         let ((x, y), _) = crate::animal::senses::tests::above_rock(&w);
@@ -10596,7 +10527,6 @@ mod tests {
             assert!(matches!(where_is(&w, f.a.layer, fx, fy), Spot::Surface { .. }), "on a surface");
             assert!(f.a.c > 0.0 && f.a.c < w.animals.defs[1].stages[0].c_share * w.animals.defs[1].body.c_adult);
         }
-        assert!(!w.cache.as_ref().is_some_and(|c| c.stand_in[w.glass_base() + first_open_tile(&w)]), "glass walkers now");
         assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
         w.animals.check().unwrap();
     }
@@ -10651,12 +10581,9 @@ mod tests {
     #[test]
     fn larvae_settle_after_the_last_snail_died() {
         let mut w = small_world_without_snails();
-        let open = w.glass_base() + first_open_tile(&w);
         w.animals.water.cohorts.push(settling_cohort(3.0, 50.0));
         run_until_body_step(&mut w);
         assert_eq!(w.animals.foragers.len(), 3);
-        assert!(!w.build_cache().stand_in[open]);
-        assert!(w.cache.as_ref().is_none_or(|c| !c.stand_in[open]), "the cache knows the glass walker");
     }
 
     #[test]
@@ -10729,7 +10656,6 @@ mod tests {
         w.step();
         assert!(w.animals.foragers.is_empty());
         assert_eq!(w.animals.today.exported, 1);
-        assert!(w.cache.is_none(), "the last glass walker left: the stand-in comes back");
         assert!(w.drift_since(start) < 1e-12);
     }
 }
@@ -10794,19 +10720,16 @@ mod keeper_animals {
     }
 
     #[test]
-    fn a_snail_bought_onto_the_glass_walks_it_and_lifts_its_stand_in() {
+    fn a_snail_bought_onto_the_glass_walks_it() {
         let mut w = world();
         let (fx, fy) = crate::animal::senses::tests::open_front_cell(&w);
-        w.cache = Some(Box::new(w.build_cache()));
         w.apply(add("trochus", Layer3::Front, true, fx, fy)).unwrap();
         let f = &w.animals.foragers[0];
         let (gx, gy) = fine_cell(&w, f.a.x, f.a.y);
         assert!(f.on_glass && f.a.layer == Layer3::Front && glass_slot(&w, gx, gy).is_some());
-        assert!(w.cache.is_none(), "the first glass walker drops the cache");
         let id = f.a.id;
-        w.cache = Some(Box::new(w.build_cache()));
         w.apply(Command::RemoveAnimal { id }).unwrap();
-        assert!(w.cache.is_none(), "and so does the last one leaving");
+        assert!(w.animals.foragers.is_empty());
     }
 
     #[test]

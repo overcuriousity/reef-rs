@@ -23,8 +23,9 @@ use crate::inventory::Ledger;
 use crate::light::{LightField, N_BANDS, TankClock};
 use crate::net::Net;
 use crate::params::{
-    CoralParams, EquipmentParams, LiveRock, Microbe, Organic, Physics, PlumeParams, Start,
+    CoralParams, EquipmentParams, LiveRock,  Organic, Physics, PlumeParams, Start,
 };
+use super::v23::Microbe;
 use crate::plume::{Plume, PlumeDay};
 
 use super::v14::Hydro;
@@ -56,7 +57,7 @@ impl Params {
         crate::params::Params {
             physics: self.physics,
             organic: self.organic,
-            microbe: self.microbe,
+            microbe: self.microbe.upgrade(),
             live_rock: self.live_rock,
             start: self.start,
             light: self.light.upgrade(),
@@ -73,7 +74,7 @@ impl Params {
         Params {
             physics: p.physics.clone(),
             organic: p.organic.clone(),
-            microbe: p.microbe.clone(),
+            microbe: Microbe::from_current(&p.microbe),
             live_rock: p.live_rock.clone(),
             start: p.start.clone(),
             light: LightParams::from_current(&p.light),

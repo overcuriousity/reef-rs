@@ -250,7 +250,6 @@ pub struct Microbe {
     pub graze_assimilated: f64,
     pub graze_egested: f64,
     pub graze_refuge: f64,
-    pub graze_crowding: f64,
     pub kin: Kinetics,
 }
 
@@ -567,7 +566,6 @@ impl Params {
             ("microbe.mut_sigma", mb.mut_sigma),
             ("microbe.extinct_c", mb.extinct_c),
             ("microbe.graze_refuge", mb.graze_refuge),
-            ("microbe.graze_crowding", mb.graze_crowding),
         ] {
             non_negative(name, v)?;
         }

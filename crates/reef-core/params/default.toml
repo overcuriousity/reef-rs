@@ -74,7 +74,6 @@ extinct_c = { value = 1.0e-12, unit = "mol C", source = "assumption" }
 max_strains = { value = 200, unit = "-", source = "design document, section 6.4" }
 graze_assimilated = { value = 0.3, unit = "share of prey carbon", source = "assumption" }
 graze_refuge = { value = 50.0, unit = "mol prey C per m3 pore water", source = "assumption" }
-graze_crowding = { value = 0.1, unit = "m3 per mol C per day: extra death rate of grazers per unit of their own density", source = "assumption; stands for the predators of grazers, which stage 1 does not have" }
 graze_egested = { value = 0.3, unit = "share of prey carbon", source = "assumption" }
 
 # Kinetics per ability. vmax in mol substrate per C-mol biomass per day; k0, k1 are

@@ -2990,3 +2990,6 @@ Every number's source, derivation or "assumption" is in the file; the main ones:
 - A tank carried over from format 23 gets the program's density and a hundredth of the worms a
   new tank's rock brings (`MIGRATED_WORM_SHARE` 0.01, author's call for the owner's "a small
   amount", 2026-12-11), paid from the dead material in its pores.
+- `microbe.graze_crowding` removed (owner, 2026-12-11): the grazer strains no longer die of
+  their own crowding anywhere, glass included, with or without worms in the tank. Tanks of older
+  formats drop it on upgrade.

@@ -22,7 +22,8 @@ use crate::grid::Grid;
 use crate::inventory::Ledger;
 use crate::light::{Lamp, LightField, Moonlight, N_BANDS, Schedule, TankClock};
 use super::v21::{LightParams, Registry};
-use crate::params::{EquipmentParams, LiveRock, Microbe, PlumeParams, Start};
+use crate::params::{EquipmentParams, LiveRock,  PlumeParams, Start};
+use super::v23::Microbe;
 use crate::plume::{Plume, PlumeDay};
 
 /// What the upgrade says it changed, for `reef migrate`.
@@ -231,7 +232,7 @@ impl Params {
         crate::params::Params {
             physics: self.physics.upgrade(),
             organic: self.organic.upgrade(),
-            microbe: self.microbe,
+            microbe: self.microbe.upgrade(),
             live_rock: self.live_rock,
             start: self.start,
             light: self.light.upgrade(),
@@ -248,7 +249,7 @@ impl Params {
         Params {
             physics: Physics::from_current(&p.physics),
             organic: Organic::from_current(&p.organic),
-            microbe: p.microbe.clone(),
+            microbe: Microbe::from_current(&p.microbe),
             live_rock: p.live_rock.clone(),
             start: p.start.clone(),
             light: LightParams::from_current(&p.light),

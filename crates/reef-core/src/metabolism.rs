@@ -38,10 +38,6 @@ pub struct CellEnv {
     pub sheltered_c: f64,
     /// How much holding on protects from grazers: 1 in a film, 0 in open water.
     pub grip: f64,
-    /// Whether grazers here die faster the denser they are, the stand-in for the animals that
-    /// would eat them: true only where no animal grazes yet (rock insides, deep sand; design
-    /// section 11).
-    pub stand_in: bool,
 }
 
 /// The outcome of one step for one strain in one place. Amounts in mol.
@@ -540,15 +536,10 @@ pub(crate) fn budget_from(
     acc.apply(&MINERALISE_P, (dom_carbon_used * rp - p_from_dom).max(0.0));
     acc.apply(&P_FROM_PO4, (p_need - p_from_prey - p_from_dom).max(0.0));
 
-    // Starvation and baseline mortality return biomass to the water.
-    // Grazers also die faster the denser they are where their own predators are not modelled
-    // (`CellEnv::stand_in`).
-    let crowding = if env.stand_in && abilities & Ability::Graze.bit() != 0 && env.water_m3 > 0.0 {
-        mb.graze_crowding * biomass_c / env.water_m3
-    } else {
-        0.0
-    };
-    let lysed = (deficit / RESP.energy_kj + (mb.mortality + crowding) * dt_s / DAY_S * biomass_c).min(biomass_c);
+    // Starvation and baseline mortality return biomass to the water. (The grazers' own
+    // predators are animals now, everywhere: there is no death of their crowding; owner,
+    // 2026-12-11.)
+    let lysed = (deficit / RESP.energy_kj + mb.mortality * dt_s / DAY_S * biomass_c).min(biomass_c);
     let si_lysed = if biomass_c > 0.0 && current_si > 0.0 {
         (current_si * (lysed / biomass_c)).min(current_si)
     } else {
@@ -635,7 +626,6 @@ mod tests {
             prey_c: 0.0,
             sheltered_c: 0.0,
             grip: 0.0,
-            stand_in: true,
         }
     }
 
@@ -890,7 +880,6 @@ mod tests {
             prey_c: if r(7) < 0.3 { 0.0 } else { r(8) * 1e-3 },
             sheltered_c: 0.0,
             grip: 0.0,
-            stand_in: true,
         };
         (abilities, pigment, expr, biomass, env, r(9))
     }
@@ -1008,25 +997,16 @@ mod tests {
     }
 
     #[test]
-    fn crowded_grazers_die_faster() {
+    fn crowded_grazers_die_no_faster() {
         let mut e = env_with(&[(Field::O2, 0.2)]);
         e.water_m3 = 1e-6;
-        let x = expr_for(bit(Graze), 1.0);
         // the same water, a thousand times the grazers: 0.001 and 1 mol C per m3
+        let x = expr_for(bit(Graze), 1.0);
         let sparse = budget(bit(Graze), Pigment::None, &x, 1e-9, &e, 1.0, &p());
         let dense = budget(bit(Graze), Pigment::None, &x, 1e-6, &e, 1.0, &p());
-        assert!(dense.lysed_c / 1e-6 > 1.2 * sparse.lysed_c / 1e-9);
-        // other strains do not
-        let y = expr_for(bit(AerobicHet), 1.0);
-        let few = budget(bit(AerobicHet), Pigment::None, &y, 1e-9, &e, 1.0, &p());
-        let many = budget(bit(AerobicHet), Pigment::None, &y, 1e-6, &e, 1.0, &p());
-        assert!((many.lysed_c / 1e-6 / (few.lysed_c / 1e-9) - 1.0).abs() < 1e-9);
-        assert_balanced(&dense, 1e-6);
-        // where animals graze, the stand-in is lifted: crowding kills no faster
-        e.stand_in = false;
-        let sparse = budget(bit(Graze), Pigment::None, &x, 1e-9, &e, 1.0, &p());
-        let dense = budget(bit(Graze), Pigment::None, &x, 1e-6, &e, 1.0, &p());
+        assert!(sparse.lysed_c > 0.0);
         assert!((dense.lysed_c / 1e-6 / (sparse.lysed_c / 1e-9) - 1.0).abs() < 1e-9);
+        assert_balanced(&dense, 1e-6);
     }
 
     fn lit(conc: &[(Field, f64)]) -> CellEnv {

@@ -208,7 +208,7 @@ impl Params {
                 graze_assimilated: m.graze_assimilated,
                 graze_egested: m.graze_egested,
                 graze_refuge: m.graze_refuge,
-                graze_crowding: m.graze_crowding,
+                graze_crowding: super::v23::GRAZE_CROWDING,
                 kin: m.kin.clone(),
             },
             live_rock: p.live_rock.clone(),
