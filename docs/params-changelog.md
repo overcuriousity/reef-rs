@@ -2977,3 +2977,16 @@ Every number's source, derivation or "assumption" is in the file; the main ones:
   `light_shun` 0.18 (about 20 umol photons/m2/s, author's call).
 - The tank's worm is *Capitella* sp.: nearly every number is from the temperate *C. teleta*
   (*Capitella* sp. I) at 15 to 22 C, scaled to 25 C.
+
+## 2026-12-11: live rock brings bristle worms (format 24)
+
+- `animal.worms_per_l_rock` 56 (new): author's call, before any run with worms. 1000 worms per
+  m2 of rock surface, converted as the copepods were (the default tank has 1.962 m2 of rock
+  surface and 34.87 L of rock: 1000 × 1.962 / 34.87 = 56). *Capitella* lives at under 100 per m2
+  in remnant patches and at 10^4 to 10^5 per m2 in enriched sediment
+  (`docs/tasks/2026-12-11-capitella-sources.md`, section 7); no count on shipped live rock was
+  found, so the low end, as for the copepods. They go into the rock layer's rock insides and sand,
+  paid from the rock's dead material together with the copepods, never more than half of it.
+- A tank carried over from format 23 gets the program's density and a hundredth of the worms a
+  new tank's rock brings (`MIGRATED_WORM_SHARE` 0.01, author's call for the owner's "a small
+  amount", 2026-12-11), paid from the dead material in its pores.

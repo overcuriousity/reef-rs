@@ -26,8 +26,9 @@ use crate::grid::Grid;
 use crate::inventory::Ledger;
 use crate::light::{LightField, N_BANDS, TankClock};
 use crate::params::{
-    AnimalParams, CoralParams, EquipmentParams, LiveRock, Microbe, Organic, Physics, PlumeParams, Start,
+    CoralParams, EquipmentParams, LiveRock, Microbe, Organic, Physics, PlumeParams, Start,
 };
+use super::v23::AnimalParams;
 use crate::plume::{Plume, PlumeDay};
 use crate::save::v21::{LightParams, Registry};
 
@@ -140,7 +141,7 @@ impl Params {
             coral: self.coral,
             plume: self.plume,
             hydro: self.hydro.upgrade(),
-            animal: self.animal,
+            animal: self.animal.upgrade(),
         }
     }
 
@@ -156,7 +157,7 @@ impl Params {
             coral: p.coral.clone(),
             plume: p.plume.clone(),
             hydro: Hydro::from_current(&p.hydro),
-            animal: p.animal.clone(),
+            animal: AnimalParams::from_current(&p.animal),
         }
     }
 }

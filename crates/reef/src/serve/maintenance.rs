@@ -493,8 +493,8 @@ mod tests {
         assert!(n > w.animals.list.len() && !w.animals.list.is_empty());
         let p = &w.params.equipment;
         let share = w.animals.defs[0].body.feed_share;
-        let carbon: f64 = w.animals.list.iter().map(|a| a.carbon()).sum::<f64>()
-            + w.animals.pools.iter().map(|p| p.carbon()).sum::<f64>();
+        let carbon: f64 = w.animals.list.iter().filter(|a| a.species == 0).map(|a| a.carbon()).sum::<f64>()
+            + w.animals.pools.iter().filter(|p| p.species == 0).map(|p| p.carbon()).sum::<f64>();
         let groups = feeding_groups(&w);
         assert_eq!((groups[1].group.as_str(), groups[1].count), ("tisbe", n), "real copepods, hidden ones too");
         assert!((groups[1].suggested_g_day - share * carbon / p.food_c).abs() <= 1e-12 * groups[1].suggested_g_day);
@@ -611,7 +611,7 @@ mod tests {
         // copepods are fed by their own share
         let w = crate::test_world::corals(3);
         let line = evaluation_line(&w);
-        assert!(line.ends_with("by the living (corals 2 %, tisbe 10 % of their carbon a day)"), "{line}");
+        assert!(line.ends_with("by the living (corals 2 %, tisbe 10 %, capitella 0 % of their carbon a day)"), "{line}");
     }
 
     #[test]
