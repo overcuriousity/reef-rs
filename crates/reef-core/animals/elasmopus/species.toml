@@ -70,7 +70,7 @@ harm_per_day = { value = 1.0, unit = "harm per day at full stress", source = "as
 heal_per_day = { value = 0.5, unit = "share of the harm per day without stress", source = "assumption, as Tisbe's" }
 feed_share = { value = 0.05, unit = "share of the kind's living carbon per day", source = "author's call, 2026-12-11: keepers do not feed amphipods for themselves; P. hawaiensis cultures are fed 5 % of body weight a day (Laramore et al. 2025, Sci. Rep. 15:28332, read 2026-12-11)" }
 brood_size = { value = 6.5, unit = "young per female and brood", source = "[VA2021] read 2026-12-11: 6.5 +- 3.9 embryos per E. pectenicrus female" }
-brood_reserve = { value = 0.1, unit = "share of structural carbon", source = "assumption, 2026-12-11: a brood costs 6.5 x c_egg, 0.012 of c_adult; it starts a brood with a margin, as a female moults and mates once per brood" }
+brood_reserve = { value = 0.1, unit = "share of structural carbon", source = "assumption, 2026-12-11: a brood costs 6.5 x c_egg, 0.012 of c_adult; it starts a brood with a margin, as a female moults and mates once per brood. Its rule reads it as it is (not a dial: the saved dials hold six, and its rule has six others)" }
 brood_days = { value = 15.0, unit = "days at 25 degrees C", source = "borrowed from Parhyale: females lay eggs about every 2 weeks at 26 C ([KAO2016] read 2026-12-11; 'every two to three weeks' in [LA2025a]); the embryos' 10 days ([KAO2016]) lie inside it. 14 days to 25 C with q10 (x 1.07)" }
 broods_per_mating = { value = 1, unit = "broods", source = "assumption (recalled, not opened): a female amphipod's eggs are fertilised as she lays them after her moult, one mating per brood" }
 sink_speed = { value = 0.01, unit = "m per s", source = "assumption (it swims; read for crawlers only)" }
@@ -166,9 +166,3 @@ name = "swim_height"
 start = { value = 0.3, unit = "m above the rock, sand or coral below", source = "author's call 2026-12-11: larger demersal forms swim higher than small ones (Alldredge and King 1985, Mar. Biol. 84:253, snippet); twice Tisbe's rise height" }
 min = { value = 0.05, unit = "m", source = "author's call" }
 max = { value = 1.0, unit = "m", source = "author's call" }
-
-[[dial]]
-name = "breed_reserve"
-start = { value = 0.1, unit = "reserve as a share of structural carbon", source = "body.brood_reserve" }
-min = { value = 0.012, unit = "share of structural carbon", source = "the cost of one brood (6.5 x c_egg / c_adult)" }
-max = { value = 0.3, unit = "share of structural carbon", source = "body.reserve_max" }

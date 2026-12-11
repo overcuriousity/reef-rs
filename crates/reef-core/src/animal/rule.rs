@@ -37,7 +37,9 @@ pub const AMP_TURN_MOST: usize = 2;
 pub const AMP_LIGHT_SHUN: usize = 3;
 pub const AMP_SWIM_SHARE: usize = 4;
 pub const AMP_SWIM_HEIGHT: usize = 5;
-pub const AMP_BREED_RESERVE: usize = 6;
+/// The chance per 10 s step that a swimming amphipod ends its bout and swims down: a bout of
+/// about ten minutes (assumption, 2026-12-11: no bout length of a reef amphipod was found).
+pub const AMP_P_BACK: f32 = 1.0 / 60.0;
 
 /// How much better, as a share of the food-half saturation `f` (food / (food + `food_half`)), the
 /// food of the place in front or behind must be than where it stands for Tisbe to cross there
@@ -62,7 +64,7 @@ impl Rule {
             Rule::Trochus => &["food_half", "least_speed", "gradient_min", "cross_gain", "blocked_escape_steps", "day_speed"],
             Rule::Capitella => &["night_light", "food_half", "turn_most", "light_shun", "breed_reserve"],
             Rule::Amphipod => {
-                &["night_light", "food_half", "turn_most", "light_shun", "swim_share", "swim_height", "breed_reserve"]
+                &["night_light", "food_half", "turn_most", "light_shun", "swim_share", "swim_height"]
             }
         }
     }
@@ -74,7 +76,7 @@ impl Rule {
             Rule::Tisbe => tisbe(x, d, body),
             Rule::Trochus => trochus(x, d, body, state),
             Rule::Capitella => capitella(x, d, body),
-            Rule::Amphipod => tisbe(x, d, body),
+            Rule::Amphipod => amphipod(x, d, body),
         }
     }
 }
@@ -166,6 +168,124 @@ fn tisbe(x: &[f32; S_IN], d: &Dials, body: &AnimalBody) -> [f32; S_OUT] {
     let sat = |taste: f32| {
         let there = (food + taste).max(0.0);
         there / (there + d[DIAL_FOOD_HALF])
+    };
+    let (front, back) = (sat(x[SIN_TASTE_FRONT]), sat(x[SIN_TASTE_BACK]));
+    if front.max(back) > f + TISBE_CROSS_GAIN {
+        o[SOUT_CROSS] = if front >= back { 1.0 } else { 0.0 };
+    }
+    o
+}
+
+/// The amphipod's behaviour outside the rock, as a rule of what it senses (plan
+/// 2026-12-11-stage3-patch3b-amphipods.md, Task 4). It reads Tisbe's senses and its own draw
+/// `SIN_CHANCE`, in this order:
+/// 1. It breeds when its reserve reaches its body's `brood_reserve` of its structural carbon (a
+///    fixed number, as the trochus's: the saved dials hold six, `behaviour::N_DIALS`).
+/// 2. Touching a coral it jumps away, as Tisbe (gammarids escape by a flick of the tail: an
+///    assumption).
+/// 3. Sensing an animal that eats it, it jumps away and crosses away in depth, as Tisbe.
+/// 4. At night (`SIN_LIGHT` below `night_light`) it swims in bouts (amphipods hide by day and
+///    swim over the reef at night: Alldredge & King 1977, Mar. Biol. 41:317, snippet; keepers see
+///    them after lights out: Kurtz 2014, reefbuilders.com, read 2026-12-11). A bout ends with the
+///    chance `AMP_P_BACK` a step (about ten minutes, assumption) and one begins on a surface with
+///    `AMP_P_BACK` × `swim_share` / (1 − `swim_share`), so that it swims `swim_share` of a night
+///    out (author's call). On a surface it then lets go and swims up at full speed, or else
+///    searches as by day (7, without shunning the light). In the water it swims down holding
+///    when its bout ends; below `swim_height` it swims up, at or above it level along its heading
+///    turned by `turn_most` × its turn, at full speed (larger demersal forms swim higher:
+///    Alldredge & King 1985, Mar. Biol. 84:253, snippet).
+/// 5. By day off every surface it swims down to settle, holding, as Tisbe.
+/// 6. By day on the front glass above `light_shun` it steps back off the pane (author's call: the
+///    pane has no shelter).
+/// 7. By day on a surface above `light_shun` it crawls down, away from the lamp, as the worm
+///    (amphipods hide by day, Kurtz 2014); below it, Tisbe's search by staying and its crossing in
+///    depth where the food is clearly better (`TISBE_CROSS_GAIN`), onto the pane among others.
+fn amphipod(x: &[f32; S_IN], d: &Dials, body: &AnimalBody) -> [f32; S_OUT] {
+    let d = &d.0;
+    let mut o = [0.5f32; S_OUT];
+    o[SOUT_EAT] = 1.0;
+    o[SOUT_CROSS] = 0.5;
+    o[SOUT_BREED] =
+        if x[SIN_RESERVE] * body.reserve_max as f32 >= body.brood_reserve as f32 - 1.0e-4 { 1.0 } else { 0.0 };
+    if x[SIN_TOUCH_CORAL] > 0.5 {
+        o[SOUT_HOLD] = 0.0;
+        o[SOUT_JUMP] = 1.0;
+        o[SOUT_DIR_X] = 0.5 + 0.5 * x[SIN_CORAL_X];
+        o[SOUT_DIR_Y] = 0.5 + 0.5 * x[SIN_CORAL_Y];
+        return o;
+    }
+    if x[SIN_PREDATOR] > 0.5 {
+        o[SOUT_HOLD] = 0.0;
+        o[SOUT_JUMP] = 1.0;
+        o[SOUT_DIR_X] = 0.5 + 0.5 * x[SIN_PREDATOR_X];
+        o[SOUT_DIR_Y] = 0.5 + 0.5 * x[SIN_PREDATOR_Y];
+        if x[SIN_PREDATOR_Z] > 0.5 {
+            o[SOUT_CROSS] = 1.0;
+        } else if x[SIN_PREDATOR_Z] < -0.5 {
+            o[SOUT_CROSS] = 0.0;
+        }
+        return o;
+    }
+    let on_surface = x[SIN_TOUCH_SOLID] > 0.5;
+    let night = x[SIN_LIGHT] < d[AMP_NIGHT_LIGHT];
+    if night {
+        let share = d[AMP_SWIM_SHARE].clamp(0.0, 0.999);
+        let p_off = AMP_P_BACK * share / (1.0 - share);
+        if on_surface {
+            if x[SIN_CHANCE] < p_off {
+                o[SOUT_HOLD] = 0.0;
+                o[SOUT_DIR_Y] = 0.0;
+                o[SOUT_SPEED] = 1.0;
+                return o;
+            }
+            return amphipod_search(x, d, o);
+        }
+        o[SOUT_SPEED] = 1.0;
+        if x[SIN_CHANCE] < AMP_P_BACK {
+            o[SOUT_HOLD] = 1.0;
+            o[SOUT_DIR_Y] = 1.0;
+            return o;
+        }
+        o[SOUT_HOLD] = 0.0;
+        if x[SIN_HEIGHT] < d[AMP_SWIM_HEIGHT] {
+            o[SOUT_DIR_Y] = 0.0;
+        } else {
+            let heading = x[SIN_HEADING] + d[AMP_TURN_MOST] * x[SIN_TURN];
+            o[SOUT_DIR_X] = 0.5 + 0.5 * heading.cos();
+        }
+        return o;
+    }
+    o[SOUT_HOLD] = 1.0;
+    if !on_surface {
+        o[SOUT_DIR_Y] = 1.0;
+        o[SOUT_SPEED] = 1.0;
+        return o;
+    }
+    if x[SIN_LIGHT] > d[AMP_LIGHT_SHUN] {
+        if x[SIN_ON_GLASS] > 0.5 {
+            o[SOUT_CROSS] = 0.0;
+            return o;
+        }
+        o[SOUT_DIR_Y] = 1.0;
+        o[SOUT_SPEED] = 1.0;
+        return o;
+    }
+    amphipod_search(x, d, o)
+}
+
+/// The amphipod's search on a surface by staying, and its crossing in depth, as Tisbe's
+/// (`tisbe`, steps after the night), with its own dials; `o` holds on.
+fn amphipod_search(x: &[f32; S_IN], d: &[f32; N_DIALS], mut o: [f32; S_OUT]) -> [f32; S_OUT] {
+    o[SOUT_HOLD] = 1.0;
+    let food = x[SIN_FOOD_HERE].max(0.0);
+    let f = food / (food + d[AMP_FOOD_HALF]);
+    let heading = x[SIN_HEADING] + d[AMP_TURN_MOST] * f * x[SIN_TURN];
+    o[SOUT_DIR_X] = 0.5 + 0.5 * heading.cos();
+    o[SOUT_DIR_Y] = 0.5 + 0.5 * heading.sin();
+    o[SOUT_SPEED] = 1.0 - f;
+    let sat = |taste: f32| {
+        let there = (food + taste).max(0.0);
+        there / (there + d[AMP_FOOD_HALF])
     };
     let (front, back) = (sat(x[SIN_TASTE_FRONT]), sat(x[SIN_TASTE_BACK]));
     if front.max(back) > f + TISBE_CROSS_GAIN {
@@ -296,6 +416,183 @@ mod tests {
     use crate::animal::species::built_in_animals;
 
     const START: Dials = Dials([0.05, 9.2e-3, std::f32::consts::FRAC_PI_2, 0.3, 0.15, 0.35]);
+
+    fn amp_def() -> crate::animal::species::AnimalDef {
+        built_in_animals().into_iter().find(|d| d.name == "elasmopus").expect("the amphipod is built in")
+    }
+
+    fn amp_start() -> Dials {
+        starting_dials(&amp_def().dials)
+    }
+
+    fn amp(x: &[f32; S_IN], d: &Dials) -> [f32; S_OUT] {
+        Rule::Amphipod.decide(x, d, &amp_def().body, &mut RuleState::default())
+    }
+
+    /// The chance per step that an amphipod on a surface at night sets off swimming.
+    fn p_off(d: &Dials) -> f32 {
+        let s = d.0[AMP_SWIM_SHARE];
+        AMP_P_BACK * s / (1.0 - s)
+    }
+
+    /// An amphipod's senses at night on a surface, its own draw in the middle.
+    fn amp_night_on_surface() -> [f32; S_IN] {
+        let mut x = day_on_surface();
+        x[SIN_LIGHT] = 0.0;
+        x[SIN_CHANCE] = 0.5;
+        x
+    }
+
+    /// The same in the open water.
+    fn amp_night_adrift() -> [f32; S_IN] {
+        let mut x = amp_night_on_surface();
+        x[SIN_TOUCH_SOLID] = 0.0;
+        x
+    }
+
+    #[test]
+    fn amphipod_hides_from_light_by_day() {
+        let o = amp(&day_on_surface(), &amp_start());
+        assert_eq!((o[SOUT_HOLD], o[SOUT_DIR_X], o[SOUT_DIR_Y], o[SOUT_SPEED], o[SOUT_EAT]), (1.0, 0.5, 1.0, 1.0, 1.0));
+        assert_eq!(o[SOUT_CROSS], 0.5, "it does not cross while fleeing the light");
+    }
+
+    #[test]
+    fn amphipod_searches_by_staying_in_dim_light() {
+        let d = amp_start();
+        let mut x = day_on_surface();
+        x[SIN_LIGHT] = 0.1;
+        x[SIN_HEADING] = 0.3;
+        x[SIN_TURN] = 1.0;
+        x[SIN_FOOD_HERE] = d.0[AMP_FOOD_HALF];
+        let o = amp(&x, &d);
+        assert_eq!(o[SOUT_HOLD], 1.0);
+        assert!((o[SOUT_SPEED] - 0.5).abs() < 1e-6, "{}", o[SOUT_SPEED]);
+        assert!((angle(&o) - (0.3 + d.0[AMP_TURN_MOST] / 2.0)).abs() < 1e-5, "{}", angle(&o));
+        // and crosses where the food is clearly better, onto the pane among them
+        x[SIN_TASTE_FRONT] = 2.0 * d.0[AMP_FOOD_HALF];
+        assert_eq!(amp(&x, &d)[SOUT_CROSS], 1.0);
+    }
+
+    #[test]
+    fn amphipod_sets_off_at_night_by_its_swim_share() {
+        let d = amp_start();
+        let mut x = amp_night_on_surface();
+        x[SIN_CHANCE] = 0.99 * p_off(&d);
+        let o = amp(&x, &d);
+        assert_eq!((o[SOUT_HOLD], o[SOUT_DIR_X], o[SOUT_DIR_Y], o[SOUT_SPEED]), (0.0, 0.5, 0.0, 1.0), "lets go, up");
+        x[SIN_CHANCE] = 1.01 * p_off(&d);
+        let o = amp(&x, &d);
+        assert_eq!((o[SOUT_HOLD], o[SOUT_EAT]), (1.0, 1.0), "stays and grazes");
+        assert_eq!(o[SOUT_SPEED], 1.0, "no food: fast and straight");
+    }
+
+    #[test]
+    fn amphipod_swims_level_at_its_height() {
+        let d = amp_start();
+        let mut x = amp_night_adrift();
+        x[SIN_HEIGHT] = 0.5 * d.0[AMP_SWIM_HEIGHT];
+        let o = amp(&x, &d);
+        assert_eq!((o[SOUT_HOLD], o[SOUT_DIR_X], o[SOUT_DIR_Y], o[SOUT_SPEED]), (0.0, 0.5, 0.0, 1.0), "up to its height");
+        x[SIN_HEIGHT] = d.0[AMP_SWIM_HEIGHT];
+        (x[SIN_HEADING], x[SIN_TURN]) = (0.0, 0.0);
+        let o = amp(&x, &d);
+        assert_eq!((o[SOUT_HOLD], o[SOUT_SPEED]), (0.0, 1.0));
+        assert!((o[SOUT_DIR_X] - 1.0).abs() < 1e-6 && (o[SOUT_DIR_Y] - 0.5).abs() < 1e-6, "level, along its heading");
+        // its turn turns the heading; level, only the part along the tank is left
+        x[SIN_TURN] = 1.0;
+        let o = amp(&x, &d);
+        assert!((o[SOUT_DIR_X] - (0.5 + 0.5 * d.0[AMP_TURN_MOST].cos())).abs() < 1e-6, "{}", o[SOUT_DIR_X]);
+        assert_eq!(o[SOUT_DIR_Y], 0.5, "level");
+        (x[SIN_HEADING], x[SIN_TURN]) = (std::f32::consts::PI, 0.0);
+        assert!(amp(&x, &d)[SOUT_DIR_X] < 1e-6, "the other way along its heading");
+    }
+
+    #[test]
+    fn amphipod_returns_by_its_bout() {
+        let d = amp_start();
+        let mut x = amp_night_adrift();
+        x[SIN_CHANCE] = 0.99 * AMP_P_BACK;
+        let o = amp(&x, &d);
+        assert_eq!((o[SOUT_HOLD], o[SOUT_DIR_X], o[SOUT_DIR_Y], o[SOUT_SPEED]), (1.0, 0.5, 1.0, 1.0), "down, holding");
+        // by day adrift it settles as Tisbe does
+        let mut day = x;
+        (day[SIN_LIGHT], day[SIN_CHANCE]) = (1.0, 0.5);
+        let o = amp(&day, &d);
+        assert_eq!((o[SOUT_HOLD], o[SOUT_DIR_Y], o[SOUT_SPEED]), (1.0, 1.0, 1.0));
+    }
+
+    #[test]
+    fn amphipod_leaves_the_glass_by_day() {
+        let d = amp_start();
+        let mut x = day_on_surface();
+        x[SIN_ON_GLASS] = 1.0;
+        x[SIN_LIGHT] = 2.0 * d.0[AMP_LIGHT_SHUN];
+        let o = amp(&x, &d);
+        assert_eq!((o[SOUT_CROSS], o[SOUT_HOLD]), (0.0, 1.0), "off the pane, back into the front layer");
+        // in dim light it grazes the pane as any surface
+        x[SIN_LIGHT] = 0.5 * d.0[AMP_LIGHT_SHUN];
+        assert_eq!((amp(&x, &d)[SOUT_CROSS], amp(&x, &d)[SOUT_HOLD]), (0.5, 1.0));
+        // at night on the pane: grazes, or sets off by its draw
+        let mut n = amp_night_on_surface();
+        n[SIN_ON_GLASS] = 1.0;
+        assert_eq!((amp(&n, &d)[SOUT_HOLD], amp(&n, &d)[SOUT_CROSS]), (1.0, 0.5));
+        n[SIN_CHANCE] = 0.5 * p_off(&d);
+        assert_eq!(amp(&n, &d)[SOUT_HOLD], 0.0);
+    }
+
+    #[test]
+    fn amphipod_jumps_from_coral_and_predator() {
+        let d = amp_start();
+        let mut x = day_on_surface();
+        x[SIN_TOUCH_CORAL] = 1.0;
+        (x[SIN_CORAL_X], x[SIN_CORAL_Y]) = (-1.0, 0.0);
+        let o = amp(&x, &d);
+        assert_eq!((o[SOUT_JUMP], o[SOUT_HOLD], o[SOUT_DIR_X], o[SOUT_DIR_Y]), (1.0, 0.0, 0.0, 0.5), "left");
+        let mut y = amp_night_adrift();
+        y[SIN_PREDATOR] = 1.0;
+        (y[SIN_PREDATOR_X], y[SIN_PREDATOR_Y], y[SIN_PREDATOR_Z]) = (0.0, -1.0, -1.0);
+        let o = amp(&y, &d);
+        assert_eq!((o[SOUT_JUMP], o[SOUT_HOLD], o[SOUT_DIR_Y], o[SOUT_CROSS]), (1.0, 0.0, 0.0, 0.0), "up and back");
+    }
+
+    #[test]
+    fn each_amphipod_dial_moves_its_behaviour() {
+        let start = amp_start();
+        let with = |k: usize, v: f32| {
+            let mut d = start;
+            d.0[k] = v;
+            d
+        };
+        // night_light: dim adrift is day at the start (settles), night above it (rises)
+        let mut dim = amp_night_adrift();
+        (dim[SIN_LIGHT], dim[SIN_HEIGHT]) = (0.1, 0.0);
+        assert_eq!(amp(&dim, &start)[SOUT_HOLD], 1.0);
+        assert_eq!(amp(&dim, &with(AMP_NIGHT_LIGHT, 0.2))[SOUT_HOLD], 0.0);
+        // food_half and turn_most, in dim light on a surface
+        let mut fed = day_on_surface();
+        (fed[SIN_LIGHT], fed[SIN_FOOD_HERE], fed[SIN_TURN]) = (0.1, 9.2e-3, 1.0);
+        assert!((amp(&fed, &with(AMP_FOOD_HALF, 2.76e-2))[SOUT_SPEED] - 0.75).abs() < 1e-5, "a higher half: faster");
+        assert!((angle(&amp(&fed, &with(AMP_TURN_MOST, 1.0))) - 0.5).abs() < 1e-5);
+        // light_shun: a lower one sends it down in the same light
+        assert_eq!(amp(&fed, &with(AMP_LIGHT_SHUN, 0.05))[SOUT_DIR_Y], 1.0);
+        assert!(amp(&fed, &start)[SOUT_SPEED] < 1.0, "searching at the start");
+        // swim_share: a higher one sets off on the same draw
+        let night = amp_night_on_surface();
+        assert_eq!(amp(&night, &start)[SOUT_HOLD], 1.0);
+        assert_eq!(amp(&night, &with(AMP_SWIM_SHARE, 0.99))[SOUT_HOLD], 0.0);
+        // swim_height: a lower one levels off sooner
+        let mut up = amp_night_adrift();
+        up[SIN_HEIGHT] = 0.1;
+        assert_eq!(amp(&up, &start)[SOUT_DIR_Y], 0.0);
+        assert_eq!(amp(&up, &with(AMP_SWIM_HEIGHT, 0.05))[SOUT_DIR_Y], 0.5);
+        // it breeds at its body's brood_reserve (0.1 of its structure), not by a dial
+        let mut full = day_on_surface();
+        (full[SIN_LIGHT], full[SIN_RESERVE]) = (0.1, 0.5);
+        assert_eq!(amp(&full, &start)[SOUT_BREED], 1.0, "0.5 x 0.3 is above 0.1");
+        full[SIN_RESERVE] = 0.2;
+        assert_eq!(amp(&full, &start)[SOUT_BREED], 0.0, "0.2 x 0.3 is below");
+    }
 
     fn body() -> crate::animal::species::AnimalBody {
         let mut b = built_in_animals()[0].body.clone();

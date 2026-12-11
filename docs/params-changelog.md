@@ -3059,7 +3059,12 @@ sources, how each was read and what was not found are in
 - **Diet.** Particles 1.0, Photo 0.8, KeeperFood 0.8, AerobicHet 0.6, Graze 0.5,
   DriftingCells 0.2 (author's calls).
 - **Rule.** `Amphipod`, dials night_light, food_half, turn_most, light_shun, swim_share,
-  swim_height, breed_reserve; until its rule is written it behaves as Tisbe.
+  swim_height. It breeds at its body's brood_reserve (0.1), not by a dial: the saved dials hold
+  six (`behaviour::N_DIALS`), and a seventh would be dropped on the way into an animal (the
+  plan's seventh dial, breed_reserve, was taken out on 2026-12-11 before any run; plan 3b,
+  Task 4). Its rule: by day it hides from the light and leaves the glass, in dim light it
+  searches by staying as Tisbe; at night it swims in bouts of about ten minutes, a share
+  swim_share of the night, level at swim_height (plan 3b, Task 4).
 - **Deviation from the plan's table:** graze_rate is 3.7e-10, not 4.4e-10. The plan's own
   derivation (0.21 per day × 2^1.2 × c_adult) gives 3.7e-10.
 - No tank holds an amphipod yet: the live rock brings them from the next entry on.

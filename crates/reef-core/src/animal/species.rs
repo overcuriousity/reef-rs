@@ -689,6 +689,16 @@ mod tests {
     const TISBE: &str = include_str!("../../animals/tisbe/species.toml");
 
     #[test]
+    fn every_rule_fits_its_dials_in_the_saved_dials() {
+        for rule in [Rule::Tisbe, Rule::Trochus, Rule::Capitella, Rule::Amphipod] {
+            assert!(rule.dial_names().len() <= crate::behaviour::N_DIALS, "{rule:?}");
+        }
+        let mut d = built_in_animals()[0].clone();
+        d.dials.push(d.dials[0].clone());
+        assert!(d.validate().is_err(), "a seventh dial would be dropped on the way into an animal");
+    }
+
+    #[test]
     fn built_in_animals_are_tisbe_trochus_capitella_elasmopus() {
         let names: Vec<String> = built_in_animals().into_iter().map(|d| d.name).collect();
         assert_eq!(names, ["tisbe", "trochus", "capitella", "elasmopus"]);
@@ -703,10 +713,7 @@ mod tests {
         assert!(e.walks_glass());
         assert_eq!(e.pool.as_ref().unwrap().reach, Reach::Surface);
         let names: Vec<&str> = e.dials.iter().map(|d| d.name.as_str()).collect();
-        assert_eq!(
-            names,
-            ["night_light", "food_half", "turn_most", "light_shun", "swim_share", "swim_height", "breed_reserve"]
-        );
+        assert_eq!(names, ["night_light", "food_half", "turn_most", "light_shun", "swim_share", "swim_height"]);
         assert_eq!(names, Rule::Amphipod.dial_names());
         assert_eq!(e.body.broods_per_mating, 1);
         let b = &e.body;

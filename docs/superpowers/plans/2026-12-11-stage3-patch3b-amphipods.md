@@ -454,3 +454,22 @@ Every deviation from this plan during execution, with its reason and the commit 
 - Task 1 (finding): the page's node test `sheets` "the_sheet_says_met_and_not_met" fails on
   master's own files too (expects "particles and drifting microbes", gets "particles, drifting
   microbes"); not touched by this branch, reported beside `rockform`'s timing test.
+- Task 2 (ruling): the face test `in_front_of_the_face_it_tastes_the_face_behind` asserted
+  nothing before the front layer for a copepod; with the owner's glass decision the pane is the
+  place frontwards where its tile is open, and the test says so.
+- Task 2 (ruling): on a closed glass tile `spot_of_animal` answers `Solid` (the next move takes
+  the animal off); a brood laid on the pane is on the pane (`on_glass` inherited, as `on_face`).
+- Task 2 (ruling): the inspector names a copepod on the pane "glass" (`inspect.rs`, its own
+  test), as the wire already does.
+- Task 2 (finding): the page's node test `shop` "animalSurfaceNearby_detects_glass_and_nearby_solid_cells"
+  fails on master's own files too (checked in a worktree of 0ed2aaa); not this branch's.
+- Task 3 (ruling): `graze_rate` 3.7e-10, not the table's 4.4e-10: the table's own derivation
+  (0.21 per day × 2^1.2 × c_adult) gives 3.7e-10. The body keys the table leaves out take
+  Tisbe's or the worm's pattern (lifespan 150 d, harm and heal as Tisbe, no shell, jump 20 mm).
+- Task 4 (ruling): the amphipod has six dials, not seven. `behaviour::Dials` is a saved array of
+  `N_DIALS` = 6, and `starting_dials` silently dropped a seventh (`breed_reserve` would have
+  started at 0). Widening it would change the shape of every animal and pool in every frozen save
+  format. `breed_reserve` is taken out; the rule breeds at the body's `brood_reserve` (0.1), as
+  the trochus does. A test now checks that every rule's dials fit `N_DIALS`.
+- Task 4 (ruling): swimming level at its height, the amphipod's direction keeps only the part
+  of its turned heading along the tank (`dir_y` 0.5), so the turn sets its speed left or right.
