@@ -90,6 +90,9 @@ pub struct AnimalParams {
     /// Real bristle worms (Capitella) a new tank's live rock brings, per litre of rock in the
     /// rock layer, as `copepods_per_l_rock`; they go into the rock's insides and the sand.
     pub worms_per_l_rock: f64,
+    /// Real amphipods (Elasmopus) a new tank's live rock brings, per litre of rock in the rock
+    /// layer, as `copepods_per_l_rock`; they hide on the rock's surfaces. Format 25.
+    pub amphipods_per_l_rock: f64,
     /// The most simulated foragers a tank holds; buying more is refused.
     pub max_foragers: usize,
 }
@@ -424,6 +427,7 @@ impl Params {
         non_negative("animal.scent_individual", a.scent_individual)?;
         non_negative("animal.copepods_per_l_rock", a.copepods_per_l_rock)?;
         non_negative("animal.worms_per_l_rock", a.worms_per_l_rock)?;
+        non_negative("animal.amphipods_per_l_rock", a.amphipods_per_l_rock)?;
         if a.max_foragers == 0 {
             return Err("animal.max_foragers must be at least 1".into());
         }
@@ -849,6 +853,7 @@ mod tests {
             (|p| p.animal.scent_reach_cells = f64::NAN, "animal.scent_reach_cells"),
             (|p| p.animal.copepods_per_l_rock = f64::NAN, "animal.copepods_per_l_rock"),
             (|p| p.animal.worms_per_l_rock = f64::NAN, "animal.worms_per_l_rock"),
+            (|p| p.animal.amphipods_per_l_rock = f64::NAN, "animal.amphipods_per_l_rock"),
             (|p| p.animal.scent_individual = -1.0, "animal.scent_individual"),
         ];
         for (edit, name) in cases {

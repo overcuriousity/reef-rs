@@ -4512,11 +4512,13 @@ impl World {
 pub const MIGRATED_WORM_SHARE: f64 = 0.01;
 
 /// The density in the parameters of the swarm species `name`, real animals per litre of rock:
-/// `copepods_per_l_rock` for Tisbe, `worms_per_l_rock` for the bristle worm; none for others.
+/// `copepods_per_l_rock` for Tisbe, `worms_per_l_rock` for the bristle worm,
+/// `amphipods_per_l_rock` for the amphipod; none for others.
 fn swarm_density(name: &str, a: &crate::params::AnimalParams) -> Option<f64> {
     match name {
         "tisbe" => Some(a.copepods_per_l_rock),
         "capitella" => Some(a.worms_per_l_rock),
+        "elasmopus" => Some(a.amphipods_per_l_rock),
         _ => None,
     }
 }
@@ -5562,7 +5564,12 @@ mod tests {
 
     #[test]
     fn a_new_tank_seeds_copepods_into_pools() {
-        let w = crate::testutil::small_world_with_copepods(8);
+        // without amphipods: with them the three species ask more than half of this small
+        // tank's dead material, and a second seeding of what is left would be cut further
+        let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed: 8 };
+        let mut params = Params::default_params();
+        params.animal.amphipods_per_l_rock = 0.0;
+        let w = World::create(cfg, params, 0).unwrap();
         assert!(w.animals.list.iter().all(|a| a.species != 0), "none outside at the start");
         let want = w.params.animal.copepods_per_l_rock * w.rock_litres();
         assert!((w.animals.heads_of(0) - want).abs() <= 1.0, "{} against {want}", w.animals.heads_of(0));
@@ -5618,6 +5625,57 @@ mod tests {
         assert!(!worm_pools.is_empty());
         assert!(worm_pools.iter().all(|p| rock_inside_or_sand(&w, p.slot as usize)), "worms in insides and sand only");
         assert!(worm_pools.iter().any(|p| w.is_inside(p.slot as usize)), "some in the rock's insides");
+    }
+
+    #[test]
+    fn seeding_puts_amphipods_on_rock_surfaces() {
+        let mut w = unseeded_small(8);
+        let before = w.inventory();
+        w.seed_swarms();
+        assert!(w.drift_since(before) < 1e-12, "drift {}", w.drift_since(before));
+        let litres = w.rock_litres();
+        let amp = w.animals.defs.iter().position(|d| d.name == "elasmopus").unwrap() as u16;
+        let cut = w.animals.heads_of(0) / (w.params.animal.copepods_per_l_rock * litres);
+        let want = w.params.animal.amphipods_per_l_rock * litres * cut;
+        assert!(want > 0.0);
+        assert!((w.animals.heads_of(amp) - want).abs() <= 1e-9 * want, "{} against {want}", w.animals.heads_of(amp));
+        let pools: Vec<_> = w.animals.pools.iter().filter(|p| p.species == amp).collect();
+        assert!(!pools.is_empty());
+        for p in &pools {
+            assert!(
+                w.animals.pools.iter().any(|q| q.species == 0 && q.slot == p.slot),
+                "slot {} is one of Tisbe's surface slots",
+                p.slot
+            );
+            assert!(!w.is_inside(p.slot as usize), "not inside the rock");
+        }
+        assert!(w.animals.list.iter().all(|a| a.species != amp), "all hidden at first");
+    }
+
+    #[test]
+    fn seeding_with_amphipods_cuts_all_species_alike_when_short() {
+        let mut w = unseeded_small(8);
+        for f in [Field::PomC, Field::PomN, Field::PomP] {
+            for v in &mut w.pore.f[f as usize] {
+                *v *= 1e-7;
+            }
+        }
+        let pom = |w: &World| w.pore.f[Field::PomC as usize].iter().map(|v| v.max(0.0)).sum::<f64>();
+        let (dead, before) = (pom(&w), w.inventory());
+        w.seed_swarms();
+        assert!(w.drift_since(before) < 1e-12, "drift {}", w.drift_since(before));
+        let litres = w.rock_litres();
+        let id = |n: &str| w.animals.defs.iter().position(|d| d.name == n).unwrap() as u16;
+        let a = &w.params.animal;
+        let share = |sp: u16, per_l: f64| w.animals.heads_of(sp) / (per_l * litres);
+        let copepods = share(0, a.copepods_per_l_rock);
+        let worms = share(id("capitella"), a.worms_per_l_rock);
+        let amphipods = share(id("elasmopus"), a.amphipods_per_l_rock);
+        assert!(copepods < 1.0, "cut: {copepods}");
+        for s in [worms, amphipods] {
+            assert!((s - copepods).abs() <= 1e-9 * copepods, "the same share of each: {copepods} and {s}");
+        }
+        assert!((pom(&w) - 0.5 * dead).abs() <= 1e-9 * dead, "half the dead material is left");
     }
 
     #[test]
@@ -6053,6 +6111,7 @@ mod tests {
         let mut bare = Params::default_params();
         bare.animal.copepods_per_l_rock = 0.0;
         bare.animal.worms_per_l_rock = 0.0;
+        bare.animal.amphipods_per_l_rock = 0.0;
         let without = World::create(cfg, bare, 0).unwrap();
         assert!(without.animals.list.is_empty() && without.animals.pools.is_empty());
         let n = with.animals.heads_of(0);
@@ -10504,9 +10563,13 @@ mod tests {
     #[test]
     fn copepods_follow_rock_volume_not_surface() {
         let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed: 2 };
+        // without amphipods, which with the worms would ask more than half of the one-rock
+        // tank's dead material and cut every species alike (seed_species)
+        let mut params = Params::default_params();
+        params.animal.amphipods_per_l_rock = 0.0;
         let made = |rocks: usize| {
             let rocks = crate::layout::Rockwork { rocks, height: 0.6 };
-            World::create_with(cfg.clone(), &rocks, Params::default_params(), 0).unwrap()
+            World::create_with(cfg.clone(), &rocks, params.clone(), 0).unwrap()
         };
         let (one, many) = (made(1), made(12));
         let per_l = one.params.animal.copepods_per_l_rock;

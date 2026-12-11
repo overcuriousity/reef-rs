@@ -190,6 +190,7 @@ impl AnimalParams {
             scent_individual: self.scent_individual,
             copepods_per_l_rock: self.copepods_per_l_rock,
             worms_per_l_rock: crate::params::Params::default_params().animal.worms_per_l_rock,
+            amphipods_per_l_rock: crate::params::Params::default_params().animal.amphipods_per_l_rock,
             max_foragers: self.max_foragers,
         }
     }

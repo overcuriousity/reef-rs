@@ -501,8 +501,13 @@ mod tests {
         assert_eq!((groups[1].group.as_str(), groups[1].count), ("tisbe", n), "real copepods, hidden ones too");
         assert!((groups[1].suggested_g_day - share * carbon / p.food_c).abs() <= 1e-12 * groups[1].suggested_g_day);
         assert!(groups[1].suggested_g_day > 0.0);
-        // without corals, the copepods alone are fed
-        assert_eq!(suggested_feed_g(&w), groups[1].suggested_g_day.min(feed_cap_g(&w)));
+        // without corals, the copepods and the amphipods the rock brought are fed (the worms
+        // have no share of their own)
+        assert_eq!(groups[3].group.as_str(), "elasmopus");
+        assert!(groups[3].suggested_g_day > 0.0);
+        let both = groups[1].suggested_g_day + groups[2].suggested_g_day + groups[3].suggested_g_day;
+        assert_eq!(groups[2].suggested_g_day, 0.0);
+        assert_eq!(suggested_feed_g(&w), both.min(feed_cap_g(&w)));
         feed_for_the_day(&mut w);
         assert_eq!(w.equip.feeder.times_s, vec![12 * 3600]);
         // what they ate the day before, in grams of food, per species
@@ -613,7 +618,7 @@ mod tests {
         // copepods are fed by their own share
         let w = crate::test_world::corals(3);
         let line = evaluation_line(&w);
-        assert!(line.ends_with("by the living (corals 2 %, tisbe 10 % of their carbon a day)"), "{line}");
+        assert!(line.ends_with("by the living (corals 2 %, tisbe 10 %, elasmopus 5 % of their carbon a day)"), "{line}");
         assert!(w.animals.heads_of(2) > 0.0, "the worms live and are left out of the line");
     }
 

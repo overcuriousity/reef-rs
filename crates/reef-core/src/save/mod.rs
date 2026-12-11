@@ -638,7 +638,7 @@ mod tests {
     }
 
     #[test]
-    fn format_23_upgrades_with_a_few_worms() {
+    fn format_23_upgrades_with_worms_and_without_amphipods() {
         use crate::world::MIGRATED_WORM_SHARE;
         let dir = temp_dir("format23");
         let path = dir.join("w.reef");
@@ -655,15 +655,39 @@ mod tests {
         assert!(want > 0.0);
         assert!((back.animals.heads_of(worm) - want).abs() <= 1e-9 * want, "{} against {want}", back.animals.heads_of(worm));
         assert!(back.animals.list.iter().all(|a| a.species != worm), "no single worm");
+        let amp = back.animals.defs.iter().position(|d| d.name == "elasmopus").unwrap() as u16;
+        assert_eq!(back.animals.heads_of(amp), 0.0, "no amphipod is added");
         assert!(back.drift_since(before) < 1e-12, "drift {}", back.drift_since(before));
         // every other byte as before, but the pore particles that paid for the worms
         let mut expected = w.clone();
         expected.params.animal.worms_per_l_rock = per_l;
+        expected.params.animal.amphipods_per_l_rock = crate::params::Params::default_params().animal.amphipods_per_l_rock;
         expected.pore = back.pore.clone();
         expected.animals.pools = back.animals.pools.clone();
         assert!(back.to_bytes() == expected.to_bytes(), "nothing else changes");
         let pom = crate::fields::Field::PomC as usize;
         assert!(back.pore.f[pom].iter().sum::<f64>() < w.pore.f[pom].iter().sum::<f64>(), "the dead material paid");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn format_24_upgrades_without_amphipods() {
+        let dir = temp_dir("format24amp");
+        let path = dir.join("w.reef");
+        let mut w = small_world(3);
+        w.params.animal.amphipods_per_l_rock = 7.0;
+        write_as(&path, 24, &postcard::to_allocvec(&v24::World::from_world(w.clone())).unwrap());
+        let (back, from, notes) = load_noted(&path).unwrap();
+        assert_eq!(from, 24);
+        assert_eq!(notes.last().map(String::as_str), Some(v24::NOTE));
+        let per_l = crate::params::Params::default_params().animal.amphipods_per_l_rock;
+        assert!(per_l > 0.0);
+        assert_eq!(back.params.animal.amphipods_per_l_rock, per_l, "the program's amphipod density");
+        let amp = back.animals.defs.iter().position(|d| d.name == "elasmopus").unwrap() as u16;
+        assert_eq!(back.animals.heads_of(amp), 0.0, "none is seeded");
+        let mut expected = w.clone();
+        expected.params.animal.amphipods_per_l_rock = per_l;
+        assert!(back.to_bytes() == expected.to_bytes(), "nothing else changes");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -683,7 +707,9 @@ mod tests {
         let snail = back.animals.foragers.iter().find(|f| f.a.id == 9_000).unwrap();
         assert!(snail.a.on_glass, "the snail stays on the glass");
         assert!(back.animals.list.iter().all(|a| !a.on_glass));
-        assert!(back.to_bytes() == w.to_bytes(), "nothing else changes");
+        let mut expected = w.clone();
+        expected.params.animal.amphipods_per_l_rock = crate::params::Params::default_params().animal.amphipods_per_l_rock;
+        assert!(back.to_bytes() == expected.to_bytes(), "nothing else changes but the amphipod density");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -891,6 +917,7 @@ mod tests {
         let pom = |w: &World| w.pore.f[Field::PomC as usize].iter().sum::<f64>();
         assert!((pom(expected) - pom(back) - worms_c).abs() <= 1e-9 * worms_c, "paid from the dead material");
         expected.params.animal.worms_per_l_rock = per_l;
+        expected.params.animal.amphipods_per_l_rock = crate::params::Params::default_params().animal.amphipods_per_l_rock;
         expected.animals.pools = back.animals.pools.clone();
         for f in [Field::PomC, Field::PomN, Field::PomP] {
             expected.pore.f[f as usize] = back.pore.f[f as usize].clone();

@@ -473,3 +473,15 @@ Every deviation from this plan during execution, with its reason and the commit 
   the trochus does. A test now checks that every rule's dials fit `N_DIALS`.
 - Task 4 (ruling): swimming level at its height, the amphipod's direction keeps only the part
   of its turned heading along the tank (`dir_y` 0.5), so the turn sets its speed left or right.
+- Task 5 (finding and ruling): with amphipods the three species ask more than half the dead
+  material of the small test tanks (75 cells, 0.3 m), so all are cut alike there, as
+  `seed_species` intends; the default tank is not cut (about 0.17 of 0.22 mol C). The copepod
+  seeding tests (`a_new_tank_seeds_copepods_into_pools`, `copepods_follow_rock_volume_not_surface`,
+  `a_new_tank_holds_copepods_and_the_same_organic_load`) seed without amphipods. The step pins
+  did not move (their worlds seed none).
+- Task 5 (ruling): the cell inspector's "copepods" counted every species' pool at the slot; the
+  amphipods share Tisbe's slots, so it now counts Tisbe's pool only (no wire change). The hidden
+  amphipods and worms are not shown per cell.
+- Task 5 (ruling): the amphipod's `feed_share` (0.05, the plan's) joins the feeder's day; its
+  source text said keepers do not feed amphipods, which contradicted the number, and now names
+  keepers feeding pod populations.

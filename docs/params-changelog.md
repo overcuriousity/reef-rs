@@ -3068,3 +3068,21 @@ sources, how each was read and what was not found are in
 - **Deviation from the plan's table:** graze_rate is 3.7e-10, not 4.4e-10. The plan's own
   derivation (0.21 per day × 2^1.2 × c_adult) gives 3.7e-10.
 - No tank holds an amphipod yet: the live rock brings them from the next entry on.
+
+## 2026-12-11: live rock brings amphipods (format 25)
+
+Written before any run on it (plan 3b, Task 5).
+
+- **`animal.amphipods_per_l_rock` = 36** real amphipods per litre of rock in the rock layer,
+  paid from the rock's dead material with the copepods and worms. Author's call: 5 % of the
+  0.73 amphipods per ml of reef rubble at Lizard Island (Kramer, Bellwood & Bellwood 2014,
+  Mar. Ecol. Prog. Ser. 511:105, full text). Shipped live rock has lost much of its fauna (the
+  copepods were seeded near 1 % of field counts, the worms at the low end). In the default
+  tank (34.7 L of rock, 0.44 mol C of dead material) 10 % would ask about 0.2 mol C and cut
+  every species; 5 % (about 1,250 amphipods, 0.1 mol C with their reserve) does not. Smaller
+  tanks with less dead material per litre of rock (the small test tanks) are cut, every species
+  alike, as the seeding rule says.
+- They hide on the rock's surfaces as Tisbe (its slots, else the sand's).
+- A tank of format 24 gets the program's density, but no amphipods: they come with new live
+  rock (owner, 2026-12-11).
+- Feeding: the amphipods' share (feed_share 0.05) joins the automatic feeder's day.

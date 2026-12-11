@@ -6,9 +6,12 @@
 //! - `animal::Forager` held the flag itself (`on_glass` between `state` and `blocked`), as only
 //!   the foragers climbed the glass: the frozen `Forager` here.
 //! - So `animal::Animals` held those (`Animals` here, read by formats 22 to 24).
+//! - `params::AnimalParams` had no `amphipods_per_l_rock`: the frozen `AnimalParams` here, and
+//!   `Params` holding it (the layout of format 24).
 //!
-//! Upgrading format 24 -> 25 moves each forager's flag onto its animal; no swarm animal is on
-//! the glass. Nothing else changes.
+//! Upgrading format 24 -> 25 moves each forager's flag onto its animal (no swarm animal is on
+//! the glass) and gives the tank the program's amphipod density; no amphipod is seeded (the
+//! amphipods come with new live rock only: owner, 2026-12-11). Nothing else changes.
 
 use serde::{Deserialize, Serialize};
 
@@ -25,11 +28,101 @@ use crate::fields::{N_FIELDS, PoreFields};
 use crate::grid::Grid;
 use crate::inventory::Ledger;
 use crate::light::{N_BANDS, TankClock};
-use crate::params::Params;
+use crate::params::{
+    CoralParams, EquipmentParams, Hydro, LightParams, LiveRock, Microbe, Organic, Physics, PlumeParams, Start,
+};
 use crate::plume::{Plume, PlumeDay};
 use crate::strain::Registry;
 
-pub const NOTE: &str = "format 24 upgraded to 25: the glass flag moves from the snails to every animal, so copepods can climb the front glass too; nothing else changes";
+pub const NOTE: &str = "format 24 upgraded to 25: the glass flag moves from the snails to every animal, so copepods can climb the front glass too; the parameters gain the amphipods' density (animal.amphipods_per_l_rock) from the program's defaults, but no amphipod is added: they come with new live rock; nothing else changes";
+
+/// The animals' section of the parameters as format 24 stored it: today's without
+/// `amphipods_per_l_rock`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AnimalParams {
+    pub mutation_sigma: f64,
+    pub scent_reach_cells: f64,
+    pub scent_individual: f64,
+    pub copepods_per_l_rock: f64,
+    pub worms_per_l_rock: f64,
+    pub max_foragers: usize,
+}
+
+impl AnimalParams {
+    /// The program's section: the amphipod density from the program's parameters.
+    pub(crate) fn upgrade(self) -> crate::params::AnimalParams {
+        crate::params::AnimalParams {
+            mutation_sigma: self.mutation_sigma,
+            scent_reach_cells: self.scent_reach_cells,
+            scent_individual: self.scent_individual,
+            copepods_per_l_rock: self.copepods_per_l_rock,
+            worms_per_l_rock: self.worms_per_l_rock,
+            amphipods_per_l_rock: crate::params::Params::default_params().animal.amphipods_per_l_rock,
+            max_foragers: self.max_foragers,
+        }
+    }
+
+    pub(crate) fn from_current(a: &crate::params::AnimalParams) -> AnimalParams {
+        AnimalParams {
+            mutation_sigma: a.mutation_sigma,
+            scent_reach_cells: a.scent_reach_cells,
+            scent_individual: a.scent_individual,
+            copepods_per_l_rock: a.copepods_per_l_rock,
+            worms_per_l_rock: a.worms_per_l_rock,
+            max_foragers: a.max_foragers,
+        }
+    }
+}
+
+/// The parameters as format 24 stored them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Params {
+    pub physics: Physics,
+    pub organic: Organic,
+    pub microbe: Microbe,
+    pub live_rock: LiveRock,
+    pub start: Start,
+    pub light: LightParams,
+    pub equipment: EquipmentParams,
+    pub coral: CoralParams,
+    pub plume: PlumeParams,
+    pub hydro: Hydro,
+    pub animal: AnimalParams,
+}
+
+impl Params {
+    pub(crate) fn upgrade(self) -> crate::params::Params {
+        crate::params::Params {
+            physics: self.physics,
+            organic: self.organic,
+            microbe: self.microbe,
+            live_rock: self.live_rock,
+            start: self.start,
+            light: self.light,
+            equipment: self.equipment,
+            coral: self.coral,
+            plume: self.plume,
+            hydro: self.hydro,
+            animal: self.animal.upgrade(),
+        }
+    }
+
+    pub(crate) fn from_current(p: &crate::params::Params) -> Params {
+        Params {
+            physics: p.physics.clone(),
+            organic: p.organic.clone(),
+            microbe: p.microbe.clone(),
+            live_rock: p.live_rock.clone(),
+            start: p.start.clone(),
+            light: p.light.clone(),
+            equipment: p.equipment.clone(),
+            coral: p.coral.clone(),
+            plume: p.plume.clone(),
+            hydro: p.hydro.clone(),
+            animal: AnimalParams::from_current(&p.animal),
+        }
+    }
+}
 
 /// The animal as formats 22 to 24 stored it: `animal::Animal` without `on_glass`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -217,7 +310,8 @@ impl World {
         (self.into_world(), vec![NOTE.to_string()])
     }
 
-    /// The tank as stored, field for field: what the older formats' upgrades build on. The light
+    /// The tank as stored, field for field, with the program's amphipod density: what the older
+    /// formats' upgrades build on. The light
     /// is not set: `World::from_bytes` rebuilds it, and the species.
     pub(crate) fn into_world(self) -> crate::world::World {
         crate::world::World {
@@ -242,7 +336,7 @@ impl World {
             light_epoch: 0,
             glass_epoch: 0,
             light_profile: self.light_profile,
-            params: self.params,
+            params: self.params.upgrade(),
             growth_c: self.growth_c,
             best_amount: self.best_amount,
             best_slot: self.best_slot,
@@ -275,7 +369,7 @@ impl World {
             equip: w.equip,
             ledger: w.ledger,
             light_profile: w.light_profile,
-            params: w.params,
+            params: Params::from_current(&w.params),
             growth_c: w.growth_c,
             best_amount: w.best_amount,
             best_slot: w.best_slot,
