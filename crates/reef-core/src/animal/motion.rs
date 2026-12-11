@@ -149,13 +149,16 @@ fn cross_depth(w: &World, g: &mut Animal, out: &[f32; S_OUT], wants_hold: bool) 
 ///   crossing): asked frontwards (output 6 above 0.75) or backwards (below 0.25), it crosses at
 ///   once where `landing` lets it (the same x and y); the back layer is closed to animals from
 ///   the rock layer.
+/// - One that does not ask to cross may be carried between the front and the rock layer by
+///   the water's depth flow and turbulence (`drift::carried_across`): same x and y, free.
 /// - An animal holding a surface (output 4 above 0.5 on a surface; never in the back layer)
 ///   crawls at output 2 times its species' crawling speed, in the direction of outputs 0 and
 ///   1 (each from 0 to 1, 0.5 = none), staying on surfaces, with no drift: what the surface
 ///   refuses of a part of the move it drops (sliding along it), its heading becomes the way it
 ///   went, and held back to less than half its way it turns at random (design 2026-12-09).
 /// - Otherwise it is carried by the current of its layer at its cell plus its own swimming at
-///   output 2 times its swimming speed.
+///   output 2 times its swimming speed, and then takes the water's turbulent step there
+///   (`drift::turbulent_step`; not in a jump, nor in the back layer).
 /// - A jump (output 7 above 0.5) lets go of any surface and moves it its species' `jump_mm` in
 ///   the direction of outputs 0 and 1 in this step, in place of its swimming, plus the current.
 /// - A move is taken in parts of at most half a fine cell and stops before rock, sand, coral,
@@ -175,8 +178,13 @@ pub fn move_animal(w: &World, g: &mut Animal, out: &[f32; S_OUT], dt_s: f64) -> 
             (g.on_face, g.on_surface, g.layer) = (false, false, Layer3::Front);
         }
     }
-    // depth: crossing between the layers when it asks to
+    // depth: crossing between the layers when it asks to; one that does not ask may be carried
+    // across by the water (`drift::carried_across`), keeping its place and staying free
+    let asks = !(0.25..=0.75).contains(&out[SOUT_CROSS]);
     cross_depth(w, g, out, wants_hold);
+    if !asks && let Some(to) = crate::animal::drift::carried_across(w, g, dt_s) {
+        (g.layer, g.on_surface, g.on_face) = (to, false, false);
+    }
 
     let (x0, y0) = (g.x as f64, g.y as f64);
     let on_face = g.on_face;
@@ -272,6 +280,27 @@ pub fn move_animal(w: &World, g: &mut Animal, out: &[f32; S_OUT], dt_s: f64) -> 
                     t_left -= sub_dt;
                 }
                 None => break,
+            }
+        }
+        // the water's turbulence (`drift`): one random step from the eddy viscosity where the
+        // current has carried it, taken in parts and sliding as the current's move; not in a
+        // jump, nor in the back layer
+        if !jumps && layer != Layer3::Back {
+            let (tx, ty) = crate::animal::drift::turbulent_step_at(w, g.id, layer, x, y, dt_s);
+            if tx != 0.0 || ty != 0.0 {
+                let parts = ((tx.abs().max(ty.abs()) / PART_CELLS).ceil() as usize).clamp(1, MOST_PARTS);
+                let (px, py) = (tx / parts as f64, ty / parts as f64);
+                for _ in 0..parts {
+                    let tries = [(px, py), (px, 0.0), (0.0, py)];
+                    match tries
+                        .iter()
+                        .filter(|&&(ax, ay)| ax != 0.0 || ay != 0.0)
+                        .find_map(|&(ax, ay)| ok(face, x + ax, y + ay).map(|f| (ax, ay, f)))
+                    {
+                        Some((ax, ay, f)) => (x, y, face) = (x + ax, y + ay, f),
+                        None => break,
+                    }
+                }
             }
         }
         (x - x0, y - y0)
@@ -403,6 +432,8 @@ mod tests {
         let mut w = crate::testutil::small_world(3);
         let v = [0.002f32, -0.001, 0.0005];
         w.current.v.iter_mut().for_each(|c| *c = v);
+        // no turbulence: the test pins the current's own carrying (`a_ring_...` the turbulence)
+        w.current.nu_t.iter_mut().for_each(|nu| *nu = 0.0);
         let (fx, fy) = open_water(&w, 5);
         let mut g = animal(0, fx as f32 + 0.5, fy as f32 + 0.5);
         let (x0, y0) = (g.x, g.y);
@@ -719,5 +750,130 @@ mod tests {
         let y0 = g.y;
         move_animal(&w, &mut g, &outputs(0.5, 0.5, 0.0, 0.0, 0.5), DT_S);
         assert!(g.y < y0 - 5.0, "swimmer pressed against left wall should slide up with vy=-0.06: y0={y0} after={}", g.y);
+    }
+
+    /// A world whose current is set to `v` in every slab with eddy viscosity `nu_t`.
+    fn with_current(w: World, v: impl Fn(usize, usize) -> [f32; 3], nu_t: f32) -> World {
+        let mut w = still(w);
+        let (cw, ch) = (w.current.w, w.current.h);
+        for s in 0..crate::current::SLABS {
+            for y in 0..ch {
+                for x in 0..cw {
+                    w.current.v[(s * ch + y) * cw + x] = v(x, y);
+                    w.current.nu_t[(s * ch + y) * cw + x] = nu_t;
+                }
+            }
+        }
+        w
+    }
+
+    /// The radii, environment cells from (cx, cy), of 64 front-layer swimmers set on a circle
+    /// of 10 cells in water converging on that circle, after 100 neutral steps.
+    fn ring_radii(nu_t: f32) -> Vec<f64> {
+        let base = crate::testutil::small_world(3);
+        // a centre with open front-layer water for 14 cells all round
+        let (gw, gh) = (base.grid.w, base.grid.h);
+        let room = 14i64;
+        let (cx, cy) = (room..gh as i64 - room)
+            .flat_map(|y| (room..gw as i64 - room).map(move |x| (x, y)))
+            .find(|&(x, y)| {
+                (-room..=room).all(|dy| {
+                    (-room..=room).all(|dx| base.front.kind((x + dx) as usize, (y + dy) as usize) == CellKind::Water)
+                })
+            })
+            .expect("open front water for the ring");
+        let (cxf, cyf) = (cx as f64 + 0.5, cy as f64 + 0.5);
+        let mut w = with_current(
+            base,
+            |x, y| {
+                let (dx, dy) = (x as f64 + 0.5 - cxf, y as f64 + 0.5 - cyf);
+                let r = (dx * dx + dy * dy).sqrt();
+                if r < 1e-9 {
+                    return [0.0; 3];
+                }
+                let u = -0.002 * (r - 10.0) / 10.0;
+                [(u * dx / r) as f32, (u * dy / r) as f32, 0.0]
+            },
+            nu_t,
+        );
+        let mut swimmers: Vec<Animal> = (0..64)
+            .map(|k| {
+                let a = std::f64::consts::TAU * k as f64 / 64.0;
+                let (ex, ey) = (cxf + 10.0 * a.cos(), cyf + 10.0 * a.sin());
+                let mut g = animal(k, (ex * FINE as f64) as f32, (ey * FINE as f64) as f32);
+                g.layer = Layer3::Front;
+                g
+            })
+            .collect();
+        let neutral = outputs(0.5, 0.5, 0.0, 0.0, 0.5);
+        for _ in 0..100 {
+            for g in &mut swimmers {
+                // (the turbulence also carries some into the rock layer, whose water is the same)
+                move_animal(&w, g, &neutral, DT_S);
+            }
+            w.step += 1;
+        }
+        swimmers
+            .iter()
+            .map(|g| {
+                let (dx, dy) = (g.x as f64 / FINE as f64 - cxf, g.y as f64 / FINE as f64 - cyf);
+                (dx * dx + dy * dy).sqrt()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_ring_does_not_hold_a_turbulent_swimmer() {
+        let held = ring_radii(0.0);
+        assert!(held.iter().all(|r| (r - 10.0).abs() <= 1.0), "without turbulence the ring holds: {held:?}");
+        let spread = ring_radii(7e-5);
+        let mean = spread.iter().sum::<f64>() / spread.len() as f64;
+        let sd = (spread.iter().map(|r| (r - mean).powi(2)).sum::<f64>() / spread.len() as f64).sqrt();
+        assert!(sd > 3.0, "turbulence spreads the ring: sd {sd} cells");
+    }
+
+    #[test]
+    fn a_turbulent_step_into_rock_slides_or_stays() {
+        // K = 1e-3 m²/s: a step's standard deviation is about 47 fine cells
+        let w0 = with_current(crate::testutil::small_world(3), |_, _| [0.0; 3], 7e-4);
+        let ((fx, fy), _) = above_rock(&w0);
+        let mut w = w0;
+        let mut g = animal(5, fx as f32 + 0.5, fy as f32 + 0.5);
+        let neutral = outputs(0.5, 0.5, 0.0, 0.0, 0.5);
+        let mut moved = 0;
+        for _ in 0..200 {
+            let before = (g.x, g.y);
+            move_animal(&w, &mut g, &neutral, DT_S);
+            moved += usize::from((g.x, g.y) != before);
+            assert!(!matches!(spot(&w, &g), Spot::Solid | Spot::Coral), "in rock at ({}, {})", g.x, g.y);
+            w.step += 1;
+        }
+        assert!(moved > 100, "the turbulence moves it: {moved} of 200 steps");
+    }
+
+    #[test]
+    fn turbulent_steps_are_the_same_on_any_thread_count() {
+        let start = || {
+            let mut w = crate::testutil::small_world(3);
+            let (ox, oy) = open_water(&w, 2);
+            for k in 0..24u64 {
+                let mut g = animal(1000 + k, ox as f32 + 0.5 + (k % 4) as f32, oy as f32 + 0.5 + (k / 4) as f32);
+                g.layer = if k % 2 == 0 { Layer3::Front } else { Layer3::Rock };
+                w.animals.list.push(g);
+            }
+            w.animals.next_id = 2000;
+            w
+        };
+        let run = |threads: usize| {
+            rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap().install(|| {
+                let mut w = start();
+                for _ in 0..20 {
+                    w.step();
+                }
+                w.to_bytes()
+            })
+        };
+        assert!(start().current.nu_t.iter().any(|&nu| nu > 0.0), "the small world's water is turbulent");
+        assert!(run(1) == run(2), "the same tank on 1 and 2 threads");
     }
 }

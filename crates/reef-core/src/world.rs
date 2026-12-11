@@ -4392,6 +4392,7 @@ mod tests {
     /// Re-pinned on 2026-12-09 (the flow's faults): a jet pushes with its outlet's momentum flux, rho Q² / (width × width), over a solve patch of any size, not at Q over the patch's area; the file is unchanged in length.
     /// Re-pinned on 2026-12-09 (format 15, owner): a second stream turbine high on the left wall (one pump more, a longer file), the parameters `hydro.upper_turnover_per_h` and `hydro.rock_top_share` (16 bytes more), and the rock narrowing upward in the water's solve.
     /// Re-pinned on 2026-12-10 (format 22, species audit fixes): diatom silica stored in microbial biomass (`Strain::{pool_si, pore_si}`), Trochus CaCO3 shells and empty shells, sexual Tisbe mating, animal stress floor and smooth healing, swimmer flow resampling, coral Alk demand and non-aggressive Xenia, and 1-cell Pocillopora recruits.
+    /// Re-pinned on 2026-12-11 (format 23): the current carries its eddy viscosity (`Current::nu_t`, a longer file); written without it (as format 22) the bytes are the earlier pin's, so the step is unchanged.
     #[test]
     fn the_step_is_unchanged_by_the_review_fixes() {
         let mut w = crate::testutil::small_world(3);
@@ -4399,7 +4400,7 @@ mod tests {
             w.step();
         }
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_879_583, 2_651_649_039));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (2_095_586, 1_849_296_547));
     }
 
     /// The same small world by day: the clock moved by 12 hours puts the lamp at noon, and one
@@ -4451,6 +4452,7 @@ mod tests {
     /// Re-pinned on 2026-12-09 (the flow's faults): a jet pushes with its outlet's momentum flux, rho Q² / (width × width), over a solve patch of any size, not at Q over the patch's area; the file is unchanged in length.
     /// Re-pinned on 2026-12-09 (format 15, owner): a second stream turbine high on the left wall (one pump more, a longer file), the parameters `hydro.upper_turnover_per_h` and `hydro.rock_top_share` (16 bytes more), and the rock narrowing upward in the water's solve.
     /// Re-pinned on 2026-12-10 (format 22, species audit fixes): diatom silica stored in microbial biomass (`Strain::{pool_si, pore_si}`), Trochus CaCO3 shells and empty shells, sexual Tisbe mating, animal stress floor and smooth healing, swimmer flow resampling, coral Alk demand and non-aggressive Xenia, and 1-cell Pocillopora recruits.
+    /// Re-pinned on 2026-12-11 (format 23): the current carries its eddy viscosity (`Current::nu_t`, a longer file); written without it (as format 22) the bytes are the earlier pin's, so the step is unchanged.
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -4463,7 +4465,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (1_879_607, 3_239_974_314));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (2_095_610, 2_639_023_684));
     }
 
     #[test]
@@ -8414,6 +8416,7 @@ mod tests {
         use crate::animal::senses::tests::above_rock;
         let mut w = crate::testutil::small_world(3);
         w.current.v.iter_mut().for_each(|v| *v = [0.0; 3]);
+        w.current.nu_t.iter_mut().for_each(|nu| *nu = 0.0);
         let ((rx, ry), _) = above_rock(&w);
         let mut a = crate::animal::tests::animal(0, rx as f32 + 0.5, ry as f32 + 0.5);
         a.on_surface = true;
@@ -9879,6 +9882,7 @@ mod tests {
         use crate::animal::senses::{Spot, where_is};
         let mut still = base.clone();
         still.current.v.iter_mut().for_each(|v| *v = [0.0; 3]);
+        still.current.nu_t.iter_mut().for_each(|nu| *nu = 0.0);
         let (fw, fh) = (still.grid.w * FINE, still.grid.h * FINE);
         let (sx, sy) = (12..fh - 12)
             .flat_map(|fy| (12..fw - 12).map(move |fx| (fx, fy)))

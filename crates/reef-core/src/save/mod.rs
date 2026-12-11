@@ -20,6 +20,7 @@ pub mod v18;
 pub mod v19;
 pub mod v20;
 pub mod v21;
+pub mod v22;
 pub mod v9;
 
 pub const MAGIC: [u8; 8] = *b"REEFWRLD";
@@ -88,11 +89,13 @@ pub const MAGIC: [u8; 8] = *b"REEFWRLD";
 /// `Body::temp_min` (dead `k_tan`/`k_no3`/`k_po4` and `light.scatter_reach` dropped), and
 /// diatom frustule silica `Strain::{pool_si, pore_si}`; migration also heals legacy doubled
 /// scent signatures, bogus harm, and hostless coral symbionts (2026-12-10).
-/// This program reads formats 9 to 22; format 9 is carried to
+/// 23: the current carries the turbulent eddy viscosity of its solve (2026-12-11, swimmers
+/// carried by the water).
+/// This program reads formats 9 to 23; format 9 is carried to
 /// 10 by `v9`, 10 to 11 by `v10`, 11 to 12 by `v11`, 12 to 13 by `v12`, 13 to 14 by `v13`, 14 to
 /// 15 by `v14`, 15 to 16 by `v15`, 16 to 17 by `v16`, 17 to 18 by `v17`, 18 to 19 by `v18`, 19 to
-/// 20 by `v19`, 20 to 21 by `v20`, 21 to 22 by `v21`.
-pub const VERSION: u32 = 22;
+/// 20 by `v19`, 20 to 21 by `v20`, 21 to 22 by `v21`, 22 to 23 by `v22`.
+pub const VERSION: u32 = 23;
 /// The oldest format this program carries over.
 pub const OLDEST: u32 = 9;
 const HEADER_LEN: usize = 8 + 4 + 8 + 4;
@@ -182,6 +185,7 @@ pub const UPGRADES: &[(u32, Upgrade)] = &[
     (19, upgrade_v19_to_v20),
     (20, upgrade_v20_to_v21),
     (21, upgrade_v21_to_v22),
+    (22, upgrade_v22_to_v23),
 ];
 
 /// Format 9 to 10: the tank stays as it is and gains two parameters; see `v9::World::upgrade`.
@@ -283,6 +287,15 @@ fn upgrade_v20_to_v21(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveErro
 /// Format 21 to 22: species audit schema upgrade and production-state healing.
 fn upgrade_v21_to_v22(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {
     let old: v21::World = postcard::from_bytes(payload).map_err(|_| SaveError::Corrupt)?;
+    let (world, notes) = old.upgrade();
+    let settled = World::from_bytes(&world.to_bytes()).expect("a world reads back what it wrote");
+    Ok((postcard::to_allocvec(&v22::World::from_world(settled)).expect("a world always serialises"), notes))
+}
+
+/// Format 22 to 23: the tank's water is solved anew, its current keeping the eddy viscosity of
+/// the solve; see `v22::World::upgrade`.
+fn upgrade_v22_to_v23(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {
+    let old: v22::World = postcard::from_bytes(payload).map_err(|_| SaveError::Corrupt)?;
     let (world, notes) = old.upgrade();
     Ok((world.to_bytes(), notes))
 }
@@ -572,14 +585,30 @@ mod tests {
     }
 
     #[test]
-    fn format_23_is_refused() {
-        let dir = temp_dir("format23");
+    fn format_24_is_refused() {
+        let dir = temp_dir("format24");
         let path = dir.join("w.reef");
         save(&small_world(1), &path).unwrap();
         let mut bytes = std::fs::read(&path).unwrap();
-        bytes[8..12].copy_from_slice(&23u32.to_le_bytes());
+        bytes[8..12].copy_from_slice(&24u32.to_le_bytes());
         std::fs::write(&path, bytes).unwrap();
-        assert!(matches!(load(&path), Err(SaveError::UnsupportedVersion(23))));
+        assert!(matches!(load(&path), Err(SaveError::UnsupportedVersion(24))));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_format_22_tank_gets_its_eddy_viscosity() {
+        let dir = temp_dir("format22");
+        let path = dir.join("w.reef");
+        let w = small_world(3);
+        let before = w.inventory();
+        write_as(&path, 22, &postcard::to_allocvec(&v22::World::from_world(w)).unwrap());
+        let (back, from, notes) = load_noted(&path).unwrap();
+        assert_eq!(from, 22);
+        assert_eq!(notes.last().map(String::as_str), Some(v22::NOTE));
+        assert_eq!(back.current.nu_t.len(), back.current.v.len());
+        assert!(back.current.nu_t.iter().any(|&nu| nu > 0.0), "the eddy viscosity is solved anew");
+        assert!(back.drift_since(before) < 1e-12);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -615,7 +644,7 @@ mod tests {
                 v15::NOTE.to_string(),
                 v16::NOTE.to_string(),
                 v17::NOTE.to_string(),
-                v18::NOTE.to_string(), v19::NOTE.to_string(), v20::NOTE.to_string(), v21::NOTE.to_string()
+                v18::NOTE.to_string(), v19::NOTE.to_string(), v20::NOTE.to_string(), v21::NOTE.to_string(), v22::NOTE.to_string()
             ]
         );
         assert_eq!(back.params.microbe.cost_photo, v9::COST_PHOTO);
@@ -654,7 +683,7 @@ mod tests {
                 v15::NOTE.to_string(),
                 v16::NOTE.to_string(),
                 v17::NOTE.to_string(),
-                v18::NOTE.to_string(), v19::NOTE.to_string(), v20::NOTE.to_string(), v21::NOTE.to_string()
+                v18::NOTE.to_string(), v19::NOTE.to_string(), v20::NOTE.to_string(), v21::NOTE.to_string(), v22::NOTE.to_string()
             ]
         );
         assert_eq!(back.params.microbe.maint_photo, 3.5, "the algae pay what they paid");
@@ -681,7 +710,7 @@ mod tests {
         assert_eq!(from, 11);
         assert_eq!(
             notes,
-            vec![v11::NOTE.to_string(), v12::NOTE.to_string(), v13::NOTE.to_string(), v14::NOTE.to_string(), v15::NOTE.to_string(), v16::NOTE.to_string(), v17::NOTE.to_string(), v18::NOTE.to_string(), v19::NOTE.to_string(), v20::NOTE.to_string(), v21::NOTE.to_string()]
+            vec![v11::NOTE.to_string(), v12::NOTE.to_string(), v13::NOTE.to_string(), v14::NOTE.to_string(), v15::NOTE.to_string(), v16::NOTE.to_string(), v17::NOTE.to_string(), v18::NOTE.to_string(), v19::NOTE.to_string(), v20::NOTE.to_string(), v21::NOTE.to_string(), v22::NOTE.to_string()]
         );
         let defaults = crate::params::Params::default_params().coral;
         assert_eq!(back.params.coral.acclim_days, defaults.acclim_days, "new parameters from the defaults");
@@ -751,7 +780,7 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/format12.reef");
         let (back, from, notes) = load_noted(&path).unwrap();
         assert_eq!(from, 12);
-        assert_eq!(notes, vec![v12::NOTE.to_string(), v13::NOTE.to_string(), v14::NOTE.to_string(), v15::NOTE.to_string(), v16::NOTE.to_string(), v17::NOTE.to_string(), v18::NOTE.to_string(), v19::NOTE.to_string(), v20::NOTE.to_string(), v21::NOTE.to_string()]);
+        assert_eq!(notes, vec![v12::NOTE.to_string(), v13::NOTE.to_string(), v14::NOTE.to_string(), v15::NOTE.to_string(), v16::NOTE.to_string(), v17::NOTE.to_string(), v18::NOTE.to_string(), v19::NOTE.to_string(), v20::NOTE.to_string(), v21::NOTE.to_string(), v22::NOTE.to_string()]);
         let kinds: Vec<_> = back.equip.pumps.iter().map(|p| p.kind).collect();
         use crate::flow::PumpKind;
         assert_eq!(
@@ -800,7 +829,7 @@ mod tests {
         let payload = postcard::to_allocvec(&v14::World::from_world(w.clone())).unwrap();
         write_as(&path, 14, &payload);
         let (back, from, notes) = load_noted(&path).unwrap();
-        assert_eq!((from, notes), (14, vec![v14::NOTE.to_string(), v15::NOTE.to_string(), v16::NOTE.to_string(), v17::NOTE.to_string(), v18::NOTE.to_string(), v19::NOTE.to_string(), v20::NOTE.to_string(), v21::NOTE.to_string()]));
+        assert_eq!((from, notes), (14, vec![v14::NOTE.to_string(), v15::NOTE.to_string(), v16::NOTE.to_string(), v17::NOTE.to_string(), v18::NOTE.to_string(), v19::NOTE.to_string(), v20::NOTE.to_string(), v21::NOTE.to_string(), v22::NOTE.to_string()]));
         assert_eq!(back.corals.colonies[0].behaviour.network().unwrap().w1[0][0], 0.7654321, "the old network survives the whole chain exactly");
         let defaults = crate::params::Params::default_params().hydro;
         assert_eq!(back.params.hydro.turbine_turnover_per_h, 24.0, "the tank's values kept");
@@ -832,7 +861,7 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/format14.reef");
         let (back, from, notes) = load_noted(&path).unwrap();
         assert_eq!(from, 14);
-        assert_eq!(notes, vec![v14::NOTE.to_string(), v15::NOTE.to_string(), v16::NOTE.to_string(), v17::NOTE.to_string(), v18::NOTE.to_string(), v19::NOTE.to_string(), v20::NOTE.to_string(), v21::NOTE.to_string()]);
+        assert_eq!(notes, vec![v14::NOTE.to_string(), v15::NOTE.to_string(), v16::NOTE.to_string(), v17::NOTE.to_string(), v18::NOTE.to_string(), v19::NOTE.to_string(), v20::NOTE.to_string(), v21::NOTE.to_string(), v22::NOTE.to_string()]);
         assert!(back.animals.heads_of(0) > 0.0, "the new tank's copepods, hidden in pools since format 18");
         assert!(back.animals.list.iter().chain(back.animals.foragers.iter().map(|f| &f.a)).all(|a| !a.on_face));
     }
@@ -850,8 +879,9 @@ mod tests {
         w.animals.foragers.push(snail);
         write_as(&path, 15, &postcard::to_allocvec(&v15::World::from_world(w.clone())).unwrap());
         let (back, from, notes) = load_noted(&path).unwrap();
-        assert_eq!((from, notes), (15, vec![v15::NOTE.to_string(), v16::NOTE.to_string(), v17::NOTE.to_string(), v18::NOTE.to_string(), v19::NOTE.to_string(), v20::NOTE.to_string(), v21::NOTE.to_string()]));
+        assert_eq!((from, notes), (15, vec![v15::NOTE.to_string(), v16::NOTE.to_string(), v17::NOTE.to_string(), v18::NOTE.to_string(), v19::NOTE.to_string(), v20::NOTE.to_string(), v21::NOTE.to_string(), v22::NOTE.to_string()]));
         let (expected, _) = v20::upgrade(v21::World::from_world(w)).upgrade();
+        let (expected, _) = v22::World::from_world(expected).upgrade();
         assert!(back.to_bytes() == expected.to_bytes(), "only the documented upgrades change it");
         assert!(back.animals.foragers.iter().all(|f| !f.a.on_face));
         std::fs::remove_dir_all(dir).unwrap();
@@ -870,7 +900,7 @@ mod tests {
         w.animals.next_id = 6;
         write_as(&path, 16, &postcard::to_allocvec(&v16::World::from_world(w.clone())).unwrap());
         let (back, from, notes) = load_noted(&path).unwrap();
-        assert_eq!((from, notes), (16, vec![v16::NOTE.to_string(), v17::NOTE.to_string(), v18::NOTE.to_string(), v19::NOTE.to_string(), v20::NOTE.to_string(), v21::NOTE.to_string()]));
+        assert_eq!((from, notes), (16, vec![v16::NOTE.to_string(), v17::NOTE.to_string(), v18::NOTE.to_string(), v19::NOTE.to_string(), v20::NOTE.to_string(), v21::NOTE.to_string(), v22::NOTE.to_string()]));
         let share = back.animals.defs[1].forager.as_ref().unwrap().spawn.as_ref().unwrap().female_share;
         for old in &w.animals.foragers {
             let new = back.animals.foragers.iter().find(|f| f.a.id == old.a.id).unwrap();
@@ -894,7 +924,7 @@ mod tests {
         let old_c: f64 = old.animals.list.iter().map(|a| a.carbon()).sum();
         assert!(old_n > 0);
         let (back, from, notes) = load_noted(&path).unwrap();
-        assert_eq!((from, notes), (17, vec![v17::NOTE.to_string(), v18::NOTE.to_string(), v19::NOTE.to_string(), v20::NOTE.to_string(), v21::NOTE.to_string()]));
+        assert_eq!((from, notes), (17, vec![v17::NOTE.to_string(), v18::NOTE.to_string(), v19::NOTE.to_string(), v20::NOTE.to_string(), v21::NOTE.to_string(), v22::NOTE.to_string()]));
         assert!(back.animals.list.iter().all(|a| a.species != 0), "no copepod outside");
         assert!((back.animals.heads_of(0) - 10.0 * old_n as f64).abs() < 1e-9);
         let pool_c: f64 = back.animals.pools.iter().map(|p| p.carbon()).sum();
@@ -958,7 +988,7 @@ mod tests {
         let (back, from, notes) = load_noted(&path).unwrap();
         assert_eq!(from, 17);
         assert!(notes.contains(&v17::NOTE.to_string()));
-        assert_eq!(notes.last().map(String::as_str), Some(v21::NOTE));
+        assert_eq!(notes.last().map(String::as_str), Some(v22::NOTE));
         assert_eq!(back.animals.foragers.len(), 6);
         for (i, old) in before.animals.foragers.iter().enumerate() {
             for (j, new) in back.animals.foragers[3 * i..3 * i + 3].iter().enumerate() {
@@ -1020,7 +1050,7 @@ mod tests {
         let (back, from, notes) = load_noted(&path).unwrap();
         assert_eq!(from, 13);
         assert!(back.animals.foragers.is_empty(), "an upgraded tank holds no foragers");
-        assert_eq!(notes, vec![v13::NOTE.to_string(), v14::NOTE.to_string(), v15::NOTE.to_string(), v16::NOTE.to_string(), v17::NOTE.to_string(), v18::NOTE.to_string(), v19::NOTE.to_string(), v20::NOTE.to_string(), v21::NOTE.to_string()]);
+        assert_eq!(notes, vec![v13::NOTE.to_string(), v14::NOTE.to_string(), v15::NOTE.to_string(), v16::NOTE.to_string(), v17::NOTE.to_string(), v18::NOTE.to_string(), v19::NOTE.to_string(), v20::NOTE.to_string(), v21::NOTE.to_string(), v22::NOTE.to_string()]);
         let defaults = crate::params::Params::default_params();
         assert_eq!(back.params.animal, defaults.animal, "the animals' section from the defaults");
         let catch = |name: &str| back.corals.species.iter().find(|s| s.name == name).map(|s| s.body.catch_copepods);
@@ -1059,7 +1089,7 @@ mod tests {
         let before = w.clone();
         write_as(&path, 18, &postcard::to_allocvec(&v18::World::from_world(w)).unwrap());
         let (back, from, notes) = load_noted(&path).unwrap();
-        assert_eq!((from, notes), (18, vec![v18::NOTE.to_string(), v19::NOTE.to_string(), v20::NOTE.to_string(), v21::NOTE.to_string()]));
+        assert_eq!((from, notes), (18, vec![v18::NOTE.to_string(), v19::NOTE.to_string(), v20::NOTE.to_string(), v21::NOTE.to_string(), v22::NOTE.to_string()]));
         assert_eq!(back.animals.pools, before.animals.pools, "pools unchanged");
         assert_eq!(back.animals.list, before.animals.list, "copepods outside unchanged");
         assert_eq!(back.animals.foragers.len(), 3 * before.animals.foragers.len());
@@ -1102,7 +1132,7 @@ mod tests {
         let payload = postcard::to_allocvec(&v19::World::from_world(w)).unwrap();
         write_as(&path, 19, &payload);
         let (back, from, notes) = load_noted(&path).unwrap();
-        assert_eq!((from, notes.last().map(String::as_str)), (19, Some(v21::NOTE)));
+        assert_eq!((from, notes.last().map(String::as_str)), (19, Some(v22::NOTE)));
         let CoralBehaviour::Network(colony) = &back.corals.colonies[0].behaviour else { panic!("colony lost its network") };
         let CoralBehaviour::Network(piece) = &back.corals.adrift[0].behaviour else { panic!("piece lost its network") };
         assert_eq!(colony, &old_nets[0]);
@@ -1141,7 +1171,7 @@ mod tests {
         let v20_bytes = postcard::to_allocvec(&v21::World::from_world(w)).unwrap();
         write_as(&path, 20, &v20_bytes);
         let (back, from, notes) = load_noted(&path).unwrap();
-        assert_eq!((from, notes), (20, vec![v20::NOTE.to_string(), v21::NOTE.to_string()]));
+        assert_eq!((from, notes), (20, vec![v20::NOTE.to_string(), v21::NOTE.to_string(), v22::NOTE.to_string()]));
         assert_eq!(back.animals.foragers.len(), 3);
         assert_eq!(back.animals.next_id, 10);
         assert_eq!(back.animals.foragers.iter().map(|f| f.a.id).collect::<Vec<_>>(), vec![7, 8, 9]);
@@ -1215,7 +1245,7 @@ mod tests {
         write_as(&path, 21, &v21_bytes);
 
         let (back, from, notes) = load_noted(&path).unwrap();
-        assert_eq!((from, notes), (21, vec![v21::NOTE.to_string()]));
+        assert_eq!((from, notes), (21, vec![v21::NOTE.to_string(), v22::NOTE.to_string()]));
         // Tisbe healed
         let bt = back.animals.list.iter().find(|a| a.id == 10).unwrap();
         assert_eq!(bt.harm, 0.0);

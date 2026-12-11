@@ -14,7 +14,7 @@ use crate::coral::species::{BodyPlan, ColourForm, Soft, built_in};
 use crate::coral::{DayTotals, Occupancy};
 use crate::save::v19::{Colony, Piece};
 use crate::save::v21::{LightParams, Registry, Stony};
-use crate::current::Current;
+use super::v22::Current;
 use crate::dynamics::Event;
 use crate::equipment::Equipment;
 use crate::fields::{N_FIELDS, PoreFields};
@@ -331,7 +331,7 @@ pub struct World {
     pub grid: Grid,
     pub front: Grid,
     pub current: Current,
-    #[serde(with = "crate::hydro::pending_serde")]
+    #[serde(with = "super::v22::pending_serde")]
     pub pending_flow: Option<crate::hydro::PendingFlow>,
     pub pool: [f64; N_FIELDS],
     pub pore: PoreFields,
@@ -362,7 +362,7 @@ impl World {
             clock: self.clock,
             grid: self.grid,
             front: self.front,
-            current: self.current,
+            current: self.current.upgrade(),
             pending_flow: self.pending_flow,
             pool: self.pool,
             pore: self.pore,
@@ -405,7 +405,7 @@ impl World {
             clock: w.clock,
             grid: w.grid,
             front: w.front,
-            current: w.current,
+            current: Current::from_current(w.current),
             pending_flow: w.pending_flow,
             pool: w.pool,
             pore: w.pore,

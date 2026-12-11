@@ -74,6 +74,16 @@ The shared layer also carries the motor primitives every species uses: crawl, sw
 go, cross layers, step onto or off the glass and the face, jump, turn, rest, eat, spawn. These
 are the moves `move_animal` and `move_forager` already make.
 
+**Carried by the water (2026-12-11, plan `2026-12-11-swimmers-carried-by-water.md`).** Below
+every species' rule, the shared layer moves every free swimmer of every species (not a holder,
+not on the face, not in the back layer) as the water would: after the current of its layer and
+its own swimming, it takes the water's turbulent step, from the solved flow's eddy viscosity
+(`animal::drift`, diffusivity `nu_t / SC_T`, `SC_T = 0.7`); and it is carried between the front
+and the rock layer by the mean depth flow at their boundary and the turbulent exchange across
+it, never into or out of the back layer. A species' rule decides only its own swimming: no rule
+turns the drift on or off, so no species inherits the trap of the flat field (the copepod ring
+of 2026-12-10).
+
 **The species layer (extreme detail).** Each species is a decision tree over those situations,
 in its own module, with every branch and number sourced or marked as an assumption or an
 author's call (as the species files are now). For example, for the trochus: grazing lit films

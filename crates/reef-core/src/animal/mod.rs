@@ -5,6 +5,7 @@
 pub mod body;
 pub mod brain;
 pub mod crawl;
+pub mod drift;
 pub mod breed;
 pub mod larvae;
 pub mod motion;

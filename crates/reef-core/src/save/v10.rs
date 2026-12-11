@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::v12::{Equipment, Event, Organic, Physics};
 use crate::config::WorldConfig;
-use crate::current::Current;
+use super::v22::Current;
 use crate::fields::{N_FIELDS, PoreFields};
 use crate::grid::Grid;
 use crate::inventory::Ledger;
@@ -260,7 +260,7 @@ impl World {
             clock: w.clock.clone(),
             grid: w.grid.clone(),
             front: w.front.clone(),
-            current: w.current.clone(),
+            current: Current::from_current(w.current.clone()),
             pool: w.pool,
             pore: w.pore.clone(),
             temp_c: w.temp_c,
