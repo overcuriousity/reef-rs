@@ -328,7 +328,10 @@ that never came out; copepods and amphipods climb the front glass as the snails 
 predators (owner, 2026-12-11). Rough field bounds put reef night swimmers far lower (under 0.4 %
 of rubble copepods, at most about 6 % of amphipods); reef hiding is driven by fish. With
 predators in the tank, hiding is to follow predation instead (plan 3b, Decisions).
-Next: patch 4, the sponge and Aiptasia (the sessile plan; cast design, section 3).
+Next: patch 4, Aiptasia (the sessile plan; cast design, section 3). The sponge is deferred to
+after stage 3 (owner, 2026-12-11); its research is kept in
+`docs/tasks/2026-12-11-sessile-movement-sources.md`. Aiptasia creeps on its foot (fed about
+1 cm a day, starved several times more, by light and hunger); xenia stays as built.
 
 ## 10. After stage 3
 

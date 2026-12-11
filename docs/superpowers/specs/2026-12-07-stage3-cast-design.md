@@ -138,7 +138,9 @@ Considered for how a species plugs in:
    built in, commit 46127f7; nothing to adopt.)
 2. Trochus: the first forager.
 3. Bristle worms and amphipods: the detritus loop.
-4. Sponge and Aiptasia: the sessile plan.
+4. Aiptasia: the sessile plan. (Owner, 2026-12-11: the sponge is deferred to after stage 3,
+   section 6; Aiptasia creeps on its foot, as real ones do; xenia stays as built. Sources:
+   `docs/tasks/2026-12-11-sessile-movement-sources.md`.)
 5. The crab: predation on invertebrates and coral nips.
 
 Each patch is built and tested on side worlds and tiny unit worlds; the public tank is not migrated
@@ -205,6 +207,9 @@ Proposed for the framework's design round to confirm:
 
 Roughly in order of what each adds:
 
+- encrusting sponge *Halisarca caerulea* (deferred from patch 4 by the owner, 2026-12-11: less
+  interesting than the rest of the cast); the sponge loop and its crawling, at most about 4 mm a
+  day, are in `docs/tasks/2026-12-11-sessile-movement-sources.md`;
 - *Eurythoe complanata* fireworm: a forager-sized scavenger in rock crevices;
 - mantis shrimp (owner, 2026-12-07): a forager with a strike; a strong predator on snails and
   crustaceans;
