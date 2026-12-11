@@ -652,8 +652,9 @@ impl World {
     /// in equal shares as adults, each with a quarter of its full reserve. A species that hides
     /// on surfaces (`Reach::Surface`) goes to the rock layer's rock surface slots, else its sand
     /// ones; one that burrows (`Reach::Burrow`) to the rock layer's rock insides and sand slots.
-    /// All are paid together from the dead material in the pores, in proportion to each slot's,
-    /// never more than half of it: if they ask more, every species is cut by the same share, so
+    /// All are paid together from the dead material in the pores, in proportion to what each
+    /// slot can give at the animals' ratios of carbon, nitrogen and phosphorus, never more than
+    /// half of it: if they ask more, every species is cut by the same share, so
     /// the order of the species does not change who is seeded. A pool already held at a slot
     /// takes its share in.
     fn seed_species(&mut self, per_l: impl Fn(&str, &crate::params::AnimalParams) -> Option<f64>) {
@@ -708,8 +709,18 @@ impl World {
             let reserve = 0.25 * def.body.reserve_max * c;
             wants.push((sp, slots.clone(), real, c, reserve));
         }
+        // the dead material each slot can give at the animals' ratios: its carbon, or less where
+        // its particles are poor in nitrogen or phosphorus (a mature tank's), so that no slot
+        // gives more than it holds of any of them
         let pom = Field::PomC as usize;
-        let dead: f64 = self.pore.f[pom].iter().map(|v| v.max(0.0)).sum();
+        let (pn, pp) = (Field::PomN as usize, Field::PomP as usize);
+        let can: Vec<f64> = (0..self.pore.f[pom].len())
+            .map(|s| {
+                let f = &self.pore.f;
+                f[pom][s].min(f[pn][s] / BIOMASS_N_PER_C).min(f[pp][s] / BIOMASS_P_PER_C).max(0.0)
+            })
+            .collect();
+        let dead: f64 = can.iter().sum();
         let asked: f64 = wants.iter().map(|(_, _, real, c, reserve)| real * (c + reserve)).sum();
         let cut = if asked > 0.5 * dead { 0.5 * dead / asked } else { 1.0 };
         if cut.is_nan() || cut <= 0.0 {
@@ -745,8 +756,7 @@ impl World {
         if paid <= 0.0 {
             return;
         }
-        for slot in 0..self.pore.f[pom].len() {
-            let here = self.pore.f[pom][slot].max(0.0);
+        for (slot, &here) in can.iter().enumerate() {
             if here <= 0.0 {
                 continue;
             }
@@ -5574,6 +5584,25 @@ mod tests {
         assert!(copepods < 1.0, "the copepods are cut: {copepods}");
         assert!((copepods - worms).abs() <= 1e-9 * copepods, "the same share of each: {copepods} and {worms}");
         assert!((pom(&w) - 0.5 * dead).abs() <= 1e-9 * dead, "half the dead material is left");
+    }
+
+    #[test]
+    fn seeding_never_drives_a_slots_particles_negative() {
+        // a mature tank: some slots' dead material is poor in nitrogen and phosphorus
+        let mut w = crate::testutil::small_world(8);
+        w.params.animal.worms_per_l_rock = 1.0e6;
+        for slot in 0..w.pore.f[Field::PomC as usize].len() {
+            if slot % 3 == 0 {
+                w.pore.f[Field::PomN as usize][slot] *= 0.1;
+                w.pore.f[Field::PomP as usize][slot] *= 0.1;
+            }
+        }
+        let before = w.inventory();
+        w.seed_worms_share(1.0);
+        for f in [Field::PomC, Field::PomN, Field::PomP] {
+            assert!(w.pore.f[f as usize].iter().all(|&v| v >= 0.0), "{f:?} went negative");
+        }
+        assert!(w.drift_since(before) < 1e-12, "drift {}", w.drift_since(before));
     }
 
     #[test]
