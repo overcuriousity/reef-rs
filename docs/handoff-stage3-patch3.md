@@ -9,8 +9,9 @@ natively (owner, 2026-12-11).
 
 - Both species hide as pools, about 1 % outside, more at night by `night_emerge` (option b, as the
   copepods).
-- Migrated (format 23) tanks get a small number of worms, which then multiply. No amphipods on
-  migration: they come with the fresh tank at the end of stage 3.
+- Migrated (format 23) tanks get a small number of worms, which then multiply. Amphipods too
+  (owner, later the same day, reversing "none on migration"): a hundredth of a new tank's, on the
+  upgrade to format 25.
 - The grazers' stand-in death is removed everywhere, whether or not worms live.
 - No multi-day side-world check for patch 2.
 
@@ -54,7 +55,7 @@ Plan 3b is implemented on `claude/practical-tesla-1nyobe` (format 25; format 24 
   *Parhyale*), hiding in Tisbe's surface pools (about 1 % outside, `night_emerge` 5), one brood
   per mating (`broods_per_mating`), six dials, `Rule::Amphipod`: hides by day, swims in bouts at
   night (a per-animal chance sense `SIN_CHANCE`), jumps from coral and predators. Seeded with live
-  rock at 36 per litre (5 % of Kramer et al. 2014); migrated tanks get none. Fed at 5 % of its
+  rock at 36 per litre (5 % of Kramer et al. 2014); migrated tanks get a hundredth of that (`MIGRATED_AMPHIPOD_SHARE`), as the worms. Fed at 5 % of its
   carbon a day by the feeder's day. Drawn as a 7 × 3 art-pixel sprite (`elasmopus.js`), mirrored
   by heading; the look is for the owner to judge.
 - **Kept as decided, subject to change when predators come:** the share outside, about 1 % by

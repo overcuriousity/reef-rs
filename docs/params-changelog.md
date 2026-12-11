@@ -3084,7 +3084,7 @@ Written before any run on it (plan 3b, Task 5).
   alike, as the seeding rule says.
 - They hide on the rock's surfaces as Tisbe (its slots, else the sand's).
 - A tank of format 24 gets the program's density, but no amphipods: they come with new live
-  rock (owner, 2026-12-11).
+  rock (owner, 2026-12-11). *Reversed the same day: see "migrated tanks get a few amphipods".*
 - Feeding: the amphipods' share (feed_share 0.05) joins the automatic feeder's day.
 
 ## 2026-12-11: the amphipod's bout lasts; corals do not catch worms or amphipods (review of plan 3b)
@@ -3106,3 +3106,15 @@ again after these).
   zooplankton catch a species' animals in the water only if it is prey. The worm and the
   amphipod say false: both are larger than the zooplankton a Pocillopora polyp takes (detritus
   loop design, non-goals). Since 3a the corals had caught worms outside the rock as copepods.
+
+## 2026-12-11: migrated tanks get a few amphipods (format 25)
+
+Written before any run on it (owner, 2026-12-11: "as with the worms, the migration should have
+added some amphipods").
+
+- **`MIGRATED_AMPHIPOD_SHARE` = 0.01** (`world.rs`): a tank upgraded from format 24 or older gets
+  a hundredth of the amphipods a new tank's rock brings (`animal.amphipods_per_l_rock` × litres
+  of rock), hidden in its rock's surface pools and paid from the pores' dead material, as the
+  worms of format 23 (`MIGRATED_WORM_SHARE`, the hundredth the author's call there and here).
+  They then multiply. Replaces "no amphipods on migration" of the entry "live rock brings
+  amphipods".

@@ -10,8 +10,10 @@
 //!   `Params` holding it (the layout of format 24).
 //!
 //! Upgrading format 24 -> 25 moves each forager's flag onto its animal (no swarm animal is on
-//! the glass) and gives the tank the program's amphipod density; no amphipod is seeded (the
-//! amphipods come with new live rock only: owner, 2026-12-11). Nothing else changes.
+//! the glass), gives the tank the program's amphipod density and puts a few amphipods into its
+//! rock (`World::seed_amphipods_share` at `MIGRATED_AMPHIPOD_SHARE` of what a new tank's rock
+//! brings, paid from the pores' dead material), which then multiply (owner, 2026-12-11, as the
+//! worms of format 23). Nothing else changes.
 
 use serde::{Deserialize, Serialize};
 
@@ -34,7 +36,7 @@ use crate::params::{
 use crate::plume::{Plume, PlumeDay};
 use crate::strain::Registry;
 
-pub const NOTE: &str = "format 24 upgraded to 25: the glass flag moves from the snails to every animal, so copepods can climb the front glass too; the parameters gain the amphipods' density (animal.amphipods_per_l_rock) from the program's defaults, but no amphipod is added: they come with new live rock; nothing else changes";
+pub const NOTE: &str = "format 24 upgraded to 25: the glass flag moves from the snails to every animal, so copepods can climb the front glass too; the parameters gain the amphipods' density (animal.amphipods_per_l_rock) from the program's defaults, and a few amphipods (a hundredth of what new live rock brings) go into the rock, paid from its dead material, to multiply; nothing else changes";
 
 /// The animals' section of the parameters as format 24 stored it: today's without
 /// `amphipods_per_l_rock`.
@@ -305,9 +307,14 @@ pub struct World {
 }
 
 impl World {
-    /// The tank as the program holds it, which `save::upgrade_v24_to_v25` writes as format 25.
+    /// The tank as the program holds it, which `save::upgrade_v24_to_v25` writes as format 25:
+    /// everything as it is, and a few amphipods in its rock. The light is not set:
+    /// `World::from_bytes` rebuilds it, and the species with it.
     pub fn upgrade(self) -> (crate::world::World, Vec<String>) {
-        (self.into_world(), vec![NOTE.to_string()])
+        let mut world = self.into_world();
+        world.animals.defs = crate::animal::species::built_in_animals();
+        world.seed_amphipods_share(crate::world::MIGRATED_AMPHIPOD_SHARE);
+        (world, vec![NOTE.to_string()])
     }
 
     /// The tank as stored, field for field, with the program's amphipod density: what the older

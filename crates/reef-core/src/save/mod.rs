@@ -638,7 +638,7 @@ mod tests {
     }
 
     #[test]
-    fn format_23_upgrades_with_worms_and_without_amphipods() {
+    fn format_23_upgrades_with_a_few_worms_and_amphipods() {
         use crate::world::MIGRATED_WORM_SHARE;
         let dir = temp_dir("format23");
         let path = dir.join("w.reef");
@@ -656,7 +656,9 @@ mod tests {
         assert!((back.animals.heads_of(worm) - want).abs() <= 1e-9 * want, "{} against {want}", back.animals.heads_of(worm));
         assert!(back.animals.list.iter().all(|a| a.species != worm), "no single worm");
         let amp = back.animals.defs.iter().position(|d| d.name == "elasmopus").unwrap() as u16;
-        assert_eq!(back.animals.heads_of(amp), 0.0, "no amphipod is added");
+        let amp_l = crate::params::Params::default_params().animal.amphipods_per_l_rock;
+        let want_amp = crate::world::MIGRATED_AMPHIPOD_SHARE * amp_l * back.rock_litres();
+        assert!((back.animals.heads_of(amp) - want_amp).abs() <= 1e-9 * want_amp, "a few amphipods too");
         assert!(back.drift_since(before) < 1e-12, "drift {}", back.drift_since(before));
         // every other byte as before, but the pore particles that paid for the worms
         let mut expected = w.clone();
@@ -671,7 +673,7 @@ mod tests {
     }
 
     #[test]
-    fn format_24_upgrades_without_amphipods() {
+    fn format_24_upgrades_with_a_few_amphipods() {
         let dir = temp_dir("format24amp");
         let path = dir.join("w.reef");
         let mut w = small_world(3);
@@ -684,9 +686,16 @@ mod tests {
         assert!(per_l > 0.0);
         assert_eq!(back.params.animal.amphipods_per_l_rock, per_l, "the program's amphipod density");
         let amp = back.animals.defs.iter().position(|d| d.name == "elasmopus").unwrap() as u16;
-        assert_eq!(back.animals.heads_of(amp), 0.0, "none is seeded");
+        let want = crate::world::MIGRATED_AMPHIPOD_SHARE * per_l * back.rock_litres();
+        assert!(want > 0.0);
+        assert!((back.animals.heads_of(amp) - want).abs() <= 1e-9 * want, "{} against {want}", back.animals.heads_of(amp));
+        assert!(back.animals.list.iter().all(|a| a.species != amp), "no single amphipod");
+        assert!(back.drift_since(w.inventory()) < 1e-12, "drift {}", back.drift_since(w.inventory()));
+        // every other byte as before, but the pore particles that paid for them
         let mut expected = w.clone();
         expected.params.animal.amphipods_per_l_rock = per_l;
+        expected.pore = back.pore.clone();
+        expected.animals.pools = back.animals.pools.clone();
         assert!(back.to_bytes() == expected.to_bytes(), "nothing else changes");
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -708,8 +717,8 @@ mod tests {
         assert!(snail.a.on_glass, "the snail stays on the glass");
         assert!(back.animals.list.iter().all(|a| !a.on_glass));
         let mut expected = w.clone();
-        expected.params.animal.amphipods_per_l_rock = crate::params::Params::default_params().animal.amphipods_per_l_rock;
-        assert!(back.to_bytes() == expected.to_bytes(), "nothing else changes but the amphipod density");
+        amphipods_as_upgraded(&mut expected, &back);
+        assert!(back.to_bytes() == expected.to_bytes(), "nothing else changes but the amphipods");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -901,23 +910,47 @@ mod tests {
         assert!(moving > w * h, "the water moves: {moving} moving slab cells");
     }
 
-    /// `expected` with the bristle worms the upgrade from format 23 puts in (`v23`): checks that
-    /// `back` holds every pool of `expected` as it was and `MIGRATED_WORM_SHARE` of the new
-    /// tank's worms, paid from the pore particles, then gives `expected` the program's worm
-    /// density, those worms and the particles that are left.
+    /// `expected` with the bristle worms the upgrade from format 23 puts in (`v23`) and the
+    /// amphipods the upgrade from format 24 puts in (`v24`): `amphipods_as_upgraded` with worms.
     fn worms_as_upgraded(expected: &mut World, back: &World) {
+        migrated_as_upgraded(expected, back, true);
+    }
+
+    /// `expected` with the amphipods the upgrade from format 24 puts in (`v24`).
+    fn amphipods_as_upgraded(expected: &mut World, back: &World) {
+        migrated_as_upgraded(expected, back, false);
+    }
+
+    /// Checks that `back` holds every pool of `expected` as it was, `MIGRATED_AMPHIPOD_SHARE` of
+    /// a new tank's amphipods and, with `worms`, `MIGRATED_WORM_SHARE` of its worms, all paid
+    /// from the pore particles; then gives `expected` the program's densities, those animals
+    /// and the particles that are left.
+    fn migrated_as_upgraded(expected: &mut World, back: &World, worms: bool) {
         use crate::fields::Field;
-        let worm = back.animals.defs.iter().position(|d| d.name == "capitella").unwrap() as u16;
-        let others: Vec<_> = back.animals.pools.iter().filter(|p| p.species != worm).cloned().collect();
+        let defaults = crate::params::Params::default_params().animal;
+        let mut seeded = vec![("elasmopus", crate::world::MIGRATED_AMPHIPOD_SHARE * defaults.amphipods_per_l_rock)];
+        if worms {
+            seeded.push(("capitella", crate::world::MIGRATED_WORM_SHARE * defaults.worms_per_l_rock));
+        }
+        let ids: Vec<(u16, f64)> = seeded
+            .iter()
+            .map(|(name, per_l)| (back.animals.defs.iter().position(|d| d.name == *name).unwrap() as u16, *per_l))
+            .collect();
+        let others: Vec<_> =
+            back.animals.pools.iter().filter(|p| ids.iter().all(|(sp, _)| p.species != *sp)).cloned().collect();
         assert!(others == expected.animals.pools, "the other pools are as they were");
-        let per_l = crate::params::Params::default_params().animal.worms_per_l_rock;
-        let want = crate::world::MIGRATED_WORM_SHARE * per_l * expected.rock_litres();
-        assert!((back.animals.heads_of(worm) - want).abs() <= 1e-9 * want, "{} worms against {want}", back.animals.heads_of(worm));
-        let worms_c: f64 = back.animals.pools.iter().filter(|p| p.species == worm).map(|p| p.carbon()).sum();
+        let mut paid = 0.0;
+        for (sp, per_l) in ids {
+            let want = per_l * expected.rock_litres();
+            assert!((back.animals.heads_of(sp) - want).abs() <= 1e-9 * want, "{} of {sp} against {want}", back.animals.heads_of(sp));
+            paid += back.animals.pools.iter().filter(|p| p.species == sp).map(|p| p.carbon()).sum::<f64>();
+        }
         let pom = |w: &World| w.pore.f[Field::PomC as usize].iter().sum::<f64>();
-        assert!((pom(expected) - pom(back) - worms_c).abs() <= 1e-9 * worms_c, "paid from the dead material");
-        expected.params.animal.worms_per_l_rock = per_l;
-        expected.params.animal.amphipods_per_l_rock = crate::params::Params::default_params().animal.amphipods_per_l_rock;
+        assert!((pom(expected) - pom(back) - paid).abs() <= 1e-9 * paid, "paid from the dead material");
+        if worms {
+            expected.params.animal.worms_per_l_rock = defaults.worms_per_l_rock;
+        }
+        expected.params.animal.amphipods_per_l_rock = defaults.amphipods_per_l_rock;
         expected.animals.pools = back.animals.pools.clone();
         for f in [Field::PomC, Field::PomN, Field::PomP] {
             expected.pore.f[f as usize] = back.pore.f[f as usize].clone();
@@ -1220,9 +1253,9 @@ mod tests {
         write_as(&path, 18, &postcard::to_allocvec(&v18::World::from_world(w)).unwrap());
         let (back, from, notes) = load_noted(&path).unwrap();
         assert_eq!((from, notes), (18, vec![v18::NOTE.to_string(), v19::NOTE.to_string(), v20::NOTE.to_string(), v21::NOTE.to_string(), v22::NOTE.to_string(), v23::NOTE.to_string(), v24::NOTE.to_string()]));
-        let worm = back.animals.defs.iter().position(|d| d.name == "capitella").unwrap() as u16;
-        let kept: Vec<_> = back.animals.pools.iter().filter(|p| p.species != worm).cloned().collect();
-        assert_eq!(kept, before.animals.pools, "pools unchanged, beside the worms the upgrade to 24 brings");
+        let new_ones = ["capitella", "elasmopus"].map(|n| back.animals.defs.iter().position(|d| d.name == n).unwrap() as u16);
+        let kept: Vec<_> = back.animals.pools.iter().filter(|p| !new_ones.contains(&p.species)).cloned().collect();
+        assert_eq!(kept, before.animals.pools, "pools unchanged, beside the worms and amphipods the upgrades to 24 and 25 bring");
         assert_eq!(back.animals.list, before.animals.list, "copepods outside unchanged");
         assert_eq!(back.animals.foragers.len(), 3 * before.animals.foragers.len());
         for (i, old) in before.animals.foragers.iter().enumerate() {

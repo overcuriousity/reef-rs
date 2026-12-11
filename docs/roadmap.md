@@ -317,8 +317,8 @@ Patch 3a (2026-12-11, format 24) is built: the bristle worm *Capitella* sp. live
 the rock's insides and the sand, deposit-feeds on dead material and films, and is seeded with
 live rock (a hundredth of that into migrated tanks); the grazers' stand-in death is removed
 everywhere. Patch 3b (2026-12-11, format 25) is built: the amphipod *Elasmopus pectenicrus*
-hides in the surface pools by day and swims at night, comes with live rock (none into migrated
-tanks); hidden animals are let out and mate over a pool's neighbourhood, which fixes 3a's worms
+hides in the surface pools by day and swims at night, comes with live rock (a hundredth of that into migrated
+tanks, as the worms); hidden animals are let out and mate over a pool's neighbourhood, which fixes 3a's worms
 that never came out; copepods and amphipods climb the front glass as the snails do
 (`docs/handoff-stage3-patch3.md`). Patch 3 is done; its multi-day check is in
 `docs/gates-stage3.md`.
