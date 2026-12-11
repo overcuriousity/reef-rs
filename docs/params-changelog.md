@@ -2930,15 +2930,21 @@ Plan `docs/superpowers/plans/2026-12-11-swimmers-carried-by-water.md`.
   `the_daytime_step_is_unchanged` are re-pinned only because the file is longer by `nu_t`;
   written without it (as format 22) the 400-step and 100-step worlds give the earlier pins'
   bytes exactly.
-- **New constant `animal::drift::SC_T` = 0.7** (turbulent Schmidt number; owner decision D1 of
-  the plan, taken as recommended): eddy diffusivity `K = nu_t / SC_T` for the turbulent step of
+- **New constant `animal::drift::SC_T` = 0.7** (turbulent Schmidt number; the plan's
+  recommended option D1, taken by the plan's executor because the plan was asked to be
+  implemented; D2 likewise; not yet confirmed by the owner): eddy diffusivity `K = nu_t / SC_T` for the turbulent step of
   free swimmers and their turbulent exchange between the front and the rock layer. Source:
   Tominaga & Stathopoulos 2007, Atmos. Environ. 41:8091, a review of turbulent Schmidt numbers
   of 0.2 to 1.3 in CFD of dispersion, 0.7 the common default. Recalled, not opened on this date:
   to be checked when the species file's entry is written.
 - **Free swimmers carried by the water** (`animal::drift`, `animal::motion::move_animal`): a
-  turbulent random step `N(0, 2 K dt)` per axis, and a crossing front/rock with chance
-  `1 - exp(-rate dt)`, `rate = max(0, ±w_b) / h + K / h²`. No species rule changed.
+  turbulent random step per axis `dK/dx dt + N(0, 2 K(x + dK/dx dt / 2) dt)` (Visser 1997,
+  Mar. Ecol. Prog. Ser. 158:275: without the drift term a walk gathers where K is low; the plan
+  wrote `N(0, 2 K dt)`), and a crossing front/rock with chance `1 - exp(-rate dt)`,
+  `rate = max(0, ±w_b) / h + K / (h d)`, `d` the distance between the layers' middles (the plan
+  wrote `K / h²`, which leaves the front layer at `h_front / h_rock` = 0.6 of the rock layer's
+  concentration in still depth). Both changes came from the branch's final review. No species
+  rule changed.
 - **Probe before and after (Task 1 and Task 5): not run.** The copy of the live tank of
   2026-12-10 (`live-ring.reef`) is on the server and was not reachable from the session that
   built this; the inference that the water leaves the converging plane in depth is not yet

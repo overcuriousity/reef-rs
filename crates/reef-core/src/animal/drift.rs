@@ -13,14 +13,15 @@
 
 use crate::animal::senses::{Spot, where_is};
 use crate::animal::{Animal, Layer3};
-use crate::config::{FINE, FINE_M, Layer};
+use crate::config::{CELL_M, FINE, FINE_M, Layer};
 use crate::current::{BACK_SLABS, FRONT_SLABS, ROCK_SLABS};
 use crate::rng;
 use crate::world::World;
 
 /// The turbulent Schmidt number: eddy viscosity over eddy diffusivity. Tominaga & Stathopoulos
 /// 2007, Atmos. Environ. 41:8091, review turbulent Schmidt numbers of 0.2 to 1.3 in CFD of
-/// dispersion; 0.7 is the common default (owner decision D1 of the plan, as recommended).
+/// dispersion; 0.7 is the common default. Taken as the plan's recommended option D1 by the
+/// executor of the plan (2026-12-11), not yet confirmed by the owner.
 pub const SC_T: f64 = 0.7;
 
 /// The salt of the drift's draws: k = 0 and 1 the turbulent step, 2 the carried crossing.
@@ -56,20 +57,60 @@ pub fn turbulent_step(w: &World, g: &Animal, dt_s: f64) -> (f64, f64) {
 
 /// `turbulent_step` of the animal `id` in `layer` at fine place (x, y): `move_animal` takes it
 /// where the current has carried the animal in the step.
+///
+/// Where K varies, the walk carries the drift `dK/dx dt` and draws its spread from K at
+/// `x + dK/dx dt / 2` (Visser 1997, Mar. Ecol. Prog. Ser. 158:275), so that walkers spread
+/// evenly do not gather where K is low (near walls, in an eddy's still core). `dK/dx` is the
+/// difference of K over the neighbouring environment cells of the layer's water (one-sided
+/// beside rock, sand or the glass); K between cell centres is taken as linear.
 pub(crate) fn turbulent_step_at(w: &World, id: u64, layer: Layer3, x: f64, y: f64, dt_s: f64) -> (f64, f64) {
-    let ex = (x.max(0.0) as usize / FINE).min(w.grid.w.saturating_sub(1));
-    let ey = (y.max(0.0) as usize / FINE).min(w.grid.h.saturating_sub(1));
-    let k = eddy_diffusivity(w, layer, ex, ey);
-    if k <= 0.0 || dt_s <= 0.0 {
+    if dt_s <= 0.0 {
         return (0.0, 0.0);
     }
-    let sd = (2.0 * k * dt_s).sqrt() / FINE_M;
+    let (fx, fy) = (x.max(0.0), y.max(0.0));
+    let ex = (fx as usize / FINE).min(w.grid.w.saturating_sub(1));
+    let ey = (fy as usize / FINE).min(w.grid.h.saturating_sub(1));
+    let k = eddy_diffusivity(w, layer, ex, ey);
+    let open = |cx: i64, cy: i64| {
+        cx >= 0
+            && cy >= 0
+            && (cx as usize) < w.grid.w
+            && (cy as usize) < w.grid.h
+            && match layer {
+                Layer3::Front => w.front.kind(cx as usize, cy as usize) == crate::grid::CellKind::Water,
+                Layer3::Rock => w.grid.kind(cx as usize, cy as usize) == crate::grid::CellKind::Water,
+                Layer3::Back => true,
+            }
+    };
+    // dK/dx and dK/dy, m²/s per m
+    let slope = |dx: i64, dy: i64| -> f64 {
+        let (px, py, mx, my) = (ex as i64 + dx, ey as i64 + dy, ex as i64 - dx, ey as i64 - dy);
+        let kp = || eddy_diffusivity(w, layer, px as usize, py as usize);
+        let km = || eddy_diffusivity(w, layer, mx as usize, my as usize);
+        match (open(px, py), open(mx, my)) {
+            (true, true) => (kp() - km()) / (2.0 * CELL_M),
+            (true, false) => (kp() - k) / CELL_M,
+            (false, true) => (k - km()) / CELL_M,
+            (false, false) => 0.0,
+        }
+    };
+    let grad = [slope(1, 0), slope(0, 1)];
+    if k <= 0.0 && grad == [0.0, 0.0] {
+        return (0.0, 0.0);
+    }
+    // the place within the cell, m from its centre
+    let off = [(fx / FINE as f64 - (ex as f64 + 0.5)) * CELL_M, (fy / FINE as f64 - (ey as f64 + 0.5)) * CELL_M];
     let u1 = rng::unit(rng::hash64(DRIFT_SALT, id, w.step, 0));
     let u2 = rng::unit(rng::hash64(DRIFT_SALT, id, w.step, 1));
     // 1 - u1 lies in (0, 1], so the logarithm is finite
     let r = (-2.0 * (1.0 - u1).ln()).sqrt();
     let theta = std::f64::consts::TAU * u2;
-    (sd * r * theta.cos(), sd * r * theta.sin())
+    let normal = [r * theta.cos(), r * theta.sin()];
+    let step = |a: usize| {
+        let k_mid = (k + grad[a] * (off[a] + 0.5 * grad[a] * dt_s)).max(0.0);
+        (grad[a] * dt_s + normal[a] * (2.0 * k_mid * dt_s).sqrt()) / FINE_M
+    };
+    (step(0), step(1))
 }
 
 /// Whether the water carries a free swimmer across the front/rock boundary in this step of
@@ -77,8 +118,10 @@ pub(crate) fn turbulent_step_at(w: &World, id: u64, layer: Layer3, x: f64, y: f6
 ///
 /// `w_b`, the depth velocity at the boundary (the mean of slabs 2 and 3 at its cell, positive
 /// toward the back), carries it at rate `max(0, w_b) / h_front` from the front layer and
-/// `max(0, -w_b) / h_rock` from the rock layer; the turbulent exchange adds `K / h²`, `K` the
-/// mean eddy diffusivity of both layers at the cell and `h` the layer's depth. It is carried
+/// `max(0, -w_b) / h_rock` from the rock layer; the turbulent exchange adds `K / (h d)`, `K` the
+/// mean eddy diffusivity of both layers at the cell, `h` the layer's depth and `d` the distance
+/// between the two layers' middles (so that, with no depth flow, the layers keep one
+/// concentration: the plan's `K / h²` would leave the front layer at `h_front / h_rock` of it). It is carried
 /// with chance `1 - exp(-rate dt_s)`. None for a holder, an animal on the face, any animal in
 /// the back layer, and a crossing whose landing in the other layer is not open water.
 pub fn carried_across(w: &World, g: &Animal, dt_s: f64) -> Option<Layer3> {
@@ -96,12 +139,12 @@ pub fn carried_across(w: &World, g: &Animal, dt_s: f64) -> Option<Layer3> {
     }
     let w_b = 0.5 * (w.current.at(2, ex, ey)[2] as f64 + w.current.at(3, ex, ey)[2] as f64);
     let k = 0.5 * (eddy_diffusivity(w, Layer3::Front, ex, ey) + eddy_diffusivity(w, Layer3::Rock, ex, ey));
-    let (h, advect) = if from_front {
-        (w.cfg.layer_depth_m(Layer::Front), w_b.max(0.0))
-    } else {
-        (w.cfg.layer_depth_m(Layer::Rock), (-w_b).max(0.0))
-    };
-    let rate = advect / h + k / (h * h);
+    let (h_front, h_rock) = (w.cfg.layer_depth_m(Layer::Front), w.cfg.layer_depth_m(Layer::Rock));
+    // the turbulent flux K / d across the boundary, d the distance between the layers' middles,
+    // shared over the layer's depth: at one concentration the flux each way is the same
+    let d = 0.5 * (h_front + h_rock);
+    let (h, advect) = if from_front { (h_front, w_b.max(0.0)) } else { (h_rock, (-w_b).max(0.0)) };
+    let rate = advect / h + k / (h * d);
     if rate <= 0.0 {
         return None;
     }
@@ -268,5 +311,52 @@ mod tests {
         }
         assert!(w.animals.list.iter().any(|a| a.layer == Layer3::Rock), "the depth flow carried some into the rock layer");
         assert!(w.drift_since(start) < 1e-12, "the books close: {}", w.drift_since(start));
+    }
+
+    /// The well-mixed condition (Visser 1997, MEPS 158:275): where K varies, a walk without
+    /// the drift dK/dx dt gathers walkers where K is low; with it, the mean step is dK/dx dt.
+    #[test]
+    fn the_walk_drifts_up_the_diffusivity_gradient() {
+        let mut w = turbulent(0.0);
+        let (cw, ch) = (w.current.w, w.current.h);
+        // K rises along x by `slope` (m²/s per m) in every slab
+        let (k0, slope) = (5e-5, 3.6e-4);
+        for s in 0..crate::current::SLABS {
+            for y in 0..ch {
+                for x in 0..cw {
+                    let k = k0 + slope * (x as f64 + 0.5) * crate::config::CELL_M;
+                    w.current.nu_t[(s * ch + y) * cw + x] = (k * SC_T) as f32;
+                }
+            }
+        }
+        let n = 20000u64;
+        let y = (ch / 2 * FINE) as f64 + 0.5;
+        let (lo, hi) = (10.0 * FINE as f64, (cw - 10) as f64 * FINE as f64);
+        let mut sum = 0.0;
+        for id in 0..n {
+            let x = lo + (hi - lo) * rng::unit(rng::hash64(77, id, 0, 0));
+            sum += turbulent_step_at(&w, id, Layer3::Back, x, y, DT_S).0;
+        }
+        let mean = sum / n as f64;
+        let want = slope * DT_S / FINE_M;
+        let sd = (2.0 * (k0 + slope * 0.2) * DT_S).sqrt() / FINE_M;
+        let se = sd / (n as f64).sqrt();
+        assert!((mean - want).abs() < 4.0 * se, "mean step {mean} fine cells against dK/dx dt = {want} (se {se})");
+    }
+
+    /// With no depth flow, the turbulent exchange keeps the two layers at one concentration:
+    /// the flux each way, count times rate, balances when the counts go as the layers' depths.
+    #[test]
+    fn turbulent_exchange_keeps_the_layers_at_one_concentration() {
+        let w = deep(7e-4, 0.0);
+        let n = 8000u64;
+        let rate = |layer: Layer3| {
+            let share = (0..n).filter(|&id| carried_across(&w, &free_in(&w, id, layer), DT_S).is_some()).count() as f64
+                / n as f64;
+            -(1.0 - share).ln() / DT_S
+        };
+        let (h_f, h_r) = (w.cfg.layer_depth_m(Layer::Front), w.cfg.layer_depth_m(Layer::Rock));
+        let balance = rate(Layer3::Front) * h_f / (rate(Layer3::Rock) * h_r);
+        assert!((balance - 1.0).abs() < 0.08, "flux front->rock over rock->front at equal concentration: {balance}");
     }
 }
