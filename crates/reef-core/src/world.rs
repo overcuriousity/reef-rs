@@ -955,7 +955,16 @@ impl World {
                 Some((layer, (fx, fy))) => water_conc(self, cache, layer, fx as usize / FINE, fy as usize / FINE),
                 None => water_conc(self, cache, crate::animal::Layer3::Back, 0, 0),
             };
-            let env = AnimalEnv { temp_c: self.temp_c, conc, slot: None };
+            // a burrowing species lives in its slot's pore water (design 2026-12-11, section 2)
+            let burrows = def.pool.as_ref().is_some_and(|d| d.reach == crate::animal::species::Reach::Burrow);
+            let slot = p.slot as usize;
+            let env = if burrows {
+                let water = cache.vol.pore_water_m3.get(slot).copied().unwrap_or(0.0);
+                let conc = std::array::from_fn(|f| if water > 0.0 { self.pore.f[f][slot] / water } else { 0.0 });
+                AnimalEnv { temp_c: self.temp_c, conc, slot: Some(slot) }
+            } else {
+                AnimalEnv { temp_c: self.temp_c, conc, slot: None }
+            };
             // both stages graze the one film together, scaled by each stage's body mass
             let eff_y = if p.young.n > 0.0 {
                 p.young.n * crate::animal::body::intake_scale(p.young.c / p.young.n, def.body.c_adult)
@@ -976,7 +985,16 @@ impl World {
             };
             let qy = if eff > 0.0 { eff_y / eff } else { 0.0 };
             let (young, adult) = (part(qy), part(1.0 - qy));
-            let r = pool_body(def, p, [&young, &adult], &env, o2_share, dt_s);
+            // a burrow pool breathes at most `coral.uptake_share` of its pore water's oxygen in a
+            // step: what its bodies would ask at a full share, from a trial on a copy
+            let share = if burrows {
+                let asked = pool_body(def, &mut p.clone(), [&young, &adult], &env, 1.0, dt_s).o2_asked;
+                let most = self.params.coral.uptake_share * self.pore.f[Field::O2 as usize][slot].max(0.0);
+                if asked > most { most / asked } else { 1.0 }
+            } else {
+                o2_share
+            };
+            let r = pool_body(def, p, [&young, &adult], &env, share, dt_s);
             for f in 0..N_FIELDS {
                 self.pool[f] += r.d_pool[f];
             }
@@ -2325,6 +2343,58 @@ impl World {
         shapes_changed
     }
 
+    /// The share of what they ask that the animals breathing the open water (single animals,
+    /// pools that do not burrow, foragers, the larvae) get over a body step of `dt_s`: at most
+    /// `coral.uptake_share` of the open water's oxygen together.
+    pub(crate) fn open_water_o2_share(&self, dt_s: f64) -> f64 {
+        let dt_d = dt_s / 86_400.0;
+        let temp_for = |sp: u16| -> Option<(f64, f64)> {
+            let b = &self.animals.defs.get(sp as usize)?.body;
+            Some((b.resp_25, b.q10.powf((self.temp_c - 25.0) / 10.0)))
+        };
+        let swarm_o2: f64 = self
+            .animals
+            .list
+            .iter()
+            .filter_map(|a| {
+                let (r, t) = temp_for(a.species)?;
+                Some(r * t * a.carbon() * dt_d)
+            })
+            .sum();
+        let pool_o2: f64 = self
+            .animals
+            .pools
+            .iter()
+            .filter(|p| {
+                // a burrow pool breathes its pore water (`pools_turn_with_o2`)
+                self.animals.defs.get(p.species as usize).and_then(|d| d.pool.as_ref()).is_none_or(|d| d.reach != crate::animal::species::Reach::Burrow)
+            })
+            .filter_map(|p| {
+                let (r, t) = temp_for(p.species)?;
+                Some(r * t * p.carbon() * dt_d)
+            })
+            .sum();
+        let forager_o2: f64 = self
+            .animals
+            .foragers
+            .iter()
+            .filter_map(|f| {
+                let (r, t) = temp_for(f.a.species)?;
+                Some(r * t * f.a.carbon() * dt_d)
+            })
+            .sum();
+        let water_o2 = crate::animal::larvae::water_o2_asked(&self.animals.water, &self.animals.defs, self.temp_c, dt_s);
+        let total_asked = swarm_o2 + pool_o2 + forager_o2 + water_o2;
+        let avail = self.pool[Field::O2 as usize].max(0.0) * self.params.coral.uptake_share;
+        if avail <= 0.0 {
+            0.0
+        } else if total_asked > avail {
+            avail / total_asked
+        } else {
+            1.0
+        }
+    }
+
     /// The animals' turn of a step (design sections 1 to 6; design 2026-12-08). Every step each
     /// animal senses what its species' rule reads (`animal::senses::sense_rule`), the rule
     /// answers by its dials (`Rule::decide`) and it moves (`move_animal`); this is worked out for
@@ -2338,52 +2408,7 @@ impl World {
     /// Last, on the body steps, the open water's gametes and larvae (`water_turn`).
     pub(crate) fn animals_turn(&mut self, cache: &Cache) -> bool {
         let dt_s = COR_EVERY as f64 * DT_S;
-        let o2_share = if self.step % COR_EVERY == 2 {
-            let dt_d = dt_s / 86_400.0;
-            let temp_for = |sp: u16| -> Option<(f64, f64)> {
-                let b = &self.animals.defs.get(sp as usize)?.body;
-                Some((b.resp_25, b.q10.powf((self.temp_c - 25.0) / 10.0)))
-            };
-            let swarm_o2: f64 = self
-                .animals
-                .list
-                .iter()
-                .filter_map(|a| {
-                    let (r, t) = temp_for(a.species)?;
-                    Some(r * t * a.carbon() * dt_d)
-                })
-                .sum();
-            let pool_o2: f64 = self
-                .animals
-                .pools
-                .iter()
-                .filter_map(|p| {
-                    let (r, t) = temp_for(p.species)?;
-                    Some(r * t * p.carbon() * dt_d)
-                })
-                .sum();
-            let forager_o2: f64 = self
-                .animals
-                .foragers
-                .iter()
-                .filter_map(|f| {
-                    let (r, t) = temp_for(f.a.species)?;
-                    Some(r * t * f.a.carbon() * dt_d)
-                })
-                .sum();
-            let water_o2 = crate::animal::larvae::water_o2_asked(&self.animals.water, &self.animals.defs, self.temp_c, dt_s);
-            let total_asked = swarm_o2 + pool_o2 + forager_o2 + water_o2;
-            let avail = self.pool[Field::O2 as usize].max(0.0) * self.params.coral.uptake_share;
-            if avail <= 0.0 {
-                0.0
-            } else if total_asked > avail {
-                avail / total_asked
-            } else {
-                1.0
-            }
-        } else {
-            1.0
-        };
+        let o2_share = if self.step % COR_EVERY == 2 { self.open_water_o2_share(dt_s) } else { 1.0 };
         self.swarm_turn(cache, o2_share);
         if self.step % COR_EVERY == 2 {
             self.pools_turn_with_o2(cache, o2_share);
@@ -5317,6 +5342,62 @@ mod tests {
         assert_eq!(p.adult.n, 50.0);
         let after: f64 = w.animals.pools.iter().map(|p| p.carbon()).sum();
         assert!((after - carbon).abs() <= 1e-15 * carbon);
+    }
+
+    /// A burrow world with `heads` adult burrowers in the pool of its first rock inside: the
+    /// world, its cache, the pool's index and its slot.
+    fn inside_pool_world(heads: f64) -> (World, Box<Cache>, usize, usize) {
+        let (mut w, sp) = burrow_world(3);
+        let cache = Box::new(w.build_cache());
+        w.sync_pools(&cache);
+        let slot = cache.pool_sites.iter().find(|s| s.burrow && w.is_inside(s.slot as usize)).unwrap().slot;
+        let i = w.animals.pools.iter().position(|p| p.slot == slot && p.species == sp).unwrap();
+        let c = heads * w.animals.defs[sp as usize].body.c_adult;
+        w.animals.pools[i].adult = crate::animal::pool::Heads { n: heads, c, reserve: 0.3 * c, harm: 0.0 };
+        (w, cache, i, slot as usize)
+    }
+
+    #[test]
+    fn a_burrow_pool_breathes_and_gives_off_in_its_pore_water() {
+        let (mut w, cache, _, slot) = inside_pool_world(1000.0);
+        let (o2, tan) = (Field::O2 as usize, Field::Tan as usize);
+        let (pore_o2, pore_tan, pool_o2) = (w.pore.f[o2][slot], w.pore.f[tan][slot], w.pool[o2]);
+        assert!(pore_o2 > 0.0);
+        w.pools_turn(&cache);
+        assert!(w.pore.f[o2][slot] < pore_o2, "it breathes its pore water");
+        assert!(w.pore.f[tan][slot] > pore_tan, "and gives off ammonia there");
+        assert_eq!(w.pool[o2], pool_o2, "the open water is not touched");
+    }
+
+    #[test]
+    fn a_burrow_pool_never_takes_more_oxygen_than_its_pore_water_holds() {
+        let (mut w, cache, _, slot) = inside_pool_world(1.0e6);
+        let o2 = Field::O2 as usize;
+        w.pore.f[o2][slot] = 1e-6 * cache.vol.pore_water_m3[slot];
+        let before = w.pore.f[o2][slot];
+        w.pools_turn(&cache);
+        let after = w.pore.f[o2][slot];
+        assert!(after >= 0.0 && after >= (1.0 - w.params.coral.uptake_share) * before - 1e-24, "{after} of {before}");
+    }
+
+    #[test]
+    fn burrow_pools_do_not_share_the_open_waters_oxygen() {
+        let (mut w, _, i, _) = inside_pool_world(10.0);
+        w.pool[Field::O2 as usize] *= 1e-9;
+        let few = w.open_water_o2_share(60.0);
+        let c = w.animals.pools[i].adult.c;
+        w.animals.pools[i].adult = crate::animal::pool::Heads { n: 1e9, c: c * 1e8, reserve: 0.3 * c * 1e8, harm: 0.0 };
+        assert_eq!(w.open_water_o2_share(60.0), few);
+    }
+
+    #[test]
+    fn the_books_close_through_a_burrow_pool() {
+        let (mut w, cache, _, _) = inside_pool_world(1000.0);
+        let before = w.inventory();
+        for _ in 0..6 {
+            w.pools_turn(&cache);
+        }
+        assert!(w.drift_since(before) < 1e-12, "drift {}", w.drift_since(before));
     }
 
     #[test]
