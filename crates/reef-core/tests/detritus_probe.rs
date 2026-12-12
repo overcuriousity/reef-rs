@@ -3,6 +3,8 @@
 //!
 //! WORLD=path/to/tank.world DAYS=30 FEED=0.18 LAMP=1000 cargo test -p reef-core --release --test detritus_probe -- --ignored --nocapture
 //!
+//! `SAVE=path` writes the tank at the end, for a second leg.
+//!
 //! It sets the lamp and the feeder (`FEED` grams a day in two meals, 0 for none) and runs the
 //! days. At every tank noon and midnight it prints, for each species that hides in pools, its
 //! heads and the share outside; the swarm and forager animals on the front glass; the carbon of
@@ -110,6 +112,10 @@ fn detritus_probe() {
         }
     }
     assert!(w.drift_since(start) < 1e-9, "the books close: drift {}", w.drift_since(start));
+    // SAVE names a file for the tank at the end, so a long run can go on in a second leg.
+    if let Ok(out) = std::env::var("SAVE") {
+        reef_core::save::save(&w, std::path::Path::new(&out)).unwrap();
+    }
 }
 
 /// Makes a variant of the default tank for the cause search of patch 3's findings (owner,
