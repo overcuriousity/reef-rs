@@ -57,7 +57,7 @@ function materials(over = {}) {
   const m = {
     [PINK.swatch]: flat(8, 8, BROWN),
     [GREEN.swatch]: flat(8, 8, BROWN),
-    [XENIA.swatch]: flat(8, 8, BROWN),
+    [XENIA.swatch]: flat(8, 8, CREAM),
   };
   return Object.assign(m, over);
 }
@@ -204,6 +204,18 @@ test("photoacclimation_changes_brownness_without_bleaching_the_host", () => {
   for (let b = 0; b < B; b++) assert.ok(bleached[b] > healthyFullPigment[b], "density loss reveals skeleton");
 });
 
+test("chlorophyll_scales_symbiont_optical_depth_not_white_mixing", () => {
+  const white = new Float32Array(B).fill(1);
+  const swatch = Float32Array.from({ length: B }, (_, b) => 0.2 + 0.6 * b / (B - 1));
+  const colour = (pigment) => tissueReflectance(white, 0, white, 0, swatch, 255, pigment, new Float32Array(B));
+  const fifth = colour(51);
+  const twoFifths = colour(102);
+  for (let b = 0; b < B; b++) {
+    const ratio = Math.log(twoFifths[b]) / Math.log(fifth[b]);
+    assert.ok(Math.abs(ratio - 2) < 1e-5, `band ${b}: doubling chlorophyll doubles optical depth, ratio ${ratio}`);
+  }
+});
+
 test("a_dead_colony_is_bare_skeleton", () => {
   const cells = [{ x: 8, y: 100, flags: DEAD }, { x: 9, y: 100, flags: DEAD }];
   const set = setUp({ cells, colonies: [colony(1, 0, 0, 0, false)], options: { shading: 0 } });
@@ -248,14 +260,6 @@ test("a_coral_in_the_dark_is_dark", () => {
   assert.ok(brightness(px(dark.cs.pixels, x, y)) < brightness(px(lit.cs.pixels, x, y)) / 10);
 });
 
-function glowSamples(plain, glow) {
-  const out = [];
-  for (let y = 0; y < plain.scene.height && out.length < 5; y++) for (let x = 0; x < PW && out.length < 5; x++) {
-    if ((x * 3 + y * 5) % 7 === 0 && changed(plain, x, y)) out.push([x, y, px(plain.cs.pixels, x, y), px(glow.cs.pixels, x, y)]);
-  }
-  return out;
-}
-
 test("the_polyps_of_a_glowing_form_glow_when_they_are_out", () => {
   const species = baseSpecies();
   species[0].forms[0].pigments = [{ ...RED, quantum_yield: 0 }];
@@ -274,12 +278,11 @@ test("the_polyps_of_a_glowing_form_glow_when_they_are_out", () => {
     }
     return n;
   };
-  // off the tissue's glowing pattern only the polyps glow, and only when they are out
-  assert.equal(lit(0), 0);
-  assert.ok(lit(255) > 0, "the polyps glow");
+  // the polyps add their own glow to the body's when they come out
+  assert.ok(lit(255) > lit(0), "the polyps glow");
 });
 
-test("fluorescence_only_on_living_tissue", () => {
+test("fluorescence_colours_all_living_tissue", () => {
   const species = baseSpecies();
   species[0].forms[0].pigments = [{ ...RED, quantum_yield: 0 }];
   const glowing = baseSpecies();
@@ -290,15 +293,14 @@ test("fluorescence_only_on_living_tissue", () => {
   const patches = cells.map(() => ({ light: 50, ext: 0 }));
   const plain = setUp({ cells, patches, species, options: { shading: 0 } });
   const glow = setUp({ cells, patches, species: glowing, options: { shading: 0 } });
-  let patterned = 0;
+  let lit = 0;
   for (let y = 0; y < plain.scene.height; y++) for (let x = 0; x < PW; x++) {
     const a = px(plain.cs.pixels, x, y), b = px(glow.cs.pixels, x, y);
     if (!changed(plain, x, y)) continue;
-    if ((x * 3 + y * 5) % 7 === 0) {
-      if (b[0] > a[0]) patterned++;
-    } else assert.deepEqual(b, a, `unpatterned tissue ${x}, ${y}`);
+    assert.ok(b[0] > a[0], `living tissue ${x}, ${y}: ${a} should fluoresce, not ${b}`);
+    lit++;
   }
-  assert.ok(patterned > 0, `the corallite pattern glows: ${JSON.stringify(glowSamples(plain, glow))}`);
+  assert.ok(lit > 0, "living tissue was drawn");
   const deadCells = cells.map((c) => ({ ...c, flags: DEAD }));
   const deadPlain = setUp({ cells: deadCells, colonies: [colony(1, 0, 0, 0, false)], species });
   const deadGlow = setUp({ cells: deadCells, colonies: [colony(1, 0, 0, 0, false)], species: glowing });
@@ -473,7 +475,7 @@ test("a_xenia_stalk_uses_density_and_pigment_independently", () => {
   const white = new Float32Array(B).fill(1);
   for (const sym of [255, 59]) {
     const set = xeniaSet({ steps, sym, pigment: 59 });
-    const tissue = tissueReflectance(white, 0, white, 0, BROWN, sym, 59, new Float32Array(B));
+    const tissue = tissueReflectance(white, 0, white, 0, CREAM, sym, 59, new Float32Array(B));
     const expected = new Float64Array(4);
     set.cs.shownLin(Float32Array.from(bands(200)), tissue, expected, 0, null);
     const tones = set.cs.stalkBodies[0].toneLin;

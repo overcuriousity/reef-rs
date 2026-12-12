@@ -37,7 +37,7 @@ import { CAPITELLA_REFLECTANCE, capitellaSprite } from "./capitella.js";
 import { ELASMOPUS_REFLECTANCE, elasmopusSprite } from "./elasmopus.js";
 import { PUMP_REFLECTANCE, turbineSprite, phaseAt, turbinePlace } from "./pumps.js";
 import {
-  REFLECTANCE, COPEPOD_ALPHA, GRAIN, ROCK_TEXTURE, HOST_OVER_SKELETON, SYMBIONT_COVER,
+  REFLECTANCE, COPEPOD_ALPHA, GRAIN, ROCK_TEXTURE, HOST_OVER_SKELETON, SYMBIONT_OPTICAL_DEPTH,
   FLUTTER_SHARE, BUD_BELOW, STALK_LEAN_SLIGHT, STALK_LEAN_STRONG, LEAN_SLIGHT_M_S, LEAN_STRONG_M_S,
   XENIA_BEATS_PER_MIN, XENIA_RATE_SPREAD,
 } from "./palette.js";
@@ -119,16 +119,16 @@ export function materialsOf(sprites, materialOf, reflectanceOf) {
 }
 
 // The simulated tissue blend in 16 bands. The host's pigment transmission lies over the
-// skeleton by the patch's symbiont density, then the symbiont swatch covers it by density
+// skeleton by the patch's symbiont density, then the symbiont swatch attenuates it by density
 // times chlorophyll pigment.
 export function tissueReflectance(skel, skelAt, host, hostAt, swatch, sym, pigment, out) {
   const s = sym / 255;
   const p = pigment / 255;
   const k = HOST_OVER_SKELETON + (1 - HOST_OVER_SKELETON) * s;
-  const c = SYMBIONT_COVER * s * p;
+  const depth = SYMBIONT_OPTICAL_DEPTH * s * p;
   for (let b = 0; b < NB; b++) {
     const sk = skel[skelAt + b];
-    out[b] = (sk + (host[hostAt + b] - sk) * k) * (1 + c * (swatch[b] - 1));
+    out[b] = (sk + (host[hostAt + b] - sk) * k) * swatch[b] ** depth;
   }
   return out;
 }
@@ -1034,7 +1034,7 @@ export class CoralScene {
       const x = o % look.w, y = (o - x) / look.w;
       sampleCells(body.values, CHANNELS, body.mask, body.cw, body.ch, body.pxPerCell, x, y, this.sample);
       if (this.sample[KNOWN_AT] < 0.5) continue;
-      const p = body.at[k], px = p % this.width, py = (p - px) / this.width;
+      const p = body.at[k], py = Math.floor(p / this.width);
       this.currentColony = body.colony;
       this.fillLightRefl();
       // near a growing tip the tissue is thinner and its symbionts fewer: paler, its colour
@@ -1045,7 +1045,7 @@ export class CoralScene {
         for (let b = 0; b < NB; b++) mean += this.refl[b] / NB;
         for (let b = 0; b < NB; b++) this.refl[b] += (mean - this.refl[b]) * pale;
       }
-      const glow = this.sample[LIVING_AT] >= 0.5 && (px * 3 + py * 5) % 7 === 0 ? this.sampleGlow() : null;
+      const glow = this.sample[LIVING_AT] >= 0.5 ? this.sampleGlow() : null;
       this.lit(this.light, this.refl, look.factor[o], glow);
       const h = this.scene.hazed(this.rgb[0], this.rgb[1], this.rgb[2], py, body.depth, this.hz);
       body.rgb[3 * k] = Math.round(h[0]); body.rgb[3 * k + 1] = Math.round(h[1]); body.rgb[3 * k + 2] = Math.round(h[2]);

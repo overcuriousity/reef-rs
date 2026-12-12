@@ -233,30 +233,36 @@ test("greener_under_blue_than_under_white_at_equal_par", () => {
   assert.ok(green(atPar(blue), []) < green(atPar(white), []));
 });
 
-test("the_pink_form_glows_on_the_corallite_pattern", () => {
+test("the_pink_form_glows_throughout_living_tissue", () => {
   const light = new Array(B).fill(50);
   const lit = drawn({ form: 0, light, pigments: { pink: [POCILLOPORIN, RED], green: [] } });
   const plain = drawn({ form: 0, light, pigments: { pink: [POCILLOPORIN, { ...RED, quantum_yield: 0 }], green: [] } });
   assert.ok(meanChannel(lit, 0) > meanChannel(plain, 0));
-  assert.deepEqual(patterned(lit, false), patterned(plain, false));
+  assert.ok(meanChannel(lit, 0, false) > meanChannel(plain, 0, false));
 });
 
-test("the_green_glow_follows_the_corallite_pattern", () => {
+test("the_green_form_glows_throughout_living_tissue", () => {
   const light = new Array(B).fill(50);
   const noYield = [{ ...GREEN, quantum_yield: 0 }];
   const lit = drawn({ form: 1, light, pigments: { pink: [], green: [GREEN] } });
   const plain = drawn({ form: 1, light, pigments: { pink: [], green: noYield } });
   assert.ok(meanChannel(lit, 1) > meanChannel(plain, 1));
-  assert.deepEqual(patterned(lit, false), patterned(plain, false));
+  assert.ok(meanChannel(lit, 1, false) > meanChannel(plain, 1, false));
 });
 
 test("a_new_host_byte_changes_transmission_and_glow", () => {
   const light = new Array(B).fill(50);
+  const reflective = drawn({ form: 0, light, pigments: { pink: [{ ...RED, quantum_yield: 0 }], green: [] } });
+  const thickTransmission = meanChannel(reflective, 0);
+  reflective.withHost(20);
+  const thinTransmission = meanChannel(reflective, 0);
+  assert.ok(thinTransmission > thickTransmission, `red ${thinTransmission} with less absorbing tissue, ${thickTransmission} before`);
+
   const cs = drawn({ form: 0, light, pigments: { pink: [RED], green: [] } });
-  const thick = meanChannel(cs, 0);
+  const thickGlow = meanChannel(cs, 0);
   cs.withHost(20);
-  const thin = meanChannel(cs, 0);
-  assert.ok(thin > thick, `red ${thin} with less absorbing tissue, ${thick} before`);
+  const thinGlow = meanChannel(cs, 0);
+  assert.ok(thickGlow > thinGlow, `red fluorescence ${thinGlow} with less pigment, ${thickGlow} before`);
   cs.withHost(0);
   const plain = drawn({ form: 0, light });
   assert.deepEqual(cs.pixels, plain.pixels, "no tissue carbon, no glow");

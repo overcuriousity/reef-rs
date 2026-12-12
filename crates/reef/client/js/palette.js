@@ -275,15 +275,17 @@ export const XENIA_RATE_SPREAD = 0.06;
 // share of the species' full density) and p = pigment / 255 (their chlorophyll share), the
 // tissue's reflectance is
 // lerp(skeleton, host, HOST_OVER_SKELETON + (1 - HOST_OVER_SKELETON) × s), then, band by band,
-// times lerp(1, swatch, SYMBIONT_COVER × s × p): `host` is the transmission through the form's
+// times swatch^(SYMBIONT_OPTICAL_DEPTH × s × p): `host` is the transmission through the form's
 // pigments, `skeleton` bare carbonate (plain white for xenia), `swatch` the symbiont swatch.
 // - HOST_OVER_SKELETON: how much of the host's colour a patch without symbionts still shows
 //   over its skeleton (a bleached patch is mostly the white skeleton seen through the tissue).
-// - SYMBIONT_COVER: how far a patch at full density takes on the swatch's brown.
+// - SYMBIONT_OPTICAL_DEPTH: the swatch's optical depth at full density and chlorophyll. Unlike
+//   a linear blend with white, attenuation keeps the swatch's spectral identity as chlorophyll
+//   falls. Calibrated against the brown portrait and the day-79 tank's noon spectra.
 // Source: display choice, set by eye against the sprite brief's "healthy is brownish over its
 // own colour, pale shows the host colour, bleached is white over the skeleton".
 export const HOST_OVER_SKELETON = 0.35;
-export const SYMBIONT_COVER = 0.6;
+export const SYMBIONT_OPTICAL_DEPTH = 2.0;
 
 // Corals: how the page draws their moving parts (coralscene.js). Display choices, not
 // simulation values.
