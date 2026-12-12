@@ -507,6 +507,15 @@ export class CoralScene {
     };
   }
 
+  // Where animal `i` of the animals picture `animals` faces at the moment, radians: turning
+  // along its way (animalmotion.js) when the picture is the one the motion took.
+  animalHeadingAt(animals) {
+    const known = animals === this.seenAnimals;
+    const motion = this.animalMotion;
+    const ms = this.animalMs;
+    return (i) => (known ? motion.at(i, ms).heading : animals.heading[i]);
+  }
+
   // The animal drawn at the picture's art pixel (px, py) at the moment last drawn: its index
   // in the tank's animals picture, or -1.
   animalAt(tank, px, py) {
@@ -514,15 +523,16 @@ export class CoralScene {
     const animals = tank.animals;
     const names = (this.hello.animal_species || []).map((s) => s.name);
     const world = this.animalWorld(tank);
+    const headingOf = this.animalHeadingAt(animals);
     const spriteOf = (i) => {
       const name = names[animals.species[i]];
-      if (name === "capitella") return capitellaSprite(animals.heading[i]);
-      if (name === "elasmopus") return elasmopusSprite(animals.heading[i]);
+      if (name === "capitella") return capitellaSprite(headingOf(i));
+      if (name === "elasmopus") return elasmopusSprite(headingOf(i));
       if (name !== "trochus") return null;
       const layer = animals.layer[i];
       const view = layer === A_GLASS ? "foot" : layer === A_FACE ? "shell" : "side";
       const foot = view === "side" ? footOf(world, layer, animals.x[i], animals.y[i]) : undefined;
-      return trochusSprite(view, animals.heading[i], foot);
+      return trochusSprite(view, headingOf(i), foot);
     };
     return animalAt(animals, this.animalPlaceAt(tank, animals), px, py, spriteOf);
   }
@@ -562,6 +572,7 @@ export class CoralScene {
     };
     const names = (this.hello.animal_species || []).map((s) => s.name);
     const world = this.animalWorld(tank);
+    const headingOf = this.animalHeadingAt(animals);
     const spriteOf = (i) => {
       const name = names[animals.species[i]];
       if (name !== "trochus" && name !== "capitella" && name !== "elasmopus") return null;
@@ -582,12 +593,12 @@ export class CoralScene {
         }
         return rgb;
       });
-      if (name === "capitella") return { sprite: capitellaSprite(animals.heading[i]), colours };
-      if (name === "elasmopus") return { sprite: elasmopusSprite(animals.heading[i]), colours };
+      if (name === "capitella") return { sprite: capitellaSprite(headingOf(i)), colours };
+      if (name === "elasmopus") return { sprite: elasmopusSprite(headingOf(i)), colours };
       const layer = animals.layer[i];
       const view = layer === A_GLASS ? "foot" : layer === A_FACE ? "shell" : "side";
       const foot = view === "side" ? footOf(world, layer, animals.x[i], animals.y[i]) : undefined;
-      return { sprite: trochusSprite(view, animals.heading[i], foot), colours };
+      return { sprite: trochusSprite(view, headingOf(i), foot), colours };
     };
     const hz = [0, 0, 0];
     const haze = (r, g, b, py, d) => this.scene.hazed(r, g, b, py, d, hz);
