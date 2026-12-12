@@ -119,9 +119,11 @@ fn info_lists_the_colonies() {
     assert!(text.contains("rock layer:") && text.contains("front layer: 0 rock and"), "{text}");
     // every species in the file states its needs
     let needs: Vec<&str> = text.lines().map(str::trim).filter(|l| l.starts_with("needs: light from")).collect();
-    assert_eq!(needs.len(), 2, "{text}");
+    assert_eq!(needs.len(), 3, "{text}");
     assert!(needs[0].contains("saturation above 1.0; feeds on particles, drifting microbes"), "{}", needs[0]);
     assert!(needs[1].contains("°C; feeds on"), "a soft coral states no saturation: {}", needs[1]);
+    assert!(needs[2].contains("saturation above 1.0; feeds on"), "the plating Montipora builds skeleton: {}", needs[2]);
+    assert!(text.contains("species   montipora_capricornis, 1 stock networks"), "{text}");
     let stock = reef_core::coral::species::built_in()[1].stock.len();
     assert!(text.contains(&format!("species   pulsing_xenia, {stock} stock networks")), "{text}");
     // a tank without corals says so

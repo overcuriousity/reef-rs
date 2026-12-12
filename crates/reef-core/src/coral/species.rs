@@ -15,6 +15,16 @@ pub enum BodyPlan {
     StonyBranching,
     /// A soft coral of stalks with a crown of polyps on each.
     SoftStalked,
+    /// A stony coral that lays down thin plates: its tips grow as a branching coral's do, but
+    /// level out to the side (`Stony::level_deg`), so a fork makes a tier above and one below.
+    StonyPlating,
+}
+
+impl BodyPlan {
+    /// Whether the plan lays down a skeleton (`SpeciesDef::stony`).
+    pub fn is_stony(self) -> bool {
+        matches!(self, BodyPlan::StonyBranching | BodyPlan::StonyPlating)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -162,6 +172,14 @@ pub struct Stony {
     /// Minimum days between brooding releases (~1 lunar month for P. damicornis).
     #[serde(default = "default_brood_cooldown_days")]
     pub brood_cooldown_days: f64,
+    /// How far a tip turns, degrees per cell, towards its plate's angle (`plate_rise_deg` above
+    /// the horizontal, on the side the tip points to). 0 for a branching coral, which does not
+    /// level out.
+    #[serde(default)]
+    pub level_deg: f64,
+    /// How far above the horizontal a plate points, degrees.
+    #[serde(default)]
+    pub plate_rise_deg: f64,
 }
 
 /// What a stalked soft coral has besides. Lengths in cells are fine cells of 3 mm.
@@ -355,7 +373,21 @@ impl SpeciesDef {
             return Err("body.sym_c_m2_max is below body.sym_c_m2".into());
         }
         match (self.plan, &self.stony, &self.soft) {
-            (BodyPlan::StonyBranching, Some(s), None) => {
+            (plan @ (BodyPlan::StonyBranching | BodyPlan::StonyPlating), Some(s), None) => {
+                number("stony.level_deg", s.level_deg)?;
+                number("stony.plate_rise_deg", s.plate_rise_deg)?;
+                if s.plate_rise_deg >= 90.0 {
+                    return Err("stony.plate_rise_deg must be below 90".into());
+                }
+                match plan {
+                    BodyPlan::StonyPlating if s.level_deg <= 0.0 => {
+                        return Err("a plating coral needs stony.level_deg above 0".into());
+                    }
+                    BodyPlan::StonyBranching if s.level_deg != 0.0 || s.plate_rise_deg != 0.0 => {
+                        return Err("a branching coral has stony.level_deg and stony.plate_rise_deg 0".into());
+                    }
+                    _ => {}
+                }
                 for (what, v) in [
                     ("stony.calc_n", s.calc_n),
                     ("stony.calc_light_half", s.calc_light_half),
@@ -401,7 +433,9 @@ impl SpeciesDef {
                 share("soft.grow_margin", s.grow_margin)?;
                 share("soft.shrink_at", s.shrink_at)
             }
-            (BodyPlan::StonyBranching, _, _) => Err("a stony coral needs [stony] and no [soft]".into()),
+            (BodyPlan::StonyBranching | BodyPlan::StonyPlating, _, _) => {
+                Err("a stony coral needs [stony] and no [soft]".into())
+            }
             (BodyPlan::SoftStalked, _, _) => Err("a soft coral needs [soft] and no [stony]".into()),
         }
     }
@@ -425,11 +459,13 @@ pub fn write_stock(nets: &[Net]) -> Vec<u8> {
     postcard::to_allocvec(nets).expect("serialising to memory cannot fail")
 }
 
-/// The species compiled into the program: Pocillopora damicornis, then pulsing xenia, each
+/// The species compiled into the program: Pocillopora damicornis, pulsing xenia, then the
+/// plating Montipora capricornis (added 2026-12-12, after the others, so a tank's species keep
+/// their places), each
 /// with its stock and its sheet. A species file, a stock or a sheet that does not fit the
 /// program stops it here, named.
 pub fn built_in() -> Vec<SpeciesDef> {
-    let files: [(&str, &[u8]); 2] = [
+    let files: [(&str, &[u8]); 3] = [
         (
             include_str!("../../species/pocillopora_damicornis/species.toml"),
             include_bytes!("../../species/pocillopora_damicornis/stock.bin"),
@@ -437,6 +473,10 @@ pub fn built_in() -> Vec<SpeciesDef> {
         (
             include_str!("../../species/pulsing_xenia/species.toml"),
             include_bytes!("../../species/pulsing_xenia/stock.bin"),
+        ),
+        (
+            include_str!("../../species/montipora_capricornis/species.toml"),
+            include_bytes!("../../species/montipora_capricornis/stock.bin"),
         ),
     ];
     files
@@ -457,9 +497,9 @@ mod tests {
     const POCILLOPORA: &str = include_str!("../../species/pocillopora_damicornis/species.toml");
 
     #[test]
-    fn both_built_in_species_load_and_validate() {
+    fn the_built_in_species_load_and_validate() {
         let all = built_in();
-        assert_eq!(all.len(), 2);
+        assert_eq!(all.len(), 3);
         let (poc, xen) = (&all[0], &all[1]);
         assert_eq!(poc.name, "pocillopora_damicornis");
         assert_eq!(xen.name, "pulsing_xenia");
@@ -482,6 +522,36 @@ mod tests {
         for d in &all {
             d.validate().unwrap();
         }
+    }
+
+    #[test]
+    fn montipora_is_a_plating_stony_coral_with_three_forms_and_a_seeded_stock() {
+        let mont = &built_in()[2];
+        assert_eq!((mont.name.as_str(), mont.plan, mont.rule), ("montipora_capricornis", BodyPlan::StonyPlating, CoralRule::Montipora));
+        assert!(mont.plan.is_stony() && mont.soft.is_none());
+        let st = mont.stony.as_ref().unwrap();
+        assert!(st.level_deg > 0.0 && st.plate_rise_deg < 90.0);
+        assert_eq!(mont.forms.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["orange", "green", "purple"]);
+        assert_eq!(mont.stock, vec![crate::coral::brain::seeded_net(false)], "a hand-made stock, not hatched");
+        assert_eq!((mont.body.reach_cells, mont.body.attack_rate), (0.0, 0.0));
+        assert!(mont.body.catch_copepods > 0.0);
+    }
+
+    #[test]
+    fn a_plan_and_its_plate_numbers_must_agree() {
+        let all = built_in();
+        let mut poc = all[0].clone();
+        poc.stony.as_mut().unwrap().level_deg = 5.0;
+        assert!(poc.validate().unwrap_err().contains("branching"));
+        let mut mont = all[2].clone();
+        mont.stony.as_mut().unwrap().level_deg = 0.0;
+        assert!(mont.validate().unwrap_err().contains("plating"));
+        let mut mont = all[2].clone();
+        mont.stony.as_mut().unwrap().plate_rise_deg = 90.0;
+        assert!(mont.validate().is_err());
+        let mut mont = all[2].clone();
+        mont.stony = None;
+        assert!(mont.validate().is_err());
     }
 
     #[test]

@@ -1,0 +1,135 @@
+# Montipora capricornis, the leaf-plate or plating Montipora: a stony coral of thin plates.
+#
+# Every number is { value, unit, source }. `source` is a citation with the date it was read, or
+# the word "assumption"; a paper that was recalled but not opened makes its value an assumption.
+# Written on 2026-12-12 (design docs/superpowers/specs/2026-12-12-montipora-design.md) before any
+# simulation outcome of the species was seen. Measurements on M. capricornis itself are few;
+# values measured on a congener say which. A value taken over from Pocillopora damicornis says so.
+
+name = "montipora_capricornis"
+latin = "Montipora capricornis"
+origin = "Western and central Indo-Pacific reef slopes; one of the most common stony corals in aquarium culture"
+plan = "StonyPlating"
+rule = "Montipora"
+
+[[dial]]
+name = "ext_lit"
+start = { value = 0.95, unit = "extension output share in light", source = "author's call, 2026-12-12, as Pocillopora's: matches the seeded network" }
+min = { value = 0.05, unit = "output share", source = "author's call, 2026-12-12, as Pocillopora's" }
+max = { value = 1.0, unit = "output share", source = "author's call, 2026-12-12, as Pocillopora's" }
+
+[[dial]]
+name = "ext_dark"
+start = { value = 0.95, unit = "extension output share in darkness", source = "author's call, 2026-12-12, as Pocillopora's: matches the seeded network" }
+min = { value = 0.05, unit = "output share", source = "author's call, 2026-12-12, as Pocillopora's" }
+max = { value = 1.0, unit = "output share", source = "author's call, 2026-12-12, as Pocillopora's" }
+
+[[dial]]
+name = "touch_ext"
+start = { value = 0.05, unit = "extension output share after touch or high stress", source = "author's call, 2026-12-12, as Pocillopora's: 1 - seeded extension" }
+min = { value = 0.001, unit = "output share", source = "author's call, 2026-12-12, as Pocillopora's" }
+max = { value = 0.5, unit = "output share", source = "author's call, 2026-12-12, as Pocillopora's" }
+
+[[dial]]
+name = "feed_gain"
+start = { value = 0.5, unit = "feeding gain", source = "author's call, 2026-12-12, as Pocillopora's: matches NAIVE" }
+min = { value = 0.05, unit = "feeding gain", source = "author's call, 2026-12-12, as Pocillopora's" }
+max = { value = 1.0, unit = "feeding gain", source = "author's call, 2026-12-12, as Pocillopora's" }
+
+[body]
+host_c_m2 = { value = 1.5, unit = "mol C per m2 tissue", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: assumption (order of coral tissue biomass, a few mg dry weight per cm2)" }
+sym_c_m2 = { value = 0.375, unit = "mol C per m2 tissue", source = "Brown et al. 2023, PNAS 120:e2312104120 (full text read 2026-12-12): M. capitata in Kaneohe Bay held 4 to 5 x 10^6 symbiont cells per cm2 before the heatwaves (January 2014); 4.5 x 10^6 at the 100 pg C per cell that Pocillopora's value assumes. The carbon per cell is an assumption" }
+sym_c_m2_max = { value = 0.5, unit = "mol C per m2 tissue", source = "assumption: a third above the measured density (sym_c_m2)" }
+area_factor = { value = 2.0, unit = "m2 tissue per m2 of face", source = "assumption: a plate one cell thick has tissue on its upper and lower face; Pocillopora's 3.0 counts the surface of branches" }
+depth_min_m = { value = 0.03, unit = "m", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: author's call (a frag)" }
+ext_floor = { value = 0.3, unit = "share", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: assumption (a withdrawn polyp still photosynthesises)" }
+extend_s = { value = 600.0, unit = "s", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: assumption (aquarium observation)" }
+retract_s = { value = 20.0, unit = "s", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: assumption (aquarium observation)" }
+ext_cost = { value = 2.0e-7, unit = "mol C per m2 per s at full extension", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: assumption" }
+pmax = { value = 6.0, unit = "mol C per mol symbiont C per day", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: calibrated 2026-12-05 (was 2.5): high enough that the symbionts' capacity does not cap a fully lit, fully extended patch under the default lamp; light and the oxygen leaving the tissue do. Lyndby et al. 2020 (Mar. Ecol. Prog. Ser. 652:49, read 2026-12-05) measured 11 ug C per cm2 per h at 200 umol photons, about 2.2 per day at this symbiont carbon, still rising with light. Assumption" }
+o2_excess_max = { value = 0.86, unit = "mol O2 per m3 above the water", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: calibrated 2026-12-06 (was 0.5), approved by the owner: the most a patch fixes in the reference tank's current is then about 4.4 umol C per m2 tissue per s, reached near 200 to 250 umol photons. Measured on P. damicornis, read 2026-12-06: gross photosynthesis flat from about 210 umol photons at 0.48 nmol O2 per cm2 per s, 4.4 umol C per m2 per s at a quotient of 1.1 (Schrameyer et al. 2014, Table S1); 2.56 umol C per m2 per s at 200 and still rising at 400 (Lyndby et al. 2020, Mar. Ecol. Prog. Ser. 652:49); flattening between 200 and 400 (Ulstrup et al. 2011, Aquat. Biol. 12:241). The former value made a mid-curve rate the ceiling" }
+maint_sym = { value = 0.10, unit = "per day", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: assumption; form loosely after Cunning et al. 2017 (J. Theor. Biol. 431:49), whose code coRal was read 2026-12-05 and differs (its symbiont turnover jST0 is 0.03 per day with 90% recycled; not adopted)" }
+sym_growth_max = { value = 0.3, unit = "per day", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: assumption; form loosely after Cunning et al. 2017 (J. Theor. Biol. 431:49), whose code coRal was read 2026-12-05 and differs (its jSGm is 0.25 per day; not adopted)" }
+po4_reach = { value = 3.0, unit = "times the reach of diffusion through the boundary layer", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: author's call until Godinot et al. 2009 is read (the owner, 2026-12-06: growth close to full at 0.3 umol/L phosphate, the tank water as it is). Assumption: the smallest round value at which a patch growing in bright water with food and nitrogen to spare gains at 0.3 umol/L at least 0.8 of what it gains at 2 (body.rs, growth_at_0_3_umol_phosphate_is_at_least_four_fifths_of_full). Diffusion alone, at the model's boundary layer and its one diffusivity for all solutes, brings about a seventh of the need at 0.3 umol/L, and lowering k_po4 gains at most 1.33 times. Read 2026-12-06: the uptake of S. pistillata saturates (Michaelis-Menten), maximal at 3 umol/L (Godinot et al. 2011, J. Exp. Biol. 214:2749; Godinot et al. 2011, PLoS One 6:e25024, which calls 3 umol/L the plateau of Godinot et al. 2009); corals were kept for weeks at under 0.1 umol/L (Ezzat et al. 2016, Sci. Rep. 6:31768). Godinot et al. 2009 itself did not open" }
+catch_copepods = { value = 5.0e-5, unit = "m3 water per m2 tissue per s at full extension", source = "assumption, 2026-12-12: half Pocillopora's (its small polyps). No rate for Montipora could be opened; Palardy, Rodrigues & Grottoli 2008 (J. Exp. Mar. Biol. Ecol. 367:180), on M. capitata catching plankton under 400 um, did not open" }
+ros_k = { value = 1.0, unit = "stress per day while every absorbed photon goes unused", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: assumption; form loosely after Cunning et al. 2017 (J. Theor. Biol. 431:49), whose code coRal was read 2026-12-05 and differs (its ROS form has no repair rate and no threshold)" }
+repair = { value = 0.5, unit = "per day", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: assumption; form loosely after Cunning et al. 2017 (J. Theor. Biol. 431:49), whose code coRal was read 2026-12-05 and differs (its ROS form has no repair rate and no threshold)" }
+bleach_at = { value = 0.5, unit = "stress, 0 to 1", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: assumption; form loosely after Cunning et al. 2017 (J. Theor. Biol. 431:49), whose code coRal was read 2026-12-05 and differs (its ROS form has no repair rate and no threshold)" }
+bleach_rate = { value = 0.2, unit = "per day", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: assumption; form loosely after Cunning et al. 2017 (J. Theor. Biol. 431:49), whose code coRal was read 2026-12-05 and differs (its ROS form has no repair rate and no threshold)" }
+temp_min = { value = 18.0, unit = "degrees C", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: assumption, 2026-12-10: tropical reef corals experience cold bleaching stress below ~18 C" }
+temp_max = { value = 30.0, unit = "degrees C", source = "Coles et al. 2018, PeerJ 6:e5347 (full text read 2026-12-12): M. capitata began to bleach after 3 days at 31 degrees C (1970) and 6 days at 31.4 (2017); Brown et al. 2023 (PNAS 120:e2312104120) give Kaneohe Bay's bleaching threshold as 28.3 (maximum monthly mean 27.3 + 1). 30, as Pocillopora's, between them" }
+heat_k = { value = 0.3, unit = "per K per day", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: assumption (coRal has no temperature term)" }
+expel_max = { value = 0.1, unit = "per day", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: assumption" }
+maint_host = { value = 0.045, unit = "per day at 25 degrees C", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: calibrated 2026-12-06 (was 0.035; the owner approved 0.08 on a comparison by the author that left out the other burning, and this value corrects it: to be confirmed by the owner). With the symbionts' upkeep, extension and feeding a frag then burns about 1.3 umol C per m2 tissue per s, the dark respiration Lyndby et al. 2020 (Mar. Ecol. Prog. Ser. 652:49, read 2026-12-06) measured on fed P. damicornis: 0.6 umol O2 per cm2 per h, 1.33 umol C per m2 per s at their respiratory quotient of 0.8; unfed about 0.4 (read off their figure). With 0.08 the frag would burn 1.9, more than was measured" }
+clearance = { value = 1.0e-4, unit = "m3 water per m2 tissue per s", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: assumption, raised 2026-12-06 (was 1.0e-5). Measured, read 2026-12-06: P. damicornis took 188 +- 16 Artemia nauplii per cm2 per h from about 1000 nauplii per litre in the dark, tentacles out, the most of five species (9.6 to 188), which met 159 +- 39% of its respiration (Hoogenboom et al. 2015, J. Exp. Biol. 218:3866, Table 2 and methods); that is 5.2e-4 m3 per m2 per s for large prey. The tank's food is fine particles and drifting microbes, which are caught less well than nauplii; how much less was not read, a fifth is the author's guess. With it a frag feeding fully in the fed tank's water meets about a quarter of its burning" }
+assim = { value = 0.7, unit = "share", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: assumption" }
+feed_cost = { value = 1.0e-7, unit = "mol C per m2 per s", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: assumption" }
+mucus_max = { value = 0.4, unit = "share of fixed carbon", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: assumption (recalled from Crossland et al. 1980: up to about 40% of fixed carbon as mucus; not opened 2026-12-05)" }
+reserve_start = { value = 0.2, unit = "mol C per mol tissue C", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: assumption" }
+reserve_keep = { value = 0.3, unit = "mol C per mol tissue C", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: assumption" }
+cost_tissue_kj = { value = 100.0, unit = "kJ per mol C built", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: assumption (the order of the microbes' growth cost)" }
+starve_rate = { value = 0.02, unit = "per day", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: assumption" }
+dead_below = { value = 0.05, unit = "share", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: assumption" }
+reach_cells = { value = 0.0, unit = "fine cells of 3 mm", source = "assumption: no sweeper tentacles; that Montipora wins space by overgrowth rather than stinging was seen only in hobby posts, not opened (2026-12-12)" }
+attack_rate = { value = 0.0, unit = "share of the tissue in reach per day at full attack", source = "assumption, as reach_cells; its rule never attacks" }
+attack_cost = { value = 0.0, unit = "mol C per m2 per s at full attack", source = "assumption, as reach_cells" }
+sym_loss = { value = 0.01, unit = "share of the symbionts per day", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: within what was measured, read 2026-12-06: expulsion 0.1 to 1% of the standing stock a day in healthy corals, P. damicornis and Xenia among them (Davy et al. 2012, Microbiol. Mol. Biol. Rev. 76:229; Hoegh-Guldberg and Smith 1989, Mar. Ecol. Prog. Ser. 57:173: up to 0.2% a day), and 1 to 6% a day broken down inside the tissue (Titlyanov et al. 1996, Mar. Ecol. Prog. Ser. 139:167: 4.6% in P. damicornis). Kept at the lower end: with it a bleached colony regains its symbionts in months, as measured (Jones 1997, Mar. Ecol. Prog. Ser. 158:51: about 5 months)" }
+reserve_max = { value = 1.0, unit = "mol C per mol tissue C", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: decided by the owner 2026-12-06 (a limit; the number is the author's). Assumption: lipid is 21 to 58% of coral tissue dry weight (Stimson 1987, Bull. Mar. Sci. 41:889, known from a citation only, not opened). That corals give off what they cannot use was read 2026-12-06: 46% (unfed) to 75% (fed) of the fixed carbon is released as organic carbon and under 1% is kept (Lyndby et al. 2020, Mar. Ecol. Prog. Ser. 652:49, Table 1)" }
+sym_remnant = { value = 0.02, unit = "share of sym_c_m2", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: decided by the owner 2026-12-06 (bleaching is recoverable; the number is the author's). Assumption: bleached colonies regain their symbionts from the division of those that remained (Jones and Yellowlees 1997, Phil. Trans. R. Soc. B 352:457, abstract read 2026-12-06); how many remain after the worst bleaching was not read" }
+dom_uptake_m_per_day = { value = 0.0, unit = "m per day (a piston speed through the water at the tissue)", source = "as Pocillopora damicornis's; no value for Montipora was read 2026-12-12. Pocillopora's source: assumption (the completion of stage 2, 2026-12-06): no measurement of Pocillopora's uptake of dissolved organic matter was read, so it takes none" }
+
+[stony]
+calc_k = { value = 0.042, unit = "mol CaCO3 per m2 tissue per day at omega - 1 = 1, saturating light", source = "as Pocillopora's (0.053 mol per m2 tissue a day at the reference tank's saturation). Within what was measured on M. capitata, read 2026-12-12: 0.144 mol CaCO3 per m2 of mesocosm floor a day in full sun (Jokiel, Jury & Rodgers 2014, PeerJ 2:e378, full text), per floor area, not per tissue area, which is larger; no per-tissue value for Montipora was found" }
+calc_n = { value = 0.3, unit = "-", source = "as Pocillopora's (its source there); no value for Montipora was read" }
+calc_dark = { value = 0.2, unit = "share of the rate in saturating light", source = "Jokiel, Jury & Rodgers 2014, PeerJ 2:e378 (full text read 2026-12-12), M. capitata: night calcification 2.6, -0.2 and 5.4 mmol per m2 per h (mean 2.6) against 11.5 at the noon peak, 0.23; rounded down" }
+calc_light_half = { value = 300.0, unit = "umol photons per m2 per s", source = "assumption guided by Jokiel, Jury & Rodgers 2014, PeerJ 2:e378 (read 2026-12-12): M. capitata's calcification did not saturate up to more than 1500 umol photons; Pocillopora's is 100" }
+cost_calc_kj = { value = 50.0, unit = "kJ per mol CaCO3", source = "as Pocillopora's (its source there)" }
+skel_density = { value = 1.6e6, unit = "g per m3", source = "assumption: Montipora's skeleton is perforate and lighter than Pocillopora's 2.0 g per cm3; no measurement opened" }
+skel_fill = { value = 0.5, unit = "share of a cell's volume", source = "assumption: a plate 2 to 3 mm thick fills most of a 3 mm cell's cross-section, about half of it solid" }
+branch_radius_cells = { value = 0.5, unit = "fine cells of 3 mm", source = "assumption: a plate one cell (3 mm) thick, the thinnest the grid draws; leaf Montipora plates are a few mm thick (trade photographs; no measurement opened)" }
+fork_every_cells = { value = 20.0, unit = "fine cells of 3 mm", source = "assumption: a plate puts up a new tier every 4 to 8 cm of its edge (trade photographs of M. capricornis; no measurement opened)" }
+fork_half_angle_deg = { value = 30.0, unit = "degrees", source = "assumption: a fork's twins part by 60 degrees around the plate's angle, a tier above and one below" }
+phototropism_deg = { value = 0.0, unit = "degrees per cell", source = "assumption: a plate does not bend towards the light, it levels out to face it (level_deg)" }
+light_gain = { value = 4.0, unit = "passes of the light through the symbionts", source = "as Pocillopora's (its source there)" }
+mature_cells = { value = 60.0, unit = "fine cells of 3 mm", source = "unused: its rule never broods. M. capitata is a hermaphroditic broadcast spawner whose eggs carry their symbionts (Padilla-Gamino et al. 2012, PLoS ONE 7:e38440, full text read 2026-12-12); the tank has no broadcast spawning" }
+brood_cooldown_days = { value = 365.0, unit = "days", source = "unused, as mature_cells; M. capitata spawns once a year, at the new moons of late spring and summer (Padilla-Gamino et al. 2012, PLoS ONE 7:e38440, read 2026-12-12)" }
+level_deg = { value = 8.0, unit = "degrees per cell", source = "assumption: a fork's upper twin rises about 1 cm before it levels into a tier of its own (trade photographs of M. capricornis: tiers about 1 to 2 cm apart; no measurement opened)" }
+plate_rise_deg = { value = 15.0, unit = "degrees above the horizontal", source = "assumption: plates of M. capricornis in trade photographs rise a little from the horizontal, broad and flat in calm water (Mote Marine Laboratory's species page, read 2026-12-12)" }
+
+[[form]]
+name = "orange"
+
+# a red fluorescent protein: M. efflorescens has one (meffRFP; Alieva et al. 2008, PLoS ONE
+# 3:e2680, full text read 2026-12-12; its table of spectra, an image, could not be read)
+[[form.pigment]]
+absorb_nm = { value = 560.0, unit = "nm", source = "assumption: an RFP of this class; the spectra of Alieva et al. 2008 (PLoS ONE 3:e2680) could not be read" }
+absorb_width_nm = { value = 25.0, unit = "nm", source = "assumption, as Pocillopora's red protein" }
+emit_nm = { value = 590.0, unit = "nm", source = "assumption, as absorb_nm" }
+emit_width_nm = { value = 25.0, unit = "nm", source = "assumption, as Pocillopora's red protein" }
+quantum_yield = { value = 0.3, unit = "photons given back per photon taken", source = "assumption" }
+peak_m2_per_mol_c = { value = 0.8, unit = "m2 per mol host C", source = "assumption: 1 - exp(-0.8 x 1.5 mol C per m2) = 70% at the peak, so the form reads orange under the reef lamp" }
+
+[[form]]
+name = "green"
+
+# a green fluorescent protein: M. efflorescens has one (meffGFP; Alieva et al. 2008, PLoS ONE
+# 3:e2680, read 2026-12-12)
+[[form.pigment]]
+absorb_nm = { value = 490.0, unit = "nm", source = "assumption, as Pocillopora's green protein; the spectra of Alieva et al. 2008 (PLoS ONE 3:e2680) could not be read" }
+absorb_width_nm = { value = 25.0, unit = "nm", source = "assumption, as Pocillopora's green protein" }
+emit_nm = { value = 515.0, unit = "nm", source = "assumption, as Pocillopora's green protein" }
+emit_width_nm = { value = 20.0, unit = "nm", source = "assumption, as Pocillopora's green protein" }
+quantum_yield = { value = 0.5, unit = "photons given back per photon taken", source = "assumption, as Pocillopora's green protein" }
+peak_m2_per_mol_c = { value = 1.5, unit = "m2 per mol host C", source = "as Pocillopora's green protein (calibrated there 2026-12-10 so the form stays green)" }
+
+[[form]]
+name = "purple"
+
+# Rtms5, the blue-purple chromoprotein of M. efflorescens
+[[form.pigment]]
+absorb_nm = { value = 592.0, unit = "nm", source = "Pettikiriarachchi et al. 2012, PLoS ONE 7:e41028 (full text read 2026-12-12): Rtms5 absorbs at 592 nm" }
+absorb_width_nm = { value = 30.0, unit = "nm", source = "assumption, as Pocillopora's chromoprotein" }
+emit_nm = { value = 636.0, unit = "nm", source = "Pettikiriarachchi et al. 2012, PLoS ONE 7:e41028 (read 2026-12-12): its faint emission peaks at 636 nm" }
+emit_width_nm = { value = 30.0, unit = "nm", source = "assumption" }
+quantum_yield = { value = 0.004, unit = "photons given back per photon taken", source = "Pettikiriarachchi et al. 2012, PLoS ONE 7:e41028 (read 2026-12-12)" }
+peak_m2_per_mol_c = { value = 0.6, unit = "m2 per mol host C", source = "assumption: 1 - exp(-0.6 x 1.5 mol C per m2) = 59% at the peak; Rtms5's extinction coefficient is 80,000 per M per cm (Pettikiriarachchi et al. 2012), its amount in the tissue was not read" }

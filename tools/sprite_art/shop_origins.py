@@ -16,6 +16,10 @@ def origin(species):
     if species == "pocillopora":
         markers = ((36, 10),)
         coral = (25, 24)
+    elif species == "montipora":
+        # the western and central Indo-Pacific
+        markers = ((30, 10), (40, 8))
+        coral = (25, 24)
     else:
         markers = ((10, 9), (35, 10))
         coral = (26, 24)
@@ -27,6 +31,10 @@ def origin(species):
         draw.line((x, y, x, y - 9), fill=PALETTE["reef"], width=3)
         draw.line((x, y - 4, x - 5, y - 10), fill=PALETTE["reef"], width=2)
         draw.line((x, y - 5, x + 5, y - 11), fill=PALETTE["reef"], width=2)
+    elif species == "montipora":
+        draw.line((x, y, x, y - 3), fill=PALETTE["reef"], width=2)
+        for dy, half in ((3, 7), (6, 5), (9, 3)):
+            draw.line((x - half, y - dy, x + half, y - dy - 1), fill=PALETTE["reef"])
     else:
         draw.line((x, y, x, y - 8), fill=PALETTE["reef"], width=2)
         for dx, dy in ((-4, -4), (0, -6), (4, -4), (-5, 0), (5, 0)):
@@ -36,7 +44,7 @@ def origin(species):
 
 def create_origins():
     assets = []
-    for species in ("pocillopora", "xenia"):
+    for species in ("pocillopora", "xenia", "montipora"):
         frame = origin(species)
         assets.append(Asset(f"{species}_origin.png", frame.size, (frame,), kind="shop"))
     return assets

@@ -16,7 +16,7 @@ use crate::coral::body::{COR_EVERY, ColonyOut, Demand, PatchEnv, Share, budget, 
 use crate::coral::brain::{COUT_ATTACK, Contact};
 use crate::coral::skeleton::{GROW_EVERY, grow};
 use crate::coral::soft::{Reshaped, crown_areas, reshape};
-use crate::coral::{BodyPlan, Colony, Corals, Fine, touches_water};
+use crate::coral::{Colony, Corals, Fine, touches_water};
 use crate::current::{BACK_SLABS, Current, FRONT_SLABS, ROCK_SLABS};
 use crate::dynamics::{
     Event, attach_detach_with, creep_pairs, enforce_limits, mutate, refresh_active, spread, surface_slots_open,
@@ -3334,7 +3334,7 @@ impl World {
                 sd.burnt_c += out.burnt_c;
                 sd.eaten_c += eaten_step;
             }
-            let stony = self.corals.species[sp_idx as usize].plan == BodyPlan::StonyBranching;
+            let stony = self.corals.species[sp_idx as usize].plan.is_stony();
             let c = &mut self.corals.colonies[i];
             c.reserve_c = (c.reserve_c + out.d_reserve).max(0.0);
             c.skeleton_mol += out.d_skeleton;
@@ -5091,10 +5091,10 @@ mod tests {
     }
 
     #[test]
-    fn a_new_world_has_both_species_and_no_colony() {
+    fn a_new_world_has_every_species_and_no_colony() {
         let w = new_world(2);
         let names: Vec<&str> = w.corals.species.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, ["pocillopora_damicornis", "pulsing_xenia"]);
+        assert_eq!(names, ["pocillopora_damicornis", "pulsing_xenia", "montipora_capricornis"]);
         assert!(w.corals.colonies.is_empty());
         assert_eq!(w.corals.next_id, 1);
         for (occ, grid) in w.corals.occ.iter().zip([&w.grid, &w.front]) {

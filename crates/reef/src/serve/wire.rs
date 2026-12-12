@@ -218,7 +218,7 @@
 //!   drawn as `cell_mm / 1.5` art pixels across and down.
 //! - `species`: the coral species of the tank, in the order the tank keeps them, each
 //!   `{"name","latin","plan","host_c_m2","sym_c_m2_max","forms":[{"name","pigments":[...]}]}`:
-//!   `plan` `"StonyBranching"` or `"SoftStalked"`; `host_c_m2` the host's full tissue and
+//!   `plan` `"StonyBranching"`, `"StonyPlating"` or `"SoftStalked"`; `host_c_m2` the host's full tissue and
 //!   `sym_c_m2_max` the symbionts' full density, mol C per m² of tissue; a form's pigments
 //!   those of its host's tissue, each `{"absorb_nm","absorb_width_nm","emit_nm",
 //!   "emit_width_nm","quantum_yield","peak_m2_per_mol_c"}` (nm; photons given back per photon
@@ -394,7 +394,7 @@
 //!   values 0. 404 where no coral cell is or outside the tank, 400 for a missing or malformed
 //!   number or layer.
 //! - `GET /api/species` (public): every species of the tank, `[{"name","latin","plan"
-//!   ("StonyBranching" or "SoftStalked"),"forms":[names]}]`.
+//!   ("StonyBranching", "StonyPlating" or "SoftStalked"),"forms":[names]}]`.
 //! - `GET /api/species/{name}` (public): a species sheet, `{"name","latin","origin","plan",
 //!   "forms":[{"name","pigments":[{"absorb_nm","absorb_width_nm","emit_nm","emit_width_nm",
 //!   "quantum_yield","peak_m2_per_mol_c"}]}],"sheet":{"summary","origin","care":[{"text",

@@ -396,6 +396,8 @@ impl Stony {
             light_gain: self.light_gain,
             mature_cells: self.mature_cells,
             brood_cooldown_days: known.map_or(29.5, |k| k.brood_cooldown_days),
+            level_deg: 0.0,
+            plate_rise_deg: 0.0,
         }
     }
 

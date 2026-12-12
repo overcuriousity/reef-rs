@@ -71,35 +71,75 @@ type Claim = ((f32, f32), Vec<(usize, usize)>);
 fn claim(tip: &Tip, angle: f32, r: f64, occ: &Occupancy, grid: &Grid, own: &HashSet<(usize, usize)>) -> Option<Claim> {
     let (dx, dy) = dir(angle);
     let next = (tip.x + dx, tip.y + dy);
-    let (w, h) = (occ.w as i64, occ.h as i64);
     let mut new = Vec::new();
     for (x, y) in disc(next.0.round() as i64, next.1.round() as i64, r) {
-        // the edge and the surface row stay free
-        if x <= 0 || x >= w - 1 || y <= 0 || y >= h - 1 {
+        if !buildable(x, y, occ, grid, own) {
             return None;
         }
-        let (ux, uy) = (x as usize, y as usize);
-        if grid.kind(ux / FINE, uy / FINE) != CellKind::Water {
-            return None;
+        if !own.contains(&(x as usize, y as usize)) {
+            new.push((x as usize, y as usize));
         }
-        // nothing of another colony in the cell or beside it
-        for ny in y - 1..=y + 1 {
-            for nx in x - 1..=x + 1 {
-                let n = (nx as usize, ny as usize);
-                if occ.get(n.0, n.1) != FREE && !own.contains(&n) {
-                    return None;
-                }
+    }
+    (!new.is_empty()).then_some((next, new))
+}
+
+/// Whether a colony may take the fine cell (x, y): not the tank's edge or the surface row, in
+/// water, and nothing of another colony in it or beside it.
+fn buildable(x: i64, y: i64, occ: &Occupancy, grid: &Grid, own: &HashSet<(usize, usize)>) -> bool {
+    let (w, h) = (occ.w as i64, occ.h as i64);
+    if x <= 0 || x >= w - 1 || y <= 0 || y >= h - 1 {
+        return false;
+    }
+    if grid.kind(x as usize / FINE, y as usize / FINE) != CellKind::Water {
+        return false;
+    }
+    for ny in y - 1..=y + 1 {
+        for nx in x - 1..=x + 1 {
+            let n = (nx as usize, ny as usize);
+            if occ.get(n.0, n.1) != FREE && !own.contains(&n) {
+                return false;
             }
         }
-        if !own.contains(&(ux, uy)) {
-            new.push((ux, uy));
+    }
+    true
+}
+
+/// As `claim`, for a plate one cell thick: the tip moves one cell along `angle`, or two where
+/// one would leave it in its own cell, and claims the cells from where it stands to there as
+/// an unbroken strip (along the row first, then the column), so the plate has no gaps and no
+/// cells that touch only at a corner.
+fn claim_plate(tip: &Tip, angle: f32, occ: &Occupancy, grid: &Grid, own: &HashSet<(usize, usize)>) -> Option<Claim> {
+    let (dx, dy) = dir(angle);
+    let from = (tip.x.round() as i64, tip.y.round() as i64);
+    let to = |far: f32| (tip.x + far * dx, tip.y + far * dy);
+    let cell = |p: (f32, f32)| (p.0.round() as i64, p.1.round() as i64);
+    let next = if cell(to(1.0)) != from { to(1.0) } else { to(2.0) };
+    let (x1, y1) = cell(next);
+    let mut path = Vec::new();
+    let (mut x, mut y) = from;
+    while x != x1 {
+        x += (x1 - x).signum();
+        path.push((x, y));
+    }
+    while y != y1 {
+        y += (y1 - y).signum();
+        path.push((x, y));
+    }
+    let mut new = Vec::new();
+    for (x, y) in path {
+        if !buildable(x, y, occ, grid, own) {
+            return None;
+        }
+        if !own.contains(&(x as usize, y as usize)) {
+            new.push((x as usize, y as usize));
         }
     }
     (!new.is_empty()).then_some((next, new))
 }
 
 /// Lets at most one tip of a living stony colony advance by one fine cell. Tips are tried
-/// from the brightest (by the light three cells ahead). A tip first turns by up to
+/// from the brightest (by the light three cells ahead); a plating coral's in an order drawn
+/// with chances in proportion to that light, so its lower tiers grow too. A tip first turns by up to
 /// `phototropism_deg` towards the brighter of two probes three cells away at 45° to either
 /// side, then tries its angle and, if the disc there may not be built, 30° and 60° to
 /// either side; a tip that finds no way is no longer live. The cells are claimed only if
@@ -147,7 +187,19 @@ pub fn grow(
     };
     let mut order: Vec<usize> = (0..colony.tips.len()).filter(|i| colony.tips[*i].live).collect();
     let bright: Vec<f64> = colony.tips.iter().map(|t| ahead(t, t.angle, 3.0)).collect();
-    order.sort_by(|a, b| bright[*b].total_cmp(&bright[*a]).then(a.cmp(b)));
+    if st.level_deg > 0.0 {
+        // A plate's margins all grow, the brighter faster: the tip tried first is drawn with a
+        // chance in proportion to its light (a race of exponential waits, seeded).
+        let wait: Vec<f64> = (0..colony.tips.len())
+            .map(|i| {
+                let u = unit(hash64(seed, colony.id as u64, i as u64, step ^ 0x51ab)).max(1e-12);
+                -u.ln() / bright[i].max(1e-9)
+            })
+            .collect();
+        order.sort_by(|a, b| wait[*a].total_cmp(&wait[*b]).then(a.cmp(b)));
+    } else {
+        order.sort_by(|a, b| bright[*b].total_cmp(&bright[*a]).then(a.cmp(b)));
+    }
     for i in order {
         let tip = colony.tips[i].clone();
         // towards the light
@@ -162,10 +214,18 @@ pub fn grow(
             } else {
                 0.0
             };
+        let angle = level(angle, st);
         let found = [0.0f32, 30.0, -30.0, 60.0, -60.0]
             .iter()
             .map(|d| angle + d.to_radians())
-            .find_map(|a| claim(&tip, a, st.branch_radius_cells, occ, grid, &own).map(|c| (a, c)));
+            .find_map(|a| {
+                if st.level_deg > 0.0 {
+                    claim_plate(&tip, a, occ, grid, &own)
+                } else {
+                    claim(&tip, a, st.branch_radius_cells, occ, grid, &own)
+                }
+                .map(|c| (a, c))
+            });
         let Some((angle, (next, new))) = found else {
             colony.tips[i].live = false;
             continue;
@@ -250,17 +310,54 @@ pub fn grow(
         let t = &mut colony.tips[i];
         (t.x, t.y, t.angle) = (next.0, next.1, angle);
         t.since_fork += 1.0;
-        let length = st.fork_every_cells * (0.7 + 0.6 * unit(hash64(seed, colony.id as u64, i as u64, step)));
+        let length = if is_stem(angle, st) {
+            1.0
+        } else {
+            st.fork_every_cells * (0.7 + 0.6 * unit(hash64(seed, colony.id as u64, i as u64, step)))
+        };
         if t.since_fork as f64 >= length {
-            let half = (st.fork_half_angle_deg as f32).to_radians();
-            let twin = Tip { angle: angle + half, since_fork: 0.0, ..t.clone() };
-            t.angle = angle - half;
+            let (on, other) = fork_angles(angle, st);
+            let twin = Tip { angle: other, since_fork: 0.0, ..t.clone() };
+            t.angle = on;
             t.since_fork = 0.0;
             colony.tips.push(twin);
         }
         return new;
     }
     Vec::new()
+}
+
+/// Whether a plating coral's tip at `angle` is a stem: within half a fork's angle of upright.
+/// A stem does not level out and forks after one cell, so plates go out to both sides of it.
+/// A branching coral has no stems.
+pub fn is_stem(angle: f32, st: &Stony) -> bool {
+    st.level_deg > 0.0 && angle.abs() <= (st.fork_half_angle_deg as f32 / 2.0).to_radians()
+}
+
+/// The angles of the two tips a fork of a tip at `angle` makes. A branch or a stem splits by
+/// `fork_half_angle_deg` to either side. A plating coral's plate goes on at its plate's angle
+/// (`plate_rise_deg` above the horizontal on its side) and puts up a new stem straight up,
+/// which opens a tier of its own to both sides.
+pub fn fork_angles(angle: f32, st: &Stony) -> (f32, f32) {
+    if st.level_deg <= 0.0 || is_stem(angle, st) {
+        let half = (st.fork_half_angle_deg as f32).to_radians();
+        return (angle - half, angle + half);
+    }
+    (angle.signum() * (90.0 - st.plate_rise_deg as f32).to_radians(), 0.0)
+}
+
+/// A plating coral's tip `angle` turned by at most `level_deg` towards its plate's angle:
+/// `plate_rise_deg` above the horizontal on the side the tip points to. A stem (`is_stem`,
+/// which every tip near upright is) and a branching coral's tip (`level_deg` 0) are left as
+/// they are.
+pub fn level(angle: f32, st: &Stony) -> f32 {
+    if st.level_deg <= 0.0 || is_stem(angle, st) {
+        return angle;
+    }
+    let side = angle.signum();
+    let target = side * (90.0 - st.plate_rise_deg as f32).to_radians();
+    let most = (st.level_deg as f32).to_radians();
+    angle + (target - angle).clamp(-most, most)
 }
 
 fn blank_cell(x: usize, y: usize) -> CoralCell {
@@ -300,6 +397,80 @@ mod tests {
         st.branch_radius_cells = 2.0;
         st.fork_every_cells = 8.0;
         species
+    }
+
+    fn plate() -> Stony {
+        Stony { level_deg: 15.0, plate_rise_deg: 10.0, ..stony() }
+    }
+
+    #[test]
+    fn a_branching_tip_is_not_levelled() {
+        let st = stony();
+        assert_eq!(st.level_deg, 0.0);
+        for a in [0.0f32, 0.3, -1.2, 2.0] {
+            assert_eq!(level(a, &st), a);
+        }
+    }
+
+    #[test]
+    fn a_plate_tip_turns_towards_its_side_by_at_most_level_deg() {
+        let st = plate();
+        let target = 80.0f32.to_radians();
+        let step = 15.0f32.to_radians();
+        // a plate's fork goes on at the plate's angle and puts up a stem; a stem and a branch
+        // split to either side
+        let (on, up) = fork_angles(0.6, &st);
+        assert!((on - target).abs() < 1e-6 && up == 0.0);
+        assert!((fork_angles(-2.0, &st).0 + target).abs() < 1e-6);
+        let half = (st.fork_half_angle_deg as f32).to_radians();
+        assert_eq!(fork_angles(0.1, &st), (0.1 - half, 0.1 + half));
+        let half = (stony().fork_half_angle_deg as f32).to_radians();
+        assert_eq!(fork_angles(0.6, &stony()), (0.6 - half, 0.6 + half));
+        // a stem (within half a fork's angle of upright) is not levelled
+        assert!(is_stem(0.1, &st) && !is_stem(0.5, &st) && !is_stem(0.1, &stony()));
+        assert_eq!(level(0.1, &st), 0.1);
+        // a tip up and to the right turns right by the most
+        assert!((level(0.5, &st) - (0.5 + step)).abs() < 1e-6);
+        // up and to the left turns left
+        assert!((level(-0.5, &st) - (-0.5 - step)).abs() < 1e-6);
+        // near its angle it settles on it, from above and below
+        assert!((level(target - 0.05, &st) - target).abs() < 1e-6);
+        assert!((level(target + 0.05, &st) - target).abs() < 1e-6);
+        assert!((level(-target - 0.05, &st) + target).abs() < 1e-6);
+        // a tip pointing down to the right rises back to its plate
+        assert!((level(2.0, &st) - (2.0 - step)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_plate_grows_out_to_the_side_and_stays_thin() {
+        let mut species = built_in();
+        let mont = species.iter().position(|s| s.plan == crate::coral::species::BodyPlan::StonyPlating).unwrap();
+        species.swap(0, mont);
+        let mut s = stage_with(species, 55);
+        let mut c = s.corals.colonies.remove(0);
+        c.skeleton_mol = 1e3;
+                let sp = s.corals.species[0].clone();
+        // light falling off with depth, as under a lamp
+        let fw = W * FINE;
+        for (i, c) in s.light.cell.iter_mut().enumerate() {
+            *c = [100.0 - (i / fw) as f32; N_BANDS];
+        }
+        for step in 0..150 {
+            let mut occ = s.corals.occ[0].clone();
+            grow(&mut c, &mut occ, &s.grid, &s.cfg, &s.light, &sp, 7, step * GROW_EVERY, usize::MAX);
+            s.corals.occ[0] = occ;
+        }
+        let xs: Vec<u16> = c.cells.iter().map(|c| c.x).collect();
+        let ys: Vec<u16> = c.cells.iter().map(|c| c.y).collect();
+        let wide = xs.iter().max().unwrap() - xs.iter().min().unwrap();
+        let tall = ys.iter().max().unwrap() - ys.iter().min().unwrap();
+        assert!(c.cells.len() > 30, "it grew: {} cells", c.cells.len());
+        assert!(wide > 2 * tall, "a plate is wider than tall: {wide} x {tall}");
+        // a plate is one unbroken strip: every cell beside another along a row or a column
+        for k in &c.cells {
+            let beside = |dx: i32, dy: i32| c.cells.iter().any(|o| o.x as i32 == k.x as i32 + dx && o.y as i32 == k.y as i32 + dy);
+            assert!(beside(1, 0) || beside(-1, 0) || beside(0, 1) || beside(0, -1), "cell {},{} hangs by a corner", k.x, k.y);
+        }
     }
 
     #[test]

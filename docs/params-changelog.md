@@ -3151,3 +3151,22 @@ meet water are fewer). No save format changes: the rates come from the species f
 
 - Coral state now carries symbiont carbon density (`sym`) and chlorophyll share (`pigment`) in separate bytes. Host-versus-skeleton coverage uses density alone; symbiont brownness uses their product. This corrects the previous conflation of healthy bright-light photoacclimation with bleaching without changing the biological rules or save format.
 - Green Pocillopora `peak_m2_per_mol_c` 0.2 -> 1.5 m² per mol host C. This is an assumption calibrated against the green reference portrait and the actual day-79 patches at a fixed noon, not a measured concentration. At `host_c_m2 = 1.5`, peak-band absorption is 89% rather than 26%; it was the smallest tested value that kept green above red and blue under the reef lamp (mean RGB about 142,179,174 rather than 140,135,211). This value also screens symbionts from the 490 nm band in the body model and therefore is not display-only. Pink absorption was not changed: increasing it removed red/green light and made the pink form bluer.
+
+## 2026-12-12: a third coral, the plating Montipora (format 26)
+
+Written before any run on it. Design: `docs/superpowers/specs/2026-12-12-montipora-design.md`.
+No value in `params/default.toml` changes.
+
+- **New `Stony` numbers** `level_deg` and `plate_rise_deg` (default 0). Pocillopora keeps 0 for
+  both and grows as before; a format 25 tank's stony species get 0 on upgrade.
+- **`species/montipora_capricornis/species.toml`.** Sourced: symbiont density (`sym_c_m2` 0.375,
+  Brown et al. 2023, PNAS, 4 to 5e6 cells/cm²), `temp_max` 30 (Coles 2018; Brown et al. 2023),
+  calcification in the dark as a share of light (`calc_dark` 0.2, Jokiel 2014, *M. capitata*),
+  the purple form's chromoprotein Rtms5 (Pettikiriarachchi et al. 2012). Assumptions, marked in
+  the file: the body numbers taken over from Pocillopora (no Montipora value was read), the
+  feeding (`catch_copepods` 5e-5), the orange and green forms' pigments, and the plate numbers
+  `level_deg` 8, `plate_rise_deg` 15, `fork_every_cells` 20, chosen by drawing the plate.
+- **`CoralRule::Montipora`**: no attack, no brooding; stressed (stress ≥ 0.5) it stays out and
+  feeds at full gain, after *M. capitata* raising its feeding when bleached (Grottoli et al. 2006,
+  as cited by Levas et al. 2013).
+

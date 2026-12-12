@@ -36,6 +36,9 @@ SYMBIONTS = {
     "pocillopora_green": (139, 102, 55),
     "pocillopora_brown": (139, 102, 55),
     "xenia_cream": (177, 145, 96),
+    "montipora_orange": (139, 102, 55),
+    "montipora_green": (139, 102, 55),
+    "montipora_purple": (139, 102, 55),
 }
 BASE_TISSUE = (
     "ABBAAAAAAAAAABAA",
