@@ -338,8 +338,9 @@ As listed in the spec, section 12, in this order:
   evolved alongside the fish survive it better than naive ones; the fish comes to the feeding spot
   before the food). The keeper at the glass (spec section 6.6).
 - **Montipora capricornis (plating), added 2026-12-12** ahead of this order at the owner's
-  request (`docs/superpowers/specs/2026-12-12-montipora-design.md`, save format 26). Its stock is
-  the hand-made seeded network; a hatch and its multi-day side-world check are run on demand.
+  request (`docs/superpowers/specs/2026-12-12-montipora-design.md`, save format 26). Its stock
+  is the hatch of 2026-12-13, bred in a fresh seed-7 tank's water, not the live tank's; the
+  stock-against-naive check in the tank is still to run.
 - **Later patches, the rest of the cast:** eight more corals, six small animals, twelve
   hitchhikers, nine fish (spec section 12).
 - **Then:** conditions under which more species breed; other tank sizes validated; resizing a

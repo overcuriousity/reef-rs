@@ -56,8 +56,7 @@ opened is an assumption, as the project's rule for species files says.
   without sweeper tentacles) and no brooding (*Montipora* spawns gametes once a year; the tank
   has no broadcast spawning). Dials `ext_lit`, `ext_dark`, `touch_ext`, `feed_gain`.
 - `species/montipora_capricornis/{species.toml, sheet.toml, stock.bin}`. The stock is the
-  hand-made seeded network (`brain::seeded_net(false)`), not a hatch: a hatch is a multi-day
-  run made on demand, later.
+  hatch of 2026-12-13 (16 networks; log in `docs/hatch/montipora_capricornis/`), see below.
 - Save format 26: the species' `Stony` gains its two numbers. Upgrading 25 → 26 gives the tank's
   stony species `level_deg` 0 and `plate_rise_deg` 0 (they grow as before) and adds the program's
   Montipora to the tank's species, so a migrated tank's shop sells it. Format 25 is frozen in
@@ -68,7 +67,7 @@ opened is an assumption, as the project's rule for species files says.
 ## Not built
 
 - Broadcast spawning; fragmentation; Montipora-eating nudibranchs.
-- A hatch of its networks, and the multi-day side-world check (on demand, after this is merged).
+- The multi-day side-world check of the hatched stock against naive networks in the tank.
 - In the tank view under the blue lamp the forms look lilac and blue, as the rock and Pocillopora
   do (roadmap, "The corals look pale lilac"); not addressed here.
 - A plate one cell (3 mm) thick reads as a thin ledge with short stems; real plates are a few
@@ -78,3 +77,23 @@ opened is an assumption, as the project's rule for species files says.
 
 Exact plate thickness in cells, colours of the forms' pigments, and the drawn look, within the
 sources found.
+
+## The hatch, 2026-12-13
+
+`reef hatch --species montipora_capricornis --generations 50 --population 32 --days 10 --seed 1`
+on this branch, by `closing-run/hatch-montipora.sh` (not in git; after `tools/closing/hatch.sh`).
+The water is not the live tank's that bred the other two stocks (unavailable here): a new tank
+(`reef new --seed 7`), run in 30 days unfed, then 10 days fed with four frags (Pocillopora,
+xenia, Montipora seeded and naive) until nitrate (1.144 -> 1.157 µmol/L) and phosphate (0.015 ->
+0.018 µmol/L) were level.
+
+- Hatchery: noon light 782 (lamp scaled 1.75), current 0.044 m/s, 24.8 °C.
+- Best tissue 4.80e-2 (generation 1) -> 5.32e-2 mol C (generation 50); the seeded network scores
+  4.72e-2. All 32 alive in every generation.
+- Skeleton 3.93e-3 mol in every generation (calcification follows saturation, light and tissue
+  cover, no network output), as for Pocillopora.
+- Polyps out 0.94 -> 0.98, lit and dark alike: no day/night rhythm was bred, as for Pocillopora's
+  last hatch.
+- Not matched: the hatch log's `tank_flow_m_s` (0.109 m/s, the tank's frag place) is not the
+  hatchery's current (0.044 m/s); the previous hatch had the same gap (0.052 against 0.044).
+  The roadmap's rule that they be equal was not met by either hatch.

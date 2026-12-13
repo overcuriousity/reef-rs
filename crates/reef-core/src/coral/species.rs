@@ -525,14 +525,14 @@ mod tests {
     }
 
     #[test]
-    fn montipora_is_a_plating_stony_coral_with_three_forms_and_a_seeded_stock() {
+    fn montipora_is_a_plating_stony_coral_with_three_forms_and_a_hatched_stock() {
         let mont = &built_in()[2];
         assert_eq!((mont.name.as_str(), mont.plan, mont.rule), ("montipora_capricornis", BodyPlan::StonyPlating, CoralRule::Montipora));
         assert!(mont.plan.is_stony() && mont.soft.is_none());
         let st = mont.stony.as_ref().unwrap();
         assert!(st.level_deg > 0.0 && st.plate_rise_deg < 90.0);
         assert_eq!(mont.forms.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["orange", "green", "purple"]);
-        assert_eq!(mont.stock, vec![crate::coral::brain::seeded_net(false)], "a hand-made stock, not hatched");
+        assert_eq!(mont.stock.len(), 16, "the hatch of 2026-12-13 keeps 16 networks");
         assert_eq!((mont.body.reach_cells, mont.body.attack_rate), (0.0, 0.0));
         assert!(mont.body.catch_copepods > 0.0);
     }
