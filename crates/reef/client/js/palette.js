@@ -209,12 +209,11 @@ export const SAND_BLEND_SOFT = 0.12;
 export const HAZE = 0.25;
 export const CUT_SHOWS = 0.7;
 export const WATER_VEIL = 0.04;
-// The absorption of pure water at the band centres (390 to 690 nm in 20 nm steps), per m.
-// Source: Pope & Fry 1997 (Appl. Opt. 36:8710), values quoted from memory at the band centres,
-// not opened here.
+// The absorption of pure water per band (390 to 690 nm in 20 nm steps), per m: the simulation's
+// `light.water_abs` (params/default.toml), band means of Pope & Fry 1997 (Appl. Opt. 36:8710).
 export const WATER_ABSORPTION = [
-  0.0085, 0.0047, 0.005, 0.0092, 0.0106, 0.015, 0.0325, 0.0434,
-  0.0565, 0.0695, 0.1351, 0.2644, 0.2916, 0.34, 0.439, 0.516,
+  0.00884, 0.00498, 0.00511, 0.00862, 0.01083, 0.01566, 0.03203, 0.04377,
+  0.05554, 0.07184, 0.14166, 0.26074, 0.29349, 0.35055, 0.44031, 0.52694,
 ];
 // Step 8 of colour.js: linear channels up to this share of full scale are shown unchanged;
 // above it they bend smoothly toward full scale, each channel on its own, so the brightest
@@ -320,8 +319,18 @@ export const XENIA_RATE_SPREAD = 0.06;
 //   falls. Calibrated against the brown portrait and the day-79 tank's noon spectra.
 // Source: display choice, set by eye against the sprite brief's "healthy is brownish over its
 // own colour, pale shows the host colour, bleached is white over the skeleton".
+// - SYMBIONT_DEPTH_MAX: the most that optical depth reaches: 1 shows the swatch itself (the
+//   brown portrait it was taken from) at full density and chlorophyll. Until 2026-12-13 it went
+//   up to 2, the swatch squared, and shaded colonies full of chlorophyll were drawn at 1 to 12%
+//   reflectance, near black: orange and purple Montipora came out dark brown.
+// - HOST_PASSES: how often the light passes the host's pigments on its way to the eye: into the
+//   tissue to the skeleton and back out. The simulation counts one pass, the light reaching the
+//   symbionts (body.rs). Until 2026-12-13 one pass, so the pink form barely differed from the
+//   brown one.
 export const HOST_OVER_SKELETON = 0.35;
 export const SYMBIONT_OPTICAL_DEPTH = 2.0;
+export const SYMBIONT_DEPTH_MAX = 1.0;
+export const HOST_PASSES = 2;
 
 // Corals: how the page draws their moving parts (coralscene.js). Display choices, not
 // simulation values.
