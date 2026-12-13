@@ -332,6 +332,8 @@ Next: patch 4, Aiptasia (the sessile plan; cast design, section 3). The sponge i
 after stage 3 (owner, 2026-12-11); its research is kept in
 `docs/tasks/2026-12-11-sessile-movement-sources.md`. Aiptasia creeps on its foot (fed about
 1 cm a day, starved several times more, by light and hunger); xenia stays as built.
+The design round and the cause search of patch 3's findings (runs not yet done) are in
+`docs/handoff-stage3-patch4.md`.
 
 ## 10. After stage 3
 
