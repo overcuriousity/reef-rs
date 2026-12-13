@@ -176,19 +176,32 @@ pub fn shop_frag(fine: &Fine, behind: Option<&Grid>, sp: &SpeciesDef, x: usize, 
                 let mut forked = Vec::new();
                 for tip in &mut tips {
                     let (dx, dy) = dir(tip.angle);
+                    let was = (tip.x.round() as i64, tip.y.round() as i64);
                     (tip.x, tip.y) = (tip.x + dx, tip.y + dy);
+                    if st.level_deg > 0.0 {
+                        // a plate one cell thick: no cell hangs by a corner (as `skeleton::grow`)
+                        let corner = (tip.x.round() as i64, was.1);
+                        if corner != was && was.0 != corner.0 && held.insert(corner) {
+                            cells.push(corner);
+                        }
+                    }
                     for cell in disc(tip.x.round() as i64, tip.y.round() as i64, r) {
                         if held.insert(cell) {
                             cells.push(cell);
                         }
                     }
-                    if tip.angle.abs() > half {
+                    if st.level_deg > 0.0 {
+                        // a plate levels out instead of bending back up
+                        tip.angle = crate::coral::skeleton::level(tip.angle, st);
+                    } else if tip.angle.abs() > half {
                         tip.angle -= tip.angle.signum() * bend.min(tip.angle.abs() - half);
                     }
                     tip.since_fork += 1.0;
-                    if tip.since_fork as f64 >= fork_after {
-                        let twin = Tip { angle: tip.angle + half, since_fork: 0.0, ..tip.clone() };
-                        tip.angle -= half;
+                    let after = if crate::coral::skeleton::is_stem(tip.angle, st) { 1.0 } else { fork_after };
+                    if tip.since_fork as f64 >= after {
+                        let (on, other) = crate::coral::skeleton::fork_angles(tip.angle, st);
+                        let twin = Tip { angle: other, since_fork: 0.0, ..tip.clone() };
+                        tip.angle = on;
                         tip.since_fork = 0.0;
                         forked.push(twin);
                     }
@@ -309,6 +322,27 @@ mod tests {
         let once: HashSet<_> = frag.cells.iter().collect();
         assert_eq!(once.len(), frag.cells.len());
         assert!(frag.cells.iter().all(|(cx, cy)| w.fine(Layer::Rock).is_water(*cx, *cy)));
+    }
+
+    #[test]
+    fn a_montipora_frag_is_a_flat_plate_with_no_corner_cells() {
+        let w = small_world(3);
+        let (frag, _) = frag_of(&w, 2);
+        let span = |f: fn(&(usize, usize)) -> usize| {
+            frag.cells.iter().map(f).max().unwrap() - frag.cells.iter().map(f).min().unwrap() + 1
+        };
+        let (wide, tall) = (span(|c| c.0), span(|c| c.1));
+        // on a slope it leans out as one shelf; on level rock it opens to both sides
+        assert!(wide > tall, "a plate is wider than tall: {wide} x {tall}");
+        assert!(frag.tips.iter().all(|t| t.angle.abs() > 0.5), "its tips level out: {:?}", frag.tips);
+        let held: HashSet<_> = frag.cells.iter().copied().collect();
+        assert_eq!(held.len(), frag.cells.len());
+        for &(cx, cy) in &frag.cells {
+            let beside = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                .iter()
+                .any(|(dx, dy)| held.contains(&((cx as i64 + dx) as usize, (cy as i64 + dy) as usize)));
+            assert!(beside || frag.cells.len() == 1, "cell {cx},{cy} hangs by a corner");
+        }
     }
 
     /// A fine cell of the layer `fine` of open water on a flat stretch of sand, with no rock of

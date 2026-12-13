@@ -12,6 +12,9 @@ use crate::net::{N_IN, N_OUT};
 pub enum CoralRule {
     Pocillopora,
     Xenia,
+    /// The plating Montipora: Pocillopora's rule without attack and without brooding
+    /// (design 2026-12-12-montipora-design.md).
+    Montipora,
 }
 
 impl CoralRule {
@@ -19,6 +22,7 @@ impl CoralRule {
         match self {
             CoralRule::Pocillopora => &["ext_lit", "ext_dark", "touch_ext", "feed_gain"],
             CoralRule::Xenia => &["ext_lit", "ext_dark", "touch_ext", "feed_gain", "pulse_lit", "pulse_dark"],
+            CoralRule::Montipora => &["ext_lit", "ext_dark", "touch_ext", "feed_gain"],
         }
     }
 
@@ -34,12 +38,18 @@ impl CoralRule {
         let lit = x[CIN_LIGHT] >= 0.05;
         let mut extend = if lit { d[EXT_LIT] } else { d[EXT_DARK] };
         extend *= 0.5 + 0.5 * (1.0 - (-x[CIN_FLOW]).exp());
-        let retracted = x[CIN_TOUCH] > 0.0 || x[CIN_STRESS] >= 0.5;
+        // A stressed Montipora keeps its polyps out and feeds at full gain: bleached M. capitata
+        // raise their feeding (Levas et al. 2013, PLoS ONE 8:e63267, read 2026-12-12, citing
+        // Grottoli, Rodrigues & Palardy 2006). Other corals draw in under stress.
+        let stressed = x[CIN_STRESS] >= 0.5;
+        let feeds_harder = self == CoralRule::Montipora && stressed;
+        let retracted = x[CIN_TOUCH] > 0.0 || (stressed && !feeds_harder);
         if retracted {
             extend = d[TOUCH_EXT];
         }
         o[COUT_EXTEND] = extend;
-        o[COUT_FEED] = d[FEED_GAIN] * extend * (1.0 - (-x[CIN_FOOD]).exp());
+        let gain = if feeds_harder { 1.0 } else { d[FEED_GAIN] };
+        o[COUT_FEED] = gain * extend * (1.0 - (-x[CIN_FOOD]).exp());
         if self == CoralRule::Pocillopora && x[CIN_FOREIGN] > 0.5 {
             o[COUT_ATTACK] = 0.5;
         }
@@ -124,6 +134,35 @@ mod tests {
         assert_eq!(decide(CoralRule::Xenia, &x)[COUT_SPAWN], 0.0);
         x[CIN_RESERVE] -= 0.001;
         assert_eq!(decide(CoralRule::Pocillopora, &x)[COUT_SPAWN], 0.0);
+    }
+
+    #[test]
+    fn montipora_neither_attacks_nor_broods_nor_pulses() {
+        let def = built_in().into_iter().find(|d| d.rule == CoralRule::Montipora).unwrap();
+        let mut x = [0.0; N_IN];
+        x[CIN_LIGHT] = 1.0;
+        x[CIN_FOREIGN] = 1.0;
+        x[CIN_RESERVE] = (1.0 + def.body.reserve_keep / 0.1).ln() as f32 + 1.0;
+        let o = decide(CoralRule::Montipora, &x);
+        assert_eq!((o[COUT_ATTACK], o[COUT_SPAWN], o[COUT_PULSE]), (0.0, 0.0, 0.0));
+        assert!(o[COUT_EXTEND] > 0.0);
+        x[CIN_TOUCH] = 1.0;
+        assert_eq!(decide(CoralRule::Montipora, &x)[COUT_EXTEND], def.dials[2].start);
+    }
+
+    #[test]
+    fn a_stressed_montipora_stays_out_and_feeds_harder_where_pocillopora_draws_in() {
+        let mut x = [0.0; N_IN];
+        x[CIN_LIGHT] = 1.0;
+        x[CIN_FOOD] = 2.0f32.ln();
+        let calm = decide(CoralRule::Montipora, &x);
+        x[CIN_STRESS] = 0.6;
+        let stressed = decide(CoralRule::Montipora, &x);
+        assert_eq!(stressed[COUT_EXTEND], calm[COUT_EXTEND]);
+        assert!(stressed[COUT_FEED] > calm[COUT_FEED]);
+        assert_eq!(decide(CoralRule::Pocillopora, &x)[COUT_EXTEND], 0.05);
+        x[CIN_TOUCH] = 0.5;
+        assert_eq!(decide(CoralRule::Montipora, &x)[COUT_FEED], 0.05 * 0.5);
     }
 
     #[test]

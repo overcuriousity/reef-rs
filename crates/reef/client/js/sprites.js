@@ -14,6 +14,7 @@ const swatch = (prefix) => ({ swatch: `${prefix}_symbiont_swatch.png` });
 export const SPRITES = {
   pocillopora: { pink: swatch("pocillopora_pink"), green: swatch("pocillopora_green"), brown: swatch("pocillopora_brown") },
   xenia: { cream: swatch("xenia_cream") },
+  montipora: { orange: swatch("montipora_orange"), green: swatch("montipora_green"), purple: swatch("montipora_purple") },
   motes: {
     snow: [1, 2, 3, 4].map((i) => `mote_snow${i}_base.png`),
     cell: [1, 2, 3, 4].map((i) => `mote_cell${i}_base.png`),

@@ -61,6 +61,7 @@ pub fn built_in(name: &str) -> Option<Sheet> {
     let text = match name {
         "pocillopora_damicornis" => include_str!("../../species/pocillopora_damicornis/sheet.toml"),
         "pulsing_xenia" => include_str!("../../species/pulsing_xenia/sheet.toml"),
+        "montipora_capricornis" => include_str!("../../species/montipora_capricornis/sheet.toml"),
         _ => return None,
     };
     Some(Sheet::from_toml(text).unwrap_or_else(|e| panic!("{name}: sheet.toml: {e}")))

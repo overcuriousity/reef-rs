@@ -936,8 +936,8 @@ impl Corals {
                 return Err(format!("colony {id}: its {what} is {v}"));
             }
             let want = match (def.plan, c.alive) {
-                (BodyPlan::StonyBranching, true) => CORAL,
-                (BodyPlan::StonyBranching, false) => DEAD,
+                (BodyPlan::StonyBranching | BodyPlan::StonyPlating, true) => CORAL,
+                (BodyPlan::StonyBranching | BodyPlan::StonyPlating, false) => DEAD,
                 (BodyPlan::SoftStalked, _) => SOFT,
             };
             let occ = &self.occ[c.layer as usize];

@@ -373,8 +373,8 @@ mod tests {
                     assert!(value.is_finite());
                 }
             }
-            assert_eq!(network.side_world_score.len(), 2);
-            assert_eq!(rule.side_world_score.len(), 2);
+            assert_eq!(network.side_world_score.len(), original.corals.species.len());
+            assert_eq!(rule.side_world_score.len(), original.corals.species.len());
             assert!(network.side_world_score.values().chain(rule.side_world_score.values()).all(|v| v.is_finite()));
         }
         assert_eq!(report.means.len(), 2);

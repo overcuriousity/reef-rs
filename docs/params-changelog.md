@@ -3160,3 +3160,21 @@ After the owner inspected protocol 12 in the web component: green Pocillopora ha
 - **`SYMBIONT_OPTICAL_DEPTH = 2.0` replaces `SYMBIONT_COVER = 0.6`** in `palette.js`. The band multiplier is now `swatch^(2 × density × chlorophyll)` instead of `1 + 0.6 × density × chlorophyll × (swatch - 1)`. At photoacclimated chlorophyll 0.23 the old linear operation moved about 86% of the way back toward white; attenuation retains the symbiont swatch's spectral identity while still becoming lighter as chlorophyll falls. This is a display-only calibration against the existing brown portrait and the real tank's noon spectra.
 - The client xenia fixture now uses its defined light `CREAM` swatch rather than Pocillopora's dark `BROWN` swatch, matching the actual xenia asset. The existing shaded-body "never black" check passes without relaxing it.
 - No unsupported red fluorescent protein was added to pink Pocillopora. Its measured CP-560 is non-fluorescent; under the tank's blue-heavy illumination the healthy pink form can therefore remain violet rather than becoming neutral-light pink. The owner chose this physical result after inspecting the actual Chromium render. The full-size day-79 check (`target/client-screenshots/day79-colours.png`) had no console errors and confirmed green colony bodies and visibly brown colonies; the pink morph remains violet.
+
+## 2026-12-12: a third coral, the plating Montipora (format 26)
+
+Written before any run on it. Design: `docs/superpowers/specs/2026-12-12-montipora-design.md`.
+No value in `params/default.toml` changes.
+
+- **New `Stony` numbers** `level_deg` and `plate_rise_deg` (default 0). Pocillopora keeps 0 for
+  both and grows as before; a format 25 tank's stony species get 0 on upgrade.
+- **`species/montipora_capricornis/species.toml`.** Sourced: symbiont density (`sym_c_m2` 0.375,
+  Brown et al. 2023, PNAS, 4 to 5e6 cells/cm²), `temp_max` 30 (Coles 2018; Brown et al. 2023),
+  calcification in the dark as a share of light (`calc_dark` 0.2, Jokiel 2014, *M. capitata*),
+  the purple form's chromoprotein Rtms5 (Pettikiriarachchi et al. 2012). Assumptions, marked in
+  the file: the body numbers taken over from Pocillopora (no Montipora value was read), the
+  feeding (`catch_copepods` 5e-5), the orange and green forms' pigments, and the plate numbers
+  `level_deg` 8, `plate_rise_deg` 15, `fork_every_cells` 20, chosen by drawing the plate.
+- **`CoralRule::Montipora`**: no attack, no brooding; stressed (stress ≥ 0.5) it stays out and
+  feeds at full gain, after *M. capitata* raising its feeding when bleached (Grottoli et al. 2006,
+  as cited by Levas et al. 2013).

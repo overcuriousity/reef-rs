@@ -60,6 +60,32 @@ def xenia_portrait():
     return image
 
 
+# Leaf-plate Montipora: thin plates in tiers spiralling out from a short base, each with a pale
+# growing rim (photographs of M. capricornis in the trade; the plates are a few mm thick).
+MONTIPORA_PALETTES = {
+    "orange": {"base": (196, 112, 52), "mid": (219, 138, 70), "rim": (240, 196, 140), "under": (128, 72, 38)},
+    "green": {"base": (98, 150, 70), "mid": (124, 178, 88), "rim": (196, 226, 150), "under": (62, 96, 48)},
+    "purple": {"base": (122, 84, 150), "mid": (146, 108, 172), "rim": (206, 176, 222), "under": (78, 52, 98)},
+}
+
+
+def montipora_portrait(form):
+    palette = MONTIPORA_PALETTES[form]
+    image = Image.new("RGBA", (96, 96))
+    draw = ImageDraw.Draw(image)
+    draw.polygon(((42, 88), (54, 88), (51, 66), (45, 66)), fill=palette["under"])
+    # (centre x, centre y, half width, half height of the plate seen from slightly above)
+    plates = ((48, 72, 34, 7), (38, 56, 28, 6), (60, 44, 26, 6), (44, 30, 22, 5), (56, 18, 15, 4))
+    for cx, cy, rx, ry in plates:
+        draw.ellipse((cx - rx, cy - ry + 2, cx + rx, cy + ry + 2), fill=palette["under"])
+        draw.ellipse((cx - rx, cy - ry, cx + rx, cy + ry), fill=palette["base"])
+        draw.ellipse((cx - rx + 4, cy - ry + 1, cx + rx - 4, cy + ry - 2), fill=palette["mid"])
+        draw.arc((cx - rx, cy - ry, cx + rx, cy + ry), 160, 380, fill=palette["rim"], width=2)
+        for k in range(-rx + 6, rx - 4, 6):
+            draw.point((cx + k, cy - 1 + (k // 6) % 2), fill=palette["base"])
+    return image
+
+
 def create_portraits():
     assets = []
     for name, drawer in (
@@ -67,6 +93,9 @@ def create_portraits():
         ("pocillopora_green", lambda: pocillopora_portrait("green")),
         ("pocillopora_brown", lambda: pocillopora_portrait("brown")),
         ("xenia_cream", xenia_portrait),
+        ("montipora_orange", lambda: montipora_portrait("orange")),
+        ("montipora_green", lambda: montipora_portrait("green")),
+        ("montipora_purple", lambda: montipora_portrait("purple")),
     ):
         frame = drawer()
         assets.append(Asset(f"{name}_portrait.png", (96, 96), (frame,), max_colours=32, kind="shop"))

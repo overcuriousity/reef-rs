@@ -110,7 +110,9 @@ const NEIGHBOURS4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 // How far the tissue's colour at a growing tip's end goes toward grey (paler tips).
 const TIP_GREY = 0.45;
 
-export const ART_OF_SPECIES = { pocillopora_damicornis: "pocillopora", pulsing_xenia: "xenia" };
+export const ART_OF_SPECIES = {
+  pocillopora_damicornis: "pocillopora", pulsing_xenia: "xenia", montipora_capricornis: "montipora",
+};
 
 export function materialsOf(sprites, materialOf, reflectanceOf) {
   const out = {};
@@ -828,7 +830,10 @@ export class CoralScene {
         feet.push({ x0: ex - left - dy * 0.6 * pxPerCell, y0: ey - top, x1: ex - left + dy * 0.6 * pxPerCell, y1: ey - top, r: FOOT_ON * pxPerCell * 0.6 });
       }
     }
-    const tips = this.shapes.tips.filter((t) => t.colony === colony).map((t) => ({ x: t.x - minX, y: t.y - minY, dir: t.dir }));
+    // a plate (Montipora) grows at its thin margin, with no knobbed branch ends: no tips drawn
+    const row = this.rows && this.rows[colony];
+    const plate = !!row && ART_OF_SPECIES[this.hello.species?.[row.species]?.name] === "montipora";
+    const tips = plate ? [] : this.shapes.tips.filter((t) => t.colony === colony).map((t) => ({ x: t.x - minX, y: t.y - minY, dir: t.dir }));
     const living = cellIndices.some((i) => !(c.flags[i] & FLAG_DEAD));
     const look = stonyBody(mask, cw, ch, pxPerCell, { tips, feet, seed: this.seed + colony * 131, living, strength: this.shading });
     // the picture pixels of the body and of its crust on the rock
@@ -1012,7 +1017,7 @@ export class CoralScene {
       }
       if (!info) continue;
       const hostCm2 = dead ? 0 : (info.host / 127) * art.hostCm2;
-      const skel = art.kind === "pocillopora" ? REFLECTANCE.sand : WHITE;
+      const skel = art.kind === "pocillopora" || art.kind === "montipora" ? REFLECTANCE.sand : WHITE;
       if (dead) body.values.set(skel, at);
       else {
         hostReflectance(art.pigments, hostCm2, this.host);

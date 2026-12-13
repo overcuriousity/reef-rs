@@ -26,8 +26,8 @@ EXPECTED_COUNTS = {
     "xenia": 14,
     "motes": 16,
     "surroundings": 10,
-    "symbionts": 4,
-    "shop": 15,
+    "symbionts": 7,
+    "shop": 19,
 }
 
 

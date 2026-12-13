@@ -1,0 +1,25 @@
+# The sheet of Montipora capricornis: what a keeper reads about it.
+#
+# Every care statement says what the coral does in this simulation, and names the publication
+# that the behaviour rests on, with the date it was read. Behaviour the simulation does not
+# have is not stated, however well it is known of real corals.
+
+summary = "The leaf-plate Montipora: a stony coral of thin plates that grow out to the side in tiers, orange, green or purple in this tank. Here a plate's edge grows outwards and levels off, and where it forks one tier rises above another, shading what lies beneath. It wants less light than Pocillopora and builds its skeleton from the calcium and alkalinity of the water."
+
+origin = "Reef slopes of the western and central Indo-Pacific. Its close relative Montipora capitata, which most measurements below come from, grows in Hawaii. One of the most common stony corals in aquarium culture, where colonies are grown from fragments."
+
+[[care]]
+text = "It builds its skeleton from the calcium and carbonate in the water, faster the more saturated the water is with aragonite. It keeps building at night at about a fifth of its daytime rate, and its building still rises with light far above what a tank's lamp gives."
+source = "Jokiel, Jury & Rodgers 2014, PeerJ 2:e378 (read 2026-12-12): M. capitata in an outdoor mesocosm, 144 mmol CaCO3 per m² a day, not saturated above 1500 µmol photons"
+
+[[care]]
+text = "Its tissue holds dense symbionts. Water above 30 °C stresses it, as does light its symbionts cannot use; when the stress builds up it bleaches, and it recovers only as its symbionts grow back."
+source = "Brown et al. 2023, PNAS 120:e2312104120 (read 2026-12-12): 4 to 5 million symbionts per cm², and slow recovery after bleaching; Coles et al. 2018, PeerJ 6:e5347: bleaching after days at 31 °C"
+
+[[care]]
+text = "Its polyps catch copepods and take food from the water. When it is stressed it does not draw its polyps in: it keeps them out and feeds harder."
+source = "Levas et al. 2013, PLoS ONE 8:e63267 (read 2026-12-12): bleached M. capitata meet at least 150 % of their needs by feeding more"
+
+[[care]]
+text = "It does not breed in this tank: Montipora releases eggs and sperm into the sea once a year, which the tank does not model. New colonies come only from the shop."
+source = "Padilla-Gamiño et al. 2012, PLoS ONE 7:e38440 (read 2026-12-12): M. capitata is a hermaphrodite that releases egg-sperm bundles at new moons in late spring and summer"
