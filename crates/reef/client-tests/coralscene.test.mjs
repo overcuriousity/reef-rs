@@ -256,7 +256,8 @@ test("a_coral_in_the_dark_is_dark", () => {
   const lit = setUp({ cells: [{ x: 8, y: 100 }], patches: [{ light: 255 }] });
   const dark = setUp({ cells: [{ x: 8, y: 100 }], patches: [{ light: 0 }] });
   const [x, y] = project(PW, 17, 201, DEPTH.rock).map(Math.round);
-  assert.ok(brightness(px(dark.cs.pixels, x, y)) < 12);
+  // black seen through the water: only the water's own light the haze mixes in
+  assert.ok(brightness(px(dark.cs.pixels, x, y)) < 12 + brightness(dark.scene.hazed(0, 0, 0, y, DEPTH.rock)));
   assert.ok(brightness(px(dark.cs.pixels, x, y)) < brightness(px(lit.cs.pixels, x, y)) / 10);
 });
 
@@ -411,7 +412,7 @@ test("the_five_argument_draw_sees_a_new_state", () => {
   set.corals.setState(parseState(stateBytes([{ light: 0 }]), set.corals.shapes), 1);
   set.cs.draw(set.scene, set.corals.shapes, set.corals.at(1), set.tank.frame, 0.001);
   const [x, y] = project(PW, 17, 201, DEPTH.rock).map(Math.round);
-  assert.ok(brightness(px(set.cs.pixels, x, y)) < 12);
+  assert.ok(brightness(px(set.cs.pixels, x, y)) < 12 + brightness(set.scene.hazed(0, 0, 0, y, DEPTH.rock)));
 });
 
 test("a_coral_scene_is_made_before_the_art_and_given_it_when_it_comes", () => {

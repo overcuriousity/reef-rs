@@ -20,11 +20,11 @@
 //   cell of the row has in the light picture; a row with no lit water takes the value of the
 //   row above, with no further fall-off; above the first lit row it is 0.
 // - The back wall shows the back pane (REFLECTANCE.backWall) under `scatter × rowLight` of the
-//   tank row it stands at, the side glass SIDE_GLASS times that, the surface band
+//   tank row it stands at, with the water's own light in front of it (palette.js: WATER_VEIL,
+//   which the haze mixes in too), the side glass SIDE_GLASS times that, the surface band
 //   SURFACE_SHOWS of the top row's unshadowed light. A hole in the rock shows what is behind.
-// - The cut is sand under the front share `scatter × rowLight` of its own row, as the front
-//   layer's sand is lit below its top. The bed's top is one surface lit from above by the bed's
-//   own light: in front of the rock the front layer's top sand cell of its column (the
+// - The cut is sand under CUT_SHOWS × rowLight of its own row (palette.js). The bed's top is
+//   one surface lit from above by the bed's own light: in front of the rock the front layer's top sand cell of its column (the
 //   unshadowed light of the row above it, through that cell's film), from the rock back the
 //   rock layer's (per band the larger of that cell's own light and the front share, through
 //   that cell's film; a column whose bed lies under rock takes its neighbours' light), the two
@@ -59,7 +59,7 @@
 // given.
 
 import { makeConverter, srgbByte } from "./colour.js";
-import { REFLECTANCE, GRAIN, LIP_HIGHLIGHT, LIP_SHADE, ROCK_SHADE_WINDOW, ROCK_STEPS, ROCK_DITHER, CONTACT_SHADOW, CONTACT_PX, CONTACT_DEPTH, SAND_BLEND_PX, SAND_BLEND_SOFT, ROCK_TEXTURE, ROCK_PIT, ROCK_PIT_BELOW, HAZE, SIDE_GLASS, SURFACE_SHOWS, BED_BACK_FROM, BED_BACK_FADE, BED_RISE_PX } from "./palette.js";
+import { REFLECTANCE, GRAIN, LIP_HIGHLIGHT, LIP_SHADE, ROCK_SHADE_WINDOW, ROCK_STEPS, ROCK_DITHER, CONTACT_SHADOW, CONTACT_PX, CONTACT_DEPTH, SAND_BLEND_PX, SAND_BLEND_SOFT, ROCK_TEXTURE, ROCK_PIT, ROCK_PIT_BELOW, HAZE, SIDE_GLASS, SURFACE_SHOWS, CUT_SHOWS, WATER_VEIL, WATER_ABSORPTION, BED_BACK_FROM, BED_BACK_FADE, BED_RISE_PX } from "./palette.js";
 import { BACK_SCALE, EYE_Y, DEPTH, FRONT_TO, layerSize, unproject } from "./projection.js";
 import { bodyOf, sampleCells } from "./body.js";
 import { formOf } from "./rockform.js";
@@ -249,7 +249,9 @@ export class Scene {
     this.bands = hello.band_centres_nm.length;
     this.scatter = hello.scatter;
     this.converter = makeConverter(hello.band_centres_nm, hello.band_full_umol, options.adaptation, options.exposure);
-    this.backPane = Float64Array.from(REFLECTANCE.backWall, (r) => r * hello.scatter);
+    // the back pane under the front share, and the water's own light in front of it
+    const pathM = 2 * ((hello.cfg && Number(hello.cfg.depth_m)) || 0.65);
+    this.backPane = Float64Array.from(REFLECTANCE.backWall, (r, b) => r * hello.scatter + WATER_VEIL * Math.exp(-(WATER_ABSORPTION[b] ?? 0) * pathM));
     this.sideGlass = Float64Array.from(this.backPane, (r) => r * SIDE_GLASS);
     this.surface = new Float64Array(this.bands).fill(SURFACE_SHOWS);
     // the night lift (night.js): its weight now, and each fixed surface's colour for its floor
@@ -805,14 +807,14 @@ export class Scene {
       }
     }
     this.lampLevel = Math.min(1, level);
-    // per row: the back pane, the side glass and sand under the front share
+    // per row: the back pane, the side glass and the sand at the front glass (CUT_SHOWS)
     for (let y = 0; y < ch; y++) {
       const L = rowLight.subarray(y * nb, y * nb + nb);
       conv.shown(L, this.backPane, lin, 0);
       this.rowPane.set(lin.subarray(0, 3), 3 * y);
       conv.shown(L, this.sideGlass, lin, 0);
       this.rowSide.set(lin.subarray(0, 3), 3 * y);
-      for (let b = 0; b < nb; b++) spectrum[b] = scatter * L[b];
+      for (let b = 0; b < nb; b++) spectrum[b] = CUT_SHOWS * L[b];
       conv.shown(spectrum, REFLECTANCE.sand, lin, 0);
       this.rowSand.set(lin.subarray(0, 3), 3 * y);
     }

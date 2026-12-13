@@ -34,7 +34,7 @@
 //    it. A lamp whose own colour is outside the gamut after step 4a (a channel below 0 under
 //    the full lamp, e.g. one of only blue LEDs, unadapted) has white added to its full light
 //    on white by step 7, so at an exposure of 1 its brightest channel ends above full scale
-//    and step 8 divides it down.
+//    and step 8 bends it below.
 // 7. Out of gamut below: a channel below 0 is a colour more saturated than the screen can
 //    show. White is added to it until its lowest channel is 0: r, g, b each minus the lowest
 //    of them. Source: John Walker, "Colour Rendering of Spectra" (fourmilab.ch), function
@@ -43,19 +43,23 @@
 //    2026-12-04 the colour was instead moved toward the grey of its own luminance Y. That
 //    scales it down with Y, so the deep blues and violets, whose Y is near 0 and after step
 //    4a can be below 0, came out nearly or wholly black.) Channels are not clipped one by one.
-// 8. Out of gamut above: a colour brighter than the screen (a channel above 1) is divided
-//    by its largest channel, which keeps hue and saturation and loses brightness.
+// 8. Highlights: each channel up to HIGHLIGHT_KNEE (palette.js) is kept; above it the channel
+//    bends smoothly toward 1 and never passes it (`shoulder`). Channels are bent one by one, so
+//    a colour much brighter than the screen washes toward white, as an eye or a camera sees a
+//    strongly lit surface: lit sand under a blue reef lamp looks nearly white with a lavender
+//    tint in photographs of real tanks. (Until 2026-12-13 a colour above 1 was divided by its
+//    largest channel, which kept it fully saturated: lit sand stayed a deep lilac.)
 // 9. The sRGB transfer curve (IEC 61966-2-1), then bytes 0 to 255.
 //
 // Steps 1 to 6 are linear in the reflected light, so makeConverter folds them into four
 // weights per band (R, G, B and Y; Y, the luminance, in the same scale, for `linear` and
 // `shown`; no step uses it). A call of toRgb then costs 80 multiplications for steps
 // 1 to 6 (16 for the reflected light, 64 for the four weighted sums), 3 subtractions for
-// step 7 and 3 divisions for step 8 (each only when needed), and for step 9
+// step 7 and one Math.exp per channel above the knee for step 8, and for step 9
 // 2 multiplications and one Math.pow (or one multiplication) per channel. It allocates
 // nothing.
 
-import { CMF, XYZ_TO_SRGB, EXPOSURE, CONES, D65_WHITE, ADAPTATION, ADAPTATION_GAIN_CAP } from "./palette.js";
+import { CMF, XYZ_TO_SRGB, EXPOSURE, CONES, D65_WHITE, ADAPTATION, ADAPTATION_GAIN_CAP, HIGHLIGHT_KNEE } from "./palette.js";
 
 const N_BANDS = 16;
 
@@ -64,6 +68,16 @@ export function srgbByte(linear) {
   const v = linear <= 0 ? 0 : linear >= 1 ? 1 : linear;
   const encoded = v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055;
   return Math.round(255 * encoded);
+}
+
+// Step 8, one linear channel (0 or more) onto 0 to 1: unchanged up to HIGHLIGHT_KNEE, above it
+// an exponential shoulder that reaches 1 only at infinity and meets the straight part with the
+// same slope. Each channel is compressed on its own, so a colour much brighter than the screen
+// loses saturation toward white, as an eye or a camera sees a strongly lit surface.
+export function shoulder(x) {
+  if (x <= HIGHLIGHT_KNEE) return x;
+  const room = 1 - HIGHLIGHT_KNEE;
+  return HIGHLIGHT_KNEE + room * (1 - Math.exp(-(x - HIGHLIGHT_KNEE) / room));
 }
 
 // A converter for one lamp: `bandNm` the band centres in nm and `bandFullUmol` the photon
@@ -158,16 +172,10 @@ export function makeConverter(bandNm, bandFullUmol, adaptation = ADAPTATION, exp
       g -= low;
       bl -= low;
     }
-    // Step 8: divide by the largest channel when it is above 1.
-    const high = r > g ? (r > bl ? r : bl) : g > bl ? g : bl;
-    if (high > 1) {
-      r /= high;
-      g /= high;
-      bl /= high;
-    }
-    out[at] = r;
-    out[at + 1] = g;
-    out[at + 2] = bl;
+    // Step 8: the highlight shoulder, per channel (`shoulder`).
+    out[at] = shoulder(r);
+    out[at + 1] = shoulder(g);
+    out[at + 2] = shoulder(bl);
   }
   // Made once per converter, so toRgb allocates nothing.
   const scratch = new Float64Array(4);
