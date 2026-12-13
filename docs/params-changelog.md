@@ -3193,8 +3193,11 @@ Simulation values:
   read), up to 14% of the soluble protein (Leutenegger et al. 2007, from a summary), protein
   half the host's carbon (assumption). The old guess lay inside the derived range (0.12 at 7%,
   0.23 at 14%); the pink morph is the strongly pigmented one, so the upper end.
-- **Orange Montipora's red fluorescent protein `emit_nm` 590 -> 576**: meffRFP's emission as a
-  reefs.com table gives it from Alieva et al. 2008 (the paper's table not read).
+- **Orange Montipora's meffRFP** from Alieva et al. 2008 (PMC2481297; FPbase): `emit_nm` 590 ->
+  576, `quantum_yield` 0.3 -> 0.56, `peak_m2_per_mol_c` 0.8 -> 1.37 (extinction 99,600 per M per
+  cm, 26.5 kDa, at 14% of the soluble protein as pocilloporin).
+- **Purple Montipora's Rtms5 `peak_m2_per_mol_c` 0.6 -> 1.1** (extinction 80,000 per M per cm,
+  Pettikiriarachchi et al. 2012, at 14% of the soluble protein, 26.5 kDa assumed).
 
 Display (picture only, `palette.js`, `colour.js`, `scene.js`, `coralscene.js`):
 
