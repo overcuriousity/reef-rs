@@ -488,3 +488,20 @@ Findings, as evidence for the owner (no value was changed for them):
 - **The glass.** Tisbe are on the front pane at noon from day 3.5 to 11.5 in the two `noeat`
   tanks (up to 45 and 64 at a time), and never in the two tanks with eaters. No amphipod or worm
   was seen on the glass in any report; a trochus now and then.
+
+### Follow-up (2026-12-13)
+
+**Why Tisbe do not hide.** A diagnostic of less than one tank day on the `now` tank (scratch test,
+not kept) counted where the Tisbe outside stand. At noon of day 0.5, 570 of the 619 outside stood
+on a **side pane** (the left and right glass, at every height, in the rock and front layers),
+and 49 on a pooled rock surface. A side pane counts as a surface (`Spot::Surface` with slot
+`usize::MAX`) but has no pool, and it is not the front glass (`on_glass` is false). The hiding step
+(`World::pools_turn_with_o2`, step 3) needs a pool of the species at the animal's slot, so a
+copepod on a side pane can never hide. At midnight all the Tisbe outside were off the surface
+(rising in the water), as designed. The amphipods outside all stood on pooled surfaces. With the
+former rates (emerging 17 times slower) fewer copepods came out to reach the panes, hence 2 to
+8 % out in the 3b check. Nothing is changed; the owner decides.
+
+**The store (owner, 2026-12-13: "the approach which best reflects reality").** A new tank's
+animals now come on top of `live_rock.dead_c` instead of being paid from it (params changelog,
+2026-12-13). The `eat-full` tank above is the preview of this rule.

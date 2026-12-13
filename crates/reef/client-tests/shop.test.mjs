@@ -784,5 +784,5 @@ test("animalSurfaceNearby_detects_glass_and_nearby_solid_cells", () => {
   const scene = { cellsWide: 20, cellsHigh: 10, kinds };
   assert.equal(animalSurfaceNearby(scene, "glass", 0, 0), true);
   assert.equal(animalSurfaceNearby(scene, "rock", 20, 9), true);
-  assert.equal(animalSurfaceNearby(scene, "rock", 2, 2), false);
+  assert.equal(animalSurfaceNearby(scene, "rock", 8, 4), false); // away from the rock and the side panes
 });

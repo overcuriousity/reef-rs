@@ -32,6 +32,10 @@ films are eaten bare without the stand-in, and how many of each species live.
   (owner, 2026-12-11; section 5).
 - **The live rock brings both species**; their matter is paid from `live_rock.dead_c` as the
   copepods' is, so the tank's organic load stays as calibrated (cast design 4).
+  **Amended 2026-12-13 (owner, after the cause search in `docs/gates-stage3.md`: "the approach
+  which best reflects reality"):** in a new tank the seeds come on top of `live_rock.dead_c`,
+  which stands for the die-off of shipping, not for the survivors; migrations still pay from
+  the pores, their books running.
 - **The books close** through every pool step, exchange, seeding and migration; runs are the
   same whatever the number of threads.
 - **They are drawn** as pixel art when outside, and the animals layer shows every species'

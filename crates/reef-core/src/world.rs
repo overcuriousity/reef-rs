@@ -635,23 +635,25 @@ impl World {
 
     /// Puts the swarm animals a new tank's live rock brings into their pools
     /// (`seed_species`): of every swarm species that hides in pools and has a density in the
-    /// parameters (`swarm_density`), that many real animals per litre of rock.
+    /// parameters (`swarm_density`), that many real animals per litre of rock, on top of the
+    /// rock's dead material (owner, 2026-12-13: the animals that survive shipping are not part
+    /// of the die-off `live_rock.dead_c` stands for; a new tank's books start after it is made).
     fn seed_swarms(&mut self) {
-        self.seed_species(|name, a| swarm_density(name, a));
+        self.seed_species(|name, a| swarm_density(name, a), false);
     }
 
     /// Puts `share` of the bristle worms a new tank's live rock brings into the tank's rock and
     /// sand (`seed_species`), and no other animal: what a tank carried over from a format
     /// without worms gets (`save::v23`).
     pub(crate) fn seed_worms_share(&mut self, share: f64) {
-        self.seed_species(|name, a| if name == "capitella" { Some(share * a.worms_per_l_rock) } else { None });
+        self.seed_species(|name, a| if name == "capitella" { Some(share * a.worms_per_l_rock) } else { None }, true);
     }
 
     /// Puts `share` of the amphipods a new tank's live rock brings into the tank's rock
     /// (`seed_species`), and no other animal: what a tank carried over from a format without
     /// amphipods gets (`save::v24`).
     pub(crate) fn seed_amphipods_share(&mut self, share: f64) {
-        self.seed_species(|name, a| if name == "elasmopus" { Some(share * a.amphipods_per_l_rock) } else { None });
+        self.seed_species(|name, a| if name == "elasmopus" { Some(share * a.amphipods_per_l_rock) } else { None }, true);
     }
 
     /// Seeds every swarm species with a pool for which `per_l` gives a density (real animals per
@@ -659,12 +661,13 @@ impl World {
     /// in equal shares as adults, each with a quarter of its full reserve. A species that hides
     /// on surfaces (`Reach::Surface`) goes to the rock layer's rock surface slots, else its sand
     /// ones; one that burrows (`Reach::Burrow`) to the rock layer's rock insides and sand slots.
-    /// All are paid together from the dead material in the pores, in proportion to what each
-    /// slot can give at the animals' ratios of carbon, nitrogen and phosphorus, never more than
-    /// half of it: if they ask more, every species is cut by the same share, so
-    /// the order of the species does not change who is seeded. A pool already held at a slot
-    /// takes its share in.
-    fn seed_species(&mut self, per_l: impl Fn(&str, &crate::params::AnimalParams) -> Option<f64>) {
+    /// With `pay` (a running tank's migration, whose books must close) all are paid together
+    /// from the dead material in the pores, in proportion to what each slot can give at the
+    /// animals' ratios of carbon, nitrogen and phosphorus, never more than half of it: if they
+    /// ask more, every species is cut by the same share, so the order of the species does not
+    /// change who is seeded. Without `pay` (a new tank) they come in full and the pores keep
+    /// their dead material. A pool already held at a slot takes its share in.
+    fn seed_species(&mut self, per_l: impl Fn(&str, &crate::params::AnimalParams) -> Option<f64>, pay: bool) {
         use crate::animal::Layer3;
         use crate::animal::pool::{Heads, Pool, surface_cells};
         use crate::animal::species::{AnimalPlan, Reach};
@@ -729,7 +732,7 @@ impl World {
             .collect();
         let dead: f64 = can.iter().sum();
         let asked: f64 = wants.iter().map(|(_, _, real, c, reserve)| real * (c + reserve)).sum();
-        let cut = if asked > 0.5 * dead { 0.5 * dead / asked } else { 1.0 };
+        let cut = if pay && asked > 0.5 * dead { 0.5 * dead / asked } else { 1.0 };
         if cut.is_nan() || cut <= 0.0 {
             return;
         }
@@ -760,7 +763,7 @@ impl World {
         }
         all.sort_by_key(|p| (p.slot, p.species));
         self.animals.pools = all;
-        if paid <= 0.0 {
+        if !pay || paid <= 0.0 {
             return;
         }
         for (slot, &here) in can.iter().enumerate() {
@@ -5596,8 +5599,6 @@ mod tests {
 
     #[test]
     fn a_new_tank_seeds_copepods_into_pools() {
-        // without amphipods: with them the three species ask more than half of this small
-        // tank's dead material, and a second seeding of what is left would be cut further
         let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed: 8 };
         let mut params = Params::default_params();
         params.animal.amphipods_per_l_rock = 0.0;
@@ -5610,10 +5611,11 @@ mod tests {
         let pom = |w: &World| w.pore.f[Field::PomC as usize].iter().sum::<f64>();
         let c: f64 = w.animals.pools.iter().map(|p| p.carbon()).sum();
         let mut again = bare.clone();
-        // seeding a tank without copepods takes their carbon from the rock's dead material
+        // a new tank's copepods come on top of the rock's dead material
+        assert!(c > 0.0);
         let before = pom(&again);
         again.seed_swarms();
-        assert!((before - pom(&again) - c).abs() <= 1e-9 * c);
+        assert_eq!(pom(&again), before);
         assert!(again.animals.pools == w.animals.pools);
     }
 
@@ -5641,11 +5643,11 @@ mod tests {
     }
 
     #[test]
-    fn seeding_pays_every_swarm_from_dead_material() {
+    fn a_new_tank_seeds_every_swarm_on_top_of_dead_material() {
         let mut w = unseeded_small(8);
-        let before = w.inventory();
+        let pore = w.pore.f.clone();
         w.seed_swarms();
-        assert!(w.drift_since(before) < 1e-12, "drift {}", w.drift_since(before));
+        assert!(w.pore.f == pore, "the pores keep their dead material");
         let litres = w.rock_litres();
         let (tisbe, worm) = (0u16, w.animals.defs.iter().position(|d| d.name == "capitella").unwrap() as u16);
         let copepods = w.params.animal.copepods_per_l_rock * litres;
@@ -5662,13 +5664,10 @@ mod tests {
     #[test]
     fn seeding_puts_amphipods_on_rock_surfaces() {
         let mut w = unseeded_small(8);
-        let before = w.inventory();
         w.seed_swarms();
-        assert!(w.drift_since(before) < 1e-12, "drift {}", w.drift_since(before));
         let litres = w.rock_litres();
         let amp = w.animals.defs.iter().position(|d| d.name == "elasmopus").unwrap() as u16;
-        let cut = w.animals.heads_of(0) / (w.params.animal.copepods_per_l_rock * litres);
-        let want = w.params.animal.amphipods_per_l_rock * litres * cut;
+        let want = w.params.animal.amphipods_per_l_rock * litres;
         assert!(want > 0.0);
         assert!((w.animals.heads_of(amp) - want).abs() <= 1e-9 * want, "{} against {want}", w.animals.heads_of(amp));
         let pools: Vec<_> = w.animals.pools.iter().filter(|p| p.species == amp).collect();
@@ -5685,49 +5684,23 @@ mod tests {
     }
 
     #[test]
-    fn seeding_with_amphipods_cuts_all_species_alike_when_short() {
+    fn a_new_tank_seeds_in_full_on_rock_without_dead_material() {
         let mut w = unseeded_small(8);
         for f in [Field::PomC, Field::PomN, Field::PomP] {
             for v in &mut w.pore.f[f as usize] {
                 *v *= 1e-7;
             }
         }
-        let pom = |w: &World| w.pore.f[Field::PomC as usize].iter().map(|v| v.max(0.0)).sum::<f64>();
-        let (dead, before) = (pom(&w), w.inventory());
+        let pore = w.pore.f.clone();
         w.seed_swarms();
-        assert!(w.drift_since(before) < 1e-12, "drift {}", w.drift_since(before));
         let litres = w.rock_litres();
-        let id = |n: &str| w.animals.defs.iter().position(|d| d.name == n).unwrap() as u16;
         let a = &w.params.animal;
-        let share = |sp: u16, per_l: f64| w.animals.heads_of(sp) / (per_l * litres);
-        let copepods = share(0, a.copepods_per_l_rock);
-        let worms = share(id("capitella"), a.worms_per_l_rock);
-        let amphipods = share(id("elasmopus"), a.amphipods_per_l_rock);
-        assert!(copepods < 1.0, "cut: {copepods}");
-        for s in [worms, amphipods] {
-            assert!((s - copepods).abs() <= 1e-9 * copepods, "the same share of each: {copepods} and {s}");
+        for (name, per_l) in [("tisbe", a.copepods_per_l_rock), ("capitella", a.worms_per_l_rock), ("elasmopus", a.amphipods_per_l_rock)] {
+            let sp = w.animals.defs.iter().position(|d| d.name == name).unwrap() as u16;
+            let want = per_l * litres;
+            assert!((w.animals.heads_of(sp) - want).abs() <= 1e-9 * want, "{name}: {} against {want}", w.animals.heads_of(sp));
         }
-        assert!((pom(&w) - 0.5 * dead).abs() <= 1e-9 * dead, "half the dead material is left");
-    }
-
-    #[test]
-    fn seeding_scales_all_species_alike_when_dead_material_is_short() {
-        let mut w = unseeded_small(8);
-        for f in [Field::PomC, Field::PomN, Field::PomP] {
-            for v in &mut w.pore.f[f as usize] {
-                *v *= 1e-7;
-            }
-        }
-        let pom = |w: &World| w.pore.f[Field::PomC as usize].iter().map(|v| v.max(0.0)).sum::<f64>();
-        let dead = pom(&w);
-        w.seed_swarms();
-        let litres = w.rock_litres();
-        let worm = w.animals.defs.iter().position(|d| d.name == "capitella").unwrap() as u16;
-        let copepods = w.animals.heads_of(0) / (w.params.animal.copepods_per_l_rock * litres);
-        let worms = w.animals.heads_of(worm) / (w.params.animal.worms_per_l_rock * litres);
-        assert!(copepods < 1.0, "the copepods are cut: {copepods}");
-        assert!((copepods - worms).abs() <= 1e-9 * copepods, "the same share of each: {copepods} and {worms}");
-        assert!((pom(&w) - 0.5 * dead).abs() <= 1e-9 * dead, "half the dead material is left");
+        assert!(w.pore.f == pore, "the pores keep their dead material");
     }
 
     #[test]
@@ -6143,7 +6116,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_tank_holds_copepods_and_the_same_organic_load() {
+    fn a_new_tank_holds_copepods_on_top_of_its_dead_material() {
         let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed: 6 };
         let with = World::create(cfg.clone(), Params::default_params(), 0).unwrap();
         let mut bare = Params::default_params();
@@ -6154,10 +6127,12 @@ mod tests {
         assert!(without.animals.list.is_empty() && without.animals.pools.is_empty());
         let n = with.animals.heads_of(0);
         assert!(n > 50.0, "{n} copepods");
-        // the same matter, in the copepods or in the dead material
-        assert!(with.inventory().rel_diff(without.inventory()) < 1e-12);
+        // the same dead material, and the animals on top of it (owner, 2026-12-13)
+        assert!(with.pore.f == without.pore.f);
         let organic = |w: &World| w.pore.f[Field::PomC as usize].iter().sum::<f64>() + w.animals.elements().c;
-        assert!((organic(&with) / organic(&without) - 1.0).abs() < 1e-12);
+        let animals = with.animals.elements().c;
+        assert!(animals > 0.0);
+        assert!((organic(&with) - organic(&without) - animals).abs() <= 1e-12 * organic(&with));
         // every copepod hides, as an adult, in a pool of a rock slot of the rock layer
         assert!(with.animals.list.is_empty());
         for p in &with.animals.pools {

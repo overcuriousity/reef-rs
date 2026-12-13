@@ -14,7 +14,10 @@ neighbourhood, among others).
 
 **Done 2026-12-13** on the owner's machine, each run once: results and findings in
 `docs/gates-stage3.md`, "Patch 3: cause search (2026-12-13, run once)". No value was changed;
-the owner decides. Before that, the cloud session's container was reclaimed while idle three
+the owner decides. Follow-up the same day: a new tank's animals now come on top of the dead
+material (owner: "the approach which best reflects reality"); the Tisbe outside cannot hide
+because most stand on the side panes, which have no pool (fix open, the owner decides).
+Before that, the cloud session's container was reclaimed while idle three
 times and the runs died with it (they reached day 1.5 to about 6).
 
 The design is a 2 × 2 over the default tank (`reef new --seed 7 --start-unix 0`), fed 0.18 g a

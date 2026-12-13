@@ -3210,3 +3210,20 @@ Display (picture only, `palette.js`, `colour.js`, `scene.js`, `coralscene.js`):
   optical depth stops at `SYMBIONT_DEPTH_MAX` 1 (the brown portrait), so shaded colonies full of
   chlorophyll are no longer drawn near black. `SYMBIONT_OPTICAL_DEPTH` 2.0 and the owner's
   ruling that the pink form stays violet under the reef lamp are kept.
+
+## 2026-12-13: a new tank's animals come on top of the rock's dead material
+
+Rule change, no value changed. Until now a new tank's swarm animals (Tisbe, the worms, the
+amphipods) were paid from `live_rock.dead_c`, cut together when they asked more than half of
+it: in the default tank they took 0.14 of its 0.43 mol C, leaving 0.29. The cause search of
+patch 3's findings (`docs/gates-stage3.md`, "Patch 3: cause search") shows the smaller store as
+the main cause of the lost Tisbe boom (peak 85 k with the full store, 19 k with the reduced one,
+no worms or amphipods; 55 k against 25 k with them).
+
+Owner, 2026-12-13: take the approach that best reflects reality. `live_rock.dead_c` stands for
+the die-off of shipping that feeds the nitrifiers; the few animals that survive (seeded at the
+low end, about 1 to 5 % of field counts) are not part of it, so paying a third of the die-off for
+them understated it. A new tank now gets its animals in full on top of the dead material, as the
+`eat-full` tank of the cause search had them (rock POM 0.435 mol C at day 0). A migrated tank
+still pays from its pores, its books running. The units of `animal.copepods_per_l_rock`,
+`worms_per_l_rock` and `amphipods_per_l_rock` say so. Existing tanks do not change.
