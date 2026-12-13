@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 import { Scene, FACE, bedHeights, rockFactor, rockPit, channelLight, lampColours, lampChannelsOf, lampRetryS } from "../client/js/scene.js";
 import { makeConverter, srgbByte } from "../client/js/colour.js";
-import { REFLECTANCE, ROCK_TEXTURE, ROCK_PIT, HAZE, CONTACT_PX, SAND_BLEND_PX, BED_RISE_PX } from "../client/js/palette.js";
+import { REFLECTANCE, ROCK_TEXTURE, ROCK_PIT, HAZE, CONTACT_PX, SAND_BLEND_PX, BED_RISE_PX, CUT_SHOWS, WATER_VEIL, WATER_ABSORPTION } from "../client/js/palette.js";
 import { DEPTH, FRONT_TO, unproject } from "../client/js/projection.js";
 
 // The exposure the expected values below were made for: the fixtures' light is the full
@@ -210,12 +210,17 @@ test("lit_rock_is_brighter_than_the_back_wall", () => {
   assert.ok(Math.max(...wall) > 0);
 });
 
-test("open_water_shows_the_back_pane_at_the_scatter_share", () => {
+test("open_water_shows_the_back_pane_at_the_scatter_share_and_the_waters_own_light", () => {
   // The back pane is a face lit from the side: it gets the scatter share of the row's light.
+  // In front of it the water scatters the row's light toward the eye (WATER_VEIL), less in the
+  // red, which the water takes up on the way there and back (twice the tank's depth, 0.54 m).
   const k = kindsOf(block);
   const s = sceneOf(k);
   s.update(lightOf(150), clearFilms(k));
-  const want = pixelOf(150, REFLECTANCE.backWall.map((r) => r * SCATTER));
+  const veil = WATER_ABSORPTION.map((a) => WATER_VEIL * Math.exp(-a * 2 * 0.54));
+  assert.ok(veil[15] < veil[2] && veil[2] < WATER_VEIL);
+  const want = pixelOf(150, REFLECTANCE.backWall.map((r, b) => r * SCATTER + veil[b]));
+  assert.ok(sum(want) > sum(pixelOf(150, REFLECTANCE.backWall.map((r) => r * SCATTER))));
   assert.ok(sum(want) > 0);
   for (const [x, y] of pixelsOf(s, FACE.back)) assert.deepEqual(px(s, x, y), want, `back wall ${x}, ${y}`);
   // the side glass shows more of the same light, so the box reads
@@ -505,9 +510,9 @@ test("faceAt_tells_bed_rockface_and_water", () => {
   assert.equal(s.depthAt(s.width, 0), null);
 });
 
-test("the_cut_is_lit_evenly_by_the_front_share", () => {
+test("the_cut_is_lit_evenly_by_its_share", () => {
   // Water lit 160, the rock and the sand dark in the light picture except the bed's top row
-  // beside the rock: the cut is sand under the front share of the last row with lit water,
+  // beside the rock: the cut is sand under CUT_SHOWS of the last row with lit water,
   // with no fall-off downward, under the rock as beside it.
   const k = kindsOf(block);
   const light = new Uint8Array(W * H * B);
@@ -515,7 +520,7 @@ test("the_cut_is_lit_evenly_by_the_front_share", () => {
   for (let x = 0; x < W; x++) if (!block(x, H - BED - 1)) light.fill(150, ((H - BED) * W + x) * B, ((H - BED) * W + x + 1) * B);
   const s = sceneOf(k);
   s.update(light, clearFilms(k));
-  const want = pixelOf(160 * SCATTER, REFLECTANCE.sand);
+  const want = pixelOf(160 * CUT_SHOWS, REFLECTANCE.sand);
   assert.ok(sum(want) > 0);
   const cut = pixelsOf(s, FACE.cut);
   assert.equal(cut.length, s.width * BED * CP);
@@ -543,7 +548,7 @@ test("the_beds_top_takes_the_slices_sand_light_and_film", () => {
   // picture column 41 lies over tank column 9 at the rock's depth
   const x = 41;
   const lit = pixelOf(250, REFLECTANCE.sand);
-  const front = pixelOf(100 * SCATTER, REFLECTANCE.sand);
+  const front = pixelOf(100 * CUT_SHOWS, REFLECTANCE.sand);
   let inStrip = 0;
   let inFront = 0;
   let inCut = 0;

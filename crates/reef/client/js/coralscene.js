@@ -37,7 +37,7 @@ import { CAPITELLA_REFLECTANCE, capitellaSprite } from "./capitella.js";
 import { ELASMOPUS_REFLECTANCE, elasmopusSprite } from "./elasmopus.js";
 import { PUMP_REFLECTANCE, turbineSprite, phaseAt, turbinePlace } from "./pumps.js";
 import {
-  REFLECTANCE, COPEPOD_ALPHA, GRAIN, ROCK_TEXTURE, HOST_OVER_SKELETON, SYMBIONT_OPTICAL_DEPTH,
+  REFLECTANCE, COPEPOD_ALPHA, GRAIN, ROCK_TEXTURE, HOST_OVER_SKELETON, SYMBIONT_OPTICAL_DEPTH, SYMBIONT_DEPTH_MAX, HOST_PASSES,
   FLUTTER_SHARE, BUD_BELOW, STALK_LEAN_SLIGHT, STALK_LEAN_STRONG, LEAN_SLIGHT_M_S, LEAN_STRONG_M_S,
   XENIA_BEATS_PER_MIN, XENIA_RATE_SPREAD,
 } from "./palette.js";
@@ -120,17 +120,19 @@ export function materialsOf(sprites, materialOf, reflectanceOf) {
   return out;
 }
 
-// The simulated tissue blend in 16 bands. The host's pigment transmission lies over the
+// The simulated tissue blend in 16 bands. The host's pigment transmission, taken HOST_PASSES
+// times (the light goes through the tissue to the skeleton and back out), lies over the
 // skeleton by the patch's symbiont density, then the symbiont swatch attenuates it by density
-// times chlorophyll pigment.
+// times chlorophyll pigment, at most to SYMBIONT_DEPTH_MAX.
 export function tissueReflectance(skel, skelAt, host, hostAt, swatch, sym, pigment, out) {
   const s = sym / 255;
   const p = pigment / 255;
   const k = HOST_OVER_SKELETON + (1 - HOST_OVER_SKELETON) * s;
-  const depth = SYMBIONT_OPTICAL_DEPTH * s * p;
+  const depth = Math.min(SYMBIONT_DEPTH_MAX, SYMBIONT_OPTICAL_DEPTH * s * p);
   for (let b = 0; b < NB; b++) {
     const sk = skel[skelAt + b];
-    out[b] = (sk + (host[hostAt + b] - sk) * k) * swatch[b] ** depth;
+    const seen = host[hostAt + b] ** HOST_PASSES;
+    out[b] = (sk + (seen - sk) * k) * swatch[b] ** depth;
   }
   return out;
 }

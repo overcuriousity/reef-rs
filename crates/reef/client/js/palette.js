@@ -91,13 +91,17 @@ export const COPEPOD_ALPHA = 0.35;
 // 2000 µmol/m²/s, whatever its strength now), after the eye's adaptation to the lamp
 // (ADAPTATION, below). Fixed, so night is dark, and a stronger or weaker lamp (the Lamp
 // panel's strength) shows brighter or darker; no exposure follows the light. A perfect white
-// under the full lamp clips (colour.js step 8 divides it down, keeping hue).
+// under the full lamp clips (colour.js step 8 bends it toward white).
 // Source: display choice. 2.2 was exposed for lit sand at the bed's surface under the full
 // lamp at noon when the reference was the lamp itself (0.85 of full scale); 4.4 gives that
 // picture with the reference at twice the default lamp (1000). The owner found that picture
 // too dark (2026-12-08: "raise the exposure as you like"); at 8.0 the tank under the default
 // lamp at noon is clearly lit and nothing in it clips (screenshots compared at 4.4, 6 and 8).
-export const EXPOSURE = 8.0;
+// 12 since the highlight shoulder (2026-12-13; screenshots compared at 8, 12 and 16 against
+// photographs of reef tanks under blue-white lamps): sand at the bed under the default lamp at
+// noon reaches the shoulder and looks bright, the brightest rock and corals near the surface
+// wash a little toward white, as in such photographs.
+export const EXPOSURE = 12.0;
 
 // Largest relative change of reflectance between the art pixels of one cell (dimensionless),
 // the grain of rock and sand. Source: assumption (the plan's value; a display choice).
@@ -187,7 +191,38 @@ export const SAND_BLEND_SOFT = 0.12;
 //   reads. Source: display choice.
 // - SURFACE_SHOWS: the share of the top row's unshadowed light, per band, the underside of the
 //   water surface shows (the light band at the top). Source: display choice.
+// - WATER_VEIL: the water's own light: the lamp's light that the water and its fine particles
+//   scatter back toward the eye along the view through the tank, as a reflectance added to the
+//   back pane's (scene.js), so the open water and the haze show it. Path radiance over a path D
+//   is about b × D of the light around it for b × D small (b the scattering coefficient):
+//   filtered tank water taken as b ≈ 0.1 /m (assumption: between the clearest ocean water, about
+//   0.03 /m, and clear coastal water; Mobley, "Light and Water", 1994, ch. 3) over D 0.4 m
+//   gives about 0.04. Then the colour of that light after the water's absorption over the path
+//   to the back and back to the eye (WATER_ABSORPTION). Until 2026-12-13 the water showed only
+//   the black back pane, so a lit tank looked like a night scene beside photographs of real
+//   tanks.
+// - CUT_SHOWS: the share of its row's unshadowed light the sand against the front glass gets:
+//   light comes down to it through the water in front of the bed's top and along the pane.
+//   Source: display choice, set against photographs of reef tanks, where the sand behind the
+//   front glass is about as bright as the bed's top. (Until 2026-12-13 the light's scattered
+//   share, 0.30, which drew that band dark slate under a full lamp.)
 export const HAZE = 0.25;
+export const CUT_SHOWS = 0.7;
+export const WATER_VEIL = 0.04;
+// The absorption of pure water per band (390 to 690 nm in 20 nm steps), per m: the simulation's
+// `light.water_abs` (params/default.toml), band means of Pope & Fry 1997 (Appl. Opt. 36:8710).
+export const WATER_ABSORPTION = [
+  0.00884, 0.00498, 0.00511, 0.00862, 0.01083, 0.01566, 0.03203, 0.04377,
+  0.05554, 0.07184, 0.14166, 0.26074, 0.29349, 0.35055, 0.44031, 0.52694,
+];
+// Step 8 of colour.js: linear channels up to this share of full scale are shown unchanged;
+// above it they bend smoothly toward full scale, each channel on its own, so the brightest
+// surfaces wash toward white (as in photographs of reef tanks: lit sand looks almost white
+// under a blue lamp). Source: display choice; the shape is the shoulder of a camera's or film's
+// response (Reinhard et al. 2002, "Photographic tone reproduction for digital images"). Until
+// 2026-12-13 a colour above full scale was divided by its largest channel, which kept it fully
+// saturated, so lit sand stayed a deep lilac.
+export const HIGHLIGHT_KNEE = 0.6;
 export const SHAFTS = 0.05;
 export const SIDE_GLASS = 1.5;
 export const SURFACE_SHOWS = 0.3;
@@ -284,8 +319,18 @@ export const XENIA_RATE_SPREAD = 0.06;
 //   falls. Calibrated against the brown portrait and the day-79 tank's noon spectra.
 // Source: display choice, set by eye against the sprite brief's "healthy is brownish over its
 // own colour, pale shows the host colour, bleached is white over the skeleton".
+// - SYMBIONT_DEPTH_MAX: the most that optical depth reaches: 1 shows the swatch itself (the
+//   brown portrait it was taken from) at full density and chlorophyll. Until 2026-12-13 it went
+//   up to 2, the swatch squared, and shaded colonies full of chlorophyll were drawn at 1 to 12%
+//   reflectance, near black: orange and purple Montipora came out dark brown.
+// - HOST_PASSES: how often the light passes the host's pigments on its way to the eye: into the
+//   tissue to the skeleton and back out. The simulation counts one pass, the light reaching the
+//   symbionts (body.rs). Until 2026-12-13 one pass, so the pink form barely differed from the
+//   brown one.
 export const HOST_OVER_SKELETON = 0.35;
 export const SYMBIONT_OPTICAL_DEPTH = 2.0;
+export const SYMBIONT_DEPTH_MAX = 1.0;
+export const HOST_PASSES = 2;
 
 // Corals: how the page draws their moving parts (coralscene.js). Display choices, not
 // simulation values.

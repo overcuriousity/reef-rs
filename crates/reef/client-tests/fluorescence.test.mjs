@@ -258,11 +258,14 @@ test("a_new_host_byte_changes_transmission_and_glow", () => {
   const thinTransmission = meanChannel(reflective, 0);
   assert.ok(thinTransmission > thickTransmission, `red ${thinTransmission} with less absorbing tissue, ${thickTransmission} before`);
 
+  // the glow alone: the same tissue with the pigment glowing, less the same without
   const cs = drawn({ form: 0, light, pigments: { pink: [RED], green: [] } });
-  const thickGlow = meanChannel(cs, 0);
+  const dull = drawn({ form: 0, light, pigments: { pink: [{ ...RED, quantum_yield: 0 }], green: [] } });
+  const thickGlow = meanChannel(cs, 0) - meanChannel(dull, 0);
   cs.withHost(20);
-  const thinGlow = meanChannel(cs, 0);
-  assert.ok(thickGlow > thinGlow, `red fluorescence ${thinGlow} with less pigment, ${thickGlow} before`);
+  dull.withHost(20);
+  const thinGlow = meanChannel(cs, 0) - meanChannel(dull, 0);
+  assert.ok(thickGlow > thinGlow && thinGlow >= 0, `red fluorescence ${thinGlow} with less pigment, ${thickGlow} before`);
   cs.withHost(0);
   const plain = drawn({ form: 0, light });
   assert.deepEqual(cs.pixels, plain.pixels, "no tissue carbon, no glow");

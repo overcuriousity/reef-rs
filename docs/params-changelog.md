@@ -3178,3 +3178,35 @@ No value in `params/default.toml` changes.
 - **`CoralRule::Montipora`**: no attack, no brooding; stressed (stress ≥ 0.5) it stays out and
   feeds at full gain, after *M. capitata* raising its feeding when bleached (Grottoli et al. 2006,
   as cited by Levas et al. 2013).
+
+## 2026-12-13: the tank's picture against photographs; coral colours
+
+Written before the change. The owner compared the live tank at noon with photographs of reef
+tanks: the picture looked like night, and most coral forms did not look like their real colour.
+A copy of the live tank was measured colony by colony; no hatch is redone (the stocks keep their
+networks; only species values below change).
+
+Simulation values:
+
+- **Pink Pocillopora's pocilloporin `peak_m2_per_mol_c` 0.2 -> 0.23**, now derived: its measured
+  molar extinction at 560 nm (34,059 per M per cm, Dove, Takabayashi and Hoegh-Guldberg 1995,
+  read), up to 14% of the soluble protein (Leutenegger et al. 2007, from a summary), protein
+  half the host's carbon (assumption). The old guess lay inside the derived range (0.12 at 7%,
+  0.23 at 14%); the pink morph is the strongly pigmented one, so the upper end.
+- **Orange Montipora's meffRFP** from Alieva et al. 2008 (PMC2481297; FPbase): `emit_nm` 590 ->
+  576, `quantum_yield` 0.3 -> 0.56, `peak_m2_per_mol_c` 0.8 -> 1.37 (extinction 99,600 per M per
+  cm, 26.5 kDa, at 14% of the soluble protein as pocilloporin).
+- **Purple Montipora's Rtms5 `peak_m2_per_mol_c` 0.6 -> 1.1** (extinction 80,000 per M per cm,
+  Pettikiriarachchi et al. 2012, at 14% of the soluble protein, 26.5 kDa assumed).
+
+Display (picture only, `palette.js`, `colour.js`, `scene.js`, `coralscene.js`):
+
+- Highlight shoulder in place of dividing by the largest channel (`HIGHLIGHT_KNEE` 0.6);
+  `EXPOSURE` 8 -> 12.
+- The water's own light (`WATER_VEIL` 0.04, coloured by `light.water_abs`); the haze mixes it in.
+- The sand at the front glass lit by `CUT_SHOWS` 0.7 of its row (was the scatter share 0.3).
+- Corals: the host's pigments are seen over `HOST_PASSES` 2 passes (in and out of the tissue;
+  the simulation counts one, the light reaching the symbionts), and the symbiont swatch's
+  optical depth stops at `SYMBIONT_DEPTH_MAX` 1 (the brown portrait), so shaded colonies full of
+  chlorophyll are no longer drawn near black. `SYMBIONT_OPTICAL_DEPTH` 2.0 and the owner's
+  ruling that the pink form stays violet under the reef lamp are kept.
