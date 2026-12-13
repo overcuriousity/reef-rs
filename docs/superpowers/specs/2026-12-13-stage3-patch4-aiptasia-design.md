@@ -223,8 +223,12 @@ parent's dials with mutation.
 - **A new tank's live rock brings a few polyps** (number to source, else author's call): adults on
   lit rock surfaces chosen by the tank's seed, their colonies made from nothing at creation (the
   tank's books start after it is made, as for the animals since 2026-12-13).
-- **Existing tanks** (format 25) are read into format 26 with **no polyps** **(author's call:
-  stage 3 runs on side worlds; the fresh tank of cast design section 4 gets the cast)**.
+- **Existing tanks get one polyp** (owner, 2026-12-13). A tank of format 25 read into format 26
+  gets one adult polyp, as an established tank gets Aiptasia in reality: one hitchhiker on a frag
+  or a rock, whose clones spread from there. It is placed on a lit rock surface by the tank's seed
+  and **paid from the pores' dead material** (the tank's books are running), as the worms and
+  amphipods were in formats 24 and 25 (`seed_species` with `pay`). A tank without enough dead
+  material for one adult gets none. The format's note says so.
 
 ### 7. The picture
 
@@ -246,7 +250,7 @@ parent's dials with mutation.
   polyp, a piece, a sting, a catch, a removal and a death; occupancy (no creeping into corals,
   corals not placed into a polyp); the touch closes and reopens at the species' times; pieces
   split matter exactly; removal and regrowth; polyps not counted against `max_patches`; no sting
-  between polyps; the format 25 to 26 read; repeatability with polyps whatever the thread count.
+  between polyps; the format 25 to 26 read (one polyp, paid from the dead material, books closed); repeatability with polyps whatever the thread count.
 - **Speed:** cost per tank day on the reference tank with the seeded polyps, and with a few
   hundred (an outbreak), against the speed gate.
 - **One multi-day side-world check** when the patch is complete (cast design, section 3; run
