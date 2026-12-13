@@ -3227,3 +3227,12 @@ them understated it. A new tank now gets its animals in full on top of the dead 
 `eat-full` tank of the cause search had them (rock POM 0.435 mol C at day 0). A migrated tank
 still pays from its pores, its books running. The units of `animal.copepods_per_l_rock`,
 `worms_per_l_rock` and `amphipods_per_l_rock` say so. Existing tanks do not change.
+
+## 2026-12-13: Tisbe's 1 % by day target dropped
+
+No value changed. The cause search showed Tisbe 17 to 20 % outside at noon and midnight alike,
+most of them on the side panes, which have no pool to hide in (`docs/gates-stage3.md`, "Patch 3:
+cause search", follow-up). Owner, 2026-12-13: panes are real; copepods on aquarium glass are a
+common sight. The target of about 1 % out at noon and 5 % at midnight (2026-12-11) now holds for
+the amphipods only. Tisbe's `pool.emerge_per_day`, `hide_per_day` and `night_emerge` stay as
+solved.

@@ -16,7 +16,8 @@ neighbourhood, among others).
 `docs/gates-stage3.md`, "Patch 3: cause search (2026-12-13, run once)". No value was changed;
 the owner decides. Follow-up the same day: a new tank's animals now come on top of the dead
 material (owner: "the approach which best reflects reality"); the Tisbe outside cannot hide
-because most stand on the side panes, which have no pool (fix open, the owner decides).
+because most stand on the side panes, which have no pool. Owner: panes are real (copepods on
+aquarium glass are a common sight); the 1 % target is dropped for Tisbe, nothing changed.
 Before that, the cloud session's container was reclaimed while idle three
 times and the runs died with it (they reached day 1.5 to about 6).
 
@@ -85,7 +86,9 @@ Xenia stays as built (owner).
 learn in life; behaviour rules design, rule 1); the sting rate, creeping speeds and growth times
 of a piece to be sourced before the species file.
 
-**Open: the approach, put to the owner on 2026-12-12, not yet answered:**
+**Decided 2026-12-13 (owner): C**, an animal body with coral physiology. Aiptasia is an animal
+(a sea anemone) carrying the corals' symbiotic algae; one creeping polyp, no skeleton or colony,
+so C is the build that best reflects it. Options as put on 2026-12-12:
 
 - **A. A third coral body plan** (framework design, section 7; author's pick): algae,
   photosynthesis, bleaching, catching (`prey_c`), Remove, the inspector and the rule controller

@@ -500,7 +500,9 @@ and 49 on a pooled rock surface. A side pane counts as a surface (`Spot::Surface
 copepod on a side pane can never hide. At midnight all the Tisbe outside were off the surface
 (rising in the water), as designed. The amphipods outside all stood on pooled surfaces. With the
 former rates (emerging 17 times slower) fewer copepods came out to reach the panes, hence 2 to
-8 % out in the 3b check. Nothing is changed; the owner decides.
+8 % out in the 3b check. Owner, 2026-12-13: **panes are real** (copepods on aquarium glass are a
+common sight); the 1 % by day target is dropped for Tisbe and nothing is changed. It stays for
+the amphipods, which meet it.
 
 **The store (owner, 2026-12-13: "the approach which best reflects reality").** A new tank's
 animals now come on top of `live_rock.dead_c` instead of being paid from it (params changelog,
