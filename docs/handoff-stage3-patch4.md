@@ -12,9 +12,10 @@ named in the handoff of patch 3: the smaller store of dead material after paying
 amphipod seeds, the two new eaters of that store, and the code changes of 3b (mating by
 neighbourhood, among others).
 
-**Not yet run.** The cloud session's container was reclaimed while idle three times and the runs
-died with it (they reached day 1.5 to about 6). A run takes about 5 min per tank day there with
-two at once; it moves to the owner's machine.
+**Done 2026-12-13** on the owner's machine, each run once: results and findings in
+`docs/gates-stage3.md`, "Patch 3: cause search (2026-12-13, run once)". No value was changed;
+the owner decides. Before that, the cloud session's container was reclaimed while idle three
+times and the runs died with it (they reached day 1.5 to about 6).
 
 The design is a 2 × 2 over the default tank (`reef new --seed 7 --start-unix 0`), fed 0.18 g a
 day, lamp 1000:
