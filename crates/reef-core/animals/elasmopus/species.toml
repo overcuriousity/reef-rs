@@ -46,6 +46,7 @@ walks_glass = true
 # Not caught by the corals: larger than the zooplankton a Pocillopora polyp takes (detritus loop
 # design, non-goals: corals and Aiptasia do not catch worms or amphipods).
 coral_prey = false
+touches_anemones = { value = true, unit = "flag", source = "the design 2026-12-13-stage3-patch4-aiptasia-design.md, section 4 (owner, 2026-12-13: larger animals only): an amphipod beside an anemone's polyp closes it" }
 scent = { value = [0.1, 0.7, 0.6, -0.4], unit = "-", source = "author's call (a species' fixed scent, as Tisbe's)" }
 
 [body]

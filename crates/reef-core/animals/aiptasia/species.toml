@@ -1,0 +1,64 @@
+# The glass anemone Exaiptasia diaphana (Aiptasia): the animal half of a polyp (design
+# docs/superpowers/specs/2026-12-13-stage3-patch4-aiptasia-design.md, section 1). Each simulated
+# polyp is this animal and a colony of the coral species named by `tissue`, which holds all its
+# matter: the animal holds no carbon, so this file has no [body], no [[stage]] and no [[food]]
+# (the tissue's numbers are in species/exaiptasia_diaphana/species.toml). Here are the rule's
+# dials, inherited with mutation by the pieces a polyp tears off.
+#
+# Every number is { value, unit, source }. `source` is a citation with the date it was read, the
+# word "assumption", or "author's call" for a value chosen without a source. Copied unchanged
+# from docs/tasks/2026-12-13-aiptasia-sources.md, section 3.3, frozen on 2026-12-18 before any
+# simulation with Aiptasia was run (docs/params-changelog.md, "2026-12-18: Aiptasia's numbers"
+# and "Aiptasia's numbers revised by the owner's answers"). Every later change is recorded
+# there. A dial's range is the author's call (an inherited-dial range, as the trochus's).
+#
+# Sources opened on 2026-12-18 (cited below by their short name; the full list and how each was
+# read are in the sources file, section 1):
+#   [BE20] Bedgood et al. 2020, Mar. Biol. 167 (adult locomotion and pedal laceration), full text.
+#   [LA17] Lam et al. 2017, PeerJ 5:e2996 (contraction on touch), full text.
+
+name = "aiptasia"
+latin = "Exaiptasia diaphana"
+origin = "Warm shallow seas and mangroves; comes into aquaria as a hitchhiker on live rock and coral specimens"
+plan = "Polyp"
+represents = { value = 1, unit = "real animals per simulated animal", source = "the design's goals (author's call, as the trochus: one simulated polyp is one real polyp)" }
+scent = { value = [0.2, -0.4, 0.5, 0.3], unit = "-", source = "author's call (a species' fixed scent; what it means is for learning to find, framework design section 2)" }
+touches_anemones = { value = false, unit = "flag", source = "the design, section 4: polyps do not close on polyps (a flag of the toucher; trochus and elasmopus true)" }
+tissue = { value = "exaiptasia_diaphana", unit = "the coral species' name", source = "the plan, Task 3 (its tissue names this animal back in [anemone].polyp)" }
+rule = "Aiptasia"
+
+[[dial]]
+name = "ext_lit"
+start = { value = 0.95, unit = "extension output share in light", source = "author's call, as the corals' (they open in light; design section 4, accepted by the owner)" }
+min = { value = 0.05, unit = "extension output share", source = "author's call: inherited-dial range" }
+max = { value = 1.0, unit = "extension output share", source = "author's call: inherited-dial range" }
+
+[[dial]]
+name = "ext_dark"
+start = { value = 0.5, unit = "extension output share in darkness", source = "author's call: \"partly closed in the dark when fed\" (design section 4); hunger opens it further (plan, Task 4)" }
+min = { value = 0.05, unit = "extension output share", source = "author's call: inherited-dial range" }
+max = { value = 1.0, unit = "extension output share", source = "author's call: inherited-dial range" }
+
+[[dial]]
+name = "touch_ext"
+start = { value = 0.05, unit = "extension output share after touch or high stress", source = "[LA17] read 2026-12-18: touched, the column contracts \"into a ball-like shape\"; 0.05 as the corals'" }
+min = { value = 0.001, unit = "extension output share", source = "author's call: inherited-dial range" }
+max = { value = 0.5, unit = "extension output share", source = "author's call: inherited-dial range" }
+
+[[dial]]
+name = "move_per_h"
+start = { value = 0.00363, unit = "chance per hour of starting a move, fed, without light effects", source = "owner's decision 2026-12-18: [BE20] read 2026-12-18, read per aquarium of eight: 4.88 movements per week fed / 8 anemones / 168 h = 0.003631. Their animals moved as much in three days of darkness as under their lamp, so this is the rate without the light terms" }
+min = { value = 0.000363, unit = "chance per hour", source = "author's call: inherited-dial range, a tenth of the start" }
+max = { value = 0.0363, unit = "chance per hour", source = "author's call: inherited-dial range, ten times the start" }
+
+[[dial]]
+name = "hunger_move"
+start = { value = 2.33, unit = "gain of the move chance at full hunger", source = "[BE20] read 2026-12-18: starved 16.25 against fed 4.88 movements a week, 16.25 / 4.88 - 1 (the same per aquarium or per anemone: both counts share the divisor)" }
+min = { value = 0.0, unit = "gain", source = "author's call: inherited-dial range" }
+max = { value = 10.0, unit = "gain", source = "author's call: inherited-dial range" }
+
+[[dial]]
+name = "tear_per_h"
+start = { value = 0.0097, unit = "chance per hour of tearing a piece, fed", source = "[BE20] read 2026-12-18: 1.63 +- 0.11 lacerates per anemone per week (fed, and starved with full symbionts), / 168 h = 0.009702. Replaces tear_reserve (owner's decision 2026-12-18: starved tears more)" }
+min = { value = 0.00097, unit = "chance per hour", source = "author's call: inherited-dial range, a tenth of the start" }
+max = { value = 0.097, unit = "chance per hour", source = "author's call: inherited-dial range, ten times the start" }

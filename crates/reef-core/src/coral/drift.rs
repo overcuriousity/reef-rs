@@ -77,6 +77,9 @@ impl Piece {
         if def.soft.is_none() || self.form as usize >= def.forms.len() {
             return Err("is not of a soft species, or of a colour form its species does not have".into());
         }
+        if (def.plan == crate::coral::BodyPlan::Anemone) != matches!(self.behaviour, CoralBehaviour::Polyp(_)) {
+            return Err("runs on a polyp's outputs but is no anemone's, or is an anemone's and does not".into());
+        }
         if !self.behaviour.is_valid(&def.dials) {
             return Err("has a controller value that is not finite or in range".into());
         }

@@ -37,6 +37,14 @@ pub const AMP_TURN_MOST: usize = 2;
 pub const AMP_LIGHT_SHUN: usize = 3;
 pub const AMP_SWIM_SHARE: usize = 4;
 pub const AMP_SWIM_HEIGHT: usize = 5;
+/// The glass anemone's polyp's dials, in the order of `Rule::Aiptasia`'s `dial_names`
+/// (`animals/aiptasia/species.toml`; its rule is `animal::polyp`'s, not `Rule::decide`).
+pub const AIP_EXT_LIT: usize = 0;
+pub const AIP_EXT_DARK: usize = 1;
+pub const AIP_TOUCH_EXT: usize = 2;
+pub const AIP_MOVE_PER_H: usize = 3;
+pub const AIP_HUNGER_MOVE: usize = 4;
+pub const AIP_TEAR_PER_H: usize = 5;
 /// The chance per window of its own draw (`senses::CHANCE_WINDOW_STEPS`, a minute) that a
 /// swimming amphipod ends its bout and swims down for the window: a bout of about ten minutes
 /// (assumption, 2026-12-11: no bout length of a reef amphipod was found).
@@ -55,6 +63,8 @@ pub enum Rule {
     Trochus,
     Capitella,
     Amphipod,
+    /// The glass anemone's polyp (`animal::polyp`): its dials are here, its rule there.
+    Aiptasia,
 }
 
 impl Rule {
@@ -67,6 +77,7 @@ impl Rule {
             Rule::Amphipod => {
                 &["night_light", "food_half", "turn_most", "light_shun", "swim_share", "swim_height"]
             }
+            Rule::Aiptasia => &["ext_lit", "ext_dark", "touch_ext", "move_per_h", "hunger_move", "tear_per_h"],
         }
     }
 
@@ -78,8 +89,22 @@ impl Rule {
             Rule::Trochus => trochus(x, d, body, state),
             Rule::Capitella => capitella(x, d, body),
             Rule::Amphipod => amphipod(x, d, body),
+            Rule::Aiptasia => still(),
         }
     }
+}
+
+/// What a polyp would answer as a swarm animal: hold on, no move, no meal, no brood. A polyp is
+/// never stepped as a swarm animal or forager (`animal::polyp` runs it); this only keeps
+/// `decide` total.
+fn still() -> [f32; S_OUT] {
+    let mut o = [0.5f32; S_OUT];
+    o[SOUT_SPEED] = 0.0;
+    o[SOUT_EAT] = 0.0;
+    o[SOUT_HOLD] = 1.0;
+    o[SOUT_BREED] = 0.0;
+    o[SOUT_JUMP] = 0.0;
+    o
 }
 
 /// Tisbe's behaviour as a rule of what it senses (design 2026-12-09):

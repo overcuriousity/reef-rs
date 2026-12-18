@@ -309,6 +309,9 @@ fn hatch_route(species: &str) -> Result<HatchRoute, String> {
             reef_core::animal::species::AnimalPlan::Forager => {
                 format!("{species} is a rule species: its dials evolve in the tank; it has no hatchery")
             }
+            reef_core::animal::species::AnimalPlan::Polyp => {
+                format!("{species} is an anemone's polyp: its dials evolve in the tank; it has no hatchery")
+            }
         });
     }
     match reef_core::coral::species::built_in().iter().find(|d| d.name == species).map(|d| d.plan) {

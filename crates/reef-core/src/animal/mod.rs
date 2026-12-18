@@ -9,6 +9,7 @@ pub mod drift;
 pub mod breed;
 pub mod larvae;
 pub mod motion;
+pub mod polyp;
 pub mod pool;
 pub mod rule;
 pub mod senses;
@@ -203,6 +204,9 @@ pub struct Animals {
     /// Empty CaCO3 shells resting on rock or sand. Format 22.
     #[serde(default)]
     pub shells: Vec<EmptyShell>,
+    /// The anemones' polyps, the animal halves whose tissue is a colony each (`polyp`), in
+    /// booking order.
+    pub polyps: Vec<polyp::Polyp>,
     /// What happened to the animals since the tank day began, and over the whole day before.
     pub today: AnimalDay,
     pub yesterday: AnimalDay,
@@ -222,6 +226,7 @@ impl PartialEq for Animals {
             && self.water == other.water
             && self.pools == other.pools
             && self.shells == other.shells
+            && self.polyps == other.polyps
             && self.today == other.today
             && self.yesterday == other.yesterday
     }
@@ -359,6 +364,7 @@ impl Animals {
             water: SpawnWater::default(),
             pools: Vec::new(),
             shells: Vec::new(),
+            polyps: Vec::new(),
             today: AnimalDay::default(),
             yesterday: AnimalDay::default(),
             today_by_species: Vec::new(),
@@ -474,6 +480,21 @@ impl Animals {
             }
             if !c.dials.is_finite() || !c.signature.iter().all(|v| v.is_finite()) {
                 return Err(at("its dials or signature have a number that is no number"));
+            }
+        }
+        for p in &self.polyps {
+            let at = |what: &str| format!("polyp {}: {what}", p.id);
+            if self.defs.get(p.species as usize).is_none_or(|d| d.plan != AnimalPlan::Polyp) {
+                return Err(at("not of a polyp species"));
+            }
+            if p.stage > polyp::STAGE_ADULT {
+                return Err(at("unknown stage"));
+            }
+            if !p.age_s.is_finite() || p.age_s < 0.0 || !p.normal.is_finite() {
+                return Err(at(&format!("age {} or normal {} is not a quantity", p.age_s, p.normal)));
+            }
+            if !p.dials.is_finite() || !p.state.is_valid() {
+                return Err(at("a dial or its rule's state is not a number, or an output is outside 0 to 1"));
             }
         }
         for (i, p) in self.pools.iter().enumerate() {
@@ -625,7 +646,40 @@ pub(crate) mod tests {
         assert!(many.elements().rel_diff(each.scaled(40.0)) < 1e-12);
         assert!((many.carbon_by_species()[0] - 40.0 * a.carbon()).abs() < 1e-18);
         assert_eq!(Animals::default().elements(), Elements::default());
-        assert_eq!(Animals::new().carbon_by_species(), [0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(Animals::new().carbon_by_species(), [0.0; 5]);
+    }
+
+    #[test]
+    fn a_polyp_s_numbers_are_checked() {
+        let mut a = Animals::new();
+        let sp = a.defs.iter().position(|d| d.plan == AnimalPlan::Polyp).unwrap() as u16;
+        let good = polyp::Polyp {
+            id: 0,
+            species: sp,
+            colony: 1,
+            layer: crate::config::Layer::Rock,
+            foot: (3, 4),
+            normal: 0.0,
+            stage: polyp::STAGE_PIECE,
+            age_s: 0.0,
+            dials: rule::starting_dials(&a.defs[sp as usize].dials),
+            state: polyp::PolypState::default(),
+            adrift: false,
+        };
+        a.polyps.push(good.clone());
+        a.check().unwrap();
+        assert_eq!(a.elements(), Elements::default(), "a polyp holds no matter");
+        let broken = |edit: &dyn Fn(&mut polyp::Polyp)| {
+            let mut b = a.clone();
+            edit(&mut b.polyps[0]);
+            b.check().unwrap_err()
+        };
+        assert!(broken(&|p| p.species = 1).contains("not of a polyp species"));
+        assert!(broken(&|p| p.stage = 3).contains("stage"));
+        assert!(broken(&|p| p.age_s = f64::NAN).contains("age"));
+        assert!(broken(&|p| p.dials.0[0] = f32::INFINITY).contains("dial"));
+        assert!(broken(&|p| p.state.out[0] = 1.5).contains("output"));
+        assert!(broken(&|p| p.state.creep_left = -1.0).contains("state"));
     }
 
     #[test]

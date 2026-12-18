@@ -525,7 +525,7 @@ pub(crate) fn away_from_coral(coral: [bool; 4], free: [bool; 4]) -> (f32, f32) {
 pub(crate) fn sense_rule(w: &World, cache: &Cache, def: &AnimalDef, g: &Animal) -> [f32; S_IN] {
     let mut x = [0.0f32; S_IN];
     match def.rule {
-        None | Some(Rule::Trochus) => {}
+        None | Some(Rule::Trochus | Rule::Aiptasia) => {}
         Some(Rule::Tisbe | Rule::Capitella | Rule::Amphipod) => {
             let (fx, fy) = fine_cell(w, g.x, g.y);
             let (sx, sy) = (fx as i64, fy as i64);

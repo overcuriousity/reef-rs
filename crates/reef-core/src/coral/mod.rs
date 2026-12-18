@@ -940,6 +940,13 @@ impl Corals {
             if c.form as usize >= def.forms.len() {
                 return Err(format!("colony {id} has colour form {} which {} does not have", c.form, def.name));
             }
+            // an anemone's colony runs on its polyp's outputs, and only an anemone's does
+            if (def.plan == BodyPlan::Anemone) != matches!(c.behaviour, CoralBehaviour::Polyp(_)) {
+                return Err(format!(
+                    "colony {id} of {}: only an anemone's colony runs on its polyp's outputs, and it always does",
+                    def.name
+                ));
+            }
             let layer = grids[(c.layer as usize).min(1)];
             if let Some(k) = c.stalks.iter().position(|st| {
                 st.steps.is_empty()
