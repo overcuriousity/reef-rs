@@ -136,15 +136,17 @@ symbiont cell holds 100 pg C (assumption, Pocillopora's `sym_c_m2` source).
 **The adult's tissue on the grid (DERIVED, author's call on the shape).** The adult body is 1
 foot cell, 6 column cells and a crown row of 5 cells: 8 rows tall (24 mm, the 2.5 cm of the
 design), its crown 15 mm across. A cell's tissue area is `FINE_M × depth_m × area_factor`; with
-the colony as deep as it is wide (`Colony::full_depth`: 15 mm, the crown's width) and
+the colony as deep as its adult crown is wide (15 mm; in the code `anemone::depth_m`, which
+`Colony::full_depth` returns for an anemone at every stage and orientation) and
 `area_factor` 1, a cell holds 0.003 × 0.015 = 4.5e-5 m² (a column of 5 mm across has
 π × 5 × 3 = 47 mm² per 3 mm of height: the same). The crown adds `crown_m2_per_cell` per crown
 cell. Adult tissue area: 12 × 4.5e-5 + 5 × 2.2e-4 = 1.64e-3 m² (the 12 body cells are the foot,
 the 6 column cells and the 5 crown cells: the crown cells are among the 12 and carry
 `crown_m2_per_cell` on top of their face area; Task 2 checks this against `crown_areas`). At `host_c_m2` + `sym_c_m2` =
 0.385 mol C per m², the adult holds 6.3e-4 mol C (7.6 mg C, about 19 mg dry): a large animal
-beside BR23's "medium" ones of 5–35 mg wet, plausible for a 2.5 cm polyp (assumption). `full_depth` takes
-the width along x, so a polyp on a wall (column horizontal) would get a different depth. **Task 2 must
+beside BR23's "medium" ones of 5–35 mg wet, plausible for a 2.5 cm polyp (assumption). (Written before Task 2: `full_depth` took
+the width along x, so a polyp on a wall would have got a different depth; Task 2 fixed the
+anemone's depth at the crown's width instead, which gives this same adult sum.) **Task 2 must
 check that `cells_for` and the colony's depth give this area; if the builder sets the depth
 otherwise, `adult_at_c` follows from the same sum and needs a changelog entry.**
 
@@ -160,7 +162,7 @@ Pocillopora's" copies POC's value, and its source string is "assumption: as Poci
 | `sym_c_m2` | 0.085 | mol C per m2 tissue | owner's decision 2026-12-18 (keep the derived thin tissue). Derived: about 3000 symbiont cells per ug host protein at steady state (Xiang et al. 2020, Nat Commun 11:108, read 2026-12-18), 100 pg C a cell (assumption, as POC), protein half the host's carbon at 53 % C (assumption): 0.30 ug symbiont C per 1.06 ug host C, 0.28 of host_c_m2. About 1e6 cells per cm2, as POC's. Clayton 1985 (read 2026-12-18) found symbionts 57–60 % of a lacerate's dry weight, far more; not used (his separation may underestimate the animal) | DERIVED |
 | `sym_c_m2_max` | 0.21 | mol C per m2 tissue | assumption: 2.5 times sym_c_m2, POC's ratio of 0.25 to 0.10 | ASSUMPTION |
 | `area_factor` | 1.0 | m2 tissue per m2 of face | author's call: a column 5 mm across has 47 mm2 of surface per 3 mm of height, a cell's face times a depth of 15 mm (section 3) | AUTHOR |
-| `depth_min_m` | 0.003 | m | author's call: one fine cell, a fresh foot piece; the colony deepens with its width (`full_depth`) | AUTHOR |
+| `depth_min_m` | 0.003 | m | author's call: a lower bound only. The anemone's colony is as deep as its adult crown is wide, 15 mm (`anemone::depth_m`, used by `Colony::full_depth`), at every stage and on walls as on tops, so this value is not binding | AUTHOR |
 | `ext_floor` | 0.3 | share | assumption: as Pocillopora's (a closed polyp still photosynthesises) | ASSUMPTION |
 | `extend_s` | 1800.0 | s | author's call: reopening takes tens of minutes (design section 4, accepted by the owner). Lam et al. 2017 (PeerJ 5:e2996, read 2026-12-18) waited for the anemone "to relax by extending its tentacles" after each touch and give no time; the acontia took 40–50 min to go back in | AUTHOR |
 | `retract_s` | 3.0 | s | Lam et al. 2017 (PeerJ 5:e2996, read 2026-12-18): probed "for about two to three seconds until the contraction of the body column into a ball-like shape" | FT (WebFetch) |

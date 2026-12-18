@@ -3320,3 +3320,11 @@ on 2026-12-18. The entry above stays as first frozen; these values replace it wh
   include the 5 crown cells.
 
 Still open for the owner: how light changes creeping, and letting go when starved.
+
+## 2026-12-19: the anemone's depth described as the code has it (stage 3, patch 4)
+
+Wording only, no value changes: the source of `[body].depth_min_m` (0.003 m) of
+`exaiptasia_diaphana` and section 3 of `docs/tasks/2026-12-13-aiptasia-sources.md` now say that
+the anemone's colony is as deep as its adult crown is wide, 15 mm at every stage and
+orientation (`anemone::depth_m`), so `depth_min_m` is a lower bound that does not bind;
+`adult_at_c` is unchanged.
