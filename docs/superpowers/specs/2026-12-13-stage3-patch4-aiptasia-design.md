@@ -276,6 +276,22 @@ outcome is seen.
 | Regrowth after removal | keepers' reports |
 | Polyps a new tank's rock brings | to source, else author's call |
 
+## Owner's answers of 2026-12-18 (after the sourcing, `docs/tasks/2026-12-13-aiptasia-sources.md`)
+
+These replace the text above where they differ:
+
+- **Moves:** Bedgood et al. 2020's move counts are per aquarium of eight anemones, not per
+  anemone (`move_per_h` 0.00363, about 0.6 moves a week fed).
+- **Pedal laceration: starved polyps tear more** (Clayton 1985, Bedgood et al. 2020), replacing
+  "more pieces when well fed" in Goals and section 4. A piece is torn on an hourly chance
+  `tear_per_h × (1 + tear_hunger × hunger)`, independent of moving (option A): at the cell the
+  foot left while creeping, else beside the foot. Matter only moves; a piece that cannot stand is
+  not torn.
+- **A piece gets its tentacles by age** (about 7 days, Clayton 1985), not by growth; it becomes
+  an adult by its tissue carbon.
+- **Thin tissue kept:** host 0.3 mol C per m², with the derived symbiont share.
+- Format and protocol: this patch is format 27 (26 is the Montipora's) and protocol 13.
+
 ## Left to the builder
 
 - Where the polyp list lives (`Animals` beside `foragers`, or its own) and how the polyp and its

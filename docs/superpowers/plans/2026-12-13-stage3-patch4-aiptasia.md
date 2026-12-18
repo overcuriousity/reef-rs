@@ -139,11 +139,16 @@ owner 2026-12-13), with `docs/handoff-stage3-patch4.md` section 2. Patterns to f
   - `BodyPlan::Anemone` (appended last).
   - `SpeciesDef::anemone: Option<Anemone>`.
   - `pub struct Anemone { pub polyp: String, pub foot_cells: f64, pub column_cells: f64,
-    pub crown_cells: f64, pub crown_m2_per_cell: f64, pub young_at_c: f64, pub adult_at_c: f64,
+    pub crown_cells: f64, pub crown_m2_per_cell: f64, pub young_at_days: f64, pub adult_at_c: f64,
     pub piece_share: f64, pub creep_cells_per_h: f64, pub blue_move_gain: f64,
     pub light_move_cut: f64, pub move_cells_fed: f64, pub move_cells_starved: f64,
-    pub tear_most: f64, pub regrow_chance: f64, pub let_go_per_day: f64, pub rock_brings: f64 }`.
-    Here `polyp` is the animal species' name, the back-reference.
+    pub tear_hunger: f64, pub regrow_chance: f64, pub let_go_per_day: f64, pub rock_brings: f64,
+    pub attach_per_hour: f64, pub adrift_max_days: f64 }`.
+    Here `polyp` is the animal species' name, the back-reference. Values from
+    `docs/tasks/2026-12-13-aiptasia-sources.md` sections 3.2 (with the two drift keys listed
+    after it) as revised by the owner on 2026-12-18 (`young_at_days` replaces `young_at_c`,
+    `tear_hunger` replaces `tear_most`). Task 2 checks that `cells_for` at `adult_at_c` gives the
+    sources' adult shape (crown cells among the body cells).
   - `CoralRule::Anemone` (no dials; `decide` returns `[0.0; N_OUT]` and is never called for a
     `Polyp` behaviour).
   - `CoralBehaviour::Polyp([f32; N_OUT])` (appended last): `answers` repeats the array for every
@@ -232,7 +237,7 @@ owner 2026-12-13), with `docs/handoff-stage3-patch4.md` section 2. Patterns to f
   - `pub struct PolypState { pub out: [f32; N_OUT], pub creep_dir: f32, pub creep_left: f32, pub since_touch_s: f64 }`.
   - `Animals::polyps: Vec<Polyp>`, saved, and compared in `PartialEq`.
   - `AnimalPlan::Polyp`; `Rule::Aiptasia` with
-    `dial_names() == ["ext_lit", "ext_dark", "touch_ext", "move_per_h", "hunger_move", "tear_reserve"]`.
+    `dial_names() == ["ext_lit", "ext_dark", "touch_ext", "move_per_h", "hunger_move", "tear_per_h"]`.
   - `AnimalDef::touches_anemones: bool`: file key `touches_anemones`, false by default.
   - `AnimalDef::tissue: Option<String>`: the coral species' name, required for plan `Polyp`.
     For plan `Polyp`, the file's `body`, `stage` and `food` tables are refused, and the def holds
@@ -341,8 +346,9 @@ owner 2026-12-13), with `docs/handoff-stage3-patch4.md` section 2. Patterns to f
     combine (design 4, author's call).
   - `pub fn polyp::move_cells(hunger: f32, an: &Anemone) -> f32`: from `move_cells_fed` to
     `move_cells_starved` by hunger.
-  - `pub fn polyp::tears(reserve_share: f64, d: &Dials, an: &Anemone, u: f64) -> bool`: true
-    when `reserve_share > tear_reserve` and `u < tear_most × (reserve_share − tear_reserve) / (1 − tear_reserve)`.
+  - `pub fn polyp::tear_chance_per_h(hunger: f32, d: &Dials, an: &Anemone) -> f64`:
+    `tear_per_h × (1 + tear_hunger × hunger)` (owner, 2026-12-18: starved polyps tear more,
+    once an hour and independent of moving, option A; Clayton 1985, Bedgood et al. 2020).
   - A move: once per hour (`GROW_EVERY`), a draw keyed `(seed ^ SALT_POLYP_MOVE, step, id)`
     against the hourly chance starts a creep. The direction is away from the light along the
     surface: the neighbouring surface cell with the lowest crown light, else a random
@@ -350,14 +356,18 @@ owner 2026-12-13), with `docs/handoff-stage3-patch4.md` section 2. Patterns to f
     `creep_cells_per_h` cells along the rock surface (`soft::feet_along_surface`). It moves by
     `anemone::reshape` from the new foot, with that foot's `way_out` normal, and the extension is
     held at most `touch_ext` while it moves. If it is blocked, the creep ends.
-  - Pedal laceration: when a foot step completes and `tears(...)` draws true (keyed
-    `SALT_POLYP_TEAR`), a piece is left at the cell the foot left. It is a new polyp in stage 0
+  - Pedal laceration: once an hour a draw keyed `(seed ^ SALT_POLYP_TEAR, step, id)` against
+    `tear_chance_per_h` tears a piece. It is left at the cell the foot left this hour if the
+    polyp is creeping, else at a free rock-surface cell beside the foot (first in a fixed
+    neighbour order). It is a new polyp in stage 0
     with `piece_share` of the parent's host, symbionts and reserve (each), the parent's dials
     mutated (`Dials::mutated`, `animal.mutation_sigma`), and one cell. Matter moves from the
     parent's cells in proportion and nothing is made. If the cell cannot hold it, nothing is
     torn. `Event::PolypTorn { parent: u64, piece: u64, step: u64 }`; the day's `born` counts it.
   - Growth: once an hour each polyp's colony is reshaped to `cells_for(tissue)` from its foot.
-    Its stage is set from tissue against `young_at_c` and `adult_at_c`.
+    Its stage: a piece becomes young (tentacles) at `age_s >= young_at_days` (owner,
+    2026-12-18: by age, not growth; Clayton 1985), and adult when its tissue reaches
+    `adult_at_c`.
   - Death: after `coral_step`, a polyp whose colony is no longer alive is removed from
     `polyps` (its matter already left as the dead colony's did). `Event::PolypDied { id: u64, step: u64 }`;
     the day's `died` counts it.
@@ -379,15 +389,19 @@ owner 2026-12-13), with `docs/handoff-stage3-patch4.md` section 2. Patterns to f
   - `polyp.rs`:
     - `a_hungry_polyp_moves_more_and_further`;
     - `blue_light_raises_and_white_light_lowers_the_chance`;
-    - `a_fed_polyp_tears_more_and_a_starved_one_never`.
+    - `a_starved_polyp_tears_more_than_a_fed_one`: `tear_chance_per_h` at hunger 1 is
+      `1 + tear_hunger` times that at hunger 0.
+  - `a_still_polyp_tears_a_piece_beside_its_foot`: forced tear draw, no creep: one new stage-0
+    polyp on a free surface cell beside the foot; with every neighbour taken, nothing is torn.
   - `a_creeping_polyp_moves_along_the_rock_away_from_the_light`: lamp on, one step forced into a
     creep. The new foot is a surface cell with less crown light, and tissue is unchanged.
   - `a_creep_stops_at_a_coral`.
   - `a_torn_piece_takes_its_share_and_nothing_is_made`: the parent's and the piece's tissue,
     symbionts and reserve sum to the parent's before; the piece's share is `piece_share`; the
     drift is below 1e-12.
-  - `a_piece_grows_to_young_and_adult_by_its_tissue`: stage changes when tissue is set across
-    the thresholds and the colony is reshaped.
+  - `a_piece_gets_tentacles_by_age_and_grows_adult_by_tissue`: a piece without growth turns
+    young when its age passes `young_at_days`; it turns adult when its tissue is set across
+    `adult_at_c`, and the colony is reshaped.
   - `a_dead_colony_takes_its_polyp_with_it`: the colony's reserve and tissue are set to starve
     it; after the coral step the polyp is gone, `check_shape` passes and the books close.
   - `removing_a_polyp_exports_it_or_leaves_a_regrowing_piece`: two seeds, one drawing regrowth
@@ -589,8 +603,8 @@ The author's calls this plan adds to the design's. The owner may overturn any of
   id, which stays the same through letting go and settling.
 - The rule runs every step, so a touch closes it within one step. Moves, tearing, growth and
   letting go are decided once an hour (`GROW_EVERY`).
-- Six dials: `ext_lit`, `ext_dark`, `touch_ext`, `move_per_h`, `hunger_move`, `tear_reserve`.
-  The light effects on moving, the distances, the piece share, the tearing ceiling, the
+- Six dials: `ext_lit`, `ext_dark`, `touch_ext`, `move_per_h`, `hunger_move`, `tear_per_h`.
+  The light effects on moving, the distances, the piece share, the tearing's hunger gain, the
   regrowth, the letting go and the rock's count are fixed species numbers in `[anemone]`.
 - Hunger opens it: extension is `max(base, hunger)`.
 - A sting is a full attack output (1.0) while open with a coral in reach.
