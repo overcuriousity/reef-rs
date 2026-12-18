@@ -6,6 +6,13 @@ simulation with Aiptasia was run and before any outcome was seen (changelog entr
 Aiptasia's numbers (stage 3, patch 4)"). Tasks 2 to 5 copy the three tables of section 3 into
 the species files unchanged; a value changes only with a new changelog entry.
 
+**Revised 2026-12-18 by the owner's answers** (changelog "2026-12-18: Aiptasia's numbers revised
+by the owner's answers (stage 3, patch 4)"): moves per aquarium (`move_per_h` 0.029 -> 0.00363),
+starved polyps tear more (`tear_reserve` and `tear_most` replaced by the dial `tear_per_h` and
+`[anemone].tear_hunger`, pieces per hour, not per move), a piece gets its tentacles by age
+(`young_at_c` replaced by `young_at_days` 7.0), the derived thin tissue kept. The tables below
+hold the revised values; the first frozen values are in the first changelog entry.
+
 Target conditions: a reef tank at about 25 to 26 °C under a blue-heavy reef lamp, fed by the
 keeper. Older papers call the species *Aiptasia pallida* or *A. pulchella*; all are
 *E. diaphana* today (Bedgood et al. 2020 say so for *A. pallida*).
@@ -99,7 +106,9 @@ opened (Clayton 1986 is behind a login).
 | Item | Value | Source | Access |
 |---|---|---|---|
 | Lacerates per week | starved and low symbionts 2.53 ± 0.23 per anemone per week; the other three treatments (fed, and starved with high symbionts) 1.63 ± 0.11 | BE20 | FT |
-| Feeding and laceration | "Pedal laceration was inversely related to feeding frequency" (starved, fed once and three times a week, 30 d) | CL85 | FT |
+| Lacerates, unit | per anemone: counted once at the end of week 2 for each aquarium of eight and "averaged for each aquarium", then reported as "each anemone produced an average of 2.53 ± 0.23 ... pedal lacerates per week" (starved, low symbionts). Starved anemones with high symbionts lacerated as the fed did (the 1.63 group), although they moved about three times as often | BE20 | FT |
+| Where pieces come from | "Small pieces of the pedal disc are detached from the adult and left behind"; "lacerates originate at the edge of the pedal disc" | BE20 | FT |
+| Feeding and laceration | "Pedal laceration was inversely related to feeding frequency" (starved, fed once and three times a week, 30 d; anemones kept two to a 15 ml vial, lacerates counted daily); the counts are in Fig. 1 only, not read | CL85 | FT |
 | Size and laceration | larger anemones lacerate more (BE20 Suppl. Fig. 5, from the text); Clayton and Lasker 1985 (cited) saw more lacerates in fed animals after the first four weeks | BE20 | FT (the citation not opened) |
 | Lacerate mass | symbiotic lacerate 0.106 ± 0.014 mg dry; juvenile 0.132 ± 0.018 mg; no significant change in development | CL85, Table 1 | FT |
 | Piece to juvenile | 7.07 ± 0.40 d to a juvenile with stomodeum and tentacles (lacerates starved); 91.4 ± 3.56 % survive | CL85, Table 1 | FT |
@@ -130,7 +139,9 @@ design), its crown 15 mm across. A cell's tissue area is `FINE_M × depth_m × a
 the colony as deep as it is wide (`Colony::full_depth`: 15 mm, the crown's width) and
 `area_factor` 1, a cell holds 0.003 × 0.015 = 4.5e-5 m² (a column of 5 mm across has
 π × 5 × 3 = 47 mm² per 3 mm of height: the same). The crown adds `crown_m2_per_cell` per crown
-cell. Adult tissue area: 12 × 4.5e-5 + 5 × 2.2e-4 = 1.64e-3 m². At `host_c_m2` + `sym_c_m2` =
+cell. Adult tissue area: 12 × 4.5e-5 + 5 × 2.2e-4 = 1.64e-3 m² (the 12 body cells are the foot,
+the 6 column cells and the 5 crown cells: the crown cells are among the 12 and carry
+`crown_m2_per_cell` on top of their face area; Task 2 checks this against `crown_areas`). At `host_c_m2` + `sym_c_m2` =
 0.385 mol C per m², the adult holds 6.3e-4 mol C (7.6 mg C, about 19 mg dry): a large animal
 beside BR23's "medium" ones of 5–35 mg wet, plausible for a 2.5 cm polyp (assumption). `full_depth` takes
 the width along x, so a polyp on a wall (column horizontal) would get a different depth. **Task 2 must
@@ -145,8 +156,8 @@ Pocillopora's" copies POC's value, and its source string is "assumption: as Poci
 
 | Key | Value | Unit | Source | Access |
 |---|---|---|---|---|
-| `host_c_m2` | 0.3 | mol C per m2 tissue | assumption with a derivation: an anemone's body wall and tentacles are thin, about 100 um of tissue at 10 % dry mass and 40 % carbon (assumption, not measured): 1e-4 m × 1e6 g/m3 × 0.1 × 0.4 = 4 g C = 0.33 mol C per m2. Checked against the whole animal: the adult then holds about 19 mg dry (section 3), and a lacerate's 0.106 mg dry (CL85, read 2026-12-18) is about one fine cell of tissue | DERIVED / ASSUMPTION |
-| `sym_c_m2` | 0.085 | mol C per m2 tissue | derived: about 3000 symbiont cells per ug host protein at steady state (Xiang et al. 2020, Nat Commun 11:108, read 2026-12-18), 100 pg C a cell (assumption, as POC), protein half the host's carbon at 53 % C (assumption): 0.30 ug symbiont C per 1.06 ug host C, 0.28 of host_c_m2. About 1e6 cells per cm2, as POC's. Clayton 1985 (read 2026-12-18) found symbionts 57–60 % of a lacerate's dry weight, far more; not used (his separation may underestimate the animal) | DERIVED |
+| `host_c_m2` | 0.3 | mol C per m2 tissue | owner's decision 2026-12-18 (keep the derived thin tissue). Assumption with a derivation: an anemone's body wall and tentacles are thin, about 100 um of tissue at 10 % dry mass and 40 % carbon (assumption, not measured): 1e-4 m × 1e6 g/m3 × 0.1 × 0.4 = 4 g C = 0.33 mol C per m2. Checked against the whole animal: the adult then holds about 19 mg dry (section 3), and a lacerate's 0.106 mg dry (CL85, read 2026-12-18) is about one fine cell of tissue | DERIVED / ASSUMPTION |
+| `sym_c_m2` | 0.085 | mol C per m2 tissue | owner's decision 2026-12-18 (keep the derived thin tissue). Derived: about 3000 symbiont cells per ug host protein at steady state (Xiang et al. 2020, Nat Commun 11:108, read 2026-12-18), 100 pg C a cell (assumption, as POC), protein half the host's carbon at 53 % C (assumption): 0.30 ug symbiont C per 1.06 ug host C, 0.28 of host_c_m2. About 1e6 cells per cm2, as POC's. Clayton 1985 (read 2026-12-18) found symbionts 57–60 % of a lacerate's dry weight, far more; not used (his separation may underestimate the animal) | DERIVED |
 | `sym_c_m2_max` | 0.21 | mol C per m2 tissue | assumption: 2.5 times sym_c_m2, POC's ratio of 0.25 to 0.10 | ASSUMPTION |
 | `area_factor` | 1.0 | m2 tissue per m2 of face | author's call: a column 5 mm across has 47 mm2 of surface per 3 mm of height, a cell's face times a depth of 15 mm (section 3) | AUTHOR |
 | `depth_min_m` | 0.003 | m | author's call: one fine cell, a fresh foot piece; the colony deepens with its width (`full_depth`) | AUTHOR |
@@ -199,7 +210,7 @@ Colour (Task 2): one form "brown" without host pigment: its colour is that of it
 | `column_cells` | 6.0 | fine cells of 3 mm | author's call: foot, 6 column cells and the crown row make 8 rows, 24 mm: the 2.5 cm of the mockups. Keepers: "less than an inch or two in height" (TFH); up to 5.1 cm tall (WIKI); large lab columns about 31 mm (Lam et al. 2017), all read 2026-12-18 | AUTHOR |
 | `crown_cells` | 5.0 | fine cells of 3 mm | author's call within the design's 3 to 5: a crown 15 mm across. Keepers: "an inch or two" across with tentacles out (TFH); spread up to 8 cm (WIKI) | AUTHOR |
 | `crown_m2_per_cell` | 2.2e-4 | m2 tissue per crown cell | assumption with a derivation: about 50 tentacles (up to 96, WIKI) of 10 mm length and 0.7 mm across (assumption): 50 × 10 × π × 0.7 = 1,100 mm2 over 5 crown cells | DERIVED / ASSUMPTION |
-| `young_at_c` | 4.2e-6 | mol C of tissue | author's call: 1.2 times a lacerate (3.5e-6, below). Measured: a lacerate becomes a juvenile with tentacles in 7.07 ± 0.40 d without gaining weight (0.106 to 0.132 mg dry, not significant; Clayton 1985, read 2026-12-18); one tentacle at 4–5 d, six at 5–6 d (Presnell et al. 2022, read 2026-12-18). A carbon threshold cannot give a time without growth: see "For the owner" | AUTHOR |
+| `young_at_days` | 7.0 | days from piece to young (tentacles), by age | owner's decision 2026-12-18 (by age, not by tissue). Clayton 1985 (Mar Ecol Prog Ser 21:75, Table 1, read 2026-12-18): a lacerate became a juvenile with stomodeum and tentacles in 7.07 ± 0.40 d, without gaining weight (0.106 to 0.132 mg dry, not significant), starved. Presnell et al. 2022 (PeerJ 10:e12770, read 2026-12-18): one tentacle at 4–5 d, six at 5.4 (aposymbiotic) and 6.2 d (symbiotic), starved | FT |
 | `adult_at_c` | 6.3e-4 | mol C of tissue | derived: the full adult shape's tissue (section 3): 1.64e-3 m2 × 0.385 mol C per m2 | DERIVED |
 | `piece_share` | 0.0056 | share of the parent's host, symbionts and reserve | derived: a symbiotic lacerate 0.106 mg dry (Clayton 1985, Table 1, read 2026-12-18) × 0.4 C (assumption) = 0.042 mg C = 3.5e-6 mol C, over an adult's 6.3e-4 | DERIVED |
 | `creep_cells_per_h` | 2.0 | fine cells of 3 mm per hour while creeping | author's call between two readings (read 2026-12-18): about 5 cm in 24 h under blue light (Kishimoto et al. 2023), at least 2 mm per h with pauses, and the fastest over 200 mm in 12 h, over 17 mm per h (Bedgood et al. 2020). 6 mm per h: a fed move of 16 mm takes under 3 h, a starved one of 39 mm under 7 h | AUTHOR |
@@ -207,7 +218,7 @@ Colour (Task 2): one form "brown" without host pigment: its colour is that of it
 | `light_move_cut` | 1.0 | per unit of white light (log-scaled PAR, as CIN_LIGHT) | author's call between two full texts that disagree (read 2026-12-18): Strumpen et al. 2022 measured the daily chance of a move fall from 30.3 % at 2 umol photons to 0.8 % at 101 (38 times); Bedgood et al. 2020 measured no change between their lamp (150–200 umol, white) and full darkness. With 1.0 the chance at 100 umol white light is about 0.4 of the chance in the dark. The plan's form 1 / (1 + cut × white) cannot reach 38 times between 2 and 101 umol at any cut (at most 13) | AUTHOR |
 | `move_cells_fed` | 5.25 | fine cells of 3 mm per move | Bedgood et al. 2020 (read 2026-12-18): fed 15.75 ± 6.32 mm per movement, / 3 mm | FT / DERIVED |
 | `move_cells_starved` | 13.15 | fine cells of 3 mm per move | Bedgood et al. 2020 (read 2026-12-18): starved 39.46 ± 6.97 mm per movement, / 3 mm | FT / DERIVED |
-| `tear_most` | 0.78 | chance a move tears a piece at a full reserve | derived with an assumption: Bedgood et al. 2020 (read 2026-12-18): 1.63 ± 0.11 lacerates per anemone per week (fed treatments) over 4.88 movements per week = 0.33 a move. A fed polyp's reserve share taken as 0.6 (assumption): (0.6 − 0.3) / (1 − 0.3) = 0.43 of the most, 0.33 / 0.43 = 0.78 | DERIVED / ASSUMPTION |
+| `tear_hunger` | 0.55 | gain of the hourly tearing chance at full hunger | Bedgood et al. 2020 (read 2026-12-18): starved, low-symbiont anemones 2.53 ± 0.23 lacerates per anemone per week against 1.63 ± 0.11 in the other treatments; 2.53 / 1.63 − 1 = 0.552. The starved, low-symbiont animals are taken as hunger 1 (no food, half their symbionts); starved ones with full symbionts tore as the fed did, which the hunger term gives if their symbionts keep their reserve up. Direction as Clayton 1985 (read 2026-12-18): "Pedal laceration was inversely related to feeding frequency"; owner's decision 2026-12-18: starved tears more | FT / DERIVED |
 | `regrow_chance` | 0.3 | chance a removed polyp leaves a piece that regrows | author's call: keepers say "Even a tiny speck that you might miss will likely survive and recover" (TFH) and remaining tissue "can regenerate resulting in many young anemones" (RB16), read 2026-12-18; no rate. Lacerates survive to juveniles 91 % of the time (Clayton 1985), so the chance is how often a keeper leaves a speck | AUTHOR |
 | `let_go_per_day` | 0.0015 | chance per day | Bedgood et al. 2020 (read 2026-12-18): fed anemones detached 1.04 ± 0.68 % a week, 0.0104 / 7 = 0.0015 a day (starved 22.4 % a week, 0.032 a day: not used, the field has no hunger term). "rarely" (Lam et al. 2017) | FT / DERIVED |
 | `rock_brings` | 3.0 | adult polyps per new tank | author's call: "a few" (owner, design section 6). Keepers: they come "as hitchhikers on live rock and coral specimens" (TFH, read 2026-12-18), no number | AUTHOR |
@@ -217,7 +228,7 @@ Not in the plan's `Anemone` struct, but read by the drift path for a piece adrif
 
 | Key | Value | Unit | Source | Access |
 |---|---|---|---|---|
-| `attach_per_hour` | 0.7 | chance per tank hour while touching rock with room | derived: detached anemones "tumbled around the aquarium for several minutes to hours, and reattached" (Bedgood et al. 2020, read 2026-12-18); 0.7 an hour gives a mean of under an hour adrift | FT / AUTHOR |
+| `attach_per_hour` | 0.7 | chance per tank hour while touching rock with room | author's call after Bedgood et al. 2020 (read 2026-12-18): detached anemones "tumbled around the aquarium for several minutes to hours, and reattached". `coral/drift.rs` spreads the hourly chance over the hour's 360 steps (1 − (1 − 0.7)^(1/360) a step), a hazard of −ln(0.3) = 1.2 an hour: a mean of 0.83 h adrift while touching rock with room (1.4 h if the chance were drawn once an hour) | FT / AUTHOR |
 | `adrift_max_days` | 2.0 | days | assumption, as xenia's: no anemone adrift for days was observed; one not attached after two days dies | ASSUMPTION |
 
 ### 3.3 `animals/aiptasia/species.toml` (Task 3)
@@ -226,14 +237,28 @@ The polyp rule's six dials. A dial's start comes from a source or is marked; its
 author's call (inherited-dial range, as the trochus's). The hourly chance of a move is
 `move_per_h × (1 + hunger_move × hunger) × (1 + blue_move_gain × blue_share) / (1 + light_move_cut × white_light)` (plan, Task 5).
 
+**The tearing rule (revised 2026-12-18, frozen; replaces the plan's `tears()` with its reserve
+threshold).** Pieces come **per hour, independent of moves**: once an hour a polyp tears a
+piece with the chance `tear_per_h × (1 + tear_hunger × hunger)`, `hunger` as in the move chance
+(0 fed, 1 starved). The piece takes `piece_share` of the parent's host tissue, symbionts and
+reserve and is set on a free rock-surface fine cell beside the foot (the edge of the pedal
+disc); while the polyp creeps, that is the cell the foot has just left. If no such cell can hold
+it, nothing is torn. Matter only moves. Why per hour and not per move, from the full texts:
+(1) under the per-aquarium move count a fed anemone lacerates 1.63 times a week but moves 0.61
+times, so a per-move rule would need about 2.7 pieces a move; (2) starved anemones with full
+symbionts moved about three times as often as fed ones but lacerated no more (BE20), so pieces
+do not follow moves; (3) BE20 describe pieces "detached from the adult and left behind" at "the
+edge of the pedal disc", and CL85 counted lacerates daily from anemones kept two to a 15 ml
+vial, with little room to travel. The second option is under "For the owner".
+
 | Dial | Start | Min | Max | Unit | Source of the start | Access |
 |---|---|---|---|---|---|---|
 | `ext_lit` | 0.95 | 0.05 | 1.0 | extension output share in light | author's call, as the corals' (they open in light; design section 4, accepted by the owner) | AUTHOR |
 | `ext_dark` | 0.5 | 0.05 | 1.0 | extension output share in darkness | author's call: "partly closed in the dark when fed" (design section 4); hunger opens it further (plan, Task 4) | AUTHOR |
 | `touch_ext` | 0.05 | 0.001 | 0.5 | extension output share after touch or high stress | Lam et al. 2017 (read 2026-12-18): touched, the column contracts "into a ball-like shape"; 0.05 as the corals' | FT / AUTHOR |
-| `move_per_h` | 0.029 | 0.0029 | 0.29 | chance per hour of starting a move, fed, without light effects | Bedgood et al. 2020 (read 2026-12-18): 4.88 movements per week fed, / 168 h. Their animals moved as much in three days of darkness as under their lamp, so this is the rate without the light terms. Range: a tenth to ten times. See "For the owner": per anemone or per aquarium of eight | FT / DERIVED |
-| `hunger_move` | 2.33 | 0.0 | 10.0 | gain of the move chance at full hunger | Bedgood et al. 2020 (read 2026-12-18): starved 16.25 against fed 4.88 movements a week, 16.25 / 4.88 − 1 | FT / DERIVED |
-| `tear_reserve` | 0.3 | 0.05 | 0.95 | reserve share below which the foot does not tear | author's call: `reserve_keep` / `reserve_max` (0.3 / 1.0): it tears only from reserve above what it keeps (the design: the energy decides). The sources say the reverse for starvation: see "For the owner" | AUTHOR |
+| `move_per_h` | 0.00363 | 0.000363 | 0.0363 | chance per hour of starting a move, fed, without light effects | owner's decision 2026-12-18: Bedgood et al. 2020 (read 2026-12-18) read per aquarium of eight: 4.88 movements per week fed / 8 anemones / 168 h = 0.003631. Their animals moved as much in three days of darkness as under their lamp, so this is the rate without the light terms. Range: a tenth to ten times (author's call) | FT / DERIVED |
+| `hunger_move` | 2.33 | 0.0 | 10.0 | gain of the move chance at full hunger | Bedgood et al. 2020 (read 2026-12-18): starved 16.25 against fed 4.88 movements a week, 16.25 / 4.88 − 1 (the same per aquarium or per anemone: both counts share the divisor) | FT / DERIVED |
+| `tear_per_h` | 0.0097 | 0.00097 | 0.097 | chance per hour of tearing a piece, fed | Bedgood et al. 2020 (read 2026-12-18): 1.63 ± 0.11 lacerates per anemone per week (fed, and starved with full symbionts), / 168 h = 0.009702. Replaces `tear_reserve` (owner's decision 2026-12-18: starved tears more). Range: a tenth to ten times (author's call) | FT / DERIVED |
 
 Other keys of the animal file (Task 3):
 
@@ -246,42 +271,39 @@ Other keys of the animal file (Task 3):
 ## 4. For the owner
 
 Questions the sources and the design do not settle. Each value above is frozen as written; a
-change before Task 5 uses it needs only a changelog entry, no rerun.
+change before Task 5 uses it needs only a changelog entry, no rerun. Items 1, 3, 4 and 6 were
+answered by the owner on 2026-12-18; items 2, 5 and 7 stay open, and the form of the tearing
+rule (item 3, option A frozen) is new.
 
-1. **Moves per anemone or per aquarium (BE20).** BE20 counted "the number of anemone
-   movements within a replicate (aquarium)" of eight anemones, and report 4.88 a week fed and
-   16.25 starved. The design read them per anemone (frozen so: `move_per_h` 0.029). Per anemone
-   they give a fed polyp 77 mm of path a week, but the same paper reports 3.03 mm per anemone
-   per week fed and 14.47 starved (25 and 44 times less). Per aquarium (0.61 and 2.03 moves per
-   anemone a week, `move_per_h` 0.0036) the two numbers come within about 3 to 6 times. The
-   per-aquarium reading fits better; it makes a fed polyp creep about 1 cm a week instead of
-   8 cm. `hunger_move` is the same either way. ST22 (fed weekly) saw a move of 5 mm or more on
-   9 % of days, most of them in dim light, which is closer to the per-aquarium reading.
+1. **Moves per anemone or per aquarium (BE20). Decided 2026-12-18: per aquarium.** BE20
+   counted "the number of anemone movements within a replicate (aquarium)" of eight anemones:
+   4.88 a week fed and 16.25 starved. Per anemone these give 77 mm of path a week fed against
+   the paper's own 3.03 mm per anemone per week; per aquarium about 10 mm, within 3 to 6 times.
+   `move_per_h` 0.029 -> 0.00363; `hunger_move` 2.33 unchanged.
 2. **How light changes creeping.** ST22: strongly (38 times fewer moves from 2 to 101 µmol
    photons); BE20: not at all (150–200 µmol white light against darkness); KI23: blue light
    makes them move, other colours not. The frozen `light_move_cut` 1.0 and `blue_move_gain` 1.0
    are a compromise; the plan's form cannot reach ST22's 38 times.
-3. **Laceration and hunger.** Both full texts say starvation raises laceration: CL85, "Pedal
-   laceration was inversely related to feeding frequency"; BE20, most lacerates in the starved,
-   low-symbiont treatment (2.53 against 1.63 a week). The owner's decision (more pieces when
-   well fed, from its energy; no outbreak mode) is what the plan builds: a starved polyp never
-   tears. Clayton and Lasker 1985 (cited, not opened) saw fed animals lacerate more after four
-   weeks, and BE20 found larger animals lacerate more, which supports the owner's rule over
-   months. Under reading 1's per-aquarium count a fed anemone tears 2.7 pieces per move, more
-   than one: pieces would then have to come off between moves too (BE20: "typically in
-   conjunction with" travelling).
-4. **Tentacles come by time, not growth.** A lacerate becomes a juvenile with tentacles in about
-   7 days without gaining weight (CL85; PR22: 5 to 6 days). The plan sets the stage by tissue
-   carbon (`young_at_c`, frozen at 1.2 times a lacerate): a piece that cannot grow (dark,
-   starved) never gets its tentacles. An age threshold (7 days) would follow the sources.
+3. **Laceration and hunger. Decided 2026-12-18: starved tears more** (CL85, BE20; this reverses
+   the design's "well fed tears more"). The form is not settled by the sources; two options:
+   - **A, frozen: per hour, independent of moves.** `tear_per_h` 0.0097 (dial) ×
+     (1 + `tear_hunger` 0.55 × hunger). Fed 1.63 pieces a week, starved 2.53, whatever the
+     polyp's moves; pieces at the edge of the foot, or at the cell the foot left while it creeps.
+     Reasons in section 3.3.
+   - **B: per move only.** Each move leaves `n` pieces at the cells the foot passes, `n` = 1.63 /
+     0.61 = 2.7 fed and 2.53 / 2.03 = 1.25 starved (per-aquarium moves); a dial `tear_per_move`
+     2.7 with a fixed hunger factor 0.46 at full hunger. It ties every piece to creeping, as the
+     keepers' picture of pieces left along a path, but it makes a starved polyp tear fewer
+     pieces per move and gives a polyp that does not move no pieces at all, against CL85's vials.
+   Clayton and Lasker 1985 (cited by BE20, not opened) saw fed animals lacerate more after four
+   weeks, and BE20 found larger animals lacerate more; neither is in option A (a larger polyp
+   does not tear more often).
+4. **Tentacles by age. Decided 2026-12-18.** `young_at_c` 4.2e-6 mol C -> `young_at_days` 7.0
+   (CL85 7.07 d; PR22 5 to 6 d). The adult stage stays by tissue carbon (`adult_at_c`).
 5. **Letting go and hunger.** BE20: fed 1 % a week, starved 22 % a week. The `[anemone]` field
    has one value (the fed one, 0.0015 a day). A hunger term would follow the source.
-6. **Thin tissue.** `host_c_m2` 0.3 is a fifth of the corals' 1.5, from an assumed tissue
-   thickness, and `sym_c_m2` is 0.28 of it (corals 0.07): per carbon, Aiptasia is four times
-   more symbiont than a coral, so it gains much more from light. CL85 measured symbionts at
-   57–60 % of a lacerate's dry weight, which would make it more again. Alternatively it could
-   take the corals' numbers unchanged (1.5 and 0.10; the adult would then hold 2.6e-3 mol C,
-   31 mg C, about 80 mg dry: four times the derived 19 mg).
+6. **Thin tissue. Decided 2026-12-18: keep the derived values** (`host_c_m2` 0.3, `sym_c_m2`
+   0.085).
 7. **The sting** (`reach_cells` 1, `attack_rate` 0.1 a day) and **regrowth** (0.3) and **the
    rock's polyps** (3) are the author's calls; no measured number was found.
 

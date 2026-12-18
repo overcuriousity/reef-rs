@@ -3287,3 +3287,36 @@ existing species file or in the default parameters changes. Tasks 2 to 5 copy th
   the design's rule that only a well-fed polyp tears; tentacles come in about 7 days without
   growth, while the plan sets the stage by tissue carbon; letting go 20 times more often when
   starved, while the field has one value; the thin tissue (`host_c_m2` a fifth of the corals').
+
+## 2026-12-18: Aiptasia's numbers revised by the owner's answers (stage 3, patch 4)
+
+Written before any simulation with Aiptasia was run and before any outcome was seen. The owner
+answered four of the questions in `docs/tasks/2026-12-13-aiptasia-sources.md` ("For the owner")
+on 2026-12-18. The entry above stays as first frozen; these values replace it where named.
+
+- **Moves are counted per aquarium of eight** (owner). Bedgood et al. 2020 counted movements
+  "within a replicate (aquarium)"; per anemone they would give 25 times the paper's own distance
+  per anemone. Dial `move_per_h` **0.029 → 0.00363** per h (4.88 / 8 / 168), range
+  **0.0029–0.29 → 0.000363–0.0363**. `hunger_move` 2.33 unchanged (16.25 / 4.88 − 1 either way).
+- **Starved polyps tear more** (owner; Clayton 1985, "Pedal laceration was inversely related to
+  feeding frequency"; Bedgood et al. 2020). This reverses the design's "well fed tears more".
+  The rule is now per hour, independent of moves: chance `tear_per_h × (1 + tear_hunger ×
+  hunger)` once an hour, the piece set beside the foot (the cell the foot left while creeping);
+  nothing is torn where no cell can hold it. Dial `tear_reserve` 0.3 (0.05–0.95) **removed**,
+  replaced by dial **`tear_per_h` 0.0097** per h (0.00097–0.097; 1.63 lacerates per anemone per
+  week, Bedgood et al. 2020, / 168). `[anemone].tear_most` 0.78 **removed**, replaced by
+  **`tear_hunger` 0.55** (2.53 / 1.63 − 1, starved with low symbionts against the rest, per
+  anemone). Per move was rejected: under the per-aquarium count a fed anemone lacerates 2.7
+  times per move, and starved anemones with full symbionts moved three times as often as fed
+  ones but lacerated no more. A per-move option is kept for the owner in the sources file.
+- **A piece gets its tentacles by age** (owner). `[anemone].young_at_c` 4.2e-6 mol C
+  **removed**, replaced by **`young_at_days` 7.0** (Clayton 1985: 7.07 ± 0.40 d to a juvenile,
+  no weight gained; Presnell et al. 2022: 5 to 6 d). The adult stage stays by tissue carbon
+  (`adult_at_c` 6.3e-4 mol C).
+- **The derived thin tissue is kept** (owner): `host_c_m2` 0.3 and `sym_c_m2` 0.085 unchanged,
+  their sources now say "owner's decision 2026-12-18".
+- Wording only: `attach_per_hour` 0.7 gives a mean of 0.83 h adrift, since `coral/drift.rs`
+  spreads it over an hour's steps (1.4 h if drawn once an hour). The adult's 12 body cells
+  include the 5 crown cells.
+
+Still open for the owner: how light changes creeping, and letting go when starved.
