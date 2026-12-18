@@ -13,17 +13,28 @@ carbon. The tissue half is a colony in `Corals::colonies` with `BodyPlan::Anemon
 symbionts, uptake, catch, attack, books). The coral step does not decide for it; it takes the
 outputs `out` that the polyp's rule wrote. The new code is the body's shape on the fine grid
 (`coral/anemone.rs`), the rule and its life events (`animal/polyp.rs`), the joins between the
-two halves, format 26, the wire picture and the sprite.
+two halves, format 27, the wire picture and the sprite.
 
 **Tech Stack:** Rust workspace (`reef-core`, `reef`). Saves are postcard, with each old format
 frozen in `crates/reef-core/src/save/vN.rs`. The page is in `crates/reef/client/js/` with node
 tests in `crates/reef/client-tests/`. Release builds only.
 
+**Corrections of 2026-12-18 (before Task 1).** The plan was written before master gained the
+plating Montipora (format 26) and the coral-colour work (protocol 12). Corrected throughout:
+Aiptasia is **format 27** (format 26 frozen in `save/v26.rs`) and **protocol 13**; the built-in
+coral species are four, `["pocillopora_damicornis", "pulsing_xenia", "montipora_capricornis",
+"exaiptasia_diaphana"]` (the order in `coral/species.rs::built_in`); every match on `BodyPlan` and
+`CoralRule` covers `StonyPlating`/`Montipora` as well as the anemone. A polyp stings a Montipora
+as it stings any coral (the attack step does not look at the victim's plan; a stony cell stripped
+of tissue is left as bare skeleton, as for Pocillopora), and the Montipora does not sting back
+(its `reach_cells` is 0: no sweepers). Corals do not touch polyps (design 4: only animals do).
+New changelog entries go at the end of `docs/params-changelog.md`, after the 2026-12-13 entries.
+
 **Spec:** `docs/superpowers/specs/2026-12-13-stage3-patch4-aiptasia-design.md` (approved by the
 owner 2026-12-13), with `docs/handoff-stage3-patch4.md` section 2. Patterns to follow:
 - the amphipod plan (`docs/superpowers/plans/2026-12-11-stage3-patch3b-amphipods.md`): species
   file, rule, format bump with the old format frozen, sprite;
-- `World::seed_rock_trochus` (`world.rs:1268`): an animal from live rock;
+- `World::seed_rock_trochus` (in `world.rs`; search by name, line numbers move): an animal from live rock;
 - `coral/drift.rs`: pieces adrift.
 
 ## Global Constraints
@@ -106,8 +117,8 @@ owner 2026-12-13), with `docs/handoff-stage3-patch4.md` section 2. Patterns to f
   - days from piece to tentacles (young) and to adult;
   - regrowth chance after removal (keepers' reports);
   - polyps a new tank's rock brings.
-- [ ] **Step 2: Freeze.** Add a changelog entry "2026-12-13: Aiptasia's numbers (stage 3,
-  patch 4)" listing every value. It says the values were frozen before any outcome was seen.
+- [ ] **Step 2: Freeze.** Add a changelog entry "2026-12-18: Aiptasia's numbers (stage 3,
+  patch 4)" at the end of the changelog, after the 2026-12-13 entries, listing every value. It says the values were frozen before any outcome was seen.
 - [ ] **Step 3: Commit** `docs/tasks/2026-12-13-aiptasia-sources.md docs/params-changelog.md`
   with "Patch 4: Aiptasia's numbers, sourced and frozen".
 
@@ -153,7 +164,9 @@ owner 2026-12-13), with `docs/handoff-stage3-patch4.md` section 2. Patterns to f
 
 - [ ] **Step 1: Write the failing tests.**
   - In `coral/species.rs`: `the_anemone_species_loads_and_validates`. Built-in names become
-    `["pocillopora_damicornis", "pulsing_xenia", "exaiptasia_diaphana"]`; the anemone has
+    `["pocillopora_damicornis", "pulsing_xenia", "montipora_capricornis", "exaiptasia_diaphana"]`
+    (`built_in` today pairs each species file with its `stock.bin`; the anemone has no stock, so
+    its entry holds an empty `stock`, and nothing reads a stock for it); the anemone has
     `plan == BodyPlan::Anemone`, `stony.is_none()`, `soft.is_none()`, `dials.is_empty()`,
     `anemone.polyp == "aiptasia"`, and `rule == CoralRule::Anemone`.
     `an_anemone_plan_needs_an_anemone_table`: a copy of the file without `[anemone]` is refused.
@@ -170,7 +183,8 @@ owner 2026-12-13), with `docs/handoff-stage3-patch4.md` section 2. Patterns to f
       occupancy.
   - In `coral/brain.rs`: `polyps_neither_feel_nor_sting_polyps`. Two anemone colonies side by
     side give `foreign()` all zeros and `contacts()` empty. An anemone beside a xenia gives
-    contacts both ways when both have reach.
+    contacts both ways when both have reach. An anemone beside a Montipora (reach 0) gives
+    contacts from the anemone to the Montipora only.
   - In `coral/mod.rs`: `anemone_cells_do_not_count_against_the_patch_limit`, where `n_patches()`
     is unchanged by an anemone colony. Also `the_shop_cannot_place_an_anemone`: `add_frag` of
     the anemone species is refused. And `a_frag_cannot_be_set_into_a_polyp`: an anemone
@@ -184,15 +198,19 @@ owner 2026-12-13), with `docs/handoff-stage3-patch4.md` section 2. Patterns to f
   - Write `sheet.toml` as xenia's: short labels and values.
   - In `validate`: `plan == Anemone` ⇔ `anemone.is_some()`, with `stony` and `soft` both
     `None`.
-  - Anemone colonies' cells are marked `SOFT` in the occupancy (no new kind). `check` accepts
-    this.
+  - Anemone colonies' cells are marked `SOFT` in the occupancy (no new kind): the occupancy
+    kind match in `coral/mod.rs` (`StonyBranching | StonyPlating` → `CORAL`/`DEAD`,
+    `SoftStalked` → `SOFT`) gains `Anemone` → `SOFT`. `check` accepts this.
+  - Every other match on `BodyPlan` or `CoralRule` (`coral/rule.rs`, `controller.rs`,
+    `skeleton.rs`, `species.rs`, the `reef` crate's `serve/frame.rs`) covers the anemone beside
+    Montipora; none uses a wildcard that would let the anemone through as a stony coral.
   - `patch_envs` adds `anemone::crown_areas` where it adds the soft crowns.
   - `foreign` and `contacts` skip a pair when both colonies are anemones.
   - `grow_corals`, `spawn_corals`, `drift::let_go` and the hatchery's species loop skip anemone
     colonies and species by plan. `let_go` already needs `soft`, so it skips them on its own.
 - [ ] **Step 4: Run the tests again; they pass.** Then run the whole `cargo test -p reef-core --release`:
-  existing tests that list the built-in coral species change to three names, and nothing else
-  changes.
+  existing tests that list the built-in coral species change to four names (the count 3 → 4 in
+  `the_built_in_species_load_and_validate`), and nothing else changes.
 - [ ] **Step 5: Commit** "Patch 4: the anemone body plan, its species file and its shape on the grid".
 
 ### Task 3: The animal half: `Polyp`, the species, the joins
@@ -284,6 +302,9 @@ owner 2026-12-13), with `docs/handoff-stage3-patch4.md` section 2. Patterns to f
     and fed it is `ext_dark`; in the dark and hungry (`hunger = 1`) it is 1.
   - `a_touch_closes_it_to_touch_ext`.
   - `it_stings_only_a_coral_in_reach_and_only_when_open`.
+  - `a_polyp_beside_montipora_stings_it_and_is_not_stung_back`: after one coral step the
+    Montipora cells in reach have lost tissue, the polyp's cells none, and the drift is below
+    1e-12.
   - `it_bleaches_as_a_coral_does`: the expel output equals `CoralRule::Pocillopora`'s for the
     same stress.
   - `an_amphipod_beside_it_closes_it_fast_and_it_reopens_slowly`: a polyp at full extension and
@@ -387,11 +408,17 @@ owner 2026-12-13), with `docs/handoff-stage3-patch4.md` section 2. Patterns to f
 - [ ] **Step 4: Run the tests again; they pass.** Then run the full core suite.
 - [ ] **Step 5: Commit** "Patch 4: Aiptasia creeps, tears off pieces, grows, dies, lets go and can be removed".
 
-### Task 6: Arrival and format 26
+### Task 6: Arrival and format 27
 
 **Files:**
-- Create: `crates/reef-core/src/save/v25.rs`
-- Modify: `crates/reef-core/src/save/mod.rs` (`VERSION = 26`, `upgrade_v25_to_v26`, the format list comment)
+- Create: `crates/reef-core/src/save/v26.rs`
+- Modify: `crates/reef-core/src/save/mod.rs` (`VERSION = 27`, `upgrade_v26_to_v27`, the format list comment)
+- Modify: `crates/reef-core/src/save/v25.rs`: it reads the live `crate::animal::Animals`, which
+  gains `polyps`, so it takes `v26::Animals` instead; its `missing_species` adds the program's
+  species the tank lacks, which would now include the anemone, so it leaves out species with
+  `plan == Anemone` (format 26 knew three). `upgrade_v25_to_v26` then writes
+  `v26::World::from_world(world)` as the earlier steps write their next format, instead of
+  `world.to_bytes()`.
 - Modify: `crates/reef-core/src/world.rs` (`seed_rock_polyps`, `create_with`)
 
 **Interfaces:**
@@ -410,13 +437,16 @@ owner 2026-12-13), with `docs/handoff-stage3-patch4.md` section 2. Patterns to f
     - Returns the number placed.
   - `create_with` calls `seed_rock_polyps(an.rock_brings as usize, false)` after
     `seed_rock_trochus`. `create_without_rock_foragers` (hatchery side worlds) seeds none.
-  - `v25::NOTE`: "format 25 upgraded to 26: Aiptasia joins the tank (the anemone coral species
+  - `v26::NOTE`: "format 26 upgraded to 27: Aiptasia joins the tank (the anemone coral species
     and the polyp animal); one adult polyp is put on lit live rock, paid from the rock's dead
     material, and none where too little dead material lies; nothing else changes".
-  - `v25::upgrade(old) -> World`. The frozen types:
+  - `v26::upgrade(old) -> World`. The frozen types:
     - `Animals` without `polyps`;
     - `SpeciesDef` without `anemone`;
-    - `Corals` holding those frozen species, as `v24` freezes what changed.
+    - `Corals` holding those frozen species, as `v25` freezes what changed.
+    - Animal species are not saved (`World::from_bytes` fills `animals.defs` from the program),
+      so the `aiptasia` animal def, `touches_anemones` and `tissue` need no upgrade; the new
+      animal species is appended last so stored `species` indices keep their meaning.
 
     The upgrade appends the program's anemone coral species to `corals.species`, sets `polyps`
     empty, then calls `seed_rock_polyps(1, true)`.
@@ -428,32 +458,40 @@ owner 2026-12-13), with `docs/handoff-stage3-patch4.md` section 2. Patterns to f
       unchanged (on top).
     - `a_hatchery_world_brings_no_polyps`.
   - `save/mod.rs`:
-    - `a_format_25_tank_gets_one_polyp_paid_from_its_dead_material`: write a small world as
-      format 25 (`write_as`), load it, and expect `notes == [v25::NOTE]`, one polyp, an anemone
-      species in `corals.species`, `inventory()` equal to the format-25 world's (the books
+    - `a_format_26_tank_gets_one_polyp_paid_from_its_dead_material`: write a small world as
+      format 26 (`write_as`), load it, and expect `notes == [v26::NOTE]`, one polyp, an anemone
+      species in `corals.species`, `inventory()` equal to the format-26 world's (the books
       close: the polyp's matter is what the pores lost), and `check_shape` passing.
-    - `a_format_25_tank_without_dead_material_gets_none`.
+    - `a_format_26_tank_without_dead_material_gets_none`.
+    - `a_format_25_tank_reads_through_26_to_27`: notes `[v25::NOTE, v26::NOTE]`; Montipora is
+      added by the first step and the anemone by the second, each once.
+    - Existing tests: `format_27_is_refused` becomes `format_28_is_refused`; every
+      migration-notes vector gains `v26::NOTE` at its end; asserts that the last note is
+      `v25::NOTE` now expect `v26::NOTE`; `built_in()[2]` checks keep pointing at Montipora.
     - `a_tank_with_polyps_in_every_state_reads_back_the_same`: one polyp creeping, one piece and
       one adrift. Save and load with `to_bytes`/`from_bytes`; the worlds are equal; 20 further
       steps on each are equal.
-  - The existing single `reef migrate` binary test in the `reef` crate keeps passing at format 26.
-- [ ] **Step 2: Run them**: `cargo test -p reef-core --release polyp format_25`. They fail.
+  - The existing single `reef migrate` binary test in the `reef` crate keeps passing at format 27
+    (its species list compares against `built_in()`, which now holds four).
+- [ ] **Step 2: Run them**: `cargo test -p reef-core --release polyp format_2`. They fail.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run the tests again; they pass.** Then run both suites (the `reef` crate holds
   the migrate test).
-- [ ] **Step 5: Commit** "Patch 4: live rock brings Aiptasia; format 26 gives an existing tank one polyp".
+- [ ] **Step 5: Commit** "Patch 4: live rock brings Aiptasia; format 27 gives an existing tank one polyp".
 
 ### Task 7: The server: picture, inspector, shop, corals' lists
 
 **Files:**
 - Create: `crates/reef/src/serve/polyps.rs`
 - Modify: `crates/reef/src/serve/pictures.rs` (`TAG_POLYPS`, `N_TAGS`, `WIRE_ORDER`)
-- Modify: `crates/reef/src/serve/wire.rs` (`PROTOCOL = 12`, the format comment)
-- Modify: `crates/reef/src/serve/corals.rs` (colony rows and shapes leave anemone colonies out)
+- Modify: `crates/reef/src/serve/wire.rs` (`PROTOCOL = 13`, the test that pins it, the format comment)
+- Modify: `crates/reef/src/serve/corals.rs` (colony rows and shapes leave anemone colonies out;
+  stony branching and plating colonies are sent as today)
 - Modify: `crates/reef/src/serve/inspect.rs` (inspect a polyp)
 - Modify: `crates/reef/src/serve/maintenance.rs` (feeding counts anemone colonies as colonies)
 - Modify: the shop's species lists (corals: not the anemone; animals: not the polyp; `sold` stays false)
-- Modify: `crates/reef/src/hatch/` (skip species with `plan == Anemone`)
+- Modify: `crates/reef/src/hatch/` (skip species with `plan == Anemone`: the name check refuses it,
+  as it has no network to hatch; Pocillopora, Xenia and Montipora are hatched as today)
 
 **Interfaces:**
 - Consumes: `Animals::polyps`, `Corals::is_anemone`.
@@ -474,7 +512,7 @@ owner 2026-12-13), with `docs/handoff-stage3-patch4.md` section 2. Patterns to f
   - `inspect.rs`: `a_polyp_is_inspected_by_its_id`.
   - Shop and hatchery: `the_shop_sells_no_aiptasia`, `the_hatchery_skips_the_anemone`.
 - [ ] **Step 2: Run** `cargo test -p reef --release polyp anemone aiptasia`; they fail.
-- [ ] **Step 3: Implement.** Bump `PROTOCOL` to 12 here and in `client/js/protocol.js` together.
+- [ ] **Step 3: Implement.** Bump `PROTOCOL` from 12 to 13 here and in `client/js/protocol.js` together.
 - [ ] **Step 4: Run the tests again; they pass.** Then run the full `reef` suite.
 - [ ] **Step 5: Commit** "Patch 4: the server sends Aiptasia as an animal".
 
@@ -558,4 +596,4 @@ The author's calls this plan adds to the design's. The owner may overturn any of
 - A sting is a full attack output (1.0) while open with a coral in reach.
 - A torn piece that cannot stand is not torn. A regrowth that cannot stand leaves nothing.
 - Removing an adrift polyp takes its piece, exported.
-- The polyps picture is a new tag with 16 bytes per polyp. Protocol 12.
+- The polyps picture is a new tag with 16 bytes per polyp. Protocol 13.
