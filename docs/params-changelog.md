@@ -3236,3 +3236,54 @@ cause search", follow-up). Owner, 2026-12-13: panes are real; copepods on aquari
 common sight. The target of about 1 % out at noon and 5 % at midnight (2026-12-11) now holds for
 the amphipods only. Tisbe's `pool.emerge_per_day`, `hide_per_day` and `night_emerge` stay as
 solved.
+
+## 2026-12-18: Aiptasia's numbers (stage 3, patch 4)
+
+Written and frozen before any simulation with Aiptasia was run and before any outcome was seen.
+Design: `docs/superpowers/specs/2026-12-13-stage3-patch4-aiptasia-design.md`; sources, how each
+was read, and the derivations: `docs/tasks/2026-12-13-aiptasia-sources.md`. No value in an
+existing species file or in the default parameters changes. Tasks 2 to 5 copy these values into
+`species/exaiptasia_diaphana/species.toml` and `animals/aiptasia/species.toml` unchanged.
+
+- **Read in full** (2026-12-18): Bedgood et al. 2020 (Mar. Biol. 167; until now a snippet),
+  Clayton 1985 (Mar. Ecol. Prog. Ser. 21:75), Strumpen et al. 2022 (Symbiosis 86:293; until now
+  a snippet); through WebFetch: Presnell et al. 2022 (PeerJ 10:e12770), Kishimoto et al. 2023
+  (Sci. Rep. 13:17857), Lam et al. 2017 (PeerJ 5:e2996), Xiang et al. 2020 (Nat. Commun.
+  11:108), Bolzan and Roark 2023, Allen-Waller et al. 2024. Keepers' pages: TFH Magazine
+  (Fatherree), reefbuilders.com (Ehlers 2016).
+- **`[body]`, sourced or derived:** `retract_s` 3 s (closes to a ball within 2 to 3 s of
+  touch, Lam et al. 2017); `sym_c_m2` 0.085 mol C per m² (about 3000 symbionts per µg host
+  protein, Xiang et al. 2020, with 100 pg C a cell and protein half the host's carbon assumed);
+  `host_c_m2` 0.3 mol C per m² (an assumed 100 µm of thin tissue, checked against Clayton's
+  lacerate mass); `temp_max` 32 °C (between a photosynthesis optimum of 26.4 °C and 34 °C used
+  to strip the symbionts). Author's calls: `extend_s` 1800 s (reopens over tens of minutes, no
+  time read), `area_factor` 1.0, `depth_min_m` 0.003, `reach_cells` 1 (no sweepers; the crown
+  cells are the tentacles), `attack_rate` 0.1 per day (half of Pocillopora's). `sym_c_m2_max`
+  0.21 keeps Pocillopora's ratio. Every other `[body]` value is Pocillopora's, marked as an
+  assumption, `catch_copepods` 1e-4 among them (no measurement of its prey capture opened).
+  One colour form, "brown", without host pigment.
+- **`[anemone]`:** `foot_cells` 1 (pedal disc 3 to 5 mm, Strumpen et al. 2022),
+  `column_cells` 6 and `crown_cells` 5 (8 rows, 24 mm tall, crown 15 mm; author's call on the
+  shape), `crown_m2_per_cell` 2.2e-4 m² (about 50 tentacles of 10 × 0.7 mm, assumed),
+  `adult_at_c` 6.3e-4 mol C (the full shape's tissue), `piece_share` 0.0056 (a lacerate
+  0.106 mg dry, Clayton 1985), `young_at_c` 4.2e-6 mol C (1.2 lacerates; author's call),
+  `move_cells_fed` 5.25 and `move_cells_starved` 13.15 (15.75 and 39.46 mm a move, Bedgood et
+  al. 2020), `creep_cells_per_h` 2 (6 mm an hour, between 2 and 17 mm an hour read; author's
+  call), `blue_move_gain` 1.0 and `light_move_cut` 1.0 (author's calls between Kishimoto et al.
+  2023, Strumpen et al. 2022 and Bedgood et al. 2020), `tear_most` 0.78 (1.63 lacerates a week
+  over 4.88 moves, Bedgood et al. 2020, at an assumed fed reserve share of 0.6),
+  `let_go_per_day` 0.0015 (fed 1.04 % a week, Bedgood et al. 2020), `regrow_chance` 0.3 and
+  `rock_brings` 3 (author's calls). If anemone pieces adrift need them: `attach_per_hour` 0.7
+  (reattached after minutes to hours, Bedgood et al. 2020) and `adrift_max_days` 2 (as xenia's).
+- **The polyp's dials** (start, min, max): `ext_lit` 0.95 (0.05, 1.0), `ext_dark` 0.5 (0.05,
+  1.0), `touch_ext` 0.05 (0.001, 0.5), `move_per_h` 0.029 per h (0.0029, 0.29; 4.88 moves a
+  week fed, Bedgood et al. 2020, as fast in the dark as under their lamp), `hunger_move` 2.33
+  (0, 10; 16.25 starved against 4.88 fed), `tear_reserve` 0.3 (0.05, 0.95; author's call:
+  reserve_keep over reserve_max). `represents` 1; `scent` [0.2, -0.4, 0.5, 0.3] (author's call).
+- **Open for the owner** (sources file, "For the owner"): whether Bedgood's move counts are per
+  anemone or per aquarium of eight (the per-aquarium reading fits the paper's own distance per
+  anemone better and would make `move_per_h` 0.0036); Strumpen's strong suppression of moving
+  by light against Bedgood's none; both full texts find more laceration when starved, against
+  the design's rule that only a well-fed polyp tears; tentacles come in about 7 days without
+  growth, while the plan sets the stage by tissue carbon; letting go 20 times more often when
+  starved, while the field has one value; the thin tissue (`host_c_m2` a fifth of the corals').
