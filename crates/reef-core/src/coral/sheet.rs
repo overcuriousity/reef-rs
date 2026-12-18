@@ -62,6 +62,7 @@ pub fn built_in(name: &str) -> Option<Sheet> {
         "pocillopora_damicornis" => include_str!("../../species/pocillopora_damicornis/sheet.toml"),
         "pulsing_xenia" => include_str!("../../species/pulsing_xenia/sheet.toml"),
         "montipora_capricornis" => include_str!("../../species/montipora_capricornis/sheet.toml"),
+        "exaiptasia_diaphana" => include_str!("../../species/exaiptasia_diaphana/sheet.toml"),
         _ => return None,
     };
     Some(Sheet::from_toml(text).unwrap_or_else(|e| panic!("{name}: sheet.toml: {e}")))

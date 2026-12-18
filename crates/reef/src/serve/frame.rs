@@ -995,7 +995,7 @@ mod tests {
     fn hello_names_the_species() {
         let w = world();
         let h = hello(&w, 20);
-        assert_eq!(h.species.len(), 3);
+        assert_eq!(h.species.len(), 4);
         let mont = h.species.iter().find(|s| s.name == "montipora_capricornis").expect("Montipora");
         assert_eq!(mont.plan, reef_core::coral::species::BodyPlan::StonyPlating);
         assert_eq!(mont.forms.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), vec!["orange", "green", "purple"]);

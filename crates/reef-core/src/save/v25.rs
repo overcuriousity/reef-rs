@@ -124,6 +124,7 @@ impl SpeciesDef {
             body: self.body,
             stony: self.stony.map(|s| s.upgrade(hit)),
             soft: self.soft,
+            anemone: None,
             stock: self.stock,
             sheet: Default::default(),
         }
@@ -178,7 +179,8 @@ impl Corals {
 
     pub(crate) fn from_current(c: crate::coral::Corals) -> Corals {
         Corals {
-            species: c.species.iter().map(SpeciesDef::from_current).collect(),
+            // (no format before 27 knew an anemone)
+            species: c.species.iter().filter(|d| d.plan != crate::coral::species::BodyPlan::Anemone).map(SpeciesDef::from_current).collect(),
             colonies: c.colonies,
             next_id: c.next_id,
             adrift: c.adrift,

@@ -311,10 +311,16 @@ fn hatch_route(species: &str) -> Result<HatchRoute, String> {
             }
         });
     }
-    if reef_core::coral::species::built_in().iter().any(|d| d.name == species) {
-        Ok(HatchRoute::Coral)
-    } else {
-        Err(format!("there is no coral species {species:?}"))
+    match reef_core::coral::species::built_in().iter().find(|d| d.name == species).map(|d| d.plan) {
+        Some(reef_core::coral::species::BodyPlan::Anemone) => {
+            Err(format!("{species} is an anemone: its polyps' dials evolve in the tank; it has no hatchery"))
+        }
+        Some(
+            reef_core::coral::species::BodyPlan::StonyBranching
+            | reef_core::coral::species::BodyPlan::StonyPlating
+            | reef_core::coral::species::BodyPlan::SoftStalked,
+        ) => Ok(HatchRoute::Coral),
+        None => Err(format!("there is no coral species {species:?}")),
     }
 }
 
@@ -860,6 +866,8 @@ mod tests {
         assert_eq!(run(cli).unwrap_err(), "trochus is a rule species: its dials evolve in the tank; it has no hatchery");
         assert!(!out.exists());
         assert_eq!(hatch_route("pocillopora_damicornis"), Ok(HatchRoute::Coral));
+        assert_eq!(hatch_route("montipora_capricornis"), Ok(HatchRoute::Coral));
+        assert!(hatch_route("exaiptasia_diaphana").unwrap_err().contains("is an anemone"));
         let _ = std::fs::remove_dir_all(root);
     }
 }

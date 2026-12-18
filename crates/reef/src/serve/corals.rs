@@ -250,7 +250,11 @@ pub fn state(world: &World, full: &[f64; N_BANDS]) -> Vec<u8> {
     for (i, c) in sent_colonies(world).iter().enumerate().filter(|(_, c)| c.alive) {
         let sp = &cs.species[c.species as usize];
         let area = c.patch_area_m2(sp);
-        let crowns = sp.soft.as_ref().map(|so| soft::crown_areas(c, so));
+        let crowns = sp
+            .soft
+            .as_ref()
+            .map(|so| soft::crown_areas(c, so))
+            .or_else(|| sp.anemone.as_ref().map(|an| reef_core::coral::anemone::crown_areas(c, an)));
         let light = world.face_light(i);
         for (k, cell) in c.cells.iter().enumerate().filter(|(_, cell)| cell.host_c > 0.0) {
             let a = area + crowns.as_ref().map_or(0.0, |cr| cr[k]);

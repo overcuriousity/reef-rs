@@ -2356,8 +2356,13 @@ impl World {
         let sp = &self.corals.species[c.species as usize];
         let fine = self.fine(c.layer);
         let area = c.patch_area_m2(sp);
-        // a soft coral's polyps add tissue area to its stalks' top rows
-        let crowns = sp.soft.as_ref().map(|so| crown_areas(c, so));
+        // a soft coral's polyps add tissue area to its stalks' top rows, an anemone's tentacles
+        // to its crown cells
+        let crowns = sp
+            .soft
+            .as_ref()
+            .map(|so| crown_areas(c, so))
+            .or_else(|| sp.anemone.as_ref().map(|an| crate::coral::anemone::crown_areas(c, an)));
         let half = c.depth_m / 2.0 / self.cfg.depth_m;
         let middle = crate::config::DRAW_DEPTH[c.layer as usize];
         let span = (middle - half, middle + half);
@@ -3015,7 +3020,8 @@ impl World {
         for i in 0..self.corals.colonies.len().min(sensed.exprs.len()) {
             let c = &self.corals.colonies[i];
             let sp = &self.corals.species[c.species as usize];
-            if sp.stony.is_none() || !c.alive {
+            // (an anemone's polyp breeds by its own rule, not as a coral)
+            if sp.stony.is_none() || sp.plan == crate::coral::BodyPlan::Anemone || !c.alive {
                 continue;
             }
             let areas: Vec<f64> = sensed.envs[i].iter().map(|e| e.area_m2).collect();
@@ -3651,11 +3657,15 @@ impl World {
     /// Once an hour, in colony order: every living stony colony tries its tips
     /// (`coral::skeleton::grow`) and every living soft colony fits its stalks to its tissue
     /// (`coral::soft::reshape`); a stalk that starts far from its colony leaves it
-    /// (`coral::breed::split`). Colonies added in the turn wait for the next. Returns whether
-    /// any shape changed.
+    /// (`coral::breed::split`). Colonies added in the turn wait for the next; anemones' colonies
+    /// are left to their polyps. Returns whether any shape changed.
     pub(crate) fn grow_corals(&mut self) -> bool {
         let mut changed = false;
         for i in 0..self.corals.colonies.len() {
+            // an anemone's body follows its polyp (`coral::anemone::reshape`), not this
+            if self.corals.is_anemone(&self.corals.colonies[i]) {
+                continue;
+            }
             let room = self.params.coral.max_patches.saturating_sub(self.corals.n_patches());
             let layer = self.corals.colonies[i].layer;
             let (grid, behind, light) = match layer {
@@ -5097,7 +5107,7 @@ mod tests {
     fn a_new_world_has_every_species_and_no_colony() {
         let w = new_world(2);
         let names: Vec<&str> = w.corals.species.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, ["pocillopora_damicornis", "pulsing_xenia", "montipora_capricornis"]);
+        assert_eq!(names, ["pocillopora_damicornis", "pulsing_xenia", "montipora_capricornis", "exaiptasia_diaphana"]);
         assert!(w.corals.colonies.is_empty());
         assert_eq!(w.corals.next_id, 1);
         for (occ, grid) in w.corals.occ.iter().zip([&w.grid, &w.front]) {

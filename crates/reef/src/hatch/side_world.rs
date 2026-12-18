@@ -621,7 +621,8 @@ pub fn evaluate_behaviour(
     let mut world = base.clone();
     let placeholder = match behaviour {
         reef_core::coral::controller::CoralBehaviour::Network(net) => net.clone(),
-        reef_core::coral::controller::CoralBehaviour::Rule(_) => reef_core::coral::brain::naive_net(),
+        reef_core::coral::controller::CoralBehaviour::Rule(_)
+        | reef_core::coral::controller::CoralBehaviour::Polyp(_) => reef_core::coral::brain::naive_net(),
     };
     match place_at(&mut world, species, &placeholder, at) {
         Ok(id) => {

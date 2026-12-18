@@ -747,7 +747,8 @@ mod tests {
         let (back, from, notes) = load_noted(&path).unwrap();
         assert_eq!((from, notes), (25, vec![v25::NOTE.to_string()]));
         let names: Vec<&str> = back.corals.species.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, ["pocillopora_damicornis", "pulsing_xenia", "montipora_capricornis"]);
+        // (and the program's anemone, added by the upgrade's last step)
+        assert_eq!(names, ["pocillopora_damicornis", "pulsing_xenia", "montipora_capricornis", "exaiptasia_diaphana"]);
         assert_eq!(back.corals.species[2], crate::coral::species::built_in()[2]);
         assert_eq!(back.corals.species[0].stony.as_ref().unwrap().level_deg, 0.0, "Pocillopora grows as before");
         let mut expected = w.clone();
@@ -1077,6 +1078,9 @@ mod tests {
         assert_eq!((from, notes), (15, vec![v15::NOTE.to_string(), v16::NOTE.to_string(), v17::NOTE.to_string(), v18::NOTE.to_string(), v19::NOTE.to_string(), v20::NOTE.to_string(), v21::NOTE.to_string(), v22::NOTE.to_string(), v23::NOTE.to_string(), v24::NOTE.to_string(), v25::NOTE.to_string()]));
         let (expected, _) = v20::upgrade(v21::World::from_world(w)).upgrade();
         let (mut expected, _) = v22::World::from_world(expected).upgrade();
+        // the program's species the tank did not know join it (format 25 to 26)
+        let added = v25::missing_species(&expected.corals.species);
+        expected.corals.species.extend(added);
         worms_as_upgraded(&mut expected, &back);
         assert!(back.to_bytes() == expected.to_bytes(), "only the documented upgrades change it");
         assert!(back.animals.foragers.iter().all(|f| !f.a.on_face));

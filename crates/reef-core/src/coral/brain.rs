@@ -221,8 +221,10 @@ impl Corals {
 
     /// For every cell of every colony: 1 if a living cell (`host_c > 0`) of another living
     /// colony stands in the same layer within the species' `body.reach_cells`, else 0. Bare
-    /// interior cells (`host_c <= 0`) neither sense nor trigger foreign contact.
+    /// interior cells (`host_c <= 0`) neither sense nor trigger foreign contact, and an
+    /// anemone's polyp does not feel another polyp (design, section 4).
     pub fn foreign(&self) -> Vec<Vec<f32>> {
+        let anemone: Vec<bool> = self.colonies.iter().map(|c| self.is_anemone(c)).collect();
         // who stands where: the colony's index + 1, per layer
         let mut owner: [Vec<u32>; 2] = [0, 1].map(|l| vec![0; self.occ[l].w * self.occ[l].h]);
         for (i, c) in self.colonies.iter().enumerate().filter(|(_, c)| c.alive) {
@@ -243,6 +245,8 @@ impl Corals {
                 if !c.alive || reach <= 0.0 {
                     return vec![0.0; c.cells.len()];
                 }
+                // whether the colony of `o` (index + 1) is felt: not itself, not a polyp by a polyp
+                let felt = |o: u32| o != 0 && o != i as u32 + 1 && !(anemone[i] && anemone[o as usize - 1]);
                 let far = reach.floor() as i64;
                 c.cells
                     .iter()
@@ -256,7 +260,7 @@ impl Corals {
                             for x in (cx - far).max(0)..=(cx + far).min(w - 1) {
                                 let o = owner[(y * w + x) as usize];
                                 let d2 = ((x - cx).pow(2) + (y - cy).pow(2)) as f64;
-                                found |= o != 0 && o != i as u32 + 1 && d2 <= reach * reach;
+                                found |= felt(o) && d2 <= reach * reach;
                             }
                         }
                         if found { 1.0 } else { 0.0 }
@@ -268,8 +272,10 @@ impl Corals {
 
     /// Every pair of living patches (`host_c > 0`) of two living colonies of one layer where
     /// the victim stands within the attacker's species' `reach_cells` (Euclidean, in fine
-    /// cells), sorted.
+    /// cells), sorted. Two anemones' polyps are never a pair: polyps do not sting polyps
+    /// (design, section 4).
     pub fn contacts(&self) -> Vec<Contact> {
+        let anemone: Vec<bool> = self.colonies.iter().map(|c| self.is_anemone(c)).collect();
         // who stands where: the colony's index + 1 and the cell's index, per layer
         let mut owner: [Vec<(u32, u32)>; 2] = [0, 1].map(|l| vec![(0, 0); self.occ[l].w * self.occ[l].h]);
         for (i, c) in self.colonies.iter().enumerate().filter(|(_, c)| c.alive) {
@@ -298,7 +304,8 @@ impl Corals {
                     for x in (cx - far).max(0)..=(cx + far).min(w - 1) {
                         let (o, victim) = owner[(y * w + x) as usize];
                         let d2 = ((x - cx).pow(2) + (y - cy).pow(2)) as f64;
-                        if o != 0 && o != i as u32 + 1 && d2 <= reach * reach {
+                        let polyps = o != 0 && anemone[i] && anemone[o as usize - 1];
+                        if o != 0 && o != i as u32 + 1 && !polyps && d2 <= reach * reach {
                             contacts.push(Contact { attacker: (i as u32, k as u32), victim: (o - 1, victim) });
                         }
                     }
@@ -638,5 +645,36 @@ mod tests {
         assert_eq!(cs.contacts().len(), 4);
         cs.colonies[1].alive = false;
         assert_eq!(cs.contacts(), vec![]);
+    }
+
+    #[test]
+    fn polyps_neither_feel_nor_sting_polyps() {
+        let mut cs = corals();
+        let species = |cs: &Corals, plan: crate::coral::BodyPlan| cs.species.iter().position(|d| d.plan == plan).unwrap() as u16;
+        let (anemone, xenia, montipora) = (
+            species(&cs, crate::coral::BodyPlan::Anemone),
+            species(&cs, crate::coral::BodyPlan::SoftStalked),
+            species(&cs, crate::coral::BodyPlan::StonyPlating),
+        );
+        assert!(cs.species[anemone as usize].body.reach_cells >= 1.0);
+        assert_eq!(cs.species[montipora as usize].body.reach_cells, 0.0);
+        // two polyps side by side: nothing felt, no sting
+        let mut a = colony(&mut cs, Layer::Rock, 5, 2); // x 5, 6
+        let mut b = colony(&mut cs, Layer::Rock, 7, 2); // x 7, 8
+        a.species = anemone;
+        b.species = anemone;
+        cs.colonies = vec![a, b];
+        assert_eq!(cs.foreign(), vec![vec![0.0, 0.0], vec![0.0, 0.0]]);
+        assert_eq!(cs.contacts(), vec![]);
+        // a polyp beside a xenia: both ways once both reach
+        cs.species[xenia as usize].body.reach_cells = 1.0;
+        cs.colonies[1].species = xenia;
+        let at = |a: (u32, u32), v: (u32, u32)| Contact { attacker: a, victim: v };
+        assert_eq!(cs.contacts(), vec![at((0, 1), (1, 0)), at((1, 0), (0, 1))]);
+        assert_eq!(cs.foreign(), vec![vec![0.0, 1.0], vec![1.0, 0.0]]);
+        // a polyp beside a Montipora, which has no reach: the polyp stings, the Montipora not
+        cs.colonies[1].species = montipora;
+        assert_eq!(cs.contacts(), vec![at((0, 1), (1, 0))]);
+        assert_eq!(cs.foreign(), vec![vec![0.0, 1.0], vec![0.0, 0.0]]);
     }
 }

@@ -908,6 +908,7 @@ fn colony(world: &World, id: u32) -> Result<Value, InspectError> {
     let controller = match &c.behaviour {
         reef_core::coral::controller::CoralBehaviour::Network(_) => "network",
         reef_core::coral::controller::CoralBehaviour::Rule(_) => "rule",
+        reef_core::coral::controller::CoralBehaviour::Polyp(_) => "polyp",
     };
     let mut v = json!({
         "id": c.id,

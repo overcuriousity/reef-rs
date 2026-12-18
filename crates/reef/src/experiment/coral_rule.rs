@@ -163,6 +163,10 @@ fn run_side_worlds(
     let mut behaviours = BTreeMap::new();
     for species in 0..reference.corals.species.len() {
         let def = &reference.corals.species[species];
+        // an anemone has no stock and no rule of its own: its polyps decide for it
+        if def.plan == reef_core::coral::species::BodyPlan::Anemone {
+            continue;
+        }
         let tank = Tank::of(reference, species)?;
         let base = side_world::side_world_of(seed, &water, Some(&tank));
         let site = side_world::site_for(&base, species, Some(&tank))?;
@@ -373,8 +377,11 @@ mod tests {
                     assert!(value.is_finite());
                 }
             }
-            assert_eq!(network.side_world_score.len(), original.corals.species.len());
-            assert_eq!(rule.side_world_score.len(), original.corals.species.len());
+            // every coral species, not the anemone, which has no rule or stock of its own
+            let corals = original.corals.species.iter().filter(|d| d.plan != reef_core::coral::species::BodyPlan::Anemone).count();
+            assert_eq!(corals, 3);
+            assert_eq!(network.side_world_score.len(), corals);
+            assert_eq!(rule.side_world_score.len(), corals);
             assert!(network.side_world_score.values().chain(rule.side_world_score.values()).all(|v| v.is_finite()));
         }
         assert_eq!(report.means.len(), 2);

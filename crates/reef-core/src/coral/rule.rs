@@ -15,6 +15,9 @@ pub enum CoralRule {
     /// The plating Montipora: Pocillopora's rule without attack and without brooding
     /// (design 2026-12-12-montipora-design.md).
     Montipora,
+    /// The glass anemone: no dials and no decisions here. Its colony's behaviour is
+    /// `CoralBehaviour::Polyp`, the outputs its polyp's rule wrote, so `decide` is never asked.
+    Anemone,
 }
 
 impl CoralRule {
@@ -23,6 +26,7 @@ impl CoralRule {
             CoralRule::Pocillopora => &["ext_lit", "ext_dark", "touch_ext", "feed_gain"],
             CoralRule::Xenia => &["ext_lit", "ext_dark", "touch_ext", "feed_gain", "pulse_lit", "pulse_dark"],
             CoralRule::Montipora => &["ext_lit", "ext_dark", "touch_ext", "feed_gain"],
+            CoralRule::Anemone => &[],
         }
     }
 
@@ -35,6 +39,9 @@ impl CoralRule {
         const PULSE_DARK: usize = 5;
         let d = &d.0;
         let mut o = [0.0; N_OUT];
+        if self == CoralRule::Anemone {
+            return o;
+        }
         let lit = x[CIN_LIGHT] >= 0.05;
         let mut extend = if lit { d[EXT_LIT] } else { d[EXT_DARK] };
         extend *= 0.5 + 0.5 * (1.0 - (-x[CIN_FLOW]).exp());
