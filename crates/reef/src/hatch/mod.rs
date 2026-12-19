@@ -10,7 +10,7 @@ use std::path::Path;
 
 use rayon::prelude::*;
 use reef_core::World;
-use reef_core::coral::species::{built_in, read_stock, write_stock};
+use reef_core::coral::species::{BodyPlan, built_in, read_stock, write_stock};
 use reef_core::net::Net;
 
 pub use side_world::{Behaviour, Lived, Settings, Site, Tank, disturbances, evaluate, side_world};
@@ -53,6 +53,10 @@ fn check(s: &Settings, species: &[String]) -> Result<usize, String> {
     let Some(index) = species.iter().position(|name| *name == s.species) else {
         return Err(format!("there is no coral species {:?} (known: {})", s.species, species.join(", ")));
     };
+    // an anemone has no network to hatch: its polyps' dials evolve in the tank
+    if built_in().iter().any(|d| d.name == s.species && d.plan == BodyPlan::Anemone) {
+        return Err(format!("{} is an anemone: its polyps' dials evolve in the tank; it has no hatchery", s.species));
+    }
     if s.population == 0 {
         return Err("--population must be at least 1".into());
     }
@@ -420,6 +424,21 @@ mod tests {
         let (world, _) = base();
         assert_eq!(seeded_for(&world, 0), seeded_net(false));
         assert_eq!(seeded_for(&world, 1), seeded_net(true));
+    }
+
+    #[test]
+    fn the_hatchery_skips_the_anemone() {
+        let (world, good) = base();
+        let mut s = good.clone();
+        s.species = "exaiptasia_diaphana".into();
+        let err = run_from(&world, &s, &mut |_| ()).unwrap_err();
+        assert!(err.contains("is an anemone"), "{err}");
+        assert!(run(&s, &mut |_| ()).unwrap_err().contains("is an anemone"), "the name check refuses it before any world is made");
+        // the corals with a network are hatched as before
+        for name in ["pocillopora_damicornis", "pulsing_xenia", "montipora_capricornis"] {
+            s.species = name.into();
+            assert!(check(&s, &built_in().into_iter().map(|d| d.name).collect::<Vec<_>>()).is_ok(), "{name}");
+        }
     }
 
     #[test]

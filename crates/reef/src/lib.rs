@@ -74,4 +74,32 @@ pub(crate) mod test_world {
         w.add_frag(1, 0, Layer::Front, x3, y3).unwrap();
         w
     }
+
+    /// The small tank of `seed` at midnight with one adult Aiptasia polyp, half the adult's
+    /// tissue, standing on a rock top of the rock layer (animal species `aiptasia`).
+    pub fn with_polyp(seed: u64) -> World {
+        use reef_core::coral::FREE;
+        let mut w = small(seed, 0);
+        let sp = w.animals.defs.iter().position(|d| d.name == "aiptasia").expect("the tank knows aiptasia") as u16;
+        let tissue_name = w.animals.defs[sp as usize].tissue.clone().unwrap();
+        let an = w.corals.species.iter().find(|d| d.name == tissue_name).unwrap().anemone.clone().unwrap();
+        let foot = {
+            let fine = w.fine(Layer::Rock);
+            w.rock_sites()
+                .into_iter()
+                .find(|&(x, y)| {
+                    x >= 3
+                        && x + 3 < fine.occ.w
+                        && y > 10
+                        && fine.is_rock(x, y + 1)
+                        && (0..9).all(|k| (x - 2..=x + 2).all(|xx| fine.is_water(xx, y - k) && fine.occ.get(xx, y - k) == FREE))
+                })
+                .expect("the small tank has a rock top for a polyp")
+        };
+        let dials = reef_core::behaviour::starting_dials(&w.animals.defs[sp as usize].dials);
+        let tissue = 0.5 * an.adult_at_c;
+        w.new_polyp(sp, Layer::Rock, foot, 0.0, 0.8 * tissue, 0.2 * tissue, 0.1 * tissue, dials, reef_core::animal::polyp::STAGE_ADULT)
+            .unwrap();
+        w
+    }
 }

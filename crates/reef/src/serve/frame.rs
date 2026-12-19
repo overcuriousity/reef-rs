@@ -13,7 +13,7 @@ use serde::Serialize;
 
 use super::corals::{self, ColonyRow, FLOW_FULL_M_S, SpeciesRow};
 use super::pictures::{
-    Pictures, TAG_ANIMALS, TAG_CORAL_STATE, TAG_CURRENT, TAG_FILMS, TAG_GLASS, TAG_KINDS, TAG_LIGHT, TAG_SHAPES,
+    Pictures, TAG_ANIMALS, TAG_CORAL_STATE, TAG_CURRENT, TAG_FILMS, TAG_GLASS, TAG_KINDS, TAG_LIGHT, TAG_POLYPS, TAG_SHAPES,
     WIRE_ORDER,
 };
 use super::wire::PROTOCOL;
@@ -297,6 +297,11 @@ impl Frame {
         let animals = super::animals::picture(world);
         if differs(TAG_ANIMALS, &animals) {
             pictures.set(TAG_ANIMALS, Arc::new(animals));
+        }
+        // the polyps are compared the same way
+        let polyps = super::polyps::picture(world);
+        if differs(TAG_POLYPS, &polyps) {
+            pictures.set(TAG_POLYPS, Arc::new(polyps));
         }
         // The current changes once a tank day, when the day's solve of the water takes effect
         // (`World::pending_flow`). It is compared with what viewers hold on every frame that may

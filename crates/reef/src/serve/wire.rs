@@ -1,8 +1,17 @@
 //! Frames as messages on the wire, the protocol version, and the HTTP API.
 //!
-//! Protocol 11. Fields and routes may be added under the same protocol number; the number
+//! Protocol 13. Fields and routes may be added under the same protocol number; the number
 //! rises when a field changes meaning or goes away; clients ignore fields they do not know.
 //! (Messages too may be added, and are ignored the same way.)
+//!
+//! What changed from protocol 12 (Aiptasia; stage 3, patch 4):
+//! - Picture 9 is the polyps: where every settled Aiptasia polyp stands (see the tags below). A
+//!   page of protocol 12 would ignore it and show a tank without them; the number rises so that
+//!   it says so instead.
+//! - The frame's `colonies`, the shapes and the coral state leave an anemone's colonies out (its
+//!   polyp is the picture's, not a coral's), and a polyp adrift is no piece of the colonies.
+//! - `GET /api/animal/{id}` answers a polyp (`"kind":"polyp"`); `GET /api/species` lists no
+//!   anemone and no polyp.
 //!
 //! Added within protocol 11 (copepod pools, 2026-12-10): `readings` gains `larvae_n`, the
 //! drifting eggs and larvae per m³ of open water; `GET /api/cell` answers `"copepods"`
@@ -170,8 +179,17 @@
 //!   down; tiles at the right and bottom edges are cut by the tank. A tile with no water behind
 //!   it (sand or rock of the front layer against the pane) is clear. Sent with the films.
 //!
+//! - 9 polyps: `u32 n`, then per polyp not adrift, in the order of the tank's list, 16 bytes,
+//!   little-endian: `id` (u32, its low 32 bits), `x`, `y` (u16, the foot's fine cell), `layer`
+//!   (u8, 0 rock, 1 front), `stage` (u8, 0 piece, 1 young, 2 adult), `normal` (i8, the rock's
+//!   outward normal at the foot as a stalk's angle: radians × 127 / π, 0 straight up, positive
+//!   to the right), `ext` (u8, the crown's mean extension, 0..1 as 0..255), `sym` (u8, the
+//!   symbionts' carbon over the species' full density on its whole tissue area, capped at 255),
+//!   `cells` (u8, the fine cells its body covers), `flags` (u8, bit 0 creeping, bit 1 stinging)
+//!   and one byte of padding.
+//!
 //! Order: a frame's pictures come straight after its text, in the order kinds, films, light,
-//! shapes, coral state, current, animals, glass (those it carries), and never before the text that announces
+//! shapes, coral state, current, animals, glass, polyps (those it carries), and never before the text that announces
 //! them; nothing else comes between. The step in a picture's
 //! header is the step of some earlier or equal frame (where the picture was made, not
 //! necessarily the frame it comes with); clients must not interpret it. A
@@ -611,7 +629,7 @@ use super::corals::ColonyRow;
 use super::frame::{Frame, Hello, Mode, Readings, StrainRow};
 use super::pictures::WIRE_ORDER;
 
-pub const PROTOCOL: u32 = 12;
+pub const PROTOCOL: u32 = 13;
 
 /// One frame, ready to send to every viewer.
 pub struct Encoded {
@@ -842,10 +860,10 @@ mod tests {
     }
 
     #[test]
-    fn protocol_is_12() {
-        assert_eq!(PROTOCOL, 12);
+    fn protocol_is_13() {
+        assert_eq!(PROTOCOL, 13);
         let v: Value = serde_json::from_str(&encode_hello(&hello(&world(), 20))).unwrap();
-        assert_eq!(v["protocol"], 12);
+        assert_eq!(v["protocol"], 13);
         assert_eq!(v["glass_tile"], 4);
         assert_eq!(v["animal_species"][0]["name"], "tisbe");
         assert_eq!(v["animal_species"][0]["plan"], "Swarm");

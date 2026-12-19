@@ -112,12 +112,12 @@ async fn the_page_is_served() {
     let page = r.text().await.unwrap();
     assert!(page.contains(r#"<canvas id="tank">"#), "the view is the main page");
     assert!(page.contains(r#"src="js/main.js""#));
-    // the diagnostic page, under its own name, reads protocol 12 and shows a rock cell's inside
+    // the diagnostic page, under its own name, reads protocol 13 and shows a rock cell's inside
     let r = reqwest::get(format!("http://{}/diag.html", server.addr)).await.unwrap();
     assert_eq!(r.status(), 200);
     let page = r.text().await.unwrap();
     assert!(page.contains("stream"));
-    assert!(page.contains("const PROTOCOL = 12;"), "the page checks for protocol 12");
+    assert!(page.contains("const PROTOCOL = 13;"), "the page checks for protocol 13");
     assert!(page.contains("c.inside"), "the page shows the inside");
     let r = reqwest::get(format!("http://{}/no-such-file.js", server.addr)).await.unwrap();
     assert_eq!(r.status(), 404);
@@ -125,12 +125,12 @@ async fn the_page_is_served() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn hello_says_protocol_12() {
+async fn hello_says_protocol_13() {
     let server = start(TestOptions::default()).await;
     let mut ws = connect(&server).await;
     let hello = next_text(&mut ws).await;
     assert_eq!(hello["t"], "hello");
-    assert_eq!(hello["protocol"], 12);
+    assert_eq!(hello["protocol"], 13);
     server.shutdown().await;
 }
 
@@ -140,22 +140,22 @@ async fn a_viewer_gets_hello_then_full_state() {
     let mut ws = connect(&server).await;
     let hello = next_text(&mut ws).await;
     assert_eq!(hello["t"], "hello");
-    assert_eq!(hello["protocol"], 12);
+    assert_eq!(hello["protocol"], 13);
     assert_eq!(hello["max_viewers"], 7);
     let frame = next_text(&mut ws).await;
     assert_eq!(frame["t"], "frame");
     assert_eq!(frame["step"], 0);
     // the frame says which pictures follow, kinds, films, light, coral shapes, coral state,
-    // current, animals and glass, and they do, in that order
-    assert_eq!(frame["pictures"], json!([6, 1, 2, 3, 4, 5, 7, 8]));
+    // current, animals, glass and polyps, and they do, in that order
+    assert_eq!(frame["pictures"], json!([6, 1, 2, 3, 4, 5, 7, 8, 9]));
     let mut tags = Vec::new();
-    for _ in 0..8 {
+    for _ in 0..9 {
         match next_msg(&mut ws).await {
             Message::Binary(b) => tags.push(b[0]),
             other => panic!("expected a picture, got {other:?}"),
         }
     }
-    assert_eq!(tags, [6, 1, 2, 3, 4, 5, 7, 8]);
+    assert_eq!(tags, [6, 1, 2, 3, 4, 5, 7, 8, 9]);
     server.shutdown().await;
 }
 
@@ -179,15 +179,15 @@ async fn a_viewer_joining_later_still_gets_the_pictures() {
     assert_eq!(hello["t"], "hello");
     let frame = next_text(&mut late).await;
     assert_eq!(frame["step"].as_u64().unwrap(), step);
-    assert_eq!(frame["pictures"], json!([6, 1, 2, 3, 4, 5, 7, 8]));
+    assert_eq!(frame["pictures"], json!([6, 1, 2, 3, 4, 5, 7, 8, 9]));
     let mut tags = Vec::new();
-    for _ in 0..8 {
+    for _ in 0..9 {
         match next_msg(&mut late).await {
             Message::Binary(b) => tags.push(b[0]),
             other => panic!("expected a picture, got {other:?}"),
         }
     }
-    assert_eq!(tags, [6, 1, 2, 3, 4, 5, 7, 8]);
+    assert_eq!(tags, [6, 1, 2, 3, 4, 5, 7, 8, 9]);
     server.shutdown().await;
 }
 

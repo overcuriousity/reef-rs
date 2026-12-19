@@ -12,6 +12,7 @@ pub mod lifecycle;
 pub mod living;
 pub mod maintenance;
 pub mod pictures;
+pub mod polyps;
 pub mod runin;
 pub mod sim;
 pub mod store;

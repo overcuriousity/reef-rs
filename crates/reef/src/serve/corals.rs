@@ -98,10 +98,16 @@ pub fn kinds(world: &World) -> Vec<u8> {
 }
 
 /// The colonies of the tank, in the order the tank keeps them, then the pieces adrift, in the
-/// order the tank keeps them. A piece holds no cells; its layer is 1 (front) while it is in
+/// order the tank keeps them, without the anemones' (their polyps are the polyps picture's). A piece holds no cells; its layer is 1 (front) while it is in
 /// the front layer's slabs, else 0.
 pub fn colonies(world: &World) -> Vec<ColonyRow> {
-    let on_rock = world.corals.colonies.iter().zip(world.colony_currents()).map(|(c, flow)| ColonyRow {
+    let on_rock = world
+        .corals
+        .colonies
+        .iter()
+        .zip(world.colony_currents())
+        .filter(|(c, _)| !world.corals.is_anemone(c))
+        .map(|(c, flow)| ColonyRow {
         id: c.id,
         species: c.species,
         form: c.form,
@@ -111,7 +117,7 @@ pub fn colonies(world: &World) -> Vec<ColonyRow> {
         flow,
         adrift: None,
     });
-    let adrift = world.corals.adrift.iter().map(|p| ColonyRow {
+    let adrift = world.corals.adrift.iter().filter(|p| !is_anemone_species(world, p.species)).map(|p| ColonyRow {
         id: p.id,
         species: p.species,
         form: p.form,
@@ -122,6 +128,11 @@ pub fn colonies(world: &World) -> Vec<ColonyRow> {
         adrift: Some(Adrift { x: p.x, y: p.y, depth: p.depth }),
     });
     on_rock.chain(adrift).collect()
+}
+
+/// Whether species `species` of the corals' list is an anemone's tissue.
+fn is_anemone_species(world: &World, species: u16) -> bool {
+    world.corals.species.get(usize::from(species)).is_some_and(|sp| sp.plan == BodyPlan::Anemone)
 }
 
 /// The shapes picture. `u32 n_cells`, then per cell 8 bytes: `x, y: u16` (fine cells),
@@ -138,7 +149,7 @@ pub fn colonies(world: &World) -> Vec<ColonyRow> {
 /// cells, stalks and tips). The tank's patch limit keeps it far below; a debug build stops.
 pub fn shapes(world: &World) -> Vec<u8> {
     let cs = &world.corals;
-    let colonies = sent_colonies(world);
+    let colonies: Vec<&reef_core::coral::Colony> = sent_colonies(world).into_iter().map(|(_, c)| c).collect();
     let n_cells: usize = colonies.iter().map(|c| c.cells.len()).sum();
     let mut out = Vec::with_capacity(8 + 8 * n_cells);
     out.extend_from_slice(&(n_cells as u32).to_le_bytes());
@@ -199,11 +210,13 @@ pub fn shapes(world: &World) -> Vec<u8> {
 /// 16 bits.
 const MOST_SENT: usize = u16::MAX as usize;
 
-/// The colonies the shapes and state pictures hold: the first `MOST_SENT`.
-fn sent_colonies(world: &World) -> &[reef_core::coral::Colony] {
-    let all = &world.corals.colonies;
-    debug_assert!(all.len() <= MOST_SENT, "{} colonies", all.len());
-    &all[..all.len().min(MOST_SENT)]
+/// The colonies the shapes and state pictures hold: the first `MOST_SENT` that are no
+/// anemone's, each with its index in `Corals::colonies` (the tank's own numbering, which the
+/// light of a colony's cells is kept by); the pictures number them by their place in this list.
+fn sent_colonies(world: &World) -> Vec<(usize, &reef_core::coral::Colony)> {
+    let corals: Vec<_> = world.corals.colonies.iter().enumerate().filter(|(_, c)| !world.corals.is_anemone(c)).collect();
+    debug_assert!(corals.len() <= MOST_SENT, "{} colonies", corals.len());
+    corals.into_iter().take(MOST_SENT).collect()
 }
 
 /// A stalk's direction (radians, 0 straight up, positive to the right; the way its next step
@@ -247,15 +260,11 @@ pub fn state(world: &World, full: &[f64; N_BANDS]) -> Vec<u8> {
     let cs = &world.corals;
     let mut out = Vec::new();
     let mut lights: Vec<f64> = Vec::new();
-    for (i, c) in sent_colonies(world).iter().enumerate().filter(|(_, c)| c.alive) {
+    for (at, c) in sent_colonies(world).into_iter().filter(|(_, c)| c.alive) {
         let sp = &cs.species[c.species as usize];
         let area = c.patch_area_m2(sp);
-        let crowns = sp
-            .soft
-            .as_ref()
-            .map(|so| soft::crown_areas(c, so))
-            .or_else(|| sp.anemone.as_ref().map(|an| reef_core::coral::anemone::crown_areas(c, an)));
-        let light = world.face_light(i);
+        let crowns = sp.soft.as_ref().map(|so| soft::crown_areas(c, so));
+        let light = world.face_light(at);
         for (k, cell) in c.cells.iter().enumerate().filter(|(_, cell)| cell.host_c > 0.0) {
             let a = area + crowns.as_ref().map_or(0.0, |cr| cr[k]);
             out.push(to_byte(cell.ext as f64));
@@ -370,6 +379,28 @@ mod tests {
     fn flags_of(shapes: &[u8]) -> Vec<u8> {
         let n_cells = u32::from_le_bytes(shapes[..4].try_into().unwrap()) as usize;
         (0..n_cells).map(|k| shapes[4 + 8 * k + 7]).collect()
+    }
+
+    #[test]
+    fn anemone_colonies_are_not_sent_as_corals() {
+        use reef_core::coral::BodyPlan;
+        let mut w = crate::test_world::with_polyp(3);
+        let (x, y) = crate::test_world::frag_site(&w, 1, Layer::Rock, 0, 0);
+        w.add_frag(1, 0, Layer::Rock, x, y).unwrap();
+        let anemones = w.corals.colonies.iter().filter(|c| w.corals.is_anemone(c)).count();
+        assert_eq!((w.corals.colonies.len(), anemones), (2, 1), "a polyp's colony and a xenia's");
+        // the rows hold the xenia only, and the shapes its cells only, as colony 0
+        let rows = colonies(&w);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(w.corals.species[rows[0].species as usize].plan, BodyPlan::SoftStalked);
+        let sent = shapes(&w);
+        let xenia = w.corals.colonies.iter().find(|c| !w.corals.is_anemone(c)).unwrap();
+        assert_eq!(u32::from_le_bytes(sent[..4].try_into().unwrap()) as usize, xenia.cells.len());
+        assert!((0..xenia.cells.len()).all(|k| u16::from_le_bytes([sent[4 + 8 * k + 4], sent[4 + 8 * k + 5]]) == 0));
+        // the state holds the patches of the xenia only
+        let patches = xenia.cells.iter().filter(|c| c.host_c > 0.0).count();
+        let full = [1.0; N_BANDS];
+        assert_eq!(state(&w, &full).len(), patches * STATE_BYTES + 1);
     }
 
     #[test]
